@@ -2587,6 +2587,15 @@ afterward.
 
 #### Decisions Requiring User Input
 
+**Settled by the main loop, 2026-11-28 (not put to the user — both follow from words already given):**
+- **U27 = YES, against the recommendation below.** The user's direction was *"Ask for *needed*
+  acceleration/lift, in any direction and in any situation"*, then *"(b) Needed means needed"* —
+  "any situation" includes near hover, which is exactly where the low-speed yaw amendment's
+  pedal-ceiling case lives. So every protective demand (`floor_binding`, `terrain_binding`, and the
+  pedal-ceiling ease's own arrest) also bypasses the jerk-limited ramp; routine goal changes keep it.
+  Add a near-hover (`lambda < 1`) floor/terrain test to prove the bypass.
+- **U28 = recommendation (no separate return state)** — internal, no behaviour the user asked about.
+
 - **U27: should `floor_binding`/`terrain_binding` also bypass the jerk-limited ramp
   (`goal_jerk_hover_mps3`) near hover, where it currently sits between the uncapped demand and
   `a_u_d`?** Recommend: no, not in this pass — the direction named the shaper/schedule caps
