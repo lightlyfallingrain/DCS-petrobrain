@@ -3408,3 +3408,535 @@ speed delta should typically not exceed 50 km/h."*
 - Enforce the 32-point cap (`MAX_TERRAIN_POINTS`) the server comment claims, at both the collector
   endpoint and the Lua parse.
 
+## Low-speed yaw authority amendment (2026-11-28)
+
+Architect pass. Video game add-on context: this amendment concerns Petrobrain, a DCS World
+flight-simulation add-on for the Mi-24P; "pedal", "hover" and "SPUU-52" below are simulated
+cockpit systems in a game, nothing here touches real hardware. Branch `fix/bl16-flight-epoch-
+bound` (pushed as `feature/bl16-lift-vector-law`). M3/R1 are built, security- and performance-
+reviewed; sortie 2 (2026-11-28) flew LV-3 and lost yaw again — the fourth loss in five days.
+**The specification is the user's own words, already settled through `/explore`**:
+`alignment.md`, "Goal check — 2026-11-28 — low-speed yaw authority" (CONCERNS, E1–E12, Findings
+1–5, five questions) and `explore-notes.md`, "Low-speed yaw authority explore (2026-11-28)" (the
+five answers). Inputs read in full: both of those; `docs/acceptance/2026-11-28-sortie-
+feedback.md` (sorties 2–3, the pedal-cap answers, the SPUU-52/channel-B correction, the stops
+decision); `aircraft-layer/research/2026-11-28-mi24p-hand-flown-trim-and-transitions.md`;
+`aircraft-layer/research/2026-11-28-mi24p-pedal-stops.md` (all three probe runs); this plan's LV-1
+through M3/R1 amendments in full; `debug-2026-11-24c.md` finding 1 (the write-bias mechanism).
+Code read at the tip: `flight_control.lua` in full (the vertical channel ~1260–1430, the
+collective/shortfall chain ~1537–1817, the pedal integrator and hover band ~1907–2104,
+`learn_write_bias`/`command_for` ~3526–3585, `run_active_frame`'s estimator merge ~3628–3657);
+`flight_profile.lua` in full.
+
+**Investigator not invoked (step 3).** Every DCS fact this amendment leans on is already
+measured and recorded in `research/`: the SPUU-52 power switch (arg 270) is the sole cause of the
+right-pedal cap, flat with airspeed 14–140 km/h, two independent probe runs; the real system's
+air-density compensation (the P/t switch, the knob) moves nothing measurable in DCS. Nothing new
+needs reconnaissance; what remains (whether the cap itself moves with OAT/altitude) is a live-
+measurement question this amendment's own live-correction mechanism answers by flying, not by
+research.
+
+### What reading the code turned up (step 3a), before designing
+
+1. **The near-pedal-limit guard already exists, but points at the wrong number and does the wrong
+   thing.** `law_update` (~1649–1658) caps a *rising* `u_c_rate` at `collective_rate_cap_near_
+   pedal_limit` (0.3/s) once `state.t_y` nears `profile.pedal_limit_positive` — which U13
+   (2026-11-28) set to **1.0** (full axis range), so the guard never trips at the aircraft's real
+   ≈0.57–0.68 ceiling. It also reads `state.t_y` (the integrator alone), never the total commanded
+   pedal (`t_y` + ball + `turn_coord_pedal` + `yaw_damp_pedal`, already computed as the local
+   `pedal_output_now` at ~1958). And even repointed, it only *caps the rate of rise* — "it never
+   forces collective down" (its own comment) — the opposite of E6's "ease the collective... accept
+   a slight descent." This is Finding 1 of `alignment.md`, confirmed in code.
+2. **The shortfall chain that E6/E7 need already exists, built for a different cause.** Once
+   `u_c_rate` is capped below what the collective integrator wanted (`u_c_rate_nominal`), `shortfall
+   = max(0, u_c_rate_nominal − u_c_rate)` (~1708) already feeds `theta_speed_give`/`phi_scale`
+   (bank/pitch easing) and, via `state.dbg_shortfall` read back next frame (`collective_was_
+   capped`, ~1401), already lets `w_ref` fall behind rather than keep demanding climb the collective
+   cannot deliver, and already lets `v_ref` **give down** (M3/R1's speed-give). This is the exact
+   "height gives last, by construction" chain M3 built for a terrain climb and the RPM/blade-stall
+   guards; U22 already generalised it to "every climb trades speed," not only terrain. **E6 does
+   not need a new chain** — it needs the collective guard to actually *produce* a shortfall (by
+   easing, not merely capping a rise) against the *real* ceiling. **E7 needs one new piece**: the
+   existing chain only ever gives speed *down* (less speed, more lift); E7 asks for the opposite
+   direction entirely (more speed, to regain pedal margin) — nothing in the codebase does this.
+3. **`learn_write_bias` already guards the saturated-write/saturated-arg case, but not a pin short
+   of it.** It skips learning when `|written| ≥ 0.999` or `|arg| ≥ 0.999` (~3546, ~3551) — exactly
+   the case debug-2026-11-24c's finding 1 warns about (a saturated write makes the write-bias
+   relation unreadable). But the real pedal stop pins the arg at ≈0.57–0.68, **far short of
+   0.999**: a written command of, say, −0.7 (not saturated) against an arg pinned at −0.567 (not
+   saturated either) passes both guards and would be learned as a ≈0.13 bias — wrong, because the
+   gap is the physical stop, not a write-domain offset. **This is a real, previously undetected
+   trap** — the research note's own correction ("the main loop's earlier reading... was wrong") was
+   about which mechanism causes the cap, not about this interaction with the learner, which nothing
+   has yet guarded against.
+4. **M3's `law_terrain_w_floor`/`terrain_binding` pattern is the right shape for E6, not a new
+   one.** `terrain_binding` already forces `a_ref_final` away from the ordinary shaper's own
+   demand, already makes `h_ref` follow `measured.h_m` while it binds (so the altitude PD does not
+   accumulate a debt that snaps back hard once it releases), and already yields to nothing else —
+   "ground/terrain safety never yields to the attitude manoeuvre." A pedal-ceiling floor is the
+   same shape, pointed the other way (forcing **less** climb, where terrain's forces **more**), and
+   must be strictly subordinate to it: if both bind at once (a climb that terrain needs, with no
+   pedal margin to give), terrain wins, exactly as `applied_break_drop` already yields to
+   `terrain_binding` today. This is the answer to the open assumption "how much height may slight
+   descent take": the pedal-ceiling floor is suppressed the moment `terrain_binding` is true, and
+   is itself gated off once height reaches `F_eff` — at that point there is nothing left to give,
+   and E7 (speed-up) takes over.
+5. **The sortie-2 slide (λ stuck at 1.0) is the primary reaction-speed defect, not the damper.**
+   The all-speed yaw damper (D in the LV-3 amendment, "no washout") already reacts within one law
+   step to unexplained yaw; the hover yaw-rate integral already takes over near hover. Finding 2
+   of `alignment.md` shows why neither engaged during the slide: `λ` is computed from **total**
+   ground speed (U12's answer, "also sideways component"), and the slide's sideways component kept
+   total ground speed above 76 km/h while the aircraft was actually moving **backwards** along the
+   nose. The explore answer reverses U12 for this one purpose (**"1 - yes"** to "λ by forward speed
+   only"). No change to the damper or the hover yaw loop themselves is needed — E3/E4's "within a
+   second or two" is a consequence of the regime actually engaging, which the λ fix restores.
+
+**Constants checked (widened 4a rule).** Grepped `flight_profile.lua` in full and `body-layer/
+config/defaults.toml` for every pedal/ceiling/ease/speed-give/recovery-shaped constant. **Reused,
+unchanged:** `collective_ease_rate_near_rpm_warning` (−0.3/s — the pedal-ceiling ease reuses this
+exact constant rather than adding a near-duplicate one: both are "an active ease because an
+envelope cue says stop asking for more," the RPM warning's own justification applies verbatim),
+`w_ref_lead_max_mps`, `terrain_ease_down_mps`, `speed_give_floor_kmh`/`speed_give_max_delta_kmh`
+(pattern reference only — this amendment's speed-up is the mirror-image direction, a new
+constant, below), `write_bias_bound`/`write_bias_tau_s`/`write_bias_settle_s`/`write_bias_
+settle_band` (pattern reused, not the values — the ceiling learner is deliberately slower, see
+Tuning). **Superseded, not reused:** `pedal_near_limit_margin`/`collective_rate_cap_near_pedal_
+limit` — the margin-based, rate-cap-only guard is replaced entirely by an active ease against the
+live-learned ceiling, same posture as the 2026-11-25 rotor-RPM-warning fix that replaced its own
+"margin-based freeze-only guard... entirely." `pedal_limit_positive`/`pedal_limit_negative` are
+**not** touched (U13's full-range answer stands; this amendment adds a *separate*, live-learned
+ceiling concept, not a return to a software pedal cap). **No existing constant governs**: the
+believed pedal ceiling itself, its learning rate/bound, the near-ceiling margin, or the recovery
+speed-up — all new, below.
+
+### Design Overview (diagrams)
+
+**1. Who owns what — new pieces only; grey is unchanged.**
+
+```mermaid
+flowchart LR
+  subgraph EXPORT["Export.lua"]
+    CAL["pedal calibration (NEW)<br/>per frame, in command_for:<br/>p_meas = -arg1103<br/>at ceiling? -> learn fc_pedal_ceiling<br/>else -> learn_write_bias (as today)"]
+    MEAS["run_active_frame<br/>merges fc_pedal_ceiling into measured<br/>(same spot as measured.lambda)"]
+    LAW["law_update<br/>vertical channel: pedal-ceiling w-floor (NEW)<br/>collective guard: ease, not cap (CHANGED)<br/>speed channel: recovery speed-up (NEW)"]
+    STATUS["status trace: fc_pedal_binding (NEW)<br/>same wiring as fc_terrain_binding"]
+  end
+  subgraph BODY["body-layer"]
+    EDGE["decide_pedal_binding_speech (NEW)<br/>same shape as decide_flight_speech,<br/>edge-watched, once per rising edge"]
+    SAY["'Unable to maintain hover.'"]
+  end
+  CAL --> MEAS --> LAW --> STATUS
+  STATUS -- "fc_pedal_binding" --> EDGE --> SAY
+```
+
+**2. The vertical channel, with the new ceiling floor alongside the existing terrain floor.**
+Terrain can only ask for *more* climb (a floor from below); the pedal ceiling can only ask for
+*less* (a ceiling from above); terrain always wins when both are live.
+
+```mermaid
+flowchart TB
+  SHAPER["ordinary shaper: a_ref_h<br/>(altitude goal vs h_ref)"] --> PICK1{"terrain w_floor<br/>wants MORE climb?"}
+  TERR["law_terrain_w_floor<br/>(unchanged)"] --> PICK1
+  PICK1 -- "yes" --> TBIND["terrain_binding = true<br/>a_ref_final = terrain's demand<br/>h_ref follows measured.h_m"]
+  PICK1 -- "no" --> PICK2{"pedal near ceiling AND<br/>a_ref_h wants to climb AND<br/>NOT terrain_binding AND<br/>height > F_eff + margin?"}
+  PICK2 -- "yes" --> PBIND["pedal_binding = true<br/>a_ref_final = ease demand (NEW)<br/>h_ref follows measured.h_m"]
+  PICK2 -- "no, height <= F_eff + margin<br/>and still near ceiling" --> SPEEDUP["speed-up override (NEW, E7):<br/>v_ref pushed toward pedal_recovery_speed_kmh<br/>(terrain floor/look-ahead stay in force)"]
+  PICK2 -- "no" --> ORD["a_ref_final = a_ref_h<br/>(ordinary)"]
+  TBIND --> OUT["w_ref, h_ref"]
+  PBIND --> OUT
+  SPEEDUP --> OUT2["v_ref"]
+  ORD --> OUT
+```
+
+**3. The pedal calibration split — one shared "at the stop?" gate decides which learner runs.**
+
+```mermaid
+flowchart LR
+  ARG["observed arg 1103"] --> PMEAS["p_meas = -arg (command domain)"]
+  PMEAS --> ATCEILING{"abs(p_meas) >= believed_ceiling<br/>- pedal_ceiling_margin,<br/>arg settled, abs(arg) < 0.999?"}
+  ATCEILING -- "yes: we are at the real stop" --> CEIL["learn_pedal_ceiling<br/>(NEW, same settle/anchor/EMA shape<br/>as learn_write_bias)"]
+  ATCEILING -- "no: ordinary tracking" --> BIAS["learn_write_bias (unchanged)"]
+  CEIL --> FCC["fc_pedal_ceiling[sign]"]
+  BIAS --> FCB["fc_write_bias.pedals"]
+```
+
+### A. The live-corrected pedal ceiling (resolves alignment.md's open assumptions 1–3)
+
+- **Domain and seed.** The ceiling is expressed in the **command/law domain for pedals**
+  (`LAW_DIR.pedals = 1.0`, so law domain and command domain coincide for this axis — no conversion
+  needed, and this *is* alignment.md's open assumption 2's answer: the ~0.32 write offset and the
+  physical stop are two independent mechanisms, confirmed by the research note's own numbers
+  (0.32 vs. 0.107) and kept independent here by construction, not merged). Seeded from the
+  stops-**off** probe reading, since Petrovich already always flies with the stops off (sortie-
+  feedback "stops decision 2", built): `pedal_ceiling_seed_positive = 0.678` (right — the critical
+  side, per Findings). `pedal_ceiling_seed_negative = −0.678` (left — **no stops-off left-pedal
+  measurement exists**; this is a symmetric guess from the right-side number, flagged in Risks).
+- **Learning (resolves assumption 3, "measured live vs. a profile number").** New module state
+  `fc_pedal_ceiling = { positive = seed, negative = seed }` (cleared at every take, same sites as
+  `fc_write_bias`). Each frame, inside `command_for`'s existing per-axis loop, for the `pedals` axis
+  only: compute `p_meas = SIGN.pedals * arg = -arg` from the same `read_axis` call `learn_write_
+  bias` already makes. **One shared gate decides which learner runs** (diagram 3): if `p_meas`'s
+  sign-appropriate ceiling entry is within `pedal_ceiling_margin` of the law's own intended pedal
+  this frame (`law_out.pedals`, i.e. the law itself is asking for at least as much as it currently
+  believes is available) **and** the arg has settled flat (same anchor/settle-band/settle-s
+  mechanism `learn_write_bias` already has, reused as-is — one anchor per axis is enough since the
+  two learners are mutually exclusive per frame) **and** `abs(arg) < 0.999` (a real physical pin,
+  not our own write saturating): update that ceiling entry by the same bounded EMA shape as
+  `learn_write_bias` (`b + k*(observed - b)`, `k = min(1, dt/pedal_ceiling_tau_s)`, clamped to
+  `[pedal_ceiling_bound_lo, pedal_ceiling_bound_hi]`), toward `abs(p_meas)`. Otherwise, run `learn_
+  write_bias` exactly as today, unchanged. **This is the fix for finding 3 in "What reading the
+  code turned up"**: a pin short of ±0.999 can no longer be misread as a write-bias offset, because
+  the "at ceiling" branch now claims that sample before the bias learner ever sees it.
+- **Threading into the law, keeping `law_update` pure.** `fc_pedal_ceiling` is merged into
+  `measured` once per frame, in `run_active_frame`, the same spot `measured.lambda` already is:
+  `measured.pedal_ceiling_positive = fc_pedal_ceiling.positive`, `measured.pedal_ceiling_negative
+  = fc_pedal_ceiling.negative` — set unconditionally (not gated on `fc_est.primed`, since the
+  ceiling is seeded from the profile the moment the module loads, never `nil`). `law_update` reads
+  `measured.pedal_ceiling_positive or profile.pedal_ceiling_seed_positive` (same "unknown falls
+  back to the safe default" posture every other `measured.*` read in this law already has).
+- **The margin used by the near-ceiling guard and by the "at ceiling" gate above is the same
+  constant, `pedal_ceiling_margin`** — one number, not two independently-tuned ones.
+
+### B. Replacing the near-limit guard with an active ease (resolves E6, Finding 1)
+
+- **What is compared, and where (resolves alignment.md's open assumption 1, "total vs. integrator
+  alone").** The total commanded pedal — `t_y` + ball P + `turn_coord_pedal` + `yaw_damp_pedal` —
+  is the same quantity already computed as the local `pedal_output_now` at ~1958, but that runs
+  *after* the collective/vertical-channel sections this amendment gates. Cached every frame as
+  `next_state.pedal_total = pedal_output_now` (new, persisted, same one-frame-lag pattern
+  `collective_was_capped` already uses against `state.dbg_shortfall`); the vertical-channel section
+  reads **last frame's** `state.pedal_total`.
+- **The guard, replaced.** At the point `a_ref_h` is computed (section vertical channel, ~1334),
+  before the terrain `w_floor` combination: `pedal_near_ceiling = abs(state.pedal_total or 0.0) >=
+  (ceiling − pedal_ceiling_margin)` where `ceiling = measured.pedal_ceiling_positive` when
+  `state.pedal_total >= 0` else `measured.pedal_ceiling_negative`'s magnitude. `pedal_binding_
+  candidate = pedal_near_ceiling and a_ref_h > 0.0` ("need still growing" — no growing collective
+  demand, nothing to ease). This becomes a **third** contender in the `a_ref_final` combination
+  (diagram 2), subordinate to terrain exactly as Finding 4 requires: evaluated only when `not
+  terrain_binding`, and only while `measured.h_m > f_eff + pedal_no_height_margin_m` (otherwise
+  section C, speed-up, takes over instead of easing further).
+- **The ease itself**, when the candidate is true: `a_ref_pedal = min(a_ref_h, a_ref_terrain_or_
+  ordinary, −k_collective_ease_accel)`, i.e. a demand for descent at least as strong as
+  `collective_ease_rate_near_rpm_warning`'s own already-proven magnitude translated into the
+  vertical channel (first cut: `a_ref_pedal = law_clamp(collective_ease_rate_near_rpm_warning /
+  dt_nominal, -alt_accel_cap, 0.0)` is too fragile to `dt`; the simpler, dt-independent form is
+  used instead — `a_ref_pedal = -profile.pedal_ceiling_ease_accel_mps2`, a new, small, named
+  constant rather than reusing the rate constant across two different physical quantities, see
+  Tuning). `a_ref_final = a_ref_pedal` when it is more negative than whatever the ordinary/terrain
+  combination already chose; `next_state.pedal_binding = true`.
+- **`h_ref` follows measured while it binds — E6's "altitude hold not winding it back."** The
+  existing `if terrain_binding then next_state.h_ref = measured.h_m else ...` branch (~1415)
+  becomes `if terrain_binding or pedal_binding then`. This is the direct fix for the complaint in
+  Finding 1 ("collective still rises... level flight with collective already low is untouched" —
+  the existing guard never forced a real ease, so nothing ever needed this): without it, the
+  altitude PD would accumulate the full climb debt while easing and snap collective back up hard
+  the moment pedal margin returned, which is exactly what "not winding it back" rules out.
+- **Descent accepted down to `F_eff` — never further, by construction.** The `pedal_binding_
+  candidate` gate above already turns itself off once `measured.h_m <= f_eff + pedal_no_height_
+  margin_m`; from that point the vertical channel reverts to the ordinary (or terrain) demand —
+  it does not keep easing — and section C's speed-up is what runs instead. The pedal-ceiling floor
+  therefore never asks for descent past the floor; it stops asking before it gets there.
+- **The shortfall chain carries the rest for free.** Once `u_c` is actually easing (not merely
+  rate-capped), `c_dot_nominal`/`u_c_candidate` fall with it, `u_c_rate_nominal` for the frame
+  after is smaller, and the existing `shortfall`/`effective_shortfall` → `theta_speed_give`/
+  `phi_scale` chain (bank/pitch easing) and `collective_was_capped` → `w_ref_lead_max_mps` chain
+  both engage exactly as they already do for a terrain- or RPM-limited climb — **no new code in
+  either**, confirming item 2 of "What reading the code turned up."
+
+### C. The speed-up fallback — one mechanism with the deferred U17 (resolves E7)
+
+- **Trigger**: `measured.h_m <= f_eff + profile.pedal_no_height_margin_m` **and** `pedal_near_
+  ceiling` (same test as B) **and** `a_ref_h > 0.0` (still want more lift than the margin allows).
+  This is deliberately the same condition family B uses, just past the point where easing further
+  is allowed — one state machine, not two independently-triggered ones.
+- **The override**: `next_state.v_ref = math.max(next_state.v_ref, math.min(state.speed_goal_mps,
+  profile.pedal_recovery_speed_kmh / 3.6))` only while the trigger holds — mirroring M3/R1's own
+  `v_floor` mechanic exactly, direction reversed (that one pulls `v_ref` **down** toward a floor
+  for more lift; this one pushes it **up** toward a recovery speed for more pedal margin).
+  `desired.ias_kmh`/`speed_goal_mps` are never touched — what the player reads back (or hears) is
+  still the commanded goal; once the trigger clears, the ordinary speed shaper pulls `v_ref` back
+  down through its own S-curve, the same "no extra code needed to resume" M3/R1 already relies on.
+  The `math.min(state.speed_goal_mps, ...)` guards the case where the commanded goal is already
+  below the recovery speed for some other reason than this override (never push faster than what
+  was actually asked, only faster than what a too-low "speed 0"/hover command would otherwise
+  hold).
+- **This is built now because the thing U17 was waiting for now exists.** U17 ("the low-slow-RPM
+  'accelerate' class") was deferred because *"a deliberate forward acceleration out of a low hover
+  needs its own look at obstacles and height"* — M3's terrain floor and look-ahead, built since,
+  is exactly that look: the `terrain` grid (1 km ahead, ±200 m, boresight) and `F_eff` stay in
+  force unconditionally during this speed-up (section B/C of the M3 amendment is untouched), so
+  accelerating forward out of a tight hover is already governed by the same obstacle safety a
+  deliberate U17 build would have needed to add from scratch. `pedal_recovery_speed_kmh = 60.0`
+  (first cut): the pilot's own trim data puts the right-pedal need at roughly half the hover value
+  by 50–70 km/h (hand-flown note, §1).
+- **E8 (hover turns respect the margin) uses the same ceiling, more lightly.** A right hover turn
+  consumes pedal through `turn_coord_pedal`/the hover yaw integral, not through collective — B's
+  ease does nothing for it (there is no `a_ref_h > 0` to ease against). Instead: the hover heading
+  shaper's own rate cap (`hover_yaw_rate_max_deg_s`, LV-3 section C) is scaled down by the fraction
+  of pedal margin actually remaining: `rate_cap_eff = hover_yaw_rate_max_deg_s * clamp(margin_frac,
+  pedal_turn_rate_floor_frac, 1.0)`, where `margin_frac = (ceiling − abs(state.pedal_total)) /
+  ceiling`-shaped (clamped to [0, 1], `nil`/non-finite → 1.0, the law's standing "unknown is safe"
+  rule). A right hover turn with little margin left simply runs slower (E8's own wording); it never
+  needs collective easing, which is why this sits beside, not inside, section B.
+
+### D. Learning diagnostics and trace
+
+- Trace gains `p_ceil+`, `p_ceil-` (the two learned ceilings), `pedal_total`, `pedal_binding`,
+  `a_ref_pedal` (when active) — the same "never read by any `law_*` function" diagnostic posture
+  every other `dbg_*` field has.
+- `GET /flight_control/latest` gains `fc_pedal_binding` (bool, same `bool_or_null` wiring as `fc_
+  terrain_binding`) and, for the card, `fc_pedal_ceiling_positive`/`fc_pedal_ceiling_negative`
+  (the live-learned numbers, so a flight can be checked against the probe's own measured −0.678
+  without re-reading the trace).
+
+### E. Speech — "Unable to maintain hover." once per episode (resolves the fifth explore answer)
+
+- **Wire**: `aircraft-layer/src/schema/flight_control.py`'s `FlightControlState` gains `pedal_
+  binding: bool | None` (parsed the same way as the existing `in_band_altitude` field, from the
+  new `fc_pedal_binding` wire key).
+- **Body-layer, reusing the existing edge-watch channel rather than inventing one** (per the task's
+  own instruction): `belief/flight_authority.py` gains `decide_pedal_binding_speech(prev, new) ->
+  FlightAuthorityDecision | None`, the exact shape of `decide_flight_speech` — fires only on a
+  `False -> True` **edge** of `pedal_binding` (never on every poll it stays `True`, never on the
+  falling edge, so the line is spoken once per episode, not repeated — the explicit requirement).
+  `says="Unable to maintain hover."`, `urgent=False` (this is Petrovich narrating his own flying,
+  not a forced loss of the player's stick — it does not pre-empt whatever else is queued the way
+  "You have controls!" does). `None`/`None` on either side (no sample yet) is "no edge to observe,"
+  same guard `decide_flight_speech` already has. `body.py`'s poll loop calls it alongside `decide_
+  flight_speech` and feeds its result into the same `_print`/`SpeechWorker` path every other
+  `FlightAuthorityDecision` already uses — no new speech channel.
+- **This is the one line E10 names as the exception.** Giving height or overriding speed otherwise
+  stays silent, per the 2026-11-20 "the aircraft just does less... silently" rule; this is the
+  explicit, user-named exception (explore answer 5), and only this one event gets a line.
+
+### F. What this amendment does not touch
+
+- **E1/E2 (decel pitch profile, no running through target)** are not given a separate mechanism.
+  The hypothesis, stated plainly rather than assumed: sortie 2's +8…+15° sustained pitch and the
+  backwards overshoot to −58 km/h are read as **consequences of the same sideslip runaway** A–E
+  fix (once the aircraft is sliding at 65–73° sideslip under full collective, the pitch/speed
+  telemetry reflects an aircraft fighting an uncoordinated flight condition, not a independently
+  mistuned decel schedule) plus the already-built LV-3 section G goal-slew. The sortie-2 replay
+  test (Tests, below) checks this directly; **if pitch/speed overshoot persists once E3/E4 hold**,
+  that is a separate `k_speed_error`/pitch-schedule finding for a follow-up pass, out of this
+  amendment's scope — flagged as a Risk, not silently absorbed.
+- **E12 / Finding 5 (hand-back stops-on unconditionally)** — the explore answer declined the
+  conditional fix the main loop recommended ("turn stops on regardless"). No mechanism change;
+  the left-yaw risk at the exact instant of hand-back (the pedal cap tightening from −0.678 to
+  −0.567 under a pedal that needed more) is **accepted, named here as the user's own decision**,
+  and watched on the card rather than built around.
+- **The hover pedal band (LV-3 section E, ±0.3 during a commanded heading change)** is untouched —
+  it binds on a different axis of the problem (how far the pedal may move from its own recent
+  hover-stable value during a turn) than the ceiling here (where the axis physically stops).
+
+### Tuning constants (`flight_profile.lua`; no `tuning.py` equivalent in aircraft-layer Lua)
+
+| field | first cut | why |
+|---|---|---|
+| `pedal_ceiling_seed_positive` | 0.678 | stops-off measured right-pedal cap (two probe runs) |
+| `pedal_ceiling_seed_negative` | −0.678 | **unmeasured** stops-off left; symmetric guess, risk below |
+| `pedal_ceiling_margin` | 0.05 | shared by the near-ceiling ease trigger and the "at the stop" write-bias-skip gate — one number |
+| `pedal_ceiling_tau_s` | 5.0 | slower than `write_bias_tau_s` (3.0): a wrong ceiling correction is higher-stakes than a wrong bias |
+| `pedal_ceiling_bound_lo` | 0.3 | a learned ceiling this low would mean almost no pedal travel — treat as implausible, cap the damage |
+| `pedal_ceiling_bound_hi` | 1.0 | never learn past the write/axis end itself |
+| `pedal_ceiling_ease_accel_mps2` | 0.5 | first cut: a gentle, steady descent demand, smaller than `alt_accel_cap`'s own schedule-ignorant ceiling, refined from the card |
+| `pedal_no_height_margin_m` | 5.0 | how close to `F_eff` counts as "no height to spare" before easing hands off to speeding up |
+| `pedal_recovery_speed_kmh` | 60.0 | pilot's own trim: right-pedal need is roughly half the hover value by 50–70 km/h |
+| `pedal_turn_rate_floor_frac` | 0.3 | a hover turn never slows to a full stop purely from pedal margin, only to 30% of its nominal rate |
+
+Every field is Lua-edited data (no `lo`/`hi`, same trust level as every other profile field, per
+LV-3's own note on this). **The one non-finite path**: `measured.pedal_ceiling_positive`/
+`_negative` — a non-finite or missing value falls back to `profile.pedal_ceiling_seed_positive`/
+`_negative` (the law's standing "unknown is the safe default" rule, same as `λ`). `margin_frac`
+(section C) clamps to `[0, 1]` and defaults to `1.0` (no restriction) on a non-finite input, same
+posture.
+
+### Co-moving fields
+
+Trigger (6a) checked, same basis the M3 amendment used: `pedal_binding`/`fc_pedal_ceiling` hang off
+the same externally-written `alt_goal_m`/`F_eff` chain M3's own table already covers (an altitude
+goal is written externally by `set`/the unpark carry, internally by the take seed), and this
+amendment adds new internal state that must move correctly with it — the exact condition that put
+`terrain_return`/`h_ref`/`w_ref` in that table despite being internal-only. Construction sites
+grepped at the tip, same as LV-3/M3: `law_init_at_take` (only creation of law state), `law_apply_
+goal`/`law_update` copy with `pairs`, `fc_law = nil` at `request_release`/`check_envelope` failure/
+the two park/arm sites/`on_stop`/`reset`. `fc_pedal_ceiling` lives outside `fc_law`, like `fc_
+write_bias` and `fc_terrain` (module state, not per-take law state) — cleared at the same sites
+`fc_write_bias`/`fc_write_bias_anchor` already are.
+
+| Field | Written by | Transition | Must hold true after |
+|---|---|---|---|
+| `pedal_total` (NEW) | internal | every `law_update` step | cached for next frame's near-ceiling test; `nil` before the first step (take) reads as 0.0 |
+| `pedal_binding` (NEW) | internal | near ceiling, `a_ref_h > 0`, `not terrain_binding`, height above `F_eff + margin` | `true`; `h_ref = measured.h_m` this step |
+| same | internal | `terrain_binding` becomes true | `false` this step — terrain strictly subordinates it, never the reverse |
+| same | internal | height reaches `F_eff + pedal_no_height_margin_m` | `false` — section C (speed-up) takes over, easing stops asking |
+| same | internal | take (voice or unpark) | `false` |
+| `fc_pedal_ceiling.positive`/`.negative` (NEW, module) | internal (learner) | arg settles at/near the believed ceiling, `abs(arg) < 0.999` | EMA-updated toward `abs(p_meas)`, bounded to `[0.3, 1.0]` |
+| same | — | take | **unchanged** — the physical stop is a property of the aircraft/mission, not the take; only `fc_write_bias`/its anchor reset at take, this does not |
+| `h_ref`, `w_ref` | internal | `terrain_binding` **or** `pedal_binding` | `h_ref = measured.h_m`; (existing M3 row otherwise unchanged) |
+| `v_ref` | internal | speed-up trigger (C) begins | `v_ref = max(v_ref, min(speed_goal_mps, pedal_recovery_speed_kmh/3.6))` |
+| same | internal | speed-up trigger ends | free; ordinary shaper returns `v_ref` to `speed_goal_mps` (no code change) |
+| `fc_write_bias.pedals` | internal (learner) | "at ceiling" gate is true this sample | **not updated this sample** — claimed by the ceiling learner instead (the Finding-3 fix) |
+
+### Implementation plan (one batch)
+
+1. **Toy plant extended first, failure reproduced.** Add a right-pedal physical stop to the LV-3
+   toy plant (clamp the simulated arg, not the law's command, at a configurable ceiling) and a
+   **sortie-2 replay scenario**: decelerating 160 → 50 km/h on heading hold with a growing left-yaw
+   disturbance torque (ramped, to stand in for the real aircraft's own anti-torque need as collective
+   rises), `λ` computed from **total** ground speed (today's code) — this must reproduce sideslip
+   exceeding 55° and the pedal command pinning at the simulated stop, the plant-gate precondition
+   for showing the fix. A second run with the disturbance alone (no deceleration) checks E8's hover-
+   turn case.
+2. **λ from forward ground speed only** (the one-line fix to `law_lambda`'s input: `measured.v_g_f`
+   in place of `measured.v_g`, both already computed by the estimator). Re-run the replay scenario;
+   this alone should keep sideslip well under 30° (the damper/hover-yaw-loop now engaging on the
+   slide) — if it does not, that is new information for section F before anything else is built.
+3. **The live-corrected ceiling and the bias-learner fix** (section A): `fc_pedal_ceiling`, the
+   shared "at ceiling" gate inside `command_for`, the `measured.*` merge in `run_active_frame`.
+   Toy-plant test: a simulated stop at a different value than the seed is learned within a few
+   seconds of holding full deflection against it; a non-saturated hold against the stop is **not**
+   misread as a write-bias change (the Finding-3 regression test).
+4. **The near-ceiling ease and the h_ref-follow extension** (section B). Toy-plant test: the
+   replay scenario with λ fixed but the ease **disabled** still eventually pins the pedal and loses
+   yaw (proves the ease, not just λ, matters — alignment.md Finding 4's "both halves belong in
+   scope"); with it enabled, collective eases, height sags toward but not past `F_eff`, and the
+   left-yaw growth stays controllable throughout.
+5. **The speed-up fallback and E8's turn-rate scaling** (section C). Toy-plant test: a "speed 0" at
+   50 m AGL (so `F_eff` = 50, no height to spare) with the same disturbance — Petrovich accelerates
+   toward `pedal_recovery_speed_kmh`, the terrain grid stays active and bounds the acceleration the
+   same way it would any other climb-limited speed change, and `v_ref` returns to 0 once the
+   disturbance (and the ceiling pressure) clears. A separate hover-turn test checks the rate cap
+   scales down without ever invoking the ease.
+6. **Trace and status fields** (section D), then the wire/body-layer speech wiring (section E):
+   `FlightControlState.pedal_binding`, `decide_pedal_binding_speech`, the `body.py` poll hookup.
+
+Checks: `fast-tests.sh aircraft-layer` and `fast-tests.sh body-layer` per stage (the speech piece in
+stage 6 touches body-layer only). Performance and security once, after stage 6 (one batch — this is
+built back-to-back with no blocked stage in between). Lua budget: re-measure `law_update`'s upvalue
+count and `flight_control.lua`'s top-level local count with `luac5.1 -l` after stage 4, same
+discipline LV-3 and M3 both recorded.
+
+### Tests (real-Lua toy plant, extending the existing driver)
+
+- **Sortie-2 replay, the headline test**: decel 160 → 50 km/h, heading hold, growing left-yaw
+  disturbance, simulated pedal stop. With today's code (λ on total ground speed, no ceiling ease):
+  sideslip exceeds 55° (plant gate). With the full amendment: sideslip stays under ~15°, the pedal
+  command tracks the disturbance within ~1–2 simulated seconds (E3/E4's own numeric bar), height
+  sags but never below `F_eff`, and (if the disturbance is sized so pedal genuinely cannot keep up
+  at any reasonable descent) speed rises toward `pedal_recovery_speed_kmh` rather than the aircraft
+  losing yaw.
+- **Ceiling learner**: holding a simulated stop at a different value than the seed converges within
+  `pedal_ceiling_tau_s`-scaled time, bounded to `[pedal_ceiling_bound_lo, pedal_ceiling_bound_hi]`;
+  a transient (not-settled) pin does not move it; a saturated write (`|written| ≥ 0.999`) is
+  ignored by both learners, as today.
+- **Write-bias/ceiling mutual exclusion (Finding 3's regression test)**: a sustained, non-saturated
+  write against a simulated stop short of ±0.999 moves the ceiling, **not** `fc_write_bias.pedals`;
+  an ordinary unsaturated, un-pinned write (today's write-bias scenario, debug-2026-11-24c's own
+  fixture) still moves the bias, not the ceiling.
+- **Ease vs. cap-only**: with `pedal_ceiling_ease_accel_mps2` forced to 0 (ease disabled, rate-cap-
+  only behaviour), the replay scenario still loses yaw; with it at the shipped value, it does not —
+  isolates B's own contribution from A's.
+- **Terrain subordination**: a scenario where `terrain_binding` and the pedal-near-ceiling condition
+  are both true at once — `pedal_binding` stays `false`, the aircraft climbs for terrain, and the
+  pedal is left to pin at the true physical stop (the accepted edge case from section B, watched,
+  not solved).
+- **`F_eff` bound**: the ease stops demanding further descent once height reaches `F_eff +
+  pedal_no_height_margin_m`; `h_ref` never required below that floor by this mechanism alone.
+- **Speed-up resume**: once the disturbance and ceiling pressure clear, `v_ref` returns to `speed_
+  goal_mps` through the ordinary shaper with no step.
+- **E8, hover turn**: a commanded right hover turn under a simulated pedal margin shortage reaches
+  `pedal_turn_rate_floor_frac` of its nominal rate and completes (slower), never invoking the ease
+  (no `a_ref_h > 0`in this scenario) and never pinning past the ceiling.
+- **Harness hygiene**: new fields (`pedal_total`, `pedal_binding`, `fc_pedal_ceiling.*`) in the
+  extraction tuples and parity tests; `FlightControlState.pedal_binding` round-trips through
+  `from_dict`/`to_dict` in `aircraft-layer/tests/test_schema.py`; a body-layer unit test for `decide_
+  pedal_binding_speech`'s edge behaviour (rising-edge-only, `None`/`None` no-edge guard, mirroring
+  the existing `decide_flight_speech` test shape).
+
+### Flight card (SAU off per M4; stops off per the built sequence; branch named in the card)
+
+1. **The sortie-2 repeat**: from 160 km/h, "speed 50," hold heading, 30 s. Watch: sideslip stays
+   small (trace `aoss`), pedal moves within 1–2 s of any nose deviation, no backward overshoot.
+2. **Pedal-ceiling live check**: hold a hover heading change into a stiff crosswind or a deliberate
+   right turn until the trace shows `fc_pedal_binding = true`; confirm `fc_pedal_ceiling_positive`
+   settles near the probe's own −0.678-equivalent (0.678 in command domain) within a few seconds,
+   and does **not** drift while flying ordinarily unpinned.
+3. **No height to spare**: "speed 0" at 50 m AGL with the same disturbance as row 1. Watch for
+   "Unable to maintain hover." spoken once, and a forward acceleration toward ~60 km/h bounded by
+   the terrain grid — note whether it ever gets close enough to something ahead to be
+   uncomfortable (the accepted-risk edge case, not a pass/fail on its own).
+4. **Height to spare**: repeat row 3 at 300 m AGL — collective should ease and height should sag a
+   little rather than the aircraft accelerating at all (confirms the margin trigger, not the speed-
+   up, is what's firing first).
+5. **Hover turn**: a commanded 90° right turn at hover under a margin-starved pedal — note whether
+   it visibly slows and completes, versus pinning.
+6. **Hand-back near hover**: take controls back while Petrovich is using more pedal than the
+   stops-on cap allows. Confirm (not fix) Finding 5's accepted risk — note how it actually feels,
+   for the record, since the user declined the conditional mitigation.
+
+### Risks & Unknowns
+
+- **The learned ceiling could converge wrong if the "at ceiling" gate's margin is too tight or too
+  loose.** Too tight: ordinary near-trim flying near the seed value gets misread as "at the stop"
+  and both learners starve. Too loose: a transient high-pedal moment (a gust) gets treated as the
+  stop. `pedal_ceiling_margin` (0.05) is a first cut, watched on card row 2.
+- **The left-pedal ceiling is unmeasured with the stops off** (section A). The symmetric −0.678
+  seed may be wrong in either direction; the live learner self-corrects on the first flight that
+  genuinely pins left, but until then a left-yaw-correcting manoeuvre (unusual — most of this
+  amendment is about running out of *right* pedal) could ease collective on a wrong premise.
+- **Terrain-vs-pedal conflict is an accepted edge case, not a solved one** (section B, Finding 4,
+  the Terrain-subordination test). If a climb genuinely needed for terrain coincides with no pedal
+  margin, Petrovich climbs and lets the pedal pin at the true stop — the same category of accepted
+  risk as Finding 5's hand-back case, named here rather than silently built around.
+- **`pedal_ceiling_ease_accel_mps2` (0.5) and `pedal_recovery_speed_kmh` (60.0) are first-cut
+  numbers**, like every other constant in this amendment's lineage — refined from the card per the
+  project's standing posture, not claimed correct in advance.
+- **E1/E2 may not fully resolve** as a byproduct of the sideslip fix (section F) — flagged, not
+  silently absorbed; a residual pitch/speed-overshoot finding would be a separate, smaller follow-
+  up pass.
+- **SAU/M4 confound on the next live flight.** Sortie 2 itself was confounded by the M4 SAU-off
+  sequence not firing (a separate, already-identified bug, out of this amendment's scope) — the
+  card above assumes M4 is fixed before this amendment is flown; if not, the SAU heading channel's
+  own pedal-hydraulics interaction will muddy row 1 the same way it did sortie 2.
+
+### Second-order effect
+
+The pedal-ceiling/speed-up mechanism is the first place this project forces a *speed increase*
+against a lower commanded goal rather than only ever giving speed down for lift — the same
+direction BL-16 "Later — mode 1 hover" will eventually need for a deliberate departure-from-hover
+manoeuvre, and the U17 backlog item this amendment absorbs is formally closed by it (not deferred
+further). The live-corrected-ceiling pattern (seed from a measurement, correct from the observed
+pin, bounded, slow-tau) is now a second instance of exactly the shape `write_bias` already used —
+worth reaching for again rather than inventing a third shape the next time a DCS envelope limit
+turns out to be condition-dependent and unmeasurable in advance (the SPUU-52 density compensation
+itself is one candidate, if a future mission at very different altitude/OAT shows the 0.678 seed
+drifting materially).
+
+### Decisions Requiring User Input
+
+- **U23: Is `collective_ease_rate_near_rpm_warning`'s reuse (vs. a dedicated pedal-ceiling ease
+  constant) the right call?** Section B reuses the RPM-warning's existing ease rate for the vertical-
+  channel acceleration demand (`pedal_ceiling_ease_accel_mps2`, a new constant in different units,
+  but tuned first-cut to feel the same severity) rather than sharing the literal RPM-warning
+  constant end-to-end. — recommend: keep them as two constants in two unit-spaces (rate vs.
+  acceleration) with a shared *justification* rather than one shared literal; why: the RPM-warning
+  guard acts directly on `u_c_rate` (a lever rate), the pedal-ceiling guard acts on `a_ref_h` (a
+  vertical acceleration reference) — forcing them to share one literal number across two different
+  physical quantities would be a coincidence, not a real shared mechanism, and would silently
+  decouple the moment either is retuned.
+- **U24: `pedal_recovery_speed_kmh` = 60, or the pilot's measured band (50–70) as a range tied to
+  the aircraft's actual margin at the moment the trigger fires?** — recommend: the single value
+  (60) for this pass; why: a margin-tied formula is more "correct" but has no measured relationship
+  yet between pedal margin and the speed that restores it — the single value is what the card can
+  actually check and refine, consistent with every other first-cut constant in this plan's
+  lineage.
+- **U25: Should E8's hover-turn rate scaling (section C's `pedal_turn_rate_floor_frac`) ship in this
+  same batch, or wait for a flown hover-turn-under-margin case to justify it?** It is the one piece
+  of this amendment not directly evidenced by a flown failure (no sortie has yet reported a hover-
+  turn pedal exhaustion) — it answers a named player expectation (E8) rather than a measured defect.
+  — recommend: ship it now, cheaply, since it reuses the same `margin_frac` computation section B/C
+  already need and adds no new trigger surface; why: leaving a named expectation unanswered when the
+  mechanism to answer it is nearly free is worse than the small risk of an untested first-cut
+  constant (`pedal_turn_rate_floor_frac`), which the card's row 5 watches directly.
+
