@@ -210,3 +210,70 @@ Updated, with the reasoning recorded in each test's own docstring (not repeated 
   debugging before being traced to this (not a law bug — a scenario-construction gap specific to
   these new direct-state tests, which this file's own pre-existing closed-loop drivers already
   avoid by integrating `measured.psi_deg` every step).
+
+### Reviewer required fix 1 — the real-aircraft floor test (2026-11-28)
+
+`review-lv2-rework.md` required fix 1: no test proved the real, physically-simulated aircraft
+(`measured.h_m`) ever stays above the break floor in a long released break — the plan's own R2 test
+("a long released break (>= 30 s, toy plant sinking steadily)... the floor is never crossed") was
+never built. Added `TestLV2ReworkRealAircraftNeverCrossesTheFloor` to
+`aircraft-layer/tests/test_flight_control_law.py`, reusing `TestLV2ReworkReleaseCollectiveOffset`'s
+integrated-plant technique (collective deflection from trim drives `measured.w_mps`/`h_m`) through
+a full RELEASED -> RECOVERING cycle, with the bank/heading loop closed the same way
+`TestLv2ReworkRollOut` closes it, and checked against `measured.h_m` directly rather than
+`state.h_ref`. One-line notes added to `TestBreakHeightFloor` and `TestLV2BreakFloorIsBreakOnly`
+pointing at the new class, since their own driver never advances `measured.h_m` (per the reviewer's
+own finding) and extending those two adversarial, forced-goal scenarios to integrate a real plant
+would either be redundant with the new class or conflate two different concerns (the shaper's own
+`h_ref` overshoot vs. real-aircraft floor safety).
+
+**The pre-existing undamped toy plant (`TestLV2ReworkReleaseCollectiveOffset`'s own
+`w_dot = plant_w_gain * (u_c - trim)`) is numerically unstable past the point a break settles** — the
+reviewer's own note, confirmed directly: nothing opposes `w_mps` once the law's own feedback stops
+dominating, so a run long enough to reach RECOVERING and settle diverges. Fixed, for this new test
+class only, by adding a plain `1/s` decay term on `w_mps` (`plant_w_damping`, not a measured
+aerodynamic value — same posture as every other toy-plant gain in this file). Confirmed (during
+implementation, via a standalone `luajit` probe, not committed as a test) that the findings below
+reproduce across 0.1/0.15/0.2/0.3 alike, so the exact damping value is not doing the work.
+
+**Finding: a break entered with an already-developed sink at a low-margin entry CAN cross the
+floor.** This is a design gap, flagged for Architect, **not patched in this pass** — per this
+task's own instruction. Measured directly:
+
+| entry AGL | floor | margin at entry | speed | initial `w_mps` | damping | min margin reached |
+|---|---|---|---|---|---|---|
+| 300 m | 200 m | 100 m | 220 km/h | 0 (none) | 0.15 | +22.6 m (never crosses; `t_settled` ~34 s) |
+| 70 m | 40 m | 30 m | 150 km/h | 0 (none) | 0.1 | +20.8 m (never crosses) |
+| 70 m | 40 m | 30 m | 220 km/h | **−8 m/s** | 0.1 | **−7.8 m** (crosses) |
+| 70 m | 40 m | 30 m | 220 km/h | −6 m/s | 0.1 | +1.2 m (does not cross — close) |
+| 70 m | 40 m | 30 m | 220 km/h | −10 m/s | 0.1 | **−22.5 m** (crosses, worse) |
+| 70 m | 40 m | 30 m | 150 km/h | −8 m/s | 0.1 | **−8.0 m** (crosses; speed is not the lever) |
+| 70 m | 40 m | 30 m | 220 km/h | −8 m/s | 0.2 / 0.3 | **−7.5 m / −7.1 m** (crosses regardless of damping) |
+| 250 m | 150 m | 100 m | 220 km/h | −10 m/s | 0.1 | +3.7 m (does not cross — more margin absorbs it) |
+
+A no-sink low-margin entry (row 2) and a developed-sink generous-margin entry (never tried past
+the 250 m/−10 m/s row, which stayed clear by only 3.7 m) do **not**, by themselves, cross the
+floor — it is the combination (low margin AND an already-established sink at the instant the break
+is commanded) that does, and the crossing is present across the full damping sweep and both test
+speeds, so it is not an artifact of the test plant's own damping choice.
+
+**The mechanism, traced frame-by-frame** (70 m entry, 220 km/h, `w_mps = -8.0` at take, damping
+0.1): `break_release` collapses from ~0.86 to 0 by t ~= 4 s as the sink-widened band saturates
+almost immediately (the margin is already shrinking at 8 m/s from the first frame, not building up
+from rest the way the no-sink scenarios do) — this is D.1 working as designed, handing control back
+to the ordinary, height-tracking `a_u_d` well before the margin itself exhausts. Collective rises
+toward ~0.29 above trim, nowhere near saturation (`collective_enabled`'s own ±1 bound) — **this is
+not a collective-authority ceiling.** But the real aircraft's own inertia (the plant's finite
+vertical acceleration per unit of collective, same gain `TestLV2ReworkReleaseCollectiveOffset`
+already uses) means several more seconds of continuing, decelerating sink before `w_mps` actually
+crosses zero — by which point the 30 m margin available at the moment the break was commanded has
+already been spent. This is the reviewer's own suspected mechanism (`a_u_d_ordinary`'s
+`k_alt_error * (h_ref - measured.h_m)` term, once `h_ref` has itself overshot below the floor,
+pushing MORE descent rather than less) made concrete through a scenario rather than reasoned about
+from the diff — though the probe above shows the ordinary-tracking handoff itself (not necessarily
+`h_ref`'s own overshoot) is sufficient to produce the crossing; distinguishing the two would need a
+further probe this task did not run.
+
+Committed as `test_a_developed_sink_at_a_low_margin_entry_crosses_the_floor`,
+`xfail(strict=True)` — if a future fix makes it pass, that is the signal to update this entry, not
+to delete the test.
