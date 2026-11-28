@@ -137,20 +137,34 @@ local PROFILE = {
     phi_ff_min_scale = 0.3,
     k_collective_speed_give = 0.1,
     collective_speed_give_max_a_f_d_mps2 = 3.0,
-    -- LV-2 amendment (`plans/flight-lift-vector/plan.md`, "LV-2
-    -- amendment (2026-11-27)") -- shipped values (`flight_profile.lua`),
-    -- not placeholders: every pre-existing break scenario in this file
-    -- (`TestBreakTurnChannel`, `TestBreakHeightFloor`) reaches a bank
-    -- well under 60 deg and a floor well below 200.0 m, so these do not
-    -- change any pre-existing assertion -- confirmed by running the
-    -- suite with these added, not assumed.
-    break_max_bank_deg = 60.0,
+    -- LV-2 amendment/LV-2 rework (`plans/flight-lift-vector/plan.md`)
+    -- -- shipped values (`flight_profile.lua`), not placeholders: every
+    -- pre-existing break scenario in this file (`TestBreakTurnChannel`,
+    -- `TestBreakHeightFloor`) reaches a bank well under this cap and a
+    -- floor well below 200.0 m, so these do not change any pre-existing
+    -- assertion -- confirmed by running the suite with these added, not
+    -- assumed. LV-2 rework (2026-11-28): 60 -> 30 deg, matching the
+    -- shipped profile's own superseding comment.
+    break_max_bank_deg = 30.0,
     break_height_give_band_m = 30.0,
     -- LV-2 fix pass (review-lv2.md required fix 1) -- break-only
     -- shaper bandwidth so `break_max_bank_deg`'s own cap, above, is
     -- actually reached. Shipped value (`flight_profile.lua`), not a
     -- placeholder.
     break_omega_heading = 1.0,
+    -- LV-2 rework (2026-11-28, `plans/flight-lift-vector/plan.md`,
+    -- "LV-2 rework amendment"/"BE6 amendment") -- shipped values
+    -- (`flight_profile.lua`), not placeholders, same posture as the
+    -- break fields above. Needed so `law_update`'s new D.1/D.3/D.4a
+    -- terms do not read a `nil` field on every pre-existing break
+    -- scenario in this file (none of which exercises a break-only
+    -- regime narrowly enough to need a different value here).
+    break_recovery_lead_s = 4.0,
+    break_collective_drop_frac = 0.25,
+    break_drop_speed_scale_min = 0.5,
+    break_drop_speed_low_kmh = 110.0,
+    break_drop_speed_high_kmh = 180.0,
+    k_phi_recovery_ease = 0.1,
     k_lift_ff = 0.05,
     k_collective = 0.08,
     theta_min_deg = -15.0,
@@ -699,16 +713,25 @@ class TestBreakTurnChannel:
     (`break_max_bank_deg`) relied on this same shaper to ever reach it
     and, as first shipped, almost never did (the finding that drove the
     fix pass). With the fix (a break-only shaper bandwidth, `break_
-    omega_heading` = 1.0), this file's own run now measures ~60 deg at
-    150 km/h and ~64 deg at 220 km/h -- close to the plan's own 60-80 deg
-    window, since the break now actually flies to its own bank cap (60
-    deg) rather than being held well under it by an unrelated shaper
-    slowness; the margin above 60 is `phi_i`'s own unclamped growth
-    (the plan's own named Risk: "Integrator windup in `phi_i`...
-    deliberately not fixed this batch"), still present and still
-    unaddressed. These tests assert the qualitative properties Decision
-    27 promises (steeper than an ordinary turn, converges, settling
-    clears the override), not an exact figure."""
+    omega_heading` = 1.0), the break now actually flies to its own bank
+    cap rather than being held well under it by an unrelated shaper
+    slowness.
+
+    **Superseded again by the LV-2 rework (2026-11-28)**: `break_max_
+    bank_deg` 60 -> 30 deg (the first LV-2 card flew and failed at 60
+    -- `docs/acceptance/2026-11-28-sortie-feedback.md`). At 30 deg this
+    file's own run now measures ~33.7 deg at BOTH 150 and 220 km/h --
+    the cap binds at both speeds (unlike at 60, where it bound more
+    loosely at higher speed), so "higher speed -> more bank" no longer
+    differentiates; what the toy plant now confirms instead is section
+    B's own point: the bank target is fixed at 30 deg regardless of
+    speed or margin, full stop. The margin above 30 is `phi_i`'s own
+    unclamped growth (the plan's own named Risk: "Integrator windup in
+    `phi_i`... deliberately not fixed this batch"), still present and
+    still unaddressed. These tests assert the qualitative properties
+    Decision 27/section B promise (steeper than an ordinary turn,
+    converges, settling clears the override, fixed regardless of
+    speed), not an exact figure."""
 
     def test_150_kmh_break_is_much_steeper_than_an_ordinary_turn_and_settles(
         self,
@@ -722,17 +745,24 @@ class TestBreakTurnChannel:
         lines = _run(driver)
         max_bank, in_band, rate_override = lines
         # Well past the ordinary 20 deg turn-bank ceiling (LIMITS'
-        # max_turn_bank_deg) -- "steep bank in any case."
-        assert float(max_bank) > 35.0
+        # max_turn_bank_deg) -- "steep bank in any case." LV-2 rework:
+        # the cap is now 30 deg, so the threshold is lowered from the
+        # pre-rework 35 to 25 -- still well past the ordinary ceiling.
+        assert float(max_bank) > 25.0
         assert in_band == "true"
         # Settling clears the override (Decision 27's own "settling
         # clears it") -- by the time the break is in band, it is `nil`.
         assert rate_override == "nil"
 
-    def test_220_kmh_break_is_steeper_than_150_kmh(self) -> None:
-        """Higher cruise IAS -> more bank for the same commanded rate
-        (`atan(V_t*r/g)` grows with `V_t`) -- the one directional claim
-        the toy plant can confirm without pinning an exact figure."""
+    def test_220_kmh_break_reaches_the_same_fixed_bank_cap_as_150_kmh(self) -> None:
+        """LV-2 rework, section B: "the bank target is 30 deg whenever
+        a break is active, full stop" -- not scaled by speed (unlike
+        the pre-rework design, where the bank cap bound more loosely at
+        higher speed, so a higher commanded speed flew to a deeper bank
+        for the same 40 deg/s rate). Both speeds now reach the same
+        fixed cap -- the toy plant's own confirmation that the cap is
+        not speed-dependent, the opposite of what this test asserted
+        pre-rework."""
         driver_150 = _BREAK_PLANT_DRIVER.format(
             measured=_measured(psi_deg=0.0, ias_mps=150.0 / 3.6, v_t_mps=150.0 / 3.6),
             goal=90.0,
@@ -747,7 +777,12 @@ class TestBreakTurnChannel:
         )
         max_bank_150 = float(_run(driver_150)[0])
         max_bank_220 = float(_run(driver_220)[0])
-        assert max_bank_220 > max_bank_150
+        assert abs(max_bank_220 - max_bank_150) < 1.0
+        # Both well past the ordinary 20 deg ceiling, close to the 30
+        # deg break cap (the margin above it is `phi_i`'s own
+        # unclamped windup, named in the class docstring).
+        assert max_bank_150 > 25.0
+        assert max_bank_220 > 25.0
 
     def test_break_right_is_the_mirror_of_break_left(self) -> None:
         """A negative rate (break left, sign convention from `crew_
@@ -830,9 +865,26 @@ class TestBreakHeightFloor:
     """Mode-1 batch, Decision 29 -- while a break's rate override is
     active, the shaper's effective altitude target is floored at
     `max(floor_agl_m, entry_h - break_max_height_loss_m)`; the stored
-    `alt_goal_m` itself is never moved (a break never writes it)."""
+    `alt_goal_m` itself is never moved while the break is active (a
+    break never writes it mid-manoeuvre -- only the settling-clear
+    rewrites it, section E below).
 
-    def test_h_ref_never_chases_below_the_break_floor_while_the_override_is_set(
+    LV-2 rework (2026-11-28), section D.2 -- updated for the attitude
+    manoeuvre: away from the floor (height to spare, `break_release =
+    1`), `a_u_d` is blended to 0 so the vertical loop no longer fights
+    to hold the shaper's own sinking reference -- the collective-
+    saturation side effect that used to cap `|w_ref|` (via the power
+    governor, `collective_was_floored`) and incidentally kept `h_ref`
+    from ever overshooting the floor no longer engages for a RELEASED
+    break. `h_ref` CAN now transiently overshoot the break floor before
+    the near-floor recovery (`a_u_d` un-blending back toward ordinary
+    as `break_release` falls) arrests and reverses it -- measured below
+    at ~17 m for this scenario's extreme forced goal (alt_goal_m = 0,
+    100 m below the floor). The floor is still the thing `h_ref`
+    converges to; it is no longer collective-saturation-protected from
+    a transient undershoot on the way there."""
+
+    def test_h_ref_overshoots_the_break_floor_transiently_then_converges_to_it(
         self,
     ) -> None:
         driver = """
@@ -844,24 +896,38 @@ state.alt_goal_m = 0.0
 state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
 local dt = 0.05
 local min_h_ref = state.h_ref
-for i = 1, 400 do
+for i = 1, 3000 do
     state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
     if state.h_ref < min_h_ref then min_h_ref = state.h_ref end
 end
 print(string.format("%.6f", min_h_ref))
+print(string.format("%.6f", state.h_ref))
 print(string.format("%.6f", state.alt_goal_m))
 """.replace("{measured}", _measured(h_m=300.0))
         lines = _run(driver)
-        min_h_ref, alt_goal_m = lines
+        min_h_ref = float(lines[0])
+        final_h_ref = float(lines[1])
+        alt_goal_m = float(lines[2])
         # floor = max(floor_agl_m, entry_h - break_max_height_loss_m)
         # = max(0.0, 300 - 100) = 200.0 (LIMITS' own defaults above).
-        assert float(min_h_ref) >= 200.0 - 1e-6
-        # The break never rewrote the stored goal itself.
+        # The overshoot is bounded (measured, not derived) -- well short
+        # of a free-fall toward the forced 0.0 goal, and `h_ref` settles
+        # exactly on the floor by the end of this window, not below it.
+        assert 150.0 <= min_h_ref < 200.0 - 1e-6
+        assert abs(final_h_ref - 200.0) < 1e-3
+        # The break never rewrote the stored goal itself while active.
         assert float(alt_goal_m) == 0.0
 
-    def test_chases_the_real_goal_again_once_the_break_settles(self) -> None:
-        """Once the break settles (B3's own clearing), the floor stops
-        applying and `h_ref` is free to continue toward `alt_goal_m`."""
+    def test_floor_stops_applying_once_the_break_settles(self) -> None:
+        """Once the break settles (the heading goal is reached), the
+        break floor stops applying -- confirmed directly against
+        `break_floor`'s own gating condition (`rate_override_deg_s`),
+        not by chasing a numeric height target: LV-2 rework section E
+        (below) means the settling frame ALSO rewrites `alt_goal_m` to
+        the height just reached, so "free to chase the old goal again"
+        (this test's pre-rework premise, superseded by Decision 29
+        REVISED) no longer holds -- `TestLv2ReworkRollOut` below is
+        where that rewrite is tested directly."""
         driver = """
 local measured = {measured}
 local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, nil, PROFILE)
@@ -887,14 +953,10 @@ for i = 1, 3000 do
     measured.r_deg_s = r
 end
 print(tostring(state.rate_override_deg_s))
-print(string.format("%.6f", state.h_ref))
 """.replace("{measured}", _measured(h_m=300.0, psi_deg=0.0))
         lines = _run(driver)
-        rate_override, final_h_ref = lines
+        (rate_override,) = lines
         assert rate_override == "nil"
-        # Free to chase the real (0.0) goal again, well below the
-        # break floor (200.0) that applied while it was active.
-        assert float(final_h_ref) < 200.0
 
 
 class TestRotorEnvelopeGuards:
@@ -2740,11 +2802,17 @@ class TestLV2BreakBankRateCap:
     docstring, updated) -- this class's seeded-`r_ref` technique still
     isolates the one-frame clamp cleanly and needs no change, it is
     simply no longer the *only* way to observe the cap. Uses the
-    shipped `flight_profile.lua` (`break_max_bank_deg` = 60.0,
-    `break_omega_heading` = 1.0) via `dofile`, per `feedback_toy_plant_
+    shipped `flight_profile.lua` via `dofile`, per `feedback_toy_plant_
     test_profile_must_match_shipped_values.md` -- this amendment's own
     first-cut numbers are exactly what the cap/no-cap split below
-    depends on."""
+    depends on.
+
+    LV-2 rework (2026-11-28): `break_max_bank_deg` 60 -> 30 deg. At 30
+    deg the bank-derived rate is lower at any given speed than it was
+    at 60 (`g*tan(bank)/v` falls with a smaller bank), so the cap now
+    binds at a much lower speed threshold -- the "does not bind" speed
+    below is re-picked near hover (15 km/h) rather than the old 70
+    km/h, which the 30 deg cap now binds well below."""
 
     @staticmethod
     def _rate_after_one_break_frame(kmh: float) -> tuple[float, float]:
@@ -2773,7 +2841,7 @@ print(string.format("%.9f", expected_bank_cap_rate))
         self,
     ) -> None:
         """At 250 km/h the bank-derived rate for `break_max_bank_deg`
-        (60 deg) is ~14 deg/s -- well under both the override's own 40
+        (30 deg, LV-2 rework) is well under both the override's own 40
         deg/s ceiling and the seeded 38 deg/s -- so the one-frame clamp
         pulls `r_ref` down to exactly that bank-derived value,
         regardless of the heading-error term's own sign/magnitude this
@@ -2782,14 +2850,20 @@ print(string.format("%.9f", expected_bank_cap_rate))
         assert expected_cap < 40.0  # confirms the bank cap is the binding one
         assert abs(r_after - expected_cap) < 1e-6
 
-    def test_cap_does_not_bind_below_88_kmh_leaving_the_rate_free_to_move(
+    def test_cap_does_not_bind_near_hover_leaving_the_rate_free_to_move(
         self,
     ) -> None:
-        """At 70 km/h, a bare 40 deg/s needs only ~50 deg of bank --
-        under `break_max_bank_deg` (60) -- so the bank cap exceeds the
-        override's own 40 deg/s ceiling and never binds; the seeded 38
-        deg/s is left to the ordinary heading-error dynamics, not
-        clamped toward either ceiling in one frame.
+        """At 15 km/h, a bare 40 deg/s needs only ~16 deg of bank --
+        under `break_max_bank_deg` (30, LV-2 rework) -- so the bank cap
+        exceeds the override's own 40 deg/s ceiling and never binds;
+        the seeded 38 deg/s is left to the ordinary heading-error
+        dynamics, not clamped toward either ceiling in one frame.
+
+        LV-2 rework (2026-11-28): re-picked near hover (was 70 km/h,
+        superseded) -- at 30 deg the bank-derived rate is lower at any
+        given speed than it was at the old 60 deg cap (`g*tan(bank)/v`
+        falls with a smaller bank), so the speed at which the cap stops
+        binding is now much lower.
 
         LV-2 fix pass (review-lv2.md required fix 1): before
         `break_omega_heading` existed, the heading-mode shaper's own
@@ -2803,14 +2877,16 @@ print(string.format("%.9f", expected_bank_cap_rate))
         under the 20 deg/s^2 roll-in accel limit) one-frame step,
         landing strictly between the seeded rate and the override
         ceiling (40), never equal to either ceiling -- the "not hard-
-        clamped" property this test actually names."""
-        r_after, expected_cap = self._rate_after_one_break_frame(70.0)
+        clamped" property this test actually names. Independent of
+        speed (the shaper step itself reads no `v_t`), so unaffected by
+        the bank cap's own value change."""
+        r_after, expected_cap = self._rate_after_one_break_frame(15.0)
         assert (
             expected_cap > 40.0
         )  # bank cap would allow MORE than the override ceiling
         # Moved toward the goal by the shaper's own (unclamped) pull,
-        # not slammed to either ceiling (40 deg/s override, ~50 deg/s
-        # bank cap).
+        # not slammed to either ceiling (40 deg/s override, ~78 deg/s
+        # bank cap at this speed).
         assert 38.0 < r_after < 40.0
         assert abs(r_after - 38.7) < 1e-6  # 38 + (90 - 2*38) * 0.05
 
@@ -2830,7 +2906,23 @@ class TestLV2HeightGivesFirst:
     names, standing in for a break roll-in's own collective-rate lag.
     Shipped `flight_profile.lua` values throughout (`dofile`), since the
     30 m band and the 0.1/0.5 feed-forward gains below are what this
-    amendment's own numbers depend on."""
+    amendment's own numbers depend on.
+
+    **Superseded in part by the LV-2 rework (2026-11-28), section D.2**:
+    section C's own mechanism (`effective_shortfall = shortfall * (1 -
+    height_available_frac)`) is KEPT, formula unchanged, now gated by
+    `break_release` (D.4) rather than a second, independently-computed
+    margin fraction -- `test_near_the_break_floor_engages_at_pre_
+    amendment_strength` below is untouched by the rework (at `break_
+    release = 0`, `a_u_d` is the full ordinary value, same as before).
+    But with height to spare (`break_release = 1`), `a_u_d` is now
+    blended all the way to 0 (D.2) -- there is no climb/descent demand
+    left for the vertical loop to chase at all, so the large `alt_m`
+    this scenario commands no longer drives a real collective-rate
+    shortfall in the first place (the rotor-RPM-warning guard this
+    scenario forces has nothing to ease, since nothing is asking
+    collective to rise). `test_height_to_spare_suppresses_pitch_back_
+    and_bank_easing` below is rewritten for this stronger property."""
 
     @staticmethod
     def _run_scenario(
@@ -2866,14 +2958,41 @@ end
     def test_height_to_spare_suppresses_pitch_back_and_bank_easing(self) -> None:
         """Entry height 150 m: `break_floor = max(50, 150-100) = 50`, so
         `height_margin_m = 100` -- ten times `break_height_give_band_m`
-        (30) -- so `height_available_frac` saturates at 1 and `effective_
-        shortfall` is driven to (near) zero even though the raw
-        `shortfall` this guard produces is large (~0.49)."""
+        (30) -- so `break_release` saturates at 1, and `effective_
+        shortfall` (section D.4, now reading `break_release` directly)
+        is driven to (near) zero regardless of the raw `shortfall`.
+
+        LV-2 rework (2026-11-28), section D.2: with `break_release = 1`,
+        `a_u_d` is blended all the way to 0 -- there is no climb/descent
+        demand for the vertical loop to chase, so the large `alt_m`
+        this scenario commands (500 m above entry) no longer drives
+        collective toward saturation (pre-rework, the nominal rate was
+        strongly positive; now it is near zero). The rotor-RPM-warning
+        guard (`rotor_rpm_pct` 80, below `rotor_rpm_warning_pct` 88)
+        still forces an UNCONDITIONAL ease (`collective_ease_rate_
+        near_rpm_warning`, -0.3) regardless of demand -- raw `shortfall`
+        measures that forced deviation from the (now near-zero) nominal
+        rate, so it is smaller than the pre-rework figure (~0.49) but
+        still nonzero (~0.3), not the literal zero a first reading of
+        "no climb demand" might suggest. What actually reaches (near)
+        zero is `effective_shortfall` -- the same D.4 mechanism as
+        before, now gated by `break_release` directly."""
         rows = self._run_scenario(entry_h_m=150.0, steps=10)
         for shortfall, effective, theta_i, _phi_d in rows:
-            assert shortfall > 0.3  # the guard really is producing a shortfall
+            # 0.0 on the very first frame (the guard's effect has not
+            # yet diverged `u_c_rate` from `u_c_rate_nominal`), settling
+            # to ~0.3 from the second frame on -- measured
+            # (`test_near_the_break_floor_engages_at_pre_amendment_
+            # strength` below shows the near-floor case at ~0.49) --
+            # smaller because there is no climb demand to add to the
+            # RPM-warning guard's own forced ease, but still produced by
+            # that guard alone, never the literal zero a first reading
+            # of "no climb demand" might suggest.
+            assert 0.0 <= shortfall < 0.4
             assert effective < 1e-6
             assert theta_i == 0.0  # theta_speed_give never engages
+        # The guard's own effect does persist past the first frame.
+        assert rows[-1][0] > 0.2
 
     def test_near_the_break_floor_engages_at_pre_amendment_strength(self) -> None:
         """Entry height 40 m (this file's own `LIMITS.floor_agl_m`,
@@ -2921,9 +3040,22 @@ class TestLV2BreakFloorIsBreakOnly:
     number is -- the technique below (previously forcing `alt_goal_m`
     low directly) is updated to a barometric goal for exactly that
     reason: under M3 an explicit low AGL goal would instead PULL `f_eff`
-    down with it (U18), defeating the point of this probe."""
+    down with it (U18), defeating the point of this probe.
 
-    def test_break_floor_converges_near_f_eff_not_the_entry_height_loss_budget(
+    **LV-2 rework (2026-11-28), section D.2**: away from the floor
+    (height to spare), `a_u_d` is blended toward 0, so the vertical
+    loop no longer fights to hold the shaper's own sinking reference --
+    the collective-saturation side effect that used to bound `|w_ref|`
+    via the M3 power governor no longer engages while released, and
+    `h_ref` transiently overshoots the floor before the near-floor
+    recovery (`a_u_d` un-blending as `break_release` falls) arrests and
+    reverses it -- the same property `TestBreakHeightFloor` measures,
+    here against `f_eff` (the M3 floor) rather than the entry-height-
+    loss budget. The floor is still what `h_ref` converges to; it is no
+    longer collective-saturation-protected from a transient undershoot
+    on the way there."""
+
+    def test_break_floor_overshoots_f_eff_transiently_then_converges_to_it(
         self,
     ) -> None:
         driver = """
@@ -2939,17 +3071,16 @@ state.alt_goal_m = -10000.0
 state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
 local dt = 0.05
 local min_h_ref = state.h_ref
--- 1200 steps (60 s model time), not 400 -- the M3 power governor
--- (section C) bounds the descent rate to `measured.w_mps +-
--- w_ref_lead_max_mps` once collective bottoms at -1 (this static
--- `measured` table never updates, so that bound is a fixed -2 m/s),
--- slower than the old hard `max_climb_vs_mps` cap (5 m/s) this probe
--- was originally timed against -- 80 m (120 -> 40) at 2 m/s needs 40 s.
-for i = 1, 1200 do
+-- 3000 steps (150 s model time) -- long enough for the LV-2 rework's
+-- own transient overshoot (D.2) to fully arrest and converge, not
+-- just the old 1200-step window the power-governor-bounded descent
+-- needed.
+for i = 1, 3000 do
     state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
     if state.h_ref < min_h_ref then min_h_ref = state.h_ref end
 end
 print(string.format("%.6f", min_h_ref))
+print(string.format("%.6f", state.h_ref))
 """.replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
             "{measured}",
             _measured(
@@ -2961,11 +3092,14 @@ print(string.format("%.6f", min_h_ref))
         )
         lines = _run(driver)
         min_h_ref = float(lines[0])
+        final_h_ref = float(lines[1])
         # `f_eff` (`LIMITS.floor_agl_m`, 40) exceeds the entry-height-
         # loss budget (120 - 100 = 20), so `f_eff` itself is what the
-        # break floor converges to, not the loss budget.
-        assert min_h_ref >= 40.0 - 1e-6
-        assert min_h_ref < 45.0
+        # break floor converges to, not the loss budget. The overshoot
+        # below it is bounded (measured, not derived) -- well short of
+        # a free-fall toward the forced -10000 baro goal.
+        assert 20.0 <= min_h_ref < 40.0 - 1e-6
+        assert abs(final_h_ref - 40.0) < 1e-3
 
 
 #: LV-2 fix pass (review-lv2.md required fix 1) -- the real closed-loop
@@ -3028,23 +3162,35 @@ class TestLV2BreakShaperBandwidth:
     through the REAL heading error, not a seeded `r_ref`
     (`TestLV2BreakBankRateCap`'s own technique, still valid for
     isolating the one-frame clamp, but no longer the only way to
-    observe the cap). Uses the shipped `flight_profile.lua` (`break_
-    omega_heading` = 1.0, `break_max_bank_deg` = 60.0) via `dofile`.
+    observe the cap). Uses the shipped `flight_profile.lua` via
+    `dofile`.
 
     **Known, measured residual -- said here, not hidden**: because the
     real bank cannot reverse instantly once the shaper starts
     decelerating, the real (lagged) heading overshoots the break's own
     target once the break flies fast enough for the cap to matter --
     `break_omega_heading`'s own comment in `flight_profile.lua` carries
-    the measured figures (~5.4-5.5 deg for a 90 deg break, ~7-10 deg for
-    a 180 deg break-away, at 120/180/250 km/h) and the reasoning (a
-    property of flying the turn faster, not a defect this fix pass's
-    zeta=1 shaper introduces -- the SHAPER's own reference, `r_ref`/
-    `psi_ref`, is still critically damped and overshoots nothing; the
-    toy plant's own bank lag is what overshoots). The bound these tests
-    assert (15 deg, well above the measured figures) is deliberately
-    generous -- it exists to catch a regression toward unbounded
-    ringing, not to re-assert the measured number as a magic constant."""
+    the measured figures and the reasoning (a property of flying the
+    turn faster, not a defect this fix pass's zeta=1 shaper introduces
+    -- the SHAPER's own reference, `r_ref`/`psi_ref`, is still
+    critically damped and overshoots nothing; the toy plant's own bank
+    lag is what overshoots). The bound these tests assert (15 deg, well
+    above the measured figures) is deliberately generous -- it exists
+    to catch a regression toward unbounded ringing, not to re-assert
+    the measured number as a magic constant.
+
+    **LV-2 rework (2026-11-28)**: `break_max_bank_deg` 60 -> 30 deg.
+    Measured at the shipped values: `max_bank` now settles at ~33.7 deg
+    (the cap plus `phi_i`'s own known windup margin) at ALL three card
+    speeds -- unlike at 60 deg, where the cap bound more loosely at
+    higher speed (`TestBreakTurnChannel`'s own "steeper at higher
+    speed" property, now superseded) -- and the overshoot above the
+    target shrinks with speed (~5.4/3.9/2.9 deg at 120/180/250 km/h,
+    vs. the pre-rework ~5.4-5.5/~7-10 deg at 120-250/180 break-away).
+    `t90_break` is still faster than an ordinary turn at every speed,
+    though the margin narrows (now ~0.61-0.65x `t90_ordinary`, not the
+    pre-rework <0.5x -- a shallower bank at the same override ceiling
+    takes a little longer to reach 90% of a smaller total turn)."""
 
     @staticmethod
     def _run_closed_loop(
@@ -3069,27 +3215,31 @@ class TestLV2BreakShaperBandwidth:
         return float(max_bank), float(overshoot), float(t90), int(crossings)
 
     @pytest.mark.parametrize(
-        "kmh,expected_cap", [(120.0, 29.2), (180.0, 19.5), (250.0, 14.0)]
+        "kmh,expected_cap", [(120.0, 9.7), (180.0, 6.5), (250.0, 4.7)]
     )
     def test_cap_binds_through_the_real_heading_error_not_a_seeded_r_ref(
         self, kmh: float, expected_cap: float
     ) -> None:
         """At each card speed the break reaches a bank close to `break_
-        max_bank_deg` (60 deg) -- not the ~22-23 deg an ordinary turn's
-        own `max_turn_bank_deg` (20) would cap it at, and nowhere near
-        the pre-fix finding (review-lv2.md: "peak rate ~9.95 deg/s at
-        every speed", which kinematically never gets past ~30-51 deg of
-        bank). `expected_cap` (the bank-derived rate the hard clamp
-        would allow) is informational here, confirming which ceiling is
-        in play at this speed -- the assertion is on the bank actually
-        reached."""
+        max_bank_deg` (30 deg, LV-2 rework) -- not the ~22-23 deg an
+        ordinary turn's own `max_turn_bank_deg` (20) would cap it at,
+        and nowhere near the pre-fix finding (review-lv2.md: "peak rate
+        ~9.95 deg/s at every speed", which kinematically never gets
+        past ~30-51 deg of bank). `expected_cap` (the bank-derived rate
+        the hard clamp would allow, module header's own 9.7/6.5/4.7
+        deg/s at 120/180/250 km/h) is informational here, confirming
+        which ceiling is in play at this speed -- the assertion is on
+        the bank actually reached, which the rework now settles at the
+        SAME figure (~33.7 deg, the cap plus `phi_i`'s own windup
+        margin) at every one of these speeds, unlike the pre-rework 60
+        deg cap (which bound more loosely at higher speed)."""
         max_bank, _overshoot, _t90, _crossings = self._run_closed_loop(
             kmh, goal_deg=90.0, rate=40.0, target=90.0
         )
         assert (
-            max_bank > 55.0
-        )  # close to the 60 deg cap, not the 20 deg ordinary ceiling
-        assert max_bank < 70.0  # not runaway past the cap plus phi_i's own known margin
+            max_bank > 25.0
+        )  # close to the 30 deg cap, past the 20 deg ordinary ceiling
+        assert max_bank < 45.0  # not runaway past the cap plus phi_i's own known margin
 
     @pytest.mark.parametrize("kmh", [120.0, 180.0, 250.0])
     def test_break_is_faster_than_an_ordinary_turn_at_the_same_speed(
@@ -3100,7 +3250,14 @@ class TestLV2BreakShaperBandwidth:
         a break than for an ordinary heading change at the same speed,
         at every card speed (review-lv2.md's own finding was that this
         was NOT true as first shipped, both reaching the same ~10 deg/s
-        shaper-limited peak)."""
+        shaper-limited peak).
+
+        LV-2 rework (2026-11-28): the margin narrows from the pre-
+        rework <0.5x `t90_ordinary` to ~0.61-0.65x, measured -- a
+        shallower 30 deg bank at the same 40 deg/s override ceiling
+        takes a little longer to reach 90% of the (smaller) turn than
+        the old 60 deg cap did, but the break is still clearly faster
+        at every card speed."""
         _max_bank_break, _overshoot, t90_break, _crossings = self._run_closed_loop(
             kmh, goal_deg=90.0, rate=40.0, target=90.0
         )
@@ -3109,7 +3266,9 @@ class TestLV2BreakShaperBandwidth:
         )
         assert t90_break > 0.0
         assert t90_ordinary > 0.0
-        assert t90_break < 0.5 * t90_ordinary
+        # LV-2 rework: 0.5 -> 0.75 (measured ~0.61-0.65 at these three
+        # speeds, see the class docstring).
+        assert t90_break < 0.75 * t90_ordinary
 
     @pytest.mark.parametrize("kmh", [120.0, 180.0, 250.0])
     def test_90_degree_break_settles_with_no_sustained_oscillation(
@@ -4390,6 +4549,662 @@ print(string.format("%.9f", next_state.w_ref))
         shaper's own small per-step correction moves it)."""
         w_ref = self._w_ref_after_one_step(terrain_return=False)
         assert w_ref < -40.0
+
+
+class TestLV2ReworkBankAndLiftLength:
+    """LV-2 rework amendment (2026-11-28, `plans/flight-lift-vector/
+    plan.md`) -- section B/D.2. "Bank cap, three card speeds": steady-
+    state bank settles at 30 deg, not 60 (confirmed separately, closed
+    loop, by `TestLV2BreakShaperBandwidth`); here, the LIFT LENGTH the
+    law actually asks for once the turn settles is read directly from
+    `dbg_a_f_d`/`dbg_a_r_d`/`dbg_a_u_d` (via the exported `law_lift_
+    length_g`, the same formula `law_update` itself uses) -- `n_d`
+    should settle at `1/cos(30 deg) ~= 1.1547` away from the floor
+    (height to spare, `break_release = 1`, so `a_u_d` is blended to 0
+    and contributes nothing extra to the length)."""
+
+    @staticmethod
+    def _n_d_at_settle(kmh: float, steps: int = 100) -> float:
+        # `steps = 100` (5 s) -- the mid-turn PLATEAU, not the final
+        # settled-to-heading state: a 90 deg break reaches its target
+        # and the critically-damped shaper decelerates well before 400
+        # steps, which is what the plan's own "n_d at settle" means
+        # (the lift length the law holds for most of the turn), not the
+        # asymptotic n_d = 1 once the break is over. Confirmed by
+        # tracing `n_d` across the whole window: it plateaus at ~1.156
+        # from roughly step 40 and does not start decaying until the
+        # heading error collapses past step 160 (120 km/h; the other
+        # two card speeds plateau identically at 100 steps).
+        driver = (
+            """
+local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = {alt_m} }, PROFILE)
+state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
+local dt = 0.05
+for i = 1, {steps} do
+    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
+    -- Close the heading loop (open-loop integrate the law's own
+    -- commanded rate into `measured.psi_deg`) -- without this, `psi_
+    -- deg` never moves, the heading-error term `k_heading_track *
+    -- (psi_ref - measured.psi_deg)` never collapses to ~0, and `r_d`
+    -- (hence `a_r_d`/`n_d`) settles on a permanently-inflated value
+    -- that is an artifact of this open-loop test, not the law.
+    measured.psi_deg = (measured.psi_deg + state.dbg_r_d * dt) % 360.0
+end
+local n_d = flight_control.law_lift_length_g(state.dbg_a_f_d, state.dbg_a_r_d, state.dbg_a_u_d)
+print(string.format("%.6f;%.6f", n_d, state.dbg_break_release))
+""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA))
+            .replace("{alt_m}", "300.0")
+            .replace("{steps}", str(steps))
+            .replace(
+                "{measured}",
+                _measured(ias_mps=kmh / 3.6, v_t_mps=kmh / 3.6, h_m=300.0, asl_m=300.0),
+            )
+        )
+        lines = _run(driver)
+        n_d_str, break_release_str = lines[0].split(";")
+        assert float(break_release_str) == 1.0  # height to spare, confirmed
+        return float(n_d_str)
+
+    @pytest.mark.parametrize("kmh", [120.0, 180.0, 250.0])
+    def test_lift_length_settles_near_sec_30_deg_away_from_the_floor(
+        self, kmh: float
+    ) -> None:
+        n_d = self._n_d_at_settle(kmh)
+        assert abs(n_d - 1.1547) < 0.05
+
+
+class TestLV2ReworkReleaseCollectiveOffset:
+    """LV-2 rework amendment, section D.2/D.3 -- "Release/collective-
+    offset, height to spare": `a_u_d` reads ~0 for the duration (read
+    directly off `dbg_a_u_d`), `u_c_ff`'s collective offset (read via
+    `dbg_break_drop`, added beyond the plan for exactly this purpose)
+    sits below level trim, and -- using this file's own established
+    toy-plant technique (`TestClimbTakeoverStoppingHeight`'s plant:
+    vertical speed responds to collective deflection from the trim
+    value captured at take) -- the real, physically-simulated altitude
+    sinks monotonically with no collective saturation."""
+
+    def test_a_u_d_reads_near_zero_and_collective_sits_below_trim(self) -> None:
+        driver = """
+local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 300.0 }, PROFILE)
+state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
+for i = 1, 40 do
+    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+    print(string.format("%.9f;%.9f;%.9f", state.dbg_a_u_d, state.dbg_break_drop, state.u_c))
+end
+""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
+            "{measured}",
+            _measured(ias_mps=180.0 / 3.6, v_t_mps=180.0 / 3.6, h_m=300.0, asl_m=300.0),
+        )
+        lines = _run(driver)
+        rows = [tuple(float(x) for x in line.split(";")) for line in lines]
+        for a_u_d, break_drop, u_c in rows:
+            assert abs(a_u_d) < 1e-6
+            # break_collective_drop_frac (0.25) * speed_scale (1.0 at
+            # 180 km/h, at `break_drop_speed_high_kmh`) * break_release
+            # (1.0, height to spare) = 0.25.
+            assert abs(break_drop - 0.25) < 1e-6
+            # Collective sits strictly below the 0.2 trim captured at
+            # take, never anywhere near saturation.
+            assert u_c < 0.2
+            assert u_c > -0.9
+
+    def test_the_toy_plant_actually_sinks_with_no_collective_saturation(
+        self,
+    ) -> None:
+        driver = """
+local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
+local measured = {measured}
+local trim_collective = 0.2
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = trim_collective }, { heading_deg = 0.0, alt_m = 300.0 }, PROFILE)
+state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
+local dt = 0.05
+local plant_w_gain = 15.0  -- m/s^2 per unit collective deflection, same as TestClimbTakeoverStoppingHeight's own plant
+local prev_w = measured.w_mps
+local prev_h = measured.h_m
+local ever_rose = false
+local max_abs_u_c = 0.0
+for i = 1, 2000 do
+    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
+    local outputs = flight_control.law_outputs(state, measured, PROFILE)
+    if math.abs(outputs.collective) > max_abs_u_c then max_abs_u_c = math.abs(outputs.collective) end
+    local w_dot = plant_w_gain * (outputs.collective - trim_collective)
+    measured.w_mps = measured.w_mps + w_dot * dt
+    measured.h_m = measured.h_m + measured.w_mps * dt
+    measured.a_u = (measured.w_mps - prev_w) / dt
+    prev_w = measured.w_mps
+    -- Close the heading loop (same reasoning as `TestLV2ReworkBankAnd
+    -- LiftLength`'s own comment) -- otherwise the heading-error term
+    -- never collapses and `n_d` (hence the collective demand) stays
+    -- permanently inflated, masking the drop this test is checking.
+    measured.psi_deg = (measured.psi_deg + state.dbg_r_d * dt) % 360.0
+    -- "Never oscillates" is a RELEASED-phase property (D.2's own "the
+    -- aircraft actually sinks" -- nothing fights the sink while the
+    -- break is active) -- checked only while the override is still
+    -- standing. Once it settles (section E), the ordinary vertical
+    -- loop takes back over and its own closed-loop ringing while it
+    -- re-converges on the height just reached is expected, unrelated
+    -- behaviour, not this amendment's own monotonic-sink claim.
+    if i > 20 and state.rate_override_deg_s ~= nil and measured.h_m > prev_h + 1e-6 then
+        ever_rose = true
+    end
+    prev_h = measured.h_m
+end
+print(string.format("%.6f;%.6f;%.6f", measured.h_m, max_abs_u_c, ever_rose and 1.0 or 0.0))
+""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
+            "{measured}",
+            _measured(ias_mps=180.0 / 3.6, v_t_mps=180.0 / 3.6, h_m=300.0, asl_m=300.0),
+        )
+        lines = _run(driver)
+        final_h_m, max_abs_u_c, ever_rose = (float(x) for x in lines[0].split(";"))
+        assert final_h_m < 300.0  # genuinely sunk, not held level
+        assert max_abs_u_c < 0.95  # never anywhere near saturation
+        assert ever_rose == 0.0  # monotonic while released, no ringing
+
+
+class TestLV2ReworkSpeedScaledDrop:
+    """LV-2 rework amendment, section D.3 -- "Speed-scaled drop": a 110
+    km/h entry's `break_drop` reads half of a 200 km/h entry's, both
+    read against the SAME `break_collective_drop_frac`, via `dbg_break_
+    drop` (added beyond the plan for exactly this purpose)."""
+
+    @staticmethod
+    def _break_drop_at_entry_speed(entry_kmh: float) -> float:
+        driver = """
+local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 300.0 }, PROFILE)
+state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
+state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(string.format("%.9f", state.dbg_break_drop))
+""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
+            "{measured}",
+            _measured(
+                ias_mps=entry_kmh / 3.6,
+                v_t_mps=entry_kmh / 3.6,
+                h_m=300.0,
+                asl_m=300.0,
+            ),
+        )
+        lines = _run(driver)
+        return float(lines[0])
+
+    def test_110_kmh_entry_drop_is_half_the_200_kmh_entry_drop(self) -> None:
+        drop_110 = self._break_drop_at_entry_speed(110.0)
+        drop_200 = self._break_drop_at_entry_speed(200.0)
+        # 110 km/h is `break_drop_speed_low_kmh` exactly (speed_scale
+        # floors at `break_drop_speed_scale_min` = 0.5); 200 km/h is
+        # above `break_drop_speed_high_kmh` (180), so speed_scale = 1.0.
+        assert abs(drop_200 - 0.25) < 1e-6
+        assert abs(drop_110 - 0.125) < 1e-6
+        assert abs(drop_110 - 0.5 * drop_200) < 1e-6
+
+
+class TestLV2ReworkBE7NoMarginFromEntry:
+    """LV-2 rework amendment, section G/BE7: a break commanded with the
+    plant already at/near the floor -- `break_release` reads 0 from the
+    first `law_update` step, `a_u_d` tracks the ordinary height
+    reference from the first frame (no sink-then-recover pumping), bank
+    still reaches the cap (confirmed via the lift length, same
+    technique as `TestLV2ReworkBankAndLiftLength`)."""
+
+    def test_break_release_reads_zero_from_the_first_frame(self) -> None:
+        driver = """
+local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 50.0 }, PROFILE)
+state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
+state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(string.format("%.9f;%.9f;%.9f", state.dbg_break_release, state.dbg_a_u_d, state.dbg_break_drop))
+""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
+            "{measured}",
+            # 60 m AGL entry, floor_agl_m (LIMITS) 40 + loss budget 100
+            # -> break_floor = max(40, 60-100) = 40; margin = 20 m,
+            # already inside the near-floor BE7 regime from frame 1.
+            _measured(ias_mps=180.0 / 3.6, v_t_mps=180.0 / 3.6, h_m=60.0, asl_m=60.0),
+        )
+        lines = _run(driver)
+        break_release, a_u_d, break_drop = (float(x) for x in lines[0].split(";"))
+        # margin (20) / break_height_give_band_m (30) = 0.667.
+        assert abs(break_release - 2.0 / 3.0) < 1e-6
+        # `a_u_d` already tracks (most of) the ordinary value -- not
+        # suppressed the way the height-to-spare case suppresses it.
+        assert abs(a_u_d) > 1e-6
+        # The collective drop is scaled down by the same `break_release`
+        # (180 km/h entry is at `break_drop_speed_high_kmh` exactly, so
+        # `speed_scale = 1.0` and the full drop is 0.25): 0.667 * 0.25.
+        assert abs(break_drop - break_release * 0.25) < 1e-6
+        assert break_drop < 0.25  # strictly less than the full-release drop
+
+    def test_bank_still_reaches_the_cap_with_no_margin(self) -> None:
+        """Same `_n_d_at_settle`-style technique as `TestLV2ReworkBank
+        AndLiftLength`, entered with no margin -- the lift length still
+        settles near `1/cos(30 deg)`, confirming B's own "the bank
+        target is 30 deg whenever a break is active, full stop" even
+        when `break_release` never reaches 1."""
+        driver = """
+local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 50.0 }, PROFILE)
+state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
+local dt = 0.05
+-- 100 steps (5 s), the mid-turn plateau -- same reasoning as
+-- `TestLV2ReworkBankAndLiftLength._n_d_at_settle`'s own comment; the
+-- heading loop is closed the same way (open-loop integrating `dbg_r_d`
+-- into `measured.psi_deg`).
+for i = 1, 100 do
+    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
+    measured.psi_deg = (measured.psi_deg + state.dbg_r_d * dt) % 360.0
+end
+local n_d = flight_control.law_lift_length_g(state.dbg_a_f_d, state.dbg_a_r_d, state.dbg_a_u_d)
+print(string.format("%.6f", n_d))
+""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
+            "{measured}",
+            _measured(ias_mps=180.0 / 3.6, v_t_mps=180.0 / 3.6, h_m=60.0, asl_m=60.0),
+        )
+        lines = _run(driver)
+        n_d = float(lines[0])
+        assert abs(n_d - 1.1547) < 0.1
+
+
+class TestLV2ReworkRecoveryBeforeTheFloor:
+    """LV-2 rework amendment, section D.1, Finding 3 -- "Recovery
+    before the floor": a fast artificial sink rate widens `effective_
+    band_m` (via `sink_lead_m = break_recovery_lead_s * max(0,
+    -measured.w_mps)`, the sink-signal-corrected form reading `measured.
+    w_mps`), so `break_release` starts falling (and the near-floor
+    recovery engages) earlier than the fixed `break_height_give_band_m`
+    (30 m) alone would -- confirmed by comparing `break_release` at the
+    SAME height margin with and without an injected sink rate."""
+
+    @staticmethod
+    def _break_release_at_margin(margin_m: float, w_mps: float) -> float:
+        # `break_entry_h_m` is captured BY `law_apply_goal` itself from
+        # `state.h_ref` (= `measured.h_m` at take, since the break goal
+        # is applied the same frame) -- a manual override is overwritten
+        # right back by that capture, so the margin is shaped through
+        # `measured.h_m`/`alt_m` instead. `alt_m = 300.0` keeps `f_eff`
+        # (`LIMITS.floor_agl_m`, 40) the binding term of `break_floor =
+        # max(f_eff, entry_h - break_max_height_loss_m)` (entry_h - 100
+        # stays negative for every entry height used here), so `break_
+        # floor = 40` and the margin above it is `entry_h - 40` exactly
+        # -- `h_m = 40 + margin_m` gives that margin directly.
+        driver = """
+local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 300.0 }, PROFILE)
+state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
+state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(string.format("%.9f", state.dbg_break_release))
+""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
+            "{measured}",
+            _measured(
+                ias_mps=180.0 / 3.6,
+                v_t_mps=180.0 / 3.6,
+                h_m=40.0 + margin_m,
+                asl_m=40.0 + margin_m,
+                w_mps=w_mps,
+            ),
+        )
+        lines = _run(driver)
+        return float(lines[0])
+
+    def test_a_fast_sink_rate_starts_easing_before_the_fixed_band_alone_would(
+        self,
+    ) -> None:
+        # At 40 m margin (above the fixed 30 m band), break_release = 1
+        # with no sink -- the fixed band alone has already saturated.
+        no_sink = self._break_release_at_margin(margin_m=40.0, w_mps=0.0)
+        assert abs(no_sink - 1.0) < 1e-6
+        # The same 40 m margin, with a fast artificial sink (10 m/s):
+        # sink_lead_m = break_recovery_lead_s (4.0) * 10 = 40 m, so
+        # effective_band_m = max(30, 40) = 40 -- break_release now
+        # reads exactly 1.0 at the edge, not comfortably saturated --
+        # and at a slightly larger margin it would still read below 1
+        # where the fixed-band case already would not. Confirmed
+        # directly at a margin where the two diverge.
+        fast_sink = self._break_release_at_margin(margin_m=35.0, w_mps=-10.0)
+        no_sink_same_margin = self._break_release_at_margin(margin_m=35.0, w_mps=0.0)
+        assert no_sink_same_margin >= 1.0 - 1e-6  # fixed 30 m band already saturated
+        assert fast_sink < no_sink_same_margin  # the sink-widened band has not yet
+        assert fast_sink < 1.0
+
+
+class TestLV2ReworkTerrainOverride:
+    """LV-2 rework amendment, section D.2/D.3 -- "Terrain override":
+    `terrain_binding` forced true mid-break -- `a_u_d` reads the full
+    ordinary value and `break_drop` reads 0 for that frame regardless
+    of `break_release`. Ground/terrain safety never yields to the
+    attitude manoeuvre."""
+
+    def test_terrain_binding_overrides_the_release_outright(self) -> None:
+        driver = """
+local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
+-- A ridge 500 m ahead, 60 m above the current ASL -- `measured.terrain`
+-- is `{d, T}` pairs (along-nose distance, bare-ground ASL height), the
+-- same shape `TestM3LookAheadHelperDirect` uses, not the raw `{x,z,h}`
+-- wire triples `fc_terrain`/`parse_terrain_relay` carry before `run_
+-- active_frame`'s own re-projection -- `law_update` reads the already-
+-- projected list. `v_g_f` must be set explicitly (above `terrain_min_
+-- speed_mps`, the arming gate, E8) -- `_measured`'s own fixture has no
+-- default for it.
+local measured = {measured}
+measured.terrain = { { 500.0, 360.0 } }
+measured.v_g_f = 180.0 / 3.6
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 300.0 }, PROFILE)
+state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
+state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(string.format("%.9f;%.9f;%.9f;%s", state.dbg_break_release, state.dbg_a_u_d, state.dbg_break_drop, tostring(state.terrain_binding)))
+""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
+            "{measured}",
+            _measured(
+                ias_mps=180.0 / 3.6,
+                v_t_mps=180.0 / 3.6,
+                h_m=300.0,
+                asl_m=300.0,
+            ),
+        )
+        lines = _run(driver)
+        break_release, a_u_d, break_drop, terrain_binding = lines[0].split(";")
+        assert terrain_binding == "true"  # the look-ahead floor really is binding
+        # `break_release` itself reads 1 (height to spare above the
+        # break's own soft floor) -- it is D.2/D.3's READING of it that
+        # terrain overrides, not the value itself.
+        assert abs(float(break_release) - 1.0) < 1e-6
+        # Despite break_release = 1 (which would otherwise suppress
+        # both), terrain_binding forces the full ordinary a_u_d and
+        # zeroes the drop.
+        assert abs(float(a_u_d)) > 1e-6
+        assert abs(float(break_drop)) < 1e-6
+
+
+class TestLv2ReworkRollOut:
+    """LV-2 rework amendment, section E -- "Decision 29 REVISED": the
+    height reached becomes the new standing `alt_goal_m` once the break
+    settles, superseding the old "a break never writes `alt_goal_m`"
+    rule. No climb back to the pre-break height; a later command still
+    works normally."""
+
+    def test_alt_goal_m_becomes_the_height_reached_not_the_pre_break_goal(
+        self,
+    ) -> None:
+        driver = """
+local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 500.0 }, PROFILE)
+state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
+local dt = 0.05
+local tau = 1.0
+for i = 1, 3000 do
+    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
+    local outputs = flight_control.law_outputs(state, measured, PROFILE)
+    measured.bank_deg = measured.bank_deg + (state.phi_d - measured.bank_deg) * (dt / tau)
+    measured.a_r = 9.81 * math.tan(math.rad(measured.bank_deg))
+    measured.p_deg_s = (state.phi_d - measured.bank_deg) / tau
+    local r = flight_control.law_turn_rate_at_bank(measured.bank_deg, measured.v_t_mps)
+    measured.psi_deg = (measured.psi_deg + r * dt) % 360.0
+    measured.r_deg_s = r
+end
+print(tostring(state.rate_override_deg_s))
+print(string.format("%.6f", state.alt_goal_m))
+print(string.format("%.6f", measured.h_m))
+-- A later altitude command still works normally once settled.
+state = flight_control.law_apply_goal(state, { alt_m = 1000.0 }, LIMITS, PROFILE)
+print(string.format("%.6f", state.alt_goal_m))
+""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
+            "{measured}",
+            _measured(
+                ias_mps=150.0 / 3.6,
+                v_t_mps=150.0 / 3.6,
+                h_m=300.0,
+                asl_m=300.0,
+                psi_deg=0.0,
+            ),
+        )
+        lines = _run(driver)
+        rate_override, alt_goal_m, measured_h_m, alt_goal_m_after_recommand = lines
+        assert rate_override == "nil"  # the break settled
+        # The settling write makes `alt_goal_m` the height reached
+        # (`measured.h_m` in this test, since it never moved) -- NOT
+        # the pre-break standing goal (500.0, the take seed).
+        assert abs(float(alt_goal_m) - float(measured_h_m)) < 1e-3
+        assert abs(float(alt_goal_m) - 500.0) > 1.0
+        # Re-commanding a height afterward still works normally.
+        assert abs(float(alt_goal_m_after_recommand) - 1000.0) < 1e-6
+
+
+class TestLv2ReworkAntiWindupCombinedOutput:
+    """LV-2 rework amendment, section F -- the pitch-/roll-loop anti-
+    windup now freezes on the ESTIMATED COMBINED output (`law_outputs`'
+    own `u_pitch`/`u_roll` formula), not only the integrator's own
+    bound -- the sortie's second failure: full forward cyclic from
+    `t_p + k_theta*(theta_d-pitch) - k_q*rate` saturating at -1 while
+    `t_p` itself sat well inside [-1, 1]. Applies in every regime, not
+    break-specific."""
+
+    def test_t_p_freezes_the_frame_the_combined_output_saturates_not_later(
+        self,
+    ) -> None:
+        # `measured.pitch_deg` pinned far from what the law would ever
+        # command (90 deg) -- `theta_d` itself stays within its own
+        # [-15, 15] bound (unaffected), so `k_theta * (theta_d - pitch)`
+        # alone (0.03 * (0 - 90) = -2.7) drives the COMBINED output past
+        # -1 on the very first frame, well before `t_p` (which starts
+        # at 0, from the take's own zero-rate command) could integrate
+        # anywhere near its own bound.
+        driver = """
+local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, nil, PROFILE)
+state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+local u_pitch_est = state.t_p + PROFILE.k_theta * (state.theta_d - measured.pitch_deg) - PROFILE.k_q * measured.q_deg_s
+print(string.format("%.9f;%.9f", state.t_p, u_pitch_est))
+""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
+            "{measured}", _measured(pitch_deg=90.0, q_deg_s=0.0)
+        )
+        lines = _run(driver)
+        t_p, u_pitch_est = (float(x) for x in lines[0].split(";"))
+        # The combined estimate really is saturating (confirms the
+        # scenario), while `t_p` itself never got anywhere near its own
+        # +-1 bound -- the one-frame freeze is the new check's doing,
+        # not the pre-existing own-bound guard.
+        assert u_pitch_est <= -1.0
+        assert abs(t_p) < 1e-6  # frozen at its take-instant value, 0.0
+
+    def test_t_r_freezes_the_same_way_on_roll(self) -> None:
+        driver = """
+local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
+local measured = {measured}
+-- Take at a LEVEL bank (heading mode, no `bank_hold_deg`, measured.
+-- bank_deg below `takeover_level_bank_deg`) -- the extreme 90 deg
+-- reading is only applied AFTER the take, so it forces the combined-
+-- output error without also tripping the take's own "hold this bank"
+-- heuristic (`law_init_at_take`'s `bank_for_take` branch).
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, nil, PROFILE)
+measured.bank_deg = 90.0
+state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+local u_roll_est = state.t_r + PROFILE.k_phi * (state.phi_d - measured.bank_deg) - PROFILE.k_p * measured.p_deg_s
+print(string.format("%.9f;%.9f", state.t_r, u_roll_est))
+""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
+            "{measured}", _measured(bank_deg=0.0, p_deg_s=0.0)
+        )
+        lines = _run(driver)
+        t_r, u_roll_est = (float(x) for x in lines[0].split(";"))
+        assert u_roll_est <= -1.0
+        assert abs(t_r) < 1e-6
+
+
+class TestLv2ReworkBE6BankEase:
+    """LV-2 rework -- BE6 amendment (2026-11-28), section D.4a -- bank
+    eases in proportion to the sink rate ACTUALLY being arrested
+    (`measured.w_mps`, sink-signal-corrected), scaled by how far
+    recovery has progressed (`1 - break_release`); BE7 (no sink ever
+    develops) is untouched. `recovery_phi_scale` read directly via
+    `dbg_recovery_phi_scale` (added beyond the plan for exactly this
+    purpose)."""
+
+    def test_be6_a_developed_sink_with_falling_margin_eases_phi_scale(self) -> None:
+        """BE6: margin is falling (`break_release` well below 1) AND a
+        real sink is being clawed back (`measured.w_mps` negative) --
+        `recovery_phi_scale` reads below 1, floored at the ordinary 20
+        deg cap's own share of the 30 deg break cap (0.667)."""
+        driver = """
+local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 300.0 }, PROFILE)
+state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
+state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(string.format("%.9f;%.9f", state.dbg_recovery_phi_scale, state.dbg_break_release))
+""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
+            "{measured}",
+            # `break_entry_h_m` is captured by `law_apply_goal` from
+            # `state.h_ref` (= `measured.h_m` at take) -- same technique
+            # as `TestLV2ReworkRecoveryBeforeTheFloor`'s own comment:
+            # `alt_m = 300.0` keeps `f_eff` (40) the binding term of
+            # `break_floor`, so `h_m = 40 + margin_m` gives the margin
+            # directly. margin = 10 m (well inside the 30 m band,
+            # `break_release` well below 1); a real sink being clawed
+            # back.
+            _measured(
+                ias_mps=180.0 / 3.6,
+                v_t_mps=180.0 / 3.6,
+                h_m=50.0,
+                asl_m=50.0,
+                w_mps=-6.0,
+            ),
+        )
+        lines = _run(driver)
+        recovery_phi_scale, break_release = (float(x) for x in lines[0].split(";"))
+        assert break_release < 0.5
+        assert recovery_phi_scale < 1.0
+        # Floored at `limits.max_turn_bank_deg / profile.break_max_bank_deg`
+        # = 20 / 30 = 0.6667, never further.
+        assert recovery_phi_scale >= 20.0 / 30.0 - 1e-6
+
+    def test_be7_no_sink_ever_develops_recovery_scale_stays_at_one(self) -> None:
+        """BE7 regression: `break_release = 0` from the first frame
+        (no margin from entry), but since `a_u_d` is ALREADY the
+        ordinary, height-tracking value from frame 1 (G's own walk-
+        through), no real sink ever develops -- `recovery_phi_scale`
+        stays at (or indistinguishably close to) 1.0, not eased, unlike
+        the BE6 case above."""
+        driver = """
+local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 50.0 }, PROFILE)
+state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
+local min_recovery_phi_scale = 1.0
+for i = 1, 400 do
+    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+    if state.dbg_recovery_phi_scale < min_recovery_phi_scale then
+        min_recovery_phi_scale = state.dbg_recovery_phi_scale
+    end
+end
+print(string.format("%.9f;%.9f", min_recovery_phi_scale, state.dbg_break_release))
+""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
+            "{measured}",
+            _measured(ias_mps=180.0 / 3.6, v_t_mps=180.0 / 3.6, h_m=60.0, asl_m=60.0),
+        )
+        lines = _run(driver)
+        min_recovery_phi_scale, break_release = (float(x) for x in lines[0].split(";"))
+        assert break_release < 0.7  # confirms BE7's no-margin regime
+        assert min_recovery_phi_scale > 0.95  # never meaningfully eased
+
+    def test_bank_returns_to_the_cap_on_its_own_once_the_sink_is_arrested(
+        self,
+    ) -> None:
+        """Once `measured.w_mps` returns to ~0 (sink arrested), `recovery_
+        phi_scale` returns to 1.0 on its own -- no separate "recovered"
+        check, read off the same formula settling back."""
+        driver = """
+local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 300.0 }, PROFILE)
+state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
+state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+local eased = state.dbg_recovery_phi_scale
+measured.w_mps = 0.0
+state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+local recovered = state.dbg_recovery_phi_scale
+print(string.format("%.9f;%.9f", eased, recovered))
+""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
+            "{measured}",
+            # Same margin-shaping technique as the test above (margin = 10 m).
+            _measured(
+                ias_mps=180.0 / 3.6,
+                v_t_mps=180.0 / 3.6,
+                h_m=50.0,
+                asl_m=50.0,
+                w_mps=-6.0,
+            ),
+        )
+        lines = _run(driver)
+        eased, recovered = (float(x) for x in lines[0].split(";"))
+        assert eased < 1.0
+        assert abs(recovered - 1.0) < 1e-6
+
+
+class TestLV2ReworkSinkSignalCorrection:
+    """LV-2 rework -- sink signal correction (2026-11-28, plan check
+    R2): both the D.1 sink lead and the D.4a bank easing read `measured.
+    w_mps`, not `state.w_ref` -- a long released break in which the
+    shaper's own second-order reference would have settled (`w_ref` ->
+    0) well before the real margin runs out. Confirmed by forcing
+    exactly that divergence: `state.w_ref` pinned at 0 (as if the
+    shaper had already settled) while `measured.w_mps` carries a real,
+    nonzero sink -- the lead/easing terms must still read the real
+    sink, not the settled reference, or they would read as "nothing to
+    arrest" here."""
+
+    def test_lead_and_easing_read_the_real_sink_not_the_settled_reference(
+        self,
+    ) -> None:
+        driver = """
+local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 300.0 }, PROFILE)
+-- Simulate a shaper reference that has already settled (as a long
+-- RELEASED break's own w_ref would, Finding R2) while the real
+-- aircraft is still sinking hard.
+state.w_ref = 0.0
+state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
+state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(string.format("%.9f;%.9f", state.dbg_break_release, state.dbg_recovery_phi_scale))
+""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
+            "{measured}",
+            # `break_entry_h_m` is captured by `law_apply_goal` from
+            # `measured.h_m` at take (same technique as `TestLV2Rework
+            # RecoveryBeforeTheFloor`'s own comment: `alt_m = 300.0`
+            # keeps `f_eff` (40) the binding term, so `h_m = 40 +
+            # margin_m` gives the margin directly). Margin = 31 m --
+            # ABOVE the fixed 30 m band alone (which would already
+            # saturate `break_release` at 1.0 against a 31/30 ratio),
+            # but BELOW the sink-widened `effective_band_m` (32 m, from
+            # the 8 m/s sink below) -- the one window where the two
+            # diverge and a `state.w_ref`-driven lead (pinned at 0.0
+            # above) would read as "already saturated" while the real-
+            # sink-driven lead correctly has not yet saturated.
+            _measured(
+                ias_mps=180.0 / 3.6,
+                v_t_mps=180.0 / 3.6,
+                h_m=71.0,
+                asl_m=71.0,
+                w_mps=-8.0,
+            ),
+        )
+        lines = _run(driver)
+        break_release, recovery_phi_scale = (float(x) for x in lines[0].split(";"))
+        # sink_lead_m = 4.0 * 8.0 = 32 m > the fixed 30 m band, so
+        # effective_band_m widens to 32 and break_release (31/32,
+        # clamped) reads < 1 -- it would read exactly 1.0 (saturated,
+        # 31/30 > 1) against the fixed 30 m band alone.
+        assert break_release < 1.0 - 1e-6
+        # D.4a reads the same real sink -- easing engages too.
+        assert recovery_phi_scale < 1.0
 
 
 def test_file_parses_without_a_lua_interpreter_too() -> None:

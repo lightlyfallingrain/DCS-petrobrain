@@ -691,6 +691,11 @@ local function law_apply_goal(state, goal, limits, profile)
         -- below.
         next_state.rate_override_deg_s = nil
         next_state.break_entry_h_m = nil
+        -- LV-2 rework (2026-11-28), Co-moving Fields -- `break_entry_
+        -- ias_kmh` travels with `break_entry_h_m` at every site that
+        -- field already has: a continuous turn ends any break, this
+        -- field included.
+        next_state.break_entry_ias_kmh = nil
         if goal.turn == 0 then
             next_state.turn_goal_deg_s = 0.0
         else
@@ -717,8 +722,16 @@ local function law_apply_goal(state, goal, limits, profile)
         next_state.rate_override_deg_s = goal.turn_rate_deg_s
         if goal.turn_rate_deg_s ~= nil then
             next_state.break_entry_h_m = state.h_ref
+            -- LV-2 rework (2026-11-28), section D, Co-moving Fields --
+            -- the IAS at the moment the break's heading goal is
+            -- applied, snapshotted the same frame/condition as `break_
+            -- entry_h_m` above (from the cached-from-measured field,
+            -- never read live here -- `law_apply_goal` has no access
+            -- to `measured`, the same reason `measured_v_t_mps` exists).
+            next_state.break_entry_ias_kmh = state.measured_ias_kmh
         else
             next_state.break_entry_h_m = nil
+            next_state.break_entry_ias_kmh = nil
         end
     end
     if goal.alt_m ~= nil then
@@ -907,6 +920,12 @@ local function law_init_at_take(measured, limits, command, seed, profile)
     local yaw_e_at_take = psi_dot_at_take - psi_dot_exp_at_take
     local yaw_damp_at_take = law_clamp(
         -profile.k_yaw_damp * yaw_e_at_take, -profile.yaw_damp_max, profile.yaw_damp_max)
+    -- LV-2 rework (2026-11-28), section D, Co-moving Fields -- the
+    -- cached-from-measured field `measured_ias_kmh` is seeded at take
+    -- the same way `measured_v_t_mps` already is, so `law_apply_goal`
+    -- (which has no access to `measured`) can snapshot it into `break_
+    -- entry_ias_kmh` on the very first break commanded after a take.
+    local ias_kmh_at_take = measured.ias_mps * 3.6
     return {
         -- `turn_mode` (the old commanded-continuous-turn/measured-rate-
         -- hold mechanism) is never set true by a take any more --
@@ -936,6 +955,8 @@ local function law_init_at_take(measured, limits, command, seed, profile)
         u_c = command.collective,
         u_c_i = command.collective - u_c_ff_at_take,
         measured_v_t_mps = measured.v_t_mps,
+        -- LV-2 rework (2026-11-28), section D, Co-moving Fields.
+        measured_ias_kmh = ias_kmh_at_take,
         in_band_heading = false,
         in_band_altitude = false,
         in_band_speed = false,
@@ -943,6 +964,9 @@ local function law_init_at_take(measured, limits, command, seed, profile)
         -- inherits a stale break from a previous session.
         rate_override_deg_s = nil,
         break_entry_h_m = nil,
+        -- LV-2 rework (2026-11-28), section D, Co-moving Fields -- same
+        -- posture as `break_entry_h_m` above.
+        break_entry_ias_kmh = nil,
         -- M3 Co-moving -- a fresh activation never inherits a stale
         -- terrain-driven ease-down from a previous session.
         terrain_return = false,
@@ -1272,9 +1296,39 @@ local function law_update(state, dt, measured, limits, profile)
     -- (section C, below) can read the same computed value rather than
     -- re-deriving the formula.
     local break_floor = nil
-    if state.rate_override_deg_s ~= nil and state.break_entry_h_m ~= nil then
+    local is_break = state.rate_override_deg_s ~= nil and state.break_entry_h_m ~= nil
+    if is_break then
         break_floor = math.max(f_eff, state.break_entry_h_m - limits.break_max_height_loss_m)
         alt_goal_agl = math.max(alt_goal_agl, break_floor)
+    end
+    -- LV-2 rework (2026-11-28), section D.1 -- the release fraction,
+    -- hoisted here so both the collective/vertical-channel redesign
+    -- below (D.2/D.3) and the shortfall block (D.4, further down) read
+    -- the same computed value. `break_release = 1` (plenty of height)
+    -- by default outside a break, since every reader below is also
+    -- gated on `is_break`.
+    local break_release = 1.0
+    if is_break then
+        local height_margin_m = measured.h_m - break_floor
+        -- Sink signal correction (2026-11-28, plan check R2): `measured.
+        -- w_mps` (`LoGetVerticalVelocity`, already read every frame, the
+        -- same term `a_u_d`'s own error reads), not `state.w_ref` --
+        -- the shaper's own second-order reference integrates toward
+        -- the break floor on its own clock with no feedback from the
+        -- real aircraft while RELEASED, so in a break longer than
+        -- ~20 s it reaches ~0 before the real margin runs out, exactly
+        -- when the lead is needed.
+        local sink_lead_m = profile.break_recovery_lead_s * math.max(0.0, -measured.w_mps)
+        local effective_band_m = math.max(profile.break_height_give_band_m, sink_lead_m)
+        -- Division-safety guard (boundary-float standing rule), same
+        -- posture as the pre-existing `height_available_frac` guard
+        -- below: a non-positive band degrades to no height available
+        -- at all, never a crash or a propagated non-finite value.
+        if effective_band_m > 0.0 then
+            break_release = law_clamp(height_margin_m / effective_band_m, 0.0, 1.0)
+        else
+            break_release = 0.0
+        end
     end
     local err_h = alt_goal_agl - state.h_ref
     local a_ref_h = profile.omega_alt * profile.omega_alt * err_h
@@ -1433,8 +1487,24 @@ local function law_update(state, dt, measured, limits, profile)
     -- Section C: desired acceleration, in the heading frame. The speed
     -- term reads the blended measured speed `v_m` (B), never bare IAS,
     -- so "speed 0" means stopped over the ground near hover too.
-    local a_u_d = a_u_goal_s + profile.k_vs_error * (next_state.w_ref - measured.w_mps)
+    local a_u_d_ordinary = a_u_goal_s + profile.k_vs_error * (next_state.w_ref - measured.w_mps)
         + profile.k_alt_error * (next_state.h_ref - measured.h_m)
+    -- LV-2 rework (2026-11-28), section D.2 -- `a_u_d` is blended
+    -- toward 0 (no climb/descent demand) as `break_release` falls from
+    -- 1 to 0, so the aircraft is actually allowed to sink during a
+    -- break rather than fight to hold a sinking reference (the
+    -- sortie's root cause). `terrain_binding` (M3) overrides the
+    -- release outright -- ground/terrain safety never yields to the
+    -- attitude manoeuvre (E8's "envelope first"); outside a break this
+    -- is a no-op (`a_u_d == a_u_d_ordinary`, unchanged).
+    local a_u_d
+    if terrain_binding then
+        a_u_d = a_u_d_ordinary
+    elseif is_break then
+        a_u_d = (1.0 - break_release) * a_u_d_ordinary
+    else
+        a_u_d = a_u_d_ordinary
+    end
     local a_f_d = a_f_goal_s + profile.k_speed_error * (next_state.v_ref - v_m)
     -- LV-3 amendment, section B: the drift hold -- lateral cyclic
     -- against sideways ground speed near hover (crosswind countering,
@@ -1487,6 +1557,37 @@ local function law_update(state, dt, measured, limits, profile)
     -- climb goal) walk straight through the RPM-floor/blade-stall/
     -- pedal-limit guards via the feed-forward term instead.
     local u_c_ff = profile.k_lift_ff * (n_d - 1.0)
+    -- LV-2 rework (2026-11-28), section D.3 -- the explicit collective
+    -- drop below level-flight trim ("collective visibly goes down
+    -- ~20-30%", BE1), in command-domain units, not solved from a
+    -- trajectory. `break_drop` fades to 0 the same way `a_u_d` fades
+    -- back to the ordinary value (D.2) -- one release fraction, not
+    -- two independently-tuned ones -- and is suppressed outright by
+    -- `terrain_binding`, same as D.2. Speed-scaled (D.3): at/below
+    -- `break_drop_speed_low_kmh` the drop is floored at `break_drop_
+    -- speed_scale_min` of its full value; at/above `break_drop_speed_
+    -- high_kmh` it is the full drop.
+    local break_drop = 0.0
+    if is_break and state.break_entry_ias_kmh ~= nil then
+        local speed_span = profile.break_drop_speed_high_kmh - profile.break_drop_speed_low_kmh
+        local speed_scale = 1.0
+        if speed_span > 0.0 then
+            speed_scale = law_clamp(
+                (state.break_entry_ias_kmh - profile.break_drop_speed_low_kmh) / speed_span,
+                profile.break_drop_speed_scale_min, 1.0)
+        end
+        break_drop = profile.break_collective_drop_frac * speed_scale
+    end
+    local applied_break_drop = 0.0
+    if is_break and not terrain_binding then
+        applied_break_drop = break_release * break_drop
+        u_c_ff = u_c_ff - applied_break_drop
+    end
+    -- LV-2 rework (2026-11-28) -- diagnostic-only, added beyond the
+    -- plan's own text, same posture as `dbg_break_release` above: the
+    -- ACTUAL drop applied this frame (zero while terrain-bound or not
+    -- a break), not the un-gated `break_drop` local.
+    next_state.dbg_break_drop = applied_break_drop
     -- Sortie 2026-11-20, user, verbatim: "Slowing down is always pitch
     -- back and also less collective" -- a rule for the speed channel
     -- generally, not only while the lift length is capped (section G).
@@ -1615,23 +1716,14 @@ local function law_update(state, dt, measured, limits, profile)
     -- faster than its own rate guards allow even momentarily, and
     -- before this amendment that transient `shortfall` was converted
     -- immediately into pitch-back and bank-easing regardless of class.
+    -- LV-2 rework (2026-11-28), section D.4 -- `height_available_frac`
+    -- is now simply `break_release` (D.1, computed once above) rather
+    -- than a second, independently-derived margin fraction -- same
+    -- formula, same effect, one release fraction feeding both the
+    -- attitude manoeuvre (D.2/D.3) and this near-floor safety net.
     local effective_shortfall = shortfall
-    if state.rate_override_deg_s ~= nil and break_floor ~= nil then
-        local height_margin_m = measured.h_m - break_floor
-        -- Guard against a non-positive band (division safety, the
-        -- boundary-float standing rule): `0` would be `shortfall / 0`
-        -- (NaN for a zero margin, +-inf otherwise), not "no band to
-        -- give" -- `law_turn_rate_at_bank`'s own near-zero-input guard
-        -- is the same project convention this mirrors. A non-positive
-        -- band degrades to no height-giving at all (the pre-amendment,
-        -- always-full-shortfall behaviour), never a crash or a
-        -- propagated non-finite value.
-        local height_available_frac = 0.0
-        if profile.break_height_give_band_m > 0.0 then
-            height_available_frac = law_clamp(
-                height_margin_m / profile.break_height_give_band_m, 0.0, 1.0)
-        end
-        effective_shortfall = shortfall * (1.0 - height_available_frac)
+    if is_break then
+        effective_shortfall = shortfall * (1.0 - break_release)
     end
     -- Debug-2026-11-27, LV-2 amendment -- diagnostic-only, same posture
     -- as `dbg_r_d`/`dbg_u_c_rate` above: never read by any `law_*`
@@ -1639,6 +1731,13 @@ local function law_update(state, dt, measured, limits, profile)
     -- class-aware routing actually engaging (or not).
     next_state.dbg_shortfall = shortfall
     next_state.dbg_effective_shortfall = effective_shortfall
+    -- LV-2 rework (2026-11-28) -- diagnostic-only, added beyond the
+    -- plan's own text (not implementing a plan Implementation Plan
+    -- step): same posture as `dbg_shortfall`/`dbg_a_u_d` above, so a
+    -- flight trace or a toy-plant test can see D.1's release fraction
+    -- directly rather than re-deriving it from `measured.h_m`/`break_
+    -- entry_h_m`/`measured.w_mps` by hand.
+    next_state.dbg_break_release = break_release
     -- M3 section D ("Speed gives first, then resumes"): the SAME
     -- shortfall that drives `theta_speed_give`/`phi_scale` below also
     -- lets the speed reference itself yield. `speed_goal_mps`/`desired.
@@ -1674,6 +1773,38 @@ local function law_update(state, dt, measured, limits, profile)
         local excess = effective_shortfall - profile.speed_give_capacity
         phi_scale = law_clamp(1.0 - profile.k_phi_give * excess, profile.phi_ff_min_scale, 1.0)
     end
+    -- LV-2 rework -- BE6 amendment (2026-11-28), section D.4a -- eases
+    -- bank in proportion to the sink rate ACTUALLY being arrested,
+    -- scaled by how far recovery has progressed (`1 - break_release`)
+    -- -- NOT by margin alone, so BE7 (a break called with no margin
+    -- from the first frame, where `a_u_d` is already the ordinary,
+    -- height-tracking value and no sink ever develops) stays flat at
+    -- `break_max_bank_deg`, and RELEASED (sinking by design, `break_
+    -- release = 1`) is untouched too. Combined with D.4's own `phi_
+    -- scale` by `math.min` -- D.4's own formula and the M3 terrain-
+    -- binding override are not touched by a single character. Floored
+    -- at the ordinary turn-rate cap's own share of the break's bank
+    -- target, never eased further than that by this term alone (D.4's
+    -- own safety net, unchanged, can still ease it more if collective
+    -- genuinely cannot keep up).
+    --
+    -- Sink signal correction (2026-11-28, plan check R2): `measured.
+    -- w_mps`, not `state.w_ref` -- same reasoning as D.1's `sink_lead_
+    -- m` above (the shaper's own reference settles on its own clock
+    -- and would read "sink arrested" well before a long break's real
+    -- margin recovers).
+    local sink_being_arrested_mps = math.max(0.0, -(measured.w_mps or 0.0))
+    local recovery_phi_scale = 1.0
+    if is_break then
+        recovery_phi_scale = law_clamp(
+            1.0 - profile.k_phi_recovery_ease * sink_being_arrested_mps * (1.0 - break_release),
+            limits.max_turn_bank_deg / profile.break_max_bank_deg,
+            1.0)
+    end
+    phi_scale = math.min(phi_scale, recovery_phi_scale)
+    -- BE6 amendment -- diagnostic-only, added beyond the plan's own
+    -- text, same posture as `dbg_break_release` above.
+    next_state.dbg_recovery_phi_scale = recovery_phi_scale
     next_state.u_c = law_clamp(state.u_c + u_c_rate * dt, -1.0, 1.0)
     -- The integrator's own share of the (possibly capped) combined
     -- output -- backed out of the clamped `u_c`, not re-derived from
@@ -1737,14 +1868,37 @@ local function law_update(state, dt, measured, limits, profile)
 
     -- Step 4: inner tilt-loop integrators (kept, section D) -- same
     -- anti-windup shape, freezing at the output's own +-1 ceiling.
+    --
+    -- LV-2 rework (2026-11-28), section F -- all regimes, not break-
+    -- specific (a generic law fix): the freeze condition used to check
+    -- only `t_p`'s/`t_r`'s own bound, but the value actually clamped at
+    -- write time (`law_outputs`) is the COMBINED output (`t_p +
+    -- k_theta*(theta_d - pitch) - k_q*rate`), which can saturate at +-1
+    -- while `t_p` itself is still well inside [-1, 1] -- the sortie's
+    -- second failure: full forward cyclic from t=63.3 while `t_p` kept
+    -- integrating toward -1 because its own bound had not been hit yet
+    -- -- by the time it got there (wound up), bank had come off and the
+    -- nose had fallen to -52 deg. Estimated with the SAME terms `law_
+    -- outputs` uses, OR'd with the own-bound check below (unchanged):
+    -- the new check only ever freezes earlier, never later.
+    local theta_rate_for_windup = measured.theta_dot_deg_s or measured.q_deg_s
+    local u_pitch_est = state.t_p + profile.k_theta * (next_state.theta_d - measured.pitch_deg)
+        - profile.k_q * theta_rate_for_windup
     local d_t_p = profile.k_theta_i * (next_state.theta_d - measured.pitch_deg)
-    if (state.t_p >= 1.0 and d_t_p > 0.0) or (state.t_p <= -1.0 and d_t_p < 0.0) then
+    if (state.t_p >= 1.0 and d_t_p > 0.0) or (state.t_p <= -1.0 and d_t_p < 0.0)
+        or (u_pitch_est >= 1.0 and d_t_p > 0.0) or (u_pitch_est <= -1.0 and d_t_p < 0.0)
+    then
         next_state.t_p = state.t_p
     else
         next_state.t_p = law_clamp(state.t_p + d_t_p * dt, -1.0, 1.0)
     end
+    local phi_rate_for_windup = measured.phi_dot_deg_s or measured.p_deg_s
+    local u_roll_est = state.t_r + profile.k_phi * (next_state.phi_d - measured.bank_deg)
+        - profile.k_p * phi_rate_for_windup
     local d_t_r = profile.k_phi_i * (next_state.phi_d - measured.bank_deg)
-    if (state.t_r >= 1.0 and d_t_r > 0.0) or (state.t_r <= -1.0 and d_t_r < 0.0) then
+    if (state.t_r >= 1.0 and d_t_r > 0.0) or (state.t_r <= -1.0 and d_t_r < 0.0)
+        or (u_roll_est >= 1.0 and d_t_r > 0.0) or (u_roll_est <= -1.0 and d_t_r < 0.0)
+    then
         next_state.t_r = state.t_r
     else
         next_state.t_r = law_clamp(state.t_r + d_t_r * dt, -1.0, 1.0)
@@ -1815,6 +1969,10 @@ local function law_update(state, dt, measured, limits, profile)
     end
 
     next_state.measured_v_t_mps = measured.v_t_mps
+    -- LV-2 rework (2026-11-28), section D, Co-moving Fields -- cached
+    -- every frame the same way `measured_v_t_mps` is, from the local
+    -- already computed above (B).
+    next_state.measured_ias_kmh = ias_kmh
 
     -- Status-feed `in_band_*` (A9's only consumers this stage: the
     -- status field, and M4's own settle test). A held bank has no
@@ -1847,6 +2005,21 @@ local function law_update(state, dt, measured, limits, profile)
     if next_state.in_band_heading and next_state.rate_override_deg_s ~= nil then
         next_state.rate_override_deg_s = nil
         next_state.break_entry_h_m = nil
+        -- LV-2 rework (2026-11-28), section D, Co-moving Fields -- same
+        -- clearing condition as `break_entry_h_m` above.
+        next_state.break_entry_ias_kmh = nil
+        -- LV-2 rework (2026-11-28), section E -- "Decision 29 REVISED":
+        -- the height reached becomes the new standing goal, so the
+        -- shaper drives back to wherever the break settled rather than
+        -- climbing back to the pre-break height. Either branch makes
+        -- `alt_goal_agl` evaluate to the current height at this instant
+        -- (the baro branch's `asl_m - h_m` cancels), so there is no
+        -- step in the reference, only a redefinition of "home."
+        if next_state.alt_goal_ref == "agl" then
+            next_state.alt_goal_m = measured.h_m
+        else
+            next_state.alt_goal_m = measured.asl_m
+        end
     end
 
     return next_state
@@ -4238,6 +4411,12 @@ M.law_apply_goal = law_apply_goal
 M.law_update = law_update
 M.law_outputs = law_outputs
 M.law_turn_rate_at_bank = law_turn_rate_at_bank
+-- LV-2 rework (2026-11-28), added beyond the plan's own text -- exported
+-- for the same reason `law_turn_rate_at_bank` above is: a toy-plant test
+-- reads the lift length the law itself settled on (from the persisted
+-- `dbg_a_f_d`/`dbg_a_r_d`/`dbg_a_u_d` fields) via the SAME formula,
+-- rather than re-deriving it by hand.
+M.law_lift_length_g = law_lift_length_g
 -- LV-3 amendment, section A -- exported for the toy-plant suite's own
 -- unit test on the helper itself (`lambda_hover_kmh`/`lambda_forward_
 -- kmh` breakpoints, non-finite input).

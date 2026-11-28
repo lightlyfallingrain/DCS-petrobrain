@@ -312,29 +312,26 @@ M.PROFILES["Mi-24P"] = {
     -- branch already calls with `limits.max_turn_bank_deg`, with this
     -- break-specific angle instead; the break's own `BREAK_TURN_RATE_
     -- DEG_S` (40 deg/s, `body-layer/config/rules/flight.lua`) stays the
-    -- *ceiling* this caps, never replaced. First cut **60 deg** (2.0 G
-    -- exactly, `n = 1/cos(phi)`), not the original plan text's 65 deg --
-    -- lowered by the plan-check/main-loop correction (`alignment.md`
-    -- Finding 1, resolved 2026-11-27): 65 deg binds at every one of the
-    -- card's three speeds (120/180/250 km/h), so a break would sit at
-    -- ~2.37 G for the whole turn, above the user's own "about 2 G"
-    -- (2026-11-27 explore). At 60 deg the cap still binds at all three
-    -- card speeds (`atan(w*V/g)` needs 67/74/79 deg for a bare 40 deg/s
-    -- at those speeds, all above 60) -- the idealized shaper's own
-    -- steady rate at the cap, now that `break_omega_heading` (above)
-    -- actually drives `r_ref` up to it, is ~29.2/19.5/14.0 deg/s (90
-    -- deg in ~4.5/5.6/7.0 s) -- the fix pass's own toy-plant numbers,
-    -- replacing the ~32/21/15 deg/s (~2.8/4.3/6.0 s) figure this
-    -- comment carried before the shaper-bandwidth gap was found; that
-    -- figure assumed the cap bound instantly, which it did not until
-    -- the fix above. The REAL closed loop (with bank lag, see `break_
-    -- omega_heading`'s own "known residual" note) reaches bank ~56/63/
-    -- 64 deg and 90% of the turn in ~5.4/6.2/7.3 s at 120/180/250 km/h.
-    -- Below ~88 km/h a bare 40 deg/s needs less than 60 deg of bank, so
-    -- the cap stops binding there (the card's own "cap not binding"
-    -- row) -- the 40 deg/s override ceiling itself still binds
-    -- promptly at the new bandwidth.
-    break_max_bank_deg = 60.0,
+    -- *ceiling* this caps, never replaced.
+    --
+    -- LV-2 rework (2026-11-28, `plans/flight-lift-vector/plan.md`,
+    -- "LV-2 rework amendment", section B) -- **60 -> 30 deg**, SUPERSEDING
+    -- the earlier LV-2 amendment's 60 deg (2.0 G) design: the first
+    -- LV-2 card flew and failed (`docs/acceptance/2026-11-28-sortie-
+    -- feedback.md`) -- roll-in overshot to 66 deg, the vertical loop
+    -- demanded full collective to hold altitude at that bank, full
+    -- collective pitched the nose to +19 deg against full forward
+    -- cyclic, and the pitch integrator wound to -1 under the saturation
+    -- once bank came off. The user's own answer (2026-11-28 re-explore)
+    -- is 30 deg "for now" -- at 30 deg the coordinated-turn lift length
+    -- is `1/cos(30) ~= 1.15`, nowhere near 2.0 G, so holding altitude
+    -- never demands the collective jump that pitched the nose into the
+    -- sky. `break_max_bank_deg` is not scaled by margin or anything
+    -- else -- the bank target is 30 deg whenever a break is active,
+    -- full stop (BE7); what eases it when it genuinely must is the
+    -- `phi_scale`/`recovery_phi_scale` terms in `flight_control.lua`'s
+    -- own `law_update` (D.4/D.4a), not this cap.
+    break_max_bank_deg = 30.0,
     -- `profile.break_floor_agl_m` is REMOVED (BL-16 M3, `plans/
     -- flight-lift-vector/plan.md`, section A) -- "one floor is better,
     -- use 50 m" (user). The break floor is now `max(F_eff, break_entry_
@@ -343,16 +340,65 @@ M.PROFILES["Mi-24P"] = {
     -- goal)` for an AGL goal, `limits.floor_agl_m` for barometric) is
     -- the ONE effective floor every ordinary command, the unpark seed
     -- and a break all now share.
-    -- Height-gives-first band (C) -- how many metres of margin above
-    -- the break floor it takes to fully suppress the shortfall chain's
-    -- pitch-back/bank-easing; the fraction ramps from 1 (full margin)
-    -- to 0 (at/below the floor) linearly across this band. First cut,
-    -- the card's own 70 m-AGL-entry row is where this is measured
-    -- against the 50 m floor rather than derived analytically (plan
-    -- Risks: "if `break_height_give_band_m` is too wide, a break could
-    -- sink more briskly than the fourth re-fly's own complaint
-    -- anticipated").
+    -- Height-gives-first band -- how many metres of margin above the
+    -- break floor it takes `break_release` (`flight_control.lua`'s own
+    -- `law_update`, section D.1) to reach 1 (full margin, "RELEASED").
+    -- LV-2 rework (2026-11-28): role widened from "how much shortfall
+    -- the ordinary chain absorbs" to the one release fraction feeding
+    -- the whole attitude manoeuvre (D.2 `a_u_d` blend, D.3 collective
+    -- drop, D.4 the near-floor safety net) -- same value, same linear
+    -- ramp, read in one more place. This is the band at ZERO sink rate
+    -- only -- D.1's `sink_lead_m` (below) widens it further while the
+    -- aircraft is actually sinking. First cut, the card's own 70 m-AGL-
+    -- entry row is where this is measured against the 50 m floor rather
+    -- than derived analytically (plan Risks: "if `break_height_give_
+    -- band_m` is too wide, a break could sink more briskly than the
+    -- fourth re-fly's own complaint anticipated").
     break_height_give_band_m = 30.0,
+    -- LV-2 rework (2026-11-28), section D.1 -- seconds of sink-rate
+    -- lookahead widening the release band near the floor: `sink_lead_m
+    -- = break_recovery_lead_s * max(0, -measured.w_mps)`, so a break
+    -- sinking faster gets a wider effective band and the near-floor
+    -- recovery (D.2/D.3, and the existing `phi_scale` safety net)
+    -- engages BEFORE the floor rather than at it (goal-check Finding 3:
+    -- the pre-rework reaction re-engaged too late). First cut, the
+    -- card's own 55-70 m AGL row and the long-break-away row are where
+    -- this is measured -- if `phi_scale` is still easing bank and the
+    -- plant still sinks past the intended arrest point, this is the
+    -- first tunable to revisit (widen it), not a new mechanism.
+    break_recovery_lead_s = 4.0,
+    -- LV-2 rework (2026-11-28), section D.3 -- the "collective visibly
+    -- goes down ~20-30%" (BE1) lever-travel drop, at/above `break_drop_
+    -- speed_high_kmh` (full-speed value). First cut -- the card's own
+    -- rows at each speed are where this is measured, not derived
+    -- analytically.
+    break_collective_drop_frac = 0.25,
+    -- LV-2 rework (2026-11-28), section D.3 -- the floor on the drop's
+    -- speed schedule: a break entered at/below `break_drop_speed_low_
+    -- kmh` still gets at least this fraction of the full drop (BE/Q4,
+    -- "about half the collective drop" at 100-120 km/h entry -- 0.5
+    -- matches that figure directly at the low breakpoint below).
+    break_drop_speed_scale_min = 0.5,
+    -- LV-2 rework (2026-11-28), section D.3 -- entry IAS at/below which
+    -- the drop scale floors at `break_drop_speed_scale_min` (the 100-
+    -- 120 km/h slow-entry case, BE/Q4).
+    break_drop_speed_low_kmh = 110.0,
+    -- LV-2 rework (2026-11-28), section D.3 -- entry IAS at/above which
+    -- the drop scale reaches 1.0 (covers the 180/250 km/h card rows at
+    -- the full drop).
+    break_drop_speed_high_kmh = 180.0,
+    -- LV-2 rework -- BE6 amendment (2026-11-28), section D.4a -- the
+    -- gain on sink-rate-being-arrested (`-measured.w_mps`, sink signal
+    -- correction) times `(1 - break_release)`, easing bank as collective
+    -- genuinely claws back a developed sink (BE6: "more collective,
+    -- slower turn" as one instruction) while leaving BE7 (no sink ever
+    -- develops) and RELEASED (sinking by design) untouched. First cut
+    -- only -- the card's own recovery rows are where this is measured:
+    -- too low and BE6 reads like the plain D.4 safety net (collective
+    -- recovers, bank barely moves); too high and ordinary turbulence-
+    -- scale `measured.w_mps` noise during a long released sink could
+    -- flicker the bank near the floor of RECOVERING unnecessarily.
+    k_phi_recovery_ease = 0.1,
 
     -- ---- LV-1 (section E, "Lift-vector length"): feed-forward from
     -- the lift length the desired acceleration needs, plus an
