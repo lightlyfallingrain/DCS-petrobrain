@@ -2421,6 +2421,37 @@ print(string.format("%.6f", pilot_args.pedals))
         ceiling = float(_field(status_line, "fc_pedal_ceiling_negative"))
         assert abs(ceiling - (-0.5)) < 0.05, ceiling
 
+    def test_the_pin_does_not_corrupt_the_write_bias(self) -> None:
+        """Finding 3's own regression test, made possible by `flight_
+        control.debug_get_write_bias_pedals` (a test-only accessor,
+        same posture as the `est_*` exports -- `fc_write_bias.pedals`
+        is never sent on the wire, and the flag-gated flight trace that
+        also carries it (`trace_write_bias`) cannot be turned on from
+        this harness: its own `FLIGHT_TRACE_ENABLED` is computed once
+        at module-load time from `lfs.writedir()`, a real-DCS-only
+        global no test driver mocks). Holds the SAME sustained pin as
+        the test above (claimed by the ceiling learner throughout) and
+        asserts `fc_write_bias.pedals` never leaves its seed -- the
+        mutual-exclusion gate in `command_for` (`claimed_by_ceiling`)
+        is what this proves holds under a real, sustained pin, not just
+        by reading the if/else."""
+        driver = (
+            _PEDAL_PLANT_WITH_STOP
+            + """
+slip_ball_pilot_raw = -1.0
+flight_profile.ACTIVE.pedal_ceiling_seed_negative = -0.52
+flight_control.request_take(1, 0.0)
+local t = fly_pinned(0.0, 30.0, 60.0)
+print(string.format("%.6f", flight_control.debug_get_write_bias_pedals()))
+"""
+        )
+        lines = _run(driver)
+        bias_after_pin = float(lines[0])
+        # Seeded at 0.32 (`flight_profile.ACTIVE.write_bias_seed`,
+        # `_PEDAL_PLANT_WITH_STOP`'s own PLANT_OFFSET) -- a pin claimed
+        # by the ceiling learner must never move it.
+        assert abs(bias_after_pin - 0.32) < 1e-9, bias_after_pin
+
 
 class TestCollectiveLawDirection:
     """Debug-2026-11-24c, finding 2: the law's collective is positive =

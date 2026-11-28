@@ -118,6 +118,42 @@ worktree has none):
   4 xfailed** (~151s). The interleaved "background brain reply poll failed (retrying)" lines
   are expected log output from an existing retry-logic test, not failures.
 
+### Implementation Summary (round 2 — coordinator-requested missing tests)
+
+The coordinator asked for four more things before harvest: the sortie-2 replay toy-plant
+scenario, an F_eff-bound test, an E8 hover-turn-completes test, and a Finding-3 regression
+test that actually observes `fc_write_bias.pedals`. All four are now built. One of them
+**found a genuine defect**, marked `xfail(strict=True)` rather than tuned away.
+
+- `aircraft-layer/dcs-export/Petrobrain/flight_control.lua` — one addition: `M.debug_get_
+  write_bias_pedals` (test-only accessor, same posture as the pre-existing `est_*` exports
+  "for a dedicated real-Lua suite to drive directly"). No other production-code change in
+  this round — the F_eff/E8/sortie-2 findings are test-only.
+- `aircraft-layer/tests/test_flight_control_lua.py` — `TestPedalCeilingLearner.test_the_pin_
+  does_not_corrupt_the_write_bias` (Finding 3, now actually observing `fc_write_bias.pedals`
+  via the new accessor: holds the same sustained pin as the learner-convergence test and
+  asserts the bias never leaves its 0.32 seed).
+- `aircraft-layer/tests/test_flight_control_law.py` —
+  - `TestPedalCeilingNeverCrossesTheRealFloor.test_real_aircraft_height_never_drops_below_
+    the_floor` — **the F_eff-bound test, marked `xfail(strict=True)`.** See "Notable
+    Discoveries" below; this is a real finding, not a toy-plant artifact.
+  - `TestPedalCeilingTurnRateScaling.test_a_margin_starved_hover_turn_completes_without_
+    pinning` — E8: a sustained margin-starved hover turn reaches the 90° goal (`state.psi_
+    ref`, which never reads `measured.psi_deg`, so no plant simplification was needed) and
+    `t_y` never exceeds the reachable ceiling throughout. Passes as built.
+  - `TestSortieTwoReplay.test_stage_2_lambda_fix_measurably_improves_the_replay` — the
+    sortie-2 replay, built as a **relative** before/after comparison (λ from total `v_g` vs.
+    `v_g_f`) rather than an absolute "stays under ~10°" claim. See "Notable Discoveries" for
+    why, and the measured numbers.
+
+### Checks (round 2)
+
+- `cd aircraft-layer && .venv/bin/mypy src`: pass, no issues (unchanged, 29 source files)
+- `ruff format --check` / `ruff check` on the two touched test files: pass
+- `luac5.1 -p` on `flight_control.lua`: pass
+- `pytest tests/ -q` (full aircraft-layer suite): **1362 passed, 2 xfailed** (the new F_eff
+  defect plus the one pre-existing xfail), ~128s
+
 ### Notable Discoveries
 
 - **The plan-check's own domain correction was essential and the implementation confirmed
@@ -168,3 +204,65 @@ worktree has none):
   non-turn-mode heading branch. `turn_mode`'s own hover blend and the break's hover blend
   (two other `hover_yaw_rate_max_deg_s` uses) are left untouched, matching the plan's literal
   wording rather than generalising to every site.
+
+### Notable Discoveries (round 2)
+
+- **A genuine defect, confirmed by closed-loop integration, marked `xfail(strict=True)` per
+  the coordinator's own instruction — not tuned to pass.** The plan's own section B text
+  claims the pedal-ceiling ease "never asks for descent past the floor; it stops asking
+  before it gets there." Integrating the REAL aircraft (`measured.h_m`/`w_mps`, driven by
+  the law's own collective output — the same `_LV2_FLOOR_INTEGRATED_DRIVER` technique
+  already used for the break floor) under a sustained near-ceiling demand shows this is not
+  true once realistic momentum is considered: `pedal_binding`'s own exit condition is a
+  HEIGHT threshold (`measured.h_m <= F_eff + pedal_no_height_margin_m`), not a momentum one.
+  Once height crosses that line, `state.w_ref` (the vertical reference) still carries
+  whatever sink rate the ease built up over however long it ran, and the ordinary shaper's
+  own accel cap (`alt_accel_cap_mps2`, schedule-scaled) cannot arrest a multi-m/s sink fast
+  enough to stop the real aircraft crossing the hard floor (`LIMITS.floor_agl_m`, 40 m in the
+  test). **Measured during this pass** (not committed, used only to confirm the finding is
+  reproducible rather than a one-off): starting at 80 m AGL, `min_h` reached **-24 m** (64 m
+  below the floor); starting at a much closer 55 m AGL (the number committed in the test),
+  `min_h` reached **+3.5 m** (36.5 m below the floor) — reproduced at two different starting
+  heights, so this is not sensitive to how the scenario is set up. This is a plan-level gap
+  (the ease needs either a momentum-aware exit — e.g. holding the ease, or at least a VRS-
+  style descent-rate cap, until `w_ref` itself is back near zero, not just until height
+  crosses a line — or a smaller `pedal_ceiling_ease_accel_mps2`/longer `pedal_no_height_
+  margin_m` combination that bounds the worst-case sink before the margin is reached), not
+  something this pass's scope covers fixing. **Flagged for Architect.**
+- **Building the sortie-2 replay as a faithful closed-loop toy plant consumed most of this
+  round's effort, and the investigation itself is worth recording.** Three design attempts:
+  (1) the coupled bank/yaw/sideslip plant (`_LV3_RUNAWAY_DRIVER`'s own technique) extended
+  to 160→50 km/h plus a climb goal (needed to force `a_ref_h > 0` so `pedal_binding` would
+  engage) produced 60-75° sideslip swings **even at zero added disturbance** — the climb
+  goal alone, interacting with the plant's own bank-to-heading-track coupling, was the
+  dominant driver, not the mechanism under test; (2) a from-scratch decoupled plant (ground
+  track fixed at the commanded heading, nose sideslip integrated independently) removed that
+  confound but turned out to have no restoring mechanism toward zero sideslip once ball
+  saturates and the hover-regime yaw-rate integral takes over (both are rate/angle-error
+  controls with no absolute-angle restoring term on their own — in the real coupled plant,
+  and in reality, the bank-to-heading-track coupling IS that restoring mechanism, which (2)
+  had deliberately removed); (3) the **committed version** returns to the coupled plant,
+  matches the plan's literal speed range, and drops the climb goal entirely (so `pedal_
+  binding` is not exercised in this scenario) — at `disturbance = 20` (a value that produces
+  meaningful, non-catastrophic dynamics; `disturbance = 45` sends the same plant into a
+  genuine blow-up, `aoss > 160°`, `min_speed ≈ 0` — confirmed but not committed, since it
+  reflects the toy plant's own authority limit, not a finding about the production law) it
+  shows a real, reproducible improvement from the Stage 2 fix: before (λ from total `v_g`)
+  max sideslip ≈ 79.6°, min speed crashes to ≈ 26.2 km/h (a genuine backward-overshoot risk);
+  after (λ from `v_g_f`) max sideslip ≈ 57.5°, min speed settles at ≈ 48.5 km/h (no
+  overshoot). **This is NOT the absolute "~10°" bound the coordinator's request anticipated**
+  — and, important calibration point found along the way: `TestLv3RunawayToyPlant`, this
+  project's own existing, previously-reviewed sortie-replay test, **also never asserts an
+  absolute sideslip bound** for this class of scenario — its own fixed-vs-gate test
+  (`test_shipped_damper_reduces_the_runaway`) asserts a *relative* `< 0.6 *` improvement,
+  exactly the shape the committed test now also uses. An absolute "~10°" claim may not be
+  achievable with this toy-plant family at all (not demonstrated either way, since building
+  that proof was not in this round's remaining budget) — flagging this rather than quietly
+  substituting a relative claim for the literal request without saying so.
+- `pedal_binding`/the ease engaging, and "pedal_binding → speech fires once," are **not**
+  exercised within the sortie-2 replay itself, for the reason above (the only way found to
+  force `a_ref_h > 0` in this plant confounds the measurement). They ARE exercised directly
+  and reliably by the round-1 tests (`TestPedalCeilingEase`, `TestDecidePedalBindingSpeech`)
+  and by this round's new F_eff test (which does drive `pedal_binding` true via a standing
+  climb goal, in a scenario built specifically to isolate that mechanism rather than to also
+  reproduce the full sortie).

@@ -29,3 +29,12 @@ symmetric-guessed; `pedal_ceiling_ease_accel_mps2` (0.5) and `pedal_recovery_spe
 are first-cut numbers; a terrain-vs-pedal conflict is an accepted edge case (terrain wins,
 pedal pins); E1/E2 (decel pitch shape, no run-through) are a tested-as-byproduct hypothesis,
 not a separately built mechanism — row 1 above is also the check for that.
+
+**Added after toy-plant testing (2026-11-28, same day):** a closed-loop toy-plant test found
+that `pedal_binding`'s own exit (height crosses `F_eff + pedal_no_height_margin_m`) does not
+account for the sink rate already built up during the ease — the real aircraft can carry on
+sinking well past the floor before the ordinary shaper arrests it. Row 4 is **also now the
+check for this**: watch `aircraft_layer_flight_trace.log`'s `w_ref`/radar AGL closely right
+at the moment `pedal_binding` flips back to false, not just whether height "sags a little."
+If AGL keeps falling meaningfully after `pedal_binding` clears, that confirms the toy-plant
+finding in the real aircraft — flag it, do not treat a small further sag as expected.

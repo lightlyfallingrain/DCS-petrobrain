@@ -4692,4 +4692,20 @@ M.est_euler_rates = est_euler_rates
 M.est_reset = est_reset
 M.est_sample = est_sample
 
+-- Low-speed yaw authority amendment (2026-11-28), section A -- a test-
+-- only accessor for `fc_write_bias.pedals` (the module-private write-
+-- bias learner's own state), same posture as the `est_*` exports
+-- above: production code never calls this (it reads the module state
+-- `command_for`/`learn_write_bias` already mutate directly), it exists
+-- so a real-Lua test can observe the Finding-3 mutual-exclusion gate's
+-- own effect (a sustained pin against the pedal ceiling must leave
+-- this value where it was, never read as a write-bias drift) without
+-- the flag-gated flight trace, whose own `FLIGHT_TRACE_ENABLED` is
+-- computed once at module-load time from `lfs.writedir()` -- a real
+-- DCS-only global no test harness mocks, so no test driver can turn it
+-- on after the fact.
+M.debug_get_write_bias_pedals = function()
+    return fc_write_bias.pedals
+end
+
 return M

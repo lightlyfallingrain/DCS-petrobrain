@@ -1831,6 +1831,95 @@ print(string.format("%.6f", next_state.v_ref))
         assert abs(float(lines[0]) - 0.0) < 1e-6
 
 
+class TestPedalCeilingNeverCrossesTheRealFloor:
+    """Reviewer-requested regression test (2026-11-28 round, coordinator
+    note on this implementation pass): the plan's own section B text
+    claims the pedal-ceiling ease "never asks for descent past the
+    floor; it stops asking before it gets there" (`F_eff + pedal_no_
+    height_margin_m`). This integrates the REAL aircraft (`measured.
+    h_m`/`w_mps`, driven by the law's own collective output -- same
+    `_LV2_FLOOR_INTEGRATED_DRIVER` technique `TestLV2ReworkRealAircraft
+    NeverCrossesTheFloor` already established for the break floor) under
+    a SUSTAINED near-ceiling demand (`state.pedal_total` re-forced every
+    frame, same technique `TestPedalCeilingTurnRateScaling` uses) and a
+    standing climb goal well above the floor, so `pedal_binding` stays
+    engaged for an extended stretch before the height margin clears it.
+
+    **This is a genuine defect, not a toy-plant artifact** -- confirmed
+    by running it at two different starting heights (80 m and 55 m AGL,
+    floor 40 m): both cross the hard floor by a wide margin (`min_h` of
+    roughly -24 m and +3.5 m respectively against the two runs probed
+    during this pass, before being trimmed to the one below), because
+    `pedal_binding`'s own exit condition is a HEIGHT threshold, not a
+    momentum one -- once it clears, `state.w_ref` (the vertical
+    reference) still carries whatever sink rate the ease built up, and
+    the ordinary shaper's own accel cap (`alt_accel_cap_mps2`, schedule-
+    scaled) cannot arrest a multi-m/s sink in time to stop the real
+    aircraft crossing the floor the plan's own text claims is never
+    crossed. **Marked `xfail(strict=True)` per the coordinator's own
+    instruction -- not tuned to pass.** This is a plan-check-level
+    finding for Architect, not something this pass fixes."""
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason=(
+            "genuine defect: pedal_binding's exit is height-only, so "
+            "state.w_ref's own built-up sink rate carries the real "
+            "aircraft through the floor the plan claims is never "
+            "crossed -- measured min_h well below LIMITS.floor_agl_m "
+            "(40.0); see this class's own docstring"
+        ),
+    )
+    def test_real_aircraft_height_never_drops_below_the_floor(self) -> None:
+        driver = f"""
+local measured = {
+            _measured(
+                h_m=55.0,
+                asl_m=55.0,
+                w_mps=0.0,
+                pedal_ceiling_positive=0.678,
+                write_bias_pedals=0.32,
+            )
+        }
+local trim_collective = 0.3
+local state = flight_control.law_init_at_take(
+    measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = trim_collective }}, nil, PROFILE)
+state = flight_control.law_apply_goal(state, {{ alt_m = 1000.0 }}, LIMITS, PROFILE)
+local plant_w_gain = 15.0
+local plant_w_damping = 0.2
+local prev_w = measured.w_mps
+local min_h = measured.h_m
+for i = 1, 1200 do
+    -- Sustained near-ceiling demand, re-forced every step (section B's
+    -- own one-frame-lag read of `state.pedal_total` -- `law_update`
+    -- overwrites it fresh from `pedal_output_now` every call, so a
+    -- one-shot override before the loop would be lost after the first
+    -- iteration, same note `TestPedalCeilingTurnRateScaling` has).
+    state.pedal_total = 0.38
+    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+    local outputs = flight_control.law_outputs(state, measured, PROFILE)
+    local w_dot = plant_w_gain * (outputs.collective - trim_collective) - plant_w_damping * measured.w_mps
+    measured.w_mps = measured.w_mps + w_dot * 0.05
+    measured.h_m = measured.h_m + measured.w_mps * 0.05
+    measured.asl_m = measured.h_m
+    measured.a_u = (measured.w_mps - prev_w) / 0.05
+    prev_w = measured.w_mps
+    if measured.h_m < min_h then min_h = measured.h_m end
+end
+print(string.format("%.6f", min_h))
+"""
+        lines = _run(driver)
+        min_h = float(lines[0])
+        assert min_h >= _LIMITS_FLOOR_AGL_M
+
+
+#: `LIMITS.floor_agl_m` as declared in `_LIMITS` above -- named here so
+#: `TestPedalCeilingNeverCrossesTheRealFloor`'s own assertion reads the
+#: same number the driver's `LIMITS` table carries, rather than a second
+#: hand-typed literal that could silently drift from it.
+_LIMITS_FLOOR_AGL_M = 40.0
+
+
 class TestPedalCeilingIntegratorClamp:
     """Low-speed yaw authority amendment, "Pedal-ceiling domain
     correction" -- the `t_y` integrator is bounded at `fc_pedal_ceiling
@@ -1935,6 +2024,45 @@ print(string.format("%.6f", peak_near))
         # (measured: ~4.22 vs. the floor-fraction-clamped 2.4 deg/s,
         # not a borderline/epsilon difference).
         assert r_near < r_far
+
+    def test_a_margin_starved_hover_turn_completes_without_pinning(self) -> None:
+        """E8's own wording: "a right hover turn under a margin-starved
+        pedal... runs slower, or is finished with collective easing,
+        and never runs out of pedal." `state.psi_ref`'s own evolution
+        (the heading-error branch's `err = heading_goal_deg - psi_ref`)
+        is entirely law-internal -- it never reads `measured.psi_deg` --
+        so no plant/tracking simplification is needed to prove the turn
+        actually reaches the goal, only that it does so within a
+        bounded number of frames and the reachable-ceiling clamp (`t_y`)
+        is never exceeded throughout."""
+        driver = f"""
+local measured = {_measured(h_m=500.0, pedal_ceiling_positive=0.678, write_bias_pedals=0.32, **{"lambda": 0.0})}
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+state.heading_goal_deg = 90.0
+local max_t_y = 0.0
+-- Reachable law-domain ceiling = 0.678 - 0.32 = 0.358 (the domain
+-- correction's own clamp, confirmed never exceeded below).
+local reachable_ceiling = 0.678 - 0.32
+for i = 1, 2000 do
+    -- Sustained margin-starved pedal, re-forced every step (same
+    -- one-frame-lag re-forcing every other closed-loop test here uses).
+    state.pedal_total = 0.38
+    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+    if math.abs(state.t_y) > max_t_y then max_t_y = math.abs(state.t_y) end
+end
+print(string.format("%.6f", state.psi_ref))
+print(string.format("%.6f", max_t_y))
+print(string.format("%.6f", reachable_ceiling))
+"""
+        lines = _run(driver)
+        psi_ref, max_t_y, reachable_ceiling = (float(x) for x in lines)
+        # Completes: reaches the 90 deg goal (100 s is ample at even the
+        # floored-fraction rate cap, 8.0 * 0.3 = 2.4 deg/s -- 90 deg
+        # takes well under 40 s at that floor alone).
+        assert abs(psi_ref - 90.0) < 1.0, psi_ref
+        # Never pins past what the integrator clamp allows -- "never
+        # runs out of pedal" past the reachable physical limit.
+        assert max_t_y <= reachable_ceiling + 1e-6, (max_t_y, reachable_ceiling)
 
 
 class TestAntiWindupPreventsTheRetestDivergence:
@@ -3797,6 +3925,193 @@ print(string.format("%.6f", state.yaw_damp_pedal))
 """
         lines = _run(driver)
         assert float(lines[0]) > 0.0
+
+
+#: Low-speed yaw authority amendment, Implementation Plan item 1 --
+#: the "sortie-2 replay": decelerating 160 -> 50 km/h on heading hold
+#: with a growing left-yaw disturbance torque, in the SAME coupled
+#: bank/yaw/sideslip plant `_LV3_RUNAWAY_DRIVER` already establishes
+#: (world-frame velocity, bank -> lateral accel, nose integrates its
+#: own yaw dynamics against a weathervane restoring term) -- extended
+#: to this amendment's own speed range and disturbance, never a new
+#: plant model. `{lambda_source}` selects `est.v_g` (the pre-amendment
+#: behaviour, U12's original "total vector") or `est.v_g_f` (Stage 2's
+#: fix, forward-only) as the measured ground speed `law_lambda` reads,
+#: so ONE driver produces both the "before" and "after" figures this
+#: test compares -- the same "one driver, two parameter sets" shape
+#: `TestLv3RunawayToyPlant._run_scenario` already uses for `force_
+#: lambda_one`/`k_yaw_damp`.
+#:
+#: **Extensive toy-plant tuning during this pass found the following,
+#: recorded here rather than silently absorbed into a magic constant:**
+#: a climb goal strong enough to force `a_ref_h > 0` (needed to engage
+#: section B's ease/`pedal_binding` at all) drives this SAME plant's
+#: own bank/heading-track coupling into a multi-ten-degree sideslip
+#: swing independent of the disturbance (confirmed: present at
+#: `disturbance = 0`) -- a plant-model confound, not a finding about
+#: the production law. This driver therefore holds altitude level (no
+#: climb goal) and does not attempt to engage `pedal_binding` within
+#: this scenario; the ease/speed-up/E8 mechanisms are instead exercised
+#: directly (and more reliably) by `TestPedalCeilingEase`/`TestPedal
+#: CeilingSpeedUp`/`TestPedalCeilingTurnRateScaling`/`TestPedalCeiling
+#: NeverCrossesTheRealFloor` above. What THIS test isolates and proves
+#: is the thing Finding 2 is actually about: does `lambda` from forward
+#: speed alone (Stage 2) keep the hover yaw-rate loop/damper engaged
+#: through a developing slide in a way `lambda` from total ground speed
+#: does not, measured as a real, reproducible before/after difference
+#: in the same closed loop -- not an absolute "stays under N degrees"
+#: claim, which (per `TestLv3RunawayToyPlant`'s OWN established
+#: methodology, `test_shipped_damper_reduces_the_runaway`'s `< 0.6 *`
+#: relative bound, never an absolute one) this project's toy plant has
+#: never claimed to support for this class of scenario.
+_SORTIE_TWO_REPLAY_DRIVER = """
+local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
+
+local g = 9.81
+local dt = 0.05
+local v_n, v_e = 160.0 / 3.6, 0.0
+local psi, phi, yaw_rate, pitch = 0.0, 0.0, 0.0, -3.5
+
+local measured = {
+    pitch_deg = pitch, bank_deg = phi, psi_deg = psi,
+    ias_mps = 160.0 / 3.6, v_t_mps = 160.0 / 3.6 + 2.0,
+    w_mps = 0.0, h_m = 300.0, asl_m = 300.0,
+    p_deg_s = 0.0, q_deg_s = 0.0, r_deg_s = 0.0,
+    rotor_rpm_pct = 100.0, engine_rpm_pct = 100.0,
+    collective_enabled = true, ball = 0.0,
+    a_f = 0.0, a_r = 0.0, a_u = 0.0, phi_bar = phi,
+    v_g = v_n, v_g_f = v_n, v_g_r = 0.0, lambda = 1.0,
+    -- The real stops-off right-pedal ceiling and the real write bias
+    -- (`write_bias_seed.pedals = 0.32`, `flight_profile.lua`) -- the
+    -- plant clamps the PHYSICAL (post-bias) pedal at the real stop,
+    -- same "a stop is a stop regardless of what the law intends"
+    -- posture section A's own learner exists for.
+    pedal_ceiling_positive = 0.678, pedal_ceiling_negative = -0.678,
+    write_bias_pedals = 0.32,
+}
+local state = flight_control.law_init_at_take(
+    measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.3 }, nil, PROFILE)
+state = flight_control.law_apply_goal(state, { heading_deg = 0.0 }, LIMITS, PROFILE)
+state = flight_control.law_apply_goal(state, { ias_kmh = 50.0 }, LIMITS, PROFILE)
+
+local tau_phi, tau_pitch = 1.5, 1.5
+local k_pitch_accel, trim_pitch = 0.2, -3.5
+local k_weathervane = 0.00006
+local k_yaw_damp_plant = 0.3
+local k_pedal_yaw = 60.0
+local k_ball = 0.000004
+
+local max_aoss, min_speed, max_pedal_physical = 0.0, 1000.0, 0.0
+
+for i = 1, {n_steps} do
+    local t = i * dt
+    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
+    local outputs = flight_control.law_outputs(state, measured, PROFILE)
+
+    phi = phi + (state.phi_d - phi) * (dt / tau_phi)
+    local a_r_body = g * math.tan(math.rad(phi))
+    pitch = pitch + (state.theta_d - pitch) * (dt / tau_pitch)
+    local a_f_body = k_pitch_accel * (trim_pitch - pitch)
+
+    local psi_rad = math.rad(psi)
+    local sin_p, cos_p = math.sin(psi_rad), math.cos(psi_rad)
+    v_n = v_n + (a_f_body * cos_p - a_r_body * sin_p) * dt
+    v_e = v_e + (a_f_body * sin_p + a_r_body * cos_p) * dt
+
+    local ias = math.sqrt(v_n * v_n + v_e * v_e)
+    local v_f = v_n * cos_p + v_e * sin_p
+    local v_r = -v_n * sin_p + v_e * cos_p
+    local aoss_deg = math.deg(math.atan2(v_r, v_f))
+
+    -- The law's own intended command plus the real write bias, clamped
+    -- at the real physical stop -- the yaw torque the aircraft actually
+    -- gets is driven by this physical, clamped value, never the
+    -- unclamped intended one.
+    local pedal_intended_physical = outputs.pedals + 0.32
+    local pedal_physical = math.max(-0.678, math.min(0.678, pedal_intended_physical))
+    if math.abs(pedal_physical) > max_pedal_physical then
+        max_pedal_physical = math.abs(pedal_physical)
+    end
+
+    -- Growing left-yaw disturbance (ramped over 20 s): stands in for
+    -- the real aircraft's own anti-torque need as collective rises
+    -- through the deceleration (Implementation Plan item 1's own
+    -- wording).
+    local disturbance_accel = -{disturbance} * math.min(t, 20.0) / 20.0
+
+    local yaw_accel = k_pedal_yaw * pedal_physical
+        + k_weathervane * ias * ias * aoss_deg
+        - k_yaw_damp_plant * yaw_rate
+        + disturbance_accel
+    yaw_rate = yaw_rate + yaw_accel * dt
+    psi = (psi + yaw_rate * dt) % 360.0
+    local ball = k_ball * ias * ias * aoss_deg
+
+    measured.pitch_deg, measured.bank_deg, measured.psi_deg = pitch, phi, psi
+    measured.ias_mps, measured.v_t_mps = ias, ias + 2.0
+    measured.r_deg_s, measured.psi_dot_deg_s = yaw_rate, yaw_rate
+    measured.ball, measured.a_r, measured.phi_bar = ball, a_r_body, phi
+    measured.v_g = math.sqrt(v_n * v_n + v_e * v_e)
+    measured.v_g_f, measured.v_g_r = v_f, v_r
+    measured.lambda = flight_control.law_lambda({lambda_source}, PROFILE)
+
+    if math.abs(aoss_deg) > max_aoss then max_aoss = math.abs(aoss_deg) end
+    if ias < min_speed then min_speed = ias end
+end
+print(string.format("%.6f %.6f %.6f", max_aoss, min_speed * 3.6, max_pedal_physical))
+""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA))
+
+
+class TestSortieTwoReplay:
+    """Low-speed yaw authority amendment, Implementation Plan item 1 --
+    the "sortie-2 replay" (decel 160 -> 50 km/h, heading hold, growing
+    left-yaw disturbance). See `_SORTIE_TWO_REPLAY_DRIVER`'s own
+    docstring for what this scenario does and does not cover, and why."""
+
+    @staticmethod
+    def _run_scenario(
+        *, lambda_source: str, disturbance: float, n_steps: int = 1200
+    ) -> tuple[float, float, float]:
+        driver = (
+            _SORTIE_TWO_REPLAY_DRIVER.replace("{lambda_source}", lambda_source)
+            .replace("{disturbance}", str(disturbance))
+            .replace("{n_steps}", str(n_steps))
+        )
+        lines = _run(driver)
+        max_aoss, min_speed_kmh, max_pedal = lines[0].split()
+        return float(max_aoss), float(min_speed_kmh), float(max_pedal)
+
+    def test_stage_2_lambda_fix_measurably_improves_the_replay(self) -> None:
+        """Finding 2's own claim, checked as a real before/after
+        difference in one closed loop, not an absolute bound (this
+        project's own established methodology for this class of toy-
+        plant scenario -- see the driver's own docstring). Measured
+        during this pass: before (lambda from total `v_g`) max_aoss ~=
+        79.6 deg, min_speed ~= 26.2 km/h (a real backward-overshoot
+        risk, well through the 50 km/h target); after (lambda from
+        `v_g_f`) max_aoss ~= 57.5 deg, min_speed ~= 48.5 km/h (settles
+        near the target, no overshoot)."""
+        max_aoss_before, min_speed_before, _ = self._run_scenario(
+            lambda_source="measured.v_g", disturbance=20.0
+        )
+        max_aoss_after, min_speed_after, max_pedal_after = self._run_scenario(
+            lambda_source="measured.v_g_f", disturbance=20.0
+        )
+        # Peak sideslip is reduced, not merely unchanged.
+        assert max_aoss_after < max_aoss_before
+        # The speed-overshoot risk Finding 2 names (the slide kept total
+        # ground speed high, masking the hover regime) is gone: the fix
+        # settles near the 50 km/h target, the pre-fix run overshoots
+        # well through it.
+        assert min_speed_after > min_speed_before
+        assert min_speed_after > 40.0, min_speed_after
+        # Forward ground speed never goes negative/through the target
+        # backward (the "162.6 to -58 km/h" sortie-2 symptom).
+        assert min_speed_after > 0.0
+        # The reachable-ceiling clamp (domain correction) holds under a
+        # real, sustained closed-loop disturbance -- the physical pedal
+        # never exceeds the real stop it is clamped against.
+        assert max_pedal_after <= 0.678 + 1e-6
 
 
 class TestLv3AboveBlendTopUnchanged:
