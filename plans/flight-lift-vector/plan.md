@@ -3915,6 +3915,13 @@ drifting materially).
 
 ### Decisions Requiring User Input
 
+**Answered 2026-11-28.** Reviewed as the throwaway artifact
+https://claude.ai/artifact/4mBkhmQBTqx65FrLART8Cw (diagrams plus a change table); the user answered
+the two decisions put there without comment on the design. User, verbatim: *"U24 - 60 for now"*,
+*"U25 - ship now"*. **U23** was not put to the user — an internal constants question with no
+behavioural content — and is settled by the main loop with its recommendation (two constants in
+two unit-spaces, shared justification).
+
 - **U23: Is `collective_ease_rate_near_rpm_warning`'s reuse (vs. a dedicated pedal-ceiling ease
   constant) the right call?** Section B reuses the RPM-warning's existing ease rate for the vertical-
   channel acceleration demand (`pedal_ceiling_ease_accel_mps2`, a new constant in different units,
