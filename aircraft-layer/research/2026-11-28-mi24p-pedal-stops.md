@@ -332,3 +332,22 @@ run). Same mission and OAT. All steps flown, full right pedal held throughout, I
 
 **Still open:** whether the caps move with OAT or altitude (one data point: 13 °C, ≈ 1.1 km); whether
 −0.678 is a further limit or full travel at this density (the ground measurement read −1).
+
+## Probe flown, third run — pedal damper OFF (2026-11-28, 20:37)
+
+**Source:** `docs/acceptance/logs-2026-11-28/pedal-stops-probe-3.log`. User: *"one more pedals probe
+log. This time I turned Pedal Damper OFF as well."* Steps BASELINE → POWER-OFF → POWER-ON → part of
+OFF-BUTTON-ON, then stopped.
+
+| step | full-right effective pedal (arg 1103) | IAS while pinned |
+|---|---|---|
+| BASELINE (stops on) | −0.567 | 29–54 km/h |
+| POWER-OFF | −0.678 | 42–46 km/h |
+| POWER-ON | −0.566 | — |
+
+- **The pedal damper does not change either cap** (−0.567 on / −0.678 off, as with the damper on).
+- **Nor the pedal's speed of travel, as far as 5 Hz samples show**: max |d(arg 1103)/dt| ≈ 0.75 /s
+  with the damper off vs 0.73 /s on (run 2); the M0-B step-response figure, τ ≈ 0.25 s damper on vs
+  ≈ 0.2 s off, is the finer measurement. Whether ~0.75 /s is the user's foot or a DCS rate limit is
+  not settled by these logs.
+- So the damper is not the lever for right-pedal authority; the SPUU power switch is.
