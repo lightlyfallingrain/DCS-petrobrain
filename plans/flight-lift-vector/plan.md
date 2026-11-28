@@ -2054,6 +2054,195 @@ correction from `alignment.md`, "Plan check R2 — 2026-11-28 — LV-2 rework BE
   reference would have settled before the margin runs out — the lead and the bank easing still engage
   as the real margin shrinks, and the floor is never crossed.
 
+### LV-2 rework — established-sink floor fix (2026-11-28)
+
+This is a DCS World (Mi-24P) flight-simulation video-game add-on; nothing here touches real
+hardware. Architect pass on `review-lv2-rework.md` required fix 1's own follow-on finding
+(`implementation-lv2-rework.md`, "Notable Discoveries"): a break commanded at a 30 m margin while
+already sinking at −8 m/s crosses the floor by ~7.8 m (−10 m/s: ~22.5 m), `xfail(strict=True)` as
+`test_a_developed_sink_at_a_low_margin_entry_crosses_the_floor`. User's standing words: *"more
+collective, slower turn. Not hitting the ground is priority."*
+
+**Q1 — is this break-specific, or a general M3 gap? Tested directly, not reasoned about: general.**
+Ran the identical state (70 m AGL, −8 m/s, 220 km/h) through the **ordinary** (non-break) law —
+`law_init_at_take` with a plain altitude goal of 40 m AGL (the same floor, no heading-rate
+override, no bank) — through the real `law_update`/`law_outputs`, driving `measured.h_m`/`w_mps`
+through the same collective-driven toy plant `TestLV2ReworkReleaseCollectiveOffset` already uses.
+**It crosses too, by −3.82 m** (half the break's −7.8 m, but a real crossing with no break
+mechanism involved at all). So the defect is not in D.1–D.4's break-only release logic; it is that
+**nothing in `law_update`, break or not, ever demands more vertical acceleration than
+`profile.alt_accel_cap_mps2` (1.0 m/s²)** — and 1.0 m/s² is not enough to arrest an already-
+established sink within a margin smaller than the sink's own kinematic stopping distance
+(`w²/(2·a)`: 32 m for −8 m/s, 50 m for −10 m/s, against alt_accel_cap=1.0). The break makes it worse
+on top of this (−7.8 m vs. the general −3.82 m) only because D.1's graded `break_release` also
+delays full tracking authority by several seconds — but even with that delay removed, the general
+1.0 m/s² ceiling alone still crosses. **Fix belongs in the shared vertical channel (`law_update`,
+today's section C/D.1–D.2), read every frame regardless of `is_break`** — not gated to the break,
+and this amendment places it there rather than deferring it to a future M3 revision, since this
+pass is already in the exact lines (`break_floor`/`f_eff`/`a_ref_h`/`a_u_d`) and a second,
+`is_break`-only patch next to a general gap would be the "two independently-tuned ones" this plan
+has already rejected once (D.3's own precedent).
+
+**Mechanism — `floor_binding`, modelled directly on M3's own `terrain_binding` (same posture: a
+plain per-frame local, never persisted, "ground/terrain safety never yields").** Computed right
+after `break_floor` (today's ~L1298–1303), before `break_release`:
+
+```
+local floor_for_arrest = is_break and break_floor or f_eff
+local sink_now = math.max(0.0, -measured.w_mps)
+local stopping_margin_m = (sink_now * sink_now) / (2.0 * math.max(alt_accel_cap, 1e-6))
+local floor_binding = (measured.h_m - floor_for_arrest) < stopping_margin_m
+```
+
+When `floor_binding` is true:
+
+1. **`break_release = 0.0` unconditionally** (overrides D.1's own ratio outright, after it is
+   computed). This is the task's own "treat margin < stopping distance as no height to spare, HELD
+   from frame 1" — but re-evaluated **every frame**, not only at entry, so a sink that develops or
+   worsens mid-break (not just one present at the moment the break is commanded) is caught too, and
+   it needs no new co-moving field: `break_release` is already a plain per-frame local, recomputed
+   from scratch every `law_update` call, never persisted in `state`. Because D.2 (`a_u_d` blend),
+   D.3 (`break_drop`), and D.4a (`recovery_phi_scale`) all already key off `break_release`, forcing
+   it to 0 here cascades through all three existing formulas unchanged — no second override is
+   needed in D.3's `u_c_ff` or D.4a's bank-ease line. Bank eases toward the 20° floor the same way
+   D.4a already allows (its own `(1 − break_release)` factor goes to 1): "more collective, slower
+   turn," literally, in the one emergency case that needs it hardest.
+2. **`a_u_d = a_u_d_ordinary`** — add `floor_binding` to the existing `terrain_binding` check
+   (today's ~L1500–1507: `if terrain_binding or floor_binding then a_u_d = a_u_d_ordinary`). Outside
+   a break this is already true (`a_u_d` is always `a_u_d_ordinary` when `not is_break`), so this
+   line only changes behaviour for the break path — but is needed there for the same reason
+   `terrain_binding` already overrides the release: ground/floor safety wins over the attitude
+   manoeuvre.
+3. **`a_ref_h` is driven by the actual kinematics of the remaining margin, not clamped at the
+   ordinary `alt_accel_cap`:**
+
+```
+local margin_now = math.max(measured.h_m - floor_for_arrest, 0.1)
+local a_required = (sink_now * sink_now) / (2.0 * margin_now)
+a_ref_h = math.min(a_required, profile.floor_binding_accel_cap_mps2)
+```
+
+   replacing the ordinary `law_clamp(a_ref_h, -alt_accel_cap, alt_accel_cap)` **only inside this
+   branch** — every other frame, every other mode, keeps the existing clamp untouched.
+   `floor_binding_accel_cap_mps2` (new, first cut 5.0 — see Tuning constants) is a **separate,
+   larger emergency ceiling**, not a change to `alt_accel_cap_mps2` itself: the ordinary shaper
+   comfort cap stays 1.0 m/s² everywhere this branch does not fire, the same "a guard that only
+   binds near its own limit" posture as the rotor-RPM/blade-stall/collective-rate guards already in
+   this file. This is the one piece that actually matters — step 2 above (b), "demand full arrest
+   authority," **measured insufficient on its own**: capping at the ordinary `alt_accel_cap_mps2`
+   (1.0) from frame 1 (step 1+2 alone) only closed the −8 m/s case from −7.8 m to −2.96 m, and left
+   the −10 m/s case at −20.95 m (nearly unchanged from today's −22.5 m) — because 1.0 m/s² simply
+   cannot arrest a −10 m/s sink inside a 30 m margin, regardless of when the demand starts. Only
+   letting the demand scale with the actual remaining distance (the kinematic `a_required` above,
+   capped at the new, larger ceiling) closes both cases.
+
+**Measured directly** (probe built against the real `law_init_at_take`/`law_update`/`law_outputs`
+and `TestLV2ReworkReleaseCollectiveOffset`'s own collective-driven plant, both with and without the
+break's own heading-rate override and bank loop closed, not reasoned about from the diff):
+
+| scenario | today (unfixed) | floor_binding, capped at `alt_accel_cap` (step 1+2 only) | floor_binding, capped at `floor_binding_accel_cap_mps2=5.0` (full fix) |
+|---|---|---|---|
+| ordinary (no break), 70 m/40 m floor/30 m margin, 220 km/h, −8 m/s | −3.82 m | −2.96 m | −0.32 m |
+| ordinary, same, −10 m/s | not separately measured, expected worse | −20.95 m | −0.28 m |
+| break (xfail scenario: heading-rate override, 30° bank), 70 m/40 m floor/30 m margin, 220 km/h, −8 m/s | −7.8 m | not separately measured | **+0.0125 m (does not cross)** |
+
+The remaining sub-metre residual (≈0.3 m at −8/−10 m/s, +0.0125 m in the full break mechanism) is
+discretisation/loop-lag in the toy plant, not a formula error — a tighter margin still matched the
+bare kinematic shortfall almost exactly (−10 m/s against a 30 m margin: kinematic shortfall 50 m −
+30 m = 20 m at `alt_accel_cap`; measured −20.95 m), which is the evidence the mechanism is working
+as designed rather than coincidentally close. **This residual is an accepted, physically-irreducible
+sliver, not a target for further tuning in this pass** — see U1.
+
+**Q2 (`h_ref`'s own overshoot below the floor) — tested directly: not a meaningfully contributing
+cause.** Patched the probe to clamp `h_ref` at the effective floor every frame
+(`next_state.h_ref = math.max(state.h_ref + next_state.w_ref * dt, floor_for_arrest)`, the same
+posture `terrain_binding`'s `h_ref = measured.h_m` branch already has) with **no other change**:
+the ordinary −8 m/s case moved from −3.82 m to −3.79 m — a 0.03 m difference. `h_ref`'s own overshoot
+(the reviewer's own suspected mechanism, and the property `TestBreakHeightFloor`'s docstring
+measures at ~15–17 m in its own forced-goal, non-integrated scenario) is real but **not the lever
+that matters here** — confirms the reviewer's own hedge ("distinguishing the two would need a
+further probe this task did not run") the other way: the ordinary-tracking handoff's own
+acceleration ceiling is sufficient on its own to produce the crossing, and remains so even once
+`h_ref` is clamped. **No `h_ref` clamp is added by this fix** — it would be a second mechanism
+doing negligible work next to the one that actually closes the gap.
+
+**D.1's own linear `sink_lead_m`/`break_recovery_lead_s` is left unchanged.** It still governs when
+RECOVERING begins to graze in from `break_release = 1`, which is a comfort/feel parameter (how
+early the pilot sees collective start coming up), not the safety property — `floor_binding` is the
+safety net underneath it, firing independently of whatever D.1's own lead happens to read, the same
+layering M3's power governor already has under the ordinary shaper.
+
+### Tuning constants (addition)
+
+| constant | first cut | role |
+|---|---|---|
+| `floor_binding_accel_cap_mps2` | 5.0 | the emergency vertical-acceleration ceiling `floor_binding` may demand, once the ordinary `alt_accel_cap_mps2` (1.0) provably cannot arrest the established sink in the remaining margin — 5x the ordinary shaper comfort cap, not a change to it. First cut only, measured against the toy-plant probe above (closes both the −8 and −10 m/s cases to <0.5 m); the card is where this gets checked against real collective authority, same posture as every other first-cut constant in this plan (`k_phi_recovery_ease`, `break_recovery_lead_s`). |
+
+**Non-finite check (standing rule).** `floor_binding_accel_cap_mps2` is a profile constant, not a
+boundary float parsed from outside the process — no new finite-check path.
+
+### Co-moving Fields (addition)
+
+Trigger (6a) checked and found **not to apply**: `floor_binding` is a plain per-frame local
+(modelled on `terrain_binding`'s own posture), never written to `state`/`next_state`, never
+persisted across frames, and read by nothing outside this one `law_update` call. It forces
+`break_release` — itself already a plain per-frame local, not a stored field — to 0; no new
+co-moving field, and no change to the existing Co-moving Fields table above.
+
+### Tests
+
+- **The xfail becomes a real, passing assertion** (remove `xfail`, rename to reflect the outcome,
+  e.g. `test_a_developed_sink_at_a_low_margin_entry_is_still_arrested_at_the_floor`). Given the
+  measured residual (+0.0125 m in the full break mechanism — a wafer-thin margin by the nature of
+  this fix), assert a small tolerance band (e.g. `result.min_margin >= -2.0`) rather than `>= -1e-6`
+  — tight enough to catch a real regression, loose enough not to flake on toy-plant/profile drift at
+  the very edge of the aircraft's own arrest capability.
+- **Add `-6`/`-8`/`-10` m/s at 70 m entry (per the task's own ask)**, 220 km/h, same floor/margin —
+  `-6` should already clear today (per `implementation-lv2-rework.md`'s own table, +1.2 m) and must
+  stay clearing; `-8`/`-10` must now clear per the table above.
+- **Add the 250 m/−10 m/s case** (generous margin) as an explicit non-engagement check:
+  `floor_binding` must stay false throughout (structurally a no-op whenever margin ≥ stopping
+  distance), confirming the new mechanism does not perturb a break that was never close to the
+  floor.
+- **New test class for the general (non-break) half of the fix**, mirroring
+  `TestLV2ReworkRealAircraftNeverCrossesTheFloor` but driving `law_apply_goal({alt_m = floor,
+  alt_ref = "agl"})` instead of a heading-rate override (no bank, no break) — the ordinary-flight
+  scenario this amendment's own Q1 probe used. Same −6/−8/−10 m/s sweep. This is the regression
+  lock for the M3-scope half of the fix; without it, nothing in the existing suite would ever
+  exercise `floor_binding` outside a break.
+- **No regression**: run the full `TestLV2*`/`TestM3*`/`TestBreakHeightFloor` classes and the full
+  non-slow suite — `floor_binding` is structurally a no-op whenever margin ≥ stopping distance, so
+  every existing passing scenario (including BE1–BE10, `alignment.md`) is expected unchanged; this
+  must be confirmed by running them, not assumed from the structural argument alone.
+
+### Risks & Unknowns (addition)
+
+- **The fix is now evaluated every `law_update` call in mode 1, not only during a break** — a wider
+  surface than this task's own branch name suggests. Reviewer/Performance Reviewer should confirm
+  the general-path addition (two per-frame scalar computations, one `min`/`max` pair) has no
+  measurable cost and, more importantly, no behavioural change when nowhere near a floor (expected
+  no-op, needs confirming against the full suite per Tests above, not assumed).
+- **`floor_binding_accel_cap_mps2 = 5.0` is an unverified first cut**, same posture as every other
+  first-cut constant in this plan — needs the card. A real DCS collective's actual achievable
+  vertical acceleration near this flight regime is not independently confirmed here.
+- **A sufficiently extreme entry (very high established sink, very small margin) can still exceed
+  what even this emergency ceiling and the real collective-rate/RPM guards can arrest** — this is a
+  genuine physical limit of the aircraft, not a software gap, and is not something this fix (or any
+  software fix within the existing control-authority model) can remove entirely. See U1.
+- **Toy-plant caveat, same as `review-lv2-rework.md`'s own**: the probe's collective-driven plant
+  (`plant_w_gain`/`plant_w_damping`) is a simplified stand-in for real DCS vertical dynamics, not a
+  validated aerodynamic model — the live card remains the real verification.
+
+### Decisions Requiring User Input
+
+- **U1: accept the sub-metre residual (and the genuine physical-limit case beyond the new emergency
+  ceiling) as-is, or add an explicit entry-time warning/refusal when a break (or any altitude
+  command) is given with a margin the aircraft provably cannot arrest even at full authority?**
+  Recommend: accept as-is for this pass — the measured residual is a fraction of a metre at the
+  tested sinks, and a refusal/warning mechanism is new scope (detecting "this command cannot be
+  flown safely" before it is even issued) this task was not asked to design; revisit only if a live
+  card finds the real aircraft's margin is worse than the toy plant predicts.
+
 ## LV-3 amendment (2026-11-27)
 
 Architect pass. Branch `fix/bl16-flight-epoch-bound` (pushed as `origin/feature/bl16-lift-vector-
