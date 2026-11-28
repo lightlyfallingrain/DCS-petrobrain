@@ -555,3 +555,34 @@ verbatim (2026-11-28):** *"break questions: as recommended"*. So:
 5. Pedal in the break: **ball centred** (coordinated turn), not the 2026-11-20 extra pedal.
 6. Break away: **30° for now**, decide after the flight.
 
+## Low-speed yaw authority explore (2026-11-28)
+
+Inputs already captured in `docs/acceptance/2026-11-28-sortie-feedback.md` (sorties 2–3, the user's
+answers on the pedal cap, the stops decision "2") and the two research notes of the same date
+(hand-flown trim; SPUU-52 probes). Goal check: `alignment.md`, "Goal check — 2026-11-28 — low-speed
+yaw authority" (CONCERNS, five questions).
+
+**The five questions, as put by the main loop, with its recommendations:**
+1. Sideways slide at low forward speed: count it as slow, so hover yaw handling stays on (λ by forward
+   speed only; sideways translate at hover still counts as slow)? *Rec: yes.*
+2. Build "speed up when there's no height" now, as one mechanism with the deferred U17 "accelerate
+   out of it", limited to ~60 km/h with the terrain floor and look-ahead in force? *Rec: yes.*
+3. A hot/high check of the stops-off ceiling? *Rec: no separate flight; he measures where the pedal
+   pins and corrects from it.*
+4. Hand-back near hover: stops back on only once the pedal is inside the stops-on cap? *Rec: yes.*
+5. Speech when he gives up height or speeds up against "speed 0"? *Rec: one short line.*
+
+**User, verbatim (2026-11-28):**
+
+> *1 - yes*
+> *2 - yes*
+> *3 - as recommended*
+> *4 - turn stops on regardless*
+> *5 - "unable to maintain hover"*
+
+So: (1) λ from forward speed only; (2) the speed-up fallback is built now, one mechanism with U17's
+"accelerate out of it"; (3) the ceiling is a profile value corrected live from the observed pin, no
+extra flight; (4) **the hand-back turns the stops on unconditionally**, as `controls-to-player.md`
+already does — the main loop's conditional rec is declined; (5) the line is **"Unable to maintain
+hover."** (fits the project's "unable" = action unavailable convention).
+
