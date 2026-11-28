@@ -161,3 +161,6 @@ overlay's `held_speed`, which parsed `"MAX"` as `None`, and its `assert` fired �
 reports any action exception as "Action file error.". The gap was flagged in `step_speed`'s
 own docstring. Fixed: `"MAX"` parses to the MAX sentinel (so slow down → 250), and the assert
 is now an ordinary "unable, not ready".
+
+**Re-flown 2026-11-28, user verbatim:** *"Mode 2 fix: PASSED"* — the mode-2 fixes card is passed in
+full (recovery, "speed 250", "speed up", "slow down" from MAX).
