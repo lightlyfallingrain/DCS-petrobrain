@@ -610,4 +610,18 @@ Existing caps the direction touches (`flight_profile.lua`): `alt_accel_cap_mps2`
 three (from the user's 2026-11-20 "gentlest at the low end", U1/U8); body-layer `MAX_ACCEL_MPS2`.
 Open: whether "any direction, any situation" lifts all of these or the vertical ones — being asked.
 
+**Asked (main loop):** (a) envelope only, everywhere — routine commands flown as hard as the
+aircraft allows; (b) *needed means needed* — routine commands keep a brisk, pilot-like profile
+(e.g. the user's 150→250 km/h in ~20 s); anything protecting the aircraft (floor, terrain, recovery,
+pedal ceiling) gets whatever acceleration it needs, in any direction, bounded only by the physical
+envelope; (c) something else. Also: the low-speed 0.3× scaling would stay for routine commands only
+under (b). Recommended (b).
+
+**User, verbatim (2026-11-28):** *"(b) Needed means needed <- this"*.
+
+So: the shaper caps (`alt_accel_cap_mps2`, `speed_accel_cap_mps2`, `heading_accel_cap_deg_s2`, the
+low-speed schedule) remain the *routine* profile; **every protective demand bypasses them** and is
+bounded only by the physical envelope guards (rotor RPM, blade stall, pedal ceiling, collective
+travel) — no separate "emergency" ceiling such as the floor fix's first-cut 5 m/s².
+
 
