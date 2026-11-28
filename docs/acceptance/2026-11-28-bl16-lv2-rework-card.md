@@ -10,9 +10,11 @@ In the repo root: `git checkout feature/bl16-lift-vector-law`, then your usual r
 restarts (`Export.lua` + the whole `Petrobrain/` folder — no new deploy step). Back to `main`
 afterwards with `git checkout main`.
 
-SAU H, K and T **off before every take** (U4, unchanged project-wide rule) — confirm SAU off by
-hand if needed; the M4 SAU-at-take delay bug (sortie 2) is a confound this card cannot be judged
-against otherwise.
+SAU must be off while Petrovich flies (U4). **He now switches it himself on every take**: SAU H, K,
+T and ALT off, adjustable stops (SPUU-52) off; on hand-back H/K/T and the stops come back on. After
+each "you have controls", **glance at the SAU panel**: if any channel is still on after ~60 s,
+switch it off by hand and note it — that is the M4 SAU-at-take bug still alive (keep body-layer's
+terminal output for that case).
 
 Both debug flags **on** for the whole flight: `Saved Games\DCS\Scripts\aircraft_layer_debug.flag`
 and `Saved Games\DCS\Scripts\aircraft_layer_flight_debug.flag` (the per-frame flight trace).
@@ -82,7 +84,7 @@ schedule), and the roll-in is gentle (U6) — report if the collective drop inst
 size as the faster entries.
 
 **7. Right break, watched for the pedal cap.** One right break, specifically watched for the
-right-pedal cap (DCS adjustable stops, ~0.57 right) at the roll-out and during any recovery — a
+right-pedal cap (stops now off while Petrovich flies: ~0.68 right; 0.57 with stops on) at the roll-out and during any recovery — a
 yaw/ball excursion here would point at the pedal cap, not a break-recipe defect (named risk, out
 of this amendment's scope to fix).
 
