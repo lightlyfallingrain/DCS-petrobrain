@@ -976,6 +976,10 @@ local function law_init_at_take(measured, limits, command, seed, profile)
         -- terrain-driven ease-down from a previous session.
         terrain_return = false,
         terrain_binding = false,
+        -- Floor protection -- needed means needed (2026-11-28) -- same
+        -- "a fresh activation never inherits a stale binding" posture
+        -- as `terrain_binding` above.
+        floor_binding = false,
         dbg_terrain_w_floor = nil,
         -- Low-speed yaw authority amendment, section B -- same "a fresh
         -- activation never inherits a stale binding" posture as
@@ -1417,36 +1421,91 @@ local function law_update(state, dt, measured, limits, profile)
     local w_floor = law_terrain_w_floor(
         measured.terrain, terrain_c, goal_asl, measured.v_g_f, measured.asl_m, profile)
 
+    -- Floor protection -- needed means needed (2026-11-28,
+    -- `plans/flight-lift-vector/plan.md`, "Floor protection -- needed
+    -- means needed"): the established-sink stopping-margin trigger
+    -- (margin to `floor_for_arrest` less than the sink's own kinematic
+    -- stopping distance at `alt_accel_cap`), evaluated every frame
+    -- regardless of `is_break`, placed immediately before the terrain/
+    -- pedal combination it joins -- one mechanism reconciling the
+    -- break case, the general non-break case, and the pedal-ceiling-
+    -- ease exit, rather than three independent fixes. `alt_accel_cap`
+    -- decides only WHETHER ordinary tracking can make the margin (the
+    -- trigger); once it says no, the demand itself (`a_required`) is
+    -- never re-capped at any profile constant -- "needed means
+    -- needed" removes the `min(..., floor_binding_accel_cap_mps2)` an
+    -- earlier, unbuilt design had and adds nothing in its place.
+    local floor_for_arrest = is_break and break_floor or f_eff
+    local sink_now = math.max(0.0, -measured.w_mps)
+    local stopping_margin_m = (sink_now * sink_now) / (2.0 * math.max(alt_accel_cap, 1e-6))
+    -- Deviation from the plan's own pseudocode (flagged, not silently
+    -- folded in): the plan's own trigger reads `(measured.h_m - floor_
+    -- for_arrest) < stopping_margin_m` alone. This mechanism is named,
+    -- and derived, for an ESTABLISHED SINK (`sink_now`) -- the
+    -- kinematic stopping-distance formula only means anything when
+    -- something is actually descending. Without `sink_now > 0.0` the
+    -- trigger also fires whenever already below `floor_for_arrest`
+    -- with NO sink at all (`stopping_margin_m` is then exactly 0.0, so
+    -- the trigger reduces to the trivial "h_m < floor_for_arrest"),
+    -- which the plan's own text never names as a case this mechanism
+    -- is meant to catch -- the ordinary shaper already handles it
+    -- (`alt_goal_agl` is already floored at `f_eff`, so `a_ref_h`
+    -- already asks to climb back out on its own). Binding there anyway
+    -- would set `a_required = 0.0` (0^2 over anything) and -- via the
+    -- `h_ref`-follows-measured branch below -- freeze the vertical
+    -- reference at the floor forever, worse than doing nothing. Caught
+    -- by two PRE-EXISTING, unrelated regression tests this amendment
+    -- must not break (`TestM3FloorDerivation::test_baro_goal_whose_agl_
+    -- equivalent_is_low_floors_at_the_floor`, `TestEngineRpmGatedColl
+    -- ectiveSchedule::test_schedule_tapers_the_increase...`), both of
+    -- which start below the floor at rest. `sink_now > 0.0` excludes
+    -- exactly that degenerate case and nothing else -- at the trigger's
+    -- own boundary (margin == stopping distance) `a_required` equals
+    -- `alt_accel_cap` exactly, so the hand-off from the ordinary
+    -- shaper to this mechanism is continuous, not a second guard
+    -- layered on top of the first.
+    local floor_binding = sink_now > 0.0 and (measured.h_m - floor_for_arrest) < stopping_margin_m
+    local a_ref_final = a_ref_h
+    if floor_binding then
+        local margin_now = math.max(measured.h_m - floor_for_arrest, 0.1)
+        local a_required = (sink_now * sink_now) / (2.0 * margin_now)
+        a_ref_final = a_required
+    end
+
     -- M3 section C: "w_ref = max(w_shaper, w_floor), approached at the
     -- accel cap (no step)" -- implemented in acceleration space (the
     -- floor's own demand, as an acceleration that would reach it from
-    -- `state.w_ref` by the time this step's `dt` has passed, itself
-    -- capped at `alt_accel_cap`), so the floor never steps the
-    -- reference: whichever acceleration (the ordinary shaper's, or the
-    -- floor's) asks for MORE climb (or less descent) wins this frame.
+    -- `state.w_ref` by the time this step's `dt` has passed). The
+    -- trigger comparison stays capped-vs-capped (so a well-warned,
+    -- ordinary terrain climb is unaffected -- its own capped demand
+    -- never exceeds the capped ordinary demand in the first place);
+    -- only once terrain's own capped demand already exceeds the
+    -- current `a_ref_final` does the UNCAPPED terrain demand replace
+    -- it (needed-means-needed, same posture as `floor_binding` above).
     -- Positive `w_floor` climbs him early; negative `w_floor` bounds a
     -- descent toward a ridge above the goal.
-    local a_ref_final = a_ref_h
     local terrain_binding = false
     if w_floor ~= nil then
-        local a_ref_terrain = law_clamp((w_floor - state.w_ref) / dt, -alt_accel_cap, alt_accel_cap)
-        if a_ref_terrain > a_ref_h then
-            a_ref_final = a_ref_terrain
+        local a_ref_terrain_capped = law_clamp((w_floor - state.w_ref) / dt, -alt_accel_cap, alt_accel_cap)
+        if a_ref_terrain_capped > a_ref_final then
+            a_ref_final = (w_floor - state.w_ref) / dt
             terrain_binding = true
         end
     end
     -- Low-speed yaw authority amendment, section B (E6, Finding 1/4) --
     -- a third contender in this same combination, strictly subordinate
-    -- to terrain (Finding 4: "ground/terrain safety never yields to the
-    -- attitude manoeuvre") -- evaluated only when terrain is not
-    -- already binding, only while the collective still wants more
+    -- to both terrain and the floor (Finding 4: "ground/terrain safety
+    -- never yields to the attitude manoeuvre" -- floor protection
+    -- joins that same priority, needed-means-needed, "and not floor_
+    -- binding" the only new condition) -- evaluated only when neither
+    -- is already binding, only while the collective still wants more
     -- climb (`a_ref_h > 0`, nothing to ease against otherwise), and
     -- only while there is height to spare above `F_eff` -- past that
     -- point this section hands off to section C (the speed-up
     -- fallback, further down) rather than asking for more descent.
     local pedal_binding = false
     next_state.dbg_a_ref_pedal = nil
-    if not terrain_binding and pedal_near_ceiling and a_ref_h > 0.0
+    if not terrain_binding and not floor_binding and pedal_near_ceiling and a_ref_h > 0.0
         and measured.h_m > (f_eff + profile.pedal_no_height_margin_m)
     then
         local a_ref_pedal = -profile.pedal_ceiling_ease_accel_mps2
@@ -1502,13 +1561,19 @@ local function law_update(state, dt, measured, limits, profile)
     -- joins `terrain_binding` here (E6's "altitude hold not winding it
     -- back"): without this, the altitude PD would accumulate the full
     -- climb debt while easing and snap collective back up hard the
-    -- instant pedal margin returned.
-    if terrain_binding or pedal_binding then
+    -- instant pedal margin returned. Floor protection (2026-11-28)
+    -- adds `floor_binding` the same way.
+    if terrain_binding or floor_binding or pedal_binding then
         next_state.h_ref = measured.h_m
     else
         next_state.h_ref = state.h_ref + next_state.w_ref * dt
     end
     next_state.pedal_binding = pedal_binding
+    -- `floor_binding` (NEW, Co-moving) -- unlike `terrain_binding`,
+    -- given no falling-edge "return" state: this pass's own scope is
+    -- arresting the sink, not easing the climb-out afterward (plan,
+    -- "Co-moving fields (revision)").
+    next_state.floor_binding = floor_binding
     -- `terrain_return` (NEW, Co-moving) -- set the step the floor stops
     -- binding (a falling edge), cleared once altitude is back in band
     -- (below, after `in_band_altitude` is computed), on a new altitude
@@ -1588,13 +1653,24 @@ local function law_update(state, dt, measured, limits, profile)
             + law_clamp(a_ref_v - prev_a_f_goal_s, -goal_jerk * dt, goal_jerk * dt)
     end
     next_state.a_f_goal_s = a_f_goal_s
+    -- U27 (floor protection -- needed means needed, settled 2026-11-28,
+    -- against the plan's own recommendation): "any situation" includes
+    -- near hover, exactly where this ramp would otherwise blunt a
+    -- protective demand -- so every protective demand (`floor_
+    -- binding`, `terrain_binding`, and the pedal-ceiling ease's own
+    -- arrest, `pedal_binding`) bypasses the ramp outright and tracks
+    -- `a_ref_final` immediately; a routine goal change keeps the ramp.
+    -- `a_ref_final` already equals `a_ref_h` whenever none of the
+    -- three is binding, so this is bit-identical to the old `a_ref_h`
+    -- read in every unbound frame, including every `lambda >= 1.0`
+    -- one.
     local a_u_goal_s
-    if lambda >= 1.0 then
-        a_u_goal_s = a_ref_h
+    if lambda >= 1.0 or terrain_binding or floor_binding or pedal_binding then
+        a_u_goal_s = a_ref_final
     else
         local prev_a_u_goal_s = state.a_u_goal_s or 0.0
         a_u_goal_s = prev_a_u_goal_s
-            + law_clamp(a_ref_h - prev_a_u_goal_s, -goal_jerk * dt, goal_jerk * dt)
+            + law_clamp(a_ref_final - prev_a_u_goal_s, -goal_jerk * dt, goal_jerk * dt)
     end
     next_state.a_u_goal_s = a_u_goal_s
 
@@ -1609,10 +1685,12 @@ local function law_update(state, dt, measured, limits, profile)
     -- break rather than fight to hold a sinking reference (the
     -- sortie's root cause). `terrain_binding` (M3) overrides the
     -- release outright -- ground/terrain safety never yields to the
-    -- attitude manoeuvre (E8's "envelope first"); outside a break this
-    -- is a no-op (`a_u_d == a_u_d_ordinary`, unchanged).
+    -- attitude manoeuvre (E8's "envelope first"); floor protection
+    -- (2026-11-28) joins it the same way (`or floor_binding` is the
+    -- only edit to this line); outside a break this is a no-op
+    -- (`a_u_d == a_u_d_ordinary`, unchanged).
     local a_u_d
-    if terrain_binding then
+    if terrain_binding or floor_binding then
         a_u_d = a_u_d_ordinary
     elseif is_break then
         a_u_d = (1.0 - break_release) * a_u_d_ordinary
@@ -3201,7 +3279,8 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         .. "phi_i=%s theta_i=%s out_pitch=%s out_roll=%s out_pedals=%s out_collective=%s "
         .. "phi_bar=%.3f bank_hold=%s eng40=%s eng41=%s eng838=%s eng839=%s rot42=%s rot845=%s "
         .. "v_ref=%s h_ref=%s w_ref=%s terrain_return=%s terrain_w_floor=%s "
-        .. "p_ceil+=%s p_ceil-=%s pedal_total=%s pedal_binding=%s a_ref_pedal=%s",
+        .. "p_ceil+=%s p_ceil-=%s pedal_total=%s pedal_binding=%s a_ref_pedal=%s "
+        .. "floor_binding=%s",
         t, est.v.n, est.v.u, est.v.e, est.a.f, est.a.r, est.a.u, est.v_g, est.v_g_f, est.v_g_r,
         est.euler.phi_dot, est.euler.theta_dot, est.euler.psi_dot, est.ball, est.lambda,
         tostring(raw.vec_n), tostring(raw.vec_u), tostring(raw.vec_e),
@@ -3226,7 +3305,13 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         -- never read by any `law_*` function, trace/diagnostic only.
         tostring(fc_pedal_ceiling.positive), tostring(fc_pedal_ceiling.negative),
         tostring(l.pedal_total), tostring(l.pedal_binding), tostring(l.dbg_a_ref_pedal),
-        tostring(l.terrain_return), tostring(l.dbg_terrain_w_floor))
+        tostring(l.terrain_return), tostring(l.dbg_terrain_w_floor),
+        -- Floor protection -- needed means needed (2026-11-28) -- beyond
+        -- the plan's own text (not asked for there), added here only
+        -- so the live cards (which explicitly ask to watch this
+        -- mechanism engage) have something to read it from, same
+        -- posture as `pedal_binding`/`terrain_return` above.
+        tostring(l.floor_binding))
 end
 
 -- Runs one estimator step (plan, section A). `raw` is `read_estimator_
@@ -4494,6 +4579,11 @@ local function push_flight_control_state(t)
         .. ',"fc_terrain_age_s":' .. fmt_num_or_null(fc_terrain_age_s)
         .. ',"fc_terrain_w_floor":' .. fmt_num_or_null(fc_law and fc_law.dbg_terrain_w_floor)
         .. ',"fc_terrain_binding":' .. bool_or_null(fc_law and fc_law.terrain_binding)
+        -- Floor protection -- needed means needed (2026-11-28) --
+        -- beyond the plan's own text, same posture as `fc_terrain_
+        -- binding`/`fc_pedal_binding` below, added so the live cards
+        -- can watch the new mechanism without reading the trace log.
+        .. ',"fc_floor_binding":' .. bool_or_null(fc_law and fc_law.floor_binding)
         .. ',"fc_speed_giving":' .. bool_or_null(fc_law and ((fc_law.dbg_shortfall or 0.0) > 0.0))
         -- Low-speed yaw authority amendment, section D -- `fc_pedal_
         -- binding` (same `bool_or_null` wiring as `fc_terrain_binding`)

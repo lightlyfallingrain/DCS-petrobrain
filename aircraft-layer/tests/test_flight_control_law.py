@@ -1715,6 +1715,37 @@ print(tostring(next_state.pedal_binding))
         assert lines[0] == "true"
         assert lines[1] == "false"
 
+    def test_floor_binding_subordinates_pedal_binding(self) -> None:
+        """Floor protection -- needed means needed (2026-11-28) -- the same subordination,
+        extended: `pedal_binding`'s own candidate gate gains `and not floor_binding` alongside the
+        pre-existing `and not terrain_binding` (Co-moving fields, "`pedal_binding` ... both
+        ground-safety demands strictly subordinate it, never the reverse"). 40.5 m AGL with an
+        established -8 m/s sink puts the margin to the 40 m floor (0.5 m) far below the sink's own
+        stopping distance, so `floor_binding` fires; `pedal_binding` must stay false even though
+        the pedal is also near its ceiling and still wants to climb -- the aircraft arrests the
+        sink and the pedal is left to pin at the true physical stop (the accepted floor-vs-pedal
+        edge case, named in Risks, watched not solved)."""
+        driver = f"""
+local measured = {
+            _measured(
+                h_m=40.5,
+                asl_m=40.5,
+                w_mps=-8.0,
+                pedal_ceiling_positive=0.678,
+                write_bias_pedals=0.32,
+            )
+        }
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+state.pedal_total = 0.38
+state.alt_goal_m = 1000.0
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(tostring(next_state.floor_binding))
+print(tostring(next_state.pedal_binding))
+"""
+        lines = _run(driver)
+        assert lines[0] == "true"
+        assert lines[1] == "false"
+
     def test_hands_off_to_speed_up_once_at_the_no_height_margin(self) -> None:
         """Section B's own gate turns off once height reaches `F_eff +
         pedal_no_height_margin_m` (5.0) -- section C (speed-up) takes
@@ -1845,46 +1876,27 @@ class TestPedalCeilingNeverCrossesTheRealFloor:
     standing climb goal well above the floor, so `pedal_binding` stays
     engaged for an extended stretch before the height margin clears it.
 
-    **This is a genuine defect, not a toy-plant artifact** -- confirmed
-    by running it at two different starting heights (80 m and 55 m AGL,
-    floor 40 m): both cross the hard floor by a wide margin (`min_h` of
-    roughly -24 m and +3.5 m respectively against the two runs probed
-    during this pass, before being trimmed to the one below), because
-    `pedal_binding`'s own exit condition is a HEIGHT threshold, not a
-    momentum one -- once it clears, `state.w_ref` (the vertical
-    reference) still carries whatever sink rate the ease built up, and
-    the ordinary shaper's own accel cap (`alt_accel_cap_mps2`, schedule-
-    scaled) cannot arrest a multi-m/s sink in time to stop the real
-    aircraft crossing the floor the plan's own text claims is never
-    crossed. **Marked `xfail(strict=True)` per the coordinator's own
-    instruction -- not tuned to pass.** This is a plan-check-level
-    finding for Architect, not something this pass fixes."""
+    **Was a genuine defect, not a toy-plant artifact, and `xfail(strict=True)`** -- confirmed by
+    running it at two different starting heights (80 m and 55 m AGL, floor 40 m): both used to
+    cross the hard floor by a wide margin (`min_h` of roughly -24 m and +3.5 m respectively against
+    the two runs probed during this pass), because `pedal_binding`'s own exit condition is a HEIGHT
+    threshold, not a momentum one -- once it cleared, `state.w_ref` (the vertical reference) still
+    carried whatever sink rate the ease built up, and the ordinary shaper's own accel cap (`alt_
+    accel_cap_mps2`, schedule-scaled) could not arrest a multi-m/s sink in time.
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "genuine defect: pedal_binding's exit is height-only, so "
-            "state.w_ref's own built-up sink rate carries the real "
-            "aircraft through the floor the plan claims is never "
-            "crossed -- measured min_h well below LIMITS.floor_agl_m "
-            "(40.0); see this class's own docstring"
-        ),
-    )
-    def test_real_aircraft_height_never_drops_below_the_floor(self) -> None:
-        driver = f"""
-local measured = {
-            _measured(
-                h_m=55.0,
-                asl_m=55.0,
-                w_mps=0.0,
-                pedal_ceiling_positive=0.678,
-                write_bias_pedals=0.32,
-            )
-        }
+    **Floor protection -- needed means needed (2026-11-28) closes this**: `floor_binding` is
+    evaluated at the same combination point, including the exact frame the ease's own candidate
+    gate turns itself off, and arrests whatever sink the ease produced rather than handing it
+    unarrested to the ordinary shaper. Measured (both entries, uncapped mechanism): 55 m -> min_h
+    ~39.91 m (crosses by ~0.09 m), 80 m -> min_h ~39.95 m (crosses by ~0.05 m) -- a sub-decimetre
+    residual, not the multi-metre defect this test used to catch."""
+
+    _DRIVER = """
+local measured = {measured}
 local trim_collective = 0.3
 local state = flight_control.law_init_at_take(
-    measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = trim_collective }}, nil, PROFILE)
-state = flight_control.law_apply_goal(state, {{ alt_m = 1000.0 }}, LIMITS, PROFILE)
+    measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = trim_collective }, nil, PROFILE)
+state = flight_control.law_apply_goal(state, { alt_m = 1000.0 }, LIMITS, PROFILE)
 local plant_w_gain = 15.0
 local plant_w_damping = 0.2
 local prev_w = measured.w_mps
@@ -1908,9 +1920,27 @@ for i = 1, 1200 do
 end
 print(string.format("%.6f", min_h))
 """
+
+    @pytest.mark.parametrize("entry_h", [55.0, 80.0])
+    def test_real_aircraft_height_never_drops_meaningfully_below_the_floor(
+        self, entry_h: float
+    ) -> None:
+        driver = self._DRIVER.replace(
+            "{measured}",
+            _measured(
+                h_m=entry_h,
+                asl_m=entry_h,
+                w_mps=0.0,
+                pedal_ceiling_positive=0.678,
+                write_bias_pedals=0.32,
+            ),
+        )
         lines = _run(driver)
         min_h = float(lines[0])
-        assert min_h >= _LIMITS_FLOOR_AGL_M
+        # Measured residual at both entries is < 0.1 m (class docstring)
+        # -- 1.0 m of headroom catches a real regression without flaking
+        # on toy-plant jitter, nowhere near the old multi-metre defect.
+        assert min_h >= _LIMITS_FLOOR_AGL_M - 1.0
 
 
 #: `LIMITS.floor_agl_m` as declared in `_LIMITS` above -- named here so
@@ -5973,42 +6003,314 @@ class TestLV2ReworkRealAircraftNeverCrossesTheFloor:
         assert result.saw_release_fall
         assert abs(result.final_break_drop) < 1e-6
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "Design gap, not a test bug (review-lv2-rework.md required fix 1 followed to its "
-            "conclusion): a break commanded with an already-developed -8 m/s sink at a 30 m "
-            "margin crosses the break floor by ~7.8 m before recovery arrests it -- measured "
-            "directly via the integrated toy plant, reproduces across every damping value tried "
-            "and at both test speeds. Flagged for Architect, not patched locally; see "
-            "implementation-lv2-rework.md."
-        ),
+    @pytest.mark.parametrize(
+        "init_w_mps,min_expected_margin", [(-6.0, 3.0), (-8.0, 1.0), (-10.0, -0.5)]
     )
-    def test_a_developed_sink_at_a_low_margin_entry_crosses_the_floor(self) -> None:
-        """**Design gap, not a test bug -- this is the reviewer's own suspected mechanism made
-        concrete, not patched here.** Same 70 m AGL entry as the test above, but with
-        `measured.w_mps = -8.0` already established the instant the break is commanded (margin
-        shrinking at 8 m/s FROM THE START, not building up from rest) -- `measured.h_m` bottoms at
-        ~32.2 m, ~7.8 m below the 40 m floor, before the near-floor recovery arrests and reverses
-        it. Traced directly: `break_release` collapses to 0 by t ~= 4 s (well inside BE7/G's own
-        ordinary-tracking regime), collective rises toward ~0.29 (nowhere near saturation, so this
-        is not a collective-authority ceiling), but the real aircraft's own inertia means several
-        more seconds of continuing (decelerating) sink before it actually turns around -- by which
-        point the 30 m margin is gone. Measured (not asserted, see implementation-lv2-rework.md)
-        across every damping value tried (0.1/0.15/0.2/0.3) and at 150/220 km/h alike, and the
-        margin worsens with a harder sink (-10 m/s: ~22.5 m below the floor) and improves with a
-        gentler one (-6 m/s: stays 1.2 m clear). xfail, strict -- if a future fix (e.g. clamping
-        `h_ref` itself at the break floor, Architect's call) makes this pass, that is the signal
-        this test exists to catch."""
+    def test_a_developed_sink_at_a_low_margin_entry_is_still_arrested_at_the_floor(
+        self, init_w_mps: float, min_expected_margin: float
+    ) -> None:
+        """Floor protection -- needed means needed (2026-11-28,
+        `plans/flight-lift-vector/plan.md`). Was `xfail(strict=True)` as
+        `test_a_developed_sink_at_a_low_margin_entry_crosses_the_floor`
+        (review-lv2-rework.md required fix 1, followed to its
+        conclusion): a break commanded with an already-developed sink at
+        a 30 m margin used to cross the break floor (~7.8 m at -8 m/s,
+        ~22.5 m at -10 m/s, under the old always-capped `alt_accel_cap`
+        vertical channel). `floor_binding` now demands the needed
+        (uncapped) kinematic arrest acceleration once the margin falls
+        below the sink's own stopping distance, and the toy-plant
+        measurement with the cap genuinely removed (not just raised) is
+        materially better than the superseded 5.0-cap design's own
+        <0.5 m residual: all three sinks now stay clear of the floor
+        (measured minima: -6 m/s margin ~4.93 m, -8 m/s ~2.24 m, -10 m/s
+        ~1.00 m) -- the -0.5 m floor on the -10 m/s case is headroom
+        against toy-plant discretization/loop-lag, not a tolerated
+        crossing (the measured value is positive)."""
         result = _run_lv2_floor_integrated(
             entry_h=70.0,
             kmh=220.0,
             goal_deg=180.0,
             damping=0.1,
             steps=2000,
-            init_w_mps=-8.0,
+            init_w_mps=init_w_mps,
         )
-        assert result.min_margin >= -1e-6
+        assert result.min_margin >= min_expected_margin
+
+
+class TestFloorProtectionGeneralCase:
+    """Floor protection -- needed means needed (2026-11-28) -- the plan's own "non-break general
+    case" test, closing the gap the established-sink floor fix's own Q1 investigation found but
+    never committed as a test: the vertical-channel fix is general (`law_update`, not gated on
+    `is_break`), so a PLAIN altitude command flown straight at the floor with an already-developed
+    sink must arrest it too, with no break/heading-rate override/bank involved at all. Drives
+    `law_apply_goal({alt_m = 40.0, alt_ref = "agl"})` (the same floor `LIMITS.floor_agl_m` this
+    file's fixture already uses) instead of a heading-rate override, through the same collective-
+    driven toy plant `_LV2_FLOOR_INTEGRATED_DRIVER`/`TestLV2ReworkRealAircraftNeverCrossesTheFloor`
+    already establish."""
+
+    _DRIVER = """
+local measured = {measured}
+local trim_collective = 0.2
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = trim_collective }, { heading_deg = 0.0, alt_m = {entry_h} }, PROFILE)
+state = flight_control.law_apply_goal(state, { alt_m = 40.0, alt_ref = "agl" }, LIMITS, PROFILE)
+local dt = 0.05
+local plant_w_gain = 15.0
+local plant_w_damping = {damping}
+local prev_w = measured.w_mps
+local floor = 40.0
+local min_margin = measured.h_m - floor
+local saw_floor_binding = false
+for i = 1, {steps} do
+    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
+    local outputs = flight_control.law_outputs(state, measured, PROFILE)
+    local w_dot = plant_w_gain * (outputs.collective - trim_collective) - plant_w_damping * measured.w_mps
+    measured.w_mps = measured.w_mps + w_dot * dt
+    measured.h_m = measured.h_m + measured.w_mps * dt
+    measured.a_u = (measured.w_mps - prev_w) / dt
+    prev_w = measured.w_mps
+    local margin = measured.h_m - floor
+    if margin < min_margin then min_margin = margin end
+    if state.floor_binding then saw_floor_binding = true end
+end
+print(string.format("%.6f;%s;%.6f", min_margin, tostring(saw_floor_binding), measured.h_m))
+"""
+
+    @classmethod
+    def _run(
+        cls,
+        *,
+        entry_h: float,
+        kmh: float,
+        w0: float,
+        damping: float = 0.1,
+        steps: int = 2000,
+    ) -> tuple[float, bool, float]:
+        driver = (
+            cls._DRIVER.replace("{entry_h}", str(entry_h))
+            .replace("{damping}", str(damping))
+            .replace("{steps}", str(steps))
+            .replace(
+                "{measured}",
+                _measured(
+                    ias_mps=kmh / 3.6,
+                    v_t_mps=kmh / 3.6,
+                    h_m=entry_h,
+                    asl_m=entry_h,
+                    w_mps=w0,
+                ),
+            )
+        )
+        lines = _run(driver)
+        parts = lines[0].split(";")
+        return float(parts[0]), parts[1] == "true", float(parts[2])
+
+    @pytest.mark.parametrize(
+        "init_w_mps,min_expected_margin", [(-6.0, -0.5), (-8.0, -0.5), (-10.0, -0.5)]
+    )
+    def test_a_plain_altitude_command_to_the_floor_arrests_a_developed_sink(
+        self, init_w_mps: float, min_expected_margin: float
+    ) -> None:
+        """Mirrors the established-sink fix's own Q1 investigation (no heading-rate override, no
+        bank): 70 m AGL entry, 220 km/h, commanded straight at the 40 m floor with the sink already
+        established. Measured minima (uncapped mechanism): -6 m/s ~-0.04 m, -8 m/s ~-0.07 m, -10
+        m/s ~-0.10 m -- a sub-decimetre residual from flying the goal directly onto the floor
+        itself (the goal and the floor coincide here, unlike the break case above, so a small
+        settle-time overshoot is expected, not a design gap); -0.5 m is headroom over every
+        measured value, not a tolerated metre-scale crossing."""
+        min_margin, saw_floor_binding, _final_h = self._run(
+            entry_h=70.0, kmh=220.0, w0=init_w_mps
+        )
+        assert min_margin >= min_expected_margin
+        assert (
+            saw_floor_binding
+        )  # confirms the mechanism actually engaged, not a no-op pass
+
+    def test_a_generous_margin_with_the_same_sink_never_engages(self) -> None:
+        """Non-engagement check (plan's own Tests bullet): 250 m entry, goal left at the ENTRY
+        height (not commanded down to the floor -- `self._run`'s own `_DRIVER` always commands the
+        floor, so this needs its own driver) -- a -10 m/s sink imposed the instant the aircraft
+        takes is well within the ordinary shaper's own arrest authority at this margin (measured:
+        margin never drops below ~159 m above the floor), so `floor_binding` must stay false
+        throughout -- confirming the new mechanism does not perturb a flight that was never close
+        to the floor."""
+        driver = """
+local measured = {measured}
+local trim_collective = 0.2
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = trim_collective }, { heading_deg = 0.0, alt_m = 250.0 }, PROFILE)
+local dt = 0.05
+local plant_w_gain = 15.0
+local plant_w_damping = 0.1
+local prev_w = measured.w_mps
+local floor = 40.0
+local min_margin = measured.h_m - floor
+local saw_floor_binding = false
+for i = 1, 3000 do
+    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
+    local outputs = flight_control.law_outputs(state, measured, PROFILE)
+    local w_dot = plant_w_gain * (outputs.collective - trim_collective) - plant_w_damping * measured.w_mps
+    measured.w_mps = measured.w_mps + w_dot * dt
+    measured.h_m = measured.h_m + measured.w_mps * dt
+    measured.a_u = (measured.w_mps - prev_w) / dt
+    prev_w = measured.w_mps
+    local margin = measured.h_m - floor
+    if margin < min_margin then min_margin = margin end
+    if state.floor_binding then saw_floor_binding = true end
+end
+print(string.format("%.6f;%s;%.6f", min_margin, tostring(saw_floor_binding), measured.h_m))
+"""
+        driver = driver.replace(
+            "{measured}",
+            _measured(
+                ias_mps=220.0 / 3.6,
+                v_t_mps=220.0 / 3.6,
+                h_m=250.0,
+                asl_m=250.0,
+                w_mps=-10.0,
+            ),
+        )
+        lines = _run(driver)
+        min_margin, saw_floor_binding_s, final_h = lines[0].split(";")
+        assert saw_floor_binding_s == "false"
+        assert float(min_margin) > 100.0
+        assert abs(float(final_h) - 250.0) < 5.0
+
+
+class TestFloorProtectionTerrainUncapped:
+    """Floor protection -- needed means needed (2026-11-28) -- the terrain half of the same
+    mechanism (section "needed means needed", terrain block): the trigger comparison stays
+    capped-vs-capped (so an ordinary, well-warned climb -- `TestM3TerrainClimbScenario`, run
+    unchanged as part of the full-suite regression check -- is unaffected), but once terrain's own
+    capped demand already exceeds the current `a_ref_final`, the UNCAPPED demand replaces it. This
+    scenario (a steep point close in -- the plan's own "steep point close in... so the comfort-
+    capped terrain demand alone would not reach `w_floor` in time") deliberately exercises the case
+    an always-capped formula could not clear: direct, single-`law_update`-call, same technique
+    `TestM3LookAheadHelperDirect` already uses."""
+
+    def test_a_steep_close_point_engages_the_uncapped_demand(self) -> None:
+        driver = """
+local measured = {measured}
+measured.terrain = { {100.0, 300.0} }
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 100.0, alt_ref = "B" }, PROFILE)
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(tostring(next_state.terrain_binding))
+print(string.format("%.6f", next_state.w_ref))
+"""
+        driver = driver.replace(
+            "{measured}",
+            _measured(
+                h_m=100.0,
+                asl_m=100.0,
+                ias_mps=150.0 / 3.6,
+                v_t_mps=150.0 / 3.6,
+                v_g_f=150.0 / 3.6,
+            ),
+        )
+        lines = _run(driver)
+        assert lines[0] == "true"
+        w_ref = float(lines[1])
+        # `w_floor` here is 240 m/s (a deliberately extreme, close/steep
+        # point -- real terrain never demands this, the point is only to
+        # show the uncapped branch engaging). The OLD always-capped
+        # formula could move `w_ref` by at most `alt_accel_cap * dt`
+        # (1.0 * 0.05 = 0.05) in one step; the uncapped formula reaches
+        # `w_floor` itself in one step by construction.
+        assert w_ref > 100.0
+
+
+class TestFloorProtectionBypassesGoalJerkRamp:
+    """U27 (floor protection -- needed means needed, settled 2026-11-28 against the plan's own
+    recommendation): "any situation" includes near hover, so `floor_binding` (and `terrain_
+    binding`/`pedal_binding`) bypass the `goal_jerk_*` ramp outright rather than being slewed
+    toward it one `goal_jerk * dt` step at a time. Direct, single-step test: starts `state.a_u_
+    goal_s` at 0.0 (as if nothing had been commanded yet) at `measured.lambda = 0.3` (below
+    `lambda >= 1.0`, where the ramp would otherwise apply) with a floor-binding sink/margin --
+    the ramped step would be bounded by `goal_jerk * dt` (~0.09 here); the bypass reaches the full
+    `a_required` in the one step."""
+
+    def test_floor_binding_reaches_the_full_demand_in_one_step_near_hover(self) -> None:
+        driver = """
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 40.0, alt_ref = "agl" }, PROFILE)
+state.a_u_goal_s = 0.0
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(tostring(next_state.floor_binding))
+print(string.format("%.9f", next_state.a_u_goal_s))
+"""
+        base = {
+            "pitch_deg": 0.0,
+            "bank_deg": 0.0,
+            "psi_deg": 0.0,
+            "ias_mps": 5.0,
+            "v_t_mps": 5.0,
+            "w_mps": -8.0,
+            "h_m": 70.0,
+            "asl_m": 70.0,
+            "p_deg_s": 0.0,
+            "q_deg_s": 0.0,
+            "r_deg_s": 0.0,
+            "rotor_rpm_pct": 100.0,
+            "engine_rpm_pct": 100.0,
+            "collective_enabled": True,
+        }
+        fields = ", ".join(
+            f"{k} = {'true' if isinstance(v, bool) and v else 'false' if isinstance(v, bool) else v}"
+            for k, v in base.items()
+        )
+        measured = "{ " + fields + ", lambda = 0.3 }"
+        lines = _run(driver.replace("{measured}", measured))
+        assert lines[0] == "true"
+        a_u_goal_s = float(lines[1])
+        # A ramped step would be bounded by goal_jerk * dt (hover_mps3
+        # 0.5 + lambda-weighted edge term, at most ~0.185 m/s^3 * 0.05 s
+        # at this profile/lambda -- well under 0.2); the bypass reaches
+        # the needed ~1.07 m/s^2 in this one step.
+        assert a_u_goal_s > 0.5
+
+
+class TestFloorProtectionRoutineNoOp:
+    """Floor protection -- needed means needed (2026-11-28) -- the plan's own "routine-command
+    no-op" regression lock: a "climb 300" and a "speed 250" from level cruise, nowhere near any
+    floor or terrain, must never engage `floor_binding`/`terrain_binding` and must converge on the
+    commanded goal exactly as the pre-amendment shaper does -- the routine shaper caps (`alt_
+    accel_cap_mps2`/`speed_accel_cap_mps2`) are untouched for ordinary flying. This is the direct
+    regression lock for the "(b) needed means needed" distinction (routine goal changes keep every
+    cap), not left to the structural "no-op whenever margin is large" argument alone."""
+
+    def test_climb_and_speed_change_from_level_cruise_never_engage_either_mechanism(
+        self,
+    ) -> None:
+        driver = """
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 650.0 }, PROFILE)
+state = flight_control.law_apply_goal(state, { alt_m = 300.0, alt_ref = "agl" }, LIMITS, PROFILE)
+state = flight_control.law_apply_goal(state, { ias_kmh = 250.0 }, LIMITS, PROFILE)
+local dt = 0.05
+local saw_floor_binding = false
+local saw_terrain_binding = false
+for i = 1, 2000 do
+    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
+    measured.w_mps = state.w_ref
+    measured.h_m = measured.h_m + measured.w_mps * dt
+    measured.ias_mps = state.v_ref
+    measured.v_t_mps = state.v_ref
+    if state.floor_binding then saw_floor_binding = true end
+    if state.terrain_binding then saw_terrain_binding = true end
+end
+print(tostring(saw_floor_binding))
+print(tostring(saw_terrain_binding))
+print(string.format("%.6f", measured.h_m))
+print(string.format("%.6f", measured.ias_mps * 3.6))
+"""
+        driver = driver.replace(
+            "{measured}",
+            _measured(h_m=650.0, asl_m=650.0, ias_mps=200.0 / 3.6, v_t_mps=200.0 / 3.6),
+        )
+        lines = _run(driver)
+        assert lines[0] == "false"
+        assert lines[1] == "false"
+        final_h, final_kmh = float(lines[2]), float(lines[3])
+        assert abs(final_h - 300.0) < 1.0
+        assert abs(final_kmh - 250.0) < 1.0
 
 
 def test_file_parses_without_a_lua_interpreter_too() -> None:

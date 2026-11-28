@@ -99,3 +99,18 @@ of this amendment's scope to fix).
 - 7: any yaw/ball excursion at the roll-out or during recovery, specifically on the right break.
 - Anything that reads like the old +19°/−52° pitch pattern, or like the bank is fighting the
   collective rather than the two moving together.
+
+**Added after this card was written — "floor protection — needed means needed" (2026-11-28,
+`plans/flight-lift-vector/plan.md`).** This card's own "never below the floor" criterion (rows
+1–3, 4, 5) used to rely only on the ordinary release/recovery mechanism above; a `floor_binding`
+emergency backstop now also runs every frame, demanding the needed (uncapped) vertical
+acceleration if the margin to the floor ever falls below the current sink's own kinematic
+stopping distance — toy-plant measurement (−6/−8/−10 m/s sinks established at a 30 m margin, 70 m
+entry): the aircraft now stays clear of the floor in every case (closest: ~1.0 m margin at
+−10 m/s), instead of crossing it by up to ~22.5 m as the unfixed law did. This should not change
+anything you see in rows 1–7 as written (none of them establishes a hard sink before entry) —
+it is a safety net, not a retune of the break recipe. If any break feels like it gets a sudden,
+firm extra pull of collective partway through (the trace will show `floor_binding = true` at
+that frame, a new field), that is the backstop engaging — flag when it happened and how abrupt
+it felt, since this pass's own risk note says a step in the demand is possible on the frame it
+first fires.

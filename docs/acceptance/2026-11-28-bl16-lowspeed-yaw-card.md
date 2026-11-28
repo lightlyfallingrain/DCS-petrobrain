@@ -38,3 +38,16 @@ check for this**: watch `aircraft_layer_flight_trace.log`'s `w_ref`/radar AGL cl
 at the moment `pedal_binding` flips back to false, not just whether height "sags a little."
 If AGL keeps falling meaningfully after `pedal_binding` clears, that confirms the toy-plant
 finding in the real aircraft — flag it, do not treat a small further sag as expected.
+
+**Closed by "floor protection — needed means needed" (2026-11-28, `plans/flight-lift-vector/
+plan.md`), implemented after this card was written.** A new mechanism, `floor_binding`,
+is evaluated at the same combination point as `terrain_binding`/`pedal_binding` — including
+the exact frame `pedal_binding`'s own candidate gate turns itself off — and demands the
+needed (uncapped) vertical acceleration to arrest whatever sink the ease produced, before it
+is handed unarrested to the ordinary shaper. Toy-plant measurement (both the 55 m and the new
+80 m entry row 4 names above): min height now ~39.9 m, a sub-decimetre residual, against the
+~-24 m (80 m entry) / +3.5 m (55 m entry) crossings the unfixed mechanism produced. The trace
+now also carries `floor_binding` (new field) — watch it alongside `pedal_binding` at the exact
+frame the ease exits; `floor_binding` going true there, briefly, is the expected signature of
+the fix actually engaging, not a defect. If AGL still sags meaningfully below 40 m despite
+`floor_binding` showing true, that is new information the toy plant did not predict — flag it.
