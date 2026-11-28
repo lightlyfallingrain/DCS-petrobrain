@@ -206,6 +206,7 @@ from belief.flight_authority import (
     controls_to_player_edge,
     decide_carried_value_speech,
     decide_flight_speech,
+    decide_pedal_binding_speech,
 )
 from belief.flight_control import (
     advance_flight_control_state,
@@ -6086,6 +6087,16 @@ def _run_crew_text_poll_loop(
                         # why). `decide_flight_control` reads mode 2's
                         # freshly-refreshed `parked_active` from the
                         # call just above.
+                        # Low-speed yaw authority amendment (2026-11-28),
+                        # section E -- captured before this poll's own
+                        # refresh overwrites it, same "capture previous,
+                        # then compare" idiom as `previous_flight_
+                        # authority` below, so `decide_pedal_binding_
+                        # speech` sees this poll's own rising edge
+                        # rather than one already overwritten.
+                        previous_flight_control_state = (
+                            crew_console.flight_control_state
+                        )
                         try:
                             crew_console.flight_control_state = (
                                 advance_flight_control_state(
@@ -6096,6 +6107,14 @@ def _run_crew_text_poll_loop(
                         except AircraftLayerError:
                             logger.debug(
                                 "flight-control readback failed", exc_info=True
+                            )
+                        pedal_binding_decision = decide_pedal_binding_speech(
+                            previous_flight_control_state,
+                            crew_console.flight_control_state,
+                        )
+                        if pedal_binding_decision is not None:
+                            crew_console.speak_flight_authority_decision(
+                                pedal_binding_decision, runner.last_t_sim
                             )
                         # BL-16 (`plans/flight-desired-state/plan.md`,
                         # Stages 1-2) -- the one mode-authority/desired-

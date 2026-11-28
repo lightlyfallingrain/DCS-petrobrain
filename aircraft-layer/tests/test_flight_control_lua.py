@@ -297,8 +297,22 @@ flight_profile = {
         write_bias_tau_s = 3.0,
         write_bias_settle_s = 1.0,
         write_bias_settle_band = 0.02,
-        pedal_near_limit_margin = 0.1,
-        collective_rate_cap_near_pedal_limit = 0.3,
+        -- Low-speed yaw authority amendment (2026-11-28) -- mirrors
+        -- `flight_profile.lua`. Seeds set well clear of `pedal_limit_
+        -- positive`/`_negative` (full +-1.0) above so the new "clamp
+        -- the law at the reachable ceiling" fix never tightens any
+        -- pre-existing scenario in this file; `TestPedalCeiling*`
+        -- below overrides them per scenario.
+        pedal_ceiling_seed_positive = 1.0,
+        pedal_ceiling_seed_negative = -1.0,
+        pedal_ceiling_margin = 0.05,
+        pedal_ceiling_tau_s = 5.0,
+        pedal_ceiling_bound_lo = 0.3,
+        pedal_ceiling_bound_hi = 1.0,
+        pedal_ceiling_ease_accel_mps2 = 0.5,
+        pedal_no_height_margin_m = 5.0,
+        pedal_recovery_speed_kmh = 60.0,
+        pedal_turn_rate_floor_frac = 0.3,
         rotor_rpm_warning_pct = 88.0,
         collective_ease_rate_near_rpm_warning = -0.3,
         retreating_blade_stall_margin_kmh = 20.0,
@@ -2307,6 +2321,105 @@ print(string.format("%.6f", worst_after_stop))
         worst_retake, worst_after_stop = (float(x) for x in _run(driver))
         assert worst_retake < 0.03, worst_retake
         assert worst_after_stop > 0.25, worst_after_stop
+
+
+#: Toy pedal plant WITH a physical stop (low-speed yaw authority
+#: amendment, section A) -- same open-loop relation as `_PEDAL_PLANT`
+#: (`arg = PLANT_OFFSET - cmd`, first-order lag), but the arg itself
+#: cannot move past `PLANT_STOP` in either direction -- the real
+#: physical pin `fc_pedal_ceiling` exists to learn. `PLANT_STOP` (0.5)
+#: is deliberately tighter than this harness's own `pedal_ceiling_
+#: seed_positive`/`_negative` mirror (1.0), so a sustained hold against
+#: it is a genuinely WRONG seed the learner must correct -- the same
+#: "wrong seed kicks, then is learnt" shape `TestPedalWriteBias` already
+#: uses for the write bias itself.
+_PEDAL_PLANT_WITH_STOP = """
+local PLANT_OFFSET = 0.32
+local PLANT_TAU = 0.25
+local PLANT_STOP = 0.5
+flight_profile.ACTIVE.k_pedal_from_collective_rate = 0.0
+flight_profile.ACTIVE.k_turn_coord_pedal = 0.0
+local function plant_step_pinned(dt)
+    local cmd = written[2003]
+    if cmd == nil then return end
+    local target = PLANT_OFFSET - cmd
+    local raw = pilot_args.pedals
+        + (target - pilot_args.pedals) * (1.0 - math.exp(-dt / PLANT_TAU))
+    pilot_args.pedals = math.max(-PLANT_STOP, math.min(PLANT_STOP, raw))
+end
+local function fly_pinned(t0, seconds, hz)
+    local dt = 1.0 / hz
+    local t = t0
+    while t < t0 + seconds do
+        t = t + dt
+        flight_control.run_flight_control(t)
+        plant_step_pinned(dt)
+    end
+    return t
+end
+ap_parked = false
+ap_seat = "pilot"
+pilot_args.pitch = 0.1
+pilot_args.collective = 0.3
+-- A sustained ball offset drives the law's own pedal demand steadily
+-- (toward whichever ceiling the scenario below is testing), independent
+-- of the stop -- the mechanism that winds `t_y` up against the (wrong)
+-- believed ceiling and pins the plant.
+"""
+
+
+class TestPedalCeilingLearner:
+    """Low-speed yaw authority amendment, section A: a sustained,
+    non-saturated hold against a real physical stop (short of the
+    write's own +-1 axis end) is learnt as a pedal-ceiling correction.
+
+    Finding 3's own fix (the mutual-exclusion gate in `command_for`
+    excluding a ceiling-claimed sample from `learn_write_bias` entirely)
+    is a structural, if/else property of `command_for` rather than one
+    with an independent wire-observable signature this black-box
+    harness can read (`fc_write_bias.pedals` is never sent on the wire,
+    only into `trace_write_bias`, gated on a file/env flag this harness
+    does not set) -- verified by code reading, not by a second test
+    here; flagged in the implementation notes rather than claimed by an
+    assertion that cannot actually distinguish the two behaviours."""
+
+    def test_a_sustained_pin_corrects_the_wrong_seed(self) -> None:
+        driver = (
+            _PEDAL_PLANT_WITH_STOP
+            + """
+-- Ball offset BELOW centre drives t_y (and so the written command)
+-- down, which this plant's own `target = PLANT_OFFSET - cmd` relation
+-- turns into a RISING arg (`p_meas = SIGN.pedals * arg = -arg`, so a
+-- RISING arg is the NEGATIVE-pedal ceiling, `fc_pedal_ceiling_
+-- negative`) -- pins the negative side.
+slip_ball_pilot_raw = -1.0
+-- The gate's own margin test compares against the BELIEVED ceiling
+-- first -- a seed as wrong as this harness's default (1.0, vs the
+-- real 0.5 stop) would never register as "near the ceiling" at all
+-- (0.5 is nowhere near 1.0's own margin band). A believable first-cut
+-- seed, close enough to the real stop that the margin test can fire
+-- before the integrator's own clamp ever reaches it, is what section
+-- A's design actually assumes (`pedal_ceiling_seed_positive` = 0.678,
+-- the real probe reading, not a wild guess).
+flight_profile.ACTIVE.pedal_ceiling_seed_negative = -0.52
+flight_control.request_take(1, 0.0)
+local t = fly_pinned(0.0, 30.0, 60.0)
+flight_control.push_flight_control_state(t)
+print(sent_lines[#sent_lines])
+print(string.format("%.6f", pilot_args.pedals))
+"""
+        )
+        lines = _run(driver)
+        status_line, final_arg = lines[0], float(lines[1])
+        # The plant is genuinely pinned (within the first-order lag's
+        # own settle), confirming the plant-gate precondition.
+        assert abs(final_arg - 0.5) < 0.01, final_arg
+        # The learner corrects the wrong seed (-0.52) toward the real
+        # pin (-0.5) -- six time constants (`pedal_ceiling_tau_s` =
+        # 5.0) is ample for a bounded EMA to converge within a few
+        # percent.
+        ceiling = float(_field(status_line, "fc_pedal_ceiling_negative"))
+        assert abs(ceiling - (-0.5)) < 0.05, ceiling
 
 
 class TestCollectiveLawDirection:

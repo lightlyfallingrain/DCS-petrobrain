@@ -415,9 +415,13 @@ M.PROFILES["Mi-24P"] = {
     k_collective = 0.08,
     -- Pedal/blade-stall collective-rate caps, unchanged from LV-0 --
     -- still the thresholds `collective_limited`'s own flag (E, G) is
-    -- computed against.
-    pedal_near_limit_margin = 0.1,
-    collective_rate_cap_near_pedal_limit = 0.3,
+    -- computed against. **`pedal_near_limit_margin`/`collective_rate_
+    -- cap_near_pedal_limit` are REMOVED** (not widened) by the low-
+    -- speed yaw authority amendment (2026-11-28) -- the margin-based,
+    -- rate-cap-only near-pedal-limit guard they fed is superseded
+    -- entirely by the pedal-ceiling ease below, same posture as the
+    -- 2026-11-25 rotor-RPM-warning fix superseding its own margin-
+    -- based freeze-only guard.
     retreating_blade_stall_margin_kmh = 20.0,
     -- Debug-2026-11-27, round 2 (`plans/flight-lift-vector/debug-2026-
     -- 11-27.md`): this zero freeze is *why* the sixth re-fly's own
@@ -752,6 +756,64 @@ M.PROFILES["Mi-24P"] = {
     -- apply" -- Decision 31's VRS guard, below 50 km/h, is unaffected
     -- and still caps the descent tighter, at 4 m/s, when it binds).
     terrain_ease_down_mps = 10.0,
+
+    -- ---- Low-speed yaw authority amendment (2026-11-28,
+    -- `plans/flight-lift-vector/plan.md`, "Low-speed yaw authority
+    -- amendment") -- the live-corrected pedal ceiling (section A), the
+    -- ease that replaces the removed near-pedal-limit guard (section
+    -- B), the speed-up fallback (section C), and the hover-turn rate
+    -- scaling (section C, E8). Every field here is new.
+
+    -- Seed for the right/left pedal ceiling, in the physical/post-bias
+    -- command domain (measured off the arg, same domain `p_meas`
+    -- lives in) -- the stops-OFF right-pedal pin two independent probe
+    -- runs measured (`aircraft-layer/research/2026-11-28-mi24p-pedal-
+    -- stops.md`), flat with airspeed 14-140 km/h. Petrovich already
+    -- always flies with the stops off (the sortie-feedback "stops
+    -- decision 2"), so this is the seed, corrected live from the
+    -- observed pin thereafter (section A).
+    pedal_ceiling_seed_positive = 0.678,
+    -- **Unmeasured** -- no stops-off LEFT-pedal probe run exists; a
+    -- symmetric guess from the right-side number (Risk, named in the
+    -- plan). The live learner self-corrects on the first flight that
+    -- genuinely pins left.
+    pedal_ceiling_seed_negative = -0.678,
+    -- Shared by the near-ceiling ease trigger (B), the "at the stop"
+    -- ceiling-vs-bias-learner gate (A), and E8's turn-rate scaling --
+    -- one number, not several independently-tuned ones.
+    pedal_ceiling_margin = 0.05,
+    -- Slower than `write_bias_tau_s` (3.0) -- a wrong ceiling
+    -- correction is higher-stakes than a wrong bias (it changes when
+    -- Petrovich eases collective or gives up a hover turn's rate).
+    pedal_ceiling_tau_s = 5.0,
+    -- A learned ceiling this low would mean almost no pedal travel --
+    -- treat as implausible, cap the damage.
+    pedal_ceiling_bound_lo = 0.3,
+    -- Never learn past the write/axis end itself.
+    pedal_ceiling_bound_hi = 1.0,
+    -- The ease's own vertical-channel acceleration demand (section B)
+    -- -- first cut: a gentle, steady descent demand, smaller than
+    -- `alt_accel_cap`'s own schedule-ignorant ceiling. A dedicated
+    -- constant rather than reusing `collective_ease_rate_near_rpm_
+    -- warning`'s literal value (U23): that one acts on `u_c_rate` (a
+    -- lever rate), this one on `a_ref_h` (a vertical acceleration
+    -- reference) -- two different physical quantities, so sharing one
+    -- number across them would be a coincidence, not a real shared
+    -- mechanism.
+    pedal_ceiling_ease_accel_mps2 = 0.5,
+    -- How close to `F_eff` counts as "no height to spare" before
+    -- easing hands off to speeding up (section C).
+    pedal_no_height_margin_m = 5.0,
+    -- The speed the pedal-ceiling speed-up fallback (E7) climbs
+    -- toward -- the pilot's own trim: right-pedal need is roughly half
+    -- the hover value by 50-70 km/h (`aircraft-layer/research/
+    -- 2026-11-28-mi24p-hand-flown-trim-and-transitions.md`). U24
+    -- (user, verbatim, 2026-11-28): "60 for now".
+    pedal_recovery_speed_kmh = 60.0,
+    -- E8: a commanded hover turn never slows to a full stop purely
+    -- from pedal margin, only down to this fraction of its nominal
+    -- rate. U25 (user, verbatim, 2026-11-28): "ship now".
+    pedal_turn_rate_floor_frac = 0.3,
 }
 
 M.ACTIVE = M.PROFILES["Mi-24P"]

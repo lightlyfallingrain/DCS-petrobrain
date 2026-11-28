@@ -29,7 +29,12 @@ from typing import Final
 
 import tuning
 from aircraft_client import AircraftLayerClient
-from belief.flight_control import HANDOVER_ACK_TIMEOUT_S, clamp_altitude, clamp_speed
+from belief.flight_control import (
+    HANDOVER_ACK_TIMEOUT_S,
+    FlightControlState,
+    clamp_altitude,
+    clamp_speed,
+)
 from belief.speech import render_unable
 
 #: How old a `flight` request may be when `Export.lua` applies it (BL-16
@@ -233,6 +238,32 @@ def decide_flight_speech(
         return None
     if new.fd_mode == "off" and new.mode_cause not in _SILENT_OFF_CAUSES:
         return FlightAuthorityDecision(says="You have controls!", urgent=True)
+    return None
+
+
+def decide_pedal_binding_speech(
+    prev: FlightControlState, new: FlightControlState
+) -> FlightAuthorityDecision | None:
+    """Low-speed yaw authority amendment (2026-11-28,
+    `plans/flight-lift-vector/plan.md`, section E) -- the one explicit
+    exception to the 2026-11-20 "the aircraft just does less ...
+    silently" rule (E10): speaks "Unable to maintain hover." exactly
+    once per episode, on a `False -> True` rising edge of `Export.lua`'s
+    own `fc_pedal_binding` (mirrored here as `FlightControlState.
+    pedal_binding`) -- never on every poll it stays `True`, never on the
+    falling edge. `urgent=False`: this is Petrovich narrating his own
+    flying, not a forced loss of the player's stick the way `decide_
+    flight_speech`'s line is -- it does not pre-empt whatever else is
+    queued.
+
+    `None` on either side (no sample yet, same "nothing to compare
+    against" posture `decide_flight_speech` has for `mode_n`) is "no
+    edge to observe," not a rising edge -- `bool(None) is False` would
+    otherwise read a `None -> True` first sample as a real edge."""
+    if prev.pedal_binding is None or new.pedal_binding is None:
+        return None
+    if not prev.pedal_binding and new.pedal_binding:
+        return FlightAuthorityDecision(says="Unable to maintain hover.", urgent=False)
     return None
 
 

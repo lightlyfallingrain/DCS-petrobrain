@@ -55,7 +55,16 @@ DCS session. Body-layer compares this against the epoch it generated
 at its own process start to know when it is safe to send anything that
 carries a `seq` on the (now separate) `flight` channel -- `flight_
 desired`'s own `fd_epoch`/`fd_last_seq` own that staleness floor since
-Stage 3, this field is now a diagnostic echo only."""
+Stage 3, this field is now a diagnostic echo only.
+
+**`fc_pedal_binding`** (low-speed yaw authority amendment, 2026-11-28,
+`plans/flight-lift-vector/plan.md`, section D/E) is `true` while
+`law_update`'s vertical channel is actively easing the collective
+against the live-learned pedal ceiling (section B) -- the trigger for
+body-layer's "Unable to maintain hover." line
+(`belief/flight_authority.py`'s `decide_pedal_binding_speech`). `None`
+whenever there is no active law (`fc_law == nil`), same posture as
+`fc_in_band_altitude`."""
 
 from __future__ import annotations
 
@@ -105,6 +114,7 @@ class FlightControlState:
     est_ball: float | None
     est_lambda: float | None
     reset_epoch: int | None = None
+    pedal_binding: bool | None = None
 
     @staticmethod
     def from_dict(
@@ -220,6 +230,7 @@ class FlightControlState:
             est_ball=_optional_number("fc_est_ball"),
             est_lambda=_optional_number("fc_est_lambda"),
             reset_epoch=_optional_int("fc_reset_epoch"),
+            pedal_binding=_optional_bool("fc_pedal_binding"),
         )
 
     @staticmethod
@@ -272,4 +283,5 @@ class FlightControlState:
             "fc_est_psi_dot": self.est_psi_dot,
             "fc_est_ball": self.est_ball,
             "fc_est_lambda": self.est_lambda,
+            "fc_pedal_binding": self.pedal_binding,
         }

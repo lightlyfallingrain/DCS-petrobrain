@@ -105,6 +105,7 @@ def server_with_sample() -> Iterator[str]:
         "fc_slip_ball_pilot_raw": 0.125,
         "fc_slip_ball_operator_raw": -0.25,
         "fc_slip_ball_lo_api": None,
+        "fc_pedal_binding": True,
     }
     yield from _server(body)
 
@@ -112,6 +113,23 @@ def server_with_sample() -> Iterator[str]:
 @pytest.fixture
 def server_with_null() -> Iterator[str]:
     yield from _server(None)
+
+
+@pytest.fixture
+def server_without_pedal_binding() -> Iterator[str]:
+    """A sample with no `fc_pedal_binding` field at all -- the old-
+    `Export.lua` case, same optional posture `in_band_altitude` already
+    has."""
+    body: dict[str, Any] = {
+        "t": 1.0,
+        "received_wall_clock_s": 1.0,
+        "fc_mode": "off",
+        "fc_axes_pitch": False,
+        "fc_axes_roll": False,
+        "fc_axes_pedal": False,
+        "fc_axes_collective": False,
+    }
+    yield from _server(body)
 
 
 class TestAdvanceFlightControlState:
@@ -133,6 +151,16 @@ class TestAdvanceFlightControlState:
         assert state.slip_ball_pilot_raw == pytest.approx(0.125)
         assert state.slip_ball_operator_raw == pytest.approx(-0.25)
         assert state.slip_ball_lo_api is None
+        assert state.pedal_binding is True
+
+    def test_pedal_binding_absent_parses_as_none(
+        self, server_without_pedal_binding: str
+    ) -> None:
+        """Low-speed yaw authority amendment (2026-11-28) -- same
+        optional posture as `in_band_altitude`."""
+        client = AircraftLayerClient(base_url=server_without_pedal_binding)
+        state = advance_flight_control_state(FlightControlState(), client)
+        assert state.pedal_binding is None
 
     def test_a_null_sample_leaves_state_unchanged(self, server_with_null: str) -> None:
         client = AircraftLayerClient(base_url=server_with_null)

@@ -28,6 +28,7 @@ from belief.flight_authority import (
     controls_to_player_edge,
     decide_carried_value_speech,
     decide_flight_speech,
+    decide_pedal_binding_speech,
     parse_acks,
     resolve_pending_flight_readbacks,
     resolve_pending_take,
@@ -36,6 +37,7 @@ from belief.flight_control import (
     FLOOR_AGL_M,
     HANDOVER_ACK_TIMEOUT_S,
     MAX_IAS_KMH,
+    FlightControlState,
 )
 
 
@@ -250,6 +252,50 @@ class TestDecideFlightSpeech:
         assert decision is not None
         assert decision.says == "You have controls!"
         assert decision.urgent is True
+
+
+class TestDecidePedalBindingSpeech:
+    """Low-speed yaw authority amendment (2026-11-28,
+    `plans/flight-lift-vector/plan.md`, section E) -- mirrors `TestDecide
+    FlightSpeech`'s own edge-watch shape, on `FlightControlState.pedal_
+    binding` rather than `FlightAuthorityState.mode_n`."""
+
+    def test_no_sample_on_either_side_is_a_no_op(self) -> None:
+        assert (
+            decide_pedal_binding_speech(FlightControlState(), FlightControlState())
+            is None
+        )
+
+    def test_a_none_to_true_first_sample_is_not_a_rising_edge(self) -> None:
+        """`prev.pedal_binding is None` (no sample yet) must never read
+        as a `False -> True` edge -- `bool(None) is False` would
+        otherwise speak on the very first sample ever received."""
+        prev = FlightControlState(pedal_binding=None)
+        new = FlightControlState(pedal_binding=True)
+        assert decide_pedal_binding_speech(prev, new) is None
+
+    def test_staying_false_is_silent(self) -> None:
+        prev = FlightControlState(pedal_binding=False)
+        new = FlightControlState(pedal_binding=False)
+        assert decide_pedal_binding_speech(prev, new) is None
+
+    def test_staying_true_speaks_only_once_not_every_poll(self) -> None:
+        prev = FlightControlState(pedal_binding=True)
+        new = FlightControlState(pedal_binding=True)
+        assert decide_pedal_binding_speech(prev, new) is None
+
+    def test_the_falling_edge_is_silent(self) -> None:
+        prev = FlightControlState(pedal_binding=True)
+        new = FlightControlState(pedal_binding=False)
+        assert decide_pedal_binding_speech(prev, new) is None
+
+    def test_a_rising_edge_speaks_the_line_not_urgent(self) -> None:
+        prev = FlightControlState(pedal_binding=False)
+        new = FlightControlState(pedal_binding=True)
+        decision = decide_pedal_binding_speech(prev, new)
+        assert decision is not None
+        assert decision.says == "Unable to maintain hover."
+        assert decision.urgent is False
 
 
 class TestControlsToPlayerEdge:

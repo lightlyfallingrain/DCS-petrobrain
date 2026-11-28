@@ -582,20 +582,25 @@ local function law_clamp(v, lo, hi)
     return v
 end
 
-local function law_sign(v)
-    if v > 0.0 then return 1.0 end
-    if v < 0.0 then return -1.0 end
-    return 0.0
+-- Low-speed yaw authority amendment (2026-11-28): the shared non-finite
+-- guard the pedal-ceiling fields need wherever they cross from `fc_
+-- pedal_ceiling`/`fc_write_bias` (module state, learnt online) into
+-- `measured`/`law_update` -- the project's standing "every float that
+-- crosses a boundary is checked for finite where it enters" rule.
+local function law_is_finite(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
 end
 
 -- BL-16 lift-vector law, Stage LV-3 (`plans/flight-lift-vector/
 -- plan.md`, "LV-3 amendment (2026-11-27)", section A): the hover/
--- forward blend, from horizontal ground speed `v_g_mps` (U12: the full
--- vector length, sideways component included) -- 0 at/below `profile.
--- lambda_hover_kmh`, 1 at/above `profile.lambda_forward_kmh`, linear
--- between. A non-finite or missing input returns 1.0 -- the forward
--- law, today's behaviour, never a plausible-looking hover (the
--- project's standing non-finite-at-the-boundary rule).
+-- forward blend, from a ground-speed component `v_g_mps` -- 0 at/below
+-- `profile.lambda_hover_kmh`, 1 at/above `profile.lambda_forward_kmh`,
+-- linear between. A non-finite or missing input returns 1.0 -- the
+-- forward law, today's behaviour, never a plausible-looking hover (the
+-- project's standing non-finite-at-the-boundary rule). Which ground-
+-- speed component the caller passes is the caller's own choice (`est_
+-- sample` passes `v_g_f`, forward only, since the low-speed yaw
+-- authority amendment -- see its own call site).
 local function law_lambda(v_g_mps, profile)
     if type(v_g_mps) ~= "number" or v_g_mps ~= v_g_mps
         or v_g_mps == math.huge or v_g_mps == -math.huge
@@ -972,6 +977,12 @@ local function law_init_at_take(measured, limits, command, seed, profile)
         terrain_return = false,
         terrain_binding = false,
         dbg_terrain_w_floor = nil,
+        -- Low-speed yaw authority amendment, section B -- same "a fresh
+        -- activation never inherits a stale binding" posture as
+        -- `terrain_binding` above. `pedal_total` is left unset (`state.
+        -- pedal_total or 0.0` is every reader's own fallback, the same
+        -- "nil before the first step reads as 0.0" Co-moving posture).
+        pedal_binding = false,
         -- Section F -- the turn-entry pedal nudge, zero until the first
         -- `law_update` recomputes it from `r_d`, same "bit-exact at
         -- take" reasoning as every other field above: nothing is added
@@ -1096,6 +1107,45 @@ local function law_update(state, dt, measured, limits, profile)
     local heading_accel_cap = profile.heading_accel_cap_deg_s2 * schedule_g
     local alt_accel_cap = profile.alt_accel_cap_mps2 * schedule_g
     local speed_accel_cap = profile.speed_accel_cap_mps2 * schedule_g
+
+    -- Low-speed yaw authority amendment (2026-11-28), sections A-C/E8,
+    -- "Pedal-ceiling domain correction" -- derived once per step,
+    -- before the heading shaper (E8 needs it there) and reused by the
+    -- vertical channel (B) and the speed channel (C) further down.
+    -- `measured.pedal_ceiling_positive`/`_negative` and `measured.
+    -- write_bias_pedals` are `run_active_frame`'s own merge of the
+    -- module-level learners, same "unknown is the safe seed/zero"
+    -- fallback posture `lambda` above already has; a non-finite
+    -- reading (the standing non-finite-at-the-boundary rule) falls
+    -- back the same way a missing one does.
+    local pedal_ceiling_positive = measured.pedal_ceiling_positive
+    if not law_is_finite(pedal_ceiling_positive) then
+        pedal_ceiling_positive = profile.pedal_ceiling_seed_positive
+    end
+    local pedal_ceiling_negative = measured.pedal_ceiling_negative
+    if not law_is_finite(pedal_ceiling_negative) then
+        pedal_ceiling_negative = profile.pedal_ceiling_seed_negative
+    end
+    local write_bias_pedals = measured.write_bias_pedals
+    if not law_is_finite(write_bias_pedals) then
+        write_bias_pedals = 0.0
+    end
+    -- `state.pedal_total` is last frame's own `pedal_output_now`
+    -- (pre-arg, pre-bias -- cached further down, section F) -- the
+    -- domain correction's own fix: add the live bias back in before
+    -- comparing to `fc_pedal_ceiling`, which lives in the physical/
+    -- post-bias domain (both measured off the arg).
+    local pedal_physical_last = (state.pedal_total or 0.0) + write_bias_pedals
+    local pedal_ceiling_for_last = pedal_physical_last >= 0.0
+        and pedal_ceiling_positive or math.abs(pedal_ceiling_negative)
+    local pedal_margin_frac = 1.0
+    if pedal_ceiling_for_last > 0.0 then
+        pedal_margin_frac = law_clamp(
+            (pedal_ceiling_for_last - math.abs(pedal_physical_last)) / pedal_ceiling_for_last,
+            0.0, 1.0)
+    end
+    local pedal_near_ceiling =
+        math.abs(pedal_physical_last) >= (pedal_ceiling_for_last - profile.pedal_ceiling_margin)
 
     -- Step 1: heading/turn-rate shaper (section B, kept).
     local r_max = law_turn_rate_at_bank(limits.max_turn_bank_deg, measured.v_t_mps)
@@ -1229,7 +1279,19 @@ local function law_update(state, dt, measured, limits, profile)
             -- (non-break) case only; a break keeps its own bandwidth
             -- (above).
             omega_heading = lambda * profile.omega_heading + (1.0 - lambda) * profile.hover_omega_heading
-            rate_limit = lambda * rate_limit + (1.0 - lambda) * profile.hover_yaw_rate_max_deg_s
+            -- Low-speed yaw authority amendment, section C (E8) -- a
+            -- commanded right hover turn consumes pedal margin through
+            -- `turn_coord_pedal`/the hover yaw integral, not through
+            -- collective, so section B's ease (below) does nothing for
+            -- it. Instead the hover rate cap itself is scaled down by
+            -- the fraction of pedal margin actually remaining, never
+            -- below `pedal_turn_rate_floor_frac` of its nominal value
+            -- (a hover turn never stops dead purely from pedal margin,
+            -- only runs at 30% of its own rate, U25). No-op (scale = 1)
+            -- the moment margin is ample.
+            local hover_rate_cap = profile.hover_yaw_rate_max_deg_s
+                * law_clamp(pedal_margin_frac, profile.pedal_turn_rate_floor_frac, 1.0)
+            rate_limit = lambda * rate_limit + (1.0 - lambda) * hover_rate_cap
         end
         local err = law_wrap180(state.heading_goal_deg - state.psi_ref)
         local a_ref = omega_heading * omega_heading * err
@@ -1373,6 +1435,29 @@ local function law_update(state, dt, measured, limits, profile)
             terrain_binding = true
         end
     end
+    -- Low-speed yaw authority amendment, section B (E6, Finding 1/4) --
+    -- a third contender in this same combination, strictly subordinate
+    -- to terrain (Finding 4: "ground/terrain safety never yields to the
+    -- attitude manoeuvre") -- evaluated only when terrain is not
+    -- already binding, only while the collective still wants more
+    -- climb (`a_ref_h > 0`, nothing to ease against otherwise), and
+    -- only while there is height to spare above `F_eff` -- past that
+    -- point this section hands off to section C (the speed-up
+    -- fallback, further down) rather than asking for more descent.
+    local pedal_binding = false
+    next_state.dbg_a_ref_pedal = nil
+    if not terrain_binding and pedal_near_ceiling and a_ref_h > 0.0
+        and measured.h_m > (f_eff + profile.pedal_no_height_margin_m)
+    then
+        local a_ref_pedal = -profile.pedal_ceiling_ease_accel_mps2
+        if a_ref_pedal < a_ref_final then
+            a_ref_final = a_ref_pedal
+            pedal_binding = true
+            -- Diagnostic-only (section D), same posture as `dbg_
+            -- terrain_w_floor` -- never read by any `law_*` function.
+            next_state.dbg_a_ref_pedal = a_ref_pedal
+        end
+    end
     next_state.w_ref = state.w_ref + a_ref_final * dt
     -- M3 section C ("Ease down past the crest", U20): on the return
     -- after a terrain-driven climb, the descent rate is capped --
@@ -1412,11 +1497,18 @@ local function law_update(state, dt, measured, limits, profile)
     -- nobody asked for. When it releases, the shaper continues from the
     -- measured state: no step (the ordinary integration below picks up
     -- from wherever `h_ref` was left).
-    if terrain_binding then
+    --
+    -- Low-speed yaw authority amendment, section B -- `pedal_binding`
+    -- joins `terrain_binding` here (E6's "altitude hold not winding it
+    -- back"): without this, the altitude PD would accumulate the full
+    -- climb debt while easing and snap collective back up hard the
+    -- instant pedal margin returned.
+    if terrain_binding or pedal_binding then
         next_state.h_ref = measured.h_m
     else
         next_state.h_ref = state.h_ref + next_state.w_ref * dt
     end
+    next_state.pedal_binding = pedal_binding
     -- `terrain_return` (NEW, Co-moving) -- set the step the floor stops
     -- binding (a falling edge), cleared once altitude is back in band
     -- (below, after `in_band_altitude` is computed), on a new altitude
@@ -1455,6 +1547,28 @@ local function law_update(state, dt, measured, limits, profile)
     local dv_cap = math.min(limits.max_accel_mps2, dv_ref_ceiling)
     next_state.dv_ref = law_clamp(state.dv_ref + a_ref_v * dt, -dv_cap, dv_cap)
     next_state.v_ref = state.v_ref + next_state.dv_ref * dt
+
+    -- Low-speed yaw authority amendment, section C (E7) -- "no height
+    -- to spare: speed up." The same trigger family section B uses, just
+    -- past the point easing is allowed (`measured.h_m` at or below
+    -- `F_eff + pedal_no_height_margin_m`) -- one state machine, not two
+    -- independently-triggered ones. `desired.ias_kmh`/`speed_goal_mps`
+    -- are never touched -- only this step's own `v_ref` is pushed
+    -- toward `pedal_recovery_speed_kmh`, bounded above by whatever was
+    -- actually commanded (`math.min(state.speed_goal_mps, ...)`, so a
+    -- "speed 0" hover command is never pushed FASTER than a genuinely
+    -- higher commanded goal would already be); the terrain floor/look-
+    -- ahead above stay in force unconditionally throughout (U17's own
+    -- "needs its own look at obstacles and height", now answered by
+    -- reusing M3's). Once the trigger clears, the ordinary shaper above
+    -- pulls `v_ref` back down through its own S-curve -- no extra code
+    -- to resume.
+    if pedal_near_ceiling and a_ref_h > 0.0
+        and measured.h_m <= (f_eff + profile.pedal_no_height_margin_m)
+    then
+        local recovery_mps = math.min(state.speed_goal_mps, profile.pedal_recovery_speed_kmh / 3.6)
+        next_state.v_ref = math.max(next_state.v_ref, recovery_mps)
+    end
 
     -- LV-3 amendment, section G: low-speed gentleness -- "it's not the
     -- pitch/bank angles themselves but how fast they change" (user).
@@ -1639,28 +1753,20 @@ local function law_update(state, dt, measured, limits, profile)
         u_c_rate = math.min(u_c_rate, profile.collective_ease_rate_near_rpm_warning)
     end
     if u_c_rate > 0.0 then
-        -- Debug-2026-11-24 fix round -- which pedal limit a collective
-        -- increase actually pushes `t_y` toward is whatever sign
-        -- `k_pedal_from_collective_rate * rotor_dir` (section F's own
-        -- torque feed-forward coefficient) carries, not a fixed limit
-        -- name: deriving it here means a future sign correction to
-        -- that coefficient or to `rotor_dir` moves this guard with it,
-        -- rather than stranding it on the wrong side again.
-        local pedal_push_sign = law_sign(profile.k_pedal_from_collective_rate * profile.rotor_dir)
-        if pedal_push_sign > 0.0
-            and state.t_y >= (profile.pedal_limit_positive - profile.pedal_near_limit_margin)
-        then
-            u_c_rate = math.min(u_c_rate, profile.collective_rate_cap_near_pedal_limit)
-        elseif pedal_push_sign < 0.0
-            and state.t_y <= (profile.pedal_limit_negative + profile.pedal_near_limit_margin)
-        then
-            u_c_rate = math.min(u_c_rate, profile.collective_rate_cap_near_pedal_limit)
-        end
-        -- Only a further *increase* is ever capped by the pedal-limit
-        -- guard above -- it never forces collective down, so level
-        -- flight with collective already low is untouched (the
-        -- rotor-RPM warning above is the one guard that does force a
-        -- decrease, and it already ran, unconditionally).
+        -- Low-speed yaw authority amendment (2026-11-28) -- the old
+        -- near-pedal-limit guard that used to sit here (`pedal_near_
+        -- limit_margin`/`collective_rate_cap_near_pedal_limit`) is
+        -- superseded entirely, same posture as the 2026-11-25 rotor-
+        -- RPM-warning fix above superseding its own margin-based
+        -- freeze-only guard: it only ever capped a *rising* collective
+        -- rate, it read `state.t_y` (the integrator alone) rather than
+        -- the total commanded pedal, and it compared against `profile.
+        -- pedal_limit_positive`/`_negative` -- U13's full axis range,
+        -- so it never actually tripped at the aircraft's real ceiling
+        -- (`alignment.md`, "Goal check", Finding 1). Section B above
+        -- (the pedal-ceiling ease, against the live-learned ceiling)
+        -- replaces it -- an active ease that forces collective down,
+        -- not a rate cap that only slows the rise.
         if blade_stall_limited then
             u_c_rate = math.min(u_c_rate, profile.collective_rate_cap_near_blade_stall)
         end
@@ -1926,13 +2032,25 @@ local function law_update(state, dt, measured, limits, profile)
     if measured.collective_enabled then
         d_t_y = d_t_y + profile.k_pedal_from_collective_rate * u_c_rate * profile.rotor_dir
     end
-    if (state.t_y >= profile.pedal_limit_positive and d_t_y > 0.0)
-        or (state.t_y <= profile.pedal_limit_negative and d_t_y < 0.0)
+    -- Low-speed yaw authority amendment, "Pedal-ceiling domain
+    -- correction" -- "clamp the law at the reachable ceiling": the
+    -- integrator is bounded at `fc_pedal_ceiling - write_bias`, in
+    -- place of U13's bare +-1.0, whenever the live-learned ceiling
+    -- (minus the bias the write adds back on top) is tighter -- so the
+    -- integrator can never wind up past a stop it can never physically
+    -- reach. `pedal_ceiling_positive`/`_negative`/`write_bias_pedals`
+    -- were already derived near the top of this function (E8's own
+    -- read).
+    local pedal_limit_pos_eff = math.min(
+        profile.pedal_limit_positive, pedal_ceiling_positive - write_bias_pedals)
+    local pedal_limit_neg_eff = math.max(
+        profile.pedal_limit_negative, pedal_ceiling_negative - write_bias_pedals)
+    if (state.t_y >= pedal_limit_pos_eff and d_t_y > 0.0)
+        or (state.t_y <= pedal_limit_neg_eff and d_t_y < 0.0)
     then
         next_state.t_y = state.t_y
     else
-        next_state.t_y = law_clamp(
-            state.t_y + d_t_y * dt, profile.pedal_limit_negative, profile.pedal_limit_positive)
+        next_state.t_y = law_clamp(state.t_y + d_t_y * dt, pedal_limit_neg_eff, pedal_limit_pos_eff)
     end
     -- Turn-entry feed-forward nudge (section F) -- a position overlay,
     -- not integrated, added only at `law_outputs`: its only job is to
@@ -1957,6 +2075,13 @@ local function law_update(state, dt, measured, limits, profile)
     local t_y_p_now = lambda * profile.k_ball_pedal_p * (ball - profile.ball_centre)
     local pedal_output_now = next_state.t_y + t_y_p_now
         + next_state.turn_coord_pedal + next_state.yaw_damp_pedal
+    -- Low-speed yaw authority amendment, section B -- cached for NEXT
+    -- frame's own near-ceiling test (`state.pedal_total`, read near the
+    -- top of this function), same one-frame-lag pattern `collective_
+    -- was_capped` already uses against `state.dbg_shortfall`. Pre-arg,
+    -- pre-bias (law/command domain) -- the domain correction's own
+    -- fix adds the live write bias back in at the read site, not here.
+    next_state.pedal_total = pedal_output_now
     next_state.heading_change_active = math.abs(r_d) >= profile.turn_settle_deg_s
     if next_state.heading_change_active then
         local ref_nudge = 0.0
@@ -2203,6 +2328,18 @@ local fc_write_bias = {}
 -- `{value, t}`, re-anchored whenever the written value leaves
 -- `write_bias_settle_band` of it. Cleared at every take.
 local fc_write_bias_anchor = {}
+
+-- Low-speed yaw authority amendment (2026-11-28), section A -- the
+-- live-corrected pedal ceiling, `{ positive, negative }`, physical/
+-- post-bias command domain (the same domain `p_meas = SIGN.pedals *
+-- arg` lives in -- both are measured off the arg). Seeded lazily from
+-- `profile.pedal_ceiling_seed_positive`/`_negative` (the stops-off
+-- probe reading) the first time either is read; learnt online from the
+-- observed pin while active, kept across takes -- the physical stop is
+-- a property of the aircraft/mission, not the take, so (unlike `fc_
+-- write_bias_anchor`) this is NOT cleared there. Cleared only by `on_
+-- stop`/`reset(epoch)`, the same sites `fc_write_bias` itself is.
+local fc_pedal_ceiling = {}
 
 -- M0-J (flight 9) capture fixes -- never consulted as an active control
 -- source, only snapshotted at a take.
@@ -3063,7 +3200,8 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         .. "turn_coord_pedal=%s u_c=%s u_c_rate=%s r_d=%s a_f_d=%s a_r_d=%s a_u_d=%s "
         .. "phi_i=%s theta_i=%s out_pitch=%s out_roll=%s out_pedals=%s out_collective=%s "
         .. "phi_bar=%.3f bank_hold=%s eng40=%s eng41=%s eng838=%s eng839=%s rot42=%s rot845=%s "
-        .. "v_ref=%s h_ref=%s w_ref=%s terrain_return=%s terrain_w_floor=%s",
+        .. "v_ref=%s h_ref=%s w_ref=%s terrain_return=%s terrain_w_floor=%s "
+        .. "p_ceil+=%s p_ceil-=%s pedal_total=%s pedal_binding=%s a_ref_pedal=%s",
         t, est.v.n, est.v.u, est.v.e, est.a.f, est.a.r, est.a.u, est.v_g, est.v_g_f, est.v_g_r,
         est.euler.phi_dot, est.euler.theta_dot, est.euler.psi_dot, est.ball, est.lambda,
         tostring(raw.vec_n), tostring(raw.vec_u), tostring(raw.vec_e),
@@ -3082,6 +3220,12 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         -- M3 (`plans/flight-lift-vector/plan.md`, Implementation Plan
         -- item 4) -- the law's own vertical-channel internals.
         tostring(l.v_ref), tostring(l.h_ref), tostring(l.w_ref),
+        -- Low-speed yaw authority amendment, section D -- the two
+        -- learned ceilings read off module state directly (same
+        -- posture `trace_write_bias` already has for `fc_write_bias`),
+        -- never read by any `law_*` function, trace/diagnostic only.
+        tostring(fc_pedal_ceiling.positive), tostring(fc_pedal_ceiling.negative),
+        tostring(l.pedal_total), tostring(l.pedal_binding), tostring(l.dbg_a_ref_pedal),
         tostring(l.terrain_return), tostring(l.dbg_terrain_w_floor))
 end
 
@@ -3231,7 +3375,18 @@ local function est_sample(est, t, raw, profile)
     -- the profile's own `lambda_hover_kmh`/`lambda_forward_kmh`
     -- breakpoints (replacing this function's own former placeholder
     -- curve, hard-coded 25/50 km/h, which nothing read).
-    est.lambda = law_lambda(est.v_g, profile)
+    --
+    -- Low-speed yaw authority amendment (2026-11-28), Stage 2: `est.
+    -- v_g_f` (forward ground speed only), not `est.v_g` (the full
+    -- vector, U12's original answer) -- `alignment.md` Finding 2: a
+    -- sideways slide kept sortie 2's total ground speed above 76 km/h
+    -- while the aircraft slid backwards, so lambda never left 1.0 and
+    -- the hover yaw-rate loop/all-speed damper never engaged in the
+    -- one case that needed them (E9). A reversed-flight `v_g_f` is
+    -- negative, so `law_lambda`'s own clamp already floors lambda at
+    -- 0 (full hover law) rather than letting a negative speed read as
+    -- "fast forward."
+    est.lambda = law_lambda(est.v_g_f, profile)
 
     return true
 end
@@ -3555,6 +3710,61 @@ local function learn_write_bias(axis, b, t, dt, profile)
     return law_clamp(b + k * (observed - b), -profile.write_bias_bound, profile.write_bias_bound)
 end
 
+-- Low-speed yaw authority amendment (2026-11-28), section A -- the
+-- shared "at the real stop?" gate (diagram 3) that decides whether this
+-- frame's pedal sample updates the live-corrected ceiling (`fc_pedal_
+-- ceiling`) rather than the ordinary write bias. `p_meas` and `fc_
+-- pedal_ceiling` are already in the same domain (both measured off the
+-- arg), so -- per the plan check's own "Pedal-ceiling domain
+-- correction" -- this gate needs no bias correction; only `law_update`
+-- 's own pre-arg triggers (the ease/speed-up/turn-rate-scaling sections
+-- below) read `state.pedal_total`, which is pre-bias, and those DO add
+-- the bias back in. Reuses `fc_write_bias_anchor`'s own settle
+-- mechanism against the SAME anchor key ("one anchor per axis is
+-- enough since the two learners are mutually exclusive per frame") --
+-- duplicated rather than factored out of `learn_write_bias`, which this
+-- amendment leaves otherwise untouched.
+local function pedal_ceiling_gate(p_meas, t, profile)
+    local ceiling_positive = fc_pedal_ceiling.positive or profile.pedal_ceiling_seed_positive
+    local ceiling_negative = fc_pedal_ceiling.negative or profile.pedal_ceiling_seed_negative
+    local ceiling = p_meas >= 0.0 and ceiling_positive or math.abs(ceiling_negative)
+    if math.abs(p_meas) < (ceiling - profile.pedal_ceiling_margin) then
+        return false
+    end
+    local written = fc_last_command and fc_last_command.pedals
+    if written == nil then
+        return false
+    end
+    local anchor = fc_write_bias_anchor.pedals
+    if anchor == nil or math.abs(written - anchor.value) > profile.write_bias_settle_band then
+        fc_write_bias_anchor.pedals = { value = written, t = t }
+        return false
+    end
+    return (t - anchor.t) >= profile.write_bias_settle_s
+end
+
+-- One learning step of the live-corrected pedal ceiling: bounded EMA
+-- toward the observed physical pin `p_meas`, same shape `learn_write_
+-- bias` already uses for the write-bias relation, slower (`pedal_
+-- ceiling_tau_s` vs `write_bias_tau_s`) and bounded separately (`pedal_
+-- ceiling_bound_lo`/`_hi`). Mutates `fc_pedal_ceiling` directly (module
+-- state, same posture as `fc_write_bias` itself).
+local function learn_pedal_ceiling(p_meas, dt, profile)
+    local k = math.min(1.0, dt / profile.pedal_ceiling_tau_s)
+    if p_meas >= 0.0 then
+        local cur = fc_pedal_ceiling.positive or profile.pedal_ceiling_seed_positive
+        fc_pedal_ceiling.positive = law_clamp(
+            cur + k * (p_meas - cur),
+            profile.pedal_ceiling_bound_lo, profile.pedal_ceiling_bound_hi)
+    else
+        local cur = math.abs(fc_pedal_ceiling.negative or profile.pedal_ceiling_seed_negative)
+        local mag = math.abs(p_meas)
+        fc_pedal_ceiling.negative = -law_clamp(
+            cur + k * (mag - cur),
+            profile.pedal_ceiling_bound_lo, profile.pedal_ceiling_bound_hi)
+    end
+end
+
 -- The command actually written for a law output: the law's intended
 -- axis positions (`law_outputs`, law domain) mapped to the command
 -- domain (`law_domain`), plus the per-axis write bias. The law's own
@@ -3562,6 +3772,12 @@ end
 -- the biased write; `write_outputs` still clamps the write to +-1. On a
 -- take frame (`learn` false) the bias is applied but not learnt, so the
 -- first write is `captured + bias` and the axis stays where it was.
+--
+-- Low-speed yaw authority amendment, section A -- the `pedals` axis is
+-- special-cased: a sample claimed by `pedal_ceiling_gate` above updates
+-- the live ceiling instead of the ordinary bias (Finding 3's own fix --
+-- a non-saturated pin short of the physical stop must never be misread
+-- as a write-bias drift). Every other axis is unchanged.
 local function command_for(law_out, t, dt, learn)
     local profile = flight_profile.ACTIVE
     local command = law_domain(law_out)
@@ -3576,7 +3792,20 @@ local function command_for(law_out, t, dt, learn)
                 b = seed
             end
             if learn and dt ~= nil and dt > 0.0 then
-                b = learn_write_bias(axis, b, t, dt, profile)
+                local claimed_by_ceiling = false
+                if axis == "pedals" then
+                    local arg = read_axis(fc_capture_seat or "pilot", "pedals")
+                    if type(arg) == "number" and arg == arg and math.abs(arg) < 0.999 then
+                        local p_meas = SIGN.pedals * arg
+                        if pedal_ceiling_gate(p_meas, t, profile) then
+                            learn_pedal_ceiling(p_meas, dt, profile)
+                            claimed_by_ceiling = true
+                        end
+                    end
+                end
+                if not claimed_by_ceiling then
+                    b = learn_write_bias(axis, b, t, dt, profile)
+                end
             end
             fc_write_bias[axis] = b
             command[axis] = command[axis] + b
@@ -3655,6 +3884,16 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         measured.v_g_f = fc_est.v_g_f
         measured.v_g_r = fc_est.v_g_r
     end
+    -- Low-speed yaw authority amendment, section A -- `fc_pedal_
+    -- ceiling`/`fc_write_bias.pedals`'s own merge into `measured`, the
+    -- same spot `measured.lambda` already is, so `law_update` stays
+    -- pure (reads only `measured`, never these module locals directly).
+    -- Set unconditionally, NOT gated on `fc_est.primed` above -- the
+    -- ceiling is seeded from the profile the moment the module loads,
+    -- never `nil`, unlike the estimator fields.
+    measured.pedal_ceiling_positive = fc_pedal_ceiling.positive
+    measured.pedal_ceiling_negative = fc_pedal_ceiling.negative
+    measured.write_bias_pedals = fc_write_bias.pedals
     -- M3 (`plans/flight-lift-vector/plan.md`, section E) -- project the
     -- fresh grid into `{d, T}` (along-nose distance, bare-ground ASL
     -- height) pairs, against the CURRENT position and heading (never
@@ -4256,6 +4495,14 @@ local function push_flight_control_state(t)
         .. ',"fc_terrain_w_floor":' .. fmt_num_or_null(fc_law and fc_law.dbg_terrain_w_floor)
         .. ',"fc_terrain_binding":' .. bool_or_null(fc_law and fc_law.terrain_binding)
         .. ',"fc_speed_giving":' .. bool_or_null(fc_law and ((fc_law.dbg_shortfall or 0.0) > 0.0))
+        -- Low-speed yaw authority amendment, section D -- `fc_pedal_
+        -- binding` (same `bool_or_null` wiring as `fc_terrain_binding`)
+        -- and the two live-learned ceilings, so a flight can be checked
+        -- against the probe's own measured ceiling without re-reading
+        -- the trace.
+        .. ',"fc_pedal_binding":' .. bool_or_null(fc_law and fc_law.pedal_binding)
+        .. ',"fc_pedal_ceiling_positive":' .. fmt_num_or_null(fc_pedal_ceiling.positive)
+        .. ',"fc_pedal_ceiling_negative":' .. fmt_num_or_null(fc_pedal_ceiling.negative)
         .. '}\n')
     if not ok then
         debug_log("flight-control send failed: " .. tostring(err))
@@ -4290,6 +4537,10 @@ local function on_stop()
     -- this -- starts again from `write_bias_seed`.
     fc_write_bias = {}
     fc_write_bias_anchor = {}
+    -- Low-speed yaw authority amendment, section A -- `fc_pedal_
+    -- ceiling` is module state like `fc_write_bias` above, same reset
+    -- edges.
+    fc_pedal_ceiling = {}
     fc_capture_seat = nil
     fc_law = nil
     fc_law_last_update_t = nil

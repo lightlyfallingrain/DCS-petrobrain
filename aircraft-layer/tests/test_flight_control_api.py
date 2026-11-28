@@ -158,6 +158,23 @@ class TestFlightControlState:
         assert sample.est_ball is None
         assert sample.est_lambda is None
 
+    def test_pedal_binding_is_optional_and_absent_parses_as_none(self) -> None:
+        """Low-speed yaw authority amendment (2026-11-28,
+        `plans/flight-lift-vector/plan.md`, section D/E) -- same optional
+        posture as `fc_in_band_altitude`."""
+        sample = FlightControlState.from_json_line(_LINE, received_wall_clock_s=99.0)
+        assert sample.pedal_binding is None
+
+    def test_pedal_binding_parses_when_present(self) -> None:
+        line = _LINE[:-1] + ',"fc_pedal_binding":true}'
+        sample = FlightControlState.from_json_line(line, received_wall_clock_s=99.0)
+        assert sample.pedal_binding is True
+
+    def test_pedal_binding_round_trips_through_to_api_dict(self) -> None:
+        line = _LINE[:-1] + ',"fc_pedal_binding":true}'
+        sample = FlightControlState.from_json_line(line, received_wall_clock_s=99.0)
+        assert sample.to_api_dict()["fc_pedal_binding"] is True
+
     def test_est_fields_parse_when_present(self) -> None:
         line = _LINE[:-1] + (
             ',"fc_est_a_f":0.1,"fc_est_a_r":-0.2,"fc_est_a_u":0.05,'
@@ -213,6 +230,7 @@ class TestFlightControlState:
             "fc_est_psi_dot": None,
             "fc_est_ball": None,
             "fc_est_lambda": None,
+            "fc_pedal_binding": None,
         }
 
 

@@ -1,0 +1,31 @@
+# BL-16 low-speed yaw authority amendment — flight card (2026-11-28)
+
+Video game context: Petrobrain, DCS World Mi-24P add-on — "pedal", "hover" below are simulated
+cockpit systems in a game. Rows from `plans/flight-lift-vector/plan.md`, "Low-speed yaw authority
+amendment", "Flight card".
+
+- **Branch:** `feature/bl16-lift-vector-law` — repo root: `git checkout feature/bl16-lift-vector-law && git pull`.
+- SAU off per M4; stops off per the built sequence.
+- Deploy the usual redeploy (`Export.lua`'s own `Petrobrain/flight_control.lua`/`flight_profile.lua`
+  modules, same files as the earlier M3/LV-3 cards).
+- **Not flown/reviewed yet** — this implementation pass built the production code and the toy-plant
+  test suite only; no sortie has flown it. Treat the whole card as untested.
+
+| # | Do | Expect | Record |
+|---|---|---|---|
+| 1 | From 160 km/h, "speed 50," hold heading, 30 s | sideslip (trace `aoss`) stays small; pedal moves within 1–2 s of any nose deviation; no backward overshoot | Peak sideslip? Pedal lag? |
+| 2 **prize** | Hold a hover heading change into a stiff crosswind or a deliberate right turn until `fc_pedal_binding = true` | `fc_pedal_ceiling_positive` settles near the probe's own 0.678 within a few seconds; does **not** drift while flying ordinarily unpinned | Settled ceiling value? Drift when unpinned? |
+| 3 | "Speed 0" at 50 m AGL with the same disturbance as row 1 | "Unable to maintain hover." spoken once; forward acceleration toward ~60 km/h bounded by the terrain grid — note how close it gets to anything ahead (accepted-risk edge case, not pass/fail) | Spoken once? Distance to obstacle? |
+| 4 | Repeat row 3 at 300 m AGL | collective eases and height sags a little; no acceleration at all (confirms the margin trigger, not the speed-up, fires first) | Height sag? Any speed-up? |
+| 5 | Commanded 90° right turn at hover under a margin-starved pedal | visibly slows, completes (never pins) | Slowed? Completed? |
+| 6 | Hand back controls while Petrovich uses more pedal than the stops-on cap allows | Finding 5's accepted risk — not fixed, only confirmed; note how it actually feels | Yaw kick at hand-back? |
+
+Bring back: answers, `aircraft_layer_flight_trace.log` (new fields: `p_ceil+`, `p_ceil-`,
+`pedal_total`, `pedal_binding`, `a_ref_pedal`), `aircraft_layer_debug.log`, body-layer logs
+(watch for "Unable to maintain hover." in the speech log).
+
+Known risks going in (from the plan): the left-pedal ceiling seed (−0.678) is unmeasured and
+symmetric-guessed; `pedal_ceiling_ease_accel_mps2` (0.5) and `pedal_recovery_speed_kmh` (60.0)
+are first-cut numbers; a terrain-vs-pedal conflict is an accepted edge case (terrain wins,
+pedal pins); E1/E2 (decel pitch shape, no run-through) are a tested-as-byproduct hypothesis,
+not a separately built mechanism — row 1 above is also the check for that.

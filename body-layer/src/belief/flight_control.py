@@ -393,6 +393,14 @@ class FlightControlState:
     #: staleness floor it used to help reconcile is `flight_desired`'s
     #: own `fd_epoch`/`fd_last_seq` now).
     lua_reset_epoch: int | None = None
+    #: Low-speed yaw authority amendment (2026-11-28,
+    #: `plans/flight-lift-vector/plan.md`, section D/E) -- mirrors
+    #: `Export.lua`'s `fc_pedal_binding`: `True` while `law_update`'s
+    #: vertical channel is actively easing the collective against the
+    #: live-learned pedal ceiling. `belief.flight_authority.decide_
+    #: pedal_binding_speech` watches this field's own rising edge for
+    #: the "Unable to maintain hover." line.
+    pedal_binding: bool | None = None
 
 
 def _as_optional_float(value: object) -> float | None:
@@ -463,6 +471,7 @@ def advance_flight_control_state(
         ),
         slip_ball_lo_api=_as_optional_float(sample.get("fc_slip_ball_lo_api")),
         lua_reset_epoch=_as_optional_int(sample.get("fc_reset_epoch")),
+        pedal_binding=_as_optional_bool(sample.get("fc_pedal_binding")),
     )
 
 

@@ -189,8 +189,24 @@ local PROFILE = {
     k_turn_coord_pedal = 0.02,
     pedal_limit_positive = 0.5,
     pedal_limit_negative = -1.0,
-    pedal_near_limit_margin = 0.1,
-    collective_rate_cap_near_pedal_limit = 0.3,
+    -- Low-speed yaw authority amendment (2026-11-28) -- the live-
+    -- corrected pedal ceiling's own fields. Seeds set well clear of
+    -- `pedal_limit_positive`/`_negative` above (full +-1.0, vs. this
+    -- hand profile's own 0.5/-1.0 bound) so the new "clamp the law at
+    -- the reachable ceiling" fix (domain correction) never tightens
+    -- any pre-existing scenario's own t_y bound -- `min(0.5, 1.0 -
+    -- 0.0) == 0.5`, bit-identical. `TestPedalCeiling*` below override
+    -- these per scenario to actually exercise the new mechanism.
+    pedal_ceiling_seed_positive = 1.0,
+    pedal_ceiling_seed_negative = -1.0,
+    pedal_ceiling_margin = 0.05,
+    pedal_ceiling_tau_s = 5.0,
+    pedal_ceiling_bound_lo = 0.3,
+    pedal_ceiling_bound_hi = 1.0,
+    pedal_ceiling_ease_accel_mps2 = 0.5,
+    pedal_no_height_margin_m = 5.0,
+    pedal_recovery_speed_kmh = 60.0,
+    pedal_turn_rate_floor_frac = 0.3,
     rotor_rpm_warning_pct = 88.0,
     collective_ease_rate_near_rpm_warning = -0.3,
     retreating_blade_stall_margin_kmh = 20.0,
@@ -1604,68 +1620,321 @@ class TestBallCentringPedalSign:
         assert abs(final_ball - 0.03) < 0.05
 
 
-class TestCollectiveRateCapNearPedalLimit:
-    """Review required fix, 2026-11-24
-    (`plans/flight-lift-vector/review-debug-1124.md`): the collective-
-    near-pedal-limit guard in `law_update` must cap a rising collective
-    (`u_c_rate > 0.0`) near the side a collective increase actually
-    pushes `t_y` toward, not a hard-coded limit name. With positive
-    command = right pedal (`debug-2026-11-24b.md`), `k_pedal_from_
-    collective_rate * rotor_dir` is positive, so that side is
-    `pedal_limit_positive` (the scarce, right-pedal side); the abundant
-    left side (`pedal_limit_negative`) is never capped. `t_y` values
-    mirror the review's own mutation, on the reverted sign
-    (`0.42`/`-0.92`); `h_m`/`alt_goal_m` mirror `TestRotorEnvelopeGuards
-    .test_well_clear_of_both_guards_collective_rises_freely` so only
-    the pedal guard is ever in question here.
+# `TestCollectiveRateCapNearPedalLimit` (review-debug-1124.md) tested the
+# margin-based, rate-cap-only near-pedal-limit guard removed by the
+# low-speed yaw authority amendment (2026-11-28, section B) -- "superseded,
+# not reused" (the plan's own "Constants checked" note), same posture as
+# the 2026-11-25 rotor-RPM-warning fix superseding its own margin-based
+# freeze-only guard. `TestPedalCeilingEase` below tests the ease that
+# replaces it; `TestPedalCeilingIntegratorClamp` tests the "clamp the law
+# at the reachable ceiling" fix that replaces the removed guard's old
+# "never forces collective down" limitation.
 
-    M3 amendment (`plans/flight-lift-vector/plan.md`, section C):
-    removing `max_climb_vs_mps`'s hard clamp also removed the
-    artificial one-step jump it used to put into `w_ref` whenever
-    `measured.w_mps` sat outside `[-5, 5]` -- that jump was what drove
-    this scenario's own nominal (uncapped) collective rate above the
-    guard's 0.3 threshold before M3; without it, the SAME scenario's
-    nominal rate no longer clears 0.3 at all (measured: ~0.18,
-    regardless of how negative `w_mps` is). Each driver below overrides
-    `PROFILE.alt_accel_cap_mps2` to a locally generous 10.0 (this
-    test's own copy of the profile table, not the shared fixture) so
-    the vertical channel's own desired acceleration is large enough to
-    isolate the pedal guard again -- the guard itself, not this now-
-    unrelated accel-cap value, is what each assertion is about."""
 
-    def test_caps_a_rising_collective_near_the_scarce_positive_limit(
+class TestPedalCeilingEase:
+    """Low-speed yaw authority amendment, section B (E6, Finding 1/4):
+    once the total commanded pedal (`state.pedal_total`, the previous
+    frame's own `pedal_output_now`, plus the live write bias added back
+    in per the domain correction) comes within `pedal_ceiling_margin` of
+    the live-learned ceiling, and the collective still wants more climb
+    (`a_ref_h > 0`), the vertical channel eases rather than merely
+    capping the collective's own rate of rise -- replacing the removed
+    guard entirely."""
+
+    def test_eases_when_near_the_ceiling_and_still_climbing(self) -> None:
+        driver = f"""
+local measured = {
+            _measured(
+                h_m=500.0,
+                w_mps=0.0,
+                pedal_ceiling_positive=0.678,
+                write_bias_pedals=0.32,
+            )
+        }
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+-- pedal_total (0.38) + write_bias_pedals (0.32) = 0.70, inside the
+-- margin of ceiling - pedal_ceiling_margin (0.678 - 0.05 = 0.628).
+state.pedal_total = 0.38
+state.alt_goal_m = 1000.0  -- still wants to climb (a_ref_h > 0)
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(tostring(next_state.pedal_binding))
+print(string.format("%.6f", next_state.h_ref))
+print(string.format("%.6f", measured.h_m))
+"""
+        lines = _run(driver)
+        assert lines[0] == "true"
+        # Finding 1's own fix: h_ref follows measured while binding
+        # ("altitude hold not winding it back") -- never integrates
+        # ahead of it.
+        assert abs(float(lines[1]) - float(lines[2])) < 1e-9
+
+    def test_does_not_ease_well_clear_of_the_ceiling(self) -> None:
+        driver = f"""
+local measured = {
+            _measured(
+                h_m=500.0,
+                w_mps=0.0,
+                pedal_ceiling_positive=0.678,
+                write_bias_pedals=0.32,
+            )
+        }
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+state.pedal_total = 0.0  -- + bias 0.32 = 0.32, nowhere near 0.678
+state.alt_goal_m = 1000.0
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(tostring(next_state.pedal_binding))
+"""
+        lines = _run(driver)
+        assert lines[0] == "false"
+
+    def test_terrain_subordinates_pedal_binding(self) -> None:
+        """Finding 4: "ground/terrain safety never yields to the
+        attitude manoeuvre" -- when both would bind, terrain wins and
+        `pedal_binding` stays false (the accepted edge case, watched on
+        the card, not solved). Terrain fixture mirrors `TestM3LookAhead
+        HelperDirect.test_a_ridge_ahead_at_forward_speed_demands_a_
+        climb` (a ridge 1 km ahead, well above the floor)."""
+        driver = f"""
+local measured = {
+            _measured(
+                h_m=100.0,
+                asl_m=100.0,
+                v_g_f=150.0 / 3.6,
+                pedal_ceiling_positive=0.678,
+                write_bias_pedals=0.32,
+            )
+        }
+measured.terrain = {{ {{1000.0, 150.0}} }}
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, {{ heading_deg = 0.0, alt_m = 100.0, alt_ref = "B" }}, PROFILE)
+state.pedal_total = 0.38
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(tostring(next_state.terrain_binding))
+print(tostring(next_state.pedal_binding))
+"""
+        lines = _run(driver)
+        assert lines[0] == "true"
+        assert lines[1] == "false"
+
+    def test_hands_off_to_speed_up_once_at_the_no_height_margin(self) -> None:
+        """Section B's own gate turns off once height reaches `F_eff +
+        pedal_no_height_margin_m` (5.0) -- section C (speed-up) takes
+        over instead of asking for further descent."""
+        driver = f"""
+local measured = {
+            _measured(
+                h_m=44.0,
+                w_mps=0.0,
+                pedal_ceiling_positive=0.678,
+                write_bias_pedals=0.32,
+            )
+        }
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+state.pedal_total = 0.38
+state.alt_goal_m = 1000.0
+state.speed_goal_mps = 10.0
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(tostring(next_state.pedal_binding))
+print(string.format("%.6f", next_state.v_ref))
+"""
+        lines = _run(driver)
+        assert lines[0] == "false"
+        # F_eff = LIMITS.floor_agl_m = 40.0; h_m=44.0 is within the 5 m
+        # margin, so C's speed-up fires instead.
+        assert float(lines[1]) > 10.0
+
+
+class TestPedalCeilingSpeedUp:
+    """Low-speed yaw authority amendment, section C (E7): "no height to
+    spare: speed up." `v_ref` is pushed toward `pedal_recovery_speed_
+    kmh` (60.0), bounded above by `speed_goal_mps`, while terrain stays
+    in force unconditionally."""
+
+    def test_pushes_v_ref_toward_recovery_speed_with_no_height_to_spare(
         self,
     ) -> None:
         driver = f"""
-PROFILE.alt_accel_cap_mps2 = 10.0
-local measured = {_measured(h_m=100.0, w_mps=-10.0)}
+local measured = {
+            _measured(
+                h_m=40.0,
+                w_mps=0.0,
+                pedal_ceiling_positive=0.678,
+                write_bias_pedals=0.32,
+            )
+        }
 local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+state.pedal_total = 0.38
 state.alt_goal_m = 1000.0
--- Within PEDAL_NEAR_LIMIT_MARGIN (0.1) of PEDAL_LIMIT_POSITIVE (0.5),
--- the scarce (right-pedal) side.
-state.t_y = 0.42
+-- Already at hover, held well below the recovery speed, so the
+-- override's own effect (not the ordinary shaper's) is what moves it.
+state.v_ref = 0.0
+state.dv_ref = 0.0
+-- "speed 0" on its own would hold v_ref at 0 -- commanding a HIGHER
+-- goal (100 km/h) is what proves the override pushes toward the
+-- recovery speed rather than merely tracking a low commanded goal.
+state.speed_goal_mps = 100.0 / 3.6
 local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
-print(string.format("%.6f", next_state.dbg_u_c_rate))
+print(string.format("%.6f", next_state.v_ref))
 """
         lines = _run(driver)
-        assert float(lines[0]) <= 0.3 + 1e-6
+        # Pushed at least to the recovery speed (60 km/h = 16.67 m/s),
+        # well past whatever the ordinary shaper's own single-step
+        # acceleration cap would have reached from a standing start.
+        assert float(lines[0]) >= (60.0 / 3.6) - 1e-6
 
-    def test_does_not_cap_a_rising_collective_near_the_generous_negative_limit(
+    def test_never_pushes_faster_than_the_commanded_goal(self) -> None:
+        """`math.min(state.speed_goal_mps, ...)` -- never faster than
+        what was actually asked, only faster than what a too-low goal
+        would otherwise hold."""
+        driver = f"""
+local measured = {
+            _measured(
+                h_m=40.0,
+                w_mps=0.0,
+                pedal_ceiling_positive=0.678,
+                write_bias_pedals=0.32,
+            )
+        }
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+state.pedal_total = 0.38
+state.alt_goal_m = 1000.0
+state.v_ref = 0.0
+state.dv_ref = 0.0
+-- Commanded goal (5 m/s) is below the 60 km/h recovery speed
+-- (16.67 m/s) -- the override must never push past it.
+state.speed_goal_mps = 5.0
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(string.format("%.6f", next_state.v_ref))
+"""
+        lines = _run(driver)
+        assert float(lines[0]) <= 5.0 + 1e-6
+
+    def test_does_not_trigger_well_clear_of_the_ceiling(self) -> None:
+        driver = f"""
+local measured = {
+            _measured(
+                h_m=40.0,
+                w_mps=0.0,
+                pedal_ceiling_positive=0.678,
+                write_bias_pedals=0.32,
+            )
+        }
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+state.pedal_total = 0.0
+state.alt_goal_m = 1000.0
+state.speed_goal_mps = 0.0
+state.v_ref = 0.0
+state.dv_ref = 0.0
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(string.format("%.6f", next_state.v_ref))
+"""
+        lines = _run(driver)
+        assert abs(float(lines[0]) - 0.0) < 1e-6
+
+
+class TestPedalCeilingIntegratorClamp:
+    """Low-speed yaw authority amendment, "Pedal-ceiling domain
+    correction" -- the `t_y` integrator is bounded at `fc_pedal_ceiling
+    - write_bias_pedals`, in place of the bare `pedal_limit_positive`/
+    `_negative`, whenever the live-learned ceiling is tighter."""
+
+    def test_integrator_never_winds_past_the_reachable_ceiling(self) -> None:
+        driver = f"""
+local measured = {_measured(h_m=500.0, pedal_ceiling_positive=0.678, write_bias_pedals=0.32)}
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+-- Reachable law-domain ceiling = 0.678 - 0.32 = 0.358. Start just
+-- below it, driving further right with a steady ball error.
+state.t_y = 0.357
+measured.ball = 1.0
+for _ = 1, 40 do
+    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+end
+print(string.format("%.6f", state.t_y))
+"""
+        lines = _run(driver)
+        assert float(lines[0]) <= 0.358 + 1e-6
+
+    def test_falls_back_to_the_profile_limit_when_the_ceiling_is_not_tighter(
         self,
     ) -> None:
         driver = f"""
-PROFILE.alt_accel_cap_mps2 = 10.0
-local measured = {_measured(h_m=100.0, w_mps=-10.0)}
+local measured = {_measured(h_m=500.0)}  -- no pedal_ceiling_* overrides -> seed 1.0
 local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
-state.alt_goal_m = 1000.0
--- Near PEDAL_LIMIT_NEGATIVE (-1.0), the abundant (left-pedal) side
--- a rising collective never pushes `t_y` toward.
-state.t_y = -0.92
-local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
-print(string.format("%.6f", next_state.dbg_u_c_rate))
+state.t_y = 0.49
+measured.ball = 1.0
+for _ = 1, 40 do
+    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+end
+print(string.format("%.6f", state.t_y))
 """
         lines = _run(driver)
-        assert float(lines[0]) > 0.3 + 1e-6
+        # PROFILE.pedal_limit_positive (0.5) still binds -- unchanged
+        # from before this amendment.
+        assert float(lines[0]) <= 0.5 + 1e-6
+
+
+class TestPedalCeilingTurnRateScaling:
+    """Low-speed yaw authority amendment, section C (E8): a commanded
+    hover heading change's own rate cap scales down with the fraction
+    of pedal margin remaining, floored at `pedal_turn_rate_floor_frac`
+    (0.3) -- never down to zero."""
+
+    def test_rate_cap_shrinks_near_the_ceiling_at_hover(self) -> None:
+        driver = f"""
+-- `law_update` reads `measured.lambda` directly (never recomputes it
+-- from a ground speed itself -- that is the estimator's own job), so
+-- "hover" here is forced the same way `_measured`'s other direct-call
+-- tests force any other regime: setting the field itself, not the
+-- `lambda_hover_kmh`/`lambda_forward_kmh` breakpoints that only govern
+-- `law_lambda` (the estimator's call site, untouched by this test).
+local measured_far = {
+            _measured(
+                h_m=500.0,
+                pedal_ceiling_positive=0.678,
+                write_bias_pedals=0.32,
+                **{"lambda": 0.0},
+            )
+        }
+local measured_near = {
+            _measured(
+                h_m=500.0,
+                pedal_ceiling_positive=0.678,
+                write_bias_pedals=0.32,
+                **{"lambda": 0.0},
+            )
+        }
+local state_far = flight_control.law_init_at_take(measured_far, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+local state_near = flight_control.law_init_at_take(measured_near, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+state_far.pedal_total = 0.0  -- + bias 0.32 = 0.32, ample margin
+state_near.pedal_total = 0.38  -- + bias 0.32 = 0.70, inside the margin
+state_far.heading_goal_deg = 90.0
+state_near.heading_goal_deg = 90.0
+-- Tracks the PEAK |r_ref| reached during the transient, not the final
+-- settled value (the turn settles on the same 90 deg goal either way,
+-- so the two converge to the same small residual r_ref regardless of
+-- which rate cap bounded the climb to get there). `pedal_total` is
+-- re-forced every step -- `law_update` itself overwrites it fresh
+-- from `pedal_output_now` every call (section B's own one-frame-lag
+-- cache), so a one-shot override before the loop would be lost after
+-- the first iteration.
+local peak_far, peak_near = 0.0, 0.0
+for _ = 1, 200 do
+    state_far = flight_control.law_update(state_far, 0.05, measured_far, LIMITS, PROFILE)
+    state_far.pedal_total = 0.0
+    peak_far = math.max(peak_far, math.abs(state_far.r_ref))
+    state_near = flight_control.law_update(state_near, 0.05, measured_near, LIMITS, PROFILE)
+    state_near.pedal_total = 0.38
+    peak_near = math.max(peak_near, math.abs(state_near.r_ref))
+end
+print(string.format("%.6f", peak_far))
+print(string.format("%.6f", peak_near))
+"""
+        lines = _run(driver)
+        r_far, r_near = float(lines[0]), float(lines[1])
+        # The margin-starved case turns no faster than the ample-margin
+        # case -- the rate cap it is driving toward is itself smaller
+        # (measured: ~4.22 vs. the floor-fraction-clamped 2.4 deg/s,
+        # not a borderline/epsilon difference).
+        assert r_near < r_far
 
 
 class TestAntiWindupPreventsTheRetestDivergence:
