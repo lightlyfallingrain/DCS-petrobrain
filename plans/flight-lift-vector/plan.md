@@ -2122,6 +2122,10 @@ local a_required = (sink_now * sink_now) / (2.0 * margin_now)
 a_ref_h = math.min(a_required, profile.floor_binding_accel_cap_mps2)
 ```
 
+   > **Superseded 2026-11-28** ("Floor protection — needed means needed" below): the 5.0 m/s²
+   > ceiling is removed outright, per the user's own *"remove that limit. Ask for needed
+   > acceleration/lift"* — `a_ref_h = a_required`, no `min()` against any profile constant.
+
    replacing the ordinary `law_clamp(a_ref_h, -alt_accel_cap, alt_accel_cap)` **only inside this
    branch** — every other frame, every other mode, keeps the existing clamp untouched.
    `floor_binding_accel_cap_mps2` (new, first cut 5.0 — see Tuning constants) is a **separate,
@@ -2173,6 +2177,10 @@ safety net underneath it, firing independently of whatever D.1's own lead happen
 layering M3's power governor already has under the ordinary shaper.
 
 ### Tuning constants (addition)
+
+> **Superseded 2026-11-28** ("Floor protection — needed means needed" below): `floor_binding_
+> accel_cap_mps2` is removed, not widened — same convention as `MAX_CLIMB_VS_MPS`'s own removal
+> in the M3 amendment.
 
 | constant | first cut | role |
 |---|---|---|
@@ -2242,6 +2250,358 @@ co-moving field, and no change to the existing Co-moving Fields table above.
   tested sinks, and a refusal/warning mechanism is new scope (detecting "this command cannot be
   flown safely" before it is even issued) this task was not asked to design; revisit only if a live
   card finds the real aircraft's margin is worse than the toy plant predicts.
+
+  **Answered 2026-11-28 (user, verbatim, `explore-notes.md` "Floor fix and the acceleration
+  caps"):** *"2 - yes, accept"* — the residual and the genuine-physical-limit case are accepted,
+  now against the uncapped mechanism in "Floor protection — needed means needed" below (which
+  measures a smaller residual than the 5.0-cap version this U26 was originally written against,
+  since the emergency ceiling it accepted no longer exists). No refusal/warning mechanism is added.
+
+### Floor protection — needed means needed (2026-11-28)
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation
+video game; "floor", "collective" and "pedal" below are simulated Mi-24P systems in a game,
+nothing here touches real hardware. Architect pass, same branch/tip as the two amendments this
+one touches (`fix/bl16-flight-epoch-bound`, pushed as `feature/bl16-lift-vector-law`); M3, M3/R1
+and the low-speed yaw authority amendment are built; the established-sink floor fix directly
+above was **never implemented** — `floor_binding` does not exist anywhere in
+`flight_control.lua` (grepped at the tip: no match) or in any test. It stayed a design-gap entry
+(xfail, strict) through M3 and the low-speed yaw amendment, both of which therefore built their
+own vertical-channel contenders (`terrain_binding`, `pedal_binding`) at the same combination
+point without ever reconciling against it. **The specification is the user's own words**,
+already settled through `/explore`: `explore-notes.md`, "Floor fix and the acceleration caps
+(2026-11-28)" — *"remove that limit. Ask for needed acceleration/lift, in any direction and in
+any situation"*, then *"(b) Needed means needed"* between the two readings the main loop put to
+them. Inputs read in full: that note; this plan's "LV-2 rework — established-sink floor fix"
+(above, including the superseded pointers just added); the M3 amendment sections A/C and its
+Tuning constants/Co-moving fields; the low-speed yaw authority amendment sections A–D and its
+Tuning constants/Co-moving fields; `implementation-lowspeed-yaw.md` "Notable Discoveries (round
+2)". Code read at the tip: `flight_control.lua` `law_update`'s vertical channel in full
+(~1322–1523, the `f_eff`/`break_floor`/`break_release` derivation through the `a_ref_h`/
+`a_ref_final`/`terrain_binding`/`pedal_binding` combination and the `h_ref`/`a_u_d` consumers at
+D.2 ~1614–1621 and ~1506), the collective/envelope-guard chain ~1651–1803 (rotor-RPM-warning
+ease, blade-stall rate cap, the engine-RPM anticipatory schedule, the anti-windup clamp),
+`law_init_at_take`'s field defaults (~965–990); `aircraft-layer/tests/test_flight_control_law.py`
+`TestLV2ReworkRealAircraftNeverCrossesTheFloor` (~5922) and `TestPedalCeilingNeverCrossesTheReal
+Floor` (~1834).
+
+**Investigator not invoked (step 3).** Nothing here depends on an unverified DCS fact — this is a
+law-internal combination-order fix, same posture the M3/low-speed-yaw amendments already took.
+
+#### What reading the code turned up (step 3a), before designing
+
+1. **`floor_binding` was planned, not built.** The established-sink floor fix subsection above
+   reads as implemented prose ("Mechanism — `floor_binding`... Measured directly...") but the
+   mechanism was never written into `flight_control.lua`, and the two xfail tests the brief names
+   are exactly the gap: `test_a_developed_sink_at_a_low_margin_entry_crosses_the_floor` (break,
+   `implementation-lv2-rework.md`'s own Notable Discoveries) and
+   `TestPedalCeilingNeverCrossesTheRealFloor::test_real_aircraft_height_never_drops_below_the_floor`
+   (`implementation-lowspeed-yaw.md`'s own "Notable Discoveries (round 2)"). Both fail *today*
+   for the same root cause: nothing in `law_update`'s vertical channel ever asks "is the current
+   sink about to carry the real aircraft through the floor," regardless of break/terrain/pedal
+   state.
+2. **M3's terrain climb demand already passes a protective demand through the routine cap.**
+   `a_ref_terrain = law_clamp((w_floor - state.w_ref) / dt, -alt_accel_cap, alt_accel_cap)`
+   (~1432) is re-clamped at the comfort cap *even once `terrain_binding` is true* — the exact
+   shape "needed means needed" rules out, confirmed directly in code, not only in the plan prose
+   the pointer above flags.
+3. **The pedal-ceiling ease's exit is the second crossing the brief names, and it is a
+   combination-order gap, not a height-threshold tuning error.** `pedal_binding`'s own candidate
+   gate (~1449–1450) turns off purely on `measured.h_m > f_eff + pedal_no_height_margin_m`; once
+   it does, `a_ref_final` falls through to whatever `a_ref_h`/`terrain_binding` already produced
+   — which, absent `floor_binding`, is the ordinary comfort-capped shaper. Whatever sink `state.
+   w_ref` built up while easing (the ease's own `a_ref_pedal = -pedal_ceiling_ease_accel_mps2` ran
+   for however long the candidate held) is carried straight through the exit with nothing to
+   arrest it — measured directly (`TestPedalCeilingNeverCrossesTheRealFloor`'s own docstring): 80 m
+   entry crosses to −24 m, 55 m entry to +3.5 m against a 40 m floor. The fix is not "exit later"
+   or "exit more gently" (that re-tunes a symptom); it is giving the vertical channel a mechanism
+   that is *always* evaluated, pedal-ease-exit included, and wins over the ordinary demand whenever
+   the real margin requires it — which is exactly `floor_binding`, generalized.
+4. **The two mechanisms (floor_binding's planned `a_ref_h` override, and the terrain/pedal
+   combination tree M3 and the low-speed-yaw amendment actually built) were never reconciled**
+   because `floor_binding` was never built to reconcile against — a design gap compounding across
+   two later amendments, not three independent bugs. One general mechanism, evaluated at the same
+   combination point as `terrain_binding`/`pedal_binding`, closes all three (the break case, the
+   general non-break case, and the pedal-ease exit) with no separate code per case.
+
+**Constants checked (widened 4a rule).** Grepped `flight_profile.lua` in full for every
+`*_accel_cap_mps2`/`*_cap_*`-shaped constant the direction's own list names
+(`alt_accel_cap_mps2`, `speed_accel_cap_mps2`, `heading_accel_cap_deg_s2`, `schedule_gain_min`)
+plus `goal_jerk_hover_mps3`/`goal_jerk_edge_mps3` (not named by the user, found by reading the
+code path `a_ref_h` actually flows through before reaching `a_u_d` — see Risks). **Reused,
+unchanged:** `alt_accel_cap_mps2`/`schedule_gain_min` (stay exactly as-is for the *trigger test*
+and for every routine command — "needed means needed" does not touch them, it only stops a
+protective demand being re-clamped by them once the trigger fires). **Removed, not widened**
+(same convention as `MAX_CLIMB_VS_MPS`): `floor_binding_accel_cap_mps2` — never shipped (point 1
+above), so this is a plan correction, not a code revert. **No existing constant governs** the
+established-sink stopping-margin trigger itself (new: it is a formula, `w_mps²/(2·alt_accel_cap)`,
+not a named constant) — unchanged from the (unbuilt) established-sink fix's own derivation.
+
+#### Mechanism — one `floor_binding`, the established-sink case and the terrain case both route
+through it
+
+**The trigger test stays exactly as already designed** (established-sink floor fix, step
+"Mechanism"), evaluated every `law_update` frame regardless of `is_break`, now placed immediately
+before the terrain/pedal combination block (today's ~1429) rather than left unbuilt:
+
+```
+local floor_for_arrest = is_break and break_floor or f_eff
+local sink_now = math.max(0.0, -measured.w_mps)
+local stopping_margin_m = (sink_now * sink_now) / (2.0 * math.max(alt_accel_cap, 1e-6))
+local floor_binding = (measured.h_m - floor_for_arrest) < stopping_margin_m
+local a_ref_final = a_ref_h
+if floor_binding then
+    local margin_now = math.max(measured.h_m - floor_for_arrest, 0.1)
+    local a_required = (sink_now * sink_now) / (2.0 * margin_now)
+    a_ref_final = a_required   -- uncapped: no min() against any profile accel-cap constant
+end
+```
+
+`alt_accel_cap` (the comfort cap, schedule-scaled) decides **whether** ordinary tracking can
+make the margin — that question is unaffected by the new direction, because it is a trigger test,
+not a demand. Once it says no, the demand itself (`a_required`) is **not** re-capped at any
+profile constant, first-cut or otherwise — "needed means needed" removes exactly the `min(...,
+floor_binding_accel_cap_mps2)` the unbuilt design had, and adds nothing in its place.
+
+**Terrain's own demand gets the same two-stage treatment, trigger unchanged, cap removed once
+triggered** — the M3 pointer above, made concrete:
+
+```
+local terrain_binding = false
+if w_floor ~= nil then
+    local a_ref_terrain_capped = law_clamp((w_floor - state.w_ref) / dt, -alt_accel_cap, alt_accel_cap)
+    if a_ref_terrain_capped > a_ref_final then
+        a_ref_final = (w_floor - state.w_ref) / dt   -- uncapped once genuinely binding
+        terrain_binding = true
+    end
+end
+```
+
+The **trigger comparison is still the capped value against capped `a_ref_final`** — this is
+deliberate, not an oversight: it is what keeps every ordinary, well-warned terrain climb
+(the whole point of the 1 km lookahead, "climb early") flying exactly as it does today, smoothed
+at the comfort cap, because in the ordinary case the capped terrain demand never exceeds the
+capped ordinary demand in the first place. Only once terrain's own capped demand is already the
+larger one — meaning the lookahead's own warning time was not enough at the comfort cap — does
+the **uncapped** value replace it. This is the same "two-stage, cap only lifted once genuinely
+binding" shape the established-sink mechanism already uses, applied to the one other protective
+climb demand in this law.
+
+**`floor_binding` and `terrain_binding` combine by taking whichever wants more climb, not by
+priority order** — both ask for the *same direction* (more lift), so there is no conflict to
+arbitrate, only a maximum: `terrain_binding`'s own check (`a_ref_terrain_capped > a_ref_final`)
+already does this correctly once `a_ref_final` starts from `floor_binding`'s own value rather
+than from bare `a_ref_h`.
+
+**Pedal easing is now strictly subordinate to both, not only to terrain** — this is the pedal-
+ceiling-exit fix. `pedal_binding`'s own candidate gate (~1449) gains `floor_binding` alongside the
+existing `terrain_binding` exclusion:
+
+```
+if not terrain_binding and not floor_binding and pedal_near_ceiling and a_ref_h > 0.0
+    and measured.h_m > (f_eff + profile.pedal_no_height_margin_m)
+then
+    ...
+end
+```
+
+**No change to the exit condition itself** (still the height-only `measured.h_m > f_eff +
+pedal_no_height_margin_m` test, per "What reading the code turned up" point 3 above — re-tuning
+that threshold does not fix a momentum problem). What changes is that `floor_binding` is now
+evaluated at the **same frame and the same combination point**, including the exact frame the
+ease's own candidate gate turns itself off. If the sink built up during the ease has, by that
+frame, pushed `measured.h_m - floor_for_arrest` below the stopping margin for the now-current
+`sink_now`, `floor_binding` is true that same frame and `a_ref_final` is driven by `a_required`
+instead of falling through to the ordinary (uncapped-cap-removed but otherwise unaffected)
+`a_ref_h` — arresting the sink the ease itself produced, rather than handing it unarrested to
+whatever the ordinary shaper would have done. This is the mechanism-reconciliation point 4 above
+names: one `floor_binding`, evaluated everywhere `terrain_binding`/`pedal_binding` already are,
+not a new exit rule for the ease.
+
+**Downstream, unchanged**: `a_u_d = a_u_d_ordinary` whenever `terrain_binding` is true already
+reads (D.2, ~1615) — this becomes `if terrain_binding or floor_binding then a_u_d =
+a_u_d_ordinary` (the `or floor_binding` is the only edit to that line), the same "ground/floor
+safety wins over the break's own attitude manoeuvre" rule `terrain_binding` already enforces.
+`h_ref` following measured while binding (~1506, already `if terrain_binding or pedal_binding
+then`) gains `floor_binding` the same way: `if terrain_binding or floor_binding or pedal_binding
+then next_state.h_ref = measured.h_m`.
+
+**What "bounded by the physical envelope" means concretely in this law — nothing new is added
+here.** `a_required`/the uncapped terrain demand flow through `a_u_goal_s` (the jerk-limited ramp,
+a no-op at `lambda >= 1.0` — see Risks for the hover-regime case where it is not), into `a_u_d`,
+into `e_u` and `c_dot_nominal`, into `u_c_candidate`/`u_c_rate_nominal` — and **only there** do
+the four guards that were already in this file, unconditionally, before this amendment actually
+bound the commanded collective: the rotor-RPM-warning ease (`collective_ease_rate_near_rpm_
+warning`, applied unconditionally, a genuine decrease cue standing in for the real cockpit's
+audio warning), the blade-stall rate cap (`collective_rate_cap_near_blade_stall`, rising rate
+only), the engine-RPM anticipatory schedule (gentles a rising rate when engine RPM is drooped),
+and the anti-windup clamp at `state.u_c`'s own ±1.0 travel limit (section H). None of these four
+is touched by this amendment — they are the physical envelope the direction's own words name
+("rotor RPM, blade stall, ... collective travel"), and they already run after, not instead of,
+whatever set `a_u_d`. **Pedal ceiling is the direction's fourth named guard, and it is not one of
+these four** — nothing in the collective-rate chain reads the pedal ceiling directly; it only
+competes for priority at the `a_ref_final` combination point above, as a voluntary ease, now
+strictly subordinate to `floor_binding`/`terrain_binding`. If `floor_binding` ever demands more
+collective than the real aircraft's anti-torque authority can actually deliver at the pedal
+stop, this law does not model that conflict as a hard clamp — it is the same accepted edge case
+the low-speed-yaw amendment already named for terrain-vs-pedal ("Terrain-vs-pedal conflict is an
+accepted edge case, not a solved one"), now also floor-vs-pedal, named explicitly here rather than
+left implicit (Risks).
+
+#### Updated diagram (replaces M3 diagram 2 / low-speed-yaw diagram 2's combination tree)
+
+```mermaid
+flowchart TB
+  AH["a_ref_h: ordinary shaper<br/>(altitude goal vs h_ref)<br/>capped at alt_accel_cap (unchanged)"] --> FB{"floor_binding?<br/>margin to floor_for_arrest &lt;<br/>sink^2 / (2 * alt_accel_cap)"}
+  FB -- "yes" --> FBIND["a_ref_final = a_required<br/>(uncapped kinematic demand)<br/>h_ref follows measured.h_m<br/>a_u_d = a_u_d_ordinary"]
+  FB -- "no" --> TB{"terrain w_floor's capped<br/>demand > current a_ref_final?"}
+  TB -- "yes" --> TBIND["a_ref_final = terrain's UNCAPPED demand<br/>h_ref follows measured.h_m<br/>a_u_d = a_u_d_ordinary"]
+  TB -- "no" --> PB{"pedal near ceiling AND<br/>a_ref_h &gt; 0 AND<br/>height &gt; F_eff + margin?"}
+  PB -- "yes" --> PBIND["a_ref_final = ease demand (unchanged)<br/>h_ref follows measured.h_m"]
+  PB -- "no, height &lt;= F_eff + margin<br/>and still near ceiling" --> SPEEDUP["speed-up override (unchanged)"]
+  PB -- "no" --> ORD["a_ref_final = a_ref_h (ordinary)"]
+  FBIND --> ENV["physical envelope guards (unchanged):<br/>rotor-RPM-warning ease, blade-stall rate cap,<br/>engine-RPM schedule, anti-windup @ +-1.0"]
+  TBIND --> ENV
+  PBIND --> ENV
+  SPEEDUP --> ENV
+  ORD --> ENV
+```
+
+`floor_binding` is checked **first**, above terrain, only because it is cheap to check and both
+outcomes feed the same `a_ref_final` seed terrain's own check compares against — not because
+floor safety outranks terrain safety (they do not conflict; see "combine by taking whichever
+wants more climb" above). Pedal easing is the only contender actually subordinated by priority,
+and only to these two.
+
+#### Tuning constants (revision)
+
+**Removed, not widened** (never shipped — see "What reading the code turned up" point 1):
+`floor_binding_accel_cap_mps2`. No replacement constant is added; the formula (`a_required`) is
+the only "value," and it is computed, never configured.
+
+**Non-finite check (standing rule).** `sink_now`/`stopping_margin_m`/`margin_now`/`a_required`
+are all derived from `measured.h_m`/`measured.w_mps`, already finite-checked at the law's own
+boundary (`run_active_frame`'s merge) before `law_update` ever sees them; `margin_now`'s own
+`math.max(..., 0.1)` guards the division the same way `law_terrain_w_floor`'s existing division
+guards already do — no new boundary-float path.
+
+#### Co-moving fields (revision)
+
+Trigger (6a) re-checked, same basis M3/low-speed-yaw used, because `floor_binding` joins
+`terrain_binding`/`pedal_binding` as a third field written at the same combination point and read
+by the same downstream consumers (D.2's `a_u_d` pick, the `h_ref`-follows branch). Construction
+sites grepped at the tip, same list M3/low-speed-yaw already grepped: `law_init_at_take` (only
+creation — gains `floor_binding = false`, same posture as `terrain_binding = false`/`pedal_
+binding = false` at ~978/~985), `law_apply_goal`/`law_update` copy with `pairs`, `fc_law = nil` at
+`request_release`/`check_envelope` failure/the two park/arm sites/`on_stop`/`reset`. `floor_
+binding` is **not** given a falling-edge "return" state the way `terrain_binding` has `terrain_
+return` (U27 below) — this pass's own scope is arresting the sink, not easing the climb-out
+afterward.
+
+| Field | Written by | Transition | Must hold true after |
+|---|---|---|---|
+| `floor_binding` (NEW) | internal | every `law_update` step | recomputed fresh; `false` at take |
+| `a_ref_final` | internal | `floor_binding` true | `= a_required` (uncapped); `h_ref = measured.h_m`; `a_u_d = a_u_d_ordinary` |
+| `terrain_binding` | internal | `floor_binding` true, terrain's capped demand not yet larger | **unaffected** — `floor_binding`'s own value becomes the new baseline terrain compares against, so terrain still wins if its own (now also uncapped-once-binding) demand is larger |
+| `pedal_binding` | internal | `floor_binding` **or** `terrain_binding` becomes true | `false` this step — both ground-safety demands strictly subordinate it, never the reverse (the gate's own `and not floor_binding` is the only new condition; `terrain_binding`'s existing exclusion is unchanged) |
+| `h_ref`, `a_u_d` | internal | `terrain_binding` **or** `floor_binding` | `h_ref = measured.h_m`; `a_u_d = a_u_d_ordinary` (existing M3 row, `or floor_binding` added) |
+
+#### Tests
+
+- **Both named xfails become real, passing assertions.**
+  `test_a_developed_sink_at_a_low_margin_entry_crosses_the_floor` (break case) and
+  `TestPedalCeilingNeverCrossesTheRealFloor::test_real_aircraft_height_never_drops_below_the_floor`
+  (pedal-ease-exit case, 55 m entry) lose their `xfail` marker and are renamed to reflect the
+  outcome. **Measure the residual first, do not guess the tolerance**: with the cap genuinely
+  removed (not raised to 5.0), the residual should be materially tighter than the old 5.0-cap
+  fix's own <0.5 m figure, bounded now only by toy-plant discretization/loop-lag — assert whatever
+  the probe actually measures with headroom, not a number carried over from the superseded design.
+- **Add the 80 m pedal-ceiling entry** (`TestPedalCeilingNeverCrossesTheRealFloor`'s own docstring
+  names both 80 m and 55 m as measured during this pass's own diagnosis, but only 55 m is coded) —
+  same driver, `h_m=80.0`, same sustained `pedal_total=0.38` forcing; both must now clear the
+  floor.
+- **The non-break general case, as an explicit test, not only a probe.** The established-sink
+  fix's own Q1 investigation ran the ordinary (non-break) 70 m/−8 m/s case directly against
+  `law_apply_goal({alt_m = floor, alt_ref = "agl"})` and measured it — but never turned that into
+  a committed test. Add it (mirroring `TestLV2ReworkRealAircraftNeverCrossesTheFloor`'s own
+  driver, no heading-rate override, no bank): −6/−8/−10 m/s at 70 m entry, and the 250 m/−10 m/s
+  non-engagement check (`floor_binding` stays false throughout, confirming the mechanism is a
+  no-op when nowhere near the floor).
+- **The break sweep from the unbuilt fix's own Tests section**: −6/−8/−10 m/s at 70 m entry, 220
+  km/h, through `_run_lv2_floor_integrated`; −6 already clears today and must stay clearing; −8/
+  −10 must now clear.
+- **Terrain-uncapped regression**: a scenario where the lookahead's own warning time is
+  deliberately shortened (a steep point close in, or a late-arriving grid) so the comfort-capped
+  terrain demand alone would not reach `w_floor` in time — confirm the uncapped branch engages
+  and the aircraft clears the point, where it would not have under the old, always-capped
+  formula. Pair with an ordinary, well-warned climb (today's existing terrain tests) to confirm
+  **no change** there — the trigger comparison stays capped-vs-capped, so a well-warned climb
+  must produce bit-identical `a_ref_final`/`w_ref` trajectories to before this amendment.
+- **Routine-command no-op, explicit, not assumed.** Run a "climb 300" and a "speed 250" from level
+  cruise, nowhere near any floor or terrain — `floor_binding`/`terrain_binding` stay false
+  throughout and the resulting trajectory is bit-identical (or within floating-point tolerance) to
+  the pre-amendment trajectory, confirming the routine shaper caps (`alt_accel_cap_mps2`, `speed_
+  accel_cap_mps2`, `heading_accel_cap_deg_s2`, the low-speed schedule) are untouched for ordinary
+  flying — this is the direction's own "(b)" distinction made into a regression lock, not left
+  to the structural "no-op whenever margin is large" argument alone.
+- **Pedal-subordination regression (extends the existing "Terrain subordination" test)**: a
+  scenario where `floor_binding` and the pedal-near-ceiling condition are both true at once —
+  `pedal_binding` stays false, the aircraft arrests the sink, and the pedal is left to pin at the
+  true physical stop (the accepted floor-vs-pedal edge case, named in Risks, watched not solved).
+- **No regression**: full `TestLV2*`/`TestM3*`/`TestBreakHeightFloor`/`TestPedalCeiling*` classes
+  and the full non-slow suite, confirmed by running them, not assumed from the structural argument
+  — same discipline the established-sink fix's own (unbuilt) Tests section already specified.
+
+#### Risks & Unknowns
+
+- **`goal_jerk_hover_mps3`/`goal_jerk_edge_mps3` could throttle the uncapped demand near hover.**
+  `a_u_goal_s = a_ref_h` directly only at `lambda >= 1.0` (forward flight); below that, `a_u_goal_s`
+  is jerk-limited toward `a_ref_final` at `goal_jerk*dt` per frame. Every scenario in this plan's
+  own Tests (70–250 m entries at 150–220 km/h, and the pedal-ceiling scenario's own test rig) sits
+  at `lambda = 1`, so this does not show up there — but the low-speed-yaw amendment's own pedal-
+  ceiling *scenario* (sortie 2, decelerating through a hover-adjacent regime) is exactly where
+  `lambda < 1` and this would matter. Not fixed here (the user's own list of caps to bypass named
+  the four shaper/schedule caps, not the jerk ramp) — flagged, and the card should watch whether a
+  floor/terrain emergency pull commanded near hover is visibly blunted by the ramp. If it is, that
+  is a follow-up decision (bypass the ramp too for `floor_binding`/`terrain_binding`), not assumed
+  away.
+- **Floor-vs-pedal is now a named accepted edge case, mirroring the existing terrain-vs-pedal
+  one.** If `floor_binding` genuinely needs more collective than the real aircraft's anti-torque
+  authority can deliver at the pedal stop, nothing in this law models that as a hard limit — the
+  aircraft climbs (or arrests sink) and the pedal pins at the true physical stop. Accepted per the
+  user's own "1 - ok" (the emergency pull in any flight), named explicitly here rather than left
+  implicit in "bounded by the physical envelope."
+- **A step in `a_ref_h`/`a_ref_final` is now possible on the frame `floor_binding` first fires**
+  (going from the small comfort-capped value to the full `a_required` in one step) — this is
+  exactly the "emergency pull of about 1.5 g... in any flight" the user accepted ("1 - ok"), not a
+  new concern, but the card should note whether it reads as a jolt in the collective rather than a
+  firm, continuous pull.
+- **U26's accepted residual is now measured against a different (uncapped) mechanism than the one
+  it was originally answered against** — see the U26 pointer above; the residual is expected
+  smaller, not larger, so this is not expected to change the answer, but Tests measures it rather
+  than assuming so.
+- **Toy-plant caveat, unchanged from every prior amendment in this plan**: `plant_w_gain`/`plant_
+  w_damping` remain a simplified stand-in for real DCS vertical dynamics — the live card is the
+  real verification, especially for whether the uncapped collective demand is something the real
+  aircraft (and its RPM/blade-stall guards) actually tolerates as designed.
+
+#### Decisions Requiring User Input
+
+- **U27: should `floor_binding`/`terrain_binding` also bypass the jerk-limited ramp
+  (`goal_jerk_hover_mps3`) near hover, where it currently sits between the uncapped demand and
+  `a_u_d`?** Recommend: no, not in this pass — the direction named the shaper/schedule caps
+  specifically (`alt_accel_cap_mps2`, `speed_accel_cap_mps2`, `heading_accel_cap_deg_s2`, the
+  low-speed schedule), not the jerk ramp, and every scenario this pass can test sits at `lambda =
+  1` where the ramp is already a no-op; revisit only if the card shows a near-hover floor/terrain
+  event visibly blunted by it (Risks).
+- **U28: does `floor_binding` need its own ease-down "return" state (mirroring `terrain_return`)
+  once it releases, so an emergency arrest does not snap straight back to the ordinary shaper?**
+  Recommend: no, not in this pass — `terrain_return` exists because a terrain-driven climb is the
+  *routine* case the look-ahead is built for (crossing ridges is expected, frequent, and should
+  feel smooth); `floor_binding` firing at all is the rare, already-accepted "emergency pull" case,
+  where a firm return to level tracking is consistent with "not hitting the ground is priority"
+  rather than something to additionally smooth. Revisit if the card shows a jarring hand-back once
+  `floor_binding` clears.
 
 ## LV-3 amendment (2026-11-27)
 
@@ -3195,6 +3555,14 @@ measured.v_g_f`:
 
 - **Floor into the shaper.** `w_ref = max(w_shaper, w_floor)`, approached at `alt_accel_cap ×
   schedule_g` so a new grid or a passing point never steps the reference; the lead covers the ramp.
+
+  > **Superseded in part, 2026-11-28** ("Floor protection — needed means needed" below): the
+  > comfort-capped ramp above stays the *trigger test* (it decides whether `terrain_binding` fires
+  > at all), but once it fires, the acceleration actually commanded is uncapped — "needed means
+  > needed" applies to terrain exactly as to the established-sink floor. This was the amendment's
+  > own finding: this ramp passed a protective demand through the routine `alt_accel_cap`
+  > unconditionally, which the new direction does not allow.
+
   **While the floor binds, `h_ref` follows `measured.h_m`**: without that, an AGL-frame reference
   integrating a world climb rate would run ahead of the measured AGL on every upslope (finding 2's
   frame mismatch, the other way round) and add a climb nobody asked for. When it releases, the shaper
@@ -3825,6 +4193,14 @@ flowchart LR
   margin_m`; from that point the vertical channel reverts to the ordinary (or terrain) demand —
   it does not keep easing — and section C's speed-up is what runs instead. The pedal-ceiling floor
   therefore never asks for descent past the floor; it stops asking before it gets there.
+
+  > **Superseded 2026-11-28** ("Floor protection — needed means needed" below): false. This is
+  > `TestPedalCeilingNeverCrossesTheRealFloor`'s own defect — "reverts to the ordinary demand"
+  > ignores whatever sink `w_ref` built up during the ease, which the ordinary accel cap cannot
+  > then arrest in time (measured: 80 m entry → −24 m, 55 m entry → +3.5 m against the 40 m
+  > floor). The fix adds `floor_binding` as a third, superior contender at this same combination
+  > point, evaluated every frame including the one the ease exits on — not a change to the exit
+  > condition itself, which stays height-only.
 - **The shortfall chain carries the rest for free.** Once `u_c` is actually easing (not merely
   rate-capped), `c_dot_nominal`/`u_c_candidate` fall with it, `u_c_rate_nominal` for the frame
   after is smaller, and the existing `shortfall`/`effective_shortfall` → `theta_speed_give`/
