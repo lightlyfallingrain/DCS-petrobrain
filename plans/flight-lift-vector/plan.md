@@ -3913,6 +3913,33 @@ turns out to be condition-dependent and unmeasurable in advance (the SPUU-52 den
 itself is one candidate, if a future mission at very different altitude/OAT shows the 0.678 seed
 drifting materially).
 
+### Pedal-ceiling domain correction (2026-11-28, plan check)
+
+**Overrides section A's and section B's comparisons.** Main-loop correction from `alignment.md`,
+"Plan check — 2026-11-28 — low-speed yaw authority", Finding 1, confirmed in code: the law's own
+pedal (`law_out.pedals` / `state.pedal_total`, from `pedal_output_now`) is **before** the write bias;
+`command_for` adds `write_bias.pedals` (~0.32) **after** `law_domain`. The ceiling is measured at the
+arg (`p_meas = SIGN.pedals * arg`), i.e. **after** the bias — the physical pedal. `LAW_DIR` only
+covers sign, so section A's "no conversion needed" is wrong for this axis.
+
+- **Compare like with like, in the physical domain:** the "near the ceiling?" test in the gate
+  (section A) and in the ease (section B), and the speed-up trigger (section C), use the **intended
+  physical pedal** `law_out.pedals + fc_write_bias.pedals` (equivalently, the law-domain ceiling
+  `ceiling − fc_write_bias.pedals`) against `fc_pedal_ceiling`. Diagram 3 already draws this; the
+  prose is what changes.
+- **Clamp the law at the reachable ceiling:** the law's own pedal (integrator and total) is bounded
+  at `fc_pedal_ceiling − fc_write_bias.pedals` on each side (in place of U13's ±1.0 for mode 1), so
+  the integrator cannot wind past a stop it can never reach.
+- **The bias learner never learns at a pin:** `learn_write_bias` is skipped whenever the gate says
+  "at the stop", not only at |arg| ≥ 0.999 (section A's split — now with a consistent gate).
+- **Test:** every Stage 3/4 toy-plant test runs with the real `write_bias_seed.pedals = 0.32` and a
+  plant that pins the arg at −0.678; assert the ease engages and the integrator stops at the
+  reachable ceiling, not ~0.32 later.
+
+**E1/E2 (decel pitch, not running through the target)** stay a tested byproduct of this amendment;
+if the card shows them failing once yaw is held, the follow-up is `[[BL-B142]]` (minted 2026-11-28,
+plan check Finding 2).
+
 ### Decisions Requiring User Input
 
 **Answered 2026-11-28.** Reviewed as the throwaway artifact
