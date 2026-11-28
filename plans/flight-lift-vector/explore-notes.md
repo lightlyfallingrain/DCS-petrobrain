@@ -586,3 +586,28 @@ extra flight; (4) **the hand-back turns the stops on unconditionally**, as `cont
 already does — the main loop's conditional rec is declined; (5) the line is **"Unable to maintain
 hover."** (fits the project's "unable" = action unavailable convention).
 
+## Floor fix and the acceleration caps (2026-11-28)
+
+Context: the established-sink floor fix (`plan.md`, "### LV-2 rework — established-sink floor
+fix"). The main loop put it to the user as: *"in any flight, Petrovich never asks for more than
+1 m/s² of extra upward acceleration. That's a comfort limit."* — proposing an emergency ceiling of
+5 m/s² (~1.5 G) only when the floor is at risk, plus U26.
+
+**User, verbatim (2026-11-28):**
+
+> *"in any flight, Petrovich never asks for more than 1 m/s² of extra upward acceleration. That's a
+> comfort limit." -> nope, remove that limit. Ask for *needed* acceleration/lift, in any direction
+> and in any situation.*
+> *1 - ok*
+> *2 - yes, accept*
+
+(1 = the emergency pull of about 1.5 G in any flight when the floor is at risk: ok. 2 = U26, accept
+the sub-metre residual and the physical-limit case: accept.)
+
+Existing caps the direction touches (`flight_profile.lua`): `alt_accel_cap_mps2` 1.0 (first cut,
+"owed by M0-E"); `speed_accel_cap_mps2` 1.9 (from the user's own 150→250 km/h in ~20 s, LV-1);
+`heading_accel_cap_deg_s2` 6.0 (first cut); the low-speed `schedule_gain_min` 0.3 multiplying all
+three (from the user's 2026-11-20 "gentlest at the low end", U1/U8); body-layer `MAX_ACCEL_MPS2`.
+Open: whether "any direction, any situation" lifts all of these or the vertical ones — being asked.
+
+
