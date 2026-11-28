@@ -1531,3 +1531,91 @@ about obstacles. It shows why Q2 is the user's to answer.
    on only once you are above some speed or the pedal is inside the cap?
 5. **Saying it.** When Petrovich gives height, or speeds up against a "speed 0", stay silent as
    the envelope does today, or one short line, for example "slowing the turn, pedal's out"?
+
+## Plan check — 2026-11-28 — low-speed yaw authority
+
+**Verdict:** CONCERNS
+
+Checked at `f002e78e` (branch `fix/bl16-flight-epoch-bound`). Against the "Goal check —
+2026-11-28 — low-speed yaw authority" above. Code read: `flight_control.lua` (`command_for`,
+`learn_write_bias`, `law_domain`/`LAW_DIR`/`SIGN`, `pedal_output_now` ~1958, `law_lambda`/
+`est.lambda` ~3234) and `flight_profile.lua` (`write_bias_seed.pedals = 0.32`,
+`pedal_limit_positive = 1.0`), to check the plan's own domain claims against the code it is
+amending, not only against its own prose.
+
+| expectation | stage | status |
+|---|---|---|
+| E1 (decel pitch shape) | F / Tests (sortie-2 replay) | met, as a tested byproduct hypothesis — no separate mechanism; the Risk names a follow-up "if it persists" but no `[[ID]]`/stage, so a failed hypothesis has nowhere to land (finding 4) |
+| E2 (settles on target, no run-through) | F / Tests | met, same byproduct hypothesis, same caveat |
+| E3 (right pedal within 1–2 s) | Stage 2 (λ fix) | met for the regime the λ fix restores; **contradicted** in the genuinely-pinned regime by finding 1 — the ease/learner gate fires ~0.32 late, which is the same lateness E3 was written against |
+| E4 (pedal leads collective) | existing `k_pedal_from_collective_rate` feed-forward, unchanged | met — confirmed in code at ~1962, not new to this amendment |
+| E5 (believed ceiling = observed pin) | Section A | **contradicted** — finding 1 |
+| E6 (ease before the stop) | Section B | **contradicted** — finding 1 |
+| E7 (speed up when no height) | Section C | met in design, but inherits B's gate — finding 1 |
+| E8 (hover turn respects margin) | Section C / U25 | met in design, `margin_frac` inherits the same bias-domain error — finding 1 |
+| E9 (slide doesn't drop the handling) | Stage 2 (λ from `v_g_f`) | met — matches explore answer 1 and the code's existing `v_g_f` field |
+| E10 (silent, one named exception) | Section E | met |
+| E11 (same rules on any mission) | Section A (seed + live correction) | met |
+| E12 (no yaw kick at hand-back) | Section F, explicit no-build | not built, **by the user's own explicit decision** (explore answer 4, "turn stops on regardless") — this is Finding 5 accepted as a named risk, not a plan gap |
+
+### Findings
+
+1. **The ceiling-learner gate and the near-ceiling ease both compare the wrong domain, by
+   exactly the write bias (~0.32) against a margin of 0.05.** Lens: in the sim / grounded in.
+   - Assumption: section A's prose — "the ceiling is expressed in the command/law domain for
+     pedals (`LAW_DIR.pedals = 1.0`)... no conversion needed" — and its gate, "`p_meas`'s
+     sign-appropriate ceiling entry is within `pedal_ceiling_margin` of **`law_out.pedals`**."
+     Section B's ease trigger does the same thing with `state.pedal_total` (confirmed from
+     `pedal_output_now` ~1958 — `t_y + ball-P + turn_coord_pedal + yaw_damp_pedal`, all pre-bias).
+     Both are compared directly against `ceiling` (seeded 0.678, the stops-off *arg* reading).
+   - In the sim (code read, not the plan's prose): `command_for` adds the write bias **after**
+     `law_domain(law_out)` — `command[axis] = command[axis] + b` — and `fc_write_bias.pedals`
+     seeds at 0.32 (`flight_profile.lua`). `law_out.pedals`/`pedal_total` are the pre-bias
+     quantities available *inside* `command_for`'s loop and inside `law_update`; `p_meas = -arg`
+     is the physical result, downstream of that +0.32 and of the physical stop. These are not the
+     same domain the plan's own opening sentence claims — `LAW_DIR` (sign-only, the law↔command
+     mapping) is a different table from the additive write bias, and the plan's "no conversion
+     needed" answer to `alignment.md`'s open assumption 2 only addresses the first, not the second.
+   - The pilot would see: with `pedal_limit_positive = 1.0` (U13, unclamped), the integrator
+     (`t_y`) keeps winding up well past the point the physical arg has already pinned at 0.678 —
+     because the arg pins once `pedal_total + 0.32 ≈ 0.678`, i.e. at `pedal_total ≈ 0.358`, while
+     the gate (`pedal_total >= 0.678 − 0.05 = 0.628`) does not fire until `pedal_total` reaches
+     0.628, roughly 0.27 of further integrator windup **after** the stop is already hit. During
+     that whole window the aircraft is pinned, collective keeps rising (B's ease has not engaged —
+     this is Finding 1's own complaint, reproduced by the fix meant to resolve it), and
+     `learn_write_bias` keeps running (its own guards check `abs(arg) < 0.999`, not 0.678) and
+     will read the growing `written − p_meas` gap as bias drift — the exact "real, previously
+     undetected trap" item 3 of "what reading the code turned up" says this amendment fixes.
+   - Grounded in: `flight_control.lua` `command_for`/`learn_write_bias`/`law_domain`/`LAW_DIR`/
+     `SIGN` and `pedal_output_now`; `flight_profile.lua` `write_bias_seed.pedals = 0.32`,
+     `pedal_limit_positive = 1.0`.
+   - Suggests: the gate and the ease/speed-up/turn-scaling triggers need the bias added back in
+     before comparing to `ceiling` — e.g. `pedal_total + (state.fc_write_bias_pedals or
+     write_bias_seed.pedals)` — or the ceiling itself needs seeding/learning in the pre-bias
+     domain instead. Either closes the gap; the plan currently does neither. **Diagram 3 in the
+     plan already states the correct-domain comparison** (`abs(p_meas) >= believed_ceiling -
+     margin`) — it conflicts with section A's own prose, which should be read as the thing in
+     error, not the diagram.
+   - This is squarely a correctness question for Architect/Implementer, not a goal/why question —
+     noted here because it changes what the pilot actually experiences (E3/E5/E6/E7/E8 all run
+     through the same mis-gated trigger) and because the plan's own Stage 3/4 toy-plant tests,
+     if built against the real `write_bias_seed.pedals = 0.32` fixture, stand a good chance of
+     catching it mechanically before a sortie does — worth confirming that fixture value is set
+     before trusting a Stage-3/4 green run.
+
+2. **E1/E2's byproduct hypothesis has a test but no named fallback.** Lens: purpose.
+   - The plan's own Risk list says a residual pitch/speed-overshoot finding "would be a separate,
+     smaller follow-up pass, out of this amendment's scope" — correctly flagged, not silently
+     absorbed, but it names no `[[ID]]`/stage. Per this check's own rule, that makes it `missing`
+     rather than `deferred`, not a failure of the plan's honesty (it says exactly what it does not
+     know) but a gap in where the finding goes if Stage 1's replay shows E1/E2 still broken.
+   - Suggests: mint a backlog ID for the follow-up now, contingent, rather than after the fact —
+     cheap, and it is exactly the kind of deferral this check exists to stop from being quietly
+     dropped.
+
+### Questions for the user
+
+- None beyond what the goal check already asked (Q1–Q5, answered in `explore-notes.md`). Finding
+  1 is a correctness defect for Architect/Implementer to fix before Stage 3, not a question only
+  the user can answer — flagging it here rather than re-opening a question the explore already
+  closed.
