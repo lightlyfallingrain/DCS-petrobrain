@@ -2151,7 +2151,7 @@ discretisation/loop-lag in the toy plant, not a formula error — a tighter marg
 bare kinematic shortfall almost exactly (−10 m/s against a 30 m margin: kinematic shortfall 50 m −
 30 m = 20 m at `alt_accel_cap`; measured −20.95 m), which is the evidence the mechanism is working
 as designed rather than coincidentally close. **This residual is an accepted, physically-irreducible
-sliver, not a target for further tuning in this pass** — see U1.
+sliver, not a target for further tuning in this pass** — see U26.
 
 **Q2 (`h_ref`'s own overshoot below the floor) — tested directly: not a meaningfully contributing
 cause.** Patched the probe to clamp `h_ref` at the effective floor every frame
@@ -2228,14 +2228,14 @@ co-moving field, and no change to the existing Co-moving Fields table above.
 - **A sufficiently extreme entry (very high established sink, very small margin) can still exceed
   what even this emergency ceiling and the real collective-rate/RPM guards can arrest** — this is a
   genuine physical limit of the aircraft, not a software gap, and is not something this fix (or any
-  software fix within the existing control-authority model) can remove entirely. See U1.
+  software fix within the existing control-authority model) can remove entirely. See U26.
 - **Toy-plant caveat, same as `review-lv2-rework.md`'s own**: the probe's collective-driven plant
   (`plant_w_gain`/`plant_w_damping`) is a simplified stand-in for real DCS vertical dynamics, not a
   validated aerodynamic model — the live card remains the real verification.
 
 ### Decisions Requiring User Input
 
-- **U1: accept the sub-metre residual (and the genuine physical-limit case beyond the new emergency
+- **U26: accept the sub-metre residual (and the genuine physical-limit case beyond the new emergency
   ceiling) as-is, or add an explicit entry-time warning/refusal when a break (or any altitude
   command) is given with a margin the aircraft provably cannot arrest even at full authority?**
   Recommend: accept as-is for this pass — the measured residual is a fraction of a metre at the
