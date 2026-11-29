@@ -144,6 +144,12 @@ Then, after reading that the left break peaked at 40° rather than the designed 
 So the break bank target moves 30° → **40°** (`break_max_bank_deg`, plan decision "30° for
 now", 2026-11-28 re-explore, superseded by this).
 
+After the fix batch set the callout silent above 80 km/h (`PEDAL_BINDING_SPEECH_MAX_KMH`):
+
+> "Unable to maintain hover", Silent above 80 km/h -> make it silent above 25 km/h
+
+So the callout's gate is **25 km/h**, the hover boundary from the mode-1 hover spec.
+
 **SAU, second take (t=70.1):** only `device 19 cmd 3010 value 0` (stops off) was sent, no SAU
 H/K/T off, although the release at t=61 had sent H/K/T on. Either the readback saw them
 already off, or the take skipped them. The user's PASS may refer to the first take.
