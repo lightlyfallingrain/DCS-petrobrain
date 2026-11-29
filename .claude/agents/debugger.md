@@ -24,6 +24,7 @@ Keep these constraints in mind when forming hypotheses — violations are common
 - Preserve provenance, uncertainty, and timestamps on every feature derived from mixing DCS + external sources.
 - Do not encode unverified forum/community claims as fact — verify against the installed DCS version, and record findings in the `research/` directory of whichever subproject the finding is *about*.
 - `world-model/data/` (raw/processed/world-model) is gitignored and must never be committed.
+- **Sane values, always** (user, 2026-11-29): every Petrovich action emits only physically plausible values for the Mi-24P in DCS. Aircraft-control code ranks aircraft limits and controllability above any protective need, and a protective need above the routine profile. A need must be real (a goal is not terrain). Root `CLAUDE.md`, "Sane values, always".
 
 ---
 
