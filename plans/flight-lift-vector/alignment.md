@@ -1619,3 +1619,231 @@ amending, not only against its own prose.
   1 is a correctness defect for Architect/Implementer to fix before Stage 3, not a question only
   the user can answer — flagging it here rather than re-opening a question the explore already
   closed.
+
+## Whole-plan check — 2026-11-29
+
+**Verdict:** CONCERNS
+
+First whole-plan read of `plans/flight-lift-vector/plan.md` in full (4550 lines, base through the
+Pedal-ceiling domain correction) at tip `a0ef446a`. Cross-read against `explore-notes.md`'s last
+three sections and `docs/acceptance/2026-11-29-sortie-feedback.md`. The fix for the calibration
+case below is being built separately (debugger, this tip); this check does not re-derive it, only
+confirms its shape is present and looks for others of the same kind.
+
+**Decisions and mechanisms, in amendment order:** U1–U8 (base, no commanded-speed floor below
+80 km/h, U8) → LV-1 (gain schedule + envelope guards only protect low speed) → LV-2 (bank/rate caps,
+`break_floor_agl_m`, U11 "only breaks") → LV-2 rework (break as attitude manoeuvre: bank 30°→40°
+later, pitch from the speed loop, collective −20…−30 % of travel, height let go within existing
+budgets; BE6; sink-signal correction; established-sink floor fix **specified but not built** —
+`floor_binding` stayed a design gap) → LV-3 (λ blend 25/80 km/h on **total** ground speed, U12; full
+pedal range, U13; held bank, U15) → M3 (one floor 50 m; look-ahead `w_i=(R_i−A)/max(d_i/V_f−lead,
+tau_min)` with `R_i=T_i+c`, **`c = F_eff` or the AGL goal, U21 = yes**; power governor replaces the
+5 m/s cap; speed-gives-first, U19/U22 "every climb") → M3 R1 (U19 revised to ≤50 km/h below
+commanded) → low-speed yaw authority (pedal-ceiling learner/ease/speed-up, U23–U25; λ from forward
+ground speed only for this purpose) → **Floor protection — needed means needed** (builds
+`floor_binding`; uncaps both it and `terrain_binding`'s demand once each is genuinely binding,
+re-clamped only by the four physical-envelope guards downstream; U27 extends the bypass to the
+near-hover jerk ramp too) → Pedal-ceiling domain correction (fixes the pre-bias/post-bias mismatch
+in the low-speed-yaw amendment's gate).
+
+### Interaction table
+
+| amendment | earlier decision/mechanism it touches | meaning changed? | finding |
+|---|---|---|---|
+| Floor protection (needed means needed) | M3's `w_floor`/`terrain_binding`, built on U21's `c = AGL goal` | **yes** — an ordinary commanded climb or a goal sitting above entry height on flat ground now reads, once capped-vs-capped triggers, as an uncapped ground-avoidance pull | **1 (calibration case, confirmed present, fix in progress elsewhere)** |
+| Floor protection (needed means needed) | LV-3's `goal_jerk_hover_mps3`/`goal_jerk_edge_mps3` ramp (λ < 1) | yes, flagged by the amendment itself as a Risk, then closed by U27 = yes | none — caught and resolved within the plan |
+| Floor protection (needed means needed) | Low-speed-yaw's pedal-ceiling ease exit (section B) | yes — `floor_binding` added as a third contender so the ease's exit no longer hands an unarrested sink to the ordinary shaper | none — caught and resolved within the plan (this is the amendment's own stated purpose) |
+| Pedal-ceiling domain correction | Low-speed-yaw's section A/B/C gates (ceiling vs. `pedal_total`, pre-bias) | yes — fixed to compare the physical pedal, not the pre-bias law value | none — caught and resolved within the plan (plan check, 2026-11-28) |
+| Low-speed-yaw section C (speed-up) | Floor protection's uncapped `terrain_binding`/`floor_binding` | **possibly** — section C's own trigger (`h_m ≤ F_eff+margin` and `pedal_near_ceiling` and `a_ref_h>0`) has no `not terrain_binding`/`not floor_binding` exclusion, unlike section B's ease gate, which does | **2 (unanalyzed, not shown wrong)** |
+| LV-2 rework's break collective drop (−20…−30 %) | Floor protection's `a_u_d = a_u_d_ordinary` when `terrain_binding or floor_binding` | yes, by design — "ground/floor safety wins over the break's own attitude manoeuvre," stated explicitly in the amendment | none — matches the Sane-values ranking |
+
+### Findings
+
+1. **M3's U21 (`c = AGL goal`) combined with "needed means needed" flies an ordinary climb or
+   altitude goal as an unlimited ground-avoidance pull — confirmed present at this tip, not yet
+   fixed in `plan.md`.** Lens: world truth / grounded in.
+   - This is the calibration case named in the task brief. `plan.md` L3541–3542 still reads
+     `c = F_eff (or the AGL goal, U21)` and L3893 still answers U21 "yes" — the fix
+     (ground avoidance on `c = F_eff` only; AGL terrain-following folded into the routine altitude
+     hold, per `explore-notes.md`'s "Ground avoidance is ground avoidance — U21 revised") has not
+     landed in `plan.md` at `a0ef446a`. Grounded in `docs/acceptance/2026-11-29-sortie-feedback.md`
+     (both upsets) and `explore-notes.md`'s last section. No action needed from this check — the
+     debugger is building it on this same tip — but it belongs in the table so a later `grep` for
+     this check finds it recorded, not only in the sortie note.
+   - **Also worth carrying into that fix**: the M3 Risks line "the AGL shaper's frame mismatch
+     (finding 2) remains for goals above the floor unless U21 is yes" (L3858) will read backwards
+     once U21 is revised to "ground avoidance only" — it should become "...unless the routine
+     altitude hold also looks ahead, which the 2026-11-29 revision gives it." A wording fix for
+     whoever lands the `plan.md` edit, not a new behavioural question.
+
+2. **The pedal-ceiling speed-up override (section C) is not gated on `not terrain_binding`/
+   `not floor_binding`, unlike the ease it sits beside (section B).** Lens: the non-obvious case /
+   whose job.
+   - Assumption: section C's trigger is `measured.h_m ≤ F_eff + pedal_no_height_margin_m` and
+     `pedal_near_ceiling` (B's own test) and `a_ref_h > 0.0` — three conditions, none of which
+     excludes `terrain_binding` or `floor_binding`. Section B's ease, immediately above it, does
+     exclude both (`not terrain_binding and not floor_binding and pedal_near_ceiling...`).
+   - In the sim: a plausible case clears all three of C's conditions while terrain or the floor is
+     also binding — low over ground that is itself demanding climb (height at or near `F_eff`),
+     pedal pinned, and the ordinary shaper still wanting lift. At that moment `terrain_binding` or
+     `floor_binding` already owns `a_ref_final`/`w_ref` (uncapped, since "needed means needed"), and
+     section C independently pushes `v_ref` up toward `pedal_recovery_speed_kmh` (60 km/h) on top of
+     it. Faster flight is not obviously wrong here (translational lift also helps a climb), but the
+     plan never states this co-occurrence was considered, and the Risks/Tests sections for both
+     amendments test each trigger in isolation (the "Terrain subordination" test checks
+     `pedal_binding` stays false when `terrain_binding` is true, but does not check section C's
+     speed-up under the same combination).
+   - The pilot would see: Petrovich asking for more speed and maximum climb at the same time, close
+     to the ground, with no test on file showing that combination was flown or simulated.
+   - Grounded in: `plan.md` section C's trigger text and the Floor-protection section's own
+     Co-moving-fields table, which lists `pedal_binding`'s subordination to `terrain_binding`/
+     `floor_binding` but says nothing about `v_ref`'s speed-up trigger.
+   - Suggests: either state explicitly that the speed-up is meant to run alongside a binding
+     terrain/floor demand (and add the combined case to Tests), or gate section C the same way
+     section B is gated.
+
+### Sane-values check (root `CLAUDE.md`, "Sane values, always")
+
+- **Aircraft limits ranked first:** confirmed — the Floor-protection section states explicitly that
+  the uncapped `a_required`/terrain demand "flow through `a_u_goal_s`... into `a_u_d`... and **only
+  there** do the four guards [RPM-warning ease, blade-stall rate cap, engine-RPM schedule,
+  anti-windup at ±1.0] actually bound the commanded collective," unchanged by this amendment. The
+  shaper/schedule caps a protective demand bypasses are the *routine* rank, not the first.
+- **Protective need must be real:** violated at this tip by the U21/needed-means-needed
+  combination (Finding 1) — a goal is being read as terrain. The fix is in progress on this branch.
+- **No separate numeric ceiling invented in place of the removed caps:** confirmed — `a_required`
+  and the uncapped terrain demand are computed, never configured; `floor_binding_accel_cap_mps2`
+  was explicitly removed rather than widened.
+
+### Questions for the user
+
+- None. Finding 1 is already being fixed on this tip; Finding 2 is a correctness/completeness
+  question for Architect or the fix's own author, not one only the user can answer — worth a line
+  in whatever flight card follows the floor-binding fix.
+
+## Whole-plan check — 2026-11-29
+
+Context: Petrobrain is a hobby add-on for the DCS World flight-simulation video game; "floor",
+"collective", "pedal", "terrain" below are simulated Mi-24P systems in a game, nothing here
+touches real hardware.
+
+Read `plan.md` in full (~4550 lines, LV-0 base through LV-1, LV-2/LV-2 rework/BE6/sink-signal
+correction/established-sink floor fix/"Floor protection — needed means needed", LV-3, M3/R1, low-
+speed yaw authority, pedal-ceiling domain correction), this file's every goal/plan check, and
+`explore-notes.md`'s last three sections (floor fix and the acceleration caps; "what is actually
+needed"; "ground avoidance is ground avoidance — U21 revised"). `docs/acceptance/2026-11-29-
+sortie-feedback.md` read in full. At this tip (`a0ef446a`), `plan.md` still reads `c = F_eff (or
+the AGL goal, U21)` in M3 section B — the U21 fix is not yet written into the plan text; a
+debugger is building it separately, out of this check's scope, and is noted only where it bears on
+other findings below.
+
+**Verdict: MISALIGNED** — not on the goal (the why, "needed means needed," stands, confirmed
+2026-11-29), but on one mechanism built to serve it: the uncapped-acceleration design in "Floor
+protection — needed means needed" has no ceiling grounded in a physically plausible Mi-24P climb/
+sink acceleration anywhere before the physical-envelope guards, which is the exact shape the
+user's own new standing rule — "Sane values, always" (root `CLAUDE.md`, 2026-11-29) — was written
+to rule out, and the calibration case's own known fix (ground avoidance on `c = F_eff` only) does
+not close it. This is a finding about the mechanism, not a re-litigation of the why; Architect
+should revisit the "needed means needed" mechanism's own magnitude bound before the next card.
+
+### The calibration case, confirmed present and not yet in `plan.md`
+
+| amendment | earlier decision/mechanism it touches | meaning changed? | finding |
+|---|---|---|---|
+| M3, §B ("the look-ahead... Q1 → A", U21 = yes) | the terrain look-ahead's clearance height `c` | yes — `c = AGL goal` makes a routine altitude command read as ground to clear | already found by the user (`explore-notes.md`, "Ground avoidance is ground avoidance"); fix in progress by a debugger, not yet in `plan.md` |
+| "Floor protection — needed means needed" (uncaps `terrain_binding`'s demand) | M3's terrain demand, previously comfort-capped | yes — the uncap turns U21's mislabeled climb into an unlimited one | same case; both halves (the mislabel and the uncap) were needed together to produce the sortie, as the task's own framing already states |
+
+### Interaction table (the general finding, independent of U21)
+
+| amendment | earlier decision/mechanism it touches | meaning changed? | finding |
+|---|---|---|---|
+| "LV-2 rework — established-sink floor fix" (`a_required = sink²/(2·margin)`, capped at a new 5.0 m/s² ceiling) | the ordinary `alt_accel_cap_mps2` (1.0) comfort cap | yes — a second, larger, but still-finite ceiling is introduced for the emergency case | none yet — a named, bounded first cut |
+| "Floor protection — needed means needed" (removes the 5.0 m/s² ceiling: `a_ref_final = a_required`, no `min()`) | the fix immediately above, built the same day | yes — the only ceiling the established-sink fix had is deleted outright, and the same uncap is applied to `terrain_binding`'s `(w_floor − state.w_ref)/dt` | **Finding 1 (below).** Nothing replaces the removed ceiling with a bound grounded in the aircraft's own physical climb/sink authority; "uncapped" is read as "no ceiling at all," not "no *routine* ceiling," which is a stronger claim than root `CLAUDE.md`'s rule permits |
+| M3 §C, power governor (`w_ref` tracks `measured.w` + lead while `shortfall > 0` or collective at ±1) | the same uncapped `a_ref_final`/`w_floor` chain | no formula change, but its *role* changes — it is now the only thing standing between an uncapped one-frame reference spike and the next frame's correction | **Finding 2 (below)**, a consequence of Finding 1: this is the mechanism the sortie trace shows firing one frame after the spike (`collective +1.00` → next frame `collective −1.00`), i.e. exactly the bang-bang the governor was never designed to absorb gracefully, only to eventually correct |
+| Low-speed yaw authority, §B (`pedal_binding`, designed for a near-hover/low-margin pedal-ceiling regime) | the collective/yaw coupling (torque feed-forward → pedal) | no — `pedal_binding`'s own trigger is unchanged | **Finding 3 (minor, noted)**: sortie 1 shows `pedal_binding` true at 188 km/h cruise, a regime its own design ("near ceiling… no height to spare") was never meant to run in. It fired as a downstream symptom of Finding 1's collective flip (torque swing → yaw → pedal pinned), not because the mechanism itself is wrong — named so a future card does not misdiagnose a `pedal_binding` event at cruise as a `pedal_binding` defect |
+| "Floor protection — needed means needed", U27 (bypasses `goal_jerk_hover_mps3`/`_edge_mps3` near hover, answered "yes" against the plan's own "no" recommendation) | the jerk ramp between `a_ref_h`/`a_ref_final` and `a_u_d` | yes, deliberately | none — correctly settled, with a named near-hover test added; consistent with "needed means needed" |
+
+### Named concepts against their own name
+
+- **"Needed" is not yet bounded by "sane."** The user's own two-part rule (2026-11-29) is "the need
+  must be real" (U21's job) **and** "sane values, always" (a separate requirement, on the
+  *magnitude* of the demand once the need is real). The plan's "Floor protection — needed means
+  needed" section answers only the first half for terrain (by leaving the *trigger* capped) and
+  does not answer the second half for either `floor_binding` or `terrain_binding`: once triggered,
+  `a_required`/the uncapped terrain demand is a bare kinematic ratio with no upper bound before it
+  reaches the collective-rate guards. A genuine, small-margin terrain encounter (a real cliff, not
+  a mislabeled goal) can still produce the same multi-thousand-m/s² reference the sortie measured
+  at 1458 m/s² — the fix in progress closes the *false positive* (an altitude goal read as
+  terrain), not the *unsane magnitude* once a real one fires.
+- **"Aircraft limits and controllability first" is enforced only at the output, not at the
+  reference.** Root `CLAUDE.md`'s new rule ranks aircraft limits/controllability above the
+  protective need. In this law, the physical-envelope guards (rotor-RPM ease, blade-stall cap,
+  engine-RPM schedule, anti-windup) act on `u_c`'s *rate* and on the final ±1.0 clamp — after
+  `a_ref_final`/`a_u_d`/`n_d` have already been computed from the uncapped value. A single frame
+  can still write `u_c = +1.00` from an insane reference before any rate guard has a chance to
+  taper it (the sortie's own first-frame jump), and the very next frame's correction is what
+  produces the flip. The priority order as built is: protective demand (uncapped) → output clamp
+  → rate guards catch up next frame — not "aircraft limits/controllability first."
+
+### Findings
+
+1. **"Needed means needed" removed the only ceiling on the protective vertical-acceleration demand
+   and replaced it with nothing, not with a bound grounded in the aircraft's own physical climb/
+   sink authority.** Lens: world truth / the envelope.
+   - Assumption: that "uncapped" and "bounded only by the physical envelope guards" (the plan's
+     own words, "Floor protection — needed means needed," "What 'bounded by the physical envelope'
+     means concretely") are the same thing. They are not: the guards named (rotor-RPM ease, blade-
+     stall cap, engine-RPM schedule, anti-windup) bound the *collective output's rate and travel*,
+     never the *reference* (`a_ref_final`/`a_u_d`) that feeds the error terms upstream of them.
+   - In the sim: `a_required = sink_now² / (2·margin_now)` and `a_ref_final = (w_floor −
+     state.w_ref)/dt` (terrain, once its capped value exceeds the current `a_ref_final`) are both
+     literally "a raw ratio… passed downstream," the exact pattern root `CLAUDE.md`'s "Sane
+     values, always" names as a defect "wherever it comes from" — written 2026-11-29, the same day
+     this section's own sortie happened, and not yet reconciled against this section's own design.
+   - The pilot would see: a one-frame reference of 1458 m/s² (measured, sortie 1) drives `n_d` and
+     `u_c_ff` to the collective's full travel in one step; the power governor corrects it the
+     *next* frame by clamping `w_ref` to `measured.w + lead`, which is the full-up-then-full-down
+     flip, the nose yaw spike, and the "oscillation in turn" the user reported. This reproduces
+     with any sufficiently small margin and developed sink, terrain-caused or not — the U21 fix
+     removes one way to reach a small margin falsely, not the lack of a ceiling once one is real.
+   - Grounded in: `docs/acceptance/2026-11-29-sortie-feedback.md`'s own log analysis (1458 m/s²,
+     one-frame collective +1.00 → −1.00); `plan.md` "Floor protection — needed means needed",
+     "Mechanism" and "What 'bounded by the physical envelope' means concretely"; root `CLAUDE.md`
+     "Sane values, always — every Petrovich action."
+   - Suggests: a named, physically-justified ceiling on `a_required`/the uncapped terrain demand
+     (e.g. a stated first cut tied to the Mi-24P's own measured collective-to-acceleration
+     authority, the way `floor_binding_accel_cap_mps2` was before it was removed — but derived from
+     a real capability figure, not reinstating an arbitrary 5.0) — this is a question for
+     Architect, not a redesign done here.
+
+2. **The power governor is now the only thing standing between an uncapped one-frame reference
+   spike and next-frame correction, and the plan treats this as "eventually right" rather than
+   naming the one-frame transient as a cost.** Lens: the envelope / the non-obvious case.
+   - Assumption: M3 §C's power governor ("the reference then tracks what the aircraft can actually
+     do") was designed against a *capped* `a_ref_h`/`w_floor`, where the gap between the reference
+     and reality is bounded by `alt_accel_cap` each frame. "Needed means needed" changed what feeds
+     it without revisiting whether the governor's own one-frame lag is still a comfort property
+     (correcting a small overshoot) rather than a safety one (correcting a multi-g swing).
+   - In the sim: confirmed by the sortie trace (Finding 1's grounding) — the governor did
+     eventually clamp `w_ref`, but only the frame *after* the spike had already driven collective
+     to +1.00 and the nose had already begun yawing.
+   - The pilot would see: exactly the two 2026-11-29 upsets — oscillation in the right break,
+     "unable to maintain hover" at cruise speed, and an exit before impending crash.
+   - Suggests: once Finding 1 is addressed (a sane ceiling on the reference), re-measure whether
+     the governor's one-frame lag is still visible at all; if it is not needed as a safety
+     mechanism once the reference itself is sane, that is useful information for whoever tunes it
+     next, not a reason to touch it now.
+
+3. **`pedal_binding` fired outside the regime it was designed for, as a symptom, not a defect in
+   itself.** Lens: purpose.
+   - Noted for the record so a future card does not misread a cruise-speed `pedal_binding` event as
+     evidence against the low-speed-yaw amendment; see the interaction table above. No action
+     needed on `pedal_binding` itself.
+
+### Questions for the user
+
+- None — this check's own finding is a mechanism question for Architect (what physical figure
+  bounds `a_required`/the uncapped terrain demand), not a why/expectation question. The debugger's
+  in-flight fix for the U21 mislabeling is independent of this and should land either way; Finding
+  1 stands whether or not that fix is in yet, since it is about the magnitude once a demand is
+  genuinely triggered, not about what triggers it.
