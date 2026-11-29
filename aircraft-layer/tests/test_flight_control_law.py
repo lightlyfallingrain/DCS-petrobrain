@@ -6746,17 +6746,39 @@ print(string.format("%.9f", next_state.w_ref))
         branch must stay fully silent. (Pre-fix, this was defect 1 exactly: the goal's own term
         cancelled in the gate, and the step read as a terrain emergency -- `dbg_terrain_w_floor`
         jumped -3.3 -> 88.8 m/s with the terrain unchanged, `docs/acceptance/
-        2026-11-29-sortie-feedback.md`, sortie 2.)"""
+        2026-11-29-sortie-feedback.md`, sortie 2.)
+
+        Review 2026-11-29 (`review-2026-11-29-r2.md`, required fix): the previous fixture put
+        every look-ahead point at exactly `ground_asl` (0.0), which makes the protective gate's
+        own comparison (`t > ground_asl`, after `f_eff` cancels on both sides) reduce to
+        `0.0 > 0.0` -- false by construction on the pre-fix law just as much as the fixed one, so
+        the test passed unchanged against the known-buggy code. A trivial 0.5 m irregularity
+        (still flat in every practical sense) keeps the comparison non-degenerate without
+        changing what the scenario represents. Measured by hand against both law versions for
+        this exact scenario (pre-fix `570f3caa` vs. this commit): `terrain_binding` and `w_ref`
+        stay identical either way here (both land on the same `alt_accel_cap`-capped value, so
+        neither field alone distinguishes the two laws for this particular step) -- the
+        assertion that actually catches the regression is on `dbg_terrain_w_floor` itself, which
+        the pre-fix law still gets wrong (+9.71 m/s, the goal's own term leaking into the
+        clearance) and the post-fix law gets right (-3.04 m/s, a small, sane, non-climbing
+        value for genuinely flat ground)."""
         result = self._step_with_terrain(
-            # Flat terrain: every look-ahead point sits at the same bare-ground ASL
-            # height as the point directly beneath the aircraft (`h_m`/`asl_m` = 100.0,
-            # so ground_asl = 0.0).
-            terrain=[(300.0, 0.0), (600.0, 0.0), (900.0, 0.0)],
+            # Flat terrain with a trivial 0.5 m irregularity -- still flat for any
+            # practical purpose, but `t` (0.5) is no longer exactly equal to
+            # `ground_asl` (0.0, from `h_m`/`asl_m` = 100.0), so the protective
+            # gate's `t > ground_asl` comparison is genuinely exercised rather
+            # than cancelling to `0.0 > 0.0`.
+            terrain=[(300.0, 0.5), (600.0, 0.5), (900.0, 0.5)],
             alt_m=100.0,
             step_to_alt_m=150.0,
         )
-        assert result["w_floor"] is None
         assert result["terrain_binding"] is False
+        # The look-ahead must never ask to climb over genuinely flat ground just
+        # because the altitude goal stepped up -- a positive `dbg_terrain_w_floor`
+        # here is exactly defect 1's own signature (+9.71 m/s on the pre-fix law
+        # for this identical scenario, measured by hand).
+        assert result["w_floor"] is not None
+        assert float(result["w_floor"]) <= 1e-6
         # `w_ref` moves by at most one frame's ordinary comfort-capped climb accel
         # (`alt_accel_cap_mps2` 1.0 * dt 0.05 = 0.05) -- never the 59 m/s single-frame
         # reversal the sortie measured.
@@ -6769,14 +6791,28 @@ print(string.format("%.9f", next_state.w_ref))
         terrain -- the sink is real but the ground is not rising, so the protective branch must
         stay silent regardless of how fast the aircraft is losing height. (Pre-fix: `dbg_
         terrain_w_floor` ramped 19 -> 72 m/s over ~11 s while the break sank, on terrain the
-        user confirmed flat.)"""
+        user confirmed flat.)
+
+        Review 2026-11-29 (`review-2026-11-29-r2.md`, required fix): same exact-cancellation
+        problem and same fix as the test above -- a trivial 0.5 m irregularity instead of
+        `t == ground_asl` exactly. Measured by hand: `terrain_binding`/`w_ref` stay identical
+        between the pre-fix and post-fix law here too (the sortie's own multi-second ramp needs
+        several frames to show, not one), so the catching assertion is again on `dbg_terrain_
+        w_floor` -- the pre-fix law gives a positive value (+0.096 m/s, barely on the wrong side
+        of zero for this single-frame snapshot) where the post-fix law gives the same small,
+        sane -3.04 m/s as the test above."""
         result = self._step_with_terrain(
-            terrain=[(300.0, 0.0), (600.0, 0.0), (900.0, 0.0)],
+            terrain=[(300.0, 0.5), (600.0, 0.5), (900.0, 0.5)],
             alt_m=100.0,
             w_mps=-8.0,
         )
-        assert result["w_floor"] is None
         assert result["terrain_binding"] is False
+        # Same invariant as the test above: a sinking aircraft over genuinely flat
+        # ground must not have the look-ahead demand a climb -- the pre-fix law's
+        # own signature here is a (barely) positive `dbg_terrain_w_floor` (+0.096
+        # m/s, measured by hand) where the post-fix law gives -3.04 m/s.
+        assert result["w_floor"] is not None
+        assert float(result["w_floor"]) <= 1e-6
 
     def test_a_genuine_upslope_fires_the_routine_branch_capped_never_the_protective_one(
         self,
