@@ -188,7 +188,10 @@ checks something else. Two roles, because the hard part is the first:
   makes sense in DCS World and the player's experience. *"The real challenge is getting it right
   before the architect"* (user, 2026-10-30), so this one gets the stronger model.
 - **`plan-aligner` (sonnet), after Architect, before Implementer** — traces each expectation to the
-  plan: met, missing, contradicted, or deferred to a named entry.
+  plan: met, missing, contradicted, or deferred to a named entry. **After every amendment**, not
+  only the first plan. On a long item, it also runs a **whole-plan check** for how amendments
+  interact, before each flight card. That is user direction, 2026-11-29, after two BL-16
+  amendments, each sound alone, combined into two upsets.
 
 **CONCERNS** → settle them, with the user where only they can answer, then proceed. **MISALIGNED**
 → the goal or plan is reassessed before the next stage. A subagent cannot talk to the user, so the
