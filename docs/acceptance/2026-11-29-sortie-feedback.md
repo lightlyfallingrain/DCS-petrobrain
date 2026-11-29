@@ -74,6 +74,36 @@ looks implausible unless a cliff lay ahead. Possible look-ahead/goal-height defe
 (`law_terrain_w_floor`, `goal_asl` uses the unchanged `alt_goal_agl` while the break spends
 height). Not yet checked against terrain.
 
+## Sortie 2 — user's words, verbatim
+
+Logs: `logs-2026-11-29/s2-aircraft_layer_debug.log`, `s2-aircraft_layer_flight_trace.log`. Same
+branch, no code change since sortie 1.
+
+> Normal climb has broken since last test flights
+
+### Reading (main loop)
+
+Take at t=18.4 (20:45:47); one goal at t=33.4, a climb. Trace ends t=54.5.
+
+- **Same SAU defect:** the take at 20:45:47 sent only `device=19 cmd=3010 value=0`, no SAU
+  channel off. (The take at 20:45:28 sent all four, then released one second later.)
+- **The moment the climb goal arrives (t=33.4 → 34.3), `dbg_terrain_w_floor` jumps from −3.3
+  to 88.8 m/s** at ~210 m, level, terrain unchanged. So the "terrain floor" follows the altitude
+  goal, not the ground. That is the same quantity that ramped in sortie 1's right break as the
+  break spent height below the unchanged goal.
+- t=34–43: the climb itself looks normal (w_ref 0.8 → 9.8, v_u to +7.9 m/s, collective +0.04 →
+  +0.77).
+- **t=44.4: `terrain_return` goes true** (falling edge of `terrain_binding`, so the climb had
+  been flown by the terrain branch). In one second collective goes **+0.77 → −0.78**, w_ref
+  follows, pedal pins at +1.00, yaw rate +14 → +27°/s, then bank −56°, −101°, pitch −15° (pitch
+  limit), floor_binding at t=53.5. Out of control, the same signature as sortie 1.
+
+**Likely shared cause of sortie 1's upset and this one (to verify):** `law_terrain_w_floor` takes
+`goal_asl`, so a climb toward the goal reads as a terrain-floor demand. Since "needed means
+needed" (2026-11-28, `bd9a29b3`) the terrain branch is uncapped once binding, and its release
+(or the governor) flips collective. "Broken since last test flights" fits: that commit landed
+between the previous flights and these.
+
 ## User's answers (2026-11-29, verbatim)
 
 Questions: (1) rising ground ahead in the right turn? (2) how did the flight end? (3) what should
