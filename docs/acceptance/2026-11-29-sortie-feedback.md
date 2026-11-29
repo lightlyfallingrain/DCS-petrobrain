@@ -150,6 +150,10 @@ After the fix batch set the callout silent above 80 km/h (`PEDAL_BINDING_SPEECH_
 
 So the callout's gate is **25 km/h**, the hover boundary from the mode-1 hover spec.
 
+SAU at hand-back: asked whether the hand-back's SAU-**on** presses should also skip the readback
+check (`blind_write`), like the take's off presses, so a timeout cannot leave a channel off when
+the pilot gets the controls back. Recommended yes. **User, verbatim:** *"yes"*
+
 **SAU, second take (t=70.1):** only `device 19 cmd 3010 value 0` (stops off) was sent, no SAU
 H/K/T off, although the release at t=61 had sent H/K/T on. Either the readback saw them
 already off, or the take skipped them. The user's PASS may refer to the first take.
