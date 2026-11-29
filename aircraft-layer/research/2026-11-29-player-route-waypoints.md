@@ -6,6 +6,12 @@ dev environment (confirmed: `MissionScripting.lua` not found anywhere under `/`)
 to this session only, per `aircraft-layer/CLAUDE.md`'s own session-scoped environment caveat.
 **Theatre:** not applicable (no live mission involved)
 
+> **Decision (user, 2026-11-29): the offline Mission Interpreter route is enough.** *"The existing
+> mission interpreter route is enough. We just need Petrovich to know the waypoints. No need to
+> keep track of which waypoint is next, that is players task. We need waypoint as reference for
+> scanning and marks. And as point to fly to. Not yet, though."* No live route channel will be
+> built and the drafted probe stays unrun. Follow-up: `[[BL-B143]]` (deferred).
+
 ### Question
 
 Context: Petrobrain is a hobby add-on for the DCS World flight-simulation video game (Mi-24P,
