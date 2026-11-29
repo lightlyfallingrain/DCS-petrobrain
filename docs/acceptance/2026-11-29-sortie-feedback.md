@@ -89,6 +89,13 @@ So: the 40–72 m/s terrain demand is a **defect** (flat terrain). The flight wa
 a crash. **No callout** for the pedal stop at cruise speed. **Every take sends SAU off for every
 channel**, regardless of what the readback says.
 
+Then, after reading that the left break peaked at 40° rather than the designed 30°:
+
+> BTW 40 degree bank in break turn is better than 30
+
+So the break bank target moves 30° → **40°** (`break_max_bank_deg`, plan decision "30° for
+now", 2026-11-28 re-explore, superseded by this).
+
 **SAU, second take (t=70.1):** only `device 19 cmd 3010 value 0` (stops off) was sent, no SAU
 H/K/T off, although the release at t=61 had sent H/K/T on. Either the readback saw them
 already off, or the take skipped them. The user's PASS may refer to the first take.
