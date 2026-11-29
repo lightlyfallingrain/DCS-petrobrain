@@ -454,6 +454,12 @@ that pushes their own output further into saturation. `φ_i`/`θ_i` also hold wh
 exceeds a profile bound (the inner loop is not following, so the trajectory error says nothing about
 trim). This closes Decision 30's unguarded `phi_i` windup risk.
 
+> **Superseded 2026-11-30** (see "BL-B146 — right-break wobble, and BL-B145 closed (2026-11-30)"
+> below): the attitude-error hold is now **per axis**. `φ_i` holds only on its own bank error
+> (`phi_not_following`), and `θ_i` holds only on its own pitch error (`theta_not_following`). The
+> shared gate described above froze the pitch trim during a break's fast roll-in, which was the
+> right-break wobble.
+
 **I. Take (E1).** `law_init_at_take` keeps Decision 24's guarantee: the first written frame equals
 the captured command exactly. The references start at measured value and measured rate (today); the
 integrators start where the measured state puts them (`φ_i = φ − φ_ff(measured a)`, `θ_i = θ`,
