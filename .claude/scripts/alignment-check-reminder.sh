@@ -14,7 +14,10 @@
 #
 # Quiet when the check is on record: it looks for plans/<feature>/alignment.md in any worktree
 # (the file usually lives in the feature's worktree, not the root) and stays silent if the
-# section is there. So it nags once per feature, not once per stage.
+# section is there. For an implementer the check must also be current: if any worktree's
+# plan.md was committed (or is dirty) after the newest commit to alignment.md, an amendment
+# landed unchecked and it reminds again (user direction, 2026-11-29). So it nags once per plan
+# change, not once per stage.
 #
 # Advisory only: injects context, always exits 0. Never blocks a dispatch -- the user may have
 # waived the check, and a hook that refused would be the hook overruling them.
@@ -40,13 +43,41 @@ if [ -z "$feature" ] && [ "$role" = implementer ]; then
 fi
 
 if [ -n "$feature" ]; then
+    found=""
+    newest_plan=0
+    newest_plan_wt=""
+    newest_align=0
     while IFS= read -r wt; do
         f="$wt/${feature}alignment.md"
         if [ -f "$f" ] && grep -q "^$section" "$f"; then
-            exit 0
+            found=yes
+            [ "$role" = architect ] && exit 0
+            t=$(git -C "$wt" log -1 --format=%ct -- "${feature}alignment.md" 2>/dev/null || true)
+            [ -n "$t" ] && [ "$t" -gt "$newest_align" ] && newest_align=$t
+        fi
+        if [ -f "$wt/${feature}plan.md" ]; then
+            t=$(git -C "$wt" log -1 --format=%ct -- "${feature}plan.md" 2>/dev/null || true)
+            if [ -n "$(git -C "$wt" status --porcelain -- "${feature}plan.md" 2>/dev/null)" ]; then
+                t=$(date +%s)
+            fi
+            if [ -n "$t" ] && [ "$t" -gt "$newest_plan" ]; then
+                newest_plan=$t
+                newest_plan_wt=$wt
+            fi
         fi
     done < <(git -C "$PROJECT_DIR" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
-    where="No \"$section\" section found in ${feature}alignment.md in any worktree."
+    # Implementer: the plan check must also be newer than the newest plan.md in any worktree.
+    # One check per feature went quiet for ~15 BL-16 amendments, and the two unchecked ones
+    # (uncapping the terrain branch, over U21's goal-height clearance) interacted into two
+    # out-of-control upsets. User, 2026-11-29: run plan-aligner more often.
+    if [ -n "$found" ]; then
+        if [ "$newest_align" -ge "$newest_plan" ]; then
+            exit 0
+        fi
+        where="${feature}plan.md (in $newest_plan_wt) changed after the last commit to ${feature}alignment.md: the newest amendment has no plan check. Every amendment gets one, not only the first plan."
+    else
+        where="No \"$section\" section found in ${feature}alignment.md in any worktree."
+    fi
 else
     where="The prompt names no plans/<feature>/ directory, so whether a goal check exists cannot be looked up."
 fi

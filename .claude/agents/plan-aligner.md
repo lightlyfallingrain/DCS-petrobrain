@@ -43,6 +43,42 @@ evidence rule, the output file and the handoff. This file carries only your proc
 
 Keep it short. A plan that traces cleanly is a table and one line.
 
+## Whole-plan check: how amendments interact
+
+**When:** before every flight card for a plan that has had two or more amendments since the last
+whole-plan check, and whenever the orchestrator asks. The per-amendment check above still runs on
+every amendment; this one reads the **entire** `plan.md`.
+
+**Why (user, 2026-11-29):** *"BL-16 has been a very long item. I think the plan-aligner agent
+could be usefull in detecting accidental misalignments like this, if run more often."* BL-16's two
+out-of-control upsets came from two amendments that were each sound alone:
+- **M3's U21** put the commanded AGL height into the terrain look-ahead.
+- **"Needed means needed"** later uncapped the terrain branch as protective.
+
+Together they flew an ordinary climb as an unlimited ground-avoidance need. Per-amendment checks
+cannot see that shape, because each reads its own section.
+
+**Procedure:**
+1. **List every user decision** (`U<n>`, "Decision <n>", answered questions) and every mechanism
+   the plan's amendments introduced, in order.
+2. **For each amendment**, name the earlier decisions and mechanisms it touches:
+   - shared state, variables or branches;
+   - a cap it removes or adds;
+   - a priority it changes.
+
+   Then ask one question: **does this amendment change what an earlier decision means in
+   flight?** Uncapping a branch changes the meaning of everything that feeds that branch.
+3. **Check each named concept against its own name**, such as "ground avoidance", "floor" or
+   "recovery". What does it actually take as input, after all the amendments? A protective
+   mechanism whose input includes a routine goal is a finding.
+4. **Check the plan against root `CLAUDE.md` "Sane values, always".** Is every protective demand
+   bounded by something physical? Are aircraft limits and controllability ranked first?
+
+**Output:** append `## Whole-plan check — <YYYY-MM-DD>` to `alignment.md`:
+- the same verdict line;
+- an interaction table (amendment | earlier decision it touches | meaning changed? | finding);
+- findings and questions in the format above.
+
 ## Your section of `plans/<feature>/alignment.md`
 
 Append below the goal check — never edit it.
