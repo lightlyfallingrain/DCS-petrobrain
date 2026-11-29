@@ -624,4 +624,28 @@ low-speed schedule) remain the *routine* profile; **every protective demand bypa
 bounded only by the physical envelope guards (rotor RPM, blade stall, pedal ceiling, collective
 travel) — no separate "emergency" ceiling such as the floor fix's first-cut 5 m/s².
 
+## "What is actually needed" — after two upsets (user, verbatim, 2026-11-29)
+
+Context (`docs/acceptance/2026-11-29-sortie-feedback.md`): on flat terrain the terrain branch
+demanded 40–89 m/s of climb and, uncapped since (b) above, a one-frame 1458 m/s². That flipped
+collective full up then full down, in a right break and in an ordinary climb. Both ended out of
+control.
+
+> *"\"needed means needed\" still holds, but I believe there's a significant error on what is
+> actually needed.*
+>
+> *In the last flight, no terrain avoidance was needed. When terrain avoidance is needed, a more
+> pressing need is not to exceed aircraft limits or controllability. Sane values, always."*
+
+So (b) stands, and the need itself must be right:
+
+- **The need must be real.** No terrain ahead means no terrain demand. A goal altitude is not
+  terrain.
+- **Priority: aircraft limits and controllability first, then the protective need, then the
+  routine profile.** A protective demand may bypass the routine caps. It never bypasses what keeps
+  the aircraft within limits and controllable.
+- **"Sane values, always."** Every demand passed down the chain is physically plausible.
+  Physically plausible means a climb rate and acceleration the Mi-24P can actually produce, not
+  the raw ratio of an error to one frame's `dt`.
+
 

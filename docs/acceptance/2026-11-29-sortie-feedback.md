@@ -104,6 +104,24 @@ needed" (2026-11-28, `bd9a29b3`) the terrain branch is uncapped once binding, an
 (or the governor) flips collective. "Broken since last test flights" fits: that commit landed
 between the previous flights and these.
 
+### User's direction on "needed" (2026-11-29, verbatim)
+
+After the main loop reported that the climb upset followed the "needed means needed" change:
+
+> "needed means needed" still holds, but I believe there's a significant error on what is actually
+> needed.
+>
+> In the last flight, no terrain avoidance was needed. When terrain avoidance is needed, a more
+> pressing need is not to exceed aircraft limits or controllability. Sane values, always.
+
+So U27 stands; what is wrong is the **computation of the need**:
+
+- **No real need, no demand.** Flat terrain must produce no terrain demand.
+- **Real need, ranked below aircraft limits and controllability.** A real terrain need still
+  ranks below staying within the aircraft's limits and staying controllable.
+- **Sane values, always.** A demand of 1458 m/s² or 89 m/s of climb is never a sane value,
+  whatever produced it.
+
 ## User's answers (2026-11-29, verbatim)
 
 Questions: (1) rising ground ahead in the right turn? (2) how did the flight end? (3) what should
