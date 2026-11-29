@@ -696,3 +696,15 @@ So, as an application of "aircraft limits and controllability first":
 - **Why:** more collective means more torque. With the right pedal already at its stop, the left
   yaw cannot be held.
 
+**Follow-up, the speed-up trigger (2026-11-29).** The fix batch widened the speed-up (section C,
+`pedal_capped_low_speed`) to fire whenever the pedal is capped below 60 km/h at any height. The
+plan check flagged it. Asked: (a) keep the 2026-11-28 order, ease collective first (a slight sink)
+and speed up only when there is no height to spare (*"ease collective. That causes slight descent
+-> if there's no altitude to spare, then speeding up is the only option."*); or (b) speed up at any
+height, as built. Recommended (a).
+
+**User, verbatim:** *"a"*
+
+So the speed-up keeps its "no height to spare" condition. Either way there is no climb while the
+pedal is capped, and the collective rise is graded by the remaining pedal margin.
+
