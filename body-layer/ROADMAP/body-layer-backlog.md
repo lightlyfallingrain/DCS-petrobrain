@@ -179,6 +179,8 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B139]] — Mode 2 recovery must change the set altitude/speed so DCS AI reacts (step down then back when already at target)
 - [[BL-B140]] — Mode 2 "speed 250" resolves to MAX instead of the 250 step
 - [[BL-B141]] — One mission-wide running number for every command to the aircraft layer (BL-16 sub-item)
+- [[BL-B142]] — Mode 1 deceleration pitch profile like the pilot's (BL-16 sub-item, contingent)
+- [[BL-B144]] — Mode 1 hover commands: hold, translate, move up/down, pedal turn at hover (next after BL-16 merges)
 
 **Brain-layer backlog items moved out of this index on 2026-10-17** (user direction: *"Put brain
 milestone and backlog items under brain layer in folder. Same logic as other layers."*). `BR-B1`,
