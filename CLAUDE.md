@@ -216,6 +216,26 @@ type, `[[BL-B94]]`), and the **"when"** (priorities, interrupts, preconditions) 
 place per behaviour, apart from the actions, so it can later move into a file without touching them.
 Existing hard-coded behaviour stays unless a change touches it anyway.
 
+### Sane values, always — every Petrovich action
+
+**User direction, 2026-11-29**, after an imaginary terrain need flipped the collective and cost
+control twice (`docs/acceptance/2026-11-29-sortie-feedback.md`):
+
+> *"When terrain avoidance is needed, a more pressing need is not to exceed aircraft limits or
+> controllability. Sane values, always."* … *"Those priorities and the "sane values, always" holds
+> for all code that controls the aircraft. "sane values, always" should actually hold for any
+> Petrovich action."*
+
+- **Any Petrovich action** (flying, a switch, a sight slew, a callout, a timing) emits only
+  values that are physically plausible for the Mi-24P in DCS. A raw `error / dt`, an unbounded
+  ratio, or a NaN/inf passed downstream is a defect, wherever it comes from.
+- **Code that controls the aircraft** ranks its demands in this order: aircraft limits and
+  controllability; then a protective need (terrain, floor, recovery); then the routine profile.
+  A protective demand may bypass routine shaping, but never the first rank.
+- **A need must be real before it is acted on.** A goal is not terrain, and flat ground needs
+  no avoidance.
+- Each bound names where its number comes from: a measurement, the plan, or a stated first cut.
+
 ## Do not reinvent the wheel
 
 **User direction, 2026-10-17**, in their own words:
