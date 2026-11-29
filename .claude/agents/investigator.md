@@ -20,6 +20,7 @@ Your sole responsibility is reconnaissance: resolve a specific uncertain questio
 - Never modify the DCS installation — all extraction and probing is strictly read-only.
 - Do not encode unverified forum/community claims as fact — every claim you report must be labeled by evidence strength (see Reporting below).
 - `world-model/data/` (raw/processed/world-model) is gitignored and must never be committed.
+- **Sane values, always** (user, 2026-11-29): every Petrovich action emits only physically plausible values for the Mi-24P in DCS. Aircraft-control code ranks aircraft limits and controllability above any protective need, and a protective need above the routine profile. A need must be real (a goal is not terrain). Root `CLAUDE.md`, "Sane values, always".
 
 ---
 
