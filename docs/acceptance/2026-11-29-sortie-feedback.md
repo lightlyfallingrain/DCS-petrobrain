@@ -1,0 +1,79 @@
+# Sortie feedback — 2026-11-29 (BL-16 combined card)
+
+Branch flown: `feature/bl16-lift-vector-law` @ `7c55310d` (combined card
+https://claude.ai/artifact/Gr5e3whH5tefWkWiyvqaQ6, sources
+`docs/acceptance/2026-11-28-bl16-lv2-rework-card.md` and `...-lowspeed-yaw-card.md`).
+
+Logs (gitignored, kept locally): `docs/acceptance/logs-2026-11-29/s1-aircraft_layer_debug.log`,
+`s1-aircraft_layer_flight_trace.log`.
+
+## Sortie 1 — user's words, verbatim
+
+> SAU on/off works now - PASS
+>
+> Break turn
+> first turn - left - ok
+> second turn - right - not ok
+>
+> * oscillation in turn
+> * twice "unable to maintain hover" even though speed was ~180
+
+## Reading (main loop, before exploring)
+
+- **SAU at take/hand-back (card block A): PASS.** Closes the M4 SAU-at-take bug as flown; the
+  60 s retry stays as the mechanism in force.
+- **Break left: ok.** **Break right: not ok**: oscillation in the turn.
+- **"Unable to maintain hover" spoken twice at ~180 km/h.** The callout belongs to the
+  low-speed pedal-binding path (`decide_pedal_binding_speech`, `fc_pedal_binding`). It should
+  not fire at cruise speed, so either the binding flag was set at 180 km/h (right pedal at the
+  live ceiling during the right break) or the speech gate does not check speed. Log analysis
+  below.
+
+## Log analysis (main loop, 2026-11-29)
+
+Sim time ↔ wall clock: take at t=42.965 = 20:30:19, so t=0 ≈ 20:29:36.
+
+**Trace label defect (testing aid):** in `format_trace_line` (`flight_control.lua`), seven labels
+do not match their values. The format string lists `terrain_return terrain_w_floor` before the
+pedal block, but the args pass the pedal fields first. Real mapping of the printed label →
+value: `terrain_return`→ceiling+, `terrain_w_floor`→ceiling−, `p_ceil+`→pedal_total,
+`p_ceil-`→pedal_binding, `pedal_total`→a_ref_pedal, `pedal_binding`→terrain_return,
+`a_ref_pedal`→terrain_w_floor. The analysis below uses the corrected mapping.
+
+Timeline of the second take (t=70.1), goals at t=84.7 ("speed", v_ref → 50 m/s), 107.8
+(break left), 139.9 (break right). Trace ends at t=175.8 (20:32:31).
+
+| | left break (t=107.8) | right break (t=139.9) |
+|---|---|---|
+| bank | to −37…−40° (design 30°), rolled out ~t=123 with +11° overshoot | 29–36°, steady until t=151.4 |
+| collective | rose (u_c up to +0.77) | dropped to −0.11, held |
+| sink | ~0 | −6 m/s from t=144, ~60 m lost by t=151 (by design) |
+| terrain demand `w_floor` | ≤ 2 m/s | **ramps 19 → 72 m/s** (linear, ~6.5 m/s per s) |
+
+**The upset, t=151.4 (20:32:07):** `terrain_binding` wins for the first time against the break's
+own vertical demand. Since "needed means needed" (U27), the terrain branch is uncapped:
+`a_ref_final = (w_floor − w_ref)/dt` gave `a_u_d` = **1458 m/s²** and `w_ref` = 59 m/s in one
+frame. Collective +1.00 that frame. Next frame the power governor (`collective_was_capped`)
+clamps `w_ref` back to `measured.w + lead` = −4.2 m/s, `a_u_d` collapses, and collective goes
+to **−1.00 (full down)** with the aircraft already sinking 6 m/s. It stays near full down
+(−1.00 → −0.4) for ~2 s, sink grows to −10 m/s, and `floor_binding` fires at t=152.3. The lift-vector
+bank target also stepped for one frame (phi_d 30 → −1.5 → 19 → 30).
+
+**Yaw:** the collective step (torque change) drove the nose right at up to +19°/s. The pedal
+followed into the stop: `pedal_binding` true t=153.8 at **188 km/h** (52 m/s). That is the
+first "unable to maintain hover". Then a left yaw swing to −27°/s and a bank swing
++30 → −15 → +23°. This is the "oscillation in turn".
+
+**Second event, t=169.6 (20:32:25):** same signature. Terrain demand 40–64 m/s binds again,
+collective +0.61 → −1.00 in one frame, a left roll to −34° with left pedal at the ceiling
+(−0.68), then collective full up with `floor_binding` true at 56 m h_ref. Second "unable to
+maintain hover" around here (pedal_binding true until t=169.5). Trace ends at t=175.8.
+
+**Suspect, unverified:** a terrain-climb demand of 40–72 m/s at 80–200 m AGL, ramping linearly,
+looks implausible unless a cliff lay ahead. Possible look-ahead/goal-height defect
+(`law_terrain_w_floor`, `goal_asl` uses the unchanged `alt_goal_agl` while the break spends
+height). Not yet checked against terrain.
+
+**SAU, second take (t=70.1):** only `device 19 cmd 3010 value 0` (stops off) was sent, no SAU
+H/K/T off, although the release at t=61 had sent H/K/T on. Either the readback saw them
+already off, or the take skipped them. The user's PASS may refer to the first take.
