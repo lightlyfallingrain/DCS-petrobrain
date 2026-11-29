@@ -187,8 +187,10 @@ deployed or run by this role).
 2. Start a single-player Mi-24P mission with at least 2 mission-editor waypoints on the player's
    own route. Fly it briefly, in the air, straight and level (matches this project's existing
    9K113 probe convention of an air start — `[[project_probes_flown_air_start]]`).
-3. In the in-game Mission Planner, before pressing Fly, move or add one waypoint, if testing
-   question (c) above; otherwise fly the mission as authored.
+3. Fly the mission as authored. **This probe settles (a) and (b) only.** It is an Export-state
+   script and cannot read `env.mission`, so question (c) (Mission-Planner edits) needs a separate
+   Hook-state dump of the player group's route at `onSimulationStart` (main-loop correction,
+   2026-11-29: the original draft claimed the Export probe covered (c); it does not).
 4. After landing or ~60s of flight, read back
    `Saved Games\DCS\Logs\aircraft_layer_probe_route.log`.
 5. Report back: whether each call returned `OK|...` or `ERROR|...`/`ABSENT`, and the full dumped
