@@ -182,6 +182,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B142]] — Mode 1 deceleration pitch profile like the pilot's (BL-16 sub-item, contingent)
 - [[BL-B144]] — Mode 1 hover commands: hold, translate, move up/down, pedal turn at hover (next after BL-16 merges)
 - [[BL-B145]] — Yaw-coupled regression for the controllability-first mechanism (BL-16 sub-item)
+- [[BL-B146]] — Mode 1 right break is wobbly (BL-16 follow-up, deferred by the user)
 
 **Brain-layer backlog items moved out of this index on 2026-10-17** (user direction: *"Put brain
 milestone and backlog items under brain layer in folder. Same logic as other layers."*). `BR-B1`,

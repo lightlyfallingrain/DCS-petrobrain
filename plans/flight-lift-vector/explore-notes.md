@@ -708,3 +708,41 @@ height, as built. Recommended (a).
 So the speed-up keeps its "no height to spare" condition. Either way there is no climb while the
 pedal is capped, and the collective rise is graded by the remaining pedal margin.
 
+## Pedal limit applies to climbs only; VRS by speed; SAU press-and-release (user, 2026-11-29)
+
+**Context:** sortie 3 (`docs/acceptance/2026-11-29-sortie-feedback.md`, "Sortie 3 — log
+analysis"). The pedal-margin grading built that day scaled **every** upward demand below 60 km/h,
+linearly from zero pedal. That included holding altitude, arresting a sink and floor protection.
+Result: a steady sink through the floor at 30 km/h (C1), and a commanded descent at 40–45 km/h
+that ran past 4 m/s into VRS. The main loop asked four questions:
+
+1. Should the pedal limit apply only to climbs (commanded climb, "move up"), with altitude hold,
+   sink arrest and floor protection keeping full collective, and a speed-up for translational
+   lift (even with height to spare) if the pedal is truly at the stop and altitude cannot be held?
+   Recommended yes.
+2. Should the climb limit bite only near the stop (e.g. within 0.1 of it), not linearly from zero?
+3. Is 4 m/s the right VRS descent limit at 40–45 km/h, or lower toward a hover?
+4. SAU: press, hold briefly, release, once per channel per take/hand-back, no repeats; hold 0.5 s
+   as the launch command does?
+
+**User, verbatim:**
+
+> *"1 - as recommended*
+> *2 - accepted*
+> *3 - 4 m/s should be safe down to 25 km/h, 2 m/s between 0-25 km/h. You can make it a gradual
+> transition.*
+> *4 - yes, that's good"*
+
+So:
+
+- **The pedal-margin limit applies to climbs only:** a commanded climb, and later "move up".
+  - Altitude hold, sink arrest, floor and terrain protection, and recovery keep full collective.
+  - If the pedal is at its stop and altitude cannot be held, Petrovich speeds up for translational
+    lift, at any height.
+- **The climb limit bites only near the stop,** within ~0.1 of the learned ceiling. It is not
+  linear from zero pedal.
+- **VRS descent limit by speed:** 4 m/s down to 25 km/h, 2 m/s from 25 km/h to 0, with a gradual
+  transition between them.
+- **SAU buttons:** press, hold 0.5 s, release. Once per channel per take and per hand-back; no
+  repeats.
+
