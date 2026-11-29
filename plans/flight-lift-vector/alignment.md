@@ -2250,3 +2250,55 @@ fix, and no earlier finding from this plan's alignment history is reopened by th
 None beyond the one still open from the prior section (Q1, speed-up height-vs-pedal — already
 closed by this round's "a" answer, so it can be considered resolved; restated here only to note
 that no new question was raised by the fix round itself).
+
+## Plan check — 2026-11-30 — sortie 3 fixes
+
+Context: Petrobrain is a hobby add-on for the DCS World flight-simulation video game. "Floor",
+"collective", "pedal", "terrain" and "SAU" below are simulated Mi-24P systems in a game; nothing
+here touches real hardware.
+
+**Verdict: CONCERNS**
+
+Checked the "Sortie 3 fixes (2026-11-29)" and "BL-B146 — right-break wobble, and BL-B145 closed
+(2026-11-30)" sections against `explore-notes.md`'s "Pedal limit applies to climbs only; VRS by
+speed; SAU press-and-release" (verbatim user answers 1–4) and `body-layer/ROADMAP/BL-B146.md`
+(scope: oscillation only, bank overshoot accepted).
+
+| expectation | stage | status |
+|---|---|---|
+| E1 pedal-margin limit applies to climbs only, full authority for hold/sink-arrest/floor/terrain | Item 1 (`state.climb_commanded`, `a_ref_is_plain_shaper`) | met — code at `flight_control.lua` L1696–1707 excludes `floor_binding`/`terrain_binding`/`terrain_routine_binding`/`pedal_binding` and gates on `climb_commanded` |
+| E2 climb limit bites only near the stop, not linearly from zero | Item 1 (`climb_pedal_scale`, `pedal_climb_margin_band_frac = 0.1`) | met |
+| E3 speed-up for translational lift even with height to spare, if pedal truly pinned and altitude cannot be held | Item 2 (`pedal_truly_pinned_margin_frac = 0.02`, `sink_now > 0`, `collective_was_capped`) | met — correctly disclosed as additive to, not a re-widening of, the height-margin trigger the user restored same day in "Fix round 2026-11-29" (verified: the two triggers have independent, non-overlapping conditions) |
+| E4 VRS: 4 m/s to 25 km/h, 2 m/s 0–25 km/h, gradual transition, keyed on IAS | Item 3 (`vrs_tight_ias_kmh`/`vrs_tight_max_descent_mps`, linear taper) | met — code at L1748–1756 matches; outer `vrs_ias_threshold_kmh` (50) and `vrs_max_descent_mps` (4.0) correctly left unchanged, so the plan's other VRS mentions (L3618, 3715, 3806, 3853, 3926) are not contradicted, only given a new inner tier |
+| E5 SAU: press, hold 0.5 s, release, once, no repeats | Item 4 (sequence-file press/wait/release rows, retry mechanism removed) | met |
+
+### Findings
+
+1. **Section H's original anti-windup description is now stale, uncorrected** — lens: in the sim /
+   grounded in. Line 452–455 ("H. Anti-windup... `φ_i`/`θ_i` also hold while **the** attitude
+   error exceeds a profile bound") describes exactly the gate the BL-B146 fix (2026-11-30, this
+   same commit) found to be a single shared condition across both axes and replaced with
+   `phi_not_following`/`theta_not_following`. Every other superseded passage in this plan carries
+   an inline `> **Superseded <date>**` note (the U21/pedal-margin chain is the model: four such
+   notes in this same commit's diff). Section H has none. A reader who opens the plan at line 452
+   and stops there — which is exactly how a reader finds "the" design statement for this gate —
+   still reads the pre-fix (ambiguous-reads-as-shared) description, with no pointer to the
+   per-axis fix or to `BL-B146.md`. Cheap fix: one inline note at L455, same pattern as the others.
+2. **The right/left pitch-wobble asymmetry is carried as `#needs-flight`, not re-opened here** —
+   this is correctly scoped: the BL-B146 entry and the plan both say the gate fix is symmetric and
+   cannot explain the asymmetry, and both name a re-flown break as the real check. Not a finding,
+   noted only so the next plan check does not re-litigate it.
+
+Interaction check (per amendment, against earlier decisions/mechanisms this one touches):
+
+| amendment piece | earlier decision/mechanism touched | meaning changed? |
+|---|---|---|
+| Item 1 `climb_commanded` scoping | the 2026-11-29 "BL-B144" graded-scaling text (L4671–4694) | no — already carries its own `Superseded 2026-11-29` note pointing here |
+| Item 2 "any height" trigger | the same-day "Fix round 2026-11-29 (a)" height-margin restoration (L4656–4669) | no — additive, disjoint trigger conditions, and explicitly answered by the user as a distinct question (explore-notes Q1) rather than silently reopening the restored one |
+| Item 3 VRS two-tier | Decision 31 (below 50 km/h, 4 m/s) | no — outer threshold/value literally unchanged, inner tier added |
+| BL-B146 per-axis gate split | Section H (L452–455) / Decision 30 | **yes, uncorrected** — see Finding 1 |
+
+### Questions for the user
+
+None — items 1–5 and the BL-B146/BL-B145 work are all the user's own direction, verbatim, and
+trace cleanly. Finding 1 is a documentation gap, not a decision.
