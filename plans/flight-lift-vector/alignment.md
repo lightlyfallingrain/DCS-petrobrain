@@ -2210,3 +2210,43 @@ reads ideas and plan text only; a reviewer is checking the code in parallel.
    than just a slower turn. Is that the behaviour you want, or should the speed-up stay tied to "no
    height to spare" while the climb-suppression (graded by `pedal_margin_frac`) applies more
    broadly on its own?
+
+## Plan check — 2026-11-29 — fix round edits
+
+Context: Petrobrain is a hobby add-on for the DCS World flight-simulation video game. "Terrain",
+"floor", "collective", "pedal" and "SAU" below are simulated Mi-24P systems in a game; nothing here
+touches real hardware.
+
+**Verdict: ALIGNED**
+
+Checked `git diff 6262bf5c bd4e00e9 -- plans/flight-lift-vector/plan.md` (the fix-round edits)
+against the user's verbatim words in `explore-notes.md` ("Follow-up, the speed-up trigger") and
+`docs/acceptance/2026-11-29-sortie-feedback.md`, against `review-2026-11-29.md`'s Required Fixes,
+and against this file's own prior section's Findings 2/B and 3.
+
+| edit | traced to | status |
+|---|---|---|
+| speed-up trigger restored to height-margin-only (`pedal_near_ceiling and a_ref_h > 0.0 and measured.h_m <= f_eff + pedal_no_height_margin_m`) | `explore-notes.md` "Follow-up, the speed-up trigger", user verbatim `"a"` | met — wording matches the quote exactly, including "ease collective first... speed up only when there is no height to spare" |
+| hover callout gated at 25 km/h, compared against ground speed not IAS | sortie-feedback "Silent above 80 km/h -> make it silent above 25 km/h"; `review-2026-11-29.md` Required Fixes (value + IAS/ground-speed gap) | met — both the value and the metric switch trace to the review's required fix, not an undisclosed addition |
+| SAU hand-back H/K/T `blind_write = true` | sortie-feedback "SAU at hand-back... Recommended yes. User, verbatim: 'yes'" | met |
+| supersession marks on the three stale 2026-11-28 "needed means needed" passages (code comment L2356, diagram L2456, tuning-constants line L2479) | this file's own prior Finding 3 ("add the same 'Superseded 2026-11-29' inline note at L2356, L2456... and L2479") | met — all three marked, each naming what changed and why; diagram's `PB`/`SPEEDUP` edge note confirms that one edge needed no further fix since it now matches the restored trigger |
+| `[[BL-B145]]` for the yaw-coupled test | this file's own "Whole-plan check findings — closed?" note (dropped, untracked deferral) | met — `body-layer/ROADMAP/BL-B145.md` exists, names its origin as this plan check and the review's "Open question 2", and the plan's "Decisions Requiring User Input" section now points to it by ID |
+
+Previous section's Finding 2/B (undisclosed widening of the speed-up trigger) and Finding 3 (stale
+"no cap" text) are both **closed**: the trigger text at L4653–4669 and every other mention of the
+trigger condition in the plan (diagram L2408/4145, tuning table L4258/4353/4382/4416/4455) now
+agree on the height-margin-only form, and no surviving paragraph still asserts "no replacement
+constant" or "uncapped" without its supersession note. The Tests list and card rows (L4715–4720)
+add a test isolating the restored height-margin trigger from `floor_binding`/`terrain_binding`,
+closing the same gap the widening would have left untested.
+
+### Findings
+
+None — this round's edits each trace to a verbatim user answer or the review's stated required
+fix, and no earlier finding from this plan's alignment history is reopened by them.
+
+### Questions for the user
+
+None beyond the one still open from the prior section (Q1, speed-up height-vs-pedal — already
+closed by this round's "a" answer, so it can be considered resolved; restated here only to note
+that no new question was raised by the fix round itself).
