@@ -287,6 +287,11 @@ local fc_limits = {
     break_max_height_loss_m = 100.0,
     vrs_ias_threshold_kmh = 50.0,
     vrs_max_descent_mps = 4.0,
+    -- Debug 2026-11-29 (sortie-3 batch, item 3) -- the tighter inner
+    -- tier, below which the VRS cap tapers further toward hover. See
+    -- this module's own "Decision 31" comment at the application site.
+    vrs_tight_ias_kmh = 25.0,
+    vrs_tight_max_descent_mps = 2.0,
 }
 
 -- `limits` fields this module actually reads, with the hard hard
@@ -328,6 +333,8 @@ local FC_LIMIT_BOUNDS = {
     break_max_height_loss_m = { lo = 0.0, hi = 1000.0 },
     vrs_ias_threshold_kmh = { lo = 0.0, hi = 200.0 },
     vrs_max_descent_mps = { lo = 0.0, hi = 50.0 },
+    vrs_tight_ias_kmh = { lo = 0.0, hi = 200.0 },
+    vrs_tight_max_descent_mps = { lo = 0.0, hi = 50.0 },
 }
 
 -- M2 control law constants -- **moved to `flight_profile.lua`'s
@@ -746,6 +753,18 @@ local function law_apply_goal(state, goal, limits, profile)
         -- the same unconditional-clear shape `bank_hold_deg`/`rate_
         -- override_deg_s` already get from a heading-type command.
         next_state.terrain_return = false
+        -- Debug 2026-11-29 (sortie-3 batch, defect 1): marks "a commanded
+        -- climb toward a higher goal is in progress" -- the one signal
+        -- that distinguishes a fresh altitude command (which the pedal-
+        -- margin limit below may graze) from the ordinary shaper simply
+        -- holding/recovering an UNCHANGED goal (which must always keep
+        -- full authority). Cleared by `law_update` once `in_band_
+        -- altitude` is reached (below), the same edge `terrain_return`
+        -- already clears on. Set unconditionally (never checked against
+        -- the goal's own direction) -- a lower/unchanged goal never
+        -- produces a positive `a_ref_h`, so the flag is simply inert for
+        -- those commands; harmless to set regardless.
+        next_state.climb_commanded = true
     end
     if goal.alt_ref ~= nil then
         next_state.alt_goal_ref = goal.alt_ref
@@ -981,6 +1000,11 @@ local function law_init_at_take(measured, limits, command, seed, profile)
         -- as `terrain_binding` above.
         floor_binding = false,
         dbg_terrain_w_floor = nil,
+        -- Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29-
+        -- s3.md`, defect 1 of the sortie-3 batch): a fresh activation
+        -- never inherits a stale "climbing toward a higher goal" flag --
+        -- same posture as `terrain_binding`/`floor_binding` above.
+        climb_commanded = false,
         -- Low-speed yaw authority amendment, section B -- same "a fresh
         -- activation never inherits a stale binding" posture as
         -- `terrain_binding` above. `pedal_total` is left unset (`state.
@@ -1633,26 +1657,53 @@ local function law_update(state, dt, measured, limits, profile)
     -- Debug 2026-11-29 (whole-plan-check finding 2, user's own answer
     -- "Pedal capped: speed first, then climb", refined by `BL-B144`
     -- -- see `pedal_low_speed_regime`'s own comment above for the
-    -- refinement's exact words): applied LAST, after every contender
-    -- above (ordinary, routine terrain-follow, floor/ground
-    -- protective, pedal-ceiling ease) has already combined into `a_
-    -- ref_final` -- "no significant climb" is read as the climb
-    -- (POSITIVE, collective-adding) portion scaled by `pedal_margin_
-    -- frac`, the fraction of pedal authority actually remaining, not a
-    -- flat cutoff; a negative (descend/ease) demand still passes
-    -- through UNSCALED, since that reduces collective and torque,
-    -- never adds them, so pedal authority is never the limiting factor
-    -- for it. `margin_frac = 0` (at the physical stop) reduces this to
-    -- the same "no climb at all" the binary version gave; `margin_frac
-    -- = 1` (full margin) is a no-op, so an ample-margin low-speed climb
-    -- (hover "move up" with no yaw disturbance) is unaffected. This is
-    -- deliberately the one place in the law where a genuinely
-    -- uncapped, otherwise-winning protective demand (`floor_binding`/
-    -- `terrain_binding`) can still be reduced -- "aircraft limits and
-    -- controllability first," ranked above the protective need, exactly
-    -- as root `CLAUDE.md`'s "Sane values, always" orders them.
-    if pedal_low_speed_regime and a_ref_final > 0.0 then
-        a_ref_final = a_ref_final * pedal_margin_frac
+    -- refinement's exact words). **Re-scoped 2026-11-29 (sortie-3 batch,
+    -- `plans/flight-lift-vector/debug-2026-11-29-s3.md`, defects 1/2) --
+    -- superseding the first cut's "every upward demand below 60 km/h,
+    -- linear from zero pedal", which the sortie flew into a floor-
+    -- crossing sink at 30 km/h.** The user's own words, after that
+    -- sortie: "1 - as recommended [limit only a commanded climb; hold/
+    -- arrest/floor/terrain/recovery keep full authority, speed up if
+    -- the pedal is truly pinned and altitude cannot be held]. 2 -
+    -- accepted [bite only near the stop, not linearly from zero]."
+    --
+    -- Two narrowings from the first cut, both required together:
+    --
+    -- (1) Scope: only the plain shaper's own positive demand, while a
+    -- commanded climb toward a higher goal is actually in progress
+    -- (`state.climb_commanded`, set by `law_apply_goal` on a new `alt_
+    -- m`, cleared once `in_band_altitude`). Altitude hold, sink arrest
+    -- under an UNCHANGED goal, floor/terrain/routine-terrain protection
+    -- and the pedal-ceiling ease (`pedal_binding`) all keep full
+    -- authority unconditionally -- `a_ref_is_plain_shaper` excludes
+    -- every one of those branches from ever landing here, regardless of
+    -- `climb_commanded`.
+    --
+    -- (2) Grading: no longer linear from zero pedal. `climb_pedal_
+    -- scale` is 1.0 (no reduction at all) until the remaining margin
+    -- drops inside `pedal_climb_margin_band_frac` (0.1) of the stop,
+    -- then ramps linearly to 0 exactly at the stop -- `margin_frac =
+    -- pedal_climb_margin_band_frac` is the no-op boundary, `margin_frac
+    -- = 0` is the same "no climb at all" the first cut's binary case
+    -- gave. An ample-margin low-speed climb (hover "move up" with no
+    -- yaw disturbance) is still unaffected either way.
+    --
+    -- This is deliberately the one place in the law where a genuinely
+    -- uncapped, otherwise-winning demand could still be reduced for
+    -- controllability -- but now it can only ever touch a COMMANDED
+    -- climb, never the protective branches "aircraft limits and
+    -- controllability first" was never meant to blunt.
+    local a_ref_is_plain_shaper = not floor_binding and not terrain_binding
+        and not terrain_routine_binding and not pedal_binding
+    local climb_pedal_scale = 1.0
+    if pedal_margin_frac < profile.pedal_climb_margin_band_frac then
+        climb_pedal_scale = law_clamp(
+            pedal_margin_frac / profile.pedal_climb_margin_band_frac, 0.0, 1.0)
+    end
+    if pedal_low_speed_regime and a_ref_final > 0.0 and a_ref_is_plain_shaper
+        and state.climb_commanded
+    then
+        a_ref_final = a_ref_final * climb_pedal_scale
     end
     next_state.w_ref = state.w_ref + a_ref_final * dt
     -- Debug 2026-11-29 (defect 2, "sane values, always"): belt-and-
@@ -1679,9 +1730,29 @@ local function law_update(state, dt, measured, limits, profile)
     -- Decision 31 -- vortex ring state, every mode-1 state (not only a
     -- break): below the VRS IAS threshold, the descent-rate reference
     -- is capped regardless of how large the altitude error driving it
-    -- is.
+    -- is. Keyed on IAS (`ias_kmh`, not ground speed) -- VRS is a rotor/
+    -- airspeed phenomenon, confirmed by the user, verbatim, 2026-11-29:
+    -- "vortex ring protection on airspeed".
+    --
+    -- Debug 2026-11-29 (sortie-3 batch, item 3): two-tier, not one flat
+    -- cap -- `vrs_max_descent_mps` (4 m/s) down to `vrs_tight_ias_kmh`
+    -- (25 km/h), then a GRADUAL linear taper to the tighter `vrs_tight_
+    -- max_descent_mps` (2 m/s) at zero IAS. User, verbatim: "4 m/s
+    -- should be safe down to 25 km/h, 2 m/s between 0-25 km/h. You can
+    -- make it a gradual transition." Sortie 3 flight 1's own failure
+    -- (a commanded descent at 40-45 km/h, reference held at -4 m/s,
+    -- actual sink running to -16 m/s) was defect 2's missing sane-value
+    -- clamp on the REFERENCE, already fixed above (`floor_binding`/
+    -- `terrain_binding`'s `protective_w_cap_mps`) -- this tier only
+    -- changes the VRS cap's own two numbers/boundary, nothing else.
     if ias_kmh < limits.vrs_ias_threshold_kmh then
-        next_state.w_ref = math.max(next_state.w_ref, -limits.vrs_max_descent_mps)
+        local vrs_cap = limits.vrs_max_descent_mps
+        if ias_kmh < limits.vrs_tight_ias_kmh and limits.vrs_tight_ias_kmh > 0.0 then
+            local tight_frac = law_clamp(ias_kmh / limits.vrs_tight_ias_kmh, 0.0, 1.0)
+            vrs_cap = limits.vrs_tight_max_descent_mps
+                + tight_frac * (limits.vrs_max_descent_mps - limits.vrs_tight_max_descent_mps)
+        end
+        next_state.w_ref = math.max(next_state.w_ref, -vrs_cap)
     end
     -- M3 section C (the power governor, "replaces the 5 m/s cap"): once
     -- the lift length was capped (feedback only, from LAST frame's own
@@ -1723,8 +1794,21 @@ local function law_update(state, dt, measured, limits, profile)
     -- climb that would otherwise be winding up, `h_ref` must not run
     -- ahead of measured either, so the climb does not snap back the
     -- instant speed is regained.
+    --
+    -- Debug 2026-11-29 (sortie-3 batch, defect 1, second half): `pedal_
+    -- capped_low_speed` must only pull `h_ref` down to measured while a
+    -- CLIMB is actually the thing being suppressed (`state.climb_
+    -- commanded`) -- the wind-up guard this comment describes. While the
+    -- goal is a plain HOLD (no commanded climb in progress), there is no
+    -- climb being suppressed, so snapping `h_ref` to a sinking measured
+    -- height would erase the hold error every frame and the aircraft
+    -- would never ask to climb back -- confirmed as sortie 3's own C1
+    -- failure (`h_ref` tracked the sink down from 99 to 23 m, never
+    -- recovering). Scoping to `climb_commanded` leaves `h_ref` tracking
+    -- the UNCHANGED goal normally, so the ordinary shaper demands a
+    -- genuine (now full-authority, per the scaling fix above) recovery.
     if terrain_binding or floor_binding or pedal_binding or terrain_routine_binding
-        or pedal_capped_low_speed
+        or (pedal_capped_low_speed and state.climb_commanded)
     then
         next_state.h_ref = measured.h_m
     else
@@ -1827,6 +1911,30 @@ local function law_update(state, dt, measured, limits, profile)
     if pedal_near_ceiling and a_ref_h > 0.0
         and measured.h_m <= (f_eff + profile.pedal_no_height_margin_m)
     then
+        local recovery_mps = math.min(state.speed_goal_mps, profile.pedal_recovery_speed_kmh / 3.6)
+        next_state.v_ref = math.max(next_state.v_ref, recovery_mps)
+    end
+    -- Debug 2026-11-29 (sortie-3 batch, item 2, user: "as recommended"):
+    -- a SECOND, independent speed-up trigger, additive with the height-
+    -- margin one above -- fires at ANY height, not only with no height
+    -- to spare. "Cannot hold altitude" is read concretely: the aircraft
+    -- is actually sinking (`sink_now > 0.0`, the same established-sink
+    -- signal `floor_binding` already uses), the collective is already
+    -- fully committed (`collective_was_capped`, this frame's own power-
+    -- governor flag, computed above section C's vertical block), and
+    -- the right pedal has genuinely reached its physical stop (`pedal_
+    -- margin_frac` inside `pedal_truly_pinned_margin_frac`, tighter than
+    -- the climb limit's own 0.1 band -- this is the last-resort case,
+    -- not the graded taper). All three together is "full collective
+    -- authority is already being asked for, cannot be increased
+    -- further (pedal), and altitude is still being lost" -- translation
+    -- lift from forward speed is the only remaining lever, so `v_ref`
+    -- gets the same recovery-speed floor the height-margin trigger uses
+    -- (never past the commanded speed), regardless of height.
+    local pedal_truly_pinned = pedal_margin_frac <= profile.pedal_truly_pinned_margin_frac
+    local altitude_cannot_be_held = sink_now > 0.0 and collective_was_capped
+        and pedal_truly_pinned
+    if altitude_cannot_be_held then
         local recovery_mps = math.min(state.speed_goal_mps, profile.pedal_recovery_speed_kmh / 3.6)
         next_state.v_ref = math.max(next_state.v_ref, recovery_mps)
     end
@@ -2211,11 +2319,40 @@ local function law_update(state, dt, measured, limits, profile)
     -- `phi_d`/`theta_d`) -- the trajectory error says nothing about
     -- trim then -- and stop integrating in the direction that would
     -- push them past their own bound.
-    local attitude_not_following =
+    --
+    -- Debug 2026-11-30 (`BL-B146`, `plans/flight-lift-vector/
+    -- debug-2026-11-29-s3.md`): `phi_i`/`theta_i` used to share ONE
+    -- combined gate (`attitude_not_following`, either axis's own error
+    -- past `trim_hold_attitude_err_deg` froze BOTH trims) -- found from
+    -- the sortie 3 right-break trace (`s4-break-aircraft_layer_flight_
+    -- trace.log`): `theta_i` sat frozen at a single value for 1-2 s
+    -- stretches throughout the whole break, including moments the
+    -- pitch error itself (`theta_d - pitch`) was under 1 deg, because
+    -- `phi_d` -- which a break deliberately drives fast, by design --
+    -- was still 5-10+ deg away from the real, lagging bank. Pitch lost
+    -- its slow trim correction for the entire active roll, left with
+    -- only the feed-forward/rate terms to hold it against whatever
+    -- disturbance was present, which the trace's own pitch-vs-theta_d
+    -- divergence (actual pitch swinging +-10 deg about a theta_d that
+    -- itself only drifts a few degrees) matches. The reverse direction
+    -- (a large PITCH error freezing `phi_i`, unrelated to bank) is the
+    -- same coupling bug on the other axis, and plausibly contributes
+    -- to the bank's own 56->30->46 deg swing once pitch itself is
+    -- swinging. Each axis's trim now holds on its OWN attitude error
+    -- only -- a genuinely large ROLL excursion no longer blocks PITCH
+    -- trim, and vice versa. **Not closing the right/left asymmetry
+    -- (pitch wobble ~3x larger to the right) by itself** -- the gate
+    -- bug is symmetric between break directions; the toy plant has no
+    -- torque-to-pitch/collective coupling to test whether DCS's own
+    -- real torque reaction (asymmetric by rotor direction) explains the
+    -- remaining difference, so a re-flown right/left break is the real
+    -- check for that part, per the user's own direction.
+    local phi_not_following =
         math.abs(state.phi_d - measured.bank_deg) > profile.trim_hold_attitude_err_deg
-        or math.abs(state.theta_d - measured.pitch_deg) > profile.trim_hold_attitude_err_deg
+    local theta_not_following =
+        math.abs(state.theta_d - measured.pitch_deg) > profile.trim_hold_attitude_err_deg
     local d_phi_i = profile.k_phi_trim * e_r
-    if attitude_not_following
+    if phi_not_following
         or (state.phi_i >= profile.phi_i_bound_deg and d_phi_i > 0.0)
         or (state.phi_i <= -profile.phi_i_bound_deg and d_phi_i < 0.0)
     then
@@ -2225,7 +2362,7 @@ local function law_update(state, dt, measured, limits, profile)
             state.phi_i + d_phi_i * dt, -profile.phi_i_bound_deg, profile.phi_i_bound_deg)
     end
     local d_theta_i = -profile.k_theta_trim * e_f + theta_speed_give
-    if attitude_not_following
+    if theta_not_following
         or (state.theta_i >= profile.theta_max_deg and d_theta_i > 0.0)
         or (state.theta_i <= profile.theta_min_deg and d_theta_i < 0.0)
     then
@@ -2387,6 +2524,13 @@ local function law_update(state, dt, measured, limits, profile)
     -- are handled at `law_apply_goal`/every reset site respectively.
     if next_state.terrain_return and next_state.in_band_altitude then
         next_state.terrain_return = false
+    end
+    -- Debug 2026-11-29 (sortie-3 batch, defect 1): the goal has been
+    -- reached -- any later positive `a_ref_h` is the ordinary altitude-
+    -- hold/sink-arrest/recovery case, not a still-in-progress commanded
+    -- climb, so the pedal-margin climb limit must stop applying.
+    if next_state.climb_commanded and next_state.in_band_altitude then
+        next_state.climb_commanded = false
     end
     -- LV-3 amendment, section B: `v_m` (blended) replaces bare IAS, and
     -- a floor (finding 7) lets a "speed 0" goal be in band.
@@ -2924,8 +3068,14 @@ local function read_measured()
         and type(self_data.Position.x) == "number" and type(self_data.Position.z) == "number"
     local pos_x = pos_valid and self_data.Position.x or 0.0
     local pos_z = pos_valid and self_data.Position.z or 0.0
+    -- Debug 2026-11-29 (sortie-3 batch, VRS-by-IAS keying): `law_is_
+    -- finite` (NaN AND +-inf, not just the hand-rolled NaN check this
+    -- used to be) plus a non-negative floor -- `law_update`'s VRS guard
+    -- now reads this value directly (`ias_kmh`), and "sane values,
+    -- always" (root `CLAUDE.md`) means the one IAS reading feeding a
+    -- safety cap must itself be sane near zero, not only non-NaN.
     local ias_mps = safe_call(LoGetIndicatedAirSpeed)
-    local ias_valid = type(ias_mps) == "number" and ias_mps == ias_mps
+    local ias_valid = law_is_finite(ias_mps) and ias_mps >= 0.0
     if not ias_valid then ias_mps = 0.0 end
     local v_t_mps = safe_call(LoGetTrueAirSpeed)
     if type(v_t_mps) ~= "number" or v_t_mps ~= v_t_mps then v_t_mps = ias_mps end

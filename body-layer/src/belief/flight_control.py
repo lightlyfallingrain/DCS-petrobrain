@@ -318,6 +318,30 @@ VRS_MAX_DESCENT_MPS: Final[float] = tuning.real(
     status="agreed-guess",
 )
 
+#: Debug 2026-11-29 (sortie-3 batch, `plans/flight-lift-vector/
+#: debug-2026-11-29-s3.md`, item 3) -- the VRS cap's own tighter inner
+#: tier, below this IAS. The user's own number, verbatim: "4 m/s should
+#: be safe down to 25 km/h, 2 m/s between 0-25 km/h. You can make it a
+#: gradual transition."
+VRS_TIGHT_IAS_KMH: Final[float] = tuning.real(
+    "belief.flight_control.VRS_TIGHT_IAS_KMH",
+    25.0,
+    lo=0.0,
+    hi=50.0,
+    status="agreed-guess",
+)
+
+#: The tighter descent-rate ceiling `Export.lua`'s law tapers toward,
+#: linearly, between `VRS_TIGHT_IAS_KMH` and 0 km/h. Same user quote as
+#: `VRS_TIGHT_IAS_KMH` above.
+VRS_TIGHT_MAX_DESCENT_MPS: Final[float] = tuning.real(
+    "belief.flight_control.VRS_TIGHT_MAX_DESCENT_MPS",
+    2.0,
+    lo=0.5,
+    hi=10.0,
+    status="agreed-guess",
+)
+
 
 @dataclass(frozen=True)
 class FlightControlGoalRequest:
@@ -612,6 +636,11 @@ def flight_control_limits(on_ground_agl_threshold_m: float) -> dict[str, float]:
         "break_max_height_loss_m": BREAK_MAX_HEIGHT_LOSS_M,
         "vrs_ias_threshold_kmh": VRS_IAS_THRESHOLD_KMH,
         "vrs_max_descent_mps": VRS_MAX_DESCENT_MPS,
+        # Debug 2026-11-29 (sortie-3 batch, item 3) -- the VRS cap's own
+        # tighter inner tier, read by `Export.lua`'s law, never acted on
+        # here.
+        "vrs_tight_ias_kmh": VRS_TIGHT_IAS_KMH,
+        "vrs_tight_max_descent_mps": VRS_TIGHT_MAX_DESCENT_MPS,
     }
 
 

@@ -44,7 +44,7 @@ from belief.effector_engine import (
     EffectorTrigger,
 )
 from belief.effector_registry import EffectorDef, RegistryError
-from belief.effector_sequences import SequenceError, SequenceFile, SwitchRow
+from belief.effector_sequences import SequenceError, SequenceFile, SwitchRow, WaitRow
 from belief.mission_phase import (
     CompactRoutePoint,
     MissionPhaseTracker,
@@ -7803,50 +7803,72 @@ def test_shipped_controls_to_petrovich_sequence_turns_every_sau_channel_off() ->
     altitude channel, not the adjustable stops (user, 2026-11-28: "alt
     channel - set off on take"), so an altitude hold never fights the
     law's own collective -- and the adjustable stops (SPUU-52) power is
-    switched OFF for the extra right pedal (user, 2026-11-28, option 2)."""
+    switched OFF for the extra right pedal (user, 2026-11-28, option 2).
+
+    **Debug 2026-11-29 (sortie-3 batch, item 4)**: each momentary SAU
+    button is now a press row, a `wait_s(0.5)` row and a release row
+    (`SwitchRow` value "off") -- the engine used to leave the button
+    held down, with nothing ever releasing it (defect 4's real cause:
+    the held-down arg read back as "already pressed," not a readback
+    timeout)."""
     sequences, _registry, had_errors, _polled = body_module._load_effector_config()
     assert had_errors is False
 
     sequence = sequences[("Mi-24P", "copilot", "controls-to-petrovich")]
-    rows = {
-        row.effector: row.value for row in sequence.rows if isinstance(row, SwitchRow)
-    }
-    assert rows == {
-        "p_sau_h_channel_off": "on",
-        "p_sau_k_channel_off": "on",
-        "p_sau_t_channel_off": "on",
-        "p_sau_b_channel_off": "on",
-        "p_spuu_power": "off",
-    }
-    for row in sequence.rows:
-        assert isinstance(row, SwitchRow)
+    switch_rows = [row for row in sequence.rows if isinstance(row, SwitchRow)]
+    assert [(row.effector, row.value) for row in switch_rows] == [
+        ("p_sau_h_channel_off", "on"),
+        ("p_sau_h_channel_off", "off"),
+        ("p_sau_k_channel_off", "on"),
+        ("p_sau_k_channel_off", "off"),
+        ("p_sau_t_channel_off", "on"),
+        ("p_sau_t_channel_off", "off"),
+        ("p_sau_b_channel_off", "on"),
+        ("p_sau_b_channel_off", "off"),
+        ("p_spuu_power", "off"),
+    ]
+    for row in switch_rows:
         assert row.condition is None
         assert row.petrovich_says == ""
+    # One `wait_s(0.5)` row between each momentary channel's own press
+    # and release -- four channels, four waits.
+    wait_rows = [row for row in sequence.rows if isinstance(row, WaitRow)]
+    assert len(wait_rows) == 4
+    assert all(row.wait_s == 0.5 for row in wait_rows)
 
 
 def test_shipped_controls_to_player_sequence_targets_the_sau_channels() -> None:
     """The one content check on the real shipped `controls-to-player.md`
     (`plans/flight-lift-vector/explore-notes.md`, "SAU in mode 1") --
-    every row is an unconditional switch-on of one SAU channel, no
-    `petrovich-says` text (silent, per the user's own "needs no other
-    actions")."""
+    every SAU channel switch row is an unconditional press/release pair,
+    no `petrovich-says` text (silent, per the user's own "needs no other
+    actions"). `p_spuu_power` is a plain toggle, no release.
+
+    **Debug 2026-11-29 (sortie-3 batch, item 4)**: same press/wait/
+    release shape as `controls-to-petrovich.md` above -- the hand-back
+    channel-on presses carry the identical momentary-button exposure."""
     sequences, _registry, had_errors, _polled = body_module._load_effector_config()
     assert had_errors is False
 
     sequence = sequences[("Mi-24P", "copilot", "controls-to-player")]
+    switch_rows = [row for row in sequence.rows if isinstance(row, SwitchRow)]
     # B is the altitude channel (user, 2026-11-28): left off at hand-back,
     # so the hand-back never presses it. The adjustable stops come back on.
-    assert {row.effector for row in sequence.rows if isinstance(row, SwitchRow)} == {
-        "p_sau_h_channel_on",
-        "p_sau_k_channel_on",
-        "p_sau_t_channel_on",
-        "p_spuu_power",
-    }
-    for row in sequence.rows:
-        assert isinstance(row, SwitchRow)
-        assert row.value == "on"
+    assert [(row.effector, row.value) for row in switch_rows] == [
+        ("p_sau_h_channel_on", "on"),
+        ("p_sau_h_channel_on", "off"),
+        ("p_sau_k_channel_on", "on"),
+        ("p_sau_k_channel_on", "off"),
+        ("p_sau_t_channel_on", "on"),
+        ("p_sau_t_channel_on", "off"),
+        ("p_spuu_power", "on"),
+    ]
+    for row in switch_rows:
         assert row.condition is None
         assert row.petrovich_says == ""
+    wait_rows = [row for row in sequence.rows if isinstance(row, WaitRow)]
+    assert len(wait_rows) == 3
+    assert all(row.wait_s == 0.5 for row in wait_rows)
 
 
 def test_shipped_sau_channel_on_registry_entries_carry_blind_write() -> None:
@@ -9332,17 +9354,19 @@ def _effector_config_with_momentary_controls_to_petrovich_sequence() -> tuple[
     dict[tuple[str, str, str], Any], dict[str, Any]
 ]:
     """Same shape as `_effector_config_with_controls_to_petrovich_sequence`
-    above, but the stand-in effector is a *momentary, non-absolute*
-    button (`absolute_write=False`) rather than `observ`'s real
-    `default_2_position_tumb` shape -- matching the real SAU OFF buttons
-    (`effectors.toml`'s `p_sau_h_channel_off` etc., shape `default_
-    square_button`). `observ`'s own absolute shape writes through a
-    readback give-up unconditionally (R12) -- the wrong stand-in for
-    testing `sau_takeover_retry_until_sim`, whose whole premise is the
-    real SAU buttons' give-up failing *silently with zero writes*
-    (confirmed by `test_effector_engine.py`'s `test_e2_non_absolute_
-    unknown_readback_skips_with_warning`), which only a non-absolute
-    effector reproduces."""
+    above, but the stand-in effector is a *momentary* button
+    (`default_square_button`, `blind_write=True`) matching the real SAU
+    OFF buttons (`effectors.toml`'s `p_sau_h_channel_off` etc.).
+
+    **Debug 2026-11-29 (sortie-3 batch, item 4)**: now a press row, a
+    `wait_s(0.5)` row and a release row -- the same shape the shipped
+    `controls-to-petrovich.md` carries after this pass's fix (the
+    engine never released the button before; `test_body.py`'s own
+    retry-window tests that used to stand in for this were removed
+    along with the retry mechanism they tested, see `body.py`'s
+    `SAU_TAKEOVER_RETRY_WINDOW_S` comment). `blind_write=True` so a
+    failed/stale readback never blocks either the press or the
+    release, same reasoning as the real entries."""
     sequences, registry = _fixture_effector_config()
     merged_registry = dict(registry)
     merged_registry["sau_off_momentary"] = EffectorDef(
@@ -9353,6 +9377,7 @@ def _effector_config_with_momentary_controls_to_petrovich_sequence() -> tuple[
         arg=236,
         values={"on": 1.0, "off": 0.0},
         shape="default_square_button",
+        blind_write=True,
     )
     merged_sequences = dict(sequences)
     merged_sequences[
@@ -9369,14 +9394,71 @@ def _effector_config_with_momentary_controls_to_petrovich_sequence() -> tuple[
                 petrovich_says="",
                 comment="",
             ),
+            WaitRow(wait_s=0.5),
+            SwitchRow(
+                condition=None,
+                effector="sau_off_momentary",
+                value="off",
+                petrovich_says="",
+                comment="",
+            ),
         ),
         source_path=Path("fake-controls-to-petrovich-momentary.md"),
         read_args=frozenset({236}),
+        step_delay_s=0.0,  # matches the real shipped file's own header
     )
     return merged_sequences, merged_registry
 
 
 _MOMENTARY_SAU_WRITE = (10, 3007, 1.0)  # sau_off_momentary "on" (press)
+_MOMENTARY_SAU_RELEASE = (10, 3007, 0.0)  # sau_off_momentary "off" (release)
+
+
+def test_momentary_sau_button_is_pressed_then_released_once_no_repeats(
+    tmp_path: Path,
+) -> None:
+    """Debug 2026-11-29 (sortie-3 batch, item 4): a take fires the
+    press immediately, the release only after the `wait_s(0.5)` row's
+    own hold has elapsed (sim time, not wall time -- `WaitRow` gates on
+    `now_sim`), and never repeats either write on later polls once the
+    run has completed -- the mechanism the 60 s retry window used to
+    violate (a re-fire would restart the whole run and press again)."""
+    aircraft_client, runner, console, stop_event, poll_thread = (
+        _start_effector_poll_loop(
+            tmp_path, _effector_config_with_momentary_controls_to_petrovich_sequence()
+        )
+    )
+    try:
+        aircraft_client.flight_desired_state = _flight_desired_sample(
+            "taking", 1, "take"
+        )
+        assert _wait_for(lambda: console.flight_authority_state.mode_n == 1)
+        aircraft_client.flight_desired_state = _flight_desired_sample("m1", 2, "take")
+        assert _wait_for(
+            lambda: _MOMENTARY_SAU_WRITE in aircraft_client.cockpit_switch_writes
+        )
+        # The release must not have landed yet -- the hold is still in
+        # progress (sim time has not advanced past the 0.5 s wait).
+        time.sleep(0.05)
+        assert _MOMENTARY_SAU_RELEASE not in aircraft_client.cockpit_switch_writes
+
+        # Advance sim time past the 0.5 s hold -- the release lands.
+        assert runner.last_t_sim is not None
+        aircraft_client._telemetry["dcs_model_time_s"] = runner.last_t_sim + 0.6
+        assert _wait_for(
+            lambda: _MOMENTARY_SAU_RELEASE in aircraft_client.cockpit_switch_writes
+        )
+        time.sleep(0.1)
+    finally:
+        stop_event.set()
+        poll_thread.join(timeout=5.0)
+    assert not poll_thread.is_alive()
+    # Exactly one press, one release -- no repeats, even though the
+    # loop kept polling for another 0.1 s after the run completed.
+    assert aircraft_client.cockpit_switch_writes == [
+        _MOMENTARY_SAU_WRITE,
+        _MOMENTARY_SAU_RELEASE,
+    ]
 
 
 def test_a_voice_take_into_m1_fires_controls_to_petrovich(tmp_path: Path) -> None:
@@ -9440,161 +9522,6 @@ def test_an_unpark_into_m2_does_not_fire_controls_to_petrovich(
     )
     try:
         aircraft_client.flight_desired_state = _flight_desired_sample("m2", 1, "park")
-        time.sleep(0.1)
-    finally:
-        stop_event.set()
-        poll_thread.join(timeout=5.0)
-    assert not poll_thread.is_alive()
-    assert aircraft_client.cockpit_switch_writes == []
-
-
-# -- `sau_takeover_retry_until_sim` (debug fix, 2026-11-28, `plans/
-# flight-lift-vector/debug-2026-11-28-sau-take.md`): a persistently-
-# failing `read_args` call makes `belief.effector_engine.advance` give up
-# on `CONTROLS_TO_PETROVICH`'s run *permanently* (confirmed by
-# `test_effector_engine.py::test_e2_non_absolute_unknown_readback_skips_
-# with_warning` -- zero writes, no retry, once `EFFECTOR_CONDITION_
-# READBACK_WAIT_S` elapses). These tests drive that exact give-up through
-# the real poll loop, then confirm the new bounded retry recovers it --
-# and stays bounded (never fires past the window, never fires once the
-# handover has reversed). -------------------------------------------------
-
-
-def test_the_handover_retries_and_succeeds_after_an_initial_readback_timeout(
-    tmp_path: Path,
-) -> None:
-    aircraft_client, _runner, console, stop_event, poll_thread = (
-        _start_effector_poll_loop(
-            tmp_path, _effector_config_with_momentary_controls_to_petrovich_sequence()
-        )
-    )
-    try:
-        # The fixture's `raw_args` carries no "236" key -- a successful
-        # read would otherwise still resolve `self_raw` to `None`
-        # (unknown, same as a failed one) and skip forever regardless of
-        # `fail_read_args`. A *known*, mismatching value is what lets
-        # the retry's eventual successful read actually write.
-        aircraft_client.raw_args = {**aircraft_client.raw_args, "236": 0.0}
-        aircraft_client.fail_read_args = True
-        aircraft_client.flight_desired_state = _flight_desired_sample(
-            "taking", 1, "take"
-        )
-        assert _wait_for(lambda: console.flight_authority_state.mode_n == 1)
-        aircraft_client.flight_desired_state = _flight_desired_sample("m1", 2, "take")
-        # Wait for the first (failing) `read_args` attempt to actually
-        # register at sim=50.0 -- `read_first_attempt_sim` must be set
-        # *before* sim time advances, or the give-up window below would
-        # never actually elapse.
-        assert _wait_for(lambda: len(aircraft_client.read_args_calls) >= 1)
-
-        # Past `EFFECTOR_CONDITION_READBACK_WAIT_S` (5 s): the original
-        # run gives up permanently, with no write -- not a `_wait_for` on
-        # "no longer running": with `fail_read_args` still `True`, a
-        # give-up's own removal is followed, the same poll's retry
-        # check, by an immediate fresh re-fire (still within the
-        # window), which then sits retrying forever at this same frozen
-        # sim time, since this test does not advance it again before
-        # flipping `fail_read_args` below. The only property needed here
-        # is "no write has landed yet".
-        aircraft_client._telemetry["dcs_model_time_s"] = (
-            50.0 + EFFECTOR_CONDITION_READBACK_WAIT_S + 1.0
-        )
-        time.sleep(0.1)
-        assert aircraft_client.cockpit_switch_writes == [], (
-            "the original run must have given up with no write by now"
-        )
-
-        # Still inside the retry window -- once reads succeed
-        # again, the retry re-fires and the write lands.
-        aircraft_client.fail_read_args = False
-        assert _wait_for(
-            lambda: _MOMENTARY_SAU_WRITE in aircraft_client.cockpit_switch_writes
-        )
-        time.sleep(0.05)
-    finally:
-        stop_event.set()
-        poll_thread.join(timeout=5.0)
-    assert not poll_thread.is_alive()
-    assert aircraft_client.cockpit_switch_writes == [_MOMENTARY_SAU_WRITE], (
-        "a later re-fire, once the first write already landed, must be a "
-        "no-op (the implicit self-check sees the write via assumed_writes)"
-    )
-
-
-def test_the_retry_never_fires_once_its_own_window_has_elapsed(
-    tmp_path: Path,
-) -> None:
-    aircraft_client, runner, console, stop_event, poll_thread = (
-        _start_effector_poll_loop(
-            tmp_path, _effector_config_with_momentary_controls_to_petrovich_sequence()
-        )
-    )
-    try:
-        aircraft_client.fail_read_args = True
-        aircraft_client.flight_desired_state = _flight_desired_sample(
-            "taking", 1, "take"
-        )
-        assert _wait_for(lambda: console.flight_authority_state.mode_n == 1)
-        aircraft_client.flight_desired_state = _flight_desired_sample("m1", 2, "take")
-        assert _wait_for(lambda: len(aircraft_client.read_args_calls) >= 1)
-
-        # Past the whole retry window, reads still failing the
-        # entire time.
-        aircraft_client._telemetry["dcs_model_time_s"] = (
-            50.0 + body_module.SAU_TAKEOVER_RETRY_WINDOW_S + 1.0
-        )
-        assert _wait_for(lambda: runner.sau_takeover_retry_until_sim is None)
-
-        # Reads recover only now -- too late, the window already closed.
-        aircraft_client.fail_read_args = False
-        time.sleep(0.1)
-    finally:
-        stop_event.set()
-        poll_thread.join(timeout=5.0)
-    assert not poll_thread.is_alive()
-    assert aircraft_client.cockpit_switch_writes == []
-
-
-def test_the_retry_never_fires_once_the_handover_has_reversed(
-    tmp_path: Path,
-) -> None:
-    aircraft_client, runner, console, stop_event, poll_thread = (
-        _start_effector_poll_loop(
-            tmp_path, _effector_config_with_momentary_controls_to_petrovich_sequence()
-        )
-    )
-    try:
-        aircraft_client.fail_read_args = True
-        aircraft_client.flight_desired_state = _flight_desired_sample(
-            "taking", 1, "take"
-        )
-        assert _wait_for(lambda: console.flight_authority_state.mode_n == 1)
-        aircraft_client.flight_desired_state = _flight_desired_sample("m1", 2, "take")
-        assert _wait_for(lambda: len(aircraft_client.read_args_calls) >= 1)
-
-        aircraft_client._telemetry["dcs_model_time_s"] = (
-            50.0 + EFFECTOR_CONDITION_READBACK_WAIT_S + 1.0
-        )
-        # Not a `_wait_for` on "no longer running": with `fail_read_args`
-        # still `True`, a give-up's own removal from `runs` is followed,
-        # same poll's retry check, by an immediate fresh re-fire (still
-        # within the window) -- which then sits retrying forever at this
-        # same frozen sim time, since this test never advances it again.
-        # The only property this test needs before reversing the
-        # handover is "no write has landed yet".
-        time.sleep(0.1)
-        assert aircraft_client.cockpit_switch_writes == []
-
-        # Still inside the retry window, but the controls went back to
-        # the player before it fired again -- never press the SAU OFF
-        # buttons against the wrong mode.
-        aircraft_client.flight_desired_state = _flight_desired_sample(
-            "off", 3, "release"
-        )
-        assert _wait_for(lambda: console.flight_authority_state.fd_mode == "off")
-        assert _wait_for(lambda: runner.sau_takeover_retry_until_sim is None)
-
-        aircraft_client.fail_read_args = False
         time.sleep(0.1)
     finally:
         stop_event.set()

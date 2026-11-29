@@ -668,6 +668,10 @@ _FLIGHT_CONTROL_LIMITS_BOUNDS: dict[str, tuple[float, float]] = {
     "break_max_height_loss_m": (0.0, 1000.0),
     "vrs_ias_threshold_kmh": (0.0, 200.0),
     "vrs_max_descent_mps": (0.0, 50.0),
+    # Debug 2026-11-29 (sortie-3 batch) -- the VRS cap's own tighter
+    # inner tier, same key-for-key matching requirement.
+    "vrs_tight_ias_kmh": (0.0, 200.0),
+    "vrs_tight_max_descent_mps": (0.0, 50.0),
 }
 #: `/command/flight`'s own numeric fields -- same generous-sanity-bound
 #: posture as `_FLIGHT_CONTROL_LIMITS_BOUNDS` above.

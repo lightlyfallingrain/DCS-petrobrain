@@ -375,24 +375,23 @@ MISSION_START_RESOLVE_FALLBACK_S: Final[float] = tuning.real(
     status="judgement",
 )
 
-#: How long after Petrovich takes the controls (mode 1) the SAU-off
-#: handover keeps being re-fired every poll it is not already running.
-#: 60 s covers both flown failures (2026-11-28: the writes landed 39 s
-#: late in sortie 1, and none landed in 46 s in sortie 2), where the first
-#: cut of 10 s covered neither (`plans/flight-lift-vector/review-sau-
-#: take.md`). The cost of a longer window is only that a genuinely dead
-#: readback channel is retried longer -- each failed attempt still logs
-#: the engine's own give-up warning, so it is never silent. Why a single
-#: fire is not enough: `ConsolePerceptionRunner.sau_takeover_retry_until_
-#: sim`'s field docstring and `plans/flight-lift-vector/debug-2026-11-28-
-#: sau-take.md`. A stopgap until the readback failure itself is found.
-SAU_TAKEOVER_RETRY_WINDOW_S: Final[float] = tuning.real(
-    "body.SAU_TAKEOVER_RETRY_WINDOW_S",
-    60.0,
-    lo=5.0,
-    hi=120.0,
-    status="judgement",
-)
+#: **Removed 2026-11-29 (sortie-3 batch, `plans/flight-lift-vector/
+#: debug-2026-11-29-s3.md`, item 4)** -- `SAU_TAKEOVER_RETRY_WINDOW_S`/
+#: `ConsolePerceptionRunner.sau_takeover_retry_until_sim` used to re-fire
+#: `EffectorTrigger.CONTROLS_TO_PETROVICH` every poll for 60 s after a
+#: takeover, as a stopgap for what looked like a readback timeout
+#: silently skipping the SAU-off presses. The real cause (found this
+#: pass) was that the four channel buttons are MOMENTARY and the engine
+#: never released them -- the held-down arg read back as "already
+#: pressed" and was skipped, not timed out. Sortie 3 then showed the
+#: cost of the retry directly: a re-fire restarts the WHOLE trigger run
+#: from row 1, re-pressing every channel again -- "once per channel per
+#: take... no repeats" (user, 2026-11-29). Now that each press is
+#: followed by an explicit release (`controls-to-petrovich.md`/
+#: `controls-to-player.md`, `wait_s(0.5)` rows) and `blind_write` makes
+#: the press itself independent of the readback, a single fire is
+#: reliable on its own and the retry is both unnecessary and the thing
+#: causing repeats -- removed outright, not widened.
 
 #: How often body-layer re-sends its own process-start reset while
 #: unconfirmed (BL-16 sortie 2026-11-20, `docs/acceptance/
@@ -719,26 +718,9 @@ class ConsolePerceptionRunner:
     #: and mission-reset's re-run `__init__`.
     effector_state: EffectorRunState = field(default_factory=EffectorRunState)
 
-    #: BL-16 M4 debug fix, 2026-11-28 (`plans/flight-lift-vector/
-    #: debug-2026-11-28-sau-take.md`) -- the sim time up to which
-    #: `CONTROLS_TO_PETROVICH` should be re-fired every poll it is not
-    #: already running, or `None` when no takeover is currently pending
-    #: a retry. Set to `now_sim + SAU_TAKEOVER_RETRY_WINDOW_S` the poll
-    #: `controls_to_petrovich_edge` fires; cleared once the window
-    #: elapses or `fd_mode` leaves `"m1"` (the handover reversed; a
-    #: stale retry must never press the SAU OFF buttons after Petrovich
-    #: no longer has the controls). Exists because `belief.
-    #: effector_engine.advance`'s own one-shot read, per `EffectorTrigger`
-    #: run, gives up *permanently* (zero writes, no retry, confirmed by
-    #: `test_e2_non_absolute_unknown_readback_skips_with_warning`) once a
-    #: persistently-failing `read_args` call exceeds `EFFECTOR_CONDITION_
-    #: READBACK_WAIT_S` -- fine for a cosmetic switch, not for this
-    #: safety-stated handover (the whole point of M4 is that the SAU must
-    #: not keep fighting the law). A re-fire is a true no-op once the
-    #: original run already wrote (the implicit self-check skips a fresh
-    #: run's own rows silently against the now-correct cockpit state), so
-    #: this only ever helps the one case it exists for.
-    sau_takeover_retry_until_sim: float | None = None
+    #: **Removed 2026-11-29 (sortie-3 batch, item 4)** -- see the
+    #: comment left in place of `SAU_TAKEOVER_RETRY_WINDOW_S` above for
+    #: why the retry this field drove is gone, not merely unused.
 
     #: `plans/effector-sequences/plan.md` Stage 4, S4.5 -- the sim time
     #: the continuous feed's `watch_args` install was last (re)sent, or
@@ -6177,37 +6159,18 @@ def _run_crew_text_poll_loop(
                                 EffectorTrigger.CONTROLS_TO_PETROVICH,
                                 runner.last_t_sim,
                             )
-                            # Debug fix, 2026-11-28 (`plans/flight-lift-
-                            # vector/debug-2026-11-28-sau-take.md`) --
-                            # opens the bounded retry window
-                            # `ConsolePerceptionRunner.sau_takeover_
-                            # retry_until_sim`'s own docstring explains.
-                            runner.sau_takeover_retry_until_sim = (
-                                runner.last_t_sim + SAU_TAKEOVER_RETRY_WINDOW_S
-                            )
-                        elif runner.sau_takeover_retry_until_sim is not None:
-                            still_m1 = (
-                                crew_console.flight_authority_state.fd_mode == "m1"
-                            )
-                            window_open = (
-                                runner.last_t_sim < runner.sau_takeover_retry_until_sim
-                            )
-                            if still_m1 and window_open:
-                                if (
-                                    EffectorTrigger.CONTROLS_TO_PETROVICH
-                                    not in runner.effector_state.runs
-                                ):
-                                    runner.effector_state = fire_effector_trigger(
-                                        runner.effector_state,
-                                        EffectorTrigger.CONTROLS_TO_PETROVICH,
-                                        runner.last_t_sim,
-                                    )
-                            else:
-                                # Window elapsed, or the handover already
-                                # reversed (`fd_mode` left `"m1"`) -- never
-                                # re-fire a stale retry against the wrong
-                                # mode.
-                                runner.sau_takeover_retry_until_sim = None
+                            # Debug fix, 2026-11-28, RETRACTED 2026-11-29
+                            # (sortie-3 batch, item 4) -- this edge used
+                            # to also open a 60 s re-fire window
+                            # (`SAU_TAKEOVER_RETRY_WINDOW_S`). With each
+                            # channel press now followed by an explicit
+                            # release (`controls-to-petrovich.md`'s own
+                            # `wait_s(0.5)` rows) and `blind_write` making
+                            # the press independent of the readback, this
+                            # single fire is reliable on its own -- a
+                            # re-fire would now only ever re-press every
+                            # channel again, the "repeat" the user's own
+                            # direction rules out.
                         # U2's carried-value lines (section 3a's own
                         # speech order: mode-change lines first, then
                         # these) -- the m2->m1 unpark carry, first

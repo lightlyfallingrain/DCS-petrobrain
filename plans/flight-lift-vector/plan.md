@@ -4693,6 +4693,15 @@ feedback term is untouched either way — a developed sink still pulls a small, 
 toward "stop sinking further" regardless of pedal margin, which is what "no significant climb"
 permits, not "no correction of any kind."
 
+> **Superseded 2026-11-29 (sortie-3 batch — see "Sortie 3 fixes (2026-11-29)" below).** This
+> text's own `if pedal_low_speed_regime and a_ref_final > 0.0 then a_ref_final = a_ref_final *
+> pedal_margin_frac end` scaled EVERY positive upward demand below 60 km/h, linearly from zero
+> pedal — including altitude hold and sink arrest, not only a genuine commanded climb. Flown
+> directly into a floor-crossing sink at 30 km/h (sortie 3, C1). The limit is now scoped to a
+> commanded climb only (`state.climb_commanded`) and graded only near the physical stop
+> (`pedal_climb_margin_band_frac`), not linearly from zero — see the new section for the exact
+> replacement and the user's own answers.
+
 **Known, accepted tradeoff, not a new engineering gap**: in a genuinely extreme combination (an
 established high sink, a tight margin, and very low speed all at once), waiting for speed to build
 can still mean crossing the floor before the climb resumes — measured in the debugger's own probe.
@@ -4754,3 +4763,147 @@ plant to build the regression against without new modelling work.
 2. **The SAU hand-back channel-on presses' readback-timeout exposure** (open item 1 above) —
    answered "yes," scoped to H/K/T on only, `p_spuu_power` explicitly excluded.
 
+
+## Sortie 3 fixes (2026-11-29)
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
+game; "floor", "collective", "pedal", "terrain" and "SAU" below are simulated Mi-24P systems in a
+game, nothing here touches real hardware. Debug report:
+`plans/flight-lift-vector/debug-2026-11-29-s3.md`. Explore note:
+`explore-notes.md`, "Pedal limit applies to climbs only; VRS by speed; SAU press-and-release
+(user, 2026-11-29)" — the user's own answers are the spec. Branch `feature/bl16-lift-vector-law`,
+tip `bd4e00e9` (sortie 3's own flown code).
+
+**Item 1 — the pedal-margin climb limit is commanded-climb-only, and graded only near the stop.**
+Supersedes the "graded by pedal margin on every upward demand" text above (marked there). A new
+persistent flag, `state.climb_commanded` (set in `law_apply_goal` on a new `alt_m`, cleared by
+`law_update` once `in_band_altitude`), scopes the limit to the plain shaper's own positive demand
+while an actual commanded climb toward a higher goal is in progress — altitude hold, sink arrest
+under an unchanged goal, floor/terrain/routine-terrain protection and the pedal-ceiling ease all
+keep full authority unconditionally. The scaling itself (`climb_pedal_scale`) is 1.0 (no
+reduction) until the remaining pedal margin enters `pedal_climb_margin_band_frac` (0.1, new), then
+ramps linearly to 0 exactly at the stop — no longer linear from zero pedal. Also: `pedal_capped_
+low_speed` only pulls `h_ref` down to measured height while `state.climb_commanded` is true (the
+wind-up guard this was always for) — under a plain hold it no longer erases the hold error every
+frame, which is what let sortie 3's C1 sink continuously with no recovery ever demanded.
+
+**Item 2 — a second speed-up trigger, "cannot hold altitude," fires at any height.** Additive to
+the pre-existing height-margin trigger. "Cannot hold altitude" is read concretely: an established
+sink (`sink_now > 0`), the collective already fully committed (`collective_was_capped`), and the
+pedal genuinely pinned (`pedal_margin_frac <= pedal_truly_pinned_margin_frac`, 0.02 — tighter than
+item 1's own graded band). All three together push `v_ref` to the recovery speed regardless of
+height, for translational lift — the same floor the existing trigger uses.
+
+**Item 3 — VRS descent limit, two-tier, keyed on IAS.** User, verbatim: *"vortex ring protection
+on airspeed"* (confirming the keying, not ground speed) and *"4 m/s should be safe down to 25
+km/h, 2 m/s between 0-25 km/h. You can make it a gradual transition."* Two new wire fields,
+`vrs_tight_ias_kmh` (25.0) and `vrs_tight_max_descent_mps` (2.0), alongside the existing
+`vrs_ias_threshold_kmh`/`vrs_max_descent_mps`: unchanged (4.0) down to 25 km/h, then a linear taper
+to 2.0 at zero IAS. The IAS reading itself (`measured.ias_mps`) is now checked with `law_is_finite`
+(NaN and ±inf) plus a non-negative floor, not only the old hand-rolled NaN check — "sane values,
+always" applied to the one input a safety cap now reads directly.
+
+**Item 4 — SAU momentary buttons: press, hold 0.5 s, release, once, no repeats.** The effector
+engine was writing only `performClickableAction(cmd, 1.0)` — a press with no release — on a
+momentary button (`default_square_button`). The held-down arg then read back as "already
+pressed," which the debug pass had misdiagnosed as a readback timeout; the 60 s `SAU_TAKEOVER_
+RETRY_WINDOW_S` re-fire mechanism built against that misdiagnosis is **removed outright** (`body.py`),
+since it would now only ever repeat the whole press sequence against a trigger that already
+completed reliably. The real fix is in the sequence files themselves (`controls-to-petrovich.md`,
+`controls-to-player.md`): each momentary channel is now a press row, a `wait_s(0.5)` row and a
+release row — the existing `WaitRow`/`SwitchRow` sequence-engine machinery, the same production
+mechanism the "launch" voice command's own press-and-release demonstrated the shape of, not a new
+thread-based mechanism. `blind_write` stays set on every one of the eight momentary entries
+(H/K/T/B off, H/K/T on) — still needed for a genuine readback failure (not the misdiagnosed case),
+where an unknown readback would otherwise skip the row outright.
+
+### Tests (added this pass; full list in `debug-2026-11-29-s3.md`)
+
+- `TestSortie3C1AltitudeHoldFullAuthority` (aircraft-layer): a plain altitude hold at 30 km/h with
+  the pedal at 0.62/0.678 (inside the old linear band, outside the new graded one, and never a
+  commanded climb) arrests an induced sink and recovers to the goal — shown red on the pre-fix
+  universal scaling (ends ~81 m instead of recovering to 200 m), green after.
+- `TestPedalLowSpeedGradedClimb`/`TestAltitudeCannotBeHeldSpeedsUpAtAnyHeight` (aircraft-layer):
+  the climb-only scope (`climb_commanded` on/off), the graded-near-the-stop band, and the new
+  "truly pinned + sinking + collective capped" speed-up trigger, each isolated.
+- `TestVrsDescentCapTwoTier` (aircraft-layer): the 25 km/h boundary (still 4 m/s), zero IAS (2
+  m/s), the midpoint (3 m/s, confirming the transition is linear not a second step) — shown red on
+  the pre-fix single-tier cap, green after.
+- `test_momentary_sau_button_is_pressed_then_released_once_no_repeats` (body-layer): press lands
+  immediately, release only after the 0.5 s hold (sim time), and the run never repeats either
+  write on later polls.
+- Updated: `test_shipped_controls_to_petrovich_sequence_turns_every_sau_channel_off`/`..._player_
+  sequence_targets_the_sau_channels` now assert the press/wait/release row shape rather than one
+  row per channel.
+- Removed (premise retired along with the mechanism): the three `sau_takeover_retry_until_sim`
+  retry-window tests in `test_body.py`.
+
+### Decisions Requiring User Input
+
+None — items 1–4 are the user's own direction, given directly in `explore-notes.md`'s own
+section. Open question carried forward, not decided here: whether the SAU channel-on hand-back
+presses (`controls-to-player.md`) should also get `blind_write` revisited now that a release
+exists (not asked; flagging only).
+
+## BL-B146 — right-break wobble, and BL-B145 closed (2026-11-30)
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
+game; "pitch", "bank", "collective", "pedal" and "torque" below are simulated Mi-24P systems in a
+game, nothing here touches real hardware.
+
+**BL-B146 (pitch/bank wobble).** User, 2026-11-30, verbatim: *"Bank overshoot in a break is
+acceptable, it was not that significant. Wobble (especially pitch, but also bank) must be
+fixed."* So `break_max_bank_deg`/the turn-rate demand are UNCHANGED (no cap/retune) — this item is
+the oscillation alone.
+
+Root cause, found from `logs-2026-11-29/s4-break-*` (right break, t=45.2): `law_update`'s
+anti-windup gate (section H) shared ONE combined condition across both trim integrators —
+`phi_i` (bank) and `theta_i` (pitch) both froze whenever EITHER axis's own attitude error passed
+`trim_hold_attitude_err_deg` (10°). A break deliberately drives `phi_d` fast, so `|phi_d − bank|`
+routinely exceeds 10° for seconds at a time during roll-in/roll-out — and that alone froze
+`theta_i`, even when the pitch error itself was under a degree. Confirmed directly in the trace:
+`theta_i` sat pinned at a single value for 1–2 s stretches repeatedly through the whole break
+(e.g. frozen from t=45.81 to t=47.14 while pitch error ranged 0.08°–11.69°), leaving pitch with
+only the feed-forward/rate terms to hold it — matching the observed ±10° pitch swing about a
+`theta_d` that itself only drifts a few degrees. Fix: each axis's trim now holds on its OWN
+attitude error only (`phi_not_following`/`theta_not_following`, no longer one shared
+`attitude_not_following`).
+
+**Not closed by this alone: the right/left asymmetry** (pitch wobble ~3× larger to the right,
+sink −8.3 vs −6.2 m/s). The gate bug is symmetric between directions, so it cannot be the whole
+explanation. The toy-plant harness has no pitch/bank-to-torque coupling, so it cannot settle
+whether a real, DCS-side torque/rotor-direction effect (the asymmetry the user's own torque fact
+implies — "as collective increases, more right pedal is needed") accounts for the remainder — a
+re-flown right and left break is the real check, `#needs-flight` (`body-layer/ROADMAP/BL-B146.md`).
+
+**BL-B145 closed, off the same request.** User, 2026-11-30, verbatim: *"might want to add simple
+main-rotor torque mechanism, it is an essential part of helicopter flight controlling after
+all."* Added a shared toy-plant mechanism (`aircraft-layer/tests/test_flight_control_law.py`,
+`_TORQUE_COUPLING_LUA`): collective (`u_c`, up) drives a left yaw reaction, the right pedal
+(tail-rotor thrust) counters it, bounded by the real learned pedal ceiling the plant already
+clamps against — "more right pedal as collective rises" (user, 2026-11-20). A small lateral/roll
+side effect from tail-rotor thrust is included (`K_TAIL_ROLL`), default 0, unexercised by any
+test. First cut, unmeasured against a real torque-vs-collective curve (none exists) — qualitatively
+right-shaped only. Used to close `BL-B145`'s own open item (a yaw-coupled regression for the
+controllability-first mechanism): low and slow, pedal held near the cap, a commanded climb far
+above the entry height — collective stays small, and the real torque it now drives keeps yaw rate
+well short of a departure, the physical pedal never exceeds its own stop.
+
+**Consolidation flagged, not done.** This project's toy plants already carry two older, ad hoc
+torque stand-ins — `_SORTIE_TWO_REPLAY_DRIVER`'s own time-ramped `disturbance_accel` (never
+collective-driven) and the ball-only `k_yaw_from_collective_rate` coupling in
+`TestAmendmentProductionValuesTogether` — each backing an already-measured, passing test with
+numbers tied to its own plant. Migrating either to the new shared mechanism would change those
+tests' own numbers; left as follow-up rather than attempted in this pass.
+
+### Tests
+
+- `TestAntiWindupGatesAreNotSharedAcrossAxes` (aircraft-layer): a large, deliberately unrelated
+  bank error no longer freezes the pitch trim — shown red on the pre-fix shared gate, green after.
+- `TestTorqueCoupledControllabilityFirst` (aircraft-layer): closes `BL-B145` — see above.
+
+### Decisions Requiring User Input
+
+None for this section — the scope narrowing (bank overshoot acceptable, oscillation is the fix)
+and the torque-mechanism request are both the user's own direction, given directly mid-task. The
+right/left asymmetry is named as an open item above, not decided here — `#needs-flight`.

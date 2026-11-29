@@ -850,6 +850,22 @@ M.PROFILES["Mi-24P"] = {
     -- from pedal margin, only down to this fraction of its nominal
     -- rate. U25 (user, verbatim, 2026-11-28): "ship now".
     pedal_turn_rate_floor_frac = 0.3,
+
+    -- ---- Debug 2026-11-29 (sortie-3 batch, `plans/flight-lift-vector/
+    -- debug-2026-11-29-s3.md`, item 1/2) -- the commanded-climb-only
+    -- pedal-margin limit no longer bites linearly from zero pedal; it
+    -- is 1.0 (no reduction) until the margin enters this band near the
+    -- stop, then ramps to 0 exactly at the stop. User, verbatim: "2 -
+    -- accepted" (answering the main loop's own recommendation of
+    -- "within ~0.1 of it"). First cut, the card is where this gets
+    -- checked against a real, flown climb into the ceiling.
+    pedal_climb_margin_band_frac = 0.1,
+    -- Item 2 ("speed up ... at any height"): the speed-up trigger's own
+    -- "truly pinned" threshold -- deliberately tighter than the climb
+    -- band above (this is the last-resort case, not the graded taper),
+    -- so the speed-up only fires once there is genuinely nothing left
+    -- to give. First cut, unmeasured against a real flight.
+    pedal_truly_pinned_margin_frac = 0.02,
 }
 
 M.ACTIVE = M.PROFILES["Mi-24P"]

@@ -313,6 +313,13 @@ flight_profile = {
         pedal_no_height_margin_m = 5.0,
         pedal_recovery_speed_kmh = 60.0,
         pedal_turn_rate_floor_frac = 0.3,
+        -- Debug 2026-11-29 (sortie-3 batch, item 1/2) -- mirrors
+        -- `flight_profile.lua`. Referenced unconditionally by `law_
+        -- update` now (every step computes `climb_pedal_scale`), so
+        -- this mock needs both even though no scenario in this file
+        -- exercises the climb-only limit directly.
+        pedal_climb_margin_band_frac = 0.1,
+        pedal_truly_pinned_margin_frac = 0.02,
         rotor_rpm_warning_pct = 88.0,
         collective_ease_rate_near_rpm_warning = -0.3,
         retreating_blade_stall_margin_kmh = 20.0,

@@ -97,6 +97,10 @@ local LIMITS = {
     break_max_height_loss_m = 100.0,
     vrs_ias_threshold_kmh = 50.0,
     vrs_max_descent_mps = 4.0,
+    -- Debug 2026-11-29 (sortie-3 batch, item 3) -- the VRS cap's own
+    -- tighter inner tier; `law_update` reads both unconditionally now.
+    vrs_tight_ias_kmh = 25.0,
+    vrs_tight_max_descent_mps = 2.0,
 }
 """
 
@@ -266,6 +270,12 @@ local PROFILE = {
     terrain_ease_down_mps = 10.0,
     protective_accel_cap_mps2 = 5.0,
     protective_w_cap_mps = 12.0,
+    -- Debug 2026-11-29 (sortie-3 batch, item 1/2) -- the commanded-
+    -- climb-only pedal limit's own grading band, and the speed-up
+    -- trigger's own "truly pinned" threshold. Mirrors `flight_
+    -- profile.lua`'s own shipped defaults.
+    pedal_climb_margin_band_frac = 0.1,
+    pedal_truly_pinned_margin_frac = 0.02,
 }
 """
 
@@ -1120,6 +1130,60 @@ print(string.format("%.6f", min_w_ref))
         assert float(lines[0]) < -4.0 - 1e-6
 
 
+class TestVrsDescentCapTwoTier:
+    """Debug 2026-11-29 (sortie-3 batch, item 3, `debug-2026-11-29-s3.md`):
+    the VRS cap is two-tier, keyed on IAS -- `vrs_max_descent_mps` (4.0)
+    down to `vrs_tight_ias_kmh` (25.0), then a GRADUAL linear taper to
+    `vrs_tight_max_descent_mps` (2.0) at zero IAS. User, verbatim: "4
+    m/s should be safe down to 25 km/h, 2 m/s between 0-25 km/h. You
+    can make it a gradual transition." """
+
+    @staticmethod
+    def _min_w_ref_at(ias_kmh: float) -> float:
+        driver = """
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, nil, PROFILE)
+state.alt_goal_m = -10000.0
+local dt = 0.05
+local min_w_ref = 0.0
+for i = 1, 400 do
+    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
+    if state.w_ref < min_w_ref then min_w_ref = state.w_ref end
+end
+print(string.format("%.6f", min_w_ref))
+""".replace(
+            "{measured}",
+            _measured(h_m=500.0, ias_mps=ias_kmh / 3.6, v_t_mps=ias_kmh / 3.6),
+        )
+        lines = _run(driver)
+        return float(lines[0])
+
+    def test_at_the_tight_boundary_the_cap_is_still_4_mps(self) -> None:
+        """At exactly `vrs_tight_ias_kmh` (25 km/h) the taper's own
+        `tight_frac` is 1.0 -- the boundary is a continuous hand-off,
+        not a step."""
+        min_w_ref = self._min_w_ref_at(25.0)
+        assert abs(min_w_ref - (-4.0)) < 1e-6
+
+    def test_at_zero_ias_the_cap_is_2_mps(self) -> None:
+        """Hover (0 km/h IAS): the tightest tier applies in full."""
+        min_w_ref = self._min_w_ref_at(0.0)
+        assert abs(min_w_ref - (-2.0)) < 1e-6
+
+    def test_midway_through_the_tight_band_is_a_gradual_blend(self) -> None:
+        """12.5 km/h is exactly halfway between 0 and `vrs_tight_ias_
+        kmh` (25) -- the cap must sit halfway between 2.0 and 4.0 (3.0),
+        confirming the transition is linear, not a second step."""
+        min_w_ref = self._min_w_ref_at(12.5)
+        assert abs(min_w_ref - (-3.0)) < 1e-6
+
+    def test_between_the_tight_boundary_and_50_kmh_stays_at_4_mps(self) -> None:
+        """35 km/h -- above `vrs_tight_ias_kmh` (25) but still below
+        `vrs_ias_threshold_kmh` (50) -- is unaffected by the new tier."""
+        min_w_ref = self._min_w_ref_at(35.0)
+        assert abs(min_w_ref - (-4.0)) < 1e-6
+
+
 class TestClimbTakeoverStoppingHeight:
     """Decision 24: "Altitude goal = the stopping height... So a climb
     levels off where it naturally stops, rather than reversing back to
@@ -1779,12 +1843,22 @@ print(string.format("%.6f", next_state.v_ref))
 class TestPedalLowSpeedGradedClimb:
     """Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`,
     `[[BL-B144]]` refinement of whole-plan-check finding 2): "no
-    significant climb" below `pedal_recovery_speed_kmh` is graded by
-    `pedal_margin_frac`, not a binary on/off -- user, verbatim:
-    "Increase collective/climb slowly in hover. If there's enough
-    pedal authority available, we can climb. Maybe not as fast as
-    we'd like, but within limits of how much pedal authority is
-    available." """
+    significant climb" below `pedal_recovery_speed_kmh` is graded, not a
+    binary on/off -- user, verbatim: "Increase collective/climb slowly
+    in hover. If there's enough pedal authority available, we can
+    climb. Maybe not as fast as we'd like, but within limits of how
+    much pedal authority is available."
+
+    **Re-scoped 2026-11-29 (sortie-3 batch, `debug-2026-11-29-s3.md`,
+    items 1/2)**: this is now a COMMANDED-CLIMB-only limit (`state.
+    climb_commanded`, set here directly since these scenarios build
+    `state` by hand rather than through `law_apply_goal`), and the
+    grading no longer runs linearly from zero pedal -- it is a no-op
+    until the margin enters `pedal_climb_margin_band_frac` (0.1) of the
+    stop, then ramps to 0 exactly at the stop. `0.3` against the 0.678
+    ceiling (margin_frac ~= 0.5575, well outside the band) no longer
+    scales anything under the new design -- the partial-margin case
+    below uses a margin inside the band instead."""
 
     @staticmethod
     def _w_ref_after_one_step(*, pedal_total: float, ias_kmh: float) -> float:
@@ -1801,6 +1875,7 @@ local measured = {
 local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
 state.pedal_total = {pedal_total}
 state.alt_goal_m = 1000.0
+state.climb_commanded = true
 local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
 print(string.format("%.9f", next_state.w_ref))
 """
@@ -1808,27 +1883,45 @@ print(string.format("%.9f", next_state.w_ref))
         return float(lines[0])
 
     def test_full_pedal_margin_climbs_at_the_ordinary_rate(self) -> None:
-        """`pedal_total = 0` -> `pedal_margin_frac = 1.0` -> a no-op,
-        even though speed (20 km/h) is well below `pedal_recovery_
-        speed_kmh` (60)."""
+        """`pedal_total = 0` -> `pedal_margin_frac = 1.0`, well outside
+        the climb-limit band -> a no-op, even though speed (20 km/h) is
+        well below `pedal_recovery_speed_kmh` (60)."""
         w_ref = self._w_ref_after_one_step(pedal_total=0.0, ias_kmh=20.0)
         assert w_ref > 0.0
 
     def test_partial_pedal_margin_scales_the_climb_by_the_same_fraction(
         self,
     ) -> None:
-        """`pedal_total = 0.3` against a 0.678 ceiling (no write bias
-        here) -> `pedal_margin_frac = (0.678 - 0.3) / 0.678 ~= 0.5575`.
-        The climb at 20 km/h (below the recovery speed) must be scaled
-        by exactly that fraction relative to the full-margin case --
-        "not as fast as we'd like, but within limits of how much pedal
-        authority is available," not an all-or-nothing cutoff."""
+        """`pedal_total = 0.618` against a 0.678 ceiling (no write
+        bias here) -> an absolute gap of 0.06, deliberately OUTSIDE
+        `pedal_ceiling_margin` (0.05, section B's own "near the
+        ceiling" ease trigger -- a tighter gap re-engages `pedal_
+        binding` instead, a different mechanism this test does not
+        want) but still inside `pedal_climb_margin_band_frac` (0.1 of
+        the ceiling, ~= 0.0678 absolute here) -> `pedal_margin_frac =
+        0.06 / 0.678 ~= 0.0885`. The climb at 20 km/h (below the
+        recovery speed) must be scaled by exactly `margin_frac /
+        pedal_climb_margin_band_frac` (~= 0.885) relative to the full-
+        margin case -- "not as fast as we'd like, but within limits of
+        how much pedal authority is available," not an all-or-nothing
+        cutoff, and not linear all the way from zero pedal either (item
+        2, "accepted": bites only near the stop)."""
         w_ref_full_margin = self._w_ref_after_one_step(pedal_total=0.0, ias_kmh=20.0)
-        w_ref_partial = self._w_ref_after_one_step(pedal_total=0.3, ias_kmh=20.0)
-        expected_frac = (0.678 - 0.3) / 0.678
+        w_ref_partial = self._w_ref_after_one_step(pedal_total=0.618, ias_kmh=20.0)
+        margin_frac = (0.678 - 0.618) / 0.678
+        expected_scale = margin_frac / 0.1
         assert w_ref_partial > 0.0
         assert w_ref_partial < w_ref_full_margin
-        assert abs(w_ref_partial / w_ref_full_margin - expected_frac) < 1e-4
+        assert abs(w_ref_partial / w_ref_full_margin - expected_scale) < 1e-3
+
+    def test_well_clear_of_the_band_does_not_scale_at_all(self) -> None:
+        """`pedal_total = 0.3` (margin_frac ~= 0.5575) sits well outside
+        `pedal_climb_margin_band_frac` (0.1) -- the climb limit no
+        longer bites at all this far from the stop, superseding the
+        pre-sortie-3 linear-from-zero design."""
+        w_ref_full_margin = self._w_ref_after_one_step(pedal_total=0.0, ias_kmh=20.0)
+        w_ref_partial = self._w_ref_after_one_step(pedal_total=0.3, ias_kmh=20.0)
+        assert abs(w_ref_partial - w_ref_full_margin) < 1e-9
 
     def test_above_the_recovery_speed_the_same_margin_does_not_scale(self) -> None:
         """The same partial margin (0.3) no longer scales the climb
@@ -1839,6 +1932,37 @@ print(string.format("%.9f", next_state.w_ref))
             pedal_total=0.0, ias_kmh=100.0
         )
         assert abs(w_ref - w_ref_no_pedal_demand) < 1e-9
+
+    def test_without_a_commanded_climb_the_limit_never_applies(self) -> None:
+        """`debug-2026-11-29-s3.md` defect 1: a pinned pedal (margin_frac
+        inside the band) must not touch an ordinary altitude-hold/sink-
+        arrest demand -- only an actual commanded climb (`state.climb_
+        commanded`) is in scope. Same scenario as the partial-margin
+        test above, with `climb_commanded` left `false` (the `law_init_
+        at_take` default)."""
+        driver = f"""
+local measured = {
+            _measured(
+                h_m=500.0,
+                w_mps=0.0,
+                ias_mps=20.0 / 3.6,
+                v_t_mps=20.0 / 3.6,
+                pedal_ceiling_positive=0.678,
+            )
+        }
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+state.pedal_total = 0.618
+state.alt_goal_m = 1000.0
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(string.format("%.9f", next_state.w_ref))
+"""
+        lines = _run(driver)
+        w_ref_no_climb_commanded = float(lines[0])
+        w_ref_full_margin = self._w_ref_after_one_step(pedal_total=0.0, ias_kmh=20.0)
+        # `climb_commanded` was never set, so `law_update`'s own default
+        # (`false`) stands -- full authority, same as the full-margin
+        # case above.
+        assert abs(w_ref_no_climb_commanded - w_ref_full_margin) < 1e-9
 
 
 class TestPedalCeilingSpeedUp:
@@ -2065,7 +2189,15 @@ print(string.format("%.6f", next_state.w_ref))
         `floor_binding`/`terrain_binding` (level, no sink, no terrain) so this is
         the height-margin trigger alone, not entangled with the floor case
         `test_pedal_capped_low_speed_speeds_up_even_though_floor_is_binding`
-        already covers."""
+        already covers.
+
+        **Re-scoped 2026-11-29 (sortie-3 batch)**: the ordinary shaper's
+        own climb toward `alt_goal_m` (1000 m, far above the 42 m
+        entry) is now suppressed only while `state.climb_commanded` is
+        set -- this scenario pokes `alt_goal_m` directly rather than
+        going through `law_apply_goal`, so it sets the flag by hand to
+        mean exactly what a real "climb to 1000" command would have
+        set."""
         driver = f"""
 local measured = {
             _measured(
@@ -2080,6 +2212,7 @@ local measured = {
 local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
 state.pedal_total = 0.38
 state.alt_goal_m = 1000.0
+state.climb_commanded = true
 state.speed_goal_mps = 100.0 / 3.6
 state.v_ref = 0.0
 state.dv_ref = 0.0
@@ -2199,6 +2332,94 @@ print(string.format("%.6f;%.6f;%.6f;%.6f", max_collective_below_60, measured.ias
         assert final_kmh > 60.0
         # See docstring: known, accepted tradeoff -- not a safety bound.
         assert min_margin < 0.0
+
+
+class TestAltitudeCannotBeHeldSpeedsUpAtAnyHeight:
+    """Debug 2026-11-29 (sortie-3 batch, item 2, `debug-2026-11-29-s3.md`):
+    a SECOND, independent speed-up trigger -- "cannot hold altitude" is
+    an established sink (`sink_now > 0`) with the collective already
+    fully committed (`collective_was_capped`) AND the pedal genuinely
+    pinned (`pedal_margin_frac <= pedal_truly_pinned_margin_frac`,
+    0.02). Fires at ANY height, unlike the pre-existing height-margin
+    trigger (`TestPedalCeilingSpeedUp`)."""
+
+    def test_fires_well_above_the_floor_when_truly_pinned_and_sinking_with_collective_capped(
+        self,
+    ) -> None:
+        driver = f"""
+local measured = {
+            _measured(
+                h_m=500.0,
+                w_mps=-2.0,
+                pedal_ceiling_positive=0.678,
+            )
+        }
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+-- Genuinely pinned: margin_frac = (0.678 - 0.67) / 0.678 ~= 0.0118,
+-- inside `pedal_truly_pinned_margin_frac` (0.02).
+state.pedal_total = 0.67
+state.u_c = 1.0  -- `collective_was_capped`
+state.alt_goal_m = 1000.0
+state.speed_goal_mps = 100.0 / 3.6
+state.v_ref = 0.0
+state.dv_ref = 0.0
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(string.format("%.6f", next_state.v_ref))
+"""
+        lines = _run(driver)
+        assert float(lines[0]) >= (60.0 / 3.6) - 1e-6
+
+    def test_does_not_fire_when_not_actually_sinking(self) -> None:
+        """Pedal truly pinned and collective capped, but `measured.
+        w_mps = 0` (no established sink) -- `sink_now = 0`, so the
+        trigger must not fire (there is nothing to recover from yet)."""
+        driver = f"""
+local measured = {
+            _measured(
+                h_m=500.0,
+                w_mps=0.0,
+                pedal_ceiling_positive=0.678,
+            )
+        }
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+state.pedal_total = 0.67
+state.u_c = 1.0
+state.alt_goal_m = 1000.0
+state.speed_goal_mps = 10.0 / 3.6
+state.v_ref = 0.0
+state.dv_ref = 0.0
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(string.format("%.6f", next_state.v_ref))
+"""
+        lines = _run(driver)
+        assert float(lines[0]) <= (10.0 / 3.6) + 1e-6
+
+    def test_does_not_fire_when_the_pedal_has_margin_left(self) -> None:
+        """Sinking with collective capped, but `pedal_total = 0.3`
+        (margin_frac ~= 0.5575, nowhere near `pedal_truly_pinned_
+        margin_frac`) -- not genuinely pinned, so this trigger stays
+        out of it (the ordinary mechanisms, now with full authority
+        under item 1's own fix, are expected to handle it)."""
+        driver = f"""
+local measured = {
+            _measured(
+                h_m=500.0,
+                w_mps=-2.0,
+                pedal_ceiling_positive=0.678,
+            )
+        }
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+state.pedal_total = 0.3
+state.u_c = 1.0
+state.alt_goal_m = 1000.0
+state.speed_goal_mps = 10.0 / 3.6
+state.v_ref = 0.0
+state.dv_ref = 0.0
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(string.format("%.6f", next_state.v_ref))
+"""
+        lines = _run(driver)
+        assert float(lines[0]) <= (10.0 / 3.6) + 1e-6
 
 
 class TestPedalCeilingNeverCrossesTheRealFloor:
@@ -3246,6 +3467,41 @@ print(string.format("%.6f", measured.ias_mps))
         assert sign_changes <= 1
         assert max_overshoot <= 1.0
         assert abs(float(final_ias_s) - 150.0 / 3.6) < 1.0
+
+
+class TestAntiWindupGatesAreNotSharedAcrossAxes:
+    """Debug 2026-11-30 (`BL-B146`, `plans/flight-lift-vector/
+    debug-2026-11-29-s3.md`): found from the sortie 3 right-break
+    trace -- `theta_i` sat frozen for 1-2 s stretches throughout the
+    whole break even while the pitch error itself was under a degree,
+    because the single shared `attitude_not_following` gate also froze
+    on `phi_d` (the break's own fast-moving bank target) being far from
+    the real, lagging bank. Each axis's trim must hold on its own
+    attitude error only."""
+
+    def test_a_large_bank_error_alone_no_longer_freezes_the_pitch_trim(
+        self,
+    ) -> None:
+        driver = f"""
+local measured = {_measured(bank_deg=0.0, pitch_deg=0.0, ias_mps=150.0 / 3.6, v_t_mps=152.0 / 3.6)}
+-- A deliberately wrong `a_f` reading forces a non-zero `e_f` (so `d_
+-- theta_i` is non-zero and a freeze is actually observable, rather
+-- than a true "nothing to integrate" no-op that would pass either way).
+measured.a_f = 5.0
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+-- A break's own fast bank target, far from the level bank measured
+-- above (diff = 25 deg, past `trim_hold_attitude_err_deg` = 10) --
+-- the pitch axis has NOTHING wrong with it at this instant.
+state.phi_d = 25.0
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(string.format("%.9f", state.theta_i))
+print(string.format("%.9f", next_state.theta_i))
+"""
+        lines = _run(driver)
+        theta_i_before, theta_i_after = (float(x) for x in lines)
+        # The pitch trim integrator must have actually moved -- a large,
+        # UNRELATED bank error must not freeze it.
+        assert abs(theta_i_after - theta_i_before) > 1e-6
 
 
 class TestCombinedThetaDClamp:
@@ -4481,6 +4737,161 @@ class TestSortieTwoReplay:
         # real, sustained closed-loop disturbance -- the physical pedal
         # never exceeds the real stop it is clamped against.
         assert max_pedal_after <= 0.678 + 1e-6
+
+
+#: Shared simple main-rotor torque mechanism (user, 2026-11-30, verbatim:
+#: "might want to add simple main-rotor torque mechanism, it is an
+#: essential part of helicopter flight controlling after all"). First cut,
+#: qualitatively right-shaped only -- no sortie/hand-flown torque-vs-
+#: collective curve exists to fit coefficients against (`aircraft-layer/
+#: research/2026-11-28-mi24p-hand-flown-trim-and-transitions.md` covers
+#: hover trim, not torque). **Consolidation note, not done here**: this
+#: project's toy plants already carry two ad hoc, per-test torque stand-
+#: ins -- `_SORTIE_TWO_REPLAY_DRIVER`'s own time-RAMPED `disturbance_
+#: accel` (never collective-driven) and `TestAmendmentProductionValuesTogether`'s
+#: ball-only `k_yaw_from_collective_rate` coupling -- each backs an
+#: already-measured, passing test with numbers tied to its own plant;
+#: swapping either to this shared mechanism would change those numbers
+#: and is flagged as follow-up, not attempted in this pass. This shared
+#: version is used only by new tests below.
+#:
+#: Shape: more collective (`u_c`, up = positive) -> more main-rotor
+#: torque -> a LEFT yaw reaction (`K_TORQUE_COLLECTIVE`); the right pedal
+#: (tail-rotor thrust) counters it -- "as collective increases, more
+#: right pedal is needed" (user, 2026-11-20) -- itself bounded by the
+#: LEARNED pedal ceiling the plant clamps against (`pedal_physical`, the
+#: same physical/post-bias value `_SORTIE_TWO_REPLAY_DRIVER` already
+#: derives), not the raw law output. An optional, OFF-by-default tail-
+#: rotor-thrust -> roll side effect (`K_TAIL_ROLL`) is included for
+#: completeness; no test below exercises it.
+_TORQUE_COUPLING_LUA = """
+local K_TORQUE_COLLECTIVE = 25.0
+local K_PEDAL_TAIL = 60.0
+local K_TAIL_ROLL = 0.0
+local function torque_yaw_accel(u_c, pedal_physical)
+    return -K_TORQUE_COLLECTIVE * math.max(0.0, u_c) + K_PEDAL_TAIL * pedal_physical
+end
+local function torque_roll_accel(pedal_physical)
+    return K_TAIL_ROLL * pedal_physical
+end
+"""
+
+#: `[[BL-B145]]`'s own open item: a full yaw-coupled regression for the
+#: controllability-first mechanism (`debug-2026-11-29.md`'s open item 2)
+#: -- "this pass's own toy-plant test shows collective/torque stays small
+#: while pedal-capped+slow, which is what keeps any yaw demand small, but
+#: does not itself drive the yaw channel to show it stays controlled."
+#: This closes it: the SAME coupled bank/yaw/sideslip plant `_SORTIE_TWO_
+#: REPLAY_DRIVER` establishes, with the torque mechanism above replacing
+#: the time-ramped disturbance -- collective itself now drives the yaw
+#: disturbance, so if the controllability-first mechanism (item 1/2 of
+#: `debug-2026-11-29-s3.md`) keeps collective small while pedal-capped and
+#: slow, the yaw channel it feeds is observed directly, not inferred.
+_TORQUE_COUPLED_PEDAL_CAP_DRIVER = (
+    _TORQUE_COUPLING_LUA
+    + """
+local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
+
+local dt = 0.05
+local psi, yaw_rate = 0.0, 0.0
+
+local measured = {
+    pitch_deg = 0.0, bank_deg = 0.0, psi_deg = psi,
+    ias_mps = 20.0 / 3.6, v_t_mps = 20.0 / 3.6 + 2.0,
+    w_mps = 0.0, h_m = 500.0, asl_m = 500.0,
+    p_deg_s = 0.0, q_deg_s = 0.0, r_deg_s = 0.0,
+    rotor_rpm_pct = 100.0, engine_rpm_pct = 100.0,
+    collective_enabled = true, ball = 0.0,
+    a_f = 0.0, a_r = 0.0, a_u = 0.0, phi_bar = 0.0,
+    v_g = 20.0 / 3.6, v_g_f = 20.0 / 3.6, v_g_r = 0.0, lambda = 0.0,
+    pedal_ceiling_positive = 0.678, pedal_ceiling_negative = -0.678,
+    write_bias_pedals = 0.32,
+}
+local trim_collective = 0.2
+local state = flight_control.law_init_at_take(
+    measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = trim_collective }, nil, PROFILE)
+state = flight_control.law_apply_goal(state, { heading_deg = 0.0 }, LIMITS, PROFILE)
+-- A commanded climb (`climb_commanded` true), far above the entry
+-- height -- this is the mechanism item 1 scopes the pedal-margin limit
+-- to, exercised here with a real collective-driven torque reaction
+-- instead of an inferred "collective stayed small" proxy.
+state = flight_control.law_apply_goal(state, { alt_m = 1000.0, alt_ref = "agl" }, LIMITS, PROFILE)
+
+local plant_w_gain, plant_w_damping = 15.0, 0.2
+local k_weathervane = 0.00006
+local k_yaw_damp_plant = 0.3
+
+local max_abs_yaw_rate, max_pedal_physical, max_u_c = 0.0, 0.0, 0.0
+for i = 1, {n_steps} do
+    -- Sustained near-ceiling demand, re-forced every step (`state.
+    -- pedal_total`, not `measured.pedal_total` -- the law reads the
+    -- former; same technique `TestPedalCeilingNeverCrossesTheRealFloor`/
+    -- `test_toy_plant_collective_stays_near_trim_while_slow_then_climbs_
+    -- once_sped_up` already use).
+    state.pedal_total = 0.65
+    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
+    local outputs = flight_control.law_outputs(state, measured, PROFILE)
+
+    local pedal_intended_physical = outputs.pedals + 0.32
+    local pedal_physical = math.max(-0.678, math.min(0.678, pedal_intended_physical))
+
+    -- Real height response to collective (the plant this test's own
+    -- claim -- "collective stays small, so the yaw it drives stays
+    -- small" -- is measured against), same gains `_LV2_FLOOR_
+    -- INTEGRATED_DRIVER`/the graded-climb closed-loop tests use.
+    local w_dot = plant_w_gain * (outputs.collective - trim_collective)
+    measured.w_mps = measured.w_mps + w_dot * dt
+    measured.h_m = measured.h_m + measured.w_mps * dt
+    measured.asl_m = measured.h_m
+
+    local aoss_deg = 0.0  -- no lateral plant here -- yaw alone, straight ahead
+
+    local yaw_accel = torque_yaw_accel(outputs.collective, pedal_physical)
+        + k_weathervane * (measured.ias_mps * measured.ias_mps) * aoss_deg
+        - k_yaw_damp_plant * yaw_rate
+    yaw_rate = yaw_rate + yaw_accel * dt
+    psi = (psi + yaw_rate * dt) % 360.0
+
+    measured.psi_deg = psi
+    measured.r_deg_s, measured.psi_dot_deg_s = yaw_rate, yaw_rate
+
+    if math.abs(yaw_rate) > max_abs_yaw_rate then max_abs_yaw_rate = math.abs(yaw_rate) end
+    if math.abs(pedal_physical) > max_pedal_physical then max_pedal_physical = math.abs(pedal_physical) end
+    if outputs.collective > max_u_c then max_u_c = outputs.collective end
+end
+print(string.format("%.6f %.6f %.6f", max_abs_yaw_rate, max_pedal_physical, max_u_c))
+""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA))
+)
+
+
+class TestTorqueCoupledControllabilityFirst:
+    """Closes `BL-B145` (`debug-2026-11-29.md` open item 2): low and
+    slow (20 km/h), pedal held at 0.65/0.678 (near the stop), a
+    commanded climb far above the entry height (`climb_commanded`
+    true, well clear of any floor) -- exactly `TestPedalLowSpeedGraded
+    Climb`'s own scenario class, now with collective driving a REAL
+    torque-to-yaw reaction (`_TORQUE_COUPLING_LUA`) instead of an
+    inferred "collective stayed small" proxy."""
+
+    def test_yaw_stays_bounded_while_pedal_capped_and_slow(self) -> None:
+        driver = _TORQUE_COUPLED_PEDAL_CAP_DRIVER.replace("{n_steps}", "600")
+        lines = _run(driver)
+        max_abs_yaw_rate, max_pedal_physical, max_u_c = (
+            float(x) for x in lines[0].split()
+        )
+        # Controllability-first (speed-up before climb) keeps collective
+        # from surging while pedal-capped and slow -- the same bound
+        # `test_toy_plant_collective_stays_near_trim_while_slow_then_
+        # speeds_up` establishes -- so the torque it drives stays small
+        # enough for the pedal/weathervane/damper to hold yaw rate well
+        # short of a departure (a genuine loss of yaw control in this
+        # plant reaches the tens of deg/s, `TestLv3RunawayToyPlant`'s own
+        # >30 deg sideslip gate's rate-of-change counterpart).
+        assert max_u_c < 0.4
+        assert max_abs_yaw_rate < 15.0
+        # The physical pedal never exceeds the real stop it is clamped
+        # against, even while fighting the added torque.
+        assert max_pedal_physical <= 0.678 + 1e-6
 
 
 class TestLv3AboveBlendTopUnchanged:
@@ -6387,6 +6798,77 @@ class TestLV2ReworkRealAircraftNeverCrossesTheFloor:
             init_w_mps=init_w_mps,
         )
         assert result.min_margin >= min_expected_margin
+
+
+class TestSortie3C1AltitudeHoldFullAuthority:
+    """Debug 2026-11-29 (sortie-3 batch, item 1, `debug-2026-11-29-s3.md`):
+    reproduces flight 2's C1 -- a plain altitude HOLD at 30 km/h with
+    the pedal sitting at (not committed to) 0.62 against a 0.678
+    ceiling (margin_frac ~= 0.0855 -- inside the old, now-superseded
+    linear-from-zero band, but a HOLD, not a commanded climb). Before
+    this fix, the universal scaling (the day-of debug pass's own "every
+    upward demand below 60 km/h") cut the recovery and the aircraft
+    sank through the floor (`h_ref` went 99 -> 23 m in the real
+    sortie); after, altitude hold has full authority regardless of
+    pedal margin and the induced sink is arrested well clear of the
+    floor."""
+
+    _DRIVER = """
+local measured = {measured}
+local trim_collective = 0.2
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = trim_collective }, nil, PROFILE)
+state = flight_control.law_apply_goal(state, { alt_m = {entry_h}, alt_ref = "agl" }, LIMITS, PROFILE)
+local dt = 0.05
+local plant_w_gain = 15.0
+local plant_w_damping = 0.1
+local prev_w = measured.w_mps
+local min_h = measured.h_m
+for i = 1, {steps} do
+    -- Pedal held near, but not past, the ceiling every frame -- same
+    -- re-forcing technique `TestPedalCeilingNeverCrossesTheRealFloor`
+    -- uses, matching sortie 3's own 0.62/0.678 reading (absolute gap
+    -- 0.058, outside `pedal_ceiling_margin` (0.05) so section B's ease
+    -- never engages either -- isolates the climb-only limit alone).
+    state.pedal_total = 0.62
+    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
+    local outputs = flight_control.law_outputs(state, measured, PROFILE)
+    local w_dot = plant_w_gain * (outputs.collective - trim_collective) - plant_w_damping * measured.w_mps
+    measured.w_mps = measured.w_mps + w_dot * dt
+    measured.h_m = measured.h_m + measured.w_mps * dt
+    measured.asl_m = measured.h_m
+    measured.a_u = (measured.w_mps - prev_w) / dt
+    prev_w = measured.w_mps
+    if measured.h_m < min_h then min_h = measured.h_m end
+end
+print(string.format("%.6f;%.6f", min_h, measured.h_m))
+"""
+
+    def test_hold_at_30kmh_with_pedal_near_but_not_at_ceiling_arrests_an_induced_sink(
+        self,
+    ) -> None:
+        driver = (
+            self._DRIVER.replace("{entry_h}", "200.0")
+            .replace("{steps}", "1500")
+            .replace(
+                "{measured}",
+                _measured(
+                    h_m=200.0,
+                    asl_m=200.0,
+                    ias_mps=30.0 / 3.6,
+                    v_t_mps=30.0 / 3.6,
+                    w_mps=-3.0,
+                    pedal_ceiling_positive=0.678,
+                ),
+            )
+        )
+        lines = _run(driver)
+        min_h, final_h = (float(x) for x in lines[0].split(";"))
+        # Full authority: the hold recovers to within a few metres of
+        # the goal, and never free-falls through `LIMITS.floor_agl_m`
+        # (40.0, `_LIMITS_FLOOR_AGL_M`) -- the pre-fix defect sank
+        # through it (see the plan's debug report).
+        assert min_h > _LIMITS_FLOOR_AGL_M
+        assert abs(final_h - 200.0) < 10.0
 
 
 class TestFloorProtectionGeneralCase:

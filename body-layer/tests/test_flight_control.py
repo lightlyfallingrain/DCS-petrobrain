@@ -428,6 +428,8 @@ class TestWireHelpers:
             "break_max_height_loss_m",
             "vrs_ias_threshold_kmh",
             "vrs_max_descent_mps",
+            "vrs_tight_ias_kmh",
+            "vrs_tight_max_descent_mps",
         ):
             assert key in limits
             assert isinstance(limits[key], float)
