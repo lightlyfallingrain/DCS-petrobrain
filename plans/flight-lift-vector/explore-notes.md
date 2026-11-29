@@ -675,4 +675,24 @@ So:
   `c = AGL goal`, and keeps the routine caps (`alt_accel_cap_mps2`, the schedule).
 - U21's "clear the commanded AGL height" is kept as a routine behaviour, no longer a protective one.
 
+## Pedal capped: speed first, then climb (user, verbatim, 2026-11-29)
+
+Context: the whole-plan check (`alignment.md`, "Whole-plan check — 2026-11-29") found that the
+low-speed yaw speed-up (section C, to 60 km/h) is not gated against `terrain_binding` /
+`floor_binding`. So "speed up" and "climb hard" could act together low over the ground.
+
+> *"in state where pedal is capped and therefore acceleration is needed, there can be no
+> significant climb before sufficient (50-60 km/h) forward speed is achieved. Commanding a climb
+> would add collective when right pedal is already capped leading into uncontrollable left yaw and
+> loss of control."*
+
+So, as an application of "aircraft limits and controllability first":
+
+- **While the right pedal is capped below ~50–60 km/h forward speed, controllability wins.** The
+  speed-up runs. No demand (terrain, floor, commanded climb, or recovery) may add significant
+  collective until that speed is reached.
+- **Climb comes after speed.** Once forward speed gives pedal authority back, the climb demand
+  resumes.
+- **Why:** more collective means more torque. With the right pedal already at its stop, the left
+  yaw cannot be held.
 
