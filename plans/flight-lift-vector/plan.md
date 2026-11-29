@@ -3542,6 +3542,11 @@ from fresh points (received within `terrain_max_age_s`): along-nose distance `d_
 the AGL goal, U21), current altitude `A = measured.asl_m`, ground speed along the nose `V_f =
 measured.v_g_f`:
 
+> **Superseded 2026-11-29** ("U21 revised, sane-values bound, controllability-first" below): this
+> one formula split into two — ground avoidance (`c = F_eff` only, uncapped-but-sane) and the AGL-
+> goal terrain-following U21 named (`c = AGL goal`, now routine/capped). The description below is
+> the pre-revision design; read it with that split in mind.
+
 - Only points with `d_i > 0`, and only when `V_f ≥ terrain_min_speed_mps`: at hover and in a pedal
   turn nothing ahead is urgent, so nothing lifts him and the height does not pump as the nose sweeps
   (E8). Backward flight is not covered (the grid is ahead only; Risks).
@@ -3855,8 +3860,12 @@ lift at low speed.
   the user).
 - **The governor's lead and the lead time are first cuts**; too small a governor lead lets the
   shortfall vanish and speed stop giving early, too large lets the reference wind up.
-- **The AGL shaper's frame mismatch (finding 2) remains for goals above the floor** unless U21 is
-  yes; the plan does not re-frame the shaper (a larger change to flown behaviour than M3 needs).
+- **The AGL shaper's frame mismatch (finding 2) remains for goals above the floor** unless the
+  routine altitude hold also looks ahead, which the 2026-11-29 revision gives it — see "U21
+  revised (2026-11-29)" below. (Debug 2026-11-29, `debug-2026-11-29.md`: this line read backwards
+  after that revision — U21 is not a yes/no the plan still carries; it names which mechanism now
+  does the looking-ahead.) The plan does not re-frame the shaper itself (a larger change to flown
+  behaviour than M3 needs).
 
 ### Second-order effect
 
@@ -3891,7 +3900,9 @@ recommended. I'll update the deploy script."*
 - **U20: ease-down cap 10 m/s** (not the recommended 5), and the slow-speed limits still apply on
   top — Decision 31's VRS guard (below 50 km/h, 4 m/s down) is not loosened by it.
 - **U21: yes** (as recommended) — the look-ahead clears the commanded AGL height (`c = AGL goal`);
-  barometric goals get the 50 m floor only.
+  barometric goals get the 50 m floor only. **SUPERSEDED by "U21 revised, sane-values bound,
+  controllability-first" (2026-11-29):** this one mechanism split into ground avoidance (`c =
+  F_eff` only, uncapped-but-sane) and the AGL-goal case named here (kept, now routine/capped).
 - **U22: speed gives for every climb, not terrain climbs only** (not the recommended "no"). If the
   climb rate is not available at the current speed, the speed reference yields (down to U19's
   floor) for an ordinary commanded climb too — the governor's lead is not zero for ordinary climbs.
@@ -4547,4 +4558,136 @@ two unit-spaces, shared justification).
   already need and adds no new trigger surface; why: leaving a named expectation unanswered when the
   mechanism to answer it is nearly free is worse than the small risk of an untested first-cut
   constant (`pedal_turn_rate_floor_frac`), which the card's row 5 watches directly.
+
+## U21 revised, sane-values bound, controllability-first (2026-11-29)
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
+game; "floor", "collective", "pedal" and "terrain" below are simulated Mi-24P systems in a game,
+nothing here touches real hardware. Debugger pass, `plans/flight-lift-vector/debug-2026-11-29.md`
+has the full root-cause/evidence account; this section records the plan-level amendment it
+produced, each item traced to the user's own words. Branch `fix/bl16-flight-epoch-bound` (pushed as
+`feature/bl16-lift-vector-law`), tip `de083993`.
+
+**U21 revised — ground avoidance is ground avoidance.** `explore-notes.md`, "Ground avoidance is
+ground avoidance — U21 revised" (answer "a"). The look-ahead's clearance height `c` used to be
+`F_eff` *or the commanded AGL height* (U21 = yes, above) for the SAME uncapped, "needed means
+needed" mechanism — which let an ordinary altitude-goal step, or a break's own deliberate height
+give, read as a ground-avoidance emergency (sortie 1's 19→72 m/s ramp sinking under an unchanged
+goal; sortie 2's 88.8 m/s jump on an ordinary climb command, both on flat terrain). The fix splits
+U21's one formula into two mechanisms:
+
+- **Ground avoidance (protective)**: `c = F_eff` only, compared against the ground beneath the
+  aircraft now (`ground_asl + F_eff`, which cancels to a pure terrain-elevation test — the
+  commanded altitude goal never enters it). This is what feeds the uncapped-but-sane
+  `terrain_binding` branch, ranked below aircraft limits/controllability but above the routine
+  profile.
+- **AGL-goal terrain-following (U21's original purpose)**: `c = ` the commanded AGL height,
+  compared against `goal_asl` as before — kept, but now explicitly ROUTINE: folded into `a_ref_h`
+  at the ordinary `alt_accel_cap_mps2`/speed-schedule cap, never the uncapped branch. "Altitude
+  100" still climbs early for rising ground, within routine limits — U21's own "altitude 100... up
+  a 10% slope... stays near 60, not far above" (L3769/3811) still holds, now for the right reason.
+
+**The M3 Risks line "the AGL shaper's frame mismatch (finding 2) remains for goals above the floor
+unless U21 is yes" (above, §Risks & unknowns) reads backwards after this** — fixed in place: it is
+not a yes/no the plan still carries, it names which of the two mechanisms above now does the
+looking-ahead.
+
+**Sane values, always (root `CLAUDE.md`).** The U21 fix alone does not bound the *magnitude* once a
+genuine ground/floor demand fires — "needed means needed" removing the comfort cap left no ceiling
+at all before the sortie's own 1458 m/s² / 59–89 m/s figures (plan-aligner, `alignment.md`,
+"Whole-plan check — 2026-11-29", Findings 1–2). Two new `flight_profile.lua` constants bound the
+uncapped branches (`floor_binding`, `terrain_binding`) to a physically plausible first cut, applied
+to `a_ref_final` and to `w_ref` itself:
+
+| constant | first cut | role |
+|---|---|---|
+| `protective_accel_cap_mps2` | 5.0 | reuses the measured value of the superseded (never-shipped) `floor_binding_accel_cap_mps2` — 5x the ordinary comfort cap, shown to close the −8/−10 m/s established-sink cases to <0.5 m residual |
+| `protective_w_cap_mps` | 12.0 | a notch above `terrain_ease_down_mps` (10.0), this law's own existing "fast but sane" figure for the opposite (descending) direction |
+
+Re-measured (debugger probe, not reasoned about): the power governor's own one-frame lag
+(`w_ref_lead_max_mps`, designed against a *capped* reference) no longer produces any visible
+reversal once the reference itself is sane — confirmed in both a realistic established-sink
+scenario and a deliberately extreme one (70 m/−10 m/s and 42 m/−15 m/s entries); collective moves
+gradually in both, no full-up-then-full-down flip. This closes `alignment.md`'s Finding 2 as a
+consequence of Finding 1's own fix, not a separate change.
+
+**Section C (speed-up) is not gated behind `terrain_binding`/`floor_binding`.** `alignment.md`'s
+own finding 2 suggested gating it the same way section B's ease is gated; the user's answer
+(`explore-notes.md`, "Pedal capped: speed first, then climb") inverts this instead:
+
+> "in state where pedal is capped and therefore acceleration is needed, there can be no significant
+> climb before sufficient (50-60 km/h) forward speed is achieved. Commanding a climb would add
+> collective when right pedal is already capped leading into uncontrollable left yaw and loss of
+> control."
+
+So **controllability ranks above the protective need** (root `CLAUDE.md`'s own order): below
+`pedal_recovery_speed_kmh` (60, U24) with the pedal near its ceiling, the speed-up runs
+*regardless* of `terrain_binding`/`floor_binding` — it is what makes the climb they are asking for
+safe to deliver once speed is up — and a new suppression (`pedal_capped_low_speed`, the same gate
+generalised past section C's own height-margin-only condition) still decides whether the speed-up
+fires and whether `h_ref` must follow measured (the wind-up guard). This is the one place in the
+law where an otherwise-winning, genuinely-uncapped protective demand is still reduced.
+
+**Refined the same day, `[[BL-B144]]`** (said about the later hover "move up" case, but the
+principle is this mechanism's own): *"Increase collective/climb slowly in hover. If there's enough
+pedal authority available, we can climb. Maybe not as fast as we'd like, but within limits of how
+much pedal authority is available."* So "no significant climb" is not a binary cutoff at `pedal_
+near_ceiling` — it is the climb (positive) portion of `a_ref_final` scaled by `pedal_margin_frac`
+(already computed for section C's own turn-rate scaling, E8), applied whenever `ias_kmh <
+pedal_recovery_speed_kmh`, regardless of `pedal_near_ceiling`:
+
+```
+if pedal_low_speed_regime and a_ref_final > 0.0 then
+    a_ref_final = a_ref_final * pedal_margin_frac
+end
+```
+
+A negative (descend/ease) demand passes through **unscaled** — pedal authority is never the
+limiting factor for reducing collective, only for adding it. `margin_frac = 0` (at the physical
+stop) reduces to the old binary "no climb at all"; `margin_frac = 1` (full margin) is a no-op, so
+an ample-margin low-speed climb (hover "move up" with no yaw disturbance) is unaffected — measured
+directly: at a pedal command 0.3 short of a 0.678 ceiling (`margin_frac ≈ 0.5575`), the climb at
+20 km/h is scaled by exactly that fraction relative to the full-margin case, and the same margin
+no longer scales anything once speed passes 60 km/h. The downstream `a_u_d`'s own `k_vs_error`
+feedback term is untouched either way — a developed sink still pulls a small, bounded correction
+toward "stop sinking further" regardless of pedal margin, which is what "no significant climb"
+permits, not "no correction of any kind."
+
+**Known, accepted tradeoff, not a new engineering gap**: in a genuinely extreme combination (an
+established high sink, a tight margin, and very low speed all at once), waiting for speed to build
+can still mean crossing the floor before the climb resumes — measured in the debugger's own probe.
+This is accepted per the user's own words above (losing anti-torque authority is worse than a
+continued, stable descent), the same "genuine physical limit" class U26 already accepts, not
+something this fix tries to close further.
+
+### Tests (added by the debug pass; full list and measured numbers in `debug-2026-11-29.md`)
+
+- Ground-only terrain gate: flat terrain produces no demand regardless of an altitude-goal step or
+  a break's own sink; a real ridge still produces a bounded, sane one.
+- Routine AGL-goal terrain-following: an upslope under a held AGL goal still climbs early, capped
+  at the ordinary comfort rate, never the uncapped branch.
+- `floor_binding`/`terrain_binding` magnitude: bounded to `protective_accel_cap_mps2`/
+  `protective_w_cap_mps`, both in a direct one-step check and the existing closed-loop floor-never-
+  crossed suite (re-measured at the new 40° break bank, below).
+- Section C unconditional vs. `floor_binding`: the speed-up still fires while `floor_binding` is
+  true and the pedal is capped+slow; `w_ref` stays at or below 0 until speed crosses the recovery
+  threshold, then the climb resumes.
+- Toy-plant, controllability-first: collective stays near trim while slow and pedal-capped despite
+  an established sink and a floor demand present; climbs once past the recovery speed.
+- Graded climb (`[[BL-B144]]`): full pedal margin climbs at the ordinary rate even below the
+  recovery speed; a partial margin scales the climb by exactly `pedal_margin_frac`; the same
+  margin stops scaling anything once speed crosses the recovery threshold.
+- SAU-off `blind_write`: the four channel-off presses (H/K/T/B) write even on an unknown or a
+  stale-matching readback — "regardless of readback or earlier state."
+- `decide_pedal_binding_speech` stays silent above `PEDAL_BINDING_SPEECH_MAX_KMH` (80, mirroring
+  `lambda_forward_kmh`) and when speed is unknown; still speaks on a genuine low-speed rising edge.
+
+### Decisions Requiring User Input
+
+None — U21's revision, the sane-values bound, and the controllability-first priority are all the
+user's own direction, given directly to the debugger mid-task (see `debug-2026-11-29.md`). The one
+open item is named there as a question, not decided here: whether a full yaw-coupled regression
+(collective capped + a developing sideslip, the counterpart to `_SORTIE_TWO_REPLAY_DRIVER`) is
+worth building as a follow-up, since this pass only showed collective/torque stays small while
+capped, not that the yaw channel itself was driven and stayed controlled.
 

@@ -1172,6 +1172,27 @@ local function law_update(state, dt, measured, limits, profile)
     end
     local pedal_near_ceiling =
         math.abs(pedal_physical_last) >= (pedal_ceiling_for_last - profile.pedal_ceiling_margin)
+    -- Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`,
+    -- whole-plan-check finding 2; user's own answer, `explore-notes.md`
+    -- "Pedal capped: speed first, then climb", then refined the same
+    -- day against the hover "move up" case, `BL-B144`, verbatim:
+    -- "Increase collective/climb slowly in hover. If there's enough
+    -- pedal authority available, we can climb. Maybe not as fast as
+    -- we'd like, but within limits of how much pedal authority is
+    -- available"): below `pedal_recovery_speed_kmh` (60 km/h, the same
+    -- speed section C already recovers toward), how much climb is
+    -- allowed is GRADED by `pedal_margin_frac` (already computed
+    -- above, 0 at the physical stop, 1 with full margin), not a binary
+    -- cutoff at `pedal_near_ceiling` -- "at the cap: none [the climb-
+    -- scaling below reaches 0], and the speed-up applies" is still
+    -- true as the `margin_frac -> 0` limit of the same formula. `pedal_
+    -- capped_low_speed` (near-ceiling AND low-speed) stays its own,
+    -- narrower flag for the two places that still want a hard edge:
+    -- section C's speed-up trigger (a drastic action, reserved for
+    -- genuinely tight margin, further down) and the `h_ref`-follow/
+    -- wind-up guard below.
+    local pedal_low_speed_regime = ias_kmh < profile.pedal_recovery_speed_kmh
+    local pedal_capped_low_speed = pedal_near_ceiling and pedal_low_speed_regime
 
     -- Step 1: heading/turn-rate shaper (section B, kept).
     local r_max = law_turn_rate_at_bank(limits.max_turn_bank_deg, measured.v_t_mps)
@@ -1609,6 +1630,30 @@ local function law_update(state, dt, measured, limits, profile)
             next_state.dbg_a_ref_pedal = a_ref_pedal
         end
     end
+    -- Debug 2026-11-29 (whole-plan-check finding 2, user's own answer
+    -- "Pedal capped: speed first, then climb", refined by `BL-B144`
+    -- -- see `pedal_low_speed_regime`'s own comment above for the
+    -- refinement's exact words): applied LAST, after every contender
+    -- above (ordinary, routine terrain-follow, floor/ground
+    -- protective, pedal-ceiling ease) has already combined into `a_
+    -- ref_final` -- "no significant climb" is read as the climb
+    -- (POSITIVE, collective-adding) portion scaled by `pedal_margin_
+    -- frac`, the fraction of pedal authority actually remaining, not a
+    -- flat cutoff; a negative (descend/ease) demand still passes
+    -- through UNSCALED, since that reduces collective and torque,
+    -- never adds them, so pedal authority is never the limiting factor
+    -- for it. `margin_frac = 0` (at the physical stop) reduces this to
+    -- the same "no climb at all" the binary version gave; `margin_frac
+    -- = 1` (full margin) is a no-op, so an ample-margin low-speed climb
+    -- (hover "move up" with no yaw disturbance) is unaffected. This is
+    -- deliberately the one place in the law where a genuinely
+    -- uncapped, otherwise-winning protective demand (`floor_binding`/
+    -- `terrain_binding`) can still be reduced -- "aircraft limits and
+    -- controllability first," ranked above the protective need, exactly
+    -- as root `CLAUDE.md`'s "Sane values, always" orders them.
+    if pedal_low_speed_regime and a_ref_final > 0.0 then
+        a_ref_final = a_ref_final * pedal_margin_frac
+    end
     next_state.w_ref = state.w_ref + a_ref_final * dt
     -- Debug 2026-11-29 (defect 2, "sane values, always"): belt-and-
     -- suspenders bound on the reference itself, not only on the
@@ -1673,8 +1718,14 @@ local function law_update(state, dt, measured, limits, profile)
     -- same frame-trap reason U21 originally needed `h_ref` to follow
     -- measured on an upslope -- it is a tracking-correctness fix, not
     -- the ground/floor safety override (`a_u_d`, further down, still
-    -- keys only on `terrain_binding`/`floor_binding`).
-    if terrain_binding or floor_binding or pedal_binding or terrain_routine_binding then
+    -- keys only on `terrain_binding`/`floor_binding`). `pedal_capped_
+    -- low_speed` joins for the same reason: while it is suppressing a
+    -- climb that would otherwise be winding up, `h_ref` must not run
+    -- ahead of measured either, so the climb does not snap back the
+    -- instant speed is regained.
+    if terrain_binding or floor_binding or pedal_binding or terrain_routine_binding
+        or pedal_capped_low_speed
+    then
         next_state.h_ref = measured.h_m
     else
         next_state.h_ref = state.h_ref + next_state.w_ref * dt
@@ -1739,8 +1790,28 @@ local function law_update(state, dt, measured, limits, profile)
     -- reusing M3's). Once the trigger clears, the ordinary shaper above
     -- pulls `v_ref` back down through its own S-curve -- no extra code
     -- to resume.
-    if pedal_near_ceiling and a_ref_h > 0.0
-        and measured.h_m <= (f_eff + profile.pedal_no_height_margin_m)
+    --
+    -- Debug 2026-11-29 (plan-aligner, "Whole-plan check -- 2026-11-29",
+    -- finding 2, then overridden by the user's own answer, `explore-
+    -- notes.md` "Pedal capped: speed first, then climb", verbatim:
+    -- *"in state where pedal is capped and therefore acceleration is
+    -- needed, there can be no significant climb before sufficient
+    -- (50-60 km/h) forward speed is achieved. Commanding a climb
+    -- would add collective when right pedal is already capped
+    -- leading into uncontrollable left yaw and loss of control."*):
+    -- NOT gated behind `terrain_binding`/`floor_binding` -- the
+    -- opposite of the finding's own suggestion. Controllability ranks
+    -- ABOVE the protective need here (root `CLAUDE.md`'s own order,
+    -- "aircraft limits and controllability first, then the
+    -- protective need"), so the speed-up must run even while ground/
+    -- floor safety is asking for climb -- it is what MAKES that climb
+    -- safe to deliver once speed is up. `pedal_capped_low_speed`
+    -- below (same gate, generalised past this trigger's own height-
+    -- margin condition to cover a terrain/floor climb too) is what
+    -- actually suppresses the climb demand while this holds.
+    if pedal_capped_low_speed
+        or (pedal_near_ceiling and a_ref_h > 0.0
+            and measured.h_m <= (f_eff + profile.pedal_no_height_margin_m))
     then
         local recovery_mps = math.min(state.speed_goal_mps, profile.pedal_recovery_speed_kmh / 3.6)
         next_state.v_ref = math.max(next_state.v_ref, recovery_mps)

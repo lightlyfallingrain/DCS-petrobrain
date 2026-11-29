@@ -131,6 +131,22 @@ _COVERED_BUTTON = EffectorDef(
     shape="default_blue_cover",
 )
 
+#: Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`,
+#: defect 4) -- a non-absolute, `blind_write` shape (a momentary button
+#: whose own arg is the click pulse, not a persisted state): used by
+#: the "writes regardless of readback" tests, the opposite fixture to
+#: `_COVERED_BUTTON` above.
+_BLIND_BUTTON = EffectorDef(
+    name="blind_button",
+    source_element="BLIND-BUTTON-PTR",
+    device=10,
+    cmd=3007,
+    arg=236,
+    values={"on": 1.0, "off": 0.0},
+    shape="default_square_button",
+    blind_write=True,
+)
+
 _REGISTRY = {
     "missile_power": _MISSILE_POWER,
     "cplr_distr": _CPLR_DISTR,
@@ -139,6 +155,7 @@ _REGISTRY = {
     "observ": _OBSERV,
     "weapon_safety": _WEAPON_SAFETY,
     "covered_button": _COVERED_BUTTON,
+    "blind_button": _BLIND_BUTTON,
 }
 
 _TAKEOFF_ROWS = (
@@ -549,6 +566,81 @@ def test_e2_non_absolute_unknown_readback_skips_with_warning() -> None:
 
     assert client.writes == []
     assert EffectorTrigger.OBSERV_ON not in state.runs
+
+
+def test_blind_write_writes_even_on_unknown_readback() -> None:
+    """Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`,
+    defect 4) -- the opposite of the test above: `_BLIND_BUTTON` is a
+    non-absolute shape too, but `blind_write=True` means an unknown
+    self-check readback does not skip the write -- the 2026-11-29
+    sortie's own second take, where a readback timeout silently
+    dropped all four SAU channel-off presses. The snapshot fetch
+    itself (shared with the condition/self-check machinery, not
+    something `blind_write` bypasses) still waits out `EFFECTOR_
+    CONDITION_READBACK_WAIT_S` before treating the arg as unknown --
+    `blind_write`'s job is that, once it does, the row still WRITES
+    instead of skipping, same two-`advance`-call shape as the "never a
+    blind write" test above."""
+    client = _FakeAircraftClient()
+    client.fail_reads = True
+    sequences = {
+        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
+            EffectorTrigger.OBSERV_ON,
+            (
+                SwitchRow(
+                    condition=None,
+                    effector="blind_button",
+                    value="on",
+                    petrovich_says="",
+                    comment="",
+                ),
+            ),
+        )
+    }
+    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
+
+    state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
+    assert client.writes == []  # still waiting on the snapshot
+    state = advance(
+        state,
+        EFFECTOR_CONDITION_READBACK_WAIT_S + 1.0,
+        _client(client),
+        sequences,
+        _REGISTRY,
+    )
+
+    assert client.writes == [(10, 3007, 1.0)]
+    assert state.commanded_values == {"blind_button": "on"}
+    assert EffectorTrigger.OBSERV_ON not in state.runs
+
+
+def test_blind_write_writes_even_when_already_matching() -> None:
+    """`blind_write` skips the "already matches" self-check too, not
+    only the unknown-readback case -- "regardless of readback OR
+    earlier state" (user, 2026-11-29)."""
+    client = _FakeAircraftClient()
+    client.read_values = {236: 1.0}  # already "on" -- an ordinary
+    # self-check would report `self_matched` and never write.
+    sequences = {
+        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
+            EffectorTrigger.OBSERV_ON,
+            (
+                SwitchRow(
+                    condition=None,
+                    effector="blind_button",
+                    value="on",
+                    petrovich_says="",
+                    comment="",
+                ),
+            ),
+        )
+    }
+    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
+
+    state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
+
+    assert client.writes == [(10, 3007, 1.0)]
+    assert state.commanded_values == {"blind_button": "on"}
 
 
 def test_explicit_condition_known_false_skips_immediately_no_wait() -> None:

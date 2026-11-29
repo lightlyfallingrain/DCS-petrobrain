@@ -108,8 +108,15 @@ values = { on = 1.0, off = 0.0 }
 [effectors.p_sau_b_channel_off]
 source_element = "SAU-B-OFF-PTR"    # arg 254
 values = { on = 1.0, off = 0.0 }
+blind_write = true
 # The altitude channel's own OFF button -- same momentary OFF-button
-# shape as p_sau_h_channel_off below.
+# shape as p_sau_h_channel_off below. `blind_write` (debug 2026-11-29,
+# `plans/flight-lift-vector/debug-2026-11-29.md`, defect 4): user,
+# verbatim, "at every take SAU off needs to be sent for every SAU
+# channel" -- a failed/stale readback must never skip this press (the
+# 2026-11-29 sortie's own second take, where a readback timeout skipped
+# all four OFF buttons and only the stops-off toggle, `p_spuu_power`,
+# an `absolute_write` shape, still fired).
 
 [effectors.p_sau_h_channel_on]
 source_element = "SAU-H-ON-PTR"    # arg 237
@@ -138,19 +145,25 @@ values = { on = 1.0, off = 0.0 }
 [effectors.p_sau_h_channel_off]
 source_element = "SAU-H-OFF-PTR"    # arg 236
 values = { on = 1.0, off = 0.0 }
+blind_write = true
 # The H channel's own OFF button (`[[BL-16]]` M4, 2026-11-28) -- a
 # separate momentary button from p_sau_h_channel_on above, not the
 # same switch's "off" position; pressing it is what actually turns the
 # H channel off. Same momentary shape and same unverified repeat-press
-# question as p_sau_h_channel_on.
+# question as p_sau_h_channel_on. `blind_write`: same debug-2026-11-29
+# fix as `p_sau_b_channel_off` above.
 
 [effectors.p_sau_k_channel_off]
 source_element = "SAU-K-OFF-PTR"    # arg 242
 values = { on = 1.0, off = 0.0 }
-# Same OFF-button shape as p_sau_h_channel_off above.
+blind_write = true
+# Same OFF-button shape, and same debug-2026-11-29 `blind_write` fix,
+# as p_sau_h_channel_off above.
 
 [effectors.p_sau_t_channel_off]
 source_element = "SAU-T-OFF-PTR"    # arg 248
 values = { on = 1.0, off = 0.0 }
-# Same OFF-button shape as p_sau_h_channel_off above.
+blind_write = true
+# Same OFF-button shape, and same debug-2026-11-29 `blind_write` fix,
+# as p_sau_h_channel_off above.
 

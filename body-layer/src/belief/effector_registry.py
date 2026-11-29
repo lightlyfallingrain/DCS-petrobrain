@@ -108,6 +108,25 @@ class EffectorDef:
     values: dict[str, float]
     shape: str
     unverified: bool = False
+    #: Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`,
+    #: defect 4): a per-entry opt-in, curated-file-only (default
+    #: `False`, so every existing entry is unaffected), that skips BOTH
+    #: the implicit self-check (R12) and the "unknown readback" skip
+    #: below -- writes every fire, regardless of the effector's current
+    #: or unresolved readback. Deliberately NOT the same thing as
+    #: `absolute_write` (which still self-checks, and only widens for a
+    #: shape *confirmed live* as an absolute set, plan S4.3's own
+    #: standard): `blind_write` is for a momentary button whose own arg
+    #: is the click pulse, not a persisted state -- there is no "lands
+    #: the wrong way" risk a self-check could protect against, so a
+    #: failed/stale readback blocking the press (as happened to `p_sau_
+    #: h/k/t_channel_off` at a take, 2026-11-29 sortie) is pure cost with
+    #: no safety benefit. The author of a curated entry states this
+    #: directly rather than this module inferring it from `shape`, since
+    #: inferring it would have the same "confirmed live" bar `absolute_
+    #: write`/`_ABSOLUTE_WRITE_SHAPES` already sets and this fix is not
+    #: that kind of confirmation.
+    blind_write: bool = False
 
     @property
     def absolute_write(self) -> bool:
@@ -243,6 +262,14 @@ def _resolve_entry(
             reason=f"'unverified' must be a bool, got {unverified!r}",
         )
 
+    blind_write = entry.get("blind_write", False)
+    if not isinstance(blind_write, bool):
+        return RegistryError(
+            scope="entry",
+            name=name,
+            reason=f"'blind_write' must be a bool, got {blind_write!r}",
+        )
+
     return EffectorDef(
         name=name,
         source_element=source_element,
@@ -252,6 +279,7 @@ def _resolve_entry(
         values=resolved_values,
         shape=shape,
         unverified=unverified,
+        blind_write=blind_write,
     )
 
 

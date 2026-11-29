@@ -118,6 +118,42 @@ def test_unverified_flag_carried_through(tmp_path: Path) -> None:
     assert registry["observ"].unverified is False
 
 
+def test_blind_write_flag_carried_through(tmp_path: Path) -> None:
+    """Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`,
+    defect 4) -- `blind_write` defaults `False` and is carried through
+    like `unverified` above."""
+    curated = _write(
+        tmp_path / "curated.toml",
+        _GOOD_CURATED.replace(
+            "[effectors.missile_power]",
+            "[effectors.missile_power]\nblind_write = true",
+        ),
+    )
+    raw = _write(tmp_path / "raw.toml", _GOOD_RAW_DUMP)
+
+    registry, errors = load_registry(raw, curated)
+
+    assert errors == []
+    assert registry["missile_power"].blind_write is True
+    assert registry["observ"].blind_write is False
+
+
+def test_blind_write_must_be_a_bool(tmp_path: Path) -> None:
+    curated = _write(
+        tmp_path / "curated.toml",
+        _GOOD_CURATED.replace(
+            "[effectors.missile_power]",
+            '[effectors.missile_power]\nblind_write = "yes"',
+        ),
+    )
+    raw = _write(tmp_path / "raw.toml", _GOOD_RAW_DUMP)
+
+    registry, errors = load_registry(raw, curated)
+
+    assert "missile_power" not in registry
+    assert any(e.name == "missile_power" for e in errors)
+
+
 def test_unresolved_source_element_drops_only_that_entry(tmp_path: Path) -> None:
     curated = _write(
         tmp_path / "curated.toml",

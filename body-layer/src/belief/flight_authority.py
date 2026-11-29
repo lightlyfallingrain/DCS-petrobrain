@@ -61,6 +61,26 @@ FLIGHT_REQUEST_ACCEPT_WINDOW_S: Final[float] = tuning.real(
 #: urgent; a mode change the player caused is silent").
 _SILENT_OFF_CAUSES: frozenset[str] = frozenset({"release", "stop", "reset"})
 
+#: Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`,
+#: defect 3): the speed above which `decide_pedal_binding_speech` stays
+#: silent on a `pedal_binding` rising edge -- the sortie spoke "Unable
+#: to maintain hover." twice at ~188 km/h cruise, a regime the low-
+#: speed yaw authority amendment was never meant to run in (user: "3 -
+#: nothing" when asked what Petrovich should say at the pedal stop at
+#: cruise). Mirrors `flight_profile.lua`'s own `lambda_forward_kmh`
+#: (80.0) -- the existing boundary that amendment's section A already
+#: uses for "the hover/low-speed regime" -- reused here as the value,
+#: not re-derived, since body-layer has no direct read of the Lua
+#: profile and `FlightControlState` carries `measured_speed` (km/h,
+#: `fc_measured_speed`) rather than the Lua-side `lambda` itself.
+PEDAL_BINDING_SPEECH_MAX_KMH: Final[float] = tuning.real(
+    "belief.flight_authority.PEDAL_BINDING_SPEECH_MAX_KMH",
+    80.0,
+    lo=20.0,
+    hi=150.0,
+    status="judgement",
+)
+
 
 def _as_optional_str(value: object) -> str | None:
     if not isinstance(value, str):
@@ -256,11 +276,27 @@ def decide_pedal_binding_speech(
     flight_speech`'s line is -- it does not pre-empt whatever else is
     queued.
 
+    Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`,
+    defect 3): the sortie spoke this line twice at ~188 km/h cruise, a
+    regime `pedal_binding` (near-ceiling, no height to spare) was never
+    meant to run in -- the user's own answer, on what Petrovich should
+    say when the pedal hits the stop at cruise, was "nothing". Gated on
+    `new.measured_speed` (`fc_measured_speed`, km/h) against
+    `PEDAL_BINDING_SPEECH_MAX_KMH` -- the existing hover/low-speed-
+    regime boundary this amendment's own `lambda_forward_kmh` already
+    names, reused as a value rather than a second cutoff invented here
+    (see that constant's own docstring). `None` (no telemetry yet) is
+    read the same "unknown is the safe default" way as a missing
+    sample below -- silence, not a guess at whether this is the low-
+    speed regime.
+
     `None` on either side (no sample yet, same "nothing to compare
     against" posture `decide_flight_speech` has for `mode_n`) is "no
     edge to observe," not a rising edge -- `bool(None) is False` would
     otherwise read a `None -> True` first sample as a real edge."""
     if prev.pedal_binding is None or new.pedal_binding is None:
+        return None
+    if new.measured_speed is None or new.measured_speed >= PEDAL_BINDING_SPEECH_MAX_KMH:
         return None
     if not prev.pedal_binding and new.pedal_binding:
         return FlightAuthorityDecision(says="Unable to maintain hover.", urgent=False)

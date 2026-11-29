@@ -503,30 +503,37 @@ def _execute_switch_row(
         if not satisfied:
             return _RowOutcome("condition_unresolved")
 
-    # R12: the implicit self-check -- is this target's own effector
-    # already at the value this row/request would write?
-    self_raw = _effective_value(
-        effector_def.arg, snapshot, snapshot_sim, assumed_writes
-    )
-    if self_raw is not None and _matches(effector_def, self_raw, value_name):
-        # `[[BL-B119]]`: found already in position still counts as
-        # completing (pilot decision -- the line confirms the state is
-        # as commanded either way).
-        return _RowOutcome(
-            "self_matched", spoken=_speak_text(says_text) if says_text else None
+    # Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`,
+    # defect 4): `blind_write` skips the self-check entirely -- neither
+    # the "already matches" short-circuit below nor the "unknown
+    # readback" skip applies, so this row writes unconditionally, every
+    # fire. See `EffectorDef.blind_write`'s own docstring for why this
+    # is safe for the momentary-button shapes it is used on.
+    if not effector_def.blind_write:
+        # R12: the implicit self-check -- is this target's own effector
+        # already at the value this row/request would write?
+        self_raw = _effective_value(
+            effector_def.arg, snapshot, snapshot_sim, assumed_writes
         )
-    if self_raw is None and not effector_def.absolute_write:
-        # Never a blind write on an unverified-absolute shape -- a
-        # toggle/press could land the wrong way with no information to
-        # go on.
-        logger.warning(
-            "effector %r (arg %d, shape %r) has no readback; skipping "
-            "(never a blind write on an unconfirmed-absolute shape)",
-            effector_def.name,
-            effector_def.arg,
-            effector_def.shape,
-        )
-        return _RowOutcome("unknown_readback")
+        if self_raw is not None and _matches(effector_def, self_raw, value_name):
+            # `[[BL-B119]]`: found already in position still counts as
+            # completing (pilot decision -- the line confirms the state is
+            # as commanded either way).
+            return _RowOutcome(
+                "self_matched", spoken=_speak_text(says_text) if says_text else None
+            )
+        if self_raw is None and not effector_def.absolute_write:
+            # Never a blind write on an unverified-absolute shape -- a
+            # toggle/press could land the wrong way with no information to
+            # go on.
+            logger.warning(
+                "effector %r (arg %d, shape %r) has no readback; skipping "
+                "(never a blind write on an unconfirmed-absolute shape)",
+                effector_def.name,
+                effector_def.arg,
+                effector_def.shape,
+            )
+            return _RowOutcome("unknown_readback")
 
     if effector_def.name in failed_effectors:
         # D9: a write to this same effector already failed this poll (an

@@ -20,6 +20,7 @@ import pytest
 from aircraft_client import AircraftLayerClient
 from belief.flight_authority import (
     FLIGHT_REQUEST_ACCEPT_WINDOW_S,
+    PEDAL_BINDING_SPEECH_MAX_KMH,
     FlightAuthorityState,
     PendingFlightReadback,
     PendingTake,
@@ -290,12 +291,39 @@ class TestDecidePedalBindingSpeech:
         assert decide_pedal_binding_speech(prev, new) is None
 
     def test_a_rising_edge_speaks_the_line_not_urgent(self) -> None:
-        prev = FlightControlState(pedal_binding=False)
-        new = FlightControlState(pedal_binding=True)
+        prev = FlightControlState(pedal_binding=False, measured_speed=20.0)
+        new = FlightControlState(pedal_binding=True, measured_speed=20.0)
         decision = decide_pedal_binding_speech(prev, new)
         assert decision is not None
         assert decision.says == "Unable to maintain hover."
         assert decision.urgent is False
+
+    def test_a_rising_edge_at_cruise_speed_is_silent(self) -> None:
+        """Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-
+        29.md`, defect 3): the sortie spoke this line twice at
+        ~188 km/h cruise -- the user's own answer was "nothing"."""
+        prev = FlightControlState(pedal_binding=False, measured_speed=188.0)
+        new = FlightControlState(pedal_binding=True, measured_speed=188.0)
+        assert decide_pedal_binding_speech(prev, new) is None
+
+    def test_a_rising_edge_with_no_measured_speed_is_silent(self) -> None:
+        """Unknown speed is the safe default -- silence, not a guess at
+        whether this is the low-speed regime the line is scoped to."""
+        prev = FlightControlState(pedal_binding=False, measured_speed=None)
+        new = FlightControlState(pedal_binding=True, measured_speed=None)
+        assert decide_pedal_binding_speech(prev, new) is None
+
+    def test_a_rising_edge_right_at_the_threshold_is_silent(self) -> None:
+        """`>=` excludes the boundary itself -- `PEDAL_BINDING_SPEECH_
+        MAX_KMH` is where the low-speed regime ENDS, not a value still
+        inside it."""
+        prev = FlightControlState(
+            pedal_binding=False, measured_speed=PEDAL_BINDING_SPEECH_MAX_KMH
+        )
+        new = FlightControlState(
+            pedal_binding=True, measured_speed=PEDAL_BINDING_SPEECH_MAX_KMH
+        )
+        assert decide_pedal_binding_speech(prev, new) is None
 
 
 class TestControlsToPlayerEdge:
