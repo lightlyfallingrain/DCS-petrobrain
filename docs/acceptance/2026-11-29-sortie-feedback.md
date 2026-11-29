@@ -157,3 +157,39 @@ the pilot gets the controls back. Recommended yes. **User, verbatim:** *"yes"*
 **SAU, second take (t=70.1):** only `device 19 cmd 3010 value 0` (stops off) was sent, no SAU
 H/K/T off, although the release at t=61 had sent H/K/T on. Either the readback saw them
 already off, or the take skipped them. The user's PASS may refer to the first take.
+
+## Sortie 3 — re-fly card after the fix batch (user's words, verbatim)
+
+Branch flown: `feature/bl16-lift-vector-law` @ `bd4e00e9` (flight code final). Card:
+https://claude.ai/artifact/Gr5e3whH5tefWkWiyvqaQ6 (v2, source `2026-11-29-bl16-refly-card.md`).
+Logs: `logs-2026-11-29/s3-aircraft_layer_debug.log`, `s3-aircraft_layer_flight_trace.log` (two
+flights in the one trace).
+
+> Test flying the fixes:
+>
+> * D1 - PASS
+> * D2 - PASS. Right break is wobbly, but fix that later.
+> * A1 - FAIL.  The first write works on SAU channels, subsequent ones do not work or are not
+>   attempted
+> * B1, B2 - PASS
+> * C1 - FAIL. does not hold altitude, gets into slow descend near 50 km/h and ever more descent at
+>   slower speeds. Will crash. See flight 2.
+> * C2 - unable to test, unable to maintain hover due to C1
+>
+> * slow speed (<60km/h)descend - FAIL, descended way past vertical speed limit and entered vortex
+>   ring state. End of first flight in log
+
+### Reading (main loop, before analysis)
+
+- **Passed:** D1 (the climb), D2 (the right break, though "wobbly" and deferred: "fix that
+  later"), B1, B2.
+- **A1:** only the first SAU write lands. Later takes or hand-backs either send nothing or send
+  presses that do nothing.
+- **C1:** altitude is not held below ~50 km/h, and the descent grows as speed drops. C2 could not
+  be tested because of it.
+- **Below 60 km/h the descent goes far past the vertical-speed limit (VRS guard ≤ 4 m/s) and
+  into vortex ring state.**
+
+## Sortie 3 — log analysis
+
+(pending)
