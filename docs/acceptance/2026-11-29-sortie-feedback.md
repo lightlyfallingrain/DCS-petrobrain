@@ -190,6 +190,57 @@ flights in the one trace).
 - **Below 60 km/h the descent goes far past the vertical-speed limit (VRS guard ≤ 4 m/s) and
   into vortex ring state.**
 
-## Sortie 3 — log analysis
+## Sortie 3 — log analysis (main loop)
 
-(pending)
+Two flights in one trace (sim clock resets at trace line 14180). The trace labels are correct from
+`bd4e00e9` on.
+
+**A1: the SAU buttons are momentary, and Petrovich only presses, never releases.**
+- The SAU channel on/off buttons are `default_square_button`, which wraps `default_button`: class
+  BTN, momentary 0/1, `use_release_message` (`aircraft-layer/research/2026-10-23-mi24p-clickable-value-ranges.md`;
+  raw entry `SAU-H-OFF-PTR`, `momentary = true`).
+- The effector engine writes only `performClickableAction(cmd, 1.0)`. The button is left held
+  down: the first write is a press, and every later 1.0 has no new edge, so it does nothing.
+- The debug log shows the four off presses re-sent **every second** for ~8 s after each take,
+  because `blind_write` plus the 60 s retry loop re-fires them.
+- This is also the real cause of sortie 1/2's "second take sends nothing". The held-down arg read
+  1.0, which the self-check took as "already pressed" and skipped. It was not a readback timeout,
+  as the debug pass concluded.
+- Precedent for a press-and-release: the "launch" voice command presses Fire Shturm (6/3036) for
+  0.5 s (`aa00d7f8`).
+
+**C1 and the slow-speed descent: one cause, the pedal-margin grading built today.**
+`flight_control.lua` ~L1654:
+
+    if pedal_low_speed_regime and a_ref_final > 0.0 then
+        a_ref_final = a_ref_final * pedal_margin_frac
+    end
+
+with `pedal_margin_frac = (ceiling − |physical pedal|) / ceiling` and `pedal_low_speed_regime` =
+IAS < 60 km/h.
+- **It scales every upward vertical demand,** not only a climb: holding altitude, arresting a sink,
+  and floor protection too.
+- **It is linear from zero pedal.** At 30 km/h the aircraft uses ~0.62 physical right pedal against
+  a 0.678 cap, which gives margin 0.09, so any upward demand is cut to 9 %. The user's own hover log
+  sat at ~0.56, giving margin ~0.17.
+- **Also,** `h_ref` follows the measured height whenever `pedal_capped_low_speed`, so the reference
+  descends with the aircraft and never asks for the height back.
+
+What that produced:
+- **Flight 2, C1:** at 30 km/h (t≈164–213) the sink held at −1.2 to −2.3 m/s with collective
+  stuck at 0.31–0.45. h_ref went 99 → 23 m, and `floor_binding` was true from t=192.8 but cut the
+  same way. The aircraft sank through the 50 m floor to ~12 m before the user commanded speed
+  (t=216). The no-height-to-spare speed-up never fired, because `pedal_near_ceiling` (within 0.05
+  of the cap) was not met. The same pattern repeats at t≈293–313: speed 0 → sink −4.5 m/s → 5 m
+  AGL.
+- **Flight 1 end, the slow descent:** a commanded descent at 40–45 km/h (t≈507). The reference
+  held the VRS cap of −4 m/s, but the actual sink ran past it: −5.2, −8.6, −11.5, then −16 m/s.
+  The arrest demand was cut by the same factor, so collective stayed 0.05–0.35 until VRS had
+  developed, then went full up too late. The user exited at 56 m.
+
+**Whose error:** the main loop relayed the user's hover answer (*"Increase collective/climb slowly
+in hover. If there's enough pedal authority available, we can climb"*) as "the collective
+increase is limited by the right-pedal authority remaining". The debugger built it on every upward
+demand, linearly. The user's words were about **climbing**.
+
+**D2:** the right break passed but is "wobbly"; deferred by the user ("fix that later").
