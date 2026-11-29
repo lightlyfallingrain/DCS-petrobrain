@@ -742,7 +742,8 @@ So:
 - **The climb limit bites only near the stop,** within ~0.1 of the learned ceiling. It is not
   linear from zero pedal.
 - **VRS descent limit by speed:** 4 m/s down to 25 km/h, 2 m/s from 25 km/h to 0, with a gradual
-  transition between them.
+  transition between them. Keyed on **airspeed** (user, verbatim, follow-up: *"vortex ring
+  protection on airspeed"*).
 - **SAU buttons:** press, hold 0.5 s, release. Once per channel per take and per hand-back; no
   repeats.
 
