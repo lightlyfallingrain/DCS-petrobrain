@@ -648,4 +648,31 @@ So (b) stands, and the need itself must be right:
   Physically plausible means a climb rate and acceleration the Mi-24P can actually produce, not
   the raw ratio of an error to one frame's `dt`.
 
+## Ground avoidance is ground avoidance — U21 revised (user, verbatim, 2026-11-29)
+
+Mechanism found by the main loop:
+- **U21 made the commanded height part of the look-ahead.** U21 set `c = AGL goal`, so the
+  look-ahead target was each point ahead plus the commanded height.
+- **On flat ground that target is the goal itself.** With `tau_min` 1 s the demand became
+  (goal − height) / 1 s, for example 89 m/s.
+- **The cap had hidden it.** While capped this read as a normal climb. Uncapped since
+  `bd9a29b3`, the ordinary climb became a "protective" need.
+
+> *"How did this get built and through? This makes no sense. Ground avoidance is \*ground\*
+> avoidance. My commanded altitude is something different."*
+
+Asked (main loop): with the commanded height out of ground avoidance, what about "altitude 100" over
+rising ground (the U21 sag, ~67 m up a 10 % slope at 200 km/h)? (a) the altitude hold looks ahead
+too, climbing early for rising ground within its routine limits, and ground avoidance protects only
+the floor; (b) accept the sag; (c) something else. Recommended (a).
+
+**User, verbatim:** *"a"*
+
+So:
+- **Ground avoidance** (protective, uncapped but sane, ranked below aircraft limits and
+  controllability) uses `c = F_eff` only, from ground ahead.
+- **Terrain-following of an AGL goal** is part of the routine altitude hold. It uses the same grid,
+  `c = AGL goal`, and keeps the routine caps (`alt_accel_cap_mps2`, the schedule).
+- U21's "clear the commanded AGL height" is kept as a routine behaviour, no longer a protective one.
+
 
