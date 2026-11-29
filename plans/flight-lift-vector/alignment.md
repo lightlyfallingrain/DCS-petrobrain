@@ -2069,3 +2069,144 @@ governs.
    before he may climb. Behind a ridge with the nose toward it, is that still right, or should
    something else give first (for example, the nose yielding left into the wind)? *No rec: your
    call, and it depends on DCS behaviour this check cannot confirm.*
+
+## Plan check — 2026-11-29 — fix batch amendment (U21 revised, sane bounds, controllability first)
+
+Context: Petrobrain is a hobby add-on for the DCS World flight-simulation video game. "Terrain",
+"floor", "collective", "pedal" and "SAU" below are simulated Mi-24P systems in a game; nothing here
+touches real hardware.
+
+**Verdict: CONCERNS**
+
+Checked `plan.md`'s new section "## U21 revised, sane-values bound, controllability-first
+(2026-11-29)" (`478ffab9`, `debug-2026-11-29.md` for the full root-cause account) against: the last
+five sections of `explore-notes.md` ("Floor fix and the acceleration caps", *"What is actually
+needed"*, "Ground avoidance is ground avoidance — U21 revised", "Pedal capped: speed first, then
+climb"), `docs/acceptance/2026-11-29-sortie-feedback.md`, `body-layer/ROADMAP/BL-B144.md`
+"Answered early", root `CLAUDE.md` "Sane values, always", and this file's two 2026-11-29 whole-plan
+checks (CONCERNS then MISALIGNED) whose findings this amendment is meant to close. This check
+reads ideas and plan text only; a reviewer is checking the code in parallel.
+
+| item | closes | status |
+|---|---|---|
+| U21 revised (`c = F_eff` only for ground avoidance; AGL-goal terrain-following folded into routine `a_ref_h`) | whole-plan check (both), Finding 1 — the calibration case | met — matches `explore-notes.md` "Ground avoidance is ground avoidance" answer "a" exactly; the stale M3 Risks line is fixed in place |
+| Sane bounds (`protective_accel_cap_mps2` 5.0, `protective_w_cap_mps` 12.0) on `floor_binding`/`terrain_binding` | second whole-plan check, Finding 1 (no ceiling on the uncapped reference) | met, with a caveat — Finding A below |
+| Governor one-frame-lag re-measurement (no reversal once the reference is sane) | second whole-plan check, Finding 2 | met — re-measured, not reasoned about, in two toy-plant scenarios |
+| Controllability-first, section C unconditional vs. `terrain_binding`/`floor_binding` | first whole-plan check, Finding 2 (unanalyzed co-occurrence) | met in principle, but the mechanism is broader than the closed finding — Finding B below |
+| Graded climb scaling by `pedal_margin_frac` (`[[BL-B144]]`) | BL-B144's own "Answered early" quote | met — matches the quote almost verbatim, correctly generalised past the hover-only case it was said about |
+| Cruise speech gate (`PEDAL_BINDING_SPEECH_MAX_KMH` 80) | sortie-feedback Q3 ("nothing" at cruise) | met |
+| SAU `blind_write` on the four channel-off presses | sortie-feedback Q4 ("every take sends SAU off for every channel") | met |
+| 40° break bank | sortie-feedback, *"40 degree bank in break turn is better than 30"* | met |
+| `format_trace_line` label fix | sortie-feedback's own log-analysis section (testing aid, not a player expectation) | met |
+
+### Findings
+
+1. **Finding A — the new sane bounds reuse the exact number the whole-plan check's own suggestion
+   said not to reinstate.** Lens: grounded in / the envelope.
+   - **Assumption:** the second whole-plan check's Finding 1 asked for "a named, physically-
+     justified ceiling… derived from a real capability figure, **not reinstating an arbitrary 5.0**"
+     — explicitly naming the removed `floor_binding_accel_cap_mps2` (5.0) as the thing not to bring
+     back unchanged.
+   - **In the sim:** `protective_accel_cap_mps2` is set to exactly 5.0, sourced as "reuses the
+     measured value of the superseded (never-shipped) `floor_binding_accel_cap_mps2`," justified by
+     closing two established-sink toy-plant cases to <0.5 m residual — an empirical fit, not a
+     derivation from the Mi-24P's actual collective-to-acceleration authority. `protective_w_cap_mps`
+     (12.0) is sourced the same way, from an adjacent existing constant rather than a capability
+     figure.
+   - **The pilot would see:** nothing different from before this specific finding was raised — the
+     cockpit outcome (a bounded, sane-looking demand) is the same whichever way the number was
+     justified, which is why this is not a contradiction.
+   - **Grounded in:** root `CLAUDE.md` "Sane values, always" does permit a bound sourced from "a
+     measurement, the plan, or a stated first cut," and the plan text names its source honestly —
+     "First cut only… unverified, same posture as every other first-cut constant in this plan…
+     the card is where this gets checked against real collective authority" was already true of
+     the original constant and remains true here. So this is not a rule violation, but it is a
+     narrower fix than the whole-plan check asked for, undisclosed as such.
+   - **Suggests:** no action required before the next flight card — the number is traced and
+     labelled a first cut — but the card should explicitly watch whether 5.0 m/s² and 12.0 m/s are
+     still "sane" once flown against a genuine (not mislabeled) terrain/floor event, since that
+     check has not yet happened for either number under this specific revision.
+
+2. **Finding B — the speed-up trigger (`pedal_capped_low_speed`) was widened past "no height to
+   spare," and the plan does not say the user approved that specific widening.** Lens: the pilot
+   would see / whose job.
+   - **Assumption:** the plan's own text says the fix "generalised past section C's own
+     height-margin-only condition" to fire on `pedal_near_ceiling and ias_kmh <
+     pedal_recovery_speed_kmh` alone — dropping the "no height to spare" (`h_m ≤ F_eff + margin`)
+     half of the old trigger entirely (confirmed in `debug-2026-11-29.md`: *"generalised to fire
+     whenever `pedal_near_ceiling and ias_kmh < pedal_recovery_speed_kmh`… not only on the old
+     height-margin trigger"*).
+   - **In the sim:** the low-speed-yaw goal check's own **E7** reads "No height to spare: speed
+     up… If easing the collective would take him through the floor, he lowers the nose and gains
+     speed." With the trigger widened, Petrovich now gives up station-keeping and accelerates
+     forward whenever the pedal is near its ceiling and he is below ~60 km/h, **even with plenty of
+     height to spare** — a hover task with ample altitude but a right pedal near the stop (e.g. a
+     right hover turn commanded in still-hot conditions) now also triggers a forward speed-up.
+   - **The pilot would see:** "speed 0", hold a spot, turn right — and instead of Petrovich merely
+     easing the turn (E8's own words: "runs slower, or is finished with collective easing"), he
+     unexpectedly starts flying forward, even though there was no reason tied to height or terrain.
+     That is a materially different flown behaviour from what E7/E8 described and from what the
+     user has been shown.
+   - **Grounded in:** the user's own quote this change is traced to — *"in state where pedal is
+     capped and therefore acceleration is needed, there can be no significant climb before
+     sufficient (50-60 km/h) forward speed is achieved"* — is about **suppressing a climb**, not
+     about mandating a forward speed-up independent of height. `debug-2026-11-29.md`'s own wording
+     ("generalised… not only on the old height-margin trigger") is the debugger's inference, not a
+     verbatim instruction, and the plan's "Decisions Requiring User Input: None" line attributes
+     the whole section to direct user direction without separating this specific widening out.
+   - **Suggests:** confirm with the user whether the speed-up itself (not just the climb
+     suppression) should fire whenever pedal is near ceiling and slow, or only when height is also
+     short — Q1 below.
+
+3. **Stale plan text: the existing "Floor protection — needed means needed" section (2026-11-28)
+   still says there is no cap, and the amendment does not mark it superseded.** Lens: consistency /
+   crew sense.
+   - **Assumption:** every other revision in this plan that changes an earlier section's meaning
+     adds an inline "**Superseded 2026-11-2x**" note at the spot it overrides (confirmed at
+     `plan.md` L2125, L2181, L3573, L4217 for other changes) — the new 2026-11-29 section does this
+     for the M3 Risks line (U21) but not for the "Floor protection — needed means needed" section's
+     own code and diagram.
+   - **In the sim:** nothing — this is plan text, not flown behaviour. But the section at
+     `plan.md` L2356 still reads `a_ref_final = a_required -- uncapped: no min() against any
+     profile accel-cap constant`, L2479 still says *"No replacement constant is added; the formula
+     (`a_required`) is the only 'value,' and it is computed, never configured,"* and the Mermaid
+     diagram at L2456 still shows `a_ref_final = a_required (uncapped kinematic demand)` with no
+     reference to `protective_accel_cap_mps2`/`protective_w_cap_mps` — all three now contradicted
+     by today's section, which adds exactly the "replacement constant" this text says does not
+     exist. The same diagram's `SPEEDUP["speed-up override (unchanged)"]` box is also stale against
+     Finding B above (the trigger did change).
+   - **The pilot would see:** nothing directly, but an Implementer or Reviewer reading the
+     "Floor protection" section on its own (without reaching the new section 2200+ lines later)
+     would build or check against "no cap at all," the exact shape this amendment exists to close.
+   - **Grounded in:** `plan.md` L2260–2484 (unedited by this commit) vs. the new section's own
+     `protective_accel_cap_mps2`/`protective_w_cap_mps` and `pedal_capped_low_speed` text.
+   - **Suggests:** add the same "Superseded 2026-11-29" inline note at L2356, L2456 (diagram) and
+     L2479, mirroring the pattern already used elsewhere in this plan.
+
+### Whole-plan check findings — closed?
+
+- First whole-plan check (CONCERNS, before the debugger's fix) Finding 1 (calibration case):
+  **closed** by U21 revised.
+- First whole-plan check Finding 2 (section C unanalyzed co-occurrence): **closed in principle**,
+  but see Finding B — the chosen closure is broader than the finding asked about.
+- Second whole-plan check (MISALIGNED) Finding 1 (no magnitude ceiling): **closed**, with the
+  sourcing caveat in Finding A.
+- Second whole-plan check Finding 2 (governor one-frame lag now safety-critical): **closed** —
+  re-measured directly, not reasoned about.
+- Second whole-plan check Finding 3 (`pedal_binding` firing outside its regime): no action
+  required by that check itself; the cruise speech gate (item 6 above) additionally silences the
+  symptom, and the root cause (U21/sane-bounds) should prevent the collective flip that produced it
+  at cruise in the first place.
+- The debug pass's own open item (a yaw-coupled regression test, named in "Decisions Requiring
+  User Input" as a question, not decided) carries **no `[[ID]]`/stage** — per this role's own rule,
+  that makes it a dropped deferral, not a tracked one, the same shape flagged in this file's
+  2026-11-28 low-speed-yaw plan check (Finding 2). Minted now would cost one line.
+
+### Questions for the user
+
+1. **Does the speed-up itself need height to be short, or just the pedal?** Finding B: section C's
+   speed-up now fires on pedal-near-ceiling-and-slow alone, even with plenty of height — e.g. a
+   right hover turn, ample altitude, pedal near its stop, now ends in a forward speed-up rather
+   than just a slower turn. Is that the behaviour you want, or should the speed-up stay tied to "no
+   height to spare" while the climb-suppression (graded by `pedal_margin_frac`) applies more
+   broadly on its own?
