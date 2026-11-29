@@ -291,8 +291,8 @@ class TestDecidePedalBindingSpeech:
         assert decide_pedal_binding_speech(prev, new) is None
 
     def test_a_rising_edge_speaks_the_line_not_urgent(self) -> None:
-        prev = FlightControlState(pedal_binding=False, measured_speed=20.0)
-        new = FlightControlState(pedal_binding=True, measured_speed=20.0)
+        prev = FlightControlState(pedal_binding=False, measured_ground_speed=20.0)
+        new = FlightControlState(pedal_binding=True, measured_ground_speed=20.0)
         decision = decide_pedal_binding_speech(prev, new)
         assert decision is not None
         assert decision.says == "Unable to maintain hover."
@@ -302,15 +302,16 @@ class TestDecidePedalBindingSpeech:
         """Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-
         29.md`, defect 3): the sortie spoke this line twice at
         ~188 km/h cruise -- the user's own answer was "nothing"."""
-        prev = FlightControlState(pedal_binding=False, measured_speed=188.0)
-        new = FlightControlState(pedal_binding=True, measured_speed=188.0)
+        prev = FlightControlState(pedal_binding=False, measured_ground_speed=188.0)
+        new = FlightControlState(pedal_binding=True, measured_ground_speed=188.0)
         assert decide_pedal_binding_speech(prev, new) is None
 
-    def test_a_rising_edge_with_no_measured_speed_is_silent(self) -> None:
-        """Unknown speed is the safe default -- silence, not a guess at
-        whether this is the low-speed regime the line is scoped to."""
-        prev = FlightControlState(pedal_binding=False, measured_speed=None)
-        new = FlightControlState(pedal_binding=True, measured_speed=None)
+    def test_a_rising_edge_with_no_measured_ground_speed_is_silent(self) -> None:
+        """Unknown ground speed is the safe default -- silence, not a
+        guess at whether this is the low-speed regime the line is
+        scoped to."""
+        prev = FlightControlState(pedal_binding=False, measured_ground_speed=None)
+        new = FlightControlState(pedal_binding=True, measured_ground_speed=None)
         assert decide_pedal_binding_speech(prev, new) is None
 
     def test_a_rising_edge_right_at_the_threshold_is_silent(self) -> None:
@@ -318,12 +319,35 @@ class TestDecidePedalBindingSpeech:
         MAX_KMH` is where the low-speed regime ENDS, not a value still
         inside it."""
         prev = FlightControlState(
-            pedal_binding=False, measured_speed=PEDAL_BINDING_SPEECH_MAX_KMH
+            pedal_binding=False, measured_ground_speed=PEDAL_BINDING_SPEECH_MAX_KMH
         )
         new = FlightControlState(
-            pedal_binding=True, measured_speed=PEDAL_BINDING_SPEECH_MAX_KMH
+            pedal_binding=True, measured_ground_speed=PEDAL_BINDING_SPEECH_MAX_KMH
         )
         assert decide_pedal_binding_speech(prev, new) is None
+
+    def test_a_rising_edge_with_high_ias_but_low_ground_speed_still_speaks(
+        self,
+    ) -> None:
+        """Review 2026-11-29 required fix 1b: a hover with a meaningful
+        headwind reads a materially higher IAS than ground speed --
+        gating on `measured_speed` (IAS) at a threshold this tight
+        against the hover boundary would wrongly stay silent here, the
+        exact gap the fix closes. Ground speed (20 km/h, inside the
+        hover regime) is what must decide it, not IAS (60 km/h, which
+        would already be above the old 80 km/h cutoff and is still
+        comfortably inside this one too -- picked well above `PEDAL_
+        BINDING_SPEECH_MAX_KMH` so a regression back to comparing
+        `measured_speed` would make this test fail by going silent)."""
+        prev = FlightControlState(
+            pedal_binding=False, measured_speed=140.0, measured_ground_speed=20.0
+        )
+        new = FlightControlState(
+            pedal_binding=True, measured_speed=140.0, measured_ground_speed=20.0
+        )
+        decision = decide_pedal_binding_speech(prev, new)
+        assert decision is not None
+        assert decision.says == "Unable to maintain hover."
 
 
 class TestControlsToPlayerEdge:

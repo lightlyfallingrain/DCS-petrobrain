@@ -241,10 +241,10 @@ EXPECTED_AREA_MAX_HALF_WIDTH_DEG = 15.0
 # source: belief/flight_authority.py:FLIGHT_REQUEST_ACCEPT_WINDOW_S
 FLIGHT_REQUEST_ACCEPT_WINDOW_S = 1.5
 
-# Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`, defect 3): the speed above which `decide_pedal_binding_speech` stays silent on a `pedal_binding` rising edge -- the sortie spoke "Unable to maintain hover." twice at ~188 km/h cruise, a regime the low- speed yaw authority amendment was never meant to run in (user: "3 - nothing" when asked what Petrovich should say at the pedal stop at cruise).
+# Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`, defect 3), **lowered 80.0 -> 25.0 on review** (review-2026-11-29.md required fix 1; user, verbatim, mid-review: "'Unable to maintain hover', Silent above 80 km/h -> make it silent above 25 km/h"): the ground speed above which `decide_pedal_binding_speech` stays silent on a `pedal_binding` rising edge -- the sortie spoke "Unable to maintain hover." twice at ~188 km/h cruise, a regime the low-speed yaw authority amendment was never meant to run in (user: "3 - nothing" when asked what Petrovich should say at the pedal stop at cruise).
 # status: judgement | range: 20.0 .. 150.0
 # source: belief/flight_authority.py:PEDAL_BINDING_SPEECH_MAX_KMH
-PEDAL_BINDING_SPEECH_MAX_KMH = 80.0
+PEDAL_BINDING_SPEECH_MAX_KMH = 25.0
 
 [belief.flight_control]
 # A9's tolerance band for the altitude channel, as a fraction of the commanded altitude -- see `ALT_BAND_MIN_M` for the floor that applies alongside it at low altitude.

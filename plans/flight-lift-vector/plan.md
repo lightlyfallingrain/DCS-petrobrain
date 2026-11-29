@@ -2357,6 +2357,13 @@ if floor_binding then
 end
 ```
 
+> **Superseded 2026-11-29** ("U21 revised, sane-values bound, controllability-first" below):
+> "uncapped: no `min()` against any profile accel-cap constant" is no longer true — `a_ref_final`
+> is now clamped to `±protective_accel_cap_mps2` once `floor_binding` fires (debug 2026-11-29,
+> defect 2: an uncapped `a_required` of 1458 m/s² is not a sane value for the real airframe,
+> whatever produced it). "Needed means needed" still holds against the *ordinary comfort cap*
+> (`alt_accel_cap`) — it is the physically-plausible emergency ceiling below that is new.
+
 `alt_accel_cap` (the comfort cap, schedule-scaled) decides **whether** ordinary tracking can
 make the margin — that question is unaffected by the new direction, because it is a trigger test,
 not a demand. Once it says no, the demand itself (`a_required`) is **not** re-capped at any
@@ -2450,6 +2457,18 @@ left implicit (Risks).
 
 #### Updated diagram (replaces M3 diagram 2 / low-speed-yaw diagram 2's combination tree)
 
+> **Superseded 2026-11-29** ("U21 revised, sane-values bound, controllability-first" below): the
+> diagram's `FBIND`/`TBIND` boxes no longer carry the raw uncapped demand (both are now clamped to
+> `±protective_accel_cap_mps2`, with `next_state.w_ref` additionally clamped to
+> `±protective_w_cap_mps`); the `TB` decision also gains a routine AGL-goal-following branch (U21
+> revised) folded in by `math.max` *after* this tree resolves, never competing with it. The
+> `PB`/`SPEEDUP` edge itself (`"no, height <= F_eff + margin..."`) was briefly stale against the
+> debug pass's own widening of the speed-up trigger past this height-margin condition
+> (plan-aligner's own alignment.md Finding B, 2026-11-29) — **restored to match this diagram
+> exactly** by the same day's later fix round (user direction, "(a)": keep the 2026-11-28 order),
+> so this one edge needs no further correction. Read everything else in this diagram as the
+> pre-2026-11-29-fix-round design.
+
 ```mermaid
 flowchart TB
   AH["a_ref_h: ordinary shaper<br/>(altitude goal vs h_ref)<br/>capped at alt_accel_cap (unchanged)"] --> FB{"floor_binding?<br/>margin to floor_for_arrest &lt;<br/>sink^2 / (2 * alt_accel_cap)"}
@@ -2478,6 +2497,12 @@ and only to these two.
 **Removed, not widened** (never shipped — see "What reading the code turned up" point 1):
 `floor_binding_accel_cap_mps2`. No replacement constant is added; the formula (`a_required`) is
 the only "value," and it is computed, never configured.
+
+> **Superseded 2026-11-29** ("U21 revised, sane-values bound, controllability-first" below): "No
+> replacement constant is added... computed, never configured" no longer holds —
+> `protective_accel_cap_mps2`/`protective_w_cap_mps` are exactly the replacement constants this
+> paragraph said would not exist, added once an uncapped `a_required` of 1458 m/s² (debug
+> 2026-11-29, defect 2) showed "needed means needed" cannot mean "no sane bound at all."
 
 **Non-finite check (standing rule).** `sink_now`/`stopping_margin_m`/`margin_now`/`a_required`
 are all derived from `measured.h_m`/`measured.w_mps`, already finite-checked at the law's own
@@ -4628,6 +4653,21 @@ generalised past section C's own height-margin-only condition) still decides whe
 fires and whether `h_ref` must follow measured (the wind-up guard). This is the one place in the
 law where an otherwise-winning, genuinely-uncapped protective demand is still reduced.
 
+> **Superseded 2026-11-29 (fix round, user direction, "(a)": keep the 2026-11-28 order).**
+> `plan-aligner`'s own alignment.md Finding B (2026-11-29 plan check, "the speed-up trigger was
+> widened past 'no height to spare,' and the plan does not say the user approved that specific
+> widening") flagged exactly the generalisation above as undisclosed. Asked directly, the user
+> confirmed the *original* order: *"Ease collective first (a slight sink); speed up only when
+> there is no height to spare."* So **section C's speed-up trigger is restored to the height-
+> margin-only condition** (`pedal_near_ceiling and a_ref_h > 0.0 and measured.h_m <= f_eff +
+> pedal_no_height_margin_m`) — `pedal_capped_low_speed` is no longer part of it. A hover with
+> plenty of height and a right pedal near the stop (the goal-check's own E7/E8 case Finding B
+> named) now eases (section B) rather than flying forward. `pedal_capped_low_speed` still gates
+> the `h_ref`-follow/wind-up guard (unchanged — not part of this restoration) and, separately, the
+> graded climb suppression below is keyed on the broader `pedal_low_speed_regime` (not `pedal_
+> capped_low_speed`), so "no climb while pedal capped" and "the collective rise graded by
+> remaining pedal margin" are unaffected by this restoration.
+
 **Refined the same day, `[[BL-B144]]`** (said about the later hover "move up" case, but the
 principle is this mechanism's own): *"Increase collective/climb slowly in hover. If there's enough
 pedal authority available, we can climb. Maybe not as fast as we'd like, but within limits of how
@@ -4674,13 +4714,25 @@ something this fix tries to close further.
   threshold, then the climb resumes.
 - Toy-plant, controllability-first: collective stays near trim while slow and pedal-capped despite
   an established sink and a floor demand present; climbs once past the recovery speed.
+- **Added, fix round 2026-11-29 (the speed-up trigger's restored height-margin condition)**:
+  capped+slow with height to spare eases (`pedal_binding`) and does not speed up; capped+slow at
+  or below `f_eff + pedal_no_height_margin_m` speeds up with no collective rise, isolated from
+  `floor_binding`/`terrain_binding` so the height-margin trigger itself is exercised alone, not
+  only entangled with the floor-binding case above.
 - Graded climb (`[[BL-B144]]`): full pedal margin climbs at the ordinary rate even below the
   recovery speed; a partial margin scales the climb by exactly `pedal_margin_frac`; the same
   margin stops scaling anything once speed crosses the recovery threshold.
 - SAU-off `blind_write`: the four channel-off presses (H/K/T/B) write even on an unknown or a
   stale-matching readback — "regardless of readback or earlier state."
-- `decide_pedal_binding_speech` stays silent above `PEDAL_BINDING_SPEECH_MAX_KMH` (80, mirroring
-  `lambda_forward_kmh`) and when speed is unknown; still speaks on a genuine low-speed rising edge.
+- **Added, fix round 2026-11-29 (SAU hand-back `blind_write`)**: `p_sau_h/k/t_channel_on`
+  (hand-back) now carry the same fix — the real shipped registry entries have `blind_write =
+  true`, and a hand-back presses H/K/T on even through a readback timeout; `p_spuu_power` stays a
+  plain toggle, confirmed `blind_write is False`.
+- `decide_pedal_binding_speech` stays silent above `PEDAL_BINDING_SPEECH_MAX_KMH` — **25.0 as of
+  the review's required fix 1** (was 80 at this section's own original writing; see root
+  `CLAUDE.md`'s own standing warning on checking the *rendered* `defaults.toml`, not this line) —
+  compared against ground speed (`measured_ground_speed`, mirroring `fc_est_v_g`), not IAS; still
+  speaks on a genuine low-speed rising edge, silent on an unknown ground speed.
 
 ### Decisions Requiring User Input
 
@@ -4689,5 +4741,16 @@ user's own direction, given directly to the debugger mid-task (see `debug-2026-1
 open item is named there as a question, not decided here: whether a full yaw-coupled regression
 (collective capped + a developing sideslip, the counterpart to `_SORTIE_TWO_REPLAY_DRIVER`) is
 worth building as a follow-up, since this pass only showed collective/torque stays small while
-capped, not that the yaw channel itself was driven and stayed controlled.
+capped, not that the yaw channel itself was driven and stayed controlled. **Fix round
+2026-11-29**: minted as `[[BL-B145]]` (`body-layer/ROADMAP/BL-B145.md`) rather than left as a
+dropped, untracked deferral — the existing toy-plant harness has no torque-to-yaw-rate coupling
+plant to build the regression against without new modelling work.
+
+**Fix round 2026-11-29, continued (two more questions answered mid-task, same day):**
+
+1. **The speed-up trigger's widening past "no height to spare"** (plan-aligner's own alignment.md
+   Finding B) — answered "(a)": restore the 2026-11-28 order. See "Section C (speed-up) is not
+   gated behind `terrain_binding`/`floor_binding`" above, its own `Superseded 2026-11-29` note.
+2. **The SAU hand-back channel-on presses' readback-timeout exposure** (open item 1 above) —
+   answered "yes," scoped to H/K/T on only, `p_spuu_power` explicitly excluded.
 

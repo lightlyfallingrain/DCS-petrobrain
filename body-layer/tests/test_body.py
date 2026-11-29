@@ -7849,6 +7849,33 @@ def test_shipped_controls_to_player_sequence_targets_the_sau_channels() -> None:
         assert row.petrovich_says == ""
 
 
+def test_shipped_sau_channel_on_registry_entries_carry_blind_write() -> None:
+    """Fix round 2026-11-29 (user direction, "yes") -- the real shipped
+    `effectors.toml`: H/K/T channel-on (the hand-back momentary presses)
+    carry `blind_write = true`, the same fix the channel-off presses got
+    for defect 4. `p_spuu_power` (the adjustable-stops toggle) is
+    explicitly out of scope -- it stays a plain toggle, not `blind_
+    write`, since blind-writing a 2-position switch could land it the
+    wrong way, a risk a momentary press does not carry."""
+    _sequences, registry, had_errors, _polled = body_module._load_effector_config()
+    assert had_errors is False
+
+    assert registry["p_sau_h_channel_on"].blind_write is True
+    assert registry["p_sau_k_channel_on"].blind_write is True
+    assert registry["p_sau_t_channel_on"].blind_write is True
+    assert registry["p_spuu_power"].blind_write is False
+    # The take-side channel-off presses (defect 4, 2026-11-28) keep their
+    # own `blind_write`, unaffected by this fix.
+    assert registry["p_sau_h_channel_off"].blind_write is True
+    assert registry["p_sau_k_channel_off"].blind_write is True
+    assert registry["p_sau_t_channel_off"].blind_write is True
+    assert registry["p_sau_b_channel_off"].blind_write is True
+    # `p_sau_b_channel_on` is out of scope for both fixes (the altitude
+    # channel is deliberately left off at hand-back -- see the sequence
+    # content test above).
+    assert registry["p_sau_b_channel_on"].blind_write is False
+
+
 def test_load_effector_config_round_trips_the_fixture_files() -> None:
     sequences, registry, had_errors, _polled = body_module._load_effector_config(
         _FIXTURE_SEQUENCES_DIR
@@ -9123,6 +9150,145 @@ def test_a_take_edge_does_not_fire_the_sau_handover(tmp_path: Path) -> None:
         poll_thread.join(timeout=5.0)
     assert not poll_thread.is_alive()
     assert aircraft_client.cockpit_switch_writes == []
+
+
+# -- Fix round 2026-11-29 (user direction, "yes"): the hand-back channel-ON
+# presses (`controls-to-player.md`'s H/K/T) now carry `blind_write = true`,
+# the same fix the channel-OFF presses got for defect 4 -- a stale/unknown
+# readback must never leave a channel off at hand-back. `p_spuu_power`
+# (the adjustable-stops toggle) is explicitly out of this fix's scope: it
+# stays a plain 2-position toggle (`absolute_write` shape), not `blind_
+# write` -- a toggle still self-checks, since blind-writing it could land it
+# the wrong way, unlike a momentary press which has no "lands the wrong
+# way" risk to protect against. Real device/cmd/arg values below are
+# copied from the shipped raw dump (`config/effectors-raw/mi-24p.toml`,
+# `SAU-H-ON-PTR`/`SAU-K-ON-PTR`/`SAU-T-ON-PTR`), same technique
+# `_effector_config_with_momentary_controls_to_petrovich_sequence` already
+# uses for the channel-off side. ------------------------------------------
+
+
+def _effector_config_with_controls_to_player_sau_on_sequence() -> tuple[
+    dict[tuple[str, str, str], Any], dict[str, Any]
+]:
+    sequences, registry = _fixture_effector_config()
+    merged_registry = dict(registry)
+    merged_registry["sau_h_on_momentary"] = EffectorDef(
+        name="sau_h_on_momentary",
+        source_element="SAU-H-ON-PTR",
+        device=10,
+        cmd=3005,
+        arg=237,
+        values={"on": 1.0, "off": 0.0},
+        shape="default_square_button",
+        blind_write=True,
+    )
+    merged_registry["sau_k_on_momentary"] = EffectorDef(
+        name="sau_k_on_momentary",
+        source_element="SAU-K-ON-PTR",
+        device=10,
+        cmd=3001,
+        arg=243,
+        values={"on": 1.0, "off": 0.0},
+        shape="default_button",
+        blind_write=True,
+    )
+    merged_registry["sau_t_on_momentary"] = EffectorDef(
+        name="sau_t_on_momentary",
+        source_element="SAU-T-ON-PTR",
+        device=10,
+        cmd=3009,
+        arg=249,
+        values={"on": 1.0, "off": 0.0},
+        shape="default_square_button",
+        blind_write=True,
+    )
+    merged_sequences = dict(sequences)
+    merged_sequences[
+        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.CONTROLS_TO_PLAYER.value)
+    ] = SequenceFile(
+        aircraft=AIRCRAFT,
+        petrovich_role=PETROVICH_ROLE,
+        trigger=EffectorTrigger.CONTROLS_TO_PLAYER.value,
+        rows=(
+            SwitchRow(
+                condition=None,
+                effector="sau_h_on_momentary",
+                value="on",
+                petrovich_says="",
+                comment="",
+            ),
+            SwitchRow(
+                condition=None,
+                effector="sau_k_on_momentary",
+                value="on",
+                petrovich_says="",
+                comment="",
+            ),
+            SwitchRow(
+                condition=None,
+                effector="sau_t_on_momentary",
+                value="on",
+                petrovich_says="",
+                comment="",
+            ),
+        ),
+        source_path=Path("fake-controls-to-player-sau-on.md"),
+        read_args=frozenset({237, 243, 249}),
+        step_delay_s=0.0,  # matches the real shipped controls-to-player.md's own header
+    )
+    return merged_sequences, merged_registry
+
+
+_SAU_H_ON_WRITE = (10, 3005, 1.0)
+_SAU_K_ON_WRITE = (10, 3001, 1.0)
+_SAU_T_ON_WRITE = (10, 3009, 1.0)
+
+
+def test_hand_back_presses_sau_on_through_a_readback_timeout(tmp_path: Path) -> None:
+    """A persistently-failing `read_args` (the exact failure mode
+    `test_effector_engine.py::test_e2_non_absolute_unknown_readback_skips_
+    with_warning` reproduces for a plain momentary button) must never skip
+    any of the three hand-back SAU-on presses now that they carry `blind_
+    write`."""
+    aircraft_client, _runner, console, stop_event, poll_thread = (
+        _start_effector_poll_loop(
+            tmp_path, _effector_config_with_controls_to_player_sau_on_sequence()
+        )
+    )
+    try:
+        aircraft_client.fail_read_args = True
+        aircraft_client.flight_desired_state = _flight_desired_sample("m1", 1, None)
+        assert _wait_for(lambda: console.flight_authority_state.mode_n == 1)
+        aircraft_client.flight_desired_state = _flight_desired_sample(
+            "off", 2, "release"
+        )
+        assert _wait_for(lambda: len(aircraft_client.read_args_calls) >= 1)
+        # The readback wait is sim time, not wall time -- advance it past
+        # `EFFECTOR_CONDITION_READBACK_WAIT_S` so the one-shot read gives
+        # up and every arg resolves "unknown," the same technique the
+        # retry-mechanism tests above use.
+        aircraft_client._telemetry["dcs_model_time_s"] = (
+            50.0 + EFFECTOR_CONDITION_READBACK_WAIT_S + 1.0
+        )
+        assert _wait_for(
+            lambda: _SAU_H_ON_WRITE in aircraft_client.cockpit_switch_writes
+        )
+        assert _wait_for(
+            lambda: _SAU_K_ON_WRITE in aircraft_client.cockpit_switch_writes
+        )
+        assert _wait_for(
+            lambda: _SAU_T_ON_WRITE in aircraft_client.cockpit_switch_writes
+        )
+        time.sleep(0.05)
+    finally:
+        stop_event.set()
+        poll_thread.join(timeout=5.0)
+    assert not poll_thread.is_alive()
+    assert set(aircraft_client.cockpit_switch_writes) == {
+        _SAU_H_ON_WRITE,
+        _SAU_K_ON_WRITE,
+        _SAU_T_ON_WRITE,
+    }
 
 
 # -- Controls-to-petrovich trigger (`plans/flight-lift-vector/

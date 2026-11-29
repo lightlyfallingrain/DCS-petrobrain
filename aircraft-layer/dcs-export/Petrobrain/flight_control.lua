@@ -1187,10 +1187,10 @@ local function law_update(state, dt, measured, limits, profile)
     -- scaling below reaches 0], and the speed-up applies" is still
     -- true as the `margin_frac -> 0` limit of the same formula. `pedal_
     -- capped_low_speed` (near-ceiling AND low-speed) stays its own,
-    -- narrower flag for the two places that still want a hard edge:
-    -- section C's speed-up trigger (a drastic action, reserved for
-    -- genuinely tight margin, further down) and the `h_ref`-follow/
-    -- wind-up guard below.
+    -- narrower flag for the `h_ref`-follow/wind-up guard below.
+    -- **Not** used for section C's speed-up trigger any more -- see
+    -- that trigger's own comment (fix round 2026-11-29, user direction
+    -- restoring the 2026-11-28 order).
     local pedal_low_speed_regime = ias_kmh < profile.pedal_recovery_speed_kmh
     local pedal_capped_low_speed = pedal_near_ceiling and pedal_low_speed_regime
 
@@ -1731,6 +1731,12 @@ local function law_update(state, dt, measured, limits, profile)
         next_state.h_ref = state.h_ref + next_state.w_ref * dt
     end
     next_state.pedal_binding = pedal_binding
+    -- Diagnostic-only (regression test 2026-11-29, defect 1) -- `terrain_routine_binding` itself
+    -- is a local, never stored on `state` (it drives `h_ref`'s own follow-measured branch above
+    -- and folds into `a_ref_final`, never read back next frame), so it had no way to be observed
+    -- from outside `law_update` at all until this field. Same posture as `dbg_terrain_w_floor`/
+    -- `dbg_a_ref_pedal` -- never read by any `law_*` function.
+    next_state.dbg_terrain_routine_binding = terrain_routine_binding
     -- `floor_binding` (NEW, Co-moving) -- unlike `terrain_binding`,
     -- given no falling-edge "return" state: this pass's own scope is
     -- arresting the sink, not easing the climb-out afterward (plan,
@@ -1804,14 +1810,22 @@ local function law_update(state, dt, measured, limits, profile)
     -- ABOVE the protective need here (root `CLAUDE.md`'s own order,
     -- "aircraft limits and controllability first, then the
     -- protective need"), so the speed-up must run even while ground/
-    -- floor safety is asking for climb -- it is what MAKES that climb
-    -- safe to deliver once speed is up. `pedal_capped_low_speed`
-    -- below (same gate, generalised past this trigger's own height-
-    -- margin condition to cover a terrain/floor climb too) is what
-    -- actually suppresses the climb demand while this holds.
-    if pedal_capped_low_speed
-        or (pedal_near_ceiling and a_ref_h > 0.0
-            and measured.h_m <= (f_eff + profile.pedal_no_height_margin_m))
+    -- floor safety is asking for climb.
+    --
+    -- **Restored 2026-11-29 (fix round, user direction, "(a)": keep
+    -- the 2026-11-28 order)**: the debug pass had widened this
+    -- trigger to fire on `pedal_capped_low_speed` alone (near-ceiling
+    -- AND low-speed, no height condition), dropping the original
+    -- height-margin half entirely. The user's answer restores it:
+    -- ease collective first (a slight sink, section B, unchanged --
+    -- it already requires height to be available); speed up only
+    -- when there is NO height to spare. So this trigger is once again
+    -- exactly the height-margin condition alone, not `pedal_capped_
+    -- low_speed` -- what keeps the climb itself suppressed while
+    -- capped and slow (graded by `pedal_margin_frac`, below) no
+    -- longer depends on this trigger at all.
+    if pedal_near_ceiling and a_ref_h > 0.0
+        and measured.h_m <= (f_eff + profile.pedal_no_height_margin_m)
     then
         local recovery_mps = math.min(state.speed_goal_mps, profile.pedal_recovery_speed_kmh / 3.6)
         next_state.v_ref = math.max(next_state.v_ref, recovery_mps)

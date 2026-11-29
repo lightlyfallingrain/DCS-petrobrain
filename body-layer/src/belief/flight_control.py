@@ -44,6 +44,7 @@ ceiling clamps every altitude/speed action needs identically)."""
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 from typing import Any, Final, Literal
 
@@ -364,10 +365,11 @@ class FlightControlState:
 
     What remains is genuinely mode-1-specific and has no other home:
     measured telemetry (`measured_heading`/`measured_altitude`/
-    `measured_speed`, the fallback "current" value `_axes_current_*`
-    reads when `FlightAuthorityState` has nothing yet), the handover-
-    diagnostics fields (`lua_mode`/`lua_take_origin`/`lua_release_
-    reason`/`lua_refuse_cause`/`lua_takeover_mode`), the A9 bands
+    `measured_speed`/`measured_ground_speed`, the fallback "current"
+    value `_axes_current_*` reads when `FlightAuthorityState` has
+    nothing yet), the handover-diagnostics fields (`lua_mode`/`lua_
+    take_origin`/`lua_release_reason`/`lua_refuse_cause`/`lua_takeover_
+    mode`), the A9 bands
     (`in_band_*`, no consumer yet -- M4's own settle test), and the
     slip-ball calibration readout (sortie 2026-11-20, `aircraft-layer/
     research/2026-11-20-slip-ball-recon.md`, not yet read by any action
@@ -376,6 +378,17 @@ class FlightControlState:
     measured_heading: float | None = None
     measured_altitude: float | None = None
     measured_speed: float | None = None
+    #: Review 2026-11-29 (`plans/flight-lift-vector/review-2026-11-29.md`, required fix 1b) --
+    #: horizontal ground speed (km/h), mirrored from `fc_est_v_g` (m/s, the estimator's own
+    #: shadow field, `aircraft-layer/src/schema/flight_control.py`), not indicated airspeed --
+    #: `measured_speed` above is IAS (`measured_ias_mps * 3.6`), which diverges from ground
+    #: speed under wind. `belief.flight_authority.decide_pedal_binding_speech` gates on this
+    #: field, not `measured_speed`, because the hover boundary it compares against
+    #: (`PEDAL_BINDING_SPEECH_MAX_KMH`, mirroring `flight_profile.lua`'s `lambda_hover_kmh`) is
+    #: itself a ground-speed boundary -- a hover with a meaningful headwind would otherwise read
+    #: a materially higher IAS than ground speed and stay silent while genuinely stationary over
+    #: the ground with the pedal pinned, the opposite of what the gate is for.
+    measured_ground_speed: float | None = None
     lua_mode: str | None = None
     lua_take_origin: str | None = None
     lua_release_reason: str | None = None
@@ -409,6 +422,19 @@ def _as_optional_float(value: object) -> float | None:
     return float(value)
 
 
+def _as_optional_ground_speed_kmh(value: object) -> float | None:
+    """`fc_est_v_g` is m/s; this field is km/h, matching `measured_speed`'s own unit and
+    `PEDAL_BINDING_SPEECH_MAX_KMH`'s. Finite-checked at the boundary (root `CLAUDE.md`'s
+    standing rule) -- unlike `_as_optional_float` above, which this module's other fields still
+    use unguarded (a pre-existing gap, out of scope for this fix)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    result = float(value) * 3.6
+    if not math.isfinite(result):
+        return None
+    return result
+
+
 def _as_optional_int(value: object) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int):
         return None
@@ -439,6 +465,7 @@ def advance_flight_control_state(
         measured_heading=_as_optional_float(sample.get("fc_measured_heading")),
         measured_altitude=_as_optional_float(sample.get("fc_measured_altitude")),
         measured_speed=_as_optional_float(sample.get("fc_measured_speed")),
+        measured_ground_speed=_as_optional_ground_speed_kmh(sample.get("fc_est_v_g")),
         lua_mode=sample.get("fc_mode")
         if isinstance(sample.get("fc_mode"), str)
         else None,

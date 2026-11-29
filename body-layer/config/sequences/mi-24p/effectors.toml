@@ -121,6 +121,7 @@ blind_write = true
 [effectors.p_sau_h_channel_on]
 source_element = "SAU-H-ON-PTR"    # arg 237
 values = { on = 1.0, off = 0.0 }
+blind_write = true
 # Momentary button (shape default_square_button, not in
 # _ABSOLUTE_WRITE_SHAPES), same as p_sau_b_channel_on above -- its own
 # arg is the click pulse, not a persisted channel state, so it reads
@@ -129,18 +130,31 @@ values = { on = 1.0, off = 0.0 }
 # Whether a repeat press while already on is harmless in ED's own
 # systems model is unverified -- no clickable-data or flight evidence
 # either way, same open question `effectors.cplr_distr` flags above.
+# `blind_write` (fix round 2026-11-29, extending the channel-off fix to
+# the hand-back channel-on presses `controls-to-player.md` fires --
+# user, verbatim, "yes": the same readback-timeout exposure the
+# channel-off presses had now also applies here, so a stale/unknown
+# readback must never leave a channel off at hand-back). Scope is this
+# momentary button alone -- `p_spuu_power` (the adjustable-stops
+# toggle, `absolute_write` shape, a persisted 2-position state) is
+# explicitly out: a toggle still self-checks, since blind-writing it
+# could land it the wrong way; a momentary press has no such risk.
 
 [effectors.p_sau_k_channel_on]
 source_element = "SAU-K-ON-PTR"    # arg 243
 values = { on = 1.0, off = 0.0 }
+blind_write = true
 # Same momentary shape and same unverified repeat-press question as
-# p_sau_h_channel_on above.
+# p_sau_h_channel_on above. `blind_write`: same fix-round-2026-11-29
+# fix as p_sau_h_channel_on above.
 
 [effectors.p_sau_t_channel_on]
 source_element = "SAU-T-ON-PTR"    # arg 249
 values = { on = 1.0, off = 0.0 }
+blind_write = true
 # Same momentary shape and same unverified repeat-press question as
-# p_sau_h_channel_on above.
+# p_sau_h_channel_on above. `blind_write`: same fix-round-2026-11-29
+# fix as p_sau_h_channel_on above.
 
 [effectors.p_sau_h_channel_off]
 source_element = "SAU-H-OFF-PTR"    # arg 236

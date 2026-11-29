@@ -93,6 +93,7 @@ def server_with_sample() -> Iterator[str]:
         "fc_measured_heading": 91.0,
         "fc_measured_altitude": 200.0,
         "fc_measured_speed": 150.0,
+        "fc_est_v_g": 10.0,
         "fc_release_reason": None,
         "fc_refuse_cause": None,
         "fc_in_band_heading": True,
@@ -143,6 +144,9 @@ class TestAdvanceFlightControlState:
         assert state.measured_heading == pytest.approx(91.0)
         assert state.measured_altitude == pytest.approx(200.0)
         assert state.measured_speed == pytest.approx(150.0)
+        # Review 2026-11-29 required fix 1b -- `fc_est_v_g` is m/s, this
+        # mirror is km/h: 10.0 * 3.6 = 36.0.
+        assert state.measured_ground_speed == pytest.approx(36.0)
         assert state.lua_release_reason is None
         assert state.lua_refuse_cause is None
         assert state.in_band_heading is True
@@ -167,6 +171,69 @@ class TestAdvanceFlightControlState:
         previous = FlightControlState(lua_mode="active")
         state = advance_flight_control_state(previous, client)
         assert state is previous
+
+
+class TestAdvanceFlightControlStateGroundSpeedFinite:
+    """Review 2026-11-29 required fix 1b -- `fc_est_v_g` is a wire float like any other, and
+    root `CLAUDE.md`'s standing rule applies: `NaN`/`Infinity`/`-Infinity` must degrade to
+    `None` ("nothing received yet this part"), never reach `decide_pedal_binding_speech`'s
+    comparison as a value that happens to compare `False` against every finite threshold
+    (`nan >= x` is always `False` in Python, which would silently read as "fast, stay silent"
+    for a value that is actually unknown)."""
+
+    @pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), float("-inf")])
+    def test_non_finite_ground_speed_degrades_to_none(self, bad_value: float) -> None:
+        import json
+        import math
+
+        if math.isnan(bad_value):
+            raw_value = "NaN"
+        elif bad_value > 0:
+            raw_value = "Infinity"
+        else:
+            raw_value = "-Infinity"
+        body: dict[str, Any] = {
+            "t": 1.0,
+            "received_wall_clock_s": 1.0,
+            "fc_mode": "active",
+            "fc_axes_pitch": True,
+            "fc_axes_roll": True,
+            "fc_axes_pedal": True,
+            "fc_axes_collective": True,
+        }
+        # `json.dumps` cannot encode `NaN`/`Infinity` as standard JSON, but Python's own
+        # decoder (`allow_nan` default) accepts the bare tokens -- this mirrors a real
+        # non-finite wire value exactly the way the standing rule's own boundary tests do
+        # elsewhere in this codebase, rather than asserting on a value `json.dumps` cannot
+        # even produce.
+        payload = json.dumps(body)
+        payload = payload[:-1] + f', "fc_est_v_g": {raw_value}}}'
+
+        class _Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                encoded = payload.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(encoded)))
+                self.end_headers()
+                self.wfile.write(encoded)
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        httpd = HTTPServer(("127.0.0.1", 0), _Handler)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            client = AircraftLayerClient(
+                base_url=f"http://127.0.0.1:{httpd.server_port}"
+            )
+            state = advance_flight_control_state(FlightControlState(), client)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            thread.join(timeout=5)
+        assert state.measured_ground_speed is None
 
 
 class TestAdvanceFlightControlStateResetEpoch:

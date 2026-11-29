@@ -2015,6 +2015,84 @@ print(string.format("%.6f;%.6f", state.w_ref, next_state.w_ref))
         assert w_ref_after > w_ref_before
         assert abs((w_ref_after - w_ref_before) - 5.0 * 0.05) < 1e-6
 
+    def test_capped_with_height_to_spare_eases_and_does_not_speed_up(self) -> None:
+        """Fix round 2026-11-29, user direction restoring the 2026-11-28 order
+        ("(a)": keep it): with the pedal near its ceiling and slow, but plenty of
+        height above the floor (200 m, well past `f_eff + pedal_no_height_margin_m`
+        = 45 m), section B's own ease (`pedal_binding`) is what responds -- a slight
+        collective ease, `w_ref` moving negative -- never the speed-up trigger.
+        `v_ref` stays essentially where it started (0.0), not pushed toward the
+        60 km/h recovery speed; `pedal_binding` is `true`."""
+        driver = f"""
+local measured = {
+            _measured(
+                h_m=200.0,
+                asl_m=200.0,
+                ias_mps=30.0 / 3.6,
+                v_t_mps=30.0 / 3.6,
+                pedal_ceiling_positive=0.678,
+                write_bias_pedals=0.32,
+            )
+        }
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+state.pedal_total = 0.38
+state.alt_goal_m = 1000.0
+state.speed_goal_mps = 100.0 / 3.6
+state.v_ref = 0.0
+state.dv_ref = 0.0
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(tostring(next_state.pedal_binding))
+print(string.format("%.6f", next_state.v_ref))
+print(string.format("%.6f", next_state.w_ref))
+"""
+        lines = _run(driver)
+        assert lines[0] == "true"
+        # Nowhere near the 60 km/h recovery speed (16.67 m/s) -- the speed-up
+        # trigger never fires with height to spare.
+        assert float(lines[1]) < 1.0
+        # Eases down, never a climb.
+        assert float(lines[2]) < 0.0
+
+    def test_capped_with_no_height_to_spare_speeds_up_with_no_collective_rise(
+        self,
+    ) -> None:
+        """Fix round 2026-11-29, the counterpart above: with the pedal near its
+        ceiling, slow, and at/below `f_eff + pedal_no_height_margin_m` (42 m, floor
+        40 + 5 m margin = 45 m), the speed-up trigger fires -- `v_ref` is pushed to
+        the recovery speed -- and section B's ease condition (`measured.h_m >
+        f_eff + margin`) no longer holds, so `pedal_binding` is `false` and `w_ref`
+        is not driven at all (no collective rise before speed is up). Isolated from
+        `floor_binding`/`terrain_binding` (level, no sink, no terrain) so this is
+        the height-margin trigger alone, not entangled with the floor case
+        `test_pedal_capped_low_speed_speeds_up_even_though_floor_is_binding`
+        already covers."""
+        driver = f"""
+local measured = {
+            _measured(
+                h_m=42.0,
+                asl_m=42.0,
+                ias_mps=30.0 / 3.6,
+                v_t_mps=30.0 / 3.6,
+                pedal_ceiling_positive=0.678,
+                write_bias_pedals=0.32,
+            )
+        }
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+state.pedal_total = 0.38
+state.alt_goal_m = 1000.0
+state.speed_goal_mps = 100.0 / 3.6
+state.v_ref = 0.0
+state.dv_ref = 0.0
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(tostring(next_state.pedal_binding))
+print(string.format("%.6f", next_state.v_ref))
+print(string.format("%.6f", next_state.w_ref))
+"""
+        lines = _run(driver)
+        assert lines[0] == "false"
+        assert abs(float(lines[1]) - (60.0 / 3.6)) < 1e-6
+        assert abs(float(lines[2])) < 1e-6
+
     def test_toy_plant_collective_stays_near_trim_while_slow_then_climbs_once_sped_up(
         self,
     ) -> None:
@@ -6592,6 +6670,226 @@ print(string.format("%.6f", measured.ias_mps * 3.6))
         final_h, final_kmh = float(lines[2]), float(lines[3])
         assert abs(final_h - 300.0) < 1.0
         assert abs(final_kmh - 250.0) < 1.0
+
+
+class TestU21RevisedGroundOnlyTerrainGate:
+    """Review 2026-11-29 (NEEDS REVISION, required fix 2) -- the actual root cause of both
+    2026-11-29 sorties (`plans/flight-lift-vector/debug-2026-11-29.md`, defect 1) had no
+    regression test anywhere in this file: every pre-existing `measured.terrain` scenario
+    (`TestM3LookAheadHelperDirect`, `TestM3TerrainClimbScenario`, `TestFloorProtectionTerrain
+    Uncapped`) uses a barometric goal, for which `terrain_c_routine` degenerates to `f_eff` and
+    the new routine branch (U21 revised) never diverges from the ground-avoidance branch -- so
+    none of them could have caught the bug or can prove the fix. These three tests drive
+    `law_update` with `state.alt_goal_ref == "agl"` and a populated `measured.terrain` grid
+    together, which no test in this file did before this amendment (confirmed by `grep -n
+    'alt_ref = "agl"'`/`grep -n "alt_ref=\\"R\\""` against `measured.terrain` assignments).
+
+    "Ground avoidance is ground avoidance. My commanded altitude is something different"
+    (user, 2026-11-29) is the invariant these three tests lock in: the PROTECTIVE branch
+    (`terrain_binding`, `dbg_terrain_w_floor`) must react only to real terrain relative to the
+    ground beneath the aircraft NOW, never to the commanded AGL altitude goal or how far the
+    aircraft currently sits from it -- an altitude-goal step or a developed sink must never, by
+    itself, read as a terrain emergency. The ROUTINE branch (`dbg_terrain_routine_binding`, a
+    diagnostic-only field added for this test -- the local was otherwise unobservable from
+    outside `law_update`, see its own comment) is U21's own original, narrower purpose: an AGL
+    goal still climbs early for genuinely rising ground, capped at the ordinary comfort rate,
+    never the uncapped protective branch."""
+
+    @staticmethod
+    def _step_with_terrain(
+        *,
+        terrain: list[tuple[float, float]] | None,
+        alt_m: float,
+        step_to_alt_m: float | None = None,
+        h_m: float = 100.0,
+        asl_m: float = 100.0,
+        w_mps: float = 0.0,
+        ias_kmh: float = 150.0,
+    ) -> dict[str, float | bool | None]:
+        """One `law_update` call against an AGL-goal state, optionally preceded by a
+        `law_apply_goal` altitude-goal step (the exact sortie-2 shape: the goal changes, the
+        terrain does not) -- returns every field a regression here needs to check."""
+        ias_mps = ias_kmh / 3.6
+        terrain_lua = "nil"
+        if terrain is not None:
+            terrain_lua = "{" + ",".join(f"{{{d},{t}}}" for d, t in terrain) + "}"
+        goal_step = ""
+        if step_to_alt_m is not None:
+            goal_step = (
+                "state = flight_control.law_apply_goal(state, "
+                f'{{ alt_m = {step_to_alt_m}, alt_ref = "agl" }}, LIMITS, PROFILE)\n'
+            )
+        driver = f"""
+local measured = {_measured(h_m=h_m, asl_m=asl_m, ias_mps=ias_mps, v_t_mps=ias_mps, v_g_f=ias_mps, w_mps=w_mps)}
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, {{ heading_deg = 0.0, alt_m = {alt_m}, alt_ref = "R" }}, PROFILE)
+{goal_step}measured.terrain = {terrain_lua}
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(tostring(next_state.dbg_terrain_w_floor))
+print(tostring(next_state.terrain_binding))
+print(tostring(next_state.dbg_terrain_routine_binding))
+print(string.format("%.9f", next_state.w_ref))
+"""
+        lines = _run(driver)
+        w_floor = None if lines[0] == "nil" else float(lines[0])
+        return {
+            "w_floor": w_floor,
+            "terrain_binding": lines[1] == "true",
+            "terrain_routine_binding": lines[2] == "true",
+            "w_ref": float(lines[3]),
+        }
+
+    def test_flat_terrain_with_an_altitude_goal_step_produces_no_terrain_demand(
+        self,
+    ) -> None:
+        """Sortie 2's own shape: level flight, flat terrain, the climb goal arrives
+        (`law_apply_goal`, a step) -- the ground beneath has not changed, so the protective
+        branch must stay fully silent. (Pre-fix, this was defect 1 exactly: the goal's own term
+        cancelled in the gate, and the step read as a terrain emergency -- `dbg_terrain_w_floor`
+        jumped -3.3 -> 88.8 m/s with the terrain unchanged, `docs/acceptance/
+        2026-11-29-sortie-feedback.md`, sortie 2.)"""
+        result = self._step_with_terrain(
+            # Flat terrain: every look-ahead point sits at the same bare-ground ASL
+            # height as the point directly beneath the aircraft (`h_m`/`asl_m` = 100.0,
+            # so ground_asl = 0.0).
+            terrain=[(300.0, 0.0), (600.0, 0.0), (900.0, 0.0)],
+            alt_m=100.0,
+            step_to_alt_m=150.0,
+        )
+        assert result["w_floor"] is None
+        assert result["terrain_binding"] is False
+        # `w_ref` moves by at most one frame's ordinary comfort-capped climb accel
+        # (`alt_accel_cap_mps2` 1.0 * dt 0.05 = 0.05) -- never the 59 m/s single-frame
+        # reversal the sortie measured.
+        assert abs(float(result["w_ref"])) <= 0.05 + 1e-9
+
+    def test_flat_terrain_with_a_developed_sink_produces_no_terrain_demand(
+        self,
+    ) -> None:
+        """Sortie 1's own shape: a break sinking below an unchanged altitude goal, flat
+        terrain -- the sink is real but the ground is not rising, so the protective branch must
+        stay silent regardless of how fast the aircraft is losing height. (Pre-fix: `dbg_
+        terrain_w_floor` ramped 19 -> 72 m/s over ~11 s while the break sank, on terrain the
+        user confirmed flat.)"""
+        result = self._step_with_terrain(
+            terrain=[(300.0, 0.0), (600.0, 0.0), (900.0, 0.0)],
+            alt_m=100.0,
+            w_mps=-8.0,
+        )
+        assert result["w_floor"] is None
+        assert result["terrain_binding"] is False
+
+    def test_a_genuine_upslope_fires_the_routine_branch_capped_never_the_protective_one(
+        self,
+    ) -> None:
+        """U21's own purpose, confirmed still working: a real upslope ahead, far enough and
+        gentle enough that the ground-avoidance (protective) branch's own gate -- `t >
+        ground_asl`, compared against the FLOOR's clearance, not the goal's -- never engages,
+        while the routine AGL-goal branch (whose comparison is against the much higher commanded
+        altitude) fires and is capped at the ordinary comfort rate (`alt_accel_cap_mps2` 1.0 *
+        dt 0.05 = 0.05), never the uncapped protective branch. Picked by running the scenario,
+        not guessed (`explore.lua`-style probe, not committed): a distant, shallow slope exactly
+        exercises this split, where a steep/close one (`TestFloorProtectionTerrainUncapped`)
+        exercises the protective branch instead."""
+        result = self._step_with_terrain(
+            terrain=[(1000.0, 30.0), (2000.0, 60.0), (3000.0, 90.0)],
+            alt_m=300.0,
+            h_m=300.0,
+            asl_m=300.0,
+        )
+        assert result["terrain_binding"] is False
+        assert result["terrain_routine_binding"] is True
+        assert abs(float(result["w_ref"]) - 0.05) < 1e-6
+
+    def test_a_real_ridge_the_routine_climb_cannot_clear_engages_protection_within_the_sane_caps(
+        self,
+    ) -> None:
+        """A steeper, closer ridge than the routine case above: the ordinary comfort-capped
+        climb (`alt_accel_cap_mps2`) cannot keep pace, so the protective branch (`terrain_
+        binding`) engages -- but bounded by `protective_accel_cap_mps2`/`protective_w_cap_mps`
+        (sane values, always, debug 2026-11-29 defect 2), not the raw uncapped demand, and the
+        floor (`LIMITS.floor_agl_m`, 40.0, this file's fixture) is never crossed. Closed-loop,
+        same point-mass toy-plant technique `TestM3TerrainClimbScenario` already uses, with a
+        steeper/closer ramp than that scenario's gentle one (picked by running the probe, not
+        guessed) so the capped-only routine branch genuinely cannot clear it in time."""
+        driver = """
+local function ground_height(px)
+    local ramp_start, ground_slope, ramp_length = 350.0, 0.6, 350.0
+    if px < ramp_start then return 0.0 end
+    local d = math.min(px - ramp_start, ramp_length)
+    return ground_slope * d
+end
+
+local ias = 150.0 / 3.6
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 60.0, alt_ref = "R" }, PROFILE)
+
+local dt = 0.05
+local x = 0.0
+local plant_w_gain = 6.0
+local trim_collective = 0.2
+local prev_w = measured.w_mps
+local terrain_abs = nil
+local next_compose_t = 0.0
+local asl = measured.asl_m
+local min_h = measured.h_m
+local saw_terrain_binding = false
+local max_abs_w_ref_while_binding = 0.0
+
+for i = 1, 1800 do
+    local t = (i - 1) * dt
+    if t >= next_compose_t then
+        terrain_abs = {}
+        for row = 1, 5 do
+            local px = x + row * 200.0
+            terrain_abs[#terrain_abs + 1] = { px, ground_height(px) }
+        end
+        next_compose_t = t + 1.0
+    end
+    local terrain = {}
+    for _, p in ipairs(terrain_abs) do
+        terrain[#terrain + 1] = { p[1] - x, p[2] }
+    end
+    measured.terrain = terrain
+    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
+    if state.terrain_binding then
+        saw_terrain_binding = true
+        if math.abs(state.w_ref) > max_abs_w_ref_while_binding then
+            max_abs_w_ref_while_binding = math.abs(state.w_ref)
+        end
+    end
+    local outputs = flight_control.law_outputs(state, measured, PROFILE)
+    local w_dot = plant_w_gain * (outputs.collective - trim_collective)
+    measured.w_mps = measured.w_mps + w_dot * dt
+    asl = asl + measured.w_mps * dt
+    x = x + measured.ias_mps * dt
+    measured.asl_m = asl
+    measured.h_m = asl - ground_height(x)
+    measured.a_u = (measured.w_mps - prev_w) / dt
+    prev_w = measured.w_mps
+    measured.v_g_f = measured.ias_mps
+    if measured.h_m < min_h then min_h = measured.h_m end
+end
+print(string.format("%.6f", min_h))
+print(tostring(saw_terrain_binding))
+print(string.format("%.6f", max_abs_w_ref_while_binding))
+""".replace(
+            "{measured}",
+            _measured(
+                ias_mps=150.0 / 3.6,
+                v_t_mps=150.0 / 3.6,
+                w_mps=0.0,
+                h_m=60.0,
+                asl_m=60.0,
+                v_g_f=150.0 / 3.6,
+            ),
+        )
+        lines = _run(driver)
+        min_h, saw_terrain_binding, max_abs_w_ref = lines
+        assert saw_terrain_binding == "true"
+        # The floor (40.0) is never crossed.
+        assert float(min_h) >= 40.0
+        # Bounded by the sane-values cap, never past it.
+        assert float(max_abs_w_ref) <= 12.0 + 1e-6
 
 
 def test_file_parses_without_a_lua_interpreter_too() -> None:
