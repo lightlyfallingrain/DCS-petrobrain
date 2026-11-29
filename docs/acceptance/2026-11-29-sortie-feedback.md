@@ -74,6 +74,21 @@ looks implausible unless a cliff lay ahead. Possible look-ahead/goal-height defe
 (`law_terrain_w_floor`, `goal_asl` uses the unchanged `alt_goal_agl` while the break spends
 height). Not yet checked against terrain.
 
+## User's answers (2026-11-29, verbatim)
+
+Questions: (1) rising ground ahead in the right turn? (2) how did the flight end? (3) what should
+Petrovich say when the pedal hits the stop at cruise? (4) did the SAU panel get checked after the
+second take?
+
+> 1 - flat terrain
+> 2 - exit before impending crash
+> 3 - nothing
+> 4 - at every take SAU off needs to be sent for every SAU channel
+
+So: the 40–72 m/s terrain demand is a **defect** (flat terrain). The flight was exited to avoid
+a crash. **No callout** for the pedal stop at cruise speed. **Every take sends SAU off for every
+channel**, regardless of what the readback says.
+
 **SAU, second take (t=70.1):** only `device 19 cmd 3010 value 0` (stops off) was sent, no SAU
 H/K/T off, although the release at t=61 had sent H/K/T on. Either the readback saw them
 already off, or the take skipped them. The user's PASS may refer to the first take.
