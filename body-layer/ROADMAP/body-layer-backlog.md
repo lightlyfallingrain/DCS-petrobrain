@@ -176,6 +176,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B136]] — Explosions as a night light source (split out of `BL-B124`)
 - [[BL-B137]] — `mission_clock` NaN/Infinity silently forces full daylight, not an error (third instance of `BL-B135`'s gap, found in `BL-B124`'s security deep analysis) (done, closed 2026-11-25 on `feature/bl-b124-light-level`)
 - [[BL-B138]] — Weather (fog, precipitation, cloud, visibility) changes what Petrovich can perceive (split out of `BL-B124`, light level done, weather deferred by the user)
+- [[BL-B143]] — Petrovich knows the mission waypoints (Mission Interpreter route) as reference points for scanning, marks and later "fly to"; no next-waypoint tracking (deferred, "not yet")
 
 **Brain-layer backlog items moved out of this index on 2026-10-17** (user direction: *"Put brain
 milestone and backlog items under brain layer in folder. Same logic as other layers."*). `BR-B1`,
