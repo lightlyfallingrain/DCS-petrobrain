@@ -1847,3 +1847,225 @@ should revisit the "needed means needed" mechanism's own magnitude bound before 
   in-flight fix for the U21 mislabeling is independent of this and should land either way; Finding
   1 stands whether or not that fix is in yet, since it is about the magnitude once a demand is
   genuinely triggered, not about what triggers it.
+
+## Goal check — 2026-11-29 — mode 1 hover commands
+
+Context: Petrobrain is a hobby add-on for the DCS World flight-simulation video game. "Hover",
+"9K113", "pedal" and "collective" below are simulated Mi-24P systems in a game. Nothing here
+touches real hardware.
+
+**Verdict:** CONCERNS
+
+Checked at `8e8e87e0` (`feature/bl16-lift-vector-law`). Inputs: the user's spec and answers,
+verbatim (`plans/flight-control/explore-notes.md`, "Mode-1 hover", 2026-11-19), and the taking-in
+(`body-layer/ROADMAP/BL-16.md`, "Mode 1 hover commands — taken in 2026-11-29"); `plan.md` "LV-3
+amendment" (incl. U12–U17 and the 2026-11-28 corrections) and "Low-speed yaw authority amendment";
+`explore-notes.md` "LV-3 explore", "Low-speed yaw authority explore", "What is actually needed",
+"Ground avoidance is ground avoidance" and "Pedal capped: speed first, then climb"; this file's
+low-speed yaw goal check and both 2026-11-29 whole-plan checks; `docs/acceptance/2026-11-29-sortie-
+feedback.md`; `2026-11-28-sortie-feedback.md` (hover uses almost all the right pedal);
+`2026-11-14-9k113-hands-off-calibration-sortie.md` (the user's own hovers for a 9K113 shot);
+`plans/flight-control/plan.md` vocabulary table (mode 2's hover words). Code read only to confirm
+what exists: `body-layer/config/rules/flight.lua` (the shared hover rules and their readbacks),
+`rules/actions.py` (`_axes_hvrt_unready`: every hover word answers "unable, not ready" in mode 1
+today), `crew_console.py` (`_ai_pilot_hvrt_ready`, `hvrt_hold`).
+
+### Why
+
+The player sits in the front seat with the 9K113 sight, or with eyes out of the window, and lets
+Petrovich fly. A hover is where that pays off most. Petrovich holds the Hind **still over a spot
+the player chose**, and moves it in **small, deliberate steps on the player's word**: unmask, shoot
+and guide, mask, slide along the cover, turn the nose to the target. The player never takes the
+flight controls to do it.
+
+Why again: a hover position is chosen for what it gives, which is cover, a sightline, or a steady
+platform for the missile's whole flight. Drift, or any move the player did not ask for, gives that
+away. It can expose him over the crest, take the sight off the target, or put the tail into the
+trees. LV-3 can stop and turn at hover, but it cannot stay or reposition, which is the user's *"LV-3
+is not very usefull without them."* The user's own hovers for a 9K113 shot were flown at
+**500–580 m AGL** (2026-11-14 sortie, ranges 1 and 3 km). A low hover behind a ridge is the other
+use (the M3 card's row 9). Both are in scope. Landing is not: no word in the spec asks for it, and
+transport is out of scope.
+
+### Player expectations
+
+- **E1 — "Speed 0" stops him over the ground.** The forward and sideways ground speed comes to
+  zero, gently, at the height and heading he had. This is built in LV-3. What happens to the
+  *spot* once he has stopped is Q3.
+- **E2 — Hover words work below 25 km/h and only there.** Below 25 km/h ground speed, "move
+  left/right/forward/back/up/down" and "hold" are accepted from any height and heading. Above it,
+  he says why in one line and does nothing else. He does not slow down on his own to make the
+  command possible (mode 2's settled rule: *"a bare direction word never brings the aircraft to a
+  hover on its own"*).
+- **E3 — Translate.** "Move left" makes the Hind slide left of the nose at **10 km/h over the
+  ground**, in wind or not. Heading and height are held while it slides. The nose does not swing,
+  and bank is used only to move sideways or to stand against the wind, never to turn (the
+  2026-11-28 correction). It keeps going until "hold" or another command. Readback "Left." (and
+  "Right.", "Forward.", "Back."), the same as mode 2.
+- **E4 — Move up / move down.** A steady **2 m/s** climb or descent, with spot and heading held,
+  until "hold". It is not a 2 m step. Readback "Up." / "Down.".
+- **E5 — Hold.** "Holding." He comes to rest gently and stays over that spot, on that heading, at
+  that height. Seen from the cockpit, the ground under him does not creep, and a gust is worked
+  back out slowly, without rocking. "Hold" always acts while anything is moving: a stop is never
+  "unable" (mode 2's review fix, `crew_console.hvrt_hold`). It also stops a continuous hover turn.
+- **E6 — Heading at hover is a pedal turn.** "Turn left 45" / "heading 090" at hover yaws the nose
+  on the pedals, with no bank. It is calm and takes ≤ 10 s per 45° (LV-3). Spot and height hold
+  through the turn.
+- **E7 — Never into the pedal stop.** No hover command adds collective that the right pedal cannot
+  hold (*"Commanding a climb would add collective when right pedal is already capped leading into
+  uncontrollable left yaw"*). If "move up" cannot be flown at 2 m/s, the player sees it climb
+  slower. If it cannot climb at all, he hears one short line and the Hind stays where it is.
+- **E8 — Never into the ground, and never stopped silently.** A "move down" or a translate that
+  reaches a lower limit stops on its own and says why. A commanded "move down" is not quietly
+  cancelled at a height the player did not choose.
+- **E9 — The slower, the gentler.** Each start and stop takes seconds, with no jerk in pitch, bank,
+  collective or pedal (*"The slower the flight, the more gentle inputs need to be"*; LV-3 section
+  G). Descent stays within the VRS limit (≤ 4 m/s below 50 km/h). 2 m/s is inside it, also during
+  a translate.
+- **E10 — The forward-flight commands still work from a hover.** "Speed 60" leaves the hover and
+  ends any translate. "Altitude 300" and "climb 50" are flown as today. The 25–50 km/h band is
+  ordinary slow flight, with its limits.
+- **E11 — Same at any hover height in the envelope.** The commands work low behind a ridge and at
+  500–600 m AGL for a 9K113 shot. Out of ground effect a hover needs more power and more right
+  pedal, so E7 bites sooner there.
+- **E12 — Same words as mode 2, different meaning where the user said so.** The words and
+  readbacks are those of the shared `flight.lua`. In mode 1, up/down are continuous until "hold".
+  Mode 2 keeps ED's 2 m step (main-loop note, 2026-11-19).
+- **E13 — Otherwise quiet.** The only unprompted lines are the auto-stop and unable lines of E7/E8
+  and the existing "Unable to maintain hover." at hover. There is no line at cruise (user,
+  2026-11-29: *"3 - nothing"*).
+
+### Open assumptions
+
+- **What "move up" does when the right pedal is near its stop.** It serves the why to climb only
+  as fast as the pedal margin allows, down to not climbing at all, and to say so. Spot and heading
+  stay. It would not serve the why to apply *"speed first, then climb"* literally, through the
+  existing speed-up to 60 km/h (low-speed yaw section C), because that takes him out of the hover
+  the player asked him to climb in. **Finding 1, Q1.**
+- **Where "move down" stops.** It serves the why for "move down" to count as an explicit command
+  to go lower, the same way M3's Q2 treats "hold altitude" below 50 m (*"count as explicitly
+  commanding that height"*), and to stop at a minimum hover height with a line. It would not serve
+  the why for the one 50 m floor (`F_eff`) to stop it silently, or for there to be no lower stop.
+  **Finding 2, Q2.**
+- **What "speed 0" leaves behind once stopped.** It serves the why to pin the spot where he came
+  to rest, as if "hold" had been said. The alternative is ground-velocity hold only, with LV-3's
+  slow drift. The user accepted drift *"for this stage"* (LV-3 Q4), before hover commands existed.
+  Q3.
+- **Which spot "hold" holds.** It serves the why to hold where he comes to rest after a gentle
+  stop. From 10 km/h that is a few metres beyond where "hold" was said. It would not serve the why
+  to brake hard to the exact point, or to stop and then back up to it, which a pilot sees as a
+  bob. Q4.
+- **How big a spot error is acceptable, and in wind.** It serves the why to use a tolerance the
+  pilot can judge out of the window. A first cut is about half a rotor diameter (~8 m) in calm
+  air, worked back slowly, with heading held and bank into the wind as LV-3's drift hold already
+  does. It would not serve the why to hold tightly with brisk corrections, which E9 rules out. Q4.
+- **How translates combine.** It serves the why for horizontal translates to replace one another
+  (one direction at a time, as mode 2's `set_hvrt_direction` does) and for a vertical move to run
+  alongside one. The direction should be relative to the nose, and "hold" should stop all of it. A
+  speed command ends a translate, because it is the same channel. A heading or altitude command
+  could also end it, as mode 2's "a new goal ends the translate" does, or run alongside it. Q5.
+- **What ends a translate or a move besides "hold".** It serves the why for these to end one:
+  another command on the same channel, the lower stop (E8), the pedal stop (E7), a park or unpark
+  (Q6), and "I have controls". A seat swap does not end it, because control persists across a seat
+  swap in BL-16. Crossing 25 km/h does not end it either: availability is checked only when the
+  command is given, so a running translate never becomes uncancellable (mode 2's review fix).
+- **Is "speed 0" in progress hover?** If the player says "move left" while still slowing through
+  30 km/h after "speed 0", the obvious filling refuses it. That is safe, and mode 2 does the same,
+  so the recommendation is to refuse with "Unable, not in hover.", not "Unable, not ready." (the
+  project's "say again" vs "unable" convention: "unable <because>" is best). Q7.
+- **Altitude reference during a translate.** While he is stationary, AGL and barometric are the
+  same. Sliding over a slope at 10 km/h, they differ slowly. It serves the why to keep whichever
+  reference the mode-1 altitude goal already uses. No new choice is needed, and nothing at 10 km/h
+  turns on it.
+- **Look-ahead direction.** M3's terrain grid looks ahead of the **nose**. A sideways or backward
+  translate moves where the grid does not look. At 2.8 m/s the height hold over the ground beneath
+  him covers ordinary slopes. Trees and buildings are not in his terrain at all (Q2). This is
+  recorded so the plan states it, not a concern at 10 km/h.
+
+### Findings
+
+1. **"Move up" in a hover runs straight into the user's newest rule, and the obvious reading of
+   that rule takes him out of the hover.** Lens: purpose / the non-obvious case.
+   - Assumption: "move up" adds collective for 2 m/s, and the pedal-capped rule (*"there can be no
+     significant climb before sufficient (50-60 km/h) forward speed is achieved"*) is applied
+     verbatim by reusing the low-speed yaw speed-up (section C, to 60 km/h).
+   - In the sim: a DCS Mi-24 hover uses almost all the right pedal (2026-11-28: the player at
+     hover *"sat at that cap for seconds at a time"*; stops-off cap −0.678 against a hover trim of
+     about −0.56). A climb from the hover needs more collective, so more torque and more right
+     pedal. It is the hover command most likely to reach the stop, and unmasking is the reason
+     the hover exists.
+   - The pilot would see: "move up" behind a ridge, and the Hind noses over and accelerates toward
+     the ridge to 60 km/h before it climbs. The position and the sightline are lost, and he is
+     closing on rising ground he is not yet allowed to climb away from. The other failure is a
+     climb at 2 m/s regardless, which is the left yaw the rule exists to prevent.
+   - Grounded in: the user's verbatim pedal-capped rule and its *why*; the 2026-11-28 hover-pedal
+     observation; the spec's "move up … until hold".
+   - Suggests: for a commanded vertical move, controllability gives way by **rate**, not by
+     **place**. He climbs as fast as the pedal margin allows, and says so if that is zero. Filled
+     the obvious way, **E3/E5 (spot held) and E7** break. Q1.
+
+2. **"Move down" has no stated end, and the one floor would end it silently at 50 m.** Lens: world
+   truth / the envelope.
+   - Assumption: "move down until hold" meets M3's single 50 m floor (`F_eff`), and
+     `floor_binding`, which is protective and uncapped, arrests it there.
+   - In the sim: masking behind a ridge is a low hover. The user's own cards fly ~15 m (LV-3 row 6)
+     and a hover 300 m behind a ridge (M3 row 9), and M3 Q2/Q3 already let an explicit low height
+     stand below 50 m. Petrovich's terrain is the ground only. Trees, which DCS forests have, and
+     buildings are invisible to his height hold. The take refuses at or below 10 m AGL.
+   - The pilot would see: either "move down" stops at 50 m with nothing said and the Hind
+     unmasked, or, with the floor lifted and no other stop, a 2 m/s descent that goes on until the
+     player remembers "hold". Neither is a front-seater's behaviour.
+   - Grounded in: M3 Q2/Q3 verbatim answers, the LV-3 and M3 card rows, and
+     `HELI_SURFACE_AGL_MAX_M` (10 m).
+   - Suggests: a named lower stop for a commanded descent in hover, with a line when it is reached.
+     Its value is the user's (Q2). Left to the obvious filling, **E8** breaks.
+
+3. **Pedal binding at a held hover: the existing escape order meets the commonest new state.**
+   Lens: the non-obvious case.
+   - Vignette: holding at 30 m behind a ridge 300 m ahead, nose toward it, wind from the left. In
+     DCS physics as this check understands it, wind from the left yaws the nose left and needs more
+     right pedal. That is a question, not a fact. The pedal binds. The built order eases collective
+     first. At the floor it speeds up forward to 60 km/h, and climb is suppressed until then (the
+     user's rule). That is forward, toward the ridge, at 30 m.
+   - This is not new behaviour. The user chose it (low-speed yaw Q2, *"2 - yes"*), and the first
+     2026-11-29 whole-plan check's Finding 2 already notes that the speed-up and the terrain demand
+     can act together. What is new is that hover commands make a low, held hover near terrain the
+     **normal** state, not a rare one. It contradicts no expectation recorded here, so it is a
+     question (Q8), not a concern.
+
+4. **The same words change meaning with the mode, and park/unpark changes the mode silently.**
+   Lens: crew sense.
+   - Park and unpark switch mode 1 ↔ mode 2 without handing back the controls (Decision 24, U5).
+     A "move up" spoken just before a park climbs continuously, and the same words just after it
+     climb 2 m. Each mode's one-shot fields are a separate namespace, so the obvious filling drops
+     a running move on a mode change. That is safe, but it is silent. Q6.
+
+Vignette walked for E3/E5/E7: at 500 m AGL, 3 km from a BMD-1 (the user's 2026-11-14 geometry),
+the player says "speed 0", "hold", then "move left" to clear a tree line from the sight, then
+"hold". Out of ground effect the pedal margin is smallest. A left translate needs a little left
+bank and almost no extra collective, so it fits. A "move up" from here is the case Finding 1
+governs.
+
+### Questions for the user
+
+1. **"Move up" with little right pedal left.** Climb slower, down to not at all, and say *"Unable,
+   no right pedal."*, staying on the spot? Or gain forward speed first, as for a capped pedal
+   elsewhere? *Rec: climb slower or not at all, and never leave the spot for a commanded climb.*
+2. **How low may "move down" go?** Treat it as an explicit command below the 50 m floor and stop at
+   a set minimum hover height with a line (e.g. *"Holding, fifteen metres."*)? What first cut,
+   given he cannot see trees? *Rec: yes, configurable, first cut ~15 m.*
+3. **After "speed 0" has stopped him, does he hold that spot** as if "hold" were said, or keep
+   LV-3's slow drift until you say "hold"? *Rec: hold the spot.*
+4. **"Hold": which spot, and how close?** Where he comes to rest after a gentle stop, kept within
+   about half a rotor diameter (~8 m) in calm air and worked back slowly? *Rec: yes.*
+5. **Combining moves.** A new direction replaces the old, and up/down runs alongside a slide.
+   "Speed …" ends a translate. Should "heading …" and "altitude …" end it too, as in mode 2, or run
+   alongside? *Rec: heading and altitude run alongside; "hold" stops everything.*
+6. **Park or unpark during a move.** End the move and hold the hover, saying *"Holding."*? *Rec:
+   yes.*
+7. **Hover words above 25 km/h**, including while still slowing after "speed 0": answer *"Unable,
+   not in hover."* and do nothing? *Rec: yes, as mode 2.*
+8. **Held low hover, pedal at its stop, no height to give.** Today he speeds up forward to 60 km/h
+   before he may climb. Behind a ridge with the nose toward it, is that still right, or should
+   something else give first (for example, the nose yielding left into the wind)? *No rec: your
+   call, and it depends on DCS behaviour this check cannot confirm.*
