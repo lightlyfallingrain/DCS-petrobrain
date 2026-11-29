@@ -327,11 +327,21 @@ M.PROFILES["Mi-24P"] = {
     -- is `1/cos(30) ~= 1.15`, nowhere near 2.0 G, so holding altitude
     -- never demands the collective jump that pitched the nose into the
     -- sky. `break_max_bank_deg` is not scaled by margin or anything
-    -- else -- the bank target is 30 deg whenever a break is active,
-    -- full stop (BE7); what eases it when it genuinely must is the
-    -- `phi_scale`/`recovery_phi_scale` terms in `flight_control.lua`'s
-    -- own `law_update` (D.4/D.4a), not this cap.
-    break_max_bank_deg = 30.0,
+    -- else -- the bank target is whatever this is set to whenever a
+    -- break is active, full stop (BE7); what eases it when it
+    -- genuinely must is the `phi_scale`/`recovery_phi_scale` terms in
+    -- `flight_control.lua`'s own `law_update` (D.4/D.4a), not this cap.
+    --
+    -- Raised 30 -> 40 (debug 2026-11-29, `plans/flight-lift-vector/
+    -- debug-2026-11-29.md`, defect 5; user, verbatim, 2026-11-29: "BTW
+    -- 40 degree bank in break turn is better than 30" -- the flown
+    -- left break peaked at 40 against this 30 deg target, and the
+    -- user preferred what was actually flown). At 40 deg the
+    -- coordinated-turn lift length is `1/cos(40) ~= 1.31` (~1.3 G),
+    -- still well short of the 66 deg overshoot (`1/cos(66) ~= 2.46`)
+    -- that caused the 2026-11-28 full-collective/nose-pitch failure
+    -- this constant was first lowered to fix.
+    break_max_bank_deg = 40.0,
     -- `profile.break_floor_agl_m` is REMOVED (BL-16 M3, `plans/
     -- flight-lift-vector/plan.md`, section A) -- "one floor is better,
     -- use 50 m" (user). The break floor is now `max(F_eff, break_entry_
@@ -756,6 +766,32 @@ M.PROFILES["Mi-24P"] = {
     -- apply" -- Decision 31's VRS guard, below 50 km/h, is unaffected
     -- and still caps the descent tighter, at 4 m/s, when it binds).
     terrain_ease_down_mps = 10.0,
+
+    -- Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`,
+    -- defect 2; widened by the user the same day into the standing
+    -- "sane values, always" rule, root `CLAUDE.md`): "needed means
+    -- needed" (`floor_binding`/`terrain_binding`, above) bypasses the
+    -- ORDINARY comfort cap (`alt_accel_cap_mps2`) once genuinely
+    -- binding, but a protective demand must still be bounded by what
+    -- the Mi-24P's collective/rotor system can plausibly produce --
+    -- the sortie's own 1458 m/s^2 and 59-89 m/s are not that. First
+    -- cut, same posture as every other judgement-call constant in
+    -- this table -- the card is where this gets checked against real
+    -- collective authority.
+    --
+    -- Reuses the measured value of the superseded (never-shipped)
+    -- `floor_binding_accel_cap_mps2` -- 5x the ordinary comfort cap,
+    -- which the architect's own toy-plant probe showed closes both
+    -- the -8 and -10 m/s established-sink cases to <0.5 m residual.
+    protective_accel_cap_mps2 = 5.0,
+    -- A belt-and-suspenders bound on the reference itself (`w_ref`),
+    -- not only on the acceleration that drives it -- a sustained
+    -- protective demand could otherwise still integrate past a sane
+    -- vertical speed even under the accel cap above. Judgement call:
+    -- a notch above `terrain_ease_down_mps` (10.0), which is this
+    -- law's own existing idea of "fast but sane" for the opposite
+    -- (descending) direction.
+    protective_w_cap_mps = 12.0,
 
     -- ---- Low-speed yaw authority amendment (2026-11-28,
     -- `plans/flight-lift-vector/plan.md`, "Low-speed yaw authority

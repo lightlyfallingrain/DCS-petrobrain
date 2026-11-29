@@ -264,6 +264,8 @@ local PROFILE = {
     speed_give_floor_kmh = 100.0,
     speed_give_max_delta_kmh = 50.0,
     terrain_ease_down_mps = 10.0,
+    protective_accel_cap_mps2 = 5.0,
+    protective_w_cap_mps = 12.0,
 }
 """
 
@@ -5178,14 +5180,20 @@ print(string.format("%.9f", next_state.w_ref))
 class TestLV2ReworkBankAndLiftLength:
     """LV-2 rework amendment (2026-11-28, `plans/flight-lift-vector/
     plan.md`) -- section B/D.2. "Bank cap, three card speeds": steady-
-    state bank settles at 30 deg, not 60 (confirmed separately, closed
-    loop, by `TestLV2BreakShaperBandwidth`); here, the LIFT LENGTH the
-    law actually asks for once the turn settles is read directly from
-    `dbg_a_f_d`/`dbg_a_r_d`/`dbg_a_u_d` (via the exported `law_lift_
-    length_g`, the same formula `law_update` itself uses) -- `n_d`
-    should settle at `1/cos(30 deg) ~= 1.1547` away from the floor
-    (height to spare, `break_release = 1`, so `a_u_d` is blended to 0
-    and contributes nothing extra to the length)."""
+    state bank settles at `break_max_bank_deg`, not 60 (confirmed
+    separately, closed loop, by `TestLV2BreakShaperBandwidth`); here,
+    the LIFT LENGTH the law actually asks for once the turn settles is
+    read directly from `dbg_a_f_d`/`dbg_a_r_d`/`dbg_a_u_d` (via the
+    exported `law_lift_length_g`, the same formula `law_update` itself
+    uses) -- `n_d` should settle at `1/cos(break_max_bank_deg)` away
+    from the floor (height to spare, `break_release = 1`, so `a_u_d`
+    is blended to 0 and contributes nothing extra to the length).
+
+    Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`,
+    defect 5): `break_max_bank_deg` 30 -> 40 deg (user, verbatim:
+    "BTW 40 degree bank in break turn is better than 30"), so the
+    expected settle moves from `1/cos(30) ~= 1.1547` to `1/cos(40)
+    ~= 1.3054`."""
 
     @staticmethod
     def _n_d_at_settle(kmh: float, steps: int = 100) -> float:
@@ -5232,11 +5240,11 @@ print(string.format("%.6f;%.6f", n_d, state.dbg_break_release))
         return float(n_d_str)
 
     @pytest.mark.parametrize("kmh", [120.0, 180.0, 250.0])
-    def test_lift_length_settles_near_sec_30_deg_away_from_the_floor(
+    def test_lift_length_settles_near_sec_40_deg_away_from_the_floor(
         self, kmh: float
     ) -> None:
         n_d = self._n_d_at_settle(kmh)
-        assert abs(n_d - 1.1547) < 0.05
+        assert abs(n_d - 1.3054) < 0.05
 
 
 class TestLV2ReworkReleaseCollectiveOffset:
@@ -5407,9 +5415,10 @@ print(string.format("%.9f;%.9f;%.9f", state.dbg_break_release, state.dbg_a_u_d, 
     def test_bank_still_reaches_the_cap_with_no_margin(self) -> None:
         """Same `_n_d_at_settle`-style technique as `TestLV2ReworkBank
         AndLiftLength`, entered with no margin -- the lift length still
-        settles near `1/cos(30 deg)`, confirming B's own "the bank
-        target is 30 deg whenever a break is active, full stop" even
-        when `break_release` never reaches 1."""
+        settles near `1/cos(break_max_bank_deg)` (40 deg, debug 2026-
+        11-29 defect 5), confirming B's own "the bank target is
+        `break_max_bank_deg` whenever a break is active, full stop"
+        even when `break_release` never reaches 1."""
         driver = """
 local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
 local measured = {measured}
@@ -5432,7 +5441,7 @@ print(string.format("%.6f", n_d))
         )
         lines = _run(driver)
         n_d = float(lines[0])
-        assert abs(n_d - 1.1547) < 0.1
+        assert abs(n_d - 1.3054) < 0.1
 
 
 class TestLV2ReworkRecoveryBeforeTheFloor:
@@ -5706,8 +5715,9 @@ print(string.format("%.9f;%.9f", state.dbg_recovery_phi_scale, state.dbg_break_r
         assert break_release < 0.5
         assert recovery_phi_scale < 1.0
         # Floored at `limits.max_turn_bank_deg / profile.break_max_bank_deg`
-        # = 20 / 30 = 0.6667, never further.
-        assert recovery_phi_scale >= 20.0 / 30.0 - 1e-6
+        # = 20 / 40 = 0.5 (debug 2026-11-29, defect 5: break_max_bank_deg
+        # 30 -> 40, was 20 / 30 = 0.6667), never further.
+        assert recovery_phi_scale >= 20.0 / 40.0 - 1e-6
 
     def test_be7_no_sink_ever_develops_recovery_scale_stays_at_one(self) -> None:
         """BE7 regression: `break_release = 0` from the first frame
@@ -5969,13 +5979,18 @@ class TestLV2ReworkRealAircraftNeverCrossesTheFloor:
     def test_a_long_released_break_from_a_generous_margin_never_crosses_the_floor(
         self,
     ) -> None:
-        """300 m entry (floor 200 m, 100 m margin), 220 km/h, 180 deg break-away, no sink already
-        present. The break itself does not settle until ~34 s (`t_settled`), well past the plan's
-        own ">= 30 s" ask -- the shaper's own `w_ref` would have reached ~0 long before this, per
-        the plan's own R2 finding, so this scenario genuinely exercises the sink-signal
-        correction, not a break too short to need it."""
+        """300 m entry (floor 200 m, 100 m margin), 300 km/h, 180 deg break-away, no sink already
+        present. Speed raised from 220 to 300 km/h (debug 2026-11-29, `plans/flight-lift-vector/
+        debug-2026-11-29.md`, defect 5 -- `break_max_bank_deg` 30 -> 40) to keep this scenario
+        genuinely long: a steeper bank turns faster at any fixed speed (`law_turn_rate_at_bank`
+        scales with `tan(bank)`), so 220 km/h at 40 deg now settles in ~24 s with `break_release`
+        never even dipping below 1 -- too short to exercise the sink-signal correction at all.
+        300 km/h restores a ~32 s settle (`t_settled`), well past the plan's own ">= 30 s" ask,
+        with `break_release` falling and `recovery_phi_scale` easing exactly as the plan's own R2
+        text describes; `measured.h_m` never drops below the break floor (min margin ~19 m, down
+        from ~39 m at 220 km/h/30 deg -- still comfortably clear, not a tolerated crossing)."""
         result = _run_lv2_floor_integrated(
-            entry_h=300.0, kmh=220.0, goal_deg=180.0, damping=0.15, steps=2000
+            entry_h=300.0, kmh=300.0, goal_deg=180.0, damping=0.15, steps=2000
         )
         assert result.t_settled > 30.0
         assert result.min_margin >= -1e-6  # measured.h_m never below the floor
@@ -6210,11 +6225,18 @@ print(string.format("%.6f", next_state.w_ref))
         w_ref = float(lines[1])
         # `w_floor` here is 240 m/s (a deliberately extreme, close/steep
         # point -- real terrain never demands this, the point is only to
-        # show the uncapped branch engaging). The OLD always-capped
-        # formula could move `w_ref` by at most `alt_accel_cap * dt`
-        # (1.0 * 0.05 = 0.05) in one step; the uncapped formula reaches
-        # `w_floor` itself in one step by construction.
-        assert w_ref > 100.0
+        # show the uncapped-past-the-comfort-cap branch engaging). The
+        # ORDINARY, always-capped formula could move `w_ref` by at most
+        # `alt_accel_cap * dt` (1.0 * 0.05 = 0.05) in one step --
+        # "needed means needed" against THAT cap is still true here
+        # (the demand clears it). But "sane values, always" (debug
+        # 2026-11-29, defect 2) bounds the uncapped branch itself at
+        # `protective_accel_cap_mps2` (5.0) rather than passing the raw
+        # 240 m/s/240^2 figure straight to the collective -- one frame
+        # moves `w_ref` by exactly `protective_accel_cap_mps2 * dt`
+        # (5.0 * 0.05 = 0.25), not by anything close to `w_floor`
+        # itself.
+        assert abs(w_ref - 0.25) < 1e-6
 
 
 class TestFloorProtectionBypassesGoalJerkRamp:

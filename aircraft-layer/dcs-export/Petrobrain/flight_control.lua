@@ -1038,15 +1038,37 @@ end
 -- terrain` (`run_active_frame`'s own projection, a list of `{d, T}`
 -- pairs -- along-nose distance and bare-ground ASL height -- or `nil`
 -- when stale/absent/ASL invalid). `c` is the clearance height to hold
--- over each point, `goal_asl` is the ASL height the altitude goal is
--- currently driving toward over the ground beneath (a point below it
--- says nothing: a commanded descent over flat ground stays free), `v_f`
--- is ground speed along the nose (`nil`/below `terrain_min_speed_mps`
--- disarms the whole grid -- E8: nothing ahead is urgent at hover or in
--- a pedal turn), `a_asl` is the current ASL altitude. Returns `nil`
--- (never `0.0`, which the caller would read as "level off here") when
+-- over each point; `baseline_asl` is the ASL height a point's own
+-- required clearance (`r = t + c`) is compared against -- a point
+-- whose requirement does not exceed it says nothing. `v_f` is ground
+-- speed along the nose (`nil`/below `terrain_min_speed_mps` disarms
+-- the whole grid -- E8: nothing ahead is urgent at hover or in a pedal
+-- turn), `a_asl` is the current ASL altitude. Returns `nil` (never
+-- `0.0`, which the caller would read as "level off here") when
 -- nothing ahead demands a climb or bounds a descent. Pure.
-local function law_terrain_w_floor(terrain, c, goal_asl, v_f, a_asl, profile)
+--
+-- Called twice, with different `c`/`baseline_asl` (U21 revision,
+-- 2026-11-29, `explore-notes.md` "Ground avoidance is ground avoidance
+-- -- U21 revised", answer "a"; `plans/flight-lift-vector/debug-2026-
+-- 11-29.md` defect 1) -- two different questions, not one:
+--
+-- 1. **Ground avoidance (protective)**: `c = f_eff`, `baseline_asl =
+--    ground_asl + f_eff` (the gate reduces to `t > ground_asl` -- pure
+--    terrain-elevation comparison, the commanded altitude goal never
+--    enters it at all). This is what feeds the uncapped-but-sane
+--    `terrain_binding` branch below.
+-- 2. **AGL-goal terrain-following (U21's original purpose, now
+--    explicitly routine)**: `c = the commanded AGL height`,
+--    `baseline_asl = goal_asl` (the altitude goal's own ASL height
+--    over the ground now) -- this is the formula the sortie broke
+--    (`r > goal_asl` cancels `c` against `goal_asl`'s own term,
+--    leaving a razor-thin, goal-coupled trigger that let an altitude
+--    STEP read as a terrain demand), kept for its own narrower,
+--    intentionally-routine purpose: it is folded into `a_ref_h` at the
+--    ordinary comfort cap, never into the uncapped branch. "A goal
+--    altitude is not terrain" (user, 2026-11-29) is why these are two
+--    calls, not one formula serving both jobs.
+local function law_terrain_w_floor(terrain, c, baseline_asl, v_f, a_asl, profile)
     if terrain == nil or not profile.terrain_lookahead_enabled then
         return nil
     end
@@ -1059,7 +1081,7 @@ local function law_terrain_w_floor(terrain, c, goal_asl, v_f, a_asl, profile)
         local t = point[2]
         if type(d) == "number" and type(t) == "number" and d > 0.0 then
             local r = t + c
-            if r > goal_asl then
+            if r > baseline_asl then
                 local tau = math.max(d / v_f - profile.terrain_lead_s, profile.terrain_tau_min_s)
                 local w_i = (r - a_asl) / tau
                 if w_floor == nil or w_i > w_floor then
@@ -1404,22 +1426,46 @@ local function law_update(state, dt, measured, limits, profile)
     -- M3 section B (Q1 -> A, the look-ahead): what each fresh grid
     -- point ahead asks of the vertical reference, from `measured.
     -- terrain` (`run_active_frame`'s own projection, `nil` when stale/
-    -- absent/ASL invalid). `c` (the clearance height to hold over each
-    -- point) is the commanded AGL height itself for an AGL goal (U21,
-    -- answered yes: "the look-ahead clears the commanded AGL height"),
-    -- or the floor for a barometric goal -- never `f_eff` for an AGL
-    -- goal above the floor, which U21 asked to also be protected.
-    local terrain_c = f_eff
-    if state.alt_goal_ref == "agl" then
-        terrain_c = state.alt_goal_m
-    end
+    -- absent/ASL invalid). `ground_asl` is the bare ground ASL height
+    -- beneath the aircraft right now.
+    local ground_asl = measured.asl_m - measured.h_m
     -- "The goal's own height" (B): the ASL height the shaper is
     -- currently driving toward, over the ground beneath the aircraft
     -- right now -- a point whose clearance stands below this says
     -- nothing (a commanded descent over flat ground stays free).
-    local goal_asl = measured.asl_m - measured.h_m + alt_goal_agl
+    local goal_asl = ground_asl + alt_goal_agl
+
+    -- Ground avoidance (protective): `c = f_eff`, compared against
+    -- `ground_asl + f_eff`, which cancels `f_eff` and reduces the gate
+    -- to `t > ground_asl` -- a pure, goal-independent terrain-
+    -- elevation comparison. "Ground avoidance is ground avoidance. My
+    -- commanded altitude is something different" (user, 2026-11-29).
+    -- This is what feeds `terrain_binding` below, uncapped past the
+    -- routine caps but bounded sanely (`protective_accel_cap_mps2`),
+    -- and ranked ABOVE the routine AGL-goal case below (the user's own
+    -- priority order: "aircraft limits and controllability first, then
+    -- the protective need ... then the routine profile").
     local w_floor = law_terrain_w_floor(
-        measured.terrain, terrain_c, goal_asl, measured.v_g_f, measured.asl_m, profile)
+        measured.terrain, f_eff, ground_asl + f_eff, measured.v_g_f, measured.asl_m, profile)
+
+    -- U21 revision (2026-11-29, `explore-notes.md` "Ground avoidance
+    -- is ground avoidance -- U21 revised", answered "a";
+    -- `plans/flight-lift-vector/debug-2026-11-29.md` defect 1): U21's
+    -- original formula (`c` = the commanded AGL height, compared
+    -- against `goal_asl`) is kept for its own narrower, now explicitly
+    -- ROUTINE purpose -- computed here, folded in further down (after
+    -- `floor_binding`/`terrain_binding` are resolved, by `math.max`
+    -- against whatever they already produced) so a genuine ground
+    -- emergency's own uncapped value can never be masked by this
+    -- capped one reaching the same comfort ceiling first. "Altitude
+    -- 100" still climbs early for rising ground, within `alt_accel_
+    -- cap`/the speed schedule, exactly as U21 originally asked.
+    local terrain_c_routine = f_eff
+    if state.alt_goal_ref == "agl" then
+        terrain_c_routine = state.alt_goal_m
+    end
+    local w_floor_routine = law_terrain_w_floor(
+        measured.terrain, terrain_c_routine, goal_asl, measured.v_g_f, measured.asl_m, profile)
 
     -- Floor protection -- needed means needed (2026-11-28,
     -- `plans/flight-lift-vector/plan.md`, "Floor protection -- needed
@@ -1432,9 +1478,24 @@ local function law_update(state, dt, measured, limits, profile)
     -- ease exit, rather than three independent fixes. `alt_accel_cap`
     -- decides only WHETHER ordinary tracking can make the margin (the
     -- trigger); once it says no, the demand itself (`a_required`) is
-    -- never re-capped at any profile constant -- "needed means
+    -- never re-capped at the ORDINARY comfort cap -- "needed means
     -- needed" removes the `min(..., floor_binding_accel_cap_mps2)` an
-    -- earlier, unbuilt design had and adds nothing in its place.
+    -- earlier, unbuilt design had.
+    --
+    -- Debug 2026-11-29 (defect 2; widened by the user the same day to
+    -- "sane values, always... for any Petrovich action"): "needed
+    -- means needed" removing the comfort cap is not removing every
+    -- cap. The sortie measured `a_required` = 1458 m/s^2 and a one-
+    -- frame `w_ref` of 59 m/s -- neither is a value the Mi-24P's
+    -- collective/rotor system can produce, so passing it uncapped into
+    -- `a_u_d` is itself an invariant violation, not a faithful
+    -- "needed" demand. `protective_accel_cap_mps2`/`protective_w_cap_
+    -- mps` (Tuning constants) are the physically-plausible emergency
+    -- ceiling this and the terrain branch below are now bounded to --
+    -- well above the ordinary comfort cap (so "needed means needed"
+    -- still holds against it in every case this plan's own probes
+    -- measured), but never past what the airframe could sanely be
+    -- asked for.
     local floor_for_arrest = is_break and break_floor or f_eff
     local sink_now = math.max(0.0, -measured.w_mps)
     local stopping_margin_m = (sink_now * sink_now) / (2.0 * math.max(alt_accel_cap, 1e-6))
@@ -1469,7 +1530,8 @@ local function law_update(state, dt, measured, limits, profile)
     if floor_binding then
         local margin_now = math.max(measured.h_m - floor_for_arrest, 0.1)
         local a_required = (sink_now * sink_now) / (2.0 * margin_now)
-        a_ref_final = a_required
+        a_ref_final = law_clamp(
+            a_required, -profile.protective_accel_cap_mps2, profile.protective_accel_cap_mps2)
     end
 
     -- M3 section C: "w_ref = max(w_shaper, w_floor), approached at the
@@ -1483,13 +1545,43 @@ local function law_update(state, dt, measured, limits, profile)
     -- current `a_ref_final` does the UNCAPPED terrain demand replace
     -- it (needed-means-needed, same posture as `floor_binding` above).
     -- Positive `w_floor` climbs him early; negative `w_floor` bounds a
-    -- descent toward a ridge above the goal.
+    -- descent toward a ridge above the ground beneath him now.
+    --
+    -- Debug 2026-11-29 (defect 2, same "sane values" bound as `floor_
+    -- binding` above): once genuinely binding, the uncapped demand is
+    -- still clamped to `protective_accel_cap_mps2` -- "needed means
+    -- needed" against the ordinary comfort cap, not against every
+    -- cap. Without this, a bogus or merely large `w_floor` (defect 1,
+    -- or a genuinely steep point close in) could still hand `a_u_d` an
+    -- acceleration the real aircraft cannot produce.
     local terrain_binding = false
     if w_floor ~= nil then
         local a_ref_terrain_capped = law_clamp((w_floor - state.w_ref) / dt, -alt_accel_cap, alt_accel_cap)
         if a_ref_terrain_capped > a_ref_final then
-            a_ref_final = (w_floor - state.w_ref) / dt
+            a_ref_final = law_clamp(
+                (w_floor - state.w_ref) / dt,
+                -profile.protective_accel_cap_mps2, profile.protective_accel_cap_mps2)
             terrain_binding = true
+        end
+    end
+    -- U21 revision (routine AGL-goal terrain-following, folded in
+    -- here -- AFTER `floor_binding`/`terrain_binding` are resolved,
+    -- not before): capped at `alt_accel_cap`, so it can raise `a_ref_
+    -- final` no higher than the ordinary comfort ceiling, and `math.
+    -- max` means it can never pull a genuine, uncapped ground-
+    -- protective value back down -- the routine case only ever adds,
+    -- it never competes with or masks the protective one. Tracked
+    -- separately (`terrain_routine_binding`) so it can still make
+    -- `h_ref` follow measured (avoiding the upslope "sag" U21 was
+    -- built to prevent) without also forcing the break-override/`a_u_
+    -- d` behaviour that is reserved for genuine ground/floor safety.
+    local terrain_routine_binding = false
+    if w_floor_routine ~= nil then
+        local a_ref_routine_capped = law_clamp(
+            (w_floor_routine - state.w_ref) / dt, -alt_accel_cap, alt_accel_cap)
+        if a_ref_routine_capped > a_ref_final then
+            a_ref_final = a_ref_routine_capped
+            terrain_routine_binding = true
         end
     end
     -- Low-speed yaw authority amendment, section B (E6, Finding 1/4) --
@@ -1518,6 +1610,20 @@ local function law_update(state, dt, measured, limits, profile)
         end
     end
     next_state.w_ref = state.w_ref + a_ref_final * dt
+    -- Debug 2026-11-29 (defect 2, "sane values, always"): belt-and-
+    -- suspenders bound on the reference itself, not only on the
+    -- acceleration that drives it -- a protective demand sustained
+    -- for several frames could otherwise still integrate `w_ref` past
+    -- a physically sane vertical speed even with `protective_accel_
+    -- cap_mps2` in place. Scoped to `floor_binding`/`terrain_binding`
+    -- (the uncapped-but-sane branches) only -- a large but ordinary
+    -- player-commanded rate (e.g. a steep manual descent) is not this
+    -- mechanism's business and must stay exactly as capped/uncapped
+    -- as the rest of this law already leaves it.
+    if floor_binding or terrain_binding then
+        next_state.w_ref = law_clamp(
+            next_state.w_ref, -profile.protective_w_cap_mps, profile.protective_w_cap_mps)
+    end
     -- M3 section C ("Ease down past the crest", U20): on the return
     -- after a terrain-driven climb, the descent rate is capped --
     -- gentler than "no limit" but never tighter than Decision 31's VRS
@@ -1563,7 +1669,12 @@ local function law_update(state, dt, measured, limits, profile)
     -- climb debt while easing and snap collective back up hard the
     -- instant pedal margin returned. Floor protection (2026-11-28)
     -- adds `floor_binding` the same way.
-    if terrain_binding or floor_binding or pedal_binding then
+    -- `terrain_routine_binding` (U21 revision) joins this list for the
+    -- same frame-trap reason U21 originally needed `h_ref` to follow
+    -- measured on an upslope -- it is a tracking-correctness fix, not
+    -- the ground/floor safety override (`a_u_d`, further down, still
+    -- keys only on `terrain_binding`/`floor_binding`).
+    if terrain_binding or floor_binding or pedal_binding or terrain_routine_binding then
         next_state.h_ref = measured.h_m
     else
         next_state.h_ref = state.h_ref + next_state.w_ref * dt
@@ -3278,8 +3389,17 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         .. "turn_coord_pedal=%s u_c=%s u_c_rate=%s r_d=%s a_f_d=%s a_r_d=%s a_u_d=%s "
         .. "phi_i=%s theta_i=%s out_pitch=%s out_roll=%s out_pedals=%s out_collective=%s "
         .. "phi_bar=%.3f bank_hold=%s eng40=%s eng41=%s eng838=%s eng839=%s rot42=%s rot845=%s "
-        .. "v_ref=%s h_ref=%s w_ref=%s terrain_return=%s terrain_w_floor=%s "
+        -- Debug 2026-11-29 (defect 6): the label order below now
+        -- matches the argument order further down (`p_ceil+`/`p_ceil-
+        -- `/`pedal_total`/`pedal_binding`/`a_ref_pedal`, THEN `terrain_
+        -- return`/`terrain_w_floor`) -- it used to list the terrain
+        -- pair first while the args passed the pedal block first, so
+        -- seven labels printed the wrong value (verified against the
+        -- 2026-11-29 sortie trace, which is why its own analysis had
+        -- to apply a correction table before reading it).
+        .. "v_ref=%s h_ref=%s w_ref=%s "
         .. "p_ceil+=%s p_ceil-=%s pedal_total=%s pedal_binding=%s a_ref_pedal=%s "
+        .. "terrain_return=%s terrain_w_floor=%s "
         .. "floor_binding=%s",
         t, est.v.n, est.v.u, est.v.e, est.a.f, est.a.r, est.a.u, est.v_g, est.v_g_f, est.v_g_r,
         est.euler.phi_dot, est.euler.theta_dot, est.euler.psi_dot, est.ball, est.lambda,
