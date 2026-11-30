@@ -146,3 +146,72 @@ sim t = 0–270 s; the user's words arrived before the logs, as "climb/descent l
   still to go** (about `err / 46 s`). That is a first-order creep, not a capped descent rate.
   At 85 km/h IAS the vortex-ring limit (4 m/s, applied only below its IAS threshold) should not
   be what binds. Not explained yet.
+
+## Sortie 9 — reference flight, hand-flown by the user (mode off)
+
+Logs: `docs/acceptance/logs-2026-11-30/s9-ref-aircraft_layer_debug.log`,
+`s9-ref-aircraft_layer_flight_trace.log`. The trace holds four Export sessions (sim clock
+resets); the first three are near-identical (same flight replayed), so the reading uses the first
+(t = 0–320 s). Stick/pedal/collective positions are the cockpit args: `a1100` pitch stick
+(negative = forward), `a1101` roll stick, `a1102` collective (law domain, + = up), `a1103` pedal
+arg (negative = right pedal, `p_meas = −arg`).
+
+User, verbatim:
+
+> Reference logs of me hand flying.
+>
+> * SAU off, so a bit wobbly on my side
+>
+> first, 150 km/h, sharp collective increase and decrease while holding cyclic and pedals still.
+> This shows what the aircraft naturally tends to do when collective is rapidly (or not rapidly,
+> then just calmer effects) chnged.
+>
+> Then same at about 220 km/h.
+>
+> Then with proper (if a bit wobbly on my part) flight controlling:
+>
+> * accelerating ~200 to ~230 km/h
+> * decelerating ~230 to ~200 km/h
+> * break turns left and right as I'd fly them
+
+## Reading, sortie 9 (main loop)
+
+**What collective alone does, stick and pedals held** (t=12.1 at 150 km/h, t=110.5 at 227 km/h;
+collective ~0.05 → ~0.95 in under 1 s, held ~2 s, then lowered):
+
+| | 150 km/h | 227 km/h |
+|---|---|---|
+| yaw | nose **left** at once (−2.8 °/s at 0.1 s, −10.6 °/s at 2.5 s) | nose left at once (−4.2 °/s) |
+| pitch | nose **up**, rate +5 °/s at 0.6 s, +10 °/s at 1.6 s; 0 → +26° in 4 s | nose up, +11 °/s at 0.5 s, +31 °/s at 2 s; −3 → +45° in 3 s |
+| roll | **left**, starts ~1 s late, −18 °/s at 2.5 s; to −33° | left, ~1 s late, −8 °/s |
+| speed | 148 → 102 km/h in 4 s | 227 → 128 km/h in 6 s |
+
+Lowering the collective does the mirror image: nose down, roll right, yaw right. **Collective →
+pitch roughly triples from 150 to 227 km/h.** This is the coupling the sortie-6 break wobble rides
+on: Petrovich's collective swung 0 ↔ 0.5 at 225 km/h.
+
+**How the pilot changes speed** (t=175–199):
+- Accelerating 207 → 241 km/h: collective to full (+0.97) **and, at the same moment, stick forward
+  ~0.3 and right pedal ~0.35** (pedal arg 0.09 → −0.26). Nose −2 → −11°, yaw within ±2 °/s.
+- Decelerating 241 → 221 km/h: collective down to −0.94 (Δ −1.9) with **left pedal fed in together**
+  (arg −0.26 → +0.42, ~0.35 per unit collective). Nose up to +10°.
+- So pedal and stick go in **with** the collective, not after the nose moves: about 0.35 pedal and
+  0.3 forward stick per unit collective at ~210 km/h.
+
+**How the pilot flies a break** (right t=258.7 at 229 km/h, left t=301 at 222 km/h):
+
+| | right | left |
+|---|---|---|
+| roll-in | 0 → 50° in ~1.5 s | 0 → −64° in ~1.5 s |
+| collective | **lowered** 0.35 → −0.38 over ~3 s, then **held** | **lowered** 0.39 → 0.0, then **held** |
+| pedal | right, arg −0.20 | left, arg up to +0.72 |
+| pitch | −4 → −14°, one slow swing, no wobble | −5 → −12°, one slow swing, no wobble |
+| sink | to −13 m/s, accepted | to −12 m/s, accepted |
+| speed | 229 → 211 km/h | held ~223 km/h |
+| roll-out | collective back up to ~0.6 | collective back up to ~0.5 |
+
+**The pilot lowers the collective at roll-in and leaves it there; Petrovich raises it and keeps
+working it.** Petrovich's break adds lift feed-forward for the bank (`u_c_ff` from `1/cos`), and
+its collective chases the vertical acceleration through the turn. Collective swings 0 ↔ 0.5, and
+at 225 km/h that swings the nose ±13°. The pilot's set-and-hold collective, with the nose allowed
+to drop ~8° and ~12 m/s sink, gives one slow pitch swing and no wobble.
