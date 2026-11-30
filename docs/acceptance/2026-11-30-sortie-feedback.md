@@ -273,3 +273,14 @@ Main-loop notes, before analysis:
   to fly approaches or landings"* was ambiguous; user, verbatim, correction: *""but Petrovich need
   to fly approaches or landings." correction: *need not*"*.
 - **Escape acceleration after a break:** user, *"let's not build that"*.
+
+**Hover data is guidance, not noise** (user, verbatim, 2026-11-30, after the investigator called the
+sortie-10 hover section low-confidence and unusable for sizing):
+
+> I think that my hover data could be valueble information for what control inputs are needed to
+> maintain hover, as well as how I fly the hover heading turns. My control inputs are a bit erratic
+> that is true, but they do present a guideline of what is needed, even if it should be smoother
+> (as it is with SAU) when Petrovich flies.
+
+So: read the hover block for the **inputs needed** (trim levels and how they move in a hover turn),
+smoothed, and use them as guidelines for Petrovich's hover, who should fly it smoother.
