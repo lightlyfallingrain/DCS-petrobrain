@@ -1466,6 +1466,36 @@ local function law_power_balance(power_limited, routine_vertical, w_target, w_m,
     return law_clamp(f * share / (1.0 - share), min_share, 1.0)
 end
 
+-- Sortie 12 design batch, item 5 -- the speed integral's contribution to
+-- the nose trim's rate (`d_theta_i`, deg/s): `-lambda * k_speed_i *
+-- clamp(err_v, +-speed_i_err_clamp_mps)`, `err_v = v_ref - v_m` (IAS
+-- above hover speed). Returns the rate and whether it is frozen. Frozen
+-- (adds 0): the speed reference moving faster than
+-- `speed_i_dv_ref_max_mps2`; `law_frozen` (speed yielding for
+-- protection, the power balance below 1, a break); the previous nose
+-- target at its clamp with the term pushing further; a non-finite error.
+-- `k_speed_i` 0 or `lambda` 0 is off: exactly 0, never frozen. Pure.
+local function law_speed_trim_rate(err_v, dv_ref, lambda, theta_d_prev, law_frozen, profile)
+    local k = law_profile_num(profile.k_speed_i, 0.0)
+    if k <= 0.0 or not law_is_finite(lambda) or lambda <= 0.0 then
+        return 0.0, false
+    end
+    if not law_is_finite(err_v) or not law_is_finite(dv_ref) or law_frozen
+        or math.abs(dv_ref) > law_profile_num(profile.speed_i_dv_ref_max_mps2, 0.2)
+    then
+        return 0.0, true
+    end
+    local e_max = math.max(law_profile_num(profile.speed_i_err_clamp_mps, 3.0), 0.0)
+    local rate = -lambda * k * law_clamp(err_v, -e_max, e_max)
+    if law_is_finite(theta_d_prev)
+        and ((theta_d_prev >= profile.theta_max_deg and rate > 0.0)
+            or (theta_d_prev <= profile.theta_min_deg and rate < 0.0))
+    then
+        return 0.0, true
+    end
+    return rate, false
+end
+
 -- `law_pedal_margin(state, measured, profile, ias_kmh)` -- BL-B147 split: the pedal-ceiling/
 -- margin block `law_update` used to run inline (the low-speed yaw authority amendment's own
 -- domain-corrected ceiling read, E8). Pure, no mutation; every comment below is unchanged from
@@ -2620,9 +2650,18 @@ local function law_update(state, dt, measured, limits, profile)
     -- for why widening it too is a separate, unproven change.
     local goal_jerk = profile.goal_jerk_hover_mps3
         + lambda * (profile.goal_jerk_edge_mps3 - profile.goal_jerk_hover_mps3)
+    -- Sortie 12 design batch, item 3 (U36): toward LESS acceleration (the
+    -- nose coming up) the ramp uses `goal_jerk_nose_up_mps3`, blended to
+    -- the hover jerk by lambda the same way; toward more it keeps
+    -- `goal_jerk`, so 150 -> 250 is unchanged. No protective path goes
+    -- through this ramp (a protective pitch-back is `theta_speed_give`
+    -- and the `v_ref` yield).
+    local goal_jerk_nose_up = profile.goal_jerk_hover_mps3
+        + lambda * (law_profile_num(profile.goal_jerk_nose_up_mps3, profile.goal_jerk_edge_mps3)
+            - profile.goal_jerk_hover_mps3)
     local prev_a_f_goal_s = state.a_f_goal_s or 0.0
     local a_f_goal_s = prev_a_f_goal_s
-        + law_clamp(a_ref_v - prev_a_f_goal_s, -goal_jerk * dt, goal_jerk * dt)
+        + law_clamp(a_ref_v - prev_a_f_goal_s, -goal_jerk_nose_up * dt, goal_jerk * dt)
     next_state.a_f_goal_s = a_f_goal_s
     -- U27 (floor protection -- needed means needed, settled 2026-11-28,
     -- against the plan's own recommendation): "any situation" includes
@@ -3222,6 +3261,17 @@ local function law_update(state, dt, measured, limits, profile)
             state.phi_i + d_phi_i * dt, -profile.phi_i_bound_deg, profile.phi_i_bound_deg)
     end
     local d_theta_i = -profile.k_theta_trim * e_f + theta_speed_give
+    -- Sortie 12 design batch, item 5: a real integral on the speed error
+    -- (IAS above hover speed), into the same nose trim; the gates just
+    -- below still apply after it. Fades out with lambda near hover.
+    local speed_i_rate
+    speed_i_rate, next_state.dbg_speed_i_frozen = law_speed_trim_rate(
+        next_state.v_ref - v_m, next_state.dv_ref, lambda, state.theta_d,
+        (speed_yields and shortfall > 0.0) or accel_scale < 1.0 or is_break, profile)
+    next_state.dbg_speed_i_rate = speed_i_rate
+    if speed_i_rate ~= 0.0 then
+        d_theta_i = d_theta_i + speed_i_rate
+    end
     if theta_not_following
         or (state.theta_i >= profile.theta_max_deg and d_theta_i > 0.0)
         or (state.theta_i <= profile.theta_min_deg and d_theta_i < 0.0)
@@ -3268,7 +3318,14 @@ local function law_update(state, dt, measured, limits, profile)
     local theta_rate_for_windup = measured.theta_dot_deg_s or measured.q_deg_s
     local u_pitch_est = state.t_p + profile.k_theta * (next_state.theta_d - measured.pitch_deg)
         - profile.k_q * theta_rate_for_windup
-    local d_t_p = profile.k_theta_i * (next_state.theta_d - measured.pitch_deg)
+    -- Sortie 12 design batch, item 3 (cause C): the stick trim integrates
+    -- a nose error clamped to `pitch_i_err_clamp_deg`; the proportional
+    -- term in `law_outputs` still sees all of it. Not applied to `t_r`
+    -- (turns and breaks passed; nothing in sortie 12 points at roll).
+    local d_t_p = profile.k_theta_i * law_clamp(
+        next_state.theta_d - measured.pitch_deg,
+        -law_profile_num(profile.pitch_i_err_clamp_deg, 3.0),
+        law_profile_num(profile.pitch_i_err_clamp_deg, 3.0))
     -- "Fly it like the pilot" (2026-11-30), section B -- "whenever the
     -- collective moves at speed, move stick with it" (law-domain pitch
     -- positive = aft, collective up -> stick forward). `k_stick(IAS)`
@@ -3295,10 +3352,23 @@ local function law_update(state, dt, measured, limits, profile)
         if law_is_finite(u_c_rate) then
             stick_ff_rate = -k_stick * u_c_rate
         end
+        -- Sortie 12 design batch, item 3: never push the nose AWAY from
+        -- its target by more than `stick_ff_oppose_err_deg` (pitch error
+        -- positive = nose must come up = aft stick positive). The dropped
+        -- step is not made up later; the attitude trim covers it.
+        next_state.dbg_stick_ff_dropped = false
+        if stick_ff_rate * (next_state.theta_d - measured.pitch_deg) < 0.0
+            and math.abs(next_state.theta_d - measured.pitch_deg)
+                > law_profile_num(profile.stick_ff_oppose_err_deg, 2.0)
+        then
+            stick_ff_rate = 0.0
+            next_state.dbg_stick_ff_dropped = true
+        end
         d_t_p = d_t_p + stick_ff_rate
         next_state.dbg_stick_ff_rate = stick_ff_rate
     else
         next_state.dbg_stick_ff_rate = 0.0
+        next_state.dbg_stick_ff_dropped = false
     end
     if (state.t_p >= 1.0 and d_t_p > 0.0) or (state.t_p <= -1.0 and d_t_p < 0.0)
         or (u_pitch_est >= 1.0 and d_t_p > 0.0) or (u_pitch_est <= -1.0 and d_t_p < 0.0)
@@ -6141,6 +6211,7 @@ M.law_pedal_feedforward_rate = law_pedal_feedforward_rate
 -- Sortie 12 design batch -- pure helpers, exported for direct tests.
 M.law_routine_rate_band = law_routine_rate_band
 M.law_power_balance = law_power_balance
+M.law_speed_trim_rate = law_speed_trim_rate
 
 -- Decision 28's rotor RPM seam, exported for the same reason -- a
 -- dedicated unit test (`tests/test_flight_control_lua.py`'s own

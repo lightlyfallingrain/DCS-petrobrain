@@ -620,7 +620,13 @@ M.PROFILES["Mi-24P"] = {
     -- Thin evidence (one probe, confounded by simultaneous pitch/speed
     -- change in every other window) -- a wrong size costs settle time
     -- only, the attitude loop trims the rest.
-    k_stick_from_collective = 0.3,
+    --
+    -- Sortie 12 design batch, item 3: 0.3 -> 0.1. In sortie 12a (250 ->
+    -- 150 km/h) the term put in +0.42 of aft trim and the attitude trim
+    -- took all of it back out within 4 s; the new state needed about
+    -- +0.05...+0.1 for a collective change of about 0.8. Range 0-0.3; card
+    -- block M1 measures it.
+    k_stick_from_collective = 0.1,
     -- "Fly it like the pilot" (2026-11-30), section B -- the speed at
     -- which `k_stick_from_collective` applies at full strength (sortie
     -- 9) and the speed below which it is zero (fit to the measured ~3x
@@ -988,6 +994,37 @@ M.PROFILES["Mi-24P"] = {
     -- larger makes the balance softer. First cut, half the climb target.
     -- The first knob if the nose nods in a power-limited climb.
     routine_balance_min_span_mps = 4.0,
+
+    -- ---- Sortie 12 design batch, items 3 and 5 -- pitch on a speed
+    -- change. User: 250 -> 150 "initial pitch up is too strong";
+    -- 150 -> 250 "OK".
+    --
+    -- The stick trim integrator sees at most this much nose error, deg:
+    -- the stick's proportional term still sees all of it, but the trim
+    -- stops charging on a target far ahead (sortie 12a: 0.3 of surplus
+    -- trim = ~10 deg of overshoot). Diagnosis first cut; range 1-10.
+    pitch_i_err_clamp_deg = 3.0,
+    -- The collective -> stick feed-forward adds nothing in a step where it
+    -- would push the nose AWAY from its target by more than this, deg.
+    -- Diagnosis first cut; range 1-5.
+    stick_ff_oppose_err_deg = 2.0,
+    -- How fast the asked-for acceleration may swing toward LESS
+    -- acceleration (nose coming up), m/s^3; toward more (nose going down)
+    -- keeps `goal_jerk_edge_mps3`. 1.5 brings a 1.9 m/s^2 deceleration in
+    -- over ~1.3 s (it took 0.4 s on sortie 12); the pilot's pitch changes
+    -- take seconds (research note section 7). U36; range 1-5, 5 = off.
+    goal_jerk_nose_up_mps3 = 1.5,
+    -- A real integral on the speed error (IAS above hover speed), deg/s
+    -- of nose trim per m/s: about 10 s against the proportional term's
+    -- 1.58 deg per m/s. The law used to settle ~10 km/h short (sortie 12:
+    -- 240 IAS at "speed 250"). Range 0-0.5; 0 = off.
+    k_speed_i = 0.15,
+    -- The speed error the integral sees is clamped to this, m/s. First
+    -- cut: the size of the offset seen (about 10 km/h).
+    speed_i_err_clamp_mps = 3.0,
+    -- The integral holds while the speed reference itself moves faster
+    -- than this, m/s^2. First cut: about a tenth of the acceleration cap.
+    speed_i_dv_ref_max_mps2 = 0.2,
 
     -- ---- Low-speed yaw authority amendment (2026-11-28,
     -- `plans/flight-lift-vector/plan.md`, "Low-speed yaw authority
