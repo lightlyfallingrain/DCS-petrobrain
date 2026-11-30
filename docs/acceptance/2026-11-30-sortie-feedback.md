@@ -441,3 +441,28 @@ User direction, part 1, also in force: *"don't debug/fix yes, wait for all my ob
      set 300). Recovered.
   7. Commanded speeds are IAS (except hover); the law appears to hold ground speed.
 
+**Explore answers (user, verbatim, after sortie 12):**
+
+On accelerating while climbing (Q: when power can't give both, which gives first?):
+
+> in terrain avoidace case, yes. But there was no terrain to avoid here. In normal flight law,
+> both. It's a balance of course, you can't have max climb and max acceleration, but you can have
+> good climb and good acceleration at the same time. Max is not the point, balance is and reaching
+> derired values.
+
+On the routine descent rate (Q: what rate would you fly for a 200 m descent at 200 km/h?):
+
+> I have to measure it, I'll come back with a number.
+
+On how to approach it:
+
+> Now, it's very important to get the control law for Mode 1 correct. Use a more capable model,
+> Opus, or even Fable if you judge it worth it.
+
+Main-loop reading:
+- Trading speed for climb (the M3 power governor) is for terrain avoidance only, a protective
+  need. In routine flight, climb and speed change share the power in a balance aimed at reaching
+  both commanded values.
+- The descent cap is ≤ 10 m/s, from part 2. The typical routine rate is pending the user's
+  measurement.
+
