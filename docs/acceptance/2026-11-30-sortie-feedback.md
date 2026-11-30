@@ -318,3 +318,7 @@ Main-loop reading, before analysis:
   50–800 m envelope.
 - **F failed:** pitch oscillates on speed changes, worse when combined with a climb or descent.
 
+User, verbatim, same evening: *"M3 has not been tested, that remains open"*. M3 is the terrain
+floor and look-ahead (built 2026-11-28). It was not flown on sortie 11 (flat ground), so it stays
+`#needs-flight`. Its passes on this card do not cover terrain.
+
