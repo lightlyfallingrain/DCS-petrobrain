@@ -792,3 +792,26 @@ The user answered 3 explicitly (above). **All three confirmed**, user, verbatim 
 the three proposals back: *"Yes for this. I'll get you slow flight logs, me hand flying, in a
 moment."* The slow-flight reference (100 → 50 km/h and below) is still to come; until then item 3's
 numbers are extrapolated from the 240 → 220 km/h reference.
+
+### Break-turn answers and combat speed (user, verbatim, 2026-11-30)
+
+The three break questions (sortie-6 reading): what the pilot does with the collective in a hard
+break at 200+ km/h; whether the nose comes up when the collective is raised at that speed and is
+countered with forward stick; whether the wobble was up-and-down only or sideways too.
+
+> break turn questions:
+> 1 - collective: when I fly I lower it, leave it and then bring back when leveling off. If need
+> be, I may raise it during the break turn to avoid sinking too much, but I don't oscillate it.
+> 2 - yes
+> 3 - up and down, I was not really paying attention to sideways
+>
+> BTW, 200-250 km/h range is normal in combat flight.
+
+What this settles or adds:
+- **Break collective:** confirms set-and-hold. New: **a raise during the turn is allowed when the
+  sink is too much, but the collective never oscillates.** A mid-break correction is one-way (up),
+  not a loop that can lower it again before roll-out.
+- **Collective → nose-up, countered with forward stick:** confirmed (item 2).
+- **Wobble:** seen as pitch. Sideways not observed either way.
+- **200–250 km/h is the normal combat band.** Breaks, collective feed-forwards and their tests
+  should be sized and checked across that band, not only at ~210–225 km/h.
