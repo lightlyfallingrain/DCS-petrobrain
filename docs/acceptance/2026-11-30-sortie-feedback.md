@@ -472,3 +472,9 @@ the collective held at about 30 %, not dropped to minimum (sortie 12: Petrovich 
 for seconds). The 10 m/s ceiling stands. "30 %" is taken as the collective lever position; the
 debugger is to confirm its mapping to `u_c`.
 
+**Collective scale (user, verbatim):** *"For me collective goes from min to max, so 0-100%. The actual
+values seem to be -1..+1, so 30% would be -1+0.3*2"*. So 30 % lever = **−0.4** on the −1..+1 axis
+(min = −1, max = +1). Which internal value carries that sign (the arg-1102 readback, the law's
+`u_c` or the command write; the take log shows the command and arg with opposite signs) is for
+the debugger to confirm.
+
