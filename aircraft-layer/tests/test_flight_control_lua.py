@@ -2923,6 +2923,48 @@ end
         assert values["tf_mode"] in ("follow", "hold")
 
 
+class TestCollectiveStepCalibrationFlag:
+    """Testing aid U40(b): the collective-step calibration is armed only by a flag file, and
+    reading it spends it (renamed to `.used`), so it cannot stay on into the next session.
+    Driven through the whole module: load, take, trace."""
+
+    def _cal_phases(self, flag_dir: Path) -> list[str]:
+        path = str(flag_dir / "aircraft_layer_collective_step.flag").replace("\\", "/")
+        lines = _run(
+            TestFlightTraceLineS12Fields._DRIVER,
+            patches={
+                "local FLIGHT_TRACE_ENABLED = flight_trace_ok and flight_trace_check == true": (
+                    "local FLIGHT_TRACE_ENABLED = true"
+                ),
+                "flight_trace_log(format_trace_line(": "print(format_trace_line(",
+                'local path = lfs.writedir() .. "Scripts\\\\aircraft_layer_collective_step.flag"': (
+                    f'local path = "{path}"'
+                ),
+            },
+        )
+        return [
+            token.split("=", 1)[1]
+            for line in lines
+            if line.startswith("t=") and " mode=active " in line
+            for token in line.split()
+            if token.startswith("cal_phase=")
+        ]
+
+    def test_no_flag_file_never_arms_it(self, tmp_path: Path) -> None:
+        phases = self._cal_phases(tmp_path)
+        assert phases and set(phases) == {"nil"}
+
+    def test_a_flag_file_arms_one_session_and_is_spent(self, tmp_path: Path) -> None:
+        flag = tmp_path / "aircraft_layer_collective_step.flag"
+        flag.write_text("", encoding="utf-8")
+        phases = self._cal_phases(tmp_path)
+        assert phases and set(phases) == {"settle"}
+        assert not flag.exists()
+        assert (tmp_path / "aircraft_layer_collective_step.flag.used").exists()
+        # The next load (the next mission or DCS session) finds no flag: off again.
+        assert set(self._cal_phases(tmp_path)) == {"nil"}
+
+
 def test_file_parses_without_a_lua_interpreter_too() -> None:
     """`luac5.1 -p` sanity, independent of whether a runtime interpreter
     is on `PATH` -- mirrors `test_dcs_export_lua_syntax.py`'s own check,

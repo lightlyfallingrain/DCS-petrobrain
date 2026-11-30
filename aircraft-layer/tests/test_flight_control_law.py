@@ -10455,6 +10455,69 @@ print(nxt.tf_mode, tostring(nxt.h_ref == nxt.h_ref))
         assert min(r[2] for r in rows) >= 36.0
 
 
+class TestS12CollectiveStepCalibration:
+    """Testing aid U40(b) (`plans/flight-lift-vector/plan.md`, "Decisions", answered "B"): the
+    collective-step calibration. Not normal-flight behaviour: it runs only when a take seeds
+    `cal_phase` (the session flag file, `test_flight_control_lua.py`)."""
+
+    def test_off_by_default_changes_nothing(self) -> None:
+        """No `cal_phase`: the golden scenario matches its recording, taken before this aid
+        existed (stage 6), bit for bit."""
+        lines = TestBlB147SplitIsBehaviourPreserving._run_scenario(
+            _FLIGHT_CONTROL_LUA.read_text(encoding="utf-8")
+        )
+        assert tuple(lines) == _BL_B147_GOLDEN_LINES
+
+    def test_steps_the_collective_from_trim_and_holds_speed(self) -> None:
+        lines = _s12_run("""
+local state, measured = new_flight(200.0, 400.0)
+state.cal_phase, state.cal_t = "settle", 0.0
+local seen, uc_by_phase, min_v, max_v = {}, {}, 1e9, -1e9
+for i = 1, 30 * 70 do
+    state = fly_step(state, measured)
+    local p = state.cal_phase
+    if p ~= "settle" and p ~= "done" then
+        uc_by_phase[p] = state.u_c
+        min_v = math.min(min_v, measured.ias_mps * 3.6); max_v = math.max(max_v, measured.ias_mps * 3.6)
+    end
+    if not seen[p] then seen[p] = i * DT end
+end
+print(state.cal_phase, state.cal_trim, uc_by_phase.up, uc_by_phase.trim, uc_by_phase.down,
+    uc_by_phase.trim2, seen.up or -1, seen.done or -1, min_v, max_v)
+""")
+        phase, trim, up, mid, down, end, t_up, t_done, v_lo, v_hi = lines[0].split()
+        assert phase == "done"
+        assert abs(float(up) - (float(trim) + 0.3)) < 1e-9
+        assert abs(float(mid) - float(trim)) < 1e-9
+        assert abs(float(down) - (float(trim) - 0.3)) < 1e-9
+        assert abs(float(end) - float(trim)) < 1e-9
+        assert 10.0 <= float(t_up) <= 11.0
+        assert abs(float(t_done) - float(t_up) - 48.0) < 0.2
+        assert float(v_lo) > 190.0 and float(v_hi) < 210.0
+
+    def test_a_sink_past_10_mps_ends_it(self) -> None:
+        """A plant that sinks hard on the down-step (k_down 60: -0.3 gives ~18 m/s): the sink
+        abort ends the sequence during that step, for good, and the law takes the collective
+        back to the 300 m goal."""
+        lines = _s12_run("""
+P.k_down = 60.0
+local state, measured = new_flight(200.0, 300.0)
+state.cal_phase, state.cal_t = "settle", 0.0
+local last, ended_in, t_end = nil, nil, nil
+for i = 1, 30 * 80 do
+    state = fly_step(state, measured)
+    if ended_in == nil and state.cal_phase == "done" then ended_in = last; t_end = i * DT end
+    last = state.cal_phase
+end
+print(state.cal_phase, ended_in, t_end, measured.h_m)
+""")
+        phase, ended_in, t_end, final_h = lines[0].split()
+        assert phase == "done"
+        assert ended_in == "down"
+        assert float(t_end) < 10.0 + 48.0 - 5.0
+        assert abs(float(final_h) - 300.0) <= 10.0
+
+
 def test_file_parses_without_a_lua_interpreter_too() -> None:
     """`luac5.1` sanity, independent of whether a runtime interpreter is
     on `PATH` -- mirrors `test_flight_control_lua.py`'s own copy of

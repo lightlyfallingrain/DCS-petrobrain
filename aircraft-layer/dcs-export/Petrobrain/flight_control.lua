@@ -2668,6 +2668,81 @@ local function law_speed_shaper(state, next_state, measured, limits, profile, dt
     return a_ref_v
 end
 
+-- Testing aid, sortie 12 design batch U40(b): the collective-step
+-- calibration. Not normal-flight behaviour -- it runs only when the take
+-- seeded `cal_phase` (`COLLECTIVE_STEP_CAL_ARMED`, a flag file consumed at
+-- load). Once he has held the altitude and speed goals for `CAL_SETTLE_S`
+-- at or above `CAL_MIN_START_AGL_M`, the collective steps +`CAL_STEP` from
+-- the trim it settled at, back, -`CAL_STEP`, back, `CAL_HOLD_S` each, with
+-- the vertical loop frozen and speed/heading/pitch/pedal flying as usual:
+-- the trace then shows the stick and pedal trim the aircraft needs per
+-- unit collective, both directions (card block M1/U40). Once stepping it
+-- ends for good on any protective binding, a break, leaving routine
+-- flight, below `CAL_ABORT_AGL_M`, or a sink past `CAL_ABORT_SINK_MPS`;
+-- while settling those only restart the settle clock. Literals, not
+-- profile values: nothing in normal flight reads them.
+local CAL_STEP = 0.3
+local CAL_HOLD_S = 12.0
+local CAL_SETTLE_S = 10.0
+local CAL_MIN_START_AGL_M = 300.0
+local CAL_ABORT_AGL_M = 200.0
+local CAL_ABORT_SINK_MPS = 10.0
+local CAL_RATE_PER_S = 1.0
+local CAL_SEQUENCE = { "up", "trim", "down", "trim2" }
+
+-- Advances the calibration's own phase on `next_state` and returns the
+-- collective it wants this step, or nil (settling, finished, aborted).
+local function law_collective_step_cal(state, next_state, measured, dt, abort)
+    if state.cal_phase == "done" then
+        return nil
+    end
+    if abort or not law_is_finite(measured.h_m) or measured.h_m < CAL_ABORT_AGL_M
+        or not law_is_finite(measured.w_mps) or -measured.w_mps > CAL_ABORT_SINK_MPS
+    then
+        -- While still settling this only restarts the settle clock.
+        if state.cal_phase == "settle" then
+            next_state.cal_t = 0.0
+        else
+            next_state.cal_phase = "done"
+        end
+        return nil
+    end
+    if state.cal_phase == "settle" then
+        if state.in_band_altitude and state.in_band_speed and measured.h_m >= CAL_MIN_START_AGL_M then
+            next_state.cal_t = (state.cal_t or 0.0) + dt
+        else
+            next_state.cal_t = 0.0
+        end
+        if next_state.cal_t >= CAL_SETTLE_S then
+            next_state.cal_phase = CAL_SEQUENCE[1]
+            next_state.cal_t = 0.0
+            next_state.cal_trim = state.u_c
+        end
+        return nil
+    end
+    next_state.cal_t = (state.cal_t or 0.0) + dt
+    if next_state.cal_t >= CAL_HOLD_S then
+        local next_phase = "done"
+        for i, phase in ipairs(CAL_SEQUENCE) do
+            if phase == state.cal_phase and CAL_SEQUENCE[i + 1] ~= nil then
+                next_phase = CAL_SEQUENCE[i + 1]
+            end
+        end
+        next_state.cal_phase = next_phase
+        next_state.cal_t = 0.0
+        if next_phase == "done" then
+            return nil
+        end
+    end
+    local trim = state.cal_trim or state.u_c
+    if next_state.cal_phase == "up" then
+        return law_clamp(trim + CAL_STEP, -1.0, 1.0)
+    elseif next_state.cal_phase == "down" then
+        return law_clamp(trim - CAL_STEP, -1.0, 1.0)
+    end
+    return trim
+end
+
 local function law_update(state, dt, measured, limits, profile)
     local next_state = {}
     for k, v in pairs(state) do next_state[k] = v end
@@ -2766,6 +2841,18 @@ local function law_update(state, dt, measured, limits, profile)
             state, next_state, measured, limits, profile, dt, ias_kmh, alt_accel_cap,
             alt_accel_cap_routine, pedal_near_ceiling, pedal_capped_low_speed, pedal_margin_frac,
             pedal_low_speed_regime)
+
+    -- Testing aid U40(b): the collective-step calibration, only when the
+    -- take armed it. While it steps, the vertical references follow the
+    -- aircraft (nothing winds up; it hands back from where it is).
+    local cal_u_c = nil
+    if state.cal_phase ~= nil then
+        cal_u_c = law_collective_step_cal(state, next_state, measured, dt, not routine_vertical)
+        if cal_u_c ~= nil then
+            next_state.h_ref = measured.h_m + next_state.tf_offset
+            next_state.w_ref = measured.w_mps
+        end
+    end
 
     -- Sortie 12 design batch, item 2: routine flight shares the power
     -- between the climb and the acceleration (`law_power_balance`);
@@ -3137,6 +3224,13 @@ local function law_update(state, dt, measured, limits, profile)
             u_c_rate = (uc_floor - state.u_c) / dt
             next_state.dbg_uc_floor = true
         end
+    end
+    -- Testing aid U40(b): the calibration sets the collective itself;
+    -- every rank-1 guard below still acts on it, and only those count as
+    -- a shortfall.
+    if cal_u_c ~= nil then
+        u_c_rate_nominal = law_clamp((cal_u_c - state.u_c) / dt, -CAL_RATE_PER_S, CAL_RATE_PER_S)
+        u_c_rate = u_c_rate_nominal
     end
     -- Rotor-RPM warning (2026-11-25, user, verbatim: "The Mi-24 has an
     -- audio warning when rotor RPM drops to near the limit... that is
@@ -4681,6 +4775,25 @@ local flight_trace_ok, flight_trace_check = pcall(function()
 end)
 local FLIGHT_TRACE_ENABLED = flight_trace_ok and flight_trace_check == true
 
+-- Testing aid, sortie 12 design batch U40(b): the collective-step
+-- calibration (`law_collective_step_cal`). Armed for this DCS session only
+-- when `Scripts\aircraft_layer_collective_step.flag` exists AND renaming it
+-- to `...flag.used` succeeds -- the file is spent on reading, so it cannot
+-- be left on by accident for the next mission; if the rename fails it is
+-- not armed at all. Off by default: no file, no calibration, and the law
+-- never sees a `cal_phase`. Same load-time `pcall` posture as the trace
+-- flag above.
+local collective_step_cal_ok, collective_step_cal_check = pcall(function()
+    local path = lfs.writedir() .. "Scripts\\aircraft_layer_collective_step.flag"
+    local f = io.open(path, "r")
+    if f == nil then
+        return false
+    end
+    f:close()
+    return os.rename(path, path .. ".used") == true
+end)
+local COLLECTIVE_STEP_CAL_ARMED = collective_step_cal_ok and collective_step_cal_check == true
+
 local flight_trace_file = nil
 
 local function flight_trace_log(line)
@@ -4857,7 +4970,10 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         .. "routine_v=%s w_target=%s power_limited=%s accel_scale=%s "
         .. "sink_wall=%s uc_floor=%s "
         .. "stick_ff_dropped=%s speed_i_rate=%s speed_i_frozen=%s "
-        .. "tf_mode=%s tf_offset=%s",
+        .. "tf_mode=%s tf_offset=%s "
+        -- Testing aid U40(b), appended at the END: the calibration's phase
+        -- and the collective trim it stepped from (nil unless armed).
+        .. "cal_phase=%s cal_trim=%s",
         t, est.v.n, est.v.u, est.v.e, est.a.f, est.a.r, est.a.u, est.v_g, est.v_g_f, est.v_g_r,
         est.euler.phi_dot, est.euler.theta_dot, est.euler.psi_dot, est.ball, est.lambda,
         tostring(raw.vec_n), tostring(raw.vec_u), tostring(raw.vec_e),
@@ -4912,7 +5028,8 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         tostring(l.dbg_sink_wall), tostring(l.dbg_uc_floor),
         tostring(l.dbg_stick_ff_dropped), tostring(l.dbg_speed_i_rate),
         tostring(l.dbg_speed_i_frozen),
-        tostring(l.tf_mode), tostring(l.tf_offset))
+        tostring(l.tf_mode), tostring(l.tf_offset),
+        tostring(l.cal_phase), tostring(l.cal_trim))
 end
 
 -- Runs one estimator step (plan, section A). `raw` is `read_estimator_
@@ -5641,6 +5758,12 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         local seed, desired_at_take = build_take_seed(measured.psi_deg)
         fc_law = law_init_at_take(
             measured, fc_limits, law_domain(command), seed, flight_profile.ACTIVE)
+        -- Testing aid U40(b): every take in an armed session runs one
+        -- calibration sequence once settled.
+        if COLLECTIVE_STEP_CAL_ARMED then
+            fc_law.cal_phase = "settle"
+            fc_law.cal_t = 0.0
+        end
         fc_write_bias_anchor = {}
         -- Testing aid (`debug-2026-11-24b.md`, question 4): one line per
         -- take -- which seat the player is in, which capture branch ran,
