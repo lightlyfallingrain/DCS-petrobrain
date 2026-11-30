@@ -3652,6 +3652,12 @@ measured.v_g_f`:
 - **No numeric vertical-speed cap** at normal speed, either way (*"no number limit, limit comes from
   available power"*; *"At faster speeds there is no descent rate limit"*): the `max_climb_vs_mps`
   clamp goes. **Decision 31's VRS guard stays** (below 50 km/h, ≥ −4 m/s).
+
+  > **REVISED for routine flight, 2026-11-30** ("Sortie 12 design batch", section 1, below). User,
+  > after sortie 12: *"In normal flight descend rate should be capped to something sensible that can
+  > be easily recovered from. Definately not more than 10 m/s."* Routine flight now has a rate band
+  > (sink target 8 m/s, hard ceiling 10 m/s, climb target 8 m/s). Protective demands keep their own
+  > caps, and "the limit is available power" still holds for a protective climb.
 - **Power governor** (finding 4). While the lift length is capped (`shortfall > 0`, or collective at
   +1), `w_ref ≤ w + w_ref_lead_max_mps`; while collective is at −1, `w_ref ≥ w − w_ref_lead_max_mps`.
   The reference then tracks what the aircraft can actually do, which is the user's limit made
@@ -3679,6 +3685,14 @@ measured.v_g_f`:
   2026-11-28: every climb** (*"if we do not get climb rate at current speed, then change speed"*) —
   the lead is `w_ref_lead_max_mps` for ordinary commanded climbs too; no terrain-only branch. Transient
   shortfalls in turns and breaks are untouched either way: LV-1's `theta_speed_give` stays as built.
+
+  > **U22 REVISED for routine flight, 2026-11-30** ("Sortie 12 design batch", section 2, below).
+  > User, after sortie 12: *"in terrain avoidace case, yes. But there was no terrain to avoid here.
+  > In normal flight law, both. ... Max is not the point, balance is and reaching derired values."*
+  > Speed now yields only while a floor or terrain protection binds, or in a break. In routine
+  > flight climb and acceleration share the power. The mapping "one number, the governor's lead"
+  > above was also wrong about the mechanism: what trades the speed is the `v_ref` yield and
+  > `theta_speed_give`, not the lead (finding 1 there).
 - **Break and terrain together:** while `w_floor` binds, LV-2's `height_available_frac` is 0 (the
   height a break would give is wanted for the ground ahead), so a break near rising ground gives
   speed, then turn rate, instead of height.
@@ -3967,7 +3981,9 @@ recommended. I'll update the deploy script."*
 - **U22: speed gives for every climb, not terrain climbs only** (not the recommended "no"). If the
   climb rate is not available at the current speed, the speed reference yields (down to U19's
   floor) for an ordinary commanded climb too — the governor's lead is not zero for ordinary climbs.
-  Diagram 4's order (speed, turn, height) applies to every vertical demand.
+  Diagram 4's order (speed, turn, height) applies to every vertical demand. **REVISED for routine
+  flight, 2026-11-30 ("Sortie 12 design batch", section 2):** speed yields only for floor or
+  terrain protection and in a break; routine climbs share the power with the speed change.
 - **Deploy:** the user updates their deploy script to copy `Scripts/Hooks/` (the LOS Hook). The card
   still names the Hook as required.
 
@@ -5348,6 +5364,12 @@ normal in combat flight."* (The main loop's addendum `d0f716cb` carried these; f
   upper bound). Added inside `d_t_p` *before* `t_p`'s anti-windup check, so a saturated stick does
   not wind up. Same `collective_enabled` guard. The attitude loop trims whatever the coupling really
   needs, so a wrong-sized feed-forward costs a slower settle, never a standing error.
+
+  > **REVISED 2026-11-30** ("Sortie 12 design batch", section 3, below): `k_stick_from_collective`
+  > 0.3 → 0.1 until measured, and the term adds nothing while it would push the nose away from its
+  > target. The last sentence above was wrong: in sortie 12 the over-sized term cost an 11° pitch
+  > overshoot, not only a slower settle. The pedal coefficient above also gains a second slope for
+  > collective above 0 (section 4 there).
 - **280 km/h and the cap.** Linear in speed, the schedule would want ~0.53 at 280 (pitch coupling
   there ~1.45× the 227 value, extrapolated). **The cap stays 0.4**: its only evidence is the
   ~225 km/h upper bound, and nothing measured above 241 km/h supports more. The 280 km/h break and
@@ -5870,3 +5892,853 @@ insignificant"* about the −8 m/s floor-arrest row
   This replaces the current trigger, which fires on any relief at all (the sortie-11 debug found
   it firing on 1 mm, `debug-2026-11-30-s11.md`). Floor and terrain protection are unchanged: they
   stay protective, not routine.
+
+  > **Designed 2026-11-30** in "Sortie 12 design batch", section 6, below. Reading the code showed
+  > that a deadband on the look-ahead trigger alone would not do what the user asked, because the
+  > height hold itself follows the ground beneath. U37 and U38 there.
+
+## Sortie 12 design batch (2026-11-30)
+
+Architect pass. Video game add-on context: Petrobrain is a hobby add-on for the DCS World
+flight-simulation video game. "Collective", "pitch", "pedal", "sink" and "terrain" below are
+simulated Mi-24P systems in a game. Nothing here touches real hardware.
+
+Branch `feature/bl16-lift-vector-law`, planned at tip `8c505a51`. The user, on this batch: *"it's
+very important to get the control law for Mode 1 correct."*
+
+**Sources, read in full.** `debug-2026-11-30-s12.md` (causes A–F, the trace gaps, two measurement
+cards). `docs/acceptance/2026-11-30-sortie-feedback.md`, "Sortie 12" parts 1–3, the explore
+answers, the routine descent rate, the collective scale and the descent-rate scope: **the user's
+words there are the specification.** This plan's "Fly it like the pilot", "Altitude tolerance", the
+M3 amendment and R1, "U21 revised" and "Sortie 3 fixes". `alignment.md` (E1–E10 of 2026-11-20, the
+M3 E1–E10). `aircraft-layer/research/2026-11-30-pilot-reference-technique.md`.
+`debug-2026-11-30-s11.md`. Code at the tip: `law_update` and its helpers, `law_init_at_take`,
+`law_apply_goal`, `format_trace_line`, `flight_profile.lua`. Graph and agent memory were queried
+first; the hits that bear on this are named where they apply.
+
+**Where this sits.** Three steps, in this order:
+
+1. A debugger fixes causes A (terrain pull-down) and B (near-zero-g upset). Not planned here.
+2. `[[BL-B147]]` splits `law_update` into helpers, behaviour-preserving.
+3. This batch. It is written against the post-split shape, so it names helpers and blocks, not
+   line numbers.
+
+**What this batch assumes step 1 delivered.** The implementer checks each item first and reports
+any that is missing. A missing item is built here only where this text says so.
+
+| assumed from step 1 | if missing |
+|---|---|
+| a floor or terrain branch can only raise the vertical demand | stop and report; do not build this batch on the old branch |
+| the tilt feed-forwards cannot divide by a small `g + a_u_d`; `phi_d` is clamped to the bank limit in force | stop and report |
+| routine `a_u_d` is bounded (about ±0.3 g) | section 1 adds the bound it needs (the sink wall is clamped to +0.3 g) |
+| the ball terms are weighted down at low measured load factor | report; not built here |
+| the governor's "capped" clamp cannot turn a climb reference into a descent | built here in any case (section 2, the exact form) |
+
+**Earlier user directions this batch reverses. Both are reversed by the user's own later words.**
+
+| earlier | now | scope |
+|---|---|---|
+| M3-C: *"no number limit, limit comes from available power"*, *"At faster speeds there is no descent rate limit"* | routine sink target 8 m/s, hard ceiling 10 m/s; routine climb target 8 m/s | routine flight only |
+| U22: *"if we do not get climb rate at current speed, then change speed"* (every climb trades speed) | speed yields only for floor or terrain protection, and in a break | routine flight only |
+| U20: the return after a terrain climb is capped at 10 m/s | now inside the routine band (8 m/s), so the U20 cap no longer binds | kept in code, a no-op at these values |
+
+**No goal check is on file for this batch.** The explore answers and the user's sortie-12 words
+stand in for the "why". Plan-aligner should trace against E6, E7 and E8 of the 2026-11-20 goal
+check and against M3's E2–E4. M3's E3 (*"at cruise speed there is no descent-rate limit"*) is
+changed by the user's later direction, as the table above says.
+
+### Goal
+
+In routine flight Petrovich climbs and descends at the pilot's rates with the collective held near
+the pilot's lever positions, reaches a commanded height and a commanded IAS together, moves the
+nose and the pedals without overshoot, and flies level over gentle terrain. Protection keeps its
+own rank and its own authority.
+
+### Value against effort (step 1a)
+
+Items 1–5 and 7 are proportionate: each is a bounded change to one channel, and together they
+answer six of the seven sortie-12 issues. **Item 6 (the terrain deadband) is the expensive one.**
+A deadband on the look-ahead trigger alone is a few lines, but it would not give the user what
+they asked for (finding 6 below). The version that does is a new hold mode with a frame switch, on
+a vertical channel that passed its terrain flight on 2026-11-30. It is planned last, behind one
+constant that restores today's behaviour, so the rest of the batch can be flown and judged without
+it (U41).
+
+### What the code and the traces show (step 3a)
+
+The diagnosis's causes A–F are taken as read. These findings add to it or correct it.
+
+1. **The governor's lead is not what trades speed for climb.** The diagnosis proposed "governor
+   lead 0" for routine flight. Reading the block: the lead (`w_ref_lead_max_mps`, 2 m/s) only
+   keeps the reference within reach, which keeps the collective on its stop. What freezes the
+   speed is the yield (`v_ref = min(v_ref, max(v_m, v_floor))`, `dv_ref = min(dv_ref, 0)`) and
+   `theta_speed_give`, both keyed on any `shortfall > 0`. With a lead of 0 the collective would
+   also hunt on and off its stop. So the governor stays, and the reversal of U22 is made at the
+   yield.
+2. **Once the collective is out of travel, pitch is the only thing that divides the power.**
+   Forward acceleration comes from tilt (about 0.17 m/s² per degree) whether or not there is power
+   to spare. The vertical loop has nothing left to move. Each degree of nose-down also costs about
+   1 m/s of climb at 200 km/h. So with nothing arbitrating, the speed channel takes all it asks
+   for and the climb gets the rest, which can be less than zero. The balance therefore has to act
+   on the speed channel's demand. Scaling the vertical reference changes nothing in that state.
+3. **The pilot's own climb-plus-acceleration is on file.** Sortie 10, T+2:40 (research note §5):
+   177 → 227 km/h in about 26 s (0.53 m/s²) while climbing at +8.5 m/s, collective kicked and then
+   held near maximum. One point, SAU off. It says the pilot kept nearly the whole climb and took a
+   modest acceleration. It sizes nothing alone, but it is the yardstick for card block M2.
+4. **The speed feed-forward reads `a_ref_v`, not `dv_ref`.** `a_f_goal_s` follows the shaper's
+   `a_ref_v` (clamped at `speed_accel_cap`, 1.9), while `v_ref` advances at `dv_ref` (capped at
+   `limits.max_accel_mps2`, 2.0 from body-layer). Any scaling of the acceleration has to be applied
+   to both, or the nose and the speed reference disagree.
+5. **An 8 m/s sink meets U31's braking and the floor trigger badly near the floor.** The routine
+   reference brakes at up to 2.0 m/s² (U31). The floor trigger fires when the height above the
+   floor is less than `sink² / (2 × 1.0)`. For a goal `g` metres above the floor, the routine
+   braking curve is inside the trigger whenever the height still to lose is more than `g`. So at
+   ≥ 200 km/h a routine descent to a goal within 16 m of the floor ("altitude 50", "altitude 30")
+   would fire `floor_binding` every time. That is a protection firing with no real need, and it
+   hands the arrest to the slower integrator-only path that undershot in sortie 12b.
+6. **The height hold follows the ground whatever the look-ahead does.** For an AGL goal the
+   reference is in the AGL frame and the feedback reads radar AGL (`k_alt_error × (h_ref − h_m)`).
+   An 8 m bump under the aircraft is an 8 m height error, and the hold answers it (0.4 m/s² of
+   demand). A deadband on the look-ahead trigger would stop it firing on 1 mm of relief, but the
+   aircraft would still follow every bump. "Ignore it" needs the hold itself to stop reading the
+   ground while the ground stays inside the band.
+7. **At or below 50 m the protective look-ahead does the terrain following.** Its clearance is
+   `F_eff`, and for an AGL goal at or below 50 m `F_eff` is the goal itself. Any point ahead
+   higher than the ground beneath then fires `terrain_binding` at protective authority. So the
+   routine deadband would never be seen at low level, where the terrain matters most (U38).
+8. **The in-band test already equals the deadband.** `alt_band = max(10 % × goal, 10 m)`. A
+   release threshold for item 6 cannot reuse it, or the mode would enter and leave on the same
+   number.
+9. **The pedal evidence is not all one way.** The s12 settled-sample regression gives 0.53–0.65
+   pedal per unit collective above 0. The pilot's own level-off at 205 km/h (research note §2,
+   T+12:15, collective +0.93 → −0.08) used 0.39. The first is 5374 settled samples of what the
+   trim needed; the second is one hand-flown transient, SAU off. The plan follows the first and
+   says how the re-fly checks it (section 4, U39).
+10. **A two-slope feed-forward must be written as a position map.** If it is coded as "slope ×
+    collective rate" with the slope picked by side, every crossing of the knee inside one frame
+    leaves a small error, and the errors do not cancel. Written as `f(u_c now) − f(u_c before)`
+    it is exact and bounded by collective travel, like today's single slope.
+11. **Constants checked (widened rule).** Grepped `flight_profile.lua`, `fc_limits` and the law
+    for rate, cap, floor, share, jerk, integral and band terms.
+    - **Reused:** `alt_accel_cap_mps2` and `alt_accel_cap_fast_*` (U31), `protective_accel_cap_mps2`,
+      `protective_w_cap_mps`, `vrs_*`, `w_ref_lead_max_mps`, `speed_give_floor_kmh`,
+      `speed_give_max_delta_kmh`, `k_theta_speed_give`, `speed_give_capacity`, `k_phi_give`,
+      `speed_accel_cap_mps2`, `limits.max_accel_mps2`, `goal_jerk_edge_mps3`,
+      `goal_jerk_hover_mps3`, `k_speed_error`, `k_theta_trim`, `trim_hold_attitude_err_deg`,
+      `k_theta_i`, `k_stick_from_collective` and its schedule, `k_pedal_from_collective_rate` and
+      `_fast`, `k_vff_*`, `vff_min` (−0.5, a change from trim, not a lever position),
+      `terrain_lead_s`, `terrain_tau_min_s`, `terrain_min_speed_mps`, `alt_band_*`.
+    - **Kept, now a no-op at these values:** `terrain_ease_down_mps` (10) and the `terrain_return`
+      flag. Removing them is a tidy-up for later, not this batch.
+    - **No existing constant governs:** a routine rate target either way, a sink ceiling, a
+      collective floor, a power share, a shortfall persistence time, an integrator error clamp for
+      `t_p`, a speed integral, a nose-up jerk, a second pedal slope, or a terrain deadband. All new,
+      listed under Tuning constants.
+12. **Lua limits at the tip.** `law_update`: 176 locals of 200, 12 upvalues of 60, 134 register
+    slots of 250. `format_trace_line`: 87 slots of 250. One construction site for the law state
+    (`law_init_at_take`); `law_apply_goal` and `law_update` copy with `pairs`.
+
+**Investigator not invoked (step 3).** Nothing here depends on an unverified DCS internal. Every
+new term reads signals the law already reads.
+
+### Affected Modules / Files
+
+- `aircraft-layer/dcs-export/Petrobrain/flight_control.lua` — the vertical reference block (rate
+  band, floor-aware descent, governor form, sink wall), the collective guard chain (routine
+  floor), the speed shaper (balance, protective-only yield, nose-up jerk), the pitch trim and
+  stick integrators, the pedal feed-forward helper, the terrain-follow hold, `law_init_at_take`
+  and `law_apply_goal` (three new stored fields), `format_trace_line`.
+- `aircraft-layer/dcs-export/Petrobrain/flight_profile.lua` — every new constant, each with a
+  comment naming its source and sane range.
+- `aircraft-layer/tests/test_flight_control_law.py`, `test_flight_control_lua.py` — tests below;
+  **both** hand-written profile tables get every new field (implementer memory,
+  `bl16-two-hand-profile-fixtures-mirror-new-fields`).
+- `aircraft-layer/CLAUDE.md` (the `flight_control` bullet), `body-layer/ROADMAP/BL-16.md`,
+  `docs/acceptance/<date>-bl16-s12-design-card.md`.
+- **Not touched:** body-layer code, the wire, `flight_desired.lua`, the Hook, speech, mode 2, the
+  break's set-and-hold collective, the hover law at `λ = 0`.
+
+### Design Overview (diagrams)
+
+**1. Who owns what, and how the four channels talk.** Nothing new crosses a subproject boundary.
+
+```mermaid
+flowchart LR
+  subgraph BL["body-layer (unchanged)"]
+    GOAL["goals on the wire:<br/>altitude, speed as IAS, heading, break"]
+    LIM["limits: floor 50 m, VRS caps, bands"]
+  end
+  subgraph PROF["flight_profile.lua"]
+    K["every new number in this batch,<br/>each with its source"]
+  end
+  subgraph LAW["flight_control.lua, mode 1 law"]
+    ARB["ARBITRATION, in one place<br/>1 aircraft limits and controllability<br/>2 protective: floor, terrain, pedal ceiling<br/>3 routine"]
+    V["VERTICAL<br/>owns the height and climb-rate reference<br/>and the collective"]
+    S["SPEED<br/>owns the speed reference<br/>and the forward acceleration asked for"]
+    P["PITCH<br/>owns the nose target<br/>and the stick trim"]
+    Y["PEDAL<br/>owns the pedal trim<br/>and the pedal output"]
+  end
+  GOAL --> V
+  GOAL --> S
+  LIM --> ARB
+  K --> LAW
+  ARB -- "which rank flies the vertical" --> V
+  V -- "out of power? how much of the climb is he getting?" --> ARB
+  ARB -- "routine: acceleration takes a share<br/>protective: speed yields" --> S
+  S -- "forward acceleration" --> P
+  V -- "collective actually moved" --> P
+  V -- "collective actually moved" --> Y
+  S -- "speed falling" --> Y
+```
+
+**2. The vertical channel, top to bottom.** `NEW` marks this batch.
+
+```mermaid
+flowchart TB
+  G["altitude goal"] --> SH["altitude shaper, kept<br/>accelerates at up to 2.0 m/s2 at speed"]
+  SH --> BAND["NEW routine rate band<br/>climb at most 8 m/s<br/>sink at most 8 m/s<br/>slower close above the floor<br/>VRS caps below 50 km/h, kept"]
+  FL["floor arrest: sinking and too close"] --> PICK
+  TE["terrain ahead inside the floor clearance"] --> PICK
+  PE["pedal at its ceiling"] --> PICK
+  BAND --> PICK{"who flies the vertical?<br/>a protection whose need is real,<br/>otherwise routine"}
+  PICK -- "protective" --> PW["up to 5 m/s2 and 12 m/s, unchanged"]
+  PICK -- "routine" --> RW["reference stays inside the band"]
+  PW --> GOV["power governor, kept<br/>reference stays within reach of what he achieves<br/>NEW: never turns a climb into a descent"]
+  RW --> GOV
+  GOV --> AUD["vertical acceleration asked for<br/>NEW routine sink wall: pulls back above 10 m/s"]
+  AUD --> COL["collective<br/>NEW routine floor: not below 25 % lever<br/>rotor RPM, blade stall and engine guards still act last"]
+```
+
+**3. When the collective runs out: balance in routine flight, yield for protection.**
+
+```mermaid
+flowchart TB
+  Q{"collective at its stop,<br/>or held back by a guard for over 1 s?"}
+  Q -- "no" --> FULL["climb and acceleration both at full rate"]
+  Q -- "yes" --> R{"floor or terrain protection binding,<br/>or a break?"}
+  R -- "yes" --> YLD["UNCHANGED: speed yields<br/>nose back, speed reference falls to measured,<br/>at most 50 km/h below the commanded speed, never below 100"]
+  R -- "no: routine" --> BAL["NEW balance<br/>f = share of the wanted climb rate he is getting<br/>acceleration is allowed the same share of its own rate<br/>never below 20 %"]
+  BAL --> B1["speed reference keeps moving<br/>height reference follows what he achieves"]
+  B1 --> B2["power comes back, for example at the level-off:<br/>both return to full rate"]
+  YLD --> Y2["protection ends: speed returns through its shaper"]
+```
+
+Worked, at 200 km/h with the collective on its stop: if the power gives 70 % of both, he climbs at
+about 5.6 m/s and accelerates at about 1.3 m/s². If he is getting only 3 of the wanted 8 m/s, the
+acceleration is cut to 37 %, the nose comes up about 6°, and that buys about 6 m/s of climb back.
+
+**4. Pitch on a speed change.**
+
+```mermaid
+flowchart LR
+  SC["speed command"] --> SR["speed shaper"]
+  SR --> J["jerk limit on the acceleration asked for<br/>nose-down onset: 5 m/s3, unchanged<br/>NEW nose-up onset: 1.5 m/s3"]
+  J --> TD["nose target"]
+  TD --> PD["stick = trim + gain x nose error - rate damping, kept"]
+  TD --> TI["stick trim integrator<br/>NEW: sees at most 3 deg of nose error"]
+  UC["collective actually moved"] --> FF["collective to stick feed-forward<br/>NEW: 0.1, was 0.3<br/>NEW: adds nothing while it would push<br/>the nose away from its target"]
+  FF --> TI
+  TI --> PD
+```
+
+**5. Pedal with the collective.** One map from collective position to pedal, with a knee at 0.
+
+```mermaid
+flowchart LR
+  U["collective before and after this step"] --> F["pedal map f<br/>below 0: 0.35 per unit, unchanged<br/>NEW above 0: 0.6 per unit<br/>hover end: 0.6 both sides, unchanged"]
+  F --> D["pedal moves by f after minus f before<br/>exact, bounded by collective travel"]
+  D --> TY["pedal trim integrator"]
+  D --> HR["hover pedal reference, same value"]
+  BALL["ball and yaw loops"] --> TY
+```
+
+**6. Speed held on IAS.**
+
+```mermaid
+flowchart LR
+  E["speed reference minus measured<br/>IAS above 80 km/h, ground speed near hover"] --> PT["proportional: nose down when slow, kept"]
+  E --> IT["NEW integral into the nose trim<br/>about 10 s"]
+  FR["frozen while: the speed reference is moving,<br/>the nose target is at its limit,<br/>speed is yielding or sharing power,<br/>a break is on, near hover"] --> IT
+  PT --> TD2["nose target"]
+  IT --> TD2
+```
+
+**7. Terrain following with the 10 % rule (AGL goals only).**
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  FOLLOW: FOLLOW - today's behaviour. Height read from the ground beneath. Look-ahead climbs early.
+  HOLD: HOLD (new) - level flight. Height read from a frozen ground datum. AGL may drift within 10 %.
+  [*] --> FOLLOW: take, new altitude goal, break roll-out
+  FOLLOW --> HOLD: AGL within 3 % of the set value, nothing ahead beyond 10 %, nothing binding
+  HOLD --> FOLLOW: AGL off the set value by more than 10 %
+  HOLD --> FOLLOW: a point ahead where he would be more than 10 % low
+  HOLD --> FOLLOW: any protection binds, a break starts, ASL unreadable
+```
+
+Entering FOLLOW shifts the height reference by the drift it had accepted, so nothing steps: the
+shaper sees a height error of up to 10 % and removes it through its usual S-curve. Entering HOLD
+takes the ground beneath as the datum, so nothing steps there either.
+
+**8. What the player should see, before and after.**
+
+| command | sortie 12 | after this batch |
+|---|---|---|
+| descend 300 → 100 at 200 km/h | collective to minimum, 14 m/s, bottomed at 49 m | about 8 m/s, collective near 35 % lever and never below 25 %, level-off inside ±10 m |
+| climb to 500, speed 250 | collective on the stop for 22 s, no acceleration until level | climbs at up to 8 m/s and accelerates at the same time; if power runs out, the same share of each |
+| descend 500 → 300, speed 200 | acceleration stops part-way | accelerates through the descent; sink stays under 10 m/s |
+| 250 → 150 | nose to +18° | nose comes up over about 1.3 s to about +7°, overshoot ≤ 3° |
+| 150 → 250 | OK | unchanged |
+| climb level-off at 150 km/h | nose 8° right, 12° left bank | heading within ±3°, bank within ±5° |
+| "speed 250" | settles at 240 IAS | 250 ± 3 km/h IAS within about 30 s |
+| "altitude 100" over ±8 m rolling ground | follows each bump | flies level; AGL reads 92–108 |
+| "altitude 100" toward a 30 m rise | climbs when the look-ahead fires on any relief | climbs early for it, as today |
+
+### 1. Routine descent and the vertical rate band
+
+User, verbatim: *"In normal flight descend rate should be capped to something sensible that can be
+easily recovered from. Definately not more than 10 m/s."* / *"descend rate - I fly about 8-10 m/s
+at 200 km/h. That's about 30% of collective that I use."* / *"8 m/s in general unless slow speed
+regime rules override it. Break turn is allowed to break this rule momentarily."*
+
+**"Routine" in this section** means: no `floor_binding`, no `terrain_binding`, no `pedal_binding`
+and no active break. Routine terrain following (`terrain_routine_binding`) is routine. One derived
+flag, `routine_vertical`, computed where the bindings are resolved and read by every item below.
+
+- **Rate band on the reference.** New pure helper `law_routine_rate_band(...)` returns
+  `w_lo, w_hi`, and `w_ref` is clamped to `[w_lo, w_hi]` whenever `routine_vertical` is true,
+  right after the braking-distance ceiling. **The braking-distance ceiling itself keeps today's
+  scope, the plain shaper only.** The sortie-11 debug pass tried widening it to routine terrain
+  following and it broke the early-climb case (at zero height error the ceiling is zero). Only the
+  band is new for routine terrain following.
+  - `w_hi = routine_climb_rate_mps` (8.0; section 2).
+  - `w_lo = −routine_descent_rate_mps` (8.0), at every speed. The VRS clamp below 50 km/h stays
+    where it is and stays a separate, later clamp, so the slow-speed rules override as the user
+    said (4 m/s down to 25 km/h IAS, 2 m/s at zero).
+  - **Slower close above the floor (finding 5).** `w_lo` is also bounded by
+    `−√(2 × floor_approach_cap_frac × alt_accel_cap × max(h_m − F_eff, 0))`, with
+    `floor_approach_cap_frac` 0.9 and `alt_accel_cap` the unscheduled cap the floor trigger itself
+    uses. The routine reference then never plans a sink that the floor trigger would call too fast
+    for the height left. It binds only within about 36 m of the floor. Far above the floor it is
+    inactive.
+- **Hard ceiling on the measured sink (the "sink wall").** In `routine_vertical`, with
+  `sink_limit` = the limit in force (8, or the VRS cap) and `margin` =
+  `routine_descent_rate_max_mps − routine_descent_rate_mps` (2):
+  - `a_u_d += min(k_sink_ceiling × max(0, sink − sink_limit − margin), 0.3 g)`, `k_sink_ceiling`
+    1.0 per second. Two m/s past the wall asks for 2 m/s² up.
+  - while `sink > sink_limit + margin`, the collective may not go lower (candidate rate ≥ 0).
+
+  The reference already pulls him back between 8 and 10 through the ordinary feedback. The wall is
+  for a sink the reference did not ask for, such as the nose going down for an acceleration.
+- **Collective floor.** In `routine_vertical`, the candidate rate is clamped to ≥ 0 while
+  `u_c ≤ routine_collective_min` (−0.5, 25 % lever). It sits where the break's one-way clamp sits:
+  after the nominal rate, **before** the guard chain. So the rotor-RPM ease can still lower through
+  it (rank 1), it adds no shortfall, and a collective that is already lower (after a break) is not
+  pushed up, only stopped from going lower. `collective_was_floored` becomes "at this floor" in
+  routine flight (−1 otherwise), so the governor keeps the reference within reach of an aircraft
+  that is held at the floor.
+- **A break** is outside `routine_vertical`, so its held collective and its accepted sink are
+  untouched. After roll-out the routine rules apply again: he may not lower further and the wall
+  helps the arrest.
+- **Not built: the vertical feed-forward during `floor_binding`** (the diagnosis's "arrest
+  authority" item). With cause A fixed, the sink bounded and the floor-aware descent in, a routine
+  descent should no longer reach `floor_binding`. Trigger to build it: the card's low-descent row
+  dips more than 10 % below the floor.
+
+Sane-values check: the band, the wall and the collective floor are routine rank. Each yields to a
+protective binding (which leaves `routine_vertical`) and to every rank-1 guard (which acts after
+them). None adds a new way to push the collective up past a guard.
+
+### 2. Climb and speed change together
+
+User, verbatim: *"in terrain avoidace case, yes. But there was no terrain to avoid here. In normal
+flight law, both. It's a balance of course, you can't have max climb and max acceleration, but you
+can have good climb and good acceleration at the same time. Max is not the point, balance is and
+reaching derired values."*
+
+- **A routine climb-rate target** (`routine_climb_rate_mps`, 8.0; `w_hi` above). This is what
+  leaves power for the acceleration: the pilot climbed 8.5–10.5 m/s at about 200 km/h with the
+  collective at 0.8–0.9, not on the stop. First cut until card block M2 measures it (U34).
+- **"Out of power" is defined once.** `power_limited = u_c ≥ 0.999`, or a shortfall that has
+  lasted `power_limited_persist_s` (1.0 s). New stored field `shortfall_s`: it grows by `dt` while
+  `shortfall > 0` and is 0 otherwise. A short engine-schedule shortfall while the engines spool is
+  therefore not "out of power" (cause D). The routine governor and the vertical feed-forward gate
+  read `power_limited`.
+- **Protection is unchanged, bit for bit.** While `terrain_binding` or `floor_binding` holds, and
+  in a break, the governor, the yield (`v_ref`, `dv_ref`), `theta_speed_give` and the bank ease
+  read the raw `shortfall > 0` exactly as today. The pedal "cannot hold altitude" trigger also
+  keeps the raw condition (controllability rank).
+- **Speed yields only for protection.** The yield and `theta_speed_give` are gated on
+  `terrain_binding or floor_binding or is_break`. In routine flight `theta_speed_give` is 0 and
+  `v_ref` is never pulled back. The bank ease under a large shortfall (`phi_scale`) is kept as it
+  is in every case.
+- **The balance (new, routine only).** New pure helper `law_power_balance(...)` returns
+  `accel_scale`:
+  - not `power_limited`, or not `routine_vertical`: 1.
+  - otherwise, with `w_target` = the rate the routine reference wants for the height still to go
+    (the braking ceiling inside the band, signed), `deficit = max(0, w_target − w measured)` and
+    `span = max(|w_target|, routine_balance_min_span_mps)` (4.0):
+    `f = clamp(1 − deficit / span, 0, 1)`, and
+    `accel_scale = clamp(f × share / (1 − share), routine_accel_min_share, 1)` with
+    `share = routine_power_share_accel` (0.5, an even split) and `routine_accel_min_share` 0.2.
+  - `w_target` is used, not `w_ref`, because the governor holds `w_ref` near the measured rate, so
+    `w_ref` no longer says what was wanted (finding 1). While routine terrain following binds,
+    `w_target` is the larger of that and the look-ahead's own rate, inside the band.
+- **Where the scale goes (finding 4).** Only on the accelerating side: `a_ref_v` is clamped to
+  `[−speed_accel_cap, +speed_accel_cap × accel_scale]` and `dv_ref` to
+  `≤ min(dv_cap, limits.max_accel_mps2 × accel_scale)`. Slowing down is never limited, because it
+  helps the climb. `a_f_goal_s` follows through its jerk limit, so the nose moves smoothly when the
+  scale changes.
+- **In level flight too.** With `w_target` 0, an acceleration that makes him sink 2 m/s at full
+  collective gives `f` = 0.5, so the nose eases up until he holds height. That is E6 (*"Accelerating
+  tilts forward and raises collective, so the aircraft does not sink"*).
+- **The governor, exact form.** In routine flight, while `power_limited`:
+  `w_ref = min(w_ref, max(w + w_ref_lead_max_mps, 0))`, applied only when `w_ref > 0`. A climb
+  reference can be cut to zero and no lower; a descent reference is not touched. The floored side
+  is unchanged apart from reading the routine collective floor.
+- **Both values are reached.** Neither reference freezes. When the climb levels off, the collective
+  comes off its stop, `power_limited` ends and the acceleration returns to full rate. When the
+  speed is reached, the nose comes back and the climb gets the power.
+- **Why this is stable, and what would show if it is not.** The balance is a feedback from climb
+  achieved to acceleration allowed. Its static loop gain at 200 km/h is about 1.4 (1.9 m/s² per
+  8 m/s of climb, times about 5.8 m/s of climb per m/s²), through the nose-up jerk limit and the
+  aircraft's pitch response. That is a comfortable margin on paper, not a measurement. If the card
+  shows the nose nodding at a few seconds' period in a power-limited climb with acceleration,
+  the first knob is `routine_balance_min_span_mps` (larger is softer).
+
+### 3. Pitch on deceleration (cause C)
+
+User: 250 → 150, *"initial pitch up is too strong"*; 150 → 250, *"OK"*.
+
+- **Conditional integration on `t_p`.** `d_t_p = k_theta_i × clamp(theta_d − pitch,
+  ±pitch_i_err_clamp_deg)`, 3.0°. The proportional term still sees the whole error. Only the trim
+  stops charging on a target that is far ahead.
+- **Not applied to `t_r`.** The diagnosis suggested the same for roll. Turns and breaks passed on
+  sortie 11 with `t_r` as it is, and nothing in sortie 12 points at roll (debugger memory,
+  `symmetric-fix-wider-than-evidence`). Trigger to build it: a bank overshoot on the card that
+  tracks `t_r`.
+- **The collective → stick feed-forward never pushes away from the target.** With
+  `e = theta_d − pitch` (positive = nose must come up, aft stick positive): when
+  `stick_ff_rate × e < 0` and `|e| > stick_ff_oppose_err_deg` (2.0°), this step's increment is 0.
+  The dropped part is not made up later; the attitude trim covers it.
+- **`k_stick_from_collective` 0.3 → 0.1.** In sortie 12a the term put in +0.42 and the trim took
+  it all out within 4 s; the new state needed about +0.05…+0.1 for a collective change of about
+  0.8. With the schedule's 1.33 the largest value is 0.133. Card block M1 measures the real size.
+- **A slower nose-up onset.** `a_f_goal_s` changes toward less acceleration (nose coming up) at
+  `goal_jerk_nose_up_mps3` 1.5 m/s³; changes toward more acceleration (nose going down) keep
+  `goal_jerk_edge_mps3` 5.0, so 150 → 250 is unchanged. Both blend to the hover jerk with `λ` as
+  today. A 1.9 m/s² deceleration then comes in over about 1.3 s, not 0.4 s (U36). No protective
+  path goes through this ramp: a protective pitch-back uses `theta_speed_give` and the `v_ref`
+  yield.
+
+Expected size: the surplus in `t_p` at the moment the nose reaches its target falls from about 0.3
+to under 0.1, which at 0.03 per degree is an overshoot of about 3° where sortie 12 had 11°.
+
+### 4. Pedal at the climb level-off (cause E)
+
+- **Two slopes, one map.** New pure helper `law_pedal_from_collective(u_c, lambda, profile)`:
+  `f = k_down × min(u_c − knee, 0) + k_up × max(u_c − knee, 0)`, with
+  `k_down = λ × 0.35 + (1 − λ) × 0.6`, `k_up = λ × k_pedal_from_collective_rate_fast_up + (1 − λ) ×
+  0.6`, `k_pedal_from_collective_rate_fast_up` 0.6 and `knee = pedal_collective_knee_u_c` 0.0. The
+  feed-forward this step is `(f(u_c after) − f(u_c before)) × rotor_dir`, computed once and read at
+  both existing sites (`d_t_y` and the `pedal_hover_ref` nudge). At hover both slopes are 0.6, so
+  the hover behaviour is unchanged. `k_pedal_from_collective_rate_fast_up = 0.35` restores today's
+  law exactly.
+- **The knee is at collective 0, not at "level trim".** The regression split its samples at 0,
+  and level trim was 0 at 150–200 km/h. At 250 km/h trim is +0.2 and there is no data above it, so
+  a speed-scheduled knee would be a guess.
+- **Confidence is medium, and the evidence is mixed** (finding 9). How the re-fly confirms it:
+  1. Card block F: climb level-off at 150 and 200 km/h. Pass: heading within ±3°, bank within ±5°.
+  2. In the same trace, the new pedal fields: during the level-off the feed-forward should carry
+     at least two thirds of the pedal change, and the ball integrator's share should be small.
+     Today the feed-forward carries about half.
+  3. The settled-sample regression is re-run on the re-fly trace. If the slope above 0 comes out
+     at 0.5–0.65 again with Cause A gone, the number stands.
+  4. If the nose now swings **left** at the level-off, 0.6 is too much: fall back toward the
+     pilot's 0.39.
+- **Side effect on breaks.** A break's collective drop that starts above 0 now takes out 0.6 per
+  unit for that part (about 0.08 more left pedal for a drop from +0.3). Breaks passed on sortie
+  11, so the card flies one each way (block I).
+
+### 5. Speed is IAS (cause F)
+
+User: *"speeds (except hover) are IAS, not TAS or ground speed."*
+
+- The loop already closes on IAS above 80 km/h. Nothing about the signal changes.
+- **A real integral on the speed error.** New pure helper `law_speed_trim_rate(...)` adds
+  `−λ × k_speed_i × clamp(v_ref − v_m, ±speed_i_err_clamp_mps)` to `d_theta_i`, with `k_speed_i`
+  0.15 °/s per m/s and the clamp at 3.0 m/s. Against the proportional term (1.58° per m/s) that is
+  an integral time of about 10 s. The existing `−k_theta_trim × e_f` term stays.
+- **Frozen (adds 0) while any of these holds:**
+  - the speed reference is moving: `|dv_ref| > speed_i_dv_ref_max_mps2` (0.2);
+  - `theta_d` is at its clamp and the term would push further;
+  - speed is yielding for protection, or `accel_scale < 1`;
+  - a break is active;
+  - `v_ref − v_m` is not finite.
+
+  The existing gates still apply after it: `theta_not_following` and the ±15° bound on `theta_i`.
+- **Near hover it fades out with `λ`**, so the hover law is bit-identical at `λ = 0`.
+- **Old deposits.** With `theta_speed_give` now 0 in routine flight (section 2), nothing leaves a
+  standing nose-up bias in `theta_i` any more, and the integral removes what protection leaves.
+- **Wording check, no behaviour:** grep the readbacks, `aircraft-layer/CLAUDE.md` and
+  `body-layer/CLAUDE.md` for the speed goal's description and make them say IAS above hover speed
+  and ground speed near hover.
+
+Sections 3 and 5 move the same two integrators (`t_p`, `theta_i`) and are tested together.
+
+### 6. Terrain following: the 10 % rule
+
+User, verbatim: *"for terrain following, apply the 10% rule. If terrain elevation change affects
+desired AGL by <=10%, ignore it. When the effect passes 10%, then climb/descend to match the
+desired alt. Since terrain is not completely flat, this should be smoothed out with the probe
+ahead behaviour, trying to maintain set AGL, but up to 10% temporary deviation is allowed."*
+
+**Design: a HOLD mode beside today's FOLLOW mode** (diagram 7). Only for an AGL goal with a
+readable ASL. A barometric goal is always FOLLOW, which is today's law.
+
+- `D = terrain_follow_deadband_frac × AGL goal` (0.10). `D = 0` keeps the law in FOLLOW always:
+  today's behaviour, bit for bit, and the batch's off switch for this item.
+- **FOLLOW** is today's routine vertical channel, unchanged: height read from radar AGL, the
+  routine look-ahead climbing early with its `a_ref_h ≥ 0` gate.
+- **HOLD** reads the height from a frozen ground datum. Stored `ground_ref_asl` = the ground
+  beneath at the moment HOLD began. The tracking height becomes
+  `h_track = h_m + (ground beneath now − ground_ref_asl)`, which is the height above the datum, and
+  it replaces `h_m` in one place only: the routine position feedback
+  `k_alt_error × (h_ref − h_track)`. The reference and the measured rate are then in one fixed
+  frame, so he flies level and the ground can rise and fall under him. The routine look-ahead
+  branch is not evaluated in HOLD.
+- **Everything protective keeps the true radar AGL**: `F_eff`, the floor trigger, the floor-aware
+  descent bound, the break floor, the protective look-ahead, and `in_band_altitude`.
+- **HOLD → FOLLOW** when any of:
+  - `|h_m − AGL goal| > D` (the ground beneath has taken him more than 10 % off);
+  - the existing look-ahead helper, called with the baseline `asl_m + D`, returns a demand: a
+    fresh point ahead over which, flying level, he would be more than 10 % low;
+  - `terrain_binding`, `floor_binding` or `pedal_binding`; a break; ASL or AGL not finite.
+
+  On the switch, `h_ref` is shifted by `−(ground beneath now − ground_ref_asl)`. That keeps
+  `h_ref − measured` continuous and hands the shaper the accepted drift as a height error, which it
+  removes through its S-curve: *"climb/descend to match the desired alt"*.
+- **FOLLOW → HOLD** when all of: `|h_m − AGL goal| ≤ terrain_follow_release_frac × D` (0.3, so 3 %
+  of the set AGL; finding 8), the look-ahead helper at baseline `asl_m + D` returns nothing,
+  `routine_vertical`, the plain shaper is flying (no routine terrain binding), and no commanded
+  climb is in progress. `ground_ref_asl` is set to the ground beneath, so nothing steps.
+- **Falling ground** is handled by the first HOLD → FOLLOW rule (he finds himself more than 10 %
+  high and descends at the routine rate). There is no look-ahead for falling ground today and none
+  is added.
+- **A new altitude goal, a take and a break roll-out all start in FOLLOW**, so a commanded climb or
+  descent is flown exactly as today and HOLD begins only once he has settled.
+- **The routine rate band applies to FOLLOW too** (section 1). A slope steeper than 8 m/s of climb
+  at his speed (14 % at 200 km/h) then lets the AGL shrink until the protective look-ahead takes
+  over at the floor clearance. Rank order as intended; a change from M3, where routine following
+  had no rate limit.
+- **Low level (finding 7, U38).** With an AGL goal at or below 50 m the protective look-ahead does
+  the following and fires on any relief. If U38 is yes, its trigger ignores points that stand no
+  more than `floor_relief_deadband_frac × F_eff` (0.10, so 5 m at 50 m) above the ground beneath.
+  Its demand, once it fires, is unchanged: clear the point by the full `F_eff`. This is the user's
+  *"10% also for the floor, temporarily"* applied to the terrain clearance, and "a need must be
+  real". If U38 is no, low-level flight stays as flown on the M3 card and the 10 % rule is seen
+  only above 50 m.
+
+New helper `law_terrain_follow(...)` holds the mode logic and returns the mode, the tracking
+offset and the `h_ref` shift. It decides *when*; the shaper it feeds is unchanged.
+
+### 7. Trace fields
+
+All appended at the **end** of the trace line, after `vff_gate=`, so existing parsers keep working.
+Each is a `dbg_*` or existing state field; none is read by the law.
+
+| field | what |
+|---|---|
+| `h_m`, `alt_goal_m`, `alt_ref`, `speed_goal` | measured AGL and the goals (the diagnosis had to integrate `v_u` for heights) |
+| `terrain_binding` | the protective terrain branch (was inferred from four side effects) |
+| `a_u_goal_s`, `dv_ref` | the shaper outputs |
+| `shortfall`, `shortfall_src` | the shortfall and which guard made it: bit flags, 1 RPM ease, 2 blade stall, 4 engine schedule, 8 travel stop |
+| `ped_ball_p`, `ped_ball_i`, `ped_ff`, `ped_yaw_damp` | pedal components: ball proportional, ball integral increment, feed-forward increment, yaw damper |
+| `n_meas` | the measured load factor step 1's ball weight uses (omit if step 1 logs it already) |
+| `routine_v`, `w_target`, `power_limited`, `accel_scale` | sections 1 and 2 |
+| `sink_wall`, `uc_floor` | the wall and the collective floor acting this step |
+| `stick_ff_dropped`, `speed_i_rate`, `speed_i_frozen` | sections 3 and 5 |
+| `tf_mode`, `tf_offset` | section 6: `hold`/`follow`, and the accepted ground drift in metres |
+
+About 24 new arguments: `format_trace_line` goes from 87 to about 111 register slots of 250.
+
+### Tuning constants (`flight_profile.lua`; each comment names its source and sane range; the law clamps the derived quantity)
+
+| constant | first cut | source |
+|---|---|---|
+| `routine_descent_rate_mps` | 8.0 | user: *"8 m/s in general"*; range 2–10, clamped to ≤ the max below |
+| `routine_descent_rate_max_mps` | 10.0 | user: *"Definately not more than 10 m/s"* |
+| `k_sink_ceiling` | 1.0 per s | first cut: 2 m/s past the wall asks 2 m/s²; range 0–2; output clamped to 0.3 g |
+| `routine_collective_min` | −0.5 (`u_c`; 25 % lever) | user's 30 % lever = −0.4, plus 0.1 of room for feedback (diagnosis); U35 |
+| `routine_climb_rate_mps` | 8.0 | sortie 10: 8.5–10.5 m/s at ~200 km/h with the collective at 0.8–0.9; first cut until block M2; U34 |
+| `floor_approach_cap_frac` | 0.9 | first cut: 10 % inside the floor trigger's own stopping test (finding 5); range 0.5–1.0 |
+| `power_limited_persist_s` | 1.0 | diagnosis first cut; engine spool-up transients in s12c lasted under 1 s at a time |
+| `routine_power_share_accel` | 0.5 | user: *"balance"*; first cut, an even split; range 0.2–0.8; U33 |
+| `routine_accel_min_share` | 0.2 | first cut: "neither goes to zero"; 0.38 m/s², about 2° of nose |
+| `routine_balance_min_span_mps` | 4.0 | first cut: half the climb target; larger is softer |
+| `pitch_i_err_clamp_deg` | 3.0 | diagnosis first cut |
+| `stick_ff_oppose_err_deg` | 2.0 | diagnosis first cut |
+| `k_stick_from_collective` | 0.3 → **0.1** | s12a: needed +0.05…+0.1 of trim for Δ`u_c` ≈ 0.8; measured by block M1 |
+| `goal_jerk_nose_up_mps3` | 1.5 | diagnosis 1.0–1.5; the pilot's pitch changes take seconds (research note §7); U36 |
+| `k_pedal_from_collective_rate_fast_up` | 0.6 | s12 settled regression, 0.53–0.65 above 0; 0.35 = today; U39 |
+| `pedal_collective_knee_u_c` | 0.0 | the regression's split point; level trim at 150–200 km/h |
+| `k_speed_i` | 0.15 °/s per m/s | sized for ~10 s against the 1.58° per m/s proportional term; range 0–0.5; 0 = off |
+| `speed_i_err_clamp_mps` | 3.0 | first cut: the size of the offset seen (about 10 km/h) |
+| `speed_i_dv_ref_max_mps2` | 0.2 | first cut: about a tenth of the acceleration cap |
+| `terrain_follow_deadband_frac` | 0.10 | user: *"apply the 10% rule"*; 0 = today's behaviour |
+| `terrain_follow_release_frac` | 0.3 | first cut: back inside 3 % before HOLD resumes (finding 8) |
+| `floor_relief_deadband_frac` | 0.10 if U38 is yes, else 0 | user: *"10% also for the floor, temporarily"* |
+
+**Changed:** `k_stick_from_collective`. **Kept, no longer binding:** `terrain_ease_down_mps`.
+
+There is no loader outside body-layer, so these are Lua-edited data. For each, the law treats a
+non-finite or out-of-range value as the conservative end: a rate target falls back to its
+maximum-bounded clamp, a share to its clamp limits, a deadband to 0 (today's behaviour).
+
+**Non-finite inputs (standing rule).** No new value is parsed from outside the process. The new
+terms read `measured.ias_mps`, `w_mps`, `h_m`, `asl_m` and `pitch_deg`. Each helper checks its
+inputs with `law_is_finite` and takes the "missing" path: the balance returns 1 only when
+`power_limited` is false and otherwise its minimum share; the speed integral adds 0; the stick and
+pedal feed-forwards add 0; the terrain mode goes to FOLLOW; the sink wall adds 0 and leaves the
+existing loops in charge.
+
+### Co-moving Fields
+
+Trigger checked: `tf_mode` tracks a mode, the altitude goal that resets it is written externally,
+and two more stored fields must be seeded. Built by grepping the construction and goal sites at
+`8c505a51`: the one state construction in `law_init_at_take`; `law_apply_goal`'s altitude branch
+(where `terrain_return` and `climb_commanded` are written today); the break settle in `law_update`
+(which rewrites `alt_goal_m`); every `fc_law = nil` (release, envelope, park, stop, reset).
+`law_apply_goal` and `law_update` copy the state with `pairs`, so a field survives any step that
+does not write it. **The split may add sites; the implementer re-greps after it.**
+
+| Field | Written by | Transition / site | Must hold true after |
+|---|---|---|---|
+| `tf_mode` (NEW) | internal | `law_init_at_take` | `"follow"` |
+| `tf_mode` | external (altitude goal) | `law_apply_goal`, any `alt_m` | `"follow"`, `ground_ref_asl = nil` |
+| `tf_mode` | internal | break settle (goal = height reached) | `"follow"`, `ground_ref_asl = nil` |
+| `tf_mode` | internal | break begins, any protective binding, ASL or AGL not finite | `"follow"`, and `h_ref` shifted by the accepted drift in the same step |
+| `tf_mode` | internal | settled inside the release band, nothing ahead | `"hold"`, `ground_ref_asl` = ground beneath this step |
+| `tf_mode` | — | speed, heading, turn `set` | untouched |
+| `ground_ref_asl` (NEW) | internal | every site above | a finite number whenever `tf_mode` is `"hold"`, `nil` otherwise |
+| `h_ref` | internal | HOLD → FOLLOW | `h_ref − h_m` equals the previous step's `h_ref − h_track` |
+| `shortfall_s` (NEW) | internal | `law_init_at_take` | `0.0` |
+| `shortfall_s` | internal | every `law_update` step | previous + `dt` if this step's `shortfall > 0`, else `0.0` |
+| `v_ref`, `dv_ref` | internal | shortfall, routine | not pulled back; `dv_ref ≤ max_accel × accel_scale` |
+| `v_ref`, `dv_ref` | internal | shortfall, protective or break | as today: `v_ref ≤ max(v_m, v_floor)`, `dv_ref ≤ 0` |
+| every field above | internal | release, envelope, park, stop, reset | `fc_law = nil`; the next take rebuilds all |
+
+`routine_vertical`, `w_target`, `power_limited`, `accel_scale`, `h_track` and the band are derived
+every step and never stored. **Bit-exact at take** holds: every new term is a rate into an
+integrator, a clamp on a reference, or an increment that is zero on the first step.
+
+### `law_update` locals after the split
+
+Rule for this batch: **each item's arithmetic lives in a pure helper, and the function that hosts
+it gains at most the helper's return values.** Estimated additions to the hosting functions:
+
+| item | new helper | locals added to its host |
+|---|---|---|
+| 1 | `law_routine_rate_band` | 3 (`routine_vertical`, `w_lo`, `w_hi`) |
+| 2 | `law_power_balance` | 3 (`power_limited`, `w_target`, `accel_scale`) |
+| 3 | none (two guards inside the pitch block) | 1 |
+| 4 | `law_pedal_from_collective` | 0 (replaces the current call) |
+| 5 | `law_speed_trim_rate` | 1 |
+| 6 | `law_terrain_follow` | 2 (`h_track`, the `h_ref` shift) |
+| 7 | none | 2 (`shortfall_src`, the pedal increments) |
+
+About 12 in all, spread over the post-split functions. The implementer records `luac5.1 -l -p`
+locals and upvalues for every law function before and after, and stops to report if any function
+passes 150 locals or 45 upvalues. Five new helpers are five new upvalues wherever they are called.
+
+### Tests (`aircraft-layer/tests/test_flight_control_law.py`, real-Lua toy plant)
+
+The toy plant is simple and qualitative. These tests check direction and rough size. None is a
+DCS match, and no plant coefficient is tuned to make a law number look good.
+
+- **Item 1:**
+  - Descent 300 → 100 at 100, 150, 200 and 250 km/h: `w_ref ≥ −8` throughout; measured sink ≤ 10;
+    `u_c ≥ −0.5` throughout; level-off within ±10 m; no `floor_binding`. Red on today's law at
+    200 km/h (reference peaks near 20 m/s).
+  - Descent 300 → 50 and 300 → 30 at 200 and 250 km/h: `floor_binding` never true; lowest height
+    ≥ 0.9 × the floor.
+  - Sink wall: a forced nose-down during a descent takes the sink past 10: the collective does not
+    lower, `a_u_d` rises, sink returns under 10.
+  - At 40 km/h the VRS cap (4 m/s) still rules, and at 0 km/h 2 m/s.
+  - Rank: a forced rotor-RPM warning lowers the collective through the routine floor; a
+    `floor_binding` during a descent runs with today's authority; a break still holds its dropped
+    collective below −0.5.
+  - A break rolled out sinking at 12 m/s: collective never goes lower afterwards, arrest completes.
+- **Item 2:**
+  - Climb 300 → 500 at 200 km/h with a plant that has power to spare: `w_ref ≤ 8`, collective off
+    its stop, `v_ref` reaches 250 during the climb.
+  - Same with a power ceiling that cannot give both: both references advance the whole time; climb
+    fraction and acceleration fraction within 0.2 of each other once settled; climb rate never
+    negative; both goals reached. Red on today's law (`v_ref` creeps at about 0.2 km/h per second).
+  - `law_power_balance` alone, as a table: not limited → 1; deficit 0 → 1; climbing 4 of 8 → 0.5;
+    0 of 8 → 0.2; level, sinking 2 → 0.5; descending slower than wanted → 1; NaN → 0.2 only when
+    limited.
+  - A 0.5 s engine-schedule shortfall in routine flight changes neither `v_ref` nor `w_ref`.
+  - Protective unchanged: the M3 terrain-climb test still shows `v_ref` yielding toward
+    `speed_goal − 50 km/h` and never below 100; M3's "every climb" test (`climb 300` at 220 km/h
+    with capped authority) is **rewritten** to assert the opposite for routine flight and is named
+    as rewritten in `implementation.md`.
+  - Governor: capped while climbing with `w_ref` +5 and `w` −8 gives `w_ref` 0, not −6; a descent
+    reference is untouched.
+  - Level acceleration at full collective with the plant sinking: the nose eases, sink ≤ 2 m/s.
+- **Items 3 and 5, together:**
+  - 250 → 150 in the coupled plant: peak pitch within 4° of the peak of `theta_d` (sortie 12: 11°);
+    `theta_d` changes by ≤ 1° per step at onset. Red on today's law.
+  - 150 → 250: pitch trace within 1° of today's law for the first 3 s (the accepted behaviour).
+  - Direct: with a 10° nose error `d_t_p` equals `k_theta_i × 3`; the stick feed-forward is 0 when
+    it opposes a 5° error and unchanged when it agrees.
+  - Speed integral: plant with a trim pitch that changes with speed; hold 130, 200 and 250 km/h:
+    IAS within ±3 km/h of the goal after 40 s, overshoot ≤ 5 km/h. Today's law sits about 10 low.
+  - Each freeze condition, one at a time, holds the integral term at 0.
+  - `λ = 0`: pitch and speed channels bit-identical to today.
+- **Item 4:**
+  - Direct: `Δt_y` for collective 0 → +0.5 is 0.30; for 0 → −0.5 it is −0.175; for −0.2 → +0.2 it
+    is 0.07 + 0.12; a thousand small crossings of the knee leave `t_y` where it started.
+  - `λ = 0`: 0.6 both sides. `_fast_up = 0.35`: bit-identical to today.
+  - Coupled plant with a torque curve steeper above 0: climb level-off heading within ±3°. Red on
+    today's law in that plant.
+- **Item 6:**
+  - Rolling ground ±8 m under an "altitude 100" cruise at 200 km/h: after settling, `tf_mode` is
+    `hold`, ASL varies by ≤ 2 m, AGL stays within 90–110, collective varies by ≤ 0.05.
+  - A 30 m step up 800 m ahead: FOLLOW before arrival, AGL never below 90 over the step, back to
+    HOLD after.
+  - Ground falling 30 m: FOLLOW once AGL passes 110, descends at ≤ 8 m/s, settles at 100.
+  - The switch is bumpless: no step in `a_u_d` above 0.6 m/s² and none in `u_c` above 0.02 at
+    either transition.
+  - Relief sitting at the band edge: no more than one mode change per 5 s.
+  - A new altitude goal, a break and a `floor_binding` each force FOLLOW in the same step.
+  - Barometric goal, non-finite ASL, and `terrain_follow_deadband_frac = 0`: always FOLLOW,
+    bit-identical to today.
+  - If U38 is yes: "altitude 40" over ±3 m relief never sets `terrain_binding`; over a 10 m rise it
+    does, and clears it by 40 m.
+- **Item 7:** the trace line parses with every new field present; an old-format parser test still
+  passes on the leading fields.
+- **Standing:** bit-exact at take with `w_mps`, IAS and `v_g_f` away from their defaults; the
+  sortie-12 Cause A regression table from step 1 stays green; every M3, break, hover and low-speed
+  yaw test stays green unless listed above as rewritten.
+
+### Implementation order (one batch)
+
+0. **Check the ground.** Confirm step 1 and the split have landed, tick the "assumed from step 1"
+   table, record the `luac5.1` counts, re-grep the construction sites.
+1. **Trace fields (item 7).** No behaviour. Everything after it can then be read in a trace.
+2. **Item 1.** `routine_vertical`, the band, the floor-aware bound, the sink wall, the collective
+   floor.
+3. **Item 2.** `shortfall_s`, `power_limited`, the protective-only yield, the balance, the governor
+   form. The M3 "every climb" test is rewritten here.
+4. **Item 3**, then **item 5**, then their joint tests.
+5. **Item 4.**
+6. **Item 6**, last, with `terrain_follow_deadband_frac` as its switch.
+7. Docs (`aircraft-layer/CLAUDE.md`, `[[BL-16]]`), the IAS wording check, the card.
+
+Built back to back: **one performance pass and one security pass after stage 7.** The split and
+step 1 are separate batches with their own passes.
+
+### Flight card blocks (branch `feature/bl16-lift-vector-law`; SAU per the built M4 sequence; air start)
+
+Pass line throughout: ±10 % of the set AGL, temporarily, floors included. Blocks A–G and I are
+flown over flat ground or water so terrain following cannot confuse them. Block D is flown high.
+
+| block | flown | pass looks like |
+|---|---|---|
+| A | at ~200 km/h: "altitude 300", then "altitude 100"; repeat at ~250 and ~120 | sink about 8 m/s, never above 10; lever near 35 %, never below 25 %; level-off inside ±10 m; no second correction |
+| A2 | at ~200 km/h from 300: "altitude 50", then "altitude 30" | slows the descent in the last ~35 m; never more than 10 % under the set height |
+| B | at ~200 km/h: "altitude 100" → "altitude 500" | climb about 8 m/s, collective off the stop, level-off inside ±10 % |
+| C | "altitude 500" from 300 at ~150, and during the climb "speed 250" | accelerates while climbing; nose stays down; no long pause; both reached |
+| C2 | "altitude 300" from 500 at ~130, and during the descent "speed 200" | accelerates through the descent; sink under 10 m/s |
+| D | **at ≥ 600 m AGL**: climbing to 800 at ~170, near the top "altitude 600" | tops out and comes down at about 8 m/s; no push-over, no bank; hand on the controls |
+| E | 250 → 150, then 150 → 250, then 200 → 130 | nose comes up over about a second, no overshoot past a few degrees; 150 → 250 as on sortie 12 |
+| F | at ~150 and ~200 km/h: climb 200 m and level off | heading within ±3°, bank within ±5° at the level-off |
+| G | hold "speed 130", "speed 200", "speed 250" for 40 s each | IAS on the number, ±3 km/h |
+| H | "altitude 100" over rolling ground; toward a clear rise; over falling ground; then "altitude 40" over gentle relief | flies level over gentle relief (AGL 90–110); climbs early for the rise; descends after the fall; at 40 m as U38 decides |
+| I | one right and one left break at ~225 km/h, height to spare | as sortie 11: one slow nose dip, no wobble; note any new yaw |
+| M1 | no flying: the settled-sample regression is re-run on this card's trace for stick trim and pedal against collective, by speed | sizes `k_stick_from_collective` and checks both pedal slopes; see U40 for the flown version |
+| M2 | **hand-flown, mode off**: at ~200 and ~250 km/h climb 200 m as you normally would, holding speed; then once more accelerating 200 → 250 during the climb | your routine climb rate and lever position, and how you split climb and acceleration |
+
+### Risks & Unknowns
+
+- **The balance rule is new and its stability is argued, not measured** (section 2). The toy plant
+  can show direction only. Block C is the check; the softening knob is named.
+- **`routine_climb_rate_mps` 8 is a first cut from one flight.** Too low and climbs feel slow; too
+  high and the collective is back on the stop and the balance does all the work. Block M2.
+- **The collective floor is not a sink guarantee.** Where 25 % lever gives less than 8 m/s (slower
+  speeds, nose high), he descends slower than 8. That is the safe side.
+- **The reference steps from 8 to 4 m/s when IAS falls through 50 km/h in a descent.** Today's
+  step there is larger (unlimited to 4). Not changed; visible in block A only if flown slow.
+- **The pedal slope rests on a regression taken while Cause A was disturbing the collective**, and
+  one pilot data point disagrees (finding 9). Four checks are named in section 4.
+- **The knee at collective 0 is wrong at 250 km/h if the real knee follows trim** (+0.2 there).
+  Block M1's regression by speed would show it.
+- **Not building the `t_r` clamp** leaves a possible bank overshoot of the same kind as the pitch
+  one. Trigger named in section 3.
+- **Item 6 changes a channel that passed its terrain flight.** Guards: FOLLOW is today's code path
+  unchanged; every protective path keeps true AGL; one constant turns HOLD off.
+- **In HOLD the aircraft does not react to ground rising under it until 10 % is used up.** At
+  "altitude 60" that is 6 m. The floor trigger still watches true AGL, and with a level flight path
+  it needs an established sink to fire, so a slow rise under a level aircraft is caught by the
+  HOLD → FOLLOW rule, not by the floor. Accepted by the user's *"10% also for the floor,
+  temporarily"*.
+- **Routine following now has the 8 m/s climb band.** On a sustained slope steeper than that he
+  loses AGL until protection takes over at the floor clearance.
+- **Radar AGL over forest** moves the HOLD/FOLLOW tests by the canopy height where the radar reads
+  the canopy. Unmeasured, as in M3.
+- **The step-1 assumptions.** If step 1 did less than the table says, parts of this batch rest on
+  unbounded values. Stage 0 exists for that.
+- **Unverified:** every first-cut constant; `aoss` reading 9–10° in settled flight (diagnosis, not
+  pursued, not used here).
+
+### Second-order effect
+
+The routine band and the balance become what any later goal flies through: an attack-run
+alignment, the hover commands of `[[BL-B144]]`, a route to waypoints (`[[BL-B143]]`). A later
+feature that needs a faster climb or descent than 8 m/s must say it is protective or state its own
+rate. HOLD/FOLLOW also gives a future low-level route a ready "fly level over small relief" mode.
+When this batch merges, step 10 applies to `plans/flight-control/plan.md` (history only) and to
+`[[BL-B144]]`, whose hover "move up/down" should be checked against the routine band.
+
+### Decisions Requiring User Input
+
+- **U33: When the power cannot give both the climb and the acceleration, each gets the same share
+  of what it asked for** (for example 70 % of the climb rate and 70 % of the acceleration), and the
+  acceleration never drops below 20 %. — recommend: yes, an even split as the first cut; why: it is
+  your *"balance ... reaching derired values"* made into one rule, it cannot starve either one, and
+  one number (`routine_power_share_accel`) leans it toward climb or speed after block C. Your own
+  sortie-10 climb at T+2:40 kept nearly the whole climb (8.5 m/s) and took a modest acceleration
+  (0.5 m/s²), which may mean you would lean it toward climb.
+- **U34: Routine climb target 8 m/s at every speed, until block M2 measures yours.** — recommend:
+  yes; why: sortie 10 shows 8.5–10.5 m/s at about 200 km/h with the lever at 80–90 %, and a target
+  below the maximum is what leaves power for the acceleration.
+- **U35: The collective floor in a routine descent is 25 % lever, a little under your 30 %.** —
+  recommend: yes; why: the feed-forward aims at about 35 % for 8 m/s and the feedback needs some
+  room below it. The cost: where 25 % gives less than 8 m/s he descends slower. Say if you want
+  30 % exactly.
+- **U36: The nose comes up for a deceleration over about 1.3 s (it took 0.4 s on sortie 12); the
+  nose-down for an acceleration stays as it is.** — recommend: yes; why: you called the pitch-up
+  too strong and the 150 → 250 OK, and your own pitch changes take seconds.
+- **U37: Terrain following becomes two modes: level flight over a frozen ground datum while the AGL
+  stays within 10 %, and today's following once it does not.** — recommend: yes; why: a deadband on
+  the look-ahead alone would not stop him following every bump, because the height hold reads the
+  ground beneath (finding 6). The alternative is the small version (stop the look-ahead firing on
+  tiny relief, keep following the ground): cheaper, safer, and not what you described.
+- **U38: At or below 50 m, should the ground-avoidance look-ahead also ignore relief of up to 10 %
+  of the floor (5 m at 50 m)?** — recommend: yes; why: without it, low-level flight never shows the
+  10 % rule, because the protective look-ahead fires on any relief there; you said *"10% also for
+  the floor, temporarily"*. No keeps low-level flight exactly as flown on the M3 card.
+- **U39: Build the second pedal slope (0.6 above collective 0) now, at medium confidence?** —
+  recommend: yes; why: 5374 settled samples say the trim needs it, and the re-fly checks it four
+  ways; one constant restores today's law. Against: your own level-off used 0.39.
+- **U40: The two measurement cards.** (a) Block M2, hand-flown climb and climb-with-acceleration —
+  recommend: fly it with this card or before it; why: it sizes U33 and U34 the way your descent
+  number sized the sink. (b) Collective-only steps flown by Petrovich need a calibration flag that
+  freezes his vertical loop (a testing aid, main loop) — recommend: not yet; first re-run the
+  settled-sample regression on the re-fly trace (block M1), and build the flag only if that is
+  inconclusive.
+- **U41: Fly items 1–5 and item 6 on one card?** — recommend: one card, blocks A–G and I over flat
+  ground first, block H (terrain) last; why: item 6 cannot disturb the flat-ground blocks, and one
+  constant turns it off if block H misbehaves.
