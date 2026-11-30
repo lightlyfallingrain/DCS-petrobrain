@@ -1,9 +1,9 @@
 # BL-16 mode 1 card: "Fly it like the pilot" (2026-11-30, sortie 11+)
 
-Published card: (link added on publish). This file is the source. It supersedes the v3 re-fly card
+Published card: https://claude.ai/artifact/L9SrmFg2e8ixSCM4yGN1fm (version 1). This file is the source. It supersedes the v3 re-fly card
 (`2026-11-30-bl16-refly-card.md`).
 
-**Branch:** `feature/bl16-lift-vector-law`, tip `685c0c4a` or later. Pull it in the repo root:
+**Branch:** `feature/bl16-lift-vector-law`, tip `2bc6695c` or later. Pull it in the repo root:
 `git checkout feature/bl16-lift-vector-law && git pull`. Then the usual redeploy, restart DCS, the
 collector and body-layer, both debug flags on, and keep body-layer's terminal output. Air start at
 ≥ 300 m AGL over flat ground, about 200 km/h. Set SAU on, as you normally fly.
