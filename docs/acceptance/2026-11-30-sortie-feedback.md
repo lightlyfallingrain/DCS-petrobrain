@@ -344,3 +344,14 @@ mission-start resolving window hit its 30s fallback with no fresh t_sim (baselin
 Main-loop reading: "watched-args feed unavailable" appears at every restart, so it is a candidate
 for a latched state that only a body-layer restart clears. Passed to the SAU debugger.
 
+**Terrain-following deadband (user, 2026-11-30 evening, verbatim):**
+
+> for terrain following, apply the 10% rule. If terrain elevation change affects desired AGL by
+> <=10%, ignore it. When the effect passes 10%, then climb/descend to match the desired alt. Since
+> terrain is not completely flat, this should be smoothed out with the probe ahead behaviour,
+> trying to maintain set AGL, but up to 10% temporary deviation is allowed.
+>
+> I'll fly the test first, wait for results before building terrain following change
+
+Recorded in the plan, "Altitude tolerance". Not built until the sortie-12 results are in.
+

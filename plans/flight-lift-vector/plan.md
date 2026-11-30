@@ -5854,3 +5854,19 @@ insignificant"* about the −8 m/s floor-arrest row
   of up to 10 % of that floor's height is acceptable: 5 m at 50 m, 4 m at 40 m. A sustained dip, or
   more than 10 %, is still a defect. Centimetre-level misses are never findings. Metre-level misses
   matter only when he is extremely low.
+- **Terrain following, user direction 2026-11-30 (not yet built; waits for the sortie-12 results).**
+  *"for terrain following, apply the 10% rule. If terrain elevation change affects desired AGL by
+  <=10%, ignore it. When the effect passes 10%, then climb/descend to match the desired alt. Since
+  terrain is not completely flat, this should be smoothed out with the probe ahead behaviour, trying
+  to maintain set AGL, but up to 10% temporary deviation is allowed."* And: *"I'll fly the test
+  first, wait for results before building terrain following change"*.
+  So the routine terrain branch (U21, `terrain_routine_binding`) gets a **deadband of 10 % of the
+  set AGL**:
+  - terrain ahead that would push AGL off the set value by ≤ 10 % is ignored;
+  - past 10 %, he climbs or descends to restore the set AGL;
+  - the look-ahead probe smooths it, so he still aims at the set AGL, with temporary deviation
+    allowed up to 10 %.
+
+  This replaces the current trigger, which fires on any relief at all (the sortie-11 debug found
+  it firing on 1 mm, `debug-2026-11-30-s11.md`). Floor and terrain protection are unchanged: they
+  stay protective, not routine.
