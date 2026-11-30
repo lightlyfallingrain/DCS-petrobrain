@@ -2690,6 +2690,206 @@ print(tostring(desired.hdg_mode))
         assert lines[2] == "heading"
 
 
+#: The flight-trace labels in order up to and including `ball_w=` -- the
+#: line as it stood before the sortie 12 design batch (item 7). An old
+#: parser that reads these by position must keep working.
+_TRACE_LEADING_LABELS: tuple[str, ...] = (
+    "t",
+    "v_n",
+    "v_u",
+    "v_e",
+    "a_f",
+    "a_r",
+    "a_u",
+    "vg",
+    "vgf",
+    "vgr",
+    "phidot",
+    "thetadot",
+    "psidot",
+    "ball",
+    "lambda",
+    "vec_n",
+    "vec_u",
+    "vec_e",
+    "au_x",
+    "au_y",
+    "au_z",
+    "aoa",
+    "aoss",
+    "mode",
+    "phi_d",
+    "bank",
+    "theta_d",
+    "pitch",
+    "t_r",
+    "t_p",
+    "t_y",
+    "turn_coord_pedal",
+    "u_c",
+    "u_c_rate",
+    "r_d",
+    "a_f_d",
+    "a_r_d",
+    "a_u_d",
+    "phi_i",
+    "theta_i",
+    "out_pitch",
+    "out_roll",
+    "out_pedals",
+    "out_collective",
+    "phi_bar",
+    "bank_hold",
+    "eng40",
+    "eng41",
+    "eng838",
+    "eng839",
+    "rot42",
+    "rot845",
+    "v_ref",
+    "h_ref",
+    "w_ref",
+    "p_ceil+",
+    "p_ceil-",
+    "pedal_total",
+    "pedal_binding",
+    "a_ref_pedal",
+    "terrain_return",
+    "terrain_w_floor",
+    "floor_binding",
+    "terrain_routine",
+    "ias",
+    "break_hold_w",
+    "u_c_hold",
+    "s_turn",
+    "s_h",
+    "one_way",
+    "stick_ff_rate",
+    "pedal_speed_ff",
+    "w_yaw",
+    "vff_target",
+    "u_c_vff",
+    "vff_gate",
+    "h_m",
+    "terrain_binding",
+    "n_meas",
+    "ball_w",
+)
+
+#: Sortie 12 design batch, item 7: the fields appended after `ball_w=`.
+_TRACE_S12_LABELS: tuple[str, ...] = (
+    "alt_goal_m",
+    "alt_ref",
+    "speed_goal",
+    "a_u_goal_s",
+    "dv_ref",
+    "shortfall",
+    "shortfall_src",
+    "ped_ball_p",
+    "ped_ball_i",
+    "ped_ff",
+    "ped_yaw_damp",
+    "routine_v",
+    "w_target",
+    "power_limited",
+    "accel_scale",
+    "sink_wall",
+    "uc_floor",
+    "stick_ff_dropped",
+    "speed_i_rate",
+    "speed_i_frozen",
+    "tf_mode",
+    "tf_offset",
+)
+
+
+class TestFlightTraceLineS12Fields:
+    """Sortie 12 design batch, item 7 (`plans/flight-lift-vector/plan.md`): the new trace fields
+    sit at the END of the line, after `ball_w=`, so an existing parser reading the leading fields
+    keeps working. `string.format` is wrapped in the harness to assert that the number of
+    arguments equals the number of `%` specifiers -- Lua silently ignores surplus arguments, so a
+    missing label would otherwise shift nothing visible."""
+
+    _DRIVER = """
+local real_format = string.format
+string.format = function(fmt, ...)
+    local specs = 0
+    for spec in fmt:gmatch("%%(.)") do
+        if spec ~= "%" then specs = specs + 1 end
+    end
+    local n = select("#", ...)
+    if specs ~= n then
+        error("format/argument mismatch: " .. specs .. " specs, " .. n .. " args")
+    end
+    return real_format(fmt, ...)
+end
+heading_rad = math.rad(0.0)
+ias_mps = 200.0 / 3.6
+ap_seat = "pilot"
+ap_parked = false
+flight_control.run_flight_control(0.0)
+flight_control.request_take(1, 0.1)
+for i = 1, 60 do
+    flight_control.run_flight_control(0.1 + i * 0.05)
+end
+"""
+
+    def _trace_lines(self) -> list[str]:
+        lines = _run(
+            self._DRIVER,
+            patches={
+                "local FLIGHT_TRACE_ENABLED = flight_trace_ok and flight_trace_check == true": (
+                    "local FLIGHT_TRACE_ENABLED = true"
+                ),
+                "flight_trace_log(format_trace_line(": "print(format_trace_line(",
+            },
+        )
+        trace = [line for line in lines if line.startswith("t=")]
+        assert trace, f"no trace lines printed: {lines[:5]!r}"
+        return trace
+
+    @staticmethod
+    def _pairs(line: str) -> list[tuple[str, str]]:
+        pairs = []
+        # `split()`, not `split(" ")`: `trace_write_bias()` is "" while not active, which leaves a
+        # trailing space on the line.
+        for token in line.split():
+            label, sep, value = token.partition("=")
+            assert sep == "=", f"token without '=': {token!r}"
+            pairs.append((label, value))
+        return pairs
+
+    def test_new_fields_follow_ball_w_in_order(self) -> None:
+        active = [line for line in self._trace_lines() if " mode=active " in line]
+        assert active, "no trace line from an active take"
+        labels = [label for label, _ in self._pairs(active[-1])]
+        start = labels.index("ball_w") + 1
+        assert (
+            tuple(labels[start : start + len(_TRACE_S12_LABELS)]) == _TRACE_S12_LABELS
+        )
+
+    def test_old_parser_reads_the_leading_fields_by_position(self) -> None:
+        for line in self._trace_lines():
+            labels = [label for label, _ in self._pairs(line)]
+            assert tuple(labels[: len(_TRACE_LEADING_LABELS)]) == _TRACE_LEADING_LABELS
+
+    def test_active_line_carries_goals_and_pedal_components(self) -> None:
+        line = [ln for ln in self._trace_lines() if " mode=active " in ln][-1]
+        values = dict(self._pairs(line))
+        for label in (
+            "speed_goal",
+            "dv_ref",
+            "shortfall",
+            "shortfall_src",
+            "ped_ball_p",
+            "ped_ball_i",
+            "ped_ff",
+            "ped_yaw_damp",
+        ):
+            assert values[label] != "nil", f"{label} is nil on an active line"
+            assert math.isfinite(float(values[label])), label
+
+
 def test_file_parses_without_a_lua_interpreter_too() -> None:
     """`luac5.1 -p` sanity, independent of whether a runtime interpreter
     is on `PATH` -- mirrors `test_dcs_export_lua_syntax.py`'s own check,

@@ -2738,7 +2738,14 @@ local function law_update(state, dt, measured, limits, profile)
     -- (`rotor_rpm_near_floor_margin_pct`/`collective_rate_cap_near_
     -- rpm_floor`, debug-2026-11-24b) entirely -- this is the warning
     -- the real aircraft gives, not an arbitrary margin band.
+    -- Sortie 12 design batch, item 7: `dbg_shortfall_src` records which
+    -- guard below lowered the rate this step, as bit flags -- 1 RPM ease,
+    -- 2 blade stall, 4 engine schedule, 8 travel stop. Trace-only.
+    next_state.dbg_shortfall_src = 0
     if measured.rotor_rpm_pct < profile.rotor_rpm_warning_pct then
+        if profile.collective_ease_rate_near_rpm_warning < u_c_rate then
+            next_state.dbg_shortfall_src = next_state.dbg_shortfall_src + 1
+        end
         u_c_rate = math.min(u_c_rate, profile.collective_ease_rate_near_rpm_warning)
     end
     if u_c_rate > 0.0 then
@@ -2757,6 +2764,9 @@ local function law_update(state, dt, measured, limits, profile)
         -- replaces it -- an active ease that forces collective down,
         -- not a rate cap that only slows the rise.
         if blade_stall_limited then
+            if profile.collective_rate_cap_near_blade_stall < u_c_rate then
+                next_state.dbg_shortfall_src = next_state.dbg_shortfall_src + 2
+            end
             u_c_rate = math.min(u_c_rate, profile.collective_rate_cap_near_blade_stall)
         end
         -- LV-1 amendment, section C (Q1, correction box) -- the
@@ -2782,12 +2792,18 @@ local function law_update(state, dt, measured, limits, profile)
             end
             local gentle = profile.collective_rate_gentle_min_per_s
             local engine_cap = gentle + frac * math.max(0.0, u_c_rate_nominal - gentle)
+            if math.max(gentle, engine_cap) < u_c_rate then
+                next_state.dbg_shortfall_src = next_state.dbg_shortfall_src + 4
+            end
             u_c_rate = math.min(u_c_rate, math.max(gentle, engine_cap))
         end
     end
     -- Section H (anti-windup): stop integrating in the direction that
     -- pushes `u_c` further into saturation.
     if (state.u_c >= 1.0 and u_c_rate > 0.0) or (state.u_c <= -1.0 and u_c_rate < 0.0) then
+        if u_c_rate > 0.0 then
+            next_state.dbg_shortfall_src = next_state.dbg_shortfall_src + 8
+        end
         u_c_rate = 0.0
     end
     -- Debug-2026-11-24 -- diagnostic-only, same posture as `dbg_r_d`
@@ -3111,6 +3127,10 @@ local function law_update(state, dt, measured, limits, profile)
     local d_t_y = lambda * next_state.dbg_ball_weight * profile.k_ball_pedal
             * (ball - profile.ball_centre)
         + w_yaw * profile.k_yaw_rate_i * (-yaw_e)
+    -- Item 7 (trace-only): the ball integral's own share of this step's
+    -- pedal increment, before the `t_y` clamp below.
+    next_state.dbg_ped_ball_i = lambda * next_state.dbg_ball_weight * profile.k_ball_pedal
+        * (ball - profile.ball_centre) * dt
     -- "Fly it like the pilot" (2026-11-30), section C(a) -- the law's
     -- own blended speed, differenced per frame (never filtered), in the
     -- SAME km/h domain `pedal_v_prev_kmh` is stored in. Seeded at take
@@ -3133,6 +3153,7 @@ local function law_update(state, dt, measured, limits, profile)
     local pedal_ff_rate = law_pedal_feedforward_rate(
         u_c_rate, lambda, dv_m_kmh_dt, measured.collective_enabled, profile)
     d_t_y = d_t_y + pedal_ff_rate
+    next_state.dbg_ped_ff = pedal_ff_rate * dt
     if law_is_finite(dv_m_kmh_dt) and dv_m_kmh_dt < 0.0
         and math.abs(dv_m_kmh_dt) / 3.6 <= PEDAL_SPEED_GLITCH_MPS2
     then
@@ -3185,6 +3206,7 @@ local function law_update(state, dt, measured, limits, profile)
     -- never cuts the pedal lead on collective.
     local t_y_p_now = lambda * next_state.dbg_ball_weight * profile.k_ball_pedal_p
         * (ball - profile.ball_centre)
+    next_state.dbg_ped_ball_p = t_y_p_now
     local pedal_output_now = next_state.t_y + t_y_p_now
         + next_state.turn_coord_pedal + next_state.yaw_damp_pedal
     -- Low-speed yaw authority amendment, section B -- cached for NEXT
@@ -4360,7 +4382,16 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         -- measured AGL, the protective terrain flag (Cause A had to be
         -- inferred from four side effects), measured load factor and
         -- the ball's load-factor weight.
-        .. "h_m=%s terrain_binding=%s n_meas=%s ball_w=%s",
+        .. "h_m=%s terrain_binding=%s n_meas=%s ball_w=%s "
+        -- Sortie 12 design batch, item 7 -- appended at the END again.
+        -- `nil` until the item that sets a field is built.
+        .. "alt_goal_m=%s alt_ref=%s speed_goal=%s a_u_goal_s=%s dv_ref=%s "
+        .. "shortfall=%s shortfall_src=%s "
+        .. "ped_ball_p=%s ped_ball_i=%s ped_ff=%s ped_yaw_damp=%s "
+        .. "routine_v=%s w_target=%s power_limited=%s accel_scale=%s "
+        .. "sink_wall=%s uc_floor=%s "
+        .. "stick_ff_dropped=%s speed_i_rate=%s speed_i_frozen=%s "
+        .. "tf_mode=%s tf_offset=%s",
         t, est.v.n, est.v.u, est.v.e, est.a.f, est.a.r, est.a.u, est.v_g, est.v_g_f, est.v_g_r,
         est.euler.phi_dot, est.euler.theta_dot, est.euler.psi_dot, est.ball, est.lambda,
         tostring(raw.vec_n), tostring(raw.vec_u), tostring(raw.vec_e),
@@ -4404,7 +4435,18 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         tostring(l.dbg_stick_ff_rate), tostring(l.dbg_pedal_speed_ff), tostring(l.dbg_w_yaw),
         tostring(l.dbg_vff_target), tostring(l.dbg_u_c_vff), tostring(l.dbg_vff_gate),
         tostring(l.dbg_h_m), tostring(l.terrain_binding), tostring(l.dbg_n_meas),
-        tostring(l.dbg_ball_weight))
+        tostring(l.dbg_ball_weight),
+        tostring(l.alt_goal_m), tostring(l.alt_goal_ref), tostring(l.speed_goal_mps),
+        tostring(l.a_u_goal_s), tostring(l.dv_ref),
+        tostring(l.dbg_shortfall), tostring(l.dbg_shortfall_src),
+        tostring(l.dbg_ped_ball_p), tostring(l.dbg_ped_ball_i), tostring(l.dbg_ped_ff),
+        tostring(l.yaw_damp_pedal),
+        tostring(l.dbg_routine_v), tostring(l.dbg_w_target), tostring(l.dbg_power_limited),
+        tostring(l.dbg_accel_scale),
+        tostring(l.dbg_sink_wall), tostring(l.dbg_uc_floor),
+        tostring(l.dbg_stick_ff_dropped), tostring(l.dbg_speed_i_rate),
+        tostring(l.dbg_speed_i_frozen),
+        tostring(l.tf_mode), tostring(l.dbg_tf_offset))
 end
 
 -- Runs one estimator step (plan, section A). `raw` is `read_estimator_
