@@ -269,6 +269,7 @@ User, verbatim:
 Main-loop notes, before analysis:
 - **Speed bands, from the user:** normal ≥ 200 km/h, fast cruise ~280 km/h, 100–200 km/h is
   deliberate slow observation flight, breaks at ≥ 200 km/h (possibly slower, never below 100).
-- **Ambiguous, to confirm with the user:** *"but Petrovich need to fly approaches or landings"*
-  — read either as "needs to" or as "needn't". Not acted on until confirmed.
+- **Approaches and landings are out of scope for Petrovich.** The sentence *"but Petrovich need
+  to fly approaches or landings"* was ambiguous; user, verbatim, correction: *""but Petrovich need
+  to fly approaches or landings." correction: *need not*"*.
 - **Escape acceleration after a break:** user, *"let's not build that"*.
