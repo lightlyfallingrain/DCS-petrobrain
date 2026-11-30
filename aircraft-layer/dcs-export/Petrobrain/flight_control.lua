@@ -1384,62 +1384,11 @@ end
 -- returns a new state, never mutates `state`. `law_outputs` (below)
 -- reads the result out; this function does not itself produce an axis
 -- command.
-local function law_update(state, dt, measured, limits, profile)
-    local next_state = {}
-    for k, v in pairs(state) do next_state[k] = v end
-
-    -- LV-3 amendment, section A: the hover/forward blend, derived once
-    -- per step and read by every regime-aware term below. `measured.
-    -- lambda` is nil only before the estimator primes; `1.0` (pure
-    -- forward) is the same "unknown -> safe default" posture `law_
-    -- lambda` itself uses for a non-finite ground speed.
-    local lambda = measured.lambda or 1.0
-    -- LV-3 amendment, section B (U12): the blended measured speed --
-    -- replaces `measured.ias_mps` in the speed-error term and `in_
-    -- band_speed` below.
-    local v_m = lambda * measured.ias_mps + (1.0 - lambda) * (measured.v_g_f or measured.ias_mps)
-
-    -- Section B: the gain schedule G(V) -- "about 0.3 at hover, 1.0
-    -- from 150 km/h" (first cut). Scales every shaper's own accel cap
-    -- so a slow command (or a sag) is flown gently -- with no
-    -- commanded-speed floor any more (U1/U8), this schedule is the
-    -- only thing that makes LV-1 gentle below 50 km/h.
-    local ias_kmh = measured.ias_mps * 3.6
-    local schedule_g = profile.schedule_gain_min
-    if profile.schedule_full_speed_kmh > 0.0 then
-        local frac = law_clamp(ias_kmh / profile.schedule_full_speed_kmh, 0.0, 1.0)
-        schedule_g = profile.schedule_gain_min + (1.0 - profile.schedule_gain_min) * frac
-    end
-    local heading_accel_cap = profile.heading_accel_cap_deg_s2 * schedule_g
-    local alt_accel_cap = profile.alt_accel_cap_mps2 * schedule_g
-    local speed_accel_cap = profile.speed_accel_cap_mps2 * schedule_g
-
-    -- "Fly it like the pilot" (2026-11-30), section D, U31 -- the
-    -- ROUTINE shaper's own brisker cap at speed, decoupled from `alt_
-    -- accel_cap` above (plan-check resolution, 2026-11-30: `alt_accel_
-    -- cap` is read by `floor_binding`/`terrain_binding`'s own trigger
-    -- formulas too, and a routine-comfort schedule must never move a
-    -- protective trigger's own threshold -- those two keep reading the
-    -- unscheduled `alt_accel_cap` above, unchanged). Blends linearly
-    -- from `alt_accel_cap` (schedule_g already 1.0 by `schedule_full_
-    -- speed_kmh`, 150) to `alt_accel_cap_fast_mps2` at `alt_accel_cap_
-    -- fast_kmh` (200) -- continuous with `alt_accel_cap` below 150 and
-    -- bit-identical to it everywhere once `alt_accel_cap_fast_mps2 ==
-    -- alt_accel_cap_mps2` (`test_cap_at_speed_bit_identical_when_off`).
-    -- Used ONLY by the routine shaper's own clamp (`a_ref_h`) and the
-    -- braking-distance ceiling (`w_ref_ceiling`, both already scoped to
-    -- `a_ref_is_plain_shaper`) -- never by `floor_binding`/`terrain_
-    -- binding`'s trigger math.
-    local alt_accel_cap_routine = alt_accel_cap
-    if profile.alt_accel_cap_fast_kmh > profile.schedule_full_speed_kmh then
-        local fast_frac = law_clamp(
-            (ias_kmh - profile.schedule_full_speed_kmh)
-                / (profile.alt_accel_cap_fast_kmh - profile.schedule_full_speed_kmh),
-            0.0, 1.0)
-        alt_accel_cap_routine = alt_accel_cap
-            + fast_frac * (profile.alt_accel_cap_fast_mps2 - profile.alt_accel_cap_mps2)
-    end
-
+-- `law_pedal_margin(state, measured, profile, ias_kmh)` -- BL-B147 split: the pedal-ceiling/
+-- margin block `law_update` used to run inline (the low-speed yaw authority amendment's own
+-- domain-corrected ceiling read, E8). Pure, no mutation; every comment below is unchanged from
+-- where it used to sit in `law_update` itself.
+local function law_pedal_margin(state, measured, profile, ias_kmh)
     -- Low-speed yaw authority amendment (2026-11-28), sections A-C/E8,
     -- "Pedal-ceiling domain correction" -- derived once per step,
     -- before the heading shaper (E8 needs it there) and reused by the
@@ -1506,7 +1455,17 @@ local function law_update(state, dt, measured, limits, profile)
     -- restoring the 2026-11-28 order).
     local pedal_low_speed_regime = ias_kmh < profile.pedal_recovery_speed_kmh
     local pedal_capped_low_speed = pedal_near_ceiling and pedal_low_speed_regime
+    return pedal_ceiling_positive, pedal_ceiling_negative, pedal_margin_frac, pedal_near_ceiling, pedal_low_speed_regime, pedal_capped_low_speed
+end
 
+-- `law_heading_shaper(state, next_state, measured, limits, profile, dt, lambda,
+-- heading_accel_cap, pedal_margin_frac)` -- BL-B147 split: the heading/turn-rate shaper
+-- `law_update` used to run inline (step 1, section B). Writes `next_state.r_ref`/`psi_ref`/
+-- `turn_mode`/`bank_hold_deg`/`heading_goal_deg` directly (same shape as `law_update`'s own
+-- other co-moving-field writes); returns `r_d` (the yaw damper and the rest of `law_update`
+-- read it below) and `break_rate_ceiling` (read later by `s_turn`, nil outside a break).
+-- Every comment below is unchanged from where it used to sit in `law_update` itself.
+local function law_heading_shaper(state, next_state, measured, limits, profile, dt, lambda, heading_accel_cap, pedal_margin_frac)
     -- Step 1: heading/turn-rate shaper (section B, kept).
     local r_max = law_turn_rate_at_bank(limits.max_turn_bank_deg, measured.v_t_mps)
     local r_d
@@ -1677,23 +1636,17 @@ local function law_update(state, dt, measured, limits, profile)
         r_d = next_state.r_ref
             + profile.k_heading_track * law_wrap180(next_state.psi_ref - measured.psi_deg)
     end
+    return r_d, break_rate_ceiling
+end
 
-    -- LV-3 amendment, section D: the unexplained yaw -- the all-speed
-    -- yaw damper's own input, and the hover yaw-rate loop's own
-    -- reference. `psi_dot_exp` is the rate the bank implies in forward
-    -- flight (lambda-weighted) blended with the commanded rate `r_d`
-    -- near hover -- the yaw damper has no heading reference of its own
-    -- and no rate goal, so it reads zero in any coordinated turn
-    -- (finding 2's own reason for "never a heading loop in forward
-    -- flight" still holds).
-    local v_t_for_yaw = math.max(measured.v_t_mps or 0.0, profile.yaw_damp_v_floor_mps)
-    local psi_dot_exp = lambda * law_turn_rate_at_bank(measured.bank_deg, v_t_for_yaw)
-        + (1.0 - lambda) * r_d
-    local psi_dot = measured.psi_dot_deg_s or measured.r_deg_s or 0.0
-    local yaw_e = psi_dot - psi_dot_exp
-    next_state.yaw_damp_pedal = law_clamp(
-        -profile.k_yaw_damp * yaw_e, -profile.yaw_damp_max, profile.yaw_damp_max)
-
+-- `law_altitude_shaper(...)` -- BL-B147 split: the altitude/terrain/floor-protection block
+-- `law_update` used to run inline (step 1's altitude section, M3's terrain floor/look-ahead,
+-- floor protection, the pedal-ceiling climb ease). Writes `next_state.w_ref`/`h_ref`/
+-- `terrain_return`/`terrain_binding`/`floor_binding`/`pedal_binding`/the `dbg_*` trace fields
+-- directly; returns the values the rest of `law_update` (the speed/collective/cyclic sections)
+-- still reads. Every comment below is unchanged from where it used to sit in `law_update`
+-- itself.
+local function law_altitude_shaper(state, next_state, measured, limits, profile, dt, ias_kmh, alt_accel_cap, alt_accel_cap_routine, pedal_near_ceiling, pedal_capped_low_speed, pedal_margin_frac, pedal_low_speed_regime)
     -- BL-16 M3 (`plans/flight-lift-vector/plan.md`, section A): the one
     -- effective floor, derived fresh every step, never stored. An AGL
     -- goal floors at `min(limits.floor_agl_m, AGL goal)` (U18: every
@@ -2237,7 +2190,15 @@ local function law_update(state, dt, measured, limits, profile)
     next_state.terrain_binding = terrain_binding
     -- Diagnostic-only (status line/trace), same posture as `dbg_r_d`.
     next_state.dbg_terrain_w_floor = w_floor
+    return f_eff, alt_goal_agl, is_break, break_release, a_ref_h, sink_now, floor_binding, a_ref_final, terrain_binding, pedal_binding, a_ref_is_plain_shaper, collective_was_capped, collective_was_floored
+end
 
+-- `law_speed_shaper(...)` -- BL-B147 split: the speed shaper and its two speed-up triggers
+-- `law_update` used to run inline (step 1's speed section, plus the low-speed yaw authority
+-- amendment's own "no height to spare: speed up"/"cannot hold altitude" triggers). Writes
+-- `next_state.dv_ref`/`v_ref` directly; returns `a_ref_v` (the goal-jerk ramp just below reads
+-- it). Every comment below is unchanged from where it used to sit in `law_update` itself.
+local function law_speed_shaper(state, next_state, measured, limits, profile, dt, speed_accel_cap, pedal_near_ceiling, a_ref_h, f_eff, sink_now, collective_was_capped, pedal_margin_frac)
     -- Step 1 (speed, section B, kept; braking-distance ceiling added
     -- 2026-11-25, fifth re-fly, `plans/flight-lift-vector/debug-2026-
     -- 11-25.md`). The critically-damped formula is unchanged -- what's
@@ -2337,6 +2298,110 @@ local function law_update(state, dt, measured, limits, profile)
         local recovery_mps = math.min(state.speed_goal_mps, profile.pedal_recovery_speed_kmh / 3.6)
         next_state.v_ref = math.max(next_state.v_ref, recovery_mps)
     end
+    return a_ref_v
+end
+
+local function law_update(state, dt, measured, limits, profile)
+    local next_state = {}
+    for k, v in pairs(state) do next_state[k] = v end
+
+    -- LV-3 amendment, section A: the hover/forward blend, derived once
+    -- per step and read by every regime-aware term below. `measured.
+    -- lambda` is nil only before the estimator primes; `1.0` (pure
+    -- forward) is the same "unknown -> safe default" posture `law_
+    -- lambda` itself uses for a non-finite ground speed.
+    local lambda = measured.lambda or 1.0
+    -- LV-3 amendment, section B (U12): the blended measured speed --
+    -- replaces `measured.ias_mps` in the speed-error term and `in_
+    -- band_speed` below.
+    local v_m = lambda * measured.ias_mps + (1.0 - lambda) * (measured.v_g_f or measured.ias_mps)
+
+    -- Section B: the gain schedule G(V) -- "about 0.3 at hover, 1.0
+    -- from 150 km/h" (first cut). Scales every shaper's own accel cap
+    -- so a slow command (or a sag) is flown gently -- with no
+    -- commanded-speed floor any more (U1/U8), this schedule is the
+    -- only thing that makes LV-1 gentle below 50 km/h.
+    local ias_kmh = measured.ias_mps * 3.6
+    local schedule_g = profile.schedule_gain_min
+    -- Security ride-along (BL-B147, `security-batch-2026-11-30-flp.md`): `law_clamp` passes NaN
+    -- through, so a non-finite `ias_kmh` (upstream telemetry, never this schedule's own doing)
+    -- used to reach `schedule_g` -- and from it `alt_accel_cap`/`alt_accel_cap_routine` -- as NaN,
+    -- which `floor_binding`/`terrain_binding`'s own trigger math would then skip (any comparison
+    -- against NaN is false), silently dropping the vertical-accel cap for that frame. Non-finite
+    -- stays at `schedule_gain_min`, the gentlest schedule this law already has -- the same
+    -- "unknown -> safe default" posture every other non-finite-at-the-boundary guard in this
+    -- function uses, never a plausible default.
+    if law_is_finite(ias_kmh) and profile.schedule_full_speed_kmh > 0.0 then
+        local frac = law_clamp(ias_kmh / profile.schedule_full_speed_kmh, 0.0, 1.0)
+        schedule_g = profile.schedule_gain_min + (1.0 - profile.schedule_gain_min) * frac
+    end
+    local heading_accel_cap = profile.heading_accel_cap_deg_s2 * schedule_g
+    local alt_accel_cap = profile.alt_accel_cap_mps2 * schedule_g
+    local speed_accel_cap = profile.speed_accel_cap_mps2 * schedule_g
+
+    -- "Fly it like the pilot" (2026-11-30), section D, U31 -- the
+    -- ROUTINE shaper's own brisker cap at speed, decoupled from `alt_
+    -- accel_cap` above (plan-check resolution, 2026-11-30: `alt_accel_
+    -- cap` is read by `floor_binding`/`terrain_binding`'s own trigger
+    -- formulas too, and a routine-comfort schedule must never move a
+    -- protective trigger's own threshold -- those two keep reading the
+    -- unscheduled `alt_accel_cap` above, unchanged). Blends linearly
+    -- from `alt_accel_cap` (schedule_g already 1.0 by `schedule_full_
+    -- speed_kmh`, 150) to `alt_accel_cap_fast_mps2` at `alt_accel_cap_
+    -- fast_kmh` (200) -- continuous with `alt_accel_cap` below 150 and
+    -- bit-identical to it everywhere once `alt_accel_cap_fast_mps2 ==
+    -- alt_accel_cap_mps2` (`test_cap_at_speed_bit_identical_when_off`).
+    -- Used ONLY by the routine shaper's own clamp (`a_ref_h`) and the
+    -- braking-distance ceiling (`w_ref_ceiling`, both already scoped to
+    -- `a_ref_is_plain_shaper`) -- never by `floor_binding`/`terrain_
+    -- binding`'s trigger math.
+    local alt_accel_cap_routine = alt_accel_cap
+    -- Security ride-along (BL-B147), same boundary as `schedule_g` above: a non-finite `ias_kmh`
+    -- stays at the unwidened `alt_accel_cap` -- the routine cap's own safe default -- rather than
+    -- `fast_frac` resolving from a NaN numerator.
+    if law_is_finite(ias_kmh) and profile.alt_accel_cap_fast_kmh > profile.schedule_full_speed_kmh then
+        local fast_frac = law_clamp(
+            (ias_kmh - profile.schedule_full_speed_kmh)
+                / (profile.alt_accel_cap_fast_kmh - profile.schedule_full_speed_kmh),
+            0.0, 1.0)
+        alt_accel_cap_routine = alt_accel_cap
+            + fast_frac * (profile.alt_accel_cap_fast_mps2 - profile.alt_accel_cap_mps2)
+    end
+
+    local pedal_ceiling_positive, pedal_ceiling_negative, pedal_margin_frac, pedal_near_ceiling,
+        pedal_low_speed_regime, pedal_capped_low_speed = law_pedal_margin(
+            state, measured, profile, ias_kmh)
+
+    local r_d, break_rate_ceiling = law_heading_shaper(
+        state, next_state, measured, limits, profile, dt, lambda, heading_accel_cap,
+        pedal_margin_frac)
+
+    -- LV-3 amendment, section D: the unexplained yaw -- the all-speed
+    -- yaw damper's own input, and the hover yaw-rate loop's own
+    -- reference. `psi_dot_exp` is the rate the bank implies in forward
+    -- flight (lambda-weighted) blended with the commanded rate `r_d`
+    -- near hover -- the yaw damper has no heading reference of its own
+    -- and no rate goal, so it reads zero in any coordinated turn
+    -- (finding 2's own reason for "never a heading loop in forward
+    -- flight" still holds).
+    local v_t_for_yaw = math.max(measured.v_t_mps or 0.0, profile.yaw_damp_v_floor_mps)
+    local psi_dot_exp = lambda * law_turn_rate_at_bank(measured.bank_deg, v_t_for_yaw)
+        + (1.0 - lambda) * r_d
+    local psi_dot = measured.psi_dot_deg_s or measured.r_deg_s or 0.0
+    local yaw_e = psi_dot - psi_dot_exp
+    next_state.yaw_damp_pedal = law_clamp(
+        -profile.k_yaw_damp * yaw_e, -profile.yaw_damp_max, profile.yaw_damp_max)
+
+    local f_eff, alt_goal_agl, is_break, break_release, a_ref_h, sink_now, floor_binding,
+        a_ref_final, terrain_binding, pedal_binding, a_ref_is_plain_shaper, collective_was_capped,
+        collective_was_floored = law_altitude_shaper(
+            state, next_state, measured, limits, profile, dt, ias_kmh, alt_accel_cap,
+            alt_accel_cap_routine, pedal_near_ceiling, pedal_capped_low_speed, pedal_margin_frac,
+            pedal_low_speed_regime)
+
+    local a_ref_v = law_speed_shaper(
+        state, next_state, measured, limits, profile, dt, speed_accel_cap, pedal_near_ceiling,
+        a_ref_h, f_eff, sink_now, collective_was_capped, pedal_margin_frac)
 
     -- LV-3 amendment, section G: low-speed gentleness -- "it's not the
     -- pitch/bank angles themselves but how fast they change" (user).
