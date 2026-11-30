@@ -376,3 +376,26 @@ Main-loop note: on sortie 11 the speed loop settled with ground speed on the tar
 vg 253, IAS 240), so mode 1 holds **ground speed**, not IAS. Per the user, commanded speeds are
 IAS, except in hover.
 
+**Sortie 12, part 2** (logs `logs-2026-11-30/s12b-aircraft_layer_flight_trace.log`,
+`s12b-aircraft_layer_debug.log`). User, verbatim:
+
+> Climb to 300 m
+>
+> * slight overshoot, but acceptable
+>
+> * on arresting climb, pedal reacts too slow -> right yaw and left bank are induced
+>
+>
+> Descend to 100 m
+>
+> * collective drop to minimum for several seconds. That gets us a really fast descend rate (too
+>   fast). But arresting such a descend rate takes time and altitude. Raising collective, engine
+>   spool up, aircraft momentum. Result is bad overshoot. In normal flight descend rate should be
+>   capped to something sensible that can be easily recovered from. Definately not more than
+>   10 m/s.
+>
+>
+> Accel/decel while climbing/descending next...
+
+User direction, part 1, also in force: *"don't debug/fix yes, wait for all my observations"*.
+
