@@ -292,3 +292,29 @@ smoothed, and use them as guidelines for Petrovich's hover, who should fly it sm
 
 Taken into the plan as the "F-addendum": the speed-pedal term applies on slowing only, and nothing
 in the law may stop right pedal short of the real stop during a departure.
+
+## Sortie 11 — "Fly it like the pilot" card (2026-11-30 evening)
+
+Card https://claude.ai/artifact/L9SrmFg2e8ixSCM4yGN1fm v2, branch `feature/bl16-lift-vector-law`
+(tip `6f1e68a1` or later). Logs: `logs-2026-11-30/s11-aircraft_layer_debug.log`,
+`s11-aircraft_layer_flight_trace.log`.
+
+User, verbatim:
+
+> Only a couple of problems remain
+>
+> * SAU after mission restart/new mission - if body layer is not restarted SAU off/on does not work
+> * climbs tend to overshoot by quite a lot (50-100m)
+> * Accelerating and decelerating tends to cause pitch oscillation. Much more pronounced oscillation
+>   when simultanously in climb or descend
+>
+> Breaks, turns, hover, slow speed descend - PASS.
+
+Main-loop reading, before analysis:
+- **Passed:** blocks A–D (breaks, turns), G/H/J (slowing, hover), E2 (slow descent).
+- **K failed again:** SAU after a mission restart. The blind-write fix (`886efa6a`) did not
+  close it. A new mission fails the same way.
+- **E failed:** a 50–100 m climb overshoot is beyond the 10 % rule at any height in the
+  50–800 m envelope.
+- **F failed:** pitch oscillates on speed changes, worse when combined with a climb or descent.
+
