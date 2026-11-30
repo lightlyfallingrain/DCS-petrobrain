@@ -6704,6 +6704,16 @@ When this batch merges, step 10 applies to `plans/flight-control/plan.md` (histo
 
 ### Decisions Requiring User Input
 
+**Answered 2026-12-01.** Reviewed as the throwaway artifact
+https://claude.ai/artifact/RRYDAkW6338FwYE9oVVKzg. User, verbatim: *"U40 - B / Others as
+recommended."* So:
+- U33–U39 and U41 are as recommended.
+- U40: **option (b)**, the collective-step calibration flag. It is built with this batch as a
+  testing aid: a separate commit, off by default, no normal-flight behaviour change. Petrovich flies
+  the collective-only steps, so the user does not need to hand-fly block M2. Main-loop reading of
+  "B": the flag replaces the hand-flown measurement as the sizing source for U33/U34. Block M1's
+  settled-sample regression still runs on the re-fly trace.
+
 - **U33: When the power cannot give both the climb and the acceleration, each gets the same share
   of what it asked for** (for example 70 % of the climb rate and 70 % of the acceleration), and the
   acceleration never drops below 20 %. — recommend: yes, an even split as the first cut; why: it is
