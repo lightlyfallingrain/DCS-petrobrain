@@ -5829,3 +5829,21 @@ is against that live ceiling.
   it reuses the two numbers you already set (≤ 100 m lost, never below 50 m) and reproduces your
   sortie-10 low breaks if they were flown at ~55–80 m. Why ask: the trace has no height above
   ground, so only you know where "low altitude, cannot sink much" begins.
+
+### Altitude tolerance (user direction, 2026-11-30)
+
+User, verbatim: *"Altitude tolerances: goal is to maintain set altitude, but a temporary 10%
+deviation of AGL is acceptable."* Given during review of this batch, right after *"2.3 m is
+insignificant"* about the −8 m/s floor-arrest row
+(`TestLV2ReworkRealAircraftNeverCrossesTheFloor`, +2.24 m → −0.02 m).
+
+- **Holds and level-offs:** the target stays the set altitude. A temporary excursion within
+  **±10 % of the set AGL** is acceptable: ±10 m at 100 m, ±30 m at 300 m. It is not a defect,
+  and nothing needs to be tuned to remove it. A sustained offset, or an excursion beyond 10 %, is a
+  defect. This is the pass line for card block E (climb/descent overshoot) and for the cruise h_ref
+  jumps.
+- **Main-loop reading, not the user's words:** a break is a manoeuvre, not a hold. Its own budget
+  stays as before (≤ 100 m lost, never below the 50 m floor, U32). The 10 % applies once the
+  break rolls out and he levels off.
+- **Floor arrest:** measured against the 40 m floor, 10 % is 4 m, so the −0.02 m crossing is within
+  tolerance. The relaxed test expectation stands.
