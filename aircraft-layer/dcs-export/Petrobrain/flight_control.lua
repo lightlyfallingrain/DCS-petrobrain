@@ -3711,7 +3711,7 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         .. "v_ref=%s h_ref=%s w_ref=%s "
         .. "p_ceil+=%s p_ceil-=%s pedal_total=%s pedal_binding=%s a_ref_pedal=%s "
         .. "terrain_return=%s terrain_w_floor=%s "
-        .. "floor_binding=%s",
+        .. "floor_binding=%s terrain_routine=%s ias=%s",
         t, est.v.n, est.v.u, est.v.e, est.a.f, est.a.r, est.a.u, est.v_g, est.v_g_f, est.v_g_r,
         est.euler.phi_dot, est.euler.theta_dot, est.euler.psi_dot, est.ball, est.lambda,
         tostring(raw.vec_n), tostring(raw.vec_u), tostring(raw.vec_e),
@@ -3742,7 +3742,14 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         -- so the live cards (which explicitly ask to watch this
         -- mechanism engage) have something to read it from, same
         -- posture as `pedal_binding`/`terrain_return` above.
-        tostring(l.floor_binding))
+        tostring(l.floor_binding),
+        -- Review 2026-11-30 (`plans/flight-lift-vector/review-2026-11-30-s7s8.md`):
+        -- `terrain_routine_binding` is one of the `h_ref`-snap conditions
+        -- and was never logged, so a "not reachable" claim about it could
+        -- not be checked against a trace; `measured_ias_kmh` gates three
+        -- branches (VRS cap, low-speed pedal regime, break drop) and
+        -- every debug pass had to infer it from ground speed.
+        tostring(l.dbg_terrain_routine_binding), tostring(l.measured_ias_kmh))
 end
 
 -- Runs one estimator step (plan, section A). `raw` is `read_estimator_
