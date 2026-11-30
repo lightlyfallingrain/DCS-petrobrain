@@ -38,7 +38,6 @@ from belief.contacts import ContactStore
 from belief.crew_console import CONFIG_ERROR_LINE, CrewConsole
 from belief.effector_engine import (
     AIRCRAFT,
-    EFFECTOR_CONDITION_READBACK_WAIT_S,
     EFFECTOR_SEQUENCE_STEP_DELAY_S,
     PETROVICH_ROLE,
     EffectorTrigger,
@@ -9267,11 +9266,19 @@ _SAU_T_ON_WRITE = (10, 3009, 1.0)
 
 
 def test_hand_back_presses_sau_on_through_a_readback_timeout(tmp_path: Path) -> None:
-    """A persistently-failing `read_args` (the exact failure mode
-    `test_effector_engine.py::test_e2_non_absolute_unknown_readback_skips_
-    with_warning` reproduces for a plain momentary button) must never skip
-    any of the three hand-back SAU-on presses now that they carry `blind_
-    write`."""
+    """A persistently-failing `read_args` must never skip any of the three
+    hand-back SAU-on presses now that they carry `blind_write`.
+
+    Debug 2026-11-30 (`plans/flight-lift-vector/
+    debug-2026-11-30-sau-restart.md`) -- a `blind_write` row with no
+    `condition` no longer waits on `read_args` *at all* (the engine fix
+    for the sortie-7 SAU-after-mission-restart stall: the old
+    behaviour's give-up clock was sim time, which froze right along
+    with telemetry during exactly the connectivity gap this test's
+    `fail_read_args` stands in for). So this test no longer needs to
+    advance sim time past `EFFECTOR_CONDITION_READBACK_WAIT_S` to see
+    the writes land -- it pins that they land with zero `read_args`
+    calls ever made, which is the stronger, now-correct claim."""
     aircraft_client, _runner, console, stop_event, poll_thread = (
         _start_effector_poll_loop(
             tmp_path, _effector_config_with_controls_to_player_sau_on_sequence()
@@ -9283,14 +9290,6 @@ def test_hand_back_presses_sau_on_through_a_readback_timeout(tmp_path: Path) -> 
         assert _wait_for(lambda: console.flight_authority_state.mode_n == 1)
         aircraft_client.flight_desired_state = _flight_desired_sample(
             "off", 2, "release"
-        )
-        assert _wait_for(lambda: len(aircraft_client.read_args_calls) >= 1)
-        # The readback wait is sim time, not wall time -- advance it past
-        # `EFFECTOR_CONDITION_READBACK_WAIT_S` so the one-shot read gives
-        # up and every arg resolves "unknown," the same technique the
-        # retry-mechanism tests above use.
-        aircraft_client._telemetry["dcs_model_time_s"] = (
-            50.0 + EFFECTOR_CONDITION_READBACK_WAIT_S + 1.0
         )
         assert _wait_for(
             lambda: _SAU_H_ON_WRITE in aircraft_client.cockpit_switch_writes
@@ -9311,6 +9310,7 @@ def test_hand_back_presses_sau_on_through_a_readback_timeout(tmp_path: Path) -> 
         _SAU_K_ON_WRITE,
         _SAU_T_ON_WRITE,
     }
+    assert aircraft_client.read_args_calls == []
 
 
 # -- Controls-to-petrovich trigger (`plans/flight-lift-vector/
