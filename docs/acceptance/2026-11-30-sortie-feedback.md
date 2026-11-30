@@ -355,3 +355,24 @@ for a latched state that only a body-layer restart clears. Passed to the SAU deb
 
 Recorded in the plan, "Altitude tolerance". Not built until the sortie-12 results are in.
 
+## Sortie 12 — sortie-11 fixes card (2026-11-30, late evening)
+
+Card https://claude.ai/artifact/44x7yTUvo3385XV6uXofep, branch `feature/bl16-lift-vector-law`
+(tip `0f8f9133` or later). First logs: `logs-2026-11-30/s12a-aircraft_layer_flight_trace.log`,
+`s12a-aircraft_layer_debug.log`.
+
+User, verbatim:
+
+> plain speed changes:
+> 150 to 250 - OK
+> 250 to 150 - initial pitch up is too strong
+>
+> One thing I may not have realized to specify: speeds (except hover) are IAS, not TAS or ground
+> speed.
+>
+> More logs and observations follow...
+
+Main-loop note: on sortie 11 the speed loop settled with ground speed on the target (v_ref 250,
+vg 253, IAS 240), so mode 1 holds **ground speed**, not IAS. Per the user, commanded speeds are
+IAS, except in hover.
+
