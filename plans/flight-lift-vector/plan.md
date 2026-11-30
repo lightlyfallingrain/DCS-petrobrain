@@ -5570,6 +5570,19 @@ sortie-10-sized fin term does **not** reproduce sortie 7's drift, report that to
 7's drift had another cause, finding 6). The two older stand-ins (`_SORTIE_TWO_REPLAY_DRIVER`'s
 ramped disturbance, `TestAmendmentProductionValuesTogether`'s ball-only coupling) stay as they are.
 
+**Direction, mid-build (main loop, 2026-11-30), loosening the gate above.** User, verbatim:
+*"While there is definite benefit in the test simulation, do not spend too much effort in it. We
+cannot hope to match DCS simulation and should not try to. Instead it should be a tool to test
+that behaviour is about correct with a model that is simplified. DCS testing will then bring real
+data."* So the gate is **qualitative**, not a fit: the shipped law should show each of sortie 6
+(pitch rings in a break at speed), sortie 7 (yaw lags while slowing) and sortie 8 (the climb is
+slow and overshoots) in the **right direction and rough size**, not the sortie 9/10 coefficients
+closely matched. Where one effect cannot be reproduced cheaply with a simple, qualitative plant,
+write that down as "not modelled in toy plant, DCS flight is the check" and continue with A–G
+rather than stopping — stop only if the plant shows the new law making something **worse**, or the
+plan itself is ambiguous. No parameter sweeps, no fitting scripts, and no coupling terms beyond
+what A–G's own tests need.
+
 ### Tuning constants (`flight_profile.lua`; Lua-edited data, no loader bounds outside body-layer — each comment names its source and sane range, and the law clamps the derived quantity)
 
 | constant | value | source |

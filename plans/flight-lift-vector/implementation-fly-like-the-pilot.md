@@ -150,6 +150,38 @@ step rather than inside this implementation pass.
   subproject suite, not only the file under direct edit, as the DoD-reserved full run would have
   caught this anyway, but at a later, more expensive stage).
 
+### Toy-plant gate, revisited (main loop direction, mid-build, 2026-11-30)
+
+The coordinator relayed a user direction after the deviation note above was written, loosening the
+gate from a fit to a qualitative check: *"We cannot hope to match DCS simulation and should not
+try to. Instead it should be a tool to test that behaviour is about correct with a model that is
+simplified. DCS testing will then bring real data."* Recorded verbatim in `plan.md`, section G.
+Under that bar:
+
+- **Sortie 7 (yaw lags while slowing) — reproduced, right direction and rough size.**
+  `TestFlyLikeThePilotHoldTheNose::test_slowing_holds_the_nose_within_5_degrees` is exactly this:
+  the pre-amendment-shaped law (item-3 constants off) against the shipped one, same existing
+  sortie-shaped replay driver, measurably worse before than after.
+- **Sortie 8 (the climb is slow) — reproduced, right direction and rough size.**
+  `TestFlyLikeThePilotVerticalFeedforward::test_climb_kick_then_settle_beats_the_pre_amendment_
+  creep` shows the vff-off collective creeping while vff-on moves off trim measurably faster
+  within 3 s, the pre-amendment defect's own shape. **Overshoot specifically is not separately
+  asserted** — the existing simple vertical plant only shows the rise rate, not a closed loop long
+  enough to overshoot and correct; not fixed given the qualitative-only bar, since the rate
+  comparison already demonstrates the defect's own direction.
+- **Sortie 6 (pitch rings in a break at speed) — not modelled in the toy plant; DCS flight is the
+  check.** Reproducing this qualitatively would need a NEW collective→pitch→vertical coupling loop
+  (plan section G's own table) that does not exist anywhere in this test file today, built and
+  sign-checked from scratch — exactly the "extra coupling terms beyond what A–G's tests need" the
+  direction says not to spend effort on, and exactly the class of mistake (a plant that happens to
+  pass without actually reproducing the named defect) the earlier, stricter deviation note was
+  worried about. Flagged here rather than built; the card's own block A (break with height to
+  spare, watching for a wobble) is the real check.
+
+None of the three shows the new law making anything **worse** than the old, which is the condition
+under which the direction says to stop — so this is reported and the build continues as already
+completed below, not reopened.
+
 ### Notable Discoveries
 
 1. **A real, if tiny, floor-safety regression — reported, not silently patched.**
