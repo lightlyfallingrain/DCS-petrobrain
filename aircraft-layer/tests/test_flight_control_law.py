@@ -3039,6 +3039,70 @@ print(string.format("%.6f", measured.ias_mps))
         assert final_ias <= (250.0 / 3.6) * 1.05
 
 
+class TestForwardGoalJerkAppliesAboveLambdaForwardKmh:
+    """Debug 2026-11-30 (sortie 11, `plans/flight-lift-vector/debug-2026-11-30-s11.md`): the
+    low-speed-gentleness jerk ramp (LV-3, section G) used to skip `a_f_goal_s` entirely above
+    `lambda_forward_kmh` (80 km/h, i.e. `a_f_goal_s = a_ref_v` directly, bit-identical to the raw
+    shaper acceleration) -- so an ordinary cruise speed command (150->250 km/h, the sortie's own
+    accel) stepped `theta_d` by up to ~10 degrees in a SINGLE 0.05 s frame, confirmed in the
+    sortie trace (`theta_d` -0.22 -> -9.07 across one sample) and reproduced here against the
+    shipped profile values (`omega_speed`, `k_speed_error`, `c_theta`, `speed_accel_cap_mps2`,
+    read live from `flight_profile.lua`, same technique `TestSpeedChannelIsBrisk`'s sibling class
+    already uses) with a plant modelling pitch attitude lag (`tau_pitch`) and the speed response
+    it drives, mirroring `TestSpeedChannelIsBrisk`'s own plant. The fix removes the `lambda >=
+    1.0` bypass for `a_f_goal_s` only (not `a_u_goal_s`, which keeps it -- see that local's own
+    comment in `flight_control.lua` for why: widening it too broke `TestEngineRpmGatedCollective
+    Schedule`'s spooled-up-vs-spooled-down comparison, a wider change than this sortie's own
+    evidence supports)."""
+
+    def test_theta_d_does_not_step_more_than_a_few_degrees_in_one_frame(self) -> None:
+        driver = f"""
+local PRODUCTION_PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+PROFILE.omega_speed = PRODUCTION_PROFILE.omega_speed
+PROFILE.k_speed_error = PRODUCTION_PROFILE.k_speed_error
+PROFILE.c_theta = PRODUCTION_PROFILE.c_theta
+PROFILE.speed_accel_cap_mps2 = PRODUCTION_PROFILE.speed_accel_cap_mps2
+PROFILE.goal_jerk_edge_mps3 = PRODUCTION_PROFILE.goal_jerk_edge_mps3
+PROFILE.goal_jerk_hover_mps3 = PRODUCTION_PROFILE.goal_jerk_hover_mps3
+PROFILE.lambda_forward_kmh = PRODUCTION_PROFILE.lambda_forward_kmh
+local measured = {_measured(pitch_deg=-3.5, ias_mps=150.0 / 3.6, v_t_mps=150.0 / 3.6 + 2.0)}
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.3 }}, nil, PROFILE)
+local dt = 0.05
+local max_theta_d_step = 0.0
+local prev_theta_d = nil
+local commanded = false
+for i = 1, 60 do  -- 3 s
+    local t = (i - 1) * dt
+    if not commanded and t >= 0.5 then
+        state = flight_control.law_apply_goal(state, {{ ias_kmh = 250.0 }}, LIMITS, PROFILE)
+        commanded = true
+    end
+    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
+    if prev_theta_d ~= nil then
+        local step = math.abs(state.theta_d - prev_theta_d)
+        if step > max_theta_d_step then max_theta_d_step = step end
+    end
+    prev_theta_d = state.theta_d
+    local outputs = flight_control.law_outputs(state, measured, PROFILE)
+    local tau = 1.5
+    measured.pitch_deg = measured.pitch_deg + (state.theta_d - measured.pitch_deg) * (dt / tau)
+    measured.q_deg_s = (state.theta_d - measured.pitch_deg) / tau
+    local ax = 0.17 * (-3.5 - measured.pitch_deg)
+    measured.ias_mps = measured.ias_mps + ax * dt
+    measured.v_t_mps = measured.ias_mps + 2.0
+end
+print(string.format("%.6f", max_theta_d_step))
+"""
+        max_theta_d_step = float(_run(driver)[0])
+        # Pre-fix (confirmed by hand, `git stash` of the production change, re-run): this exact
+        # scenario steps `theta_d` by 9.87 degrees in one frame -- RED against this bound. Post-
+        # fix: 1.33 degrees (the ramp's own `goal_jerk_edge_mps3 * dt` = 5.0 * 0.05 = 0.25 m/s^2
+        # per frame of ACCELERATION change, which `c_theta`'s own atan nonlinearity turns into a
+        # slightly larger angle step near the cap). 3.0 is well inside the fixed behaviour and
+        # well outside the pre-fix one -- it would not pass against the pre-fix law.
+        assert max_theta_d_step <= 3.0
+
+
 class TestPedalReachesCollectiveStepTarget:
     """LV-1 amendment, section D/Q5 -- `k_ball_pedal_p` (the new
     proportional term) lets the pedal reach the ball-centring correction

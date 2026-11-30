@@ -2237,21 +2237,33 @@ local function law_update(state, dt, measured, limits, profile)
 
     -- LV-3 amendment, section G: low-speed gentleness -- "it's not the
     -- pitch/bank angles themselves but how fast they change" (user).
-    -- Only the shapers' own GOAL-DRIVEN accelerations are slewed, below
-    -- `lambda_forward_kmh`; the feedback below (`k_speed_error`/`k_vs_
-    -- error`/`k_alt_error`) is added after the slew, untouched. At
-    -- lambda = 1 `a_*_goal_s` equals the raw shaper acceleration
-    -- exactly -- LV-2 is bit-identical above `lambda_forward_kmh`.
+    -- Only the shapers' own GOAL-DRIVEN accelerations are slewed; the
+    -- feedback below (`k_speed_error`/`k_vs_error`/`k_alt_error`) is
+    -- added after the slew, untouched.
+    --
+    -- Debug 2026-11-30 (sortie 11): `a_f_goal_s`'s own `lambda >= 1.0`
+    -- bypass (`a_f_goal_s = a_ref_v`, this ramp skipped entirely) used
+    -- to apply above `lambda_forward_kmh` (80 km/h) -- i.e. for every
+    -- ordinary cruise speed command, not only near-hover ones. `a_ref_
+    -- v` is itself a pure, unintegrated function of the current speed
+    -- error, so a stepped speed command makes it jump to its own cap
+    -- in ONE frame -- and with the ramp bypassed, that step reached
+    -- `theta_d`'s own feed-forward (`a_f_d`) with no rate limit at all
+    -- above 80 km/h, producing a 10-16 degree single-frame pitch step
+    -- the trace confirms (`theta_d` -0.22 -> -9.07 in one sample at the
+    -- 150->250 km/h accel). `goal_jerk` at `lambda = 1.0` is already
+    -- `goal_jerk_edge_mps3` (5.0 m/s^3, the plan's own existing cruise-
+    -- briskness cap, not a new tunable) -- removing the bypass simply
+    -- lets the SAME already-sized ramp apply at every speed, continuous
+    -- with the hover-regime behaviour it already had (no `if`/special
+    -- case needed at all). Scoped to `a_f_goal_s` only -- `a_u_goal_s`
+    -- below keeps its own `lambda >= 1.0` bypass; see its own comment
+    -- for why widening it too is a separate, unproven change.
     local goal_jerk = profile.goal_jerk_hover_mps3
         + lambda * (profile.goal_jerk_edge_mps3 - profile.goal_jerk_hover_mps3)
-    local a_f_goal_s
-    if lambda >= 1.0 then
-        a_f_goal_s = a_ref_v
-    else
-        local prev_a_f_goal_s = state.a_f_goal_s or 0.0
-        a_f_goal_s = prev_a_f_goal_s
-            + law_clamp(a_ref_v - prev_a_f_goal_s, -goal_jerk * dt, goal_jerk * dt)
-    end
+    local prev_a_f_goal_s = state.a_f_goal_s or 0.0
+    local a_f_goal_s = prev_a_f_goal_s
+        + law_clamp(a_ref_v - prev_a_f_goal_s, -goal_jerk * dt, goal_jerk * dt)
     next_state.a_f_goal_s = a_f_goal_s
     -- U27 (floor protection -- needed means needed, settled 2026-11-28,
     -- against the plan's own recommendation): "any situation" includes
@@ -2264,6 +2276,19 @@ local function law_update(state, dt, measured, limits, profile)
     -- three is binding, so this is bit-identical to the old `a_ref_h`
     -- read in every unbound frame, including every `lambda >= 1.0`
     -- one.
+    --
+    -- Debug 2026-11-30 (sortie 11): the `lambda >= 1.0` bypass is kept
+    -- here, UNLIKE `a_f_goal_s` above -- the sortie's own evidence
+    -- (`theta_d` stepping on a SPEED command) implicates the forward
+    -- channel specifically; widening this vertical-channel bypass too
+    -- changes the ordinary climb/descent collective response at every
+    -- commanded altitude step (confirmed by running the existing suite:
+    -- `TestEngineRpmGatedCollectiveSchedule`'s own spooled-down-vs-
+    -- spooled-up comparison collapsed to equal rates, both now bounded
+    -- by the SAME jerk ramp instead of each by its own engine-RPM cap)
+    -- -- a wider change than this pass's own evidence supports. Left
+    -- for a follow-up pass if the vertical channel needs the same
+    -- gentling, sized against its own evidence.
     local a_u_goal_s
     if lambda >= 1.0 or terrain_binding or floor_binding or pedal_binding then
         a_u_goal_s = a_ref_final
