@@ -5516,6 +5516,35 @@ speed term is still (speed not changing). It adds checks:
   the two feed-forwards move the pedal by 0.4–0.5 when the plant's collective rises by 0.67.
 - **Card block J** (below).
 
+#### F-addendum: leaving the hover needs full right pedal (main loop, 2026-11-30)
+
+*Main-loop addendum, not the architect's text.* User, verbatim, on reviewing the v3 diagrams:
+*"Acceleration from hover - this is case where collective is raised and therefore more torque is
+created. Full right pedal is often needed and must be available to Petrovich."*
+
+- **The speed-pedal term applies on slowing only, from the start** (not as the card-triggered
+  follow-up the Risks section had). While the blended speed is rising it contributes 0, so it can
+  no longer take right pedal away during a departure while the collective term adds it. Slowing
+  keeps the sortie-10 size (0.0023 per km/h). The pilot's departure pedal (0.37 → 0.54 and beyond)
+  is then the collective term plus feedback, never reduced by a speed term.
+- **Full right pedal must be reachable in a departure.** The real right stop with the stops off is
+  law-domain 0.678 (write +1.0 less the 0.32 write bias; `debug-2026-11-30-s7.md`), and Petrovich
+  turns the stops off at take. Nothing in this amendment or the existing law may stop right pedal
+  short of that live ceiling while accelerating out of the hover:
+  - `hover_pedal_band` (±0.3 about `pedal_hover_ref`) binds only during a commanded heading change;
+    a departure on a held heading is not one. The implementer confirms this in code and test.
+  - The pedal integrator clamp is the live ceiling itself (after the domain fix), not ceiling − bias.
+  - The near-ceiling collective ease (`pedal_binding`) stays the controllability backstop: it acts
+    only when the pedal is genuinely at the stop and still short ("aircraft limits and
+    controllability first"), never before full right pedal has been used.
+- **Test** (`TestHoverDepartureFullRightPedal`): toy plant with departure torque needing more right
+  pedal than 0.6; speed goal 0 → 150 km/h on a held heading. Asserts: the pedal reaches within
+  `pedal_ceiling_margin` of the live ceiling; no law limit below the ceiling binds on the way; the
+  speed term is 0 throughout the acceleration; the nose stays within ±5° once the pedal has caught
+  up; `pedal_binding` fires only if the plant demands more than the stop.
+- **Card block J (departure):** the pedal may go to full right; record the nose swing and whether
+  the pedal reached the stop.
+
 ### G. Toy plant — from sorties 9 and 10 (closes BL-B145's "unmeasured" and BL-B146's plant gap)
 
 A shared `_COUPLED_FLIGHT_PLANT_LUA`, extending `_TORQUE_COUPLING_LUA` (not a third torque
@@ -5730,7 +5759,8 @@ frame and never stored. Their `dbg_*` copies are trace-only.
   **Leaving the hover it points the wrong way relative to the pilot** (section F: it cancels the
   collective term while the pilot's pedal kept rising, ~0.15 short). The yaw integral and damper
   trim it; if card block J shows the nose swinging more than ~5° on departure, the follow-up is to
-  apply the speed term on decelerations only, not to drop it.
+  apply the speed term on decelerations only, not to drop it. *(Superseded 2026-11-30, F-addendum:
+  the speed term is slowing-only from the start, and full right pedal must be reachable.)*
 - **Second-order effect:** with the collective no longer regulated through the break, the M3
   terrain look-ahead and floor become the *only* vertical feedback during a released break. They
   already override (D.2) and now also zero `w_hold` and close the window. Any future manoeuvre

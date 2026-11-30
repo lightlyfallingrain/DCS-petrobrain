@@ -284,3 +284,11 @@ sortie-10 hover section low-confidence and unusable for sizing):
 
 So: read the hover block for the **inputs needed** (trim levels and how they move in a hover turn),
 smoothed, and use them as guidelines for Petrovich's hover, who should fly it smoother.
+
+**Leaving the hover needs full right pedal** (user, verbatim, 2026-11-30, on the v3 diagrams):
+
+> Acceleration from hover - this is case where collective is raised and therefore more torque is
+> created. Full right pedal is often needed and must be available to Petrovich.
+
+Taken into the plan as the "F-addendum": the speed-pedal term applies on slowing only, and nothing
+in the law may stop right pedal short of the real stop during a departure.
