@@ -427,6 +427,12 @@ heading loop in forward flight (finding 2), and no deliberate extra pedal in har
   is the rate the measured bank implies — so finding 2's reason survives; the "only the ball" part
   does not. The ball's share is `λ`-weighted; near hover the pedal also carries a bounded yaw-rate
   integrator and a ±0.3 band around the learnt hover pedal.
+- **Superseded in part, 2026-11-30** ("Fly it like the pilot (2026-11-30)", section C): below
+  130 km/h, while holding heading, the hover yaw-rate integral's weight widens from `1 − λ` to
+  `(1 − λ) + λ × band(IAS)`. The feet hold the nose on the heading change the bank does not
+  explain (user: *"Hold the nose on a point with your feet"*). It is still not a loop on `psi_ref −
+  psi`, so finding 2's reason holds. The torque feed-forward becomes speed-scheduled (section B
+  there).
 
 **G. Priority under limits (diagram 4).** The manoeuvre class is **derived every frame**:
 `break` if a rate override is set, `low_slow_rpm` if the RPM guard is active below 50 km/h, else
@@ -1039,6 +1045,9 @@ detect"). This is the anticipatory layer above it:
   untouched: this is still purely a ball-centring term.
 - **`k_pedal_from_collective_rate` (the torque feed-forward) is raised** from 0.25 toward the
   measured ~0.6 the row-4 climb needed per unit collective rate.
+  *(Superseded in part 2026-11-30, "Fly it like the pilot", section B: the value is now
+  speed-scheduled. 0.6 is kept below 100 km/h, a sortie-10 slot; it is 0.35 at ≥200 km/h, from
+  the sortie-9 reference. A stick term of the same shape is added.)*
 - **No yaw-rate damping term is added in forward flight.** This resolves the conflict the
   alignment flagged between Q5 and plan F's "finding 2" (never a heading/yaw-rate loop in forward
   flight): Q5's own words are about the aircraft's *physical* pedal-travel limit, not about adding
@@ -1631,6 +1640,15 @@ that — literally "less collective than level flight needs," the mechanism the 
 and above, `speed_scale = 1.0` — the full drop. The drop fades to 0 the same way `a_u_d` fades back
 (both gated by `break_release`, and both suppressed outright when `terrain_binding`), so there is
 one release fraction, not two independently-tuned ones.
+
+> **Superseded in part 2026-11-30** ("Fly it like the pilot (2026-11-30)", section A). Two claims
+> above were wrong. (1) "`a_u_d = 0`: no climb/descent is demanded at all": the integrator still
+> runs `k_collective × (0 − a_u)`, which holds the vertical acceleration at zero. At 224 km/h that
+> regulator drove the sortie-6 pitch wobble through the collective → pitch coupling. (2) The drop
+> `0.25` "is the 20–30 % lever-travel drop": in command units (−1..+1) it is 12.5 %. The break
+> collective is now **set and held**: `u_c_entry − break_drop × s_turn`, with
+> `break_collective_drop_frac` 0.55, blended out by `break_release` and zeroed by any protective
+> binding. D.2's `a_u_d` blend remains, for the unheld share.
 
 **4. The existing near-floor safety net is kept, unchanged in formula, now gated by the same
 fraction.** Today's `effective_shortfall = shortfall * (1.0 - height_available_frac)` (LV-2
@@ -4923,3 +4941,435 @@ tests' own numbers; left as follow-up rather than attempted in this pass.
 None for this section — the scope narrowing (bank overshoot acceptable, oscillation is the fix)
 and the torque-mechanism request are both the user's own direction, given directly mid-task. The
 right/left asymmetry is named as an open item above, not decided here — `#needs-flight`.
+
+> **Superseded in part 2026-11-30 — see "Fly it like the pilot (2026-11-30)" below.** Sortie 6
+> (flown with this gate split) still rang ±13° in pitch in a right break at 224 km/h, and `theta_i`
+> barely moved through it (0.16 → 0.08). The gate split stays — it is a correct fix in its own
+> right — but it was not the wobble's cause. The wobble is the break's collective chasing measured
+> vertical acceleration through the aircraft's collective → pitch coupling; the fix is the
+> set-and-hold break collective below. The "toy plant has no torque-to-pitch/collective coupling"
+> gap named above is closed there too (section D).
+
+
+## Fly it like the pilot (2026-11-30)
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
+game; "break", "collective", "stick", "pedal", "torque" and "sink" below are simulated Mi-24P
+systems in a game, nothing here touches real hardware.
+
+**Sources.** `explore-notes.md`, "Fly it like the pilot: break collective, collective coupling, yaw
+while slowing (2026-11-30)" — the user's words and the three proposals. The user confirmed all
+three, verbatim *"Yes for this. I'll get you slow flight logs, me hand flying, in a moment."*
+(recorded in `explore-notes.md` at `497ea816`). `docs/acceptance/2026-11-30-sortie-feedback.md`,
+sorties 6–9. Sortie 9 is the user's hand-flown reference. `debug-2026-11-30-s7.md` defect 2 (the
+forward-flight yaw gap, diagnosed, not fixed). `body-layer/ROADMAP/BL-B146.md`.
+
+**Goal.** Make Petrovich move the collective the way the pilot does, and move stick and pedal
+with it. Three changes. (1) In a break, set the collective low and hold it. (2) Whenever the
+collective moves at speed, move stick and pedal with it. (3) While slowing from 100 to 50 km/h,
+hold the nose with the feet.
+
+**No goal check on file for this amendment.** The latest goal checks in `alignment.md` are the
+LV-2 rework and low-speed yaw ones. The explore section and the user's confirmation stand in for
+the "why". Plan-aligner should trace against those two goal checks' break and yaw expectations
+(BE1–BE8, E1–E12), which this amendment changes in mechanism, not intent.
+
+### What reading the code and the traces turned up (step 3a), before designing
+
+1. **"Released" never meant "leave the collective alone".** LV-2 rework D.2 blends `a_u_d` to 0
+   by `break_release`. The plan's text said this means *"no climb/descent is demanded at all"*.
+   But the collective law still runs `c_dot = k_collective × (a_u_d − a_u)`. With `a_u_d = 0`
+   that is `−k_collective × a_u`: **hold the vertical acceleration at zero**. That is a regulator
+   on the measured sink's rate of change. At 224 km/h, `a_u` swings with pitch (1° ≈ 1 m/s of
+   vertical speed, sortie 6), and pitch follows collective about 1.4 s later. That is the
+   sortie-6 loop: collective 0 ↔ 0.5, pitch ±13°, period ~4.5 s. On top, `u_c_ff = k_lift_ff ×
+   (n_d − 1)` adds collective for the bank, and `n_d` follows `a_r_d = v × r_d`, which swings
+   with the heading-track term. The pilot does neither (sortie 9).
+2. **`break_collective_drop_frac` 0.25 is half of what the user asked.** The profile comment
+   calls it the "20–30 % lever-travel drop". But it is applied in command units, and `u_c` spans
+   −1..+1, so 0.25 is 12.5 % of travel. The user's 20–30 % is 0.4–0.6. Sortie 9 measured 0.73
+   (right break, 229 km/h) and 0.39 (left, 222 km/h); the mean is 0.56.
+3. **The existing pedal feed-forward has the right shape.** `k_pedal_from_collective_rate ×
+   u_c_rate × rotor_dir` is integrated into `t_y`, so it moves the pedal by
+   `k × Δu_c`. That is "pedal goes in with the collective". It keys on the *applied* `u_c_rate`
+   (after every guard), so it follows whatever moves the collective. Its gain, 0.6, came from one
+   LV-1 climb (row 4; the plan does not record the speed). Sortie 9 measures **0.35–0.36 per unit
+   collective at 205–240 km/h**, in both directions (accelerating: collective +0.97, pedal arg
+   0.09 → −0.26; decelerating: −1.94, +0.68). The same coefficient is read a second time, in the
+   `pedal_hover_ref` nudge, so both sites must read one value.
+4. **There is no stick term at all.** Sortie 9: accelerating at ~207 km/h, collective +0.97 with
+   stick −0.3 (forward) at the same moment. On break roll-in and roll-out (~225 km/h), the stick
+   went 0.4–0.5 per unit, aft with collective down and forward with it up. That figure includes
+   the pilot's pull in the turn, so it is an upper bound. Decelerating, the stick moved only ~0.1
+   per unit, but the pilot also wanted the nose up there (to +10°), so that case is confounded. The
+   collective-alone probes put collective → pitch about 3× stronger at 227 km/h than at 150.
+5. **Collective → roll is real but late and slow.** Collective up rolls left ~1 s later: −18 °/s
+   at 150 km/h and −8 °/s at 227, for a ~0.9 step made in under 1 s. The law's collective moves
+   are slower than that probe (the break drop below ramps in over ~2 s). The bank loop is a P term
+   plus rate damping on attitude, and it reacts well inside 1 s.
+6. **Slowing 105 → 54 km/h in sortie 7, most of the pedal need came with speed, not
+   collective.** Collective rose 0.06 → 0.34 (t = 100–118), which at 0.6 per unit asks ~0.17
+   right pedal. The pedal actually needed ~0.76 more right (arg 0.32 → −0.44), and got there ~15
+   s late. So the fin's falling share of anti-torque is the larger term. LV-3 decided *"No
+   speed-scheduled pedal trim"* (user: *"this can be done with the control law from vertical speed
+   and yaw"*), and this amendment keeps that until sortie 10 (U30).
+7. **The drift hold made the left yaw worse.** In the same window, bank went **left** to −8°
+   while `r_d` asked +6.7 °/s right. With λ at 0.4–0.6, the drift hold `(1 − λ) × k_drift_hold ×
+   (−v_g_r)` saw the nose yawed left of the track as a sideways (right) drift, and banked left
+   against it. The track then followed the nose. Holding the nose (item 3) removes the false
+   drift; the drift hold itself is not changed.
+8. **`aoss` is not used anywhere below.** It read 21° in steady straight flight with the ball
+   centred (sortie 7, t = 95), and 6 → 21° in sortie 9. User: not trustworthy.
+9. **Constants checked (widened rule).** Grepped `flight_profile.lua` and `flight_control.lua`
+   for collective, pedal, yaw, break and speed-band constants. Reused: `break_collective_drop_frac`
+   and its speed schedule, `break_release` and its band/lead, `k_pedal_from_collective_rate`,
+   `k_yaw_rate_i`, `k_yaw_damp`/`yaw_damp_max`, `lambda_hover_kmh`/`lambda_forward_kmh`,
+   `turn_settle_deg_s`, `t_roll`. New: the stick coefficient and its speed breakpoints, the
+   high-speed pedal coefficient and its breakpoints, and the yaw-hold band edges. No existing
+   constant governs any of the new ones.
+
+### Design Overview (diagrams)
+
+**Item 1 — collective in a break, before and after.**
+
+```mermaid
+flowchart LR
+  subgraph BEFORE["Before (sortie 6)"]
+    B1["bank goes in"] --> B2["u_c_ff = k_lift_ff*(n_d-1)<br/>collective UP for the bank"]
+    B3["a_u_d released to 0"] --> B4["c_dot = k_c*(0 - a_u)<br/>integrator chases measured a_u"]
+    B2 --> B5["collective"]
+    B4 --> B5
+    B5 -->|"~1.4 s"| B6["nose up / down<br/>(collective->pitch coupling)"]
+    B6 -->|"1 deg ~ 1 m/s at 224 km/h"| B7["sink swings -> a_u swings"]
+    B7 --> B4
+  end
+  subgraph AFTER["After"]
+    A1["break commanded:<br/>snapshot u_c_entry"] --> A2["u_c_hold = u_c_entry - drop(entry IAS) * s_turn<br/>s_turn = |r_ref| / break rate ceiling (shaped, smooth)"]
+    A2 --> A3["collective = blend by w = break_release<br/>w=1: u_c_hold only (no integrator, no lift FF)<br/>w&lt;1: toward the ordinary law (arrest sink)"]
+    A4["terrain / floor / pedal binding"] -->|"w = 0"| A3
+    A5["RPM warning, blade stall,<br/>engine schedule, saturation"] -->|"still cap the rate"| A3
+  end
+```
+
+The loop through the aircraft is cut: nothing in the held collective reads `a_u`, pitch or sink.
+The collective moves twice: down as the roll-in's shaped turn rate builds, and back to
+`u_c_entry` as it winds down on roll-out. After the break clears, the ordinary law resumes from
+there, bumplessly.
+
+**Item 1 — break phases, with who wins.**
+
+```mermaid
+stateDiagram-v2
+  [*] --> ENTRY: break goal (body-layer) -- snapshot u_c_entry, h, IAS
+  ENTRY --> HELD: r_ref builds (s_turn -> 1), drop goes in over ~t_roll
+  HELD --> HELD: collective held; nose dips once; sink accepted
+  HELD --> RECOVERING: break_release < 1 (budget / floor near)
+  RECOVERING --> HELD: margin back
+  HELD --> ROLLOUT: r_ref winds down (s_turn -> 0) -- collective back to u_c_entry
+  RECOVERING --> ROLLOUT
+  ROLLOUT --> ORDINARY: heading in band -- break clears, goal = height reached
+  HELD --> PROTECT: terrain / floor / pedal binding
+  RECOVERING --> PROTECT
+  PROTECT --> ORDINARY: ordinary law, full authority
+  note right of PROTECT: rank 1 limits (RPM, stall, travel) cap every state
+```
+
+**Item 2 — collective → stick and pedal feed-forward (all regimes).**
+
+```mermaid
+flowchart LR
+  U["applied u_c_rate<br/>(after every guard, any cause:<br/>break drop, climb, speed change,<br/>the vertical-channel fix in flight)"] --> P["pedal: d_t_y += k_ped(IAS) * u_c_rate * rotor_dir<br/>0.35 at >= 200 km/h (sortie 9)<br/>0.6 below slow edge (LV-1; sortie 10 slot)"]
+  U --> S["stick: d_t_p -= k_stick(IAS) * u_c_rate<br/>0 below 120, 0.3 at 210 km/h (sortie 9), cap 0.4"]
+  U -. "not built (trigger on card)" .-> R["roll: lagged ~1 s"]
+  P --> TY["t_y integrator (pedal)<br/>ball / yaw loops trim the rest"]
+  S --> TP["t_p integrator (stick)<br/>attitude loop trims the rest"]
+  P --> HR["pedal_hover_ref nudge<br/>(same helper, same value)"]
+```
+
+**Item 3 — pedal channel while slowing, before and after.**
+
+```mermaid
+flowchart TB
+  subgraph PEDAL["d_t_y (pedal integrator)"]
+    BALL["lambda * k_ball * ball<br/>(ball blind here)"]
+    YAW["w_yaw * k_yaw_rate_i * (-yaw_e)<br/>yaw_e = psi_dot - rate the bank explains<br/>integrated = P on unexplained heading = 'hold the nose'"]
+    FF["collective FF (item 2) = 'pedal in with the collective'"]
+  end
+  W0["before: w_yaw = 1 - lambda<br/>0 above 80 km/h, ~0.5 at 55"] -.-> YAW
+  W1["after: w_yaw = (1-lambda) + lambda * band(IAS) * holding<br/>band = 1 below 100 km/h, 0 above 130<br/>holding = no commanded heading change, no turn/held bank/break"] --> YAW
+  BANK["heading -> bank loop (unchanged)<br/>owns the track"] -->|"bank-implied rate is 'explained':<br/>pedal never counters it"| YAW
+```
+
+**Ownership (unchanged boundaries).** Body-layer decides *that* a break, climb, speed or heading
+happens (goals on the wire). Aircraft-layer `flight_control.lua` owns every number in this
+amendment: the entry snapshot, the hold, the feed-forwards, the yaw-hold weight. `flight_profile.lua`
+holds every constant. No new wire field, no body-layer change.
+
+### A. Set-and-hold break collective (item 1)
+
+- **Snapshot at entry.** New state field `break_entry_u_c`, set from `state.u_c` in
+  `law_apply_goal` in the same branch, on the same condition, as `break_entry_h_m`/
+  `break_entry_ias_kmh` (`goal.turn_rate_deg_s ~= nil`). **Exception: a break commanded while a
+  break is already active carries `break_entry_u_c` forward**, because `state.u_c` is already
+  lowered then and re-snapshotting it would stack a second drop. (`break_entry_h_m` re-snapshots
+  today. That is existing behaviour and is not changed here.)
+- **Drop.** `break_drop` keeps its formula (entry IAS speed schedule). Profile changes:
+  `break_collective_drop_frac` 0.25 → **0.55** (sortie 9 mean, inside the user's 20–30 % of
+  travel = 0.4–0.6); `break_drop_speed_high_kmh` 180 → **220** (sortie 9 entries were 222–229).
+  `break_drop_speed_low_kmh` 110 and `break_drop_speed_scale_min` 0.5 are unchanged (user: *"about
+  half"* at 100–120 km/h). Result: 0.275 at ≤150 km/h, 0.40 at 190, 0.55 at ≥220. The comment is
+  corrected to say "command units, 2.0 = full travel".
+- **Shape over the turn.** `s_turn = clamp(|r_ref| / break_rate_ceiling, 0, 1)`. `r_ref` is the
+  break shaper's own critically-damped reference, and `break_rate_ceiling` is the ceiling the
+  heading step already computes for a break. `r_ref` ramps in over ~`t_roll` (2 s) and winds down
+  as the heading goal nears. It never reads measured bank or heading error, so the sortie-6 swing
+  in `r_d`/`phi_d` cannot reach the collective. `u_c_hold = clamp(u_c_entry − break_drop × s_turn,
+  −1, 1)`. The pilot's drop took 0.5–3 s (sortie 9), which matches.
+- **Hold weight.** `w_hold = break_release`, and **0 whenever `terrain_binding`, `floor_binding`
+  or `pedal_binding`** (rank 1 and 2 before the routine manoeuvre). The collective candidate
+  becomes `w_hold × u_c_hold + (1 − w_hold) × (ordinary candidate)`. The ordinary candidate is
+  today's (`u_c_ff_total + u_c_i + c_dot_nominal × dt`, with D.2's blended `a_u_d`), so at
+  `w_hold = 0` the law is **bit-identical to today**. At `w_hold = 1` neither the integrator nor
+  the lift feed-forward contributes. `u_c_i` is still backed out of the applied `u_c` every
+  frame, so it never winds up and every hand-over is bumpless.
+- **Every guard still applies** to the blended rate: RPM-warning ease, blade-stall cap, the
+  engine-RPM schedule, the ±1 anti-windup, the output rate limit. The shortfall routing
+  (`effective_shortfall = shortfall × (1 − break_release)`) and `recovery_phi_scale` are
+  unchanged.
+- **Roll-out.** As `s_turn` falls the drop comes out, so the collective returns to `u_c_entry`
+  while the bank comes off. That is what the pilot does (sortie 9 went back to 0.5–0.6, slightly
+  above entry). The break clears when the heading is in band, as today. Then the ordinary law,
+  with Decision 29 REVISED's goal (height reached), arrests the remaining sink. How briskly it does
+  so is U29.
+- **D.2 stays.** `a_u_d` is still blended by `break_release`. It now matters only in the
+  `(1 − w_hold)` share: near the budget it is what arrests the sink.
+
+### B. Collective → stick and pedal feed-forward (item 2)
+
+- **Pedal: schedule the existing term.** `k_pedal_from_collective_rate` keeps its value (0.6) as
+  the **slow** coefficient, below `collective_coupling_slow_kmh`. New `k_pedal_from_collective_
+  rate_fast` = **0.35** at and above `collective_coupling_fast_kmh` = **200** (sortie 9, both
+  directions). Linear between them. `collective_coupling_slow_kmh` = **100 — slot, to be sized from
+  the slow-flight reference, sortie 10** (first cut: the user's band top). One helper,
+  `law_pedal_from_collective(ias_kmh, profile)`, is read at **both** existing sites (`d_t_y` and
+  the `pedal_hover_ref` nudge). Same `measured.collective_enabled` guard.
+- **Stick: new term, same shape, into the pitch integrator.** `d_t_p += −k_stick(IAS) ×
+  u_c_rate`, with law-domain pitch positive = aft (collective up → stick forward). `k_stick(IAS) =
+  k_stick_from_collective × clamp((IAS − stick_coupling_zero_kmh) / (stick_coupling_ref_kmh −
+  stick_coupling_zero_kmh), 0, stick_coupling_max_scale)`. First cut: `k_stick_from_collective` =
+  **0.3** at `stick_coupling_ref_kmh` = **210** (sortie 9 acceleration, the cleanest case).
+  `stick_coupling_zero_kmh` = **120**, chosen so that 150 km/h gets 1/3 of the 210 value, to match
+  the measured 3× pitch coupling between 150 and 227 km/h. `stick_coupling_max_scale` = **1.33**
+  (≤0.4, under the 0.4–0.5 break upper bound). Added inside `d_t_p` *before* `t_p`'s anti-windup
+  check, as the pedal term is in `d_t_y`, so a saturated stick does not wind up. Same
+  `collective_enabled` guard. The attitude loop then trims whatever the coupling really needs, so a
+  wrong-sized feed-forward costs a slower settle, never a standing error.
+- **Why rate into the integrator and not a value overlay:** the pilot's stick and pedal stay where
+  they were moved, because the new collective needs a new trim. Folding `k × u_c_rate` into the
+  integrator gives exactly `k × Δu_c`, **self-bounded by collective travel** (≤ 2k). This is not the
+  unbounded rate-bias class `debug-2026-11-27.md` removed (that integrated a demand for as long as
+  it lasted).
+- **Roll: not built.** At the law's own collective rates the late left roll is a slow disturbance
+  the bank loop catches. **Trigger to build it** (as a ~1 s-lagged `t_r` term of the same shape):
+  card block D or E shows a bank excursion > 5° during a collective-only move. Note for the
+  asymmetry: collective down rolls right, so in a right break the drop adds to the roll-in, and in
+  a left break it opposes it. Watch the right break's bank overshoot on the card.
+- **Expected break asymmetry, by design:** the drop's pedal feed-forward gives ~0.19 left pedal
+  (0.35 × 0.55). In a right break that subtracts from the turn's right pedal; in a left break it
+  adds. Sortie 9's pilot pedal was 0.2 right (right break) against 0.7 left (left break), the same
+  pattern.
+- **Non-finite IAS.** `ias_kmh` is `measured.ias_mps × 3.6` with no finite check at that local
+  today. Both schedules check `law_is_finite(ias_kmh)`. A NaN/inf IAS yields **coefficient 0** (no
+  feed-forward, the "missing" path; ball, yaw and attitude loops still act), never a plausible
+  default.
+
+### C. Hold the nose while slowing (item 3)
+
+- **(a) Pedal in with the collective:** B's pedal term. In this band the slow coefficient applies,
+  and that is the sortie-10 slot. **A speed-driven anti-torque feed-forward is not built** (finding
+  6, U30).
+- **(b) Hold the nose: widen the existing hover yaw-rate integral's weight; no new loop.** Today
+  `d_t_y` has `(1 − λ) × k_yaw_rate_i × (−yaw_e)`. Integrated into `t_y`, that already *is* a
+  proportional pedal on the heading change the bank does not explain. That is "hold the nose on a
+  point and correct as soon as it moves", but it is zero above 80 km/h and about half strength at
+  55. The weight becomes:
+  `w_yaw = (1 − λ) + λ × band(IAS) × holding`, where
+  - `band(IAS)` = 1 at or below `yaw_hold_full_kmh` = **100** (the user's band top), falling
+    linearly to 0 at `yaw_hold_off_kmh` = **130** (first cut, a 30 km/h fade). Above 130 the
+    forward-flight pedal is exactly today's. A non-finite IAS → `band` = 0.
+  - `holding` = 1 only while the law holds a heading. That means no commanded heading change
+    (`|r_ref| < turn_settle_deg_s`; this reads the **shaper reference**, not `r_d`, which includes
+    the track-error term and was +6.7 °/s exactly when the hold was needed), no `turn_mode`, no
+    `bank_hold_deg`, and no active break. In any commanded turn, `w_yaw` falls back to `1 − λ`, as
+    today.
+  - **Gain: `k_yaw_rate_i` reused (0.03 per degree of unexplained heading), as a first cut.** If
+    the sortie-7 toy-plant replay (Tests) cannot hold the nose within 5° with it, a separate
+    `k_yaw_hold` is added. **Slot: to be sized from the slow-flight reference, sortie 10.**
+    `k_yaw_damp` (the D term on the same error) is unchanged.
+- **Why it does not fight the heading → bank loop.** The two loops act on different errors. The
+  bank loop owns the *track*: `r_d` from `psi_ref − psi`, turned into bank. The pedal holds only
+  the *unexplained* yaw, `yaw_e = psi_dot − (rate the measured bank explains)` above λ = 1. Any
+  turn the bank produces is "explained", so the pedal never counters it. In any steady state
+  `yaw_e` is a rate that must be zero anyway, so the ball integrator and this integral share one
+  equilibrium and cannot settle crossed. LV-3's finding-2 reasoning (*"a pedal loop on heading
+  would fight the bank"*) is about a loop on `psi_ref − psi`, which this is not. Its remaining
+  risk is a standing bias in the bank-implied rate in a climbing or descending turn, and the
+  `holding` gate removes that case.
+
+### D. Toy plant — from sortie 9's numbers (closes BL-B145's "unmeasured" and BL-B146's plant gap)
+
+A shared `_COUPLED_FLIGHT_PLANT_LUA`, extending `_TORQUE_COUPLING_LUA` (not a third torque
+stand-in). Every coefficient below names its sortie-9 source and is a fit, not a model:
+
+| effect | plant term | from |
+|---|---|---|
+| collective → yaw | `−K_TQ × (u_c − u_c_trim)`, **symmetric**, replacing today's `max(0, u_c)`, which gave lowering the collective no yaw at all | 150 km/h probe, −10.6 °/s at 2.5 s for Δ0.9 |
+| pedal → yaw | `K_PEDAL_TAIL` set so `K_TQ / K_PEDAL_TAIL` = 0.35 at 210 km/h | accel/decel balance |
+| collective → pitch | pitch acceleration `K_CP(V) × Δu_c`, through a first-order lag τ ≈ 0.7 s; `K_CP` ~6–8 °/s² per unit at 150 km/h, ~20 at 227, linear in V between | 150/227 km/h probes (+10 °/s at 1.6 s; +31 °/s at 2 s) |
+| pitch → vertical speed | `w += V × sin(Δθ)` path, plus collective lift | sortie 6: 1° ≈ 1 m/s at 62 m/s |
+| collective → roll | roll acceleration `−K_CR(V) × Δu_c` after a 1 s delay; ~12 °/s² per unit at 150, ~5 at 227 | probes, roll −18 / −8 °/s |
+| fin anti-torque falling with speed | yaw disturbance growing as IAS falls below ~110 km/h, sized so the shipped law reproduces sortie 7's ~20° drift over 13 s | sortie 7, t = 100–118 |
+
+**Gate before any law change:** the shipped law, in this plant, must reproduce **sortie 6's
+right-break ringing** (pitch ±8° or more, ≥3 cycles, period 3–6 s at 224 km/h) and **sortie 7's
+slowing drift** (≥15° of left nose movement). If it cannot, the plant cannot prove the fix: stop
+and report, do not tune the plant until the law looks good. The two older stand-ins
+(`_SORTIE_TWO_REPLAY_DRIVER`'s ramped disturbance, `TestAmendmentProductionValuesTogether`'s
+ball-only coupling) stay as they are, as already flagged.
+
+### Tuning constants (`flight_profile.lua`; Lua-edited data, no loader bounds outside body-layer — each comment names its source and sane range, and the law clamps the derived quantity)
+
+| constant | value | source |
+|---|---|---|
+| `break_collective_drop_frac` | 0.25 → **0.55** (command units) | sortie 9 mean (0.39, 0.73); user 20–30 % of travel = 0.4–0.6; range 0–0.8 |
+| `break_drop_speed_high_kmh` | 180 → **220** | sortie 9 entry speeds |
+| `k_pedal_from_collective_rate` | 0.6, unchanged, now the slow end | LV-1 row 4; **sortie 10 slot** |
+| `k_pedal_from_collective_rate_fast` | **0.35** | sortie 9, 205–240 km/h, both directions |
+| `collective_coupling_slow_kmh` / `_fast_kmh` | **100** / **200** | 100: **sortie 10 slot**; 200: sortie 9 |
+| `k_stick_from_collective` | **0.3** | sortie 9 acceleration, 207 km/h |
+| `stick_coupling_ref_kmh` / `_zero_kmh` | **210** / **120** | 210: sortie 9; 120: fit to the 3× pitch coupling 150 → 227 |
+| `stick_coupling_max_scale` | **1.33** (k ≤ 0.4) | below sortie 9's break upper bound 0.4–0.5 |
+| `yaw_hold_full_kmh` / `yaw_hold_off_kmh` | **100** / **130** | 100: user's band; 130: first cut; **sortie 10 slot** |
+
+### Co-moving Fields
+
+Trigger: the break's entry fields are written by an external goal (the break command) and cleared
+by internal logic. Built by grepping every site of `break_entry_h_m` in `flight_control.lua`
+(lines ~705, ~736/745, ~1025, ~2596 at `5c80b4b6`).
+
+| Field | Written by | Transition / site | Must hold true after |
+|---|---|---|---|
+| `break_entry_u_c` | external (break goal) | `law_apply_goal` heading branch, `turn_rate_deg_s ~= nil`, **no break active** | `= state.u_c` |
+| `break_entry_u_c` | external (break goal) | same branch, **break already active** | carried forward unchanged (no stacked drop) |
+| `break_entry_u_c` | external (ordinary heading goal) | heading branch, `turn_rate_deg_s == nil` | `nil`, with `break_entry_h_m`/`_ias_kmh` |
+| `break_entry_u_c` | external (continuous turn) | `goal.turn` branch | `nil` |
+| `break_entry_u_c` | internal | `law_init_at_take` construction | `nil` |
+| `break_entry_u_c` | internal (decide) | settle clear (heading in band) | `nil`, the same frame `rate_override_deg_s` clears |
+| `u_c_i` | internal | every frame, hold or not | `= u_c − u_c_ff_total` (bumpless hand-back from the hold) |
+| `t_y` / `t_p` | internal | every frame | the feed-forward is inside `d_t_*`, before the anti-windup check |
+
+`w_hold`, `s_turn`, `u_c_hold` and `w_yaw` are derived every frame and never stored. Their
+`dbg_*` copies are trace-only.
+
+### Implementation plan (one batch; **sequenced after the vertical-channel debugger's fix lands on the branch**)
+
+1. **Plant first (D).** Build the coupled plant, then show the sortie-6 ringing and the sortie-7
+   drift red against the shipped law. Gate as stated.
+2. **Item 1 (A).** Add the entry snapshot, the hold blend and the profile changes. Add trace
+   fields `dbg_break_hold_w`, `dbg_u_c_hold` and `dbg_s_turn` to `format_trace_line`.
+3. **Item 2 (B).** Add the pedal schedule helper at both sites and the stick term. Add trace field
+   `dbg_stick_ff_rate`.
+4. **Item 3 (C).** Widen the `w_yaw` weight. Add trace field `dbg_w_yaw`. Size `k_yaw_rate_i` /
+   `k_yaw_hold` against the replay, and leave the sortie-10 slots marked in the profile comments.
+5. Run the toy-plant suite and the aircraft-layer checks, then write the card.
+
+### Tests (`aircraft-layer/tests/test_flight_control_law.py`, real-Lua toy plant)
+
+- **Item 1:**
+  - `TestBreakCollectiveSetAndHold`: right break at 224 km/h in the coupled plant. Collective
+    drops by `break_drop` and then varies by ≤ 0.05 while held. Pitch shows one swing: ≤ 2
+    excursions beyond ±3° about `theta_d`, amplitude ≤ 8° (the pilot's accepted nose drop). Sink
+    ≤ 13 m/s. Collective returns within 0.05 of `u_c_entry` by roll-out end. Red on the shipped
+    law (step 1), green after.
+  - `test_rebreak_mid_break_does_not_stack_the_drop`.
+  - `test_hold_weight_zero_is_bit_identical`: `w_hold = 0` reproduces today's law exactly.
+  - Existing BE6/BE7/terrain-override/floor tests (`TestLV2Rework*`,
+    `TestLV2ReworkRealAircraftNeverCrossesTheFloor`) must stay green. Add one where the hold yields
+    to `floor_binding` mid-break and the floor is never crossed.
+- **Right/left symmetry** (`TestBreakSymmetryUnderTorquePlant`): right and left breaks at
+  225 km/h, same entry, under the coupled plant with yaw and roll coupling on. Pitch-swing
+  amplitude ratio right/left ≤ 1.5 (sortie 6 was ~3), peak sink within 2 m/s, peak sideslip proxy
+  (`yaw rate − bank-implied rate`) within 1.5×. The expected pedal asymmetry (B) is asserted in
+  its direction, not suppressed.
+- **Item 2:**
+  - Direct state: `Δt_y = 0.35 × Δu_c` at 210 km/h and `0.6 × Δu_c` at 90 km/h. `Δt_p = −0.3 ×
+    Δu_c` at 210, 0 at 110, 0.4 cap at 250.
+  - `pedal_hover_ref` nudge reads the same value.
+  - `collective_enabled = false` → neither term.
+  - NaN IAS → both 0.
+  - Coupled plant, collective step +0.5 at 210 km/h, constant goals: peak pitch excursion ≤ half
+    of the `k_stick = 0` comparison row, and heading excursion ≤ 3°.
+- **Item 3:**
+  - `TestSlowingHoldsTheNose`: sortie-7 replay (decel 105 → 55 km/h, heading held, the
+    fin-anti-torque disturbance and collective torque on). Nose within 5° of the start heading and
+    yaw rate within 1.5 °/s. The shipped law drifts ≥ 15° (red).
+  - `test_yaw_hold_off_in_commanded_turn`: a 30° heading change at 90 km/h gives `w_yaw = 1 − λ`
+    and pedal identical to today.
+  - `test_yaw_hold_off_above_band`: at 200 km/h, pedal is bit-identical to today.
+  - `test_climbing_turn_no_crossed_controls`: at 90 km/h, `t_y` does not wind against the ball.
+
+### Flight card blocks (branch `feature/bl16-lift-vector-law`; SAU per the built M4 sequence; read the new `dbg_*` trace fields)
+
+| block | flown | pass looks like (sortie 9 / 7 as the yardstick) |
+|---|---|---|
+| A | right then left break, ~225 km/h, ≥ 300 m AGL | collective visibly down at roll-in and **still** while banked; one slow nose dip ≤ ~8°; sink ≤ ~13 m/s; collective back up on roll-out; no wobble either way |
+| B | right then left break, ~150 km/h | about half the drop; same calm pitch |
+| C | right break entered at ~70 m AGL | the hold gives way: collective comes up early, turn eases, never below the floor |
+| D | at ~210 km/h: "climb 100", then "descend 100", speed unchanged | nose within ±3°, heading within ±3°, bank within ±5° (the roll-term trigger) |
+| E | 200 → 230 → 200 km/h | the same three bounds |
+| F | straight, heading held, 110 → 50 → 30 km/h | the nose stays within ±5° of its start heading; no left yaw building (sortie 7 drifted ~20°) |
+| G | at ~90 km/h, heading change of 30° | a smooth turn, ball centred, no pedal fighting the bank |
+| H | after each break: height lost from roll-out to level | number for U29 (sortie 9's pilot: ~50 m, ~7.5 s) |
+
+### Risks & Unknowns
+
+- **Vertical-channel debugger in parallel** (`debug-2026-11-30-vertical-overshoot.md`, to come).
+  It edits the same collective block (`c_dot_nominal`/`u_c_ff_total`, ~L2085–2160). Merge order:
+  that fix first, then this. Compatibility: at `w_hold = 1` the hold does not read `k_collective`
+  or any new feed-forward, so the fix cannot disturb the held break. Everything at `w_hold < 1`
+  and after the break inherits the fixed ordinary law, which is intended. Item 2 keys on the
+  applied `u_c_rate`, so a faster collective automatically brings proportionally more stick and
+  pedal. If that fix speeds collective up materially, item 2 matters *more*, and card block D is
+  where that shows.
+- **The plant is a fit, not a model.** Coefficients come from one reference flight with SAU off,
+  flown in a "bit wobbly" way (user). The step-1 gate (reproduce the flown defects first) is the
+  guard. Proof is the card, `#needs-flight`.
+- **Stick coefficient evidence is thin and confounded** (finding 4). It is set at the clean case's
+  0.3 and capped at 0.4. The attitude loop trims any error, so the failure mode is "less help",
+  not a new disturbance.
+- **`u_c_entry` assumes the break starts from roughly level flight.** A break called mid-climb
+  holds `climb collective − drop`. That is acceptable: the release budget and the floor still
+  protect.
+- **Post-roll-out sink arrest runs at the routine cap.** That is ~1.0 m/s² at 200+ km/h,
+  reasoned not measured: ~13 s and ~85 m from −12 m/s, against the pilot's ~7.5 s and ~50 m. The
+  vertical fix may change this. Card block H measures it, and U29 decides.
+- **Speed-driven anti-torque need** (finding 6) is only partly answered by the yaw hold, which
+  reacts after the nose moves. U30 waits for sortie 10.
+- **Second-order effect:** with the collective no longer regulated through the break, the M3
+  terrain look-ahead and floor become the *only* vertical feedback during a released break. They
+  already override (D.2) and now also zero `w_hold`. Any future manoeuvre class (an attack run's
+  dive?) inherits a ready "set and hold, protective overrides" pattern instead of a third
+  collective regime.
+
+### Decisions Requiring User Input
+
+- **U29: After a break rolls out sinking ~12 m/s, how briskly should he level off?** Recommend:
+  **measure first** (card block H), then decide between the routine arrest (reasoned ~85 m) and
+  the pilot's (~1.7 m/s², ~50 m, from sortie 9, treated as part of the break and bounded below
+  `protective_accel_cap_mps2`). Why: the parallel vertical fix changes the routine number, so
+  deciding now would decide against a number about to move.
+- **U30: Add a speed-driven anti-torque pedal feed-forward (more right pedal as speed falls,
+  independent of collective)?** This would revise LV-3's *"No speed-scheduled pedal trim"*.
+  Recommend: **decide after sortie 10**. Why: sortie 7 suggests ~0.6 of the ~0.76 pedal need came
+  with speed rather than collective, but that was Petrovich's flight, not the pilot's. The yaw
+  hold built now may be enough. The reference will show what the pilot's feet do with speed alone.
