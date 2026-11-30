@@ -747,3 +747,46 @@ So:
 - **SAU buttons:** press, hold 0.5 s, release. Once per channel per take and per hand-back; no
   repeats.
 
+
+## Fly it like the pilot: break collective, collective coupling, yaw while slowing (2026-11-30)
+
+Sources: `docs/acceptance/2026-11-30-sortie-feedback.md`, sorties 6–9. Sortie 9 is a reference
+flight the user hand-flew to show the technique (user, verbatim: *"Reference logs of me hand
+flying"*, *"break turns left and right as I'd fly them"*).
+
+**What the aircraft does** (sortie 9, collective alone, stick and pedals held): raising the
+collective yaws the nose left at once, pitches it up (about three times as hard at 227 km/h as at
+150), and rolls left about 1 s later. Lowering it does the mirror image.
+
+**How the pilot flies it** (sortie 9):
+- **Break:** collective **lowered** at roll-in (by ~0.4–0.7 at ~225 km/h) and **held** through the
+  turn. The nose is allowed to drop ~8° and the sink to reach ~12 m/s. Collective goes back up on
+  roll-out. One slow pitch swing, no wobble.
+- **Any collective change at speed:** stick and pedal go in **with** it. About 0.3 forward stick
+  and 0.35 right pedal per unit collective up at ~210 km/h; the reverse coming down.
+
+**Yaw while slowing from 100 to 50 km/h**, the main loop's question and the user's answer,
+verbatim:
+
+> In the Mi-24P, when you slow from 100 to 50 km/h and the nose wants to go left, how do you fly
+> it? ->
+>
+> * a) Feed right pedal in together with the collective as you slow, before the nose moves. <- this
+>   preemptively
+> * b) Hold the nose on a point with your feet and correct as soon as it moves. <- this reactively to
+>   correct
+
+So both: a **feed-forward** (pedal with the collective, ahead of the drift) and a **feedback**
+(heading held with the feet when the nose moves anyway). Today's law has neither in that speed
+band: the ball-centring integrator plus a weak yaw-rate damper (`debug-2026-11-30-s7.md`, defect 2).
+
+**Main loop's proposals, put to the user with the reference reading (2026-11-30):**
+1. **Break:** lower the collective at roll-in (more at higher speed) and hold it. No chasing sink
+   while banked; the floor and the break height-loss budget still protect. Restore on roll-out.
+2. **Every collective move at speed:** stick forward and pedal right go in at the same moment,
+   sized from the reference (more stick at higher speed); the reverse coming down.
+3. **Slowing from 100 to 50 km/h:** pedal goes in with the collective (as 2), plus the feet hold
+   the nose on its heading.
+
+The user answered 3 explicitly (above). Proposals 1 and 2 restate what the user demonstrated in the
+reference flight; the user did not object to them, but answered only 3 in words.
