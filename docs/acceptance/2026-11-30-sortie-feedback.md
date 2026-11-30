@@ -509,3 +509,8 @@ Main-loop reading:
 - "Overshot to ~40 m AGL" is ambiguous: 40 m below 300, or down to 40 m AGL. Asked.
 - L: settles on altitude; the right yaw at level-off remains (design batch item 4, pedal slope).
 
+**Answer on the descent overshoot (user, verbatim):** *"all the to 40 m above ground, when target was
+300 m AGL. I no longer have the logs and I could not reproduce it. Subsequent flight did get
+arrested around 300 m with not bad overshoot. Let's file this as single occurence and come back if
+it happens again. Ignore if it does not."* Filed as `[[BL-B148]]` (watch item, deferred).
+
