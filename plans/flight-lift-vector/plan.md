@@ -6688,6 +6688,15 @@ flown over flat ground or water so terrain following cannot confuse them. Block 
   loses AGL until protection takes over at the floor clearance.
 - **Radar AGL over forest** moves the HOLD/FOLLOW tests by the canopy height where the radar reads
   the canopy. Unmeasured, as in M3.
+- **U38 is the first tolerance on a protective trigger itself** (added 2026-12-01 at the plan
+  check's request). Ground avoidance now ignores a point standing no more than 10 % of `F_eff`
+  above the ground beneath: 5 m at 50 m, 4 m at "altitude 40", 3 m at "altitude 30". At or below
+  50 m `F_eff` is the goal itself, so this is the least margin anywhere in the envelope, and the
+  tolerance is a fixed fraction of a small number. Its demand, once it fires, is unchanged (clear
+  by the full `F_eff`), and it stays a pure terrain-elevation test, never the goal. Accepted by the
+  user's *"10% also for the floor, temporarily"*. What would show it is wrong: a dip below 90 % of
+  a low set AGL over small relief on card block H. `floor_relief_deadband_frac = 0` restores the
+  M3 trigger bit for bit.
 - **The step-1 assumptions.** If step 1 did less than the table says, parts of this batch rest on
   unbounded values. Stage 0 exists for that.
 - **Unverified:** every first-cut constant; `aoss` reading 9–10° in settled flight (diagnosis, not
