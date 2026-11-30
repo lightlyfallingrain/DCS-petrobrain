@@ -5768,6 +5768,22 @@ frame and never stored. Their `dbg_*` copies are trace-only.
   overrides" pattern, and every future vertical goal at speed inherits the kick-then-settle
   collective instead of a third regime.
 
+#### Plan-check resolution (main loop, 2026-11-30)
+
+*Main-loop addition, not the architect's text.* `alignment.md`, "Plan check — 2026-11-30 — Fly it
+like the pilot", finding 1: `alt_accel_cap` is one local read by the routine shaper **and** by the
+protective triggers (`floor_binding`'s `stopping_margin_m`, `terrain_binding`'s
+`a_ref_terrain_capped`). Raising it to 2.0 m/s² at speed (U31) would make both protective triggers
+fire later, closer to the ground, in exactly the 200–280 km/h band. **Resolution: decouple.** U31's
+speed-scheduled cap applies to the routine shaper only (`a_ref_h`'s clamp and the item-4
+feed-forward's reference). The floor and terrain **triggers** keep the unscheduled
+`alt_accel_cap_mps2 × schedule_g` they use today, so protection fires no later than it does now
+("Sane values, always": protective before routine). Test: a sustained descent toward the floor at
+~250 km/h with U31 active engages `floor_binding` at the same height as with U31 off. Card: block E
+adds a descent of ≥ 150 m at ~250 km/h ending near ~100 m AGL (`floor_binding` must not fire
+late). Finding 2 (the F-addendum's full-right-pedal claims) is for the implementer to confirm in
+code and test, as the F-addendum already says.
+
 ### Decisions Requiring User Input
 
 **Answered 2026-11-30.** Reviewed as the throwaway artifact
