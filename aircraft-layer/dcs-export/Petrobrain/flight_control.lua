@@ -346,6 +346,14 @@ local FC_LIMIT_BOUNDS = {
 -- is owed/unmeasured against -- not duplicated here. `GRAVITY_MPS2`
 -- stays a plain local (physics, not a tunable gain).
 local GRAVITY_MPS2 = 9.81
+-- Debug 2026-11-30 (sortie 12, Cause B): the smallest vertical lift
+-- component, as a fraction of g, the tilt feed-forwards may divide by
+-- (`law_tilt_ff_up`). First cut, from the diagnosis: 0.7 g, i.e. a
+-- vertical demand of at most -0.3 g -- the same number as `profile.
+-- a_u_d_down_max_g`, so inside `law_update` this floor never binds on
+-- its own; it is the guard for every other caller (the take path reads
+-- MEASURED acceleration) and for any future unbounded demand.
+local TILT_FF_MIN_UP_G = 0.7
 
 -- "Fly it like the pilot" (2026-11-30), section C(a) -- the speed-
 -- feed-forward's own glitch bound: a per-step blended-speed change past
@@ -662,12 +670,77 @@ end
 -- vertical component only (no gravity in it, the estimator's own `a_u`
 -- -- gravity is added back here, once, which is what makes `g + a_u`
 -- the lift vector's own vertical component).
+--
+-- Debug 2026-11-30 (sortie 12, Cause B, `plans/flight-lift-vector/
+-- debug-2026-11-30-s12.md`; "sane values, always"): the denominator
+-- `g + a_u` is floored at `TILT_FF_MIN_UP_G` of g. Unfloored, a large
+-- negative `a_u` (sortie 12: -7 m/s^2) amplified both tilt feed-
+-- forwards 3.5x, and the form is 0/0 or flips sign at/through -1 g.
+-- `law_tilt_ff_up` is that floored vertical component, shared by both.
+-- A non-finite `a_u` reads as level flight (1 g up), never propagated.
+local function law_tilt_ff_up(a_u)
+    if not law_is_finite(a_u) then
+        return GRAVITY_MPS2
+    end
+    return GRAVITY_MPS2 + math.max(a_u, -(1.0 - TILT_FF_MIN_UP_G) * GRAVITY_MPS2)
+end
+
 local function law_phi_ff_deg(a_r, a_u)
-    return math.deg(math.atan(a_r / (GRAVITY_MPS2 + a_u)))
+    return math.deg(math.atan(a_r / law_tilt_ff_up(a_u)))
 end
 
 local function law_theta_ff_deg(a_f, a_u, c_theta)
-    return -c_theta * math.deg(math.atan(a_f / (GRAVITY_MPS2 + a_u)))
+    return -c_theta * math.deg(math.atan(a_f / law_tilt_ff_up(a_u)))
+end
+
+-- Debug 2026-11-30 (sortie 12, Cause B) -- the largest bank TARGET
+-- (`phi_d`) the law may ask for. Built only from the plan's existing
+-- numbers: the bank limit in force -- `limits.max_turn_bank_deg` in
+-- ordinary flight, `profile.break_max_bank_deg` in a break (never
+-- below the ordinary limit), and never below a held bank's own
+-- magnitude (`bank_hold_deg`, a take mid-turn holds THAT bank) -- plus
+-- the trim's own bound, `profile.phi_i_bound_deg`.
+--
+-- The allowance is there on purpose. The shapers cap the turn RATE at
+-- the bank limit, but the heading-tracking term rides on top, so a
+-- turn flown as designed asks for a few degrees more than the limit
+-- (an ordinary 90 deg heading change peaks at 22.8 deg against a 20
+-- deg limit, pinned by `TestLV2BreakShaperBandwidth`; sortie 6's
+-- breaks peaked at 49 deg against 40). Clamping at the bare limit
+-- would change turns and breaks that passed. This bound is for the
+-- runaway case, not for shaping a turn.
+local function law_bank_target_limit_deg(state, limits, profile, is_break)
+    local limit = limits.max_turn_bank_deg
+    if is_break then
+        limit = math.max(limit, profile.break_max_bank_deg)
+    end
+    if law_is_finite(state.bank_hold_deg) then
+        limit = math.max(limit, math.abs(state.bank_hold_deg))
+    end
+    return limit + profile.phi_i_bound_deg
+end
+
+-- Debug 2026-11-30 (sortie 12, issue 6) -- how much the slip ball may
+-- drive the pedals, from the MEASURED load factor: 1 at/above `ball_
+-- load_full_g`, 0 at/below `ball_load_zero_g`, linear between. The
+-- ball is lateral over normal specific force; unloaded it saturates
+-- and means nothing (sortie 12: ball 0.99 at 0.03 g added +0.40 right
+-- pedal into a right yaw). Missing accelerations read as 1 g (today's
+-- behaviour); a non-finite one reads as "unknown", weight 1.
+local function law_ball_weight(measured, profile)
+    local a_f = measured.a_f or 0.0
+    local a_r = measured.a_r or 0.0
+    local a_u = measured.a_u or 0.0
+    if not (law_is_finite(a_f) and law_is_finite(a_r) and law_is_finite(a_u)) then
+        return 1.0
+    end
+    local span = profile.ball_load_full_g - profile.ball_load_zero_g
+    if span <= 0.0 then
+        return 1.0
+    end
+    local up = GRAVITY_MPS2 + a_u
+    local n = math.sqrt(a_f * a_f + a_r * a_r + up * up) / GRAVITY_MPS2
+    return law_clamp((n - profile.ball_load_zero_g) / span, 0.0, 1.0)
 end
 
 -- `n_d` -- the lift length (in g) the acceleration `(a_f, a_r, a_u)`
@@ -1059,7 +1132,10 @@ local function law_init_at_take(measured, limits, command, seed, profile)
     -- pedal term is lambda-weighted (it reads nothing near hover,
     -- finding 1).
     local ball_at_take = measured.ball or profile.ball_centre
-    local t_y_p_at_take = lambda_at_take * profile.k_ball_pedal_p * (ball_at_take - profile.ball_centre)
+    -- Debug 2026-11-30 (sortie 12, issue 6): load-factor weighted, the
+    -- same factor `law_outputs` applies, so the take stays bit-exact.
+    local t_y_p_at_take = lambda_at_take * law_ball_weight(measured, profile)
+        * profile.k_ball_pedal_p * (ball_at_take - profile.ball_centre)
     -- "psi replaces -ang.y as the turn rate the shapers ... read"
     -- (section A) -- seeds the turn-rate reference from the Euler yaw
     -- rate when the estimator has it, falling back to the body rate
@@ -1847,11 +1923,30 @@ local function law_update(state, dt, measured, limits, profile)
     -- acceleration the real aircraft cannot produce.
     local terrain_binding = false
     if w_floor ~= nil then
-        local a_ref_terrain_capped = law_clamp((w_floor - state.w_ref) / dt, -alt_accel_cap, alt_accel_cap)
-        if a_ref_terrain_capped > a_ref_final then
-            a_ref_final = law_clamp(
-                (w_floor - state.w_ref) / dt,
-                -profile.protective_accel_cap_mps2, profile.protective_accel_cap_mps2)
+        -- Debug 2026-11-30 (sortie 12, Cause A, `plans/flight-lift-
+        -- vector/debug-2026-11-30-s12.md`): `w_floor` is a LOWER bound
+        -- on vertical speed, so this branch may only ever RAISE the
+        -- demand. After U31 the routine shaper clamps at `alt_accel_
+        -- cap_routine` (up to 2.0) while this trigger stayed on `alt_
+        -- accel_cap` (1.0): over ordinary ground (`w_floor` about
+        -- -200 m/s) the capped terrain side was -1.0, "above" any
+        -- routine descent or level-off demand past -1.0, and the
+        -- branch then installed the uncapped demand TOWARD `w_floor`
+        -- (-5 m/s^2 down to -12 m/s) -- a floor turned pull-down.
+        -- Two changes: (1) both sides of the trigger are on the SAME
+        -- unscheduled cap, which makes it exactly the pre-U31 trigger
+        -- (`clamp(clamp(x, routine), cap) == clamp(x, cap)`), so a
+        -- routine demand alone can never set it off and protection
+        -- fires no later than before U31; (2) the installed demand is
+        -- `max`-ed against the current one, so no cap arrangement can
+        -- make this branch lower it again.
+        local a_ref_terrain = law_clamp(
+            (w_floor - state.w_ref) / dt,
+            -profile.protective_accel_cap_mps2, profile.protective_accel_cap_mps2)
+        if law_clamp(a_ref_terrain, -alt_accel_cap, alt_accel_cap)
+            > law_clamp(a_ref_final, -alt_accel_cap, alt_accel_cap)
+        then
+            a_ref_final = math.max(a_ref_final, a_ref_terrain)
             terrain_binding = true
         end
     end
@@ -2063,7 +2158,15 @@ local function law_update(state, dt, measured, limits, profile)
     local collective_was_capped = state.u_c >= 0.999 or (state.dbg_shortfall or 0.0) > 0.0
     local collective_was_floored = state.u_c <= -0.999
     if collective_was_capped then
-        next_state.w_ref = math.min(next_state.w_ref, measured.w_mps + profile.w_ref_lead_max_mps)
+        -- Debug 2026-11-30 (sortie 12, issue 6): the governor exists
+        -- to stop a CLIMBING reference running ahead of what the power
+        -- can deliver. Its bound is floored at 0, so it can lower a
+        -- climbing reference to level at most and leaves a level or
+        -- descending one alone -- it used to follow a falling aircraft
+        -- down (`w_ref` -12 -> -19.5 while sinking 21 m/s), asking for
+        -- MORE sink in the middle of an upset.
+        next_state.w_ref = math.min(
+            next_state.w_ref, math.max(measured.w_mps + profile.w_ref_lead_max_mps, 0.0))
     elseif collective_was_floored then
         next_state.w_ref = math.max(next_state.w_ref, measured.w_mps - profile.w_ref_lead_max_mps)
     end
@@ -2322,6 +2425,17 @@ local function law_update(state, dt, measured, limits, profile)
     else
         a_u_d = a_u_d_ordinary
     end
+    -- Debug 2026-11-30 (sortie 12, Cause B; "sane values, always"):
+    -- the vertical demand itself is bounded, whatever produced it.
+    -- Downward at `a_u_d_down_max_g` (0.3 g, the diagnosis's first
+    -- cut): no branch -- routine or protective -- ever NEEDS a large
+    -- negative vertical acceleration, and -6.5 m/s^2 is what dumped
+    -- the collective and pushed the nose over. Upward at `a_u_d_up_
+    -- max_g` (1 g, i.e. 2 g of lift; above every value flown in
+    -- sorties 11-12, max 7.3 m/s^2), so protective demands keep
+    -- `protective_accel_cap_mps2` plus their feedback terms.
+    a_u_d = law_clamp(
+        a_u_d, -profile.a_u_d_down_max_g * GRAVITY_MPS2, profile.a_u_d_up_max_g * GRAVITY_MPS2)
     local a_f_d = a_f_goal_s + profile.k_speed_error * (next_state.v_ref - v_m)
     -- LV-3 amendment, section B: the drift hold -- lateral cyclic
     -- against sideways ground speed near hover (crosswind countering,
@@ -2799,7 +2913,14 @@ local function law_update(state, dt, measured, limits, profile)
         next_state.theta_i = law_clamp(
             state.theta_i + d_theta_i * dt, profile.theta_min_deg, profile.theta_max_deg)
     end
-    next_state.phi_d = phi_ff + next_state.phi_i
+    -- Debug 2026-11-30 (sortie 12, Cause B; "sane values, always"):
+    -- the bank target is bounded (`law_bank_target_limit_deg`). It had
+    -- no clamp at all and reached -67 deg from a routine altitude
+    -- command.
+    next_state.phi_d = law_clamp(
+        phi_ff + next_state.phi_i,
+        -law_bank_target_limit_deg(state, limits, profile, is_break),
+        law_bank_target_limit_deg(state, limits, profile, is_break))
     -- `theta_i` alone is bounded to [theta_min_deg, theta_max_deg]
     -- above; `delta_theta_ff` is not (it is a feed-forward from `a_f_d`,
     -- which `k_speed_error`'s own tracking-error term can push well
@@ -2918,7 +3039,12 @@ local function law_update(state, dt, measured, limits, profile)
     end
     next_state.dbg_w_yaw = w_yaw
     local ball = measured.ball or profile.ball_centre
-    local d_t_y = lambda * profile.k_ball_pedal * (ball - profile.ball_centre)
+    -- Debug 2026-11-30 (sortie 12, issue 6): the ball's I and P shares
+    -- are both weighted by measured load factor (`law_ball_weight`).
+    -- Kept on `next_state` (trace field `ball_w`) rather than a local.
+    next_state.dbg_ball_weight = law_ball_weight(measured, profile)
+    local d_t_y = lambda * next_state.dbg_ball_weight * profile.k_ball_pedal
+            * (ball - profile.ball_centre)
         + w_yaw * profile.k_yaw_rate_i * (-yaw_e)
     -- "Fly it like the pilot" (2026-11-30), section C(a) -- the law's
     -- own blended speed, differenced per frame (never filtered), in the
@@ -2992,7 +3118,8 @@ local function law_update(state, dt, measured, limits, profile)
     -- value where hover is stable"; it freezes once a heading change
     -- starts, moved only by the torque feed-forward lead, so the band
     -- never cuts the pedal lead on collective.
-    local t_y_p_now = lambda * profile.k_ball_pedal_p * (ball - profile.ball_centre)
+    local t_y_p_now = lambda * next_state.dbg_ball_weight * profile.k_ball_pedal_p
+        * (ball - profile.ball_centre)
     local pedal_output_now = next_state.t_y + t_y_p_now
         + next_state.turn_coord_pedal + next_state.yaw_damp_pedal
     -- Low-speed yaw authority amendment, section B -- cached for NEXT
@@ -3019,6 +3146,11 @@ local function law_update(state, dt, measured, limits, profile)
     -- every frame the same way `measured_v_t_mps` is, from the local
     -- already computed above (B).
     next_state.measured_ias_kmh = ias_kmh
+    -- Debug 2026-11-30 (sortie 12, "Instrumentation"): trace-only, never
+    -- read by any `law_*` function. Measured AGL and measured load
+    -- factor (lift length, in g).
+    next_state.dbg_h_m = measured.h_m
+    next_state.dbg_n_meas = law_lift_length_g(a_f, a_r, a_u)
 
     -- Status-feed `in_band_*` (A9's only consumers this stage: the
     -- status field, and M4's own settle test). A held bank has no
@@ -3138,7 +3270,10 @@ local function law_outputs(state, measured, profile)
     -- LV-3 amendment, section D -- lambda-weighted, same as `law_
     -- update`'s own `d_t_y` ball share.
     local ball = measured.ball or profile.ball_centre
-    local t_y_p = lambda * profile.k_ball_pedal_p * (ball - profile.ball_centre)
+    -- Debug 2026-11-30 (sortie 12, issue 6): load-factor weighted, same
+    -- as `law_update`'s own `t_y_p_now` and the take seed.
+    local t_y_p = lambda * law_ball_weight(measured, profile) * profile.k_ball_pedal_p
+        * (ball - profile.ball_centre)
     local pedal_sum = state.t_y + t_y_p + (state.turn_coord_pedal or 0.0) + (state.yaw_damp_pedal or 0.0)
     -- LV-3 amendment, section E (corrected 2026-11-28) -- the hover
     -- pedal band binds only while a commanded heading change is
@@ -4155,7 +4290,12 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         -- keeps working. Items 1, 2/C(a), 3(b), 4 respectively.
         .. "break_hold_w=%s u_c_hold=%s s_turn=%s s_h=%s one_way=%s "
         .. "stick_ff_rate=%s pedal_speed_ff=%s w_yaw=%s "
-        .. "vff_target=%s u_c_vff=%s vff_gate=%s",
+        .. "vff_target=%s u_c_vff=%s vff_gate=%s "
+        -- Debug 2026-11-30 (sortie 12) -- appended at the END again:
+        -- measured AGL, the protective terrain flag (Cause A had to be
+        -- inferred from four side effects), measured load factor and
+        -- the ball's load-factor weight.
+        .. "h_m=%s terrain_binding=%s n_meas=%s ball_w=%s",
         t, est.v.n, est.v.u, est.v.e, est.a.f, est.a.r, est.a.u, est.v_g, est.v_g_f, est.v_g_r,
         est.euler.phi_dot, est.euler.theta_dot, est.euler.psi_dot, est.ball, est.lambda,
         tostring(raw.vec_n), tostring(raw.vec_u), tostring(raw.vec_e),
@@ -4197,7 +4337,9 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         tostring(l.dbg_break_hold_w), tostring(l.dbg_u_c_hold), tostring(l.dbg_s_turn),
         tostring(l.dbg_s_h), tostring(l.dbg_one_way),
         tostring(l.dbg_stick_ff_rate), tostring(l.dbg_pedal_speed_ff), tostring(l.dbg_w_yaw),
-        tostring(l.dbg_vff_target), tostring(l.dbg_u_c_vff), tostring(l.dbg_vff_gate))
+        tostring(l.dbg_vff_target), tostring(l.dbg_u_c_vff), tostring(l.dbg_vff_gate),
+        tostring(l.dbg_h_m), tostring(l.terrain_binding), tostring(l.dbg_n_meas),
+        tostring(l.dbg_ball_weight))
 end
 
 -- Runs one estimator step (plan, section A). `raw` is `read_estimator_

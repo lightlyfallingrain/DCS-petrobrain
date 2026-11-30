@@ -349,6 +349,14 @@ flight_profile = {
         -- exercises the climb-only limit directly.
         pedal_climb_margin_band_frac = 0.1,
         pedal_truly_pinned_margin_frac = 0.02,
+        -- Debug 2026-11-30 (sortie 12, causes A/B) -- mirrors `flight_
+        -- profile.lua`. Read unconditionally by `law_update`/`law_
+        -- outputs`/`law_init_at_take` (the `a_u_d` bounds and the slip
+        -- ball's load-factor weight).
+        a_u_d_down_max_g = 0.3,
+        a_u_d_up_max_g = 1.0,
+        ball_load_zero_g = 0.5,
+        ball_load_full_g = 0.7,
         rotor_rpm_warning_pct = 88.0,
         collective_ease_rate_near_rpm_warning = -0.3,
         retreating_blade_stall_margin_kmh = 20.0,

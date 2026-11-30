@@ -897,6 +897,36 @@ M.PROFILES["Mi-24P"] = {
     -- (descending) direction.
     protective_w_cap_mps = 12.0,
 
+    -- ---- Debug 2026-11-30 (sortie 12, causes A/B, `plans/flight-lift-
+    -- vector/debug-2026-11-30-s12.md`, "Fix pass (A+B)"; "sane values,
+    -- always") -- bounds on the vertical acceleration demand `a_u_d`
+    -- itself, as fractions of g, whatever branch produced it.
+    --
+    -- Downward: no branch, routine or protective, needs a large
+    -- negative vertical acceleration. Sortie 12 reached -6.5 m/s^2,
+    -- which dumped the collective and (through the tilt feed-forward's
+    -- `1/(g + a_u_d)`) pushed the nose over and banked 67 deg. First
+    -- cut, the diagnosis's own number: 0.3 g. The tilt feed-forward's
+    -- own denominator floor (`TILT_FF_MIN_UP_G`, `flight_control.lua`)
+    -- is the matching 0.7 g.
+    a_u_d_down_max_g = 0.3,
+    -- Upward: 1 g, i.e. 2 g of lift asked of the rotor at most. First
+    -- cut -- a ceiling, not a tuning value: above every `a_u_d` flown
+    -- in sorties 11-12 (max 7.3 m/s^2) and above `protective_accel_
+    -- cap_mps2` (5.0) plus its feedback terms, so no floor or terrain
+    -- arrest is weakened by it.
+    a_u_d_up_max_g = 1.0,
+    -- The slip ball's pedal share (P and I) is weighted by MEASURED
+    -- load factor: none at or below `ball_load_zero_g`, whole at or
+    -- above `ball_load_full_g`, linear between. The ball is lateral
+    -- over normal specific force, so unloaded it saturates and means
+    -- nothing (sortie 12: 0.99 at 0.03 g, +0.40 right pedal into a
+    -- right yaw). First cut: zero at 0.5 g is the diagnosis's number;
+    -- full at 0.7 g is chosen so ordinary flight is untouched (sortie
+    -- 12 parts a/b, no upset: load factor never below 0.68).
+    ball_load_zero_g = 0.5,
+    ball_load_full_g = 0.7,
+
     -- ---- Low-speed yaw authority amendment (2026-11-28,
     -- `plans/flight-lift-vector/plan.md`, "Low-speed yaw authority
     -- amendment") -- the live-corrected pedal ceiling (section A), the

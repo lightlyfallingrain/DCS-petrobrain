@@ -28,6 +28,7 @@ proves the shaper and the wiring. The flights tune.")."""
 
 from __future__ import annotations
 
+import math
 import shutil
 import subprocess
 import tempfile
@@ -308,6 +309,13 @@ local PROFILE = {
     -- profile.lua`'s own shipped defaults.
     pedal_climb_margin_band_frac = 0.1,
     pedal_truly_pinned_margin_frac = 0.02,
+    -- Debug 2026-11-30 (sortie 12, causes A/B) -- the vertical demand's
+    -- own sane bounds and the slip ball's load-factor weighting band.
+    -- Mirrors `flight_profile.lua`'s own shipped defaults.
+    a_u_d_down_max_g = 0.3,
+    a_u_d_up_max_g = 1.0,
+    ball_load_zero_g = 0.5,
+    ball_load_full_g = 0.7,
 }
 """
 
@@ -8671,6 +8679,437 @@ print(string.format("%.9f", engage_off or -1.0))
     # Distinguishing the two caps needs the raw demand to land strictly between 1.0 and 2.0 m/s^2,
     # which `law_terrain_w_floor`'s own distance/time-to-reach formula does not land on without
     # iterating toward a specific terrain point by hand -- not cheap with the existing helpers.
+
+
+# ---------------------------------------------------------------------------
+# Sortie 12 safety fixes, causes A and B (2026-11-30,
+# `plans/flight-lift-vector/debug-2026-11-30-s12.md`, "Fix pass (A+B)").
+# Video game add-on context: Petrobrain is a hobby add-on for the DCS World
+# flight-simulation video game; nothing here touches real hardware.
+# ---------------------------------------------------------------------------
+
+#: Flat ground with a 1 m irregularity ahead (so the protective gate's `t > ground_asl` is
+#: genuinely true and `w_floor` is non-nil, as over any real ground) -- the diagnosis's own
+#: reproduction fixture. `ground_asl` stays 0 because every driver below keeps `asl_m == h_m`.
+_S12_FLAT_TERRAIN_LUA = "{ {300.0, 1.0}, {600.0, 1.0}, {900.0, 1.0} }"
+
+
+class TestSortie12TerrainBranchOnlyRaises:
+    """Cause A. After U31 the routine shaper clamps at `alt_accel_cap_routine` (1.0 -> 2.0
+    between 150 and 200 km/h IAS) while the protective terrain trigger stayed on the unscheduled
+    1.0. Over ordinary ground `w_floor` is hugely negative, so its capped demand (-1.0) read as
+    "above" any routine demand below -1.0 and the branch installed the uncapped demand TOWARD
+    `w_floor`: -5 m/s^2 down to -12 m/s. This is the regression test the fly-like-the-pilot fix
+    round attempted and dropped (`TestFlyLikeThePilotU31DecouplesTriggersFromRoutine`'s trailing
+    comment): it looked for a ridge that separates the two caps, where the defect is on FLAT
+    ground.
+
+    Open loop, like `TestVerticalReferenceBrakingDistanceCeiling`: the aircraft is held on the
+    reference (height, vertical speed and vertical acceleration), so only the reference logic is
+    under test. `collective_enabled = false` switches off the collective -> pedal feed-forward:
+    with no aircraft answering it the open-loop collective wanders to a stop, the pedal follows
+    it to its ceiling, and the pedal-ceiling ease (`pedal_binding`) then freezes `h_ref` -- a
+    fixture artefact, measured, not the law's behaviour in flight. Shipped profile (U31 on)."""
+
+    @staticmethod
+    def _run_altitude_change(
+        *, ias_kmh: float, start_agl_m: float, goal_agl_m: float
+    ) -> dict[str, float | bool]:
+        ias_mps = ias_kmh / 3.6
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+local measured = {_measured(ias_mps=ias_mps, v_t_mps=ias_mps, v_g_f=ias_mps, h_m=start_agl_m, asl_m=start_agl_m)}
+measured.lambda = 1.0
+measured.collective_enabled = false
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.0 }}, {{ heading_deg = 0.0, alt_m = {start_agl_m!r} }}, PROFILE)
+state = flight_control.law_apply_goal(state, {{ alt_m = {goal_agl_m!r}, alt_ref = "agl" }}, LIMITS, PROFILE)
+local bound_steps = 0
+local min_a_u_d = 0.0
+local min_w_ref = 0.0
+for i = 1, 1800 do
+    measured.terrain = {_S12_FLAT_TERRAIN_LUA}
+    state = flight_control.law_update(state, 1.0 / 30.0, measured, LIMITS, PROFILE)
+    if state.terrain_binding then bound_steps = bound_steps + 1 end
+    if state.dbg_a_u_d < min_a_u_d then min_a_u_d = state.dbg_a_u_d end
+    if state.w_ref < min_w_ref then min_w_ref = state.w_ref end
+    measured.h_m = state.h_ref
+    measured.asl_m = state.h_ref
+    measured.w_mps = state.w_ref
+    measured.a_u = state.dbg_a_u_d
+end
+print(bound_steps)
+print(string.format("%.9f", min_a_u_d))
+print(string.format("%.9f", min_w_ref))
+print(string.format("%.9f", state.h_ref))
+print(tostring(state.dbg_terrain_w_floor ~= nil))
+"""
+        lines = _run(driver)
+        return {
+            "bound_steps": int(lines[0]),
+            "min_a_u_d": float(lines[1]),
+            "min_w_ref": float(lines[2]),
+            "final_h": float(lines[3]),
+            "w_floor_present": lines[4] == "true",
+        }
+
+    @staticmethod
+    def _routine_cap(ias_kmh: float) -> float:
+        """The shipped U31 schedule: 1.0 at <= 150 km/h, 2.0 at >= 200, linear between."""
+        return 1.0 + min(max((ias_kmh - 150.0) / 50.0, 0.0), 1.0)
+
+    @pytest.mark.parametrize("ias_kmh", [140.0, 149.0, 151.0, 175.0, 200.0, 250.0])
+    def test_routine_descent_over_flat_ground_never_engages_the_terrain_branch(
+        self, ias_kmh: float
+    ) -> None:
+        """300 -> 200 m AGL. The diagnosis reproduced the defect at 151/175/200/250 (frame 1,
+        `a_u_d` -7.9, `w_ref` -9.5 after 3 s) and not at 140/149 (controls, green before too)."""
+        result = self._run_altitude_change(
+            ias_kmh=ias_kmh, start_agl_m=300.0, goal_agl_m=200.0
+        )
+        # The look-ahead did see the ground (non-nil `w_floor`), so "never bound" is not vacuous.
+        assert result["w_floor_present"] is True
+        assert result["bound_steps"] == 0
+        # Never harder than the routine cap (plus the open loop's one-frame feedback crumbs).
+        assert float(result["min_a_u_d"]) >= -self._routine_cap(ias_kmh) - 0.1
+        assert abs(float(result["final_h"]) - 200.0) < 1.0
+
+    @pytest.mark.parametrize("ias_kmh", [151.0, 200.0, 250.0])
+    def test_climb_level_off_over_flat_ground_never_engages_the_terrain_branch(
+        self, ias_kmh: float
+    ) -> None:
+        """200 -> 300 m AGL: the BRAKING half of the level-off is a negative routine demand
+        that reaches the routine cap too (s12b t = 47.5, `a_u_d` -6.1, `h_ref` snapped)."""
+        result = self._run_altitude_change(
+            ias_kmh=ias_kmh, start_agl_m=200.0, goal_agl_m=300.0
+        )
+        assert result["w_floor_present"] is True
+        assert result["bound_steps"] == 0
+        assert float(result["min_a_u_d"]) >= -self._routine_cap(ias_kmh) - 0.1
+        # The reference never descends in a climb's own level-off.
+        assert float(result["min_w_ref"]) >= -0.05
+        assert abs(float(result["final_h"]) - 300.0) < 1.0
+
+    @pytest.mark.parametrize("ias_kmh", [151.0, 200.0, 250.0])
+    def test_a_real_upslope_still_engages_it_during_a_routine_descent(
+        self, ias_kmh: float
+    ) -> None:
+        """Protective needs keep their rank: mid-descent (reference already sinking, routine
+        demand at its cap), a ridge 120 m above the ground beneath, 400 m ahead, must still bind
+        and RAISE the demand past the routine cap, up to the protective one."""
+        ias_mps = ias_kmh / 3.6
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+local measured = {_measured(ias_mps=ias_mps, v_t_mps=ias_mps, v_g_f=ias_mps, h_m=100.0, asl_m=100.0, w_mps=-3.0)}
+measured.lambda = 1.0
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.0 }}, {{ heading_deg = 0.0, alt_m = 100.0 }}, PROFILE)
+state = flight_control.law_apply_goal(state, {{ alt_m = 60.0, alt_ref = "agl" }}, LIMITS, PROFILE)
+state.w_ref = -3.0
+measured.terrain = {{ {{400.0, 120.0}} }}
+local next_state = flight_control.law_update(state, 1.0 / 30.0, measured, LIMITS, PROFILE)
+print(tostring(next_state.terrain_binding))
+print(string.format("%.9f", (next_state.w_ref - state.w_ref) * 30.0))
+print(string.format("%.9f", next_state.dbg_terrain_w_floor))
+"""
+        lines = _run(driver)
+        assert lines[0] == "true"
+        # `protective_accel_cap_mps2` (5.0), upward -- not the routine cap, and not downward.
+        assert abs(float(lines[1]) - 5.0) < 1e-6
+        assert float(lines[2]) > 0.0
+
+
+class TestSortie12SaneVerticalDemandAndTilt:
+    """Cause B, one test per bound. `_PROFILE` (the test profile) unless stated."""
+
+    def test_a_u_d_is_bounded_both_ways(self) -> None:
+        """A ballooning aircraft (+30 m/s against a level reference) used to produce `a_u_d`
+        of -9 m/s^2 (0.08 g of lift asked for); now bounded at -0.3 g. Upward, a 40 m/s sink
+        far from the floor is bounded at +1 g."""
+        driver = f"""
+local function a_u_d_for(w_mps)
+    local measured = {_measured(h_m=5000.0, asl_m=5000.0)}
+    local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, {{ heading_deg = 0.0, alt_m = 5000.0 }}, PROFILE)
+    measured.w_mps = w_mps
+    return flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE).dbg_a_u_d
+end
+print(string.format("%.9f", a_u_d_for(30.0)))
+print(string.format("%.9f", a_u_d_for(-40.0)))
+print(string.format("%.9f", a_u_d_for(2.0)))
+"""
+        down, up, small = (float(x) for x in _run(driver))
+        assert abs(down - (-0.3 * 9.81)) < 1e-6
+        assert abs(up - 9.81) < 1e-6
+        # An ordinary demand is untouched: k_vs_error (0.3) * (0 - 2).
+        assert abs(small - (-0.6)) < 0.05
+
+    def test_tilt_feedforward_denominator_is_floored_at_the_take(self) -> None:
+        """The helpers' own floor, reached through the take path (which feeds them MEASURED
+        acceleration, so `law_update`'s `a_u_d` bound does not cover it). At exactly -1 g with
+        no lateral acceleration the unfloored form is 0/0: a NaN bank trim. At -7 m/s^2 it
+        amplified the feed-forward 3.5x."""
+        driver = f"""
+local function phi_i_for(a_r, a_u)
+    local measured = {_measured()}
+    measured.a_r = a_r
+    measured.a_u = a_u
+    local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+    return state.phi_i
+end
+local at_minus_g = phi_i_for(0.0, -9.81)
+print(tostring(at_minus_g == at_minus_g))
+print(string.format("%.9f", phi_i_for(1.24, -7.0)))
+print(string.format("%.9f", phi_i_for(1.24, 0.0)))
+"""
+        lines = _run(driver)
+        assert lines[0] == "true"  # finite, not NaN
+        floored = -math.degrees(math.atan(1.24 / (0.7 * 9.81)))
+        assert abs(float(lines[1]) - floored) < 1e-6
+        # 1 g is untouched.
+        assert abs(float(lines[2]) - (-math.degrees(math.atan(1.24 / 9.81)))) < 1e-6
+
+    @staticmethod
+    def _phi_d_after_heading_upset(setup: str) -> float:
+        """One step with the nose 120 deg off the heading reference: the tracking term asks for
+        36 deg/s, i.e. a 70 deg bank target unless something bounds it."""
+        driver = f"""
+local measured = {_measured()}
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, {{ heading_deg = 0.0 }}, PROFILE)
+{setup}
+measured.psi_deg = 240.0
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(string.format("%.9f", next_state.phi_d))
+"""
+        return float(_run(driver)[0])
+
+    def test_bank_target_is_clamped_in_ordinary_flight(self) -> None:
+        """`LIMITS.max_turn_bank_deg` (20) + `PROFILE.phi_i_bound_deg` (8). Was 69.6."""
+        phi_d = self._phi_d_after_heading_upset("")
+        assert abs(phi_d - 28.0) < 1e-6
+
+    def test_bank_target_in_a_break_is_clamped_to_the_break_bank(self) -> None:
+        """`PROFILE.break_max_bank_deg` (30 in the test profile) + 8: wider than the ordinary
+        bound, so a break keeps its own bank. Was 69.7."""
+        phi_d = self._phi_d_after_heading_upset(
+            "state = flight_control.law_apply_goal(state, "
+            "{ heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)"
+        )
+        assert abs(abs(phi_d) - 38.0) < 1e-6
+
+    def test_a_held_bank_past_the_limit_is_not_clamped_down(self) -> None:
+        """A take mid-turn at 45 deg holds THAT bank (`bank_hold_deg`); the clamp must not pull
+        it to 28. Green before and after -- a guard on the clamp's own scope."""
+        driver = f"""
+local measured = {_measured(bank_deg=45.0)}
+measured.a_r = 9.81  -- the lateral acceleration a steady 45 deg bank has (g * tan 45)
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+print(tostring(state.bank_hold_deg))
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(string.format("%.9f", next_state.phi_d))
+"""
+        lines = _run(driver)
+        assert float(lines[0]) == 45.0
+        assert abs(float(lines[1]) - 45.0) < 1e-3
+
+
+class TestSortie12BallWeightedByLoadFactor:
+    """Issue 6, item 3: at 0.03 g the ball read 0.99 and its P and I terms added +0.40 right
+    pedal into a right yaw. Unloaded, the ball says nothing; its pedal share goes to zero at or
+    below `ball_load_zero_g` (0.5) and is whole at or above `ball_load_full_g` (0.7)."""
+
+    @staticmethod
+    def _pedal_and_integrator(*, a_u: float, ball: float) -> tuple[float, float]:
+        driver = f"""
+local measured = {_measured()}
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0.1, collective = 0.2 }}, {{ heading_deg = 0.0 }}, PROFILE)
+measured.a_u = {a_u!r}
+measured.ball = {ball!r}
+state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+local outputs = flight_control.law_outputs(state, measured, PROFILE)
+print(string.format("%.9f", outputs.pedals))
+print(string.format("%.9f", state.t_y))
+"""
+        pedal, t_y = (float(x) for x in _run(driver))
+        return pedal, t_y
+
+    def test_a_saturated_ball_at_near_zero_g_moves_nothing(self) -> None:
+        saturated = self._pedal_and_integrator(a_u=-9.5, ball=0.99)
+        centred = self._pedal_and_integrator(a_u=-9.5, ball=0.03)
+        assert abs(saturated[0] - centred[0]) < 1e-9
+        assert abs(saturated[1] - centred[1]) < 1e-9
+
+    def test_the_ball_keeps_full_authority_at_one_g(self) -> None:
+        """Green before and after -- the weighting must not touch loaded flight."""
+        saturated = self._pedal_and_integrator(a_u=0.0, ball=0.99)
+        centred = self._pedal_and_integrator(a_u=0.0, ball=0.03)
+        # k_ball_pedal_p (0.3) * 0.96 proportional, plus one step of the integral.
+        assert saturated[0] - centred[0] > 0.28
+        assert saturated[1] - centred[1] > 0.01
+
+    def test_the_take_stays_bit_exact_unloaded(self) -> None:
+        """The take seed backs out the same weighted P term `law_outputs` adds back."""
+        driver = f"""
+local measured = {_measured()}
+measured.a_u = -6.0
+measured.ball = 0.99
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0.1, collective = 0.2 }}, nil, PROFILE)
+print(string.format("%.12f", flight_control.law_outputs(state, measured, PROFILE).pedals))
+"""
+        assert abs(float(_run(driver)[0]) - 0.1) < 1e-9
+
+
+class TestSortie12GovernorOnlyLowersAClimbingReference:
+    """Issue 6, item 4: with the collective reported capped, `w_ref <= w + lead` followed a
+    falling aircraft down (`w_ref` -12 -> -19.5 at a 21 m/s sink)."""
+
+    @staticmethod
+    def _w_ref_after_one_capped_step(*, w_ref: float, w_mps: float) -> float:
+        """The altitude goal is 1000 m away in the reference's own direction, so the routine
+        braking-distance ceiling (44 m/s there) is not what bounds `w_ref`."""
+        goal_agl_m = 3000.0 if w_ref > 0.0 else 1000.0
+        driver = f"""
+local measured = {_measured(h_m=2000.0, asl_m=2000.0)}
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, {{ heading_deg = 0.0, alt_m = 2000.0 }}, PROFILE)
+state = flight_control.law_apply_goal(state, {{ alt_m = {goal_agl_m!r}, alt_ref = "agl" }}, LIMITS, PROFILE)
+state.u_c = 1.0
+state.w_ref = {w_ref!r}
+measured.w_mps = {w_mps!r}
+print(string.format("%.9f", flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE).w_ref))
+"""
+        return float(_run(driver)[0])
+
+    def test_a_descending_reference_is_not_dragged_down_with_a_falling_aircraft(
+        self,
+    ) -> None:
+        after = self._w_ref_after_one_capped_step(w_ref=-10.0, w_mps=-21.0)
+        # One step of the shaper's own demand at most (alt_accel_cap 1.0 * 0.05), not -19.
+        assert after >= -10.0 - 0.05 - 1e-9
+
+    def test_a_climbing_reference_over_a_falling_aircraft_is_lowered_to_level_only(
+        self,
+    ) -> None:
+        after = self._w_ref_after_one_capped_step(w_ref=6.0, w_mps=-21.0)
+        assert abs(after) < 1e-9
+
+    def test_a_climbing_reference_is_still_held_within_the_lead(self) -> None:
+        """Green before and after -- the governor's own job (M3 section C) is unchanged."""
+        after = self._w_ref_after_one_capped_step(w_ref=8.0, w_mps=2.0)
+        assert abs(after - 4.0) < 1e-9  # w + w_ref_lead_max_mps (2.0)
+
+
+class TestSortie12GoalReversalReplay:
+    """The sortie-12 loss of control, reconstructed (s12c t = 474): climbing to 500 m at
+    171 km/h, almost there, goal 300. Shipped profile, flat ground.
+
+    **The toy plant is deliberately simple and qualitative** (user direction): vertical
+    acceleration from collective with a linear damping term (sized so minimum collective sinks
+    ~14 m/s, as s12b measured), pitch and bank as plain rate responses to the stick, turn rate
+    from bank, constant airspeed, no slip-ball model (the ball has its own tests above). It
+    shows direction and rough size only. What it is asked to show: the law no longer COMMANDS
+    the upset -- no protective pull-down, bounded vertical demand, bounded bank and pitch
+    targets, lift kept on the rotor, and a descent that converges instead of running away.
+
+    A small speed surplus (goal 180 at 171) and a 5 deg heading gust at the reversal give the
+    two tilt feed-forwards something to amplify, as the real flight had (`a_f_d` 0.96)."""
+
+    @staticmethod
+    def _replay() -> dict[str, float]:
+        ias_mps = 171.0 / 3.6
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+local G = 9.81
+local measured = {_measured(ias_mps=ias_mps, v_t_mps=ias_mps, v_g_f=ias_mps, h_m=300.0, asl_m=300.0)}
+measured.lambda = 1.0
+measured.ball = PROFILE.ball_centre
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.0 }}, {{ heading_deg = 0.0, alt_m = 300.0, speed_kmh = 180.0 }}, PROFILE)
+state = flight_control.law_apply_goal(state, {{ alt_m = 500.0, alt_ref = "agl" }}, LIMITS, PROFILE)
+local dt = 1.0 / 30.0
+local plant_gain, plant_damping = 4.2, 0.3
+local reversed_at = nil
+local bound_steps = 0
+local min_a_u_d, max_abs_phi_d, min_theta_d = 0.0, 0.0, 0.0
+local min_n, max_abs_bank, min_pitch, min_h, max_sink = 1.0, 0.0, 0.0, 1e9, 0.0
+local w_at_reversal = 0.0
+for i = 1, 30 * 150 do
+    measured.terrain = {_S12_FLAT_TERRAIN_LUA}
+    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
+    local out = flight_control.law_outputs(state, measured, PROFILE)
+    local a_u = math.max(plant_gain * out.collective - plant_damping * measured.w_mps, -G)
+    measured.w_mps = measured.w_mps + a_u * dt
+    measured.h_m = measured.h_m + measured.w_mps * dt
+    measured.asl_m = measured.h_m
+    measured.a_u = a_u
+    measured.q_deg_s = 40.0 * out.pitch
+    measured.pitch_deg = measured.pitch_deg + measured.q_deg_s * dt
+    measured.p_deg_s = 60.0 * out.roll
+    measured.bank_deg = measured.bank_deg + measured.p_deg_s * dt
+    measured.a_r = (G + a_u) * math.tan(math.rad(measured.bank_deg))
+    measured.r_deg_s = flight_control.law_turn_rate_at_bank(measured.bank_deg, measured.v_t_mps)
+    measured.psi_deg = (measured.psi_deg + measured.r_deg_s * dt) % 360.0
+    if reversed_at == nil and measured.h_m >= 496.0 then
+        state = flight_control.law_apply_goal(state, {{ alt_m = 300.0, alt_ref = "agl" }}, LIMITS, PROFILE)
+        measured.psi_deg = (measured.psi_deg + 5.0) % 360.0
+        reversed_at = i
+        w_at_reversal = measured.w_mps
+    elseif reversed_at ~= nil then
+        if state.terrain_binding then bound_steps = bound_steps + 1 end
+        min_a_u_d = math.min(min_a_u_d, state.dbg_a_u_d)
+        max_abs_phi_d = math.max(max_abs_phi_d, math.abs(state.phi_d))
+        min_theta_d = math.min(min_theta_d, state.theta_d)
+        min_n = math.min(min_n, flight_control.law_lift_length_g(0.0, measured.a_r, a_u))
+        max_abs_bank = math.max(max_abs_bank, math.abs(measured.bank_deg))
+        min_pitch = math.min(min_pitch, measured.pitch_deg)
+        min_h = math.min(min_h, measured.h_m)
+        max_sink = math.max(max_sink, -measured.w_mps)
+    end
+end
+print(tostring(reversed_at ~= nil))
+print(string.format("%.6f", w_at_reversal))
+print(bound_steps)
+print(string.format("%.6f", min_a_u_d))
+print(string.format("%.6f", max_abs_phi_d))
+print(string.format("%.6f", min_theta_d))
+print(string.format("%.6f", min_n))
+print(string.format("%.6f", max_abs_bank))
+print(string.format("%.6f", min_pitch))
+print(string.format("%.6f", min_h))
+print(string.format("%.6f", max_sink))
+print(string.format("%.6f", measured.h_m))
+"""
+        lines = _run(driver)
+        assert lines[0] == "true", "the climb never reached 496 m -- plant problem"
+        keys = (
+            "w_at_reversal",
+            "bound_steps",
+            "min_a_u_d",
+            "max_abs_phi_d",
+            "min_theta_d",
+            "min_n",
+            "max_abs_bank",
+            "min_pitch",
+            "min_h",
+            "max_sink",
+            "final_h",
+        )
+        return dict(zip(keys, (float(x) for x in lines[1:]), strict=True))
+
+    def test_goal_reversal_near_the_top_of_a_climb_commands_no_upset(self) -> None:
+        r = self._replay()
+        # The scenario is the sortie's: still climbing briskly when the goal reverses.
+        assert r["w_at_reversal"] > 3.0
+        # Cause A: flat ground, so the protective terrain branch never engages.
+        assert r["bound_steps"] == 0
+        # Cause B: the vertical demand, the bank target and the pitch target stay bounded.
+        assert r["min_a_u_d"] >= -0.3 * 9.81 - 1e-6
+        assert r["max_abs_phi_d"] <= 20.0 + 8.0 + 1e-6  # max_turn_bank + phi_i_bound
+        assert r["min_theta_d"] >= -15.0 - 1e-6
+        # Lift stays on the rotor (the sortie: 0.03 g), and the attitude follows the targets.
+        assert r["min_n"] >= 0.6
+        assert r["max_abs_bank"] <= 30.0
+        assert r["min_pitch"] >= -15.0
+        # No runaway: a bounded sink that converges on the new goal. (The routine descent's
+        # own rate and undershoot are step 3's -- only "converges, never near the floor" here.)
+        assert r["max_sink"] <= 16.0
+        assert r["min_h"] >= 200.0
+        assert abs(r["final_h"] - 300.0) <= 30.0  # the +/-10 % pass line
 
 
 def test_file_parses_without_a_lua_interpreter_too() -> None:
