@@ -1866,8 +1866,22 @@ local function law_update(state, dt, measured, limits, profile)
     -- `h_ref` follow measured (avoiding the upslope "sag" U21 was
     -- built to prevent) without also forcing the break-override/`a_u_
     -- d` behaviour that is reserved for genuine ground/floor safety.
+    -- Debug 2026-11-30 (sortie 11): `a_ref_h > 0.0` added to the gate below. Without it, this
+    -- branch's own `math.max` kept re-asserting the full comfort-capped climb every frame the
+    -- routine gate (`t > ground_asl`, independent of margin to the goal) was true -- which, on
+    -- any terrain with continuous relief ahead, stays true through most of an ordinary cruise
+    -- climb, not only during the early approach U21 was built for. That masked the shaper's own
+    -- critically-damped BRAKING phase (`a_ref_h` going negative as `err_h` shrinks relative to
+    -- `w_ref`) every single frame it tried to start, reproducing the sortie-8 overshoot this
+    -- plan already fixed once, from a different gate (`plans/flight-lift-vector/debug-2026-11-30-
+    -- s11.md`). `a_ref_h > 0.0` is exactly "the ordinary shaper itself still wants to climb" --
+    -- true for the whole early-approach case U21's own comment describes ("climbs early for
+    -- genuinely rising ground"), false once the shaper has legitimately begun braking toward the
+    -- goal, which is also the goal case this branch's comparison is `c`/`baseline_asl`-coupled to
+    -- ("a goal altitude is not terrain", U21's own founding principle, applied here to its
+    -- braking phase too, not only to the gate itself).
     local terrain_routine_binding = false
-    if w_floor_routine ~= nil then
+    if w_floor_routine ~= nil and a_ref_h >= 0.0 then
         local a_ref_routine_capped = law_clamp(
             (w_floor_routine - state.w_ref) / dt, -alt_accel_cap, alt_accel_cap)
         if a_ref_routine_capped > a_ref_final then
@@ -1978,6 +1992,12 @@ local function law_update(state, dt, measured, limits, profile)
     -- its way; those branches already carry their own sane-value
     -- clamps (`protective_w_cap_mps`, the VRS cap, the power governor)
     -- further down, unaffected by this one.
+    --
+    -- Debug 2026-11-30 (sortie 11, `plans/flight-lift-vector/debug-2026-11-30-s11.md`): the root
+    -- cause of the sortie-11 overshoot turned out to be upstream of this ceiling (the routine
+    -- terrain-following branch's own override of `a_ref_final`, fixed at its source just above
+    -- -- `a_ref_h >= 0.0` added to that branch's own gate), not this ceiling's own scoping, which
+    -- is unchanged from the sortie-8 fix.
     if a_ref_is_plain_shaper then
         local w_ref_ceiling = math.sqrt(2.0 * math.max(alt_accel_cap_routine, 1e-6) * math.abs(err_h))
         next_state.w_ref = law_clamp(next_state.w_ref, -w_ref_ceiling, w_ref_ceiling)

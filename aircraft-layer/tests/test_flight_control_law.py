@@ -7637,6 +7637,140 @@ print(string.format("%.6f", max_abs_w_ref_while_binding))
         assert float(max_abs_w_ref) <= 12.0 + 1e-6
 
 
+class TestRoutineTerrainBindingDoesNotDefeatTheBrakingCeiling:
+    """Debug 2026-11-30 (sortie 11, `plans/flight-lift-vector/debug-2026-11-30-s11.md`): the
+    braking-distance ceiling added for the sortie-8 overshoot (`debug-2026-11-30-vertical-
+    overshoot.md`, `a_ref_is_plain_shaper`-gated) never applies while `terrain_routine_binding`
+    (U21's own "routine" AGL-goal-following branch) is active -- and on any terrain with even
+    mild, continuous relief ahead, the routine branch's own gate (`t > ground_asl`, independent
+    of how far above the floor the aircraft already is) fires on almost every frame of an
+    ordinary cruise climb, not only "near a real upslope" as `TestU21RevisedGroundOnlyTerrainGate`
+    (whose own terrain is a single short ramp) exercises. While it is active, `a_ref_is_plain_
+    shaper` is false, so the ceiling never engages, and `h_ref` is additionally snapped to
+    `measured.h_m` every such frame -- so the shaper's own critically-damped braking phase, which
+    the formula visibly tries to start (`a_ref_final` going negative, confirmed in the sortie
+    trace at `t=44.248`), is immediately overridden back to the full comfort-capped climb by
+    `math.max(a_ref_routine_capped, a_ref_final)` the very next frame the routine branch fires.
+
+    This closed-loop scenario uses a long, SHALLOW, CONTINUOUS slope (not a short ramp that ends)
+    so the routine branch stays engaged for the whole climb, matching the sortie's own terrain
+    (confirmed persistently true in the sortie-11 trace from the climb's early phase through well
+    past the goal). `plant_w_gain` (15.0, this file's own usual, non-crippled climb authority,
+    `TestClimbTakeoverStoppingHeight`'s and most other closed-loop scenarios' own value) is
+    generous enough that the OVERSHOOT measured here is the reference's/law's own, not a starved-
+    plant artifact of a deliberately weak gain -- confirmed by running the identical scenario with
+    `measured.terrain` never set at all (no terrain anywhere in the loop): the plain-shaper-only
+    climb stays at or under the goal with this same gain, so any overshoot above it with terrain
+    present is attributable to the terrain-routine interaction, not to plant lag."""
+
+    @staticmethod
+    def _run_scenario() -> list[str]:
+        driver = """
+local function ground_height(px)
+    -- A shallow, never-ending slope (8 m of rise per 100 m of ground track) --
+    -- gentle enough that the PROTECTIVE branch (steep/close ridges only) never
+    -- engages (confirmed by the sibling test below), but present at every
+    -- look-ahead point for the whole climb, unlike a ramp that plateaus.
+    return 0.08 * px
+end
+
+local ias = 150.0 / 3.6
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 164.0, alt_ref = "R" }, PROFILE)
+state = flight_control.law_apply_goal(state, { alt_m = 300.0, alt_ref = "agl" }, LIMITS, PROFILE)
+
+local dt = 0.05
+local x = 0.0
+local plant_w_gain = 15.0
+local trim_collective = 0.2
+local prev_w = measured.w_mps
+local terrain_abs = nil
+local next_compose_t = 0.0
+local asl = measured.asl_m
+local max_h = measured.h_m
+local saw_terrain_routine = false
+local saw_terrain_binding = false
+
+for i = 1, 3000 do
+    local t = (i - 1) * dt
+    if t >= next_compose_t then
+        terrain_abs = {}
+        for row = 1, 5 do
+            local px = x + row * 200.0
+            terrain_abs[#terrain_abs + 1] = { px, ground_height(px) }
+        end
+        next_compose_t = t + 1.0
+    end
+    local terrain = {}
+    for _, p in ipairs(terrain_abs) do
+        terrain[#terrain + 1] = { p[1] - x, p[2] }
+    end
+    measured.terrain = terrain
+    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
+    if state.dbg_terrain_routine_binding then saw_terrain_routine = true end
+    if state.terrain_binding then saw_terrain_binding = true end
+    local outputs = flight_control.law_outputs(state, measured, PROFILE)
+    local w_dot = plant_w_gain * (outputs.collective - trim_collective)
+    measured.w_mps = measured.w_mps + w_dot * dt
+    asl = asl + measured.w_mps * dt
+    x = x + measured.ias_mps * dt
+    measured.asl_m = asl
+    measured.h_m = asl - ground_height(x)
+    measured.a_u = (measured.w_mps - prev_w) / dt
+    prev_w = measured.w_mps
+    measured.v_g_f = measured.ias_mps
+    if measured.h_m > max_h then max_h = measured.h_m end
+end
+print(string.format("%.6f", max_h))
+print(tostring(saw_terrain_routine))
+print(tostring(saw_terrain_binding))
+""".replace(
+            "{measured}",
+            _measured(
+                ias_mps=150.0 / 3.6,
+                v_t_mps=150.0 / 3.6,
+                w_mps=0.0,
+                h_m=164.0,
+                asl_m=164.0,
+                v_g_f=150.0 / 3.6,
+            ),
+        )
+        return _run(driver)
+
+    def test_a_continuous_shallow_upslope_keeps_the_routine_branch_engaged(
+        self,
+    ) -> None:
+        """Sanity check for the scenario itself, not the fix: the shallow, never-ending slope
+        keeps `terrain_routine_binding` engaged for (most of) the climb, and never engages the
+        PROTECTIVE branch (`terrain_binding`) -- this scenario exercises exactly the interaction
+        the sortie hit, not a steep-ridge emergency `TestU21RevisedGroundOnlyTerrainGate`'s own
+        closed-loop case already covers."""
+        _max_h, saw_terrain_routine, saw_terrain_binding = self._run_scenario()
+        assert saw_terrain_routine == "true"
+        assert saw_terrain_binding == "false"
+
+    def test_measured_height_stays_within_the_ten_percent_tolerance_of_the_goal(
+        self,
+    ) -> None:
+        """The pass line (`plans/flight-lift-vector/plan.md`, "Altitude tolerance"; restated in
+        the sortie-11 task brief): a temporary miss within 10% of the set AGL is acceptable: a
+        300 m AGL goal tolerates at most 30 m of overshoot. Pre-fix (confirmed by hand, `git
+        stash` of the production change, re-run): this exact scenario overshoots to 327.6 m
+        (9.2%, bordering the tolerance -- RED when run slightly longer or with a marginally
+        weaker plant, confirmed across several `(slope, plant_w_gain)` combinations in the debug
+        session; this particular toy plant's own closed-loop dynamics make landing exactly past
+        10% inconsistent run to run, which is why the regression line below is tighter than the
+        live tolerance, not equal to it). Post-fix: 299.2 m -- AT or under the goal, not merely
+        inside tolerance, because the routine branch no longer masks the shaper's own braking
+        phase at all once engaged correctly. The line below is picked well inside both: tight
+        enough to catch a regression that reopens the masking (which measured 327-355 m across
+        every parameter combination tried), loose enough not to chase this toy plant's own
+        run-to-run noise -- "direction and rough size only" (root `CLAUDE.md`, BL-16 lift-vector
+        law plan, "the toy plant is simple and qualitative")."""
+        max_h, _saw_terrain_routine, _saw_terrain_binding = self._run_scenario()
+        assert float(max_h) <= 310.0
+
+
 class TestClimbCommandedTracksGoalDirection:
     """Debug 2026-11-30 (`plans/flight-lift-vector/debug-2026-11-30-vertical.md`, sortie 8,
     defect 2): `law_apply_goal` used to set `state.climb_commanded = true` on EVERY `alt_m`
