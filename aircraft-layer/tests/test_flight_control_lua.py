@@ -2913,6 +2913,15 @@ end
             assert values[label] != "nil", f"{label} is nil on an active line"
             assert math.isfinite(float(values[label])), label
 
+    def test_every_s12_field_is_filled_once_the_batch_is_built(self) -> None:
+        """Every item that sets a field is built, so none prints `nil` on an active line (a
+        label reading a key the law never writes prints `nil` silently -- `tf_offset` did)."""
+        line = [ln for ln in self._trace_lines() if " mode=active " in ln][-1]
+        values = dict(self._pairs(line))
+        for label in _TRACE_S12_LABELS:
+            assert values[label] != "nil", f"{label} is nil on an active line"
+        assert values["tf_mode"] in ("follow", "hold")
+
 
 def test_file_parses_without_a_lua_interpreter_too() -> None:
     """`luac5.1 -p` sanity, independent of whether a runtime interpreter

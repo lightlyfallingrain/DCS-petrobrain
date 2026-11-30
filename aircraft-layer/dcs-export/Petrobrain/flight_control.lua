@@ -4912,7 +4912,7 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         tostring(l.dbg_sink_wall), tostring(l.dbg_uc_floor),
         tostring(l.dbg_stick_ff_dropped), tostring(l.dbg_speed_i_rate),
         tostring(l.dbg_speed_i_frozen),
-        tostring(l.tf_mode), tostring(l.dbg_tf_offset))
+        tostring(l.tf_mode), tostring(l.tf_offset))
 end
 
 -- Runs one estimator step (plan, section A). `raw` is `read_estimator_
