@@ -788,5 +788,7 @@ band: the ball-centring integrator plus a weak yaw-rate damper (`debug-2026-11-3
 3. **Slowing from 100 to 50 km/h:** pedal goes in with the collective (as 2), plus the feet hold
    the nose on its heading.
 
-The user answered 3 explicitly (above). Proposals 1 and 2 restate what the user demonstrated in the
-reference flight; the user did not object to them, but answered only 3 in words.
+The user answered 3 explicitly (above). **All three confirmed**, user, verbatim (2026-11-30), quoting
+the three proposals back: *"Yes for this. I'll get you slow flight logs, me hand flying, in a
+moment."* The slow-flight reference (100 → 50 km/h and below) is still to come; until then item 3's
+numbers are extrapolated from the 240 → 220 km/h reference.
