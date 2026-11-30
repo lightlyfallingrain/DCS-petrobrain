@@ -2302,3 +2302,139 @@ Interaction check (per amendment, against earlier decisions/mechanisms this one 
 
 None — items 1–5 and the BL-B146/BL-B145 work are all the user's own direction, verbatim, and
 trace cleanly. Finding 1 is a documentation gap, not a decision.
+
+## Plan check — 2026-11-30 — Fly it like the pilot
+
+Context: Petrobrain is a hobby add-on for the DCS World flight-simulation video game. "Collective",
+"pedal", "stick", "break", "torque" and "sink" below are simulated Mi-24P systems in a game;
+nothing here touches real hardware.
+
+**Verdict: CONCERNS**
+
+No goal check is on file for this amendment (the plan says so itself). Reconstructed from the
+plan's own "Goal" paragraph (four items), `explore-notes.md`'s "Fly it like the pilot" and
+"Break-turn answers and combat speed" sections, `docs/acceptance/2026-11-30-sortie-feedback.md`
+sorties 6–10, and `aircraft-layer/research/2026-11-30-pilot-reference-technique.md` — labelled
+**PE1–PE9** below. Checked against the two goal checks the plan names as still governing (BE1–BE10,
+LV-2 rework; E1–E12, low-speed yaw), since this amendment changes their mechanism, not their intent.
+Checked `flight_control.lua` at this tip (`e1bb5a11`) to confirm the amendment's own claims about
+what it is replacing — the overshoot fix (`236a31a7`) and the U31/sane-values chain (U21
+revised/floor protection/sortie-3 fixes) are already on the branch.
+
+| expectation | stage | status |
+|---|---|---|
+| PE1 — break collective set and held, drop shrinks with height to spare | A | met |
+| PE2 — collective movement always drags stick and pedal with it | B | met |
+| PE3 — right pedal leads the falling speed, nose held | C | met |
+| PE4 — climb/descent at speed is a kick then a settle, no "very very slow... oscillating" | D | met, as item D's own behaviour — **but see Finding 1**, which is about a side effect of U31, not item D itself |
+| PE5 — every schedule/test/card spans 200–280 km/h, breaks ≥100 km/h only | A–G, Tuning constants, Tests, Card | met |
+| PE6 — approaches and landings out of scope | not touched anywhere in this amendment | met |
+| PE7 — no escape acceleration after a break | not built; item 2's "roll" is explicitly deferred to a trigger, not escape accel | met |
+| PE8 — full right pedal reachable leaving the hover | F-addendum | met, with a named test (`TestHoverDepartureFullRightPedal`) |
+| PE9 — hover guidelines (trim, turns, slowing, departure) as test/card expectations, no gain change | F | met |
+| BE1/BE6/BE7 (LV-2 rework: collective down and held; floor reaction eases bank+collective together; low entry holds height) | A (`w_hold`, `s_h`, zeroed by `terrain_binding`/`floor_binding`/`pedal_binding`) | met — unchanged mechanism from the prior settled check, now height-scaled |
+| BE8 (roll-out at the height reached) | unaffected; D.2 unchanged | met |
+| E4/E6/E7/E8 (low-speed yaw: pedal leads collective; ease before stop; speed up; hover turn respects margin) | B (λ-blended FF), F-addendum (speed term slowing-only, full pedal reachable) | met, strengthened — F-addendum directly answers the hand-back/departure gap those checks left open |
+
+### Findings
+
+1. **U31's speed-scheduled `alt_accel_cap` is read not only by the routine climb/descent shaper but by `floor_binding`'s and `terrain_binding`'s own trigger formulas — so the amendment's own Risk line ("protective climbs are unchanged") is true for the *value* once triggered and false for *when the trigger fires*.** Lens: world truth (of the law) / the envelope.
+   - **Assumption:** the plan's own Risks text, "U31 changes the routine terrain climb too (it reads the same cap), toward brisker; protective climbs are unchanged" (plan.md, Risks & Unknowns, this section) — read as "U31 only touches the routine path."
+   - **In the sim:** `flight_control.lua` L1193 computes one local, `alt_accel_cap = profile.alt_accel_cap_mps2 * schedule_g` (U31 makes this schedule-and-speed-dependent, reaching `alt_accel_cap_fast_mps2` = 2.0 at ≥200 km/h). That same local feeds `stopping_margin_m = sink_now² / (2 × alt_accel_cap)` (L1588, `floor_binding`'s own trigger) and `a_ref_terrain_capped = clamp((w_floor − state.w_ref)/dt, −alt_accel_cap, alt_accel_cap)` compared against `a_ref_final` (L1646–1648, `terrain_binding`'s own trigger) — both "capped-vs-capped" comparisons, by design (the comment at L1629–1631 says so), that decide **whether** the uncapped, protective branch engages at all. Raising `alt_accel_cap` from 1.0 to 2.0 at speed halves `stopping_margin_m` for a given sink rate and raises the bar `a_ref_terrain_capped` must clear to trip `terrain_binding` — both push the genuinely protective trigger closer to the ground/terrain at exactly the 200–280 km/h band this amendment targets. The amendment's own `a_ref_final` clamp inside each branch (`protective_accel_cap_mps2` = 5.0) is untouched, which is what "protective climbs are unchanged" is true about; the trigger timing is a different thing sharing the same variable, and the plan's sentence does not distinguish them.
+   - **The pilot would see:** at cruise speed, the ground/terrain floor engaging slightly later than it would have before this amendment — assuming the ordinary shaper can now brake at up to 2.0 m/s² when, near the ground at speed, the collective-rate guards (RPM-warning ease, blade-stall cap, engine-RPM schedule) may not actually deliver that. If they can't, the margin by which M3/"needed means needed" promised "never below the floor" (BE4) shrinks without anyone having re-measured it.
+   - **Grounded in:** `flight_control.lua` L1193, L1588, L1646–1648 (read at this tip); plan.md's U31 Tuning-constants row and its Risks line, this section.
+   - **Suggests:** either state explicitly that U31 also moves `floor_binding`/`terrain_binding`'s own trigger point at speed (and re-run the existing floor-never-crossed suite at `alt_accel_cap_fast_mps2` = 2.0, not only at 1.0), or decouple the trigger formulas from the routine-brisk cap (e.g. compare against the *ordinary* `alt_accel_cap_mps2` always, independent of the fast schedule) so a routine-comfort choice cannot move a safety trigger. This is exactly the shape the whole-plan check exists for — each piece (U31 alone; `floor_binding`/`terrain_binding`'s shared-variable trigger, settled weeks earlier) is sound on its own; together, a brisker routine schedule quietly narrows a protective margin nobody re-tested. No card block or test in this amendment exercises `floor_binding`/`terrain_binding`'s trigger near the ground at ≥200 km/h with the fast cap active — blocks A–C all fly with height to spare or at low AGL with no sustained high-speed descent toward the floor.
+
+### Questions for the user
+
+- None yet — Finding 1 is a correctness/completeness question for Architect (whether to re-test the
+  trigger at the new cap or decouple it), not one only the user can answer. Worth naming on the
+  card if the Architect's fix is not landed before the next flight: a sustained descent toward the
+  floor at ≥200 km/h is the case to fly to see whether the later trigger point still holds the
+  floor.
+
+## Whole-plan check — 2026-11-30
+
+Context: Petrobrain is a hobby add-on for the DCS World flight-simulation video game. "Collective",
+"pedal", "floor", "terrain" and "break" below are simulated Mi-24P systems in a game; nothing here
+touches real hardware.
+
+Third whole-plan read (after the two 2026-11-29 checks above), prompted by this amendment being the
+fourth since the last one (U21 revised/sane-values, sortie 3 fixes, BL-B146, Fly it like the
+pilot). Read `plan.md` in full (5802 lines) at this tip (`e1bb5a11`); this check does not repeat
+the two prior whole-plan checks' own findings (Finding 1/2 of the first 2026-11-29 check, already
+closed by "U21 revised, sane-values bound, controllability-first" — confirmed landed and tested at
+this tip) except where this amendment touches the same mechanism again.
+
+**Decisions and mechanisms, in amendment order (continuing the list the first 2026-11-29 whole-plan
+check started):** … → U21 revised/sane-values bound/controllability-first (`protective_accel_cap_mps2`
+5.0, `protective_w_cap_mps` 12.0, ground-avoidance-only `c`, speed-first-then-climb order, graded
+pedal-margin climb scaling) → Sortie 3 fixes (`climb_commanded` scoping, "cannot hold altitude"
+speed-up, two-tier VRS, SAU press/wait/release) → BL-B146 (per-axis anti-windup gate) → **Fly it
+like the pilot** (set-and-hold break collective with height-scaled drop, collective→stick/pedal
+feed-forward, speed-pedal feed-forward + widened yaw-hold, vertical kick-then-settle feed-forward
+with `alt_accel_cap_fast_mps2`/U31, hover guidelines as tests, F-addendum full-right-pedal-on-
+departure).
+
+### Interaction table
+
+| amendment | earlier decision/mechanism it touches | meaning changed? | finding |
+|---|---|---|---|
+| U31 (`alt_accel_cap_fast_mps2`, routine) | `floor_binding`/`terrain_binding`'s own trigger formulas (`stopping_margin_m`, `a_ref_terrain_capped`), settled by "Floor protection — needed means needed" and the sane-values fix | **yes, undisclosed** — a routine-comfort schedule bump moves a protective trigger's own threshold at the same speeds the amendment targets | **1 (above, in the per-amendment check)** |
+| Item 4's vertical feed-forward (`u_c_vff`) | the overshoot fix's `w_ref` braking ceiling (already on branch) and the rank-2 protective gates | no — both read `alt_accel_cap`/`a_ref_is_plain_shaper` consistently and the vff's own gate (`a_ref_is_plain_shaper and not is_break and not collective_was_capped and not collective_was_floored`) matches the ceiling fix's scoping exactly | none — correctly reused, not reinvented |
+| Item 1's break hold (`w_hold`) | Floor protection's `a_u_d = a_u_d_ordinary` when `terrain_binding`/`floor_binding`; low-speed-yaw's `pedal_binding` | no — `w_hold` is explicitly zeroed by all three, matching the settled ranking (protective overrides the break's own attitude manoeuvre) | none — matches the prior settled interaction table row |
+| Item 2's collective→pedal/stick feed-forward | `climb_commanded`'s pedal-margin scaling (sortie-3 fixes) | no — the feed-forward reads `u_c_rate` *after* every guard, including the climb-margin scaling, so a scaled-down climb demands proportionally less feed-forward pedal; no double count | none — consistent by construction |
+| Item 3(a)/(b)'s speed-pedal and yaw-hold widening | low-speed-yaw's pedal-ceiling ease/speed-up (Section B/C) and BL-B146's per-axis anti-windup | no — both feed-forwards enter before each axis's own anti-windup check (BL-B146's fix), and F-addendum makes the speed term slowing-only so it cannot subtract pedal during the departure case low-speed-yaw's F-addendum was written to protect | none — correctly composed |
+| F-addendum (full right pedal reachable) | `hover_pedal_band`, the pedal integrator clamp, `pedal_binding`'s near-ceiling ease | stated, not yet built — the plan requires the implementer to *confirm in code and test* that `hover_pedal_band` binds only during a commanded heading change | **2 (below — a stated requirement, not yet verifiable at this tip; not a design flaw)** |
+
+### Named concepts against their own name
+
+- **"Break hold" (`w_hold`) still takes only the break goal and the three protective flags as
+  input** — no routine goal (altitude, speed, a plain heading change) can set `w_hold` away from 0,
+  confirmed by the Co-moving Fields table (`break_entry_u_c`/`break_s_turn_peak` cleared on every
+  non-break path) and by `test_normal_heading_change_is_not_a_break` in the Tests list. This is the
+  BL-16 upset's shape checked for directly, and it is not present here.
+- **"Vertical feed-forward" (`u_c_vff`) takes only the routine shaper's own reference as input** —
+  gated off by every protective flag and by `is_break`, so a protective need cannot be amplified by
+  this feed-forward the way M3's `w_ref` was amplified by the removed comfort cap in the first
+  2026-11-29 whole-plan check. Confirmed by the gate condition in section D and by
+  `test_protective_paths_unchanged` in the Tests list.
+- **"Routine comfort cap" (`alt_accel_cap`) is not itself bounded to the routine case** — Finding 1
+  above is exactly this: a value named and reasoned about as routine-only (`alt_accel_cap_fast_mps2`,
+  "the routine profile" in the Sane-values ranking) is read, unlabelled, by two protective-trigger
+  formulas. Nothing in the plan's own "Sane values, always" accounting (the U21-revised section)
+  anticipated a later amendment reusing the same local for a brisker routine number.
+
+### Sane-values check (root `CLAUDE.md`, "Sane values, always")
+
+- **Aircraft limits/controllability ranked first:** confirmed for every new mechanism in this
+  amendment — the break hold, both feed-forwards and the vertical feed-forward all sit inside the
+  candidate rate, before the RPM-warning ease, blade-stall cap, engine-RPM schedule and ±1 clamp
+  (sections A, B, D each say so explicitly and the implementation plan lists the guard order).
+- **Protective need must be real before it is acted on:** the break hold and vertical feed-forward
+  both correctly defer to a real protective flag rather than manufacturing one. Finding 1 is the one
+  place this amendment weakens the *other* half of the rule — not "is the need real" but "is the
+  threshold at which the need is recognised still sane" — by sharing a variable with a routine
+  comfort schedule.
+- **No new numeric ceiling invented in place of a removed one:** confirmed — `alt_accel_cap_fast_mps2`
+  is a named, sourced first cut (sortie 10), and the protective caps (`protective_accel_cap_mps2`/
+  `protective_w_cap_mps`) are untouched by this amendment.
+
+### Findings
+
+(Carried from the per-amendment check above, listed here per the whole-plan procedure.)
+
+1. See "Plan check — 2026-11-30 — Fly it like the pilot", Finding 1.
+2. **F-addendum's three `hover_pedal_band`/ceiling/ease claims are design-time assertions, not yet
+   checked against the shipped code** (`pedal_binding`'s trigger, the integrator clamp's domain, and
+   `hover_pedal_band`'s own gating condition) — the plan itself says "the implementer confirms this
+   in code and test," which is correct practice, not a gap; flagged only so this check's own
+   `grep -l 'deferred'`-style trace has a record that PE8's "met" status above rests on an
+   implementation step still to happen, with a named test (`TestHoverDepartureFullRightPedal`) that
+   will prove or disprove it.
+
+### Questions for the user
+
+- None — both findings are implementation/verification questions for Architect/Implementer, not
+  ones only the user can answer. Recommend Finding 1 be resolved (re-test or decouple) before the
+  card flies a sustained high-speed descent toward the floor.
