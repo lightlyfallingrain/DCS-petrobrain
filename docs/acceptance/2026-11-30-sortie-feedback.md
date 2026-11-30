@@ -322,3 +322,6 @@ User, verbatim, same evening: *"M3 has not been tested, that remains open"*. M3 
 floor and look-ahead (built 2026-11-28). It was not flown on sortie 11 (flat ground), so it stays
 `#needs-flight`. Its passes on this card do not cover terrain.
 
+User, verbatim, later the same evening: *"M3 - PASS"*. M3 (terrain floor and look-ahead) has now
+been flown and passed, which closes the `#needs-flight` noted just above. No logs came with it.
+
