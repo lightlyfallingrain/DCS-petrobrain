@@ -1247,6 +1247,8 @@ local function law_init_at_take(measured, limits, command, seed, profile)
         -- "a fresh activation never inherits a stale binding" posture
         -- as `terrain_binding` above.
         floor_binding = false,
+        -- Sortie 12 design batch, item 2: no shortfall has lasted yet.
+        shortfall_s = 0.0,
         dbg_terrain_w_floor = nil,
         -- Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29-
         -- s3.md`, defect 1 of the sortie-3 batch): a fresh activation
@@ -1434,6 +1436,34 @@ local function law_routine_rate_band(h_m, f_eff, alt_accel_cap, profile)
             2.0 * frac * math.max(alt_accel_cap, 0.0) * math.max(h_m - f_eff, 0.0)))
     end
     return w_lo, climb, desc, desc_max
+end
+
+-- Sortie 12 design batch, item 2 -- the routine power balance. Returns
+-- `accel_scale`, the share of its own rate the speed channel's
+-- ACCELERATION may use: 1 unless the collective is out of power in
+-- routine flight; otherwise the share of the wanted climb (`w_target`,
+-- signed) the aircraft is getting (`w_m`), leaned by
+-- `routine_power_share_accel`, never below `routine_accel_min_share`.
+-- In level flight (`w_target` 0) a sink counts as climb not got, so an
+-- acceleration that makes him sink eases the nose up (E6). A
+-- non-finite input while out of power gives the minimum share. Pure.
+local function law_power_balance(power_limited, routine_vertical, w_target, w_m, profile)
+    if not power_limited or not routine_vertical then
+        return 1.0
+    end
+    local min_share = law_clamp(law_profile_num(profile.routine_accel_min_share, 0.2), 0.0, 1.0)
+    if not law_is_finite(w_target) or not law_is_finite(w_m) then
+        return min_share
+    end
+    local share = law_clamp(law_profile_num(profile.routine_power_share_accel, 0.5), 0.2, 0.8)
+    local min_span = law_profile_num(profile.routine_balance_min_span_mps, 4.0)
+    if min_span <= 0.0 then
+        min_span = 4.0
+    end
+    local deficit = math.max(0.0, w_target - w_m)
+    local span = math.max(math.abs(w_target), min_span)
+    local f = law_clamp(1.0 - deficit / span, 0.0, 1.0)
+    return law_clamp(f * share / (1.0 - share), min_share, 1.0)
 end
 
 -- `law_pedal_margin(state, measured, profile, ias_kmh)` -- BL-B147 split: the pedal-ceiling/
@@ -2211,19 +2241,41 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- `dbg_shortfall`/saturated `u_c` -- this frame's own shortfall is
     -- not known yet, section G below), the reference is held within a
     -- lead of measured vertical speed so it tracks what the aircraft
-    -- can actually do; the margin keeps the collective asking, so the
-    -- shortfall persists and speed gives (D). No special-casing by
-    -- cause (U22, answered 2026-11-28: "every climb trades speed") --
-    -- an ordinary commanded climb that saturates the collective is
-    -- governed exactly the same way a terrain climb is.
+    -- can actually do; the margin keeps the collective asking.
+    --
+    -- Sortie 12 design batch, item 2: under protection and in a break it
+    -- reads the raw last-frame shortfall, as before. In routine flight it
+    -- reads `power_limited` -- the collective on its stop, or a shortfall
+    -- that has lasted `power_limited_persist_s` -- so an engine spool-up
+    -- shortfall is not "out of power".
     local collective_was_capped = state.u_c >= 0.999 or (state.dbg_shortfall or 0.0) > 0.0
+    local persist_s = math.max(law_profile_num(profile.power_limited_persist_s, 1.0), 0.0)
+    local power_limited = state.u_c >= 0.999
+        or ((state.shortfall_s or 0.0) > 0.0 and (state.shortfall_s or 0.0) >= persist_s)
     local collective_was_floored = state.u_c <= -0.999
     -- Item 1: in routine flight "floored" means at the routine collective
     -- floor, so the reference stays within reach of an aircraft held there.
     if uc_floor > -1.0 then
         collective_was_floored = state.u_c <= uc_floor + 0.001
     end
-    if collective_was_capped then
+    -- Item 2: the climb the routine reference wants for the height still
+    -- to go -- the braking ceiling, signed, inside the band; while routine
+    -- following binds, the larger of that and the look-ahead's own rate.
+    -- The balance reads it, not `w_ref`, because the governor holds
+    -- `w_ref` near what is achieved. "Still to go" is from the MEASURED
+    -- height: under the governor's lead `h_ref` runs ahead of the
+    -- aircraft (toy plant: 67 m ahead after a 30 s power-limited climb),
+    -- and the balance would release the acceleration that early.
+    local togo_m = alt_goal_agl - measured.h_m
+    local w_target = math.sqrt(2.0 * math.max(alt_accel_cap_routine, 1e-6) * math.abs(togo_m))
+    if togo_m < 0.0 then
+        w_target = -w_target
+    end
+    if terrain_routine_binding and w_floor_routine ~= nil then
+        w_target = math.max(w_target, w_floor_routine)
+    end
+    w_target = law_clamp(w_target, w_lo, w_hi)
+    if (routine_vertical and power_limited) or (not routine_vertical and collective_was_capped) then
         -- Debug 2026-11-30 (sortie 12, issue 6): the governor exists
         -- to stop a CLIMBING reference running ahead of what the power
         -- can deliver. Its bound is floored at 0, so it can lower a
@@ -2304,15 +2356,31 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- Diagnostic-only (status line/trace), same posture as `dbg_r_d`.
     next_state.dbg_terrain_w_floor = w_floor
     next_state.dbg_routine_v = routine_vertical
-    return f_eff, alt_goal_agl, is_break, break_release, a_ref_h, sink_now, floor_binding, a_ref_final, terrain_binding, pedal_binding, a_ref_is_plain_shaper, collective_was_capped, collective_was_floored, routine_vertical, sink_wall_excess, uc_floor
+    next_state.dbg_w_target = w_target
+    next_state.dbg_power_limited = power_limited
+    return f_eff, alt_goal_agl, is_break, break_release, a_ref_h, sink_now, floor_binding, a_ref_final, terrain_binding, pedal_binding, a_ref_is_plain_shaper, collective_was_capped, collective_was_floored, routine_vertical, sink_wall_excess, uc_floor, power_limited, w_target
 end
 
 -- `law_speed_shaper(...)` -- BL-B147 split: the speed shaper and its two speed-up triggers
 -- `law_update` used to run inline (step 1's speed section, plus the low-speed yaw authority
 -- amendment's own "no height to spare: speed up"/"cannot hold altitude" triggers). Writes
 -- `next_state.dv_ref`/`v_ref` directly; returns `a_ref_v` (the goal-jerk ramp just below reads
--- it). Every comment below is unchanged from where it used to sit in `law_update` itself.
-local function law_speed_shaper(state, next_state, measured, limits, profile, dt, speed_accel_cap, pedal_near_ceiling, a_ref_h, f_eff, sink_now, collective_was_capped, pedal_margin_frac)
+-- it).
+--
+-- Sortie 12 design batch, item 2: `accel_scale` (`law_power_balance`) limits the ACCELERATING
+-- side only -- `a_ref_v` and `dv_ref` together, so the nose and the speed reference agree --
+-- and never while either pedal speed-up trigger below fires: that is controllability (rank 1),
+-- which the routine balance (rank 3) must not scale.
+local function law_speed_shaper(state, next_state, measured, limits, profile, dt, speed_accel_cap, pedal_near_ceiling, a_ref_h, f_eff, sink_now, collective_was_capped, pedal_margin_frac, accel_scale)
+    local no_height_speed_up = pedal_near_ceiling and a_ref_h > 0.0
+        and measured.h_m <= (f_eff + profile.pedal_no_height_margin_m)
+    local pedal_truly_pinned = pedal_margin_frac <= profile.pedal_truly_pinned_margin_frac
+    local altitude_cannot_be_held = sink_now > 0.0 and collective_was_capped
+        and pedal_truly_pinned
+    if no_height_speed_up or altitude_cannot_be_held then
+        accel_scale = 1.0
+    end
+    next_state.dbg_accel_scale = accel_scale
     -- Step 1 (speed, section B, kept; braking-distance ceiling added
     -- 2026-11-25, fifth re-fly, `plans/flight-lift-vector/debug-2026-
     -- 11-25.md`). The critically-damped formula is unchanged -- what's
@@ -2336,7 +2404,12 @@ local function law_speed_shaper(state, next_state, measured, limits, profile, dt
     a_ref_v = law_clamp(a_ref_v, -speed_accel_cap, speed_accel_cap)
     local dv_ref_ceiling = math.sqrt(2.0 * math.max(speed_accel_cap, 1e-6) * math.abs(err_v))
     local dv_cap = math.min(limits.max_accel_mps2, dv_ref_ceiling)
-    next_state.dv_ref = law_clamp(state.dv_ref + a_ref_v * dt, -dv_cap, dv_cap)
+    local dv_cap_up = dv_cap
+    if accel_scale < 1.0 then
+        a_ref_v = math.min(a_ref_v, speed_accel_cap * accel_scale)
+        dv_cap_up = math.min(dv_cap, limits.max_accel_mps2 * accel_scale)
+    end
+    next_state.dv_ref = law_clamp(state.dv_ref + a_ref_v * dt, -dv_cap, dv_cap_up)
     next_state.v_ref = state.v_ref + next_state.dv_ref * dt
 
     -- Low-speed yaw authority amendment, section C (E7) -- "no height
@@ -2382,9 +2455,7 @@ local function law_speed_shaper(state, next_state, measured, limits, profile, dt
     -- low_speed` -- what keeps the climb itself suppressed while
     -- capped and slow (graded by `pedal_margin_frac`, below) no
     -- longer depends on this trigger at all.
-    if pedal_near_ceiling and a_ref_h > 0.0
-        and measured.h_m <= (f_eff + profile.pedal_no_height_margin_m)
-    then
+    if no_height_speed_up then
         local recovery_mps = math.min(state.speed_goal_mps, profile.pedal_recovery_speed_kmh / 3.6)
         next_state.v_ref = math.max(next_state.v_ref, recovery_mps)
     end
@@ -2405,9 +2476,8 @@ local function law_speed_shaper(state, next_state, measured, limits, profile, dt
     -- lift from forward speed is the only remaining lever, so `v_ref`
     -- gets the same recovery-speed floor the height-margin trigger uses
     -- (never past the commanded speed), regardless of height.
-    local pedal_truly_pinned = pedal_margin_frac <= profile.pedal_truly_pinned_margin_frac
-    local altitude_cannot_be_held = sink_now > 0.0 and collective_was_capped
-        and pedal_truly_pinned
+    -- (`pedal_truly_pinned`/`altitude_cannot_be_held` are computed at the
+    -- top of this function: the power balance needs them first.)
     if altitude_cannot_be_held then
         local recovery_mps = math.min(state.speed_goal_mps, profile.pedal_recovery_speed_kmh / 3.6)
         next_state.v_ref = math.max(next_state.v_ref, recovery_mps)
@@ -2508,14 +2578,21 @@ local function law_update(state, dt, measured, limits, profile)
 
     local f_eff, alt_goal_agl, is_break, break_release, a_ref_h, sink_now, floor_binding,
         a_ref_final, terrain_binding, pedal_binding, a_ref_is_plain_shaper, collective_was_capped,
-        collective_was_floored, routine_vertical, sink_wall_excess, uc_floor = law_altitude_shaper(
+        collective_was_floored, routine_vertical, sink_wall_excess, uc_floor, power_limited,
+        w_target = law_altitude_shaper(
             state, next_state, measured, limits, profile, dt, ias_kmh, alt_accel_cap,
             alt_accel_cap_routine, pedal_near_ceiling, pedal_capped_low_speed, pedal_margin_frac,
             pedal_low_speed_regime)
 
+    -- Sortie 12 design batch, item 2: routine flight shares the power
+    -- between the climb and the acceleration (`law_power_balance`);
+    -- under protection and in a break speed yields instead (below).
+    local accel_scale = law_power_balance(
+        power_limited, routine_vertical, w_target, measured.w_mps, profile)
     local a_ref_v = law_speed_shaper(
         state, next_state, measured, limits, profile, dt, speed_accel_cap, pedal_near_ceiling,
-        a_ref_h, f_eff, sink_now, collective_was_capped, pedal_margin_frac)
+        a_ref_h, f_eff, sink_now, collective_was_capped, pedal_margin_frac, accel_scale)
+    accel_scale = next_state.dbg_accel_scale
 
     -- LV-3 amendment, section G: low-speed gentleness -- "it's not the
     -- pitch/bank angles themselves but how fast they change" (user).
@@ -2803,8 +2880,11 @@ local function law_update(state, dt, measured, limits, profile)
     local vff_rate_cap = profile.collective_ff_rate_max_per_s * dt
     local u_c_vff = prev_u_c_vff + law_clamp(vff_target - prev_u_c_vff, -vff_rate_cap, vff_rate_cap)
     next_state.u_c_vff = u_c_vff
+    -- Item 2: in routine flight the gate reads `power_limited`, the same
+    -- "out of power" the routine governor reads (the gate is closed
+    -- outside the plain shaper anyway).
     local vff_gate = a_ref_is_plain_shaper and not is_break
-        and not collective_was_capped and not collective_was_floored
+        and not power_limited and not collective_was_floored
     local delta_u_c_vff = 0.0
     if vff_gate then
         delta_u_c_vff = u_c_vff - prev_u_c_vff
@@ -2997,10 +3077,7 @@ local function law_update(state, dt, measured, limits, profile)
     -- ias_kmh` are never touched -- what he read back is still the
     -- goal; once the shortfall ends (next frame, no override here), the
     -- ordinary speed shaper above already pulls `v_ref` back toward it
-    -- through its own S-curve, no extra code needed to "resume." No
-    -- special-casing by cause (U22, answered 2026-11-28, "every climb
-    -- trades speed") -- this triggers on `shortfall` itself, whatever
-    -- caused it.
+    -- through its own S-curve, no extra code needed to "resume."
     --
     -- R1-a (2026-11-28, user, verbatim): "Trade speed for lift when
     -- necessary, but slowing to 100 km/h is overkill. Instead slow down
@@ -3013,14 +3090,32 @@ local function law_update(state, dt, measured, limits, profile)
     -- giving it). A commanded speed at or below the absolute floor
     -- gives none, since `v_floor_mps` then sits at or above the
     -- commanded speed itself.
-    if shortfall > 0.0 then
+    --
+    -- Sortie 12 design batch, item 2 (reverses U22 for routine flight,
+    -- user: "in terrain avoidace case, yes. But there was no terrain to
+    -- avoid here. In normal flight law, both."): the yield and
+    -- `theta_speed_give` act only while floor or terrain protection binds
+    -- and in a break. Routine flight shares the power instead
+    -- (`accel_scale`, above). The bank ease (`phi_scale`) is unchanged.
+    local speed_yields = terrain_binding or floor_binding or is_break
+    if shortfall > 0.0 and speed_yields then
         local v_floor_mps = math.max(
             state.speed_goal_mps - profile.speed_give_max_delta_kmh / 3.6,
             profile.speed_give_floor_kmh / 3.6)
         next_state.v_ref = math.min(next_state.v_ref, math.max(v_m, v_floor_mps))
         next_state.dv_ref = math.min(next_state.dv_ref, 0.0)
     end
-    local theta_speed_give = profile.k_theta_speed_give * effective_shortfall
+    -- Item 2: how long the shortfall has lasted -- `power_limited`'s
+    -- persistence input next step.
+    if shortfall > 0.0 then
+        next_state.shortfall_s = (state.shortfall_s or 0.0) + dt
+    else
+        next_state.shortfall_s = 0.0
+    end
+    local theta_speed_give = 0.0
+    if speed_yields then
+        theta_speed_give = profile.k_theta_speed_give * effective_shortfall
+    end
     local phi_scale = 1.0
     if effective_shortfall > profile.speed_give_capacity then
         local excess = effective_shortfall - profile.speed_give_capacity
@@ -6043,6 +6138,9 @@ M.law_lambda = law_lambda
 -- `law_lambda` above is: a direct unit test on each helper itself.
 M.law_vff_target = law_vff_target
 M.law_pedal_feedforward_rate = law_pedal_feedforward_rate
+-- Sortie 12 design batch -- pure helpers, exported for direct tests.
+M.law_routine_rate_band = law_routine_rate_band
+M.law_power_balance = law_power_balance
 
 -- Decision 28's rotor RPM seam, exported for the same reason -- a
 -- dedicated unit test (`tests/test_flight_control_lua.py`'s own

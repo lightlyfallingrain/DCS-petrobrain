@@ -964,6 +964,31 @@ M.PROFILES["Mi-24P"] = {
     -- 0.5-1.0. Binds only within about 36 m of the floor.
     floor_approach_cap_frac = 0.9,
 
+    -- ---- Sortie 12 design batch, item 2 -- climb and speed change
+    -- together. User, verbatim: "In normal flight law, both. It's a
+    -- balance of course ... Max is not the point, balance is and
+    -- reaching derired values." Speed now yields for a climb only under
+    -- floor or terrain protection and in a break.
+    --
+    -- "Out of power" in routine flight: the collective on its stop, or a
+    -- shortfall lasting this long, s. A shorter engine-schedule shortfall
+    -- while the engines spool is not "out of power". Diagnosis first cut;
+    -- sortie 12c's spool-up shortfalls lasted under 1 s at a time.
+    power_limited_persist_s = 1.0,
+    -- When out of power in routine flight, the acceleration is allowed
+    -- the same share of its own rate as the climb is getting of the
+    -- climb wanted -- this leans it: above 0.5 favours speed, below
+    -- favours climb. First cut, an even split (U33); range 0.2-0.8.
+    routine_power_share_accel = 0.5,
+    -- The acceleration never drops below this share of its rate while
+    -- out of power ("neither goes to zero"): 0.2 of 1.9 m/s^2 is about
+    -- 2 deg of nose. First cut; range 0-1.
+    routine_accel_min_share = 0.2,
+    -- The smallest climb-rate span the share is measured against, m/s:
+    -- larger makes the balance softer. First cut, half the climb target.
+    -- The first knob if the nose nods in a power-limited climb.
+    routine_balance_min_span_mps = 4.0,
+
     -- ---- Low-speed yaw authority amendment (2026-11-28,
     -- `plans/flight-lift-vector/plan.md`, "Low-speed yaw authority
     -- amendment") -- the live-corrected pedal ceiling (section A), the
