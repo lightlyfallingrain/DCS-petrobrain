@@ -5770,6 +5770,15 @@ frame and never stored. Their `dbg_*` copies are trace-only.
 
 ### Decisions Requiring User Input
 
+**Answered 2026-11-30.** Reviewed as the throwaway artifact
+https://claude.ai/artifact/N1hLFYWR2eRadPd29mdUbq (version 4, with the A- and F-addenda). User,
+verbatim: *"full is in how much DCS allows right pedal"* / *"1 - OK."* / *"U29-U32 - as
+recommended"*. So: the amendment is **approved**; U29 is measured first (card block I); U30 stays
+closed by measurement (built); **U31 yes** (2.0 m/s² at ≥ 200 km/h); **U32 yes** (height to spare =
+the 100 m budget above the 50 m floor). "Full right pedal" means **the live right ceiling DCS
+allows** (`fc_pedal_ceiling`, learnt at the stop), not a fixed number: the F-addendum's "reachable"
+is against that live ceiling.
+
 - **U29: After a break rolls out sinking ~12 m/s, how briskly should he level off?** Still open.
   Recommend: **measure first** (card block I), then decide between the routine arrest (now with
   item 4's feed-forward and, if U31 is yes, braking at up to 2.0 m/s²) and the pilot's (sortie 9:
