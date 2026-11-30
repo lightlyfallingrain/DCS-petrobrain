@@ -478,3 +478,12 @@ values seem to be -1..+1, so 30% would be -1+0.3*2"*. So 30 % lever = **−0.4**
 `u_c` or the command write; the take log shows the command and arg with opposite signs) is for
 the debugger to confirm.
 
+**Routine descent rate, scope (user, verbatim, on the diagnosis's "8 m/s at ≥ 200 km/h"):**
+
+> 8 m/s at 200 km/h and above -> 8 m/s *in general* unless slow speed regime rules override it.
+> Break turn is allowed to break this rule momentarily.
+
+So: routine sink target **8 m/s at every speed**, unless the slow-speed rules (VRS: 4 m/s to
+25 km/h IAS, 2 m/s below) set a lower limit. A break may exceed it momentarily. The 10 m/s hard
+ceiling stands for routine flight. Protective needs keep their own rank.
+
