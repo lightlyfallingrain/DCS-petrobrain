@@ -195,3 +195,78 @@ pre-existing `TestLV2Rework*`/`TestLV2HeightGivesFirst` test the implementer tou
 touched ones' own stated reason for the edit, not every line of every driver string) — low risk,
 since the full test suite (1426 tests) passed and the touched classes' own docstrings name what
 changed and why.
+
+---
+
+### Re-review (fix round)
+
+Context: Petrobrain is a hobby add-on for the DCS World flight-simulation video game (Mi-24P, AI
+copilot "Petrovich"). Nothing reviewed here controls real hardware; "collective", "pedal", "floor",
+"terrain" below are simulated Mi-24P systems.
+
+Range reviewed: `817ea5fd..148b8df9` (one commit, `148b8df9` — "BL-16 fly-like-the-pilot fix round:
+U31 trigger-decoupling test, pedal NaN guard"). `817ea5fd` is a plan-check doc commit only, already
+covered by the prior pass. Inputs: `implementation-fixround-2026-11-30.md`, `plan.md`'s "Plan-check
+resolution (main loop, 2026-11-30)" section, this file's own prior required fix.
+
+**Base-sha note.** This worktree's `HEAD` (`7b7919df`) was neither an ancestor of `148b8df9` nor
+the reverse (confirmed with `git merge-base --is-ancestor` both directions), so per the task's
+fallback I checked out `148b8df9` directly on branch `review-fixround` rather than fast-forwarding.
+
+**1. `TestFlyLikeThePilotU31DecouplesTriggersFromRoutine`.** Read `flight_control.lua` directly:
+`stopping_margin_m` (L1792) still reads the unscheduled `alt_accel_cap`, not `alt_accel_cap_routine`
+(L1357) — confirms the plan-check resolution's decoupling is intact. I reproduced the implementer's
+red/green claim myself rather than trusting the report: temporarily changed L1792 to read
+`alt_accel_cap_routine` (the exact re-coupling the test exists to catch) and re-ran only this test —
+it failed on `assert saw_on == "true"` (the U31-on run never engages `floor_binding` within the
+400-step window at the scheduled 2.0 cap, exactly as the implementation notes describe), reverted,
+and confirmed the file's checksum matched before and after. Against the shipped code the test
+passes, and passes as part of the full suite. The test genuinely exercises the trigger's own call
+site, not a restatement of the routine-side bit-identical test — required fix satisfied.
+
+**2. Dropped `terrain_binding` companion.** Read `a_ref_terrain_capped`'s call site (L1849–1856):
+the clamp bound is always the unscheduled `alt_accel_cap`, and the branch that follows
+(`a_ref_final = law_clamp(..., -protective_accel_cap_mps2, protective_accel_cap_mps2)`) overrides
+with the protective ceiling (5.0) once triggered — so distinguishing a 1.0-cap trigger from a
+2.0-cap trigger needs the raw `(w_floor - w_ref)/dt` demand to land strictly between those two
+values, not merely exceed the lower one. The implementer's account that realistic ridge inputs
+at 250 km/h saturate past both is physically plausible given `law_terrain_w_floor`'s look-ahead
+formula and is explained in the file's own comment, dated and attributed to a specific probe (not
+asserted without reason). The user's standing direction is that the toy plant stays simple and
+qualitative — a hand-iterated terrain point built solely to land between two cap values is plant
+engineering, not a cheap test. **Acceptable to drop**, documented in place rather than silently
+missing; not a required fix.
+
+**3. `law_pedal_feedforward_rate`'s `u_c_rate` finite guard.** The diff
+(`if collective_enabled and law_is_finite(u_c_rate) then`) mirrors the existing stick-term guard
+exactly. Reproduced the test's own red/green independently: reverted the guard, re-ran only
+`test_nan_u_c_rate_gives_zero_pedal_collective_feedforward` — failed (`t_y` came back `nan`, not
+`0.0`), restored, checksum matched. The test's own `u_c_rate_is_nan == "true"` assertion confirms
+the leak path is actually exercised (not a vacuous pass from `collective_enabled` being false or
+similar). Meaningful test, correct fix.
+
+**4. Nothing else changed.** `git diff 817ea5fd..148b8df9 --name-status` shows exactly three
+files: `flight_control.lua` (the guard), `test_flight_control_law.py` (the two tests), and the new
+`implementation-fixround-2026-11-30.md`. Matches the implementation summary's own "nothing else
+touched" claim.
+
+**Checks, this pass** (aircraft-layer only; no `.venv` in this worktree, ran against
+`/Users/sg/Code/DCS-petrobrain/aircraft-layer/.venv/bin/`): `ruff format --check src tests` (90
+files, all formatted), `ruff check src tests` (all passed), `mypy src` (clean, 29 files), `luac5.1
+-p` on every `dcs-export/*.lua` and `dcs-export/Petrobrain/*.lua` (clean), `pytest tests -q -n
+auto` (**1428 passed, 0 failed**, matching the task's expected count).
+
+#### Verdict
+
+**APPROVED.** The one required fix from the prior pass is built and verified by independent
+mutation, not just read; the dropped companion test is documented and acceptable under the user's
+own toy-plant direction; the optional pedal guard was taken and is correctly tested; nothing else
+in the batch changed. Ready for Security's deep analysis / DoD per the standard sequence.
+
+#### Review Confidence
+
+Full read of the one commit's diff (`flight_control.lua`, `test_flight_control_law.py`,
+`implementation-fixround-2026-11-30.md`) and the relevant call sites in `flight_control.lua`
+(`stopping_margin_m`, `a_ref_terrain_capped`, `law_pedal_feedforward_rate`). Both new tests'
+red/green claims were reproduced independently by mutation (not merely read), each reverted with a
+`shasum` check before/after. Full subproject check suite run and passing.
