@@ -382,7 +382,14 @@ M.PROFILES["Mi-24P"] = {
     -- speed_high_kmh` (full-speed value). First cut -- the card's own
     -- rows at each speed are where this is measured, not derived
     -- analytically.
-    break_collective_drop_frac = 0.25,
+    --
+    -- "Fly it like the pilot" (2026-11-30), section A -- 0.25 -> 0.55
+    -- (command units, 2.0 = full travel; corrected: this was previously
+    -- undocumented as a fraction of travel, not of the +-1 axis). Sortie
+    -- 9's mean alt-to-spare drop (0.39, 0.73) and sortie 10's R5 (0.61)
+    -- both land near 0.55; the user's own "20-30% of travel" is 0.4-0.6.
+    -- Range 0-0.8 (never the whole collective span).
+    break_collective_drop_frac = 0.55,
     -- LV-2 rework (2026-11-28), section D.3 -- the floor on the drop's
     -- speed schedule: a break entered at/below `break_drop_speed_low_
     -- kmh` still gets at least this fraction of the full drop (BE/Q4,
@@ -394,9 +401,14 @@ M.PROFILES["Mi-24P"] = {
     -- 120 km/h slow-entry case, BE/Q4).
     break_drop_speed_low_kmh = 110.0,
     -- LV-2 rework (2026-11-28), section D.3 -- entry IAS at/above which
-    -- the drop scale reaches 1.0 (covers the 180/250 km/h card rows at
-    -- the full drop).
-    break_drop_speed_high_kmh = 180.0,
+    -- the drop scale reaches 1.0.
+    --
+    -- "Fly it like the pilot" (2026-11-30), section A -- 180 -> 220:
+    -- sortie 9's alt-to-spare entries ran 222-229 km/h, and the plan's
+    -- own speed band for a break is 200-280 km/h (the user's "normal
+    -- speed" floor), so the full drop is reserved for that band rather
+    -- than reached by 180.
+    break_drop_speed_high_kmh = 220.0,
     -- LV-2 rework -- BE6 amendment (2026-11-28), section D.4a -- the
     -- gain on sink-rate-being-arrested (`-measured.w_mps`, sink signal
     -- correction) times `(1 - break_release)`, easing bank as collective
@@ -573,7 +585,54 @@ M.PROFILES["Mi-24P"] = {
     -- LV-1 amendment (2026-11-24, fourth re-fly, section D/Q5): raised
     -- 0.25 -> 0.6, the measured ~0.6-per-unit-collective-rate the row-4
     -- climb needed, pending the arg-42/-845 calibration row (U9).
+    --
+    -- "Fly it like the pilot" (2026-11-30), section B -- role narrowed
+    -- to the HOVER end of the lambda blend only (`k_pedal_from_
+    -- collective_rate_fast`, below, is the forward-flight end); unchanged
+    -- value, LV-1's own evidence. Sortie 10's hover turns hold the
+    -- collective (no slow-down exercises this coefficient directly), so
+    -- it stands on sortie-7's reading alone.
     k_pedal_from_collective_rate = 0.6,
+    -- "Fly it like the pilot" (2026-11-30), section B -- the forward-
+    -- flight end of the lambda blend (`k_ped(lambda) = lambda*this +
+    -- (1-lambda)*k_pedal_from_collective_rate`), replacing the removed
+    -- `collective_coupling_slow_kmh`/`_fast_kmh` breakpoints with the
+    -- existing lambda blend. Sortie 9: 0.35-0.36 at 205-240 km/h; sortie
+    -- 10: 0.32-0.39 at 193-213 km/h and a regression coefficient of
+    -- 0.354 (R^2 0.91) over the whole 214->10 km/h slow-down. Range
+    -- 0.2-0.6.
+    k_pedal_from_collective_rate_fast = 0.35,
+    -- "Fly it like the pilot" (2026-11-30), section C(a) -- the speed-
+    -- driven anti-torque pedal feed-forward (U30, answered by
+    -- measurement): sortie 10's regression over its 214->10 km/h
+    -- slow-down, `pedal_law = 0.354*u_c - 0.00228*vg_kmh + 0.280`
+    -- (R^2 0.91) -- +0.23 right pedal per 100 km/h lost, independent of
+    -- collective. Same direction as collective-up (less speed, more
+    -- right pedal). 0 = off (reverts to LV-3's "no speed-scheduled pedal
+    -- trim" if the user prefers that after reviewing the diagrams).
+    -- Range 0-0.005.
+    k_pedal_from_speed = 0.0023,
+    -- "Fly it like the pilot" (2026-11-30), section B -- the stick ->
+    -- collective-rate coupling (law-domain pitch positive = aft,
+    -- collective up -> stick forward), a new term entirely (there was
+    -- no stick feed-forward before this amendment). Sortie 9's
+    -- acceleration probe at ~207 km/h, the cleanest isolated case.
+    -- Thin evidence (one probe, confounded by simultaneous pitch/speed
+    -- change in every other window) -- a wrong size costs settle time
+    -- only, the attitude loop trims the rest.
+    k_stick_from_collective = 0.3,
+    -- "Fly it like the pilot" (2026-11-30), section B -- the speed at
+    -- which `k_stick_from_collective` applies at full strength (sortie
+    -- 9) and the speed below which it is zero (fit to the measured ~3x
+    -- pitch coupling 150 -> 227 km/h, sortie 9 probes).
+    stick_coupling_ref_kmh = 210.0,
+    stick_coupling_zero_kmh = 120.0,
+    -- "Fly it like the pilot" (2026-11-30), section B -- caps the
+    -- schedule's own linear extrapolation (which would want ~1.77 at
+    -- 280 km/h) at a value still under sortie 9's break upper bound
+    -- (0.4-0.5); nothing measured above 241 km/h supports raising it
+    -- further without a report.
+    stick_coupling_max_scale = 1.33,
     rotor_dir = 1.0,
     k_turn_coord_pedal = 0.02,
     -- LV-3 amendment, U13 (2026-11-28, user, verbatim: "why is there a
@@ -587,6 +646,51 @@ M.PROFILES["Mi-24P"] = {
     -- below) stays, now measured against the real stop.
     pedal_limit_positive = 1.0,
     pedal_limit_negative = -1.0,
+
+    -- ---- "Fly it like the pilot" (2026-11-30), section C(b) -- widens
+    -- the existing hover yaw-rate integral's own weight so it also
+    -- holds the nose while slowing in forward flight (not only at
+    -- hover): `w_yaw = (1-lambda) + lambda*band(IAS)*holding`.
+    -- `yaw_hold_full_kmh` is the user's own band top (100 km/h); `_off_
+    -- kmh` is a first cut, sized by the toy-plant replay and the card.
+    yaw_hold_full_kmh = 100.0,
+    yaw_hold_off_kmh = 130.0,
+
+    -- ---- "Fly it like the pilot" (2026-11-30), section D -- the
+    -- vertical feed-forward (kick, then settle): `vff_target =
+    -- lambda*(k_w(w_ref)*w_ref + k_vff_a*a_u_goal_s)`. `k_vff_climb`/
+    -- `k_vff_descent` fit sortie 10's T+12:15 climb and T+12:55 descent
+    -- at ~204 km/h (steady collective per m/s of vertical speed, each
+    -- direction separately -- climbing and descending need different
+    -- power). Range 0-0.15.
+    k_vff_climb = 0.09,
+    k_vff_descent = 0.036,
+    -- The ~1 s lag of vertical speed behind collective, covered by a
+    -- feed-forward on the goal acceleration itself -- sortie 10 fit.
+    -- Range 0-0.2.
+    k_vff_a = 0.09,
+    -- Clamp on the feed-forward target -- sortie 10's largest held climb
+    -- offset (~0.8-0.9) and its descent offset (-0.42 at -11.7 m/s);
+    -- `vff_min` is above the measured descent figure (half of full
+    -- travel up), not tight to it.
+    vff_max = 1.0,
+    vff_min = -0.5,
+    -- The follower's own rate limit toward `vff_target` -- sortie 10's
+    -- fastest measured kick, 0.81/s.
+    collective_ff_rate_max_per_s = 0.8,
+    -- The vertical reference's own acceleration cap at speed (U31,
+    -- answered yes): reached at `alt_accel_cap_fast_kmh` (200, the
+    -- user's normal-speed band), blended in linearly from `schedule_
+    -- full_speed_kmh` (150, where the existing gain schedule already
+    -- reaches 1.0). Sortie 10 measured 2.5-2.7 m/s^2 entering a climb
+    -- and 1.4-2.8 m/s^2 levelling off at ~204 km/h. Scoped to the
+    -- ROUTINE shaper/braking-ceiling only (`alt_accel_cap_routine` in
+    -- `flight_control.lua`) -- `floor_binding`/`terrain_binding`'s own
+    -- trigger formulas keep reading the unscheduled `alt_accel_cap_
+    -- mps2` (plan-check resolution, 2026-11-30: a routine-comfort
+    -- schedule must never move a protective trigger's own threshold).
+    alt_accel_cap_fast_mps2 = 2.0,
+    alt_accel_cap_fast_kmh = 200.0,
 
     -- ---- LV-3 amendment (`plans/flight-lift-vector/plan.md`, "LV-3
     -- amendment (2026-11-27)"): the hover/low-speed regime. `lambda`
