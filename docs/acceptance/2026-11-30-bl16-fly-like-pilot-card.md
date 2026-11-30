@@ -1,6 +1,6 @@
 # BL-16 mode 1 card: "Fly it like the pilot" (2026-11-30, sortie 11+)
 
-Published card: https://claude.ai/artifact/L9SrmFg2e8ixSCM4yGN1fm (version 1). This file is the source. It supersedes the v3 re-fly card
+Published card: https://claude.ai/artifact/L9SrmFg2e8ixSCM4yGN1fm (version 2). This file is the source. It supersedes the v3 re-fly card
 (`2026-11-30-bl16-refly-card.md`).
 
 **Branch:** `feature/bl16-lift-vector-law`, tip `2bc6695c` or later. Pull it in the repo root:
@@ -23,8 +23,8 @@ Also on this branch, approved earlier today and not yet flown:
 
 **Pass line for height (user, 2026-11-30):** hold the set altitude. A temporary miss of up to **10 % of
 the set AGL** is fine (±10 m at 100 m, ±30 m at 300 m). A miss that persists, or goes past 10 %, is a
-defect. A break has its own budget: ≤ 100 m lost, never below the 50 m floor. The 10 % applies
-after roll-out.
+defect. A break has its own budget: ≤ 100 m lost, and a dip below the 50 m floor of no more than
+10 % (5 m), briefly. The 10 % applies to the floor too (user, 2026-11-30).
 
 **Not on this card:** hover commands beyond speed 0 and pedal turns (`[[BL-B144]]`); approaches and
 landings (not Petrovich's job).
@@ -37,7 +37,7 @@ after a low-height rescue.
 |---|---|---|---|
 | **A (prize)** | Right, then left break with height to spare (≥ 300 m AGL), at ~200, ~250 and ~280 km/h | Collective visibly down at roll-in and **stays down** while banked: it may come up, never down again. One slow nose dip, ≤ ~8° (≤ ~12° at 280). Sink ≤ ~13 m/s. Collective back up on roll-out. **No pitch wobble either way**; right looks like left | Wobble, right vs left, at each speed; biggest nose swing |
 | B | Right, then left break at ~150 km/h, height to spare | About half A's collective drop; same calm pitch | Pitch calm? |
-| C | Right break at ~200 km/h entered at ~80 m AGL, then a left one at ~60 m | Small or no drop; collective may come up; sink ≤ ~4 m/s; the turn eases if it must; never below 50 m | Lowest height; did it feel cramped? |
+| C | Right break at ~200 km/h entered at ~80 m AGL, then a left one at ~60 m | Small or no drop; collective may come up; sink ≤ ~4 m/s; the turn eases if it must; not below ~45 m (50 m floor, 10 %) | Lowest height; did it feel cramped? |
 | D | At ~225 km/h, an ordinary 60° heading change (not a break) | Collective nearly still, no sink | Any sink or collective dip |
 | E | At ~200 km/h: "climb 100", then "descend 100", speed unchanged. Then at ~250 km/h a descent of ≥ 150 m ending near 100 m AGL | Collective kicks at once, then holds. Levels off within 10 % of the set height, with no second correction. Nose ±3°, heading ±3°, bank ±5°. The 250 km/h descent is brisk, and floor protection does not step in early or late | Overshoot in metres; how long to establish the climb; anything sluggish |
 | E2 slow descent | At ~80 km/h, from 300 m AGL: "altitude 200" | Clearly faster than sortie 8's 1–2 m/s | Sink rate; time to reach 200 m |

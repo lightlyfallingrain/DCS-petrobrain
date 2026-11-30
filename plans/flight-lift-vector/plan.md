@@ -5847,3 +5847,10 @@ insignificant"* about the −8 m/s floor-arrest row
   break rolls out and he levels off.
 - **Floor arrest:** measured against the 40 m floor, 10 % is 4 m, so the −0.02 m crossing is within
   tolerance. The relaxed test expectation stands.
+- **The floor too, answered 2026-11-30** (plan check CONCERNS, Finding 1). User, verbatim:
+  *"10% also for the floor, temporarily. About the 2 cm: anything in centimeter range is utterly
+  insignigficant. We have to be extremely low for even individual meters to matter."* So a
+  temporary dip below a protective floor (`floor_binding`, the 50 m break floor, terrain clearance)
+  of up to 10 % of that floor's height is acceptable: 5 m at 50 m, 4 m at 40 m. A sustained dip, or
+  more than 10 %, is still a defect. Centimetre-level misses are never findings. Metre-level misses
+  matter only when he is extremely low.
