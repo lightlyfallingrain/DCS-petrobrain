@@ -466,3 +466,9 @@ Main-loop reading:
 - The descent cap is ≤ 10 m/s, from part 2. The typical routine rate is pending the user's
   measurement.
 
+**Routine descent rate, measured (user, verbatim):** *"descend rate - I fly about 8-10 m/s at 200 km/h.
+That's about 30% of collective that I use."* So the routine descent at 200 km/h is 8–10 m/s, with
+the collective held at about 30 %, not dropped to minimum (sortie 12: Petrovich went to minimum
+for seconds). The 10 m/s ceiling stands. "30 %" is taken as the collective lever position; the
+debugger is to confirm its mapping to `u_c`.
+
