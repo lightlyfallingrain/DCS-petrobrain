@@ -760,11 +760,46 @@ local function law_apply_goal(state, goal, limits, profile)
         -- holding/recovering an UNCHANGED goal (which must always keep
         -- full authority). Cleared by `law_update` once `in_band_
         -- altitude` is reached (below), the same edge `terrain_return`
-        -- already clears on. Set unconditionally (never checked against
-        -- the goal's own direction) -- a lower/unchanged goal never
-        -- produces a positive `a_ref_h`, so the flag is simply inert for
-        -- those commands; harmless to set regardless.
-        next_state.climb_commanded = true
+        -- already clears on.
+        --
+        -- Debug 2026-11-30 (`plans/flight-lift-vector/debug-2026-11-30-
+        -- vertical.md`, sortie 8, defect 2): the "set unconditionally"
+        -- posture above was wrong -- "a lower/unchanged goal never
+        -- produces a positive `a_ref_h`" does not hold. A critically-
+        -- damped shaper's own braking phase (`-2*zeta*omega*w_ref`) goes
+        -- positive WHILE DESCENDING, to arrest the sink before the
+        -- (lower) goal is reached -- completely ordinary, not a defect
+        -- on its own. With `climb_commanded` wrongly left true for the
+        -- whole of a commanded DESCENT, every frame that braking phase
+        -- coincided with `pedal_capped_low_speed` (own cause, not this
+        -- mechanism's business -- sortie 8 flew into it at ~73 km/h
+        -- IAS) snapped `h_ref` to `measured.h_m`, erasing the shaper's
+        -- own position error each time and leaving only the real
+        -- aircraft's own collective-lagged sink rate to work with --
+        -- measured directly as the "first-order creep" the user
+        -- reported (`w_ref` decaying toward 0 over ~45 s while the
+        -- height error stayed near 100 m, not the VRS cap -- 85 km/h is
+        -- above `vrs_ias_threshold_kmh`, confirmed not the cause).
+        --
+        -- Fixed by deriving the flag from the goal's own direction, same
+        -- "`state.h_ref` stands in for the current height, `measured` is
+        -- not available here" pattern `break_entry_h_m` already uses
+        -- just above. Correct for an AGL goal (`state.h_ref` is always
+        -- AGL-denominated, M3 section C) -- the only frame this project
+        -- commands in (`docs/acceptance/2026-11-30-sortie-feedback.md`,
+        -- every sortie-8 card row is AGL). A barometric goal cannot be
+        -- compared against an AGL `h_ref` without the ASL-AGL offset,
+        -- unavailable here (no `measured` argument) -- kept at the old,
+        -- always-true behaviour for that case rather than guessing a
+        -- direction from mismatched units, a narrower exposure than
+        -- this fix closes (inert-if-wrong only on an as-yet-unused
+        -- baro-descent command, never on the measured AGL defect).
+        local effective_alt_ref = goal.alt_ref or state.alt_goal_ref or "agl"
+        if effective_alt_ref == "agl" then
+            next_state.climb_commanded = goal.alt_m > state.h_ref
+        else
+            next_state.climb_commanded = true
+        end
     end
     if goal.alt_ref ~= nil then
         next_state.alt_goal_ref = goal.alt_ref

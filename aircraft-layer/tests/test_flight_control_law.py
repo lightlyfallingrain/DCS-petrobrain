@@ -7439,6 +7439,90 @@ print(string.format("%.6f", max_abs_w_ref_while_binding))
         assert float(max_abs_w_ref) <= 12.0 + 1e-6
 
 
+class TestClimbCommandedTracksGoalDirection:
+    """Debug 2026-11-30 (`plans/flight-lift-vector/debug-2026-11-30-vertical.md`, sortie 8,
+    defect 2): `law_apply_goal` used to set `state.climb_commanded = true` on EVERY `alt_m`
+    command, including a descent, on the stated assumption "a lower/unchanged goal never
+    produces a positive `a_ref_h`" -- false for a critically-damped shaper's own braking phase,
+    which goes positive while descending to arrest the sink before the (lower) goal arrives.
+    With the flag wrongly left true for a whole commanded descent, every frame that ordinary
+    braking phase coincided with `pedal_capped_low_speed` snapped `h_ref` to `measured.h_m`
+    (the wind-up guard below, scoped to `climb_commanded`), which is exactly the sortie-8
+    "first-order creep": `w_ref` decaying toward 0 over ~45 s while the height error stayed
+    near 100 m. Fixed: `climb_commanded` is now `goal.alt_m > state.h_ref` for an AGL goal (the
+    only frame this project commands in)."""
+
+    def test_an_agl_descent_command_leaves_climb_commanded_false(self) -> None:
+        driver = """
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, nil, PROFILE)
+state = flight_control.law_apply_goal(state, { alt_m = 400.0, alt_ref = "agl" }, LIMITS, PROFILE)
+print(tostring(state.climb_commanded))
+""".replace("{measured}", _measured(h_m=500.0, asl_m=500.0))
+        lines = _run(driver)
+        assert lines[0] == "false"
+
+    def test_an_agl_climb_command_still_sets_climb_commanded_true(self) -> None:
+        """The direction check must not disarm the mechanism for an actual climb --
+        same scenario, goal above the current height."""
+        driver = """
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, nil, PROFILE)
+state = flight_control.law_apply_goal(state, { alt_m = 600.0, alt_ref = "agl" }, LIMITS, PROFILE)
+print(tostring(state.climb_commanded))
+""".replace("{measured}", _measured(h_m=500.0, asl_m=500.0))
+        lines = _run(driver)
+        assert lines[0] == "true"
+
+    def test_a_baro_goal_keeps_the_old_always_true_behaviour(self) -> None:
+        """No `measured` access in `law_apply_goal`, so a barometric goal's own AGL
+        equivalent cannot be derived here -- kept at the pre-fix, always-true posture
+        rather than comparing mismatched units (baro `alt_m` against AGL `h_ref`)."""
+        driver = """
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, nil, PROFILE)
+state = flight_control.law_apply_goal(state, { alt_m = 400.0, alt_ref = "B" }, LIMITS, PROFILE)
+print(tostring(state.climb_commanded))
+""".replace("{measured}", _measured(h_m=500.0, asl_m=500.0))
+        lines = _run(driver)
+        assert lines[0] == "true"
+
+    def test_descent_command_does_not_snap_h_ref_to_measured_mid_descent(self) -> None:
+        """The actual sortie-8 mechanism, end to end: a commanded descent, with the
+        reference lagging behind the (higher) measured height the same way a slow
+        collective leaves it lagging in flight, and `pedal_capped_low_speed` true
+        (near-ceiling pedal, low IAS -- own cause, not this test's business, just the
+        other half of the AND this mechanism gates on). Before the fix, `climb_
+        commanded` stayed true for the whole descent and this combination snapped
+        `h_ref` to `measured.h_m` (500), erasing the lag; after the fix, `climb_
+        commanded` is false for a descent, so the ordinary integration branch runs
+        and `h_ref` stays near its own pre-step value (450), not jumping up to 500."""
+        driver = """
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, nil, PROFILE)
+state.h_ref = 450.0
+state = flight_control.law_apply_goal(state, { alt_m = 400.0, alt_ref = "agl" }, LIMITS, PROFILE)
+state.pedal_total = 0.65
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(string.format("%.6f", next_state.h_ref))
+""".replace(
+            "{measured}",
+            _measured(
+                h_m=500.0,
+                asl_m=500.0,
+                ias_mps=20.0 / 3.6,
+                v_t_mps=20.0 / 3.6,
+                pedal_ceiling_positive=0.678,
+            ),
+        )
+        lines = _run(driver)
+        h_ref = float(lines[0])
+        # Ordinary integration from 450 moves by at most `|w_ref| * dt`, nowhere near
+        # the snap-to-measured value (500) the pre-fix defect produced.
+        assert abs(h_ref - 500.0) > 1.0
+        assert abs(h_ref - 450.0) < 1.0
+
+
 def test_file_parses_without_a_lua_interpreter_too() -> None:
     """`luac5.1` sanity, independent of whether a runtime interpreter is
     on `PATH` -- mirrors `test_flight_control_lua.py`'s own copy of
