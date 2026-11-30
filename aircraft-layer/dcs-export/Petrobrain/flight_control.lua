@@ -730,7 +730,11 @@ end
 -- collective term (the speed term still acts)."
 local function law_pedal_feedforward_rate(u_c_rate, lambda, dv_m_kmh_dt, collective_enabled, profile)
     local rate = 0.0
-    if collective_enabled then
+    -- Sane values, always: `0 * NaN` is NaN, not 0 -- a non-finite
+    -- `u_c_rate` (from an upstream non-finite reading, never this
+    -- term's own doing) must not leak through, the same guard
+    -- `law_update`'s own stick-feedforward term takes on `u_c_rate`.
+    if collective_enabled and law_is_finite(u_c_rate) then
         local k_collective = profile.k_pedal_from_collective_rate_fast
         if law_is_finite(lambda) then
             k_collective = lambda * profile.k_pedal_from_collective_rate_fast

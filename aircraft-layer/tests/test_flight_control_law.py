@@ -8042,6 +8042,28 @@ print(string.format("%.9f", state.dbg_stick_ff_rate))
         lines = _run(driver)
         assert float(lines[0]) == 0.0
 
+    def test_nan_u_c_rate_gives_zero_pedal_collective_feedforward(self) -> None:
+        """Optional refinement, `review-2026-11-30-fly-like-pilot.md`: the same `0 * NaN` leak
+        the stick term above guards against, mirrored for the pedal term's own collective rate
+        (flight_control.lua's `law_pedal_feedforward_rate`). A non-finite `measured.w_mps`
+        propagates into `u_c_rate` itself (confirmed directly: `dbg_u_c_rate` reads `nan` below),
+        so `state.t_y` must still come out finite."""
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+local measured = {_measured(collective_enabled=True)}
+measured.w_mps = 0.0 / 0.0
+measured.lambda = 1.0
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.3 }}, nil, PROFILE)
+state = flight_control.law_apply_goal(state, {{ heading_deg = 0.0, alt_m = 500.0 }}, LIMITS, PROFILE)
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(tostring(next_state.dbg_u_c_rate ~= next_state.dbg_u_c_rate))
+print(string.format("%.9f", next_state.t_y))
+"""
+        lines = _run(driver)
+        u_c_rate_is_nan, t_y = lines
+        assert u_c_rate_is_nan == "true"  # confirms the leak path is actually exercised
+        assert float(t_y) == 0.0
+
     def test_glitch_sized_speed_step_adds_nothing(self) -> None:
         driver = f"""
 local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
@@ -8348,6 +8370,109 @@ print(string.format("%.9f", state.t_y))
         # Never past the live ceiling itself (0.678) -- no `- bias`
         # term narrowing the reachable integrator bound.
         assert t_y <= 0.678 + 1e-6
+
+
+class TestFlyLikeThePilotU31DecouplesTriggersFromRoutine:
+    """Plan-check resolution (main loop, 2026-11-30, `plans/flight-lift-vector/plan.md`) -- the
+    test `plan.md` itself names for `alignment.md`'s Finding 1: U31's speed-scheduled
+    `alt_accel_cap_fast_mps2` (2.0 at >=200 km/h) must raise only the ROUTINE shaper's own
+    acceleration ceiling (`alt_accel_cap_routine`, feeding `a_ref_h`'s clamp and `w_ref_ceiling`),
+    never `floor_binding`'s `stopping_margin_m` or `terrain_binding`'s `a_ref_terrain_capped`,
+    both of which must keep reading the unscheduled `alt_accel_cap`. Flagged missing by
+    `review-2026-11-30-fly-like-pilot.md`'s required fix (floor side only; the `terrain_binding`
+    companion was attempted and dropped, see the comment after the test below).
+
+    The test below compares the SHIPPED profile (U31 on, `alt_accel_cap_fast_mps2` = 2.0) against
+    a copy with `alt_accel_cap_fast_mps2` forced equal to `alt_accel_cap_mps2` (U31 off, a
+    degenerate schedule) -- the same "off" technique the Tuning section's own
+    `test_cap_at_speed_bit_identical_when_off` uses for the reference, applied here to the
+    trigger instead.
+
+    **Confirmed red/green against a deliberately re-coupled variant** (not committed, verified by
+    `shasum` before/after): with `stopping_margin_m` (flight_control.lua L1788) temporarily
+    reading `alt_accel_cap_routine` instead of `alt_accel_cap`,
+    `test_floor_binding_engages_at_the_same_height_regardless_of_u31` FAILED on `assert saw_on ==
+    "true"` -- the U31-on run never engaged `floor_binding` at all within the 400-step window
+    (the scheduled 2.0 cap at 250 km/h halves the computed stopping distance to 16 m, below the
+    30 m margin, so the trigger that fires immediately at 1.0 never fires at 2.0 here), while the
+    U31-off run still engaged at the entry height as expected. Reverted after confirming the
+    failure; the file's own checksum matched before and after."""
+
+    def test_floor_binding_engages_at_the_same_height_regardless_of_u31(self) -> None:
+        """A sustained descent at ~250 km/h with an already-established ~8 m/s sink at a 30 m
+        margin (70 m AGL entry, 40 m floor -- the same entry `TestLV2ReworkRealAircraftNeverCrosses
+        TheFloor`'s -8 m/s row uses, at 220 km/h) is already past `floor_binding`'s own trigger
+        threshold on the very first `law_update` call in both variants (margin 30 m < the sink's
+        ~32 m stopping distance under the unscheduled 1.0 cap) -- so the engagement height is
+        exactly the entry height, 70 m, in both, confirmed by capturing `measured.h_m` at the
+        step `floor_binding` FIRST reads true rather than only a min-margin bound. The recoupled
+        variant above would instead show the U31-on run engaging later (lower), since the
+        scheduled 2.0 cap at 250 km/h would compute a smaller (less protective) stopping
+        distance for that run only."""
+        driver = """
+local function run(profile)
+    local measured = {measured}
+    local trim_collective = 0.2
+    local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = trim_collective }, { heading_deg = 0.0, alt_m = 70.0 }, profile)
+    state = flight_control.law_apply_goal(state, { alt_m = 40.0, alt_ref = "agl" }, LIMITS, profile)
+    local dt = 0.05
+    local plant_w_gain = 15.0
+    local plant_w_damping = 0.1
+    local prev_w = measured.w_mps
+    local engage_h = nil
+    for i = 1, 400 do
+        state = flight_control.law_update(state, dt, measured, LIMITS, profile)
+        if engage_h == nil and state.floor_binding then
+            engage_h = measured.h_m
+        end
+        local outputs = flight_control.law_outputs(state, measured, profile)
+        local w_dot = plant_w_gain * (outputs.collective - trim_collective) - plant_w_damping * measured.w_mps
+        measured.w_mps = measured.w_mps + w_dot * dt
+        measured.h_m = measured.h_m + measured.w_mps * dt
+        measured.a_u = (measured.w_mps - prev_w) / dt
+        prev_w = measured.w_mps
+    end
+    return engage_h
+end
+
+local profile_on = dofile("{profile_path}").PROFILES["Mi-24P"]
+local profile_off = dofile("{profile_path}").PROFILES["Mi-24P"]
+profile_off.alt_accel_cap_fast_mps2 = profile_off.alt_accel_cap_mps2
+
+local engage_on = run(profile_on)
+local engage_off = run(profile_off)
+print(tostring(engage_on ~= nil))
+print(tostring(engage_off ~= nil))
+print(string.format("%.9f", engage_on or -1.0))
+print(string.format("%.9f", engage_off or -1.0))
+""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
+            "{measured}",
+            _measured(
+                ias_mps=250.0 / 3.6,
+                v_t_mps=250.0 / 3.6,
+                h_m=70.0,
+                asl_m=70.0,
+                w_mps=-8.0,
+            ),
+        )
+        lines = _run(driver)
+        saw_on, saw_off, engage_on, engage_off = lines
+        assert saw_on == "true"
+        assert saw_off == "true"
+        assert abs(float(engage_on) - float(engage_off)) < 1e-6
+        assert abs(float(engage_on) - 70.0) < 1e-6
+
+    # A `terrain_binding` companion (L1846's own `a_ref_terrain_capped`, the same unscheduled
+    # `alt_accel_cap`) was attempted and dropped, not added: every realistic ridge probed (see
+    # `implementation-fixround-2026-11-30.md`'s Notable Discoveries) made the raw
+    # `(w_floor - w_ref) / dt` demand so large that it saturates past BOTH the unscheduled
+    # (1.0) and the hypothetically-recoupled
+    # (2.0) cap alike, so the trigger and the resulting `w_ref` came out identical in a
+    # deliberately-broken probe too -- a test built on that scenario would pass for the wrong
+    # reason, the vacuous "nothing happens" shape this project's own guidance warns against.
+    # Distinguishing the two caps needs the raw demand to land strictly between 1.0 and 2.0 m/s^2,
+    # which `law_terrain_w_floor`'s own distance/time-to-reach formula does not land on without
+    # iterating toward a specific terrain point by hand -- not cheap with the existing helpers.
 
 
 def test_file_parses_without_a_lua_interpreter_too() -> None:
