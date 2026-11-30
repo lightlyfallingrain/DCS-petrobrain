@@ -889,6 +889,13 @@ read directly. ]]--
 local function law_apply_goal(state, goal, limits, profile)
     local next_state = {}
     for k, v in pairs(state) do next_state[k] = v end
+    -- Sortie 12 design batch, item 6: in HOLD `h_ref` is a height above
+    -- the frozen ground datum; the break entry height and the climb test
+    -- below need the AGL (`tf_offset` is the last step's datum drift).
+    local h_ref_agl = state.h_ref
+    if state.tf_mode == "hold" then
+        h_ref_agl = state.h_ref - law_profile_num(state.tf_offset, 0.0)
+    end
 
     if goal.turn ~= nil then
         next_state.turn_mode = true
@@ -938,7 +945,7 @@ local function law_apply_goal(state, goal, limits, profile)
         -- no height budget of its own.
         next_state.rate_override_deg_s = goal.turn_rate_deg_s
         if goal.turn_rate_deg_s ~= nil then
-            next_state.break_entry_h_m = state.h_ref
+            next_state.break_entry_h_m = h_ref_agl
             -- LV-2 rework (2026-11-28), section D, Co-moving Fields --
             -- the IAS at the moment the break's heading goal is
             -- applied, snapshotted the same frame/condition as `break_
@@ -1026,10 +1033,18 @@ local function law_apply_goal(state, goal, limits, profile)
         -- baro-descent command, never on the measured AGL defect).
         local effective_alt_ref = goal.alt_ref or state.alt_goal_ref or "agl"
         if effective_alt_ref == "agl" then
-            next_state.climb_commanded = goal.alt_m > state.h_ref
+            next_state.climb_commanded = goal.alt_m > h_ref_agl
         else
             next_state.climb_commanded = true
         end
+        -- Item 6 (Co-moving): a new altitude goal starts in FOLLOW, with
+        -- `h_ref` back in the AGL frame.
+        if state.tf_mode == "hold" then
+            next_state.h_ref = h_ref_agl
+        end
+        next_state.tf_mode = "follow"
+        next_state.ground_ref_asl = nil
+        next_state.tf_offset = 0.0
     end
     if goal.alt_ref ~= nil then
         next_state.alt_goal_ref = goal.alt_ref
@@ -1291,6 +1306,10 @@ local function law_init_at_take(measured, limits, command, seed, profile)
         floor_binding = false,
         -- Sortie 12 design batch, item 2: no shortfall has lasted yet.
         shortfall_s = 0.0,
+        -- Item 6: a take starts in FOLLOW, with no ground datum.
+        tf_mode = "follow",
+        ground_ref_asl = nil,
+        tf_offset = 0.0,
         dbg_terrain_w_floor = nil,
         -- Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29-
         -- s3.md`, defect 1 of the sortie-3 batch): a fresh activation
@@ -1420,6 +1439,52 @@ local function law_terrain_w_floor(terrain, c, baseline_asl, v_f, a_asl, profile
         end
     end
     return w_floor
+end
+
+-- Sortie 12 design batch, item 6 -- the terrain-follow deadband `D` for
+-- this step, metres: `terrain_follow_deadband_frac` of an AGL goal; 0 (off,
+-- always FOLLOW) for a barometric or non-finite goal or a fraction <= 0.
+local function law_terrain_follow_deadband(state, profile)
+    if state.alt_goal_ref ~= "agl" or not law_is_finite(state.alt_goal_m) then
+        return 0.0
+    end
+    local frac = law_profile_num(profile.terrain_follow_deadband_frac, 0.0)
+    if frac <= 0.0 then
+        return 0.0
+    end
+    return frac * state.alt_goal_m
+end
+
+-- Item 6: true when a fresh point ahead would leave him more than `d_m`
+-- below the AGL goal if he flew on level -- the existing look-ahead
+-- helper with the goal as clearance and `asl_m + d_m` as baseline.
+local function law_terrain_follow_rise_ahead(state, measured, d_m, profile)
+    return law_terrain_w_floor(measured.terrain, state.alt_goal_m, measured.asl_m + d_m,
+        measured.v_g_f, measured.asl_m, profile) ~= nil
+end
+
+-- Item 6 -- stay in HOLD or leave it, this step. Returns `hold`, the
+-- tracking `offset` (ground beneath now minus the frozen datum: the height
+-- above the datum is `h_m + offset`), and the `h_ref` `shift` that keeps
+-- `h_ref - measured` continuous on leaving (`-offset`). Not in HOLD:
+-- `false, 0, 0`. Leaves when the AGL is more than `d_m` off the goal, a
+-- rise ahead would take it there, `exit_now` (a break), the deadband is
+-- off, or a height is non-finite -- then the shift falls back to the last
+-- step's offset. Entry is decided at the end of `law_altitude_shaper`. Pure.
+local function law_terrain_follow(state, measured, d_m, exit_now, profile)
+    if state.tf_mode ~= "hold" then
+        return false, 0.0, 0.0
+    end
+    local offset = (measured.asl_m - measured.h_m) - (state.ground_ref_asl or 0.0)
+    if not law_is_finite(offset) or not law_is_finite(state.ground_ref_asl) then
+        return false, 0.0, -law_profile_num(state.tf_offset, 0.0)
+    end
+    if exit_now or d_m <= 0.0 or math.abs(measured.h_m - state.alt_goal_m) > d_m
+        or law_terrain_follow_rise_ahead(state, measured, d_m, profile)
+    then
+        return false, 0.0, -offset
+    end
+    return true, offset, 0.0
 end
 
 -- `law_update(state, dt, measured, limits, profile)` -- one frame of the
@@ -1883,7 +1948,16 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
         break_release = break_release * s_h
         next_state.dbg_s_h = s_h
     end
-    local err_h = alt_goal_agl - state.h_ref
+    -- Sortie 12 design batch, item 6 (the 10 % rule): in HOLD the height
+    -- reference is in a frozen-datum frame and the routine feedback reads
+    -- the height above that datum (`law_update`, `h_m + tf_offset`), so he
+    -- flies level while the ground moves under him. Leaving HOLD shifts
+    -- `h_ref` back to AGL before the shaper reads it, so nothing steps.
+    -- Protection always reads the true AGL. `tf_shift` is 0 in FOLLOW.
+    local tf_d = law_terrain_follow_deadband(state, profile)
+    local tf_hold, tf_offset, tf_shift = law_terrain_follow(state, measured, tf_d, is_break, profile)
+    local h_ref_base = state.h_ref + tf_shift
+    local err_h = alt_goal_agl - h_ref_base
     local a_ref_h = profile.omega_alt * profile.omega_alt * err_h
         - 2.0 * profile.law_zeta * profile.omega_alt * state.w_ref
     a_ref_h = law_clamp(a_ref_h, -alt_accel_cap_routine, alt_accel_cap_routine)
@@ -1910,8 +1984,17 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- and ranked ABOVE the routine AGL-goal case below (the user's own
     -- priority order: "aircraft limits and controllability first, then
     -- the protective need ... then the routine profile").
+    --
+    -- Sortie 12 design batch, U38: the trigger ignores a point standing
+    -- no more than `floor_relief_deadband_frac` x `f_eff` above the ground
+    -- beneath (the baseline rises by that much); the demand, once it
+    -- fires, still clears the point by the full `f_eff` (the clearance
+    -- `c` is unchanged). Still a pure terrain-elevation test, never the
+    -- goal. 0 is the gate as flown on the M3 card.
     local w_floor = law_terrain_w_floor(
-        measured.terrain, f_eff, ground_asl + f_eff, measured.v_g_f, measured.asl_m, profile)
+        measured.terrain, f_eff,
+        ground_asl + f_eff * (1.0 + math.max(law_profile_num(profile.floor_relief_deadband_frac, 0.0), 0.0)),
+        measured.v_g_f, measured.asl_m, profile)
 
     -- U21 revision (2026-11-29, `explore-notes.md` "Ground avoidance
     -- is ground avoidance -- U21 revised", answered "a";
@@ -2087,7 +2170,13 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
         w_floor_routine = math.min(w_floor_routine, w_hi)
     end
     local terrain_routine_binding = false
-    if w_floor_routine ~= nil and a_ref_h >= 0.0 then
+    -- Item 6: a protective binding leaves HOLD this step (its own branch
+    -- snaps `h_ref` to the true AGL); in HOLD the routine look-ahead is
+    -- not evaluated -- a rise that matters has already left HOLD above.
+    if tf_hold and (terrain_binding or floor_binding) then
+        tf_hold, tf_offset = false, 0.0
+    end
+    if w_floor_routine ~= nil and a_ref_h >= 0.0 and not tf_hold then
         local a_ref_routine_capped = law_clamp(
             (w_floor_routine - state.w_ref) / dt, -alt_accel_cap, alt_accel_cap)
         if a_ref_routine_capped > a_ref_final then
@@ -2159,6 +2248,9 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- controllability -- but now it can only ever touch a COMMANDED
     -- climb, never the protective branches "aircraft limits and
     -- controllability first" was never meant to blunt.
+    if tf_hold and pedal_binding then
+        tf_hold, tf_offset = false, 0.0
+    end
     local a_ref_is_plain_shaper = not floor_binding and not terrain_binding
         and not terrain_routine_binding and not pedal_binding
     local climb_pedal_scale = 1.0
@@ -2328,8 +2420,9 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- `w_ref` near what is achieved. "Still to go" is from the MEASURED
     -- height: under the governor's lead `h_ref` runs ahead of the
     -- aircraft (toy plant: 67 m ahead after a 30 s power-limited climb),
-    -- and the balance would release the acceleration that early.
-    local togo_m = alt_goal_agl - measured.h_m
+    -- and the balance would release the acceleration that early. In HOLD
+    -- (item 6) it is the height above the datum, the frame he flies level in.
+    local togo_m = alt_goal_agl - (measured.h_m + tf_offset)
     local w_target = math.sqrt(2.0 * math.max(alt_accel_cap_routine, 1e-6) * math.abs(togo_m))
     if togo_m < 0.0 then
         w_target = -w_target
@@ -2392,7 +2485,7 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     then
         next_state.h_ref = measured.h_m
     else
-        next_state.h_ref = state.h_ref + next_state.w_ref * dt
+        next_state.h_ref = h_ref_base + next_state.w_ref * dt
     end
     next_state.pedal_binding = pedal_binding
     -- Diagnostic-only (regression test 2026-11-29, defect 1) -- `terrain_routine_binding` itself
@@ -2418,6 +2511,33 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     next_state.terrain_binding = terrain_binding
     -- Diagnostic-only (status line/trace), same posture as `dbg_r_d`.
     next_state.dbg_terrain_w_floor = w_floor
+    -- Item 6, FOLLOW -> HOLD: settled within `terrain_follow_release_frac`
+    -- of the deadband (3 % of the set AGL) with the vertical speed under
+    -- `terrain_follow_settle_mps`, no rise ahead past the deadband, routine
+    -- flight on the plain shaper (no routine following binding), no
+    -- commanded climb in progress, and not the step it left HOLD. The
+    -- datum is the ground beneath now, so nothing steps.
+    -- `tf_offset` is stored for `law_apply_goal`, which has no `measured`
+    -- and converts a HOLD-frame `h_ref` back to AGL with it.
+    next_state.tf_offset = tf_offset
+    if tf_hold then
+        next_state.tf_mode = "hold"
+    else
+        next_state.tf_mode = "follow"
+        next_state.ground_ref_asl = nil
+        if tf_d > 0.0 and state.tf_mode ~= "hold" and routine_vertical and a_ref_is_plain_shaper
+            and not state.climb_commanded
+            and law_is_finite(measured.h_m) and law_is_finite(measured.asl_m)
+            and law_is_finite(measured.w_mps)
+            and math.abs(measured.w_mps) <= law_profile_num(profile.terrain_follow_settle_mps, 1.0)
+            and math.abs(measured.h_m - state.alt_goal_m)
+                <= law_clamp(law_profile_num(profile.terrain_follow_release_frac, 0.3), 0.0, 1.0) * tf_d
+            and not law_terrain_follow_rise_ahead(state, measured, tf_d, profile)
+        then
+            next_state.tf_mode = "hold"
+            next_state.ground_ref_asl = measured.asl_m - measured.h_m
+        end
+    end
     next_state.dbg_routine_v = routine_vertical
     next_state.dbg_w_target = w_target
     next_state.dbg_power_limited = power_limited
@@ -2733,8 +2853,11 @@ local function law_update(state, dt, measured, limits, profile)
     -- Section C: desired acceleration, in the heading frame. The speed
     -- term reads the blended measured speed `v_m` (B), never bare IAS,
     -- so "speed 0" means stopped over the ground near hover too.
+    -- Sortie 12 design batch, item 6: in HOLD the position feedback reads
+    -- the height above the frozen ground datum (`tf_offset`, 0 in FOLLOW);
+    -- this is the one place it replaces the radar AGL.
     local a_u_d_ordinary = a_u_goal_s + profile.k_vs_error * (next_state.w_ref - measured.w_mps)
-        + profile.k_alt_error * (next_state.h_ref - measured.h_m)
+        + profile.k_alt_error * (next_state.h_ref - (measured.h_m + next_state.tf_offset))
     -- LV-2 rework (2026-11-28), section D.2 -- `a_u_d` is blended
     -- toward 0 (no climb/descent demand) as `break_release` falls from
     -- 1 to 0, so the aircraft is actually allowed to sink during a
@@ -3634,6 +3757,11 @@ local function law_update(state, dt, measured, limits, profile)
         else
             next_state.alt_goal_m = measured.asl_m
         end
+        -- Sortie 12 design batch, item 6 (Co-moving): a new standing goal
+        -- starts in FOLLOW. A break has already left HOLD; this keeps the
+        -- invariant explicit.
+        next_state.tf_mode = "follow"
+        next_state.ground_ref_asl = nil
     end
 
     return next_state

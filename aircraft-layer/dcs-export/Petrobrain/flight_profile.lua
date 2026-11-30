@@ -1039,6 +1039,33 @@ M.PROFILES["Mi-24P"] = {
     -- than this, m/s^2. First cut: about a tenth of the acceleration cap.
     speed_i_dv_ref_max_mps2 = 0.2,
 
+    -- ---- Sortie 12 design batch, item 6 -- terrain following, the 10 %
+    -- rule (U37). User, verbatim: "If terrain elevation change affects
+    -- desired AGL by <=10%, ignore it. When the effect passes 10%, then
+    -- climb/descend to match the desired alt."
+    --
+    -- With an AGL goal, once settled he flies LEVEL over a frozen ground
+    -- datum and lets the AGL drift up to this fraction of the set AGL
+    -- before following the ground again (or sooner, for a rise ahead that
+    -- would take him past it). 0 = off: always follow the ground, the law
+    -- before this batch. Range 0-0.2.
+    terrain_follow_deadband_frac = 0.10,
+    -- Level flight resumes only once back within this fraction of the
+    -- deadband (0.3 x 10 % = 3 % of the set AGL), so the mode cannot
+    -- enter and leave on the same number. First cut; range 0.1-0.8.
+    terrain_follow_release_frac = 0.3,
+    -- ...and only while his vertical speed is under this, m/s ("HOLD
+    -- begins only once he has settled"). First cut, not a plan number:
+    -- without it the toy plant entered HOLD at 3.6 m/s of sink on its way
+    -- through the band and left it again 3 s later. Range 0.5-3.
+    terrain_follow_settle_mps = 1.0,
+    -- Ground avoidance ignores a point ahead standing no more than this
+    -- fraction of the floor clearance above the ground beneath (5 m at
+    -- 50 m); once it fires it still clears the point by the full
+    -- clearance. User: "10% also for the floor, temporarily" (U38). 0 =
+    -- off: any relief at all fires it, as flown on the M3 card.
+    floor_relief_deadband_frac = 0.10,
+
     -- ---- Low-speed yaw authority amendment (2026-11-28,
     -- `plans/flight-lift-vector/plan.md`, "Low-speed yaw authority
     -- amendment") -- the live-corrected pedal ceiling (section A), the
