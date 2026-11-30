@@ -514,3 +514,6 @@ Main-loop reading:
 arrested around 300 m with not bad overshoot. Let's file this as single occurence and come back if
 it happens again. Ignore if it does not."* Filed as `[[BL-B148]]` (watch item, deferred).
 
+**Routine climb rate (user, verbatim, 2026-12-01):** *"Last I checked, I climbed at 8-10 m/s at
+~220 km/h. You can use that as general guideline."* Recorded against U34 in the plan.
+

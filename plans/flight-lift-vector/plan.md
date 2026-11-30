@@ -6713,6 +6713,10 @@ recommended."* So:
   the collective-only steps, so the user does not need to hand-fly block M2. Main-loop reading of
   "B": the flag replaces the hand-flown measurement as the sizing source for U33/U34. Block M1's
   settled-sample regression still runs on the re-fly trace.
+- **Routine climb rate, user, verbatim, 2026-12-01:** *"Last I checked, I climbed at 8-10 m/s at
+  ~220 km/h. You can use that as general guideline."* This confirms U34's 8 m/s routine climb
+  target as the general guideline. The pilot's own range is 8–10 m/s at ~220 km/h, consistent with
+  sortie 10's 8.5–10.5 m/s at ~200 km/h. The U40(b) flag's steps refine it if needed.
 
 - **U33: When the power cannot give both the climb and the acceleration, each gets the same share
   of what it asked for** (for example 70 % of the climb rate and 70 % of the acceleration), and the
