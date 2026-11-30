@@ -487,3 +487,25 @@ So: routine sink target **8 m/s at every speed**, unless the slow-speed rules (V
 25 km/h IAS, 2 m/s below) set a lower limit. A break may exceed it momentarily. The 10 m/s hard
 ceiling stands for routine flight. Protective needs keep their own rank.
 
+## Sortie 13 — safety fixes card (2026-12-01)
+
+Card https://claude.ai/artifact/DoctrbonDNRc9o5G361A7v, branch `feature/bl16-lift-vector-law`
+(tip `64ae8c01` or later). User, verbatim:
+
+> # safety fixes flight
+>
+> R - OK
+> D - from 500 m to 300 m
+>
+> * peak sink ~15 m/s
+> * overshot to ~40 m AGL
+>
+> L - climb settles decently on altitude. There is some right yaw, though.
+> B - breaks still OK
+
+Main-loop reading:
+- R (the goal reversal, the loss-of-control case): PASS. B (breaks): PASS.
+- D: peak sink ~15 m/s. This is the expected gap until the design batch's 8 m/s band.
+- "Overshot to ~40 m AGL" is ambiguous: 40 m below 300, or down to 40 m AGL. Asked.
+- L: settles on altitude; the right yaw at level-off remains (design batch item 4, pedal slope).
+
