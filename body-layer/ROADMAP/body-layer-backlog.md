@@ -183,6 +183,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B144]] — Mode 1 hover commands: hold, translate, move up/down, pedal turn at hover (next after BL-16 merges)
 - [[BL-B145]] — Yaw-coupled regression for the controllability-first mechanism (BL-16 sub-item)
 - [[BL-B146]] — Mode 1 right break is wobbly (BL-16 follow-up, deferred by the user)
+- [[BL-B147]] — Split mode 1's `law_update` before the Lua 5.1 local limit (BL-16 follow-up, before the next law amendment)
 
 **Brain-layer backlog items moved out of this index on 2026-10-17** (user direction: *"Put brain
 milestone and backlog items under brain layer in folder. Same logic as other layers."*). `BR-B1`,
