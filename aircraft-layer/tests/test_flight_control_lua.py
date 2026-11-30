@@ -281,6 +281,35 @@ flight_profile = {
         -- mirroring `flight_profile.lua`.
         k_ball_pedal_p = 0.3,
         k_pedal_from_collective_rate = 0.25,
+        -- "Fly it like the pilot" (2026-11-30) -- mirrors `flight_
+        -- profile.lua`'s new fields (same posture as the comment two
+        -- lines up): read unconditionally now (`law_vff_target`/`law_
+        -- pedal_feedforward_rate`/the stick term/the yaw-hold weight
+        -- run every `law_update` step, not only inside a break), so
+        -- this mock needs them present even though no scenario in
+        -- this file is specifically about this amendment. Picked so
+        -- every PRE-EXISTING scenario stays unaffected: the forward-
+        -- flight pedal coefficient equals the one coefficient this
+        -- mock already had (every scenario here runs at `lambda = 1`,
+        -- same reasoning as `test_flight_control_law.py`'s own `_
+        -- PROFILE`), every other new term's own gain is 0, and the
+        -- yaw-hold/fast-cap bands are degenerate.
+        k_pedal_from_collective_rate_fast = 0.25,
+        k_pedal_from_speed = 0.0,
+        k_stick_from_collective = 0.0,
+        stick_coupling_ref_kmh = 210.0,
+        stick_coupling_zero_kmh = 120.0,
+        stick_coupling_max_scale = 1.0,
+        yaw_hold_full_kmh = 0.0,
+        yaw_hold_off_kmh = 0.0,
+        k_vff_climb = 0.0,
+        k_vff_descent = 0.0,
+        k_vff_a = 0.0,
+        vff_max = 0.0,
+        vff_min = 0.0,
+        collective_ff_rate_max_per_s = 1.0,
+        alt_accel_cap_fast_mps2 = 1.0,
+        alt_accel_cap_fast_kmh = 200.0,
         spooled_rpm_pct = 93.0,
         engine_rpm_gentle_floor_pct = 74.0,
         collective_rate_gentle_min_per_s = 0.2,

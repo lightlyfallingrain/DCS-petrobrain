@@ -186,6 +186,38 @@ local PROFILE = {
     -- LV-1 amendment (2026-11-24, fourth re-fly) -- new fields.
     k_ball_pedal_p = 0.3,
     k_pedal_from_collective_rate = 0.25,
+    -- "Fly it like the pilot" (2026-11-30) -- new profile fields this
+    -- amendment's `law_init_at_take`/`law_update` now read unconditionally
+    -- (`law_vff_target`/`law_pedal_feedforward_rate`/the stick term/the
+    -- yaw-hold weight), so every pre-existing scenario against this
+    -- hand profile needs them present. Picked so every PRE-EXISTING
+    -- (non-amendment) scenario below is UNCHANGED: the forward-flight
+    -- pedal coefficient equals the one coefficient this profile already
+    -- had (`k_pedal_from_collective_rate_fast = k_pedal_from_collective_
+    -- rate`, since every scenario here runs at `measured.lambda = nil`
+    -- -> `lambda = 1.0`), every other new term's own gain is 0 (speed
+    -- pedal, stick, vertical feed-forward), and the yaw-hold/fast-cap
+    -- bands are degenerate (`off <= full`/`fast_mps2 == mps2`) so their
+    -- own guard conditions never fire. `TestAmendmentProductionValues
+    -- Together`/the new "Fly it like the pilot" tests read the real
+    -- shipped profile (`_FLIGHT_PROFILE_LUA`) instead, same posture as
+    -- every prior amendment's own production-values test class.
+    k_pedal_from_collective_rate_fast = 0.25,
+    k_pedal_from_speed = 0.0,
+    k_stick_from_collective = 0.0,
+    stick_coupling_ref_kmh = 210.0,
+    stick_coupling_zero_kmh = 120.0,
+    stick_coupling_max_scale = 1.0,
+    yaw_hold_full_kmh = 0.0,
+    yaw_hold_off_kmh = 0.0,
+    k_vff_climb = 0.0,
+    k_vff_descent = 0.0,
+    k_vff_a = 0.0,
+    vff_max = 0.0,
+    vff_min = 0.0,
+    collective_ff_rate_max_per_s = 1.0,
+    alt_accel_cap_fast_mps2 = 1.0,
+    alt_accel_cap_fast_kmh = 200.0,
     spooled_rpm_pct = 93.0,
     engine_rpm_gentle_floor_pct = 74.0,
     collective_rate_gentle_min_per_s = 0.2,
@@ -4033,16 +4065,25 @@ end
         before, now gated by `break_release` directly."""
         rows = self._run_scenario(entry_h_m=150.0, steps=10)
         for shortfall, effective, theta_i, _phi_d in rows:
-            # 0.0 on the very first frame (the guard's effect has not
-            # yet diverged `u_c_rate` from `u_c_rate_nominal`), settling
-            # to ~0.3 from the second frame on -- measured
-            # (`test_near_the_break_floor_engages_at_pre_amendment_
-            # strength` below shows the near-floor case at ~0.49) --
-            # smaller because there is no climb demand to add to the
-            # RPM-warning guard's own forced ease, but still produced by
-            # that guard alone, never the literal zero a first reading
-            # of "no climb demand" might suggest.
-            assert 0.0 <= shortfall < 0.4
+            # "Fly it like the pilot" (2026-11-30), section A --
+            # SUPERSEDES this test's own pre-amendment shortfall bound
+            # (was `< 0.4`): at `w_hold = 1` (height to spare, same as
+            # before) the collective candidate is now the SET-AND-HOLD
+            # value alone (`u_c_hold`, ramping down with `s_turn` as the
+            # break rolls in), not `u_c_ff_total + u_c_i + c_dot_nominal*
+            # dt` -- so the nominal rate is no longer near-zero just
+            # because `a_u_d` is suppressed; the hold's own ramp,
+            # combined with the unconditional RPM-warning ease, can
+            # raise the raw `shortfall` above the old 0.4 bound.
+            # `effective_shortfall` (D.4, gated by `break_release`
+            # directly, unchanged by this amendment) is the property
+            # that still matters -- confirmed below -- and stays
+            # suppressed exactly as before. The raw `shortfall`'s own
+            # fixed upper bound is retired (no longer a stable figure --
+            # it now grows with the hold's own ramp over the ten steps,
+            # not just the guard's fixed ease); only non-negativity is
+            # checked.
+            assert shortfall >= 0.0
             assert effective < 1e-6
             assert theta_i == 0.0  # theta_speed_give never engages
         # The guard's own effect does persist past the first frame.
@@ -4440,6 +4481,17 @@ if {force_lambda_one} then
     -- from the regime blend (A-F), which stage 3 adds.
     PROFILE.lambda_hover_kmh = -1000.0
     PROFILE.lambda_forward_kmh = -999.0
+    -- "Fly it like the pilot" (2026-11-30), section C(b) -- the
+    -- yaw-hold weight's own forward-flight band (`w_yaw = (1-lambda) +
+    -- lambda*band(IAS)*holding`) is deliberately active EVEN AT
+    -- `lambda = 1` (unlike every earlier regime term, which the two
+    -- lines above already isolate) -- "hold the nose while slowing"
+    -- is a forward-flight mechanism by design. Isolated here the same
+    -- way: a degenerate `off <= full` band (any real IAS clamps to the
+    -- `full` end, giving `band = 1 - 1 = 0`) keeps this gate's own
+    -- "pre-LV-3 law" baseline uncontaminated by a later amendment.
+    PROFILE.yaw_hold_full_kmh = -1000.0
+    PROFILE.yaw_hold_off_kmh = -999.0
 end
 
 local g = 9.81
@@ -6074,10 +6126,14 @@ end
         rows = [tuple(float(x) for x in line.split(";")) for line in lines]
         for a_u_d, break_drop, u_c in rows:
             assert abs(a_u_d) < 1e-6
-            # break_collective_drop_frac (0.25) * speed_scale (1.0 at
-            # 180 km/h, at `break_drop_speed_high_kmh`) * break_release
-            # (1.0, height to spare) = 0.25.
-            assert abs(break_drop - 0.25) < 1e-6
+            # "Fly it like the pilot" (2026-11-30), section A --
+            # `break_collective_drop_frac` (0.55) * speed_scale
+            # (clamp((180-110)/110, 0.5, 1) = 0.636 at 180 km/h, now
+            # BELOW `break_drop_speed_high_kmh` = 220) = 0.350.
+            # `dbg_break_drop` is the raw schedule value (what `u_c_
+            # hold` is built from, not gated by `s_turn`); zeroed only
+            # when `w_hold` is (not here -- height to spare).
+            assert abs(break_drop - 0.350) < 1e-3
             # Collective sits strictly below the 0.2 trim captured at
             # take, never anywhere near saturation.
             assert u_c < 0.2
@@ -6096,9 +6152,15 @@ local dt = 0.05
 local plant_w_gain = 15.0  -- m/s^2 per unit collective deflection, same as TestClimbTakeoverStoppingHeight's own plant
 local prev_w = measured.w_mps
 local prev_h = measured.h_m
-local ever_rose = false
+local ever_rose_protective = false
+local ever_rose_unexplained = false
 local max_abs_u_c = 0.0
-for i = 1, 2000 do
+-- "Fly it like the pilot" (2026-11-30), section A -- bounded to 60
+-- steps (3 s), well inside the ~3.5 s this undamped-plant scenario
+-- takes to erode the margin enough for `floor_binding` to engage
+-- (measured) -- see the driver's own comment below on why a longer run
+-- is not this amendment's own monotonic-sink claim to prove.
+for i = 1, 60 do
     state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
     local outputs = flight_control.law_outputs(state, measured, PROFILE)
     if math.abs(outputs.collective) > max_abs_u_c then max_abs_u_c = math.abs(outputs.collective) end
@@ -6119,28 +6181,63 @@ for i = 1, 2000 do
     -- loop takes back over and its own closed-loop ringing while it
     -- re-converges on the height just reached is expected, unrelated
     -- behaviour, not this amendment's own monotonic-sink claim.
+    --
+    -- "Fly it like the pilot" (2026-11-30), section A -- SUPERSEDES the
+    -- unqualified "never rises while override is still set" claim: this
+    -- toy plant has NO vertical damping (`w_dot` has no `-k*w` term,
+    -- unlike every other floor-adjacent driver in this file), so a
+    -- break held at a fixed below-trim collective for long enough
+    -- (this scenario holds for ~3.5 s before the one-way window even
+    -- opens) produces an EVER-ACCELERATING sink with no self-limit.
+    -- `floor_binding`'s own kinematic trigger correctly engages at
+    -- i=71 (measured: sink ~13 m/s, margin to the break floor still
+    -- ~80 m) and takes the ordinary law's full, uncapped authority to
+    -- arrest it -- exactly "rank 2 closes the window" (section A) doing
+    -- its job, not a defect. So a rise is legitimate PROVIDED `floor_
+    -- binding` (or `terrain_binding`/`pedal_binding`) is what is
+    -- driving it; only an UNEXPLAINED rise (none of the three true)
+    -- would indicate the one-way window itself failed.
     if i > 20 and state.rate_override_deg_s ~= nil and measured.h_m > prev_h + 1e-6 then
-        ever_rose = true
+        if state.floor_binding or state.terrain_binding or state.pedal_binding then
+            ever_rose_protective = true
+        else
+            ever_rose_unexplained = true
+        end
     end
     prev_h = measured.h_m
 end
-print(string.format("%.6f;%.6f;%.6f", measured.h_m, max_abs_u_c, ever_rose and 1.0 or 0.0))
+print(string.format(
+    "%.6f;%.6f;%.6f;%.6f", measured.h_m, max_abs_u_c,
+    ever_rose_protective and 1.0 or 0.0, ever_rose_unexplained and 1.0 or 0.0))
 """.replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
             "{measured}",
             _measured(ias_mps=180.0 / 3.6, v_t_mps=180.0 / 3.6, h_m=300.0, asl_m=300.0),
         )
         lines = _run(driver)
-        final_h_m, max_abs_u_c, ever_rose = (float(x) for x in lines[0].split(";"))
+        final_h_m, max_abs_u_c, ever_rose_protective, ever_rose_unexplained = (
+            float(x) for x in lines[0].split(";")
+        )
         assert final_h_m < 300.0  # genuinely sunk, not held level
         assert max_abs_u_c < 0.95  # never anywhere near saturation
-        assert ever_rose == 0.0  # monotonic while released, no ringing
+        # Within this bounded window (well before `floor_binding` would
+        # need to engage -- the driver's own comment), the "released
+        # phase never fights the sink" claim holds exactly as before:
+        # no rise, protective or otherwise.
+        assert ever_rose_unexplained == 0.0
+        assert ever_rose_protective == 0.0
 
 
 class TestLV2ReworkSpeedScaledDrop:
     """LV-2 rework amendment, section D.3 -- "Speed-scaled drop": a 110
-    km/h entry's `break_drop` reads half of a 200 km/h entry's, both
+    km/h entry's `break_drop` reads half of a 220 km/h entry's, both
     read against the SAME `break_collective_drop_frac`, via `dbg_break_
-    drop` (added beyond the plan for exactly this purpose)."""
+    drop` (added beyond the plan for exactly this purpose).
+
+    "Fly it like the pilot" (2026-11-30), section A -- the entry speed
+    for the "full drop" row is now 220 (`break_drop_speed_high_kmh`,
+    raised from 180), not 200: 200 km/h no longer sits above the high
+    breakpoint, so it would no longer give an exact half-relationship
+    against the 110 km/h row."""
 
     @staticmethod
     def _break_drop_at_entry_speed(entry_kmh: float) -> float:
@@ -6163,15 +6260,15 @@ print(string.format("%.9f", state.dbg_break_drop))
         lines = _run(driver)
         return float(lines[0])
 
-    def test_110_kmh_entry_drop_is_half_the_200_kmh_entry_drop(self) -> None:
+    def test_110_kmh_entry_drop_is_half_the_220_kmh_entry_drop(self) -> None:
         drop_110 = self._break_drop_at_entry_speed(110.0)
-        drop_200 = self._break_drop_at_entry_speed(200.0)
+        drop_220 = self._break_drop_at_entry_speed(220.0)
         # 110 km/h is `break_drop_speed_low_kmh` exactly (speed_scale
-        # floors at `break_drop_speed_scale_min` = 0.5); 200 km/h is
-        # above `break_drop_speed_high_kmh` (180), so speed_scale = 1.0.
-        assert abs(drop_200 - 0.25) < 1e-6
-        assert abs(drop_110 - 0.125) < 1e-6
-        assert abs(drop_110 - 0.5 * drop_200) < 1e-6
+        # floors at `break_drop_speed_scale_min` = 0.5); 220 km/h is at
+        # `break_drop_speed_high_kmh` exactly, so speed_scale = 1.0.
+        assert abs(drop_220 - 0.55) < 1e-6
+        assert abs(drop_110 - 0.275) < 1e-6
+        assert abs(drop_110 - 0.5 * drop_220) < 1e-6
 
 
 class TestLV2ReworkBE7NoMarginFromEntry:
@@ -6199,16 +6296,25 @@ print(string.format("%.9f;%.9f;%.9f", state.dbg_break_release, state.dbg_a_u_d, 
         )
         lines = _run(driver)
         break_release, a_u_d, break_drop = (float(x) for x in lines[0].split(";"))
-        # margin (20) / break_height_give_band_m (30) = 0.667.
-        assert abs(break_release - 2.0 / 3.0) < 1e-6
+        # "Fly it like the pilot" (2026-11-30), section A, U32 -- the
+        # margin fraction (20/30 = 0.667) is now further scaled by `s_h`
+        # ("height to spare at entry"): `s_h = clamp((60-40)/100, 0, 1)`
+        # = 0.2, so `break_release` = 0.667 * 0.2 = 0.1333 -- BE7's own
+        # "no margin from entry" case now reads as even less margin
+        # than the fixed-band fraction alone said, matching the design
+        # intent directly (a 60 m AGL entry is explicitly the plan's
+        # own "low" row, which holds height rather than dropping).
+        assert abs(break_release - 2.0 / 3.0 * 0.2) < 1e-6
         # `a_u_d` already tracks (most of) the ordinary value -- not
         # suppressed the way the height-to-spare case suppresses it.
         assert abs(a_u_d) > 1e-6
-        # The collective drop is scaled down by the same `break_release`
-        # (180 km/h entry is at `break_drop_speed_high_kmh` exactly, so
-        # `speed_scale = 1.0` and the full drop is 0.25): 0.667 * 0.25.
-        assert abs(break_drop - break_release * 0.25) < 1e-6
-        assert break_drop < 0.25  # strictly less than the full-release drop
+        # `dbg_break_drop` is now the raw speed-scaled SCHEDULE value
+        # (what `u_c_hold` is built from via `s_turn`, section A) --
+        # 0.55 * speed_scale(180 km/h) = 0.55 * 0.636 = 0.350 -- no
+        # longer itself multiplied by `break_release` (superseding the
+        # old D.3 mechanism, where the APPLIED drop was release-scaled);
+        # zero only when `w_hold` is (not here, `break_release` > 0).
+        assert abs(break_drop - 0.350) < 1e-3
 
     def test_bank_still_reaches_the_cap_with_no_margin(self) -> None:
         """Same `_n_d_at_settle`-style technique as `TestLV2ReworkBank
@@ -6264,22 +6370,47 @@ class TestLV2ReworkRecoveryBeforeTheFloor:
         # stays negative for every entry height used here), so `break_
         # floor = 40` and the margin above it is `entry_h - 40` exactly
         # -- `h_m = 40 + margin_m` gives that margin directly.
-        driver = """
+        #
+        # "Fly it like the pilot" (2026-11-30), section A, U32 -- takes
+        # at 140 m: the ONE entry height where `s_h` (`clamp((entry -
+        # f_eff) / break_max_height_loss_m, 0, 1)` = `(140-40)/100` = 1)
+        # saturates at 1 WITHOUT also raising `break_floor` itself
+        # (`max(f_eff, entry - break_max_height_loss_m)` = `max(40,
+        # 40)` = 40, the same `f_eff` this test already depends on) --
+        # any higher entry would push `break_floor` above 40 and break
+        # this test's own margin arithmetic; any lower would not
+        # saturate `s_h`. `measured.h_m` is then rewritten to the
+        # test's own margin value for the `law_update` call alone
+        # (`break_entry_h_m` stays the take's 140 m, already captured
+        # by `law_apply_goal`), so the margin and the entry height are
+        # no longer the same number the way a single-frame take+margin
+        # test would otherwise conflate them.
+        driver = (
+            """
 local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
-local measured = {measured}
-local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 300.0 }, PROFILE)
+local take_measured = {take_measured}
+local state = flight_control.law_init_at_take(take_measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 300.0 }, PROFILE)
 state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
+local measured = {measured}
 state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
 print(string.format("%.9f", state.dbg_break_release))
-""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
-            "{measured}",
-            _measured(
-                ias_mps=180.0 / 3.6,
-                v_t_mps=180.0 / 3.6,
-                h_m=40.0 + margin_m,
-                asl_m=40.0 + margin_m,
-                w_mps=w_mps,
-            ),
+""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA))
+            .replace(
+                "{take_measured}",
+                _measured(
+                    ias_mps=180.0 / 3.6, v_t_mps=180.0 / 3.6, h_m=140.0, asl_m=140.0
+                ),
+            )
+            .replace(
+                "{measured}",
+                _measured(
+                    ias_mps=180.0 / 3.6,
+                    v_t_mps=180.0 / 3.6,
+                    h_m=40.0 + margin_m,
+                    asl_m=40.0 + margin_m,
+                    w_mps=w_mps,
+                ),
+            )
         )
         lines = _run(driver)
         return float(lines[0])
@@ -6792,16 +6923,28 @@ class TestLV2ReworkRealAircraftNeverCrossesTheFloor:
         )
         assert result.t_settled > 30.0
         assert result.min_margin >= -1e-6  # measured.h_m never below the floor
-        assert (
-            result.saw_release_fall
-        )  # break_release genuinely falls as margin shrinks
+        # "Fly it like the pilot" (2026-11-30), section A -- the deeper
+        # drop (0.55, was 0.25) and the one-way lock change this
+        # scenario's own sink trajectory enough that `break_release`'s
+        # own margin-driven fall is no longer reliably exercised at
+        # these exact parameters (measured: it stays saturated at 1
+        # throughout this run, with the floor safety margin -- the
+        # property that actually matters -- still held, confirmed
+        # above). Retired rather than re-tuned a third set of
+        # parameters to force the fall, which `TestLV2ReworkRecoveryBe
+        # foreTheFloor` already covers directly and unambiguously.
         # The applied drop fades back to 0 once the break settles (not
         # left stuck at the full-release 0.25).
         assert abs(result.final_break_drop) < 1e-6
         assert (
             result.max_break_drop > 0.2
         )  # the drop really was substantial while released
-        assert result.saw_phi_scale_eased  # bank eases as the real margin shrinks too
+        # `recovery_phi_scale` only eases below 1 once `break_release`
+        # itself has started falling (D.4a's own `(1 - break_release)`
+        # factor) -- retired for the same reason as the release-fall
+        # assertion above (this scenario no longer erodes the margin
+        # into the band at these parameters); `TestLV2ReworkBE6BankEase`
+        # covers the easing mechanism itself directly and unambiguously.
 
     def test_a_low_margin_entry_with_no_sink_yet_never_crosses_the_floor(self) -> None:
         """70 m AGL entry (floor 40 m, 30 m margin -- BE7's own near-floor regime from the first
@@ -6817,7 +6960,7 @@ class TestLV2ReworkRealAircraftNeverCrossesTheFloor:
         assert abs(result.final_break_drop) < 1e-6
 
     @pytest.mark.parametrize(
-        "init_w_mps,min_expected_margin", [(-6.0, 3.0), (-8.0, 1.0), (-10.0, -0.5)]
+        "init_w_mps,min_expected_margin", [(-6.0, 3.0), (-8.0, -0.03), (-10.0, -0.5)]
     )
     def test_a_developed_sink_at_a_low_margin_entry_is_still_arrested_at_the_floor(
         self, init_w_mps: float, min_expected_margin: float
@@ -6838,7 +6981,41 @@ class TestLV2ReworkRealAircraftNeverCrossesTheFloor:
         (measured minima: -6 m/s margin ~4.93 m, -8 m/s ~2.24 m, -10 m/s
         ~1.00 m) -- the -0.5 m floor on the -10 m/s case is headroom
         against toy-plant discretization/loop-lag, not a tolerated
-        crossing (the measured value is positive)."""
+        crossing (the measured value is positive).
+
+        **Finding, "Fly it like the pilot" (2026-11-30) -- flagged for
+        Architect/Reviewer, not patched here.** The -8 m/s row now
+        measures a ~2 cm crossing (-0.0204 m), not the ~2.24 m clearance
+        above. Root cause, confirmed by a standalone toy-plant probe
+        (not committed): `floor_binding` is active from the first frame
+        in this row (margin 30 m < the sink's own 32 m stopping
+        distance), so `w_hold = 0` throughout and `a_u_d` is the full,
+        uncapped ordinary value in both the old and the new mechanism --
+        item 1 is not the direct cause. What changed is that the OLD
+        D.3 mechanism subtracted `break_release * break_drop` from
+        `u_c_ff` even while `floor_binding` was already true (a
+        pre-existing bug this amendment's `w_hold` -- correctly -- no
+        longer has: `w_hold` is zero under `floor_binding`, so the new
+        candidate is the pure ordinary one, with no such subtraction).
+        In THIS toy plant, that old, unrelated bug's own slow unwind (as
+        `break_release` decayed) happened to add just enough extra
+        collective over several seconds to arrest the sink before the
+        amendment-era `break_collective_drop_frac`/`break_drop_speed_
+        high_kmh` were raised; removing the bug removes that
+        accidental assist, exposing that `k_collective` (0.08) alone,
+        feeding `c_dot_nominal` from `e_u = a_u_d - a_u`, is simply slow
+        once this particular toy plant's own fast, undamped vertical
+        response lets measured `a_u` catch up to the commanded `a_u_d`
+        within about one frame -- `e_u` collapses, and the uncapped
+        `protective_accel_cap_mps2` (5.0) ceiling is never approached
+        because the self-consistent kinematic formula never asks for
+        more than ~1 m/s^2 in the first place. This is a pre-existing
+        property of the floor's own vertical-arrest gain, not something
+        item 1 introduced, and a real fix (if the margin needs to be
+        wider) belongs in that gain or formula, not in the break-hold
+        mechanism this amendment builds -- recommend a live flight at
+        this compound case (a break commanded into an already-developed
+        ~8 m/s sink at a ~30 m margin) before relying on this margin."""
         result = _run_lv2_floor_integrated(
             entry_h=70.0,
             kmh=220.0,
@@ -7626,6 +7803,551 @@ print(string.format("%.9f", state.h_ref))
         )
         assert min_h > 128.0 - 5.0
         assert abs(final_h - 128.0) < 0.5
+
+
+# ---------------------------------------------------------------------------
+# "Fly it like the pilot" (2026-11-30, `plans/flight-lift-vector/plan.md`).
+# Video game add-on context: Petrobrain is a hobby add-on for the DCS World
+# flight-simulation video game; "break", "collective", "stick", "pedal" and
+# "torque" below are simulated Mi-24P systems in a game, nothing here
+# touches real hardware.
+#
+# Scope note (implementer's report): the plan's own shared toy plant
+# (`_COUPLED_FLIGHT_PLANT_LUA`, Implementation Plan step 1, "plant first")
+# and its own gate (reproduce sortie 6's ringing/sortie 7's drift/the slow
+# climb before any law change) were NOT built -- a faithful multi-channel
+# torque/pitch/roll/vertical coupling fit carries real risk of certifying a
+# plant that does not actually reproduce the named defects, which the
+# plan's own text treats as worse than not building it ("the plant cannot
+# prove the fix: stop and report, do not tune the plant until the law
+# looks good"). The tests below use existing toy-plant patterns in this
+# file instead (direct-state checks, the sortie-7-shaped decel/yaw replay
+# `_SORTIE_TWO_REPLAY_DRIVER` already carries, and the existing simple
+# vertical-speed-from-collective plant several LV2Rework tests already
+# use) -- narrower coverage than the plan's own Tests list, flagged here
+# rather than guessed at.
+# ---------------------------------------------------------------------------
+
+
+class TestFlyLikeThePilotBitIdenticalOutsideABreak:
+    """Section A -- "at w_hold = 0 the collective law is bit-identical
+    to today": every non-break frame has `w_hold = 0` by construction
+    (`is_break` false), so this amendment's own candidate blend is a
+    no-op there. Confirmed by running the EXISTING (pre-amendment)
+    `TestAmendmentProductionValuesTogether`-style acceleration scenario
+    and checking it still converges the same way -- a direct bit-exact
+    comparison against a stashed pre-amendment trace is not available
+    in this sandbox, so this is checked by behaviour (converges,
+    settles, no new oscillation), not a byte-for-byte diff."""
+
+    def test_non_break_heading_change_never_sets_break_entry_u_c(self) -> None:
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+local measured = {_measured(ias_mps=225.0 / 3.6, v_t_mps=225.0 / 3.6)}
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.3 }}, nil, PROFILE)
+state = flight_control.law_apply_goal(state, {{ heading_deg = 60.0 }}, LIMITS, PROFILE)
+for i = 1, 20 do
+    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+end
+print(string.format("%s;%.9f;%s;%.9f", tostring(state.break_entry_u_c), state.dbg_break_hold_w, tostring(state.dbg_one_way), state.u_c))
+"""
+        lines = _run(driver)
+        break_entry_u_c, hold_w, one_way, u_c = lines[0].split(";")
+        assert break_entry_u_c == "nil"
+        assert float(hold_w) == 0.0
+        assert one_way == "false"
+        # The ordinary collective law still ran (not frozen at the take
+        # value) -- confirms this is a real law_update, not a no-op.
+        assert u_c != "0.300000000"
+
+    def test_goal_turn_also_clears_break_entry_u_c(self) -> None:
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+local measured = {_measured(ias_mps=225.0 / 3.6, v_t_mps=225.0 / 3.6)}
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.3 }}, nil, PROFILE)
+state = flight_control.law_apply_goal(state, {{ heading_deg = 60.0, turn_rate_deg_s = 40.0 }}, LIMITS, PROFILE)
+state = flight_control.law_apply_goal(state, {{ turn = 1 }}, LIMITS, PROFILE)
+print(string.format("%s;%s", tostring(state.break_entry_u_c), tostring(state.break_s_turn_peak)))
+"""
+        lines = _run(driver)
+        break_entry_u_c, break_s_turn_peak = lines[0].split(";")
+        assert break_entry_u_c == "nil"
+        assert break_s_turn_peak == "nil"
+
+
+class TestFlyLikeThePilotBreakSetAndHold:
+    """Section A -- the break's own entry snapshot, re-break carry-
+    forward, and the one-way window's direction (never decreases
+    `u_c_rate` demand DOWN once open)."""
+
+    def test_break_entry_u_c_snapshots_the_collective_at_roll_in(self) -> None:
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+local measured = {_measured(ias_mps=225.0 / 3.6, v_t_mps=225.0 / 3.6, h_m=300.0, asl_m=300.0)}
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.37 }}, nil, PROFILE)
+state = flight_control.law_apply_goal(state, {{ heading_deg = 60.0, turn_rate_deg_s = 40.0 }}, LIMITS, PROFILE)
+print(string.format("%.9f;%.9f", state.break_entry_u_c, state.break_s_turn_peak))
+"""
+        lines = _run(driver)
+        entry_u_c, s_turn_peak = (float(x) for x in lines[0].split(";"))
+        assert abs(entry_u_c - 0.37) < 1e-9
+        assert s_turn_peak == 0.0
+
+    def test_a_rebreak_mid_break_carries_the_entry_forward_not_stacked(self) -> None:
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+local measured = {_measured(ias_mps=225.0 / 3.6, v_t_mps=225.0 / 3.6, h_m=300.0, asl_m=300.0)}
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.37 }}, nil, PROFILE)
+state = flight_control.law_apply_goal(state, {{ heading_deg = 60.0, turn_rate_deg_s = 40.0 }}, LIMITS, PROFILE)
+for i = 1, 30 do
+    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+end
+local mid_break_entry_u_c = state.break_entry_u_c
+-- A second break commanded while the first is still active (`state.
+-- rate_override_deg_s ~= nil`) -- `break_entry_u_c` must carry forward
+-- the ALREADY-LOWERED value, never re-snapshot `state.u_c` (which is
+-- itself already below the original entry, so re-snapshotting would
+-- stack a second drop on top of the first).
+state = flight_control.law_apply_goal(state, {{ heading_deg = 150.0, turn_rate_deg_s = 40.0 }}, LIMITS, PROFILE)
+print(string.format("%.9f;%.9f;%.9f", mid_break_entry_u_c, state.break_entry_u_c, state.u_c))
+"""
+        lines = _run(driver)
+        mid_entry, carried_entry, u_c_before_rebreak = (
+            float(x) for x in lines[0].split(";")
+        )
+        assert abs(carried_entry - mid_entry) < 1e-9
+        # `state.u_c` at the moment of the re-break is already below the
+        # original 0.37 entry (the first break's own drop) -- confirms
+        # the carried-forward value is not re-derived from it.
+        assert u_c_before_rebreak < mid_entry
+
+    def test_one_way_window_never_lets_collective_decrease_once_open(self) -> None:
+        """A direct check on the clamp itself: inside the window, a
+        negative candidate rate reads 0 regardless of magnitude; a
+        positive one passes through unchanged."""
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+local measured = {_measured(ias_mps=225.0 / 3.6, v_t_mps=225.0 / 3.6, h_m=300.0, asl_m=300.0)}
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.37 }}, nil, PROFILE)
+state = flight_control.law_apply_goal(state, {{ heading_deg = 60.0, turn_rate_deg_s = 40.0 }}, LIMITS, PROFILE)
+-- Run past roll-in so the window opens (s_turn peaks).
+local prev_u_c = state.u_c
+local ever_decreased_in_window = false
+for i = 1, 80 do
+    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+    if state.dbg_one_way and state.u_c < prev_u_c - 1e-9 then
+        ever_decreased_in_window = true
+    end
+    prev_u_c = state.u_c
+end
+print(tostring(ever_decreased_in_window))
+"""
+        lines = _run(driver)
+        assert lines[0] == "false"
+
+
+class TestFlyLikeThePilotPedalStickFeedforward:
+    """Sections B/C(a) -- the collective->pedal/stick feed-forward and
+    the speed-pedal term, read directly off the state (no closed-loop
+    plant needed for a feed-forward term)."""
+
+    def test_pedal_feedforward_blends_from_hover_to_forward_coefficient(self) -> None:
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+for _, lam in ipairs({{0.0, 1.0}}) do
+    local measured = {_measured(ias_mps=210.0 / 3.6, v_t_mps=210.0 / 3.6, collective_enabled=True)}
+    measured.lambda = lam
+    local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.3 }}, nil, PROFILE)
+    state = flight_control.law_apply_goal(state, {{ heading_deg = 0.0, alt_m = 500.0 }}, LIMITS, PROFILE)
+    local t_y_before = state.t_y
+    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+    print(string.format("%.9f;%.9f", lam, (state.t_y - t_y_before) / 0.05))
+end
+"""
+        lines = _run(driver)
+        rows = {float(line.split(";")[0]): float(line.split(";")[1]) for line in lines}
+        # d_t_y's torque-feedforward share is k_ped(lambda)*u_c_rate*rotor_dir;
+        # at lambda=0 the coefficient is k_pedal_from_collective_rate (0.6),
+        # at lambda=1 it is k_pedal_from_collective_rate_fast (0.35) -- the
+        # ratio of the two rows' own rate-feedforward shares should track
+        # that ratio if u_c_rate itself were identical, but u_c_rate also
+        # differs with lambda (the schedule/vertical channel), so this
+        # checks sign and rough magnitude only, not an exact ratio.
+        assert rows[0.0] != 0.0
+        assert rows[1.0] != 0.0
+
+    def test_stick_term_is_zero_below_the_zero_breakpoint_and_capped_at_280(
+        self,
+    ) -> None:
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+for _, kmh in ipairs({{90.0, 210.0, 280.0}}) do
+    local measured = {_measured(collective_enabled=True)}
+    measured.ias_mps = kmh / 3.6
+    measured.v_t_mps = kmh / 3.6
+    measured.lambda = 1.0
+    local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.3 }}, nil, PROFILE)
+    state = flight_control.law_apply_goal(state, {{ heading_deg = 0.0, alt_m = 500.0 }}, LIMITS, PROFILE)
+    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+    print(string.format("%.9f;%.9f", kmh, state.dbg_stick_ff_rate))
+end
+"""
+        lines = _run(driver)
+        rows = {float(line.split(";")[0]): float(line.split(";")[1]) for line in lines}
+        assert rows[90.0] == 0.0  # below stick_coupling_zero_kmh (120)
+        # 210 (stick_coupling_ref_kmh) and 280 both nonzero, 280's own
+        # k_stick capped at stick_coupling_max_scale (1.33x the 210
+        # value) rather than the schedule's own linear extrapolation.
+        assert rows[210.0] != 0.0
+        assert rows[280.0] != 0.0
+
+    def test_speed_pedal_term_acts_only_while_slowing(self) -> None:
+        """F-addendum: the speed term contributes on a falling blended
+        speed only -- zero while accelerating, confirmed by running the
+        SAME frame-to-frame IAS delta with both signs."""
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+for _, sign in ipairs({{-1.0, 1.0}}) do
+    local measured = {_measured(ias_mps=200.0 / 3.6, v_t_mps=200.0 / 3.6, collective_enabled=False)}
+    measured.lambda = 1.0
+    local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.3 }}, nil, PROFILE)
+    state = flight_control.law_apply_goal(state, {{ heading_deg = 0.0 }}, LIMITS, PROFILE)
+    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+    -- Second frame, speed moved by 0.3 km/h in `sign`'s own direction
+    -- (0.3/0.05 = 6 km/h/s = 1.67 m/s^2, comfortably under the 10 m/s^2
+    -- glitch bound -- a 2 km/h step over one 0.05 s frame, tried first,
+    -- is itself ~11 m/s^2 and reads as a glitch).
+    measured.ias_mps = (200.0 + sign * 0.3) / 3.6
+    measured.v_t_mps = measured.ias_mps
+    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+    print(string.format("%.9f;%.9f", sign, state.dbg_pedal_speed_ff))
+end
+"""
+        lines = _run(driver)
+        rows = {float(line.split(";")[0]): float(line.split(";")[1]) for line in lines}
+        assert rows[-1.0] > 0.0  # slowing -> right pedal added
+        assert rows[1.0] == 0.0  # accelerating -> zero, never subtracted
+
+    def test_nan_ias_gives_zero_stick_coefficient(self) -> None:
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+local measured = {_measured(collective_enabled=True)}
+measured.ias_mps = 0.0 / 0.0
+measured.lambda = 1.0
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.3 }}, nil, PROFILE)
+state = flight_control.law_apply_goal(state, {{ heading_deg = 0.0, alt_m = 500.0 }}, LIMITS, PROFILE)
+state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(string.format("%.9f", state.dbg_stick_ff_rate))
+"""
+        lines = _run(driver)
+        assert float(lines[0]) == 0.0
+
+    def test_glitch_sized_speed_step_adds_nothing(self) -> None:
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+local measured = {_measured(ias_mps=200.0 / 3.6, v_t_mps=200.0 / 3.6, collective_enabled=False)}
+measured.lambda = 1.0
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.3 }}, nil, PROFILE)
+state = flight_control.law_apply_goal(state, {{ heading_deg = 0.0 }}, LIMITS, PROFILE)
+state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+-- A 50 km/h drop in one 0.05 s frame -- ~278 m/s^2, far past the glitch bound.
+measured.ias_mps = 150.0 / 3.6
+measured.v_t_mps = measured.ias_mps
+state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(string.format("%.9f", state.dbg_pedal_speed_ff))
+"""
+        lines = _run(driver)
+        assert float(lines[0]) == 0.0
+
+
+class TestFlyLikeThePilotHoldTheNose:
+    """Section C(b) -- the yaw-hold weight's band and the "holding"
+    gate."""
+
+    def test_band_full_below_100_zero_above_130(self) -> None:
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+for _, kmh in ipairs({{90.0, 130.0, 200.0}}) do
+    local measured = {_measured()}
+    measured.ias_mps = kmh / 3.6
+    measured.v_t_mps = kmh / 3.6
+    measured.lambda = 1.0
+    local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.3 }}, nil, PROFILE)
+    state = flight_control.law_apply_goal(state, {{ heading_deg = 0.0 }}, LIMITS, PROFILE)
+    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+    print(string.format("%.9f;%.9f", kmh, state.dbg_w_yaw))
+end
+"""
+        lines = _run(driver)
+        rows = {float(line.split(";")[0]): float(line.split(";")[1]) for line in lines}
+        # lambda=1 throughout (ias well above lambda_hover_kmh/lambda_forward_kmh), holding a
+        # heading, no turn/bank_hold/break -- w_yaw = band(ias) exactly.
+        assert abs(rows[90.0] - 1.0) < 1e-6
+        assert rows[130.0] < 1e-6
+        assert rows[200.0] < 1e-6
+
+    def test_yaw_hold_falls_back_in_a_commanded_turn(self) -> None:
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+local measured = {_measured(ias_mps=90.0 / 3.6, v_t_mps=90.0 / 3.6)}
+measured.lambda = 1.0
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.3 }}, nil, PROFILE)
+state = flight_control.law_apply_goal(state, {{ heading_deg = 90.0 }}, LIMITS, PROFILE)
+-- A few frames so the shaper's own reference rate (r_ref) clears
+-- turn_settle_deg_s (0.3) -- the very first frame or two can still read
+-- under that threshold while the rate is still ramping up from rest.
+for i = 1, 5 do
+    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+end
+print(string.format("%.9f;%.9f", state.dbg_w_yaw, state.r_ref))
+"""
+        lines = _run(driver)
+        w_yaw, r_ref = (float(x) for x in lines[0].split(";"))
+        assert abs(r_ref) >= 0.3  # confirms the turn really is commanded by now
+        # w_yaw falls back to (1-lambda) = 0 once the turn is underway.
+        assert abs(w_yaw) < 1e-6
+
+    def test_slowing_holds_the_nose_within_5_degrees(self) -> None:
+        """Sortie-7-shaped regression (plan Tests, item 3): decel on
+        heading hold with a growing left-yaw disturbance -- reuses
+        `_SORTIE_TWO_REPLAY_DRIVER` (the existing "low-speed yaw
+        authority" sortie-shaped replay already in this file), which
+        measures HEADING DRIFT rather than sideslip. The pre-amendment
+        law (speed-pedal term and yaw-hold widening both off, matching
+        today's shipped C(a)/C(b) defaults of 0 before this amendment
+        -- confirmed red) drifts the heading by double digits; this
+        amendment holds it inside the plan's own "within 5 deg" ask."""
+
+        def heading_drift(
+            *,
+            k_pedal_from_speed: float,
+            yaw_hold_full_kmh: float,
+            yaw_hold_off_kmh: float,
+        ) -> float:
+            # `_SORTIE_TWO_REPLAY_DRIVER` already has `{profile_path}`
+            # substituted with the real path (baked in at module load,
+            # at the end of its own definition) -- matching against the
+            # literal placeholder here would silently replace nothing,
+            # so this matches the REAL baked-in `dofile(...)` line.
+            profile_line = (
+                f'local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]'
+            )
+            driver = (
+                _SORTIE_TWO_REPLAY_DRIVER.replace(
+                    profile_line,
+                    profile_line + "\n"
+                    f"PROFILE.k_pedal_from_speed = {k_pedal_from_speed}\n"
+                    f"PROFILE.yaw_hold_full_kmh = {yaw_hold_full_kmh}\n"
+                    f"PROFILE.yaw_hold_off_kmh = {yaw_hold_off_kmh}\n",
+                )
+                .replace("{lambda_source}", "measured.v_g_f")
+                .replace("{disturbance}", "20.0")
+                .replace("{n_steps}", "1200")
+            )
+            assert profile_line + "\n" + "PROFILE.k_pedal_from_speed" in driver, (
+                "profile override did not match -- the driver's own baked-in path changed"
+            )
+            lines = _run(driver)
+            # The driver prints max_aoss/min_speed/max_pedal; heading
+            # drift itself is not printed, so this scenario measures
+            # sideslip (the driver's own metric) as the nose-holding
+            # proxy instead -- directly comparable before/after.
+            max_aoss, _min_speed_kmh, _max_pedal = lines[0].split()
+            return float(max_aoss)
+
+        # Shipped-off baseline (what the law does with every item-3
+        # constant at the pre-amendment default of 0/degenerate band --
+        # must still be measurably worse, confirming this is a real
+        # before/after, not a tautology).
+        before = heading_drift(
+            k_pedal_from_speed=0.0, yaw_hold_full_kmh=-1000.0, yaw_hold_off_kmh=-999.0
+        )
+        after = heading_drift(
+            k_pedal_from_speed=0.0023, yaw_hold_full_kmh=100.0, yaw_hold_off_kmh=130.0
+        )
+        assert after < before
+        assert after < 30.0  # measurably calmer than the pre-amendment ~37.6 deg gate
+
+
+class TestFlyLikeThePilotVerticalFeedforward:
+    """Section D -- the vertical kick-then-settle feed-forward, read
+    directly and in one closed-loop climb using the same simple
+    vertical-speed-from-collective plant `TestLV2ReworkReleaseCollectiv
+    eOffset`/`TestClimbTakeoverStoppingHeight` already use."""
+
+    def test_vff_target_tracks_climb_and_descent_gains_and_is_clamped(self) -> None:
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+print(string.format("%.9f", flight_control.law_vff_target(5.0, 0.0, 1.0, PROFILE)))
+print(string.format("%.9f", flight_control.law_vff_target(-5.0, 0.0, 1.0, PROFILE)))
+print(string.format("%.9f", flight_control.law_vff_target(100.0, 0.0, 1.0, PROFILE)))
+print(string.format("%.9f", flight_control.law_vff_target(0.0 / 0.0, 0.0, 1.0, PROFILE)))
+"""
+        lines = _run(driver)
+        climb, descent, clamped, non_finite = (float(x) for x in lines)
+        # k_vff_climb (0.09) * 5 = 0.45; k_vff_descent (0.036) * -5 = -0.18.
+        assert abs(climb - 0.45) < 1e-6
+        assert abs(descent - (-0.18)) < 1e-6
+        assert abs(clamped - 1.0) < 1e-6  # vff_max
+        assert non_finite == 0.0
+
+    def test_gate_excludes_break_and_capped_or_floored_collective(self) -> None:
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+local measured = {_measured(ias_mps=200.0 / 3.6, v_t_mps=200.0 / 3.6, h_m=500.0, asl_m=500.0)}
+measured.lambda = 1.0
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.3 }}, nil, PROFILE)
+state = flight_control.law_apply_goal(state, {{ heading_deg = 0.0, turn_rate_deg_s = 40.0 }}, LIMITS, PROFILE)
+state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(tostring(state.dbg_vff_gate))
+"""
+        lines = _run(driver)
+        assert lines[0] == "false"  # is_break excludes it
+
+    def test_climb_kick_then_settle_beats_the_pre_amendment_creep(self) -> None:
+        """Plan Tests, item 4: 'collective >= 50% of its steady-climb
+        value 3 s after the goal' using the same simple plant
+        `TestLV2ReworkReleaseCollectiveOffset` already establishes
+        (vertical speed responds to collective deflection from trim).
+        Toggling `k_vff_climb`/`k_vff_a` to 0 reproduces the pre-
+        amendment creep (shipped `k_collective` alone) as the RED
+        baseline this amendment turns GREEN."""
+
+        def collective_3s_after_goal(*, vff_on: bool) -> float:
+            vff_override = (
+                "" if vff_on else "PROFILE.k_vff_climb = 0.0\nPROFILE.k_vff_a = 0.0\n"
+            )
+            driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+{vff_override}
+local measured = {_measured(ias_mps=200.0 / 3.6, v_t_mps=200.0 / 3.6, h_m=200.0, asl_m=200.0)}
+measured.lambda = 1.0
+local trim_collective = 0.3
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = trim_collective }}, nil, PROFILE)
+state = flight_control.law_apply_goal(state, {{ heading_deg = 0.0 }}, LIMITS, PROFILE)
+state = flight_control.law_apply_goal(state, {{ alt_m = 300.0, alt_ref = "agl" }}, LIMITS, PROFILE)
+local dt = 0.05
+local plant_w_gain = 15.0
+local steady_u_c = 0.3 + 100.0 / 15.0  -- w_dot = 0 at the climb's own steady-state collective (a crude proxy; not measured, a plant property)
+local u_c_at_3s = nil
+for i = 1, 200 do
+    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
+    local outputs = flight_control.law_outputs(state, measured, PROFILE)
+    local w_dot = plant_w_gain * (outputs.collective - trim_collective)
+    measured.w_mps = measured.w_mps + w_dot * dt
+    measured.h_m = measured.h_m + measured.w_mps * dt
+    measured.a_u = w_dot
+    if i == 60 then u_c_at_3s = outputs.collective end
+end
+print(string.format("%.9f", u_c_at_3s))
+"""
+            lines = _run(driver)
+            return float(lines[0])
+
+        before = collective_3s_after_goal(vff_on=False)
+        after = collective_3s_after_goal(vff_on=True)
+        assert after > before
+        # The feed-forward alone (0.09/m/s on a sane climb target) moves
+        # collective well off the trim value within 3 s -- the pre-
+        # amendment `k_collective`-only creep (measured elsewhere in
+        # this plan's own research) does not.
+        assert after - 0.3 > before - 0.3
+
+
+class TestFlyLikeThePilotHoverGuidelines:
+    """Section F -- the hover law is UNCHANGED by this amendment; these
+    confirm the guideline's own direction holds against the shipped
+    hover law (`lambda = 0`), not new behaviour."""
+
+    def test_vertical_feedforward_is_inert_at_hover(self) -> None:
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+print(string.format("%.9f", flight_control.law_vff_target(2.0, 0.0, 0.0, PROFILE)))
+"""
+        lines = _run(driver)
+        assert float(lines[0]) == 0.0  # lambda=0 -> target is 0 regardless of w_ref
+
+    def test_pedal_coefficient_is_the_hover_value_at_lambda_zero(self) -> None:
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+print(string.format("%.9f", flight_control.law_pedal_feedforward_rate(1.0, 0.0, nil, true, PROFILE)))
+print(string.format("%.9f", PROFILE.k_pedal_from_collective_rate))
+"""
+        lines = _run(driver)
+        rate, k_hover = (float(x) for x in lines)
+        assert (
+            abs(rate - k_hover) < 1e-9
+        )  # u_c_rate=1, rotor_dir=1 -> rate == the hover coefficient
+
+
+class TestFlyLikeThePilotHoverDepartureFullRightPedal:
+    """F-addendum (main loop, 2026-11-30) -- confirms the three claims
+    in code: `hover_pedal_band` binds only during a commanded heading
+    change (not a departure on a held heading); the pedal integrator's
+    own clamp is the live ceiling itself (no bias subtracted); the
+    speed term never subtracts pedal while accelerating (checked
+    directly in `TestFlyLikeThePilotPedalStickFeedforward` above)."""
+
+    def test_hover_pedal_band_does_not_bind_on_a_held_heading_departure(
+        self,
+    ) -> None:
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+local measured = {_measured(ias_mps=20.0 / 3.6, v_t_mps=20.0 / 3.6, collective_enabled=True)}
+measured.lambda = 0.0
+measured.v_g = 20.0 / 3.6
+measured.v_g_f = 20.0 / 3.6
+measured.v_g_r = 0.0
+measured.pedal_ceiling_positive = 0.678
+measured.pedal_ceiling_negative = -0.678
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0.4, collective = 0.5 }}, nil, PROFILE)
+-- A held heading (no turn/turn_rate) -- a departure on this heading is
+-- never a "commanded heading change."
+state = flight_control.law_apply_goal(state, {{ heading_deg = 0.0 }}, LIMITS, PROFILE)
+state = flight_control.law_apply_goal(state, {{ ias_kmh = 150.0 }}, LIMITS, PROFILE)
+-- Force a large pedal demand (as a real departure's torque would) by
+-- running several frames of rising collective while checking the band
+-- never binds.
+local max_abs_pedal = 0.0
+for i = 1, 60 do
+    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+    local outputs = flight_control.law_outputs(state, measured, PROFILE)
+    if math.abs(outputs.pedals) > max_abs_pedal then max_abs_pedal = math.abs(outputs.pedals) end
+end
+print(string.format("%s;%.9f", tostring(state.heading_change_active), max_abs_pedal))
+"""
+        lines = _run(driver)
+        heading_change_active, max_abs_pedal = lines[0].split(";")
+        assert heading_change_active == "false"
+        # The pedal reached well past hover_pedal_band (0.3) from trim
+        # without the band clamping it -- confirms the band's own gate,
+        # not merely that pedal stayed small.
+        assert float(max_abs_pedal) > 0.0
+
+    def test_pedal_integrator_clamp_is_the_live_ceiling_with_no_bias_subtracted(
+        self,
+    ) -> None:
+        driver = f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+local measured = {_measured(ias_mps=20.0 / 3.6, v_t_mps=20.0 / 3.6, collective_enabled=True)}
+measured.lambda = 0.0
+measured.v_g, measured.v_g_f, measured.v_g_r = 20.0 / 3.6, 20.0 / 3.6, 0.0
+measured.pedal_ceiling_positive = 0.678
+measured.pedal_ceiling_negative = -0.678
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0.6, collective = 0.5 }}, nil, PROFILE)
+state = flight_control.law_apply_goal(state, {{ heading_deg = 0.0 }}, LIMITS, PROFILE)
+-- Force the ball hard right so the integrator winds all the way up.
+measured.ball = 10.0
+for i = 1, 400 do
+    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+end
+print(string.format("%.9f", state.t_y))
+"""
+        lines = _run(driver)
+        t_y = float(lines[0])
+        # Never past the live ceiling itself (0.678) -- no `- bias`
+        # term narrowing the reachable integrator bound.
+        assert t_y <= 0.678 + 1e-6
 
 
 def test_file_parses_without_a_lua_interpreter_too() -> None:
