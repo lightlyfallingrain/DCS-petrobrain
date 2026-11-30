@@ -4556,6 +4556,16 @@ covers sign, so section A's "no conversion needed" is wrong for this axis.
 if the card shows them failing once yaw is held, the follow-up is `[[BL-B142]]` (minted 2026-11-28,
 plan check Finding 2).
 
+**Superseded 2026-11-30** (`debug-2026-11-30-s7.md`, sortie 7, defect 1): this section's own
+domain claim — "the ceiling is measured at the arg, i.e. after the bias" — is backwards. `p_meas =
+SIGN.pedals * arg` converges to the LAW-domain pedal (`learn_write_bias`'s own definition, `bias =
+written - p_meas`, forces this), the same domain `state.pedal_total` is already in — so `fc_pedal_
+ceiling` and `state.pedal_total` were already comparable with no bias term, and adding the write
+bias a second time (at the near-ceiling read and the `t_y` integrator clamp) made the ceiling read
+roughly half its real value, holding collective down against a stop that was not actually close
+(sortie 7's 30 km/h descent). See the debug doc for the fix, the corrected tests, and whether this
+also explains sortie 3's C1.
+
 ### Decisions Requiring User Input
 
 **Answered 2026-11-28.** Reviewed as the throwaway artifact

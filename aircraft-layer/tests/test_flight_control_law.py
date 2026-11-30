@@ -1700,8 +1700,9 @@ class TestBallCentringPedalSign:
 class TestPedalCeilingEase:
     """Low-speed yaw authority amendment, section B (E6, Finding 1/4):
     once the total commanded pedal (`state.pedal_total`, the previous
-    frame's own `pedal_output_now`, plus the live write bias added back
-    in per the domain correction) comes within `pedal_ceiling_margin` of
+    frame's own `pedal_output_now` -- already the same law/command
+    domain `fc_pedal_ceiling` is learnt in, no bias term involved, see
+    `debug-2026-11-30-s7.md`) comes within `pedal_ceiling_margin` of
     the live-learned ceiling, and the collective still wants more climb
     (`a_ref_h > 0`), the vertical channel eases rather than merely
     capping the collective's own rate of rise -- replacing the removed
@@ -1714,13 +1715,12 @@ local measured = {
                 h_m=500.0,
                 w_mps=0.0,
                 pedal_ceiling_positive=0.678,
-                write_bias_pedals=0.32,
             )
         }
 local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
--- pedal_total (0.38) + write_bias_pedals (0.32) = 0.70, inside the
--- margin of ceiling - pedal_ceiling_margin (0.678 - 0.05 = 0.628).
-state.pedal_total = 0.38
+-- pedal_total (0.65) is within pedal_ceiling_margin (0.05) of the
+-- 0.678 ceiling -- both in the same law/command domain, no bias term.
+state.pedal_total = 0.65
 state.alt_goal_m = 1000.0  -- still wants to climb (a_ref_h > 0)
 local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
 print(tostring(next_state.pedal_binding))
@@ -1741,11 +1741,10 @@ local measured = {
                 h_m=500.0,
                 w_mps=0.0,
                 pedal_ceiling_positive=0.678,
-                write_bias_pedals=0.32,
             )
         }
 local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
-state.pedal_total = 0.0  -- + bias 0.32 = 0.32, nowhere near 0.678
+state.pedal_total = 0.0  -- nowhere near the 0.678 ceiling
 state.alt_goal_m = 1000.0
 local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
 print(tostring(next_state.pedal_binding))
@@ -1767,12 +1766,11 @@ local measured = {
                 asl_m=100.0,
                 v_g_f=150.0 / 3.6,
                 pedal_ceiling_positive=0.678,
-                write_bias_pedals=0.32,
             )
         }
 measured.terrain = {{ {{1000.0, 150.0}} }}
 local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, {{ heading_deg = 0.0, alt_m = 100.0, alt_ref = "B" }}, PROFILE)
-state.pedal_total = 0.38
+state.pedal_total = 0.65
 local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
 print(tostring(next_state.terrain_binding))
 print(tostring(next_state.pedal_binding))
@@ -1798,11 +1796,10 @@ local measured = {
                 asl_m=40.5,
                 w_mps=-8.0,
                 pedal_ceiling_positive=0.678,
-                write_bias_pedals=0.32,
             )
         }
 local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
-state.pedal_total = 0.38
+state.pedal_total = 0.65
 state.alt_goal_m = 1000.0
 local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
 print(tostring(next_state.floor_binding))
@@ -1822,11 +1819,10 @@ local measured = {
                 h_m=44.0,
                 w_mps=0.0,
                 pedal_ceiling_positive=0.678,
-                write_bias_pedals=0.32,
             )
         }
 local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
-state.pedal_total = 0.38
+state.pedal_total = 0.65
 state.alt_goal_m = 1000.0
 state.speed_goal_mps = 10.0
 local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
@@ -1838,6 +1834,40 @@ print(string.format("%.6f", next_state.v_ref))
         # F_eff = LIMITS.floor_agl_m = 40.0; h_m=44.0 is within the 5 m
         # margin, so C's speed-up fires instead.
         assert float(lines[1]) > 10.0
+
+    def test_write_bias_does_not_phantom_trigger_the_ease(self) -> None:
+        """Regression, sortie 7 (2026-11-30, `debug-2026-11-30-s7.md`,
+        defect 1): `state.pedal_total` (law/command domain) and `fc_
+        pedal_ceiling` (learnt from `p_meas`, the SAME law/command
+        domain -- `learn_write_bias` defines `bias = written - p_meas`
+        where `written` already carries the bias) must be compared
+        directly, with no write-bias term. `pedal_total = 0.5` against
+        a 0.678 ceiling is a real 0.178 margin (26%), well clear of
+        `pedal_ceiling_margin` (0.05) -- `measured.write_bias_pedals`
+        is set (0.32, the real `write_bias_seed.pedals`) specifically
+        to catch a regression of the 2026-11-28 "domain correction",
+        which added it a second time here (`0.5 + 0.32 = 0.82 >=
+        0.678 - 0.05`) and read a phantom ~0% margin, holding collective
+        down at 30 km/h in the real sortie. Verified RED on the pre-fix
+        module (`git show 1a66cf9c:.../flight_control.lua`): same
+        scenario there reports `pedal_binding = true`."""
+        driver = f"""
+local measured = {
+            _measured(
+                h_m=500.0,
+                w_mps=0.0,
+                pedal_ceiling_positive=0.678,
+                write_bias_pedals=0.32,
+            )
+        }
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+state.pedal_total = 0.5
+state.alt_goal_m = 1000.0
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(tostring(next_state.pedal_binding))
+"""
+        lines = _run(driver)
+        assert lines[0] == "false"
 
 
 class TestPedalLowSpeedGradedClimb:
@@ -1980,11 +2010,10 @@ local measured = {
                 h_m=40.0,
                 w_mps=0.0,
                 pedal_ceiling_positive=0.678,
-                write_bias_pedals=0.32,
             )
         }
 local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
-state.pedal_total = 0.38
+state.pedal_total = 0.65
 state.alt_goal_m = 1000.0
 -- Already at hover, held well below the recovery speed, so the
 -- override's own effect (not the ordinary shaper's) is what moves it.
@@ -2013,11 +2042,10 @@ local measured = {
                 h_m=40.0,
                 w_mps=0.0,
                 pedal_ceiling_positive=0.678,
-                write_bias_pedals=0.32,
             )
         }
 local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
-state.pedal_total = 0.38
+state.pedal_total = 0.65
 state.alt_goal_m = 1000.0
 state.v_ref = 0.0
 state.dv_ref = 0.0
@@ -2037,7 +2065,6 @@ local measured = {
                 h_m=40.0,
                 w_mps=0.0,
                 pedal_ceiling_positive=0.678,
-                write_bias_pedals=0.32,
             )
         }
 local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
@@ -2080,11 +2107,10 @@ local measured = {
                 ias_mps=30.0 / 3.6,
                 v_t_mps=30.0 / 3.6,
                 pedal_ceiling_positive=0.678,
-                write_bias_pedals=0.32,
             )
         }
 local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
-state.pedal_total = 0.38
+state.pedal_total = 0.65
 state.alt_goal_m = 1000.0
 state.speed_goal_mps = 100.0 / 3.6
 state.v_ref = 0.0
@@ -2119,11 +2145,10 @@ local measured = {
                 ias_mps=70.0 / 3.6,
                 v_t_mps=70.0 / 3.6,
                 pedal_ceiling_positive=0.678,
-                write_bias_pedals=0.32,
             )
         }
 local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
-state.pedal_total = 0.38
+state.pedal_total = 0.65
 state.alt_goal_m = 1000.0
 local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
 print(tostring(next_state.floor_binding))
@@ -2155,11 +2180,10 @@ local measured = {
                 ias_mps=30.0 / 3.6,
                 v_t_mps=30.0 / 3.6,
                 pedal_ceiling_positive=0.678,
-                write_bias_pedals=0.32,
             )
         }
 local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
-state.pedal_total = 0.38
+state.pedal_total = 0.65
 state.alt_goal_m = 1000.0
 state.speed_goal_mps = 100.0 / 3.6
 state.v_ref = 0.0
@@ -2206,11 +2230,14 @@ local measured = {
                 ias_mps=30.0 / 3.6,
                 v_t_mps=30.0 / 3.6,
                 pedal_ceiling_positive=0.678,
-                write_bias_pedals=0.32,
             )
         }
 local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
-state.pedal_total = 0.38
+-- Genuinely AT the stop (margin_frac = 0), not merely "near" it, so
+-- the graded climb-limit scale (`climb_pedal_scale`) is exactly 0 --
+-- this scenario's own claim is the full-suppression end of the grade,
+-- isolated from the height-margin trigger it is paired with.
+state.pedal_total = 0.678
 state.alt_goal_m = 1000.0
 state.climb_commanded = true
 state.speed_goal_mps = 100.0 / 3.6
@@ -2281,7 +2308,7 @@ local min_margin = measured.h_m - 40.0
 local crossed_60_at = -1.0
 for i = 1, 600 do
     state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
-    state.pedal_total = 0.38
+    state.pedal_total = 0.65
     local outputs = flight_control.law_outputs(state, measured, PROFILE)
     local w_dot = plant_w_gain * (outputs.collective - trim_collective) - plant_w_damping * measured.w_mps
     measured.w_mps = measured.w_mps + w_dot * dt
@@ -2309,7 +2336,6 @@ print(string.format("%.6f;%.6f;%.6f;%.6f", max_collective_below_60, measured.ias
                 ias_mps=10.0 / 3.6,
                 v_t_mps=10.0 / 3.6,
                 pedal_ceiling_positive=0.678,
-                write_bias_pedals=0.32,
             ),
         )
         lines = _run(driver)
@@ -2467,7 +2493,7 @@ for i = 1, 1200 do
     -- overwrites it fresh from `pedal_output_now` every call, so a
     -- one-shot override before the loop would be lost after the first
     -- iteration, same note `TestPedalCeilingTurnRateScaling` has).
-    state.pedal_total = 0.38
+    state.pedal_total = 0.65
     state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
     local outputs = flight_control.law_outputs(state, measured, PROFILE)
     local w_dot = plant_w_gain * (outputs.collective - trim_collective) - plant_w_damping * measured.w_mps
@@ -2492,7 +2518,6 @@ print(string.format("%.6f", min_h))
                 asl_m=entry_h,
                 w_mps=0.0,
                 pedal_ceiling_positive=0.678,
-                write_bias_pedals=0.32,
             ),
         )
         lines = _run(driver)
@@ -2512,17 +2537,21 @@ _LIMITS_FLOOR_AGL_M = 40.0
 
 class TestPedalCeilingIntegratorClamp:
     """Low-speed yaw authority amendment, "Pedal-ceiling domain
-    correction" -- the `t_y` integrator is bounded at `fc_pedal_ceiling
-    - write_bias_pedals`, in place of the bare `pedal_limit_positive`/
-    `_negative`, whenever the live-learned ceiling is tighter."""
+    correction" -- the `t_y` integrator is bounded at `fc_pedal_ceiling`
+    directly, in place of the bare `pedal_limit_positive`/`_negative`,
+    whenever the live-learned ceiling is tighter. No bias term: `t_y`
+    and `fc_pedal_ceiling` are already the same law/command domain
+    (`debug-2026-11-30-s7.md`) -- subtracting the write bias here was
+    the same domain error section B's own comparison had, fixed
+    2026-11-30."""
 
     def test_integrator_never_winds_past_the_reachable_ceiling(self) -> None:
         driver = f"""
-local measured = {_measured(h_m=500.0, pedal_ceiling_positive=0.678, write_bias_pedals=0.32)}
+local measured = {_measured(h_m=500.0, pedal_ceiling_positive=0.678)}
 local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
--- Reachable law-domain ceiling = 0.678 - 0.32 = 0.358. Start just
+-- Reachable law-domain ceiling = 0.678 (no bias term). Start just
 -- below it, driving further right with a steady ball error.
-state.t_y = 0.357
+state.t_y = 0.677
 measured.ball = 1.0
 for _ = 1, 40 do
     state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
@@ -2530,7 +2559,7 @@ end
 print(string.format("%.6f", state.t_y))
 """
         lines = _run(driver)
-        assert float(lines[0]) <= 0.358 + 1e-6
+        assert float(lines[0]) <= 0.678 + 1e-6
 
     def test_falls_back_to_the_profile_limit_when_the_ceiling_is_not_tighter(
         self,
@@ -2569,7 +2598,6 @@ local measured_far = {
             _measured(
                 h_m=500.0,
                 pedal_ceiling_positive=0.678,
-                write_bias_pedals=0.32,
                 **{"lambda": 0.0},
             )
         }
@@ -2577,14 +2605,13 @@ local measured_near = {
             _measured(
                 h_m=500.0,
                 pedal_ceiling_positive=0.678,
-                write_bias_pedals=0.32,
                 **{"lambda": 0.0},
             )
         }
 local state_far = flight_control.law_init_at_take(measured_far, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
 local state_near = flight_control.law_init_at_take(measured_near, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
-state_far.pedal_total = 0.0  -- + bias 0.32 = 0.32, ample margin
-state_near.pedal_total = 0.38  -- + bias 0.32 = 0.70, inside the margin
+state_far.pedal_total = 0.0  -- ample margin to the 0.678 ceiling
+state_near.pedal_total = 0.65  -- within pedal_ceiling_margin (0.05) of 0.678
 state_far.heading_goal_deg = 90.0
 state_near.heading_goal_deg = 90.0
 -- Tracks the PEAK |r_ref| reached during the transient, not the final
@@ -2601,7 +2628,7 @@ for _ = 1, 200 do
     state_far.pedal_total = 0.0
     peak_far = math.max(peak_far, math.abs(state_far.r_ref))
     state_near = flight_control.law_update(state_near, 0.05, measured_near, LIMITS, PROFILE)
-    state_near.pedal_total = 0.38
+    state_near.pedal_total = 0.65
     peak_near = math.max(peak_near, math.abs(state_near.r_ref))
 end
 print(string.format("%.6f", peak_far))
@@ -2626,17 +2653,17 @@ print(string.format("%.6f", peak_near))
         bounded number of frames and the reachable-ceiling clamp (`t_y`)
         is never exceeded throughout."""
         driver = f"""
-local measured = {_measured(h_m=500.0, pedal_ceiling_positive=0.678, write_bias_pedals=0.32, **{"lambda": 0.0})}
+local measured = {_measured(h_m=500.0, pedal_ceiling_positive=0.678, **{"lambda": 0.0})}
 local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
 state.heading_goal_deg = 90.0
 local max_t_y = 0.0
--- Reachable law-domain ceiling = 0.678 - 0.32 = 0.358 (the domain
+-- Reachable law-domain ceiling = 0.678, no bias term (the domain
 -- correction's own clamp, confirmed never exceeded below).
-local reachable_ceiling = 0.678 - 0.32
+local reachable_ceiling = 0.678
 for i = 1, 2000 do
     -- Sustained margin-starved pedal, re-forced every step (same
     -- one-frame-lag re-forcing every other closed-loop test here uses).
-    state.pedal_total = 0.38
+    state.pedal_total = 0.65
     state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
     if math.abs(state.t_y) > max_t_y then max_t_y = math.abs(state.t_y) end
 end
@@ -4606,13 +4633,14 @@ local measured = {
     collective_enabled = true, ball = 0.0,
     a_f = 0.0, a_r = 0.0, a_u = 0.0, phi_bar = phi,
     v_g = v_n, v_g_f = v_n, v_g_r = 0.0, lambda = 1.0,
-    -- The real stops-off right-pedal ceiling and the real write bias
-    -- (`write_bias_seed.pedals = 0.32`, `flight_profile.lua`) -- the
-    -- plant clamps the PHYSICAL (post-bias) pedal at the real stop,
-    -- same "a stop is a stop regardless of what the law intends"
-    -- posture section A's own learner exists for.
+    -- The real stops-off right-pedal ceiling, measured in the SAME
+    -- law/command domain `outputs.pedals` is in (`p_meas = SIGN *
+    -- arg` converges to the law-domain value, not the physical write
+    -- -- `debug-2026-11-30-s7.md`). The plant clamps the LAW-domain
+    -- pedal at the real stop, same "a stop is a stop regardless of
+    -- what the law intends" posture section A's own learner exists
+    -- for -- no bias term belongs in this clamp.
     pedal_ceiling_positive = 0.678, pedal_ceiling_negative = -0.678,
-    write_bias_pedals = 0.32,
 }
 local state = flight_control.law_init_at_take(
     measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.3 }, nil, PROFILE)
@@ -4648,12 +4676,12 @@ for i = 1, {n_steps} do
     local v_r = -v_n * sin_p + v_e * cos_p
     local aoss_deg = math.deg(math.atan2(v_r, v_f))
 
-    -- The law's own intended command plus the real write bias, clamped
-    -- at the real physical stop -- the yaw torque the aircraft actually
-    -- gets is driven by this physical, clamped value, never the
-    -- unclamped intended one.
-    local pedal_intended_physical = outputs.pedals + 0.32
-    local pedal_physical = math.max(-0.678, math.min(0.678, pedal_intended_physical))
+    -- The law's own intended command, clamped at the real physical
+    -- stop IN THE LAW DOMAIN -- the yaw torque the aircraft actually
+    -- gets is driven by this clamped value, never the unclamped
+    -- intended one. No write-bias term: the bias is a write-domain
+    -- correction, not part of what limits the real mechanical stop.
+    local pedal_physical = math.max(-0.678, math.min(0.678, outputs.pedals))
     if math.abs(pedal_physical) > max_pedal_physical then
         max_pedal_physical = math.abs(pedal_physical)
     end
@@ -4711,12 +4739,19 @@ class TestSortieTwoReplay:
         difference in one closed loop, not an absolute bound (this
         project's own established methodology for this class of toy-
         plant scenario -- see the driver's own docstring). Measured
-        during this pass: before (lambda from total `v_g`) max_aoss ~=
-        79.6 deg, min_speed ~= 26.2 km/h (a real backward-overshoot
-        risk, well through the 50 km/h target); after (lambda from
-        `v_g_f`) max_aoss ~= 57.5 deg, min_speed ~= 48.5 km/h (settles
-        near the target, no overshoot)."""
-        max_aoss_before, min_speed_before, _ = self._run_scenario(
+        after the pedal-ceiling domain fix (`debug-2026-11-30-s7.md`,
+        which gives the plant its full real authority -- the reachable
+        ceiling is now 0.678 directly, not an effective ~0.358): before
+        (lambda from total `v_g`) max_aoss ~= 42.1 deg, min_speed ~=
+        48.80 km/h; after (lambda from `v_g_f`) max_aoss ~= 37.6 deg,
+        min_speed ~= 48.79 km/h. The realistic pedal authority now
+        keeps BOTH runs near the 50 km/h target -- the speed-overshoot
+        symptom Finding 2 named is masked by the larger authority this
+        fix restores, so sideslip (still clearly reduced) is the one
+        differentiator left; min_speed is checked only for staying
+        well clear of the backward-overshoot regime, not compared
+        before/after."""
+        max_aoss_before, _min_speed_before, _ = self._run_scenario(
             lambda_source="measured.v_g", disturbance=20.0
         )
         max_aoss_after, min_speed_after, max_pedal_after = self._run_scenario(
@@ -4724,18 +4759,13 @@ class TestSortieTwoReplay:
         )
         # Peak sideslip is reduced, not merely unchanged.
         assert max_aoss_after < max_aoss_before
-        # The speed-overshoot risk Finding 2 names (the slide kept total
-        # ground speed high, masking the hover regime) is gone: the fix
-        # settles near the 50 km/h target, the pre-fix run overshoots
-        # well through it.
-        assert min_speed_after > min_speed_before
         assert min_speed_after > 40.0, min_speed_after
         # Forward ground speed never goes negative/through the target
         # backward (the "162.6 to -58 km/h" sortie-2 symptom).
         assert min_speed_after > 0.0
         # The reachable-ceiling clamp (domain correction) holds under a
-        # real, sustained closed-loop disturbance -- the physical pedal
-        # never exceeds the real stop it is clamped against.
+        # real, sustained closed-loop disturbance -- the law-domain
+        # pedal never exceeds the real stop it is clamped against.
         assert max_pedal_after <= 0.678 + 1e-6
 
 
@@ -4759,9 +4789,10 @@ class TestSortieTwoReplay:
 #: torque -> a LEFT yaw reaction (`K_TORQUE_COLLECTIVE`); the right pedal
 #: (tail-rotor thrust) counters it -- "as collective increases, more
 #: right pedal is needed" (user, 2026-11-20) -- itself bounded by the
-#: LEARNED pedal ceiling the plant clamps against (`pedal_physical`, the
-#: same physical/post-bias value `_SORTIE_TWO_REPLAY_DRIVER` already
-#: derives), not the raw law output. An optional, OFF-by-default tail-
+#: LEARNED pedal ceiling the plant clamps against (`pedal_physical`,
+#: the same law/command-domain value `_SORTIE_TWO_REPLAY_DRIVER`
+#: already derives, no write-bias term -- `debug-2026-11-30-s7.md`),
+#: not the raw law output. An optional, OFF-by-default tail-
 #: rotor-thrust -> roll side effect (`K_TAIL_ROLL`) is included for
 #: completeness; no test below exercises it.
 _TORQUE_COUPLING_LUA = """
@@ -4805,7 +4836,6 @@ local measured = {
     a_f = 0.0, a_r = 0.0, a_u = 0.0, phi_bar = 0.0,
     v_g = 20.0 / 3.6, v_g_f = 20.0 / 3.6, v_g_r = 0.0, lambda = 0.0,
     pedal_ceiling_positive = 0.678, pedal_ceiling_negative = -0.678,
-    write_bias_pedals = 0.32,
 }
 local trim_collective = 0.2
 local state = flight_control.law_init_at_take(
@@ -4832,8 +4862,7 @@ for i = 1, {n_steps} do
     state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
     local outputs = flight_control.law_outputs(state, measured, PROFILE)
 
-    local pedal_intended_physical = outputs.pedals + 0.32
-    local pedal_physical = math.max(-0.678, math.min(0.678, pedal_intended_physical))
+    local pedal_physical = math.max(-0.678, math.min(0.678, outputs.pedals))
 
     -- Real height response to collective (the plant this test's own
     -- claim -- "collective stays small, so the yaw it drives stays

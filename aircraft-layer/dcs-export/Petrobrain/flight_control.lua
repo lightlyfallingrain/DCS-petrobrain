@@ -1162,12 +1162,14 @@ local function law_update(state, dt, measured, limits, profile)
     -- "Pedal-ceiling domain correction" -- derived once per step,
     -- before the heading shaper (E8 needs it there) and reused by the
     -- vertical channel (B) and the speed channel (C) further down.
-    -- `measured.pedal_ceiling_positive`/`_negative` and `measured.
-    -- write_bias_pedals` are `run_active_frame`'s own merge of the
-    -- module-level learners, same "unknown is the safe seed/zero"
-    -- fallback posture `lambda` above already has; a non-finite
-    -- reading (the standing non-finite-at-the-boundary rule) falls
-    -- back the same way a missing one does.
+    -- `measured.pedal_ceiling_positive`/`_negative` is `run_active_
+    -- frame`'s own merge of the module-level learner, same "unknown
+    -- is the safe seed/zero" fallback posture `lambda` above already
+    -- has; a non-finite reading (the standing non-finite-at-the-
+    -- boundary rule) falls back the same way a missing one does. The
+    -- write bias is NOT read here any more (2026-11-30 fix below) --
+    -- `fc_pedal_ceiling` and `state.pedal_total` are already the same
+    -- domain, so no bias correction belongs in this comparison.
     local pedal_ceiling_positive = measured.pedal_ceiling_positive
     if not law_is_finite(pedal_ceiling_positive) then
         pedal_ceiling_positive = profile.pedal_ceiling_seed_positive
@@ -1176,26 +1178,31 @@ local function law_update(state, dt, measured, limits, profile)
     if not law_is_finite(pedal_ceiling_negative) then
         pedal_ceiling_negative = profile.pedal_ceiling_seed_negative
     end
-    local write_bias_pedals = measured.write_bias_pedals
-    if not law_is_finite(write_bias_pedals) then
-        write_bias_pedals = 0.0
-    end
     -- `state.pedal_total` is last frame's own `pedal_output_now`
-    -- (pre-arg, pre-bias -- cached further down, section F) -- the
-    -- domain correction's own fix: add the live bias back in before
-    -- comparing to `fc_pedal_ceiling`, which lives in the physical/
-    -- post-bias domain (both measured off the arg).
-    local pedal_physical_last = (state.pedal_total or 0.0) + write_bias_pedals
-    local pedal_ceiling_for_last = pedal_physical_last >= 0.0
+    -- (pre-arg, pre-bias, law/command domain -- cached further down,
+    -- section F). `fc_pedal_ceiling` is learnt from `p_meas = SIGN *
+    -- arg` (`learn_pedal_ceiling`/`pedal_ceiling_gate`), and `p_meas`
+    -- is ALSO law-domain: `learn_write_bias` defines `bias = written -
+    -- p_meas` where `written` already carries the bias (`command_for`
+    -- adds it before the value reaches `fc_last_command`), so at
+    -- convergence `p_meas = written - bias = law_pedal`, not the
+    -- physical/post-bias write. So `state.pedal_total` and `fc_pedal_
+    -- ceiling` are already the same domain -- 2026-11-28's "domain
+    -- correction" had this backwards and added the write bias a
+    -- second time here, which is what made a ~55% real margin read as
+    -- ~7% (`plans/flight-lift-vector/debug-2026-11-30-s7.md`, defect
+    -- 1). Compare `state.pedal_total` directly, no bias term.
+    local pedal_law_last = state.pedal_total or 0.0
+    local pedal_ceiling_for_last = pedal_law_last >= 0.0
         and pedal_ceiling_positive or math.abs(pedal_ceiling_negative)
     local pedal_margin_frac = 1.0
     if pedal_ceiling_for_last > 0.0 then
         pedal_margin_frac = law_clamp(
-            (pedal_ceiling_for_last - math.abs(pedal_physical_last)) / pedal_ceiling_for_last,
+            (pedal_ceiling_for_last - math.abs(pedal_law_last)) / pedal_ceiling_for_last,
             0.0, 1.0)
     end
     local pedal_near_ceiling =
-        math.abs(pedal_physical_last) >= (pedal_ceiling_for_last - profile.pedal_ceiling_margin)
+        math.abs(pedal_law_last) >= (pedal_ceiling_for_last - profile.pedal_ceiling_margin)
     -- Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`,
     -- whole-plan-check finding 2; user's own answer, `explore-notes.md`
     -- "Pedal capped: speed first, then climb", then refined the same
@@ -2445,17 +2452,21 @@ local function law_update(state, dt, measured, limits, profile)
     end
     -- Low-speed yaw authority amendment, "Pedal-ceiling domain
     -- correction" -- "clamp the law at the reachable ceiling": the
-    -- integrator is bounded at `fc_pedal_ceiling - write_bias`, in
-    -- place of U13's bare +-1.0, whenever the live-learned ceiling
-    -- (minus the bias the write adds back on top) is tighter -- so the
-    -- integrator can never wind up past a stop it can never physically
-    -- reach. `pedal_ceiling_positive`/`_negative`/`write_bias_pedals`
-    -- were already derived near the top of this function (E8's own
-    -- read).
+    -- integrator is bounded at `fc_pedal_ceiling`, in place of U13's
+    -- bare +-1.0, whenever the live-learned ceiling is tighter -- so
+    -- the integrator can never wind up past a stop it can never
+    -- physically reach. No bias term here: `fc_pedal_ceiling` is
+    -- learnt from `p_meas`, which is the same law/command domain as
+    -- `state.t_y` (see the top-of-function comment by `pedal_law_
+    -- last` for why `p_meas` is law-domain, not physical) --
+    -- subtracting the write bias here was the same domain error,
+    -- fixed 2026-11-30 (`debug-2026-11-30-s7.md`). `pedal_ceiling_
+    -- positive`/`_negative` were already derived near the top of this
+    -- function (E8's own read).
     local pedal_limit_pos_eff = math.min(
-        profile.pedal_limit_positive, pedal_ceiling_positive - write_bias_pedals)
+        profile.pedal_limit_positive, pedal_ceiling_positive)
     local pedal_limit_neg_eff = math.max(
-        profile.pedal_limit_negative, pedal_ceiling_negative - write_bias_pedals)
+        profile.pedal_limit_negative, pedal_ceiling_negative)
     if (state.t_y >= pedal_limit_pos_eff and d_t_y > 0.0)
         or (state.t_y <= pedal_limit_neg_eff and d_t_y < 0.0)
     then
