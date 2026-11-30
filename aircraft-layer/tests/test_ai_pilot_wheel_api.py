@@ -252,6 +252,20 @@ class TestCollectorRouting:
         )
         collector._handle_line(_LINE)  # must not raise
 
+    def test_export_version_line_clears_the_cache(self) -> None:
+        """Debug 2026-11-30 (`plans/flight-lift-vector/
+        debug-2026-11-30-sau-restart-2.md`) -- same reasoning as
+        `test_watched_args.py`'s own `test_export_version_line_clears_
+        the_cache`: a new `Export.lua` session must not serve the previous
+        mission's last-known AI-pilot-wheel reading as this mission's
+        `/latest`."""
+        cache = AiPilotWheelCache()
+        collector = self._collector(cache)
+        collector._handle_line(_LINE)
+        assert cache.latest() is not None
+        collector._handle_line('{"export_version":"2026-10-24"}')
+        assert cache.latest() is None
+
     def test_a_malformed_apw_line_is_dropped_not_raised(self) -> None:
         cache = AiPilotWheelCache()
         self._collector(cache)._handle_line('{"t":1.0,"apw_parked_active":"nope"}')

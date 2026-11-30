@@ -129,6 +129,18 @@ class TestFlightDesiredCache:
         cache.push(second)
         assert cache.latest() is second
 
+    def test_clear_drops_the_latest_sample(self) -> None:
+        """Debug 2026-11-30 (`plans/flight-lift-vector/
+        debug-2026-11-30-sau-restart-2.md`) -- mirrors `WatchedArgsCache`'s
+        own `test_clear_resets_to_empty`. A stale `fd_mode` surviving an
+        `export_version` reconnect is what let a body-layer belief mirror
+        observe a mode change that never happened this mission."""
+        cache = FlightDesiredCache()
+        cache.push(FlightDesiredState.from_json_line(_LINE, received_wall_clock_s=1.0))
+        assert cache.latest() is not None
+        cache.clear()
+        assert cache.latest() is None
+
 
 class TestCollectorRouting:
     def _collector(self, flight_desired_cache: FlightDesiredCache) -> CollectorServer:
@@ -173,6 +185,22 @@ class TestCollectorRouting:
     def test_a_malformed_fd_line_is_dropped_not_raised(self) -> None:
         cache = FlightDesiredCache()
         self._collector(cache)._handle_line('{"t":1.0,"fd_mode":3}')
+        assert cache.latest() is None
+
+    def test_export_version_line_clears_the_cache(self) -> None:
+        """Debug 2026-11-30 (`plans/flight-lift-vector/
+        debug-2026-11-30-sau-restart-2.md`) -- was RED before the fix
+        (`FlightDesiredCache` had no `clear()` and `_handle_line` never
+        called one): a new `Export.lua` session (mission restart) must
+        never serve the previous mission's last-known `fd_mode` as this
+        mission's `/latest`, the same reasoning
+        `test_export_version_line_clears_the_cache` in
+        `test_watched_args.py` already established for `WatchedArgsCache`."""
+        cache = FlightDesiredCache()
+        collector = self._collector(cache)
+        collector._handle_line(_LINE)
+        assert cache.latest() is not None
+        collector._handle_line('{"export_version":"2026-10-24"}')
         assert cache.latest() is None
 
 

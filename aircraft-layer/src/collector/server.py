@@ -462,6 +462,23 @@ class CollectorServer:
             # tells body-layer to re-send its `watch_args` install.
             if self._watched_args_cache is not None:
                 self._watched_args_cache.clear()
+            # Debug 2026-11-30 (`plans/flight-lift-vector/
+            # debug-2026-11-30-sau-restart-2.md`) -- the same reasoning
+            # applies to these three "latest of one" mode/status caches:
+            # none of them is otherwise reset on a new Export.lua session,
+            # so each kept serving the *previous* mission's last-known
+            # sample as "/latest" until this session's own first per-frame
+            # push happened to overwrite it. For `flight_desired_cache`
+            # specifically, that stale `fd_mode` reading is what raced
+            # body-layer's freshly-reset belief mirror and fired a mode-
+            # authority edge (the SAU channel effector sequences) for a
+            # change that never actually happened this mission.
+            if self._ai_pilot_wheel_cache is not None:
+                self._ai_pilot_wheel_cache.clear()
+            if self._flight_control_cache is not None:
+                self._flight_control_cache.clear()
+            if self._flight_desired_cache is not None:
+                self._flight_desired_cache.clear()
             return
 
         if "objects" in data:
