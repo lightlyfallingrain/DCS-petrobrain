@@ -249,8 +249,8 @@ narration for which manoeuvre is which.
 | steady hover (trim) | 452–468, 548–556 | < 15 km/h | **0.45–0.55** | **0.45–0.55** | **0.34–0.37** | **0.27–0.33** | pitch **+3…+6°**, bank ~0 | — |
 | hover turn right | 468–482 | ~10 km/h | ~0.50 (held) | **0.54–0.57** (≈ +0.08 over trim) | 0.35 | 0.22–0.28 | bank −0.5…+1.6° | **+4…+7.4 °/s** |
 | hover turn left | 488–500 | ~14 km/h | 0.47–0.53 (held) | **0.32–0.44** (≈ −0.1 under trim) | 0.33–0.46 | 0.25–0.31 | bank −2…+1° | **−5…−10 °/s** |
-| translate right | 512–520 | sideways +17…+19 km/h | 0.38–0.59 | 0.36–0.57 | 0.36–0.42 | **0.34–0.36** (≈ +0.05 over trim) | bank up to **+5.7°** | small |
-| translate left | 564–576 | sideways −16…−20 km/h | 0.43–0.53 | 0.45–0.56 | 0.28–0.32 | **0.11–0.22** (≈ −0.15 under trim) | bank to **−10.6°** | small |
+| translate right | 554–560 | sideways up to +19 km/h | 0.47–0.57 | 0.45–0.55 | 0.34–0.41 | **0.31–0.33** (≈ +0.05 over trim) | bank **+4…+7°**, then −4…−12° to stop | small |
+| translate left | 566–576 | sideways −16…−20 km/h | 0.43–0.53 | 0.49–0.56 | 0.24–0.35 | **0.11–0.22** (≈ −0.15 under trim) | bank to **−6…−12°** | small |
 | translate back | 588–608 | backward −6…−24 km/h | 0.45–0.51 | 0.37–0.57 | **0.48–0.54** (≈ +0.15 aft of trim) | 0.12–0.24 | pitch +4…+8° | small |
 | out of hover, accelerating | 608–624 | 20 → 113 km/h | 0.47 → 0.85 | 0.37 → 0.54 | 0.50 → 0.10 | 0.14 → 0.28 | pitch **−6…−14°** | small |
 
@@ -266,8 +266,12 @@ What it says, as guidelines for Petrovich's hover (to be flown smoother than thi
 - **Leaving the hover:** collective up to ~0.85 and nose down to −6…−14°, pedal staying high until
   speed builds.
 - **Not sizeable from this:** loop gains and damping (SAU off, the user's own inputs oscillate at a
-  few seconds). The T+9:30–10:10 block the user said to ignore falls around `t` ≈ 527–566 here and
-  is not used for the trim rows.
+  few seconds).
+- **Time mapping.** The user's T+ times match `t` to within seconds up to the hover turns (T+7:50
+  ≈ `t` 470, T+8:05 ≈ 488). The last four events run about 40–60 s earlier than narrated, but in the
+  narrated order and spacing: translate right ≈ 556, left ≈ 566–576, back ≈ 588–608, acceleration
+  ≈ 610. So the block the user said to ignore (T+9:30–10:10) is ≈ `t` 505–553, which includes a
+  sideways drift at 512–532 that is **not** the right translation. Not used for any row.
 
 ## 5. Climb/descent at speed
 
