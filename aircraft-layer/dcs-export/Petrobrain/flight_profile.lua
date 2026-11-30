@@ -602,6 +602,19 @@ M.PROFILES["Mi-24P"] = {
     -- 0.354 (R^2 0.91) over the whole 214->10 km/h slow-down. Range
     -- 0.2-0.6.
     k_pedal_from_collective_rate_fast = 0.35,
+    -- Sortie 12 design batch, item 4 (cause E, U39): the forward-flight
+    -- pedal per unit collective ABOVE the knee; `k_pedal_from_collective_
+    -- rate_fast` above stays the slope below it. Too little gives the right
+    -- yaw at a climb level-off (sortie 12, 13); too much swings the nose
+    -- LEFT there -- then fall back toward the pilot's own 0.39 (research
+    -- note section 2). Sortie 12's settled-sample regression: 0.53-0.65
+    -- above collective 0 (5374 samples). Medium confidence; 0.35 = off
+    -- (one slope, the law before this batch). Range 0.3-0.7.
+    k_pedal_from_collective_rate_fast_up = 0.6,
+    -- Where the two slopes meet, in `u_c`: the regression's split point,
+    -- and level trim at 150-200 km/h. At 250 km/h trim is +0.2 and there
+    -- is no data above it, so a speed-scheduled knee would be a guess.
+    pedal_collective_knee_u_c = 0.0,
     -- "Fly it like the pilot" (2026-11-30), section C(a) -- the speed-
     -- driven anti-torque pedal feed-forward (U30, answered by
     -- measurement): sortie 10's regression over its 214->10 km/h

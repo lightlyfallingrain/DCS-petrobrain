@@ -619,6 +619,15 @@ local function law_is_finite(v)
     return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
 end
 
+-- Sortie 12 design batch: a Lua-edited profile number, or `fallback`
+-- when it is missing or non-finite. No loader exists outside body-layer.
+local function law_profile_num(v, fallback)
+    if law_is_finite(v) then
+        return v
+    end
+    return fallback
+end
+
 -- BL-16 lift-vector law, Stage LV-3 (`plans/flight-lift-vector/
 -- plan.md`, "LV-3 amendment (2026-11-27)", section A): the hover/
 -- forward blend, from a ground-speed component `v_g_mps` -- 0 at/below
@@ -806,19 +815,52 @@ end
 -- guard the old torque feed-forward already needed), never the speed
 -- part -- plan Tests, item 2: "collective_enabled = false -> neither
 -- collective term (the speed term still acts)."
-local function law_pedal_feedforward_rate(u_c_rate, lambda, dv_m_kmh_dt, collective_enabled, profile)
+--
+-- Sortie 12 design batch, item 4 (cause E): two slopes, one position map
+-- (`law_pedal_from_collective`), knee at `pedal_collective_knee_u_c`.
+-- `u_c_before` is the collective at the start of the step and `dt` the
+-- step (trailing, optional arguments of `law_pedal_feedforward_rate`:
+-- without them, or with a non-finite one, the single below-knee slope --
+-- the law before this item). A step on one side of the knee uses that
+-- side's slope times the rate (exactly the single-slope term when both
+-- slopes are equal); a step that crosses it uses
+-- `(f(after) - f(before)) / dt`, so crossings leave no residue (plan,
+-- finding 10). `law_pedal_from_collective` returns `f(u_c)` and the two
+-- slopes and the knee it used. Pure.
+local function law_pedal_from_collective(u_c, lambda, profile)
+    local k_down = profile.k_pedal_from_collective_rate_fast
+    local k_up = law_profile_num(profile.k_pedal_from_collective_rate_fast_up, k_down)
+    if law_is_finite(lambda) then
+        k_down = lambda * profile.k_pedal_from_collective_rate_fast
+            + (1.0 - lambda) * profile.k_pedal_from_collective_rate
+        k_up = lambda * law_profile_num(
+                profile.k_pedal_from_collective_rate_fast_up, profile.k_pedal_from_collective_rate_fast)
+            + (1.0 - lambda) * profile.k_pedal_from_collective_rate
+    end
+    local knee = law_profile_num(profile.pedal_collective_knee_u_c, 0.0)
+    return k_down * math.min(u_c - knee, 0.0) + k_up * math.max(u_c - knee, 0.0), k_down, k_up, knee
+end
+
+local function law_pedal_feedforward_rate(u_c_rate, lambda, dv_m_kmh_dt, collective_enabled, profile, u_c_before, dt)
     local rate = 0.0
     -- Sane values, always: `0 * NaN` is NaN, not 0 -- a non-finite
     -- `u_c_rate` (from an upstream non-finite reading, never this
     -- term's own doing) must not leak through, the same guard
     -- `law_update`'s own stick-feedforward term takes on `u_c_rate`.
     if collective_enabled and law_is_finite(u_c_rate) then
-        local k_collective = profile.k_pedal_from_collective_rate_fast
-        if law_is_finite(lambda) then
-            k_collective = lambda * profile.k_pedal_from_collective_rate_fast
-                + (1.0 - lambda) * profile.k_pedal_from_collective_rate
+        local f_before, k_down, k_up, knee = law_pedal_from_collective(
+            law_profile_num(u_c_before, 0.0), lambda, profile)
+        local u_c_after = law_profile_num(u_c_before, 0.0) + u_c_rate * law_profile_num(dt, 0.0)
+        if k_up == k_down or not law_is_finite(u_c_before) or not law_is_finite(dt)
+            or (u_c_before <= knee and u_c_after <= knee)
+        then
+            rate = k_down * u_c_rate * profile.rotor_dir
+        elseif u_c_before >= knee and u_c_after >= knee then
+            rate = k_up * u_c_rate * profile.rotor_dir
+        elseif dt > 0.0 then
+            rate = (law_pedal_from_collective(u_c_after, lambda, profile) - f_before) / dt
+                * profile.rotor_dir
         end
-        rate = k_collective * u_c_rate * profile.rotor_dir
     end
     if law_is_finite(dv_m_kmh_dt) and dv_m_kmh_dt < 0.0
         and math.abs(dv_m_kmh_dt) / 3.6 <= PEDAL_SPEED_GLITCH_MPS2
@@ -1391,15 +1433,6 @@ end
 -- returns a new state, never mutates `state`. `law_outputs` (below)
 -- reads the result out; this function does not itself produce an axis
 -- command.
--- Sortie 12 design batch: a Lua-edited profile number, or `fallback`
--- when it is missing or non-finite. No loader exists outside body-layer.
-local function law_profile_num(v, fallback)
-    if law_is_finite(v) then
-        return v
-    end
-    return fallback
-end
-
 -- Sortie 12 design batch, item 1 -- the routine vertical rate band
 -- `[w_lo, w_hi]` for `w_ref`, plus the sink target and ceiling it came
 -- from (the sink wall needs both). Pure.
@@ -3458,7 +3491,7 @@ local function law_update(state, dt, measured, limits, profile)
     -- this site and the `pedal_hover_ref` nudge below, so the two can
     -- never drift apart.
     local pedal_ff_rate = law_pedal_feedforward_rate(
-        u_c_rate, lambda, dv_m_kmh_dt, measured.collective_enabled, profile)
+        u_c_rate, lambda, dv_m_kmh_dt, measured.collective_enabled, profile, state.u_c, dt)
     d_t_y = d_t_y + pedal_ff_rate
     next_state.dbg_ped_ff = pedal_ff_rate * dt
     if law_is_finite(dv_m_kmh_dt) and dv_m_kmh_dt < 0.0
@@ -3525,12 +3558,10 @@ local function law_update(state, dt, measured, limits, profile)
     next_state.pedal_total = pedal_output_now
     next_state.heading_change_active = math.abs(r_d) >= profile.turn_settle_deg_s
     if next_state.heading_change_active then
-        -- Sections B/C(a) -- same helper as `d_t_y` above (same
-        -- `collective_enabled` gating on the collective part alone),
-        -- so the lead never drifts from what was actually added there.
-        local ref_nudge = law_pedal_feedforward_rate(
-            u_c_rate, lambda, dv_m_kmh_dt, measured.collective_enabled, profile) * dt
-        next_state.pedal_hover_ref = (state.pedal_hover_ref or 0.0) + ref_nudge
+        -- Sections B/C(a) -- the same value `d_t_y` took above, computed
+        -- once (sortie 12 design batch, item 4), so the lead never drifts
+        -- from what was actually added there.
+        next_state.pedal_hover_ref = (state.pedal_hover_ref or 0.0) + pedal_ff_rate * dt
     else
         next_state.pedal_hover_ref = pedal_output_now
     end
