@@ -325,3 +325,22 @@ floor and look-ahead (built 2026-11-28). It was not flown on sortie 11 (flat gro
 User, verbatim, later the same evening: *"M3 - PASS"*. M3 (terrain floor and look-ahead) has now
 been flown and passed, which closes the `#needs-flight` noted just above. No logs came with it.
 
+**SAU restart evidence (user, 2026-11-30 evening, body-layer terminal, verbatim excerpts).** User:
+*"just restarted mission"*, and *"also, if I stay in the mission start dialog longer without
+clicking Start in DCS"*. Each mission restart, with body-layer still running, printed:
+
+```
+mission (re)start detected (sequence 4 -> 5) -- resetting belief/mission memory
+watched-args feed unavailable -- collector older than this body-layer?
+BL-B124: mission date/clock unreadable for 5.1s -- forcing Petrovich's ambient light factor to full dark ...
+```
+
+After lingering in the start dialog it also printed:
+
+```
+mission-start resolving window hit its 30s fallback with no fresh t_sim (baseline=24.902) -- firing MISSION_START anyway, but dropping the MISSION_START_IN_AIR check ...
+```
+
+Main-loop reading: "watched-args feed unavailable" appears at every restart, so it is a candidate
+for a latched state that only a body-layer restart clears. Passed to the SAU debugger.
+
