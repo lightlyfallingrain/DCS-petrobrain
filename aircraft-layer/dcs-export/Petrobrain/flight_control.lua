@@ -1748,6 +1748,36 @@ local function law_update(state, dt, measured, limits, profile)
         a_ref_final = a_ref_final * climb_pedal_scale
     end
     next_state.w_ref = state.w_ref + a_ref_final * dt
+    -- Debug 2026-11-30 (sortie 8, vertical overshoot,
+    -- `plans/flight-lift-vector/debug-2026-11-30-vertical-overshoot.md`):
+    -- the braking-distance ceiling the SPEED channel's `dv_ref` got on
+    -- 2026-11-25 (`debug-2026-11-25.md`, "fifth re-fly" -- `dv_ref_
+    -- ceiling` below) was never mirrored here. `w_ref` plays exactly
+    -- the same role for `h_ref` that `dv_ref` plays for `v_ref`: a
+    -- reference RATE, driven by a critically-damped acceleration law
+    -- (`a_ref_h`) whose only bound is the comfort cap (`alt_accel_
+    -- cap`), so the identical saturation-windup mechanism applies. A
+    -- large `err_h` keeps `a_ref_h` pinned at `alt_accel_cap` long
+    -- enough that `w_ref` winds up past the speed that braking at
+    -- `alt_accel_cap` could still arrest by the time `h_ref` reaches
+    -- the goal -- confirmed in a toy-plant replay of this exact
+    -- scenario (the shaper alone, no plant lag): a plain 128->265 m
+    -- AGL climb at 150 km/h overshoots to 299 m (34 m past goal)
+    -- before a single-sign-change settle, matching the sortie's own
+    -- measured swing in kind (the real swing's larger size layers the
+    -- real aircraft's own lag on top of this). Scoped to the plain
+    -- shaper only (`a_ref_is_plain_shaper`, already computed above for
+    -- the climb-pedal-scale guard) -- same posture as the goal-jerk
+    -- ramp's own protective bypass (U27): a genuine floor/terrain/
+    -- pedal-ceiling protective demand must reach its own uncapped,
+    -- sane-value target without a ROUTINE braking-distance bound in
+    -- its way; those branches already carry their own sane-value
+    -- clamps (`protective_w_cap_mps`, the VRS cap, the power governor)
+    -- further down, unaffected by this one.
+    if a_ref_is_plain_shaper then
+        local w_ref_ceiling = math.sqrt(2.0 * math.max(alt_accel_cap, 1e-6) * math.abs(err_h))
+        next_state.w_ref = law_clamp(next_state.w_ref, -w_ref_ceiling, w_ref_ceiling)
+    end
     -- Debug 2026-11-29 (defect 2, "sane values, always"): belt-and-
     -- suspenders bound on the reference itself, not only on the
     -- acceleration that drives it -- a protective demand sustained

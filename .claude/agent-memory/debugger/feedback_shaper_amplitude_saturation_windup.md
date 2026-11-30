@@ -34,3 +34,14 @@ sudden jump in oscillation count, not a gradual one.
 
 See [[shaper-anti-windup-bl16]] (if filed) / `plans/flight-lift-vector/debug-2026-11-25.md` for the
 worked numbers.
+
+**Confirmed again, 2026-11-30** (`debug-2026-11-30-vertical-overshoot.md`): `omega_alt`'s own
+`w_ref` never got this ceiling in the first place -- it was not a later bandwidth raise that broke
+it, it simply shipped without one while `omega_speed`'s sibling (`dv_ref`) got it on
+2026-11-25. Toy-plant, open loop (no plant at all): a plain 128->265 m AGL climb at 150 km/h
+(full schedule gain, `alt_accel_cap_mps2=1.0`) overshoots to 299 m (34 m, ~25%) before settling --
+read by the user as "collective very very slow... oscillating correction," not as a reference-
+shaping bug, because the symptom shows up one layer down (the collective chasing a reference that
+itself swings past the goal and back). **`omega_heading`'s own rate state (`r_ref`/`state.r_ref`,
+used by the heading shaper) was not checked in this pass and is the one sibling of this family
+left unverified** -- check it before trusting it on the next heading-bandwidth-adjacent bug.

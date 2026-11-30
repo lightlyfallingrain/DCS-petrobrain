@@ -5911,7 +5911,26 @@ class TestM3EaseDownCapDirect:
     down_mps` applied every step while `terrain_return` holds, so it
     does not depend on how `w_ref` got there. The contrasting case
     (`terrain_return` false) shows an ordinary, PLAYER-commanded
-    descent is not capped by this mechanism at all."""
+    descent is not capped by this mechanism at all.
+
+    Fixture corrected (debug-2026-11-30-vertical-overshoot.md): the
+    take seed used to put the goal (`alt_m = 150.0` baro) exactly at
+    the measured height (`h_m = 150.0`), i.e. `err_h == 0`, with
+    `state.w_ref` then set directly to -50.0 -- a combination the real
+    shaper can never produce once it carries its own braking-distance
+    ceiling on `w_ref` (same fix), since that ceiling is `sqrt(2 *
+    alt_accel_cap * |err_h|)` and collapses to ~0 exactly when `err_h`
+    is 0, independent of how `w_ref` got there. That is the new
+    mechanism doing its job, not a false positive -- but it swallowed
+    this test's own injected -50.0 before the ease-down `max()` under
+    test ever ran, in BOTH scenarios here (`terrain_return` is not one
+    of the new ceiling's own bypass conditions -- only `floor_binding`/
+    `terrain_binding`/`terrain_routine_binding`/`pedal_binding` are).
+    `h_m` is now 2000.0, well above the 150.0 baro goal, so `err_h` is
+    a genuine -1850.0 -- comfortably past the stopping distance -50.0
+    itself needs (sqrt(2 * 1.0 * 1850) ~= 60.9 > 50.0) -- and the new
+    ceiling stays inert, isolating the ease-down mechanism exactly as
+    this class's own docstring intends."""
 
     @staticmethod
     def _w_ref_after_one_step(*, terrain_return: bool) -> float:
@@ -5933,7 +5952,9 @@ print(string.format("%.9f", next_state.w_ref))
 """
         ).replace(
             "{measured}",
-            _measured(ias_mps=150.0 / 3.6, v_t_mps=150.0 / 3.6, h_m=150.0, asl_m=150.0),
+            _measured(
+                ias_mps=150.0 / 3.6, v_t_mps=150.0 / 3.6, h_m=2000.0, asl_m=2000.0
+            ),
         )
         lines = _run(driver)
         return float(lines[0])
@@ -7521,6 +7542,90 @@ print(string.format("%.6f", next_state.h_ref))
         # the snap-to-measured value (500) the pre-fix defect produced.
         assert abs(h_ref - 500.0) > 1.0
         assert abs(h_ref - 450.0) < 1.0
+
+
+class TestVerticalReferenceBrakingDistanceCeiling:
+    """Debug 2026-11-30 (sortie 8, vertical overshoot,
+    `plans/flight-lift-vector/debug-2026-11-30-vertical-overshoot.md`):
+    `w_ref` had no braking-distance ceiling of its own, unlike `dv_ref`
+    (the speed channel's sibling, added `debug-2026-11-25.md`'s "fifth
+    re-fly" -- `TestAmendmentProductionValuesTogether`'s own
+    `_speed_shaper_no_windup_metrics` is this class's direct
+    counterpart), so a large altitude step saturates `a_ref_h` at
+    `alt_accel_cap` long enough that `w_ref` winds up past what
+    braking at that same cap can arrest before `h_ref` reaches the
+    goal -- pure reference-shaper overshoot, with no plant/collective
+    dynamics involved at all: `measured.h_m`/`w_mps` are driven
+    straight from `state.h_ref`/`w_ref` each step below (open loop),
+    so only the shaper itself is under test, isolating it from the
+    sortie's own collective-lag question entirely."""
+
+    @staticmethod
+    def _climb_peak_and_final(
+        *, start_agl_m: float, goal_agl_m: float, steps: int = 4000, dt: float = 0.05
+    ) -> tuple[float, float, float]:
+        driver = (
+            """
+local measured = {measured}
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.3 }, { heading_deg = 0.0, alt_m = """
+            + repr(start_agl_m)
+            + """, speed_kmh = 150.0 }, PROFILE)
+state = flight_control.law_apply_goal(state, { alt_m = """
+            + repr(goal_agl_m)
+            + """ }, LIMITS, PROFILE)
+local max_h = state.h_ref
+local min_h = state.h_ref
+for i = 1, """
+            + str(steps)
+            + """ do
+    state = flight_control.law_update(state, """
+            + repr(dt)
+            + """, measured, LIMITS, PROFILE)
+    measured.h_m = state.h_ref
+    measured.asl_m = state.h_ref
+    measured.w_mps = state.w_ref
+    if state.h_ref > max_h then max_h = state.h_ref end
+    if state.h_ref < min_h then min_h = state.h_ref end
+end
+print(string.format("%.9f", max_h))
+print(string.format("%.9f", min_h))
+print(string.format("%.9f", state.h_ref))
+"""
+        ).replace(
+            "{measured}",
+            _measured(
+                ias_mps=150.0 / 3.6,
+                v_t_mps=150.0 / 3.6 + 2.0,
+                h_m=start_agl_m,
+                asl_m=start_agl_m,
+            ),
+        )
+        lines = _run(driver)
+        max_h, min_h, final_h = (float(x) for x in lines)
+        return max_h, min_h, final_h
+
+    def test_a_large_climb_step_at_cruise_speed_does_not_overshoot(self) -> None:
+        """The exact sortie-8 shape (128 -> 265 m AGL at 150 km/h, full
+        schedule gain, `schedule_full_speed_kmh`). Pre-fix, this
+        overshoots to ~299 m (34 m past goal) before a single-sign-
+        change settle -- measured directly against this same driver
+        with the new ceiling's own `if a_ref_is_plain_shaper` block
+        removed, confirming the mutation. Post-fix, the peak stays
+        within a couple of metres of the goal."""
+        max_h, _min_h, final_h = self._climb_peak_and_final(
+            start_agl_m=128.0, goal_agl_m=265.0
+        )
+        assert max_h < 265.0 + 5.0
+        assert abs(final_h - 265.0) < 0.5
+
+    def test_a_large_descent_step_at_cruise_speed_does_not_undershoot(self) -> None:
+        """The mirror case -- a commanded descent must not sink past
+        the goal either."""
+        _max_h, min_h, final_h = self._climb_peak_and_final(
+            start_agl_m=265.0, goal_agl_m=128.0
+        )
+        assert min_h > 128.0 - 5.0
+        assert abs(final_h - 128.0) < 0.5
 
 
 def test_file_parses_without_a_lua_interpreter_too() -> None:
