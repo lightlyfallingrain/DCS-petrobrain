@@ -2576,3 +2576,138 @@ afterward), the U31 routine cap, and the hover/departure pedal (F-addendum).
 - Same as the per-amendment check above: scope the 10 % AGL tolerance to holds/level-offs
   explicitly, or confirm it is meant to bound `floor_binding`/`terrain_binding`'s own crossing
   margin in general.
+
+## Plan check — 2026-12-01 — Sortie 12 design batch
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
+game; the terms below are simulated Mi-24P systems, nothing touches real hardware.
+
+No goal check is on file for this batch, as the plan itself says; traced against E6–E8 of the
+2026-11-20 goal check and M3's E2–E4 (M3 E3 changed by the user's later words), per the plan's own
+pointer.
+
+**Verdict: ALIGNED.**
+
+| expectation | stage | status |
+|---|---|---|
+| E6 — speed/altitude changes coordinated, no sink on accel, no balloon on decel | item 2 (power balance, §2) + item 1 (sink wall, collective floor) | met — "In level flight too" worked example directly answers E6's own wording |
+| E7 — gentleness scales with speed | item 3 (nose-up jerk 1.5, was effectively unbounded) | met — same shape as today's existing speed-scheduled/λ-blended jerk mechanism, one new value, not a new scheme |
+| E8 — envelope first, silent | item 1's own "Sane-values check" paragraph + §2 "protection is unchanged, bit for bit" | met — every new routine term is explicitly rank-3, yields to every rank-1 guard and to a protective binding; no new speech added (§7's trace fields are debug-only) |
+| M3 E2 — climbs early enough for a crest; speed gives first if climb doesn't fit | §6 "the routine rate band applies to FOLLOW too... lets the AGL shrink until the protective look-ahead takes over at the floor clearance" | met — the protective branch's unconditional yield (U21-revised, 2026-11-29) is untouched by this batch |
+| M3 E3 — at cruise speed there is no descent-rate limit | §1 reversal table | met, narrowed by the user's own later words — disclosed in the amendment's own "Earlier user directions this batch reverses" table, scoped to routine flight only; not a Finding |
+| M3 E4 — clearance owed where he will be, not everywhere ahead | not touched by this batch (`terrain_ahead.py`/grid logic listed as unaffected) | met (unchanged, carried from M3) |
+| U38 — floor-relief deadband at or below 50 m | §6, tuning table | met — built as recommended (yes), framed directly against "a need must be real" |
+| U40 — collective-step calibration flag | Tuning constants / implementation order | met — built as option (b): a separate commit, off by default, "no normal-flight behaviour change" stated explicitly in the plan |
+| U33–U37, U39, U41 | §§1–7, tuning table | met — all answered as recommended, each traced to its own section |
+
+### Findings
+
+1. **U38's floor-relief deadband has no line of its own in Risks & Unknowns.** — lens: grounded in
+   - The plan's own Risks & Unknowns section discloses the sibling HOLD-mode risk ("the aircraft
+     does not react to ground rising under it until 10 % is used up... Accepted by the user's
+     '10% also for the floor, temporarily'") but names no equivalent line for U38 itself, which
+     applies the *same* 10 % figure to the *protective* ground-avoidance branch at the altitude
+     band with the least margin (≤ 50 m, where `F_eff` is the goal itself — 3 m of tolerance at a
+     30 m goal). The derivation is in §6's body text, not in the risk list a reader would scan.
+   - Not a misalignment: the mechanism itself traces cleanly to "a need must be real" and stays a
+     purely physical test (ground elevation vs. `F_eff`), so it does not reintroduce the
+     goal-coupling U21-revised removed. This is a documentation-completeness note.
+
+2. **The mutual exclusivity between the controllability-first speed-up (§2's "Protection is
+   unchanged, bit for bit," read with the controllability-first fix of 2026-11-29) and the new
+   routine power balance (item 2) is implied, not stated.** — lens: the pilot would see
+   - `routine_vertical` is defined (§1) as "no floor_binding, no terrain_binding, no pedal_binding
+     and no active break," and `accel_scale` (§2) is 1 whenever `not routine_vertical`. So a
+     pedal-capped, low-speed, forced speed-up (rank 1, controllability) should automatically
+     suspend the balance (rank 3) rather than compete with it on the same channel — but the plan
+     never cross-references `pedal_binding`'s role in `routine_vertical` against §2's gating in
+     one place. This is exactly the shape of entanglement that produced Cause A (two mechanisms
+     both reaching for one channel), so the implementer should confirm in code, and a test should
+     pin, that a pedal-capped forced speed-up is never scaled down by `accel_scale` and never
+     fights it for the same frame's `a_ref_v`.
+
+### Questions for the user
+
+None — every open decision in this batch (U33–U41) was already answered 2026-12-01, and both
+findings above are implementation/documentation notes, not forks that need the user's call.
+
+## Whole-plan check — 2026-12-01
+
+Owed before this flight card (two-or-more-amendments-since-last-check rule); the last one was
+2026-11-30 (second). Since then: "Sortie 12 design batch" (above) plus the debugger's A+B fix
+pass (`debug-2026-11-30-s12.md`), which this batch is written against as its own Stage 0
+precondition.
+
+**Verdict: ALIGNED.**
+
+### Decisions and mechanisms, in order
+
+1. LV-2 rework — break priority order: height gives first, then speed, then turn rate.
+2. M3 — `F_eff`/the one 50 m floor, the terrain look-ahead grid, protective speed-give for climb
+   clearance.
+3. U21 revised (2026-11-29) — splits the terrain branch into protective ground avoidance
+   (`c = F_eff`, pure terrain elevation, uncapped) vs. routine AGL-following (capped, ordinary
+   comfort rate).
+4. Sane-values bound (2026-11-29) — `protective_accel_cap_mps2` (5.0), `protective_w_cap_mps`
+   (12.0) bound the two uncapped protective branches.
+5. Controllability-first (2026-11-29, refined by `[[BL-B144]]`) — pedal-capped + low speed ranks
+   above the protective climb; graded by `pedal_margin_frac`, scoped to a commanded climb only
+   (sortie-3 fix).
+6. Fix pass A+B (2026-12-01, step 1 of this batch's own three) — the terrain branch can only
+   raise the demand (`math.max`, not override); `a_u_d` bounded −0.3 g … +1 g; bank target
+   clamped; ball weighted by load factor; governor fixed for a descending reference.
+7. **This batch** — routine rate band (8/−8 m/s, floor-approach bound), sink wall (clamp to
+   0.3 g), collective floor (25 % lever), power balance (climb/accel share), governor "capped"
+   exact form, pitch/pedal/speed-integral tweaks, HOLD/FOLLOW terrain mode (10 % deadband), U38's
+   floor-relief deadband (10 % at ≤ 50 m).
+
+### Interaction table
+
+| amendment | earlier decision/mechanism it touches | meaning changed? | finding |
+|---|---|---|---|
+| Routine rate band + sink wall + collective floor (item 1) | Sane-values bound's `protective_accel_cap_mps2`/`protective_w_cap_mps` | no — the new routine ceiling (10 m/s, 0.3 g) is strictly nested inside the protective caps (12 m/s, 5.0 m/s²), and `routine_vertical` is mutually exclusive with the protective flags | none — nesting is correct and the plan states it explicitly |
+| Routine rate band (item 1) | U31's braking-distance ceiling | no — the plan explicitly keeps the braking ceiling's scope to "the plain shaper only," naming that the sortie-11 debug pass tried widening it to routine terrain following and it broke the early-climb case; only the band itself is new there | none — the plan names and avoids the exact widening that caused a prior defect |
+| Governor "capped" exact form (item 2) | the governor fix already re-measured in the sane-values pass (2026-11-29) | refines, does not reverse — "never turns a climb into a descent" is a tighter statement of the same mechanism, explicitly scoped to routine only | none |
+| Power balance / `accel_scale` (item 2) | Controllability-first's pedal-capped forced speed-up | should not change its meaning (both are gated so only one can be active — `routine_vertical` requires no `pedal_binding`) — **but the cross-reference is implied, not stated** | **Finding 2 above** — confirm in code/tests, not just inference from two separate flag definitions |
+| HOLD/FOLLOW terrain mode (item 6) | U21-revised's "ground avoidance is ground avoidance" / protective look-ahead | no — HOLD only ever substitutes the *routine* height-feedback frame; "everything protective keeps the true radar AGL" is stated as an explicit invariant, and HOLD cannot even engage at ≤ 50 m because the protective branch dominates there (finding 7) | none |
+| U38 floor-relief deadband (item 6) | U21-revised's protective ground-avoidance branch itself | **yes, in a bounded way** — for the first time the protective branch's own trigger, not just its magnitude, gets a tolerance; it stays a pure physical test (ground vs. `F_eff`), so it does not reintroduce goal-coupling, but it does mean "needed" now excludes relief below 10 % of `F_eff` | **Finding 1 above** — the exception is sound and user-directed, but undocumented in Risks & Unknowns |
+
+### Named concepts against their own name
+
+- **"Ground avoidance is ground avoidance" (U21-revised)** — still true after this batch: the
+  protective trigger's input is ground elevation vs. `F_eff` only, never a routine quantity, never
+  the commanded altitude goal. U38 adds a minimum-magnitude filter on that same physical test, not
+  a new input. Holds.
+- **"Routine" (new derived flag, this batch)** — takes as input the absence of every protective
+  flag and of a break; it is the mirror image of "protective," not an overlap with it. This is the
+  opposite shape from the pre-U21 terrain branch (one formula serving two purposes), which is what
+  produced Cause A; this batch does not repeat that shape.
+- **"Collective floor" vs. "the floor" (`F_eff`)** — two different things sharing the word
+  "floor": a minimum lever position (routine, rank 3) and the terrain/altitude clearance height
+  (protective, rank 2). The plan's own naming (`routine_collective_min` vs. `F_eff`/`floor_binding`)
+  keeps them textually distinct; no finding.
+
+### Sane-values check (root `CLAUDE.md`, "Sane values, always")
+
+- **Ranking.** The plan's own "Sane-values check" paragraph (end of §1) states the ranking
+  explicitly and correctly: rank 1 (aircraft limits/controllability, the guard chain) acts after
+  the routine floor and can still lower through it; rank 2 (protective) leaves `routine_vertical`
+  and is unbounded by the new routine ceilings; rank 3 (routine) is the band/wall/floor/balance
+  themselves, bounded and yielding to both ranks above. This matches root `CLAUDE.md` exactly.
+  - **Bounds named.** Every new number in the Tuning constants table carries a source (a user
+    quote, a measured figure, or a stated first cut with a range) — the standing requirement is
+    met for all 22 new constants.
+  - **A need must be real.** The floor-approach bound (item 1, finding 5) and U38's deadband (item
+    6) both move in the direction of *not* firing a protective branch on a need that is not real
+    (a routine braking curve that would needlessly trip `floor_binding`; a few metres of relief at
+    the lowest altitude band) — consistent with the rule's own third bullet, not a weakening of
+    it, because the magnitude bound on a genuine need (protective caps) is untouched.
+
+### Findings
+
+Carried from the plan check above (Findings 1 and 2); no new whole-plan-only finding beyond the
+interaction-table entries.
+
+### Questions for the user
+
+None.
