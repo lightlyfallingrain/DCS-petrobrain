@@ -215,3 +215,60 @@ working it.** Petrovich's break adds lift feed-forward for the bank (`u_c_ff` fr
 its collective chases the vertical acceleration through the turn. Collective swings 0 ↔ 0.5, and
 at 225 km/h that swings the nose ±13°. The pilot's set-and-hold collective, with the nose allowed
 to drop ~8° and ~12 m/s sink, gives one slow pitch swing and no wobble.
+
+## Sortie 10 — second reference flight, hand-flown by the user (SAU off)
+
+Logs (user put them in the root checkout's gitignored `body-layer/logs/`; copied here):
+`docs/acceptance/logs-2026-11-30/reference_log_player_flight_2026-11-30-12-14.aircraft_layer_debug.log`
+and `...aircraft_layer_flight_trace.log` (two Export sessions; the second runs t = 0–770 s). The
+user's message named the files `...2026-11-20-12-14.*`; the files on disk are `...2026-11-30-12-14.*`.
+
+User, verbatim:
+
+> More reference logs. Me hand flying, SAU off.
+>
+> Log files body-layer/logs/reference_log_player_flight_2026-11-20-12-14.*
+>
+> T+mm:ss is mission start time plus. Approximate times, not to exact second.
+>
+> * T+1:00 left break at 150 km/h with altitude to spare
+> * T+1:55 right brak at 150 km/h, low altitude cannot sink much
+> * T+2:25 left break at low alt. I sank a bit too much at the end.
+> * T+2:40 climb at 200 km/h
+> * T+2:55 right break with alt to spare, ~200 km/h
+> * T+3:30 left break, low alt, 200 km/h
+> * T+3:52 right break, low alt, 220 km/h
+> * T+4:10 fast climb, sacrificing speed for alt
+> * T+4:45 slow down to 100 km/h
+> * T+5:05 left break with alt to spare from 110 km/h
+>    * accelerated to 170 km/h, which is what I'd do in escape manouvre, but let's not build that.
+> * T+5:40 right break and acceleration with alt to spare
+> * T+6:10-7:45 deceleration, descent to very low alt, transition to hover
+> * T+7:50 hover right turn
+> * T+8:05 hover left turn
+> * T+9:30-10:10 bad and wobbly fying, ignore
+> * T+10:10 hover translate right
+> * T+10:22 hover translate left
+> * T+10:50 hover translate back
+> * T+11:10 acceleration from hover to 140 km/h, then fast acceleration to 200 km/h
+> * T+11:45 normal turn left
+> * T+12:15 climb to ~350 m AGL while maintaining speed
+> * T+12:55 descent while maintaining speed
+> * T+13:25 normal turn right at fast speed
+>
+> Breaks are normally flown when breaking off an attack run, therefore at higher speeds >= 200
+> km/h. Possibly at slower speeds as well, but not below 100 km/h.
+>
+> I normally fly with SAU on. Especially  my hover is wobbly without SAU.
+>
+> The Mi-24 is made to fly fast. Normal speed is >=200 km/h. Fast cruise about 280 km/h. 100-200
+> km/h is mostly when intentionally flying slower to observe what is ahead and not run headfirst
+> into danger. Approach to landing and such are slow as well, but Petrovich need to fly approaches
+> or landings.
+
+Main-loop notes, before analysis:
+- **Speed bands, from the user:** normal ≥ 200 km/h, fast cruise ~280 km/h, 100–200 km/h is
+  deliberate slow observation flight, breaks at ≥ 200 km/h (possibly slower, never below 100).
+- **Ambiguous, to confirm with the user:** *"but Petrovich need to fly approaches or landings"*
+  — read either as "needs to" or as "needn't". Not acted on until confirmed.
+- **Escape acceleration after a break:** user, *"let's not build that"*.
