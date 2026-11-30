@@ -57,3 +57,62 @@ pitch → sink link, which fits 224 km/h ringing more than 189 km/h did.
 difference comes from the aircraft (torque, collective → yaw). Not explained yet.
 
 **Card note:** both breaks were flown at ~225 km/h, not the card's ~190 km/h.
+
+## Sortie 7 — user's words, verbatim
+
+Logs: `docs/acceptance/logs-2026-11-30/s7-aircraft_layer_debug.log`,
+`s7-aircraft_layer_flight_trace.log` (one Export session, sim t = 0–266 s).
+
+> Petrobrain feature/bl16-lift-vector-law @ 78d9c0cc
+>
+> SAU - seems to work on first flight. If mission resets, need to restart body layer for SAU
+> toggling to work. Should not need to restart body layer.
+>
+> Hover - FAIL. slowing to 30 km/h causes descend. When slowing down right pedal is added too
+> slowly -> left yaw for a while. Pedal response seems way too slow in slow flight. Did not test
+> hover since 30 km/h already induced descent.
+
+## Reading, sortie 7 (main loop, before exploring)
+
+**1. Descent at 30 km/h: a phantom pedal stop at about half the real travel (strong evidence).**
+Twice (t=147–169 and t=253–266) at 30 km/h: sink −2.6 m/s, `h_ref` following the aircraft
+down (172 → 117 m), collective frozen at 0.31, `pedal_binding` true. No speed-up. The numbers
+at t=160:
+
+| quantity | value | domain |
+|---|---|---|
+| law pedal `pedal_total` | 0.306 | law (pre-bias) |
+| write `out_pedals` | 0.628 | write = law + bias |
+| arg 1103 | −0.306 → `p_meas = SIGN.pedals × arg` = **0.306** | arg |
+| learnt write bias | 0.322 | — |
+| ceiling seed (stops off, measured on the arg) | 0.678 | arg |
+
+`p_meas` equals the law pedal, not the write: `learn_write_bias` defines `bias = written −
+SIGN × arg`, so the arg domain is the law domain. The 2026-11-28 "Pedal-ceiling domain
+correction" (`plan.md`) assumed the opposite ("the ceiling is measured at the arg, i.e. after
+the bias") and adds the bias a second time:
+
+- the near-ceiling test uses `pedal_total + bias` = 0.628 against 0.678 − 0.05 = 0.628, so
+  "near the ceiling" is true at 45 % of the real travel;
+- `pedal_margin_frac` reads 7 % when the real margin is 55 %;
+- the integrator clamp is `ceiling − bias` = 0.358 in the law domain, when the reachable
+  ceiling is 0.678 (write 1.0 − bias 0.32 = 0.68, which is also why the stops-off pin reads
+  −0.678 on the arg).
+
+So the ease holds collective down to keep the pedal on a stop that is not there, and he sinks.
+The speed-up trigger needs margin ≤ 2 %, the phantom reads 7 %, so it never fires. This
+probably also explains sortie 3's C1 failure.
+
+**2. Left yaw while slowing (100 → 55 km/h, t=100–117).** Yaw rate −0.5 to −2.8 °/s for ~13 s
+while the heading loop's `r_d` asks +1 to +6.7 °/s to the right. Sideslip (`aoss`) grows to
+38°. The ball stays centred. The pedal integrator `t_y` climbs only −0.34 → +0.27 in 15 s
+(~0.04 /s). It is not at its clamp (0.358), so this is a separate defect from 1: in
+transition the yaw channel follows the ball, and the heading demand reaches the pedal only
+weakly (`(1 − lambda)` weighting and `turn_coord_pedal`).
+
+**3. SAU after a mission restart.** Debug log: the first take after the mission started
+(t=11.1) sent **no** SAU switch commands. The hand-back at t=26.1 sent 3005 press/release and
+then 3001 press, with no release. Then a body-layer restart (`flight reset epoch`, 10:36:54).
+After that, every take and hand-back sent all channels, pressed and released. So body-layer
+keeps state across a mission restart that stops the SAU sequence, and a sequence can stall
+mid-way with a button held down.
