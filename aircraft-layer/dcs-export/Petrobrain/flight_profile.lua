@@ -927,6 +927,43 @@ M.PROFILES["Mi-24P"] = {
     ball_load_zero_g = 0.5,
     ball_load_full_g = 0.7,
 
+    -- ---- Sortie 12 design batch (2026-11-30, `plans/flight-lift-
+    -- vector/plan.md`, "Sortie 12 design batch", item 1) -- the ROUTINE
+    -- vertical rate band. "Routine" = no floor, terrain or pedal binding
+    -- and no break; every one of these yields to a protective binding
+    -- and to the rank-1 collective guards.
+    --
+    -- Routine sink target, m/s, at every speed (the VRS caps below
+    -- 50 km/h still rule there). User, verbatim: "8 m/s in general
+    -- unless slow speed regime rules override it." Range 2-10; never
+    -- above `routine_descent_rate_max_mps`.
+    routine_descent_rate_mps = 8.0,
+    -- Hard ceiling on the measured routine sink, m/s. User, verbatim:
+    -- "Definately not more than 10 m/s." Past it the collective may not
+    -- go lower and the sink wall (`k_sink_ceiling`) pulls back up.
+    routine_descent_rate_max_mps = 10.0,
+    -- The sink wall's gain, per second: 2 m/s of sink past the ceiling
+    -- asks for 2 m/s^2 up. First cut; range 0-2. The law clamps the
+    -- wall's own contribution at 0.3 g (step 1's `a_u_d` bound).
+    k_sink_ceiling = 1.0,
+    -- Lowest collective lever in a routine descent, in `u_c` (-1 = lever
+    -- fully down, so -0.5 = 25 % lever). User: "I fly about 8-10 m/s at
+    -- 200 km/h. That's about 30% of collective" (= -0.4), plus 0.1 of
+    -- room for the feedback (debug-2026-11-30-s12.md); U35. Rank-1
+    -- guards (rotor RPM) still lower through it.
+    routine_collective_min = -0.5,
+    -- Routine climb target, m/s, at every speed. Sortie 10: 8.5-10.5 m/s
+    -- at ~200 km/h with the lever at 80-90 %; user, 2026-12-01: "I
+    -- climbed at 8-10 m/s at ~220 km/h." A target below the maximum
+    -- leaves power for an acceleration. First cut (U34).
+    routine_climb_rate_mps = 8.0,
+    -- Near the floor the routine descent slows so the floor trigger
+    -- (stopping at `alt_accel_cap_mps2`) never calls it too fast: the
+    -- sink stays under sqrt(2 * this * alt_accel_cap * height above the
+    -- floor). First cut, 10 % inside the trigger's own test; range
+    -- 0.5-1.0. Binds only within about 36 m of the floor.
+    floor_approach_cap_frac = 0.9,
+
     -- ---- Low-speed yaw authority amendment (2026-11-28,
     -- `plans/flight-lift-vector/plan.md`, "Low-speed yaw authority
     -- amendment") -- the live-corrected pedal ceiling (section A), the

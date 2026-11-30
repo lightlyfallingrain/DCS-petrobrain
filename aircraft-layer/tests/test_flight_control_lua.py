@@ -357,6 +357,14 @@ flight_profile = {
         a_u_d_up_max_g = 1.0,
         ball_load_zero_g = 0.5,
         ball_load_full_g = 0.7,
+        -- Sortie 12 design batch -- same inert values as `test_flight_
+        -- control_law.py`'s own `_PROFILE` (see its comment there).
+        routine_descent_rate_mps = 1000.0,
+        routine_descent_rate_max_mps = 1000.0,
+        k_sink_ceiling = 0.0,
+        routine_collective_min = -1.0,
+        routine_climb_rate_mps = 1000.0,
+        floor_approach_cap_frac = 1000000.0,
         rotor_rpm_warning_pct = 88.0,
         collective_ease_rate_near_rpm_warning = -0.3,
         retreating_blade_stall_margin_kmh = 20.0,

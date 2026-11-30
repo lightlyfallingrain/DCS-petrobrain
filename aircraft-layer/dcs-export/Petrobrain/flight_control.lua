@@ -354,6 +354,11 @@ local GRAVITY_MPS2 = 9.81
 -- its own; it is the guard for every other caller (the take path reads
 -- MEASURED acceleration) and for any future unbounded demand.
 local TILT_FF_MIN_UP_G = 0.7
+-- Sortie 12 design batch, item 1: the routine sink wall's own upward
+-- contribution to `a_u_d` is clamped at this fraction of g. The plan's
+-- number ("clamped to +0.3 g"), the mirror of step 1's -0.3 g bound
+-- (`profile.a_u_d_down_max_g`).
+local SINK_WALL_MAX_G = 0.3
 
 -- "Fly it like the pilot" (2026-11-30), section C(a) -- the speed-
 -- feed-forward's own glitch bound: a per-step blended-speed change past
@@ -1384,6 +1389,53 @@ end
 -- returns a new state, never mutates `state`. `law_outputs` (below)
 -- reads the result out; this function does not itself produce an axis
 -- command.
+-- Sortie 12 design batch: a Lua-edited profile number, or `fallback`
+-- when it is missing or non-finite. No loader exists outside body-layer.
+local function law_profile_num(v, fallback)
+    if law_is_finite(v) then
+        return v
+    end
+    return fallback
+end
+
+-- Sortie 12 design batch, item 1 -- the routine vertical rate band
+-- `[w_lo, w_hi]` for `w_ref`, plus the sink target and ceiling it came
+-- from (the sink wall needs both). Pure.
+--
+-- `w_lo` is also bounded close above the floor by
+-- `-sqrt(2 * floor_approach_cap_frac * alt_accel_cap * (h_m - f_eff))`,
+-- so a routine descent never plans a sink the floor trigger (which
+-- stops at the unscheduled `alt_accel_cap`) would call too fast for the
+-- height left. A non-finite height skips that bound.
+--
+-- Fallbacks for a broken profile value: the sink target and ceiling
+-- fall back to the user's 10 m/s ceiling, the climb target to the
+-- plan's 8 m/s, the approach fraction to its conservative end, 0.5.
+local function law_routine_rate_band(h_m, f_eff, alt_accel_cap, profile)
+    local desc_max = law_profile_num(profile.routine_descent_rate_max_mps, 10.0)
+    if desc_max <= 0.0 then
+        desc_max = 10.0
+    end
+    local desc = law_profile_num(profile.routine_descent_rate_mps, desc_max)
+    if desc <= 0.0 or desc > desc_max then
+        desc = desc_max
+    end
+    local climb = law_profile_num(profile.routine_climb_rate_mps, 8.0)
+    if climb <= 0.0 then
+        climb = 8.0
+    end
+    local w_lo = -desc
+    if law_is_finite(h_m) and law_is_finite(f_eff) and law_is_finite(alt_accel_cap) then
+        local frac = law_profile_num(profile.floor_approach_cap_frac, 0.5)
+        if frac <= 0.0 then
+            frac = 0.5
+        end
+        w_lo = math.max(w_lo, -math.sqrt(
+            2.0 * frac * math.max(alt_accel_cap, 0.0) * math.max(h_m - f_eff, 0.0)))
+    end
+    return w_lo, climb, desc, desc_max
+end
+
 -- `law_pedal_margin(state, measured, profile, ias_kmh)` -- BL-B147 split: the pedal-ceiling/
 -- margin block `law_update` used to run inline (the low-speed yaw authority amendment's own
 -- domain-corrected ceiling read, E8). Pure, no mutation; every comment below is unchanged from
@@ -1928,6 +1980,19 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- goal, which is also the goal case this branch's comparison is `c`/`baseline_asl`-coupled to
     -- ("a goal altitude is not terrain", U21's own founding principle, applied here to its
     -- braking phase too, not only to the gate itself).
+    --
+    -- Sortie 12 design batch, item 1: the routine band applies to routine
+    -- following too, so the look-ahead asks for no more than its top. A
+    -- point that would need more than `w_hi` leaves the AGL shrinking
+    -- until the protective branch above takes over at the floor
+    -- clearance (plan, section 6). Without this the branch kept binding
+    -- -- snapping `h_ref` to measured -- while asking for a rate the band
+    -- then removed.
+    local w_lo, w_hi, routine_desc, routine_desc_max = law_routine_rate_band(
+        measured.h_m, f_eff, alt_accel_cap, profile)
+    if w_floor_routine ~= nil then
+        w_floor_routine = math.min(w_floor_routine, w_hi)
+    end
     local terrain_routine_binding = false
     if w_floor_routine ~= nil and a_ref_h >= 0.0 then
         local a_ref_routine_capped = law_clamp(
@@ -2050,6 +2115,30 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
         local w_ref_ceiling = math.sqrt(2.0 * math.max(alt_accel_cap_routine, 1e-6) * math.abs(err_h))
         next_state.w_ref = law_clamp(next_state.w_ref, -w_ref_ceiling, w_ref_ceiling)
     end
+    -- Sortie 12 design batch, item 1: "routine" is the mirror image of
+    -- protective -- no floor, terrain or pedal binding and no break.
+    -- Routine terrain following is routine. In routine flight the
+    -- reference stays inside the rate band (climb at most
+    -- `routine_climb_rate_mps`, sink at most `routine_descent_rate_mps`,
+    -- slower close above the floor); the VRS caps below stay a separate,
+    -- later clamp, so the slow-speed rules still override.
+    --
+    -- When the band clamps, `a_ref_final` becomes the reference's real
+    -- acceleration this step, so `a_u_goal_s` never asks for +-2 m/s^2
+    -- against a reference held still at the band edge (toy plant: a 100 m
+    -- climb held `a_u_d` at +2.0 for 6 s with `w_ref` pinned at 8).
+    local routine_vertical = not floor_binding and not terrain_binding
+        and not pedal_binding and not is_break
+    if routine_vertical then
+        local w_band = law_clamp(next_state.w_ref, w_lo, w_hi)
+        if w_band ~= next_state.w_ref then
+            a_ref_final = (w_band - state.w_ref) / dt
+            next_state.w_ref = w_band
+        end
+    end
+    -- The sink limit in force for the wall (item 1): the routine target,
+    -- or the VRS cap where that is tighter (set in the VRS block below).
+    local sink_limit = routine_desc
     -- Debug 2026-11-29 (defect 2, "sane values, always"): belt-and-
     -- suspenders bound on the reference itself, not only on the
     -- acceleration that drives it -- a protective demand sustained
@@ -2097,6 +2186,25 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
                 + tight_frac * (limits.vrs_max_descent_mps - limits.vrs_tight_max_descent_mps)
         end
         next_state.w_ref = math.max(next_state.w_ref, -vrs_cap)
+        sink_limit = math.min(sink_limit, vrs_cap)
+    end
+    -- Item 1, the sink wall: in routine flight a measured sink more than
+    -- `routine_descent_rate_max_mps - routine_descent_rate_mps` (2 m/s)
+    -- past the limit in force is "excess" -- `law_update` then lets the
+    -- collective go no lower and adds an upward demand. It catches a sink
+    -- the reference did not ask for, e.g. the nose going down for an
+    -- acceleration. 0 outside routine flight and for a non-finite `w`.
+    local sink_wall_excess = 0.0
+    if routine_vertical and law_is_finite(measured.w_mps) then
+        sink_wall_excess = math.max(
+            0.0, -measured.w_mps - (sink_limit + routine_desc_max - routine_desc))
+    end
+    -- Item 1, the routine collective floor (`u_c`; -1 is the travel stop
+    -- itself, which the anti-windup already owns). Outside routine flight
+    -- the floor is the stop.
+    local uc_floor = -1.0
+    if routine_vertical then
+        uc_floor = law_clamp(law_profile_num(profile.routine_collective_min, -0.5), -1.0, 1.0)
     end
     -- M3 section C (the power governor, "replaces the 5 m/s cap"): once
     -- the lift length was capped (feedback only, from LAST frame's own
@@ -2110,6 +2218,11 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- governed exactly the same way a terrain climb is.
     local collective_was_capped = state.u_c >= 0.999 or (state.dbg_shortfall or 0.0) > 0.0
     local collective_was_floored = state.u_c <= -0.999
+    -- Item 1: in routine flight "floored" means at the routine collective
+    -- floor, so the reference stays within reach of an aircraft held there.
+    if uc_floor > -1.0 then
+        collective_was_floored = state.u_c <= uc_floor + 0.001
+    end
     if collective_was_capped then
         -- Debug 2026-11-30 (sortie 12, issue 6): the governor exists
         -- to stop a CLIMBING reference running ahead of what the power
@@ -2190,7 +2303,8 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     next_state.terrain_binding = terrain_binding
     -- Diagnostic-only (status line/trace), same posture as `dbg_r_d`.
     next_state.dbg_terrain_w_floor = w_floor
-    return f_eff, alt_goal_agl, is_break, break_release, a_ref_h, sink_now, floor_binding, a_ref_final, terrain_binding, pedal_binding, a_ref_is_plain_shaper, collective_was_capped, collective_was_floored
+    next_state.dbg_routine_v = routine_vertical
+    return f_eff, alt_goal_agl, is_break, break_release, a_ref_h, sink_now, floor_binding, a_ref_final, terrain_binding, pedal_binding, a_ref_is_plain_shaper, collective_was_capped, collective_was_floored, routine_vertical, sink_wall_excess, uc_floor
 end
 
 -- `law_speed_shaper(...)` -- BL-B147 split: the speed shaper and its two speed-up triggers
@@ -2394,7 +2508,7 @@ local function law_update(state, dt, measured, limits, profile)
 
     local f_eff, alt_goal_agl, is_break, break_release, a_ref_h, sink_now, floor_binding,
         a_ref_final, terrain_binding, pedal_binding, a_ref_is_plain_shaper, collective_was_capped,
-        collective_was_floored = law_altitude_shaper(
+        collective_was_floored, routine_vertical, sink_wall_excess, uc_floor = law_altitude_shaper(
             state, next_state, measured, limits, profile, dt, ias_kmh, alt_accel_cap,
             alt_accel_cap_routine, pedal_near_ceiling, pedal_capped_low_speed, pedal_margin_frac,
             pedal_low_speed_regime)
@@ -2489,6 +2603,17 @@ local function law_update(state, dt, measured, limits, profile)
         a_u_d = (1.0 - break_release) * a_u_d_ordinary
     else
         a_u_d = a_u_d_ordinary
+    end
+    -- Sortie 12 design batch, item 1, the sink wall: 2 m/s of sink past
+    -- the routine ceiling asks for `k_sink_ceiling` x 2 m/s^2 up, at most
+    -- `SINK_WALL_MAX_G`. Zero outside routine flight. Added before the
+    -- bound below, so the total stays inside it.
+    next_state.dbg_sink_wall = 0.0
+    if sink_wall_excess > 0.0 then
+        next_state.dbg_sink_wall = math.min(
+            law_profile_num(profile.k_sink_ceiling, 1.0) * sink_wall_excess,
+            SINK_WALL_MAX_G * GRAVITY_MPS2)
+        a_u_d = a_u_d + next_state.dbg_sink_wall
     end
     -- Debug 2026-11-30 (sortie 12, Cause B; "sane values, always"):
     -- the vertical demand itself is bounded, whatever produced it.
@@ -2720,6 +2845,23 @@ local function law_update(state, dt, measured, limits, profile)
     local u_c_rate = u_c_rate_nominal
     if one_way_window and u_c_rate < 0.0 then
         u_c_rate = 0.0
+    end
+    -- Sortie 12 design batch, item 1 -- the routine collective floor and
+    -- the sink wall's "no lower", at the same place as the one-way clamp
+    -- above and for the same reasons: every rank-1 guard below still
+    -- lowers through it, it adds no shortfall (it only raises a negative
+    -- rate), and a collective already below the floor (after a break) is
+    -- stopped, never pushed up. Above the floor the rate is cut so this
+    -- step lands on it exactly.
+    next_state.dbg_uc_floor = false
+    if routine_vertical and u_c_rate < 0.0 then
+        if sink_wall_excess > 0.0 or state.u_c <= uc_floor then
+            u_c_rate = 0.0
+            next_state.dbg_uc_floor = true
+        elseif uc_floor > -1.0 and state.u_c + u_c_rate * dt < uc_floor then
+            u_c_rate = (uc_floor - state.u_c) / dt
+            next_state.dbg_uc_floor = true
+        end
     end
     -- Rotor-RPM warning (2026-11-25, user, verbatim: "The Mi-24 has an
     -- audio warning when rotor RPM drops to near the limit... that is
