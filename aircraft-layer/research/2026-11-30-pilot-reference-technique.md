@@ -232,6 +232,43 @@ confirm that SAU-off hover is noisy, as the user already said. Translations (T+1
 could not be reliably isolated from the noise at all and are not reported individually; the
 acceleration out of hover that follows (T+11:10, below) is unambiguous and used instead.
 
+## 4a. Hover inputs as a guideline (main loop, 2026-11-30, smoothed)
+
+**Why this section exists.** User, verbatim, after section 4 called the hover data unusable:
+*"I think that my hover data could be valueble information for what control inputs are needed to
+maintain hover, as well as how I fly the hover heading turns. My control inputs are a bit erratic
+that is true, but they do present a guideline of what is needed, even if it should be smoother (as
+it is with SAU) when Petrovich flies."* So this reads the same block for **input levels and their
+direction of change**, averaged over 4 s windows (`t` is this flight's second Export session). It
+sizes guidelines and test expectations, not loop gains. **Evidence: measured (4 s means)**, user
+narration for which manoeuvre is which.
+
+| phase | `t` | speed / drift | collective (law) | pedal (law, + right) | stick pitch `a1100` (+ aft) | stick roll `a1101` (+ right) | attitude | yaw rate |
+|---|---|---|---|---|---|---|---|---|
+| slowing 100 → 30 km/h | 404–444 | 101 → 31 km/h | −0.22 → +0.45 | −0.12 → +0.44 | 0.24 → 0.29 | 0.17 → 0.33 | pitch +4…+7° | ±2 °/s |
+| steady hover (trim) | 452–468, 548–556 | < 15 km/h | **0.45–0.55** | **0.45–0.55** | **0.34–0.37** | **0.27–0.33** | pitch **+3…+6°**, bank ~0 | — |
+| hover turn right | 468–482 | ~10 km/h | ~0.50 (held) | **0.54–0.57** (≈ +0.08 over trim) | 0.35 | 0.22–0.28 | bank −0.5…+1.6° | **+4…+7.4 °/s** |
+| hover turn left | 488–500 | ~14 km/h | 0.47–0.53 (held) | **0.32–0.44** (≈ −0.1 under trim) | 0.33–0.46 | 0.25–0.31 | bank −2…+1° | **−5…−10 °/s** |
+| translate right | 512–520 | sideways +17…+19 km/h | 0.38–0.59 | 0.36–0.57 | 0.36–0.42 | **0.34–0.36** (≈ +0.05 over trim) | bank up to **+5.7°** | small |
+| translate left | 564–576 | sideways −16…−20 km/h | 0.43–0.53 | 0.45–0.56 | 0.28–0.32 | **0.11–0.22** (≈ −0.15 under trim) | bank to **−10.6°** | small |
+| translate back | 588–608 | backward −6…−24 km/h | 0.45–0.51 | 0.37–0.57 | **0.48–0.54** (≈ +0.15 aft of trim) | 0.12–0.24 | pitch +4…+8° | small |
+| out of hover, accelerating | 608–624 | 20 → 113 km/h | 0.47 → 0.85 | 0.37 → 0.54 | 0.50 → 0.10 | 0.14 → 0.28 | pitch **−6…−14°** | small |
+
+What it says, as guidelines for Petrovich's hover (to be flown smoother than this):
+- **Hover trim:** collective about 0.5, right pedal about 0.5, stick slightly aft (~0.35) and
+  slightly right (~0.3), nose 3–6° up, wings level. Height held to about ±1 m/s here.
+- **Hover turns are pedal only:** collective held, bank within ~2°, about **±0.1 pedal from trim
+  for 5–10 °/s**. A left turn takes pedal off; a right turn adds a little on top of an already
+  high right pedal. (The law's `hover_yaw_rate_max_deg_s` is 8 °/s — inside what the pilot flew.)
+- **Translations use small tilts:** ~5–10° of bank for ~5 m/s sideways (more bank to the left,
+  which also needs more roll-stick change: −0.15 against +0.05 to the right); ~+2–4° of extra
+  nose-up and ~0.15 aft stick for ~4–6 m/s backward.
+- **Leaving the hover:** collective up to ~0.85 and nose down to −6…−14°, pedal staying high until
+  speed builds.
+- **Not sizeable from this:** loop gains and damping (SAU off, the user's own inputs oscillate at a
+  few seconds). The T+9:30–10:10 block the user said to ignore falls around `t` ≈ 527–566 here and
+  is not used for the trim rows.
+
 ## 5. Climb/descent at speed
 
 | event | window `t` | speed held | peak `v_u` | collective behaviour | level-off |
