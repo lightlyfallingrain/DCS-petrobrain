@@ -5144,6 +5144,31 @@ holds every constant. No new wire field, no body-layer change.
 - **D.2 stays.** `a_u_d` is still blended by `break_release`. It now matters only in the
   `(1 − w_hold)` share: near the budget it is what arrests the sink.
 
+#### A-addendum: no oscillating collective in the turn; size for 200–250 km/h (main loop, 2026-11-30)
+
+*Main-loop addendum, not the architect's text.* From the user's break-turn answers
+(`explore-notes.md`, "Break-turn answers and combat speed"), verbatim: *"when I fly I lower it,
+leave it and then bring back when leveling off. If need be, I may raise it during the break turn
+to avoid sinking too much, but I don't oscillate it."* and *"200-250 km/h range is normal in
+combat flight."*
+
+- **One-way correction in the turn.** The `(1 − w_hold)` share blends in the ordinary candidate,
+  whose integrator (`c_dot_nominal`) chases measured `a_u`: the sortie-6 loop. Near the budget
+  that share must not be able to swing the collective up and down. Rule: **once the roll-in drop
+  is in (`s_turn` has reached its peak), the collective may only rise until the roll-out begins**
+  (`s_turn` falling). In that window a negative `u_c_rate` is clamped to 0. Exceptions, ranked
+  per "Sane values, always": rank-1 guards (RPM-warning ease, blade stall) may still lower it, and
+  rank-2 protective takeovers (`terrain_binding`, `floor_binding`, `pedal_binding`, where `w_hold
+  = 0`) run the ordinary law unclamped. Test: sortie-6 replay under the updated toy plant, with
+  the budget tightened so `break_release < 1` mid-turn, shows the collective monotonic between
+  roll-in and roll-out.
+- **Size and test across 200–250 km/h.** Every break and feed-forward test in this amendment runs
+  at 200, 225 and 250 km/h entry, not only ~210–225. `break_drop` is already flat at 0.55 from 220
+  up. The stick schedule reaches its 0.4 cap at 240 km/h; the attitude loop trims the rest. If the
+  toy plant's 250 km/h pitch coupling (extrapolated from sortie 9's 150 and 227 km/h points) needs
+  more than the cap to keep the break's pitch swing in the symmetry bound, report it rather than
+  raising the cap silently. The card's break blocks fly at ~200 and ~250 km/h as well as ~225.
+
 ### B. Collective → stick and pedal feed-forward (item 2)
 
 - **Pedal: schedule the existing term.** `k_pedal_from_collective_rate` keeps its value (0.6) as
