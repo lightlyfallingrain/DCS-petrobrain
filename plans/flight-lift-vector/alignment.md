@@ -2438,3 +2438,141 @@ departure).
 - None — both findings are implementation/verification questions for Architect/Implementer, not
   ones only the user can answer. Recommend Finding 1 be resolved (re-test or decouple) before the
   card flies a sustained high-speed descent toward the floor.
+
+## Plan check — 2026-11-30 — plan-check resolution, toy-plant G note, altitude tolerance
+
+Context: Petrobrain is a hobby add-on for the DCS World flight-simulation video game. "Floor",
+"terrain", "collective" and "AGL" below are simulated Mi-24P systems; nothing here touches real
+hardware.
+
+**Verdict: CONCERNS**
+
+Checked against the expectations the two goal checks above already settled: M3's E1 ("crosses it
+no closer than 50 m to bare ground") and E7 ("a break never takes him below the effective floor");
+LV-2's BE4 ("never below the floor"); and the review's own required fix
+(`review-2026-11-30-fly-like-pilot.md`). Confirmed in code at this tip (`60a726db`):
+`flight_control.lua` L1334–1360 (`alt_accel_cap_routine`, read only by L1711's `a_ref_h` clamp and
+L1978's `w_ref_ceiling`), L1788 (`stopping_margin_m`, still reads the unscheduled `alt_accel_cap`),
+L1846 (`a_ref_terrain_capped`, same). No test class yet exercises the claim
+(`grep -n TestFlyLikeThePilot aircraft-layer/tests/test_flight_control_law.py` finds seven classes,
+none testing the floor/terrain trigger height at `alt_accel_cap_fast_mps2`) — this matches the
+Reviewer's own Required Fix, already in the Implementer→Reviewer loop; not re-raised here as a new
+finding.
+
+| item | stage | status |
+|---|---|---|
+| Plan-check resolution (U31 decouples from `floor_binding`/`terrain_binding`'s own triggers) | `flight_control.lua` L1334–1360/1711/1788/1846 | met — closes the prior Finding 1 (above); test still owed, already the Reviewer's Required Fix |
+| G note (toy-plant gate loosened to qualitative, "cannot hope to match DCS... should not try") | Section G, Implementation note "Toy-plant gate, revisited" | met, as a verification-posture change — it does not alter `law_update` itself; sortie 6's pitch-ring/break-symmetry case stays unmodelled, already carried as `#needs-flight` and the card's own block A |
+| Altitude tolerance (10 % of set AGL, temporary, for holds/level-offs) | "Altitude tolerance" section | met for holds/level-offs — card block E's stricter ≤5 m overshoot bound is inside the 10 % band at every altitude in the 50–800 m operating envelope, so no existing test is loosened by this alone |
+| Altitude tolerance, main-loop's break-budget reading ("never below the 50 m floor" stays absolute, 10 % applies after roll-out) | same section | met — matches E7/BE4 exactly as stated |
+| Altitude tolerance, "Floor arrest" bullet (10 % of the 40 m floor = 4 m, so the −0.02 m crossing is "within tolerance") | same section, re `TestLV2ReworkRealAircraftNeverCrossesTheFloor` | **contradicted — Finding 1** |
+
+### Findings
+
+1. **A tolerance stated for holds and level-offs is read, by the same section, onto a protective
+   floor's own crossing margin — the one case M3/LV-2 named as absolute.** Lens: named concepts
+   against their own name / world truth of the law.
+   - **Assumption:** the "Altitude tolerance" section's own three bullets. The first two are
+     consistent with each other and with E7/BE4 (break budget stays absolute; 10 % is for the
+     *routine* hold/level-off that follows). The third — "Floor arrest: measured against the 40 m
+     floor, 10 % is 4 m, so the −0.02 m crossing is within tolerance" — applies the same number to
+     a different thing: not a hold excursion around a set altitude, but `floor_binding` itself, the
+     mechanism M3's E1/E7 and LV-2's BE4 state as **never** (*"crosses it no closer than 50 m to
+     bare ground"*, *"never below the floor"*), and that `TestLV2ReworkRealAircraftNeverCrossesThe
+     Floor` is named for.
+   - **In the sim:** nothing in the law changes here — `floor_for_arrest`/`stopping_margin_m` are
+     untouched by this addition, and the −0.02 m crossing is the same pre-existing toy-plant
+     property the review already judged "insignificant" on its own terms (Flag 1,
+     `review-2026-11-30-fly-like-pilot.md`). What changes is the *justification* on file: a general
+     "10 % of AGL is acceptable" rule now sits next to a test whose own name says "never," with no
+     stated bound on how far this reading could be read to extend (at a 500 m hold, 10 % is 50 m of
+     floor crossing; nothing in the section says the rule stops at a few centimetres).
+   - **The pilot would see:** nothing different in this flight — the law is unchanged, and the
+     actual measured case is 2 cm. The risk is forward: a later amendment or test change citing
+     "altitude tolerance, 10 %" against a real floor/terrain crossing, the way U31's `alt_accel_cap`
+     was read by a protective trigger it was never meant to touch (the Finding this same plan
+     resolved two sections up). The user's own words (*"2.3 m is insignificant"*, given about this
+     exact test row) support the narrow reading; the plan's written generalisation does not confine
+     itself to it.
+   - **Grounded in:** `plan.md` "Altitude tolerance" section (this amendment); M3's E1/E7 and LV-2's
+     BE4 (`alignment.md` lines 762/776, 1033–1042); `review-2026-11-30-fly-like-pilot.md` Flag 1.
+   - **Suggests:** state the floor-arrest reading narrowly — e.g. "this specific, already-accepted
+     ~2 cm case, not a general floor-crossing allowance" — or, if a general tolerance on
+     `floor_binding`/`terrain_binding`'s own margin is actually intended, say so as its own decision
+     (with the user's sign-off on the number), separately from the hold/level-off rule it is
+     currently riding in on. Root `CLAUDE.md`'s "Sane values, always" ranks a protective need above
+     a routine one; a routine tolerance rule should not be the thing that defines how far a
+     protective trigger is allowed to miss.
+
+### Questions for the user
+
+- **Does the 10 % AGL tolerance apply to `floor_binding`/`terrain_binding`'s own crossing margin in
+  general, or only to the ~2 cm toy-plant case you already called insignificant?** Recommend: the
+  latter — keep "never below the floor" absolute for the protective trigger itself (as E1/E7/BE4
+  already state), and let the already-settled "2.3 m is insignificant" stand on its own as a
+  one-off judgment on this one test row, not as a standing rule that could excuse a larger crossing
+  at a higher hold altitude.
+
+## Whole-plan check — 2026-11-30 (second)
+
+Context: Petrobrain is a hobby add-on for the DCS World flight-simulation video game. "Collective",
+"floor", "pedal" and "AGL" below are simulated Mi-24P systems; nothing here touches real hardware.
+
+Fourth whole-plan read, prompted by three pieces landing since the last one (line 2356): the
+plan-check resolution, the toy-plant G note, and the altitude-tolerance section. Per the task,
+focused on the four named mechanisms: the break collective hold (`w_hold`), the floor rescue
+(`floor_binding`/`terrain_binding`/`pedal_binding` raising the collective, and the one-way window
+afterward), the U31 routine cap, and the hover/departure pedal (F-addendum).
+
+### Interaction table
+
+| amendment | earlier decision/mechanism it touches | meaning changed? | finding |
+|---|---|---|---|
+| Plan-check resolution (`alt_accel_cap_routine` split) | `floor_binding`'s `stopping_margin_m`, `terrain_binding`'s `a_ref_terrain_capped` — the exact pair the prior whole-plan check's Finding 1 named | no — restores the unscheduled trigger threshold, closing that finding; confirmed in code | none, resolved |
+| G note (qualitative toy-plant gate) | the break collective hold's own sizing (`break_collective_drop_frac` 0.25→0.55) and the right/left pitch-wobble asymmetry (`BL-B146`, `#needs-flight`) | no new meaning for the law — it changes how much the larger drop and the known asymmetry are verified before flight, not what they do; both stay disclosed (card block A, `#needs-flight`) | none, consistent with existing disclosure |
+| Altitude tolerance — holds/level-off reading | the routine altitude shaper (M3's `a_ref_h`, U31's `alt_accel_cap_routine`) | no — 10 % of AGL is looser than or equal to every existing hold/overshoot test in the 50–800 m operating envelope | none |
+| Altitude tolerance — break-budget reading | BE4 (break budget: ≤100 m lost, never below 50 m) | no — the main-loop's own reading keeps this absolute, 10 % starts only after roll-out | none |
+| Altitude tolerance — floor-arrest reading | `floor_binding`'s own crossing margin, E1/E7/BE4's "never below the floor", `TestLV2ReworkRealAircraftNeverCrossesTheFloor` | **yes, as written** — a routine-hold tolerance is applied to a protective trigger's own "never" | **Finding 1 above (per-amendment check)** |
+
+### Named concepts against their own name
+
+- **"Break hold" (`w_hold`) still takes only the break goal and the three protective flags as
+  input** — unaffected by these three additions; re-confirmed, not re-tested here (prior whole-plan
+  checks already did this directly).
+- **`TestLV2ReworkRealAircraftNeverCrossesTheFloor` no longer asserts "never"** — by design, since
+  the Reviewer's own Flag 1 judgment (`min_expected_margin = −0.03`), and that is not new here. What
+  is new is a plan-level rule (altitude tolerance) now cited as the reason it is acceptable, written
+  broadly enough to outlive the one case it was written for. Same shape as the per-amendment
+  Finding 1.
+- **The floor rescue's one-way window (Review Flag 2 — an elevated post-rescue collective cannot
+  hand back to the hold trajectory once margin is restored)** — untouched by all three additions.
+  The altitude-tolerance section's 10 % reading is about crossing *below* a floor or a hold
+  altitude; the window lock holds the collective *above* the hold trajectory, the opposite
+  direction, so the two do not compound into a new case. Still open as the Reviewer's own named
+  question for the user (not re-litigated here, since neither of the two prior whole-plan checks'
+  own findings nor these three additions touch it).
+
+### Sane-values check (root `CLAUDE.md`, "Sane values, always")
+
+- **Aircraft limits/controllability ranked first:** unaffected by all three additions.
+- **Protective need must be real before it is acted on, and the threshold at which it is recognised
+  must stay sane:** the plan-check resolution strengthens this (restores the un-scheduled trigger
+  threshold the prior whole-plan check flagged as silently moved). The altitude-tolerance section's
+  floor-arrest bullet is the one place in this batch that risks the *other* half — not manufacturing
+  a need, but loosening how far a real protective trigger (`floor_binding`) is allowed to miss once
+  it has fired, via a rule written for a different (routine) case. Finding 1 above.
+- **No new numeric ceiling invented in place of a removed one:** confirmed — the altitude-tolerance
+  rule does not remove or replace any existing cap; it adds a pass/fail reading alongside one.
+
+### Findings
+
+(Carried from the per-amendment check above.)
+
+1. See "Plan check — 2026-11-30 — plan-check resolution, toy-plant G note, altitude tolerance",
+   Finding 1.
+
+### Questions for the user
+
+- Same as the per-amendment check above: scope the 10 % AGL tolerance to holds/level-offs
+  explicitly, or confirm it is meant to bound `floor_binding`/`terrain_binding`'s own crossing
+  margin in general.
