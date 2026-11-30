@@ -116,3 +116,33 @@ then 3001 press, with no release. Then a body-layer restart (`flight reset epoch
 After that, every take and hand-back sent all channels, pressed and released. So body-layer
 keeps state across a mission restart that stops the SAU sequence, and a sequence can stall
 mid-way with a button held down.
+
+## Sortie 8 — user's words, verbatim
+
+Logs: `docs/acceptance/logs-2026-11-30/s8-aircraft_layer_debug.log`,
+`s8-aircraft_layer_flight_trace.log` (one Export session after another mission restart,
+sim t = 0–270 s; the user's words arrived before the logs, as "climb/descent logs").
+
+> Climb and descend - FAIL
+>
+> * collective response is very very slow leading to significant overshoot and oscillating
+>   correction
+> * at end of flight 80 km/h descend from 300 m AGL to 200 m AGL, got only 1-2 m/s descend. That
+>   is much too slow, it takes forever to reach desired alt. 80 km/h is not hover speed, not
+>   vortex ring territory yet either.
+
+## Reading, sortie 8 (main loop, before exploring)
+
+- **The SAU take after this mission restart worked** (10:45:09: all four channels and the stops
+  pressed and released) without a body-layer restart. Body-layer's epoch did not change. So the
+  sortie-7 failure is not "every mission restart"; whatever differs between the two is for the
+  SAU debugger.
+- **Climbs and descents at ~150 km/h (t=21–175) overshoot by tens of metres and swing back.**
+  The first climb (t=21.6) runs `h_ref` 128 → 265 m, then back down to ~186 m, then up again
+  (216), a ~60 s swing. Later moves show the same pattern. `w_ref` reaches ±11 m/s.
+  Collective moves at only ~0.05–0.1 per second: `u_c_rate ≈ k_collective (0.08) × (a_u_d −
+  a_u)`, and `a_u` lags `a_u_d` by about half. Climb rate lags the reference by ~2 s.
+- **Descent at 80 km/h (t=235–270): `w_ref` is −2 m/s and decays in proportion to the height
+  still to go** (about `err / 46 s`). That is a first-order creep, not a capped descent rate.
+  At 85 km/h IAS the vortex-ring limit (4 m/s, applied only below its IAS threshold) should not
+  be what binds. Not explained yet.
