@@ -399,3 +399,45 @@ IAS, except in hover.
 
 User direction, part 1, also in force: *"don't debug/fix yes, wait for all my observations"*.
 
+**Sortie 12, part 3** (logs `logs-2026-11-30/s12c-aircraft_layer_flight_trace.log`,
+`s12c-aircraft_layer_debug.log`). User, verbatim:
+
+> SAU fix works - PASS
+>
+> Climb to 500, accel to 250
+>
+> * Climb goes ok
+> * There's initial nose drop for accel, but then it resets near 0 pitch
+> * Practically no accel until alt reached
+> * expected: acceleration to 250 while climbing
+>
+>
+> Climb to 500, decel to 130 - fairly ok
+>
+> descend 500 to 300 and accel to 200 km/h
+>
+> * again, accel stops like with climb
+>
+>
+> descend from 300 to 200
+>
+> * starts with weird nose push and slight wobble
+>
+>
+> climbing 500, almost there, set alt 300 -> loss of control. Did recover, but no good.
+
+**Sortie 12 summary (main loop):**
+- PASS: SAU after a mission restart; 150 → 250 km/h; climb overshoot (slight, acceptable); climb
+  plus decel to 130 (fairly OK).
+- Open:
+  1. 250 → 150: initial pitch-up too strong.
+  2. Climb level-off: pedal too slow, giving right yaw and left bank.
+  3. Descent: collective to minimum for seconds, sink too fast, then a bad overshoot. Cap the
+     routine descent at ≤ 10 m/s.
+  4. Accel during a climb or descent: the nose drops, then resets to ~0, and there is almost no
+     acceleration until the altitude is reached. Expected: accelerate while climbing.
+  5. Descent 300 → 200: an odd nose push and a slight wobble at the start.
+  6. **Loss of control**: a goal reversal near the top of a climb (climbing to 500, almost there,
+     set 300). Recovered.
+  7. Commanded speeds are IAS (except hover); the law appears to hold ground speed.
+
