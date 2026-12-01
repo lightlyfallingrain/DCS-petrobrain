@@ -1294,6 +1294,8 @@ local function law_init_at_take(measured, limits, command, seed, profile)
         -- change (`u_c_vff` this frame minus last frame's) is exactly
         -- zero -- "Bit-exact at take."
         u_c_vff = u_c_vff_at_take,
+        -- Sortie 14 design pass, item 2 (a): no protective closure before the take.
+        vff_rebase = false,
         -- "Fly it like the pilot" (2026-11-30), section C(a) -- seeded
         -- from the take frame's own blended speed, so the first step's
         -- own finite difference is exactly zero.
@@ -2129,8 +2131,10 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     if floor_binding then
         local margin_now = math.max(measured.h_m - floor_for_arrest, 0.1)
         local a_required = (sink_now * sink_now) / (2.0 * margin_now)
-        a_ref_final = law_clamp(
-            a_required, -profile.protective_accel_cap_mps2, profile.protective_accel_cap_mps2)
+        -- Sortie 14 design pass, item 2 (b): a protective branch only raises, as the terrain
+        -- branch below does -- the shaper's own climb out from under the floor is kept.
+        a_ref_final = math.max(a_ref_h, law_clamp(
+            a_required, -profile.protective_accel_cap_mps2, profile.protective_accel_cap_mps2))
     end
 
     -- M3 section C: "w_ref = max(w_shaper, w_floor), approached at the
@@ -3269,18 +3273,32 @@ local function law_update(state, dt, measured, limits, profile)
     -- while the collective was capped/floored last frame (the power
     -- governor's own province) -- every gate change is bumpless because
     -- the change lands in `u_c_i` below, never a step.
+    --
+    -- Sortie 14 design pass, item 2 (a): across a protective closure (floor, terrain or pedal
+    -- binding) the follower is RE-BASED -- set to its target, nothing added -- on the closed
+    -- step and on the first step after. Tracking-but-dropping there kept a bind's rise out of
+    -- the collective and then added the release's fall, so every bind and release lowered the
+    -- lever a little (toy plant: stuck at 47 m holding "altitude 50"). Power-limited, floored
+    -- and break closures keep tracking as before; re-basing on every closure was prototyped and
+    -- failed `test_power_limited_climb_shares_the_power`.
     local vff_target = law_vff_target(next_state.w_ref, a_u_goal_s, lambda, profile)
     local prev_u_c_vff = state.u_c_vff or 0.0
-    local vff_rate_cap = profile.collective_ff_rate_max_per_s * dt
-    local u_c_vff = prev_u_c_vff + law_clamp(vff_target - prev_u_c_vff, -vff_rate_cap, vff_rate_cap)
+    local vff_rebase = not a_ref_is_plain_shaper
+    local vff_rebased = vff_rebase or state.vff_rebase == true
+    local u_c_vff = vff_target
+    if not vff_rebased then
+        local vff_rate_cap = profile.collective_ff_rate_max_per_s * dt
+        u_c_vff = prev_u_c_vff + law_clamp(vff_target - prev_u_c_vff, -vff_rate_cap, vff_rate_cap)
+    end
     next_state.u_c_vff = u_c_vff
+    next_state.vff_rebase = vff_rebase
     -- Item 2: in routine flight the gate reads `power_limited`, the same
     -- "out of power" the routine governor reads (the gate is closed
     -- outside the plain shaper anyway).
     local vff_gate = a_ref_is_plain_shaper and not is_break
         and not power_limited and not collective_was_floored
     local delta_u_c_vff = 0.0
-    if vff_gate then
+    if vff_gate and not vff_rebased then
         delta_u_c_vff = u_c_vff - prev_u_c_vff
     end
     next_state.dbg_vff_target = vff_target

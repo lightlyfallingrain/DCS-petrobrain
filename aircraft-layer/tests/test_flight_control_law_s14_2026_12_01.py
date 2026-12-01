@@ -213,3 +213,124 @@ def test_floor_protection_in_a_break_from_a_real_sink_starts_level() -> None:
     _, max_excess, binds, deep = law._s12_run(_S14_BREAK)[0].split()
     assert int(deep) >= 1, (binds, deep)
     assert float(max_excess) <= 0.5, max_excess  # fix 1 + 3a without 3b: 12.0
+
+
+# Sortie 14 design pass (`plan.md`, "Sortie 14 design pass (2026-12-01)"), item 2: floor
+# protection at a goal at or below the floor. Measured on the law at `54df7caa` ("before") and
+# with item 2 (a) + (b) ("after"); `implementation-s14-design-pass.md` has the tables.
+
+#: "Altitude 50" (the floor) at 200 km/h. A gust: `extra_w` m/s of sink for 6 s from t = 10 s;
+#: prints the height 30 s after the gust ends.
+_ITEM2_GUST = """
+P.extra_w = 0.0
+local state, measured = new_flight(200.0, 50.0)
+for i = 1, 30 * 46 do
+    local t = i * DT
+    P.extra_w = (t > 10.0 and t <= 16.0) and __GUST__ or 0.0
+    state = fly_step(state, measured)
+end
+print(measured.h_m)
+"""
+
+
+@pytest.mark.parametrize("gust", [-3.0, -6.0])
+def test_after_a_gust_at_the_floor_the_height_comes_back(gust: float) -> None:
+    """Item 2. After a 3 m/s and a 6 m/s gust at "altitude 50", the height is back within 1 m
+    of 50 thirty seconds later. Before: 47.86 after the 3 m/s gust, held there by floor
+    protection binding and releasing. (In this plant the 6 m/s gust recovers either way, 49.82
+    before, 49.59 after; the plan's prototype measured it stuck at 47.0.)"""
+    h = float(law._s12_run(_ITEM2_GUST.replace("__GUST__", str(gust)))[0])
+    assert abs(h - 50.0) <= 1.0, h
+
+
+#: Ten minutes of level flight at "altitude 50", 200 km/h, from a take with the collective a
+#: little under trim (-0.05), so the aircraft starts with a small sink below the floor: the
+#: lowest height, the share of steps with floor protection on, and its rising edges.
+_ITEM2_TEN_MINUTES = """
+__EXTRA__
+local state, measured = new_flight(200.0, 50.0, -0.05)
+local min_h, on, edges, was, n = 1e9, 0, 0, false, 30 * 600
+for i = 1, n do
+    state = fly_step(state, measured)
+    min_h = math.min(min_h, measured.h_m)
+    if state.floor_binding then on = on + 1 end
+    if state.floor_binding and not was then edges = edges + 1 end
+    was = state.floor_binding
+end
+print(min_h, on / n, edges)
+"""
+
+
+def test_ten_minutes_at_the_floor_do_not_sag() -> None:
+    """Item 2. Ten minutes holding "altitude 50" stays above 49 m. Before: lowest 47.89, floor
+    protection on 54 % of steps with 318 rising edges."""
+    min_h, _, _ = law._s12_run(_ITEM2_TEN_MINUTES.replace("__EXTRA__", ""))[0].split()
+    assert float(min_h) > 49.0, min_h
+
+
+#: A frozen aircraft 0.3 m over the floor at "altitude 50": one second of a 2 m/s sink binds
+#: floor protection, then it is level again. Run with the vertical feed-forward live (shipped)
+#: and inert (its gains 0); everything else is identical, so the difference in `u_c` is the
+#: follower's own contribution. Prints it, relative to the step before the sink, on the first
+#: step after the release and 4 s later; then the bind count.
+_ITEM2_BIND_AND_RELEASE = """
+local function run(vff_on)
+    local saved = {}
+    if not vff_on then
+        for _, k in ipairs({ "k_vff_climb", "k_vff_descent", "k_vff_a", "vff_max", "vff_min" }) do
+            saved[k] = PROFILE[k]; PROFILE[k] = 0.0
+        end
+    end
+    local state, measured = new_flight(200.0, 50.0)
+    measured.h_m, measured.asl_m = 50.3, 50.3
+    local uc, binds = {}, 0
+    for i = 1, 30 * 8 do
+        local t = i * DT
+        measured.w_mps = (t > 3.0 and t <= 4.0) and -2.0 or 0.0
+        state = flight_control.law_update(state, DT, measured, LIMITS, PROFILE)
+        uc[i] = state.u_c
+        if state.floor_binding then binds = binds + 1 end
+    end
+    for k, v in pairs(saved) do PROFILE[k] = v end
+    return uc, binds
+end
+local on, binds = run(true)
+local off = run(false)
+local function net(i) return (on[i] - off[i]) - (on[90] - off[90]) end
+print(net(121), net(240), binds)
+"""
+
+
+def test_the_follower_adds_nothing_across_a_bind_and_release() -> None:
+    """Item 2 (a). Across one floor-protection bind and its release, with the aircraft
+    otherwise still, the vertical feed-forward follower's net contribution to the collective
+    is 0 -- it is re-based on the bind steps and the first step after. Before: it dropped the
+    bind's rise and then added the release's fall, -0.027 on that first step and -0.81 of
+    collective 4 s later."""
+    first, later, binds = law._s12_run(_ITEM2_BIND_AND_RELEASE)[0].split()
+    assert int(binds) == 30, binds
+    assert abs(float(first)) < 1e-12, first
+    # What it adds after the re-base is the follower tracking the routine reference from
+    # there (measured +0.076), not the bind's fall.
+    assert float(later) > -0.05, later
+
+
+def test_floor_protection_never_lowers_the_shaper_demand() -> None:
+    """Item 2 (b). 5 m under "altitude 50" and sinking 0.3 m/s: floor protection binds but
+    needs little. Its step in `w_ref` is never smaller than the plain shaper's in the same
+    place when level (the routine cap, 1.25 m/s^2 at 200 km/h). Before: 0.45."""
+    lines = law._s12_run("""
+local function step(w)
+    local state, measured = new_flight(200.0, 45.0)
+    state = flight_control.law_apply_goal(state, { alt_m = 50.0, alt_ref = "agl" }, LIMITS, PROFILE)
+    measured.w_mps = w
+    local nxt = flight_control.law_update(state, DT, measured, LIMITS, PROFILE)
+    return (nxt.w_ref - state.w_ref) / DT, nxt.floor_binding
+end
+local a_bind, fb_bind = step(-0.3)
+local a_plain, fb_plain = step(0.0)
+print(a_bind, tostring(fb_bind), a_plain, tostring(fb_plain))
+""")
+    a_bind, fb_bind, a_plain, fb_plain = lines[0].split()
+    assert (fb_bind, fb_plain) == ("true", "false")
+    assert float(a_bind) >= float(a_plain) - 1e-9, (a_bind, a_plain)
