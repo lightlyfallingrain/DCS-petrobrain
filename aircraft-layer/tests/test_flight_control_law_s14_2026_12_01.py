@@ -18,11 +18,6 @@ import pytest
 import test_flight_control_law as law
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="s14 cause 1: the braking ceiling moves w_ref but not a_ref_final, so the vertical "
-    "feed-forward pushes down while the reference brakes (below 150 km/h)",
-)
 def test_descent_at_100_kmh_feeds_forward_the_way_the_reference_brakes() -> None:
     """Observation 1 (s14a, t = 99.05-101.6). Descent 300 -> 100 at 100 km/h. Whenever the
     routine reference is slowing its sink, the goal acceleration the collective is fed must

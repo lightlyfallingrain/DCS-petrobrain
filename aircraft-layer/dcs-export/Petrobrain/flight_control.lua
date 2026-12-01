@@ -2344,9 +2344,20 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- terrain-following branch's own override of `a_ref_final`, fixed at its source just above
     -- -- `a_ref_h >= 0.0` added to that branch's own gate), not this ceiling's own scoping, which
     -- is unchanged from the sortie-8 fix.
+    --
+    -- Sortie 14 (`debug-2026-12-01-s14.md`, observation 1): when the ceiling moves `w_ref`,
+    -- `a_ref_final` takes the reference's real acceleration, as the rate band below does.
+    -- Otherwise, under 150 km/h (cap < 1), the raw shaper value stays negative for ~2 s while
+    -- the ceiling is already braking a descent, and the feed-forward pushes the collective
+    -- down. Bounded by the same routine cap the ceiling is built from.
     if a_ref_is_plain_shaper then
         local w_ref_ceiling = math.sqrt(2.0 * math.max(alt_accel_cap_routine, 1e-6) * math.abs(err_h))
-        next_state.w_ref = law_clamp(next_state.w_ref, -w_ref_ceiling, w_ref_ceiling)
+        local w_ceiled = law_clamp(next_state.w_ref, -w_ref_ceiling, w_ref_ceiling)
+        if w_ceiled ~= next_state.w_ref then
+            a_ref_final = law_clamp((w_ceiled - state.w_ref) / dt,
+                -alt_accel_cap_routine, alt_accel_cap_routine)
+            next_state.w_ref = w_ceiled
+        end
     end
     -- Sortie 12 design batch, item 1: "routine" is the mirror image of
     -- protective -- no floor, terrain or pedal binding and no break.

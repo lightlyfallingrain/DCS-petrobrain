@@ -10016,9 +10016,10 @@ print(nxt.dbg_accel_scale, nxt.v_ref, tostring(nxt.dbg_routine_v), tostring(nxt.
 #: Items 3+5 off-switch digest: `_S12_OFF_SWITCH_DRIVER` with `k_stick_from_collective = 0.3`,
 #: run against `flight_control.lua` at `a6d53a97` (stage 3, the law before items 3 and 5).
 #: Re-recorded for review 2026-12-01 finding 3 (the nose feed-forward on `dv_ref`), the only
-#: change since that alters this scenario.
+#: change since that alters this scenario. Re-recorded again for sortie 14 fix 1 (the braking
+#: ceiling sets `a_ref_final`, `debug-2026-12-01-s14.md`): the scenario climbs and descends.
 _S12_ITEMS_3_5_OFF_DIGEST = (
-    "c0ce7c5545843e1c02c783d45d6e326850a89a16481eed314e4e2c4e4e2024bb"
+    "6f6bd80a573bcda55156a0aaa132b081049126ce3f117fee49f8ee3e793244c1"
 )
 
 #: The shipped profile with items 3 and 5 at their off values -- "today's law" for the
@@ -10246,8 +10247,9 @@ end
 #: (`k_pedal_from_collective_rate_fast_up` = `_fast` = 0.25), run against `flight_control.lua`
 #: at `c79f4f24` (stage 4, the law before item 4). Re-recorded for review 2026-12-01 finding 3
 #: (the nose feed-forward on `dv_ref`), the only change since that alters this scenario.
+#: Re-recorded again for sortie 14 fix 1 (the braking ceiling sets `a_ref_final`).
 _S12_ITEM_4_OFF_DIGEST = (
-    "f3875b84df56f21437b5523cc9434b88de1fdcdc80bfb316de76a1e4abebcafd"
+    "aeab7d445f6f7a122e63af7768f951a084222d622aa977c5a7b58b57545ffbe5"
 )
 
 
@@ -10352,10 +10354,13 @@ print(max_hdg, max_bank)
 #: (stage 5, the law before item 6). U38's: `_S12_U38_OFF_DRIVER`, same law.
 #: Item 6's re-recorded for review 2026-12-01 finding 3 (the nose feed-forward on `dv_ref`), the
 #: only change since that alters it; U38's scenario has no speed change.
+#: Both re-recorded for sortie 14 fix 1 (the braking ceiling sets `a_ref_final`): item 6's
+#: scenario climbs and descends; U38's follows bumps, where the ceiling binds at small errors
+#: (highest point 50.56 -> 50.33 m, nothing else in its summary moves).
 _S12_ITEM_6_OFF_DIGEST = (
-    "50e832662f43ffdff1286b8126fa8e1798638b0cbe83f575002850e14bfa5674"
+    "e6aeb29a6b5d0270de37cb13a8642ec7e23c8d06a701ae8dc4ab5bc42f27f85e"
 )
-_S12_U38_OFF_DIGEST = "d7156efb95244751febb10ccf4c743f2af04625bb3be915543975906eb944c1f"
+_S12_U38_OFF_DIGEST = "231fda9edb95a59a2882119b01cc36d9e42211b512685135f6ddb269a71e3804"
 
 
 class TestS12TerrainFollowTenPercentRule:
