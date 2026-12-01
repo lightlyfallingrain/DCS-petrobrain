@@ -188,6 +188,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B149]] — Terrain descent bound reacts to a small ground step far ahead, slowing a routine descent (BL-16, after the next flight)
 - [[BL-B150]] — Mode 1 breaks at ~250 km/h end in an uncommanded pitch-up to ~45°, then a dive (after BL-16 merges, queued last)
 - [[BL-B151]] — Group mode 1's module-level `fc_*` state before the Lua 5.1 local limit (BL-16 follow-up, after merge)
+- [[BL-B152]] — Mode 1: finite-but-implausible values that can still reach a stick (BL-16 follow-up, after merge)
 
 **Brain-layer backlog items moved out of this index on 2026-10-17** (user direction: *"Put brain
 milestone and backlog items under brain layer in folder. Same logic as other layers."*). `BR-B1`,
