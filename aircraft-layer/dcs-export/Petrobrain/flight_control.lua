@@ -3325,13 +3325,17 @@ local function law_update(state, dt, measured, limits, profile)
         u_c_rate_nominal = -profile.collective_ff_rate_max_per_s
     end
     -- "Fly it like the pilot" (2026-11-30), section A -- "I don't
-    -- oscillate it": the one-way window. Open only after the roll-in's
-    -- own `s_turn` has peaked (>= 0.95 of the break's rate ceiling) and
-    -- before the roll-out has started (`s_turn` has not yet fallen more
-    -- than 0.02 off that peak) -- two shape thresholds on a smooth
-    -- shaper reference, literals with a comment, not behaviour
-    -- constants (a break too short for `r_ref` to reach 0.95 of its
-    -- ceiling never opens a hold phase at all). Inside the window a
+    -- oscillate it": the one-way window. Open once the roll-in's own
+    -- `s_turn` has peaked (>= 0.95 of the break's rate ceiling) -- a
+    -- shape threshold on a smooth shaper reference, a literal with a
+    -- comment, not a behaviour constant (a break too short for `r_ref` to
+    -- reach 0.95 of its ceiling never opens a hold phase at all) -- and
+    -- until the break ends (sortie 14 design pass, item 3; user: "If need
+    -- be, I may raise it during the break turn to avoid sinking too much,
+    -- but I don't oscillate it"). It used to close at the start of the
+    -- roll-out, and the hold then lowered a collective floor protection had
+    -- raised while still near the floor. The hold's own return at roll-out
+    -- is a raise and needs no window. Inside the window a
     -- NEGATIVE candidate rate is clamped to 0, applied immediately here
     -- -- before every guard below -- so: rank 1 (RPM-warning ease,
     -- blade-stall cap, engine-RPM schedule) still LOWERS it afterward;
@@ -3341,7 +3345,7 @@ local function law_update(state, dt, measured, limits, profile)
     -- rate)` with `nominal < 0` and `rate = 0` is 0, confirmed by the
     -- shortfall formula below, not special-cased).
     local one_way_window = is_break and not terrain_binding and not floor_binding
-        and not pedal_binding and break_s_turn_peak >= 0.95 and s_turn >= break_s_turn_peak - 0.02
+        and not pedal_binding and break_s_turn_peak >= 0.95
     next_state.dbg_one_way = one_way_window
     local u_c_rate = u_c_rate_nominal
     if one_way_window and u_c_rate < 0.0 then

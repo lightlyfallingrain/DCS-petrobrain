@@ -334,3 +334,43 @@ print(a_bind, tostring(fb_bind), a_plain, tostring(fb_plain))
     a_bind, fb_bind, a_plain, fb_plain = lines[0].split()
     assert (fb_bind, fb_plain) == ("true", "false")
     assert float(a_bind) >= float(a_plain) - 1e-9, (a_bind, a_plain)
+
+
+#: Sortie 14 design pass, item 3: a 180 degree break from 300 m at 217 km/h (the break's floor
+#: is 200 m). The bank costs lift: a sink of `__SINK__` m/s at the break's full bank, in
+#: proportion to the bank, gone at roll-out. Prints the number of binds, the largest one-step
+#: collective drop on a step without floor protection between the first bind and the end of the
+#: break, and the collective when the break ends.
+_ITEM3_BREAK = """
+local state, measured = new_flight(217.0, 300.0, 0.25)
+state = flight_control.law_apply_goal(state, { heading_deg = 180.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
+local binds, drop, prev_uc, uc_end = 0, 0.0, state.u_c, nil
+for i = 1, 30 * 60 do
+    P.extra_w = -__SINK__ * math.min(math.abs(measured.bank_deg) / PROFILE.break_max_bank_deg, 1.0)
+    state = fly_step(state, measured)
+    if state.rate_override_deg_s ~= nil then
+        if state.floor_binding then binds = binds + 1 end
+        if binds > 0 and not state.floor_binding then drop = math.max(drop, prev_uc - state.u_c) end
+    elseif binds > 0 and uc_end == nil then
+        uc_end = prev_uc
+    end
+    prev_uc = state.u_c
+end
+print(binds, drop, uc_end)
+"""
+
+
+@pytest.mark.parametrize("sink", [9.0, 12.0])
+def test_a_break_that_needed_floor_protection_keeps_the_collective_to_its_end(
+    sink: float,
+) -> None:
+    """Item 3 (U50). In a 180 degree break where floor protection had to raise the collective,
+    the break's hold never lowers it again before the break ends. Floor protection's own steps
+    are its law, rank 2, and may trim it. Before (window closed at the start of the roll-out):
+    lowered at 0.8 /s on the roll-out, 1.00 -> 0.19 at the break's end with the 9 m/s sink;
+    after: 1.00. The cost is a climb after roll-out (to 228 m, 28 m over the floor)."""
+    binds, drop, uc_end = law._s12_run(_ITEM3_BREAK.replace("__SINK__", str(sink)))[
+        0
+    ].split()
+    assert int(binds) > 0, binds
+    assert float(drop) <= 1e-9, (drop, uc_end)
