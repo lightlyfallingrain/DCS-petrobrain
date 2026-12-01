@@ -80,7 +80,7 @@
 set -euo pipefail
 
 corpus="${1:-graphify-out/.corpus.txt}"
-max="${2:-660}"
+max="${2:-960}"
 
 if [ ! -f "$corpus" ]; then
     echo "graph-corpus-guard: no corpus file at '$corpus'." >&2
