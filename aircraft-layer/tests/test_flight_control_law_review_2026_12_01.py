@@ -13,6 +13,8 @@ and qualitative, so every line here is about direction and rough size, not DCS n
 
 from __future__ import annotations
 
+import math
+
 import pytest
 import test_flight_control_law as law
 import test_flight_control_lua as module
@@ -279,6 +281,358 @@ print(string.format("%.6f", written[2001]))
     )
     assert lines[0] == "true", lines
     assert abs(float(lines[1]) - 0.3) < 0.05, lines
+
+
+#: R2 (re-review 2026-12-01, `review-2026-12-01-mode1-full-law.md`): the finding-7 tests
+#: above hold only the pitch read guard -- `test_a_non_finite_read_never_reaches_an_axis`'s
+#: output-hold defence passes regardless of which `read_measured` guard is reverted, so the
+#: other 13 guards (`bank_valid`, heading, position, TAS, `w`, radar, `h`, `asl_valid`, the
+#: three angular rates, rotor RPM, engine RPM) were never actually exercised. Each test
+#: below is red when its OWN named guard alone is reverted to the pre-finding-7 form (proven
+#: with `module._run(..., patches=...)` against a scratch copy of the source text, never the
+#: working file -- see `plans/flight-lift-vector/implementation-review-fixes-2026-12-01.md`,
+#: "R2 -- guard tests", for the mutation table). `test_the_pitch_axis_answers_again_after_a_
+#: nan_pitch_read` above is the pitch guard's own test, already written for R2 by the
+#: reviewer; this section covers the remaining 13, except `position` (`pos_valid`/`pos_x`/
+#: `pos_z`), which has no test here -- its only consumer (the M3 terrain look-ahead gate at
+#: `flight_control.lua:5758`) fails closed on both a NaN and a +-`math.huge` position
+#: regardless of the guard (the "ahead" distance comparison is false either way, so
+#: `measured.terrain` stays `nil` in both the guarded and reverted case) -- see the log.
+
+
+class TestR2GuardTests:
+    """R2 -- one test per `read_measured` guard (pitch excepted, already covered above)."""
+
+    def test_the_envelope_releases_on_a_nan_bank_read(self) -> None:
+        """`bank_valid` (`law_is_finite(bank_rad)`) is `check_envelope`'s own release
+        gate -- not merely "a number": NaN's own Lua type IS "number", so the pre-finding-7
+        form never caught it. A NaN bank read must release the envelope (`fc_mode` "off",
+        `fc_release_reason` "nan"); with the guard reverted to the type check, the bank
+        never reads as invalid and the aircraft keeps flying on the corrupted read. Red with
+        the guard reverted (`released` stays `false` for the whole 30-frame window)."""
+        driver = """
+pilot_args.collective = 0.2
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+local t = 0.0
+local released = false
+for i = 1, 30 do
+    t = t + 0.04
+    if i == 10 then bank_rad = 0.0 / 0.0 end
+    flight_control.run_flight_control(t)
+    flight_control.push_flight_control_state(t)
+    local line = sent_lines[#sent_lines]
+    if line:find('"fc_mode":"off"', 1, true)
+        and line:find('"fc_release_reason":"nan"', 1, true)
+    then
+        released = true
+    end
+end
+print(tostring(released))
+"""
+        lines = module._run(driver)
+        assert lines[0] == "true", lines  # guard reverted: never releases
+
+    def test_heading_comes_back_in_band_after_a_nan_heading_read_at_take(self) -> None:
+        """Heading (`psi_deg`, `law_is_finite(self_data.Heading)`). A NaN heading read at
+        the TAKE frame itself, with the guard reverted, seeds `law_init_at_take`'s own
+        `heading_goal_deg = measured.psi_deg` to NaN -- a PERSISTENT state field, never
+        recomputed from a fresh measured read afterwards. Every later heading-error
+        comparison against it is then a comparison against NaN, always false, so
+        `fc_in_band_heading` can never report `true` again even once the measured heading
+        is restored to the exact value the goal was seeded from. (A sustained, not
+        take-only, NaN heading read instead corrupts the separate LV-0 estimator's own
+        Euler-rate/lambda computation identically whether this guard holds or not -- the
+        take-frame-only drive here isolates `read_measured`'s own guard from that confound.)
+        Red with the guard reverted (`fc_in_band_heading` stays `false`)."""
+        driver = """
+pilot_args.collective = 0.2
+heading_rad = 0.0 / 0.0
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.04)
+heading_rad = 0.0
+local t = 0.04
+for i = 1, 100 do
+    t = t + 0.04
+    flight_control.run_flight_control(t)
+end
+flight_control.push_flight_control_state(t)
+print(sent_lines[#sent_lines])
+"""
+        lines = module._run(driver)
+        assert module._field(lines[0], "fc_in_band_heading") == "true", lines
+
+    def test_the_roll_axis_answers_again_after_a_nan_tas_read(self) -> None:
+        """True airspeed (`v_t_mps`, falls back to `ias_mps` when not finite). Feeds
+        `a_r_turn`/`a_r_d` -> the roll trim integrator `phi_i`, a persisted state field. A
+        sustained NaN TAS read, with the guard reverted, poisons `phi_i` for the rest of the
+        take -- `write_outputs`'s own non-finite hold then freezes the roll axis even once
+        TAS is restored and a fresh heading error is introduced. Red with the guard reverted
+        (roll never moves beyond the wobble)."""
+        driver = """
+pilot_args.collective = 0.2
+pilot_args.roll = 0.1
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+local t = 0.0
+local at_restore = nil
+for i = 1, 150 do
+    t = t + 0.04
+    if i == 26 then tas_mps = 0.0 / 0.0 end
+    if i == 51 then tas_mps = 50.0 end
+    if i == 100 then heading_rad = math.rad(20.0) end
+    flight_control.run_flight_control(t)
+    if i == 99 then at_restore = written[2002] end
+end
+print(math.abs(written[2002] - at_restore))
+"""
+        lines = module._run(driver)
+        assert float(lines[0]) > 0.1, lines  # guard reverted: 0.002 (the wobble)
+
+    def test_the_collective_axis_answers_again_after_a_nan_vertical_speed_read(
+        self,
+    ) -> None:
+        """Vertical speed (`w_mps`, NaN-only check). Feeds `a_u_d_ordinary`'s own
+        `k_vs_error` term -> the collective integrator `u_c`, persisted state. A sustained
+        NaN `w_mps` read, with the guard reverted, poisons `u_c` for the rest of the take, so
+        the collective axis never climbs toward a commanded AGL goal even once `w_mps` is
+        restored. Red with the guard reverted (collective never moves beyond the wobble)."""
+        driver = """
+pilot_args.collective = 0.2
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+set_desired(2, { alt_m = 500.0, alt_ref = "agl" })
+local t = 0.0
+local at_restore = nil
+for i = 1, 400 do
+    t = t + 0.04
+    if i == 26 then vs_mps = 0.0 / 0.0 end
+    if i == 51 then vs_mps = 0.0 end
+    flight_control.run_flight_control(t)
+    if i == 99 then at_restore = written[2087] end
+end
+print(math.abs(written[2087] - at_restore))
+"""
+        lines = module._run(driver)
+        assert float(lines[0]) > 0.1, lines  # guard reverted: 0.002 (the wobble)
+
+    def test_the_collective_axis_answers_again_after_a_nan_radar_read(self) -> None:
+        """Radar altitude (`radar_dist`, `radar_valid and law_is_finite(radar_dist)`). Feeds
+        `h_m` -> the same `u_c` path as the vertical-speed guard above. A sustained NaN
+        radar read while `radar_valid` stays `true`, with the guard reverted to `if
+        radar_valid then h_m = radar_dist end` (no finite check), poisons `u_c` the same way.
+        Red with the guard reverted (collective never moves beyond the wobble)."""
+        driver = """
+pilot_args.collective = 0.2
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+set_desired(2, { alt_m = 500.0, alt_ref = "agl" })
+local t = 0.0
+local at_restore = nil
+for i = 1, 400 do
+    t = t + 0.04
+    if i == 26 then radar_dist = 0.0 / 0.0 end
+    if i == 51 then radar_dist = 200.0 end
+    flight_control.run_flight_control(t)
+    if i == 99 then at_restore = written[2087] end
+end
+print(math.abs(written[2087] - at_restore))
+"""
+        lines = module._run(driver)
+        assert float(lines[0]) > 0.1, lines  # guard reverted: 0.002 (the wobble)
+
+    def test_the_collective_axis_answers_again_after_a_nan_agl_fallback_read(
+        self,
+    ) -> None:
+        """`h_m`'s own final fallback (`if not law_is_finite(h_m) then h_m = 0.0 end`),
+        distinct from the radar guard above: `radar_valid = false` throughout, so `h_m`
+        always falls back to AGL, and it is the AGL read itself that goes non-finite. Same
+        `u_c` poisoning path. Red with the guard reverted (collective never moves beyond the
+        wobble)."""
+        driver = """
+pilot_args.collective = 0.2
+radar_valid = false
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+local t = 0.0
+local at_restore = nil
+for i = 1, 150 do
+    t = t + 0.04
+    if i == 26 then agl_m = 0.0 / 0.0 end
+    if i == 51 then agl_m = 200.0 end
+    if i == 100 then agl_m = 400.0 end
+    flight_control.run_flight_control(t)
+    if i == 99 then at_restore = written[2087] end
+end
+print(math.abs(written[2087] - at_restore))
+"""
+        lines = module._run(driver)
+        assert float(lines[0]) > 0.1, lines  # guard reverted: 0.002 (the wobble)
+
+    def test_the_collective_axis_does_not_overswing_on_a_nan_asl_read(self) -> None:
+        """ASL (`asl_m`, `law_is_finite(asl_m)`). Feeds the baro-goal AGL conversion
+        (`alt_goal_agl = alt_m - (asl_m - h_m)`), a LOCAL recomputed fresh every frame (never
+        itself persisted) -- so this guard's own failure mode is not a permanent freeze like
+        the others above, but an extra, uncommanded collective excursion during the bad
+        window itself: with the guard reverted (`asl_valid` hard-coded `true`), the sustained
+        NaN read drives a NaN AGL goal into the shaper for 1 s before `asl_m` is restored,
+        roughly DOUBLING the net collective movement measured afterwards versus the guarded
+        case. Opposite assertion direction from the others above on purpose -- the defect
+        here is too much response, not none."""
+        driver = """
+pilot_args.collective = 0.2
+asl_m = 200.0
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+set_desired(2, { alt_m = 500.0, alt_ref = "baro" })
+local t = 0.0
+local at_restore = nil
+for i = 1, 400 do
+    t = t + 0.04
+    if i == 26 then asl_m = 0.0 / 0.0 end
+    if i == 51 then asl_m = 200.0 end
+    flight_control.run_flight_control(t)
+    if i == 99 then at_restore = written[2087] end
+end
+print(math.abs(written[2087] - at_restore))
+"""
+        lines = module._run(driver)
+        assert float(lines[0]) <= 0.35, lines  # guard reverted: 0.548 (overswing)
+
+    def test_the_roll_axis_is_never_written_when_the_take_seed_itself_is_nan_via_p(
+        self,
+    ) -> None:
+        """`p_deg_s` (roll rate, `law_is_finite(ang.x)`). `law_update`'s own per-frame
+        windup term always prefers the LV-0 estimator's `phi_dot_deg_s` once primed (the
+        `measured.phi_dot_deg_s or measured.p_deg_s` fallback), which happens within the
+        first few frames -- so `p_deg_s`'s only LIVE consumer is `law_init_at_take`'s own
+        `t_r` seed, read on the take frame itself, before the estimator has primed. A NaN
+        roll-rate read at that exact frame, with the guard reverted, poisons `t_r` from frame
+        1: the FIRST command this take ever computes is already NaN, and `write_outputs`'s
+        own non-finite hold has no previous good value to fall back to, so the roll axis is
+        never written at all, for the whole take. Red with the guard reverted (`written[2002]`
+        stays `nil`)."""
+        driver = """
+pilot_args.collective = 0.2
+pilot_args.roll = 0.1
+ang_x = 0.0 / 0.0
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.04)
+ang_x = 0.0
+local t = 0.04
+for i = 1, 100 do
+    t = t + 0.04
+    if i == 50 then bank_rad = math.rad(5.0) end
+    flight_control.run_flight_control(t)
+end
+print(tostring(written[2002]))
+"""
+        lines = module._run(driver)
+        assert lines[0] != "nil", lines
+        assert math.isfinite(float(lines[0])), lines
+
+    def test_the_pitch_axis_is_never_written_when_the_take_seed_itself_is_nan_via_q(
+        self,
+    ) -> None:
+        """`q_deg_s` (pitch rate, `law_is_finite(ang.z)`), same shape as the `p_deg_s` test
+        above: `law_init_at_take`'s own `t_p` seed is the one live consumer, read once at the
+        take, before the estimator primes. Red with the guard reverted (`written[2001]`
+        stays `nil`)."""
+        driver = """
+pilot_args.collective = 0.2
+pilot_args.pitch = 0.1
+ang_z = 0.0 / 0.0
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.04)
+ang_z = 0.0
+local t = 0.04
+for i = 1, 100 do
+    t = t + 0.04
+    if i == 50 then pitch_rad = 0.2 end
+    flight_control.run_flight_control(t)
+end
+print(tostring(written[2001]))
+"""
+        lines = module._run(driver)
+        assert lines[0] != "nil", lines
+        assert math.isfinite(float(lines[0])), lines
+
+    def test_the_pedal_axis_is_never_written_when_the_take_seed_itself_is_nan_via_r(
+        self,
+    ) -> None:
+        """`r_deg_s` (yaw rate, `law_is_finite(ang.y)`), same shape again: `law_init_at_
+        take`'s own `psi_dot_at_take`/`yaw_damp_at_take` seed is the one live consumer. Red
+        with the guard reverted (`written[2003]` stays `nil`)."""
+        driver = """
+pilot_args.collective = 0.2
+ang_y = 0.0 / 0.0
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.04)
+ang_y = 0.0
+local t = 0.04
+for i = 1, 100 do
+    t = t + 0.04
+    flight_control.run_flight_control(t)
+end
+print(tostring(written[2003]))
+"""
+        lines = module._run(driver)
+        assert lines[0] != "nil", lines
+        assert math.isfinite(float(lines[0])), lines
+
+    @pytest.mark.parametrize("bad", ["0.0 / 0.0", "math.huge", "-math.huge"])
+    def test_rotor_rpm_read_fails_soft_on_a_non_finite_arg(self, bad: str) -> None:
+        """Rotor RPM (`read_rotor_rpm_pct`'s own `raw ~= raw or math.abs(raw) == math.huge`
+        check, added by finding 7 alongside the pre-existing `type(raw) ~= "number"` one).
+        Direct call, like `TestReadRotorRpmPct` above (which only exercises `nil`, the
+        pre-existing disjunct) -- isolates the two NEW disjuncts specifically. Red with the
+        guard reverted to the type check alone (NaN/+-inf pass it, `valid` wrongly `true`)."""
+        driver = f"""
+function GetDevice(id)
+    return {{ get_argument_value = function(self, arg) return {bad} end }}
+end
+local pct, valid = flight_control.read_rotor_rpm_pct()
+print(pct, valid)
+"""
+        lines = module._run(driver, rotor_rpm_source="arg_proxy")
+        pct, valid = lines[0].split()
+        assert float(pct) == 90.0, (
+            lines
+        )  # guard reverted: the raw non-finite value itself
+        assert valid == "false", lines
+
+    @pytest.mark.parametrize("bad", ["0.0 / 0.0", "math.huge", "-math.huge"])
+    def test_engine_rpm_read_fails_soft_on_a_non_finite_arg(self, bad: str) -> None:
+        """Engine RPM (`read_engine_rpm_pct`'s own pair of NaN/+-inf checks, same shape as
+        rotor's above, one per engine). Direct call -- no existing test covers this reader
+        at all. Red with the guard reverted to the type check alone."""
+        driver = f"""
+function GetDevice(id)
+    return {{ get_argument_value = function(self, arg) return {bad} end }}
+end
+local pct, valid = flight_control.read_engine_rpm_pct()
+print(pct, valid)
+"""
+        lines = module._run(driver, rotor_rpm_source="arg_proxy")
+        pct, valid = lines[0].split()
+        assert float(pct) == 100.0, (
+            lines
+        )  # guard reverted: the raw non-finite value itself
+        assert valid == "false", lines
 
 
 def test_the_nose_feed_forward_never_opposes_the_speed_reference() -> None:

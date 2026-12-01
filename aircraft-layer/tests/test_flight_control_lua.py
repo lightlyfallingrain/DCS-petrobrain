@@ -357,6 +357,16 @@ flight_profile = {
         a_u_d_up_max_g = 1.0,
         ball_load_zero_g = 0.5,
         ball_load_full_g = 0.7,
+        -- R2 guard tests (`plans/flight-lift-vector/review-2026-12-01-
+        -- mode1-full-law.md`) -- missing from this mock entirely until
+        -- now; every existing scenario here happened to leave `floor_
+        -- binding`/`terrain_binding` both false (level flight, no sink,
+        -- no terrain close enough to bind), so `law_altitude_shaper`
+        -- never read either field. Same values as `test_flight_control_
+        -- law.py`'s own `_PROFILE` (mirrors `flight_profile.lua`, 5.0
+        -- and 12.0).
+        protective_accel_cap_mps2 = 5.0,
+        protective_w_cap_mps = 12.0,
         -- Sortie 12 design batch -- same inert values as `test_flight_
         -- control_law.py`'s own `_PROFILE` (see its comment there).
         routine_descent_rate_mps = 1000.0,
