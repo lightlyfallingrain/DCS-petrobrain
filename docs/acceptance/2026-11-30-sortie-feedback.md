@@ -517,3 +517,31 @@ it happens again. Ignore if it does not."* Filed as `[[BL-B148]]` (watch item, d
 **Routine climb rate (user, verbatim, 2026-12-01):** *"Last I checked, I climbed at 8-10 m/s at
 ~220 km/h. You can use that as general guideline."* Recorded against U34 in the plan.
 
+
+## Sortie 14 (2026-12-01): design batch + review fixes + U42–U44
+
+Card: https://claude.ai/artifact/6xnoFn2Ud4N6PtXSwTWCnG (v2), branch `feature/bl16-lift-vector-law`.
+Logs (gitignored): `docs/acceptance/logs-2026-12-01/s14a-*`.
+
+**Part 1 (user, verbatim):** *"The slower the speed the more descend overshoots. Should start
+leveling off a bit sooner."*
+
+**Part 2 (user, verbatim; logs `s14b-*`):** *"Accelerating bounces pitch up and down"*
+
+**Part 3 (user, verbatim; logs `s14c-*`):** *"right break gets into pitch wobble"*
+
+Main-loop reading of part 3: right break pitch −13° … +12° with a collective 0.96 → −0.24 step;
+left break calm. Both breaks lost ~100 m from 300; after each, the altitude goal became the
+height reached (~205 m). Asked about both.
+
+**Answers (user, verbatim):** *"1 - acceptable 2 - that is ok"* — ~100 m lost in a break is
+acceptable; the goal staying at the post-break height is fine. *"I'll check the terrain rule
+still"* — block H to follow.
+
+**Part 4 (user, verbatim):** *"H - PASS"* — terrain 10 % rule (block H) passes in DCS, despite the
+review's toy-plant finding 2 (late early-climb on a slope).
+
+**Sortie 14 summary, main loop:** open from this sortie: (1) slow-speed descent overshoot, 15 % at
+100 km/h vs 7 % at 220 (part 1); (2) pitch bounce while accelerating, `accel_scale` toggling
+1.0 ↔ 0.2 with the collective on its stop (part 2); (3) right-break pitch wobble with a collective
+step (part 3). Passed: H, sink band ≤ 8.8 m/s, lever floor held.
