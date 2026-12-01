@@ -551,3 +551,10 @@ climb to anticipated alt worked well before, I'd like it to work again. The "lat
 for testing H, but should be fixed."* — finding 2 stays a fix before DoD. The reference behaviour is
 the "just in time" climb to the anticipated altitude that passed M3 (law at `6f77c712`, before the
 `a_ref_h >= 0` gate of `8014631a`).
+
+**Pitch bounce while accelerating (part 2) — decisions.** Asked: (1) start easing the climb/speed
+power share at 0.8 of collective travel (recommended; from the user's own "climb with collective at
+0.8–0.9"); (2) lower routine acceleration from 2 m/s² to about 1.3–1.5 m/s², what the aircraft
+delivered level in DCS (~1.3), for a gentler nose (recommended). User, verbatim, 2026-12-01:
+*"as recommeded"*. Recorded as plan U46 (0.8 soft start) and U47 (routine acceleration 1.4 m/s²,
+the middle of the recommended range).
