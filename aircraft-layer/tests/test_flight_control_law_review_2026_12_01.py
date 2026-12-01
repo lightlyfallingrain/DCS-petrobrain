@@ -18,14 +18,11 @@ import test_flight_control_law as law
 import test_flight_control_lua as module
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="review 2026-12-01 finding 1: the ceiling learner has no evidence of a real stop",
-)
 def test_a_steady_unpinned_pedal_does_not_walk_the_believed_ceiling_down() -> None:
     """Finding 1. The plant here has NO pedal stop. The pedal is simply held steady at 0.64,
     then 0.60, then 0.56 (each inside `pedal_ceiling_margin` of the current belief), 30 s
-    each. A belief about a physical stop must not move: nothing was pinned."""
+    each. A belief about a physical stop must not move: nothing was pinned. A `null` status
+    field means nothing was ever learnt, i.e. the belief is still the seed."""
     driver = (
         module._PEDAL_PLANT
         + """
@@ -43,9 +40,8 @@ flight_control.push_flight_control_state(t)
 print(sent_lines[#sent_lines])
 """
     )
-    ceiling = float(
-        module._field(module._run(driver)[0], "fc_pedal_ceiling_positive") or "nan"
-    )
+    learnt = module._field(module._run(driver)[0], "fc_pedal_ceiling_positive")
+    ceiling = 0.678 if learnt is None else float(learnt)
     assert ceiling >= 0.66, ceiling  # measured at review: 0.560
 
 

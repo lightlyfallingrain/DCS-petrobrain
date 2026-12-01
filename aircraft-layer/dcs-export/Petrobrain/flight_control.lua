@@ -5538,22 +5538,35 @@ end
 -- Low-speed yaw authority amendment (2026-11-28), section A -- the
 -- shared "at the real stop?" gate (diagram 3) that decides whether this
 -- frame's pedal sample updates the live-corrected ceiling (`fc_pedal_
--- ceiling`) rather than the ordinary write bias. `p_meas` and `fc_
--- pedal_ceiling` are already in the same domain (both measured off the
--- arg), so -- per the plan check's own "Pedal-ceiling domain
--- correction" -- this gate needs no bias correction; only `law_update`
--- 's own pre-arg triggers (the ease/speed-up/turn-rate-scaling sections
--- below) read `state.pedal_total`, which is pre-bias, and those DO add
--- the bias back in. Reuses `fc_write_bias_anchor`'s own settle
--- mechanism against the SAME anchor key ("one anchor per axis is
--- enough since the two learners are mutually exclusive per frame") --
--- duplicated rather than factored out of `learn_write_bias`, which this
--- amendment leaves otherwise untouched.
-local function pedal_ceiling_gate(p_meas, t, profile)
+-- ceiling`) rather than the ordinary write bias. `p_meas`, `intended`
+-- (the law's pedal, pre-bias) and `fc_pedal_ceiling` are all law domain
+-- (see `law_pedal_margin`), so no bias term belongs here.
+--
+-- Evidence of a pin (review 2026-12-01, finding 1a): the pedal must be
+-- short of what the law intends, outward, by more than `write_bias_
+-- settle_band` -- commanded more than he got. Near the belief alone is
+-- not a stop: a steady unpinned pedal just under it walked the belief
+-- down (0.68 -> 0.40 from steady pedal, no stop in the plant).
+--
+-- Reuses `fc_write_bias_anchor`'s own settle mechanism against the SAME
+-- anchor key ("one anchor per axis is enough since the two learners are
+-- mutually exclusive per frame") -- duplicated rather than factored out
+-- of `learn_write_bias`, which this amendment leaves otherwise untouched.
+local function pedal_ceiling_gate(p_meas, intended, t, profile)
     local ceiling_positive = fc_pedal_ceiling.positive or profile.pedal_ceiling_seed_positive
     local ceiling_negative = fc_pedal_ceiling.negative or profile.pedal_ceiling_seed_negative
     local ceiling = p_meas >= 0.0 and ceiling_positive or math.abs(ceiling_negative)
     if math.abs(p_meas) < (ceiling - profile.pedal_ceiling_margin) then
+        return false
+    end
+    if not law_is_finite(intended) then
+        return false
+    end
+    local shortfall = intended - p_meas
+    if p_meas < 0.0 then
+        shortfall = -shortfall
+    end
+    if shortfall <= profile.write_bias_settle_band then
         return false
     end
     local written = fc_last_command and fc_last_command.pedals
@@ -5622,7 +5635,7 @@ local function command_for(law_out, t, dt, learn)
                     local arg = read_axis(fc_capture_seat or "pilot", "pedals")
                     if type(arg) == "number" and arg == arg and math.abs(arg) < 0.999 then
                         local p_meas = SIGN.pedals * arg
-                        if pedal_ceiling_gate(p_meas, t, profile) then
+                        if pedal_ceiling_gate(p_meas, command.pedals, t, profile) then
                             learn_pedal_ceiling(p_meas, dt, profile)
                             claimed_by_ceiling = true
                         end
