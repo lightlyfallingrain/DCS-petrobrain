@@ -2844,3 +2844,140 @@ Carried from the plan check above (Findings 1 and 2); no new whole-plan-only fin
 ### Questions for the user
 
 Carried from the plan check above (one question, on U36/finding 3).
+
+## Plan check — 2026-12-01 — Sortie 14 design pass (U46–U50)
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
+game. "Collective", "floor", "terrain" and "AGL" below are simulated Mi-24P systems in a game;
+nothing here touches real hardware.
+
+No goal check is on file for this batch specifically. Traced against the standing goal checks
+already on file: the 2026-11-20 check's E4 (altitude held, no sag/balloon), E5 (break: ≤100 m lost,
+never below 40 m AGL), E8 (envelope first, silently); M3's E1/E7 and LV-2's BE4 (floor crossing);
+U32 (break budget scales from the full 100 m at ≥150 m AGL to zero at ~50 m AGL); the altitude-
+tolerance rule (2026-11-30, amended 2026-12-01 to cover the floor too, user verbatim: *"10% also
+for the floor, temporarily. About the 2 cm: anything in centimeter range is utterly insignificant.
+We have to be extremely low for even individual meters to matter."*); the sortie-14 answer that a
+break's altitude goal re-pinning to the post-break height is fine (*"2 — that is ok"*).
+
+**Verdict: CONCERNS.**
+
+| expectation | stage | status |
+|---|---|---|
+| E4/M3-E1/BE4 — floor/terrain protection only raises, never crosses the floor | item 2(b) (`a_ref_final = max(a_ref_h, needed)`) | met — a protective branch "replace" that could win with a *smaller* value than the shaper wanted is removed; raise-only now holds for both protective branches, as the terrain branch already did |
+| U21-revised split (routine AGL-goal terrain-following stays capped at the ordinary routine rate; ground avoidance stays the separate, uncapped-but-bounded branch) — the exact shape the 2026-11-29 upset retro named | item 1 (`w_tf`, `law_terrain_rise_rate`) | met — `w_tf` is slewed at `alt_accel_cap_routine` and clamped to the routine band, and the sum with the shaper is clamped to the routine cap; "protection's look-ahead is unchanged" (still `c = F_eff` only, bounded by `protective_accel_cap_mps2`/`protective_w_cap_mps`); the plan states "a goal is not terrain" holds by construction (the helper never reads the goal) — the retro's specific defect shape does not recur |
+| Block H (terrain 10 % rule), already passed live in DCS at an earlier tip | item 1 replaces the branch block H exercised | deferred → flight card "Block H again" — explicitly re-flown, not assumed; the design table's own numbers (91.5–111.0 vs the old 72.9–106.0) show a real behaviour change under the same test, so re-flying it is the right call, not a formality |
+| Altitude tolerance, "the floor too" (10 % dip, temporary, settled 2026-12-01) | U48 (arrest line at `F_eff × (1 − floor_dip_tolerance_frac)`, recommended 5 %) | met — a narrower, conservative instance of an already-settled allowance (recommends half the accepted ceiling), and the routine shaper still holds the floor itself so the dip is temporary, not a new steady state |
+| E5 ("height loss at most about 100 m... never below 40 m AGL") and the sortie-14 answer that the goal re-pins to the post-break height | item 3 (break window held open to the break's end) + U50 | **contradicted, understated** — see Finding 1 below |
+| U32 (break budget scales to *zero* margin at ~50 m AGL — the user's own statement of where there is no room to give) | item 3's prototype table, the "from 120 m (floor 50)" row | **contradicted** — see Finding 1 below |
+
+### Findings
+
+1. **Item 3's disclosed cost ("up to about 30 m" after roll-out) is a mid-table figure, not the
+   worst one measured, and the worst cases land exactly where U32 says there is the least room for
+   them.** Lens: the pilot would see / grounded in.
+   - **Assumption:** U50's own wording — "he may climb up to about 30 m after roll-out" — reads as
+     the bound. The plan's own prototype table (item 3, "Prototype numbers") measures two rows
+     clearly past it: the 50 m-floor case ("from 120 m (floor 50)") ends the 20 s window at 67.5 m,
+     **+17.5 m over the floor (35 %)**; the 217 km/h/180°/bank-sink-9 case ends at 231.8 m over a
+     200 m floor, **+31.8 m (16 %)**. Both are higher than the figure the user is being asked to
+     accept against.
+   - **In the sim:** this overshoot only happens after a break that needed floor protection in the
+     first place — by U32's own linear scaling, that is a break entered with little or no height
+     budget to spare (the 50 m-floor row is exactly U32's "~50 m" zero-margin case). So the largest
+     *proportional* overshoot (35 % over the floor) lands in the one regime the user has twice said
+     is the one where metres matter most: "we have to be extremely low for even individual meters
+     to matter" (altitude tolerance, 2026-12-01) and U32's own "the drop shrinking linearly to none
+     at ~50 m." A 10 % floor-dip allowance going *below* the floor was just settled at 5 m (at a
+     50 m floor); this item's *overshoot above* the floor after the same kind of event is more than
+     three times that, in the same scenario.
+   - **The pilot would see:** a break that pulled collective near the floor, then — after rolling
+     level — keeps climbing for several seconds past where the turn needed, well above where the
+     hold left him, before the routine law eventually brings him back down. That reads as a
+     different thing than "I may raise it... but I don't oscillate it" (the quote U50 cites): the
+     user described *not giving the raise back during the turn*, not an extended climb *after* it.
+   - **Grounded in:** `plan.md` item 3's own table and U50's text; U32 (`plan.md`, "U32"); the
+     altitude-tolerance section's floor wording (`plan.md`, "Altitude tolerance"); the 2026-11-20
+     goal check's E5.
+   - **Suggests:** put the measured worst case (up to 35 % over the floor, not "about 30 m") in
+     front of the user for U50, not the mid-table figure — the recommendation to accept may well
+     still stand (the rejected alternative failed five break-floor tests), but the user should be
+     agreeing to the number that was actually measured, especially since it concentrates in the
+     exact low-altitude zone they have flagged twice as the one where it counts.
+
+### Questions for the user
+
+- **U48 (5 % dip tolerance on the floor's own arrest line): accept the recommendation (yes, at 5 %)?**
+  Recommend yes — it is a conservative half of the 10 % you already accepted for the floor.
+- **U49 (early climb looks only at the ground on the track, not the flanks): accept the
+  recommendation (track only)?** Recommend yes — matches the valley case already settled against
+  the M3 law's over-climb for a nearby flank.
+- **U50, with the real worst case, not the "about 30 m" one: after a break that needed floor
+  protection at a low floor (≈50 m), he may keep climbing to about 35 % over the floor (67.5 m from
+  a 50 m floor) before the routine law brings him back down, not only "about 30 m". Still accept for
+  the next flight?** Recommend yes, unchanged — the alternative (lowering while still climbing)
+  failed five break-floor tests — but say so knowing the real number, since it is well past the 10 %
+  floor-dip tolerance you set the other direction and lands in the zone U32 names as having the
+  least room to spare.
+
+## Whole-plan check — 2026-12-01 (third)
+
+Requested directly for this amendment (one amendment since the last whole-plan check, below the
+usual ≥2 trigger, but asked for explicitly ahead of the next flight card).
+
+**Verdict: CONCERNS** (Finding 1 above; everything else interacts cleanly, including the one
+interaction this amendment was built to avoid repeating).
+
+### Decisions and mechanisms touched, in order since the last whole-plan check
+
+11. U46/U47 — decided and built on an earlier tip, assumed here (power-share ease from collective
+    0.8; routine acceleration 1.4 m/s², matching the ~1.3 m/s² measured level in DCS).
+12. This batch — item 1 (`w_tf`, the just-in-time terrain climb, replacing the old routine
+    AGL-goal branch), item 2 (follower re-base + `max` in the floor branch), item 3 (one-way window
+    held open to the break's end), U48 (floor arrest-line dip, open), U49 (track-only look-ahead,
+    open), U50 (accept the break climb-after-roll-out residual, open).
+
+### Interaction table
+
+| amendment | earlier decision/mechanism it touches | meaning changed? | finding |
+|---|---|---|---|
+| Item 1 (`w_tf`) | U21-revised split (routine AGL-goal terrain-following capped; ground avoidance protective, uncapped-but-bounded) — the exact mechanism the 2026-11-29 upset retro is about | no — `w_tf` replaces the old routine branch's *implementation*, not its *rank*: still slewed at the routine cap, still clamped to the routine band, the uncapped protective branch untouched. Checked directly because this is the calibration shape; holds. | none |
+| Item 2(a)+(b) (follower re-base, `max` in the floor branch) | the sane-values bound on the protective branches (`protective_accel_cap_mps2`, `protective_w_cap_mps`, from the 2026-11-29 fix) | no — `max()` only changes which of two already-bounded candidates wins; the bound on "needed" itself is untouched | none |
+| Item 3 (window held open through the break) | U32 (break budget: full 100 m at ≥150 m AGL, shrinking to 0 at ~50 m) | **yes** — the window used to hand the raised collective straight back once past roll-in; now it is held through the whole break, specifically inside the zone U32 names as having no margin, and leaves a disclosed residual (climb after roll-out) that is largest, proportionally, exactly there | **Finding 1 (per-amendment check above)** |
+| U48 (floor arrest line, recommended 5 %) | the floor-dip tolerance settled 2026-12-01 ("10 % also for the floor, temporarily") | no — a narrower instance of an already-accepted allowance, not a new one | none |
+
+### Named concepts against their own name
+
+- **"Floor protection"** still triggers only on a measured sink against a real line (now the arrest
+  line, not the floor itself, if U48 is yes) and still only raises (item 2(b)). What is new after
+  item 3 is what it *leaves behind* once a break ends — a held-up collective that keeps climbing for
+  a while after roll-out. That residual was not previously part of what "floor protection" meant to
+  the user (who has only ever described *not giving the raise back during the turn*), and giving it
+  a name of its own when asking U50 — rather than folding it into "floor protection" — would make
+  the question land as what it actually is. Same shape as Finding 1.
+- **"The break hold" (`w_hold`)** still takes only the break goal and the protective flags as
+  input, unaffected by the window change — the window governs when a protective raise is given
+  back, not what triggers the hold itself. Holds, no drift.
+
+### Sane-values check (root `CLAUDE.md`, "Sane values, always")
+
+- **Ranking.** Unaffected — item 3 touches only when a protective raise is handed back, not
+  whether controllability or the protective branches themselves outrank the routine profile. `max()`
+  keeps every protective branch "raise only," which is the ranking working correctly, not a new
+  priority.
+- **A need must be real.** Holds throughout: `w_tf` never reads the goal (item 1); the floor's
+  arrest line (U48) is a measured sink against a line, not a goal. The one open point is not
+  whether the *trigger* is real (it is) but whether the *residual it leaves* — the overshoot after
+  the window closes — is sized sanely for how low the aircraft was. Finding 1.
+- **Each bound names its source.** `terrain_follow_window_s` (4.0, named as 2× the measured
+  collective lag), `terrain_follow_half_width_m` (100 m, named as half the grid spacing),
+  `floor_dip_tolerance_frac` (5 % recommended, named against the user's own 10 % floor allowance) —
+  all first cuts, all labelled as such, consistent with root `CLAUDE.md`'s rule.
+
+### Findings
+
+Carried from the plan check above (Finding 1); no new whole-plan-only finding.
+
+### Questions for the user
+
+Carried from the plan check above (U48, U49, and U50 with the corrected worst-case number).
