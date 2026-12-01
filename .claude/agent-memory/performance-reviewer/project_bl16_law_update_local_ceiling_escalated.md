@@ -1,9 +1,27 @@
 ---
 name: bl16-law-update-local-ceiling-escalated
-description: law_update's Lua-5.1 200-local ceiling hit 171-176/200 (85-88%) after BL-16 "Fly it like the pilot" -- a split was escalated to Architect, not just monitored
+description: law_update's Lua-5.1 200-local ceiling hit 171-176/200 (85-88%) after BL-16 "Fly it like the pilot"; BL-B147 split it back to 150/200 (75%, verified by luac5.1 bytecode) -- escalation resolved, downgraded to MONITOR 2026-12-01
 metadata:
   type: project
 ---
+
+**RESOLVED 2026-12-01** (`plans/flight-lift-vector/performance-batch-2026-12-01-predod.md`): the
+user took the split (BL-B147, `0e16dcb4`/`bf59e456`) before the next law amendment landed, exactly
+as this review recommended below. Re-measured with `luac5.1 -p -l` (real bytecode disassembly's
+own local-slot count per function — not a source grep, and `luac5.1 -p` compiling clean confirms
+every function in the file is under the ceiling, not only the ones hand-checked):
+`law_update` 5+145=**150/200 (75%)**, `law_altitude_shaper` 13+73=86/200 (43%, this is where the
+s12/s14 design-pass growth and the new `law_terrain_rise_rate` term landed instead of back into
+`law_update`), `law_speed_shaper` 14+24=38/200. Main chunk (module-level locals): 169/200 (84.5%,
+unchanged this batch, matches the Q-b commit's own stated count, tracked by `[[BL-B151]]`) — now
+the figure closest to its own ceiling, worth re-checking first on the next pass.
+**Lesson for next time:** `luac5.1 -p -l <file>.lua` is a faster and more trustworthy local-count
+check than a source-level grep of `local` statements (which undercounted `law_update` as 127 where
+bytecode said 150) — prefer it when `luac5.1` is available on the review host.
+
+---
+
+Original escalation (2026-11-30 pass), kept for the trend history:
 
 `flight_control.lua`'s `law_update` (aircraft-layer) grew from 153/200 named-local-declarations
 (2026-11-30 base pass, `plans/flight-lift-vector/performance-batch-2026-11-30.md`) to 171/200 by my
