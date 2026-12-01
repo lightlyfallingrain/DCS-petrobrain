@@ -214,9 +214,11 @@ def test_the_pitch_axis_answers_again_after_a_nan_pitch_read() -> None:
     `law_is_finite(pitch_rad)` put back to the type check (stick stays within the wobble;
     since U44 the take is also released). The other guarded reads need the same shape.
 
-    0.8 s, not 1 s: the estimator's own pitch read has no finite check, so the roll target
-    is non-finite for exactly as long as the bad read, and U44 releases the take past
-    `output_hold_release_s` (1.0)."""
+    0.8 s, not 1 s: when written, the estimator's own pitch read had no finite check, so the
+    roll target was non-finite for exactly as long as the bad read, and U44 would release the
+    take past `output_hold_release_s` (1.0). Q-b (2026-12-01) gave that read `law_is_finite`;
+    the window was kept at 0.8 s, and the estimator's own guard is held by
+    `test_the_take_survives_a_non_finite_estimator_read`."""
     lines = module._run(
         """
 pilot_args.collective = 0.2
