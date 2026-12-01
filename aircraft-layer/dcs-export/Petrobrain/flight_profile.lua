@@ -699,7 +699,9 @@ M.PROFILES["Mi-24P"] = {
     vff_max = 1.0,
     vff_min = -0.5,
     -- The follower's own rate limit toward `vff_target` -- sortie 10's
-    -- fastest measured kick, 0.81/s.
+    -- fastest measured kick, 0.81/s. Since sortie 14 fix 3a it also caps
+    -- how fast a break's hold lowers the collective, so tuning one tunes
+    -- the other.
     collective_ff_rate_max_per_s = 0.8,
     -- The vertical reference's own acceleration cap at speed (U31,
     -- answered yes): reached at `alt_accel_cap_fast_kmh` (200, the

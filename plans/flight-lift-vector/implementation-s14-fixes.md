@@ -12,7 +12,7 @@ not built (out of scope).
 Three changes to `aircraft-layer/dcs-export/Petrobrain/flight_control.lua`, one commit each, in
 the note's order. Fixes 1 and 3a are exactly the note's shapes and flip their own tests. Fix 3b is
 exactly the note's shape and does what the note says, but **its demonstration test does not flip
-once 3a is also in**; see "Fix 3b" and "Decision needed".
+once 3a is also in**; see "Fix 3b" and "Decision needed" (settled since: option (a), `9eb2a04b`).
 
 | commit | fix |
 |---|---|
@@ -105,7 +105,11 @@ above. I added `test_floor_protection_in_a_break_from_a_real_sink_starts_level`:
 but counting only binds that catch the aircraft sinking faster than `PROFILE.w_ref_lead_max_mps`,
 which is the s14c shape (9.2 m/s). It is red on fixes 1+3a (12.0) and green with 3b (0.033).
 
-### Decision needed (orchestrator)
+*Superseded:* `9eb2a04b` dropped the xfail test (option (a) below), and the s14 fix-2 follow-ups
+(`implementation-s14-fix2.md`) tightened the added test to option (a)'s every-bind form, with at
+least one deep bind required.
+
+### Decision needed (orchestrator) — settled: option (a), `9eb2a04b`
 
 For the xfail above, pick one:
 
@@ -138,7 +142,8 @@ For the xfail above, pick one:
 - luac5.1 -p, every `dcs-export/*.lua` and `dcs-export/Petrobrain/*.lua`: pass
 - pytest tests -q -n auto: final 1608 passed, 3 xfailed. The xfails: review-2026-12-01 finding 2
   (already on the branch), s14 cause 2 (fix 2, not built), and s14 3b's original demonstration
-  (above).
+  (above). Since: 2 xfailed after `9eb2a04b` dropped 3b's demonstration, 1 after fix 2 (U46,
+  `implementation-s14-fix2.md`); review-2026-12-01 finding 2 is the one left.
 
 ### Lua locals (`luac5.1 -l -l`)
 
@@ -158,8 +163,12 @@ For the xfail above, pick one:
   (AGENTS.md, plan-aligner) has a code-level analogue: measure fixes together, not only one at a
   time.
 - Fix 3b's new branch sits before `collective_was_floored`, as specified. So in a released break
-  the floored lower bound (`w_ref ≥ w − lead`) no longer applies. That is harmless with the
-  collective held well off its stop, but it is a precedence change worth knowing.
+  the floored lower bound (`w_ref ≥ w − lead`) no longer applies. *Corrected by the review
+  (`review-2026-12-01-s14-fixes.md`, note 1):* the reason first given here, "the collective held
+  well off its stop", is false — entered from the routine floor the hold is −0.5 − 0.55, clamped
+  to −1, the bottom stop. It is harmless for another reason: a reference below a sinking aircraft
+  carries `h_ref` to the goal first and brakes on its own before the next bind (toy plant: bind
+  `a_u_d` 3.3 m/s² without the bound, 1.5 with it). The 3b code comment now says so.
 - No comments pruned. The two dated blocks next to fix 1 were left intact, since they carry dates
   and measurements.
 - No new behaviour constants. The bounds reuse `collective_ff_rate_max_per_s`,

@@ -2525,6 +2525,14 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
         -- own reason. Unbounded, `w_ref` wound to +6 m/s while sinking 9 and floor protection
         -- inherited it at the next bind; only an engine-schedule shortfall (left break,
         -- 89.7 % RPM) happened to zero it. Bind frames keep integrating the floor's demand.
+        -- Pedal-binding and routine-terrain frames in a break are capped too: the first is an
+        -- ease, the second not protective. Placed before `collective_was_floored`, so a
+        -- released break has no floored lower bound -- even though the hold can put the
+        -- collective on its bottom stop (entered from the routine floor, -0.5 - 0.55 clamps
+        -- to -1). That costs nothing: a
+        -- reference below a sinking aircraft carries `h_ref` to the goal first and brakes on
+        -- its own before the next bind (review-2026-12-01-s14-fixes.md, note 1: toy plant,
+        -- bind `a_u_d` 3.3 m/s^2 without the bound, 1.5 with it).
         next_state.w_ref = math.min(
             next_state.w_ref, math.max(measured.w_mps + profile.w_ref_lead_max_mps, 0.0))
     elseif collective_was_floored then

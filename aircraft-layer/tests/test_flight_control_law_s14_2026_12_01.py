@@ -4,12 +4,13 @@
 Petrobrain is a hobby add-on for the DCS World video game; the law under test flies the
 simulated Mi-24P.
 
-Each test states the behaviour the diagnosis asks for and is marked `xfail`, because the law
-as diagnosed (`2696a5fa`) does not have it. They change no law code. When a cause is fixed,
-its test starts passing and `strict=True` turns that into a failure, which is the cue to
-remove the marker. The toy plant is the sortie-12 batch's own (`_S12_PLANT_LUA`): simple and
-qualitative, so every line here is about direction and rough size, not DCS numbers. The DCS
-frames each test stands for are named in the note.
+Each demonstration test states the behaviour the diagnosis asks for. They were written as strict
+`xfail` against the law as diagnosed (`2696a5fa`), and each marker came off as its fix landed
+(fixes 1 and 3a, then fix 2 with U46; 3b's was replaced by the every-bind test below); none is
+marked now. The tests added with the fixes
+check their off values and guards. The toy plant is the sortie-12 batch's own
+(`_S12_PLANT_LUA`): simple and qualitative, so every line here is about direction and rough
+size, not DCS numbers. The DCS frames each test stands for are named in the note.
 """
 
 from __future__ import annotations
@@ -161,24 +162,31 @@ def test_a_soft_collective_below_half_travel_is_held_at_half() -> None:
 
 #: A 90 degree break from 300 m at 217 km/h with 6 m/s of extra sink (a stand-in for the lift
 #: the bank costs, which this plant does not model), so floor protection binds in the turn.
+#: Prints the largest collective drop rate in the break; at every floor bind, the most `w_ref`
+#: starts above `max(w_before + w_ref_lead_max_mps, 0)` (the governor's own form); the number
+#: of binds; and how many caught the aircraft sinking faster than that lead.
 _S14_BREAK = """
 P.extra_w = -6.0
 local state, measured = new_flight(217.0, 300.0, 0.25)
 state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-local prev_uc, max_drop, was_fb, max_w_ref_at_bind = state.u_c, 0.0, false, -99.0
+local prev_uc, max_drop, was_fb = state.u_c, 0.0, false
+local lead = PROFILE.w_ref_lead_max_mps
+local max_excess, binds, deep = -99.0, 0, 0
 for i = 1, 30 * 40 do
     local w_before = measured.w_mps
     state = fly_step(state, measured)
     if state.rate_override_deg_s ~= nil then
         max_drop = math.max(max_drop, prev_uc - state.u_c)
     end
-    if state.floor_binding and not was_fb and w_before < 0.0 then
-        max_w_ref_at_bind = math.max(max_w_ref_at_bind, state.w_ref)
+    if state.floor_binding and not was_fb then
+        binds = binds + 1
+        if w_before < -lead then deep = deep + 1 end
+        max_excess = math.max(max_excess, state.w_ref - math.max(w_before + lead, 0.0))
     end
     was_fb = state.floor_binding
     prev_uc = state.u_c
 end
-print(max_drop / DT, max_w_ref_at_bind)
+print(max_drop / DT, max_excess, binds, deep)
 """
 
 
@@ -194,19 +202,14 @@ def test_a_break_never_steps_the_collective_down_faster_than_a_lever_moves() -> 
 
 # Observation 3 (s14c right break, t = 132.396: `w_ref` +6.2 m/s while sinking 9.2 m/s; left
 # break, t = 83.592: 0.0, only because the engines were at 89.7 % and the schedule cut the rate).
-# The diagnosis test asserted <= 0.5 at every bind; with fix 3a also in, the break re-binds once
-# nearly level (sinking 0.8 m/s) and the governor's designed 2 m/s lead lets w_ref start at +1.2.
-# That is not the defect, so the check below counts only binds from a real sink, the s14c shape
-# (main-loop decision, option (a) in implementation-s14-fixes.md).
+# With fix 3a in, the break also re-binds once nearly level (sinking 0.8 m/s), where the
+# governor's designed 2 m/s lead lets w_ref start at +1.2; so the bound is the governor's own
+# form, not level flight (main-loop decision, option (a) in implementation-s14-fixes.md).
 def test_floor_protection_in_a_break_from_a_real_sink_starts_level() -> None:
-    """Fix 3b, the s14c shape: a bind that catches the aircraft sinking faster than the
-    governor's own lead (`w_ref_lead_max_mps`, 2 m/s) starts from a reference no higher than
-    level flight plus one step of the floor's demand, not from one the released break wound
-    up. Shallower binds are the governor's lead and are allowed to start above level."""
-    lines = law._s12_run(
-        _S14_BREAK.replace(
-            "w_before < 0.0 then", "w_before < -PROFILE.w_ref_lead_max_mps then"
-        )
-    )
-    max_w_ref_at_bind = float(lines[0].split()[1])
-    assert max_w_ref_at_bind <= 0.5, max_w_ref_at_bind  # fix 1 + 3a without 3b: 12.0
+    """Fix 3b, the s14c shape: at every floor bind in the break, the reference starts no
+    higher than the governor's own bound, `max(w + w_ref_lead_max_mps, 0)`, plus one step of
+    the floor's demand -- never from one the released break wound up. At least one bind must
+    catch the aircraft sinking faster than that lead, or the scenario no longer tests it."""
+    _, max_excess, binds, deep = law._s12_run(_S14_BREAK)[0].split()
+    assert int(deep) >= 1, (binds, deep)
+    assert float(max_excess) <= 0.5, max_excess  # fix 1 + 3a without 3b: 12.0
