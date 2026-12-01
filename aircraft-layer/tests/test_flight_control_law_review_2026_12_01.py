@@ -212,10 +212,14 @@ def test_the_pitch_axis_answers_again_after_a_nan_pitch_read() -> None:
     """Finding 7, re-review 2026-12-01. `test_a_non_finite_read_never_reaches_an_axis` passes
     with the pitch read guard removed: the output hold then keeps every write finite, the law's
     state stays NaN, and the pitch axis is frozen for the rest of the take with the mode still
-    "active". This is the missing half for one read: after 1 s of NaN pitch the read comes
+    "active". This is the missing half for one read: after 0.8 s of NaN pitch the read comes
     back, the nose is then put 11 degrees up, and the stick must move. Red with
-    `law_is_finite(pitch_rad)` put back to the type check (stick stays within the wobble).
-    The other guarded reads need the same shape."""
+    `law_is_finite(pitch_rad)` put back to the type check (stick stays within the wobble;
+    since U44 the take is also released). The other guarded reads need the same shape.
+
+    0.8 s, not 1 s: the estimator's own pitch read has no finite check, so the roll target
+    is non-finite for exactly as long as the bad read, and U44 releases the take past
+    `output_hold_release_s` (1.0)."""
     lines = module._run(
         """
 pilot_args.collective = 0.2
@@ -228,7 +232,7 @@ local at_restore = nil
 for i = 1, 150 do
     t = t + 0.04
     if i == 26 then pitch_rad = 0.0 / 0.0 end
-    if i == 51 then pitch_rad = 0.0 end
+    if i == 46 then pitch_rad = 0.0 end
     if i == 100 then pitch_rad = 0.2 end
     flight_control.run_flight_control(t)
     if i == 99 then at_restore = written[2001] end
@@ -276,6 +280,75 @@ print(string.format("%.6f", written[2001]))
     )
     assert lines[0] == "true", lines
     assert abs(float(lines[1]) - 0.3) < 0.05, lines
+
+
+#: U44 driver: the law's pitch target is forced non-finite (`write_outputs` sees NaN) on the
+#: frames `bad(i)` names, 0.04 s apart, from a take at frame 0. Prints the frame the take was
+#: released on (or -1) and the status line at the end.
+_HELD_OUTPUT_PATCH = {
+    "local function write_outputs(command, dt)\n": (
+        "local function write_outputs(command, dt)\n"
+        "    if poison_pitch then\n"
+        "        command = { pitch = 0.0 / 0.0, roll = command.roll,\n"
+        "            pedals = command.pedals, collective = command.collective }\n"
+        "    end\n"
+    )
+}
+
+_HELD_OUTPUT_DRIVER = """
+pilot_args.pitch = 0.1
+pilot_args.collective = 0.2
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.0)
+local released_at = -1
+local function bad(i) __BAD__ end
+for i = 1, 100 do
+    poison_pitch = bad(i)
+    flight_control.run_flight_control(i * 0.04)
+    flight_control.push_flight_control_state(i * 0.04)
+    if released_at < 0 and sent_lines[#sent_lines]:find('"fc_mode":"off"', 1, true) then
+        released_at = i
+    end
+end
+print(released_at)
+print(sent_lines[#sent_lines])
+"""
+
+
+def _held_output_run(bad: str) -> tuple[int, str]:
+    lines = module._run(
+        _HELD_OUTPUT_DRIVER.replace("__BAD__", bad), patches=_HELD_OUTPUT_PATCH
+    )
+    return int(lines[0]), lines[1]
+
+
+def test_an_axis_held_for_a_non_finite_target_releases_the_take_within_about_a_second() -> (
+    None
+):
+    """U44 (`plans/flight-lift-vector/plan.md`, "Full law review decisions (2026-12-01)"):
+    held from frame 10 on, released once the hold passes `output_hold_release_s` (1.0 s,
+    25 frames), with its cause on the status line."""
+    released_at, status = _held_output_run("return i >= 10")
+    assert 10 + 25 <= released_at <= 10 + 27, released_at
+    assert module._field(status, "fc_mode") == "off", status
+    assert module._field(status, "fc_release_reason") == "output_hold", status
+
+
+def test_a_single_bad_frame_does_not_release_the_take() -> None:
+    released_at, status = _held_output_run("return i == 10")
+    assert released_at == -1, released_at
+    assert module._field(status, "fc_mode") == "active", status
+
+
+def test_a_hold_broken_by_one_good_frame_starts_counting_again() -> None:
+    """0.8 s held, one finite frame, 0.8 s held: never "more than about a second" in a row."""
+    released_at, status = _held_output_run(
+        "return (i >= 10 and i < 30) or (i >= 31 and i < 51)"
+    )
+    assert released_at == -1, released_at
+    assert module._field(status, "fc_mode") == "active", status
 
 
 #: R2 (re-review 2026-12-01, `review-2026-12-01-mode1-full-law.md`): the finding-7 tests
@@ -336,12 +409,26 @@ print(tostring(released))
         recomputed from a fresh measured read afterwards. Every later heading-error
         comparison against it is then a comparison against NaN, always false, so
         `fc_in_band_heading` can never report `true` again even once the measured heading
-        is restored to the exact value the goal was seeded from. (A sustained, not
-        take-only, NaN heading read instead corrupts the separate LV-0 estimator's own
-        Euler-rate/lambda computation identically whether this guard holds or not -- the
-        take-frame-only drive here isolates `read_measured`'s own guard from that confound.)
-        Red with the guard reverted (`fc_in_band_heading` stays `false`)."""
+        is restored to the exact value the goal was seeded from. Red with the guard reverted
+        (`fc_in_band_heading` stays `false`, and the pedal target is held non-finite, so
+        since U44 the take is released too).
+
+        The mock moves `Position` along `heading_rad`, so a NaN heading would leave the mock
+        position NaN for the rest of the run, and this file's profile flies the
+        position-source velocity: the pitch, roll and collective targets were then
+        non-finite for the whole take, held by the output stage and masked until U44
+        released on them. DCS does not do that, so the wrapper below moves the mock
+        position along a finite heading while `Heading` itself still reads NaN."""
         driver = """
+local _real_get_self_data = LoGetSelfData
+LoGetSelfData = function()
+    local heading = heading_rad
+    heading_rad = 0.0
+    local self_data = _real_get_self_data()
+    heading_rad = heading
+    if self_data ~= nil then self_data.Heading = heading end
+    return self_data
+end
 pilot_args.collective = 0.2
 heading_rad = 0.0 / 0.0
 ap_parked = false
@@ -358,6 +445,7 @@ flight_control.push_flight_control_state(t)
 print(sent_lines[#sent_lines])
 """
         lines = module._run(driver)
+        assert module._field(lines[0], "fc_mode") == "active", lines
         assert module._field(lines[0], "fc_in_band_heading") == "true", lines
 
     def test_the_roll_axis_answers_again_after_a_nan_tas_read(self) -> None:

@@ -4144,6 +4144,11 @@ local fc_last_frame_t = nil
 -- previous session's command must not seed a later rate limit).
 local fc_last_command = nil
 
+-- U44: seconds each axis has had a non-finite target in a row (live frames
+-- only), so a held output releases the take (`output_hold_axis`). Cleared
+-- at every take.
+local fc_output_hold_s = {}
+
 local function read_axis(seat, axis)
     local arg = SEAT_ARGS[seat][axis]
     return safe_call(function() return GetDevice(0):get_argument_value(arg) end)
@@ -4353,7 +4358,9 @@ end
 -- reasoning as `sight.lua`'s own `sight_flicker_parity`.
 -- A non-finite target holds the previous written value (none yet: the
 -- axis is not written): `law_clamp` passes NaN through, so it would
--- otherwise reach `LoSetCommand` (review 2026-12-01, finding 7).
+-- otherwise reach `LoSetCommand` (review 2026-12-01, finding 7). How long
+-- it has held is counted on live frames (`dt` given) and reset by the
+-- first finite target; a paused or take frame leaves the count alone.
 local function write_outputs(command, dt)
     fc_wobble_parity = not fc_wobble_parity
     local wobble_sign = 1.0
@@ -4363,7 +4370,15 @@ local function write_outputs(command, dt)
     for axis, enabled in pairs(FC_AXES_ENABLED) do
         local target = command[axis]
         local prev = fc_last_command and fc_last_command[axis]
-        if target ~= nil and not law_is_finite(target) then
+        local held = target ~= nil and not law_is_finite(target)
+        if dt ~= nil and dt > 0.0 then
+            if held then
+                fc_output_hold_s[axis] = (fc_output_hold_s[axis] or 0.0) + dt
+            else
+                fc_output_hold_s[axis] = nil
+            end
+        end
+        if held then
             target = prev
         end
         if target ~= nil then
@@ -4387,6 +4402,20 @@ local function write_outputs(command, dt)
         end
     end
     fc_last_command = new_last
+end
+
+-- U44 (2026-12-01, re-review R3), user: "agreed" -- an axis held for a
+-- non-finite target longer than `output_hold_release_s` releases the take,
+-- instead of holding it while the status reads "active". Returns the first
+-- such axis, or nil.
+local function output_hold_axis(profile)
+    local limit = law_profile_num(profile.output_hold_release_s, 1.0)
+    for axis, held_s in pairs(fc_output_hold_s) do
+        if held_s > limit then
+            return axis
+        end
+    end
+    return nil
 end
 
 -- Current telemetry, gathered once per active frame and handed to
@@ -5708,6 +5737,22 @@ local function trace_write_bias()
     return table.concat(parts, " ")
 end
 
+-- Lua's own self-release mid-take, with its cause on the status line
+-- (`fc_release_reason`; `flight_desired`'s `derive_cause` turns it into
+-- `fd_mode_cause`, on which body-layer speaks "You have controls!").
+-- Shared by the envelope check and the held-output check (U44).
+local function release_take(reason)
+    fc_mode = "off"
+    fc_captured = {}
+    fc_release_reason = reason
+    fc_refuse_cause = nil
+    fc_law = nil
+    fc_law_last_update_t = nil
+    fc_law_deferred_last_frame = false
+    fc_last_command = nil
+    fc_output_hold_s = {}
+end
+
 -- The output half of an "active" frame -- shared by the ordinary
 -- per-frame path below and by a fresh take/unpark-take transition,
 -- which must write from the very first frame it is active ("the output
@@ -5811,17 +5856,11 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
     end
     local ok, reason = check_envelope(t, measured)
     if not ok then
-        fc_mode = "off"
-        fc_captured = {}
-        fc_release_reason = reason
-        fc_refuse_cause = nil
-        fc_law = nil
-        fc_law_last_update_t = nil
-        fc_law_deferred_last_frame = false
-        fc_last_command = nil
+        release_take(reason)
         return
     end
     if just_took then
+        fc_output_hold_s = {}
         local command = {
             pitch = axis_command(fc_captured, "pitch"),
             roll = axis_command(fc_captured, "roll"),
@@ -5910,6 +5949,9 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
     -- (never a literally frozen axis value).
     if not fc_est.primed then
         write_outputs(command_for(law_outputs(fc_law, measured, flight_profile.ACTIVE), t, dt, true), dt)
+        if output_hold_axis(flight_profile.ACTIVE) ~= nil then
+            release_take("output_hold")
+        end
         return
     end
     -- BL-16 lift-vector law, Stage LV-1 fix (review-lv1.md, required
@@ -6009,6 +6051,9 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         end
     end
     write_outputs(command_for(law_outputs(fc_law, measured, flight_profile.ACTIVE), t, dt, true), dt)
+    if output_hold_axis(flight_profile.ACTIVE) ~= nil then
+        release_take("output_hold")
+    end
 end
 
 -- Every frame, from `LuaExportBeforeNextFrame` (Decision 23).

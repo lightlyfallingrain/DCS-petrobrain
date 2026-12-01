@@ -470,6 +470,22 @@ print(sent_lines[#sent_lines])
         lines = _run(driver)
         assert _field(lines[0], "fd_mode_cause") == "envelope"
 
+    def test_m1_to_off_on_a_held_output_reports_the_cause(self) -> None:
+        """U44: a take released for a held output reports `output_hold`, not the silent
+        `release`, so body-layer speaks "You have controls!"."""
+        driver = """
+fc_mode_value = "active"
+flight_desired.tick(0.0)
+
+fc_mode_value = "off"
+fc_release_reason = "output_hold"
+flight_desired.tick(0.1)
+flight_desired.push_flight_desired_state(0.1)
+print(sent_lines[#sent_lines])
+"""
+        lines = _run(driver)
+        assert _field(lines[0], "fd_mode_cause") == "output_hold"
+
     def test_m2_to_off_refused_reports_unpark_refused(self) -> None:
         driver = """
 ap_parked = true

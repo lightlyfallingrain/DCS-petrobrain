@@ -411,7 +411,8 @@ local function derive_mode()
 end
 
 -- Best-effort cause vocabulary (section 2): `take`/`release`/`park`/
--- `unpark`/`unpark_refused`/`unpark_unarmed`/`envelope`/`nan`/`dead`.
+-- `unpark`/`unpark_refused`/`unpark_unarmed`/`envelope`/`nan`/`dead`/
+-- `output_hold` (U44: an axis held for a non-finite target).
 local function derive_cause(prev_mode, new_mode)
     if new_mode == "off" then
         local info = nil
@@ -420,7 +421,9 @@ local function derive_cause(prev_mode, new_mode)
         end
         local release_reason = type(info) == "table" and info.release_reason or nil
         local refuse_cause = type(info) == "table" and info.refuse_cause or nil
-        if release_reason == "envelope" or release_reason == "nan" or release_reason == "dead" then
+        if release_reason == "envelope" or release_reason == "nan" or release_reason == "dead"
+            or release_reason == "output_hold"
+        then
             return release_reason
         end
         if prev_mode == "m2" then

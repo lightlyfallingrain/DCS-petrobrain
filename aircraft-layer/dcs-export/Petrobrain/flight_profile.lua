@@ -786,6 +786,13 @@ M.PROFILES["Mi-24P"] = {
     write_bias_tau_s = 3.0,       -- learning time constant
     write_bias_settle_s = 1.0,    -- write steady this long before learning (pedal 98% settled, M0-B)
     write_bias_settle_band = 0.02, -- "steady" = within this of where it settled
+    -- An axis whose law target has been non-finite this long, s, in a
+    -- row (the write holds its last value meanwhile) hands the controls
+    -- back, cause `output_hold` (U44, user 2026-12-01: "agreed" to the
+    -- re-review's "about a second"). First cut: no known path reaches
+    -- it, so no flight sets the number. Shorter releases on a glitch,
+    -- longer flies a frozen axis while the status says active.
+    output_hold_release_s = 1.0,
 
     -- Below this residual turn rate (deg/s), a turn-mode roll-out
     -- counts as "settled" and the law switches internally to heading

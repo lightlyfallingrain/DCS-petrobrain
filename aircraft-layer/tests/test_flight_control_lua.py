@@ -372,6 +372,7 @@ flight_profile = {
         routine_descent_rate_mps = 1000.0,
         routine_descent_rate_max_mps = 1000.0,
         routine_descent_full_ias_kmh = 0.0,
+        output_hold_release_s = 1.0,
         k_sink_ceiling = 0.0,
         routine_collective_min = -1.0,
         routine_climb_rate_mps = 1000.0,
