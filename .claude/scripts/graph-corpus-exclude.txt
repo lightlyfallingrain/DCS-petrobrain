@@ -1,0 +1,52 @@
+# Files kept out of the knowledge-graph corpus, one repo-relative path per line.
+# Read by graph-corpus-files.sh. Blank lines and lines starting with '#' are ignored.
+#
+# 2026-12-01, post-BL-16-merge rebuild (user direction: "Is it possible to determine what
+# parts caused the API errors and mark them so that they are not attempted again?").
+# Two extraction subagents were stopped by the model's safety filter
+# ("safeguards flagged this message", [general_harms]; request ids
+# req_011ChbbQp6VTTkhZ6kiCn9LH and req_011ChbbRsj3QTiTr8gKUJvqX). The filter names the
+# agent, not the file, and narrowing it further would mean deliberately re-sending these
+# files in smaller batches until it trips again -- not done. So every file of both stopped
+# chunks is listed. To re-admit one, delete its line; the next /graph-refresh extracts it.
+# Petrobrain is a hobby add-on for the DCS World video game; these are its flight-test
+# cards, sortie feedback and the wingman-AI roadmap.
+
+# Stopped chunk A (20 files)
+docs/acceptance/2026-11-27-mode2-recovery-feedback.md
+docs/acceptance/2026-11-27-sortie-feedback.md
+docs/acceptance/2026-11-28-bl16-lowspeed-yaw-card.md
+docs/acceptance/2026-11-28-bl16-lv2-rework-card.md
+docs/acceptance/2026-11-28-bl16-lv3-card.md
+docs/acceptance/2026-11-28-bl16-m3-card.md
+docs/acceptance/2026-11-28-pedal-stops-probe-card.md
+docs/acceptance/2026-11-28-sortie-feedback.md
+docs/acceptance/2026-11-29-bl16-refly-card.md
+docs/acceptance/2026-11-29-sortie-feedback.md
+docs/acceptance/2026-11-30-bl16-fly-like-pilot-card.md
+docs/acceptance/2026-11-30-bl16-refly-card.md
+docs/acceptance/2026-11-30-bl16-s11-fixes-card.md
+docs/acceptance/2026-11-30-sortie-feedback.md
+docs/acceptance/2026-12-01-bl16-s12-design-card.md
+docs/acceptance/2026-12-01-bl16-s12-safety-card.md
+docs/acceptance/2026-12-01-bl16-s15-card.md
+docs/concept/wingbrain.md
+launcher/CLAUDE.md
+mission-interpreter/research/2026-11-25-mission-date-and-start-time-for-light-level.md
+
+# Stopped chunk B (15 files)
+wingbrain/ROADMAP/WB-1.md
+wingbrain/ROADMAP/WB-10.md
+wingbrain/ROADMAP/WB-11.md
+wingbrain/ROADMAP/WB-12.md
+wingbrain/ROADMAP/WB-2.md
+wingbrain/ROADMAP/WB-3.md
+wingbrain/ROADMAP/WB-4.md
+wingbrain/ROADMAP/WB-5.md
+wingbrain/ROADMAP/WB-6.md
+wingbrain/ROADMAP/WB-7.md
+wingbrain/ROADMAP/WB-8.md
+wingbrain/ROADMAP/WB-9.md
+wingbrain/ROADMAP/WB-B1.md
+wingbrain/ROADMAP/WB-B2.md
+wingbrain/ROADMAP/wingbrain-roadmap.md
