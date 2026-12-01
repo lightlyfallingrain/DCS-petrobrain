@@ -56,3 +56,26 @@
   not introduced by the deletion — a reminder that removing a limit written for one purpose can
   quietly remove a side-effect the system was depending on for another (BL-16 mode-1 batch,
   `plan.md`'s own Risks, `implementation.md` Departure 3).
+
+- **`type(x) == "number"` is not a finite guard in Lua — `type(0/0) == "number"` is true.** A
+  raw-read gate written as a type check lets NaN and +-inf straight through; the real guard is
+  `x == x` (false only for NaN) plus a magnitude/range check for +-inf (`law_is_finite`). Thirteen
+  of mode 1's DCS telemetry reads carried the type-only version until a dedicated fix pass, each
+  able to put a stick hard over on a single bad frame (BL-16, `read_estimator_raw`,
+  `review-2026-12-01-qb-finite-reads.md`).
+
+- **`math.max`/`math.min` do not sanitize NaN away in Lua 5.1 — a NaN argument passes through
+  unchanged rather than being out-ranked.** Code clamping a computed value with
+  `math.max(x, 0.0)`, expecting "at worst zero," still returns NaN when `x` is NaN; the working
+  fix is a comparison, not a library call (`return rise > 0.0 and rise or 0.0`), wherever a NaN
+  input must become a safe default rather than propagate (BL-16 `law_terrain_rise_rate`,
+  `security-batch-2026-12-01-predod.md`).
+
+- **Comparing two quantities each clamped to a different cap can silently hide which one should
+  have won.** A terrain-vs-routine climb comparison picked the routine side even when terrain
+  demanded more, because only the routine side had already passed through the unscheduled accel
+  cap at the point of comparison — the protective branch's real advantage was masked by its own,
+  later clamp. The fix is to put both sides through the *same* cap before comparing
+  (`clamp(clamp(x, routine), cap) == clamp(x, cap)` is the identity that makes this safe) — a
+  general shape for any "which protective branch wins" comparison (BL-16 sortie-14 terrain-trigger
+  fix, `review-2026-12-01-s14-design-pass.md`).
