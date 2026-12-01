@@ -6,7 +6,7 @@ Published card (sortie 14): https://claude.ai/artifact/6xnoFn2Ud4N6PtXSwTWCnG (v
 source. Flown after the full Fable law review (`plans/flight-lift-vector/review-2026-12-01-mode1-full-law.md`)
 and its fix round.
 
-**Branch:** `feature/bl16-lift-vector-law`, tip `ac49c818` or later.
+**Branch:** `feature/bl16-lift-vector-law`, tip `277c9141` or later (card version 2: adds U42–U44).
 `git checkout feature/bl16-lift-vector-law && git pull`. Redeploy as usual. Restart DCS, the
 collector and body-layer. Both debug flags on. Air start, straight and level. SAU per the built
 M4 sequence.
@@ -22,7 +22,11 @@ M4 sequence.
   the goal that recovers.
 - **Block E changed (finding 3):** one nose-up movement to ~12° on 250 → 150, no second hump;
   150 → 250 nose down ~13°. Below ~80 km/h speed changes start gentler.
-- Slowing through 50 km/h in a descent: a step in sink limit 8 → 4 m/s (Q2, pending).
+- **U42:** the collective hold-back for "pedal at its stop" acts only below 60 km/h. Still take over
+  if he sinks above 60 km/h and the collective won't come up.
+- **U43:** the sink limit ramps 8 m/s at 80 km/h → 4 m/s at 50 km/h; no step when slowing in a descent.
+- **U44:** a control value bad for over 1 s hands back with "You have controls!". Report any
+  unexpected hand-back.
 
 **What changed** (plan `plans/flight-lift-vector/plan.md`, "Sortie 12 design batch"):
 - **Descent and climb rate (item 1):** routine sink about 8 m/s, never past 10. Routine climb about
