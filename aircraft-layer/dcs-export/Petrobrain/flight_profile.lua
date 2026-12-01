@@ -113,7 +113,10 @@ M.PROFILES["Mi-24P"] = {
     -- (2026-12-01, sortie 14, user: "as recommeded"): level at 150-200
     -- km/h the aircraft delivered about 1.3 m/s^2 near full collective,
     -- and 1.9-2.0 held the nose at -11 to -15 deg. It caps the
-    -- deceleration too.
+    -- deceleration too. Role: this cap sets how fast the asked-for
+    -- acceleration builds and how it approaches the target speed; the wire
+    -- `max_accel_mps2` (body-layer `MAX_ACCEL_MPS2`) is the acceleration
+    -- ceiling itself and dominates. Same figure by convention, not enforced.
     speed_accel_cap_mps2 = 1.4,
 
     -- Feedback gains (`a_u,d = w_ref_dot + k_w*(w_ref-w) + k_h*(h_ref-h)`,
@@ -1028,12 +1031,14 @@ M.PROFILES["Mi-24P"] = {
     -- The first knob if the nose nods in a power-limited climb.
     routine_balance_min_span_mps = 4.0,
     -- Sortie 14 fix 2 (U46, user 2026-12-01: "as recommeded"): the
-    -- collective position, 0-1, from which the share above starts to
+    -- collective position as `u_c` (arg 1102, -1 lever down .. +1 lever
+    -- up; 0.8 is about 90 % lever) from which the share above starts to
     -- ease in, reaching it in full on the stop. Lower is smoother and
     -- slower to speed; 1.0 is the old on/off switch at the stop, which
     -- cycled the nose about every 5 s in a level acceleration (s14b).
     -- Source: the pilot "climbed 8.5-10.5 m/s at about 200 km/h with the
-    -- collective at 0.8-0.9, not on the stop" (plan, item 2). First cut;
+    -- collective at 0.8-0.9, not on the stop" (plan, item 2; that figure
+    -- is `u_c`, sortie-10 climb at +0.93). First cut;
     -- range 0.5-0.95, the law holds it to 0.5 and above.
     routine_power_soft_collective = 0.8,
 
@@ -1052,10 +1057,13 @@ M.PROFILES["Mi-24P"] = {
     stick_ff_oppose_err_deg = 2.0,
     -- How fast the asked-for acceleration may swing toward LESS
     -- acceleration (nose coming up), m/s^3; toward more (nose going down)
-    -- keeps `goal_jerk_edge_mps3`. 1.5 brings a 1.9 m/s^2 deceleration in
-    -- over ~1.3 s, the 1.4 cap of U47 in ~0.9 s (it took 0.4 s on sortie
-    -- 12); the pilot's pitch changes
-    -- take seconds (research note section 7). U36; range 1-5, 5 = off.
+    -- keeps `goal_jerk_edge_mps3`. 1.5 brought a 1.9 m/s^2 deceleration in
+    -- over ~1.3 s (it took 0.4 s on sortie 12); the pilot's pitch changes
+    -- take seconds (research note section 7). U36. Since U47 the
+    -- reference's own jerk is bounded by `speed_accel_cap_mps2` (1.4), so
+    -- at the shipped values this limit does not bind: only a value below
+    -- about 1.4 acts (review-2026-12-01-s14-fix2, defect 1). Range 0.3-5,
+    -- any value at or above `speed_accel_cap_mps2` = off.
     goal_jerk_nose_up_mps3 = 1.5,
     -- A real integral on the speed error (IAS above hover speed), deg/s
     -- of nose trim per m/s: about 10 s against the proportional term's

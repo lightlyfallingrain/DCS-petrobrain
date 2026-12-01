@@ -144,9 +144,10 @@ MAX_TURN_BANK_DEG: Final[float] = tuning.real(
 #: the aircraft delivered about 1.3 m/s^2 with the collective at or near
 #: its stop and lost 12 m, and 2.0 put the nose at -11 to -15 deg
 #: (`plans/flight-lift-vector/debug-2026-12-01-s14.md`, observation 2).
-#: `Export.lua`'s own `speed_accel_cap_mps2` (`flight_profile.lua`) moves
-#: with this one, to the same figure, so this wire ceiling never clamps
-#: below it.
+#: This is the acceleration and deceleration ceiling the law obeys, so it
+#: sets how hard Petrovich speeds up or slows down; a `tuning.toml` value
+#: overrides it. `Export.lua`'s `speed_accel_cap_mps2` (`flight_profile.lua`)
+#: only shapes how that acceleration builds; kept at the same figure.
 MAX_ACCEL_MPS2: Final[float] = tuning.real(
     "belief.flight_control.MAX_ACCEL_MPS2",
     1.4,

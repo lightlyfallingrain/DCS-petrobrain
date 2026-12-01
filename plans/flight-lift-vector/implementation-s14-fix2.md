@@ -12,9 +12,9 @@ base `5c0d7434`. `plan.md` not edited (an architect records U46/U47 there in par
 
 | commit | item |
 |---|---|
-| `73d91624` | U46: the power share eases in from collective 0.8 |
-| `a87f236a` | U47: routine acceleration 2.0 → 1.4 m/s² (body-layer and the law) |
-| `3bcb3da9` | review follow-ups: every-bind 3b test, records and comments corrected |
+| `c0f920e5` | U46: the power share eases in from collective 0.8 |
+| `c71c1367` | U47: routine acceleration 2.0 → 1.4 m/s² (body-layer and the law) |
+| `749e73e9` | review follow-ups: every-bind 3b test, records and comments corrected |
 
 **U46.** `law_power_balance(power_frac, …)` takes a fraction instead of the `power_limited` flag:
 `1 − power_frac × (1 − balance)`, where `balance` is the item-2 share as before. At `power_frac` 1
@@ -99,7 +99,7 @@ from about +25 m to about +10 m, and it takes about 4.5 s longer.
 
 **Re-recorded:** `_BL_B147_GOLDEN_LINES` (shipped profile) at U47 only. It first diverges at
 sample 8, the speed change. No keys were added or removed. The 45 changed keys are listed in the
-`a87f236a` commit message. No off-switch digest changed: they all run on the hand profile.
+`c71c1367` commit message. No off-switch digest changed: they all run on the hand profile.
 
 ### Checks
 
