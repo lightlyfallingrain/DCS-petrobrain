@@ -7234,3 +7234,267 @@ becomes flyable without a second mechanism.
 **Answers (user, 2026-12-01):** *"OK for U48-50. Go ahead and build."* U48 yes at 5 %, U49 track
 only (±100 m), U50 yes; the diagrams are approved as drawn. All three are the recommendations, so
 the plan stands unchanged and stage 4 (U48) is built.
+
+### Amendment: terrain trigger against the early climb (2026-12-01)
+
+Petrobrain is a hobby add-on for the DCS World video game; this is the simulated Mi-24P's mode 1
+flight-control law in that game. Design only: no law code was changed. Source: the re-review's
+new required fix 1 (`review-2026-12-01-s14-design-pass.md`, "Re-review (fix round)"). Every number
+is from scratch copies of the law at `32daeccd` on the toy plant (`_S12_PLANT_LUA`, shipped
+profile, 200 km/h unless stated). The toy plant shows direction and rough size only.
+
+**Goal.** Terrain protection binds whenever the ground ahead needs a climb and the routine law
+would fall short of it, however hard the routine law is already pulling.
+
+#### The cause, confirmed
+
+- The trigger (`flight_control.lua:2251`) compares the terrain demand and the routine demand after
+  clamping both to `alt_accel_cap` (1.0 m/s²). Once the routine side is at or over +1.0 the strict
+  `>` cannot fire.
+- `w_tf`'s slew puts the routine side there for its whole ramp. Measured on the reviewer's case
+  ("altitude 50", slope 0.5, 100 m ridge first seen at 300 m): 131 steps (4.4 s) with the ground
+  asking for more climb rate than the reference had and protection off. All 131 were steps on
+  which `w_tf` was rising.
+- In that time the reference gained 1.6 m/s in the first second and took 4.8 s to reach 10 m/s.
+  Protection gives 5 m/s² and 12 m/s.
+- **The same lockout exists without `w_tf`, and is older than this pass.** A commanded climb pins
+  the shaper's own demand on the cap for as long as the goal is far above, and the routine band
+  then holds the reference at 8 m/s. A ridge that needs more than 8 m/s gets no protection for the
+  rest of the climb. The base `54df7caa` shows it: 75–716 locked steps in every case of the
+  table's second block. So the fault is in the comparison, and `w_tf` is one of two things that
+  reach it.
+
+#### The U21-revised flat-ground test
+
+`TestU21RevisedGroundOnlyTerrainGate::test_flat_terrain_with_a_developed_sink_produces_no_terrain_demand`.
+
+- **The requirement is real.** `docs/acceptance/2026-11-29-sortie-feedback.md`: *"In the last
+  flight, no terrain avoidance was needed"*, recorded there as "Flat terrain must produce no
+  terrain demand". Plan U21 revised: ground avoidance is a pure terrain-elevation test.
+- **Its `terrain_binding is False` line holds by the same saturation.** The fixture seeds `w_ref`
+  at −8 m/s. The 0.5 m irregularity 900 m ahead gives `w_floor` = −3.04 m/s, a bound on the
+  descent. The reference is below it, so the terrain side asks for +5 m/s². It does not bind only
+  because the shaper is already arresting at the cap (+1.0 against +1.0). This is the same on the
+  base, where no `w_tf` exists. The reviewer's slew patch took 1.0 off the right side, and the
+  line failed.
+- **Its other line is the real catch**: `w_floor ≤ 0`, the ground does not ask for a climb. The
+  test's own docstring says so.
+- **In the shipped profile the requirement is met for real, by U38.** Relief under 10 % of the
+  floor clearance (5 m) gives no `w_floor` at all. Measured: relief 0.5 m and 4.9 m, sinks 3, 5
+  and 8 m/s, `w_floor` nil and no bind. The test's hand profile has U38 off.
+- **This amendment leaves the descent-bound side (`w_floor ≤ 0`) exactly as it is**, so the test
+  passes unchanged and for the same reason as today. That side has its own gap (Risks).
+
+#### The design
+
+One added condition on the trigger. No new state, no new constant, no new branch.
+
+```
+bind  =  capped(terrain) > capped(routine)                      -- today's test, kept as it is
+      or (w_floor > 0  and  w_floor > min(w_ref + a_ref_final × dt, w_hi))   -- new
+```
+
+- `w_floor > 0`: some ground ahead, plus the floor clearance, stands above the aircraft's present
+  altitude. He must climb. This is a pure terrain-elevation fact (U21 revised), and it never reads
+  the goal.
+- `min(w_ref + a_ref_final × dt, w_hi)`: the rate the routine reference would have at the end of
+  this step. `a_ref_final` is the routine demand with `w_tf`'s slew in it (and floor protection's
+  demand, if that bound). `w_hi` is the top of the routine band, already computed in
+  `law_altitude_shaper`.
+- So the new clause reads: the ground needs a climb rate that the routine law will not have by
+  the end of this step. That is "routine is short", measured as a rate. It no longer depends on
+  how hard routine is pulling.
+- The installed demand is unchanged: `max(a_ref_final, a_ref_terrain)`, held to
+  `protective_accel_cap_mps2`, with the reference held to `protective_w_cap_mps`. The branch still
+  only raises. Limits stay last.
+- The `w_hi` term matters. Without it (variant A in the table) protection lets go the moment the
+  reference catches `w_floor`, the routine band then drops the reference back to 8 m/s, and
+  protection binds again: 36–126 on/off edges in one commanded climb, against 2–6 with it.
+- "A goal is not terrain" and "flat ground needs no avoidance" hold: the clause needs
+  `w_floor > 0`, which a goal step or a sink over level ground cannot produce.
+
+```mermaid
+flowchart TD
+  A["w_floor from the ground ahead<br/>(unchanged)"] --> B{"today's test:<br/>capped terrain demand ><br/>capped routine demand?"}
+  B -- yes --> BIND["TERRAIN protection binds<br/>demand = max(routine, terrain)<br/>caps 5 m/s² and 12 m/s (unchanged)"]
+  B -- no --> C{"NEW: ground needs a climb (w_floor > 0)<br/>and routine's rate after this step,<br/>inside its band, is below w_floor?"}
+  C -- yes --> BIND
+  C -- no --> R["routine demand stands"]
+  BIND --> L["LIMITS, always last"]
+  R --> L
+```
+
+**Rejected.**
+
+- The slew patch (take `w_tf`'s slew off the right side). It fails the flat-ground test and two
+  off-value digests, still leaves 15–45 locked steps at a 200–300 m reveal, and does nothing for
+  the commanded-climb case.
+- The same clause without `w_floor > 0` (variant B). It fails the flat-ground test: it turns a
+  descent bound over level ground into a 5 m/s² demand.
+- Dropping the clamps from today's test. It changes the descent side too, for no measured gain.
+
+#### Measured, before and after
+
+Lowest AGL / steps locked out / protection on-off edges. "Locked" is a step where the ground asked
+for more acceleration than the reference got and `terrain_binding` was false.
+
+| case | base `54df7caa` | tip `32daeccd` | design |
+|---|---|---|---|
+| **Late ridge**, "altitude 50", slope 0.5, 100 m, seen at 300 m | 23.9 / 0 / 2 | **18.6 / 131 / 4** | **23.9 / 0 / 2** |
+| same, slope 0.7 | 10.9 / 0 / 2 | 9.8 / 124 / 4 | 10.9 / 0 / 2 |
+| same, slope 0.5, seen at 200 m | 1.5 / 0 / 2 | −2.8 / 170 / 4 | 1.5 / 0 / 2 |
+| same, slope 0.5, seen at 400 m | 46.8 / 0 / 6 | 46.8 / 0 / 6 | 46.7 / 0 / 2 |
+| "altitude 100", slope 0.5, seen at 300 m | 60.2 / 0 / 14 | 63.8 / 131 / 16 | 59.9 / 0 / 4 |
+| "altitude 100", slope 0.7, seen at 300 m | 56.8 / 0 / 10 | 59.0 / 120 / 12 | 56.0 / 0 / 2 |
+| 250 km/h, "altitude 50", slope 0.5, seen at 300 m | −6.7 / 0 / 2 | −7.7 / 164 / 4 | −6.7 / 0 / 2 |
+| descent 200 → 50 onto a 60 m ridge seen at 300 m | 42.4 / 0 / 4 | 32.6 / 130 / 2 | 42.4 / 0 / 2 |
+| **Commanded climb** 50 → 250, 300 m ridge, slope 0.5, goal given 800 m before it | 27.4 / 716 / 10 | **20.9 / 750 / 2** | **83.1 / 0 / 6** |
+| same, slope 0.7 | 21.9 / 546 / 6 | **3.7 / 660 / 2** | **68.9 / 0 / 2** |
+| same, slope 0.7, goal given 300 m before | 64.3 / 75 / 16 | 42.3 / 362 / 2 | 67.7 / 0 / 2 |
+| climb 100 → 400, slope 0.7, goal given 800 m before | 43.9 / 657 / 2 | 37.0 / 659 / 2 | 91.3 / 0 / 6 |
+| straight flight, full grid, 8 ridges (slope 0.3–1.0) | 0 locked | 0–2 locked | 0 locked, lowest AGL within about 3 m of the tip |
+| commanded climb 50 → 150 over a 6 m bump (4 start points) | — | 0 locked | identical to the tip |
+
+- After the reveal the reference now gains 5.2 m/s in the first second and reaches 10 m/s in 2.0 s
+  (tip: 1.6 m/s and 4.8 s).
+- **The late-ridge cases come back to the base's figures. They do not get better than the base.**
+  A ridge seen at 200 m at "altitude 50" still touches the ground in the toy plant, on base, tip
+  and design alike: the collective is on its stop, so it is the plant's power that decides. Only a
+  flight can size that.
+- The commanded-climb rows are a gain over the base, not a restoration.
+- Negative AGL is the toy plant flying through its own ground. Read it as "hit".
+
+#### Other protective triggers
+
+Checked every comparison that decides a protective or controllability branch on the vertical
+axis, and searched the file for any other clamp-against-clamp test (there is one, this one).
+
+| trigger | reads | can a routine term saturate it? |
+|---|---|---|
+| terrain protection | capped terrain demand against capped routine demand | **Yes**: `w_tf`'s slew, and the shaper's own demand in a commanded climb. Fixed here for a climb need. |
+| terrain protection after floor protection bound | the same test, routine side now holding the floor's demand (up to 5 m/s²) | Yes, the same way: a floor demand ≥ 1.0 hid a larger terrain demand. The new clause covers it. |
+| floor protection | measured sink and measured height against the arrest line | No. It reads no demand. |
+| break floor and release fraction | measured height and sink | No. |
+| sink wall, power governor | measured sink, collective position, last step's shortfall | No. |
+| pedal ease | "collective still wants a climb" (`a_ref_h > 0`), pedal near its stop, under 60 km/h | No lockout. `w_tf`'s slew makes `a_ref_h > 0` true, so the ease can now start from a terrain-following climb. That is rank 1 over routine, and it never runs while terrain or floor protection binds. With this fix, terrain protection binds first when the ground needs it. |
+| low-speed "speed up, no height" | the same `a_ref_h > 0` | No lockout; same note. |
+| commanded-climb pedal scale | plain shaper and `climb_commanded` | No trigger. It scales `w_tf`'s slew too, which is routine. |
+| heading and pedal channel | no demand-against-demand comparison | No. |
+
+#### New constants
+
+None. The clause reads `w_floor`, `state.w_ref`, `a_ref_final`, `dt` and `w_hi`, all in scope.
+Step 3a: `alt_accel_cap`, `alt_accel_cap_routine`, `protective_accel_cap_mps2`,
+`protective_w_cap_mps`, `routine_climb_rate_mps` (through `w_hi`) and `terrain_tau_min_s` already
+govern this; nothing new is needed.
+
+#### Off values
+
+- **Every off-value digest and the BL-B147 golden stay bit-exact. Nothing re-records.** Measured:
+  the full aircraft-layer suite on the scratch copy with the clause is 1687 passed, 1 xfailed, the
+  same as the tip, with no test edited.
+- The clause has no switch of its own. It is a correction to a protective trigger, and a switch
+  would be a way to turn protection's rank off.
+- `terrain_follow_window_s = 0` still removes the routine early climb. It does not remove the new
+  clause, which also serves the commanded-climb case.
+
+#### Tests and their bounds
+
+All on the toy plant, shipped profile, in `test_flight_control_law_s14_2026_12_01.py`.
+
+1. **Late reveal (new; red on the tip).** "Altitude 50", 200 km/h, ridge at 1500 m, slope 0.5,
+   100 m high; the grid reads flat until the ridge is 300 m ahead (the reviewer's probe shape).
+   - On no step is `dbg_terrain_w_floor > 0`, above the new `w_ref`, with `terrain_binding` false.
+     Tip: 131 such steps. Design: 0.
+   - `w_tf` rises on at least 100 of the steps after the reveal, so the scenario does exercise the
+     slew (measured 133).
+   - `w_ref` is at least 4 m/s one second after the reveal and at least 9 m/s two seconds after
+     (measured 5.2 and 10.2; tip 1.6 and 3.2).
+   - Lowest AGL at least 22 m (measured 23.9, the base's figure; tip 18.6).
+2. **Commanded climb toward a ridge (new; red on the tip and on the base).** "Altitude 50",
+   ridge slope 0.7, 300 m high at 1500 m, full grid, "altitude 250" given at 700 m.
+   - Lowest AGL at least 50 m (measured 68.9; tip 3.7; base 21.9).
+   - At most 10 `terrain_binding` edges (measured 2). This is the guard on the `w_hi` term: with
+     it removed the count is 74.
+3. **Flat ground, shipped profile (new; green on the tip, a guard).** One step at 100 m over a
+   grid with 0.5 m and 4.9 m of relief, sinks 3, 5 and 8 m/s: `dbg_terrain_w_floor` is nil
+   and `terrain_binding` false. This is the user's "flat terrain, no demand" resting on U38, not
+   on the cap.
+4. **The existing flat-ground test stays as written and stays green.** It is the guard on
+   `w_floor > 0`: with that removed it fails (variant B). Its docstring gains two lines saying
+   which of its assertions rests on what.
+5. **A goal is not terrain: no new test.**
+   `test_flat_terrain_with_an_altitude_goal_step_produces_no_terrain_demand` covers it and stays
+   green unedited: `w_floor` is negative there, so the clause is not reached.
+6. **Must stay green with no edit:** every digest and the golden; the eight straight-line ridges;
+   `test_a_genuine_upslope_raises_w_tf_within_the_band_never_the_protective_branch`;
+   `test_a_real_ridge_the_routine_climb_cannot_clear_engages_protection_within_the_sane_caps`;
+   every `TestLV2ReworkRealAircraftNeverCrossesTheFloor` case; the gust tests, including the strict
+   xfail.
+
+#### Lua locals budget
+
+No new local anywhere. Measured on the scratch copy (`luac5.1 -l -l`): main chunk 169 of 200,
+`law_altitude_shaper` 73, both the same as the tip. The `GETGLOBAL` list is unchanged.
+
+#### Non-finite inputs
+
+No new boundary value. A non-finite `w_floor`, `w_ref` or `a_ref_final` makes the new comparison
+false, which is today's trigger. `+inf` for `w_floor` binds, as it does today, and the demand and
+the reference are held to the protective caps. The implementer confirms `w_hi` is finite on every
+path out of `law_routine_rate_band`; if it can be NaN, the clause uses the unbanded rate.
+
+#### Implementation
+
+One stage: the clause, its comment (what it guards, and why `w_hi` is in it), the tests above,
+and the Cause-A comment at `:2241` corrected. That comment says "a routine demand alone can never
+set it off"; this stays true, and it should now also say that a routine demand can no longer hold
+it off. Then the reviewer's late-reveal probe once more. One performance and one security pass
+with the batch it ships in.
+
+#### Risks
+
+- **Toy plant only.** Direction and rough size. The late-ridge outcome is set mostly by the
+  plant's collective authority.
+- **More protective time in a commanded climb toward a real ridge.** Protection now holds through
+  that climb (about 930 of 1800 steps in the 50 → 250 case, against 370). While it binds, `h_ref`
+  follows the measured height, the routine band and the routine collective floor are off, and the
+  vertical feed-forward follower is re-based. All of that is existing bind behaviour. After the
+  ridge the climb to the goal resumes from the measured height; the toy plant ends 6–11 m above
+  250 at 60 s.
+- **A short protective kick at the start of a commanded climb near real relief.** If `w_floor` is
+  a little above the reference when a climb is commanded, protection binds for the one or two
+  steps routine would have needed anyway. Not seen in the 6 m bump cases (identical to the tip).
+  Bounded by 5 m/s² for two steps.
+- **The descent-bound side is not fixed here.** With `w_floor ≤ 0` the old capped test still
+  decides, and two things follow, both on the base as well:
+  - A real ridge below the aircraft, met while the shaper is already braking at the cap, gets the
+    routine 2 m/s² until the ridge stands above him. Then the new clause takes over. In the one
+    case probed (descent 200 → 50 onto a 60 m ridge seen at 300 m) the design is back at the
+    base's 42.4 m.
+  - Ground that is nearly flat but over U38's 5 m binds protection on a routine descent that
+    needs none: a 6 m step 1500 m ahead held protection on for 19 s of a 300 → 100 descent and
+    made it 6 s slower (33 s against 27 s to reach 110 m). A 4 m step: none. This is "a need must
+    be real" not fully met for descents. It wants its own design (the bound is a constant-rate
+    line to the farthest point), and its own backlog entry.
+- **The braking ceiling is not in the clause.** Near the goal the ceiling can hold the routine
+  reference under `w_floor` for one step before the old test binds. One step, as today.
+- **Out of scope, unchanged:** the post-gust overshoot at "altitude 50" (review fix 1 (ii)). Over
+  flat ground `w_floor` is nil and the clause is never reached; the gust tests and the strict
+  xfail are unchanged.
+
+#### Second-order effect
+
+A low-level route (`[[BL-B143]]`) turns toward ground it has not seen and gives altitude changes
+on the way. Both are the cases this clause covers, so route flying no longer depends on the
+terrain being seen before the climb starts.
+
+#### Decisions Requiring User Input
+
+None. The design follows the rank order already decided ("sane values, always", 2026-11-29) and
+changes no behaviour the user has ruled on. Two things for the user to know, not to decide:
+
+- The fix also closes a lockout that is older than this pass (a commanded climb toward a ridge).
+  It is the same one condition, so it adds no work.
+- The slowed descent over nearly flat ground (Risks) is a separate small defect. It is not needed
+  for the next flight.
