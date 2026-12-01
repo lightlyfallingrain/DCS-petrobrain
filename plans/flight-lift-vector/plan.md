@@ -6765,3 +6765,21 @@ recommended."* So:
 - **U41: Fly items 1–5 and item 6 on one card?** — recommend: one card, blocks A–G and I over flat
   ground first, block H (terrain) last; why: item 6 cannot disturb the flat-ground blocks, and one
   constant turns it off if block H misbehaves.
+
+## Full law review decisions (2026-12-01)
+
+From `review-2026-12-01-mode1-full-law.md` (finding 1b, Q2, re-review R3). User answers, verbatim,
+2026-12-01: *"1 - in very hard acceleration with full collective, yes. But we're not building
+that, so for Petrovich, slow speed only suffices. 2 - ramp, please 3 - agreed"*
+
+- **U42 (1b): the pedal-ceiling collective ease acts only below `pedal_recovery_speed_kmh` (60 km/h
+  IAS).** Above it, a "pedal at the stop" reading is treated as a wrong belief, not a reason to hold
+  the collective back. The real case at speed (very hard acceleration on full collective) is not a
+  manoeuvre Petrovich flies.
+- **U43 (Q2): the routine sink limit ramps** from the VRS value at 50 km/h IAS (4 m/s) linearly to
+  the routine band (8 m/s) at 80 km/h IAS, instead of stepping at 50. The 80 km/h end is the
+  user's sortie-8 line, *"80 km/h is not hover speed, not vortex ring territory yet either"*. The
+  slower VRS rules below 50 km/h are unchanged.
+- **U44 (R3): a held output releases the take.** When `write_outputs` holds an axis because its
+  target is non-finite for longer than about 1 s (first cut), mode 1 hands control back with a
+  stated reason, instead of holding the axis while the status reads "active".
