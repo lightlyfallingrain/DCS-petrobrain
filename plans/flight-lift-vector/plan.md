@@ -7498,3 +7498,25 @@ changes no behaviour the user has ruled on. Two things for the user to know, not
   It is the same one condition, so it adds no work.
 - The slowed descent over nearly flat ground (Risks) is a separate small defect. It is not needed
   for the next flight.
+
+### Decisions after the combined break test (user, 2026-12-01)
+
+The implementer's combined break-and-ridge test (`implementation-s14-design-pass.md`, "Terrain
+trigger amendment") found that the clause also ends a terrain lockout inside a break (a crest
+strike becomes +18 m clearance in the worst toy-plant case), and that the break's end then
+re-pins the goal at the height protection climbed to (about 124 m AGL), so he follows a ridge at
+that height (top 137-155 m). It also found U50's accepted 67.5 m does not reproduce on this tip:
+77-82 m after a break near a 50 m floor, clause on or off.
+
+- **U51 — goal at the break's end: keep the height reached, even when protection raised it.**
+  User, verbatim: *"Since a break turn anyway changes altitude, when the turn ends, just maintain
+  whatever altitude we currently have. It is then Players responsibility to command desired
+  altitude. Keep the terrain avoidance."* Decision 29 revised stands unchanged; the clause stays
+  on inside breaks. The combined test's bounds are set at what the tip measures with the clause.
+- **U52 — U50's cost re-measured: 77-82 m after a break near a 50 m floor (was shown as 67.5 m).**
+  User: *"that is OK"*.
+- **U53 — the post-gust climb at "altitude 50" (review fix 1 (ii), 57.4 m in the toy plant):**
+  user chose *"A"*: fly it as built and watch it on the card. The strict xfail at 55 m stays as
+  the record; if DCS shows more than 55 m after a floor catch, a gradual hand-back is the next
+  design item.
+

@@ -3061,3 +3061,11 @@ limited to item 1. Traced against the standing goal checks (E4, E5, E8, E9 — 2
   together.
 - **Mint a backlog ID now for the descent-bound-side defect (Risks), so it has a tracked home
   before this section is no longer the newest one?** Recommend yes, no design decision implied.
+
+### Answers to the terrain trigger amendment's check — 2026-12-01 (no re-check owed)
+
+Finding 1 (the clause stacking with U50's break hold) was measured by the implementer and put to
+the user: U51 keeps the height reached at the break's end even after a protective climb, U52
+accepts 77-82 m after a break near a 50 m floor. Both keep the plan as written, so the check above
+stands for the build. Finding 2 is filed as `[[BL-B149]]`.
+
