@@ -7157,7 +7157,7 @@ Base: the branch tip that already carries U46 and U47.
 2. **Item 3.** The one condition.
 3. **Item 1.** Helper, `w_tf`, the projection's lateral offset, the two constants, the trace field.
    Mechanism first with the window at 0, then the value 4.0 in its own commit.
-4. **U48, if yes.** The arrest line and the five rewritten tests. Its own commit.
+4. **U48 (answered yes).** The arrest line and the five rewritten tests. Its own commit.
 5. Checks; Lua locals re-measured (`luac5.1 -l -l`); the `GETGLOBAL` list compared with the base.
 
 Lua limits, measured on the scratch copy with every part applied: one new main-chunk local (the
@@ -7230,3 +7230,7 @@ becomes flyable without a second mechanism.
   oscillate it"*, and the alternative (lowering while climbing during the roll-out) went under the
   break floor in five tests. If the climb is too much in DCS, the next step is a slower, bounded
   lowering after roll-out only.
+
+**Answers (user, 2026-12-01):** *"OK for U48-50. Go ahead and build."* U48 yes at 5 %, U49 track
+only (±100 m), U50 yes; the diagrams are approved as drawn. All three are the recommendations, so
+the plan stands unchanged and stage 4 (U48) is built.
