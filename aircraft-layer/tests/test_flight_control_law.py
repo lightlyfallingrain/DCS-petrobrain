@@ -365,6 +365,10 @@ local PROFILE = {
     -- off value) does not restore the removed routine look-ahead branch; nothing does.
     terrain_follow_window_s = 4.0,
     terrain_follow_half_width_m = 100.0,
+    -- U48 at its off value, unlike the two above: the arrest line is the floor, so the
+    -- off-switch digests recorded before U48 stand for it (the shipped value is 0.05; the
+    -- tests about the line set it themselves).
+    floor_dip_tolerance_frac = 0.0,
 }
 """
 
@@ -7442,6 +7446,7 @@ class TestFloorProtectionGeneralCase:
     already establish."""
 
     _DRIVER = """
+PROFILE.floor_dip_tolerance_frac = {dip}
 local measured = {measured}
 local trim_collective = 0.2
 local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = trim_collective }, { heading_deg = 0.0, alt_m = {entry_h} }, PROFILE)
@@ -7450,7 +7455,7 @@ local dt = 0.05
 local plant_w_gain = 15.0
 local plant_w_damping = {damping}
 local prev_w = measured.w_mps
-local floor = 40.0
+local floor = 40.0 * (1.0 - {dip})
 local min_margin = measured.h_m - floor
 local saw_floor_binding = false
 for i = 1, {steps} do
@@ -7477,9 +7482,11 @@ print(string.format("%.6f;%s;%.6f", min_margin, tostring(saw_floor_binding), mea
         w0: float,
         damping: float = 0.1,
         steps: int = 2000,
+        dip: float = 0.0,
     ) -> tuple[float, bool, float]:
         driver = (
             cls._DRIVER.replace("{entry_h}", str(entry_h))
+            .replace("{dip}", str(dip))
             .replace("{damping}", str(damping))
             .replace("{steps}", str(steps))
             .replace(
@@ -7498,10 +7505,18 @@ print(string.format("%.6f;%s;%.6f", min_margin, tostring(saw_floor_binding), mea
         return float(parts[0]), parts[1] == "true", float(parts[2])
 
     @pytest.mark.parametrize(
-        "init_w_mps,min_expected_margin", [(-6.0, -0.5), (-8.0, -0.5), (-10.0, -0.5)]
+        "init_w_mps,min_expected_margin,dip,engages",
+        [
+            (-6.0, -0.5, 0.05, False),
+            (-8.0, -0.5, 0.05, True),
+            (-10.0, -0.5, 0.05, True),
+            (-6.0, -0.5, 0.0, True),
+            (-8.0, -0.5, 0.0, True),
+            (-10.0, -0.5, 0.0, True),
+        ],
     )
     def test_a_plain_altitude_command_to_the_floor_arrests_a_developed_sink(
-        self, init_w_mps: float, min_expected_margin: float
+        self, init_w_mps: float, min_expected_margin: float, dip: float, engages: bool
     ) -> None:
         """Mirrors the established-sink fix's own Q1 investigation (no heading-rate override, no
         bank): 70 m AGL entry, 220 km/h, commanded straight at the 40 m floor with the sink already
@@ -7509,14 +7524,19 @@ print(string.format("%.6f;%s;%.6f", min_margin, tostring(saw_floor_binding), mea
         m/s ~-0.10 m -- a sub-decimetre residual from flying the goal directly onto the floor
         itself (the goal and the floor coincide here, unlike the break case above, so a small
         settle-time overshoot is expected, not a design gap); -0.5 m is headroom over every
-        measured value, not a tolerated metre-scale crossing."""
+        measured value, not a tolerated metre-scale crossing.
+
+        Sortie 14 design pass, U48: the margin is measured to the arrest line, 5 % under the
+        floor at the shipped `floor_dip_tolerance_frac` (38 m); its off value 0 is the floor
+        itself, the twin. With the line at 38 m the -6 m/s sink needs no protection: the
+        routine law alone stops it at the 40 m goal (lowest 39.96, 1.96 m over the line), so
+        there the check is that protection stays out; -8 and -10 m/s still need it."""
         min_margin, saw_floor_binding, _final_h = self._run(
-            entry_h=70.0, kmh=220.0, w0=init_w_mps
+            entry_h=70.0, kmh=220.0, w0=init_w_mps, dip=dip
         )
         assert min_margin >= min_expected_margin
-        assert (
-            saw_floor_binding
-        )  # confirms the mechanism actually engaged, not a no-op pass
+        # Confirms the mechanism actually engaged (not a no-op pass) where the sink needs it.
+        assert saw_floor_binding is engages
 
     def test_a_generous_margin_with_the_same_sink_never_engages(self) -> None:
         """Non-engagement check (plan's own Tests bullet): 250 m entry, goal left at the ENTRY
@@ -8887,7 +8907,10 @@ class TestFlyLikeThePilotU31DecouplesTriggersFromRoutine:
     U31-off run still engaged at the entry height as expected. Reverted after confirming the
     failure; the file's own checksum matched before and after."""
 
-    def test_floor_binding_engages_at_the_same_height_regardless_of_u31(self) -> None:
+    @pytest.mark.parametrize(("dip", "entry_h"), [(None, 68.0), (0.0, 70.0)])
+    def test_floor_binding_engages_at_the_same_height_regardless_of_u31(
+        self, dip: float | None, entry_h: float
+    ) -> None:
         """A sustained descent at ~250 km/h with an already-established ~8 m/s sink at a 30 m
         margin (70 m AGL entry, 40 m floor -- the same entry `TestLV2ReworkRealAircraftNeverCrosses
         TheFloor`'s -8 m/s row uses, at 220 km/h) is already past `floor_binding`'s own trigger
@@ -8897,12 +8920,18 @@ class TestFlyLikeThePilotU31DecouplesTriggersFromRoutine:
         step `floor_binding` FIRST reads true rather than only a min-margin bound. The recoupled
         variant above would instead show the U31-on run engaging later (lower), since the
         scheduled 2.0 cap at 250 km/h would compute a smaller (less protective) stopping
-        distance for that run only."""
-        driver = """
+        distance for that run only.
+
+        Sortie 14 design pass, U48: the 30 m margin is to the arrest line, 5 % under the 40 m
+        floor at the shipped `floor_dip_tolerance_frac` (38 m), so the entry is 68 m; the twin
+        at the off value 0 enters at 70 m over the floor itself."""
+        driver = (
+            """
 local function run(profile)
+    if {dip} ~= nil then profile.floor_dip_tolerance_frac = {dip} end
     local measured = {measured}
     local trim_collective = 0.2
-    local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = trim_collective }, { heading_deg = 0.0, alt_m = 70.0 }, profile)
+    local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = trim_collective }, { heading_deg = 0.0, alt_m = {entry_h} }, profile)
     state = flight_control.law_apply_goal(state, { alt_m = 40.0, alt_ref = "agl" }, LIMITS, profile)
     local dt = 0.05
     local plant_w_gain = 15.0
@@ -8934,22 +8963,26 @@ print(tostring(engage_on ~= nil))
 print(tostring(engage_off ~= nil))
 print(string.format("%.9f", engage_on or -1.0))
 print(string.format("%.9f", engage_off or -1.0))
-""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
-            "{measured}",
-            _measured(
-                ias_mps=250.0 / 3.6,
-                v_t_mps=250.0 / 3.6,
-                h_m=70.0,
-                asl_m=70.0,
-                w_mps=-8.0,
-            ),
+""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA))
+            .replace(
+                "{measured}",
+                _measured(
+                    ias_mps=250.0 / 3.6,
+                    v_t_mps=250.0 / 3.6,
+                    h_m=entry_h,
+                    asl_m=entry_h,
+                    w_mps=-8.0,
+                ),
+            )
+            .replace("{dip}", "nil" if dip is None else str(dip))
+            .replace("{entry_h}", str(entry_h))
         )
         lines = _run(driver)
         saw_on, saw_off, engage_on, engage_off = lines
         assert saw_on == "true"
         assert saw_off == "true"
         assert abs(float(engage_on) - float(engage_off)) < 1e-6
-        assert abs(float(engage_on) - 70.0) < 1e-6
+        assert abs(float(engage_on) - entry_h) < 1e-6
 
     # A `terrain_binding` companion (L1846's own `a_ref_terrain_capped`, the same unscheduled
     # `alt_accel_cap`) was attempted and dropped, not added: every realistic ridge probed (see
@@ -9729,11 +9762,19 @@ print(state.u_c, tostring(state.dbg_routine_v))
         assert routine == "true"
         assert float(u_c) < -0.5 - 0.05
 
-    def test_floor_binding_runs_with_protective_authority(self) -> None:
+    @pytest.mark.parametrize(("dip", "a_expected"), [(None, 3.24), (0.0, 4.05)])
+    def test_floor_binding_runs_with_protective_authority(
+        self, dip: float | None, a_expected: float
+    ) -> None:
         """A floor arrest is not routine: no band, no wall, no collective floor -- the
-        protective demand is the arrest's own `sink^2 / (2 * margin)`, at most 5 m/s^2."""
+        protective demand is the arrest's own `sink^2 / (2 * margin)`, at most 5 m/s^2.
+        Sortie 14 design pass, U48: the margin is to the arrest line, 5 % under the 50 m floor
+        at the shipped `floor_dip_tolerance_frac` (47.5 m): 9^2 / (2 * 12.5) = 3.24. The twin at
+        the off value 0 measures it to the floor: 9^2 / (2 * 10) = 4.05."""
+        dip_lua = "" if dip is None else f"PROFILE.floor_dip_tolerance_frac = {dip}"
         lines = _run(f"""
 local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+{dip_lua}
 LIMITS.floor_agl_m = 50.0
 local measured = {_measured(h_m=60.0, asl_m=60.0, ias_mps=200.0 / 3.6, v_t_mps=200.0 / 3.6, w_mps=-9.0)}
 measured.lambda = 1.0
@@ -9748,8 +9789,8 @@ print(tostring(nxt.floor_binding), tostring(nxt.dbg_routine_v), tostring(nxt.dbg
         assert routine == "false"
         assert uc_floor == "false"
         assert float(wall) == 0.0
-        # 9^2 / (2 * 10) = 4.05 m/s^2, under the 5.0 protective cap.
-        assert abs(float(a_ref) - 4.05) < 1e-6
+        # Under the 5.0 protective cap either way.
+        assert abs(float(a_ref) - a_expected) < 1e-6
 
     def test_a_break_holds_its_dropped_collective_below_the_routine_floor(self) -> None:
         """A break is outside routine flight: its set-and-hold collective (entry -0.3, drop

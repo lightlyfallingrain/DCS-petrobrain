@@ -1103,6 +1103,16 @@ M.PROFILES["Mi-24P"] = {
     -- clearance. User: "10% also for the floor, temporarily" (U38). 0 =
     -- off: any relief at all fires it, as flown on the M3 card.
     floor_relief_deadband_frac = 0.10,
+    -- Sortie 14 design pass, U48 (user, 2026-12-01: "OK for U48-50"):
+    -- outside a break, floor protection takes over only this fraction of
+    -- the floor below it (47.5 m at 50 m), or sooner for a sink too fast
+    -- to stop by then; the normal law still holds the floor itself.
+    -- Larger lets a gust dip further before protection steps in (toy
+    -- plant, 6 m/s gust: lowest 46.4 m at 0.05). 0 = off: any sink below
+    -- the floor calls protection (toy plant: 37 short episodes in ten
+    -- minutes at "altitude 50", none at 0.05). The law holds it to 0-0.1
+    -- ("10% also for the floor, temporarily", U38).
+    floor_dip_tolerance_frac = 0.05,
 
     -- ---- Sortie 14 design pass (2026-12-01), item 1 -- the just-in-time
     -- terrain climb. With an AGL goal and not in level-hold, the routine

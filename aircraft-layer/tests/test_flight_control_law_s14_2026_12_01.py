@@ -217,19 +217,24 @@ def test_floor_protection_in_a_break_from_a_real_sink_starts_level() -> None:
 
 # Sortie 14 design pass (`plan.md`, "Sortie 14 design pass (2026-12-01)"), item 2: floor
 # protection at a goal at or below the floor. Measured on the law at `54df7caa` ("before") and
-# with item 2 (a) + (b) ("after"); `implementation-s14-design-pass.md` has the tables.
+# with item 2 (a) + (b) ("after"); `implementation-s14-design-pass.md` has the tables. These
+# test item 2 alone, so they hold U48's arrest line at the floor (`floor_dip_tolerance_frac`
+# 0, its off value); U48's own tests follow them.
 
 #: "Altitude 50" (the floor) at 200 km/h. A gust: `extra_w` m/s of sink for 6 s from t = 10 s;
-#: prints the height 30 s after the gust ends.
+#: prints the height at `__T__` s (30 s after the gust ends at 46) and the lowest height.
 _ITEM2_GUST = """
+PROFILE.floor_dip_tolerance_frac = __DIP__
 P.extra_w = 0.0
+local min_h = 1e9
 local state, measured = new_flight(200.0, 50.0)
-for i = 1, 30 * 46 do
+for i = 1, 30 * __T__ do
     local t = i * DT
     P.extra_w = (t > 10.0 and t <= 16.0) and __GUST__ or 0.0
     state = fly_step(state, measured)
+    min_h = math.min(min_h, measured.h_m)
 end
-print(measured.h_m)
+print(measured.h_m, min_h)
 """
 
 
@@ -239,8 +244,12 @@ def test_after_a_gust_at_the_floor_the_height_comes_back(gust: float) -> None:
     of 50 thirty seconds later. Before: 47.86 after the 3 m/s gust, held there by floor
     protection binding and releasing. (In this plant the 6 m/s gust recovers either way, 49.82
     before, 49.59 after; the plan's prototype measured it stuck at 47.0.)"""
-    h = float(law._s12_run(_ITEM2_GUST.replace("__GUST__", str(gust)))[0])
-    assert abs(h - 50.0) <= 1.0, h
+    h, _ = law._s12_run(
+        _ITEM2_GUST.replace("__GUST__", str(gust))
+        .replace("__DIP__", "0.0")
+        .replace("__T__", "46")
+    )[0].split()
+    assert abs(float(h) - 50.0) <= 1.0, h
 
 
 #: Ten minutes of level flight at "altitude 50", 200 km/h, from a take with the collective a
@@ -264,7 +273,11 @@ print(min_h, on / n, edges)
 def test_ten_minutes_at_the_floor_do_not_sag() -> None:
     """Item 2. Ten minutes holding "altitude 50" stays above 49 m. Before: lowest 47.89, floor
     protection on 54 % of steps with 318 rising edges."""
-    min_h, _, _ = law._s12_run(_ITEM2_TEN_MINUTES.replace("__EXTRA__", ""))[0].split()
+    min_h, _, _ = law._s12_run(
+        _ITEM2_TEN_MINUTES.replace(
+            "__EXTRA__", "PROFILE.floor_dip_tolerance_frac = 0.0"
+        )
+    )[0].split()
     assert float(min_h) > 49.0, min_h
 
 
@@ -274,6 +287,7 @@ def test_ten_minutes_at_the_floor_do_not_sag() -> None:
 #: follower's own contribution. Prints it, relative to the step before the sink, on the first
 #: step after the release and 4 s later; then the bind count.
 _ITEM2_BIND_AND_RELEASE = """
+PROFILE.floor_dip_tolerance_frac = 0.0
 local function run(vff_on)
     local saved = {}
     if not vff_on then
@@ -644,3 +658,76 @@ print(hi)
 """
     )
     assert float(lines[0]) <= 265.0 * 1.05 + 8.0, lines[0]
+
+
+# U48 (user, 2026-12-01: "OK for U48-50"): outside a break, floor protection's arrest line is
+# `floor_dip_tolerance_frac` (shipped 0.05) under the floor.
+
+
+def test_u48_ten_minutes_at_the_floor_call_no_protection() -> None:
+    """Ten minutes holding "altitude 50" from the same slightly low take as item 2's test:
+    floor protection never binds, and the start's dip stays inside the user's 10 % (45 m).
+    Measured: 0 edges, lowest 48.77. With the line at the floor (item 2 alone): 37 short
+    episodes with no real sink behind them, lowest 49.58."""
+    min_h, on, edges = law._s12_run(_ITEM2_TEN_MINUTES.replace("__EXTRA__", ""))[
+        0
+    ].split()
+    assert int(edges) == 0, (edges, on)
+    assert float(min_h) >= 45.0, min_h
+
+
+@pytest.mark.parametrize("gust", [-3.0, -6.0])
+def test_u48_a_gust_at_the_floor_dips_inside_ten_percent_and_comes_back(
+    gust: float,
+) -> None:
+    """A 3 and a 6 m/s gust at "altitude 50": the dip stays inside the user's 10 % for the
+    floor (45 m) and the height is back within 1 m of 50 by 45 s after the gust. Measured:
+    lowest 47.19 and 46.37, then 50.04 and 50.09. (Thirty seconds after, the 6 m/s gust's
+    settle is still swinging through 48.93.)"""
+    h, min_h = law._s12_run(
+        _ITEM2_GUST.replace("__GUST__", str(gust))
+        .replace("PROFILE.floor_dip_tolerance_frac = __DIP__", "")
+        .replace("__T__", "61")
+    )[0].split()
+    assert float(min_h) >= 45.0, min_h
+    assert abs(float(h) - 50.0) <= 1.0, h
+
+
+def test_u48_the_line_is_under_the_floor_outside_a_break_only() -> None:
+    """At 49.5 m, sinking 0.5 m/s, "altitude 50": outside a break floor protection does not
+    bind (the line is 47.5 m), and at the off value 0 it does (the line is the floor). In a
+    break the line is the break's own floor (50 m here) whatever the fraction."""
+    lines = law._s12_run("""
+local function binds(dip, brk)
+    PROFILE.floor_dip_tolerance_frac = dip
+    local state, measured = new_flight(200.0, 49.5)
+    state = flight_control.law_apply_goal(state, { alt_m = 50.0, alt_ref = "agl" }, LIMITS, PROFILE)
+    if brk then
+        state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
+    end
+    measured.w_mps = -0.5
+    return tostring(flight_control.law_update(state, DT, measured, LIMITS, PROFILE).floor_binding)
+end
+print(binds(0.05, false), binds(0.0, false), binds(0.05, true), binds(0.0, true))
+""")
+    assert lines[0].split() == ["false", "true", "true", "true"]
+
+
+def test_u48_off_value_restores_the_law_before_it() -> None:
+    """`floor_dip_tolerance_frac` 0 (the hand profile's) is the law before U48 bit for bit:
+    U38's off-switch scenario ("altitude 40" over bumps, where floor protection binds) matches
+    its recording, taken on the law before U48 (`b1a4243e`). 0.05 changes it; a negative or
+    non-finite value reads as 0; above 0.1 is held at 0.1."""
+    recorded = law._S12_U38_OFF_DIGEST
+    assert law._s12_u38_off_digest() == recorded
+    assert (
+        law._s12_u38_off_digest("PROFILE.floor_dip_tolerance_frac = 0.05") != recorded
+    )
+    for bad in ("0/0", "1/0", "-1/0", "-0.5"):
+        assert (
+            law._s12_u38_off_digest(f"PROFILE.floor_dip_tolerance_frac = {bad}")
+            == recorded
+        ), bad
+    assert law._s12_u38_off_digest(
+        "PROFILE.floor_dip_tolerance_frac = 0.5"
+    ) == law._s12_u38_off_digest("PROFILE.floor_dip_tolerance_frac = 0.1")

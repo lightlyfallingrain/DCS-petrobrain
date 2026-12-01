@@ -2150,7 +2150,22 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- still holds against it in every case this plan's own probes
     -- measured), but never past what the airframe could sanely be
     -- asked for.
-    local floor_for_arrest = is_break and break_floor or f_eff
+    --
+    -- Sortie 14 design pass, U48 (user, 2026-12-01: "OK for U48-50"): outside a break the arrest
+    -- line is a little under the floor, `F_eff x (1 - floor_dip_tolerance_frac)`; the routine
+    -- shaper still holds the floor itself, so the band between is the routine law's. At the
+    -- floor, any sink at all used to call protection, with no real sink behind it. Held to
+    -- 0..0.1, the user's "10% also for the floor, temporarily"; 0 (or a broken value) is the
+    -- floor itself.
+    local floor_for_arrest = f_eff
+    if is_break then
+        floor_for_arrest = break_floor
+    else
+        local dip = law_clamp(law_profile_num(profile.floor_dip_tolerance_frac, 0.0), 0.0, 0.1)
+        if dip > 0.0 then
+            floor_for_arrest = f_eff * (1.0 - dip)
+        end
+    end
     local sink_now = math.max(0.0, -measured.w_mps)
     local stopping_margin_m = (sink_now * sink_now) / (2.0 * math.max(alt_accel_cap, 1e-6))
     -- Deviation from the plan's own pseudocode (flagged, not silently

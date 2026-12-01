@@ -396,6 +396,7 @@ flight_profile = {
         floor_relief_deadband_frac = 0.0,
         terrain_follow_window_s = 4.0,
         terrain_follow_half_width_m = 100.0,
+        floor_dip_tolerance_frac = 0.0,
         rotor_rpm_warning_pct = 88.0,
         collective_ease_rate_near_rpm_warning = -0.3,
         retreating_blade_stall_margin_kmh = 20.0,
