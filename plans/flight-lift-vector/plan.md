@@ -7415,7 +7415,8 @@ All on the toy plant, shipped profile, in `test_flight_control_law_s14_2026_12_0
    ridge slope 0.7, 300 m high at 1500 m, full grid, "altitude 250" given at 700 m.
    - Lowest AGL at least 50 m (measured 68.9; tip 3.7; base 21.9).
    - At most 10 `terrain_binding` edges (measured 2). This is the guard on the `w_hi` term: with
-     it removed the count is 74.
+     it removed the count is 74. *(Superseded 2026-12-01 by the amendment's review: 74 was the
+     designer's variant A, a different formula; the built clause with `w_hi` deleted gives 52.)*
 3. **Flat ground, shipped profile (new; green on the tip, a guard).** One step at 100 m over a
    grid with 0.5 m and 4.9 m of relief, sinks 3, 5 and 8 m/s: `dbg_terrain_w_floor` is nil
    and `terrain_binding` false. This is the user's "flat terrain, no demand" resting on U38, not

@@ -2210,12 +2210,14 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- accel cap (no step)" -- implemented in acceleration space (the
     -- floor's own demand, as an acceleration that would reach it from
     -- `state.w_ref` by the time this step's `dt` has passed). The
-    -- trigger comparison stays capped-vs-capped (so a well-warned,
+    -- trigger is the capped-vs-capped comparison (so a well-warned,
     -- ordinary terrain climb is unaffected -- its own capped demand
-    -- never exceeds the capped ordinary demand in the first place);
-    -- only once terrain's own capped demand already exceeds the
-    -- current `a_ref_final` does the UNCAPPED terrain demand replace
-    -- it (needed-means-needed, same posture as `floor_binding` above).
+    -- never exceeds the capped ordinary demand in the first place)
+    -- OR, since the terrain trigger amendment (2026-12-01), a climb
+    -- need the routine reference will not reach this step (the clause
+    -- below); once either holds, the UNCAPPED terrain demand replaces
+    -- the current `a_ref_final` (needed-means-needed, same posture as
+    -- `floor_binding` above).
     -- Positive `w_floor` climbs him early; negative `w_floor` bounds a
     -- descent toward a ridge above the ground beneath him now.
     --
@@ -2246,7 +2248,9 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
         -- `max`-ed against the current one, so no cap arrangement can
         -- make this branch lower it again. Since the terrain trigger
         -- amendment (2026-12-01) a routine demand can no longer hold it
-        -- off either: the clause below.
+        -- off when the ground needs a climb (`w_floor > 0`): the clause
+        -- below. A descent bound (`w_floor <= 0`) is still the capped
+        -- comparison alone.
         --
         -- Terrain trigger amendment (2026-12-01, `plans/flight-lift-
         -- vector/plan.md`): the capped test alone locks out once the
