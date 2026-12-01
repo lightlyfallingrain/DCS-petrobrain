@@ -322,6 +322,9 @@ code changed.
 
 ## Flight risks for the next sortie, by manoeuvre
 
+**Superseded for the law at `cb8375b0`** by the table in "Re-review 2026-12-01 (fix round
+cb8375b0)" at the end of this file. The table below is the law as first reviewed (`6dfd8fc6`).
+
 | manoeuvre | watch for |
 |---|---|
 | any climb or descent arrest | collective not coming up while sinking, with speed above 60 km/h → finding 1. Take over. Note `fc_pedal_ceiling_positive` from the status line afterwards |
@@ -356,3 +359,215 @@ reports (not read in full); the 10 000-line law test file (harness and the batch
 older classes not). Findings 1–6 were each run, in the real module or the batch's own toy
 plant. Finding 7 and notes N1–N5 are by reading. Nothing here was flown; DCS behaviour is the
 pilot's sortie.
+
+## Re-review 2026-12-01 (fix round cb8375b0)
+
+Reviewed: `git diff 50d5804e..cb8375b0` on `feature/bl16-lift-vector-law`, with
+`implementation-review-fixes-2026-12-01.md`. Everything is the simulated Mi-24P in the DCS
+World video game.
+
+### Verdict
+
+**CHANGES REQUIRED — tests only, no law change.** The five law fixes (4, 5, 7, 1a, 3) are
+right and change nothing outside their findings. Stopping 6 and 2 was right, and the law is
+untouched for both. What is required: the finding-7 tests do not hold the read guards they
+were written for (R2). The law at `cb8375b0` can be flown as it is.
+
+Two of my own fix shapes were wrong or incomplete, and the implementer's measurements are
+what showed it: finding 6 (the threshold loses the aircraft in the toy plant) and finding 1a
+(R1 below).
+
+### For the product owner
+
+1. **Speed changes should now be one smooth nose movement.** The nose follows the speed
+   reference's acceleration. Expect about 1–2° more nose at the peak (12° up for 250 → 150,
+   13° down for 150 → 250) and the speed staying within ~10 km/h of its reference, where it
+   was 25. Toy-plant numbers.
+2. **The pedal-stop belief no longer drifts from a steady pedal** — as long as the learnt
+   pedal offset (0.32, measured 0.320 and 0.322 on two sorties) is right. If that offset were
+   ever wrong by more than 0.02, the belief would still run down by itself and take right
+   pedal away (R1). The flown values say this is unlikely. One status field decides it after a
+   flight: `fc_pedal_ceiling_positive` should read `null` or stay near 0.68.
+3. **Two known gaps are flown as they were:** terrain following sags 20–30 m on an upslope at
+   "altitude 100" (finding 2), and floor protection flickers at a goal at or below 50 m
+   (finding 6). Both stay inside safe limits: ground avoidance at 50 m is unchanged code, and
+   the hold at "altitude 50" stays within 3 m.
+
+### Status of each finding
+
+| finding | status | evidence |
+|---|---|---|
+| 4 — rate band `error/dt` | **fixed** | clamp removed → `test_a_take_in_a_fast_descent…` red; golden unchanged |
+| 5 — HOLD and `asl_valid` | **fixed** | leave guard and entry guard each removed in turn → its own test red |
+| 7 — non-finite reads | **law fixed; tests do not hold it** | R2 |
+| 1a — ceiling learner | **fixed as specified; my shape was incomplete** | shortfall check removed → red; negative-side sign removed → red; R1 |
+| 3 — nose feed-forward | **fixed** | reverted → 4 tests red; numbers below |
+| 6 — floor trigger | **stopped, correctly; law unchanged** | no hunk in the floor branch |
+| 2 — routine terrain following | **stopped, correctly; law unchanged** | no hunk in the look-ahead; xfail test still strict |
+| 1b, Q2 | open, user decisions | — |
+
+**Finding 3, the two things asked.** Peak nose 1–2° larger: acceptable. It is the plan's own
+formula (`a_f,d = dV_ref`), the reference is tracked three times closer, and the height
+excursion stays inside 10 % (278–315 m at a goal of 300; it was 279–310). The sensitivity
+value 1.5 → 0.3 in the items 3+5 off-switch test: acceptable. That test only proves the knob
+is connected, and on the hand profile `dv_ref` changes slower than 0.5 m/s³, so 1.5 can no
+longer bind there. See N10 for what that says about the shipped knob.
+
+**Re-recordings.** The golden and three off-switch digests changed in the finding-3 commit
+only; the golden's first changed sample is the first after a speed goal. U38's digest (no
+speed change) is unchanged. Consistent with the stated reason.
+
+### New findings
+
+**R1 — a wrong pedal write bias still walks the ceiling belief down. DEFECT (latent; not a
+regression; low likelihood on flown data).** Rank: controllability.
+
+- `flight_control.lua:5559-5586` (`pedal_ceiling_gate`), `5637-5650` (`command_for`).
+
+The "evidence of a pin" I specified is `intended − measured > 0.02`. That residual is also
+exactly a write-bias error (`offset − bias`). And a frame the ceiling learner claims is
+withheld from the bias learner, so the error is never corrected while the pedal is near the
+belief. The belief follows the pedal, `t_y` is clamped at the belief, the pedal follows `t_y`.
+
+Measured in the real module, plant with **no stop**, pedal held at 0.66, law terms zeroed:
+
+| plant offset (bias seed 0.32) | belief after 30 / 60 / 90 s | right pedal lost |
+|---|---|---|
+| 0.32 or 0.29 | never learnt | 0 |
+| 0.35 | 0.539 / 0.406 / 0.300 (the lower bound) | 0.39 |
+| 0.37 | 0.540 / 0.402 / 0.300 | 0.39 |
+
+The pre-fix law does the same in this case, so 1a made nothing worse; it removed the drift
+when the bias is right. Needs: right pedal steady within 0.05 of the belief (above ~0.63) and
+a bias error over 0.02 toward the stop. For a later pass, not designed here: a stop and an
+offset differ in whether the pedal *moves* when the command moves; and a claimed frame should
+not starve the bias learner indefinitely.
+
+**R2 — the finding-7 tests hold one guard of seventeen. DEFECT (tests; required).**
+
+Each `read_measured` guard was put back to its old form in turn, and both RPM guards removed;
+the suite stayed green (1560 passed) for every one: pitch, `bank_valid`, heading, position,
+TAS, `w`, radar, `h`, `asl_valid`, the three angular rates, rotor RPM, engine RPM. Only the
+output hold is defended. The reason: `test_a_non_finite_read_never_reaches_an_axis` asserts
+"no non-finite write, mode active", and the output hold alone satisfies that. "8 of 9 fail
+on the pre-fix law" was true because the pre-fix law had neither layer.
+
+What the hold hides, measured with the pitch guard removed: after 1 s of NaN pitch the law's
+state stays NaN and the pitch stick is frozen (0.158 ± wobble) for the rest of the take, mode
+"active". The original defect, now silent.
+
+Required: for each guarded read, a test that fails when that guard alone is reverted. The
+shape is recovery: restore the read, change the measured value, assert the axis answers.
+Added here as the pattern, for pitch: `test_the_pitch_axis_answers_again_after_a_nan_pitch_read`
+(red with the pitch guard reverted, green on `cb8375b0`). Guards that cannot be given a test
+should be listed as untested in the log, not left implied.
+
+**R3 — the output hold has no exit. DESIGN QUESTION (small).** `write_outputs:4326-4329`.
+If the law's state ever goes non-finite by a path the read guards do not cover, the axis is
+held for the rest of the take and the status says "active". *Should an axis held for more
+than about a second release the take with a spoken reason, the way a bad bank read does?*
+Recommended: yes. No known path reaches it today.
+
+**N10 — NOTE.** `goal_jerk_nose_up_mps3` (U36, 1.5) now acts on a signal that itself changes
+at no more than `speed_accel_cap_mps2` per second (1.9 m/s³). Values above ~1.9 do nothing, so
+the profile comment's "range 1-5, 5 = off" (`flight_profile.lua:1024-1029`) is out of date,
+and `goal_jerk_edge_mps3` (5.0) no longer limits the nose-down side. The user's 1.5 still
+binds. Speed changes near hover are slower to start (slew 0.5 m/s³ on a ramp, not on a step);
+tests pass, unflown.
+
+**N11 — NOTE.** After 1a, a real stop less than 0.02 below the belief is never learnt (the
+shortfall cannot exceed the band, since `t_y` stops at the belief). The belief is then at
+most 0.02 high and the ease's 0.05 margin covers it. Those frames now go to the bias learner.
+
+### Findings 6 and 2: was stopping right, and is flying them safe
+
+**Finding 6.** Stopping was right. My fix shape was wrong: I measured the flicker and never
+ran the threshold. As built it reaches the ground in the toy plant; with hysteresis a −3 m/s
+disturbance sinks to 27.9 m where the current law holds 46.5 m. The current law is safe to
+fly: "altitude 50" lowest 47.4 m (5 %), and a −1/−3/−6 m/s disturbance at the floor recovers
+to 50.2 / 49.6 / 48.1 m.
+
+The implementer's root cause agrees with the code as I read it. While the floor binds,
+`h_ref` is the measured height but `w_ref` integrates the floor's demand
+(`flight_control.lua:2088-2093`, `2276`), so it winds up: that wind-up *is* the arrest (the
+rate-error term). On release the reference is "plain shaper" again, so the braking ceiling
+(`2309-2312`) cuts `w_ref` to about zero in one step while `a_ref_h` still brakes the old
+value; `a_u_goal_s` steps by ~3 m/s² and the feed-forward follower adds only the drop.
+Input to the design pass:
+
+- The break-floor arrest tests need the wound `w_ref` *during* the bind, which is why
+  "follow measured `w` throughout" broke them. The hand-back edge is the narrower place to
+  look: what `w_ref` and `a_u_goal_s` the routine shaper inherits on the release step.
+- The one-sided feed-forward follower (adds drops, not rises, across a gate that flips at
+  step rate) is a second, separate cause and applies to any fast-toggling binding.
+- Only then decide whether a trigger threshold is still wanted. `max` instead of replace
+  stays a one-line item for the same pass.
+
+**Finding 2.** Stopping was right; the review's shape left real choices open and both
+prototypes show it (A climbs to 160 m and loses the goal; B overshoots 11–26 %). Safe to fly
+as the known gap: nothing changed, and the protective look-ahead at 50 m clearance is the
+same code that passed M3.
+
+On the recommended shape (add a feed-forward in the AGL frame, using the ground's rise rate
+at and just ahead of the aircraft): I agree with the direction. Holding an AGL over rising
+ground *is* flying the ground's vertical rate, so `ground speed × slope` is the physically
+right size, and it contains no goal term, so "a goal is not terrain" holds by construction
+and the `a_ref_h >= 0` gate can go. Input to the design pass:
+
+- The lead should come from the collective's measured lag (about 2 s in DCS), not from
+  `terrain_tau_min_s`, which is what made prototype B ask for several times the real rate.
+- Say what happens at the crest and in HOLD (feed-forward 0 in HOLD; leaving HOLD on a rise
+  is already a ~10 m step, N7).
+- Compare the candidate against the law at `6f77c712`, the one M3 passed on. That flight is
+  the only real data for early climb, and the current gate was added after it.
+- Rises only is fine as a first cut; state it as one.
+
+### Anything broken elsewhere
+
+Read in full at `cb8375b0`: `read_measured`, `write_outputs`, `pedal_ceiling_gate`,
+`learn_pedal_ceiling`, `command_for`, `law_terrain_follow`, the band clamp and its
+neighbours, `law_speed_shaper` and the `a_f_goal_s` slew with every other reader of `dv_ref`.
+Nothing broken. Points checked:
+
+- The slew reads `next_state.dv_ref` after the power balance has scaled it, so the nose and
+  the reference still agree when power is short. The speed yield (`3414`) clips `dv_ref`
+  after the slew; the feed-forward then lags by one step, which is harmless.
+- At a take `dv_ref` and `a_f_goal_s` are both 0, so the take stays bit-exact.
+- The band clamp leaves the normal case alone (reference already at the band edge gives 0).
+- `asl_valid == false` (not `not`) keeps fixtures without the flag unchanged; `read_measured`
+  always sets it.
+- `law_is_finite` is defined above every new caller; the global list of `flight_control.lua`
+  has no law helper in it. The RPM readers use an inline check because they sit above it.
+- A non-finite target with no previous write leaves the axis unwritten for that frame only.
+
+### Flight risks for the next sortie (law at `cb8375b0`)
+
+| manoeuvre | watch for |
+|---|---|
+| any climb or descent arrest | collective not coming up while sinking, above 60 km/h → finding 1b (still open). Take over. Afterwards read `fc_pedal_ceiling_positive`: `null` or ~0.68 is healthy |
+| hover and slow flight with a lot of right pedal, long | right pedal slowly coming off by itself with no stop reached → R1. Unlikely while the learnt offset reads ~0.32 (`bias_pedals` in the trace) |
+| descent 500 → 300 (block D) | unchanged: ≤ 8–10 m/s, lever ≥ 25 %, levels within ~10 m |
+| descent to ≤ 60 m | unchanged: a firmer flare in the last 10–15 m (N4); at ≤ 50 m a slow 2–3 m sag that recovers (finding 6, not fixed) |
+| 250 → 150 (block E) | **changed:** one nose-up movement to about 12°, no second hump, no pause near 190. Two humps would mean the fix did not carry to DCS |
+| 150 → 250, also in a climb | **changed:** nose down about 13°, no easing back with 40 km/h to go; height may dip ~20 m at 300 (as before) |
+| speed changes below ~80 km/h | **new, unflown:** the start is gentler than before (N10) |
+| terrain, "altitude 100" over a real slope (block H) | unchanged: AGL sagging 20–30 m on the upslope (finding 2, not fixed). At 50 m: early climb, protective |
+| rolling ground (block H) | unchanged: HOLD/FOLLOW changing every crest and dip (N6, N7) |
+| right break | unchanged: collective working instead of held (N5) |
+| slowing through 50 km/h in a descent | unchanged: a step in sink rate (Q2) |
+
+### Checks
+
+- `ruff format --check`, `ruff check`, `mypy src`: clean. `luac5.1 -p` on all `dcs-export` Lua: clean.
+- `pytest tests -n auto`: 1561 passed, 2 xfailed (1b non-strict; finding 2 strict). This is
+  the whole aircraft-layer suite (16 s).
+- Mutation: 22 single reverts, one full run each. 8 caught, 14 not (R2, plus the
+  `law_is_finite(intended)` check in the gate, which is defensive and has no test).
+
+### Review Confidence
+
+**Full read:** the law diff, the test diff of the review file, the functions listed under
+"Anything broken elsewhere", the fix log. **Run by me:** the suite, the 22 mutations, the R1
+table, the frozen-axis demonstration. **Taken from the implementer's log, not re-run:** the
+finding-6 and finding-2 prototype tables, the finding-3 before/after table, the locals and
+upvalue counts. The golden's 15 lines were not compared value by value. Nothing was flown.

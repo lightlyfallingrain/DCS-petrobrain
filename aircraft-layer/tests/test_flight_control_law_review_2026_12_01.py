@@ -211,6 +211,37 @@ def test_a_non_finite_read_never_reaches_an_axis(bad: str, good: str) -> None:
     assert module._field(lines[1], "fc_mode") == "active", bad
 
 
+def test_the_pitch_axis_answers_again_after_a_nan_pitch_read() -> None:
+    """Finding 7, re-review 2026-12-01. `test_a_non_finite_read_never_reaches_an_axis` passes
+    with the pitch read guard removed: the output hold then keeps every write finite, the law's
+    state stays NaN, and the pitch axis is frozen for the rest of the take with the mode still
+    "active". This is the missing half for one read: after 1 s of NaN pitch the read comes
+    back, the nose is then put 11 degrees up, and the stick must move. Red with
+    `law_is_finite(pitch_rad)` put back to the type check (stick stays within the wobble).
+    The other guarded reads need the same shape."""
+    lines = module._run(
+        """
+pilot_args.collective = 0.2
+pilot_args.pitch = 0.1
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+local t = 0.0
+local at_restore = nil
+for i = 1, 150 do
+    t = t + 0.04
+    if i == 26 then pitch_rad = 0.0 / 0.0 end
+    if i == 51 then pitch_rad = 0.0 end
+    if i == 100 then pitch_rad = 0.2 end
+    flight_control.run_flight_control(t)
+    if i == 99 then at_restore = written[2001] end
+end
+print(math.abs(written[2001] - at_restore))
+"""
+    )
+    assert float(lines[0]) > 0.1, lines  # guard removed: 0.002 (the wobble)
+
+
 def test_a_non_finite_law_output_holds_the_previous_write() -> None:
     """Finding 7, the output stage. Whatever the law hands `write_outputs`, a non-finite
     target holds the axis at its previous written value; finite targets resume after."""
