@@ -107,8 +107,10 @@ def test_a_break_never_steps_the_collective_down_faster_than_a_lever_moves() -> 
 
 @pytest.mark.xfail(
     strict=True,
-    reason="s14 cause 3b: in a released break the vertical reference climbs on its own, and "
-    "floor protection inherits it unless an engine-schedule shortfall happens to zero it",
+    reason="fix 3b as specified is the governor form, max(sink + w_ref_lead_max_mps, 0): with "
+    "fix 3a also in, the break re-binds once nearly level (sinking 0.8 m/s, t = 15.2 s) and "
+    "w_ref starts at +1.2, inside that lead but over this test's 0.5. Threshold or shape: "
+    "orchestrator's call (implementation-s14-fixes.md). Fix 3b alone on 2696a5fa: 0.03",
 )
 def test_floor_protection_in_a_break_starts_from_the_sink_not_a_wound_reference() -> (
     None
@@ -120,3 +122,17 @@ def test_floor_protection_in_a_break_starts_from_the_sink_not_a_wound_reference(
     lines = law._s12_run(_S14_BREAK)
     max_w_ref_at_bind = float(lines[0].split()[1])
     assert max_w_ref_at_bind <= 0.5, max_w_ref_at_bind  # measured at diagnosis: 12.0
+
+
+def test_floor_protection_in_a_break_from_a_real_sink_starts_level() -> None:
+    """Fix 3b, the s14c shape: a bind that catches the aircraft sinking faster than the
+    governor's own lead (`w_ref_lead_max_mps`, 2 m/s) starts from a reference no higher than
+    level flight plus one step of the floor's demand, not from one the released break wound
+    up. Shallower binds are the governor's lead and are allowed to start above level."""
+    lines = law._s12_run(
+        _S14_BREAK.replace(
+            "w_before < 0.0 then", "w_before < -PROFILE.w_ref_lead_max_mps then"
+        )
+    )
+    max_w_ref_at_bind = float(lines[0].split()[1])
+    assert max_w_ref_at_bind <= 0.5, max_w_ref_at_bind  # fix 1 + 3a without 3b: 12.0

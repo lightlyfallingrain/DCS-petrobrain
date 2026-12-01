@@ -2506,6 +2506,14 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
         -- MORE sink in the middle of an upset.
         next_state.w_ref = math.min(
             next_state.w_ref, math.max(measured.w_mps + profile.w_ref_lead_max_mps, 0.0))
+    elseif is_break and not floor_binding and not terrain_binding then
+        -- Sortie 14 fix 3b (`debug-2026-12-01-s14.md`, observation 3): in a released break the
+        -- collective is held, so a climbing reference cannot be flown either -- the governor's
+        -- own reason. Unbounded, `w_ref` wound to +6 m/s while sinking 9 and floor protection
+        -- inherited it at the next bind; only an engine-schedule shortfall (left break,
+        -- 89.7 % RPM) happened to zero it. Bind frames keep integrating the floor's demand.
+        next_state.w_ref = math.min(
+            next_state.w_ref, math.max(measured.w_mps + profile.w_ref_lead_max_mps, 0.0))
     elseif collective_was_floored then
         next_state.w_ref = math.max(next_state.w_ref, measured.w_mps - profile.w_ref_lead_max_mps)
     end
