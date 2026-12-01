@@ -2988,3 +2988,76 @@ The user answered U48 yes at 5 %, U49 track only, U50 yes (*"OK for U48-50. Go a
 All three equal the recommendations both checks above were run against, and the plan's only edit is
 the answers line and stage 4's heading; no behaviour changed, so the plan check and whole-plan
 check above stand for the build. Finding 1 (U50's post-roll-out climb) is accepted by the U50 answer.
+
+## Plan check — terrain trigger amendment (2026-12-01)
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
+game. "Terrain protection", "floor" and "collective" below are simulated Mi-24P systems in a game;
+nothing here touches real hardware.
+
+Scope: "### Amendment: terrain trigger against the early climb (2026-12-01)" at the end of the
+sortie-14 design pass — design only, no law code shipped yet. Source: the re-review's new
+required fix 1 (`review-2026-12-01-s14-design-pass.md`, "Re-review (fix round)"), which found that
+the terrain-protection trigger's `clamp` vs `clamp` comparison locks protection out for as long as
+the routine side (`w_tf`'s slew, or any commanded climb) sits on the unscheduled 1.0 m/s² cap — a
+real break of "aircraft limits > protective need > routine" that is older than this pass and not
+limited to item 1. Traced against the standing goal checks (E4, E5, E8, E9 — 2026-11-20) and root
+`CLAUDE.md` "Sane values, always".
+
+**Verdict: CONCERNS.**
+
+| expectation | stage | status |
+|---|---|---|
+| E8 / rank order — protective need outranks routine, limits always last | new clause (`w_floor > 0 and w_floor > min(w_ref + a_ref_final×dt, w_hi)`) | met — the branch still only raises (`max(a_ref_final, a_ref_terrain)`), caps unchanged (`protective_accel_cap_mps2`/`protective_w_cap_mps`); closes a lockout the comparison's clamping hid, confirmed on the reviewer's own late-reveal and commanded-climb cases |
+| "A need must be real" / "a goal is not terrain" / "flat ground needs no avoidance" | `w_floor > 0` gate | met — a pure terrain-elevation fact that a goal step or level ground cannot produce; the existing flat-ground and goal-step tests stay green unedited (tests 3–5) |
+| Review's required fix 1 ("ground avoidance locked out while `w_tf` ramps"), escalated by the reviewer to go to the user alongside a design decision | this amendment | met — mechanism confirmed, a design chosen over three rejected alternatives, a late-reveal closed-loop test added as the reviewer asked |
+| U48 (floor arrest line) interaction | "Other protective triggers" table | met — explicitly checked: "a floor demand ≥ 1.0 hid a larger terrain demand. The new clause covers it" |
+| Item 2(a) follower re-base interaction | Risks, "More protective time in a commanded climb" | met, narrowed — re-base now fires on terrain binds that happen more often; disclosed as unchanged mechanism, not a new one |
+| U50 (break climb-after-roll-out residual, already CONCERNS in the 2026-12-01 Sortie 14 check, accepted by the user at "about 35 % / 67.5 m over a 50 m floor") interaction with the new clause | not addressed | **missing** — see Finding 1 |
+| "A need must be real" for the descent-bound side (`w_floor ≤ 0`), named in Risks as still not fully met | Risks, "wants its own design... and its own backlog entry" | **deferred, untracked** — see Finding 2 |
+
+### Findings
+
+1. **The new clause can make terrain protection bind during exactly the regime U50's already-accepted
+   residual lands in, and that combination was never measured.** Lens: grounded in / the pilot would
+   see.
+   - **Grounded in:** the amendment's own "Other protective triggers" row says the new clause also
+     fires "after floor protection bound" — i.e. precisely the state item 3 leaves behind through
+     roll-out and the held-open window (floor protection having just raised the collective near a
+     low floor). The amendment's measured table has ridge/commanded-climb cases but none that first
+     puts the aircraft through a break near the floor (item 3) and then into a ridge needing a climb.
+   - **In the sim:** the 67.5 m / "35 % over a 50 m floor" figure the user accepted for U50 in this
+     same file (2026-12-01, Sortie 14 check) was measured on the tip *without* this clause. Once this
+     clause ships in the same batch (per "Implementation" above), a break that needed floor protection
+     near sloped ground can now additionally pull in terrain protection where before the floor
+     demand's saturation masked it — the aircraft could end up higher above the floor, for longer,
+     than the number the user just agreed to.
+   - **The pilot would see:** a break near rising ground that climbs further past roll-out than the
+     break alone would explain, because two protective branches are now stacking in a case the plan
+     disclosed each one separately for but never ran together.
+   - **Suggests:** before this ships, add the closed-loop case the reviewer's fix asked for, but
+     with item 3's window held open (a break at a low floor, rolling out toward a ridge), and report
+     the new worst-case number against the one already given to the user for U50 — not as a new
+     decision (the design itself needs none), but as the number the user should see before flying it.
+
+2. **The disclosed descent-side gap has no tracked home.** Lens: grounded in.
+   - **Grounded in:** Risks says the defect (a routine descent over ground "nearly flat but over
+     U38's 5 m" binds protection for no real sink, costing 6 s in one measured case) "wants its own
+     design... and its own backlog entry," but no ID is minted and no file under `body-layer/ROADMAP/`
+     or `todo/` names it (checked: `grep -rl` over both trees finds nothing).
+   - **Why it matters:** this is the exact failure `docs/BEHAVIOUR_ALIGNMENT.md`'s retro names —
+     nothing downstream reads `alignment.md`, so a deferral recorded only in plan prose and never
+     minted is dropped the moment this amendment's section stops being the newest one on file.
+   - **Suggests:** `.claude/scripts/mint-id.sh BL-B` for this one before the next plan-aligner pass
+     moves on; the amendment itself needs no change, only the backlog entry it already says it wants.
+
+### Questions for the user
+
+- **Before this ships: should the implementation batch add a closed-loop test that combines item
+  3's break-hold window (a break near a low floor) with a ridge needing a climb on roll-out, and
+  report the resulting worst-case height against the 67.5 m / 35 %-over-floor figure already given
+  for U50?** Recommend yes — it is one more case in a batch that is already adding closed-loop
+  tests, and it is the one combination of two already-accepted amendments that was never measured
+  together.
+- **Mint a backlog ID now for the descent-bound-side defect (Risks), so it has a tracked home
+  before this section is no longer the newest one?** Recommend yes, no design decision implied.
