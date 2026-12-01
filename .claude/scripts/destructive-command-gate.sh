@@ -81,6 +81,18 @@ while IFS= read -r seg; do
     shift
 
     case "$prog" in
+        cd)
+            # Track `cd` across the segments of one command, so a later bare `git` resolves
+            # its paths where it will actually run. Retro 2026-12-01: an implementer ran
+            # `cd <subdir> && git checkout -- flight_control.lua`; this gate checked the
+            # path against the session cwd, found nothing dirty there, and let it through --
+            # ~2 hours of uncommitted work lost, the second such loss despite this gate.
+            target="${1:-$HOME}"
+            case "$target" in
+                /*) cwd="$target" ;;
+                *)  cwd="$cwd/$target" ;;
+            esac
+            ;;
         rm)
             recursive=0; force=0
             for tok in "$@"; do

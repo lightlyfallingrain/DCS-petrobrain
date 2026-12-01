@@ -331,6 +331,11 @@ is this role's craft; converting it into something schedulable is what makes the
 | `plans/<feature>/security-review.md` | 2 | Code-level security clearance |
 | `security-full-audit-<date>.md` | 3 | Full project audit report |
 
+**A Mode 2 report opens with a `Batch:` line: the stages it covers and the commit range
+(`<base sha>..<tip sha>`).** Performance Reviewer's report carries the same line. Why (retro
+2026-12-01): four BL-16 security passes landed on 2026-11-28 and nothing recorded which batch
+triggered which, so whether the once-per-batch cadence held could not be audited afterwards.
+
 ---
 
 ## Persistent Agent Memory

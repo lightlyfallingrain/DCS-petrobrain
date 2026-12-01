@@ -28,7 +28,9 @@ record; read it fresh each time instead of maintaining a parallel store of self-
 
 Default: since the last retro. Read `.claude/state/last-retro` (repo root, tracked in git) — it
 holds a single ISO date, the end of the last successful retro's window. If present, the window is
-`--since="<that date> 00:00" --until="<today> 00:00"`. If absent (first run, or the file was
+`--since="<that date> 00:00" --until="<tomorrow> 00:00"` — **today included**: a retro is usually
+run at the end of the work it reviews, and an `--until` of today 00:00 left out the whole day that
+closed BL-16 (retro 2026-12-01). If absent (first run, or the file was
 never created), fall back to today (`--since="<date> 00:00" --until="<next-date> 00:00"`) and say
 plainly in the retro's own output that no marker was found and today was used as the default. If
 the user gives an explicit `<window>` argument, that overrides the marker entirely — resolve it to
@@ -173,7 +175,8 @@ invoking the skill. When implementing:
 ## Step 6 — Write the last-retro marker
 
 On successful completion (Step 3's synthesis was presented and Step 4's proposals were resolved
-with the user, whether or not any were implemented), write today's date to
+with the user, whether or not any were implemented), write the window's `--until` date (tomorrow,
+per Step 1) to
 `.claude/state/last-retro` (create the file and its directory if absent), overwriting any previous
 value. This is what makes the next `/retro`'s default window start where this one left off — skip
 it and the next run silently re-reads the same window. Commit this alongside any Step 5 changes

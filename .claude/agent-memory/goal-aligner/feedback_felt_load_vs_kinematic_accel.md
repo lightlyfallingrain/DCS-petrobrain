@@ -1,6 +1,6 @@
 ---
 name: felt-load-vs-kinematic-accel
-description: Mode 1 law — LoGetAccelerationUnits is body-frame specific force (gravity in); "what a pilot feels" is lift-vector length + coordination, not trajectory acceleration; unconfirmed by user
+description: Mode 1 law — LoGetAccelerationUnits is body-frame specific force (gravity in); "what a pilot feels" is lift-vector length + coordination, not trajectory acceleration; user answered 2026-11-20: raw velocity and acceleration, no felt-load model
 metadata:
   type: feedback
 ---
@@ -14,8 +14,10 @@ recon note (2026-11-20) recommended exactly that substitution for the vertical c
 
 **Why:** the user's *intent* ("feel it like a pilot") is right, but the obvious filling mixes frames;
 a goal check is the cheapest place to separate "felt load = vector length + ball" from "trajectory
-error = velocity change". Raised as Finding 1, `plans/flight-lift-vector/alignment.md`; the user has
-not yet confirmed or overruled — update this entry when they do.
+error = velocity change". Raised as Finding 1, `plans/flight-lift-vector/alignment.md`. **Answered
+2026-11-20 (user):** *"Consider just using raw velocity and acceleration. No need to model how pilot
+would feel it…"* — `plans/flight-lift-vector/plan.md` "No felt load"; the law closes on raw velocity and
+acceleration.
 
 **How to apply:** on any mode-1 law change, ask which signal closes which loop, and whether every
 closing signal has a measured sign. Related: [[project-mode1-bank-release-vs-break]].

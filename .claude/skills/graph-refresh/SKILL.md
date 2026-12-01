@@ -128,10 +128,19 @@ Every step runs from the repo root with `PY=$(cat graphify-out/.graphify_python)
    multiprocessing pool re-imports `__main__` and prints a `FileNotFoundError: '<stdin>'` traceback
    per worker before falling back to sequential (harmless, but it looks like a failure).
 
-3. **Semantic extraction on `.uncached.txt` only** — chunks of 20–25, one `general-purpose`
-   subagent per chunk with the `extraction-spec.md` prompt, each writing
-   `graphify-out/.graphify_chunk_NN.json` (absolute path in the prompt). Add the SUPERSEDED
-   instruction below. Then merge the chunks with the cached entries exactly as `/graphify` Step B3
+3. **Semantic extraction on `.uncached.txt` only** — chunks balanced by **size, about 120 KB of
+   text each** (pack largest files first), not by count; one `general-purpose` subagent per chunk
+   with the `extraction-spec.md` prompt, each writing `graphify-out/.graphify_chunk_NN.json`
+   (absolute path in the prompt). Add the SUPERSEDED instruction below, and this one, verbatim:
+   *"Read every file in full with the Read tool, paging long files to the end. Do not skim, do not
+   read only headings, and do not generate the JSON with a script that parses the files; write it
+   yourself from your reading. Report which files you did not read in full."* **Why (retro
+   2026-12-01):** the post-BL-16 rebuild used 20-file chunks of ~500 KB with no such line; four of
+   six agents skimmed (one generated its JSON from the first 3,500 characters of each file), and
+   every one of those chunks had to be extracted again. Do not cache a chunk whose agent reports a
+   partial read — leave its files uncached so the next run retries them. A chunk the model's safety
+   filter stops is not retried: add its files to `.claude/scripts/graph-corpus-exclude.txt` with
+   the request id (a one-file chunk identifies the file exactly). Then merge the chunks with the cached entries exactly as `/graphify` Step B3
    does (`check_semantic_cache(..., root='.', prompt_file=SPEC)` for the cached half, and save the
    new chunks to the cache with the same `prompt_file`).
 
