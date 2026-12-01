@@ -40,6 +40,13 @@
 # before; expect to revisit it within weeks, not months, and re-measure rather than re-estimate.
 # Still nowhere near the 1182-file failure this guard exists to catch.
 #
+# Ceiling raised 660 -> 960, 2026-12-01, at the post-BL-16-merge rebuild. Measured 796. The
+# previous graph (2026-11-17) already indexed 671 .md sources, so 660 had been exceeded before.
+# The 125 files new since then are curated documents, not a tree: docs/acceptance 40 (flight
+# cards, sortie feedback), body-layer/ROADMAP 33 (BL-B items), wingbrain/ROADMAP 15,
+# aircraft-layer research 13 and ROADMAP 9, the rest single files. 960 is ~20% over 796, the same
+# margin as before. Growth ran ~125 files in two weeks during a flight-test campaign; re-measure.
+#
 # Ceiling raised 420 -> 520, 2026-10-09, by the obsidian-links-and-tags Stages 4 and 5
 # conversion (world-model/ROADMAP.md -> world-model/ROADMAP/, aircraft-layer/ROADMAP.md ->
 # aircraft-layer/ROADMAP/, mission-interpreter/ROADMAP.md -> mission-interpreter/ROADMAP/).
