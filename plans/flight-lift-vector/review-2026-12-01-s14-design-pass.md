@@ -381,3 +381,225 @@ My own miss: the first pass checked that the terrain branch only *raises* (`math
   (with the base's own profile).
 
 All numbers come from the toy plant and show direction only. Nothing was flown.
+
+## Terrain trigger amendment review
+
+Petrobrain is a hobby add-on for the DCS World video game; the law under review flies the
+simulated Mi-24P. Reviewed `1f006c65..b26d2186` on `feature/bl16-lift-vector-law`: the law change
+is `b26d2186`, and `d3bc745a` records U51–U53. Checked against the plan's "Amendment: terrain
+trigger against the early climb" and "Decisions after the combined break test" (U51–U53), and the
+implementation log's "Built, after U51–U53". The plan section has no `U<n>` items of its own. Its
+tests 1–6, "Implementation" and "Off values" were read by hand against the diff. All six tests are
+built or held unedited, and the Cause-A comment is corrected.
+
+### Review Summary
+
+- **The clause is the plan's, byte for byte** (`flight_control.lua:2269`). It raises only: the
+  installed demand is still `max(a_ref_final, a_ref_terrain)` under the 5 m/s² / 12 m/s caps, and
+  rank-1 guards still act after it.
+- **The need is real.** `w_floor > 0` means a grid point plus the clearance stands above the
+  aircraft. `law_terrain_w_floor` (`:1419`) reads only the grid, the clearance, the U38 baseline,
+  ground speed and ASL. A goal can only lower the clearance, through `f_eff = min(floor, goal)`,
+  never raise it.
+- **The checks pass:**
+  - ruff format and check, `mypy src`, and `luac5.1 -p`.
+  - The `GETGLOBAL` list matches the clause-deleted copy.
+  - Locals are unchanged: main 169, `law_altitude_shaper` 73, `law_update` 145.
+  - `fast-tests.sh aircraft-layer`: 1594 passed, 1 xfailed.
+  - The digest, golden and off-value tests pass unedited (6), so they are bit-exact.
+- **Mutations. Each was run against the new tests and `TestU21RevisedGroundOnlyTerrainGate`, and
+  the tree was restored by checksum (`9d68e076…`):**
+  - **Clause deleted.** Red: test 1, test 2, and both combined-ridge cases.
+  - **`w_floor > 0` deleted.** Red: the existing flat-ground test.
+  - **`w_hi` deleted.** Red: test 2.
+  - **`+ a_ref_final * dt` deleted.** Red: the bank-sink-9 combined case.
+  - **`min(...)` replaced by `w_hi`.** Red: both combined cases.
+
+  Every term of the clause is defended.
+
+### Look-hard item 1: the flicker in a break does not reach the outputs
+
+Probe: the combined driver (180° break from 120 m at 217 km/h, bank sinks 6/9/12, x0
+1700/1900/2100/2500, ridges 30/0.3, 60/0.5, 100/0.5, 100/0.7: 48 runs), run with the clause and
+with it deleted.
+
+**Mechanism.** It is a relay between the clause and fix 3b. On a frame where the clause does not
+bind, fix 3b caps `w_ref` at `max(w + lead, 0)` while the aircraft sinks in the break
+(`:2569-2585`), which takes `w_ref` back to 0. The next frame `w_floor` (0.1–0.5 m/s) is above
+that, so the clause binds again. The period is 2–4 frames.
+- `w_ref` makes a sawtooth: 0 → 0.17 → 0.33 → 0.
+- `a_u_goal_s` alternates 2 ↔ 5 m/s². That is the `a_ref_final` step per edge, 3.0 m/s² typical
+  and 7.0 at most, the same maximum as at the clause-off runs' own edges.
+
+**At the outputs.** Inside the break the collective **ratchets up toward the need, and never
+swings**:
+
+| the 15 flicker-dominated runs (≥ 10 in-break edges, ≤ 100 bind frames in the break) | clause on | clause off, same runs |
+|---|---|---|
+| in-break protection edges | 14–44 | 0 |
+| collective lowered on bind frames, total over the break | ≤ 0.043 | — |
+| largest one-step collective drop in the break | 0.011 (0.33 /s) | 0.010 |
+| largest collective rate, any frame | 1.50 /s (≈ 0.05 per step; no step) | ≤ 1.74 /s |
+| reversals of the 0.5 s mean collective inside the break, swing > 0.03 | ≤ 2 | ≤ 2 |
+| largest step of `theta_d` at any edge of the run | ≤ 0.37° | ≤ 0.77° (all 48 runs) |
+| largest step of the stick output at any edge of the run | ≤ 0.011 | ≤ 0.017 (all 48 runs) |
+
+- On bind frames the ordinary law raises the collective by 0.03 per step (about 0.9 /s). On free
+  frames the one-way window holds it. So the lever climbs smoothly at about 0.4–0.5 /s on average.
+  Many of the edges arrive while the collective is already on its stop (1.000), where they change
+  nothing.
+- Sortie 14's wobble was a 0.96 → 0.00 one-step drop and swings of about 0.9 with a period near
+  5 s. Neither shape appears.
+- **Larger figures appear only where protection binds for long stretches in the break** (the
+  other 24 runs with ≥ 10 in-break edges, 144–772 bind frames). There, collective lowered on bind frames totals up to 0.415, the
+  largest step is 0.026, and the 0.5 s-mean reversals reach 7, against 1 with the clause off.
+  Traced in two of those runs, neither is flicker (`terrain_binding` is true throughout):
+  - **Bank sink 6, x0 1700, ridge 100/0.7.** The aircraft out-climbs the need (`w` 4.9 against
+    `w_floor` 2.7). The ordinary law trims the collective from 0.98 to 0.80 over 7 s, about
+    0.026 /s. That is the existing rank-2 posture (protection closes the hold), monotone and slow.
+  - **Bank sink 9, x0 1900, ridge 100/0.7, near the crest.** Protection holds `w_ref` on
+    `w_floor`, which jumps about 1.2 m/s each time a new 100 m grid point enters and decays
+    between them. The collective follows it: 0.86 ↔ 1.00, period about 1.5 s.
+  - **That hunting is older than the clause.** Straight flight at "altitude 50/100" toward ridges
+    of 100/0.5, 100/0.7, 150/1.0 and 300/0.7 gives 8–22 reversals of > 0.03 while bound (largest
+    swing 0.12–0.71), **the same with the clause on and off**. The clause only lets it happen
+    inside a break, which is U51's "keep the terrain avoidance". Optional refinement 5 has the
+    details.
+- **In straight flight the clause removes flicker.** Protection edges in those eight straight
+  runs drop from 12–63 with the clause off to 1–5 with it on: the old capped test was letting go
+  and re-binding.
+- **The toy plant cannot show the nose following the collective.** Its `stick_per_uc` is 0, so
+  "the pitch does not wobble" here means only that the law's own pitch reference and stick output
+  do not step at the in-break edges. DCS has to confirm the nose (card item below).
+
+**Verdict on item 1: cosmetic at the outputs.** The edges are internal: `terrain_binding`, the
+`w_ref` sawtooth and `a_u_goal_s`. The one-way window and the ordinary law's rate keep them out of
+the collective. Nothing in a break falls faster than 0.78 /s: 0.33 /s in the flicker runs, and
+0.78 /s at most during a continuous bind, where the hold is off anyway.
+
+**One boundary outside the break, noted not required.** In 2 of the 48 clause-on runs (bank
+sink 12, x0 2100, ridges 60/0.5 and 100/0.7) the clause releases for one frame after the
+roll-out. `w_floor` falls just under `w_hi` (8 m/s) while the routine governor holds `w_ref` at
+`w + lead`. On that frame:
+- `w_ref` snaps 9.95 → 4.99;
+- `theta_d` steps 2.06° and the stick output 0.069, then rebinds. The other run's step is 1.05°.
+
+The plant's pitch moved 0.02°. With the clause off, the same two runs' largest steps at an edge
+are 0.46–0.77° and 0.012–0.017. It is one frame, it lies inside the plausible range, and the
+reference snap on a hand-back was already accepted (review finding 4). See optional refinement 2.
+
+### Look-hard item 2: "sane values, always"
+
+Every rank holds as specified in the plan.
+- **Raises only.** When the clause binds, the next `w_ref` is at least `w_ref + a_ref_final·dt`,
+  because `a_ref_terrain > a_ref_final` whenever `w_ref + a_ref_final·dt < w_floor`. Otherwise
+  `w_hi < w_floor`, the reference is already climbing, and `max` keeps the routine demand.
+  Switching the routine band off with the bind removes only its clip.
+- **Limits come last.** These still act after the bind:
+  - `protective_w_cap_mps`;
+  - the VRS cap;
+  - the governor (`not routine_vertical and collective_was_capped`);
+  - the RPM, blade-stall and engine-schedule guards.
+- **A goal is not terrain.** `test_flat_terrain_with_an_altitude_goal_step_produces_no_terrain_
+  demand` stays green unedited, and the sign mutation turns the existing flat-ground test red.
+
+### Look-hard item 3: the bounds discriminate
+
+All five mutations above go red. The combined cases' bounds are well clear of the clause-off
+figures:
+- bank sink 12: lowest ≥ 15 against −21.05 with the clause off;
+- bank sink 9: lowest ≥ 60 against 23.80.
+
+The top bounds (≤ 81 and ≤ 158) hold U51's kept height to about 3 m. The U52 flat-ground test
+measures the same with the clause on and off, as its docstring says: it is a record, not a guard
+on the clause.
+
+### Look-hard item 4: the plan's 74 is variant A, not "the clause without `w_hi`"
+
+Measured on test 2's scenario on this tip:
+
+| law | lowest | edges |
+|---|---|---|
+| built (D) | 68.86 | 2 |
+| D with `w_hi` deleted | 75.16 | **52** |
+| variant A (`w_floor > 0 and a_ref_terrain > max(a_ref_final, alt_accel_cap)`, `tfix_tools/mk_variant.py`) | 75.98 | **74** |
+| clause deleted | 3.70 | 2 |
+
+So 74 is the designer's variant A, which the plan's design bullet names as "without it". Test 2's
+bullet then reads it as "with it removed". The two are different formulas. The scenario and the
+design are not in doubt, and the implementer's 52 is the right figure for the mutation that was
+built. The docstring and the Lua comment cite 52 correctly.
+
+### Look-hard item 5: stale prose, Lua locals and `GETGLOBAL`
+
+- The locals and the `GETGLOBAL` list are unchanged (see the summary).
+- No durable line was removed: the Cause-A comment only gained text.
+- One comment is now wrong (optional refinement 1), and one plan line is superseded without a mark
+  (optional refinement 3).
+
+### Required Fixes
+
+None.
+
+### Optional Refinements
+
+1. **The M3 section C comment now misstates the trigger** (`flight_control.lua:2213-2219`).
+   - **What it says:** the comparison "stays capped-vs-capped", and the uncapped demand replaces
+     `a_ref_final` "only once terrain's own capped demand already exceeds" it.
+   - **What is true now:** since `b26d2186` the uncapped demand also replaces it when the clause
+     fires.
+   - **Fix:** one clause, "or when the ground needs a climb that routine will not have (the
+     terrain trigger amendment, below)".
+   - In the same spirit, the Cause-A addition at `:2247-2249` ("a routine demand can no longer hold
+     it off") is true only for a climb need (`w_floor > 0`). The plan's Risks keep the
+     descent-bound side as it was, so "for a climb need" makes it exact.
+   - Comment-only. It needs no re-review.
+2. **The in-break relay could be removed at its source if a DCS log shows it matters.** It is not
+   needed on toy-plant evidence. A shape for the designer, only:
+   - in a released break with `w_floor > 0`, floor fix 3b's cap at the terrain need, i.e.
+     `max(w + lead, 0, w_floor)` rather than `max(w + lead, 0)`, so the reference is never capped
+     below a real need;
+   - the same idea serves the one-frame `w_hi` boundary release after the roll-out (item 1).
+
+   It is not hysteresis, and it adds no constant.
+3. **Mark the plan's test 2 line as superseded** (`plan.md:7417-7418`, "with it removed the count
+   is 74"). A dated note is enough: "52 for the built clause minus `w_hi`; 74 was variant A;
+   implementer, 2026-12-01". The implementation log has it, but the plan is what the next reader
+   opens.
+4. **Not this amendment's, seen in passing:** at bank sink 6, x0 1700, ridge 100/0.7 (not a
+   tested case), the routine `w_tf` climb after the roll-out runs from the re-pinned 139 m to
+   172 m AGL before the crest, with `terrain_binding` false throughout. That is above U51's
+   137–155 m. It is routine terrain following at the kept height, not the clause. Worth one line
+   on the card.
+5. **Older than this amendment, now reachable in a break: protection hunts the grid's
+   stepwise `w_floor`.**
+   - **What happens.** While terrain protection binds, `w_ref` follows `w_floor`. With 100 m grid
+     spacing, `w_floor` jumps about 1.2 m/s as each point enters and decays between them. The
+     collective follows it: 0.86 ↔ 1.00 with a period of about 1.5 s, in a break at bank sink 9.
+   - **Straight flight.** 8–22 reversals of > 0.03, largest swing 0.12–0.71, identical with the
+     clause on and off.
+   - **What the clause changed.** Only that it can now happen inside a break (U51).
+   - **No fix proposed.** Not this amendment's defect, and it was not sized against a flight.
+   - **If DCS shows a collective pumping on a ridge, look here first.** A backlog entry is the
+     main loop's call.
+
+### For the flight card (branch `feature/bl16-lift-vector-law`)
+
+- A break near the floor with rising ground on the roll-out. In the debug log, look for
+  `terrain_binding` flicking inside the break, and check that the nose does not move with it. The
+  toy plant cannot show that coupling.
+- Expect the U51 behaviour: he keeps the height he reached, and follows a ridge at that height.
+
+### Verdict
+
+**APPROVED**
+
+### Review Confidence
+
+**Full read** of the law diff, the new tests, the plan amendment, U51–U53 and the implementation
+log section. Every number above was measured on this tip (`b26d2186`), on copies of the law that
+were clause-on, clause-deleted, `w_hi`-deleted and variant A. The mutants were run in place, and
+the tree was restored and verified by checksum. Toy plant only: direction and rough size. Its
+`stick_per_uc = 0` cannot show nose coupling. Nothing was flown. Probes:
+`flick*.py`, `tr*.py`, `t2.py` and `st.py` in the session scratchpad's `rv_flicker/` directory
+(not kept).
