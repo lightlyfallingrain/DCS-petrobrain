@@ -185,6 +185,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B146]] — Mode 1 right break is wobbly (BL-16 follow-up, deferred by the user)
 - [[BL-B147]] — Split mode 1's `law_update` before the Lua 5.1 local limit (BL-16 follow-up, before the next law amendment)
 - [[BL-B148]] — Watch: one 500 → 300 m descent went to 40 m AGL on sortie 13, not reproduced (BL-16, reopen only if it recurs)
+- [[BL-B149]] — Terrain descent bound reacts to a small ground step far ahead, slowing a routine descent (BL-16, after the next flight)
 
 **Brain-layer backlog items moved out of this index on 2026-10-17** (user direction: *"Put brain
 milestone and backlog items under brain layer in folder. Same logic as other layers."*). `BR-B1`,
