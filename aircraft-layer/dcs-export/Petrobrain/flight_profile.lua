@@ -1113,7 +1113,7 @@ M.PROFILES["Mi-24P"] = {
     -- window's mean lead is the collective's ~2 s lag (sortie-10 traces);
     -- the toy plant, with ~1 s of lag, prefers 2. Range 2-6; 0 = off, no
     -- routine early climb at all (feedback and ground avoidance only).
-    terrain_follow_window_s = 0.0,
+    terrain_follow_window_s = 4.0,
     -- Only grid points within this distance of the track count for it, m.
     -- U49 (user, 2026-12-01: "OK for U48-50"): the track only, so he does
     -- not climb for a valley's higher flank. Half the grid's 200 m column

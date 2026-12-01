@@ -74,13 +74,10 @@ print(min_h)
     ]  # measured at review: 116.8 and still sinking
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="review 2026-12-01 finding 2: the routine look-ahead closes after one step of climb",
-)
 def test_altitude_100_over_a_30_m_rise_stays_within_10_percent() -> None:
     """Finding 2. "Altitude 100" at 200 km/h, the ground rising 30 m over 600 m (a 5 % slope).
-    The user's rule: a temporary deviation of up to 10 % of the set AGL."""
+    The user's rule: a temporary deviation of up to 10 % of the set AGL. Fixed by the sortie 14
+    design pass, item 1 (`w_tf`): 92.0."""
     lines = law._s12_run("""
 P.ground_fn = function(x)
     if x < 2000.0 then return 0.0 end

@@ -560,7 +560,7 @@ print(nonzero, hold_over_bump)
 
 
 def test_a_commanded_climb_over_flat_ground_keeps_w_tf_at_exactly_zero() -> None:
-    """ "A goal is not terrain": a climb 128 -> 265 m at 150 km/h over flat ground (grid
+    """A goal is not terrain: a climb 128 -> 265 m at 150 km/h over flat ground (grid
     present, all at 0 m) never moves `w_tf` off 0."""
     lines = law._s12_run("""
 PROFILE.terrain_follow_window_s = 4.0
@@ -578,3 +578,69 @@ print(nonzero, max_h)
     nonzero, max_h = lines[0].split()
     assert float(max_h) > 250.0, max_h  # the climb happened
     assert int(nonzero) == 0, nonzero
+
+
+# Item 1 at the shipped window (4 s), against the plan's table ("design, T = 4 s").
+
+
+@pytest.mark.parametrize(
+    ("length_m", "highest_m"),
+    [(300.0, 115.0), (600.0, 110.0), (1200.0, 110.0)],
+)
+def test_altitude_100_over_a_30_m_rise_climbs_just_in_time(
+    length_m: float, highest_m: float
+) -> None:
+    """At "altitude 100", 200 km/h, over a 30 m rise from x = 2000 m: the early climb keeps him
+    over 90 m, and over 300 m (a 10 % slope) under 115 m, over 600 and 1200 m under 110 m.
+    Measured: 91.5 / 111.0, 92.0 / 105.5, 95.0 / 102.7 (lowest / highest); before (the gated
+    branch): 77.3 / 101.9, 79.2 / 105.2, 88.8 / 101.4."""
+    lines = law._s12_run(f"""
+P.ground_fn = function(x)
+    if x < 2000.0 then return 0.0 end
+    if x > 2000.0 + {length_m} then return 30.0 end
+    return 30.0 * (x - 2000.0) / {length_m}
+end
+local state, measured = new_flight(200.0, 100.0)
+local lo, hi = 1e9, -1e9
+for i = 1, 30 * 90 do
+    state = fly_step(state, measured)
+    lo = math.min(lo, measured.h_m); hi = math.max(hi, measured.h_m)
+end
+print(lo, hi)
+""")
+    lo, hi = (float(x) for x in lines[0].split())
+    assert lo > 90.0, lo
+    assert hi < highest_m, hi
+
+
+def test_a_descent_over_an_upslope_ends_at_the_goal() -> None:
+    """Descent 200 -> 100 m at 200 km/h over a steady 5 % upslope: after 120 s he is within
+    10 % of 100 m. Measured 100.0; before: 77.9 (the reference ran in the wrong frame)."""
+    lines = law._s12_run("""
+P.ground_fn = function(x) return 0.05 * x end
+local state, measured = new_flight(200.0, 200.0)
+state = flight_control.law_apply_goal(state, { alt_m = 100.0, alt_ref = "agl" }, LIMITS, PROFILE)
+for i = 1, 30 * 120 do state = fly_step(state, measured) end
+print(measured.h_m)
+""")
+    assert abs(float(lines[0]) - 100.0) <= 10.0, lines[0]
+
+
+def test_a_climb_over_rolling_ground_does_not_overshoot() -> None:
+    """A climb 128 -> 265 m at 150 km/h over the +-8 m rolling ground (sortie 11's shape): the
+    highest point is no more than 5 % past the goal plus the terrain's own swing (8 m).
+    Measured 272.8; before 273.5; the M3 law's look-ahead reached 310.6 (plan)."""
+    lines = law._s12_run(
+        law._S12_ROLLING_GROUND_LUA
+        + """
+local state, measured = new_flight(150.0, 128.0)
+state = flight_control.law_apply_goal(state, { alt_m = 265.0, alt_ref = "agl" }, LIMITS, PROFILE)
+local hi = -1e9
+for i = 1, 30 * 120 do
+    state = fly_step(state, measured)
+    hi = math.max(hi, measured.h_m)
+end
+print(hi)
+"""
+    )
+    assert float(lines[0]) <= 265.0 * 1.05 + 8.0, lines[0]
