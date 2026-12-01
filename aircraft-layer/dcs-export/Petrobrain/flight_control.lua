@@ -2914,9 +2914,13 @@ local function law_update(state, dt, measured, limits, profile)
     local goal_jerk_nose_up = profile.goal_jerk_hover_mps3
         + lambda * (law_profile_num(profile.goal_jerk_nose_up_mps3, profile.goal_jerk_edge_mps3)
             - profile.goal_jerk_hover_mps3)
+    -- The goal is `dv_ref`, the speed reference's own acceleration (plan
+    -- section C, `a_f,d = dV_ref + ...`), not `a_ref_v`, its rate of
+    -- change: on `a_ref_v` the nose ran opposite to a still-decelerating
+    -- reference for 6 s of 250 -> 150 (review 2026-12-01, finding 3).
     local prev_a_f_goal_s = state.a_f_goal_s or 0.0
     local a_f_goal_s = prev_a_f_goal_s
-        + law_clamp(a_ref_v - prev_a_f_goal_s, -goal_jerk_nose_up * dt, goal_jerk * dt)
+        + law_clamp(next_state.dv_ref - prev_a_f_goal_s, -goal_jerk_nose_up * dt, goal_jerk * dt)
     next_state.a_f_goal_s = a_f_goal_s
     -- U27 (floor protection -- needed means needed, settled 2026-11-28,
     -- against the plan's own recommendation): "any situation" includes

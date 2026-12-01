@@ -250,10 +250,6 @@ print(string.format("%.6f", written[2001]))
     assert abs(float(lines[1]) - 0.3) < 0.05, lines
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="review 2026-12-01 finding 3: the nose feed-forward reads a_ref_v, not dv_ref",
-)
 def test_the_nose_feed_forward_never_opposes_the_speed_reference() -> None:
     """Finding 3. 250 -> 150 km/h at body-layer's shipped `max_accel_mps2` (2.0). While the
     speed reference is still decelerating, the nose feed-forward must not ask to accelerate."""
