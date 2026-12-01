@@ -2981,3 +2981,10 @@ Carried from the plan check above (Finding 1); no new whole-plan-only finding.
 ### Questions for the user
 
 Carried from the plan check above (U48, U49, and U50 with the corrected worst-case number).
+
+### Answers recorded — 2026-12-01 (no re-check owed)
+
+The user answered U48 yes at 5 %, U49 track only, U50 yes (*"OK for U48-50. Go ahead and build."*).
+All three equal the recommendations both checks above were run against, and the plan's only edit is
+the answers line and stage 4's heading; no behaviour changed, so the plan check and whole-plan
+check above stand for the build. Finding 1 (U50's post-roll-out climb) is accepted by the U50 answer.
