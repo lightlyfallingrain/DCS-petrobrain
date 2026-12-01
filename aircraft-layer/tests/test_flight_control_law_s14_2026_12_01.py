@@ -105,25 +105,12 @@ def test_a_break_never_steps_the_collective_down_faster_than_a_lever_moves() -> 
     assert max_drop_per_s <= 0.8 + 1e-6, max_drop_per_s  # measured at diagnosis: 7.0 /s
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fix 3b as specified is the governor form, max(sink + w_ref_lead_max_mps, 0): with "
-    "fix 3a also in, the break re-binds once nearly level (sinking 0.8 m/s, t = 15.2 s) and "
-    "w_ref starts at +1.2, inside that lead but over this test's 0.5. Threshold or shape: "
-    "orchestrator's call (implementation-s14-fixes.md). Fix 3b alone on 2696a5fa: 0.03",
-)
-def test_floor_protection_in_a_break_starts_from_the_sink_not_a_wound_reference() -> (
-    None
-):
-    """Observation 3 (s14c right break, t = 132.396: `w_ref` +6.2 m/s while sinking 9.2 m/s;
-    left break, t = 83.592: 0.0, only because the engines were at 89.7 % and the schedule cut
-    the rate). When floor protection takes over a sinking aircraft in a break, the reference
-    it starts from is no higher than level flight plus one step of its own demand."""
-    lines = law._s12_run(_S14_BREAK)
-    max_w_ref_at_bind = float(lines[0].split()[1])
-    assert max_w_ref_at_bind <= 0.5, max_w_ref_at_bind  # measured at diagnosis: 12.0
-
-
+# Observation 3 (s14c right break, t = 132.396: `w_ref` +6.2 m/s while sinking 9.2 m/s; left
+# break, t = 83.592: 0.0, only because the engines were at 89.7 % and the schedule cut the rate).
+# The diagnosis test asserted <= 0.5 at every bind; with fix 3a also in, the break re-binds once
+# nearly level (sinking 0.8 m/s) and the governor's designed 2 m/s lead lets w_ref start at +1.2.
+# That is not the defect, so the check below counts only binds from a real sink, the s14c shape
+# (main-loop decision, option (a) in implementation-s14-fixes.md).
 def test_floor_protection_in_a_break_from_a_real_sink_starts_level() -> None:
     """Fix 3b, the s14c shape: a bind that catches the aircraft sinking faster than the
     governor's own lead (`w_ref_lead_max_mps`, 2 m/s) starts from a reference no higher than
