@@ -325,6 +325,8 @@ local PROFILE = {
     -- floor). Tests of the batch read the shipped profile instead.
     routine_descent_rate_mps = 1000.0,
     routine_descent_rate_max_mps = 1000.0,
+    -- U43's sink ramp off (at or below the VRS threshold: the old step).
+    routine_descent_full_ias_kmh = 0.0,
     k_sink_ceiling = 0.0,
     routine_collective_min = -1.0,
     routine_climb_rate_mps = 1000.0,
@@ -2030,6 +2032,99 @@ print(string.format("%.9f", next_state.w_ref))
         """No speed, no proven slow-flight need: the ease does not act."""
         binding, _ = self._step(ias=ias, pedal_total=0.65)
         assert binding == "false"
+
+
+class TestRoutineSinkRamp:
+    """U43 (`plans/flight-lift-vector/plan.md`, "Full law review decisions (2026-12-01)"),
+    user, verbatim: "ramp, please". The routine sink limit rises linearly from the VRS cap
+    at 50 km/h IAS (4 m/s) to the routine target (8 m/s) at
+    `routine_descent_full_ias_kmh` (80, the user's sortie-8 line) instead of stepping at 50.
+    Shipped profile; `LIMITS` carries the shipped VRS values (50 km/h, 4 m/s)."""
+
+    @staticmethod
+    def _cap(ias: str, extra: str = "") -> float:
+        lines = _run(f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+{extra}
+print(string.format("%.9f", flight_control.law_routine_sink_cap({ias}, 8.0, LIMITS, PROFILE)))
+""")
+        return float(lines[0])
+
+    @staticmethod
+    def _w_ref_from_a_fast_sink(ias_kmh: float) -> float:
+        """One routine step with the reference already at -20 m/s and a goal far below: the
+        band (and below 50 km/h the VRS block) puts it at the sink limit in force."""
+        lines = _run(f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+local measured = {_measured(h_m=1000.0, asl_m=1000.0)}
+measured.ias_mps = {ias_kmh} / 3.6
+measured.v_t_mps = {ias_kmh} / 3.6
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+state.alt_goal_m = 200.0
+state.w_ref = -20.0
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(string.format("%.9f %s", next_state.w_ref, tostring(next_state.dbg_routine_v)))
+""")
+        w_ref, routine = lines[0].split()
+        assert routine == "true", lines
+        return float(w_ref)
+
+    @pytest.mark.parametrize(
+        ("ias_kmh", "cap"),
+        [(50.0, 4.0), (57.5, 5.0), (65.0, 6.0), (72.5, 7.0), (80.0, 8.0), (200.0, 8.0)],
+    )
+    def test_the_limit_is_linear_from_50_to_80_kmh(
+        self, ias_kmh: float, cap: float
+    ) -> None:
+        assert abs(self._cap(str(ias_kmh)) - cap) < 1e-9
+
+    def test_below_50_kmh_the_routine_target_is_left_to_the_vrs_block(self) -> None:
+        assert abs(self._cap("49.9") - 8.0) < 1e-9
+
+    @pytest.mark.parametrize("ias", ["0.0 / 0.0", "math.huge", "-math.huge"])
+    def test_a_non_finite_ias_gives_the_tight_end(self, ias: str) -> None:
+        assert abs(self._cap(ias) - 4.0) < 1e-9
+
+    def test_off_value_restores_the_step(self) -> None:
+        off = "PROFILE.routine_descent_full_ias_kmh = 50.0"
+        assert abs(self._cap("65.0", off) - 8.0) < 1e-9
+
+    def test_no_step_in_the_law_across_50_kmh(self) -> None:
+        below = self._w_ref_from_a_fast_sink(49.9)
+        above = self._w_ref_from_a_fast_sink(50.1)
+        assert abs(below - (-4.0)) < 1e-9, below
+        assert abs(above - below) < 0.05, (below, above)
+
+    @pytest.mark.parametrize(
+        ("ias_kmh", "w_ref"), [(65.0, -6.0), (80.0, -8.0), (150.0, -8.0)]
+    )
+    def test_the_law_flies_the_ramp(self, ias_kmh: float, w_ref: float) -> None:
+        assert abs(self._w_ref_from_a_fast_sink(ias_kmh) - w_ref) < 1e-9
+
+    @staticmethod
+    def _sink_wall(ias_kmh: float, sink_mps: float) -> float:
+        lines = _run(f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+local measured = {_measured(h_m=1000.0, asl_m=1000.0)}
+measured.ias_mps = {ias_kmh} / 3.6
+measured.v_t_mps = {ias_kmh} / 3.6
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+measured.w_mps = -{sink_mps}
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(string.format("%.9f", next_state.dbg_sink_wall))
+""")
+        return float(lines[0])
+
+    def test_the_sink_wall_follows_the_ramp(self) -> None:
+        """The wall sits 2 m/s past the limit in force (`k_sink_ceiling` 1.0): at 65 km/h
+        the limit is 6 m/s, so a 9 m/s sink is 1 m/s of excess, none at 100 km/h. Across
+        50 km/h a 7.5 m/s sink meets the wall at 6 m/s on both sides (excess 1.5; kept
+        under the wall's own 0.3 g bound)."""
+        assert abs(self._sink_wall(65.0, 9.0) - 1.0) < 1e-6
+        assert self._sink_wall(100.0, 9.0) == 0.0
+        below, above = self._sink_wall(49.9, 7.5), self._sink_wall(50.1, 7.5)
+        assert abs(below - 1.5) < 1e-6, below
+        assert abs(above - below) < 0.05, (below, above)
 
 
 class TestPedalLowSpeedGradedClimb:

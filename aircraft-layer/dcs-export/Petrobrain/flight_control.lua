@@ -1546,6 +1546,31 @@ local function law_routine_rate_band(h_m, f_eff, alt_accel_cap, profile)
     return w_lo, climb, desc, desc_max
 end
 
+-- U43 (2026-12-01, review Q2), user, verbatim: "ramp, please". The routine
+-- sink limit in force at `ias_kmh`: the VRS cap (`limits.vrs_max_descent_mps`)
+-- at `limits.vrs_ias_threshold_kmh` rising linearly to the routine target
+-- `desc` at `profile.routine_descent_full_ias_kmh`, so the limit no longer
+-- steps from 8 to 4 m/s at 50 km/h. Below the threshold it returns `desc`:
+-- the VRS block in `law_altitude_shaper` rules there, unchanged. Off (the
+-- step) when the ramp's end is not above the threshold. A non-finite IAS
+-- gives the ramp's tight end. Pure.
+local function law_routine_sink_cap(ias_kmh, desc, limits, profile)
+    local lo_kmh = limits.vrs_ias_threshold_kmh
+    local hi_kmh = law_profile_num(profile.routine_descent_full_ias_kmh, 0.0)
+    if not (hi_kmh > lo_kmh) then
+        return desc
+    end
+    local vrs = limits.vrs_max_descent_mps
+    if not law_is_finite(ias_kmh) then
+        return math.min(desc, vrs)
+    end
+    if ias_kmh < lo_kmh then
+        return desc
+    end
+    local frac = law_clamp((ias_kmh - lo_kmh) / (hi_kmh - lo_kmh), 0.0, 1.0)
+    return math.min(desc, vrs + frac * (desc - vrs))
+end
+
 -- Sortie 12 design batch, item 2 -- the routine power balance. Returns
 -- `accel_scale`, the share of its own rate the speed channel's
 -- ACCELERATION may use: 1 unless the collective is out of power in
@@ -2179,6 +2204,8 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- then removed.
     local w_lo, w_hi, routine_desc, routine_desc_max = law_routine_rate_band(
         measured.h_m, f_eff, alt_accel_cap, profile)
+    local routine_sink_cap = law_routine_sink_cap(ias_kmh, routine_desc, limits, profile)
+    w_lo = math.max(w_lo, -routine_sink_cap)
     if w_floor_routine ~= nil then
         w_floor_routine = math.min(w_floor_routine, w_hi)
     end
@@ -2347,9 +2374,10 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
             next_state.w_ref = w_band
         end
     end
-    -- The sink limit in force for the wall (item 1): the routine target,
-    -- or the VRS cap where that is tighter (set in the VRS block below).
-    local sink_limit = routine_desc
+    -- The sink limit in force for the wall (item 1): the routine target
+    -- (ramped between 50 and 80 km/h, U43), or the VRS cap where that is
+    -- tighter (set in the VRS block below).
+    local sink_limit = routine_sink_cap
     -- Debug 2026-11-29 (defect 2, "sane values, always"): belt-and-
     -- suspenders bound on the reference itself, not only on the
     -- acceleration that drives it -- a protective demand sustained
@@ -6542,6 +6570,7 @@ M.law_vff_target = law_vff_target
 M.law_pedal_feedforward_rate = law_pedal_feedforward_rate
 -- Sortie 12 design batch -- pure helpers, exported for direct tests.
 M.law_routine_rate_band = law_routine_rate_band
+M.law_routine_sink_cap = law_routine_sink_cap
 M.law_power_balance = law_power_balance
 M.law_speed_trim_rate = law_speed_trim_rate
 

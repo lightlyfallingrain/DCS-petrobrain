@@ -952,8 +952,8 @@ M.PROFILES["Mi-24P"] = {
     -- and no break; every one of these yields to a protective binding
     -- and to the rank-1 collective guards.
     --
-    -- Routine sink target, m/s, at every speed (the VRS caps below
-    -- 50 km/h still rule there). User, verbatim: "8 m/s in general
+    -- Routine sink target, m/s, from `routine_descent_full_ias_kmh` up
+    -- (below it the U43 ramp, and below 50 km/h the VRS caps, rule). User, verbatim: "8 m/s in general
     -- unless slow speed regime rules override it." Range 2-10; never
     -- above `routine_descent_rate_max_mps`.
     routine_descent_rate_mps = 8.0,
@@ -961,6 +961,13 @@ M.PROFILES["Mi-24P"] = {
     -- "Definately not more than 10 m/s." Past it the collective may not
     -- go lower and the sink wall (`k_sink_ceiling`) pulls back up.
     routine_descent_rate_max_mps = 10.0,
+    -- IAS, km/h, at which the routine sink limit reaches
+    -- `routine_descent_rate_mps`; from the VRS threshold (50 km/h,
+    -- 4 m/s) it rises linearly to here instead of stepping at 50 (U43,
+    -- user 2026-12-01: "ramp, please"). The 80 is the user's sortie-8
+    -- line: "80 km/h is not hover speed, not vortex ring territory yet
+    -- either". Off: at or below the VRS threshold (the old step).
+    routine_descent_full_ias_kmh = 80.0,
     -- The sink wall's gain, per second: 2 m/s of sink past the ceiling
     -- asks for 2 m/s^2 up. First cut; range 0-2. The law clamps the
     -- wall's own contribution at 0.3 g (step 1's `a_u_d` bound).
