@@ -558,3 +558,13 @@ power share at 0.8 of collective travel (recommended; from the user's own "climb
 delivered level in DCS (~1.3), for a gentler nose (recommended). User, verbatim, 2026-12-01:
 *"as recommeded"*. Recorded as plan U46 (0.8 soft start) and U47 (routine acceleration 1.4 m/s²,
 the middle of the recommended range).
+
+
+## Sortie 15 (2026-12-01 evening): sortie-14 fixes and design pass
+
+Card: https://claude.ai/artifact/PQft9fHSAXu9wtDBuLUCUL, branch `feature/bl16-lift-vector-law`
+(tip `2e8af08d`). Logs (gitignored): `docs/acceptance/logs-2026-12-01/s15a-*`.
+
+**User, verbatim:** *"Breaks at fast speed fail (log files). Create a backlog item about that, to be
+fixed after BL-16 merges."* Then: *"queue the item after all the other tasks that are already
+queued"*. Filed as `[[BL-B150]]`, which carries the log reading. Not diagnosed: deferred by the user.
