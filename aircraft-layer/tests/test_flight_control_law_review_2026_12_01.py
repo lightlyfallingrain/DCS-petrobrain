@@ -102,10 +102,6 @@ print(min_h)
     assert float(lines[0]) >= 90.0, lines[0]  # measured at review: 78.9
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="review 2026-12-01 finding 4: the band clamp writes a raw error/dt",
-)
 def test_a_take_in_a_fast_descent_gives_a_sane_goal_acceleration() -> None:
     """Finding 4. A take while already sinking 12 m/s: the band moves the reference to
     -8 m/s in one step and stores `(w_band - w_ref) / dt` as the goal acceleration. No value

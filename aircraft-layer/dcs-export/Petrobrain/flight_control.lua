@@ -2312,12 +2312,17 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- acceleration this step, so `a_u_goal_s` never asks for +-2 m/s^2
     -- against a reference held still at the band edge (toy plant: a 100 m
     -- climb held `a_u_d` at +2.0 for 6 s with `w_ref` pinned at 8).
+    -- Clamped to the routine cap: when `w_ref` starts outside the band (a
+    -- take in a 12 m/s sink, a break's end, protection handing back) the
+    -- reference snaps, but the raw `/ dt` would be 120 m/s^2 at 33 ms
+    -- (review 2026-12-01, finding 4).
     local routine_vertical = not floor_binding and not terrain_binding
         and not pedal_binding and not is_break
     if routine_vertical then
         local w_band = law_clamp(next_state.w_ref, w_lo, w_hi)
         if w_band ~= next_state.w_ref then
-            a_ref_final = (w_band - state.w_ref) / dt
+            a_ref_final = law_clamp((w_band - state.w_ref) / dt,
+                -alt_accel_cap_routine, alt_accel_cap_routine)
             next_state.w_ref = w_band
         end
     end
