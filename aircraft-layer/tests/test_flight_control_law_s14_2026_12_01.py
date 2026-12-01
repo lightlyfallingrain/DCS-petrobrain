@@ -374,3 +374,207 @@ def test_a_break_that_needed_floor_protection_keeps_the_collective_to_its_end(
     ].split()
     assert int(binds) > 0, binds
     assert float(drop) <= 1e-9, (drop, uc_end)
+
+
+# Sortie 14 design pass, item 1: the just-in-time terrain climb (`law_terrain_rise_rate`,
+# `w_tf`). The helper's tests run on this suite's hand profile (`law._PROFILE`): window 4 s,
+# half-width 100 m, minimum speed 3 m/s.
+
+
+def _rise(terrain: str, ground: str = "0.0", v: str = "50.0", extra: str = "") -> float:
+    """`law_terrain_rise_rate` for a grid written as a Lua table of `{d, T, lateral}`."""
+    lines = law._run(f"""
+{extra}
+print(string.format("%.12g", flight_control.law_terrain_rise_rate({terrain}, {ground}, {v}, PROFILE)))
+""")
+    return float(lines[0])
+
+
+def test_the_rise_rate_is_the_mean_rise_over_the_window() -> None:
+    """50 m/s for 4 s reaches 200 m: the ground there, interpolated between the rows at 100
+    and 300 m (10 and 30 m), is 20 m, so 20 m in 4 s = 5 m/s. A row exactly at the reach
+    needs no interpolation, and a point without a lateral offset counts as on the track."""
+    assert _rise("{{100, 10, 0}, {300, 30, 0}}") == pytest.approx(5.0, abs=1e-12)
+    assert _rise("{{100, 10}, {200, 24}, {300, 30}}") == pytest.approx(6.0, abs=1e-12)
+    # The ground beneath is the start: 12 m beneath, 20 m at the reach.
+    assert _rise("{{100, 10, 0}, {300, 30, 0}}", ground="12.0") == pytest.approx(
+        2.0, abs=1e-12
+    )
+
+
+def test_a_grid_that_ends_before_the_window_uses_its_farthest_row() -> None:
+    """Reach 200 m, the grid ends at 150 m (15 m): that row over its own distance,
+    50 m/s x 15 / 150 = 5 m/s."""
+    assert _rise("{{50, 2, 0}, {150, 15, 0}}") == pytest.approx(5.0, abs=1e-12)
+
+
+def test_falling_ground_gives_no_rise() -> None:
+    """Rises only: the ground falling 20 m over the window gives 0, never a negative rate."""
+    assert _rise("{{100, -10, 0}, {300, -30, 0}}") == 0.0
+
+
+def test_only_the_ground_on_the_track_counts() -> None:
+    """U49: a rise 150 m to the side (past the 100 m half-width) gives 0; the same rise 90 m
+    to the side counts."""
+    assert _rise("{{100, 10, 150}, {300, 30, -150}}") == 0.0
+    assert _rise("{{100, 10, 90}, {300, 30, -90}}") == pytest.approx(5.0, abs=1e-12)
+
+
+@pytest.mark.parametrize(
+    "terrain",
+    [
+        "{{0/0, 10, 0}, {300, 30, 0}}",
+        "{{1/0, 10, 0}, {300, 30, 0}}",
+        "{{100, 0/0, 0}, {300, 30, 0}}",
+        "{{100, -1/0, 0}, {300, 30, 0}}",
+        "{{100, 10, 0/0}, {300, 30, 0}}",
+        "{{100, 10, 1/0}, {300, 30, 0}}",
+    ],
+)
+def test_a_non_finite_point_gives_no_rise(terrain: str) -> None:
+    """A non-finite distance, height or lateral offset anywhere in the grid: "no rise", the
+    same as a missing grid."""
+    assert _rise(terrain) == 0.0
+
+
+@pytest.mark.parametrize(
+    ("ground", "v"),
+    [("0/0", "50.0"), ("1/0", "50.0"), ("0.0", "0/0"), ("0.0", "1/0"), ("0.0", "2.9")],
+)
+def test_a_bad_ground_or_speed_gives_no_rise(ground: str, v: str) -> None:
+    """A non-finite ground beneath or speed, or a speed under `terrain_min_speed_mps` (3):
+    0."""
+    assert _rise("{{100, 10, 0}, {300, 30, 0}}", ground=ground, v=v) == 0.0
+
+
+@pytest.mark.parametrize("window", ["0.0", "-1.0", "0/0", "nil"])
+def test_window_off_or_broken_gives_no_rise(window: str) -> None:
+    """`terrain_follow_window_s` at its off value 0, below it, non-finite or missing: 0."""
+    extra = f"PROFILE.terrain_follow_window_s = {window}"
+    assert _rise("{{100, 10, 0}, {300, 30, 0}}", extra=extra) == 0.0
+
+
+#: The toy plant over a 30 m rise over 600 m from x = 2000 m at 200 km/h ("altitude 100"), with
+#: the window as named. Prints per step: `w_tf`, `tf_mode`, whether in a break; then the lowest
+#: `w_tf` seen. `__SETUP__` runs after the take.
+_ITEM1_RISE = """
+PROFILE.terrain_follow_window_s = __WINDOW__
+P.ground_fn = function(x)
+    if x < 2000.0 then return 0.0 end
+    if x > 2600.0 then return 30.0 end
+    return 30.0 * (x - 2000.0) / 600.0
+end
+local state, measured = new_flight(200.0, 100.0)
+__SETUP__
+local min_w_tf = 0.0
+for i = 1, 30 * 90 do
+    state = fly_step(state, measured)
+    min_w_tf = math.min(min_w_tf, state.w_tf)
+    print(state.w_tf, state.tf_mode, tostring(state.rate_override_deg_s ~= nil))
+end
+print(min_w_tf)
+"""
+
+
+def _item1_rise(window: str = "4.0", setup: str = "") -> list[list[str]]:
+    lines = law._s12_run(
+        _ITEM1_RISE.replace("__WINDOW__", window).replace("__SETUP__", setup)
+    )
+    assert float(lines[-1]) >= 0.0, "w_tf went negative"
+    return [line.split() for line in lines[:-1]]
+
+
+def test_the_early_climb_acts_over_a_rise_and_never_goes_negative() -> None:
+    """The scenario the other item-1 tests switch parts of off: with the window at 4 s the
+    early climb does act (`w_tf` > 0), and it is never negative."""
+    assert max(float(r[0]) for r in _item1_rise()) > 0.5
+
+
+def test_window_zero_keeps_w_tf_at_zero_on_every_step() -> None:
+    """The off value: no routine early climb at all."""
+    assert all(float(r[0]) == 0.0 for r in _item1_rise(window="0.0"))
+
+
+def test_a_barometric_goal_gets_no_early_climb() -> None:
+    """A barometric goal: `w_tf` is 0 on every step (ground avoidance is its early climb)."""
+    rows = _item1_rise(
+        setup=(
+            'state = flight_control.law_apply_goal(state, { alt_m = 100.0, alt_ref = "baro" },'
+            " LIMITS, PROFILE)"
+        )
+    )
+    assert all(float(r[0]) == 0.0 for r in rows)
+
+
+def test_in_a_break_w_tf_aims_at_zero() -> None:
+    """A break commanded as the rise enters the window (x = 1800 m, about 32 s in): `w_tf`
+    has been climbing and slews back to 0 inside the break, and never rises in it."""
+    lines = law._s12_run("""
+PROFILE.terrain_follow_window_s = 4.0
+P.ground_fn = function(x) if x < 1800.0 then return 0.0 end return 0.1 * (x - 1800.0) end
+local state, measured = new_flight(200.0, 100.0)
+local rose_in_break, at_break, last = false, nil, nil
+for i = 1, 30 * 50 do
+    local before = state.w_tf
+    if P.x > 1900.0 and at_break == nil then
+        state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
+        at_break = before
+    end
+    state = fly_step(state, measured)
+    if at_break ~= nil and state.rate_override_deg_s ~= nil then
+        if state.w_tf > before then rose_in_break = true end
+        last = state.w_tf
+    end
+end
+print(at_break, tostring(rose_in_break), last)
+""")
+    at_break, rose, last = lines[0].split()
+    assert float(at_break) > 0.5, at_break
+    assert rose == "false"
+    assert float(last) == 0.0, last
+
+
+def test_in_hold_w_tf_stays_at_zero() -> None:
+    """An 8 m bump at "altitude 100" stays inside the 10 % rule: he holds level over it in
+    HOLD, and `w_tf` is 0 on every step (its target is 0 in HOLD)."""
+    lines = law._s12_run("""
+PROFILE.terrain_follow_window_s = 4.0
+P.ground_fn = function(x)
+    if x > 2000.0 and x < 2400.0 then return 8.0 * math.sin((x - 2000.0) / 400.0 * math.pi) end
+    return 0.0
+end
+local state, measured = new_flight(200.0, 100.0)
+local nonzero, hold_over_bump = 0, 0
+for i = 1, 30 * 60 do
+    state = fly_step(state, measured)
+    if state.w_tf ~= 0.0 then nonzero = nonzero + 1 end
+    if P.x > 2000.0 and P.x < 2400.0 and state.tf_mode == "hold" then
+        hold_over_bump = hold_over_bump + 1
+    end
+end
+print(nonzero, hold_over_bump)
+""")
+    nonzero, hold_over_bump = (int(x) for x in lines[0].split())
+    assert hold_over_bump > 0, "never in HOLD over the bump: the scenario tests nothing"
+    assert nonzero == 0, nonzero
+
+
+def test_a_commanded_climb_over_flat_ground_keeps_w_tf_at_exactly_zero() -> None:
+    """ "A goal is not terrain": a climb 128 -> 265 m at 150 km/h over flat ground (grid
+    present, all at 0 m) never moves `w_tf` off 0."""
+    lines = law._s12_run("""
+PROFILE.terrain_follow_window_s = 4.0
+P.ground_fn = function(x) return 0.0 end
+local state, measured = new_flight(150.0, 128.0)
+state = flight_control.law_apply_goal(state, { alt_m = 265.0, alt_ref = "agl" }, LIMITS, PROFILE)
+local nonzero, max_h = 0, 0.0
+for i = 1, 30 * 90 do
+    state = fly_step(state, measured)
+    if state.w_tf ~= 0.0 then nonzero = nonzero + 1 end
+    max_h = math.max(max_h, measured.h_m)
+end
+print(nonzero, max_h)
+""")
+    nonzero, max_h = lines[0].split()
+    assert float(max_h) > 250.0, max_h  # the climb happened
+    assert int(nonzero) == 0, nonzero

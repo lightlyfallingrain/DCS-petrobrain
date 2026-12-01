@@ -394,6 +394,8 @@ flight_profile = {
         terrain_follow_release_frac = 0.3,
         terrain_follow_settle_mps = 1.0,
         floor_relief_deadband_frac = 0.0,
+        terrain_follow_window_s = 4.0,
+        terrain_follow_half_width_m = 100.0,
         rotor_rpm_warning_pct = 88.0,
         collective_ease_rate_near_rpm_warning = -0.3,
         retreating_blade_stall_margin_kmh = 20.0,
@@ -1962,6 +1964,47 @@ print(sent_lines[#sent_lines])
         assert _field(line, "fc_terrain_n") == "32"
 
 
+class TestTerrainProjectionLateralOffset:
+    """Sortie 14 design pass, item 1: `run_active_frame`'s projection of the relayed grid gives
+    each point a third element, its lateral offset from the nose line (right positive), so the
+    routine early climb can read only the ground on the track (U49)."""
+
+    def test_points_carry_their_offset_from_the_nose_line(self) -> None:
+        # Heading east (090): the nose is +z (east); right of the nose is south (-x).
+        driver = """
+heading_rad = math.rad(90.0)
+bank_rad = math.rad(2.0)
+ap_parked = false
+ap_seat = "pilot"
+flight_control.handle_flight_lease_command(
+    '{"op":"flight_lease","epoch":1,"terrain":"1|50,200,10;-70,300,20;0,400,30"}', 0.0)
+flight_control.request_take(1, 0.0)
+for i = 1, 20 do
+    flight_control.run_flight_control(0.1 + i * 0.05)
+end
+"""
+        lines = _run(
+            driver,
+            patches={
+                "        measured.terrain = terrain\n": (
+                    "        measured.terrain = terrain\n"
+                    "        for _, p in ipairs(terrain) do"
+                    ' print(string.format("PT %.6f %.6f %.6f", p[1], p[2], p[3])) end\n'
+                ),
+            },
+        )
+        points = [line.split()[1:] for line in lines if line.startswith("PT ")]
+        assert points, "the grid was never projected: the scenario tests nothing"
+        last = [tuple(float(v) for v in p) for p in points[-3:]]
+        heights = [p[1] for p in last]
+        laterals = [p[2] for p in last]
+        assert heights == [10.0, 20.0, 30.0]
+        # North of an east-bound track is left (negative), south is right (positive).
+        assert laterals == pytest.approx([-50.0, 70.0, 0.0], abs=1e-6)
+        # Along-nose distances: east of the aircraft, 100 m apart.
+        assert last[1][0] - last[0][0] == pytest.approx(100.0, abs=1e-6)
+
+
 class TestStage2VoiceTakePrecondition:
     """BL-16 Stage 2: a voice take re-checks AGL itself (`check_unpark_
     preconditions`), rather than trusting body-layer's own pre-send
@@ -2934,6 +2977,19 @@ end
         for label in _TRACE_S12_LABELS:
             assert values[label] != "nil", f"{label} is nil on an active line"
         assert values["tf_mode"] in ("follow", "hold")
+
+    def test_w_tf_is_appended_last_and_filled(self) -> None:
+        """Sortie 14 design pass, item 1: `w_tf=` (the ground's rise rate the routine early
+        climb flies) is the law's last field, after the calibration's, and a number on an
+        active line; `terrain_routine=` reads it as `w_tf > 0`."""
+        line = [ln for ln in self._trace_lines() if " mode=active " in ln][-1]
+        pairs = self._pairs(line)
+        labels = [label for label, _ in pairs]
+        start = labels.index("cal_phase")
+        assert labels[start : start + 3] == ["cal_phase", "cal_trim", "w_tf"]
+        values = dict(pairs)
+        assert math.isfinite(float(values["w_tf"]))
+        assert values["terrain_routine"] == str(float(values["w_tf"]) > 0.0).lower()
 
 
 class TestCollectiveStepCalibrationFlag:

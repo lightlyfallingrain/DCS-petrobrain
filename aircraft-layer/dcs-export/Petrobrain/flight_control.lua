@@ -1296,6 +1296,8 @@ local function law_init_at_take(measured, limits, command, seed, profile)
         u_c_vff = u_c_vff_at_take,
         -- Sortie 14 design pass, item 2 (a): no protective closure before the take.
         vff_rebase = false,
+        -- Item 1: no early climb before the first step reads the grid.
+        w_tf = 0.0,
         -- "Fly it like the pilot" (2026-11-30), section C(a) -- seeded
         -- from the take frame's own blended speed, so the first step's
         -- own finite difference is exactly zero.
@@ -1399,27 +1401,21 @@ end
 -- `0.0`, which the caller would read as "level off here") when
 -- nothing ahead demands a climb or bounds a descent. Pure.
 --
--- Called twice, with different `c`/`baseline_asl` (U21 revision,
--- 2026-11-29, `explore-notes.md` "Ground avoidance is ground avoidance
--- -- U21 revised", answer "a"; `plans/flight-lift-vector/debug-2026-
--- 11-29.md` defect 1) -- two different questions, not one:
+-- Two callers, two questions (U21 revision, 2026-11-29, `explore-
+-- notes.md` "Ground avoidance is ground avoidance -- U21 revised",
+-- answer "a"; `plans/flight-lift-vector/debug-2026-11-29.md` defect 1):
 --
 -- 1. **Ground avoidance (protective)**: `c = f_eff`, `baseline_asl =
 --    ground_asl + f_eff` (the gate reduces to `t > ground_asl` -- pure
 --    terrain-elevation comparison, the commanded altitude goal never
 --    enters it at all). This is what feeds the uncapped-but-sane
 --    `terrain_binding` branch below.
--- 2. **AGL-goal terrain-following (U21's original purpose, now
---    explicitly routine)**: `c = the commanded AGL height`,
---    `baseline_asl = goal_asl` (the altitude goal's own ASL height
---    over the ground now) -- this is the formula the sortie broke
---    (`r > goal_asl` cancels `c` against `goal_asl`'s own term,
---    leaving a razor-thin, goal-coupled trigger that let an altitude
---    STEP read as a terrain demand), kept for its own narrower,
---    intentionally-routine purpose: it is folded into `a_ref_h` at the
---    ordinary comfort cap, never into the uncapped branch. "A goal
---    altitude is not terrain" (user, 2026-11-29) is why these are two
---    calls, not one formula serving both jobs.
+-- 2. **HOLD's rise-ahead test** (`law_terrain_follow_rise_ahead`, item 6).
+--
+-- The routine early climb over rising ground is not this helper's: since
+-- the sortie 14 design pass it is `law_terrain_rise_rate` (below), which
+-- never reads the goal. "A goal altitude is not terrain" (user,
+-- 2026-11-29).
 local function law_terrain_w_floor(terrain, c, baseline_asl, v_f, a_asl, profile)
     if terrain == nil or not profile.terrain_lookahead_enabled then
         return nil
@@ -1443,6 +1439,53 @@ local function law_terrain_w_floor(terrain, c, baseline_asl, v_f, a_asl, profile
         end
     end
     return w_floor
+end
+
+-- Sortie 14 design pass, item 1 (`plans/flight-lift-vector/plan.md`): the ground's mean rise
+-- rate over the next `terrain_follow_window_s` seconds of flight along the track, m/s -- the
+-- vertical rate that holds an AGL over rising ground, so the routine law climbs with the slope
+-- instead of after it. `terrain` is `measured.terrain` (`{d, T, lateral}` per point; a point
+-- without `lateral` counts as on the track), `ground_asl` the ground beneath now (distance 0).
+-- Only points within `terrain_follow_half_width_m` of the track count (U49: the track only).
+-- The ground at the window's end is interpolated between the counting points around it; a
+-- grid that ends sooner uses its farthest point and that point's own distance. Rises only.
+-- 0 (no early climb, the same as a missing grid) with the window off (<= 0), no grid, the
+-- look-ahead disabled, below `terrain_min_speed_mps`, or any non-finite speed, ground or point
+-- value. Never reads the goal. Pure.
+local function law_terrain_rise_rate(terrain, ground_asl, v_f, profile)
+    local window_s = law_profile_num(profile.terrain_follow_window_s, 0.0)
+    if window_s <= 0.0 or terrain == nil or not profile.terrain_lookahead_enabled
+        or not law_is_finite(v_f) or v_f < profile.terrain_min_speed_mps
+        or not law_is_finite(ground_asl)
+    then
+        return 0.0
+    end
+    local half_width = math.max(law_profile_num(profile.terrain_follow_half_width_m, 0.0), 0.0)
+    local reach = v_f * window_s
+    local lo_d, lo_t = 0.0, ground_asl
+    local hi_d, hi_t, far_d, far_t = nil, nil, nil, nil
+    for _, point in ipairs(terrain) do
+        local d, t, lateral = point[1], point[2], point[3] or 0.0
+        if not law_is_finite(d) or not law_is_finite(t) or not law_is_finite(lateral) then
+            return 0.0
+        end
+        if d > 0.0 and math.abs(lateral) <= half_width then
+            if d <= reach and d > lo_d then lo_d, lo_t = d, t end
+            if d >= reach and (hi_d == nil or d < hi_d) then hi_d, hi_t = d, t end
+            if far_d == nil or d > far_d then far_d, far_t = d, t end
+        end
+    end
+    local rise = 0.0
+    if hi_d ~= nil then
+        local t_at = lo_t
+        if hi_d > lo_d then
+            t_at = lo_t + (hi_t - lo_t) * (reach - lo_d) / (hi_d - lo_d)
+        end
+        rise = (t_at - ground_asl) / window_s
+    elseif far_d ~= nil then
+        rise = v_f * (far_t - ground_asl) / far_d
+    end
+    return math.max(rise, 0.0)
 end
 
 -- Sortie 12 design batch, item 6 -- the terrain-follow deadband `D` for
@@ -2011,9 +2054,6 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     local tf_hold, tf_offset, tf_shift = law_terrain_follow(state, measured, tf_d, is_break, profile)
     local h_ref_base = state.h_ref + tf_shift
     local err_h = alt_goal_agl - h_ref_base
-    local a_ref_h = profile.omega_alt * profile.omega_alt * err_h
-        - 2.0 * profile.law_zeta * profile.omega_alt * state.w_ref
-    a_ref_h = law_clamp(a_ref_h, -alt_accel_cap_routine, alt_accel_cap_routine)
 
     -- M3 section B (Q1 -> A, the look-ahead): what each fresh grid
     -- point ahead asks of the vertical reference, from `measured.
@@ -2021,11 +2061,42 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- absent/ASL invalid). `ground_asl` is the bare ground ASL height
     -- beneath the aircraft right now.
     local ground_asl = measured.asl_m - measured.h_m
-    -- "The goal's own height" (B): the ASL height the shaper is
-    -- currently driving toward, over the ground beneath the aircraft
-    -- right now -- a point whose clearance stands below this says
-    -- nothing (a commanded descent over flat ground stays free).
-    local goal_asl = ground_asl + alt_goal_agl
+    local w_lo, w_hi, routine_desc, routine_desc_max = law_routine_rate_band(
+        measured.h_m, f_eff, alt_accel_cap, profile)
+    local routine_sink_cap = law_routine_sink_cap(ias_kmh, routine_desc, limits, profile)
+    w_lo = math.max(w_lo, -routine_sink_cap)
+
+    -- Sortie 14 design pass, item 1 -- the just-in-time terrain climb. Holding an AGL over
+    -- rising ground means flying the ground's own vertical rate, so `w_tf` (that rate, from
+    -- `law_terrain_rise_rate`) is a term of the reference in its own right: `w_ref` is the
+    -- AGL part plus `w_tf`, the shaper damps and `h_ref` integrates the AGL part, and the
+    -- band, VRS caps, governor and feed-forward read the whole `w_ref`. `w_tf` rises only, is
+    -- slewed at the routine cap inside the band, and aims at 0 in HOLD, in a break, for a
+    -- barometric goal and with no trustworthy ground beneath. It replaces the routine
+    -- look-ahead branch, whose goal-coupled rate had to be gated off as soon as its own climb
+    -- made the shaper brake (finding 2: dipped to 72 m at "altitude 100" over a 30 m rise).
+    -- Each `w_tf` term below is applied only when non-zero, so a flat-ground step is the
+    -- shaper's bit for bit (`x + 0.0` turns `-0.0` into `0.0`).
+    local w_tf_prev = law_profile_num(state.w_tf, 0.0)
+    local w_tf_target = 0.0
+    if not tf_hold and not is_break and state.alt_goal_ref == "agl" and measured.asl_valid ~= false then
+        w_tf_target = law_terrain_rise_rate(measured.terrain, ground_asl, measured.v_g_f, profile)
+    end
+    local w_tf_band = math.max(w_hi, 0.0)
+    local w_tf_step = alt_accel_cap_routine * dt
+    local w_tf = law_clamp(
+        law_clamp(law_clamp(w_tf_target, 0.0, w_tf_band), w_tf_prev - w_tf_step, w_tf_prev + w_tf_step),
+        0.0, w_tf_band)
+    local w_agl_prev = state.w_ref
+    if w_tf_prev ~= 0.0 then
+        w_agl_prev = state.w_ref - w_tf_prev
+    end
+    local a_ref_h = profile.omega_alt * profile.omega_alt * err_h
+        - 2.0 * profile.law_zeta * profile.omega_alt * w_agl_prev
+    if w_tf ~= w_tf_prev then
+        a_ref_h = a_ref_h + (w_tf - w_tf_prev) / dt
+    end
+    a_ref_h = law_clamp(a_ref_h, -alt_accel_cap_routine, alt_accel_cap_routine)
 
     -- Ground avoidance (protective): `c = f_eff`, compared against
     -- `ground_asl + f_eff`, which cancels `f_eff` and reduces the gate
@@ -2034,7 +2105,8 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- commanded altitude is something different" (user, 2026-11-29).
     -- This is what feeds `terrain_binding` below, uncapped past the
     -- routine caps but bounded sanely (`protective_accel_cap_mps2`),
-    -- and ranked ABOVE the routine AGL-goal case below (the user's own
+    -- and ranked ABOVE the routine demand (`a_ref_h`, `w_tf`'s climb
+    -- included) by the `math.max` below (the user's own
     -- priority order: "aircraft limits and controllability first, then
     -- the protective need ... then the routine profile").
     --
@@ -2048,25 +2120,6 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
         measured.terrain, f_eff,
         ground_asl + f_eff * (1.0 + math.max(law_profile_num(profile.floor_relief_deadband_frac, 0.0), 0.0)),
         measured.v_g_f, measured.asl_m, profile)
-
-    -- U21 revision (2026-11-29, `explore-notes.md` "Ground avoidance
-    -- is ground avoidance -- U21 revised", answered "a";
-    -- `plans/flight-lift-vector/debug-2026-11-29.md` defect 1): U21's
-    -- original formula (`c` = the commanded AGL height, compared
-    -- against `goal_asl`) is kept for its own narrower, now explicitly
-    -- ROUTINE purpose -- computed here, folded in further down (after
-    -- `floor_binding`/`terrain_binding` are resolved, by `math.max`
-    -- against whatever they already produced) so a genuine ground
-    -- emergency's own uncapped value can never be masked by this
-    -- capped one reaching the same comfort ceiling first. "Altitude
-    -- 100" still climbs early for rising ground, within `alt_accel_
-    -- cap`/the speed schedule, exactly as U21 originally asked.
-    local terrain_c_routine = f_eff
-    if state.alt_goal_ref == "agl" then
-        terrain_c_routine = state.alt_goal_m
-    end
-    local w_floor_routine = law_terrain_w_floor(
-        measured.terrain, terrain_c_routine, goal_asl, measured.v_g_f, measured.asl_m, profile)
 
     -- Floor protection -- needed means needed (2026-11-28,
     -- `plans/flight-lift-vector/plan.md`, "Floor protection -- needed
@@ -2186,60 +2239,10 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
             terrain_binding = true
         end
     end
-    -- U21 revision (routine AGL-goal terrain-following, folded in
-    -- here -- AFTER `floor_binding`/`terrain_binding` are resolved,
-    -- not before): capped at `alt_accel_cap`, so it can raise `a_ref_
-    -- final` no higher than the ordinary comfort ceiling, and `math.
-    -- max` means it can never pull a genuine, uncapped ground-
-    -- protective value back down -- the routine case only ever adds,
-    -- it never competes with or masks the protective one. Tracked
-    -- separately (`terrain_routine_binding`) so it can still make
-    -- `h_ref` follow measured (avoiding the upslope "sag" U21 was
-    -- built to prevent) without also forcing the break-override/`a_u_
-    -- d` behaviour that is reserved for genuine ground/floor safety.
-    -- Debug 2026-11-30 (sortie 11): `a_ref_h > 0.0` added to the gate below. Without it, this
-    -- branch's own `math.max` kept re-asserting the full comfort-capped climb every frame the
-    -- routine gate (`t > ground_asl`, independent of margin to the goal) was true -- which, on
-    -- any terrain with continuous relief ahead, stays true through most of an ordinary cruise
-    -- climb, not only during the early approach U21 was built for. That masked the shaper's own
-    -- critically-damped BRAKING phase (`a_ref_h` going negative as `err_h` shrinks relative to
-    -- `w_ref`) every single frame it tried to start, reproducing the sortie-8 overshoot this
-    -- plan already fixed once, from a different gate (`plans/flight-lift-vector/debug-2026-11-30-
-    -- s11.md`). `a_ref_h > 0.0` is exactly "the ordinary shaper itself still wants to climb" --
-    -- true for the whole early-approach case U21's own comment describes ("climbs early for
-    -- genuinely rising ground"), false once the shaper has legitimately begun braking toward the
-    -- goal, which is also the goal case this branch's comparison is `c`/`baseline_asl`-coupled to
-    -- ("a goal altitude is not terrain", U21's own founding principle, applied here to its
-    -- braking phase too, not only to the gate itself).
-    --
-    -- Sortie 12 design batch, item 1: the routine band applies to routine
-    -- following too, so the look-ahead asks for no more than its top. A
-    -- point that would need more than `w_hi` leaves the AGL shrinking
-    -- until the protective branch above takes over at the floor
-    -- clearance (plan, section 6). Without this the branch kept binding
-    -- -- snapping `h_ref` to measured -- while asking for a rate the band
-    -- then removed.
-    local w_lo, w_hi, routine_desc, routine_desc_max = law_routine_rate_band(
-        measured.h_m, f_eff, alt_accel_cap, profile)
-    local routine_sink_cap = law_routine_sink_cap(ias_kmh, routine_desc, limits, profile)
-    w_lo = math.max(w_lo, -routine_sink_cap)
-    if w_floor_routine ~= nil then
-        w_floor_routine = math.min(w_floor_routine, w_hi)
-    end
-    local terrain_routine_binding = false
     -- Item 6: a protective binding leaves HOLD this step (its own branch
-    -- snaps `h_ref` to the true AGL); in HOLD the routine look-ahead is
-    -- not evaluated -- a rise that matters has already left HOLD above.
+    -- snaps `h_ref` to the true AGL).
     if tf_hold and (terrain_binding or floor_binding) then
         tf_hold, tf_offset = false, 0.0
-    end
-    if w_floor_routine ~= nil and a_ref_h >= 0.0 and not tf_hold then
-        local a_ref_routine_capped = law_clamp(
-            (w_floor_routine - state.w_ref) / dt, -alt_accel_cap, alt_accel_cap)
-        if a_ref_routine_capped > a_ref_final then
-            a_ref_final = a_ref_routine_capped
-            terrain_routine_binding = true
-        end
     end
     -- Low-speed yaw authority amendment, section B (E6, Finding 1/4) --
     -- a third contender in this same combination, strictly subordinate
@@ -2293,7 +2296,7 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- commanded climb toward a higher goal is actually in progress
     -- (`state.climb_commanded`, set by `law_apply_goal` on a new `alt_
     -- m`, cleared once `in_band_altitude`). Altitude hold, sink arrest
-    -- under an UNCHANGED goal, floor/terrain/routine-terrain protection
+    -- under an UNCHANGED goal, floor/terrain protection
     -- and the pedal-ceiling ease (`pedal_binding`) all keep full
     -- authority unconditionally -- `a_ref_is_plain_shaper` excludes
     -- every one of those branches from ever landing here, regardless of
@@ -2316,8 +2319,7 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     if tf_hold and pedal_binding then
         tf_hold, tf_offset = false, 0.0
     end
-    local a_ref_is_plain_shaper = not floor_binding and not terrain_binding
-        and not terrain_routine_binding and not pedal_binding
+    local a_ref_is_plain_shaper = not floor_binding and not terrain_binding and not pedal_binding
     local climb_pedal_scale = 1.0
     if pedal_margin_frac < profile.pedal_climb_margin_band_frac then
         climb_pedal_scale = law_clamp(
@@ -2356,21 +2358,30 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- clamps (`protective_w_cap_mps`, the VRS cap, the power governor)
     -- further down, unaffected by this one.
     --
-    -- Debug 2026-11-30 (sortie 11, `plans/flight-lift-vector/debug-2026-11-30-s11.md`): the root
-    -- cause of the sortie-11 overshoot turned out to be upstream of this ceiling (the routine
-    -- terrain-following branch's own override of `a_ref_final`, fixed at its source just above
-    -- -- `a_ref_h >= 0.0` added to that branch's own gate), not this ceiling's own scoping, which
-    -- is unchanged from the sortie-8 fix.
+    -- Debug 2026-11-30 (sortie 11, `plans/flight-lift-vector/debug-2026-11-30-s11.md`): the
+    -- sortie-11 overshoot came from the routine look-ahead branch overriding `a_ref_final`
+    -- upstream of this ceiling, not from its scoping; that branch is gone since the sortie 14
+    -- design pass (item 1).
     --
     -- Sortie 14 (`debug-2026-12-01-s14.md`, observation 1): when the ceiling moves `w_ref`,
     -- `a_ref_final` takes the reference's real acceleration, as the rate band below does.
     -- Otherwise, under 150 km/h (cap < 1), the raw shaper value stays negative for ~2 s while
     -- the ceiling is already braking a descent, and the feed-forward pushes the collective
     -- down. Bounded by the same routine cap the ceiling is built from.
+    --
+    -- Sortie 14 design pass, item 1: the ceiling bounds the AGL part (`w_ref - w_tf`); the
+    -- ground's own rise rate rides on top of it.
     if a_ref_is_plain_shaper then
         local w_ref_ceiling = math.sqrt(2.0 * math.max(alt_accel_cap_routine, 1e-6) * math.abs(err_h))
-        local w_ceiled = law_clamp(next_state.w_ref, -w_ref_ceiling, w_ref_ceiling)
-        if w_ceiled ~= next_state.w_ref then
+        local w_agl = next_state.w_ref
+        if w_tf ~= 0.0 then
+            w_agl = next_state.w_ref - w_tf
+        end
+        local w_ceiled = law_clamp(w_agl, -w_ref_ceiling, w_ref_ceiling)
+        if w_ceiled ~= w_agl then
+            if w_tf ~= 0.0 then
+                w_ceiled = w_ceiled + w_tf
+            end
             a_ref_final = law_clamp((w_ceiled - state.w_ref) / dt,
                 -alt_accel_cap_routine, alt_accel_cap_routine)
             next_state.w_ref = w_ceiled
@@ -2496,8 +2507,8 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
         collective_was_floored = state.u_c <= uc_floor + 0.001
     end
     -- Item 2: the climb the routine reference wants for the height still
-    -- to go -- the braking ceiling, signed, inside the band; while routine
-    -- following binds, the larger of that and the look-ahead's own rate.
+    -- to go -- the braking ceiling, signed, plus the ground's rise rate
+    -- `w_tf` (sortie 14 design pass, item 1), inside the band.
     -- The balance reads it, not `w_ref`, because the governor holds
     -- `w_ref` near what is achieved. "Still to go" is from the MEASURED
     -- height: under the governor's lead `h_ref` runs ahead of the
@@ -2509,8 +2520,8 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     if togo_m < 0.0 then
         w_target = -w_target
     end
-    if terrain_routine_binding and w_floor_routine ~= nil then
-        w_target = math.max(w_target, w_floor_routine)
+    if w_tf ~= 0.0 then
+        w_target = w_target + w_tf
     end
     w_target = law_clamp(w_target, w_lo, w_hi)
     if (routine_vertical and power_limited) or (not routine_vertical and collective_was_capped) then
@@ -2529,8 +2540,8 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
         -- own reason. Unbounded, `w_ref` wound to +6 m/s while sinking 9 and floor protection
         -- inherited it at the next bind; only an engine-schedule shortfall (left break,
         -- 89.7 % RPM) happened to zero it. Bind frames keep integrating the floor's demand.
-        -- Pedal-binding and routine-terrain frames in a break are capped too: the first is an
-        -- ease, the second not protective. Placed before `collective_was_floored`, so a
+        -- Pedal-binding frames in a break are capped too: an ease, not protective.
+        -- Placed before `collective_was_floored`, so a
         -- released break has no floored lower bound -- even though the hold can put the
         -- collective on its bottom stop (entered from the routine floor, -0.5 - 0.55 clamps
         -- to -1). That costs nothing: a
@@ -2555,12 +2566,7 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- back"): without this, the altitude PD would accumulate the full
     -- climb debt while easing and snap collective back up hard the
     -- instant pedal margin returned. Floor protection (2026-11-28)
-    -- adds `floor_binding` the same way.
-    -- `terrain_routine_binding` (U21 revision) joins this list for the
-    -- same frame-trap reason U21 originally needed `h_ref` to follow
-    -- measured on an upslope -- it is a tracking-correctness fix, not
-    -- the ground/floor safety override (`a_u_d`, further down, still
-    -- keys only on `terrain_binding`/`floor_binding`). `pedal_capped_
+    -- adds `floor_binding` the same way. `pedal_capped_
     -- low_speed` joins for the same reason: while it is suppressing a
     -- climb that would otherwise be winding up, `h_ref` must not run
     -- ahead of measured either, so the climb does not snap back the
@@ -2578,20 +2584,25 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- recovering). Scoping to `climb_commanded` leaves `h_ref` tracking
     -- the UNCHANGED goal normally, so the ordinary shaper demands a
     -- genuine (now full-authority, per the scaling fix above) recovery.
-    if terrain_binding or floor_binding or pedal_binding or terrain_routine_binding
+    --
+    -- Sortie 14 design pass, item 1: `h_ref` is an AGL height, so it integrates the AGL part
+    -- (`w_ref - w_tf`); the routine early climb no longer snaps it to measured.
+    if terrain_binding or floor_binding or pedal_binding
         or (pedal_capped_low_speed and state.climb_commanded)
     then
         next_state.h_ref = measured.h_m
     else
-        next_state.h_ref = h_ref_base + next_state.w_ref * dt
+        local w_agl = next_state.w_ref
+        if w_tf ~= 0.0 then
+            w_agl = next_state.w_ref - w_tf
+        end
+        next_state.h_ref = h_ref_base + w_agl * dt
     end
     next_state.pedal_binding = pedal_binding
-    -- Diagnostic-only (regression test 2026-11-29, defect 1) -- `terrain_routine_binding` itself
-    -- is a local, never stored on `state` (it drives `h_ref`'s own follow-measured branch above
-    -- and folds into `a_ref_final`, never read back next frame), so it had no way to be observed
-    -- from outside `law_update` at all until this field. Same posture as `dbg_terrain_w_floor`/
-    -- `dbg_a_ref_pedal` -- never read by any `law_*` function.
-    next_state.dbg_terrain_routine_binding = terrain_routine_binding
+    next_state.w_tf = w_tf
+    -- Diagnostic-only (trace `terrain_routine=`): the routine early climb is acting. Never
+    -- read by any `law_*` function.
+    next_state.dbg_terrain_routine_binding = w_tf > 0.0
     -- `floor_binding` (NEW, Co-moving) -- unlike `terrain_binding`,
     -- given no falling-edge "return" state: this pass's own scope is
     -- arresting the sink, not easing the climb-out afterward (plan,
@@ -2612,7 +2623,7 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- Item 6, FOLLOW -> HOLD: settled within `terrain_follow_release_frac`
     -- of the deadband (3 % of the set AGL) with the vertical speed under
     -- `terrain_follow_settle_mps`, no rise ahead past the deadband, routine
-    -- flight on the plain shaper (no routine following binding), no
+    -- flight on the plain shaper (no protective or pedal binding), no
     -- commanded climb in progress, and not the step it left HOLD. The
     -- datum is the ground beneath now, so nothing steps.
     -- `tf_offset` is stored for `law_apply_goal`, which has no `measured`
@@ -5152,7 +5163,10 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         .. "tf_mode=%s tf_offset=%s "
         -- Testing aid U40(b), appended at the END: the calibration's phase
         -- and the collective trim it stepped from (nil unless armed).
-        .. "cal_phase=%s cal_trim=%s",
+        .. "cal_phase=%s cal_trim=%s "
+        -- Sortie 14 design pass, item 1, appended at the END: the ground's rise rate the
+        -- routine early climb flies (`terrain_routine=` above reads it as `w_tf > 0`).
+        .. "w_tf=%s",
         t, est.v.n, est.v.u, est.v.e, est.a.f, est.a.r, est.a.u, est.v_g, est.v_g_f, est.v_g_r,
         est.euler.phi_dot, est.euler.theta_dot, est.euler.psi_dot, est.ball, est.lambda,
         tostring(raw.vec_n), tostring(raw.vec_u), tostring(raw.vec_e),
@@ -5185,9 +5199,8 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         -- posture as `pedal_binding`/`terrain_return` above.
         tostring(l.floor_binding),
         -- Review 2026-11-30 (`plans/flight-lift-vector/review-2026-11-30-s7s8.md`):
-        -- `terrain_routine_binding` is one of the `h_ref`-snap conditions
-        -- and was never logged, so a "not reachable" claim about it could
-        -- not be checked against a trace; `measured_ias_kmh` gates three
+        -- `terrain_routine` (since the sortie 14 design pass: `w_tf > 0`, the
+        -- routine early climb acting) was never logged; `measured_ias_kmh` gates three
         -- branches (VRS cap, low-speed pedal regime, break drop) and
         -- every debug pass had to infer it from ground speed.
         tostring(l.dbg_terrain_routine_binding), tostring(l.measured_ias_kmh),
@@ -5208,7 +5221,8 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         tostring(l.dbg_stick_ff_dropped), tostring(l.dbg_speed_i_rate),
         tostring(l.dbg_speed_i_frozen),
         tostring(l.tf_mode), tostring(l.tf_offset),
-        tostring(l.cal_phase), tostring(l.cal_trim))
+        tostring(l.cal_phase), tostring(l.cal_trim),
+        tostring(l.w_tf))
 end
 
 -- Runs one estimator step (plan, section A). `raw` is `read_estimator_
@@ -5931,11 +5945,13 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         local heading_rad = math.rad(measured.psi_deg)
         local nose_x, nose_z = math.cos(heading_rad), math.sin(heading_rad)
         local terrain = {}
+        -- Sortie 14 design pass, item 1: the third element is the lateral offset from the nose
+        -- line (right positive), so the routine early climb reads only the ground on the track.
         for _, point in ipairs(fc_terrain.points) do
             local dx = point[1] - measured.pos_x
             local dz = point[2] - measured.pos_z
             local d = dx * nose_x + dz * nose_z
-            terrain[#terrain + 1] = { d, point[3] }
+            terrain[#terrain + 1] = { d, point[3], dz * nose_x - dx * nose_z }
         end
         measured.terrain = terrain
     end
@@ -6703,6 +6719,8 @@ M.law_routine_rate_band = law_routine_rate_band
 M.law_routine_sink_cap = law_routine_sink_cap
 M.law_power_balance = law_power_balance
 M.law_speed_trim_rate = law_speed_trim_rate
+-- Sortie 14 design pass, item 1 -- pure helper, exported for direct tests.
+M.law_terrain_rise_rate = law_terrain_rise_rate
 
 -- Decision 28's rotor RPM seam, exported for the same reason -- a
 -- dedicated unit test (`tests/test_flight_control_lua.py`'s own

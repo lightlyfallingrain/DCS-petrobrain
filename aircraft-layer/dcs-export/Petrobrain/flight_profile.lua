@@ -1104,6 +1104,22 @@ M.PROFILES["Mi-24P"] = {
     -- off: any relief at all fires it, as flown on the M3 card.
     floor_relief_deadband_frac = 0.10,
 
+    -- ---- Sortie 14 design pass (2026-12-01), item 1 -- the just-in-time
+    -- terrain climb. With an AGL goal and not in level-hold, the routine
+    -- law climbs at the ground's own rise rate, read over this many
+    -- seconds of flight ahead on the track, so the collective comes in
+    -- before the foot of a slope and eases before the crest. Longer starts
+    -- earlier and smooths more. First cut 2 x `terrain_lead_s`, so the
+    -- window's mean lead is the collective's ~2 s lag (sortie-10 traces);
+    -- the toy plant, with ~1 s of lag, prefers 2. Range 2-6; 0 = off, no
+    -- routine early climb at all (feedback and ground avoidance only).
+    terrain_follow_window_s = 0.0,
+    -- Only grid points within this distance of the track count for it, m.
+    -- U49 (user, 2026-12-01: "OK for U48-50"): the track only, so he does
+    -- not climb for a valley's higher flank. Half the grid's 200 m column
+    -- spacing; ground avoidance still watches the full width. Range 0-200.
+    terrain_follow_half_width_m = 100.0,
+
     -- ---- Low-speed yaw authority amendment (2026-11-28,
     -- `plans/flight-lift-vector/plan.md`, "Low-speed yaw authority
     -- amendment") -- the live-corrected pedal ceiling (section A), the
