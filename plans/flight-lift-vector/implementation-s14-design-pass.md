@@ -406,3 +406,135 @@ last line, bit-exact on every digest test (below).
 - **The review's "ceiling on the whole `w_ref`" mutant comes in two forms** (above). Only the
   add-back form has a direct test; the other is caught only by the off-value digests, with a
   misleading message.
+
+## Terrain trigger amendment
+
+Petrobrain is a hobby add-on for the DCS World video game; this is the simulated Mi-24P's mode 1
+law. Base `9c7f8769`. Spec: `plan.md`, "Amendment: terrain trigger against the early climb
+(2026-12-01)", plus the brief's two additions from `alignment.md`, "Plan check — terrain trigger
+amendment", finding 1.
+
+### Implementation Summary
+
+**Stopped before committing the clause, as the brief requires.** The combined break test (item 3's
+held-open window, U50, plus a ridge that needs a climb on roll-out, 50 m floor) tripped both stop
+conditions. No law or test code is committed. This section records the measurements.
+
+All numbers are from the toy plant (`_S12_PLANT_LUA`, shipped profile). The law with the clause is
+the designer's variant D (`tfix_D`, the plan's exact clause). The law without it is `tfix_tip`;
+both are byte-identical to `9c7f8769` apart from the one added line.
+
+### Scenario
+
+- 180° break (`heading_deg = 180`, `turn_rate_deg_s = 40`) from 120 m AGL at 217 km/h, take
+  collective 0.25.
+- The bank costs lift: `extra_w = -bs × min(|bank| / break_max_bank_deg, 1)` with bs 6, 9 and
+  12 m/s (`_ITEM3_BREAK`'s form).
+- The ridge starts at track distance `x0`, rises at `slope` and has a flat top at `height`. The
+  plant's track is 1-D, so the turn does not change what lies ahead.
+- Grid: the plant's full grid (100–1500 m ahead), or flat until the ridge is 400 m ahead.
+- Roll-out is the first step after the first floor bind with `rate_override_deg_s == nil`.
+- Reported values:
+  - **max20**: the highest AGL in the 20 s after roll-out.
+  - **top**: the highest AGL over the ridge's flat top within 30 s of roll-out. Over flat ground
+    this equals max20. It is the figure comparable to U50's "+17.5 m over the floor", because the
+    ground under the aircraft is level there.
+  - **lowest**: the lowest AGL anywhere in the run.
+
+### U50 baseline on this tip, flat ground: the accepted figure does not reproduce
+
+| bank sink | lowest | collective at roll-out | max20 (U50 accepted 67.5) |
+|---|---|---|---|
+| 6 | 50.00 | 0.76 | 77.13 |
+| 9 | 50.01 | 1.00 | 82.15 |
+| 12 | 49.63 | 1.00 | 75.25 |
+
+- The clause gives the same digits over flat ground: `w_floor` is nil there, so it is never
+  reached.
+- A 90° break from 120 m gives 62.4 / 69.5 / 77.2.
+- The plan's 67.5 came from the design-stage prototype, before items 1 and 2 were integrated. I
+  could not find its driver in the scratchpad. **Even with the clause off, this tip is already
+  7.8–14.7 m over the accepted figure** in the 180° shape.
+
+### Combined: bank sink 9 (the plan's item-3 sink), off → on
+
+| ridge (x0 / height / slope) | grid | max20 | top | lowest |
+|---|---|---|---|---|
+| 1700 / 60 / 0.5 | full | 98.1 → 130.8 | 78.7 → **106.7** | 50.0 → 76.5 |
+| 1700 / 100 / 0.5 | full | 98.0 → 138.1 | 81.4 → **136.7** | **34.7** → 64.3 |
+| 1700 / 100 / 0.7 | full | 98.0 → 153.9 | 77.1 → **154.8** | **23.8** → 63.3 |
+| 1900 / 100 / 0.5 | full | 133.1 → 140.6 | 80.8 → **120.7** | 50.0 → 56.6 |
+| 2100 / 100 / 0.5 | full | 138.2 → 143.3 | 79.6 → **115.3** | 50.0 → 52.8 |
+| 2500 / 60 / 0.5 | full | 109.8 → 109.9 | 51.1 → 60.3 | 47.5 → 50.0 |
+| 2500 / 100 / 0.7 | full | 145.8 → 148.6 | 56.6 → 56.7 | 50.0 → **48.9** |
+| 1700 / 60 / 0.5 | 400 m | 98.1 → 105.6 | 78.7 → **105.6** | 50.0 → 50.0 |
+| 1700 / 100 / 0.5 | 400 m | 98.0 → 67.0 | 81.4 → 67.0 | **34.7** → 38.1 |
+| 1700 / 100 / 0.7 | 400 m | 98.0 → 70.6 | 77.1 → 70.6 | **23.8** → 28.5 |
+| 2500 / 100 / 0.7 | 400 m | 115.3 → 115.3 | 82.1 → 85.7 | 42.16 → **42.14** |
+
+Across bank sinks 6, 9 and 12 (4 ridge positions × 4 shapes × 2 grids, 96 runs each way):
+
+- **Highest point.** With the clause on, `top` reaches 155 m over a 100 m ridge top (full grid,
+  bs 9), i.e. +105 m over the floor, against the accepted +17.5. max20 reaches 175 m.
+- **Lowest AGL.** The clause is far better wherever the ridge was locked out before. At bank
+  sink 12, x0 1700, ridge 100 m, slope 0.7, the lowest goes from −21.1 m (through the ground) to
+  +18.1 m on the full grid, and to 6.0 m with the 400 m reveal. It is slightly worse in four runs:
+  - full grid, bs 9, 2500/100/0.7: 50.01 → 48.87;
+  - 400 m reveal, bs 6, 2100/100/0.5: 48.86 → 48.77;
+  - 400 m reveal, bs 9, 2100/100/0.7: 49.87 → 49.71;
+  - 400 m reveal, bs 9, 2500/100/0.7: 42.16 → 42.14.
+
+### The mechanism (one traced run: bs 9, x0 1700, 100 m, slope 0.5, full grid)
+
+- **Off.** Terrain protection stays locked out through the whole break, although `w_floor` climbs
+  from 0.4 to 13 m/s above a `w_ref` of 4. This is the amendment's lockout, here behind the break's
+  own demand. The aircraft sinks to the 50 m floor, rolls out at 70 m, and the goal re-pins to 70
+  (`law_update`, "Decision 29 REVISED"). Protection binds only after roll-out, at 12 m/s, and he
+  crosses the crest at 40 m AGL (lowest 34.7).
+- **On.** Terrain protection binds at t = 5 s inside the break, at 89 m, and arrests the sink at
+  77 m. Floor protection never binds. The break's collective stays at 1.00 through the break,
+  under the hold and the protective steps, and he climbs 2–3 m/s for 17 s. He rolls out at 123.7 m,
+  and **the goal re-pins to 123.5 m AGL**. He crosses the crest at 67.6 m, then climbs back to the
+  re-pinned 123.5 m AGL over the ridge top (top 136.7).
+- So the overshoot is three accepted mechanisms stacking:
+  1. the clause lets a real terrain need bind inside the break;
+  2. the break holds the raised collective to its end (item 3, U50);
+  3. the break's end re-pins the AGL goal to wherever that left him (Decision 29 revised).
+
+  The clause's own demand stays inside its caps. The excess height is the re-pinned goal, held
+  over the rest of the route.
+
+### Addition 2 — `w_hi` is finite on every path
+
+`law_routine_rate_band` has one `return`, and `w_hi` is its `climb`:
+`law_profile_num(profile.routine_climb_rate_mps, 8.0)`, which is finite or 8.0, then 8.0 again if
+it is ≤ 0. `w_hi` is not reassigned between that call (`flight_control.lua:2065`) and the trigger
+(`:2251`).
+
+Probed with `routine_climb_rate_mps` ∈ {nil, NaN, +inf, −inf, 0, −3, 8, 1e308}, `h_m` ∈ {60, NaN,
+±inf} and `alt_accel_cap` ∈ {1, NaN, +inf}. All 96 combinations return a finite `w_hi`: 8.0
+everywhere, except 1e308 for 1e308. No guard is needed.
+
+One correction to the plan's "Non-finite inputs" sentence: NaN makes the new comparison false, as
+it says, but ±inf does not. `w_ref = −inf` makes `w_floor > −inf` true. `a_ref_final = +inf` makes
+the `min` return `w_hi`, so the clause can still fire. Neither value is reachable from the clamped
+paths that build them.
+
+### Not done (stopped)
+
+The clause, its comment, tests 1–4 and the Cause-A comment edit; the mutation checks; the locals
+measurement; the suite runs. Nothing in `aircraft-layer/` changed.
+
+### Checks
+- aircraft-layer: no source or test change, so no checks were run against a change.
+
+### Notable Discoveries
+- **U50's accepted figure (67.5 m after a break near a 50 m floor) does not hold on the current tip
+  even without the clause.** The 180° break from 120 m ends its 20 s window at 75–82 m. The user
+  accepted 67.5 from a prototype measured before items 1 and 2 were integrated.
+- **Clause, break hold and goal re-pin interact.** With the clause, a ridge seen during a break
+  near the floor makes terrain protection climb him inside the break. The break end then re-pins
+  the AGL goal to that height, up to about 124 m AGL in the traced run. Without the clause, the
+  same ridge is crossed at 24–40 m AGL, or flown into at bank sink 12. So the clause fixes a real
+  lockout inside breaks, which the amendment did not list among its cases. Its cost here is
+  height that the re-pin keeps.
