@@ -95,11 +95,6 @@ print(max_drop / DT, max_w_ref_at_bind)
 """
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="s14 cause 3a: the break's hold blend sets the collective by (candidate - u_c) / dt "
-    "with no rate bound, so a collective raised by floor protection steps back to the hold",
-)
 def test_a_break_never_steps_the_collective_down_faster_than_a_lever_moves() -> None:
     """Observation 3 (s14c, t = 134.619: `u_c` 0.960 -> -0.003 in one law step, -24.7 /s;
     left break t = 86.77: 0.285 -> -0.355). In a break the law's own collective never falls

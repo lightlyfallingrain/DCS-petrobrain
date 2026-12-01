@@ -3254,6 +3254,15 @@ local function law_update(state, dt, measured, limits, profile)
     local u_c_candidate_ordinary = u_c_ff_total + state.u_c_i + c_dot_nominal * dt + delta_u_c_vff
     local u_c_candidate = w_hold * u_c_hold + (1.0 - w_hold) * u_c_candidate_ordinary
     local u_c_rate_nominal = (u_c_candidate - state.u_c) / dt
+    -- Sortie 14 fix 3a (`debug-2026-12-01-s14.md`, observation 3): while the hold has weight
+    -- the collective never falls faster than `collective_ff_rate_max_per_s` (0.8 /s, the
+    -- fastest feed-forward lever movement the profile names; the pilot's fastest measured
+    -- drop was 1.1 /s, sortie 9). Without it, a collective that floor protection raised
+    -- stepped back to the hold the frame the one-way window closed (s14c: 0.96 -> 0.00 in one
+    -- step). Downward only: bind frames (`w_hold` 0) and every raise are untouched.
+    if w_hold > 0.0 and u_c_rate_nominal < -profile.collective_ff_rate_max_per_s then
+        u_c_rate_nominal = -profile.collective_ff_rate_max_per_s
+    end
     -- "Fly it like the pilot" (2026-11-30), section A -- "I don't
     -- oscillate it": the one-way window. Open only after the roll-in's
     -- own `s_turn` has peaked (>= 0.95 of the break's rate ceiling) and
