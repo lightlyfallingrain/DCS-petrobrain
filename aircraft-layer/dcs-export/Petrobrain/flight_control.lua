@@ -2244,12 +2244,29 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
         -- routine demand alone can never set it off and protection
         -- fires no later than before U31; (2) the installed demand is
         -- `max`-ed against the current one, so no cap arrangement can
-        -- make this branch lower it again.
+        -- make this branch lower it again. Since the terrain trigger
+        -- amendment (2026-12-01) a routine demand can no longer hold it
+        -- off either: the clause below.
+        --
+        -- Terrain trigger amendment (2026-12-01, `plans/flight-lift-
+        -- vector/plan.md`): the capped test alone locks out once the
+        -- routine side sits on the 1.0 cap (`w_tf`'s slew, or a
+        -- commanded climb pinning the shaper), and the ground then got
+        -- no protection however far it outran the reference. The second
+        -- clause binds when the ground needs a climb (`w_floor > 0`, a
+        -- terrain-elevation fact that never reads the goal, U21 revised)
+        -- that the routine reference will not have by the end of this
+        -- step. `w_hi` is in it because routine's band caps that rate:
+        -- without it protection lets go as soon as the reference catches
+        -- `w_floor`, the band drops it back to its top, and protection
+        -- binds again (toy plant, commanded climb toward a ridge: 52
+        -- protection edges without it, 2 with it).
         local a_ref_terrain = law_clamp(
             (w_floor - state.w_ref) / dt,
             -profile.protective_accel_cap_mps2, profile.protective_accel_cap_mps2)
         if law_clamp(a_ref_terrain, -alt_accel_cap, alt_accel_cap)
             > law_clamp(a_ref_final, -alt_accel_cap, alt_accel_cap)
+            or (w_floor > 0.0 and w_floor > math.min(state.w_ref + a_ref_final * dt, w_hi))
         then
             a_ref_final = math.max(a_ref_final, a_ref_terrain)
             terrain_binding = true

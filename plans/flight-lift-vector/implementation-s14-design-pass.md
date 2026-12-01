@@ -538,3 +538,71 @@ measurement; the suite runs. Nothing in `aircraft-layer/` changed.
   same ridge is crossed at 24–40 m AGL, or flown into at bank sink 12. So the clause fixes a real
   lockout inside breaks, which the amendment did not list among its cases. Its cost here is
   height that the re-pin keeps.
+
+### Built, after U51–U53 (2026-12-01)
+
+Base `d3bc745a`. The user's decisions (plan.md, "Decisions after the combined break test"): keep
+the height reached at the break's end (U51), the clause stays on inside breaks, 77–82 m after a
+break near a 50 m floor is accepted (U52), the post-gust overshoot stays a strict xfail (U53).
+
+#### Files changed
+- `aircraft-layer/dcs-export/Petrobrain/flight_control.lua` — the clause, exactly the plan's (the
+  designer's variant D, byte-identical to `tfix_D` apart from comments), its comment, and the
+  Cause-A comment now saying a routine demand can no longer hold the trigger off either.
+- `aircraft-layer/tests/test_flight_control_law_s14_2026_12_01.py` — tests 1–3 and the combined
+  break test (below).
+- `aircraft-layer/tests/test_flight_control_law.py` — test 4: the existing flat-ground test's
+  docstring gains the plan's lines on which assertion rests on what. No assertion touched.
+- `plans/flight-lift-vector/plan.md` — "Non-finite inputs" corrected for ±inf (addition 2 of
+  this section).
+
+#### Tests added (measured with the clause / without it)
+- `test_a_ridge_seen_late_gets_protection_while_the_early_climb_slews` (test 1) — unmet steps 0
+  / 131; `w_tf` rising on 133 steps after the reveal; `w_ref` 1 s and 2 s after the reveal 5.17
+  and 10.17 / 1.55 and 3.25; lowest 23.89 / 18.62. Bounds as the plan: 0, ≥ 100, ≥ 4, ≥ 9, ≥ 22.
+- `test_a_commanded_climb_toward_a_ridge_gets_protection` (test 2) — lowest 68.86 / 3.70, 2
+  protection edges. Bounds ≥ 50 and ≤ 10.
+- `test_shipped_profile_flat_ground_with_a_sink_gives_no_terrain_demand` (test 3) — relief 0.5
+  and 4.9 m, sinks 3, 5, 8 m/s: `w_floor` nil and no bind in all six.
+- `test_a_break_near_the_floor_over_flat_ground_ends_inside_u52[6, 9, 12]` — the combined
+  driver over flat ground: highest in the 20 s after roll-out 77.13 / 82.15 / 75.25 (identical
+  without the clause). Bound 85 m, lowest ≥ 49 m (measured 50.00 / 50.01 / 49.63). Cites U52.
+- `test_a_ridge_on_the_roll_out_of_a_break_near_the_floor[12, 9]` — ridge from x = 1700 m,
+  slope 0.7, 100 m, full grid. Cites U51.
+
+  | bank sink | lowest, without → with | top over the ridge, without → with | bounds |
+  |---|---|---|---|
+  | 12 (the worst case) | **−21.05 → 18.07** | 41.85 → 77.83 | lowest ≥ 15, top ≤ 81 |
+  | 9 (item 3's sink) | 23.80 → 63.34 | 77.10 → 154.76 | lowest ≥ 60, top ≤ 158 |
+
+  The 12 m/s row is the clause's gain: through the ground without it, 18 m clear with it.
+
+#### Mutations (each restored by checksum, `9a181f01…` before and after)
+| mutation | red |
+|---|---|
+| clause deleted | test 1 (131 unmet), test 2 (lowest 3.70), both combined-ridge cases (−21.05, 23.80) |
+| `w_floor > 0` deleted | the existing flat-ground test (`terrain_binding` true) |
+| `w_hi` deleted | test 2: **52 edges**. The plan says 74; 74 is not what the plan's clause minus `w_hi` measures here, so the test docstring and the Lua comment cite 52 |
+
+#### The plan's table, re-measured on the built law
+`tfix_tools/probe.py`, sets `late`, `late_speeds`, `climb`, `descent`, `straight`, `bump`: every
+line byte-identical to `tfix_D`. Each row of the plan's "design" column reproduces: 23.9 / 0 / 2,
+10.9 / 0 / 2, 1.5 / 0 / 2, 46.7 / 0 / 2, 59.9 / 0 / 4, 56.0 / 0 / 2, −6.7 / 0 / 2, 42.4 / 0 / 2,
+83.1 / 0 / 6, 68.9 / 0 / 2, 67.7 / 0 / 2, 91.3 / 0 / 6; straight grid 0 locked; the 6 m bump 0
+locked.
+
+#### Checks
+- aircraft-layer `ruff format --check` and `ruff check` (src, tests): pass. `mypy src`: pass.
+- `luac5.1 -p` over `dcs-export/*.lua` and `dcs-export/Petrobrain/*.lua`: pass.
+- Locals (`luac5.1 -l -l`): main chunk 169, `law_altitude_shaper` 73, `law_update` 145, all as
+  the tip. The `GETGLOBAL` list is identical to the tip's.
+- `fast-tests.sh aircraft-layer`: 1594 passed, 1 xfailed. `--full`: **1695 passed, 1 xfailed**
+  (1687 + 8 new). Every off-value digest and the BL-B147 golden pass unedited, so they are
+  bit-exact.
+
+#### Notable
+- **The clause chatters in some combined break cases.** With the clause on, the 30 m / slope 0.3
+  ridge at x0 1700 gives 46 protection edges at bank sink 9 and 54 at 12 (0 and 2 without it);
+  the 60 m and 100 m ridges at the same x0 give 10–36 (`cb/combined2.py`, full grid). Test 2's edge bound covers the commanded climb only. Not
+  sized further; it is protection inside its own caps, toggling, and a flight would show whether
+  it is felt.

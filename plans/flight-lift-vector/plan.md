@@ -7439,9 +7439,11 @@ No new local anywhere. Measured on the scratch copy (`luac5.1 -l -l`): main chun
 
 #### Non-finite inputs
 
-No new boundary value. A non-finite `w_floor`, `w_ref` or `a_ref_final` makes the new comparison
-false, which is today's trigger. `+inf` for `w_floor` binds, as it does today, and the demand and
-the reference are held to the protective caps. The implementer confirms `w_hi` is finite on every
+No new boundary value. A NaN `w_floor`, `w_ref` or `a_ref_final` makes the new comparison false,
+which is today's trigger; ±inf does not (corrected 2026-12-01 by the implementer): `w_ref = −inf`
+or `a_ref_final = +inf` (the `min` then returns `w_hi`) can still fire the clause, and neither
+value is reachable from the clamped paths that build them. `+inf` for `w_floor` binds, as it does
+today, and the demand and the reference are held to the protective caps. The implementer confirms `w_hi` is finite on every
 path out of `law_routine_rate_band`; if it can be NaN, the clause uses the unbanded rate.
 
 #### Implementation

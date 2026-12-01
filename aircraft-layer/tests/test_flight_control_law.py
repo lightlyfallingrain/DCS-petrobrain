@@ -7861,7 +7861,11 @@ print(string.format("%.9f", next_state.w_ref))
         several frames to show, not one), so the catching assertion is again on `dbg_terrain_
         w_floor` -- the pre-fix law gives a positive value (+0.096 m/s, barely on the wrong side
         of zero for this single-frame snapshot) where the post-fix law gives the same small,
-        sane -3.04 m/s as the test above."""
+        sane -3.04 m/s as the test above.
+
+        Terrain trigger amendment (2026-12-01): `terrain_binding is False` rests only on the
+        shaper already arresting at the trigger's 1.0 cap; `w_floor <= 0` is the real catch, and
+        it is also what keeps the amendment's clause (`w_floor > 0 and ...`) from firing here."""
         result = self._step_with_terrain(
             terrain=[(300.0, 0.5), (600.0, 0.5), (900.0, 0.5)],
             alt_m=100.0,

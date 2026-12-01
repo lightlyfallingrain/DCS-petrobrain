@@ -933,3 +933,206 @@ def test_u48_off_value_restores_the_law_before_it() -> None:
     assert law._s12_u38_off_digest(
         "PROFILE.floor_dip_tolerance_frac = 0.5"
     ) == law._s12_u38_off_digest("PROFILE.floor_dip_tolerance_frac = 0.1")
+
+
+# Terrain trigger amendment (`plans/flight-lift-vector/plan.md`, "Amendment: terrain trigger
+# against the early climb", 2026-12-01): terrain protection binds whenever the ground ahead
+# needs a climb the routine reference will not have by the end of the step, however hard the
+# routine law is already pulling. Shipped profile, toy plant.
+
+#: Test 1's scenario: "altitude 50" at 200 km/h toward a ridge at x = 1500 m (slope 0.5,
+#: 100 m high). The grid reads flat until the ridge is 300 m ahead. Prints: steps after the
+#: reveal on which the ground asked for more climb rate than the new reference had and
+#: protection did not bind; steps after the reveal on which `w_tf` rose; `w_ref` 1 s and 2 s
+#: after the reveal; the lowest AGL from x = 1000 m to past the ridge.
+_LATE_REVEAL = """
+P.ground_fn = function(x)
+    if x < 1500 then return 0 end
+    return math.min((x - 1500) * 0.5, 100.0)
+end
+local state, measured = new_flight(200.0, 50.0)
+local min_h, unmet, slew_steps, t_reveal, w_1s, w_2s = 1e9, 0, 0, nil, nil, nil
+for i = 1, 60 * 30 do
+    local t = i * DT
+    local w_tf_before = state.w_tf
+    local nxt = flight_control.law_update(state, DT, measured, LIMITS, PROFILE)
+    local wf = nxt.dbg_terrain_w_floor
+    if wf ~= nil and t_reveal == nil then t_reveal = t end
+    if t_reveal ~= nil then
+        if nxt.w_tf > w_tf_before then slew_steps = slew_steps + 1 end
+        if wf ~= nil and wf > 0.0 and wf > nxt.w_ref and not nxt.terrain_binding then
+            unmet = unmet + 1
+        end
+    end
+    state = nxt
+    if t_reveal ~= nil then
+        if w_1s == nil and t >= t_reveal + 1.0 then w_1s = state.w_ref end
+        if w_2s == nil and t >= t_reveal + 2.0 then w_2s = state.w_ref end
+    end
+    plant_step(measured, flight_control.law_outputs(state, measured, PROFILE), DT)
+    if P.x < 1500 - 300 then
+        local pts = {}
+        for d = 100, 1500, 100 do pts[#pts + 1] = { d, 0.0 } end
+        measured.terrain = pts
+    end
+    if P.x > 1000 and P.x < 3200 then min_h = math.min(min_h, measured.h_m) end
+end
+print(unmet, slew_steps, w_1s, w_2s, min_h)
+"""
+
+
+def test_a_ridge_seen_late_gets_protection_while_the_early_climb_slews() -> None:
+    """Test 1, the reviewer's late-reveal probe. While `w_tf` slews up the routine demand sits
+    on the trigger's 1.0 cap, and before the amendment protection could not bind however far the
+    ground outran the reference: 131 such steps, `w_ref` 1.6 and 3.2 m/s one and two seconds
+    after the reveal, lowest 18.6 m. Now: none, 5.2 and 10.2 m/s, 23.9 m (the base's figure,
+    before `w_tf`). `w_tf` rose on 133 steps, so the scenario does exercise the slew."""
+    unmet, slew_steps, w_1s, w_2s, min_h = law._s12_run(_LATE_REVEAL)[0].split()
+    assert int(slew_steps) >= 100, slew_steps
+    assert int(unmet) == 0, unmet
+    assert float(w_1s) >= 4.0, w_1s
+    assert float(w_2s) >= 9.0, w_2s
+    assert float(min_h) >= 22.0, min_h
+
+
+def test_a_commanded_climb_toward_a_ridge_gets_protection() -> None:
+    """Test 2. "Altitude 50" at 200 km/h, "altitude 250" given at x = 700 m, a 300 m ridge of
+    slope 0.7 from x = 1500 m (full grid). The climb pins the shaper's demand on the trigger's
+    cap and the routine band holds the reference at 8 m/s, which before the amendment kept
+    protection off for the rest of the climb: lowest 3.7 m (21.9 m before `w_tf`). Now 68.9 m,
+    with 2 protection edges. The edge bound guards the clause's `w_hi` term: without it
+    protection lets go whenever the reference catches `w_floor` and binds again (52 edges)."""
+    lines = law._s12_run("""
+P.ground_fn = function(x)
+    if x < 1500 then return 0 end
+    return math.min((x - 1500) * 0.7, 300.0)
+end
+local state, measured = new_flight(200.0, 50.0)
+local min_h, edges, prev, stepped = 1e9, 0, false, false
+for i = 1, 60 * 30 do
+    if not stepped and P.x >= 700.0 then
+        state = flight_control.law_apply_goal(state, { alt_m = 250.0, alt_ref = "agl" }, LIMITS, PROFILE)
+        stepped = true
+    end
+    state = fly_step(state, measured)
+    if state.terrain_binding ~= prev then edges = edges + 1 end
+    prev = state.terrain_binding
+    if P.x > 1000 and P.x < 1500 + 300 / 0.7 + 1500 then min_h = math.min(min_h, measured.h_m) end
+end
+print(min_h, edges)
+""")
+    min_h, edges = lines[0].split()
+    assert float(min_h) >= 50.0, min_h
+    assert int(edges) <= 10, edges
+
+
+def test_shipped_profile_flat_ground_with_a_sink_gives_no_terrain_demand() -> None:
+    """Test 3, the user's "flat terrain must produce no terrain demand"
+    (`docs/acceptance/2026-11-29-sortie-feedback.md`) as the shipped profile meets it: relief
+    under 10 % of the floor clearance (U38, 5 m) gives no `w_floor` at all, so neither the
+    capped test nor the new clause is reached, whatever the sink."""
+    lines = law._s12_run("""
+for _, relief in ipairs({ 0.5, 4.9 }) do
+    for _, w in ipairs({ -3.0, -5.0, -8.0 }) do
+        local state, measured = new_flight(150.0, 100.0)
+        measured.w_mps = w
+        state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 },
+            { heading_deg = 0.0, alt_m = 100.0, alt_ref = "R" }, PROFILE)
+        measured.terrain = { { 300.0, relief }, { 600.0, relief }, { 900.0, relief } }
+        local n = flight_control.law_update(state, DT, measured, LIMITS, PROFILE)
+        print(relief, w, tostring(n.dbg_terrain_w_floor), tostring(n.terrain_binding))
+    end
+end
+""")
+    assert len(lines) == 6, lines
+    for line in lines:
+        _relief, _w, w_floor, binding = line.split()
+        assert (w_floor, binding) == ("nil", "false"), line
+
+
+#: The combined break-and-ridge case (`implementation-s14-design-pass.md`, "Terrain trigger
+#: amendment"): a 180 degree break from 120 m AGL at 217 km/h near the 50 m floor, the bank
+#: costing lift (`__BS__` m/s at full bank, `_ITEM3_BREAK`'s form), and a ridge from track
+#: distance `__X0__` rising at `__SLOPE__` to a flat top `__HEIGHT__` high (full grid). Prints
+#: the highest AGL in the 20 s after roll-out, the highest AGL over the ridge's flat top in the
+#: 30 s after roll-out (-1e9 when he is not over it then), and the lowest AGL of the run.
+_COMBINED_BREAK = """
+P.ground_fn = function(x)
+    if x < __X0__ then return 0 end
+    return math.min((x - __X0__) * __SLOPE__, __HEIGHT__)
+end
+local state, measured = new_flight(217.0, 120.0, 0.25)
+state = flight_control.law_apply_goal(state, { heading_deg = 180.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
+local first_bind, ended, max20, top, min_all = nil, nil, -1e9, -1e9, 1e9
+for i = 1, 30 * 70 do
+    P.extra_w = -__BS__ * math.min(math.abs(measured.bank_deg) / PROFILE.break_max_bank_deg, 1.0)
+    state = fly_step(state, measured)
+    min_all = math.min(min_all, measured.h_m)
+    if state.rate_override_deg_s ~= nil then
+        if state.floor_binding and first_bind == nil then first_bind = i end
+    elseif first_bind ~= nil then
+        if ended == nil then ended = i end
+        if i <= ended + 30 * 20 then max20 = math.max(max20, measured.h_m) end
+        if i <= ended + 30 * 30 and P.ground_fn(P.x) >= __HEIGHT__ then
+            top = math.max(top, measured.h_m)
+        end
+    end
+end
+print(tostring(ended ~= nil), max20, top, min_all)
+"""
+
+
+def _combined_break(bs: float, x0: float, height: float, slope: float) -> list[str]:
+    body = (
+        _COMBINED_BREAK.replace("__BS__", str(bs))
+        .replace("__X0__", str(x0))
+        .replace("__HEIGHT__", str(height))
+        .replace("__SLOPE__", str(slope))
+    )
+    return law._s12_run(body)[0].split()
+
+
+@pytest.mark.parametrize("bs", [6.0, 9.0, 12.0])
+def test_a_break_near_the_floor_over_flat_ground_ends_inside_u52(bs: float) -> None:
+    """U52 (user, 2026-12-01: "that is OK"): after a break near a 50 m floor over flat ground
+    the highest point in the 20 s after roll-out is 77-82 m. Measured 77.13 / 82.15 / 75.25 for
+    a bank sink of 6 / 9 / 12 m/s, the same with the clause on or off (`w_floor` is nil over
+    flat ground). Bound: 85 m. The break's floor holds: lowest 50.00 / 50.01 / 49.63."""
+    ended, max20, _top, min_all = _combined_break(bs, 0.0, 0.0, 0.5)
+    assert ended == "true"
+    assert float(max20) <= 85.0, max20
+    assert float(min_all) >= 49.0, min_all
+
+
+@pytest.mark.parametrize(
+    ("bs", "lowest_min", "top_max"),
+    [
+        # The worst case: through the ground with the clause off (-21.05), 18.07 with it on.
+        (12.0, 15.0, 81.0),
+        # The plan's item-3 sink: 23.80 off, 63.34 on; top 154.76, U51's kept height.
+        (9.0, 60.0, 158.0),
+    ],
+)
+def test_a_ridge_on_the_roll_out_of_a_break_near_the_floor(
+    bs: float, lowest_min: float, top_max: float
+) -> None:
+    """The combined break-and-ridge case: a break near the 50 m floor with a ridge on the
+    roll-out (from x = 1700 m, slope 0.7, 100 m high). Before the amendment terrain protection
+    stayed locked out behind the break's own demand. With a 12 m/s bank sink the aircraft went
+    into the ground (lowest -21.05 m); now he clears it (18.07 m). With 9 m/s: 23.80 m, now
+    63.34 m.
+
+    The cost is height. Protection climbs him inside the break, the break holds the collective
+    to its end (U50), and the break's end keeps the height reached as the new goal (Decision 29
+    revised). U51 (user, 2026-12-01): "when the turn ends, just maintain whatever altitude we
+    currently have. It is then Players responsibility to command desired altitude. Keep the
+    terrain avoidance." So he follows the ridge's top at that height: 154.76 m AGL with the 9
+    m/s sink, 77.83 m with 12 m/s. Bounds are those figures plus about 3 m; the U52 test above
+    has the flat-ground side."""
+    ended, _max20, top, min_all = _combined_break(bs, 1700.0, 100.0, 0.7)
+    assert ended == "true"
+    assert float(min_all) >= lowest_min, min_all
+    assert float(top) > 0.0, (
+        "never over the ridge top after roll-out: the case tests nothing"
+    )
+    assert float(top) <= top_max, top
