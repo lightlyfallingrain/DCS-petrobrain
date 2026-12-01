@@ -15,6 +15,8 @@ size, not DCS numbers. The DCS frames each test stands for are named in the note
 
 from __future__ import annotations
 
+import shutil
+
 import pytest
 import test_flight_control_law as law
 
@@ -271,14 +273,18 @@ print(min_h, on / n, edges)
 
 
 def test_ten_minutes_at_the_floor_do_not_sag() -> None:
-    """Item 2. Ten minutes holding "altitude 50" stays above 49 m. Before: lowest 47.89, floor
-    protection on 54 % of steps with 318 rising edges."""
-    min_h, _, _ = law._s12_run(
+    """Item 2. Ten minutes holding "altitude 50" stays above 49 m, and floor protection does
+    not flicker. Before: lowest 47.89, floor protection on 54 % of steps with 318 rising
+    edges; after (U48 at 0): 37 edges. The plan's "<= 30 edges" came from a scenario not on
+    file, so the bound is 60, which still catches the flicker coming back (review
+    2026-12-01, optional refinement 1)."""
+    min_h, _, edges = law._s12_run(
         _ITEM2_TEN_MINUTES.replace(
             "__EXTRA__", "PROFILE.floor_dip_tolerance_frac = 0.0"
         )
     )[0].split()
     assert float(min_h) > 49.0, min_h
+    assert int(edges) <= 60, edges
 
 
 #: A frozen aircraft 0.3 m over the floor at "altitude 50": one second of a 2 m/s sink binds
@@ -326,6 +332,56 @@ def test_the_follower_adds_nothing_across_a_bind_and_release() -> None:
     assert abs(float(first)) < 1e-12, first
     # What it adds after the re-base is the follower tracking the routine reference from
     # there (measured +0.076), not the bind's fall.
+    assert float(later) > -0.05, later
+
+
+#: The terrain twin of `_ITEM2_BIND_AND_RELEASE`: a frozen aircraft at "altitude 100" over flat
+#: ground, and for one second a 90 m ridge 300 m ahead and 150 m to the side. Ground avoidance
+#: reads every point, so it binds; `w_tf` reads the track only (U49), so it stays 0 and the
+#: routine reference does not move with the ridge. Prints as `_ITEM2_BIND_AND_RELEASE`, then
+#: the steps with floor protection or `w_tf` on (both must be 0).
+_ITEM2_TERRAIN_BIND_AND_RELEASE = """
+PROFILE.floor_dip_tolerance_frac = 0.0
+local function run(vff_on)
+    local saved = {}
+    if not vff_on then
+        for _, k in ipairs({ "k_vff_climb", "k_vff_descent", "k_vff_a", "vff_max", "vff_min" }) do
+            saved[k] = PROFILE[k]; PROFILE[k] = 0.0
+        end
+    end
+    local state, measured = new_flight(200.0, 100.0)
+    local uc, binds, other = {}, 0, 0
+    for i = 1, 30 * 8 do
+        local t = i * DT
+        measured.terrain = nil
+        if t > 3.0 and t <= 4.0 then measured.terrain = { { 300.0, 90.0, 150.0 } } end
+        state = flight_control.law_update(state, DT, measured, LIMITS, PROFILE)
+        uc[i] = state.u_c
+        if state.terrain_binding then binds = binds + 1 end
+        if state.floor_binding or state.w_tf ~= 0.0 then other = other + 1 end
+    end
+    for k, v in pairs(saved) do PROFILE[k] = v end
+    return uc, binds, other
+end
+local on, binds, other = run(true)
+local off = run(false)
+local function net(i) return (on[i] - off[i]) - (on[90] - off[90]) end
+print(net(121), net(240), binds, other)
+"""
+
+
+def test_the_follower_adds_nothing_across_a_terrain_bind_and_release() -> None:
+    """Item 2 (a), terrain binding (review 2026-12-01 s14 design pass, required fix 3 (b)):
+    the follower is re-based across a ground-avoidance bind and release too, so its net
+    contribution on the first step after is 0. Tracking-but-dropping there would bring back,
+    over relief, the one-way drift item 2 removed for the floor."""
+    first, later, binds, other = law._s12_run(_ITEM2_TERRAIN_BIND_AND_RELEASE)[
+        0
+    ].split()
+    assert int(binds) == 30, binds
+    assert int(other) == 0, other
+    assert abs(float(first)) < 1e-12, first
+    # After the re-base: the follower tracking the routine reference (measured +0.18).
     assert float(later) > -0.05, later
 
 
@@ -459,6 +515,90 @@ def test_a_bad_ground_or_speed_gives_no_rise(ground: str, v: str) -> None:
     """A non-finite ground beneath or speed, or a speed under `terrain_min_speed_mps` (3):
     0."""
     assert _rise("{{100, 10, 0}, {300, 30, 0}}", ground=ground, v=v) == 0.0
+
+
+#: DCS embeds Lua 5.1. The suite prefers LuaJIT, whose `math.max(0/0, 0.0)` is 0; in PUC Lua
+#: (5.1, and 5.5, which shares the rule) it is NaN. So with the helper's guards gone and its
+#: last line a `math.max`, LuaJIT still gives 0 and DCS would get NaN. These cases run where
+#: that difference shows. (Measured 2026-12-01: guards deleted, `math.max` return: 4 of these
+#: red under lua5.5, all green under LuaJIT.)
+_PUC_LUA = ("lua5.1", "lua5.5")
+
+
+@pytest.mark.parametrize(
+    ("terrain", "ground"),
+    [
+        ("{{100, 10, 0}, {300, 30, 0}}", "0/0"),
+        ("{{100, 10, 0}, {300, 30, 0}}", "1/0"),
+        ("{{100, 0/0, 0}, {300, 30, 0}}", "0.0"),
+        ("{{100, 10, 0}, {300, 0/0, 0}}", "0.0"),
+        ("{{100, -1/0, 0}, {300, 30, 0}}", "0.0"),
+        ("{{0/0, 10, 0}, {300, 30, 0}}", "0.0"),
+        ("{{100, 10, 0/0}, {300, 30, 0}}", "0.0"),
+    ],
+)
+def test_a_non_finite_ground_or_height_gives_no_rise_under_puc_lua(
+    terrain: str, ground: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2026-12-01 s14 design pass, required fix 4: the non-finite ground and height
+    cases give 0 under a PUC Lua as well, not only under LuaJIT. Skipped without one."""
+    if all(shutil.which(tool) is None for tool in _PUC_LUA):
+        pytest.skip(f"no PUC Lua on PATH (tried: {', '.join(_PUC_LUA)})")
+    monkeypatch.setattr(law, "_EXEC_TOOLS", _PUC_LUA)
+    assert _rise(terrain, ground=ground) == 0.0
+
+
+def test_the_look_ahead_switch_turns_the_rise_off() -> None:
+    """Review 2026-12-01 s14 design pass, required fix 3 (c): with `terrain_lookahead_enabled`
+    false the helper gives 0 for a grid that otherwise rises at 5 m/s."""
+    terrain = "{{100, 10, 0}, {300, 30, 0}}"
+    assert _rise(terrain) == pytest.approx(5.0, abs=1e-12)
+    assert _rise(terrain, extra="PROFILE.terrain_lookahead_enabled = false") == 0.0
+
+
+def test_a_failed_asl_read_gives_no_early_climb() -> None:
+    """Review 2026-12-01 s14 design pass, required fix 3 (c): with `measured.asl_valid` false
+    (an ASL read that failed), one law step over a rising grid leaves `w_tf` at 0; the same
+    step with it true starts the climb."""
+    lines = law._s12_run("""
+local function w_tf(asl_valid)
+    local state, measured = new_flight(200.0, 100.0)
+    measured.terrain = { { 100.0, 10.0, 0.0 }, { 300.0, 30.0, 0.0 } }
+    measured.asl_valid = asl_valid
+    local nxt = flight_control.law_update(state, DT, measured, LIMITS, PROFILE)
+    return nxt.w_tf
+end
+print(w_tf(true), w_tf(false))
+""")
+    valid, invalid = (float(x) for x in lines[0].split())
+    assert valid > 0.0, valid
+    assert invalid == 0.0, invalid
+
+
+def test_out_of_power_the_balance_counts_the_ground_rise_as_climb_wanted() -> None:
+    """Review 2026-12-01 s14 design pass, optional refinement 2 (`w_target + w_tf`): at the
+    goal height, collective on its stop, level, over ground rising 5 %, the climb still to get
+    is the ground's rise, so the power balance holds the acceleration back (measured share
+    0.48). Over flat ground the same step allows all of it."""
+    lines = law._s12_run("""
+local function step(slope)
+    local state, measured = new_flight(200.0, 100.0)
+    state = flight_control.law_apply_goal(state, { alt_m = 100.0, alt_ref = "agl", ias_kmh = 240.0 }, LIMITS, PROFILE)
+    measured.terrain = { { 100.0, slope * 100.0, 0.0 }, { 300.0, slope * 300.0, 0.0 } }
+    state.u_c = 1.0
+    if slope > 0.0 then state.w_tf, state.w_ref = 2.0, 2.0 end
+    local nxt = flight_control.law_update(state, DT, measured, LIMITS, PROFILE)
+    return nxt.w_tf, nxt.dbg_accel_scale, tostring(nxt.dbg_power_limited)
+end
+print(step(0.05))
+print(step(0.0))
+""")
+    w_tf, share, limited = lines[0].split()
+    _, flat_share, flat_limited = lines[1].split()
+    assert (limited, flat_limited) == ("true", "true")
+    assert float(w_tf) > 1.0, w_tf
+    assert float(share) < 0.6, share  # without `w_tf` in the balance: 1.0
+    assert float(flat_share) == 1.0, flat_share
 
 
 @pytest.mark.parametrize("window", ["0.0", "-1.0", "0/0", "nil"])
@@ -691,6 +831,68 @@ def test_u48_a_gust_at_the_floor_dips_inside_ten_percent_and_comes_back(
     )[0].split()
     assert float(min_h) >= 45.0, min_h
     assert abs(float(h) - 50.0) <= 1.0, h
+
+
+#: The same gust at "altitude 50", shipped profile, seen from the high side: the highest height
+#: from the end of the gust (16 s) to 61 s.
+_ITEM2_GUST_HIGH = """
+P.extra_w = 0.0
+local max_h = -1e9
+local state, measured = new_flight(200.0, 50.0)
+for i = 1, 30 * 61 do
+    local t = i * DT
+    P.extra_w = (t > 10.0 and t <= 16.0) and __GUST__ or 0.0
+    state = fly_step(state, measured)
+    if t > 16.0 then max_h = math.max(max_h, measured.h_m) end
+end
+print(max_h)
+"""
+
+
+@pytest.mark.parametrize(
+    "gust",
+    [
+        -3.0,
+        pytest.param(
+            -6.0,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason=(
+                    "review 2026-12-01 s14 design pass, required fix 1: item 2 (a) hands the "
+                    "floor arrest's collective to the routine law intact, and he climbs through "
+                    "the set height (57.42 m; U48 at 0: 59.89). Awaiting the user's decision."
+                ),
+            ),
+        ),
+    ],
+)
+def test_after_a_gust_at_the_floor_the_height_does_not_balloon_past_ten_percent(
+    gust: float,
+) -> None:
+    """The high side of the gust at "altitude 50" (review 2026-12-01 s14 design pass,
+    required fix 1 (i)): after the gust the highest point stays inside the user's 10 % of the
+    set AGL, 55 m. Measured: 52.14 after the 3 m/s gust; 57.42 after the 6 m/s one, about 8 s
+    after it (before item 2 (a): 52.94)."""
+    lines = law._s12_run(_ITEM2_GUST_HIGH.replace("__GUST__", str(gust)))
+    assert float(lines[0]) <= 55.0, lines[0]
+
+
+def test_u48_the_dip_is_held_to_a_tenth_of_the_floor() -> None:
+    """U48's 0..0.1 hold on `floor_dip_tolerance_frac` (review 2026-12-01 s14 design pass,
+    required fix 3 (a)). At 44.9 m sinking 0.5 m/s, "altitude 50": a profile value of 0.5 or
+    0.12 flies as 0.1, an arrest line of 45 m, so floor protection binds. Unheld, the lines
+    would be 25 m and 44 m, and it would not."""
+    lines = law._s12_run("""
+local function binds(dip)
+    PROFILE.floor_dip_tolerance_frac = dip
+    local state, measured = new_flight(200.0, 44.9)
+    state = flight_control.law_apply_goal(state, { alt_m = 50.0, alt_ref = "agl" }, LIMITS, PROFILE)
+    measured.w_mps = -0.5
+    return tostring(flight_control.law_update(state, DT, measured, LIMITS, PROFILE).floor_binding)
+end
+print(binds(0.5), binds(0.12), binds(0.1))
+""")
+    assert lines[0].split() == ["true", "true", "true"]
 
 
 def test_u48_the_line_is_under_the_floor_outside_a_break_only() -> None:

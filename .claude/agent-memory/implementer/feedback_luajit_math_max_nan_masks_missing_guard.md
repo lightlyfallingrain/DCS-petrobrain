@@ -27,3 +27,12 @@ as proof the guard works — run the mutant (delete the guard) and see whether i
 does not, either add a case whose NaN reaches the output by another path (e.g. `inf`, which LuaJIT
 does not drop: the `v = 1/0` case went red), or say in the report that the guard is untestable under
 LuaJIT. Related: [[feedback_counterfactual_must_not_perturb_a_constant_the_test_imports]].
+
+**"Untestable under LuaJIT" was not good enough** (review of the same pass, required fix 4). The
+working shape, now in `test_flight_control_law_s14_2026_12_01.py`
+(`test_a_non_finite_ground_or_height_gives_no_rise_under_puc_lua`): `monkeypatch.setattr(law,
+"_EXEC_TOOLS", ("lua5.1", "lua5.5"))` and skip when `shutil.which` finds neither. `_run` reads the
+module global at call time, so the patch takes; `flight_control.lua` loads under lua5.5. Prefer that
+to reporting a blind spot. For the helper's own last line, `x > 0.0 and x or 0.0` is NaN-safe
+under every interpreter (it only differs from `math.max` on `-0.0`). See
+[[mutate-nan-guards-under-puc-lua]] (reviewer).

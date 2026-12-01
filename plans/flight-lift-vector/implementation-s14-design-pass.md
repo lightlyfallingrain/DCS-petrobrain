@@ -305,3 +305,104 @@ The worktree has no venv, so I used the main checkout's `aircraft-layer/.venv`. 
   not one.
 - **Milestone check.** U50's accepted climb after a 180° break that needed protection is about
   28 m in this plant. That is the card's watch item.
+
+## Review fixes (review-2026-12-01-s14-design-pass.md)
+
+Base `c04d67b9`. Required fixes 2, 3 and 4; from fix 1 only the recording test (1 (i)); optional
+refinements 1-3. **No law behaviour change**: item 2 (a)'s follower re-base is untouched, the
+user is deciding the overshoot (fix 1 (ii)). The one Lua code change is the helper's NaN-safe
+last line, bit-exact on every digest test (below).
+
+### Implementation Summary
+
+- **Fix 1 (i), recording only.** `test_after_a_gust_at_the_floor_the_height_does_not_balloon_past_ten_percent`:
+  the high side of the "altitude 50" gust, shipped profile, highest height from the gust's end to
+  61 s ≤ 55 m. The 3 m/s case passes (52.14); the 6 m/s case is a **strict xfail** (57.42; U48 at
+  0: 59.89; matches the review's table to two decimals).
+- **Fix 2, prose.** In `test_flight_control_law.py`: the
+  `TestRoutineTerrainBindingDoesNotDefeatTheBrakingCeiling` docstring now opens with what it
+  guards today and keeps the sortie-11 account, with its date and source, as history in the past
+  tense; the scenario-check test's docstring, the "routine branch no longer masks" sentence, the
+  ceiling-bypass list ("(since removed)"), the `terrain_c_routine` sentence ("a local since
+  removed") and the rise-ahead test's note. In `flight_control.lua`: the `dbg_terrain_routine_binding`
+  comment has its dated source back ("regression test 2026-11-29, defect 1") with the supersession
+  marked.
+  - **Names kept.** The brief said comments and docstrings only, so the class and
+    `test_a_continuous_shallow_upslope_keeps_the_routine_branch_engaged` keep their names; each
+    docstring says so. A rename is still open.
+  - **Rise-ahead test: the 90 m line holds now, not asserted.** Lowest over the rise 96.65 m
+    (highest 118.84), the same with the 10 % rule off. Recorded in the docstring; adding the
+    assertion was outside "docstrings only".
+- **Fix 3, three guard tests** (s14 module):
+  - (a) `test_u48_the_dip_is_held_to_a_tenth_of_the_floor`: 44.9 m, sinking 0.5 m/s, profile
+    values 0.5, 0.12 and 0.1 all bind (line 45 m).
+  - (b) `test_the_follower_adds_nothing_across_a_terrain_bind_and_release`, the terrain twin of
+    the floor test. The ridge stands 150 m off the track, so ground avoidance binds (30 steps) but
+    `w_tf` (U49, track only) stays 0. With the ridge on the track, ground avoidance did not bind
+    (measured: 0 binds; see Notable Discoveries), and `w_tf` moving `w_ref` would confound the
+    follower's net anyway. The test also asserts floor protection and `w_tf` stay off.
+  - (c) `test_a_failed_asl_read_gives_no_early_climb` (one `law_update`, `w_tf` 0.0667 valid vs 0
+    invalid) and `test_the_look_ahead_switch_turns_the_rise_off` (helper 5.0 vs 0).
+- **Fix 4.** `test_a_non_finite_ground_or_height_gives_no_rise_under_puc_lua`, seven cases
+  (NaN/inf ground, NaN/-inf height in either row, NaN distance, NaN lateral), run with
+  `_EXEC_TOOLS` monkeypatched to `("lua5.1", "lua5.5")`, skipped when neither is on PATH. Here
+  lua5.5 runs them.
+  - **Took the NaN-safe return** (`rise > 0.0 and rise or 0.0`). Bit-exact: every digest test
+    (all live in `test_flight_control_law.py` and the s14 module) passes unchanged, and so does
+    the full suite. The only finite input where the two forms differ is a rise of exactly
+    `-0.0`: `math.max` keeps the sign, the new form gives `+0.0`. `w_tf ~= 0.0` treats both as
+    zero and no digest prints `w_tf`; the trace line would print `0` instead of `-0`.
+- **Optional 1.** `test_ten_minutes_at_the_floor_do_not_sag` asserts ≤ 60 rising edges again
+  (measured 37).
+- **Optional 2.** `test_out_of_power_the_balance_counts_the_ground_rise_as_climb_wanted`: one
+  step at the goal height, collective on the stop, level, over a 5 % rise with `w_tf` 2: share
+  0.48; over flat ground 1.0. A closed-loop version was tried first and dropped: in the toy plant
+  the mutant moved the mean share by about 0.01-0.03 and the lowest height by 0-6 m, too fragile
+  to bound.
+- **Optional 3: a comment, not a pin.** The digest comment says the 4 s window is part of both
+  recorded profiles, that both recordings include `w_tf` on purpose (it is these scenarios'
+  coverage of `w_tf` over relief), and that a `w_tf` change also fails the item 6, U38 and U48
+  off-value tests for a reason that is not their own switch. Pinning the window to 0 in the
+  drivers would re-record both and drop that coverage; pinning it to 4.0 changes nothing that
+  matters, because the misleading failure comes from a `w_tf` code change, not from `_PROFILE`.
+
+### Mutation checks (each applied in place, run, restored and checked by sha256)
+
+| guard | mutant | result |
+|---|---|---|
+| fix 3 (a) U48 hold | `0.1` → `1.0` | new test red: `['false', 'false', 'true']`; the existing off-value test stays green, as the review found |
+| fix 3 (b) re-base | `vff_rebase = floor_binding` | terrain twin red: net −0.0267 on the first step after |
+| fix 3 (c) ASL gate | `and measured.asl_valid ~= false` deleted | red: `w_tf` 0.0667 with ASL invalid |
+| fix 3 (c) helper switch | `not profile.terrain_lookahead_enabled` deleted | red: 5.0 |
+| optional 2 | `w_target = w_target + w_tf` deleted | red: share 1.0 |
+| fix 4 | ground guard and height check deleted, `math.max` return | 4 PUC cases red (NaN ground, NaN height in each row, -inf height); every LuaJIT case green |
+| fix 4 | guards deleted, NaN-safe return kept | green: the return alone holds them; the guards are now a second layer |
+| optional 1 + fix 1 | `vff_rebase = false` (item 2 (a) off) | ten-minute test red (47.89 m; 104 edges, past the 60 bound on its own); the strict xfail XPASSes, so it fails |
+| docstring claim (fix 2) | ceiling bounds the whole `w_ref`, `w_tf` added back | `TestRoutineTerrainBinding…` red, as the new docstring says. The other form (ceiling on the whole `w_ref`, no add-back) keeps that class green; across the whole suite only the item 6/U38 off-value digest test catches it. So the docstring names only the first form. |
+| digest comment claim | `w_tf_target = 0.0` | item 6 and U38 digests both change; U48's off-value test fails too |
+
+### Files Changed
+- `aircraft-layer/dcs-export/Petrobrain/flight_control.lua`: the dated `dbg_terrain_routine_binding`
+  comment restored with its supersession; the helper's NaN-safe last line, with a one-line why.
+- `aircraft-layer/tests/test_flight_control_law.py`: fix 2 prose; the digest comment (optional 3).
+- `aircraft-layer/tests/test_flight_control_law_s14_2026_12_01.py`: the new tests above; the
+  edge bound.
+
+### Checks (aircraft-layer)
+- ruff format --check: pass. ruff check: pass. mypy src (strict, from inside): pass.
+- `luac5.1 -p` on every `dcs-export` Lua file: pass. `GETGLOBAL` set of `flight_control.lua`:
+  identical to `c04d67b9`.
+- `fast-tests.sh aircraft-layer`: 1586 passed, 1 xfailed.
+- Full suite (`fast-tests.sh --full aircraft-layer`): **1687 passed, 1 xfailed**. That is 1674
+  plus 13 new passes (gust high side −3, terrain twin, 7 PUC cases, helper switch, ASL gate,
+  balance, U48 hold), plus the 1 new strict xfail.
+
+### Notable Discoveries
+- **A ridge on the track did not bind ground avoidance in this frozen-aircraft step test**
+  (measured: 0 binds, while `w_tf` reached 2 m/s). My unverified reading: `w_tf`'s climb already
+  puts `a_ref_final` at or above the trigger's capped terrain demand, so the strict `>` does not
+  fire. A terrain-binding test therefore needs the ridge off the track. Worth a look at whether
+  a real ridge on the track can ever bind while `w_tf` is climbing.
+- **The review's "ceiling on the whole `w_ref`" mutant comes in two forms** (above). Only the
+  add-back form has a direct test; the other is caught only by the off-value digests, with a
+  misleading message.

@@ -1485,7 +1485,8 @@ local function law_terrain_rise_rate(terrain, ground_asl, v_f, profile)
     elseif far_d ~= nil then
         rise = v_f * (far_t - ground_asl) / far_d
     end
-    return math.max(rise, 0.0)
+    -- Not `math.max(rise, 0.0)`: in Lua 5.1 that returns a NaN `rise` unchanged.
+    return rise > 0.0 and rise or 0.0
 end
 
 -- Sortie 12 design batch, item 6 -- the terrain-follow deadband `D` for
@@ -2615,8 +2616,10 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     end
     next_state.pedal_binding = pedal_binding
     next_state.w_tf = w_tf
-    -- Diagnostic-only (trace `terrain_routine=`): the routine early climb is acting. Never
-    -- read by any `law_*` function.
+    -- Diagnostic-only (regression test 2026-11-29, defect 1; trace `terrain_routine=`), added so
+    -- the routine look-ahead branch's local `terrain_routine_binding` could be observed from
+    -- outside `law_update`. Since the sortie 14 design pass that branch is gone and the field
+    -- means `w_tf > 0`: the routine early climb is acting. Never read by any `law_*` function.
     next_state.dbg_terrain_routine_binding = w_tf > 0.0
     -- `floor_binding` (NEW, Co-moving) -- unlike `terrain_binding`,
     -- given no falling-edge "return" state: this pass's own scope is

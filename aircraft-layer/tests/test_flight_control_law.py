@@ -6313,7 +6313,7 @@ class TestM3EaseDownCapDirect:
     this test's own injected -50.0 before the ease-down `max()` under
     test ever ran, in BOTH scenarios here (`terrain_return` is not one
     of the new ceiling's own bypass conditions -- only `floor_binding`/
-    `terrain_binding`/`terrain_routine_binding`/`pedal_binding` are).
+    `terrain_binding`/`terrain_routine_binding` (since removed)/`pedal_binding` were).
     `h_m` is now 2000.0, well above the 150.0 baro goal, so `err_h` is
     a genuine -1850.0 -- comfortably past the stopping distance -50.0
     itself needs (sqrt(2 * 1.0 * 1850) ~= 60.9 > 50.0) -- and the new
@@ -7738,8 +7738,9 @@ class TestU21RevisedGroundOnlyTerrainGate:
     2026-11-29 sorties (`plans/flight-lift-vector/debug-2026-11-29.md`, defect 1) had no
     regression test anywhere in this file: every pre-existing `measured.terrain` scenario
     (`TestM3LookAheadHelperDirect`, `TestM3TerrainClimbScenario`, `TestFloorProtectionTerrain
-    Uncapped`) uses a barometric goal, for which `terrain_c_routine` degenerates to `f_eff` and
-    the new routine branch (U21 revised) never diverges from the ground-avoidance branch -- so
+    Uncapped`) used a barometric goal, for which `terrain_c_routine` (a local since removed,
+    with its branch, by the sortie 14 design pass) degenerated to `f_eff` and the then-new
+    routine branch (U21 revised) never diverged from the ground-avoidance branch -- so
     none of them could have caught the bug or can prove the fix. These three tests drive
     `law_update` with `state.alt_goal_ref == "agl"` and a populated `measured.terrain` grid
     together, which no test in this file did before this amendment (confirmed by `grep -n
@@ -8013,24 +8014,31 @@ print(string.format("%.6f", max_abs_w_ref_while_binding))
 
 
 class TestRoutineTerrainBindingDoesNotDefeatTheBrakingCeiling:
-    """Debug 2026-11-30 (sortie 11, `plans/flight-lift-vector/debug-2026-11-30-s11.md`): the
-    braking-distance ceiling added for the sortie-8 overshoot (`debug-2026-11-30-vertical-
-    overshoot.md`, `a_ref_is_plain_shaper`-gated) never applies while `terrain_routine_binding`
-    (U21's own "routine" AGL-goal-following branch) is active -- and on any terrain with even
-    mild, continuous relief ahead, the routine branch's own gate (`t > ground_asl`, independent
-    of how far above the floor the aircraft already is) fires on almost every frame of an
-    ordinary cruise climb, not only "near a real upslope" as `TestU21RevisedGroundOnlyTerrainGate`
-    (whose own terrain is a single short ramp) exercises. While it is active, `a_ref_is_plain_
-    shaper` is false, so the ceiling never engages, and `h_ref` is additionally snapped to
-    `measured.h_m` every such frame -- so the shaper's own critically-damped braking phase, which
-    the formula visibly tries to start (`a_ref_final` going negative, confirmed in the sortie
-    trace at `t=44.248`), is immediately overridden back to the full comfort-capped climb by
-    `math.max(a_ref_routine_capped, a_ref_final)` the very next frame the routine branch fires.
+    """What this guards now (since the sortie 14 design pass, 2026-12-01, which removed the
+    routine look-ahead branch): a cruise climb to a 300 m AGL goal over a continuous upslope
+    flies the routine early climb `w_tf` plus the braking-distance ceiling on the AGL part of
+    `w_ref`, and still does not overshoot. Bounding the whole `w_ref` (`w_tf` included) and
+    then adding `w_tf` back on top fails it. The class keeps its sortie-11 name.
+
+    History, debug 2026-11-30 (sortie 11, `plans/flight-lift-vector/debug-2026-11-30-s11.md`),
+    describing the law of that date: the braking-distance ceiling added for the sortie-8
+    overshoot (`debug-2026-11-30-vertical-overshoot.md`, `a_ref_is_plain_shaper`-gated) never
+    applied while `terrain_routine_binding` (U21's "routine" AGL-goal-following branch, since
+    removed) was active -- and on any terrain with even mild, continuous relief ahead, that
+    branch's gate (`t > ground_asl`, independent of how far above the floor the aircraft already
+    was) fired on almost every frame of an ordinary cruise climb, not only "near a real upslope"
+    as `TestU21RevisedGroundOnlyTerrainGate` (whose own terrain is a single short ramp)
+    exercises. While it was active, `a_ref_is_plain_shaper` was false, so the ceiling never
+    engaged, and `h_ref` was additionally snapped to `measured.h_m` every such frame -- so the
+    shaper's critically-damped braking phase, which the formula visibly tried to start
+    (`a_ref_final` going negative, confirmed in the sortie trace at `t=44.248`), was overridden
+    back to the full comfort-capped climb by `math.max(a_ref_routine_capped, a_ref_final)` the
+    very next frame the routine branch fired.
 
     This closed-loop scenario uses a long, SHALLOW, CONTINUOUS slope (not a short ramp that ends)
-    so the routine branch stays engaged for the whole climb, matching the sortie's own terrain
-    (confirmed persistently true in the sortie-11 trace from the climb's early phase through well
-    past the goal). `plant_w_gain` (15.0, this file's own usual, non-crippled climb authority,
+    so the routine early climb stays engaged for the whole climb, matching the sortie's own
+    terrain (the routine branch was confirmed persistently true in the sortie-11 trace from the
+    climb's early phase through well past the goal). `plant_w_gain` (15.0, this file's own usual, non-crippled climb authority,
     `TestClimbTakeoverStoppingHeight`'s and most other closed-loop scenarios' own value) is
     generous enough that the OVERSHOOT measured here is the reference's/law's own, not a starved-
     plant artifact of a deliberately weak gain -- confirmed by running the identical scenario with
@@ -8116,7 +8124,9 @@ print(tostring(saw_terrain_binding))
         self,
     ) -> None:
         """Sanity check for the scenario itself, not the fix: the shallow, never-ending slope
-        keeps `terrain_routine_binding` engaged for (most of) the climb, and never engages the
+        keeps the routine early climb acting (`dbg_terrain_routine_binding`, which since the
+        sortie 14 design pass means `w_tf > 0`; the test keeps its sortie-11 name) for (most
+        of) the climb, and never engages the
         PROTECTIVE branch (`terrain_binding`) -- this scenario exercises exactly the interaction
         the sortie hit, not a steep-ridge emergency `TestU21RevisedGroundOnlyTerrainGate`'s own
         closed-loop case already covers."""
@@ -8135,9 +8145,11 @@ print(tostring(saw_terrain_binding))
         weaker plant, confirmed across several `(slope, plant_w_gain)` combinations in the debug
         session; this particular toy plant's own closed-loop dynamics make landing exactly past
         10% inconsistent run to run, which is why the regression line below is tighter than the
-        live tolerance, not equal to it). Post-fix: 299.2 m -- AT or under the goal, not merely
-        inside tolerance, because the routine branch no longer masks the shaper's own braking
-        phase at all once engaged correctly. The line below is picked well inside both: tight
+        live tolerance, not equal to it). Post-fix (sortie 11): 299.2 m -- AT or under the goal,
+        not merely inside tolerance, because the sortie-11 fix stopped the routine branch masking
+        the shaper's own braking phase. That branch has since been removed (sortie 14 design
+        pass); what holds the line now is the ceiling on the AGL part of `w_ref` with `w_tf` on
+        top. The line below is picked well inside both: tight
         enough to catch a regression that reopens the masking (which measured 327-355 m across
         every parameter combination tried), loose enough not to chase this toy plant's own
         run-to-run noise -- "direction and rough size only" (root `CLAUDE.md`, BL-16 lift-vector
@@ -10446,6 +10458,10 @@ print(max_hdg, max_bank)
 #: `w_tf` added; `_PROFILE` carries the shipped 4 s window): item 6's scenario changes even
 #: with the window at 0, because the removed branch used to fire over its rolling ground; U38's
 #: only through `w_tf` (with the window at 0 it is the item-2 recording above).
+#: So the 4 s window is part of both recorded profiles, and both recordings include `w_tf`
+#: (left in the drivers on purpose: it is what gives these scenarios their coverage of `w_tf`
+#: over relief). A change to `w_tf` also fails the item 6, U38 and U48 "off values restore the
+#: earlier law" tests, and that failure is about `w_tf`, not their own switches.
 _S12_ITEM_6_OFF_DIGEST = (
     "e89f10063940c225dfa959aa564d803dc1bc18d14de9c2fae00b088f11bed070"
 )
@@ -10559,10 +10575,11 @@ print(math.abs(state.dbg_a_u_d - a0), math.abs(state.u_c - u0))
     def test_a_rise_ahead_leaves_hold_before_arrival_and_returns_after(self) -> None:
         """A 30 m rise at 1500 m: FOLLOW well before the aircraft reaches it, HOLD again on the
         top; the rise itself is met exactly as with the 10 % rule off (FOLLOW is the law as it
-        was). **Recorded, not asserted at the plan's line**: in this plant that law dips to
-        ~72 m over the rise (plan: never below 90). Pre-existing: the routine look-ahead's
-        `a_ref_h >= 0` gate (sortie-11 fix) closes after one step of early climb in level
-        cruise, so the climb comes from the AGL feedback at the rise itself."""
+        was). **Recorded, not asserted at the plan's line** (plan: never below 90): before the
+        sortie 14 design pass this plant dipped to ~72 m over the rise, because the routine
+        look-ahead's `a_ref_h >= 0` gate (sortie-11 fix) closed after one step of early climb.
+        That branch is gone; with `w_tf` the lowest point over the rise measured 96.65 m
+        (highest 118.84 m, the 30 m step being 100 m long), the same with the 10 % rule off."""
         ground = "(x < 1500) and 0 or ((x < 1600) and (x - 1500) * 0.3 or 30)"
         rows = self._rows(self._fly(ground, 100.0, 90))
         off = self._rows(
