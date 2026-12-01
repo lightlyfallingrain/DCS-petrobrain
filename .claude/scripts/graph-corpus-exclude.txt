@@ -50,3 +50,28 @@ wingbrain/ROADMAP/WB-9.md
 wingbrain/ROADMAP/WB-B1.md
 wingbrain/ROADMAP/WB-B2.md
 wingbrain/ROADMAP/wingbrain-roadmap.md
+
+# Re-extraction of the thin files, same day: two more agents stopped by the filter
+# (req_011ChbbqtJggaaGF5cvD121D, req_011Chbbr3aJZTLgVShG415oc). The first held one
+# file only, so that one is identified exactly. The second held 14; these same files
+# had passed an earlier skim-only extraction, so the trigger is deep inside one or more
+# of them -- which one is unknown, so all 14 are listed.
+
+# Identified exactly (a one-file chunk)
+body-layer/docs/STRUCTURE.md
+
+# Stopped chunk C (14 files, trigger unknown among them)
+aircraft-layer/research/2026-11-28-mi24p-pedal-stops.md
+audio-adapter/research/2026-11-18-whisper-model-sweep-flight-corpus.md
+body-layer/ROADMAP/BL-15.md
+body-layer/ROADMAP/BL-B126.md
+body-layer/ROADMAP/BL-B131.md
+body-layer/ROADMAP/BL-B133.md
+body-layer/ROADMAP/BL-B146.md
+body-layer/ROADMAP/BL-B147.md
+body-layer/ROADMAP/BL-B149.md
+body-layer/ROADMAP/BL-B22.md
+body-layer/ROADMAP/body-layer-backlog.md
+docs/acceptance/2026-10-29-bl-b67-stage0-probe.md
+todo/todo/X-T29.md
+todo/todo/X-T30.md
