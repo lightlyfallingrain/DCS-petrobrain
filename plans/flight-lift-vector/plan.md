@@ -6788,3 +6788,445 @@ that, so for Petrovich, slow speed only suffices. 2 - ramp, please 3 - agreed"*
   U36 had promised to leave alone: peak nose-down ~13° instead of ~11° (toy plant), speed lag ~9
   instead of ~25 km/h. Asked, with the recommendation to keep it; user, 2026-12-01: *"keep it"*. If
   150 → 250 flies too aggressive, tame that side on its own; do not restore `a_ref_v`.
+
+## Sortie 14 design pass (2026-12-01)
+
+Petrobrain is a hobby add-on for the DCS World video game; everything here is the simulated Mi-24P
+in that game. This section is a plan amendment. No law code was changed; every number comes from
+scratch copies of the law at `69462245` on the sortie-12 toy plant (`_S12_PLANT_LUA`, shipped
+profile). The toy plant shows direction and rough size, not DCS numbers.
+
+**Already decided, built separately, assumed here** (fix 2; user, verbatim, 2026-12-01: *"as
+recommeded"*; source `docs/acceptance/2026-11-30-sortie-feedback.md`, Sortie 14):
+
+- **U46:** the climb/speed power share eases continuously from collective 0.8 (constant
+  `routine_power_soft_collective`; off value 1.0 restores the relay).
+- **U47:** routine acceleration lowered from 2.0 to 1.4 m/s² (law `speed_accel_cap_mps2` and
+  body-layer `MAX_ACCEL_MPS2`), what the aircraft delivered level in DCS (~1.3 m/s², sortie 14).
+
+### Goal
+
+Bring back the just-in-time terrain climb that passed M3, and make the two protective gates that
+flicker (floor protection at a low goal, floor protection inside a break) hand the collective over
+without a step or a one-way drift, with block H and every break-floor test still passing.
+
+### Value against effort (step 1a)
+
+All three are worth building and none is large. Item 2 turned out smaller than its brief: the cause
+is one bookkeeping rule in the vertical feed-forward, not the floor trigger. Item 3 is one condition.
+Item 1 is the real work (one new helper, one new state term, about 40 lines), and it replaces a
+branch rather than adding beside it.
+
+### What the code and the prototypes show (step 3a)
+
+Existing constants that already govern these, reused rather than duplicated: `terrain_lead_s` (2.0 s,
+named for the collective's lag), `terrain_min_speed_mps`, `alt_accel_cap_routine`, the routine band
+(`routine_climb_rate_mps`), `w_ref_lead_max_mps`, `collective_ff_rate_max_per_s`,
+`floor_relief_deadband_frac` (U38's 10 % for terrain relief), `terrain_follow_deadband_frac`
+(HOLD/FOLLOW). Three new constants are proposed below; no existing one fits them.
+
+Three findings that change the briefs:
+
+1. **The M3 reference law also overshoots the crest.** The law at `6f77c712` holds the low side
+   (lowest 99.7 m at "altitude 100") but tops out at 112–125 m after a 30 m rise, and 148 m after a
+   100 m rise. So "as it was" is not the target; the 10 % rule on both sides is.
+2. **Finding 6's wind-up is not what holds the aircraft down.** The vertical feed-forward follower
+   is. After any gust at "altitude 50" the current law ends **stuck at 47.0–47.9 m with floor
+   protection on for 95 % of the next 34 s**. Tying `w_ref` to the aircraft at the hand-back changed
+   nothing measurable (and raised the overshoot after a strong gust from 54.5 to 60.5 m), so it is
+   not proposed. Re-basing the follower across a protective closure fixes it alone.
+3. **A trigger change alone is unsafe**, as the implementer found: the 10 % dip line without the
+   follower fix ends stuck at 43.7 m after a 6 m/s gust.
+
+### Design Overview (diagrams)
+
+**Before** (law at `69462245`). The three marked boxes are this pass.
+
+```mermaid
+flowchart TD
+  G["altitude goal (AGL)"] --> SH["routine shaper<br/>a_ref_h"]
+  SH --> F{"sinking, and height above the floor<br/>under the stopping distance?"}
+  F -- yes --> FB["FLOOR protection<br/>REPLACES the demand<br/>binds on any sink below the floor (item 2)"]
+  F -- no --> T
+  FB --> T{"ground ahead needs more?"}
+  T -- yes --> TB["TERRAIN protection (raises only)"]
+  T -- no --> R
+  TB --> R{"routine look-ahead:<br/>shaper not braking?"}
+  R -- yes --> RB["routine following<br/>closes after one step (item 1)"]
+  R -- no --> W
+  RB --> W["integrate w_ref<br/>braking ceiling, rate band"]
+  W --> FF["vertical feed-forward follower<br/>always tracks; its change is added<br/>only while the gate is open"]
+  FF --> X["a gate that flickers adds<br/>only the drops (items 2, 3)"]
+  X --> BR{"break?"}
+  BR -- yes --> BH["hold blend, one-way window<br/>window closes at roll-out:<br/>a protective raise is taken back (item 3)"]
+  BR -- no --> L
+  BH --> L["LIMITS, always last"]
+```
+
+**After.** Rank order unchanged: limits last, protection only raises, routine below both.
+
+```mermaid
+flowchart TD
+  G["altitude goal (AGL)"] --> SH["routine shaper, in the AGL frame<br/>damps w_ref minus w_tf"]
+  GR["ground on the track,<br/>next 4 s of flight"] --> TF["w_tf: the ground's rise rate<br/>rises only, slewed at the routine cap<br/>0 in HOLD, in a break, for a baro goal"]
+  TF --> SUM
+  SH --> SUM["w_ref = shaper rate + w_tf<br/>one routine cap on the sum"]
+  SUM --> F{"sinking, and height above the<br/>arrest line under the stopping distance?<br/>(line = floor, or floor minus U48's dip)"}
+  F -- yes --> FB["FLOOR protection<br/>max(shaper, needed): raises only"]
+  F -- no --> T
+  FB --> T{"ground ahead needs more?"}
+  T -- yes --> TB["TERRAIN protection (unchanged)"]
+  T -- no --> W
+  TB --> W["braking ceiling on the AGL part<br/>rate band on the sum"]
+  W --> FF{"protection bound this step<br/>or the step before?"}
+  FF -- yes --> RB["follower re-based to its target<br/>nothing added"]
+  FF -- no --> AD["follower's change added (as today)"]
+  RB --> BR{"break?"}
+  AD --> BR
+  BR -- yes --> BH["hold blend, one-way window<br/>open from the roll-in peak to the break's end"]
+  BR -- no --> L
+  BH --> L["LIMITS, always last"]
+```
+
+**The just-in-time climb, as a timeline** (30 m rise, "altitude 100", 200 km/h).
+
+```mermaid
+sequenceDiagram
+  participant Gd as Ground ahead
+  participant Law as Vertical law
+  participant Ac as Aircraft
+  Note over Law: HOLD, flying level
+  Gd->>Law: a point ahead would leave him over 10 % low
+  Law->>Law: HOLD to FOLLOW (as built)
+  Gd->>Law: the rise enters the 4 s window
+  Law->>Ac: w_tf ramps up: collective comes in before the slope
+  Note over Ac: lag of about 2 s: the climb starts at the foot
+  Gd->>Law: the crest enters the window
+  Law->>Ac: w_tf ramps down: collective eases before the crest
+  Note over Ac: arrives level at the top, AGL within 10 %
+  Law->>Law: FOLLOW to HOLD once settled (as built)
+```
+
+**Floor protection in a break, after.** The collective only steps up.
+
+```mermaid
+stateDiagram-v2
+  [*] --> RollIn: break commanded
+  RollIn: Roll-in (collective lowered to the hold)
+  Held: Held (no lowering until the break ends)
+  Arrest: Floor arrest (collective raised as needed)
+  RollIn --> Held: turn rate reaches its peak
+  Held --> Arrest: sink too fast for the height left
+  Arrest --> Held: sink inside the line, collective stays where the arrest left it
+  Held --> [*]: heading reached, routine law lowers at routine rates
+```
+
+### Item 1 — the just-in-time terrain climb (finding 2)
+
+**Mechanism of the defect.** The routine look-ahead asks for `(point + goal − altitude) / tau`, a
+rate that contains the goal. It needed the `a_ref_h >= 0` gate to stop a commanded climb reading as
+terrain (sortie 11), and that gate closes it one step after it starts, because its own climb makes
+the shaper brake. The frame is also mixed: `w_ref` is a rate over the world, `h_ref` a height over
+the ground, so on a slope the two disagree by the ground's own rise rate.
+
+**Design.** Holding an AGL over rising ground means flying the ground's vertical rate. So the
+reference gets that rate as its own term, and the shaper works in the AGL frame.
+
+- New pure helper `law_terrain_rise_rate(terrain, ground_asl, v_f, profile)`. It returns
+  `v_f × (ground at v_f × T ahead − ground beneath) / (v_f × T)`: the ground's mean rise rate over
+  the next `T` seconds of flight. The ground at that distance is interpolated between the two grid
+  rows around it; if the grid ends sooner, the farthest row and its own distance are used. Rises
+  only (never negative). 0 below `terrain_min_speed_mps`, with no fresh grid, or for any non-finite
+  input.
+- `T = terrain_follow_window_s`, **4.0 s** (new constant; first cut = 2 × `terrain_lead_s`, so the
+  window's mean lead equals the collective's measured lag of about 2 s; range 2–6; off value 0).
+- Only points near the track count: `|lateral offset| ≤ terrain_follow_half_width_m` (**100 m**, new
+  constant; half the grid's 200 m column spacing; U49). `run_active_frame`'s projection adds the
+  lateral offset as a third element of each point; a point without one counts as on the track.
+- New state `w_tf`: slewed toward the helper's value at `alt_accel_cap_routine`, clamped to the
+  routine band. Its target is 0 in HOLD, in a break and for a barometric goal.
+- The shaper damps the AGL part, `w_ref − w_tf`. `w_ref` gains `w_tf`'s change each step, and the
+  sum of the shaper's and the terrain's acceleration is clamped to the routine cap. The braking
+  ceiling bounds the AGL part. `h_ref` integrates the AGL part. The rate band, the VRS caps, the
+  governor and the vertical feed-forward keep reading the whole `w_ref`, so the collective
+  feed-forward for the climb comes for free.
+- The old routine branch, its `a_ref_h >= 0` gate and `terrain_routine_binding`'s `h_ref` snap are
+  removed. `a_ref_is_plain_shaper` no longer excludes routine following. The trace keeps
+  `terrain_routine` as `w_tf > 0`, and gains `w_tf`.
+- "A goal is not terrain" holds by construction: the helper never reads the goal.
+- The window sums to the real rise (a moving average of the ground's rate), which is why it does
+  not overshoot the way prototypes A and B did.
+- Protection's look-ahead is unchanged.
+
+**Prototype numbers** (lowest / highest AGL; goal 100 unless stated).
+
+| scenario | now | M3 law `6f77c712` | design, T = 4 s | T = 2 s |
+|---|---|---|---|---|
+| 30 m over 300 m (10 %), 200 km/h | 72.9 / 106.0 | 99.7 / 124.7 | **91.5 / 111.0** | 97.2 / 104.5 |
+| 30 m over 600 m (the xfail test) | 79.0 / 105.4 | 99.8 / 119.6 | **92.0 / 105.5** | 96.0 / 102.9 |
+| 30 m over 1200 m | 89.2 / 103.6 | 99.8 / 112.5 | **95.0 / 102.7** | 97.4 / 101.5 |
+| 30 m over 300 m, 120 km/h | 76.2 / 105.8 | 99.8 / 124.5 | **91.7 / 107.5** | 96.5 / 104.0 |
+| goal 200, 60 m over 600 m, 250 km/h | 151.4 / 211.6 | 199.1 / 239.0 | **185.3 / 213.2** | 195.2 / 205.8 |
+| 30 m cliff | 70.2 / 106.2 | 95.2 / 130.5 | **90.2 / 119.7** | 78.4 / 108.1 |
+| 100 m over 1000 m | 58.6 / 103.5 | 99.0 / 148.3 | **89.1 / 119.0** | 95.7 / 119.0 |
+| 200 m over 1000 m (20 %, over the 8 m/s band) | 51.7 / 161.6 | 98.8 / 196.6 | 69.7 / 165.1 | 74.0 / 165.1 |
+| rolling ±15 m over 1500 m | 77.0 / 123.1 | 91.5 / 128.7 | 89.6 / 118.2 | 91.0 / 118.1 |
+| descent 200 → 100 on a steady 5 % upslope, height after 120 s | 85.4 | 105.8 | **100.0** | 100.0 |
+| climb 128 → 265 over rolling ground, 150 km/h (sortie 11's shape), highest | 272.7 | 310.6 | 277.0 | 274.4 |
+| 8 m bump (stays in HOLD) | 92.0 flat | — | 92.0 flat | 92.0 flat |
+| goal 50, 30 m over 600 m (protective look-ahead does this one) | 49.8 / 69.5 | 49.9 / 69.6 | 49.8 / 69.5 | — |
+
+- The toy plant's lag is about 1 s, so it prefers T = 2. DCS's lag is about 2 s, which is what
+  T = 4 is sized for. The re-fly decides; one constant.
+- A rise over 50 m still brings the protective look-ahead in early (it starts up to 16 s out),
+  which is where the 119 m at the crest comes from. Unchanged, and far below the M3 law's 148.
+- After a crest he may settle a few metres low (93–96 m): HOLD begins once the rise left is under
+  10 %. That is the 10 % rule as built and as passed in block H.
+- The high side after falling ground (118 m) is today's behaviour: falls are followed by feedback
+  only. Rises only is a stated first cut.
+
+**Off value.** `terrain_follow_window_s = 0` gives no routine early climb at all (feedback and the
+protective look-ahead only). It does not restore the gated branch, which is removed as the defect.
+
+**Tests** (red on the law at `69462245`, green after; toy plant).
+
+- `test_altitude_100_over_a_30_m_rise_stays_within_10_percent`: remove the strict xfail (78.9 → 92.0).
+- New: the same three rises stay under 110 m at 600 m and 1200 m and under 115 m at 300 m (the
+  10 % slope; measured 111.0), and over 90 m in all three.
+- New: descent 200 → 100 over a 5 % upslope ends within 10 % of 100 (now 85.4).
+- New: a commanded climb over flat ground keeps `w_tf` at exactly 0, and the climb over rolling
+  ground tops out no more than 5 % past the goal plus the terrain's own swing (now 272.7; design
+  277.0; M3 law 310.6).
+- New, on the helper: a point outside the half-width, a non-finite `d`, height or lateral offset,
+  a speed under the minimum and a non-finite ground each give 0; a grid that ends before the window
+  uses its farthest row.
+- New: `w_tf` is 0 in HOLD, in a break and for a barometric goal, and never negative.
+- New: window 0 gives `w_tf` 0 on every step.
+- Rewritten (asserts on the removed branch):
+  `TestU21RevisedGroundOnlyTerrainGate::test_a_genuine_upslope_fires_the_routine_branch_capped_never_the_protective_one`
+  becomes "a genuine upslope raises `w_tf`, never past the band's top, and terrain protection stays off".
+- Re-recorded, each because the state gained fields: the BL-B147 golden, item 6's off-values digest
+  and the calibration's off-by-default digest. Shown matching at the commit before.
+- Both hand-profile fixtures get the new constants.
+
+### Item 2 — floor protection at a goal at or below the floor (finding 6)
+
+**Mechanism.** The follower `u_c_vff` tracks its target on every step, but its change is added to
+the collective only while the gate is open, and the gate is closed on a floor-protection step.
+During a bind `w_ref` integrates the floor's demand, so the target rises and the rise is dropped.
+On release the braking ceiling cuts `w_ref` back, the target falls, and the fall is added. Each
+bind and release lowers the collective a little, the aircraft sinks, and floor protection binds
+again.
+
+**Design, two parts and one decision.**
+
+- **(a) Re-base the follower across a protective closure.** On a step where the plain shaper is not
+  flying (floor, terrain or pedal binding), and on the first step after, the follower is set to its
+  target and nothing is added. One new state flag, `vff_rebase`. Power-limited, floored and break
+  closures behave as today. The wider form (re-base on every closure) was prototyped and rejected:
+  it failed `test_power_limited_climb_shares_the_power` (climb dipped to −0.58 m/s).
+- **(b) `max` instead of replace** in the floor branch: `a_ref_final = max(a_ref_h, needed)`. One
+  line. A protective branch then only raises, as the terrain branch already does.
+- **(c) U48: an arrest line a little under the floor.** Outside a break, floor protection triggers
+  on, and aims at, `F_eff × (1 − floor_dip_tolerance_frac)`. New constant, off value 0. The routine
+  shaper still holds the floor itself, so the band between is the routine law's.
+
+**Prototype numbers** ("altitude 50", 200 km/h).
+
+| | now | (a) + (b) | + dip 5 % | + dip 10 % | dip 10 % alone |
+|---|---|---|---|---|---|
+| 10 min hold: floor protection on / toggles | 54.2 % / 660 | 5.7 % / 14 | **0 % / 0** | 0 % / 0 | 0 % / 0 |
+| same, lowest | 47.41 | 49.61 | 49.94 | 49.94 | 49.94 |
+| same at "altitude 30": toggles | 617 | 270 | 0 | 0 | 0 |
+| gust −3 m/s for 6 s: lowest / 30 s later | 47.6 / **47.6** | 48.9 / 49.8 | 47.2 / 49.7 | 44.8 / 49.8 | 44.8 / 49.8 |
+| gust −6 m/s for 6 s: lowest / 30 s later | 47.0 / **47.0** | 48.4 / 49.8 | 46.3 / 49.1 | 44.4 / 49.4 | 43.7 / **43.7** |
+| same, floor-protection steps of 1200 | 1137 | 292 | 77 | 81 | 1040 |
+| same, fastest lever drop | 1.41 /s | 1.11 /s | 0.60 /s | 0.53 /s | 1.33 /s |
+| descent 300 → 50 with 4 m/s extra sink: lowest | 49.5 | 49.6 | 47.3 | 47.2 | — |
+| gust −6 m/s at "altitude 100" (routine law alone): lowest / highest | 88.8 / 106.3 | same | same | same | same |
+
+- (a) + (b) remove the defect. What is left without the dip is 14 short protective episodes in ten
+  minutes of plain level flight, each with no real sink behind it.
+- The step in the goal acceleration at release stays at most the routine cap (2 m/s², bounded by
+  the sortie-14 fix 1 and finding 4 clamps). It moves the collective's rate, not the collective.
+
+**Tests.**
+
+- New, red now: after a 3 m/s and a 6 m/s gust at "altitude 50" the height is back within 1 m of 50
+  thirty seconds later (now 47.6 and 47.0).
+- New, red now: ten minutes at "altitude 50" has at most 30 floor-protection edges and stays above
+  49 m (now 660 and 47.4). With U48 at yes: zero edges.
+- New, red now: across one bind-and-release with the collective otherwise still, the follower's net
+  contribution is 0.
+- New: on a bind step `a_ref_final` is never under `a_ref_h` (red now with a small sink under the
+  floor and the shaper wanting up).
+- Must stay green: `test_power_limited_climb_shares_the_power`, every
+  `TestLV2ReworkRealAircraftNeverCrossesTheFloor` case, the three sortie-14 tests.
+- Re-recorded for (a): the golden and the calibration digest; for (b): item 6's off-values digest.
+- U48 at yes rewrites five tests that assert the arrest line is the floor:
+  `TestFloorProtectionGeneralCase::test_a_plain_altitude_command_to_the_floor_arrests_a_developed_sink`
+  (three cases), `TestFlyLikeThePilotU31DecouplesTriggersFromRoutine::test_floor_binding_engages_at_the_same_height_regardless_of_u31`
+  and `TestS12RoutineDescentBand::test_floor_binding_runs_with_protective_authority`. Each keeps its
+  assertion against the new line, and gains an off-value twin against the floor.
+
+### Item 3 — break hold against floor protection (3c)
+
+**Mechanism.** Floor protection in a break raises the collective, releases, and the hold then wants
+its own lower value back. The one-way window blocks that only between the roll-in peak and the
+start of the roll-out. After that the collective is lowered at 0.8 /s (fix 3a) while the aircraft
+is still near the floor, the sink builds and floor protection binds again.
+
+**Design.** The window stays open from the roll-in peak to the end of the break: drop
+`and s_turn >= break_s_turn_peak - 0.02` from `one_way_window`. One condition, no new state. User,
+on file: *"If need be, I may raise it during the break turn to avoid sinking too much, but I don't
+oscillate it."* The hold's own return at roll-out is a raise and needs no window. Protective steps
+still close the window, so every raise is untouched, and the rank-1 guards still lower through it.
+Items 2 (a) and (b) apply here too and supply the rest.
+
+**Prototype numbers** (break from 300 m, floor 200 m; "bank sink" follows the bank and ends at
+roll-out).
+
+| break | now: lowest / collective at the end / fastest drop | design: the same three | highest in the 20 s after, now → design |
+|---|---|---|---|
+| sortie 14 shape, 217 km/h, 90°, constant 6 m/s | 200.2 / 0.63 / 0.80 /s | 200.2 / 0.64 / **0.27 /s** | 200.2 → 200.2 |
+| 217 km/h, 90°, bank sink 9 | 202.0 / 0.25 / 0.80 | 204.6 / 0.22 / 0.27 | 202.9 → 208.2 |
+| 217 km/h, 180°, bank sink 9 | 199.5 / 0.16 / 0.80 | 199.7 / 1.00 / 0.27 | 209.4 → **231.8** |
+| 217 km/h, 180°, bank sink 12 | 196.9 / 0.90 / 0.64 | 199.6 / 1.00 / 0.27 | 206.4 → 219.5 |
+| 280 km/h, 180°, bank sink 12 | 192.9 / 1.00 / 0.28 | 199.5 / 1.00 / 0.28 | 203.7 → 213.5 |
+| 217 km/h, 120°, 2 s lag | 199.8 / 0.46 / 0.37 | 200.0 / 0.84 / 0.27 | 202.3 → 204.6 |
+| from 120 m (floor 50) | 50.1 / 0.29 / 0.29 | 50.1 / 0.71 / 0.29 | 57.1 → 67.5 |
+| weak collective, entered in a descent (review's plant) | 175.3 (floor 189) | 175.4 | 178.6 → 202.8 |
+
+- The fastest drop left (0.27 /s) is the roll-in's own lowering.
+- The count of binds does not fall (20 → 42 in the sortie-14 shape); each one is now a step up and
+  a hold, which is the user's description.
+- **The cost is a climb after roll-out** when the arrest needed a lot of collective: up to about
+  30 m over the floor after a 180° break (U50).
+- **Rejected:** letting the hold lower the collective while the aircraft climbs. It cut the climb
+  after roll-out to 17 m or less, and failed five break-floor tests at every threshold tried
+  (0, 2 and 4 m/s), one by 17 m.
+- Whole suite on the one-condition change alone: green, no digest changes.
+
+**Tests.**
+
+- New, red now: in a 180° break that needed floor protection, the collective is not lowered between
+  the first bind and the end of the break (now 1.00 → 0.16; design 1.00).
+- Must stay green: fix 3a's and 3b's tests, every `TestLV2ReworkRealAircraftNeverCrossesTheFloor` case.
+
+### Affected Modules / Files
+
+- `aircraft-layer/dcs-export/Petrobrain/flight_control.lua`
+  - new `law_terrain_rise_rate`; `law_altitude_shaper` (item 1; item 2 b and c);
+  - `law_update` (item 2 a at the follower; item 3 at `one_way_window`);
+  - `law_init_at_take` (`w_tf = 0.0`, `vff_rebase = false`);
+  - `run_active_frame` (lateral offset in the projected grid);
+  - `format_trace_line` (`w_tf`).
+- `aircraft-layer/dcs-export/Petrobrain/flight_profile.lua` — `terrain_follow_window_s`,
+  `terrain_follow_half_width_m`, `floor_dip_tolerance_frac`. Each comment names its source and off
+  value. aircraft-layer has no tuning loader, so they are ordinary profile fields.
+- `aircraft-layer/tests/` — the tests above, in the two 2026-12-01 modules and
+  `test_flight_control_law.py`; both hand-profile fixtures.
+- `aircraft-layer/CLAUDE.md` — the M3 paragraph's sentence on the routine look-ahead.
+- body-layer: no change. The grid, its relay and its refresh rate stay as they are.
+
+### Co-moving Fields
+
+Built by grepping every write of `w_ref`, `h_ref`, `u_c_vff` and `tf_mode` at `69462245`.
+
+| Field | Written by | Transition / site | Must hold true after |
+|---|---|---|---|
+| `w_tf` (NEW) | internal | `law_init_at_take` (the one construction) | `0.0` |
+| `w_tf` | internal | every `law_altitude_shaper` step | finite, `0 ≤ w_tf ≤` band top, moved at most `alt_accel_cap_routine × dt` |
+| `w_tf` | internal | HOLD, a break, a baro goal, no fresh grid | target 0; it slews there, never steps |
+| `w_tf` | external (altitude goal) | `law_apply_goal`, any `alt_m` | untouched (the goal is not terrain) |
+| `w_ref` | internal | every step | changed by the clamped sum; `w_ref − w_tf` is what the shaper damps and `h_ref` integrates |
+| `w_ref`, `h_ref` | internal | calibration re-seed (`law_update`, `cal_u_c`) | as today; `w_tf` keeps the shaper's value for that step |
+| `h_ref` | internal | floor, terrain or pedal binding | `measured.h_m` (as today); routine following no longer snaps it |
+| `vff_rebase` (NEW) | internal | `law_init_at_take` | `false` |
+| `vff_rebase` | internal | every `law_update` step | `not a_ref_is_plain_shaper` of this step |
+| `u_c_vff` | internal | a step with `vff_rebase` set or the plain shaper off | equals its target; nothing added to the candidate |
+| every field above | internal | release, envelope, park, stop, reset | `fc_law = nil`; the next take rebuilds all |
+
+Bit-exact at take holds over flat ground: `w_tf` is 0 and the follower's first step adds 0.
+
+### Implementation Plan (one batch, Opus implementer; one performance and one security pass after stage 4)
+
+Base: the branch tip that already carries U46 and U47.
+
+1. **Item 2 (a) and (b).** Follower re-base and `max`. Smallest, and items 1 and 3 rest on it.
+2. **Item 3.** The one condition.
+3. **Item 1.** Helper, `w_tf`, the projection's lateral offset, the two constants, the trace field.
+   Mechanism first with the window at 0, then the value 4.0 in its own commit.
+4. **U48, if yes.** The arrest line and the five rewritten tests. Its own commit.
+5. Checks; Lua locals re-measured (`luac5.1 -l -l`); the `GETGLOBAL` list compared with the base.
+
+Lua limits, measured on the scratch copy with every part applied: one new main-chunk local (the
+helper), 168 → 169 of 200. `law_update` adds none. `law_altitude_shaper` trades three removed
+locals for three new ones.
+
+Non-finite inputs: the helper checks every point's distance, height and lateral offset, the ground
+beneath and the speed with `law_is_finite`, and a failed check is "no rise" (0), the same as a
+missing grid. The three constants are read with `law_profile_num` and fall back to their off value.
+
+### Flight card additions (branch `feature/bl16-lift-vector-law`)
+
+- **Block H again**, plus a real slope at "altitude 100": the collective should come in before the
+  foot of the slope and ease before the crest. Trace: `w_tf`, `terrain_routine`.
+- **Level flight over flat ground:** `w_tf` should read 0. A steady non-zero value means the radar
+  height and the grid disagree about the ground.
+- **"Altitude 50" for a few minutes:** `floor_binding` should stay false, and no slow sag.
+- **A left and a right break:** collective steps up at most, never down, until the heading is reached.
+  Note the height gained after roll-out.
+
+### Risks & Unknowns
+
+- **Toy plant only.** Every number shows direction. The window is sized for a 2 s lag that the toy
+  plant does not have.
+- **Grid coarseness.** Rows are 200 m apart and the grid refreshes about once a second; at 200 km/h
+  the window ends 222 m ahead. The interpolation is as good as that. A stale grid gives no early
+  climb, which is today's behaviour.
+- **Radar height against the grid.** "Ground beneath" is ASL minus radar height; the points ahead
+  are bare-ground heights. If the radar reads objects or trees, the rise reads too high and `w_tf`
+  stays positive (about 4.5 m high per 3 m of disagreement). Watch item on the card.
+- **Turns.** In a turn the grid's centre line leaves the track and the early climb fades out.
+  Protection still sees all of it.
+- **Barometric goals** get no routine early climb; the protective look-ahead is their early climb.
+- **Climb after roll-out** (item 3), up to about 30 m in the toy plant.
+- **Short breaks** whose turn rate never reaches 95 % of its ceiling open no window; fix 3a's
+  0.8 /s bound is all they have. Not seen in a flight.
+- **Not addressed: the weak-collective break** (13.6 m under its floor, every variant). Traced: the
+  break was entered in a descent with the lever already low, the hold took it to the bottom stop,
+  and the arrest then needs 7 s to bring the collective up (0.2–0.4 /s). The trigger assumes the
+  deceleration is available at once. A reaction-time term in the break's trigger would start it
+  about 2 s sooner. Left out: the user accepts about 100 m lost in a break, and sortie 14's real
+  breaks ended 1–10 m under. Revisit if a flight loses clearly more.
+- **Interaction with U46/U47.** They touch the power share next to item 1's `w_target` line. Build
+  on the tip that has them, and re-run item 1's table once.
+- **Unverified:** the three constants' first-cut values.
+
+### Second-order effect
+
+A low-level route (`[[BL-B143]]`) and an attack-run alignment both fly through this channel; with
+the early climb working at 100 m and floor protection quiet at 50 m, "altitude 50 along a route"
+becomes flyable without a second mechanism.
+
+### Decisions Requiring User Input
+
+- **U48: May floor protection wait until he is a little under the floor before it takes over?**
+  Holding "altitude 50", any sink at all below 50 m calls protection today. With this, the normal
+  law holds 50 and protection steps in at 47.5 m (5 %) or when the sink is too fast to stop by
+  then. — recommend: yes, at 5 %; why: it stops protection firing with no real sink (0 episodes
+  against 14 in ten minutes), and a gust then dips to about 46–47 m and comes back, inside your
+  *"10% also for the floor, temporarily"*. No keeps the line at 50 and is still fixed for the
+  sag: a gust dips to about 48.5 m. At 10 % the dip reaches about 44.5 m.
+- **U49: Should the early climb look only at the ground on his track, or also 200 m to each side?**
+  — recommend: the track only (within 100 m); why: along a valley the M3 law climbed for the
+  higher flank and held him above the set height over the valley floor. Ground avoidance still
+  watches the full 400 m width at the floor clearance. Say if you would rather he climbs for the
+  flanks too.
+- **U50: After a break where he had to pull collective to hold the floor, he keeps it until the
+  turn is finished, then lowers it normally. He may climb up to about 30 m after roll-out. Accept
+  for the next flight?** — recommend: yes; why: it is your *"I may raise it ... but I don't
+  oscillate it"*, and the alternative (lowering while climbing during the roll-out) went under the
+  break floor in five tests. If the climb is too much in DCS, the next step is a slower, bounded
+  lowering after roll-out only.
