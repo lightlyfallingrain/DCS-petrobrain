@@ -730,3 +730,135 @@ end
 print(opposed)
 """)
     assert int(lines[0]) == 0, lines[0]  # measured at review: 185 steps (6.2 s)
+
+
+#: Q-b (`review-2026-12-01-u42-u44.md`): `read_estimator_raw`'s own reads, each poisoned on
+#: the estimator's read alone. `read_measured` reads the same mocks and has its own guards
+#: (a NaN bank there releases the envelope), so this patch shadows the getters inside
+#: `read_estimator_raw` only and lets `est_bad[key]` replace one field of one read.
+_EST_READ_PATCH = {
+    "local function read_estimator_raw(t, velocity_source)\n": (
+        "local function read_estimator_raw(t, velocity_source)\n"
+        "    local LoGetSelfData = function()\n"
+        "        local d = LoGetSelfData()\n"
+        "        if d ~= nil then\n"
+        "            if est_bad.heading ~= nil then d.Heading = est_bad.heading end\n"
+        "            if est_bad.pos_x ~= nil then d.Position.x = est_bad.pos_x end\n"
+        "            if est_bad.pos_y ~= nil then d.Position.y = est_bad.pos_y end\n"
+        "            if est_bad.pos_z ~= nil then d.Position.z = est_bad.pos_z end\n"
+        "        end\n"
+        "        return d\n"
+        "    end\n"
+        "    local LoGetADIPitchBankYaw = function()\n"
+        "        local p, b, y = LoGetADIPitchBankYaw()\n"
+        "        return est_bad.pitch or p, est_bad.bank or b, y\n"
+        "    end\n"
+        "    local LoGetAngularVelocity = function()\n"
+        "        local a = LoGetAngularVelocity()\n"
+        "        return { x = est_bad.ang_x or a.x, y = est_bad.ang_y or a.y,\n"
+        "            z = est_bad.ang_z or a.z }\n"
+        "    end\n"
+        "    local LoGetVectorVelocity = function()\n"
+        "        return { x = est_bad.vec_x or ias_mps * math.cos(heading_rad),\n"
+        "            y = est_bad.vec_y or 0.0,\n"
+        "            z = est_bad.vec_z or ias_mps * math.sin(heading_rad) }\n"
+        "    end\n"
+        "    local GetDevice = function(id)\n"
+        "        local real = GetDevice(id)\n"
+        "        return { get_argument_value = function(self, arg)\n"
+        "            if arg == SLIP_BALL_ARGS.pilot and est_bad.ball ~= nil then\n"
+        "                return est_bad.ball\n"
+        "            end\n"
+        "            return real:get_argument_value(arg)\n"
+        "        end }\n"
+        "    end\n"
+    )
+}
+
+#: Take in level flight; the estimator's `__KEY__` read is `__BAD__` for frames 10-50
+#: (1.64 s, past U44's 1.0 s `output_hold_release_s`), then restored; the nose is put 11
+#: degrees up at frame 100. Prints the pitch stick's movement after that, the largest
+#: departure of any axis from its frame-9 write while the read was bad, then the status.
+_EST_READ_DRIVER = """
+est_bad = {}
+flight_profile.ACTIVE.velocity_source = "__SOURCE__"
+pilot_args.collective = 0.2
+pilot_args.pitch = 0.1
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+local t = 0.0
+local at_restore = nil
+local before_bad = {}
+local swing = 0.0
+for i = 1, 150 do
+    t = t + 0.04
+    if i == 10 then est_bad.__KEY__ = __BAD__ end
+    if i == 51 then est_bad.__KEY__ = nil end
+    if i == 100 then pitch_rad = 0.2 end
+    flight_control.run_flight_control(t)
+    for _, cmd in ipairs({ 2001, 2002, 2003, 2087 }) do
+        if i == 9 then before_bad[cmd] = written[cmd] end
+        if i >= 10 and i <= 50 then
+            swing = math.max(swing, math.abs(written[cmd] - before_bad[cmd]))
+        end
+    end
+    if i == 99 then at_restore = written[2001] end
+end
+flight_control.push_flight_control_state(t)
+print(math.abs(written[2001] - at_restore))
+print(swing)
+print(sent_lines[#sent_lines])
+"""
+
+
+def _est_read_run(
+    key: str, bad: str, source: str, patches: dict[str, str] | None = None
+) -> tuple[float, float, str]:
+    driver = (
+        _EST_READ_DRIVER.replace("__KEY__", key)
+        .replace("__BAD__", bad)
+        .replace("__SOURCE__", source)
+    )
+    lines = module._run(driver, patches={**_EST_READ_PATCH, **(patches or {})})
+    return float(lines[0]), float(lines[1]), lines[2]
+
+
+#: (read, the velocity source under which that read reaches the estimator's output).
+#: Position is the profile's fallback source and the vector the shipped one; the other
+#: reads do not depend on the source.
+_EST_READS: tuple[tuple[str, str], ...] = (
+    ("pos_x", "position"),
+    ("pos_y", "position"),
+    ("pos_z", "position"),
+    ("heading", "position"),
+    ("pitch", "position"),
+    ("bank", "position"),
+    ("ang_x", "position"),
+    ("ang_y", "position"),
+    ("ang_z", "position"),
+    ("vec_x", "vector"),
+    ("vec_y", "vector"),
+    ("vec_z", "vector"),
+    ("ball", "position"),
+)
+
+
+@pytest.mark.parametrize("bad", ["0.0 / 0.0", "math.huge", "-math.huge"])
+@pytest.mark.parametrize(("key", "source"), _EST_READS)
+def test_the_take_survives_a_non_finite_estimator_read(
+    key: str, source: str, bad: str
+) -> None:
+    """Q-b, in R2's recovery shape. A non-finite estimator read takes the same path as a
+    missing one (`law_is_finite` in `read_estimator_raw`), so 1.64 s of it neither holds an
+    axis long enough for U44 to release the take nor leaves a NaN in a ring sum: the take
+    stays active, no axis swings while the read is bad, and the pitch stick answers a nose
+    change afterwards. Red with that read's own guard put back to its type check (NaN only
+    for the ball, which had a NaN check): the take is released ("output_hold") and the
+    stick stays where it was -- except a +-inf roll rate, which reaches the roll stick
+    clamped rather than non-finite, so it goes hard over (about 1.0) for the whole bad
+    window instead and is never held."""
+    moved, swing, status = _est_read_run(key, bad, source)
+    assert module._field(status, "fc_mode") == "active", (key, bad, status)
+    assert swing < 0.1, (key, bad, swing)  # guarded: 0.035 at most (pitch trim drift)
+    assert moved > 0.1, (key, bad, moved)

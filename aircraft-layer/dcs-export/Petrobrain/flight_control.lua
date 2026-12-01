@@ -5069,27 +5069,27 @@ local function read_estimator_raw(t, velocity_source)
     if type(self_data) == "table" then
         if type(self_data.Position) == "table" then
             local p = self_data.Position
-            if type(p.x) == "number" and type(p.y) == "number" and type(p.z) == "number" then
+            if law_is_finite(p.x) and law_is_finite(p.y) and law_is_finite(p.z) then
                 pos_n, pos_u, pos_e = p.x, p.y, p.z
                 pos_valid = true
             end
         end
-        if type(self_data.Heading) == "number" then
+        if law_is_finite(self_data.Heading) then
             psi_deg = law_wrap360(math.deg(self_data.Heading))
         end
     end
     local pitch_rad, bank_rad = safe_call(LoGetADIPitchBankYaw)
-    local theta_deg = (type(pitch_rad) == "number") and math.deg(pitch_rad) or 0.0
-    local phi_deg = (type(bank_rad) == "number") and math.deg(bank_rad) or 0.0
+    local theta_deg = law_is_finite(pitch_rad) and math.deg(pitch_rad) or 0.0
+    local phi_deg = law_is_finite(bank_rad) and math.deg(bank_rad) or 0.0
     local ang = safe_call(LoGetAngularVelocity)
     local p_deg_s, q_deg_s, r_deg_s = 0.0, 0.0, 0.0
     if type(ang) == "table" then
-        if type(ang.x) == "number" then p_deg_s = math.deg(ang.x) end
-        if type(ang.z) == "number" then q_deg_s = math.deg(ang.z) end
-        if type(ang.y) == "number" then r_deg_s = -math.deg(ang.y) end
+        if law_is_finite(ang.x) then p_deg_s = math.deg(ang.x) end
+        if law_is_finite(ang.z) then q_deg_s = math.deg(ang.z) end
+        if law_is_finite(ang.y) then r_deg_s = -math.deg(ang.y) end
     end
     local ball_raw = safe_call(function() return GetDevice(0):get_argument_value(SLIP_BALL_ARGS.pilot) end)
-    if type(ball_raw) ~= "number" or ball_raw ~= ball_raw then
+    if not law_is_finite(ball_raw) then
         ball_raw = nil
     end
 
@@ -5103,10 +5103,13 @@ local function read_estimator_raw(t, velocity_source)
 
     if velocity_source == "vector" or FLIGHT_TRACE_ENABLED then
         local vv = safe_call(LoGetVectorVelocity)
-        if type(vv) == "table" then
-            if type(vv.x) == "number" then raw.vec_n = vv.x end
-            if type(vv.y) == "number" then raw.vec_u = vv.y end
-            if type(vv.z) == "number" then raw.vec_e = vv.z end
+        -- All three or none: `est_sample` takes the vector once `vec_n`
+        -- is set and pushes `vec_u`/`vec_e` into ring sums, where a nil
+        -- raises and a NaN stays until the estimator next resets.
+        if type(vv) == "table" and law_is_finite(vv.x) and law_is_finite(vv.y)
+            and law_is_finite(vv.z)
+        then
+            raw.vec_n, raw.vec_u, raw.vec_e = vv.x, vv.y, vv.z
         end
     end
 

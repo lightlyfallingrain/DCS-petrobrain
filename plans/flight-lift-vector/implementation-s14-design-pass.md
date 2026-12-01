@@ -606,3 +606,67 @@ locked.
   the 60 m and 100 m ridges at the same x0 give 10–36 (`cb/combined2.py`, full grid). Test 2's edge bound covers the commanded climb only. Not
   sized further; it is protection inside its own caps, toggling, and a flight would show whether
   it is felt.
+
+### Pre-DoD fix: finite estimator reads (Q-b)
+
+Source: `review-2026-12-01-u42-u44.md`, Q-b. Base `b370c12d`. Petrobrain is a hobby add-on for the
+DCS World video game; this is the simulated Mi-24P.
+
+#### Built
+`read_estimator_raw` (`flight_control.lua`) now gates every read on `law_is_finite` where it had a
+type check. A non-finite value takes the path a non-number already took; finite reads are
+unchanged.
+
+| read | non-finite → |
+|---|---|
+| `Position` x/y/z (all three) | `pos_valid = false`, the existing no-information path |
+| `Heading` | `psi_deg` 0.0 |
+| pitch, bank (`LoGetADIPitchBankYaw`) | 0.0 each |
+| angular velocity x/z/y | 0.0 per component |
+| `LoGetVectorVelocity` x/y/z | `vec_*` stay nil (no vector this step) |
+| slip ball | nil (the NaN check now covers ±inf too) |
+
+**One departure from the letter of the brief: the vector read is all three or none**, not per
+component. `est_sample` takes the vector once `vec_n` is set and pushes `vec_u`/`vec_e` into
+ring sums: a nil there raises (`ring.sum_v + value`), and a NaN stays in the sum until the
+estimator next resets (`est_ring_rebase` does not recompute `sum_v`). Per component, a NaN
+`vy` would have become that raise. The partial case was already a raise for a non-number
+component; it now takes the no-vector path. Position was already all-or-none.
+
+**Not guarded, deliberately:** the trace-only reads further down (`LoGetAccelerationUnits`,
+`LoGetAngleOfAttack`, `LoGetAngleOfSideSlip`, the six RPM args). They have no type check today,
+feed only `tostring` in the trace line and close no loop; a NaN there is information in a log.
+
+Main-chunk locals 169 → 169 (`luac5.1 -l -l`); `GETGLOBAL` list identical (39 names).
+
+#### Tests
+`test_the_take_survives_a_non_finite_estimator_read`, 13 reads × {NaN, +inf, −inf} = 39 cases
+(`test_flight_control_law_review_2026_12_01.py`). R2's recovery shape: 1.64 s of the bad read
+(past U44's 1.0 s), restore, nose up 11° at frame 100; asserts the take stays active, no axis
+departs more than 0.1 from its pre-window write during the bad window (guarded worst 0.035, pitch
+trim drift), and the pitch stick moves > 0.1 afterwards (guarded least 0.644). `_EST_READ_PATCH`
+shadows the getters inside `read_estimator_raw` only, because `read_measured` reads the same mocks
+with its own guards (a NaN bank there releases the envelope "nan" before the estimator matters).
+Vector cases run with `velocity_source = "vector"`, the rest with the harness's "position".
+
+**Mutation, per guard, against patched text (never the working file):** each guard reverted alone
+to its old type check. 38 of 39 red. Released on `output_hold` with the stick frozen in every case
+but two kinds: a ±inf roll rate is never held — it reaches the roll stick clamped, hard over
+(±1.0) for the whole window, caught by the swing assertion; and a NaN ball under the reverted
+guard is green, correctly, because the old check already covered NaN (its ±inf cases are red).
+
+#### Checks
+- `ruff format --check src tests`, `ruff check src tests`: pass. (`ruff … .` over the whole
+  subproject flags `research/2026-10-06-unit-id-join-reduce.py`, untouched, pre-existing.)
+- `mypy src`: pass. `luac5.1 -p flight_control.lua`: pass.
+- `fast-tests.sh aircraft-layer`: 1633 passed, 1 xfailed. The six `test_flight_control_*` files
+  in full: 687 passed, 1 xfailed.
+
+#### Notable
+- **A stale premise in an existing test, not edited** (no permission to change existing tests):
+  `test_the_pitch_axis_answers_again_after_a_nan_pitch_read`'s docstring says *"0.8 s, not 1 s:
+  the estimator's own pitch read has no finite check"*. That is no longer true; the 0.8 s window
+  is still valid, only its stated reason has gone.
+- **Before this fix, a ±inf body roll rate put the roll stick hard over without releasing the
+  take** — finite after a clamp, so neither the output hold nor U44 saw it. Measured in the toy
+  harness only.
