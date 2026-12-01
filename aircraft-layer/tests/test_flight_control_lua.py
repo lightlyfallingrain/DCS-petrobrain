@@ -381,6 +381,7 @@ flight_profile = {
         routine_power_share_accel = 0.5,
         routine_accel_min_share = 1.0,
         routine_balance_min_span_mps = 4.0,
+        routine_power_soft_collective = 1.0,
         pitch_i_err_clamp_deg = 1000000000.0,
         stick_ff_oppose_err_deg = 1000000000.0,
         goal_jerk_nose_up_mps3 = 5.0,

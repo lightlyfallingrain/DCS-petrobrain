@@ -1021,6 +1021,15 @@ M.PROFILES["Mi-24P"] = {
     -- larger makes the balance softer. First cut, half the climb target.
     -- The first knob if the nose nods in a power-limited climb.
     routine_balance_min_span_mps = 4.0,
+    -- Sortie 14 fix 2 (U46, user 2026-12-01: "as recommeded"): the
+    -- collective position, 0-1, from which the share above starts to
+    -- ease in, reaching it in full on the stop. Lower is smoother and
+    -- slower to speed; 1.0 is the old on/off switch at the stop, which
+    -- cycled the nose about every 5 s in a level acceleration (s14b).
+    -- Source: the pilot "climbed 8.5-10.5 m/s at about 200 km/h with the
+    -- collective at 0.8-0.9, not on the stop" (plan, item 2). First cut;
+    -- range 0.5-0.95, the law holds it to 0.5 and above.
+    routine_power_soft_collective = 0.8,
 
     -- ---- Sortie 12 design batch, items 3 and 5 -- pitch on a speed
     -- change. User: 250 -> 150 "initial pitch up is too strong";

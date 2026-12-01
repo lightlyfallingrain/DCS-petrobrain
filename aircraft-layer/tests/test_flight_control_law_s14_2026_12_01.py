@@ -43,16 +43,11 @@ print(wrong * DT, min_h)
     assert min_h >= 95.0, min_h  # measured at diagnosis: 91.6
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="s14 cause 2: the power balance is a relay on u_c >= 0.999, so the allowed "
-    "acceleration steps 1.0 <-> 0.2 each time the collective touches its stop",
-)
 def test_level_acceleration_does_not_switch_the_power_balance_on_and_off() -> None:
     """Observation 2 (s14b, t = 116.2-123.1). A level 150 -> 240 km/h at the acceleration
-    limit body-layer sends (2.0 m/s^2), in a plant whose collective cannot quite hold the
-    height at that nose angle. The balance may come on and go off (2 flips); it must not
-    cycle."""
+    limit body-layer sent at the time (2.0 m/s^2), in a plant whose collective cannot quite
+    hold the height at that nose angle. The balance may come on and go off (2 flips); it must
+    not cycle."""
     lines = law._s12_run("""
 LIMITS.max_accel_mps2 = 2.0
 P.k_up = 7.0
@@ -70,6 +65,98 @@ end
 print(flips)
 """)
     assert int(lines[0]) <= 2, lines[0]  # measured at diagnosis: 10 (DCS: 4 in 7 s)
+
+
+def test_level_acceleration_eases_the_power_share_in_without_a_step() -> None:
+    """Fix 2 (U46), the same level 150 -> 240 km/h: the share of the acceleration the balance
+    allows changes gradually with the collective, never by a step. The relay stepped it by
+    0.8 (1.0 -> 0.2) in one law step each time the collective touched or left its stop."""
+    lines = law._s12_run("""
+LIMITS.max_accel_mps2 = 2.0
+P.k_up = 7.0
+local state, measured = new_flight(150.0, 150.0)
+local prev, max_step, min_s = 1.0, 0.0, 1.0
+for i = 1, 30 * 60 do
+    if i == 30 then
+        state = flight_control.law_apply_goal(state, { ias_kmh = 240.0 }, LIMITS, PROFILE)
+    end
+    state = fly_step(state, measured)
+    local s = state.dbg_accel_scale
+    max_step = math.max(max_step, math.abs(s - prev))
+    min_s = math.min(min_s, s)
+    prev = s
+end
+print(max_step, min_s)
+""")
+    max_step, min_share = (float(x) for x in lines[0].split())
+    assert min_share < 0.9, min_share  # the balance did act (measured 0.40)
+    assert max_step <= 0.1, max_step  # relay (soft start 1.0): 0.8; soft 0.8: 0.03
+
+
+#: U46's off-switch scenario: the hand profile (every batch term off) with item 2's balance
+#: switched on, a weak collective and the speed cap of the time, so the relay fires in a level
+#: 150 -> 240 km/h. The whole law state at full precision every third step.
+_U46_OFF_DRIVER = """
+PROFILE.routine_accel_min_share = 0.2
+PROFILE.power_limited_persist_s = 1.0
+PROFILE.speed_accel_cap_mps2 = 1.9
+LIMITS.max_accel_mps2 = 2.0
+P.k_up = 4.0
+__EXTRA__
+local state, measured = new_flight(150.0, 150.0)
+for i = 1, 30 * 40 do
+    if i == 30 then
+        state = flight_control.law_apply_goal(state, { ias_kmh = 240.0 }, LIMITS, PROFILE)
+    end
+    state = fly_step(state, measured)
+    if i % 3 == 0 then
+        print(string.format("%.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g",
+            state.theta_d, state.u_c, state.v_ref, state.dv_ref, state.w_ref, state.dbg_accel_scale,
+            measured.h_m, measured.ias_mps))
+    end
+end
+"""
+
+#: Recorded against `flight_control.lua` at `5c0d7434`, the law before U46.
+_U46_OFF_DIGEST = "e921566d8f36d2ca1b155001460300f92616ab132d21a0991e8eaf1f9056726f"
+
+
+def _u46_off_digest(extra: str = "") -> str:
+    return law._digest(
+        law._s12_run(_U46_OFF_DRIVER.replace("__EXTRA__", extra), hand_profile=True)
+    )
+
+
+def test_power_soft_collective_off_restores_the_relay() -> None:
+    """U46's off value (`routine_power_soft_collective` 1.0, the hand profile's) is the relay
+    bit for bit: the digest is the pre-U46 law's. The relay does fire in the scenario (a
+    minimum share of 1 changes the digest), and the soft start on changes it too."""
+    assert _u46_off_digest() == _U46_OFF_DIGEST
+    for on in (
+        "PROFILE.routine_accel_min_share = 1.0",
+        "PROFILE.routine_power_soft_collective = 0.8",
+    ):
+        assert _u46_off_digest(on) != _U46_OFF_DIGEST, on
+
+
+@pytest.mark.parametrize("bad", ["0/0", "1/0", "-1/0"])
+def test_a_non_finite_soft_collective_is_the_relay(bad: str) -> None:
+    """A non-finite `routine_power_soft_collective` reads as its off value, the relay."""
+    assert (
+        _u46_off_digest(f"PROFILE.routine_power_soft_collective = {bad}")
+        == _U46_OFF_DIGEST
+    )
+
+
+def test_a_soft_collective_below_half_travel_is_held_at_half() -> None:
+    """The soft start is held to 0.5 and above, so a profile value of 0 (every collective
+    position "out of power") flies as 0.5 does."""
+    assert _u46_off_digest(
+        "PROFILE.routine_power_soft_collective = 0.0"
+    ) == _u46_off_digest("PROFILE.routine_power_soft_collective = 0.5")
+    assert _u46_off_digest(
+        "PROFILE.routine_power_soft_collective = 0.5"
+    ) != _u46_off_digest("PROFILE.routine_power_soft_collective = 0.6")
 
 
 #: A 90 degree break from 300 m at 217 km/h with 6 m/s of extra sink (a stand-in for the lift

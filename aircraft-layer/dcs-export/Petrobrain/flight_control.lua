@@ -1579,24 +1579,37 @@ end
 -- `routine_power_share_accel`, never below `routine_accel_min_share`.
 -- In level flight (`w_target` 0) a sink counts as climb not got, so an
 -- acceleration that makes him sink eases the nose up (E6). A
--- non-finite input while out of power gives the minimum share. Pure.
-local function law_power_balance(power_limited, routine_vertical, w_target, w_m, profile)
-    if not power_limited or not routine_vertical then
+-- non-finite input while out of power gives the minimum share.
+--
+-- Sortie 14 fix 2 (U46): `power_frac` is how far out of power, 0..1 --
+-- 1 on the stop (or a lasting shortfall), easing in from
+-- `routine_power_soft_collective` below it -- and the share eases
+-- from 1 toward the balance in proportion, so the allowed acceleration
+-- no longer steps when the collective touches or leaves its stop
+-- (`debug-2026-12-01-s14.md`, observation 2). At `power_frac` 1 it is
+-- the item-2 balance exactly, so the relay (soft start 1.0) is
+-- unchanged bit for bit. A non-finite `power_frac` gives 1. Pure.
+local function law_power_balance(power_frac, routine_vertical, w_target, w_m, profile)
+    if not (power_frac > 0.0) or not routine_vertical then
         return 1.0
     end
     local min_share = law_clamp(law_profile_num(profile.routine_accel_min_share, 0.2), 0.0, 1.0)
-    if not law_is_finite(w_target) or not law_is_finite(w_m) then
-        return min_share
+    local balance = min_share
+    if law_is_finite(w_target) and law_is_finite(w_m) then
+        local share = law_clamp(law_profile_num(profile.routine_power_share_accel, 0.5), 0.2, 0.8)
+        local min_span = law_profile_num(profile.routine_balance_min_span_mps, 4.0)
+        if min_span <= 0.0 then
+            min_span = 4.0
+        end
+        local deficit = math.max(0.0, w_target - w_m)
+        local span = math.max(math.abs(w_target), min_span)
+        local f = law_clamp(1.0 - deficit / span, 0.0, 1.0)
+        balance = law_clamp(f * share / (1.0 - share), min_share, 1.0)
     end
-    local share = law_clamp(law_profile_num(profile.routine_power_share_accel, 0.5), 0.2, 0.8)
-    local min_span = law_profile_num(profile.routine_balance_min_span_mps, 4.0)
-    if min_span <= 0.0 then
-        min_span = 4.0
+    if power_frac >= 1.0 then
+        return balance
     end
-    local deficit = math.max(0.0, w_target - w_m)
-    local span = math.max(math.abs(w_target), min_span)
-    local f = law_clamp(1.0 - deficit / span, 0.0, 1.0)
-    return law_clamp(f * share / (1.0 - share), min_share, 1.0)
+    return 1.0 - power_frac * (1.0 - balance)
 end
 
 -- Sortie 12 design batch, item 5 -- the speed integral's contribution to
@@ -2930,8 +2943,22 @@ local function law_update(state, dt, measured, limits, profile)
     -- Sortie 12 design batch, item 2: routine flight shares the power
     -- between the climb and the acceleration (`law_power_balance`);
     -- under protection and in a break speed yields instead (below).
+    -- Sortie 14 fix 2 (U46): the share eases in over the collective's
+    -- last travel, from `routine_power_soft_collective` to the stop;
+    -- `power_limited` stays a flag for the governor and the feed-forward
+    -- gate. The soft start is held to 0.5 and above ("sane range
+    -- 0.5-0.95", the note) so a bad profile value cannot throttle every
+    -- acceleration; 0.999 and above is the relay.
+    local power_frac = power_limited and 1.0 or 0.0
+    if not power_limited then
+        local soft = law_profile_num(profile.routine_power_soft_collective, 1.0)
+        if soft < 0.999 then
+            soft = math.max(soft, 0.5)
+            power_frac = law_clamp((state.u_c - soft) / (0.999 - soft), 0.0, 1.0)
+        end
+    end
     local accel_scale = law_power_balance(
-        power_limited, routine_vertical, w_target, measured.w_mps, profile)
+        power_frac, routine_vertical, w_target, measured.w_mps, profile)
     local a_ref_v = law_speed_shaper(
         state, next_state, measured, limits, profile, dt, speed_accel_cap, pedal_near_ceiling,
         a_ref_h, f_eff, sink_now, collective_was_capped, pedal_margin_frac, accel_scale)

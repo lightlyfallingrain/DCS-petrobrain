@@ -339,6 +339,8 @@ local PROFILE = {
     routine_power_share_accel = 0.5,
     routine_accel_min_share = 1.0,
     routine_balance_min_span_mps = 4.0,
+    -- Sortie 14 fix 2 (U46) at its off value: the share switches at the stop.
+    routine_power_soft_collective = 1.0,
     -- Items 3 and 5, each at its off value: no clamp on the stick trim's
     -- error, no oppose guard, the nose-up jerk equal to the edge jerk, no
     -- speed integral.
@@ -9772,23 +9774,33 @@ class TestS12ClimbAndSpeedTogether:
     the power (`law_power_balance`); speed yields only under floor/terrain protection and in a
     break. Shipped profile; `LIMITS.max_accel_mps2` at body-layer's 2.0 where it matters."""
 
+    #: `power_frac` (sortie 14 fix 2, U46): 0 = not out of power, 1 = on the stop (the item-2
+    #: balance exactly), between = eased in from the soft start, `1 - frac * (1 - balance)`.
     @pytest.mark.parametrize(
-        ("limited", "routine", "w_target", "w_m", "expected"),
+        ("power_frac", "routine", "w_target", "w_m", "expected"),
         [
-            (False, True, 8.0, 0.0, 1.0),  # not out of power
-            (True, False, 8.0, 0.0, 1.0),  # protective or break
-            (True, True, 8.0, 8.0, 1.0),  # deficit 0
-            (True, True, 8.0, 4.0, 0.5),  # climbing 4 of 8
-            (True, True, 8.0, 0.0, 0.2),  # 0 of 8 -> the minimum share
-            (True, True, 0.0, -2.0, 0.5),  # level, sinking 2 (span 4)
-            (True, True, -8.0, -5.0, 1.0),  # descending slower than wanted
-            (True, True, "0/0", 0.0, 0.2),  # NaN while limited -> minimum
-            (False, True, "0/0", 0.0, 1.0),  # NaN, not limited -> 1
+            (0.0, True, 8.0, 0.0, 1.0),  # not out of power
+            (1.0, False, 8.0, 0.0, 1.0),  # protective or break
+            (1.0, True, 8.0, 8.0, 1.0),  # deficit 0
+            (1.0, True, 8.0, 4.0, 0.5),  # climbing 4 of 8
+            (1.0, True, 8.0, 0.0, 0.2),  # 0 of 8 -> the minimum share
+            (1.0, True, 0.0, -2.0, 0.5),  # level, sinking 2 (span 4)
+            (1.0, True, -8.0, -5.0, 1.0),  # descending slower than wanted
+            (1.0, True, "0/0", 0.0, 0.2),  # NaN while limited -> minimum
+            (0.0, True, "0/0", 0.0, 1.0),  # NaN, not limited -> 1
+            (0.5, False, 8.0, 0.0, 1.0),  # halfway, protective or break
+            (0.5, True, 8.0, 8.0, 1.0),  # halfway, deficit 0
+            (0.5, True, 8.0, 4.0, 0.75),  # halfway, climbing 4 of 8
+            (0.5, True, 8.0, 0.0, 0.6),  # halfway, 0 of 8: half of the way to 0.2
+            (0.5, True, 0.0, -2.0, 0.75),  # halfway, level, sinking 2
+            (0.5, True, "0/0", 0.0, 0.6),  # halfway, NaN -> halfway to the minimum
+            ("0/0", True, 8.0, 0.0, 1.0),  # NaN fraction -> 1
+            (2.0, True, 8.0, 0.0, 0.2),  # past 1 reads as on the stop
         ],
     )
     def test_balance_table(
         self,
-        limited: bool,
+        power_frac: float | str,
         routine: bool,
         w_target: float | str,
         w_m: float,
@@ -9797,7 +9809,7 @@ class TestS12ClimbAndSpeedTogether:
         lines = _run(f"""
 local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
 print(string.format("%.12f", flight_control.law_power_balance(
-    {str(limited).lower()}, {str(routine).lower()}, {w_target}, {w_m}, PROFILE)))
+    {power_frac}, {str(routine).lower()}, {w_target}, {w_m}, PROFILE)))
 """)
         assert abs(float(lines[0]) - expected) < 1e-9
 
