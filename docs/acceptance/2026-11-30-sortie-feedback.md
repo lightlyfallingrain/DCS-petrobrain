@@ -568,3 +568,10 @@ Card: https://claude.ai/artifact/PQft9fHSAXu9wtDBuLUCUL, branch `feature/bl16-li
 **User, verbatim:** *"Breaks at fast speed fail (log files). Create a backlog item about that, to be
 fixed after BL-16 merges."* Then: *"queue the item after all the other tasks that are already
 queued"*. Filed as `[[BL-B150]]`, which carries the log reading. Not diagnosed: deferred by the user.
+
+**Rest of the card (user, verbatim):** *"Except for the break turns, all other checks PASS.
+BTW, I managed to land and take off by issuing speed and altitude commands to Petrivich, that is
+pretty impresive."* So H2 (early terrain climb), S1 (slow descent), S2 (speed changes), S4
+("altitude 50"), S5 (late ridge, climb toward a ridge) and W (`w_tf` on flat ground): PASS. S3
+breaks: FAIL at fast speed (`[[BL-B150]]`). Unplanned: a landing and a take-off flown through speed
+and altitude commands alone. Then: *"Next, DoD on BL-16."*
