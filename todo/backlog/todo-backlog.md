@@ -93,6 +93,8 @@ than normalised.
 - [[X-B41]] — What can DCS AI wingmen be commanded to do? (recon, first step toward X-B21) —
   **moved 2026-11-19 to [[WB-1]]**, in the new `wingbrain/ROADMAP/`
 - [[X-B42]] — Launcher: show a service running on the other machine as "connected" `[>]`
+- [[X-B43]] — One shared non-finite guard at every number parsed from JSON or Lua (after BL-B144)
+- [[X-B44]] — Test fakes must keep up with the real client's methods (after BL-B144)
 
 ## One entry carries two checkbox blocks
 

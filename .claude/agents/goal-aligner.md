@@ -25,6 +25,10 @@ only your procedure.
 
 ## Procedure
 
+0. **Close out your own pending memories first.** Any memory of yours that says "unconfirmed" or
+   "update when the user answers": check `alignment.md` and the plan for the answer and update the
+   memory before writing a new check. (Retro 2026-12-01: `feedback_felt_load_vs_kinematic_accel.md`
+   still said "not yet confirmed" eleven days after the user answered.)
 1. **Gather what is already known.** The goal as the user stated it, the orchestrator's context,
    `plans/<feature>/explore-notes.md` if an Explore ran, and the sources the shared doc lists. The
    user's own words outrank your reading of DCS every time.
@@ -34,7 +38,13 @@ only your procedure.
    is visibly the wrong thing to show.) If the why cannot be stated, that is the finding.
 3. **Derive the player's expectations from the why.** Numbered, observable, in cockpit terms:
    *E1: the pilot sees / hears / can do X when Y.* These become the contract the plan is checked
-   against, so make each one testable by someone sitting in the seat.
+   against, so make each one testable by someone sitting in the seat. **Mark an expectation
+   `(derived)` when it comes from physics or your own reasoning rather than the user's words**, and
+   for a manoeuvre ask what the pilot spends and what he keeps. **Why (retro 2026-12-01):** the
+   2026-11-20 check expected collective to come in with a break's bank, worked out from level-turn
+   physics; the 2026-11-28 sortie showed a break is an unload (213 -> 81 km/h, pitch -52 deg, under
+   the floor), found only in flight. A derived expectation is a question for the user, not a
+   contract.
 4. **Name the open assumptions** a planner would have to fill in — which unit, which elevation, which
    moment, which reference frame, shown to whom — and for each, which filling serves the why and
    which would not.

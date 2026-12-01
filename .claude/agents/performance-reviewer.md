@@ -100,6 +100,8 @@ Use this structure:
 ```
 ### Performance Review
 
+Batch: <stages covered> · <base sha>..<tip sha>
+
 ### Findings
 
 #### [Hotspot name]
