@@ -25,6 +25,8 @@
 #   .claude/agent-memory/   recalled automatically; not reference material
 #   .claude/worktrees/      stale duplicate checkouts that would double nodes
 #   docs/status/*.html      generated
+#   graph-corpus-exclude.txt  files named there, each with its reason (safety-filter
+#                           stops, 2026-12-01); delete a line to re-admit a file
 
 set -uo pipefail
 
@@ -109,6 +111,12 @@ ACTIVE_PLAN="${GRAPH_ACTIVE_PLAN:-plans/inbound-speech}"
   | sort -u \
   | while IFS= read -r f; do
         [ -f "$f" ] || continue
+        # Named exclusions (graph-corpus-exclude.txt): files an extraction must not
+        # be attempted on again. Exact path match; comments and blanks ignored.
+        if [ -f .claude/scripts/graph-corpus-exclude.txt ] \
+           && grep -qxF "$f" <(grep -vE '^[[:space:]]*(#|$)' .claude/scripts/graph-corpus-exclude.txt); then
+            continue
+        fi
         # Drop the split POINTERS (added 2026-10-09). The loops above deliberately
         # list both a split document's old filename and its ROADMAP/ directory,
         # because following the directory is what stopped the split dropping
