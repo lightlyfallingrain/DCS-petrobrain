@@ -6783,3 +6783,8 @@ that, so for Petrovich, slow speed only suffices. 2 - ramp, please 3 - agreed"*
 - **U44 (R3): a held output releases the take.** When `write_outputs` holds an axis because its
   target is non-finite for longer than about 1 s (first cut), mode 1 hands control back with a
   stated reason, instead of holding the axis while the status reads "active".
+- **U45 (finding 3 vs U36): keep the nose feed-forward on `dv_ref` for both directions.** The plan
+  check (`alignment.md`, 2026-12-01) found that finding 3's fix also moves the 150 → 250 side, which
+  U36 had promised to leave alone: peak nose-down ~13° instead of ~11° (toy plant), speed lag ~9
+  instead of ~25 km/h. Asked, with the recommendation to keep it; user, 2026-12-01: *"keep it"*. If
+  150 → 250 flies too aggressive, tame that side on its own; do not restore `a_ref_v`.
