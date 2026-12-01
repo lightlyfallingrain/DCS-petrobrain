@@ -10356,7 +10356,7 @@ print(max_hdg, max_bank)
 #: only change since that alters it; U38's scenario has no speed change.
 #: Both re-recorded for sortie 14 fix 1 (the braking ceiling sets `a_ref_final`): item 6's
 #: scenario climbs and descends; U38's follows bumps, where the ceiling binds at small errors
-#: (highest point 50.56 -> 50.33 m, nothing else in its summary moves).
+#: (highest point 50.56 -> 50.33 m; lowest point and highest collective unchanged).
 _S12_ITEM_6_OFF_DIGEST = (
     "e6aeb29a6b5d0270de37cb13a8642ec7e23c8d06a701ae8dc4ab5bc42f27f85e"
 )
