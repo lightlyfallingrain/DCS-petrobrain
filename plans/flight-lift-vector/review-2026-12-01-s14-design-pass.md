@@ -233,3 +233,151 @@ never measured:** the high side after a gust at "altitude 50" (required fix 1).
 
 The full suite is left to DoD. Every behaviour number here comes from the toy plant, so it shows
 direction only. Nothing was flown. The card for the next flight names `feature/bl16-lift-vector-law`.
+
+## Re-review (fix round)
+
+Petrobrain is a hobby add-on for the DCS World video game; this is the simulated Mi-24P's
+mode 1 flight-control law in that game.
+
+- **Scope:** `c04d67b9..dabf235c` (one commit), logged under "Review fixes" in
+  `implementation-s14-design-pass.md`. Worktree tip `dabf235cc00afdeaa23c385dba91fa106e9f2438`,
+  confirmed with `git rev-parse HEAD`.
+- **Fix 1's design decision (ii) is with the user and is not judged here.**
+
+### The fixes
+
+| fix | state | evidence |
+|---|---|---|
+| 1 (i) | **As specified.** | `test_after_a_gust_at_the_floor_the_height_does_not_balloon_past_ten_percent`: same gust as the low-side driver, shipped profile (U48 at 5 %), highest height from the gust's end to 61 s ≤ 55 m. −3 m/s passes; −6 m/s is `xfail(strict=True)` with the reason and the 57.42 / 59.89 figures. With the re-base removed (`vff_rebase = false`) it XPASSes and, being strict, fails. |
+| 2 | **Done.** | Every listed site now says what it guards today, and the sortie-11 account is kept, dated and in the past tense. `dbg_terrain_routine_binding` has "(regression test 2026-11-29, defect 1)" back, matching the base's wording, with the supersession marked. The names are kept, and each docstring says so; I accept that. A rename was a "consider", not required. |
+| 3 (a) | **Done, defended.** | Mutant `0.1` → `1.0`: the new test goes red. |
+| 3 (b) | **Done, defended.** | Mutant `vff_rebase = floor_binding`: the terrain twin goes red. The ridge is off the track, so `w_tf` stays 0, which the test asserts. |
+| 3 (c) | **Done, defended.** | ASL gate deleted: red. Helper switch deleted: red. |
+| 4 | **Done, defended.** | `lua5.5` is on PATH here and the seven PUC cases run; they are not skipped. Two mutants, each with the `math.max` return restored: (1) ground guard deleted, the NaN-ground PUC case red; (2) per-point check deleted, five PUC cases red and four LuaJIT cases red. The skip-without-PUC path is the agreed shape. |
+| optional 1–3 | **Done.** | The ≤ 60-edge bound is back. The balance test is red when `+ w_tf` is deleted. The digest comment is accurate. |
+
+**The Lua change is behaviour-neutral.** The old line was `math.max(rise, 0.0)`; the new one is
+`rise > 0.0 and rise or 0.0`. They give the same result for every finite and infinite `rise`:
+- positive → `rise`;
+- ≤ 0 → 0;
+- +inf → inf;
+- −inf → 0.
+
+Under LuaJIT, NaN gives 0 either way. Under PUC Lua, NaN now gives 0 instead of NaN, which is the
+point of the change.
+
+The only other difference is the sign of zero. `rise` cannot be −0.0:
+- it starts at `0.0`;
+- it is otherwise `(x − y)/w` or `v·(x − y)/d`;
+- in IEEE arithmetic `x − x` is +0.
+
+So the difference cannot be reached. Every digest is unchanged.
+
+**Nothing regressed in the round itself.** The Lua edit is the return line plus a comment, and
+the rest is tests and prose. Checks:
+- `ruff format --check` and `ruff check` (src and tests): pass.
+- `mypy src` (strict, from inside the subproject): pass.
+- `luac5.1 -p`: pass.
+- `fast-tests.sh aircraft-layer`: 1586 passed, 1 xfailed.
+
+### The ridge question: not benign. Protection is locked out while `w_tf` ramps
+
+**Mechanism** (`flight_control.lua:2251`):
+- The terrain trigger compares `clamp(a_terrain, ±alt_accel_cap)` > `clamp(a_ref_final, ±alt_accel_cap)`
+  on the **unscheduled** cap, 1.0 m/s².
+- `a_ref_h` carries `(w_tf − w_tf_prev)/dt`, which is the routine cap: 2.0 m/s² at 200 km/h,
+  because `w_tf` slews at that cap.
+- For the whole ramp, 0 → `w_hi` (8 m/s here, about 4 s), the right side is pinned at +1.0.
+  Since `a_terrain` is clamped to the same +1.0, the strict `>` cannot fire.
+
+So the implementer's reading is half right:
+- **Right:** it is the strict `>` against a saturated routine side.
+- **Wrong:** the routine side does not "already exceed what protection would demand". The
+  comparison clamps both sides to 1.0 and hides the difference. Routine gives the reference
+  2 m/s² and a band of 8 m/s. Protection would give 5 m/s² (`protective_accel_cap_mps2`) and
+  12 m/s (`protective_w_cap_mps`). Routine is short, and protection cannot rise above it until
+  `w_tf` stops moving.
+
+This breaks the rank order ("protective need above the routine profile"). Protection binds again
+once `w_tf` settles, so it is late, not never.
+
+**Closed-loop toy plant** (`_S12_PLANT_LUA`, shipped profile, 200 km/h, 60 s; the ridge starts at
+x = 1500 m):
+- "Locked" counts steps where `dbg_terrain_w_floor`, after the protective clamp, asked for more
+  acceleration than the reference got, and `terrain_binding` was false.
+- A late ridge stands in for one first seen after a turn onto it: the grid reads flat until the
+  ridge is `reveal` metres ahead.
+
+| goal, slope, height, reveal | base `54df7caa` (min AGL / locked) | tip, shipped | tip, `w_tf` off (window 0) |
+|---|---|---|---|
+| 50 m, 0.5, 100 m, 300 m | 23.9 / 0 | **18.6 / 131** | 23.9 / 0 |
+| 50 m, 0.7, 100 m, 300 m | 10.9 / 0 | **9.8 / 124** | 10.9 / 0 |
+| 100 m, 0.5, 100 m, 300 m | 60.2 / 0 | 63.8 / **131** | 63.4 / 0 |
+| 100 m, 0.7, 100 m, 300 m | 56.8 / 0 | 59.0 / **120** | 58.0 / 0 |
+| any of the above at 400 m reveal | 0 locked | 0 locked | 0 locked |
+| 8 straight-line ridges, grid to 1500 m (slope 0.3–1.0) | — | 0 locked | 0 locked |
+
+**Reading the table:**
+- In straight flight with the full grid, protection binds kilometres out, before `w_tf` starts.
+  Nothing is lost there.
+- The lockout needs the ridge to enter `w_tf`'s reach (about 220 m plus one grid step) on the same
+  step protection first sees it. It is new in s14: the base shows 0 locked steps in every case.
+- **The toy plant cannot settle how much it costs.** The collective is on its stop (1.0) in every
+  locked case, so authority, not the reference, sets most of the outcome. Even so, it cost 5.3 m of
+  clearance in one case.
+- The DCS aircraft's authority differs, so the direction is what counts here: protection is held
+  at the routine rate for about 4 s exactly when a close ridge has just appeared.
+
+**The obvious patch is not a drop-in.** I tried one mutant: subtract the `w_tf` slew from the
+trigger's right side. It restores binding in the toy plant (131 → 0 locked; the 50 m case back to
+23.9 m) and is identical at 400 m reveal. But it fails three law tests:
+- `TestU21RevisedGroundOnlyTerrainGate::test_flat_terrain_with_a_developed_sink_produces_no_terrain_demand`.
+  A 0.5 m irregularity moves `w_tf` there, and that test's own "no bind" outcome also rests on
+  the same saturation.
+- The item 6/U38 and U48 off-value digests.
+
+So the trigger's comparison needs a design decision, not a reorder.
+
+### Required Fixes (fix round)
+
+1. **(new, escalate) Ground avoidance is locked out while `w_tf` ramps.**
+   - **Where:** `flight_control.lua:2097-2100` with `:2251-2253`.
+   - **What:** as above. A late-seen ridge on the track gets the routine 2 m/s² and 8 m/s for
+     about 4 s instead of protection's 5 m/s² and 12 m/s. That breaks "aircraft limits >
+     protective need > routine".
+   - **Why it is not a fix-round edit:** it changes how the protective trigger reads a demand
+     that now holds a feed-forward term, and the naive form breaks an existing protective test.
+     Send it to Architect, with the user deciding alongside fix 1 (ii). Both are about how item
+     1/2's routine terms interact with protection.
+   - **Whatever the design, add a late-reveal closed-loop test.** It is the only kind that shows
+     this. The straight-line ridges with the 1.5 km grid never do. For example: "altitude 50",
+     slope 0.5, a 100 m ridge revealed at 300 m. Assert that `terrain_binding` holds while `w_tf`
+     is ramping, and that the lowest point is no worse than the base's.
+   - **Recommendation:** fix before the next flight, or carry it on the card as a named risk
+     ("turning low toward a ridge close ahead: protection may be about 4 s late"). It is a
+     protective defect, not a comfort one.
+
+My own miss: the first pass checked that the terrain branch only *raises* (`math.max`) and wrote
+"rank order holds". It never checked that the trigger can still *fire* once `w_tf` is in
+`a_ref_h`. This is recorded in reviewer memory.
+
+### Verdict (fix round)
+
+**CHANGES REQUIRED**
+- Fixes 2–4 and the optional refinements are done, and each is defended by a test that fails
+  under its mutant.
+- Fix 1 (i)'s strict xfail is as specified.
+- The Lua change is behaviour-neutral.
+- What blocks DoD:
+  - fix 1 (ii), the user's decision, still pending;
+  - new required fix 1 above, which needs a design decision and should go to the user with it.
+
+### Review Confidence (fix round)
+
+**Full read** of the fix-round diff (`dabf235c`). In addition:
+- the fix-round mutants above were run against a copy of the law, so the tree was never edited;
+- the PUC cases were confirmed to run under `lua5.5`;
+- the ridge probe was run on the tip, on the tip with the window at 0, and on the base `54df7caa`
+  (with the base's own profile).
+
+All numbers come from the toy plant and show direction only. Nothing was flown.
