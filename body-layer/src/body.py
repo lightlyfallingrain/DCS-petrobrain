@@ -200,6 +200,18 @@ from belief.expected_area import (
     relocation_warranted,
     resolve_checks,
 )
+from belief.flight_authority import (
+    FLIGHT_REQUEST_ACCEPT_WINDOW_S,
+    FlightAuthorityDecision,
+    PendingFlightReadback,
+    PendingTake,
+    advance_flight_authority,
+    controls_to_petrovich_edge,
+    controls_to_player_edge,
+    decide_carried_value_speech,
+    decide_flight_speech,
+    decide_pedal_binding_speech,
+)
 from belief.flight_control import (
     advance_flight_control_state,
     flight_control_limits,
@@ -242,6 +254,7 @@ from belief.sight_effector import sight_ready as guidance_unit_sight_ready
 from belief.sight_head import SightHead, advance_sight_head, head_body_direction
 from belief.speech_worker import SpeechWorker
 from belief.tasks import TaskStore
+from belief.terrain_ahead import TerrainGrid, build_terrain_relay, compose_terrain_grid
 from belief.tool_api import BRAIN_TOOLS_BY_NAME, ToolContext, ToolObservation
 from belief_truth_log import BeliefTruthLogWriter
 from connection_reporter import ConnectionReporter
@@ -369,6 +382,24 @@ MISSION_START_RESOLVE_FALLBACK_S: Final[float] = tuning.real(
     status="judgement",
 )
 
+#: **Removed 2026-11-29 (sortie-3 batch, `plans/flight-lift-vector/
+#: debug-2026-11-29-s3.md`, item 4)** -- `SAU_TAKEOVER_RETRY_WINDOW_S`/
+#: `ConsolePerceptionRunner.sau_takeover_retry_until_sim` used to re-fire
+#: `EffectorTrigger.CONTROLS_TO_PETROVICH` every poll for 60 s after a
+#: takeover, as a stopgap for what looked like a readback timeout
+#: silently skipping the SAU-off presses. The real cause (found this
+#: pass) was that the four channel buttons are MOMENTARY and the engine
+#: never released them -- the held-down arg read back as "already
+#: pressed" and was skipped, not timed out. Sortie 3 then showed the
+#: cost of the retry directly: a re-fire restarts the WHOLE trigger run
+#: from row 1, re-pressing every channel again -- "once per channel per
+#: take... no repeats" (user, 2026-11-29). Now that each press is
+#: followed by an explicit release (`controls-to-petrovich.md`/
+#: `controls-to-player.md`, `wait_s(0.5)` rows) and `blind_write` makes
+#: the press itself independent of the readback, a single fire is
+#: reliable on its own and the retry is both unnecessary and the thing
+#: causing repeats -- removed outright, not widened.
+
 #: How often body-layer re-sends its own process-start reset while
 #: unconfirmed (BL-16 sortie 2026-11-20, `docs/acceptance/
 #: 2026-11-20-sortie-feedback.md`) -- every seq-carrying send (mode 1's
@@ -493,12 +524,14 @@ class ConsolePerceptionRunner:
     #: parity with `last_t_sim`'s "latest telemetry snapshot" role and any
     #: future non-enrichment consumer.
     last_ownship_state: OwnshipState | None = None
-    #: BL-16 mode 1 Stage M1 -- `take_controls`'s own `TOO_SLOW` refusal
-    #: (Decision 22) needs live IAS, which `OwnshipState` does not carry
-    #: (it was never needed before this). Set in `run_once` from the raw
-    #: telemetry dict's own `"ias_mps"` field, alongside `last_ownship_
-    #: state` above, since no other call site reads the raw dict at all.
-    #: `None` before the first poll, same posture as `last_ownship_state`.
+    #: BL-16 mode 1 Stage M1 -- live IAS, which `OwnshipState` does not
+    #: carry. Set in `run_once` from the raw telemetry dict's own
+    #: `"ias_mps"` field, alongside `last_ownship_state` above, since no
+    #: other call site reads the raw dict at all. `None` before the
+    #: first poll, same posture as `last_ownship_state`. Read by `belief.
+    #: ai_pilot_wheel`'s own IAS-ceiling recovery check (`[[BL-16]]`
+    #: Stage P2) -- the `take_controls` `TOO_SLOW` consumer this field
+    #: was originally added for is gone (BL-16 lift-vector law, LV-1).
     last_ias_kmh: float | None = None
     #: The current telemetry sample's own `received_wall_clock_s` (review
     #: fix 1, `plans/bl-b133-ptt-speech-hold/review.md`) -- set in
@@ -624,13 +657,14 @@ class ConsolePerceptionRunner:
     #: never every poll. `None` before the first send or right after a
     #: mission reset, same "ordinary init field" reasoning `watch_args_
     #: last_sent_sim`'s own docstring gives.
+    #: `[[BL-B141]]`: holds the *internal* `AiPilotWheelGoal.goal_seq`
+    #: version this process last sent for -- not the wire value, which
+    #: is now minted by `_next_command_seq` from the one shared counter
+    #: below. Written only by `_apply_ai_pilot_wheel_goal`'s "set"
+    #: branch; `hvrt_step` no longer touches it (there is nothing left
+    #: to keep in sync once the wire value is decoupled from this
+    #: internal version).
     ai_pilot_goal_last_sent_seq: int | None = None
-
-    #: Stage P3+P4's own "send on change" cursor for the CBTM channel
-    #: (`write_ai_pilot_goal`'s `cbtm_action`/`cbtm_seq` fields) -- the
-    #: same shape as `ai_pilot_goal_last_sent_seq` immediately above,
-    #: on this channel's own distinct sequence space.
-    ai_pilot_cbtm_last_sent_seq: int | None = None
 
     #: BL-16 sortie 2026-11-20 (`docs/acceptance/
     #: 2026-11-20-sortie-feedback.md`) -- the body-layer process-start
@@ -644,6 +678,15 @@ class ConsolePerceptionRunner:
     #: reset by a mission restart either, see `flight_control.lua`'s/
     #: `ai_pilot_wheel.lua`'s own `reset()`).
     command_reset_epoch: int = field(default_factory=lambda: int(time.time() * 1000))
+    #: BL-16 Stage 3 (`plans/flight-desired-state/plan.md`, section 5),
+    #: widened by `[[BL-B141]]` -- the one body-layer counter minting
+    #: the wire `seq` for every seq-carrying command to the aircraft
+    #: layer: the `flight` channel's `seq`, `ai_pilot_goal`'s
+    #: `goal_seq`, and the CBTM one-shot's `cbtm_seq` alike. Never reset
+    #: across a mission restart (only a fresh process starts it at 0
+    #: again) and never reused -- `_next_command_seq` is the only
+    #: writer.
+    command_seq: int = 0
     #: Set once both mode 1's (`crew_console.flight_control_state.lua_
     #: reset_epoch`) and mode 2's (`parked_flight_state.lua_reset_
     #: epoch`) echo this process's own `command_reset_epoch` back --
@@ -681,6 +724,10 @@ class ConsolePerceptionRunner:
     #: here; **one construction site**, this `field(default_factory=...)`
     #: and mission-reset's re-run `__init__`.
     effector_state: EffectorRunState = field(default_factory=EffectorRunState)
+
+    #: **Removed 2026-11-29 (sortie-3 batch, item 4)** -- see the
+    #: comment left in place of `SAU_TAKEOVER_RETRY_WINDOW_S` above for
+    #: why the retry this field drove is gone, not merely unused.
 
     #: `plans/effector-sequences/plan.md` Stage 4, S4.5 -- the sim time
     #: the continuous feed's `watch_args` install was last (re)sent, or
@@ -755,6 +802,36 @@ class ConsolePerceptionRunner:
         default=(), init=False, repr=False
     )
     _last_probe_seq: int = field(default=0, init=False, repr=False)
+
+    #: BL-16 M3 (`plans/flight-lift-vector/plan.md`, section E) -- the
+    #: terrain grid is composed and sent EVERY poll (never "on change",
+    #: unlike the probe points above: position/heading change every
+    #: poll by construction), so this is a small ring of recent `seq ->
+    #: TerrainGrid` entries (the aircraft layer answers one poll behind
+    #: at best) rather than a single "last sent" value -- `_apply_
+    #: flight_requests` prunes it to `_TERRAIN_SENT_KEEP` entries each
+    #: poll. `_terrain_seq` is the monotonic counter the next grid is
+    #: sent under.
+    _terrain_sent: dict[int, TerrainGrid] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    _terrain_seq: int = field(default=0, init=False, repr=False)
+
+    #: R1-b (`plans/flight-lift-vector/performance-m3.md`, finding 2) --
+    #: `GET /line_of_sight/latest` is fetched by two independent call
+    #: sites within one poll (`_resolve_expected_area_checks` and `_
+    #: compose_and_relay_terrain`, both via `_get_line_of_sight_cached`
+    #: below) for the identical cached collector snapshot. Keyed by the
+    #: poll's own sim-time stamp (`ownship.t_sim`/`runner.last_t_sim`,
+    #: the same value at both call sites this poll) rather than a
+    #: separate "fetched this poll" flag, so a stale entry from a
+    #: previous poll is simply a cache miss, never a correctness risk.
+    #: Caches a failed fetch too (`None`) so the second call site does
+    #: not retry a request the first one already found unreachable this
+    #: poll.
+    _los_cache: tuple[float, dict[str, object] | None] | None = field(
+        default=None, init=False, repr=False
+    )
 
     #: `plans/expected-area-check/plan.md` Stage 1 (Co-moving Fields,
     #: "external: scan command issued or cancelled") -- the previous
@@ -929,7 +1006,8 @@ class ConsolePerceptionRunner:
         (`last_t_sim`, `last_ownship_state`, `enrichment`, `mission_phase_
         tracker`, `scan_plan`, `optic_state`, `attack_run_state`,
         `atgm_run_state`,
-        `guidance_unit_state`, `effector_state`, `watch_args_last_sent_sim`,
+        `guidance_unit_state`, `effector_state`, `sau_takeover_retry_
+        until_sim`, `watch_args_last_sent_sim`,
         `watched_args_unavailable_warned`, `watch_args_unconfirmed_warned`,
         `sight_head`, `last_sight_look_sim`, `attitude_history`, `optic`,
         `_last_look_direction`, `last_mission_start_sequence`,
@@ -975,6 +1053,7 @@ class ConsolePerceptionRunner:
             command_reset_last_sent_wall=self.command_reset_last_sent_wall,
             command_reset_unconfirmed_since_wall=self.command_reset_unconfirmed_since_wall,
             command_reset_warned=self.command_reset_warned,
+            command_seq=self.command_seq,
         )
         self._last_look_direction = None
         self._last_scan_command_t_sim = None
@@ -982,6 +1061,19 @@ class ConsolePerceptionRunner:
         # trap `_last_look_direction` above already documents.
         self._last_probe_points = ()
         self._last_probe_seq = 0
+        # BL-16 M3 -- `_terrain_sent` (a `default_factory=dict` field) is
+        # already reassigned fresh by the `self.__init__()` re-invocation
+        # above; `_terrain_seq` (a plain `default=0`, same trap as `_last_
+        # probe_seq` above) needs this explicit line.
+        self._terrain_seq = 0
+        # R1-b (`plans/flight-lift-vector/performance-m3.md` finding 2) --
+        # `_los_cache` (a plain `default=None`, same `init=False` trap as
+        # `_terrain_seq`/`_last_probe_seq` above) needs this explicit line
+        # too: a cached snapshot from the mission that just ended must
+        # never be read as this poll's answer under the new mission's own
+        # sim-time stamps (which can coincide with the old ones after a
+        # restart).
+        self._los_cache = None
 
     def run_once(self, *, flying: bool = False) -> list[Observation]:
         """Poll ownship telemetry once, poll every source for observations
@@ -1821,6 +1913,32 @@ def _cannot_look_cause(evidence: LookEvidence | None) -> str:
     return "probe_blocked"
 
 
+def _get_line_of_sight_cached(
+    runner: ConsolePerceptionRunner,
+    aircraft_client: AircraftLayerClient,
+    poll_stamp: float,
+) -> dict[str, object] | None:
+    """R1-b (`plans/flight-lift-vector/performance-m3.md`, finding 2) --
+    `GET /line_of_sight/latest` shared across this poll's two
+    independent consumers (`_resolve_expected_area_checks`'s probe
+    answers and `_compose_and_relay_terrain`'s terrain answer), rather
+    than each issuing its own fetch of the identical cached collector
+    snapshot. `poll_stamp` is the caller's own `ownship.t_sim`/`now_sim`
+    for this poll -- the same value at both call sites a single poll
+    ever runs with, so a cache entry from any OTHER poll is a plain
+    miss, never read as this poll's answer. A failed fetch is cached as
+    `None` too, so the second call site this poll does not repeat a
+    request the first one already found unreachable."""
+    if runner._los_cache is not None and runner._los_cache[0] == poll_stamp:
+        return runner._los_cache[1]
+    try:
+        los = aircraft_client.get_line_of_sight_latest()
+    except AircraftLayerError:
+        los = None
+    runner._los_cache = (poll_stamp, los)
+    return los
+
+
 def _resolve_expected_area_checks(
     runner: ConsolePerceptionRunner, ownship: OwnshipState
 ) -> None:
@@ -1914,10 +2032,7 @@ def _resolve_expected_area_checks(
                 }
             )
 
-    try:
-        los = runner.aircraft_client.get_line_of_sight_latest()
-    except AircraftLayerError:
-        los = None
+    los = _get_line_of_sight_cached(runner, runner.aircraft_client, ownship.t_sim)
     probes = los.get("probes") if los is not None else None
 
     look_evidence: dict[str, LookEvidence] = {}
@@ -3768,17 +3883,56 @@ def _resolve_command_reset(
     """BL-16 sortie 2026-11-20 (`docs/acceptance/
     2026-11-20-sortie-feedback.md`) -- body-layer's own process-start
     reset. Called once per poll, before `_apply_ai_pilot_wheel_goal`/
-    `_apply_flight_control` (both gated on `runner.command_reset_
+    `_apply_flight_requests` (both gated on `runner.command_reset_
     confirmed`, set here): while unconfirmed, this (re)sends the reset
     itself, bounded by `COMMAND_RESET_RESEND_INTERVAL_S` so a DCS/
-    collector not yet up never spams the log. A true no-op once
-    confirmed -- the common case for the rest of the process's life.
+    collector not yet up never spams the log.
 
     Reads `runner.parked_flight_state.lua_reset_epoch`/`crew_console.
     flight_control_state.lua_reset_epoch` as they stand *this* call --
     the caller places this before both channels' own refresh runs each
     poll, so a confirmation landing this exact poll is only ever noticed
     one poll later, not lost.
+
+    **Debug-2026-11-23 -- re-checked every poll, not a one-shot latch.**
+    A DCS mission (re)start re-runs `Export.lua`'s module-level init
+    code (confirmed from the sortie's own debug log: "connected to
+    collector"/"command listener bound" logged again mid-sortie, the
+    exact lines `core.lua` logs on first load), which re-nils every
+    seq-carrying channel's own echoed epoch
+    (`flight_control.lua`'s/`ai_pilot_wheel.lua`'s/`flight_desired.
+    lua`'s own `local ..._reset_epoch = nil`) -- the previous version of
+    this function returned immediately once `command_reset_confirmed`
+    was `True`, so it never noticed the echo going stale and kept
+    gating `_apply_flight_requests`/`_apply_ai_pilot_wheel_goal` open:
+    every later numbered send still carried `runner.command_reset_
+    epoch`, which no longer matched Lua's own (now-nil) `fd_epoch`, so
+    `flight_desired.lua`'s `handle_flight_command` refused every one of
+    them `r:epoch` -- the sortie's "unable, not ready" on "you have
+    controls" after a mission restart. Now checked on *every* call: a
+    confirmed epoch that stops echoing flips `command_reset_confirmed`
+    back to `False` and restarts the resend/warning clocks from this
+    mismatch (not from whatever stale cursor the original startup
+    handshake left behind), so an ordinary mission restart confirms
+    again within one or two resends exactly as a fresh process start
+    does, and the slow-confirm warning does not fire merely because the
+    *first* handshake happened a long time ago.
+
+    **The gap before it reconfirms is not silently lost.** While
+    unconfirmed, `_apply_flight_requests`/`_apply_ai_pilot_wheel_goal`
+    stay gated off (unchanged), so nothing is ever sent carrying the
+    stale epoch -- a dispatched handover/goal's one-shot transition
+    field simply waits, staged, until the next poll finds the epoch
+    reconfirmed and sends it with the *right* epoch, which is either
+    acted on or truthfully refused/timed out once Lua actually answers.
+    No readback is ever spoken for a request that was not actually
+    applied. (An unrelated command dispatched in that same narrow gap
+    still clears the one-shot field at the top of `handle_command`,
+    same as it always has while the very first startup handshake is
+    pending -- a pre-existing, narrow window this debugging pass does
+    not close; see `docs/acceptance/2026-11-23-sortie-feedback.md`'s
+    "stand by" answer, filed as `[[BL-B134]]`, for the follow-on that
+    would give the player something to hear during it.)
 
     **Loud when it cannot confirm (BL-16 fail-loud, 2026-11-20).** Once
     either status feed has produced at least one sample this process --
@@ -3787,13 +3941,12 @@ def _resolve_command_reset(
     naming the likely cause and queues one spoken system-error line
     (`CrewConsole.command_reset_slow_pending`, drained once the SPU-8
     intercom gate opens, same shape as `drain_config_error`) -- once per
-    process, and cancelled, unspoken, if the reset confirms before that
-    drain ever runs. Stays quiet for as long as neither feed has
-    produced a sample at all: the aircraft layer simply not being up yet
-    is not an error, and starting the clock from process start instead
-    of first-sample would fire this on every ordinary slow DCS launch."""
-    if runner.command_reset_confirmed:
-        return
+    mismatch window, and cancelled, unspoken, if the reset confirms
+    before that drain ever runs. Stays quiet for as long as neither feed
+    has produced a sample at all: the aircraft layer simply not being up
+    yet is not an error, and starting the clock from process start
+    instead of first-sample would fire this on every ordinary slow DCS
+    launch."""
     now_wall = time.monotonic()
     if (
         runner.parked_flight_state.lua_reset_epoch == runner.command_reset_epoch
@@ -3802,7 +3955,16 @@ def _resolve_command_reset(
     ):
         runner.command_reset_confirmed = True
         crew_console.command_reset_slow_pending = False
+        runner.command_reset_unconfirmed_since_wall = None
+        runner.command_reset_warned = False
         return
+    if runner.command_reset_confirmed:
+        # The echo just went stale after having been confirmed -- a
+        # genuine Export.lua reload, not the original startup
+        # handshake. Flip back and restart both clocks from here.
+        runner.command_reset_confirmed = False
+        runner.command_reset_unconfirmed_since_wall = None
+        runner.command_reset_warned = False
     aircraft_layer_up = (
         crew_console.flight_control_state.lua_mode is not None
         or runner.parked_flight_state.ai_mode is not None
@@ -3847,11 +4009,14 @@ def _apply_ai_pilot_wheel_goal(
     to build") -- applies `crew_console`'s one-shot transition fields to
     `runner.parked_flight_state.goal`/`align_phase`/`pre_align_snapshot`,
     runs the rotation mechanism (`decide_ai_pilot_wheel`), and sends
-    `Export.lua` a fresh `ai_pilot_goal`/CBTM message whenever the
-    resulting `goal_seq`/`cbtm_seq` has moved since the last one actually
-    posted (`runner.ai_pilot_goal_last_sent_seq`/`ai_pilot_cbtm_last_
-    sent_seq`) -- the same "send on change" posture `write_sight_
-    target`'s own call site note describes. Called once per poll, right
+    `Export.lua` a fresh `ai_pilot_goal` message whenever the internal
+    `goal_seq` has moved since the last one actually sent for
+    (`runner.ai_pilot_goal_last_sent_seq`) -- the same "send on change"
+    posture `write_sight_target`'s own call site note describes. The
+    wire value sent is never this internal version directly: `[[BL-B141]]`
+    mints it fresh from `_next_command_seq` every send, on every
+    channel (the ordinary goal "set" send, `hvrt_step`, and the CBTM
+    one-shot alike). Called once per poll, right
     after `advance_parked_flight_state` has refreshed `runner.parked_
     flight_state` this poll, before `crew_console.drain_ai_pilot_wheel_
     speech` (which reads the same state this leaves behind).
@@ -3898,7 +4063,6 @@ def _apply_ai_pilot_wheel_goal(
                 cbtm_action_order=None,
             )
         runner.ai_pilot_goal_last_sent_seq = None
-        runner.ai_pilot_cbtm_last_sent_seq = None
         crew_console.ai_pilot_goal_transition = None
         crew_console.ai_pilot_level_flight_transition = False
         crew_console.ai_pilot_hvrt_transition = None
@@ -4094,37 +4258,106 @@ def _apply_ai_pilot_wheel_goal(
         ias_kmh=runner.last_ias_kmh,
     )
 
+    # BL-B139: whether Export.lua should treat this activation's
+    # altitude/speed ticks as a recovery, needing a one-step "wake" kick
+    # if the displayed value already matches the target (see `write_ai_
+    # pilot_goal`'s own docstring for why) -- read once per poll, after
+    # `decide_ai_pilot_wheel` above has had its chance to end a finished
+    # recovery this same poll, and reused by every send below.
+    wake = runner.parked_flight_state.align_phase == "recovering"
+
     final_goal = runner.parked_flight_state.goal
     if (
         final_goal is not None
         and final_goal.goal_seq != runner.ai_pilot_goal_last_sent_seq
     ):
+        # `[[BL-B141]]`: the gate above still compares the *internal*
+        # version counter (unchanged), but the wire value is now minted
+        # fresh from the one shared counter every channel draws from --
+        # it is no longer `final_goal.goal_seq` itself.
+        wire_seq = _next_command_seq(runner)
         try:
             aircraft_client.write_ai_pilot_goal(
-                final_goal.goal_seq,
+                wire_seq,
                 goal_param_for_wire(final_goal),
                 final_goal.heading_target_deg,
                 final_goal.altitude_target_m,
                 final_goal.altitude_target_ref,
                 final_goal.speed_target_kmh,
                 final_goal.hvrt_direction,
+                wake=wake,
             )
         except AircraftLayerError:
             logger.warning("ai-pilot-goal write failed (continuing)", exc_info=True)
         runner.ai_pilot_goal_last_sent_seq = final_goal.goal_seq
+        # BL-16 Stage 3 (`plans/flight-desired-state/plan.md`, Stage 3
+        # bullet "Every mode-2 voice goal also writes a set") -- the
+        # exact commanded value, dual-written onto the numbered `flight`
+        # channel alongside the still-live `ai_pilot_goal` send above, so
+        # `desired` stays accurate for a later m2->m1 carry even though
+        # mode 2 does not yet read `desired` to fly (Stage 4). Fire-and-
+        # forget, same scope cut as the axes `set` send in `_apply_
+        # flight_requests` -- no ack-matching, no readback change.
+        set_fields: dict[str, object] = {}
+        if final_goal.heading_target_deg is not None:
+            set_fields["heading_deg"] = final_goal.heading_target_deg
+        if final_goal.altitude_target_m is not None:
+            set_fields["alt_m"] = final_goal.altitude_target_m
+            set_fields["alt_ref"] = (
+                "baro" if final_goal.altitude_target_ref == "barometric" else "agl"
+            )
+        if final_goal.speed_target_kmh is not None:
+            set_fields["ias_kmh"] = final_goal.speed_target_kmh
+        if set_fields and runner.last_t_sim is not None:
+            dual_write_seq = _next_command_seq(runner)
+            try:
+                aircraft_client.write_flight(
+                    runner.command_reset_epoch,
+                    dual_write_seq,
+                    runner.last_t_sim + FLIGHT_REQUEST_ACCEPT_WINDOW_S,
+                    "set",
+                    set_fields,
+                )
+            except AircraftLayerError:
+                logger.warning(
+                    "flight set (mode-2 dual-write) failed (continuing)",
+                    exc_info=True,
+                )
+            # BL-16 Stage 3b (section 3a, U1) -- same deferral as mode
+            # 1's own `set` send above: the ordinary mode-2 voice goal's
+            # readback (heading/altitude/speed/level-flight, staged by
+            # `handle_command`) now speaks only once `fd_acks` accepts
+            # this exact `seq`. Mode-2 HVRT/CBTM one-shots are not
+            # dual-written onto this channel this stage (deviation,
+            # `implementation.md`), so `take_pending_flight_readback_
+            # lines` returns `None` for those and they keep speaking
+            # immediately, through `rules/engine.py`'s own ordinary
+            # `_print` path, unchanged.
+            readback_lines = crew_console.take_pending_flight_readback_lines()
+            if readback_lines:
+                crew_console.pending_flight_readbacks.append(
+                    PendingFlightReadback(
+                        seq=dual_write_seq,
+                        lines=tuple(readback_lines),
+                        sent_at_sim=runner.last_t_sim,
+                    )
+                )
 
     # `hvrt_step` (Stage P2b's own addition to the wire, not the plan's
     # "wire shape" section -- see `AircraftLayerClient.write_ai_pilot_
     # goal`'s docstring) is a one-shot trigger: always its own send with
-    # a freshly-bumped `goal_seq`, even when nothing else in the message
-    # changed, since `Export.lua` acts on it exactly once per distinct
-    # `goal_seq`.
+    # a freshly-minted wire `goal_seq`, even when nothing else in the
+    # message changed, since `Export.lua` acts on it exactly once per
+    # distinct `goal_seq`. `[[BL-B141]]`: minted from the one shared
+    # counter, not `final_goal.goal_seq + 1` -- there is no internal
+    # version to bump or write back any more, since the wire value and
+    # the internal version counter are decoupled.
     step = crew_console.ai_pilot_hvrt_step_transition
     if step is not None:
-        bumped_seq = (final_goal.goal_seq if final_goal is not None else 0) + 1
+        wire_seq = _next_command_seq(runner)
         try:
             aircraft_client.write_ai_pilot_goal(
-                bumped_seq,
+                wire_seq,
                 goal_param_for_wire(final_goal) if final_goal is not None else None,
                 final_goal.heading_target_deg if final_goal is not None else None,
                 final_goal.altitude_target_m if final_goal is not None else None,
@@ -4132,25 +4365,24 @@ def _apply_ai_pilot_wheel_goal(
                 final_goal.speed_target_kmh if final_goal is not None else None,
                 final_goal.hvrt_direction if final_goal is not None else None,
                 step,
+                wake=wake,
             )
         except AircraftLayerError:
             logger.warning(
                 "ai-pilot-goal hvrt_step write failed (continuing)", exc_info=True
             )
-        if final_goal is not None:
-            runner.parked_flight_state = replace(
-                runner.parked_flight_state,
-                goal=replace(final_goal, goal_seq=bumped_seq),
-            )
-        runner.ai_pilot_goal_last_sent_seq = bumped_seq
         crew_console.ai_pilot_hvrt_step_transition = None
 
     # Stage P3+P4's own CBTM wire send -- a one-shot trigger, same
-    # "always its own send with a freshly-bumped seq" shape `hvrt_step`
-    # above already has, on this channel's own distinct `cbtm_seq`
-    # space (never `goal_seq`).
+    # "always its own send with a freshly-minted seq" shape `hvrt_step`
+    # above already has. `[[BL-B141]]`: `cbtm_seq` is now minted from the
+    # one shared counter every channel draws from, not an independent
+    # per-channel `+1`-from-`None` counter -- the `goal_seq` argument
+    # just below is unrelated to this mint and is unchanged by this
+    # plan (it still just echoes the current internal goal version, or
+    # `0` with no goal yet).
     if cbtm_transition is not None:
-        bumped_cbtm_seq = (runner.ai_pilot_cbtm_last_sent_seq or 0) + 1
+        wire_cbtm_seq = _next_command_seq(runner)
         try:
             aircraft_client.write_ai_pilot_goal(
                 final_goal.goal_seq if final_goal is not None else 0,
@@ -4162,187 +4394,232 @@ def _apply_ai_pilot_wheel_goal(
                 final_goal.hvrt_direction if final_goal is not None else None,
                 None,
                 cbtm_transition,
-                bumped_cbtm_seq,
+                wire_cbtm_seq,
+                wake=wake,
             )
         except AircraftLayerError:
             logger.warning(
                 "ai-pilot-goal cbtm_action write failed (continuing)", exc_info=True
             )
-        runner.ai_pilot_cbtm_last_sent_seq = bumped_cbtm_seq
         crew_console.ai_pilot_cbtm_transition = None
 
 
-def _apply_flight_control(
-    crew_console: CrewConsole, aircraft_client: AircraftLayerClient
+#: BL-16 M3 (`plans/flight-lift-vector/plan.md`, section E) -- how many
+#: recent `seq -> TerrainGrid` entries `ConsolePerceptionRunner.
+#: _terrain_sent` keeps, so the aircraft layer's own answer (which lags
+#: by at least one poll) can still be joined back to the points it was
+#: computed against. Generous relative to the one-poll lag this project
+#: measures elsewhere on the same Hook (`ATTACK_RUN_RELATIVE_MAX_AGE_S`
+#: is 2 polls); not a behaviour tunable (bounds a bookkeeping dict, same
+#: posture as `MAX_PROBE_POINTS`'s own protocol-constant status).
+_TERRAIN_SENT_KEEP = 8
+
+
+def _compose_and_relay_terrain(
+    runner: ConsolePerceptionRunner,
+    aircraft_client: AircraftLayerClient,
+    now_sim: float,
+) -> str:
+    """BL-16 M3 (`plans/flight-lift-vector/plan.md`, section E) --
+    composes this poll's own grid from the current ownship position/
+    heading, sends it (every poll, never "on change": position and
+    heading change every poll by construction), reads back the
+    aircraft layer's latest `terrain` answer, joins it against whichever
+    grid it was sent under, and returns the encoded relay string for
+    this poll's own `flight_lease` (`""` when there is nothing to
+    relay -- `aircraft_client.write_flight_lease`'s own default).
+
+    A dropped send/read degrades to "nothing relayed this poll" --
+    `Export.lua`'s own `terrain_max_age_s` already treats a missing/
+    stale grid as "floor beneath only," never a crash or a guessed
+    value, the same fail-soft posture every other best-effort push in
+    this loop has.
+
+    `now_sim` is this poll's own sim-time stamp (`runner.last_t_sim`,
+    the caller's own `_apply_flight_requests` argument), passed through
+    to `_get_line_of_sight_cached` (R1-b, performance-m3.md finding 2)
+    so this call shares the one `GET /line_of_sight/latest` fetch with
+    `_resolve_expected_area_checks`'s own call this same poll, rather
+    than issuing a second, independent request for the identical
+    snapshot."""
+    ownship = runner.last_ownship_state
+    if ownship is None:
+        return ""
+
+    runner._terrain_seq += 1
+    grid = compose_terrain_grid(
+        ownship.x, ownship.z, ownship.heading_true_deg, runner._terrain_seq
+    )
+    runner._terrain_sent[grid.seq] = grid
+    while len(runner._terrain_sent) > _TERRAIN_SENT_KEEP:
+        del runner._terrain_sent[min(runner._terrain_sent)]
+
+    try:
+        aircraft_client.post_terrain_points(grid.seq, grid.points)
+    except AircraftLayerError:
+        logger.warning("terrain-points push failed (continuing)", exc_info=True)
+
+    los = _get_line_of_sight_cached(runner, aircraft_client, now_sim)
+    if los is None:
+        return ""
+    terrain_answer = los.get("terrain")
+    if not isinstance(terrain_answer, dict):
+        return ""
+    answer_seq = terrain_answer.get("seq")
+    if isinstance(answer_seq, bool) or not isinstance(answer_seq, int):
+        return ""
+    answered_grid = runner._terrain_sent.get(answer_seq)
+    heights = terrain_answer.get("heights")
+    if not isinstance(heights, list):
+        return ""
+    received_wall = los.get("received_wall_clock_s")
+    if (
+        isinstance(received_wall, bool)
+        or not isinstance(received_wall, (int, float))
+        or not math.isfinite(received_wall)
+    ):
+        return ""
+    return build_terrain_relay(
+        answered_grid,
+        tuple(heights),
+        received_wall_clock_s=float(received_wall),
+        now_wall_clock_s=time.time(),
+    )
+
+
+def _next_command_seq(runner: ConsolePerceptionRunner) -> int:
+    """BL-16 Stage 3 (`plans/flight-desired-state/plan.md`, section 5),
+    widened by `[[BL-B141]]` (`plans/bl-b141-single-command-seq/plan.md`)
+    -- `ConsolePerceptionRunner.command_seq` is the one mission-wide
+    counter every seq-carrying command channel shares (the `flight`
+    channel's take/release/set, `ai_pilot_goal`'s "set"/`hvrt_step`, and
+    the CBTM one-shot alike), never reset across a mission restart (only
+    a fresh body-layer process starts it at 0) and never reused. Each
+    Lua module still dedupes only against values it has itself received
+    on its own channel (U1, settled 2026-11-27: one *source* of numbers,
+    not one shared Lua-side comparison)."""
+    runner.command_seq += 1
+    return runner.command_seq
+
+
+def _apply_flight_requests(
+    runner: ConsolePerceptionRunner,
+    crew_console: CrewConsole,
+    aircraft_client: AircraftLayerClient,
+    epoch: int,
+    now_sim: float,
 ) -> None:
-    """BL-16 mode 1 Stage M1 -- sends `crew_console.flight_control_
-    transition` (a pending "take"/"release", set synchronously by
-    `CrewConsole.take_controls`/`release_controls`) and `flight_control_
-    goal_transition` (a pending `FlightControlGoalRequest`, set by one of
-    the `axes_*` actions), each exactly once, then clears it -- the same
-    "send on change, applied and cleared by the poll loop" shape `_apply_
-    ai_pilot_wheel_goal` already uses for `ai_pilot_goal_transition`.
-    Called once per poll, right after `advance_flight_control_state` has
-    refreshed `crew_console.flight_control_state` this poll, before
-    `crew_console.drain_flight_control` (which reads the same state this
-    leaves behind).
+    """BL-16 Stage 3 -- sends `crew_console.flight_control_transition`
+    (a pending "take"/"release") and `flight_control_goal_transition`
+    (a pending `FlightControlGoalRequest`) each exactly once, on the one
+    numbered `flight` channel, then clears it -- replacing `_apply_
+    flight_control`'s own `flight_control`-op send entirely. Called once
+    per poll, right after `crew_console.flight_authority_state` has been
+    refreshed this poll, before `crew_console.drain_flight_control`.
 
-    **`wire_seq` is bumped here, not inside `CrewConsole`** -- the actual
-    send (and therefore whether a `seq` was actually consumed) only
-    happens in this function; `take_controls`/`release_controls`/the
-    `axes_*` actions never touch it, the same division of labour `take_
-    seq` already has (`FlightControlState`'s own docstring on the two).
+    **A take request is also queued as a `PendingTake`** (`crew_console.
+    flight_pending_take`), using `crew_console.pending_take_says` (set
+    synchronously by `CrewConsole.take_controls`) as the confirmation
+    text -- `drain_flight_control` resolves it against `fd_acks` on a
+    later poll.
 
-    **`flight_control_system_release_pending` takes priority over
-    `flight_control_transition`, and the two are never sent on the same
-    poll** (review-handover-ack.md Required Fix): the ack-timeout's own
-    self-queued release is checked first; when set, it is sent alone and
-    `flight_control_transition` is left exactly as it was (deferred to a
-    later poll, not discarded). Lua itself would apply an in-order
-    release+take pair correctly (`commands.lua`'s `poll_command_socket`
-    drains every queued datagram per frame, in receipt order), but each
-    `write_flight_control` is its own collector round trip ending in a
-    UDP datagram, and two sent back to back may arrive reordered -- a take
-    landing first is a no-op while `fc_mode` is still `active`, and the
-    release after it would then hand the controls back. One poll's gap
-    rules that out.
+    **Known scope cut (`plans/flight-desired-state/implementation.md`)**:
+    the `set`-kind goal request below is sent fire-and-forget -- its own
+    readback is still spoken immediately by the Lua rule file
+    (`config/rules/flight.lua`'s own `say(...)` calls), not deferred
+    until `fd_acks` accepts it. The plan's own U1 ("wait for Lua") asks
+    for every readback to wait; only the handover tokens ("you/I have
+    controls") do here. Lua still receives a correctly-numbered request
+    either way, so the carry/stamp mechanics this stage is really about
+    (mode 1 flying `desired` by stamp, the heading-reference conversion,
+    the unpark seed) are unaffected -- only the speech-timing half of
+    3a is deferred to a follow-up.
 
-    **The arm lease (U10)**: while `OVERLAY` and `unpark_take`, `arm` is
-    re-sent every poll regardless of either one-shot transition above --
-    this is the lease Lua's own unpark-take precondition checks against
-    (`ARM_LEASE_S`), and it must keep moving for as long as body-layer is
-    alive, independent of whatever else this poll's dispatch did.
-
-    **Co-moving row 11's other direction**: an `axes_*` goal action
-    spoken just before a park races `decide_flight_control`'s own park-
-    edge transition to `OVERLAY` -- both `flight_control_transition`/
-    `flight_control_goal_transition` are discarded unsent, never bumping
-    `wire_seq`, whenever `phase == "OVERLAY"` by the time this runs: a
-    stale axes goal/handover request has no meaning once he is flying
-    through the overlay instead, and sending it would confuse Lua's own
-    `armed` state for no benefit.
-
-    **The one-frame `TAKING` window (review-m2.md Required Fix 1)**: a
-    goal sent while `phase == "TAKING"` would reach `Export.lua` before
-    `fc_law` exists, and `apply_goal_fields` only calls `law_apply_goal`
-    once `fc_law is not None` -- so a goal command dispatched there is
-    silently lost (nothing ever reconciles the `fc_goal_*` wire echo
-    against what the law is actually flying), while the rule's own
-    readback already spoke the commanded value as if it had landed. So
-    `goal_request` is held here, unsent and uncleared, for as long as
-    `phase == "TAKING"` -- it is retried next poll and actually sent
-    once Lua confirms `ACTIVE` (symmetric with the `held_*` gates'
-    already-stated "wait for a law to exist" intent). If the take itself
-    fails instead (ack timeout -> `PILOT`), the goal is dropped: there
-    is no law, and will be no law for this `take_seq`, to apply it to.
-
-    **`wire_seq` reconciliation against `fc_last_cmd_seq` (security-m1-
-    m2.md Finding A, change-request round)**: runs first, unconditional
-    on anything sending this poll. `wire_seq` resets to 0 on a body-
-    layer process restart; `Export.lua`'s own `fc_last_cmd_seq` (mirrored
-    as `state.lua_last_cmd_seq`) does not, including across a mission
-    restart -- so a restart while mode 1 is anywhere but `off` would
-    otherwise leave every later `seq` this process sends stuck below it,
-    silently dropped by Lua's own `seq <= fc_last_cmd_seq` check for the
-    rest of the DCS session. Catching `wire_seq` up to `lua_last_cmd_
-    seq` here (never past it) means the very next send's `wire_seq + 1`
-    is accepted; a genuine duplicate/stale resend within one body-layer
-    session is still rejected exactly as before, since this only ever
-    raises `wire_seq`, never lowers it below what this process has
-    itself already sent."""
-    state = crew_console.flight_control_state
-    if state.lua_last_cmd_seq is not None and state.lua_last_cmd_seq > state.wire_seq:
-        crew_console.flight_control_state = replace(
-            state, wire_seq=state.lua_last_cmd_seq
-        )
-        state = crew_console.flight_control_state
+    **The lease (U10, BL-16 Stage 2)**: sent every poll this function
+    runs, regardless of either request above -- unchanged from Stage 2."""
     limits = flight_control_limits(ON_GROUND_AGL_THRESHOLD_M)
 
-    if state.phase == "OVERLAY":
+    if crew_console.flight_mode() == "overlay":
         crew_console.flight_control_transition = None
         crew_console.flight_control_goal_transition = None
-        crew_console.flight_control_system_release_pending = False
+        crew_console.pending_take_says = None
+        crew_console.pending_release_says = None
+        # BL-16 Stage 3b (section 3a) -- a mode-1 command's own readback
+        # was staged (`handle_command`) but the mode flipped to overlay
+        # before this poll's send ran, so the request above it was just
+        # dropped unsent, never queued as a `PendingFlightReadback`:
+        # speak the one fixed "not ready" line for it now rather than
+        # leaking the staged lines into a later, unrelated dispatch.
+        dropped_lines = crew_console.take_pending_flight_readback_lines()
+        if dropped_lines is not None:
+            crew_console.speak_flight_authority_decision(
+                FlightAuthorityDecision(says="Unable, not ready.", urgent=False),
+                now_sim,
+            )
 
-    if crew_console.flight_control_system_release_pending:
-        # review-handover-ack.md Required Fix: the ack-timeout's own
-        # self-queued release (`CrewConsole.drain_flight_control`)
-        # always wins over whatever a same-poll player take/release
-        # wrote to `flight_control_transition` -- that field is left
-        # untouched below (retried next poll, once Lua has had this
-        # release to act on) rather than discarded or sent alongside it
-        # on the same wire. Lua's own `cmd == "take"` handler is a
-        # no-op while `fc_mode == "active"`, so a deferred take is the
-        # only way it can still succeed.
-        crew_console.flight_control_system_release_pending = False
-        next_seq = state.wire_seq + 1
-        crew_console.flight_control_state = replace(state, wire_seq=next_seq)
-        state = crew_console.flight_control_state
+    transition = crew_console.flight_control_transition
+    if transition is not None:
+        crew_console.flight_control_transition = None
+        seq = _next_command_seq(runner)
+        until = now_sim + FLIGHT_REQUEST_ACCEPT_WINDOW_S
         try:
-            aircraft_client.write_flight_control(next_seq, "release", limits, None)
+            aircraft_client.write_flight(epoch, seq, until, transition, {})
         except AircraftLayerError:
             logger.warning(
-                "flight-control release write failed (continuing)", exc_info=True
+                "flight %s write failed (continuing)", transition, exc_info=True
             )
-    else:
-        transition = crew_console.flight_control_transition
-        if transition is not None:
-            crew_console.flight_control_transition = None
-            next_seq = state.wire_seq + 1
-            if transition == "take":
-                # 2026-11-19 mode 1 handover feedback: `Export.lua`
-                # echoes back the **wire** seq of this very message as
-                # `fc_take_seq` (`fc_pending_take_seq = seq` in its own
-                # `cmd == "take"` handler) -- never `take_controls`'s
-                # own independently-bumped counter, which `decide_
-                # flight_control`'s ack comparison was reading before
-                # this fix. `take_seq` is overwritten here, at the one
-                # place that actually knows what seq is going on the
-                # wire, so the two agree by construction rather than by
-                # luck.
-                crew_console.flight_control_state = replace(
-                    state, wire_seq=next_seq, take_seq=next_seq
-                )
-            else:
-                crew_console.flight_control_state = replace(state, wire_seq=next_seq)
-            state = crew_console.flight_control_state
-            try:
-                aircraft_client.write_flight_control(next_seq, transition, limits, None)
-            except AircraftLayerError:
-                logger.warning(
-                    "flight-control %s write failed (continuing)",
-                    transition,
-                    exc_info=True,
-                )
+        if transition == "take":
+            says = crew_console.pending_take_says or "I have controls."
+            crew_console.pending_take_says = None
+            crew_console.flight_pending_take = PendingTake(
+                seq=seq, says=says, sent_at_sim=now_sim
+            )
+        elif transition == "release":
+            # Debug-2026-11-23, problem 1 -- the exact `take` branch
+            # above, mirrored: "You have controls." waits for this
+            # release's own ack rather than being spoken the instant
+            # `release_controls` queued the request.
+            release_says = crew_console.pending_release_says or "You have controls."
+            crew_console.pending_release_says = None
+            crew_console.flight_pending_release = PendingTake(
+                seq=seq, says=release_says, sent_at_sim=now_sim
+            )
 
     goal_request = crew_console.flight_control_goal_transition
-    if goal_request is not None and state.phase != "TAKING":
+    if goal_request is not None:
         crew_console.flight_control_goal_transition = None
-        if state.phase == "ACTIVE":
-            next_seq = state.wire_seq + 1
-            crew_console.flight_control_state = replace(state, wire_seq=next_seq)
-            state = crew_console.flight_control_state
-            try:
-                aircraft_client.write_flight_control(
-                    next_seq, "goal", limits, goal_request_fields(goal_request)
-                )
-            except AircraftLayerError:
-                logger.warning(
-                    "flight-control goal write failed (continuing)", exc_info=True
-                )
-        # else: the take that was in progress when this goal was
-        # commanded has already failed (ack timeout moved phase to
-        # PILOT before this poll ran -- OVERLAY was already cleared,
-        # above) -- dropped, there is nothing left to apply it to.
-
-    if state.phase == "OVERLAY" and state.unpark_take:
-        next_seq = state.wire_seq + 1
-        crew_console.flight_control_state = replace(state, wire_seq=next_seq)
+        seq = _next_command_seq(runner)
+        until = now_sim + FLIGHT_REQUEST_ACCEPT_WINDOW_S
+        fields = goal_request_fields(goal_request)
         try:
-            aircraft_client.write_flight_control(next_seq, "arm", limits, None)
+            aircraft_client.write_flight(epoch, seq, until, "set", fields)
         except AircraftLayerError:
-            logger.warning(
-                "flight-control arm write failed (continuing)", exc_info=True
+            logger.warning("flight set write failed (continuing)", exc_info=True)
+        # BL-16 Stage 3b (section 3a, U1: "wait for Lua") -- the rule's
+        # own readback (`config/rules/flight.lua`'s `say(...)` calls,
+        # already computed and staged by `handle_command`) now speaks
+        # only once `fd_acks` accepts this exact `seq` --
+        # `drain_flight_control`/`resolve_pending_flight_readbacks`.
+        readback_lines = crew_console.take_pending_flight_readback_lines()
+        if readback_lines:
+            crew_console.pending_flight_readbacks.append(
+                PendingFlightReadback(
+                    seq=seq, lines=tuple(readback_lines), sent_at_sim=now_sim
+                )
             )
+
+    # BL-16 M3 (`plans/flight-lift-vector/plan.md`, section E) -- compose/
+    # send/relay the terrain grid before the lease it rides on. Never
+    # raises on its own (every failure degrades to `""`, "nothing to
+    # relay").
+    terrain_relay = _compose_and_relay_terrain(runner, aircraft_client, now_sim)
+
+    # BL-16 Stage 2 (`plans/flight-desired-state/plan.md`, refinement
+    # 3) -- the lease. Sent every poll this function runs.
+    try:
+        aircraft_client.write_flight_lease(epoch, limits, terrain_relay)
+    except AircraftLayerError:
+        logger.warning("flight-lease write failed (continuing)", exc_info=True)
 
 
 def _check_for_new_mission(
@@ -5703,13 +5980,10 @@ def _run_crew_text_poll_loop(
                         )
                         # BL-16 mode 1 Stage M1 -- refreshed every poll,
                         # same as `on_ground`/`attack_run_engaged` above:
-                        # `take_controls`'s own `TOO_SLOW` refusal and
-                        # `decide_flight_control`'s ack-timeout clock
-                        # both need a sim-time/IAS reading synchronous
-                        # Lua-action dispatch has no other way to reach
-                        # (`CrewConsole.poll_now_sim`/`ias_kmh`'s own
-                        # field docstrings on why).
-                        crew_console.ias_kmh = runner.last_ias_kmh
+                        # the ack-timeout clock a synchronous Lua-action
+                        # dispatch needs has no other way to reach a
+                        # sim-time reading (`CrewConsole.poll_now_sim`'s
+                        # own field docstring on why).
                         crew_console.poll_now_sim = runner.last_t_sim
                         # `plans/9k113-scan-procedure/plan-stage2.md`,
                         # "What 'ready' means" -- refreshed every poll, so
@@ -5845,6 +6119,16 @@ def _run_crew_text_poll_loop(
                         # why). `decide_flight_control` reads mode 2's
                         # freshly-refreshed `parked_active` from the
                         # call just above.
+                        # Low-speed yaw authority amendment (2026-11-28),
+                        # section E -- captured before this poll's own
+                        # refresh overwrites it, same "capture previous,
+                        # then compare" idiom as `previous_flight_
+                        # authority` below, so `decide_pedal_binding_
+                        # speech` sees this poll's own rising edge
+                        # rather than one already overwritten.
+                        previous_flight_control_state = (
+                            crew_console.flight_control_state
+                        )
                         try:
                             crew_console.flight_control_state = (
                                 advance_flight_control_state(
@@ -5856,14 +6140,123 @@ def _run_crew_text_poll_loop(
                             logger.debug(
                                 "flight-control readback failed", exc_info=True
                             )
-                        # Same hold as mode 2's own gate above --
-                        # `fc_last_cmd_seq` must never see a send from
-                        # this process before Lua's own reset confirms.
+                        pedal_binding_decision = decide_pedal_binding_speech(
+                            previous_flight_control_state,
+                            crew_console.flight_control_state,
+                        )
+                        if pedal_binding_decision is not None:
+                            crew_console.speak_flight_authority_decision(
+                                pedal_binding_decision, runner.last_t_sim
+                            )
+                        # BL-16 (`plans/flight-desired-state/plan.md`,
+                        # Stages 1-2) -- the one mode-authority/desired-
+                        # state mirror, refreshed every poll regardless
+                        # of the reset gate below (it carries no `seq`
+                        # yet in Stages 1-2). `previous_flight_
+                        # authority` is captured first, same "capture
+                        # previous, then compare" idiom as `previous_
+                        # seat`/`previous_payload_counts` above, so
+                        # `decide_flight_speech` and the Decision-32
+                        # break-seed check below both see this poll's
+                        # own edge rather than one already overwritten.
+                        previous_flight_authority = crew_console.flight_authority_state
+                        try:
+                            crew_console.flight_authority_state = (
+                                advance_flight_authority(
+                                    crew_console.flight_authority_state,
+                                    aircraft_client,
+                                )
+                            )
+                        except AircraftLayerError:
+                            logger.debug(
+                                "flight-desired readback failed", exc_info=True
+                            )
+                        authority_decision = decide_flight_speech(
+                            previous_flight_authority,
+                            crew_console.flight_authority_state,
+                        )
+                        if authority_decision is not None:
+                            crew_console.speak_flight_authority_decision(
+                                authority_decision, runner.last_t_sim
+                            )
+                        # `plans/flight-lift-vector/explore-notes.md`,
+                        # "SAU in mode 1" -- the controls going to the
+                        # player, for *any* cause (unlike `authority_
+                        # decision` above, which only speaks on the
+                        # causes that are not in `_SILENT_OFF_CAUSES`):
+                        # sets the SAU pitch/bank/heading channels on,
+                        # silently.
+                        if controls_to_player_edge(
+                            previous_flight_authority,
+                            crew_console.flight_authority_state,
+                        ):
+                            runner.effector_state = fire_effector_trigger(
+                                runner.effector_state,
+                                EffectorTrigger.CONTROLS_TO_PLAYER,
+                                runner.last_t_sim,
+                            )
+                        # The twin of the edge above, the other
+                        # direction: Petrovich taking the raw axes
+                        # (`controls_to_petrovich_edge`), whichever path
+                        # got him there -- sets SAU H/K/T off, B on.
+                        assert runner.last_t_sim is not None
+                        if controls_to_petrovich_edge(
+                            previous_flight_authority,
+                            crew_console.flight_authority_state,
+                        ):
+                            runner.effector_state = fire_effector_trigger(
+                                runner.effector_state,
+                                EffectorTrigger.CONTROLS_TO_PETROVICH,
+                                runner.last_t_sim,
+                            )
+                            # Debug fix, 2026-11-28, RETRACTED 2026-11-29
+                            # (sortie-3 batch, item 4) -- this edge used
+                            # to also open a 60 s re-fire window
+                            # (`SAU_TAKEOVER_RETRY_WINDOW_S`). With each
+                            # channel press now followed by an explicit
+                            # release (`controls-to-petrovich.md`'s own
+                            # `wait_s(0.5)` rows) and `blind_write` making
+                            # the press independent of the readback, this
+                            # single fire is reliable on its own -- a
+                            # re-fire would now only ever re-press every
+                            # channel again, the "repeat" the user's own
+                            # direction rules out.
+                        # U2's carried-value lines (section 3a's own
+                        # speech order: mode-change lines first, then
+                        # these) -- the m2->m1 unpark carry, first
+                        # needed this stage; speaks once, not urgent,
+                        # per part mode 1 cannot fly exactly.
+                        for carried_decision in decide_carried_value_speech(
+                            previous_flight_authority,
+                            crew_console.flight_authority_state,
+                        ):
+                            crew_console.speak_flight_authority_decision(
+                                carried_decision, runner.last_t_sim
+                            )
+                        # Same hold as mode 2's own gate above -- the
+                        # `flight` channel's own `seq` must never see a
+                        # send from this process before Lua's own reset
+                        # confirms.
                         if runner.command_reset_confirmed:
-                            _apply_flight_control(crew_console, aircraft_client)
+                            _apply_flight_requests(
+                                runner,
+                                crew_console,
+                                aircraft_client,
+                                runner.command_reset_epoch,
+                                runner.last_t_sim,
+                            )
+                            # BL-16 Stage 3b (section 3a) -- "a change
+                            # into off in the same read" suppresses only
+                            # the *accepted* half of this read's own
+                            # flight-channel readbacks; the urgent line
+                            # `authority_decision` just spoke above is
+                            # the truth instead.
                             crew_console.drain_flight_control(
                                 runner.last_t_sim,
-                                parked_active=runner.parked_flight_state.parked_active,
+                                suppress_accepted_readbacks=(
+                                    authority_decision is not None
+                                    and authority_decision.urgent
+                                ),
                             )
                         # `[[BL-17]]` D16 -- same spot, after `parked_
                         # flight_state` has been refreshed this poll

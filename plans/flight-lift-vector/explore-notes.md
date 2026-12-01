@@ -1,0 +1,817 @@
+# BL-16 mode 1 lift-vector law — explore notes
+
+The user's founding words for this law are on `feature/bl16-desired-state-s34`,
+`plans/flight-desired-state/explore-notes.md` ("Mode 1 control principles", the "lift vector can
+never be known, only steered" note, "raw telemetry, what a pilot feels") and in
+`body-layer/ROADMAP/BL-16.md` (lift-vector item, per-aircraft profile, rotor direction). Goal check:
+`alignment.md` (this directory). Telemetry recon:
+`aircraft-layer/research/2026-11-20-motion-telemetry-frames.md`.
+
+## Answers to the goal check's questions (user, 2026-11-20, verbatim)
+
+> 1 - remove the limit. Any speed. What does not work, I will bring back and we fix.
+> 2 - speed
+> 3 - it is usually ON. I'll write more about that in a moment.
+> 4 - north/east velocity ?? If you mean that telemetry of x,y,z and a running delta on them would
+>     allow calculation of position delta -> speed -> acceleration in 3D. That is approved.
+> 5 - nose heading
+> 6 - deliberate extra in hard turns
+
+Settled:
+- **Q1:** no minimum speed for the law; hover and low speed are in scope. The 80 km/h IAS hand-back
+  goes. What fails in flight the user brings back and it gets fixed then.
+- **Q2:** in an ordinary turn at the rotor limits, **speed gives first** (turn rate and altitude
+  are kept as long as possible). Breaks keep the earlier answer: height gives within its 100 m
+  budget.
+- **Q3:** the SAU is usually on at handover; more from the user to follow.
+- **Q4:** derive the 3D trajectory from the aircraft's own world position (x, y, z) over time:
+  position delta → velocity → acceleration, world frame. This sidesteps the unconfirmed
+  `LoGetVectorVelocity` horizontal axes; no separate probe is needed for them. The felt-load reading
+  (`LoGetAccelerationUnits`) still serves lift length and coordination (goal check finding 1).
+- **Q5:** hold nose heading in crosswind (drift with the wind), not ground track.
+- **Q6:** in hard turns and breaks, a deliberate extra pedal into the turn beyond ball-centred; in
+  ordinary flight the pedal centres the ball.
+
+## Staging (user, 2026-11-20, verbatim)
+
+> plan lift vector 1st stage without SAU. Go ahead with architecht.
+> 2nd stage will use SAU.
+
+So the first lift-vector stage neither uses nor depends on the SAU; using the SAU (usually on at
+handover, Q3) is a second stage, planned once the user's SAU notes arrive.
+
+## SAU in mode 1 (user, 2026-11-20, verbatim)
+
+> # SAU in mode 1
+>
+> SAU has pitch, bank and heading stabilization channels. Each can be turned on/off by pilot (or
+> Petrobrain regardless of seat).
+> Mode 1 must work without SAU, but it can use SAU and can toggle channels on/off as needed. On
+> handover to player (mode off), set pitch, bank and heading channels ON.
+>
+> ## What SAU does
+>
+> Each channel stabilizes flight on that axis: pitch, bank, yaw.
+> When channel is turned on or trimmer is pressed, SAU then tries to stabilize the pitch/bank/heading
+> value of that moment.
+> SAU works by inducing "corrections" on pitch, bank, yaw controls. Not the cyclic axis, but Mi-24
+> hydraulics. The effect is limited and player (or Petrobarin) control input will override it
+> easily, but it does help stabilize attitude.
+> Pressing cyclic trim button (DCS: 'Trim Button - press') resets the SAU pitch and bank channels to
+> hold current pitch and bank on trim button release. While trim button is pressed, SAU does not
+> stabilize the channel.
+> Similarly for heading channel and pedals trim button (DCS: 'Pedals Microswitch, button - ON').
+>
+> ## SAU channels
+>
+> 'H' - heading
+> 'K' - bank
+> 'T' - pitch
+> 'B' - adjustable stops cahnnel. Just keep it turned ON, needs no other actions. Affects pedals to
+> tail rotor force stabilization.
+>
+> ## Using SAU and trim
+>
+> SAU is used to help maintain and stabilize current attitude (pitch and bank channels) and/or
+> heading (heading channel).
+> How I use it:
+> - in stable flight, press trim to reset SAU to current attitude value, then SAU stabilizes
+>   aircraft without need for player (or Petrovich) to do constant small cyclic adjustments. Same
+>   thing for pedals trim and heading.
+> - when changing attitude or heading, press and hold trim (cyclic trim for attitude change and/or
+>   pedal trim for heading change) during the change. When stabilized on the desired
+>   attitude/heading, release trim. Then SAU stabilizes to new attitude/heading.
+> - Heading channel may disconnect automatically if aircraft turns too far for the heading it was
+>   set on. Petrobarin can turn the channel back ON.
+> - If rotor rpm drops too much -> generator drops -> loss of electrical power until rotor rpm rises
+>   and generator trips back on. Loss of electrical power caues SAU channels to go OFF. Petrobrain ok
+>   to turn back ON. This is s special case and would first need detection of loss of generators.
+>   Defer.
+>
+> Not all helicotpers have SAU or similar system. Therefore mode 1 must work with and without SAU.
+> In case of Mi-24 (and Mi-8) SAU is available and can be used.
+
+Main-loop reading:
+- **Handover rule, independent of the law:** whenever mode 1 hands the controls to the player
+  (mode off), switch SAU H, K and T ON (and B ON). This doesn't wait for SAU stage 2; it fits the
+  existing effector-sequence mechanism (a sequence file on a handover-to-player trigger). Any
+  trigger that already exists for it should be reused.
+- **B (adjustable stops):** always ON, no other action. **Superseded 2026-11-28:** B is the
+  **altitude** channel (user: *"B is altitude channel"*); off on take, left off at hand-back. The
+  adjustable stops are SPUU-52 (device 19), switched ON by `seat-pilot.md`
+  (`docs/acceptance/2026-11-28-sortie-feedback.md`, `aircraft-layer/research/2026-11-28-mi24p-pedal-stops.md`).
+- **Stage 2 (using the SAU):** an aircraft-specific helper behind the per-aircraft profile (the
+  Mi-24/Mi-8 have it, others don't). The law runs with it off and may switch channels and hold or
+  release trim: trim held during an attitude or heading change, released once stable, so the SAU
+  holds the new value. The heading channel can drop out on a large turn; Petrovich may switch it
+  back on. Detecting and recovering from a generator drop is deferred.
+
+SAU effectors (user, verbatim): *"In @body-layer/config/sequences/mi-24p/switch-reference.md there
+are SAU-H-* SAU-K-* SAU-T-* and SAU-B-* , those are the effectors."*
+
+## Answers to the plan's U1–U7 (user, 2026-11-20, verbatim)
+
+> "filtered felt load" -> consider just using raw velocity and acceleration. No need to model how
+> pilot would feel it. For flight control, code is allowed to know and act on raw telemetry data.
+> Deltas probably need to be a running average to filter out vibration.
+>
+> Q1 - LV-1
+> Q2 - yes. Minimun value on pitot based airspeed indicator is 50 km/h. Doppler based speed
+> indicator has up to 45 km/h forward, up to 25 km/h back, left, right. Doppler speed is ground
+> speed. There is also doppler vertical speed -10..+10 m/s. These are pilot instruments. Copilot
+> does not have the doppler instrument, but does have pitot based airpeed and VSI. Regardless,
+> Petrobarin is to use raw telemetry data to calculate speeds and accelerations and control inputs
+> from that.
+> Q3 - yes
+> Q4 - yes, SAU after all this works without SAU
+> Q5 - revert my idea about extra pedal. Just fly the slip ball.
+> Q6 - yes
+> Q7 - yes. I just tested DCS velocity is 3D, so sideways movement is reported as velocity. In all
+> likelihood it is the 3D velocity vector length.
+
+Settled:
+- **No felt-load modelling.** The law steers on raw velocity and acceleration from telemetry,
+  with deltas as running averages to filter vibration. `LoGetAccelerationUnits` is not needed as
+  a "felt" channel. (This supersedes the plan's felt-load collective loop.)
+- **U1:** remove the 80 km/h hand-back in **LV-1**, not LV-3.
+- **U2:** yes: below 25 km/h "speed" is ground speed along the nose, blended to IAS above 50 km/h.
+  Instruments for context: pitot IAS reads down to 50 km/h; the pilot's Doppler shows ground speed
+  up to 45 km/h forward, 25 km/h back, left and right, plus Doppler vertical speed −10..+10 m/s (the
+  copilot has only pitot IAS and VSI). The law uses raw telemetry regardless.
+- **U3:** yes (ordinary turn: speed, then turn rate, then height; break: height, then speed, then
+  turn rate).
+- **U4:** SAU off on all LV cards; the SAU stage comes after the law works without it.
+- **U5 reverted:** no deliberate extra pedal in hard turns or breaks. Pedals fly the slip ball,
+  always. (Supersedes the goal-check Q6 answer.)
+- **U6:** yes: a slow break turns more gently.
+- **U7:** yes: use `LoGetVectorVelocity` if LV-0 confirms it matches the position deltas. User
+  test: DCS's velocity is 3D (sideways movement shows), most likely the 3D vector's length.
+
+## Slowing down (user, 2026-11-20, verbatim, on diagram 4's "1. speed gives: tilt back, trade speed for lift")
+
+> Also needs less collective so that load on rotor blades decreaes. Rotor blade load is what causes
+> both RPM drop and reatreating blade stall.
+> Slowing down is always pitch back and also less collective.
+
+So every deceleration (the "speed gives" step under limits, and any ordinary speed reduction) is
+pitch back plus less collective, never pitch back alone. Blade load drives both rotor-RPM droop
+and retreating-blade stall. Plan diagram 4 and "speed gives" amended.
+
+## Diagrams approved (user, 2026-11-20)
+
+Amended diagrams (after U1–U8 and the slowing-down note) shown as a throwaway artifact. User,
+verbatim: *"diagrams ok, proceed"*. U8 answered *"no floor"* (plan.md). On the SAU: *"The DCS mi-24
+PDF is the only source on the SAU we have. Not likely anything new there."* The user's own SAU
+description above is the reference.
+
+## LV-2 explore — breaks (2026-11-27)
+
+Inputs put to the user: the fourth re-fly's break note (*"Break turn starts fine, but then nose rises
+too much and bank smooths soon. Could fly breaks more agressively, it is an escape manouvre."*), the
+plan's E5 target (60–80° bank, ≤ 100 m height loss), and the G limits from
+`aircraft-layer/research/2026-11-27-mi24p-rotor-engine-limits.md` (1.8 G light / 1.5–1.6 G combat
+above 200 km/h). Shown: level-turn bank and 180° time by G (1.5 G → 48°, 1.8 G → 56°, 2.0 G → 60°,
+2.5 G → 66°; at 250 km/h a 180° takes 20 / 15 / 13 / 10 s), and that 70° bank at 1.8 G sinks
+~3.8 m/s² and spends 100 m in ~7 s. Questions: G pulled and for how long; what "more aggressive"
+means; what gives when it cannot be level; how a break ends.
+
+User, verbatim:
+
+> 1 - momentary overload accepted, I seem to go to about 2 G.
+>
+> 2 - with latest changes, roll-in is good, pull back is too much and causes too much nose up and
+> resulting violent correction oscillation. So, less and smoother pull back than currently. Should
+> not need much cyclic back, instead steep bank angle and some collective to get a fast turn rate.
+>
+> 3 - height gives first, as long as we're above 50 m AGL
+>
+> 4 - a break turn should be 90 degrees from the original heading. Or 180 in case of break away.
+> Therefore, just set desired heading as usual and fly to it. The difference of break turn is faster
+> turn rate, more aggressive manouvre to heading than normal turn.
+
+Reading, for the LV-2 amendment:
+
+- **G:** ~2 G momentarily in a break is accepted (above the 1.8 G reference); the reference limits
+  still bound ordinary flight.
+- **Shape:** roll-in already good. Less and smoother aft cyclic — the turn comes from steep bank plus
+  some collective, not from pulling the nose. The current pull drives nose-up and a violent
+  corrective oscillation.
+- **What gives:** height first, down to 50 m AGL. (Plan had "within 100 m of entry, never below 40 m
+  AGL" — the user's floor is 50 m and names no 100 m budget; the amendment must say which stands.)
+- **Height budget, settled (user, verbatim, 2026-11-27):** *"In a break turn, we should not lose
+  more than 100 m of altitude. The 50 m AGL is the safety floor below which we must not descend in a
+  break."* Both stand: ≤ 100 m loss from entry, and never below 50 m AGL (replaces the plan's 40 m).
+  The main loop's earlier reading ("50 m replaces both") was wrong.
+- **End:** a break is an ordinary heading goal — entry +90° (break), +180° (break away) — flown with
+  a faster turn rate and more aggressive capture than a normal turn. No separate end condition.
+- **Roll-out overshoot, settled (user, verbatim, 2026-11-27):** *"break turn: overshoot is
+  acceptable"* — the fix pass's ~5° (90° break) / ~7–10° (break away) single overshoot-and-settle
+  stands; the card still asks for hunting or more than one correction to be reported.
+
+## LV-3 explore (2026-11-27) — low speed and hover
+
+Questions asked (main loop): (1) slowing through 80 → 60 km/h, what do your feet react to — ball,
+nose movement, something else; lead or follow? Start the blend higher, or keep the ball loop and add
+a damper for yaw the bank does not explain? (2) heading change at speed 0 — how fast, how soft?
+(3) what a good stop from 150 to 0 looks like — nose-up, time, height? (4) drift at speed 0 with no
+fixed-spot hold — acceptable for this stage? Context given: the sixth re-fly's 60 km/h left-yaw
+runaway sits above the planned 25–50 km/h λ blend, where the plan keeps the pure forward law.
+
+Answers (user, verbatim, 2026-11-27):
+
+> 1 - nose moving sideways. Not the ball, but the yaw movement. I lead since I know more right pedal
+> will be required. Start the blend higher. Would be a good idea to have some of that yaw based
+> pedal in all flight, that's damped yaw oscillation that happens even when flying the ball.
+>
+> 2 - In hover, move calmly. Softer is better. But still not awfully slow, 45 degree turn can take
+> some seconds, but not more than 10 s. Let's start by offsetting the pedals no more than 30% of
+> pedal axis from the value where hover is stable.
+>
+> 3 - hold altitude, yes. Down to 80 km/h as implemented now. Below that, more gentle movements.
+> It's not the pitch/bank angles themselves but how fast they change. Same for collective and
+> pedals. While fast response may be needed to correct and stabilize, flight state changes should
+> be more gradual than in fast flight. When changing collective pedals must also lead at the same
+> time. In transitional lift and slower the need for collective and right pedal increases, but this
+> can be done with the control law from vertical speed and yaw. In ground effect, very low AGL,
+> rotor creates more lift, so less collective is needed. Again, control law can handle from
+> telemetry data.
+>
+> 4 - this is acceptable
+
+Reading, for the LV-3 amendment (main loop; each point to be confirmed where marked):
+
+- **Yaw cue is nose movement, not the ball.** The pilot's feet answer the yaw *rate*. So:
+  - **A yaw-rate damper in all flight**, on yaw the bank does not explain (`ψ̇` minus the
+    coordinated-turn rate), alongside the ball loop. It damps the yaw oscillation seen "even when
+    flying the ball". **Departs from plan F / finding 2** ("never a heading loop in forward
+    flight"): a rate damper holds no heading, so the finding's reason (bank owns heading in forward
+    flight) still stands; recorded as a deliberate change, not a reversal.
+  - **The blend starts higher.** The user's own boundary in answer 3 is 80 km/h ("down to 80 km/h
+    as implemented now"), so the reading is a λ blend from 80 down to 25 km/h (was 50 → 25). The
+    60 km/h runaway then falls inside the blend.
+  - **The pedal leads the collective, at the same moment** (answers 1 and 3). The existing
+    collective-rate → pedal feed-forward (`k_pedal_from_collective_rate`) is that lead; the
+    growing right-pedal need in transitional lift and below is left to the feedback loops (yaw rate,
+    ball), per *"this can be done with the control law from vertical speed and yaw"* — no
+    speed-scheduled pedal trim.
+- **Hover heading change:** calm and soft, a 45° turn in no more than 10 s (≥ 4.5 °/s on average;
+  a soft S-curve peaks higher). **Pedal authority: at most 30 % of the pedal axis away from the
+  pedal value where the hover is stable** — a deflection bound around the learnt hover trim, not an
+  absolute limit. *To confirm: 30 % of full stop-to-stop travel, or 30 % of centre-to-stop
+  (`±0.3` in the command domain, −1…+1)?*
+- **Below 80 km/h, slower rates of change, not smaller angles.** Above 80 km/h the current
+  behaviour stands. Below it, the rate at which pitch, bank, collective and pedal *targets* change
+  for a commanded change of flight state is lowered; the stabilising feedback may still act fast.
+  In the law's terms: the shapers' rate/accel caps (and output rate limits for goal-driven moves)
+  scale down below 80 km/h; the inner loops are not slowed. Height is held through the stop.
+- **Transitional lift and ground effect need no model.** More collective and right pedal at low
+  speed, less collective in ground effect — both left to the integrators on vertical acceleration
+  and yaw, from telemetry (consistent with "feedback, not a model", 2026-10-26).
+- **Drift at speed 0 accepted** for this stage; fixed-spot hold stays in BL-16 "Later — mode 1
+  hover".
+
+**Reading confirmed (user, verbatim, 2026-11-27):** *"looks good, go ahead. +-0.3 for the pedals,
+we'll refine after testing if necessary"* — so: λ blend 80 → 25 km/h; a yaw-rate damper on
+unexplained yaw at all speeds alongside the ball loop; pedal lead from the existing collective-rate
+feed-forward, low-speed pedal need left to feedback; hover pedal bounded to **±0.3 in the command
+domain (−1…+1) around the learnt hover-stable pedal value** (the existing absolute limits, right
++0.5, still apply on top); first cut, to be refined from the card.
+
+## M4 SAU explore (2026-11-28)
+
+Main loop opened with what was already on file (the 2026-11-20 "SAU in mode 1" section above, the
+2026-10-26 addendum in `plans/flight-control/explore-notes.md`, M0-H unflown, the hand-back
+sequence `controls-to-player.md` already built), a mock 90° turn with trim held through the change,
+and five questions: (1) what the SAU should change in the cockpit when Petrovich flies; (2) take
+with the channels as the player left them?; (3) trim held through a sustained turn, or trimmed in
+the bank?; (4) does pedal movement release heading hold without the microswitch, given LV-3's yaw
+damper moves the pedals constantly?; (5) lean on the SAU at hover?
+
+Answers (user, verbatim, 2026-11-28):
+
+> - " Trim: pressing trim stops the SAU holding while pressed, and on release it holds whatever
+>   attitude or heading the aircraft has at that moment." -> Cyclic trim affects aircraft pitch and
+>   bank channels, *not* heading channel. Pedal microswitch affects heading channel. On cyclic trim
+>   release, SAU stabilizes (stabilize != hold, aerodynamics or cyclic movement overpowers SAU)
+>   aircraft pitch and bank, not heading. On release of pedal microswitch SAU stabilizes current
+>   heading. Each appropriate SAU channel must be ON, otherwise there is no stabilization of that
+>   pitch/bank/heading.
+>
+> - "whether the SAU fights Petrovich's control writes" -> most likely yes. SAU fight Players
+>   inputs too. Not by much, it will allow control movement to affect aircraft, but it stabilizes
+>   the movements. SAU really is a stabilizer, not a full control autopilot.
+>
+> 1 - SAU adds a bit of stabilization that we don't then need to build in the control law.
+> Alternative solution: when Petrovich has controls, turn off all SAU channels (not B) and when
+> Player is handed conrols back, turn SAU channels back on.
+> 2 - I normally fly with SAU on. On take, Petrovich can decide what SAU to use/not use. Do not
+> assume any channel state set by Player.
+> 3 - I stabilize pitch and bank and release trim -> SAU keeps the attitude stable. (Heading
+> channel must be OFF or pedals microswitch pressed while turning.)
+> 4 - I need to press the microswitch button (key 'Y' by default, I've mapped it to joystick
+> button). It needs to be pressed for a moment while the SAU adjust, 1 s is enough. SAU heading
+> hold might actually achieve that yaw dampening for us.
+> 5 - There's hover mode in SAU, but holding 'well' is not certain at all.
+>
+> All this kinda leans towards option: not using SAU, since we have calculation based control law,
+> not human moving stick.
+
+Reading (main loop):
+
+- **Corrections to the 2026-11-20 model:** cyclic trim re-references **pitch and bank only**;
+  the pedal microswitch re-references **heading only** (pressed ~1 s, not by pedal movement). The
+  SAU **stabilises, it does not hold** — aerodynamics or control movement overpower it. A channel
+  stabilises nothing unless it is ON.
+- **It fights control inputs, mildly** — the player's and, most likely, Petrovich's (M0-H's first
+  question, answered from experience rather than a probe).
+- **Direction, leaning: do not use the SAU in mode 1.** The law is computed, not a hand on a
+  stick; the SAU's stabilisation duplicates what the law already does and mildly fights it. So:
+  on take, switch **H, K, T OFF** (B stays ON); on hand-back, H, K, T ON (already built,
+  `controls-to-player.md`). Never assume the channel state the player left.
+- **Consequence for the LV cards:** the "switch SAU H, K, T off before every take" step becomes
+  Petrovich's job once built.
+- **Open, main loop's own concern, not the user's:** mode 2 (parked) flies through ED's AI, which
+  is linked to the SAU device (`aircraft-layer/research/2026-10-31-mi24p-park-controls-ai-pilot.md`
+  §2/§4, path (a) unresolved). The switch-off must apply to a **mode-1 take only**, including the
+  unpark mode 2 → mode 1 take, and never while ED's AI is flying.
+
+**Settled (user, verbatim, 2026-11-28):**
+
+> M4 SAU
+> 1 - yes, drop SAU usage from BL-16, build that handover SAU channels on/off as suggested.
+> 2 - ED AI does *not* use SAU. Let ED AI do whatever it does with SAU, it may or may not flip
+> switches. We're only concerned about Mode 1 and handing controls back to player from any mode.
+
+So M4 is: **on entering mode 1** (voice take or unpark m2 → m1), SAU **H, K, T OFF**, B ON; **on
+controls to the player from any mode**, H, K, T, B ON — already built (`controls-to-player.md`,
+`controls_to_player_edge` covers `taking`/`m1`/`m2` → `off`). No SAU action on mode 2 entry; the law
+never uses the SAU (no trim, no stage 2). The main loop's mode-2 concern above is answered: ED's AI
+does not use the SAU.
+
+**SAU switch timing (user, verbatim, 2026-11-28):** *"for the SAU channel on/off changes, do not
+wait between them, just turn all on right away. (referring to the general rule of 1 s between
+effector writes, this case is exception.)"* — applies to both the take-side (off) and hand-back
+(on) SAU rows; the ~1 s default spacing stays for every other sequence.
+
+## LV-3 diagram review corrections (user, verbatim, 2026-11-28)
+
+> "speed = ground speed along the nose pedal owns heading, never bank" -> not "never bank".
+> Countering cross wind requires bank. Sideways hover translate requires bank. Do not bank to turn
+> to heading, use pedals, that is true.
+> "pedal within +-0.3 of hover pedal" -> applies to commanded heading change. To maintain current
+> heading in hover, any pedal settingn is allowed.
+
+Carried into `plan.md` LV-3 sections C and E ("Corrected 2026-11-28").
+
+## M3 terrain floor explore (2026-11-28)
+
+**What was found first (main loop):** the AGL hold already follows the ground directly below (goal is
+AGL, so rising ground lowers measured AGL and the law climbs), but nothing looks ahead. A spoken AGL
+height is clamped at 40 m in body-layer (`flight_control.py` `FLOOR_AGL_M`). A barometric goal has no
+floor outside a break (converted to AGL every frame, `flight_control.lua` ~L1104). The break floor is
+50 m / ≤100 m loss (Decision 29 / LV-2 D). `LoGetRadarAltimeter` = `LoGetAltitudeAboveGroundLevel`
+within 0.4 m over open ground (M0-A, `aircraft-layer/research/2026-11-18-bl16-m0-flight-axes-findings.md`);
+forest/town never flown. `max_climb_vs_mps` 5.0 clamps the reference vertical speed both ways
+(`flight_control.lua` L1133). Worked table shown: climb needed = speed × slope ahead; at 200 km/h a
+10 % slope already needs 5.6 m/s. Old plan M3 (`plans/flight-control/plan.md` L3045) used only the
+AGL trend × 5 s look-ahead.
+
+`Export.LoGetAltitude` (always available) and `Export.LoGetHeightWithObjects` appear in
+`aircraft-layer/research/reference/Sim_ControlAPI.md` L550–557 — signature and semantics unverified.
+
+**User, verbatim:**
+
+> - Allow player to command any altitude and then accept it.
+> - the 40 m floor is especially for barometric mode, we don't want to fly to terrain
+> - for radar alt, use the telemetry AGL
+> - climb limit: no number limit, limit comes from available power. Fly the lift vector.
+>
+> 1 - climb early. Slow down a bit if necessary so that we can climb faster.
+>
+> 2 - yes, Petrovich should poll the terrain elevation ahead. Let's say 1 km ahead in 200 m steps.
+> Even better, poll a rectangular shaped grid:1 km ahead of aircraft, 200 m to both sides. Slow poll
+> rate is ok here.
+>
+> 3 - with what I said above, the 5 m/s limit is scrapped. But there's still aircraft limits to how
+> fast we can climb. Speed gives first. The helicopter at full speed does not climb well, slowing
+> down and pulling back on cyclic creates more lift. No need to say anything.
+>
+> 4 - 40 m from bare ground. My 40 m floor includes tree avoidance.
+>
+> 5 - one floor is better, use 50 m
+
+**Readings (main loop, to confirm where marked):**
+
+- The spoken-height clamp goes: "height 20" AGL is accepted and flown at 20 m.
+- One terrain floor, **50 m above bare ground**, replacing both 40 m (`FLOOR_AGL_M`/`floor_agl_m`) and
+  the break's separate 50 m. It exists chiefly so a barometric hold never flies into terrain.
+- AGL source unchanged: telemetry AGL (`LoGetAltitudeAboveGroundLevel`, = "radar" read).
+- Terrain ahead: a grid 1 km ahead × ±200 m, 200 m steps (5 rows × 3 columns = 15 points, or 18 with
+  a row at 0 m), polled slowly. Climb early against the highest point ahead.
+- No numeric climb-rate cap; the limit is available power (the existing RPM/collective guards). When
+  the climb does not fit, **speed gives first** — slow down and pull back to climb harder. **No
+  callout** — this withdraws the old plan's settled "Climbing for terrain." (E7) line. *(to confirm)*
+- Open: does the floor/look-ahead also bound a **low AGL goal** (e.g. "height 20" over rising ground
+  — fly 20 m over the terrain ahead, or floor at 50)? Does the cap removal cover **descent** too?
+
+**Follow-up, user verbatim (2026-11-28):**
+
+> 1 - use the floor for normal flight as floor, but if player explicitly commands lower altitude it
+> is allowed.
+>
+> 2 - there is separate rules about slow speed descent, I believe. At faster speeds there is no
+> descent rate limit.
+>
+> 3 - drop all call-outs, the player can see the terrain just as well
+>
+> - terrain polling: up to 1 km (configurable) AND no further than atmospheric visibility (ie fog)
+>
+> 4 - for simplicity use boresight as ahead
+
+**Settled readings:**
+
+- **Floor:** 50 m above bare ground in normal flight, for every goal (barometric hold, default hold at
+  take, seeds). An **explicitly commanded** lower AGL height lowers it to that height — effective
+  floor = min(50 m, explicit AGL goal). The terrain look-ahead protects the effective floor.
+- **Vertical speed:** `max_climb_vs_mps` scrapped both ways. The slow-speed descent rule that exists
+  is Decision 31's VRS guard (`vrs_ias_threshold_kmh` 50, `vrs_max_descent_mps` 4.0) — kept as is.
+- **Callouts:** none. The old plan's "Climbing for terrain." (E7) is withdrawn.
+- **Look-ahead:** along the **nose (boresight)**, grid ±200 m × up to 1 km (configurable), 200 m
+  steps, slow poll, **clipped to atmospheric visibility (fog)**. No weather/visibility input exists in
+  the code today (`body-layer/src/perception/visibility.py` L120 says so) — needs recon.
+- **When the climb does not fit:** speed gives first (slow down, cyclic back), commanded speed
+  resumes after. No numeric climb cap; available power is the limit.
+
+**Goal-check questions (alignment.md, M3 section), user verbatim (2026-11-28):**
+
+> 1 - option A
+> 2 - yes
+> 3 - maintain current altitude
+> 4 - ease down
+> 5 - there's a backlog item for effects of weather on perception. Tie this to that item. Defer
+> until weather stuff is figured out.
+> 6 - using the naked eye perception at light levels logic that was added to main, when it is dark
+> outside, terrain is invisible. NVG is there for that reason, it allows for terrain avoidance at
+> night. -> let's simplify: use the same polling regardless of light level. A pilot would use NVGs at
+> night to see terrain. We'll just do the polling.
+
+**Settled:**
+
+- **Q1 → A:** clear each grid point by the time he reaches it, with an early start (climb needed ≈
+  speed × slope), not "climb now for the highest point within 1 km". A hill he is not moving toward
+  does not lift him; a hover behind a ridge stays behind it.
+- **Q2 → yes:** "hold altitude" below 50 m and a relative "descend <n>" ending below 50 m count as
+  explicitly commanding that height (effective floor = that height).
+- **Q3 → keep current height:** a take below 50 m with no height spoken holds the current AGL (it
+  counts as the explicit height), no pop-up to 50 m.
+- **Q4 → ease down** over a crest at cruise, not straight down the far slope.
+- **Q5 → fog clipping deferred to `[[BL-B138]]`** (weather → perception). M3 polls the configured
+  range (1 km default) regardless of weather; BL-B138 adds the fog clip when weather is figured out.
+  Recon: `world.weather.getFogVisibilityDistance()` is readable via the Hook `"mission"` bridge
+  (`aircraft-layer/research/2026-11-28-bl16-m3-terrain-ahead-and-visibility.md`).
+- **Q6 → same polling regardless of light level** (the pilot would use NVG at night).
+- **Applied without objection (main loop):** barometric goal always floored at 50 m; floor and
+  look-ahead are mode 1 only; a low height commanded in mode 2 carries through the unpark take.
+- **Open (user's Windows grep):** whether `LoGetAltitude(x, z)` returns bare terrain height at a
+  point — decides grid in Export.lua (preferred) vs body-layer via the BL-B111 `probe_points` Hook.
+
+**Poll rate, user verbatim (2026-11-28):** *"Even if I fly at 200 km/h, it takes a couple of seconds
+to travel 200m. Elevation polling can be 1 Hz or even 0.5 Hz."* (200 km/h = 55.6 m/s → 200 m in
+3.6 s.) So the routing latency of the proven `land.getHeight` route (Hook → collector → body-layer →
+goal message → Lua, ~1–2 s) is acceptable; the `LoGetAltitude` grep is no longer blocking. Prior
+evidence: `land.getHeight` flown via the Hook bridge, 1.3 µs/point warm, 9.2 µs cold peak
+(`aircraft-layer/research/2026-10-05-elevation-cost-probe-results.md`); `LoGetAltitude` never used
+in this repo.
+
+**M3 diagram review, user verbatim (2026-11-28):** *"U20, put it at most 10. Slow speed limits
+apply. U22 - if we do not get climb rate at current speed, then change speed. Others as recommended.
+I'll update the deploy script."* Carried into `plan.md`, M3 "Decisions" ("Answered 2026-11-28").
+
+**U19 revised after M3 was built, user verbatim (2026-11-28, before any M3 flight):** *"About climb
+in normal flight. Trade speed for lift when necessary, but slowing to 100 km/h is overkill. Instead
+slow down enough to get lift, but speed delta should typically not exceed 50 km/h."* Same message:
+*"Do the efficiency clean ups."* Carried into `plan.md`, "M3 revision R1 (2026-11-28)".
+
+## LV-2 re-explore — what a break turn actually needs (user, verbatim, 2026-11-28)
+
+After the failed LV-2 break flight (`docs/acceptance/2026-11-28-sortie-feedback.md`: collective
+went full up chasing height at 60°+ bank, nose rose against full forward cyclic, 213 → 81 km/h):
+
+> # what a break turn actually needs
+>
+> When I fly it:
+> - start with bank, 30-60 degrees, increase pedal with bank
+> - nose down to about -10 degrees
+> - *less* collective, maybe 20-30% less
+>
+> From this follows
+> - steep bank turns aircraft fast
+> - coordinated turn
+> - nose low keeps speed up
+> - low collective unloads the rotor -> no RPM drop, no sudden slow down
+> - altitude drop is unavoidable. If there is no altitude to spare, fly a more normal turn, just
+>   command more turn rate.
+
+Main-loop reading: the break becomes an **attitude manoeuvre**, not trajectory tracking — bank,
+pitch and collective are set (bank 30–60°, pitch ≈ −10°, collective 20–30 % below entry), pedal
+keeps it coordinated, and height is *not* held: the vertical channel is released, which removes
+the sortie's root cause (collective chasing a sinking height reference). With no height to spare,
+the break degrades to an ordinary height-holding turn at a higher commanded turn rate.
+
+**Answers to the main loop's five follow-up questions (user, verbatim, 2026-11-28):**
+
+> Break
+>
+> 1 - let's settle for 30 degree bank for now
+> 2 - depend on speed. goal is to maintain speed
+> 3 - 20-30% of the collective travel. That's just my feeling of how much I pushed it down. On roll
+> out, restore to whatever is needed for level flight.
+> 4 - agreed.
+> 5 - more collective, slower turn. Not hitting the ground is priority.
+
+The questions, for reading the numbers: (1) what picks 30 vs 60° bank; (2) −10° pitch at every
+speed, or speed-dependent; (3) 20–30 % of what, and when the collective is restored; (4) keep the
+existing budgets (≤ 100 m lost, never below 50 m AGL) and fly the faster ordinary turn when they
+cannot cover a break; (5) what he does on reaching the floor mid-break.
+
+Main-loop reading:
+- **Bank 30°** (a profile value, "for now").
+- **Pitch is whatever holds entry speed** — the speed loop keeps its job; −10° is the user's
+  typical result, not a target.
+- **Collective: lowered by 20–30 % of lever travel at break entry** (first cut 25 %), held for the
+  turn; **on roll-out, back to the ordinary level-flight law**, which finds what is needed.
+- **Height is let go**, inside the existing budgets (≤ 100 m from entry, ≥ 50 m AGL); if they
+  cannot cover the break at entry, fly the ordinary height-holding turn at a higher turn rate.
+- **At the floor mid-break: collective comes back up and the turn slows** — ground clearance
+  outranks turn rate.
+
+**Goal check's six questions (`alignment.md`, "Goal check — 2026-11-28 — LV-2 rework"), user,
+verbatim (2026-11-28):** *"break questions: as recommended"*. So:
+1. After roll-out: **level at the height reached** (no climb back to the pre-break height).
+2. No height to spare: **level turn at 30° bank**, steeper than the ordinary 20° cap, height held.
+3. **The collective drop shrinks continuously as the height left to spend shrinks** — "no altitude
+   to spare → normal turn" and "more collective, slower turn" are the two ends of one rule.
+4. Slow entry (100–120 km/h): **about half the collective drop.**
+5. Pedal in the break: **ball centred** (coordinated turn), not the 2026-11-20 extra pedal.
+6. Break away: **30° for now**, decide after the flight.
+
+## Low-speed yaw authority explore (2026-11-28)
+
+Inputs already captured in `docs/acceptance/2026-11-28-sortie-feedback.md` (sorties 2–3, the user's
+answers on the pedal cap, the stops decision "2") and the two research notes of the same date
+(hand-flown trim; SPUU-52 probes). Goal check: `alignment.md`, "Goal check — 2026-11-28 — low-speed
+yaw authority" (CONCERNS, five questions).
+
+**The five questions, as put by the main loop, with its recommendations:**
+1. Sideways slide at low forward speed: count it as slow, so hover yaw handling stays on (λ by forward
+   speed only; sideways translate at hover still counts as slow)? *Rec: yes.*
+2. Build "speed up when there's no height" now, as one mechanism with the deferred U17 "accelerate
+   out of it", limited to ~60 km/h with the terrain floor and look-ahead in force? *Rec: yes.*
+3. A hot/high check of the stops-off ceiling? *Rec: no separate flight; he measures where the pedal
+   pins and corrects from it.*
+4. Hand-back near hover: stops back on only once the pedal is inside the stops-on cap? *Rec: yes.*
+5. Speech when he gives up height or speeds up against "speed 0"? *Rec: one short line.*
+
+**User, verbatim (2026-11-28):**
+
+> *1 - yes*
+> *2 - yes*
+> *3 - as recommended*
+> *4 - turn stops on regardless*
+> *5 - "unable to maintain hover"*
+
+So: (1) λ from forward speed only; (2) the speed-up fallback is built now, one mechanism with U17's
+"accelerate out of it"; (3) the ceiling is a profile value corrected live from the observed pin, no
+extra flight; (4) **the hand-back turns the stops on unconditionally**, as `controls-to-player.md`
+already does — the main loop's conditional rec is declined; (5) the line is **"Unable to maintain
+hover."** (fits the project's "unable" = action unavailable convention).
+
+## Floor fix and the acceleration caps (2026-11-28)
+
+Context: the established-sink floor fix (`plan.md`, "### LV-2 rework — established-sink floor
+fix"). The main loop put it to the user as: *"in any flight, Petrovich never asks for more than
+1 m/s² of extra upward acceleration. That's a comfort limit."* — proposing an emergency ceiling of
+5 m/s² (~1.5 G) only when the floor is at risk, plus U26.
+
+**User, verbatim (2026-11-28):**
+
+> *"in any flight, Petrovich never asks for more than 1 m/s² of extra upward acceleration. That's a
+> comfort limit." -> nope, remove that limit. Ask for *needed* acceleration/lift, in any direction
+> and in any situation.*
+> *1 - ok*
+> *2 - yes, accept*
+
+(1 = the emergency pull of about 1.5 G in any flight when the floor is at risk: ok. 2 = U26, accept
+the sub-metre residual and the physical-limit case: accept.)
+
+Existing caps the direction touches (`flight_profile.lua`): `alt_accel_cap_mps2` 1.0 (first cut,
+"owed by M0-E"); `speed_accel_cap_mps2` 1.9 (from the user's own 150→250 km/h in ~20 s, LV-1);
+`heading_accel_cap_deg_s2` 6.0 (first cut); the low-speed `schedule_gain_min` 0.3 multiplying all
+three (from the user's 2026-11-20 "gentlest at the low end", U1/U8); body-layer `MAX_ACCEL_MPS2`.
+Open: whether "any direction, any situation" lifts all of these or the vertical ones — being asked.
+
+**Asked (main loop):** (a) envelope only, everywhere — routine commands flown as hard as the
+aircraft allows; (b) *needed means needed* — routine commands keep a brisk, pilot-like profile
+(e.g. the user's 150→250 km/h in ~20 s); anything protecting the aircraft (floor, terrain, recovery,
+pedal ceiling) gets whatever acceleration it needs, in any direction, bounded only by the physical
+envelope; (c) something else. Also: the low-speed 0.3× scaling would stay for routine commands only
+under (b). Recommended (b).
+
+**User, verbatim (2026-11-28):** *"(b) Needed means needed <- this"*.
+
+So: the shaper caps (`alt_accel_cap_mps2`, `speed_accel_cap_mps2`, `heading_accel_cap_deg_s2`, the
+low-speed schedule) remain the *routine* profile; **every protective demand bypasses them** and is
+bounded only by the physical envelope guards (rotor RPM, blade stall, pedal ceiling, collective
+travel) — no separate "emergency" ceiling such as the floor fix's first-cut 5 m/s².
+
+## "What is actually needed" — after two upsets (user, verbatim, 2026-11-29)
+
+Context (`docs/acceptance/2026-11-29-sortie-feedback.md`): on flat terrain the terrain branch
+demanded 40–89 m/s of climb and, uncapped since (b) above, a one-frame 1458 m/s². That flipped
+collective full up then full down, in a right break and in an ordinary climb. Both ended out of
+control.
+
+> *"\"needed means needed\" still holds, but I believe there's a significant error on what is
+> actually needed.*
+>
+> *In the last flight, no terrain avoidance was needed. When terrain avoidance is needed, a more
+> pressing need is not to exceed aircraft limits or controllability. Sane values, always."*
+
+So (b) stands, and the need itself must be right:
+
+- **The need must be real.** No terrain ahead means no terrain demand. A goal altitude is not
+  terrain.
+- **Priority: aircraft limits and controllability first, then the protective need, then the
+  routine profile.** A protective demand may bypass the routine caps. It never bypasses what keeps
+  the aircraft within limits and controllable.
+- **"Sane values, always."** Every demand passed down the chain is physically plausible.
+  Physically plausible means a climb rate and acceleration the Mi-24P can actually produce, not
+  the raw ratio of an error to one frame's `dt`.
+
+## Ground avoidance is ground avoidance — U21 revised (user, verbatim, 2026-11-29)
+
+Mechanism found by the main loop:
+- **U21 made the commanded height part of the look-ahead.** U21 set `c = AGL goal`, so the
+  look-ahead target was each point ahead plus the commanded height.
+- **On flat ground that target is the goal itself.** With `tau_min` 1 s the demand became
+  (goal − height) / 1 s, for example 89 m/s.
+- **The cap had hidden it.** While capped this read as a normal climb. Uncapped since
+  `bd9a29b3`, the ordinary climb became a "protective" need.
+
+> *"How did this get built and through? This makes no sense. Ground avoidance is \*ground\*
+> avoidance. My commanded altitude is something different."*
+
+Asked (main loop): with the commanded height out of ground avoidance, what about "altitude 100" over
+rising ground (the U21 sag, ~67 m up a 10 % slope at 200 km/h)? (a) the altitude hold looks ahead
+too, climbing early for rising ground within its routine limits, and ground avoidance protects only
+the floor; (b) accept the sag; (c) something else. Recommended (a).
+
+**User, verbatim:** *"a"*
+
+So:
+- **Ground avoidance** (protective, uncapped but sane, ranked below aircraft limits and
+  controllability) uses `c = F_eff` only, from ground ahead.
+- **Terrain-following of an AGL goal** is part of the routine altitude hold. It uses the same grid,
+  `c = AGL goal`, and keeps the routine caps (`alt_accel_cap_mps2`, the schedule).
+- U21's "clear the commanded AGL height" is kept as a routine behaviour, no longer a protective one.
+
+## Pedal capped: speed first, then climb (user, verbatim, 2026-11-29)
+
+Context: the whole-plan check (`alignment.md`, "Whole-plan check — 2026-11-29") found that the
+low-speed yaw speed-up (section C, to 60 km/h) is not gated against `terrain_binding` /
+`floor_binding`. So "speed up" and "climb hard" could act together low over the ground.
+
+> *"in state where pedal is capped and therefore acceleration is needed, there can be no
+> significant climb before sufficient (50-60 km/h) forward speed is achieved. Commanding a climb
+> would add collective when right pedal is already capped leading into uncontrollable left yaw and
+> loss of control."*
+
+So, as an application of "aircraft limits and controllability first":
+
+- **While the right pedal is capped below ~50–60 km/h forward speed, controllability wins.** The
+  speed-up runs. No demand (terrain, floor, commanded climb, or recovery) may add significant
+  collective until that speed is reached.
+- **Climb comes after speed.** Once forward speed gives pedal authority back, the climb demand
+  resumes.
+- **Why:** more collective means more torque. With the right pedal already at its stop, the left
+  yaw cannot be held.
+
+**Follow-up, the speed-up trigger (2026-11-29).** The fix batch widened the speed-up (section C,
+`pedal_capped_low_speed`) to fire whenever the pedal is capped below 60 km/h at any height. The
+plan check flagged it. Asked: (a) keep the 2026-11-28 order, ease collective first (a slight sink)
+and speed up only when there is no height to spare (*"ease collective. That causes slight descent
+-> if there's no altitude to spare, then speeding up is the only option."*); or (b) speed up at any
+height, as built. Recommended (a).
+
+**User, verbatim:** *"a"*
+
+So the speed-up keeps its "no height to spare" condition. Either way there is no climb while the
+pedal is capped, and the collective rise is graded by the remaining pedal margin.
+
+## Pedal limit applies to climbs only; VRS by speed; SAU press-and-release (user, 2026-11-29)
+
+**Context:** sortie 3 (`docs/acceptance/2026-11-29-sortie-feedback.md`, "Sortie 3 — log
+analysis"). The pedal-margin grading built that day scaled **every** upward demand below 60 km/h,
+linearly from zero pedal. That included holding altitude, arresting a sink and floor protection.
+Result: a steady sink through the floor at 30 km/h (C1), and a commanded descent at 40–45 km/h
+that ran past 4 m/s into VRS. The main loop asked four questions:
+
+1. Should the pedal limit apply only to climbs (commanded climb, "move up"), with altitude hold,
+   sink arrest and floor protection keeping full collective, and a speed-up for translational
+   lift (even with height to spare) if the pedal is truly at the stop and altitude cannot be held?
+   Recommended yes.
+2. Should the climb limit bite only near the stop (e.g. within 0.1 of it), not linearly from zero?
+3. Is 4 m/s the right VRS descent limit at 40–45 km/h, or lower toward a hover?
+4. SAU: press, hold briefly, release, once per channel per take/hand-back, no repeats; hold 0.5 s
+   as the launch command does?
+
+**User, verbatim:**
+
+> *"1 - as recommended*
+> *2 - accepted*
+> *3 - 4 m/s should be safe down to 25 km/h, 2 m/s between 0-25 km/h. You can make it a gradual
+> transition.*
+> *4 - yes, that's good"*
+
+So:
+
+- **The pedal-margin limit applies to climbs only:** a commanded climb, and later "move up".
+  - Altitude hold, sink arrest, floor and terrain protection, and recovery keep full collective.
+  - If the pedal is at its stop and altitude cannot be held, Petrovich speeds up for translational
+    lift, at any height.
+- **The climb limit bites only near the stop,** within ~0.1 of the learned ceiling. It is not
+  linear from zero pedal.
+- **VRS descent limit by speed:** 4 m/s down to 25 km/h, 2 m/s from 25 km/h to 0, with a gradual
+  transition between them. Keyed on **airspeed** (user, verbatim, follow-up: *"vortex ring
+  protection on airspeed"*).
+- **SAU buttons:** press, hold 0.5 s, release. Once per channel per take and per hand-back; no
+  repeats.
+
+
+## Fly it like the pilot: break collective, collective coupling, yaw while slowing (2026-11-30)
+
+Sources: `docs/acceptance/2026-11-30-sortie-feedback.md`, sorties 6–9. Sortie 9 is a reference
+flight the user hand-flew to show the technique (user, verbatim: *"Reference logs of me hand
+flying"*, *"break turns left and right as I'd fly them"*).
+
+**What the aircraft does** (sortie 9, collective alone, stick and pedals held): raising the
+collective yaws the nose left at once, pitches it up (about three times as hard at 227 km/h as at
+150), and rolls left about 1 s later. Lowering it does the mirror image.
+
+**How the pilot flies it** (sortie 9):
+- **Break:** collective **lowered** at roll-in (by ~0.4–0.7 at ~225 km/h) and **held** through the
+  turn. The nose is allowed to drop ~8° and the sink to reach ~12 m/s. Collective goes back up on
+  roll-out. One slow pitch swing, no wobble.
+- **Any collective change at speed:** stick and pedal go in **with** it. About 0.3 forward stick
+  and 0.35 right pedal per unit collective up at ~210 km/h; the reverse coming down.
+
+**Yaw while slowing from 100 to 50 km/h**, the main loop's question and the user's answer,
+verbatim:
+
+> In the Mi-24P, when you slow from 100 to 50 km/h and the nose wants to go left, how do you fly
+> it? ->
+>
+> * a) Feed right pedal in together with the collective as you slow, before the nose moves. <- this
+>   preemptively
+> * b) Hold the nose on a point with your feet and correct as soon as it moves. <- this reactively to
+>   correct
+
+So both: a **feed-forward** (pedal with the collective, ahead of the drift) and a **feedback**
+(heading held with the feet when the nose moves anyway). Today's law has neither in that speed
+band: the ball-centring integrator plus a weak yaw-rate damper (`debug-2026-11-30-s7.md`, defect 2).
+
+**Main loop's proposals, put to the user with the reference reading (2026-11-30):**
+1. **Break:** lower the collective at roll-in (more at higher speed) and hold it. No chasing sink
+   while banked; the floor and the break height-loss budget still protect. Restore on roll-out.
+2. **Every collective move at speed:** stick forward and pedal right go in at the same moment,
+   sized from the reference (more stick at higher speed); the reverse coming down.
+3. **Slowing from 100 to 50 km/h:** pedal goes in with the collective (as 2), plus the feet hold
+   the nose on its heading.
+
+The user answered 3 explicitly (above). **All three confirmed**, user, verbatim (2026-11-30), quoting
+the three proposals back: *"Yes for this. I'll get you slow flight logs, me hand flying, in a
+moment."* The slow-flight reference (100 → 50 km/h and below) is still to come; until then item 3's
+numbers are extrapolated from the 240 → 220 km/h reference.
+
+### Break-turn answers and combat speed (user, verbatim, 2026-11-30)
+
+The three break questions (sortie-6 reading): what the pilot does with the collective in a hard
+break at 200+ km/h; whether the nose comes up when the collective is raised at that speed and is
+countered with forward stick; whether the wobble was up-and-down only or sideways too.
+
+> break turn questions:
+> 1 - collective: when I fly I lower it, leave it and then bring back when leveling off. If need
+> be, I may raise it during the break turn to avoid sinking too much, but I don't oscillate it.
+> 2 - yes
+> 3 - up and down, I was not really paying attention to sideways
+>
+> BTW, 200-250 km/h range is normal in combat flight.
+
+What this settles or adds:
+- **Break collective:** confirms set-and-hold. New: **a raise during the turn is allowed when the
+  sink is too much, but the collective never oscillates.** A mid-break correction is one-way (up),
+  not a loop that can lower it again before roll-out.
+- **Collective → nose-up, countered with forward stick:** confirmed (item 2).
+- **Wobble:** seen as pitch. Sideways not observed either way.
+- **200–250 km/h is the normal combat band.** Breaks, collective feed-forwards and their tests
+  should be sized and checked across that band, not only at ~210–225 km/h.

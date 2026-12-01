@@ -132,6 +132,25 @@ local AI_PILOT_ALT_TOLERANCE_M = 20.0
 -- band is the only lever available.
 local AI_PILOT_GOAL_ALT_EXACT_TOLERANCE_M = 0.5
 
+-- ``BL-B139`` (`docs/acceptance/2026-11-27-mode2-recovery-feedback.md`):
+-- ED's AI pilot only reacts to a *change* of its displayed set altitude/
+-- speed -- a recovery whose target already equals what the overlay shows
+-- would otherwise settle with zero presses and never wake it up. While a
+-- goal message carries `.wake` (set only for a recovery, body-layer's
+-- own `ParkedFlightState.align_phase == "recovering"`), the altitude/
+-- speed goal ticks below force one step away from the target before
+-- letting the ordinary hold-and-poll/tap loop converge it right back --
+-- "step down a bit, then back," never more than that. This is the
+-- longest either direction is forced before the ticks below try the
+-- opposite one (altitude's own continuous hold only -- the speed tap is
+-- always exactly one tap, bounded by construction, see `ai_pilot_goal_
+-- tick_speed`'s own comment): long enough that a few ticks' worth of
+-- climb/descend rate clears `AI_PILOT_GOAL_ALT_EXACT_TOLERANCE_M`, short
+-- enough that a genuinely stuck wheel (the lower/upper stop) is retried
+-- the other way within a couple of seconds rather than holding one
+-- button open indefinitely.
+local AI_PILOT_WAKE_KICK_TIMEOUT_S = 1.5
+
 -- Delay from the park-rising edge to the blind reference-toggle press
 -- (pilot, verbatim: "I'd put a half second delay there").
 local AI_PILOT_REFERENCE_TOGGLE_DELAY_S = 0.5
@@ -166,6 +185,20 @@ local AI_PILOT_SEAT_CHANGE_SETTLE_S = 0.5
 -- open again ~17 ms after the re-toggle, so this is generous margin, not
 -- a tight bound.
 local MODE_READ_SETTLE_S = 1.0
+
+-- BL-16 Stage 3 (`plans/flight-desired-state/plan.md`, section 4's
+-- "align" row, U6 answered 2026-11-20: *"overlay updates in a few
+-- frames. Anyhow, take whatever value the overlay has."*) -- the delay
+-- between the align press and reading the overlay's own course back
+-- into `desired.heading_deg`, so an unpark shortly after an align
+-- already carries the aligned heading (Stage 3's own unpark-carry
+-- reads `desired` verbatim; nothing else updates it for this press).
+-- The user's own answer names "a few frames", not `MODE_READ_SETTLE_S`
+-- (that 1.0 s figure is the *menu-closed* settle, a different read);
+-- this project has no per-frame clock available outside DCS itself, so
+-- a short sim-time margin stands in -- 0.1 s is 2-6 frames at this
+-- aircraft's usual 20-60 fps range, comfortably inside "a few".
+local ALIGN_READ_DELAY_S = 0.1
 
 -- A real press/release pulse (not a same-frame tap) for a centre press
 -- issued while the command menu is open -- measured live (P0-5 re-fly):
@@ -335,6 +368,10 @@ local ai_wheel_goal_pending_cmd = nil
 local ai_wheel_cbtm_pending_release_t = nil
 local ai_wheel_cbtm_pending_cmd = nil
 
+-- BL-16 Stage 3 -- the align press's own deferred overlay-course read
+-- (`ALIGN_READ_DELAY_S`'s own deadline, `nil` when nothing is pending).
+local ai_wheel_align_read_at_t = nil
+
 -- Takeover sub-sequence state (plan's own "Co-moving Fields" table,
 -- Stage P1 revision), grouped into **one** table rather than one local
 -- per field -- a deliberate, flagged departure from this project's own
@@ -431,6 +468,19 @@ local ai_pilot_takeover = {
 -- mode-cycle (into `HVRT`) previously had no bound at all, so it is kept
 -- separate rather than sharing the FLT/HVR pair, since both ticks run
 -- every overlay tick and must count their own attempts independently.
+--
+-- ``BL-B139``'s own wake-kick fields, same table rather than a third
+-- one (they only ever matter alongside `.param`/`.goal_seq`): `.wake`
+-- mirrors body-layer's own flag, sticky like `.param` (not a one-shot).
+-- `.wake_done_seq`: the `.goal_seq` the kick has already run (or been
+-- judged unnecessary) for -- `nil` until the first tick of a fresh
+-- `.goal_seq` decides either way. `.wake_kick_dir`: the direction
+-- currently being forced away from the target (`AI_WHEEL_DOWN`/`_UP`),
+-- `nil` while not kicking. `.wake_kick_started_t`: the model time the
+-- *current* forced direction began, for `AI_PILOT_WAKE_KICK_TIMEOUT_S`.
+-- `.wake_kick_tried_up`: whether the down-then-up fallback has already
+-- spent its one retry this `.goal_seq`, so a wheel stuck at both ends
+-- gives up rather than flip-flopping forever.
 local ai_pilot_goal = {
     param = nil,
     heading_target_deg = nil,
@@ -448,6 +498,11 @@ local ai_pilot_goal = {
     hvrt_direction = nil,
     hvrt_hold_cmd = nil,
     hvrt_started_t = nil,
+    wake = false,
+    wake_done_seq = nil,
+    wake_kick_dir = nil,
+    wake_kick_started_t = nil,
+    wake_kick_tried_up = false,
 }
 
 -- Stage P3+P4's own co-moving state -- the CBTM one-shot channel
@@ -979,6 +1034,94 @@ local function ai_pilot_goal_tick_heading(t)
     end
 end
 
+-- ``BL-B139``'s own altitude kick decision -- a continuous hold, so
+-- the same forced direction is simply re-returned every tick the kick
+-- is open (the caller's own `hold_cmd ~= dir` check keeps it open
+-- without flicker); `AI_PILOT_WAKE_KICK_TIMEOUT_S` of holding one way
+-- is what "steps the value" far enough to clear `AI_PILOT_GOAL_ALT_
+-- EXACT_TOLERANCE_M`. Returns the direction to hold *instead of*
+-- `ordinary_dir` this tick, or `nil` to use `ordinary_dir` unchanged --
+-- `nil` covers both "no wake requested/already done" and "the kick (or
+-- a real mismatch) has just been confirmed, hand off to the ordinary
+-- correction converging back to the exact target."
+local function ai_pilot_wake_kick_direction_hold(t, ordinary_dir)
+    if not ai_pilot_goal.wake or ai_pilot_goal.wake_done_seq == ai_pilot_goal.goal_seq then
+        return nil
+    end
+    if ordinary_dir ~= nil then
+        -- Off target already -- either the kick just took effect, or
+        -- this was never a "already at target" case to begin with.
+        -- Either way, wake is achieved and the ordinary hold-and-poll
+        -- loop below takes it the rest of the way.
+        ai_pilot_goal.wake_done_seq = ai_pilot_goal.goal_seq
+        ai_pilot_goal.wake_kick_dir = nil
+        ai_pilot_goal.wake_kick_tried_up = false
+        return nil
+    end
+    if ai_pilot_goal.wake_kick_dir == nil then
+        ai_pilot_goal.wake_kick_dir = AI_WHEEL_DOWN
+        ai_pilot_goal.wake_kick_started_t = t
+    elseif t - ai_pilot_goal.wake_kick_started_t >= AI_PILOT_WAKE_KICK_TIMEOUT_S then
+        if not ai_pilot_goal.wake_kick_tried_up then
+            -- Holding down for the full timeout produced no detectable
+            -- change -- the wheel's own lower stop. Try up instead.
+            ai_pilot_goal.wake_kick_dir = AI_WHEEL_UP
+            ai_pilot_goal.wake_kick_tried_up = true
+            ai_pilot_goal.wake_kick_started_t = t
+        else
+            -- Both directions tried, neither moved the display -- give
+            -- up rather than hold a button open forever (same "never
+            -- stall forever" posture as `MODE_BLOCKED_RETRY_S`).
+            ai_pilot_goal.wake_done_seq = ai_pilot_goal.goal_seq
+            ai_pilot_goal.wake_kick_dir = nil
+            ai_pilot_goal.wake_kick_tried_up = false
+            return nil
+        end
+    end
+    return ai_pilot_goal.wake_kick_dir
+end
+
+-- ``BL-B139``'s own speed kick decision -- the speed goal tick is a
+-- single tap per tick, never a hold (see `ai_pilot_goal_tick_speed`'s
+-- own comment), so a kick must tap **exactly once** per forced
+-- direction and then wait for the next readback rather than re-tapping
+-- every tick, which would walk the ladder more steps than "one press
+-- down, then back" asks for. Returns a direction to tap *this* tick,
+-- the string `"wait"` to take no action while a just-issued tap's
+-- readback is still pending, or `nil` to use `ordinary_dir` unchanged.
+local function ai_pilot_wake_kick_direction_tap(t, ordinary_dir)
+    if not ai_pilot_goal.wake or ai_pilot_goal.wake_done_seq == ai_pilot_goal.goal_seq then
+        return nil
+    end
+    if ordinary_dir ~= nil then
+        ai_pilot_goal.wake_done_seq = ai_pilot_goal.goal_seq
+        ai_pilot_goal.wake_kick_dir = nil
+        ai_pilot_goal.wake_kick_tried_up = false
+        return nil
+    end
+    if ai_pilot_goal.wake_kick_dir == nil then
+        ai_pilot_goal.wake_kick_dir = AI_WHEEL_DOWN
+        ai_pilot_goal.wake_kick_started_t = t
+        return AI_WHEEL_DOWN
+    end
+    if t - ai_pilot_goal.wake_kick_started_t >= AI_PILOT_WAKE_KICK_TIMEOUT_S then
+        if not ai_pilot_goal.wake_kick_tried_up then
+            -- The down tap produced no detectable step -- the ladder's
+            -- own lower rung. Try one tap up instead.
+            ai_pilot_goal.wake_kick_dir = AI_WHEEL_UP
+            ai_pilot_goal.wake_kick_tried_up = true
+            ai_pilot_goal.wake_kick_started_t = t
+            return AI_WHEEL_UP
+        end
+        -- Neither direction produced a detectable step -- give up.
+        ai_pilot_goal.wake_done_seq = ai_pilot_goal.goal_seq
+        ai_pilot_goal.wake_kick_dir = nil
+        ai_pilot_goal.wake_kick_tried_up = false
+        return nil
+    end
+    return "wait"
+end
+
 -- Stage P2a: the altitude goal's own tick. Reuses `ai_pilot_correction_
 -- direction` for the hold-and-poll direction (identical "good enough"
 -- semantics to the takeover correction, plan: "reusing Stage P1's own
@@ -1006,6 +1149,15 @@ local function ai_pilot_goal_tick_altitude(t)
     local held_m = ai_pilot_parse_altitude_text(ai_pilot_alt_text)
     local dir = ai_pilot_correction_direction(
         held_m, ai_pilot_goal.altitude_target_m, AI_PILOT_GOAL_ALT_EXACT_TOLERANCE_M)
+    -- ``BL-B139``: while recovering, a value that already matches the
+    -- target needs a forced kick instead of settling silently -- see
+    -- `ai_pilot_wake_kick_direction_hold`'s own comment. `nil` back
+    -- means "use `dir` as computed above" (no wake requested, already
+    -- done, or the kick/mismatch just got picked up this tick).
+    local kick_dir = ai_pilot_wake_kick_direction_hold(t, dir)
+    if kick_dir ~= nil then
+        dir = kick_dir
+    end
     if dir == nil then
         ai_pilot_goal_release_hold()
         ai_pilot_goal.progress = "settled"
@@ -1024,6 +1176,19 @@ end
 local function ai_pilot_goal_tick_speed(t)
     local dir = ai_pilot_goal_speed_tap_direction(
         ai_pilot_speed_text, ai_pilot_goal.speed_target_kmh)
+    -- ``BL-B139``: same reasoning as the altitude tick above, but a
+    -- single discrete tap per forced direction (`ai_pilot_wake_kick_
+    -- direction_tap`'s own comment) -- `"wait"` means a just-issued
+    -- tap's readback has not arrived yet, so no tap this tick, but
+    -- still "pressing," not settled.
+    local kick_dir = ai_pilot_wake_kick_direction_tap(t, dir)
+    if kick_dir == "wait" then
+        ai_pilot_goal.progress = "pressing"
+        return
+    end
+    if kick_dir ~= nil then
+        dir = kick_dir
+    end
     if dir == nil then
         ai_pilot_goal.progress = "settled"
         return
@@ -1268,6 +1433,12 @@ local function ai_pilot_cbtm_tick(t)
         ai_pilot_tap30(AI_WHEEL_UP)
         ai_pilot_last_press = "cbtm_align"
         ai_pilot_cbtm_finish()
+        -- BL-16 Stage 3 -- schedule the delayed overlay-course read
+        -- into `desired.heading_deg` (module docstring, `ALIGN_READ_
+        -- DELAY_S`). A later align press (or anything else) simply
+        -- overwrites this deadline -- only the most recent align's own
+        -- read ever lands.
+        ai_wheel_align_read_at_t = t + ALIGN_READ_DELAY_S
         return
     end
 
@@ -1627,6 +1798,21 @@ end
 -- (plan's own note) and needs no such reconciliation: Stage P2b's own
 -- tick already opens/redirects/releases purely from reading the field's
 -- current value each tick, never from an edge detected here.
+
+-- ``BL-B139``'s own bool parse -- `extract_json_string_field`/`_number_
+-- field` (`core.lua`) have no boolean sibling; mirrors `flight_control.
+-- lua`'s own local copy of the same helper (kept local there too, not
+-- promoted to `_G`) rather than inventing a third shape.
+local function extract_json_bool_field(json_text, field_name)
+    if json_text:match("\"" .. field_name .. "\"%s*:%s*true") then
+        return true
+    end
+    if json_text:match("\"" .. field_name .. "\"%s*:%s*false") then
+        return false
+    end
+    return nil
+end
+
 local function handle_ai_pilot_goal_command(data, t)
     local goal_seq = extract_json_number_field(data, "goal_seq")
     if goal_seq == nil then
@@ -1639,6 +1825,14 @@ local function handle_ai_pilot_goal_command(data, t)
     local altitude_target_ref = extract_json_string_field(data, "altitude_target_ref")
     local speed_target_kmh = extract_json_number_field(data, "speed_target_kmh")
     local hvrt_direction = extract_json_string_field(data, "hvrt_direction")
+    -- ``BL-B139``'s own sticky flag -- absent (`nil`, an older body-
+    -- layer or a message that never set it) reads as `false`, same
+    -- "missing means the old behaviour" posture every additive field on
+    -- this channel already takes.
+    local wake = extract_json_bool_field(data, "wake")
+    if wake == nil then
+        wake = false
+    end
     -- `hvrt_step` is a **one-shot trigger**, not sticky state like every
     -- other field here (Stage P2b's own task list, not in the plan's
     -- "wire shape" section -- see `CommandSender.send_ai_pilot_goal`'s
@@ -1665,15 +1859,30 @@ local function handle_ai_pilot_goal_command(data, t)
         ai_pilot_goal.mode_cycle_attempts = 0
         ai_pilot_goal.mode_blocked_since_t = nil
         ai_pilot_goal.toggling_reference = false
+        -- ``BL-B139``: a wake kick in progress for the *previous*
+        -- param must not bleed into the new one -- same reasoning as
+        -- the three resets above, extended to the wake-kick fields.
+        ai_pilot_goal.wake_kick_dir = nil
+        ai_pilot_goal.wake_kick_started_t = nil
+        ai_pilot_goal.wake_kick_tried_up = false
     end
 
     ai_pilot_goal.goal_seq = goal_seq
     ai_pilot_goal.param = param
+    ai_pilot_goal.wake = wake
     ai_pilot_goal.heading_target_deg = heading_target_deg
     ai_pilot_goal.altitude_target_m = altitude_target_m
     ai_pilot_goal.altitude_target_ref = altitude_target_ref
     ai_pilot_goal.speed_target_kmh = speed_target_kmh
     ai_pilot_goal.hvrt_direction = hvrt_direction
+
+    -- BL-16 Stage 3 (`plans/flight-desired-state/plan.md`) -- this
+    -- channel no longer mirrors itself into `desired` here: body-layer
+    -- now sends an explicit numbered `set` on the `flight` channel
+    -- alongside every mode-2 voice goal (plan, Stage 3 bullet "Every
+    -- mode-2 voice goal also writes a set"), which is what updates
+    -- `desired` -- that write carries its own `seq`/epoch/bounds
+    -- checking, which this receipt-time mirror never had.
     if param ~= nil then
         ai_pilot_goal.progress = "pressing"
     elseif hvrt_direction == nil then
@@ -1795,11 +2004,8 @@ end
 -- (BL-16 Batch A's one-shot nudge never needed a stop-hook reset; the
 -- takeover revision widened the window to the 60 s correction-hold
 -- ceiling and `LuaExportStop` was never updated for it -- the AC-B13
--- finding). Deliberately does **not** touch `ai_pilot_parked_active` or
--- the overlay text fields (`ai_pilot_mode_text`/`_course_text`/
--- `_alt_text`/`_alt_add_text`/`_speed_text`/`_last_press`) -- that is a
--- second, adjacent gap the plan found but explicitly scoped out, filed
--- separately as `BL-B117`.
+-- finding). `BL-B117` (below) closes the adjacent gap this function
+-- used to leave: the parked flag and the overlay readback text.
 local function on_stop()
     if ai_wheel_pending_cmd ~= nil then
         safe_call(function()
@@ -1868,6 +2074,21 @@ local function on_stop()
     ai_pilot_cbtm.gap_until_t = nil
     ai_pilot_cbtm.mode_cycle_attempts = 0
     ai_pilot_cbtm.mode_blocked_since_t = nil
+    -- `BL-B117`: the parked flag and the overlay readback text, the
+    -- "second, adjacent gap" this function's own header comment used
+    -- to flag as explicitly out of scope. A `true` parked flag left
+    -- across a restart could swallow the next mission's first real
+    -- takeover (it gates whether the takeover sequence sees a rising
+    -- edge); a stale overlay text field would echo a previous
+    -- mission's reading in the pushed status line until the first
+    -- real tick overwrites it.
+    ai_pilot_parked_active = false
+    ai_pilot_mode_text = nil
+    ai_pilot_course_text = nil
+    ai_pilot_alt_text = nil
+    ai_pilot_alt_add_text = nil
+    ai_pilot_speed_text = nil
+    ai_pilot_last_press = nil
     -- A new mission starts with no seat known: nothing is pressed until
     -- the camera has placed the player in the operator seat.
     ai_pilot_player_seat = nil
@@ -1908,13 +2129,14 @@ end
 
 -- Read-only mirror of `ai_pilot_player_seat` -- `"pilot"`/`"operator"`/
 -- `nil` (unknown this mission). Never gates whether mode 1 may run
--- (Decision 25). **No longer read by `flight_control.lua`'s own
--- capture-source rule** -- M0-J (flight 9) found the camera seat is not
--- the live-controls seat (the operator set can read zero while the
--- player sits there, before requesting control); `flight_control.lua`
--- resolves the live seat from the arg sets themselves instead
--- (`aircraft-layer/research/2026-11-18-bl16-m0-flight-axes-findings.md`,
--- "Flight 9"). Kept for diagnostics/other callers.
+-- (Decision 25). **Read again by `flight_control.lua`'s voice-take
+-- capture** (user rule 2026-11-24, `plans/flight-lift-vector/debug-
+-- 2026-11-24b.md`: read the controls of the seat the player is in) --
+-- first choice whenever that seat's arg set reads live; M0-J's (flight
+-- 9) finding that the camera seat can read an all-zero set before the
+-- player requests control is why an idle player's seat still falls back
+-- to the live-set rule (`aircraft-layer/research/2026-11-18-bl16-m0-
+-- flight-axes-findings.md`, "Flight 9").
 local function player_seat()
     return ai_pilot_player_seat
 end
@@ -1928,17 +2150,18 @@ local function stick_park_raw()
     return ai_pilot_takeover.raw_arg852
 end
 
--- Read-only getter for `flight_control.lua`'s unpark-take (BL-16
--- sortie 2026-11-20, `plans/flight-control/debug.md`) -- the overlay's
--- own *set* heading/altitude/speed, the same parsed fields `Parked
--- FlightState.held_heading`/`held_altitude`/`held_altitude_ref`/
--- `held_speed` mirror on the body-layer side (`update_ai_pilot_wheel_
--- overlay` above is this module's single parse site for the raw text;
--- this getter re-reads the same locals, never a second parse). Every
--- field may be `nil` (not yet read this mission, or not a plain
--- number -- `speed_text` can read `"MAX"`) -- the caller's own fallback
--- to the measured/bank-at-capture state covers that, unchanged from
--- before this getter existed.
+-- Read-only getter for the overlay's own *set* heading/altitude/speed,
+-- the same parsed fields `ParkedFlightState.held_heading`/`held_
+-- altitude`/`held_altitude_ref`/`held_speed` mirror on the body-layer
+-- side (`update_ai_pilot_wheel_overlay` above is this module's single
+-- parse site for the raw text; this getter re-reads the same locals,
+-- never a second parse). Every field may be `nil` (not yet read this
+-- mission, or not a plain number -- `speed_text` can read `"MAX"`).
+-- **BL-16 Stage 3**: no longer read by `flight_control.lua`'s own
+-- unpark-take (that seed comes from `flight_desired.get()` now) --
+-- still read by `flight_desired.lua`'s own off->m2 reseed and by this
+-- module's own align-read below, both read-only against this module's
+-- state, never the reverse.
 local function held_targets()
     return {
         heading_deg = tonumber(ai_pilot_course_text),
@@ -1948,7 +2171,30 @@ local function held_targets()
     }
 end
 
-M.run_ai_pilot_wheel = run_ai_pilot_wheel
+-- BL-16 Stage 3 (module docstring near `ALIGN_READ_DELAY_S`) -- wraps
+-- `run_ai_pilot_wheel` so the deferred align-read can call `held_
+-- targets` above, which is declared after `run_ai_pilot_wheel` itself
+-- (Lua has no hoisting: a function defined before a `local`'s own
+-- declaration sees that name as a global, not this one -- `aircraft-
+-- layer/CLAUDE.md`'s own "no-hoisting" note). Exported in `run_ai_
+-- pilot_wheel`'s place below, so `Export.lua`'s call site needs no
+-- change.
+local function run_ai_pilot_wheel_with_align_read(t)
+    if ai_wheel_align_read_at_t ~= nil and t >= ai_wheel_align_read_at_t then
+        ai_wheel_align_read_at_t = nil
+        if flight_desired ~= nil then
+            local held = safe_call(held_targets)
+            if type(held) == "table" and type(held.heading_deg) == "number" then
+                safe_call(function()
+                    flight_desired.write_internal({ heading_deg = held.heading_deg })
+                end)
+            end
+        end
+    end
+    return run_ai_pilot_wheel(t)
+end
+
+M.run_ai_pilot_wheel = run_ai_pilot_wheel_with_align_read
 M.update_ai_pilot_wheel_overlay = update_ai_pilot_wheel_overlay
 M.push_ai_pilot_wheel_state = push_ai_pilot_wheel_state
 M.handle_ai_pilot_goal_command = handle_ai_pilot_goal_command

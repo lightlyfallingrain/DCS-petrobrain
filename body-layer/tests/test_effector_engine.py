@@ -131,6 +131,22 @@ _COVERED_BUTTON = EffectorDef(
     shape="default_blue_cover",
 )
 
+#: Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`,
+#: defect 4) -- a non-absolute, `blind_write` shape (a momentary button
+#: whose own arg is the click pulse, not a persisted state): used by
+#: the "writes regardless of readback" tests, the opposite fixture to
+#: `_COVERED_BUTTON` above.
+_BLIND_BUTTON = EffectorDef(
+    name="blind_button",
+    source_element="BLIND-BUTTON-PTR",
+    device=10,
+    cmd=3007,
+    arg=236,
+    values={"on": 1.0, "off": 0.0},
+    shape="default_square_button",
+    blind_write=True,
+)
+
 _REGISTRY = {
     "missile_power": _MISSILE_POWER,
     "cplr_distr": _CPLR_DISTR,
@@ -139,6 +155,7 @@ _REGISTRY = {
     "observ": _OBSERV,
     "weapon_safety": _WEAPON_SAFETY,
     "covered_button": _COVERED_BUTTON,
+    "blind_button": _BLIND_BUTTON,
 }
 
 _TAKEOFF_ROWS = (
@@ -188,6 +205,7 @@ def _sequence(
     trigger: EffectorTrigger,
     rows: tuple[object, ...],
     registry: dict[str, EffectorDef] = _REGISTRY,
+    step_delay_s: float | None = None,
 ) -> SequenceFile:
     return SequenceFile(
         aircraft=AIRCRAFT,
@@ -196,6 +214,7 @@ def _sequence(
         rows=rows,  # type: ignore[arg-type]
         source_path=Path("fake.md"),
         read_args=_read_args_for(rows, registry),
+        step_delay_s=step_delay_s,
     )
 
 
@@ -333,6 +352,54 @@ def test_cold_takeoff_writes_four_switches_in_order_with_spacing() -> None:
     }
     # Exactly one read for the whole run (E1's own "no per-tick cost").
     assert client.read_calls == [[761, 773, 885, 955]]
+
+
+def test_step_delay_s_override_writes_every_row_the_same_poll() -> None:
+    """`[[BL-16]]` M4, user direction 2026-11-28: the SAU channel rows
+    must go out "right away," with no gap -- a file's own `step-delay-s`
+    header param (`SequenceFile.step_delay_s`) overrides `EFFECTOR_
+    SEQUENCE_STEP_DELAY_S` for every write in that file. Same four-switch
+    fixture as `test_cold_takeoff_writes_four_switches_in_order_with_
+    spacing` above, but `step_delay_s=0.0`: all four writes land from a
+    single `advance` call, not one per call."""
+    client = _FakeAircraftClient()
+    client.read_values = {773: 0.0, 761: 0.0, 885: 0.0, 955: 0.0}
+    no_gap_trigger = EffectorTrigger.OBSERV_ON
+    sequences = {
+        (AIRCRAFT, PETROVICH_ROLE, no_gap_trigger.value): _sequence(
+            no_gap_trigger, _TAKEOFF_ROWS, step_delay_s=0.0
+        )
+    }
+    state = fire_trigger(EffectorRunState(), no_gap_trigger, now_sim=0.0)
+
+    state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
+
+    assert client.writes == [
+        (6, 3028, 1.0),
+        (16, 3015, 1.0),
+        (7, 3001, 1.0),
+        (6, 3030, 1.0),
+    ]
+    assert no_gap_trigger not in state.runs
+
+
+def test_other_sequences_keep_the_default_spacing_unaffected() -> None:
+    """A file with no `step-delay-s` header param (`step_delay_s=None`,
+    every pre-existing sequence) keeps the engine's own default -- one
+    write per poll, exactly as `test_cold_takeoff_writes_four_switches_
+    in_order_with_spacing` already pins; this just confirms the override
+    added for the SAU rows did not change that default anywhere else."""
+    client = _FakeAircraftClient()
+    client.read_values = {773: 0.0, 761: 0.0, 885: 0.0, 955: 0.0}
+    state = fire_trigger(EffectorRunState(), EffectorTrigger.TAKEOFF, now_sim=0.0)
+
+    state = advance(state, 0.0, _client(client), _SEQUENCES, _REGISTRY)
+
+    # Only the first row's write landed this poll -- the other three are
+    # still spaced EFFECTOR_SEQUENCE_STEP_DELAY_S apart, unaffected by
+    # the override that exists for other files.
+    assert client.writes == [(6, 3028, 1.0)]
+    assert EffectorTrigger.TAKEOFF in state.runs
 
 
 # --- R12: implicit self-check -----------------------------------------------
@@ -499,6 +566,181 @@ def test_e2_non_absolute_unknown_readback_skips_with_warning() -> None:
 
     assert client.writes == []
     assert EffectorTrigger.OBSERV_ON not in state.runs
+
+
+def test_blind_write_writes_even_on_unknown_readback() -> None:
+    """Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`,
+    defect 4) -- the opposite of the test above: `_BLIND_BUTTON` is a
+    non-absolute shape too, but `blind_write=True` means an unknown
+    self-check readback does not skip the write -- the 2026-11-29
+    sortie's own second take, where a readback timeout silently
+    dropped all four SAU channel-off presses.
+
+    Debug 2026-11-30 (`plans/flight-lift-vector/
+    debug-2026-11-30-sau-restart.md`): a `blind_write` row with no
+    `condition` needs no snapshot at all (`_execute_switch_row` never
+    reads it for that case), so `advance` no longer makes it wait on
+    `client.read_args` first -- it writes on the very first call, even
+    with every read failing. The give-up/wait shape this test used to
+    exercise is now `test_blind_write_never_waits_on_a_failing_
+    readback` below; this test keeps its own name and fixture (a
+    failing-reads client) to pin that the write still lands -- just
+    immediately, not after the wait."""
+    client = _FakeAircraftClient()
+    client.fail_reads = True
+    sequences = {
+        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
+            EffectorTrigger.OBSERV_ON,
+            (
+                SwitchRow(
+                    condition=None,
+                    effector="blind_button",
+                    value="on",
+                    petrovich_says="",
+                    comment="",
+                ),
+            ),
+        )
+    }
+    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
+
+    state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
+
+    assert client.writes == [(10, 3007, 1.0)]
+    assert client.read_calls == []  # never needed a read at all
+    assert state.commanded_values == {"blind_button": "on"}
+    assert EffectorTrigger.OBSERV_ON not in state.runs
+
+
+def test_blind_write_never_waits_on_a_failing_readback() -> None:
+    """Debug 2026-11-30 (`plans/flight-lift-vector/
+    debug-2026-11-30-sau-restart.md`) -- the actual sortie-7 defect:
+    with the *old* behaviour, a `blind_write` row still blocked on
+    `client.read_args` before it could write, and the give-up clock for
+    that block (`EFFECTOR_CONDITION_READBACK_WAIT_S`) is measured in
+    **sim** time -- so a connectivity gap that also stalls telemetry
+    (freezing `now_sim`) froze the give-up clock right along with it,
+    and the row never got evaluated at all, however long real time
+    passed. Reproduces that exact shape: reads fail every call and
+    `now_sim` never advances past the very first call (frozen sim
+    clock) for 50 calls -- far more than `EFFECTOR_CONDITION_READBACK_
+    WAIT_S` worth of *real* retries, but zero sim-seconds. The fixed
+    engine writes on the first call regardless, because the row never
+    needed the read in the first place."""
+    client = _FakeAircraftClient()
+    client.fail_reads = True
+    sequences = {
+        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
+            EffectorTrigger.OBSERV_ON,
+            (
+                SwitchRow(
+                    condition=None,
+                    effector="blind_button",
+                    value="on",
+                    petrovich_says="",
+                    comment="",
+                ),
+            ),
+        )
+    }
+    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
+
+    for _ in range(50):
+        state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
+
+    assert client.writes == [(10, 3007, 1.0)]
+    assert client.read_calls == []
+    assert state.commanded_values == {"blind_button": "on"}
+    assert EffectorTrigger.OBSERV_ON not in state.runs
+
+
+def test_blind_write_press_then_release_survives_a_frozen_sim_clock() -> None:
+    """Debug 2026-11-30 (`plans/flight-lift-vector/
+    debug-2026-11-30-sau-restart.md`) -- the exact shape of sortie 7's
+    SAU hand-back stall: press, `wait_s(0.5)`, release, all three rows
+    `blind_write` (the real `controls-to-player.md`/`controls-to-
+    petrovich.md` shape). `WaitRow` clears the cursor's own snapshot,
+    so the *old* engine needed a fresh `client.read_args` to even look
+    at the release row -- if that read then failed forever and `now_
+    sim` also never advanced (a connectivity gap that stalls telemetry
+    stalls the give-up clock right along with it), the release was
+    never attempted, leaving the button believed pressed. The fixed
+    engine never asks for that read at all: the press lands on the
+    first call, the wait elapses on the second (sim time advances
+    normally here -- only the *read* is broken, not the clock), and
+    the release lands on the third, with zero reads ever issued."""
+    client = _FakeAircraftClient()
+    client.fail_reads = True
+    sequences = {
+        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
+            EffectorTrigger.OBSERV_ON,
+            (
+                SwitchRow(
+                    condition=None,
+                    effector="blind_button",
+                    value="on",
+                    petrovich_says="",
+                    comment="",
+                ),
+                WaitRow(wait_s=0.5),
+                SwitchRow(
+                    condition=None,
+                    effector="blind_button",
+                    value="off",
+                    petrovich_says="",
+                    comment="",
+                ),
+            ),
+            # `step-delay-s | 0`, matching the real `controls-to-player.md`/
+            # `controls-to-petrovich.md` header -- without it the default
+            # `EFFECTOR_SEQUENCE_STEP_DELAY_S` (1.0 s) pushes the wait row
+            # itself a poll later, which is real but not what this test is
+            # pinning.
+            step_delay_s=0.0,
+        )
+    }
+    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
+
+    state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
+    assert client.writes == [(10, 3007, 1.0)]  # press landed immediately
+
+    # The wait row is due at `now_sim=0.5` (it was scheduled, same call, right
+    # after the press above) -- a poll at exactly that sim time is when the
+    # real engine would next see the release row due.
+    state = advance(state, 0.5, _client(client), sequences, _REGISTRY)
+    assert client.writes == [(10, 3007, 1.0), (10, 3007, 0.0)]  # release too
+    assert client.read_calls == []
+    assert state.commanded_values == {"blind_button": "off"}
+    assert EffectorTrigger.OBSERV_ON not in state.runs
+
+
+def test_blind_write_writes_even_when_already_matching() -> None:
+    """`blind_write` skips the "already matches" self-check too, not
+    only the unknown-readback case -- "regardless of readback OR
+    earlier state" (user, 2026-11-29)."""
+    client = _FakeAircraftClient()
+    client.read_values = {236: 1.0}  # already "on" -- an ordinary
+    # self-check would report `self_matched` and never write.
+    sequences = {
+        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
+            EffectorTrigger.OBSERV_ON,
+            (
+                SwitchRow(
+                    condition=None,
+                    effector="blind_button",
+                    value="on",
+                    petrovich_says="",
+                    comment="",
+                ),
+            ),
+        )
+    }
+    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
+
+    state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
+
+    assert client.writes == [(10, 3007, 1.0)]
+    assert state.commanded_values == {"blind_button": "on"}
 
 
 def test_explicit_condition_known_false_skips_immediately_no_wait() -> None:

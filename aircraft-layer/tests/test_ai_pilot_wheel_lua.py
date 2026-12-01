@@ -536,6 +536,9 @@ _AI_PILOT_WHEEL_INTEGRATION_CONSTANTS = (
     "MODE_CYCLE_MAX_ATTEMPTS",
     "MODE_BLOCKED_RETRY_S",
     "HVRT_TRANSLATE_MAX_HOLD_S",
+    # `[[BL-B139]]` -- the recovery wake-kick's own bounded retry window,
+    # closed over by `ai_pilot_wake_kick_direction_hold`/`_tap`.
+    "AI_PILOT_WAKE_KICK_TIMEOUT_S",
     # fix/ai-wheel-pilot-seat-gate -- `run_ai_pilot_wheel` now calls
     # `ai_pilot_update_seat`, which closes over these.
     "SEAT_BOUNDARY_FWD_M",
@@ -548,6 +551,10 @@ _AI_PILOT_WHEEL_INTEGRATION_CONSTANTS = (
     # `ai_pilot_cbtm_tick`, which closes over these.
     "LONG_PRESS_HOLD_S",
     "BREAK_AWAY_GAP_S",
+    # Review-fix round (`plans/flight-desired-state/review-s3.md`
+    # Required Fix 3) -- `run_ai_pilot_wheel_with_align_read`'s own
+    # deferred-read deadline.
+    "ALIGN_READ_DELAY_S",
 )
 
 #: `WHEEL_CENTER_BUTTON`/`WHEEL_MENU_BUTTON` are owned by `core.lua`, not
@@ -652,6 +659,11 @@ local ai_pilot_goal = {
     hvrt_started_t = nil,
     hvrt_mode_cycle_attempts = 0,
     hvrt_mode_blocked_since_t = nil,
+    wake = false,
+    wake_done_seq = nil,
+    wake_kick_dir = nil,
+    wake_kick_started_t = nil,
+    wake_kick_tried_up = false,
 }
 
 -- Stage P3+P4's own co-moving state and pending-release pair --
@@ -744,6 +756,20 @@ end
 local function LoGetADIPitchBankYaw()
     return 0.0, 0.0, 0.0
 end
+
+-- Review-fix round (`plans/flight-desired-state/review-s3.md` Required
+-- Fix 3) -- `run_ai_pilot_wheel_with_align_read`'s own deferred-read
+-- state and the `flight_desired` cross-module global it writes into,
+-- same bare-global convention `test_flight_control_lua.py`'s own
+-- `flight_desired` mock uses (no `local`: every `dofile`-loaded chunk
+-- shares only `_G`).
+local ai_wheel_align_read_at_t = nil
+local flight_desired_write_internal_calls = {}
+flight_desired = {
+    write_internal = function(parts)
+        table.insert(flight_desired_write_internal_calls, parts)
+    end,
+}
 """
     functions = "\n".join(
         _extract_lua_function(path, name)
@@ -773,6 +799,11 @@ end
             (_AI_PILOT_WHEEL_LUA, "ai_pilot_decide_correction"),
             (_AI_PILOT_WHEEL_LUA, "ai_pilot_check_hold_convergence"),
             (_AI_PILOT_WHEEL_LUA, "ai_pilot_goal_tick_heading"),
+            # `[[BL-B139]]` -- the wake-kick decisions, closed over by
+            # the altitude/speed ticks just below, in the real file's
+            # own order (Lua has no hoisting).
+            (_AI_PILOT_WHEEL_LUA, "ai_pilot_wake_kick_direction_hold"),
+            (_AI_PILOT_WHEEL_LUA, "ai_pilot_wake_kick_direction_tap"),
             (_AI_PILOT_WHEEL_LUA, "ai_pilot_goal_tick_altitude"),
             (_AI_PILOT_WHEEL_LUA, "ai_pilot_goal_tick_speed"),
             (_AI_PILOT_WHEEL_LUA, "ai_pilot_goal_tick"),
@@ -786,6 +817,14 @@ end
             (_AI_PILOT_WHEEL_LUA, "ai_pilot_cbtm_tick"),
             (_AI_PILOT_WHEEL_LUA, "run_ai_pilot_wheel"),
             (_AI_PILOT_WHEEL_LUA, "update_ai_pilot_wheel_overlay"),
+            # Review-fix round (Required Fix 3) -- `held_targets` is
+            # declared after `run_ai_pilot_wheel`/`update_ai_pilot_wheel_
+            # overlay` in the real file (Lua has no hoisting, so it must
+            # stay extracted in this same relative order), and `run_ai_
+            # pilot_wheel_with_align_read` wraps `run_ai_pilot_wheel`
+            # itself to call it.
+            (_AI_PILOT_WHEEL_LUA, "held_targets"),
+            (_AI_PILOT_WHEEL_LUA, "run_ai_pilot_wheel_with_align_read"),
         )
     )
     script = constants + "\n" + preamble + "\n" + functions + "\n" + script_body
@@ -1153,6 +1192,121 @@ class TestTakeoverSequence:
         assert values["hold_cmd_after_unpark"] == "nil"
         assert values["menu_open_after_unpark"] == "false"
         assert values["presses_after_stale_tick"] == "0"
+
+
+class TestAlignReadScheduling:
+    """Review-fix round (`plans/flight-desired-state/review-s3.md`
+    Required Fix 3): `ALIGN_READ_DELAY_S`/`ai_wheel_align_read_at_t`/
+    `run_ai_pilot_wheel_with_align_read` -- live today, not dormant
+    until Stage 4, since it fires off today's mode-2 "align" CBTM press
+    (`ai_pilot_cbtm.action == "align"`), independent of the new numbered
+    `flight` channel's own `kind == "align"` (still refused `wrong_mode`
+    this stage). Drives the real press through to the delayed `flight_
+    desired.write_internal` call -- the window no existing test touched
+    (the review's own finding: "no test ... drives `ai_pilot_cbtm.
+    action == "align"` through to the delayed `write_internal` call")."""
+
+    #: Same leaf-dump shape `_overlay_raw` builds, extended with
+    #: `course_text` (not one of that helper's own fields) -- the one
+    #: leaf `held_targets`'s heading read actually needs.
+    @staticmethod
+    def _raw(mode_text: str, course_text: str | None) -> str:
+        dashes = "-----------------------------------------"
+        parts = [f"{dashes}\nmode_text\n{mode_text}\nchildren are {{\n}}\n"]
+        if course_text is not None:
+            parts.append(f"{dashes}\ncourse_text\n{course_text}\nchildren are {{\n}}\n")
+        return "".join(parts)
+
+    def test_an_align_press_schedules_a_deferred_read_that_writes_the_aligned_heading(
+        self,
+    ) -> None:
+        raw_in_cbtm = json.dumps(self._raw("CBTM", None))
+        script = f"""
+-- A live CBTM align press, same as `handle_ai_pilot_goal_command`
+-- would set on `cbtm_action == "align"` -- driven directly here, the
+-- same "write the state a real dispatch would set" convention other
+-- harnesses in this file already use (e.g. `ap_held`).
+ai_pilot_parked_active = true
+ai_pilot_cbtm.action = "align"
+ai_pilot_cbtm.seq = 1
+ai_pilot_cbtm.status = "running"
+update_ai_pilot_wheel_overlay({raw_in_cbtm}, 0.0)
+print("presses_at_press=" .. #press_log)
+print("align_read_scheduled=" .. tostring(ai_wheel_align_read_at_t))
+print("writes_at_press=" .. #flight_desired_write_internal_calls)
+
+-- ED re-centres the overlay's own course to the 9K113 azimuth as a
+-- side effect of the press -- the mock stands in for that directly,
+-- same as `set_desired` does in `test_flight_control_lua.py`.
+ai_pilot_course_text = "245"
+
+run_ai_pilot_wheel_with_align_read(0.0 + ALIGN_READ_DELAY_S)
+print("writes_after_deadline=" .. #flight_desired_write_internal_calls)
+if #flight_desired_write_internal_calls > 0 then
+    print("written_heading=" .. tostring(flight_desired_write_internal_calls[1].heading_deg))
+end
+print("align_read_cleared=" .. tostring(ai_wheel_align_read_at_t))
+"""
+        out = _run_ai_pilot_wheel_integration(script)
+        values = dict(line.split("=", 1) for line in out.strip().splitlines())
+        # The press itself: one tap (press+release), the deadline
+        # scheduled, nothing written yet.
+        assert values["presses_at_press"] == "2"
+        assert values["align_read_scheduled"] == str(0.1)
+        assert values["writes_at_press"] == "0"
+        assert values["writes_after_deadline"] == "1"
+        assert values["written_heading"] == "245"
+        assert values["align_read_cleared"] == "nil"
+
+    def test_the_read_is_deferred_not_immediate(self) -> None:
+        """Before `ALIGN_READ_DELAY_S` elapses, nothing is written yet
+        -- a regression here would show up only as a wrong carried
+        heading in flight, never a test failure, per the review's own
+        worry."""
+        raw_in_cbtm = json.dumps(self._raw("CBTM", None))
+        script = f"""
+ai_pilot_parked_active = true
+ai_pilot_cbtm.action = "align"
+ai_pilot_cbtm.seq = 1
+ai_pilot_cbtm.status = "running"
+update_ai_pilot_wheel_overlay({raw_in_cbtm}, 0.0)
+ai_pilot_course_text = "245"
+
+-- Still inside the window (`ALIGN_READ_DELAY_S` is 0.1).
+run_ai_pilot_wheel_with_align_read(0.05)
+print("writes_before_deadline=" .. #flight_desired_write_internal_calls)
+print("align_read_still_pending=" .. tostring(ai_wheel_align_read_at_t ~= nil))
+"""
+        out = _run_ai_pilot_wheel_integration(script)
+        values = dict(line.split("=", 1) for line in out.strip().splitlines())
+        assert values["writes_before_deadline"] == "0"
+        assert values["align_read_still_pending"] == "true"
+
+    def test_a_nil_heading_at_the_deadline_writes_nothing(self) -> None:
+        """`held_targets().heading_deg` stale/unreadable (`course_text`
+        never became a number by the deadline) -- the deferred read
+        must not write a `nil`/garbage heading into `desired`."""
+        raw_in_cbtm = json.dumps(self._raw("CBTM", None))
+        script = f"""
+ai_pilot_parked_active = true
+ai_pilot_cbtm.action = "align"
+ai_pilot_cbtm.seq = 1
+ai_pilot_cbtm.status = "running"
+update_ai_pilot_wheel_overlay({raw_in_cbtm}, 0.0)
+-- `ai_pilot_course_text` deliberately left nil here.
+
+run_ai_pilot_wheel_with_align_read(0.0 + ALIGN_READ_DELAY_S)
+print("writes_after_deadline=" .. #flight_desired_write_internal_calls)
+print("align_read_cleared=" .. tostring(ai_wheel_align_read_at_t))
+"""
+        out = _run_ai_pilot_wheel_integration(script)
+        values = dict(line.split("=", 1) for line in out.strip().splitlines())
+        assert values["writes_after_deadline"] == "0"
+        # The deadline is still consumed (never retried) even though
+        # nothing was written -- matches `ai_wheel_align_read_at_t`'s
+        # own docstring: this is a one-shot deferred read, not a retry
+        # loop.
+        assert values["align_read_cleared"] == "nil"
 
 
 class TestSeatFromCamera:
@@ -1535,6 +1689,13 @@ def _run_on_stop(
     goal_hold_cmd: str = "nil",
     hvrt_hold_cmd: str = "nil",
     cbtm_pending_cmd: str = "nil",
+    parked_active: str = "false",
+    mode_text: str = "nil",
+    course_text: str = "nil",
+    alt_text: str = "nil",
+    alt_add_text: str = "nil",
+    speed_text: str = "nil",
+    last_press: str = "nil",
 ) -> dict[str, str]:
     """`AC-B13`'s own test (plan Stage 6): runs the real, extracted
     `on_stop` against a minimal `GetDevice` mock for device 30's
@@ -1545,6 +1706,11 @@ def _run_on_stop(
     `hvrt_hold_cmd` (Stage P2a/P2b's own addition to this fix, same
     proactive-close-the-gap reasoning as `AC-B13` itself) are the
     equivalent presets for `ai_pilot_goal.hold_cmd`/`.hvrt_hold_cmd`.
+    `parked_active`/`mode_text`/`course_text`/`alt_text`/`alt_add_text`/
+    `speed_text`/`last_press` (`BL-B117`'s own addition) are the
+    equivalent presets for the parked flag and the overlay readback
+    text, each a Lua literal -- all default to the value `on_stop`
+    itself would leave them at, so existing callers see no change.
     Returns every printed `key=value` line as a dict."""
     exe = _lua_executable()
     if exe is None:
@@ -1566,6 +1732,17 @@ end
 
 local ai_wheel_pending_release_t = 42.0
 local ai_wheel_pending_cmd = {pending_cmd}
+-- `BL-B117` -- the parked flag and the overlay readback text; each
+-- preset to a non-default probe value by the one new test that wants
+-- to prove `on_stop` resets them, left at `on_stop`'s own default
+-- (`false`/`nil`) by every pre-existing caller of this harness.
+local ai_pilot_parked_active = {parked_active}
+local ai_pilot_mode_text = {mode_text}
+local ai_pilot_course_text = {course_text}
+local ai_pilot_alt_text = {alt_text}
+local ai_pilot_alt_add_text = {alt_add_text}
+local ai_pilot_speed_text = {speed_text}
+local ai_pilot_last_press = {last_press}
 local ai_pilot_takeover = {{
     stage = "correcting_altitude",
     t = 1.0,
@@ -1620,11 +1797,20 @@ local ai_pilot_cbtm = {{
         for path, name in (
             (_CORE_LUA, "safe_call"),
             (_AI_PILOT_WHEEL_LUA, "on_stop"),
+            (_AI_PILOT_WHEEL_LUA, "is_parked"),
         )
     )
     lines.append("on_stop()")
     lines.append(
         'print("press_log=" .. table.concat(press_log, ","))\n'
+        'print("is_parked=" .. tostring(is_parked()))\n'
+        'print("parked_active=" .. tostring(ai_pilot_parked_active))\n'
+        'print("mode_text=" .. tostring(ai_pilot_mode_text))\n'
+        'print("course_text=" .. tostring(ai_pilot_course_text))\n'
+        'print("alt_text=" .. tostring(ai_pilot_alt_text))\n'
+        'print("alt_add_text=" .. tostring(ai_pilot_alt_add_text))\n'
+        'print("speed_text=" .. tostring(ai_pilot_speed_text))\n'
+        'print("last_press=" .. tostring(ai_pilot_last_press))\n'
         'print("pending_release_t=" .. tostring(ai_wheel_pending_release_t))\n'
         'print("pending_cmd=" .. tostring(ai_wheel_pending_cmd))\n'
         'print("stage=" .. tostring(ai_pilot_takeover.stage))\n'
@@ -1752,6 +1938,32 @@ class TestOnStop:
         assert values["press_log"] == ""
         assert values["stage"] == "nil"
         assert values["correction_hold_cmd"] == "nil"
+
+    def test_the_parked_flag_and_overlay_text_are_reset(self) -> None:
+        """`BL-B117`: the second, adjacent gap `on_stop` used to leave --
+        `ai_pilot_parked_active` left `true` across a restart could
+        swallow the next mission's first real takeover (it gates the
+        takeover sequence's rising edge); a stale overlay text field
+        would echo a previous mission's reading in the pushed status
+        line until the first real tick overwrote it."""
+        values = _run_on_stop(
+            "nil",
+            parked_active="true",
+            mode_text='"FLT"',
+            course_text='"090"',
+            alt_text='"+1000"',
+            alt_add_text='"+50"',
+            speed_text='"150"',
+            last_press='"3005"',
+        )
+        assert values["is_parked"] == "false"
+        assert values["parked_active"] == "false"
+        assert values["mode_text"] == "nil"
+        assert values["course_text"] == "nil"
+        assert values["alt_text"] == "nil"
+        assert values["alt_add_text"] == "nil"
+        assert values["speed_text"] == "nil"
+        assert values["last_press"] == "nil"
 
 
 def _run_reset(epoch: int, *, pending_cmd: str = "3005") -> dict[str, str]:
@@ -1931,6 +2143,8 @@ _GOAL_INTEGRATION_CONSTANTS = (
     "AI_WHEEL_DOWN",
     "AI_WHEEL_LEFT",
     "AI_WHEEL_RIGHT",
+    # `[[BL-B139]]` -- the recovery wake-kick's own bounded retry window.
+    "AI_PILOT_WAKE_KICK_TIMEOUT_S",
 )
 
 
@@ -1980,6 +2194,11 @@ local ai_pilot_goal = {
     hvrt_started_t = nil,
     hvrt_mode_cycle_attempts = 0,
     hvrt_mode_blocked_since_t = nil,
+    wake = false,
+    wake_done_seq = nil,
+    wake_kick_dir = nil,
+    wake_kick_started_t = nil,
+    wake_kick_tried_up = false,
 }
 
 -- Stage P3+P4's own co-moving state and pending-release pair --
@@ -2018,6 +2237,7 @@ end
             (_CORE_LUA, "safe_call"),
             (_CORE_LUA, "extract_json_string_field"),
             (_CORE_LUA, "extract_json_number_field"),
+            (_AI_PILOT_WHEEL_LUA, "extract_json_bool_field"),
             (_AI_PILOT_WHEEL_LUA, "ai_pilot_correction_direction"),
             (_AI_PILOT_WHEEL_LUA, "ai_pilot_parse_altitude_text"),
             (_AI_PILOT_WHEEL_LUA, "ai_pilot_goal_mode_ready"),
@@ -2030,6 +2250,10 @@ end
             (_AI_PILOT_WHEEL_LUA, "ai_pilot_goal_open_hold"),
             (_AI_PILOT_WHEEL_LUA, "ai_pilot_goal_release_hold"),
             (_AI_PILOT_WHEEL_LUA, "ai_pilot_goal_tick_heading"),
+            # `[[BL-B139]]` -- the wake-kick decisions, same relative
+            # order as the real file (Lua has no hoisting).
+            (_AI_PILOT_WHEEL_LUA, "ai_pilot_wake_kick_direction_hold"),
+            (_AI_PILOT_WHEEL_LUA, "ai_pilot_wake_kick_direction_tap"),
             (_AI_PILOT_WHEEL_LUA, "ai_pilot_goal_tick_altitude"),
             (_AI_PILOT_WHEEL_LUA, "ai_pilot_goal_tick_speed"),
             (_AI_PILOT_WHEEL_LUA, "ai_pilot_goal_tick"),
@@ -2295,6 +2519,214 @@ class TestAiPilotGoalTick:
         assert values["goal_hold_cmd"] == "nil"
         assert values["final_press_log"] == "3003:1"  # the HVRT tick alone pressed
         assert values["hvrt_hold_cmd"] == "3003"
+
+
+class TestAiPilotGoalWakeKick:
+    """`[[BL-B139]]` -- the recovery-only wake kick itself (`ai_pilot_
+    wake_kick_direction_hold`/`_tap`), driven through the real goal
+    ticks. Reviewer required fix: the earlier pass only checked that the
+    new functions/fields/constant exist, never that `wake=true` with an
+    already-matching value actually forces a press."""
+
+    def test_altitude_wake_forces_a_down_hold_then_converges_to_the_exact_target(
+        self,
+    ) -> None:
+        """Already at the recovery target: the first tick must hold
+        DOWN, not settle with zero presses (the exact bug `plans/
+        flight-control/debug-bl-b139.md` diagnoses). Once the forced
+        hold has actually moved the display away from the target, the
+        wake is marked done and the pre-existing hold-and-poll logic
+        converges it back to the exact value, unchanged from before this
+        branch."""
+        script = """
+        ai_pilot_mode_text = "FLT"
+        ai_pilot_alt_text = "100"
+        ai_pilot_alt_add_text = "R"
+        handle_ai_pilot_goal_command('{"goal_seq": 1, "param": "altitude", '
+            .. '"heading_target_deg": null, "altitude_target_m": 100.0, '
+            .. '"altitude_target_ref": "radar", "speed_target_kmh": null, '
+            .. '"hvrt_direction": null, "wake": true}', 0.0)
+        ai_pilot_goal_tick(0.0)
+        print("hold_cmd=" .. tostring(ai_pilot_goal.hold_cmd))
+        print("progress=" .. tostring(ai_pilot_goal.progress))
+
+        -- The forced DOWN hold has moved the display -- the ordinary
+        -- correction direction is no longer nil, so the wake hands off
+        -- and the ordinary hold-and-poll loop takes over (here: UP,
+        -- correcting back up towards the target).
+        ai_pilot_alt_text = "95"
+        ai_pilot_goal_tick(0.2)
+        print("hold_cmd_moved=" .. tostring(ai_pilot_goal.hold_cmd))
+        print("progress_moved=" .. tostring(ai_pilot_goal.progress))
+
+        -- Exact match again -- settles, same as any ordinary goal.
+        ai_pilot_alt_text = "100"
+        ai_pilot_goal_tick(0.4)
+        print("hold_cmd_after=" .. tostring(ai_pilot_goal.hold_cmd))
+        print("progress_after=" .. tostring(ai_pilot_goal.progress))
+        """
+        out = _run_goal_integration(script)
+        values = dict(line.split("=", 1) for line in out.strip().splitlines())
+        assert values["hold_cmd"] == "3005"  # AI_WHEEL_DOWN -- the forced kick
+        assert values["progress"] == "pressing"
+        assert values["hold_cmd_moved"] == "3004"  # AI_WHEEL_UP, ordinary correction
+        assert values["progress_moved"] == "pressing"
+        assert values["hold_cmd_after"] == "nil"
+        assert values["progress_after"] == "settled"
+
+    def test_altitude_wake_falls_back_to_up_then_gives_up_without_holding_forever(
+        self,
+    ) -> None:
+        """The displayed value never actually moves (the wheel's own
+        lower stop) -- DOWN is held for the full timeout, then UP is
+        tried once, and when that also produces nothing the kick gives
+        up rather than holding a button open forever."""
+        script = """
+        ai_pilot_mode_text = "FLT"
+        ai_pilot_alt_text = "100"
+        ai_pilot_alt_add_text = "R"
+        handle_ai_pilot_goal_command('{"goal_seq": 1, "param": "altitude", '
+            .. '"heading_target_deg": null, "altitude_target_m": 100.0, '
+            .. '"altitude_target_ref": "radar", "speed_target_kmh": null, '
+            .. '"hvrt_direction": null, "wake": true}', 0.0)
+        ai_pilot_goal_tick(0.0)
+        print("hold_cmd=" .. tostring(ai_pilot_goal.hold_cmd))
+
+        -- Still well inside AI_PILOT_WAKE_KICK_TIMEOUT_S -- DOWN stays
+        -- held, nothing has changed.
+        ai_pilot_goal_tick(1.4)
+        print("hold_cmd_mid=" .. tostring(ai_pilot_goal.hold_cmd))
+
+        -- Timeout elapses with no detectable change -- falls back to UP.
+        ai_pilot_goal_tick(1.6)
+        print("hold_cmd_up=" .. tostring(ai_pilot_goal.hold_cmd))
+        print("progress_up=" .. tostring(ai_pilot_goal.progress))
+
+        -- UP also produces nothing within its own timeout window --
+        -- gives up: the goal settles (still at target, nothing left to
+        -- do) instead of holding a button past the deadline.
+        ai_pilot_goal_tick(3.2)
+        print("hold_cmd_final=" .. tostring(ai_pilot_goal.hold_cmd))
+        print("progress_final=" .. tostring(ai_pilot_goal.progress))
+        """
+        out = _run_goal_integration(script)
+        values = dict(line.split("=", 1) for line in out.strip().splitlines())
+        assert values["hold_cmd"] == "3005"  # AI_WHEEL_DOWN, forced kick
+        assert values["hold_cmd_mid"] == "3005"  # still held, well inside timeout
+        assert values["hold_cmd_up"] == "3004"  # AI_WHEEL_UP fallback
+        assert values["progress_up"] == "pressing"
+        assert values["hold_cmd_final"] == "nil"  # given up, released
+        assert values["progress_final"] == "settled"
+
+    def test_speed_wake_taps_down_once_then_up_once_not_once_per_tick(self) -> None:
+        """Speed's own discrete-tap variant: the readback never actually
+        moves, so the kick must tap exactly once per forced direction
+        (DOWN, then UP) and wait between ticks, never re-tapping on
+        every tick -- that would walk the ladder further than the one
+        step the recovery kick asks for. Both directions failing gives
+        up with no further taps."""
+        script = """
+        ai_pilot_mode_text = "FLT"
+        ai_pilot_speed_text = "150"
+        handle_ai_pilot_goal_command('{"goal_seq": 1, "param": "speed", '
+            .. '"heading_target_deg": null, "altitude_target_m": null, '
+            .. '"altitude_target_ref": null, "speed_target_kmh": 150.0, '
+            .. '"hvrt_direction": null, "wake": true}', 0.0)
+        ai_pilot_goal_tick(0.0)
+        print("press_1=" .. table.concat(press_log, ","))
+        print("progress_1=" .. tostring(ai_pilot_goal.progress))
+
+        -- Readback unchanged -- well inside the timeout, no second tap.
+        ai_pilot_goal_tick(0.2)
+        print("press_2=" .. table.concat(press_log, ","))
+        print("progress_2=" .. tostring(ai_pilot_goal.progress))
+
+        -- Timeout elapses with no detectable step -- exactly one UP tap.
+        ai_pilot_goal_tick(1.6)
+        print("press_3=" .. table.concat(press_log, ","))
+        print("progress_3=" .. tostring(ai_pilot_goal.progress))
+
+        -- UP also produced nothing -- no re-tap while waiting out its
+        -- own timeout window.
+        ai_pilot_goal_tick(1.8)
+        print("press_4=" .. table.concat(press_log, ","))
+        print("progress_4=" .. tostring(ai_pilot_goal.progress))
+
+        -- Both directions tried, neither moved the display -- gives up,
+        -- no further taps.
+        ai_pilot_goal_tick(3.2)
+        print("press_5=" .. table.concat(press_log, ","))
+        print("progress_5=" .. tostring(ai_pilot_goal.progress))
+        """
+        out = _run_goal_integration(script)
+        values = dict(line.split("=", 1) for line in out.strip().splitlines())
+        assert values["press_1"] == "3005:1,3005:0"  # one DOWN tap
+        assert values["progress_1"] == "pressing"
+        assert values["press_2"] == "3005:1,3005:0"  # no second tap, still waiting
+        assert values["progress_2"] == "pressing"
+        assert values["press_3"] == "3005:1,3005:0,3004:1,3004:0"  # one UP tap
+        assert values["progress_3"] == "pressing"
+        assert values["press_4"] == "3005:1,3005:0,3004:1,3004:0"  # still no re-tap
+        assert values["progress_4"] == "pressing"
+        assert values["press_5"] == "3005:1,3005:0,3004:1,3004:0"  # given up
+        assert values["progress_5"] == "settled"
+
+    def test_altitude_wake_already_off_target_skips_the_kick_entirely(self) -> None:
+        """A recovery target that is already off the display (the
+        ordinary case, not the bug) must never see a forced DOWN kick --
+        `ordinary_dir` is computed first every tick, and a non-`nil`
+        result marks the wake done immediately. Held below target
+        (needs UP) is chosen deliberately so a wrongly-forced DOWN would
+        be distinguishable from the correct ordinary UP."""
+        script = """
+        ai_pilot_mode_text = "FLT"
+        ai_pilot_alt_text = "90"
+        ai_pilot_alt_add_text = "R"
+        handle_ai_pilot_goal_command('{"goal_seq": 1, "param": "altitude", '
+            .. '"heading_target_deg": null, "altitude_target_m": 100.0, '
+            .. '"altitude_target_ref": "radar", "speed_target_kmh": null, '
+            .. '"hvrt_direction": null, "wake": true}', 0.0)
+        ai_pilot_goal_tick(0.0)
+        print("hold_cmd=" .. tostring(ai_pilot_goal.hold_cmd))
+        print("progress=" .. tostring(ai_pilot_goal.progress))
+
+        ai_pilot_alt_text = "100"
+        ai_pilot_goal_tick(0.2)
+        print("hold_cmd_after=" .. tostring(ai_pilot_goal.hold_cmd))
+        print("progress_after=" .. tostring(ai_pilot_goal.progress))
+        """
+        out = _run_goal_integration(script)
+        values = dict(line.split("=", 1) for line in out.strip().splitlines())
+        assert (
+            values["hold_cmd"] == "3004"
+        )  # AI_WHEEL_UP, ordinary -- never forced DOWN
+        assert values["progress"] == "pressing"
+        assert values["hold_cmd_after"] == "nil"
+        assert values["progress_after"] == "settled"
+
+    def test_altitude_wake_false_at_target_presses_nothing(self) -> None:
+        """`wake=false` (an ordinary voice goal, never a recovery one)
+        that happens to already match the held value must keep settling
+        with zero presses, exactly as before this branch -- the kick
+        only ever fires while `.wake` is set."""
+        script = """
+        ai_pilot_mode_text = "FLT"
+        ai_pilot_alt_text = "100"
+        ai_pilot_alt_add_text = "R"
+        handle_ai_pilot_goal_command('{"goal_seq": 1, "param": "altitude", '
+            .. '"heading_target_deg": null, "altitude_target_m": 100.0, '
+            .. '"altitude_target_ref": "radar", "speed_target_kmh": null, '
+            .. '"hvrt_direction": null, "wake": false}', 0.0)
+        ai_pilot_goal_tick(0.0)
+        print("hold_cmd=" .. tostring(ai_pilot_goal.hold_cmd))
+        print("progress=" .. tostring(ai_pilot_goal.progress))
+        print("press_log=" .. table.concat(press_log, ","))
+        """
+        out = _run_goal_integration(script)
+        values = dict(line.split("=", 1) for line in out.strip().splitlines())
+        assert values["hold_cmd"] == "nil"
+        assert values["progress"] == "settled"
+        assert values["press_log"] == ""
 
 
 class TestHandleAiPilotGoalCommand:

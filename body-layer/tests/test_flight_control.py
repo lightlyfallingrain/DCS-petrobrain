@@ -1,15 +1,28 @@
-"""Tests for `belief.flight_control` -- BL-16 mode 1 Stage M1 (`plans/
-flight-control/plan.md`, "Revised 2026-11-18"). `advance_flight_control_
-state` is exercised against a real loopback `http.server` instance via a
-real `AircraftLayerClient`, same posture as `test_ai_pilot_wheel.py`'s
-own convention (the project's "no mocked `urllib`" rule) -- not a mocked
-client double. `take_controls`/`release_controls`/`decide_flight_
-control`/the clamp helpers are pure, so they are exercised directly
-against `FlightControlState` values, no server needed."""
+"""Tests for `belief.flight_control` -- BL-16 mode 1 (`plans/
+flight-control/plan.md`, "Revised 2026-11-18", and `plans/
+flight-desired-state/plan.md` Stage 3). `advance_flight_control_state`
+is exercised against a real loopback `http.server` instance via a real
+`AircraftLayerClient`, same posture as `test_ai_pilot_wheel.py`'s own
+convention (the project's "no mocked `urllib`" rule) -- not a mocked
+client double. `take_controls`/`release_controls`/the clamp helpers are
+pure, so they are exercised directly, no server needed.
+
+**BL-16 Stage 3** removed `FlightControlPhase`/`phase`/`take_seq`/
+`pending_take_says`/`took_at_sim`/`unpark_take`/`wire_seq`/`held_*`/
+`lua_take_seq`/`lua_last_cmd_seq` from `FlightControlState` entirely
+(the mode authority and the voice-take confirm/timeout handshake moved
+to `belief.flight_authority`'s `FlightAuthorityState`/`PendingTake`/
+`resolve_pending_take`, tested in `test_flight_authority.py`) and
+deleted `decide_flight_control` outright -- `TestDecideFlightControl`,
+`TestDrainFlightControlSeedsTheBreakTarget` (the Decision-32 break-seed
+logic, now owned by `Export.lua`'s own `build_take_seed`, carrying
+`desired` verbatim into an unpark) and `TestDrainFlightControlSends
+ReleaseOnAckTimeout` (the `flight_control_system_release_pending`
+mechanism, superseded by `resolve_pending_take`'s own timeout handling)
+are removed along with them."""
 
 from __future__ import annotations
 
-import json
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -18,19 +31,14 @@ from typing import Any
 import pytest
 
 from aircraft_client import AircraftLayerClient
-from belief.ai_pilot_wheel import ParkedFlightState
-from belief.contacts import ContactStore
-from belief.crew_console import CrewConsole
 from belief.flight_control import (
     FLOOR_AGL_M,
     MAX_IAS_KMH,
-    MIN_IAS_KMH,
     FlightControlGoalRequest,
     FlightControlState,
     advance_flight_control_state,
     clamp_altitude,
     clamp_speed,
-    decide_flight_control,
     flight_control_limits,
     goal_request_fields,
     release_controls,
@@ -47,6 +55,8 @@ def _make_handler(body: object) -> type[BaseHTTPRequestHandler]:
                 self._respond(404, {"error": "not found"})
 
         def _respond(self, status: int, payload_obj: object) -> None:
+            import json
+
             payload = json.dumps(payload_obj).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -78,17 +88,12 @@ def server_with_sample() -> Iterator[str]:
         "t": 123.5,
         "received_wall_clock_s": 1000.0,
         "fc_mode": "active",
-        "fc_take_seq": 3,
-        "fc_goal_seq": 1,
         "fc_take_origin": "voice",
         "fc_takeover_mode": "heading",
-        "fc_goal_heading": 90.0,
-        "fc_goal_altitude": None,
-        "fc_goal_altitude_ref": None,
-        "fc_goal_speed": None,
         "fc_measured_heading": 91.0,
         "fc_measured_altitude": 200.0,
         "fc_measured_speed": 150.0,
+        "fc_est_v_g": 10.0,
         "fc_release_reason": None,
         "fc_refuse_cause": None,
         "fc_in_band_heading": True,
@@ -101,6 +106,7 @@ def server_with_sample() -> Iterator[str]:
         "fc_slip_ball_pilot_raw": 0.125,
         "fc_slip_ball_operator_raw": -0.25,
         "fc_slip_ball_lo_api": None,
+        "fc_pedal_binding": True,
     }
     yield from _server(body)
 
@@ -110,20 +116,37 @@ def server_with_null() -> Iterator[str]:
     yield from _server(None)
 
 
+@pytest.fixture
+def server_without_pedal_binding() -> Iterator[str]:
+    """A sample with no `fc_pedal_binding` field at all -- the old-
+    `Export.lua` case, same optional posture `in_band_altitude` already
+    has."""
+    body: dict[str, Any] = {
+        "t": 1.0,
+        "received_wall_clock_s": 1.0,
+        "fc_mode": "off",
+        "fc_axes_pitch": False,
+        "fc_axes_roll": False,
+        "fc_axes_pedal": False,
+        "fc_axes_collective": False,
+    }
+    yield from _server(body)
+
+
 class TestAdvanceFlightControlState:
     def test_a_sample_is_parsed_into_the_mirrors(self, server_with_sample: str) -> None:
         client = AircraftLayerClient(base_url=server_with_sample)
         state = advance_flight_control_state(FlightControlState(), client)
 
         assert state.lua_mode == "active"
-        assert state.lua_take_seq == 3
         assert state.lua_take_origin == "voice"
         assert state.lua_takeover_mode == "heading"
-        assert state.held_heading == pytest.approx(90.0)
-        assert state.held_altitude is None
         assert state.measured_heading == pytest.approx(91.0)
         assert state.measured_altitude == pytest.approx(200.0)
         assert state.measured_speed == pytest.approx(150.0)
+        # Review 2026-11-29 required fix 1b -- `fc_est_v_g` is m/s, this
+        # mirror is km/h: 10.0 * 3.6 = 36.0.
+        assert state.measured_ground_speed == pytest.approx(36.0)
         assert state.lua_release_reason is None
         assert state.lua_refuse_cause is None
         assert state.in_band_heading is True
@@ -132,36 +155,85 @@ class TestAdvanceFlightControlState:
         assert state.slip_ball_pilot_raw == pytest.approx(0.125)
         assert state.slip_ball_operator_raw == pytest.approx(-0.25)
         assert state.slip_ball_lo_api is None
+        assert state.pedal_binding is True
 
-    def test_body_layer_own_fields_are_carried_through_unchanged(
-        self, server_with_sample: str
+    def test_pedal_binding_absent_parses_as_none(
+        self, server_without_pedal_binding: str
     ) -> None:
-        """`phase`/`take_seq`/`pending_take_says`/`took_at_sim`/
-        `unpark_take`/`wire_seq` are body-layer's own authoritative
-        fields -- the mirror refresh must never touch them."""
-        client = AircraftLayerClient(base_url=server_with_sample)
-        previous = FlightControlState(
-            phase="TAKING",
-            take_seq=7,
-            pending_take_says="I have controls.",
-            took_at_sim=12.0,
-            unpark_take=True,
-            wire_seq=4,
-        )
-        state = advance_flight_control_state(previous, client)
-
-        assert state.phase == "TAKING"
-        assert state.take_seq == 7
-        assert state.pending_take_says == "I have controls."
-        assert state.took_at_sim == 12.0
-        assert state.unpark_take is True
-        assert state.wire_seq == 4
+        """Low-speed yaw authority amendment (2026-11-28) -- same
+        optional posture as `in_band_altitude`."""
+        client = AircraftLayerClient(base_url=server_without_pedal_binding)
+        state = advance_flight_control_state(FlightControlState(), client)
+        assert state.pedal_binding is None
 
     def test_a_null_sample_leaves_state_unchanged(self, server_with_null: str) -> None:
         client = AircraftLayerClient(base_url=server_with_null)
-        previous = FlightControlState(phase="ACTIVE", take_seq=2)
+        previous = FlightControlState(lua_mode="active")
         state = advance_flight_control_state(previous, client)
         assert state is previous
+
+
+class TestAdvanceFlightControlStateGroundSpeedFinite:
+    """Review 2026-11-29 required fix 1b -- `fc_est_v_g` is a wire float like any other, and
+    root `CLAUDE.md`'s standing rule applies: `NaN`/`Infinity`/`-Infinity` must degrade to
+    `None` ("nothing received yet this part"), never reach `decide_pedal_binding_speech`'s
+    comparison as a value that happens to compare `False` against every finite threshold
+    (`nan >= x` is always `False` in Python, which would silently read as "fast, stay silent"
+    for a value that is actually unknown)."""
+
+    @pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), float("-inf")])
+    def test_non_finite_ground_speed_degrades_to_none(self, bad_value: float) -> None:
+        import json
+        import math
+
+        if math.isnan(bad_value):
+            raw_value = "NaN"
+        elif bad_value > 0:
+            raw_value = "Infinity"
+        else:
+            raw_value = "-Infinity"
+        body: dict[str, Any] = {
+            "t": 1.0,
+            "received_wall_clock_s": 1.0,
+            "fc_mode": "active",
+            "fc_axes_pitch": True,
+            "fc_axes_roll": True,
+            "fc_axes_pedal": True,
+            "fc_axes_collective": True,
+        }
+        # `json.dumps` cannot encode `NaN`/`Infinity` as standard JSON, but Python's own
+        # decoder (`allow_nan` default) accepts the bare tokens -- this mirrors a real
+        # non-finite wire value exactly the way the standing rule's own boundary tests do
+        # elsewhere in this codebase, rather than asserting on a value `json.dumps` cannot
+        # even produce.
+        payload = json.dumps(body)
+        payload = payload[:-1] + f', "fc_est_v_g": {raw_value}}}'
+
+        class _Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                encoded = payload.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(encoded)))
+                self.end_headers()
+                self.wfile.write(encoded)
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        httpd = HTTPServer(("127.0.0.1", 0), _Handler)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            client = AircraftLayerClient(
+                base_url=f"http://127.0.0.1:{httpd.server_port}"
+            )
+            state = advance_flight_control_state(FlightControlState(), client)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            thread.join(timeout=5)
+        assert state.measured_ground_speed is None
 
 
 class TestAdvanceFlightControlStateResetEpoch:
@@ -193,322 +265,93 @@ class TestAdvanceFlightControlStateResetEpoch:
 
 
 class TestTakeControls:
+    """BL-16 Stage 3 -- `take_controls` is now a pure request builder
+    with no `FlightControlState` parameter at all (no more `phase` to
+    transition); it returns only the `{"ok", "acted"|"reason"}` result."""
+
     def test_overlay_flying_is_a_silent_no_op(self) -> None:
-        state, result = take_controls(
-            FlightControlState(),
-            0.0,
+        result = take_controls(
             overlay_flying=True,
             on_ground=False,
-            too_slow=False,
             attack_run_engaged=False,
         )
         assert result == {"ok": True, "acted": False}
-        assert state.phase == "PILOT"
 
     def test_on_ground_refuses(self) -> None:
-        _, result = take_controls(
-            FlightControlState(),
-            0.0,
+        result = take_controls(
             overlay_flying=False,
             on_ground=True,
-            too_slow=False,
             attack_run_engaged=False,
         )
         assert result == {"ok": False, "reason": "ON_GROUND"}
 
-    def test_too_slow_refuses(self) -> None:
-        _, result = take_controls(
-            FlightControlState(),
-            0.0,
-            overlay_flying=False,
-            on_ground=False,
-            too_slow=True,
-            attack_run_engaged=False,
-        )
-        assert result == {"ok": False, "reason": "TOO_SLOW"}
-
     def test_attack_run_engaged_refuses(self) -> None:
-        _, result = take_controls(
-            FlightControlState(),
-            0.0,
+        result = take_controls(
             overlay_flying=False,
             on_ground=False,
-            too_slow=False,
             attack_run_engaged=True,
         )
         assert result == {"ok": False, "reason": "ATTACK_RUN_ENGAGED"}
 
-    def test_refusal_order_is_ground_then_speed_then_attack_run(self) -> None:
-        """All three refusals true at once -- `ON_GROUND` wins, pinning
-        the plan's own check order."""
-        _, result = take_controls(
-            FlightControlState(),
-            0.0,
+    def test_refusal_order_is_ground_then_attack_run(self) -> None:
+        """Both refusals true at once -- `ON_GROUND` wins, pinning the
+        plan's own check order."""
+        result = take_controls(
             overlay_flying=False,
             on_ground=True,
-            too_slow=True,
             attack_run_engaged=True,
         )
         assert result == {"ok": False, "reason": "ON_GROUND"}
 
-    def test_a_clean_take_bumps_take_seq_and_enters_taking(self) -> None:
-        state, result = take_controls(
-            FlightControlState(take_seq=5),
-            42.0,
+    def test_a_clean_take_succeeds(self) -> None:
+        result = take_controls(
             overlay_flying=False,
             on_ground=False,
-            too_slow=False,
             attack_run_engaged=False,
         )
         assert result == {"ok": True, "acted": True}
-        assert state.phase == "TAKING"
-        assert state.take_seq == 6
-        assert state.took_at_sim == 42.0
 
 
 class TestReleaseControls:
+    """BL-16 Stage 3 -- `release_controls` takes `flying_axes` (the
+    caller's own `flight_authority_state.fd_mode in ("taking", "m1")`)
+    in place of the deleted `state.phase`/`state.lua_mode` check."""
+
     def test_overlay_flying_is_unable(self) -> None:
-        state, result = release_controls(FlightControlState(), overlay_flying=True)
+        result = release_controls(overlay_flying=True, flying_axes=False)
         assert result == {"ok": False, "reason": "AI_OVERLAY"}
-        assert state.phase == "PILOT"
 
-    def test_releases_from_taking(self) -> None:
-        state, result = release_controls(
-            FlightControlState(phase="TAKING", pending_take_says="x", took_at_sim=1.0),
-            overlay_flying=False,
-        )
+    def test_flying_axes_acts(self) -> None:
+        result = release_controls(overlay_flying=False, flying_axes=True)
         assert result == {"ok": True, "acted": True}
-        assert state.phase == "PILOT"
-        assert state.pending_take_says is None
-        assert state.took_at_sim is None
 
-    def test_releases_from_active(self) -> None:
-        state, result = release_controls(
-            FlightControlState(phase="ACTIVE"), overlay_flying=False
-        )
-        assert result == {"ok": True, "acted": True}
-        assert state.phase == "PILOT"
-
-    def test_nobody_flying_is_a_silent_no_op(self) -> None:
-        state, result = release_controls(FlightControlState(), overlay_flying=False)
+    def test_not_flying_axes_is_a_silent_no_op(self) -> None:
+        result = release_controls(overlay_flying=False, flying_axes=False)
         assert result == {"ok": True, "acted": False}
-        assert state.phase == "PILOT"
-
-    def test_lua_still_active_while_belief_says_pilot_still_acts(self) -> None:
-        """2026-11-19 mode 1 handover feedback, fix c: the ack-timeout
-        case (or any poll before fix b's own release has reached Lua)
-        leaves belief at `PILOT` while `Export.lua` is still `active` --
-        Decision 13's recovery phrase must still act, since the player's
-        stick really was being ignored."""
-        state, result = release_controls(
-            FlightControlState(phase="PILOT", lua_mode="active"),
-            overlay_flying=False,
-        )
-        assert result == {"ok": True, "acted": True}
-        assert state.phase == "PILOT"
-
-    def test_lua_still_taking_while_belief_says_pilot_still_acts(self) -> None:
-        _state, result = release_controls(
-            FlightControlState(phase="PILOT", lua_mode="taking"),
-            overlay_flying=False,
-        )
-        assert result == {"ok": True, "acted": True}
-
-    def test_lua_off_while_belief_says_pilot_is_still_a_silent_no_op(self) -> None:
-        """The ordinary case -- belief and Lua agree nobody but the
-        player is flying -- must stay silent."""
-        _state, result = release_controls(
-            FlightControlState(phase="PILOT", lua_mode="off"),
-            overlay_flying=False,
-        )
-        assert result == {"ok": True, "acted": False}
-
-
-class TestDecideFlightControl:
-    def test_park_edge_while_active_moves_to_overlay_silently(self) -> None:
-        state, decision = decide_flight_control(
-            FlightControlState(phase="ACTIVE", take_seq=1),
-            10.0,
-            parked_active=True,
-        )
-        assert state.phase == "OVERLAY"
-        assert state.unpark_take is True
-        assert decision is None
-
-    def test_park_edge_while_taking_moves_to_overlay_silently(self) -> None:
-        state, decision = decide_flight_control(
-            FlightControlState(phase="TAKING", took_at_sim=9.0),
-            10.0,
-            parked_active=True,
-        )
-        assert state.phase == "OVERLAY"
-        assert state.took_at_sim is None
-        assert decision is None
-
-    def test_park_while_pilot_is_a_no_op_here(self) -> None:
-        """Nothing to arm yet (he was not flying mode 1) -- `body.py`'s
-        own 2026-11-17-handover `arm` send is a separate concern from
-        this function (the plan's Co-moving row 8b)."""
-        state, decision = decide_flight_control(
-            FlightControlState(phase="PILOT"), 10.0, parked_active=True
-        )
-        assert state.phase == "PILOT"
-        assert decision is None
-
-    def test_unpark_confirmed_adopts_lua_take_seq_silently(self) -> None:
-        state, decision = decide_flight_control(
-            FlightControlState(
-                phase="OVERLAY",
-                take_seq=1,
-                unpark_take=True,
-                lua_mode="active",
-                lua_take_origin="unpark",
-                lua_take_seq=9,
-            ),
-            10.0,
-            parked_active=False,
-        )
-        assert state.phase == "ACTIVE"
-        assert state.take_seq == 9
-        assert decision is None
-
-    def test_unpark_refused_hands_back_with_an_urgent_line(self) -> None:
-        state, decision = decide_flight_control(
-            FlightControlState(
-                phase="OVERLAY",
-                unpark_take=True,
-                lua_mode="off",
-                lua_release_reason="refused",
-                lua_refuse_cause="disabled",
-            ),
-            10.0,
-            parked_active=False,
-        )
-        assert state.phase == "PILOT"
-        assert state.unpark_take is False
-        assert decision is not None
-        assert decision.says == "You have controls!"
-        assert decision.urgent is True
-
-    def test_unpark_still_pending_is_a_no_op(self) -> None:
-        """Lua has not reported an outcome for this unpark yet (neither
-        `active`+`unpark` nor `off`+`refused`) -- nothing decided."""
-        state, decision = decide_flight_control(
-            FlightControlState(phase="OVERLAY", unpark_take=True, lua_mode="armed"),
-            10.0,
-            parked_active=False,
-        )
-        assert state.phase == "OVERLAY"
-        assert decision is None
-
-    def test_lua_self_release_while_active_speaks_urgently(self) -> None:
-        for reason in ("envelope", "nan", "dead"):
-            state, decision = decide_flight_control(
-                FlightControlState(
-                    phase="ACTIVE",
-                    pending_take_says="stale",
-                    lua_mode="off",
-                    lua_release_reason=reason,
-                ),
-                10.0,
-                parked_active=False,
-            )
-            assert state.phase == "PILOT", reason
-            assert state.pending_take_says is None, reason
-            assert decision is not None, reason
-            assert decision.says == "You have controls!", reason
-            assert decision.urgent is True, reason
-
-    def test_says_spoken_exactly_once_for_the_matching_take_seq(self) -> None:
-        state, decision = decide_flight_control(
-            FlightControlState(
-                phase="TAKING",
-                take_seq=4,
-                pending_take_says="I have controls.",
-                took_at_sim=1.0,
-                lua_mode="active",
-                lua_take_seq=4,
-            ),
-            1.5,
-            parked_active=False,
-        )
-        assert state.phase == "ACTIVE"
-        assert state.pending_take_says is None
-        assert state.took_at_sim is None
-        assert decision is not None
-        assert decision.says == "I have controls."
-        assert decision.urgent is True
-
-        # A second call against the now-`ACTIVE` state (as a later poll
-        # would make) must not speak it again -- `pending_take_says` is
-        # already cleared, so there is nothing left to say.
-        _state2, decision2 = decide_flight_control(state, 2.0, parked_active=False)
-        assert decision2 is None
-
-    def test_says_not_spoken_for_a_mismatched_take_seq(self) -> None:
-        """Lua confirms `active` for a *stale* take_seq (an earlier take
-        this one superseded) -- must not speak the current pending
-        `says` against the wrong confirmation."""
-        state, decision = decide_flight_control(
-            FlightControlState(
-                phase="TAKING",
-                take_seq=5,
-                pending_take_says="I have controls.",
-                took_at_sim=1.0,
-                lua_mode="active",
-                lua_take_seq=4,
-            ),
-            1.5,
-            parked_active=False,
-        )
-        assert state.phase == "TAKING"
-        assert decision is None
-
-    def test_ack_timeout_speaks_unable_not_ready_non_urgently(self) -> None:
-        state, decision = decide_flight_control(
-            FlightControlState(
-                phase="TAKING",
-                take_seq=1,
-                pending_take_says="I have controls.",
-                took_at_sim=0.0,
-            ),
-            100.0,
-            parked_active=False,
-        )
-        assert state.phase == "PILOT"
-        assert state.pending_take_says is None
-        assert decision is not None
-        assert decision.says == "Unable, not ready."
-        assert decision.urgent is False
-
-    def test_taking_before_the_timeout_is_a_no_op(self) -> None:
-        state, decision = decide_flight_control(
-            FlightControlState(phase="TAKING", take_seq=1, took_at_sim=0.0),
-            0.5,
-            parked_active=False,
-        )
-        assert state.phase == "TAKING"
-        assert decision is None
-
-    def test_pilot_with_nothing_happening_is_a_no_op(self) -> None:
-        state, decision = decide_flight_control(
-            FlightControlState(), 10.0, parked_active=False
-        )
-        assert state.phase == "PILOT"
-        assert decision is None
 
 
 class TestClampHelpers:
-    def test_clamp_altitude_agl_floors_at_floor_agl_m(self) -> None:
-        assert clamp_altitude(FLOOR_AGL_M - 10.0, "agl") == FLOOR_AGL_M
+    def test_clamp_altitude_agl_has_no_floor_only_a_non_negative_bound(self) -> None:
+        """BL-16 M3 (`plans/flight-lift-vector/plan.md`, section A): the
+        AGL floor clamp is gone -- "allow player to command any
+        altitude and then accept it." `FLOOR_AGL_M` is applied inside
+        `Export.lua`'s law (against the goal, as `F_eff`), never here;
+        this clamp now only rejects a negative height."""
+        assert clamp_altitude(FLOOR_AGL_M - 10.0, "agl") == FLOOR_AGL_M - 10.0
         assert clamp_altitude(FLOOR_AGL_M + 10.0, "agl") == FLOOR_AGL_M + 10.0
+        assert clamp_altitude(-5.0, "agl") == 0.0
+        assert clamp_altitude(0.0, "agl") == 0.0
 
     def test_clamp_altitude_baro_passes_through_unclamped(self) -> None:
         assert clamp_altitude(0.0, "baro") == 0.0
         assert clamp_altitude(-50.0, "baro") == -50.0
 
-    def test_clamp_speed_floors_and_ceilings(self) -> None:
-        assert clamp_speed(MIN_IAS_KMH - 10.0) == MIN_IAS_KMH
+    def test_clamp_speed_has_no_floor_only_a_ceiling(self) -> None:
+        """BL-16 lift-vector law, Stage LV-1 (U8, "no floor"): the
+        lower bound is gone entirely -- `clamp_speed` only ever ceils
+        now."""
+        assert clamp_speed(-10.0) == 0.0
+        assert clamp_speed(0.0) == 0.0
         assert clamp_speed(MAX_IAS_KMH + 10.0) == MAX_IAS_KMH
         assert clamp_speed(150.0) == 150.0
 
@@ -517,18 +360,20 @@ class TestWireHelpers:
     def test_flight_control_limits_carries_the_given_on_ground_threshold(self) -> None:
         limits = flight_control_limits(12.5)
         assert limits["on_ground_agl_threshold_m"] == 12.5
-        assert limits["min_ias_kmh"] == MIN_IAS_KMH
+        assert "min_ias_kmh" not in limits
         assert limits["max_ias_kmh"] == MAX_IAS_KMH
 
     def test_flight_control_limits_carries_m2s_shaper_limits_and_bands(self) -> None:
         """M2's own additions to the wire `limits` bundle -- the
-        shaper's own rate limits (`max_turn_bank_deg`/`max_climb_vs_
-        mps`/`max_accel_mps2`) and A9's bands, all sent so `Export.
-        lua`'s control law has one source of truth for behaviour."""
+        shaper's own rate limit (`max_turn_bank_deg`/`max_accel_mps2`)
+        and A9's bands, all sent so `Export.lua`'s control law has one
+        source of truth for behaviour. **`max_climb_vs_mps` removed
+        (BL-16 M3, `plans/flight-lift-vector/plan.md`, section C)** --
+        "no number limit, limit comes from available power"; a power
+        governor inside `Export.lua`'s law replaces it."""
         limits = flight_control_limits(12.5)
         for key in (
             "max_turn_bank_deg",
-            "max_climb_vs_mps",
             "max_accel_mps2",
             "speed_band_frac",
             "alt_band_frac",
@@ -538,6 +383,7 @@ class TestWireHelpers:
         ):
             assert key in limits
             assert isinstance(limits[key], float)
+        assert "max_climb_vs_mps" not in limits
 
     def test_goal_request_fields_omits_none_and_false_fields(self) -> None:
         assert goal_request_fields(FlightControlGoalRequest()) == {}
@@ -582,172 +428,8 @@ class TestWireHelpers:
             "break_max_height_loss_m",
             "vrs_ias_threshold_kmh",
             "vrs_max_descent_mps",
+            "vrs_tight_ias_kmh",
+            "vrs_tight_max_descent_mps",
         ):
             assert key in limits
             assert isinstance(limits[key], float)
-
-
-class TestDrainFlightControlSeedsTheBreakTarget:
-    """Mode-1 batch, Decision 32 (`plans/flight-control/plan.md`,
-    main-loop amendment 2026-11-19) -- `CrewConsole.drain_flight_
-    control`'s own seeding logic for an unpark-take that lands while a
-    mode-2 break was active. The `OVERLAY` -> `ACTIVE` transition
-    itself is `decide_flight_control`'s own tested surface (`TestDecide
-    FlightControl` above); these tests exercise only what `drain_
-    flight_control` adds on top of it."""
-
-    def _console(
-        self, *, cbtm_action_sent: str | None, entry_heading: float | None
-    ) -> CrewConsole:
-        console = CrewConsole(store=ContactStore())
-        console.flight_control_state = FlightControlState(
-            phase="OVERLAY",
-            unpark_take=True,
-            lua_mode="active",
-            lua_take_origin="unpark",
-            lua_take_seq=9,
-        )
-        console.parked_flight_state = ParkedFlightState(
-            cbtm_action_sent=cbtm_action_sent,  # type: ignore[arg-type]
-            cbtm_break_entry_heading_deg=entry_heading,
-        )
-        return console
-
-    def test_unpark_take_during_a_break_seeds_the_break_target(self) -> None:
-        console = self._console(cbtm_action_sent="break_left", entry_heading=100.0)
-
-        console.drain_flight_control(10.0, parked_active=False)
-
-        assert console.flight_control_state.phase == "ACTIVE"
-        request = console.flight_control_goal_transition
-        assert request is not None
-        assert request.heading_deg == pytest.approx(10.0)
-        assert request.turn_rate_deg_s is None
-
-    def test_unpark_take_with_no_break_active_is_unchanged(self) -> None:
-        console = self._console(cbtm_action_sent=None, entry_heading=None)
-
-        console.drain_flight_control(10.0, parked_active=False)
-
-        assert console.flight_control_state.phase == "ACTIVE"
-        assert console.flight_control_goal_transition is None
-
-    def test_unpark_take_with_a_break_action_but_no_entry_heading_is_unchanged(
-        self,
-    ) -> None:
-        """Defensive -- should not happen in practice (every break
-        capture sets both together), but a break action with no
-        captured entry heading must not seed a bogus goal."""
-        console = self._console(cbtm_action_sent="break_right", entry_heading=None)
-
-        console.drain_flight_control(10.0, parked_active=False)
-
-        assert console.flight_control_goal_transition is None
-
-    def test_an_ordinary_take_confirmation_does_not_seed_anything(self) -> None:
-        """An ordinary voice take (`TAKING` -> `ACTIVE`, not `OVERLAY`
-        -> `ACTIVE`) never goes through this path at all."""
-        console = CrewConsole(store=ContactStore())
-        console.flight_control_state = FlightControlState(
-            phase="TAKING",
-            take_seq=1,
-            took_at_sim=5.0,
-            pending_take_says="You have controls.",
-            lua_mode="active",
-            lua_take_seq=1,
-        )
-        console.parked_flight_state = ParkedFlightState(
-            cbtm_action_sent="break_left", cbtm_break_entry_heading_deg=100.0
-        )
-
-        console.drain_flight_control(10.0, parked_active=False)
-
-        assert console.flight_control_state.phase == "ACTIVE"
-        assert console.flight_control_goal_transition is None
-
-
-class TestDrainFlightControlSendsReleaseOnAckTimeout:
-    """2026-11-19 mode 1 handover feedback, fix b: the ack timeout
-    (`TAKING` -> `PILOT`, the only transition `decide_flight_control`
-    itself makes into `PILOT` from `TAKING`) must queue a `release` to
-    `Export.lua` -- belief giving up must not leave Lua still flying
-    the axes with no one told."""
-
-    def test_ack_timeout_queues_a_release_transition(self) -> None:
-        console = CrewConsole(store=ContactStore())
-        console.flight_control_state = FlightControlState(
-            phase="TAKING",
-            take_seq=1,
-            took_at_sim=0.0,
-            pending_take_says="I have controls.",
-        )
-
-        lines = console.drain_flight_control(100.0, parked_active=False)
-
-        assert console.flight_control_state.phase == "PILOT"
-        assert lines == ["Unable, not ready."]
-        # review-handover-ack.md Required Fix: queued on the dedicated
-        # `flight_control_system_release_pending` flag, not the shared
-        # `flight_control_transition` field -- see that field's own
-        # docstring for why (a same-poll player take/release must not
-        # be able to clobber it).
-        assert console.flight_control_system_release_pending is True
-        assert console.flight_control_transition is None
-
-    def test_a_same_poll_take_does_not_clobber_the_queued_release(self) -> None:
-        """review-handover-ack.md Required Fix -- the exact interleaving
-        the review reproduced: a same-poll player "take" recognised from
-        a transcript (`body._poll_transcripts`, which runs after the
-        flight-control block) must not clobber the ack-timeout's own
-        self-queued release. Before the fix, `take_controls` wrote
-        straight over `flight_control_transition`, losing the release;
-        now the two live on separate fields and both survive."""
-        console = CrewConsole(store=ContactStore())
-        console.on_ground = False
-        console.ias_kmh = 200.0
-        console.flight_control_state = FlightControlState(
-            phase="TAKING",
-            take_seq=1,
-            took_at_sim=0.0,
-            pending_take_says="I have controls.",
-            lua_mode="active",
-            lua_take_seq=99,
-        )
-
-        console.drain_flight_control(100.0, parked_active=False)
-        assert console.flight_control_state.phase == "PILOT"
-        assert console.flight_control_system_release_pending is True
-
-        result = console.take_controls("I have controls.")
-
-        assert result["acted"] is True
-        assert console.flight_control_state.phase == "TAKING"
-        assert console.flight_control_transition == "take"
-        # the queued release must still be there -- `_apply_flight_
-        # control` sends it ahead of this "take" next poll, deferring
-        # the take rather than losing the release.
-        assert console.flight_control_system_release_pending is True
-
-    def test_a_successful_take_queues_no_release(self) -> None:
-        console = CrewConsole(store=ContactStore())
-        console.flight_control_state = FlightControlState(
-            phase="TAKING",
-            take_seq=1,
-            took_at_sim=0.0,
-            pending_take_says="I have controls.",
-            lua_mode="active",
-            lua_take_seq=1,
-        )
-
-        console.drain_flight_control(0.5, parked_active=False)
-
-        assert console.flight_control_state.phase == "ACTIVE"
-        assert console.flight_control_transition is None
-
-    def test_an_ordinary_quiet_poll_queues_no_release(self) -> None:
-        console = CrewConsole(store=ContactStore())
-        console.flight_control_state = FlightControlState(phase="PILOT")
-
-        console.drain_flight_control(10.0, parked_active=False)
-
-        assert console.flight_control_transition is None

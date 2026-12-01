@@ -539,6 +539,7 @@ class AircraftLayerClient:
             | None
         ) = None,
         cbtm_seq: int | None = None,
+        wake: bool = False,
     ) -> None:
         """`POST /command/ai_pilot_goal` -> sends BL-16 mode 2's goal
         channel message (`plans/flight-control/plan.md`, "Stage P2 ready
@@ -563,7 +564,20 @@ class AircraftLayerClient:
         fields (plan, "Revised 2026-11-18 -- Stages P3+P4 ready to
         build", "The CBTM one-shot wire channel") -- same message, this
         channel's own distinct sequence space, same "act once per
-        distinct seq" contract as `hvrt_step`."""
+        distinct seq" contract as `hvrt_step`.
+
+        `wake` (`[[BL-B139]]`, `docs/acceptance/2026-11-27-mode2-recovery-
+        feedback.md`) marks the message as a recovery-from-align-for-
+        launch goal: ED's AI pilot only reacts to a *change* of its
+        displayed set altitude/speed, so a recovery target that already
+        equals what the overlay shows would otherwise settle with zero
+        presses and never wake the AI up. `body._apply_ai_pilot_wheel_goal`
+        is the one caller that ever passes `True` -- exactly while
+        `ParkedFlightState.align_phase == "recovering"` -- so an ordinary
+        voice goal that happens to match the held value keeps its existing
+        no-op-when-already-there behaviour. `Export.lua`'s own goal ticks
+        are what actually decide and bound the one-step kick; this client
+        only carries the flag."""
         self._post_json(
             "/command/ai_pilot_goal",
             {
@@ -577,6 +591,7 @@ class AircraftLayerClient:
                 "hvrt_step": hvrt_step,
                 "cbtm_action": cbtm_action,
                 "cbtm_seq": cbtm_seq,
+                "wake": wake,
             },
         )
 
@@ -601,32 +616,74 @@ class AircraftLayerClient:
             )
         return result
 
-    def write_flight_control(
-        self,
-        seq: int,
-        cmd: Literal["take", "release", "goal", "arm"],
-        limits: dict[str, float],
-        goal: dict[str, object] | None,
-    ) -> None:
-        """`POST /command/flight_control` -> sends BL-16 mode 1's own
-        handover/goal channel message (`plans/flight-control/plan.md`,
-        "Revised 2026-11-18", "Wire") to `Export.lua`'s per-frame
-        `flight_control` module (`aircraft-layer/src/collector/command_
-        sender.py`'s `CommandSender.send_flight_control`). Raises
-        `AircraftLayerError` on any failure, mirroring `write_ai_pilot_
-        goal`/`write_sight_target` -- see the module docstring for why.
-        `belief.flight_control.decide_flight_control`/`body.py`'s
-        `_apply_flight_control` are what decide *when* to call this;
-        this client is a pure pass-through, same division of labour
-        every other `write_*` method here already has.
+    def get_flight_desired_latest(self) -> dict[str, Any] | None:
+        """`GET /flight_desired/latest` -> the most recent flight-
+        desired/mode-authority status (see `aircraft-layer/src/schema/
+        flight_desired.py`'s `FlightDesiredState.to_api_dict`), or
+        `None` if nothing has been received yet -- same "not an error"
+        posture as `get_flight_control_latest` (`plans/
+        flight-desired-state/plan.md`, BL-16 Stages 1-2). `belief.
+        flight_authority.advance_flight_authority` is the one caller;
+        this client does no interpretation."""
+        result = self._get_json("/flight_desired/latest")
+        if result is None:
+            return None
+        if not isinstance(result, dict):
+            raise AircraftLayerError(
+                "expected a JSON object or null from /flight_desired/latest, "
+                f"got {type(result).__name__}"
+            )
+        return result
 
-        `limits` travels in every message (the plan's own wire shape) --
-        the caller always passes the live bundle, never `None`, unlike
-        the aircraft-layer API's own defensive `None` allowance."""
+    def write_flight_lease(
+        self, epoch: int, limits: dict[str, float], terrain: str = ""
+    ) -> None:
+        """`POST /command/flight_lease` -> BL-16 Stage 2's own unnumbered
+        lease (`plans/flight-desired-state/plan.md`, refinement 3) --
+        replaces the old `write_flight_control(..., "arm", ...)` send.
+        Sent every poll while the aircraft layer is up (`body.py`'s own
+        `_apply_flight_control`), so `Export.lua` can self-arm on a park
+        edge without body-layer ever stating the mode. `terrain` (BL-16
+        M3, `plans/flight-lift-vector/plan.md`, section E) is the newest
+        answered grid, `belief.terrain_ahead.build_terrain_relay`'s own
+        encoding, or `""` ("nothing to relay this poll"). Raises
+        `AircraftLayerError` on any failure, mirroring `write_flight_
+        control` -- see the module docstring for why."""
         self._post_json(
-            "/command/flight_control",
-            {"seq": seq, "cmd": cmd, "limits": limits, "goal": goal},
+            "/command/flight_lease",
+            {"epoch": epoch, "limits": limits, "terrain": terrain},
         )
+
+    def write_flight(
+        self,
+        epoch: int,
+        seq: int,
+        until: float,
+        kind: str,
+        fields: dict[str, object],
+    ) -> None:
+        """`POST /command/flight` -> BL-16 Stage 3's one numbered
+        channel (`plans/flight-desired-state/plan.md`, section 5),
+        replacing `write_flight_control` entirely (the `flight_control`
+        op is retired). Raises `AircraftLayerError` on any failure,
+        mirroring `write_ai_pilot_goal`/`write_sight_target` -- see the
+        module docstring for why. `belief.flight_authority`'s request
+        queue/`body.py`'s `_apply_flight_requests` decide *when* to call
+        this; this client is a pure pass-through, same division of
+        labour every other `write_*` method here already has.
+
+        **This call's own success means only "sent", never "accepted"**
+        -- whether `Export.lua` actually applied the request rides the
+        next `GET /flight_desired/latest` poll's own `fd_acks` ring
+        (plan, section 3a), which the caller matches separately."""
+        body: dict[str, object] = {
+            "epoch": epoch,
+            "seq": seq,
+            "until": until,
+            "kind": kind,
+        }
+        body.update(fields)
+        self._post_json("/command/flight", body)
 
     def write_reset(self, epoch: int) -> None:
         """`POST /command/reset` -> body-layer's own process-start reset
@@ -667,6 +724,22 @@ class AircraftLayerClient:
         must be able to see rather than guess past."""
         self._post_json(
             "/command/probe_points",
+            {"seq": seq, "points": [list(point) for point in points]},
+        )
+
+    def post_terrain_points(self, seq: int, points: Sequence[tuple[int, int]]) -> None:
+        """`POST /command/terrain_points` -> pushes the current poll's
+        terrain grid (`aircraft-layer/src/collector/command_sender.
+        LookDirectionSender.send_terrain_points`, BL-16 M3, `plans/
+        flight-lift-vector/plan.md`, section E -- "a sibling op on the
+        same mechanism" as `post_probe_points` above). `belief.body`
+        (via `belief.terrain_ahead.compose_terrain_grid`) is the one
+        caller, every poll. Same raise-on-failure posture as `post_
+        probe_points` -- a dropped push leaves the law without a fresh
+        grid for this poll, which `terrain_max_age_s` already degrades
+        gracefully from."""
+        self._post_json(
+            "/command/terrain_points",
             {"seq": seq, "points": [list(point) for point in points]},
         )
 

@@ -89,9 +89,97 @@ values = { on = 1.0, off = 0.0 }
 source_element = "PEDAL-DAMPER-COVER-PTR-PTR"    # arg 289
 values = { open = 1.0, closed = 0.0 }
 
+[effectors.p_spuu_power]
+source_element = "SPUU-ON-OFF-PTR"    # arg 270, device 19 SPUU_52
+values = { on = 1.0, off = 0.0 }
+# The adjustable stops' power toggle ("ON / ADJUST STOPS" on the AFCS
+# strip) -- a 2-position toggle, so its arg is the persisted state and
+# the engine's self-check reads it. The stops' own red OFF button
+# (SPUU-OFF-PTR, arg 275), knob (arg 276) and P/t switch (arg 277) are
+# not wired yet: their behaviour is being researched (2026-11-28).
+
 [effectors.p_sau_b_channel_on]
 source_element = "SAU-B-ON-PTR"    # arg 255
 values = { on = 1.0, off = 0.0 }
+# B is the ALTITUDE channel (В = высота), not the adjustable stops --
+# user, 2026-11-28 (`docs/acceptance/2026-11-28-sortie-feedback.md`,
+# "Correction: SAU channel B is the ALTITUDE channel").
+
+[effectors.p_sau_b_channel_off]
+source_element = "SAU-B-OFF-PTR"    # arg 254
+values = { on = 1.0, off = 0.0 }
+blind_write = true
+# The altitude channel's own OFF button -- same momentary OFF-button
+# shape as p_sau_h_channel_off below. `blind_write` (debug 2026-11-29,
+# `plans/flight-lift-vector/debug-2026-11-29.md`, defect 4): user,
+# verbatim, "at every take SAU off needs to be sent for every SAU
+# channel" -- a failed/stale readback must never skip this press (the
+# 2026-11-29 sortie's own second take, where a readback timeout skipped
+# all four OFF buttons and only the stops-off toggle, `p_spuu_power`,
+# an `absolute_write` shape, still fired).
+
+[effectors.p_sau_h_channel_on]
+source_element = "SAU-H-ON-PTR"    # arg 237
+values = { on = 1.0, off = 0.0 }
+blind_write = true
+# Momentary button (shape default_square_button, not in
+# _ABSOLUTE_WRITE_SHAPES), same as p_sau_b_channel_on above -- its own
+# arg is the click pulse, not a persisted channel state, so it reads
+# 0.0 at rest and the engine's implicit self-check writes (presses) on
+# every fire regardless of whether the H channel is already on.
+# Whether a repeat press while already on is harmless in ED's own
+# systems model is unverified -- no clickable-data or flight evidence
+# either way, same open question `effectors.cplr_distr` flags above.
+# `blind_write` (fix round 2026-11-29, extending the channel-off fix to
+# the hand-back channel-on presses `controls-to-player.md` fires --
+# user, verbatim, "yes": the same readback-timeout exposure the
+# channel-off presses had now also applies here, so a stale/unknown
+# readback must never leave a channel off at hand-back). Scope is this
+# momentary button alone -- `p_spuu_power` (the adjustable-stops
+# toggle, `absolute_write` shape, a persisted 2-position state) is
+# explicitly out: a toggle still self-checks, since blind-writing it
+# could land it the wrong way; a momentary press has no such risk.
+
+[effectors.p_sau_k_channel_on]
+source_element = "SAU-K-ON-PTR"    # arg 243
+values = { on = 1.0, off = 0.0 }
+blind_write = true
+# Same momentary shape and same unverified repeat-press question as
+# p_sau_h_channel_on above. `blind_write`: same fix-round-2026-11-29
+# fix as p_sau_h_channel_on above.
+
+[effectors.p_sau_t_channel_on]
+source_element = "SAU-T-ON-PTR"    # arg 249
+values = { on = 1.0, off = 0.0 }
+blind_write = true
+# Same momentary shape and same unverified repeat-press question as
+# p_sau_h_channel_on above. `blind_write`: same fix-round-2026-11-29
+# fix as p_sau_h_channel_on above.
+
+[effectors.p_sau_h_channel_off]
+source_element = "SAU-H-OFF-PTR"    # arg 236
+values = { on = 1.0, off = 0.0 }
+blind_write = true
+# The H channel's own OFF button (`[[BL-16]]` M4, 2026-11-28) -- a
+# separate momentary button from p_sau_h_channel_on above, not the
+# same switch's "off" position; pressing it is what actually turns the
+# H channel off. Same momentary shape and same unverified repeat-press
+# question as p_sau_h_channel_on. `blind_write`: same debug-2026-11-29
+# fix as `p_sau_b_channel_off` above.
+
+[effectors.p_sau_k_channel_off]
+source_element = "SAU-K-OFF-PTR"    # arg 242
+values = { on = 1.0, off = 0.0 }
+blind_write = true
+# Same OFF-button shape, and same debug-2026-11-29 `blind_write` fix,
+# as p_sau_h_channel_off above.
+
+[effectors.p_sau_t_channel_off]
+source_element = "SAU-T-OFF-PTR"    # arg 248
+values = { on = 1.0, off = 0.0 }
+blind_write = true
+# Same OFF-button shape, and same debug-2026-11-29 `blind_write` fix,
+# as p_sau_h_channel_off above.
 
 [effectors.radiation_reset]
 source_element = "OP-AIM-RESET-RAD-PTR"   # arg 882 -- `[[BL-B67]]` Stage 6

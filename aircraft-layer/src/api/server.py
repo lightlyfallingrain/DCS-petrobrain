@@ -254,11 +254,15 @@ the body/brain process, on either Windows or Mac (compute topology note in
   "radar"|"barometric"|null, "speed_target_kmh": number|null,
   "hvrt_direction": "left"|"right"|"forward"|"back"|null, "hvrt_step":
   "up"|"down"|null, "cbtm_action": "align"|"align_for_launch"|
-  "break_left"|"break_right"|"break_away"|null, "cbtm_seq": int|null}`
+  "break_left"|"break_right"|"break_away"|null, "cbtm_seq": int|null,
+  "wake": bool}`
   (`cbtm_action`/`cbtm_seq` are Stage P3+P4's own sibling one-shot
   fields, "Revised 2026-11-18" -- same closed-vocabulary/
   act-once-per-distinct-seq contract as `hvrt_step`, see `CommandSender.
-  send_ai_pilot_goal`'s own docstring); forwards to `collector.
+  send_ai_pilot_goal`'s own docstring; `wake`, `[[BL-B139]]`, is optional
+  and defaults `False`, marking a recovery-from-align-for-launch goal so
+  `Export.lua`'s own ticks force a one-step kick instead of settling
+  when the displayed value already matches the target); forwards to `collector.
   command_sender.CommandSender.send_ai_pilot_goal`, which fires the
   JSON command at
   `Export.lua`'s inbound UDP listener (the same listener
@@ -282,23 +286,30 @@ the body/brain process, on either Windows or Mac (compute topology note in
   Stage M1) as JSON, or JSON `null` on the same "not an error" basis as
   every other `/latest` endpoint. `Export.lua`'s own per-frame `flight_
   control` module status -- mode (`off`/`taking`/`active`/`armed`),
-  take/goal sequence numbers, the commanded goal values Lua is holding
-  on the wire, and the release/refuse reason.
-- `POST /command/flight_control` -> BL-16 mode 1's own handover/goal
-  channel. Body `{"seq": int, "cmd": "take"|"release"|"goal"|"arm",
-  "limits": {...}|null, "goal": {...}|null}`; forwards to `collector.
-  command_sender.CommandSender.send_flight_control`, which fires the
-  JSON command at `Export.lua`'s inbound UDP listener (the same listener
-  every other `/command/*` endpoint already targets), and responds
-  `200 {"ok": true}` on the same "attempted the call" contract as those.
-  `400 {"error": ...}` on a missing/out-of-range `seq`, an invalid
-  `cmd`, or an out-of-range `limits`/`goal` field -- shape validation
-  only, same division of labour as `/command/ai_pilot_goal`: `Export.
-  lua`'s own `handle_flight_control_command` checks every bound again
-  and rejects the whole message on any violation (the plan's own
-  `[[AC-B14]]` lesson). `503 {"error": "flight_control channel not
-  configured"}` if this server was built without a `command_sender`; a
-  send failure propagates as `500 {"error": ...}`.
+  measured telemetry, the handover-diagnostics fields, and the A9 bands.
+  **No goal/take-seq fields any more** (BL-16 Stage 3, `plans/
+  flight-desired-state/plan.md`) -- the commanded heading/altitude/
+  speed is `GET /flight_desired/latest`'s own job now.
+- `POST /command/flight` -> BL-16 Stage 3's one numbered channel,
+  replacing `/command/flight_control` entirely. Body `{"epoch": int,
+  "seq": int, "until": float, "kind": "set"|"take"|"release"|
+  "align"|"align_for_launch"|"recover"|"translate"|"hover_hold"|
+  "hover_step", ...fields}`; forwards to `collector.command_sender.
+  CommandSender.send_flight`, which fires the JSON command at `Export.
+  lua`'s inbound UDP listener (the same listener every other
+  `/command/*` endpoint already targets), and responds `200 {"ok":
+  true}` on the same "attempted the call" contract as those -- **this
+  is "sent", never "accepted"**: whether `Export.lua` actually applied
+  it rides the next `GET /flight_desired/latest` poll's own `fd_acks`
+  ring (plan, section 3a), not this response. `400 {"error": ...}` on a
+  missing/out-of-range `epoch`/`seq`/`until`, an invalid `kind`, or an
+  out-of-range field -- shape validation only, same division of labour
+  as `/command/ai_pilot_goal`: `Export.lua`'s own `flight_desired.
+  handle_flight_command` checks every bound again and refuses the whole
+  request on any violation (the plan's own `[[AC-B14]]` lesson, read as
+  an ack reason rather than a dropped message). `503 {"error": "flight
+  channel not configured"}` if this server was built without a
+  `command_sender`; a send failure propagates as `500 {"error": ...}`.
 - `POST /command/reset` -> body-layer's own process-start reset (BL-16
   sortie 2026-11-20, `docs/acceptance/2026-11-20-sortie-feedback.md`,
   `plans/flight-control/debug.md`). Body `{"epoch": int}`; forwards to
@@ -354,6 +365,7 @@ from collector.audio_sender import AudioPlaybackSender
 from collector.cache import (
     AiPilotWheelCache,
     FlightControlCache,
+    FlightDesiredCache,
     LineOfSightCache,
     MissionStartCache,
     PayloadCache,
@@ -375,7 +387,7 @@ from collector.command_sender import (
 )
 from collector.firing_receiver import EmitterTracker
 from schema import MAX_WATCHED_ARG_NUMBER, MAX_WATCHED_ARGS
-from schema.line_of_sight import MAX_PROBE_POINTS
+from schema.line_of_sight import MAX_PROBE_POINTS, MAX_TERRAIN_POINTS
 
 logger = logging.getLogger(__name__)
 
@@ -396,12 +408,15 @@ _SIGHT_SERVO_LATEST_PATH = "/sight_servo/latest"
 _PAYLOAD_LATEST_PATH = "/payload/latest"
 _AI_PILOT_WHEEL_LATEST_PATH = "/ai_pilot_wheel/latest"
 _FLIGHT_CONTROL_LATEST_PATH = "/flight_control/latest"
-_COMMAND_FLIGHT_CONTROL_PATH = "/command/flight_control"
+_FLIGHT_DESIRED_LATEST_PATH = "/flight_desired/latest"
+_COMMAND_FLIGHT_PATH = "/command/flight"
+_COMMAND_FLIGHT_LEASE_PATH = "/command/flight_lease"
 _PETROVICH_INDICATION_LATEST_PATH = "/petrovich_indication/latest"
 _PETROVICH_WHEEL_LATEST_PATH = "/petrovich_wheel/latest"
 _COMMAND_PETROVICH_SEARCH_PATH = "/command/petrovich_search"
 _COMMAND_LOOK_DIRECTION_PATH = "/command/look_direction"
 _COMMAND_PROBE_POINTS_PATH = "/command/probe_points"
+_COMMAND_TERRAIN_POINTS_PATH = "/command/terrain_points"
 _COMMAND_COCKPIT_SWITCH_PATH = "/command/cockpit_switch"
 _COMMAND_WATCH_ARGS_PATH = "/command/watch_args"
 _QUERY_READ_ARGS_PATH = "/query/read_args"
@@ -438,6 +453,71 @@ _LOOK_DIRECTION_FOV_MAX_DEG = 180
 _PROBE_POINTS_MAX_POINTS = MAX_PROBE_POINTS
 _PROBE_POINTS_COORD_ABS_MAX = 2_000_000
 _PROBE_POINTS_SEQ_MAX = 2**31 - 1
+
+#: `POST /command/terrain_points`'s own validation (BL-16 M3, `plans/
+#: flight-lift-vector/plan.md`, section E) -- "a sibling op on the same
+#: mechanism" as `probe_points` above, same three-deep-defense posture
+#: and the same coordinate/seq bounds (the Hook's own `_safeClampInt`
+#: reuses the identical constants under its own names).
+_TERRAIN_POINTS_MAX_POINTS = MAX_TERRAIN_POINTS
+_TERRAIN_POINTS_COORD_ABS_MAX = 2_000_000
+_TERRAIN_POINTS_SEQ_MAX = 2**31 - 1
+
+#: BL-16 M3 (`plans/flight-lift-vector/plan.md`, section E) -- the
+#: `flight_lease`'s own optional `terrain` relay field: `"<seq>|x,z,h;
+#: x,z,h;..."`, body-layer's own encoding of the newest answered grid.
+#: Generous sanity bounds, same posture as every other wire clamp in
+#: this file -- `_TERRAIN_POINTS_MAX_POINTS` points, comma/semicolon-
+#: delimited. This pattern only bounds the string's SHAPE (total
+#: length, digit-grouping); `_terrain_relay_passes_bounds` below is the
+#: layer that actually enforces the point count and that every
+#: coordinate/height is a finite number within `_TERRAIN_POINTS_COORD_
+#: ABS_MAX` -- added R1-c (`security-m3.md` findings 1/2) after this
+#: comment's own earlier claim ("each coordinate/height a finite
+#: number... bound") did not match what the regex alone checked.
+_TERRAIN_RELAY_MAX_LEN = 4096
+_TERRAIN_RELAY_PATTERN = re.compile(
+    r"^-?\d+\|(-?\d+(\.\d+)?,-?\d+(\.\d+)?,-?\d+(\.\d+)?)"
+    r"(;-?\d+(\.\d+)?,-?\d+(\.\d+)?,-?\d+(\.\d+)?)*$"
+)
+
+
+def _terrain_relay_passes_bounds(raw: str) -> bool:
+    """R1-c (`plans/flight-lift-vector/performance-m3.md`'s sibling
+    security review, `security-m3.md` findings 1/2) -- the shape
+    regex/length cap above bounds the STRING, not the numbers or the
+    point count inside it: a long run of digits is a valid decimal
+    literal under the regex but overflows IEEE-754 double parsing to
+    `+-math.huge` on the Lua side (finding 1), and the regex places no
+    limit on how many `;`-separated entries the string carries at all
+    (finding 2, up to ~680 within the 4096-char cap against the
+    documented/intended `_TERRAIN_POINTS_MAX_POINTS`, 32). Checked here
+    as a second, independent layer -- `flight_control.lua`'s own
+    `parse_terrain_relay` applies the identical bounds, per this
+    project's own standing defense-in-depth posture for every other
+    wire clamp in this file. Only ever called after the shape regex
+    already matched, so this never needs to re-derive the grammar --
+    just reject on count/magnitude."""
+    _, _, rest = raw.partition("|")
+    entries = rest.split(";") if rest else []
+    if len(entries) > _TERRAIN_POINTS_MAX_POINTS:
+        return False
+    for entry in entries:
+        x_str, _, remainder = entry.partition(",")
+        z_str, _, h_str = remainder.partition(",")
+        try:
+            x, z, h = float(x_str), float(z_str), float(h_str)
+        except ValueError:
+            return False
+        if not (math.isfinite(x) and math.isfinite(z) and math.isfinite(h)):
+            return False
+        if (
+            abs(x) > _TERRAIN_POINTS_COORD_ABS_MAX
+            or abs(z) > _TERRAIN_POINTS_COORD_ABS_MAX
+        ):
+            return False
+    return True
+
 
 #: `/audio/play`'s optional `correlation_id` field (`plans/
 #: voice-latency-instrumentation/plan.md` Stage 4) -- the capture side
@@ -515,16 +595,35 @@ _AI_PILOT_GOAL_VALID_CBTM_ACTIONS: tuple[str, ...] = (
     "break_away",
 )
 
-#: `/command/flight_control`'s own bounds (`plans/flight-control/plan.md`,
-#: "Revised 2026-11-18", "Wire", BL-16 mode 1, Stage M1) -- shape
-#: validation only, same division of labour as `/command/ai_pilot_goal`'s
-#: own clamps: `Export.lua`'s own `handle_flight_control_command` checks
-#: every bound again and rejects the whole message if any one is
-#: violated (the plan's own `[[AC-B14]]` lesson), rather than trusting
-#: this layer's check alone.
-_FLIGHT_CONTROL_SEQ_MAX = 2**31 - 1
-_FLIGHT_CONTROL_VALID_CMDS: tuple[str, ...] = ("take", "release", "goal", "arm")
+#: `/command/flight`'s own bounds (`plans/flight-desired-state/plan.md`,
+#: BL-16 Stage 3, section 5) -- shape validation only, same division of
+#: labour as `/command/ai_pilot_goal`'s own clamps: `Export.lua`'s own
+#: `flight_desired.handle_flight_command` checks every bound again and
+#: refuses the whole request (an ack reason, not a dropped message) if
+#: any one is violated (the plan's own `[[AC-B14]]` lesson), rather than
+#: trusting this layer's check alone. Replaces `_FLIGHT_CONTROL_SEQ_MAX`/
+#: `_FLIGHT_CONTROL_VALID_CMDS`/`_FLIGHT_CONTROL_GOAL_BOUNDS` (the old
+#: `flight_control` op, retired this stage).
+_FLIGHT_SEQ_MAX = 2**31 - 1
+#: Same ceiling as `_RESET_EPOCH_MAX` below: the epoch IS body-layer's
+#: reset epoch (`ConsolePerceptionRunner.command_reset_epoch`, wall-clock
+#: milliseconds, ~1.8e12), so a 2**31 bound rejected every real message
+#: with a 400 (sortie 2026-11-23, "you have controls" -> "Unable, not
+#: ready."). Lua encodes it with `%.0f`, so 2**53 is safe end to end.
+_FLIGHT_EPOCH_MAX = 2**53 - 1
+_FLIGHT_VALID_KINDS: tuple[str, ...] = (
+    "set",
+    "take",
+    "release",
+    "align",
+    "align_for_launch",
+    "recover",
+    "translate",
+    "hover_hold",
+    "hover_step",
+)
 _FLIGHT_CONTROL_VALID_ALT_REFS: tuple[str, ...] = ("agl", "baro")
+_FLIGHT_VALID_TURN_STYLES: tuple[str, ...] = ("normal", "break", "break_away")
 #: `limits` fields -- generous sanity bounds, same posture as every other
 #: `/command/*` endpoint's own clamps (real cockpit/behaviour limits are
 #: body-layer's `tuning.py` job, not this layer's).
@@ -549,8 +648,13 @@ _FLIGHT_CONTROL_LIMITS_BOUNDS: dict[str, tuple[float, float]] = {
     # **No `max_bank_deg` entry any more** (mode-1 batch, F-M1: "remove
     # the 30 degree limit") -- removed key-for-key with `Export.lua`'s
     # own `FC_LIMIT_BOUNDS` and body-layer's `tuning.py`, not widened.
+    # BL-16 lift-vector law, M3 (`plans/flight-lift-vector/plan.md`,
+    # section C) -- `max_climb_vs_mps` removed entirely, not widened,
+    # key-for-key with `Export.lua`'s own `FC_LIMIT_BOUNDS` and
+    # body-layer's `tuning.py` ("no number limit, limit comes from
+    # available power"). A field this dict does not name is silently
+    # dropped by the loop below, never forwarded.
     "max_turn_bank_deg": (0.0, 60.0),
-    "max_climb_vs_mps": (0.0, 20.0),
     "max_accel_mps2": (0.0, 10.0),
     "speed_band_frac": (0.0, 1.0),
     "alt_band_frac": (0.0, 1.0),
@@ -564,17 +668,21 @@ _FLIGHT_CONTROL_LIMITS_BOUNDS: dict[str, tuple[float, float]] = {
     "break_max_height_loss_m": (0.0, 1000.0),
     "vrs_ias_threshold_kmh": (0.0, 200.0),
     "vrs_max_descent_mps": (0.0, 50.0),
+    # Debug 2026-11-29 (sortie-3 batch) -- the VRS cap's own tighter
+    # inner tier, same key-for-key matching requirement.
+    "vrs_tight_ias_kmh": (0.0, 200.0),
+    "vrs_tight_max_descent_mps": (0.0, 50.0),
 }
-#: `goal` fields -- same generous-sanity-bound posture as `limits` above.
-_FLIGHT_CONTROL_GOAL_BOUNDS: dict[str, tuple[float, float]] = {
+#: `/command/flight`'s own numeric fields -- same generous-sanity-bound
+#: posture as `_FLIGHT_CONTROL_LIMITS_BOUNDS` above.
+_FLIGHT_FIELD_BOUNDS: dict[str, tuple[float, float]] = {
     "heading_deg": (0.0, 360.0),
     "alt_m": (-500.0, 20_000.0),
     "ias_kmh": (0.0, 2_000_000.0),
     # Mode-1 batch, Decision 27 -- the break's own signed rate override.
-    # Generous sanity bound (same posture as every other goal field
-    # here); `rules/actions.py`'s own `ActionParam(lo=1, hi=90)` is the
-    # tight, domain-specific bound on the magnitude the rule can ever
-    # send.
+    # Generous sanity bound (same posture as every other field here);
+    # `rules/actions.py`'s own `ActionParam(lo=1, hi=90)` is the tight,
+    # domain-specific bound on the magnitude the rule can ever send.
     "turn_rate_deg_s": (-90.0, 90.0),
 }
 
@@ -731,6 +839,16 @@ def _handle_flight_control_latest(
     return None if sample is None else sample.to_api_dict()
 
 
+def _handle_flight_desired_latest(
+    cache: FlightDesiredCache,
+) -> dict[str, Any] | None:
+    """`null` before the first flight-desired line arrives -- same "not
+    an error" posture as `/flight_control/latest` (`plans/
+    flight-desired-state/plan.md`, BL-16 Stages 1-2)."""
+    sample = cache.latest()
+    return None if sample is None else sample.to_api_dict()
+
+
 def _handle_petrovich_indication_latest(
     cache: PetrovichIndicationCache,
 ) -> dict[str, Any] | None:
@@ -765,6 +883,7 @@ def _make_handler(
     payload_cache: PayloadCache,
     ai_pilot_wheel_cache: AiPilotWheelCache,
     flight_control_cache: FlightControlCache,
+    flight_desired_cache: FlightDesiredCache,
 ) -> type[BaseHTTPRequestHandler]:
     class TelemetryRequestHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
@@ -820,6 +939,11 @@ def _make_handler(
                     200, _handle_flight_control_latest(flight_control_cache)
                 )
                 return
+            if path == _FLIGHT_DESIRED_LATEST_PATH:
+                self._respond_json(
+                    200, _handle_flight_desired_latest(flight_desired_cache)
+                )
+                return
             if path == _PETROVICH_INDICATION_LATEST_PATH:
                 self._respond_json(
                     200,
@@ -844,6 +968,9 @@ def _make_handler(
             if path == _COMMAND_PROBE_POINTS_PATH:
                 self._handle_command_probe_points()
                 return
+            if path == _COMMAND_TERRAIN_POINTS_PATH:
+                self._handle_command_terrain_points()
+                return
             if path == _AUDIO_PLAY_PATH:
                 self._handle_audio_play()
                 return
@@ -865,8 +992,11 @@ def _make_handler(
             if path == _COMMAND_AI_PILOT_GOAL_PATH:
                 self._handle_command_ai_pilot_goal()
                 return
-            if path == _COMMAND_FLIGHT_CONTROL_PATH:
-                self._handle_command_flight_control()
+            if path == _COMMAND_FLIGHT_PATH:
+                self._handle_command_flight()
+                return
+            if path == _COMMAND_FLIGHT_LEASE_PATH:
+                self._handle_command_flight_lease()
                 return
             if path == _COMMAND_RESET_PATH:
                 self._handle_command_reset()
@@ -1056,6 +1186,96 @@ def _make_handler(
 
             try:
                 look_direction_sender.send_probe_points(seq, points)
+            except CommandSendError as exc:
+                self._respond_json(500, {"error": str(exc)})
+                return
+            self._respond_json(200, {"ok": True})
+
+        def _handle_command_terrain_points(self) -> None:
+            """`POST /command/terrain_points` -- BL-16 M3 (`plans/
+            flight-lift-vector/plan.md`, section E), "a sibling op on
+            the same mechanism" as `probe_points`: forwards to the same
+            `LookDirectionSender` instance. `{"seq": int, "points":
+            [[x, z], ...]}`; at most `MAX_TERRAIN_POINTS` points, each
+            an integer pair with `|x|, |z| <= _TERRAIN_POINTS_COORD_
+            ABS_MAX`. An empty `points` list is valid."""
+            if look_direction_sender is None:
+                self._respond_json(503, {"error": "look direction not configured"})
+                return
+
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            raw_body = self.rfile.read(length) if length > 0 else b""
+            try:
+                data = json.loads(raw_body.decode("utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                self._respond_json(400, {"error": "body must be valid JSON"})
+                return
+            if not isinstance(data, dict):
+                self._respond_json(400, {"error": "body must be a JSON object"})
+                return
+
+            seq = data.get("seq")
+            if (
+                isinstance(seq, bool)
+                or not isinstance(seq, int)
+                or not (0 <= seq <= _TERRAIN_POINTS_SEQ_MAX)
+            ):
+                self._respond_json(
+                    400,
+                    {
+                        "error": (
+                            f"'seq' must be an integer in [0, {_TERRAIN_POINTS_SEQ_MAX}], "
+                            f"got {seq!r}"
+                        )
+                    },
+                )
+                return
+
+            points_raw = data.get("points")
+            if not isinstance(points_raw, list) or len(points_raw) > (
+                _TERRAIN_POINTS_MAX_POINTS
+            ):
+                self._respond_json(
+                    400,
+                    {
+                        "error": (
+                            "'points' must be a list of at most "
+                            f"{_TERRAIN_POINTS_MAX_POINTS} [x, z] pairs, got "
+                            f"{points_raw!r}"
+                        )
+                    },
+                )
+                return
+
+            points: list[tuple[int, int]] = []
+            for point in points_raw:
+                if (
+                    not isinstance(point, list)
+                    or len(point) != 2
+                    or any(isinstance(coord, bool) for coord in point)
+                    or not all(isinstance(coord, int) for coord in point)
+                    or not all(
+                        -_TERRAIN_POINTS_COORD_ABS_MAX
+                        <= coord
+                        <= _TERRAIN_POINTS_COORD_ABS_MAX
+                        for coord in point
+                    )
+                ):
+                    self._respond_json(
+                        400,
+                        {
+                            "error": (
+                                "each point must be an [x, z] integer pair with "
+                                f"|x|, |z| <= {_TERRAIN_POINTS_COORD_ABS_MAX}, got "
+                                f"{point!r}"
+                            )
+                        },
+                    )
+                    return
+                points.append((point[0], point[1]))
+
+            try:
+                look_direction_sender.send_terrain_points(seq, points)
             except CommandSendError as exc:
                 self._respond_json(500, {"error": str(exc)})
                 return
@@ -1531,6 +1751,19 @@ def _make_handler(
             else:
                 cbtm_seq = cbtm_seq_raw
 
+            # `[[BL-B139]]` -- the recovery-only wake flag. Optional,
+            # defaults `False` (every pre-existing caller that never
+            # sends it keeps the old no-op-when-already-there
+            # behaviour); a strict bool, same posture every other
+            # closed-vocabulary field on this endpoint already takes.
+            wake_raw = data.get("wake", False)
+            if not isinstance(wake_raw, bool):
+                self._respond_json(
+                    400,
+                    {"error": f"'wake' must be a boolean, got {wake_raw!r}"},
+                )
+                return
+
             try:
                 command_sender.send_ai_pilot_goal(
                     goal_seq_raw,
@@ -1543,28 +1776,195 @@ def _make_handler(
                     hvrt_step,
                     cbtm_action,
                     cbtm_seq,
+                    wake_raw,
                 )
             except CommandSendError as exc:
                 self._respond_json(500, {"error": str(exc)})
                 return
             self._respond_json(200, {"ok": True})
 
-        def _handle_command_flight_control(self) -> None:
-            """`POST /command/flight_control` -- BL-16 mode 1's own
-            handover/goal channel (`plans/flight-control/plan.md`,
-            "Revised 2026-11-18", "Wire", Stage M1). Shape validation
-            only, mirroring `/command/ai_pilot_goal`'s own division of
-            labour: `seq`/`cmd` required, `limits` and `goal` each an
-            optional object whose own fields are checked individually
-            (every present field finite and in its own generous sanity
-            bound; a field the message omits is `null` on the wire,
-            "keep yours" to `Export.lua`, never rejected here).
-            `altitude_target_ref`'s sibling here is `goal.alt_ref`,
-            checked against its own closed vocabulary; `goal.turn` is a
-            closed three-way int and `goal.level_off` a bool."""
+        def _handle_command_flight(self) -> None:
+            """`POST /command/flight` -- BL-16 Stage 3's one numbered
+            channel (`plans/flight-desired-state/plan.md`, section 5),
+            replacing `/command/flight_control` entirely. Shape
+            validation only, mirroring `/command/ai_pilot_goal`'s own
+            division of labour: `epoch`/`seq`/`until`/`kind` required,
+            every other field optional and checked individually (every
+            present field finite and in its own generous sanity bound; a
+            field the message omits is `null` on the wire, "keep yours"
+            to `Export.lua`, never rejected here). `turn` is a closed
+            three-way int, `turn_style`/`alt_ref` closed vocabularies.
+            Fields are flat on the body (never nested under a `"goal"`
+            key) -- `Export.lua`'s own extraction helpers are nesting-
+            blind, so there is no reason to nest them here either."""
+            if command_sender is None:
+                self._respond_json(503, {"error": "flight channel not configured"})
+                return
+
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            raw_body = self.rfile.read(length) if length > 0 else b""
+            try:
+                data = json.loads(raw_body.decode("utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                self._respond_json(400, {"error": "body must be valid JSON"})
+                return
+            if not isinstance(data, dict):
+                self._respond_json(400, {"error": "body must be a JSON object"})
+                return
+
+            epoch_raw = data.get("epoch")
+            if (
+                isinstance(epoch_raw, bool)
+                or not isinstance(epoch_raw, int)
+                or not (0 <= epoch_raw <= _FLIGHT_EPOCH_MAX)
+            ):
+                self._respond_json(
+                    400,
+                    {
+                        "error": (
+                            "'epoch' must be a whole number in "
+                            f"[0, {_FLIGHT_EPOCH_MAX}], got {epoch_raw!r}"
+                        )
+                    },
+                )
+                return
+
+            seq_raw = data.get("seq")
+            if (
+                isinstance(seq_raw, bool)
+                or not isinstance(seq_raw, int)
+                or not (0 <= seq_raw <= _FLIGHT_SEQ_MAX)
+            ):
+                self._respond_json(
+                    400,
+                    {
+                        "error": (
+                            "'seq' must be a whole number in "
+                            f"[0, {_FLIGHT_SEQ_MAX}], got {seq_raw!r}"
+                        )
+                    },
+                )
+                return
+
+            until_raw = data.get("until")
+            if (
+                isinstance(until_raw, bool)
+                or not isinstance(until_raw, (int, float))
+                or not math.isfinite(until_raw)
+            ):
+                self._respond_json(
+                    400,
+                    {"error": f"'until' must be a finite number, got {until_raw!r}"},
+                )
+                return
+
+            kind = data.get("kind")
+            if kind not in _FLIGHT_VALID_KINDS:
+                self._respond_json(
+                    400,
+                    {
+                        "error": (
+                            f"'kind' must be one of {_FLIGHT_VALID_KINDS}, got {kind!r}"
+                        )
+                    },
+                )
+                return
+
+            fields: dict[str, object] = {}
+            for field, (lo, hi) in _FLIGHT_FIELD_BOUNDS.items():
+                if field not in data or data[field] is None:
+                    continue
+                value = data[field]
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(value)
+                    or value < lo
+                    or value > hi
+                ):
+                    self._respond_json(
+                        400,
+                        {
+                            "error": (
+                                f"'{field}' must be a finite number in "
+                                f"[{lo}, {hi}], got {value!r}"
+                            )
+                        },
+                    )
+                    return
+                fields[field] = float(value)
+            if "turn" in data and data["turn"] is not None:
+                turn_value = data["turn"]
+                if (
+                    isinstance(turn_value, bool)
+                    or not isinstance(turn_value, int)
+                    or turn_value not in (-1, 0, 1)
+                ):
+                    self._respond_json(
+                        400,
+                        {
+                            "error": (
+                                "'turn' must be one of -1, 0, 1 or null, "
+                                f"got {turn_value!r}"
+                            )
+                        },
+                    )
+                    return
+                fields["turn"] = turn_value
+            if "turn_style" in data and data["turn_style"] is not None:
+                turn_style_value = data["turn_style"]
+                if turn_style_value not in _FLIGHT_VALID_TURN_STYLES:
+                    self._respond_json(
+                        400,
+                        {
+                            "error": (
+                                "'turn_style' must be one of "
+                                f"{_FLIGHT_VALID_TURN_STYLES} or null, got "
+                                f"{turn_style_value!r}"
+                            )
+                        },
+                    )
+                    return
+                fields["turn_style"] = turn_style_value
+            if "alt_ref" in data and data["alt_ref"] is not None:
+                alt_ref_value = data["alt_ref"]
+                if alt_ref_value not in _FLIGHT_CONTROL_VALID_ALT_REFS:
+                    self._respond_json(
+                        400,
+                        {
+                            "error": (
+                                "'alt_ref' must be one of "
+                                f"{_FLIGHT_CONTROL_VALID_ALT_REFS} or null, got "
+                                f"{alt_ref_value!r}"
+                            )
+                        },
+                    )
+                    return
+                fields["alt_ref"] = alt_ref_value
+
+            try:
+                command_sender.send_flight(
+                    epoch_raw, seq_raw, float(until_raw), kind, fields
+                )
+            except CommandSendError as exc:
+                self._respond_json(500, {"error": str(exc)})
+                return
+            self._respond_json(200, {"ok": True})
+
+        def _handle_command_flight_lease(self) -> None:
+            """`POST /command/flight_lease` -- BL-16 Stage 2's own
+            unnumbered lease (`plans/flight-desired-state/plan.md`,
+            refinement 3), replacing the old `{"cmd": "arm"}` message on
+            `/command/flight_control`. Shape validation only, same
+            division of labour as `/command/flight_control`'s own
+            `limits`: `epoch` a non-negative whole number (same bound as
+            `/command/reset`), `limits` an optional object whose fields
+            are each checked individually against `_FLIGHT_CONTROL_
+            LIMITS_BOUNDS` (the same bounds the lease's sibling endpoint
+            uses, since it carries the same `limits` bundle)."""
             if command_sender is None:
                 self._respond_json(
-                    503, {"error": "flight_control channel not configured"}
+                    503, {"error": "flight_lease channel not configured"}
                 )
                 return
 
@@ -1579,31 +1979,18 @@ def _make_handler(
                 self._respond_json(400, {"error": "body must be a JSON object"})
                 return
 
-            seq_raw = data.get("seq")
+            epoch_raw = data.get("epoch")
             if (
-                isinstance(seq_raw, bool)
-                or not isinstance(seq_raw, int)
-                or not (0 <= seq_raw <= _FLIGHT_CONTROL_SEQ_MAX)
+                isinstance(epoch_raw, bool)
+                or not isinstance(epoch_raw, int)
+                or not (0 <= epoch_raw <= _RESET_EPOCH_MAX)
             ):
                 self._respond_json(
                     400,
                     {
                         "error": (
-                            "'seq' must be a whole number in "
-                            f"[0, {_FLIGHT_CONTROL_SEQ_MAX}], got {seq_raw!r}"
-                        )
-                    },
-                )
-                return
-
-            cmd = data.get("cmd")
-            if cmd not in _FLIGHT_CONTROL_VALID_CMDS:
-                self._respond_json(
-                    400,
-                    {
-                        "error": (
-                            f"'cmd' must be one of {_FLIGHT_CONTROL_VALID_CMDS}, "
-                            f"got {cmd!r}"
+                            "'epoch' must be a whole number in "
+                            f"[0, {_RESET_EPOCH_MAX}], got {epoch_raw!r}"
                         )
                     },
                 )
@@ -1643,91 +2030,29 @@ def _make_handler(
                         return
                     limits[field] = float(value)
 
-            goal_raw = data.get("goal")
-            if goal_raw is not None and not isinstance(goal_raw, dict):
-                self._respond_json(
-                    400,
-                    {"error": f"'goal' must be an object or null, got {goal_raw!r}"},
-                )
-                return
-            goal: dict[str, object] = {}
-            if goal_raw is not None:
-                for field, (lo, hi) in _FLIGHT_CONTROL_GOAL_BOUNDS.items():
-                    if field not in goal_raw or goal_raw[field] is None:
-                        continue
-                    value = goal_raw[field]
-                    if (
-                        isinstance(value, bool)
-                        or not isinstance(value, (int, float))
-                        or not math.isfinite(value)
-                        or value < lo
-                        or value > hi
-                    ):
-                        self._respond_json(
-                            400,
-                            {
-                                "error": (
-                                    f"goal.{field} must be a finite number in "
-                                    f"[{lo}, {hi}], got {value!r}"
-                                )
-                            },
-                        )
-                        return
-                    goal[field] = float(value)
-                if "turn" in goal_raw and goal_raw["turn"] is not None:
-                    turn_value = goal_raw["turn"]
-                    if (
-                        isinstance(turn_value, bool)
-                        or not isinstance(turn_value, int)
-                        or turn_value not in (-1, 0, 1)
-                    ):
-                        self._respond_json(
-                            400,
-                            {
-                                "error": (
-                                    "'goal.turn' must be one of -1, 0, 1 or null, "
-                                    f"got {turn_value!r}"
-                                )
-                            },
-                        )
-                        return
-                    goal["turn"] = turn_value
-                if "level_off" in goal_raw and goal_raw["level_off"] is not None:
-                    level_off_value = goal_raw["level_off"]
-                    if not isinstance(level_off_value, bool):
-                        self._respond_json(
-                            400,
-                            {
-                                "error": (
-                                    "'goal.level_off' must be a boolean or null, "
-                                    f"got {level_off_value!r}"
-                                )
-                            },
-                        )
-                        return
-                    goal["level_off"] = level_off_value
-                if "alt_ref" in goal_raw and goal_raw["alt_ref"] is not None:
-                    alt_ref_value = goal_raw["alt_ref"]
-                    if alt_ref_value not in _FLIGHT_CONTROL_VALID_ALT_REFS:
-                        self._respond_json(
-                            400,
-                            {
-                                "error": (
-                                    "'goal.alt_ref' must be one of "
-                                    f"{_FLIGHT_CONTROL_VALID_ALT_REFS} or null, got "
-                                    f"{alt_ref_value!r}"
-                                )
-                            },
-                        )
-                        return
-                    goal["alt_ref"] = alt_ref_value
+            # BL-16 M3 (`plans/flight-lift-vector/plan.md`, section E) --
+            # the relayed terrain grid, validated on its own: "a bad
+            # terrain drops terrain only, never the lease or its
+            # limits" (the whole-message-reject-on-bad-field posture
+            # above is deliberately NOT extended to this field). An
+            # absent or malformed `terrain` simply sends no terrain this
+            # poll -- the law's own `terrain_max_age_s` already
+            # degrades a missing grid to "floor beneath only".
+            terrain_raw = data.get("terrain")
+            terrain: str | None = None
+            if isinstance(terrain_raw, str):
+                if terrain_raw == "":
+                    terrain = ""
+                elif (
+                    len(terrain_raw) <= _TERRAIN_RELAY_MAX_LEN
+                    and _TERRAIN_RELAY_PATTERN.match(terrain_raw)
+                    and _terrain_relay_passes_bounds(terrain_raw)
+                ):
+                    terrain = terrain_raw
 
             try:
-                command_sender.send_flight_control(
-                    seq_raw,
-                    cmd,
-                    limits if limits_raw is not None else None,
-                    goal if goal_raw is not None else None,
+                command_sender.send_flight_lease(
+                    epoch_raw, limits if limits_raw is not None else None, terrain
                 )
             except CommandSendError as exc:
                 self._respond_json(500, {"error": str(exc)})
@@ -1892,6 +2217,7 @@ class TelemetryAPIServer:
         payload_cache: PayloadCache | None = None,
         ai_pilot_wheel_cache: AiPilotWheelCache | None = None,
         flight_control_cache: FlightControlCache | None = None,
+        flight_desired_cache: FlightDesiredCache | None = None,
     ) -> None:
         # `world_objects_cache`/`petrovich_indication_cache`/
         # `petrovich_wheel_cache`/`unit_velocity_cache`/
@@ -1959,6 +2285,11 @@ class TelemetryAPIServer:
             if flight_control_cache is not None
             else FlightControlCache()
         )
+        self._flight_desired_cache = (
+            flight_desired_cache
+            if flight_desired_cache is not None
+            else FlightDesiredCache()
+        )
         # `arg_read_broker` defaults to `None`, same posture as
         # `command_sender`/`audio_sender` above --
         # `/query/read_args` answers `503` rather than crashing when it
@@ -2022,6 +2353,7 @@ class TelemetryAPIServer:
                 self._payload_cache,
                 self._ai_pilot_wheel_cache,
                 self._flight_control_cache,
+                self._flight_desired_cache,
             ),
         )
         logger.info("telemetry API listening on %s:%d", self._host, self.port)

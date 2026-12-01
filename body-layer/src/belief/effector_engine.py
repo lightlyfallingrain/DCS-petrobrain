@@ -148,7 +148,12 @@ PETROVICH_ROLE: Final[str] = "copilot"
 #: GUIDANCE_UNIT_SWITCH_DELAY_S` (D10); same value, same reasoning (the
 #: measured ~3-frame/~0.1s DCS switch-animation ramp plus margin). A
 #: `tuning.toml` still naming the old key gets this module's own "unknown
-#: key" warning, same as any other renamed/removed tunable.
+#: key" warning, same as any other renamed/removed tunable. A single
+#: sequence file may override this default for every write it makes via
+#: its own optional `step-delay-s` header param (`SequenceFile.
+#: step_delay_s`, `effector_sequences._OPTIONAL_HEADER_KEYS`) -- added
+#: 2026-11-28 for the SAU channel rows (`[[BL-16]]` M4), which the user
+#: wants written back-to-back, not spaced by this default.
 EFFECTOR_SEQUENCE_STEP_DELAY_S: Final[float] = tuning.real(
     "belief.effector_engine.EFFECTOR_SEQUENCE_STEP_DELAY_S",
     1.0,
@@ -498,30 +503,37 @@ def _execute_switch_row(
         if not satisfied:
             return _RowOutcome("condition_unresolved")
 
-    # R12: the implicit self-check -- is this target's own effector
-    # already at the value this row/request would write?
-    self_raw = _effective_value(
-        effector_def.arg, snapshot, snapshot_sim, assumed_writes
-    )
-    if self_raw is not None and _matches(effector_def, self_raw, value_name):
-        # `[[BL-B119]]`: found already in position still counts as
-        # completing (pilot decision -- the line confirms the state is
-        # as commanded either way).
-        return _RowOutcome(
-            "self_matched", spoken=_speak_text(says_text) if says_text else None
+    # Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`,
+    # defect 4): `blind_write` skips the self-check entirely -- neither
+    # the "already matches" short-circuit below nor the "unknown
+    # readback" skip applies, so this row writes unconditionally, every
+    # fire. See `EffectorDef.blind_write`'s own docstring for why this
+    # is safe for the momentary-button shapes it is used on.
+    if not effector_def.blind_write:
+        # R12: the implicit self-check -- is this target's own effector
+        # already at the value this row/request would write?
+        self_raw = _effective_value(
+            effector_def.arg, snapshot, snapshot_sim, assumed_writes
         )
-    if self_raw is None and not effector_def.absolute_write:
-        # Never a blind write on an unverified-absolute shape -- a
-        # toggle/press could land the wrong way with no information to
-        # go on.
-        logger.warning(
-            "effector %r (arg %d, shape %r) has no readback; skipping "
-            "(never a blind write on an unconfirmed-absolute shape)",
-            effector_def.name,
-            effector_def.arg,
-            effector_def.shape,
-        )
-        return _RowOutcome("unknown_readback")
+        if self_raw is not None and _matches(effector_def, self_raw, value_name):
+            # `[[BL-B119]]`: found already in position still counts as
+            # completing (pilot decision -- the line confirms the state is
+            # as commanded either way).
+            return _RowOutcome(
+                "self_matched", spoken=_speak_text(says_text) if says_text else None
+            )
+        if self_raw is None and not effector_def.absolute_write:
+            # Never a blind write on an unverified-absolute shape -- a
+            # toggle/press could land the wrong way with no information to
+            # go on.
+            logger.warning(
+                "effector %r (arg %d, shape %r) has no readback; skipping "
+                "(never a blind write on an unconfirmed-absolute shape)",
+                effector_def.name,
+                effector_def.arg,
+                effector_def.shape,
+            )
+            return _RowOutcome("unknown_readback")
 
     if effector_def.name in failed_effectors:
         # D9: a write to this same effector already failed this poll (an
@@ -601,7 +613,36 @@ def advance(
             if now_sim < cursor.next_due_sim:
                 break
 
-            if cursor.snapshot is None:
+            row = rows[cursor.row_index]
+            # Debug 2026-11-30 (`plans/flight-lift-vector/
+            # debug-2026-11-30-sau-restart.md`) -- a `WaitRow` never
+            # reads cockpit state at all, and neither does a `SwitchRow`
+            # whose own effector is `blind_write` with no explicit
+            # `condition`: `_execute_switch_row` already skips both the
+            # condition check (there is none) and the self-check (R12,
+            # deliberately bypassed by `blind_write`) for exactly that
+            # row, so it needs no `snapshot` to decide anything. Gating
+            # *every* row on a successful `client.read_args(...)` first
+            # -- as the code used to, unconditionally -- made a row that
+            # needs no information at all hostage to a readback that
+            # might never arrive: the give-up clock
+            # (`EFFECTOR_CONDITION_READBACK_WAIT_S`) is measured in
+            # *sim* time, which stalls right alongside it whenever the
+            # same connectivity gap that broke the read also stalls
+            # `runner.last_t_sim` (telemetry unavailable), so the wait
+            # never timed out and the row never got evaluated -- not a
+            # logic bug in the wait/give-up arithmetic, a needless
+            # dependency on a read the row was never going to use.
+            effector_def = (
+                registry.get(row.effector) if isinstance(row, SwitchRow) else None
+            )
+            needs_snapshot = isinstance(row, SwitchRow) and (
+                row.condition is not None
+                or effector_def is None
+                or not effector_def.blind_write
+            )
+
+            if needs_snapshot and cursor.snapshot is None:
                 try:
                     values = client.read_args(sorted(sequence.read_args))
                 except AircraftLayerError:
@@ -630,7 +671,6 @@ def advance(
                 # Falls through into row evaluation this same poll
                 # (plan E1: "a read succeeds -> rows run the same poll").
 
-            row = rows[cursor.row_index]
             if isinstance(row, WaitRow):
                 cursor = replace(
                     cursor,
@@ -644,7 +684,8 @@ def advance(
 
             assert isinstance(row, SwitchRow)
 
-            effector_def = registry.get(row.effector)
+            # Already resolved above (`needs_snapshot`'s own lookup) --
+            # not re-fetched, so the two can never disagree.
             if effector_def is None:
                 # Validated away at load time; unreachable in practice.
                 # Fail closed by skipping, never writing on an
@@ -680,11 +721,16 @@ def advance(
                 break
             if outcome.spoken:
                 spoken.append(outcome.spoken)
+            step_delay_s = (
+                sequence.step_delay_s
+                if sequence.step_delay_s is not None
+                else EFFECTOR_SEQUENCE_STEP_DELAY_S
+            )
             cursor = replace(
                 cursor,
                 row_index=cursor.row_index + 1,
                 next_due_sim=(
-                    now_sim + EFFECTOR_SEQUENCE_STEP_DELAY_S
+                    now_sim + step_delay_s
                     if outcome.result == "written"
                     else cursor.next_due_sim
                 ),
@@ -729,7 +775,12 @@ def advance(
 
         snapshot = ad_hoc.snapshot
         snapshot_sim = ad_hoc.snapshot_sim
-        if snapshot is None:
+        # Debug 2026-11-30 -- same fix as the trigger-run pass above: an
+        # ad hoc write has no `condition` (D20's own shape), so a
+        # `blind_write` target needs no snapshot at all; skip the read
+        # for it entirely rather than let it stall on a readback it was
+        # never going to use.
+        if snapshot is None and not ad_hoc_effector_def.blind_write:
             try:
                 values = client.read_args([ad_hoc_effector_def.arg])
             except AircraftLayerError:

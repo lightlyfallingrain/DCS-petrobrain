@@ -27,11 +27,29 @@ per queued item, fail-safe-closed when no sample has arrived yet.
 `WatchedArgsCache` (`plans/effector-sequences/plan.md` Stage 4) replaces
 `CockpitSwitchCache` outright (decided, "remove") -- the generic continuous
 cockpit-arg readback (`polled.toml` plus code-required args), same "latest
-of one" shape, plus a **`clear()`** no other cache here needs: a new
-`export_version` line means a new `Export.lua` session whose watched set
-was reset, and clearing turns the cache's stale pre-restart line into
-`None`, which is what tells body-layer to re-send its `watch_args` install
-(`collector.server._handle_line`'s own `export_version` branch).
+of one" shape, plus a **`clear()`**: a new `export_version` line means a
+new `Export.lua` session whose watched set was reset, and clearing turns
+the cache's stale pre-restart line into `None`, which is what tells
+body-layer to re-send its `watch_args` install (`collector.server.
+_handle_line`'s own `export_version` branch).
+
+**`AiPilotWheelCache`/`FlightControlCache`/`FlightDesiredCache` also carry
+this `clear()` (debug 2026-11-30, `plans/flight-lift-vector/
+debug-2026-11-30-sau-restart-2.md`)** -- the same hazard `WatchedArgsCache`
+was given `clear()` for applies to all three: none of the three is reset
+on an `export_version` reconnect, so each kept serving its *previous*
+mission's last-known mode/status sample (`fd_mode`, `fc_mode`,
+`apw_parked_active`, ...) as `/latest` until the new `Export.lua` session's
+own first per-frame push happened to overwrite it. Every downstream
+consumer of these three feeds already treats a missing sample as "leave
+state unchanged, nothing received yet" (`body.advance_flight_authority`'s
+own docstring is explicit about this convention) -- `clear()` makes that
+the *correct* read immediately after a reconnect, instead of a stale
+cross-mission value masquerading as this mission's current state. This
+was the root cause of a body-layer belief mirror (`crew_console.
+flight_authority_state`) observing one stale sample from the mission that
+just ended, racing against its own freshly-reset default and firing a
+mode-authority edge that never really happened.
 
 `MissionStartCache` (`plans/bl15-mission-start/plan.md`, BL-15 Stage 1) is
 the same "latest of one" shape again, for the mission-start signal: a
@@ -61,6 +79,7 @@ from typing import NamedTuple
 from schema import (
     AiPilotWheelState,
     FlightControlState,
+    FlightDesiredState,
     LineOfSightSnapshot,
     MissionStartEvent,
     PayloadSample,
@@ -340,7 +359,10 @@ class PayloadCache:
 class AiPilotWheelCache:
     """Holds the latest `AiPilotWheelState` sample (`plans/flight-control/
     plan.md`, BL-16 mode 2, Stage P1) -- `run_ai_pilot_wheel`'s own
-    per-frame status. Same "latest of one" shape as `SightServoCache`."""
+    per-frame status. Same "latest of one" shape as `SightServoCache`,
+    plus `clear()` (debug 2026-11-30, `plans/flight-lift-vector/
+    debug-2026-11-30-sau-restart-2.md`) -- see the module docstring for
+    why this cache needs it, same reasoning as `WatchedArgsCache`'s own."""
 
     def __init__(self) -> None:
         self._latest: AiPilotWheelState | None = None
@@ -352,15 +374,25 @@ class AiPilotWheelCache:
 
     def latest(self) -> AiPilotWheelState | None:
         """Return the most recently pushed sample, or `None` if no
-        AI-pilot-wheel line has arrived yet this session."""
+        AI-pilot-wheel line has arrived yet this session, or since the
+        last `clear()`."""
         return self._latest
+
+    def clear(self) -> None:
+        """Drop the latest sample -- called on every `export_version`
+        line (a new `Export.lua` session), so a stale pre-restart AI-
+        pilot-wheel reading is never mistaken for this mission's current
+        one. Same reasoning as `WatchedArgsCache.clear()`."""
+        self._latest = None
 
 
 class FlightControlCache:
     """Holds the latest `FlightControlState` sample (`plans/
     flight-control/plan.md`, BL-16 mode 1, Stage M1) --
     `flight_control.push_flight_control_state`'s own per-frame status.
-    Same "latest of one" shape as `AiPilotWheelCache`."""
+    Same "latest of one" shape as `AiPilotWheelCache`, plus `clear()`
+    (debug 2026-11-30, `plans/flight-lift-vector/
+    debug-2026-11-30-sau-restart-2.md`) for the same reason."""
 
     def __init__(self) -> None:
         self._latest: FlightControlState | None = None
@@ -372,8 +404,53 @@ class FlightControlCache:
 
     def latest(self) -> FlightControlState | None:
         """Return the most recently pushed sample, or `None` if no
-        flight-control line has arrived yet this session."""
+        flight-control line has arrived yet this session, or since the
+        last `clear()`."""
         return self._latest
+
+    def clear(self) -> None:
+        """Drop the latest sample -- called on every `export_version`
+        line (a new `Export.lua` session), so a stale pre-restart
+        flight-control reading is never mistaken for this mission's
+        current one. Same reasoning as `WatchedArgsCache.clear()`."""
+        self._latest = None
+
+
+class FlightDesiredCache:
+    """Holds the latest `FlightDesiredState` sample (`plans/
+    flight-desired-state/plan.md`, BL-16 Stages 1-2) --
+    `flight_desired.push_flight_desired_state`'s own per-frame status.
+    Same "latest of one" shape as `FlightControlCache`, plus `clear()`
+    (debug 2026-11-30, `plans/flight-lift-vector/
+    debug-2026-11-30-sau-restart-2.md`) -- this is the one of the three
+    whose staleness was actually observed live: a stale pre-restart
+    `fd_mode` ("m1", the previous mission's last mode) served as this
+    mission's `/latest` raced body-layer's own freshly-reset mirror and
+    fired `controls_to_petrovich_edge`/`controls_to_player_edge` for a
+    mode change that never happened this mission -- see the debug
+    report's root-cause section."""
+
+    def __init__(self) -> None:
+        self._latest: FlightDesiredState | None = None
+
+    def push(self, sample: FlightDesiredState) -> None:
+        """Record a newly-received sample as the current flight-desired
+        state."""
+        self._latest = sample
+
+    def latest(self) -> FlightDesiredState | None:
+        """Return the most recently pushed sample, or `None` if no
+        flight-desired line has arrived yet this session, or since the
+        last `clear()`."""
+        return self._latest
+
+    def clear(self) -> None:
+        """Drop the latest sample -- called on every `export_version`
+        line (a new `Export.lua` session), so a stale pre-restart
+        `fd_mode`/mode-authority reading is never mistaken for this
+        mission's current one. Same reasoning as `WatchedArgsCache.
+        clear()`."""
+        self._latest = None
 
 
 class SightServoCache:

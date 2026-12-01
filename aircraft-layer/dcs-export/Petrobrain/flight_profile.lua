@@ -1,0 +1,1210 @@
+--[[
+Petrobrain / flight_profile -- BL-16 lift-vector law
+(`plans/flight-lift-vector/plan.md`): one per-aircraft profile table
+holding every loop gain, time constant and estimator window
+`flight_control.lua`'s law reads, so a user can retune flying behaviour
+by editing data in one place rather than a module-level `local` buried
+in the law's own code. `AC-B12` (`plans/ac-b12-export-modules/plan.md`):
+one of the `dofile`-loaded module chunks `Export.lua` composes, loaded
+BEFORE `flight_control` (it reads `flight_profile.ACTIVE` at call time).
+
+**Stage LV-1** (`plans/flight-lift-vector/plan.md`, "The law, in
+words" B-I, the ordinary chain in G): the law now steers a desired 3D
+acceleration -- cyclic tilts the lift vector (feed-forward plus a slow
+trim learnt from the estimator's own measured acceleration), collective
+sets its length (feed-forward from the lift length the desired
+acceleration needs, plus an integrator on vertical-acceleration error),
+and the pedals fly the slip ball, always (U5 reverted: no deliberate
+extra pedal in a turn or break). Every gain below that LV-0 moved
+verbatim and LV-1 does not touch is unchanged; the fields LV-1 replaces
+or adds are marked below. **No floor, no hand-back** (U1/U8, user:
+"remove the limit. Any speed. What does not work, I will bring back and
+we fix."): the only thing that protects low speed is the gain schedule
+`G(V)` (`schedule_gain_min`/`schedule_full_speed_kmh`) and the envelope
+guards that were already here.
+
+**Not yet added** (first needed by LV-2/LV-3, per the plan's own
+staging): the break/low-slow-RPM chains in G (height-gives-first order,
+the recovery re-seating), the hover regime (`λ` blend, ground-speed
+reference, the pedal yaw loop). Adding unused data now risks guessing
+ahead of what those stages actually need.
+
+Behaviour-affecting (every field here changes what Petrovich does), but
+this subproject has no `tuning.py`-equivalent loader (root `CLAUDE.md`:
+"outside body-layer the loader does not exist yet") -- would want the
+X-T26 mechanism if one existed here. `lo`/`hi` bounds are not enforced
+on this table at all (unlike `flight_control.lua`'s own `fc_limits`,
+which IS wire-received and bounds-checked, `FC_LIMIT_BOUNDS`) -- this
+is Lua-edited data, the same trust level every loop constant in this
+codebase has had until now.
+
+**Selection**: `M.ACTIVE = M.PROFILES["Mi-24P"]`. Selecting by
+`LoGetSelfData().Name` is a one-line change once a second profile
+exists (plan, "Affected Modules") -- not built now, since there is only
+one aircraft.
+--]]
+
+local M = {}
+
+M.PROFILES = {}
+
+M.PROFILES["Mi-24P"] = {
+    -- ---- Moved from `flight_control.lua`'s own module-level locals
+    -- (LV-0), still read by LV-1's shapers (section B, "kept").
+
+    -- Critically-damped-or-overdamped factor for every position/rate
+    -- shaper (`a_ref = omega^2*err - 2*zeta*omega*v_ref`) -- zeta>=1 is
+    -- what the plan's own formula requires for "no overshoot". Kept at
+    -- exactly 1 (critically damped), a judgement call, not a
+    -- measurement.
+    law_zeta = 1.0,
+
+    -- Shaper bandwidths (rad/s) -- how fast each reference chases its
+    -- own goal, before any rate/accel ceiling (itself now scaled by
+    -- `schedule_gain_min`/`schedule_full_speed_kmh` below, LV-1
+    -- section B) clips it. Owed by M0-E (the deliberate step-response
+    -- probe, never flown).
+    omega_heading = 0.3,
+    omega_alt = 0.5,
+    -- LV-1 amendment (2026-11-25, fifth re-fly, `plans/flight-lift-
+    -- vector/debug-2026-11-25.md`): raised 0.15 -> 0.5. The fourth
+    -- re-fly's own raised caps/gains (B/C/D above) never ran into their
+    -- own ceilings because the SPEED SHAPER itself was the bottleneck:
+    -- at 0.15 rad/s this critically-damped filter's own acceleration
+    -- demand never approached `speed_accel_cap_mps2`, so `a_f_d` only
+    -- ever reached ~0.6-1.6 m/s^2 against a 1.9 cap, and settled over
+    -- ~22-50 s against the user's own ~20 s figure. 0.5 rad/s lets the
+    -- demand saturate the cap within ~1-2 s and hold it through the
+    -- cruise, matching the user's own description ("pitch down... in
+    -- 1-2s. Keep flying... until speed about 230, then start settling
+    -- for 250"). Toy-plant measurement (debug report): settle time
+    -- 150->250 drops from ~32-40 s to ~18-28 s depending on the plant's
+    -- own pitch-to-accel gain, with no added hunting -- made safe by
+    -- `law_update`'s new `dv_ref` braking-distance ceiling (step 1,
+    -- speed), without which this same raise causes overshoot/chatter.
+    omega_speed = 0.5,
+
+    -- Heading/turn channel's own accel limit is derived from this
+    -- roll-in time (`r_max / T_ROLL`) rather than declared directly, so
+    -- a tighter/looser `max_turn_bank_deg` (body-layer tunable, on the
+    -- wire) does not need a matching accel-limit edit here. Owed by
+    -- M0-E.
+    t_roll = 2.0,
+    heading_accel_cap_deg_s2 = 6.0,
+    -- How hard the law pulls the real heading back onto its own
+    -- reference path (`r_d = r_ref + k_psi*wrap(psi_ref - psi)`), in
+    -- deg/s commanded per degree of drift. Owed by M0-E.
+    k_heading_track = 0.3,
+
+    -- Altitude/speed channel accel limits, before the commanded `max_
+    -- accel_mps2` ceiling (body-layer tunable; the altitude side's own
+    -- `max_climb_vs_mps` ceiling was REMOVED by M3's power governor,
+    -- below) clips the resulting rate, and before LV-1's own `schedule_
+    -- gain_min`/`schedule_full_speed_kmh` scale them by speed. Owed by
+    -- M0-E.
+    alt_accel_cap_mps2 = 1.0,
+    -- LV-1 amendment (2026-11-24, fourth re-fly, Q2 "brisk"/E14): raised
+    -- 0.5 -> 1.9 -- the user's own acceleration (150->250 km/h in ~20 s,
+    -- sustained 1.6-1.9 m/s^2) against `MAX_ACCEL_MPS2` (body-layer,
+    -- raised alongside this one so the dv_ref clamp does not sit below
+    -- this cap). Reached in full only at/above `schedule_full_speed_
+    -- kmh` (150), per the existing gain schedule above -- unchanged at
+    -- low speed. Lowered 1.9 -> 1.4 with `MAX_ACCEL_MPS2` by U47
+    -- (2026-12-01, sortie 14, user: "as recommeded"): level at 150-200
+    -- km/h the aircraft delivered about 1.3 m/s^2 near full collective,
+    -- and 1.9-2.0 held the nose at -11 to -15 deg. It caps the
+    -- deceleration too. Role: this cap sets how fast the asked-for
+    -- acceleration builds and how it approaches the target speed; the wire
+    -- `max_accel_mps2` (body-layer `MAX_ACCEL_MPS2`) is the acceleration
+    -- ceiling itself and dominates. Same figure by convention, not enforced.
+    speed_accel_cap_mps2 = 1.4,
+
+    -- Feedback gains (`a_u,d = w_ref_dot + k_w*(w_ref-w) + k_h*(h_ref-h)`,
+    -- `a_f,d = dV_ref_dot + k_v*(V_ref-V)`, section C). Owed by M0-E.
+    k_vs_error = 0.3,
+    k_alt_error = 0.05,
+    -- LV-1 amendment (2026-11-25, second iteration on the fifth re-fly,
+    -- `plans/flight-lift-vector/debug-2026-11-25.md`): raised 0.2 ->
+    -- 0.3 alongside `c_theta` below -- `omega_speed` alone (first
+    -- iteration) got the realistic-gain toy plant to ~28-30 s, still
+    -- short of the user's own ~20 s ("much too long," said twice). This
+    -- term is what pushes `a_f_d`/pitch past the pure kinematic tilt
+    -- while the real aircraft lags `v_ref` (the drag-compensation
+    -- mechanism, not a separate fix) -- raising it directly shortens
+    -- the time-to-target as well as closing the delivered-accel gap.
+    k_speed_error = 0.3,
+
+    -- ---- LV-1 (`plans/flight-lift-vector/plan.md`, "The law, in
+    -- words" B): the gain schedule `G(V)` -- "about 0.3 at hover, 1.0
+    -- from 150 km/h" (first cut; LV-0's card measures the real noise
+    -- floor, not this schedule). `schedule_gain_min` is `G` at/below
+    -- 0 km/h IAS; `G` rises linearly to 1.0 at `schedule_full_speed_
+    -- kmh` and stays there above it. Multiplies the three accel caps
+    -- above (`heading_accel_cap_deg_s2`/`alt_accel_cap_mps2`/`speed_
+    -- accel_cap_mps2`) every frame -- "defined down to 0... gentlest
+    -- value at the low end" (U1/U8: no hand-back, so the schedule is
+    -- the only thing that makes LV-1 gentle below 50 km/h).
+    schedule_gain_min = 0.3,
+    schedule_full_speed_kmh = 150.0,
+
+    -- ---- LV-1 (section D, "Lift-vector direction"): the cyclic's
+    -- feed-forward-plus-trim split. `c_theta` is the fraction of the
+    -- kinematic fore/aft tilt the feed-forward itself supplies (<=1
+    -- per the plan -- "the disc tilt the fuselage needs to balance
+    -- drag is unknown, so it is left to theta_i"); the remainder is
+    -- learnt by the slow trim loop below. `k_phi_trim`/`k_theta_trim`
+    -- give the trim loops a time constant of several seconds -- at
+    -- least 3x slower than the estimator lag (~0.2 s) plus the
+    -- attitude response, the plan's own stability argument (the toy
+    -- plant checks this separation with the plant's gains deliberately
+    -- wrong). First cut, owed by a flight.
+    -- LV-1 amendment (2026-11-24, fourth re-fly, Finding 4b/Q2): raised
+    -- 0.5 -> 0.85, toward the full kinematic tilt -- the user's own
+    -- figure ("about atan(a/g), slightly more": ~12 deg of nose-down
+    -- for 1.9 m/s^2, against atan(1.9/9.81) ~= 10.9 deg). Leaves theta_i
+    -- a smaller but still real residual to learn (the fuselage-trim
+    -- unknown, above), rather than reintroducing a model of it -- what
+    -- changes is the onset (fast), not the several-second trim time
+    -- constant below (unchanged, decision 5/"feedback, not a model").
+    -- Raised again 0.85 -> 0.9 (2026-11-25, second iteration on the
+    -- fifth re-fly): toy-plant sweep against the corrected plant model
+    -- (acceleration proportional to pitch *past the level-flight trim*,
+    -- not past zero pitch -- the first iteration's plant implicitly
+    -- assumed zero pitch gives zero accel, which is wrong) found
+    -- 0.9 + `k_speed_error` 0.3 lands 150<->250 km/h at ~20-22 s on
+    -- both of the user's own plant-gain figures (0.17/deg hand-flown,
+    -- 0.20/deg Petrovich's own delivery), reaching -14 deg within ~1 s.
+    c_theta = 0.90,
+    k_phi_trim = 0.02,
+    k_theta_trim = 0.02,
+    -- Anti-windup bound (section H): while the measured attitude is
+    -- further than this from its own target (last frame's `phi_d`/
+    -- `theta_d`), the trim loop is not following and holds rather than
+    -- integrating a trajectory error that is really an attitude-loop
+    -- lag.
+    trim_hold_attitude_err_deg = 10.0,
+    -- Anti-windup bound (section H): `phi_i` stops integrating in the
+    -- direction that would push it past this magnitude. Deliberately
+    -- tight -- `phi_i` is a secondary trim correction on top of the
+    -- kinematic feed-forward `phi_ff`, never the primary driver of a
+    -- real turn (a break's own 60-80 deg bank comes from `phi_ff`,
+    -- which is not bounded at all). A wide bound lets a transient
+    -- (e.g. an unpark mid-turn rolling back to level, where the
+    -- measured acceleration lags the desired one for the whole
+    -- roll-out) integrate a one-sided bias that never unwinds on its
+    -- own once the aircraft settles -- confirmed with the toy plant,
+    -- which could not converge within band at `60.0` and does at
+    -- `8.0`. There is no longer a standing bank limit to check this
+    -- against instead (F-M1).
+    phi_i_bound_deg = 8.0,
+
+    -- ---- LV-1 (section G, "Priority under limits", the ordinary
+    -- chain): while the lift length is capped (collective saturated,
+    -- RPM-floored or blade-stall-margined -- the same `collective_
+    -- limited` flag E already computed), the shortfall is handed down
+    -- speed, then turn rate, then height (U3). `k_theta_speed_give` is
+    -- the extra nose-up rate per unit of capped collective rate
+    -- (replaces `K_TILT_FROM_AZ_SATURATED`, "today's idea, now one
+    -- entry in a chain"); `speed_give_capacity` is how much shortfall
+    -- the pitch channel absorbs alone before turn rate also gives;
+    -- `k_phi_give`/`phi_ff_min_scale` shrink the bank feed-forward
+    -- once it does. Height gives last, by construction -- nothing
+    -- here forces it, the vertical integrator (E) simply stops
+    -- tracking once collective cannot rise further. First cut, owed by
+    -- the LV-1/LV-2 cards.
+    k_theta_speed_give = 0.5,
+    speed_give_capacity = 0.05,
+    k_phi_give = 4.0,
+    phi_ff_min_scale = 0.3,
+    -- Sortie 2026-11-20, user, verbatim (section G): "Slowing down is
+    -- always pitch back and also less collective" -- a rule for the
+    -- speed channel generally, not only while the lift length is
+    -- capped: whenever the speed shaper is asking to decelerate
+    -- (`a_f,d < 0`), the collective feed-forward is nudged down by this
+    -- gain times the (capped) deceleration demand, on top of (never
+    -- instead of) the ordinary vertical-error term.
+    -- Debug-2026-11-27 (`plans/flight-lift-vector/debug-2026-11-27.md`,
+    -- sixth re-fly, "deceleration leads to descent... should maintain
+    -- altitude"): this used to bias the collective *rate* (`c_dot_
+    -- nominal`), so it integrated into `u_c_i` for as long as a
+    -- deceleration lasted -- several seconds -- and drove `u_c` to
+    -- -1.00 while the vertical loop was asking to climb, losing ~100 m.
+    -- It is now a bounded, value-level feed-forward nudge alongside
+    -- `u_c_ff` (recomputed fresh every frame from the current
+    -- deceleration demand, capped by `collective_speed_give_max_a_f_d_
+    -- mps2` below, never integrated) -- the vertical loop's `e_u`
+    -- integrator can still fully override it, the same way it already
+    -- overrides `u_c_ff` itself.
+    k_collective_speed_give = 0.1,
+    -- The `|a_f_d|` this nudge reads is clamped to this before the gain
+    -- above is applied, so a transient feedback spike in `a_f_d`
+    -- (observed up to ~3.7 m/s^2 against the 1.9 cap, from `k_speed_
+    -- error`'s own push) cannot drive the nudge past
+    -- `k_collective_speed_give * collective_speed_give_max_a_f_d_mps2`
+    -- (0.1 * 3.0 = 0.30 of collective travel, well short of saturating
+    -- `u_c`). First cut, owed by the re-fly.
+    --
+    -- Round 2 (debug-2026-11-27.md), answering `aircraft-layer/
+    -- research/2026-11-27-mi24p-rotor-engine-limits.md`'s own open
+    -- question (rotor read 100-101% with collective pinned full down
+    -- during the pre-fix sixth re-fly decel): this bound is also why no
+    -- separate high-rotor-RPM guard is added here. The old unbounded
+    -- rate bias pinned `u_c` at -1.00 (full down -- minimum blade
+    -- loading, maximum rotor-overspeed risk); the shipped-gain toy
+    -- plant for the same 273->108 km/h decel now bottoms at `u_c` ~0.11,
+    -- nowhere near the floor, because this nudge can no longer exceed
+    -- its own bound above. The mechanism that drove the rotor-RPM
+    -- excursion (collective pinned at its floor) is the same mechanism
+    -- Round 1 already bounded -- not a separate, unaddressed path.
+    collective_speed_give_max_a_f_d_mps2 = 3.0,
+
+    -- ---- LV-2 amendment (`plans/flight-lift-vector/plan.md`, "LV-2
+    -- amendment (2026-11-27)", sections B/C/D): a break-specific bank/
+    -- rate cap plus a class-aware shortfall order (height gives first,
+    -- down to a break-only floor), fixing "roll-in is good, pull back
+    -- is too much" (the fourth re-fly's own words) -- the ordinary
+    -- chain's shortfall routing (G, above) is unchanged for every other
+    -- manoeuvre class. These three are Lua-edited data like every other
+    -- field in this table (module docstring: no `lo`/`hi` bounds
+    -- enforced here) -- none of the three ever travels the wire or
+    -- enters `flight_control.lua`'s own `FC_LIMIT_BOUNDS`.
+    --
+    -- Shaper bandwidth for a break's heading-rate step (B) -- fix pass
+    -- after `review-lv2.md` required fix 1. The break's own bank/rate
+    -- cap (`break_max_bank_deg`, below) was built correctly but, as
+    -- first shipped, reused the *ordinary* `omega_heading` (0.3) for
+    -- the closed-loop shaper feeding it -- a critically-damped 2nd-
+    -- order step response peaks at `err*omega/e`, independent of speed
+    -- and of any ceiling above that peak, so a bare 90 deg break error
+    -- only ever drove the rate to ~9.95 deg/s regardless of
+    -- `break_max_bank_deg`, never reaching the cap. `break_omega_
+    -- heading` is a second, break-only bandwidth so the cap has
+    -- something to actually cap. `zeta` (`law_zeta`, below) is shared
+    -- and unchanged, so the SHAPER's own reference (`r_ref`/`psi_ref`)
+    -- is still critically damped -- zero overshoot by construction,
+    -- confirmed numerically for a bare 90 deg and 180 deg step at this
+    -- bandwidth, independent of the cap. First cut **1.0 rad/s**: its
+    -- own natural peak rate for a 90 deg error (`90*1.0/e` ~= 33.1
+    -- deg/s) exceeds every card speed's bank-derived cap (~14-29 deg/s,
+    -- see `break_max_bank_deg` below), so the cap binds at (120 km/h,
+    -- ~97%) to fully (180/250 km/h) rather than being inert, and the
+    -- pre-existing 40 deg/s override ceiling (`BREAK_TURN_RATE_DEG_S`)
+    -- binds the same way below ~88 km/h where the bank cap does not.
+    -- Ordinary (non-break) heading flight is untouched -- `omega_
+    -- heading` is read unchanged whenever `state.rate_override_deg_s`
+    -- is nil.
+    --
+    -- **Known residual, measured not assumed** (fix-pass toy-plant run
+    -- through the REAL heading error, with the toy plant's own first-
+    -- order bank lag -- `TestBreakTurnChannel`'s/`TestLV2BreakTurnRate
+    -- AndOvershoot`'s own closed loop, not this comment's idealized
+    -- `r_ref`/`psi_ref` math above): the real (lagged) heading
+    -- overshoots the break's own target by ~5.4-5.5 deg at 120/180/250
+    -- km/h for a 90 deg break (single overshoot-and-settle, not
+    -- sustained ringing -- at most 2 zero-crossings of the error, never
+    -- more), growing to ~7-10 deg for a 180 deg break-away, because the
+    -- aircraft's own bank cannot reverse instantly once the shaper
+    -- starts decelerating. This is a property of flying the turn
+    -- *faster* (any `break_omega_heading` above ~0.5 shows it, growing
+    -- with the bandwidth), not a defect this amendment's zeta=1 shaper
+    -- introduces -- the ordinary (slow) case never showed it only
+    -- because it never turns fast enough to expose it. Not fixed here
+    -- (would need a lookahead/anticipation term, out of this fix
+    -- pass's scope); flagged on the LV-2 card's own "roll-out on the
+    -- break heading" watch line for a live read against this measured
+    -- figure.
+    break_omega_heading = 1.0,
+    -- Bank cap for a break's heading-rate step (B) -- reuses `law_turn_
+    -- rate_at_bank`, the same function the ordinary continuous-turn
+    -- branch already calls with `limits.max_turn_bank_deg`, with this
+    -- break-specific angle instead; the break's own `BREAK_TURN_RATE_
+    -- DEG_S` (40 deg/s, `body-layer/config/rules/flight.lua`) stays the
+    -- *ceiling* this caps, never replaced.
+    --
+    -- LV-2 rework (2026-11-28, `plans/flight-lift-vector/plan.md`,
+    -- "LV-2 rework amendment", section B) -- **60 -> 30 deg**, SUPERSEDING
+    -- the earlier LV-2 amendment's 60 deg (2.0 G) design: the first
+    -- LV-2 card flew and failed (`docs/acceptance/2026-11-28-sortie-
+    -- feedback.md`) -- roll-in overshot to 66 deg, the vertical loop
+    -- demanded full collective to hold altitude at that bank, full
+    -- collective pitched the nose to +19 deg against full forward
+    -- cyclic, and the pitch integrator wound to -1 under the saturation
+    -- once bank came off. The user's own answer (2026-11-28 re-explore)
+    -- is 30 deg "for now" -- at 30 deg the coordinated-turn lift length
+    -- is `1/cos(30) ~= 1.15`, nowhere near 2.0 G, so holding altitude
+    -- never demands the collective jump that pitched the nose into the
+    -- sky. `break_max_bank_deg` is not scaled by margin or anything
+    -- else -- the bank target is whatever this is set to whenever a
+    -- break is active, full stop (BE7); what eases it when it
+    -- genuinely must is the `phi_scale`/`recovery_phi_scale` terms in
+    -- `flight_control.lua`'s own `law_update` (D.4/D.4a), not this cap.
+    --
+    -- Raised 30 -> 40 (debug 2026-11-29, `plans/flight-lift-vector/
+    -- debug-2026-11-29.md`, defect 5; user, verbatim, 2026-11-29: "BTW
+    -- 40 degree bank in break turn is better than 30" -- the flown
+    -- left break peaked at 40 against this 30 deg target, and the
+    -- user preferred what was actually flown). At 40 deg the
+    -- coordinated-turn lift length is `1/cos(40) ~= 1.31` (~1.3 G),
+    -- still well short of the 66 deg overshoot (`1/cos(66) ~= 2.46`)
+    -- that caused the 2026-11-28 full-collective/nose-pitch failure
+    -- this constant was first lowered to fix.
+    break_max_bank_deg = 40.0,
+    -- `profile.break_floor_agl_m` is REMOVED (BL-16 M3, `plans/
+    -- flight-lift-vector/plan.md`, section A) -- "one floor is better,
+    -- use 50 m" (user). The break floor is now `max(F_eff, break_entry_
+    -- h_m - break_max_height_loss_m)`, where `F_eff` (derived each
+    -- `law_update` step, never stored: `min(limits.floor_agl_m, AGL
+    -- goal)` for an AGL goal, `limits.floor_agl_m` for barometric) is
+    -- the ONE effective floor every ordinary command, the unpark seed
+    -- and a break all now share.
+    -- Height-gives-first band -- how many metres of margin above the
+    -- break floor it takes `break_release` (`flight_control.lua`'s own
+    -- `law_update`, section D.1) to reach 1 (full margin, "RELEASED").
+    -- LV-2 rework (2026-11-28): role widened from "how much shortfall
+    -- the ordinary chain absorbs" to the one release fraction feeding
+    -- the whole attitude manoeuvre (D.2 `a_u_d` blend, D.3 collective
+    -- drop, D.4 the near-floor safety net) -- same value, same linear
+    -- ramp, read in one more place. This is the band at ZERO sink rate
+    -- only -- D.1's `sink_lead_m` (below) widens it further while the
+    -- aircraft is actually sinking. First cut, the card's own 70 m-AGL-
+    -- entry row is where this is measured against the 50 m floor rather
+    -- than derived analytically (plan Risks: "if `break_height_give_
+    -- band_m` is too wide, a break could sink more briskly than the
+    -- fourth re-fly's own complaint anticipated").
+    break_height_give_band_m = 30.0,
+    -- LV-2 rework (2026-11-28), section D.1 -- seconds of sink-rate
+    -- lookahead widening the release band near the floor: `sink_lead_m
+    -- = break_recovery_lead_s * max(0, -measured.w_mps)`, so a break
+    -- sinking faster gets a wider effective band and the near-floor
+    -- recovery (D.2/D.3, and the existing `phi_scale` safety net)
+    -- engages BEFORE the floor rather than at it (goal-check Finding 3:
+    -- the pre-rework reaction re-engaged too late). First cut, the
+    -- card's own 55-70 m AGL row and the long-break-away row are where
+    -- this is measured -- if `phi_scale` is still easing bank and the
+    -- plant still sinks past the intended arrest point, this is the
+    -- first tunable to revisit (widen it), not a new mechanism.
+    break_recovery_lead_s = 4.0,
+    -- LV-2 rework (2026-11-28), section D.3 -- the "collective visibly
+    -- goes down ~20-30%" (BE1) lever-travel drop, at/above `break_drop_
+    -- speed_high_kmh` (full-speed value). First cut -- the card's own
+    -- rows at each speed are where this is measured, not derived
+    -- analytically.
+    --
+    -- "Fly it like the pilot" (2026-11-30), section A -- 0.25 -> 0.55
+    -- (command units, 2.0 = full travel; corrected: this was previously
+    -- undocumented as a fraction of travel, not of the +-1 axis). Sortie
+    -- 9's mean alt-to-spare drop (0.39, 0.73) and sortie 10's R5 (0.61)
+    -- both land near 0.55; the user's own "20-30% of travel" is 0.4-0.6.
+    -- Range 0-0.8 (never the whole collective span).
+    break_collective_drop_frac = 0.55,
+    -- LV-2 rework (2026-11-28), section D.3 -- the floor on the drop's
+    -- speed schedule: a break entered at/below `break_drop_speed_low_
+    -- kmh` still gets at least this fraction of the full drop (BE/Q4,
+    -- "about half the collective drop" at 100-120 km/h entry -- 0.5
+    -- matches that figure directly at the low breakpoint below).
+    break_drop_speed_scale_min = 0.5,
+    -- LV-2 rework (2026-11-28), section D.3 -- entry IAS at/below which
+    -- the drop scale floors at `break_drop_speed_scale_min` (the 100-
+    -- 120 km/h slow-entry case, BE/Q4).
+    break_drop_speed_low_kmh = 110.0,
+    -- LV-2 rework (2026-11-28), section D.3 -- entry IAS at/above which
+    -- the drop scale reaches 1.0.
+    --
+    -- "Fly it like the pilot" (2026-11-30), section A -- 180 -> 220:
+    -- sortie 9's alt-to-spare entries ran 222-229 km/h, and the plan's
+    -- own speed band for a break is 200-280 km/h (the user's "normal
+    -- speed" floor), so the full drop is reserved for that band rather
+    -- than reached by 180.
+    break_drop_speed_high_kmh = 220.0,
+    -- LV-2 rework -- BE6 amendment (2026-11-28), section D.4a -- the
+    -- gain on sink-rate-being-arrested (`-measured.w_mps`, sink signal
+    -- correction) times `(1 - break_release)`, easing bank as collective
+    -- genuinely claws back a developed sink (BE6: "more collective,
+    -- slower turn" as one instruction) while leaving BE7 (no sink ever
+    -- develops) and RELEASED (sinking by design) untouched. First cut
+    -- only -- the card's own recovery rows are where this is measured:
+    -- too low and BE6 reads like the plain D.4 safety net (collective
+    -- recovers, bank barely moves); too high and ordinary turbulence-
+    -- scale `measured.w_mps` noise during a long released sink could
+    -- flicker the bank near the floor of RECOVERING unnecessarily.
+    k_phi_recovery_ease = 0.1,
+
+    -- ---- LV-1 (section E, "Lift-vector length"): feed-forward from
+    -- the lift length the desired acceleration needs, plus an
+    -- integrator on vertical-acceleration error (replaces the old `a_z`
+    -- feedback-only `K_COLLECTIVE` loop). `k_lift_ff` (K_L) is
+    -- deliberately small -- "a nudge, not a model": too small is a
+    -- slower settle (the integrator supplies the rest), too large is a
+    -- balloon. The LV-1 card's `K_L = 0` row flies the integrator
+    -- alone, for comparison. `k_collective` (K_c) is reused from LV-0 --
+    -- same field, new role (the vertical-accel-error integrator gain,
+    -- section E, rather than the old `a_z`-feedback-error gain it
+    -- replaced).
+    k_lift_ff = 0.05,
+    k_collective = 0.08,
+    -- Pedal/blade-stall collective-rate caps, unchanged from LV-0 --
+    -- still the thresholds `collective_limited`'s own flag (E, G) is
+    -- computed against. **`pedal_near_limit_margin`/`collective_rate_
+    -- cap_near_pedal_limit` are REMOVED** (not widened) by the low-
+    -- speed yaw authority amendment (2026-11-28) -- the margin-based,
+    -- rate-cap-only near-pedal-limit guard they fed is superseded
+    -- entirely by the pedal-ceiling ease below, same posture as the
+    -- 2026-11-25 rotor-RPM-warning fix superseding its own margin-
+    -- based freeze-only guard.
+    retreating_blade_stall_margin_kmh = 20.0,
+    -- Debug-2026-11-27, round 2 (`plans/flight-lift-vector/debug-2026-
+    -- 11-27.md`): this zero freeze is *why* the sixth re-fly's own
+    -- 273->108 km/h decel still loses ~19 m in the toy plant with
+    -- Round 1's fix and the shipped gains both active -- not the speed-
+    -- give nudge Round 1 bounded. While IAS sits at/above `retreating_
+    -- blade_stall_ias_kmh - retreating_blade_stall_margin_kmh` (315 km/h
+    -- as of round 3's V_NE-based threshold correction, was 230 km/h
+    -- against the old, too-low 250 km/h limit), no collective increase
+    -- is allowed at all, so the vertical loop's own climb demand cannot
+    -- act until IAS drops below that line -- Decision 30's own stated
+    -- posture for this guard class (`plans/flight-control/plan.md`):
+    -- "the aircraft may still, worst case, lose more than 100 m ... not
+    -- a defect to engineer away." Left at 0.0, not widened. **Citation
+    -- corrected, round 3**: `aircraft-layer/research/2026-11-27-mi24p-
+    -- rotor-engine-limits.md`'s "High side, new" paragraph says the
+    -- opposite of what this comment used to claim -- raising collective
+    -- near this envelope edge LOWERS rotor RPM (helps the overspeed
+    -- case), the SAME direction the altitude-hold fix already pulls;
+    -- the note never says raising collective is "the wrong direction."
+    -- No high-side rotor-overspeed guard is built from this (out of
+    -- scope for round 3, noted for LV-2) -- this field stays 0.0 purely
+    -- on Decision 30's own accepted-loss posture above, not on a claim
+    -- about which direction collective should move.
+    collective_rate_cap_near_blade_stall = 0.0,
+
+    -- LV-1 amendment (2026-11-25, rotor-RPM warning, superseding the
+    -- margin-based `rotor_rpm_near_floor_margin_pct`/`collective_rate_
+    -- cap_near_rpm_floor` freeze-only guard this replaces outright):
+    -- the real Mi-24 gives the human pilot an audio warning as rotor
+    -- RPM nears the limit, cueing them to ease the collective -- user,
+    -- verbatim, "Petrovich won't get that audio cue, so we'll use the
+    -- rotor RPM reading instead." Below this threshold Petrovich eases
+    -- collective (never just holds), so rotor is meant to never reach
+    -- `limits.rotor_rpm_floor_pct` (85%, the generator-trip floor) at
+    -- all. First cut, tunable -- the real audio-warning threshold is
+    -- unknown; 88% leaves a 3-point margin above the 85% floor for the
+    -- ease to arrest the droop, informed by the RPM calibration
+    -- flight's own worst case (a hand-flown full-collective rise over
+    -- ~3 s took rotor to 85.4%, right at the floor).
+    rotor_rpm_warning_pct = 88.0,
+    -- Negative: an active decrease, not a freeze (`math.min(u_c_rate,
+    -- this)` below the warning, applied unconditionally -- freezing at
+    -- 0 would never recover lost RPM, only stop losing more). First
+    -- cut, tunable -- owed by a flight with the warning actually
+    -- engaged (the one flight that reached 85.4% flew before this
+    -- guard existed).
+    collective_ease_rate_near_rpm_warning = -0.3,
+
+    -- LV-1 amendment (2026-11-24, fourth re-fly, section C/Q1): the
+    -- engine-RPM-gated collective-rate schedule -- independent of the
+    -- rotor-RPM warning above (engine RPM here, rotor RPM there, per
+    -- the user's own 2026-11-25 "not engine RPM for this"). At/above
+    -- this engine RPM, a collective increase is capped only by the
+    -- existing physical/pedal-margin caps. Set to the user's own level-cruise
+    -- reading, not the acceleration one: "in level flight, 170 km/h --
+    -- engine RPM steady at ~93%... fast acceleration -- engine RPM
+    -- ~98-100%... fast descent at collective full down -- engine RPM
+    -- ~74%" (`docs/acceptance/2026-11-24-sortie-feedback.md`) -- the
+    -- plan's own correction box names ~93% ("normal cruise output") as
+    -- the "-> fast" threshold, not the ~98-100% reading from an
+    -- acceleration already under way; **review-lv1-amendment.md,
+    -- required fix 2** caught the first cut (97.0) sitting above
+    -- ordinary level cruise, which would have tapered every normal
+    -- level-flight collective increase to ~83% of nominal the moment
+    -- U9 turns this schedule on. Only a further *increase* is ever
+    -- gated (decreases, i.e. spooling down, are never the hazard).
+    spooled_rpm_pct = 93.0,
+    -- The other end of the taper -- the user's own "fast descent at
+    -- collective full down" reading ("engine RPM ~74%"), the fully-
+    -- spooled-down reference state. Below this, the increase rate
+    -- tapers no further than `collective_rate_gentle_min_per_s`.
+    engine_rpm_gentle_floor_pct = 74.0,
+    -- The gentle minimum collective-increase rate (per second of the
+    -- [-1, 1] axis) the taper above reaches at `engine_rpm_gentle_
+    -- floor_pct` -- consistent with the user's own "~5 seconds" figure
+    -- for a full collective swing starting from a spooled-down state
+    -- (1.0 / 5.0 s ~= 0.2/s).
+    collective_rate_gentle_min_per_s = 0.2,
+
+    -- Inner tilt loop (section D, kept): `u = T + k_theta*(target-
+    -- measured) - k_q*(Euler pitch rate)`, `T` integrating `k_theta_i*
+    -- (target-measured)`; same form for roll with `k_phi`/`k_phi_i`/
+    -- `k_p`. **LV-1 damps on Euler rates** (`est_euler_rates`, LV-0),
+    -- not the body rates `q`/`p` read directly off the gyro -- "What
+    -- reading the code turned up": a steady turn's own body pitch rate
+    -- `q = psi_dot*sin(phi)` is not zero, so damping on it fights every
+    -- coordinated turn. Units unchanged: axis command per degree of
+    -- attitude error, and axis command per deg/s of Euler rate. Owed
+    -- by M0-E -- the step response this loop closes on was never
+    -- measured.
+    theta_min_deg = -15.0,
+    theta_max_deg = 15.0,
+    k_theta = 0.03,
+    k_theta_i = 0.015,
+    k_q = 0.01,
+    k_phi = 0.03,
+    k_phi_i = 0.015,
+    k_p = 0.01,
+
+    -- ---- LV-1 (section F, "Pedals: fly the slip ball, always"): one
+    -- integrator, one target, the ball's own centre -- never a heading
+    -- or yaw-rate loop in forward flight (finding 2), and no deliberate
+    -- extra pedal in a turn or break (U5 reverted). `k_ball_pedal`
+    -- (K_beta) is the ball-centring integrator gain; `k_pedal_from_
+    -- collective_rate` (reused from LV-0, unchanged role) is the
+    -- torque feed-forward, `rotor_dir` giving its sign ("more
+    -- collective -> more right pedal on the Mi-24P" -- user, 2026-11-20
+    -- -- is `rotor_dir = +1`); `k_turn_coord_pedal` is a feed-forward
+    -- nudge toward the turn at turn entry (same formula LV-0 had,
+    -- reframed per F: its only job is to help the ball-centring
+    -- integrator catch up, not to hold a deliberate ball offset --
+    -- `K_BREAK_PEDAL_BIAS` and its own unwind bookkeeping are gone
+    -- entirely, U5).
+    --
+    -- **Sign convention: positive pedal command = RIGHT pedal.** The
+    -- first 2026-11-24 debug pass flipped all three gains to "positive
+    -- = left"; the re-fly the same day showed that flip was wrong
+    -- (user: "the pedal write is definetely reversed now, so apparently
+    -- it was not before" -- the trace drove the command to -0.83 while
+    -- the user saw heavy LEFT pedal), so it is reverted here
+    -- (`plans/flight-lift-vector/debug-2026-11-24b.md`). The left pedal
+    -- the first pass blamed on this loop came from the take itself: the
+    -- pedal moves left at the instant of the take, before the law has
+    -- changed its output (same debug report, question 1).
+    k_ball_pedal = 0.3,
+    -- LV-1 amendment (2026-11-24, fourth re-fly, section D/Q5): a
+    -- proportional term on top of the integral one above -- the
+    -- measured row-4 climb needed a pedal response the pure integrator
+    -- could not give fast enough (ball grew to 0.12 over ~15 s before
+    -- the integrator caught up). Same order of magnitude as the
+    -- integral gain, first cut; added at `law_outputs` only (never
+    -- integrated), mirroring `turn_coord_pedal`'s own "position overlay,
+    -- recomputed fresh, never itself integrated" shape -- bit-exact at
+    -- take is kept by backing its take-instant value out of `t_y`'s own
+    -- seed, the same way `u_c_i` backs `u_c_ff` out of the captured
+    -- collective.
+    k_ball_pedal_p = 0.3,
+    -- LV-1 amendment (2026-11-24, fourth re-fly, section D/Q5): raised
+    -- 0.25 -> 0.6, the measured ~0.6-per-unit-collective-rate the row-4
+    -- climb needed, pending the arg-42/-845 calibration row (U9).
+    --
+    -- "Fly it like the pilot" (2026-11-30), section B -- role narrowed
+    -- to the HOVER end of the lambda blend only (`k_pedal_from_
+    -- collective_rate_fast`, below, is the forward-flight end); unchanged
+    -- value, LV-1's own evidence. Sortie 10's hover turns hold the
+    -- collective (no slow-down exercises this coefficient directly), so
+    -- it stands on sortie-7's reading alone.
+    k_pedal_from_collective_rate = 0.6,
+    -- "Fly it like the pilot" (2026-11-30), section B -- the forward-
+    -- flight end of the lambda blend (`k_ped(lambda) = lambda*this +
+    -- (1-lambda)*k_pedal_from_collective_rate`), replacing the removed
+    -- `collective_coupling_slow_kmh`/`_fast_kmh` breakpoints with the
+    -- existing lambda blend. Sortie 9: 0.35-0.36 at 205-240 km/h; sortie
+    -- 10: 0.32-0.39 at 193-213 km/h and a regression coefficient of
+    -- 0.354 (R^2 0.91) over the whole 214->10 km/h slow-down. Range
+    -- 0.2-0.6.
+    k_pedal_from_collective_rate_fast = 0.35,
+    -- Sortie 12 design batch, item 4 (cause E, U39): the forward-flight
+    -- pedal per unit collective ABOVE the knee; `k_pedal_from_collective_
+    -- rate_fast` above stays the slope below it. Too little gives the right
+    -- yaw at a climb level-off (sortie 12, 13); too much swings the nose
+    -- LEFT there -- then fall back toward the pilot's own 0.39 (research
+    -- note section 2). Sortie 12's settled-sample regression: 0.53-0.65
+    -- above collective 0 (5374 samples). Medium confidence; 0.35 = off
+    -- (one slope, the law before this batch). Range 0.3-0.7.
+    k_pedal_from_collective_rate_fast_up = 0.6,
+    -- Where the two slopes meet, in `u_c`: the regression's split point,
+    -- and level trim at 150-200 km/h. At 250 km/h trim is +0.2 and there
+    -- is no data above it, so a speed-scheduled knee would be a guess.
+    pedal_collective_knee_u_c = 0.0,
+    -- "Fly it like the pilot" (2026-11-30), section C(a) -- the speed-
+    -- driven anti-torque pedal feed-forward (U30, answered by
+    -- measurement): sortie 10's regression over its 214->10 km/h
+    -- slow-down, `pedal_law = 0.354*u_c - 0.00228*vg_kmh + 0.280`
+    -- (R^2 0.91) -- +0.23 right pedal per 100 km/h lost, independent of
+    -- collective. Same direction as collective-up (less speed, more
+    -- right pedal). 0 = off (reverts to LV-3's "no speed-scheduled pedal
+    -- trim" if the user prefers that after reviewing the diagrams).
+    -- Range 0-0.005.
+    k_pedal_from_speed = 0.0023,
+    -- "Fly it like the pilot" (2026-11-30), section B -- the stick ->
+    -- collective-rate coupling (law-domain pitch positive = aft,
+    -- collective up -> stick forward), a new term entirely (there was
+    -- no stick feed-forward before this amendment). Sortie 9's
+    -- acceleration probe at ~207 km/h, the cleanest isolated case.
+    -- Thin evidence (one probe, confounded by simultaneous pitch/speed
+    -- change in every other window) -- a wrong size costs settle time
+    -- only, the attitude loop trims the rest.
+    --
+    -- Sortie 12 design batch, item 3: 0.3 -> 0.1. In sortie 12a (250 ->
+    -- 150 km/h) the term put in +0.42 of aft trim and the attitude trim
+    -- took all of it back out within 4 s; the new state needed about
+    -- +0.05...+0.1 for a collective change of about 0.8. Range 0-0.3; card
+    -- block M1 measures it.
+    k_stick_from_collective = 0.1,
+    -- "Fly it like the pilot" (2026-11-30), section B -- the speed at
+    -- which `k_stick_from_collective` applies at full strength (sortie
+    -- 9) and the speed below which it is zero (fit to the measured ~3x
+    -- pitch coupling 150 -> 227 km/h, sortie 9 probes).
+    stick_coupling_ref_kmh = 210.0,
+    stick_coupling_zero_kmh = 120.0,
+    -- "Fly it like the pilot" (2026-11-30), section B -- caps the
+    -- schedule's own linear extrapolation (which would want ~1.77 at
+    -- 280 km/h) at a value still under sortie 9's break upper bound
+    -- (0.4-0.5); nothing measured above 241 km/h supports raising it
+    -- further without a report.
+    stick_coupling_max_scale = 1.33,
+    rotor_dir = 1.0,
+    k_turn_coord_pedal = 0.02,
+    -- LV-3 amendment, U13 (2026-11-28, user, verbatim: "why is there a
+    -- limit? We should allow full range."): the old `+0.5` right cap
+    -- was a software limit the main loop and architect derived from
+    -- the user's 2026-10-26 remark that at slow speed "there's not much
+    -- right rudder left for additional right yaw" -- a description of
+    -- the AIRCRAFT's own margin, never a request to cap the command.
+    -- Full axis range now; the near-right-stop collective-rate guard
+    -- (`pedal_near_limit_margin`/`collective_rate_cap_near_pedal_limit`,
+    -- below) stays, now measured against the real stop.
+    pedal_limit_positive = 1.0,
+    pedal_limit_negative = -1.0,
+
+    -- ---- "Fly it like the pilot" (2026-11-30), section C(b) -- widens
+    -- the existing hover yaw-rate integral's own weight so it also
+    -- holds the nose while slowing in forward flight (not only at
+    -- hover): `w_yaw = (1-lambda) + lambda*band(IAS)*holding`.
+    -- `yaw_hold_full_kmh` is the user's own band top (100 km/h); `_off_
+    -- kmh` is a first cut, sized by the toy-plant replay and the card.
+    yaw_hold_full_kmh = 100.0,
+    yaw_hold_off_kmh = 130.0,
+
+    -- ---- "Fly it like the pilot" (2026-11-30), section D -- the
+    -- vertical feed-forward (kick, then settle): `vff_target =
+    -- lambda*(k_w(w_ref)*w_ref + k_vff_a*a_u_goal_s)`. `k_vff_climb`/
+    -- `k_vff_descent` fit sortie 10's T+12:15 climb and T+12:55 descent
+    -- at ~204 km/h (steady collective per m/s of vertical speed, each
+    -- direction separately -- climbing and descending need different
+    -- power). Range 0-0.15.
+    k_vff_climb = 0.09,
+    k_vff_descent = 0.036,
+    -- The ~1 s lag of vertical speed behind collective, covered by a
+    -- feed-forward on the goal acceleration itself -- sortie 10 fit.
+    -- Range 0-0.2.
+    k_vff_a = 0.09,
+    -- Clamp on the feed-forward target -- sortie 10's largest held climb
+    -- offset (~0.8-0.9) and its descent offset (-0.42 at -11.7 m/s);
+    -- `vff_min` is above the measured descent figure (half of full
+    -- travel up), not tight to it.
+    vff_max = 1.0,
+    vff_min = -0.5,
+    -- The follower's own rate limit toward `vff_target` -- sortie 10's
+    -- fastest measured kick, 0.81/s. Since sortie 14 fix 3a it also caps
+    -- how fast a break's hold lowers the collective, so tuning one tunes
+    -- the other.
+    collective_ff_rate_max_per_s = 0.8,
+    -- The vertical reference's own acceleration cap at speed (U31,
+    -- answered yes): reached at `alt_accel_cap_fast_kmh` (200, the
+    -- user's normal-speed band), blended in linearly from `schedule_
+    -- full_speed_kmh` (150, where the existing gain schedule already
+    -- reaches 1.0). Sortie 10 measured 2.5-2.7 m/s^2 entering a climb
+    -- and 1.4-2.8 m/s^2 levelling off at ~204 km/h. Scoped to the
+    -- ROUTINE shaper/braking-ceiling only (`alt_accel_cap_routine` in
+    -- `flight_control.lua`) -- `floor_binding`/`terrain_binding`'s own
+    -- trigger formulas keep reading the unscheduled `alt_accel_cap_
+    -- mps2` (plan-check resolution, 2026-11-30: a routine-comfort
+    -- schedule must never move a protective trigger's own threshold).
+    alt_accel_cap_fast_mps2 = 2.0,
+    alt_accel_cap_fast_kmh = 200.0,
+
+    -- ---- LV-3 amendment (`plans/flight-lift-vector/plan.md`, "LV-3
+    -- amendment (2026-11-27)"): the hover/low-speed regime. `lambda`
+    -- (section A) blends every channel from the pure forward law
+    -- (lambda = 1, at/above `lambda_forward_kmh`) to the hover law
+    -- (lambda = 0, at/below `lambda_hover_kmh`), from horizontal ground
+    -- speed (U12: the full vector length, sideways component
+    -- included).
+    lambda_hover_kmh = 25.0,
+    lambda_forward_kmh = 80.0,
+
+    -- Section D: the all-speed yaw damper on unexplained yaw (`e =
+    -- psi_dot - psi_dot_exp`), plus the hover yaw-rate integral's own
+    -- gain. `k_yaw_damp` -- the runaway's own 2-4 deg/s of unexplained
+    -- yaw asks 0.06-0.12 right pedal where the ball gave zero; at hover
+    -- an 8 deg/s rate error asks 0.24, inside the cap and the band.
+    k_yaw_damp = 0.03,
+    -- Bounds the damper's own output -- a break roll-in's bank leading
+    -- yaw by ~10 deg/s would otherwise ask 0.3.
+    yaw_damp_max = 0.25,
+    -- Keeps `g*tan(phi)/V` finite near hover, where the damper's own
+    -- forward-flight weight (lambda) is ~0 anyway.
+    yaw_damp_v_floor_mps = 5.0,
+    -- Hover yaw-rate integral gain -- 1 deg/s of steady yaw-rate error
+    -- moves the trim 0.03/s, the same order as the ball integral.
+    k_yaw_rate_i = 0.03,
+
+    -- Section C: the hover heading shaper -- calm, no more than 10 s
+    -- for a 45 deg change (finding 3: 0.7 rad/s with an 8 deg/s rate cap
+    -- and the hover accel cap reaches within 2 deg in ~9.7 s, zero
+    -- overshoot).
+    hover_omega_heading = 0.7,
+    hover_yaw_rate_max_deg_s = 8.0,
+
+    -- Section B: the drift hold -- lateral cyclic against sideways
+    -- ground speed near hover (crosswind countering). 1 m/s sideways
+    -- asks 0.3 m/s^2, about 1.7 deg of bank.
+    k_drift_hold = 0.3,
+    -- Section B: the speed-band floor -- lets "speed 0" be in band
+    -- (finding 7: `in_band_speed` can never be true at a speed goal of
+    -- 0 with a pure fractional band).
+    speed_band_min_mps = 1.0,
+
+    -- Section E: the hover pedal band, in the command domain (-1..1),
+    -- binding only while a commanded heading change runs (corrected
+    -- 2026-11-28). `hover_pedal_band` at hover, widening to `hover_
+    -- pedal_band_forward` (never binds) at `lambda_forward_kmh`.
+    hover_pedal_band = 0.3,
+    hover_pedal_band_forward = 2.0,
+
+    -- Section G: low-speed gentleness -- the goal-driven acceleration
+    -- (never the feedback) is slewed below `lambda_forward_kmh`, jerk
+    -- `goal_jerk_hover_mps3` at hover widening to `goal_jerk_edge_mps3`
+    -- at the edge (no slew at lambda = 1). First cut: 0.5 m/s^3 at
+    -- hover is about 2.6 deg/s of goal-driven pitch change.
+    goal_jerk_hover_mps3 = 0.5,
+    goal_jerk_edge_mps3 = 5.0,
+
+    -- ---- Write bias (output stage, `plans/flight-lift-vector/debug-
+    -- 2026-11-24c.md`, finding 1): in flight the pedal write lands a
+    -- near-constant offset away from the command -- `arg 1103 ~= 0.32 -
+    -- command` at every take of the 2026-11-24 data flight, both seats,
+    -- 40-61 m/s, collective 0.26-1.0 (0 on the ground, M0-B; ~0.16 on
+    -- probe v2). Cause in DCS unknown. `flight_control.lua` writes
+    -- `intended + bias` (command domain, positive = right pedal) so the
+    -- pedal sits where the law means it: the seed makes the first frame
+    -- of a take bumpless; the bias is then learnt online from
+    -- `written - measured` while the write is steady, and kept across
+    -- takes for the mission. Only axes listed in `write_bias_seed`
+    -- take part; pitch, roll and collective follow their commands with
+    -- no offset in the same data, so they are not listed.
+    write_bias_seed = { pedals = 0.32 },
+    write_bias_bound = 0.5,       -- |bias| never exceeds this
+    write_bias_tau_s = 3.0,       -- learning time constant
+    write_bias_settle_s = 1.0,    -- write steady this long before learning (pedal 98% settled, M0-B)
+    write_bias_settle_band = 0.02, -- "steady" = within this of where it settled
+    -- An axis whose law target has been non-finite this long, s, in a
+    -- row (the write holds its last value meanwhile) hands the controls
+    -- back, cause `output_hold` (U44, user 2026-12-01: "agreed" to the
+    -- re-review's "about a second"). First cut: no known path reaches
+    -- it, so no flight sets the number. Shorter releases on a glitch,
+    -- longer flies a frozen axis while the status says active.
+    output_hold_release_s = 1.0,
+
+    -- Below this residual turn rate (deg/s), a turn-mode roll-out
+    -- counts as "settled" and the law switches internally to heading
+    -- mode, holding the heading the roll-out stopped at; also the
+    -- threshold below which the turn-entry pedal nudge (F) is zero
+    -- rather than a vanishing non-zero value.
+    turn_settle_deg_s = 0.3,
+
+    -- ---- Estimator (LV-0). Nothing here changed by LV-1.
+
+    -- Estimator and law update rate (plan, "Update rate, not every
+    -- frame", user 2026-11-20 verbatim: "I'd say 30Hz would be plenty").
+    -- First cut; LV-0's card measures whether this is too fast/slow for
+    -- the noise floor. **Both the estimator's own `LoGet*` reads
+    -- (`est_due`) and `law_update` itself (`law_due`) are gated to this
+    -- rate, from LV-1 on (review-lv1.md, required fix 1)** -- on
+    -- different frames from each other, never the same one; `law_
+    -- outputs` still runs and writes every frame.
+    law_hz = 30.0,
+
+    -- Which raw telemetry source the estimator differentiates/averages
+    -- for world-frame velocity -- `"position"` (least-squares slope of
+    -- `LoGetSelfData().Position`) or `"vector"` (running average of
+    -- `LoGetVectorVelocity`). `"vector"` for LV-1 on (decided from the
+    -- LV-0 sortie trace, main loop, `docs/acceptance/
+    -- 2026-11-23-sortie-feedback.md`, "Row (e) answered": same axes and
+    -- signs as the position slope across every row the card flew,
+    -- including sideslip, with the only offsets (~0.2-0.4 m/s) in the
+    -- two steep turns -- the position slope's own centre-of-window lag,
+    -- which `LoGetVectorVelocity` does not carry). `"position"` stays
+    -- selectable (plan, section A).
+    velocity_source = "vector",
+
+    -- Running-average window lengths (seconds), chosen as multiples of
+    -- the blade-pass period so vibration falls in the average's null
+    -- (plan, section A) -- first cut; LV-0's trace measures the real
+    -- spectrum before LV-1 relies on them.
+    w_v_s = 0.1,
+    w_a_s = 0.2,
+    w_a2_s = 0.1,
+    -- Ball running-average window -- same order of magnitude as the
+    -- acceleration window (`w_a_s`), since the ball's own update rate
+    -- is in the same ballpark as the control args (~25 Hz) and the
+    -- same vibration-averaging reasoning applies; no separate
+    -- measurement exists yet (plan Risks: "the ball arg's own update
+    -- rate is unknown").
+    w_b = 0.2,
+
+    -- Slip-ball calibration (2026-11-20 calibration flight,
+    -- `aircraft-layer/research/2026-11-20-slip-ball-recon.md`): centred
+    -- reads about +0.03, usable range is roughly +-0.5 (full pedal
+    -- reached -0.38/+0.51), not +-1.
+    ball_centre = 0.03,
+    ball_usable_range = 0.5,
+
+    -- ---- BL-16 M3 (`plans/flight-lift-vector/plan.md`, "M3
+    -- amendment"): the terrain look-ahead's own loop constants (never
+    -- wire-carried -- the grid geometry/floor are body-layer's `tuning.
+    -- py` job; these are how the law reacts to what it is handed).
+
+    -- How far ahead of arrival the climb is established (B): `w_i =
+    -- (R_i - A) / max(d_i/V_f - terrain_lead_s, terrain_tau_min_s)`.
+    -- Judgement call -- the time to set up a climb at the accel cap.
+    terrain_lead_s = 2.0,
+    -- Bounds `w_i` for a point almost reached (division-by-near-zero
+    -- guard, the project's own convention) -- judgement call.
+    terrain_tau_min_s = 1.0,
+    -- Below this ground speed along the nose, nothing ahead is urgent
+    -- (E8: hover/pedal-turn must not pump height) -- ~11 km/h,
+    -- judgement call.
+    terrain_min_speed_mps = 3.0,
+    -- A grid older than this (model time since receipt of its own
+    -- `seq`) gives no demand -- judgement call, the plan's own "~1-3 s
+    -- old when the law first uses it" latency plus margin.
+    terrain_max_age_s = 5.0,
+    -- Kill switch (E): `false` flies the floor beneath with no
+    -- look-ahead, if the data path misbehaves on the card.
+    terrain_lookahead_enabled = true,
+    -- Power governor (C, replaces the removed `max_climb_vs_mps`
+    -- ceiling): while the lift length is capped, `w_ref` is held
+    -- within this many m/s of measured `w` -- the reference then
+    -- tracks what the aircraft can actually do. Judgement call, first
+    -- cut.
+    w_ref_lead_max_mps = 2.0,
+    -- Absolute lower bound the speed give never crosses, whatever the
+    -- commanded speed (R1-a, main-loop assumption, stated to the user):
+    -- below roughly the minimum-power speed slowing further costs climb
+    -- rather than giving it. A commanded speed at or below this gives
+    -- no speed at all -- height gives instead.
+    speed_give_floor_kmh = 100.0,
+    -- How far speed gives below the COMMANDED speed before a climb
+    -- simply goes slower instead (D/R1-a, user, verbatim, 2026-11-28:
+    -- "Trade speed for lift when necessary, but slowing to 100 km/h is
+    -- overkill. Instead slow down enough to get lift, but speed delta
+    -- should typically not exceed 50 km/h"). "Typically" = a tunable
+    -- default, not a hard law; the absolute `speed_give_floor_kmh`
+    -- above still bounds it from below.
+    speed_give_max_delta_kmh = 50.0,
+    -- Ease-down cap on the return after a terrain-driven climb (C, U20
+    -- answered, verbatim: "put it at most 10. Slow speed limits
+    -- apply" -- Decision 31's VRS guard, below 50 km/h, is unaffected
+    -- and still caps the descent tighter, at 4 m/s, when it binds).
+    terrain_ease_down_mps = 10.0,
+
+    -- Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`,
+    -- defect 2; widened by the user the same day into the standing
+    -- "sane values, always" rule, root `CLAUDE.md`): "needed means
+    -- needed" (`floor_binding`/`terrain_binding`, above) bypasses the
+    -- ORDINARY comfort cap (`alt_accel_cap_mps2`) once genuinely
+    -- binding, but a protective demand must still be bounded by what
+    -- the Mi-24P's collective/rotor system can plausibly produce --
+    -- the sortie's own 1458 m/s^2 and 59-89 m/s are not that. First
+    -- cut, same posture as every other judgement-call constant in
+    -- this table -- the card is where this gets checked against real
+    -- collective authority.
+    --
+    -- Reuses the measured value of the superseded (never-shipped)
+    -- `floor_binding_accel_cap_mps2` -- 5x the ordinary comfort cap,
+    -- which the architect's own toy-plant probe showed closes both
+    -- the -8 and -10 m/s established-sink cases to <0.5 m residual.
+    protective_accel_cap_mps2 = 5.0,
+    -- A belt-and-suspenders bound on the reference itself (`w_ref`),
+    -- not only on the acceleration that drives it -- a sustained
+    -- protective demand could otherwise still integrate past a sane
+    -- vertical speed even under the accel cap above. Judgement call:
+    -- a notch above `terrain_ease_down_mps` (10.0), which is this
+    -- law's own existing idea of "fast but sane" for the opposite
+    -- (descending) direction.
+    protective_w_cap_mps = 12.0,
+
+    -- ---- Debug 2026-11-30 (sortie 12, causes A/B, `plans/flight-lift-
+    -- vector/debug-2026-11-30-s12.md`, "Fix pass (A+B)"; "sane values,
+    -- always") -- bounds on the vertical acceleration demand `a_u_d`
+    -- itself, as fractions of g, whatever branch produced it.
+    --
+    -- Downward: no branch, routine or protective, needs a large
+    -- negative vertical acceleration. Sortie 12 reached -6.5 m/s^2,
+    -- which dumped the collective and (through the tilt feed-forward's
+    -- `1/(g + a_u_d)`) pushed the nose over and banked 67 deg. First
+    -- cut, the diagnosis's own number: 0.3 g. The tilt feed-forward's
+    -- own denominator floor (`TILT_FF_MIN_UP_G`, `flight_control.lua`)
+    -- is the matching 0.7 g.
+    a_u_d_down_max_g = 0.3,
+    -- Upward: 1 g, i.e. 2 g of lift asked of the rotor at most. First
+    -- cut -- a ceiling, not a tuning value: above every `a_u_d` flown
+    -- in sorties 11-12 (max 7.3 m/s^2) and above `protective_accel_
+    -- cap_mps2` (5.0) plus its feedback terms, so no floor or terrain
+    -- arrest is weakened by it.
+    a_u_d_up_max_g = 1.0,
+    -- The slip ball's pedal share (P and I) is weighted by MEASURED
+    -- load factor: none at or below `ball_load_zero_g`, whole at or
+    -- above `ball_load_full_g`, linear between. The ball is lateral
+    -- over normal specific force, so unloaded it saturates and means
+    -- nothing (sortie 12: 0.99 at 0.03 g, +0.40 right pedal into a
+    -- right yaw). First cut: zero at 0.5 g is the diagnosis's number;
+    -- full at 0.7 g is chosen so ordinary flight is untouched (sortie
+    -- 12 parts a/b, no upset: load factor never below 0.68).
+    ball_load_zero_g = 0.5,
+    ball_load_full_g = 0.7,
+
+    -- ---- Sortie 12 design batch (2026-11-30, `plans/flight-lift-
+    -- vector/plan.md`, "Sortie 12 design batch", item 1) -- the ROUTINE
+    -- vertical rate band. "Routine" = no floor, terrain or pedal binding
+    -- and no break; every one of these yields to a protective binding
+    -- and to the rank-1 collective guards.
+    --
+    -- Routine sink target, m/s, from `routine_descent_full_ias_kmh` up
+    -- (below it the U43 ramp, and below 50 km/h the VRS caps, rule). User, verbatim: "8 m/s in general
+    -- unless slow speed regime rules override it." Range 2-10; never
+    -- above `routine_descent_rate_max_mps`.
+    routine_descent_rate_mps = 8.0,
+    -- Hard ceiling on the measured routine sink, m/s. User, verbatim:
+    -- "Definately not more than 10 m/s." Past it the collective may not
+    -- go lower and the sink wall (`k_sink_ceiling`) pulls back up.
+    routine_descent_rate_max_mps = 10.0,
+    -- IAS, km/h, at which the routine sink limit reaches
+    -- `routine_descent_rate_mps`; from the VRS threshold (50 km/h,
+    -- 4 m/s) it rises linearly to here instead of stepping at 50 (U43,
+    -- user 2026-12-01: "ramp, please"). The 80 is the user's sortie-8
+    -- line: "80 km/h is not hover speed, not vortex ring territory yet
+    -- either". Off: at or below the VRS threshold (the old step).
+    routine_descent_full_ias_kmh = 80.0,
+    -- The sink wall's gain, per second: 2 m/s of sink past the ceiling
+    -- asks for 2 m/s^2 up. First cut; range 0-2. The law clamps the
+    -- wall's own contribution at 0.3 g (step 1's `a_u_d` bound).
+    k_sink_ceiling = 1.0,
+    -- Lowest collective lever in a routine descent, in `u_c` (-1 = lever
+    -- fully down, so -0.5 = 25 % lever). User: "I fly about 8-10 m/s at
+    -- 200 km/h. That's about 30% of collective" (= -0.4), plus 0.1 of
+    -- room for the feedback (debug-2026-11-30-s12.md); U35. Rank-1
+    -- guards (rotor RPM) still lower through it.
+    routine_collective_min = -0.5,
+    -- Routine climb target, m/s, at every speed. Sortie 10: 8.5-10.5 m/s
+    -- at ~200 km/h with the lever at 80-90 %; user, 2026-12-01: "I
+    -- climbed at 8-10 m/s at ~220 km/h." A target below the maximum
+    -- leaves power for an acceleration. First cut (U34).
+    routine_climb_rate_mps = 8.0,
+    -- Near the floor the routine descent slows so the floor trigger
+    -- (stopping at `alt_accel_cap_mps2`) never calls it too fast: the
+    -- sink stays under sqrt(2 * this * alt_accel_cap * height above the
+    -- floor). First cut, 10 % inside the trigger's own test; range
+    -- 0.5-1.0. Binds only within about 36 m of the floor.
+    floor_approach_cap_frac = 0.9,
+
+    -- ---- Sortie 12 design batch, item 2 -- climb and speed change
+    -- together. User, verbatim: "In normal flight law, both. It's a
+    -- balance of course ... Max is not the point, balance is and
+    -- reaching derired values." Speed now yields for a climb only under
+    -- floor or terrain protection and in a break.
+    --
+    -- "Out of power" in routine flight: the collective on its stop, or a
+    -- shortfall lasting this long, s. A shorter engine-schedule shortfall
+    -- while the engines spool is not "out of power". Diagnosis first cut;
+    -- sortie 12c's spool-up shortfalls lasted under 1 s at a time.
+    power_limited_persist_s = 1.0,
+    -- When out of power in routine flight, the acceleration is allowed
+    -- the same share of its own rate as the climb is getting of the
+    -- climb wanted -- this leans it: above 0.5 favours speed, below
+    -- favours climb. First cut, an even split (U33); range 0.2-0.8.
+    routine_power_share_accel = 0.5,
+    -- The acceleration never drops below this share of its rate while
+    -- out of power ("neither goes to zero"): 0.2 of 1.4 m/s^2 (U47) is
+    -- under 2 deg of nose. First cut; range 0-1.
+    routine_accel_min_share = 0.2,
+    -- The smallest climb-rate span the share is measured against, m/s:
+    -- larger makes the balance softer. First cut, half the climb target.
+    -- The first knob if the nose nods in a power-limited climb.
+    routine_balance_min_span_mps = 4.0,
+    -- Sortie 14 fix 2 (U46, user 2026-12-01: "as recommeded"): the
+    -- collective position as `u_c` (arg 1102, -1 lever down .. +1 lever
+    -- up; 0.8 is about 90 % lever) from which the share above starts to
+    -- ease in, reaching it in full on the stop. Lower is smoother and
+    -- slower to speed; 1.0 is the old on/off switch at the stop, which
+    -- cycled the nose about every 5 s in a level acceleration (s14b).
+    -- Source: the pilot "climbed 8.5-10.5 m/s at about 200 km/h with the
+    -- collective at 0.8-0.9, not on the stop" (plan, item 2; that figure
+    -- is `u_c`, sortie-10 climb at +0.93). First cut;
+    -- range 0.5-0.95, the law holds it to 0.5 and above.
+    routine_power_soft_collective = 0.8,
+
+    -- ---- Sortie 12 design batch, items 3 and 5 -- pitch on a speed
+    -- change. User: 250 -> 150 "initial pitch up is too strong";
+    -- 150 -> 250 "OK".
+    --
+    -- The stick trim integrator sees at most this much nose error, deg:
+    -- the stick's proportional term still sees all of it, but the trim
+    -- stops charging on a target far ahead (sortie 12a: 0.3 of surplus
+    -- trim = ~10 deg of overshoot). Diagnosis first cut; range 1-10.
+    pitch_i_err_clamp_deg = 3.0,
+    -- The collective -> stick feed-forward adds nothing in a step where it
+    -- would push the nose AWAY from its target by more than this, deg.
+    -- Diagnosis first cut; range 1-5.
+    stick_ff_oppose_err_deg = 2.0,
+    -- How fast the asked-for acceleration may swing toward LESS
+    -- acceleration (nose coming up), m/s^3; toward more (nose going down)
+    -- keeps `goal_jerk_edge_mps3`. 1.5 brought a 1.9 m/s^2 deceleration in
+    -- over ~1.3 s (it took 0.4 s on sortie 12); the pilot's pitch changes
+    -- take seconds (research note section 7). U36. Since U47 the
+    -- reference's own jerk is bounded by `speed_accel_cap_mps2` (1.4), so
+    -- at the shipped values this limit does not bind: only a value below
+    -- about 1.4 acts (review-2026-12-01-s14-fix2, defect 1). Range 0.3-5,
+    -- any value at or above `speed_accel_cap_mps2` = off.
+    goal_jerk_nose_up_mps3 = 1.5,
+    -- A real integral on the speed error (IAS above hover speed), deg/s
+    -- of nose trim per m/s: about 10 s against the proportional term's
+    -- 1.58 deg per m/s. The law used to settle ~10 km/h short (sortie 12:
+    -- 240 IAS at "speed 250"). Range 0-0.5; 0 = off.
+    k_speed_i = 0.15,
+    -- The speed error the integral sees is clamped to this, m/s. First
+    -- cut: the size of the offset seen (about 10 km/h).
+    speed_i_err_clamp_mps = 3.0,
+    -- The integral holds while the speed reference itself moves faster
+    -- than this, m/s^2. First cut: about a tenth of the acceleration cap.
+    speed_i_dv_ref_max_mps2 = 0.2,
+
+    -- ---- Sortie 12 design batch, item 6 -- terrain following, the 10 %
+    -- rule (U37). User, verbatim: "If terrain elevation change affects
+    -- desired AGL by <=10%, ignore it. When the effect passes 10%, then
+    -- climb/descend to match the desired alt."
+    --
+    -- With an AGL goal, once settled he flies LEVEL over a frozen ground
+    -- datum and lets the AGL drift up to this fraction of the set AGL
+    -- before following the ground again (or sooner, for a rise ahead that
+    -- would take him past it). 0 = off: always follow the ground, the law
+    -- before this batch. Range 0-0.2.
+    terrain_follow_deadband_frac = 0.10,
+    -- Level flight resumes only once back within this fraction of the
+    -- deadband (0.3 x 10 % = 3 % of the set AGL), so the mode cannot
+    -- enter and leave on the same number. First cut; range 0.1-0.8.
+    terrain_follow_release_frac = 0.3,
+    -- ...and only while his vertical speed is under this, m/s ("HOLD
+    -- begins only once he has settled"). First cut, not a plan number:
+    -- without it the toy plant entered HOLD at 3.6 m/s of sink on its way
+    -- through the band and left it again 3 s later. Range 0.5-3.
+    terrain_follow_settle_mps = 1.0,
+    -- Ground avoidance ignores a point ahead standing no more than this
+    -- fraction of the floor clearance above the ground beneath (5 m at
+    -- 50 m); once it fires it still clears the point by the full
+    -- clearance. User: "10% also for the floor, temporarily" (U38). 0 =
+    -- off: any relief at all fires it, as flown on the M3 card.
+    floor_relief_deadband_frac = 0.10,
+    -- Sortie 14 design pass, U48 (user, 2026-12-01: "OK for U48-50"):
+    -- outside a break, floor protection takes over only this fraction of
+    -- the floor below it (47.5 m at 50 m), or sooner for a sink too fast
+    -- to stop by then; the normal law still holds the floor itself.
+    -- Larger lets a gust dip further before protection steps in (toy
+    -- plant, 6 m/s gust: lowest 46.4 m at 0.05). 0 = off: any sink below
+    -- the floor calls protection (toy plant: 37 short episodes in ten
+    -- minutes at "altitude 50", none at 0.05). The law holds it to 0-0.1
+    -- ("10% also for the floor, temporarily", U38).
+    floor_dip_tolerance_frac = 0.05,
+
+    -- ---- Sortie 14 design pass (2026-12-01), item 1 -- the just-in-time
+    -- terrain climb. With an AGL goal and not in level-hold, the routine
+    -- law climbs at the ground's own rise rate, read over this many
+    -- seconds of flight ahead on the track, so the collective comes in
+    -- before the foot of a slope and eases before the crest. Longer starts
+    -- earlier and smooths more. First cut 2 x `terrain_lead_s`, so the
+    -- window's mean lead is the collective's ~2 s lag (sortie-10 traces);
+    -- the toy plant, with ~1 s of lag, prefers 2. Range 2-6; 0 = off, no
+    -- routine early climb at all (feedback and ground avoidance only).
+    terrain_follow_window_s = 4.0,
+    -- Only grid points within this distance of the track count for it, m.
+    -- U49 (user, 2026-12-01: "OK for U48-50"): the track only, so he does
+    -- not climb for a valley's higher flank. Half the grid's 200 m column
+    -- spacing; ground avoidance still watches the full width. Range 0-200.
+    terrain_follow_half_width_m = 100.0,
+
+    -- ---- Low-speed yaw authority amendment (2026-11-28,
+    -- `plans/flight-lift-vector/plan.md`, "Low-speed yaw authority
+    -- amendment") -- the live-corrected pedal ceiling (section A), the
+    -- ease that replaces the removed near-pedal-limit guard (section
+    -- B), the speed-up fallback (section C), and the hover-turn rate
+    -- scaling (section C, E8). Every field here is new.
+
+    -- Seed for the right/left pedal ceiling, in the physical/post-bias
+    -- command domain (measured off the arg, same domain `p_meas`
+    -- lives in) -- the stops-OFF right-pedal pin two independent probe
+    -- runs measured (`aircraft-layer/research/2026-11-28-mi24p-pedal-
+    -- stops.md`), flat with airspeed 14-140 km/h. Petrovich already
+    -- always flies with the stops off (the sortie-feedback "stops
+    -- decision 2"), so this is the seed, corrected live from the
+    -- observed pin thereafter (section A).
+    pedal_ceiling_seed_positive = 0.678,
+    -- **Unmeasured** -- no stops-off LEFT-pedal probe run exists; a
+    -- symmetric guess from the right-side number (Risk, named in the
+    -- plan). The live learner self-corrects on the first flight that
+    -- genuinely pins left.
+    pedal_ceiling_seed_negative = -0.678,
+    -- Shared by the near-ceiling ease trigger (B), the "at the stop"
+    -- ceiling-vs-bias-learner gate (A), and E8's turn-rate scaling --
+    -- one number, not several independently-tuned ones.
+    pedal_ceiling_margin = 0.05,
+    -- Slower than `write_bias_tau_s` (3.0) -- a wrong ceiling
+    -- correction is higher-stakes than a wrong bias (it changes when
+    -- Petrovich eases collective or gives up a hover turn's rate).
+    pedal_ceiling_tau_s = 5.0,
+    -- A learned ceiling this low would mean almost no pedal travel --
+    -- treat as implausible, cap the damage.
+    pedal_ceiling_bound_lo = 0.3,
+    -- Never learn past the write/axis end itself.
+    pedal_ceiling_bound_hi = 1.0,
+    -- The ease's own vertical-channel acceleration demand (section B)
+    -- -- first cut: a gentle, steady descent demand, smaller than
+    -- `alt_accel_cap`'s own schedule-ignorant ceiling. A dedicated
+    -- constant rather than reusing `collective_ease_rate_near_rpm_
+    -- warning`'s literal value (U23): that one acts on `u_c_rate` (a
+    -- lever rate), this one on `a_ref_h` (a vertical acceleration
+    -- reference) -- two different physical quantities, so sharing one
+    -- number across them would be a coincidence, not a real shared
+    -- mechanism.
+    pedal_ceiling_ease_accel_mps2 = 0.5,
+    -- How close to `F_eff` counts as "no height to spare" before
+    -- easing hands off to speeding up (section C).
+    pedal_no_height_margin_m = 5.0,
+    -- The speed the pedal-ceiling speed-up fallback (E7) climbs
+    -- toward -- the pilot's own trim: right-pedal need is roughly half
+    -- the hover value by 50-70 km/h (`aircraft-layer/research/
+    -- 2026-11-28-mi24p-hand-flown-trim-and-transitions.md`). U24
+    -- (user, verbatim, 2026-11-28): "60 for now".
+    pedal_recovery_speed_kmh = 60.0,
+    -- E8: a commanded hover turn never slows to a full stop purely
+    -- from pedal margin, only down to this fraction of its nominal
+    -- rate. U25 (user, verbatim, 2026-11-28): "ship now".
+    pedal_turn_rate_floor_frac = 0.3,
+
+    -- ---- Debug 2026-11-29 (sortie-3 batch, `plans/flight-lift-vector/
+    -- debug-2026-11-29-s3.md`, item 1/2) -- the commanded-climb-only
+    -- pedal-margin limit no longer bites linearly from zero pedal; it
+    -- is 1.0 (no reduction) until the margin enters this band near the
+    -- stop, then ramps to 0 exactly at the stop. User, verbatim: "2 -
+    -- accepted" (answering the main loop's own recommendation of
+    -- "within ~0.1 of it"). First cut, the card is where this gets
+    -- checked against a real, flown climb into the ceiling.
+    pedal_climb_margin_band_frac = 0.1,
+    -- Item 2 ("speed up ... at any height"): the speed-up trigger's own
+    -- "truly pinned" threshold -- deliberately tighter than the climb
+    -- band above (this is the last-resort case, not the graded taper),
+    -- so the speed-up only fires once there is genuinely nothing left
+    -- to give. First cut, unmeasured against a real flight.
+    pedal_truly_pinned_margin_frac = 0.02,
+}
+
+M.ACTIVE = M.PROFILES["Mi-24P"]
+
+return M

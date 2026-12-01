@@ -176,7 +176,20 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B136]] — Explosions as a night light source (split out of `BL-B124`)
 - [[BL-B137]] — `mission_clock` NaN/Infinity silently forces full daylight, not an error (third instance of `BL-B135`'s gap, found in `BL-B124`'s security deep analysis) (done, closed 2026-11-25 on `feature/bl-b124-light-level`)
 - [[BL-B138]] — Weather (fog, precipitation, cloud, visibility) changes what Petrovich can perceive (split out of `BL-B124`, light level done, weather deferred by the user)
+- [[BL-B139]] — Mode 2 recovery must change the set altitude/speed so DCS AI reacts (step down then back when already at target)
+- [[BL-B140]] — Mode 2 "speed 250" resolves to MAX instead of the 250 step
+- [[BL-B141]] — One mission-wide running number for every command to the aircraft layer (BL-16 sub-item)
+- [[BL-B142]] — Mode 1 deceleration pitch profile like the pilot's (BL-16 sub-item, contingent)
 - [[BL-B143]] — Petrovich knows the mission waypoints (Mission Interpreter route) as reference points for scanning, marks and later "fly to"; no next-waypoint tracking (deferred, "not yet")
+- [[BL-B144]] — Mode 1 hover commands: hold, translate, move up/down, pedal turn at hover (next after BL-16 merges)
+- [[BL-B145]] — Yaw-coupled regression for the controllability-first mechanism (BL-16 sub-item)
+- [[BL-B146]] — Mode 1 right break is wobbly (BL-16 follow-up, deferred by the user)
+- [[BL-B147]] — Split mode 1's `law_update` before the Lua 5.1 local limit (BL-16 follow-up, before the next law amendment)
+- [[BL-B148]] — Watch: one 500 → 300 m descent went to 40 m AGL on sortie 13, not reproduced (BL-16, reopen only if it recurs)
+- [[BL-B149]] — Terrain descent bound reacts to a small ground step far ahead, slowing a routine descent (BL-16, after the next flight)
+- [[BL-B150]] — Mode 1 breaks at ~250 km/h end in an uncommanded pitch-up to ~45°, then a dive (after BL-16 merges, queued last)
+- [[BL-B151]] — Group mode 1's module-level `fc_*` state before the Lua 5.1 local limit (BL-16 follow-up, after merge)
+- [[BL-B152]] — Mode 1: take-time reads and raw-rate magnitude, finite-but-implausible values that can still reach a stick (BL-16 follow-up, after merge)
 
 **Brain-layer backlog items moved out of this index on 2026-10-17** (user direction: *"Put brain
 milestone and backlog items under brain layer in folder. Same logic as other layers."*). `BR-B1`,

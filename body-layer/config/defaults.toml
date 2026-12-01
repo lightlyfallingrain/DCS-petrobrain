@@ -235,6 +235,17 @@ COMPOSITION_MATCH_RATIO = 2.0
 # source: belief/expected_area.py:EXPECTED_AREA_MAX_HALF_WIDTH_DEG
 EXPECTED_AREA_MAX_HALF_WIDTH_DEG = 15.0
 
+[belief.flight_authority]
+# How old a `flight` request may be when `Export.lua` applies it (BL-16 Stage 3, `plans/flight-desired-state/plan.md`, section 3a) -- must stay at least one body-layer poll plus `Export.lua`'s own push cadence below `belief.flight_control.HANDOVER_ACK_TIMEOUT_S`, which bounds the whole round trip this deadline is the Lua-side half of (`test_handover_ack_timeout_exceeds_accept_window_with_margin` pins `HANDOVER_ACK_TIMEOUT_S >= FLIGHT_REQUEST_ACCEPT_WINDOW_S + 1.0 +0.2`).
+# status: judgement | range: 0.5 .. 10.0
+# source: belief/flight_authority.py:FLIGHT_REQUEST_ACCEPT_WINDOW_S
+FLIGHT_REQUEST_ACCEPT_WINDOW_S = 1.5
+
+# Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`, defect 3), **lowered 80.0 -> 25.0 on review** (review-2026-11-29.md required fix 1; user, verbatim, mid-review: "'Unable to maintain hover', Silent above 80 km/h -> make it silent above 25 km/h"): the ground speed above which `decide_pedal_binding_speech` stays silent on a `pedal_binding` rising edge -- the sortie spoke "Unable to maintain hover." twice at ~188 km/h cruise, a regime the low-speed yaw authority amendment was never meant to run in (user: "3 - nothing" when asked what Petrovich should say at the pedal stop at cruise).
+# status: judgement | range: 20.0 .. 150.0
+# source: belief/flight_authority.py:PEDAL_BINDING_SPEECH_MAX_KMH
+PEDAL_BINDING_SPEECH_MAX_KMH = 25.0
+
 [belief.flight_control]
 # A9's tolerance band for the altitude channel, as a fraction of the commanded altitude -- see `ALT_BAND_MIN_M` for the floor that applies alongside it at low altitude.
 # status: judgement
@@ -256,30 +267,25 @@ ARM_LEASE_S = 3.0
 # source: belief/flight_control.py:BREAK_MAX_HEIGHT_LOSS_M
 BREAK_MAX_HEIGHT_LOSS_M = 100.0
 
-# The terrain floor mode 1 holds once M3 builds the climb-for-terrain logic (the user's own Q5 number, reused here -- mode 2 never declared it, see the plan's "Behaviour constants" section: "P4 is unbuilt... mode 1 declares its own constants with those defaults").
+# The one effective floor mode 1 holds above bare ground, lowered only by an AGL height the pilot explicitly commanded (the AGL goal itself, when it is lower -- `Export.lua`'s own `flight_control.lua`) -- `plans/flight-lift-vector/plan.md`'s "M3 amendment", section A.
 # status: agreed-guess | range: 0.0 .. 500.0
 # source: belief/flight_control.py:FLOOR_AGL_M
-FLOOR_AGL_M = 40.0
+FLOOR_AGL_M = 50.0
 
-# How long `TAKING` waits for `Export.lua` to confirm `active` before giving up and speaking "Unable, not ready." -- judgement call, same shape as `RULE_GATE_HOLD_TIMEOUT_S`'s own role for mode 2's takeover- settle window, just a separate constant: this one bounds a network round trip (voice command -> HTTP POST -> the next `GET /flight_control/latest` poll), not a belief-state settle.
+# How long a take request waits for `Export.lua`'s own ack (`fd_acks`) before giving up, kept at least one poll plus `Export.lua`'s own push cadence above `belief.flight_authority.FLIGHT_REQUEST_ACCEPT_WINDOW_S`, the Lua-side half of the same deadline pair (`test_handover_ack_timeout_exceeds_accept_window_with_margin` pins the inequality).
 # status: judgement | range: 0.5 .. 30.0
 # source: belief/flight_control.py:HANDOVER_ACK_TIMEOUT_S
-HANDOVER_ACK_TIMEOUT_S = 2.0
+HANDOVER_ACK_TIMEOUT_S = 3.0
 
 # No natural "10%" reading for a heading (D-c) -- 5° is the plan's own recommended default.
 # status: judgement | range: 1.0 .. 30.0
 # source: belief/flight_control.py:HEADING_BAND_DEG
 HEADING_BAND_DEG = 5.0
 
-# The speed channel's own along-track acceleration ceiling -- no probe ever measured a step-response accel figure for this (M0-E was not flown), so this is a placeholder, owed by M0-E like every gain `Export.lua`'s own "M2 control law constants" block names.
+# The speed channel's own along-track acceleration ceiling, m/s^2, for slowing down as well as speeding up: higher means a steeper nose and a faster speed change, and past what the aircraft has it costs height; 1.4 is close to the 1.3 the Mi-24P delivered level in DCS near full collective.
 # status: agreed-guess | range: 0.1 .. 5.0
 # source: belief/flight_control.py:MAX_ACCEL_MPS2
-MAX_ACCEL_MPS2 = 1.0
-
-# The altitude channel's own vertical-speed ceiling -- M0-A's reference manoeuvre flew a "5 m/s climb and descent of 100 m", reused here as the shaper's own rate limit rather than measured for this purpose.
-# status: judgement | range: 1.0 .. 15.0
-# source: belief/flight_control.py:MAX_CLIMB_VS_MPS
-MAX_CLIMB_VS_MPS = 5.0
+MAX_ACCEL_MPS2 = 1.4
 
 # The ceiling `set_speed`/`step_speed`/`set_speed_max` clamp to -- mode 2's own Q5 ceiling (280 km/h), reused as a judgement call the same way `belief.ai_pilot_wheel.AI_PILOT_ALTITUDE_RADAR_CAP_AGL_M`'s docstring already reuses a mode-2 figure elsewhere.
 # status: judgement | range: 100.0 .. 500.0
@@ -291,15 +297,10 @@ MAX_IAS_KMH = 280.0
 # source: belief/flight_control.py:MAX_TURN_BANK_DEG
 MAX_TURN_BANK_DEG = 20.0
 
-# Below this IAS, mode 1 refuses a takeover (`TOO_SLOW`) and `Export.lua`'s own envelope check self-releases an already-active session (Decision 3, user: "~80").
-# status: agreed-guess | range: 20.0 .. 200.0
-# source: belief/flight_control.py:MIN_IAS_KMH
-MIN_IAS_KMH = 80.0
-
 # Decision 30 -- at or above this IAS, the same collective-rate guard caps a further increase, to stay clear of retreating blade stall.
-# status: agreed-guess | range: 100.0 .. 400.0
+# status: derived | range: 100.0 .. 400.0
 # source: belief/flight_control.py:RETREATING_BLADE_STALL_IAS_KMH
-RETREATING_BLADE_STALL_IAS_KMH = 250.0
+RETREATING_BLADE_STALL_IAS_KMH = 335.0
 
 # Mode-1 batch (`plans/flight-control/plan.md`, "Revised 2026-11-19", Decision 30) -- below this rotor RPM, `Export.lua`'s collective-rate guard caps any further increase.
 # status: agreed-guess | range: 50.0 .. 100.0
@@ -335,6 +336,16 @@ VRS_IAS_THRESHOLD_KMH = 50.0
 # status: agreed-guess | range: 1.0 .. 10.0
 # source: belief/flight_control.py:VRS_MAX_DESCENT_MPS
 VRS_MAX_DESCENT_MPS = 4.0
+
+# Debug 2026-11-29 (sortie-3 batch, `plans/flight-lift-vector/debug-2026-11-29-s3.md`, item 3) -- the VRS cap's own tighter inner tier, below this IAS.
+# status: agreed-guess | range: 0.0 .. 50.0
+# source: belief/flight_control.py:VRS_TIGHT_IAS_KMH
+VRS_TIGHT_IAS_KMH = 25.0
+
+# The tighter descent-rate ceiling `Export.lua`'s law tapers toward, linearly, between `VRS_TIGHT_IAS_KMH` and 0 km/h.
+# status: agreed-guess | range: 0.5 .. 10.0
+# source: belief/flight_control.py:VRS_TIGHT_MAX_DESCENT_MPS
+VRS_TIGHT_MAX_DESCENT_MPS = 2.0
 
 [belief.optic_policy]
 # `plans/expected-area-check/plan.md` Stage 1, "Priority 4" -- how much a binocular look must be expected to tighten the range of a contact the pilot asked to watch, in metres, before Petrovich raises binoculars just for its position.
@@ -464,6 +475,27 @@ SLEW_AZ_DPS = 20.0
 # status: derived | range: 2.0 .. 20.0
 # source: belief/sight_head.py:SLEW_EL_DPS
 SLEW_EL_DPS = 10.0
+
+[belief.terrain_ahead]
+# Column half-width across the nose -- the user's own number.
+# status: agreed-guess | range: 0.0 .. 1000.0
+# source: belief/terrain_ahead.py:TERRAIN_HALF_WIDTH_M
+TERRAIN_HALF_WIDTH_M = 200.0
+
+# BL-16 M3, section B (the user's own numbers, *"a rectangular shaped grid: 1 km ahead of aircraft, 200 m to both sides"*) -- how far ahead of the nose the grid reaches.
+# status: agreed-guess | range: 0.0 .. 3000.0
+# source: belief/terrain_ahead.py:TERRAIN_LOOKAHEAD_M
+TERRAIN_LOOKAHEAD_M = 1000.0
+
+# A grid older than this (by the collector's own receive time) is not relayed -- judgement call, "~3 polls past the slowest normal route" (the plan's own reasoning; a ~1 Hz poll and a 1 Hz Hook both feed this one path).
+# status: judgement | range: 1.0 .. 30.0
+# source: belief/terrain_ahead.py:TERRAIN_RELAY_MAX_AGE_S
+TERRAIN_RELAY_MAX_AGE_S = 5.0
+
+# Row spacing along the nose -- the user's own number.
+# status: agreed-guess | range: 50.0 .. 1000.0
+# source: belief/terrain_ahead.py:TERRAIN_STEP_M
+TERRAIN_STEP_M = 200.0
 
 [belief.tool_api]
 # `plans/brain-tool-calls/plan.md` D5 -- `recall_memory`'s "near a place" filter radius.

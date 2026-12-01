@@ -54,7 +54,13 @@ on the ground and the user took off before A1. Conditions were about 180 km/h IA
     at least −0.98..+0.66.
   - Pitch arg 1100: positive is stick forward (nose down). It correlates −0.56 with pitch in A3.
     It sits around +0.2 in cruise, so the stick is not centred and capture must read the actual
-    arg.
+    arg. **SUPERSEDED 2026-11-24** (third re-fly, `docs/acceptance/2026-11-24-sortie-feedback.md`,
+    "Third re-fly"): this A3 reading was attitude, not acceleration, and SAU was on — confounded,
+    per the debugger's diagnosis on `feature/bl16-lift-vector-law`. The flown result of the
+    `LAW_DIR.pitch = -1.0` fix this bullet drove was positive feedback — nose fell −0.5° to −86°
+    in 8 s. Correlating `a1100` with pitch acceleration (not attitude) across the hand-flown
+    sessions gives **+0.25..+0.64** in every case: **arg 1100 positive is stick AFT (nose up)**,
+    and `LAW_DIR.pitch` is `1.0` (no conversion needed against `SIGN.pitch = 1.0`).
   - Roll arg 1101 and pedal arg 1103: positive correlates with positive roll rate and yaw rate
     respectively (+0.33..+0.62, +0.23..+0.40), which is weak. B1's sweep settles the pedal.
 - **The operator args 1110–1113 read 0 throughout** with the player in the pilot seat, as in probe
@@ -305,6 +311,7 @@ User, 2026-11-18: *"J"*. The run started 15:47:48 with the probe starting at J1.
   - **The fix is to capture the pilot set from the last frame on which 852 read fully stowed (≥ 0.99),** that is, track it while parked and use that value on the edge. One frame before the edge, J1's pilot set was exactly the AI's 0.234/0.133/−0.116.
   - Pitch and collective barely changed across the fade, so they took no visible error. Roll and pedals did.
 - **J3, the operator → pilot swap while parked:** 852 stays at 1.0 (no fade; the edge comes from the seat gate), so the edge capture is exact. The pedal arg then drifted from 0.062 to 0.123 over 1 s. That is not explained yet; watch it in Flight M-A.
+  - **Reading added 2026-11-24, a hypothesis, not a measurement** (`plans/flight-lift-vector/debug-2026-11-24b.md`): 0.123 is 2 × 0.062. The pedal write behaves as if it is added to an offset rather than setting an absolute position: `arg 1103 = T − command`, with T = 0 on the ground (flights 3/4, so B2 read exactly `−command`) and T ≈ the trimmed pedal position in flight. Writing the captured `command = −arg0` then gives `arg = T + arg0`, which is 2 × arg0 when the whole pedal position is the offset. The 2026-11-01 probe v2 "no consistent sign or ratio" pedal holds fit the same form with one constant: T = sent + reached = 0.162, 0.162, 0.162, 0.183 for its four holds. Pitch and roll held exactly in that probe, so the effect looks specific to the pedals. Unproven until a flight logs arg 1103 next to the written command, which the flight trace now does.
 - **A capture-source bug, in the probe and in M1's rule.** At J1's start the player sat in the operator seat without having requested control (explicit-handover setting). **The operator set 1110–1113 read 0, and the pilot set held the live inputs** (0.229, 0.139, …). The probe captured the trigger seat's set and so wrote zeros. For 1.4 s, until the user parked, that pitched the aircraft from −1.2° to −8.2° and banked it from −1.4° to −5.0°. **The capture must take the live set, the one that is non-zero, not the player's camera seat.** The probe now does. Decision 25's "voice take → the player's seat set" is wrong for this state.
 - **Request Aircraft Control from the copilot seat, without having requested control first, parks immediately.** 852 rose from 0 to 0.94 in 0.5 s and the AI flew. That is the overlay coming on (U5: a silent switch to mode 2).
 
@@ -315,3 +322,42 @@ User, 2026-11-18: *"J"*. The run started 15:47:48 with the probe starting at J1.
   true and magnetic. Steady on an exact HSI number and half-press.
 - The airborne yaw response to a pedal step (M0-E).
 - B, C and D in both seats, and J1–J3.
+
+## Added 2026-11-24: the in-flight pedal write offset, measured
+
+Source: the 2026-11-24 data flight (`docs/acceptance/2026-11-24-sortie-feedback.md`, "Data flight
+with actual args"; logs `logs-2026-11-24/data_flight_trace.log` and `data_debug.log`, gitignored).
+Six mode-1 takes, four from the pilot seat and two from the operator seat, with the trace logging
+the written command (`out_pedals`) next to the actual pedal arg (`a1103`). Analysis:
+`plans/flight-lift-vector/debug-2026-11-24c.md`.
+
+**Result: in flight, `arg 1103 = B − command`, with B = 0.32.** Equivalently, in the command domain
+(`p = SIGN.pedals · arg`), the pedal sits at `command − 0.32`: 0.32 to the left of the command.
+
+| take | seat (player) | pedal before take (arg) | settled samples | B mean | B range |
+|---|---|---|---|---|---|
+| s8 t=61.4 | pilot | +0.152 | 28 | 0.325 | 0.322–0.329 |
+| s9 t=23.9 | pilot | +0.013 | 45 | 0.322 | 0.313–0.338 |
+| s9 t=74.1 | pilot | +0.000 | 53 | 0.324 | 0.320–0.329 |
+| s10 t=22.1 | pilot | −0.329 (pre-offset right) | 0 (command never steady 1 s) | — | — |
+| s11 t=24.0 | operator | −0.000 | 49 | 0.324 | 0.320–0.330 |
+| s11 t=42.0 | operator | −0.375 (pre-offset right) | 10 | 0.331 | 0.330–0.333 |
+
+"Settled" means the written command stayed within 0.02 of where it last settled for at least 1 s,
+longer than the pedal's own lag (τ ≈ 0.25 s, flights 3/4): 185 samples, mean **0.324**, range
+0.313–0.338. Unfiltered (every active sample), B spreads 0.30–0.36, the spread being the pedal lag
+while the command moves. Speeds 40–61 m/s, collective arg 0.25–1.0.
+
+- **Before the first write, the arg equals the capture** (the read is fresh and correct). Within
+  ~0.6 s of the first write it settles B further left. That is the left kick at every take.
+- **The hardware pedal does not enter.** With the pedals pre-offset right (−0.33, −0.375) the arg
+  still went to `B − command`. The write overrides the hardware position; nothing is added. This
+  falsifies the 2026-11-24 additive hypothesis, and the trim-datum reading of J3 above (the user's
+  pedal trimmer is set to "do not trim").
+- **Seat:** with the player in the operator seat, 1110–1113 read 0 throughout and the pilot set
+  carried both the capture and the write. B is the same in both seats.
+- **Pitch, roll and collective args follow their commands with no offset** in the same takes.
+- **On the ground B was 0** (flights 3/4, B2 read exactly `−command`); probe v2 (2026-11-01) fits
+  B ≈ 0.16. So B is not a universal constant, and what sets it inside DCS is unknown. The fix
+  (`flight_control.lua`, write bias) therefore seeds 0.32 and learns B online rather than relying
+  on it.
