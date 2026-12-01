@@ -2,12 +2,27 @@
 
 Petrobrain is a hobby add-on for the DCS World video game; everything here is the simulated Mi-24P.
 
-Source for the card. Not yet published. Flown before review, as with sorties 12 and 13.
+Published card (sortie 14): https://claude.ai/artifact/6xnoFn2Ud4N6PtXSwTWCnG (version 1). This file is the
+source. Flown after the full Fable law review (`plans/flight-lift-vector/review-2026-12-01-mode1-full-law.md`)
+and its fix round.
 
-**Branch:** `feature/bl16-lift-vector-law`, after the main loop has harvested this batch.
+**Branch:** `feature/bl16-lift-vector-law`, tip `ac49c818` or later.
 `git checkout feature/bl16-lift-vector-law && git pull`. Redeploy as usual. Restart DCS, the
 collector and body-layer. Both debug flags on. Air start, straight and level. SAU per the built
 M4 sequence.
+
+**After the law review, watch for** (review's re-review flight-risk table):
+- **Take over if** he sinks and the collective won't come up, above 60 km/h. A wrong "pedal at its
+  stop" belief is a possible cause of BL-B148. The learner is fixed (finding 1a); gating the ease to
+  slow speed (1b) is the user's call, pending. After the flight read `fc_pedal_ceiling_positive`:
+  `null` or ~0.68 is healthy.
+- **Known gap, block H (finding 2, not fixed):** "altitude 100" up a real slope can sag 20–30 m AGL.
+  Protection at 50 m intact.
+- **Known, ≤ 50 m (finding 6, not fixed):** firmer flare in the last 10–15 m; a slow 2–3 m sag at
+  the goal that recovers.
+- **Block E changed (finding 3):** one nose-up movement to ~12° on 250 → 150, no second hump;
+  150 → 250 nose down ~13°. Below ~80 km/h speed changes start gentler.
+- Slowing through 50 km/h in a descent: a step in sink limit 8 → 4 m/s (Q2, pending).
 
 **What changed** (plan `plans/flight-lift-vector/plan.md`, "Sortie 12 design batch"):
 - **Descent and climb rate (item 1):** routine sink about 8 m/s, never past 10. Routine climb about
