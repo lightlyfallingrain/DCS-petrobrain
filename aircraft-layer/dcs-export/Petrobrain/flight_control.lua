@@ -1673,7 +1673,10 @@ local function law_pedal_margin(state, measured, profile, ias_kmh)
     -- **Not** used for section C's speed-up trigger any more -- see
     -- that trigger's own comment (fix round 2026-11-29, user direction
     -- restoring the 2026-11-28 order).
-    local pedal_low_speed_regime = ias_kmh < profile.pedal_recovery_speed_kmh
+    -- A non-finite IAS is not low speed: the slow-flight need is unproven,
+    -- and every consumer of this flag takes something away (U42).
+    local pedal_low_speed_regime = law_is_finite(ias_kmh)
+        and ias_kmh < profile.pedal_recovery_speed_kmh
     local pedal_capped_low_speed = pedal_near_ceiling and pedal_low_speed_regime
     return pedal_ceiling_positive, pedal_ceiling_negative, pedal_margin_frac, pedal_near_ceiling, pedal_low_speed_regime, pedal_capped_low_speed
 end
@@ -2205,9 +2208,17 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- only while there is height to spare above `F_eff` -- past that
     -- point this section hands off to section C (the speed-up
     -- fallback, further down) rather than asking for more descent.
+    --
+    -- U42 (2026-12-01, review finding 1b), user, verbatim: "in very hard
+    -- acceleration with full collective, yes. But we're not building
+    -- that, so for Petrovich, slow speed only suffices." Only below
+    -- `pedal_recovery_speed_kmh`: at speed a "pedal at the stop" reading
+    -- is a wrong belief, and holding the collective back on it left a
+    -- descent at 250 km/h unarrested in the review's toy plant.
     local pedal_binding = false
     next_state.dbg_a_ref_pedal = nil
     if not terrain_binding and not floor_binding and pedal_near_ceiling and a_ref_h > 0.0
+        and pedal_low_speed_regime
         and measured.h_m > (f_eff + profile.pedal_no_height_margin_m)
     then
         local a_ref_pedal = -profile.pedal_ceiling_ease_accel_mps2

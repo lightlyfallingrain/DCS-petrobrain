@@ -1786,6 +1786,11 @@ class TestBallCentringPedalSign:
 # at the reachable ceiling" fix that replaces the removed guard's old
 # "never forces collective down" limitation.
 
+#: U42 (2026-12-01): the ease acts only below `pedal_recovery_speed_kmh` (60). The ease
+#: scenarios below fly at 40 km/h so they still reach it; at `_measured`'s default 144 km/h
+#: every "does not bind" assertion here would hold for the speed gate alone.
+_EASE_IAS_KMH = 40.0
+
 
 class TestPedalCeilingEase:
     """Low-speed yaw authority amendment, section B (E6, Finding 1/4):
@@ -1804,6 +1809,8 @@ local measured = {
             _measured(
                 h_m=500.0,
                 w_mps=0.0,
+                ias_mps=_EASE_IAS_KMH / 3.6,
+                v_t_mps=_EASE_IAS_KMH / 3.6,
                 pedal_ceiling_positive=0.678,
             )
         }
@@ -1830,6 +1837,8 @@ local measured = {
             _measured(
                 h_m=500.0,
                 w_mps=0.0,
+                ias_mps=_EASE_IAS_KMH / 3.6,
+                v_t_mps=_EASE_IAS_KMH / 3.6,
                 pedal_ceiling_positive=0.678,
             )
         }
@@ -1855,6 +1864,8 @@ local measured = {
                 h_m=100.0,
                 asl_m=100.0,
                 v_g_f=150.0 / 3.6,
+                ias_mps=_EASE_IAS_KMH / 3.6,
+                v_t_mps=_EASE_IAS_KMH / 3.6,
                 pedal_ceiling_positive=0.678,
             )
         }
@@ -1885,6 +1896,8 @@ local measured = {
                 h_m=40.5,
                 asl_m=40.5,
                 w_mps=-8.0,
+                ias_mps=_EASE_IAS_KMH / 3.6,
+                v_t_mps=_EASE_IAS_KMH / 3.6,
                 pedal_ceiling_positive=0.678,
             )
         }
@@ -1908,6 +1921,8 @@ local measured = {
             _measured(
                 h_m=44.0,
                 w_mps=0.0,
+                ias_mps=_EASE_IAS_KMH / 3.6,
+                v_t_mps=_EASE_IAS_KMH / 3.6,
                 pedal_ceiling_positive=0.678,
             )
         }
@@ -1946,6 +1961,8 @@ local measured = {
             _measured(
                 h_m=500.0,
                 w_mps=0.0,
+                ias_mps=_EASE_IAS_KMH / 3.6,
+                v_t_mps=_EASE_IAS_KMH / 3.6,
                 pedal_ceiling_positive=0.678,
                 write_bias_pedals=0.32,
             )
@@ -1958,6 +1975,61 @@ print(tostring(next_state.pedal_binding))
 """
         lines = _run(driver)
         assert lines[0] == "false"
+
+
+class TestPedalEaseSpeedGate:
+    """U42 (`plans/flight-lift-vector/plan.md`, "Full law review decisions (2026-12-01)"),
+    user, verbatim: "in very hard acceleration with full collective, yes. But we're not
+    building that, so for Petrovich, slow speed only suffices." The ease acts only below
+    `pedal_recovery_speed_kmh` (60 km/h IAS). Each case runs the pedal at the believed stop
+    (0.65 against 0.678) and again with no pedal demand, the same climb goal both times: at
+    or above 60 km/h the two give the same vertical reference, so the collective is not held
+    back."""
+
+    @staticmethod
+    def _step(*, ias: str, pedal_total: float) -> tuple[str, float]:
+        driver = f"""
+local measured = {
+            _measured(
+                h_m=500.0,
+                w_mps=0.0,
+                pedal_ceiling_positive=0.678,
+            )
+        }
+local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
+measured.ias_mps = {ias}
+measured.v_t_mps = {ias}
+state.pedal_total = {pedal_total}
+state.alt_goal_m = 1000.0
+local next_state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
+print(tostring(next_state.pedal_binding))
+print(string.format("%.9f", next_state.w_ref))
+"""
+        lines = _run(driver)
+        return lines[0], float(lines[1])
+
+    @pytest.mark.parametrize("ias_kmh", [60.0, 144.0, 250.0])
+    def test_at_or_above_60_kmh_a_pedal_at_the_stop_does_not_hold_the_collective_back(
+        self, ias_kmh: float
+    ) -> None:
+        ias = f"{ias_kmh} / 3.6"
+        binding, w_ref_at_stop = self._step(ias=ias, pedal_total=0.65)
+        _, w_ref_free = self._step(ias=ias, pedal_total=0.0)
+        assert binding == "false"
+        assert w_ref_at_stop > 0.0
+        assert abs(w_ref_at_stop - w_ref_free) < 1e-9
+
+    def test_below_60_kmh_the_ease_still_acts(self) -> None:
+        binding, w_ref_at_stop = self._step(ias="59.0 / 3.6", pedal_total=0.65)
+        _, w_ref_free = self._step(ias="59.0 / 3.6", pedal_total=0.0)
+        assert binding == "true"
+        assert w_ref_at_stop < w_ref_free
+
+    @pytest.mark.parametrize("ias", ["0.0 / 0.0", "math.huge", "-math.huge"])
+    def test_a_non_finite_ias_is_not_low_speed(self, ias: str) -> None:
+        """No speed, no proven slow-flight need: the ease does not act."""
+        binding, _ = self._step(ias=ias, pedal_total=0.65)
+        assert binding == "false"
 
 
 class TestPedalLowSpeedGradedClimb:

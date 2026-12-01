@@ -47,17 +47,12 @@ print(sent_lines[#sent_lines])
     assert ceiling >= 0.66, ceiling  # measured at review: 0.560
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="review 2026-12-01 finding 1 (design question): the pedal ease has no speed gate",
-)
 def test_a_low_believed_pedal_ceiling_does_not_stop_a_descent_being_arrested_at_250() -> (
     None
 ):
-    """Finding 1, the consequence. Cruise at 250 km/h needs about 0.4 right pedal in this
-    plant; the believed ceiling is 0.40 (walked down, as above). A descent 500 -> 300 must
-    still level off. Not strict: whether the ease should act at cruise speed at all is a
-    question for the pilot."""
+    """Finding 1b, settled by U42: the pedal ease acts only below 60 km/h. Cruise at
+    250 km/h needs about 0.4 right pedal in this plant; the believed ceiling is 0.40 (walked
+    down, as above). A descent 500 -> 300 must still level off."""
     lines = law._s12_run("""
 P.yaw_gain = 30.0
 local state, measured = new_flight(250.0, 500.0)
