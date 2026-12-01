@@ -719,7 +719,7 @@ print(pct, valid)
 
 
 def test_the_nose_feed_forward_never_opposes_the_speed_reference() -> None:
-    """Finding 3. 250 -> 150 km/h at body-layer's shipped `max_accel_mps2` (2.0). While the
+    """Finding 3. 250 -> 150 km/h at `max_accel_mps2` 2.0 (body-layer's value until U47). While the
     speed reference is still decelerating, the nose feed-forward must not ask to accelerate."""
     lines = law._s12_run("""
 LIMITS.max_accel_mps2 = 2.0

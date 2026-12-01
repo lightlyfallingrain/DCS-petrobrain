@@ -109,8 +109,12 @@ M.PROFILES["Mi-24P"] = {
     -- raised alongside this one so the dv_ref clamp does not sit below
     -- this cap). Reached in full only at/above `schedule_full_speed_
     -- kmh` (150), per the existing gain schedule above -- unchanged at
-    -- low speed.
-    speed_accel_cap_mps2 = 1.9,
+    -- low speed. Lowered 1.9 -> 1.4 with `MAX_ACCEL_MPS2` by U47
+    -- (2026-12-01, sortie 14, user: "as recommeded"): level at 150-200
+    -- km/h the aircraft delivered about 1.3 m/s^2 near full collective,
+    -- and 1.9-2.0 held the nose at -11 to -15 deg. It caps the
+    -- deceleration too.
+    speed_accel_cap_mps2 = 1.4,
 
     -- Feedback gains (`a_u,d = w_ref_dot + k_w*(w_ref-w) + k_h*(h_ref-h)`,
     -- `a_f,d = dV_ref_dot + k_v*(V_ref-V)`, section C). Owed by M0-E.
@@ -1014,8 +1018,8 @@ M.PROFILES["Mi-24P"] = {
     -- favours climb. First cut, an even split (U33); range 0.2-0.8.
     routine_power_share_accel = 0.5,
     -- The acceleration never drops below this share of its rate while
-    -- out of power ("neither goes to zero"): 0.2 of 1.9 m/s^2 is about
-    -- 2 deg of nose. First cut; range 0-1.
+    -- out of power ("neither goes to zero"): 0.2 of 1.4 m/s^2 (U47) is
+    -- under 2 deg of nose. First cut; range 0-1.
     routine_accel_min_share = 0.2,
     -- The smallest climb-rate span the share is measured against, m/s:
     -- larger makes the balance softer. First cut, half the climb target.
@@ -1047,7 +1051,8 @@ M.PROFILES["Mi-24P"] = {
     -- How fast the asked-for acceleration may swing toward LESS
     -- acceleration (nose coming up), m/s^3; toward more (nose going down)
     -- keeps `goal_jerk_edge_mps3`. 1.5 brings a 1.9 m/s^2 deceleration in
-    -- over ~1.3 s (it took 0.4 s on sortie 12); the pilot's pitch changes
+    -- over ~1.3 s, the 1.4 cap of U47 in ~0.9 s (it took 0.4 s on sortie
+    -- 12); the pilot's pitch changes
     -- take seconds (research note section 7). U36; range 1-5, 5 = off.
     goal_jerk_nose_up_mps3 = 1.5,
     -- A real integral on the speed error (IAS above hover speed), deg/s

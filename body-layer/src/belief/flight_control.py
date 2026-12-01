@@ -131,17 +131,25 @@ MAX_TURN_BANK_DEG: Final[float] = tuning.real(
 #: wire-carried); Decision 31's VRS guard (below 50 km/h) is unaffected
 #: and stays wire-carried below.
 
-#: The speed channel's own along-track acceleration ceiling. Raised
-#: 1.0 -> 2.0 by the LV-1 amendment (2026-11-24, fourth re-fly, Q2
+#: The speed channel's own along-track acceleration ceiling, m/s^2, for
+#: slowing down as well as speeding up: higher means a steeper nose and
+#: a faster speed change, and past what the aircraft has it costs height;
+#: 1.4 is close to the 1.3 the Mi-24P delivered level in DCS near full collective.
+#: Raised 1.0 -> 2.0 by the LV-1 amendment (2026-11-24, fourth re-fly, Q2
 #: "brisk"/E14): the user's own flown acceleration (150->250 km/h in
 #: ~20 s) sustains 1.6-1.9 m/s^2, which the old 1.0 ceiling alone could
 #: not reach (>=28 s plus the S-curve tails) regardless of how fast the
-#: pitch/collective channels react -- `Export.lua`'s own `speed_accel_
-#: cap_mps2` (`flight_profile.lua`) is raised alongside this one, to
-#: the same ~1.9 figure, so this wire ceiling never clamps below it.
+#: pitch/collective channels react. Lowered 2.0 -> 1.4 by U47
+#: (2026-12-01, sortie 14, user: "as recommeded"): level at 150-200 km/h
+#: the aircraft delivered about 1.3 m/s^2 with the collective at or near
+#: its stop and lost 12 m, and 2.0 put the nose at -11 to -15 deg
+#: (`plans/flight-lift-vector/debug-2026-12-01-s14.md`, observation 2).
+#: `Export.lua`'s own `speed_accel_cap_mps2` (`flight_profile.lua`) moves
+#: with this one, to the same figure, so this wire ceiling never clamps
+#: below it.
 MAX_ACCEL_MPS2: Final[float] = tuning.real(
     "belief.flight_control.MAX_ACCEL_MPS2",
-    2.0,
+    1.4,
     lo=0.1,
     hi=5.0,
     status="agreed-guess",
