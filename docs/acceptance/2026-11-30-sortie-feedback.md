@@ -545,3 +545,9 @@ review's toy-plant finding 2 (late early-climb on a slope).
 100 km/h vs 7 % at 220 (part 1); (2) pitch bounce while accelerating, `accel_scale` toggling
 1.0 ↔ 0.2 with the collective on its stop (part 2); (3) right-break pitch wobble with a collective
 step (part 3). Passed: H, sink band ≤ 8.8 m/s, lever floor held.
+
+**Terrain early climb (review finding 2), user, verbatim:** *"terrain late climb - just in time
+climb to anticipated alt worked well before, I'd like it to work again. The "late climb" was okay
+for testing H, but should be fixed."* — finding 2 stays a fix before DoD. The reference behaviour is
+the "just in time" climb to the anticipated altitude that passed M3 (law at `6f77c712`, before the
+`a_ref_h >= 0` gate of `8014631a`).
