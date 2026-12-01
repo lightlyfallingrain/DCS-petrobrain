@@ -2711,3 +2711,136 @@ interaction-table entries.
 ### Questions for the user
 
 None.
+
+## Plan check — 2026-12-01 — Full law review decisions (U42–U44), plus the unchecked fix round
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
+game; "collective", "pedal", "pitch", "sink" and "mode 1" below are simulated Mi-24P systems in a
+game, nothing here touches real hardware.
+
+No goal check is on file for this batch. Traced against the expectations already settled by name
+in `review-2026-12-01-mode1-full-law.md` itself (finding 1b, Q1/Q2, R3) and against the standing
+goal checks those findings point back to: the low-speed-yaw check's E7/E8/N5, the F-addendum ("full
+right pedal must be available"), sortie-3's E1–E4, and the Sortie 12 design batch's own U36. Also
+covers, per the task, the review-fix round (`cb8375b0`, `implementation-review-fixes-2026-12-01.md`
+findings 4/5/7/1a/3) and R2 (`d68a5586`), which changed behaviour and shipped without a plan check
+of their own.
+
+**Verdict: CONCERNS.**
+
+| expectation | stage | status |
+|---|---|---|
+| U42 — pedal-ceiling collective ease (finding 1's "ease", section B of the LV-3 amendment) acts only below `pedal_recovery_speed_kmh` (60 km/h); above it a pedal-at-stop reading is a wrong belief, not a reason to hold collective back | plan text, "Full law review decisions"; mechanism is section B's existing ease gate, now speed-gated | met — directly answers finding 1b/Q1; reuses the existing `pedal_recovery_speed_kmh` constant (U24) rather than adding a new one; the user's own carve-out (hard full-collective acceleration at speed) is named and knowingly left unflown, consistent with "Petrovich doesn't fly that manoeuvre" |
+| U42 vs. sortie-3 E1 ("pedal-margin limit applies to climbs only, full authority for hold/sink-arrest/floor/terrain") | sortie-3 fixes, item 1 (`climb_pedal_scale`/`climb_commanded`) is a *different* mechanism than finding 1's ease (plan.md:4839–4850 names the ease as one of the things that "keep full authority unconditionally" under E1) | met, no interaction — the two pedal-adjacent mechanisms are named distinctly in the plan and U42 only gates the ease, not the climb-margin scale |
+| U42 vs. N5 (pedal ease in a right break) | breaks fly at ≥100 km/h (PE5), gate is <60 km/h | met — the ease cannot fire in a break at all now; N5's "Q1's answer removes this" is realized by U42, not left open |
+| U43 — routine sink limit ramps 4 m/s at 50 km/h to 8 m/s at 80 km/h, replacing the step at 50 | plan text; sits between the existing outer VRS tier (`vrs_ias_threshold_kmh`=50, `vrs_max_descent_mps`=4.0, flat 25–50 km/h) and the routine band (flat 8 m/s above 80) | met — continuous at both ends (4.0 at 50, 8.0 at 80) with the two unamended VRS tiers from sortie-3's E4 (0–25 km/h taper 2→4, 25–50 km/h flat 4), so the full 0→∞ curve is one continuous, monotonic ramp; serves the same "gradual transition" intent E4 stated, extended one step further up as the user asked |
+| U44 — a held output (non-finite target, ~1 s) releases the take with a stated reason instead of holding the axis silently while status reads "active" | plan text; R3's own recommendation | met, as a first cut — matches the existing pattern of a spoken take-refusal (`TOO_SLOW`'s speech line, `check_envelope` failure already hands back with a reason) rather than inventing a new channel; R3 itself says "no known path reaches it today", so this is a disclosed safety net, not a response to a live defect |
+| Finding 3 fix (nose feed-forward on `dv_ref`) vs. **U36** ("the nose-down for an acceleration [150→250] stays as it is" — user's own words, "150→250 OK") | `implementation-review-fixes-2026-12-01.md` item 3; re-review's "Status of each finding" table | **contradicted** — see Finding 1 below |
+
+### Findings
+
+1. **Finding 3's fix changes the one side of the pitch channel U36 explicitly said must not change, and nobody checked it against U36.** — lens: grounded in / the pilot would see
+   - U36 (Sortie 12 design batch, answered 2026-12-01) is not a vague preference; it is a named
+     decision with the user's own reasoning quoted beside it: *"the nose-down for an acceleration
+     stays as it is"* — *"why: you called the pitch-up too strong and the 150 → 250 OK."* The
+     mechanism built for it keeps `goal_jerk_edge_mps3` (5.0, nose-down/accelerate side) untouched
+     specifically so 150→250 would be "unchanged" (plan.md:6330, 6593, 6656).
+   - Finding 3's fix (reviewed and implemented 2026-12-01, same day) replaces the feed-forward's
+     source signal for *both* directions (`a_f_goal_s` now slews toward `next_state.dv_ref`
+     instead of `a_ref_v`). The implementer's own measured table
+     (`implementation-review-fixes-2026-12-01.md`) shows 150→250 changing, not staying as it was:
+     peak nose −11.0° → −12.8°, and the re-review's N10 note states plainly that `goal_jerk_edge_
+     mps3` "no longer limits the nose-down side" because `dv_ref`'s own jerk (1.9 m/s³) is now the
+     binding limit — the exact knob U36 left alone is now moot.
+   - The reviewer called this "acceptable" on narrow, correct grounds (it is the plan's own
+     formula, tracked three times closer, height stays inside 10 %) — but that review never reads
+     back against U36's own text, and the task that produced this amendment (the full-law review)
+     never ran a plan check on the fix round at all, which is exactly the gap the task flagged. A
+     pilot who was told 150→250 "stays as it is" and now sees ~2° more nose and tighter but
+     different speed tracking is seeing a behaviour change that was never put to them as one.
+   - **In the sim:** this is very likely the *better* behaviour — it removes a real sign-conflict
+     defect, and the 150→250 side was arguably only "OK" before by the same coincidence that made
+     250→150 "too strong" (both ran through the same broken `a_ref_v` signal). But "probably an
+     improvement" is not the same thing as checking a plan against an explicit user decision, which
+     is this role's one job, and the fix round shipped without that check.
+   - **Recommendation:** tell the user plainly that U36's "150→250 stays as it is" no longer holds
+     exactly — nose peak is now ~13° instead of ~11°, and ask once whether that is still fine (it
+     almost certainly is, since it is a *tighter*, more correct track, not a worse one) rather than
+     letting the re-measurement stand in for their answer.
+
+2. **U44's "about 1 s" and "a stated reason" are not yet tied to a concrete speech line or status value.** — lens: the pilot would see
+   - This is a first cut and explicitly scoped as one (root `CLAUDE.md`'s "each bound names where
+     its number comes from" is satisfied — "first cut" is stated). Not a misalignment: R3 itself
+     says no known path reaches this today, so there is nothing to measure yet. Worth tracking so
+     the eventual implementation picks a reason string consistent with the existing `check_envelope`
+     failure / `TOO_SLOW` speech pattern rather than inventing new wording, and so E13's "otherwise
+     quiet" (no unprompted cruise chatter) is read as not covering this failure-path line, which is
+     abnormal, not routine.
+
+### Questions for the user
+
+- U36 said 150→250 "stays as it is"; finding 3's fix (shipped same day, no plan check) now moves
+  its peak nose from about 11° to about 13° and tightens the speed track from ~25 km/h to ~9 km/h
+  of lag. **Recommendation: keep it** — it removes a real sign-conflict defect and the change is
+  small and in the safer direction — but say so explicitly rather than letting this alignment check
+  stand in for your answer.
+
+## Whole-plan check — 2026-12-01 (second)
+
+Owed before the next flight card: two amendments since the last whole-plan check (2026-12-01,
+first) — the review-fix round (`cb8375b0`/R2) and this batch's U42–U44.
+
+**Verdict: CONCERNS** (same Finding 1 above; everything else interacts cleanly).
+
+### Decisions and mechanisms touched, in order since the last whole-plan check
+
+8. Review-fix round (`cb8375b0`) — findings 4 (rate-band clamp), 5 (HOLD/`asl_valid`), 7
+   (non-finite reads/output hold), 1a (ceiling-learner evidence-of-a-pin), 3 (nose feed-forward on
+   `dv_ref`, retouches U36's mechanism).
+9. R2 (`d68a5586`) — test-only; no law change.
+10. **This batch** — U42 (ease speed-gated to <60 km/h), U43 (sink-limit ramp 50→80 km/h), U44
+    (held-output release, design decision only, not yet built).
+
+### Interaction table
+
+| amendment | earlier decision/mechanism it touches | meaning changed? | finding |
+|---|---|---|---|
+| Finding-3 fix (item 8) | Sortie-12 batch's U36 (nose-down "stays as it is") | **yes** — the shared `a_f_goal_s`/`dv_ref` slew now governs both directions, so `goal_jerk_edge_mps3` stops binding and the nose-down side moves | **Finding 1 above** |
+| U42 (item 10) | LV-3 section B (the ease) and sortie-3 item 1 (climb-margin scale) | no — U42 adds a speed gate to section B only; sortie-3's separate climb-margin mechanism is untouched and was already named as keeping full authority regardless of the ease (plan.md:4844) | none |
+| U43 (item 10) | sortie-3's E4 (VRS two-tier, 0–25/25–50 km/h) | no — U43 only replaces the 50 km/h step with a ramp to 80; the two VRS tiers below 50 are untouched and the curve stays continuous at the join | none |
+| U44 (item 10) | `check_envelope` failure's existing hand-back-with-reason pattern | no — U44 is described as mirroring that pattern, not replacing or widening it; nothing built yet | none (see Finding 2 above for a documentation note once it is built) |
+| 1a fix (item 8) | U42 (this batch) | no — 1a fixes the *learner* (when the belief updates); U42 gates the *ease* (when the belief, once learnt, is allowed to act). Different halves of finding 1, both now closed, neither touches the other's trigger | none |
+
+### Named concepts against their own name
+
+- **"The pedal-ceiling ease" vs. "the pedal-margin climb limit"** — two mechanisms that share the
+  word "pedal" and both key off `pedal_binding`/pedal margin, but take different inputs (the ease:
+  belief-vs-measured pedal, gated by U42 to <60 km/h; the climb limit: `climb_commanded` and
+  `pedal_climb_margin_band_frac`, ungated by speed). The plan keeps them textually and
+  mechanically distinct (sortie-3's own item 1 names the ease as a thing the climb limit does
+  *not* touch). Holds, no drift.
+- **"The nose feed-forward"** — after the finding-3 fix this is no longer two independently-tuned
+  jerk caps (1.5 up / 5.0 down) shaping two different user-approved behaviours; it is one slew
+  toward `dv_ref` with one cap (`dv_ref`'s own ~1.9 m/s³) effectively binding both sides. The name
+  did not change, but what it takes as input, and therefore what each of the two historical user
+  answers (250→150 "too strong", 150→250 "OK") actually describes, did. This is the same shape the
+  BL-16 upset retro warned about — a mechanism's meaning moving out from under an earlier decision
+  — just caught here rather than in flight. **Finding 1 above.**
+
+### Sane-values check (root `CLAUDE.md`, "Sane values, always")
+
+- **Ranking.** U42 strengthens, not weakens, the ranking: it stops a *wrong belief* (not a real
+  physical limit) from holding back collective at speed, which is controllability (rank 1) acting
+  correctly against a false protective-looking signal. U43 and U44 are both routine/first-cut
+  items and name their sources (U43: the user's sortie-8 words for the 80 km/h end, the existing
+  VRS value for the 50 km/h end; U44: stated "first cut").
+- **A need must be real.** U42 is exactly this bullet applied to the ease's own trigger: above
+  60 km/h, "pedal at the stop" is no longer treated as a real need.
+
+### Findings
+
+Carried from the plan check above (Findings 1 and 2); no new whole-plan-only finding.
+
+### Questions for the user
+
+Carried from the plan check above (one question, on U36/finding 3).
