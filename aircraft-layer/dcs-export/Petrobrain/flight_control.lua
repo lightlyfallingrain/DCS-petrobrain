@@ -1469,14 +1469,22 @@ end
 -- `h_ref - measured` continuous on leaving (`-offset`). Not in HOLD:
 -- `false, 0, 0`. Leaves when the AGL is more than `d_m` off the goal, a
 -- rise ahead would take it there, `exit_now` (a break), the deadband is
--- off, or a height is non-finite -- then the shift falls back to the last
--- step's offset. Entry is decided at the end of `law_altitude_shaper`. Pure.
+-- off, or a height is non-finite or the ASL read failed -- then the shift
+-- falls back to the last step's offset. A failed ASL read (`asl_valid ==
+-- false`) leaves `asl_m = h_m`, which is finite, so the finite check alone
+-- would let the offset read as minus the ground elevation (review
+-- 2026-12-01, finding 5: a full-power climb over 300 m ground). `== false`,
+-- not `not`: `read_measured` always sets the flag, and a `measured` without
+-- it (no ASL source to doubt) keeps HOLD. Entry is decided at the end of
+-- `law_altitude_shaper`, with the same test. Pure.
 local function law_terrain_follow(state, measured, d_m, exit_now, profile)
     if state.tf_mode ~= "hold" then
         return false, 0.0, 0.0
     end
     local offset = (measured.asl_m - measured.h_m) - (state.ground_ref_asl or 0.0)
-    if not law_is_finite(offset) or not law_is_finite(state.ground_ref_asl) then
+    if measured.asl_valid == false or not law_is_finite(offset)
+        or not law_is_finite(state.ground_ref_asl)
+    then
         return false, 0.0, -law_profile_num(state.tf_offset, 0.0)
     end
     if exit_now or d_m <= 0.0 or math.abs(measured.h_m - state.alt_goal_m) > d_m
@@ -2533,7 +2541,7 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
         if tf_d > 0.0 and state.tf_mode ~= "hold" and routine_vertical and a_ref_is_plain_shaper
             and not state.climb_commanded
             and law_is_finite(measured.h_m) and law_is_finite(measured.asl_m)
-            and law_is_finite(measured.w_mps)
+            and measured.asl_valid ~= false and law_is_finite(measured.w_mps)
             and math.abs(measured.w_mps) <= law_profile_num(profile.terrain_follow_settle_mps, 1.0)
             and math.abs(measured.h_m - state.alt_goal_m)
                 <= law_clamp(law_profile_num(profile.terrain_follow_release_frac, 0.3), 0.0, 1.0) * tf_d

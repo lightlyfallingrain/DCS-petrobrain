@@ -119,10 +119,6 @@ print(state.a_u_goal_s, PROFILE.protective_accel_cap_mps2)
     assert abs(a_u_goal_s) <= cap, a_u_goal_s  # measured at review: 120 m/s^2
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="review 2026-12-01 finding 5: HOLD does not read `measured.asl_valid`",
-)
 def test_a_failed_asl_read_in_hold_does_not_command_a_climb() -> None:
     """Finding 5. Level in HOLD at 100 m over ground at 300 m ASL. The ASL read then fails the
     way `read_measured` reports it (`asl_valid = false`, `asl_m = h_m`) for 5 s."""
@@ -142,6 +138,28 @@ print(max_h, max_uc)
     max_h, max_uc = (float(x) for x in lines[0].split())
     assert max_h <= 110.0, max_h  # measured at review: 133 m and climbing at 10 m/s
     assert max_uc <= 0.5, max_uc  # measured at review: 1.0
+
+
+def test_a_failed_asl_read_refuses_entry_to_hold() -> None:
+    """Finding 5, the entry half. Settled level at 100 m over ground at 300 m ASL, the ASL
+    read failing every step from the take: HOLD's datum would be minus the ground, so he
+    must stay in FOLLOW. The control run (ASL valid) shows the scenario does enter HOLD."""
+    lines = law._s12_run("""
+P.ground_fn = function(x) return 300.0 end
+for _, fail in ipairs({ false, true }) do
+    P.x, P.asl = 0.0, nil
+    local state, measured = new_flight(200.0, 100.0)
+    local held = 0
+    for i = 1, 30 * 20 do
+        if fail then measured.asl_valid, measured.asl_m, measured.terrain = false, measured.h_m, nil end
+        state = fly_step(state, measured)
+        if state.tf_mode == "hold" then held = held + 1 end
+    end
+    print(held)
+end
+""")
+    assert int(lines[0]) > 0, lines  # control: the valid read does reach HOLD
+    assert int(lines[1]) == 0, lines
 
 
 @pytest.mark.xfail(
