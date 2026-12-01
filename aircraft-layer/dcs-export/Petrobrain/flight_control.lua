@@ -401,7 +401,7 @@ local function read_rotor_rpm_pct()
         return ROTOR_RPM_DUMMY_PCT, true
     end
     local raw = safe_call(function() return GetDevice(0):get_argument_value(ROTOR_RPM_ARG_PILOT) end)
-    if type(raw) ~= "number" or raw ~= raw then
+    if type(raw) ~= "number" or raw ~= raw or math.abs(raw) == math.huge then
         return ROTOR_RPM_DUMMY_PCT, false
     end
     return raw * ROTOR_RPM_ARG_SCALE_MAX_PCT, true -- calibration unconfirmed -- owed by the next flight
@@ -438,7 +438,9 @@ local function read_engine_rpm_pct()
     end
     local raw_l = safe_call(function() return GetDevice(0):get_argument_value(ENGINE_RPM_ARG_PILOT_L) end)
     local raw_r = safe_call(function() return GetDevice(0):get_argument_value(ENGINE_RPM_ARG_PILOT_R) end)
-    if type(raw_l) ~= "number" or raw_l ~= raw_l or type(raw_r) ~= "number" or raw_r ~= raw_r then
+    if type(raw_l) ~= "number" or raw_l ~= raw_l or math.abs(raw_l) == math.huge
+        or type(raw_r) ~= "number" or raw_r ~= raw_r or math.abs(raw_r) == math.huge
+    then
         return ENGINE_RPM_DUMMY_PCT, false
     end
     -- "the lower of the two" (correction box) -- the engine further from
@@ -4306,6 +4308,9 @@ end
 -- capture (`axis_command`), and carries it through every state field.
 -- One flicker parity flip shared by every axis this frame, same
 -- reasoning as `sight.lua`'s own `sight_flicker_parity`.
+-- A non-finite target holds the previous written value (none yet: the
+-- axis is not written): `law_clamp` passes NaN through, so it would
+-- otherwise reach `LoSetCommand` (review 2026-12-01, finding 7).
 local function write_outputs(command, dt)
     fc_wobble_parity = not fc_wobble_parity
     local wobble_sign = 1.0
@@ -4314,8 +4319,11 @@ local function write_outputs(command, dt)
     local new_last = {}
     for axis, enabled in pairs(FC_AXES_ENABLED) do
         local target = command[axis]
+        local prev = fc_last_command and fc_last_command[axis]
+        if target ~= nil and not law_is_finite(target) then
+            target = prev
+        end
         if target ~= nil then
-            local prev = fc_last_command and fc_last_command[axis]
             local limited = target
             if prev ~= nil and dt ~= nil and dt > 0.0 then
                 local max_delta = OUTPUT_RATE_LIMIT_PER_S * dt
@@ -4351,21 +4359,22 @@ end
 -- 1) -- recorded *before* `ias_mps` is zeroed below, since the law's
 -- own "stale zero is fine" tolerance and the envelope's own "a bad
 -- read means release" are different policies over the same read.
--- `bank_deg` needs no separate capture: NaN propagates through
--- `math.deg` unchanged, so an invalid `bank_rad` already leaves
--- `bank_deg` NaN rather than zeroed -- `bank_valid` instead records
--- whether the *type* was even a number, which NaN-propagation alone
--- cannot distinguish from a `LoGetADIPitchBankYaw` call that returned
--- nothing at all.
+-- `bank_deg` needs no separate capture: a non-finite `bank_rad` stays
+-- non-finite through `math.deg` and `bank_valid` (finite, not only a
+-- number) releases the envelope on it.
+--
+-- Every other numeric read is `law_is_finite`-checked (NaN and +-inf)
+-- and falls soft like a missing one (review 2026-12-01, finding 7: a NaN
+-- pitch and an infinite `w`/`h` passed the old NaN-only checks).
 local function read_measured()
     local pitch_rad, bank_rad = safe_call(LoGetADIPitchBankYaw)
-    local bank_valid = type(bank_rad) == "number" and bank_rad == bank_rad
-    local pitch_deg = (type(pitch_rad) == "number") and math.deg(pitch_rad) or 0.0
+    local bank_valid = law_is_finite(bank_rad)
+    local pitch_deg = law_is_finite(pitch_rad) and math.deg(pitch_rad) or 0.0
     local bank_deg = (type(bank_rad) == "number") and math.deg(bank_rad) or 0.0
     local self_data = safe_call(LoGetSelfData)
     local self_data_ok = type(self_data) == "table"
     local psi_deg = 0.0
-    if self_data_ok and type(self_data.Heading) == "number" then
+    if self_data_ok and law_is_finite(self_data.Heading) then
         psi_deg = law_wrap360(math.deg(self_data.Heading))
     end
     -- M3 (`plans/flight-lift-vector/plan.md`, section E) -- world x/z
@@ -4374,7 +4383,7 @@ local function read_measured()
     -- `pos_valid = false` (never a fabricated `0, 0`) disarms the
     -- look-ahead the same way `asl_valid = false` does.
     local pos_valid = self_data_ok and type(self_data.Position) == "table"
-        and type(self_data.Position.x) == "number" and type(self_data.Position.z) == "number"
+        and law_is_finite(self_data.Position.x) and law_is_finite(self_data.Position.z)
     local pos_x = pos_valid and self_data.Position.x or 0.0
     local pos_z = pos_valid and self_data.Position.z or 0.0
     -- Debug 2026-11-29 (sortie-3 batch, VRS-by-IAS keying): `law_is_
@@ -4387,14 +4396,14 @@ local function read_measured()
     local ias_valid = law_is_finite(ias_mps) and ias_mps >= 0.0
     if not ias_valid then ias_mps = 0.0 end
     local v_t_mps = safe_call(LoGetTrueAirSpeed)
-    if type(v_t_mps) ~= "number" or v_t_mps ~= v_t_mps then v_t_mps = ias_mps end
+    if not law_is_finite(v_t_mps) then v_t_mps = ias_mps end
     local w_mps = safe_call(LoGetVerticalVelocity)
-    if type(w_mps) ~= "number" or w_mps ~= w_mps then w_mps = 0.0 end
+    if not law_is_finite(w_mps) then w_mps = 0.0 end
     local agl = safe_call(LoGetAltitudeAboveGroundLevel)
     local radar_dist, radar_valid = safe_call(LoGetRadarAltimeter)
     local h_m = agl
-    if radar_valid and type(radar_dist) == "number" then h_m = radar_dist end
-    if type(h_m) ~= "number" or h_m ~= h_m then h_m = 0.0 end
+    if radar_valid and law_is_finite(radar_dist) then h_m = radar_dist end
+    if not law_is_finite(h_m) then h_m = 0.0 end
     -- M3 (`plans/flight-lift-vector/plan.md`, section E): `asl_valid`
     -- tells the law whether `asl_m` is a genuine ASL read this frame or
     -- the AGL fallback below -- the look-ahead needs the real datum
@@ -4403,7 +4412,7 @@ local function read_measured()
     -- back to AGL, the wrong frame for comparing against `land.
     -- getHeight`'s ASL-referenced terrain heights).
     local asl_m = safe_call(LoGetAltitudeAboveSeaLevel)
-    local asl_valid = type(asl_m) == "number" and asl_m == asl_m
+    local asl_valid = law_is_finite(asl_m)
     if not asl_valid then asl_m = h_m end
     local ang = safe_call(LoGetAngularVelocity)
     local p_deg_s, q_deg_s, r_deg_s = 0.0, 0.0, 0.0
@@ -4413,9 +4422,9 @@ local function read_measured()
         -- dt directly), z is pitch rate (+correlates with d(pitch)/
         -- dt), y is yaw rate "positive when heading decreases" -- so
         -- the heading-rate sign is the negative of the raw y reading.
-        if type(ang.x) == "number" then p_deg_s = math.deg(ang.x) end
-        if type(ang.z) == "number" then q_deg_s = math.deg(ang.z) end
-        if type(ang.y) == "number" then r_deg_s = -math.deg(ang.y) end
+        if law_is_finite(ang.x) then p_deg_s = math.deg(ang.x) end
+        if law_is_finite(ang.z) then q_deg_s = math.deg(ang.z) end
+        if law_is_finite(ang.y) then r_deg_s = -math.deg(ang.y) end
     end
     -- Decision 28's rotor RPM seam. `rotor_rpm_valid = false` (a
     -- failed `arg_proxy` read) does not release the envelope -- it

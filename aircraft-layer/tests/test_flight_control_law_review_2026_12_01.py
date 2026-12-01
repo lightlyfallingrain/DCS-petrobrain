@@ -162,6 +162,98 @@ end
     assert int(lines[1]) == 0, lines
 
 
+#: Finding 7 driver: a take in level flight, then `__BAD__` (a mock telemetry read set
+#: non-finite) for 1 s, then the read restored for 1 s. Prints, per frame, whether every
+#: axis written so far is finite, and the mode at the end.
+_FINITE_WRITE_DRIVER = """
+pilot_args.collective = 0.2
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+local t = 0.0
+local bad_frames = 0
+for i = 1, 50 do
+    t = t + 0.04
+    if i == 1 then __BAD__ end
+    if i == 26 then __GOOD__ end
+    flight_control.run_flight_control(t)
+    for _, cmd in ipairs({ 2001, 2002, 2003, 2087 }) do
+        local v = written[cmd]
+        if v ~= nil and (v ~= v or v == math.huge or v == -math.huge) then
+            bad_frames = bad_frames + 1
+        end
+    end
+end
+flight_control.push_flight_control_state(t)
+print(bad_frames)
+print(sent_lines[#sent_lines])
+"""
+
+
+@pytest.mark.parametrize(
+    ("bad", "good"),
+    [
+        ("pitch_rad = 0.0 / 0.0", "pitch_rad = 0.0"),
+        ("pitch_rad = math.huge", "pitch_rad = 0.0"),
+        ("pitch_rad = -math.huge", "pitch_rad = 0.0"),
+        ("vs_mps = 0.0 / 0.0", "vs_mps = 0.0"),
+        ("vs_mps = math.huge", "vs_mps = 0.0"),
+        ("vs_mps = -math.huge", "vs_mps = 0.0"),
+        ("radar_dist = math.huge", "radar_dist = 200.0"),
+        ("radar_dist = -math.huge", "radar_dist = 200.0"),
+        ("radar_valid, agl_m = false, math.huge", "radar_valid, agl_m = true, 200.0"),
+    ],
+)
+def test_a_non_finite_read_never_reaches_an_axis(bad: str, good: str) -> None:
+    """Finding 7. A non-finite pitch, vertical speed or height read falls soft like a
+    missing one (`law_is_finite`, NaN and +-inf), so no axis is ever written non-finite
+    and the take stays active."""
+    lines = module._run(
+        _FINITE_WRITE_DRIVER.replace("__BAD__", bad).replace("__GOOD__", good)
+    )
+    assert int(lines[0]) == 0, (bad, lines[0])
+    assert module._field(lines[1], "fc_mode") == "active", bad
+
+
+def test_a_non_finite_law_output_holds_the_previous_write() -> None:
+    """Finding 7, the output stage. Whatever the law hands `write_outputs`, a non-finite
+    target holds the axis at its previous written value; finite targets resume after."""
+    poison = {
+        "local function write_outputs(command, dt)\n": (
+            "local function write_outputs(command, dt)\n"
+            "    if poison_pitch then\n"
+            "        command = { pitch = poison_pitch, roll = command.roll,\n"
+            "            pedals = command.pedals, collective = command.collective }\n"
+            "    end\n"
+        )
+    }
+    lines = module._run(
+        """
+pilot_args.pitch = 0.3
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.04)
+local before = written[2001]
+local held = true
+for i, p in ipairs({ 0.0 / 0.0, math.huge, -math.huge }) do
+    poison_pitch = p
+    flight_control.run_flight_control(0.04 + i * 0.04)
+    if written[2001] ~= written[2001] or math.abs(written[2001] - before) > 0.0021 then
+        held = false
+    end
+end
+poison_pitch = nil
+flight_control.run_flight_control(0.2)
+print(tostring(held))
+print(string.format("%.6f", written[2001]))
+""",
+        patches=poison,
+    )
+    assert lines[0] == "true", lines
+    assert abs(float(lines[1]) - 0.3) < 0.05, lines
+
+
 @pytest.mark.xfail(
     strict=True,
     reason="review 2026-12-01 finding 3: the nose feed-forward reads a_ref_v, not dv_ref",
