@@ -1,7 +1,7 @@
 # BL-W3 — Sortie refinements (2026-10-05 debrief, items 2/3/4)
 
-- [~] **`feature/sortie-refinements` (sortie 2026-10-05 debrief, items 2/3/4) — DoD PASSED on
-  fixtures and bench probes 2026-10-06, unflown; not yet merged at DoD time.** #status/in-progress Three pilot-reported
+- [x] **`feature/sortie-refinements` (sortie 2026-10-05 debrief, items 2/3/4) — DoD PASSED on
+  fixtures and bench probes 2026-10-06, unflown; not yet merged at DoD time.** #status/done Three pilot-reported
   refinements, each independently motivated by the 2026-10-05 debrief: (2) **`describe` is now a
   voice synonym for `report`** — `"describe"`/`"describe contacts"` added to
   `PHRASES["report_all"]` in `audio-adapter`, which is the exact phrase the pilot spoke at t_sim 258
@@ -45,3 +45,8 @@
   downstream is invalidated: items 2 and 4 are self-contained table/constant changes, and item 3
   adds no new state.
 
+## Cleanup 2026-12-02
+
+**Done.** Merged `4cff719e` (`describe` in `audio-adapter/src/command_matcher.py`, `scan ahead` 11-12-1 in `body-layer/src/perception/gaze.py`). The only open part was a flight, which the 2026-11-15 testing-debt rule closes for items merged before that week.
+
+Roadmap/backlog cleanup the user queued 2026-11-29 (*"Done already, mark done"*; *"if it's clear it's no longer valid, mark rejected"*), checked against the code and git history on `main` at `7ae268ba`.

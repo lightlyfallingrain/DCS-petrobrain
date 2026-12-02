@@ -1,6 +1,6 @@
 # WM-B4 — Smooth the ridge/valley polylines into curves
 
-- [ ] **WM-B4 — Smooth the ridge/valley polylines into curves instead of cell-edge staircases.** #status/open
+- [x] **WM-B4 — Smooth the ridge/valley polylines into curves instead of cell-edge staircases.** #status/done
   User direction, 2026-10-01, after looking at the first real watershed output: *"what I'd change is
   using bezier (or similar) lines instead of straight segments. That would solve much of the
   jaggedness and give a more realistic ridge (or other divider)."* The axis-sliced extraction that
@@ -27,3 +27,9 @@
   250 m cap) — but smoothing a line that is in the wrong place does not help, and the user's verdict
   below retires this as a standalone item. Keep the branch; revisit only once detection quality is
   fixed.
+
+## Cleanup 2026-12-02
+
+**Done.** Chaikin smoothing was ported into WM-B6's pipeline (`d2c3d6be`, merged `3a248538`): `world-model/src/terrain/features.py` (`_chaikin_smooth`, `DEFAULT_CHAIKIN_ITERATIONS`), used by `build/ingest_terrain.py`. This entry's revisit condition (detection quality fixed) was met.
+
+Roadmap/backlog cleanup the user queued 2026-11-29 (*"Done already, mark done"*; *"if it's clear it's no longer valid, mark rejected"*), checked against the code and git history on `main` at `7ae268ba`.

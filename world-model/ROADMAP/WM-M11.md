@@ -1,7 +1,7 @@
 # WM-M11 — Provenance out of the LOS primitive
 
-- [~] **WM-M11 — RESCOPED 2026-10-16: Stage 1 (the LOS primitive's provenance) is REJECTED; Stages
-  2–5 stand. Filed 2026-10-05, not started.** #status/in-progress
+- [ ] **WM-M11 — RESCOPED 2026-10-16: Stage 1 (the LOS primitive's provenance) is REJECTED; Stages
+  2–5 stand. Filed 2026-10-05, not started.** #status/open
 
   **User direction, 2026-10-16:** *"WM-* could cleanup and reject the LOS items."* Taken at its
   word for the LOS half and **deliberately not wider**, because this milestone is only
@@ -172,3 +172,9 @@
   [[WM-B8]]: a *finer* fixture grid makes Stage 1's statement count **worse** and destroys the 6.8×
   cell redundancy that makes a cheap per-poll memo work, so **[[WM-B8]] should not land before Stage
   3 is decided.**
+
+## Cleanup 2026-12-02
+
+**Status corrected to open.** Nothing is in flight (no branch or worktree) and Stages 2-5 are unbuilt on `main`; `[~]` / in-progress was wrong. Still valid.
+
+Roadmap/backlog cleanup the user queued 2026-11-29 (*"Done already, mark done"*; *"if it's clear it's no longer valid, mark rejected"*), checked against the code and git history on `main` at `7ae268ba`.

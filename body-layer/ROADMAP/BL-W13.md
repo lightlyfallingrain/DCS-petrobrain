@@ -5,7 +5,7 @@
   entry listed are therefore answered by acceptance rather than by measurement — one word of
   acknowledgement is the right amount, and absolute silence is wanted. The third is **not**
   closed by it and is worth keeping in view: whether absolute silence is still wanted once a
-  threat appears while muted. That case may simply not have occurred yet.
+  threat appears while muted. That case may simply not have occurred yet. #status/done
 
   Original entry, kept for the record:
 
@@ -54,3 +54,8 @@
   assumption — a self-contained dispatcher addition on an existing choke point. DoD report:
   `plans/silence-command/dod-check.md`.
 
+## Cleanup 2026-12-02
+
+**Status tag added.** Accepted 2026-10-09 (above); it only lacked a status tag.
+
+Roadmap/backlog cleanup the user queued 2026-11-29 (*"Done already, mark done"*; *"if it's clear it's no longer valid, mark rejected"*), checked against the code and git history on `main` at `7ae268ba`.

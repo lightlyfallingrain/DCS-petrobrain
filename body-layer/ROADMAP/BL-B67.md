@@ -244,3 +244,9 @@
   `atgm-impact` (the missile's flight ended — the code cannot tell hit from miss): *"yes"*. So no
   second set: Stage 6's `ATGM_IMPACT` is that trigger, and a launch trigger, if wanted, belongs with
   Stage 5's `OwnWeaponTracker`.
+
+## Cleanup 2026-12-02
+
+**Text correction.** The batch-B draft is no longer on `feature/bl-b67-batch-b`: it was merged to `main` as WIP on 2026-11-28 (`71fb2e15`, *"partial Stages 5-7 (WIP, untested, unreviewed; DoD skipped by user direction 2026-11-28)"*), and that branch and its worktree are gone. `body.py` now calls `decide_atgm_run`. Still owed: Stage 6/7 tests and the Stage 8 flight, so `[~]` stands.
+
+Roadmap/backlog cleanup the user queued 2026-11-29 (*"Done already, mark done"*; *"if it's clear it's no longer valid, mark rejected"*), checked against the code and git history on `main` at `7ae268ba`.

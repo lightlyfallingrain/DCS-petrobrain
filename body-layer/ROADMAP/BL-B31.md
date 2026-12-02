@@ -1,7 +1,7 @@
 # BL-B31 — Nothing notices when the live LOS feed is absent
 
-- [ ] **BL-B31 — Nothing notices when the live LOS feed is absent and the offline fallback takes
-  over.** #status/open Security flagged this before the flight as low/low; the flight upgraded it.
+- [x] **BL-B31 — Nothing notices when the live LOS feed is absent and the offline fallback takes
+  over.** #status/done Security flagged this before the flight as low/low; the flight upgraded it.
 
   On 2026-10-05 **only 23 % of admitted contacts used a live DCS verdict**; the other 77 % silently
   used world-model's offline SRTM primitive with the 12 m terrain tolerance the user has ruled
@@ -57,3 +57,9 @@
   **Interaction with [[BL-B30]]**: if the loop is slow *because* the fallback is doing SQLite work per
   candidate, these are one problem seen from both ends and fixing availability would fix the rate.
   A hypothesis, not a finding.
+
+## Cleanup 2026-12-02
+
+**Done.** `792b0d17` took world-model LOS off the live path (it fails closed), and `body.py`'s `_warn_live_los_coverage_gap_once` / `_log_live_los_coverage_summary` are the "something that notices" this entry asked for (BL-11 Stage 4 steps 3-4).
+
+Roadmap/backlog cleanup the user queued 2026-11-29 (*"Done already, mark done"*; *"if it's clear it's no longer valid, mark rejected"*), checked against the code and git history on `main` at `7ae268ba`.

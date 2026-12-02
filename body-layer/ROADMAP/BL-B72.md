@@ -1,8 +1,8 @@
 # BL-B72 — A firing unit gives itself away, out to the player bubble
 
-- [ ] **BL-B72 — While a unit is actively firing, muzzle flash and tracers make it detectable at any
+- [x] **BL-B72 — While a unit is actively firing, muzzle flash and tracers make it detectable at any
   range out to the player bubble, through tree cover, regardless of the optic's own distance
-  limits — detection only, and only while it fires.** #status/open Filed 2026-10-15 from user
+  limits — detection only, and only while it fires.** #status/done Filed 2026-10-15 from user
   direction; his words and the structural reading are in
   `docs/acceptance/2026-10-15-firing-unit-visibility.md`.
 
@@ -142,3 +142,9 @@
   closed and accepted. If I find problems in my flights, I'll bring them up separately."* —
   `docs/acceptance/2026-11-15-testing-debt-cleanup.md`). Any defect seen in mission flying comes
   back as a new entry, not as a reopening of this one.
+
+## Cleanup 2026-12-02
+
+**Done.** Stage A merged `f06802ec`, Stage B `18ed4092`, accepted 2026-11-15. This entry said it stays open on Stage C only, which is its own item, `[[BL-B74]]`.
+
+Roadmap/backlog cleanup the user queued 2026-11-29 (*"Done already, mark done"*; *"if it's clear it's no longer valid, mark rejected"*), checked against the code and git history on `main` at `7ae268ba`.

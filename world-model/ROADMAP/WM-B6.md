@@ -11,8 +11,8 @@ geomorphons.py`, `world-model/src/terrain_cache/` and `world-model/src/query/div
 present on `main`. Every sentence below is kept exactly as the source wrote it, per
 `docs/DOC_CONVENTIONS.md` — a converter resolves the fact, not the document.
 
-- [~] **WM-B6 — Ridge/valley detection rebuilt on geomorphons. Unparked 2026-10-01, same day it
-  was parked**, #status/in-progress because the prior-art spike produced a design the user accepted from the renders
+- [x] **WM-B6 — Ridge/valley detection rebuilt on geomorphons. Unparked 2026-10-01, same day it
+  was parked**, #status/done because the prior-art spike produced a design the user accepted from the renders
   and because [[WM-B1]] (Latin-script place names) already forces a full-theatre rebuild — so the
   expensive pass can ride along rather than triggering a second one. User: *"since WM-B1 needs
   world model rebuild, go ahead and start on WM-B6 also. Build the cache from the beginning so
@@ -475,3 +475,9 @@ own checkbox and `#status/*` tag are the entry's state, and the dated clearance 
   figures exactly, confirming geomorphons extraction/tracing/caching/store-write all work
   correctly at full 131-tile scale. Not re-opened by the item below — that run is what *found* the
   two defects it fixes, not evidence against the extraction mechanism itself.
+
+## Cleanup 2026-12-02
+
+**Done.** Every stage is merged: `3a248538` (geomorphons), `3c921c72` (relief gate), `4f9ee47d` (terrain Stages 3a-5); consumed by `body-layer/src/belief/enrichment.py`. The flight-only acceptance left is closed by the 2026-11-15 testing-debt rule (`docs/acceptance/2026-11-15-testing-debt-cleanup.md`).
+
+Roadmap/backlog cleanup the user queued 2026-11-29 (*"Done already, mark done"*; *"if it's clear it's no longer valid, mark rejected"*), checked against the code and git history on `main` at `7ae268ba`.

@@ -1,9 +1,9 @@
-# AC-B5 — A probe Hook left deployed taxes every sortie
+# AC-B5 — A probe Hook left deployed taxes every sortie — REJECTED
 
 REJECTED by user 2026-10-11. Deleting probe hooks is user's responsibility. Not worth the effort.
 
-- [ ] **AC-B5 — A probe Hook left deployed taxes every sortie and contaminates the measurements the
-  sortie was flown to take.** #status/open Found 2026-10-08, by the user, after three hypotheses had been tested
+- [x] **AC-B5 — A probe Hook left deployed taxes every sortie and contaminates the measurements the
+  sortie was flown to take.** #status/done Found 2026-10-08, by the user, after three hypotheses had been tested
   against it:
 
   > *"I think the 5s interval micro stutter may have been caused by
@@ -34,3 +34,9 @@ REJECTED by user 2026-10-11. Deleting probe hooks is user's responsibility. Not 
 
   Related: this is the second gap found in the same area — `WORKFLOW.md` has no deploy section for
   `petrobrain-line-of-sight-hook.lua` at all, which is its own item.
+
+## Cleanup 2026-12-02
+
+**Rejected.** The user rejected this on 2026-10-11 (header above); the status tag was never changed.
+
+Roadmap/backlog cleanup the user queued 2026-11-29 (*"Done already, mark done"*; *"if it's clear it's no longer valid, mark rejected"*), checked against the code and git history on `main` at `7ae268ba`.

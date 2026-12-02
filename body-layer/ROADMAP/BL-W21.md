@@ -1,6 +1,6 @@
 # BL-W21 — Group contacts: cardinality and composition as refinable beliefs
 
-- [~] **Group contacts: cardinality and composition as refinable beliefs.** #status/in-progress **Stages 0-4a done
+- [>] **Group contacts: cardinality and composition as refinable beliefs.** #status/deferred **Stages 0-4a done
   2026-09-18 on `feature/group-contact-cardinality`; 3b-ii, 4b, 5 and 6 pending.** Plan:
   `plans/group-contact-model/plan.md`. Diagnosis: `plans/contact-merge-undercount/debug.md`.
 
@@ -75,3 +75,8 @@
   object hiding a far one on the same line of sight), and shape, colour and movement as
   separability cues. Movement especially is a strong real-world cue this model ignores entirely.
 
+## Cleanup 2026-12-02
+
+**Status corrected to deferred.** Nothing in flight since 2026-09-19; Stages 0-4b are merged (`40ffc03d`, `96d9ef78`); Stage 5 is user-deferred (*"It may become entirely redundant, but that needs testing first"*), and 3b-ii and 6 are pending.
+
+Roadmap/backlog cleanup the user queued 2026-11-29 (*"Done already, mark done"*; *"if it's clear it's no longer valid, mark rejected"*), checked against the code and git history on `main` at `7ae268ba`.

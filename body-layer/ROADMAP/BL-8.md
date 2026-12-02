@@ -1,6 +1,6 @@
 # BL-8 — Memory layer interfaces
 
-- [~] **BL-8 — Memory layer interfaces.** #status/in-progress needs-flight Deliberately last (user decision, 2026-09-10:
+- [>] **BL-8 — Memory layer interfaces.** #status/deferred Deliberately last (user decision, 2026-09-10:
   "the shape of what's worth remembering is only knowable after BL-2..BL-7 have run for real").
   Standing awareness note while BL-2..BL-7 touch in-mission memory shapes (`Contact`/`ContactStore`,
   BL-4's `AttentionArea` registry): keep BL-8's eventual mission-end export/persistence boundary in
@@ -79,3 +79,9 @@
   closed and accepted. If I find problems in my flights, I'll bring them up separately."* —
   `docs/acceptance/2026-11-15-testing-debt-cleanup.md`). Any defect seen in mission flying comes
   back as a new entry, not as a reopening of this one.
+
+## Cleanup 2026-12-02
+
+**Status corrected to deferred.** The built stages were accepted 2026-11-15 without a dedicated sortie; what remains (Stages 4 and 6) is deferred by the user's 2026-10-17 decision. So `in-progress` and `needs-flight` were both stale. Note: one of Stage 4's two prerequisites, a `getLife()` outcome signal, has since landed (AC-B7); the weapon-selector export has not.
+
+Roadmap/backlog cleanup the user queued 2026-11-29 (*"Done already, mark done"*; *"if it's clear it's no longer valid, mark rejected"*), checked against the code and git history on `main` at `7ae268ba`.

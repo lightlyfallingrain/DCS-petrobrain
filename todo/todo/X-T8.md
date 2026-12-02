@@ -1,6 +1,6 @@
 # X-T8 — The confirm band asks a question nothing can answer
 
-- [~] **The confirm band asks a question nothing can answer.** #status/in-progress *me "cancel" -> P "cancel everything,
+- [x] **The confirm band asks a question nothing can answer.** #status/done *me "cancel" -> P "cancel everything,
   confirm?" -> me "yes"/"confirm" -> P "no such command".*
 
   **The diagnosis written here on 2026-09-26 was wrong and is kept for the record**: it said "the
@@ -51,3 +51,9 @@
   cancel. **Merged to `main` 2026-09-28 (`583d786`) before its acceptance flight, at user
   direction** — the card is flown from `main` now. Leave this open until a sortie confirms
   "cancel" → "confirm" → the task actually stops.
+
+## Cleanup 2026-12-02
+
+**Done.** `69de3802`; flown and passed 2026-10-05 (*Confirm band | pass*), twin of `[[BL-W5]]`.
+
+Roadmap/backlog cleanup the user queued 2026-11-29 (*"Done already, mark done"*; *"if it's clear it's no longer valid, mark rejected"*), checked against the code and git history on `main` at `7ae268ba`.
