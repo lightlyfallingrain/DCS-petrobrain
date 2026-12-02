@@ -1,5 +1,16 @@
-# Files kept out of the knowledge-graph corpus, one repo-relative path per line.
-# Read by graph-corpus-files.sh. Blank lines and lines starting with '#' are ignored.
+# Files that are in the knowledge-graph corpus but are NEVER sent to Claude for extraction.
+# A local model (Ollama, qwen3.6:27b) extracts them at night instead: graph-local-extract.py,
+# scheduled 02:00-09:00 by install-graph-local-extract.sh. One repo-relative path per line;
+# blank lines and lines starting with '#' are ignored.
+#
+# Read by: /graph-refresh (subtracts these from what its Claude subagents extract, and appends
+# the files of any chunk the safety filter stops) and graph-local-extract.py (extracts the
+# listed files whose current content is not in graphify's cache yet).
+# Until 2026-12-02 this was graph-corpus-exclude.txt and the files were left out of the graph
+# entirely (X-B45). User, 2026-12-02: "If the local model does this at night time, that'd be
+# okay. We only really need to do it for the files/batches Claude refuses."
+# Deleting a line hands that file back to Claude's extraction -- which re-sends it to the
+# filter that stopped it, so don't, unless the file has been rewritten.
 #
 # 2026-12-01, post-BL-16-merge rebuild (user direction: "Is it possible to determine what
 # parts caused the API errors and mark them so that they are not attempted again?").
@@ -8,7 +19,7 @@
 # req_011ChbbQp6VTTkhZ6kiCn9LH and req_011ChbbRsj3QTiTr8gKUJvqX). The filter names the
 # agent, not the file, and narrowing it further would mean deliberately re-sending these
 # files in smaller batches until it trips again -- not done. So every file of both stopped
-# chunks is listed. To re-admit one, delete its line; the next /graph-refresh extracts it.
+# chunks is listed.
 # Petrobrain is a hobby add-on for the DCS World video game; these are its flight-test
 # cards, sortie feedback and the wingman-AI roadmap.
 
