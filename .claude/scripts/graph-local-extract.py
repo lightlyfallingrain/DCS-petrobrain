@@ -257,7 +257,9 @@ def main() -> int:
     ap.add_argument("--url", default="http://localhost:11434")
     ap.add_argument("--window", default="02:00-09:00", help="local time, HH:MM-HH:MM")
     ap.add_argument("--anytime", action="store_true", help="ignore the window (manual run)")
-    ap.add_argument("--part-kb", type=int, default=8, help="max size of one model call's input")
+    # 16: the tested configuration (2026-12-02) was a whole 13 KB file in one call, which caught
+    # every user direction; files up to 16 KB go whole, larger ones split at '## ' headings.
+    ap.add_argument("--part-kb", type=int, default=16, help="max size of one model call's input")
     ap.add_argument("--timeout", type=int, default=1800, help="seconds per model call")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--cache-root", type=Path, help=argparse.SUPPRESS)  # tests only
