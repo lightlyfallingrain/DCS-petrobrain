@@ -61,9 +61,9 @@ directory?**
    so run format/lint/type plus `.claude/scripts/fast-tests.sh <subproject>` over the files the
    merge brought in from `main`, for each affected subproject.
 6. **Update the roadmap before pushing — and resolve the path before writing to it.** The merged
-   branch's subproject roadmap is the source of truth for milestone status; root `ROADMAP.md`'s
-   status table names every subproject and links its roadmap, so read which file that is from there
-   rather than from a list here. **Then run `.claude/scripts/roadmap-source.sh <that path>`**: every
+   branch's subproject roadmap is the source of truth for milestone status;
+   `.claude/scripts/subprojects.sh --roadmaps` names every subproject that has one, so take it from
+   there rather than from a list here. **Then run `.claude/scripts/roadmap-source.sh <that path>`**: every
    subproject's `ROADMAP.md` is now a four-line pointer, and the milestone's real entry is one file
    per entry under `<subproject>/ROADMAP/`. The resolver prints the index, `--dir` the directory,
    and passes a non-pointer through unchanged, so running it is never wrong.
@@ -73,9 +73,13 @@ directory?**
    `roadmap-toc.sh` and `grep '#status/done'` still report it open, and `push-roadmap-gate.sh` is
    satisfied because *a* `ROADMAP.md` was touched. So: mark the milestone done/merged (status,
    branch, merge commit hash) **on its own entry file**, fix any stale entry the merge makes wrong
-   (e.g. a sibling item that said "pending merge" or a blocked item this merge unblocks), and update
-   root `ROADMAP.md`'s status table if the subproject's overall phase status changed — root
-   `ROADMAP.md` is not split and is edited directly. Only touch `todo/todo/` / `todo/backlog/` if
+   (e.g. a sibling item that said "pending merge" or a blocked item this merge unblocks), and
+   **update that subproject's row in root `ROADMAP.md`'s status table on every merge that changes a
+   milestone's status** — not only when "the phase changed", a judgement call that left the
+   body-layer row six weeks stale (2026-12-02 audit). The row has one fixed shape, *phase · last
+   milestone done (date) · next · index link*, so the update is one line; narrative belongs on the
+   entry file. `push-roadmap-gate.sh` blocks a push that flips a milestone to `#status/done`
+   without touching root `ROADMAP.md`. Root `ROADMAP.md` is not split and is edited directly. Only touch `todo/todo/` / `todo/backlog/` if
    the branch also affects a cross-cutting/unscoped item there (`todo/todo.md` and
    `todo/backlog.md` are pointers too). Commit this (a separate commit from the merge
    commit is fine — do not amend the merge commit). A merge is not finished until the roadmap
@@ -112,8 +116,8 @@ directory?**
     writing, because `<subproject>/ROADMAP.md` is a four-line pointer and the milestone's entry is
     its own file under `<subproject>/ROADMAP/`. Mark the milestone done/merged (status, branch,
     merge commit hash) on that entry file, fix any stale entry the merge makes wrong, and
-    update root `ROADMAP.md`'s status table if the subproject's overall phase status changed (root
-    `ROADMAP.md` is not split). Only touch `todo/backlog/` if the branch also affects a
+    update the subproject's one-line row in root `ROADMAP.md`'s status table on every milestone
+    status change (step 6; root `ROADMAP.md` is not split). Only touch `todo/backlog/` if the branch also affects a
     cross-cutting/unscoped item there. Commit
     this (separate commit from the merge commit is fine). A merge is not finished until the
     roadmap reflects it, and it must go out in the *same push* as the merge — not a later,

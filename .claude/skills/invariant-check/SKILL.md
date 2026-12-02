@@ -33,7 +33,7 @@ WARN="⚠ WARN"
 
 # Subprojects are DISCOVERED, never enumerated -- the same rule the commit gate and
 # the push gate now follow, after the enumeration defect recurred four times here.
-SUBPROJECTS=$(git ls-files '*/pyproject.toml' | awk -F/ 'NF==2 {print $1}' | sort -u)
+SUBPROJECTS=$(.claude/scripts/subprojects.sh --code)
 SRC_DIRS=$(for s in $SUBPROJECTS; do [ -d "$s/src" ] && printf '%s ' "$s/src"; done)
 
 echo "# Invariant Check"

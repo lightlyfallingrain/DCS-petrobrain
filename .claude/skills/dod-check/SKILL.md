@@ -24,7 +24,7 @@ OVERALL=0
 
 # Discover the subprojects rather than hardcoding them: a repo-root directory with its own
 # pyproject.toml is a subproject (root CLAUDE.md "Module independence" — each runs standalone).
-SUBPROJECTS=$(git ls-files '*/pyproject.toml' | awk -F/ 'NF==2 {print $1}' | sort -u)
+SUBPROJECTS=$(.claude/scripts/subprojects.sh --code)
 
 if [ -z "$SUBPROJECT" ]; then
   ALT=$(echo "$SUBPROJECTS" | paste -sd'|' -)

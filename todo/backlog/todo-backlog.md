@@ -95,6 +95,7 @@ than normalised.
 - [[X-B42]] — Launcher: show a service running on the other machine as "connected" `[>]`
 - [[X-B43]] — One shared non-finite guard at every number parsed from JSON or Lua (after BL-B144)
 - [[X-B44]] — Test fakes must keep up with the real client's methods (after BL-B144)
+- [[X-B45]] — Fifty documents are permanently out of the knowledge graph (explore next)
 
 ## One entry carries two checkbox blocks
 

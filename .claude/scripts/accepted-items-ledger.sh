@@ -51,9 +51,12 @@ check_feature() {
     [ -f "$plan" ] || return 0
 
     # The decisions section: from its heading to the next heading of the same or higher level.
+    # Case-insensitive (2026-12-02 integrity audit, Tier 1 #4): six plans write "Decisions requiring
+    # user input", and an exact-case match skipped them silently with exit 0 -- BL-B124's U1/U2
+    # passed unchecked. A gate that misses its section must not look like a gate that passed.
     local section
     section=$(awk '
-        /^#+ *Decisions Requiring User Input/ { on=1; lvl=length($1); print; next }
+        tolower($0) ~ /^#+ *decisions requiring user input/ { on=1; lvl=length($1); print; next }
         on && /^#+ / { if (length($1) <= lvl) exit }
         on { print }
     ' "$plan")
@@ -65,7 +68,7 @@ check_feature() {
         echo "ledger $dir: decisions section has no U<n> ids -- nothing to check mechanically; read it by hand." >&2
         return 0
     fi
-    if ! printf '%s\n' "$section" | grep -qE '^\*\*Answered'; then
+    if ! printf '%s\n' "$section" | grep -qiE '^\*\*Answered'; then
         echo "ledger $dir: decisions $(echo "$ids" | tr '\n' ' ')not yet answered (no **Answered line) -- nothing accepted to check." >&2
         return 0
     fi

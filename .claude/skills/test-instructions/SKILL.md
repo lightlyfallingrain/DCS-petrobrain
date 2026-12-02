@@ -18,7 +18,7 @@ the plan, not a generic checklist. Read before writing anything:
 ## What to determine before writing the instructions
 
 **1. Which layers were touched, and what that means for restarting.** Work out the restart set from
-the diff, against the subproject list in root `ROADMAP.md`'s status table — not from a list written
+the diff, against `.claude/scripts/subprojects.sh --code` — not from a list written
 here, which would quietly omit a subproject added since and tell the user nothing needs restarting
 when something does. For each touched subproject, its own `CLAUDE.md` says what process runs it and
 how it is launched; that is where the current answer lives.

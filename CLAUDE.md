@@ -51,9 +51,10 @@ writing to it puts the content where nothing reads it. Same for `body-layer/BACK
 `todo/todo.md` and `todo/backlog.md`. `.claude/scripts/roadmap-source.sh <path>` resolves either
 form (`--dir`, `--entries`, `--is-pointer`) and is safe to run on whatever the status table named.
 
-**Never take the list of subprojects from a list written in a file — take it from that status table
-or from `git ls-files '*/pyproject.toml'`.** This is the one enumeration rule and it governs every
-section of this file. A written list goes stale silently while reading as an instruction; **a list
+**Never take the list of subprojects from a list written in a file — take it from
+`.claude/scripts/subprojects.sh`**: `--code` for where to run checks, `--roadmaps` for where status
+lives (the status table is a view of the second, not a source). This is the one enumeration rule and
+it governs every section of this file. A written list goes stale silently while reading as an instruction; **a list
 in this file has gone stale four times** (`docs/PROCESS.md`), and the mechanical check costs one
 command and cannot.
 
@@ -185,7 +186,7 @@ returning the outdated claim with a citation and a confidence score attached. La
 
 ## Verification
 
-Run the active subproject's format/lint/type/test commands after every code change and always before a commit — see that subproject's own `CLAUDE.md` "Commands" section (every subproject has one; ruff format/check + mypy --strict + pytest in each case, and the set of subprojects comes from root `ROADMAP.md`'s status table). A change touching more than one subproject needs each touched subproject's own commands run. `.claude/scripts/commit-quality-gate.sh` enforces the same sequence at commit time; stating it here prompts self-verification earlier.
+Run the active subproject's format/lint/type/test commands after every code change and always before a commit — see that subproject's own `CLAUDE.md` "Commands" section (every subproject has one; ruff format/check + mypy --strict + pytest in each case, and the set is `.claude/scripts/subprojects.sh --code`). A change touching more than one subproject needs each touched subproject's own commands run. `.claude/scripts/commit-quality-gate.sh` enforces the same sequence at commit time; stating it here prompts self-verification earlier.
 
 **Tests: the fast set while working, the full suite once, at DoD** (user, 2026-11-16). `.claude/scripts/fast-tests.sh <subproject>` (smoke + tests touching the changes, `slow` skipped) is what the commit gate, Implementer and Reviewer run; `--full` is DoD's, in parallel via `pytest-xdist` (in every venv). Its header has the rest. Why: the harness backgrounds any command past ~3 min, and body-layer's serial suite took ~4:45.
 

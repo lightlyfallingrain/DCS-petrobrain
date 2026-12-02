@@ -11,8 +11,8 @@ Otherwise auto-detect from `git status --porcelain` which subprojects have modif
 files and check each detected one; if none are touched, ask which subproject to check rather than
 guessing at one.
 
-**Get the subproject list from root `ROADMAP.md`'s status table, not from this file** — equivalently,
-the repo-root directories that carry their own `pyproject.toml`. A list written here would silently
+**Get the subproject list from `.claude/scripts/subprojects.sh --code`, not from this file or the
+status table** (the table omits launcher, which has code). A list written here would silently
 skip a subproject added later, and a type check that skips a subproject still reports PASS.
 
 The default invocation is `mypy <subproject>/src` from the repo root. **Confirm against the
