@@ -9,6 +9,8 @@
 
 # skill canditates, not worth tracking in repo
 .claude/agent-memory/skill-candidates.md
+# skill-gap detector run stamp (one line per DoD run); ignored so it never dirties the root
+.claude/agent-memory/skill-detector-last-run.log
 
 # Third-party .miz sample missions -- real DCS mission files used for
 # mission-interpreter development/testing, not licensed for redistribution

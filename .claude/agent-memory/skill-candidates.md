@@ -5,6 +5,12 @@ Populated automatically by the SubagentStop skill-gap detector hook (see `settin
 each `dod` agent run. Reviewed and cleared during `merge-skill-review.sh`'s post-merge check —
 entries are removed once created or rejected by the user.
 
+**Is the detector running?** An empty file proves nothing — a run that flags nothing writes no entry.
+Every run appends one line to `.claude/agent-memory/skill-detector-last-run.log` (gitignored, in the
+repo root). No line after a DoD run means the hook did not fire. Added 2026-12-02: 34 DoD runs
+between 2026-10-28 and 2026-12-01 left no trace of the detector in any transcript, and its last
+candidate is dated 2026-10-15.
+
 **Resolved** (deliberately not a `##` heading — `merge-skill-review.sh` treats any
 `^##` line as an open candidate and would re-trigger review on every merge)
 
