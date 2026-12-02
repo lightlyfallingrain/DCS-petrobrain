@@ -103,8 +103,14 @@ resolve_tool() {
 # claimed the gate enforced per-subproject verification. Enumerating five would
 # have set up the same finding a year out. A new subproject is now covered the
 # moment it has src/ and tests/, with nothing to remember.
-for sub in */; do
-    sub=${sub%/}
+#
+# The candidate list comes from subprojects.sh --code, the repo's single answer to "which
+# subprojects have code" (2026-12-02 audit, Tier 1 #5), so this gate and every skill/doc agree by
+# construction. If the script is missing or fails, fall back to globbing every directory -- a
+# broader list, never a narrower one, because the src/ + tests/ guard below filters it anyway.
+SUBS=$("$(dirname "$0")/subprojects.sh" --code 2>/dev/null) || SUBS=""
+[ -n "$SUBS" ] || SUBS=$(for d in */; do printf '%s\n' "${d%/}"; done)
+for sub in $SUBS; do
     [ -d "$sub/src" ] && [ -d "$sub/tests" ] || continue
     printf '%s\n' "$STAGED" | grep -q "^$sub/" || continue
     # Docs-only for this subproject -> no code checks (user, 2026-11-16: skip code checks when only

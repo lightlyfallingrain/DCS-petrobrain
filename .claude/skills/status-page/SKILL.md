@@ -29,11 +29,12 @@ the resolver rather than deciding which ones need it. Count checkbox states acro
 files**, not the indexes — an index carries links and titles, and its status line is a summary, so
 counting it both double-counts and under-counts.
 
-**Get the list of roadmaps from root `ROADMAP.md`'s status table, not from memory and not from this
-file.** It names every subproject and links its roadmap, so it stays correct as subprojects are
-added or retired — a hardcoded list here would silently omit a new subproject, which is exactly the
-failure the page exists to prevent. A subproject with no roadmap file of its own is tracked
-alongside another's; the table says which, and the page still needs a card for it.
+**Get the list of roadmaps from `.claude/scripts/subprojects.sh --roadmaps`, not from memory and not
+from this file.** It is derived from tracked files, so it stays correct as subprojects are added or
+retired — a hardcoded list here would silently omit a new subproject, which is exactly the failure
+the page exists to prevent. A subproject in `--code` but not in `--roadmaps` (launcher, tracked as
+`X-B40` by user direction) is tracked elsewhere; root `ROADMAP.md`'s table says where, and the page
+still needs a card for it.
 
 **Regenerating is optional, and must stay that way.** A stale page is cosmetic; a stale roadmap is
 a correctness problem. Never let this become a step that blocks or slows a merge.

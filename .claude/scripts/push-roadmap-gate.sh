@@ -39,6 +39,28 @@ else
     exit 0
 fi
 
+# Root status row follows every milestone completion (2026-12-02 integrity audit, Tier 1 #2; user
+# direction the same day: "add a rule to update it at merges"). The body-layer row went six weeks
+# and three milestones (BL-14..16) stale because merge.md/dod.md said "update the row if the
+# subproject's overall phase changed" -- a judgement call that was never made. Now mechanical: a
+# push that flips a MILESTONE entry (<sub>/ROADMAP/<P>-<n>.md or <P>-M<n>.md; backlog -B and work
+# -W items do not count) to #status/done must also touch root ROADMAP.md. Fails open like the rest.
+done_flips=""
+while read -r path; do
+    [ -n "$path" ] || continue
+    printf '%s\n' "$path" | grep -qE '^[^/]+/ROADMAP/[A-Z]+-M?[0-9][0-9.]*\.md$' || continue
+    if git diff "$range" -- "$path" 2>/dev/null | grep -qE '^\+.*#status/done'; then
+        done_flips="${done_flips} $(basename "$path" .md)"
+    fi
+done < <(git diff --name-only "$range" 2>/dev/null)
+if [ -n "$done_flips" ] \
+   && ! git diff --name-only "$range" 2>/dev/null | grep -qx 'ROADMAP.md' \
+   && ! git log --format=%B "$range" 2>/dev/null | grep -qi '\[root-roadmap: n/a\]'; then
+    reason="This push marks milestone(s)${done_flips} #status/done but does not touch root ROADMAP.md. Every milestone completion updates that subproject's row in root ROADMAP.md's status table, in the fixed shape: phase · last milestone done (date) · next · index link (root ROADMAP.md 'Keeping this current'; .claude/skills/merge/SKILL.md step 6). Fix: update the row, commit, push again. Deliberate exception (the row is already current): add '[root-roadmap: n/a]' to a commit message in this push."
+    printf '{"continue":false,"stopReason":%s}' "$(printf '%s' "$reason" | jq -Rs .)"
+    exit 0
+fi
+
 merge_commits=$(git log --merges --format=%H "$range" 2>/dev/null) || exit 0
 [ -z "$merge_commits" ] && exit 0
 
@@ -52,8 +74,11 @@ merge_commits=$(git log --merges --format=%H "$range" 2>/dev/null) || exit 0
 # records the 2026-09-21 audit finding two subprojects running zero checks. This
 # file sat next to that fix and did not inherit it.
 subproject_src_pattern=""
-for sub in */; do
-    sub=${sub%/}
+# Candidates from subprojects.sh --code (2026-12-02 audit, Tier 1 #5); glob fallback, as in
+# commit-quality-gate.sh, if the script is missing.
+SUBS=$("$(dirname "$0")/subprojects.sh" --code 2>/dev/null) || SUBS=""
+[ -n "$SUBS" ] || SUBS=$(for d in */; do printf '%s\n' "${d%/}"; done)
+for sub in $SUBS; do
     [ -d "$sub/src" ] && [ -d "$sub/tests" ] || continue
     subproject_src_pattern="${subproject_src_pattern}|^${sub}/src/"
 done

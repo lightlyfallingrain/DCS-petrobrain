@@ -42,7 +42,7 @@ specific change.** This is a separate git repo other projects depend on.
      fixes to agent role sequencing, a hook improvement, a clearer phrasing of an existing
      convention.
    - **Project-specific — do not propose**: anything naming DCS or Petrobrain, naming one of this
-     repo's subprojects (root `ROADMAP.md`'s status table is the current list — read it rather than
+     repo's subprojects (`.claude/scripts/subprojects.sh --code` / `--roadmaps` is the current list — run it rather than
      working from remembered names, since a subproject added later is just as project-specific), or
      encoding this project's own milestone structure — a role the template does not have, a
      DCS-specific recon skill, subproject-`CLAUDE.md` conventions, this project's todo-state scheme

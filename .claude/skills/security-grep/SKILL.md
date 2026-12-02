@@ -25,7 +25,7 @@ cd "${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel)}"
 
 # Subprojects DISCOVERED, never enumerated (the enumeration defect has recurred four
 # times in this repo -- see commit-quality-gate.sh's own comment).
-SUBPROJECTS=$(git ls-files '*/pyproject.toml' | awk -F/ 'NF==2 {print $1}' | sort -u)
+SUBPROJECTS=$(.claude/scripts/subprojects.sh --code)
 PY_DIRS=$(for s in $SUBPROJECTS; do [ -d "$s/src" ] && printf '%s ' "$s/src"; done)
 # Lua lives outside src/ (it is deployed into the DCS install, not packaged).
 LUA_FILES=$(git ls-files '*.lua')

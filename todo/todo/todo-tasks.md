@@ -25,16 +25,17 @@ distinct spellings, which is the same constraint behind the convention's "never 
 
 Prioritize any open task here over any other task in this file or roadmap files.
 
-**The two items below are owed by the user and nothing else blocks them.** They are listed first,
-and marked, because root `CLAUDE.md`'s Session Start step 2 and its Backlog Management section both
+**Open items here are owed by the user and nothing else blocks them; read each entry's own status
+rather than a count written here** (a count in this sentence said "two" while six items followed).
+They are listed first, and marked, because root `CLAUDE.md`'s Session Start step 2 and its Backlog Management section both
 send every session to this file for User priority tasks — so the priority items have to be visible
 on the index without opening anything.
 
 - [[X-T25]] — Compact the agent-memory indexes — **DONE 2026-10-16**, closed by user direction and
   resolved by deleting the indexes rather than compacting them: each is now a 747-byte pointer to
   `memory-search.py`, which derives the index on demand, and the hook that nagged six agents is gone
-- [[X-T31]] — **Session hand-off, 2026-11-27**: BL-16 security-fix review + LV-2 flight + LV-3, BL-B67 batch B (partial build kept uncommitted), BL-B111 flight card; supersedes X-T30
-- [[X-T30]] — **Next, 2026-11-19: the user flies the unflown BL-16/BL-17 cards on `main`** — six
+- [[X-T31]] — **DONE 2026-12-01** (BL-16 merged `ba9c70a5`) — Session hand-off, 2026-11-27: BL-16 security-fix review + LV-2 flight + LV-3, BL-B67 batch B, BL-B111 flight card; supersedes X-T30
+- [[X-T30]] — **DONE (superseded by X-T31)** — 2026-11-19: the user flies the unflown BL-16/BL-17 cards on `main`** — six
   cards in stack order, what to do with the results, then BL-17 waits/cancel → unset. Read first
 - [[X-T29]] — **Standing priority order, 2026-11-17** — BL-17, then BL-16 raw-axes flight, seats,
   light/weather, offset marks, launcher, helicopter gating, MI wiring, wingman recon. Read this
