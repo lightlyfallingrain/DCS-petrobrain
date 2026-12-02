@@ -1,6 +1,6 @@
 # X-T5 — Free text reaches the brain and comes back "Unable"
 
-- [ ] **Free text reaches the brain and comes back "Unable, no such command."** #status/open User's words:
+- [x] **Free text reaches the brain and comes back "Unable, no such command."** #status/done User's words:
   *"'free text' is escalated to brain, but it comes back to 'unable, no such command'. While brain
   may work, we do not have sufficient command vocabulary -> no sensible speech from brain."*
 
@@ -22,3 +22,9 @@
   Worth naming the boundary while scoping: a question answered from belief must be answerable
   *wrongly* when belief is wrong. "How many trucks?" gets the believed count, not the true one —
   the no-omniscience invariant applies to answers exactly as it applies to callouts.
+
+## Cleanup 2026-12-02
+
+**Closed, carried by BR-2.** The decided direction (the brain answers questions about what he believes) shipped as `[[BR-2]]` Stages 0-3 (`e804b686`: read-only belief tools, `body-layer/src/belief/brain_reply.py`). Free text is BR-2 Stage 5.
+
+Roadmap/backlog cleanup the user queued 2026-11-29 (*"Done already, mark done"*; *"if it's clear it's no longer valid, mark rejected"*), checked against the code and git history on `main` at `7ae268ba`.

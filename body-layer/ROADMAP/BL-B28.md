@@ -1,6 +1,6 @@
 # BL-B28 — `report right` is not recognised
 
-- [ ] **BL-B28 — `report right` is not recognised while `report left` is.** #status/open Same sortie, 40 seconds
+- [x] **BL-B28 — `report right` is not recognised while `report left` is.** #status/done Same sortie, 40 seconds
   apart: `"report left."` (0.83) reached `confirm`, `"report right."` (0.85) got `say_again`.
 
   **DIAGNOSED 2026-10-06, and it is not an asymmetry — it is a silent wrong-direction match.
@@ -31,3 +31,9 @@
 
   Cheap, and worth doing alongside the `describe` synonym (`plans/sortie-2026-10-05-refinements/`
   item 2) since both touch the same table.
+
+## Cleanup 2026-12-02
+
+**Done.** Built as BL-13 Stage 1 (`57fe01ef`): the `relative` slot in `audio-adapter/src/command_matcher.py`, test `test_report_right_resolves_symmetrically`. "report left" and "report right" resolve symmetrically.
+
+Roadmap/backlog cleanup the user queued 2026-11-29 (*"Done already, mark done"*; *"if it's clear it's no longer valid, mark rejected"*), checked against the code and git history on `main` at `7ae268ba`.

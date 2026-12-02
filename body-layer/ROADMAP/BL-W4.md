@@ -1,7 +1,7 @@
 # BL-W4 — Terrain callout, Stages 3-4-5
 
-- [~] **`feature/terrain-callout-stages-345` — DoD mechanical checks PASSED 2026-10-05, not yet
-  merged, unflown.** #status/in-progress `world-model/query/divides.py`'s query-time divide counter plus the Stage 5
+- [x] **`feature/terrain-callout-stages-345` — DoD mechanical checks PASSED 2026-10-05, not yet
+  merged, unflown.** #status/done `world-model/query/divides.py`'s query-time divide counter plus the Stage 5
   wiring that lets a terrain qualifier ("next valley"/"beyond the ridge") **displace** the generic
   "near X" fragment on a contact report. Reviewer (round 2), Security deep analysis and
   Performance (APPROVED — MONITOR) all signed off; see `plans/terrain-feature-probing/`. **Rides
@@ -16,3 +16,8 @@
   distance, >=2-divides-means-silence) need retuning. See `docs/acceptance/
   2026-10-05-terrain-callout-sortie.md`.
 
+## Cleanup 2026-12-02
+
+**Done.** Merged in `4f9ee47d` (`world-model/src/query/divides.py` `divides_between`, consumed in `body-layer/src/belief/enrichment.py`); the "not yet merged, unflown" text above is stale. Flight-only acceptance closed under the 2026-11-15 rule.
+
+Roadmap/backlog cleanup the user queued 2026-11-29 (*"Done already, mark done"*; *"if it's clear it's no longer valid, mark rejected"*), checked against the code and git history on `main` at `7ae268ba`.

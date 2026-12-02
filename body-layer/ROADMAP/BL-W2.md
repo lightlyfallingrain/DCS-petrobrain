@@ -4,7 +4,7 @@
   page: *"Group lines stop restating known members -> accepted"*. The accepted cost named in its
   own plan stands and was not separately judged: a genuine split immediately after a merge is
   indistinguishable from a merge echo at the speech layer and also goes quiet. If that is ever
-  heard, it reopens as a defect rather than as this entry.
+  heard, it reopens as a defect rather than as this entry. #status/done
 
   Original entry, kept for the record:
 
@@ -61,3 +61,8 @@
   assumption — a self-contained addition to one existing branch of `render_group_disclosure`,
   gated by a new optional parameter that defaults to the old always-full behaviour.
 
+## Cleanup 2026-12-02
+
+**Status tag added.** Accepted 2026-10-09 (above); it only lacked a status tag.
+
+Roadmap/backlog cleanup the user queued 2026-11-29 (*"Done already, mark done"*; *"if it's clear it's no longer valid, mark rejected"*), checked against the code and git history on `main` at `7ae268ba`.

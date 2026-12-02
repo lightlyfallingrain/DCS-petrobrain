@@ -43,13 +43,13 @@ on the index without opening anything.
 - [[X-T27]] — *(superseded by X-T29)* Standing priority order, 2026-10-16 — bugs first (per-bug judgement), then
   the 9K113 chain (detection done, effectors, ATGM), then the attack run's remaining halves.
   Read this before choosing what to start.
-- [[X-T26]] — Make behaviour-affecting constants configurable — queued 2026-10-14, after the
+- [[X-T26]] — **DONE 2026-12-02** (roadmap/backlog cleanup) — Make behaviour-affecting constants configurable — queued 2026-10-14, after the
   `BL-14` merge and before the `BL-B64` 9K113 Architect pass; scope narrowed to behaviour-affecting
   constants by user direction, not every literal
-- [[X-T28]] — **Does the always-loaded brake hold? Re-measure on 2026-10-27** — the first
+- [[X-T28]] — **DONE 2026-12-02** (roadmap/backlog cleanup) — **Does the always-loaded brake hold? Re-measure on 2026-10-27** — the first
   compaction was erased in nine days and nobody noticed until the words were counted, so the test of
   the 2026-10-18 brake is a number taken on a date. Carries lever D, held pending that measurement
-- [[X-T1]] — Fly the contact/terrain sortie — **USER**
+- [[X-T1]] — **DONE 2026-12-02** (roadmap/backlog cleanup) — Fly the contact/terrain sortie — **USER**
 - [[X-T2]] — `/explore` the location-fragment rewrite — **USER**
 
 Next open items, not blocked on the user: [[X-T4]] (grouping is the priority), [[X-T5]] (free text
@@ -83,7 +83,7 @@ for input to be queued rather than asked. Two open as of this writing, neither b
 A long day: seven features merged, two sorties flown. Written here because a cleared session needs
 the *state*, not the account of it — and because two of these are waiting on the user, not on code.
 
-**Owed by the user, nothing else blocks them:** [[X-T1]] and [[X-T2]], above. Both were prose
+**Owed by the user, nothing else blocks them:** [[X-T2]], above ([[X-T1]] closed 2026-12-02: flown 2026-10-05). Both were prose
 bullets in this spot before the split; they are entries now, so their text lives in their own
 files rather than being repeated here.
 
@@ -120,7 +120,7 @@ ollama`, `--brain-client http`). **The confirm-band fix was not in this flight**
 on `fix/confirm-band-affirmatives`.
 
 - [[X-T4]] — Grouping is the priority — every unit gets its own callout
-- [[X-T5]] — Free text reaches the brain and comes back "Unable"
+- [[X-T5]] — **DONE 2026-12-02** (roadmap/backlog cleanup) — Free text reaches the brain and comes back "Unable"
 
 ### Sortie 2026-09-26 — crew behaviour findings (user-flown, unfixed)
 
@@ -130,9 +130,9 @@ stub, so there is nothing that could answer; untestable before LLM wiring, not a
 
 Four findings, in the user's own words plus what each implies:
 
-- [[X-T6]] — Crossings are announced for contacts he cannot see
+- [[X-T6]] — **DONE 2026-12-02** (roadmap/backlog cleanup) — Crossings are announced for contacts he cannot see
 - [[X-T7]] — Binoculars are barely used
-- [[X-T8]] — The confirm band asks a question nothing can answer
+- [[X-T8]] — **DONE 2026-12-02** (roadmap/backlog cleanup) — The confirm band asks a question nothing can answer
 - [[X-T9]] — "full scan" vs "scan full" — no defect
 
 ### Where the state of play lives — not here
@@ -170,7 +170,7 @@ cockpit behaviour.
 
 ### Model the 9K113 sight as an optic (deferred, 2026-09-20)
 
-- [[X-T15]] — Model the 9K113 Raduga-Sh as a selectable optic
+- [[X-T15]] — **DONE 2026-12-02** (roadmap/backlog cleanup) — Model the 9K113 Raduga-Sh as a selectable optic
 
 ### Probe the mission-sandbox bridge (Investigator + Windows box)
 

@@ -1,7 +1,7 @@
 # BL-B51 — Three copies of the air-defence class set, one drift guard
 
-- [ ] **BL-B51 — The air-defence class set exists in three places and only one of them has a guard that
-  can notice `object_model` growing.** #status/open Found by the Reviewer during [[BL-B47]],
+- [x] **BL-B51 — The air-defence class set exists in three places and only one of them has a guard that
+  can notice `object_model` growing.** #status/done Found by the Reviewer during [[BL-B47]],
   2026-10-10, and **verified by mutation**. Exposure is *unchanged* by that fix — the old predicate
   tested the same set — so this is not a regression, but `BL-B47` made the set matter more: the push
   predicate, the pull clause **and** the freshness marker now all resolve against it.
@@ -28,3 +28,9 @@
 
   Worth doing before or alongside anything that widens the air-defence treatment further, since
   every such change raises the cost of the three copies disagreeing.
+
+## Cleanup 2026-12-02
+
+**Done.** `9fc91066`: one `AIR_DEFENSE_OP_CLASSES` in `body-layer/src/belief/classification.py`, imported by `crew_console.py` and `groups.py`, with a `<=` drift guard in `tests/test_classification.py`. The fourth copy is `[[BL-B56]]`.
+
+Roadmap/backlog cleanup the user queued 2026-11-29 (*"Done already, mark done"*; *"if it's clear it's no longer valid, mark rejected"*), checked against the code and git history on `main` at `7ae268ba`.
