@@ -83,10 +83,23 @@ from graphify.cache import check_semantic_cache
 files=[l.strip() for l in Path('graphify-out/.corpus.txt').read_text().splitlines() if l.strip()]
 spec=str(Path('~/.claude/skills/graphify/references/extraction-spec.md').expanduser())
 n,e,h,unc = check_semantic_cache(files, root='.', prompt_file=spec)
-print(f'{len(files)-len(unc)} cached, {len(unc)} need extraction')
+import os
+lst=Path('.claude/scripts/graph-local-extract.txt').read_text().splitlines()
+local={l.strip() for l in lst if l.strip() and not l.startswith('#')}
+rel=[os.path.relpath(u) for u in unc]
+night=[u for u in rel if u in local]
+unc=[u for u in rel if u not in local]
+print(f'{len(files)-len(rel)} cached, {len(unc)} need extraction, {len(night)} wait for the night job')
 Path('graphify-out/.uncached.txt').write_text('\n'.join(unc))
 "
 ```
+
+**Files in `.claude/scripts/graph-local-extract.txt` are never sent to Claude** (X-B46: the
+safety filter stops some of this project's flight-test documents). They stay in the corpus; the
+night job `graph-local-extract.py` (02:00–09:00, launchd) extracts them with a local model into the
+same cache, so a refresh after that night merges them like any other cached file. The snippet
+above leaves them out of `.uncached.txt`; one that is waiting is simply absent from this rebuild.
+`graphify-out/local-extract.log` and `.local-extract-status.json` say what the last night did.
 
 **Pass `root` and `prompt_file`; never call `check_semantic_cache(files)` bare.** Cache entries are
 stamped with the extraction prompt that produced them (`/graphify` passes the same spec path at read
@@ -128,8 +141,12 @@ Every step runs from the repo root with `PY=$(cat graphify-out/.graphify_python)
    multiprocessing pool re-imports `__main__` and prints a `FileNotFoundError: '<stdin>'` traceback
    per worker before falling back to sequential (harmless, but it looks like a failure).
 
-3. **Semantic extraction on `.uncached.txt` only** — chunks balanced by **size, about 120 KB of
-   text each** (pack largest files first), not by count; one `general-purpose` subagent per chunk
+3. **Semantic extraction on `.uncached.txt` only** — **small chunks: at most 5 files and about
+   40 KB of text each** (pack largest files first; a bigger file goes alone). Small on purpose
+   (user, 2026-12-02: *"Do use smaller extraction chunks as well. That way we don't get 20 files
+   rejected if just one contains something that triggers the flag."*): a chunk the safety filter
+   stops costs only its own files to the night list. It was ~120 KB / up to 20 files before.
+   One `general-purpose` subagent per chunk
    with the `extraction-spec.md` prompt, each writing `graphify-out/.graphify_chunk_NN.json`
    (absolute path in the prompt). Add the SUPERSEDED instruction below, and this one, verbatim:
    *"Read every file in full with the Read tool, paging long files to the end. Do not skim, do not
@@ -138,9 +155,11 @@ Every step runs from the repo root with `PY=$(cat graphify-out/.graphify_python)
    2026-12-01):** the post-BL-16 rebuild used 20-file chunks of ~500 KB with no such line; four of
    six agents skimmed (one generated its JSON from the first 3,500 characters of each file), and
    every one of those chunks had to be extracted again. Do not cache a chunk whose agent reports a
-   partial read — leave its files uncached so the next run retries them. A chunk the model's safety
-   filter stops is not retried: add its files to `.claude/scripts/graph-corpus-exclude.txt` with
-   the request id (a one-file chunk identifies the file exactly). Then merge the chunks with the cached entries exactly as `/graphify` Step B3
+   partial read — leave its files uncached so the next run retries them. **A chunk the model's
+   safety filter stops is not retried and not narrowed by re-sending** (user, X-B45: *"let's not
+   provoke the flags"*): append all its files to `.claude/scripts/graph-local-extract.txt` under a
+   dated comment with the request id, add the request id to `todo/backlog/X-B46.md`'s table, and
+   the night job extracts them locally. Then merge the chunks with the cached entries exactly as `/graphify` Step B3
    does (`check_semantic_cache(..., root='.', prompt_file=SPEC)` for the cached half, and save the
    new chunks to the cache with the same `prompt_file`).
 
