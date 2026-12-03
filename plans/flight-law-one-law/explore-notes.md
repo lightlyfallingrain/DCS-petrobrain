@@ -58,5 +58,4 @@ Main-loop reading of "most in danger": how fast a movement is going wrong agains
 | protections | protection against terrain and departure from controlled flight is part of normal control, *"preferably as aspects of the control law, not something that slaps on to it"* |
 | coupling both ways | raising collective too; and pitch up or down for deceleration or acceleration moves the collective at the same time *"by an appropriate amount"* |
 
-Not answered: whether "most in danger" reads as how fast it is going wrong against how much control is left to stop it. The
-design may use that reading and must say so.
+"Most in danger" is how fast it is going wrong against how much control is left to stop it: **confirmed** (*"yes you read it correcly"*).

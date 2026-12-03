@@ -247,3 +247,7 @@ as good; (5) the reading of "most in danger" (not answered). The last paragraph 
 >
 >
 > "Lowering the collective: cyclic and pedals move with it by what's expected, then watch and correct. No waiting." -> raising collective as well, just to be clear. And in the other direction too, pitch up/down for deceleration/acceleration moves the collective at the same time by an appropriate amount.
+
+Question 5 ("most in danger": how fast it is going wrong, against how much control is left to stop it), answered after the rest:
+
+> 5 - yes you read it correcly
