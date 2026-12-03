@@ -133,3 +133,24 @@ from a log that the deployed Lua was Stage 1 (a Stage 1 trace has `stick_lead=`)
 > We have rules that guard against flying into terrain.
 >
 > I'm not sure we need more rules. The behaviour should come from the physics and the flight control law. A break is not really a different rule set, it's just a faster turn with acceleration when needed.
+
+## Simple break, and what the law must be, verbatim (2026-12-03)
+
+Word choice from here on: "collective", not "lever".
+
+> s/lever/collective/g
+>
+> Let's simplify and build break as a level turn with 40 deg bank and acceleration to 200 km/h. If not able to maintain, bank gives first. This simple version now, refine later.
+>
+> Then the more important aspect: apart from terrain avoidance and aircraft limitations avoidance, flight law should really cover everything else. Pitch up protection should not need a special rule, under normal conditions the flight control law should handle that and never let it rise so fast that it causes problems.
+>
+> I see the danger that multiple rules overlap and interact in ways that make it difficult to predict what happens and make it difficult to build the wanted behaviour because of that.
+>
+> Helicopter control physics are not exactly simple, they are very inter-dependend, but nevertheless we should come up with deterministic control law that handles normal flight manouvres and prevents the aircraft from becoming uncotrollable due to contorl inputs that cause violent attitude changes or extreme attitudes. Recovery from such attitudes is out of scope, not ending up in them is in scope.
+>
+> We know the physics of helicopter flight and can investigate more. We have the lift vector law and that really is how to affect what happens to airframe attitude and what the forces are. Breaking lift vector into x,y,z components we get directional forces, even if we don't know its exact numbers. F=ma and there's drag on airframe and it's way more complex than I can explain, but still, the lift vector creates the main controlling force. Cyclic is what control the *direction* of lift vector, collective controls it's length. And aerodynamics affects everything in ways I cannot explain.
+> What the law must be based on is that cyclic control lift vector direction, collective controls lift vector length, pedals control yaw. We do not know the exact values and they change in ways we cannot always predict, but we can control how we drive the control axises and those directly affect the lift vector and yaw force.
+>
+> Instead of rules like how much to pitch or how fast, it should come from the required change in speed, alt, heading and the rate of change. Any change is S-curve, both absolute value change and rate change. From this we get how the lift vector and yaw force need to change and from that we get to control axis change. Again, we rarely know exact values of anything else than the desired speed, alt, heading, but we can control the deltas and read the current telemetry.
+>
+> I'd prefer flight law that dynamically acts on telemetry data to control all the axises (by delta movements) to reach a stable state, ie level flight at zero bank. If the target the player set requires turn, climb, acceleration/deceleration or any combination of those, then the conrol law handles it. The special protection laws handle the aircraft limitation and terrain avoidance protection, but even then that would be just input to the control law.
