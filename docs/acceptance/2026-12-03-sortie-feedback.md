@@ -258,3 +258,12 @@ Question 5 ("most in danger": how fast it is going wrong, against how much contr
 > What did that test test?
 
 > mark know failure and let's re-examine with the rewritten control law once we get to break behaviour
+
+## How the lift vector turns the airframe, verbatim (2026-12-04)
+
+> clarification of helicopter physics:
+> The airframe *hangs from* the rotor disc. I'm not exactly sure where CG is, but it's about direcly below the rotor axel in direction of airframe coordinate vertical. Lift acts on the rotor blades, ie. the rotor disc if we simplify a bit. Therefore lift vector is 'attached' to the center of the rotor disc.
+> Center of Gravity (CG) is the pivot point around which all the forces affect. Wherever lift vector is pointing and how long it is, causes momentum on the aircraft frame with CG as pivot point. Similarly rotor induced rotation momentum acts around CG and the tail rotor (far back so that it creates enough momentum force) counters it or controls the yaw force.
+> The lift vector always affects the forces on the *rotor disk*. Since rotor disc is on top of the aircraft and both are connected, the airframe follows wherever the rotor disc goes. The airframe does induce drag and other aerodynaical forces. The Hind does have stub wings that create some lift, especially at high speed.
+> So the lift vector law must control the lift vector in order to conrol the forces it effects on the airframe and the airframe pivots around its CG.
+> From these dynamics in physics follow how the control axis must move in order to achieve desired lift vector and from that forces that cause the airframe to rotate around it's axises in a desired way. Of cource lift vector also couses vertical speed depending on how much vertical componen it has as opposed to gravitational force.
