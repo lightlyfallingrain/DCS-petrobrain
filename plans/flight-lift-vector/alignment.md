@@ -3664,3 +3664,12 @@ than re-deriving a why the user has not been asked to restate.
    does real-ground protection need its own, lower (or zero) floor on the bank ease — stated and
    bounded, not inherited unchanged from the collective-shortage case it was built for?
 
+### Settled by the main loop (2026-12-03), before the build
+
+- **Question 1 and 2** (the 0.8 band; no low break at 250 on the card): both were in the message the user answered with
+  *"OK to build break"*. Accepted for this version: the 0.8 band is watched on row 6, and a low break at 250
+  stays off the card.
+- **Question 3** (bank never below 0.3 of its target, about 12 degrees of 40, against real ground): the floor
+  (`phi_ff_min_scale` 0.3) is on `main` today and is not changed by this plan. At 12 degrees the turn takes 2 % of the
+  lift (1/cos 12 = 1.022), so taking the last 12 degrees off adds very little lift. Not changed in this
+  version; reported to the user, who can ask for it. *"yes, urgent terrain avoidance wins always"* is met to that extent.
