@@ -10246,7 +10246,8 @@ print(peak_pitch, peak_thd, max_dthd)
         within 1 deg of today's law (items 3 and 5 off) for the first 3 s; this plant measures
         1.28 deg -- 0.86 from the stick-trim clamp (it applies both ways, and this plant's
         nose-down onset runs a >3 deg error) and 0.65 from `k_stick_from_collective` 0.3 ->
-        0.1, the nose-up jerk and the speed integral ~0. Asserted at 1.5 deg."""
+        0.1, the nose-up jerk and the speed integral ~0. Asserted at 1.5 deg. (Measured before
+        BL-B150 Stage 1 removed that coupling; both sides now fly the Stage 1 counter.)"""
         new = self._speed_change(150.0, 250.0)
         old = self._speed_change(150.0, 250.0, _S12_ITEMS_3_5_OFF_LUA)
         worst = max(
@@ -11120,8 +11121,9 @@ print(tostring(next_state.w_ref == next_state.w_ref))  -- false only for NaN
 #: plant -- the collective-step calibration's own step moves the lever to `__TRIM__` + 0.3
 #: ("up") or - 0.3 ("down") from `__UC0__`, asking for at most 1.0 /s. Two laws run side by side
 #: on the same measurements, one with the collective written and one without
-#: (`collective_enabled` gates only the stick and pedal feed-forwards), so `counter` is the stick
-#: the counter has put in, trim and lead together, positive = aft. One line per 30 Hz step.
+#: (`collective_enabled` gates only the stick and pedal feed-forwards), so `counter` -- the
+#: difference of the two stick outputs -- is what the counter has put on the stick, trim and lead
+#: together, positive = aft. One line per 30 Hz step.
 _S1_LEVER_STEP = """
 local PROFILE = dofile("__PROFILE__").PROFILES["Mi-24P"]
 __EXTRA__
@@ -11144,7 +11146,8 @@ for i = 1, __STEPS__ do
     measured.collective_enabled = true
     on = flight_control.law_update(on, DT, measured, LIMITS, PROFILE)
     print(string.format("%.17g %.17g %.17g %.17g %.17g %d", t,
-        (on.t_p + (on.stick_lead or 0.0)) - (off.t_p + (off.stick_lead or 0.0)),
+        flight_control.law_outputs(on, measured, PROFILE).pitch
+            - flight_control.law_outputs(off, measured, PROFILE).pitch,
         on.u_c, on.dbg_u_c_rate, on.dbg_shortfall, on.dbg_shortfall_src))
 end
 """
@@ -11312,15 +11315,15 @@ print(min_rate, max_hold)
         assert lagged[3][2] - uc0 < 0.5 * (prompt[3][2] - uc0)
 
     def test_the_lag_neither_makes_up_nor_loses_lever_travel(self) -> None:
-        """`law_lever_follow`: a lowering first takes off what is still owed. Alternating steps
-        leave the lever where it began (dropping the owed part would walk it down 0.02 per
-        pair); the lever never rises while it is asked to fall, and a plain lowering is
+        """`law_lever_follow`: a lowering first takes off what is still owed. Two steps up and two
+        down leave the lever where it began (dropping the owed part would walk it down every
+        round); the lever never rises while it is asked to fall, and a plain lowering is
         immediate and exact."""
         lines = _run("""
 local dt = 1.0 / 30.0
 local u, lag, rose = 0.0, 0.0, 0
 for i = 1, 600 do
-    local rate = (i % 2 == 1) and 0.6 or -0.6
+    local rate = (i % 4 == 1 or i % 4 == 2) and 0.9 or -0.9
     local before = u
     u, lag = flight_control.law_lever_follow(u, lag, rate, dt, 0.4, false)
     if rate < 0.0 and u > before then rose = rose + 1 end
@@ -11427,6 +11430,25 @@ print(n.dbg_u_c_rate_want, n.stick_lead, n.stick_trim_pending, n.u_c_lag, n.t_p)
             assert abs(lead + 0.05 * math.exp(-0.05 / 3.0)) < 1e-9
             assert 0.0 < pending < 0.02
             assert lag == 0.0
+
+    def test_a_stick_the_lead_has_on_its_stop_does_not_wind_up_the_trim(self) -> None:
+        """The anti-windup estimate counts the lead: with it holding the stick fully forward and
+        the nose over its target, the trim stays where it is (without the lead it goes on
+        forward)."""
+        lines = _run(f"""
+local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
+local measured = {_measured(h_m=300.0, asl_m=300.0, ias_mps=250.0 / 3.6, v_t_mps=250.0 / 3.6)}
+measured.lambda = 1.0
+measured.collective_enabled = false
+local st = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.3 }}, nil, PROFILE)
+measured.pitch_deg = 3.0
+for _, lead in ipairs({{ 0.0, -1.0 }}) do
+    st.stick_lead = lead
+    print(flight_control.law_update(st, 0.05, measured, LIMITS, PROFILE).t_p - st.t_p)
+end
+""")
+        assert float(lines[0]) < 0.0
+        assert float(lines[1]) == 0.0
 
     def test_the_lead_is_bounded_by_the_lever_travel(self) -> None:
         """Raises and lowerings in turn for a minute: never past 0.16 x 2.0."""
