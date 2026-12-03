@@ -368,6 +368,9 @@ local SINK_WALL_MAX_G = 0.3
 -- gain Petrovich flies with), same posture as `GRAVITY_MPS2` above.
 local PEDAL_SPEED_GLITCH_MPS2 = 10.0
 
+-- BL-B150 Stage 1: lever travel stop to stop, in `u_c` units (-1..+1).
+local LEVER_TRAVEL = 2.0
+
 -- Rotor-RPM-floor/retreating-blade-stall margins and the pedal-bias
 -- gains (`K_BREAK_PEDAL_BIAS`/`K_TURN_COORD_PEDAL`) -- **moved to
 -- `flight_profile.lua`** (LV-0, same move as the block above; the RPM-
@@ -872,6 +875,84 @@ local function law_pedal_feedforward_rate(u_c_rate, lambda, dv_m_kmh_dt, collect
     return rate
 end
 
+-- BL-B150 Stage 1 (`plans/flight-lift-vector/plan.md`, "The lever is
+-- countered, in all flight"): the stick counter at `ias_kmh`, per 1.0 of
+-- lever raised, from the profile's table -- linear between knots, flat
+-- outside. Returns the part that stays, the part that fades, and the
+-- largest of each over the whole table (the bounds on the two states they
+-- feed, times the lever's travel). A non-finite speed or table entry gives
+-- 0 ("missing"), never a plausible default. Pure.
+local function law_stick_counter(ias_kmh, profile)
+    local kmh, total, stay = profile.stick_counter_kmh, profile.stick_counter_total,
+        profile.stick_counter_stay
+    local k_stay, k_fade, max_stay, max_fade = 0.0, 0.0, 0.0, 0.0
+    if type(kmh) ~= "table" or type(total) ~= "table" or type(stay) ~= "table" then
+        return k_stay, k_fade, max_stay, max_fade
+    end
+    local prev_kmh, prev_stay, prev_fade = nil, nil, nil
+    local found = not law_is_finite(ias_kmh)
+    for i = 1, #kmh do
+        local knot, knot_stay = kmh[i], math.max(law_profile_num(stay[i], 0.0), 0.0)
+        if not law_is_finite(knot) then
+            return 0.0, 0.0, 0.0, 0.0
+        end
+        local knot_fade = math.max(law_profile_num(total[i], 0.0) - knot_stay, 0.0)
+        max_stay, max_fade = math.max(max_stay, knot_stay), math.max(max_fade, knot_fade)
+        if not found then
+            -- Past the last knot these keep its values (flat).
+            k_stay, k_fade = knot_stay, knot_fade
+            if ias_kmh <= knot then
+                found = true
+                if prev_kmh ~= nil and knot > prev_kmh then
+                    local frac = (ias_kmh - prev_kmh) / (knot - prev_kmh)
+                    k_stay = prev_stay + frac * (knot_stay - prev_stay)
+                    k_fade = prev_fade + frac * (knot_fade - prev_fade)
+                end
+            end
+        end
+        prev_kmh, prev_stay, prev_fade = knot, knot_stay, knot_fade
+    end
+    return k_stay, k_fade, max_stay, max_fade
+end
+
+-- BL-B150 Stage 1: the lag, s, the lever follows a raise through at
+-- `ias_kmh`. 0 for a non-finite speed. Pure.
+local function law_raise_lag_s(ias_kmh, profile)
+    local lag_s = law_profile_num(profile.collective_raise_smooth_s, 0.0)
+    local zero = law_profile_num(profile.collective_raise_smooth_zero_kmh, 0.0)
+    local full = law_profile_num(profile.collective_raise_smooth_full_kmh, 0.0)
+    if not law_is_finite(ias_kmh) or lag_s <= 0.0 or full <= zero then
+        return 0.0
+    end
+    return lag_s * law_clamp((ias_kmh - zero) / (full - zero), 0.0, 1.0)
+end
+
+-- BL-B150 Stage 1: one step of the lever behind the rate the law asked for
+-- (`rate`, after every guard). `lag` is the lever travel asked for and not
+-- yet made (>= 0). A raise goes in through `lag_s`; a lowering first takes
+-- off what is still owed and then moves the lever at once, so no travel is
+-- made up or lost whatever the sign of the steps (dropping the owed part on
+-- a lowering would make every reversal a net lowering). While a rank-1 guard
+-- holds the lever (`no_raise`) the owed part is dropped. Returns the new
+-- lever and the new owed travel. Pure.
+local function law_lever_follow(u_c, lag, rate, dt, lag_s, no_raise)
+    if not law_is_finite(rate) or lag_s <= 0.0 then
+        return law_clamp(u_c + rate * dt, -1.0, 1.0), 0.0
+    end
+    if no_raise then
+        lag = 0.0
+    end
+    local want = law_clamp(u_c + lag + rate * dt, -1.0, 1.0)
+    if want <= u_c then
+        return want, 0.0
+    end
+    if rate < 0.0 then
+        return u_c, want - u_c
+    end
+    local lever = u_c + (want - u_c) * (1.0 - math.exp(-dt / lag_s))
+    return lever, want - lever
+end
+
 --[[ `law_apply_goal(state, goal, limits, profile)` -- Decision 21/the
 plan's "Wire" section's own one-shot goal application, called once when
 a `goal` command is applied or a take/unpark-take happens (never
@@ -1270,6 +1351,11 @@ local function law_init_at_take(measured, limits, command, seed, profile)
         t_y = command.pedals - t_y_p_at_take - yaw_damp_at_take,
         u_c = command.collective,
         u_c_i = command.collective - u_c_ff_at_take,
+        -- BL-B150 Stage 1, Co-moving: nothing owed to the stick or the
+        -- lever at take, so the take stays bit-exact.
+        stick_lead = 0.0,
+        stick_trim_pending = 0.0,
+        u_c_lag = 0.0,
         measured_v_t_mps = measured.v_t_mps,
         -- LV-2 rework (2026-11-28), section D, Co-moving Fields.
         measured_ias_kmh = ias_kmh_at_take,
@@ -3260,7 +3346,13 @@ local function law_update(state, dt, measured, limits, profile)
     -- snapshotted at roll-in, shaped by `s_turn` (not `break_release`)
     -- so it ramps in with the roll-in and comes back out with the
     -- roll-out, never with the mid-turn bank/height swings.
-    local u_c_hold = state.u_c
+    --
+    -- BL-B150 Stage 1: `u_c_want` is where the law has the lever going --
+    -- the lever plus the raise it still owes (`law_lever_follow`). Everything
+    -- below that asks for a lever POSITION measures from it, so a lagged
+    -- raise is neither asked for twice nor taken for a shortage.
+    local u_c_want = state.u_c + (state.u_c_lag or 0.0)
+    local u_c_hold = u_c_want
     if is_break and state.break_entry_u_c ~= nil then
         u_c_hold = law_clamp(state.break_entry_u_c - break_drop * s_turn, -1.0, 1.0)
     end
@@ -3364,7 +3456,7 @@ local function law_update(state, dt, measured, limits, profile)
     -- `w_hold = 1`.
     local u_c_candidate_ordinary = u_c_ff_total + state.u_c_i + c_dot_nominal * dt + delta_u_c_vff
     local u_c_candidate = w_hold * u_c_hold + (1.0 - w_hold) * u_c_candidate_ordinary
-    local u_c_rate_nominal = (u_c_candidate - state.u_c) / dt
+    local u_c_rate_nominal = (u_c_candidate - u_c_want) / dt
     -- Sortie 14 fix 3a (`debug-2026-12-01-s14.md`, observation 3): while the hold has weight
     -- the collective never falls faster than `collective_ff_rate_max_per_s` (0.8 /s, the
     -- fastest feed-forward lever movement the profile names; the pilot's fastest measured
@@ -3410,11 +3502,11 @@ local function law_update(state, dt, measured, limits, profile)
     -- step lands on it exactly.
     next_state.dbg_uc_floor = false
     if routine_vertical and u_c_rate < 0.0 then
-        if sink_wall_excess > 0.0 or state.u_c <= uc_floor then
+        if sink_wall_excess > 0.0 or u_c_want <= uc_floor then
             u_c_rate = 0.0
             next_state.dbg_uc_floor = true
-        elseif uc_floor > -1.0 and state.u_c + u_c_rate * dt < uc_floor then
-            u_c_rate = (uc_floor - state.u_c) / dt
+        elseif uc_floor > -1.0 and u_c_want + u_c_rate * dt < uc_floor then
+            u_c_rate = (uc_floor - u_c_want) / dt
             next_state.dbg_uc_floor = true
         end
     end
@@ -3422,8 +3514,17 @@ local function law_update(state, dt, measured, limits, profile)
     -- every rank-1 guard below still acts on it, and only those count as
     -- a shortfall.
     if cal_u_c ~= nil then
-        u_c_rate_nominal = law_clamp((cal_u_c - state.u_c) / dt, -CAL_RATE_PER_S, CAL_RATE_PER_S)
+        u_c_rate_nominal = law_clamp((cal_u_c - u_c_want) / dt, -CAL_RATE_PER_S, CAL_RATE_PER_S)
         u_c_rate = u_c_rate_nominal
+    end
+    -- BL-B150 Stage 1: at speed the lever never falls faster than the
+    -- fastest feed-forward move (fix 3a above, made general). Before the
+    -- rank-1 guards, which are not bound by it. A non-finite speed: no bound.
+    if law_is_finite(ias_kmh)
+        and ias_kmh >= law_profile_num(profile.collective_lower_bound_kmh, math.huge)
+        and u_c_rate < -profile.collective_ff_rate_max_per_s
+    then
+        u_c_rate = -profile.collective_ff_rate_max_per_s
     end
     -- Rotor-RPM warning (2026-11-25, user, verbatim: "The Mi-24 has an
     -- audio warning when rotor RPM drops to near the limit... that is
@@ -3504,16 +3605,28 @@ local function law_update(state, dt, measured, limits, profile)
     end
     -- Section H (anti-windup): stop integrating in the direction that
     -- pushes `u_c` further into saturation.
-    if (state.u_c >= 1.0 and u_c_rate > 0.0) or (state.u_c <= -1.0 and u_c_rate < 0.0) then
+    if (u_c_want >= 1.0 and u_c_rate > 0.0) or (u_c_want <= -1.0 and u_c_rate < 0.0) then
         if u_c_rate > 0.0 then
             next_state.dbg_shortfall_src = next_state.dbg_shortfall_src + 8
         end
         u_c_rate = 0.0
     end
-    -- Debug-2026-11-24 -- diagnostic-only, same posture as `dbg_r_d`
-    -- above: the collective-to-pedal torque feed-forward's own driving
-    -- term, never persisted before this pass.
-    next_state.dbg_u_c_rate = u_c_rate
+    -- BL-B150 Stage 1: `u_c_rate` is what the law asks of the lever, after
+    -- every guard -- the shortfall and the stick counter read it. The lever
+    -- itself follows a raise through a short lag; `lever_rate` is how it
+    -- actually moves, read by the pedals and the trace's `u_c_rate`. Off
+    -- (lag 0) the two are the same number.
+    local lag_s = law_raise_lag_s(ias_kmh, profile)
+    next_state.u_c, next_state.u_c_lag = law_lever_follow(
+        state.u_c, state.u_c_lag or 0.0, u_c_rate, dt, lag_s,
+        blade_stall_limited or measured.rotor_rpm_pct < profile.rotor_rpm_warning_pct)
+    local lever_rate = u_c_rate
+    if lag_s > 0.0 and law_is_finite(u_c_rate) then
+        lever_rate = (next_state.u_c - state.u_c) / dt
+    end
+    next_state.dbg_u_c_rate = lever_rate
+    next_state.dbg_u_c_rate_want = u_c_rate
+    next_state.dbg_u_c_lag_s = lag_s
     -- Section G: how much of the nominal collective rate the envelope
     -- would not allow this frame -- the shortfall the ordinary chain
     -- hands down to speed, then turn rate. Height gives last, by
@@ -3635,7 +3748,6 @@ local function law_update(state, dt, measured, limits, profile)
     -- BE6 amendment -- diagnostic-only, added beyond the plan's own
     -- text, same posture as `dbg_break_release` above.
     next_state.dbg_recovery_phi_scale = recovery_phi_scale
-    next_state.u_c = law_clamp(state.u_c + u_c_rate * dt, -1.0, 1.0)
     -- The integrator's own share of the (possibly capped) combined
     -- output -- backed out of the clamped `u_c`, not re-derived from
     -- `c_dot_nominal`, so a clamp at +-1 (rather than a guard cap) is
@@ -3644,7 +3756,9 @@ local function law_update(state, dt, measured, limits, profile)
     -- give nudge), not `u_c_ff` alone, so the speed-give nudge is never
     -- double-counted: it is a value recomputed fresh every frame, like
     -- `u_c_ff` itself, never something for `u_c_i` to carry forward.
-    next_state.u_c_i = next_state.u_c - u_c_ff_total
+    -- The raise still owed counts as made (BL-B150 Stage 1): it is on its
+    -- way, and is not for the integrator to ask for again.
+    next_state.u_c_i = next_state.u_c + next_state.u_c_lag - u_c_ff_total
 
     -- Section D: lift-vector direction -- a feed-forward nudge (scaled
     -- down by `phi_scale` when turn rate is giving, G) plus a slow trim
@@ -3760,7 +3874,7 @@ local function law_update(state, dt, measured, limits, profile)
     -- the new check only ever freezes earlier, never later.
     local theta_rate_for_windup = measured.theta_dot_deg_s or measured.q_deg_s
     local u_pitch_est = state.t_p + profile.k_theta * (next_state.theta_d - measured.pitch_deg)
-        - profile.k_q * theta_rate_for_windup
+        - profile.k_q * theta_rate_for_windup + (state.stick_lead or 0.0)
     -- Sortie 12 design batch, item 3 (cause C): the stick trim integrates
     -- a nose error clamped to `pitch_i_err_clamp_deg`; the proportional
     -- term in `law_outputs` still sees all of it. Not applied to `t_r`
@@ -3769,57 +3883,54 @@ local function law_update(state, dt, measured, limits, profile)
         next_state.theta_d - measured.pitch_deg,
         -law_profile_num(profile.pitch_i_err_clamp_deg, 3.0),
         law_profile_num(profile.pitch_i_err_clamp_deg, 3.0))
-    -- "Fly it like the pilot" (2026-11-30), section B -- "whenever the
-    -- collective moves at speed, move stick with it" (law-domain pitch
-    -- positive = aft, collective up -> stick forward). `k_stick(IAS)`
-    -- is 0 at/below `stick_coupling_zero_kmh`, reaches `k_stick_from_
-    -- collective` at `stick_coupling_ref_kmh`, and the schedule's own
-    -- linear extrapolation is capped at `stick_coupling_max_scale`
-    -- (280 km/h, so also every speed between). A non-finite `ias_kmh`
-    -- gives coefficient 0 (the "missing" path), never a plausible
-    -- default. Added BEFORE the anti-windup check below, so a saturated
-    -- stick does not wind up this term.
-    if measured.collective_enabled then
-        local k_stick = 0.0
-        if law_is_finite(ias_kmh) and profile.stick_coupling_ref_kmh > profile.stick_coupling_zero_kmh then
-            k_stick = profile.k_stick_from_collective * law_clamp(
-                (ias_kmh - profile.stick_coupling_zero_kmh)
-                    / (profile.stick_coupling_ref_kmh - profile.stick_coupling_zero_kmh),
-                0.0, profile.stick_coupling_max_scale)
-        end
-        -- Sane values, always: `0 * NaN` is NaN, not 0 -- a non-finite
-        -- `u_c_rate` (from an upstream non-finite reading, never this
-        -- term's own doing) must not leak through even when `k_stick`
-        -- itself is exactly 0.
-        local stick_ff_rate = 0.0
-        if law_is_finite(u_c_rate) then
-            stick_ff_rate = -k_stick * u_c_rate
-        end
-        -- Sortie 12 design batch, item 3: never push the nose AWAY from
-        -- its target by more than `stick_ff_oppose_err_deg` (pitch error
-        -- positive = nose must come up = aft stick positive). The dropped
-        -- step is not made up later; the attitude trim covers it.
-        next_state.dbg_stick_ff_dropped = false
-        if stick_ff_rate * (next_state.theta_d - measured.pitch_deg) < 0.0
-            and math.abs(next_state.theta_d - measured.pitch_deg)
-                > law_profile_num(profile.stick_ff_oppose_err_deg, 2.0)
-        then
-            stick_ff_rate = 0.0
-            next_state.dbg_stick_ff_dropped = true
-        end
-        d_t_p = d_t_p + stick_ff_rate
-        next_state.dbg_stick_ff_rate = stick_ff_rate
-    else
-        next_state.dbg_stick_ff_rate = 0.0
-        next_state.dbg_stick_ff_dropped = false
+    -- BL-B150 Stage 1: the lever is countered with stick, in all flight
+    -- (law-domain pitch positive = aft; lever up -> stick forward), sized by
+    -- speed (`law_stick_counter`) and keyed to the rate the law ASKS of the
+    -- lever, so the stick leads it. A raise puts its lasting part into the
+    -- trim here and the rest into `stick_lead` (added in `law_outputs`, fades
+    -- by itself). A lowering puts no stick in with the lever, either way:
+    -- what its first seconds do to the nose depends on the state it starts
+    -- from. Its lasting trim waits in `stick_trim_pending` while the lever is
+    -- being lowered, then comes in over `stick_lead_fade_s`. A non-finite
+    -- rate adds nothing.
+    local k_stay, k_fade, max_stay, max_fade = law_stick_counter(ias_kmh, profile)
+    local lead_fade_s = law_profile_num(profile.stick_lead_fade_s, 0.0)
+    local lead_keep = lead_fade_s > 0.0 and math.exp(-dt / lead_fade_s) or 0.0
+    local counter_rate = 0.0
+    if measured.collective_enabled and law_is_finite(u_c_rate) then
+        counter_rate = u_c_rate
     end
+    local stick_lead = (state.stick_lead or 0.0) * lead_keep
+    local trim_pending = state.stick_trim_pending or 0.0
+    local trim_give = 0.0
+    local stick_ff_rate = 0.0
+    if counter_rate < 0.0 then
+        trim_pending = math.min(
+            trim_pending - k_stay * counter_rate * dt, LEVER_TRAVEL * max_stay)
+    else
+        trim_give = trim_pending * (1.0 - lead_keep)
+        stick_ff_rate = trim_give / dt - k_stay * counter_rate
+        if lead_fade_s > 0.0 then
+            stick_lead = stick_lead - k_fade * counter_rate * dt
+        end
+    end
+    next_state.stick_lead = law_clamp(stick_lead, -LEVER_TRAVEL * max_fade, 0.0)
+    next_state.dbg_stick_ff_rate = stick_ff_rate
+    next_state.dbg_k_stick_stay = k_stay
+    next_state.dbg_k_stick_fade = k_fade
+    -- Before the anti-windup check, so a saturated stick does not wind this
+    -- term up.
+    d_t_p = d_t_p + stick_ff_rate
     if (state.t_p >= 1.0 and d_t_p > 0.0) or (state.t_p <= -1.0 and d_t_p < 0.0)
         or (u_pitch_est >= 1.0 and d_t_p > 0.0) or (u_pitch_est <= -1.0 and d_t_p < 0.0)
     then
         next_state.t_p = state.t_p
+        -- Not taken by the trim: still owed.
+        trim_give = 0.0
     else
         next_state.t_p = law_clamp(state.t_p + d_t_p * dt, -1.0, 1.0)
     end
+    next_state.stick_trim_pending = trim_pending - trim_give
     local phi_rate_for_windup = measured.phi_dot_deg_s or measured.p_deg_s
     local u_roll_est = state.t_r + profile.k_phi * (next_state.phi_d - measured.bank_deg)
         - profile.k_p * phi_rate_for_windup
@@ -3901,7 +4012,7 @@ local function law_update(state, dt, measured, limits, profile)
     -- this site and the `pedal_hover_ref` nudge below, so the two can
     -- never drift apart.
     local pedal_ff_rate = law_pedal_feedforward_rate(
-        u_c_rate, lambda, dv_m_kmh_dt, measured.collective_enabled, profile, state.u_c, dt)
+        lever_rate, lambda, dv_m_kmh_dt, measured.collective_enabled, profile, state.u_c, dt)
     d_t_y = d_t_y + pedal_ff_rate
     next_state.dbg_ped_ff = pedal_ff_rate * dt
     if law_is_finite(dv_m_kmh_dt) and dv_m_kmh_dt < 0.0
@@ -4098,8 +4209,9 @@ local function law_outputs(state, measured, profile)
     local lambda = measured.lambda or 1.0
     local theta_rate = measured.theta_dot_deg_s or measured.q_deg_s
     local phi_rate = measured.phi_dot_deg_s or measured.p_deg_s
+    -- BL-B150 Stage 1: the fading lead of a lever raise, 0 at take.
     local u_pitch = state.t_p + profile.k_theta * (state.theta_d - measured.pitch_deg)
-        - profile.k_q * theta_rate
+        - profile.k_q * theta_rate + (state.stick_lead or 0.0)
     local u_roll = state.t_r + profile.k_phi * (state.phi_d - measured.bank_deg)
         - profile.k_p * phi_rate
     -- LV-1 amendment, section D (Q5) -- the proportional ball term,
@@ -5201,14 +5313,19 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         .. "ped_ball_p=%s ped_ball_i=%s ped_ff=%s ped_yaw_damp=%s "
         .. "routine_v=%s w_target=%s power_limited=%s accel_scale=%s "
         .. "sink_wall=%s uc_floor=%s "
-        .. "stick_ff_dropped=%s speed_i_rate=%s speed_i_frozen=%s "
+        .. "speed_i_rate=%s speed_i_frozen=%s "
         .. "tf_mode=%s tf_offset=%s "
         -- Testing aid U40(b), appended at the END: the calibration's phase
         -- and the collective trim it stepped from (nil unless armed).
         .. "cal_phase=%s cal_trim=%s "
         -- Sortie 14 design pass, item 1, appended at the END: the ground's rise rate the
         -- routine early climb flies (`terrain_routine=` above reads it as `w_tf > 0`).
-        .. "w_tf=%s",
+        .. "w_tf=%s "
+        -- BL-B150 Stage 1, appended at the END: the three states, the two
+        -- stick coefficients and the raise lag in use, and the lever rate
+        -- the law asked for (`u_c_rate=` above is how the lever moved).
+        .. "stick_lead=%s stick_trim_pending=%s u_c_lag=%s "
+        .. "k_stick_stay=%s k_stick_fade=%s u_c_lag_s=%s u_c_rate_want=%s",
         t, est.v.n, est.v.u, est.v.e, est.a.f, est.a.r, est.a.u, est.v_g, est.v_g_f, est.v_g_r,
         est.euler.phi_dot, est.euler.theta_dot, est.euler.psi_dot, est.ball, est.lambda,
         tostring(raw.vec_n), tostring(raw.vec_u), tostring(raw.vec_e),
@@ -5260,11 +5377,13 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         tostring(l.dbg_routine_v), tostring(l.dbg_w_target), tostring(l.dbg_power_limited),
         tostring(l.dbg_accel_scale),
         tostring(l.dbg_sink_wall), tostring(l.dbg_uc_floor),
-        tostring(l.dbg_stick_ff_dropped), tostring(l.dbg_speed_i_rate),
-        tostring(l.dbg_speed_i_frozen),
+        tostring(l.dbg_speed_i_rate), tostring(l.dbg_speed_i_frozen),
         tostring(l.tf_mode), tostring(l.tf_offset),
         tostring(l.cal_phase), tostring(l.cal_trim),
-        tostring(l.w_tf))
+        tostring(l.w_tf),
+        tostring(l.stick_lead), tostring(l.stick_trim_pending), tostring(l.u_c_lag),
+        tostring(l.dbg_k_stick_stay), tostring(l.dbg_k_stick_fade),
+        tostring(l.dbg_u_c_lag_s), tostring(l.dbg_u_c_rate_want))
 end
 
 -- Runs one estimator step (plan, section A). `raw` is `read_estimator_
@@ -6761,6 +6880,10 @@ M.law_routine_rate_band = law_routine_rate_band
 M.law_routine_sink_cap = law_routine_sink_cap
 M.law_power_balance = law_power_balance
 M.law_speed_trim_rate = law_speed_trim_rate
+-- BL-B150 Stage 1 -- pure helpers, exported for direct tests.
+M.law_stick_counter = law_stick_counter
+M.law_raise_lag_s = law_raise_lag_s
+M.law_lever_follow = law_lever_follow
 -- Sortie 14 design pass, item 1 -- pure helper, exported for direct tests.
 M.law_terrain_rise_rate = law_terrain_rise_rate
 

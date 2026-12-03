@@ -18,5 +18,5 @@ written. The goal check is the cheapest point to catch that.
 `main` now. Also: body-layer's harness measures same-group re-sightings through the gate, but in
 flight a same group within `OBJECT_ID_MEMORY_S` (~600 s) resolves through object continuity. So
 gate-path traffic in flight is mostly new groups plus long-gap re-sightings, and a broad "is this
-the same group?" trigger costs less in flight than the harness suggests. Unconfirmed by the user as
-of writing; see `plans/expected-area-look/alignment.md` Q1.
+the same group?" trigger costs less in flight than the harness suggests. Answered 2026-11-10: all
+questions *"as recommended"* (`plans/expected-area-look/alignment.md`, "Questions for the user").

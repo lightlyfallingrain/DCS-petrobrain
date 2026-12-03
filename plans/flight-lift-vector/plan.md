@@ -5250,6 +5250,10 @@ change.
 
 ### A. Set-and-hold break collective (item 1)
 
+> **REVISED 2026-12-03** ("BL-B150 — fast breaks", Stage 3, below): set-and-hold stays. The fixed
+> 100 m budget (Decision 29, U32) becomes one third of the entry height with a firm 100 m ground
+> clearance; the release fade and the sink-driven bank ease are replaced.
+
 The user, verbatim (`explore-notes.md`, "Break-turn answers and combat speed"): *"when I fly I
 lower it, leave it and then bring back when leveling off. If need be, I may raise it during the
 break turn to avoid sinking too much, but I don't oscillate it."* and *"200-250 km/h range is
@@ -5339,6 +5343,10 @@ normal in combat flight."* (The main loop's addendum `d0f716cb` carried these; f
   restore still completes, or reports that it does not.
 
 ### B. Collective → stick and pedal feed-forward (item 2)
+
+> **REVISED 2026-12-03** ("BL-B150 — fast breaks", Stages 1 and 6, below): the stick term is
+> rebuilt from the reference flights (not zero below 120 km/h, lowering treated separately, the
+> stick leads the lever), and "Roll: not built" is built as Stage 6. The pedal term stands.
 
 - **Pedal: one forward-flight coefficient, blended to hover by `λ`.** `k_ped(λ) = λ ×
   k_pedal_from_collective_rate_fast + (1 − λ) × k_pedal_from_collective_rate`, with
@@ -6309,6 +6317,10 @@ reaching derired values."*
 
 ### 3. Pitch on deceleration (cause C)
 
+> **REVISED 2026-12-03** ("BL-B150 — fast breaks", Stage 1, below): the drop rule
+> (`stick_ff_oppose_err_deg`) and the `k_stick_from_collective` schedule are removed. The stick
+> counter becomes a speed table with a part that stays and a part that fades.
+
 User: 250 → 150, *"initial pitch up is too strong"*; 150 → 250, *"OK"*.
 
 - **Conditional integration on `t_p`.** `d_t_p = k_theta_i × clamp(theta_d − pitch,
@@ -7071,6 +7083,10 @@ again.
 
 ### Item 3 — break hold against floor protection (3c)
 
+> **REVISED 2026-12-03** ("BL-B150 — fast breaks", Stages 2 and 3, below): U50's one-way window
+> stays, but a rank-1 nose guard may lower through it, and the height-lost budget is no longer a
+> protective line (the eased bank now stays eased, so there is no second raise for it to hold).
+
 **Mechanism.** Floor protection in a break raises the collective, releases, and the hold then wants
 its own lower value back. The one-way window blocks that only between the roll-in peak and the
 start of the roll-out. After that the collective is lowered at 0.8 /s (fix 3a) while the aircraft
@@ -7522,4 +7538,1025 @@ that height (top 137-155 m). It also found U50's accepted 67.5 m does not reprod
   user chose *"A"*: fly it as built and watch it on the card. The strict xfail at 55 m stays as
   the record; if DCS shows more than 55 m after a floor catch, a gradual hand-back is the next
   design item.
+
+  > **U52 superseded 2026-12-03** ("BL-B150 — fast breaks", below): the fixed 100 m budget it was
+  > measured against is replaced by one third of the entry height and a 100 m ground clearance.
+  > The 77-82 m figure is re-measured in that amendment's Stage 3. U51 stands and gains a speed
+  > twin (Stage 5 there).
+
+## BL-B150 — fast breaks: pitch-up at speed (2026-12-03)
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
+game. The Mi-24P, its controls and its flight law are simulated; nothing here touches real hardware.
+
+Plan only. Branch `fix/bl-b150-fast-break`. Inputs, in order of authority: `explore-notes.md` from
+"BL-B150 explore — fast breaks (2026-12-03)" to its end (**EN**; the user's words are the
+specification, later sections win); `alignment.md`, "Goal check — 2026-12-03 — BL-B150" (**GC**:
+FB1–FB15, findings 1–7); `reference-flight-2026-12-03.md` (**RF**);
+`debug-2026-12-03-fast-break.md` (**DBG**, shapes A–G, G dropped); `BL-B150.md`, `BL-B146.md`.
+Folds in `[[BL-B146]]` (the right-break wobble).
+
+Words used below: **lever** = collective; **stick** = pitch cyclic unless "roll stick"; control
+units are −1..+1 as logged (full lever travel is 2.0); **allowance** = the height a break may
+spend; **firm line** = the 100 m ground clearance.
+
+### Goal
+
+A break called at 200–280 km/h that the pilot does not have to watch: speed kept or gained, height
+spent inside one third of the entry height, 100 m kept over real ground, no pitch-up, no plunge,
+no oscillation; and every collective move in all flight countered by stick (and pedal, and roll).
+
+### Value against effort (step 1a)
+
+A controllability defect in the pilot's normal combat band, so the core is not optional. Two parts
+are the least value for their cost and are staged so they can be dropped without touching the
+rest: the collective-to-roll counter (Stage 6; the user called it an improvement, not a cause) and
+the curved terrain grid (Stage 4; it is the only honest answer to "ahead on the curved path", but
+it only matters over rising ground in a turn). Nothing else here is new machinery where an
+existing mechanism could be changed: eight profile constants and one wire limit are removed, and
+the break keeps its set-and-hold lever, its one-way window and its release fraction.
+
+### What reading the code turned up (step 3a)
+
+Read at `b0b46960`: `flight_control.lua` (`law_apply_goal`, `law_init_at_take`,
+`law_heading_shaper`, `law_altitude_shaper`, `law_speed_shaper`, `law_update`, `law_outputs`, the
+settle write-back in `run_active_frame`), `flight_profile.lua`, `flight_desired.lua`
+(`reseed_from_measured`, `write_internal`), body-layer `belief/flight_control.py`,
+`belief/terrain_ahead.py`. Graph and memory were queried first (`gq.sh`, `memory-search.py`); the
+memories that shaped this plan are named where used.
+
+Existing constants that govern the same things (the grep the role requires):
+
+| concept | existing constant (value) | what this plan does with it |
+|---|---|---|
+| stick with the lever | `k_stick_from_collective` 0.1, `stick_coupling_zero_kmh` 120, `_ref_kmh` 210, `_max_scale` 1.33 | **removed**, replaced by one table (Stage 1) |
+| drop rule | `stick_ff_oppose_err_deg` 2.0 | **removed** (Stage 1) |
+| pedal with the lever | `k_pedal_from_collective_rate` 0.6, `_fast` 0.35, `_fast_up` 0.6, knee 0 | unchanged |
+| fastest feed-forward lever move | `collective_ff_rate_max_per_s` 0.8 | reused as the lowering bound (Stage 1) |
+| break budget | wire `break_max_height_loss_m` 100 (`BREAK_MAX_HEIGHT_LOSS_M`, body-layer tunable) | **removed**, replaced by a fraction and a clearance (Stage 3) |
+| break release fade | `break_height_give_band_m` 30, `break_recovery_lead_s` 4.0 | **removed**, replaced by a stopping distance (Stage 3) |
+| sink-driven bank ease | `k_phi_recovery_ease` 0.1, floored at `max_turn_bank_deg / break_max_bank_deg` (20°) | **removed**, replaced by a latched cap (Stage 3) |
+| shortage bank ease | `k_phi_give` 4.0, `speed_give_capacity` 0.05, `phi_ff_min_scale` 0.3 | kept; floor 0 under the firm line in a break |
+| break bank | `break_max_bank_deg` 40 | unchanged (entry bank stays 40°, EN assumption) |
+| routine vertical authority | `alt_accel_cap_mps2` 1.0, `alt_accel_cap_fast_mps2` 2.0 from 200 km/h | reused to size the gentle arrest |
+| protective authority | `protective_accel_cap_mps2` 5.0, `protective_w_cap_mps` 12 | unchanged, real ground only in a break |
+| floor dip | `floor_dip_tolerance_frac` 0.05 (U48; a break was excluded) | now also applied to the firm line in a break |
+| nose limits | `theta_min_deg` −15, `theta_max_deg` +15 | unchanged outside a break; a break gets its own lower bound |
+| pitch loop | `k_theta` 0.03, `k_q` 0.01, `pitch_i_err_clamp_deg` 3.0 | gains unchanged; a nose-up rate bound added (Stage 2) |
+| speed give | `speed_give_max_delta_kmh` 50, `speed_give_floor_kmh` 100, `k_theta_speed_give` 0.5 | kept; no longer applied in a break except under the firm line |
+| speed cap | wire `max_ias_kmh` 280 (`MAX_IAS_KMH`) | unchanged; applied at two more sites (Stage 5) |
+| blade stall | `RETREATING_BLADE_STALL_IAS_KMH` 335 − margin 20 | unchanged: no raise above 315 km/h |
+| jerk toward nose-up | `goal_jerk_nose_up_mps3` 1.5 (does not bind since U47) | unchanged |
+| terrain grid | `TERRAIN_LOOKAHEAD_M` 1000, `TERRAIN_STEP_M` 200, `TERRAIN_HALF_WIDTH_M` 200 | kept; rows follow the turn (Stage 4) |
+
+Facts the design rests on, each checked in the code:
+
+- **The break's protective line is the budget.** `floor_for_arrest = break_floor = max(F_eff,
+  entry − 100)`. Every fast-break raise in sortie 15 fired on it at 242–295 m over the ground.
+- **The eased bank returns** because `recovery_phi_scale` is recomputed from sink and release
+  every step. Nothing latches it.
+- **The speed loop fights the break** (GC finding 2): `speed_yields` includes `is_break`, and the
+  shaper pulls a gained speed back to the pre-break goal with nose-up.
+- **The break's end writes height to the law only** (`alt_goal_m = measured.h_m`, unconditional).
+  The settle write-back to `flight_desired` carries the heading and nothing else, so "descend 30"
+  steps from the pre-break height, and a height spoken mid-break is overwritten.
+- **A take with no speed spoken is uncapped** (`v_m_at_take`; `reseed_from_measured`).
+- **The pitch output is `t_p + k_theta × (theta_d − pitch) − k_q × theta_dot`**: 12° of nose below
+  target is +0.36 of aft stick. That is the "+0.2 aft at the start of a raise".
+- **The terrain grid is a straight box** ahead of the nose as it was at the poll (about 1 Hz), 1 km
+  by ±200 m. At 250 km/h and 40° of bank the turn radius is about 590 m, so the path leaves the box
+  about 480 m ahead (7 s), sooner once the 1–2 s relay delay has turned the nose 10–25°.
+- **Roll for the lever was planned and not built** (section B, 2026-11-30).
+
+### Affected Modules / Files
+
+- `aircraft-layer/dcs-export/Petrobrain/flight_control.lua` — the law: Stages 1, 2, 3, 5, 6; the
+  break-settle write-back and the take seed (Stage 5); trace fields.
+- `aircraft-layer/dcs-export/Petrobrain/flight_profile.lua` — constants added and removed (table
+  below).
+- `aircraft-layer/src/api/server.py` — bounds for the two new wire limits, the old one removed.
+- `aircraft-layer/tests/test_flight_control_law.py` — tests per stage.
+- `body-layer/src/belief/flight_control.py` — `BREAK_MAX_HEIGHT_LOSS_M` replaced by
+  `BREAK_HEIGHT_LOSS_FRAC` and `BREAK_GROUND_CLEARANCE_M` (`tuning.py`, with `lo`/`hi`);
+  `flight_control_limits()`.
+- `body-layer/src/belief/terrain_ahead.py`, `body-layer/src/body.py` — the grid follows the turn
+  (Stage 4).
+- `body-layer/config/defaults.toml` — regenerated; check the rendered file, not the `#:` comment.
+- `aircraft-layer/CLAUDE.md` (the `flight_control` paragraph), `body-layer/ROADMAP/BL-B150.md`,
+  `docs/acceptance/` (three cards) — documentation.
+- Not changed: `flight_desired.lua` (its `write_internal` already takes `alt_m` and `ias_kmh`), the
+  wire shape of `/command/flight`, speech, mode 2.
+
+### Design Overview (diagrams)
+
+**1. Who decides what in a break, and in which order.** A higher row always wins over a lower one.
+
+```mermaid
+flowchart TD
+  R1["1. Stay controllable<br/>nose not running away, stick off its stop,<br/>rotor, blade stall, pedal"]
+  R2["2. Real ground: 100 m<br/>under him and ahead on the turn"]
+  R3["3. Height allowance<br/>one third of entry height, gentle"]
+  R4["4. Speed kept<br/>200 or more when slow"]
+  R5["5. Turn rate"]
+  R1 --> R2 --> R3 --> R4 --> R5
+
+  R1 -.-> A1["lever stops rising, then eases down<br/>stick never asked to pull the nose up fast"]
+  R2 -.-> A2["bank to 30 first and kept<br/>then lever, smooth, countered<br/>not enough: bank to level"]
+  R3 -.-> A3["bank to 30 first and kept<br/>then lever with routine authority<br/>starts at stopping distance, not a wall"]
+  R4 -.-> A4["speed is a floor, not a target<br/>gain is never taken off with nose-up"]
+  R5 -.-> A5["40 deg bank while height remains"]
+```
+
+**2. A 250 km/h break from 300 m: today and planned.**
+
+```mermaid
+flowchart TB
+  subgraph TODAY["Today (sortie 15)"]
+    direction LR
+    T1["0 s roll-in<br/>bank 52<br/>lever down 0.55<br/>nose -6"] --> T2["4 s, 23 m lost<br/>protection fires<br/>lever +0.5, bank to 30"]
+    T2 --> T3["5 s release<br/>bank back to 48<br/>nose -12, sink 10"]
+    T3 --> T4["9 s fires again<br/>lever 0.3 to 1.0<br/>stick AFT +0.2"]
+    T4 --> T5["12 s<br/>nose +48<br/>speed 245 to 137"]
+    T5 --> T6["15 s break ends<br/>lever cut 1.5 per s<br/>nose -42, 70 m more lost"]
+  end
+  subgraph PLAN["Planned"]
+    direction LR
+    P1["0 s roll-in<br/>bank 40 to 48<br/>lever down 0.30 (today 0.55), held<br/>nose low, speed kept"] --> P2["5 to 7 s in<br/>allowance near<br/>bank eases to 30, stays"]
+    P2 --> P3["then lever up<br/>slow, stick forward first<br/>nose within a few deg"]
+    P3 --> P4["5 deg from the heading<br/>break ends, bank still 20 to 25<br/>lever back up, at most 0.8 per s down"]
+    P4 --> P5["from that step<br/>flies a height or speed spoken mid-break<br/>else holds what he has, speed max 280"]
+  end
+```
+
+**3. Who owns the speed goal.**
+
+```mermaid
+flowchart LR
+  B["BEFORE<br/>the pilot's spoken speed<br/>or the speed at take, max 280"] --> D["DURING THE BREAK<br/>a floor only:<br/>entry speed, or 200 if entry was slower<br/>from 200 up speed is not sought<br/>a gain that happens is kept, even past 280<br/>height wins when the allowance runs out"]
+  D --> E{"spoke a speed<br/>during the break?"}
+  E -- yes --> A1["AFTER<br/>the spoken speed, from the step the break ends<br/>(in the roll-out, bank still 20 to 25)"]
+  E -- no --> A2["AFTER<br/>the speed he has, max 280<br/>written where 'speed up' reads it"]
+  A2 --> O["above 280?<br/>slow return, 0.3 m/s2<br/>no nose-up pull, lever not cut"]
+```
+
+**4. What goes in with the lever.**
+
+```mermaid
+flowchart TD
+  I["Law wants to move the lever"] --> Q{"up or down?"}
+  Q -- up --> U1["stick forward at once, sized by speed<br/>part stays as new trim, part fades in 3 s"]
+  U1 --> U2["lever follows about 0.4 s behind at speed<br/>so the stick leads"]
+  U2 --> U3["right pedal with the lever, as today<br/>right roll stick about 1.5 s later"]
+  Q -- down --> D1["no stick with the lever<br/>from level flight the nose goes UP at 150+, from a climb it does not"]
+  D1 --> D2["lever falls at most 0.8 per s at 150+<br/>pitch loop holds the nose"]
+  D2 --> D3["small aft trim arrives over 3 s<br/>left pedal with the lever, left roll stick later"]
+```
+
+**5. The four-axis table: every cell.** "Loop" = no anticipating term; the axis's own loop corrects
+after the error shows, for the reason given.
+
+| moved ↓ / corrected → | pitch stick | roll stick | pedals | collective |
+|---|---|---|---|---|
+| **collective** | **anticipated, rebuilt** (Stage 1): by speed, lead plus trim; lowering separate | **anticipated, new** (Stage 6): 0.12 per 1.0, about 1.5 s late | **anticipated, unchanged**: 0.35 below lever 0, 0.6 above; RF's 0.21–0.37 sits at or under it, and pedals were not part of the defect (DBG §8) | n/a |
+| **pitch stick** | n/a | **loop**: aft rolls left 4–12 °/s per 1.0 from 100 km/h, right at 50; the law's stick moves are 0.1–0.3, so 1–4 °/s, and the sign flips with speed | **loop** (ball): yaw response "small" (RF); the speed-drop pedal term stays | **bounded, not anticipated**: aft stick at speed is G (3.3 G per 1.0 at 250), so the nose-up rate is bounded (Stage 2); the lift demand and speed nudge stay |
+| **roll stick** | **loop, watched**: right drops the nose 3–14 °/s per 1.0, left lifts it 1–9; direction-dependent, no trend with speed, one step per cell. Card compares the nose in the left and right roll-in (the BL-B146 asymmetry) | n/a | **anticipated, unchanged**: from turn rate (`k_turn_coord_pedal`) | **unchanged**: through the lift demand; held down in a break |
+| **pedals** | **loop**: under 5 °/s per 1.0 at 100–300 | **loop**: first opposite, reversed by 2–3 s; a fixed-sign term would be wrong (RF) | n/a | **unchanged**: only at the pedal limit, below 60 km/h (U42) |
+
+Nothing waits on a measurement before the build. Three sizes are first cuts that only the first
+build's own flight can check: the stick counter in a sinking raise at 245 km/h and above, the sign
+rule for lowering, and everything below 50 km/h.
+
+### Stage 1 — The lever is countered, in all flight (FB12; GC finding 6; shape C)
+
+User: *"changes in collective always need corrective adjustmens in cyclic pitch control (and
+pedals). The amount changes with speed."* and *"the axis effects are pretty much the same in banks
+and climb/descend, just affects the transtaled coordinate frame."* So: one size, by speed, on body
+axes, the same in a bank or a climb. No term for turning or climbing.
+
+**Raising.** Forward stick per 1.0 of lever raised, linear between knots, flat outside them:
+
+| IAS km/h | measured ratio (RF) | today | **total** | of which stays (trim) | of which fades (lead) |
+|---|---|---|---|---|---|
+| 0 | not measured | 0 | 0.05 | 0.03 | 0.02 |
+| 50 | 0.09 | 0 | 0.09 | 0.05 | 0.04 |
+| 100 | 0.10 | 0 | 0.10 | 0.06 | 0.04 |
+| 150 | 0.16 | 0.02 | 0.16 | 0.08 | 0.08 |
+| 200 | 0.22 | 0.08 | 0.22 | 0.10 | 0.12 |
+| 250 and above | 0.29 (0.25 at 300) | 0.12–0.13 | 0.29 | 0.13 | 0.16 |
+
+- **Measured:** the total at 50–250 (RF, "forward stick to cancel"). It is the ratio of two
+  hands-off steps at one instant, not a flown counter.
+- **First cut:** the 0 km/h row (nothing flown below 50; a small value, not a gate to zero); the
+  split between "stays" and "fades". The part that stays is today's flown value at 200 and above
+  (sortie 12 cut it from 0.3 to 0.1 after an 11° overshoot, and sortie 14's card passed with it)
+  and about half the measured ratio below. RF's trim slope says more could stay at 250–300 (0.23–
+  0.28) and is unclear at 150–200; the smaller figure is taken everywhere because the larger one
+  was the sortie 12 defect.
+- **One step per cell cannot support:** the dip at 300 (held flat at 0.29 instead); any lead time
+  other than at 250; the stay/fade split; a sinking raise at 245 km/h and above (DBG: nobody has
+  flown a prompt counter there).
+- **The part that stays** goes into the stick trim (`t_p`) as today: `−k_stay × lever rate`.
+- **The part that fades** is a new state, `stick_lead`: it takes `−k_fade × lever rate` and decays
+  with `stick_lead_fade_s` (3.0 s; first cut: sortie 12a's trim took a surplus out "within 4 s",
+  RF's kick develops over 1.5 s). It is added in `law_outputs`, not integrated into `t_p`, so it
+  leaves nothing for the trim to take out afterwards. Bounded by lever travel (at most 0.32).
+  It starts at 0, so the take stays bit-exact.
+
+**The lead: stick before the lever.** RF: at 250 the pilot's stick went forward 0.5–1 s before the
+lever (one speed, a few raises). The law knows its own intent one step before the lever moves, so
+the lead is made by holding the lever back, not by guessing ahead: the stick terms read the
+**intended** lever rate (after every guard), and the lever itself follows that rate through a
+short lag, `collective_raise_smooth_s` (0.4 s at 200 km/h and above, 0 at 100 and below, linear
+between; first cut, set under the measured 0.5–1 s because it also delays a protective raise:
+0.4 s at 13 m/s of sink is about 5 m). Raises only. A lowering, and every rank-1 ease, is not
+delayed (built: a lowering that arrives while a raise is still owed takes the owed part off first, at most about
+0.4 s, so the lever can hold still for that long on a reversal; the stick lead is unaffected). This is also the user's *"not in a fast jerk. Smooth fast so that I have time to counter
+the effects it causes."* The shortfall that drives the speed and bank give is computed before the
+lag, so the lag is never mistaken for a power shortage. Pedals read the lever as it actually
+moves (RF: the pilot's pedal moves with the lever, 0 to +0.5 s).
+
+**Lowering, treated separately.** RF: lowering from level flight pitches the nose **up** at 150
+and above (peak +2 / +5 / +8 °/s at 150 / 200 / 250, for 2–3 s), almost nothing at 100, slightly
+down at 50; lowering 0.36 at 226 km/h from a steep climb gave no nose-up. Today's term is the
+mirror of the raise, so it adds **aft** stick as the lever comes down, which at 150+ from level
+flight adds to the nose-up.
+
+- **No stick lead on a lowering, in either direction.** A mirror has the wrong sign from level
+  flight at 150+; a forward lead would be wrong from a climb. What decides the sign is not known
+  from one step per cell (angle of attack is the candidate; GC: *"the same law in a different
+  starting state gives both"*). The pitch loop holds the nose through the transient: +5 to +8 °/s
+  is inside what its rate term handles.
+- **The trim part still arrives, late.** The lasting trim is a static fact (less lever, a little
+  more aft stick; sortie 12: +0.05…+0.1 for 0.8 of lever). On a lowering it goes into `t_p` over
+  `stick_lead_fade_s`, after the transient, through one pending-trim state.
+- **The lever never falls faster than `collective_ff_rate_max_per_s` (0.8 /s) at 150 km/h and
+  above,** outside rank 1 (`collective_lower_bound_kmh` 150: where RF's nose-up starts). The RPM
+  ease, the nose guard (Stage 2) and the travel stop are not bound by it. This is shape F's
+  bounded lowering, made general: the break-end cut was 1.3–1.5 /s. The pilot's fastest measured
+  drop is 1.1 /s; routine flight rarely asks for more than 0.8 (the feed-forward follower is
+  already limited to it).
+- **Trigger to build a lowering lead:** a card row where the nose rises more than 5° on a
+  lowering with the build as above.
+
+**The drop rule goes** (`stick_ff_oppose_err_deg`). What it protected: sortie 12's 250 → 150
+deceleration, where a 0.3 permanent term pushed the nose and the trim then had to remove it. What
+replaces it: the permanent part stays at the size that fixed sortie 12; the larger part fades by
+itself; a lowering adds no aft stick with the lever. What it cost: in the break raises it removed
+47–84 % of the counter exactly when the nose was low and the lever was rising.
+
+**Removed:** `k_stick_from_collective`, `stick_coupling_ref_kmh`, `stick_coupling_zero_kmh`,
+`stick_coupling_max_scale`, `stick_ff_oppose_err_deg`, and the `stick_ff_dropped` trace field.
+
+**Non-finite:** a non-finite IAS gives both coefficients 0 and the lag 0 (the "missing" path; the
+loops still act). A non-finite lever rate adds nothing to any of the three states.
+
+**Tests** (`test_flight_control_law.py`; law-level where possible, since the toy plant has no
+angle of attack and cannot rank this defect: it is a sanity model, not tuned against):
+
+- *Fails today:* a raise at 250 km/h with the nose 6° under its target puts forward stick in from
+  the first step (today the drop rule zeroes it).
+- *Fails today:* the counter is not zero at 100, 50 and 0 km/h.
+- *Fails today:* a lowering from level at 200 km/h adds no aft stick in the first second.
+- *Fails today:* 0.2 s into a raise demand at 250, at least half the lead is in while the lever
+  has moved less than 40 % of the way.
+- *Fails today:* a non-rank-1 lowering at 250 km/h is at most 0.8 /s with the hold weight at 0.
+- 10 s after a raise, only the "stays" part remains; the pending trim after a lowering is
+  delivered in full; totals match the table at each knot and midway.
+- The RPM ease still lowers at once; the shortfall is unchanged by the lag.
+- Kept green: 250 → 150 and 150 → 250, the power-limited climb, the level-off, hover and
+  low-speed yaw tests, bit-exact at take. The `stick_term_is_zero_below_the_zero_breakpoint` test
+  is rewritten (its premise is removed); say so in the implementation notes.
+- Built 2026-12-03: the power-limited climb stays green only with the counter switched off in that test (no pitch
+  response to the lever in the toy plant), as do a few vertical tests; `review-bl-b150-s1.md` has the list and the
+  same tests with a coupled plant.
+- Non-finite IAS and lever rate.
+
+**Card A (branch `fix/bl-b150-fast-break`; air start; no break above 200 km/h on this card).**
+Re-fly rows GC finding 6 names, plus the new ones:
+
+| row | fly | shows |
+|---|---|---|
+| A1 | 250 → 150, then 150 → 250 (sortie 12 row) | no nose bob; first nose-up not "too strong" |
+| A2 | climb 300 m at 200 and level off; climb and speed change together (sortie 14 rows) | no new bob at the start or the level-off |
+| A3 | "altitude" steps up and down at 150, 200, 250, level | nose within about ±3° on a raise; on a lowering note the nose (trigger above) |
+| A4 | descent 300 m at 200 and level off | the lowering at the start and the raise at the end |
+| A5 | hover departure to 100, and 100 → hover | unchanged from the LV-3 card |
+| A6 | break left and right at 150 and 200 only | unchanged or calmer; not the fix yet |
+
+### Stage 2 — The nose comes first (rank 1; shapes D and E; FB1)
+
+Root `CLAUDE.md`: aircraft limits and controllability rank above any protective need. Two bounds,
+both in all flight, both silent in every flight that passed so far.
+
+**(a) The stick is never asked to pull the nose up fast at speed.** The pitch loop is a rate
+command in disguise: it asks for `k_theta / k_q` = 3 °/s per degree of error. The positive
+(nose-up) error it sees is clamped so the asked-for nose-up rate is at most
+`nose_up_rate_max_deg_s`: **6 °/s at 200 km/h and above**, 30 °/s (today's effective range) at 100
+and below, linear between. The trim integrator already has its own clamp. Nose-down authority is
+not touched: against a rising nose the stick still reaches full forward.
+
+- Why 6: DBG §2, every calm raise peaked at 9 °/s or less and every upset at 13 or more; RF, a
+  held aft step at 250 diverges (30 °/s at 2 s, 49 at 3 s) and a quarter of a stick unit is 0.8 G.
+  First cut, under the calm figure.
+- What it does at a raise in a break: with the nose 7–12° under its target the aft stick falls
+  from +0.2…+0.36 to at most +0.06, and with Stage 1's lead the net stick is forward from the
+  first step. This is EN's *"the aft stick at the start of a raise: it must not add to the raise"*.
+- What else it changes: a commanded slow-down at 200+ raises the nose a little later (the same
+  direction as the user's *"initial pitch up is too strong"*). Decided, U56 (user: *"yes"*): in
+  all flight, not limited to breaks.
+
+**(b) The lever gives way to the nose.** A new rank-1 guard beside the RPM ease, active at
+`nose_guard_min_kmh` (150) and above, reading the nose's rate against the horizon (the same rate
+the pitch loop uses; the body rate reads about 8 °/s in a steady 50° banked turn and would trip it
+falsely: architect memory, `body-rates-vs-euler-rates-in-turns`):
+
+| condition | lever |
+|---|---|
+| nose rising faster than 10 °/s, **or** stick further forward than −0.5 | may not rise |
+| nose rising faster than 13 °/s, **or** stick further forward than −0.8 | eases down at 0.3 /s |
+
+- Sources: 10 and 13 °/s from DBG §2 (calm ≤ 9, upset ≥ 13). −0.5: the pilot's own prompt counter
+  to a full raise at 201–211 km/h used −0.50 and held the nose; calm law raises needed −0.3 or
+  less. −0.8 and 0.3 /s are first cuts (0.3 /s is the RPM ease's rate, slow enough not to kick).
+- It lowers through the one-way window, as the RPM ease does. It counts as a shortfall (trace bit
+  16), so the existing chain hands the need on: in a break, bank gives (Stage 3).
+- It makes *"full collective … can be used. But the resulting forces on the aircraft must be
+  correctly countered"* true: full lever is reachable only while the counter is holding.
+- Cost, stated and not asked (it follows the standing rule): an arrest near real ground can take
+  longer when the nose is already running away.
+
+**No separate G limiter.** FB1's 1.85 G is checked on the card and in the trace. RF: *"the bound
+belongs on nose-up rate, more than on G"*; where 1.8–1.9 G was reached the nose was already high,
+so the two cannot be told apart as causes (EN).
+
+**Tests:**
+
+- *Fails today:* at 250 km/h, nose 12° under target, no rate: aft stick from the attitude term is
+  at most 0.06 (today 0.36). At 80 km/h it is unchanged.
+- *Fails today:* nose rising 12 °/s at 240 with a raise demanded: lever rate ≤ 0. At 15 °/s, or
+  stick at −0.85: lever eases at 0.3 /s, inside the one-way window too.
+- Below 150 km/h the guard is silent. A steady 50° banked turn with a body pitch rate of 9 °/s and
+  no nose movement against the horizon does not trip it.
+- Nose rising 20 °/s: the stick still reaches −1.0. The guard's shortfall reaches the bank ease.
+- Non-finite pitch rate or IAS: guard off, bound at the slow-speed value (the "missing" path).
+
+**Card:** flown with Stage 3 (Card B). The trace shows the guard bit; a break where it never
+lights is the expected result.
+
+### Stage 3 — The break itself (FB1–FB8, FB13, FB14; shapes A, B, F; GC findings 2, 3, 4, 5, 7)
+
+Kept as built: the roll-in to 40° (peaks of 48–56° accepted), the lever lowered at roll-in by
+speed and held (`break_entry_u_c`, `s_turn`; its size at 230 km/h and above is changed, 3.2a), the
+one-way window (U50), level flight at the height reached (U51).
+
+**3.1 Two lines instead of one.**
+
+| | allowance (gentle, rank 3) | firm line (rank 2) |
+|---|---|---|
+| what | height he himself loses since entry | 100 m over the ground, under him and ahead |
+| size | `A = min(entry AGL / 3, entry AGL − 100)`, never below 0. Taken once, at entry. Plain third: 267 m from 800 | `break_ground_clearance_m` 100 when entry AGL is 100 or more; below that, `F_eff` as today (50 m, or the commanded height if lower) |
+| measured in | his own height (ASL change), so rising ground does not eat it and falling ground does not hide it (GC finding 4). AGL change is the fallback when ASL is not valid | AGL beneath, and the terrain points ahead with 100 m clearance |
+| authority | routine (`alt_accel_cap` at that speed: 2.0 m/s² at 200+) | protective, as today (up to 5 m/s²), with the 5 % dip of U48 |
+| acts when | the stopping distance at 85 % of routine authority reaches what is left | as today: stopping distance at the comfort cap reaches the margin, or a point ahead needs a climb |
+
+- 0 m at 100, 20 at 120, 50 at 150, 67 at 200, 100 at 300, 167 at 500 (GC's table).
+- Entry height is the AGL he is **at** (cached from the last measurement, as `break_entry_ias_kmh`
+  already is), not the height reference: a break called mid-climb starts from where he is.
+- The budget leaves `floor_for_arrest`. It stays as the routine shaper's floor, which is the
+  gentle limit: no new regulator.
+- This revises, for breaks, M3's "one floor, use 50 m", Decision 29's fixed budget, U32 and U52.
+
+**3.2 Where the gentle limit starts (FB7, EN "not a wall").** Let `d` = sink² / (2 × 1.7 m/s²)
+(1.7 = 85 % of the 2.0 routine authority at 200+, and the arrest the pilot flew on the same sink:
+EN) and `x = d / height left`. `x` is how much of what is left a comfortable arrest needs.
+
+- `x` below 0.8: nothing. Steep bank, held lever.
+- `x` from 0.8 to 1.0: the bank cap goes from 40° to 30° (3.3). Decided, U54 (user: *"ease bank
+  first"*).
+- `x` from 1.0 to 1.2: the hold gives way to the ordinary vertical law (`break_release` 1 → 0),
+  which arrests onto the allowance with routine authority. At 1.2 the arrest needed is 2.0 m/s²,
+  the routine cap.
+- At 250 km/h from 300 m, sinking 13 m/s: `d` = 50 m, so the bank starts easing with about 62 m
+  left, 38 m spent, roughly 5 s in with today's roll-in drop. Today protection fires with 23 m
+  spent and 5 m/s². With the smaller drop of 3.2a the onset is later: 5 to 7.5 s (3.2a).
+- **From 500 m and 800 m (corrected 2026-12-03).** The earlier text said a 90° break at 250 from
+  500 m finishes without easing. By this section's own onset it does not: sortie 15's sink grew at
+  about 2.9 m/s² (23 m in 4 s), and the break lasts about 14 s (below). If the sink keeps growing
+  like that, `x` reaches 0.8 at about 6 s from 500 m (167 m) and 8 s from 800 m (267 m). If it
+  levels off near 13 m/s, at about 10 s from 500 m, and not at all from 800 m. Which of the two
+  happens is not in the logs: no trace runs past 5 s of a held break. So from 500 m expect an
+  ease later than from 300 m; from 800 m perhaps none. From 150–200 m it eases early and gently.
+  That is the allowance working, and the card says so.
+- **The recipe also shrinks from the start** (PE1, GC finding 3): the lever drop scales with
+  `A / break_full_drop_allowance_m` (100 m: today's fixed budget is the 300 m row), replacing the
+  `(entry − F_eff) / 100` scale. At `A` = 0 there is no drop and no release: the break is a level
+  turn, steeper than an ordinary one (FB14, BE7).
+- **FB7 by arithmetic (corrected 2026-12-03; the earlier "last third at 30°" was wrong).** To be
+  confirmed on the card, not in the toy plant. A 90° break at 250 km/h from 300 m, stepped through
+  the heading shaper as built (`break_omega_heading` 1.0, `t_roll` 2.0 s, the break ending 5° from
+  the heading), turn rate = g × tan(bank) / speed:
+
+  | | turn rate, steep / eased | no ease | ease at 5 s | ease at 6 s | ease at 7.5 s |
+  |---|---|---|---|---|---|
+  | bank on the cap (40°, then 30°) | 6.8 / 4.7 °/s | 13.8 s | 17.3 s, about 11 s of it at 30° | 16.8 s, about 9.5 s | 16.2 s, about 7.5 s |
+  | bank as flown (48°, then 34°: sortie 15 rode that far over) | 9.0 / 5.5 °/s | 11.0 s | 13.7 s, about 7.5 s of it at 34° | 13.1 s, about 6 s | 12.1 s, about 4 s |
+
+  Each time is to the break's end; add about 3.5 s until the bank is off. The same shaper flies
+  the ordinary 20° turn in about 32 s. So with today's drop (ease at 5 s) the eased part is
+  **about two thirds of the break, not its last third**: 14–17 s in all, 7.5–11 s of it near 30°.
+  With the smaller drop (ease at 5 to 7.5 s) it is 12–17 s with 4–11 s near 30°. Either way it is
+  about half the time of an ordinary turn, which is what FB7 asks. A 180° break (B12) is 30–37 s,
+  all but the first 5–7 s eased.
+
+**3.2a A smaller roll-in drop at 250 km/h (U59).** Asked as *"should the roll-in collective drop
+be smaller at 250? He'd sink slower and hold the steep bank longer."* The user chose option A,
+stated to them as *"yes, smaller drop at 250. He sinks slower and holds the steep bank longer.
+It's one more change on the break flight."* (user: *"6 - A"*).
+
+How the drop works today: `break_collective_drop_frac` (0.55 of the −1..+1 lever) × a speed scale
+that is 0.5 at 165 km/h and below, rises in a line to 1.0 at `break_drop_speed_high_kmh` (220),
+and is flat above. That part is not touched. Added: one more factor, 1.0 up to
+`break_drop_fast_from_kmh` (**230**), falling in a line to `break_drop_fast_scale` (**0.55**) at
+`break_drop_fast_kmh` (**250**), flat above.
+
+| entry IAS km/h | 165 and below | 200 | 220–230 | 240 | 250 and above |
+|---|---|---|---|---|---|
+| drop today | 0.275 | 0.45 | 0.55 | 0.55 | 0.55 |
+| **drop planned** | 0.275 | 0.45 | 0.55 | 0.43 | **0.30** |
+
+- **Below 230: unchanged, on purpose.** The 0.55 was sized on hand-flown breaks entered at
+  222–229 km/h (sortie 9: 0.39 and 0.73; sortie 10: 0.61), and the user's 200 km/h reference
+  breaks did lower the lever while banked (−0.05 → −0.32 and −0.08 → −0.32). The taper starts
+  just above the fastest entry the 0.55 was measured at. The drop therefore peaks at 220–230 and
+  is smaller on both sides; that shape is what the data has, not a design aim.
+- **At 250: 0.30, a first cut. Honest range 0 to 0.55.** The only hand-flown 250 km/h breaks are
+  the user's two (RF): the left one did not lower the lever at roll-in (0.37 in, up to 0.55 while
+  banked) and the right one lowered it by up to 0.68 (0.59 → −0.09). Their mean is 0.34; 0.30 is
+  that, rounded toward the user's "smaller". Two breaks cannot support a finer number.
+- **Above 250: flat at 0.30.** Nothing ties a drop to a sink there. The user's 300 km/h breaks
+  lowered the lever a long way (0.95 → 0.13–0.22), but level flight at 280–290 takes 0.9–1.0, so
+  those are not the same case. B2 at 270–280 notes the lever.
+- **What it changes, and how sure that is.**
+  - *Sink:* less, by an amount the logs cannot give. A 40° bank with the lever not moved at all
+    loses g × (1 − cos 40°) = 2.3 m/s² of vertical lift (3.5 at 50°), and sortie 15 measured about
+    2.9 m/s² with the 0.55 drop and the bank peaking at 52°. So the bank alone accounts for most
+    of the measured sink, and the drop's own share cannot be separated in those traces. Expect a
+    modest change, not a halving.
+  - *Easing onset (3.2):* between about 5 s (the drop made no difference) and about 7.5 s (the
+    sink scales with the drop, 2.9 → 1.6 m/s²); about 5.5–6 s if the bank's share is as above.
+  - *Share of the turn at 40°:* from the table in 3.2, 4–5 s steep becomes 5–7 s, and the break is
+    up to about 1 s shorter. Small. The steep bank is not held to the end by this change alone.
+  - *G and nose at roll-in:* the lever comes down 0.30 instead of 0.55, so the load in the roll-in
+    stays a little higher (nearer the 1.3 G a 40° turn needs) and the nose-up that a lowering
+    gives at 250 (Stage 1, "Lowering") is about half. The raise at roll-out is 0.30 instead of
+    0.55 too, so the stick counter it needs is 0.09 instead of 0.16 (0.29 per 1.0, Stage 1).
+  - *Speed:* less height is traded for speed, so the gain past 250 is smaller. Not below entry:
+    the lever is higher, not lower.
+- **With `break_full_drop_allowance_m`:** the factors multiply. Drop = 0.55 × speed scale × fast
+  scale × min(`A` / 100, 1). At 250 km/h: 0.30 from 300 m and above, 0.15 from 150 m, none at
+  `A` = 0. Nothing else in 3.1–3.5 reads the drop.
+- **Off value:** `break_drop_fast_scale` = 1.0 is today's size at every speed, bit for bit.
+- **No new state.** It is read from `break_entry_ias_kmh`, which is already carried on a re-break
+  (Co-moving Fields), so a reversed break keeps the drop it entered with. A non-finite or missing
+  entry speed takes today's path (no drop), never a default speed.
+- **What decides it:** Card B row B1, which now records the sink at 5 s, the time the bank starts
+  to ease, the lowest point and the load in the roll-in. If the ease still comes at about 5 s,
+  the drop is not the lever for it (the bank is) and the constant can go back to 1.0 or down to
+  0 without any other change.
+
+**3.3 The eased bank stays (shape A).** One new per-break state, `break_bank_cap_deg`: starts at
+`break_max_bank_deg` (40), only ever goes down, to `break_eased_bank_deg` (30; user: *"stay. 30
+degrees sounds good"*, asked about 250; 30 at every speed as a first cut, judged on B2: *"2 - ok"*), moved at most `break_bank_ease_rate_deg_s` (10 °/s; first cut: 10° in a
+second, half the roll-in rate). It sets the heading shaper's rate ceiling and the bank target
+limit, so the heading reference does not run ahead of an eased turn. It replaces
+`recovery_phi_scale`. The measured bank rides a few degrees over the cap, as it does over 40°
+today; "about 30" was 34° in sortie 15.
+
+- It is eased by the gentle limit (3.2), and at once by the firm line (3.4).
+- It ends with the break. A new command starts its own turn.
+
+**3.4 The firm line, in the pilot's order.** User: *"Ease the bank first, then raise collective up
+to maintain altitude"*, *"not in a fast jerk"*, *"urgent terrain avoidance wins always"*.
+
+1. Bank to 30°: the cap starts down when the margin to the firm line is within 1.25 × the stopping
+   distance (the same 0.8 ratio as 3.2), or the step a terrain point ahead binds.
+2. Then the lever, with protective authority, smoothed and countered by Stage 1, under Stage 2's
+   guard.
+3. If the lever cannot deliver (a shortfall from any rank-1 guard, or the lever on its stop) while
+   the firm line still binds: the bank comes off further, to level if needed. This is the existing
+   shortage ease (`k_phi_give`) with its floor at 0 in this case only. It recovers to the 30° cap
+   when the line lets go, so the turn can finish. **Never for the allowance** (EN: *"Not to level
+   bank, I still want to turn"*).
+4. A few degrees of nose at most: Stage 2 (a) already bounds it.
+
+**3.5 Smooth through 100–150 m (GC finding 5).** The allowance is 0 at 100 m and grows a metre per
+metre to 50 at 150, so the recipe fades continuously into the level turn. The firm line itself
+does step (100 m from 100 m AGL up, `F_eff` below: the user's answer to GC Q2), but it is not the
+first responder: at 105 m the break is a level turn held by the routine law, and the firm line
+acts only on a dip of more than 5 m under 100 with sink (the U48 dip), in the order of 3.4. A test
+fixes this: entries at 95, 105 and 120 m over flat ground give no protection edge and a lever
+trace that changes steadily with the entry height.
+
+**3.6 Reversed and repeated breaks (GC finding 7, FB13).**
+
+- A break called **during** a break carries everything forward: the allowance and what is spent,
+  the bank cap (an eased bank stays eased), the entry lever (as today). Today the entry height is
+  re-taken, which hands out a fresh budget and the full bank with the lever already raised: the
+  second raise again.
+- A break called **after** one ended is a fresh break from the state he is in: a fresh third of
+  the AGL he now has. A chain is bounded by the 100 m line (300 → 200 → 133 → 100).
+- Tests: break left, eased, lever raised, then break right mid-turn; and a break called on the
+  step the previous one ends, with the lever still returning.
+
+**3.7 Speed in the break (GC finding 2; FB2, FB3; amended 2026-12-03).** User, after the diagram
+review: *"Much of the break altitude loss comes from trading alt for speed. At 250 km/h, there's
+no need to accelerate, we're fast already."* So in a break the speed goal is a **floor, and
+nothing above it is sought**:
+
+- floor = the entry IAS, or `break_speed_aim_kmh` (200) if he entered slower, for entries at
+  `break_speed_aim_min_entry_kmh` (100) and above; below 100 as today (the entry speed). Fixed at
+  entry, carried on a re-break, never raised during the break.
+- **A fast entry (200 and above) does not seek speed and spends no height on it.** The only
+  forward acceleration the speed loop may ask for in a break is what closes a shortfall under the
+  floor. At or above the floor it asks for none: the nose target is the attitude for zero forward
+  acceleration at that bank and speed, which is as low as holding the speed takes and no lower.
+  Between 200 and 250 the same holds (plan reading, not the user's words: from 200 up he is fast
+  enough): a 220 km/h entry holds 220.
+- **A gain that happens is not fought** (user, on the 250 km/h gains: *"those are fine"*). Above
+  the floor the speed error is taken as zero, so there is never a deceleration demand, no
+  nose-up to take speed off and no G, past 280 included. The pilot's spoken goal is not touched
+  until the break ends.
+- **No ratchet.** The earlier wording, "above the floor the reference follows the aircraft", could
+  be built as one: if the reference also copied the aircraft's acceleration, a nose-down that is
+  no longer needed would be kept and the speed would keep climbing. Stated exactly: above the
+  floor the speed reference equals the measured speed (so nothing steps when the break ends) and
+  its rate is **zero**, and the floor does not move. A nose that went down to regain the floor
+  therefore comes back to the zero-acceleration attitude once the floor is reached. That is a few
+  degrees of nose-up toward a target, not a pull: it passes through Stage 2 (a) like any other
+  (6 °/s at most at 200 and above), and the lever does not move for it.
+- **A slow entry (100 to under 200) still aims for 200,** nose-down, bought with height (user:
+  *"yes"* to "aim for at least 200, nose down, while the height allowance lasts"). At 200 the
+  asking stops as above; what he gains beyond it by sinking is kept.
+- **The nose bound in a break (`break_theta_min_deg`, U55 revised).** A fast entry does not need
+  the deeper bound: sortie 15 held 247 → 245 km/h for 9.8 s with the nose between −6° and −12°,
+  inside the ordinary −15°. The user's −20 to −27° at 250 came with a quarter to a third of the
+  height lost turned into speed, which is what the direction above rules out. So:
+  - entry at 200 km/h and above: **−15°** (`theta_min_deg`, unchanged), whatever the allowance;
+  - entry at `break_theta_seek_full_kmh` (150) and below: **−25° with 150 m or more of allowance,
+    −15° with 50 m or less**, linear between, following what is left (as reviewed);
+  - entry between 150 and 200: linear between the two by entry speed (175 km/h with full
+    allowance: −20°).
+
+  Source for −25: RF's breaks from 100–150 km/h ran −22 to −35°; the part beyond −25 was flown
+  with height beyond a third and is not adopted. First cut.
+- When the gentle limit acts (`x` ≥ 0.8) the floor stops asking: height wins and he arrives
+  slower. The card expects this from 150–200 m (100 → 200 km/h costs about 118 m of height).
+- `speed_yields` no longer includes a break. The speed give and its pitch-back act in a break only
+  under the firm line (rank 2 over rank 4), and the nose-up they ask for is bounded by Stage 2.
+  This is the changed U3 order: turn rate gives before speed.
+- With no height to spend (`A` = 0) the ordinary law shares the power between holding height and
+  the floor: what power gives, no more.
+- **What this does and does not cut.** Share of the height lost that became speed, from the logs
+  (main-loop check, energy at true airspeed): the user's 250 left 33 %, 250 right 25 %, 200 left
+  10 %, 200 right 42 %, 150 right 71 %, 100 left 33 %, 100 right 97 %; about none at 300. So this
+  cuts a hand-flown kind of loss. It does **not** explain sortie 15: Petrovich lost 78 m in the
+  first 9.8 s at 250 with the speed flat, so his loss was not traded for speed. What acts on his
+  is the bank ease (3.2, 3.3) and the smaller roll-in drop (3.2a).
+- **Arithmetic with both changes.** The onset figures of 3.2 and 3.2a stand (ease at 5 to 7.5 s,
+  12–17 s for 90°, 4–11 s of it near 30°): they come from sortie 15, where no height went to
+  speed, so there is nothing for this change to take out of them. What it removes is the way
+  they could have got worse: each degree of nose-down at 250 km/h is about 1.2 m/s of sink, so a
+  nose allowed to −25° instead of −15° could add up to 12 m/s and bring the ease forward.
+
+**3.8 The end of the break (shape F).**
+
+- The lever's fall is bounded by Stage 1 (0.8 /s). The vertical feed-forward follower is re-based
+  on the step the break ends (the existing re-base, one more closure), so its catch-up is not
+  added on top.
+- The nose target no longer sits at −15° chasing a lost speed, because the speed he has becomes
+  the goal (Stage 5). Stage 3 alone already avoids it: above the floor there is no deceleration
+  demand (3.7).
+- **The three edges, from the code** (`law_heading_shaper`, the `in_band_heading` block at the end
+  of `law_update`, the write-back in `run_active_frame`):
+  1. *The roll-out starts* when the heading shaper's own demand turns against the turn: with
+     `break_omega_heading` 1.0 that is at about twice the turn rate in degrees to go (13° at 40°
+     and 250 km/h, 9° once eased). No state marks it. `s_turn` starts down from its peak and the
+     held lever starts back.
+  2. *`is_break` clears* on the step the measured heading is within `heading_band_deg` (5°) of
+     the goal: the rate override and every `break_*` field go to nil and the height goal is
+     written (U51). The write-back to `flight_desired` that the code calls the "break settle" is
+     this same frame, not a later one. It comes 1–2 s after edge 1, with the bank reference still
+     at 20–25° at 250 km/h (stepped through the shaper; 19° at 200).
+  3. *The turn is over* (`r_ref` under `turn_settle_deg_s`, 0.3 °/s) about 3.5 s after edge 2.
+     Nothing about a break is keyed to it.
+- **Which edge does what (U57).** A height or speed spoken mid-break takes effect on **edge 2**.
+  The held height and speed, for whichever of the two was not spoken, are measured and written
+  on **edge 2** as well. One edge for both: it is inside the roll-out by construction (edge 1
+  always comes first when there is a bank to roll out of; a break of under 5° ends on its first
+  step with no bank at all), it is never before the roll-out, and it is 3.5 s before the
+  roll-out has finished. Edge 1 would start about a second sooner but needs a new detector and
+  two owners of the lever and the nose while the break's hold is still in force; not taken. Edge
+  3 is "after it has finished", which the user ruled out.
+- U50 stays: a raise during the break is allowed and is not taken back before the break ends.
+  What changed around it: there is no second raise for it to hold (3.3), and rank 1 may lower
+  through it (Stage 2).
+
+**Bounds for the card, each with its source.**
+
+| bound | value | source |
+|---|---|---|
+| nose while banked | not above the horizon | RF, all nine reference breaks; first cut (GC FB1) |
+| load | at most about 1.85 G | RF, the user's 250 km/h breaks; first cut |
+| speed, entry 200+ | never more than 10 km/h under entry; near entry, not climbing toward 280. A small gain is fine and is noted, not failed | RF: 0–1 km/h under; first cut (GC FB2); user 2026-12-03 |
+| nose, entry 200+ | not below about −15° | 3.7; sortie 15 held speed at −6 to −12° |
+| height spent, to the lowest point | at most one third of entry AGL (+10 %, the standing tolerance) | user, 2026-12-03 |
+| ground | 100 m (a brief dip of 5 %) | user, 2026-12-03; U48 |
+| eased bank | about 30°, to the end | user, 2026-12-03 |
+| lever | no reversal after a raise; never on its stop with the stick on its stop | user; DBG §6 |
+
+**Tests** (law-level and toy-plant sanity; no gain is tuned against the plant):
+
+- *Fails today:* a 250 km/h break from 300 m over flat ground never sets floor protection while
+  above 100 m AGL.
+- *Fails today:* once eased, the bank limit does not rise again before the break ends.
+- *Fails today:* rising ground under a break (AGL shrinking, own height constant) eases nothing;
+  falling ground does not hide a loss.
+- *Fails today:* a break called mid-break keeps the allowance, the spent height and the bank cap.
+- *Fails today:* a gain from 250 to 285 in a break gives no deceleration demand; a lever shortfall
+  under the gentle limit lowers neither the speed reference nor the nose.
+- *Fails today:* a slow break (150 in, 300 m) aims for 200 with the nose bound from 3.7; at
+  `A` = 0 the bound is −15°.
+- *Fails today (3.7):* a 250 km/h entry with any allowance never has a nose target under −15°;
+  at or above the floor the speed loop's acceleration demand is exactly 0 and the reference's
+  rate is 0. No ratchet: he dips to 240, regains 250, and the floor is still 250, the nose target
+  is back at the zero-acceleration attitude at no more than 6 °/s, and the speed does not climb
+  on from a nose left down. A 220 entry holds 220, not 250. A 150 entry stops asking at 200. A
+  175 entry with full allowance is bound at −20°.
+- *Fails today (3.2a):* the drop at entry 165, 200, 220, 230, 240, 250 and 280 km/h is 0.275,
+  0.45, 0.55, 0.55, 0.43, 0.30, 0.30 at full allowance, and half of each at `A` = 50; with
+  `break_drop_fast_scale` = 1.0 every break test is bit-identical to before this part; a reversed
+  break keeps the drop of its entry speed; a non-finite entry speed gives no drop.
+- The allowance table at 100, 120, 150, 200, 300, 500, 800 m. `x` at 0.7, 0.9, 1.1, 1.3.
+- The firm line: 100 m under and ahead with entry at 150; `F_eff` with entry at 90; a shortage
+  under it takes the bank below 30°, a shortage under the allowance does not.
+- Entries at 95, 105, 120 m (3.5). Left is the mirror of right. Outside a break the law is
+  bit-identical.
+- Rewritten, and named as such: the break-floor tests that assert the 100 m budget is protective,
+  `TestLV2ReworkReleaseCollectiveOffset`'s release cases, the BE6 bank-ease tests, U52's bound.
+- Non-finite entry AGL or ASL, or a non-positive fraction: allowance 0 (level turn, height held).
+  A non-finite clearance is refused at the wire and the default 100 stands.
+
+### Stage 4 — The ground ahead, along the turn (FB5)
+
+`compose_terrain_grid` gains the turn rate and ground speed (from two consecutive ownship samples;
+body-layer already has both). The five rows are placed along the arc he will fly at that rate,
+over the shorter of 1 km and 80° of turn, each row with its three columns across the local track.
+At zero turn rate the grid is today's, point for point. In Lua the look-ahead uses the straight
+distance to a point instead of its distance along the nose while a break is active, so a point
+well off the nose is not treated as closer than it is.
+
+- No new wire field, no Hook change: the points are still world coordinates.
+- A non-finite or absurd turn rate (over 30 °/s) gives the straight grid.
+- The routine early climb (`w_tf`) reads only points within 100 m of the nose line (U49) and so
+  sees fewer rows in a turn. It is already 0 in a break; in an ordinary turn protection still
+  covers the arc. Noted, not changed.
+- Tests: zero rate is identical; rows lie on the arc at 250 km/h with 30° and 40° of bank and at
+  150 km/h with 40°; non-finite input.
+
+### Stage 5 — After the break, and 280 everywhere (FB8–FB11, FB15; GC finding 1)
+
+- **He holds the speed he has.** On the step the break ends, where U51 already writes the height:
+  speed goal = the measured speed, at most 280. User: *"hold whatever we end up, I can always
+  command a new speed"*, slower or faster.
+- **One value for every reader.** The existing break-settle write-back to `flight_desired`
+  (`write_internal`) gains the height and the speed beside the heading, so "speed up", "slow
+  down", "descend 30", a park and an unpark all step from what he flies. The law's applied stamps
+  are synced on the same step so the write is not read back as a new command.
+- **What the pilot said during the break wins, from the roll-out** (U57, decided; user: *"start
+  flying to it during roll-out, but not before roll-out"*; and 2026-11-20 *"Latest player command
+  always wins"*). Edges as in 3.8.
+  - *Before edge 2, never.* While `is_break`, `law_apply_goal` does not write a spoken height or
+    speed into `alt_goal_m` / `speed_goal_mps`. It parks the value in the law state
+    (`break_cmd_alt_m` with its reference, `break_cmd_spd_mps`); a second one replaces the first.
+    This matters for height: a released break hands the vertical channel to the ordinary law
+    (3.2), which would otherwise start for the spoken height in the bank. `flight_desired`
+    already holds what he read back and is not changed; the applied stamps are synced so the
+    command is not re-applied each frame.
+  - *On edge 2,* each parked value is applied through the same branch an ordinary height or
+    speed command takes (so `climb_commanded`, the FOLLOW mode and the rest move with it), in
+    place of the measured value. The part not spoken is written from the measurement as above.
+    The write-back skips a parked part.
+  - *If the break ends another way* (a turn or plain heading command; a break called during a
+    break does not end it), the parked values are applied on that step too. A take drops them
+    with the rest of the state.
+  - *Why the routine law starting in a bank of 20–25° is safe.* It is the ordinary law, and
+    Stages 1 and 2 are in all flight. A spoken climb is a raise at routine authority (2.0 m/s²,
+    8 m/s), lagged 0.4 s and countered (Stage 1), added to the roll-out's own return of the
+    lever (0.30 at 250, 3.2a) through the one follower re-based on this step (first bullet of
+    3.8); the nose guard (Stage 2 b) holds the lever if the nose runs. A spoken slower speed is a
+    nose-up bounded at 6 °/s (Stage 2 a). A spoken lower height lowers the lever at most 0.8 /s
+    (Stage 1). The firm line: until edge 2 the spoken value is not flown, so the 100 m line is
+    untouched by it; from edge 2 the break's line ends, as it does for every break, and the
+    ordinary floor protects (50 m, or the commanded height if lower), with the bank already
+    coming off. Nothing spoken ranks above rank 1 or 2.
+- **280 whatever set the speed.** Spoken and stepped speeds and the unpark carry are capped today.
+  Added: a take with no speed spoken (the law's seed and `get_take_speed_kmh`, which the desired
+  state's reseed reads), and the break end above.
+- **The return from above 280 is slow.** While the speed reference is above the cap the
+  deceleration asked for is at most `overspeed_return_decel_mps2` (0.3 m/s²: 287 → 280 in about
+  6 s, under 2° of nose; first cut for *"smoothly (slowly)"*). The reference starts at the measured
+  speed, so nothing steps. The lever is not cut.
+- **He says nothing** (FB15). The only speech that reads these values is the unpark carry line,
+  which fires on a mode edge and not on this write.
+- Non-finite measured speed or height at the end: that part is not written and the earlier goal
+  stands.
+
+**Tests:** *fails today:* break ends at 268, goal 268 and `desired.ias_kmh` 268; break ends at 287,
+goal 280 with the reference at 287; `desired.alt_m` equals the law's height; a take at 290 holds
+280. *Fails today (U57):* a height spoken mid-break leaves `alt_goal_m` and the height reference
+unchanged on every step `is_break` holds, a released break (`break_release` 0) included; on the
+step `is_break` clears the goal is the spoken height and not the measurement, with the bank
+reference still above 15° at 250 km/h, and the height reference does not step; the same for a
+spoken speed; `desired` still holds the spoken values after the write-back; a turn command
+mid-break applies a parked height on that step; a break called mid-break carries it; a take
+drops it; two heights spoken mid-break, the second wins; a spoken climb applied at edge 2 keeps
+the lever rate, the stick counter and the nose-up rate inside the Stage 1 and 2 bounds; a
+non-finite parked value counts as not spoken. Also: the write is not re-applied as a
+command; deceleration above the cap is at most 0.3; a body-layer test that a speed step after the
+write-back starts from the new `fd_ias`.
+
+### Stage 6 — The lever and roll (EN "Measure before building")
+
+RF: a raise rolls left, nothing at first, −12 to −13 °/s per 1.0 after 3 s, the same from 50 to 300
+km/h; roll stick gives 60–80 °/s per 1.0. So about 0.18 of right roll stick per 1.0 of lever, late.
+`k_roll_from_collective` **0.12** (two thirds of the ratio: first cut, the bank loop has ample
+authority for the rest) into the roll trim, fed by the lever's actual rate through a lag of
+`roll_coupling_lag_s` (1.5 s; sortie 9 "about 1 s later", RF "after 3 s"). One size at every speed
+(RF), the mirror on a lowering (sortie 9; RF measured the raise only). 0 switches it off.
+
+- Tests: a 0.5 raise puts in 0.06 of right roll stick over about 3 s; mirror; off value; bit-exact
+  at take; non-finite lever rate.
+- Card: A3's steps again, watching bank (under 3°); left and right breaks at 200.
+
+### Tuning constants (`flight_profile.lua`; Lua-edited data, as every constant there)
+
+This subproject has no `tuning.py` loader, so each gets a comment naming its source and range and
+would want the X-T26 mechanism if one existed here. The two body-layer constants go through
+`tuning.py` with bounds.
+
+| constant | value | source | stage |
+|---|---|---|---|
+| `stick_counter_kmh` / `_total` / `_stay` (three rows of one table) | table above | measured (RF) / first cut | 1 |
+| `stick_lead_fade_s` | 3.0 | first cut | 1 |
+| `collective_raise_smooth_s`, `_zero_kmh`, `_full_kmh` | 0.4, 100, 200 | first cut under RF's 0.5–1 s | 1 |
+| `collective_lower_bound_kmh` | 150 | measured (RF: where the nose-up starts) | 1 |
+| `nose_up_rate_max_deg_s`, `_slow_deg_s`, `_full_kmh`, `_slow_kmh` | 6, 30, 200, 100 | first cut from DBG §2 and RF | 2 |
+| `nose_guard_rate_hold_deg_s`, `_ease_deg_s` | 10, 13 | measured (DBG §2) | 2 |
+| `nose_guard_stick_hold`, `_ease` | 0.5, 0.8 | measured (pilot, `ref10`) / first cut | 2 |
+| `nose_guard_ease_rate_per_s`, `nose_guard_min_kmh` | 0.3, 150 | first cut | 2 |
+| `BREAK_HEIGHT_LOSS_FRAC` (body-layer, wire `break_height_loss_frac`) | 0.333 (0.1–0.6) | user | 3 |
+| `BREAK_GROUND_CLEARANCE_M` (body-layer, wire `break_ground_clearance_m`) | 100 (50–300) | user | 3 |
+| `break_gentle_arrest_frac` | 0.85 | measured (pilot 1.7 m/s²) | 3 |
+| `break_ease_start_ratio`, `break_release_end_ratio` | 0.8, 1.2 | first cut | 3 |
+| `break_eased_bank_deg` | 30 | user at 250; first cut at other speeds (user: "ok" as a first cut) | 3 |
+| `break_bank_ease_rate_deg_s` | 10 | first cut | 3 |
+| `break_full_drop_allowance_m` | 100 | plan (today's budget) | 3 |
+| `break_drop_fast_from_kmh`, `break_drop_fast_kmh`, `break_drop_fast_scale` | 230, 250, 0.55 (drop 0.30 at 250; range 0–1.0, 1.0 = off) | first cut from RF's two 250 km/h breaks (0 and 0.68); user chose smaller | 3 |
+| `break_speed_aim_kmh`, `break_speed_aim_min_entry_kmh` | 200, 100 | user / PE5 | 3 |
+| `break_theta_min_deg`, `_full_allowance_m`, `_base_allowance_m`, `break_theta_seek_full_kmh` | −25, 150, 50, 150 (entries from 200 up use `theta_min_deg`, −15) | first cut from RF; user 2026-12-03 | 3 |
+| `overspeed_return_decel_mps2` | 0.3 | first cut | 5 |
+| `k_roll_from_collective`, `roll_coupling_lag_s` | 0.12, 1.5 | measured ratio / first cut | 6 |
+
+Removed: the five in Stage 1; `break_height_give_band_m`, `break_recovery_lead_s`,
+`k_phi_recovery_ease`; wire `break_max_height_loss_m` and `BREAK_MAX_HEIGHT_LOSS_M`.
+
+The two wire limits are checked finite and in range at the API (`server.py`) and again against
+`FC_LIMIT_BOUNDS`; a missing one keeps the Lua default, so a new Export with an old body-layer
+flies the defaults. The law reads both through `law_is_finite`.
+
+### Co-moving Fields
+
+Built from every site that writes `break_entry_h_m` (five: lines 915, 950, 982, 1282, 4027 at this
+tip) plus the two sites that write law state from outside `law_update` (the desired-state apply
+and the settle write-back). `law_update` and `law_apply_goal` copy the whole state, so a field is
+lost only where it is assigned.
+
+| Field | Written by | Transition | Must hold true after |
+|---|---|---|---|
+| `rate_override_deg_s` | external (break command) | any | as today |
+| `break_entry_h_m` (now the measured AGL) | internal | fresh break | set from the cached measured AGL |
+| | | break during a break | **carried** (today: re-taken) |
+| | | turn command, plain heading, take, break end | nil |
+| `break_entry_asl_m` (new) | internal | every site above | same as `break_entry_h_m`, at every site |
+| `break_allowance_m` (new) | internal | fresh break | computed once; carried on a re-break; nil elsewhere |
+| `break_bank_cap_deg` (new) | internal | fresh break | `break_max_bank_deg` |
+| | | break during a break | carried |
+| | | `law_update`, in a break | never above the previous value |
+| | | turn command, plain heading, take, break end | nil; every reader falls back to `break_max_bank_deg` |
+| `break_entry_ias_kmh`, `break_entry_u_c`, `break_s_turn_peak` | internal | all | as today (`break_entry_ias_kmh` is now also carried on a re-break, so the floor and nose bound of 3.7 and the drop of 3.2a do not move) |
+| `break_cmd_alt_m` (+ its reference), `break_cmd_spd_mps` (new; parked values, nil = not spoken) | external (a spoken height or speed arriving while a break is active) | `law_apply_goal`, `is_break` true | set to the spoken value; `alt_goal_m` / `speed_goal_mps` **not** written; applied stamps synced |
+| | | `law_apply_goal`, not a break | never set; the goal is written at once, as today |
+| | | break during a break | carried |
+| | | break end (edge 2 of 3.8: `is_break` clears in `law_update`) | applied through the ordinary command branch, then nil |
+| | | turn command or plain heading that ends the break | applied on that step, then nil |
+| | | fresh break (none active), take | nil |
+| `alt_goal_m`, `speed_goal_mps` | internal at break end; external by command | every step `is_break` holds | unchanged by a spoken value |
+| | | break end (edge 2) | the parked value if there is one, else the measurement (speed capped at 280) |
+| `desired.alt_m`, `desired.ias_kmh` and the applied stamps | settle write-back (same frame as edge 2) | break end | equal to the law's goals on the same frame; a parked part is not overwritten (it already holds the spoken value); the stamps equal, so no re-apply |
+| `stick_lead`, pending trim, smoothed lever rate (new, not break state) | internal | take | 0 |
+| measured AGL, ASL cache (new) | internal | take; every `law_update` | finite or nil, as `measured_ias_kmh` |
+
+Readers of `is_break` that change meaning and must each be re-checked: `floor_for_arrest`, the
+terrain clearance, `speed_yields`, the speed shaper's goal, the bank target limit, the heading
+shaper's rate ceiling, `vff_rebase`, the speed-trim freeze.
+
+### Implementation Plan
+
+Law work follows the standing model rule for mode 1 (design and diagnosis on the stronger model,
+build on Opus or Sonnet). One commit per numbered part; each new behaviour has an off value.
+
+1. **Stage 1** — counter table, fading lead, raise lag, lowering rule and bound; drop rule and the
+   old schedule removed. Its own batch, its own performance and security pass, **Card A flown
+   before Stage 3 is merged** (U58, decided: three flights).
+2. **Stage 2** — nose-up rate bound; nose guard; trace bit. Then re-measure the Lua locals (`luac5.1 -p
+   -l`): `law_update` 162/200 and the main chunk 173/200 after Stage 1, and Stage 3 is the larger one.
+   `[[BL-B151]]` (module-level `fc_*` grouping, trigger about 190) or a `law_update` split comes first if it is near.
+3. **Stage 3** — in this order, each its own commit: (i) cached AGL/ASL, allowance, wire limits;
+   (ii) the firm line out of the budget; (iii) release from the stopping ratio; (iv) the bank cap;
+   (v) the firm order and the level-bank case; (vi) re-break carry; (vii) speed in the break and
+   the nose bound; (viii) the end of the break; (ix) the smaller drop at 250 (3.2a), last so its
+   off value can be compared against (i)–(viii).
+4. **Stage 4** — the grid along the turn (body-layer, plus the one Lua distance change).
+5. **Stage 5** — the held value, the write-back, 280 at the take, the slow return.
+6. **Stage 6** — roll. Last, droppable.
+
+Stages 2–5 are one batch (one performance pass, one security pass) and Card B. Stage 6 rides on
+the next flight after that.
+
+**Trace fields** (DBG §6 asked for them; all diagnostic only): the allowance, height spent and
+`x`; which line acted (gentle or firm) and its margin; `break_bank_cap_deg`; `is_break` as its own
+field; the three Stage 1 states and the coefficients in use; the nose-guard level; the nose bound
+in use; the speed floor; the body pitch rate beside the Euler rate (`thetadot` is in the trace
+today; add the body rate only if `chore/ref-flight-telemetry` has not already).
+
+**Card B (breaks; branch named in the card; air start; SAU as the built sequence).**
+
+| row | fly | must show |
+|---|---|---|
+| B1 | break left and right at 250 from 300 m | the bounds table; no second raise; guard bit dark. Speed near 250 through the turn (a small gain is fine; he does not push for more). Nose no lower than about −15°. **Judges the smaller drop (3.2a):** note the sink at 5 s, when the bank starts to ease (expected 5 to 7.5 s), the lowest point and the load in the roll-in |
+| B2 | the same at 150, 200 and 270–280 | as B1, speed near entry at 200 and 270–280, at 150 toward 200 as in B6; **at 150 and 200 judge the 30° eased bank** (a first cut there); at 200 the lever drop is as before; at 280 note the lever and the nose |
+| B3 | break at 250 from 500 m and from 800 m | speed near 250 at both; from 500 an ease later than in B1, from 800 perhaps none (3.2); no deeper dive and no more speed because the height is there |
+| B4 | break at 250 from 150 m and from 120 m | early gentle ease; lowest point at or above 100 m |
+| B5 | break from 105 m and from 95 m | both level, steeper than a turn; no lurch at either |
+| B6 | slow break: 100 and 150 km/h from 300 m; 100 km/h from 150 m | toward 200, then no further push; from 150 m arriving about 140–160 and holding it |
+| B7 | break left, then "break right" mid-turn; a second break straight after one | as calm as one |
+| B8 | break toward rising ground | bank off first, then lever; 100 m kept |
+| B9 | after B1: "speed up", "descend 30" | steps from the held values |
+| B10 | "altitude 400" said mid-break; "speed 200" said mid-break | nothing while the bank is held; the climb or slow-down starts as the bank comes off (about 5° before the heading, bank still 20–25°), not after wings level; no nose bob, guard bit dark |
+| B11 | take the controls at 290 with no speed spoken | settles slowly to 280 |
+| B12 | 180° break at 250 from 300 m | the long case: eased, allowance kept |
+| B13 | Card A rows A1 and A2 again | still pass with Stage 2 in |
+
+### Risks & Unknowns
+
+- **The counter in a sinking raise at 245 km/h and above is unmeasured** (DBG). The plan does not
+  rest on it: the bank eases before the lever rises, the raise uses routine authority for the
+  allowance, and the guard stops the lever if the nose runs. If B1 shows the guard lighting on
+  ordinary breaks, the counter is undersized there; report the numbers, do not raise a constant
+  blind.
+- **Stage 1 reaches every climb and deceleration.** That is why it is flown alone.
+- **The lag on a raise sits inside the vertical loop.** Small against that loop's speed, and off
+  below 100 km/h, but it is new phase lag. The toy plant can show a ringing loop even though it
+  cannot size anything; a ring there stops the stage.
+- **The nose-up bound slows a wanted pull-out.** 6 °/s from −20° is about 2.5 s. The stopping-ratio
+  onset is early enough for it by arithmetic only; B4 and B6 are the check.
+- **A slow break dives.** At −20° and 200 km/h the sink can reach 19 m/s. The braking ratio bounds
+  it (it acts on sink², so a steep dive is caught early), and the nose bound shrinks with the
+  allowance; but this is the case most likely to overshoot the third. B6.
+- **A spoken height or speed starts in a bank of 20–25°** (U57). It is the ordinary law under
+  Stages 1 and 2, and it adds to the roll-out's own lever return. B10 is the check; if it bobs,
+  the fallback is edge 3 for a spoken climb only, and that goes back to the user.
+- **The smaller drop may change little.** The bank alone accounts for most of sortie 15's sink
+  (3.2a). B1 says; either answer is one constant.
+- **A fast break capped at −15° of nose could run short of speed** if holding 250 in a 40–48°
+  bank with the lever 0.30 down takes more. Sortie 15 says not (−6 to −12° with 0.55 down). The
+  speed bound in B1 (10 km/h under entry) catches it.
+- **The firm line steps at 100 m of entry height.** By the user's answer. Behaviour is made smooth
+  around it (3.5); a metre still decides whether 100 m or 50 m is protected.
+- **Own-height spent against an AGL height reference.** Over sloping ground the gentle target
+  moves in the reference's frame. Tolerated: the reference is bounded in a released break
+  (sortie 14 fix 3b). Watch B8.
+- **The grid is still about a second old.** Stage 4 bends it along the turn at the rate seen at
+  the poll; a break that has just begun is covered a second late. The beneath-him check has no
+  such delay.
+- **The toy plant cannot reproduce this defect** (no angle of attack, no divergence, no bank
+  sink). Tests here prove the law does what the plan says, not that the aircraft is calm. Only
+  the cards do that.
+- **Blade stall above 315 km/h** forbids a raise. A break that gains past it under the firm line
+  goes to bank-off. Not expected from 280 entries (RF peaked at 296 from 291).
+- **`released-demand-is-not-a-held-actuator`** (architect memory): 3.2 hands the vertical channel
+  back to the ordinary law by weight, which is a regulator on purpose there. In the held part the
+  lever is still set, not regulated.
+- **Not covered:** breaks below 100 km/h (as today, EN); the right/left nose difference in the
+  roll-in is watched, not built (four-axis table).
+
+### Second-order effect
+
+A break that ends with one height and one speed that every reader agrees on is what `[[BL-B144]]`
+(hover commands) and the attack-run alignment need from mode 1: they step from the held values.
+The all-flight counter also changes the base those items are tuned on, so they should not be
+planned against sortie 14's traces.
+
+### Each expectation and finding, traced
+
+| | where |
+|---|---|
+| FB1 no upset (and BL-B146) | Stages 1, 2; 3.3; 3.8; bounds table; B1, B2 |
+| FB2 fast break keeps speed, and does not seek more | 3.7; B1, B2, B3 |
+| FB3 slow break aims for 200 | 3.7; B6 |
+| FB4 one third, gentle | 3.1, 3.2; B3, B4, B12 |
+| FB5 100 m, curved path | 3.1, 3.4; Stage 4; B8 |
+| FB6 the correction | 3.3, 3.4; Stage 1; U54 |
+| FB7 still a break | 3.2 (arithmetic corrected), 3.2a; B1, B3 |
+| FB8 roll-out | 3.8; Stage 5; B9, B11 |
+| FB9 280 everywhere | Stage 5; B11 |
+| FB10 what he commands wins, from the roll-out | 3.8 (edges), Stage 5; B10; U57 |
+| FB11 one held value | Stage 5; B9 |
+| FB12 every lever change countered | Stage 1; Card A |
+| FB13 breaks in a row | 3.6; B7 |
+| FB14 low breaks | 3.2, 3.5; B5 |
+| FB15 nothing new to hear | Stage 5 |
+| finding 1 (speed copied from height) | Stage 5 |
+| finding 2 (speed loop fights the break) | 3.7 |
+| finding 3 (early limit, 30° every time) | 3.2 |
+| finding 4 (third over slopes) | 3.1 |
+| finding 5 (100 m line as the second raise) | 3.4, 3.5 |
+| finding 6 (all flight) | Stage 1 as its own stage; Card A |
+| finding 7 (reversed, repeated) | 3.6 |
+| shape G | dropped by the user; no recovery rule. Its requirement (no big speed loss) is FB2 |
+| break entry bank | stays 40° (EN assumption) |
+| roll-in drop at 250 | smaller, 3.2a (U59); judged on B1 |
+| breaks under 100 km/h | deferred, as today (EN assumption; PE5) |
+| G limit by number | deferred: checked, not limited (Stage 2) |
+| roll-stick to pitch | deferred to the loop, watched (four-axis table) |
+
+### Decisions Requiring User Input
+
+**Answered 2026-12-03 (user, verbatim):** *"U54 - ease bank first"*; *"U55 - ok"*; *"U56 - yes"*;
+*"U57 - start flying to it during roll-out, but not before roll-out"*; *"U58 - yes"*; U59 (asked as
+"6"): first *"6 - yes"* (ambiguous, asked back), then *"6 - A"*, A being *"yes, smaller drop at
+250. He sinks slower and holds the steep bank longer. It's one more change on the break flight."*
+The diagrams: *"diagrams approved"*. Later the same day: *"Much of the break altitude loss comes
+from trading alt for speed. At 250 km/h, there's no need to accelerate, we're fast already."*
+
+All of U54–U59 are decided. None is open. Each item below keeps its question as asked, with the
+outcome first.
+
+These continue the plan's series (the last used was U53): **U54–U59**. Each had a
+recommendation, and none repeats a question the notes already answer.
+
+- **U54 — DECIDED: bank first** (*"ease bank first"*). **When the height allowance (not real
+  ground) is running out, does the bank ease to 30° first, or does he keep the steep bank and
+  raise the lever into a flat steep turn, easing only if the lever runs out?** — recommended:
+  **bank first**, as planned (3.2); why: your stated order, and it does not depend on the stick
+  counter holding a big raise at 250, which nobody has flown. Cost, corrected 2026-12-03 (it was
+  put to the user as "about its last third at 30°", which was wrong): a 250 km/h break from 300 m
+  flies about two thirds of its 14–17 s at 30° with today's roll-in drop, and somewhat less with
+  the smaller one (3.2, 3.2a). It is still about half the time of an ordinary turn. The other
+  order keeps the turn steeper and can be switched to after Card B if the counter proves itself.
+- **U55 — DECIDED** (*"ok"*), **then REVISED 2026-12-03 for fast entries** by the direction
+  quoted above (*"At 250 km/h, there's no need to accelerate"*), **and confirmed by the user the
+  same day** (asked −15° at 200 and above, or −25° at every speed: *"1 - A"*): the −25° to −15° bound now
+  applies to entries of 150 km/h and below, fades by entry speed to 200, and an entry at 200 or
+  above keeps the ordinary −15° (3.7). The decision as reviewed stays below for the record.
+  **How far may the nose go down in a break?** — recommended: **−25° with 150 m or more to
+  spend, shrinking to −15° at 50 m or less**; why: your fast breaks ran −20 to −27°; −15° always
+  would leave a slow break short of 200; your −28 to −35° were flown with more height than a third.
+- **U56 — DECIDED: yes, in all flight** (*"yes"*). **The stick will not ask the nose to rise
+  faster than 6 °/s at 200 km/h and above, in all flight.** A commanded slow-down at speed then
+  starts a little gentler. — recommended: **yes**; why:
+  it is what stops the aft stick at the start of a raise, and it is the direction of your sortie 12
+  remark. Say if you want a slow-down to stay as it is; the bound can be limited to breaks.
+- **U57 — DECIDED, sharper than asked** (*"start flying to it during roll-out, but not before
+  roll-out"*): flown from the step the break ends, which is inside the roll-out with the bank
+  still at 20–25° (3.8, Stage 5); never before; not held back until the wings are level. The 1–2 s
+  after the roll-out begins was put to the user: *"3 - ok"*. **A
+  height or speed you say during a break takes effect at roll-out, not in the bank.** —
+  recommended: **yes**; why: he does not slow or climb mid-escape; the 100 m line protects
+  meanwhile. The alternative was to act at once on a height and at roll-out on a speed.
+- **U58 — DECIDED: three flights** (*"yes"*). Card A after Stage 1 alone (no break above 200 on
+  it); Card B after Stages 2–5; the roll term on whatever flight comes next. — recommended:
+  **yes**; why: Stage 1
+  changes every climb and slow-down, so it should be the only new thing on its flight. Fewer
+  flights is possible (A and B together) at the cost of not knowing which stage a bad row belongs
+  to.
+
+- **U59 — DECIDED: smaller** (*"6 - A"*). **Should the roll-in collective drop be smaller at
+  250?** Asked by the main loop as "6", with the recommendation to keep it and decide from the
+  break flight; the user chose the smaller drop now. Planned in 3.2a: 0.30 at 250 km/h and above
+  (0.55 today), unchanged at 230 and below, off value = today's size, judged on B1.
+
+Stated, not asked: the lever lag also delays a raise against real ground by about 0.4 s (rank 1
+over rank 2); the guard can lengthen an arrest when the nose is already running; Stage 6 can be
+dropped.
 

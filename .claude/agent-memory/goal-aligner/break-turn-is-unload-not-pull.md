@@ -20,4 +20,5 @@ does not ask; the why of a break is escape with energy kept, and height is what 
 deriving control expectations from physics; a "hold everything" expectation for an aggressive
 manoeuvre is a signal to ask. Also check, on any "fallback/degraded" behaviour, that the existing
 caps (e.g. ordinary `max_turn_bank_deg` 20°) do not silently reduce it to the ordinary case.
-Related: [[break-rollout-height]] (pending user answer, 2026-11-28 goal check Q1).
+The 2026-11-28 Q1 (roll-out height) was answered: level at the height reached (*"as recommended"*,
+then U51, 2026-12-01). Later rules: [[break-speed-and-height-2026-12-03]].

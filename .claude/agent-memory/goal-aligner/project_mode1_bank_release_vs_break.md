@@ -10,7 +10,10 @@ at |bank| > max_bank_deg+10 (=40°), colliding with the user's 60–80° break. 
 on 2026-11-19: *"remove the 30 degree limit. Set no limit for now"* — the bank release and clamp are
 gone (verified at `5b76822c`, 2026-11-20).
 
-What remains: the **IAS release** (IAS < MIN_IAS_KMH 80 − margin for ENV_HOLD_S → "You have
+**Stale since LV-1 (user U1, 2026-11-20; `min_ias_kmh` gone from the law, checked 2026-12-03): the
+IAS release below is removed too.** Kept for the pattern.
+
+What remained then: the **IAS release** (IAS < MIN_IAS_KMH 80 − margin for ENV_HOLD_S → "You have
 controls!"). A steep break entered slow bleeds speed and can trip it mid-turn, low. The user's
 "keep speed ~entry speed" and "the slower the flight, the more gentle inputs" point to a gentler
 break at low speed rather than a hand-back (raised as Finding 5, `plans/flight-lift-vector/alignment.md`).

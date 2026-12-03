@@ -815,3 +815,318 @@ What this settles or adds:
 - **Wobble:** seen as pitch. Sideways not observed either way.
 - **200–250 km/h is the normal combat band.** Breaks, collective feed-forwards and their tests
   should be sized and checked across that band, not only at ~210–225 km/h.
+
+## BL-B150 explore — fast breaks (2026-12-03)
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight simulator; the aircraft and
+its controls are simulated.
+
+### The user's answers, verbatim
+
+The questions asked: (1) what tells you "I'm sinking too much" in a break, and what do your hands do
+first; (2) how firm is the 100 m height budget; (3) at 250 km/h, do you break at that speed or bleed
+it first, and would you ever pull full collective there; (4) if the ground really is close mid-break
+at 250, what do you do.
+
+> 1 - I look outside and see the terrain. That is my primary guide, not the instruments. Not something we can base Petrovich on, though.
+> 2 - it's an approximation. Mainly to have some sane value so a break does not drop hundreds of meters. 100-150 range is acceptable, 200 is getting to be quite a lot
+> 3 - I break at that speed and keep the speed up during the break. Never full collective, that would cause a lot of force on the rotor dics and the kind of rapid attitude changes we saw in the Petrovich logs
+> 4 - turn at lower rate. Ease the bank first, then raise collective up to maintain altitude.
+>
+> I wider answer to how I fly when I ground gets too close in a break.
+> In break I typically want to maintain high speed since it is an escape manouvre.
+> I correct by easing off the bank. That brings the lift vector more vertical and helps me control descend rate. Not to level bank, I still want to turn, but less so that vertical speed control is effective. I also raise the collective, to create more lift, but not in a fast jerk. Smooth fast so that I have time to counter the effects it causes. I may raise the nose a few degrees for more lift, but not much. If the nose raises too much, we easily get into unconrtollable state and lose a lot of speed. At lower speed I may use full collective if needed, at faster speeds (250 and above) it's still an option but needs to be more carefull to avoid retreating blade stall. Especially to be avoided is fast pitch swings and oscillations in anything. Adjusrments and corrections are fine and expected, oscillation is to be avoided.
+
+### What the logs show (main-loop reading, not a diagnosis)
+
+Petrovich: sortie 15 (`logs-2026-12-01/s15a-*`). Pilot by hand: sortie 9 (`logs-2026-11-30/s9-ref-*`)
+and sortie 10 (`logs-2026-11-30/reference_log_player_flight_*`).
+
+- **Both lose about the same height.** Right break: pilot 96 m at 229 km/h (71°); Petrovich 100 m at
+  250 km/h (84°). Pilot's left break lost about 139 m by the end of the log.
+- **Protection starts early.** It fires with 23 m lost and about 77 m of the 100 m budget left,
+  because it assumes a 1 m/s² arrest (`alt_accel_cap_mps2`): 13.1²/2 = 86 m. The pilot arrested the
+  same sink at about 1.7 m/s². The line it protects is `max(real floor, entry height − 100 m)`, so the
+  100 m budget, which the user calls an approximation, gets the same treatment as real ground.
+- **The bank is eased and then comes back** (53° → 34° → 51°), and a second raise follows.
+- **Rate of the raise is not the difference.** Over 1 s, above 200 km/h: pilot up to 0.65 /s;
+  Petrovich 0.56 and 0.66 /s in the two 250 km/h breaks. The pilot also held 0.89–1.0 collective at
+  211–233 km/h for several seconds in banked turns, nose within about ±5°, stick near neutral.
+- **The forward stick that should go in with the collective is dropped in the raises.** The
+  `stick_ff_oppose_err_deg` rule (sortie 12 batch, `c79f4f24`, for pitch on deceleration) zeroes it
+  when the nose is more than 2° below its target, and does not make it up. In the raise it
+  happened like this: nose −12°, target −6°, the stick aft (+0.2) while the collective went up.
+
+  | raise | size | stick feed-forward dropped | nose afterwards |
+  |---|---|---|---|
+  | s15a t=178 (250 km/h, 2nd) | 0.40 → 0.96 | 70 % of the raise | +48° |
+  | s15a t=248 (250 km/h, 2nd) | 0.33 → 1.00 | 47 % | +45° |
+  | s14c t=132 (211 km/h, 2nd) | 0.22 → 0.96 | 79 % | +13° (the BL-B146 wobble) |
+  | s15a t=115 (200 km/h, 2nd) | 0.20 → 0.72 | 69 % | +7° |
+  | s15a t=173, 243 (250 km/h, 1st) | +0.5 | 70 %, 0 % | +3°, +2° |
+
+  Correlation only: the first raises at 250 km/h stay calm with the term dropped or not. The size of
+  the raise from an already-raised collective, the nose-low start and the speed matter too. The
+  diagnosis has to separate them.
+- **Then U50 keeps the collective up** (it comes off only when the break ends), while the stick
+  saturates full forward, and the nose passes 20°.
+- **At the end the collective drops 1.0 → −0.26 in about 2.5 s** with the stick still full forward: nose −33° to −42°.
+
+### Second round (user, verbatim, 2026-12-03)
+
+Asked: (1) split the height limit in two: height lost (100–150 m) handled gently, real ground (50 m
+floor and terrain ahead) firmly but in the pilot's order; (2) does the eased bank stay eased until
+the turn ends, and to about 30° at 250; (3) collective normally up to about 0.9 at 200–230 km/h and
+less at 250, full only as a last resort against real ground.
+
+> 1 - yes, but keep 100 m as the ground clearance in a break to avoid potential buildings and such.
+> 2 - stay. 30 degrees sounds good.
+> 3 - I might fly a flat turn at full collective at those speeds to maintain altitude. A break is allowed to sink because turn rate is prioritized. If a break needs to hold altitude or arrest descent, full collective can be used. But the resulting forces on the aircraft must be correctly countered with cyclic and pedals, otherwise it will result in loss of control.
+
+What this settles:
+- **Two levels.** Height lost since entry (100–150 m, *"200 is getting to be quite a lot"*) is a gentle
+  limit. Real ground is the firm one, and in a break the clearance is **100 m AGL**. This reverses,
+  for breaks, the M3 answer *"one floor is better, use 50 m"*.
+- **Order of a correction:** bank eased first, to about 30°, and it stays there until the turn ends;
+  then the collective, smoothly. A few degrees of nose at most.
+- **No collective ceiling in a break.** Full is allowed to hold height or arrest a descent. The
+  requirement is the counter: cyclic and pedals go in with it. This withdraws the main loop's
+  reading of a ceiling by speed, and first-round answer 3 (*"Never full collective"*) reads as no
+  uncountered pull to full.
+- **No oscillation** in anything; adjustments and corrections are fine.
+
+Main-loop assumption, not asked: a break entered below 100 m AGL is the ordinary height-holding turn
+at the height he has (no climb to 100 m first), as the earlier "no height to spare" answer says; the
+50 m floor still protects it.
+
+### After the diagnosis (user, verbatim, 2026-12-03)
+
+Asked: (1) after a big speed loss at full collective, height or speed first (fix shape G); (2) fly a
+hand-flown probe at 250 km/h and above.
+
+> 1 - a big speed loss is a symptom of too much pitch up, or high G in a turn. Neither should happen in a turn where the aim is to maintain speed. This question is fix for situation that should not happen in the first place.
+> 2 - later, yes
+
+What this settles:
+- **Shape G is dropped.** No height-or-speed-first rule for the recovery. The existing speed loop is
+  left as it is.
+- **In its place, a requirement on the fix:** a break meant to keep its speed has no large nose-up and
+  no high G, so it has no big speed loss. A build that loses a lot of speed in a break has failed at
+  the cause. The numbers for "large", "high" and "big" are not set.
+- **The probe is flown later.** (Superseded the same day: see "Measure before building" below.)
+
+### How G, collective and cyclic belong together (user, verbatim, 2026-12-03)
+
+> Excessive G force comes from combination of too much collective and too much cyclic back at sufficient speed. The faster speed the less change in collective and cyclic is needed to cause G forces. That leads to a rapid deceleration. Therefore changes in collective always need corrective adjustmens in cyclic pitch control (and pedals). The amount changes with speed. At very low speed the required correction can be small, at faster speeds significant, also depending on whether the aircraft is turing of climbing/descending.
+
+What this settles:
+- **Every collective change carries a cyclic correction (and pedals).** Always, not only when
+  protection acts, and not dropped when it disagrees with the pitch target.
+- **Its size depends on** speed (small when slow, significant when fast), and on whether the aircraft
+  is turning, climbing or descending.
+
+Checked by the main loop against the logs (`au_y` = body vertical load factor; "coll" = `u_c`, the
+commanded collective, or the pilot's arg 1102; stick = arg 1100, negative forward):
+
+- The chain is visible in the sortie 15 upsets. t=178.3–179.2: 257 km/h, aft stick +0.22…+0.04 while
+  the collective goes 0.59 → 0.90; load factor 1.08 → 1.60 in 1.3 s with the nose still below
+  the horizon. Speed holds (256–258) until the nose passes level at t≈179.6, then goes 254 → 147 km/h
+  in under 4 s with the nose at +48° and load factor peaking at 1.85–1.89. The second upset is the
+  same (load factor 1.96).
+- Load factor alone does not mark the upset. The pilot's hand-flown episodes above 170 km/h peak at 1.36–1.70
+  (turns up to 1.64; the 227 km/h probe, 1.88, is the exception), and one turn at up to 57° of bank
+  ran 12 s at up to 1.55 for 232 → 222 km/h. Petrovich's
+  calm first raises at 250 km/h reach 1.70–1.79 and lose 11–16 km/h. The separation is at the nose
+  passing level while the collective is still high. Where 1.8–1.9 is reached, the nose is already
+  high, so G and pitch cannot be told apart as causes there.
+- The code has a speed-scheduled correction (`k_stick_from_collective` 0.1 × (IAS − 120)/90, capped
+  at 1.33, i.e. at 240 km/h). It is zero below 120 km/h, flat above 240 (where it matters most, and
+  where the cap says "nothing measured above 241"), about a third of the pilot's size, and has no
+  term for turning or climbing/descending. The pedal correction follows collective and speed.
+
+### All four axes affect each other (user, verbatim, 2026-12-03)
+
+> I stated somewhere during BL-16 that in helicopter flight all the control axises (pitch, bank, pedals and collective) affect each other. When one changes it causes forces on the aircraft that due to the nature of the gyroscopic forces in the rotor disc, affect all the other axises to varying degrees. Therefore change to cotrols on one axis results in a need for a corrective balancing change in one or more of the other axises, to a varying degree per axis.
+
+The earlier statement, found: `plans/flight-control/explore-notes.md`, "Direction, 2026-10-26" (*"Because
+everything affects everything else, we can't just use collective for altitude, pitch for speed"*), and
+its pair the same day (*"what needs to change compared to what is current state ... Feedback loops"*);
+also the 2026-11-20 control principles (*"more collective causes more yaw force from rotor -> ... pedals
+to counteract"*). The gyroscopic wording itself was not found. `aircraft-layer/research/2026-11-20-helicopter-flight-dynamics.md`
+finding 2 attributes the rotor's lag to blade flapping, not gyroscopic precession. The name of the
+cause does not change the rule.
+
+What Petrovich does today, by control moved (read from the code and the sortie 9 probes):
+
+| moved | pitch stick | roll stick | pedals | collective |
+|---|---|---|---|---|
+| collective | partial: see above | **none** (measured: left roll ~1 s late, −18 °/s at 150 km/h, −8 at 227; "Roll: not built", plan.md section B) | yes, by speed and collective | n/a |
+| pitch stick (nose/speed) | n/a | none | speed drop only | partial, through the lift demand and the speed nudge |
+| roll stick (bank) | none | n/a | partial, from turn rate | partial, through the lift demand (held down in a break) |
+| pedals | none | none | n/a | only at the pedal limit (the collective eases) |
+
+"None" means no anticipating term; the axis loop still corrects after the error appears. The
+stick and pedal rows are unmeasured: the only clean single-control probes are the two collective ones.
+
+### Measure before building (user, verbatim, 2026-12-03)
+
+> Collective -> roll: it's slow enough that the normal bank loop catches and corrects. However, it is an effect that can be anticipated and proactively countered.
+>
+> I should really fly measured telemetry for both the fast bank and single axis changes before we implement any more flight control changes.
+
+What this settles:
+- **Collective to roll** gets an anticipating correction; the bank loop already covers the rest, so it
+  is an improvement, not a cause of the defect.
+- **No flight-law change is implemented until the reference flight is flown and read.** This replaces
+  "the plan does not wait" above. Card: `docs/acceptance/2026-12-03-bl-b150-reference-flight-card.md`
+  on `chore/ref-flight-telemetry` (with the logging it needs: speed, height, body rates in mode off).
+- "Fast bank" is read as the fast break turn (main-loop assumption).
+
+### After the reference flights (user, verbatim, 2026-12-03)
+
+Asked: (1) the breaks lost 160-270 m against 100-150 m accepted, was that height to spare; (2) card
+blocks 3 and 5 were not flown, can planning start without them; (3) were the pedal stops off.
+
+> 1 - when I fly breaks, it's largely by feel and looking outside. There's no definite numbers to go by. On thing I noticed myself is that in slow speed breaks, I always accelerated to 200+ km/h. That is intentional in my flying, I had not thought of that before. For the altitude loss, let's say one third of AGL altitude at start of break is acceptable.
+> 3 - they were off.
+> 2 - the axis effects are pretty much the same in banks and climb/descend, just affects the transtaled coordinate frame. What more data do you need?
+
+What this settles:
+- **Height loss in a break: one third of the AGL height at its start.** Replaces 100-150 m as the gentle
+  limit. The firm 100 m AGL clearance stands (not reopened); the two meet at 150 m AGL at entry, below
+  which the 100 m clearance is the tighter one. Assumption: measured to the lowest point, pull-out
+  included. The user's twelve breaks lost 27-58 % that way, ten of them over a third; to the rollout
+  18-45 %.
+- **A slow break accelerates to 200+ km/h.** Intentional. In the logs: from about 100 and 150 km/h the
+  four breaks peaked at 202, 221, 240, 229 km/h; the two from about 70 km/h reached 163 and 195. It is
+  bought with height (nose 20-35 degrees down, 46 in the discarded 150 left), not with a large raise.
+  This reverses, below 200, the recorded "speed stays near entry" (BE2) and "same at every entry speed"
+  (BE9). For the goal check.
+- **The axis effects are taken as body-frame effects, the same in banks, climbs and descents.** Speed is
+  what sizes them. Block 5 is not needed.
+- **No more hand-flown data before the plan.** Block 3 (countered raise) is dropped as a precondition:
+  the first build's own flight shows it. Pedal stops were off.
+
+Main-loop check of the body-frame claim, from the logs: at 200 km/h a model fitted on the level steps
+predicts the banked roll acceleration (correlation 0.83) and yaw (0.81) in shape, with collective to yaw
+-16 (level) against -20 (banked) and collective to pitch +5.8 against +4.4. Not conclusive: its fit
+was chosen for lag on the same steps, yaw size and bias are off, and pitch correlates only 0.50. At 250
+and above the same model is too poor to say anything, level flight included. Nothing contradicts the claim.
+
+### Speed in and after a break (user, verbatim, 2026-12-03)
+
+Asked: (1) below 200 km/h, aim for at least 200, nose down, while the height allowance lasts, and when
+it runs out height wins and he arrives slower; (2) after the break, hold the gained speed or go back
+to the one set before; (3) the 250 km/h breaks ran to 281-287, is that gain fine.
+
+> 1 - yes.
+> 2 - hold the new speed.
+> 3 - those are fine. From this flight test the Hind is controllable at 300+ km/h. We don't want to try and maintain anything above 280 km/h as such speeds are near the performance limits and I'd rather not have Petrovich fly those. So cap Petrovich controlled desired speed to 280 km/h IAS. Temporary faster speed is allowed, but the goal is to smoothly (slowly) return back to max 280 km/h.
+
+What this settles:
+- **Slow break:** aim for at least 200 km/h IAS, nose down, within the height allowance; height ranks first.
+- **After a break the speed he has becomes the speed he holds,** up to the cap. Reverses PE7 ("no escape
+  acceleration") where it conflicts.
+- **Speed gain in a fast break is fine.** Reverses BE2's "250 km/h does not become 280".
+- **Cap: desired speed never above 280 km/h IAS,** in all Petrovich-controlled flight, not only breaks. Going
+  over for a time is allowed; the return is smooth and slow. It is a cap on the goal, not a hard limiter, so
+  it must not be a nose-up or a G pull. A break that gained 287 ends by holding 280.
+
+### Goal-check questions (user, verbatim, 2026-12-03)
+
+Asked: (1) if he ends a break slower than the speed set before, aim for whichever is faster, and a speed
+named during the break wins; (2) entry below 100 m AGL: no climb to 100, a level, steeper-than-ordinary
+turn at the height he has, protected by the 50 m floor or the commanded height if lower, and entry at
+100-150 may only sink to 100; (3) real ground close and 30 degrees with full collective not enough: may the bank come
+off further, even to level, against real ground only.
+
+> 1 - hold whatever we end up, I can always command a new speed
+> 2 - yes.
+> 3 - yes, urgent terrain avoidance wins always
+
+What this settles:
+- **The held speed is whatever he ends the break with, slower or faster,** capped at 280. The main loop's
+  "whichever is faster" is declined.
+- Low entry as asked. **Against real ground the bank may come off to level, and urgent terrain avoidance
+  wins always** over the turn, the speed and the allowance. Main-loop reading: still under "Sane values, always"
+  (2026-11-29: *"a more pressing need is not to exceed aircraft limits or controllability"*).
+
+Stated to the user as plan assumptions, not objected to (so assumptions, not the user's words): the third is
+taken once from AGL at entry and counted as height he himself loses; a plain third (267 m from 800); 100 m to
+the ground under and ahead on the curved path; a slow break with no height to spend gets what power gives
+while height holds; below 100 km/h as today; he says nothing new; the collective counter is its own stage
+with a re-fly of the rows it touches; break entry bank stays 40 degrees; a take above 280 with no speed
+spoken is brought under the cap; a speed or height named during a break wins (the user was asked; the
+answer was "I can always command a new speed").
+
+### Plan decisions after the diagram review (user, verbatim, 2026-12-03)
+
+Asked: U54-U58 as in `plan.md`, each with its recommendation; and 6, from the main loop: "should the roll-in
+collective drop be smaller at 250? He'd sink slower and hold the steep bank longer. I'd keep it for now and
+decide from the break flight, so that flight tests one change less."
+
+> U54 - ease bank first
+> U55 - ok
+> U56 - yes
+> U57 - start flying to it during roll-out, but not before roll-out
+> U58 - yes
+> 6 - yes
+
+What this settles: U54, U55, U56, U58 as recommended. **U57 is sharper than asked:** a height or speed spoken
+mid-break is flown from the start of the roll-out, not after it has finished, and never before it. **6 is ambiguous**
+("yes, smaller" or "yes, keep it for now"): asked back. Until answered the drop stays as today, as one constant.
+
+Main-loop corrections to the plan from the review: "its last third at 30 degrees" (3.2, U54, FB7 arithmetic) is
+about 9 of 15 s for a 90 degree break at 250 from 300 m, given its own onset at about 5 s. Evidence on the
+roll-in drop: the user's 250 left break did not drop the lever (0.37 in, up to 0.55 while banked); the 250 right and both
+200 breaks did lower it while banked.
+
+### Roll-in drop and speed at 250 (user, verbatim, 2026-12-03)
+
+Diagrams: *"diagrams approved"*. Question 6, asked back as A (yes, smaller drop at 250) or B (keep today's):
+
+> 6 - A
+
+Then, unasked:
+
+> Much of the break altitude loss comes from trading alt for speed. At 250 km/h, there's no need to accelerate, we're fast already.
+
+What this settles: the roll-in drop is smaller at 250 (U59). A fast break does not seek speed or spend height on it;
+a slow one still aims for 200+; a gain that happens is still fine. Main-loop reading: "fast" from 200 up.
+
+Main-loop check (TAS energy at the lowest point, share of height lost that became speed): 250 L 33 %, 250 R 25 %,
+200 L 10 %, 200 R 42 %, 150 R 71 %, 100 L 33 %, 100 R 97 %, 300 about none. Petrovich, sortie 15 at 250: 78 m
+lost in 9.8 s with speed flat, so his loss there was not traded for speed.
+
+### Plan-check questions (user, verbatim, 2026-12-03)
+
+Asked: (1) nose limit in a fast break: A, −15° at 200 and above, or B, the original −25° at every speed; (2) 30
+degrees eased bank at every speed as a first cut, judged on the break flight at 150 and 200 as well as 250; (3) a
+mid-break height or speed starts 1–2 s into the roll-out.
+
+> 1 - A
+> 2 - ok
+> 3 - ok
+
+### Stage 1 merge question (user, verbatim, 2026-12-03)
+
+Asked: up to about 107 m after a break near the 50 m floor (toy plant, 106.7 m), acceptable until Stage 3
+re-measures it?
+
+> Yes. Ok to merge
+
+### For the plan to answer
+
+- The size of the cyclic correction against speed, and how bank/turn and climb/descent enter it, from
+  the reference logs where they reach, stated as a first cut where they do not (below
+  120 km/h, and at 250 km/h and above). It must reach low speed as a small correction, not as zero by a gate.
+- The aft stick at the start of a raise (+0.2 in both upsets): it must not add to the raise.
+- Every cell of the four-axis table above: anticipated, left to the axis loop (with the reason), or
+  waiting on a measurement. No cell silently empty. The collective row is in this item, including the
+  roll term the 2026-11-30 plan left out. Main-loop recommendation: the stick and pedal rows wait for
+  single-control steps added to the hand-flown probe (stick, roll, pedals, at about 150, 200 and
+  250 km/h), so no size is invented.
+- Bounds for speed kept, nose-up and G in a break, each with its source (the user's hand-flown breaks
+  are the reference).
+- Whether the terrain-ahead samples cover the curved path of a break.
+- Where the gentle height limit starts to act, so it is not a wall at 100 or 150 m.

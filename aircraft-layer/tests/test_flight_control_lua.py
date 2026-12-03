@@ -296,10 +296,16 @@ flight_profile = {
         -- yaw-hold/fast-cap bands are degenerate.
         k_pedal_from_collective_rate_fast = 0.25,
         k_pedal_from_speed = 0.0,
-        k_stick_from_collective = 0.0,
-        stick_coupling_ref_kmh = 210.0,
-        stick_coupling_zero_kmh = 120.0,
-        stick_coupling_max_scale = 1.0,
+        -- BL-B150 Stage 1 at its off values: no counter, no raise lag, no
+        -- general bound on a lowering.
+        stick_counter_kmh = { 0.0, 50.0, 100.0, 150.0, 200.0, 250.0 },
+        stick_counter_total = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 },
+        stick_counter_stay = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 },
+        stick_lead_fade_s = 3.0,
+        collective_raise_smooth_s = 0.0,
+        collective_raise_smooth_zero_kmh = 100.0,
+        collective_raise_smooth_full_kmh = 200.0,
+        collective_lower_bound_kmh = 10000.0,
         yaw_hold_full_kmh = 0.0,
         yaw_hold_off_kmh = 0.0,
         k_vff_climb = 0.0,
@@ -383,7 +389,6 @@ flight_profile = {
         routine_balance_min_span_mps = 4.0,
         routine_power_soft_collective = 1.0,
         pitch_i_err_clamp_deg = 1000000000.0,
-        stick_ff_oppose_err_deg = 1000000000.0,
         goal_jerk_nose_up_mps3 = 5.0,
         k_speed_i = 0.0,
         speed_i_err_clamp_mps = 3.0,
@@ -2876,7 +2881,6 @@ _TRACE_S12_LABELS: tuple[str, ...] = (
     "accel_scale",
     "sink_wall",
     "uc_floor",
-    "stick_ff_dropped",
     "speed_i_rate",
     "speed_i_frozen",
     "tf_mode",
@@ -2981,7 +2985,7 @@ end
 
     def test_w_tf_is_appended_last_and_filled(self) -> None:
         """Sortie 14 design pass, item 1: `w_tf=` (the ground's rise rate the routine early
-        climb flies) is the law's last field, after the calibration's, and a number on an
+        climb flies) comes after the calibration's fields, and is a number on an
         active line; `terrain_routine=` reads it as `w_tf > 0`."""
         line = [ln for ln in self._trace_lines() if " mode=active " in ln][-1]
         pairs = self._pairs(line)
@@ -2991,6 +2995,28 @@ end
         values = dict(pairs)
         assert math.isfinite(float(values["w_tf"]))
         assert values["terrain_routine"] == str(float(values["w_tf"]) > 0.0).lower()
+
+    def test_bl_b150_stage_1_fields_follow_w_tf_and_are_filled(self) -> None:
+        """BL-B150 Stage 1: the three states, the coefficients and lag in use and the lever rate
+        asked for come last, as numbers; the removed drop rule's field is gone."""
+        labels_s1 = [
+            "stick_lead",
+            "stick_trim_pending",
+            "u_c_lag",
+            "k_stick_stay",
+            "k_stick_fade",
+            "u_c_lag_s",
+            "u_c_rate_want",
+        ]
+        line = [ln for ln in self._trace_lines() if " mode=active " in ln][-1]
+        pairs = self._pairs(line)
+        labels = [label for label, _ in pairs]
+        start = labels.index("w_tf") + 1
+        assert labels[start : start + len(labels_s1)] == labels_s1
+        assert "stick_ff_dropped" not in labels
+        values = dict(pairs)
+        for label in labels_s1:
+            assert math.isfinite(float(values[label])), label
 
 
 class TestCollectiveStepCalibrationFlag:

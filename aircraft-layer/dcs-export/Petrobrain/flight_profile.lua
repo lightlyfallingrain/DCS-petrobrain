@@ -632,33 +632,40 @@ M.PROFILES["Mi-24P"] = {
     -- trim" if the user prefers that after reviewing the diagrams).
     -- Range 0-0.005.
     k_pedal_from_speed = 0.0023,
-    -- "Fly it like the pilot" (2026-11-30), section B -- the stick ->
-    -- collective-rate coupling (law-domain pitch positive = aft,
-    -- collective up -> stick forward), a new term entirely (there was
-    -- no stick feed-forward before this amendment). Sortie 9's
-    -- acceleration probe at ~207 km/h, the cleanest isolated case.
-    -- Thin evidence (one probe, confounded by simultaneous pitch/speed
-    -- change in every other window) -- a wrong size costs settle time
-    -- only, the attitude loop trims the rest.
-    --
-    -- Sortie 12 design batch, item 3: 0.3 -> 0.1. In sortie 12a (250 ->
-    -- 150 km/h) the term put in +0.42 of aft trim and the attitude trim
-    -- took all of it back out within 4 s; the new state needed about
-    -- +0.05...+0.1 for a collective change of about 0.8. Range 0-0.3; card
-    -- block M1 measures it.
-    k_stick_from_collective = 0.1,
-    -- "Fly it like the pilot" (2026-11-30), section B -- the speed at
-    -- which `k_stick_from_collective` applies at full strength (sortie
-    -- 9) and the speed below which it is zero (fit to the measured ~3x
-    -- pitch coupling 150 -> 227 km/h, sortie 9 probes).
-    stick_coupling_ref_kmh = 210.0,
-    stick_coupling_zero_kmh = 120.0,
-    -- "Fly it like the pilot" (2026-11-30), section B -- caps the
-    -- schedule's own linear extrapolation (which would want ~1.77 at
-    -- 280 km/h) at a value still under sortie 9's break upper bound
-    -- (0.4-0.5); nothing measured above 241 km/h supports raising it
-    -- further without a report.
-    stick_coupling_max_scale = 1.33,
+    -- The lever is countered with stick, in all flight (BL-B150 Stage 1,
+    -- `plans/flight-lift-vector/plan.md`; user 2026-12-03: "changes in
+    -- collective always need corrective adjustmens in cyclic pitch control
+    -- (and pedals). The amount changes with speed"). Forward stick per 1.0
+    -- of lever RAISED, at each IAS knot, linear between, flat outside; the
+    -- same in a bank or a climb. `_total` at 50-250 is measured (reference
+    -- flight 2026-12-03, "forward stick to cancel", one step per cell); the
+    -- 0 km/h row is a first cut and 300 is held flat at 0.29. `_stay` is
+    -- the part that stays in the stick trim: sortie 12's passed 0.1 at 200
+    -- and above, about half the measured ratio below (first cut). The rest
+    -- (`_total` minus `_stay`) is a lead that fades (`stick_lead_fade_s`).
+    -- Too large pushes the nose down on a raise, too small lets it rise.
+    -- Range 0-0.4 each, `_stay` at most `_total`; all zeros = off.
+    stick_counter_kmh = { 0.0, 50.0, 100.0, 150.0, 200.0, 250.0 },
+    stick_counter_total = { 0.05, 0.09, 0.10, 0.16, 0.22, 0.29 },
+    stick_counter_stay = { 0.03, 0.05, 0.06, 0.08, 0.10, 0.13 },
+    -- Time constant, s, of the lead's fade, and of the trim a LOWERING
+    -- leaves behind coming in. First cut: sortie 12a's trim took a surplus
+    -- out "within 4 s", the measured kick develops over 1.5 s. Range 1-6;
+    -- 0 = no lead, and a lowering's trim at once.
+    stick_lead_fade_s = 3.0,
+    -- The lever follows a RAISE through this lag, s, so the stick leads it:
+    -- full at `_full_kmh` and above, 0 at `_zero_kmh` and below, linear
+    -- between. First cut, under the measured 0.5-1 s because it delays a
+    -- protective raise too (0.4 s at 13 m/s of sink is about 5 m). Range
+    -- 0-0.8; 0 = off.
+    collective_raise_smooth_s = 0.4,
+    collective_raise_smooth_zero_kmh = 100.0,
+    collective_raise_smooth_full_kmh = 200.0,
+    -- At this IAS and above the lever never falls faster than
+    -- `collective_ff_rate_max_per_s`, outside the rank-1 guards. Measured
+    -- (reference flight): where a lowering starts to pitch the nose up.
+    -- Range 100-250; 10000 = off.
+    collective_lower_bound_kmh = 150.0,
     rotor_dir = 1.0,
     k_turn_coord_pedal = 0.02,
     -- LV-3 amendment, U13 (2026-11-28, user, verbatim: "why is there a
@@ -1051,10 +1058,6 @@ M.PROFILES["Mi-24P"] = {
     -- stops charging on a target far ahead (sortie 12a: 0.3 of surplus
     -- trim = ~10 deg of overshoot). Diagnosis first cut; range 1-10.
     pitch_i_err_clamp_deg = 3.0,
-    -- The collective -> stick feed-forward adds nothing in a step where it
-    -- would push the nose AWAY from its target by more than this, deg.
-    -- Diagnosis first cut; range 1-5.
-    stick_ff_oppose_err_deg = 2.0,
     -- How fast the asked-for acceleration may swing toward LESS
     -- acceleration (nose coming up), m/s^3; toward more (nose going down)
     -- keeps `goal_jerk_edge_mps3`. 1.5 brought a 1.9 m/s^2 deceleration in

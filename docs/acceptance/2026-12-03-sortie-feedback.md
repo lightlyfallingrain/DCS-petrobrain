@@ -1,0 +1,107 @@
+# Reference flights 2026-12-03: one axis at a time, and breaks, hand-flown (BL-B150)
+
+Petrobrain is a hobby add-on for the DCS World video game. Single-player.
+
+Branch flown: `chore/ref-flight-telemetry` (logging only, Petrovich not flying). Logs, in the root
+checkout and git-ignored: `body-layer/logs/telemetry-axis-and-breaks/<speed>kmh/`.
+
+## The user's account, verbatim
+
+> Folder name is speed I flew.
+>
+> First minute of every log file is flight setup. After that every even minute (about), I flew a
+> manouvre (see below). I was late a couple of times, but even minute -00:05..+00:20 gets you all the
+> per axis data. After every manouvre, I first recovered from the unusual attitude and then returned to
+> desired flight state. That telemetry too can be valuable data on my control inputs, but the unsual
+> attitude recovery must be separated and pretty much ignored, since that is not in Petrobrain scope.
+>
+> 50 km/h and 300 km/h logs are separeted into several flights. 50 km/h pitch caused such attitudes that
+> I could not recover at slow speed. 300 km/h is at the limits on the Hind's performance and recovery
+> from unusual attutudes pushes it too far.
+>
+> For every speed I flew, in order (unless I made a mistake in some flight):
+> - cyclic back
+> - cyclic forward
+> - cyclic left
+> - cyclic right
+> - pedals left
+> - pedals right
+> - collective up
+> - collective down
+> - left break
+> - right break
+>
+> Between all of them, first recovery to sane flight typically up to +00:30 then gaining altitude and
+> returning to set speed.
+>
+> SAU was off.
+>
+> There's lots of good data here, both of the effects of each axis adjustment at different speeds and
+> during the even minute +00:30..00:55 of me controlling the helicopter. Note on that, I did often climb
+> fairly aggressively to get enough altitude back in that half a minute. Normally I would not climb quite
+> that fast.
+
+## Rules this sets for reading the logs
+
+- Per-axis data: each even minute, −5 s to +20 s.
+- Unusual-attitude recovery (up to about +30 s): separated and left out; out of Petrobrain's scope.
+- +30 s to +55 s: the pilot flying, usable, but the climbs are steeper than the pilot's normal.
+
+## Follow-up answers, verbatim (2026-12-03; 3 is the adjustable pedal stops)
+
+> 1 - when I fly breaks, it's largely by feel and looking outside. There's no definite numbers to go by. On thing I noticed myself is that in slow speed breaks, I always accelerated to 200+ km/h. That is intentional in my flying, I had not thought of that before. For the altitude loss, let's say one third of AGL altitude at start of break is acceptable.
+> 3 - they were off.
+> 2 - the axis effects are pretty much the same in banks and climb/descend, just affects the transtaled coordinate frame. What more data do you need?
+
+## Second follow-up, verbatim (2026-12-03)
+
+1 is a slow break aiming for 200+ within the height allowance; 2 is the speed after a break; 3 is the
+speed gain in a 250 km/h break.
+
+> 1 - yes.
+> 2 - hold the new speed.
+> 3 - those are fine. From this flight test the Hind is controllable at 300+ km/h. We don't want to try and maintain anything above 280 km/h as such speeds are near the performance limits and I'd rather not have Petrovich fly those. So cap Petrovich controlled desired speed to 280 km/h IAS. Temporary faster speed is allowed, but the goal is to smoothly (slowly) return back to max 280 km/h.
+
+## Third follow-up, verbatim (2026-12-03)
+
+1 is a break that ends slower than the speed set before; 2 is an entry below 100 m AGL; 3 is taking the bank off
+further against real ground.
+
+> 1 - hold whatever we end up, I can always command a new speed
+> 2 - yes.
+> 3 - yes, urgent terrain avoidance wins always
+
+## Plan decisions, verbatim (2026-12-03)
+
+6 asks whether the roll-in collective drop should be smaller at 250 (recommendation given: keep it for now).
+
+> U54 - ease bank first
+> U55 - ok
+> U56 - yes
+> U57 - start flying to it during roll-out, but not before roll-out
+> U58 - yes
+> 6 - yes
+
+Diagrams: *"diagrams approved"*. Question 6 was asked back as A (yes, smaller drop at 250) or B (keep today's):
+
+> 6 - A
+
+## On break height loss, verbatim (2026-12-03)
+
+> Much of the break altitude loss comes from trading alt for speed. At 250 km/h, there's no need to accelerate, we're fast already.
+
+## Plan-check answers, verbatim (2026-12-03)
+
+1 is the fast-break nose limit (A: −15° at 200 and above); 2 is the 30° eased bank at every speed as a first cut; 3
+is the roll-out edge for a mid-break command.
+
+> 1 - A
+> 2 - ok
+> 3 - ok
+
+## Stage 1 merge answer, verbatim (2026-12-03)
+
+Asked: is up to about 107 m after a break near the 50 m floor acceptable until Stage 3 re-measures it? (A toy-plant
+figure, high rather than low: 106.7 m with the counter on and a coupling of -0.1.)
+
+> Yes. Ok to merge

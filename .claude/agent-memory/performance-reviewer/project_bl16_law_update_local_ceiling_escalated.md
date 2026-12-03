@@ -1,8 +1,25 @@
 ---
 name: bl16-law-update-local-ceiling-escalated
-description: law_update's Lua-5.1 200-local ceiling hit 171-176/200 (85-88%) after BL-16 "Fly it like the pilot"; BL-B147 split it back to 150/200 (75%, verified by luac5.1 bytecode) -- escalation resolved, downgraded to MONITOR 2026-12-01
+description: law_update's Lua-5.1 200-local ceiling hit 171-176/200 (85-88%) after BL-16 "Fly it like the pilot"; BL-B147 split it back to 150/200 (75%, verified by luac5.1 bytecode); BL-B150 Stage 1 (one of six planned stages) grew it again to 162/200 (81%) and the main chunk to 173/200 (86.5%), 2026-12-03 -- re-check after BL-B150 Stage 2
 metadata:
   type: project
+---
+
+**GROWING AGAIN, 2026-12-03** (`plans/flight-lift-vector/performance-bl-b150-s1.md`, BL-B150 Stage
+1 — "the lever is countered, in all flight"): `luac5.1 -p -l` re-measured after the new
+`law_stick_counter`/`law_raise_lag_s`/`law_lever_follow` helpers and the `u_c_want` rebasing landed
+in `law_update`. `law_update`: 5+157=**162/200 (81%)**, up from 150/200 (75%) — **+12 locals from
+one stage**. Main chunk (module-level locals): **173/200 (86.5%)**, up from 169/200 (84.5%) —
+**+4**, exactly the three new top-level helpers plus the new `LEVER_TRAVEL` constant.
+`law_altitude_shaper` and `law_speed_shaper` unchanged (73 and 24 locals) — this stage didn't touch
+them, confirming the growth is localized as expected. Neither count has crossed a stated trigger
+yet (`[[BL-B151]]`'s own ~190 for the main chunk; `[[BL-B147]]`'s 171-176 split point for
+`law_update`, not yet reached again) — verdict was MONITOR, not a change request. **But five more
+BL-B150 stages (2-6) are planned against this same file**, and this stage's growth rate (+12/+4)
+matches the pattern that forced the BL-B147 split (139→145→153→153→171-176 over several batches).
+**Re-measure after BL-B150 Stage 2** (the next and largest remaining stage), before Stage 3 lands —
+if `law_update` crosses roughly 175-180/200, that is the split-again trigger, not merely a note.
+
 ---
 
 **RESOLVED 2026-12-01** (`plans/flight-lift-vector/performance-batch-2026-12-01-predod.md`): the
