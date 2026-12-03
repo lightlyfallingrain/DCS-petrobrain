@@ -79,3 +79,29 @@
   (`clamp(clamp(x, routine), cap) == clamp(x, cap)` is the identity that makes this safe) — a
   general shape for any "which protective branch wins" comparison (BL-16 sortie-14 terrain-trigger
   fix, `review-2026-12-01-s14-design-pass.md`).
+
+- **A toy plant with zero cross-axis coupling cannot test a cross-axis counter — turning the
+  counter on in that plant looks like a regression, not a pass.** BL-B150 Stage 1's toy plant
+  defaults to `stick_per_uc = 0.0` (no collective→pitch coupling at all), so the new
+  collective→stick counter's own forward-stick output still moves the nose (through `out.pitch`
+  directly) but has nothing to correct — every vertical-dip/height-floor test that measures "how
+  far did it sink" failed with the counter *on*, because the counter was adding an unmotivated
+  nose-down disturbance, not because the new lag or lowering bound made the aircraft sink further.
+  The tests that actually answer "does this work" are the ones run with a nonzero coupling
+  (`stick_per_uc = -0.1…-0.29`) and with a dedicated ringing check; the zero-coupling tests only
+  needed the counter switched off *inside the test* to stay meaningful, which is a deliberate,
+  disclosed choice, not a hidden gap, as long as a coupled variant exists somewhere in the suite.
+  General shape: before trusting any test of a cross-axis compensation term, check that the model
+  it runs against actually carries the cross term being compensated (BL-B150 Stage 1,
+  `implementation-bl-b150-s1.md` "Checked", `review-bl-b150-s1.md` Question 1).
+
+- **An anticipatory ("lead") term can be built by delaying the followed output, instead of
+  extrapolating the leading one, whenever the controller already decides both.** BL-B150 Stage 1
+  needed the stick to move slightly *before* the lever on a raise (measured 0.5–1 s), but rather
+  than predicting the lever's future position from its past rate (which would need a forecast),
+  the law reads its own already-decided, already-guard-passed *intended* rate this step and lets
+  the lever itself lag behind that rate through a short time constant (`u_c_lag`, the "raise still
+  owed"). The stick sees the true intent immediately; the lever just arrives late. This only works
+  when the same process produces both signals and can afford to hold one back — it would not work
+  for a signal arriving from outside the controller's own control (BL-B150 Stage 1, plan.md
+  "Stage 1 — The lever is countered, in all flight", "The lead: stick before the lever").

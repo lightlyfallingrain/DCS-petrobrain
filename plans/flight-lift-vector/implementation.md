@@ -816,3 +816,22 @@ Checks (aircraft-layer only; body-layer untouched by these fixes): `ruff format 
 `cd aircraft-layer && .venv/bin/mypy src` — pass (29 files); full `pytest tests -q` — 1176 passed
 (3 more than the amendment's own 1173, the two new test methods plus the new class's second test);
 `.claude/scripts/fast-tests.sh aircraft-layer` — 1030 passed.
+
+### Ledger accounting (added at BL-B150 Stage 1 DoD, 2026-12-03)
+
+`.claude/scripts/accepted-items-ledger.sh` only inspects the *first* "Decisions Requiring User
+Input" section in `plan.md` (its `awk` stops at the next same-or-higher-level heading), so the
+only ids it ever checks against this file are **U1–U8** from that earliest section (line ~729),
+not BL-B150's own U54/U56/U59 — those are accounted for separately in `dod-check-bl-b150-s1.md`.
+The plan text at that section already says where each was built; this is that same
+information, restated here so the mechanical grep finds it, closing a pre-existing documentation
+gap found during the BL-B150 Stage 1 DoD pass (not introduced by BL-B150, and no code changed):
+
+- **U1** (80 km/h hand-back) — built, LV-1.
+- **U2** (speed near hover) — built, LV-3 (C).
+- **U3** (priority order) — built, G and diagram 4.
+- **U4** (SAU off on LV cards) — built, Implementation Plan preamble; SAU stage comes after.
+- **U6** (a break entered slow turns more gently) — built, G, LV-2.
+- **U7** (velocity source, `LoGetVectorVelocity`) — built, A, LV-0 row (e).
+
+(U5 and U8 were already findable by the script's grep in this file, lines 265 and 376.)
