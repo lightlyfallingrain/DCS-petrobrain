@@ -872,9 +872,34 @@ and sortie 10 (`logs-2026-11-30/reference_log_player_flight_*`).
   saturates full forward, and the nose passes 20°.
 - **At the end the collective drops 1.0 → −0.26 in about 2.5 s** with the stick still full forward: nose −33° to −42°.
 
-### Open after these answers
+### Second round (user, verbatim, 2026-12-03)
 
-- Whether the 100–150 m figure becomes a soft limit (eased gently) and only real ground (50 m floor,
-  terrain ahead from `[[BL-B101]]`) is protected hard.
-- How far the bank is eased, and that it stays eased until the turn ends.
-- The collective ceiling by speed.
+Asked: (1) split the height limit in two: height lost (100–150 m) handled gently, real ground (50 m
+floor and terrain ahead) firmly but in the pilot's order; (2) does the eased bank stay eased until
+the turn ends, and to about 30° at 250; (3) collective normally up to about 0.9 at 200–230 km/h and
+less at 250, full only as a last resort against real ground.
+
+> 1 - yes, but keep 100 m as the ground clearance in a break to avoid potential buildings and such.
+> 2 - stay. 30 degrees sounds good.
+> 3 - I might fly a flat turn at full collective at those speeds to maintain altitude. A break is allowed to sink because turn rate is prioritized. If a break needs to hold altitude or arrest descent, full collective can be used. But the resulting forces on the aircraft must be correctly countered with cyclic and pedals, otherwise it will result in loss of control.
+
+What this settles:
+- **Two levels.** Height lost since entry (100–150 m, *"200 is getting to be quite a lot"*) is a gentle
+  limit. Real ground is the firm one, and in a break the clearance is **100 m AGL**. This reverses,
+  for breaks, the M3 answer *"one floor is better, use 50 m"*.
+- **Order of a correction:** bank eased first, to about 30°, and it stays there until the turn ends;
+  then the collective, smoothly. A few degrees of nose at most.
+- **No collective ceiling in a break.** Full is allowed to hold height or arrest a descent. The
+  requirement is the counter: cyclic and pedals go in with it. This withdraws the main loop's
+  reading of a ceiling by speed, and first-round answer 3 (*"Never full collective"*) reads as no
+  uncountered pull to full.
+- **No oscillation** in anything; adjustments and corrections are fine.
+
+Main-loop assumption, not asked: a break entered below 100 m AGL is the ordinary height-holding turn
+at the height he has (no climb to 100 m first), as the earlier "no height to spare" answer says; the
+50 m floor still protects it.
+
+### For the plan to answer
+
+- Whether the terrain-ahead samples cover the curved path of a break.
+- Where the gentle height limit starts to act, so it is not a wall at 100 or 150 m.
