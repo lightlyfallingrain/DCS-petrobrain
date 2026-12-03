@@ -60,6 +60,11 @@ cross-axis balancing as part of it ("comes straight from physics"). Two cells ha
   0.00 % in the five passed sorties and lowers from 179.57 s in sortie 15. Resting `left` is only
   0.6-0.8 for 10-33 % of passed flight (the trim stick sits aft), so any "free above" value over
   0.7 would bind: check the resting distribution before moving it.
+- Amendment 1a: every collective-ceiling term is a line in its own margin (control left, rotor RPM
+  0.8 per % from 88 %, blade stall 0.04 per km/h from 315, engine spool unchanged), smallest wins.
+  Control left uses the law's own wanted rate and the nearer stop; the away-from-target sign test is
+  for replaying old logs only. Trim pedal by speed, hand-flown: 0.0018 per km/h below 160, 0.0004
+  above 125 (R2 0.89 with collective). Rotor RPM % = arg 42 x 110, calibration unconfirmed.
 - Process lesson: a "rule with a threshold" and a "no lead" were both in my own first plan although
   the user's words against them were already in the feedback file. Run the two questions of
   section 8 over a flight-law plan before handing it over, not after the user reads the diagrams.

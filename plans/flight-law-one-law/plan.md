@@ -25,6 +25,11 @@ Superseded text stays in place, marked **Superseded 2026-12-04**. Superseded dia
 The log checks behind the amendment are in section 6, "Amendment 1: what the log check showed". U63 to U67 are
 unchanged and still open; the amendment adds no decision.
 
+**Amendment 1a, 2026-12-04** (same pass, at the main loop's follow-up). Three entries that section 8 had flagged and
+left are settled, because they are the same kind of thing: the pedal's expectation against speed (1.7a), the rotor RPM
+and blade stall ceilings as lines in the same form as control left (section 3, Diagram 4), and control left with no
+sign test, using the law's own wanted rate (1.8). `d_down` stays a measured asymmetry and the constants table says so.
+
 ---
 
 ## Part 1: for the pilot
@@ -192,7 +197,7 @@ flowchart TD
 
 ### Diagram 4: where protections enter
 
-*Every protection hands the law a number: a bound on a change, a ceiling on the collective, or a climb that is needed. None of them moves a control itself.*
+*Every protection hands the law a number: a bound on a change, a ceiling on the collective, or a climb that is needed. None of them moves a control itself. Amendment 1a: the collective ceiling's rate is the smallest of four lines, each in proportion to its own margin, with no threshold in any.*
 
 ```mermaid
 flowchart LR
@@ -208,10 +213,10 @@ flowchart LR
     P7["Ground ahead"]
   end
   subgraph B3["Collective ceiling"]
-    P8["Rotor RPM"]
-    P9["Engines spooling"]
-    P10["Blade stall near the speed limit"]
-    P11["Control left on nose, bank, yaw"]
+    P8["Rotor RPM margin<br/>rate in proportion"]
+    P9["Engines spooling<br/>rate by engine RPM, as today"]
+    P10["Blade stall speed margin<br/>rate in proportion"]
+    P11["Control left on nose, bank, yaw<br/>rate in proportion"]
   end
   B1 --> SC["Smooth change"]
   B2 --> WANT["Wanted up acceleration<br/>the larger of routine and needed"]
@@ -469,7 +474,7 @@ v_ref += a_ref * dt * pace ;   x_ref += v_ref * dt * pace
 - `goal_rate` lets a moving goal be followed (radar altitude following hands a height goal and its rise rate).
 - **Pace (amendment 1, 2026-12-04).** `pace` is a number from `pace_min` to 1 with no threshold in it:
   `pace = clamp( left / left_pace, pace_min, 1 )`, with `left` the control left of 1.8 and `left_pace` 0.6 (**first
-  cut, replayed**: in the passed sorties `left` is under 0.6 for 0 to 1.3 % of the time and never under 0.55
+  cut, replayed**: in the passed sorties `left` (nearer stop, amendment 1a) is under 0.6 for 0 to 2.9 % of the time and never under 0.55
   outside one break, so the pace stays above 0.9 there). The less control is left, the slower the changes asked
   for, in proportion. "Not following" (the aircraft moving away from the reference, or faster than it; never merely
   "not there yet") is already inside `left`, because `left` counts the unwanted rate against the stick that would
@@ -620,7 +625,7 @@ x_c       follows the collective with a lag tau_c           (the nose answers 0.
 alpha_h   = alpha_hat - 57.3 * G_lift * (c_hat - x_c) * T_h / V      (where the speed vector will be once the lift change has acted)
 f         = clamp( (alpha_0 - alpha_h) / (alpha_0 - alpha_level(V)), -0.5, 2 )
 stick  :  delta_s_expected = - rho_s(V) * f * d * delta_x_c          (d = 1 for a raise, d_down for a lowering)
-pedal  :  delta_d_expected = - rho_d(V) * delta_c                    (both ways, no lag: the torque comes with the collective)
+pedal  :  delta_d_expected = - rho_d(V) * delta_c  +  k_dV(V) * delta_v_ref    (both ways, no lag; second term: amendment 1a)
 ```
 
 - `rho_s(V)`, forward stick per 1.0 of raise from level flight: 0.09 / 0.10 / 0.16 / 0.22 / 0.29 at 50 / 100 / 150 /
@@ -640,6 +645,19 @@ pedal  :  delta_d_expected = - rho_d(V) * delta_c                    (both ways,
 - `T_h` 1.0 s (**first cut**). `alpha_h` uses only the lift change still on its way, bounded to ±6°.
 - **Bounds.** The expected movement is bounded to 0.5 of the collective's movement on either control (the existing
   range of the counter tables) and passes the same per-step bound as every solved movement.
+
+- **Pedal against speed (amendment 1a, 2026-12-04).** Slowing down needs right pedal and speeding up left, and the
+  pilot knows it before the ball shows it. `delta_v_ref` is the step of the speed reference of 1.2, so the pedal moves
+  with the speed change he is making, by the trim he would end at. `k_dV(V)` is the slope of the **measured trim pedal
+  by speed**: 1100 steady level windows of the reference flights (controls still, rates under 2 °/s, ball within 0.3)
+  give `pedal = −0.057 + 0.00107 * V − 0.55 * collective` (R² 0.89, V in km/h, + left). By band: **0.0018 per km/h**
+  from 40 to 160 and **0.0004 per km/h** from 125 to 300. So `k_dV` is 0.0018 at 100 and below, falling in a straight
+  line to 0.0004 at 200 and above (**measured**; today's `k_pedal_from_speed` 0.0023 from sortie 10's slow-down to
+  10 km/h agrees with the low end). It is an expectation like the others: it moves the pedal with the change, and the
+  ball then corrects it. It is not a trim table that the pedal is driven to. Bounded with `rho_d` to 0.5 of the
+  collective's movement plus 0.002 per km/h of reference change. Near hover it fades with the existing `λ` blend,
+  where the yaw row is solved on heading. *(Superseded 2026-12-04: Y7, "covered by the ball movement, to be shown
+  in Stage 2".)*
 
 **What this gives, state by state**
 
@@ -713,9 +731,20 @@ can be met: pitch, roll, yaw, lift".*
 **Control left, and the collective ceiling from it.** For pitch, roll and (near hover) yaw:
 
 ```
-need_i = û_i - (nu_hat_i / G_ii)  -  unwanted_rate_i / (G_ii * T_stop)
-left_i = distance from need_i to the stop on the correcting side         (1.0 = half the travel)
+need_i = û_i - (nu_hat_i / G_ii)  -  (omega_i - omega_i*) / (G_ii * T_stop)
+left_i = 1 - |need_i|                                   (distance from need_i to the nearer stop; 1.0 = half the travel)
 ```
+
+**Amendment 1a, 2026-12-04: no sign test in it.** The first version counted a rate as unwanted when it moved away
+from the target (in full, or not at all, as the error passed zero) and measured to the stop "on the correcting
+side". Both were tests with an edge. What a smooth version needs is the rate that is *wanted*, and that is the
+law's own: `omega_i*` of 1.6, the body rate the law is asking for this step. So the unwanted rate is simply
+`omega_i − omega_i*`, with its sign, and `left` is measured to whichever stop `need` is nearer. Nothing switches.
+`omega_i*` is carried in the law state and written to the trace, so every later replay has it.
+**The sign test survives in one place only: the replay over today's logs**, which have no wanted rate. Every
+replay figure in this plan is labelled as using it. The nearer-stop form *was* replayed (section 6): it gives the
+same result as the side test in all eight sorties. *(Superseded 2026-12-04: `unwanted_rate_i`, "movement away from
+the target", and "the stop on the correcting side".)*
 
 `need` is the control position that would hold the present unwanted acceleration at zero and stop the present
 unwanted rate within `T_stop`. "Unwanted" is movement away from the target. This is the confirmed reading of *"most
@@ -742,7 +771,7 @@ row weights at a stop   = 1 / max(left_i, 0.1)                                  
   *"Lowering collective makes the lift vector short and therefore the resulting forces from incorrectly aligned
   lift vector are diminished."*
 
-**Replayed over the logs** (section 6; load-scaled cells, `T_stop` 0.7 s): the flown collective rose faster than
+**Replayed over the logs** (section 6; load-scaled cells, `T_stop` 0.7 s; **replay only: the unwanted rate by the away-from-target test, because today's logs carry no wanted rate**): the flown collective rose faster than
 this ceiling allows for **0.00 %** of s11, s12a, s12b, s14a and s14b; for 0.11 % of s14c (one moment in a break,
 0.01 of collective withheld, and the ceiling eases down for 0.3 s there: the same episode the stepped form held
 in). In sortie 15 the ceiling slows the raise from 179.3 s (0.39 /s allowed at 179.34, where the flight was still raising at 0.2 to 0.3 /s),
@@ -839,7 +868,7 @@ By the inventory's section 5 groups (114 rules; the break's own rules already le
 | Y2 | Ball by load | **kept, in the estimator** | below 0.5 g the ball reads nothing; that is a fact about the instrument |
 
 Twenty gone (four already), five survive as four things: a divisor floor, a tolerance number, the lead bound, an
-instrument validity weight. V34, P14, Y5, V42 and P20 go for the reasons in 1.3, 1.7 and 1.8. Y7 (slowing to pedal)
+instrument validity weight. V34, P14, Y5, V42 and P20 go for the reasons in 1.3, 1.7 and 1.8. **Amendment 1a: Y7 (slowing to pedal) is kept as an expectation, 1.7a.** *Superseded:* Y7 (slowing to pedal)
 is covered by the ball movement and is to be *shown* in Stage 2, not assumed. **Each "gone" needs a test that
 says so** (section 6).
 
@@ -867,12 +896,30 @@ says so** (section 6).
 | Ground ahead (V11) | the climb rate that clears each point ahead, as an upward acceleration toward it, same bounds; relief under 10 % ignored (**existing**) | Same, and the look-ahead sees a hill seconds early, so the demand ramps |
 | Radar altitude following (V5, V9, V23) | the height goal (frozen ground height inside 10 %, following outside) and its rise rate `goal_rate` | It only changes the goal the height S-curve is already following |
 | Vortex ring (V24, V8) | sink bound by IAS: 2 m/s near 0, 4 at 50, 8 at 80 (**existing**) | A bound on `v_max`, approached at the generator's acceleration and jerk |
-| Rotor RPM (V43) | collective ceiling moves down at 0.3 /s under 88 % (**existing**) | A ceiling moves; lift available shrinks; 1.4 shares it out smoothly |
+| Rotor RPM (V43) | **amendment 1a:** collective ceiling rate `clamp( k_rpm * (rpm − rpm_zero), −0.3, +0.8 )` per second, `rpm_zero` 88 % and the −0.3 /s both **existing**, `k_rpm` 0.8 /s per % (**first cut, replayed**): free at 89 % and above, slower in proportion down to no rise at 88 %, coming down in proportion below it, at the existing 0.3 /s from 87.6 %. *Superseded 2026-12-04: "moves down at 0.3 /s under 88 %"* | A ceiling moves in proportion to the margin; lift available shrinks; 1.4 shares it out smoothly |
 | Engines spooling (V45) | collective ceiling may rise at most 0.2 /s at 74 % to free at 93 % (**existing**) | Same |
-| Blade stall (V44) | no rise of the ceiling within 20 km/h of the limit speed (**existing**) | Same |
+| Blade stall (V44) | **amendment 1a:** collective ceiling rate `clamp( k_stall * (V_stall_line − IAS), −0.3, +0.8 )` per second, `V_stall_line` 315 km/h (**existing**: 335 less the 20 km/h margin), `k_stall` 0.04 /s per km/h (**first cut, not replayable**: no sortie has passed 257 km/h): free at 295 and below, no rise at 315, coming down in proportion above it. *Superseded 2026-12-04: "no rise of the ceiling within 20 km/h of the limit speed"* | Same. It lies above the 280 cap, so it acts only in an excursion |
 | Nose and bank limits (P16, H17) | bounds on `theta*`, `phi*`; rate bounds of U64 | The targets stop moving before the limit; `K_att` approaches it without overshoot by construction |
 | 280 | bound on the speed goal | A goal changes; the S-curve does the rest |
 | Control left | collective ceiling rate, pace and row weights, all continuous in the one quantity (1.8, amendment 1) | A ceiling that moves in proportion; no threshold to cross |
+
+**The collective ceiling is one thing (amendment 1a, 2026-12-04).** Each step the ceiling's rate is the smallest of
+four lines of the same form, each a rate in proportion to a margin: control left (1.8), rotor RPM, blade stall, and
+the engines' spool ramp (0.2 /s at 74 % to free at 93 %, **existing**, unchanged). No line has a threshold; where two
+cross, the smaller takes over without a step in the ceiling itself. The trace names which line is the smallest.
+
+- **Rotor RPM in the logs** (percent = argument 42 times 110; calibration still unconfirmed). The flown collective
+  rose faster than the smooth line allows for 0.04 % of s11, 0.07 % of s12b, 0.11 % of s14c (one moment, RPM 88.9 %),
+  and 0.00 % of s12a, s12c, s14a, s14b and s15a. Today's threshold rule was itself active for 0.37 % of s11, 1.80 % of
+  s12b, 0.18 % of s12c and 1.91 % of s15a. So the smooth line asks for no more than what was flown and passed, except
+  a tenth of a second in s14c. With a gentler slope (0.3 or 0.4 per %) it would bind 0.2 to 0.9 % of s11 and s12b: not taken.
+- **Sortie 15 is untouched by it.** In the upset (176 to 184 s) the rotor never went under 91.9 %, so neither the old
+  rule nor the line acts there. What shaped that raise was the engines' spool ramp, and that stays exactly as it is.
+- **Blade stall cannot be sized from the logs.** Only the hand-flown "300" flights passed 295 km/h (2.5 to 4.5 % of
+  three of them; one passed 315 for 1.5 %), and Petrovich's own sorties stopped at 257. First cut 0.04 /s per km/h,
+  range 0.02 to 0.08. The lowering above the line is new (today's rule only stops a rise) and is bounded to the same
+  0.3 /s as the RPM line; lowering the collective is what relieves a retreating blade, and at the 280 cap the line is
+  35 km/h away.
 
 Every protective demand passes through the same solve, with the balancing stick and pedal, under the same control
 bounds. It is exempt from pace and from nothing else.
@@ -903,7 +950,7 @@ In order of action within each case. "With it" means in the same solved step.
 |---|---|---|---|---|---|
 | **Raise at 250 for a needed climb** | 1. up at the ceiling's rate (engines, at most 0.8 /s) | 1. forward 0.29 per 1.0 from level, more out of a climb, less while sinking (1.7a), with it. 2. more or less each step from the measured nose acceleration | holds bank; cancels the roll the stick brings (−20 per 1.0) | 1. right 0.23 per 1.0, with it. 2. ball | nothing, unless lift is short: then bank, then up to 10 % of speed |
 | **Hill ahead at 250, forward stick already near its stop** | 1. rises only as fast as control left allows: full rate at 0.7 left, none at 0.4. 2. comes down below that, in proportion (amendment 1; superseded: "may not rise under 0.5, comes down under 0.3") | 1. holds the nose with what is left | bank eases to level (lift short and ground: slack 1) | follows the collective | the climb itself waits: controllable comes before ground. Speed lends: the nose target comes up within the nose limit, which also takes load off the forward stick. The hill is met as early as the look-ahead allows, so this state should not arise from the law's own doing |
-| **Turn, climb and acceleration at the rotor RPM limit** | at the ceiling; the ceiling moves down 0.3 /s if RPM falls under 88 % | nose target from `a_f*` after sharing | bank from `a_r*` after sharing | balance and ball | all three changes slow together (slack 1 each); a held value among them lends up to 10 %; they resume as the ceiling rises. *"All at once. Full collective as near as rotor RPM limit allows"* |
+| **Turn, climb and acceleration at the rotor RPM limit** | at the ceiling; the ceiling's rate follows the RPM margin: free at 89 %, none at 88 %, down in proportion below (amendment 1a; superseded: "moves down 0.3 /s if RPM falls under 88 %") | nose target from `a_f*` after sharing | bank from `a_r*` after sharing | balance and ball | all three changes slow together (slack 1 each); a held value among them lends up to 10 %; they resume as the ceiling rises. *"All at once. Full collective as near as rotor RPM limit allows"* |
 | **Lowering from a climb** (amendment 1) | 1. down, at most 0.8 /s from 150 km/h | 1. aft 0.10 to 0.13 per 1.0, with it (the nose dips a little: 21 of 23 logged). 2. corrected from the measured nose | holds | 1. left 0.23 per 1.0, with it | nothing |
 | **Lowering from level at 250** (amendment 1) | same | 1. almost none with it (0.03 to 0.09 aft per 1.0, less the larger the lowering). 2. forward as the angle of attack rises with the sink, and from the measured nose (it comes up, peak +7 °/s² hands-off) | holds | same | nothing. The nose-up of a large lowering is not anticipated, only followed; shown in Stage 2, measured in Stage 0 |
 | *Superseded 2026-12-04: both lowering rows read "no lead; follows the measured nose" for the stick* | | | | | |
@@ -951,7 +998,7 @@ In order of action within each case. "With it" means in the same solved step.
 | `G` other cells: lift 5.5; stick to lift `0.012 * V`; pedal table −47 / −31 / −27 / −18 / −21; torque −14 to −5 | | measured, hand-flown | ±30 % |
 | Expectation (amendment 1): `rho_s` 0.09 to 0.29, `rho_d` 0.37 to 0.23 by speed | | measured, reference flights | 0 to 0.5 |
 | `alpha_0`, `alpha_level(V)` | +2°; −5 / −3 / −2.5 / −4.5 / −6.5 / −9.5° | first cut from 294 events; measured before each clean step | −2 to +5°; ±2° |
-| `d_down`, `tau_c`, `T_h` | 0.35, 0.25 s, 1.0 s | first cuts from the logs (1.7a) | 0 to 1, 0 to 0.5 s, 0.5 to 2 s |
+| `d_down`, `tau_c`, `T_h` | 0.35, 0.25 s, 1.0 s | first cuts from the logs (1.7a). **`d_down` is a measured asymmetry, not physics**: a lowering has about a third of a raise's nose effect at the same angle of attack and nothing in the structure says why; kept as measured, to be re-measured in Stage 0 (d) | 0 to 1, 0 to 0.5 s, 0.5 to 2 s |
 | Angle of attack bound for the expectation | −15° to +15°, `alpha_h` within ±6° of it | first cut: the range of the events | fixed |
 | *Superseded 2026-12-04: "`G` main cells: 65, 160, 5.5" and "Collective balance" as matrix cells* | | | |
 | `filter_n` | 3 steps | measured noise | 2 to 6 |
@@ -966,6 +1013,9 @@ In order of action within each case. "With it" means in the same solved step.
 | `deviation_frac` | 0.10 | user, 2026-11-30 and 12-04 | fixed by the user |
 | `left_zero`, `k_left`, `T_stop`, `left_pace` (amendment 1) | 0.4, 2.67 /s, 0.7 s, 0.6 | replayed over eight sorties | 0.3 to 0.5, 1.5 to 4, 0.5 to 1.0, 0.4 to 0.8 |
 | Row weight floor at a stop | `left_i` not under 0.1 | first cut (a divisor needs a floor) | 0.05 to 0.2 |
+| `k_dV(V)`, pedal per km/h of speed reference change (amendment 1a) | 0.0018 at 100 and below to 0.0004 at 200 and above | measured: trim pedal in 1100 steady level windows, reference flights | 0 to 0.003 |
+| `k_rpm`; `rpm_zero`; lower bound (amendment 1a) | 0.8 /s per %; 88 %; −0.3 /s | first cut, replayed; existing `rotor_rpm_warning_pct`; existing `collective_ease_rate_near_rpm_warning` | 0.4 to 1.5; as today; as today |
+| `k_stall`; `V_stall_line`; lower bound (amendment 1a) | 0.04 /s per km/h; 315 km/h; −0.3 /s | first cut, not replayable; existing (335 − 20); first cut, the RPM line's | 0.02 to 0.08; as today; 0 to −0.3 |
 | *Superseded 2026-12-04: `left_hold`, `left_ease`, `T_stop`, `k_ease` = 0.5, 0.3, 1.0 s, 2.0 /s* | | | |
 | per-step movement: sticks, pedals / collective | 2.0 /s / 0.8 /s | pilot's largest raise 0.66 /s (measured); existing 0.8 | up to the output stage's 4.0 |
 | `min_take_ias_kmh` (until Stage 7) | 100 | user, A4 | |
@@ -1016,6 +1066,10 @@ block-bootstrap over manoeuvre minutes (56 blocks), not per sample.
 | Exported angle of attack against the velocity vector | correlation 0.9987, sd 0.32°, pitch-rate arm 0.0 m | Same point; a usable signal |
 | Control left, continuous form, eight sorties | Binds 0.00 % in five passed sorties, 0.11 % in s14c; sortie 15 lowering from 179.57 s (1.8) | Replaces the stepped form with the same evidence |
 | Variants tried and not taken | `T_stop` 0.5 s: binds 0.26 to 0.48 % of s14c and eases for 0.04 % of s11. `left_zero` 0.5: binds 0.22 to 0.45 % of s14c. Fixed 65 in `need` with `T_stop` 1.0: about 0.1 s earlier in sortie 15 than the load-scaled form at 1.0, but inconsistent with the cells of 1.7 | |
+| Control left measured to the nearer stop, no side test (amendment 1a) | Same as the side test: binds 0.00 % in s11, s12a, s12b, s14a, s14b, 0.11 % in s14c; sortie 15 slows from 179.3 s and lowers from 179.57 s. Resting `left` is then 0.6 to 0.8 at all times (the trim stick sits 0.2 to 0.4 off centre) | Taken. The away-from-target test remains **in this replay only** |
+| Rotor RPM as a line (amendment 1a) | Binds 0.04 % of s11, 0.07 % of s12b, 0.11 % of s14c, 0.00 % elsewhere; today's rule was active 0.18 to 1.91 % of four sorties. Sortie 15's upset: RPM never under 91.9 % | Taken, slope 0.8 per % |
+| Blade stall as a line (amendment 1a) | No law-flown sample above 257 km/h | **Not replayable**; first cut |
+| Trim pedal by speed (amendment 1a) | `−0.057 + 0.00107 V − 0.55 c`, R² 0.89; slope 0.0018 per km/h below 160, 0.0004 above 125 | Source of `k_dV` |
 
 **New in the data, not asked for:** the stick's effect also grows with the stick's own position (+30 per 1.0 aft,
 6 sd), unexplained. And at low load an aft movement is weaker than a forward one (44.6 against 56.9) while at high
@@ -1048,6 +1102,12 @@ load it is stronger (89.9 against 78.5): consistent with the load that counts be
    expectation is taken out: on the toy plant with the collective's nose effect set to zero, and to twice the
    expected, the nose excursion on a 0.5 raise stays within a stated bound; (e) the row weights: with the stick on
    its stop and roll steady, pitch gets the larger share, and the reverse.
+   **Amendment 1a tests:** (f) the same "no step" sweep for the rotor RPM line (95 % down to 84 %) and the blade stall
+   line (270 to 340 km/h), and for the ceiling as the smallest of the four lines while two of them cross; (g) control
+   left has no sign test: sweeping the rate through the wanted rate, and `need` through zero, `left` changes by no more
+   than a set small amount per step, and a rate equal to the wanted rate adds nothing to `need`; (h) the pedal moves
+   with a speed reference change in the same step, left for speeding up, right for slowing, by `k_dV`, and not at all
+   when the reference is still; (i) the wanted rate is in the trace on every law step.
 5. **"Gone" tests**: for each rule section 2 calls gone, the scenario that brought the rule, run on the new law
    without it (windup at a stop, the reference running away at full collective, sink beyond the band, the tilt at
    low g, the ball at low g).
@@ -1179,14 +1239,14 @@ where he wants an expectation? Everything found is listed, including what is lef
 | 3 | 1.8, row order pitch, roll, yaw, lift | a fixed order where he said there is none | **changed** among the turning rows; lift stays after them (sane values, rank 1) |
 | 4 | 1.7 and section 4, stick on a lowering | "no lead" | **changed**: expectation by state (1.7a); the airframe's part is still followed, and said so |
 | 5 | 1.7, fixed cells | fixed values where he doubted fixed values | **changed**: sized by load and speed |
-| 6 | 1.8, "unwanted" = moving away from the target | a sign test: a rate counts in full or not at all as the error passes zero (within 1° it counts) | **left, flagged.** It is the definition that was replayed. A smooth version (the rate in excess of the wanted rate) is what the law should use, but today's logs have no wanted rate to replay it with. Stage 0's replay tool compares both before Stage 1 |
-| 7 | Section 3, rotor RPM ceiling "down at 0.3 /s under 88 %" | a threshold of the same kind as 1 | **left, flagged.** Existing value, the RPM calibration is unconfirmed. Recommend the same form (rate in proportion to the margin) when Stage 3 calibrates it |
-| 8 | Section 3, blade stall "no rise within 20 km/h of the limit" | an edge | **left, flagged**, same recommendation; it lies above the 280 cap in ordinary flight |
+| 6 | 1.8, "unwanted" = moving away from the target, and "the stop on the correcting side" | two sign tests | **changed (amendment 1a)**: the unwanted rate is the rate less the law's own wanted rate, and `left` is measured to the nearer stop. The away-from-target test is used only in the replay over today's logs, labelled. *(First verdict, superseded: "left, flagged".)* |
+| 7 | Section 3, rotor RPM ceiling "down at 0.3 /s under 88 %" | a threshold of the same kind as 1 | **changed (amendment 1a)**: a line in the RPM margin, same form as control left; replayed. *(First verdict, superseded: "left, flagged".)* |
+| 8 | Section 3, blade stall "no rise within 20 km/h of the limit" | an edge | **changed (amendment 1a)**: a line in the speed margin; first cut, the logs cannot size it. *(First verdict, superseded: "left, flagged".)* |
 | 9 | Section 3, engines spooling, 0.2 /s at 74 % to free at 93 % | a ramp between two numbers | left: continuous already |
 | 10 | 1.4, held heading slack 0; break acceleration slack 0 under 200 | hard zeros | left: the first is his words (*"Heading I'd like to keep quite stable"*), the second is U65, open |
 | 11 | 1.4, held speed or height: slack falls from 1 to 0 over 10 % | a ramp | left: his number, continuous |
 | 12 | 1.2, lead bound: the reference waits when it is too far ahead | a clamp | left: a limit on the reference, approached smoothly by the square-root profile |
-| 13 | 1.7, pedals at speed: ball and damping, no expectation against speed | an action with no lead: slowing down needs right pedal, speeding up left, and he knows it before the ball shows it | **left, flagged.** Today's law has it (`k_pedal_from_speed`, 0.0023 per km/h, sortie 10, R² 0.91). The plan drops it as "covered by the ball, to be shown in Stage 2" (Y7). Recommend keeping it as an expected pedal movement with the speed reference's rate, in the same line as `rho_d`; it is the same idea as 1.7a. Not added here because it is outside the three points of this amendment: for the plan check to weigh |
+| 13 | 1.7, pedals at speed: ball and damping, no expectation against speed | an action with no lead: slowing down needs right pedal, speeding up left, and he knows it before the ball shows it | **changed (amendment 1a)**: an expected pedal movement with the speed reference, sized by the measured trim pedal by speed (1.7a). *(First verdict, superseded: "left, flagged".)* |
 | 14 | 1.7, roll row: no expectation of the roll a collective movement brings | no lead | left: the cell is 0 in the fits; nothing to expect |
 | 15 | 1.5, stick moving the lift and the lift moving with nose and bank | the reverse of 4 | left: already in the solve (1.7a, last paragraph) |
 | 16 | Section 3, terrain "relief under 10 % ignored", hold-or-follow mode | a threshold and a small state machine | left: his rule (the 10 %), and it changes a goal, never a control |
@@ -1195,7 +1255,7 @@ where he wants an expectation? Everything found is listed, including what is lef
 | 19 | Section 5, a take below 100 km/h uses today's law | a threshold | left: his decision (A4), U66 open |
 | 20 | Section 3, vortex ring sink by speed; nose, bank, rate limits; 280 | limits | left: *"We can define numeric limits"* |
 | 21 | Section 2, ball below 0.5 g reads nothing | a validity weight, 0.5 to 0.7 g | left: a fact about the instrument, continuous |
-| 22 | 1.7a, `d_down`: a lowering's expectation is a third of a raise's | two values by direction | left, flagged: it multiplies a movement so nothing steps, but it is a measured asymmetry with no physics behind it yet |
+| 22 | 1.7a, `d_down`: a lowering's expectation is a third of a raise's | two values by direction | left: it multiplies a movement so nothing steps. It is a measured asymmetry with no physics behind it, and the constants table says so |
 | 23 | 1.7a, `f` bounded to −0.5 to 2; load bounded to 0.5 to 2 g | clamps | left: sane-value bounds with stated sources |
 
 ### Appendix: diagrams superseded by amendment 1 (2026-12-04)
