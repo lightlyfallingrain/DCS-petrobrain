@@ -945,12 +945,41 @@ commanded collective, or the pilot's arg 1102; stick = arg 1100, negative forwar
   where the cap says "nothing measured above 241"), about a third of the pilot's size, and has no
   term for turning or climbing/descending. The pedal correction follows collective and speed.
 
+### All four axes affect each other (user, verbatim, 2026-12-03)
+
+> I stated somewhere during BL-16 that in helicopter flight all the control axises (pitch, bank, pedals and collective) affect each other. When one changes it causes forces on the aircraft that due to the nature of the gyroscopic forces in the rotor disc, affect all the other axises to varying degrees. Therefore change to cotrols on one axis results in a need for a corrective balancing change in one or more of the other axises, to a varying degree per axis.
+
+The earlier statement, found: `plans/flight-control/explore-notes.md`, "Direction, 2026-10-26" (*"Because
+everything affects everything else, we can't just use collective for altitude, pitch for speed"*), and
+its pair the same day (*"what needs to change compared to what is current state ... Feedback loops"*);
+also the 2026-11-20 control principles (*"more collective causes more yaw force from rotor -> ... pedals
+to counteract"*). The gyroscopic wording itself was not found. `aircraft-layer/research/2026-11-20-helicopter-flight-dynamics.md`
+finding 2 attributes the rotor's lag to blade flapping, not gyroscopic precession. The name of the
+cause does not change the rule.
+
+What Petrovich does today, by control moved (read from the code and the sortie 9 probes):
+
+| moved | pitch stick | roll stick | pedals | collective |
+|---|---|---|---|---|
+| collective | partial: see above | **none** (measured: left roll ~1 s late, −18 °/s at 150 km/h, −8 at 227; "Roll: not built", plan.md section B) | yes, by speed and collective | n/a |
+| pitch stick (nose/speed) | n/a | none | speed drop only | partial, through the lift demand and the speed nudge |
+| roll stick (bank) | none | n/a | partial, from turn rate | partial, through the lift demand (held down in a break) |
+| pedals | none | none | n/a | only at the pedal limit (the collective eases) |
+
+"None" means no anticipating term; the axis loop still corrects after the error appears. The
+stick and pedal rows are unmeasured: the only clean single-control probes are the two collective ones.
+
 ### For the plan to answer
 
 - The size of the cyclic correction against speed, and how bank/turn and climb/descent enter it, from
   the reference logs where they reach, stated as a first cut where they do not (below
   120 km/h, and at 250 km/h and above). It must reach low speed as a small correction, not as zero by a gate.
 - The aft stick at the start of a raise (+0.2 in both upsets): it must not add to the raise.
+- Every cell of the four-axis table above: anticipated, left to the axis loop (with the reason), or
+  waiting on a measurement. No cell silently empty. The collective row is in this item, including the
+  roll term the 2026-11-30 plan left out. Main-loop recommendation: the stick and pedal rows wait for
+  single-control steps added to the hand-flown probe (stick, roll, pedals, at about 150, 200 and
+  250 km/h), so no size is invented.
 - Bounds for speed kept, nose-up and G in a break, each with its source (the user's hand-flown breaks
   are the reference).
 - Whether the terrain-ahead samples cover the curved path of a break.
