@@ -9192,7 +9192,8 @@ everything expressed, as required changes in heading, height and speed.
 
 ### Decisions Requiring User Input
 
-- **U62: After a break, do the three goals set at entry stand?** He rolls out on the new heading,
+- **U62 — DECIDED: yes** (*"U62 - yes. OK to build break."*; on the tests: *"OK to modify and remove related
+  tests."*). **After a break, do the three goals set at entry stand?** He rolls out on the new heading,
   at the height he had when you called it, and holds 200 km/h (or your own faster speed), still
   accelerating to 200 after the turn if he is not there. — recommend: **yes**; why: it is the
   ordinary law with no end-of-break rule, and "acceleration to 200" otherwise stops when the turn
