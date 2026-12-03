@@ -259,3 +259,12 @@ Four for the architect pass; the rest can wait. Word choice: collective.
 - **W4.** If he is handed an aircraft already wild, or it gets wild anyway: keep flying and say nothing, as now, or "You have controls!"? (Suggest: as now.)
 - **W5.** After the law works: do you want the break to spend height again, as you fly it, or stay level? And the low break at 250?
 - **W6.** Do you fly heavy and light, hot and high enough that the first card should carry both? (Suggest: one heavy row.)
+
+## Settled by the user, 2026-12-04
+
+A1: the collective comes down when the rate of change exceeds what cyclic and pedals can compensate. A2: as suggested.
+A3: no fixed order; the axis most in danger gets control, what is stable gives; a temporary deviation of 10 % in speed or another
+parameter is allowed to reach a new set target and it returns; heading stays quite stable. A4: yes. W1: no waiting, both directions,
+pitch for speed moves the collective at the same time. What must be kept: take and hand-back in the current style, terrain
+avoidance and radar altitude following, SAU. The rest of OL21 is *"maybe new is better than old"*: the passed table is a
+reference, not a bound, except for those three. Words in `docs/acceptance/2026-12-03-sortie-feedback.md`.

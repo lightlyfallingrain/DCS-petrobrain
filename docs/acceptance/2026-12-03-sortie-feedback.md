@@ -224,3 +224,26 @@ The numbers are those of the four questions asked with the start of the law chan
 > 3 - All at once. Full collective as near as rotor RPM limit allows.
 >
 > 4 - I dont' understand the question, rephrase
+
+## Pace near ground, deviation allowed, what to keep, verbatim (2026-12-04)
+
+Asked: (1) ground close, which pace (suggested: as quick as he can keep in hand, no easing when the climb lags); (2) held 250,
+"altitude 500", collective at the rotor RPM limit: speed sags, or climbs slower and holds 250; (3) the new law first only
+above about 100 km/h, chosen before the flight, slow flight and hover last; (4) which of today's flying must be at least
+as good; (5) the reading of "most in danger" (not answered). The last paragraph answers the main loop's "lowering" line.
+
+> 1 - as suggested
+> 2 - we had an earlier rule about allowed temporary x % deviation. (10%? 20%?) use that here. speed is allowed to drop by that amount temporarily, accelerate back to speed when able. This goes for other things too, a temporary deviation of x % in an another parameter is allowed to reach a new set target. Heading I'd like to keep quite stable though.
+> 3 - yes.
+>
+> 4 what I especially like currently
+> - take over and hand back - current style, hold flight state
+> - terrain avoidance and radar altitude following
+> - SAU on/off
+> - I expect everything else to work too, eventually, behaviour wise. But the underlying logic changes and that is fine, I will re-examine and give feedback and maybe new is better than old.
+> - landing/takeoff are out of scope. It is pretty cool it worked, though.
+>
+> Generally, prioritize aircraft control in normal flight. Once that's ok, break turns are just a special case, a faster turn. Hover may need extra attention, we need it too. Normal aircraft control includes protection against terrain and departure from controlled flight, but preferably as aspects of the control law, not something that slaps on to it.
+>
+>
+> "Lowering the collective: cyclic and pedals move with it by what's expected, then watch and correct. No waiting." -> raising collective as well, just to be clear. And in the other direction too, pitch up/down for deceleration/acceleration moves the collective at the same time by an appropriate amount.

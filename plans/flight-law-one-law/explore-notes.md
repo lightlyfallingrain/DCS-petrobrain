@@ -46,9 +46,17 @@ end. That file is the specification; the quotes below are pointers into it. Anal
 
 Main-loop reading of "most in danger": how fast a movement is going wrong against how much control is left to stop it.
 
-## Not answered yet
+## Second answers, 2026-12-04 (verbatim in the feedback file)
 
-1. (rephrased) what Petrovich does well in ordinary flight now that the new law must keep.
-2. A2: the pace near ground, and no easing when the climb lags.
-3. A3, what is left of it: at a held 250 with "altitude 500" and full collective, may speed sag, or does he climb slower?
-4. A4: the new law flown first only above about 100 km/h, with the law chosen before the flight; is slow flight the same flying with smaller movements?
+| question | answer |
+|---|---|
+| ground close | as quick as he can keep in hand, no easing when the climb lags (*"as suggested"*) |
+| a temporary deviation | The earlier rule, **10 %** (2026-11-30: *"up to 10% temporary deviation is allowed"*, floor included). It holds for speed and other parameters: a temporary deviation of 10 % in one is allowed to reach a new set target in another, and it returns (*"accelerate back to speed when able"*). *"Heading I'd like to keep quite stable though."* So at a held 250 climbing to 500, speed may sag about 25 km/h and come back. This replaces the main loop's "climb slower, hold 250" and the goal check's "at most about 50". |
+| new law first above about 100 km/h | *"yes."* (law chosen before the flight, slow flight and hover last) |
+| what to keep | Take over and hand back in the current style, holding the flight state; terrain avoidance and radar altitude following; SAU on and off. Everything else is expected to work eventually; *"maybe new is better than old"*. Landing and take-off are out of scope. |
+| order | *"prioritize aircraft control in normal flight"*; break turns then are *"a faster turn"*; hover may need extra attention and is needed. |
+| protections | protection against terrain and departure from controlled flight is part of normal control, *"preferably as aspects of the control law, not something that slaps on to it"* |
+| coupling both ways | raising collective too; and pitch up or down for deceleration or acceleration moves the collective at the same time *"by an appropriate amount"* |
+
+Not answered: whether "most in danger" reads as how fast it is going wrong against how much control is left to stop it. The
+design may use that reading and must say so.
