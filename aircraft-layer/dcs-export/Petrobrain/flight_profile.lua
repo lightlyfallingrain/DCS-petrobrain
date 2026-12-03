@@ -260,14 +260,11 @@ M.PROFILES["Mi-24P"] = {
 
     -- ---- LV-2 amendment (`plans/flight-lift-vector/plan.md`, "LV-2
     -- amendment (2026-11-27)", sections B/C/D): a break-specific bank/
-    -- rate cap plus a class-aware shortfall order (height gives first,
-    -- down to a break-only floor), fixing "roll-in is good, pull back
-    -- is too much" (the fourth re-fly's own words) -- the ordinary
-    -- chain's shortfall routing (G, above) is unchanged for every other
-    -- manoeuvre class. These three are Lua-edited data like every other
-    -- field in this table (module docstring: no `lo`/`hi` bounds
-    -- enforced here) -- none of the three ever travels the wire or
-    -- enters `flight_control.lua`'s own `FC_LIMIT_BOUNDS`.
+    -- rate cap. The two below are all a break has of its own (BL-B150,
+    -- 2026-12-03, user: "A break is not really a different rule set, it's
+    -- just a faster turn with acceleration when needed"). Lua-edited
+    -- data like every other field in this table (module docstring: no
+    -- `lo`/`hi` bounds enforced here), never on the wire.
     --
     -- Shaper bandwidth for a break's heading-rate step (B) -- fix pass
     -- after `review-lv2.md` required fix 1. The break's own bank/rate
@@ -336,8 +333,8 @@ M.PROFILES["Mi-24P"] = {
     -- sky. `break_max_bank_deg` is not scaled by margin or anything
     -- else -- the bank target is whatever this is set to whenever a
     -- break is active, full stop (BE7); what eases it when it
-    -- genuinely must is the `phi_scale`/`recovery_phi_scale` terms in
-    -- `flight_control.lua`'s own `law_update` (D.4/D.4a), not this cap.
+    -- genuinely must is the ordinary `phi_scale` in
+    -- `flight_control.lua`'s own `law_update`, not this cap.
     --
     -- Raised 30 -> 40 (debug 2026-11-29, `plans/flight-lift-vector/
     -- debug-2026-11-29.md`, defect 5; user, verbatim, 2026-11-29: "BTW
@@ -349,85 +346,6 @@ M.PROFILES["Mi-24P"] = {
     -- that caused the 2026-11-28 full-collective/nose-pitch failure
     -- this constant was first lowered to fix.
     break_max_bank_deg = 40.0,
-    -- `profile.break_floor_agl_m` is REMOVED (BL-16 M3, `plans/
-    -- flight-lift-vector/plan.md`, section A) -- "one floor is better,
-    -- use 50 m" (user). The break floor is now `max(F_eff, break_entry_
-    -- h_m - break_max_height_loss_m)`, where `F_eff` (derived each
-    -- `law_update` step, never stored: `min(limits.floor_agl_m, AGL
-    -- goal)` for an AGL goal, `limits.floor_agl_m` for barometric) is
-    -- the ONE effective floor every ordinary command, the unpark seed
-    -- and a break all now share.
-    -- Height-gives-first band -- how many metres of margin above the
-    -- break floor it takes `break_release` (`flight_control.lua`'s own
-    -- `law_update`, section D.1) to reach 1 (full margin, "RELEASED").
-    -- LV-2 rework (2026-11-28): role widened from "how much shortfall
-    -- the ordinary chain absorbs" to the one release fraction feeding
-    -- the whole attitude manoeuvre (D.2 `a_u_d` blend, D.3 collective
-    -- drop, D.4 the near-floor safety net) -- same value, same linear
-    -- ramp, read in one more place. This is the band at ZERO sink rate
-    -- only -- D.1's `sink_lead_m` (below) widens it further while the
-    -- aircraft is actually sinking. First cut, the card's own 70 m-AGL-
-    -- entry row is where this is measured against the 50 m floor rather
-    -- than derived analytically (plan Risks: "if `break_height_give_
-    -- band_m` is too wide, a break could sink more briskly than the
-    -- fourth re-fly's own complaint anticipated").
-    break_height_give_band_m = 30.0,
-    -- LV-2 rework (2026-11-28), section D.1 -- seconds of sink-rate
-    -- lookahead widening the release band near the floor: `sink_lead_m
-    -- = break_recovery_lead_s * max(0, -measured.w_mps)`, so a break
-    -- sinking faster gets a wider effective band and the near-floor
-    -- recovery (D.2/D.3, and the existing `phi_scale` safety net)
-    -- engages BEFORE the floor rather than at it (goal-check Finding 3:
-    -- the pre-rework reaction re-engaged too late). First cut, the
-    -- card's own 55-70 m AGL row and the long-break-away row are where
-    -- this is measured -- if `phi_scale` is still easing bank and the
-    -- plant still sinks past the intended arrest point, this is the
-    -- first tunable to revisit (widen it), not a new mechanism.
-    break_recovery_lead_s = 4.0,
-    -- LV-2 rework (2026-11-28), section D.3 -- the "collective visibly
-    -- goes down ~20-30%" (BE1) lever-travel drop, at/above `break_drop_
-    -- speed_high_kmh` (full-speed value). First cut -- the card's own
-    -- rows at each speed are where this is measured, not derived
-    -- analytically.
-    --
-    -- "Fly it like the pilot" (2026-11-30), section A -- 0.25 -> 0.55
-    -- (command units, 2.0 = full travel; corrected: this was previously
-    -- undocumented as a fraction of travel, not of the +-1 axis). Sortie
-    -- 9's mean alt-to-spare drop (0.39, 0.73) and sortie 10's R5 (0.61)
-    -- both land near 0.55; the user's own "20-30% of travel" is 0.4-0.6.
-    -- Range 0-0.8 (never the whole collective span).
-    break_collective_drop_frac = 0.55,
-    -- LV-2 rework (2026-11-28), section D.3 -- the floor on the drop's
-    -- speed schedule: a break entered at/below `break_drop_speed_low_
-    -- kmh` still gets at least this fraction of the full drop (BE/Q4,
-    -- "about half the collective drop" at 100-120 km/h entry -- 0.5
-    -- matches that figure directly at the low breakpoint below).
-    break_drop_speed_scale_min = 0.5,
-    -- LV-2 rework (2026-11-28), section D.3 -- entry IAS at/below which
-    -- the drop scale floors at `break_drop_speed_scale_min` (the 100-
-    -- 120 km/h slow-entry case, BE/Q4).
-    break_drop_speed_low_kmh = 110.0,
-    -- LV-2 rework (2026-11-28), section D.3 -- entry IAS at/above which
-    -- the drop scale reaches 1.0.
-    --
-    -- "Fly it like the pilot" (2026-11-30), section A -- 180 -> 220:
-    -- sortie 9's alt-to-spare entries ran 222-229 km/h, and the plan's
-    -- own speed band for a break is 200-280 km/h (the user's "normal
-    -- speed" floor), so the full drop is reserved for that band rather
-    -- than reached by 180.
-    break_drop_speed_high_kmh = 220.0,
-    -- LV-2 rework -- BE6 amendment (2026-11-28), section D.4a -- the
-    -- gain on sink-rate-being-arrested (`-measured.w_mps`, sink signal
-    -- correction) times `(1 - break_release)`, easing bank as collective
-    -- genuinely claws back a developed sink (BE6: "more collective,
-    -- slower turn" as one instruction) while leaving BE7 (no sink ever
-    -- develops) and RELEASED (sinking by design) untouched. First cut
-    -- only -- the card's own recovery rows are where this is measured:
-    -- too low and BE6 reads like the plain D.4 safety net (collective
-    -- recovers, bank barely moves); too high and ordinary turbulence-
-    -- scale `measured.w_mps` noise during a long released sink could
-    -- flicker the bank near the floor of RECOVERING unnecessarily.
-    k_phi_recovery_ease = 0.1,
 
     -- ---- LV-1 (section E, "Lift-vector length"): feed-forward from
     -- the lift length the desired acceleration needs, plus an
@@ -709,9 +627,9 @@ M.PROFILES["Mi-24P"] = {
     vff_max = 1.0,
     vff_min = -0.5,
     -- The follower's own rate limit toward `vff_target` -- sortie 10's
-    -- fastest measured kick, 0.81/s. Since sortie 14 fix 3a it also caps
-    -- how fast a break's hold lowers the collective, so tuning one tunes
-    -- the other.
+    -- fastest measured kick, 0.81/s. Since BL-B150 Stage 1 it also caps
+    -- how fast the collective is lowered from `collective_lower_bound_kmh`
+    -- up, so tuning one tunes the other.
     collective_ff_rate_max_per_s = 0.8,
     -- The vertical reference's own acceleration cap at speed (U31,
     -- answered yes): reached at `alt_accel_cap_fast_kmh` (200, the
@@ -971,8 +889,8 @@ M.PROFILES["Mi-24P"] = {
 
     -- ---- Sortie 12 design batch (2026-11-30, `plans/flight-lift-
     -- vector/plan.md`, "Sortie 12 design batch", item 1) -- the ROUTINE
-    -- vertical rate band. "Routine" = no floor, terrain or pedal binding
-    -- and no break; every one of these yields to a protective binding
+    -- vertical rate band. "Routine" = no floor, terrain or pedal
+    -- binding; every one of these yields to a protective binding
     -- and to the rank-1 collective guards.
     --
     -- Routine sink target, m/s, from `routine_descent_full_ias_kmh` up
@@ -1017,7 +935,7 @@ M.PROFILES["Mi-24P"] = {
     -- together. User, verbatim: "In normal flight law, both. It's a
     -- balance of course ... Max is not the point, balance is and
     -- reaching derired values." Speed now yields for a climb only under
-    -- floor or terrain protection and in a break.
+    -- floor or terrain protection.
     --
     -- "Out of power" in routine flight: the collective on its stop, or a
     -- shortfall lasting this long, s. A shorter engine-schedule shortfall
@@ -1107,7 +1025,7 @@ M.PROFILES["Mi-24P"] = {
     -- off: any relief at all fires it, as flown on the M3 card.
     floor_relief_deadband_frac = 0.10,
     -- Sortie 14 design pass, U48 (user, 2026-12-01: "OK for U48-50"):
-    -- outside a break, floor protection takes over only this fraction of
+    -- floor protection takes over only this fraction of
     -- the floor below it (47.5 m at 50 m), or sooner for a sink too fast
     -- to stop by then; the normal law still holds the floor itself.
     -- Larger lets a gust dip further before protection steps in (toy

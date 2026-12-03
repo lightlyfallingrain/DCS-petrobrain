@@ -68,14 +68,13 @@ def _lua_executable() -> str | None:
 #: tuned default.
 #: **No `max_bank_deg` entry** (mode-1 batch, F-M1: "remove the 30
 #: degree limit") -- the field is gone from the wire entirely, not
-#: widened. The five mode-1 batch additions (`rotor_rpm_floor_pct`/
-#: `retreating_blade_stall_ias_kmh`/`break_max_height_loss_m`/
+#: widened. The four mode-1 batch additions (`rotor_rpm_floor_pct`/
+#: `retreating_blade_stall_ias_kmh`/
 #: `vrs_ias_threshold_kmh`/`vrs_max_descent_mps`) are picked generous
 #: enough that no pre-existing scenario below trips a guard it is not
 #: testing.
-#: `floor_agl_m` is new to `law_update` this batch too (Decision 29's
-#: break floor) -- previously sent on the wire but never read inside
-#: the law itself.
+#: `floor_agl_m` is new to `law_update` this batch too -- previously
+#: sent on the wire but never read inside the law itself.
 #: **`retreating_blade_stall_ias_kmh` corrected 2026-11-27 (round 3,
 #: `plans/flight-lift-vector/debug-2026-11-27.md`)** from 250.0 to
 #: 335.0, matching body-layer's own corrected production default
@@ -96,7 +95,6 @@ local LIMITS = {
     floor_agl_m = 40.0,
     rotor_rpm_floor_pct = 85.0,
     retreating_blade_stall_ias_kmh = 335.0,
-    break_max_height_loss_m = 100.0,
     vrs_ias_threshold_kmh = 50.0,
     vrs_max_descent_mps = 4.0,
     -- Debug 2026-11-29 (sortie-3 batch, item 3) -- the VRS cap's own
@@ -145,32 +143,17 @@ local PROFILE = {
     collective_speed_give_max_a_f_d_mps2 = 3.0,
     -- LV-2 amendment/LV-2 rework (`plans/flight-lift-vector/plan.md`)
     -- -- shipped values (`flight_profile.lua`), not placeholders: every
-    -- pre-existing break scenario in this file (`TestBreakTurnChannel`,
-    -- `TestBreakHeightFloor`) reaches a bank well under this cap and a
-    -- floor well below 200.0 m, so these do not change any pre-existing
-    -- assertion -- confirmed by running the suite with these added, not
+    -- pre-existing break scenario in this file (`TestBreakTurnChannel`)
+    -- reaches a bank well under this cap, so these do not change any
+    -- pre-existing assertion -- confirmed by running the suite with these added, not
     -- assumed. LV-2 rework (2026-11-28): 60 -> 30 deg, matching the
     -- shipped profile's own superseding comment.
     break_max_bank_deg = 30.0,
-    break_height_give_band_m = 30.0,
     -- LV-2 fix pass (review-lv2.md required fix 1) -- break-only
     -- shaper bandwidth so `break_max_bank_deg`'s own cap, above, is
     -- actually reached. Shipped value (`flight_profile.lua`), not a
     -- placeholder.
     break_omega_heading = 1.0,
-    -- LV-2 rework (2026-11-28, `plans/flight-lift-vector/plan.md`,
-    -- "LV-2 rework amendment"/"BE6 amendment") -- shipped values
-    -- (`flight_profile.lua`), not placeholders, same posture as the
-    -- break fields above. Needed so `law_update`'s new D.1/D.3/D.4a
-    -- terms do not read a `nil` field on every pre-existing break
-    -- scenario in this file (none of which exercises a break-only
-    -- regime narrowly enough to need a different value here).
-    break_recovery_lead_s = 4.0,
-    break_collective_drop_frac = 0.25,
-    break_drop_speed_scale_min = 0.5,
-    break_drop_speed_low_kmh = 110.0,
-    break_drop_speed_high_kmh = 180.0,
-    k_phi_recovery_ease = 0.1,
     k_lift_ff = 0.05,
     k_collective = 0.08,
     theta_min_deg = -15.0,
@@ -939,22 +922,20 @@ class TestBreakTurnChannel:
 
 class TestRateOverrideClearing:
     """Mode-1 batch, Decision 27's own Co-moving Fields B1/B2/B3 --
-    `rate_override_deg_s`/`break_entry_h_m` are set only on a heading
+    `rate_override_deg_s` is set only on a heading
     goal that carries `turn_rate_deg_s`, and cleared by an ordinary
     heading/turn goal (B2) as well as by settling (B3, exercised above
     by `TestBreakTurnChannel`)."""
 
-    def test_heading_goal_with_a_rate_sets_both_fields(self) -> None:
+    def test_heading_goal_with_a_rate_sets_the_override(self) -> None:
         driver = f"""
 local measured = {_measured(h_m=300.0)}
 local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
 state = flight_control.law_apply_goal(state, {{ heading_deg = 90.0, turn_rate_deg_s = -40.0 }}, LIMITS, PROFILE)
 print(state.rate_override_deg_s)
-print(state.break_entry_h_m)
 """
         lines = _run(driver)
         assert float(lines[0]) == -40.0
-        assert float(lines[1]) == 300.0
 
     def test_an_ordinary_heading_goal_clears_a_standing_override(self) -> None:
         """F-M2: "a rate belongs to the command that set it" -- a plain
@@ -966,11 +947,9 @@ local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, ro
 state = flight_control.law_apply_goal(state, {{ heading_deg = 90.0, turn_rate_deg_s = -40.0 }}, LIMITS, PROFILE)
 state = flight_control.law_apply_goal(state, {{ heading_deg = 180.0 }}, LIMITS, PROFILE)
 print(tostring(state.rate_override_deg_s))
-print(tostring(state.break_entry_h_m))
 """
         lines = _run(driver)
         assert lines[0] == "nil"
-        assert lines[1] == "nil"
 
     def test_a_continuous_turn_goal_also_clears_a_standing_override(self) -> None:
         driver = f"""
@@ -979,114 +958,9 @@ local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, ro
 state = flight_control.law_apply_goal(state, {{ heading_deg = 90.0, turn_rate_deg_s = -40.0 }}, LIMITS, PROFILE)
 state = flight_control.law_apply_goal(state, {{ turn = 1 }}, LIMITS, PROFILE)
 print(tostring(state.rate_override_deg_s))
-print(tostring(state.break_entry_h_m))
 """
         lines = _run(driver)
         assert lines[0] == "nil"
-        assert lines[1] == "nil"
-
-
-class TestBreakHeightFloor:
-    """Mode-1 batch, Decision 29 -- while a break's rate override is
-    active, the shaper's effective altitude target is floored at
-    `max(floor_agl_m, entry_h - break_max_height_loss_m)`; the stored
-    `alt_goal_m` itself is never moved while the break is active (a
-    break never writes it mid-manoeuvre -- only the settling-clear
-    rewrites it, section E below).
-
-    LV-2 rework (2026-11-28), section D.2 -- updated for the attitude
-    manoeuvre: away from the floor (height to spare, `break_release =
-    1`), `a_u_d` is blended to 0 so the vertical loop no longer fights
-    to hold the shaper's own sinking reference -- the collective-
-    saturation side effect that used to cap `|w_ref|` (via the power
-    governor, `collective_was_floored`) and incidentally kept `h_ref`
-    from ever overshooting the floor no longer engages for a RELEASED
-    break. `h_ref` CAN now transiently overshoot the break floor before
-    the near-floor recovery (`a_u_d` un-blending back toward ordinary
-    as `break_release` falls) arrests and reverses it -- measured below
-    at ~17 m for this scenario's extreme forced goal (alt_goal_m = 0,
-    100 m below the floor). The floor is still the thing `h_ref`
-    converges to; it is no longer collective-saturation-protected from
-    a transient undershoot on the way there.
-
-    **Both tests below check `state.h_ref` only** -- `measured.h_m` is static in this class's own
-    driver (never advanced by the loop), so neither test speaks to whether the REAL aircraft ever
-    crosses the floor. `TestLV2ReworkRealAircraftNeverCrossesTheFloor` (further down this file) is
-    where that is checked, against an integrated plant (review-lv2-rework.md required fix 1)."""
-
-    def test_h_ref_overshoots_the_break_floor_transiently_then_converges_to_it(
-        self,
-    ) -> None:
-        driver = """
-local measured = {measured}
-local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, nil, PROFILE)
--- Force a far-below floor so the shaper would chase it if the break
--- floor did not intervene.
-state.alt_goal_m = 0.0
-state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-local dt = 0.05
-local min_h_ref = state.h_ref
-for i = 1, 3000 do
-    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
-    if state.h_ref < min_h_ref then min_h_ref = state.h_ref end
-end
-print(string.format("%.6f", min_h_ref))
-print(string.format("%.6f", state.h_ref))
-print(string.format("%.6f", state.alt_goal_m))
-""".replace("{measured}", _measured(h_m=300.0))
-        lines = _run(driver)
-        min_h_ref = float(lines[0])
-        final_h_ref = float(lines[1])
-        alt_goal_m = float(lines[2])
-        # floor = max(floor_agl_m, entry_h - break_max_height_loss_m)
-        # = max(0.0, 300 - 100) = 200.0 (LIMITS' own defaults above).
-        # The overshoot is bounded (measured, not derived) -- well short
-        # of a free-fall toward the forced 0.0 goal, and `h_ref` settles
-        # exactly on the floor by the end of this window, not below it.
-        assert 150.0 <= min_h_ref < 200.0 - 1e-6
-        assert abs(final_h_ref - 200.0) < 1e-3
-        # The break never rewrote the stored goal itself while active.
-        assert float(alt_goal_m) == 0.0
-
-    def test_floor_stops_applying_once_the_break_settles(self) -> None:
-        """Once the break settles (the heading goal is reached), the
-        break floor stops applying -- confirmed directly against
-        `break_floor`'s own gating condition (`rate_override_deg_s`),
-        not by chasing a numeric height target: LV-2 rework section E
-        (below) means the settling frame ALSO rewrites `alt_goal_m` to
-        the height just reached, so "free to chase the old goal again"
-        (this test's pre-rework premise, superseded by Decision 29
-        REVISED) no longer holds -- `TestLv2ReworkRollOut` below is
-        where that rewrite is tested directly."""
-        driver = """
-local measured = {measured}
-local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, nil, PROFILE)
-state.alt_goal_m = 0.0
-state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-local dt = 0.05
-local tau = 1.0
-for i = 1, 3000 do
-    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
-    local outputs = flight_control.law_outputs(state, measured, PROFILE)
-    measured.bank_deg = measured.bank_deg + (state.phi_d - measured.bank_deg) * (dt / tau)
-    -- BL-16 lift-vector law, LV-1 -- the real lateral (centripetal)
-    -- acceleration a coordinated turn at this bank actually produces,
-    -- so the trim loop's own measured-acceleration feedback (section D,
-    -- `e_r = a_r,d - a_r`) has something real to converge against;
-    -- without it `a_r` stays the `law_update` fallback (0.0) forever,
-    -- which never opposes `phi_i`'s own integration and leaves it
-    -- pinned wherever the turn left it.
-    measured.a_r = 9.81 * math.tan(math.rad(measured.bank_deg))
-    measured.p_deg_s = (state.phi_d - measured.bank_deg) / tau
-    local r = flight_control.law_turn_rate_at_bank(measured.bank_deg, measured.v_t_mps)
-    measured.psi_deg = (measured.psi_deg + r * dt) % 360.0
-    measured.r_deg_s = r
-end
-print(tostring(state.rate_override_deg_s))
-""".replace("{measured}", _measured(h_m=300.0, psi_deg=0.0))
-        lines = _run(driver)
-        (rate_override,) = lines
-        assert rate_override == "nil"
 
 
 class TestRotorEnvelopeGuards:
@@ -2726,9 +2600,7 @@ class TestPedalCeilingNeverCrossesTheRealFloor:
     claims the pedal-ceiling ease "never asks for descent past the
     floor; it stops asking before it gets there" (`F_eff + pedal_no_
     height_margin_m`). This integrates the REAL aircraft (`measured.
-    h_m`/`w_mps`, driven by the law's own collective output -- same
-    `_LV2_FLOOR_INTEGRATED_DRIVER` technique `TestLV2ReworkRealAircraft
-    NeverCrossesTheFloor` already established for the break floor) under
+    h_m`/`w_mps`, driven by the law's own collective output) under
     a SUSTAINED near-ceiling demand (`state.pedal_total` re-forced every
     frame, same technique `TestPedalCeilingTurnRateScaling` uses) and a
     standing climb goal well above the floor, so `pedal_binding` stays
@@ -4280,231 +4152,6 @@ print(string.format("%.9f", expected_bank_cap_rate))
         # bank cap at this speed).
         assert 38.0 < r_after < 40.0
         assert abs(r_after - 38.7) < 1e-6  # 38 + (90 - 2*38) * 0.05
-
-
-class TestLV2HeightGivesFirst:
-    """LV-2 amendment, section C -- "too much pull back" fix: while a
-    break is active, the shortfall the ordinary chain would otherwise
-    convert immediately into pitch-back (`theta_speed_give`) and bank-
-    easing (`phi_scale`) is instead absorbed by height, in proportion to
-    how much margin remains above the break floor (`break_height_give_
-    band_m`). The scenario forces a real, nonzero `shortfall` via the
-    rotor-RPM-warning guard (`measured.rotor_rpm_pct` below `profile.
-    rotor_rpm_warning_pct`, forcing `collective_ease_rate_near_rpm_
-    warning`) while a large climb demand (`alt_m` far above the current
-    height) makes the nominal collective rate clearly positive -- one of
-    the "u_c_rate is already capped" guards section C's own plan prose
-    names, standing in for a break roll-in's own collective-rate lag.
-    Shipped `flight_profile.lua` values throughout (`dofile`), since the
-    30 m band and the 0.1/0.5 feed-forward gains below are what this
-    amendment's own numbers depend on.
-
-    **Superseded in part by the LV-2 rework (2026-11-28), section D.2**:
-    section C's own mechanism (`effective_shortfall = shortfall * (1 -
-    height_available_frac)`) is KEPT, formula unchanged, now gated by
-    `break_release` (D.4) rather than a second, independently-computed
-    margin fraction -- `test_near_the_break_floor_engages_at_pre_
-    amendment_strength` below is untouched by the rework (at `break_
-    release = 0`, `a_u_d` is the full ordinary value, same as before).
-    But with height to spare (`break_release = 1`), `a_u_d` is now
-    blended all the way to 0 (D.2) -- there is no climb/descent demand
-    left for the vertical loop to chase at all, so the large `alt_m`
-    this scenario commands no longer drives a real collective-rate
-    shortfall in the first place (the rotor-RPM-warning guard this
-    scenario forces has nothing to ease, since nothing is asking
-    collective to rise). `test_height_to_spare_suppresses_pitch_back_
-    and_bank_easing` below is rewritten for this stronger property."""
-
-    @staticmethod
-    def _run_scenario(
-        entry_h_m: float, steps: int
-    ) -> list[tuple[float, float, float, float]]:
-        driver = (
-            """
-local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
-local measured = {measured}
-local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = {alt_m} }, PROFILE)
-state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-for i = 1, {steps} do
-    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
-    print(string.format("%.9f;%.9f;%.9f;%.9f", state.dbg_shortfall, state.dbg_effective_shortfall, state.theta_i, state.phi_d))
-end
-""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA))
-            .replace("{alt_m}", f"{entry_h_m + 500.0}")
-            .replace("{steps}", str(steps))
-            .replace(
-                "{measured}",
-                _measured(
-                    ias_mps=150.0 / 3.6,
-                    v_t_mps=150.0 / 3.6,
-                    h_m=entry_h_m,
-                    asl_m=entry_h_m,
-                    rotor_rpm_pct=80.0,
-                ),
-            )
-        )
-        lines = _run(driver)
-        return [tuple(float(x) for x in line.split(";")) for line in lines]  # type: ignore[misc]
-
-    def test_height_to_spare_suppresses_pitch_back_and_bank_easing(self) -> None:
-        """Entry height 150 m: `break_floor = max(50, 150-100) = 50`, so
-        `height_margin_m = 100` -- ten times `break_height_give_band_m`
-        (30) -- so `break_release` saturates at 1, and `effective_
-        shortfall` (section D.4, now reading `break_release` directly)
-        is driven to (near) zero regardless of the raw `shortfall`.
-
-        LV-2 rework (2026-11-28), section D.2: with `break_release = 1`,
-        `a_u_d` is blended all the way to 0 -- there is no climb/descent
-        demand for the vertical loop to chase, so the large `alt_m`
-        this scenario commands (500 m above entry) no longer drives
-        collective toward saturation (pre-rework, the nominal rate was
-        strongly positive; now it is near zero). The rotor-RPM-warning
-        guard (`rotor_rpm_pct` 80, below `rotor_rpm_warning_pct` 88)
-        still forces an UNCONDITIONAL ease (`collective_ease_rate_
-        near_rpm_warning`, -0.3) regardless of demand -- raw `shortfall`
-        measures that forced deviation from the (now near-zero) nominal
-        rate, so it is smaller than the pre-rework figure (~0.49) but
-        still nonzero (~0.3), not the literal zero a first reading of
-        "no climb demand" might suggest. What actually reaches (near)
-        zero is `effective_shortfall` -- the same D.4 mechanism as
-        before, now gated by `break_release` directly."""
-        rows = self._run_scenario(entry_h_m=150.0, steps=10)
-        for shortfall, effective, theta_i, _phi_d in rows:
-            # "Fly it like the pilot" (2026-11-30), section A --
-            # SUPERSEDES this test's own pre-amendment shortfall bound
-            # (was `< 0.4`): at `w_hold = 1` (height to spare, same as
-            # before) the collective candidate is now the SET-AND-HOLD
-            # value alone (`u_c_hold`, ramping down with `s_turn` as the
-            # break rolls in), not `u_c_ff_total + u_c_i + c_dot_nominal*
-            # dt` -- so the nominal rate is no longer near-zero just
-            # because `a_u_d` is suppressed; the hold's own ramp,
-            # combined with the unconditional RPM-warning ease, can
-            # raise the raw `shortfall` above the old 0.4 bound.
-            # `effective_shortfall` (D.4, gated by `break_release`
-            # directly, unchanged by this amendment) is the property
-            # that still matters -- confirmed below -- and stays
-            # suppressed exactly as before. The raw `shortfall`'s own
-            # fixed upper bound is retired (no longer a stable figure --
-            # it now grows with the hold's own ramp over the ten steps,
-            # not just the guard's fixed ease); only non-negativity is
-            # checked.
-            assert shortfall >= 0.0
-            assert effective < 1e-6
-            assert theta_i == 0.0  # theta_speed_give never engages
-        # The guard's own effect does persist past the first frame.
-        assert rows[-1][0] > 0.2
-
-    def test_near_the_break_floor_engages_at_pre_amendment_strength(self) -> None:
-        """Entry height 40 m (this file's own `LIMITS.floor_agl_m`,
-        M3's `f_eff` -- the seed's own `alt_m` is 500 m above entry, so
-        the ordinary AGL-goal floor never binds below it): `break_floor
-        = max(40, 40-100) = 40`, so `height_margin_m = 0` --
-        `height_available_frac` is 0 and `effective_shortfall` equals
-        the raw `shortfall` exactly, the same as the ordinary
-        (non-break) chain would have produced before this amendment.
-        M3 amendment: `entry_h_m` moved from 50 to 40 -- `break_floor`
-        is now `f_eff` (this file's `LIMITS.floor_agl_m`, 40), not the
-        superseded, independent `profile.break_floor_agl_m` (50)."""
-        rows = self._run_scenario(entry_h_m=40.0, steps=10)
-        for shortfall, effective, theta_i, _phi_d in rows:
-            assert shortfall > 0.3
-            assert abs(effective - shortfall) < 1e-6
-            assert theta_i > 0.0  # theta_speed_give is engaging
-
-    def test_bank_feed_forward_is_steeper_with_height_to_spare_than_near_the_floor(
-        self,
-    ) -> None:
-        """The same comparison, from the bank side (`phi_ff * phi_scale`,
-        section B/G combined): with height to spare the feed-forward is
-        never eased, so the commanded bank after the same ten frames is
-        well past the near-floor case, where `phi_scale` is actively
-        shrinking it -- "steep bank angle ... to get a fast turn rate",
-        not a shallower one fighting a pitch-back correction."""
-        spare = self._run_scenario(entry_h_m=150.0, steps=10)
-        near_floor = self._run_scenario(entry_h_m=50.0, steps=10)
-        phi_d_spare = spare[-1][3]
-        phi_d_near_floor = near_floor[-1][3]
-        assert phi_d_spare > phi_d_near_floor * 2.0
-
-
-class TestLV2BreakFloorIsBreakOnly:
-    """M3 amendment (`plans/flight-lift-vector/plan.md`, section A) --
-    **superseded**: `profile.break_floor_agl_m`, independent of
-    `limits.floor_agl_m`, is REMOVED ("one floor is better, use 50 m" --
-    user). The break floor is now `max(f_eff, entry_h_m -
-    break_max_height_loss_m)`, the SAME `f_eff` every other command
-    shares -- U11's old "only breaks" answer no longer applies; there is
-    one floor. For a barometric goal (whose explicit-AGL-goal exception,
-    U18, never applies), `f_eff` is simply `limits.floor_agl_m` (40, this
-    file's own `LIMITS`) regardless of how low the commanded barometric
-    number is -- the technique below (previously forcing `alt_goal_m`
-    low directly) is updated to a barometric goal for exactly that
-    reason: under M3 an explicit low AGL goal would instead PULL `f_eff`
-    down with it (U18), defeating the point of this probe.
-
-    **LV-2 rework (2026-11-28), section D.2**: away from the floor
-    (height to spare), `a_u_d` is blended toward 0, so the vertical
-    loop no longer fights to hold the shaper's own sinking reference --
-    the collective-saturation side effect that used to bound `|w_ref|`
-    via the M3 power governor no longer engages while released, and
-    `h_ref` transiently overshoots the floor before the near-floor
-    recovery (`a_u_d` un-blending as `break_release` falls) arrests and
-    reverses it -- the same property `TestBreakHeightFloor` measures,
-    here against `f_eff` (the M3 floor) rather than the entry-height-
-    loss budget. The floor is still what `h_ref` converges to; it is no
-    longer collective-saturation-protected from a transient undershoot
-    on the way there.
-
-    **This test also checks `state.h_ref` only, same caveat as
-    `TestBreakHeightFloor`'s own note above** -- see
-    `TestLV2ReworkRealAircraftNeverCrossesTheFloor` for the integrated-
-    aircraft check."""
-
-    def test_break_floor_overshoots_f_eff_transiently_then_converges_to_it(
-        self,
-    ) -> None:
-        driver = """
-local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
-local measured = {measured}
-local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, nil, PROFILE)
--- A barometric goal far below any floor -- `f_eff` for a barometric
--- goal is `limits.floor_agl_m` regardless (U18 never applies), so this
--- forces the shaper to chase a target the break floor must then catch,
--- without also pulling `f_eff` itself down (the AGL-goal case would).
-state.alt_goal_ref = "baro"
-state.alt_goal_m = -10000.0
-state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-local dt = 0.05
-local min_h_ref = state.h_ref
--- 3000 steps (150 s model time) -- long enough for the LV-2 rework's
--- own transient overshoot (D.2) to fully arrest and converge, not
--- just the old 1200-step window the power-governor-bounded descent
--- needed.
-for i = 1, 3000 do
-    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
-    if state.h_ref < min_h_ref then min_h_ref = state.h_ref end
-end
-print(string.format("%.6f", min_h_ref))
-print(string.format("%.6f", state.h_ref))
-""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
-            "{measured}",
-            _measured(
-                ias_mps=150.0 / 3.6,
-                v_t_mps=150.0 / 3.6,
-                h_m=120.0,
-                asl_m=120.0,
-            ),
-        )
-        lines = _run(driver)
-        min_h_ref = float(lines[0])
-        final_h_ref = float(lines[1])
-        # `f_eff` (`LIMITS.floor_agl_m`, 40) exceeds the entry-height-
-        # loss budget (120 - 100 = 20), so `f_eff` itself is what the
-        # break floor converges to, not the loss budget. The overshoot
-        # below it is bounded (measured, not derived) -- well short of
-        # a free-fall toward the forced -10000 baro goal.
-        assert 20.0 <= min_h_ref < 40.0 - 1e-6
-        assert abs(final_h_ref - 40.0) < 1e-3
 
 
 #: LV-2 fix pass (review-lv2.md required fix 1) -- the real closed-loop
@@ -6063,8 +5710,8 @@ class TestM3OrdinaryClimbTradesSpeedNoTerrain:
     PLAIN altitude command (no break, no `measured.terrain` at any
     point) through capped climb authority and looked at `v_ref`. This
     closes that gap with the cheapest shape the review names -- a
-    `collective_was_capped`-style direct scenario (`TestLV2HeightGives
-    First`'s own technique: a real `shortfall` forced via the rotor-
+    `collective_was_capped`-style direct scenario (a real `shortfall`
+    forced via the rotor-
     RPM-warning guard against a large climb demand), not a new closed-
     loop plant. `measured.terrain` is never assigned anywhere in this
     scenario, so a future regression that re-adds a terrain-only gate
@@ -6109,7 +5756,7 @@ local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, rol
 local v_ref_before = state.v_ref
 -- Rotor RPM warning guard forces a real, large collective-rate
 -- shortfall (the climb demand above ensures the nominal rate is
--- clearly positive, same technique `TestLV2HeightGivesFirst` uses);
+-- clearly positive);
 -- the measured speed is also dropped below the speed-give floor
 -- itself, so the clamp's `max(v_m, floor)` settles on the floor, not
 -- on `v_m` -- the strongest form of "never below it".
@@ -6437,448 +6084,6 @@ print(string.format("%.6f;%.6f", n_d, state.dbg_break_release))
         assert abs(n_d - 1.3054) < 0.05
 
 
-class TestLV2ReworkReleaseCollectiveOffset:
-    """LV-2 rework amendment, section D.2/D.3 -- "Release/collective-
-    offset, height to spare": `a_u_d` reads ~0 for the duration (read
-    directly off `dbg_a_u_d`), `u_c_ff`'s collective offset (read via
-    `dbg_break_drop`, added beyond the plan for exactly this purpose)
-    sits below level trim, and -- using this file's own established
-    toy-plant technique (`TestClimbTakeoverStoppingHeight`'s plant:
-    vertical speed responds to collective deflection from the trim
-    value captured at take) -- the real, physically-simulated altitude
-    sinks monotonically with no collective saturation."""
-
-    def test_a_u_d_reads_near_zero_and_collective_sits_below_trim(self) -> None:
-        driver = """
-local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
-local measured = {measured}
-local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 300.0 }, PROFILE)
-state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-for i = 1, 40 do
-    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
-    print(string.format("%.9f;%.9f;%.9f", state.dbg_a_u_d, state.dbg_break_drop, state.u_c))
-end
-""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
-            "{measured}",
-            _measured(ias_mps=180.0 / 3.6, v_t_mps=180.0 / 3.6, h_m=300.0, asl_m=300.0),
-        )
-        lines = _run(driver)
-        rows = [tuple(float(x) for x in line.split(";")) for line in lines]
-        for a_u_d, break_drop, u_c in rows:
-            assert abs(a_u_d) < 1e-6
-            # "Fly it like the pilot" (2026-11-30), section A --
-            # `break_collective_drop_frac` (0.55) * speed_scale
-            # (clamp((180-110)/110, 0.5, 1) = 0.636 at 180 km/h, now
-            # BELOW `break_drop_speed_high_kmh` = 220) = 0.350.
-            # `dbg_break_drop` is the raw schedule value (what `u_c_
-            # hold` is built from, not gated by `s_turn`); zeroed only
-            # when `w_hold` is (not here -- height to spare).
-            assert abs(break_drop - 0.350) < 1e-3
-            # Collective sits strictly below the 0.2 trim captured at
-            # take, never anywhere near saturation.
-            assert u_c < 0.2
-            assert u_c > -0.9
-
-    def test_the_toy_plant_actually_sinks_with_no_collective_saturation(
-        self,
-    ) -> None:
-        driver = """
-local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
-local measured = {measured}
-local trim_collective = 0.2
-local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = trim_collective }, { heading_deg = 0.0, alt_m = 300.0 }, PROFILE)
-state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-local dt = 0.05
-local plant_w_gain = 15.0  -- m/s^2 per unit collective deflection, same as TestClimbTakeoverStoppingHeight's own plant
-local prev_w = measured.w_mps
-local prev_h = measured.h_m
-local ever_rose_protective = false
-local ever_rose_unexplained = false
-local max_abs_u_c = 0.0
--- "Fly it like the pilot" (2026-11-30), section A -- bounded to 60
--- steps (3 s), well inside the ~3.5 s this undamped-plant scenario
--- takes to erode the margin enough for `floor_binding` to engage
--- (measured) -- see the driver's own comment below on why a longer run
--- is not this amendment's own monotonic-sink claim to prove.
-for i = 1, 60 do
-    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
-    local outputs = flight_control.law_outputs(state, measured, PROFILE)
-    if math.abs(outputs.collective) > max_abs_u_c then max_abs_u_c = math.abs(outputs.collective) end
-    local w_dot = plant_w_gain * (outputs.collective - trim_collective)
-    measured.w_mps = measured.w_mps + w_dot * dt
-    measured.h_m = measured.h_m + measured.w_mps * dt
-    measured.a_u = (measured.w_mps - prev_w) / dt
-    prev_w = measured.w_mps
-    -- Close the heading loop (same reasoning as `TestLV2ReworkBankAnd
-    -- LiftLength`'s own comment) -- otherwise the heading-error term
-    -- never collapses and `n_d` (hence the collective demand) stays
-    -- permanently inflated, masking the drop this test is checking.
-    measured.psi_deg = (measured.psi_deg + state.dbg_r_d * dt) % 360.0
-    -- "Never oscillates" is a RELEASED-phase property (D.2's own "the
-    -- aircraft actually sinks" -- nothing fights the sink while the
-    -- break is active) -- checked only while the override is still
-    -- standing. Once it settles (section E), the ordinary vertical
-    -- loop takes back over and its own closed-loop ringing while it
-    -- re-converges on the height just reached is expected, unrelated
-    -- behaviour, not this amendment's own monotonic-sink claim.
-    --
-    -- "Fly it like the pilot" (2026-11-30), section A -- SUPERSEDES the
-    -- unqualified "never rises while override is still set" claim: this
-    -- toy plant has NO vertical damping (`w_dot` has no `-k*w` term,
-    -- unlike every other floor-adjacent driver in this file), so a
-    -- break held at a fixed below-trim collective for long enough
-    -- (this scenario holds for ~3.5 s before the one-way window even
-    -- opens) produces an EVER-ACCELERATING sink with no self-limit.
-    -- `floor_binding`'s own kinematic trigger correctly engages at
-    -- i=71 (measured: sink ~13 m/s, margin to the break floor still
-    -- ~80 m) and takes the ordinary law's full, uncapped authority to
-    -- arrest it -- exactly "rank 2 closes the window" (section A) doing
-    -- its job, not a defect. So a rise is legitimate PROVIDED `floor_
-    -- binding` (or `terrain_binding`/`pedal_binding`) is what is
-    -- driving it; only an UNEXPLAINED rise (none of the three true)
-    -- would indicate the one-way window itself failed.
-    if i > 20 and state.rate_override_deg_s ~= nil and measured.h_m > prev_h + 1e-6 then
-        if state.floor_binding or state.terrain_binding or state.pedal_binding then
-            ever_rose_protective = true
-        else
-            ever_rose_unexplained = true
-        end
-    end
-    prev_h = measured.h_m
-end
-print(string.format(
-    "%.6f;%.6f;%.6f;%.6f", measured.h_m, max_abs_u_c,
-    ever_rose_protective and 1.0 or 0.0, ever_rose_unexplained and 1.0 or 0.0))
-""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
-            "{measured}",
-            _measured(ias_mps=180.0 / 3.6, v_t_mps=180.0 / 3.6, h_m=300.0, asl_m=300.0),
-        )
-        lines = _run(driver)
-        final_h_m, max_abs_u_c, ever_rose_protective, ever_rose_unexplained = (
-            float(x) for x in lines[0].split(";")
-        )
-        assert final_h_m < 300.0  # genuinely sunk, not held level
-        assert max_abs_u_c < 0.95  # never anywhere near saturation
-        # Within this bounded window (well before `floor_binding` would
-        # need to engage -- the driver's own comment), the "released
-        # phase never fights the sink" claim holds exactly as before:
-        # no rise, protective or otherwise.
-        assert ever_rose_unexplained == 0.0
-        assert ever_rose_protective == 0.0
-
-
-class TestLV2ReworkSpeedScaledDrop:
-    """LV-2 rework amendment, section D.3 -- "Speed-scaled drop": a 110
-    km/h entry's `break_drop` reads half of a 220 km/h entry's, both
-    read against the SAME `break_collective_drop_frac`, via `dbg_break_
-    drop` (added beyond the plan for exactly this purpose).
-
-    "Fly it like the pilot" (2026-11-30), section A -- the entry speed
-    for the "full drop" row is now 220 (`break_drop_speed_high_kmh`,
-    raised from 180), not 200: 200 km/h no longer sits above the high
-    breakpoint, so it would no longer give an exact half-relationship
-    against the 110 km/h row."""
-
-    @staticmethod
-    def _break_drop_at_entry_speed(entry_kmh: float) -> float:
-        driver = """
-local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
-local measured = {measured}
-local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 300.0 }, PROFILE)
-state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
-print(string.format("%.9f", state.dbg_break_drop))
-""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
-            "{measured}",
-            _measured(
-                ias_mps=entry_kmh / 3.6,
-                v_t_mps=entry_kmh / 3.6,
-                h_m=300.0,
-                asl_m=300.0,
-            ),
-        )
-        lines = _run(driver)
-        return float(lines[0])
-
-    def test_110_kmh_entry_drop_is_half_the_220_kmh_entry_drop(self) -> None:
-        drop_110 = self._break_drop_at_entry_speed(110.0)
-        drop_220 = self._break_drop_at_entry_speed(220.0)
-        # 110 km/h is `break_drop_speed_low_kmh` exactly (speed_scale
-        # floors at `break_drop_speed_scale_min` = 0.5); 220 km/h is at
-        # `break_drop_speed_high_kmh` exactly, so speed_scale = 1.0.
-        assert abs(drop_220 - 0.55) < 1e-6
-        assert abs(drop_110 - 0.275) < 1e-6
-        assert abs(drop_110 - 0.5 * drop_220) < 1e-6
-
-
-class TestLV2ReworkBE7NoMarginFromEntry:
-    """LV-2 rework amendment, section G/BE7: a break commanded with the
-    plant already at/near the floor -- `break_release` reads 0 from the
-    first `law_update` step, `a_u_d` tracks the ordinary height
-    reference from the first frame (no sink-then-recover pumping), bank
-    still reaches the cap (confirmed via the lift length, same
-    technique as `TestLV2ReworkBankAndLiftLength`)."""
-
-    def test_break_release_reads_zero_from_the_first_frame(self) -> None:
-        driver = """
-local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
-local measured = {measured}
-local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 50.0 }, PROFILE)
-state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
-print(string.format("%.9f;%.9f;%.9f", state.dbg_break_release, state.dbg_a_u_d, state.dbg_break_drop))
-""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
-            "{measured}",
-            # 60 m AGL entry, floor_agl_m (LIMITS) 40 + loss budget 100
-            # -> break_floor = max(40, 60-100) = 40; margin = 20 m,
-            # already inside the near-floor BE7 regime from frame 1.
-            _measured(ias_mps=180.0 / 3.6, v_t_mps=180.0 / 3.6, h_m=60.0, asl_m=60.0),
-        )
-        lines = _run(driver)
-        break_release, a_u_d, break_drop = (float(x) for x in lines[0].split(";"))
-        # "Fly it like the pilot" (2026-11-30), section A, U32 -- the
-        # margin fraction (20/30 = 0.667) is now further scaled by `s_h`
-        # ("height to spare at entry"): `s_h = clamp((60-40)/100, 0, 1)`
-        # = 0.2, so `break_release` = 0.667 * 0.2 = 0.1333 -- BE7's own
-        # "no margin from entry" case now reads as even less margin
-        # than the fixed-band fraction alone said, matching the design
-        # intent directly (a 60 m AGL entry is explicitly the plan's
-        # own "low" row, which holds height rather than dropping).
-        assert abs(break_release - 2.0 / 3.0 * 0.2) < 1e-6
-        # `a_u_d` already tracks (most of) the ordinary value -- not
-        # suppressed the way the height-to-spare case suppresses it.
-        assert abs(a_u_d) > 1e-6
-        # `dbg_break_drop` is now the raw speed-scaled SCHEDULE value
-        # (what `u_c_hold` is built from via `s_turn`, section A) --
-        # 0.55 * speed_scale(180 km/h) = 0.55 * 0.636 = 0.350 -- no
-        # longer itself multiplied by `break_release` (superseding the
-        # old D.3 mechanism, where the APPLIED drop was release-scaled);
-        # zero only when `w_hold` is (not here, `break_release` > 0).
-        assert abs(break_drop - 0.350) < 1e-3
-
-    def test_bank_still_reaches_the_cap_with_no_margin(self) -> None:
-        """Same `_n_d_at_settle`-style technique as `TestLV2ReworkBank
-        AndLiftLength`, entered with no margin -- the lift length still
-        settles near `1/cos(break_max_bank_deg)` (40 deg, debug 2026-
-        11-29 defect 5), confirming B's own "the bank target is
-        `break_max_bank_deg` whenever a break is active, full stop"
-        even when `break_release` never reaches 1."""
-        driver = """
-local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
-local measured = {measured}
-local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 50.0 }, PROFILE)
-state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-local dt = 0.05
--- 100 steps (5 s), the mid-turn plateau -- same reasoning as
--- `TestLV2ReworkBankAndLiftLength._n_d_at_settle`'s own comment; the
--- heading loop is closed the same way (open-loop integrating `dbg_r_d`
--- into `measured.psi_deg`).
-for i = 1, 100 do
-    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
-    measured.psi_deg = (measured.psi_deg + state.dbg_r_d * dt) % 360.0
-end
-local n_d = flight_control.law_lift_length_g(state.dbg_a_f_d, state.dbg_a_r_d, state.dbg_a_u_d)
-print(string.format("%.6f", n_d))
-""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
-            "{measured}",
-            _measured(ias_mps=180.0 / 3.6, v_t_mps=180.0 / 3.6, h_m=60.0, asl_m=60.0),
-        )
-        lines = _run(driver)
-        n_d = float(lines[0])
-        assert abs(n_d - 1.3054) < 0.1
-
-
-class TestLV2ReworkRecoveryBeforeTheFloor:
-    """LV-2 rework amendment, section D.1, Finding 3 -- "Recovery
-    before the floor": a fast artificial sink rate widens `effective_
-    band_m` (via `sink_lead_m = break_recovery_lead_s * max(0,
-    -measured.w_mps)`, the sink-signal-corrected form reading `measured.
-    w_mps`), so `break_release` starts falling (and the near-floor
-    recovery engages) earlier than the fixed `break_height_give_band_m`
-    (30 m) alone would -- confirmed by comparing `break_release` at the
-    SAME height margin with and without an injected sink rate."""
-
-    @staticmethod
-    def _break_release_at_margin(margin_m: float, w_mps: float) -> float:
-        # `break_entry_h_m` is captured BY `law_apply_goal` itself from
-        # `state.h_ref` (= `measured.h_m` at take, since the break goal
-        # is applied the same frame) -- a manual override is overwritten
-        # right back by that capture, so the margin is shaped through
-        # `measured.h_m`/`alt_m` instead. `alt_m = 300.0` keeps `f_eff`
-        # (`LIMITS.floor_agl_m`, 40) the binding term of `break_floor =
-        # max(f_eff, entry_h - break_max_height_loss_m)` (entry_h - 100
-        # stays negative for every entry height used here), so `break_
-        # floor = 40` and the margin above it is `entry_h - 40` exactly
-        # -- `h_m = 40 + margin_m` gives that margin directly.
-        #
-        # "Fly it like the pilot" (2026-11-30), section A, U32 -- takes
-        # at 140 m: the ONE entry height where `s_h` (`clamp((entry -
-        # f_eff) / break_max_height_loss_m, 0, 1)` = `(140-40)/100` = 1)
-        # saturates at 1 WITHOUT also raising `break_floor` itself
-        # (`max(f_eff, entry - break_max_height_loss_m)` = `max(40,
-        # 40)` = 40, the same `f_eff` this test already depends on) --
-        # any higher entry would push `break_floor` above 40 and break
-        # this test's own margin arithmetic; any lower would not
-        # saturate `s_h`. `measured.h_m` is then rewritten to the
-        # test's own margin value for the `law_update` call alone
-        # (`break_entry_h_m` stays the take's 140 m, already captured
-        # by `law_apply_goal`), so the margin and the entry height are
-        # no longer the same number the way a single-frame take+margin
-        # test would otherwise conflate them.
-        driver = (
-            """
-local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
-local take_measured = {take_measured}
-local state = flight_control.law_init_at_take(take_measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 300.0 }, PROFILE)
-state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-local measured = {measured}
-state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
-print(string.format("%.9f", state.dbg_break_release))
-""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA))
-            .replace(
-                "{take_measured}",
-                _measured(
-                    ias_mps=180.0 / 3.6, v_t_mps=180.0 / 3.6, h_m=140.0, asl_m=140.0
-                ),
-            )
-            .replace(
-                "{measured}",
-                _measured(
-                    ias_mps=180.0 / 3.6,
-                    v_t_mps=180.0 / 3.6,
-                    h_m=40.0 + margin_m,
-                    asl_m=40.0 + margin_m,
-                    w_mps=w_mps,
-                ),
-            )
-        )
-        lines = _run(driver)
-        return float(lines[0])
-
-    def test_a_fast_sink_rate_starts_easing_before_the_fixed_band_alone_would(
-        self,
-    ) -> None:
-        # At 40 m margin (above the fixed 30 m band), break_release = 1
-        # with no sink -- the fixed band alone has already saturated.
-        no_sink = self._break_release_at_margin(margin_m=40.0, w_mps=0.0)
-        assert abs(no_sink - 1.0) < 1e-6
-        # The same 40 m margin, with a fast artificial sink (10 m/s):
-        # sink_lead_m = break_recovery_lead_s (4.0) * 10 = 40 m, so
-        # effective_band_m = max(30, 40) = 40 -- break_release now
-        # reads exactly 1.0 at the edge, not comfortably saturated --
-        # and at a slightly larger margin it would still read below 1
-        # where the fixed-band case already would not. Confirmed
-        # directly at a margin where the two diverge.
-        fast_sink = self._break_release_at_margin(margin_m=35.0, w_mps=-10.0)
-        no_sink_same_margin = self._break_release_at_margin(margin_m=35.0, w_mps=0.0)
-        assert no_sink_same_margin >= 1.0 - 1e-6  # fixed 30 m band already saturated
-        assert fast_sink < no_sink_same_margin  # the sink-widened band has not yet
-        assert fast_sink < 1.0
-
-
-class TestLV2ReworkTerrainOverride:
-    """LV-2 rework amendment, section D.2/D.3 -- "Terrain override":
-    `terrain_binding` forced true mid-break -- `a_u_d` reads the full
-    ordinary value and `break_drop` reads 0 for that frame regardless
-    of `break_release`. Ground/terrain safety never yields to the
-    attitude manoeuvre."""
-
-    def test_terrain_binding_overrides_the_release_outright(self) -> None:
-        driver = """
-local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
--- A ridge 500 m ahead, 60 m above the current ASL -- `measured.terrain`
--- is `{d, T}` pairs (along-nose distance, bare-ground ASL height), the
--- same shape `TestM3LookAheadHelperDirect` uses, not the raw `{x,z,h}`
--- wire triples `fc_terrain`/`parse_terrain_relay` carry before `run_
--- active_frame`'s own re-projection -- `law_update` reads the already-
--- projected list. `v_g_f` must be set explicitly (above `terrain_min_
--- speed_mps`, the arming gate, E8) -- `_measured`'s own fixture has no
--- default for it.
-local measured = {measured}
-measured.terrain = { { 500.0, 360.0 } }
-measured.v_g_f = 180.0 / 3.6
-local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 300.0 }, PROFILE)
-state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
-print(string.format("%.9f;%.9f;%.9f;%s", state.dbg_break_release, state.dbg_a_u_d, state.dbg_break_drop, tostring(state.terrain_binding)))
-""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
-            "{measured}",
-            _measured(
-                ias_mps=180.0 / 3.6,
-                v_t_mps=180.0 / 3.6,
-                h_m=300.0,
-                asl_m=300.0,
-            ),
-        )
-        lines = _run(driver)
-        break_release, a_u_d, break_drop, terrain_binding = lines[0].split(";")
-        assert terrain_binding == "true"  # the look-ahead floor really is binding
-        # `break_release` itself reads 1 (height to spare above the
-        # break's own soft floor) -- it is D.2/D.3's READING of it that
-        # terrain overrides, not the value itself.
-        assert abs(float(break_release) - 1.0) < 1e-6
-        # Despite break_release = 1 (which would otherwise suppress
-        # both), terrain_binding forces the full ordinary a_u_d and
-        # zeroes the drop.
-        assert abs(float(a_u_d)) > 1e-6
-        assert abs(float(break_drop)) < 1e-6
-
-
-class TestLv2ReworkRollOut:
-    """LV-2 rework amendment, section E -- "Decision 29 REVISED": the
-    height reached becomes the new standing `alt_goal_m` once the break
-    settles, superseding the old "a break never writes `alt_goal_m`"
-    rule. No climb back to the pre-break height; a later command still
-    works normally."""
-
-    def test_alt_goal_m_becomes_the_height_reached_not_the_pre_break_goal(
-        self,
-    ) -> None:
-        driver = """
-local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
-local measured = {measured}
-local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 500.0 }, PROFILE)
-state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-local dt = 0.05
-local tau = 1.0
-for i = 1, 3000 do
-    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
-    local outputs = flight_control.law_outputs(state, measured, PROFILE)
-    measured.bank_deg = measured.bank_deg + (state.phi_d - measured.bank_deg) * (dt / tau)
-    measured.a_r = 9.81 * math.tan(math.rad(measured.bank_deg))
-    measured.p_deg_s = (state.phi_d - measured.bank_deg) / tau
-    local r = flight_control.law_turn_rate_at_bank(measured.bank_deg, measured.v_t_mps)
-    measured.psi_deg = (measured.psi_deg + r * dt) % 360.0
-    measured.r_deg_s = r
-end
-print(tostring(state.rate_override_deg_s))
-print(string.format("%.6f", state.alt_goal_m))
-print(string.format("%.6f", measured.h_m))
--- A later altitude command still works normally once settled.
-state = flight_control.law_apply_goal(state, { alt_m = 1000.0 }, LIMITS, PROFILE)
-print(string.format("%.6f", state.alt_goal_m))
-""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
-            "{measured}",
-            _measured(
-                ias_mps=150.0 / 3.6,
-                v_t_mps=150.0 / 3.6,
-                h_m=300.0,
-                asl_m=300.0,
-                psi_deg=0.0,
-            ),
-        )
-        lines = _run(driver)
-        rate_override, alt_goal_m, measured_h_m, alt_goal_m_after_recommand = lines
-        assert rate_override == "nil"  # the break settled
-        # The settling write makes `alt_goal_m` the height reached
-        # (`measured.h_m` in this test, since it never moved) -- NOT
-        # the pre-break standing goal (500.0, the take seed).
-        assert abs(float(alt_goal_m) - float(measured_h_m)) < 1e-3
-        assert abs(float(alt_goal_m) - 500.0) > 1.0
-        # Re-commanding a height afterward still works normally.
-        assert abs(float(alt_goal_m_after_recommand) - 1000.0) < 1e-6
-
-
 class TestLv2ReworkAntiWindupCombinedOutput:
     """LV-2 rework amendment, section F -- the pitch-/roll-loop anti-
     windup now freezes on the ESTIMATED COMBINED output (`law_outputs`'
@@ -6938,176 +6143,6 @@ print(string.format("%.9f;%.9f", state.t_r, u_roll_est))
         t_r, u_roll_est = (float(x) for x in lines[0].split(";"))
         assert u_roll_est <= -1.0
         assert abs(t_r) < 1e-6
-
-
-class TestLv2ReworkBE6BankEase:
-    """LV-2 rework -- BE6 amendment (2026-11-28), section D.4a -- bank
-    eases in proportion to the sink rate ACTUALLY being arrested
-    (`measured.w_mps`, sink-signal-corrected), scaled by how far
-    recovery has progressed (`1 - break_release`); BE7 (no sink ever
-    develops) is untouched. `recovery_phi_scale` read directly via
-    `dbg_recovery_phi_scale` (added beyond the plan for exactly this
-    purpose)."""
-
-    def test_be6_a_developed_sink_with_falling_margin_eases_phi_scale(self) -> None:
-        """BE6: margin is falling (`break_release` well below 1) AND a
-        real sink is being clawed back (`measured.w_mps` negative) --
-        `recovery_phi_scale` reads below 1, floored at the ordinary 20
-        deg cap's own share of the 30 deg break cap (0.667)."""
-        driver = """
-local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
-local measured = {measured}
-local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 300.0 }, PROFILE)
-state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
-print(string.format("%.9f;%.9f", state.dbg_recovery_phi_scale, state.dbg_break_release))
-""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
-            "{measured}",
-            # `break_entry_h_m` is captured by `law_apply_goal` from
-            # `state.h_ref` (= `measured.h_m` at take) -- same technique
-            # as `TestLV2ReworkRecoveryBeforeTheFloor`'s own comment:
-            # `alt_m = 300.0` keeps `f_eff` (40) the binding term of
-            # `break_floor`, so `h_m = 40 + margin_m` gives the margin
-            # directly. margin = 10 m (well inside the 30 m band,
-            # `break_release` well below 1); a real sink being clawed
-            # back.
-            _measured(
-                ias_mps=180.0 / 3.6,
-                v_t_mps=180.0 / 3.6,
-                h_m=50.0,
-                asl_m=50.0,
-                w_mps=-6.0,
-            ),
-        )
-        lines = _run(driver)
-        recovery_phi_scale, break_release = (float(x) for x in lines[0].split(";"))
-        assert break_release < 0.5
-        assert recovery_phi_scale < 1.0
-        # Floored at `limits.max_turn_bank_deg / profile.break_max_bank_deg`
-        # = 20 / 40 = 0.5 (debug 2026-11-29, defect 5: break_max_bank_deg
-        # 30 -> 40, was 20 / 30 = 0.6667), never further.
-        assert recovery_phi_scale >= 20.0 / 40.0 - 1e-6
-
-    def test_be7_no_sink_ever_develops_recovery_scale_stays_at_one(self) -> None:
-        """BE7 regression: `break_release = 0` from the first frame
-        (no margin from entry), but since `a_u_d` is ALREADY the
-        ordinary, height-tracking value from frame 1 (G's own walk-
-        through), no real sink ever develops -- `recovery_phi_scale`
-        stays at (or indistinguishably close to) 1.0, not eased, unlike
-        the BE6 case above."""
-        driver = """
-local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
-local measured = {measured}
-local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 50.0 }, PROFILE)
-state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-local min_recovery_phi_scale = 1.0
-for i = 1, 400 do
-    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
-    if state.dbg_recovery_phi_scale < min_recovery_phi_scale then
-        min_recovery_phi_scale = state.dbg_recovery_phi_scale
-    end
-end
-print(string.format("%.9f;%.9f", min_recovery_phi_scale, state.dbg_break_release))
-""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
-            "{measured}",
-            _measured(ias_mps=180.0 / 3.6, v_t_mps=180.0 / 3.6, h_m=60.0, asl_m=60.0),
-        )
-        lines = _run(driver)
-        min_recovery_phi_scale, break_release = (float(x) for x in lines[0].split(";"))
-        assert break_release < 0.7  # confirms BE7's no-margin regime
-        assert min_recovery_phi_scale > 0.95  # never meaningfully eased
-
-    def test_bank_returns_to_the_cap_on_its_own_once_the_sink_is_arrested(
-        self,
-    ) -> None:
-        """Once `measured.w_mps` returns to ~0 (sink arrested), `recovery_
-        phi_scale` returns to 1.0 on its own -- no separate "recovered"
-        check, read off the same formula settling back."""
-        driver = """
-local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
-local measured = {measured}
-local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 300.0 }, PROFILE)
-state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
-local eased = state.dbg_recovery_phi_scale
-measured.w_mps = 0.0
-state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
-local recovered = state.dbg_recovery_phi_scale
-print(string.format("%.9f;%.9f", eased, recovered))
-""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
-            "{measured}",
-            # Same margin-shaping technique as the test above (margin = 10 m).
-            _measured(
-                ias_mps=180.0 / 3.6,
-                v_t_mps=180.0 / 3.6,
-                h_m=50.0,
-                asl_m=50.0,
-                w_mps=-6.0,
-            ),
-        )
-        lines = _run(driver)
-        eased, recovered = (float(x) for x in lines[0].split(";"))
-        assert eased < 1.0
-        assert abs(recovered - 1.0) < 1e-6
-
-
-class TestLV2ReworkSinkSignalCorrection:
-    """LV-2 rework -- sink signal correction (2026-11-28, plan check
-    R2): both the D.1 sink lead and the D.4a bank easing read `measured.
-    w_mps`, not `state.w_ref` -- a long released break in which the
-    shaper's own second-order reference would have settled (`w_ref` ->
-    0) well before the real margin runs out. Confirmed by forcing
-    exactly that divergence: `state.w_ref` pinned at 0 (as if the
-    shaper had already settled) while `measured.w_mps` carries a real,
-    nonzero sink -- the lead/easing terms must still read the real
-    sink, not the settled reference, or they would read as "nothing to
-    arrest" here."""
-
-    def test_lead_and_easing_read_the_real_sink_not_the_settled_reference(
-        self,
-    ) -> None:
-        driver = """
-local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
-local measured = {measured}
-local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = 300.0 }, PROFILE)
--- Simulate a shaper reference that has already settled (as a long
--- RELEASED break's own w_ref would, Finding R2) while the real
--- aircraft is still sinking hard.
-state.w_ref = 0.0
-state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
-print(string.format("%.9f;%.9f", state.dbg_break_release, state.dbg_recovery_phi_scale))
-""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA)).replace(
-            "{measured}",
-            # `break_entry_h_m` is captured by `law_apply_goal` from
-            # `measured.h_m` at take (same technique as `TestLV2Rework
-            # RecoveryBeforeTheFloor`'s own comment: `alt_m = 300.0`
-            # keeps `f_eff` (40) the binding term, so `h_m = 40 +
-            # margin_m` gives the margin directly). Margin = 31 m --
-            # ABOVE the fixed 30 m band alone (which would already
-            # saturate `break_release` at 1.0 against a 31/30 ratio),
-            # but BELOW the sink-widened `effective_band_m` (32 m, from
-            # the 8 m/s sink below) -- the one window where the two
-            # diverge and a `state.w_ref`-driven lead (pinned at 0.0
-            # above) would read as "already saturated" while the real-
-            # sink-driven lead correctly has not yet saturated.
-            _measured(
-                ias_mps=180.0 / 3.6,
-                v_t_mps=180.0 / 3.6,
-                h_m=71.0,
-                asl_m=71.0,
-                w_mps=-8.0,
-            ),
-        )
-        lines = _run(driver)
-        break_release, recovery_phi_scale = (float(x) for x in lines[0].split(";"))
-        # sink_lead_m = 4.0 * 8.0 = 32 m > the fixed 30 m band, so
-        # effective_band_m widens to 32 and break_release (31/32,
-        # clamped) reads < 1 -- it would read exactly 1.0 (saturated,
-        # 31/30 > 1) against the fixed 30 m band alone.
-        assert break_release < 1.0 - 1e-6
-        # D.4a reads the same real sink -- easing engages too.
-        assert recovery_phi_scale < 1.0
 
 
 #: Reviewer required fix 1 (`plans/flight-lift-vector/review-lv2-rework.md`) -- the plan's own R2
@@ -8352,127 +7387,10 @@ print(string.format("%.9f", state.h_ref))
 # looks good"). The tests below use existing toy-plant patterns in this
 # file instead (direct-state checks, the sortie-7-shaped decel/yaw replay
 # `_SORTIE_TWO_REPLAY_DRIVER` already carries, and the existing simple
-# vertical-speed-from-collective plant several LV2Rework tests already
+# vertical-speed-from-collective plant other tests here already
 # use) -- narrower coverage than the plan's own Tests list, flagged here
 # rather than guessed at.
 # ---------------------------------------------------------------------------
-
-
-class TestFlyLikeThePilotBitIdenticalOutsideABreak:
-    """Section A -- "at w_hold = 0 the collective law is bit-identical
-    to today": every non-break frame has `w_hold = 0` by construction
-    (`is_break` false), so this amendment's own candidate blend is a
-    no-op there. Confirmed by running the EXISTING (pre-amendment)
-    `TestAmendmentProductionValuesTogether`-style acceleration scenario
-    and checking it still converges the same way -- a direct bit-exact
-    comparison against a stashed pre-amendment trace is not available
-    in this sandbox, so this is checked by behaviour (converges,
-    settles, no new oscillation), not a byte-for-byte diff."""
-
-    def test_non_break_heading_change_never_sets_break_entry_u_c(self) -> None:
-        driver = f"""
-local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
-local measured = {_measured(ias_mps=225.0 / 3.6, v_t_mps=225.0 / 3.6)}
-local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.3 }}, nil, PROFILE)
-state = flight_control.law_apply_goal(state, {{ heading_deg = 60.0 }}, LIMITS, PROFILE)
-for i = 1, 20 do
-    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
-end
-print(string.format("%s;%.9f;%s;%.9f", tostring(state.break_entry_u_c), state.dbg_break_hold_w, tostring(state.dbg_one_way), state.u_c))
-"""
-        lines = _run(driver)
-        break_entry_u_c, hold_w, one_way, u_c = lines[0].split(";")
-        assert break_entry_u_c == "nil"
-        assert float(hold_w) == 0.0
-        assert one_way == "false"
-        # The ordinary collective law still ran (not frozen at the take
-        # value) -- confirms this is a real law_update, not a no-op.
-        assert u_c != "0.300000000"
-
-    def test_goal_turn_also_clears_break_entry_u_c(self) -> None:
-        driver = f"""
-local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
-local measured = {_measured(ias_mps=225.0 / 3.6, v_t_mps=225.0 / 3.6)}
-local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.3 }}, nil, PROFILE)
-state = flight_control.law_apply_goal(state, {{ heading_deg = 60.0, turn_rate_deg_s = 40.0 }}, LIMITS, PROFILE)
-state = flight_control.law_apply_goal(state, {{ turn = 1 }}, LIMITS, PROFILE)
-print(string.format("%s;%s", tostring(state.break_entry_u_c), tostring(state.break_s_turn_peak)))
-"""
-        lines = _run(driver)
-        break_entry_u_c, break_s_turn_peak = lines[0].split(";")
-        assert break_entry_u_c == "nil"
-        assert break_s_turn_peak == "nil"
-
-
-class TestFlyLikeThePilotBreakSetAndHold:
-    """Section A -- the break's own entry snapshot, re-break carry-
-    forward, and the one-way window's direction (never decreases
-    `u_c_rate` demand DOWN once open)."""
-
-    def test_break_entry_u_c_snapshots_the_collective_at_roll_in(self) -> None:
-        driver = f"""
-local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
-local measured = {_measured(ias_mps=225.0 / 3.6, v_t_mps=225.0 / 3.6, h_m=300.0, asl_m=300.0)}
-local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.37 }}, nil, PROFILE)
-state = flight_control.law_apply_goal(state, {{ heading_deg = 60.0, turn_rate_deg_s = 40.0 }}, LIMITS, PROFILE)
-print(string.format("%.9f;%.9f", state.break_entry_u_c, state.break_s_turn_peak))
-"""
-        lines = _run(driver)
-        entry_u_c, s_turn_peak = (float(x) for x in lines[0].split(";"))
-        assert abs(entry_u_c - 0.37) < 1e-9
-        assert s_turn_peak == 0.0
-
-    def test_a_rebreak_mid_break_carries_the_entry_forward_not_stacked(self) -> None:
-        driver = f"""
-local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
-local measured = {_measured(ias_mps=225.0 / 3.6, v_t_mps=225.0 / 3.6, h_m=300.0, asl_m=300.0)}
-local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.37 }}, nil, PROFILE)
-state = flight_control.law_apply_goal(state, {{ heading_deg = 60.0, turn_rate_deg_s = 40.0 }}, LIMITS, PROFILE)
-for i = 1, 30 do
-    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
-end
-local mid_break_entry_u_c = state.break_entry_u_c
--- A second break commanded while the first is still active (`state.
--- rate_override_deg_s ~= nil`) -- `break_entry_u_c` must carry forward
--- the ALREADY-LOWERED value, never re-snapshot `state.u_c` (which is
--- itself already below the original entry, so re-snapshotting would
--- stack a second drop on top of the first).
-state = flight_control.law_apply_goal(state, {{ heading_deg = 150.0, turn_rate_deg_s = 40.0 }}, LIMITS, PROFILE)
-print(string.format("%.9f;%.9f;%.9f", mid_break_entry_u_c, state.break_entry_u_c, state.u_c))
-"""
-        lines = _run(driver)
-        mid_entry, carried_entry, u_c_before_rebreak = (
-            float(x) for x in lines[0].split(";")
-        )
-        assert abs(carried_entry - mid_entry) < 1e-9
-        # `state.u_c` at the moment of the re-break is already below the
-        # original 0.37 entry (the first break's own drop) -- confirms
-        # the carried-forward value is not re-derived from it.
-        assert u_c_before_rebreak < mid_entry
-
-    def test_one_way_window_never_lets_collective_decrease_once_open(self) -> None:
-        """A direct check on the clamp itself: inside the window, a
-        negative candidate rate reads 0 regardless of magnitude; a
-        positive one passes through unchanged."""
-        driver = f"""
-local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
-local measured = {_measured(ias_mps=225.0 / 3.6, v_t_mps=225.0 / 3.6, h_m=300.0, asl_m=300.0)}
-local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.37 }}, nil, PROFILE)
-state = flight_control.law_apply_goal(state, {{ heading_deg = 60.0, turn_rate_deg_s = 40.0 }}, LIMITS, PROFILE)
--- Run past roll-in so the window opens (s_turn peaks).
-local prev_u_c = state.u_c
-local ever_decreased_in_window = false
-for i = 1, 80 do
-    state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
-    if state.dbg_one_way and state.u_c < prev_u_c - 1e-9 then
-        ever_decreased_in_window = true
-    end
-    prev_u_c = state.u_c
-end
-print(tostring(ever_decreased_in_window))
-"""
-        lines = _run(driver)
-        assert lines[0] == "false"
 
 
 def _counter_in_one_step(kmh: float, pitch_off_deg: float = 0.0) -> list[float]:
@@ -8754,8 +7672,8 @@ print(string.format("%.9f;%.9f", state.dbg_w_yaw, state.r_ref))
 class TestFlyLikeThePilotVerticalFeedforward:
     """Section D -- the vertical kick-then-settle feed-forward, read
     directly and in one closed-loop climb using the same simple
-    vertical-speed-from-collective plant `TestLV2ReworkReleaseCollectiv
-    eOffset`/`TestClimbTakeoverStoppingHeight` already use."""
+    vertical-speed-from-collective plant
+    `TestClimbTakeoverStoppingHeight` already uses."""
 
     def test_vff_target_tracks_climb_and_descent_gains_and_is_clamped(self) -> None:
         driver = f"""
@@ -8773,23 +7691,30 @@ print(string.format("%.9f", flight_control.law_vff_target(0.0 / 0.0, 0.0, 1.0, P
         assert abs(clamped - 1.0) < 1e-6  # vff_max
         assert non_finite == 0.0
 
-    def test_gate_excludes_break_and_capped_or_floored_collective(self) -> None:
+    def test_gate_excludes_capped_or_floored_collective_and_stays_open_in_a_break(
+        self,
+    ) -> None:
         driver = f"""
 local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
 local measured = {_measured(ias_mps=200.0 / 3.6, v_t_mps=200.0 / 3.6, h_m=500.0, asl_m=500.0)}
 measured.lambda = 1.0
 local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.3 }}, nil, PROFILE)
-state = flight_control.law_apply_goal(state, {{ heading_deg = 0.0, turn_rate_deg_s = 40.0 }}, LIMITS, PROFILE)
-state = flight_control.law_update(state, 0.05, measured, LIMITS, PROFILE)
-print(tostring(state.dbg_vff_gate))
+local function gate(u_c, brk)
+    local s = {{}}
+    for k, v in pairs(state) do s[k] = v end
+    s.u_c = u_c
+    local goal = {{ heading_deg = 90.0, turn_rate_deg_s = brk and 40.0 or nil }}
+    s = flight_control.law_apply_goal(s, goal, LIMITS, PROFILE)
+    return tostring(flight_control.law_update(s, 0.05, measured, LIMITS, PROFILE).dbg_vff_gate)
+end
+print(gate(0.3, false), gate(0.3, true), gate(1.0, true), gate(-1.0, true))
 """
         lines = _run(driver)
-        assert lines[0] == "false"  # is_break excludes it
+        assert lines[0].split() == ["true", "true", "false", "false"]
 
     def test_climb_kick_then_settle_beats_the_pre_amendment_creep(self) -> None:
         """Plan Tests, item 4: 'collective >= 50% of its steady-climb
         value 3 s after the goal' using the same simple plant
-        `TestLV2ReworkReleaseCollectiveOffset` already establishes
         (vertical speed responds to collective deflection from trim).
         Toggling `k_vff_climb`/`k_vff_a` to 0 reproduces the pre-
         amendment creep (shipped `k_collective` alone) as the RED
@@ -9854,30 +8779,10 @@ print(tostring(nxt.floor_binding), tostring(nxt.dbg_routine_v), tostring(nxt.dbg
         # Under the 5.0 protective cap either way.
         assert abs(float(a_ref) - a_expected) < 1e-6
 
-    def test_a_break_holds_its_dropped_collective_below_the_routine_floor(self) -> None:
-        """A break is outside routine flight: its set-and-hold collective (entry -0.3, drop
-        0.55 at 225 km/h) sits below -0.5 and the routine floor never acts on it."""
-        lines = _s12_run("""
-local state, measured = new_flight(225.0, 400.0, -0.3)
-state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-local min_uc, floor_acted_in_break = 1, 0
-for i = 1, 30 * 8 do
-    state = fly_step(state, measured)
-    if state.rate_override_deg_s ~= nil then
-        min_uc = math.min(min_uc, state.u_c)
-        if state.dbg_uc_floor then floor_acted_in_break = floor_acted_in_break + 1 end
-    end
-end
-print(min_uc, floor_acted_in_break)
-""")
-        min_uc, acted = (float(x) for x in lines[0].split())
-        assert min_uc < -0.5 - 0.1
-        assert acted == 0
-
-    def test_after_a_break_the_collective_goes_no_lower_and_the_arrest_completes(
+    def test_from_below_the_routine_floor_the_collective_goes_no_lower_and_the_arrest_completes(
         self,
     ) -> None:
-        """Rolled out with the collective at -0.85 and sinking 12 m/s: routine again, so the
+        """Level with the collective at -0.85 and sinking 12 m/s: routine, so the
         wall and the floor hold the collective (never lower) and the sink is arrested."""
         lines = _s12_run("""
 local state, measured = new_flight(225.0, 400.0, -0.85)
@@ -9903,8 +8808,8 @@ print(lowered, arrested_at or 1e9, tostring(state.dbg_routine_v))
 
 class TestS12ClimbAndSpeedTogether:
     """Sortie 12 design batch, item 2: in routine flight the climb and the acceleration share
-    the power (`law_power_balance`); speed yields only under floor/terrain protection and in a
-    break. Shipped profile; `LIMITS.max_accel_mps2` at 2.0 where it matters (body-layer's value
+    the power (`law_power_balance`); speed yields only under floor/terrain protection.
+    Shipped profile; `LIMITS.max_accel_mps2` at 2.0 where it matters (body-layer's value
     until U47, 1.4 since)."""
 
     #: `power_frac` (sortie 14 fix 2, U46): 0 = not out of power, 1 = on the stop (the item-2
@@ -10339,24 +9244,6 @@ print(string.format("%.12f", rate), tostring(frozen))
             assert abs(float(rate) - (-0.3)) < 1e-12
         else:
             assert float(rate) == 0.0
-
-    def test_speed_integral_is_frozen_in_a_break(self) -> None:
-        lines = _s12_run("""
-local state, measured = new_flight(220.0, 400.0)
-state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0, ias_kmh = 230.0 }, LIMITS, PROFILE)
-local nonzero, frozen = 0, 0
-for i = 1, 60 do
-    state = fly_step(state, measured)
-    if state.rate_override_deg_s ~= nil then
-        if state.dbg_speed_i_rate ~= 0.0 then nonzero = nonzero + 1 end
-        if state.dbg_speed_i_frozen then frozen = frozen + 1 end
-    end
-end
-print(nonzero, frozen)
-""")
-        nonzero, frozen = (int(x) for x in lines[0].split())
-        assert nonzero == 0
-        assert frozen > 0
 
     def test_hover_pitch_and_speed_channels_are_bit_identical(self) -> None:
         """lambda = 0: the speed integral fades out and both jerks are the hover jerk. A hover
@@ -10880,7 +9767,6 @@ local LIMITS = {
     floor_agl_m = 50.0,
     rotor_rpm_floor_pct = 85.0,
     retreating_blade_stall_ias_kmh = 335.0,
-    break_max_height_loss_m = 100.0,
     vrs_ias_threshold_kmh = 50.0,
     vrs_max_descent_mps = 4.0,
     vrs_tight_ias_kmh = 25.0,
@@ -10986,21 +9872,21 @@ end
 """
 
 _BL_B147_GOLDEN_LINES: tuple[str, ...] = (
-    "a_f_goal_s=0;a_u_goal_s=0;alt_goal_m=200;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=false;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=200;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=0.2;dbg_u_c_lag_s=0.2;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=0;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0;dbg_w_target=0;dbg_w_yaw=0;dv_ref=0;floor_binding=false;ground_ref_asl=0;h_ref=200;heading_change_active=false;heading_goal_deg=0;in_band_altitude=true;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0;pedal_total=0;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=0;stick_trim_pending=0;t_p=0;t_r=0;t_y=0;terrain_binding=false;terrain_return=false;tf_mode=hold;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.2;u_c_i=0.2;u_c_lag=0;u_c_vff=0;v_ref=41.66666667;vff_rebase=false;w_ref=0;w_tf=0;yaw_damp_pedal=-0||out_pitch=0;out_roll=0;out_pedals=0;out_collective=0.2",
-    "a_f_goal_s=0;a_u_goal_s=0;alt_goal_m=200;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=false;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=200;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=0.2;dbg_u_c_lag_s=0.2;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=0;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0;dbg_w_target=0;dbg_w_yaw=0;dv_ref=0;floor_binding=false;ground_ref_asl=0;h_ref=200;heading_change_active=false;heading_goal_deg=0;in_band_altitude=true;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0;pedal_total=0;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=0;stick_trim_pending=0;t_p=0;t_r=0;t_y=0;terrain_binding=false;terrain_return=false;tf_mode=hold;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.2;u_c_i=0.2;u_c_lag=0;u_c_vff=0;v_ref=41.66666667;vff_rebase=false;w_ref=0;w_tf=0;yaw_damp_pedal=-0||out_pitch=0;out_roll=0;out_pedals=0;out_collective=0.2",
-    "a_f_goal_s=0;a_u_goal_s=1;alt_goal_m=400;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=true;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=1.249749158;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=200.531071;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.005724068315;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=-0.01527291051;dbg_terrain_routine_binding=false;dbg_u_c_hold=0.4772319017;dbg_u_c_lag_s=0.2;dbg_u_c_rate=0.1908022772;dbg_u_c_rate_want=0.1909113813;dbg_u_c_vff=0.1845;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.1845;dbg_w_target=8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=200.5775;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.151913116;pedal_total=0.151913116;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=-0.0186081533;stick_trim_pending=0;t_p=-0.02294219766;t_r=0;t_y=0.151913116;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.4531885266;u_c_i=0.4804076993;u_c_lag=0.03358894415;u_c_vff=0.1845;v_ref=41.66666667;vff_rebase=false;w_ref=1.05;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.04155035096;out_roll=0;out_pedals=0.151913116;out_collective=0.4531885266",
-    "a_f_goal_s=0;a_u_goal_s=1;alt_goal_m=400;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=true;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=1.439772034;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=203.2202985;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.006130050597;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=-0.01644957846;dbg_terrain_routine_binding=false;dbg_u_c_hold=0.7756352521;dbg_u_c_lag_s=0.2;dbg_u_c_rate=0.2043350199;dbg_u_c_rate_want=0.2056197307;dbg_u_c_vff=0.3195;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.3195;dbg_w_target=8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=203.315;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.3299669895;pedal_total=0.3299669895;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=-0.03033252821;stick_trim_pending=0;t_p=-0.04687329909;t_r=0;t_y=0.3299669895;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.7499449826;u_c_i=0.778577951;u_c_lag=0.03597125608;u_c_vff=0.3195;v_ref=41.66666667;vff_rebase=false;w_ref=2.55;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.0772058273;out_roll=0;out_pedals=0.3299669895;out_collective=0.7499449826",
-    "a_f_goal_s=0;a_u_goal_s=1;alt_goal_m=400;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=true;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=1.529206398;dbg_accel_scale=0.3008547597;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0.2125429097;dbg_h_m=208.1746997;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.0005946217772;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0.2125429097;dbg_shortfall_src=8;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=1;dbg_u_c_lag_s=0.2;dbg_u_c_rate=0.01982072591;dbg_u_c_rate_want=0;dbg_u_c_vff=0.4545;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.4545;dbg_w_target=8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=208.3025;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.4779064487;pedal_total=0.4779064487;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0.45;speed_goal_mps=41.66666667;stick_lead=-0.03124223928;stick_trim_pending=0;t_p=-0.06440085586;t_r=0;t_y=0.4779064487;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.9965107479;u_c_i=0.9922058797;u_c_lag=0.003489252148;u_c_vff=0.4545;v_ref=41.66666667;vff_rebase=false;w_ref=4.05;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.09564309514;out_roll=0;out_pedals=0.4779064487;out_collective=0.9965107479",
-    "a_f_goal_s=0;a_u_goal_s=1;alt_goal_m=400;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=true;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=1.571411751;dbg_accel_scale=0.4587970842;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0.1258105248;dbg_h_m=215.3895049;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=3.288760112e-07;dbg_pedal_speed_ff=0;dbg_power_limited=true;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0.1258105248;dbg_shortfall_src=8;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=1;dbg_u_c_lag_s=0.2;dbg_u_c_rate=1.096253371e-05;dbg_u_c_rate_want=0;dbg_u_c_vff=0.5895;dbg_uc_floor=false;dbg_vff_gate=false;dbg_vff_target=0.5895;dbg_w_target=8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=215.54;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.4799988421;pedal_total=0.4799988421;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=1.95;speed_goal_mps=41.66666667;stick_lead=-0.018949376;stick_trim_pending=0;t_p=-0.06440085586;t_r=0;t_y=0.4799988421;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.9999980701;u_c_i=0.9919907658;u_c_lag=1.929850827e-06;u_c_vff=0.5895;v_ref=41.66666667;vff_rebase=false;w_ref=5.55;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.08335023186;out_roll=0;out_pedals=0.4799988421;out_collective=0.9999980701",
-    "a_f_goal_s=0;a_u_goal_s=-1;alt_goal_m=150;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=false;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=-0.9080922166;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=223.7993019;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.004933917625;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=0.7113542616;dbg_u_c_lag_s=0.2;dbg_u_c_rate=-0.1644639208;dbg_u_c_rate_want=-0.1644639208;dbg_u_c_vff=0.3555;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.3555;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=223.8725;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.3018786393;pedal_total=0.3018786393;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=-0.01149337753;stick_trim_pending=0.02374951475;t_p=-0.06440085586;t_r=0;t_y=0.3018786393;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.7031310656;u_c_i=0.7077594663;u_c_lag=0;u_c_vff=0.3555;v_ref=41.66666667;vff_rebase=false;w_ref=4.95;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.07589423339;out_roll=0;out_pedals=0.3018786393;out_collective=0.7031310656",
-    "a_f_goal_s=0;a_u_goal_s=-1;alt_goal_m=150;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=false;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=-1.278613481;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=230.1476771;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.005794285478;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=0.4411880395;dbg_u_c_lag_s=0.2;dbg_u_c_rate=-0.1931428493;dbg_u_c_rate_want=-0.1931428493;dbg_u_c_vff=0.2205;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.2205;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=230.135;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.1389185382;pedal_total=0.1389185382;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=-0.006971085854;stick_trim_pending=0.04547752824;t_p=-0.06440085586;t_r=0;t_y=0.1389185382;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.431530897;u_c_i=0.4380477853;u_c_lag=0;u_c_vff=0.2205;v_ref=41.66666667;vff_rebase=false;w_ref=3.45;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.07137194171;out_roll=0;out_pedals=0.1389185382;out_collective=0.431530897",
-    "a_f_goal_s=-0.7699523907;a_u_goal_s=-0.9997922763;alt_goal_m=150;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=false;dbg_a_f_d=-0.8355410296;dbg_a_r_d=0;dbg_a_u_d=-1.452692108;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=234.2190621;dbg_k_stick_fade=0.07996439022;dbg_k_stick_stay=0.07998219511;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.01098347566;dbg_pedal_speed_ff=0.0005055885231;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=0.06513566906;dbg_u_c_lag_s=0.1998219511;dbg_u_c_rate=-0.3669585027;dbg_u_c_rate_want=-0.3669585027;dbg_u_c_vff=0.08552175573;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.08552175573;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-0.7699523907;floor_binding=false;h_ref=234.1475048;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=false;measured_ias_kmh=149.9554878;measured_v_t_mps=41.65430216;pedal_binding=false;pedal_hover_ref=-0.09182497554;pedal_total=-0.09182497554;pedal_v_prev_kmh=149.9554878;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=22.22222222;stick_lead=-0.004228177302;stick_trim_pending=0.07625592154;t_p=-0.04684065061;t_r=0;t_y=-0.09182497554;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=5.143387138;theta_i=0.005012578243;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.04678774392;u_c_i=0.1375336328;u_c_lag=0;u_c_vff=0.08552175573;v_ref=41.43567337;vff_rebase=false;w_ref=1.950034007;w_tf=0;yaw_damp_pedal=-0||out_pitch=0.07069052779;out_roll=0;out_pedals=-0.09182497554;out_collective=0.04678774392",
-    "a_f_goal_s=-1;a_u_goal_s=-0.9931835415;alt_goal_m=150;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=false;dbg_a_f_d=-1.393521366;dbg_a_r_d=0;dbg_a_u_d=-1.527222388;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=236.0238242;dbg_k_stick_fade=0.07883146426;dbg_k_stick_stay=0.07941573213;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.003814415583;dbg_pedal_speed_ff=0.003541420238;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=-0.3112964201;dbg_u_c_lag_s=0.1941573213;dbg_u_c_rate=-0.2280849483;dbg_u_c_rate_want=-0.2280849483;dbg_u_c_vff=-0.04849901951;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=-0.04849901951;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=235.9120857;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=false;measured_ias_kmh=148.5393303;measured_v_t_mps=41.26092509;pedal_binding=false;pedal_hover_ref=-0.2295856934;pedal_total=-0.2295856934;pedal_v_prev_kmh=148.5393303;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=22.22222222;stick_lead=-0.002564519168;stick_trim_pending=0.1057300845;t_p=0.0172085034;t_r=0;t_y=-0.2295856934;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=8.637321535;theta_i=0.04215102154;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=-0.3227006675;u_c_i=-0.1761578321;u_c_lag=0;u_c_vff=-0.04849901951;v_ref=39.9491872;vff_rebase=false;w_ref=0.4543055469;w_tf=0;yaw_damp_pedal=-0||out_pitch=0.08195311243;out_roll=0;out_pedals=-0.2295856934;out_collective=-0.3227006675",
-    "a_f_goal_s=-1;a_u_goal_s=-0.9792157679;alt_goal_m=150;alt_goal_ref=agl;break_entry_h_m=235.4954368;break_entry_ias_kmh=145.6640184;break_entry_u_c=-0.5;break_s_turn_peak=0.025;climb_commanded=false;dbg_a_f_d=-1.594096837;dbg_a_r_d=-0.2088760223;dbg_a_u_d=-0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0.275;dbg_break_hold_w=1;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=235.5827708;dbg_k_stick_fade=0.07643698878;dbg_k_stick_stay=0.07821849439;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.002135350462;dbg_pedal_speed_ff=0.005417990751;dbg_power_limited=false;dbg_r_d=-0.2960143351;dbg_recovery_phi_scale=1;dbg_routine_v=false;dbg_s_h=1;dbg_s_turn=0.025;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=-0.506875;dbg_u_c_lag_s=0.1821849439;dbg_u_c_rate=-0.1375;dbg_u_c_rate_want=-0.1375;dbg_u_c_vff=-0.1250419796;dbg_uc_floor=false;dbg_vff_gate=false;dbg_vff_target=-0.1250419796;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=235.4441694;heading_change_active=false;heading_goal_deg=270;in_band_altitude=false;in_band_heading=false;in_band_speed=false;measured_ias_kmh=145.546236;measured_v_t_mps=40.42950999;pedal_binding=false;pedal_hover_ref=-0.2871625927;pedal_total=-0.2871625927;pedal_v_prev_kmh=145.546236;phi_d=-1.219975081;phi_i=-0.0002088760223;psi_ref=359.985418;r_ref=-0.291639739;rate_override_deg_s=40;shortfall_s=0;speed_goal_mps=22.22222222;stick_lead=-0.001555459503;stick_trim_pending=0.1002338264;t_p=0.07146497379;t_r=-0.0009149813105;t_y=-0.2871625927;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=8.39407046;theta_i=0.08731706872;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=-0.506875;u_c_i=-0.3481323339;u_c_lag=0;u_c_vff=-0.1250419796;v_ref=38.4491872;vff_rebase=false;w_ref=-1.025348903;w_tf=0;yaw_damp_pedal=-0||out_pitch=0.05754513467;out_roll=-0.03751423373;out_pedals=-0.2871625927;out_collective=-0.506875",
-    "a_f_goal_s=-1;a_u_goal_s=-0.9607998124;alt_goal_m=150;alt_goal_ref=agl;break_entry_h_m=235.4954368;break_entry_ias_kmh=145.6640184;break_entry_u_c=-0.5;break_s_turn_peak=0.7640876856;climb_commanded=false;dbg_a_f_d=-1.715240489;dbg_a_r_d=-6.365619742;dbg_a_u_d=-0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0.275;dbg_break_hold_w=1;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=232.9310516;dbg_k_stick_fade=0.07327996783;dbg_k_stick_stay=0.07663998392;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.002007129809;dbg_pedal_speed_ff=0.006551402539;dbg_power_limited=false;dbg_r_d=-9.272624968;dbg_recovery_phi_scale=1;dbg_routine_v=false;dbg_s_h=1;dbg_s_turn=0.7640876856;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=-0.7101241135;dbg_u_c_lag_s=0.1663998392;dbg_u_c_rate=-0.1334114249;dbg_u_c_rate_want=-0.1334114249;dbg_u_c_vff=-0.1757637007;dbg_uc_floor=false;dbg_vff_gate=false;dbg_vff_target=-0.1757637007;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=232.7750741;heading_change_active=true;heading_goal_deg=270;in_band_altitude=false;in_band_heading=false;in_band_speed=false;measured_ias_kmh=141.5999598;measured_v_t_mps=39.33332216;pedal_binding=false;pedal_hover_ref=-0.3492233473;pedal_total=-0.6331895705;pedal_v_prev_kmh=141.5999598;phi_d=-32.99290941;phi_i=-0.01373703214;psi_ref=352.704067;r_ref=-9.161946283;rate_override_deg_s=40;shortfall_s=0;speed_goal_mps=22.22222222;stick_lead=-0.0009434338786;stick_trim_pending=0.1159716607;t_p=0.07217761523;t_r=-0.3062271072;t_y=-0.3492233473;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=9.063091393;theta_i=0.1371695933;turn_coord_pedal=-0.1854524994;turn_goal_deg_s=0;turn_mode=false;u_c=-0.7101241135;u_c_i=-0.5488418809;u_c_lag=0;u_c_vff=-0.1757637007;v_ref=36.9491872;vff_rebase=false;w_ref=-2.480325489;w_tf=0;yaw_damp_pedal=-0.09851372392||out_pitch=0.07849648077;out_roll=-0.9077627687;out_pedals=-0.6331895705;out_collective=-0.7101241135",
-    "a_f_goal_s=-1;a_u_goal_s=-0.9396972422;alt_goal_m=150;alt_goal_ref=agl;break_entry_h_m=235.4954368;break_entry_ias_kmh=145.6640184;break_entry_u_c=-0.5;break_s_turn_peak=1;climb_commanded=false;dbg_a_f_d=-1.788408878;dbg_a_r_d=-8.300985053;dbg_a_u_d=-0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0.275;dbg_break_hold_w=1;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=228.1128042;dbg_k_stick_fade=0.06966238437;dbg_k_stick_stay=0.07483119219;dbg_n_meas=1;dbg_one_way=true;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.0003617980516;dbg_pedal_speed_ff=0.007235961032;dbg_power_limited=false;dbg_r_d=-12.49070834;dbg_recovery_phi_scale=1;dbg_routine_v=false;dbg_s_h=1;dbg_s_turn=1;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0.02738250029;dbg_terrain_routine_binding=false;dbg_u_c_hold=-0.775;dbg_u_c_lag_s=0.1483119219;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=-0.225168145;dbg_uc_floor=false;dbg_vff_gate=false;dbg_vff_target=-0.225168145;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=227.9461697;heading_change_active=true;heading_goal_deg=270;in_band_altitude=false;in_band_heading=false;in_band_speed=false;measured_ias_kmh=137.0779805;measured_v_t_mps=38.0772168;pedal_binding=false;pedal_hover_ref=-0.3550878303;pedal_total=-0.8549019971;pedal_v_prev_kmh=137.0779805;phi_d=-40.25082991;phi_i=-0.01373703214;psi_ref=335.043148;r_ref=-12.38625376;rate_override_deg_s=40;shortfall_s=0;speed_goal_mps=22.22222222;stick_lead=-0.0005722215728;stick_trim_pending=0.08146483991;t_p=0.1163205008;t_r=-0.6178524915;t_y=-0.3550878303;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=9.488496318;theta_i=0.1898526583;turn_coord_pedal=-0.2498141668;turn_goal_deg_s=0;turn_mode=false;u_c=-0.7565956435;u_c_i=-0.593884336;u_c_lag=0;u_c_vff=-0.225168145;v_ref=35.4491872;vff_rebase=false;w_ref=-3.905427588;w_tf=0;yaw_damp_pedal=-0.25||out_pitch=0.1236334703;out_roll=-0.9291880519;out_pedals=-0.8549019971;out_collective=-0.7565956435",
-    "a_f_goal_s=-1;a_u_goal_s=-0.9169720094;alt_goal_m=150;alt_goal_ref=agl;break_entry_h_m=235.4954368;break_entry_ias_kmh=145.6640184;break_entry_u_c=-0.5;break_s_turn_peak=1;climb_commanded=false;dbg_a_f_d=-1.832601151;dbg_a_r_d=-8.277682674;dbg_a_u_d=-0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0.275;dbg_break_hold_w=1;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=221.1774522;dbg_k_stick_fade=0.06576663019;dbg_k_stick_stay=0.0728833151;dbg_n_meas=1;dbg_one_way=true;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.0003824710469;dbg_pedal_speed_ff=0.007649420938;dbg_power_limited=false;dbg_r_d=-12.91442951;dbg_recovery_phi_scale=1;dbg_routine_v=false;dbg_s_h=1;dbg_s_turn=1;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0.01660832596;dbg_terrain_routine_binding=false;dbg_u_c_hold=-0.775;dbg_u_c_lag_s=0.128833151;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=-0.2732380764;dbg_uc_floor=false;dbg_vff_gate=false;dbg_vff_target=-0.2732380764;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=221.0048973;heading_change_active=true;heading_goal_deg=270;in_band_altitude=false;in_band_heading=false;in_band_speed=false;measured_ias_kmh=132.2082877;measured_v_t_mps=36.72452437;pedal_binding=false;pedal_hover_ref=-0.343887537;pedal_total=-0.8521761273;pedal_v_prev_kmh=132.2082877;phi_d=-40.41176543;phi_i=-0.2540764636;psi_ref=316.1174225;r_ref=-12.84248272;rate_override_deg_s=40;shortfall_s=0;speed_goal_mps=1.388888889;stick_lead=-0.000347069928;stick_trim_pending=0.0494109231;t_p=0.1535212243;t_r=-0.7632318562;t_y=-0.343887537;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=9.767533355;theta_i=0.2442453142;turn_coord_pedal=-0.2582885902;turn_goal_deg_s=0;turn_mode=false;u_c=-0.7565956435;u_c_i=-0.5894206446;u_c_lag=0;u_c_vff=-0.2732380764;v_ref=33.9491872;vff_rebase=false;w_ref=-5.297516543;w_tf=0;yaw_damp_pedal=-0.25||out_pitch=0.1590356589;out_roll=-0.8790387056;out_pedals=-0.8521761273;out_collective=-0.7565956435",
-    "a_f_goal_s=-1;a_u_goal_s=-0.8932667203;alt_goal_m=150;alt_goal_ref=agl;break_entry_h_m=235.4954368;break_entry_ias_kmh=145.6640184;break_entry_u_c=-0.5;break_s_turn_peak=1;climb_commanded=false;dbg_a_f_d=-1.859292417;dbg_a_r_d=-8.263604847;dbg_a_u_d=-0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0.275;dbg_break_hold_w=1;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=212.1775139;dbg_k_stick_fade=0.06170286634;dbg_k_stick_stay=0.07085143317;dbg_n_meas=1;dbg_one_way=true;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.0003949571306;dbg_pedal_speed_ff=0.007899142613;dbg_power_limited=false;dbg_r_d=-13.40761309;dbg_recovery_phi_scale=1;dbg_routine_v=false;dbg_s_h=1;dbg_s_turn=1;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0.0100734589;dbg_terrain_routine_binding=false;dbg_u_c_hold=-0.775;dbg_u_c_lag_s=0.1085143317;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=-0.3199630847;dbg_uc_floor=false;dbg_vff_gate=false;dbg_vff_target=-0.3199630847;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=212.0023646;heading_change_active=true;heading_goal_deg=270;in_band_altitude=false;in_band_heading=false;in_band_speed=false;measured_ias_kmh=127.1285829;measured_v_t_mps=35.31349526;pedal_binding=false;pedal_hover_ref=-0.332204216;pedal_total=-0.8503564778;pedal_v_prev_kmh=127.1285829;phi_d=-40.61179886;phi_i=-0.502170898;psi_ref=296.4630542;r_ref=-13.35563264;rate_override_deg_s=40;shortfall_s=0;speed_goal_mps=1.388888889;stick_lead=-0.0002105085524;stick_trim_pending=0.02996923978;t_p=0.1766501539;t_r=-0.8185228481;t_y=-0.332204216;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=9.958463035;theta_i=0.2996705295;turn_coord_pedal=-0.2681522618;turn_goal_deg_s=0;turn_mode=false;u_c=-0.7565956435;u_c_i=-0.5867251116;u_c_lag=0;u_c_vff=-0.3199630847;v_ref=32.4491872;vff_rebase=false;w_ref=-6.654696663;w_tf=0;yaw_damp_pedal=-0.25||out_pitch=0.1805678843;out_roll=-0.8642741943;out_pedals=-0.8503564778;out_collective=-0.7565956435",
+    "a_f_goal_s=0;a_u_goal_s=0;alt_goal_m=200;alt_goal_ref=agl;climb_commanded=false;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_h_m=200;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_routine_v=true;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_lag_s=0.2;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=0;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0;dbg_w_target=0;dbg_w_yaw=0;dv_ref=0;floor_binding=false;ground_ref_asl=0;h_ref=200;heading_change_active=false;heading_goal_deg=0;in_band_altitude=true;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0;pedal_total=0;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=0;stick_trim_pending=0;t_p=0;t_r=0;t_y=0;terrain_binding=false;terrain_return=false;tf_mode=hold;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.2;u_c_i=0.2;u_c_lag=0;u_c_vff=0;v_ref=41.66666667;vff_rebase=false;w_ref=0;w_tf=0;yaw_damp_pedal=-0||out_pitch=0;out_roll=0;out_pedals=0;out_collective=0.2",
+    "a_f_goal_s=0;a_u_goal_s=0;alt_goal_m=200;alt_goal_ref=agl;climb_commanded=false;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_h_m=200;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_routine_v=true;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_lag_s=0.2;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=0;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0;dbg_w_target=0;dbg_w_yaw=0;dv_ref=0;floor_binding=false;ground_ref_asl=0;h_ref=200;heading_change_active=false;heading_goal_deg=0;in_band_altitude=true;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0;pedal_total=0;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=0;stick_trim_pending=0;t_p=0;t_r=0;t_y=0;terrain_binding=false;terrain_return=false;tf_mode=hold;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.2;u_c_i=0.2;u_c_lag=0;u_c_vff=0;v_ref=41.66666667;vff_rebase=false;w_ref=0;w_tf=0;yaw_damp_pedal=-0||out_pitch=0;out_roll=0;out_pedals=0;out_collective=0.2",
+    "a_f_goal_s=0;a_u_goal_s=1;alt_goal_m=400;alt_goal_ref=agl;climb_commanded=true;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=1.249749158;dbg_accel_scale=1;dbg_ball_weight=1;dbg_h_m=200.531071;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.005724068315;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_routine_v=true;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=-0.01527291051;dbg_terrain_routine_binding=false;dbg_u_c_lag_s=0.2;dbg_u_c_rate=0.1908022772;dbg_u_c_rate_want=0.1909113813;dbg_u_c_vff=0.1845;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.1845;dbg_w_target=8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=200.5775;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.151913116;pedal_total=0.151913116;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=-0.0186081533;stick_trim_pending=0;t_p=-0.02294219766;t_r=0;t_y=0.151913116;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.4531885266;u_c_i=0.4804076993;u_c_lag=0.03358894415;u_c_vff=0.1845;v_ref=41.66666667;vff_rebase=false;w_ref=1.05;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.04155035096;out_roll=0;out_pedals=0.151913116;out_collective=0.4531885266",
+    "a_f_goal_s=0;a_u_goal_s=1;alt_goal_m=400;alt_goal_ref=agl;climb_commanded=true;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=1.439772034;dbg_accel_scale=1;dbg_ball_weight=1;dbg_h_m=203.2202985;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.006130050597;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_routine_v=true;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=-0.01644957846;dbg_terrain_routine_binding=false;dbg_u_c_lag_s=0.2;dbg_u_c_rate=0.2043350199;dbg_u_c_rate_want=0.2056197307;dbg_u_c_vff=0.3195;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.3195;dbg_w_target=8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=203.315;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.3299669895;pedal_total=0.3299669895;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=-0.03033252821;stick_trim_pending=0;t_p=-0.04687329909;t_r=0;t_y=0.3299669895;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.7499449826;u_c_i=0.778577951;u_c_lag=0.03597125608;u_c_vff=0.3195;v_ref=41.66666667;vff_rebase=false;w_ref=2.55;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.0772058273;out_roll=0;out_pedals=0.3299669895;out_collective=0.7499449826",
+    "a_f_goal_s=0;a_u_goal_s=1;alt_goal_m=400;alt_goal_ref=agl;climb_commanded=true;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=1.529206398;dbg_accel_scale=0.3008547597;dbg_ball_weight=1;dbg_h_m=208.1746997;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.0005946217772;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_routine_v=true;dbg_shortfall=0.2125429097;dbg_shortfall_src=8;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_lag_s=0.2;dbg_u_c_rate=0.01982072591;dbg_u_c_rate_want=0;dbg_u_c_vff=0.4545;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.4545;dbg_w_target=8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=208.3025;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.4779064487;pedal_total=0.4779064487;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0.45;speed_goal_mps=41.66666667;stick_lead=-0.03124223928;stick_trim_pending=0;t_p=-0.06440085586;t_r=0;t_y=0.4779064487;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.9965107479;u_c_i=0.9922058797;u_c_lag=0.003489252148;u_c_vff=0.4545;v_ref=41.66666667;vff_rebase=false;w_ref=4.05;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.09564309514;out_roll=0;out_pedals=0.4779064487;out_collective=0.9965107479",
+    "a_f_goal_s=0;a_u_goal_s=1;alt_goal_m=400;alt_goal_ref=agl;climb_commanded=true;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=1.571411751;dbg_accel_scale=0.4587970842;dbg_ball_weight=1;dbg_h_m=215.3895049;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=3.288760112e-07;dbg_pedal_speed_ff=0;dbg_power_limited=true;dbg_r_d=0;dbg_routine_v=true;dbg_shortfall=0.1258105248;dbg_shortfall_src=8;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_lag_s=0.2;dbg_u_c_rate=1.096253371e-05;dbg_u_c_rate_want=0;dbg_u_c_vff=0.5895;dbg_uc_floor=false;dbg_vff_gate=false;dbg_vff_target=0.5895;dbg_w_target=8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=215.54;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.4799988421;pedal_total=0.4799988421;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=1.95;speed_goal_mps=41.66666667;stick_lead=-0.018949376;stick_trim_pending=0;t_p=-0.06440085586;t_r=0;t_y=0.4799988421;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.9999980701;u_c_i=0.9919907658;u_c_lag=1.929850827e-06;u_c_vff=0.5895;v_ref=41.66666667;vff_rebase=false;w_ref=5.55;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.08335023186;out_roll=0;out_pedals=0.4799988421;out_collective=0.9999980701",
+    "a_f_goal_s=0;a_u_goal_s=-1;alt_goal_m=150;alt_goal_ref=agl;climb_commanded=false;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=-0.9080922166;dbg_accel_scale=1;dbg_ball_weight=1;dbg_h_m=223.7993019;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.004933917625;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_routine_v=true;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_lag_s=0.2;dbg_u_c_rate=-0.1644639208;dbg_u_c_rate_want=-0.1644639208;dbg_u_c_vff=0.3555;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.3555;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=223.8725;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.3018786393;pedal_total=0.3018786393;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=-0.01149337753;stick_trim_pending=0.02374951475;t_p=-0.06440085586;t_r=0;t_y=0.3018786393;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.7031310656;u_c_i=0.7077594663;u_c_lag=0;u_c_vff=0.3555;v_ref=41.66666667;vff_rebase=false;w_ref=4.95;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.07589423339;out_roll=0;out_pedals=0.3018786393;out_collective=0.7031310656",
+    "a_f_goal_s=0;a_u_goal_s=-1;alt_goal_m=150;alt_goal_ref=agl;climb_commanded=false;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=-1.278613481;dbg_accel_scale=1;dbg_ball_weight=1;dbg_h_m=230.1476771;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.005794285478;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_routine_v=true;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_lag_s=0.2;dbg_u_c_rate=-0.1931428493;dbg_u_c_rate_want=-0.1931428493;dbg_u_c_vff=0.2205;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.2205;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=230.135;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.1389185382;pedal_total=0.1389185382;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=-0.006971085854;stick_trim_pending=0.04547752824;t_p=-0.06440085586;t_r=0;t_y=0.1389185382;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.431530897;u_c_i=0.4380477853;u_c_lag=0;u_c_vff=0.2205;v_ref=41.66666667;vff_rebase=false;w_ref=3.45;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.07137194171;out_roll=0;out_pedals=0.1389185382;out_collective=0.431530897",
+    "a_f_goal_s=-0.7699523907;a_u_goal_s=-0.9997922763;alt_goal_m=150;alt_goal_ref=agl;climb_commanded=false;dbg_a_f_d=-0.8355410296;dbg_a_r_d=0;dbg_a_u_d=-1.452692108;dbg_accel_scale=1;dbg_ball_weight=1;dbg_h_m=234.2190621;dbg_k_stick_fade=0.07996439022;dbg_k_stick_stay=0.07998219511;dbg_n_meas=1;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.01098347566;dbg_pedal_speed_ff=0.0005055885231;dbg_power_limited=false;dbg_r_d=0;dbg_routine_v=true;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_lag_s=0.1998219511;dbg_u_c_rate=-0.3669585027;dbg_u_c_rate_want=-0.3669585027;dbg_u_c_vff=0.08552175573;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.08552175573;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-0.7699523907;floor_binding=false;h_ref=234.1475048;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=false;measured_ias_kmh=149.9554878;measured_v_t_mps=41.65430216;pedal_binding=false;pedal_hover_ref=-0.09182497554;pedal_total=-0.09182497554;pedal_v_prev_kmh=149.9554878;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=22.22222222;stick_lead=-0.004228177302;stick_trim_pending=0.07625592154;t_p=-0.04684065061;t_r=0;t_y=-0.09182497554;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=5.143387138;theta_i=0.005012578243;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.04678774392;u_c_i=0.1375336328;u_c_lag=0;u_c_vff=0.08552175573;v_ref=41.43567337;vff_rebase=false;w_ref=1.950034007;w_tf=0;yaw_damp_pedal=-0||out_pitch=0.07069052779;out_roll=0;out_pedals=-0.09182497554;out_collective=0.04678774392",
+    "a_f_goal_s=-1;a_u_goal_s=-0.9931835415;alt_goal_m=150;alt_goal_ref=agl;climb_commanded=false;dbg_a_f_d=-1.393521366;dbg_a_r_d=0;dbg_a_u_d=-1.527222388;dbg_accel_scale=1;dbg_ball_weight=1;dbg_h_m=236.0238242;dbg_k_stick_fade=0.07883146426;dbg_k_stick_stay=0.07941573213;dbg_n_meas=1;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.003814415583;dbg_pedal_speed_ff=0.003541420238;dbg_power_limited=false;dbg_r_d=0;dbg_routine_v=true;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_lag_s=0.1941573213;dbg_u_c_rate=-0.2280849483;dbg_u_c_rate_want=-0.2280849483;dbg_u_c_vff=-0.04849901951;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=-0.04849901951;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=235.9120857;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=false;measured_ias_kmh=148.5393303;measured_v_t_mps=41.26092509;pedal_binding=false;pedal_hover_ref=-0.2295856934;pedal_total=-0.2295856934;pedal_v_prev_kmh=148.5393303;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=22.22222222;stick_lead=-0.002564519168;stick_trim_pending=0.1057300845;t_p=0.0172085034;t_r=0;t_y=-0.2295856934;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=8.637321535;theta_i=0.04215102154;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=-0.3227006675;u_c_i=-0.1761578321;u_c_lag=0;u_c_vff=-0.04849901951;v_ref=39.9491872;vff_rebase=false;w_ref=0.4543055469;w_tf=0;yaw_damp_pedal=-0||out_pitch=0.08195311243;out_roll=0;out_pedals=-0.2295856934;out_collective=-0.3227006675",
+    "a_f_goal_s=-1;a_u_goal_s=-0.9792157679;alt_goal_m=150;alt_goal_ref=agl;climb_commanded=false;dbg_a_f_d=-1.594096837;dbg_a_r_d=-0.2088760223;dbg_a_u_d=-1.548055655;dbg_accel_scale=1;dbg_ball_weight=1;dbg_h_m=235.5827708;dbg_k_stick_fade=0.07643698878;dbg_k_stick_stay=0.07821849439;dbg_n_meas=1;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.0002708995375;dbg_pedal_speed_ff=0.005417990751;dbg_power_limited=false;dbg_r_d=-0.2960143351;dbg_routine_v=true;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0.03295662335;dbg_terrain_routine_binding=false;dbg_u_c_lag_s=0.1821849439;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=-0.1250419796;dbg_uc_floor=true;dbg_vff_gate=false;dbg_vff_target=-0.1250419796;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=235.4441694;heading_change_active=false;heading_goal_deg=270;in_band_altitude=false;in_band_heading=false;in_band_speed=false;measured_ias_kmh=145.546236;measured_v_t_mps=40.42950999;pedal_binding=false;pedal_hover_ref=-0.2847563427;pedal_total=-0.2847563427;pedal_v_prev_kmh=145.546236;phi_d=-1.448435252;phi_i=-0.0002088760223;psi_ref=359.985418;r_ref=-0.291639739;rate_override_deg_s=40;shortfall_s=0;speed_goal_mps=22.22222222;stick_lead=-0.001555459503;stick_trim_pending=0.09804824312;t_p=0.07425421838;t_r=-0.001086326439;t_y=-0.2847563427;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=9.915955027;theta_i=0.08731706872;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=-0.5;u_c_i=-0.3334899971;u_c_lag=0;u_c_vff=-0.1250419796;v_ref=38.4491872;vff_rebase=false;w_ref=-1.025348903;w_tf=0;yaw_damp_pedal=-0||out_pitch=0.1059909163;out_roll=-0.044539384;out_pedals=-0.2847563427;out_collective=-0.5",
+    "a_f_goal_s=-1;a_u_goal_s=-0.9607998124;alt_goal_m=150;alt_goal_ref=agl;climb_commanded=false;dbg_a_f_d=-1.715240489;dbg_a_r_d=-6.365619742;dbg_a_u_d=-1.540823071;dbg_accel_scale=1;dbg_ball_weight=1;dbg_h_m=232.9310516;dbg_k_stick_fade=0.07327996783;dbg_k_stick_stay=0.07663998392;dbg_n_meas=1;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.000327570127;dbg_pedal_speed_ff=0.006551402539;dbg_power_limited=false;dbg_r_d=-9.272624968;dbg_routine_v=true;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0.0199892025;dbg_terrain_routine_binding=false;dbg_u_c_lag_s=0.1663998392;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=-0.1757637007;dbg_uc_floor=true;dbg_vff_gate=false;dbg_vff_target=-0.1757637007;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=232.7750741;heading_change_active=true;heading_goal_deg=270;in_band_altitude=false;in_band_heading=false;in_band_speed=false;measured_ias_kmh=141.5999598;measured_v_t_mps=39.33332216;pedal_binding=false;pedal_hover_ref=-0.2756799075;pedal_total=-0.5759327287;pedal_v_prev_kmh=141.5999598;phi_d=-37.59848144;phi_i=-0.009372938682;psi_ref=352.704067;r_ref=-9.161946283;rate_override_deg_s=40;shortfall_s=0;speed_goal_mps=22.22222222;stick_lead=-0.0009434338786;stick_trim_pending=0.05946926558;t_p=0.1313959712;t_r=-0.3373059089;t_y=-0.2756799075;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=10.68376924;theta_i=0.1371695933;turn_coord_pedal=-0.1854524994;turn_goal_deg_s=0;turn_mode=false;u_c=-0.5;u_c_i=-0.3323778837;u_c_lag=0;u_c_vff=-0.1757637007;v_ref=36.9491872;vff_rebase=false;w_ref=-2.480325489;w_tf=0;yaw_damp_pedal=-0.1148003218||out_pitch=0.1489119324;out_roll=-1;out_pedals=-0.5759327287;out_collective=-0.5",
+    "a_f_goal_s=-1;a_u_goal_s=-0.9396972422;alt_goal_m=150;alt_goal_ref=agl;climb_commanded=false;dbg_a_f_d=-1.788408878;dbg_a_r_d=-8.300985053;dbg_a_u_d=-1.518667992;dbg_accel_scale=1;dbg_ball_weight=1;dbg_h_m=228.1128042;dbg_k_stick_fade=0.06966238437;dbg_k_stick_stay=0.07483119219;dbg_n_meas=1;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.0003617980516;dbg_pedal_speed_ff=0.007235961032;dbg_power_limited=false;dbg_r_d=-12.49070834;dbg_routine_v=true;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0.01212406418;dbg_terrain_routine_binding=false;dbg_u_c_lag_s=0.1483119219;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=-0.225168145;dbg_uc_floor=true;dbg_vff_gate=false;dbg_vff_target=-0.225168145;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=227.9461697;heading_change_active=true;heading_goal_deg=270;in_band_altitude=false;in_band_heading=false;in_band_speed=false;measured_ias_kmh=137.0779805;measured_v_t_mps=38.0772168;pedal_binding=false;pedal_hover_ref=-0.2652793551;pedal_total=-0.7650935219;pedal_v_prev_kmh=137.0779805;phi_d=-45.04270636;phi_i=-0.009372938682;psi_ref=335.043148;r_ref=-12.38625376;rate_override_deg_s=40;shortfall_s=0;speed_goal_mps=22.22222222;stick_lead=-0.0005722215728;stick_trim_pending=0.03606993289;t_p=0.1653685601;t_r=-0.578219045;t_y=-0.2652793551;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=11.14465454;theta_i=0.1898526583;turn_coord_pedal=-0.2498141668;turn_goal_deg_s=0;turn_mode=false;u_c=-0.5;u_c_i=-0.3316487355;u_c_lag=0;u_c_vff=-0.225168145;v_ref=35.4491872;vff_rebase=false;w_ref=-3.905427588;w_tf=0;yaw_damp_pedal=-0.25||out_pitch=0.1755505194;out_roll=-0.9190547043;out_pedals=-0.7650935219;out_collective=-0.5",
+    "a_f_goal_s=-1;a_u_goal_s=-0.9169720094;alt_goal_m=150;alt_goal_ref=agl;climb_commanded=false;dbg_a_f_d=-1.832601151;dbg_a_r_d=-8.277682674;dbg_a_u_d=-1.488438454;dbg_accel_scale=1;dbg_ball_weight=1;dbg_h_m=221.1774522;dbg_k_stick_fade=0.06576663019;dbg_k_stick_stay=0.0728833151;dbg_n_meas=1;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.0003824710469;dbg_pedal_speed_ff=0.007649420938;dbg_power_limited=false;dbg_r_d=-12.91442951;dbg_routine_v=true;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0.007353616647;dbg_terrain_routine_binding=false;dbg_u_c_lag_s=0.128833151;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=-0.2732380764;dbg_uc_floor=true;dbg_vff_gate=false;dbg_vff_target=-0.2732380764;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=221.0048973;heading_change_active=true;heading_goal_deg=270;in_band_altitude=false;in_band_heading=false;in_band_speed=false;measured_ias_kmh=132.2082877;measured_v_t_mps=36.72452437;pedal_binding=false;pedal_hover_ref=-0.2540790618;pedal_total=-0.762367652;pedal_v_prev_kmh=132.2082877;phi_d=-45.08165843;phi_i=-0.2331152257;psi_ref=316.1174225;r_ref=-12.84248272;rate_override_deg_s=40;shortfall_s=0;speed_goal_mps=1.388888889;stick_lead=-0.000347069928;stick_trim_pending=0.02187752019;t_p=0.1857899138;t_r=-0.7361336281;t_y=-0.2540790618;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=11.42190111;theta_i=0.2442453142;turn_coord_pedal=-0.2582885902;turn_goal_deg_s=0;turn_mode=false;u_c=-0.5;u_c_i=-0.3272887227;u_c_lag=0;u_c_vff=-0.2732380764;v_ref=33.9491872;vff_rebase=false;w_ref=-5.297516543;w_tf=0;yaw_damp_pedal=-0.25||out_pitch=0.1918386198;out_roll=-0.8603649267;out_pedals=-0.762367652;out_collective=-0.5",
+    "a_f_goal_s=-1;a_u_goal_s=-0.8932667203;alt_goal_m=150;alt_goal_ref=agl;climb_commanded=false;dbg_a_f_d=-1.859292417;dbg_a_r_d=-8.263604847;dbg_a_u_d=-1.453763795;dbg_accel_scale=1;dbg_ball_weight=1;dbg_h_m=212.1775139;dbg_k_stick_fade=0.06170286634;dbg_k_stick_stay=0.07085143317;dbg_n_meas=1;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.0003949571306;dbg_pedal_speed_ff=0.007899142613;dbg_power_limited=false;dbg_r_d=-13.40761309;dbg_routine_v=true;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0.004460193956;dbg_terrain_routine_binding=false;dbg_u_c_lag_s=0.1085143317;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=-0.3199630847;dbg_uc_floor=true;dbg_vff_gate=false;dbg_vff_target=-0.3199630847;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=212.0023646;heading_change_active=true;heading_goal_deg=270;in_band_altitude=false;in_band_heading=false;in_band_speed=false;measured_ias_kmh=127.1285829;measured_v_t_mps=35.31349526;pedal_binding=false;pedal_hover_ref=-0.2423957407;pedal_total=-0.7605480025;pedal_v_prev_kmh=127.1285829;phi_d=-45.16187262;phi_i=-0.4812096602;psi_ref=296.4630542;r_ref=-13.35563264;rate_override_deg_s=40;shortfall_s=0;speed_goal_mps=1.388888889;stick_lead=-0.0002105085524;stick_trim_pending=0.01326938675;t_p=0.1981227454;t_r=-0.7943028474;t_y=-0.2423957407;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=11.58942212;theta_i=0.2996705295;turn_coord_pedal=-0.2681522618;turn_goal_deg_s=0;turn_mode=false;u_c=-0.5;u_c_i=-0.3247147621;u_c_lag=0;u_c_vff=-0.3199630847;v_ref=32.4491872;vff_rebase=false;w_ref=-6.654696663;w_tf=0;yaw_damp_pedal=-0.25||out_pitch=0.2017566801;out_roll=-0.8407901458;out_pedals=-0.7605480025;out_collective=-0.5",
 )
 
 
@@ -11021,6 +9907,8 @@ class TestBlB147SplitIsBehaviourPreserving:
     design batch"): the batch changes the law on purpose, so the recording is re-taken at each
     stage that changes this scenario's output, and that stage's commit message lists which keys
     were added and which changed. A divergence here outside such a commit is still a defect.
+    Last re-recorded by the simple break (BL-B150, 2026-12-03): the break's own fields are gone
+    from every line, the break lines (10-14) changed, the other lines did not.
 
     **Why this also proves the trace line is unchanged**: `format_trace_line` (not exported, so it
     cannot be called directly from this harness) is a pure function of exactly the fields this test
@@ -11242,8 +10130,7 @@ class TestBlB150Stage1LeverCountered:
 
     def test_a_routine_lowering_at_250_is_bounded(self) -> None:
         """A commanded climb reversed at 250 km/h: the ordinary law asks for several units per
-        second in the step the goal turns over, and the lever falls at 0.8 (the hold weight of a
-        break is 0 throughout)."""
+        second in the step the goal turns over, and the collective falls at 0.8."""
         lines = _run(f"""
 local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
 local DT = 1.0 / 30.0
@@ -11253,18 +10140,15 @@ local state = flight_control.law_init_at_take(measured, LIMITS, {{ pitch = 0, ro
 state = flight_control.law_apply_goal(state, {{ alt_m = 600.0, alt_ref = "agl" }}, LIMITS, PROFILE)
 for i = 1, 30 do state = flight_control.law_update(state, DT, measured, LIMITS, PROFILE) end
 state = flight_control.law_apply_goal(state, {{ alt_m = 100.0, alt_ref = "agl" }}, LIMITS, PROFILE)
-local min_rate, max_hold = 0.0, 0.0
+local min_rate = 0.0
 for i = 1, 60 do
     local before = state.u_c
     state = flight_control.law_update(state, DT, measured, LIMITS, PROFILE)
     min_rate = math.min(min_rate, (state.u_c - before) / DT)
-    max_hold = math.max(max_hold, state.dbg_break_hold_w)
 end
-print(min_rate, max_hold)
+print(min_rate)
 """)
-        min_rate, max_hold = (float(x) for x in lines[0].split())
-        assert max_hold == 0.0
-        assert abs(min_rate + 0.8) < 1e-9
+        assert abs(float(lines[0]) + 0.8) < 1e-9
 
     def test_the_rpm_ease_is_neither_delayed_nor_bounded(self) -> None:
         """In the middle of a raise at 250 the rotor warning comes on: the lever falls on that

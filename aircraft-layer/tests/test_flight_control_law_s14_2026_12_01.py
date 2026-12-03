@@ -162,61 +162,6 @@ def test_a_soft_collective_below_half_travel_is_held_at_half() -> None:
     ) != _u46_off_digest("PROFILE.routine_power_soft_collective = 0.6")
 
 
-#: A 90 degree break from 300 m at 217 km/h with 6 m/s of extra sink (a stand-in for the lift
-#: the bank costs, which this plant does not model), so floor protection binds in the turn.
-#: Prints the largest collective drop rate in the break; at every floor bind, the most `w_ref`
-#: starts above `max(w_before + w_ref_lead_max_mps, 0)` (the governor's own form); the number
-#: of binds; and how many caught the aircraft sinking faster than that lead.
-_S14_BREAK = """
-P.extra_w = -6.0
-local state, measured = new_flight(217.0, 300.0, 0.25)
-state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-local prev_uc, max_drop, was_fb = state.u_c, 0.0, false
-local lead = PROFILE.w_ref_lead_max_mps
-local max_excess, binds, deep = -99.0, 0, 0
-for i = 1, 30 * 40 do
-    local w_before = measured.w_mps
-    state = fly_step(state, measured)
-    if state.rate_override_deg_s ~= nil then
-        max_drop = math.max(max_drop, prev_uc - state.u_c)
-    end
-    if state.floor_binding and not was_fb then
-        binds = binds + 1
-        if w_before < -lead then deep = deep + 1 end
-        max_excess = math.max(max_excess, state.w_ref - math.max(w_before + lead, 0.0))
-    end
-    was_fb = state.floor_binding
-    prev_uc = state.u_c
-end
-print(max_drop / DT, max_excess, binds, deep)
-"""
-
-
-def test_a_break_never_steps_the_collective_down_faster_than_a_lever_moves() -> None:
-    """Observation 3 (s14c, t = 134.619: `u_c` 0.960 -> -0.003 in one law step, -24.7 /s;
-    left break t = 86.77: 0.285 -> -0.355). In a break the law's own collective never falls
-    faster than the fastest lever movement the profile already names
-    (`collective_ff_rate_max_per_s`, 0.8 /s; the pilot's fastest measured drop was 1.1 /s)."""
-    lines = law._s12_run(_S14_BREAK)
-    max_drop_per_s = float(lines[0].split()[0])
-    assert max_drop_per_s <= 0.8 + 1e-6, max_drop_per_s  # measured at diagnosis: 7.0 /s
-
-
-# Observation 3 (s14c right break, t = 132.396: `w_ref` +6.2 m/s while sinking 9.2 m/s; left
-# break, t = 83.592: 0.0, only because the engines were at 89.7 % and the schedule cut the rate).
-# With fix 3a in, the break also re-binds once nearly level (sinking 0.8 m/s), where the
-# governor's designed 2 m/s lead lets w_ref start at +1.2; so the bound is the governor's own
-# form, not level flight (main-loop decision, option (a) in implementation-s14-fixes.md).
-def test_floor_protection_in_a_break_from_a_real_sink_starts_level() -> None:
-    """Fix 3b, the s14c shape: at every floor bind in the break, the reference starts no
-    higher than the governor's own bound, `max(w + w_ref_lead_max_mps, 0)`, plus one step of
-    the floor's demand -- never from one the released break wound up. At least one bind must
-    catch the aircraft sinking faster than that lead, or the scenario no longer tests it."""
-    _, max_excess, binds, deep = law._s12_run(_S14_BREAK)[0].split()
-    assert int(deep) >= 1, (binds, deep)
-    assert float(max_excess) <= 0.5, max_excess  # fix 1 + 3a without 3b: 12.0
-
-
 # Sortie 14 design pass (`plan.md`, "Sortie 14 design pass (2026-12-01)"), item 2: floor
 # protection at a goal at or below the floor. Measured on the law at `54df7caa` ("before") and
 # with item 2 (a) + (b) ("after"); `implementation-s14-design-pass.md` has the tables. These
@@ -407,46 +352,6 @@ print(a_bind, tostring(fb_bind), a_plain, tostring(fb_plain))
     a_bind, fb_bind, a_plain, fb_plain = lines[0].split()
     assert (fb_bind, fb_plain) == ("true", "false")
     assert float(a_bind) >= float(a_plain) - 1e-9, (a_bind, a_plain)
-
-
-#: Sortie 14 design pass, item 3: a 180 degree break from 300 m at 217 km/h (the break's floor
-#: is 200 m). The bank costs lift: a sink of `__SINK__` m/s at the break's full bank, in
-#: proportion to the bank, gone at roll-out. Prints the number of binds, the largest one-step
-#: collective drop on a step without floor protection between the first bind and the end of the
-#: break, and the collective when the break ends.
-_ITEM3_BREAK = """
-local state, measured = new_flight(217.0, 300.0, 0.25)
-state = flight_control.law_apply_goal(state, { heading_deg = 180.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-local binds, drop, prev_uc, uc_end = 0, 0.0, state.u_c, nil
-for i = 1, 30 * 60 do
-    P.extra_w = -__SINK__ * math.min(math.abs(measured.bank_deg) / PROFILE.break_max_bank_deg, 1.0)
-    state = fly_step(state, measured)
-    if state.rate_override_deg_s ~= nil then
-        if state.floor_binding then binds = binds + 1 end
-        if binds > 0 and not state.floor_binding then drop = math.max(drop, prev_uc - state.u_c) end
-    elseif binds > 0 and uc_end == nil then
-        uc_end = prev_uc
-    end
-    prev_uc = state.u_c
-end
-print(binds, drop, uc_end)
-"""
-
-
-@pytest.mark.parametrize("sink", [9.0, 12.0])
-def test_a_break_that_needed_floor_protection_keeps_the_collective_to_its_end(
-    sink: float,
-) -> None:
-    """Item 3 (U50). In a 180 degree break where floor protection had to raise the collective,
-    the break's hold never lowers it again before the break ends. Floor protection's own steps
-    are its law, rank 2, and may trim it. Before (window closed at the start of the roll-out):
-    lowered at 0.8 /s on the roll-out, 1.00 -> 0.19 at the break's end with the 9 m/s sink;
-    after: 1.00. The cost is a climb after roll-out (to 228 m, 28 m over the floor)."""
-    binds, drop, uc_end = law._s12_run(_ITEM3_BREAK.replace("__SINK__", str(sink)))[
-        0
-    ].split()
-    assert int(binds) > 0, binds
-    assert float(drop) <= 1e-9, (drop, uc_end)
 
 
 # Sortie 14 design pass, item 1: the just-in-time terrain climb (`law_terrain_rise_rate`,
@@ -663,34 +568,6 @@ def test_a_barometric_goal_gets_no_early_climb() -> None:
     assert all(float(r[0]) == 0.0 for r in rows)
 
 
-def test_in_a_break_w_tf_aims_at_zero() -> None:
-    """A break commanded as the rise enters the window (x = 1800 m, about 32 s in): `w_tf`
-    has been climbing and slews back to 0 inside the break, and never rises in it."""
-    lines = law._s12_run("""
-PROFILE.terrain_follow_window_s = 4.0
-P.ground_fn = function(x) if x < 1800.0 then return 0.0 end return 0.1 * (x - 1800.0) end
-local state, measured = new_flight(200.0, 100.0)
-local rose_in_break, at_break, last = false, nil, nil
-for i = 1, 30 * 50 do
-    local before = state.w_tf
-    if P.x > 1900.0 and at_break == nil then
-        state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-        at_break = before
-    end
-    state = fly_step(state, measured)
-    if at_break ~= nil and state.rate_override_deg_s ~= nil then
-        if state.w_tf > before then rose_in_break = true end
-        last = state.w_tf
-    end
-end
-print(at_break, tostring(rose_in_break), last)
-""")
-    at_break, rose, last = lines[0].split()
-    assert float(at_break) > 0.5, at_break
-    assert rose == "false"
-    assert float(last) == 0.0, last
-
-
 def test_in_hold_w_tf_stays_at_zero() -> None:
     """An 8 m bump at "altitude 100" stays inside the 10 % rule: he holds level over it in
     HOLD, and `w_tf` is 0 on every step (its target is 0 in HOLD)."""
@@ -803,7 +680,7 @@ print(hi)
     assert float(lines[0]) <= 265.0 * 1.05 + 8.0, lines[0]
 
 
-# U48 (user, 2026-12-01: "OK for U48-50"): outside a break, floor protection's arrest line is
+# U48 (user, 2026-12-01: "OK for U48-50"): floor protection's arrest line is
 # `floor_dip_tolerance_frac` (shipped 0.05) under the floor.
 
 
@@ -900,10 +777,10 @@ print(binds(0.5), binds(0.12), binds(0.1))
     assert lines[0].split() == ["true", "true", "true"]
 
 
-def test_u48_the_line_is_under_the_floor_outside_a_break_only() -> None:
-    """At 49.5 m, sinking 0.5 m/s, "altitude 50": outside a break floor protection does not
-    bind (the line is 47.5 m), and at the off value 0 it does (the line is the floor). In a
-    break the line is the break's own floor (50 m here) whatever the fraction."""
+def test_u48_the_line_is_under_the_floor_and_the_same_in_a_break() -> None:
+    """At 49.5 m, sinking 0.5 m/s, "altitude 50": floor protection does not
+    bind (the line is 47.5 m), and at the off value 0 it does (the line is the floor). A break
+    has no floor of its own (BL-B150, 2026-12-03)."""
     lines = law._s12_run("""
 local function binds(dip, brk)
     PROFILE.floor_dip_tolerance_frac = dip
@@ -917,7 +794,7 @@ local function binds(dip, brk)
 end
 print(binds(0.05, false), binds(0.0, false), binds(0.05, true), binds(0.0, true))
 """)
-    assert lines[0].split() == ["false", "true", "true", "true"]
+    assert lines[0].split() == ["false", "true", "false", "true"]
 
 
 def test_u48_off_value_restores_the_law_before_it() -> None:
@@ -1060,7 +937,7 @@ end
 
 #: The combined break-and-ridge case (`implementation-s14-design-pass.md`, "Terrain trigger
 #: amendment"): a 180 degree break from 120 m AGL at 217 km/h near the 50 m floor, the bank
-#: costing lift (`__BS__` m/s at full bank, `_ITEM3_BREAK`'s form), and a ridge from track
+#: costing lift (`__BS__` m/s at full bank, in proportion to the bank), and a ridge from track
 #: distance `__X0__` rising at `__SLOPE__` to a flat top `__HEIGHT__` high (full grid). Prints
 #: the highest AGL in the 20 s after roll-out, the highest AGL over the ridge's flat top in the
 #: 30 s after roll-out (-1e9 when he is not over it then), and the lowest AGL of the run.
