@@ -1163,6 +1163,15 @@ Open, to be explored with the user before any design: the law itself (second hal
 > We also know what tends to happen when an axis value changes and what it needs for a balancing correction on the other axises. That must be part of the control law. And that too, does come from the lift vector direction, length and the gyroscopic forces caused by the rotor disc. The more blade angle, the more rotational torque it creates requiring tail rotor (pedals) to counteract it.
 > This should not need extra logic, it comes straight from physics and therefore can be proactively adjusted early instead of just reacting to it late.
 
+### A fluid law, not a fixed table (user, verbatim, 2026-12-03; BL-B154)
+
+> Control law. A table of data can be a good starting point for designing it, but I'm not so sure fixed values are the way to write the law.
+> Through flying the Mi-24 in DCS I have learned a feel for what control movements are required. Nothing is ever exact, it all depends on flight state, surrounding terrain, what I need to do, how fast I need to change flight state. The are no fixed numbers that cna cover all this.
+>
+> I have learned how to move the controls to counter the effects. When I increase collective, I know how to move cyclic and pedals, but what amount approximately and then I have a feedback loop from what I *see* happen and then I adjust. The amounts how much each control must be moved varies by speed, attitude, what I state I want to reach and how quickly. Part of all this is that I don't let the attitude become uncontrollable. We can define numeric limits on what are allowed attitude angles, speeds, altitudes, etc. But within them, things are fluid and changing, and I'd rather have control law that handles a fluid and changing situation and adjusts to whatever the current flight state requires for smooth control. That way a sudden and fast pitch up (for example) is something that the control law should never allow to happen, even without any extra guardrails.
+>
+> For reference, if I accidentally cause sudden pitch up, then I immeaditely push the cyclic forward, by a lot, and lower collective. Lowering collective makes the lift vector short and therefore the resulting forces from incorrectly aligned lift vector are diminished. Cyclic forward in this situation is the corrective action to return to normal flight attitudes. Once attitude is normalized, I can then resume to manouvre to whatever values I was aiming for, now with more care. I don't mean we need to build this, rather that this is the mechanism how the lift vector affects the airframe.
+
 ### For the plan to answer
 
 - The size of the cyclic correction against speed, and how bank/turn and climb/descent enter it, from
