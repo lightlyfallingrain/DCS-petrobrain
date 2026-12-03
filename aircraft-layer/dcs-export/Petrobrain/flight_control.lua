@@ -986,6 +986,35 @@ local function law_pitch_stick(state, theta_d, measured, profile)
         + (state.stick_lead or 0.0)
 end
 
+-- BL-B150 Stage 2, the nose guard: 0 = the lever is free, 1 = it may not
+-- rise, 2 = it eases down. Reads the nose's rate against the horizon (never
+-- the body rate, about 8 deg/s in a steady 50 deg banked turn) and the
+-- stick as it stands at the start of this step, what `law_outputs` writes.
+-- Off below `nose_guard_min_kmh`, and on a missing or non-finite speed or
+-- Euler rate (before the estimator primes); a missing or non-finite
+-- threshold is never reached. Pure.
+local function law_nose_guard(state, measured, ias_kmh, profile)
+    local rate = measured.theta_dot_deg_s
+    if not law_is_finite(ias_kmh) or not law_is_finite(rate)
+        or ias_kmh < law_profile_num(profile.nose_guard_min_kmh, math.huge)
+    then
+        return 0
+    end
+    local forward = -law_pitch_stick(state, state.theta_d, measured, profile)
+    forward = law_is_finite(forward) and law_clamp(forward, -1.0, 1.0) or 0.0
+    if rate > law_profile_num(profile.nose_guard_rate_ease_deg_s, math.huge)
+        or forward > law_profile_num(profile.nose_guard_stick_ease, math.huge)
+    then
+        return 2
+    end
+    if rate > law_profile_num(profile.nose_guard_rate_hold_deg_s, math.huge)
+        or forward > law_profile_num(profile.nose_guard_stick_hold, math.huge)
+    then
+        return 1
+    end
+    return 0
+end
+
 --[[ `law_apply_goal(state, goal, limits, profile)` -- Decision 21/the
 plan's "Wire" section's own one-shot goal application, called once when
 a `goal` command is applied or a take/unpark-take happens (never
@@ -3578,13 +3607,28 @@ local function law_update(state, dt, measured, limits, profile)
     -- the real aircraft gives, not an arbitrary margin band.
     -- Sortie 12 design batch, item 7: `dbg_shortfall_src` records which
     -- guard below lowered the rate this step, as bit flags -- 1 RPM ease,
-    -- 2 blade stall, 4 engine schedule, 8 travel stop. Trace-only.
+    -- 2 blade stall, 4 engine schedule, 8 travel stop, 16 nose guard.
+    -- Trace-only.
     next_state.dbg_shortfall_src = 0
     if measured.rotor_rpm_pct < profile.rotor_rpm_warning_pct then
         if profile.collective_ease_rate_near_rpm_warning < u_c_rate then
             next_state.dbg_shortfall_src = next_state.dbg_shortfall_src + 1
         end
         u_c_rate = math.min(u_c_rate, profile.collective_ease_rate_near_rpm_warning)
+    end
+    -- BL-B150 Stage 2: the lever gives way to the nose -- rank 1, beside the
+    -- RPM ease and like it: through the one-way window, unbound by the
+    -- lowering bound, and a shortfall, so the ordinary chain hands the need on.
+    next_state.dbg_nose_guard = law_nose_guard(state, measured, ias_kmh, profile)
+    if next_state.dbg_nose_guard > 0 then
+        local ceiling = 0.0
+        if next_state.dbg_nose_guard > 1 then
+            ceiling = -math.max(law_profile_num(profile.nose_guard_ease_rate_per_s, 0.0), 0.0)
+        end
+        if ceiling < u_c_rate then
+            next_state.dbg_shortfall_src = next_state.dbg_shortfall_src + 16
+        end
+        u_c_rate = math.min(u_c_rate, ceiling)
     end
     if u_c_rate > 0.0 then
         -- Low-speed yaw authority amendment (2026-11-28) -- the old
@@ -3652,7 +3696,8 @@ local function law_update(state, dt, measured, limits, profile)
     local lag_s = law_raise_lag_s(ias_kmh, profile)
     next_state.u_c, next_state.u_c_lag = law_lever_follow(
         state.u_c, state.u_c_lag or 0.0, u_c_rate, dt, lag_s,
-        blade_stall_limited or measured.rotor_rpm_pct < profile.rotor_rpm_warning_pct)
+        blade_stall_limited or measured.rotor_rpm_pct < profile.rotor_rpm_warning_pct
+            or next_state.dbg_nose_guard > 0)
     local lever_rate = u_c_rate
     if lag_s > 0.0 and law_is_finite(u_c_rate) then
         lever_rate = (next_state.u_c - state.u_c) / dt
@@ -6913,6 +6958,7 @@ M.law_stick_counter = law_stick_counter
 M.law_raise_lag_s = law_raise_lag_s
 M.law_lever_follow = law_lever_follow
 M.law_pitch_stick = law_pitch_stick
+M.law_nose_guard = law_nose_guard
 -- Sortie 14 design pass, item 1 -- pure helper, exported for direct tests.
 M.law_terrain_rise_rate = law_terrain_rise_rate
 

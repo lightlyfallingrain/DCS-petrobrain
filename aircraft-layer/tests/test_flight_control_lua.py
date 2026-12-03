@@ -306,11 +306,12 @@ flight_profile = {
         collective_raise_smooth_zero_kmh = 100.0,
         collective_raise_smooth_full_kmh = 200.0,
         collective_lower_bound_kmh = 10000.0,
-        -- BL-B150 Stage 2 at its off values: no nose-up rate bound.
+        -- BL-B150 Stage 2 at its off values: no nose-up rate bound, no guard.
         nose_up_rate_max_deg_s = 1e9,
         nose_up_rate_max_slow_deg_s = 1e9,
         nose_up_rate_max_full_kmh = 200.0,
         nose_up_rate_max_slow_kmh = 100.0,
+        nose_guard_min_kmh = 10000.0,
         yaw_hold_full_kmh = 0.0,
         yaw_hold_off_kmh = 0.0,
         k_vff_climb = 0.0,
