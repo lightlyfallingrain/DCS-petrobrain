@@ -34,10 +34,21 @@ end. That file is the specification; the quotes below are pointers into it. Anal
 - One-step check on the logs: a control's first effect is near constant from 50 to 250 km/h; what varies is what the
   airframe does after it. Adapting in flight did not predict better than a table from other speeds.
 
-## Not answered yet (asked 2026-12-03)
+## Answers, 2026-12-04 (verbatim in the feedback file)
 
-1. When everything cannot be had (full collective and still sinking, stick near its stop): what gives, in what order, and
-   does the nose always come first?
-2. Lowering the collective at speed: what the hands do, and whether they wait to see which way the nose goes.
-3. A turn, a climb and an acceleration asked together: all three at once, or one after another, and near full power?
-4. What Petrovich does in ordinary flight now that must not be lost. (Known so far: *"Normal flight after Stage 1 PASSES."*)
+| question | answer |
+|---|---|
+| what gives first | *"The axis (or other value) that is most in danger of becoming out of control is priority. What is in control/stable gives."* No fixed order. Pitch before the rest when abnormal (it makes speed); excessive bank next (it costs height that collective cannot make up); left yaw at hover. |
+| collective against a fast movement | *"if/when rate of change exceeds what cyclic/pedals can compensate, collective must come down since it controls the magnitude of forces affecting the aircraft."* This answers the goal check's A1 in general terms. |
+| lowering the collective at speed | cyclic and pedals at the same time by what he expects is needed, then watch and correct (so W1: no waiting) |
+| turn, climb, acceleration | *"All at once. Full collective as near as rotor RPM limit allows."* |
+| low and slow, full collective, sinking | VRS: *"design Petrobrain so that we do not end up in VRS"*, recovery out of scope |
+
+Main-loop reading of "most in danger": how fast a movement is going wrong against how much control is left to stop it.
+
+## Not answered yet
+
+1. (rephrased) what Petrovich does well in ordinary flight now that the new law must keep.
+2. A2: the pace near ground, and no easing when the climb lags.
+3. A3, what is left of it: at a held 250 with "altitude 500" and full collective, may speed sag, or does he climb slower?
+4. A4: the new law flown first only above about 100 km/h, with the law chosen before the flight; is slow flight the same flying with smaller movements?

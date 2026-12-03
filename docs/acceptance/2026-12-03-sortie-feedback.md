@@ -203,3 +203,24 @@ Asked: is it acceptable for the simple break that, when power runs out slowly, t
 > while the simple break is being done, start the workflow for the lift vector law change. It needs an ID too, Stage X or backlog id.
 
 Main loop: the ID is `BL-B154`, filed 2026-12-03.
+
+## What gives first, and hands, verbatim (2026-12-04)
+
+The numbers are those of the four questions asked with the start of the law change (explore notes, "Not answered yet"):
+1 what gives when everything cannot be had; 2 lowering the collective at speed; 3 turn, climb and acceleration together;
+4 what Petrovich does now that must not be lost (to be rephrased).
+
+> 1 - The axis (or other value) that is most in danger of becoming out of control is priority. What is in control/stable gives.
+>   - full collective and still sinking: the real question is altitude and speed.
+>     - At low speed full collective and sinking is VRS and the only way out is lowering collective and accelerating. Intention here is to design Petrobrain so that we do not end up in VRS and recovery from it is out of scope.
+>     - At not-low-speed full collective and sinking is either too much pitch down or too much bank, either of which can tilt the lift vector so much that the vertical componen cannot overcome gravity. Inertia is a possibility when arresting a fast descend.
+>   - pitch controls speed (together with collective) so abnormal pitch correction is priority. Without speed correcting anything else becomes much more difficult and potentially impossible.
+>   - excessive bank can cause significant loss of altitude and therefore must be corrected. Collective cannot compensate lift from altitude when lift vector is tilted so much that the vertical component cannot change much.
+>   - at hover, (left) yaw can easily run away and must be arrested before it does. At hover pitch and bank are stable.
+>   - if/when rate of change exceeds what cyclic/pedals can compensate, collective must come down since it controls the magnitude of forces affecting the aircraft.
+>
+> 2 - I correct simultanously with cyclic and pedals by what I expect is needed. Then I observe and correct by how I see the aircraft behave.
+>
+> 3 - All at once. Full collective as near as rotor RPM limit allows.
+>
+> 4 - I dont' understand the question, rephrase
