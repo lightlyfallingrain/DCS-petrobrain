@@ -916,8 +916,40 @@ What this settles:
 - **The probe is flown later.** The plan does not wait; the size of the stick lead at 250 km/h and
   above is a stated first cut until then.
 
+### How G, collective and cyclic belong together (user, verbatim, 2026-12-03)
+
+> Excessive G force comes from combination of too much collective and too much cyclic back at sufficient speed. The faster speed the less change in collective and cyclic is needed to cause G forces. That leads to a rapid deceleration. Therefore changes in collective always need corrective adjustmens in cyclic pitch control (and pedals). The amount changes with speed. At very low speed the required correction can be small, at faster speeds significant, also depending on whether the aircraft is turing of climbing/descending.
+
+What this settles:
+- **Every collective change carries a cyclic correction (and pedals).** Always, not only when
+  protection acts, and not dropped when it disagrees with the pitch target.
+- **Its size depends on** speed (small when slow, significant when fast), and on whether the aircraft
+  is turning, climbing or descending.
+
+Checked by the main loop against the logs (`au_y` = body vertical load factor; "coll" = `u_c`, the
+commanded collective, or the pilot's arg 1102; stick = arg 1100, negative forward):
+
+- The chain is visible in the sortie 15 upsets. t=178.3–179.2: 257 km/h, aft stick +0.22…+0.04 while
+  the collective goes 0.59 → 0.90; load factor 1.08 → 1.6 in about a second with the nose still below
+  the horizon. Speed holds (256–258) until the nose passes level at t≈179.6, then goes 254 → 147 km/h
+  in under 4 s with the nose at +48° and load factor peaking at 1.85–1.89. The second upset is the
+  same (load factor 1.96).
+- Load factor alone does not mark the upset. The pilot's turns at 170 km/h and above peak at 1.4–1.7
+  (reference log), and one at 54–57° of bank ran 12 s at up to 1.55 for 232 → 222 km/h. Petrovich's
+  calm first raises at 250 km/h reach 1.70–1.79 and lose 9–16 km/h. The separation is at the nose
+  passing level while the collective is still high. Where 1.8–1.9 is reached, the nose is already
+  high, so G and pitch cannot be told apart as causes there.
+- The code has a speed-scheduled correction (`k_stick_from_collective` 0.1 × (IAS − 120)/90, capped
+  at 1.33, i.e. at 240 km/h). It is zero below 120 km/h, flat above 240 (where it matters most, and
+  where the cap says "nothing measured above 241"), about a third of the pilot's size, and has no
+  term for turning or climbing/descending. The pedal correction follows collective and speed.
+
 ### For the plan to answer
 
+- The size of the cyclic correction against speed, and how bank/turn and climb/descent enter it, from
+  the reference logs where they reach, stated as a first cut where they do not (below the pedal knee,
+  and at 250 km/h and above). It must reach low speed as a small correction, not as zero by a gate.
+- The aft stick at the start of a raise (+0.2 in both upsets): it must not add to the raise.
 - Bounds for speed kept, nose-up and G in a break, each with its source (the user's hand-flown breaks
   are the reference).
 - Whether the terrain-ahead samples cover the curved path of a break.
