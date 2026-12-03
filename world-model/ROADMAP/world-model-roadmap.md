@@ -91,7 +91,7 @@ order:
 
 Ahead:
 
-- [[WM-M11]] — Provenance out of the LOS primitive, and the fixes that must ride the forced rebuild — **RESCOPED 2026-10-16**: Stage 1 (LOS provenance) rejected, Stages 2–5 stand
+- [[WM-M11]] — Provenance out of the LOS primitive, and the fixes that must ride the forced rebuild — **RESCOPED 2026-10-16 and 2026-12-03**: Stages 1 (LOS provenance) and 2 (stored vertical error) rejected, Stages 3–5 stand
 
 ## Backlog (open, unscheduled)
 
@@ -101,7 +101,7 @@ renumbered, `[x]` items included (root `CLAUDE.md`, "Backlog Management").
 - [[WM-B1]] — Prefer a Latin-script place name at OSM ingest (carries its own cleared
   live-acceptance record)
 - [[WM-B2]] — Power lines from DCS data
-- [[WM-B3]] — Measured data-quality figures need to reach their consumers
+- [[WM-B3]] — Measured data-quality figures need to reach their consumers — CLOSED
 - [[WM-B4]] — Smooth the ridge/valley polylines into curves
 - [[WM-B5]] — Valley boundary extraction
 - [[WM-B6]] — Ridge/valley detection rebuilt on geomorphons (carries its own cleared

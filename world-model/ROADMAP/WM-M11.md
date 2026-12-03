@@ -1,7 +1,7 @@
 # WM-M11 — Provenance out of the LOS primitive
 
-- [ ] **WM-M11 — RESCOPED 2026-10-16: Stage 1 (the LOS primitive's provenance) is REJECTED; Stages
-  2–5 stand. Filed 2026-10-05, not started.** #status/open
+- [ ] **WM-M11 — RESCOPED 2026-10-16 and 2026-12-03: Stages 1 (the LOS primitive's provenance) and 2
+  (the stored vertical error) are REJECTED; Stages 3–5 stand. Filed 2026-10-05, not started.** #status/open
 
   **User direction, 2026-10-16:** *"WM-* could cleanup and reject the LOS items."* Taken at its
   word for the LOS half and **deliberately not wider**, because this milestone is only
@@ -11,7 +11,7 @@
   | stage | subject | disposition |
   |---|---|---|
   | 1 | `line_of_sight_clear` returns a bare `bool` and answers `True` when every sample is void | **REJECTED** — it is an *offline test oracle* now, with zero live call sites (`[[BL-11]]` Stage 4's fail-closed gate), and `[[WM-B8]]`, the fixture work that would have consumed it, is rejected with it |
-  | 2 | the measured vertical error must live in the store, not in a research note | **STANDS** — its LOS framing is dead, but the mechanism protects *every other* elevation consumer, and `11.52` still appears in zero lines of code while `_TERRAIN_TOLERANCE_M = 12.0` is a hand-copy of it. Scopes `[[WM-B3]]` |
+  | 2 | the measured vertical error must live in the store, not in a research note | **REJECTED 2026-12-03** (user, "Cleanup 2026-12-03" below). Until then it stood: its LOS framing is dead, but the mechanism protects *every other* elevation consumer, and `11.52` still appears in zero lines of code while `_TERRAIN_TOLERANCE_M = 12.0` is a hand-copy of it. Scopes `[[WM-B3]]` |
   | 3 | two cheap query-layer fixes, rebuild-gated | **STANDS** — not about LOS |
   | 4 | the build is ~82 minutes, not 449 s, and two stages are 90% of it | **STANDS** — not about LOS |
   | 5 | the fix-now security items that are not about provenance | **STANDS** — not about LOS |
@@ -84,7 +84,7 @@
   *specifically* so an SRTM grid is never reported as DCS-probed. The well-implemented sibling is
   what made the gap invisible for a month.
 
-  **Stage 2 — the measured vertical error must live in the store, not in a research note (scopes
+  **Stage 2 (REJECTED 2026-12-03) — the measured vertical error must live in the store, not in a research note (scopes
   the open [[WM-B3]], does not replace it).** `build/validate.py:192`'s `compare_probe_to_srtm`
   computes the DCS-vs-SRTM mean/stddev and its only caller **prints it to stdout for a human to
   paste into a note**. `11.52` appears in this file and five research notes and in **zero lines of
@@ -165,7 +165,7 @@
   `syria-full` rebuild with per-stage timings, which **only the user can run** (execution-boundary
   rule).
 
-  **Milestone completion question**: Stage 2 is the item that changes what comes next — until the
+  **Milestone completion question** *(the Stage 2 half lapsed with its rejection, 2026-12-03)*: Stage 2 is the item that changes what comes next — until the
   measured error lives in the store, every elevation consumer must choose between trusting the grid
   as exact or hardcoding a constant copied from a research note, and this project has now paid for
   that twice, three weeks apart, in the same gate. Stage 3's index decision also constrains
@@ -178,3 +178,7 @@
 **Status corrected to open.** Nothing is in flight (no branch or worktree) and Stages 2-5 are unbuilt on `main`; `[~]` / in-progress was wrong. Still valid.
 
 Roadmap/backlog cleanup the user queued 2026-11-29 (*"Done already, mark done"*; *"if it's clear it's no longer valid, mark rejected"*), checked against the code and git history on `main` at `7ae268ba`.
+
+## Cleanup 2026-12-03
+
+**Stage 2 rejected; Stages 3-5 stand.** User, 2026-12-03: *"close WM-B3, reject WM-M11 Stage 2. We use DCS for exact terrain height (and other exact terrain data), world model for terrain understanding in more broad sense."* The reason Stage 2 was kept in 2026-10 (*"it protects every other elevation consumer"*) no longer holds: no in-flight body-layer code reads the grid's heights. `_TERRAIN_TOLERANCE_M` stays as it is in the offline line-of-sight test helper. The general rule is now in `world-model/docs/CONVENTIONS.md`.
