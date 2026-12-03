@@ -8022,7 +8022,7 @@ and is flat above. That part is not touched. Added: one more factor, 1.0 up to
 
 **3.3 The eased bank stays (shape A).** One new per-break state, `break_bank_cap_deg`: starts at
 `break_max_bank_deg` (40), only ever goes down, to `break_eased_bank_deg` (30; user: *"stay. 30
-degrees sounds good"*), moved at most `break_bank_ease_rate_deg_s` (10 °/s; first cut: 10° in a
+degrees sounds good"*, asked about 250; 30 at every speed as a first cut, judged on B2: *"2 - ok"*), moved at most `break_bank_ease_rate_deg_s` (10 °/s; first cut: 10° in a
 second, half the roll-in rate). It sets the heading shaper's rate ceiling and the bank target
 limit, so the heading reference does not run ahead of an eased turn. It replaces
 `recovery_phi_scale`. The measured bank rides a few degrees over the cap, as it does over 40°
@@ -8314,7 +8314,7 @@ would want the X-T26 mechanism if one existed here. The two body-layer constants
 | `BREAK_GROUND_CLEARANCE_M` (body-layer, wire `break_ground_clearance_m`) | 100 (50–300) | user | 3 |
 | `break_gentle_arrest_frac` | 0.85 | measured (pilot 1.7 m/s²) | 3 |
 | `break_ease_start_ratio`, `break_release_end_ratio` | 0.8, 1.2 | first cut | 3 |
-| `break_eased_bank_deg` | 30 | user | 3 |
+| `break_eased_bank_deg` | 30 | user at 250; first cut at other speeds (user: "ok" as a first cut) | 3 |
 | `break_bank_ease_rate_deg_s` | 10 | first cut | 3 |
 | `break_full_drop_allowance_m` | 100 | plan (today's budget) | 3 |
 | `break_drop_fast_from_kmh`, `break_drop_fast_kmh`, `break_drop_fast_scale` | 230, 250, 0.55 (drop 0.30 at 250; range 0–1.0, 1.0 = off) | first cut from RF's two 250 km/h breaks (0 and 0.68); user chose smaller | 3 |
@@ -8398,7 +8398,7 @@ today; add the body rate only if `chore/ref-flight-telemetry` has not already).
 | row | fly | must show |
 |---|---|---|
 | B1 | break left and right at 250 from 300 m | the bounds table; no second raise; guard bit dark. Speed near 250 through the turn (a small gain is fine; he does not push for more). Nose no lower than about −15°. **Judges the smaller drop (3.2a):** note the sink at 5 s, when the bank starts to ease (expected 5 to 7.5 s), the lowest point and the load in the roll-in |
-| B2 | the same at 200 and at 270–280 | as B1, speed near entry at each; at 200 the lever drop is as before; at 280 note the lever and the nose |
+| B2 | the same at 150, 200 and 270–280 | as B1, speed near entry at 200 and 270–280, at 150 toward 200 as in B6; **at 150 and 200 judge the 30° eased bank** (a first cut there); at 200 the lever drop is as before; at 280 note the lever and the nose |
 | B3 | break at 250 from 500 m and from 800 m | speed near 250 at both; from 500 an ease later than in B1, from 800 perhaps none (3.2); no deeper dive and no more speed because the height is there |
 | B4 | break at 250 from 150 m and from 120 m | early gentle ease; lowest point at or above 100 m |
 | B5 | break from 105 m and from 95 m | both level, steeper than a turn; no lurch at either |
@@ -8519,7 +8519,8 @@ recommendation, and none repeats a question the notes already answer.
   the smaller one (3.2, 3.2a). It is still about half the time of an ordinary turn. The other
   order keeps the turn steeper and can be switched to after Card B if the counter proves itself.
 - **U55 — DECIDED** (*"ok"*), **then REVISED 2026-12-03 for fast entries** by the direction
-  quoted above (*"At 250 km/h, there's no need to accelerate"*): the −25° to −15° bound now
+  quoted above (*"At 250 km/h, there's no need to accelerate"*), **and confirmed by the user the
+  same day** (asked −15° at 200 and above, or −25° at every speed: *"1 - A"*): the −25° to −15° bound now
   applies to entries of 150 km/h and below, fades by entry speed to 200, and an entry at 200 or
   above keeps the ordinary −15° (3.7). The decision as reviewed stays below for the record.
   **How far may the nose go down in a break?** — recommended: **−25° with 150 m or more to
@@ -8532,7 +8533,8 @@ recommendation, and none repeats a question the notes already answer.
   remark. Say if you want a slow-down to stay as it is; the bound can be limited to breaks.
 - **U57 — DECIDED, sharper than asked** (*"start flying to it during roll-out, but not before
   roll-out"*): flown from the step the break ends, which is inside the roll-out with the bank
-  still at 20–25° (3.8, Stage 5); never before; not held back until the wings are level. **A
+  still at 20–25° (3.8, Stage 5); never before; not held back until the wings are level. The 1–2 s
+  after the roll-out begins was put to the user: *"3 - ok"*. **A
   height or speed you say during a break takes effect at roll-out, not in the bank.** —
   recommended: **yes**; why: he does not slow or climb mid-escape; the 100 m line protects
   meanwhile. The alternative was to act at once on a height and at roll-out on a speed.

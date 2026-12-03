@@ -89,3 +89,12 @@ Diagrams: *"diagrams approved"*. Question 6 was asked back as A (yes, smaller dr
 ## On break height loss, verbatim (2026-12-03)
 
 > Much of the break altitude loss comes from trading alt for speed. At 250 km/h, there's no need to accelerate, we're fast already.
+
+## Plan-check answers, verbatim (2026-12-03)
+
+1 is the fast-break nose limit (A: −15° at 200 and above); 2 is the 30° eased bank at every speed as a first cut; 3
+is the roll-out edge for a mid-break command.
+
+> 1 - A
+> 2 - ok
+> 3 - ok

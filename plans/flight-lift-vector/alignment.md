@@ -3479,3 +3479,9 @@ diagram puts aircraft limits/controllability above the real-ground line above th
 rank-1 nose guard) is a *restraint*, not a demand: it can only hold or lower the lever, never ask
 for more, so it cannot recreate the Nov-29 shape (an unbounded demand dressed as protective) from
 the inside.
+
+### Answers (user, 2026-12-03)
+
+Q1 (nose bound, −15° at 200 and above or −25° everywhere): *"1 - A"*, −15° at 200 and above. Q2 (30° eased bank at
+every speed as a first cut, judged at 150 and 200 on Card B): *"2 - ok"*. U57's edge, 1–2 s into the roll-out:
+*"3 - ok"*. The concerns are settled; the plan carries the changes.

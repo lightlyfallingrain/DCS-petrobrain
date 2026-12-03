@@ -1098,6 +1098,16 @@ Main-loop check (TAS energy at the lowest point, share of height lost that becam
 200 L 10 %, 200 R 42 %, 150 R 71 %, 100 L 33 %, 100 R 97 %, 300 about none. Petrovich, sortie 15 at 250: 78 m
 lost in 9.8 s with speed flat, so his loss there was not traded for speed.
 
+### Plan-check questions (user, verbatim, 2026-12-03)
+
+Asked: (1) nose limit in a fast break: A, −15° at 200 and above, or B, the original −25° at every speed; (2) 30
+degrees eased bank at every speed as a first cut, judged on the break flight at 150 and 200 as well as 250; (3) a
+mid-break height or speed starts 1–2 s into the roll-out.
+
+> 1 - A
+> 2 - ok
+> 3 - ok
+
 ### For the plan to answer
 
 - The size of the cyclic correction against speed, and how bank/turn and climb/descent enter it, from

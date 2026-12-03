@@ -38,3 +38,6 @@ whether a citation exists.
 
 See also [[project_bl16_vocabulary_grep_stopped_one_layer_short]] for the general pattern of
 checking a layer deeper than the plan's own confident claim.
+
+Outcome 2026-12-03: both put to the user and settled (−15° at 200 and above: *"A"*; 30° everywhere as a first
+cut: *"ok"*). The main loop had disclosed the U55 change to the user before this check returned; the plan text had not.
