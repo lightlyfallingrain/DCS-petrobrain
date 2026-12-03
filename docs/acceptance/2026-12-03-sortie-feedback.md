@@ -197,3 +197,9 @@ expected, and picks up when it is; (2) what he notices first when it starts to g
 Asked: is it acceptable for the simple break that, when power runs out slowly, the acceleration eases before the bank?
 
 > is acceptable. let's re-examine after we get the control law fixed.
+
+## Start the law change, verbatim (2026-12-04)
+
+> while the simple break is being done, start the workflow for the lift vector law change. It needs an ID too, Stage X or backlog id.
+
+Main loop: the ID is `BL-B154`, filed 2026-12-03.
