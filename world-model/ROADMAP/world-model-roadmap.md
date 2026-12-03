@@ -91,7 +91,7 @@ order:
 
 Ahead:
 
-- [[WM-M11]] — Provenance out of the LOS primitive, and the fixes that must ride the forced rebuild — **RESCOPED 2026-10-16 and 2026-12-03**: Stages 1 (LOS provenance) and 2 (stored vertical error) rejected, Stages 3–5 stand
+- [[WM-M11]] — Provenance out of the LOS primitive, and the fixes that must ride the forced rebuild — **RESCOPED 2026-10-16 and 2026-12-03**: Stages 1 (LOS provenance), 2 (stored vertical error) and 4 (build time) rejected, Stages 3 and 5 stand, queued after `BL-B150`
 
 ## Backlog (open, unscheduled)
 

@@ -1,7 +1,8 @@
 # WM-M11 — Provenance out of the LOS primitive
 
-- [ ] **WM-M11 — RESCOPED 2026-10-16 and 2026-12-03: Stages 1 (the LOS primitive's provenance) and 2
-  (the stored vertical error) are REJECTED; Stages 3–5 stand. Filed 2026-10-05, not started.** #status/open
+- [ ] **WM-M11 — RESCOPED 2026-10-16 and 2026-12-03: Stages 1 (the LOS primitive's provenance), 2
+  (the stored vertical error) and 4 (build time) are REJECTED; Stages 3 and 5 stand. Filed 2026-10-05,
+  not started.** #status/open · **queued after `[[BL-B150]]`, ahead of `[[BL-B144]]`** (user, 2026-12-03)
 
   **User direction, 2026-10-16:** *"WM-* could cleanup and reject the LOS items."* Taken at its
   word for the LOS half and **deliberately not wider**, because this milestone is only
@@ -13,7 +14,7 @@
   | 1 | `line_of_sight_clear` returns a bare `bool` and answers `True` when every sample is void | **REJECTED** — it is an *offline test oracle* now, with zero live call sites (`[[BL-11]]` Stage 4's fail-closed gate), and `[[WM-B8]]`, the fixture work that would have consumed it, is rejected with it |
   | 2 | the measured vertical error must live in the store, not in a research note | **REJECTED 2026-12-03** (user, "Cleanup 2026-12-03" below). Until then it stood: its LOS framing is dead, but the mechanism protects *every other* elevation consumer, and `11.52` still appears in zero lines of code while `_TERRAIN_TOLERANCE_M = 12.0` is a hand-copy of it. Scopes `[[WM-B3]]` |
   | 3 | two cheap query-layer fixes, rebuild-gated | **STANDS** — not about LOS |
-  | 4 | the build is ~82 minutes, not 449 s, and two stages are 90% of it | **STANDS** — not about LOS |
+  | 4 | the build is ~82 minutes, not 449 s, and two stages are 90% of it | **REJECTED 2026-12-03** (user, "Cleanup 2026-12-03" below) |
   | 5 | the fix-now security items that are not about provenance | **STANDS** — not about LOS |
 
   **So this entry keeps its number and loses its headline.** Its own 2026-10-08 note already said
@@ -110,7 +111,7 @@
      `CalloutScheduler.tick`, so it compounds with [[BL-11]] Stage 3 — measure after both, not after
      either.
 
-  **Stage 4 — the build is ~82 minutes, not 449 s, and two stages are 90 % of it.** [[WM-M7]]'s 449.3 s
+  **Stage 4 (REJECTED 2026-12-03) — the build is ~82 minutes, not 449 s, and two stages are 90 % of it.** [[WM-M7]]'s 449.3 s
   figure predates WM-M9/WM-M10/geomorphons and used a **1000 m** grid; the current 500 m default is 4× the
   cells. The authoritative figure is `research/2026-10-05-afghanistan-theatre-build.md`: terrain
   semantics **2640.2 s (54 %)**, road junctions **1751.1 s (36 %)**, `.routes` walk 320.2 s, SRTM
@@ -181,4 +182,11 @@ Roadmap/backlog cleanup the user queued 2026-11-29 (*"Done already, mark done"*;
 
 ## Cleanup 2026-12-03
 
-**Stage 2 rejected; Stages 3-5 stand.** User, 2026-12-03: *"close WM-B3, reject WM-M11 Stage 2. We use DCS for exact terrain height (and other exact terrain data), world model for terrain understanding in more broad sense."* The reason Stage 2 was kept in 2026-10 (*"it protects every other elevation consumer"*) no longer holds: no in-flight body-layer code reads the grid's heights. `_TERRAIN_TOLERANCE_M` stays as it is in the offline line-of-sight test helper. The general rule is now in `world-model/docs/CONVENTIONS.md`.
+**Stage 2 rejected; Stages 3-5 stand** (Stage 4 was rejected later the same day, below)**.** User, 2026-12-03: *"close WM-B3, reject WM-M11 Stage 2. We use DCS for exact terrain height (and other exact terrain data), world model for terrain understanding in more broad sense."* The reason Stage 2 was kept in 2026-10 (*"it protects every other elevation consumer"*) no longer holds: no in-flight body-layer code reads the grid's heights. `_TERRAIN_TOLERANCE_M` stays as it is in the offline line-of-sight test helper. The general rule is now in `world-model/docs/CONVENTIONS.md`.
+
+**Stage 4 rejected; Stages 3 and 5 queued.** User, 2026-12-03, verbatim: *"reject stage 4. Once a terrain model is built, there's seldom need for rebuild. Queue Stages 3 and 5 as suggested"* The suggestion was: Stage 3 as its own small item after `[[BL-B150]]`, with Stage 5 alongside.
+
+Checked against `main` at `a373049c` before queueing (main loop, reading the code, nothing run):
+- **Stage 3 stands.** No index on `feature` (`store/schema.py`), and `_EXPANDING_RADII_M` is unchanged (`store/reader.py:29`).
+- **Stage 3's "adding it later costs another full rebuild" looks wrong, so it is not rebuild-gated.** Holding the 86 rare features in memory is a code change, and SQLite can `CREATE INDEX` on an existing file. Untested on a real store; how an existing store gets the index without a rebuild is for the plan, since rebuilds are seldom by the user's own word. Do not create it on a read path: those connections should be read-only (Stage 5).
+- **Stage 5 stands, four items.** The route check is at `roadnet/routes.py:159` (the entry's `query/routes.py` path is wrong); `check_schema_version` is still called only from `build/pipeline.py:888`; `api/__main__.py:46` still opens the store read-write. `--srtm-grid-spacing-m` validation was not found by a search, not read line by line. The route and spacing fixes take effect only at the next build.
