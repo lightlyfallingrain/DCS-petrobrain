@@ -306,12 +306,6 @@ flight_profile = {
         collective_raise_smooth_zero_kmh = 100.0,
         collective_raise_smooth_full_kmh = 200.0,
         collective_lower_bound_kmh = 10000.0,
-        -- BL-B150 Stage 2 at its off values: no nose-up rate bound, no guard.
-        nose_up_rate_max_deg_s = 1e9,
-        nose_up_rate_max_slow_deg_s = 1e9,
-        nose_up_rate_max_full_kmh = 200.0,
-        nose_up_rate_max_slow_kmh = 100.0,
-        nose_guard_min_kmh = 10000.0,
         yaw_hold_full_kmh = 0.0,
         yaw_hold_off_kmh = 0.0,
         k_vff_climb = 0.0,
@@ -3023,15 +3017,6 @@ end
         values = dict(pairs)
         for label in labels_s1:
             assert math.isfinite(float(values[label])), label
-
-    def test_bl_b150_stage_2_nose_guard_is_appended_last_and_filled(self) -> None:
-        """BL-B150 Stage 2: the nose guard's level comes after Stage 1's fields, a number (0 here:
-        the mock profile has it off)."""
-        line = [ln for ln in self._trace_lines() if " mode=active " in ln][-1]
-        pairs = self._pairs(line)
-        labels = [label for label, _ in pairs]
-        assert labels[labels.index("u_c_rate_want") + 1] == "nose_guard"
-        assert dict(pairs)["nose_guard"] == "0"
 
 
 class TestCollectiveStepCalibrationFlag:

@@ -216,12 +216,6 @@ local PROFILE = {
     collective_raise_smooth_zero_kmh = 100.0,
     collective_raise_smooth_full_kmh = 200.0,
     collective_lower_bound_kmh = 10000.0,
-    -- BL-B150 Stage 2 at its off values: no nose-up rate bound, no guard.
-    nose_up_rate_max_deg_s = 1e9,
-    nose_up_rate_max_slow_deg_s = 1e9,
-    nose_up_rate_max_full_kmh = 200.0,
-    nose_up_rate_max_slow_kmh = 100.0,
-    nose_guard_min_kmh = 10000.0,
     yaw_hold_full_kmh = 0.0,
     yaw_hold_off_kmh = 0.0,
     k_vff_climb = 0.0,
@@ -9616,12 +9610,6 @@ _S12_COUNTER_OFF_LUA = (
     "PROFILE.stick_counter_stay = { 0, 0, 0, 0, 0, 0 }\n"
 )
 
-#: BL-B150 Stage 2: the plant with a pitch response to the lever, at the size the counter is
-#: built on (reference flight 2026-12-03: 0.22 of stick per unit of lever at 200 km/h, 0.29 at
-#: 250). Without one, the counter's forward stick has nothing to cancel, and the nose-up rate
-#: bound then limits the aft stick that used to take it back out.
-_S12_COUPLED_LUA = "P.stick_per_uc = -0.25\n"
-
 
 def _s12_run(body: str, *, hand_profile: bool = False) -> list[str]:
     """Runs `body` after `_S12_PLANT_LUA` -- against the shipped profile, or with
@@ -9961,12 +9949,8 @@ print(string.format("%.12f", flight_control.law_power_balance(
     def test_climb_with_power_to_spare_reaches_speed_during_the_climb(self) -> None:
         """300 -> 500 m with "speed 250" at 200 km/h, a plant with power to spare (k_up 30):
         the climb reference stays inside the band, the collective never reaches its stop, and
-        the speed reference reaches 250 while still climbing.
-        BL-B150 Stage 2: flown coupled (`_S12_COUPLED_LUA`). Uncoupled, with the nose-up rate
-        bound, the collective touches 0.9997 (0.903 without the bound)."""
-        lines = _s12_run(
-            _S12_COUPLED_LUA
-            + """
+        the speed reference reaches 250 while still climbing."""
+        lines = _s12_run("""
 P.k_up = 30.0
 LIMITS.max_accel_mps2 = 2.0
 local state, measured = new_flight(200.0, 300.0)
@@ -9979,8 +9963,7 @@ for i = 1, 30 * 60 do
     if h_at_speed == nil and state.v_ref >= 250.0 / 3.6 - 0.3 then h_at_speed = measured.h_m end
 end
 print(max_wref, max_uc, h_at_speed or 1e9, measured.h_m)
-"""
-        )
+""")
         max_wref, max_uc, h_at_speed, final_h = (float(x) for x in lines[0].split())
         assert max_wref <= 8.0 + 1e-9
         assert max_uc < 0.999
@@ -9993,12 +9976,11 @@ print(max_wref, max_uc, h_at_speed or 1e9, measured.h_m)
         and acceleration fractions are within 0.2 of each other, the climb is never negative
         once settled, and both goals are reached. The first seconds dip (nose down before the
         collective reaches its stop): lowest -2.6 m/s here, -4.3 on the pre-batch law.
-        BL-B150 Stage 2: flown coupled (`_S12_COUPLED_LUA`), the stick counter on again --
-        Stage 1 had switched it off because the uncoupled plant has no pitch-up for it to
-        cancel. Uncoupled with the counter off, the nose-up rate bound alone dips to -1.3 m/s
-        after 5 s; with the counter on and only -0.1 of coupling, to -4.0."""
+        BL-B150 Stage 1: the stick counter is off here (`_S12_COUNTER_OFF_LUA`). On, with no
+        pitch-up in the plant for it to cancel, the first dip is deeper: -3.2 m/s at 3 s, and
+        -0.5 at 5 s."""
         lines = _s12_run(
-            _S12_COUPLED_LUA
+            _S12_COUNTER_OFF_LUA
             + """
 P.power_max = 0.6
 LIMITS.max_accel_mps2 = 2.0
@@ -11004,21 +10986,21 @@ end
 """
 
 _BL_B147_GOLDEN_LINES: tuple[str, ...] = (
-    "a_f_goal_s=0;a_u_goal_s=0;alt_goal_m=200;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=false;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=200;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_nose_guard=0;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=0.2;dbg_u_c_lag_s=0.2;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=0;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0;dbg_w_target=0;dbg_w_yaw=0;dv_ref=0;floor_binding=false;ground_ref_asl=0;h_ref=200;heading_change_active=false;heading_goal_deg=0;in_band_altitude=true;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0;pedal_total=0;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=0;stick_trim_pending=0;t_p=0;t_r=0;t_y=0;terrain_binding=false;terrain_return=false;tf_mode=hold;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.2;u_c_i=0.2;u_c_lag=0;u_c_vff=0;v_ref=41.66666667;vff_rebase=false;w_ref=0;w_tf=0;yaw_damp_pedal=-0||out_pitch=0;out_roll=0;out_pedals=0;out_collective=0.2",
-    "a_f_goal_s=0;a_u_goal_s=0;alt_goal_m=200;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=false;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=200;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_nose_guard=0;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=0.2;dbg_u_c_lag_s=0.2;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=0;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0;dbg_w_target=0;dbg_w_yaw=0;dv_ref=0;floor_binding=false;ground_ref_asl=0;h_ref=200;heading_change_active=false;heading_goal_deg=0;in_band_altitude=true;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0;pedal_total=0;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=0;stick_trim_pending=0;t_p=0;t_r=0;t_y=0;terrain_binding=false;terrain_return=false;tf_mode=hold;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.2;u_c_i=0.2;u_c_lag=0;u_c_vff=0;v_ref=41.66666667;vff_rebase=false;w_ref=0;w_tf=0;yaw_damp_pedal=-0||out_pitch=0;out_roll=0;out_pedals=0;out_collective=0.2",
-    "a_f_goal_s=0;a_u_goal_s=1;alt_goal_m=400;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=true;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=1.249749158;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=200.531071;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_nose_guard=0;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.005724068315;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=-0.01527291051;dbg_terrain_routine_binding=false;dbg_u_c_hold=0.4772319017;dbg_u_c_lag_s=0.2;dbg_u_c_rate=0.1908022772;dbg_u_c_rate_want=0.1909113813;dbg_u_c_vff=0.1845;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.1845;dbg_w_target=8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=200.5775;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.151913116;pedal_total=0.151913116;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=-0.0186081533;stick_trim_pending=0;t_p=-0.02294219766;t_r=0;t_y=0.151913116;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.4531885266;u_c_i=0.4804076993;u_c_lag=0.03358894415;u_c_vff=0.1845;v_ref=41.66666667;vff_rebase=false;w_ref=1.05;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.04155035096;out_roll=0;out_pedals=0.151913116;out_collective=0.4531885266",
-    "a_f_goal_s=0;a_u_goal_s=1;alt_goal_m=400;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=true;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=1.439772034;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=203.2202985;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_nose_guard=0;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.006130050597;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=-0.01644957846;dbg_terrain_routine_binding=false;dbg_u_c_hold=0.7756352521;dbg_u_c_lag_s=0.2;dbg_u_c_rate=0.2043350199;dbg_u_c_rate_want=0.2056197307;dbg_u_c_vff=0.3195;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.3195;dbg_w_target=8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=203.315;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.3299669895;pedal_total=0.3299669895;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=-0.03033252821;stick_trim_pending=0;t_p=-0.04687329909;t_r=0;t_y=0.3299669895;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.7499449826;u_c_i=0.778577951;u_c_lag=0.03597125608;u_c_vff=0.3195;v_ref=41.66666667;vff_rebase=false;w_ref=2.55;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.0772058273;out_roll=0;out_pedals=0.3299669895;out_collective=0.7499449826",
-    "a_f_goal_s=0;a_u_goal_s=1;alt_goal_m=400;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=true;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=1.529206398;dbg_accel_scale=0.3008547597;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0.2125429097;dbg_h_m=208.1746997;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_nose_guard=0;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.0005946217772;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0.2125429097;dbg_shortfall_src=8;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=1;dbg_u_c_lag_s=0.2;dbg_u_c_rate=0.01982072591;dbg_u_c_rate_want=0;dbg_u_c_vff=0.4545;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.4545;dbg_w_target=8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=208.3025;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.4779064487;pedal_total=0.4779064487;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0.45;speed_goal_mps=41.66666667;stick_lead=-0.03124223928;stick_trim_pending=0;t_p=-0.06440085586;t_r=0;t_y=0.4779064487;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.9965107479;u_c_i=0.9922058797;u_c_lag=0.003489252148;u_c_vff=0.4545;v_ref=41.66666667;vff_rebase=false;w_ref=4.05;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.09564309514;out_roll=0;out_pedals=0.4779064487;out_collective=0.9965107479",
-    "a_f_goal_s=0;a_u_goal_s=1;alt_goal_m=400;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=true;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=1.571411751;dbg_accel_scale=0.4587970842;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0.1258105248;dbg_h_m=215.3895049;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_nose_guard=0;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=3.288760112e-07;dbg_pedal_speed_ff=0;dbg_power_limited=true;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0.1258105248;dbg_shortfall_src=8;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=1;dbg_u_c_lag_s=0.2;dbg_u_c_rate=1.096253371e-05;dbg_u_c_rate_want=0;dbg_u_c_vff=0.5895;dbg_uc_floor=false;dbg_vff_gate=false;dbg_vff_target=0.5895;dbg_w_target=8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=215.54;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.4799988421;pedal_total=0.4799988421;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=1.95;speed_goal_mps=41.66666667;stick_lead=-0.018949376;stick_trim_pending=0;t_p=-0.06440085586;t_r=0;t_y=0.4799988421;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.9999980701;u_c_i=0.9919907658;u_c_lag=1.929850827e-06;u_c_vff=0.5895;v_ref=41.66666667;vff_rebase=false;w_ref=5.55;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.08335023186;out_roll=0;out_pedals=0.4799988421;out_collective=0.9999980701",
-    "a_f_goal_s=0;a_u_goal_s=-1;alt_goal_m=150;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=false;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=-0.9080922166;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=223.7993019;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_nose_guard=0;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.004933917625;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=0.7113542616;dbg_u_c_lag_s=0.2;dbg_u_c_rate=-0.1644639208;dbg_u_c_rate_want=-0.1644639208;dbg_u_c_vff=0.3555;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.3555;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=223.8725;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.3018786393;pedal_total=0.3018786393;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=-0.01149337753;stick_trim_pending=0.02374951475;t_p=-0.06440085586;t_r=0;t_y=0.3018786393;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.7031310656;u_c_i=0.7077594663;u_c_lag=0;u_c_vff=0.3555;v_ref=41.66666667;vff_rebase=false;w_ref=4.95;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.07589423339;out_roll=0;out_pedals=0.3018786393;out_collective=0.7031310656",
-    "a_f_goal_s=0;a_u_goal_s=-1;alt_goal_m=150;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=false;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=-1.278613481;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=230.1476771;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_nose_guard=0;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.005794285478;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=0.4411880395;dbg_u_c_lag_s=0.2;dbg_u_c_rate=-0.1931428493;dbg_u_c_rate_want=-0.1931428493;dbg_u_c_vff=0.2205;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.2205;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=230.135;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.1389185382;pedal_total=0.1389185382;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=-0.006971085854;stick_trim_pending=0.04547752824;t_p=-0.06440085586;t_r=0;t_y=0.1389185382;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.431530897;u_c_i=0.4380477853;u_c_lag=0;u_c_vff=0.2205;v_ref=41.66666667;vff_rebase=false;w_ref=3.45;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.07137194171;out_roll=0;out_pedals=0.1389185382;out_collective=0.431530897",
-    "a_f_goal_s=-0.7699523907;a_u_goal_s=-0.9997922763;alt_goal_m=150;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=false;dbg_a_f_d=-0.8355410296;dbg_a_r_d=0;dbg_a_u_d=-1.452692108;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=234.2190621;dbg_k_stick_fade=0.07996439022;dbg_k_stick_stay=0.07998219511;dbg_n_meas=1;dbg_nose_guard=0;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.01098347566;dbg_pedal_speed_ff=0.0005055885231;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=0.06513566906;dbg_u_c_lag_s=0.1998219511;dbg_u_c_rate=-0.3669585027;dbg_u_c_rate_want=-0.3669585027;dbg_u_c_vff=0.08552175573;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.08552175573;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-0.7699523907;floor_binding=false;h_ref=234.1475048;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=false;measured_ias_kmh=149.9554878;measured_v_t_mps=41.65430216;pedal_binding=false;pedal_hover_ref=-0.09182497554;pedal_total=-0.09182497554;pedal_v_prev_kmh=149.9554878;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=22.22222222;stick_lead=-0.004228177302;stick_trim_pending=0.07625592154;t_p=-0.04684065061;t_r=0;t_y=-0.09182497554;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=5.143387138;theta_i=0.005012578243;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.04678774392;u_c_i=0.1375336328;u_c_lag=0;u_c_vff=0.08552175573;v_ref=41.43567337;vff_rebase=false;w_ref=1.950034007;w_tf=0;yaw_damp_pedal=-0||out_pitch=0.07069052779;out_roll=0;out_pedals=-0.09182497554;out_collective=0.04678774392",
-    "a_f_goal_s=-1;a_u_goal_s=-0.9931835415;alt_goal_m=150;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=false;dbg_a_f_d=-1.393521366;dbg_a_r_d=0;dbg_a_u_d=-1.527222388;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=236.0238242;dbg_k_stick_fade=0.07883146426;dbg_k_stick_stay=0.07941573213;dbg_n_meas=1;dbg_nose_guard=0;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.003814415583;dbg_pedal_speed_ff=0.003541420238;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=-0.3112964201;dbg_u_c_lag_s=0.1941573213;dbg_u_c_rate=-0.2280849483;dbg_u_c_rate_want=-0.2280849483;dbg_u_c_vff=-0.04849901951;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=-0.04849901951;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=235.9120857;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=false;measured_ias_kmh=148.5393303;measured_v_t_mps=41.26092509;pedal_binding=false;pedal_hover_ref=-0.2295856934;pedal_total=-0.2295856934;pedal_v_prev_kmh=148.5393303;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=22.22222222;stick_lead=-0.002564519168;stick_trim_pending=0.1057300845;t_p=0.0172085034;t_r=0;t_y=-0.2295856934;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=8.637321535;theta_i=0.04215102154;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=-0.3227006675;u_c_i=-0.1761578321;u_c_lag=0;u_c_vff=-0.04849901951;v_ref=39.9491872;vff_rebase=false;w_ref=0.4543055469;w_tf=0;yaw_damp_pedal=-0||out_pitch=0.08195311243;out_roll=0;out_pedals=-0.2295856934;out_collective=-0.3227006675",
-    "a_f_goal_s=-1;a_u_goal_s=-0.9792157679;alt_goal_m=150;alt_goal_ref=agl;break_entry_h_m=235.4954368;break_entry_ias_kmh=145.6640184;break_entry_u_c=-0.5;break_s_turn_peak=0.025;climb_commanded=false;dbg_a_f_d=-1.594096837;dbg_a_r_d=-0.2088760223;dbg_a_u_d=-0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0.275;dbg_break_hold_w=1;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=235.5827708;dbg_k_stick_fade=0.07643698878;dbg_k_stick_stay=0.07821849439;dbg_n_meas=1;dbg_nose_guard=0;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.002135350462;dbg_pedal_speed_ff=0.005417990751;dbg_power_limited=false;dbg_r_d=-0.2960143351;dbg_recovery_phi_scale=1;dbg_routine_v=false;dbg_s_h=1;dbg_s_turn=0.025;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=-0.506875;dbg_u_c_lag_s=0.1821849439;dbg_u_c_rate=-0.1375;dbg_u_c_rate_want=-0.1375;dbg_u_c_vff=-0.1250419796;dbg_uc_floor=false;dbg_vff_gate=false;dbg_vff_target=-0.1250419796;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=235.4441694;heading_change_active=false;heading_goal_deg=270;in_band_altitude=false;in_band_heading=false;in_band_speed=false;measured_ias_kmh=145.546236;measured_v_t_mps=40.42950999;pedal_binding=false;pedal_hover_ref=-0.2871625927;pedal_total=-0.2871625927;pedal_v_prev_kmh=145.546236;phi_d=-1.219975081;phi_i=-0.0002088760223;psi_ref=359.985418;r_ref=-0.291639739;rate_override_deg_s=40;shortfall_s=0;speed_goal_mps=22.22222222;stick_lead=-0.001555459503;stick_trim_pending=0.1002338264;t_p=0.07146497379;t_r=-0.0009149813105;t_y=-0.2871625927;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=8.39407046;theta_i=0.08731706872;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=-0.506875;u_c_i=-0.3481323339;u_c_lag=0;u_c_vff=-0.1250419796;v_ref=38.4491872;vff_rebase=false;w_ref=-1.025348903;w_tf=0;yaw_damp_pedal=-0||out_pitch=0.05754513467;out_roll=-0.03751423373;out_pedals=-0.2871625927;out_collective=-0.506875",
-    "a_f_goal_s=-1;a_u_goal_s=-0.9607998124;alt_goal_m=150;alt_goal_ref=agl;break_entry_h_m=235.4954368;break_entry_ias_kmh=145.6640184;break_entry_u_c=-0.5;break_s_turn_peak=0.7640876856;climb_commanded=false;dbg_a_f_d=-1.715240489;dbg_a_r_d=-6.365619742;dbg_a_u_d=-0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0.275;dbg_break_hold_w=1;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=232.9310516;dbg_k_stick_fade=0.07327996783;dbg_k_stick_stay=0.07663998392;dbg_n_meas=1;dbg_nose_guard=0;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.002007129809;dbg_pedal_speed_ff=0.006551402539;dbg_power_limited=false;dbg_r_d=-9.272624968;dbg_recovery_phi_scale=1;dbg_routine_v=false;dbg_s_h=1;dbg_s_turn=0.7640876856;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=-0.7101241135;dbg_u_c_lag_s=0.1663998392;dbg_u_c_rate=-0.1334114249;dbg_u_c_rate_want=-0.1334114249;dbg_u_c_vff=-0.1757637007;dbg_uc_floor=false;dbg_vff_gate=false;dbg_vff_target=-0.1757637007;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=232.7750741;heading_change_active=true;heading_goal_deg=270;in_band_altitude=false;in_band_heading=false;in_band_speed=false;measured_ias_kmh=141.5999598;measured_v_t_mps=39.33332216;pedal_binding=false;pedal_hover_ref=-0.3492233473;pedal_total=-0.6331895705;pedal_v_prev_kmh=141.5999598;phi_d=-32.99290941;phi_i=-0.01373703214;psi_ref=352.704067;r_ref=-9.161946283;rate_override_deg_s=40;shortfall_s=0;speed_goal_mps=22.22222222;stick_lead=-0.0009434338786;stick_trim_pending=0.1159716607;t_p=0.07217761523;t_r=-0.3062271072;t_y=-0.3492233473;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=9.063091393;theta_i=0.1371695933;turn_coord_pedal=-0.1854524994;turn_goal_deg_s=0;turn_mode=false;u_c=-0.7101241135;u_c_i=-0.5488418809;u_c_lag=0;u_c_vff=-0.1757637007;v_ref=36.9491872;vff_rebase=false;w_ref=-2.480325489;w_tf=0;yaw_damp_pedal=-0.09851372392||out_pitch=0.07849648077;out_roll=-0.9077627687;out_pedals=-0.6331895705;out_collective=-0.7101241135",
-    "a_f_goal_s=-1;a_u_goal_s=-0.9396972422;alt_goal_m=150;alt_goal_ref=agl;break_entry_h_m=235.4954368;break_entry_ias_kmh=145.6640184;break_entry_u_c=-0.5;break_s_turn_peak=1;climb_commanded=false;dbg_a_f_d=-1.788408878;dbg_a_r_d=-8.300985053;dbg_a_u_d=-0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0.275;dbg_break_hold_w=1;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=228.1128042;dbg_k_stick_fade=0.06966238437;dbg_k_stick_stay=0.07483119219;dbg_n_meas=1;dbg_nose_guard=0;dbg_one_way=true;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.0003617980516;dbg_pedal_speed_ff=0.007235961032;dbg_power_limited=false;dbg_r_d=-12.49070834;dbg_recovery_phi_scale=1;dbg_routine_v=false;dbg_s_h=1;dbg_s_turn=1;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0.02738250029;dbg_terrain_routine_binding=false;dbg_u_c_hold=-0.775;dbg_u_c_lag_s=0.1483119219;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=-0.225168145;dbg_uc_floor=false;dbg_vff_gate=false;dbg_vff_target=-0.225168145;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=227.9461697;heading_change_active=true;heading_goal_deg=270;in_band_altitude=false;in_band_heading=false;in_band_speed=false;measured_ias_kmh=137.0779805;measured_v_t_mps=38.0772168;pedal_binding=false;pedal_hover_ref=-0.3550878303;pedal_total=-0.8549019971;pedal_v_prev_kmh=137.0779805;phi_d=-40.25082991;phi_i=-0.01373703214;psi_ref=335.043148;r_ref=-12.38625376;rate_override_deg_s=40;shortfall_s=0;speed_goal_mps=22.22222222;stick_lead=-0.0005722215728;stick_trim_pending=0.08146483991;t_p=0.1163205008;t_r=-0.6178524915;t_y=-0.3550878303;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=9.488496318;theta_i=0.1898526583;turn_coord_pedal=-0.2498141668;turn_goal_deg_s=0;turn_mode=false;u_c=-0.7565956435;u_c_i=-0.593884336;u_c_lag=0;u_c_vff=-0.225168145;v_ref=35.4491872;vff_rebase=false;w_ref=-3.905427588;w_tf=0;yaw_damp_pedal=-0.25||out_pitch=0.1236334703;out_roll=-0.9291880519;out_pedals=-0.8549019971;out_collective=-0.7565956435",
-    "a_f_goal_s=-1;a_u_goal_s=-0.9169720094;alt_goal_m=150;alt_goal_ref=agl;break_entry_h_m=235.4954368;break_entry_ias_kmh=145.6640184;break_entry_u_c=-0.5;break_s_turn_peak=1;climb_commanded=false;dbg_a_f_d=-1.832601151;dbg_a_r_d=-8.277682674;dbg_a_u_d=-0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0.275;dbg_break_hold_w=1;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=221.1774522;dbg_k_stick_fade=0.06576663019;dbg_k_stick_stay=0.0728833151;dbg_n_meas=1;dbg_nose_guard=0;dbg_one_way=true;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.0003824710469;dbg_pedal_speed_ff=0.007649420938;dbg_power_limited=false;dbg_r_d=-12.91442951;dbg_recovery_phi_scale=1;dbg_routine_v=false;dbg_s_h=1;dbg_s_turn=1;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0.01660832596;dbg_terrain_routine_binding=false;dbg_u_c_hold=-0.775;dbg_u_c_lag_s=0.128833151;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=-0.2732380764;dbg_uc_floor=false;dbg_vff_gate=false;dbg_vff_target=-0.2732380764;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=221.0048973;heading_change_active=true;heading_goal_deg=270;in_band_altitude=false;in_band_heading=false;in_band_speed=false;measured_ias_kmh=132.2082877;measured_v_t_mps=36.72452437;pedal_binding=false;pedal_hover_ref=-0.343887537;pedal_total=-0.8521761273;pedal_v_prev_kmh=132.2082877;phi_d=-40.41176543;phi_i=-0.2540764636;psi_ref=316.1174225;r_ref=-12.84248272;rate_override_deg_s=40;shortfall_s=0;speed_goal_mps=1.388888889;stick_lead=-0.000347069928;stick_trim_pending=0.0494109231;t_p=0.1535212243;t_r=-0.7632318562;t_y=-0.343887537;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=9.767533355;theta_i=0.2442453142;turn_coord_pedal=-0.2582885902;turn_goal_deg_s=0;turn_mode=false;u_c=-0.7565956435;u_c_i=-0.5894206446;u_c_lag=0;u_c_vff=-0.2732380764;v_ref=33.9491872;vff_rebase=false;w_ref=-5.297516543;w_tf=0;yaw_damp_pedal=-0.25||out_pitch=0.1590356589;out_roll=-0.8790387056;out_pedals=-0.8521761273;out_collective=-0.7565956435",
-    "a_f_goal_s=-1;a_u_goal_s=-0.8932667203;alt_goal_m=150;alt_goal_ref=agl;break_entry_h_m=235.4954368;break_entry_ias_kmh=145.6640184;break_entry_u_c=-0.5;break_s_turn_peak=1;climb_commanded=false;dbg_a_f_d=-1.859292417;dbg_a_r_d=-8.263604847;dbg_a_u_d=-0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0.275;dbg_break_hold_w=1;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=212.1775139;dbg_k_stick_fade=0.06170286634;dbg_k_stick_stay=0.07085143317;dbg_n_meas=1;dbg_nose_guard=0;dbg_one_way=true;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.0003949571306;dbg_pedal_speed_ff=0.007899142613;dbg_power_limited=false;dbg_r_d=-13.40761309;dbg_recovery_phi_scale=1;dbg_routine_v=false;dbg_s_h=1;dbg_s_turn=1;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0.0100734589;dbg_terrain_routine_binding=false;dbg_u_c_hold=-0.775;dbg_u_c_lag_s=0.1085143317;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=-0.3199630847;dbg_uc_floor=false;dbg_vff_gate=false;dbg_vff_target=-0.3199630847;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=212.0023646;heading_change_active=true;heading_goal_deg=270;in_band_altitude=false;in_band_heading=false;in_band_speed=false;measured_ias_kmh=127.1285829;measured_v_t_mps=35.31349526;pedal_binding=false;pedal_hover_ref=-0.332204216;pedal_total=-0.8503564778;pedal_v_prev_kmh=127.1285829;phi_d=-40.61179886;phi_i=-0.502170898;psi_ref=296.4630542;r_ref=-13.35563264;rate_override_deg_s=40;shortfall_s=0;speed_goal_mps=1.388888889;stick_lead=-0.0002105085524;stick_trim_pending=0.02996923978;t_p=0.1766501539;t_r=-0.8185228481;t_y=-0.332204216;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=9.958463035;theta_i=0.2996705295;turn_coord_pedal=-0.2681522618;turn_goal_deg_s=0;turn_mode=false;u_c=-0.7565956435;u_c_i=-0.5867251116;u_c_lag=0;u_c_vff=-0.3199630847;v_ref=32.4491872;vff_rebase=false;w_ref=-6.654696663;w_tf=0;yaw_damp_pedal=-0.25||out_pitch=0.1805678843;out_roll=-0.8642741943;out_pedals=-0.8503564778;out_collective=-0.7565956435",
+    "a_f_goal_s=0;a_u_goal_s=0;alt_goal_m=200;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=false;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=200;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=0.2;dbg_u_c_lag_s=0.2;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=0;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0;dbg_w_target=0;dbg_w_yaw=0;dv_ref=0;floor_binding=false;ground_ref_asl=0;h_ref=200;heading_change_active=false;heading_goal_deg=0;in_band_altitude=true;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0;pedal_total=0;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=0;stick_trim_pending=0;t_p=0;t_r=0;t_y=0;terrain_binding=false;terrain_return=false;tf_mode=hold;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.2;u_c_i=0.2;u_c_lag=0;u_c_vff=0;v_ref=41.66666667;vff_rebase=false;w_ref=0;w_tf=0;yaw_damp_pedal=-0||out_pitch=0;out_roll=0;out_pedals=0;out_collective=0.2",
+    "a_f_goal_s=0;a_u_goal_s=0;alt_goal_m=200;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=false;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=200;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=0.2;dbg_u_c_lag_s=0.2;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=0;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0;dbg_w_target=0;dbg_w_yaw=0;dv_ref=0;floor_binding=false;ground_ref_asl=0;h_ref=200;heading_change_active=false;heading_goal_deg=0;in_band_altitude=true;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0;pedal_total=0;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=0;stick_trim_pending=0;t_p=0;t_r=0;t_y=0;terrain_binding=false;terrain_return=false;tf_mode=hold;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.2;u_c_i=0.2;u_c_lag=0;u_c_vff=0;v_ref=41.66666667;vff_rebase=false;w_ref=0;w_tf=0;yaw_damp_pedal=-0||out_pitch=0;out_roll=0;out_pedals=0;out_collective=0.2",
+    "a_f_goal_s=0;a_u_goal_s=1;alt_goal_m=400;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=true;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=1.249749158;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=200.531071;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.005724068315;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=-0.01527291051;dbg_terrain_routine_binding=false;dbg_u_c_hold=0.4772319017;dbg_u_c_lag_s=0.2;dbg_u_c_rate=0.1908022772;dbg_u_c_rate_want=0.1909113813;dbg_u_c_vff=0.1845;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.1845;dbg_w_target=8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=200.5775;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.151913116;pedal_total=0.151913116;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=-0.0186081533;stick_trim_pending=0;t_p=-0.02294219766;t_r=0;t_y=0.151913116;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.4531885266;u_c_i=0.4804076993;u_c_lag=0.03358894415;u_c_vff=0.1845;v_ref=41.66666667;vff_rebase=false;w_ref=1.05;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.04155035096;out_roll=0;out_pedals=0.151913116;out_collective=0.4531885266",
+    "a_f_goal_s=0;a_u_goal_s=1;alt_goal_m=400;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=true;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=1.439772034;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=203.2202985;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.006130050597;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=-0.01644957846;dbg_terrain_routine_binding=false;dbg_u_c_hold=0.7756352521;dbg_u_c_lag_s=0.2;dbg_u_c_rate=0.2043350199;dbg_u_c_rate_want=0.2056197307;dbg_u_c_vff=0.3195;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.3195;dbg_w_target=8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=203.315;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.3299669895;pedal_total=0.3299669895;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=-0.03033252821;stick_trim_pending=0;t_p=-0.04687329909;t_r=0;t_y=0.3299669895;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.7499449826;u_c_i=0.778577951;u_c_lag=0.03597125608;u_c_vff=0.3195;v_ref=41.66666667;vff_rebase=false;w_ref=2.55;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.0772058273;out_roll=0;out_pedals=0.3299669895;out_collective=0.7499449826",
+    "a_f_goal_s=0;a_u_goal_s=1;alt_goal_m=400;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=true;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=1.529206398;dbg_accel_scale=0.3008547597;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0.2125429097;dbg_h_m=208.1746997;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.0005946217772;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0.2125429097;dbg_shortfall_src=8;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=1;dbg_u_c_lag_s=0.2;dbg_u_c_rate=0.01982072591;dbg_u_c_rate_want=0;dbg_u_c_vff=0.4545;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.4545;dbg_w_target=8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=208.3025;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.4779064487;pedal_total=0.4779064487;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0.45;speed_goal_mps=41.66666667;stick_lead=-0.03124223928;stick_trim_pending=0;t_p=-0.06440085586;t_r=0;t_y=0.4779064487;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.9965107479;u_c_i=0.9922058797;u_c_lag=0.003489252148;u_c_vff=0.4545;v_ref=41.66666667;vff_rebase=false;w_ref=4.05;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.09564309514;out_roll=0;out_pedals=0.4779064487;out_collective=0.9965107479",
+    "a_f_goal_s=0;a_u_goal_s=1;alt_goal_m=400;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=true;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=1.571411751;dbg_accel_scale=0.4587970842;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0.1258105248;dbg_h_m=215.3895049;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=3.288760112e-07;dbg_pedal_speed_ff=0;dbg_power_limited=true;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0.1258105248;dbg_shortfall_src=8;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=1;dbg_u_c_lag_s=0.2;dbg_u_c_rate=1.096253371e-05;dbg_u_c_rate_want=0;dbg_u_c_vff=0.5895;dbg_uc_floor=false;dbg_vff_gate=false;dbg_vff_target=0.5895;dbg_w_target=8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=215.54;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.4799988421;pedal_total=0.4799988421;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=1.95;speed_goal_mps=41.66666667;stick_lead=-0.018949376;stick_trim_pending=0;t_p=-0.06440085586;t_r=0;t_y=0.4799988421;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.9999980701;u_c_i=0.9919907658;u_c_lag=1.929850827e-06;u_c_vff=0.5895;v_ref=41.66666667;vff_rebase=false;w_ref=5.55;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.08335023186;out_roll=0;out_pedals=0.4799988421;out_collective=0.9999980701",
+    "a_f_goal_s=0;a_u_goal_s=-1;alt_goal_m=150;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=false;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=-0.9080922166;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=223.7993019;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.004933917625;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=0.7113542616;dbg_u_c_lag_s=0.2;dbg_u_c_rate=-0.1644639208;dbg_u_c_rate_want=-0.1644639208;dbg_u_c_vff=0.3555;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.3555;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=223.8725;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.3018786393;pedal_total=0.3018786393;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=-0.01149337753;stick_trim_pending=0.02374951475;t_p=-0.06440085586;t_r=0;t_y=0.3018786393;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.7031310656;u_c_i=0.7077594663;u_c_lag=0;u_c_vff=0.3555;v_ref=41.66666667;vff_rebase=false;w_ref=4.95;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.07589423339;out_roll=0;out_pedals=0.3018786393;out_collective=0.7031310656",
+    "a_f_goal_s=0;a_u_goal_s=-1;alt_goal_m=150;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=false;dbg_a_f_d=0;dbg_a_r_d=0;dbg_a_u_d=-1.278613481;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=230.1476771;dbg_k_stick_fade=0.08;dbg_k_stick_stay=0.08;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.005794285478;dbg_pedal_speed_ff=0;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=false;dbg_speed_i_rate=-0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=0.4411880395;dbg_u_c_lag_s=0.2;dbg_u_c_rate=-0.1931428493;dbg_u_c_rate_want=-0.1931428493;dbg_u_c_vff=0.2205;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.2205;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=0;floor_binding=false;h_ref=230.135;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=true;measured_ias_kmh=150;measured_v_t_mps=41.66666667;pedal_binding=false;pedal_hover_ref=0.1389185382;pedal_total=0.1389185382;pedal_v_prev_kmh=150;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=41.66666667;stick_lead=-0.006971085854;stick_trim_pending=0.04547752824;t_p=-0.06440085586;t_r=0;t_y=0.1389185382;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=0;theta_i=0;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.431530897;u_c_i=0.4380477853;u_c_lag=0;u_c_vff=0.2205;v_ref=41.66666667;vff_rebase=false;w_ref=3.45;w_tf=0;yaw_damp_pedal=-0||out_pitch=-0.07137194171;out_roll=0;out_pedals=0.1389185382;out_collective=0.431530897",
+    "a_f_goal_s=-0.7699523907;a_u_goal_s=-0.9997922763;alt_goal_m=150;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=false;dbg_a_f_d=-0.8355410296;dbg_a_r_d=0;dbg_a_u_d=-1.452692108;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=234.2190621;dbg_k_stick_fade=0.07996439022;dbg_k_stick_stay=0.07998219511;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.01098347566;dbg_pedal_speed_ff=0.0005055885231;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=0.06513566906;dbg_u_c_lag_s=0.1998219511;dbg_u_c_rate=-0.3669585027;dbg_u_c_rate_want=-0.3669585027;dbg_u_c_vff=0.08552175573;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=0.08552175573;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-0.7699523907;floor_binding=false;h_ref=234.1475048;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=false;measured_ias_kmh=149.9554878;measured_v_t_mps=41.65430216;pedal_binding=false;pedal_hover_ref=-0.09182497554;pedal_total=-0.09182497554;pedal_v_prev_kmh=149.9554878;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=22.22222222;stick_lead=-0.004228177302;stick_trim_pending=0.07625592154;t_p=-0.04684065061;t_r=0;t_y=-0.09182497554;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=5.143387138;theta_i=0.005012578243;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=0.04678774392;u_c_i=0.1375336328;u_c_lag=0;u_c_vff=0.08552175573;v_ref=41.43567337;vff_rebase=false;w_ref=1.950034007;w_tf=0;yaw_damp_pedal=-0||out_pitch=0.07069052779;out_roll=0;out_pedals=-0.09182497554;out_collective=0.04678774392",
+    "a_f_goal_s=-1;a_u_goal_s=-0.9931835415;alt_goal_m=150;alt_goal_ref=agl;break_s_turn_peak=0;climb_commanded=false;dbg_a_f_d=-1.393521366;dbg_a_r_d=0;dbg_a_u_d=-1.527222388;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0;dbg_break_hold_w=0;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=236.0238242;dbg_k_stick_fade=0.07883146426;dbg_k_stick_stay=0.07941573213;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.003814415583;dbg_pedal_speed_ff=0.003541420238;dbg_power_limited=false;dbg_r_d=0;dbg_recovery_phi_scale=1;dbg_routine_v=true;dbg_s_h=0;dbg_s_turn=0;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=-0.3112964201;dbg_u_c_lag_s=0.1941573213;dbg_u_c_rate=-0.2280849483;dbg_u_c_rate_want=-0.2280849483;dbg_u_c_vff=-0.04849901951;dbg_uc_floor=false;dbg_vff_gate=true;dbg_vff_target=-0.04849901951;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=235.9120857;heading_change_active=false;heading_goal_deg=0;in_band_altitude=false;in_band_heading=true;in_band_speed=false;measured_ias_kmh=148.5393303;measured_v_t_mps=41.26092509;pedal_binding=false;pedal_hover_ref=-0.2295856934;pedal_total=-0.2295856934;pedal_v_prev_kmh=148.5393303;phi_d=0;phi_i=0;psi_ref=0;r_ref=0;shortfall_s=0;speed_goal_mps=22.22222222;stick_lead=-0.002564519168;stick_trim_pending=0.1057300845;t_p=0.0172085034;t_r=0;t_y=-0.2295856934;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=8.637321535;theta_i=0.04215102154;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=-0.3227006675;u_c_i=-0.1761578321;u_c_lag=0;u_c_vff=-0.04849901951;v_ref=39.9491872;vff_rebase=false;w_ref=0.4543055469;w_tf=0;yaw_damp_pedal=-0||out_pitch=0.08195311243;out_roll=0;out_pedals=-0.2295856934;out_collective=-0.3227006675",
+    "a_f_goal_s=-1;a_u_goal_s=-0.9792157679;alt_goal_m=150;alt_goal_ref=agl;break_entry_h_m=235.4954368;break_entry_ias_kmh=145.6640184;break_entry_u_c=-0.5;break_s_turn_peak=0.025;climb_commanded=false;dbg_a_f_d=-1.594096837;dbg_a_r_d=-0.2088760223;dbg_a_u_d=-0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0.275;dbg_break_hold_w=1;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=235.5827708;dbg_k_stick_fade=0.07643698878;dbg_k_stick_stay=0.07821849439;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.002135350462;dbg_pedal_speed_ff=0.005417990751;dbg_power_limited=false;dbg_r_d=-0.2960143351;dbg_recovery_phi_scale=1;dbg_routine_v=false;dbg_s_h=1;dbg_s_turn=0.025;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=-0.506875;dbg_u_c_lag_s=0.1821849439;dbg_u_c_rate=-0.1375;dbg_u_c_rate_want=-0.1375;dbg_u_c_vff=-0.1250419796;dbg_uc_floor=false;dbg_vff_gate=false;dbg_vff_target=-0.1250419796;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=235.4441694;heading_change_active=false;heading_goal_deg=270;in_band_altitude=false;in_band_heading=false;in_band_speed=false;measured_ias_kmh=145.546236;measured_v_t_mps=40.42950999;pedal_binding=false;pedal_hover_ref=-0.2871625927;pedal_total=-0.2871625927;pedal_v_prev_kmh=145.546236;phi_d=-1.219975081;phi_i=-0.0002088760223;psi_ref=359.985418;r_ref=-0.291639739;rate_override_deg_s=40;shortfall_s=0;speed_goal_mps=22.22222222;stick_lead=-0.001555459503;stick_trim_pending=0.1002338264;t_p=0.07146497379;t_r=-0.0009149813105;t_y=-0.2871625927;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=8.39407046;theta_i=0.08731706872;turn_coord_pedal=0;turn_goal_deg_s=0;turn_mode=false;u_c=-0.506875;u_c_i=-0.3481323339;u_c_lag=0;u_c_vff=-0.1250419796;v_ref=38.4491872;vff_rebase=false;w_ref=-1.025348903;w_tf=0;yaw_damp_pedal=-0||out_pitch=0.05754513467;out_roll=-0.03751423373;out_pedals=-0.2871625927;out_collective=-0.506875",
+    "a_f_goal_s=-1;a_u_goal_s=-0.9607998124;alt_goal_m=150;alt_goal_ref=agl;break_entry_h_m=235.4954368;break_entry_ias_kmh=145.6640184;break_entry_u_c=-0.5;break_s_turn_peak=0.7640876856;climb_commanded=false;dbg_a_f_d=-1.715240489;dbg_a_r_d=-6.365619742;dbg_a_u_d=-0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0.275;dbg_break_hold_w=1;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=232.9310516;dbg_k_stick_fade=0.07327996783;dbg_k_stick_stay=0.07663998392;dbg_n_meas=1;dbg_one_way=false;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=-0.002007129809;dbg_pedal_speed_ff=0.006551402539;dbg_power_limited=false;dbg_r_d=-9.272624968;dbg_recovery_phi_scale=1;dbg_routine_v=false;dbg_s_h=1;dbg_s_turn=0.7640876856;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0;dbg_terrain_routine_binding=false;dbg_u_c_hold=-0.7101241135;dbg_u_c_lag_s=0.1663998392;dbg_u_c_rate=-0.1334114249;dbg_u_c_rate_want=-0.1334114249;dbg_u_c_vff=-0.1757637007;dbg_uc_floor=false;dbg_vff_gate=false;dbg_vff_target=-0.1757637007;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=232.7750741;heading_change_active=true;heading_goal_deg=270;in_band_altitude=false;in_band_heading=false;in_band_speed=false;measured_ias_kmh=141.5999598;measured_v_t_mps=39.33332216;pedal_binding=false;pedal_hover_ref=-0.3492233473;pedal_total=-0.6331895705;pedal_v_prev_kmh=141.5999598;phi_d=-32.99290941;phi_i=-0.01373703214;psi_ref=352.704067;r_ref=-9.161946283;rate_override_deg_s=40;shortfall_s=0;speed_goal_mps=22.22222222;stick_lead=-0.0009434338786;stick_trim_pending=0.1159716607;t_p=0.07217761523;t_r=-0.3062271072;t_y=-0.3492233473;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=9.063091393;theta_i=0.1371695933;turn_coord_pedal=-0.1854524994;turn_goal_deg_s=0;turn_mode=false;u_c=-0.7101241135;u_c_i=-0.5488418809;u_c_lag=0;u_c_vff=-0.1757637007;v_ref=36.9491872;vff_rebase=false;w_ref=-2.480325489;w_tf=0;yaw_damp_pedal=-0.09851372392||out_pitch=0.07849648077;out_roll=-0.9077627687;out_pedals=-0.6331895705;out_collective=-0.7101241135",
+    "a_f_goal_s=-1;a_u_goal_s=-0.9396972422;alt_goal_m=150;alt_goal_ref=agl;break_entry_h_m=235.4954368;break_entry_ias_kmh=145.6640184;break_entry_u_c=-0.5;break_s_turn_peak=1;climb_commanded=false;dbg_a_f_d=-1.788408878;dbg_a_r_d=-8.300985053;dbg_a_u_d=-0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0.275;dbg_break_hold_w=1;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=228.1128042;dbg_k_stick_fade=0.06966238437;dbg_k_stick_stay=0.07483119219;dbg_n_meas=1;dbg_one_way=true;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.0003617980516;dbg_pedal_speed_ff=0.007235961032;dbg_power_limited=false;dbg_r_d=-12.49070834;dbg_recovery_phi_scale=1;dbg_routine_v=false;dbg_s_h=1;dbg_s_turn=1;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0.02738250029;dbg_terrain_routine_binding=false;dbg_u_c_hold=-0.775;dbg_u_c_lag_s=0.1483119219;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=-0.225168145;dbg_uc_floor=false;dbg_vff_gate=false;dbg_vff_target=-0.225168145;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=227.9461697;heading_change_active=true;heading_goal_deg=270;in_band_altitude=false;in_band_heading=false;in_band_speed=false;measured_ias_kmh=137.0779805;measured_v_t_mps=38.0772168;pedal_binding=false;pedal_hover_ref=-0.3550878303;pedal_total=-0.8549019971;pedal_v_prev_kmh=137.0779805;phi_d=-40.25082991;phi_i=-0.01373703214;psi_ref=335.043148;r_ref=-12.38625376;rate_override_deg_s=40;shortfall_s=0;speed_goal_mps=22.22222222;stick_lead=-0.0005722215728;stick_trim_pending=0.08146483991;t_p=0.1163205008;t_r=-0.6178524915;t_y=-0.3550878303;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=9.488496318;theta_i=0.1898526583;turn_coord_pedal=-0.2498141668;turn_goal_deg_s=0;turn_mode=false;u_c=-0.7565956435;u_c_i=-0.593884336;u_c_lag=0;u_c_vff=-0.225168145;v_ref=35.4491872;vff_rebase=false;w_ref=-3.905427588;w_tf=0;yaw_damp_pedal=-0.25||out_pitch=0.1236334703;out_roll=-0.9291880519;out_pedals=-0.8549019971;out_collective=-0.7565956435",
+    "a_f_goal_s=-1;a_u_goal_s=-0.9169720094;alt_goal_m=150;alt_goal_ref=agl;break_entry_h_m=235.4954368;break_entry_ias_kmh=145.6640184;break_entry_u_c=-0.5;break_s_turn_peak=1;climb_commanded=false;dbg_a_f_d=-1.832601151;dbg_a_r_d=-8.277682674;dbg_a_u_d=-0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0.275;dbg_break_hold_w=1;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=221.1774522;dbg_k_stick_fade=0.06576663019;dbg_k_stick_stay=0.0728833151;dbg_n_meas=1;dbg_one_way=true;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.0003824710469;dbg_pedal_speed_ff=0.007649420938;dbg_power_limited=false;dbg_r_d=-12.91442951;dbg_recovery_phi_scale=1;dbg_routine_v=false;dbg_s_h=1;dbg_s_turn=1;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0.01660832596;dbg_terrain_routine_binding=false;dbg_u_c_hold=-0.775;dbg_u_c_lag_s=0.128833151;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=-0.2732380764;dbg_uc_floor=false;dbg_vff_gate=false;dbg_vff_target=-0.2732380764;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=221.0048973;heading_change_active=true;heading_goal_deg=270;in_band_altitude=false;in_band_heading=false;in_band_speed=false;measured_ias_kmh=132.2082877;measured_v_t_mps=36.72452437;pedal_binding=false;pedal_hover_ref=-0.343887537;pedal_total=-0.8521761273;pedal_v_prev_kmh=132.2082877;phi_d=-40.41176543;phi_i=-0.2540764636;psi_ref=316.1174225;r_ref=-12.84248272;rate_override_deg_s=40;shortfall_s=0;speed_goal_mps=1.388888889;stick_lead=-0.000347069928;stick_trim_pending=0.0494109231;t_p=0.1535212243;t_r=-0.7632318562;t_y=-0.343887537;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=9.767533355;theta_i=0.2442453142;turn_coord_pedal=-0.2582885902;turn_goal_deg_s=0;turn_mode=false;u_c=-0.7565956435;u_c_i=-0.5894206446;u_c_lag=0;u_c_vff=-0.2732380764;v_ref=33.9491872;vff_rebase=false;w_ref=-5.297516543;w_tf=0;yaw_damp_pedal=-0.25||out_pitch=0.1590356589;out_roll=-0.8790387056;out_pedals=-0.8521761273;out_collective=-0.7565956435",
+    "a_f_goal_s=-1;a_u_goal_s=-0.8932667203;alt_goal_m=150;alt_goal_ref=agl;break_entry_h_m=235.4954368;break_entry_ias_kmh=145.6640184;break_entry_u_c=-0.5;break_s_turn_peak=1;climb_commanded=false;dbg_a_f_d=-1.859292417;dbg_a_r_d=-8.263604847;dbg_a_u_d=-0;dbg_accel_scale=1;dbg_ball_weight=1;dbg_break_drop=0.275;dbg_break_hold_w=1;dbg_break_release=1;dbg_effective_shortfall=0;dbg_h_m=212.1775139;dbg_k_stick_fade=0.06170286634;dbg_k_stick_stay=0.07085143317;dbg_n_meas=1;dbg_one_way=true;dbg_ped_ball_i=0;dbg_ped_ball_p=0;dbg_ped_ff=0.0003949571306;dbg_pedal_speed_ff=0.007899142613;dbg_power_limited=false;dbg_r_d=-13.40761309;dbg_recovery_phi_scale=1;dbg_routine_v=false;dbg_s_h=1;dbg_s_turn=1;dbg_shortfall=0;dbg_shortfall_src=0;dbg_sink_wall=0;dbg_speed_i_frozen=true;dbg_speed_i_rate=0;dbg_stick_ff_rate=0.0100734589;dbg_terrain_routine_binding=false;dbg_u_c_hold=-0.775;dbg_u_c_lag_s=0.1085143317;dbg_u_c_rate=0;dbg_u_c_rate_want=0;dbg_u_c_vff=-0.3199630847;dbg_uc_floor=false;dbg_vff_gate=false;dbg_vff_target=-0.3199630847;dbg_w_target=-8;dbg_w_yaw=0;dv_ref=-1;floor_binding=false;h_ref=212.0023646;heading_change_active=true;heading_goal_deg=270;in_band_altitude=false;in_band_heading=false;in_band_speed=false;measured_ias_kmh=127.1285829;measured_v_t_mps=35.31349526;pedal_binding=false;pedal_hover_ref=-0.332204216;pedal_total=-0.8503564778;pedal_v_prev_kmh=127.1285829;phi_d=-40.61179886;phi_i=-0.502170898;psi_ref=296.4630542;r_ref=-13.35563264;rate_override_deg_s=40;shortfall_s=0;speed_goal_mps=1.388888889;stick_lead=-0.0002105085524;stick_trim_pending=0.02996923978;t_p=0.1766501539;t_r=-0.8185228481;t_y=-0.332204216;terrain_binding=false;terrain_return=false;tf_mode=follow;tf_offset=0;theta_d=9.958463035;theta_i=0.2996705295;turn_coord_pedal=-0.2681522618;turn_goal_deg_s=0;turn_mode=false;u_c=-0.7565956435;u_c_i=-0.5867251116;u_c_lag=0;u_c_vff=-0.3199630847;v_ref=32.4491872;vff_rebase=false;w_ref=-6.654696663;w_tf=0;yaw_damp_pedal=-0.25||out_pitch=0.1805678843;out_roll=-0.8642741943;out_pedals=-0.8503564778;out_collective=-0.7565956435",
 )
 
 
@@ -11513,362 +11495,3 @@ end
             late, h = (float(x) for x in line.split())
             assert late < 0.3
             assert abs(h - 300.0) < 5.0
-
-
-#: BL-B150 Stage 2: a take at `__KMH__` km/h with the stick at 0 and the nose on its target, then
-#: the nose moved `__UNDER__` deg under that target and rising `__RATE__` deg/s.
-_S2_NOSE = """
-local PROFILE = dofile("__PROFILE__").PROFILES["Mi-24P"]
-__EXTRA__
-local measured = __MEASURED__
-measured.ias_mps, measured.v_t_mps = __KMH__ / 3.6, __KMH__ / 3.6
-measured.lambda = 1.0
-measured.theta_dot_deg_s = 0.0
-local st = flight_control.law_init_at_take(
-    measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.0 }, nil, PROFILE)
-measured.pitch_deg = st.theta_d - (__UNDER__)
-measured.theta_dot_deg_s = __RATE__
-"""
-
-
-def _s2_nose(
-    kmh: float,
-    under: float,
-    body: str,
-    *,
-    rate: float | str = 0.0,
-    extra: str = "",
-) -> list[str]:
-    return _run(
-        _S2_NOSE.replace("__PROFILE__", str(_FLIGHT_PROFILE_LUA))
-        .replace("__MEASURED__", _measured(h_m=400.0, asl_m=400.0))
-        .replace("__KMH__", str(kmh))
-        .replace("__UNDER__", str(under))
-        .replace("__RATE__", str(rate))
-        .replace("__EXTRA__", extra)
-        + body
-    )
-
-
-def _s2_stick(kmh: float, under: float, *, rate: float = 0.0, extra: str = "") -> float:
-    body = 'print(string.format("%.17g", flight_control.law_outputs(st, measured, PROFILE).pitch))'
-    return float(_s2_nose(kmh, under, body, rate=rate, extra=extra)[0])
-
-
-_S2_BOUND_OFF_LUA = (
-    "PROFILE.nose_up_rate_max_deg_s = 1e9; PROFILE.nose_up_rate_max_slow_deg_s = 1e9"
-)
-
-
-class TestBlB150Stage2NoseUpRateBound:
-    """BL-B150 Stage 2a (`plans/flight-lift-vector/plan.md`, "The nose comes first"): the stick is
-    never asked to pull the nose up fast at speed. Petrobrain is a hobby add-on for the DCS World
-    video game; the law under test flies the simulated Mi-24P."""
-
-    @pytest.mark.parametrize(
-        ("kmh", "aft"),
-        [(300.0, 0.06), (250.0, 0.06), (200.0, 0.06), (150.0, 0.18), (100.0, 0.30)],
-    )
-    def test_aft_stick_for_a_nose_far_under_its_target(
-        self, kmh: float, aft: float
-    ) -> None:
-        """Nose 12 deg under, not moving: 0.36 of aft stick without the bound, at any speed. The
-        bound is `rate * k_q`: 6 deg/s from 200 km/h, 30 at 100 and below, linear between."""
-        assert abs(_s2_stick(kmh, 12.0) - aft) < 1e-9
-        assert abs(_s2_stick(kmh, 12.0, extra=_S2_BOUND_OFF_LUA) - 0.36) < 1e-9
-
-    @pytest.mark.parametrize("under", [2.0, 6.0, 9.9])
-    def test_slow_flight_is_unchanged_inside_ten_degrees(self, under: float) -> None:
-        """30 deg/s is 10 deg of nose error. The plan's own example (12 deg at 80 km/h,
-        "unchanged") is past it: 0.30 instead of 0.36."""
-        assert _s2_stick(80.0, under) == _s2_stick(80.0, under, extra=_S2_BOUND_OFF_LUA)
-        assert abs(_s2_stick(80.0, 12.0) - 0.30) < 1e-9
-
-    @pytest.mark.parametrize("under", [1.9, 0.0, -3.0, -12.0, -40.0])
-    @pytest.mark.parametrize("rate", [-20.0, 0.0, 20.0])
-    def test_nose_down_authority_is_untouched(self, under: float, rate: float) -> None:
-        """A nose on, over or just under its target, whatever its rate: bit for bit the stick
-        without the bound."""
-        on = _s2_stick(250.0, under, rate=rate)
-        assert on == _s2_stick(250.0, under, rate=rate, extra=_S2_BOUND_OFF_LUA)
-
-    def test_a_rising_nose_still_gets_full_forward_stick(self) -> None:
-        assert _s2_stick(250.0, -28.0, rate=20.0) == -1.0
-
-    def test_the_rate_term_is_not_bounded(self) -> None:
-        """Nose 12 deg under and already rising 20 deg/s: the stick goes forward (0.06 - 0.20)."""
-        assert abs(_s2_stick(250.0, 12.0, rate=20.0) + 0.14) < 1e-9
-
-    def test_the_anti_windup_estimate_reads_the_bounded_stick(self) -> None:
-        """Nose 25 deg under, trim 0.4: 1.15 unbounded (the trim freezes on a stop the stick is
-        not on), 0.46 as written -- the trim goes on integrating its own clamped error."""
-        body = """
-st.t_p = 0.4
-local n = flight_control.law_update(st, 0.05, measured, LIMITS, PROFILE)
-print(n.t_p - st.t_p, flight_control.law_outputs(st, measured, PROFILE).pitch)
-"""
-        moved, stick = (float(x) for x in _s2_nose(250.0, 25.0, body)[0].split())
-        assert moved > 0.0
-        assert abs(stick - 0.46) < 1e-9
-        moved, stick = (
-            float(x)
-            for x in _s2_nose(250.0, 25.0, body, extra=_S2_BOUND_OFF_LUA)[0].split()
-        )
-        assert moved == 0.0 and stick == 1.0
-
-    @pytest.mark.parametrize("bad", ["0/0", "1/0", "-1/0", "nil"])
-    def test_a_non_finite_speed_reads_as_slow(self, bad: str) -> None:
-        body = f"""
-measured.ias_mps = {bad}
-print(flight_control.law_outputs(st, measured, PROFILE).pitch)
-"""
-        assert abs(float(_s2_nose(250.0, 12.0, body)[0]) - 0.30) < 1e-9
-
-    @pytest.mark.parametrize("bad", ["nil", "0/0", "1/0", "-1/0", "0", "-6"])
-    @pytest.mark.parametrize(
-        "name", ["nose_up_rate_max_deg_s", "nose_up_rate_max_slow_deg_s"]
-    )
-    def test_a_rate_that_is_missing_or_not_positive_is_no_bound(
-        self, name: str, bad: str
-    ) -> None:
-        assert (
-            abs(_s2_stick(250.0, 12.0, extra=f"PROFILE.{name} = {bad}") - 0.36) < 1e-9
-        )
-
-    @pytest.mark.parametrize("bad", ["nil", "0/0", "1/0", "100", "50"])
-    def test_a_speed_band_that_makes_no_sense_reads_as_slow(self, bad: str) -> None:
-        extra = f"PROFILE.nose_up_rate_max_full_kmh = {bad}"
-        assert abs(_s2_stick(250.0, 12.0, extra=extra) - 0.30) < 1e-9
-
-
-def _s2_guard(
-    kmh: float | str,
-    rate: float | str,
-    *,
-    stick: float | str = 0.0,
-    q: float = 0.0,
-    bank: float = 0.0,
-    extra: str = "",
-) -> int:
-    """`law_nose_guard` with the nose on its target: `stick` is the stick as written (trim and
-    rate term together)."""
-    lines = _run(f"""
-local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
-{extra}
-local measured = {_measured()}
-measured.theta_dot_deg_s, measured.q_deg_s, measured.bank_deg = {rate}, {q}, {bank}
-measured.ias_mps = 250.0 / 3.6
-local st = {{ theta_d = 0.0, stick_lead = 0.0,
-    t_p = ({stick}) + PROFILE.k_q * (measured.theta_dot_deg_s or measured.q_deg_s) }}
-print(flight_control.law_nose_guard(st, measured, {kmh}, PROFILE))
-""")
-    return int(lines[0])
-
-
-#: A 250 km/h break past its roll-in on the shipped profile, the one-way window open and the
-#: lever held, with nothing else asking it to move. `__STEP__` sets the condition under test;
-#: prints the lever before and after one step, the guard level, the window and the source bits.
-_S2_ONE_WAY = """
-local PROFILE = dofile("__PROFILE__").PROFILES["Mi-24P"]
-local measured = __MEASURED__
-measured.ias_mps, measured.v_t_mps, measured.lambda = 250.0 / 3.6, 250.0 / 3.6, 1.0
-measured.theta_dot_deg_s = 0.0
-local st = flight_control.law_init_at_take(
-    measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.37 }, nil, PROFILE)
-st = flight_control.law_apply_goal(st, { heading_deg = 120.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-for i = 1, 40 do st = flight_control.law_update(st, 0.05, measured, LIMITS, PROFILE) end
-st.t_p = 0.0
-__STEP__
-local n = flight_control.law_update(st, 0.05, measured, LIMITS, PROFILE)
-print((n.u_c - st.u_c) / 0.05, n.dbg_nose_guard, tostring(n.dbg_one_way), n.dbg_shortfall_src)
-"""
-
-
-class TestBlB150Stage2NoseGuard:
-    """BL-B150 Stage 2b (`plans/flight-lift-vector/plan.md`, "The nose comes first"): the lever
-    gives way to the nose, rank 1. Petrobrain is a hobby add-on for the DCS World video game; the
-    law under test flies the simulated Mi-24P."""
-
-    @pytest.mark.parametrize(
-        ("rate", "stick", "level"),
-        [
-            (0.0, 0.0, 0),
-            (9.9, 0.0, 0),
-            (10.1, 0.0, 1),
-            (12.9, 0.0, 1),
-            (13.1, 0.0, 2),
-            (0.0, -0.49, 0),
-            (0.0, -0.51, 1),
-            (0.0, -0.79, 1),
-            (0.0, -0.81, 2),
-            (0.0, 1.0, 0),  # aft stick is not the guard's business
-            (-30.0, 0.0, 0),  # nor is a falling nose
-            (12.0, -0.85, 2),
-            (15.0, -0.6, 2),
-        ],
-    )
-    def test_the_table(self, rate: float, stick: float, level: int) -> None:
-        assert _s2_guard(250.0, rate, stick=stick) == level
-
-    def test_silent_below_150(self) -> None:
-        assert _s2_guard(149.9, 25.0, stick=-1.0) == 0
-        assert _s2_guard(150.0, 25.0) == 2
-        rows = _s1_lever_step(
-            149.0, steps=8, each="measured.theta_dot_deg_s = i >= 4 and 25.0 or 0.0"
-        )
-        assert min(row[3] for row in rows) > 0.0
-        assert all(row[5] == 0 for row in rows)
-
-    @pytest.mark.parametrize("q", [9.0, 20.0])
-    def test_a_steady_banked_turn_does_not_trip_it(self, q: float) -> None:
-        """50 deg of bank, the body rate 9 deg/s (and more), the nose not moving against the
-        horizon."""
-        assert _s2_guard(250.0, 0.0, q=q, bank=50.0) == 0
-        # The body rate does not stand in for a missing Euler rate either.
-        assert _s2_guard(250.0, "nil", q=q, bank=50.0) == 0
-
-    @pytest.mark.parametrize("bad", ["0/0", "1/0", "-1/0", "nil"])
-    def test_a_non_finite_rate_or_speed_is_guard_off(self, bad: str) -> None:
-        assert _s2_guard(250.0, bad, stick=-0.9) == 0
-        assert _s2_guard(bad, 25.0, stick=-0.9) == 0
-
-    @pytest.mark.parametrize("bad", ["0/0", "1/0", "-1/0"])
-    def test_a_non_finite_stick_is_not_a_forward_stick(self, bad: str) -> None:
-        assert _s2_guard(250.0, 0.0, stick=bad) == 0
-        assert _s2_guard(250.0, 12.0, stick=bad) == 1
-
-    @pytest.mark.parametrize("bad", ["0/0", "1/0", "-1/0", "nil"])
-    def test_a_non_finite_constant_is_never_reached(self, bad: str) -> None:
-        everything = "; ".join(
-            f"PROFILE.nose_guard_{name} = {bad}"
-            for name in (
-                "rate_hold_deg_s",
-                "rate_ease_deg_s",
-                "stick_hold",
-                "stick_ease",
-            )
-        )
-        assert _s2_guard(250.0, 40.0, stick=-1.0, extra=everything) == 0
-        speed = f"PROFILE.nose_guard_min_kmh = {bad}"
-        assert _s2_guard(250.0, 40.0, stick=-1.0, extra=speed) == 0
-
-    def test_a_stick_threshold_of_one_turns_that_clause_off(self) -> None:
-        """The stick is read as written, so never past -1."""
-        extra = "PROFILE.nose_guard_stick_hold, PROFILE.nose_guard_stick_ease = 1, 1"
-        assert _s2_guard(250.0, 0.0, stick=-3.0, extra=extra) == 0
-
-    def test_a_raise_stops_while_the_nose_rises_at_12(self) -> None:
-        """In the middle of a raise at 240 km/h the nose starts up at 12 deg/s: the lever does not
-        rise on that step or after, though a raise was still owed to it."""
-        rows = _s1_lever_step(
-            240.0, steps=12, each="measured.theta_dot_deg_s = i >= 7 and 12.0 or 0.0"
-        )
-        assert rows[5][3] > 0.1
-        for row in rows[6:]:
-            assert row[3] <= 0.0, row
-        # Asked for on the first of them (the calibration's 1.0 /s), and counted as a shortfall.
-        assert int(rows[6][5]) == 16
-        assert rows[6][4] > 0.5
-        # Counterfactual: with the guard off the lever goes on up.
-        free = _s1_lever_step(
-            240.0,
-            steps=12,
-            each="measured.theta_dot_deg_s = i >= 7 and 12.0 or 0.0",
-            extra="PROFILE.nose_guard_min_kmh = 10000.0",
-        )
-        assert free[-1][2] > rows[-1][2] + 0.05
-
-    @pytest.mark.parametrize(
-        "each",
-        [
-            "measured.theta_dot_deg_s = i >= 7 and 15.0 or 0.0",
-            "measured.theta_dot_deg_s = 0.0; if i >= 7 then on.t_p, off.t_p = -0.85, -0.85 end",
-        ],
-    )
-    def test_the_lever_eases_at_0_3(self, each: str) -> None:
-        rows = _s1_lever_step(240.0, steps=12, each=each)
-        assert rows[5][3] > 0.1
-        for row in rows[6:]:
-            assert abs(row[3] + 0.3) < 1e-9, row
-            assert int(row[5]) == 16
-
-    def test_it_never_slows_a_lowering(self) -> None:
-        """A lowering already faster than the ease keeps its rate, and is no shortfall."""
-        each = "measured.theta_dot_deg_s = 15.0"
-        rows = _s1_lever_step(240.0, "down", uc0=0.3, steps=8, each=each)
-        assert abs(min(row[3] for row in rows[:6]) + 0.8) < 1e-9
-        assert all(row[5] == 0 and row[4] == 0.0 for row in rows[:6])
-
-    def test_the_rpm_ease_still_rules_when_it_is_faster(self) -> None:
-        rows = _s1_lever_step(
-            240.0,
-            steps=6,
-            extra="PROFILE.collective_ease_rate_near_rpm_warning = -0.6",
-            each="measured.theta_dot_deg_s = 15.0; measured.rotor_rpm_pct = 85.0",
-        )
-        assert all(abs(row[3] + 0.6) < 1e-9 for row in rows)
-        assert all(int(row[5]) == 1 for row in rows)
-
-    @pytest.mark.parametrize("bad", ["0", "-0.3", "0/0", "1/0", "nil"])
-    def test_an_ease_rate_that_makes_no_sense_only_holds(self, bad: str) -> None:
-        rows = _s1_lever_step(
-            240.0,
-            steps=6,
-            extra=f"PROFILE.nose_guard_ease_rate_per_s = {bad}",
-            each="measured.theta_dot_deg_s = 15.0",
-        )
-        assert all(row[3] == 0.0 for row in rows)
-
-    def _one_way(self, step: str) -> tuple[float, int, str, int]:
-        lines = _run(
-            _S2_ONE_WAY.replace("__PROFILE__", str(_FLIGHT_PROFILE_LUA))
-            .replace("__MEASURED__", _measured(h_m=600.0, asl_m=600.0))
-            .replace("__STEP__", step)
-        )
-        rate, level, window, src = lines[0].split()
-        return float(rate), int(level), window, int(src)
-
-    @pytest.mark.parametrize(
-        "step", ["measured.theta_dot_deg_s = 15.0", "st.t_p = -0.95"]
-    )
-    def test_it_lowers_through_the_one_way_window(self, step: str) -> None:
-        rate, level, window, src = self._one_way(step)
-        assert (level, window) == (2, "true")
-        assert abs(rate + 0.3) < 1e-9
-        assert src == 16
-
-    def test_the_one_way_window_holds_without_it(self) -> None:
-        rate, level, window, _ = self._one_way("")
-        assert (level, window) == (0, "true")
-        assert rate >= 0.0
-
-    def test_the_shortfall_reaches_the_bank_ease(self) -> None:
-        """A heading change at 240 km/h with a climb asked for: while the guard holds the lever
-        the bank target gives (the ordinary chain), and does not with the guard off."""
-        body = f"""
-local measured = {_measured(h_m=300.0, asl_m=300.0, ias_mps=240.0 / 3.6, v_t_mps=240.0 / 3.6)}
-measured.lambda = 1.0
-measured.theta_dot_deg_s = 0.0
-local function run(off)
-    local PROFILE = dofile("{_FLIGHT_PROFILE_LUA}").PROFILES["Mi-24P"]
-    if off then PROFILE.nose_guard_min_kmh = 10000.0 end
-    local st = flight_control.law_init_at_take(
-        measured, LIMITS, {{ pitch = 0, roll = 0, pedals = 0, collective = 0.2 }}, nil, PROFILE)
-    st = flight_control.law_apply_goal(st, {{ heading_deg = 90.0 }}, LIMITS, PROFILE)
-    for i = 1, 60 do
-        measured.theta_dot_deg_s = 0.0
-        st = flight_control.law_update(st, 0.05, measured, LIMITS, PROFILE)
-    end
-    measured.theta_dot_deg_s = 15.0
-    return flight_control.law_update(st, 0.05, measured, LIMITS, PROFILE)
-end
-local on, off = run(false), run(true)
-print(math.abs(on.phi_d), math.abs(off.phi_d), on.dbg_shortfall, off.dbg_shortfall, on.dbg_nose_guard)
-"""
-        bank_on, bank_off, short_on, short_off, level = (
-            float(x) for x in _run(body)[0].split()
-        )
-        assert level == 2
-        assert short_on > 0.05 and short_off == 0.0
-        assert bank_off > 5.0
-        assert bank_on < bank_off - 1.0

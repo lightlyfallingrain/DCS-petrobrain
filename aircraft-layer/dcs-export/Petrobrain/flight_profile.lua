@@ -550,41 +550,6 @@ M.PROFILES["Mi-24P"] = {
     k_phi = 0.03,
     k_phi_i = 0.015,
     k_p = 0.01,
-    -- The stick never asks the nose to RISE faster than this, deg/s
-    -- (BL-B150 Stage 2, `plans/flight-lift-vector/plan.md`; U56, all
-    -- flight): `nose_up_rate_max_deg_s` at `_full_kmh` IAS and above,
-    -- `_slow_deg_s` at `_slow_kmh` and below, linear between. It clamps the
-    -- positive nose error the proportional term sees, at rate * k_q /
-    -- k_theta (2 deg at 6, 10 deg at 30); nose-down authority and the rate
-    -- term are untouched. 6 is a first cut: every calm raise of
-    -- `debug-2026-12-03-fast-break.md` section 2 peaked at 9 deg/s or less,
-    -- every upset at 13 or more, and a held aft step at 250 km/h diverges
-    -- (`reference-flight-2026-12-03.md`). 30 is the plan's slow-speed
-    -- figure: it binds only past 10 deg of nose error. Too low makes a
-    -- wanted pull-out slow (6 deg/s is 2.5 s from -20 deg of nose to the
-    -- -5 of fast level flight). Range 4-15 fast, 15-60 slow; 1e9 both = off.
-    nose_up_rate_max_deg_s = 6.0,
-    nose_up_rate_max_slow_deg_s = 30.0,
-    nose_up_rate_max_full_kmh = 200.0,
-    nose_up_rate_max_slow_kmh = 100.0,
-    -- The nose guard (BL-B150 Stage 2): the lever may not rise while the
-    -- nose rises faster than `_rate_hold_`, deg/s against the horizon, or the
-    -- stick is further forward than `_stick_hold`; it eases down at
-    -- `_ease_rate_per_s` past `_rate_ease_` or `_stick_ease`. At
-    -- `_min_kmh` IAS and above. 10 and 13 deg/s are measured
-    -- (`debug-2026-12-03-fast-break.md` section 2: calm raises peaked at 9
-    -- or less, upsets at 13 or more). 0.5 is the pilot's own stick against
-    -- a full raise at 201-211 km/h, calm law raises needed 0.3 or less; 0.8,
-    -- 150 km/h and 0.3 /s (the RPM ease's rate) are first cuts. Set low it
-    -- holds the lever in ordinary flight, and an arrest near the ground takes
-    -- longer. Range 8-20 deg/s, 0.3-1.0 stick (1.0 or more = that clause
-    -- off), 0.1-0.8 /s (0 = hold only); `_min_kmh` 10000 = off.
-    nose_guard_rate_hold_deg_s = 10.0,
-    nose_guard_rate_ease_deg_s = 13.0,
-    nose_guard_stick_hold = 0.5,
-    nose_guard_stick_ease = 0.8,
-    nose_guard_ease_rate_per_s = 0.3,
-    nose_guard_min_kmh = 150.0,
 
     -- ---- LV-1 (section F, "Pedals: fly the slip ball, always"): one
     -- integrator, one target, the ball's own centre -- never a heading
