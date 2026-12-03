@@ -7546,6 +7546,9 @@ that height (top 137-155 m). It also found U50's accepted 67.5 m does not reprod
 
 ## BL-B150 — fast breaks: pitch-up at speed (2026-12-03)
 
+> **Stages 2–6 WITHDRAWN 2026-12-03; Stage 1 stays (merged).** Replaced by "BL-B150 — simple break
+> (2026-12-03)" at the end of this file. U60 is closed unanswered (its subject is withdrawn).
+
 Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
 game. The Mi-24P, its controls and its flight law are simulated; nothing here touches real hardware.
 
@@ -7845,6 +7848,10 @@ Re-fly rows GC finding 6 names, plus the new ones:
 
 ### Stage 2 — The nose comes first (rank 1; shapes D and E; FB1)
 
+> **WITHDRAWN 2026-12-03** (user: *"Let's simplify and build break as a level turn with 40 deg bank and
+> acceleration to 200 km/h."*). Not built further; text kept for the record. See "BL-B150 — simple break
+> (2026-12-03)" at the end of this file.
+
 Root `CLAUDE.md`: aircraft limits and controllability rank above any protective need. Two bounds,
 both in all flight, both silent in every flight that passed so far.
 
@@ -7910,6 +7917,10 @@ so the two cannot be told apart as causes (EN).
 lights is the expected result.
 
 ### Stage 2 (a) amended (2026-12-03, after the build)
+
+> **WITHDRAWN 2026-12-03** (user: *"Let's simplify and build break as a level turn with 40 deg bank and
+> acceleration to 200 km/h."*). Not built further; text kept for the record. See "BL-B150 — simple break
+> (2026-12-03)" at the end of this file.
 
 Design only. Input: `implementation-bl-b150-s2.md` ("Where the plan was wrong", items 1–5), the
 built law at `232ce600`, and the flown traces (`logs-2026-11-30/s12a`, `logs-2026-12-01/s14a–c`,
@@ -8090,6 +8101,10 @@ is 0.
   state, not a flying configuration; said here so it is not a surprise in a test.
 
 ### Stage 3 — The break itself (FB1–FB8, FB13, FB14; shapes A, B, F; GC findings 2, 3, 4, 5, 7)
+
+> **WITHDRAWN 2026-12-03** (user: *"Let's simplify and build break as a level turn with 40 deg bank and
+> acceleration to 200 km/h."*). Not built further; text kept for the record. See "BL-B150 — simple break
+> (2026-12-03)" at the end of this file.
 
 Kept as built: the roll-in to 40° (peaks of 48–56° accepted), the lever lowered at roll-in by
 speed and held (`break_entry_u_c`, `s_turn`; its size at 230 km/h and above is changed, 3.2a), the
@@ -8396,6 +8411,10 @@ nothing above it is sought**:
 
 ### Stage 4 — The ground ahead, along the turn (FB5)
 
+> **WITHDRAWN 2026-12-03** (user: *"Let's simplify and build break as a level turn with 40 deg bank and
+> acceleration to 200 km/h."*). Not built further; text kept for the record. See "BL-B150 — simple break
+> (2026-12-03)" at the end of this file.
+
 `compose_terrain_grid` gains the turn rate and ground speed (from two consecutive ownship samples;
 body-layer already has both). The five rows are placed along the arc he will fly at that rate,
 over the shorter of 1 km and 80° of turn, each row with its three columns across the local track.
@@ -8412,6 +8431,10 @@ well off the nose is not treated as closer than it is.
   150 km/h with 40°; non-finite input.
 
 ### Stage 5 — After the break, and 280 everywhere (FB8–FB11, FB15; GC finding 1)
+
+> **WITHDRAWN 2026-12-03** (user: *"Let's simplify and build break as a level turn with 40 deg bank and
+> acceleration to 200 km/h."*). Not built further; text kept for the record. See "BL-B150 — simple break
+> (2026-12-03)" at the end of this file.
 
 - **He holds the speed he has.** On the step the break ends, where U51 already writes the height:
   speed goal = the measured speed, at most 280. User: *"hold whatever we end up, I can always
@@ -8474,6 +8497,10 @@ command; deceleration above the cap is at most 0.3; a body-layer test that a spe
 write-back starts from the new `fd_ias`.
 
 ### Stage 6 — The lever and roll (EN "Measure before building")
+
+> **WITHDRAWN 2026-12-03** (user: *"Let's simplify and build break as a level turn with 40 deg bank and
+> acceleration to 200 km/h."*). Not built further; text kept for the record. See "BL-B150 — simple break
+> (2026-12-03)" at the end of this file.
 
 RF: a raise rolls left, nothing at first, −12 to −13 °/s per 1.0 after 3 s, the same from 50 to 300
 km/h; roll stick gives 60–80 °/s per 1.0. So about 0.18 of right roll stick per 1.0 of lever, late.
@@ -8783,4 +8810,398 @@ question (explore notes, "Step back").
 Stated, not asked: the lever lag also delays a raise against real ground by about 0.4 s (rank 1
 over rank 2); the guard can lengthen an arrest when the nose is already running; Stage 6 can be
 dropped.
+
+---
+
+## BL-B150 — simple break (2026-12-03)
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
+game. The Mi-24P, its controls and its flight law are simulated; nothing here touches real hardware.
+
+Plan only, mostly removal. Branch `fix/bl-b150-fast-break`, read at `3835b2e5` (line numbers below
+are that tip's). Replaces Stages 2–6 of the section above; Stage 1 (the countered collective) stays.
+The specification is the user's words (`docs/acceptance/2026-12-03-sortie-feedback.md`, "Step back"
+and "Simple break, and what the law must be"):
+
+> Let's simplify and build break as a level turn with 40 deg bank and acceleration to 200 km/h. If
+> not able to maintain, bank gives first. This simple version now, refine later.
+
+> A break is not really a different rule set, it's just a faster turn with acceleration when needed.
+
+Word choice from here on: **collective**, not "lever". Control units are −1..+1 as logged (full
+collective travel is 2.0).
+
+### Goal
+
+A break is three ordinary goals set at once (heading ±90° or 180°, height = the height he has,
+speed = at least 200 km/h) flown by the ordinary law, with one difference: the turn may use 40° of
+bank and rolls in faster. Everything else that was break-only is removed.
+
+### Value against effort (step 1a)
+
+Proportionate: about 11 branch sites, 4 state fields, 7 profile constants, 1 wire limit and about
+25 tests go; about 25 lines come in. No new rule, no new limiter. The larger law change is
+`[[BL-B154]]` and is not designed here.
+
+### Design Overview (diagram)
+
+```mermaid
+flowchart LR
+    CMD["'break turn left/right', 'break away'"] --> G["three ordinary goals, set once at entry"]
+    G --> H["heading: +-90 or 180 deg"]
+    G --> A["height: the height he has now (level)"]
+    G --> S["speed: 200 km/h if his goal is lower, else unchanged"]
+    H --> BRK["break-only, kept: bank up to 40 deg, faster roll-in"]
+    BRK --> LAW["the ordinary law"]
+    A --> LAW
+    S --> LAW
+    LAW --> SHORT{"collective cannot rise as asked?"}
+    SHORT -- "yes: bank eases first" --> LAW
+    SHORT -- no --> OUT["stick, collective, pedals"]
+    PROT["floor, terrain, aircraft limits: unchanged, the ordinary ones"] --> LAW
+```
+
+### 1. What a break is made of
+
+| part | value | where it comes from |
+|---|---|---|
+| heading | current ±90°, or −180° (break away) | body-layer, unchanged (`axes_break_turn` / `axes_break_away`) |
+| bank | up to 40° (`break_max_bank_deg`); the target rides a few degrees over it, as every turn's does | kept |
+| roll-in | `break_omega_heading` 1.0, full turn rate reached in `t_roll` = 2.0 s | kept: the ordinary shaper (0.3) peaks at about 10 °/s for 90° and never reaches the 40° rate at 150 km/h (11.3 °/s) |
+| height | goal = the height he has when the break is applied, AGL, never under the floor already in force | new, Lua side (below) |
+| speed | goal = 200 km/h if his goal is lower; a goal of 200 or more is left alone | new, Lua side; `break_speed_goal_kmh = 200` in `flight_profile.lua` |
+| vertical, speed, pitch, collective, pedals | the ordinary law | removal |
+
+**Where the height and speed are filled in: Lua, not body-layer.** The route body-layer → Lua takes
+1–3 s; a height measured in body-layer would be a stale control value (architect memory
+`relay-facts-not-control-quantities-across-latency`). So:
+
+- New pure helper `law_break_goal(state, goal, limits, profile)` in `flight_control.lua`, called
+  from `apply_desired_changes_to_law` only, when the goal carries `turn_rate_deg_s`. It returns the
+  goal with two parts added, each only if the message did not carry that part itself:
+  - `alt_m = max(height reference in AGL, floor in force)`, `alt_ref = "agl"`. The height reference
+    is the same `h_ref_agl` expression `law_apply_goal` already computes (move it to a shared local
+    function). **Floor in force** = `min(limits.floor_agl_m, state.alt_goal_m)` for an AGL goal,
+    `limits.floor_agl_m` for a barometric one. The clamp is needed because the law derives its floor
+    as `min(50, AGL goal)`: without it a break called during a dip under the floor would lower the
+    floor. A break at a commanded 30 m stays at 30 m. Not finite: the part is left out and the
+    height goal stands.
+  - `ias_kmh = profile.break_speed_goal_kmh` when `state.speed_goal_mps × 3.6` is below it. Not
+    finite, or the constant missing or ≤ 0: left out.
+- `law_apply_goal` then runs unchanged on the three parts, through its ordinary height and speed
+  branches (so `climb_commanded`, `terrain_return` and FOLLOW move as for any command).
+- **One value for every reader:** on the same frame, `apply_desired_changes_to_law` writes the
+  added parts to the desired state (`flight_desired.write_internal`, which already takes `alt_m`,
+  `alt_ref`, `ias_kmh`) and sets `fc_applied_stamp_alt` / `_spd` to the stamps that write produced,
+  so they are not applied a second time. "Speed up", "descend 30", park and unpark then step from
+  what he flies. The unpark carry of a standing break (line 6179) calls `law_apply_goal` directly
+  and is not expanded: the desired state already holds the break's height and speed.
+- He says nothing new ("Breaking left." as today).
+
+**At the end.** The break ends as today: heading within 5°, `rate_override_deg_s` cleared, the
+desired state's turn rate cleared (write-back kept). **The three goals stand** (U62): he rolls out
+on the heading, at the entry height, and keeps accelerating to 200 if he is not there yet. The
+end-of-break height rewrite (`alt_goal_m = measured.h_m`, lines 4150–4162) is removed: in a level
+turn there is no "height reached" to adopt, and it was written to the law only, never to the
+desired state. A height or speed spoken during the break is an ordinary command and is flown at
+once, as in any turn (the withdrawn U57 held it to the roll-out).
+
+Stepped through the shaper as built (90°, bank on the cap; the toy plant's bank lag is not in it):
+
+| speed | turn rate at 40° | radius | full rate at | break ends (within 5°) | bank reference then |
+|---|---|---|---|---|---|
+| 150 | 11.3 °/s | 210 m | 2.0 s | 9.3 s | about 15° |
+| 200 | 8.5 °/s | 375 m | 2.0 s | 11.5 s | about 20° |
+| 250 | 6.8 °/s | 585 m | 2.0 s | 13.9 s | about 24° |
+| 280 | 6.1 °/s | 735 m | 2.0 s | 15.3 s | about 26° |
+
+A 100 → 200 acceleration at the ordinary 1 m/s² takes about 28 s, so a slow break ends long before
+200. That is why the speed goal has to stand for "acceleration to 200" to mean anything (U62).
+
+### 2. "If not able to maintain, bank gives first"
+
+I agree with the main loop's reading with one sharpening: "maintain" is the level turn, and the
+signal the law has for "cannot" is that **the collective cannot rise as asked** (it is on its stop,
+or a rank-1 guard holds it: rotor RPM, blade stall, engine spool). That is `shortfall` (line 3636).
+It fires before height is lost, which is the point.
+
+The existing ordinary chain already does it; no new rule:
+
+1. **Bank eases at once.** `phi_scale = 1 − k_phi_give × (shortfall − speed_give_capacity)`,
+   floored at `phi_ff_min_scale` (4.0, 0.05, 0.3: unchanged). At 40° the floor is about 12°. In a
+   break today this is multiplied by `(1 − break_release)`, which switches it off while there is
+   height to spend; that factor goes, so the ordinary ease acts.
+2. **Then the acceleration eases, only if he is actually sinking** (`law_power_balance` →
+   `accel_scale`; a level turn has `w_target` 0, so a sink counts as "climb not got").
+3. **Height gives last.** Nothing forces it; the floor and terrain protection are below it.
+
+Two things to say plainly:
+
+- **Between collective 0.8 and the stop the order is not strict.** The power share starts easing
+  the acceleration from `routine_power_soft_collective` (0.8) if he is sinking, while the bank ease
+  starts only at a shortage. Making it strict would take one more break-only site (no power share
+  in a break). Not done: the estimate below puts a 150 → 200 break at about 0.55, under the band.
+- **The ease is not latched.** `phi_scale` is recomputed every step, so the bank can come back
+  when the shortage ends. In the old break that return caused a second raise (the upset). Here the
+  bank returns into a law that is already holding height, not into a released sink, so the raise
+  it asks for is the routine one. Watched on the card, not designed around.
+
+### 3. Removal list
+
+`is_break` after this plan means only `state.rate_override_deg_s ~= nil`, and is read at **two**
+sites: the heading shaper's break branch (rate ceiling at 40°, `break_omega_heading`, roll-in
+acceleration; lines 1963–1983) and `law_bank_target_limit_deg` (the bank target bound, lines
+731–735, two calls at 3847). Both are what "40° of bank, faster" is.
+
+| goes (`flight_control.lua`) | lines | what replaces it |
+|---|---|---|
+| state `break_entry_h_m`, `break_entry_ias_kmh`, `break_entry_u_c`, `break_s_turn_peak` (set, carried, cleared) | 996–1005, 1030–1067, 1368–1376, 4138–4145 | nothing; `rate_override_deg_s` alone marks a break |
+| `break_floor`, and the height goal raised to it | 2081–2086 | the ordinary floor `f_eff` |
+| `break_release`, `s_h` | 2093–2133 | nothing |
+| break leaves HOLD (`exit_now`) and has no terrain rise rate | 2141, 2169 | the height goal set at entry already starts FOLLOW; ordinary terrain following |
+| `floor_for_arrest = break_floor` | 2248–2249 | the ordinary line (floor less the 5 % dip) |
+| `routine_vertical … and not is_break` | 2530 | a break is routine vertical flight: rate band, sink wall, routine collective floor, power share |
+| governor's break branch | 2660–2677 | the routine governor (`power_limited`) |
+| `a_u_d = (1 − break_release) × …` | 3213–3214 | the ordinary demand: he holds height in the turn |
+| `break_drop`, `s_turn`, `u_c_hold`, `w_hold`, the hold's lowering clamp | 3302–3378, `u_c_candidate` | `u_c_candidate = u_c_candidate_ordinary`; Stage 1's lowering bound (0.8 /s at 150 km/h and above) already covers the clamp |
+| `vff_gate … and not is_break` | 3440 | ordinary feed-forward |
+| one-way window | 3489–3495 | nothing: no hold to protect |
+| `effective_shortfall` | 3652–3655 | `shortfall` |
+| `speed_yields … or is_break` | 3695 | speed yields under floor/terrain protection only; routine power share otherwise |
+| `recovery_phi_scale` | 3739–3750 | the ordinary `phi_scale` (section 2) |
+| speed integral frozen in a break | 3827 | ordinary freeze rules |
+| `yaw_holding_heading … and not is_break` | 3977 | the `r_ref` test beside it, as at the end of any turn |
+| end-of-break height rewrite and FOLLOW reset | 4146–4162 | the goals set at entry stand |
+| `break_rate_ceiling` (heading shaper's second return) | 1871, 1983, 2032 | nothing (only `s_turn` read it) |
+| `is_break`, `break_release` in `law_altitude_shaper`'s return | 2778, 3071 | `local is_break = state.rate_override_deg_s ~= nil` in `law_update` |
+| trace fields `break_hold_w`, `u_c_hold`, `s_turn`, `s_h`, `one_way` and their `dbg_*` (also `dbg_break_drop`, `dbg_break_release`, `dbg_recovery_phi_scale`, `dbg_effective_shortfall`) | 1447, 5301, 5366 | nothing |
+| limit `break_max_height_loss_m` (default and bound) | 287, 333 | nothing |
+
+| goes (elsewhere) | what replaces it |
+|---|---|
+| `flight_profile.lua`: `break_height_give_band_m`, `break_recovery_lead_s`, `break_collective_drop_frac`, `break_drop_speed_scale_min`, `break_drop_speed_low_kmh`, `break_drop_speed_high_kmh`, `k_phi_recovery_ease` | nothing |
+| `aircraft-layer/src/api/server.py`: the `break_max_height_loss_m` bound (line 668) | nothing |
+| `body-layer/src/belief/flight_control.py`: `BREAK_MAX_HEIGHT_LOSS_M` and its entry in `flight_control_limits()` | nothing; `body-layer/config/defaults.toml` regenerated (check the rendered file) |
+
+**Stays, and why.** `break_max_bank_deg` 40 and `break_omega_heading` 1.0 (the break itself);
+`rate_override_deg_s`, the wire's `turn_rate_deg_s`, `BREAK_TURN_RATE_DEG_S` in the rule file and
+`desired.turn_style` (they mark the break and carry it across a park; the 40 °/s figure only binds
+below about 42 km/h, where the hover blend already rules); the settle clear and its write-back; the
+unpark carry. Constants shared with ordinary flight (`k_phi_give`, `speed_give_*`,
+`k_theta_speed_give`, `t_roll`) are untouched.
+
+**Constants (step 3a).** One new: `break_speed_goal_kmh = 200` (`flight_profile.lua`; source: the
+user's words, and 2026-11-30 *"200-250 km/h range is normal in combat flight"*; sane range 100–280;
+it changes behaviour, so it would be a tuning constant if it lived in body-layer). Grepped for an
+existing constant of the same unit and concept: `MAX_IAS_KMH` 280 (the cap; 200 is under it),
+`speed_give_floor_kmh` 100 (unrelated: the yield floor). None governs a break's speed.
+Non-finite: checked in `law_break_goal` with `law_is_finite`; treated as "part not present".
+
+### 4. Protections
+
+Unchanged and the ordinary ones: the floor (50 m, or the commanded height if lower, with its 5 %
+dip line), the terrain look-ahead, the sink wall, VRS caps, rotor RPM, blade stall, engine spool,
+the bank target bound, Stage 1's counter, lag and lowering bound. "Entry height minus 100 m" is no
+longer a protective line or anything else. Against real ground the ordinary protection eases the
+bank through the same `phi_scale` when the collective runs short.
+
+### 5. The risk at speed, plainly
+
+A level 40° turn needs 1.31 g. The break used to lower the collective at roll-in; now it raises
+it, at the speed where the upset was. Stage 1's counter meets that raise and **has not been
+confirmed in a turn above 200 km/h**.
+
+What the law asks for at 250 km/h, from the code:
+
+- **How it rises.** The load feed-forward is negligible (`k_lift_ff` 0.05 × 0.31 = 0.015). The
+  raise comes from the integrator, `k_collective` 0.08 × (wanted − measured vertical acceleration).
+  A 40° bank with no added lift is 2.3 m/s² short, so about **0.18 /s**; with a few m/s of sink and
+  a few metres of height error added by the feedback terms, about **0.3 /s** at most. Then Stage 1:
+  lagged 0.4 s, countered with 0.29 of stick per unit.
+- **How much.** Level trim at 250 is 0.34 (reference flights). Collective in a level bank was not
+  flown, so this is an estimate: about **+0.2 to +0.4**, ending near 0.55–0.75. (Power for 1.3 g at
+  250 is roughly +150–250 kW; a climb of 8 m/s at 200 costs 0.72 for about 670 kW. The user's own
+  250 left break went 0.37 → 0.55 while banked.) The 2026-12-01 traces hold no level banked flight
+  at speed to check it against.
+- **Against the upset.** Sortie 15's raises peaked at **1.1 /s** (0.35 → 0.96 in about 1.7 s) under
+  floor protection asking 5 m/s². The level turn asks a quarter of that rate and about half the
+  travel. The pilot's own raise at 285 km/h was 0.66 /s with the stick led forward, and the nose
+  stayed.
+- **What bounds it.** No constant bounds a raise rate as such. The routine vertical demand is
+  bounded (2 m/s² from 200 km/h, `a_u_d_up_max_g` overall), and the integrator gain turns that into
+  a rate. So: not violent by the numbers, but bounded by gain, not by a limit.
+
+Where it can still go wrong:
+
+- **Low and fast.** If the roll-in sink reaches the floor line, protection asks 5 m/s² and the
+  1.1 /s raise is back. That is the ordinary protection, unchanged by direction. The card flies
+  low breaks at 150 first and no low break at 250.
+- **280 and above.** Level flight already takes 0.9–1.0. The bank eases almost at once and the
+  break is little more than an ordinary turn. Correct by the user's rule, but not a break.
+- **The bank overshoots** (48–56° seen before, accepted): 1.5–1.8 g for a moment, so the ask is
+  briefly larger than the figures above.
+
+If the 250 row shows a nose kick or a sink at roll-in, the simplest change of shape is a slower
+roll-in for breaks: `break_omega_heading` 1.0 → about 0.6 (existing, break-only, one number). Not a
+limiter. Not done now, so that the card measures the plain version.
+
+### 6. Tests (`aircraft-layer/tests/`, real-Lua toy plant; fast set while working)
+
+The classification is by name and premise; the Implementer reads each before acting and reports
+any that turn out to belong in another row.
+
+**Go: their premise is withdrawn by the user** (height spent on purpose, the lowered and held
+collective, the release fraction, the break's own floor, sink-driven easing, the height adopted at
+the end): `TestBreakHeightFloor`, `TestLV2HeightGivesFirst`, `TestLV2BreakFloorIsBreakOnly`,
+`TestLV2ReworkReleaseCollectiveOffset`, `TestLV2ReworkSpeedScaledDrop`,
+`TestLV2ReworkBE7NoMarginFromEntry`, `TestLV2ReworkRecoveryBeforeTheFloor`,
+`TestLV2ReworkTerrainOverride`, `TestLv2ReworkRollOut`, `TestLv2ReworkBE6BankEase`,
+`TestLV2ReworkSinkSignalCorrection`, `TestFlyLikeThePilotBitIdenticalOutsideABreak`,
+`TestFlyLikeThePilotBreakSetAndHold`,
+`test_a_break_holds_its_dropped_collective_below_the_routine_floor`,
+`test_after_a_break_the_collective_goes_no_lower_and_the_arrest_completes`,
+`test_speed_integral_is_frozen_in_a_break`; in the s14 file
+`test_a_break_never_steps_the_collective_down_faster_than_a_lever_moves`,
+`test_floor_protection_in_a_break_from_a_real_sink_starts_level`,
+`test_a_break_that_needed_floor_protection_keeps_the_collective_to_its_end`,
+`test_in_a_break_w_tf_aims_at_zero`.
+
+**Rewritten** (same subject, new premise: a break is a level turn under the ordinary protections):
+
+| test | becomes |
+|---|---|
+| `TestLV2ReworkRealAircraftNeverCrossesTheFloor` (3) | one test: a break entered at 60 m at 150 and 200 km/h never crosses the ordinary floor line |
+| `test_a_break_near_the_floor_over_flat_ground_ends_inside_u52` | a break near the floor ends within 10 % of its entry height (U52's 85/95 m figure is withdrawn) |
+| `test_a_ridge_on_the_roll_out_of_a_break_near_the_floor` | terrain protection in a 40° turn acts as in an ordinary turn |
+| `test_u48_the_line_is_under_the_floor_outside_a_break_only` | the dip line is the same in a break |
+| `test_new_goal_break_and_floor_binding_force_follow_in_the_same_step` | the break case goes through its height goal |
+| `test_gate_excludes_break_and_capped_or_floored_collective` | the break clause dropped |
+| `TestRateOverrideClearing.test_heading_goal_with_a_rate_sets_both_fields` | one field |
+| `TestLV2ReworkBankAndLiftLength` | lift length near sec 40° at any height |
+| `TestBlB147SplitIsBehaviourPreserving`, trace-label lists, hand profiles | golden lines of break steps re-recorded; **every non-break line must be byte-identical** (say which changed in the commit message) |
+
+**Kept as they are** (must stay green): `TestBreakTurnChannel`, `TestLV2BreakBankRateCap`,
+`TestLV2BreakShaperBandwidth`, `test_bank_target_in_a_break_is_clamped_to_the_break_bank`,
+`test_not_suppressed_during_a_break_u5_reverted`, `TestUnparkCarriesAStandingBreak`,
+`TestLv2ReworkAntiWindupCombinedOutput`, the other two `TestRateOverrideClearing`, all of body-layer's
+break tests except the limit's.
+
+**New, few:**
+
+1. **Off-break is bit-identical.** Stage 1's method: every state field at `%.17g` over its five
+   non-break scenarios, recorded on `3835b2e5` and compared after. A break scenario must differ.
+2. **Level.** 90° left and right at 150, 200, 250: height stays within 10 % of entry (expect a few
+   metres), bank reference reaches the 40° rate, the collective is not lowered at roll-in, the
+   mirror holds. Coupled plant at 250.
+3. **The raise at 250 is the routine one.** Peak collective rate in test 2 at 250 stays under
+   0.6 /s (the pilot's own hand raise; expect about 0.3). The figure found goes in
+   `implementation.md`. A pin, not a limiter.
+4. **Bank gives first.** Collective authority cut in the plant: the bank eases on the first
+   shortage step, before the height error passes 10 %; the allowed acceleration is unchanged until
+   he sinks; height recovers.
+5. **The three goals.** `law_break_goal`: from a climb the height goal is the reference height and
+   the reference does not step; under the floor in force it is the floor; a goal of 150 becomes
+   200, 250 stays 250; non-finite inputs leave the part out; parts carried by the message are not
+   overwritten. Through `run_active_frame`: the desired state holds the same height and speed on
+   that frame and they are not applied a second time; a speed spoken mid-break is flown at once; an
+   unpark with a standing break is not re-levelled.
+6. **After.** The goals stand at the end; no state field named `break_*` exists; the trace line has
+   none of the removed labels.
+7. body-layer: `flight_control_limits()` no longer carries `break_max_height_loss_m`.
+
+### 7. The card (branch `main` after merge; air start; write-up only, not published)
+
+In order. Take the controls at once if the nose rises by itself or he sinks hard. Bring back the
+flight trace and the debug log.
+
+| row | set up | say | expect |
+|---|---|---|---|
+| 1 | 150 km/h, 300 m, level | "break turn left", then right | about 40° of bank, height within 30 m, 90° in about 10 s, speed rising toward 200 during and after |
+| 2 | 200 km/h, 300 m | left, then right | as row 1, about 12 s, speed stays 200 |
+| 3 | 150 km/h, climbing 200 → 500 m | break either way mid-climb | he stops climbing and turns level within about 20 m of where the break was called; stays there after |
+| 4 | 150 km/h, 80 m | left, then right | level, never under 50 m, no sudden collective |
+| 5 | 200 km/h, 80 m | either way | as row 4 |
+| 6 | 250 km/h, 300 m or more | left, then right | level turn, about 14 s, the collective comes up smoothly (about a quarter of its travel at most), the nose stays down, speed stays near 250 |
+| 7 | any break at 200 | during it: "speed 250" or "altitude 400" | he starts for it at once, still turning |
+| 8 | after any break | nothing | holds the new heading, the entry height, and 200 or his own faster speed |
+
+Not on the card: a low break at 250, and 280 and above.
+
+### Co-moving Fields
+
+Built by grep of every site that writes `rate_override_deg_s`, `alt_goal_m`, `speed_goal_mps` and
+the desired state's stamps. One field is written from outside (the break command) and cleared from
+inside (the settle).
+
+| Field | Written by | Transition | Must hold true after |
+|---|---|---|---|
+| `fc_law.rate_override_deg_s` | external (goal), internal (settle) | break applied (`apply_desired_changes_to_law`) | set; `alt_goal_m` = entry height (≥ floor in force), `alt_goal_ref` "agl", `speed_goal_mps` ≥ 200 km/h, all on the same frame |
+| `desired.alt_m` / `alt_ref` / `ias_kmh` and `fc_applied_stamp_alt` / `_spd` | internal (`write_internal`) | break applied | equal to the law's goals; applied stamps equal the desired stamps, so the next frame applies nothing |
+| `fc_law.rate_override_deg_s`, `desired.turn_rate_deg_s`, `desired.turn_style` | internal | heading in band (line 4136, write-back 6294) | all cleared together; height and speed goals untouched |
+| same | external | ordinary heading or turn command (lines 995, 1029) | cleared; height and speed goals untouched |
+| same | internal | take (`law_init_at_take`, line 1367) | nil; then the unpark carry (6179) may set it again from the desired state, with no height or speed write |
+| removed fields | n/a | every site in section 3 | `grep 'break_entry_\|break_s_turn_peak\|break_release\|break_floor'` over the two Lua files returns nothing |
+
+### Affected Modules / Files
+
+- `aircraft-layer/dcs-export/Petrobrain/flight_control.lua` — the removals, `law_break_goal`, the
+  write-back.
+- `aircraft-layer/dcs-export/Petrobrain/flight_profile.lua` — seven constants out, one in.
+- `aircraft-layer/src/api/server.py` — one bound out.
+- `aircraft-layer/tests/test_flight_control_law.py`, `…_law_s14_2026_12_01.py`,
+  `test_flight_control_lua.py` — section 6.
+- `body-layer/src/belief/flight_control.py`, `body-layer/config/defaults.toml`, its test — the
+  limit out.
+- `aircraft-layer/CLAUDE.md` (the `flight_control` paragraph), `body-layer/ROADMAP/BL-B150.md`.
+- Not changed: `flight_desired.lua`, the wire shape, the rule file, speech, mode 2,
+  `crew_console.py`.
+
+### Implementation Plan
+
+One batch, so one performance and one security pass after stage 3.
+
+1. Record the off-break digest on `3835b2e5` (test 1). Remove everything in section 3; the two
+   `is_break` sites remain. Delete the "go" tests. Suite green except the listed rewrites.
+2. `law_break_goal`, the write-back and stamp sync, `break_speed_goal_kmh`. New tests 2–6, the
+   rewrites, body-layer's limit.
+3. Re-measure the Lua local counts (`luac5.1`; `law_update` was 162/200 after Stage 1 and should
+   fall). Docs. Card rows from section 7.
+
+### Risks & Unknowns
+
+- Section 5: the raise in a turn above 200 km/h is unflown.
+- The toy plant is a sanity model. "Height within a few metres" is its figure, not DCS's.
+- An existing user config or an older body-layer that still sends `break_max_height_loss_m`: check
+  what the limits parser and the tuning loader do with an unknown key, and say so in
+  `implementation.md` (both sides deploy together, so this is a check, not a design).
+- A break from a hover now starts a departure to 200 km/h (the rate is already blended to a pedal
+  turn there). Ordinary acceleration, sane values; said here so it is not a surprise.
+- A barometric height goal becomes an AGL one at a break. Only AGL is commanded today.
+- The earlier break answers this replaces "for now": one third of entry height, the 100 m
+  clearance, the 30° eased bank, the lowered collective, −25° nose, U57. They can come back as
+  refinements, each as an input to the law (`[[BL-B154]]`), not as a branch.
+- The 2026-12-03 goal check (`alignment.md`, FB1–FB15) was written for the withdrawn design. The
+  plan check should trace this section to the user's two quoted messages instead.
+
+### Second-order effect
+
+Makes `[[BL-B154]]` easier: the law then has one path for vertical, speed, shortage and
+protection, with no break state for any of them to consult, so the rule inventory it starts from is
+shorter by the tables in section 3, and a break is already expressed the way that item wants
+everything expressed, as required changes in heading, height and speed.
+
+### Decisions Requiring User Input
+
+- **U62: After a break, do the three goals set at entry stand?** He rolls out on the new heading,
+  at the height he had when you called it, and holds 200 km/h (or your own faster speed), still
+  accelerating to 200 after the turn if he is not there. — recommend: **yes**; why: it is the
+  ordinary law with no end-of-break rule, and "acceleration to 200" otherwise stops when the turn
+  does (a 90° break at 100 km/h is over in 7 s, 200 takes 28 s). It replaces two earlier answers
+  given for the old break: *"hold whatever we end up, I can always command a new speed"* (speed)
+  and holding the height the break ended at. The build assumes yes; the other answer is a small
+  addition at the break's end.
+
+Stated, not asked: a height or speed spoken during a break is flown at once; between collective
+0.8 and its stop the acceleration can ease before the bank does (section 2); a break from a hover
+departs to 200 km/h; U60 is closed with the stage it belonged to.
 
