@@ -46,3 +46,9 @@ checkout and git-ignored: `body-layer/logs/telemetry-axis-and-breaks/<speed>kmh/
 - Per-axis data: each even minute, −5 s to +20 s.
 - Unusual-attitude recovery (up to about +30 s): separated and left out; out of Petrobrain's scope.
 - +30 s to +55 s: the pilot flying, usable, but the climbs are steeper than the pilot's normal.
+
+## Follow-up answers, verbatim (2026-12-03; 3 is the adjustable pedal stops)
+
+> 1 - when I fly breaks, it's largely by feel and looking outside. There's no definite numbers to go by. On thing I noticed myself is that in slow speed breaks, I always accelerated to 200+ km/h. That is intentional in my flying, I had not thought of that before. For the altitude loss, let's say one third of AGL altitude at start of break is acceptable.
+> 3 - they were off.
+> 2 - the axis effects are pretty much the same in banks and climb/descend, just affects the transtaled coordinate frame. What more data do you need?

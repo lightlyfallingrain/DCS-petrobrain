@@ -138,5 +138,6 @@ Level at 280-290 takes 0.9-1.0 collective and leaves about nothing to raise.
 6. Rolling adds pitch and aft stick adds roll, but these are small next to the collective terms. The
    pedal-to-roll reversal means a fixed-sign term there would be wrong.
 
-Open, with the user: is height loss in these breaks the reference; are the countered raise at 250 and the
-collective steps in banks, climbs and descents (card blocks 3 and 5) still wanted.
+Answered by the user the same day: `explore-notes.md`, "After the reference flights" (one third of AGL
+height at entry; slow breaks accelerate to 200+; axis effects the same in banks and climbs; no more
+hand-flown data needed).

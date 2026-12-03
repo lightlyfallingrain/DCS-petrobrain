@@ -982,6 +982,37 @@ What this settles:
   on `chore/ref-flight-telemetry` (with the logging it needs: speed, height, body rates in mode off).
 - "Fast bank" is read as the fast break turn (main-loop assumption).
 
+### After the reference flights (user, verbatim, 2026-12-03)
+
+Asked: (1) the breaks lost 160-270 m against 100-150 m accepted, was that height to spare; (2) card
+blocks 3 and 5 were not flown, can planning start without them; (3) were the pedal stops off.
+
+> 1 - when I fly breaks, it's largely by feel and looking outside. There's no definite numbers to go by. On thing I noticed myself is that in slow speed breaks, I always accelerated to 200+ km/h. That is intentional in my flying, I had not thought of that before. For the altitude loss, let's say one third of AGL altitude at start of break is acceptable.
+> 3 - they were off.
+> 2 - the axis effects are pretty much the same in banks and climb/descend, just affects the transtaled coordinate frame. What more data do you need?
+
+What this settles:
+- **Height loss in a break: one third of the AGL height at its start.** Replaces 100-150 m as the gentle
+  limit. The firm 100 m AGL clearance stands (not reopened); the two meet at 150 m AGL at entry, below
+  which the 100 m clearance is the tighter one. Assumption: measured to the lowest point, pull-out
+  included. The user's twelve breaks lost 27-58 % that way, ten of them over a third; to the rollout
+  18-45 %.
+- **A slow break accelerates to 200+ km/h.** Intentional. In the logs: from about 100 and 150 km/h the
+  four breaks peaked at 202, 221, 240, 229 km/h; the two from about 70 km/h reached 163 and 195. It is
+  bought with height (nose 20-35 degrees down, 46 in the discarded 150 left), not with a large raise.
+  This reverses, below 200, the recorded "speed stays near entry" (BE2) and "same at every entry speed"
+  (BE9). For the goal check.
+- **The axis effects are taken as body-frame effects, the same in banks, climbs and descents.** Speed is
+  what sizes them. Block 5 is not needed.
+- **No more hand-flown data before the plan.** Block 3 (countered raise) is dropped as a precondition:
+  the first build's own flight shows it. Pedal stops were off.
+
+Main-loop check of the body-frame claim, from the logs: at 200 km/h a model fitted on the level steps
+predicts the banked roll acceleration (correlation 0.83) and yaw (0.81) in shape, with collective to yaw
+-16 (level) against -20 (banked) and collective to pitch +5.8 against +4.4. Not conclusive: its fit
+was chosen for lag on the same steps, yaw size and bias are off, and pitch correlates only 0.50. At 250
+and above the same model is too poor to say anything, level flight included. Nothing contradicts the claim.
+
 ### For the plan to answer
 
 - The size of the cyclic correction against speed, and how bank/turn and climb/descent enter it, from
