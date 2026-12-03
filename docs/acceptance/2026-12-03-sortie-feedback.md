@@ -191,3 +191,9 @@ expected, and picks up when it is; (2) what he notices first when it starts to g
 ## Learned constants dropped, verbatim (2026-12-04)
 
 > alright, keep the per aircraft values. drop the idea about learing during flight and the aircraft memory.
+
+## Acceleration eases before the bank in a slow shortage, verbatim (2026-12-04)
+
+Asked: is it acceptable for the simple break that, when power runs out slowly, the acceleration eases before the bank?
+
+> is acceptable. let's re-examine after we get the control law fixed.
