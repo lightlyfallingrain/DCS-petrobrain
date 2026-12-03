@@ -7831,7 +7831,7 @@ angle of attack and cannot rank this defect: it is a sanity model, not tuned aga
   same tests with a coupled plant.
 - Non-finite IAS and lever rate.
 
-**Card A (branch `fix/bl-b150-fast-break`; air start; no break above 200 km/h on this card).**
+**Card A (branch `main` since the 2026-12-03 merge; air start; no break above 200 km/h on this card).**
 Re-fly rows GC finding 6 names, plus the new ones:
 
 | row | fly | shows |
