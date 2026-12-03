@@ -951,6 +951,16 @@ local function law_lever_follow(u_c, lag, rate, dt, lag_s, no_raise)
     return lever, want - lever
 end
 
+-- The height reference as an AGL. In HOLD (sortie 12 design batch, item 6)
+-- `h_ref` is a height above the frozen ground datum; `tf_offset` is the last
+-- step's datum drift.
+local function law_h_ref_agl(state)
+    if state.tf_mode == "hold" then
+        return state.h_ref - law_profile_num(state.tf_offset, 0.0)
+    end
+    return state.h_ref
+end
+
 --[[ `law_apply_goal(state, goal, limits, profile)` -- Decision 21/the
 plan's "Wire" section's own one-shot goal application, called once when
 a `goal` command is applied or a take/unpark-take happens (never
@@ -970,13 +980,7 @@ read directly. ]]--
 local function law_apply_goal(state, goal, limits, profile)
     local next_state = {}
     for k, v in pairs(state) do next_state[k] = v end
-    -- Sortie 12 design batch, item 6: in HOLD `h_ref` is a height above
-    -- the frozen ground datum; the climb test below needs the AGL
-    -- (`tf_offset` is the last step's datum drift).
-    local h_ref_agl = state.h_ref
-    if state.tf_mode == "hold" then
-        h_ref_agl = state.h_ref - law_profile_num(state.tf_offset, 0.0)
-    end
+    local h_ref_agl = law_h_ref_agl(state)
 
     if goal.turn ~= nil then
         next_state.turn_mode = true
@@ -1082,6 +1086,40 @@ local function law_apply_goal(state, goal, limits, profile)
         next_state.speed_goal_mps = goal.ias_kmh / 3.6
     end
     return next_state
+end
+
+-- BL-B150 simple break (2026-12-03): a break is three ordinary goals set at
+-- once. `goal` carries the heading and the turn rate; this returns a copy
+-- with the other two parts added, each only if `goal` does not already have
+-- it:
+-- - the height he has now (the height reference as an AGL), never under the
+--   floor in force. Without that floor a break called during a dip under it
+--   would lower it, since `law_altitude_shaper` takes `min(floor, AGL goal)`;
+-- - `break_speed_goal_kmh`, when the standing speed goal is lower.
+-- A non-finite input leaves that part out and the standing goal stands. Here
+-- and not in body-layer: a height measured there is 1-3 s old. Pure.
+local function law_break_goal(state, goal, limits, profile)
+    local out = {}
+    for k, v in pairs(goal) do out[k] = v end
+    if out.alt_m == nil then
+        local h_agl, floor_m = law_h_ref_agl(state), limits.floor_agl_m
+        local finite = law_is_finite(h_agl) and law_is_finite(floor_m)
+        if finite and state.alt_goal_ref == "agl" then
+            finite = law_is_finite(state.alt_goal_m)
+            floor_m = finite and math.min(floor_m, state.alt_goal_m) or nil
+        end
+        if finite then
+            out.alt_m = math.max(h_agl, floor_m)
+            out.alt_ref = "agl"
+        end
+    end
+    local speed_kmh = profile.break_speed_goal_kmh
+    if out.ias_kmh == nil and law_is_finite(speed_kmh) and speed_kmh > 0.0
+        and law_is_finite(state.speed_goal_mps) and state.speed_goal_mps * 3.6 < speed_kmh
+    then
+        out.ias_kmh = speed_kmh
+    end
+    return out
 end
 
 -- `law_init_at_take(measured, limits, command, seed, profile)` -- Decision 24's
@@ -5211,9 +5249,35 @@ local function apply_desired_changes_to_law(measured_true_deg)
             goal.ias_kmh = desired.ias_kmh
         end
     end
-    if changed then
-        fc_law = law_apply_goal(fc_law, goal, fc_limits, flight_profile.ACTIVE)
+    if not changed then
+        return
     end
+    -- A break (the one goal with a turn rate) brings a height and a speed
+    -- goal of its own (`law_break_goal`). They are written to the desired
+    -- state on the same frame, so "speed up", "descend 30" and a park/unpark
+    -- step from what he flies, and their stamps are taken as applied here, so
+    -- the next frame does not apply them again.
+    if goal.turn_rate_deg_s ~= nil then
+        local full = law_break_goal(fc_law, goal, fc_limits, flight_profile.ACTIVE)
+        local added_alt = goal.alt_m == nil and full.alt_m ~= nil
+        local added_spd = goal.ias_kmh == nil and full.ias_kmh ~= nil
+        goal = full
+        if added_alt or added_spd then
+            safe_call(function()
+                flight_desired.write_internal({
+                    alt_m = added_alt and full.alt_m or nil,
+                    alt_ref = added_alt and full.alt_ref or nil,
+                    ias_kmh = added_spd and full.ias_kmh or nil,
+                })
+            end)
+            local written = safe_call(flight_desired.get)
+            if type(written) == "table" then
+                if added_alt then fc_applied_stamp_alt = written.stamp_alt end
+                if added_spd then fc_applied_stamp_spd = written.stamp_spd end
+            end
+        end
+    end
+    fc_law = law_apply_goal(fc_law, goal, fc_limits, flight_profile.ACTIVE)
 end
 
 -- The take seed (Decision 24/32, Q4, section 2's handover table) --
@@ -6446,6 +6510,7 @@ end
 -- so luajit can test them").
 M.law_init_at_take = law_init_at_take
 M.law_apply_goal = law_apply_goal
+M.law_break_goal = law_break_goal
 M.law_update = law_update
 M.law_outputs = law_outputs
 M.law_turn_rate_at_bank = law_turn_rate_at_bank

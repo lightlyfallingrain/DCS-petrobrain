@@ -262,11 +262,6 @@ ALT_BAND_MIN_M = 10.0
 # source: belief/flight_control.py:ARM_LEASE_S
 ARM_LEASE_S = 3.0
 
-# Decision 29 -- the break's own absolute height-loss budget above the `FLOOR_AGL_M` floor it never descends below.
-# status: agreed-guess | range: 20.0 .. 300.0
-# source: belief/flight_control.py:BREAK_MAX_HEIGHT_LOSS_M
-BREAK_MAX_HEIGHT_LOSS_M = 100.0
-
 # The one effective floor mode 1 holds above bare ground, lowered only by an AGL height the pilot explicitly commanded (the AGL goal itself, when it is lower -- `Export.lua`'s own `flight_control.lua`) -- `plans/flight-lift-vector/plan.md`'s "M3 amendment", section A.
 # status: agreed-guess | range: 0.0 .. 500.0
 # source: belief/flight_control.py:FLOOR_AGL_M

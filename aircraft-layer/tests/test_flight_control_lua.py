@@ -482,6 +482,7 @@ client = {
 -- by the driver (mirroring exactly what a numbered `set` request would
 -- have written into `flight_desired.lua`'s real module).
 local fd_heading_ref = "true"
+local fd_last_seq = 0
 local desired = {
     hdg_mode = nil, heading_deg = nil, turn_dir = nil, turn_rate_deg_s = nil,
     turn_style = "normal", alt_m = nil, alt_ref = nil, ias_kmh = nil,
@@ -545,9 +546,16 @@ flight_desired = {
             desired.turn_rate_deg_s = nil
             desired.turn_style = "normal"
         end
-        if parts.alt_m ~= nil then desired.alt_m = parts.alt_m end
+        -- Stamped with the last request's seq, as the real module does.
+        if parts.alt_m ~= nil then
+            desired.alt_m = parts.alt_m
+            desired.stamp_alt = fd_last_seq
+        end
         if parts.alt_ref ~= nil then desired.alt_ref = parts.alt_ref end
-        if parts.ias_kmh ~= nil then desired.ias_kmh = parts.ias_kmh end
+        if parts.ias_kmh ~= nil then
+            desired.ias_kmh = parts.ias_kmh
+            desired.stamp_spd = fd_last_seq
+        end
     end,
 }
 
@@ -556,6 +564,7 @@ flight_desired = {
 -- real numbered `flight` request would have on `flight_desired.lua`'s
 -- own `desired`, without needing that module's own dispatch here.
 local function set_desired(seq, fields)
+    fd_last_seq = math.max(fd_last_seq, seq)
     if fields.heading_deg ~= nil then
         desired.hdg_mode = "heading"
         desired.heading_deg = fields.heading_deg
@@ -2158,6 +2167,161 @@ print(sent_lines[#sent_lines])
         assert _field(line, "fc_in_band_heading") == "false"
 
 
+class TestABreakSetsThreeGoals:
+    """BL-B150 simple break (2026-12-03): a break brings a height and a speed goal of its own
+    (`law_break_goal`). Through the whole module: the desired state holds the same values on that
+    frame, their stamps count as applied, and the goals stand after the break."""
+
+    #: Level at 150 km/h and 200 m, in an active take with the estimator primed; `law()` returns
+    #: the law's state and the two applied stamps.
+    _SETUP = """
+flight_profile.ACTIVE.break_omega_heading = 1.0
+flight_profile.ACTIVE.break_max_bank_deg = 40.0
+flight_profile.ACTIVE.break_speed_goal_kmh = 200.0
+heading_rad = math.rad(0.0)
+bank_rad = math.rad(0.0)
+ias_mps = 150.0 / 3.6
+ap_seat = "pilot"
+ap_parked = false
+flight_control.run_flight_control(0.0)
+flight_control.request_take(1, 0.1)
+local t = 0.1
+local function frames(n)
+    for _ = 1, n do
+        flight_control.run_flight_control(t)
+        t = t + 0.05
+    end
+end
+frames(20)
+local function law()
+    return flight_control.test_fc_law()
+end
+"""
+
+    def _run(self, driver: str) -> list[str]:
+        hook = "M.law_break_goal = law_break_goal"
+        return _run(
+            self._SETUP + driver,
+            patches={
+                hook: hook
+                + "\nM.test_fc_law = function() "
+                + "return fc_law, fc_applied_stamp_alt, fc_applied_stamp_spd end"
+            },
+        )
+
+    def test_on_the_break_frame_the_desired_state_holds_the_law_goals(self) -> None:
+        lines = self._run("""
+set_desired(2, { alt_m = 500.0, alt_ref = "agl", ias_kmh = 160.0 })
+frames(40)
+local before = law()
+local h_ref = before.h_ref
+set_desired(3, { heading_deg = 270.0, turn_rate_deg_s = -40.0, turn_style = "break" })
+frames(1)
+local s, stamp_alt, stamp_spd = law()
+print(h_ref > 200.0, s.rate_override_deg_s, s.alt_goal_m == h_ref, s.alt_goal_ref,
+    string.format("%.6f", s.speed_goal_mps * 3.6))
+print(desired.alt_m == s.alt_goal_m, desired.alt_ref, desired.ias_kmh)
+print(stamp_alt == desired.stamp_alt, stamp_spd == desired.stamp_spd, desired.stamp_alt, desired.stamp_spd)
+""")
+        assert lines[0].split() == ["true", "-40", "true", "agl", "200.000000"]
+        assert lines[1].split() == ["true", "agl", "200"]
+        assert lines[2].split() == ["true", "true", "3", "3"]
+
+    def test_the_added_parts_are_not_applied_a_second_time(self) -> None:
+        """A second application would set `climb_commanded` afresh and clear `terrain_return`
+        (`law_apply_goal`): neither marker changes over the next frames. The markers are checked
+        to be the ones a new height command does change."""
+        lines = self._run("""
+-- The height reference climbs away from the mock's fixed 200 m, so the break's height goal is out
+-- of the altitude band and `law_update` itself leaves both markers alone.
+set_desired(2, { alt_m = 500.0, alt_ref = "agl" })
+frames(200)
+set_desired(3, { heading_deg = 270.0, turn_rate_deg_s = -40.0, turn_style = "break" })
+frames(1)
+assert(law().alt_goal_m > 230.0, law().alt_goal_m)
+law().climb_commanded = true
+law().terrain_return = true
+frames(5)
+print(law().climb_commanded, law().terrain_return, law().rate_override_deg_s)
+set_desired(4, { alt_m = 100.0, alt_ref = "agl" })
+frames(1)
+print(law().climb_commanded, law().terrain_return, law().rate_override_deg_s)
+""")
+        assert lines[0].split() == ["true", "true", "-40"]
+        assert lines[1].split() == ["false", "false", "-40"]
+
+    def test_a_goal_of_250_is_left_alone(self) -> None:
+        lines = self._run("""
+set_desired(2, { ias_kmh = 250.0 })
+frames(2)
+set_desired(3, { heading_deg = 270.0, turn_rate_deg_s = -40.0, turn_style = "break" })
+frames(1)
+local s, _, stamp_spd = law()
+print(string.format("%.6f", s.speed_goal_mps * 3.6), desired.ias_kmh, desired.stamp_spd, stamp_spd)
+""")
+        assert lines[0].split() == ["250.000000", "250", "2", "2"]
+
+    def test_a_speed_spoken_during_the_break_is_flown_at_once(self) -> None:
+        lines = self._run("""
+set_desired(3, { heading_deg = 270.0, turn_rate_deg_s = -40.0, turn_style = "break" })
+frames(10)
+local alt = law().alt_goal_m
+set_desired(4, { ias_kmh = 250.0 })
+frames(1)
+local s = law()
+print(string.format("%.6f", s.speed_goal_mps * 3.6), s.rate_override_deg_s, s.alt_goal_m == alt, desired.ias_kmh)
+""")
+        assert lines[0].split() == ["250.000000", "-40", "true", "250"]
+
+    def test_an_ordinary_heading_sets_no_height_or_speed(self) -> None:
+        lines = self._run("""
+local s = law()
+local alt, spd = s.alt_goal_m, s.speed_goal_mps
+set_desired(3, { heading_deg = 270.0 })
+frames(1)
+s = law()
+print(s.alt_goal_m == alt, s.speed_goal_mps == spd, desired.alt_m, desired.ias_kmh)
+""")
+        assert lines[0].split() == ["true", "true", "nil", "nil"]
+
+    def test_after_the_break_the_goals_stand_in_law_and_desired(self) -> None:
+        """U62: the settle clears the rate and the style, and touches neither height nor speed."""
+        lines = self._run("""
+set_desired(3, { heading_deg = 270.0, turn_rate_deg_s = -40.0, turn_style = "break" })
+frames(1)
+local alt = law().alt_goal_m
+heading_rad = math.rad(270.0)
+frames(40)
+local s = law()
+print(s.rate_override_deg_s, desired.turn_rate_deg_s, desired.turn_style)
+print(s.alt_goal_m == alt, desired.alt_m == alt, string.format("%.6f", s.speed_goal_mps * 3.6), desired.ias_kmh)
+""")
+        assert lines[0].split() == ["nil", "nil", "normal"]
+        assert lines[1].split() == ["true", "true", "200.000000", "200"]
+
+    def test_an_unpark_with_a_standing_break_is_not_re_levelled(self) -> None:
+        """The desired state already holds the break's height and speed; the unpark carries them
+        and adds the turn rate only."""
+        lines = self._run("""
+flight_control.request_release(2)
+frames(2)
+ap_seat = "operator"
+ap_parked = true
+set_desired(3, { heading_deg = 90.0, turn_rate_deg_s = 20.0, turn_style = "break",
+    alt_m = 500.0, alt_ref = "agl", ias_kmh = 180.0 })
+flight_control.handle_flight_lease_command(
+    '{"op":"flight_lease","epoch":1,'
+    .. '"limits":{"on_ground_agl_threshold_m":10.0,"arm_lease_s":3.0}}', t)
+frames(1)
+ap_parked = false
+frames(4)
+local s = law()
+print(s.rate_override_deg_s, s.alt_goal_m, string.format("%.6f", s.speed_goal_mps * 3.6),
+    desired.alt_m, desired.ias_kmh)
+""")
+        assert lines[0].split() == ["20", "500", "180.000000", "500", "180"]
+
+
 class TestUnparkTakeSeedClampsToMode1Limits:
     """Review-fix round (`plans/flight-desired-state/review-s3.md`
     Required Fix 1, U2): mode 1 cannot fly every value mode 2 can hold
@@ -3009,6 +3173,9 @@ end
         start = labels.index("w_tf") + 1
         assert labels[start : start + len(labels_s1)] == labels_s1
         assert "stick_ff_dropped" not in labels
+        # BL-B150 simple break: what a break had of its own is gone from the line.
+        for label in ("break_hold_w", "u_c_hold", "s_turn", "s_h", "one_way"):
+            assert label not in labels
         values = dict(pairs)
         for label in labels_s1:
             assert math.isfinite(float(values[label])), label

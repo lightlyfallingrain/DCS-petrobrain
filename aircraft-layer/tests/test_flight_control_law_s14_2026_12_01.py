@@ -935,35 +935,28 @@ end
         assert (w_floor, binding) == ("nil", "false"), line
 
 
-#: The combined break-and-ridge case (`implementation-s14-design-pass.md`, "Terrain trigger
-#: amendment"): a 180 degree break from 120 m AGL at 217 km/h near the 50 m floor, the bank
-#: costing lift (`__BS__` m/s at full bank, in proportion to the bank), and a ridge from track
-#: distance `__X0__` rising at `__SLOPE__` to a flat top `__HEIGHT__` high (full grid). Prints
-#: the highest AGL in the 20 s after roll-out, the highest AGL over the ridge's flat top in the
-#: 30 s after roll-out (-1e9 when he is not over it then), and the lowest AGL of the run.
+#: A 180 degree break from 120 m AGL at 217 km/h near the 50 m floor, the bank costing lift
+#: (`__BS__` m/s at full bank, in proportion to the bank), and a ridge from track distance
+#: `__X0__` rising at `__SLOPE__` to a flat top `__HEIGHT__` high (full grid). Prints the height
+#: at the break's end, the lowest AGL of the run, the AGL 70 s in and the steps of the break that
+#: terrain protection bound on.
 _COMBINED_BREAK = """
 P.ground_fn = function(x)
     if x < __X0__ then return 0 end
     return math.min((x - __X0__) * __SLOPE__, __HEIGHT__)
 end
 local state, measured = new_flight(217.0, 120.0, 0.25)
-state = flight_control.law_apply_goal(state, { heading_deg = 180.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-local first_bind, ended, max20, top, min_all = nil, nil, -1e9, -1e9, 1e9
+state = flight_control.law_apply_goal(state, flight_control.law_break_goal(state,
+    { heading_deg = 180.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE), LIMITS, PROFILE)
+local h_end, min_all, bound = nil, 1e9, 0
 for i = 1, 30 * 70 do
     P.extra_w = -__BS__ * math.min(math.abs(measured.bank_deg) / PROFILE.break_max_bank_deg, 1.0)
     state = fly_step(state, measured)
     min_all = math.min(min_all, measured.h_m)
-    if state.rate_override_deg_s ~= nil then
-        if state.floor_binding and first_bind == nil then first_bind = i end
-    elseif first_bind ~= nil then
-        if ended == nil then ended = i end
-        if i <= ended + 30 * 20 then max20 = math.max(max20, measured.h_m) end
-        if i <= ended + 30 * 30 and P.ground_fn(P.x) >= __HEIGHT__ then
-            top = math.max(top, measured.h_m)
-        end
-    end
+    if state.rate_override_deg_s == nil then h_end = h_end or measured.h_m
+    elseif state.terrain_binding then bound = bound + 1 end
 end
-print(tostring(ended ~= nil), max20, top, min_all)
+print(tostring(h_end), min_all, measured.h_m, bound)
 """
 
 
@@ -977,52 +970,28 @@ def _combined_break(bs: float, x0: float, height: float, slope: float) -> list[s
     return law._s12_run(law._S12_COUNTER_OFF_LUA + body)[0].split()
 
 
-@pytest.mark.parametrize("bs", [6.0, 9.0, 12.0])
-def test_a_break_near_the_floor_over_flat_ground_ends_inside_u52(bs: float) -> None:
-    """U52 (user, 2026-12-01: "that is OK"): after a break near a 50 m floor over flat ground
-    the highest point in the 20 s after roll-out is 77-82 m. Measured 77.13 / 82.15 / 75.25 for
-    a bank sink of 6 / 9 / 12 m/s, the same with the clause on or off (`w_floor` is nil over
-    flat ground). The break's floor holds: lowest 50.00 / 50.01 / 49.63.
-
-    BL-B150 Stage 1 (the stick counter off in this uncoupled plant): the raise lag lengthens the
-    floor arrest and the one-way window keeps what it raised, so the 6 m/s case tops out at 92 m.
-    U52's figure is superseded (2026-12-03) and re-measured in that amendment's Stage 3, which
-    takes the protective arrest out of a break over flat ground; until then the bound is 95 m."""
-    ended, max20, _top, min_all = _combined_break(bs, 0.0, 0.0, 0.5)
-    assert ended == "true"
-    assert float(max20) <= 95.0, max20
+@pytest.mark.parametrize("bs", [6.0, 9.0])
+def test_a_break_near_the_floor_over_flat_ground_ends_at_its_entry_height(
+    bs: float,
+) -> None:
+    """A break is level (BL-B150, 2026-12-03; U52's figure is withdrawn): it ends within 10 % of
+    its entry height. Measured 119.7 and 119.6 m, lowest 112.7 and 106.8. The old 12 m/s case is
+    out: that sink is past this plant's whole collective (11.5 m/s), so no law can hold it."""
+    h_end, min_all, _final, _bound = _combined_break(bs, 0.0, 0.0, 0.5)
+    assert abs(float(h_end) - 120.0) <= 12.0, h_end
     assert float(min_all) >= 49.0, min_all
 
 
-@pytest.mark.parametrize(
-    ("bs", "lowest_min", "top_max"),
-    [
-        # The worst case: through the ground with the clause off (-21.05), 18.07 with it on.
-        (12.0, 15.0, 81.0),
-        # The plan's item-3 sink: 23.80 off, 63.34 on; top 154.76, U51's kept height.
-        (9.0, 60.0, 158.0),
-    ],
-)
+@pytest.mark.parametrize(("bs", "lowest_min"), [(12.0, 47.5), (9.0, 60.0)])
 def test_a_ridge_on_the_roll_out_of_a_break_near_the_floor(
-    bs: float, lowest_min: float, top_max: float
+    bs: float, lowest_min: float
 ) -> None:
-    """The combined break-and-ridge case: a break near the 50 m floor with a ridge on the
-    roll-out (from x = 1700 m, slope 0.7, 100 m high). Before the amendment terrain protection
-    stayed locked out behind the break's own demand. With a 12 m/s bank sink the aircraft went
-    into the ground (lowest -21.05 m); now he clears it (18.07 m). With 9 m/s: 23.80 m, now
-    63.34 m.
-
-    The cost is height. Protection climbs him inside the break, the break holds the collective
-    to its end (U50), and the break's end keeps the height reached as the new goal (Decision 29
-    revised). U51 (user, 2026-12-01): "when the turn ends, just maintain whatever altitude we
-    currently have. It is then Players responsibility to command desired altitude. Keep the
-    terrain avoidance." So he follows the ridge's top at that height: 154.76 m AGL with the 9
-    m/s sink, 77.83 m with 12 m/s. Bounds are those figures plus about 3 m; the U52 test above
-    has the flat-ground side."""
-    ended, _max20, top, min_all = _combined_break(bs, 1700.0, 100.0, 0.7)
-    assert ended == "true"
+    """The same break with a ridge on the roll-out (from x = 1700 m, slope 0.7, 100 m high): the
+    ordinary terrain protection clears it and he comes back to the height the break was called
+    at. Measured lowest 50.8 m with a 12 m/s bank sink, 68.5 with 9 (the old break: 18.1 and
+    63.3, and he kept the height he was thrown up to)."""
+    h_end, min_all, final, bound = _combined_break(bs, 1700.0, 100.0, 0.7)
+    assert h_end != "nil"
+    assert int(bound) > 0, "terrain protection never bound: the case tests nothing"
     assert float(min_all) >= lowest_min, min_all
-    assert float(top) > 0.0, (
-        "never over the ridge top after roll-out: the case tests nothing"
-    )
-    assert float(top) <= top_max, top
+    assert abs(float(final) - 120.0) <= 12.0, final

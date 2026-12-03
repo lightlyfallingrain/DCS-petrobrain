@@ -260,7 +260,7 @@ M.PROFILES["Mi-24P"] = {
 
     -- ---- LV-2 amendment (`plans/flight-lift-vector/plan.md`, "LV-2
     -- amendment (2026-11-27)", sections B/C/D): a break-specific bank/
-    -- rate cap. The two below are all a break has of its own (BL-B150,
+    -- rate cap. The three below are all a break has of its own (BL-B150,
     -- 2026-12-03, user: "A break is not really a different rule set, it's
     -- just a faster turn with acceleration when needed"). Lua-edited
     -- data like every other field in this table (module docstring: no
@@ -346,6 +346,11 @@ M.PROFILES["Mi-24P"] = {
     -- that caused the 2026-11-28 full-collective/nose-pitch failure
     -- this constant was first lowered to fix.
     break_max_bank_deg = 40.0,
+    -- The speed goal a break sets when his own is lower, km/h; a goal of this
+    -- or more is left alone (`law_break_goal`). User, 2026-12-03: "build break
+    -- as a level turn with 40 deg bank and acceleration to 200 km/h"; range
+    -- 100-280. 0 = off: the speed goal stands.
+    break_speed_goal_kmh = 200.0,
 
     -- ---- LV-1 (section E, "Lift-vector length"): feed-forward from
     -- the lift length the desired acceleration needs, plus an

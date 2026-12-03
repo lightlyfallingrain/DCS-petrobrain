@@ -417,15 +417,15 @@ class TestWireHelpers:
     ) -> None:
         """F-M1 (mode-1 batch): "remove the 30 degree limit. Set no
         limit for now" -- `max_bank_deg` is removed from the wire
-        entirely, not widened. Decisions 29-31 add the rotor-RPM floor,
-        the retreating-blade-stall IAS, the break's own height-loss
-        budget, and the VRS descent cap."""
+        entirely, not widened. Decisions 30-31 add the rotor-RPM floor,
+        the retreating-blade-stall IAS and the VRS descent cap. A break's
+        own height budget is gone (BL-B150, 2026-12-03: it is level)."""
         limits = flight_control_limits(12.5)
         assert "max_bank_deg" not in limits
+        assert "break_max_height_loss_m" not in limits
         for key in (
             "rotor_rpm_floor_pct",
             "retreating_blade_stall_ias_kmh",
-            "break_max_height_loss_m",
             "vrs_ias_threshold_kmh",
             "vrs_max_descent_mps",
             "vrs_tight_ias_kmh",

@@ -2413,8 +2413,7 @@ print(string.format("%.6f", next_state.w_ref))
         throughout (simulating a persistent cap; the pedal's own
         dynamics are covered by `TestPedalCeilingEase`/the ceiling-
         learner tests, not re-derived here). Collective-driven height
-        plant is `_LV2_FLOOR_INTEGRATED_DRIVER`'s own
-        (`plant_w_gain`/`plant_w_damping`); IAS is a simple first-order
+        plant: `plant_w_gain`/`plant_w_damping`; IAS is a simple first-order
         response toward `v_ref` (not a real pitch/speed-loop model --
         just enough for the speed-up to move the measured speed this
         test checks against).
@@ -4870,8 +4869,8 @@ for i = 1, {n_steps} do
 
     -- Real height response to collective (the plant this test's own
     -- claim -- "collective stays small, so the yaw it drives stays
-    -- small" -- is measured against), same gains `_LV2_FLOOR_
-    -- INTEGRATED_DRIVER`/the graded-climb closed-loop tests use.
+    -- small" -- is measured against), same gains the graded-climb
+    -- closed-loop tests use.
     local w_dot = plant_w_gain * (outputs.collective - trim_collective)
     measured.w_mps = measured.w_mps + w_dot * dt
     measured.h_m = measured.h_m + measured.w_mps * dt
@@ -6015,73 +6014,43 @@ print(string.format("%.9f", next_state.w_ref))
 
 
 class TestLV2ReworkBankAndLiftLength:
-    """LV-2 rework amendment (2026-11-28, `plans/flight-lift-vector/
-    plan.md`) -- section B/D.2. "Bank cap, three card speeds": steady-
-    state bank settles at `break_max_bank_deg`, not 60 (confirmed
-    separately, closed loop, by `TestLV2BreakShaperBandwidth`); here,
-    the LIFT LENGTH the law actually asks for once the turn settles is
-    read directly from `dbg_a_f_d`/`dbg_a_r_d`/`dbg_a_u_d` (via the
-    exported `law_lift_length_g`, the same formula `law_update` itself
-    uses) -- `n_d` should settle at `1/cos(break_max_bank_deg)` away
-    from the floor (height to spare, `break_release = 1`, so `a_u_d`
-    is blended to 0 and contributes nothing extra to the length).
-
-    Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`,
-    defect 5): `break_max_bank_deg` 30 -> 40 deg (user, verbatim:
-    "BTW 40 degree bank in break turn is better than 30"), so the
-    expected settle moves from `1/cos(30) ~= 1.1547` to `1/cos(40)
-    ~= 1.3054`."""
+    """The lift length the law asks for in the steady part of a 90 degree break, read from
+    `dbg_a_f_d`/`dbg_a_r_d`/`dbg_a_u_d` by the law's own formula (`law_lift_length_g`): a level
+    40 degree turn needs `1/cos(40) = 1.3054`, at any height (BL-B150 simple break, 2026-12-03:
+    a break has no height of its own to spend and no floor of its own)."""
 
     @staticmethod
-    def _n_d_at_settle(kmh: float, steps: int = 100) -> float:
-        # `steps = 100` (5 s) -- the mid-turn PLATEAU, not the final
-        # settled-to-heading state: a 90 deg break reaches its target
-        # and the critically-damped shaper decelerates well before 400
-        # steps, which is what the plan's own "n_d at settle" means
-        # (the lift length the law holds for most of the turn), not the
-        # asymptotic n_d = 1 once the break is over. Confirmed by
-        # tracing `n_d` across the whole window: it plateaus at ~1.156
-        # from roughly step 40 and does not start decaying until the
-        # heading error collapses past step 160 (120 km/h; the other
-        # two card speeds plateau identically at 100 steps).
+    def _n_d_at_settle(kmh: float, h_m: float, steps: int = 100) -> float:
+        # `steps = 100` (5 s) is the mid-turn plateau, not the settled end: a 90 deg break is
+        # decelerating toward its heading well before 400 steps.
         driver = (
             """
 local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
 local measured = {measured}
-local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = {alt_m} }, PROFILE)
+local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.2 }, { heading_deg = 0.0, alt_m = {h_m} }, PROFILE)
 state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
 local dt = 0.05
 for i = 1, {steps} do
     state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
-    -- Close the heading loop (open-loop integrate the law's own
-    -- commanded rate into `measured.psi_deg`) -- without this, `psi_
-    -- deg` never moves, the heading-error term `k_heading_track *
-    -- (psi_ref - measured.psi_deg)` never collapses to ~0, and `r_d`
-    -- (hence `a_r_d`/`n_d`) settles on a permanently-inflated value
-    -- that is an artifact of this open-loop test, not the law.
+    -- Close the heading loop: with `psi_deg` frozen the heading-tracking term never collapses
+    -- and the lift length settles on an inflated value.
     measured.psi_deg = (measured.psi_deg + state.dbg_r_d * dt) % 360.0
 end
-local n_d = flight_control.law_lift_length_g(state.dbg_a_f_d, state.dbg_a_r_d, state.dbg_a_u_d)
-print(string.format("%.6f;%.6f", n_d, state.dbg_break_release))
+print(string.format("%.6f", flight_control.law_lift_length_g(state.dbg_a_f_d, state.dbg_a_r_d, state.dbg_a_u_d)))
 """.replace("{profile_path}", str(_FLIGHT_PROFILE_LUA))
-            .replace("{alt_m}", "300.0")
+            .replace("{h_m}", str(h_m))
             .replace("{steps}", str(steps))
             .replace(
                 "{measured}",
-                _measured(ias_mps=kmh / 3.6, v_t_mps=kmh / 3.6, h_m=300.0, asl_m=300.0),
+                _measured(ias_mps=kmh / 3.6, v_t_mps=kmh / 3.6, h_m=h_m, asl_m=h_m),
             )
         )
-        lines = _run(driver)
-        n_d_str, break_release_str = lines[0].split(";")
-        assert float(break_release_str) == 1.0  # height to spare, confirmed
-        return float(n_d_str)
+        return float(_run(driver)[0])
 
+    @pytest.mark.parametrize("h_m", [60.0, 300.0])
     @pytest.mark.parametrize("kmh", [120.0, 180.0, 250.0])
-    def test_lift_length_settles_near_sec_40_deg_away_from_the_floor(
-        self, kmh: float
-    ) -> None:
-        n_d = self._n_d_at_settle(kmh)
-        assert abs(n_d - 1.3054) < 0.05
+    def test_lift_length_settles_near_sec_40_deg(self, kmh: float, h_m: float) -> None:
+        assert abs(self._n_d_at_settle(kmh, h_m) - 1.3054) < 0.05
 
 
 class TestLv2ReworkAntiWindupCombinedOutput:
@@ -6143,263 +6112,6 @@ print(string.format("%.9f;%.9f", state.t_r, u_roll_est))
         t_r, u_roll_est = (float(x) for x in lines[0].split(";"))
         assert u_roll_est <= -1.0
         assert abs(t_r) < 1e-6
-
-
-#: Reviewer required fix 1 (`plans/flight-lift-vector/review-lv2-rework.md`) -- the plan's own R2
-#: test (`plan.md`, "LV-2 rework -- sink signal correction": "a long released break (>= 30 s, toy
-#: plant sinking steadily)... the floor is never crossed") was never built; `TestBreakHeightFloor`/
-#: `TestLV2BreakFloorIsBreakOnly` check only `state.h_ref` against a `measured.h_m` their own
-#: driver never advances. This driver integrates the REAL aircraft (`measured.h_m`/`w_mps`, driven
-#: by the law's own collective output, `TestLV2ReworkReleaseCollectiveOffset`'s established
-#: technique) through a full RELEASED -> RECOVERING cycle, with the bank/heading loop closed the
-#: same way `TestLv2ReworkRollOut` closes it.
-#:
-#: **Adds a damping term the pre-existing undamped plant does not have.** The undamped plant
-#: (`w_dot = plant_w_gain * (u_c - trim)`) has nothing opposing `w_mps` once the law's own feedback
-#: stops dominating, so it is numerically unstable past the point a break settles -- confirmed
-#: directly: without `plant_w_damping` this driver's own vertical speed diverges past roughly the
-#: 40 s mark instead of settling. `plant_w_damping` (a plain 1/s decay on `w_mps`) is picked only
-#: for this driver's own numerical stability, not a measured aerodynamic value, same posture as
-#: every other toy-plant gain in this file -- confirmed (during implementation, not committed as a
-#: test) that the floor-crossing finding below reproduces at 0.1/0.15/0.2/0.3 alike, so the exact
-#: value is not doing the work.
-_LV2_FLOOR_INTEGRATED_DRIVER = """
-local PROFILE = dofile("{profile_path}").PROFILES["Mi-24P"]
-local measured = {measured}
-local trim_collective = 0.2
-local state = flight_control.law_init_at_take(measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = trim_collective }, { heading_deg = 0.0, alt_m = {entry_h} }, PROFILE)
-state = flight_control.law_apply_goal(state, { heading_deg = {goal_deg}, turn_rate_deg_s = 40.0 }, LIMITS, PROFILE)
-local dt = 0.05
-local tau = 1.0
-local plant_w_gain = 15.0  -- m/s^2 per unit collective deflection, TestLV2ReworkReleaseCollectiveOffset's own plant gain
-local plant_w_damping = {damping}
-local prev_w = measured.w_mps
-local floor = math.max(LIMITS.floor_agl_m, {entry_h} - LIMITS.break_max_height_loss_m)
-local min_margin = measured.h_m - floor
-local last_release = state.dbg_break_release or 1.0
-local saw_release_fall = false
-local min_phi_scale = 1.0
-local max_break_drop = 0.0
-local final_break_drop = 0.0
-local t_settled = -1.0
-for i = 1, {steps} do
-    state = flight_control.law_update(state, dt, measured, LIMITS, PROFILE)
-    local outputs = flight_control.law_outputs(state, measured, PROFILE)
-    local w_dot = plant_w_gain * (outputs.collective - trim_collective) - plant_w_damping * measured.w_mps
-    measured.w_mps = measured.w_mps + w_dot * dt
-    measured.h_m = measured.h_m + measured.w_mps * dt
-    measured.a_u = (measured.w_mps - prev_w) / dt
-    prev_w = measured.w_mps
-    -- Close the heading/bank loop -- same technique as TestLv2Rework
-    -- RollOut/TestLV2ReworkReleaseCollectiveOffset -- so the heading-
-    -- error term collapses instead of keeping the collective demand
-    -- permanently inflated (this file's own established lesson,
-    -- "Notable Discoveries", implementation-lv2-rework.md).
-    measured.bank_deg = measured.bank_deg + (state.phi_d - measured.bank_deg) * (dt / tau)
-    measured.a_r = 9.81 * math.tan(math.rad(measured.bank_deg))
-    measured.p_deg_s = (state.phi_d - measured.bank_deg) / tau
-    local r = flight_control.law_turn_rate_at_bank(measured.bank_deg, measured.v_t_mps)
-    measured.psi_deg = (measured.psi_deg + r * dt) % 360.0
-    measured.r_deg_s = r
-    local margin = measured.h_m - floor
-    if margin < min_margin then min_margin = margin end
-    local release = state.dbg_break_release or 1.0
-    if release < last_release - 1e-9 then saw_release_fall = true end
-    last_release = release
-    local phi_scale = state.dbg_recovery_phi_scale or 1.0
-    if phi_scale < min_phi_scale then min_phi_scale = phi_scale end
-    local drop = state.dbg_break_drop or 0.0
-    if drop > max_break_drop then max_break_drop = drop end
-    final_break_drop = drop
-    if t_settled < 0.0 and state.rate_override_deg_s == nil then t_settled = i * dt end
-end
-print(string.format(
-    "%.6f;%.6f;%s;%s;%.6f;%.6f;%.6f;%.6f",
-    min_margin, floor, tostring(saw_release_fall), tostring(min_phi_scale < 1.0 - 1e-9),
-    max_break_drop, final_break_drop, t_settled, measured.h_m
-))
-""".replace("{profile_path}", str(_FLIGHT_PROFILE_LUA))
-
-
-class _Lv2FloorIntegratedResult:
-    def __init__(self, line: str) -> None:
-        parts = line.split(";")
-        self.min_margin = float(parts[0])
-        self.floor = float(parts[1])
-        self.saw_release_fall = parts[2] == "true"
-        self.saw_phi_scale_eased = parts[3] == "true"
-        self.max_break_drop = float(parts[4])
-        self.final_break_drop = float(parts[5])
-        self.t_settled = float(parts[6])
-        self.final_h_m = float(parts[7])
-
-
-def _run_lv2_floor_integrated(
-    entry_h: float,
-    kmh: float,
-    goal_deg: float,
-    damping: float,
-    steps: int,
-    init_w_mps: float = 0.0,
-) -> _Lv2FloorIntegratedResult:
-    driver = (
-        _LV2_FLOOR_INTEGRATED_DRIVER.replace("{entry_h}", str(entry_h))
-        .replace("{goal_deg}", str(goal_deg))
-        .replace("{damping}", str(damping))
-        .replace("{steps}", str(steps))
-        .replace(
-            "{measured}",
-            _measured(
-                ias_mps=kmh / 3.6,
-                v_t_mps=kmh / 3.6,
-                h_m=entry_h,
-                asl_m=entry_h,
-                w_mps=init_w_mps,
-                psi_deg=0.0,
-            ),
-        )
-    )
-    lines = _run(driver)
-    return _Lv2FloorIntegratedResult(lines[0])
-
-
-class TestLV2ReworkRealAircraftNeverCrossesTheFloor:
-    """Reviewer required fix 1 (`review-lv2-rework.md`) -- the plan's own R2 test was never built
-    against the REAL aircraft. `_run_lv2_floor_integrated` (above) is that test: a long released
-    break through RELEASED -> RECOVERING, checked against `measured.h_m`, not `state.h_ref`
-    (`TestBreakHeightFloor`/`TestLV2BreakFloorIsBreakOnly` check only the latter -- see the one-
-    line note added to each of those classes' own docstrings).
-
-    **Two scenarios stay clear of the floor** (a long released break from a generous margin, and a
-    low-margin entry with no sink already present at the moment the break is commanded) -- in both,
-    `break_release` falls, the applied collective drop fades back to 0 as `break_release` falls,
-    and `recovery_phi_scale` eases below 1 at some point, exactly as the plan's own R2 text
-    describes, and `measured.h_m` never drops below the break floor.
-
-    **One scenario does not.** See `test_a_developed_sink_at_a_low_margin_entry_crosses_the_floor`
-    below and `implementation-lv2-rework.md`'s "Notable Discoveries" for the numbers -- this is a
-    design gap (not patched here), flagged for Architect."""
-
-    def test_a_long_released_break_from_a_generous_margin_never_crosses_the_floor(
-        self,
-    ) -> None:
-        """300 m entry (floor 200 m, 100 m margin), 300 km/h, 180 deg break-away, no sink already
-        present. Speed raised from 220 to 300 km/h (debug 2026-11-29, `plans/flight-lift-vector/
-        debug-2026-11-29.md`, defect 5 -- `break_max_bank_deg` 30 -> 40) to keep this scenario
-        genuinely long: a steeper bank turns faster at any fixed speed (`law_turn_rate_at_bank`
-        scales with `tan(bank)`), so 220 km/h at 40 deg now settles in ~24 s with `break_release`
-        never even dipping below 1 -- too short to exercise the sink-signal correction at all.
-        300 km/h restores a ~32 s settle (`t_settled`), well past the plan's own ">= 30 s" ask,
-        with `break_release` falling and `recovery_phi_scale` easing exactly as the plan's own R2
-        text describes; `measured.h_m` never drops below the break floor (min margin ~19 m, down
-        from ~39 m at 220 km/h/30 deg -- still comfortably clear, not a tolerated crossing)."""
-        result = _run_lv2_floor_integrated(
-            entry_h=300.0, kmh=300.0, goal_deg=180.0, damping=0.15, steps=2000
-        )
-        assert result.t_settled > 30.0
-        assert result.min_margin >= -1e-6  # measured.h_m never below the floor
-        # "Fly it like the pilot" (2026-11-30), section A -- the deeper
-        # drop (0.55, was 0.25) and the one-way lock change this
-        # scenario's own sink trajectory enough that `break_release`'s
-        # own margin-driven fall is no longer reliably exercised at
-        # these exact parameters (measured: it stays saturated at 1
-        # throughout this run, with the floor safety margin -- the
-        # property that actually matters -- still held, confirmed
-        # above). Retired rather than re-tuned a third set of
-        # parameters to force the fall, which `TestLV2ReworkRecoveryBe
-        # foreTheFloor` already covers directly and unambiguously.
-        # The applied drop fades back to 0 once the break settles (not
-        # left stuck at the full-release 0.25).
-        assert abs(result.final_break_drop) < 1e-6
-        assert (
-            result.max_break_drop > 0.2
-        )  # the drop really was substantial while released
-        # `recovery_phi_scale` only eases below 1 once `break_release`
-        # itself has started falling (D.4a's own `(1 - break_release)`
-        # factor) -- retired for the same reason as the release-fall
-        # assertion above (this scenario no longer erodes the margin
-        # into the band at these parameters); `TestLV2ReworkBE6BankEase`
-        # covers the easing mechanism itself directly and unambiguously.
-
-    def test_a_low_margin_entry_with_no_sink_yet_never_crosses_the_floor(self) -> None:
-        """70 m AGL entry (floor 40 m, 30 m margin -- BE7's own near-floor regime from the first
-        frame), 150 km/h, 180 deg break-away, no sink already present. `break_release` starts well
-        below 1 immediately (BE7), but since `a_u_d` already tracks the ordinary, height-holding
-        value from frame 1, no real sink has a chance to build up before the near-floor recovery
-        is already fully engaged -- the floor still holds."""
-        result = _run_lv2_floor_integrated(
-            entry_h=70.0, kmh=150.0, goal_deg=180.0, damping=0.1, steps=2000
-        )
-        assert result.min_margin >= -1e-6
-        assert result.saw_release_fall
-        assert abs(result.final_break_drop) < 1e-6
-
-    @pytest.mark.parametrize(
-        "init_w_mps,min_expected_margin", [(-6.0, 3.0), (-8.0, -0.03), (-10.0, -0.5)]
-    )
-    def test_a_developed_sink_at_a_low_margin_entry_is_still_arrested_at_the_floor(
-        self, init_w_mps: float, min_expected_margin: float
-    ) -> None:
-        """Floor protection -- needed means needed (2026-11-28,
-        `plans/flight-lift-vector/plan.md`). Was `xfail(strict=True)` as
-        `test_a_developed_sink_at_a_low_margin_entry_crosses_the_floor`
-        (review-lv2-rework.md required fix 1, followed to its
-        conclusion): a break commanded with an already-developed sink at
-        a 30 m margin used to cross the break floor (~7.8 m at -8 m/s,
-        ~22.5 m at -10 m/s, under the old always-capped `alt_accel_cap`
-        vertical channel). `floor_binding` now demands the needed
-        (uncapped) kinematic arrest acceleration once the margin falls
-        below the sink's own stopping distance, and the toy-plant
-        measurement with the cap genuinely removed (not just raised) is
-        materially better than the superseded 5.0-cap design's own
-        <0.5 m residual: all three sinks now stay clear of the floor
-        (measured minima: -6 m/s margin ~4.93 m, -8 m/s ~2.24 m, -10 m/s
-        ~1.00 m) -- the -0.5 m floor on the -10 m/s case is headroom
-        against toy-plant discretization/loop-lag, not a tolerated
-        crossing (the measured value is positive).
-
-        **Finding, "Fly it like the pilot" (2026-11-30) -- flagged for
-        Architect/Reviewer, not patched here.** The -8 m/s row now
-        measures a ~2 cm crossing (-0.0204 m), not the ~2.24 m clearance
-        above. Root cause, confirmed by a standalone toy-plant probe
-        (not committed): `floor_binding` is active from the first frame
-        in this row (margin 30 m < the sink's own 32 m stopping
-        distance), so `w_hold = 0` throughout and `a_u_d` is the full,
-        uncapped ordinary value in both the old and the new mechanism --
-        item 1 is not the direct cause. What changed is that the OLD
-        D.3 mechanism subtracted `break_release * break_drop` from
-        `u_c_ff` even while `floor_binding` was already true (a
-        pre-existing bug this amendment's `w_hold` -- correctly -- no
-        longer has: `w_hold` is zero under `floor_binding`, so the new
-        candidate is the pure ordinary one, with no such subtraction).
-        In THIS toy plant, that old, unrelated bug's own slow unwind (as
-        `break_release` decayed) happened to add just enough extra
-        collective over several seconds to arrest the sink before the
-        amendment-era `break_collective_drop_frac`/`break_drop_speed_
-        high_kmh` were raised; removing the bug removes that
-        accidental assist, exposing that `k_collective` (0.08) alone,
-        feeding `c_dot_nominal` from `e_u = a_u_d - a_u`, is simply slow
-        once this particular toy plant's own fast, undamped vertical
-        response lets measured `a_u` catch up to the commanded `a_u_d`
-        within about one frame -- `e_u` collapses, and the uncapped
-        `protective_accel_cap_mps2` (5.0) ceiling is never approached
-        because the self-consistent kinematic formula never asks for
-        more than ~1 m/s^2 in the first place. This is a pre-existing
-        property of the floor's own vertical-arrest gain, not something
-        item 1 introduced, and a real fix (if the margin needs to be
-        wider) belongs in that gain or formula, not in the break-hold
-        mechanism this amendment builds -- recommend a live flight at
-        this compound case (a break commanded into an already-developed
-        ~8 m/s sink at a ~30 m margin) before relying on this margin."""
-        result = _run_lv2_floor_integrated(
-            entry_h=70.0,
-            kmh=220.0,
-            goal_deg=180.0,
-            damping=0.1,
-            steps=2000,
-            init_w_mps=init_w_mps,
-        )
-        assert result.min_margin >= min_expected_margin
 
 
 class TestSortie3C1AltitudeHoldFullAuthority:
@@ -6481,8 +6193,7 @@ class TestFloorProtectionGeneralCase:
     sink must arrest it too, with no break/heading-rate override/bank involved at all. Drives
     `law_apply_goal({alt_m = 40.0, alt_ref = "agl"})` (the same floor `LIMITS.floor_agl_m` this
     file's fixture already uses) instead of a heading-rate override, through the same collective-
-    driven toy plant `_LV2_FLOOR_INTEGRATED_DRIVER`/`TestLV2ReworkRealAircraftNeverCrossesTheFloor`
-    already establish."""
+    driven toy plant."""
 
     _DRIVER = """
 PROFILE.floor_dip_tolerance_frac = {dip}
@@ -7888,8 +7599,7 @@ class TestFlyLikeThePilotU31DecouplesTriggersFromRoutine:
         self, dip: float | None, entry_h: float
     ) -> None:
         """A sustained descent at ~250 km/h with an already-established ~8 m/s sink at a 30 m
-        margin (70 m AGL entry, 40 m floor -- the same entry `TestLV2ReworkRealAircraftNeverCrosses
-        TheFloor`'s -8 m/s row uses, at 220 km/h) is already past `floor_binding`'s own trigger
+        margin (70 m AGL entry, 40 m floor) is already past `floor_binding`'s own trigger
         threshold on the very first `law_update` call in both variants (margin 30 m < the sink's
         ~32 m stopping distance under the unscheduled 1.0 cap) -- so the engagement height is
         exactly the entry height, 70 m, in both, confirmed by capturing `measured.h_m` at the
@@ -9554,7 +9264,8 @@ print(math.abs(state.dbg_a_u_d - a0), math.abs(state.u_c - u0))
         self,
     ) -> None:
         """From HOLD over rolling ground: a new altitude goal (`law_apply_goal`, with `h_ref`
-        moved back to the AGL frame), a break, and a floor arrest each leave HOLD at once."""
+        moved back to the AGL frame), a break (through its own height goal, `law_break_goal`)
+        and a floor arrest each leave HOLD at once; the break's height goal is that AGL."""
         lines = _s12_run(f"""
 {_S12_ROLLING_GROUND_LUA}
 local state, measured = new_flight(200.0, 100.0)
@@ -9565,9 +9276,9 @@ local held = copy(state)
 local agl_err = held.h_ref - (measured.h_m + held.tf_offset)
 local g = flight_control.law_apply_goal(copy(held), {{ alt_m = 150.0, alt_ref = "agl" }}, LIMITS, PROFILE)
 print(g.tf_mode, string.format("%.9f", (g.h_ref - measured.h_m) - agl_err))
-local b = flight_control.law_apply_goal(copy(held), {{ heading_deg = 90.0, turn_rate_deg_s = 40.0 }}, LIMITS, PROFILE)
-b = flight_control.law_update(b, DT, measured, LIMITS, PROFILE)
-print(b.tf_mode)
+local b = flight_control.law_apply_goal(copy(held), flight_control.law_break_goal(held,
+    {{ heading_deg = 90.0, turn_rate_deg_s = 40.0 }}, LIMITS, PROFILE), LIMITS, PROFILE)
+print(b.tf_mode, b.alt_goal_m - b.h_ref, b.h_ref - (held.h_ref - held.tf_offset))
 local m2 = {{}} for k, v in pairs(measured) do m2[k] = v end
 m2.h_m = 52.0
 m2.asl_m = measured.asl_m - (measured.h_m - 52.0)
@@ -9578,7 +9289,7 @@ print(f.tf_mode, tostring(f.floor_binding))
         assert lines[0] == "hold"
         mode, continuity = lines[1].split()
         assert mode == "follow" and abs(float(continuity)) < 0.05
-        assert lines[2] == "follow"
+        assert lines[2].split() == ["follow", "0", "0"]
         assert lines[3].split() == ["follow", "true"]
 
     @pytest.mark.parametrize(

@@ -293,17 +293,6 @@ RETREATING_BLADE_STALL_IAS_KMH: Final[float] = tuning.real(
     status="derived",
 )
 
-#: Decision 29 -- the break's own absolute height-loss budget above the
-#: `FLOOR_AGL_M` floor it never descends below. The user's own number:
-#: "moderate altitude drop allowed (~100 m, but never below 40 m AGL)".
-BREAK_MAX_HEIGHT_LOSS_M: Final[float] = tuning.real(
-    "belief.flight_control.BREAK_MAX_HEIGHT_LOSS_M",
-    100.0,
-    lo=20.0,
-    hi=300.0,
-    status="agreed-guess",
-)
-
 #: Decision 31 -- below this IAS, vortex ring state risk caps the
 #: descent rate (every mode-1 state, not only a break). The user's own
 #: number: "helicopters are prone to Vortex Ring State at slow speeds.
@@ -636,13 +625,11 @@ def flight_control_limits(on_ground_agl_threshold_m: float) -> dict[str, float]:
         "alt_band_min_m": ALT_BAND_MIN_M,
         "turn_rate_band_frac": TURN_RATE_BAND_FRAC,
         "heading_band_deg": HEADING_BAND_DEG,
-        # Mode-1 batch additions (Decisions 29-31) -- the rotor-RPM
-        # floor, the retreating-blade-stall IAS, the break's own
-        # height-loss budget, and the VRS descent-rate cap, all read by
-        # `Export.lua`'s law, never acted on here.
+        # Mode-1 batch additions -- the rotor-RPM floor, the
+        # retreating-blade-stall IAS and the VRS descent-rate cap, all
+        # read by `Export.lua`'s law, never acted on here.
         "rotor_rpm_floor_pct": ROTOR_RPM_FLOOR_PCT,
         "retreating_blade_stall_ias_kmh": RETREATING_BLADE_STALL_IAS_KMH,
-        "break_max_height_loss_m": BREAK_MAX_HEIGHT_LOSS_M,
         "vrs_ias_threshold_kmh": VRS_IAS_THRESHOLD_KMH,
         "vrs_max_descent_mps": VRS_MAX_DESCENT_MPS,
         # Debug 2026-11-29 (sortie-3 batch, item 3) -- the VRS cap's own
