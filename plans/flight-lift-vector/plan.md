@@ -9119,6 +9119,7 @@ flight trace and the debug log.
 | 1 | 150 km/h, 300 m, level | "break turn left", then right | about 40° of bank, height within 30 m, 90° in about 10 s, speed rising toward 200 during and after |
 | 2 | 200 km/h, 300 m | left, then right | as row 1, about 12 s, speed stays 200 |
 | 3 | 150 km/h, climbing 200 → 500 m | break either way mid-climb | he stops climbing and turns level within about 20 m of where the break was called; stays there after |
+| 3a (added after review, 2026-12-04) | 200 km/h, descending from 600 m | break either way mid-descent, above 300 m | he stops descending and turns level; the collective comes up quickly but smoothly, the nose stays down, about 15 m lost (toy plant: 0.60 /s flown) |
 | 4 | 150 km/h, 80 m | left, then right | level, never under 50 m, no sudden collective |
 | 5 | 200 km/h, 80 m | either way | as row 4 |
 | 6 | 250 km/h, 300 m or more | left, then right | level turn, about 14 s, the collective comes up smoothly (about a quarter of its travel at most), the nose stays down, speed stays near 250 |

@@ -269,3 +269,12 @@ suggestions (a descending-entry card row; nothing else) do not block this.
 Full read. The one area not independently re-derived byte-for-byte was the Lua local-count
 bookkeeping (low-risk, non-behavioural) and the mutation-testing claim (33 mutations) — both noted
 above rather than silently accepted.
+
+## Addendum (main loop, 2026-12-04): off-break bit-identity, checked independently
+
+The review did not do this part of its brief. Done by the main loop with the same plant and dump as the implementer's
+scratch digest but other scenarios: 24 seeded random flights of 2,500 steps each (random speed and height at entry,
+nine random goals among speed, AGL and baro height, heading, turn, bank hold, combined; gusts, rolling ground,
+an RPM dip; coupled and uncoupled), `main` (`e12916cd`) against the branch. Every remaining state field and the four
+outputs at `%.17g`: **24 of 24 identical**. One run with a break in it differs, as it must. The 13 removed state fields
+are left out of the comparison. Not covered: the write-back path in `run_active_frame` (its tests cover it).
