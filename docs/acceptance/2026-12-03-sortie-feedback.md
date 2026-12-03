@@ -251,3 +251,10 @@ as good; (5) the reading of "most in danger" (not answered). The last paragraph 
 Question 5 ("most in danger": how fast it is going wrong, against how much control is left to stop it), answered after the rest:
 
 > 5 - yes you read it correcly
+
+## Simple break paused, 60 m test, verbatim (2026-12-04)
+
+> put the simple break on pause. I'll come back to it once the control law is rewritten and we get to break behaviour with it.
+> What did that test test?
+
+> mark know failure and let's re-examine with the rewritten control law once we get to break behaviour
