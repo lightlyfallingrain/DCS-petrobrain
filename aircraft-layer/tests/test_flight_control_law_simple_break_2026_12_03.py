@@ -93,18 +93,19 @@ def test_a_right_break_is_the_mirror_of_a_left_one(kmh: float) -> None:
 
 def test_the_collective_raise_at_250_is_the_routine_one() -> None:
     """A pin, not a limiter: the collective rises slower than the pilot's own hand raise at 285
-    km/h (0.66 /s). Measured: 0.10 /s flown, 0.11 /s asked (the plan expected about 0.3)."""
+    km/h (0.66 /s). Measured: 0.09 /s flown, 0.10 /s asked (the plan expected about 0.3)."""
     *_, up, ask, _t = _level(250.0, "left")
     assert up < 0.6, up
     assert ask < 0.6, ask
 
 
-#: A 180 degree break at 200 km/h; from t = 3 s the rotor RPM is under its warning for 1 s, so a
+#: A 180 degree break at 150 km/h (accelerating); from t = 3 s the rotor RPM is low for 1 s, so a
 #: rank-1 guard holds the collective (a shortage well below its stop). Prints, at the first
 #: shortage step: the bank target the step before and on it, the height error as a fraction, the
-#: allowed acceleration; then the lowest height and the height at 40 s, over the entry height.
+#: allowed acceleration and the one being flown; then the lowest height and the height at 40 s,
+#: over the entry height.
 _SHORT = """
-local state, measured = new_flight(200.0, 300.0)
+local state, measured = new_flight(150.0, 300.0)
 for i = 1, 30 * 10 do state = fly_step(state, measured) end
 local h0 = measured.h_m
 state = brk(state, 180.0, 40.0)
@@ -116,10 +117,10 @@ for i = 1, 30 * 40 do
     state = fly_step(state, measured)
     lo = math.min(lo, measured.h_m)
     if state.dbg_shortfall > 0.0 and seen == nil then
-        seen = { i, before, state.phi_d, math.abs(measured.h_m - h0) / h0, state.dbg_accel_scale }
+        seen = { i, before, state.phi_d, math.abs(measured.h_m - h0) / h0, state.dbg_accel_scale, state.dv_ref }
     end
 end
-print(seen[1], seen[2], seen[3], seen[4], seen[5], lo / h0, measured.h_m / h0)
+print(seen[1], seen[2], seen[3], seen[4], seen[5], seen[6], lo / h0, measured.h_m / h0)
 """
 
 
@@ -128,14 +129,14 @@ def test_the_bank_gives_first() -> None:
     first step the collective cannot rise as asked, before the height is 10 % off and with the
     acceleration still whole; the height is back within 10 % at the end."""
     lines = law._s12_run(_plant() + _SHORT)
-    step, before, after, h_err, accel, lowest, end = (
+    step, before, after, h_err, accel, dv_ref, lowest, end = (
         float(x) for x in lines[0].split()
     )
     assert step == 91.0
     assert abs(before) > 35.0, before
     assert abs(after) < 0.5 * abs(before), (before, after)
     assert h_err < 0.1, h_err
-    assert accel == 1.0
+    assert accel == 1.0 and dv_ref > 0.5, (accel, dv_ref)
     assert lowest > 0.9, lowest
     assert abs(end - 1.0) < 0.1, end
 
@@ -282,7 +283,7 @@ print(w0, h_ref0, h_ref1, goal, state.h_ref, tostring(state.climb_commanded))
 
     @pytest.mark.parametrize("off", ["nil", "0.0", "-5.0"])
     def test_a_missing_or_zero_constant_leaves_the_speed_out(self, off: str) -> None:
-        setup = f"state.speed_goal_mps = 40.0; PROFILE.break_speed_goal_kmh = {off}"
+        setup = f"state.speed_goal_mps = -5.0; PROFILE.break_speed_goal_kmh = {off}"
         assert _goal(setup).split()[2] == "nil"
 
 
@@ -334,7 +335,7 @@ print(tostring(state.rate_override_deg_s), state.dv_ref - dv, state.w_ref - w)
 
 
 def test_terrain_protection_in_a_break_is_the_ordinary_one() -> None:
-    """Over the ridge case below, every step of the break is also taken with the turn rate
+    """Over a ridge, every step of the break is also taken with the turn rate
     removed (an ordinary turn from the same state): the vertical reference, the demand and the
     protective flags are the same, bit for bit."""
     lines = law._s12_run(

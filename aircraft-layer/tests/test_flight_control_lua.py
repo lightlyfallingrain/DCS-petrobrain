@@ -2941,8 +2941,9 @@ print(tostring(desired.hdg_mode))
 
 
 #: The flight-trace labels in order up to and including `ball_w=` -- the
-#: line as it stood before the sortie 12 design batch (item 7). An old
-#: parser that reads these by position must keep working.
+#: line as it stood before the sortie 12 design batch (item 7), less the
+#: five break fields removed 2026-12-03 (BL-B150 simple break). A parser
+#: that reads these by position must keep working.
 _TRACE_LEADING_LABELS: tuple[str, ...] = (
     "t",
     "v_n",
