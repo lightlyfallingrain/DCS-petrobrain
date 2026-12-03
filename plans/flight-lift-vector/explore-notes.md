@@ -1172,6 +1172,23 @@ Open, to be explored with the user before any design: the law itself (second hal
 >
 > For reference, if I accidentally cause sudden pitch up, then I immeaditely push the cyclic forward, by a lot, and lower collective. Lowering collective makes the lift vector short and therefore the resulting forces from incorrectly aligned lift vector are diminished. Cyclic forward in this situation is the corrective action to return to normal flight attitudes. Once attitude is normalized, I can then resume to manouvre to whatever values I was aiming for, now with more care. I don't mean we need to build this, rather that this is the mechanism how the lift vector affects the airframe.
 
+### Pace, what goes wrong first, and learned constants (user, verbatim, 2026-12-03; BL-B154)
+
+Asked: (1) is *"now with more care"* the general rule: the pace of any change slows when the aircraft is not following as
+expected, and picks up when it is; (2) what he notices first when it starts to go wrong; (3) what sets the pace at the start.
+
+> 1 - yes, that is a good general guideline
+> 2 - undesired movent and rate of movement. Fast rate means a fast correction is needed. Small amount of undesired movement is not critical as long as it eventually stabilizes.
+> 3 - by what is pressing. For Petrovich we have practically two: normal flight and break turns.
+>
+> Additional point. We *can* gain some values and data to base the changes on. It could be a good idea to keep per aircraft type constants in persistent memory (BL-8 stuff). Ones that could change (be overwritten) over time as the control law "learns" and obviously read at mission start into the law. This would be a backlog item. But do give you opition on this first.
+
+Main-loop check (scratch script on the 50-250 km/h reference flights, one step of 0.18 s, R2 of the change in
+acceleration when a control moved): a fixed table from the other speeds predicts as well as one adapted in flight
+(pitch 0.71 / 0.71, roll 0.52 / 0.52, yaw 0.18 / 0.20, lift 0.41 / 0.42), and adding how the rotation is changing
+helps (0.76 / 0.70 / 0.31 / 0.41). So the immediate bite of a control is near constant; what varies is what the
+airframe does after it. Predicts one step only.
+
 ### For the plan to answer
 
 - The size of the cyclic correction against speed, and how bank/turn and climb/descent enter it, from

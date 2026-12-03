@@ -176,3 +176,14 @@ The first line quotes the main loop's reply on the law.
 > I have learned how to move the controls to counter the effects. When I increase collective, I know how to move cyclic and pedals, but what amount approximately and then I have a feedback loop from what I *see* happen and then I adjust. The amounts how much each control must be moved varies by speed, attitude, what I state I want to reach and how quickly. Part of all this is that I don't let the attitude become uncontrollable. We can define numeric limits on what are allowed attitude angles, speeds, altitudes, etc. But within them, things are fluid and changing, and I'd rather have control law that handles a fluid and changing situation and adjusts to whatever the current flight state requires for smooth control. That way a sudden and fast pitch up (for example) is something that the control law should never allow to happen, even without any extra guardrails.
 >
 > For reference, if I accidentally cause sudden pitch up, then I immeaditely push the cyclic forward, by a lot, and lower collective. Lowering collective makes the lift vector short and therefore the resulting forces from incorrectly aligned lift vector are diminished. Cyclic forward in this situation is the corrective action to return to normal flight attitudes. Once attitude is normalized, I can then resume to manouvre to whatever values I was aiming for, now with more care. I don't mean we need to build this, rather that this is the mechanism how the lift vector affects the airframe.
+
+## Pace, what goes wrong first, and learned constants, verbatim (2026-12-03)
+
+Asked: (1) is *"now with more care"* the general rule: the pace of any change slows when the aircraft is not following as
+expected, and picks up when it is; (2) what he notices first when it starts to go wrong; (3) what sets the pace at the start.
+
+> 1 - yes, that is a good general guideline
+> 2 - undesired movent and rate of movement. Fast rate means a fast correction is needed. Small amount of undesired movement is not critical as long as it eventually stabilizes.
+> 3 - by what is pressing. For Petrovich we have practically two: normal flight and break turns.
+>
+> Additional point. We *can* gain some values and data to base the changes on. It could be a good idea to keep per aircraft type constants in persistent memory (BL-8 stuff). Ones that could change (be overwritten) over time as the control law "learns" and obviously read at mission start into the law. This would be a backlog item. But do give you opition on this first.
