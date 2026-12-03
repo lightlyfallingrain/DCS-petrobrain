@@ -1081,6 +1081,23 @@ about 9 of 15 s for a 90 degree break at 250 from 300 m, given its own onset at 
 roll-in drop: the user's 250 left break did not drop the lever (0.37 in, up to 0.55 while banked); the 250 right and both
 200 breaks did lower it while banked.
 
+### Roll-in drop and speed at 250 (user, verbatim, 2026-12-03)
+
+Diagrams: *"diagrams approved"*. Question 6, asked back as A (yes, smaller drop at 250) or B (keep today's):
+
+> 6 - A
+
+Then, unasked:
+
+> Much of the break altitude loss comes from trading alt for speed. At 250 km/h, there's no need to accelerate, we're fast already.
+
+What this settles: the roll-in drop is smaller at 250 (U59). A fast break does not seek speed or spend height on it;
+a slow one still aims for 200+; a gain that happens is still fine. Main-loop reading: "fast" from 200 up.
+
+Main-loop check (TAS energy at the lowest point, share of height lost that became speed): 250 L 33 %, 250 R 25 %,
+200 L 10 %, 200 R 42 %, 150 R 71 %, 100 L 33 %, 100 R 97 %, 300 about none. Petrovich, sortie 15 at 250: 78 m
+lost in 9.8 s with speed flat, so his loss there was not traded for speed.
+
 ### For the plan to answer
 
 - The size of the cyclic correction against speed, and how bank/turn and climb/descent enter it, from

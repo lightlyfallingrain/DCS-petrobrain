@@ -81,3 +81,11 @@ further against real ground.
 > U57 - start flying to it during roll-out, but not before roll-out
 > U58 - yes
 > 6 - yes
+
+Diagrams: *"diagrams approved"*. Question 6 was asked back as A (yes, smaller drop at 250) or B (keep today's):
+
+> 6 - A
+
+## On break height loss, verbatim (2026-12-03)
+
+> Much of the break altitude loss comes from trading alt for speed. At 250 km/h, there's no need to accelerate, we're fast already.
