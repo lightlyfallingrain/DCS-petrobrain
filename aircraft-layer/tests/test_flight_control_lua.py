@@ -3024,6 +3024,15 @@ end
         for label in labels_s1:
             assert math.isfinite(float(values[label])), label
 
+    def test_bl_b150_stage_2_nose_guard_is_appended_last_and_filled(self) -> None:
+        """BL-B150 Stage 2: the nose guard's level comes after Stage 1's fields, a number (0 here:
+        the mock profile has it off)."""
+        line = [ln for ln in self._trace_lines() if " mode=active " in ln][-1]
+        pairs = self._pairs(line)
+        labels = [label for label, _ in pairs]
+        assert labels[labels.index("u_c_rate_want") + 1] == "nose_guard"
+        assert dict(pairs)["nose_guard"] == "0"
+
 
 class TestCollectiveStepCalibrationFlag:
     """Testing aid U40(b): the collective-step calibration is armed only by a flag file, and

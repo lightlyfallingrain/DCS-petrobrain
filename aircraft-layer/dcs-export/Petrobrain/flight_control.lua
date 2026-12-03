@@ -5398,7 +5398,10 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         -- stick coefficients and the raise lag in use, and the lever rate
         -- the law asked for (`u_c_rate=` above is how the lever moved).
         .. "stick_lead=%s stick_trim_pending=%s u_c_lag=%s "
-        .. "k_stick_stay=%s k_stick_fade=%s u_c_lag_s=%s u_c_rate_want=%s",
+        .. "k_stick_stay=%s k_stick_fade=%s u_c_lag_s=%s u_c_rate_want=%s "
+        -- BL-B150 Stage 2, appended at the END: the nose guard's level
+        -- (0 free, 1 lever may not rise, 2 lever eases; `shortfall_src` 16).
+        .. "nose_guard=%s",
         t, est.v.n, est.v.u, est.v.e, est.a.f, est.a.r, est.a.u, est.v_g, est.v_g_f, est.v_g_r,
         est.euler.phi_dot, est.euler.theta_dot, est.euler.psi_dot, est.ball, est.lambda,
         tostring(raw.vec_n), tostring(raw.vec_u), tostring(raw.vec_e),
@@ -5456,7 +5459,8 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         tostring(l.w_tf),
         tostring(l.stick_lead), tostring(l.stick_trim_pending), tostring(l.u_c_lag),
         tostring(l.dbg_k_stick_stay), tostring(l.dbg_k_stick_fade),
-        tostring(l.dbg_u_c_lag_s), tostring(l.dbg_u_c_rate_want))
+        tostring(l.dbg_u_c_lag_s), tostring(l.dbg_u_c_rate_want),
+        tostring(l.dbg_nose_guard))
 end
 
 -- Runs one estimator step (plan, section A). `raw` is `read_estimator_
