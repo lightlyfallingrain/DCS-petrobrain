@@ -1,6 +1,6 @@
-# BR-B1 — The wider CLASSIFY_COMMAND_VOCABULARY the duplicate Stage 2 branch built
+# BR-B1 — The wider CLASSIFY_COMMAND_VOCABULARY the duplicate Stage 2 branch built — CLOSED
 
-- [ ] **Revisit the 44-token `CLASSIFY_COMMAND_VOCABULARY` (token → spoken-phrase mapping) that
+- [x] **Revisit the 44-token `CLASSIFY_COMMAND_VOCABULARY` (token → spoken-phrase mapping) that
   `feature/br1-stage2` built, against the 7-token no-slot set `main` ships.** Deferred at the
   2026-09-25 fold, not rejected — `plans/brain-layer/implementation.md`'s "Folding in the duplicate
   branch", item 4, judged it *"a scope difference, not a style difference"* and said to revisit in a
@@ -91,10 +91,14 @@ CLASSIFY_COMMAND_VOCABULARY: dict[str, str] = {
 is `needs-flight` precisely to learn that. Do not widen speculatively before then; the whole
 reason `main` narrowed it was that nobody had flown either version.
 
-#status/open needs-flight
+#status/done
 
   **Accepted 2026-11-15 without a dedicated sortie, by user direction** (testing-debt cleanup:
   *"If there's no probe waiting and the item has been merged earlier than this week, set item as
   closed and accepted. If I find problems in my flights, I'll bring them up separately."* —
   `docs/acceptance/2026-11-15-testing-debt-cleanup.md`). Any defect seen in mission flying comes
   back as a new entry, not as a reopening of this one.
+
+## Cleanup 2026-12-03
+
+**Closed, no longer needed.** The brain moved to the tool loop with `BRAIN_COMMANDS` (`[[BR-2]]`), so widening the old classify vocabulary is moot. The "Accepted 2026-11-15" paragraph above was appended to this entry by mistake: nothing of it was built. User, 2026-12-03, on the cleanup's "no longer needed?" list: *"other items as recommended"* (recommendation: close).

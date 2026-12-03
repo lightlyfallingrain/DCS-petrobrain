@@ -1,9 +1,9 @@
-# BL-B76 — `", obstructed"` has no live caller: `Contact.live_los_clear` is never `False`
+# BL-B76 — `", obstructed"` has no live caller: `Contact.live_los_clear` is never `False` — CLOSED
 
-- [ ] **BL-B76 — The admission gate discards exactly the fact the attack run needs. A contact can only
+- [x] **BL-B76 — The admission gate discards exactly the fact the attack run needs. A contact can only
   reach belief if its line of sight was *clear*, so `Contact.live_los_clear` is `True` or `None` in
   live play and never `False` — which makes `", obstructed"` structurally unreachable outside a test
-  fixture.** #status/open Found 2026-10-15 during `[[BL-B70]]`'s review and confirmed by tracing the
+  fixture.** #status/done Found 2026-10-15 during `[[BL-B70]]`'s review and confirmed by tracing the
   live path, not inferred.
 
   **This matters because it silently voids a direction the user gave the same day.** §8 of
@@ -186,3 +186,7 @@
   closed and accepted. If I find problems in my flights, I'll bring them up separately."* —
   `docs/acceptance/2026-11-15-testing-debt-cleanup.md`). Any defect seen in mission flying comes
   back as a new entry, not as a reopening of this one.
+
+## Cleanup 2026-12-03
+
+**Closed, no longer needed.** The tripwire logging shipped (`24f217fc`); only a dedicated mountain sortie and conditional work were left. User, 2026-12-03, on the cleanup's "no longer needed?" list: *"other items as recommended"* (recommendation: close). Recommendation as given: close, reopen if it is seen in flight.

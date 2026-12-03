@@ -65,7 +65,7 @@ merged the same evening, and what they owe now is **your flying, not more agent 
 
 - **[[BL-B70]]** (attack-run guidance, merged `077d188`) — plain checkout, pure Python. Five test
   cases in `plans/attack-run-sortie-fixes/dod-check.md`. Do **not** read a never-heard
-  `", obstructed"` as a failure: that is [[BL-B76]], still open.
+  `", obstructed"` as a failure: that is [[BL-B76]], closed 2026-12-03 (reopen if seen in flight).
 - **`AC-B8`/[[BL-B73]]** (emitter visibility Stage B, merged `e0da664`) — needs the production Hook
   `petrobrain-firing-events-hook.lua` deployed to `Saved Games\DCS\Scripts\Hooks\` and an app-level
   DCS restart before it does anything. Six test cases in
@@ -73,7 +73,7 @@ merged the same evening, and what they owe now is **your flying, not more agent 
   unit firing past 180 s).
 
 Unstarted and adjacent: [[BL-B71]] (the §6/§7 optic ladder, deliberately split off BL-B70),
-`BL-B74` (Stage C, SAM launch), and [[BL-B76]], which has direction but no implementation.
+and `BL-B74` (Stage C, SAM launch). [[BL-B76]] was closed 2026-12-03.
 
 **Questions waiting on you live in `todo/questions.md`** (new 2026-10-06) — created when you asked
 for input to be queued rather than asked. Two open as of this writing, neither blocking.
@@ -100,7 +100,7 @@ files rather than being repeated here.
   calibrated against a tick seven times faster than the real one.
 - **[[BL-B31]]** — 77 % of admissions silently used the offline LOS fallback and nothing noticed.
 
-**Also new today and unstarted:** [[BL-B26]] (group tick gathers member facts 3×), [[BL-B27]]
+**Also new today and unstarted:** [[BL-B26]] (group tick gathers member facts 3×; closed 2026-12-03), [[BL-B27]]
 (`say again` fires on ordinary cockpit speech), [[BL-B28]] (`report right` unrecognised while
 `report left` works), [[BL-B29]] (`cancel all` missing), `WM-B8` (fixture-scale fine elevation grid,
 gated on nothing now that [[X-B29]] has landed).

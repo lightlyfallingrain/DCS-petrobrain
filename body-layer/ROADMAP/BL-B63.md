@@ -1,9 +1,9 @@
-# BL-B63 — A selective fast lane for ownship telemetry and the currently-selected target
+# BL-B63 — A selective fast lane for ownship telemetry and the currently-selected target — CLOSED
 
-- [ ] **BL-B63 — A narrow fast-poll path carrying only ownship telemetry and the currently-selected
+- [x] **BL-B63 — A narrow fast-poll path carrying only ownship telemetry and the currently-selected
   target's geometry, separate from the 1 Hz perception tick, scoped to whatever has a selected
   target (attack-run today, 9K113 missile guidance later) rather than a general rate split.**
-  #status/open
+  #status/done
 
   Filed at Architect stage during the `BL-14` attack-run amendment pass, 2026-10-14, from §21 of
   `docs/acceptance/2026-10-14-attack-run-guidance-direction.md`, and **reshaped by a second round
@@ -103,3 +103,7 @@
   pointing here), `plans/attack-run/plan.md` Decision 16 and its §21 amendment note (the measured
   9.2°/s figure, the re-rotation design this fast lane would sharpen rather than replace), `BL-B26`
   and `BL-B30`/`BL-11` (the tick-cost figures corrected above), `BL-14`.
+
+## Cleanup 2026-12-03
+
+**Closed, no longer needed.** No consumer left: `[[BL-B80]]` and `[[BL-B67]]` both say it is not a precondition, and the fast loops run per frame in Lua. User, 2026-12-03, on the cleanup's "no longer needed?" list: *"other items as recommended"* (recommendation: close).

@@ -1,7 +1,7 @@
-# BL-B26 — Group member facts gathered three times per tick
+# BL-B26 — Group member facts gathered three times per tick — CLOSED
 
-- [ ] **BL-B26 — `CalloutScheduler.tick` gathers each group's full member facts up to three times
-  per tick, whether or not anything changed.** #status/open Found by the performance pass on
+- [x] **BL-B26 — `CalloutScheduler.tick` gathers each group's full member facts up to three times
+  per tick, whether or not anything changed.** #status/done Found by the performance pass on
   `feature/terrain-callout-stages-345` (2026-10-05); **pre-existing to that change, not caused by
   it** — it is `group-reporting` Stage 4's scheduling-loop architecture.
 
@@ -40,3 +40,7 @@
   restructure the loop.
 
   See `plans/terrain-feature-probing/performance-rev3.md`.
+
+## Cleanup 2026-12-03
+
+**Closed, no longer needed.** The per-tick caching left the redundant calls at about 1 % of the tick (BL-11 Stage 3b). User, 2026-12-03, on the cleanup's "no longer needed?" list: *"other items as recommended"* (recommendation: close).

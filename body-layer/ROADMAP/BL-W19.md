@@ -1,6 +1,6 @@
 # BL-W19 — BL-7's phase data is unreachable in a sortie
 
-- [>] **BL-7's phase data is unreachable in a sortie — found 2026-09-24, DEFERRED TO THE BRAIN (user, 2026-09-24).** #status/deferred
+- [ ] **BL-7's phase data is unreachable in a sortie — found 2026-09-24, DEFERRED TO THE BRAIN (user, 2026-09-24).** #status/open
   `--mission-understanding` loads the artifact and `MissionPhaseTracker` updates every poll, but
   **nothing a pilot can reach in flight reads it.** `mission_phase` appears in four files
   (`console.py`, `tools.py`, `mission_phase.py`, `tool_api.py`) and in none of `attention.py`,
@@ -19,3 +19,6 @@
   command now would produce a readout nothing acts on; phase earns its place once a brain is
   reasoning over it. Do not start this without the brain layer existing.
 
+## Cleanup 2026-12-03
+
+**Reopened.** User, 2026-12-03: *"reopen"*. The deferral condition (*"Defer till brain"*) is met: `[[BR-2]]`'s tool loop is merged (2026-11-13). But `get_situation` is not in `BRAIN_TOOLS` (`body-layer/src/belief/tool_api.py`), so the brain still cannot read mission phase. The text above naming `--console` and `NullBrainClient` describes the state on 2026-09-24. BR-2 itself was dequeued by the user (`1ff94828`); this item sets no position in the queue.
