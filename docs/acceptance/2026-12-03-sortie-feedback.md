@@ -1,0 +1,48 @@
+# Reference flights 2026-12-03: one axis at a time, and breaks, hand-flown (BL-B150)
+
+Petrobrain is a hobby add-on for the DCS World video game. Single-player.
+
+Branch flown: `chore/ref-flight-telemetry` (logging only, Petrovich not flying). Logs, in the root
+checkout and git-ignored: `body-layer/logs/telemetry-axis-and-breaks/<speed>kmh/`.
+
+## The user's account, verbatim
+
+> Folder name is speed I flew.
+>
+> First minute of every log file is flight setup. After that every even minute (about), I flew a
+> manouvre (see below). I was late a couple of times, but even minute -00:05..+00:20 gets you all the
+> per axis data. After every manouvre, I first recovered from the unusual attitude and then returned to
+> desired flight state. That telemetry too can be valuable data on my control inputs, but the unsual
+> attitude recovery must be separated and pretty much ignored, since that is not in Petrobrain scope.
+>
+> 50 km/h and 300 km/h logs are separeted into several flights. 50 km/h pitch caused such attitudes that
+> I could not recover at slow speed. 300 km/h is at the limits on the Hind's performance and recovery
+> from unusual attutudes pushes it too far.
+>
+> For every speed I flew, in order (unless I made a mistake in some flight):
+> - cyclic back
+> - cyclic forward
+> - cyclic left
+> - cyclic right
+> - pedals left
+> - pedals right
+> - collective up
+> - collective down
+> - left break
+> - right break
+>
+> Between all of them, first recovery to sane flight typically up to +00:30 then gaining altitude and
+> returning to set speed.
+>
+> SAU was off.
+>
+> There's lots of good data here, both of the effects of each axis adjustment at different speeds and
+> during the even minute +00:30..00:55 of me controlling the helicopter. Note on that, I did often climb
+> fairly aggressively to get enough altitude back in that half a minute. Normally I would not climb quite
+> that fast.
+
+## Rules this sets for reading the logs
+
+- Per-axis data: each even minute, −5 s to +20 s.
+- Unusual-attitude recovery (up to about +30 s): separated and left out; out of Petrobrain's scope.
+- +30 s to +55 s: the pilot flying, usable, but the climbs are steeper than the pilot's normal.

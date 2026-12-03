@@ -209,6 +209,8 @@ stopped the pitch-up from running away. U50 removed both.
   1.00 → 0.06, fastest 1.32 /s. Source: at break end the height goal re-pins (300 → 221 m at
   t=181.31), the vertical feed-forward's gate reopens and its follower runs from 0.24 to −0.16,
   and the acceleration term sees +4.2 m/s² upward (the pitch-up itself) against a goal of −2.
+  (Corrected 2026-12-03, reference flights: from level flight at 150 km/h and above it pitches the nose
+  **up** for 2-3 s; see `reference-flight-2026-12-03.md`. The original sentence follows.)
   Lowering the collective pitches the nose down (the probe's mirror image) and unloads the rotor:
   load factor 0.22–0.36 at t=184.3–185.0, which is when 0.7–0.9 of aft stick is not arresting
   the fall.
