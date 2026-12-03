@@ -70,3 +70,14 @@ further against real ground.
 > 1 - hold whatever we end up, I can always command a new speed
 > 2 - yes.
 > 3 - yes, urgent terrain avoidance wins always
+
+## Plan decisions, verbatim (2026-12-03)
+
+6 asks whether the roll-in collective drop should be smaller at 250 (recommendation given: keep it for now).
+
+> U54 - ease bank first
+> U55 - ok
+> U56 - yes
+> U57 - start flying to it during roll-out, but not before roll-out
+> U58 - yes
+> 6 - yes

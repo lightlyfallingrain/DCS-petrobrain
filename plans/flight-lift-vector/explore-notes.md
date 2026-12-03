@@ -1059,6 +1059,28 @@ with a re-fly of the rows it touches; break entry bank stays 40 degrees; a take 
 spoken is brought under the cap; a speed or height named during a break wins (the user was asked; the
 answer was "I can always command a new speed").
 
+### Plan decisions after the diagram review (user, verbatim, 2026-12-03)
+
+Asked: U54-U58 as in `plan.md`, each with its recommendation; and 6, from the main loop: "should the roll-in
+collective drop be smaller at 250? He'd sink slower and hold the steep bank longer. I'd keep it for now and
+decide from the break flight, so that flight tests one change less."
+
+> U54 - ease bank first
+> U55 - ok
+> U56 - yes
+> U57 - start flying to it during roll-out, but not before roll-out
+> U58 - yes
+> 6 - yes
+
+What this settles: U54, U55, U56, U58 as recommended. **U57 is sharper than asked:** a height or speed spoken
+mid-break is flown from the start of the roll-out, not after it has finished, and never before it. **6 is ambiguous**
+("yes, smaller" or "yes, keep it for now"): asked back. Until answered the drop stays as today, as one constant.
+
+Main-loop corrections to the plan from the review: "its last third at 30 degrees" (3.2, U54, FB7 arithmetic) is
+about 9 of 15 s for a 90 degree break at 250 from 300 m, given its own onset at about 5 s. Evidence on the
+roll-in drop: the user's 250 left break did not drop the lever (0.37 in, up to 0.55 while banked); the 250 right and both
+200 breaks did lower it while banked.
+
 ### For the plan to answer
 
 - The size of the cyclic correction against speed, and how bank/turn and climb/descent enter it, from
