@@ -50,8 +50,11 @@ def test_level_acceleration_does_not_switch_the_power_balance_on_and_off() -> No
     """Observation 2 (s14b, t = 116.2-123.1). A level 150 -> 240 km/h at the acceleration
     limit body-layer sent at the time (2.0 m/s^2), in a plant whose collective cannot quite
     hold the height at that nose angle. The balance may come on and go off (2 flips); it must
-    not cycle."""
-    lines = law._s12_run("""
+    not cycle. BL-B150 Stage 2: flown coupled (`_S12_COUPLED_LUA`); uncoupled, with the nose-up
+    rate bound, 4 flips."""
+    lines = law._s12_run(
+        law._S12_COUPLED_LUA
+        + """
 LIMITS.max_accel_mps2 = 2.0
 P.k_up = 7.0
 local state, measured = new_flight(150.0, 150.0)
@@ -66,7 +69,8 @@ for i = 1, 30 * 60 do
     prev = s
 end
 print(flips)
-""")
+"""
+    )
     assert int(lines[0]) <= 2, lines[0]  # measured at diagnosis: 10 (DCS: 4 in 7 s)
 
 

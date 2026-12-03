@@ -550,6 +550,23 @@ M.PROFILES["Mi-24P"] = {
     k_phi = 0.03,
     k_phi_i = 0.015,
     k_p = 0.01,
+    -- The stick never asks the nose to RISE faster than this, deg/s
+    -- (BL-B150 Stage 2, `plans/flight-lift-vector/plan.md`; U56, all
+    -- flight): `nose_up_rate_max_deg_s` at `_full_kmh` IAS and above,
+    -- `_slow_deg_s` at `_slow_kmh` and below, linear between. It clamps the
+    -- positive nose error the proportional term sees, at rate * k_q /
+    -- k_theta (2 deg at 6, 10 deg at 30); nose-down authority and the rate
+    -- term are untouched. 6 is a first cut: every calm raise of
+    -- `debug-2026-12-03-fast-break.md` section 2 peaked at 9 deg/s or less,
+    -- every upset at 13 or more, and a held aft step at 250 km/h diverges
+    -- (`reference-flight-2026-12-03.md`). 30 is the plan's slow-speed
+    -- figure: it binds only past 10 deg of nose error. Too low makes a
+    -- wanted pull-out slow (6 deg/s is 2.5 s from -20 deg of nose to the
+    -- -5 of fast level flight). Range 4-15 fast, 15-60 slow; 1e9 both = off.
+    nose_up_rate_max_deg_s = 6.0,
+    nose_up_rate_max_slow_deg_s = 30.0,
+    nose_up_rate_max_full_kmh = 200.0,
+    nose_up_rate_max_slow_kmh = 100.0,
 
     -- ---- LV-1 (section F, "Pedals: fly the slip ball, always"): one
     -- integrator, one target, the ball's own centre -- never a heading

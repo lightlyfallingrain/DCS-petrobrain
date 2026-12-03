@@ -216,6 +216,11 @@ local PROFILE = {
     collective_raise_smooth_zero_kmh = 100.0,
     collective_raise_smooth_full_kmh = 200.0,
     collective_lower_bound_kmh = 10000.0,
+    -- BL-B150 Stage 2 at its off values: no nose-up rate bound.
+    nose_up_rate_max_deg_s = 1e9,
+    nose_up_rate_max_slow_deg_s = 1e9,
+    nose_up_rate_max_full_kmh = 200.0,
+    nose_up_rate_max_slow_kmh = 100.0,
     yaw_hold_full_kmh = 0.0,
     yaw_hold_off_kmh = 0.0,
     k_vff_climb = 0.0,
@@ -9610,6 +9615,12 @@ _S12_COUNTER_OFF_LUA = (
     "PROFILE.stick_counter_stay = { 0, 0, 0, 0, 0, 0 }\n"
 )
 
+#: BL-B150 Stage 2: the plant with a pitch response to the lever, at the size the counter is
+#: built on (reference flight 2026-12-03: 0.22 of stick per unit of lever at 200 km/h, 0.29 at
+#: 250). Without one, the counter's forward stick has nothing to cancel, and the nose-up rate
+#: bound then limits the aft stick that used to take it back out.
+_S12_COUPLED_LUA = "P.stick_per_uc = -0.25\n"
+
 
 def _s12_run(body: str, *, hand_profile: bool = False) -> list[str]:
     """Runs `body` after `_S12_PLANT_LUA` -- against the shipped profile, or with
@@ -9949,8 +9960,12 @@ print(string.format("%.12f", flight_control.law_power_balance(
     def test_climb_with_power_to_spare_reaches_speed_during_the_climb(self) -> None:
         """300 -> 500 m with "speed 250" at 200 km/h, a plant with power to spare (k_up 30):
         the climb reference stays inside the band, the collective never reaches its stop, and
-        the speed reference reaches 250 while still climbing."""
-        lines = _s12_run("""
+        the speed reference reaches 250 while still climbing.
+        BL-B150 Stage 2: flown coupled (`_S12_COUPLED_LUA`). Uncoupled, with the nose-up rate
+        bound, the collective touches 0.9997 (0.903 without the bound)."""
+        lines = _s12_run(
+            _S12_COUPLED_LUA
+            + """
 P.k_up = 30.0
 LIMITS.max_accel_mps2 = 2.0
 local state, measured = new_flight(200.0, 300.0)
@@ -9963,7 +9978,8 @@ for i = 1, 30 * 60 do
     if h_at_speed == nil and state.v_ref >= 250.0 / 3.6 - 0.3 then h_at_speed = measured.h_m end
 end
 print(max_wref, max_uc, h_at_speed or 1e9, measured.h_m)
-""")
+"""
+        )
         max_wref, max_uc, h_at_speed, final_h = (float(x) for x in lines[0].split())
         assert max_wref <= 8.0 + 1e-9
         assert max_uc < 0.999
@@ -9976,11 +9992,12 @@ print(max_wref, max_uc, h_at_speed or 1e9, measured.h_m)
         and acceleration fractions are within 0.2 of each other, the climb is never negative
         once settled, and both goals are reached. The first seconds dip (nose down before the
         collective reaches its stop): lowest -2.6 m/s here, -4.3 on the pre-batch law.
-        BL-B150 Stage 1: the stick counter is off here (`_S12_COUNTER_OFF_LUA`). On, with no
-        pitch-up in the plant for it to cancel, the first dip is deeper: -3.2 m/s at 3 s, and
-        -0.5 at 5 s."""
+        BL-B150 Stage 2: flown coupled (`_S12_COUPLED_LUA`), the stick counter on again --
+        Stage 1 had switched it off because the uncoupled plant has no pitch-up for it to
+        cancel. Uncoupled with the counter off, the nose-up rate bound alone dips to -1.3 m/s
+        after 5 s; with the counter on and only -0.1 of coupling, to -4.0."""
         lines = _s12_run(
-            _S12_COUNTER_OFF_LUA
+            _S12_COUPLED_LUA
             + """
 P.power_max = 0.6
 LIMITS.max_accel_mps2 = 2.0
@@ -11495,3 +11512,129 @@ end
             late, h = (float(x) for x in line.split())
             assert late < 0.3
             assert abs(h - 300.0) < 5.0
+
+
+#: BL-B150 Stage 2: a take at `__KMH__` km/h with the stick at 0 and the nose on its target, then
+#: the nose moved `__UNDER__` deg under that target and rising `__RATE__` deg/s.
+_S2_NOSE = """
+local PROFILE = dofile("__PROFILE__").PROFILES["Mi-24P"]
+__EXTRA__
+local measured = __MEASURED__
+measured.ias_mps, measured.v_t_mps = __KMH__ / 3.6, __KMH__ / 3.6
+measured.lambda = 1.0
+measured.theta_dot_deg_s = 0.0
+local st = flight_control.law_init_at_take(
+    measured, LIMITS, { pitch = 0, roll = 0, pedals = 0, collective = 0.0 }, nil, PROFILE)
+measured.pitch_deg = st.theta_d - (__UNDER__)
+measured.theta_dot_deg_s = __RATE__
+"""
+
+
+def _s2_nose(
+    kmh: float,
+    under: float,
+    body: str,
+    *,
+    rate: float | str = 0.0,
+    extra: str = "",
+) -> list[str]:
+    return _run(
+        _S2_NOSE.replace("__PROFILE__", str(_FLIGHT_PROFILE_LUA))
+        .replace("__MEASURED__", _measured(h_m=400.0, asl_m=400.0))
+        .replace("__KMH__", str(kmh))
+        .replace("__UNDER__", str(under))
+        .replace("__RATE__", str(rate))
+        .replace("__EXTRA__", extra)
+        + body
+    )
+
+
+def _s2_stick(kmh: float, under: float, *, rate: float = 0.0, extra: str = "") -> float:
+    body = 'print(string.format("%.17g", flight_control.law_outputs(st, measured, PROFILE).pitch))'
+    return float(_s2_nose(kmh, under, body, rate=rate, extra=extra)[0])
+
+
+_S2_BOUND_OFF_LUA = (
+    "PROFILE.nose_up_rate_max_deg_s = 1e9; PROFILE.nose_up_rate_max_slow_deg_s = 1e9"
+)
+
+
+class TestBlB150Stage2NoseUpRateBound:
+    """BL-B150 Stage 2a (`plans/flight-lift-vector/plan.md`, "The nose comes first"): the stick is
+    never asked to pull the nose up fast at speed. Petrobrain is a hobby add-on for the DCS World
+    video game; the law under test flies the simulated Mi-24P."""
+
+    @pytest.mark.parametrize(
+        ("kmh", "aft"),
+        [(300.0, 0.06), (250.0, 0.06), (200.0, 0.06), (150.0, 0.18), (100.0, 0.30)],
+    )
+    def test_aft_stick_for_a_nose_far_under_its_target(
+        self, kmh: float, aft: float
+    ) -> None:
+        """Nose 12 deg under, not moving: 0.36 of aft stick without the bound, at any speed. The
+        bound is `rate * k_q`: 6 deg/s from 200 km/h, 30 at 100 and below, linear between."""
+        assert abs(_s2_stick(kmh, 12.0) - aft) < 1e-9
+        assert abs(_s2_stick(kmh, 12.0, extra=_S2_BOUND_OFF_LUA) - 0.36) < 1e-9
+
+    @pytest.mark.parametrize("under", [2.0, 6.0, 9.9])
+    def test_slow_flight_is_unchanged_inside_ten_degrees(self, under: float) -> None:
+        """30 deg/s is 10 deg of nose error. The plan's own example (12 deg at 80 km/h,
+        "unchanged") is past it: 0.30 instead of 0.36."""
+        assert _s2_stick(80.0, under) == _s2_stick(80.0, under, extra=_S2_BOUND_OFF_LUA)
+        assert abs(_s2_stick(80.0, 12.0) - 0.30) < 1e-9
+
+    @pytest.mark.parametrize("under", [1.9, 0.0, -3.0, -12.0, -40.0])
+    @pytest.mark.parametrize("rate", [-20.0, 0.0, 20.0])
+    def test_nose_down_authority_is_untouched(self, under: float, rate: float) -> None:
+        """A nose on, over or just under its target, whatever its rate: bit for bit the stick
+        without the bound."""
+        on = _s2_stick(250.0, under, rate=rate)
+        assert on == _s2_stick(250.0, under, rate=rate, extra=_S2_BOUND_OFF_LUA)
+
+    def test_a_rising_nose_still_gets_full_forward_stick(self) -> None:
+        assert _s2_stick(250.0, -28.0, rate=20.0) == -1.0
+
+    def test_the_rate_term_is_not_bounded(self) -> None:
+        """Nose 12 deg under and already rising 20 deg/s: the stick goes forward (0.06 - 0.20)."""
+        assert abs(_s2_stick(250.0, 12.0, rate=20.0) + 0.14) < 1e-9
+
+    def test_the_anti_windup_estimate_reads_the_bounded_stick(self) -> None:
+        """Nose 25 deg under, trim 0.4: 1.15 unbounded (the trim freezes on a stop the stick is
+        not on), 0.46 as written -- the trim goes on integrating its own clamped error."""
+        body = """
+st.t_p = 0.4
+local n = flight_control.law_update(st, 0.05, measured, LIMITS, PROFILE)
+print(n.t_p - st.t_p, flight_control.law_outputs(st, measured, PROFILE).pitch)
+"""
+        moved, stick = (float(x) for x in _s2_nose(250.0, 25.0, body)[0].split())
+        assert moved > 0.0
+        assert abs(stick - 0.46) < 1e-9
+        moved, stick = (
+            float(x)
+            for x in _s2_nose(250.0, 25.0, body, extra=_S2_BOUND_OFF_LUA)[0].split()
+        )
+        assert moved == 0.0 and stick == 1.0
+
+    @pytest.mark.parametrize("bad", ["0/0", "1/0", "-1/0", "nil"])
+    def test_a_non_finite_speed_reads_as_slow(self, bad: str) -> None:
+        body = f"""
+measured.ias_mps = {bad}
+print(flight_control.law_outputs(st, measured, PROFILE).pitch)
+"""
+        assert abs(float(_s2_nose(250.0, 12.0, body)[0]) - 0.30) < 1e-9
+
+    @pytest.mark.parametrize("bad", ["nil", "0/0", "1/0", "-1/0", "0", "-6"])
+    @pytest.mark.parametrize(
+        "name", ["nose_up_rate_max_deg_s", "nose_up_rate_max_slow_deg_s"]
+    )
+    def test_a_rate_that_is_missing_or_not_positive_is_no_bound(
+        self, name: str, bad: str
+    ) -> None:
+        assert (
+            abs(_s2_stick(250.0, 12.0, extra=f"PROFILE.{name} = {bad}") - 0.36) < 1e-9
+        )
+
+    @pytest.mark.parametrize("bad", ["nil", "0/0", "1/0", "100", "50"])
+    def test_a_speed_band_that_makes_no_sense_reads_as_slow(self, bad: str) -> None:
+        extra = f"PROFILE.nose_up_rate_max_full_kmh = {bad}"
+        assert abs(_s2_stick(250.0, 12.0, extra=extra) - 0.30) < 1e-9

@@ -953,6 +953,39 @@ local function law_lever_follow(u_c, lag, rate, dt, lag_s, no_raise)
     return lever, want - lever
 end
 
+-- BL-B150 Stage 2 (`plans/flight-lift-vector/plan.md`, "The nose comes
+-- first"): the pitch stick, unclamped, law domain (positive = aft), for
+-- the nose target `theta_d`. One helper, so the written output, the
+-- anti-windup estimate and the nose guard read the same stick.
+--
+-- The proportional term asks for `k_theta / k_q` deg/s per degree of error.
+-- A POSITIVE (nose-up) error is clamped so that rate stays at most
+-- `nose_up_rate_max_*` at this speed. Nothing else is touched: a nose above
+-- its target, or rising, still gets all the forward stick it asks for. A
+-- non-finite speed reads as the slow-speed rate; a missing, non-finite or
+-- non-positive rate is no bound. Pure.
+local function law_pitch_stick(state, theta_d, measured, profile)
+    local err = theta_d - measured.pitch_deg
+    local fast = law_profile_num(profile.nose_up_rate_max_deg_s, 0.0)
+    local rate = law_profile_num(profile.nose_up_rate_max_slow_deg_s, 0.0)
+    if fast > 0.0 and rate > 0.0 and profile.k_theta > 0.0 then
+        local slow_kmh = law_profile_num(profile.nose_up_rate_max_slow_kmh, 0.0)
+        local span = law_profile_num(profile.nose_up_rate_max_full_kmh, 0.0) - slow_kmh
+        if law_is_finite(measured.ias_mps) and span > 0.0 then
+            rate = rate + (fast - rate)
+                * law_clamp((measured.ias_mps * 3.6 - slow_kmh) / span, 0.0, 1.0)
+        end
+        local err_max = rate * profile.k_q / profile.k_theta
+        if err > err_max then
+            err = err_max
+        end
+    end
+    -- BL-B150 Stage 1: plus the fading lead of a lever raise, 0 at take.
+    return state.t_p + profile.k_theta * err
+        - profile.k_q * (measured.theta_dot_deg_s or measured.q_deg_s)
+        + (state.stick_lead or 0.0)
+end
+
 --[[ `law_apply_goal(state, goal, limits, profile)` -- Decision 21/the
 plan's "Wire" section's own one-shot goal application, called once when
 a `goal` command is applied or a take/unpark-take happens (never
@@ -3872,9 +3905,7 @@ local function law_update(state, dt, measured, limits, profile)
     -- nose had fallen to -52 deg. Estimated with the SAME terms `law_
     -- outputs` uses, OR'd with the own-bound check below (unchanged):
     -- the new check only ever freezes earlier, never later.
-    local theta_rate_for_windup = measured.theta_dot_deg_s or measured.q_deg_s
-    local u_pitch_est = state.t_p + profile.k_theta * (next_state.theta_d - measured.pitch_deg)
-        - profile.k_q * theta_rate_for_windup + (state.stick_lead or 0.0)
+    local u_pitch_est = law_pitch_stick(state, next_state.theta_d, measured, profile)
     -- Sortie 12 design batch, item 3 (cause C): the stick trim integrates
     -- a nose error clamped to `pitch_i_err_clamp_deg`; the proportional
     -- term in `law_outputs` still sees all of it. Not applied to `t_r`
@@ -4207,11 +4238,8 @@ end
 -- frame -> this is true").
 local function law_outputs(state, measured, profile)
     local lambda = measured.lambda or 1.0
-    local theta_rate = measured.theta_dot_deg_s or measured.q_deg_s
     local phi_rate = measured.phi_dot_deg_s or measured.p_deg_s
-    -- BL-B150 Stage 1: the fading lead of a lever raise, 0 at take.
-    local u_pitch = state.t_p + profile.k_theta * (state.theta_d - measured.pitch_deg)
-        - profile.k_q * theta_rate + (state.stick_lead or 0.0)
+    local u_pitch = law_pitch_stick(state, state.theta_d, measured, profile)
     local u_roll = state.t_r + profile.k_phi * (state.phi_d - measured.bank_deg)
         - profile.k_p * phi_rate
     -- LV-1 amendment, section D (Q5) -- the proportional ball term,
@@ -6884,6 +6912,7 @@ M.law_speed_trim_rate = law_speed_trim_rate
 M.law_stick_counter = law_stick_counter
 M.law_raise_lag_s = law_raise_lag_s
 M.law_lever_follow = law_lever_follow
+M.law_pitch_stick = law_pitch_stick
 -- Sortie 14 design pass, item 1 -- pure helper, exported for direct tests.
 M.law_terrain_rise_rate = law_terrain_rise_rate
 
