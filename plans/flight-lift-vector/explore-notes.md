@@ -930,13 +930,14 @@ Checked by the main loop against the logs (`au_y` = body vertical load factor; "
 commanded collective, or the pilot's arg 1102; stick = arg 1100, negative forward):
 
 - The chain is visible in the sortie 15 upsets. t=178.3–179.2: 257 km/h, aft stick +0.22…+0.04 while
-  the collective goes 0.59 → 0.90; load factor 1.08 → 1.6 in about a second with the nose still below
+  the collective goes 0.59 → 0.90; load factor 1.08 → 1.60 in 1.3 s with the nose still below
   the horizon. Speed holds (256–258) until the nose passes level at t≈179.6, then goes 254 → 147 km/h
   in under 4 s with the nose at +48° and load factor peaking at 1.85–1.89. The second upset is the
   same (load factor 1.96).
-- Load factor alone does not mark the upset. The pilot's turns at 170 km/h and above peak at 1.4–1.7
-  (reference log), and one at 54–57° of bank ran 12 s at up to 1.55 for 232 → 222 km/h. Petrovich's
-  calm first raises at 250 km/h reach 1.70–1.79 and lose 9–16 km/h. The separation is at the nose
+- Load factor alone does not mark the upset. The pilot's hand-flown episodes above 170 km/h peak at 1.36–1.70
+  (turns up to 1.64; the 227 km/h probe, 1.88, is the exception), and one turn at up to 57° of bank
+  ran 12 s at up to 1.55 for 232 → 222 km/h. Petrovich's
+  calm first raises at 250 km/h reach 1.70–1.79 and lose 11–16 km/h. The separation is at the nose
   passing level while the collective is still high. Where 1.8–1.9 is reached, the nose is already
   high, so G and pitch cannot be told apart as causes there.
 - The code has a speed-scheduled correction (`k_stick_from_collective` 0.1 × (IAS − 120)/90, capped
@@ -947,8 +948,8 @@ commanded collective, or the pilot's arg 1102; stick = arg 1100, negative forwar
 ### For the plan to answer
 
 - The size of the cyclic correction against speed, and how bank/turn and climb/descent enter it, from
-  the reference logs where they reach, stated as a first cut where they do not (below the pedal knee,
-  and at 250 km/h and above). It must reach low speed as a small correction, not as zero by a gate.
+  the reference logs where they reach, stated as a first cut where they do not (below
+  120 km/h, and at 250 km/h and above). It must reach low speed as a small correction, not as zero by a gate.
 - The aft stick at the start of a raise (+0.2 in both upsets): it must not add to the raise.
 - Bounds for speed kept, nose-up and G in a break, each with its source (the user's hand-flown breaks
   are the reference).
