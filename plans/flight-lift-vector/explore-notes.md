@@ -1189,6 +1189,10 @@ acceleration when a control moved): a fixed table from the other speeds predicts
 helps (0.76 / 0.70 / 0.31 / 0.41). So the immediate bite of a control is near constant; what varies is what the
 airframe does after it. Predicts one step only.
 
+### Learned constants dropped (user, verbatim, 2026-12-04; BL-B154)
+
+> alright, keep the per aircraft values. drop the idea about learing during flight and the aircraft memory.
+
 ### For the plan to answer
 
 - The size of the cyclic correction against speed, and how bank/turn and climb/descent enter it, from

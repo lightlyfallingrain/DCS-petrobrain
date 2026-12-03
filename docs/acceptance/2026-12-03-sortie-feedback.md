@@ -187,3 +187,7 @@ expected, and picks up when it is; (2) what he notices first when it starts to g
 > 3 - by what is pressing. For Petrovich we have practically two: normal flight and break turns.
 >
 > Additional point. We *can* gain some values and data to base the changes on. It could be a good idea to keep per aircraft type constants in persistent memory (BL-8 stuff). Ones that could change (be overwritten) over time as the control law "learns" and obviously read at mission start into the law. This would be a backlog item. But do give you opition on this first.
+
+## Learned constants dropped, verbatim (2026-12-04)
+
+> alright, keep the per aircraft values. drop the idea about learing during flight and the aircraft memory.
