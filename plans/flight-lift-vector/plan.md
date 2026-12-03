@@ -8706,7 +8706,7 @@ from trading alt for speed. At 250 km/h, there's no need to accelerate, we're fa
 
 All of U54–U59 are decided. None is open. Each item below keeps its question as asked, with the
 outcome first. (2026-12-03, after the Stage 2 build: U56 is reopened as **U60**, and **U61** is
-new; both are at the end of this section and not yet answered.)
+new; both are at the end of this section. U61 is answered (yes), U60 is open.)
 
 These continue the plan's series (the last used was U53): **U54–U59**. Each had a
 recommendation, and none repeats a question the notes already answer.
@@ -8755,7 +8755,10 @@ recommendation, and none repeats a question the notes already answer.
   break flight; the user chose the smaller drop now. Planned in 3.2a: 0.30 at 250 km/h and above
   (0.55 today), unchanged at 230 and below, off value = today's size, judged on B1.
 
-**Open since the Stage 2 build (2026-12-03): U60, U61.** Nothing below is answered yet.
+**Open since the Stage 2 build (2026-12-03): U60.** U61 is answered. U60 is not answered in words; the user
+reported *"Normal flight after Stage 1 PASSES"* (2026-12-03). The amendment is built with A's value
+(`nose_up_rate_free_deg_s` 30), which keeps normal flight as flown; B is that one number (16), so the
+answer can change it without a rebuild.
 
 - **U60: Outside a lever raise, should the stick be limited in how fast it brings the nose up at
   200 km/h and above?** U56 said yes, but on wrong figures: the limit as built makes a slow-down
@@ -8770,7 +8773,7 @@ recommendation, and none repeats a question the notes already answer.
     sortie 14's 11) and leave the rows you passed alone (0.04 of stick for about a second at the
     end of 200 → 250).
   - **C — as built.** Not recommended: it also weakens the hold on a nose that is dropping.
-- **U61: One existing test keeps a changed test aircraft.** recommend: yes; why: of the three
+- **U61 — DECIDED: yes** (*"U61 - ok to rewrite."*). **One existing test keeps a changed test aircraft.** recommend: yes; why: of the three
   tests the build altered, two go back to exactly what they were. The third (level 150 → 240
   without the power share switching on and off) flies a test aircraft whose nose does not react
   to the lever at all, so the new forward stick for a raise has nothing to cancel there. It stays

@@ -105,3 +105,19 @@ Asked: is up to about 107 m after a break near the 50 m floor acceptable until S
 figure, high rather than low: 106.7 m with the counter on and a coupling of -0.1.)
 
 > Yes. Ok to merge
+
+## Card A (stage 1, `main`) and U61, verbatim (2026-12-03)
+
+U61 asks whether one existing test may keep its changed test aircraft. U60 (a nose-up limit outside a lever raise)
+was asked in the same message and is not answered in this reply.
+
+> U61 - ok to rewrite.
+>
+>
+> Normal flight after Stage 1 PASSES.
+
+Not said: which card rows were flown. The speech log of the flight (root `body-layer/logs/speech-20261203-221930.jsonl`)
+has, in order: speed 150, turns of 30 degrees, altitude 200, speed 100, speed 50, speed 250, speed 280, speed 150,
+altitude 300, altitude 100, speed 200, one "break turn right". No flight trace has come back, so it is not confirmed
+from a log that the deployed Lua was Stage 1 (a Stage 1 trace has `stick_lead=`). Not in the log: a direct
+250 to 150 or 150 to 250 (A1), a hover, a left break, climb and speed together.
