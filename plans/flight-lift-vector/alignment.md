@@ -3509,7 +3509,7 @@ number. U61 is new (which toy-plant fixture a changed unit test keeps).
 
 | expectation | stage | status |
 |---|---|---|
-| FB1 no upset (nose-up rate bound at the raise) | Stage 2(a) amended | met — the three upset raises (s15a 178.0/247.7, s14c 132.4) are all raise-linked, so the raise-weighted bound (option 4/5) still cuts 70–80 % of what the built all-flight bound cut there (−0.07/−0.13/−0.08 vs −0.10/−0.18/−0.12) |
+| FB1 no upset (nose-up rate bound at the raise) | Stage 2(a) amended | met — the three upset raises (s15a 178.0/247.7, s14c 132.4) are all raise-linked, so the raise-weighted bound (option 4/5) still cuts about 67–72 % of what the built all-flight bound cut there (−0.07/−0.13/−0.08 vs −0.10/−0.18/−0.12) |
 | FB1 (guard, rank 1) | Stage 2(b), unchanged | met — plan states (b) "stands as built"; the amendment only widens when (a)'s stick clause can light, never earlier, so the guard's own thresholds (10/13 °/s, −0.5/−0.8 stick) are untouched |
 | FB12 every lever change countered, all flight | Stage 1, unchanged; Stage 2(a) only reads `stick_lead` | met — Co-moving fields note `stick_lead` "gains readers, not writers"; no new write site |
 | FB6 bank-then-lever correction, "a few degrees of nose at most" | 3.4, 3.7 via Stage 2(a) | met — both cite Stage 2(a) unchanged for the rank-2 ease and the post-floor return; amendment text revises only the figure (6 °/s asked, not 6 °/s achieved), not the mechanism cited |
