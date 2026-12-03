@@ -815,3 +815,66 @@ What this settles or adds:
 - **Wobble:** seen as pitch. Sideways not observed either way.
 - **200–250 km/h is the normal combat band.** Breaks, collective feed-forwards and their tests
   should be sized and checked across that band, not only at ~210–225 km/h.
+
+## BL-B150 explore — fast breaks (2026-12-03)
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight simulator; the aircraft and
+its controls are simulated.
+
+### The user's answers, verbatim
+
+The questions asked: (1) what tells you "I'm sinking too much" in a break, and what do your hands do
+first; (2) how firm is the 100 m height budget; (3) at 250 km/h, do you break at that speed or bleed
+it first, and would you ever pull full collective there; (4) if the ground really is close mid-break
+at 250, what do you do.
+
+> 1 - I look outside and see the terrain. That is my primary guide, not the instruments. Not something we can base Petrovich on, though.
+> 2 - it's an approximation. Mainly to have some sane value so a break does not drop hundreds of meters. 100-150 range is acceptable, 200 is getting to be quite a lot
+> 3 - I break at that speed and keep the speed up during the break. Never full collective, that would cause a lot of force on the rotor dics and the kind of rapid attitude changes we saw in the Petrovich logs
+> 4 - turn at lower rate. Ease the bank first, then raise collective up to maintain altitude.
+>
+> I wider answer to how I fly when I ground gets too close in a break.
+> In break I typically want to maintain high speed since it is an escape manouvre.
+> I correct by easing off the bank. That brings the lift vector more vertical and helps me control descend rate. Not to level bank, I still want to turn, but less so that vertical speed control is effective. I also raise the collective, to create more lift, but not in a fast jerk. Smooth fast so that I have time to counter the effects it causes. I may raise the nose a few degrees for more lift, but not much. If the nose raises too much, we easily get into unconrtollable state and lose a lot of speed. At lower speed I may use full collective if needed, at faster speeds (250 and above) it's still an option but needs to be more carefull to avoid retreating blade stall. Especially to be avoided is fast pitch swings and oscillations in anything. Adjusrments and corrections are fine and expected, oscillation is to be avoided.
+
+### What the logs show (main-loop reading, not a diagnosis)
+
+Petrovich: sortie 15 (`logs-2026-12-01/s15a-*`). Pilot by hand: sortie 9 (`logs-2026-11-30/s9-ref-*`)
+and sortie 10 (`logs-2026-11-30/reference_log_player_flight_*`).
+
+- **Both lose about the same height.** Right break: pilot 96 m at 229 km/h (71°); Petrovich 100 m at
+  250 km/h (84°). Pilot's left break lost about 139 m by the end of the log.
+- **Protection starts early.** It fires with 23 m lost and about 77 m of the 100 m budget left,
+  because it assumes a 1 m/s² arrest (`alt_accel_cap_mps2`): 13.1²/2 = 86 m. The pilot arrested the
+  same sink at about 1.7 m/s². The line it protects is `max(real floor, entry height − 100 m)`, so the
+  100 m budget, which the user calls an approximation, gets the same treatment as real ground.
+- **The bank is eased and then comes back** (53° → 34° → 51°), and a second raise follows.
+- **Rate of the raise is not the difference.** Over 1 s, above 200 km/h: pilot up to 0.65 /s;
+  Petrovich 0.56 and 0.66 /s in the two 250 km/h breaks. The pilot also held 0.89–1.0 collective at
+  211–233 km/h for several seconds in banked turns, nose within about ±5°, stick near neutral.
+- **The forward stick that should go in with the collective is dropped in the raises.** The
+  `stick_ff_oppose_err_deg` rule (sortie 12 batch, `c79f4f24`, for pitch on deceleration) zeroes it
+  when the nose is more than 2° below its target, and does not make it up. In the raise it
+  happened like this: nose −12°, target −6°, the stick aft (+0.2) while the collective went up.
+
+  | raise | size | stick feed-forward dropped | nose afterwards |
+  |---|---|---|---|
+  | s15a t=178 (250 km/h, 2nd) | 0.40 → 0.96 | 70 % of the raise | +48° |
+  | s15a t=248 (250 km/h, 2nd) | 0.33 → 1.00 | 47 % | +45° |
+  | s14c t=132 (211 km/h, 2nd) | 0.22 → 0.96 | 79 % | +13° (the BL-B146 wobble) |
+  | s15a t=115 (200 km/h, 2nd) | 0.20 → 0.72 | 69 % | +7° |
+  | s15a t=173, 243 (250 km/h, 1st) | +0.5 | 70 %, 0 % | +3°, +2° |
+
+  Correlation only: the first raises at 250 km/h stay calm with the term dropped or not. The size of
+  the raise from an already-raised collective, the nose-low start and the speed matter too. The
+  diagnosis has to separate them.
+- **Then U50 keeps the collective up** (it comes off only when the break ends), while the stick
+  saturates full forward, and the nose passes 20°.
+- **At the end the collective drops 1.0 → −0.26 in about 2.5 s** with the stick still full forward: nose −33° to −42°.
+
+### Open after these answers
+
+- Whether the 100–150 m figure becomes a soft limit (eased gently) and only real ground (50 m floor,
+  terrain ahead from `[[BL-B101]]`) is protected hard.
+- How far the bank is eased, and that it stays eased until the turn ends.
+- The collective ceiling by speed.
