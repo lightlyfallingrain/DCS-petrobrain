@@ -2915,9 +2915,9 @@ for i = 1, 60 do
 end
 """
 
-    def _trace_lines(self) -> list[str]:
+    def _trace_lines(self, driver: str | None = None) -> list[str]:
         lines = _run(
-            self._DRIVER,
+            driver or self._DRIVER,
             patches={
                 "local FLIGHT_TRACE_ENABLED = flight_trace_ok and flight_trace_check == true": (
                     "local FLIGHT_TRACE_ENABLED = true"
@@ -2991,6 +2991,19 @@ end
         values = dict(pairs)
         assert math.isfinite(float(values["w_tf"]))
         assert values["terrain_routine"] == str(float(values["w_tf"]) > 0.0).lower()
+
+    def test_hand_flown_reference_fields_are_filled_in_mode_off(self) -> None:
+        """Testing aid (BL-B150 reference flights): the measured speed, height and body rates
+        come out with mode off too, when every law field is `nil`."""
+        lines = self._trace_lines(
+            self._DRIVER.replace("flight_control.request_take(1, 0.1)", "")
+        )
+        assert all(" mode=off " in line for line in lines)
+        values = dict(self._pairs(lines[-1]))
+        assert values["ias"] == "nil"
+        for label in ("m_ias", "m_agl", "m_alt", "psi", "pb", "qb", "rb"):
+            assert math.isfinite(float(values[label])), label
+        assert float(values["m_ias"]) == pytest.approx(200.0 / 3.6, abs=1e-3)
 
 
 class TestCollectiveStepCalibrationFlag:

@@ -5140,6 +5140,25 @@ local function read_estimator_raw(t, velocity_source)
         raw.eng_rpm_839 = safe_call(function() return GetDevice(0):get_argument_value(839) end)
         raw.rotor_rpm_42 = safe_call(function() return GetDevice(0):get_argument_value(42) end)
         raw.rotor_rpm_845 = safe_call(function() return GetDevice(0):get_argument_value(845) end)
+        -- Testing aid (BL-B150 reference flights): what a hand-flown
+        -- flight needs and the law's own fields above leave `nil` in
+        -- mode off. Measured, not law state; logged only, never read by
+        -- the law. Units as the getters give them, except body rates in
+        -- deg/s (`pb` roll, `qb` pitch, `rb` yaw, heading-increasing
+        -- positive). An unreadable or non-finite value prints `nil`.
+        local function num(v, fmt)
+            return law_is_finite(v) and string.format(fmt, v) or "nil"
+        end
+        raw.ref_trace = string.format(
+            "m_ias=%s m_tas=%s m_agl=%s m_alt=%s psi=%s pb=%s qb=%s rb=%s",
+            num(safe_call(LoGetIndicatedAirSpeed), "%.3f"),
+            num(safe_call(LoGetTrueAirSpeed), "%.3f"),
+            num(safe_call(LoGetAltitudeAboveGroundLevel), "%.2f"),
+            num(pos_valid and pos_u or nil, "%.2f"),
+            num(psi_deg, "%.3f"),
+            type(ang) == "table" and num(p_deg_s, "%.3f") or "nil",
+            type(ang) == "table" and num(q_deg_s, "%.3f") or "nil",
+            type(ang) == "table" and num(r_deg_s, "%.3f") or "nil")
     end
 
     return raw
@@ -6226,7 +6245,8 @@ local function run_flight_control(t)
         local ran = est_sample(fc_est, t, raw, flight_profile_active)
         if ran and FLIGHT_TRACE_ENABLED then
             flight_trace_log(format_trace_line(t, fc_est, raw, fc_law, fc_mode, fc_last_command)
-                .. " " .. trace_axis_args() .. " " .. trace_write_bias())
+                .. " " .. trace_axis_args() .. " " .. trace_write_bias()
+                .. " " .. (raw.ref_trace or ""))
         end
         fc_debug_estimator_sample_count = fc_debug_estimator_sample_count + 1
     end
