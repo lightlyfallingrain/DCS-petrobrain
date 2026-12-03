@@ -9,6 +9,22 @@ Specification: the user's words in `docs/acceptance/2026-12-03-sortie-feedback.m
 Every number is marked **measured** (read from a log by a scratch script, this pass or the inventory),
 **inferred**, **first cut** (no measurement yet), or **existing** (already in `flight_profile.lua`).
 
+**Amendment 1, 2026-12-04** (architect pass on `feature/bl-b154-one-law` at `9907eace`, before the plan check). The
+user answered the first diagrams with a physics clarification (*"How the lift vector turns the airframe"* and *"Speed
+vector is attached to CG"*, both verbatim in the feedback file), and two places in the design missed earlier words.
+What changed, and where:
+
+| Change | Where | The user's words it answers |
+|---|---|---|
+| The effect matrix is built from the physics structure, with measured sizes filled in, and is no longer a fixed table | new 1.0; 1.7 rewritten | *"the lift vector law must control the lift vector in order to conrol the forces it effects on the airframe and the airframe pivots around its CG"* |
+| A collective movement in **either** direction is met by stick and pedals moving with it by what is expected in the present state, then corrected from what is measured | new 1.7a; section 4 rows; Diagram 2 | *"I correct simultanously with cyclic and pedals by what I expect is needed. Then I observe and correct"*; *"raising collective as well"* |
+| Control left changes the collective ceiling, the pace and the shares continuously; the 0.5 and 0.3 steps are gone | 1.2, 1.8; Diagram 3 | *"within them, things are fluid and changing"* |
+| A fixed order of rows at a stop becomes weights by control left | 1.8 | *"The axis ... most in danger of becoming out of control is priority. What is in control/stable gives."* |
+
+Superseded text stays in place, marked **Superseded 2026-12-04**. Superseded diagrams are in the appendix at the end.
+The log checks behind the amendment are in section 6, "Amendment 1: what the log check showed". U63 to U67 are
+unchanged and still open; the amendment adds no decision.
+
 ---
 
 ## Part 1: for the pilot
@@ -29,9 +45,13 @@ manoeuvre to the next: where the controls rest is simply where they are when not
 
 ### What you will notice
 
-- **Collective and stick move together.** On a raise the stick goes forward and the right pedal goes in with it,
-  not after the nose has started. On a lowering the pedals go with it and the stick follows the nose within a
-  tenth of a second.
+- **Collective, stick and pedals move together, both ways.** On a raise the stick goes forward and the right pedal
+  goes in with it, not after the nose has started. On a lowering the left pedal goes with it, and the stick moves
+  by what is expected in that state: a little aft out of a climb, almost nothing from level at first, then forward
+  as the sink builds. After that he corrects from what the nose actually does. *(Amendment 1. Superseded
+  2026-12-04: "On a lowering the pedals go with it and the stick follows the nose within a tenth of a second.")*
+- **A firmer stick when the aircraft is loaded.** The same stick movement turns the nose harder at 1.5 g than at
+  1 g (measured, below), so in a pull or a steep turn his stick movements are smaller for the same correction.
 - **No nose kick on a raise at 250.** In sortie 15 the stick sat 0.15 to 0.2 aft of where it needed to be for the
   first 0.8 s of the raise (measured). That lag is what the new law removes.
 - **Quiet hands in steady flight.** The controls should be nearly still when level, with small quick corrections.
@@ -39,8 +59,10 @@ manoeuvre to the next: where the controls rest is simply where they are when not
   A new command mid-change continues from what he is doing, with no step.
 - **When power runs short he gives a little of what is steady.** Holding 250 and climbing, speed may sag up to
   10 % (25 km/h) and comes back. Heading hold does not give.
-- **When controls run short the collective stops rising, then comes down.** You would see a raise pause or ease,
-  not a kick.
+- **When controls run short the collective rises more slowly, stops, then comes down, with no step between.** The
+  less stick and pedal he has left to stop what is going wrong, the slower the collective may rise; with less
+  still it comes down. You would see a raise ease off, not a pause and not a kick. *(Amendment 1. Superseded
+  2026-12-04: "the collective stops rising, then comes down. You would see a raise pause or ease".)*
 - **Ground avoidance looks the same as an ordinary climb, just prompter.** Nothing else changes character while it works.
 - **Nothing new to hear.**
 - **What may be worse at first:** height and speed holds may be a little looser than today until the values are
@@ -50,7 +72,7 @@ manoeuvre to the next: where the controls rest is simply where they are when not
 ### What you must do
 
 1. Review the diagrams below and answer U63 to U67.
-2. Fly one measurement flight before the new law flies at all (Stage 0, about 15 minutes, hands on the controls
+2. Fly one measurement flight before the new law flies at all (Stage 0, about 20 minutes with the amendment 1 additions, hands on the controls
    plus a short written-step run). It decides three numbers the logs cannot give.
 3. Then one short card per stage. `main` keeps flying today's law unless you put a flag file in place before the flight.
 
@@ -82,9 +104,10 @@ flowchart TD
   LEFT --> SC
 ```
 
-### Diagram 2: a collective raise at 250, step by step
+### Diagram 2: a collective movement at 250, either way, step by step
 
-*The stick and pedal go in with the collective; the nose is corrected before it has moved; the raise waits if the stick is running out.*
+*Amendment 1. The stick and pedal go with the collective by what is expected in the present state, up or down; then
+the law watches and corrects; how fast the collective may rise follows how much stick is left, with no step.*
 
 ```mermaid
 sequenceDiagram
@@ -92,36 +115,79 @@ sequenceDiagram
   participant L as Law
   participant C as Controls
   participant A as Aircraft
-  G->>L: more lift wanted, for example ground ahead
-  L->>L: lift short by X, solve the movement
-  L->>C: collective up a little, stick forward 0.29 of it, right pedal 0.23 of it
+  G->>L: more lift wanted, or less
+  L->>L: read the state, speed, load, angle of attack, climb or sink
+  L->>L: expect what this collective movement does to nose and yaw in this state
+  L->>C: collective moves a little, stick and pedal move with it by what is expected
+  Note over L,C: raise from level at 250, stick forward about 0.29 of it, right pedal 0.23 of it
+  Note over L,C: lowering out of a climb, stick a little aft, left pedal 0.23 of it
+  Note over L,C: lowering from level, pedal with it, stick forward as the sink builds
   C->>A: all three move in the same step
-  A-->>L: nose acceleration, lift gained, yaw, 0.1 s later
-  L->>L: nose rising faster than wanted? add forward stick now
-  L->>L: forward stick left over 0.5? keep raising
-  L->>C: next small movement
-  Note over L,C: stick left under 0.5, the raise holds
-  Note over L,C: stick left under 0.3, the collective comes down
+  A-->>L: nose acceleration, lift, yaw, 0.1 s later
+  L->>L: nose not doing what was expected? correct the stick now, at full strength
+  L->>L: stick left to stop it, much, some, little?
+  L->>C: next small movement, collective as fast as the stick left allows
+  Note over L,C: plenty of stick left, the collective is free
+  Note over L,C: less left, it rises more slowly, in proportion
+  Note over L,C: less still, it comes down, in proportion
 ```
 
 ### Diagram 3: what gives when something runs out
 
-*Two different shortages. Short of lift: what is steady lends up to 10 %. Short of control: the collective waits or comes down.*
+*Amendment 1. Two different shortages. Short of lift: what is steady lends up to 10 %. Short of control: one dial, not
+two thresholds. As control left falls, the collective's rise slows to nothing and turns into a lowering, the pace of
+changes eases, and the axis with least left gets the largest share of the controls.*
 
 ```mermaid
 flowchart TD
-  S["Each step"] --> Q1{"Enough stick and pedal left<br/>to stop what is going wrong?"}
-  Q1 -->|"no, under 0.3 left"| DOWN["Collective comes down<br/>changes wait"]
-  Q1 -->|"marginal, under 0.5"| HOLD["Collective may not rise<br/>changes slow"]
-  Q1 -->|yes| Q2{"Enough lift for everything asked?"}
+  S["Each step"] --> M["Control left on each axis<br/>how fast it is going wrong<br/>against how much stick or pedal<br/>is left to stop it"]
+  M --> DIAL["One dial, least left of the three"]
+  DIAL --> CEIL["Collective ceiling moves<br/>up freely with plenty left<br/>slower with less<br/>down with little"]
+  DIAL --> PACE["Pace of the changes asked for<br/>full with plenty left<br/>eases in proportion"]
+  M --> SHARE["Share of the controls at a stop<br/>the axis with least left<br/>weighs most"]
+  CEIL --> Q2{"Enough lift under the ceiling<br/>for everything asked?"}
   Q2 -->|yes| ALL["All changes proceed<br/>at their pace"]
   Q2 -->|no| Q3{"Is the ground the reason?"}
   Q3 -->|yes| GRD["Height keeps its demand<br/>bank eases, speed lends up to 10 %"]
   Q3 -->|no| RTN["Held values lend up to 10 %<br/>changes in progress slow together<br/>heading hold does not give"]
-  DOWN --> BACK["Comes back by itself<br/>when the shortage ends"]
-  HOLD --> BACK
+  ALL --> BACK["Everything comes back by itself<br/>as control left returns"]
   GRD --> BACK
   RTN --> BACK
+  PACE --> BACK
+  SHARE --> BACK
+```
+
+### Diagram 7: the physics the law is built from
+
+*Amendment 1. Two equations joined by the lift vector. The force at the CG changes the speed vector. The lift
+vector's moment about the CG turns the airframe. The direction of the speed vector against the airframe is what
+the airframe's own forces depend on. Boxes marked "form" are where physics gives the shape of the law; boxes marked
+"measured only" are where it does not.*
+
+```mermaid
+flowchart TD
+  CYC["Cyclic<br/>direction of the lift vector"] --> LV["Lift vector<br/>at the rotor disc<br/>length and direction"]
+  COL["Collective<br/>length of the lift vector"] --> LV
+  COL --> TQ["Rotor torque<br/>grows with collective<br/>form"]
+  PED["Pedals<br/>tail rotor force"] --> ARM["Tail rotor on its arm<br/>about the CG<br/>form"]
+  LV --> FRC["Force at the CG<br/>lift plus weight plus airframe<br/>form"]
+  FRC --> SPD["Speed vector<br/>attached to the CG<br/>changes by force over mass"]
+  LV --> MOM["Turning about the CG<br/>length times how far the lift<br/>points off the CG<br/>form"]
+  CYC --> HUB["Rotor hub part<br/>does not need lift<br/>measured only"]
+  MOM --> TURN["Nose and bank acceleration"]
+  HUB --> TURN
+  TQ --> YAW["Yaw acceleration"]
+  ARM --> YAW
+  SPD --> AOA["Angle of the speed vector<br/>against the airframe<br/>angle of attack, sideslip"]
+  AOA --> AIR["Airframe's own part<br/>stub wings, tail, fin, fuselage<br/>measured only"]
+  AOA --> MOM
+  AIR --> TURN
+  AIR --> YAW
+  AIR --> FRC
+  TURN --> ATT["Airframe attitude<br/>pivots about the CG"]
+  YAW --> ATT
+  ATT --> LV
+  ATT --> AOA
 ```
 
 ### Diagram 4: where protections enter
@@ -263,7 +329,7 @@ flowchart LR
   `hover_yaw_rate_max_deg_s` 8, `floor_dip_tolerance_frac` 0.05, `terrain_follow_*`, `speed_give_max_delta_kmh` 50,
   `law_hz` 30, estimator windows `w_v_s` 0.1, `w_a_s` 0.2, `w_a2_s` 0.1; module `OUTPUT_RATE_LIMIT_PER_S` 4.0;
   `fc_limits.max_ias_kmh` 280, `floor_agl_m` 50. The new law **reuses these values** wherever the table below
-  says "existing"; it adds a matrix, a pace pair and the control-left thresholds.
+  says "existing"; it adds a matrix, a pace pair and the control-left values (amendment 1: a line, not thresholds).
 - **Memory.** "A limiter is silent only if replayed" (architect): applied below, and it changed the design (the
   first danger measure tried bound in passed flights; the one adopted does not). "Body rates against Euler rates
   in turns" (architect): the solve works in body rates with the turn kinematics written out. "`law_clamp` passes
@@ -277,6 +343,89 @@ Notation: `f, r, u` forward, right, up in the level heading frame; `θ, φ, ψ` 
 roll, pitch, yaw rate; controls `s` (stick, + aft), `l` (roll stick, + right), `c` (collective, + up), `d` (pedal,
 + left), cockpit units −1 to +1. A hat is a measured value after the common filter. A star is a wanted value.
 
+**1.0 The physics, as structure (amendment 1, 2026-12-04)**
+
+The user's words, which this section turns into equations: the lift vector acts at the rotor disc; the airframe
+*"hangs from"* it; the CG *"is the pivot point around which all the forces affect"*; *"Wherever lift vector is
+pointing and how long it is, causes momentum on the aircraft frame with CG as pivot point"*; the rotor's torque acts
+about the CG and the tail rotor, *"far back"*, counters it; *"The airframe does induce drag and other aerodynaical
+forces. The Hind does have stub wings"*; and *"Speed vector is attached to CG"*.
+
+Read as two equations joined by the lift vector `L` (length `n` in g, direction set by the cyclic):
+
+```
+force, at the CG (changes the speed vector):     m * dv/dt   = L + weight + F_air(alpha, beta, V)
+turning, about the CG (pivots the airframe):     I * domega/dt = r_hub x L  +  M_hub(cyclic)  +  Q(collective)
+                                                                + r_tail x T_tail(pedal)  +  M_air(alpha, beta, V, omega)
+```
+
+`r_hub` is the arm from the CG up to the disc; `alpha`, `beta` are the angle of attack and sideslip: the direction of
+the speed vector against the airframe. The two equations are separate. `L` is in both: its components move the
+speed vector, and its length times how far it points off the CG turns the airframe. The speed vector in turn sets
+`alpha` and `beta`, which is what the airframe's own force and moment depend on.
+
+**Where the physics gives the form, and what the logs say of each term**
+
+| Term | Form from the structure | Measured (this pass, hand-flown below 300 unless said) | Status |
+|---|---|---|---|
+| Cyclic to nose and bank: the lift part, `r_hub x L` | proportional to the lift's length: `b * n` | Stick: +30 °/s² per 1.0 for each g (±5, block bootstrap over 56 manoeuvre minutes, 5.6 sd), present at every speed (20 to 48 per g), in all three phases of the minute, for fore and aft movements, and with speed, collective position, stick position, angle of attack and pitch rate in the same fit. Roll stick: +92 per g (±20, 4.5 sd). Held-out R² 0.725 to 0.749 (pitch), 0.544 to 0.558 (roll) | **supported** |
+| Cyclic to nose and bank: the hub part, `M_hub` | none: the blades' hinges turn the hub without any lift. A constant `a` | Stick 29, roll stick 60 (what is left at zero lift). About half of the stick's effect at 1 g | **measured only** |
+| Stub wings | they carry part of the load at speed, so the rotor's lift is less than the measured load | The stick's effect at 1 g falls with speed: 69.5 / 68.3 / 66.4 / 64.1 / 59.8 / 57.7 at 50 / 100 / 150 / 200 / 250 / 275, and the per-g part falls from 41 to 20 | **inferred** to be the wings; a speed factor `k_V`, measured |
+| Collective to lift | proportional: `L` longer | 5.5 m/s² per 1.0 (5.1 to 6.0), both directions (0.63 and 0.70 g per 1.0 in the 250 steps) | **supported** |
+| Lift direction to forward and sideways force | `g * n * tilt` | already the form of 1.5 | by construction |
+| Stick to lift | turning the nose turns the speed vector's angle: grows with speed | 0.9 m/s² per 1.0 at 50 to 2.9 at 250 | **supported** |
+| Collective to yaw: torque `Q` | proportional to collective, same size both ways, opposite sign | The clean steps: yaw rate after 2 s −18.5 and +17.4 °/s (50), −7.1 and +5.9 (100), −6.8 and +4.7 (150), −4.3 and +4.7 (200), −2.6 and +3.3 (250) for a raise and a lowering | **supported** |
+| Pedal to yaw: tail rotor on its arm | proportional | −47 at 50 falling to −18 to −21 at 200 and above | form supported; the fall with speed is the fin, **measured only** |
+| Collective to nose: `r_hub x dL`, the lift lengthening while it points off the CG | lift change times off-CG pointing | See below: **refuted** with the stick position as the measure of pointing, **supported in sign and order, not in size** with the angle of attack as the measure | mixed |
+| Airframe's own nose moment, `M_air(alpha)` | none | Sortie 15: 2.3 °/s² per degree at 240 and 0.96 collective. With the controls still: +1.0 ± 0.4 at 250 for angles of attack −8 to −2, −1.1 ± 0.5 at 275 below −8, within one sd of zero everywhere else | **inconclusive** |
+| Stick position itself | none | The stick's effect also grows with how far aft the stick stands: +30 per 1.0 of stick position (6 sd) | **measured, unexplained** (control gearing, or the disc's own tilt); kept out of the first cut, to Stage 0 |
+
+**The collective's nose effect, in detail.** What "length times off-CG pointing" predicts depends on what tells the
+law where the lift points.
+
+- *The stick position as the measure*: **refuted**. A collective-times-stick-position term adds 0.002 to the
+  held-out R², and the collective's nose effect binned by stick position is not monotonic (12.6, −4.9, 11.6, 7.2,
+  6.3 from forward to aft). Physics agrees that this should fail: in steady flight the airframe is in balance, so
+  the lift passes close to the CG wherever the stick happens to stand.
+- *One step ahead*: nothing to find. In the 0.18 s after a collective movement the nose effect is −6 to +10 °/s² per
+  1.0 with no pattern. In the clean steps the load changes with the collective at once and the nose follows 0.3 to
+  0.5 s later. So this cell is not a first effect: it is what develops, and it belongs to the expectation (1.7a).
+- *The angle of attack as the measure*: **supported in sign and order.** 294 collective movements of 0.15 or more
+  at 120 km/h and above (hand-flown and law-flown together), nose acceleration 0.4 to 1.4 s later with the stick's
+  own effect taken out, per 1.0 of collective in the direction of a raise: **+10.4, +9.3, +6.3, +4.5, +6.6, −4.9**
+  for angles of attack under −10, −10 to −7, −7 to −4, −4 to −1, −1 to +3, over +3. Raises alone: +11.6, +20.6,
+  +12.3, +7.7, +6.7, −7.3. Lowerings alone: +10.4, +7.5, +2.6, +1.1, −1.3, −2.3. The more the speed vector comes
+  from above the nose (climb, nose-low cruise), the more a longer lift lifts the nose; with the speed vector from
+  below (sink) the sign turns. **Not supported in size**: predicting single events with it gives a leave-one-out
+  R² of 0.0 for the hand-flown set and 0.16 to 0.32 for the law-flown set, and a lowering has about a third of a
+  raise's effect at the same angle.
+
+**What "Speed vector is attached to CG" changes, and what the design uses of it**
+
+- *Used.* The force equation is the law's outer part (1.3 to 1.5): wanted acceleration of the speed vector, measured
+  acceleration of the speed vector, and the lift direction and length that close the difference. The airframe's
+  drag and the wings' lift are in the measured acceleration, so they are corrected without being modelled.
+- *Used.* The turning equation is the solve (1.7), now with the lift's length in the cyclic cells.
+- *Used, new.* The angle of the speed vector against the airframe is the state the collective's expectation depends
+  on (1.7a), and the measure the airframe's own part would use.
+- *Not used.* A model of the wings, tail and fuselage. They enter through `k_V`, the pedal table, the measured
+  acceleration, and (inconclusive, not in the first cut) `M_air`.
+- *What the design needs to know, and does not.* **Which point the game's velocity refers to: unknown.** The export
+  gives one velocity and no reference point. What can be said from the logs: the exported angle of attack equals
+  the nose angle minus the flight-path angle of the exported velocity (bank-corrected) with correlation 0.9987,
+  mean difference −0.05°, sd 0.32° over 72 000 samples, and a fitted pitch-rate arm of 0.0 m (−0.1 to +0.6 by
+  speed band). So the angle of attack and the velocity are taken at the same point, and that angle is the
+  speed vector against the airframe as the user describes it. Whether the point is the CG cannot be told from one
+  point. It matters little for the force equation: at the 18 °/s of the sortie 15 upset and an arm of about 2.5 m
+  the difference is under 1 m/s in 65. **Whether the angular rates add a velocity at the rotor hub in the game:
+  unknown, and not needed.** In a real rotor that is the source of its damping; the law takes damping from the
+  measured rates.
+- *Is the exported angle of attack usable for the airframe part?* **Yes as a signal** (it is finite, smooth and
+  consistent with the velocity; in the 50 km/h flights it already swings to +28°, being the direction of a small
+  vector, so its weight goes to zero toward hover with the existing `λ` blend). **Not yet as a model**: the airframe's response
+  to it is the inconclusive row above. **With wind: unknown** whether it is measured against the air or the
+  ground; the reference flights cannot tell (Stage 0 adds one leg in a set wind).
+
 **1.1 Signals: what is read, how often, how late**
 
 | Signal | From | Rate | Filter | Noise after filter | Delay |
@@ -288,6 +437,8 @@ roll, pitch, yaw rate; controls `s` (stick, + aft), `l` (roll stick, + right), `
 | Attitude | `LoGetADIPitchBankYaw` | 30 Hz | none; mean over the outer window where the outer stage adds to it | | |
 | Control positions `ŝ, l̂, ĉ, d̂` | cockpit arguments 1100 to 1103 | 30 Hz | **the same box, `N = 3`, shifted by the control-to-acceleration lag** | | written command to cockpit 0.08 to 0.11 s (**measured**, includes one law step); cockpit to acceleration 0 to 2 steps (**measured**: best fit at lag 2 for pitch, lag 0 for roll and yaw) |
 | IAS, heights, ball, rotor and engine RPM | as today | 30 Hz | as today | | |
+| Load `n̂` (amendment 1) | body-up acceleration, already traced as `au_y` | 30 Hz | box, 7 steps (0.23 s) | | used only to scale the cyclic cells; bounded to 0.5 to 2.0 g |
+| Angle of attack `α̂` (amendment 1) | `LoGetAngleOfAttack`, already read and traced | 30 Hz | box, `N = 3` | agrees with the velocity vector within 0.32° sd (**measured**, 1.0) | used only in the collective's expectation (1.7a); bounded to −15° to +15° |
 
 "Filtered alike" is the rule that makes an incremental law stable: the acceleration it compares against and the
 control position it adds to must describe the same instant. Both pass the same box of the same length, and the
@@ -295,7 +446,10 @@ control position is delayed by the measured lag (first cut: 2 steps pitch, 1 ste
 by Stage 0's written steps). The **non-finite rule**: each of these is checked with `law_is_finite` where the
 estimator stores it. A non-finite value makes that signal "missing" for the step: the row that needs it solves
 zero movement (the control stays where it is), and the existing output hold (`output_hold_release_s`, 1 s) hands
-back if it lasts. It never becomes a default that reads as plausible.
+back if it lasts. It never becomes a default that reads as plausible. **Amendment 1:** a non-finite load makes both
+cyclic rows solve zero movement for the step (the cell cannot be sized, and 1 g is not assumed in its place). A
+non-finite angle of attack sets the collective's expected nose effect to zero for the step (the expectation is
+missing; the measured correction of 1.7 still runs).
 
 **1.2 The smooth change (one generator, used three times)**
 
@@ -313,11 +467,16 @@ v_ref += a_ref * dt * pace ;   x_ref += v_ref * dt * pace
   (the break row uses `break_omega_heading`).
 - The square-root term is the braking profile: the reference is never asked to go faster than it can still stop.
 - `goal_rate` lets a moving goal be followed (radar altitude following hands a height goal and its rise rate).
-- **Pace.** `pace` is 1 normally. Two things lower it, down to `pace_min`: (a) the aircraft is *not following*, which
-  means it moves away from the reference or faster than it (never merely "not there yet"); (b) control left on any
-  axis is under the hold threshold (1.8). It recovers at `pace_recover_per_s` when neither holds. Pace scales only
-  the *change asked for*. The correction of unwanted movement (1.3) and a climb that is needed (section 3) are
-  never scaled.
+- **Pace (amendment 1, 2026-12-04).** `pace` is a number from `pace_min` to 1 with no threshold in it:
+  `pace = clamp( left / left_pace, pace_min, 1 )`, with `left` the control left of 1.8 and `left_pace` 0.6 (**first
+  cut, replayed**: in the passed sorties `left` is under 0.6 for 0 to 1.3 % of the time and never under 0.55
+  outside one break, so the pace stays above 0.9 there). The less control is left, the slower the changes asked
+  for, in proportion. "Not following" (the aircraft moving away from the reference, or faster than it; never merely
+  "not there yet") is already inside `left`, because `left` counts the unwanted rate against the stick that would
+  stop it. Pace falls at once and recovers at `pace_recover_per_s`. Pace scales only the *change asked for*. The
+  correction of unwanted movement (1.3) and a climb that is needed (section 3) are never scaled.
+  *Superseded 2026-12-04: "Two things lower it, down to `pace_min`: (a) the aircraft is not following ...; (b)
+  control left on any axis is under the hold threshold (1.8)."*
 - **Lead bound.** `x_ref` and `v_ref` may run ahead of the measured value by at most a set amount per goal. A
   reference that cannot be followed waits. This one property replaces six of today's rules (section 2).
 - **Two paces.** Normal and break are two rows of `(v_max, a_max, j_max)`. The low-speed schedule
@@ -391,6 +550,39 @@ Four wanted values `ν* = (q̇*, ṗ*, ṙ_b*, a_u*)`, four measured `ν̂`, fou
 delta_u = W * G(V)^-1 * (nu* - nu_hat)          u_cmd = u_hat + delta_u
 ```
 
+**Amendment 1, 2026-12-04: `G` is built each step from the structure of 1.0, not read from a fixed table.**
+`delta_u = W * G(state)^-1 * (nu* - nu_hat) + delta_u_expected`, with `delta_u_expected` from 1.7a.
+
+| Row | Stick aft | Roll right | Collective up | Pedal left |
+|---|---|---|---|---|
+| Pitch °/s² | **`k_V * (a_p + b_p * n̂)`**: hub part `a_p` 29, lift part `b_p` 30 per g; 59 at 1 g, 44 at 0.5 g, 89 at 2 g, times `k_V` | −4 | 0 in the solve; what develops is the expectation (1.7a) | 0 |
+| Roll °/s² | −20 (−15 to −38) | **`a_r + b_r * n̂`**: hub part `a_r` 60, lift part `b_r` 92 per g; 152 at 1 g | 0 | +45 |
+| Yaw °/s² | 0 | +8 | torque: −8 (−14 at 50 to −5 at 250), the same both ways | tail rotor on its arm, less what the fin takes over: **−47 at 50, −31 at 100, −27 at 150, −18 at 200, −21 at 250** |
+| Up m/s² | `0.012 * V` (0.9 at 50 to 2.9 at 250): turning the nose turns the speed vector's angle | 0 | **+5.5** (5.1 to 6.0): the lift's length | 0 |
+
+- **What comes from the structure:** the lift part of both cyclic cells (proportional to the lift's length), the
+  torque's sign and symmetry, the pedal as an arm, the collective as length, the stick-to-lift cell growing with speed.
+- **What is only measured:** the hub parts `a_p`, `a_r` (about half of the cyclic's effect at 1 g); `k_V`, the
+  fall of the stick's effect with speed, 1.07 / 1.05 / 1.02 / 0.99 / 0.92 / 0.89 at 50 / 100 / 150 / 200 / 250 / 275
+  (inferred: the stub wings carrying load); the pedal's fall with speed (the fin); the cross cells −4, −20, +45, +8.
+- **Bounds (sane values).** `n̂` is bounded to 0.5 to 2.0 g before it enters a cell, so the stick cell stays between
+  44 and 89 times `k_V` and the roll cell between 106 and 244. Source of the bound: the range the fit was made over
+  (0.3 to 2.5 g, thin outside 0.5 to 2). A non-finite `n̂`: 1.1.
+- **Why it matters for stability, not only for neatness.** The toy check (section 6) is clean when the assumed
+  effect is within 0.7 to 1.5 of the truth. A fixed 65 against a true 44 at 0.5 g is 1.48, and against 89 at 2 g
+  is 0.73: both at the edge. In the sortie 15 upset the load was 1.6 to 1.7 g.
+- **Not in the first cut:** the stick-position term (+30 per 1.0 of stick position, unexplained) and the airframe's
+  own nose moment (inconclusive). Both stay in what the measured acceleration corrects. Stage 0 decides whether
+  either earns a cell.
+- **Does load explain the law-flown gap (46 to 57 against 65)? Mostly not.** With the load term, the law-flown
+  sorties give 50 to 61 at 1 g (68 in one), against 64 for hand-flown data through the same pipeline. Restricted
+  to 0.9 to 1.1 g: 56.6 law-flown against 64 to 66 hand-flown at the same speeds. A gap of 10 to 13 % remains.
+  Small movements are **refuted** as the cause: the hand-flown effect is 66.6 / 64.9 / 65.8 / 64.5 for stick
+  movements of 0.01 to 0.02 / 0.02 to 0.04 / 0.04 to 0.08 / 0.08 to 0.2. The load term itself shows in five of
+  seven law-flown sorties (+12 to +54 per g; −14 and +1 in the other two). Stage 0's written steps still settle it.
+
+*Superseded 2026-12-04 (the fixed table, kept for the record; its main cells are the 1 g values of the table above):*
+
 `G` is the effect matrix, per 1.0 of control (**measured**, hand-flown, `N = 3` causal filter, this pass; the
 inventory's table agrees):
 
@@ -412,9 +604,90 @@ inventory's table agrees):
 - `W` is a gain per row, first cut 1.0 pitch, 0.7 roll, 0.5 lift. In forward flight the yaw row is not solved on yaw
   acceleration at all (below).
 
+*(End of the superseded table and its notes. Of them, the pedal-to-lift artefact and `W` stand unchanged. "For a
+lowering the pedal ratio applies and the stick ratio is zero" is replaced by 1.7a.)*
+
+**1.7a What a collective movement is expected to do, in the present state (amendment 1, 2026-12-04)**
+
+The user: *"I correct simultanously with cyclic and pedals by what I expect is needed. Then I observe and correct by
+how I see the aircraft behave"*, for a lowering and *"raising collective as well"*. So every collective movement, up
+or down, carries a stick and a pedal movement sized by what is expected, and the measured acceleration then
+corrects it at full strength. The expectation is a starting amount, never a rule: a wrong expectation is seen in
+the next measured step and taken out.
+
+```
+x_c       follows the collective with a lag tau_c           (the nose answers 0.3 to 0.5 s after the collective)
+alpha_h   = alpha_hat - 57.3 * G_lift * (c_hat - x_c) * T_h / V      (where the speed vector will be once the lift change has acted)
+f         = clamp( (alpha_0 - alpha_h) / (alpha_0 - alpha_level(V)), -0.5, 2 )
+stick  :  delta_s_expected = - rho_s(V) * f * d * delta_x_c          (d = 1 for a raise, d_down for a lowering)
+pedal  :  delta_d_expected = - rho_d(V) * delta_c                    (both ways, no lag: the torque comes with the collective)
+```
+
+- `rho_s(V)`, forward stick per 1.0 of raise from level flight: 0.09 / 0.10 / 0.16 / 0.22 / 0.29 at 50 / 100 / 150 /
+  200 / 250 (**measured**, reference flights). `rho_d(V)`, right pedal per 1.0 of raise: 0.37 / 0.21 / 0.28 / 0.24 /
+  0.23 (**measured**).
+- `f` is the state. It is 1 in level flight at that speed, where `rho_s` was measured. It grows when the speed
+  vector comes from further above the nose (a climb), falls to zero as the speed vector comes level with
+  `alpha_0`, and turns negative in a sink. `alpha_0` +2° (**first cut**, from where the sign turns in the 294
+  events of 1.0). `alpha_level(V)` −5 / −3 / −2.5 / −4.5 / −6.5 / −9.5° at 50 to 280 (**measured**, the angle of attack
+  before each clean step).
+- `d_down` 0.35 (**first cut**: a lowering has 0.14 to 0.9 of a raise's effect at the same angle of attack, about a
+  third in the middle bins). It multiplies a movement, so nothing steps where the collective turns round.
+- `tau_c` 0.25 s (**first cut**: the measured 0.4 s onset less the loop's own 0.15 s), so the stick's effect arrives
+  when the nose would have started. From the seat the three controls move together. Without the lag the stick
+  would push the nose down for 0.3 s before there is anything to counter, and the correction would take the lead
+  out again.
+- `T_h` 1.0 s (**first cut**). `alpha_h` uses only the lift change still on its way, bounded to ±6°.
+- **Bounds.** The expected movement is bounded to 0.5 of the collective's movement on either control (the existing
+  range of the counter tables) and passes the same per-step bound as every solved movement.
+
+**What this gives, state by state**
+
+| Collective movement | Stick with it | Pedal with it | Then |
+|---|---|---|---|
+| Raise from level at 250 | forward 0.29 per 1.0 | right 0.23 per 1.0 | corrected from the measured nose |
+| Raise in a climb (speed vector from above) | forward, up to twice that | right | same |
+| Raise while sinking (speed vector from below) | less, to none, to a little aft | right | same |
+| Lowering out of a climb at 200 | aft about 0.10 to 0.13 per 1.0 | left 0.24 per 1.0 | same |
+| A small lowering from level | aft about 0.05 to 0.10 per 1.0 | left | same |
+| A large lowering from level (a sink will follow) | almost none at first; forward as the measured angle of attack rises | left | the nose-up that comes with the sink is the airframe's own part, taken from the measured acceleration |
+
+**Checked on the logs**
+
+| Case | What the logs show | What the expectation does |
+|---|---|---|
+| Clean raises, stick held, 50 to 280 | nose up at every speed, 0.3 to 0.5 s after the collective; peak +5 to +11 °/s² | right sign and size at every speed (it is where `rho_s` was measured) |
+| Lowerings out of a climb, law-flown, 120 km/h and above (23) | nose **down** in 21 of 23; median −8.8 °/s² per 1.0, quartiles −12.1 and −5.2. Hand-flown: −2 to −8.5 at all six speeds | aft stick 0.10 to 0.13 per 1.0, worth 6 to 8 °/s²: right sign, right size |
+| The sortie 15 lowering out of a climb (29.8 s, 193 km/h, climbing 5.5 m/s, −0.51 of collective) | nose rate changed by +0.9 °/s²: none, as the user says | 0.03 aft in all: within what the correction handles |
+| Lowerings while sinking (11) | nose up, median +10.7 | forward stick: right sign |
+| Clean large lowerings from level, stick held, 150 to 280 | nose **up** 0.5 to 1.5 s later, peak +2.5 / +4.3 / +7.0 / +8.0 °/s² at 150 / 200 / 250 / 280, as the user says; at 100 none, at 50 nose down | almost none at first, forward only as the angle of attack rises. **Not anticipated**: the measured nose leads here, one loop late |
+
+**What the logs cannot support.** The nose-up after a large lowering from level fits the airframe's own part (the
+speed vector swinging below the nose: 8 to 12° within 2 s in those steps, at about 1 °/s² per degree), and that
+part is the inconclusive row of 1.0. So it is **not** written into the expectation as a number. First cut, keeping
+the user's words as far as the logs allow: stick and pedals move with every collective movement in both
+directions by what is expected in the state; where the expectation is not supported (the airframe's part) the
+law watches and corrects, as he does. Stage 0 measures the missing part (stick-held lowerings from level and from
+a climb at 150, 200, 250); if it is steady enough it enters as `M_air * (alpha_h - alpha_hat)` in the same line.
+
+**Existing constants that already govern this** (grepped in `flight_profile.lua`, step 3a): `stick_counter_kmh` and
+`stick_counter_total` are `rho_s` (the same reference-flight numbers, reused). `stick_counter_stay` and
+`stick_lead_fade_s` (3.0 s) split today's counter into a part that stays and a lead that fades; the new law needs
+neither, because nothing stays unless the measured aircraft keeps asking for it. `collective_raise_smooth_s` (0.4 s,
+with a comment *"under the measured 0.5-1 s"*) is today's answer to the same delay `tau_c` answers, from the other
+side: today the collective waits so the stick can lead; here the stick's expected movement is timed and the
+collective does not wait. `k_pedal_from_collective_rate*` (0.35 to 0.6) are today's `rho_d`; the measured table
+replaces them. `k_pedal_from_speed` (0.0023 per km/h, sortie 10) is an expectation of the pedal against speed and is
+listed under "what else was checked" (section 8). No existing constant governs the angle of attack or scales a
+gain by load, apart from the ball's validity (`ball_load_zero_g` 0.5, `ball_load_full_g` 0.7), which is unrelated.
+
+**The other direction** (*"pitch up/down for deceleration/acceleration moves the collective at the same time by an
+appropriate amount"*): already in the structure. The stick-to-lift cell is solved in the same step, and the lift
+length wanted for a tilted lift vector is the `n*` of 1.4, so the collective moves with the nose and the bank.
+
 **Pedals.** In forward flight the pedal's first effect explains only 5 to 23 % of the change in yaw acceleration
 (**measured**), and a full yaw row would move the pedals five to eight times more than the pilot does (**measured**,
-section 6). So the pedal movement at speed is: the balance movement from the collective column, plus a slow
+section 6). So the pedal movement at speed is: the expected movement with the collective (1.7a; "the balance movement from the collective column" before amendment 1), plus a slow
 movement toward a centred ball, plus damping of yaw the bank does not explain. That is today's pedal content
 written as movements. Near hover (Stage 7) the yaw row is solved like the others, on yaw rate toward the heading
 reference, blended by the existing `λ` (25 to 80 km/h).
@@ -426,9 +699,16 @@ Each control has a lower and upper bound for the step: its travel stop; for the 
 per-step movement bound for all four (first cuts below; the output stage's 4.0 /s stays behind it).
 
 1. Solve all four. 2. Clamp each to its bounds. 3. If one clamped, fix it at its bound and solve the remaining rows
-again for the free controls, keeping rows in this order when not all can be met: pitch, roll, yaw, lift. At most
-three passes of a 4 by 4 elimination. The order is rank 1 of "Sane values, always" (controllability before a
-protective need before the routine profile).
+again for the free controls. At most three passes of a 4 by 4 elimination.
+
+**Which rows are kept when not all can be met (amendment 1, 2026-12-04).** The three turning rows (pitch, roll,
+yaw) come before the lift row: that is rank 1 of "Sane values, always" (controllability before a protective need
+before the routine profile), and it stays a fixed rank. *Among* the three turning rows there is no fixed order:
+each is weighted by `1 / max(left_i, 0.1)`, so the axis with the least control left to stop what it is doing gets
+the largest share of the free controls, and an axis that is steady gives. The weights move smoothly with
+`left_i`; nothing switches. That is *"The axis (or other value) that is most in danger of becoming out of control
+is priority. What is in control/stable gives."* *Superseded 2026-12-04: "keeping rows in this order when not all
+can be met: pitch, roll, yaw, lift".*
 
 **Control left, and the collective ceiling from it.** For pitch, roll and (near hover) yaw:
 
@@ -438,18 +718,43 @@ left_i = distance from need_i to the stop on the correcting side         (1.0 = 
 ```
 
 `need` is the control position that would hold the present unwanted acceleration at zero and stop the present
-unwanted rate within `T_stop` (1.0 s, first cut). "Unwanted" is movement away from the target. This is the confirmed
-reading of *"most in danger"*: how fast it is going wrong against how much control is left to stop it (*"yes you
-read it correcly"*). With `left = min(left_pitch, left_roll, left_yaw)`:
+unwanted rate within `T_stop`. "Unwanted" is movement away from the target. This is the confirmed reading of *"most
+in danger"*: how fast it is going wrong against how much control is left to stop it (*"yes you read it correcly"*).
+`G_ii` is the cell of 1.7 at the present load, so a loaded aircraft is credited with the firmer stick it has.
 
-- `left > 0.5`: the collective may rise.
-- `0.3 < left ≤ 0.5`: the collective may not rise; pace drops.
-- `left ≤ 0.3`: the ceiling comes down at `k_ease * (0.3 − left)`, at most 0.8 /s (**existing** lowering bound).
+**Amendment 1, 2026-12-04: one continuous dial, no thresholds and no separate guard.** With
+`left = min(left_pitch, left_roll, left_yaw)`:
 
-That is *"if/when rate of change exceeds what cyclic/pedals can compensate, collective must come down"*, as a ceiling
-of the same kind as the rotor RPM ceiling. Replayed over the logs (section 6): never under 0.5 in s11, s12a, s12b,
-s14a, s14b; once for 0.6 s in a break in s14c; in sortie 15 it holds the raise at 179.5 s and starts lowering at
-179.7 s, 1.8 s before the cut that was flown.
+```
+collective ceiling rate = clamp( k_left * (left - left_zero),  -0.8, +0.8 )  per second
+pace                    = clamp( left / left_pace, pace_min, 1 )                         (1.2)
+row weights at a stop   = 1 / max(left_i, 0.1)                                           (above)
+```
+
+- `left_zero` 0.4, `k_left` 2.67 /s, `T_stop` 0.7 s (**first cuts, replayed**). So the collective is free to rise at
+  the full 0.8 /s (**existing** bound) with 0.7 or more left, may rise in proportion less down to nothing at 0.4,
+  and below that the ceiling comes down, in proportion more, to the full 0.8 /s at 0.1. One straight line; the only
+  corners are the two ends, which are the existing rate bound.
+- It is the same quantity the pace and the shares read, so there is one measure of "in hand" in the law and no
+  second mechanism watching the first.
+- That is *"if/when rate of change exceeds what cyclic/pedals can compensate, collective must come down"*, as a ceiling
+  of the same kind as the rotor RPM ceiling, and it is what makes the user's pitch-up mechanism part of the law:
+  *"Lowering collective makes the lift vector short and therefore the resulting forces from incorrectly aligned
+  lift vector are diminished."*
+
+**Replayed over the logs** (section 6; load-scaled cells, `T_stop` 0.7 s): the flown collective rose faster than
+this ceiling allows for **0.00 %** of s11, s12a, s12b, s14a and s14b; for 0.11 % of s14c (one moment in a break,
+0.01 of collective withheld, and the ceiling eases down for 0.3 s there: the same episode the stepped form held
+in). In sortie 15 the ceiling slows the raise from 179.3 s (0.39 /s allowed at 179.34, where the flight was still raising at 0.2 to 0.3 /s),
+stops it at 179.55 s and is coming down from 179.57 s: **1.85 s before the cut that was flown** and 0.15 s before
+the stepped form began to lower. One second later (180.5 s) it has the collective at 0.35 where the stepped form
+had 0.62 and the flight had 0.96. It is still a backstop: the collective was already at 0.90 when it first bound.
+
+*Superseded 2026-12-04 (the stepped form):* `left > 0.5`: the collective may rise. `0.3 < left ≤ 0.5`: the
+collective may not rise; pace drops. `left ≤ 0.3`: the ceiling comes down at `k_ease * (0.3 − left)`, at most
+0.8 /s. With `T_stop` 1.0 s. Replayed: never under 0.5 in s11, s12a, s12b, s14a, s14b; once for 0.6 s in a break
+in s14c; in sortie 15 it holds the raise at 179.5 s and starts lowering at 179.7 s, 1.8 s before the cut that
+was flown.
 
 **1.9 What is integrated, and the resting trim**
 
@@ -475,9 +780,9 @@ Whether the design meets it:
 | Need | Status |
 |---|---|
 | (1) delay | Total about 0.15 to 0.2 s (**measured parts**). On a delayed, unstable toy axis the pitch row holds a growth time of 0.4 s with 0.10 s of transport delay, and wobbles or diverges at 0.15 s with the effect under-estimated by half (**toy, sanity only**). Meets it with a margin of about 1.5. Thin, not comfortable |
-| (2) effect | Hand-flown: within ±7 % from 50 to 250, and 57 to 65 at 273 to 276 IAS (**measured**; see the correction in section 6). Law-flown sorties fit 46 to 57 against 65 (Euler rate, small inputs): a 12 to 30 % gap **not explained**. Stage 0's written steps settle it |
+| (2) effect | Hand-flown: within ±7 % from 50 to 250, and 57 to 65 at 273 to 276 IAS (**measured**; see the correction in section 6). Law-flown sorties fit 46 to 57 against 65 (Euler rate, small inputs): a 12 to 30 % gap **not explained**. Stage 0's written steps settle it. **Amendment 1:** the effect is now sized by load (44 to 89 from 0.5 to 2 g), which keeps the assumed effect inside the window in a pull or an unloading; load explains only a small part of the law-flown gap, 10 to 13 % remains at 1 g (1.7) |
 | (3) early authority | Forward and aft stick have the same first effect, 60 to 70 both ways, to 275 IAS (**measured**). The "half effect forward" in the reference note is the steady nose rate, not the control power. In sortie 15, 0.7 to 1.0 of forward travel was unused until the nose had passed −3° (**measured**) |
-| (4) backstop | Control left, above. Silent in passed flights, 1.8 s earlier than the flown cut in sortie 15 (**measured replay**). By itself late: at 179.5 s the collective was already at 0.93. It is a backstop, not the prevention |
+| (4) backstop | Control left, above. Silent in passed flights, 1.8 s earlier than the flown cut in sortie 15 (**measured replay**). By itself late: at 179.5 s the collective was already at 0.93. It is a backstop, not the prevention. **Amendment 1:** the continuous form binds at 179.3 s (collective 0.90), lowers from 179.57 s, 1.85 s before the flown cut; silent in the five passed sorties. Still a backstop |
 
 Plainly: the logs show the upset began as a lagging stick with authority to spare, and that is what this form
 removes. They do not show that the new law holds a full raise at 245 km/h while sinking in a bank, because the
@@ -500,7 +805,7 @@ By the inventory's section 5 groups (114 rules; the break's own rules already le
 | **Inputs to the required change** (V1, V2, V7, V9, V11, V12, V23, V5, V6, V10) | Section 3. V3 already gone |
 | **The generator's parameters** (H1, H2, H3, H9, H10, H11, P2, P10, P11, P12, V31, H13, Y1, Y4) | The rows of `(v_max, a_max, j_max)` per goal and pace, and the low-speed schedule. P12, H13, Y1, Y4 are what "speed" and "heading" *mean* near hover and stay as the `λ` blend (Stage 7) |
 | **Priority at a stop** (H15, H12, P3 to P8, V18, V19, V27, V48, V39, H16) | 1.4 (short of lift) and 1.8 (short of control). The four meanings of "out of power" become one: `n* > n_av`. P5 and P6 ("no height: speed up") are a slow-flight *strategy* and are listed under special cases |
-| **Absorbed by the matrix** (Y6, P19, V47, P22, Y10, Y3) | The collective column and the stick-to-lift cell. V47 (the raise lag) is not needed: nothing has to wait so that another control can lead |
+| **Absorbed by the matrix** (Y6, P19, V47, P22, Y10, Y3) | The collective's expectation (1.7a) and the stick-to-lift cell. V47 (the raise lag) is not needed: nothing has to wait so that another control can lead. **Amendment 1:** the stick's expected movement is timed to the nose's own 0.3 to 0.5 s delay (`tau_c`); that is the expectation arriving on time, not the collective waiting |
 | **Should disappear** (class e, and V34, P14, Y5, Y7, V42, P20) | Below |
 
 **The 25 class (e) patches, one by one**
@@ -567,7 +872,7 @@ says so** (section 6).
 | Blade stall (V44) | no rise of the ceiling within 20 km/h of the limit speed (**existing**) | Same |
 | Nose and bank limits (P16, H17) | bounds on `theta*`, `phi*`; rate bounds of U64 | The targets stop moving before the limit; `K_att` approaches it without overshoot by construction |
 | 280 | bound on the speed goal | A goal changes; the S-curve does the rest |
-| Control left | collective ceiling (1.8) | A ceiling |
+| Control left | collective ceiling rate, pace and row weights, all continuous in the one quantity (1.8, amendment 1) | A ceiling that moves in proportion; no threshold to cross |
 
 Every protective demand passes through the same solve, with the balancing stick and pedal, under the same control
 bounds. It is exempt from pace and from nothing else.
@@ -580,8 +885,13 @@ up to 10 %. Suppose a needed climb of 5.3 m/s² arrives as it did at 178.0 s: `n
 is needed. The collective rises at the engine ceiling's rate, at most 0.8 /s. With each 0.027 of collective per step
 go 0.008 forward stick and 0.006 right pedal. The measured nose acceleration (it was +10 °/s² at 178.5 s) is answered
 in the next step with 0.15 more forward stick: need was +0.05 to −0.04 at that time against the +0.2 flown. The nose
-stays near its target, the angle of attack does not build, and control left stays above 0.8. Had it fallen under 0.5
-the raise would hold; under 0.3 it would come down. The one-way window, the engine schedule deciding the size of a
+stays near its target, the angle of attack does not build, and control left stays above 0.8. **Amendment 1:** the
+forward stick that goes with the collective is sized by the state: the aircraft was sinking with the angle of
+attack near −4°, so about 0.7 of the level-flight amount (0.2 per 1.0, 0.006 per step) goes in, and the measured
+nose supplies the rest. At a load of 1.3 to 1.6 g the stick cell is 68 to 77, not 65, so each correction is that
+much smaller. Had control left fallen under 0.7 the raise would have slowed in proportion; under 0.4 the
+collective would come down, in proportion. *(Superseded 2026-12-04: "Had it fallen under 0.5 the raise would hold;
+under 0.3 it would come down.")* The one-way window, the engine schedule deciding the size of a
 raise by accident, and the bank returning after protection are all absent: nothing holds the collective, and the
 bank returns only as lift becomes available.
 
@@ -591,12 +901,13 @@ In order of action within each case. "With it" means in the same solved step.
 
 | Case | Collective | Stick | Roll stick | Pedals | What gives |
 |---|---|---|---|---|---|
-| **Raise at 250 for a needed climb** | 1. up at the ceiling's rate (engines, at most 0.8 /s) | 1. forward 0.29 per 1.0, with it. 2. more or less each step from the measured nose acceleration | holds bank; cancels the roll the stick brings (−20 per 1.0) | 1. right 0.23 per 1.0, with it. 2. ball | nothing, unless lift is short: then bank, then up to 10 % of speed |
-| **Hill ahead at 250, forward stick already near its stop** | 1. may not rise while control left is under 0.5. 2. comes down under 0.3 | 1. holds the nose with what is left | bank eases to level (lift short and ground: slack 1) | follows the collective | the climb itself waits: controllable comes before ground. Speed lends: the nose target comes up within the nose limit, which also takes load off the forward stick. The hill is met as early as the look-ahead allows, so this state should not arise from the law's own doing |
+| **Raise at 250 for a needed climb** | 1. up at the ceiling's rate (engines, at most 0.8 /s) | 1. forward 0.29 per 1.0 from level, more out of a climb, less while sinking (1.7a), with it. 2. more or less each step from the measured nose acceleration | holds bank; cancels the roll the stick brings (−20 per 1.0) | 1. right 0.23 per 1.0, with it. 2. ball | nothing, unless lift is short: then bank, then up to 10 % of speed |
+| **Hill ahead at 250, forward stick already near its stop** | 1. rises only as fast as control left allows: full rate at 0.7 left, none at 0.4. 2. comes down below that, in proportion (amendment 1; superseded: "may not rise under 0.5, comes down under 0.3") | 1. holds the nose with what is left | bank eases to level (lift short and ground: slack 1) | follows the collective | the climb itself waits: controllable comes before ground. Speed lends: the nose target comes up within the nose limit, which also takes load off the forward stick. The hill is met as early as the look-ahead allows, so this state should not arise from the law's own doing |
 | **Turn, climb and acceleration at the rotor RPM limit** | at the ceiling; the ceiling moves down 0.3 /s if RPM falls under 88 % | nose target from `a_f*` after sharing | bank from `a_r*` after sharing | balance and ball | all three changes slow together (slack 1 each); a held value among them lends up to 10 %; they resume as the ceiling rises. *"All at once. Full collective as near as rotor RPM limit allows"* |
-| **Lowering from a climb** | 1. down, at most 0.8 /s from 150 km/h | no lead; follows the measured nose (from a climb: little) | holds | 1. left 0.23 per 1.0, with it | nothing |
-| **Lowering from level at 250** | same | no lead; the nose starts up (measured +8 °/s peak hands-off), so forward stick from the first step it is seen | holds | same | nothing. One step late by design; shown in Stage 2 |
-| **Left yaw at hover** (Stage 7) | 1. may not rise under 0.5 of right pedal left. 2. comes down under 0.3 | holds, stable | holds, stable | 1. right, toward the learnt stop | the climb. With no height to give: the speed goal is raised (P5, P6, kept as a strategy) |
+| **Lowering from a climb** (amendment 1) | 1. down, at most 0.8 /s from 150 km/h | 1. aft 0.10 to 0.13 per 1.0, with it (the nose dips a little: 21 of 23 logged). 2. corrected from the measured nose | holds | 1. left 0.23 per 1.0, with it | nothing |
+| **Lowering from level at 250** (amendment 1) | same | 1. almost none with it (0.03 to 0.09 aft per 1.0, less the larger the lowering). 2. forward as the angle of attack rises with the sink, and from the measured nose (it comes up, peak +7 °/s² hands-off) | holds | same | nothing. The nose-up of a large lowering is not anticipated, only followed; shown in Stage 2, measured in Stage 0 |
+| *Superseded 2026-12-04: both lowering rows read "no lead; follows the measured nose" for the stick* | | | | | |
+| **Left yaw at hover** (Stage 7) | 1. rises only as fast as the right pedal left allows. 2. comes down, in proportion, below 0.4 left (amendment 1) | holds, stable | holds, stable | 1. right, toward the learnt stop | the climb. With no height to give: the speed goal is raised (P5, P6, kept as a strategy) |
 | **Vortex ring approach** (slow, sinking) | holds the sink at the bound (2 to 4 m/s) | accelerates if the speed goal says so | holds | balance | the descent rate: the bound is on the reference, so he never asks for the sink that leads there. Recovery is out of scope |
 
 ### 5. How it lives beside today's law
@@ -624,8 +935,8 @@ In order of action within each case. "With it" means in the same solved step.
 - **What `main` flies:** today's law, until Stage 8. Each stage merges at DoD as usual, flag-gated, so an unflown
   stage cannot be flown by accident.
 - **Behaviour as actions and params.** Actions: `advance_reference`, `wanted_acceleration`, `share_lift`,
-  `direction`, `wanted_turning`, `solve`. Each does one thing with explicit parameters. State params are named
-  read-only queries: `control_left`, `lift_available`, `collective_ceiling` (with its reason, for the trace),
+  `direction`, `wanted_turning`, `expected_movement` (amendment 1), `solve`. Each does one thing with explicit parameters. State params are named
+  read-only queries: `load`, `angle_of_attack` (amendment 1), `control_left`, `lift_available`, `collective_ceiling` (with its reason, for the trace),
   `following`. The "when" is two tables kept together: slack (1.4) and the pace rows.
 - **Constants.** `aircraft-layer` has no tuning loader (root `CLAUDE.md`); the new constants go in
   `flight_profile.lua` under a `one_law` block, each with a source comment and a stated range, and would want the
@@ -635,8 +946,14 @@ In order of action within each case. "With it" means in the same solved step.
 
 | Constant | First value | Source | Range |
 |---|---|---|---|
-| `G` main cells: 65, 160, 5.5; pedal table −47 / −31 / −27 / −18 / −21 | | measured, hand-flown | ±30 % |
-| Collective balance: stick 0.09 to 0.29, pedal 0.37 to 0.23 by speed | | measured, reference flights | 0 to 0.5 |
+| `G` cyclic cells (amendment 1): `a_p` 29, `b_p` 30 per g; `a_r` 60, `b_r` 92 per g; `k_V` 1.07 / 1.05 / 1.02 / 0.99 / 0.92 / 0.89 | | measured, hand-flown, block bootstrap: `b_p` ±5, `b_r` ±20 | each ±30 % |
+| Load bound for the cells | 0.5 to 2.0 g | the range the fit covers | fixed |
+| `G` other cells: lift 5.5; stick to lift `0.012 * V`; pedal table −47 / −31 / −27 / −18 / −21; torque −14 to −5 | | measured, hand-flown | ±30 % |
+| Expectation (amendment 1): `rho_s` 0.09 to 0.29, `rho_d` 0.37 to 0.23 by speed | | measured, reference flights | 0 to 0.5 |
+| `alpha_0`, `alpha_level(V)` | +2°; −5 / −3 / −2.5 / −4.5 / −6.5 / −9.5° | first cut from 294 events; measured before each clean step | −2 to +5°; ±2° |
+| `d_down`, `tau_c`, `T_h` | 0.35, 0.25 s, 1.0 s | first cuts from the logs (1.7a) | 0 to 1, 0 to 0.5 s, 0.5 to 2 s |
+| Angle of attack bound for the expectation | −15° to +15°, `alpha_h` within ±6° of it | first cut: the range of the events | fixed |
+| *Superseded 2026-12-04: "`G` main cells: 65, 160, 5.5" and "Collective balance" as matrix cells* | | | |
 | `filter_n` | 3 steps | measured noise | 2 to 6 |
 | lag alignment pitch / lift / roll, yaw | 2 / 1 / 0 steps | measured lag scan; Stage 0 confirms | 0 to 4 |
 | `W` pitch / roll / lift | 1.0 / 0.7 / 0.5 | first cut; toy window 0.7 to 1.5 | 0.3 to 1.5 |
@@ -647,7 +964,9 @@ In order of action within each case. "With it" means in the same solved step.
 | `pace_min`, `pace_recover_per_s` | 0.3, 0.5 | first cut | 0.1 to 1, 0.1 to 2 |
 | lead bounds speed / height rate / heading | 3 m/s, 2 m/s, 5° | height: existing `w_ref_lead_max_mps`; others first cut | |
 | `deviation_frac` | 0.10 | user, 2026-11-30 and 12-04 | fixed by the user |
-| `left_hold`, `left_ease`, `T_stop`, `k_ease` | 0.5, 0.3, 1.0 s, 2.0 /s | replayed over eight sorties | 0.3 to 0.7, 0.1 to 0.5, 0.5 to 2 |
+| `left_zero`, `k_left`, `T_stop`, `left_pace` (amendment 1) | 0.4, 2.67 /s, 0.7 s, 0.6 | replayed over eight sorties | 0.3 to 0.5, 1.5 to 4, 0.5 to 1.0, 0.4 to 0.8 |
+| Row weight floor at a stop | `left_i` not under 0.1 | first cut (a divisor needs a floor) | 0.05 to 0.2 |
+| *Superseded 2026-12-04: `left_hold`, `left_ease`, `T_stop`, `k_ease` = 0.5, 0.3, 1.0 s, 2.0 /s* | | | |
 | per-step movement: sticks, pedals / collective | 2.0 /s / 0.8 /s | pilot's largest raise 0.66 /s (measured); existing 0.8 | up to the output stage's 4.0 |
 | `min_take_ias_kmh` (until Stage 7) | 100 | user, A4 | |
 
@@ -674,6 +993,34 @@ Scripts in the session scratchpad (`b154arch/`), world-model's numpy; logs read-
 **Where it fails or is not shown:** yaw at speed as a solved row (replaced by the ball movement); the size of
 collective and pedal movements at full strength; the 12 to 30 % effect gap on law-flown data; the closed loop.
 
+**Amendment 1: what the log check showed (2026-12-04)**
+
+Scripts in the session scratchpad (`b154amend/`, `p1.py` to `p9.py`), body-layer's numpy; logs read-only in the root
+checkout. The main loop's check (`telemetry-analysis-scripts/phys.py`) was re-run and reproduces. Uncertainties are
+block-bootstrap over manoeuvre minutes (56 blocks), not per sample.
+
+| Question | Result | Verdict |
+|---|---|---|
+| Does the stick's nose effect grow with load? (main loop: 47.5 / 56 / 62 / 70 / 82 by load bin, held-out R² 0.725 to 0.749) | Reproduced exactly. With speed, collective position, stick position, angle of attack, pitch rate and the airframe's own terms in the same fit: **+29.8 ± 5.3 per g** (5.6 sd). Per speed folder: +41, +48, +30, +28, +20 per g at 50 to 250. Per phase of the minute: present in the axis window (47.9 to 81.8), the recovery (54 to 75) and the pilot flying (41.7 to 73.4). Per direction: aft movements 44.6 to 89.9, forward 56.9 to 78.5 | **Supported.** Not an artefact of where in a manoeuvre the load occurs |
+| Is it speed, or collective position, in disguise? | Stick times speed: +1.3 ± 1.6. Stick times collective position: −1.2 ± 3.0. Neither adds held-out R² (0.7226, 0.7237 against 0.7247) | **Refuted** as explanations |
+| The same in roll | Roll stick: 119.7 / 142.2 / 158.4 / 187.2 / 214.2 by load bin; **+92 ± 20 per g** with roll rate in the fit; held-out R² 0.544 to 0.558; per speed +64 to +137 (one folder, 275 IAS, +20 ± 39) | **Supported**, less sharply |
+| Form `a + b * n` | Pitch: 29 + 30 n below 300 (58.6 ± 1.1 at 1 g). Zero-lift part 13 to 29 by speed folder. Roll: 60 + 92 n | Supported; the hub part is a remainder, not a measurement of the hub |
+| Collective times stick position (the main loop: +0.002, positive, not monotonic) | Reproduced. With the airframe terms: the collective's one-step nose effect is −6 to +10 with no pattern in either direction | **Refuted** as the measure of off-CG pointing |
+| Collective times angle of attack | One step: nothing (held-out R² 0.7235). At 0.4 to 1.4 s, 294 events: monotonic in the angle of attack, +10.4 to −4.9 (1.0). The coefficient has the same sign in 7 of 8 fits (−0.3 to −2.3 per degree). Leave-one-out R² 0.0 hand-flown, 0.16 to 0.32 law-flown | **Supported in sign and order; inconclusive in size** |
+| Does the collective's nose effect have the same size up and down? | No. In the clean steps from level at 150 and above the nose comes **up** for both (nose rate at 1.5 s per 1.0: 4.4 and 2.9 at 150, 4.4 and 4.9 at 200, 9.1 and 8.3 at 250). In the 294 events a lowering has about a third of a raise's effect at the same angle of attack | A symmetric lead is **refuted** |
+| The airframe's own response to the angle of attack, controls still (5737 windows) | +1.0 ± 0.4 °/s² per degree at 250 for −8 to −2°; −1.1 ± 0.5 at 275 below −8°; within one sd of zero in the other 14 cells | **Inconclusive** |
+| Does load explain the law-flown stick gap? | At 1 g: 50 to 61 law-flown (68 in s14a) against 64 hand-flown, same pipeline. In the 0.9 to 1.1 g bin 56.6 against 64 to 66 | **Mostly not**: 10 to 13 % remains |
+| Is the gap an effect of small movements? | Hand-flown effect by movement size: 66.6 / 64.9 / 65.8 / 64.5 | **Refuted** |
+| Does the stick's effect fall with speed? | Same pipeline, 1 g, small movements: 69.5 / 68.3 / 66.4 / 64.1 / 59.8 / 57.7 at 50 to 275 | **Supported**; corrects "flat with speed" in the inventory and in the superseded table (a 17 % fall) |
+| Yaw from collective, both ways | Opposite and near equal in the clean steps at every speed (1.0) | **Supported** |
+| Exported angle of attack against the velocity vector | correlation 0.9987, sd 0.32°, pitch-rate arm 0.0 m | Same point; a usable signal |
+| Control left, continuous form, eight sorties | Binds 0.00 % in five passed sorties, 0.11 % in s14c; sortie 15 lowering from 179.57 s (1.8) | Replaces the stepped form with the same evidence |
+| Variants tried and not taken | `T_stop` 0.5 s: binds 0.26 to 0.48 % of s14c and eases for 0.04 % of s11. `left_zero` 0.5: binds 0.22 to 0.45 % of s14c. Fixed 65 in `need` with `T_stop` 1.0: about 0.1 s earlier in sortie 15 than the load-scaled form at 1.0, but inconsistent with the cells of 1.7 | |
+
+**New in the data, not asked for:** the stick's effect also grows with the stick's own position (+30 per 1.0 aft,
+6 sd), unexplained. And at low load an aft movement is weaker than a forward one (44.6 against 56.9) while at high
+load it is stronger (89.9 against 78.5): consistent with the load that counts being the load *after* the movement.
+
 **For the build (Stage 0 and on)**
 
 1. **One-step replay tool** (`aircraft-layer/tools/`, a new directory; reads a trace path given on the command line; not part of the
@@ -688,7 +1035,19 @@ collective and pedal movements at full strength; the 12 to 30 % effect gap on la
    bound, each stop order, three passes at most); control left; every protection as a continuous input (no edge in
    `a_need` across a recorded terrain profile); non-finite in every signal gives zero movement and the hold.
 4. **Off-values**: flag absent gives today's law bit for bit (the existing digest); each `W` at 0 freezes that
-   control; `left_hold` and `left_ease` at 0 switch the ceiling off.
+   control; `k_left` at 0 switches the ceiling off and `left_pace` at 0 the pace (amendment 1; superseded:
+   "`left_hold` and `left_ease` at 0"); `b_p` and `b_r` at 0 with `a_p` 59 and `a_r` 152 give the fixed cells;
+   `rho_s` and `rho_d` all zero give no expectation; `d_down` at 0 gives the superseded "no stick lead on a lowering".
+   **Amendment 1 tests:** (a) the cyclic cells are monotonic in load, stay inside their bounds for any load from
+   −5 to +10 g, and a non-finite load gives zero movement on both cyclic rows; (b) **no step anywhere in control
+   left**: sweeping `left` from 1.2 to −0.5 in steps of 0.01, the ceiling rate, the pace and each row weight change
+   by no more than a set small amount per step (this is the test that says "no edge"); (c) the expectation: a
+   raise and a lowering each move stick and pedal in the same step as the lagged collective; its sign follows the
+   table of 1.7a at an angle of attack of −10°, −5°, 0° and +8°; it never exceeds 0.5 of the collective's movement;
+   a non-finite angle of attack gives zero expectation and leaves the measured correction running; (d) a wrong
+   expectation is taken out: on the toy plant with the collective's nose effect set to zero, and to twice the
+   expected, the nose excursion on a 0.5 raise stays within a stated bound; (e) the row weights: with the stick on
+   its stop and roll steady, pitch gets the larger share, and the reverse.
 5. **"Gone" tests**: for each rule section 2 calls gone, the scenario that brought the rule, run on the new law
    without it (windup at a stop, the reference running away at full collective, sink beyond the band, the tilt at
    low g, the ball at low g).
@@ -702,9 +1061,9 @@ names `main` and the flag file. Cards 1 to 3 are flown above 300 m over flat gro
 
 | Stage | Build | Card, and go or no-go |
 |---|---|---|
-| **0 Measure** | Estimator signals and trace fields (frame time, written command beside cockpit position, body rates, `law=`), the selection seam with no new law behind it, the replay tool, a written-step aid for all four controls (the existing collective-step aid's pattern, one-shot flag) | One flight. (a) Hand-flown: collective steps of 0.3 at 250 and at 270 to 280, level and sinking, stick held and stick countering (the flight the diagnosis asked for). (b) Written steps of ±0.05 on each control at 150 and 250. **Go** if: written-step effect within 0.7 to 1.5 of the matrix; total delay under 0.2 s; frame rate known. **No-go** returns to path C |
+| **0 Measure** | Estimator signals and trace fields (frame time, written command beside cockpit position, body rates, `law=`), the selection seam with no new law behind it, the replay tool, a written-step aid for all four controls (the existing collective-step aid's pattern, one-shot flag) | One flight. (a) Hand-flown: collective steps of 0.3 at 250 and at 270 to 280, level and sinking, stick held and stick countering (the flight the diagnosis asked for). (b) Written steps of ±0.05 on each control at 150 and 250. **Amendment 1 adds:** (c) the written stick and roll-stick steps repeated in a steady 45° banked turn (1.4 g), to check the load term on written movements; (d) hand-flown, stick held: a collective lowering of 0.3 and of 0.6 from level and out of a steady climb at 150, 200 and 250 (the airframe's part, 1.7a); (e) one level leg at 200 in a set wind of 10 m/s, to see whether the exported angle of attack is against the air. **Go** if: written-step effect within 0.7 to 1.5 of the matrix **at 1 g and at 1.4 g**; total delay under 0.2 s; frame rate known. **No-go** returns to path C. (c) to (e) add about 6 minutes; none of them is a go or no-go by itself: (d) and (e) decide whether the airframe's part enters the expectation |
 | **1 Hold and take** | The whole law (all of section 1), floor as input, flag-gated | Take level at 150, 200, 250; hold 60 s each; take in a 20° bank; hand back; seat change. **Go**: held within 10 %, any wobble dies out, controls nearly still, nothing jumps at take or hand-back |
-| **2 Single changes** | Tuning from card 1 only | Height ±100 m, speed 150 ↔ 250, heading 30° and 90°, one at a time, at 150 to 250. A lowering from level at 250. **Go**: S-shaped, no nose kick, ball near centre, 100 km/h in about 20 s, 8 m/s |
+| **2 Single changes** | Tuning from card 1 only | Height ±100 m, speed 150 ↔ 250, heading 30° and 90°, one at a time, at 150 to 250. A lowering from level at 250, and (amendment 1) a level-off out of an 8 m/s climb at 200. **Go**: S-shaped, no nose kick on a raise or a lowering, ball near centre, 100 km/h in about 20 s, 8 m/s |
 | **3 Together** | Sharing and pace exercised | Vignette B (three commands 2 s apart); a reversal mid-climb; held 250 with "altitude 500" (speed may sag 25 km/h and returns); turn, climb and acceleration at full collective |
 | **4 Ground** | Ground ahead and radar altitude following as inputs | Today's terrain rows: floor, look-ahead, the 10 % rule, early climb, "altitude 50", late ridge; then vignette A |
 | **5 Breaks** | The break pace and 40° | Breaks at 150, 200, 250, left and right, in a row; a low break at 250 |
@@ -721,6 +1080,10 @@ names `main` and the flag file. Cards 1 to 3 are flown above 300 m over flat gro
 | Frame rate and vibration in mode 1 | whether the angular rows must run every frame (the form allows it) |
 | Slow-flight effect (reference flight below 50 km/h) | Stage 7 only |
 | Rotor RPM calibration ("unconfirmed" in the code) | the RPM ceiling's number; Stage 3 |
+| Written cyclic steps at 1.4 g (amendment 1) | whether the load term is kept; Stage 1 |
+| Stick-held lowerings from level and from a climb, 150 to 250 (amendment 1) | whether the airframe's part enters the expectation; blocks nothing (Stage 2 flies without it) |
+| Angle of attack in a set wind (amendment 1) | whether the expectation may use the angle of attack in wind; until then its weight is as designed and the card is flown in calm air |
+| Which point the exported velocity refers to (amendment 1) | **nothing**: unknown, and under 1 m/s of difference at the rates met (1.0). Not measured |
 
 ### Affected Modules / Files
 
@@ -759,6 +1122,9 @@ update 5928, and the clears at 5481, 5662, 6066, 6093, 6396) and of `fc_mode`.
 | terrain hold-or-follow mode | internal (terrain helper) | hold ↔ follow | only the height goal and `goal_rate` change; no control bound, pace or slack reads the mode |
 | references at take | internal | take, unpark take with a seed | start at measured value, rate, acceleration; a seeded goal sets `x_goal` only |
 | pedal stops, write offset | internal (output stage) | every step | shared by both kinds; the new law reads them, never writes them |
+| lagged collective `x_c` (amendment 1) | internal | take, unpark take | starts at the measured collective, so the expectation is zero at a take and nothing moves; built in the same place as the references, never in a second construction site |
+| lagged collective `x_c` | internal | a step with a non-finite collective reading | holds its value (no movement expected from a reading that is missing) |
+| collective ceiling from control left, `pace` (amendment 1) | internal | take | ceiling starts at the measured collective plus the free rate's step, pace at `clamp(left / left_pace)` of the first step: both are functions of the present `left`, with no stored mode to carry |
 
 ### Risks & Unknowns
 
@@ -767,8 +1133,15 @@ update 5928, and the clears at 5481, 5662, 6066, 6093, 6396) and of `fc_mode`.
   than 0.2 s, the angular rows move to every frame, or the plan stops.
 - **The effect gap on law-flown data (46 to 57 against 65).** If the truth for small written movements is 50, the
   first values are 30 % strong; inside the toy's clean window, at its edge.
-- **A lowering at speed is one step late by design.** The nose will move before the stick does. Whether that is
-  small enough is for Stage 2.
+- **A large lowering from level at speed is still followed, not anticipated (amendment 1).** Stick and pedals now
+  move with every lowering, but the nose-up that comes with the sink is the airframe's own part, which the logs do
+  not size. The nose will start up before the stick goes forward. Whether that is small enough is for Stage 2;
+  Stage 0 (d) measures the missing part. *(Superseded 2026-12-04: "A lowering at speed is one step late by design.")*
+- **The expectation's state factor rests on events, not on a fit (amendment 1).** Sign and order are supported; the
+  size is not (leave-one-out R² 0 to 0.3). It is bounded to half the collective's movement and corrected from the
+  next measured step, so a wrong size costs a small transient, not a divergence; test (d) holds that.
+- **The load term comes from hand-flown data (amendment 1).** On law-flown sorties it shows in five of seven. If
+  written movements do not show it (Stage 0 (c)), `b_p` and `b_r` go to zero and the cells are the fixed 1 g values.
 - **Pedals are the weakest part.** At speed the form adds little over today's; the right yaw at level-off may not improve.
 - **Sharing by slack is new and untested against the pilot's expectation.** It is the part most likely to need a
   second conversation after Stage 3.
@@ -779,7 +1152,7 @@ update 5928, and the clears at 5481, 5662, 6066, 6093, 6396) and of `fc_mode`.
   status line and in the trace; the card says to delete it.
 - **`[[BL-B152]]` and `[[AC-B24]]`**: the new law bounds every solved movement per step and rejects non-finite
   values at the estimator, which covers its own paths; the take-time reads those entries name are shared code and stay open.
-- **What would stop it:** Stage 0 no-go (effect or delay outside the window); Stage 2 showing a wobble that keeps
+- **What would stop it:** Stage 0 no-go (effect or delay outside the window, at 1 g or at 1.4 g: amendment 1); Stage 2 showing a wobble that keeps
   its size at 250 with no value in range that removes it; or the user finding ordinary flight worse than today's
   after Stage 3 with no path to better.
 
@@ -792,4 +1165,78 @@ second helicopter becomes a matrix, a limits table and a pace table. The open am
 
 ### Decisions Requiring User Input
 
-U63 to U67, in Part 1.
+U63 to U67, in Part 1. Amendment 1 adds none: its choices are first cuts with stated ranges, local and reversible.
+
+### 8. The rest of the plan against the user's words, once more (amendment 1, 2026-12-04)
+
+Asked of every part: is this a rule with a threshold where he wants the law itself, or an action with no lead
+where he wants an expectation? Everything found is listed, including what is left as it is.
+
+| # | Where | What it is | Verdict |
+|---|---|---|---|
+| 1 | 1.8, control left 0.5 and 0.3 | two thresholds and a dead band | **changed**: one line (1.8) |
+| 2 | 1.2, pace "under the hold threshold" | a threshold | **changed**: in proportion to control left (1.2) |
+| 3 | 1.8, row order pitch, roll, yaw, lift | a fixed order where he said there is none | **changed** among the turning rows; lift stays after them (sane values, rank 1) |
+| 4 | 1.7 and section 4, stick on a lowering | "no lead" | **changed**: expectation by state (1.7a); the airframe's part is still followed, and said so |
+| 5 | 1.7, fixed cells | fixed values where he doubted fixed values | **changed**: sized by load and speed |
+| 6 | 1.8, "unwanted" = moving away from the target | a sign test: a rate counts in full or not at all as the error passes zero (within 1° it counts) | **left, flagged.** It is the definition that was replayed. A smooth version (the rate in excess of the wanted rate) is what the law should use, but today's logs have no wanted rate to replay it with. Stage 0's replay tool compares both before Stage 1 |
+| 7 | Section 3, rotor RPM ceiling "down at 0.3 /s under 88 %" | a threshold of the same kind as 1 | **left, flagged.** Existing value, the RPM calibration is unconfirmed. Recommend the same form (rate in proportion to the margin) when Stage 3 calibrates it |
+| 8 | Section 3, blade stall "no rise within 20 km/h of the limit" | an edge | **left, flagged**, same recommendation; it lies above the 280 cap in ordinary flight |
+| 9 | Section 3, engines spooling, 0.2 /s at 74 % to free at 93 % | a ramp between two numbers | left: continuous already |
+| 10 | 1.4, held heading slack 0; break acceleration slack 0 under 200 | hard zeros | left: the first is his words (*"Heading I'd like to keep quite stable"*), the second is U65, open |
+| 11 | 1.4, held speed or height: slack falls from 1 to 0 over 10 % | a ramp | left: his number, continuous |
+| 12 | 1.2, lead bound: the reference waits when it is too far ahead | a clamp | left: a limit on the reference, approached smoothly by the square-root profile |
+| 13 | 1.7, pedals at speed: ball and damping, no expectation against speed | an action with no lead: slowing down needs right pedal, speeding up left, and he knows it before the ball shows it | **left, flagged.** Today's law has it (`k_pedal_from_speed`, 0.0023 per km/h, sortie 10, R² 0.91). The plan drops it as "covered by the ball, to be shown in Stage 2" (Y7). Recommend keeping it as an expected pedal movement with the speed reference's rate, in the same line as `rho_d`; it is the same idea as 1.7a. Not added here because it is outside the three points of this amendment: for the plan check to weigh |
+| 14 | 1.7, roll row: no expectation of the roll a collective movement brings | no lead | left: the cell is 0 in the fits; nothing to expect |
+| 15 | 1.5, stick moving the lift and the lift moving with nose and bank | the reverse of 4 | left: already in the solve (1.7a, last paragraph) |
+| 16 | Section 3, terrain "relief under 10 % ignored", hold-or-follow mode | a threshold and a small state machine | left: his rule (the 10 %), and it changes a goal, never a control |
+| 17 | Section 2, a take in over 5° of bank keeps it (H5) | a threshold | left: his words (2026-11-24) |
+| 18 | 1.2, low-speed schedule to 150; near-hover blend 25 to 80 km/h | ramps | left: continuous; Stage 7 re-examines the blend |
+| 19 | Section 5, a take below 100 km/h uses today's law | a threshold | left: his decision (A4), U66 open |
+| 20 | Section 3, vortex ring sink by speed; nose, bank, rate limits; 280 | limits | left: *"We can define numeric limits"* |
+| 21 | Section 2, ball below 0.5 g reads nothing | a validity weight, 0.5 to 0.7 g | left: a fact about the instrument, continuous |
+| 22 | 1.7a, `d_down`: a lowering's expectation is a third of a raise's | two values by direction | left, flagged: it multiplies a movement so nothing steps, but it is a measured asymmetry with no physics behind it yet |
+| 23 | 1.7a, `f` bounded to −0.5 to 2; load bounded to 0.5 to 2 g | clamps | left: sane-value bounds with stated sources |
+
+### Appendix: diagrams superseded by amendment 1 (2026-12-04)
+
+Kept for the record. Diagram 2 led only on a raise and held or lowered the collective at two thresholds. Diagram 3
+had the two thresholds as branches.
+
+*Diagram 2 as first reviewed:*
+
+```mermaid
+sequenceDiagram
+  participant G as Goal
+  participant L as Law
+  participant C as Controls
+  participant A as Aircraft
+  G->>L: more lift wanted, for example ground ahead
+  L->>L: lift short by X, solve the movement
+  L->>C: collective up a little, stick forward 0.29 of it, right pedal 0.23 of it
+  C->>A: all three move in the same step
+  A-->>L: nose acceleration, lift gained, yaw, 0.1 s later
+  L->>L: nose rising faster than wanted? add forward stick now
+  L->>L: forward stick left over 0.5? keep raising
+  L->>C: next small movement
+  Note over L,C: stick left under 0.5, the raise holds
+  Note over L,C: stick left under 0.3, the collective comes down
+```
+
+*Diagram 3 as first reviewed:*
+
+```mermaid
+flowchart TD
+  S["Each step"] --> Q1{"Enough stick and pedal left<br/>to stop what is going wrong?"}
+  Q1 -->|"no, under 0.3 left"| DOWN["Collective comes down<br/>changes wait"]
+  Q1 -->|"marginal, under 0.5"| HOLD["Collective may not rise<br/>changes slow"]
+  Q1 -->|yes| Q2{"Enough lift for everything asked?"}
+  Q2 -->|yes| ALL["All changes proceed<br/>at their pace"]
+  Q2 -->|no| Q3{"Is the ground the reason?"}
+  Q3 -->|yes| GRD["Height keeps its demand<br/>bank eases, speed lends up to 10 %"]
+  Q3 -->|no| RTN["Held values lend up to 10 %<br/>changes in progress slow together<br/>heading hold does not give"]
+  DOWN --> BACK["Comes back by itself<br/>when the shortage ends"]
+  HOLD --> BACK
+  GRD --> BACK
+  RTN --> BACK
+```

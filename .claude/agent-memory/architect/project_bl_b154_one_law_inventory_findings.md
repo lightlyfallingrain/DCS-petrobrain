@@ -1,6 +1,6 @@
 ---
 name: bl-b154-one-law-inventory-findings
-description: BL-B154 one flight law (DCS video game add-on) -- what the 2026-12-03 inventory measured from the logs, so a later plan does not re-derive it or assume the opposite: effect matrix is flat with speed, one-step fits work where long models do not, and a stronger stick alone is not shown to stop the sortie 15 pitch-up
+description: BL-B154 one flight law (DCS video game add-on) -- what the logs measured (inventory 2026-12-03, plan and amendment 1 2026-12-04): stick effect grows with load and falls with speed, collective nose effect is delayed and follows angle of attack, one-step fits work where long models do not, control-left replay numbers
 metadata:
   type: project
 ---
@@ -42,6 +42,27 @@ cross-axis balancing as part of it ("comes straight from physics"). Two cells ha
 - Law-flown sorties fit a stick effect of 46-57 against the hand-flown 65: unexplained.
 - Chosen design: second law in its own file beside today's, flag file before the flight, same three
   functions (init_at_take, update, outputs); danger = control left; U63-U67 open with the user.
+
+**Added by amendment 1, 2026-12-04** (plan sections 1.0, 1.7, 1.7a, 1.8, 6, 8):
+
+- **"Main effectiveness is flat with speed" above is wrong in two ways.** The stick's nose effect
+  grows with load, 29 + 30 n deg/s2 (roll stick 60 + 92 n), robust to speed, phase, direction and
+  the airframe terms (5.6 sd, block bootstrap by manoeuvre minute); and at 1 g it falls 17 % from
+  50 to 275 km/h (69.5 to 57.7). A fixed 65 is at the edge of the toy's stable window at 0.5 g and 2 g.
+- The collective's nose effect is **not a first effect**: zero within 0.18 s, arrives 0.3-0.5 s
+  after the collective. Its sign and size follow the angle of attack (294 events, +10 at aoa under
+  -10 to -5 over +3), a lowering has about a third of a raise's effect, and stick position is
+  refuted as the measure. Lowering out of a climb dips the nose (21 of 23 law-flown).
+- Load does not explain the law-flown stick gap (10-13 % remains at 1 g); small inputs refuted.
+- Exported angle of attack equals nose angle minus flight-path angle of the exported velocity
+  (corr 0.9987, sd 0.32 deg, pitch-rate arm 0.0 m): same point, usable. Which point: unknown.
+- Control left as one line (rate = 2.67 * (left - 0.4), T_stop 0.7 s, load-scaled cells) binds
+  0.00 % in the five passed sorties and lowers from 179.57 s in sortie 15. Resting `left` is only
+  0.6-0.8 for 10-33 % of passed flight (the trim stick sits aft), so any "free above" value over
+  0.7 would bind: check the resting distribution before moving it.
+- Process lesson: a "rule with a threshold" and a "no lead" were both in my own first plan although
+  the user's words against them were already in the feedback file. Run the two questions of
+  section 8 over a flight-law plan before handing it over, not after the user reads the diagrams.
 
 **How to apply:** when planning BL-B154, read the inventory's sections 4 and 6 before sizing
 anything; numpy is in `world-model/.venv`, not system python. Related:
