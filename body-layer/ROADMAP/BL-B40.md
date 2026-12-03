@@ -1,6 +1,6 @@
-# BL-B40 — The last 1.6× of `group_salient_ids`' hoist
+# BL-B40 — The last 1.6× of `group_salient_ids`' hoist — CLOSED
 
-- [ ] **BL-B40 — The last 1.6× of `group_salient_ids`' hoist is located but not worth taking yet.** #status/open
+- [x] **BL-B40 — The last 1.6× of `group_salient_ids`' hoist is located but not worth taking yet.** #status/done
   Found by the [[BL-11]] performance pass, 2026-10-06 (`plans/bl11-tick-cost/performance-review.md`),
   which **declined the code change and recorded the number instead** — filed here so the analysis is
   not lost rather than because it should be done.
@@ -19,3 +19,7 @@
   **The real tail is elsewhere**: the residual 2 % of polls that overrun 1.0 s is entirely
   `describe_position` at ~57–85 ms/call, which costs the same cold, warm, 1 m apart or within one
   cell. That is a `query.describe` question, not more body-layer caching.
+
+## Cleanup 2026-12-03
+
+**Closed, no longer needed.** The entry argues against itself: 0.4 ms of a 12.6 ms poll. User, 2026-12-03, on the cleanup's "no longer needed?" list: *"other items as recommended"* (recommendation: close).

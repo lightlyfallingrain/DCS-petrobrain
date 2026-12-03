@@ -1,9 +1,9 @@
-# BL-B62 — The ownship-relative observation channel is general, and only `BL-14` uses it
+# BL-B62 — The ownship-relative observation channel is general, and only `BL-14` uses it — CLOSED
 
-- [ ] **BL-B62 — `BL-14`'s relative-direction channel answers *"where is it relative to me"*, which
+- [x] **BL-B62 — `BL-14`'s relative-direction channel answers *"where is it relative to me"*, which
   is a different and easier question than *"where is it on the map"*. Every other consumer that
   wants a relative quantity is currently paying the describing-error model. Generalising it needs its
-  own plan, because `BL-14` fences it to a single consumer by test.** #status/open
+  own plan, because `BL-14` fences it to a single consumer by test.** #status/done
 
   Filed at Architect stage during the `BL-14` attack-run amendment pass, 2026-10-14, from the user's
   own observation in `docs/acceptance/2026-10-14-attack-run-guidance-direction.md` §18: the
@@ -41,3 +41,7 @@
   Related: `plans/attack-run/plan.md` Decisions 16/17 and its Second-order effect section;
   `plans/dcs-driven-los/plan.md`'s "why this is not a boundary violation" (the precedent, and the
   respect in which this datum goes further than it).
+
+## Cleanup 2026-12-03
+
+**Closed, no longer needed.** The relative-direction channel grew one approved reader at a time (`[[BL-B80]]` `sight_head`, `[[BL-B67]]` `aim_unit_direction`), so a general version is not needed. User, 2026-12-03, on the cleanup's "no longer needed?" list: *"other items as recommended"* (recommendation: close).

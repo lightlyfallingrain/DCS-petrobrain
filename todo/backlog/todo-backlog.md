@@ -64,7 +64,7 @@ than normalised.
 - [[X-B15]] — Ownship-relative o'clock scan tokens
 - [[X-B16]] — Road junctions: pathological single-chunk stalls
 - [[X-B17]] — `syria-full` pipeline logs only 6 of 8 stages
-- [[X-B18]] — SRTM voids and unused staged tiles
+- [[X-B18]] — SRTM voids and unused staged tiles — CLOSED
 - [[X-B19]] — Pin `CLASSIFIER_VERSION` bump discipline with a test
 - [[X-B20]] — Landmark references must be LOS- and knowledge-gated
 - [[X-B21]] — "Wingman brain" — **scoped 2026-11-19 as wingbrain, roadmap at
