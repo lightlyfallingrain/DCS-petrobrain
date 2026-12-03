@@ -98,3 +98,10 @@ is the roll-out edge for a mid-break command.
 > 1 - A
 > 2 - ok
 > 3 - ok
+
+## Stage 1 merge answer, verbatim (2026-12-03)
+
+Asked: is up to about 107 m after a break near the 50 m floor acceptable until Stage 3 re-measures it? (A toy-plant
+figure, high rather than low: 106.7 m with the counter on and a coupling of -0.1.)
+
+> Yes. Ok to merge

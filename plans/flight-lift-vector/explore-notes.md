@@ -1108,6 +1108,13 @@ mid-break height or speed starts 1–2 s into the roll-out.
 > 2 - ok
 > 3 - ok
 
+### Stage 1 merge question (user, verbatim, 2026-12-03)
+
+Asked: up to about 107 m after a break near the 50 m floor (toy plant, 106.7 m), acceptable until Stage 3
+re-measures it?
+
+> Yes. Ok to merge
+
 ### For the plan to answer
 
 - The size of the cyclic correction against speed, and how bank/turn and climb/descent enter it, from
