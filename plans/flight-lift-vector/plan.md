@@ -7848,6 +7848,12 @@ Re-fly rows GC finding 6 names, plus the new ones:
 Root `CLAUDE.md`: aircraft limits and controllability rank above any protective need. Two bounds,
 both in all flight, both silent in every flight that passed so far.
 
+> **(a) REVISED 2026-12-03, after the build** ("Stage 2 (a) amended", below, before Stage 3). The
+> sentence above is **wrong for (a)**: replayed over the flown traces it limits the stick in 4–9 %
+> of ordinary flight at 150 km/h and above, including a row the user passed. "6 °/s" is what the
+> stick asks for; the nose would do about 2–2.5. The text of (a) below is kept as it was decided
+> and built. (b) stands as built.
+
 **(a) The stick is never asked to pull the nose up fast at speed.** The pitch loop is a rate
 command in disguise: it asks for `k_theta / k_q` = 3 °/s per degree of error. The positive
 (nose-up) error it sees is clamped so the asked-for nose-up rate is at most
@@ -7902,6 +7908,186 @@ so the two cannot be told apart as causes (EN).
 
 **Card:** flown with Stage 3 (Card B). The trace shows the guard bit; a break where it never
 lights is the expected result.
+
+### Stage 2 (a) amended (2026-12-03, after the build)
+
+Design only. Input: `implementation-bl-b150-s2.md` ("Where the plan was wrong", items 1–5), the
+built law at `232ce600`, and the flown traces (`logs-2026-11-30/s12a`, `logs-2026-12-01/s14a–c`,
+`s15a`). Each figure below is marked **measured** (read from a trace by a scratch script, nothing
+committed), **toy plant** (the test plant; qualitative, not tuned on) or **inferred**.
+
+The trace figures are an open-loop replay: they say what a rule would have taken off the stick
+that was flown. They cannot say how the aircraft would then have moved.
+
+**What the bound is for.** One thing (EN): *"The aft stick at the start of a raise (+0.2 in both
+upsets): it must not add to the raise."* Measured at the three raises that upset (s15a 178.0 and
+247.7, s14c 132.4): the nose was 5–8° under its target, so the attitude term alone was 0.16–0.24
+of aft stick through the first second, while Stage 1's counter for the same raise is 0.18–0.21
+forward (table value × the raise flown). Left alone, the attitude term takes the counter back out. That is the defect (a) exists
+to stop. Everything else (a) does was a side effect.
+
+**What the build showed.**
+
+| # | finding | status |
+|---|---|---|
+| 1 | The built bound limits the stick in 5.0 / 0.3 / 8.6 / 6.8 / 3.8 % of ordinary flight time at 150 km/h and above (s12a / 14a / 14b / 14c / 15a), and 30–36 % of break and protection time. The implementer's 0.5–9.0 % by step count is confirmed | measured |
+| 2 | It would have acted for 3.9 s at the end of sortie 15's 200 → 250 acceleration (up to 0.11 of stick), a row the user **passed** (S2) | measured |
+| 3 | The nose does about 0.43 of what the stick asks: s14b slow-down, 8.3° of error (25 °/s asked), 10.8 °/s flown; s12a, 10° (30 asked), 13.2 flown. So "6 °/s" asked is about 2–2.5 °/s flown, more as the trim follows | measured ratio; the 2–2.5 is inferred |
+| 4 | In a break the nose is falling at 3–7 °/s for a third of the time the bound acts (roll-in, and the 5 s swing before each raise). There the bound cuts the stick that is stopping the fall: 11–14 % of all break and protection time | measured |
+| 5 | A 250 → 200 slow-down overshoots about 1° more | toy plant only |
+| 6 | No slow-down from 200 km/h or more has been flown since U47 cut the routine deceleration from 2.0 to 1.4 m/s². Both flown ones (s12a *"too strong"*, s14b) are on the older law | measured (absence) |
+
+Finding 4 is the one that matters most for Card B: a nose held less firmly in the roll-in goes
+lower, sinks more and gains speed, which is what the user ruled out at 250 (*"no need to
+accelerate, we're fast already"*). Inferred, not flown.
+
+**Options, with what each would have done in the flown traces** (mean aft stick taken off in the
+first second of the three upset raises; share of ordinary flight time it acts in):
+
+| | shape | upset raises (attitude term was 0.16 / 0.24 / 0.18) | ordinary flight | the passed 200 → 250 row | cuts the stick that stops a falling nose | verdict |
+|---|---|---|---|---|---|---|
+| 1 | **As built**: all flight, 6 °/s asked | −0.10 / −0.18 / −0.12 | 0.3–8.6 % | 3.9 s | yes | does the job, at a cost nobody agreed to |
+| 2 | As built, plus release while the nose falls | −0.10 / −0.15 / −0.11 | 0.3–7.9 % | 3.4 s | almost never | still changes passed rows |
+| 3 | All flight, sized for 6 °/s **flown** (16 asked) | −0.01 / −0.06 / −0.02 | 0–4.2 % | 0.4 s | no | too weak at the raise |
+| 4 | **Raise-linked, plus release while the nose falls** | −0.07 / −0.13 / −0.08 | 0–2.3 % (0.6 % in s15a, 0 in s12a and s14a) | **0.0 s** | almost never | **recommended** |
+| 5 | Option 4 plus option 3 as a ceiling outside a raise | −0.08 / −0.14 / −0.10 | 0–5.5 % | 1.2 s (0.04 at most) | almost never | the user's choice, U60 |
+| 6 | Bound by the **measured** nose-up rate (attitude term fades from 4 to 10 °/s) | 0 for the first 0.8 s, then what the rate term already does | 0–6.3 % | not checked | no | acts too late; it is the guard's job |
+| 7 | Bound the net stick, trim included | not replayed | — | — | — | rejected: the trim is the stick that holds level flight (+0.07 at 250, +0.17 at 200), so a cap on the net is a different limit at each speed and cuts level trim first |
+| 8 | Leave (a) out: Stage 1's counter, Stage 3 and guard (b) only | 0 | 0 | 0 | no | rejected: the counter (0.18–0.21) and the attitude term (0.16–0.24) cancel in the first second, and the counter's size in a sinking raise at 245 km/h and above is unmeasured. The guard then acts only once the nose is already rising 10 °/s |
+
+All figures in this table are measured by replay. Option 4's weight was rebuilt from the flown
+lever rate with Stage 1's table; in the built law the lead arrives about 0.4 s before the lever,
+so the real figure at the raise is the same or better (inferred).
+
+Where option 4 still acts in ordinary flight: s14b's 150 → 240 acceleration (1.5 s, 0.04 at
+most; the row that failed as *"bounces pitch up and down"* and was fixed by U46/U47) and the
+recoveries after sortie 15's two upsets. In the rows checked that passed (sortie 15: 200 → 250,
+the climbs 125 → 300 and 138 → 300; sortie 14c: the climbs 133 → 300 and 203 → 300) it does
+nothing. Other rows were not checked one by one.
+
+**The amended rule (a′).** `law_pitch_stick` keeps its shape: one helper, three readers. Two
+changes inside it.
+
+1. **The bound follows the counter.** The asked-for nose-up rate is
+   `free + (bound − free) × w`, with `w = clamp(|stick_lead| / nose_up_bound_lead_full, 0, 1)`.
+   `bound` is today's `nose_up_rate_max_*` by speed (6 °/s from 200 km/h). `free` is the same
+   speed interpolation toward `nose_up_rate_free_deg_s`, which ships at 30 (today's slow-speed
+   value at every speed: no bound outside a raise). `stick_lead` is Stage 1's fading lead: it is
+   already sized by speed, already leads the lever, and already fades over 3 s, which is how long
+   a raise goes on lifting the nose (RF: a kick over 1.5 s). No new state.
+   - `nose_up_bound_lead_full` **0.06**, first cut from the traces: the three upset raises carry
+     0.08–0.10 of lead after one second, calm protective raises 0.02–0.07, the passed 200 → 250
+     acceleration 0.026. Range 0.03–0.10. It was **not** chosen on the toy plant (below).
+2. **A falling nose is always stopped.** The error the bound allows grows by
+   `nose_up_bound_fall_release_s` (**1.0** s) × the rate at which the nose is falling: 1° more for
+   each 1 °/s. Continuous at zero rate, so nothing switches. First cut from the traces: with the
+   nose falling 3–7 °/s and 3–8° under its target, 1.0 leaves those steps unbound (break and
+   protection time with the stick cut while the nose falls: 11–14 % as built, 0.4–0.9 % with it).
+   Range 0.5–2.0. The stick is never more aft than the unbounded law and never less aft than the
+   built one.
+
+Not changed: the rate term, nose-down authority, the trim integrator and its 3° clamp, the guard
+(b), the anti-windup estimate (it reads the same helper and the same `state.stick_lead`, so the
+three readers still agree).
+
+**Off values.** `nose_up_bound_lead_full` missing, non-finite or ≤ 0: `w` = 1, the built all-flight
+bound. `nose_up_bound_fall_release_s` 0, missing or non-finite: no release. Both off is the law at
+`232ce600`, bit for bit; that is the comparison the implementer runs. `nose_up_rate_free_deg_s`
+missing, non-finite or ≤ 0: the slow-speed value (no bound outside a raise).
+
+**Non-finite.** A non-finite `stick_lead`: `w` = 0 (no bound; Stage 1 already keeps it finite). A
+non-finite or missing nose rate: no release. A non-finite speed: the slow-speed rate, as built.
+The weight and the release are computed from values clamped to their ranges, so neither can
+produce a stick outside what the two existing laws would give.
+
+**Constant check (step 3a).** Grepped `flight_profile.lua` for rate and time constants on the
+pitch stick: `k_theta`, `k_q`, `k_theta_i`, `pitch_i_err_clamp_deg` (3.0), `nose_up_rate_max_*`,
+`stick_lead_fade_s` (3.0), `goal_jerk_nose_up_mps3` (does not bind since U47). None already does
+either job. `stick_lead_fade_s` is reused as the bound's memory through `stick_lead` itself.
+
+**What the pilot would notice.**
+
+- **As built:** every slow-down from 200 km/h or more starts with the nose coming up at about
+  2–3 °/s where it did 8–13 before, so full braking arrives about 2 s later; the nose returns
+  more slowly at the end of an acceleration to 250, so the speed runs a little past before it
+  settles; in a break the nose is held less firmly while it drops in the roll-in. Inferred from
+  the measured ratio; none of it flown.
+- **Amended:** nothing in ordinary flight. In the 3 s around a quick or large lever raise at
+  speed, the stick does not pull the nose up; the nose comes up with the raise itself and the
+  trim. A slow-down is as it is on `main` today.
+
+**U56 does not cover the result as built.** It was asked as *"a little gentler"* and on the
+statement that the bound was silent in flights that passed; the answer was *"yes"*. Both halves
+of the premise were wrong (findings 2 and 3). The amended rule drops the part U56 added (all
+flight) unless the user asks for it again with the real figures: U60.
+
+**The three altered tests** (run on a scratch build of (a′) with 0.06 and 1.0, then discarded;
+toy plant):
+
+| test | in its original form under (a′) | so |
+|---|---|---|
+| `test_climb_with_power_to_spare_reaches_speed_during_the_climb` (uncoupled, counter on) | **passes** | goes back to its original plant |
+| `test_power_limited_climb_shares_the_power` (uncoupled, counter off by Stage 1) | **passes**: with the counter off there is no lead, so there is no bound | goes back to Stage 1's form |
+| `test_level_acceleration_does_not_switch_the_power_balance_on_and_off` (uncoupled, counter on) | **fails**: 4 flips, bound 2 | stays on the coupled plant (U61) |
+
+Why the third still changes: its plant has no pitch response to the lever, so the counter pushes
+the nose with nothing to cancel, and the bound is in force exactly while the counter is. It is the
+same reason Stage 1 switched the counter off in several vertical tests. On the coupled plant it gives
+2 flips and still catches its own defect (the implementer's mutation: 6 and 10 flips). A sweep of
+the two new constants on the original plant passes at some values and fails at others with no
+pattern (0.03 with 2.0 passes, 0.06 fails at every release, 0.10 passes), so nothing is to be
+tuned on it. The whole suite on the scratch build, with the three tests as the build left them:
+only Stage 2 (a)'s own six unit tests fail, because they assert the all-flight clamp with no lead.
+
+**Tests for the implementer.**
+
+- Stage 2 (a)'s existing class runs against the off values (the built bound, unchanged numbers).
+- *Fails on the build:* at 250 km/h, nose 12° under, no lead, no rate: 0.36 of aft stick. With
+  0.06 or more of lead: 0.06. With 0.03: midway (0.18).
+- *Fails on the build:* at 250 km/h, full lead, nose 8° under and falling 6 °/s: the attitude term
+  is 0.24 (unbounded); falling 2 °/s: 0.12; not moving: 0.06. Rising: 0.06.
+- Monotonic: for any lead, speed and rate, the stick lies between the built law's and the
+  unbounded law's. Non-finite lead, rate, speed and each constant.
+- Both constants off: bit-identical to `232ce600` over the implementer's six runs.
+- The two tests above return to their original plant; the third keeps the coupled plant if U61
+  is yes.
+
+**Effect on Stage 3 and Card B.**
+
+- 3.7's *"it passes through Stage 2 (a) like any other (6 °/s at most at 200 and above), and the
+  lever does not move for it"*: with no raise there is now no bound on that return. It is a few
+  degrees toward a target, so the ask is small either way. The speed give under the firm line
+  comes with a raise, so it is still bounded.
+- The roll-out, where the lever comes back up with the nose low (a slow break, U57's mid-break
+  "altitude 400"): a raise is in, so the bound is. The pull-out is then about 2–2.5 °/s at first
+  with the trim adding about 1.5–2 °/s each second: from −20° to −5° in about 3 s, not the 2.5 s the
+  Risks section gives (inferred from finding 3). B4 and B6 remain the check.
+- The roll-in: the release keeps the nose hold as it is today, which 3.7's speed and sink
+  arithmetic assumed.
+- Guard (b): it reads the same helper. The stick is the same or more aft than as built, so its
+  stick clause can only light later, never earlier. Its rate clause is untouched. The
+  implementer's item 6 (a guard shortfall asks for nose-up through the speed give) is bounded by
+  (a′) whenever the guard lit on a raise, which is the case it was built for.
+- Card B row B13 (A1 and A2 again) no longer carries a change from Stage 2 (a): with U60 answered
+  as recommended it should match Card A. New on B1: in the trace, the first second of any raise
+  in a break shows the stick at or forward of where it was before the raise.
+- Card A's row A1 (250 → 150 on `main`, no bound) is now the only evidence there will be on
+  whether a slow-down is still too strong since U47. It decides U60's second half.
+
+**Co-moving fields.** None added. `stick_lead` gains readers, not writers: `law_pitch_stick`
+reads it for the weight in the same three calls that already read it for the output, all from
+the same `state`. Every construction site Stage 1 listed still starts it at 0, where the weight
+is 0.
+
+**Risks.**
+
+- The weight and the release are first cuts from five flights' traces, replayed open loop. Card B
+  is the first closed-loop evidence.
+- A slow lever creep (0.05 /s, as in an acceleration) carries about 0.02–0.03 of lead: the bound
+  is then a third to a half on, which binds only past about 6–7° of nose error. Seen once in the
+  traces (s14b, 0.04 of stick).
+- With the counter table set to zero there is no lead and so no bound. That is the Stage 1 off
+  state, not a flying configuration; said here so it is not a surprise in a test.
 
 ### Stage 3 — The break itself (FB1–FB8, FB13, FB14; shapes A, B, F; GC findings 2, 3, 4, 5, 7)
 
@@ -8093,7 +8279,9 @@ nothing above it is sought**:
   its rate is **zero**, and the floor does not move. A nose that went down to regain the floor
   therefore comes back to the zero-acceleration attitude once the floor is reached. That is a few
   degrees of nose-up toward a target, not a pull: it passes through Stage 2 (a) like any other
-  (6 °/s at most at 200 and above), and the lever does not move for it.
+  (6 °/s at most at 200 and above), and the lever does not move for it. (REVISED 2026-12-03,
+  "Stage 2 (a) amended": with no raise in progress there is no bound on this return; it stays a
+  few degrees.)
 - **A slow entry (100 to under 200) still aims for 200,** nose-down, bought with height (user:
   *"yes"* to "aim for at least 200, nose down, while the height allowance lasts"). At 200 the
   asking stops as above; what he gains beyond it by sinking is kept.
@@ -8311,6 +8499,9 @@ would want the X-T26 mechanism if one existed here. The two body-layer constants
 | `collective_raise_smooth_s`, `_zero_kmh`, `_full_kmh` | 0.4, 100, 200 | first cut under RF's 0.5–1 s | 1 |
 | `collective_lower_bound_kmh` | 150 | measured (RF: where the nose-up starts) | 1 |
 | `nose_up_rate_max_deg_s`, `_slow_deg_s`, `_full_kmh`, `_slow_kmh` | 6, 30, 200, 100 | first cut from DBG §2 and RF | 2 |
+| `nose_up_bound_lead_full` | 0.06 (0.03–0.10; ≤ 0 = bound in all flight, as first built) | first cut from the traces ("Stage 2 (a) amended") | 2 |
+| `nose_up_bound_fall_release_s` | 1.0 (0.5–2.0; 0 = off) | first cut from the traces | 2 |
+| `nose_up_rate_free_deg_s` | 30 (= no bound outside a raise; 16 if U60 is answered B) | U60 | 2 |
 | `nose_guard_rate_hold_deg_s`, `_ease_deg_s` | 10, 13 | measured (DBG §2) | 2 |
 | `nose_guard_stick_hold`, `_ease` | 0.5, 0.8 | measured (pilot, `ref10`) / first cut | 2 |
 | `nose_guard_ease_rate_per_s`, `nose_guard_min_kmh` | 0.3, 150 | first cut | 2 |
@@ -8378,7 +8569,9 @@ build on Opus or Sonnet). One commit per numbered part; each new behaviour has a
 1. **Stage 1** — counter table, fading lead, raise lag, lowering rule and bound; drop rule and the
    old schedule removed. Its own batch, its own performance and security pass, **Card A flown
    before Stage 3 is merged** (U58, decided: three flights).
-2. **Stage 2** — nose-up rate bound; nose guard; trace bit. Then re-measure the Lua locals (`luac5.1 -p
+2. **Stage 2** — nose-up rate bound; nose guard; trace bit. **Then "Stage 2 (a) amended"** (one
+   commit: the weight, the release, the three constants, the tests; no new local in `law_update`,
+   the change is inside `law_pitch_stick`), after U60 and U61 are answered. Then re-measure the Lua locals (`luac5.1 -p
    -l`): `law_update` 162/200 and the main chunk 173/200 after Stage 1, and Stage 3 is the larger one.
    `[[BL-B151]]` (module-level `fc_*` grouping, trigger about 190) or a `law_update` split comes first if it is near.
 3. **Stage 3** — in this order, each its own commit: (i) cached AGL/ASL, allowance, wire limits;
@@ -8415,7 +8608,7 @@ today; add the body rate only if `chore/ref-flight-telemetry` has not already).
 | B10 | "altitude 400" said mid-break; "speed 200" said mid-break | nothing while the bank is held; the climb or slow-down starts as the bank comes off (about 5° before the heading, bank still 20–25°), not after wings level; no nose bob, guard bit dark |
 | B11 | take the controls at 290 with no speed spoken | settles slowly to 280 |
 | B12 | 180° break at 250 from 300 m | the long case: eased, allowance kept |
-| B13 | Card A rows A1 and A2 again | still pass with Stage 2 in |
+| B13 | Card A rows A1 and A2 again | still pass with Stage 2 in (since "Stage 2 (a) amended": expected to match Card A, as the bound no longer acts outside a raise) |
 
 ### Risks & Unknowns
 
@@ -8429,7 +8622,9 @@ today; add the body rate only if `chore/ref-flight-telemetry` has not already).
   below 100 km/h, but it is new phase lag. The toy plant can show a ringing loop even though it
   cannot size anything; a ring there stops the stage.
 - **The nose-up bound slows a wanted pull-out.** 6 °/s from −20° is about 2.5 s. The stopping-ratio
-  onset is early enough for it by arithmetic only; B4 and B6 are the check.
+  onset is early enough for it by arithmetic only; B4 and B6 are the check. (REVISED 2026-12-03,
+  "Stage 2 (a) amended": 6 °/s is what the stick asks; with a raise in progress the nose does
+  about 2–2.5 °/s at first, so about 3 s. Outside a raise there is no bound.)
 - **A slow break dives.** At −20° and 200 km/h the sink can reach 19 m/s. The braking ratio bounds
   it (it acts on sink², so a steep dive is caught early), and the nose bound shrinks with the
   allowance; but this is the case most likely to overshoot the third. B6.
@@ -8510,7 +8705,8 @@ The diagrams: *"diagrams approved"*. Later the same day: *"Much of the break alt
 from trading alt for speed. At 250 km/h, there's no need to accelerate, we're fast already."*
 
 All of U54–U59 are decided. None is open. Each item below keeps its question as asked, with the
-outcome first.
+outcome first. (2026-12-03, after the Stage 2 build: U56 is reopened as **U60**, and **U61** is
+new; both are at the end of this section and not yet answered.)
 
 These continue the plan's series (the last used was U53): **U54–U59**. Each had a
 recommendation, and none repeats a question the notes already answer.
@@ -8532,7 +8728,10 @@ recommendation, and none repeats a question the notes already answer.
   **How far may the nose go down in a break?** — recommended: **−25° with 150 m or more to
   spend, shrinking to −15° at 50 m or less**; why: your fast breaks ran −20 to −27°; −15° always
   would leave a slow break short of 200; your −28 to −35° were flown with more height than a third.
-- **U56 — DECIDED: yes, in all flight** (*"yes"*). **The stick will not ask the nose to rise
+- **U56 — REOPENED 2026-12-03 as U60** ("Stage 2 (a) amended"): it was answered on two statements
+  that the build showed to be wrong (silent in passed flights; 6 °/s as the nose's rate). The
+  decision as given stays below for the record.
+  **U56 — DECIDED: yes, in all flight** (*"yes"*). **The stick will not ask the nose to rise
   faster than 6 °/s at 200 km/h and above, in all flight.** A commanded slow-down at speed then
   starts a little gentler. — recommended: **yes**; why:
   it is what stops the aft stick at the start of a raise, and it is the direction of your sortie 12
@@ -8555,6 +8754,28 @@ recommendation, and none repeats a question the notes already answer.
   250?** Asked by the main loop as "6", with the recommendation to keep it and decide from the
   break flight; the user chose the smaller drop now. Planned in 3.2a: 0.30 at 250 km/h and above
   (0.55 today), unchanged at 230 and below, off value = today's size, judged on B1.
+
+**Open since the Stage 2 build (2026-12-03): U60, U61.** Nothing below is answered yet.
+
+- **U60: Outside a lever raise, should the stick be limited in how fast it brings the nose up at
+  200 km/h and above?** U56 said yes, but on wrong figures: the limit as built makes a slow-down
+  from 250 start about 2 s later (nose up at 2–3 °/s where it did 8–13), and it changes the end
+  of the 200 → 250 acceleration you passed on sortie 15.
+  - **A — no limit outside a raise** (recommended). The limit acts only in the 3 s around a quick
+    lever raise, where the upsets were. Slow-downs and accelerations stay as they are on `main`.
+    Why: Card A's 250 → 150 row has not been flown since the gentler deceleration (U47) went in;
+    if it is still too strong there, B is one number.
+  - **B — A, plus a mild limit in all flight:** the nose never comes up faster than about 6 °/s
+    for real at 200 and above. It would trim the peak of a hard slow-down (sortie 12's 13 °/s,
+    sortie 14's 11) and leave the rows you passed alone (0.04 of stick for about a second at the
+    end of 200 → 250).
+  - **C — as built.** Not recommended: it also weakens the hold on a nose that is dropping.
+- **U61: One existing test keeps a changed test aircraft.** recommend: yes; why: of the three
+  tests the build altered, two go back to exactly what they were. The third (level 150 → 240
+  without the power share switching on and off) flies a test aircraft whose nose does not react
+  to the lever at all, so the new forward stick for a raise has nothing to cancel there. It stays
+  on the test aircraft with the measured reaction (0.25 of stick per unit of lever), its pass
+  mark unchanged (2 switches), and it still fails when its defect is put back.
 
 Stated, not asked: the lever lag also delays a raise against real ground by about 0.4 s (rank 1
 over rank 2); the guard can lengthen an arrest when the nose is already running; Stage 6 can be
