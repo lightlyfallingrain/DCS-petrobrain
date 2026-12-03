@@ -210,3 +210,22 @@ mutation rather than accepted on the implementer's word. The 10,800-step/5-scena
 comparison described in the implementation notes was not independently re-run (would require
 reconstructing five scenario drivers not present verbatim in the test files); the code needed to
 satisfy that claim was confirmed present and correct by direct reading instead.
+
+## Main-loop addendum, 2026-12-03: the altered tests with a pitch response to the lever
+
+Question 1 above rests on a different, coupled test. The altered tests were re-run (scratch copy, nothing
+committed) with the counter **on** and `stick_per_uc` set to 0, -0.1, -0.2 and -0.29 in the plant, beside the law
+before Stage 1 (`1f63dbab`) at the same couplings.
+
+| coupling | before Stage 1 | Stage 1, counter on |
+|---|---|---|
+| 0 | all pass | 8 fail (the numbers above) |
+| -0.1 | VRS -2.0135; ridge on roll-out 59.19 (bound 60) | VRS the same number; U52 break tops out at 106.7 m (95) |
+| -0.2 | VRS -2.0271 | VRS the same number; climb -0.09 at 5 s (0); ridge on roll-out 56.8 (60) |
+| -0.29 | VRS -2.0392 | VRS the same number; gust at the floor height returns 48.75 (within 1.0 of 50); ridge on roll-out 57.3 (60) |
+
+- The gust dip and late-ridge failures at 0 coupling go away at -0.1 and -0.2 (the late ridge at -0.29 too). They are the
+  plant, as the notes say.
+- The VRS figure is the same before and after Stage 1: not Stage 1's.
+- Stage 1 lowers the ridge-on-roll-out clearance by about 3 m at -0.2 and -0.29 (still 57 m), and raises the U52 top to
+  107 m in one case. Neither is sized against DCS (the plant is a sanity model). Re-measured in Stage 3.

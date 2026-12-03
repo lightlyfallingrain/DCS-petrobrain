@@ -7769,7 +7769,8 @@ the lead is made by holding the lever back, not by guessing ahead: the stick ter
 short lag, `collective_raise_smooth_s` (0.4 s at 200 km/h and above, 0 at 100 and below, linear
 between; first cut, set under the measured 0.5–1 s because it also delays a protective raise:
 0.4 s at 13 m/s of sink is about 5 m). Raises only. A lowering, and every rank-1 ease, is not
-delayed. This is also the user's *"not in a fast jerk. Smooth fast so that I have time to counter
+delayed (built: a lowering that arrives while a raise is still owed takes the owed part off first, at most about
+0.4 s, so the lever can hold still for that long on a reversal; the stick lead is unaffected). This is also the user's *"not in a fast jerk. Smooth fast so that I have time to counter
 the effects it causes."* The shortfall that drives the speed and bank give is computed before the
 lag, so the lag is never mistaken for a power shortage. Pedals read the lever as it actually
 moves (RF: the pilot's pedal moves with the lever, 0 to +0.5 s).
@@ -7825,6 +7826,9 @@ angle of attack and cannot rank this defect: it is a sanity model, not tuned aga
 - Kept green: 250 → 150 and 150 → 250, the power-limited climb, the level-off, hover and
   low-speed yaw tests, bit-exact at take. The `stick_term_is_zero_below_the_zero_breakpoint` test
   is rewritten (its premise is removed); say so in the implementation notes.
+- Built 2026-12-03: the power-limited climb stays green only with the counter switched off in that test (no pitch
+  response to the lever in the toy plant), as do a few vertical tests; `review-bl-b150-s1.md` has the list and the
+  same tests with a coupled plant.
 - Non-finite IAS and lever rate.
 
 **Card A (branch `fix/bl-b150-fast-break`; air start; no break above 200 km/h on this card).**
