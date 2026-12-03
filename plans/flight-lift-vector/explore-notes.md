@@ -1032,6 +1032,33 @@ What this settles:
   over for a time is allowed; the return is smooth and slow. It is a cap on the goal, not a hard limiter, so
   it must not be a nose-up or a G pull. A break that gained 287 ends by holding 280.
 
+### Goal-check questions (user, verbatim, 2026-12-03)
+
+Asked: (1) if he ends a break slower than the speed set before, aim for whichever is faster, and a speed
+named during the break wins; (2) entry below 100 m AGL: no climb to 100, a level, steeper-than-ordinary
+turn at the height he has, protected by the 50 m floor or the commanded height if lower, and entry at
+100-150 may only sink to 100; (3) real ground close and 30 degrees with full collective not enough: may the bank come
+off further, even to level, against real ground only.
+
+> 1 - hold whatever we end up, I can always command a new speed
+> 2 - yes.
+> 3 - yes, urgent terrain avoidance wins always
+
+What this settles:
+- **The held speed is whatever he ends the break with, slower or faster,** capped at 280. The main loop's
+  "whichever is faster" is declined.
+- Low entry as asked. **Against real ground the bank may come off to level, and urgent terrain avoidance
+  wins always** over the turn, the speed and the allowance. Main-loop reading: still under "Sane values, always"
+  (2026-11-29: *"a more pressing need is not to exceed aircraft limits or controllability"*).
+
+Stated to the user as plan assumptions, not objected to (so assumptions, not the user's words): the third is
+taken once from AGL at entry and counted as height he himself loses; a plain third (267 m from 800); 100 m to
+the ground under and ahead on the curved path; a slow break with no height to spend gets what power gives
+while height holds; below 100 km/h as today; he says nothing new; the collective counter is its own stage
+with a re-fly of the rows it touches; break entry bank stays 40 degrees; a take above 280 with no speed
+spoken is brought under the cap; a speed or height named during a break wins (the user was asked; the
+answer was "I can always command a new speed").
+
 ### For the plan to answer
 
 - The size of the cyclic correction against speed, and how bank/turn and climb/descent enter it, from

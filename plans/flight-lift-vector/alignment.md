@@ -3330,3 +3330,8 @@ The pilot who expected 200 would see a break that did not accelerate, so the car
    at most 200? (Suggest: plain third, since you lost 254 and 266 m in your own 250 breaks; he does not
    spend it unless the turn needs it.)
 
+### Answers (user, 2026-12-03)
+
+Q1 *"hold whatever we end up, I can always command a new speed"*. Q2 *"yes."* Q4 *"yes, urgent terrain
+avoidance wins always"*. Q3, Q5, Q6, Q7: the suggested answers were stated to the user as assumptions and not
+objected to. Details: `explore-notes.md`, "Goal-check questions".

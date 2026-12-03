@@ -61,3 +61,12 @@ speed gain in a 250 km/h break.
 > 1 - yes.
 > 2 - hold the new speed.
 > 3 - those are fine. From this flight test the Hind is controllable at 300+ km/h. We don't want to try and maintain anything above 280 km/h as such speeds are near the performance limits and I'd rather not have Petrovich fly those. So cap Petrovich controlled desired speed to 280 km/h IAS. Temporary faster speed is allowed, but the goal is to smoothly (slowly) return back to max 280 km/h.
+
+## Third follow-up, verbatim (2026-12-03)
+
+1 is a break that ends slower than the speed set before; 2 is an entry below 100 m AGL; 3 is taking the bank off
+further against real ground.
+
+> 1 - hold whatever we end up, I can always command a new speed
+> 2 - yes.
+> 3 - yes, urgent terrain avoidance wins always

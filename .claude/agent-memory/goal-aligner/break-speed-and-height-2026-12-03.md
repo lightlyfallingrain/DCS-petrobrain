@@ -20,5 +20,6 @@ CONCERNS in `alignment.md`, "Goal check — 2026-12-03"). They replace BE2/BE4/B
 **How to apply:** any break goal check starts from these, not from BE/PE. Traps found: law state
 written at the end of a break (U51 height, now speed) is not written to `desired`, so "descend 30" /
 "speed up" step from the pre-break value, and a value spoken mid-break is overwritten; a take with no
-speed spoken is not capped at 280. Questions Q1–Q7 of that check are **not yet answered**: update this
-file when they are. Related: [[break-turn-is-unload-not-pull]].
+speed spoken is not capped at 280. Answered 2026-12-03: the held speed is
+whatever the break ends with, slower too; entry under 100 m AGL is a level turn; against real ground the bank may
+come off to level (*"urgent terrain avoidance wins always"*). Q3, Q5–Q7 went as stated assumptions. Related: [[break-turn-is-unload-not-pull]].
