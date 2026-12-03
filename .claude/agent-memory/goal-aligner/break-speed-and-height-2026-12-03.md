@@ -1,25 +1,23 @@
 ---
 name: break-speed-and-height-2026-12-03
-description: Mi-24 break rules the user set 2026-12-03 (BL-B150) that reverse older break expectations, and the trap of copying "hold the height he has" to speed
+description: Mi-24 break rules the user set 2026-12-03 (BL-B150); later the same day replaced by the "simple break" (level, 40 deg bank, 200+ km/h, bank gives first); traps of copying "hold the height he has" to speed
 metadata:
   type: project
 ---
 
-User's break rules, 2026-12-03 (`plans/flight-lift-vector/explore-notes.md`, BL-B150 sections; verdict
-CONCERNS in `alignment.md`, "Goal check — 2026-12-03"). They replace BE2/BE4/BE6/BE9 and PE7:
+**Superseded the same day (user, 2026-12-03, "Simplify"): a break is a level turn, 40° bank, acceleration to
+200 km/h, bank gives first; "this simple version now, refine later".** One third of AGL, the 100 m line, the lowered
+collective and the 30° ease are withdrawn "for now", not rejected (asked again as W5 in
+`plans/flight-law-one-law/alignment.md`, unanswered 2026-12-04; update when the user answers). 2026-12-04: acceleration may
+ease before bank in a slow power shortage, "let's re-examine" in [[one-law-goal-2026-12-04]].
 
-- Height: one third of AGL at entry (replaces 100–150 m); firm 100 m AGL in a break.
-- Correction: bank first, to ~30°, kept for that turn; then collective, countered by stick and pedals.
-- Slow break aims for 200+ km/h (height wins); gain in a fast break is fine; after it he holds the speed
-  he has; no held speed above 280 km/h IAS in all Petrovich flight.
-- Every collective change carries a cyclic/pedal counter, in all flight ("always").
+Still in force: no held speed above 280 km/h IAS in any Petrovich flight; every collective change carries a
+cyclic/pedal counter, in all flight ("always"); real ground lets the bank come off ("urgent terrain avoidance wins
+always").
 
-**Why:** a break is an escape, so speed is kept and height is the currency. The old "speed near entry,
-100 m" came from derived expectations that the hand-flown reference contradicted.
+**Why:** a break is an escape, so speed is kept and height was the currency; the simple form drops that trade on
+purpose, to get a calm break first.
 
-**How to apply:** any break goal check starts from these, not from BE/PE. Traps found: law state
-written at the end of a break (U51 height, now speed) is not written to `desired`, so "descend 30" /
-"speed up" step from the pre-break value, and a value spoken mid-break is overwritten; a take with no
-speed spoken is not capped at 280. Answered 2026-12-03: the held speed is
-whatever the break ends with, slower too; entry under 100 m AGL is a level turn; against real ground the bank may
-come off to level (*"urgent terrain avoidance wins always"*). Q3, Q5–Q7 went as stated assumptions. Related: [[break-turn-is-unload-not-pull]].
+**How to apply:** traps found in the older design: law state written at the end of a break is not written to `desired`
+(steps and parks read the pre-break value); a value spoken mid-break is overwritten; **a take with no speed spoken is not
+capped at 280, and its stage was withdrawn, so it is unbuilt.** Related: [[break-turn-is-unload-not-pull]].
