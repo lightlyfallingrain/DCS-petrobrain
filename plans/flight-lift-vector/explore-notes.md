@@ -913,8 +913,7 @@ What this settles:
 - **In its place, a requirement on the fix:** a break meant to keep its speed has no large nose-up and
   no high G, so it has no big speed loss. A build that loses a lot of speed in a break has failed at
   the cause. The numbers for "large", "high" and "big" are not set.
-- **The probe is flown later.** The plan does not wait; the size of the stick lead at 250 km/h and
-  above is a stated first cut until then.
+- **The probe is flown later.** (Superseded the same day: see "Measure before building" below.)
 
 ### How G, collective and cyclic belong together (user, verbatim, 2026-12-03)
 
@@ -968,6 +967,20 @@ What Petrovich does today, by control moved (read from the code and the sortie 9
 
 "None" means no anticipating term; the axis loop still corrects after the error appears. The
 stick and pedal rows are unmeasured: the only clean single-control probes are the two collective ones.
+
+### Measure before building (user, verbatim, 2026-12-03)
+
+> Collective -> roll: it's slow enough that the normal bank loop catches and corrects. However, it is an effect that can be anticipated and proactively countered.
+>
+> I should really fly measured telemetry for both the fast bank and single axis changes before we implement any more flight control changes.
+
+What this settles:
+- **Collective to roll** gets an anticipating correction; the bank loop already covers the rest, so it
+  is an improvement, not a cause of the defect.
+- **No flight-law change is implemented until the reference flight is flown and read.** This replaces
+  "the plan does not wait" above. Card: `docs/acceptance/2026-12-03-bl-b150-reference-flight-card.md`
+  on `chore/ref-flight-telemetry` (with the logging it needs: speed, height, body rates in mode off).
+- "Fast bank" is read as the fast break turn (main-loop assumption).
 
 ### For the plan to answer
 
