@@ -8378,7 +8378,9 @@ build on Opus or Sonnet). One commit per numbered part; each new behaviour has a
 1. **Stage 1** — counter table, fading lead, raise lag, lowering rule and bound; drop rule and the
    old schedule removed. Its own batch, its own performance and security pass, **Card A flown
    before Stage 3 is merged** (U58, decided: three flights).
-2. **Stage 2** — nose-up rate bound; nose guard; trace bit.
+2. **Stage 2** — nose-up rate bound; nose guard; trace bit. Then re-measure the Lua locals (`luac5.1 -p
+   -l`): `law_update` 162/200 and the main chunk 173/200 after Stage 1, and Stage 3 is the larger one.
+   `[[BL-B151]]` (module-level `fc_*` grouping, trigger about 190) or a `law_update` split comes first if it is near.
 3. **Stage 3** — in this order, each its own commit: (i) cached AGL/ASL, allowance, wire limits;
    (ii) the firm line out of the budget; (iii) release from the stopping ratio; (iv) the bank cap;
    (v) the firm order and the level-bank case; (vi) re-break carry; (vii) speed in the break and
