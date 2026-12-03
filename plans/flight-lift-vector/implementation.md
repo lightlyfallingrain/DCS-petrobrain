@@ -822,7 +822,7 @@ Checks (aircraft-layer only; body-layer untouched by these fixes): `ruff format 
 `.claude/scripts/accepted-items-ledger.sh` only inspects the *first* "Decisions Requiring User
 Input" section in `plan.md` (its `awk` stops at the next same-or-higher-level heading), so the
 only ids it ever checks against this file are **U1–U8** from that earliest section (line ~729),
-not BL-B150's own U54/U56/U59 — those are accounted for separately in `dod-check-bl-b150-s1.md`.
+not BL-B150's own U54/U56/U59 — those are accounted for separately in `dod-bl-b150-s1.md`.
 The plan text at that section already says where each was built; this is that same
 information, restated here so the mechanical grep finds it, closing a pre-existing documentation
 gap found during the BL-B150 Stage 1 DoD pass (not introduced by BL-B150, and no code changed):
