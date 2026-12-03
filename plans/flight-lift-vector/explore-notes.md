@@ -1157,6 +1157,12 @@ height before the acceleration is a question the plan leaves to the existing pow
 
 Open, to be explored with the user before any design: the law itself (second half of the message).
 
+### Balancing the other axes is part of the law (user, verbatim, 2026-12-03; BL-B154)
+
+> "Incremental control is sensitive to delay and noisy signals, and the nose diverges with aft stick at 250 and above."
+> We also know what tends to happen when an axis value changes and what it needs for a balancing correction on the other axises. That must be part of the control law. And that too, does come from the lift vector direction, length and the gyroscopic forces caused by the rotor disc. The more blade angle, the more rotational torque it creates requiring tail rotor (pedals) to counteract it.
+> This should not need extra logic, it comes straight from physics and therefore can be proactively adjusted early instead of just reacting to it late.
+
 ### For the plan to answer
 
 - The size of the cyclic correction against speed, and how bank/turn and climb/descent enter it, from

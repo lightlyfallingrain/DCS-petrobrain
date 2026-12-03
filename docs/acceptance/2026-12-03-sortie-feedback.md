@@ -154,3 +154,11 @@ Word choice from here on: "collective", not "lever".
 > Instead of rules like how much to pitch or how fast, it should come from the required change in speed, alt, heading and the rate of change. Any change is S-curve, both absolute value change and rate change. From this we get how the lift vector and yaw force need to change and from that we get to control axis change. Again, we rarely know exact values of anything else than the desired speed, alt, heading, but we can control the deltas and read the current telemetry.
 >
 > I'd prefer flight law that dynamically acts on telemetry data to control all the axises (by delta movements) to reach a stable state, ie level flight at zero bank. If the target the player set requires turn, climb, acceleration/deceleration or any combination of those, then the conrol law handles it. The special protection laws handle the aircraft limitation and terrain avoidance protection, but even then that would be just input to the control law.
+
+## Balancing the other axes is part of the law, verbatim (2026-12-03)
+
+The first line quotes the main loop's reply on the law.
+
+> "Incremental control is sensitive to delay and noisy signals, and the nose diverges with aft stick at 250 and above."
+> We also know what tends to happen when an axis value changes and what it needs for a balancing correction on the other axises. That must be part of the control law. And that too, does come from the lift vector direction, length and the gyroscopic forces caused by the rotor disc. The more blade angle, the more rotational torque it creates requiring tail rotor (pedals) to counteract it.
+> This should not need extra logic, it comes straight from physics and therefore can be proactively adjusted early instead of just reacting to it late.
