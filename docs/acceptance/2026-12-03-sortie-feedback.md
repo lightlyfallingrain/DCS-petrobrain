@@ -52,3 +52,12 @@ checkout and git-ignored: `body-layer/logs/telemetry-axis-and-breaks/<speed>kmh/
 > 1 - when I fly breaks, it's largely by feel and looking outside. There's no definite numbers to go by. On thing I noticed myself is that in slow speed breaks, I always accelerated to 200+ km/h. That is intentional in my flying, I had not thought of that before. For the altitude loss, let's say one third of AGL altitude at start of break is acceptable.
 > 3 - they were off.
 > 2 - the axis effects are pretty much the same in banks and climb/descend, just affects the transtaled coordinate frame. What more data do you need?
+
+## Second follow-up, verbatim (2026-12-03)
+
+1 is a slow break aiming for 200+ within the height allowance; 2 is the speed after a break; 3 is the
+speed gain in a 250 km/h break.
+
+> 1 - yes.
+> 2 - hold the new speed.
+> 3 - those are fine. From this flight test the Hind is controllable at 300+ km/h. We don't want to try and maintain anything above 280 km/h as such speeds are near the performance limits and I'd rather not have Petrovich fly those. So cap Petrovich controlled desired speed to 280 km/h IAS. Temporary faster speed is allowed, but the goal is to smoothly (slowly) return back to max 280 km/h.

@@ -1013,6 +1013,25 @@ predicts the banked roll acceleration (correlation 0.83) and yaw (0.81) in shape
 was chosen for lag on the same steps, yaw size and bias are off, and pitch correlates only 0.50. At 250
 and above the same model is too poor to say anything, level flight included. Nothing contradicts the claim.
 
+### Speed in and after a break (user, verbatim, 2026-12-03)
+
+Asked: (1) below 200 km/h, aim for at least 200, nose down, while the height allowance lasts, and when
+it runs out height wins and he arrives slower; (2) after the break, hold the gained speed or go back
+to the one set before; (3) the 250 km/h breaks ran to 281-287, is that gain fine.
+
+> 1 - yes.
+> 2 - hold the new speed.
+> 3 - those are fine. From this flight test the Hind is controllable at 300+ km/h. We don't want to try and maintain anything above 280 km/h as such speeds are near the performance limits and I'd rather not have Petrovich fly those. So cap Petrovich controlled desired speed to 280 km/h IAS. Temporary faster speed is allowed, but the goal is to smoothly (slowly) return back to max 280 km/h.
+
+What this settles:
+- **Slow break:** aim for at least 200 km/h IAS, nose down, within the height allowance; height ranks first.
+- **After a break the speed he has becomes the speed he holds,** up to the cap. Reverses PE7 ("no escape
+  acceleration") where it conflicts.
+- **Speed gain in a fast break is fine.** Reverses BE2's "250 km/h does not become 280".
+- **Cap: desired speed never above 280 km/h IAS,** in all Petrovich-controlled flight, not only breaks. Going
+  over for a time is allowed; the return is smooth and slow. It is a cap on the goal, not a hard limiter, so
+  it must not be a nose-up or a G pull. A break that gained 287 ends by holding 280.
+
 ### For the plan to answer
 
 - The size of the cyclic correction against speed, and how bank/turn and climb/descent enter it, from
