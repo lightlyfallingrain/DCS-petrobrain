@@ -1115,6 +1115,84 @@ re-measures it?
 
 > Yes. Ok to merge
 
+### Step back (user, verbatim, 2026-12-03; the Stage 2 (a) amendment build is stopped)
+
+> hold, don't build yet
+
+> Let's take a step back.
+>
+> We have the flight law.
+> We have rules that guard against exceeding the aircraft limitations.
+> We have rules that guard against flying into terrain.
+>
+> I'm not sure we need more rules. The behaviour should come from the physics and the flight control law. A break is not really a different rule set, it's just a faster turn with acceleration when needed.
+
+Open: explored with the user, not decided. Nothing in Stages 2-6 is built further until it is.
+
+### Simple break, and what the law must be (user, verbatim, 2026-12-03)
+
+> s/lever/collective/g
+>
+> Let's simplify and build break as a level turn with 40 deg bank and acceleration to 200 km/h. If not able to maintain, bank gives first. This simple version now, refine later.
+>
+> Then the more important aspect: apart from terrain avoidance and aircraft limitations avoidance, flight law should really cover everything else. Pitch up protection should not need a special rule, under normal conditions the flight control law should handle that and never let it rise so fast that it causes problems.
+>
+> I see the danger that multiple rules overlap and interact in ways that make it difficult to predict what happens and make it difficult to build the wanted behaviour because of that.
+>
+> Helicopter control physics are not exactly simple, they are very inter-dependend, but nevertheless we should come up with deterministic control law that handles normal flight manouvres and prevents the aircraft from becoming uncotrollable due to contorl inputs that cause violent attitude changes or extreme attitudes. Recovery from such attitudes is out of scope, not ending up in them is in scope.
+>
+> We know the physics of helicopter flight and can investigate more. We have the lift vector law and that really is how to affect what happens to airframe attitude and what the forces are. Breaking lift vector into x,y,z components we get directional forces, even if we don't know its exact numbers. F=ma and there's drag on airframe and it's way more complex than I can explain, but still, the lift vector creates the main controlling force. Cyclic is what control the *direction* of lift vector, collective controls it's length. And aerodynamics affects everything in ways I cannot explain.
+> What the law must be based on is that cyclic control lift vector direction, collective controls lift vector length, pedals control yaw. We do not know the exact values and they change in ways we cannot always predict, but we can control how we drive the control axises and those directly affect the lift vector and yaw force.
+>
+> Instead of rules like how much to pitch or how fast, it should come from the required change in speed, alt, heading and the rate of change. Any change is S-curve, both absolute value change and rate change. From this we get how the lift vector and yaw force need to change and from that we get to control axis change. Again, we rarely know exact values of anything else than the desired speed, alt, heading, but we can control the deltas and read the current telemetry.
+>
+> I'd prefer flight law that dynamically acts on telemetry data to control all the axises (by delta movements) to reach a stable state, ie level flight at zero bank. If the target the player set requires turn, climb, acceleration/deceleration or any combination of those, then the conrol law handles it. The special protection laws handle the aircraft limitation and terrain avoidance protection, but even then that would be just input to the control law.
+
+What this settles: the simple break is built now (level turn, 40 degrees of bank, speed goal at least 200 km/h,
+bank gives first). Stages 2-6 of the BL-B150 plan are withdrawn: no nose-up bound, no nose guard, no break rules.
+Stage 1 stays (merged). The earlier break answers (height allowance, 100 m clearance, eased 30 degree bank, the
+lowered collective) are replaced by the simple version for now, and can come back as refinements.
+Main-loop reading, not the user's words: "not able to maintain" means the height; bank gives before height, and
+height before the acceleration is a question the plan leaves to the existing power share.
+
+Open, to be explored with the user before any design: the law itself (second half of the message).
+
+### Balancing the other axes is part of the law (user, verbatim, 2026-12-03; BL-B154)
+
+> "Incremental control is sensitive to delay and noisy signals, and the nose diverges with aft stick at 250 and above."
+> We also know what tends to happen when an axis value changes and what it needs for a balancing correction on the other axises. That must be part of the control law. And that too, does come from the lift vector direction, length and the gyroscopic forces caused by the rotor disc. The more blade angle, the more rotational torque it creates requiring tail rotor (pedals) to counteract it.
+> This should not need extra logic, it comes straight from physics and therefore can be proactively adjusted early instead of just reacting to it late.
+
+### A fluid law, not a fixed table (user, verbatim, 2026-12-03; BL-B154)
+
+> Control law. A table of data can be a good starting point for designing it, but I'm not so sure fixed values are the way to write the law.
+> Through flying the Mi-24 in DCS I have learned a feel for what control movements are required. Nothing is ever exact, it all depends on flight state, surrounding terrain, what I need to do, how fast I need to change flight state. The are no fixed numbers that cna cover all this.
+>
+> I have learned how to move the controls to counter the effects. When I increase collective, I know how to move cyclic and pedals, but what amount approximately and then I have a feedback loop from what I *see* happen and then I adjust. The amounts how much each control must be moved varies by speed, attitude, what I state I want to reach and how quickly. Part of all this is that I don't let the attitude become uncontrollable. We can define numeric limits on what are allowed attitude angles, speeds, altitudes, etc. But within them, things are fluid and changing, and I'd rather have control law that handles a fluid and changing situation and adjusts to whatever the current flight state requires for smooth control. That way a sudden and fast pitch up (for example) is something that the control law should never allow to happen, even without any extra guardrails.
+>
+> For reference, if I accidentally cause sudden pitch up, then I immeaditely push the cyclic forward, by a lot, and lower collective. Lowering collective makes the lift vector short and therefore the resulting forces from incorrectly aligned lift vector are diminished. Cyclic forward in this situation is the corrective action to return to normal flight attitudes. Once attitude is normalized, I can then resume to manouvre to whatever values I was aiming for, now with more care. I don't mean we need to build this, rather that this is the mechanism how the lift vector affects the airframe.
+
+### Pace, what goes wrong first, and learned constants (user, verbatim, 2026-12-03; BL-B154)
+
+Asked: (1) is *"now with more care"* the general rule: the pace of any change slows when the aircraft is not following as
+expected, and picks up when it is; (2) what he notices first when it starts to go wrong; (3) what sets the pace at the start.
+
+> 1 - yes, that is a good general guideline
+> 2 - undesired movent and rate of movement. Fast rate means a fast correction is needed. Small amount of undesired movement is not critical as long as it eventually stabilizes.
+> 3 - by what is pressing. For Petrovich we have practically two: normal flight and break turns.
+>
+> Additional point. We *can* gain some values and data to base the changes on. It could be a good idea to keep per aircraft type constants in persistent memory (BL-8 stuff). Ones that could change (be overwritten) over time as the control law "learns" and obviously read at mission start into the law. This would be a backlog item. But do give you opition on this first.
+
+Main-loop check (scratch script on the 50-250 km/h reference flights, one step of 0.18 s, R2 of the change in
+acceleration when a control moved): a fixed table from the other speeds predicts as well as one adapted in flight
+(pitch 0.71 / 0.71, roll 0.52 / 0.52, yaw 0.18 / 0.20, lift 0.41 / 0.42), and adding how the rotation is changing
+helps (0.76 / 0.70 / 0.31 / 0.41). So the immediate bite of a control is near constant; what varies is what the
+airframe does after it. Predicts one step only.
+
+### Learned constants dropped (user, verbatim, 2026-12-04; BL-B154)
+
+> alright, keep the per aircraft values. drop the idea about learing during flight and the aircraft memory.
+
 ### For the plan to answer
 
 - The size of the cyclic correction against speed, and how bank/turn and climb/descent enter it, from

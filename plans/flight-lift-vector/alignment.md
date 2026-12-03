@@ -3485,3 +3485,191 @@ the inside.
 Q1 (nose bound, −15° at 200 and above or −25° everywhere): *"1 - A"*, −15° at 200 and above. Q2 (30° eased bank at
 every speed as a first cut, judged at 150 and 200 on Card B): *"2 - ok"*. U57's edge, 1–2 s into the roll-out:
 *"3 - ok"*. The concerns are settled; the plan carries the changes.
+
+## Plan check — 2026-12-03 — "Stage 2 (a) amended", U60/U61
+
+**Verdict:** ALIGNED
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
+game; the Mi-24P, its controls and its flight law are simulated. Branch `fix/bl-b150-fast-break`,
+merged to `157fd1ed` for this check. Checked against GC (Goal check — 2026-12-03 — BL-B150, FB1–FB15)
+and the earlier plan check's own table (U55 above is not reopened here). Inputs beyond `plan.md`:
+`implementation-bl-b150-s2.md` ("Where the plan was wrong", items 1–6), the 2026-11-30 sortie
+feedback ("initial pitch up is too strong", line 368 — the remark U56 was answered against), and
+`.claude/agent-memory/implementer/feedback_clamped_p_error_is_not_a_rate_limit.md`.
+
+Scope: Stage 2 was built (all-flight nose-up-rate bound, U56 "yes") before its own replay against
+the flown traces showed the premise wrong (silent-in-passed-flights was false; "6 °/s asked" ≈
+2–2.5 °/s flown). "Stage 2 (a) amended" is the design fix: the bound is now weighted by Stage 1's
+own `stick_lead` (near-zero outside a lever raise) with a release while the nose falls, and reopens
+U56 as **U60** rather than silently revising it — unlike the U55 case this project's own memory
+already flags (`project_bl_b150_decided_question_silently_revised.md`), this reopening names the
+old decision, keeps its text "for the record," and asks a new, narrower question under a new
+number. U61 is new (which toy-plant fixture a changed unit test keeps).
+
+| expectation | stage | status |
+|---|---|---|
+| FB1 no upset (nose-up rate bound at the raise) | Stage 2(a) amended | met — the three upset raises (s15a 178.0/247.7, s14c 132.4) are all raise-linked, so the raise-weighted bound (option 4/5) still cuts about 67–72 % of what the built all-flight bound cut there (−0.07/−0.13/−0.08 vs −0.10/−0.18/−0.12) |
+| FB1 (guard, rank 1) | Stage 2(b), unchanged | met — plan states (b) "stands as built"; the amendment only widens when (a)'s stick clause can light, never earlier, so the guard's own thresholds (10/13 °/s, −0.5/−0.8 stick) are untouched |
+| FB12 every lever change countered, all flight | Stage 1, unchanged; Stage 2(a) only reads `stick_lead` | met — Co-moving fields note `stick_lead` "gains readers, not writers"; no new write site |
+| FB6 bank-then-lever correction, "a few degrees of nose at most" | 3.4, 3.7 via Stage 2(a) | met — both cite Stage 2(a) unchanged for the rank-2 ease and the post-floor return; amendment text revises only the figure (6 °/s asked, not 6 °/s achieved), not the mechanism cited |
+| U56's second half (deceleration from 200+ starting "a little gentler") | reopened as U60 | open, correctly tracked — U60 is a new, numbered, ranked decision with a recommendation and a named test (Card A row A1) that will confirm or reopen it, not a silent drop |
+| sortie-12 "initial pitch up too strong" (the remark U56 was originally answered against) | U60 option A (recommended) leaves it unaddressed outside a raise; option B restores a trimmed version | disclosed, not hidden — the plan's own "why" for option A says so in the same breath it recommends it, and names Card A's unflown A1 row as the check |
+
+### Findings
+
+1. **U60 and U61 are each fairly put, with one asymmetry worth naming.** Lens: consent /
+   traceability.
+   - U60: premise is now correct (both of U56's wrong statements are named and corrected: the
+     bound's real-world incidence rate, and the asked-vs-achieved rate gap). Options A/B/C span
+     the real space (none outside a raise / a mild all-flight ceiling layered on top / the built
+     all-flight bound), each stated in terms a pilot reads directly (when a slow-down starts, how
+     much later, what row it would re-touch). Grounded in `implementation-bl-b150-s2.md` findings
+     1–2 and the measured-ratio table in "Stage 2 (a) amended".
+   - U61: premise and options are clear, but the question is not a cockpit-behaviour question at
+     all — it is which toy-plant coupling one regression test keeps, with zero path to anything
+     the pilot would see. Root `CLAUDE.md`'s escalation rules ("pick one and proceed" for a local,
+     reversible, non-product-affecting choice) would normally settle this without the user. Not a
+     plan-alignment defect — U61 does not misrepresent anything or touch an FB — but it is a
+     decision that did not need the pilot's domain knowledge to answer, unlike U60.
+   - Suggests: answer U61 as recommended without further discussion; U60 is the one worth the
+     user's attention, and the plan already frames it that way (it is listed first, with the
+     longer rationale).
+2. **The amendment correctly avoids the U55 shape it has a standing memory entry for.** Lens:
+   consent.
+   - In the prior plan check, U55 was silently revised from a remark made in a different exchange
+     about a different thing (speed-seeking, not nose depth) — logged in
+     `project_bl_b150_decided_question_silently_revised.md`. Here, U56's premise is found wrong by
+     the implementer's own replay (not inferred from an unrelated remark), and the plan reopens it
+     under a fresh number (U60) with the old decision kept "for the record" rather than quietly
+     overwriting U56's text. No action needed; recorded so the earlier memory does not read as a
+     standing pattern that repeated.
+
+### Questions for the user
+
+None beyond the plan's own U60 and U61, which are correctly posed. If the user wants to answer them
+now rather than waiting for Card A's A1 row, option A (U60) and "yes" (U61) are this check's own
+reading of the better default, matching the plan's recommendation.
+
+## Plan check — 2026-12-03 — BL-B150 simple break
+
+**Verdict:** CONCERNS
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
+game; the Mi-24P, its controls and its flight law are simulated game systems. Checked at
+`fix/bl-b150-fast-break` (`662aa867`), "BL-B150 — simple break (2026-12-03)" section of `plan.md`
+(replaces Stages 2–6 of the withdrawn fast-break design; Stage 1 stays, already merged).
+
+The frame is **not** the FB1–FB15 goal check above (written for the withdrawn design, and the plan
+itself says so). The why is the user's own two messages, `docs/acceptance/2026-12-03-sortie-
+feedback.md`, "Step back" and "Simple break, and what the law must be" — plus one earlier answer in
+the same document that was never withdrawn ("Third follow-up", real-ground bank). No fresh goal
+check was written for this section; this check reconstructs expectations from those quotes rather
+than re-deriving a why the user has not been asked to restate.
+
+| expectation | stage | status |
+|---|---|---|
+| E1 — a break is not a different rule set, just a faster turn with acceleration when needed | Goal, section 1, removal list | met — three ordinary goals (heading, height, speed) through the ordinary law; only the bank cap and roll-in rate stay break-specific |
+| E2 — 40° bank, acceleration to 200 km/h, "if not able to maintain, bank gives first" | section 1 (goals), section 2 (order) | met, with a disclosed exception — see finding 1 |
+| E3 — apart from terrain and aircraft-limit avoidance, the ordinary law covers everything (no special-case rules, deterministic, no overlapping rule interaction) | removal list, section 4 | met — no new limiter, no nose guard, no collective ceiling; pitch-up left to the ordinary law and Stage 1's counter |
+| E4 — the law must not let the aircraft reach violent attitude change / extreme attitude (prevention in scope, recovery out of scope) | section 5 | met, unverified above 200 km/h in a level bank — the plan says so itself; see finding 2 |
+| E5 — a collective change always carries its own cyclic/pedal correction, sized by speed and manoeuvre, from the law itself | section 5, Stage 1 (kept) | met, same unverified band as E4 |
+| E6 — against real ground, urgent terrain avoidance wins always and the bank may come off further, even to level (sortie-feedback.md, "Third follow-up", answer 3: *"yes, urgent terrain avoidance wins always"*) | section 4 ("the ordinary protection eases the bank through the same `phi_scale`") | **contradicted** — see finding 3 |
+
+### Findings
+
+1. **"Bank gives first" is not strict in the band the plan itself names, and the margin at the
+   speed that matters is an estimate, not a measurement.** Lens: purpose / non-obvious case.
+   - Assumption (plan's own, section 2): the power-share acceleration ease can start at collective
+     0.8, before the bank ease (`phi_scale`) starts at a shortfall. The plan accepts this because
+     its own estimate for a 150 → 200 break lands at about 0.55, "under the band" — so in that one
+     case the order the user asked for still holds in practice, by margin, not by construction.
+   - In the sim: section 5's own estimate for a level 250 km/h break puts the collective at
+     "about +0.2 to +0.4, ending near 0.55–0.75" — the top of that range sits close to the same
+     0.8 line, and section 5 says plainly "collective in a level bank was not flown, so this is an
+     estimate." A break that runs a little hotter than the estimate (headwind, a slightly deeper
+     bank overshoot — "accepted" at 48–56° per the same section) crosses into the band where the
+     user's own rule ("bank gives first") can be read backwards: the acceleration eases before the
+     bank does.
+   - The pilot would see: at 250 km/h and above, a break that slows down a little while still
+     holding 40° of bank, instead of the bank easing first as asked.
+   - Grounded in: plan.md section 2 ("the order is not strict... the estimate below puts a 150 →
+     200 break at about 0.55, under the band") and section 5's own figures.
+   - Suggests: not a reason to hold the plan — it is disclosed, and the card's row 6 (250 km/h) is
+     exactly the row that would show it. Worth asking the user whether "bank gives first" should be
+     made strict (one more break-only comparison, the cost the plan already weighed and declined)
+     if row 6 shows the acceleration easing ahead of the bank, rather than treating it as "watch and
+     see" after the fact.
+2. **The card does not fly the combination the "why" names as the point of a break.** Lens:
+   purpose.
+   - Assumption: the goal check's own why (not re-derived here, read from the file) is that a
+     break is the pilot's escape while watching the threat, at his normal combat band of
+     200–250 km/h, and the first explore answer that is the frame for this section says the same
+     thing a different way: *"In break I typically want to maintain high speed since it is an
+     escape manouvre."* Section 5's own risk list names "low and fast" as where the raise can
+     still be sharp (terrain protection re-engaging the 1.1/s rate it was built to avoid).
+   - In the sim: the card (section 7) flies 250 km/h only at 300 m or more (row 6); the two low
+     rows (4, 5) are 150 and 200 only. "Not on the card: a low break at 250, and 280 and above" is
+     the plan's own line.
+   - The pilot would see, if row 6 passes and they then fly a break low at 250 for real: a result
+     nobody has watched, in the one place section 5 itself flags as the remaining way to reach the
+     old upset's ingredients (collective raised hard while banked at speed).
+   - Grounded in: plan.md section 5, section 7 and its own "Not on the card" line.
+   - Suggests: ask the user whether to add a low-250 row to the card before calling the simple
+     break flight-ready, or accept the gap for this "simple version now, refine later" pass — the
+     plan's own words for the whole section — and flight-card it as `#needs-flight` with the gap
+     named.
+3. **The answer that lets the bank come off to level against real ground is not delivered, and
+   the plan does not say so.** Lens: world truth / consent.
+   - The user was asked, and answered, outside the withdrawn FB1–FB15 design: *"If 30° of bank and
+     full collective are not enough to keep 100 m, may the bank come off further? ... 3 - yes,
+     urgent terrain avoidance wins always"* (sortie-feedback.md, "Third follow-up"). That answer
+     was never reopened by "Step back" or "Simple break" — both are about removing break-only
+     *rules*, not about what terrain protection may do to the bank.
+   - In the sim: section 4 names one mechanism for easing the bank against real ground — "the same
+     `phi_scale` when the collective runs short" — and section 2 gives `phi_scale`'s floor:
+     `law_clamp(1 - k_phi_give × excess, phi_ff_min_scale, 1.0)`, `phi_ff_min_scale = 0.3`
+     (`flight_profile.lua:218`, unconditional — not a terrain-specific value). Read in
+     `flight_control.lua` (lines 3714–3718, confirmed at the merged tip): `excess` can grow without
+     bound, but the clamp's floor cannot — `phi_scale` never goes below 0.3, so the bank never eases
+     past about 30 % of its target (about 12° at a 40° entry, not 0°). No other mechanism in this
+     section, or in the M3 terrain floor/look-ahead it leaves unchanged, drives bank toward level;
+     `law_bank_target_limit_deg` (kept, section 3) is a ceiling on the bank *target*, not a floor on
+     how far the ease may go.
+   - The pilot would see: calling "urgent terrain avoidance wins always" over a turn and getting a
+     break that holds roughly a third of its bank no matter how close the ground is, never the
+     level attitude they were told would be available as the last resort.
+   - Grounded in: `docs/acceptance/2026-12-03-sortie-feedback.md`, "Third follow-up" answer 3;
+     `plan.md` sections 2 and 4; `flight_profile.lua:218`; `flight_control.lua:3714–3718`.
+   - Suggests: either the user is asked whether a 12°-ish floor against real ground is acceptable
+     for this "simple version now" (it may well be, given "refine later" and the rest of this
+     section's deliberate restraint), or the plan names a terrain-only exception to
+     `phi_ff_min_scale`'s floor, as a stated, bounded addition rather than a silent gap. This is the
+     one place in the section where a settled, unwithdrawn answer and the chosen mechanism point in
+     different directions without the plan saying so — everywhere else (U55/U57/the collective-0.8
+     band/the hover departure/the untested low-250 row) the plan names the gap itself.
+
+### Questions for the user
+
+1. Section 2 admits "bank gives first" is not strict between collective 0.8 and the stop, with the
+   250 km/h case closest to that band and unflown. If the card's row 6 (250 km/h) shows the
+   acceleration easing before the bank does, should "bank gives first" be made strict there (one
+   more break-only site), or is the current estimate-based margin acceptable for this pass?
+2. Is a 250 km/h break flown low acceptable to leave off this card, given section 5 names it as the
+   one place the old upset's ingredients can still occur? If left off, this plan's card rows should
+   be flagged `#needs-flight` with that gap named, not called complete once rows 1–8 pass.
+3. "Urgent terrain avoidance wins always, may bank come off to level" was answered yes and never
+   withdrawn, but the mechanism this plan keeps (`phi_scale`, floored at 0.3, about 12° at 40°)
+   cannot reach level against real ground. Is a ~12° floor acceptable for this simple version, or
+   does real-ground protection need its own, lower (or zero) floor on the bank ease — stated and
+   bounded, not inherited unchanged from the collective-shortage case it was built for?
+
+### Settled by the main loop (2026-12-03), before the build
+
+- **Question 1 and 2** (the 0.8 band; no low break at 250 on the card): both were in the message the user answered with
+  *"OK to build break"*. Accepted for this version: the 0.8 band is watched on row 6, and a low break at 250
+  stays off the card.
+- **Question 3** (bank never below 0.3 of its target, about 12 degrees of 40, against real ground): the floor
+  (`phi_ff_min_scale` 0.3) is on `main` today and is not changed by this plan. At 12 degrees the turn takes 2 % of the
+  lift (1/cos 12 = 1.022), so taking the last 12 degrees off adds very little lift. Not changed in this
+  version; reported to the user, who can ask for it. *"yes, urgent terrain avoidance wins always"* is met to that extent.

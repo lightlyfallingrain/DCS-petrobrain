@@ -95,6 +95,31 @@
   it runs against actually carries the cross term being compensated (BL-B150 Stage 1,
   `implementation-bl-b150-s1.md` "Checked", `review-bl-b150-s1.md` Question 1).
 
+- **A manoeuvre's own special-case rule set is a sign the manoeuvre has not been expressed in the
+  general law's own terms yet — expressing it that way can delete the rule set outright, not
+  refactor it.** BL-B150's "fast break" had accumulated ~11 branch sites, 4 state fields and 7
+  constants of its own (a dedicated floor, a release fraction, a hold clamp, a recovery scale)
+  because a break was treated as a different *kind* of flight. Restating it as three ordinary
+  goals (heading ±90°/180°, height-he-has-now, 200 km/h) set once at entry, flown by the unmodified
+  law, removed all of it (~2300 lines, net −852) with zero new limiter and zero new rule — the
+  only break-specific thing left is the bank cap and roll-in rate, which is what "a break" actually
+  means. The generalisable test: can the special case be stated as different *parameter values* to
+  the general machinery, rather than a different *code path* through it? If yes, the rule set is
+  deletable, not maintainable (BL-B150 simple break, `plan.md` "BL-B150 — simple break", the user's
+  own framing: *"a break is not really a different rule set, it's just a faster turn with
+  acceleration when needed"*).
+
+- **A value a goal needs but the command did not carry (a height or speed implied by "now") must
+  be filled in on the same side of the LAN hop that flies it, not the side that issued the
+  command.** A break's height/speed goals are computed from "the height/speed he has right now" —
+  measuring that in body-layer and sending it across the 1–3 s body-layer→Lua hop would send a
+  stale value, the same latency trap `[[architect memory: relay-facts-not-control-quantities-
+  across-latency]]` names for control quantities, but here applied to a *goal-filling* value
+  instead of a control output. The fix pattern is the same either way: a pure helper
+  (`law_break_goal`) runs on the flying side, at goal-apply time, reading the law's own live state
+  — never a value carried over from where the command originated (BL-B150 simple break, `plan.md`
+  section 1, "Where the height and speed are filled in: Lua, not body-layer").
+
 - **An anticipatory ("lead") term can be built by delaying the followed output, instead of
   extrapolating the leading one, whenever the controller already decides both.** BL-B150 Stage 1
   needed the stick to move slightly *before* the lever on a raise (measured 0.5–1 s), but rather

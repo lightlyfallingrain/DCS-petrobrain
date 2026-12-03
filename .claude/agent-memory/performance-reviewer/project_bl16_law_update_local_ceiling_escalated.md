@@ -1,8 +1,28 @@
 ---
 name: bl16-law-update-local-ceiling-escalated
-description: law_update's Lua-5.1 200-local ceiling hit 171-176/200 (85-88%) after BL-16 "Fly it like the pilot"; BL-B147 split it back to 150/200 (75%, verified by luac5.1 bytecode); BL-B150 Stage 1 (one of six planned stages) grew it again to 162/200 (81%) and the main chunk to 173/200 (86.5%), 2026-12-03 -- re-check after BL-B150 Stage 2
+description: law_update's Lua-5.1 200-local ceiling hit 171-176/200 (85-88%) after BL-16 "Fly it like the pilot"; BL-B147 split it back to 150/200; BL-B150 Stage 1 grew it to 162/200, then the withdrawn 6-stage plan was replaced by a 3-stage removal ("simple break") that dropped it to 147/200 (73.5%) and left the main chunk at 175/200 (87.5%), 2026-12-04 -- re-verified independently with luac5.1 -p -l -l, matching the implementer's and BL-B151.md's own claimed figures exactly
 metadata:
   type: project
+---
+
+**FELL, 2026-12-04** (`plans/flight-lift-vector/performance-bl-b150-simple-break.md`): the six-stage
+BL-B150 plan that was growing `law_update` toward the ceiling again (see the 2026-12-03 entry below)
+was withdrawn by the user and replaced by a 3-stage *removal* ("simple break": a break becomes three
+ordinary goals — heading, height, 200 km/h — flown by the ordinary law, with every break-only branch,
+field and limit deleted). Re-measured myself with `luac5.1 -p -l -l` on the merged tip (not taken on
+the implementer's/reviewer's word — the review for this batch explicitly flagged the local count as
+not independently re-counted): `law_update` header line `5 params, 126 slots, 27 upvalues, 142
+locals, ...` → **5+142 = 147/200 (73.5%)**, down **−15** from Stage 1's 162. Main chunk header
+`0+ params, 176 slots, 0 upvalues, 175 locals, ...` → **175/200 (87.5%)**, up **+2** from Stage 1's
+173 (the two new pure helpers, `law_h_ref_agl`/`law_break_goal`). Both match the implementation
+note's and `body-layer/ROADMAP/BL-B151.md`'s own claimed figures exactly, and both were cross-checked
+against this independent count rather than trusted on their own — this is the kind of bookkeeping
+claim worth re-measuring every time `luac5.1` is available, because "two documents agree" is not the
+same cross-check as "I counted it myself." **MONITOR lifted for `law_update`** — the pressure was
+the *plan*, not the code; the plan that would have kept adding to it no longer exists. Main chunk
+(175/200) stays `[[BL-B151]]`'s open item, 15 locals short of its own ~190 trigger, unchanged by this
+entry.
+
 ---
 
 **GROWING AGAIN, 2026-12-03** (`plans/flight-lift-vector/performance-bl-b150-s1.md`, BL-B150 Stage

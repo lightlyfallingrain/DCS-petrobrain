@@ -284,7 +284,6 @@ local fc_limits = {
     -- `belief.flight_control.RETREATING_BLADE_STALL_IAS_KMH`'s own
     -- docstring for the altitude/weight reasoning behind 335.0.
     retreating_blade_stall_ias_kmh = 335.0,
-    break_max_height_loss_m = 100.0,
     vrs_ias_threshold_kmh = 50.0,
     vrs_max_descent_mps = 4.0,
     -- Debug 2026-11-29 (sortie-3 batch, item 3) -- the tighter inner
@@ -330,7 +329,6 @@ local FC_LIMIT_BOUNDS = {
     -- above.
     rotor_rpm_floor_pct = { lo = 0.0, hi = 100.0 },
     retreating_blade_stall_ias_kmh = { lo = 0.0, hi = 500.0 },
-    break_max_height_loss_m = { lo = 0.0, hi = 1000.0 },
     vrs_ias_threshold_kmh = { lo = 0.0, hi = 200.0 },
     vrs_max_descent_mps = { lo = 0.0, hi = 50.0 },
     vrs_tight_ias_kmh = { lo = 0.0, hi = 200.0 },
@@ -953,6 +951,16 @@ local function law_lever_follow(u_c, lag, rate, dt, lag_s, no_raise)
     return lever, want - lever
 end
 
+-- The height reference as an AGL. In HOLD (sortie 12 design batch, item 6)
+-- `h_ref` is a height above the frozen ground datum; `tf_offset` is the last
+-- step's datum drift.
+local function law_h_ref_agl(state)
+    if state.tf_mode == "hold" then
+        return state.h_ref - law_profile_num(state.tf_offset, 0.0)
+    end
+    return state.h_ref
+end
+
 --[[ `law_apply_goal(state, goal, limits, profile)` -- Decision 21/the
 plan's "Wire" section's own one-shot goal application, called once when
 a `goal` command is applied or a take/unpark-take happens (never
@@ -972,13 +980,7 @@ read directly. ]]--
 local function law_apply_goal(state, goal, limits, profile)
     local next_state = {}
     for k, v in pairs(state) do next_state[k] = v end
-    -- Sortie 12 design batch, item 6: in HOLD `h_ref` is a height above
-    -- the frozen ground datum; the break entry height and the climb test
-    -- below need the AGL (`tf_offset` is the last step's datum drift).
-    local h_ref_agl = state.h_ref
-    if state.tf_mode == "hold" then
-        h_ref_agl = state.h_ref - law_profile_num(state.tf_offset, 0.0)
-    end
+    local h_ref_agl = law_h_ref_agl(state)
 
     if goal.turn ~= nil then
         next_state.turn_mode = true
@@ -993,16 +995,6 @@ local function law_apply_goal(state, goal, limits, profile)
         -- here, the same way an ordinary heading command clears it
         -- below.
         next_state.rate_override_deg_s = nil
-        next_state.break_entry_h_m = nil
-        -- LV-2 rework (2026-11-28), Co-moving Fields -- `break_entry_
-        -- ias_kmh` travels with `break_entry_h_m` at every site that
-        -- field already has: a continuous turn ends any break, this
-        -- field included.
-        next_state.break_entry_ias_kmh = nil
-        -- "Fly it like the pilot" (2026-11-30), Co-moving Fields -- same
-        -- posture as `break_entry_ias_kmh` above.
-        next_state.break_entry_u_c = nil
-        next_state.break_s_turn_peak = nil
         if goal.turn == 0 then
             next_state.turn_goal_deg_s = 0.0
         else
@@ -1022,49 +1014,8 @@ local function law_apply_goal(state, goal, limits, profile)
         -- alone: a rate with no heading target is meaningless). `nil`
         -- (every ordinary heading command) clears any override still
         -- standing from an earlier break -- "a rate belongs to the
-        -- command that set it" (F-M2). Only when an override is
-        -- present does this snapshot the break's own entry height
-        -- (Decision 29's own input); an ordinary heading command needs
-        -- no height budget of its own.
+        -- command that set it" (F-M2).
         next_state.rate_override_deg_s = goal.turn_rate_deg_s
-        if goal.turn_rate_deg_s ~= nil then
-            next_state.break_entry_h_m = h_ref_agl
-            -- LV-2 rework (2026-11-28), section D, Co-moving Fields --
-            -- the IAS at the moment the break's heading goal is
-            -- applied, snapshotted the same frame/condition as `break_
-            -- entry_h_m` above (from the cached-from-measured field,
-            -- never read live here -- `law_apply_goal` has no access
-            -- to `measured`, the same reason `measured_v_t_mps` exists).
-            next_state.break_entry_ias_kmh = state.measured_ias_kmh
-            -- "Fly it like the pilot" (2026-11-30), section A -- the
-            -- collective at the instant of the break, snapshotted the
-            -- same frame/condition as `break_entry_h_m` above. A break
-            -- commanded while a break is ALREADY active (`state.rate_
-            -- override_deg_s ~= nil` -- the previous frame's value,
-            -- before this branch overwrote it above) carries `break_
-            -- entry_u_c` forward unchanged: `state.u_c` is already
-            -- lowered by the standing break, so re-snapshotting it here
-            -- would stack a second drop on top of the first. `break_
-            -- entry_h_m` re-snapshots on a re-break regardless (not
-            -- changed here) -- it shrinks the height-to-spare scale
-            -- below, which is the right way for a re-break.
-            if state.rate_override_deg_s == nil then
-                next_state.break_entry_u_c = state.u_c
-            else
-                next_state.break_entry_u_c = state.break_entry_u_c
-            end
-            -- The largest `s_turn` seen so far this break (`law_
-            -- update`'s own one-way window) -- re-peaks at 0 whenever
-            -- `break_entry_u_c` is set fresh OR carried forward (a
-            -- re-break re-peaks against its own shaper), same condition
-            -- as the field above.
-            next_state.break_s_turn_peak = 0.0
-        else
-            next_state.break_entry_h_m = nil
-            next_state.break_entry_ias_kmh = nil
-            next_state.break_entry_u_c = nil
-            next_state.break_s_turn_peak = nil
-        end
     end
     if goal.alt_m ~= nil then
         next_state.alt_goal_m = goal.alt_m
@@ -1101,10 +1052,9 @@ local function law_apply_goal(state, goal, limits, profile)
         -- height error stayed near 100 m, not the VRS cap -- 85 km/h is
         -- above `vrs_ias_threshold_kmh`, confirmed not the cause).
         --
-        -- Fixed by deriving the flag from the goal's own direction, same
-        -- "`state.h_ref` stands in for the current height, `measured` is
-        -- not available here" pattern `break_entry_h_m` already uses
-        -- just above. Correct for an AGL goal (`state.h_ref` is always
+        -- Fixed by deriving the flag from the goal's own direction:
+        -- `state.h_ref` stands in for the current height (`measured` is
+        -- not available here). Correct for an AGL goal (`state.h_ref` is always
         -- AGL-denominated, M3 section C) -- the only frame this project
         -- commands in (`docs/acceptance/2026-11-30-sortie-feedback.md`,
         -- every sortie-8 card row is AGL). A barometric goal cannot be
@@ -1136,6 +1086,40 @@ local function law_apply_goal(state, goal, limits, profile)
         next_state.speed_goal_mps = goal.ias_kmh / 3.6
     end
     return next_state
+end
+
+-- BL-B150 simple break (2026-12-03): a break is three ordinary goals set at
+-- once. `goal` carries the heading and the turn rate; this returns a copy
+-- with the other two parts added, each only if `goal` does not already have
+-- it:
+-- - the height he has now (the height reference as an AGL), never under the
+--   floor in force. Without that floor a break called during a dip under it
+--   would lower it, since `law_altitude_shaper` takes `min(floor, AGL goal)`;
+-- - `break_speed_goal_kmh`, when the standing speed goal is lower.
+-- A non-finite input leaves that part out and the standing goal stands. Here
+-- and not in body-layer: a height measured there is 1-3 s old. Pure.
+local function law_break_goal(state, goal, limits, profile)
+    local out = {}
+    for k, v in pairs(goal) do out[k] = v end
+    if out.alt_m == nil then
+        local h_agl, floor_m = law_h_ref_agl(state), limits.floor_agl_m
+        local finite = law_is_finite(h_agl) and law_is_finite(floor_m)
+        if finite and state.alt_goal_ref == "agl" then
+            finite = law_is_finite(state.alt_goal_m)
+            floor_m = finite and math.min(floor_m, state.alt_goal_m) or nil
+        end
+        if finite then
+            out.alt_m = math.max(h_agl, floor_m)
+            out.alt_ref = "agl"
+        end
+    end
+    local speed_kmh = profile.break_speed_goal_kmh
+    if out.ias_kmh == nil and law_is_finite(speed_kmh) and speed_kmh > 0.0
+        and law_is_finite(state.speed_goal_mps) and state.speed_goal_mps * 3.6 < speed_kmh
+    then
+        out.ias_kmh = speed_kmh
+    end
+    return out
 end
 
 -- `law_init_at_take(measured, limits, command, seed, profile)` -- Decision 24's
@@ -1310,11 +1294,8 @@ local function law_init_at_take(measured, limits, command, seed, profile)
     local yaw_e_at_take = psi_dot_at_take - psi_dot_exp_at_take
     local yaw_damp_at_take = law_clamp(
         -profile.k_yaw_damp * yaw_e_at_take, -profile.yaw_damp_max, profile.yaw_damp_max)
-    -- LV-2 rework (2026-11-28), section D, Co-moving Fields -- the
-    -- cached-from-measured field `measured_ias_kmh` is seeded at take
-    -- the same way `measured_v_t_mps` already is, so `law_apply_goal`
-    -- (which has no access to `measured`) can snapshot it into `break_
-    -- entry_ias_kmh` on the very first break commanded after a take.
+    -- `measured_ias_kmh` is seeded at take the same way
+    -- `measured_v_t_mps` is; the flight trace reads it (`ias=`).
     local ias_kmh_at_take = measured.ias_mps * 3.6
     -- "Fly it like the pilot" (2026-11-30), section D -- the vertical
     -- feed-forward's own take-instant target (`w_ref = measured.w_mps`,
@@ -1365,15 +1346,6 @@ local function law_init_at_take(measured, limits, command, seed, profile)
         -- Co-moving row B5 (mode-1 batch) -- a fresh activation never
         -- inherits a stale break from a previous session.
         rate_override_deg_s = nil,
-        break_entry_h_m = nil,
-        -- LV-2 rework (2026-11-28), section D, Co-moving Fields -- same
-        -- posture as `break_entry_h_m` above.
-        break_entry_ias_kmh = nil,
-        -- "Fly it like the pilot" (2026-11-30), Co-moving Fields -- same
-        -- posture as `break_entry_h_m` above: a fresh activation never
-        -- inherits a stale break hold/one-way window.
-        break_entry_u_c = nil,
-        break_s_turn_peak = nil,
         -- "Fly it like the pilot" (2026-11-30), section D -- seeded from
         -- the take frame's own state (`measured.w_mps`, `a_u_goal_s =
         -- 0.0`, `lambda_at_take`) so the first `law_update` step's own
@@ -1442,11 +1414,6 @@ local function law_init_at_take(measured, limits, command, seed, profile)
         dbg_u_c_rate = 0.0,
         -- "Fly it like the pilot" (2026-11-30) -- same "zero/false at
         -- take, nothing has run yet" posture as the fields above.
-        dbg_s_h = 0.0,
-        dbg_s_turn = 0.0,
-        dbg_break_hold_w = 0.0,
-        dbg_u_c_hold = command.collective,
-        dbg_one_way = false,
         dbg_vff_target = u_c_vff_at_take,
         dbg_u_c_vff = u_c_vff_at_take,
         dbg_vff_gate = false,
@@ -1602,7 +1569,7 @@ end
 -- above the datum is `h_m + offset`), and the `h_ref` `shift` that keeps
 -- `h_ref - measured` continuous on leaving (`-offset`). Not in HOLD:
 -- `false, 0, 0`. Leaves when the AGL is more than `d_m` off the goal, a
--- rise ahead would take it there, `exit_now` (a break), the deadband is
+-- rise ahead would take it there, the deadband is
 -- off, or a height is non-finite or the ASL read failed -- then the shift
 -- falls back to the last step's offset. A failed ASL read (`asl_valid ==
 -- false`) leaves `asl_m = h_m`, which is finite, so the finite check alone
@@ -1611,7 +1578,7 @@ end
 -- not `not`: `read_measured` always sets the flag, and a `measured` without
 -- it (no ASL source to doubt) keeps HOLD. Entry is decided at the end of
 -- `law_altitude_shaper`, with the same test. Pure.
-local function law_terrain_follow(state, measured, d_m, exit_now, profile)
+local function law_terrain_follow(state, measured, d_m, profile)
     if state.tf_mode ~= "hold" then
         return false, 0.0, 0.0
     end
@@ -1621,7 +1588,7 @@ local function law_terrain_follow(state, measured, d_m, exit_now, profile)
     then
         return false, 0.0, -law_profile_num(state.tf_offset, 0.0)
     end
-    if exit_now or d_m <= 0.0 or math.abs(measured.h_m - state.alt_goal_m) > d_m
+    if d_m <= 0.0 or math.abs(measured.h_m - state.alt_goal_m) > d_m
         or law_terrain_follow_rise_ahead(state, measured, d_m, profile)
     then
         return false, 0.0, -offset
@@ -1750,7 +1717,7 @@ end
 -- above hover speed). Returns the rate and whether it is frozen. Frozen
 -- (adds 0): the speed reference moving faster than
 -- `speed_i_dv_ref_max_mps2`; `law_frozen` (speed yielding for
--- protection, the power balance below 1, a break); the previous nose
+-- protection, the power balance below 1); the previous nose
 -- target at its clamp with the term pushing further; a non-finite error.
 -- `k_speed_i` 0 or `lambda` 0 is off: exactly 0, never frozen. Pure.
 local function law_speed_trim_rate(err_v, dv_ref, lambda, theta_d_prev, law_frozen, profile)
@@ -1856,19 +1823,12 @@ end
 -- `law_update` used to run inline (step 1, section B). Writes `next_state.r_ref`/`psi_ref`/
 -- `turn_mode`/`bank_hold_deg`/`heading_goal_deg` directly (same shape as `law_update`'s own
 -- other co-moving-field writes); returns `r_d` (the yaw damper and the rest of `law_update`
--- read it below) and `break_rate_ceiling` (read later by `s_turn`, nil outside a break).
+-- read it below).
 -- Every comment below is unchanged from where it used to sit in `law_update` itself.
 local function law_heading_shaper(state, next_state, measured, limits, profile, dt, lambda, heading_accel_cap, pedal_margin_frac)
     -- Step 1: heading/turn-rate shaper (section B, kept).
     local r_max = law_turn_rate_at_bank(limits.max_turn_bank_deg, measured.v_t_mps)
     local r_d
-    -- "Fly it like the pilot" (2026-11-30), section A -- the break's own
-    -- rate ceiling (set only inside the break branch below, section A's
-    -- `s_turn`'s own denominator), hoisted to function scope so the
-    -- collective section further down can read it. `nil` outside a
-    -- break (every reader of it is itself gated on `is_break`, derived
-    -- further down).
-    local break_rate_ceiling = nil
     if state.bank_hold_deg ~= nil then
         -- LV-1 amendment, section A -- hold the BANK, not a fixed rate:
         -- turn rate is whatever that bank and the *current, changing*
@@ -1973,14 +1933,6 @@ local function law_heading_shaper(state, next_state, measured, limits, profile, 
             -- hover-ish speed becomes a calm pedal turn.
             rate_limit = lambda * rate_limit + (1.0 - lambda) * profile.hover_yaw_rate_max_deg_s
             accel_limit = rate_limit / profile.t_roll
-            -- "Fly it like the pilot" (2026-11-30), section A -- "the
-            -- ceiling the heading step already computes," captured here
-            -- (hoisted to function scope, below) for `s_turn`'s own use
-            -- further down. Never zero by construction (`law_turn_rate_
-            -- at_bank` only returns 0 at `v_t_mps = 0`, and `profile.
-            -- hover_yaw_rate_max_deg_s` is a positive constant) -- the
-            -- `s_turn` division below still guards it defensively.
-            break_rate_ceiling = rate_limit
         else
             -- LV-1 amendment, section A, E12 -- an inherited rate from
             -- the instant of a take (an m2->m1 unpark mid-turn in
@@ -2029,7 +1981,7 @@ local function law_heading_shaper(state, next_state, measured, limits, profile, 
         r_d = next_state.r_ref
             + profile.k_heading_track * law_wrap180(next_state.psi_ref - measured.psi_deg)
     end
-    return r_d, break_rate_ceiling
+    return r_d
 end
 
 -- `law_altitude_shaper(...)` -- BL-B147 split: the altitude/terrain/floor-protection block
@@ -2062,75 +2014,6 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- (its own floor is itself, or `f_eff` below it); for a barometric
     -- goal whose AGL equivalent falls below the floor, raised to it.
     alt_goal_agl = math.max(alt_goal_agl, f_eff)
-    -- Decision 29 -- while a break's rate override is active, the
-    -- shaper's own *effective* target is floored at the break's own
-    -- height-loss budget below its entry height (never above the
-    -- standing `alt_goal_m` itself, which a break never writes -- "a
-    -- break replaces only the heading goal"). Stops applying the
-    -- instant the break settles (the clearing below).
-    --
-    -- M3 amendment: `f_eff` replaces `profile.break_floor_agl_m`
-    -- (removed) -- "one floor is better, use 50 m" (user), so the
-    -- break shares the same effective floor every other command now
-    -- uses, rather than a second one of its own. `break_max_height_
-    -- loss_m` (100.0) is unchanged -- both budgets apply together via
-    -- this same `max()`. `break_floor` is hoisted to the enclosing
-    -- scope (declared just above this `if`) so the shortfall block
-    -- (section C, below) can read the same computed value rather than
-    -- re-deriving the formula.
-    local break_floor = nil
-    local is_break = state.rate_override_deg_s ~= nil and state.break_entry_h_m ~= nil
-    if is_break then
-        break_floor = math.max(f_eff, state.break_entry_h_m - limits.break_max_height_loss_m)
-        alt_goal_agl = math.max(alt_goal_agl, break_floor)
-    end
-    -- LV-2 rework (2026-11-28), section D.1 -- the release fraction,
-    -- hoisted here so both the collective/vertical-channel redesign
-    -- below (D.2/D.3) and the shortfall block (D.4, further down) read
-    -- the same computed value. `break_release = 1` (plenty of height)
-    -- by default outside a break, since every reader below is also
-    -- gated on `is_break`.
-    local break_release = 1.0
-    if is_break then
-        local height_margin_m = measured.h_m - break_floor
-        -- Sink signal correction (2026-11-28, plan check R2): `measured.
-        -- w_mps` (`LoGetVerticalVelocity`, already read every frame, the
-        -- same term `a_u_d`'s own error reads), not `state.w_ref` --
-        -- the shaper's own second-order reference integrates toward
-        -- the break floor on its own clock with no feedback from the
-        -- real aircraft while RELEASED, so in a break longer than
-        -- ~20 s it reaches ~0 before the real margin runs out, exactly
-        -- when the lead is needed.
-        local sink_lead_m = profile.break_recovery_lead_s * math.max(0.0, -measured.w_mps)
-        local effective_band_m = math.max(profile.break_height_give_band_m, sink_lead_m)
-        -- Division-safety guard (boundary-float standing rule), same
-        -- posture as the pre-existing `height_available_frac` guard
-        -- below: a non-positive band degrades to no height available
-        -- at all, never a crash or a propagated non-finite value.
-        if effective_band_m > 0.0 then
-            break_release = law_clamp(height_margin_m / effective_band_m, 0.0, 1.0)
-        else
-            break_release = 0.0
-        end
-        -- "Fly it like the pilot" (2026-11-30), section A, U32 --
-        -- "height to spare at entry": the collective-hold drop (below)
-        -- shrinks continuously as the height available AT ENTRY shrinks
-        -- toward the floor, folded into this SAME `break_release`
-        -- fraction (so every existing reader -- the hold weight below,
-        -- D.2's `a_u_d` blend, the shortfall routing, `recovery_phi_
-        -- scale` -- gets the height-scaled behaviour with no separate
-        -- plumbing). U32 (answered yes): the whole `break_max_height_
-        -- loss_m` budget above the floor, linear. A non-finite `break_
-        -- entry_h_m` or a non-positive budget is the safe side (no
-        -- drop, height held) -- `s_h = 0.0`, never a plausible default.
-        local s_h = 0.0
-        if law_is_finite(state.break_entry_h_m) and limits.break_max_height_loss_m > 0.0 then
-            s_h = law_clamp(
-                (state.break_entry_h_m - f_eff) / limits.break_max_height_loss_m, 0.0, 1.0)
-        end
-        break_release = break_release * s_h
-        next_state.dbg_s_h = s_h
-    end
     -- Sortie 12 design batch, item 6 (the 10 % rule): in HOLD the height
     -- reference is in a frozen-datum frame and the routine feedback reads
     -- the height above that datum (`law_update`, `h_m + tf_offset`), so he
@@ -2138,7 +2021,7 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- `h_ref` back to AGL before the shaper reads it, so nothing steps.
     -- Protection always reads the true AGL. `tf_shift` is 0 in FOLLOW.
     local tf_d = law_terrain_follow_deadband(state, profile)
-    local tf_hold, tf_offset, tf_shift = law_terrain_follow(state, measured, tf_d, is_break, profile)
+    local tf_hold, tf_offset, tf_shift = law_terrain_follow(state, measured, tf_d, profile)
     local h_ref_base = state.h_ref + tf_shift
     local err_h = alt_goal_agl - h_ref_base
 
@@ -2158,7 +2041,7 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- `law_terrain_rise_rate`) is a term of the reference in its own right: `w_ref` is the
     -- AGL part plus `w_tf`, the shaper damps and `h_ref` integrates the AGL part, and the
     -- band, VRS caps, governor and feed-forward read the whole `w_ref`. `w_tf` rises only, is
-    -- slewed at the routine cap inside the band, and aims at 0 in HOLD, in a break, for a
+    -- slewed at the routine cap inside the band, and aims at 0 in HOLD, for a
     -- barometric goal and with no trustworthy ground beneath. It replaces the routine
     -- look-ahead branch, whose goal-coupled rate had to be gated off as soon as its own climb
     -- made the shaper brake (finding 2: dipped to 72 m at "altitude 100" over a 30 m rise).
@@ -2166,7 +2049,7 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- shaper's bit for bit (`x + 0.0` turns `-0.0` into `0.0`).
     local w_tf_prev = law_profile_num(state.w_tf, 0.0)
     local w_tf_target = 0.0
-    if not tf_hold and not is_break and state.alt_goal_ref == "agl" and measured.asl_valid ~= false then
+    if not tf_hold and state.alt_goal_ref == "agl" and measured.asl_valid ~= false then
         w_tf_target = law_terrain_rise_rate(measured.terrain, ground_asl, measured.v_g_f, profile)
     end
     local w_tf_band = math.max(w_hi, 0.0)
@@ -2212,11 +2095,10 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- `plans/flight-lift-vector/plan.md`, "Floor protection -- needed
     -- means needed"): the established-sink stopping-margin trigger
     -- (margin to `floor_for_arrest` less than the sink's own kinematic
-    -- stopping distance at `alt_accel_cap`), evaluated every frame
-    -- regardless of `is_break`, placed immediately before the terrain/
-    -- pedal combination it joins -- one mechanism reconciling the
-    -- break case, the general non-break case, and the pedal-ceiling-
-    -- ease exit, rather than three independent fixes. `alt_accel_cap`
+    -- stopping distance at `alt_accel_cap`), evaluated every frame,
+    -- placed immediately before the terrain/pedal combination it
+    -- joins -- one mechanism for every manoeuvre and the pedal-ceiling-
+    -- ease exit, rather than independent fixes. `alt_accel_cap`
     -- decides only WHETHER ordinary tracking can make the margin (the
     -- trigger); once it says no, the demand itself (`a_required`) is
     -- never re-capped at the ORDINARY comfort cap -- "needed means
@@ -2238,20 +2120,16 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- measured), but never past what the airframe could sanely be
     -- asked for.
     --
-    -- Sortie 14 design pass, U48 (user, 2026-12-01: "OK for U48-50"): outside a break the arrest
+    -- Sortie 14 design pass, U48 (user, 2026-12-01: "OK for U48-50"): the arrest
     -- line is a little under the floor, `F_eff x (1 - floor_dip_tolerance_frac)`; the routine
     -- shaper still holds the floor itself, so the band between is the routine law's. At the
     -- floor, any sink at all used to call protection, with no real sink behind it. Held to
     -- 0..0.1, the user's "10% also for the floor, temporarily"; 0 (or a broken value) is the
     -- floor itself.
     local floor_for_arrest = f_eff
-    if is_break then
-        floor_for_arrest = break_floor
-    else
-        local dip = law_clamp(law_profile_num(profile.floor_dip_tolerance_frac, 0.0), 0.0, 0.1)
-        if dip > 0.0 then
-            floor_for_arrest = f_eff * (1.0 - dip)
-        end
+    local dip = law_clamp(law_profile_num(profile.floor_dip_tolerance_frac, 0.0), 0.0, 0.1)
+    if dip > 0.0 then
+        floor_for_arrest = f_eff * (1.0 - dip)
     end
     local sink_now = math.max(0.0, -measured.w_mps)
     local stopping_margin_m = (sink_now * sink_now) / (2.0 * math.max(alt_accel_cap, 1e-6))
@@ -2511,9 +2389,9 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
         end
     end
     -- Sortie 12 design batch, item 1: "routine" is the mirror image of
-    -- protective -- no floor, terrain or pedal binding and no break.
-    -- Routine terrain following is routine. In routine flight the
-    -- reference stays inside the rate band (climb at most
+    -- protective -- no floor, terrain or pedal binding.
+    -- Routine terrain following is routine, and so is a break. In routine
+    -- flight the reference stays inside the rate band (climb at most
     -- `routine_climb_rate_mps`, sink at most `routine_descent_rate_mps`,
     -- slower close above the floor); the VRS caps below stay a separate,
     -- later clamp, so the slow-speed rules still override.
@@ -2523,11 +2401,11 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- against a reference held still at the band edge (toy plant: a 100 m
     -- climb held `a_u_d` at +2.0 for 6 s with `w_ref` pinned at 8).
     -- Clamped to the routine cap: when `w_ref` starts outside the band (a
-    -- take in a 12 m/s sink, a break's end, protection handing back) the
+    -- take in a 12 m/s sink, protection handing back) the
     -- reference snaps, but the raw `/ dt` would be 120 m/s^2 at 33 ms
     -- (review 2026-12-01, finding 4).
     local routine_vertical = not floor_binding and not terrain_binding
-        and not pedal_binding and not is_break
+        and not pedal_binding
     if routine_vertical then
         local w_band = law_clamp(next_state.w_ref, w_lo, w_hi)
         if w_band ~= next_state.w_ref then
@@ -2561,9 +2439,8 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     if state.terrain_return then
         next_state.w_ref = math.max(next_state.w_ref, -profile.terrain_ease_down_mps)
     end
-    -- Decision 31 -- vortex ring state, every mode-1 state (not only a
-    -- break): below the VRS IAS threshold, the descent-rate reference
-    -- is capped regardless of how large the altitude error driving it
+    -- Decision 31 -- vortex ring state, every mode-1 state: below the
+    -- VRS IAS threshold, the descent-rate reference is capped regardless of how large the altitude error driving it
     -- is. Keyed on IAS (`ias_kmh`, not ground speed) -- VRS is a rotor/
     -- airspeed phenomenon, confirmed by the user, verbatim, 2026-11-29:
     -- "vortex ring protection on airspeed".
@@ -2614,7 +2491,7 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     -- lead of measured vertical speed so it tracks what the aircraft
     -- can actually do; the margin keeps the collective asking.
     --
-    -- Sortie 12 design batch, item 2: under protection and in a break it
+    -- Sortie 12 design batch, item 2: under protection it
     -- reads the raw last-frame shortfall, as before. In routine flight it
     -- reads `power_limited` -- the collective on its stop, or a shortfall
     -- that has lasted `power_limited_persist_s` -- so an engine spool-up
@@ -2655,22 +2532,6 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
         -- descending one alone -- it used to follow a falling aircraft
         -- down (`w_ref` -12 -> -19.5 while sinking 21 m/s), asking for
         -- MORE sink in the middle of an upset.
-        next_state.w_ref = math.min(
-            next_state.w_ref, math.max(measured.w_mps + profile.w_ref_lead_max_mps, 0.0))
-    elseif is_break and not floor_binding and not terrain_binding then
-        -- Sortie 14 fix 3b (`debug-2026-12-01-s14.md`, observation 3): in a released break the
-        -- collective is held, so a climbing reference cannot be flown either -- the governor's
-        -- own reason. Unbounded, `w_ref` wound to +6 m/s while sinking 9 and floor protection
-        -- inherited it at the next bind; only an engine-schedule shortfall (left break,
-        -- 89.7 % RPM) happened to zero it. Bind frames keep integrating the floor's demand.
-        -- Pedal-binding frames in a break are capped too: an ease, not protective.
-        -- Placed before `collective_was_floored`, so a
-        -- released break has no floored lower bound -- even though the hold can put the
-        -- collective on its bottom stop (entered from the routine floor, -0.5 - 0.55 clamps
-        -- to -1). That costs nothing: a
-        -- reference below a sinking aircraft carries `h_ref` to the goal first and brakes on
-        -- its own before the next bind (review-2026-12-01-s14-fixes.md, note 1: toy plant,
-        -- bind `a_u_d` 3.3 m/s^2 without the bound, 1.5 with it).
         next_state.w_ref = math.min(
             next_state.w_ref, math.max(measured.w_mps + profile.w_ref_lead_max_mps, 0.0))
     elseif collective_was_floored then
@@ -2775,7 +2636,7 @@ local function law_altitude_shaper(state, next_state, measured, limits, profile,
     next_state.dbg_routine_v = routine_vertical
     next_state.dbg_w_target = w_target
     next_state.dbg_power_limited = power_limited
-    return f_eff, alt_goal_agl, is_break, break_release, a_ref_h, sink_now, floor_binding, a_ref_final, terrain_binding, pedal_binding, a_ref_is_plain_shaper, collective_was_capped, collective_was_floored, routine_vertical, sink_wall_excess, uc_floor, power_limited, w_target
+    return f_eff, alt_goal_agl, a_ref_h, sink_now, floor_binding, a_ref_final, terrain_binding, pedal_binding, a_ref_is_plain_shaper, collective_was_capped, collective_was_floored, routine_vertical, sink_wall_excess, uc_floor, power_limited, w_target
 end
 
 -- `law_speed_shaper(...)` -- BL-B147 split: the speed shaper and its two speed-up triggers
@@ -2911,7 +2772,7 @@ end
 -- the vertical loop frozen and speed/heading/pitch/pedal flying as usual:
 -- the trace then shows the stick and pedal trim the aircraft needs per
 -- unit collective, both directions (card block M1/U40). Once stepping it
--- ends for good on any protective binding, a break, leaving routine
+-- ends for good on any protective binding, leaving routine
 -- flight, below `CAL_ABORT_AGL_M`, or a sink past `CAL_ABORT_SINK_MPS`;
 -- while settling those only restart the settle clock. Literals, not
 -- profile values: nothing in normal flight reads them.
@@ -3048,7 +2909,7 @@ local function law_update(state, dt, measured, limits, profile)
         pedal_low_speed_regime, pedal_capped_low_speed = law_pedal_margin(
             state, measured, profile, ias_kmh)
 
-    local r_d, break_rate_ceiling = law_heading_shaper(
+    local r_d = law_heading_shaper(
         state, next_state, measured, limits, profile, dt, lambda, heading_accel_cap,
         pedal_margin_frac)
 
@@ -3068,7 +2929,10 @@ local function law_update(state, dt, measured, limits, profile)
     next_state.yaw_damp_pedal = law_clamp(
         -profile.k_yaw_damp * yaw_e, -profile.yaw_damp_max, profile.yaw_damp_max)
 
-    local f_eff, alt_goal_agl, is_break, break_release, a_ref_h, sink_now, floor_binding,
+    -- A break is an ordinary turn with more bank and a faster roll-in (BL-B150, 2026-12-03): the
+    -- heading shaper and the bank target bound are the only readers of this.
+    local is_break = state.rate_override_deg_s ~= nil
+    local f_eff, alt_goal_agl, a_ref_h, sink_now, floor_binding,
         a_ref_final, terrain_binding, pedal_binding, a_ref_is_plain_shaper, collective_was_capped,
         collective_was_floored, routine_vertical, sink_wall_excess, uc_floor, power_limited,
         w_target = law_altitude_shaper(
@@ -3090,7 +2954,7 @@ local function law_update(state, dt, measured, limits, profile)
 
     -- Sortie 12 design batch, item 2: routine flight shares the power
     -- between the climb and the acceleration (`law_power_balance`);
-    -- under protection and in a break speed yields instead (below).
+    -- under protection speed yields instead (below).
     -- Sortie 14 fix 2 (U46): the share eases in over the collective's
     -- last travel, from `routine_power_soft_collective` to the stop;
     -- `power_limited` stays a flag for the governor and the feed-forward
@@ -3195,26 +3059,8 @@ local function law_update(state, dt, measured, limits, profile)
     -- Sortie 12 design batch, item 6: in HOLD the position feedback reads
     -- the height above the frozen ground datum (`tf_offset`, 0 in FOLLOW);
     -- this is the one place it replaces the radar AGL.
-    local a_u_d_ordinary = a_u_goal_s + profile.k_vs_error * (next_state.w_ref - measured.w_mps)
+    local a_u_d = a_u_goal_s + profile.k_vs_error * (next_state.w_ref - measured.w_mps)
         + profile.k_alt_error * (next_state.h_ref - (measured.h_m + next_state.tf_offset))
-    -- LV-2 rework (2026-11-28), section D.2 -- `a_u_d` is blended
-    -- toward 0 (no climb/descent demand) as `break_release` falls from
-    -- 1 to 0, so the aircraft is actually allowed to sink during a
-    -- break rather than fight to hold a sinking reference (the
-    -- sortie's root cause). `terrain_binding` (M3) overrides the
-    -- release outright -- ground/terrain safety never yields to the
-    -- attitude manoeuvre (E8's "envelope first"); floor protection
-    -- (2026-11-28) joins it the same way (`or floor_binding` is the
-    -- only edit to this line); outside a break this is a no-op
-    -- (`a_u_d == a_u_d_ordinary`, unchanged).
-    local a_u_d
-    if terrain_binding or floor_binding then
-        a_u_d = a_u_d_ordinary
-    elseif is_break then
-        a_u_d = (1.0 - break_release) * a_u_d_ordinary
-    else
-        a_u_d = a_u_d_ordinary
-    end
     -- Sortie 12 design batch, item 1, the sink wall: 2 m/s of sink past
     -- the routine ceiling asks for `k_sink_ceiling` x 2 m/s^2 up, at most
     -- `SINK_WALL_MAX_G`. Zero outside routine flight. Added before the
@@ -3289,94 +3135,11 @@ local function law_update(state, dt, measured, limits, profile)
     -- climb goal) walk straight through the RPM-floor/blade-stall/
     -- pedal-limit guards via the feed-forward term instead.
     local u_c_ff = profile.k_lift_ff * (n_d - 1.0)
-    -- LV-2 rework (2026-11-28), section D.3 -- the explicit collective
-    -- drop below level-flight trim ("collective visibly goes down
-    -- ~20-30%", BE1), in command-domain units, not solved from a
-    -- trajectory. `break_drop` fades to 0 the same way `a_u_d` fades
-    -- back to the ordinary value (D.2) -- one release fraction, not
-    -- two independently-tuned ones -- and is suppressed outright by
-    -- `terrain_binding`, same as D.2. Speed-scaled (D.3): at/below
-    -- `break_drop_speed_low_kmh` the drop is floored at `break_drop_
-    -- speed_scale_min` of its full value; at/above `break_drop_speed_
-    -- high_kmh` it is the full drop.
-    local break_drop = 0.0
-    if is_break and state.break_entry_ias_kmh ~= nil then
-        local speed_span = profile.break_drop_speed_high_kmh - profile.break_drop_speed_low_kmh
-        local speed_scale = 1.0
-        if speed_span > 0.0 then
-            speed_scale = law_clamp(
-                (state.break_entry_ias_kmh - profile.break_drop_speed_low_kmh) / speed_span,
-                profile.break_drop_speed_scale_min, 1.0)
-        end
-        break_drop = profile.break_collective_drop_frac * speed_scale
-    end
-    -- "Fly it like the pilot" (2026-11-30), section A -- SUPERSEDES the
-    -- continuous `u_c_ff = u_c_ff - break_release*break_drop` subtraction
-    -- this replaced (LV-2 rework's own D.3): that mechanism re-derived
-    -- the drop from `break_release` every frame, so it tracked every
-    -- swing in the height margin and the bank-driven lift feed-forward
-    -- through the whole turn -- the sortie-6 ringing's own mechanism
-    -- (finding 1). This amendment instead SETS the collective once at
-    -- roll-in and HOLDS it (one-way) until roll-out -- "I lower it,
-    -- leave it and then bring back when levelling off" (the user,
-    -- verbatim).
-    --
-    -- `s_turn`: how far into the break's own roll-in/roll-out the
-    -- shaper's reference rate (`next_state.r_ref`, already computed
-    -- above) has progressed, against the break's own rate ceiling
-    -- (`break_rate_ceiling`, captured in the heading step above) --
-    -- ramps in over the roll-in, winds down as the heading goal nears,
-    -- and never reads measured bank or heading error, so the sortie-6
-    -- swing in `r_d`/`phi_d` cannot reach the collective.
-    local s_turn = 0.0
-    if is_break and break_rate_ceiling ~= nil and break_rate_ceiling > 0.0 then
-        s_turn = law_clamp(math.abs(next_state.r_ref) / break_rate_ceiling, 0.0, 1.0)
-    end
-    next_state.dbg_s_turn = s_turn
-    -- The largest `s_turn` seen so far this break -- `law_apply_goal`
-    -- resets this to 0 whenever `break_entry_u_c` is set fresh or
-    -- carried forward (Co-moving Fields); every `law_update` frame in a
-    -- break only ever grows it.
-    local break_s_turn_peak = state.break_s_turn_peak or 0.0
-    if is_break and s_turn > break_s_turn_peak then
-        break_s_turn_peak = s_turn
-    end
-    next_state.break_s_turn_peak = break_s_turn_peak
-    -- `u_c_hold`: the collective the break SETS, from the entry value
-    -- snapshotted at roll-in, shaped by `s_turn` (not `break_release`)
-    -- so it ramps in with the roll-in and comes back out with the
-    -- roll-out, never with the mid-turn bank/height swings.
-    --
-    -- BL-B150 Stage 1: `u_c_want` is where the law has the lever going --
-    -- the lever plus the raise it still owes (`law_lever_follow`). Everything
-    -- below that asks for a lever POSITION measures from it, so a lagged
+    -- BL-B150 Stage 1: `u_c_want` is where the law has the collective going --
+    -- the collective plus the raise it still owes (`law_lever_follow`). Everything
+    -- below that asks for a collective POSITION measures from it, so a lagged
     -- raise is neither asked for twice nor taken for a shortage.
     local u_c_want = state.u_c + (state.u_c_lag or 0.0)
-    local u_c_hold = u_c_want
-    if is_break and state.break_entry_u_c ~= nil then
-        u_c_hold = law_clamp(state.break_entry_u_c - break_drop * s_turn, -1.0, 1.0)
-    end
-    -- `w_hold`: the break-release fraction (A, now including `s_h`),
-    -- zeroed whenever a protective demand (rank 2) or the pedal-ceiling
-    -- ease is active -- the attitude manoeuvre never outranks ground/
-    -- floor safety or controllability ("Sane values, always").
-    local w_hold = 0.0
-    if is_break and not terrain_binding and not floor_binding and not pedal_binding then
-        w_hold = break_release
-    end
-    next_state.dbg_break_hold_w = w_hold
-    next_state.dbg_u_c_hold = u_c_hold
-    -- Kept (not removed) across this amendment: the speed-scaled drop
-    -- fraction itself, now ZERO whenever `w_hold` is (terrain/floor/
-    -- pedal-binding closes the hold outright, same posture the old
-    -- `applied_break_drop` field had under `terrain_binding` alone --
-    -- widened here to the same three flags `w_hold` itself reads) --
-    -- "the drop actually in effect", not the raw unscoped schedule.
-    if w_hold > 0.0 then
-        next_state.dbg_break_drop = break_drop
-    else
-        next_state.dbg_break_drop = 0.0
-    end
     -- Sortie 2026-11-20, user, verbatim: "Slowing down is always pitch
     -- back and also less collective" -- a rule for the speed channel
     -- generally, not only while the lift length is capped (section G).
@@ -3410,8 +3173,7 @@ local function law_update(state, dt, measured, limits, profile)
     -- tracks `vff_target` at up to `collective_ff_rate_max_per_s`,
     -- whatever the gate below says; only its CHANGE this frame is added
     -- to the candidate, and only while the routine shaper flies
-    -- (`a_ref_is_plain_shaper`, already computed above), not a break
-    -- (the held collective is the break's own feed-forward), and not
+    -- (`a_ref_is_plain_shaper`, already computed above), and not
     -- while the collective was capped/floored last frame (the power
     -- governor's own province) -- every gate change is bumpless because
     -- the change lands in `u_c_i` below, never a step.
@@ -3420,8 +3182,8 @@ local function law_update(state, dt, measured, limits, profile)
     -- binding) the follower is RE-BASED -- set to its target, nothing added -- on the closed
     -- step and on the first step after. Tracking-but-dropping there kept a bind's rise out of
     -- the collective and then added the release's fall, so every bind and release lowered the
-    -- lever a little (toy plant: stuck at 47 m holding "altitude 50"). Power-limited, floored
-    -- and break closures keep tracking as before; re-basing on every closure was prototyped and
+    -- lever a little (toy plant: stuck at 47 m holding "altitude 50"). Power-limited and floored
+    -- closures keep tracking as before; re-basing on every closure was prototyped and
     -- failed `test_power_limited_climb_shares_the_power`.
     local vff_target = law_vff_target(next_state.w_ref, a_u_goal_s, lambda, profile)
     local prev_u_c_vff = state.u_c_vff or 0.0
@@ -3437,7 +3199,7 @@ local function law_update(state, dt, measured, limits, profile)
     -- Item 2: in routine flight the gate reads `power_limited`, the same
     -- "out of power" the routine governor reads (the gate is closed
     -- outside the plain shaper anyway).
-    local vff_gate = a_ref_is_plain_shaper and not is_break
+    local vff_gate = a_ref_is_plain_shaper
         and not power_limited and not collective_was_floored
     local delta_u_c_vff = 0.0
     if vff_gate and not vff_rebased then
@@ -3447,57 +3209,13 @@ local function law_update(state, dt, measured, limits, profile)
     next_state.dbg_u_c_vff = u_c_vff
     next_state.dbg_vff_gate = vff_gate
 
-    -- "Fly it like the pilot" (2026-11-30), section A -- the collective
-    -- candidate blends the break's own set-and-hold value against the
-    -- ordinary (height-tracking) one by `w_hold`. At `w_hold = 0` (every
-    -- non-break frame, and every protective/pedal-binding frame during
-    -- a break) this is bit-identical to the ordinary candidate alone --
-    -- neither the integrator nor the lift feed-forward contributes at
-    -- `w_hold = 1`.
-    local u_c_candidate_ordinary = u_c_ff_total + state.u_c_i + c_dot_nominal * dt + delta_u_c_vff
-    local u_c_candidate = w_hold * u_c_hold + (1.0 - w_hold) * u_c_candidate_ordinary
+    local u_c_candidate = u_c_ff_total + state.u_c_i + c_dot_nominal * dt + delta_u_c_vff
     local u_c_rate_nominal = (u_c_candidate - u_c_want) / dt
-    -- Sortie 14 fix 3a (`debug-2026-12-01-s14.md`, observation 3): while the hold has weight
-    -- the collective never falls faster than `collective_ff_rate_max_per_s` (0.8 /s, the
-    -- fastest feed-forward lever movement the profile names; the pilot's fastest measured
-    -- drop was 1.1 /s, sortie 9). Without it, a collective that floor protection raised
-    -- stepped back to the hold the frame the one-way window closed (s14c: 0.96 -> 0.00 in one
-    -- step). Downward only: bind frames (`w_hold` 0) and every raise are untouched.
-    if w_hold > 0.0 and u_c_rate_nominal < -profile.collective_ff_rate_max_per_s then
-        u_c_rate_nominal = -profile.collective_ff_rate_max_per_s
-    end
-    -- "Fly it like the pilot" (2026-11-30), section A -- "I don't
-    -- oscillate it": the one-way window. Open once the roll-in's own
-    -- `s_turn` has peaked (>= 0.95 of the break's rate ceiling) -- a
-    -- shape threshold on a smooth shaper reference, a literal with a
-    -- comment, not a behaviour constant (a break too short for `r_ref` to
-    -- reach 0.95 of its ceiling never opens a hold phase at all) -- and
-    -- until the break ends (sortie 14 design pass, item 3; user: "If need
-    -- be, I may raise it during the break turn to avoid sinking too much,
-    -- but I don't oscillate it"). It used to close at the start of the
-    -- roll-out, and the hold then lowered a collective floor protection had
-    -- raised while still near the floor. The hold's own return at roll-out
-    -- is a raise and needs no window. Inside the window a
-    -- NEGATIVE candidate rate is clamped to 0, applied immediately here
-    -- -- before every guard below -- so: rank 1 (RPM-warning ease,
-    -- blade-stall cap, engine-RPM schedule) still LOWERS it afterward;
-    -- rank 2 (`terrain_binding`/`floor_binding`/`pedal_binding`) closes
-    -- the window outright (via `w_hold` above) so the ordinary law runs
-    -- unclamped; and the clamp adds no shortfall (`max(0, nominal -
-    -- rate)` with `nominal < 0` and `rate = 0` is 0, confirmed by the
-    -- shortfall formula below, not special-cased).
-    local one_way_window = is_break and not terrain_binding and not floor_binding
-        and not pedal_binding and break_s_turn_peak >= 0.95
-    next_state.dbg_one_way = one_way_window
     local u_c_rate = u_c_rate_nominal
-    if one_way_window and u_c_rate < 0.0 then
-        u_c_rate = 0.0
-    end
     -- Sortie 12 design batch, item 1 -- the routine collective floor and
-    -- the sink wall's "no lower", at the same place as the one-way clamp
-    -- above and for the same reasons: every rank-1 guard below still
+    -- the sink wall's "no lower": every rank-1 guard below still
     -- lowers through it, it adds no shortfall (it only raises a negative
-    -- rate), and a collective already below the floor (after a break) is
+    -- rate), and a collective already below the floor is
     -- stopped, never pushed up. Above the floor the rate is cut so this
     -- step lands on it exactly.
     next_state.dbg_uc_floor = false
@@ -3518,7 +3236,8 @@ local function law_update(state, dt, measured, limits, profile)
         u_c_rate = u_c_rate_nominal
     end
     -- BL-B150 Stage 1: at speed the lever never falls faster than the
-    -- fastest feed-forward move (fix 3a above, made general). Before the
+    -- fastest feed-forward move (0.8 /s; the pilot's fastest measured
+    -- drop was 1.1 /s, sortie 9). Before the
     -- rank-1 guards, which are not bound by it. A non-finite speed: no bound.
     if law_is_finite(ias_kmh)
         and ias_kmh >= law_profile_num(profile.collective_lower_bound_kmh, math.huge)
@@ -3634,38 +3353,10 @@ local function law_update(state, dt, measured, limits, profile)
     -- just stops tracking `a_u_d` once collective cannot rise further
     -- (goal-check finding 1).
     local shortfall = math.max(0.0, u_c_rate_nominal - u_c_rate)
-    -- LV-2 amendment, section C: class-aware shortfall routing -- a
-    -- break's own absorber order is height, then speed, then turn rate
-    -- (U3), the opposite of the ordinary chain's speed/turn/height.
-    -- `class` is derived fresh every frame from `rate_override_deg_s`,
-    -- never stored (G's own stated design, now actually read); this is
-    -- the "too much pull back" fix (plan, "What reading the code turned
-    -- up" item 3) -- a break's fast roll-in asks collective to rise
-    -- faster than its own rate guards allow even momentarily, and
-    -- before this amendment that transient `shortfall` was converted
-    -- immediately into pitch-back and bank-easing regardless of class.
-    -- LV-2 rework (2026-11-28), section D.4 -- `height_available_frac`
-    -- is now simply `break_release` (D.1, computed once above) rather
-    -- than a second, independently-derived margin fraction -- same
-    -- formula, same effect, one release fraction feeding both the
-    -- attitude manoeuvre (D.2/D.3) and this near-floor safety net.
-    local effective_shortfall = shortfall
-    if is_break then
-        effective_shortfall = shortfall * (1.0 - break_release)
-    end
-    -- Debug-2026-11-27, LV-2 amendment -- diagnostic-only, same posture
-    -- as `dbg_r_d`/`dbg_u_c_rate` above: never read by any `law_*`
-    -- function, only so a flight trace or a toy-plant test can see the
-    -- class-aware routing actually engaging (or not).
+    -- Diagnostic-only, same posture as `dbg_r_d`/`dbg_u_c_rate` above:
+    -- read only by the flight trace and, one frame later, by the power
+    -- governor (`collective_was_capped`).
     next_state.dbg_shortfall = shortfall
-    next_state.dbg_effective_shortfall = effective_shortfall
-    -- LV-2 rework (2026-11-28) -- diagnostic-only, added beyond the
-    -- plan's own text (not implementing a plan Implementation Plan
-    -- step): same posture as `dbg_shortfall`/`dbg_a_u_d` above, so a
-    -- flight trace or a toy-plant test can see D.1's release fraction
-    -- directly rather than re-deriving it from `measured.h_m`/`break_
-    -- entry_h_m`/`measured.w_mps` by hand.
-    next_state.dbg_break_release = break_release
     -- M3 section D ("Speed gives first, then resumes"): the SAME
     -- shortfall that drives `theta_speed_give`/`phi_scale` below also
     -- lets the speed reference itself yield. `speed_goal_mps`/`desired.
@@ -3689,10 +3380,10 @@ local function law_update(state, dt, measured, limits, profile)
     -- Sortie 12 design batch, item 2 (reverses U22 for routine flight,
     -- user: "in terrain avoidace case, yes. But there was no terrain to
     -- avoid here. In normal flight law, both."): the yield and
-    -- `theta_speed_give` act only while floor or terrain protection binds
-    -- and in a break. Routine flight shares the power instead
+    -- `theta_speed_give` act only while floor or terrain protection binds.
+    -- Routine flight shares the power instead
     -- (`accel_scale`, above). The bank ease (`phi_scale`) is unchanged.
-    local speed_yields = terrain_binding or floor_binding or is_break
+    local speed_yields = terrain_binding or floor_binding
     if shortfall > 0.0 and speed_yields then
         local v_floor_mps = math.max(
             state.speed_goal_mps - profile.speed_give_max_delta_kmh / 3.6,
@@ -3709,45 +3400,13 @@ local function law_update(state, dt, measured, limits, profile)
     end
     local theta_speed_give = 0.0
     if speed_yields then
-        theta_speed_give = profile.k_theta_speed_give * effective_shortfall
+        theta_speed_give = profile.k_theta_speed_give * shortfall
     end
     local phi_scale = 1.0
-    if effective_shortfall > profile.speed_give_capacity then
-        local excess = effective_shortfall - profile.speed_give_capacity
+    if shortfall > profile.speed_give_capacity then
+        local excess = shortfall - profile.speed_give_capacity
         phi_scale = law_clamp(1.0 - profile.k_phi_give * excess, profile.phi_ff_min_scale, 1.0)
     end
-    -- LV-2 rework -- BE6 amendment (2026-11-28), section D.4a -- eases
-    -- bank in proportion to the sink rate ACTUALLY being arrested,
-    -- scaled by how far recovery has progressed (`1 - break_release`)
-    -- -- NOT by margin alone, so BE7 (a break called with no margin
-    -- from the first frame, where `a_u_d` is already the ordinary,
-    -- height-tracking value and no sink ever develops) stays flat at
-    -- `break_max_bank_deg`, and RELEASED (sinking by design, `break_
-    -- release = 1`) is untouched too. Combined with D.4's own `phi_
-    -- scale` by `math.min` -- D.4's own formula and the M3 terrain-
-    -- binding override are not touched by a single character. Floored
-    -- at the ordinary turn-rate cap's own share of the break's bank
-    -- target, never eased further than that by this term alone (D.4's
-    -- own safety net, unchanged, can still ease it more if collective
-    -- genuinely cannot keep up).
-    --
-    -- Sink signal correction (2026-11-28, plan check R2): `measured.
-    -- w_mps`, not `state.w_ref` -- same reasoning as D.1's `sink_lead_
-    -- m` above (the shaper's own reference settles on its own clock
-    -- and would read "sink arrested" well before a long break's real
-    -- margin recovers).
-    local sink_being_arrested_mps = math.max(0.0, -(measured.w_mps or 0.0))
-    local recovery_phi_scale = 1.0
-    if is_break then
-        recovery_phi_scale = law_clamp(
-            1.0 - profile.k_phi_recovery_ease * sink_being_arrested_mps * (1.0 - break_release),
-            limits.max_turn_bank_deg / profile.break_max_bank_deg,
-            1.0)
-    end
-    phi_scale = math.min(phi_scale, recovery_phi_scale)
-    -- BE6 amendment -- diagnostic-only, added beyond the plan's own
-    -- text, same posture as `dbg_break_release` above.
-    next_state.dbg_recovery_phi_scale = recovery_phi_scale
     -- The integrator's own share of the (possibly capped) combined
     -- output -- backed out of the clamped `u_c`, not re-derived from
     -- `c_dot_nominal`, so a clamp at +-1 (rather than a guard cap) is
@@ -3824,7 +3483,7 @@ local function law_update(state, dt, measured, limits, profile)
     local speed_i_rate
     speed_i_rate, next_state.dbg_speed_i_frozen = law_speed_trim_rate(
         next_state.v_ref - v_m, next_state.dv_ref, lambda, state.theta_d,
-        (speed_yields and shortfall > 0.0) or accel_scale < 1.0 or is_break, profile)
+        (speed_yields and shortfall > 0.0) or accel_scale < 1.0, profile)
     next_state.dbg_speed_i_rate = speed_i_rate
     if speed_i_rate ~= 0.0 then
         d_theta_i = d_theta_i + speed_i_rate
@@ -3964,7 +3623,7 @@ local function law_update(state, dt, measured, limits, profile)
     -- default). `holding` is 1 only while the law holds a heading: the
     -- SHAPER's own reference rate (`next_state.r_ref`, not `r_d`, which
     -- includes the track-error term) is inside `turn_settle_deg_s`, no
-    -- `turn_mode`, no `bank_hold_deg`, no active break -- in any
+    -- `turn_mode`, no `bank_hold_deg` -- in any
     -- commanded turn `w_yaw` falls back to `(1 - lambda)`, today's.
     local yaw_hold_band = 0.0
     if law_is_finite(ias_kmh) and profile.yaw_hold_off_kmh > profile.yaw_hold_full_kmh then
@@ -3974,7 +3633,7 @@ local function law_update(state, dt, measured, limits, profile)
             0.0, 1.0)
     end
     local yaw_holding_heading = (not state.turn_mode) and state.bank_hold_deg == nil
-        and not is_break and math.abs(next_state.r_ref) < profile.turn_settle_deg_s
+        and math.abs(next_state.r_ref) < profile.turn_settle_deg_s
     local w_yaw = (1.0 - lambda)
     if yaw_holding_heading then
         w_yaw = (1.0 - lambda) + lambda * yaw_hold_band
@@ -4088,9 +3747,8 @@ local function law_update(state, dt, measured, limits, profile)
     end
 
     next_state.measured_v_t_mps = measured.v_t_mps
-    -- LV-2 rework (2026-11-28), section D, Co-moving Fields -- cached
-    -- every frame the same way `measured_v_t_mps` is, from the local
-    -- already computed above (B).
+    -- Cached every frame the same way `measured_v_t_mps` is, for the
+    -- flight trace.
     next_state.measured_ias_kmh = ias_kmh
     -- Debug 2026-11-30 (sortie 12, "Instrumentation"): trace-only, never
     -- read by any `law_*` function. Measured AGL and measured load
@@ -4127,39 +3785,11 @@ local function law_update(state, dt, measured, limits, profile)
 
     -- Decision 27 -- "settling clears it." Once the heading goal is
     -- actually reached while a break's rate override is still set,
-    -- both it and `break_entry_h_m` are cleared this same frame --
-    -- without this, a break that finished rolling out long ago would
-    -- still be clamping a *later, unrelated* altitude command to the
-    -- stale break-floor (Decision 29), a cross-command leak the "a
-    -- rate belongs to its own command" rule would otherwise miss once
-    -- the command's own goal is *reached* rather than superseded.
+    -- it is cleared this same frame, so it cannot leak into a later,
+    -- unrelated heading command. The height and speed goals stand
+    -- (BL-B150, U62, user 2026-12-03: "U62 - yes.").
     if next_state.in_band_heading and next_state.rate_override_deg_s ~= nil then
         next_state.rate_override_deg_s = nil
-        next_state.break_entry_h_m = nil
-        -- LV-2 rework (2026-11-28), section D, Co-moving Fields -- same
-        -- clearing condition as `break_entry_h_m` above.
-        next_state.break_entry_ias_kmh = nil
-        -- "Fly it like the pilot" (2026-11-30), Co-moving Fields -- same
-        -- clearing condition as `break_entry_h_m` above.
-        next_state.break_entry_u_c = nil
-        next_state.break_s_turn_peak = nil
-        -- LV-2 rework (2026-11-28), section E -- "Decision 29 REVISED":
-        -- the height reached becomes the new standing goal, so the
-        -- shaper drives back to wherever the break settled rather than
-        -- climbing back to the pre-break height. Either branch makes
-        -- `alt_goal_agl` evaluate to the current height at this instant
-        -- (the baro branch's `asl_m - h_m` cancels), so there is no
-        -- step in the reference, only a redefinition of "home."
-        if next_state.alt_goal_ref == "agl" then
-            next_state.alt_goal_m = measured.h_m
-        else
-            next_state.alt_goal_m = measured.asl_m
-        end
-        -- Sortie 12 design batch, item 6 (Co-moving): a new standing goal
-        -- starts in FOLLOW. A break has already left HOLD; this keeps the
-        -- invariant explicit.
-        next_state.tf_mode = "follow"
-        next_state.ground_ref_asl = nil
     end
 
     return next_state
@@ -5297,8 +4927,7 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         .. "floor_binding=%s terrain_routine=%s ias=%s "
         -- "Fly it like the pilot" (2026-11-30) -- new fields appended at
         -- the END of the line (after `ias=`), so an existing parser
-        -- keeps working. Items 1, 2/C(a), 3(b), 4 respectively.
-        .. "break_hold_w=%s u_c_hold=%s s_turn=%s s_h=%s one_way=%s "
+        -- keeps working. Items 2/C(a), 3(b), 4 respectively.
         .. "stick_ff_rate=%s pedal_speed_ff=%s w_yaw=%s "
         .. "vff_target=%s u_c_vff=%s vff_gate=%s "
         -- Debug 2026-11-30 (sortie 12) -- appended at the END again:
@@ -5359,12 +4988,10 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         tostring(l.floor_binding),
         -- Review 2026-11-30 (`plans/flight-lift-vector/review-2026-11-30-s7s8.md`):
         -- `terrain_routine` (since the sortie 14 design pass: `w_tf > 0`, the
-        -- routine early climb acting) was never logged; `measured_ias_kmh` gates three
-        -- branches (VRS cap, low-speed pedal regime, break drop) and
+        -- routine early climb acting) was never logged; IAS gates two
+        -- branches (VRS cap, low-speed pedal regime) and
         -- every debug pass had to infer it from ground speed.
         tostring(l.dbg_terrain_routine_binding), tostring(l.measured_ias_kmh),
-        tostring(l.dbg_break_hold_w), tostring(l.dbg_u_c_hold), tostring(l.dbg_s_turn),
-        tostring(l.dbg_s_h), tostring(l.dbg_one_way),
         tostring(l.dbg_stick_ff_rate), tostring(l.dbg_pedal_speed_ff), tostring(l.dbg_w_yaw),
         tostring(l.dbg_vff_target), tostring(l.dbg_u_c_vff), tostring(l.dbg_vff_gate),
         tostring(l.dbg_h_m), tostring(l.terrain_binding), tostring(l.dbg_n_meas),
@@ -5622,9 +5249,35 @@ local function apply_desired_changes_to_law(measured_true_deg)
             goal.ias_kmh = desired.ias_kmh
         end
     end
-    if changed then
-        fc_law = law_apply_goal(fc_law, goal, fc_limits, flight_profile.ACTIVE)
+    if not changed then
+        return
     end
+    -- A break (the one goal with a turn rate) brings a height and a speed
+    -- goal of its own (`law_break_goal`). They are written to the desired
+    -- state on the same frame, so "speed up", "descend 30" and a park/unpark
+    -- step from what he flies, and their stamps are taken as applied here, so
+    -- the next frame does not apply them again.
+    if goal.turn_rate_deg_s ~= nil then
+        local full = law_break_goal(fc_law, goal, fc_limits, flight_profile.ACTIVE)
+        local added_alt = goal.alt_m == nil and full.alt_m ~= nil
+        local added_spd = goal.ias_kmh == nil and full.ias_kmh ~= nil
+        goal = full
+        if added_alt or added_spd then
+            safe_call(function()
+                flight_desired.write_internal({
+                    alt_m = added_alt and full.alt_m or nil,
+                    alt_ref = added_alt and full.alt_ref or nil,
+                    ias_kmh = added_spd and full.ias_kmh or nil,
+                })
+            end)
+            local written = safe_call(flight_desired.get)
+            if type(written) == "table" then
+                if added_alt then fc_applied_stamp_alt = written.stamp_alt end
+                if added_spd then fc_applied_stamp_spd = written.stamp_spd end
+            end
+        end
+    end
+    fc_law = law_apply_goal(fc_law, goal, fc_limits, flight_profile.ACTIVE)
 end
 
 -- The take seed (Decision 24/32, Q4, section 2's handover table) --
@@ -6173,8 +5826,7 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         -- rate_deg_s`/`turn_style`) has no field of its own on `law_
         -- init_at_take`'s seed -- layered on top via an ordinary `law_
         -- apply_goal` call, the same mechanism a live break command
-        -- uses, so the rate override/break-entry-height/pedal-bias
-        -- bookkeeping it sets up is identical either way.
+        -- uses, so the rate override it sets up is identical either way.
         if fc_take_origin == "unpark" and type(desired_at_take) == "table"
             and desired_at_take.turn_rate_deg_s ~= nil
             and desired_at_take.turn_style ~= "normal"
@@ -6190,7 +5842,7 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         -- now so the very next frame's `apply_desired_changes_to_law`
         -- does not immediately re-apply the thing it was just seeded
         -- with (it would be a no-op in value, but would also clobber
-        -- the just-seeded rate-override/break bookkeeping above).
+        -- the just-seeded rate override above).
         if type(desired_at_take) == "table" then
             fc_applied_stamp_hdg = desired_at_take.stamp_hdg
             fc_applied_stamp_alt = desired_at_take.stamp_alt
@@ -6858,6 +6510,7 @@ end
 -- so luajit can test them").
 M.law_init_at_take = law_init_at_take
 M.law_apply_goal = law_apply_goal
+M.law_break_goal = law_break_goal
 M.law_update = law_update
 M.law_outputs = law_outputs
 M.law_turn_rate_at_bank = law_turn_rate_at_bank
