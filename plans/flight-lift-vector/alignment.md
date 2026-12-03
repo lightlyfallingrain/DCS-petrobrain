@@ -3485,3 +3485,69 @@ the inside.
 Q1 (nose bound, −15° at 200 and above or −25° everywhere): *"1 - A"*, −15° at 200 and above. Q2 (30° eased bank at
 every speed as a first cut, judged at 150 and 200 on Card B): *"2 - ok"*. U57's edge, 1–2 s into the roll-out:
 *"3 - ok"*. The concerns are settled; the plan carries the changes.
+
+## Plan check — 2026-12-03 — "Stage 2 (a) amended", U60/U61
+
+**Verdict:** ALIGNED
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
+game; the Mi-24P, its controls and its flight law are simulated. Branch `fix/bl-b150-fast-break`,
+merged to `157fd1ed` for this check. Checked against GC (Goal check — 2026-12-03 — BL-B150, FB1–FB15)
+and the earlier plan check's own table (U55 above is not reopened here). Inputs beyond `plan.md`:
+`implementation-bl-b150-s2.md` ("Where the plan was wrong", items 1–6), the 2026-11-30 sortie
+feedback ("initial pitch up is too strong", line 368 — the remark U56 was answered against), and
+`.claude/agent-memory/implementer/feedback_clamped_p_error_is_not_a_rate_limit.md`.
+
+Scope: Stage 2 was built (all-flight nose-up-rate bound, U56 "yes") before its own replay against
+the flown traces showed the premise wrong (silent-in-passed-flights was false; "6 °/s asked" ≈
+2–2.5 °/s flown). "Stage 2 (a) amended" is the design fix: the bound is now weighted by Stage 1's
+own `stick_lead` (near-zero outside a lever raise) with a release while the nose falls, and reopens
+U56 as **U60** rather than silently revising it — unlike the U55 case this project's own memory
+already flags (`project_bl_b150_decided_question_silently_revised.md`), this reopening names the
+old decision, keeps its text "for the record," and asks a new, narrower question under a new
+number. U61 is new (which toy-plant fixture a changed unit test keeps).
+
+| expectation | stage | status |
+|---|---|---|
+| FB1 no upset (nose-up rate bound at the raise) | Stage 2(a) amended | met — the three upset raises (s15a 178.0/247.7, s14c 132.4) are all raise-linked, so the raise-weighted bound (option 4/5) still cuts 70–80 % of what the built all-flight bound cut there (−0.07/−0.13/−0.08 vs −0.10/−0.18/−0.12) |
+| FB1 (guard, rank 1) | Stage 2(b), unchanged | met — plan states (b) "stands as built"; the amendment only widens when (a)'s stick clause can light, never earlier, so the guard's own thresholds (10/13 °/s, −0.5/−0.8 stick) are untouched |
+| FB12 every lever change countered, all flight | Stage 1, unchanged; Stage 2(a) only reads `stick_lead` | met — Co-moving fields note `stick_lead` "gains readers, not writers"; no new write site |
+| FB6 bank-then-lever correction, "a few degrees of nose at most" | 3.4, 3.7 via Stage 2(a) | met — both cite Stage 2(a) unchanged for the rank-2 ease and the post-floor return; amendment text revises only the figure (6 °/s asked, not 6 °/s achieved), not the mechanism cited |
+| U56's second half (deceleration from 200+ starting "a little gentler") | reopened as U60 | open, correctly tracked — U60 is a new, numbered, ranked decision with a recommendation and a named test (Card A row A1) that will confirm or reopen it, not a silent drop |
+| sortie-12 "initial pitch up too strong" (the remark U56 was originally answered against) | U60 option A (recommended) leaves it unaddressed outside a raise; option B restores a trimmed version | disclosed, not hidden — the plan's own "why" for option A says so in the same breath it recommends it, and names Card A's unflown A1 row as the check |
+
+### Findings
+
+1. **U60 and U61 are each fairly put, with one asymmetry worth naming.** Lens: consent /
+   traceability.
+   - U60: premise is now correct (both of U56's wrong statements are named and corrected: the
+     bound's real-world incidence rate, and the asked-vs-achieved rate gap). Options A/B/C span
+     the real space (none outside a raise / a mild all-flight ceiling layered on top / the built
+     all-flight bound), each stated in terms a pilot reads directly (when a slow-down starts, how
+     much later, what row it would re-touch). Grounded in `implementation-bl-b150-s2.md` findings
+     1–2 and the measured-ratio table in "Stage 2 (a) amended".
+   - U61: premise and options are clear, but the question is not a cockpit-behaviour question at
+     all — it is which toy-plant coupling one regression test keeps, with zero path to anything
+     the pilot would see. Root `CLAUDE.md`'s escalation rules ("pick one and proceed" for a local,
+     reversible, non-product-affecting choice) would normally settle this without the user. Not a
+     plan-alignment defect — U61 does not misrepresent anything or touch an FB — but it is a
+     decision that did not need the pilot's domain knowledge to answer, unlike U60.
+   - Suggests: answer U61 as recommended without further discussion; U60 is the one worth the
+     user's attention, and the plan already frames it that way (it is listed first, with the
+     longer rationale).
+2. **The amendment correctly avoids the U55 shape it has a standing memory entry for.** Lens:
+   consent.
+   - In the prior plan check, U55 was silently revised from a remark made in a different exchange
+     about a different thing (speed-seeking, not nose depth) — logged in
+     `project_bl_b150_decided_question_silently_revised.md`. Here, U56's premise is found wrong by
+     the implementer's own replay (not inferred from an unrelated remark), and the plan reopens it
+     under a fresh number (U60) with the old decision kept "for the record" rather than quietly
+     overwriting U56's text. No action needed; recorded so the earlier memory does not read as a
+     standing pattern that repeated.
+
+### Questions for the user
+
+None beyond the plan's own U60 and U61, which are correctly posed. If the user wants to answer them
+now rather than waiting for Card A's A1 row, option A (U60) and "yes" (U61) are this check's own
+reading of the better default, matching the plan's recommendation.
+
