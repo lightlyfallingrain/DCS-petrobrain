@@ -8756,9 +8756,9 @@ recommendation, and none repeats a question the notes already answer.
   (0.55 today), unchanged at 230 and below, off value = today's size, judged on B1.
 
 **Open since the Stage 2 build (2026-12-03): U60.** U61 is answered. U60 is not answered in words; the user
-reported *"Normal flight after Stage 1 PASSES"* (2026-12-03). The amendment is built with A's value
-(`nose_up_rate_free_deg_s` 30), which keeps normal flight as flown; B is that one number (16), so the
-answer can change it without a rebuild.
+reported *"Normal flight after Stage 1 PASSES"* (2026-12-03). The amendment is **not built**: the
+build was stopped on the user's word (*"hold, don't build yet"*), and the whole of Stages 2-6 is under
+question (explore notes, "Step back").
 
 - **U60: Outside a lever raise, should the stick be limited in how fast it brings the nose up at
   200 km/h and above?** U56 said yes, but on wrong figures: the limit as built makes a slow-down

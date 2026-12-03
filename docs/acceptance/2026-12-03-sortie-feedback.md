@@ -121,3 +121,15 @@ has, in order: speed 150, turns of 30 degrees, altitude 200, speed 100, speed 50
 altitude 300, altitude 100, speed 200, one "break turn right". No flight trace has come back, so it is not confirmed
 from a log that the deployed Lua was Stage 1 (a Stage 1 trace has `stick_lead=`). Not in the log: a direct
 250 to 150 or 150 to 250 (A1), a hover, a left break, climb and speed together.
+
+## Step back, verbatim (2026-12-03)
+
+> hold, don't build yet
+
+> Let's take a step back.
+>
+> We have the flight law.
+> We have rules that guard against exceeding the aircraft limitations.
+> We have rules that guard against flying into terrain.
+>
+> I'm not sure we need more rules. The behaviour should come from the physics and the flight control law. A break is not really a different rule set, it's just a faster turn with acceleration when needed.

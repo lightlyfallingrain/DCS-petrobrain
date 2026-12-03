@@ -1115,6 +1115,20 @@ re-measures it?
 
 > Yes. Ok to merge
 
+### Step back (user, verbatim, 2026-12-03; the Stage 2 (a) amendment build is stopped)
+
+> hold, don't build yet
+
+> Let's take a step back.
+>
+> We have the flight law.
+> We have rules that guard against exceeding the aircraft limitations.
+> We have rules that guard against flying into terrain.
+>
+> I'm not sure we need more rules. The behaviour should come from the physics and the flight control law. A break is not really a different rule set, it's just a faster turn with acceleration when needed.
+
+Open: explored with the user, not decided. Nothing in Stages 2-6 is built further until it is.
+
 ### For the plan to answer
 
 - The size of the cyclic correction against speed, and how bank/turn and climb/descent enter it, from
