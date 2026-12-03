@@ -899,7 +899,26 @@ Main-loop assumption, not asked: a break entered below 100 m AGL is the ordinary
 at the height he has (no climb to 100 m first), as the earlier "no height to spare" answer says; the
 50 m floor still protects it.
 
+### After the diagnosis (user, verbatim, 2026-12-03)
+
+Asked: (1) after a big speed loss at full collective, height or speed first (fix shape G); (2) fly a
+hand-flown probe at 250 km/h and above.
+
+> 1 - a big speed loss is a symptom of too much pitch up, or high G in a turn. Neither should happen in a turn where the aim is to maintain speed. This question is fix for situation that should not happen in the first place.
+> 2 - later, yes
+
+What this settles:
+- **Shape G is dropped.** No height-or-speed-first rule for the recovery. The existing speed loop is
+  left as it is.
+- **In its place, a requirement on the fix:** a break meant to keep its speed has no large nose-up and
+  no high G, so it has no big speed loss. A build that loses a lot of speed in a break has failed at
+  the cause. The numbers for "large", "high" and "big" are not set.
+- **The probe is flown later.** The plan does not wait; the size of the stick lead at 250 km/h and
+  above is a stated first cut until then.
+
 ### For the plan to answer
 
+- Bounds for speed kept, nose-up and G in a break, each with its source (the user's hand-flown breaks
+  are the reference).
 - Whether the terrain-ahead samples cover the curved path of a break.
 - Where the gentle height limit starts to act, so it is not a wall at 100 or 150 m.
