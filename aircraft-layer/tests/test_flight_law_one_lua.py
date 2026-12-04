@@ -1196,3 +1196,57 @@ def test_u_a_roll_in_passes_its_bank_by_less_than_3_deg(v_kmh: int, bank: int) -
     assert isinstance(bank_max, float) and bank_max < bank + 3.0, res
     assert isinstance(c_rate, float) and c_rate <= 0.4 + 1e-9, res
     assert isinstance(phi_dot, float) and phi_dot <= 20.0 + 1e-9, res
+
+
+def test_t_an_asked_nose_change_moves_the_stick_like_the_pilot() -> None:
+    """(t), on an ideal pitch axis at 1 g (no lag, the stick's effect exactly the cell, the
+    stick's 1.5 /s bound kept): a 10 deg nose change asked through the law's own wanted turning
+    moves the stick 0.10 to 0.20 at its most, over 0.5 s or more, never faster than 0.66 /s
+    (plan 1.12, derived: about 0.14 over about 0.75 s, fastest 0.54 /s; his own 0.1 to 0.2
+    movements take 0.84 s at 0.39 /s median, 0.66 /s at the 90th percentile)."""
+    out = _run(
+        """
+local gp = L.cyclic_cells(200.0, 1.0, CFG)
+local dt = 0.038
+local theta, q, s = 0.0, 0.0, 0.0
+local want = { theta_dot = 0.0, phi_dot = 0.0 }
+local s_max, rate_max, t_above = 0.0, 0.0, 0.0
+for i = 1, 200 do
+    local w = L.wanted_turning(want, 10.0, 0.0, 0.0, { theta = theta, phi = 0.0, q = q, p = 0.0 }, dt, CFG)
+    want = { theta_dot = w.theta_dot, phi_dot = w.phi_dot }
+    local target = w.q_dot / gp
+    local s_new = math.max(s - CFG.stick_rate_max * dt, math.min(s + CFG.stick_rate_max * dt, target))
+    rate_max = math.max(rate_max, math.abs(s_new - s) / dt)
+    s = s_new
+    s_max = math.max(s_max, math.abs(s))
+    if math.abs(s) > 0.02 then t_above = t_above + dt end
+    q = q + gp * s * dt
+    theta = theta + q * dt
+end
+print(show(s_max), show(rate_max), show(t_above), show(theta))
+"""
+    )
+    s_max, rate_max, t_above, theta = _nums(out)
+    assert 0.10 <= s_max <= 0.20
+    assert rate_max <= 0.66
+    assert t_above >= 0.5
+    assert theta == pytest.approx(10.0, abs=0.5)
+
+
+def test_t_an_unasked_nose_rate_moves_the_stick_at_once() -> None:
+    """(t): a 1 deg/s nose rate nobody asked for moves the stick within two steps: a correction
+    is small and quick, nothing shapes it."""
+    out = _run(
+        """
+local st = take()
+local moved_at = nil
+for i = 1, 2 do
+    st = L.update(st, 0.038, measured_at({ q_deg_s = 1.0, theta_dot_deg_s = 0.0 }), LIMITS, P)
+    if moved_at == nil and math.abs(st.cmd.s - COMMAND.pitch) > 1e-4 then moved_at = i end
+end
+print(show(moved_at), show(st.cmd.s - COMMAND.pitch))
+"""
+    )
+    moved_at, delta = _nums(out)
+    assert moved_at <= 2
+    assert delta < 0.0  # forward, against the nose-up rate

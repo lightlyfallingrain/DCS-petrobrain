@@ -3,36 +3,48 @@
 Petrobrain is a hobby add-on for the DCS World flight-simulation video game; the traces read here
 are logs of the simulated Mi-24P that the player's AI copilot flies.
 
-Reads one or more flight traces (`Logs\\aircraft_layer_flight_trace.log`, written while
-`Scripts\\aircraft_layer_flight_debug.flag` is present) and reports, offline and read-only:
+Reads one or more flight traces and reports, offline and read-only. A trace is either the
+module's own text trace (`Logs\\aircraft_layer_flight_trace.log`, written while
+`Scripts\\aircraft_layer_flight_debug.flag` is present; `label=value` lines) or a debug flight's
+JSON lines (`trace.jsonl`; rows with `"kind": "trace"` or no `kind` at all):
 
 - **timing**: the estimator step, the DCS frame time and the frame rate (`fdt=`, `nfr=`), the
   Stage 0 card's "frame rate known";
-- **written steps** (`sa=`/`sa_axis=`/`sa_off=`, the written-step aid): for each step, the delay
-  from the written step to the cockpit (`ck_*`) and to the acceleration that follows (`qd`/`pd`/
-  `rd`/`au_lift`), and the step's measured effect beside the effect matrix's cell at that speed
-  and load -- the card's go criteria, "effect within 0.7 to 1.5 of the matrix" and "total delay
-  under 0.2 s";
+- **written steps**, from the written-step aid (`sa_axis`/`sa_off`) or the debug API
+  (`dbg_axis`/`dbg_off`): for each step, the delay from the written step to the cockpit (`ck_*`)
+  and to the acceleration that follows (`qd`/`pd`/`rd`/`au_lift`), and the step's measured
+  effect beside the effect matrix's cell at that speed, load, bank and nose -- the card's go
+  criteria, "effect within 0.7 to 1.5 of the matrix" and "total delay under 0.2 s". A debug API
+  step is dated from the row where the written command (`out_*`) changes: `dbg_off` shows one row
+  earlier (plan section 6, amendment 3);
 - **movements by size** (`--movements`): each control's movements in the run definition of the
-  architect's `stickpace.py`, to read beside the pilot's table in plan section 1.12.
-
-Stage 0 has no new law, so nothing here runs one: stepping `flight_law_one.update` over each
-logged step, beside what was flown, is the tool's Stage 1 part.
+  architect's `stickpace.py`, to read beside the pilot's table in plan section 1.12;
+- **the one law, one step ahead** (`--law`): `flight_law_one.update` stepped over every logged
+  step at or above `min_take_ias_kmh`, in a Lua interpreter, with the estimator's added signals
+  computed from the trace by `flight_signals.lua` (plan section 6, "Whole-sortie replay"). Per
+  control, the movement it would ask beside what was flown; control left, the pace, the line that
+  bounds the collective, and any hand-back. One step ahead only: the logged aircraft did not fly
+  what the law asks, so this is not a simulation.
 
 Not part of the test suite's inputs: the logs are not in the repository. Standard library only,
-like the rest of `aircraft-layer`.
+like the rest of `aircraft-layer`; `--law` needs `luajit` (or `lua5.1`/`lua`) on `PATH`.
 
-    python tools/replay_one_law.py TRACE [TRACE ...] [--movements]
+    python tools/replay_one_law.py TRACE [TRACE ...] [--movements] [--law]
 """
 
 from __future__ import annotations
 
 import argparse
 import itertools
+import json
 import math
 import re
+import shutil
 import statistics
+import subprocess
 import sys
+import tempfile
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,9 +53,11 @@ Record = dict[str, float | str | None]
 
 _TOKEN = re.compile(r"(\S+?)=(\S*)")
 
-#: Effect matrix, plan section 1.7 (amendment 1), per 1.0 of control. Duplicated here until
-#: Stage 1 puts the law's own values in `flight_profile.lua`'s `one_law` block; this tool cannot
-#: read Lua, so the two must be kept equal by hand then.
+_PETROBRAIN_DIR = Path(__file__).resolve().parent.parent / "dcs-export" / "Petrobrain"
+
+#: Effect matrix, plan section 1.7 (amendment 1) with the lift cell of 1.13, per 1.0 of control.
+#: The law's own values are in `flight_profile.lua`'s `one_law` block; this tool reads no Lua for
+#: its step report, so `tests/test_replay_one_law_tool.py` holds the two equal.
 _A_P, _B_P = 29.0, 30.0  # pitch: hub part, lift part per g, deg/s^2
 _A_R, _B_R = 60.0, 92.0  # roll
 _K_V = (
@@ -55,7 +69,10 @@ _K_V = (
     (275.0, 0.89),
 )
 _PEDAL = ((50.0, -47.0), (100.0, -31.0), (150.0, -27.0), (200.0, -18.0), (250.0, -21.0))
-_LIFT = 5.5  # collective to lift, m/s^2
+_LIFT = (
+    6.5  # collective to upward acceleration, m/s^2, level; times cos(bank) * cos(nose)
+)
+_LIFT_COS_MIN = 0.5
 _LOAD_BOUND = (0.5, 2.0)  # g, as the law bounds it before a cell
 
 #: Per stepped axis: the cockpit field (command domain) and the response field.
@@ -83,8 +100,28 @@ def _value(text: str) -> float | str | None:
     return number if math.isfinite(number) else None
 
 
+def _json_value(value: object) -> float | str | None:
+    if value is None or isinstance(value, bool):
+        return None if value is None else str(value).lower()
+    if isinstance(value, int | float):
+        number = float(value)
+        return number if math.isfinite(number) else None
+    if isinstance(value, str):
+        return _value(value)
+    return None
+
+
 def parse_line(line: str) -> Record | None:
-    """One trace line as `{label: value}`; numbers as floats, `nil` and non-finite as None."""
+    """One trace line as `{label: value}`; numbers as floats, `nil` and non-finite as None. A
+    JSON line is a trace row when its `kind` is `trace` or absent (flight 2's `trace.jsonl`)."""
+    if line.startswith("{"):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            return None
+        if not isinstance(row, dict) or row.get("kind", "trace") != "trace":
+            return None
+        return {str(k): _json_value(v) for k, v in row.items() if k != "kind"}
     if not line.startswith("t="):
         return None
     return {label: _value(text) for label, text in _TOKEN.findall(line)}
@@ -178,9 +215,15 @@ def _interp(table: Sequence[tuple[float, float]], x: float) -> float:
     return table[-1][1]
 
 
-def matrix_cell(axis: str, ias_kmh: float, load_g: float | None) -> float | None:
-    """The matrix's main cell for `axis` at this speed and load (plan 1.7, amendment 1); None for
-    a cyclic cell without a load."""
+def matrix_cell(
+    axis: str,
+    ias_kmh: float,
+    load_g: float | None,
+    bank_deg: float = 0.0,
+    nose_deg: float = 0.0,
+) -> float | None:
+    """The matrix's main cell for `axis` at this speed and load (plan 1.7, amendment 1), the lift
+    cell at this bank and nose (1.13); None for a cyclic cell without a load."""
     if axis in ("pitch", "roll"):
         if load_g is None:
             return None
@@ -191,7 +234,8 @@ def matrix_cell(axis: str, ias_kmh: float, load_g: float | None) -> float | None
     if axis == "pedals":
         return _interp(_PEDAL, ias_kmh)
     if axis == "collective":
-        return _LIFT
+        cosines = math.cos(math.radians(bank_deg)) * math.cos(math.radians(nose_deg))
+        return _LIFT * max(cosines, _LIFT_COS_MIN)
     raise ValueError(f"unknown axis {axis!r}")
 
 
@@ -203,19 +247,47 @@ class StepEvent:
     size: float
 
 
+#: Where a written step is announced: the written-step aid, then the debug API. `True` when the
+#: step is dated from the row where the written command changes, not the announcing row.
+_STEP_SOURCES = (("sa_axis", "sa_off", False), ("dbg_axis", "dbg_off", True))
+
+#: How many rows after the announcing row the written command is looked for (the debug API's
+#: step shows one row early).
+_WRITE_SEARCH_ROWS = 3
+
+
+def _write_row(records: Sequence[Record], i: int, axis: str) -> int:
+    """The first row from `i` on where the written command of `axis` (`out_<axis>`) changes;
+    the next row when none does within `_WRITE_SEARCH_ROWS`."""
+    label = "out_" + axis
+    before = num(records[i - 1], label) if i > 0 else None
+    for k in range(i, min(i + _WRITE_SEARCH_ROWS + 1, len(records))):
+        value = num(records[k], label)
+        if value is not None and before is not None and value != before:
+            return k
+    return min(i + 1, len(records) - 1)
+
+
 def step_events(records: Sequence[Record]) -> list[StepEvent]:
-    """Each written step, at its first trace line with a step on."""
+    """Each written step, at its first trace line with a step on; a debug API step at the row
+    where its written command changes."""
     events = []
-    previous: tuple[object, object] = (None, None)
-    for i, record in enumerate(records):
-        axis, size = record.get("sa_axis"), num(record, "sa_off")
-        current = (axis, size)
-        stepping = isinstance(axis, str) and axis in _AXIS_FIELDS and size is not None
-        if stepping and current != previous:
-            t = num(record, "t")
-            assert t is not None and isinstance(axis, str) and size is not None
-            events.append(StepEvent(i, t, axis, size))
-        previous = current
+    for axis_label, off_label, by_write in _STEP_SOURCES:
+        previous: tuple[object, object] = (None, None)
+        for i, record in enumerate(records):
+            axis, size = record.get(axis_label), num(record, off_label)
+            current = (axis, size)
+            stepping = (
+                isinstance(axis, str) and axis in _AXIS_FIELDS and size is not None
+            )
+            if stepping and current != previous:
+                assert isinstance(axis, str) and size is not None
+                k = _write_row(records, i, axis) if by_write else i
+                t = num(records[k], "t")
+                assert t is not None
+                events.append(StepEvent(k, t, axis, size))
+            previous = current
+    events.sort(key=lambda event: event.t)
     return events
 
 
@@ -297,7 +369,13 @@ def measure_step(records: Sequence[Record], event: StepEvent) -> StepResult:
         d_ctl = ctl - ctl_base
         if abs(d_ctl) >= 0.25 * abs(event.size):
             effect = (resp - resp_base) / d_ctl
-    cell = matrix_cell(event.axis, ias_kmh, load) if ias_kmh is not None else None
+    bank = _mean(records, "bank", t0 - _BASELINE_S, t0 + 0.01) or 0.0
+    nose = _mean(records, "pitch", t0 - _BASELINE_S, t0 + 0.01) or 0.0
+    cell = (
+        matrix_cell(event.axis, ias_kmh, load, bank, nose)
+        if ias_kmh is not None
+        else None
+    )
     return StepResult(event, ias_kmh, load, cockpit_delay, response_delay, effect, cell)
 
 
@@ -387,7 +465,327 @@ def _ms(seconds: float | None) -> float | None:
     return None if seconds is None else seconds * 1000.0
 
 
-def report(records: Sequence[Record], with_movements: bool) -> list[str]:
+# ---------------------------------------------------------------------------------------------
+# The one law, one step ahead (`--law`)
+# ---------------------------------------------------------------------------------------------
+
+#: Fields sent to the Lua replay per row, in this order; `n` when missing.
+_LAW_FIELDS = (
+    "t",
+    "pitch",
+    "bank",
+    "psi",
+    "v_n",
+    "v_e",
+    "m_ias",
+    "ias",
+    "vg",
+    "m_tas",
+    "vec_u",
+    "v_u",
+    "m_agl",
+    "h_m",
+    "m_alt",
+    "qb",
+    "pb",
+    "rb",
+    "thetadot",
+    "phidot",
+    "psidot",
+    "a_f",
+    "a_r",
+    "a_u",
+    "phi_bar",
+    "ball",
+    "au_y",
+    "aoa",
+    "rot42",
+    "eng40",
+    "eng41",
+    "ck_p",
+    "ck_r",
+    "ck_c",
+    "ck_y",
+    "seat_p",
+    "seat_r",
+    "seat_c",
+    "seat_y",
+)
+
+#: Seat cockpit args (pitch, roll, collective, pedals) and the command-domain sign of each
+#: (`flight_control.lua`'s `SEAT_ARGS` and `SIGN`).
+_SEAT_ARGS = {
+    "pilot": ("a1100", "a1101", "a1102", "a1103"),
+    "operator": ("a1110", "a1111", "a1112", "a1113"),
+}
+_SEAT_SIGN = (1.0, 1.0, -1.0, -1.0)
+_OUT_LABELS = ("out_pitch", "out_roll", "out_collective", "out_pedals")
+
+_LAW_DRIVER = r"""
+local dir = arg[1]
+local P = dofile(dir .. "/flight_profile.lua").PROFILES["Mi-24P"]
+local L = dofile(dir .. "/flight_law_one.lua")
+local S = dofile(dir .. "/flight_signals.lua")
+local CFG = P.one_law
+local LIMITS = {
+    takeover_level_bank_deg = 5.0, floor_agl_m = 50.0, max_ias_kmh = 280.0,
+    max_turn_bank_deg = 20.0, speed_band_frac = 0.10, alt_band_frac = 0.10,
+    alt_band_min_m = 10.0, heading_band_deg = 5.0, rotor_rpm_floor_pct = 85.0,
+    retreating_blade_stall_ias_kmh = 335.0, vrs_ias_threshold_kmh = 50.0,
+    vrs_max_descent_mps = 4.0, vrs_tight_ias_kmh = 25.0, vrs_tight_max_descent_mps = 2.0,
+}
+local NAMES = {}
+for name in string.gmatch(arg[2], "[^,]+") do NAMES[#NAMES + 1] = name end
+local function finite(v) return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge end
+local function fmt(v) return finite(v) and string.format("%.5f", v) or "n" end
+local sig = S.new()
+local last_t, rows = nil, 0
+local carry, prev_m, prev_cmd = nil, nil, nil
+local CARRIED = { "pace", "slack", "x_c", "exp_hist", "exp_overlay", "want", "omega_star", "hb_yaw_s" }
+for line in io.lines() do
+    local r, i = {}, 0
+    for tok in string.gmatch(line, "%S+") do
+        i = i + 1
+        r[NAMES[i]] = (tok ~= "n") and tonumber(tok) or nil
+    end
+    local t = r.t
+    if last_t ~= nil and (t < last_t or t - last_t > 1.0) then
+        sig, rows, carry, prev_m = S.new(), 0, nil, nil
+    end
+    local dt = last_t and (t - last_t) or nil
+    last_t = t
+    rows = rows + 1
+    local th, ph = r.pitch, r.bank
+    local q, p, rr = r.qb, r.pb, r.rb
+    if q == nil and r.thetadot and r.phidot and r.psidot and th and ph then
+        local ct, st, cp, sp = math.cos(math.rad(th)), math.sin(math.rad(th)), math.cos(math.rad(ph)), math.sin(math.rad(ph))
+        q = r.thetadot * cp + r.psidot * sp * ct
+        p = r.phidot - r.psidot * st
+        rr = r.psidot * cp * ct - r.thetadot * sp
+    end
+    local eng = nil
+    if r.eng40 and r.eng41 then eng = math.min(r.eng40, r.eng41) * 110.0 end
+    local raw = {
+        ang_ok = q ~= nil and p ~= nil and rr ~= nil, q_deg_s = q, p_deg_s = p, r_deg_s = rr,
+        vec_u = r.vec_u or r.v_u, accel_units_y = r.au_y, aoa = r.aoa,
+        rotor_rpm_pct = r.rot42 and r.rot42 * 110.0, rotor_rpm_valid = r.rot42 ~= nil,
+        engine_rpm_pct = eng, engine_rpm_valid = eng ~= nil,
+        ctl_pitch = r.ck_p or r.seat_p, ctl_roll = r.ck_r or r.seat_r,
+        ctl_collective = r.ck_c or r.seat_c, ctl_pedals = r.ck_y or r.seat_y,
+    }
+    S.sample(sig, t, raw, CFG)
+    local ias = r.m_ias or (r.ias and r.ias / 3.6) or r.vg
+    local psi = r.psi
+    if psi == nil and r.v_n and r.v_e then psi = math.deg(math.atan2(r.v_e, r.v_n)) % 360.0 end
+    local m = {
+        pitch_deg = th, bank_deg = ph, psi_deg = psi, ias_mps = ias, v_t_mps = r.m_tas or ias,
+        w_mps = r.vec_u or r.v_u, h_m = r.m_agl or r.h_m, asl_m = r.m_alt, asl_valid = r.m_alt ~= nil,
+        ias_valid = ias ~= nil, bank_valid = ph ~= nil, q_deg_s = q, p_deg_s = p, r_deg_s = rr,
+        a_f = r.a_f, a_r = r.a_r, a_u = r.a_u, theta_dot_deg_s = r.thetadot, phi_dot_deg_s = r.phidot,
+        psi_dot_deg_s = r.psidot, phi_bar = r.phi_bar or ph, ball = r.ball, sig = sig,
+    }
+    -- One step ahead: each step is a take on the previous row (references and goals at what
+    -- was flown, the command at the cockpit), carrying the law's slow state (pace, slack, the
+    -- lagged collective and the expected stick, the wanted rates, the yaw-rate count), then one
+    -- update on this row. So the movement asked is the law's answer to the flown state, not to
+    -- goals of its own that the logged aircraft never had.
+    local fast = ias ~= nil and ias * 3.6 >= CFG.min_take_ias_kmh
+    local ctl = sig.ctl or {}
+    local ready = rows > 12 and ctl.pitch and ctl.roll and ctl.collective and ctl.pedals and th and ph
+    if fast and ready and prev_m ~= nil and dt ~= nil and dt > 0 then
+        local st = L.init_at_take(prev_m, LIMITS, prev_cmd, nil, P)
+        if carry ~= nil then
+            for _, k in ipairs(CARRIED) do st[k] = carry[k] end
+        end
+        st = L.update(st, dt, m, LIMITS, P)
+        carry = st
+        local c = st.cmd
+        print(string.format("%.3f %s %s %s %s %s %s %s %s %s %s %s %s %s",
+            t, fmt(st.left), fmt(st.pace), tostring(st.lim_reason), fmt(st.up_rate),
+            tostring(st.handback_reason or "-"), fmt(c.s), fmt(c.l), fmt(c.c), fmt(c.d),
+            fmt(ctl.pitch), fmt(ctl.roll), fmt(ctl.collective and -ctl.collective),
+            fmt(ctl.pedals and -ctl.pedals)))
+    elseif not fast then
+        carry = nil
+    end
+    if ready then
+        prev_m = {}
+        for k, v in pairs(m) do prev_m[k] = v end
+        prev_cmd = { pitch = ctl.pitch, roll = ctl.roll, collective = -ctl.collective, pedals = ctl.pedals }
+    else
+        prev_m = nil
+    end
+end
+"""
+
+
+def _lua_executable() -> str | None:
+    for tool in ("luajit", "lua5.1", "lua"):
+        found = shutil.which(tool)
+        if found:
+            return found
+    return None
+
+
+def _flown_seat(session: Sequence[Record]) -> str:
+    """The seat whose cockpit args match the written command best (`out_*`); the pilot's when
+    nothing was written."""
+    best, best_err = "pilot", math.inf
+    for seat, labels in _SEAT_ARGS.items():
+        errs = []
+        for record in session:
+            for label, sign, out in zip(labels, _SEAT_SIGN, _OUT_LABELS, strict=True):
+                arg_v, out_v = num(record, label), num(record, out)
+                if arg_v is not None and out_v is not None:
+                    errs.append(abs(sign * arg_v - out_v))
+        if errs and statistics.fmean(errs) < best_err:
+            best, best_err = seat, statistics.fmean(errs)
+    return best
+
+
+def _law_rows(session: Sequence[Record]) -> list[str]:
+    seat = _SEAT_ARGS[_flown_seat(session)]
+    out = []
+    for record in session:
+        values: list[str] = []
+        for name in _LAW_FIELDS:
+            if name.startswith("seat_"):
+                k = ("seat_p", "seat_r", "seat_c", "seat_y").index(name)
+                v = num(record, seat[k])
+                v = None if v is None else _SEAT_SIGN[k] * v
+            else:
+                v = num(record, name)
+            values.append("n" if v is None else repr(v))
+        out.append(" ".join(values))
+    return out
+
+
+@dataclass(frozen=True)
+class LawStep:
+    t: float
+    left: float | None
+    pace: float | None
+    limit: str
+    handback: str | None
+    cmd: tuple[float | None, ...]
+    cockpit: tuple[float | None, ...]
+
+
+def _opt(token: str) -> float | None:
+    return None if token == "n" else float(token)
+
+
+def run_law(session: Sequence[Record]) -> list[LawStep]:
+    """Steps `flight_law_one.update` over one session in a Lua interpreter (see the module
+    docstring); empty without one."""
+    exe = _lua_executable()
+    if exe is None:
+        raise RuntimeError("no Lua interpreter on PATH (luajit, lua5.1 or lua)")
+    driver_dir = _PETROBRAIN_DIR.as_posix()
+    # The driver runs from a temporary file so that its `io.lines()` reads the rows from stdin.
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".lua", delete=False, encoding="utf-8"
+    ) as handle:
+        handle.write(_LAW_DRIVER)
+        script = handle.name
+    try:
+        proc = subprocess.run(
+            [exe, script, driver_dir, ",".join(_LAW_FIELDS)],
+            input="\n".join(_law_rows(session)) + "\n",
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    finally:
+        Path(script).unlink(missing_ok=True)
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip())
+    steps = []
+    for line in proc.stdout.splitlines():
+        tok = line.split()
+        steps.append(
+            LawStep(
+                t=float(tok[0]),
+                left=_opt(tok[1]),
+                pace=_opt(tok[2]),
+                limit=tok[3],
+                handback=None if tok[5] == "-" else tok[5],
+                cmd=tuple(_opt(x) for x in tok[6:10]),
+                cockpit=tuple(_opt(x) for x in tok[10:14]),
+            )
+        )
+    return steps
+
+
+def law_report(steps: Sequence[LawStep]) -> list[str]:
+    """The one law's replay over one session, in a few lines."""
+    if not steps:
+        return [
+            "one law: no step at or above min_take_ias_kmh with the signals present"
+        ]
+    lines = [f"one law, one step ahead: {len(steps)} steps"]
+    lefts = [s.left for s in steps if s.left is not None]
+    if lefts:
+        lines.append(
+            f"control left: min {min(lefts):.2f}; under 0.6 {_share(lefts, 0.6):.2f} %,"
+            f" under 0.4 {_share(lefts, 0.4):.2f} %"
+        )
+    paces = [s.pace for s in steps if s.pace is not None]
+    if paces:
+        lines.append(
+            f"pace: min {min(paces):.2f}; under 1 {_share(paces, 0.999):.2f} %"
+        )
+    limits = Counter(s.limit for s in steps)
+    lines.append(
+        "collective bounded by: "
+        + ", ".join(
+            f"{name} {100.0 * count / len(steps):.1f} %"
+            for name, count in limits.most_common()
+        )
+    )
+    for name, k in (("stick", 0), ("roll stick", 1), ("collective", 2), ("pedals", 3)):
+        asked = [
+            abs(c - u)
+            for s in steps
+            if (c := s.cmd[k]) is not None and (u := s.cockpit[k]) is not None
+        ]
+        flown = [
+            abs(b - a)
+            for prev, cur in itertools.pairwise(steps)
+            if (a := prev.cockpit[k]) is not None and (b := cur.cockpit[k]) is not None
+        ]
+        if asked and flown:
+            ask50, ask99 = _percentiles(asked, (0.5, 0.99))
+            fl50, fl99 = _percentiles(flown, (0.5, 0.99))
+            lines.append(
+                f"{name}: asked beyond the cockpit median {ask50:.4f}, 99th {ask99:.4f};"
+                f" flown per step median {fl50:.4f}, 99th {fl99:.4f}"
+            )
+    episodes: list[tuple[float, float, Counter[str]]] = []
+    for s in steps:
+        if s.handback is None:
+            continue
+        if episodes and s.t - episodes[-1][1] <= 1.0:
+            first, _, reasons = episodes[-1]
+            reasons[s.handback] += 1
+            episodes[-1] = (first, s.t, reasons)
+        else:
+            episodes.append((s.t, s.t, Counter([s.handback])))
+    for first, last, reasons in episodes:
+        lines.append(
+            f"hand-back from t {first:.2f} to {last:.2f} s: "
+            + ", ".join(reason for reason, _ in reasons.most_common())
+        )
+    return lines
+
+
+def _share(values: Sequence[float], below: float) -> float:
+    return 100.0 * sum(1 for v in values if v < below) / len(values)
+
+
+def report(
+    records: Sequence[Record], with_movements: bool, with_law: bool = False
+) -> list[str]:
     lines = []
     for k, session in enumerate(sessions(records), start=1):
         t_first, t_last = num(session[0], "t"), num(session[-1], "t")
@@ -427,6 +825,15 @@ def report(records: Sequence[Record], with_movements: bool) -> list[str]:
                 moves = movements(session, label)
                 lines.append(f"{name} ({label}): {len(moves)} movements")
                 lines.extend(movement_table(moves))
+        if with_law:
+            steps = run_law(session)
+            lines.extend(law_report(steps))
+            if with_movements:
+                for k, name in ((0, "stick"), (1, "roll stick"), (3, "pedals")):
+                    series: list[Record] = [{"t": s.t, "cmd": s.cmd[k]} for s in steps]
+                    moves = movements(series, "cmd")
+                    lines.append(f"one law's {name}: {len(moves)} movements")
+                    lines.extend(movement_table(moves))
     return lines
 
 
@@ -436,12 +843,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--movements", action="store_true", help="movements by size, per control"
     )
+    parser.add_argument(
+        "--law",
+        action="store_true",
+        help="step the one law over the trace, one step ahead (needs luajit or lua)",
+    )
     args = parser.parse_args(argv)
     for path in args.traces:
         with path.open(encoding="utf-8", errors="replace") as handle:
             records = parse_trace(handle)
         print(f"# {path} ({len(records)} trace lines)")
-        for line in report(records, args.movements):
+        for line in report(records, args.movements, args.law):
             print(line)
     return 0
 

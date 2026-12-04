@@ -9,6 +9,10 @@ The tool lives outside `src/` (a development tool, plan section 6), so it is loa
 from __future__ import annotations
 
 import importlib.util
+import json
+import math
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -108,8 +112,146 @@ def test_matrix_cells_follow_speed_and_bound_the_load() -> None:
     assert tool.matrix_cell("roll", 200.0, 5.0) == pytest.approx(60.0 + 92.0 * 2.0)
     assert tool.matrix_cell("roll", 200.0, -1.0) == pytest.approx(60.0 + 92.0 * 0.5)
     assert tool.matrix_cell("pedals", 175.0, None) == pytest.approx(-22.5)
-    assert tool.matrix_cell("collective", 200.0, None) == pytest.approx(5.5)
+    # The lift cell of plan 1.13 (Stage 1): 6.5 level, times cos(bank) * cos(nose), not under half.
+    assert tool.matrix_cell("collective", 200.0, None) == pytest.approx(6.5)
+    assert tool.matrix_cell("collective", 200.0, None, 40.0, 0.0) == pytest.approx(
+        6.5 * math.cos(math.radians(40.0))
+    )
+    assert tool.matrix_cell("collective", 200.0, None, 80.0, 30.0) == pytest.approx(
+        3.25
+    )
     assert tool.matrix_cell("pitch", 200.0, None) is None
+
+
+def test_the_matrix_equals_the_laws_profile() -> None:
+    """The tool's copy of the matrix is the one law's `one_law` block, held equal here because
+    the tool reads no Lua for its step report."""
+    exe = next(
+        (f for t in ("luajit", "lua5.5", "lua5.1", "lua") if (f := shutil.which(t))),
+        None,
+    )
+    if exe is None:
+        pytest.skip("no Lua interpreter on PATH")
+    profile = _TOOL.parent.parent / "dcs-export" / "Petrobrain" / "flight_profile.lua"
+    script = (
+        f'local c = dofile("{profile.as_posix()}").PROFILES["Mi-24P"].one_law\n'
+        "print(c.a_p, c.b_p, c.a_r, c.b_r, c.lift_cell, c.lift_cos_min, c.load_min_g, c.load_max_g)\n"
+        "for _, kv in ipairs(c.k_v_table) do print(kv[1], kv[2]) end\n"
+    )
+    out = subprocess.run(
+        [exe, "-e", script], capture_output=True, text=True, check=True
+    ).stdout.split()
+    values = [float(v) for v in out]
+    assert values[:8] == [
+        tool._A_P,
+        tool._B_P,
+        tool._A_R,
+        tool._B_R,
+        tool._LIFT,
+        tool._LIFT_COS_MIN,
+        *tool._LOAD_BOUND,
+    ]
+    assert [tuple(values[8 + 2 * i : 10 + 2 * i]) for i in range(6)] == list(tool._K_V)
+
+
+def _json_trace(kind: str | None) -> list[str]:
+    """The synthetic trace as a debug flight's JSON lines, the step coming through the debug API
+    (`dbg_axis`/`dbg_off`), which shows one row before the written command (`out_pitch`)."""
+    n = int(10.0 * _HZ)
+    written = [_STEP if _STEP_T <= i / _HZ < _STEP_T + 1.0 else 0.0 for i in range(n)]
+    cockpit = [
+        0.1 + (written[i - _COCKPIT_LAG] if i >= _COCKPIT_LAG else 0.0)
+        for i in range(n)
+    ]
+    lines = [json.dumps({"kind": "ack", "t": 0.0, "seq": 1})]
+    for i in range(n):
+        announced = written[i + 1] if i + 1 < n else 0.0
+        row: dict[str, object] = {
+            "t": i / _HZ,
+            "mode": "active",
+            "m_ias": 200.0 / 3.6,
+            "n_hat": 1.0,
+            "bank": 0.0,
+            "pitch": 0.0,
+            "out_pitch": 0.1 + written[i],
+            "ck_p": cockpit[i],
+            "qd": _EFFECT * (cockpit[i - _RESPONSE_LAG] - 0.1)
+            if i >= _RESPONSE_LAG
+            else 0.0,
+            "dbg_axis": "pitch" if announced else None,
+            "dbg_off": announced if announced else None,
+        }
+        if kind is not None:
+            row["kind"] = kind
+        lines.append(json.dumps(row))
+    return lines
+
+
+@pytest.mark.parametrize("kind", ["trace", None])
+def test_a_debug_api_step_in_a_json_trace_is_dated_from_the_written_command(
+    kind: str | None,
+) -> None:
+    """(x), amendment 3: the tool reads a debug flight's JSON lines, with or without a `kind`
+    field (flight 2's rows have none; other kinds are skipped), finds the debug API's steps, and
+    dates each from the row where the written command changes, one row after `dbg_off`."""
+    records = tool.parse_trace(_json_trace(kind))
+    assert len(records) == int(10.0 * _HZ)
+    events = tool.step_events(records)
+    assert [(e.axis, e.size) for e in events] == [("pitch", _STEP)]
+    assert events[0].t == pytest.approx(_STEP_T, abs=0.1 / _HZ)
+    result = tool.measure_step(records, events[0])
+    assert result.cockpit_delay_s == pytest.approx(_COCKPIT_LAG / _HZ, abs=0.5 / _HZ)
+    assert result.effect == pytest.approx(_EFFECT, rel=0.15)
+
+
+def test_the_one_law_replays_a_trace_one_step_ahead() -> None:
+    """Plan section 6, "Whole-sortie replay": the one law stepped over a steady synthetic trace
+    asks no movement, reads control left, and never hands back."""
+    if tool._lua_executable() is None:
+        pytest.skip("no Lua interpreter on PATH")
+    rows: list[tool.Record] = []
+    for i in range(200):
+        rows.append(
+            {
+                "t": i / 26.0,
+                "pitch": -2.3,
+                "bank": 0.0,
+                "psi": 10.0,
+                "m_ias": 200.0 / 3.6,
+                "m_tas": 200.0 / 3.6,
+                "vec_u": 0.0,
+                "m_agl": 500.0,
+                "m_alt": 600.0,
+                "qb": 0.0,
+                "pb": 0.0,
+                "rb": 0.0,
+                "thetadot": 0.0,
+                "phidot": 0.0,
+                "psidot": 0.0,
+                "a_f": 0.0,
+                "a_r": 0.0,
+                "a_u": 0.0,
+                "ball": 0.03,
+                "au_y": 1.0,
+                "aoa": -2.3,
+                "rot42": 95.0 / 110.0,
+                "eng40": 92.0 / 110.0,
+                "eng41": 93.0 / 110.0,
+                "ck_p": 0.05,
+                "ck_r": -0.02,
+                "ck_c": -0.4,
+                "ck_y": 0.1,
+            }
+        )
+    steps = tool.run_law(rows)
+    assert len(steps) > 150
+    assert all(s.handback is None for s in steps)
+    assert all(s.left is not None and s.left > 0.8 for s in steps)
+    for s in steps:
+        for c, u in zip(s.cmd, s.cockpit, strict=True):
+            assert c is not None and u is not None and abs(c - u) < 1e-6
+    report = tool.law_report(steps)
+    assert report[0].startswith("one law, one step ahead:")
 
 
 def test_movements_follow_the_stickpace_run_definition() -> None:
