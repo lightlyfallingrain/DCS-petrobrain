@@ -12,6 +12,9 @@ Every number is marked **measured** (this flight), **plan** (`plan.md`) or **fir
 
 **Go to build Stage 1. Not yet go to fly it: one short flight is still owed.**
 
+*(Later the same day: that flight was flown. The complete verdict is in "Flight 2" at the end of this file:
+**Stage 0 is a go on every criterion.** The table and diagram below are the verdict as it stood after flight 1.)*
+
 | Go criterion (plan, section 7) | Result | Verdict |
 |---|---|---|
 | Written-step effect within 0.7 to 1.5 of the matrix, at 1 g | Stick 0.78 to 1.09, roll stick 0.83 to 1.00, collective 1.11 to 1.48 (three methods, table 1). **Pedals 1.3 to 2.4** | **In** for the three controls the law solves at speed. **Out** for pedals, which the law does not solve on yaw acceleration before Stage 7 |
@@ -375,3 +378,311 @@ Scripts (git-ignored): `body-layer/logs/telemetry-analysis-scripts/stage0/` — 
 `steps.py` (table 1 A, tables 2 and 3), `plan_pipeline.py` (table 1 B and the other cells), `fit_steps.py`
 (table 1 C, lags), `lagscan.py` (lag alignment), `load_term.py` (1c), `coll_steps.py` (items 2 and 3), `rpm.py`
 (item 4), `upsets.py` (item 5), `peek.py` (prints a slice).
+
+---
+
+# Flight 2 (2026-12-04): the open half, and three things flight 1 left unanswered
+
+DCS World video game add-on; the simulated Mi-24P. Analysis only, no law code changed. Flight:
+`docs/acceptance/2026-12-04-bl-b154-stage0-flight2.md` (today's law flying, items of section 6 above flown through
+the debug API). Trace: `docs/acceptance/logs-2026-12-04/bl-b154-stage0-flight2/trace.jsonl` in the repo root
+(19,492 steps, 0 to 747 s). Signs and marks as above: **measured** is this flight unless it says flight 1.
+Only each movement and its hold are measured. The debug hold's hand-back is not.
+
+## F2 verdict
+
+**Stage 0 is a go. Every criterion is in. Stage 1's card may be flown once Stage 1 is built and its bench gate
+(toy test (o)) passes.**
+
+| Go criterion (plan, section 7) | Flight 1 | Flight 2 | Verdict |
+|---|---|---|---|
+| Written-step effect within 0.7 to 1.5 of the matrix, at 1 g | Stick 0.78 to 1.09, roll stick 0.83 to 1.00, collective 1.11 to 1.48 | | **In** |
+| The same at 1.4 g | not flown | Stick **0.83 to 1.24**, roll stick **0.69 to 1.06** (four of five readings 0.80 to 1.06), at 1.37 to 1.43 g (table F1) | **In.** The load term is supported on written steps |
+| Total delay under 0.2 s | 0.12 to 0.19 s | 0.11 to 0.19 s; the stick again the longest, 0.19 s by the tool's rule | **In**, thin for the stick |
+| Frame rate known | 26.3 steps per second, frame 6 to 7 ms | 26.1 steps per second, frame 6 ms, longest step 65 ms | **Known** |
+| Pedals | 1.3 to 2.4 of the table | 1.6 to 2.2 | **Out**, as before. Not solved on yaw acceleration before Stage 7 |
+
+```mermaid
+flowchart LR
+  A["1 g: in<br/>flight 1"] --> G["Stage 0: go"]
+  B["1.4 g: in<br/>stick 0.83 to 1.24<br/>roll 0.69 to 1.06"] --> G
+  C["Delay 0.11 to 0.19 s<br/>26 steps per second"] --> G
+  G --> S1["Build Stage 1"]
+  S1 --> T["Bench gate: toy test (o)<br/>three pitch-ups first (U74)"]
+  T --> K["Fly Stage 1's card"]
+  P["Pedal effect 2 x the table"] -.-> S7["Stage 7's own flight"]
+```
+
+The four answers, in one line each:
+
+1. **1.4 g: in.** The stick turns the nose 28 to 50 % harder at 1.4 g than at 1 g (**plan**: 21 %). The load term stays.
+2. **A forward stick that goes in with the raise holds the nose at 275 km/h.** 0.33 of stick per 1.0 of collective
+   kept the nose within 0.9° for 3.8 s. The same raise with the stick held reached +47 °/s (flight 1). What it
+   needed was 0.34 to 0.40 per 1.0 (**plan**, first cut after flight 1: 0.35).
+3. **While sinking 5.5 m/s the same raise puts the nose down, and only while the collective moves.** After the
+   movement the nose rate stays where it is, although the angle of attack changes by 5°. So the angle of attack
+   decides the sign of what a raise does. It is not a force of its own afterwards.
+4. **The engine factor's level is right, and it works.** From 78 % engine RPM the same raise costs 2.4 to 3 times
+   more rotor RPM than from 88 %. At half the pace (0.2 /s, the plan's starting pace) the rotor falls no faster
+   than with the engines up. No number is changed.
+
+## F1. Written steps in a steady turn at 1.4 g (item 1)
+
+Eight steps of ±0.05 for 1 s, 167 to 209 s. Left turn, bank 42° to 45°, **1.33 to 1.45 g**, 142 to 152 km/h,
+500 m AGL, lift 0.62 to 0.84, rotor 94.9 to 95.6 %. Today's law flying underneath. All **measured**; matrix values
+**plan** (1.7).
+
+**Table F1: effect per 1.0 of control at 1.4 g.** The same three readings as table 1. (C) here is flight 1's own
+(C): the fit of the boxed acceleration on the cockpit position over each pulse, lag scanned, no damping term.
+
+| Control | Load | Matrix with the load term (plan) | Fixed 1 g cell (plan) | A: tool, two steps | B: plan pipeline | C: pulse fit, two steps | Ratio to the matrix with load (A / B / C) | In 0.7 to 1.5? |
+|---|---|---|---|---|---|---|---|---|
+| Stick, °/s² | 1.40, 1.43 g | 72.8, 73.6 | 60.4 | 69.3, 60.8 | 80.9 | 79.2, 91.0 | 0.95, 0.83 / 1.11 / 1.09, 1.24 | yes |
+| Roll stick, °/s² | 1.37, 1.41 g | 186, 189 | 152 | 151.5, 160.9 | 199.2 | 148.6, 130.9 | 0.81, 0.85 / 1.06 / 0.80, **0.69** | yes; one of five at the lower edge |
+| Collective, m/s² | 1.36, 1.40 g | 5.5 | 5.5 | 4.6, 4.5 | 3.9 | 4.1, 2.6 | 0.83, 0.81 / 0.72 / 0.75, **0.47** | see below |
+| Pedals, °/s² | 1.38 g | 27 | 27 | 58.4, 44.6 | 58.9 | 54.8, 51.9 | 2.15, 1.63 / 2.16 / 2.0, 1.9 | **no**, as at 1 g |
+
+**Does the load term show on written steps? Yes.** Same method, 1 g (flight 1, 150 km/h) against 1.4 g:
+
+| | A: tool | B: plan pipeline | C: pulse fit | The plan's load term predicts |
+|---|---|---|---|---|
+| Stick | 50.9 to 65.1 °/s²: **+28 %** | 53.8 to 80.9: **+50 %** | 64.0 to 85.1: **+33 %** | 60.4 to 73.2: +21 % |
+| Roll stick | 132 to 156 °/s²: **+18 %** | 151 to 199: **+32 %** | 136 to 140: +3 % | 152 to 188: +24 % |
+
+- **The stick's load term is supported, and is if anything larger than the plan's.** +34 to +65 °/s² per g by
+  method, against `b_p` 30 (**plan**). `b_p` and `b_r` stay. The plan's fallback ("if written movements do not
+  show it, `b_p` and `b_r` go to zero") is closed: they show it.
+- **Flight 1's contrary stand-in (1c) is withdrawn.** It read −23 per g from hand-back jolts and pitch-ups, and
+  said itself that it was contaminated. Clean steps in a steady turn give the opposite sign.
+- **Against the fixed 1 g cell the stick would read 1.01 to 1.51.** So without the load term the stick is at the
+  top edge of the window at 1.4 g. With it, 0.83 to 1.24.
+- **The collective's lift effect is smaller in the turn because the lift vector is banked.** 6.3 m/s² per 1.0 at
+  1 g (flight 1, 150 km/h) times the cosine of 43.6° is 4.6 m/s². Measured: 4.5 and 4.6 (A). So the cell itself
+  has not changed. The matrix's lift row is upward acceleration in the world, and the plan's 5.5 has no bank in it.
+  One (C) reading, 2.6, is outside the window; A and B are in. **Proposal:** the lift cell becomes
+  `6.5 * cos(bank) * cos(nose)` (6.5 **first cut**, flight 1; the cosines are geometry). At 40° of bank in a
+  break that is 0.77 of the level value.
+- **One more reading of the stick, as a risk, not as a verdict.** A fit *with* the airframe's damping in it gives
+  the stick 110 to 117 °/s² per 1.0 at 1.4 g with damping −1.2 to −1.6 per second, against 72 with −0.8 per second
+  at 1 g by the same fit (R² 0.97 to 0.99). That is 1.5 to 1.6 of the matrix at 1.4 g, and 1.2 at 1 g. The law has
+  no damping term: it compares the acceleration it measures 0.1 to 0.2 s later, which is what A and B read. But
+  the first instant of a stick movement may be this much stronger than the cell. The bench gate takes it as a
+  case (toy test (o): the true effect 1.6 times the assumed).
+
+**Other cells at 1.4 g (B, measured, per 1.0; the plan's value after it):** stick to roll −7 °/s² (**plan** −20);
+roll stick to nose +10 °/s² (**plan** −4); pedal right to roll −48 °/s² (**plan** 45 the other way: agrees);
+collective up to yaw −23 °/s² (**plan** −8; flight 1 at 1 g −15); **collective up to nose +9.5 °/s² in the first
+0.19 s** (**plan** 0 in the solve; flight 1 at 1 g +3.3 to +3.9). The last one is the high-collective theme again:
+the collective stood at 0.64 to 0.72 under 1.4 g.
+
+**Pedal with the collective.** Torque over pedal effect here is 0.39 (150 km/h, 1.4 g). Flight 1: 0.29 at
+150 km/h and 0.37 at 250 km/h, both at 1 g. **Plan** `rho_d`: 0.28 and 0.23.
+
+**Table F2: delay at 1.4 g.** All **measured**.
+
+| Control | Written to cockpit: lag time constant | Cockpit to acceleration | Total to half effect (fit) | Total by the tool's rule |
+|---|---|---|---|---|
+| Stick | 0.08 s | 0.09 to 0.10 s | 0.15 s | **0.19 s** |
+| Roll stick | 0.08 to 0.09 s | 0.06 s | 0.12 s | 0.15 to 0.16 s |
+| Collective | 0.10 to 0.12 s | 0.01 to 0.03 s | 0.09 s | 0.12 to 0.15 s |
+| Pedals | 0.23 to 0.24 s | not resolved | 0.16 s | 0.11 s |
+
+Lag alignment: the stick's cockpit-to-acceleration delay is 0.09 to 0.10 s here (2 to 3 steps of 0.038 s), the
+roll stick's 0.06 s (1 to 2 steps). **Plan**: 2 steps and 0. So the roll row's 0 is again not confirmed.
+
+**Timing (measured, whole flight):** law step median 38 ms, 95th percentile 40 ms, longest 65 ms: 26.1 steps per
+second. Frame 6 ms (median), longest 46 ms. 6.0 frames per law step.
+
+## F2. Raise of 0.3 at 275 km/h with the stick going forward with it (items 2 and 2b)
+
+Level at 273 km/h, 700 m AGL, 0.99 to 1.00 g, angle of attack −6.7° and −7.0°, rotor 94.6 %. Collective up 0.30,
+stick forward 0.10 over the same time, then all four controls held. All **measured**.
+
+| Run | Lift | Stick forward | Nose acceleration | Pitch rate after 1 / 2 / 3 s | Nose after 1 / 2 / 3 s | Angle of attack | Load |
+|---|---|---|---|---|---|---|---|
+| Flight 1, stick held (653.8 s) | 0.62 to 0.92 over 0.25 s | none | +6.9 °/s² at 0.62 s | +4.1 / +7.3 / +15.9 °/s | +17.8° at 3 s | −7° to +50° | to 2.16 g |
+| 2: over 0.25 s, held 2.8 s (319.1 s) | 0.56 to 0.86 | 0.101 (0.33 per 1.0) | −2.0 °/s² at 0.32 s, then +1.3 at 0.74 s | 0.0 / +0.5 / (+0.6 at 2.5 s) | −0.3° / +0.1° / (+0.4° at 2.5 s) | −7.1° to −7.7° | 1.04 to 1.11 g |
+| 2b: over 0.75 s, held 3.8 s (698.7 s) | 0.58 to 0.88 | 0.101 (0.34 per 1.0) | −1.0 °/s² at 0.38 s, then +1.1 at 1.22 s | −0.4 / +0.4 / +0.6 °/s | −0.1° / +0.2° / +0.9° | −7.1° to −7.9° | 1.05 to 1.10 g |
+
+**"Does a prompt stick hold a raise at 275 km/h?" Yes.** The collective ended at 0.86 to 0.88, where flight 1
+diverged. With the stick going in, the angle of attack never moved more than 1° and the divergence never began.
+
+**What stick holds it (applied stick, corrected by the nose acceleration that was left over, per 1.0 of raise):**
+
+| Time after the raise began | Run 2 | Run 2b |
+|---|---|---|
+| 0.2 to 0.7 s | 0.31 | 0.29 (the collective is still moving) |
+| 0.7 to 1.2 s | 0.40 | 0.38 |
+| 1.2 to 2.0 s | 0.36 | 0.39 |
+| 2.0 s to the end | 0.34 | 0.35 |
+
+- **`rho_s` at 275 km/h: 0.37 per 1.0** (**measured**, middle of 0.34 to 0.40; flight 1's first cut was 0.35 to 0.4).
+  The run's own 0.33 was a little short, not "slightly much": the nose was creeping up at +0.6 °/s at the end of
+  both runs. (The first reading in the flight notes saw the −4.3 °/s of 2b; that is after the hold ended.)
+- **The stick must not lead the collective.** With stick and collective moving together the nose first dipped
+  (−2.0 and −1.0 °/s², −0.5 °/s of pitch rate at 0.3 to 0.4 s) and only then got the nose-up it was there to
+  meet. That is the plan's `tau_c` (0.25 s, **first cut**), seen: the nose answers the collective 0.3 to 0.4 s
+  late, so the expected stick is timed to that. `tau_c` stands.
+- **The plan's state factor would have given 0.28 to 0.29, about a fifth short.** Its `alpha_level` table has
+  −8.8° at 273 km/h; this aircraft flew level there at −6.7° to −7.0°. The table is 2° too low at every speed in
+  this mission:
+
+  | Speed | 150 km/h | 200 km/h | 250 km/h | 275 km/h |
+  |---|---|---|---|---|
+  | `alpha_level`, **plan** (reference flights) | −2.5° | −4.5° | −6.5° | −8.8° (−9.5° at 280) |
+  | Level flight, **measured** (flights 1 and 2) | 0° to −1.4° | −2.1° to −2.5° | −4.4° to −4.7° | −6.6° to −7.1° |
+
+  A fifth of the expected stick is 0.02 of stick for a raise of 0.3, about 1 °/s² of nose: the measured correction
+  takes that out in a step or two. So it is a size to correct, not a danger. **Proposal:** the table takes this
+  mission's values (−0.7° / −2.3° / −4.5° / −6.9°). The level angle of attack moves with weight and load-out; the
+  cards are flown in the same mission.
+- **Yaw:** the raise turned the nose left by 1.5 °/s at 1 s with the pedals held, fading to 0.4 to 0.6 °/s. Small.
+- **Rotor:** 94.6 % to 92.8 % in 3 s (−1.8 %, 6 % per 1.0), ending at 0.88. As flight 1 (6.6 % per 1.0 ending at 0.92).
+
+## F3. Raise of 0.3 while sinking 5.5 m/s at 250 km/h, stick held (item 3)
+
+252 km/h, 650 m AGL, sinking 5.5 m/s, nose −2.7°, **angle of attack +1.5°** (the speed vector comes from below
+the nose), 0.98 g. Lift −0.15 to +0.15 over 0.25 s, all controls held 3.3 s. All **measured**.
+
+| Time after the raise began | 0.2 s | 0.4 s | 0.6 s | 1.0 s | 2.0 s | 3.0 s |
+|---|---|---|---|---|---|---|
+| Nose acceleration | −1.7 °/s² | **−3.0 °/s²** | −0.9 °/s² | −0.4 °/s² | −0.1 °/s² | −0.2 °/s² |
+| Pitch rate (change) | −0.3 °/s | −0.9 °/s | −1.1 °/s | −1.3 °/s | −1.3 °/s | −1.5 °/s |
+| Angle of attack | +1.5° | +1.2° | +0.7° | −0.3° | −2.1° | −3.2° |
+| Load | 1.00 g | 1.13 g | 1.19 g | 1.15 g | 1.03 g | 0.95 g |
+
+```mermaid
+flowchart LR
+  subgraph L["From level, angle of attack -4.5 deg (flight 1)"]
+    L1["Raise 0.3"] --> L2["Nose UP<br/>+3.3 deg/s2 at 0.7 s<br/>and it keeps building"]
+  end
+  subgraph S["Sinking, angle of attack +1.5 deg (flight 2)"]
+    S1["Raise 0.3"] --> S2["Nose DOWN<br/>-3.0 deg/s2 at 0.4 s<br/>only while the collective moves"]
+    S2 --> S3["Then nothing more:<br/>the rate stays, the angle of attack<br/>changes 5 deg, no push either way"]
+  end
+```
+
+What it says about the angle-of-attack part:
+
+- **The sign of a raise's nose effect follows the angle of attack, as the plan's 1.7a has it.** Speed vector from
+  above the nose: nose up. From below: nose down. The plan's table row "raise while sinking: less, to none, to a
+  little aft" is the right row.
+- **It is a kick with the movement, not a force that stays.** The nose-down came in the 0.4 s the lift was
+  changing (load 0.98 to 1.19 g). After that the nose rate held −1.3 to −1.5 °/s for 2.5 s while the angle of
+  attack went from +0.7° to −3.4°. With the controls still, the airframe's own part there is **−0.05 °/s² per
+  degree** (R² 0.13): nothing. So `M_air * (alpha_h − alpha_hat)` stays out, for the third time: stable at low
+  collective in a lowering (flight 1), neutral here at lift +0.15, divergent at 0.9 (flight 1).
+- **The sign turns earlier than the plan has it.** The plan's `alpha_0` is +2° (**first cut**): at +1.5° it expects
+  almost nothing (0.02 forward per 1.0). Measured: 0.14 **aft** per 1.0 in the first 0.7 s, then none. That is
+  about half the level amount, the other way. One run puts the turn-round between −0.5° and +0.9°.
+  **Proposal:** the turn-round at about 0° at 250 km/h (**first cut**; the 294 events of 1.0 put it between −1°
+  and +3°). The plan's amendment 3 writes it as 4.5° above the level angle of attack of each speed
+  (`alpha_span`), because a fixed 0° beside the measured level table would divide by 0.7° at 150 km/h.
+- **The miss is small either way.** 0.14 per 1.0 is 0.04 of stick for this raise, 2 °/s² for half a second. The
+  measured correction handles it. This is tuning of the expectation, not a gap in the law.
+- **No divergence.** The collective ended at +0.15. Nothing here speaks to a raise while sinking that ends above
+  0.85 (the sortie 15 state). That stays what the bench gate and the expected stick are for.
+
+## F4. The engine factor (item 4)
+
+200 to 210 km/h, sinking 9 to 11 m/s at the raise. Lift −0.65 to +0.35 (1.0 raised), then held 2 s. All **measured**.
+
+| Run | Engines at the raise | Pace | Rotor at the raise | Rotor lowest in the raise and hold | Drop | Fastest fall | Engines pass 83.5 % / 86 % / 90 % | Engines' fastest rise |
+|---|---|---|---|---|---|---|---|---|
+| 4a (469.4 s) | **78.4 %** | 0.4 /s | 97.7 % | 93.6 %, **still falling 1.0 %/s** at the end | 4.2 % and more | **−1.47 %/s** at 3.4 s | 1.3 / 1.7 / 2.9 s | 6.3 %/s |
+| 4b (542.2 s) | **78.5 %** | 0.2 /s | 97.7 % | 95.2 %, still falling 0.3 %/s | 2.5 % | **−0.59 %/s** at 5.9 s | 1.5 / 1.9 / 3.4 s | 6.3 %/s |
+| 4c (610.6 s) | **88.2 %** | 0.4 /s | 96.7 % | 95.0 % at 4.2 s, then rising | 1.7 % | **−0.78 %/s** at 3.3 s | above from the start / 1.5 s | 2.0 %/s |
+
+```mermaid
+flowchart TD
+  A["Same raise, 1.0 at 0.4 per second"] --> B["Engines at 88 %<br/>rotor falls 1.7 %<br/>0.78 % per second at worst"]
+  A --> C["Engines at 78 %<br/>rotor falls 4.2 % and more<br/>1.47 % per second at worst"]
+  D["Engines at 78 %, half the pace<br/>0.2 per second"] --> E["rotor falls 2.5 %<br/>0.59 % per second at worst"]
+  C --> F["2.4 to 3 times the cost by depth<br/>1.9 times by fall rate"]
+  E --> G["At half the pace the rotor falls<br/>no faster than with the engines up"]
+```
+
+**Sizes.**
+
+| Constant | Plan's first value | What flight 2 says | Proposal |
+|---|---|---|---|
+| `f_max` | 2 (user: *"use 0.2/s as starting value"*) | The same raise costs **2.4 to 3 times** more rotor RPM by depth and **1.9 times** by fall rate from 78 % than from 88 %. At 0.2 /s (factor 2) the fall rate is 0.59 %/s, under the 0.78 %/s of the engines-up raise at 0.4 /s. That is exactly what the factor is defined to do (1.12: "the rotor RPM is expected to fall no faster than it would with the engines up") | **Keep 2.** Confirmed at 78 % |
+| `eng_ref` | 86 % | Cannot be told from 88 %: 4c started at 88.2 % and is the base case. No raise was begun between 80 % and 88 % | **Keep 86 %**; not sized closer |
+| `eng_span` | 2.5 % (factor 2 at 83.5 % and below) | The engines leave the factor's range early, whatever the pace: past 83.5 % at 1.3 to 1.5 s and past 86 % at 1.7 to 1.9 s, at **6.3 %/s** behind both the 0.4 /s and the 0.2 /s raise. So the factor shapes the first 1.5 s of a raise from spooled-down engines and frees the rest | **Keep 2.5 %** |
+| `T_rpm` | 1.0 s | In these raises, predicting the rotor 1.0 s ahead from its rate is wrong by 0.14 to 0.34 % (0.35 to 1.0 % with no look-ahead); 0.5 s ahead by 0.05 to 0.12 % | **Keep 1.0 s** |
+| `k_rpm`, `rpm_zero` | 0.4 /s per %, 88 % | Not reached: the rotor was never under 92.8 % in a measured part of this flight | **Keep**; not sized |
+
+- **The plan asked whether the engines spool as fast behind a slower raise. Yes:** 6.3 %/s at both paces
+  (**plan**, 1.12: "not known"). From 78.5 % to 86 % takes 1.7 to 1.9 s (**plan**: about 1.3 s).
+- **The deepest part of the droop comes after the factor has let go.** In 4a the rotor fell fastest at 3.4 s, with
+  the engines at 90 to 91 % and the raise already finished. With the plan's values the factor is 1 there. What
+  watches that part is the rotor line's own 1 s look-ahead, not the engine factor.
+- **Wider values were replayed and are not proposed.** Reaching to 90 % (`eng_ref` 90 %, `eng_span` 4 %) or 92 %
+  (6 %) would cover that later part. But in the eight passed sorties the engines sit under 90 % for 5 to 24 % of
+  mode-1 time and under 92 % for 14 to 59 %: such a line is under the full pace for 8 to 28 % (90 %) or 16 to 61 %
+  (92 %) of the time and withholds up to 0.19 (s12c) and 0.41 (s15a) of collective that was flown. With the plan's
+  values and `f_max` 2: under the pace 0.0 to 21.4 %, withholding 0.12 in s12c and 0.02 in s15a, nothing in five
+  others. (s12b's 0.57 is the rotor line itself, the same with any factor.) And the rotor did not need it: its
+  lowest here was 93.6 %, 5.6 % above the line's zero.
+- **What a 1.0 raise costs in time with the plan's values:** about 3.3 s where 2.5 s was flown (0.70 raised after
+  2.5 s; **inferred**, with the engines spooling as they did). Today's spool rule under the same 0.4 /s pace: 2.5 s.
+- **Not flown: a raise from spooled-down engines to full collective.** These ended at +0.35 by design. The steady
+  rotor RPM at 0.83 to 0.90 is 89.2 to 89.5 % (flight 1), so a full raise ends near the rotor line. Stage 4's card
+  has that case; the rotor line is what is there for it.
+
+## F5. Today's law in the roll-in to the turn (for the record)
+
+Two "turn left" commands at 150 km/h, today's law, no debug hold. **Measured.**
+
+| | Normal settings (88 s) | Slowed for the measurement (148 s) |
+|---|---|---|
+| Settings | `heading_accel_cap_deg_s2` 6, `t_roll` 2 | `heading_accel_cap_deg_s2` 2, `t_roll` 6 |
+| Roll rate at most | **31 °/s** | 12.5 °/s |
+| Bank asked / reached | 49°, then 46° / **56.7°** (10.5° past what was then asked) | 43.4° / 46.3° (3.8° past) |
+| Collective | 0.08 to 0.79 in 3 s, fastest 0.35 /s | 0.05 to 0.81, fastest 0.17 /s |
+| Load, pitch rate, nose | 1.67 g, **+19.9 °/s**, −9.2° | 1.47 g, +10.9 °/s, −7.7° |
+| What happened | stopped by hand at 93 s, on the way to flight 1's upset | steady turn, held 50 s |
+
+- Flight 1's 45° turn upset at 200 km/h began the same way (33 °/s, 57°). So it is the roll-in of today's law,
+  not the speed, and it reproduces at 150 km/h.
+- **For the new law:** its bank rate is at most 20 °/s, building at 25 °/s² (**plan**), between the two columns.
+  Whether that leaves an overshoot is not shown by either. The bench gets a roll-in case and the turn and break
+  cards read the bank overshoot.
+- **For any later measuring flight with today's law:** a steady turn needs the two slowed settings.
+
+## F6. What is still not measured
+
+| Item | Blocks |
+|---|---|
+| The wind leg (flight 1 (e), flight 2 item 5): whether the angle of attack is against the air | Nothing. Cards are flown in calm air until it is |
+| A raise from spooled-down engines to full collective | Nothing before Stage 4's card |
+| A raise while sinking that ends above 0.85 (the sortie 15 state) with the stick countering | Not to be flown on purpose. Bench gate (o) |
+| The pedal's effect, properly | Stage 7's reference flight |
+| A held stick beyond 3.8 s at 275 km/h | Nothing: the law corrects every step |
+
+## F7. The twelve proposed plan changes, as they stand after flight 2
+
+| # | Proposal after flight 1 | After flight 2 |
+|---|---|---|
+| 1 | Stage 0 verdict: 1.4 g open | **Go on every criterion** |
+| 2 | 26.3 steps per second; say constants in seconds | Stands (26.1 in flight 2) |
+| 3 | Stick cells: leave, or scale by 0.9 | **Leave.** 0.83 to 1.24 at 1.4 g, 0.78 to 1.09 at 1 g: scaling down would push the 1.4 g readings up |
+| 4 | Lift cell 6.5 m/s² | **6.5 times the cosines of bank and nose** (F1) |
+| 5 | Pedal table and torque about 2 x | Stands (1.6 to 2.2 at 1.4 g; torque −23 °/s²) |
+| 6 | Roll lag 2 steps, to be tried on the bench | Stands (0.06 s, 1 to 2 steps) |
+| 7 | Stick-position term stays out | Stands |
+| 8 | `M_air` stays out; `d_down` stands; add `rho_s` at 275 km/h | Stands. **`rho_s` 0.37 at 275 km/h; `alpha_level` table from this mission; the turn-round at about 0° at 250 km/h** (F2, F3) |
+| 9 | The instability is a high-collective thing | Stands. New: a stick that goes in with the raise prevents it at 275 km/h and 0.88 collective |
+| 10 | Rotor RPM sizes; engine factor not sized | **Engine factor confirmed at its first values** (F4) |
+| 11 | Replay tool reads the debug API's steps | Stands |
+| 12 | Card (c) at 150 km/h with a slow roll-in | Done; the two settings are recorded (F5) |
+
+New with flight 2: the bench gate takes two more cases (the stick's true effect 1.6 times the assumed; a roll-in
+to 40° of bank), and the load term's fallback is closed.
+
+## Where the flight 2 numbers come from
+
+Scripts (git-ignored), beside flight 1's in `body-layer/logs/telemetry-analysis-scripts/stage0/`: `load2.py`
+(flight 2's trace to arrays, cache `stage0-f2.npz`), `f2_steps.py` (tables F1 and F2), `f2_fitc.py` (the damped
+fit on both flights, like for like), `f2_coll.py` (F2, F3, F4, F5), `f2_factor_replay.py` (the wider engine-factor
+values on the eight sorties; needs `ld.py`, copied from `b154amend2a/`).
