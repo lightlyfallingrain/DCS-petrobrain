@@ -343,3 +343,8 @@ faster exception for ground; U70 no special rule, and the rotor RPM look-ahead t
 > normal/high.
 >
 > Diagrams OK.
+
+## Cyclic pace, verbatim (2026-12-04)
+
+> For cyclic change rate, I cannot give a definitive value. Investigate the logs for how I move the cyclic during normal
+> flight. I typically do many fast and small corrections while larges movemnts are more gradual.
