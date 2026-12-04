@@ -11,6 +11,20 @@ construction sequence `tests/test_synth_live_ollama.py` already uses end
 to end, rather than inventing a second loading convention -- a script,
 not a new subcommand framework, per the plan's own framing.
 
+**`interpret()` is the one pipeline, shared by this CLI and the MI service**
+(`plans/bl15-mission-start/plan-stage2.md` Stage 2: "the pipeline body
+moves into one function both the CLI and the service call ...; no second
+pipeline"). It derives `theatre` from the parsed mission file itself
+(`RawMission.theatre`) rather than taking it as a parameter -- "the
+theatre taken from the .miz and passed to the world-model API (validated
+there)," the same plan section -- so `--theatre` is no longer a CLI flag:
+the theatre a mission declares is a mission fact, not something to also
+hand-type on the command line and risk disagreeing with. A mismatch with
+whatever the world-model API is actually serving (single-theatre mode:
+its own bound theatre; Stage 3's multi-theatre mode: an unbuilt/unknown
+theatre) is a `WorldModelClientError` the caller sees, same as any other
+world-model failure -- not a second check duplicated here.
+
 `--emit-compact PATH` (MI-6, `plans/mi6-runtime-compilation/plan.md`) is
 additive: after `console.run(...)`, if given, the full
 `MissionUnderstanding` is also compiled into the compact
@@ -25,6 +39,8 @@ import argparse
 import dataclasses
 import json
 import sys
+import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from filter.crew_available import filter_crew_available
@@ -39,31 +55,64 @@ from synth.synthesize import synthesize_mission_understanding
 from world_enrich.enrich import enrich_mission, enrich_threat_signals
 from world_enrich.world_model_client import WorldModelClient
 
-_DEFAULT_WORLD_MODEL_URL = "http://127.0.0.1:7792"
+DEFAULT_WORLD_MODEL_URL = "http://127.0.0.1:7792"
+#: Mirrors `synth.ollama_client`'s own (private) `_DEFAULT_BASE_URL` --
+#: duplicated rather than imported so a test (or the MI service, Stage 2)
+#: can override it without reaching into that module's privates; `OllamaClient`
+#: itself is still the single source of truth for what it talks to when
+#: this default is passed through unchanged.
+DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 #: inkling-2-mini replaced qwen3:14b on 2026-12-04 (user: "MI is better off on inkling").
-_DEFAULT_OLLAMA_MODEL = "inkling-2-mini:latest"
+DEFAULT_OLLAMA_MODEL = "inkling-2-mini:latest"
 
 
-def main(argv: list[str] | None = None) -> None:
-    args = _parse_args(argv)
-
-    raw = read_miz(args.miz_path)
+def interpret(
+    miz_path: str | Path,
+    *,
+    world_model_url: str,
+    ollama_model: str,
+    console: PlayerIntentConsole,
+    ollama_url: str = DEFAULT_OLLAMA_URL,
+    stop_event: threading.Event | None = None,
+    on_question_count: Callable[[int], None] | None = None,
+) -> MissionUnderstanding:
+    """MI-1 through MI-5 over one `.miz`, end to end -- parse, filter
+    author-only knowledge, enrich against world-model, build the
+    mechanical `MissionUnderstanding`, synthesize purpose/task/
+    known_threats, then run `console` over whatever questions remain.
+    `stop_event`/`on_question_count` (the MI service's own seams, Stage 2)
+    are forwarded to `console.run` unchanged; the CLI's own call passes
+    neither, so only true EOF can end its console session early
+    (`console.py`'s own docstring)."""
+    raw = read_miz(miz_path)
     crew_available = filter_crew_available(raw)
 
-    world_client = WorldModelClient(base_url=args.world_model_url, theatre=args.theatre)
+    world_client = WorldModelClient(base_url=world_model_url, theatre=raw.theatre)
     enriched = enrich_mission(crew_available, world_client)
     understanding = build_mission_understanding(enriched)
 
     threat_signals = derive_threat_signals(raw)
     enriched_threats = enrich_threat_signals(threat_signals, world_client)
 
-    ollama_client = OllamaClient(model=args.ollama_model)
+    ollama_client = OllamaClient(model=ollama_model, base_url=ollama_url)
     understanding = synthesize_mission_understanding(
         understanding, raw.briefing, enriched_threats, ollama_client
     )
 
+    return console.run(understanding, stop_event, on_question_count)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = _parse_args(argv)
+
     console = PlayerIntentConsole(input_=sys.stdin, output=sys.stdout)
-    understanding = console.run(understanding)
+    understanding = interpret(
+        args.miz_path,
+        world_model_url=args.world_model_url,
+        ollama_model=args.ollama_model,
+        ollama_url=args.ollama_url,
+        console=console,
+    )
 
     json.dump(dataclasses.asdict(understanding), sys.stdout, indent=2)
     sys.stdout.write("\n")
@@ -88,19 +137,19 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("miz_path", help="Path to the .miz mission file")
     parser.add_argument(
-        "--theatre",
-        required=True,
-        help="Theatre name matching the running world-model instance",
-    )
-    parser.add_argument(
         "--world-model-url",
-        default=_DEFAULT_WORLD_MODEL_URL,
-        help=f"world-model API base URL (default: {_DEFAULT_WORLD_MODEL_URL})",
+        default=DEFAULT_WORLD_MODEL_URL,
+        help=f"world-model API base URL (default: {DEFAULT_WORLD_MODEL_URL})",
     )
     parser.add_argument(
         "--ollama-model",
-        default=_DEFAULT_OLLAMA_MODEL,
-        help=f"Ollama model name (default: {_DEFAULT_OLLAMA_MODEL})",
+        default=DEFAULT_OLLAMA_MODEL,
+        help=f"Ollama model name (default: {DEFAULT_OLLAMA_MODEL})",
+    )
+    parser.add_argument(
+        "--ollama-url",
+        default=DEFAULT_OLLAMA_URL,
+        help=f"Ollama daemon base URL (default: {DEFAULT_OLLAMA_URL})",
     )
     parser.add_argument(
         "--emit-compact",

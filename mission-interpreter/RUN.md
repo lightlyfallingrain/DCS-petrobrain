@@ -70,9 +70,12 @@ was built for**; the store cannot tell you.
 cd mission-interpreter
 PYTHONPATH=src .venv/bin/python -m player_intent.main \
   "path/to/Mission.miz" \
-  --theatre Syria \
   --emit-compact out/mission-compact.json
 ```
+
+There is no `--theatre` flag: the theatre is read from the mission file
+itself and passed to the world-model API, which rejects it if it does not
+match what that API is actually serving (BL-15 Stage 2).
 
 What happens:
 

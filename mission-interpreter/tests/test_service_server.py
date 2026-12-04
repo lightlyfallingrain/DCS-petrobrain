@@ -1,0 +1,379 @@
+"""Tests for `service.server.MissionInterpreterServer` (BL-15 Stage 2,
+`plans/bl15-mission-start/plan-stage2.md`) -- the HTTP surface end to end,
+against the fake Ollama/world-model doubles in `conftest.py`. Covers: the
+route-read `PUT`, idempotency, key/bytes mismatch, size cap, the full-run
+`POST`, each failure reason, cancel, finish-without-answers (skip, no
+FACT), and dedupe (two `POST .../full` for the same key never produce a
+second run)."""
+
+from __future__ import annotations
+
+import http.client
+import io
+import json
+import threading
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fixtures.synthetic_mission import write_synthetic_miz
+
+from miz.mission_key import mission_key
+from service.runs import RunManager
+from service.server import MAX_MIZ_BODY_BYTES, MissionInterpreterServer
+from service.store import ReadingStore
+
+
+@pytest.fixture
+def synthetic_miz_bytes(tmp_path: Path) -> bytes:
+    return write_synthetic_miz(tmp_path / "synthetic.miz").read_bytes()
+
+
+@pytest.fixture
+def synthetic_key(synthetic_miz_bytes: bytes) -> str:
+    with io.BytesIO(synthetic_miz_bytes) as buffer:
+        return mission_key(buffer)
+
+
+def _running_server(
+    tmp_path: Path, world_model_url: str, ollama_model: str, ollama_url: str
+) -> Iterator[tuple[str, ReadingStore, RunManager]]:
+    store = ReadingStore(tmp_path / "readings")
+    manager = RunManager(
+        store,
+        world_model_url=world_model_url,
+        ollama_model=ollama_model,
+        ollama_url=ollama_url,
+    )
+    server = MissionInterpreterServer(store, manager, host="127.0.0.1", port=0)
+    with server:
+        # `open()` only binds/listens -- same two-step shape as
+        # `BrainLayerServer`/`WorldModelAPIServer`'s own tests
+        # (`brain-layer/tests/test_server.py`, `world-model/tests/
+        # test_api.py`): `serve_forever()` must run on its own thread for
+        # any request made from this (the test) thread to get a reply.
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        yield f"http://127.0.0.1:{server.port}", store, manager
+
+
+@pytest.fixture
+def running_server(
+    tmp_path: Path, fake_world_model_server: str, fake_ollama_server: str
+) -> Iterator[tuple[str, ReadingStore, RunManager]]:
+    yield from _running_server(
+        tmp_path, fake_world_model_server, "happy-model", fake_ollama_server
+    )
+
+
+def _get(base_url: str, path: str) -> tuple[int, Any]:
+    try:
+        with urllib.request.urlopen(f"{base_url}{path}") as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read())
+
+
+def _put(base_url: str, path: str, data: bytes) -> tuple[int, Any]:
+    request = urllib.request.Request(f"{base_url}{path}", data=data, method="PUT")
+    try:
+        with urllib.request.urlopen(request) as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read())
+
+
+def _post(base_url: str, path: str) -> tuple[int, Any]:
+    request = urllib.request.Request(f"{base_url}{path}", data=b"", method="POST")
+    try:
+        with urllib.request.urlopen(request) as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read())
+
+
+def _wait_for_terminal_state(
+    base_url: str, key: str, *, timeout_s: float = 10.0
+) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        status, body = _get(base_url, f"/readings/{key}")
+        assert status == 200
+        if body["state"] in ("done", "failed", "cancelled"):
+            return body
+        time.sleep(0.05)
+    raise AssertionError(f"state for {key} never reached a terminal state: {body}")
+
+
+def test_health(running_server: tuple[str, ReadingStore, RunManager]) -> None:
+    base_url, _, _ = running_server
+    status, body = _get(base_url, "/health")
+    assert status == 200
+    assert body == {"ok": True}
+
+
+def test_get_unknown_key_is_404(
+    running_server: tuple[str, ReadingStore, RunManager],
+) -> None:
+    base_url, _, _ = running_server
+    status, _ = _get(base_url, f"/readings/{'a' * 64}")
+    assert status == 404
+
+
+def test_get_invalid_key_is_400(
+    running_server: tuple[str, ReadingStore, RunManager],
+) -> None:
+    base_url, _, _ = running_server
+    status, _ = _get(base_url, "/readings/not-hex")
+    assert status == 400
+
+
+def test_put_route_read_then_get_route_ready(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    base_url, store, _ = running_server
+
+    status, body = _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    assert status == 200
+    assert body["start_kind"] == "cold"
+    assert len(body["route"]) == 3
+
+    assert store.has_route(synthetic_key)
+    status, reading_body = _get(base_url, f"/readings/{synthetic_key}")
+    assert status == 200
+    assert reading_body["state"] == "route_ready"
+    assert reading_body["start_kind"] == "cold"
+    assert reading_body["reading"] is None
+    assert reading_body["reason"] is None
+
+
+def test_put_is_idempotent_does_not_reparse(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    base_url, store, _ = running_server
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    first_mtime = (store.miz_path(synthetic_key)).stat().st_mtime_ns
+
+    status, body = _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+
+    assert status == 200
+    assert body["start_kind"] == "cold"
+    assert (store.miz_path(synthetic_key)).stat().st_mtime_ns == first_mtime
+
+
+def test_put_accepts_a_key_that_does_not_match_the_uploaded_bytes_hash(
+    running_server: tuple[str, ReadingStore, RunManager], synthetic_miz_bytes: bytes
+) -> None:
+    """Revised 2026-12-04 (plan: "Amended ... later the same day"): the
+    uploaded bytes are always DCS's re-serialised temp copy, while `key`
+    is a hash over the *original* file's tables (the collector's job,
+    Stage 4) -- the two legitimately never match, even for an unchanged
+    mission, so this is the **expected shape of every normal upload**,
+    not an edge case. `key` is trusted as given; nothing here re-derives
+    or checks it against the body."""
+    base_url, store, _ = running_server
+    key_unrelated_to_the_bytes = "b" * 64
+
+    status, body = _put(
+        base_url, f"/missions/{key_unrelated_to_the_bytes}", synthetic_miz_bytes
+    )
+
+    assert status == 200
+    assert body["start_kind"] == "cold"
+    assert store.has_route(key_unrelated_to_the_bytes)
+
+
+def test_put_invalid_key_format_is_400(
+    running_server: tuple[str, ReadingStore, RunManager], synthetic_miz_bytes: bytes
+) -> None:
+    base_url, _, _ = running_server
+    status, _ = _put(base_url, "/missions/not-hex", synthetic_miz_bytes)
+    assert status == 400
+
+
+def test_put_oversized_content_length_is_400_without_reading_the_body(
+    running_server: tuple[str, ReadingStore, RunManager], synthetic_key: str
+) -> None:
+    base_url, store, _ = running_server
+    host_port = base_url.removeprefix("http://")
+    conn = http.client.HTTPConnection(host_port, timeout=5.0)
+    try:
+        conn.request(
+            "PUT",
+            f"/missions/{synthetic_key}",
+            body=b"short",
+            headers={"Content-Length": str(MAX_MIZ_BODY_BYTES + 1)},
+        )
+        response = conn.getresponse()
+        status = response.status
+        body = json.loads(response.read())
+    finally:
+        conn.close()
+
+    assert status == 400
+    assert "exceeds" in body["error"]
+    assert not store.has_route(synthetic_key)
+
+
+def test_full_run_happy_path_no_questions(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    base_url, store, _ = running_server
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+
+    status, body = _post(base_url, f"/readings/{synthetic_key}/full")
+    assert status == 200
+    assert body["state"] in ("queued", "running", "awaiting_answers", "done")
+
+    final = _wait_for_terminal_state(base_url, synthetic_key)
+    assert final["state"] == "done"
+    assert final["reading"] is not None
+    assert final["reading"]["theatre"]["value"] == "TestTheatre"
+
+    meta = store.load_meta(synthetic_key)
+    assert meta is not None
+    assert meta["questions"] == "none"
+
+
+def test_full_run_without_a_stored_route_is_400(
+    running_server: tuple[str, ReadingStore, RunManager], synthetic_key: str
+) -> None:
+    base_url, _, _ = running_server
+    status, body = _post(base_url, f"/readings/{synthetic_key}/full")
+    assert status == 400
+    assert "no stored route" in body["error"]
+
+
+def test_full_run_is_deduped_second_post_does_not_start_a_second_run(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    base_url, _, _ = running_server
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    _post(base_url, f"/readings/{synthetic_key}/full")
+
+    _wait_for_terminal_state(base_url, synthetic_key)
+
+    # A second request for an already-done key reports "done" immediately
+    # (idempotent) rather than queuing another run.
+    status, body = _post(base_url, f"/readings/{synthetic_key}/full")
+    assert status == 200
+    assert body["state"] == "done"
+
+
+def test_cancel_before_worker_picks_it_up(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    base_url, store, _ = running_server
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    _post(base_url, f"/readings/{synthetic_key}/full")
+
+    status, _ = _post(base_url, f"/readings/{synthetic_key}/cancel")
+    assert status == 200
+
+    # Cancelling an unknown key is also always 200 -- never an error for
+    # a caller racing its own cancel against natural completion.
+    status, _ = _post(base_url, f"/readings/{'c' * 64}/cancel")
+    assert status == 200
+
+    final = _wait_for_terminal_state(base_url, synthetic_key)
+    assert final["state"] == "cancelled"
+    assert not store.has_reading(synthetic_key)
+
+
+def test_finish_without_answers_on_unknown_key_is_still_200(
+    running_server: tuple[str, ReadingStore, RunManager],
+) -> None:
+    base_url, _, _ = running_server
+    status, body = _post(base_url, f"/readings/{'d' * 64}/finish-without-answers")
+    assert status == 200
+    assert body == {"ok": True}
+
+
+def test_failure_reason_world_model_unavailable(
+    tmp_path: Path, synthetic_miz_bytes: bytes, synthetic_key: str
+) -> None:
+    for base_url, store, _ in _running_server(
+        tmp_path, "http://127.0.0.1:1", "happy-model", "http://127.0.0.1:1"
+    ):
+        _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+        _post(base_url, f"/readings/{synthetic_key}/full")
+
+        final = _wait_for_terminal_state(base_url, synthetic_key)
+        assert final["state"] == "failed"
+        assert final["reason"] == "world_model_unavailable"
+        assert not store.has_reading(synthetic_key)
+
+
+def test_failure_reason_ollama_unavailable(
+    tmp_path: Path,
+    fake_world_model_server: str,
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    for base_url, store, _ in _running_server(
+        tmp_path, fake_world_model_server, "happy-model", "http://127.0.0.1:1"
+    ):
+        _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+        _post(base_url, f"/readings/{synthetic_key}/full")
+
+        final = _wait_for_terminal_state(base_url, synthetic_key)
+        assert final["state"] == "failed"
+        assert final["reason"] == "ollama_unavailable"
+        assert not store.has_reading(synthetic_key)
+
+
+def test_failure_reason_model_not_pulled(
+    tmp_path: Path,
+    fake_world_model_server: str,
+    fake_ollama_server: str,
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    for base_url, store, _ in _running_server(
+        tmp_path, fake_world_model_server, "a-model-nobody-pulled", fake_ollama_server
+    ):
+        _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+        _post(base_url, f"/readings/{synthetic_key}/full")
+
+        final = _wait_for_terminal_state(base_url, synthetic_key)
+        assert final["state"] == "failed"
+        assert final["reason"] == "model_not_pulled"
+        assert not store.has_reading(synthetic_key)
+
+
+def test_put_bad_mission_file_is_400_not_a_crash(
+    running_server: tuple[str, ReadingStore, RunManager],
+) -> None:
+    # A real zip (so it is at least a valid archive) that carries none of
+    # the required `.miz` members, so `read_route`'s own `read_miz` call
+    # fails with `MizParseError`. The handler must turn that into a `400`,
+    # not let it crash the request. `key` need not relate to the bytes at
+    # all (no such check exists, see the module docstring) -- any
+    # well-formed key does.
+    base_url, store, _ = running_server
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("readme.txt", "not a mission file")
+    garbage = buffer.getvalue()
+    key = "e" * 64
+
+    status, body = _put(base_url, f"/missions/{key}", garbage)
+
+    assert status == 400
+    assert "bad mission file" in body["error"]
+    assert not store.has_route(key)
