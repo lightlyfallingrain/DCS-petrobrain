@@ -495,6 +495,25 @@ class CommandSender:
                 f"failed to send reset epoch={epoch!r}: {exc}"
             ) from exc
 
+    def send_debug(self, payload: dict[str, object]) -> None:
+        """Send one debug-API op (`debug_pulse`/`debug_profile`, testing
+        aid, `collector.debug_buffer`) to `Export.lua`'s command listener.
+        `api.debug_routes` validates the payload first; `Export.lua`'s
+        `debug_api.lua` checks it again and ignores it unless its own flag
+        file is present. Same `CommandSendError` posture as every other
+        write here."""
+        if self._socket is None:
+            self.open()
+        sock = self._socket
+        assert sock is not None  # `open()` above always sets it
+
+        data = json.dumps(payload).encode("utf-8")
+        try:
+            sock.sendto(data, (self._host, self._port))
+        except OSError as exc:
+            logger.warning("debug command send failed: %r", payload, exc_info=True)
+            raise CommandSendError(f"failed to send debug op: {exc}") from exc
+
     def send_watch_args(self, watch_id: str, args: list[int]) -> None:
         """Send `{"op": "watch_args", "watch_id": watch_id, "args": args}`
         to `Export.lua`'s command listener -- the continuous watched-args

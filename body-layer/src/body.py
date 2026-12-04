@@ -260,6 +260,8 @@ from belief_truth_log import BeliefTruthLogWriter
 from connection_reporter import ConnectionReporter
 from coordinates import dcs_to_wgs84
 from coordinates.projections import THEATRE_PROJECTIONS
+from debug_api import DEFAULT_PORT as DEBUG_API_DEFAULT_PORT
+from debug_api import DebugStateServer, SaidLog
 from detection_trace_writer import DetectionTraceWriter
 from expected_area_log import ExpectedAreaLogWriter
 from eyesight_view import DEFAULT_MAX_LINES as EYESIGHT_DEFAULT_MAX_LINES
@@ -7963,6 +7965,21 @@ def main() -> None:
             "explicit)."
         ),
     )
+    parser.add_argument(
+        "--debug-api",
+        nargs="?",
+        type=int,
+        const=DEBUG_API_DEFAULT_PORT,
+        default=None,
+        metavar="PORT",
+        help=(
+            "testing aid: serve GET /debug/state and GET /debug/said on "
+            f"127.0.0.1 (port {DEBUG_API_DEFAULT_PORT} unless given) -- "
+            "debug_api.py. Commands go in through audio-adapter's "
+            "--debug-api (POST /debug/say). Defaults off, a true no-op "
+            "when absent."
+        ),
+    )
     args = parser.parse_args()
 
     # plans/configurable-constants/plan.md Stage 2: validate the override
@@ -8266,10 +8283,17 @@ def main() -> None:
         had_config_errors,
         polled_args_set,
     ) = _load_effector_config()
+    # Testing aid (`debug_api.py`): with `--debug-api`, the crew session's
+    # printed lines also go to a ring the debug server reads.
+    said_log = (
+        SaidLog(sys.stdout, lambda: crew_runner.last_t_sim)
+        if args.debug_api is not None
+        else None
+    )
     crew_console = CrewConsole(
         store=crew_runner.store,
         brain_client=brain_client,
-        output=sys.stdout,
+        output=cast(TextIO, said_log) if said_log is not None else sys.stdout,
         aircraft_client=aircraft_client,
         tasks=crew_runner.tasks,
         speech_client=audio_adapter_client,
@@ -8394,6 +8418,20 @@ def main() -> None:
         daemon=True,
     )
     poll_thread.start()
+    if said_log is not None and args.debug_api is not None:
+
+        def _debug_state() -> dict[str, object]:
+            crew = crew_console.current_crew_state()
+            return {
+                "t_sim": crew_runner.last_t_sim,
+                "has_controls": crew.has_controls,
+                "flight_mode": crew_console.flight_mode(),
+                "refused": crew_console.refused,
+                "commands_ready": crew.commands_ready,
+                "flight_authority": crew_console.flight_authority_state,
+            }
+
+        DebugStateServer(_debug_state, said_log, port=args.debug_api).open()
     print(CREW_TEXT_HELP_TEXT, file=sys.stdout)
     try:
         _run_crew_text_repl(crew_runner, crew_console)
