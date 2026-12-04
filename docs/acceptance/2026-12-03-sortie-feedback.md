@@ -322,3 +322,24 @@ after 0.5 to 1.5 s; any curve on the DCS axes; calm air in the reference flights
 > axis setup id DCS - pitch, bank, pedals and collective are all linear in my setup.
 > calm air - it was snowfall, -10 deg C. But how much that affects things in DCS is unknown. Presume data is valid for
 > normal flight.
+
+## Collective pace 5 s, U69, U70, diagrams OK, verbatim (2026-12-04)
+
+Answer to the main loop's correction that 0.2 /s on the cockpit scale (-1 to +1) is stop to stop in 10 s, and to
+U69 (ground needs a climb: same pace?) and U70 (slower raise with engines spooled down?). Read by the main loop as: the
+collective's top pace is full travel in about 5 s (0.4 /s on the -1 to +1 scale), small corrections slower within it;
+a 2 s full-travel move is the pilot's, rare, and not Petrovich's normal flight, so U69 is the same pace with no
+faster exception for ground; U70 no special rule, and the rotor RPM look-ahead takes engine RPM as an input.
+
+> collective pace:
+> - in normal flight small corrections and gradual changes, 0.2/s sounds reasonable. However if/when there is need for a
+> quick response, I may move the collective 100% in about 2s. But that is rare and should not be part of Petrovich
+> normal flight. 10s for 100% does sound very slow though. 5s is better.
+>
+> U69 - see above
+> U70 - no special rule, let the rotor RPM law handle. Rotor RPM rule must take the engine RPM value as input, since that
+> directly influences how much torque is applied to the rotor disc. If engine RPM is low, then rotor RPM protection
+> needs to predict that a collective increase would have a far greater affect on rotor RPM than when engine RPM is
+> normal/high.
+>
+> Diagrams OK.
