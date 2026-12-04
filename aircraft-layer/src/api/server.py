@@ -113,6 +113,15 @@ the body/brain process, on either Windows or Mac (compute topology note in
   to detect a genuine mission (re)start; this endpoint does no comparison
   or state of its own, same "this layer only serves, interpretation is
   body-layer's job" split as `/petrovich_indication/latest`.
+- `GET /mission_start/miz?key=<key>` -> the current mission-start event's
+  **cached temp-copy bytes** (`plans/bl15-mission-start/plan-stage2.md`,
+  BL-15 Stage 2, Stage 4), `application/zip`. `400` if `key` is
+  missing/empty; `404` if no mission file is currently cached (no event
+  yet, or the current event's own file failed to read/validate); `409` if
+  `key` does not match the current event's key -- a newer event has
+  replaced the cache since whoever is asking last saw `mission_key` on
+  `/mission_start/latest`. Read-only; the collector never writes to the
+  file it reads from `collector.mission_file.compute_mission_file_result`.
 - `GET /firing/latest` -> `collector.firing_receiver.EmitterTracker.
   snapshot()` as JSON (`plans/emitter-visibility/plan.md` Stage B,
   `AC-B8`) -- `{"dcs_model_time_s", "received_wall_clock_s", "active":
@@ -351,10 +360,11 @@ import json
 import logging
 import math
 import re
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import TracebackType
 from typing import Any, Self
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from api import debug_routes
 from collector.arg_read_broker import (
@@ -388,6 +398,7 @@ from collector.command_sender import (
 )
 from collector.debug_buffer import DebugBuffer
 from collector.firing_receiver import EmitterTracker
+from collector.mission_file import MissionFileCache
 from schema import MAX_WATCHED_ARG_NUMBER, MAX_WATCHED_ARGS
 from schema.line_of_sight import MAX_PROBE_POINTS, MAX_TERRAIN_POINTS
 
@@ -402,6 +413,7 @@ _WORLD_OBJECTS_LATEST_PATH = "/world_objects/latest"
 _UNIT_VELOCITY_LATEST_PATH = "/unit_velocity/latest"
 _LINE_OF_SIGHT_LATEST_PATH = "/line_of_sight/latest"
 _MISSION_START_LATEST_PATH = "/mission_start/latest"
+_MISSION_START_MIZ_PATH = "/mission_start/miz"
 _FIRING_LATEST_PATH = "/firing/latest"
 _PTT_STATE_PATH = "/ptt/state"
 _SPU8_STATE_PATH = "/spu8/state"
@@ -731,6 +743,51 @@ def _handle_mission_start_latest(
     return None if event is None else event.to_dict()
 
 
+#: `GET /mission_start/miz` outcomes -- see `_handle_mission_start_miz`.
+#: `status` is the HTTP status; `data`/`error` are mutually exclusive
+#: (exactly one is non-`None`), mirroring `MissionFileResult`'s own
+#: "key/data/error" shape.
+@dataclass(frozen=True, slots=True)
+class _MissionStartMizResponse:
+    status: int
+    data: bytes | None
+    error: dict[str, Any] | None
+
+
+def _handle_mission_start_miz(
+    file_cache: MissionFileCache, requested_key: str | None
+) -> _MissionStartMizResponse:
+    """BL-15 Stage 2 (`plans/bl15-mission-start/plan-stage2.md`, Stage 4):
+    serves the **cached temp-copy bytes** of the current mission-start
+    event. `requested_key` is the `?key=` query parameter, required --
+    `400` if absent/empty (this layer's own call: the plan specifies the
+    `409`/`404` split below but says nothing about a missing query
+    param, and a client that doesn't know the key has nothing useful to
+    ask for anyway).
+
+    `404` if no mission file is currently cached (no event has fired
+    yet, or the current event's file failed to read/validate --
+    `MissionFileResult.error` is set). `409` if `requested_key` does not
+    match the current event's key -- "a newer event has replaced the
+    cache" (the race a plain prompt-time read cannot cover; the other
+    half, reading the temp copy before it is overwritten, is
+    `MissionStartReceiver`'s "read it promptly" at event-receipt time)."""
+    if not requested_key:
+        return _MissionStartMizResponse(
+            400, None, {"error": "query parameter 'key' is required"}
+        )
+    result = file_cache.latest()
+    if result is None or result.data is None or result.key is None:
+        return _MissionStartMizResponse(404, None, {"error": "no mission file cached"})
+    if result.key != requested_key:
+        return _MissionStartMizResponse(
+            409,
+            None,
+            {"error": "requested key does not match the current mission's key"},
+        )
+    return _MissionStartMizResponse(200, result.data, None)
+
+
 def _handle_firing_latest(tracker: EmitterTracker) -> dict[str, Any]:
     """Never `null` -- see this endpoint's own docstring in the module
     docstring for why there is no "cache empty" state to distinguish from
@@ -878,6 +935,7 @@ def _make_handler(
     look_direction_sender: LookDirectionSender | None,
     emitter_tracker: EmitterTracker,
     mission_start_cache: MissionStartCache,
+    mission_file_cache: MissionFileCache,
     watched_args_cache: WatchedArgsCache,
     sight_servo_cache: SightServoCache,
     arg_read_broker: ArgReadBroker | None,
@@ -918,6 +976,19 @@ def _make_handler(
                 self._respond_json(
                     200, _handle_mission_start_latest(mission_start_cache)
                 )
+                return
+            if path == _MISSION_START_MIZ_PATH:
+                requested_key = parse_qs(parsed.query).get("key", [None])[0]
+                miz_response = _handle_mission_start_miz(
+                    mission_file_cache, requested_key
+                )
+                if miz_response.error is not None:
+                    self._respond_json(miz_response.status, miz_response.error)
+                else:
+                    assert miz_response.data is not None
+                    self._respond_bytes(
+                        miz_response.status, "application/zip", miz_response.data
+                    )
                 return
             if path == _FIRING_LATEST_PATH:
                 self._respond_json(200, _handle_firing_latest(emitter_tracker))
@@ -2205,6 +2276,16 @@ def _make_handler(
             self.end_headers()
             self.wfile.write(payload)
 
+        def _respond_bytes(self, status: int, content_type: str, body: bytes) -> None:
+            """`GET /mission_start/miz`'s own response shape -- the one
+            endpoint on this API that serves raw bytes rather than JSON
+            (`_respond_json` above)."""
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def log_message(self, format: str, *args: object) -> None:
             logger.debug("%s - %s", self.address_string(), format % args)
 
@@ -2231,6 +2312,7 @@ class TelemetryAPIServer:
         look_direction_sender: LookDirectionSender | None = None,
         emitter_tracker: EmitterTracker | None = None,
         mission_start_cache: MissionStartCache | None = None,
+        mission_file_cache: MissionFileCache | None = None,
         watched_args_cache: WatchedArgsCache | None = None,
         sight_servo_cache: SightServoCache | None = None,
         arg_read_broker: ArgReadBroker | None = None,
@@ -2286,6 +2368,9 @@ class TelemetryAPIServer:
             mission_start_cache
             if mission_start_cache is not None
             else MissionStartCache()
+        )
+        self._mission_file_cache = (
+            mission_file_cache if mission_file_cache is not None else MissionFileCache()
         )
         self._watched_args_cache = (
             watched_args_cache if watched_args_cache is not None else WatchedArgsCache()
@@ -2371,6 +2456,7 @@ class TelemetryAPIServer:
                 self._look_direction_sender,
                 self._emitter_tracker,
                 self._mission_start_cache,
+                self._mission_file_cache,
                 self._watched_args_cache,
                 self._sight_servo_cache,
                 self._arg_read_broker,

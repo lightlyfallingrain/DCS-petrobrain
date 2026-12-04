@@ -55,7 +55,11 @@ A `MissionStartReceiver` (`plans/bl15-mission-start/plan.md`, BL-15 Stage 1)
 is opened and run on its own background thread the same way as
 `unit_velocity_receiver` -- the fourth channel running the Hook-to-collector
 direction, feeding a `MissionStartCache` that `GET /mission_start/latest`
-reads.
+reads. **BL-15 Stage 2** (`plans/bl15-mission-start/plan-stage2.md`, Stage
+4) gives it a second cache of its own: `mission_start_receiver.file_cache`
+(a `MissionFileCache`, constructed inside the receiver, not here) holds
+the current event's temp-copy bytes + reuse key, read on each datagram and
+served by `GET /mission_start/miz`.
 
 A `PayloadCache` (`[[BL-B67]]`, `plans/bl-b67-atgm-run/plan.md` Stage 4) is
 constructed the same way as `sight_servo_cache` -- fed by `CollectorServer`
@@ -390,6 +394,7 @@ def main() -> None:
         look_direction_sender=look_direction_sender,
         emitter_tracker=emitter_tracker,
         mission_start_cache=mission_start_cache,
+        mission_file_cache=mission_start_receiver.file_cache,
         watched_args_cache=watched_args_cache,
         sight_servo_cache=sight_servo_cache,
         arg_read_broker=arg_read_broker,
