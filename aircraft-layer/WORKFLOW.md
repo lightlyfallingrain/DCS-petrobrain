@@ -224,9 +224,11 @@ the user started can be driven and read from the Mac. Three switches, all off by
 - **Mac:** `run-body-layer.sh --debug-api` (state, said lines) and audio-adapter `--debug-api`
   (`POST /debug/say`, typed text through the voice command path).
 
-`body-layer/tools/dbg.py` drives all of it (its docstring lists the commands). A control pulse
+Test flights are flown with `body-layer/tools/flight_test.py` (guards, markers, recording to the
+root's `docs/acceptance/logs-<date>/<session>/`), following the `debug-flight` skill;
+`body-layer/tools/dbg.py` is the raw one-call tool under it (its docstring lists the commands). A control pulse
 acts only while Petrovich has the controls, from mission time 1 s; a law setting changed with
-`set` lasts until `reset` or the end of the mission.
+`set` lasts until `reset` or the end of the mission. A hold hands its control back to the law over 1 s (`release_s`).
 
 ## Firewall (Windows box, one-time)
 

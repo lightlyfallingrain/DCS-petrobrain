@@ -196,6 +196,9 @@ def test_pulse_and_profile_endpoints(
     }
     assert _call(server, "/debug/hold", {**hold, "value": 1.5})[0] == 400
     assert _call(server, "/debug/hold", {**hold, "ramp_s": 31})[0] == 400
+    assert _call(server, "/debug/hold", {**hold, "release_s": 11})[0] == 400
+    assert _call(server, "/debug/hold", {**hold, "release_s": 1.5})[0] == 200
+    assert sender.sent[-1]["release_s"] == 1.5
     assert _call(server, "/debug/release", {})[0] == 200
     assert sender.sent[-1] == {"op": "debug_release"}
     sender.fail = True

@@ -8,7 +8,8 @@ otherwise every `/debug/*` path answers 404 like any unknown path.
 - `GET /debug/acks?since=<n>` -- `Export.lua`'s answers to the debug ops.
 - `POST /debug/pulse` `{"axis", "offset", "hold_s", "min_agl_m"?}` -- one
   control movement on top of the law's command (`debug_api.lua`).
-- `POST /debug/hold` `{"axis", "value", "hold_s", "ramp_s"?, "min_agl_m"?}`
+- `POST /debug/hold` `{"axis", "value", "hold_s", "ramp_s"?, "min_agl_m"?,
+  "release_s"?}`
   -- one control written at an absolute value, the law's output on it
   ignored, reached over `ramp_s` (`debug_api.lua`).
 - `POST /debug/release` `{}` -- end every hold and the pulse.
@@ -142,6 +143,11 @@ def _validate_hold(data: dict[str, Any]) -> tuple[dict[str, Any] | None, str | N
         if min_agl_m is None or min_agl_m < 0.0:
             return None, "'min_agl_m' must be a number, 0 or more"
         op["min_agl_m"] = min_agl_m
+    if "release_s" in data:
+        release_s = _num(data["release_s"])
+        if release_s is None or not (0.0 <= release_s <= 10.0):
+            return None, "'release_s' must be a number from 0 to 10"
+        op["release_s"] = release_s
     return op, None
 
 
