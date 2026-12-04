@@ -21,3 +21,15 @@ correctly against the worktree's own source tree, not the main checkout's). Conf
 cleanly for `pytest`/`python -c` against a real venv (python3.14, pyproj/numpy importable) without
 creating any new file in the worktree. The main checkout's venv path is stable for the session;
 mint it by substituting the worktree's subproject dir for the main repo root's subproject dir.
+
+**`.claude/scripts/fast-tests.sh <subproject>` specifically hardcodes `$SUB/.venv/bin/pytest`** (and
+only falls back to a bare `pytest` on `PATH`, which usually isn't installed either) -- it cannot be
+pointed at an absolute venv path via an argument or env var, so the absolute-path trick above does
+not work for it. If the task's own instructions require running `fast-tests.sh` specifically (not
+just an equivalent `pytest` invocation), the least-bad option is a **temporary** symlink
+(`ln -s /path/to/main-checkout/<subproject>/.venv <subproject>/.venv` inside the worktree), used only
+for the duration of that one script call, removed immediately afterward with `rm
+<subproject>/.venv`, and `git status --porcelain` checked clean *before* any `git add`/commit --
+confirmed 2026-12-05 (BL-15 Stage 2 Stage 4, aircraft-layer) that this round-trips without leaving a
+trace, but the removal is a manual step that is easy to forget if another command intervenes, so do
+it in the same breath as the script call rather than "later."
