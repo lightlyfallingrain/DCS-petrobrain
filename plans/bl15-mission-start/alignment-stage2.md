@@ -294,3 +294,82 @@ holds for the current tip too.
 - None new. Q1–Q11 from the goal check are each answered in the plan's decision table and traced
   above; the one item worth a look before Stage 6 ships is Finding 1's measurement (not a decision —
   a data point the plan already commits to taking).
+
+## Plan check (probe amendment) — 2026-12-05
+
+Context: Petrobrain is a hobby add-on for the DCS World flight-simulation video game; the Mission
+Interpreter and Petrovich simulate crew cognition for the simulated Mi-24P. Nothing here controls
+real hardware.
+
+Checked against `plans/bl15-mission-start/plan-stage2.md` at `887fd228` (header block "Amended
+2026-12-04, later the same day", "The reuse key (U1) — REVISED", "Cold start (U2)"'s added
+paragraph, Stage 0 marked DONE, Stage 2's `PUT` revision, Stage 4's rewrite, and the two new Risks
+lines) against `plans/bl15-mission-start/alignment-stage2.md`'s own goal check (E1–E11, this file,
+above) and `aircraft-layer/research/2026-12-04-mission-file-at-mission-start.md`'s "Probe results
+(2026-12-04)" section.
+
+**Verdict:** ALIGNED
+
+| expectation | stage | status |
+|---|---|---|
+| E1 (cold start → "briefing ready", once, a few minutes in) | 6 | met — unaffected; the amendment changes which file supplies content/key, not the timing or the line. |
+| E3 (restart of unchanged mission: no re-read, no re-ask) | 1, 4 (revised) | met, more soundly than before — the key is now a hash over the **original's own, untouched** bytes (never re-serialised), so an unedited mission hashes identically on every restart; the earlier plan check's Finding 2 worry (hashing a re-serialised file that can drift even when unchanged) is the exact thing this revision removes. |
+| E4 (edited mission re-read at next cold start) | 1, 4 (revised) | met — an edit to the original changes its own bytes, hence its hash, regardless of what DCS's temp copy normalises. |
+| E5 (hot start: no reading, no questions, no announcement; route still loaded, Q2) | 4 (revised), 5–6 | met — U2's start-kind read now comes from the **temp copy**, i.e. what DCS actually flies from, which is the fix the probe forced: before the probe, U2 read the original, and probe case 3 shows the original and the temp copy can disagree on cold/hot/air (`Turning Point` vs `TakeOff`). Reading the temp copy removes that mismatch for every case the plan covers. |
+| E6 (never holds/uses/announces another mission's reading) | Stage 1 (unaffected) | met — the plan states plainly that Stage 1's route read, store and tests are unaffected by the probe amendment; the reset mechanism this expectation depends on is untouched. |
+| E7 (failure → "unable" once, early) | 4 (revised fallback) | met — the new fallback (key from the temp copy's own entries when the original's path is missing/unreadable/non-zip) is a *degraded-but-working* path, not a failure: no "unable" fires for it, correctly, since content is still readable. A failure ("unable") still requires both files to be unusable, same closed set as before. |
+| E8 (images arrive intact, kept with the reading) | 1, 4 | met — probe finding 5 confirms image/kneeboard entry counts are equal between original and temp copy in every pair; reading images from the temp copy (as content now is) loses nothing E8 promises. |
+| E9 (no author-only knowledge via the new path) | 1, 2 (filter, unaffected) | met — the amendment changes which file supplies bytes, not the filter pipeline downstream of it. |
+| E10 (model work on the ground; never costs voice/brain in flight) | 6 (unaffected) | met, same narrowing as the prior check (Finding 1 there still stands, untouched by this amendment). |
+| E11 (waypoints: WP0 = mission start location, running number, from the MI route only) | 1, 4 (content now from temp copy) | met — the route is read from the file DCS actually flies (the temp copy), which is the more faithful source for "where the aircraft actually starts" than the original would have been; U2's cold-start table and the route read use the same file consistently, so no cross-file mismatch between "is this cold" and "where is WP0". |
+
+### Findings
+
+1. **The one disagreement the probe found and excluded (a carrier hot start) is handled correctly by
+   construction, not by a special case — worth saying once, not left implicit.** Lens: Sane values,
+   always / The envelope.
+   - Assumption: excluding "carrier/ship starts" from design means the plan doesn't need to reason
+     about them.
+   - In the sim: probe case 3's original said `Turning Point` (air start by U2's table) while its temp
+     copy said `TakeOff` (hot start) for the same carrier mission. Reading U2 from the temp copy (the
+     fix this amendment makes) classifies it as hot — correctly, since a carrier-deck start is never
+     cold in DCS and the temp copy is what's actually flown. The plan's "not designed for" framing
+     reads as if the case is unhandled; it is in fact handled the same way every other start is, and
+     correctly, purely because the amendment reads from the temp copy.
+   - The pilot would see: nothing different from any other hot start — silent route load, no run, no
+     questions.
+   - Grounded in: probe table row 3; "Cold start (U2)" section's own text ("in every ground and air
+     start probed, the original and the temp copy agree... so this only matters for the excluded
+     case").
+   - Suggests: no design change. One line in Risks ("the excluded case is in fact classified correctly
+     by the temp-copy read; 'out of scope' means 'not specifically tested', not 'mishandled'") would
+     close the gap between what the plan says and what it does, for whoever reads Risks without
+     re-deriving this from the probe table.
+
+2. **Mission Editor "Fly" stays unprobed, and the plan does not say why that's acceptable, though the
+   answer already exists.** Lens: Verify state, not the account of it / Non-obvious case.
+   - Assumption (implicit): the probe's five cases (mission menu, restart, hot start, campaign, air
+     start) cover the paths this plan needs to work for.
+   - In the sim: the probe table's own footnote says "Mission Editor 'Fly' was not flown"; the earlier
+     research note's finding 2 raised, unresolved, that an ME "Fly" launch might be the one session
+     where `getMissionFilename()`-adjacent logging named the temp copy instead of the original ("What
+     made 2026-09-26 11:44 different ... is not knowable from the log"). If an ME "Fly" start ever did
+     return the temp copy as `mission_path`, the key would hash the temp copy under the "original"
+     label — still functional (the fallback path exists for exactly this shape), but untested for that
+     trigger specifically.
+   - Grounded in: this is **already answered**, just not cross-referenced here — the plan's own
+     decision table records Q11's answer: *"missions started from the mission menu; hidden own group
+     not planned for | user, Q11, Q9"*. The user does not start test missions from ME "Fly".
+   - The pilot would see: nothing, in practice — this is a documentation gap, not a behavioural one.
+   - Suggests: one line in Risks ("ME 'Fly' stays unprobed; Q11 confirms it isn't the user's start
+     path, so this is accepted as untested rather than resolved") would make the plan's own Risks
+     section match what the decision table already settled, instead of a reader having to find Q11's
+     answer to know the gap is closed on purpose.
+
+Both findings are documentation gaps in the plan's own Risks section, not gaps in the design or a
+contradiction of any expectation — nothing here changes the verdict.
+
+### Questions for the user
+
+- None. The two findings above are one-line additions the main loop can make to the plan's Risks
+  section without asking; nothing here needs a judgment call.
