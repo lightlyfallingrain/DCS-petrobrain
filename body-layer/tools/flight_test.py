@@ -126,9 +126,14 @@ def latest() -> dict[str, Any]:
 
 
 def lift(row: dict[str, Any]) -> float:
-    return -float(
-        row["out_collective"] if row.get("out_collective") is not None else row["ck_c"]
-    )
+    """Collective in lift terms (+ = up) from what was written, else the
+    cockpit position; NaN when neither is in the trace (the player flying,
+    or a build without the Stage 0 fields)."""
+    for key in ("out_collective", "ck_c"):
+        value = row.get(key)
+        if isinstance(value, (int, float)):
+            return -float(value)
+    return float("nan")
 
 
 def to_command(axis: str, physical: float) -> float:
