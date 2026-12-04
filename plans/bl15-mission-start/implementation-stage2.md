@@ -465,3 +465,202 @@ commit for exact counts). No worktree `.venv` (gitignored, per prior implementer
 `ruff`/`mypy`/`pytest` by absolute path against the main checkout's venv; `fast-tests.sh` specifically
 needed a temporary `.venv` symlink, removed immediately after, `git status --porcelain` confirmed
 clean before any `git add`.
+
+## Stage 5 — body-layer: the route path
+
+Implemented alongside Stage 6 in the same pass (built as one state machine, see "Deviations"
+below for why); the two are split by **commit**, not by file, except `config/rules/briefing.lua`
+and its test fix, which stand alone and landed in the Stage 6 commit. Branch
+`worktree-agent-abf307680760c9f70`, fast-forwarded from `feature/bl15-stage2-mi-autostart` at
+`c4959cf2` (Stages 0–4, Stage 4 built in parallel by another implementer) before any work here.
+Commit `28852b0a` (Stage 5 label).
+
+### Files Changed
+
+- `body-layer/src/belief/briefing.py` (new) — `BriefingState`/`BriefingEvents`/`MissionReading`
+  (frozen dataclasses), `advance_briefing_state` (the single pure state-transition function,
+  called twice per poll from two different `body.py` call sites — see below), plus
+  `RouteResultInput`/`StatusResultInput` (the client's drained results, narrowed so this module
+  stays import-free of `mission_reading_client`). `MI_UNREACHABLE_GIVE_UP_S` is the plan's one new
+  tunable, through `tuning.real(...)`. **Construction-site discipline**: no bare `BriefingState(`
+  call anywhere in this file — every transition builds via `dataclasses.replace(previous, ...)`;
+  `test_briefing.py`'s own grep test enforces this (the `ParkedFlightState` precedent, adapted
+  because the natural shape here is "always replace from `previous`," not "one bare call plus
+  `replace` everywhere else").
+- `body-layer/src/mission_reading_client.py` (new) — `MissionInterpreterClient`, mirroring
+  `belief.brain_client.BrainLayerClient`'s background-worker shape with **two** independent
+  single-slot workers (not one): `ensure_route`/`request_full` each start a worker only if one
+  isn't already running for that exact key; a different key abandons the old worker's generation.
+  `_parse_plain_route` is this client's own `math.isfinite` boundary check on the untagged
+  `{"index","x","y","place_name"}` route shape (root `CLAUDE.md`'s "Sane values, always" — the
+  reviewer's own memory note from the Stage 1-3 pass flagged this exact gap generically; this is
+  the ninth-plus-one instance, caught before review this time).
+- `body-layer/src/aircraft_client.py` — `get_mission_file(key)`: `GET /mission_start/miz?key=`,
+  streamed with its own size cap (independent of `Content-Length`, same posture as `read_args`'s
+  re-validation), raising `MissionFileNotFound`/`MissionFileStale` (both `AircraftLayerError`
+  subclasses) on 404/409.
+- `body-layer/src/belief/mission_phase.py` — `load_mission_understanding_data(raw: object)` beside
+  the existing path-based `load_mission_understanding` (both now funnel through the same
+  `_parse_route_point`, which gained the `math.isfinite` check this stage's "Boundary values"
+  section requires — this closes the gap for the *file*-based loader too, not just the new
+  HTTP-received one, since both share the one parser).
+- `body-layer/src/body.py` — `ConsolePerceptionRunner.briefing_state`/`mission_reading` fields (not
+  in the reset preserved-list — reset to their declared defaults on every mission (re)start, like
+  `mission_phase_tracker`); `--mission-interpreter-url` (new, optional, true no-op when omitted);
+  `_maybe_start_mission_briefing`/`_dispatch_briefing_events`/`_advance_mission_briefing` (new
+  helpers, placed beside `_maybe_switch_theatre`/`_maybe_start_altimeter_qnh_sync`); two call sites
+  inside `_check_for_new_mission` (the first-event-adopted branch and the genuine-reset branch,
+  mirroring the QNH-sync call sites exactly) handle the **reset** half of the state machine
+  (`advance_briefing_state(reset=True, ...)`); one call site in the poll loop, right after the
+  existing `TAKEOFF` ground→air edge check, handles the **quiet-poll** half (route/status drains,
+  lift-off, the give-up timer) and rebuilds `mission_phase_tracker` from whatever `mission_reading`
+  now holds.
+- `body-layer/tests/test_aircraft_client.py`, `test_mission_phase.py`, `test_briefing.py` (new),
+  `test_mission_reading_client.py` (new) — see Tests below.
+
+### Why `pre_reset_briefing_state` is captured before `_reset_mission_state`
+
+`_reset_mission_state` wipes `runner.briefing_state` back to its declared default via
+`reset_for_new_mission`'s `__init__` re-run, same as every other per-mission field. By the time
+`_check_for_new_mission`'s genuine-reset branch could read `runner.briefing_state` afterward,
+whatever key/phase was active a moment ago is already gone — and that value is exactly what
+decides whether an in-flight MI run under the *old* key needs cancelling (Co-moving row 11). So
+`_check_for_new_mission` captures `pre_reset_briefing_state = runner.briefing_state` right next to
+its pre-existing `pre_reset_t_sim` capture, before calling `_reset_mission_state`, and passes that
+captured value (never the post-reset field) into `_maybe_start_mission_briefing`.
+
+### Tests Added
+
+- `test_briefing.py` — one test (or a parametrized small group) per Co-moving row 1–12, named
+  `test_row<N>_...`; the construction-site grep test.
+- `test_mission_reading_client.py` — `ensure_route` using a stored route vs. fetching+PUTting a
+  fresh `.miz`; malformed `start_kind`; a non-finite route coordinate (the isfinite boundary
+  check); a `.miz`-fetch failure; `request_full` polling through `awaiting_answers` → `done`,
+  depositing each state change; `request_full` idempotent while already in flight for the same
+  key; `finish_without_answers` sent once, polling continues; `cancel` posts even with no local
+  worker tracking the key (MI's own no-op-on-unknown-key posture); `request_full` for a different
+  key abandoning the old generation.
+- `test_mission_phase.py` (added cases) — `load_mission_understanding_data` parses the same
+  fixture the path loader does; raises on a non-dict root / missing theatre; the isfinite check
+  rejects `nan`/`inf`/`-inf` on `x` and `y` (parametrized ×2×3 = 6 cases), reached through *both*
+  loaders (the file-based one gained the check for free, since both share `_parse_route_point`).
+- `test_aircraft_client.py` (added cases) — `get_mission_file` happy path, `404`→
+  `MissionFileNotFound`, `409`→`MissionFileStale`, unreachable host, and that both exceptions are
+  still catchable as plain `AircraftLayerError`.
+
+### Checks
+
+- `ruff format --check src tests`: pass (247 files)
+- `ruff check src tests`: pass
+- `cd body-layer && .venv/bin/mypy src`: pass, 101 source files
+- Full suite (`PYTHONPATH=src:../world-model/src .venv/bin/pytest tests -q -m "not slow" -n auto`):
+  4018 passed, 4 xfailed (this worktree had no `body-layer/.venv`; ran against the main checkout's
+  venv with the worktree as `cwd`, per the task's own fallback instruction)
+- `pytest tests -q -m slow -n auto`: 27 passed (every scenario test; nothing in this stage touches
+  behaviour a scenario test exercises, confirmed rather than assumed)
+
+## Stage 6 — body-layer: the full run and the four lines
+
+Built in the same pass as Stage 5 (one state machine — see Stage 5's intro); this section covers
+what Stage 6 specifically adds on top. Commit `497f26bc` for the one piece that stands alone
+(`config/rules/briefing.lua` + its test fix); everything else below landed in Stage 5's commit
+`28852b0a`.
+
+### Files Changed
+
+- `body-layer/src/belief/briefing.py` — the full-run half of `advance_briefing_state`: a cold
+  route result's `request_full_key` event, `awaiting_answers`/`done`/`failed`/`cancelled` status
+  handling (`_apply_status_result`), the theatre-mismatch guard against the full reading's own
+  `theatre` (`mission_phase.load_mission_understanding_data`'s `Tagged[str]`, checked against
+  `state.theatre` — DCS-authoritative, captured at the mission-start event), the lift-off→
+  `finish_without_answers_key` edge, and `_apply_give_up_timer` (`MI_UNREACHABLE_GIVE_UP_S`).
+- `body-layer/src/belief/crew_console.py` — `briefing_ready_pending`/`briefing_questions_pending`/
+  `briefing_unable_pending` (one-shot flags, **not** in the mission-restart preserved-field list —
+  each describes *this mission's* attempt); `BRIEFING_READY_LINE`/`MISSION_QUESTIONS_LINE`/
+  `UNABLE_BRIEFING_LINE` (`Final[str]` constants, beside `CONFIG_ERROR_LINE`'s own); `_drain_
+  briefing_line` (the shared gating helper) and the three public `drain_briefing_*` methods —
+  **the one respect in which these differ from `drain_config_error`'s shape**: a channel-clear
+  check (`now_sim < self.scheduler.busy_until_sim`) on top of the intercom/silenced gates, per the
+  plan's "when nothing else is being said."
+- `body-layer/src/belief/speech.py` — `_UNABLE_TEMPLATES["NO_BRIEFING_YET"]` = `"Unable, no
+  briefing yet."` (the `briefing` rule's own fixed reply, U6 — distinct from the proactive
+  `UNABLE_BRIEFING_LINE`).
+- `body-layer/config/rules/briefing.lua` (new) — `"briefing"`/`"[do] [ready for] briefing"` →
+  `say(unable("NO_BRIEFING_YET"))`, category `"always"`.
+- `body-layer/src/body.py` — the lift-off edge (reusing the exact `was_on_ground and not
+  crew_console.on_ground` comparison `EffectorTrigger.TAKEOFF` already computes, same
+  `mission_start_resolving` suppression) feeds `_advance_mission_briefing`'s `lifted_off` param;
+  the three `drain_briefing_*` calls added alongside `drain_config_error`/`drain_altimeter_qnh_
+  failed`, sharing that same `GET /spu8/state` fetch for `intercom_open`.
+- `body-layer/tests/test_crew_console.py` — `TestDrainBriefingLines` (new class).
+- `body-layer/tests/test_rules_flight_actions.py` — `test_shipped_rule_files_load_with_zero_
+  failures`'s expected rule-id set gained `"briefing"` (`DEFAULT_RULES_DIR` loads every file in
+  the directory, not just `flight.lua`).
+- `body-layer/config/defaults.toml` — regenerated (`tools/generate_defaults.py --write`) for the
+  new `[belief.briefing]` section.
+
+### Co-moving Fields — row by row, with its test
+
+| Row | Test |
+|---|---|
+| 1 (reset → clean slate) | `test_row1_reset_with_no_prior_state_goes_to_lookup` |
+| 2 (reset, key known) | `test_row2_reset_with_known_key_sets_key_and_lookup_phase` |
+| 3 (reset, key null) | `test_row3_reset_with_null_key_on_ground_says_unable`, `..._in_air_stays_silent` |
+| 4 (route result, key current) | `test_row4_cold_route_result_...`, `..._hot_route_result_...`, `..._air_route_result_...` |
+| 5 (route result, key stale) | `test_row5_route_result_for_stale_key_is_dropped` |
+| 6 (full reading, theatre mismatch) | `test_row6_full_reading_theatre_mismatch_...` (×2, cold/not-cold) |
+| 7 (`awaiting_answers` edge) | `test_row7_awaiting_answers_edge_says_questions_once` |
+| 8 (`done`, key current) | `test_row8_done_full_reading_replaces_route_only_...`, `..._on_hot_start_never_says_ready`, `..._fires_say_ready_only_on_the_edge...` |
+| 9 (failed/cancelled/give-up) | `test_row9_mi_reports_failed_...`, `..._cancelled_does_not_say_unable_twice`, `..._give_up_timer_fires_unable_from_lookup...`, `..._from_running`, `..._does_not_fire_before_the_bound`, `..._never_fires_from_route_only_or_ready` |
+| 10 (lift-off while running) | `test_row10_liftoff_while_running_sends_finish_once`, `..._outside_running_sends_nothing` |
+| 11 (reset, different key, running) | `test_row11_reset_with_different_key_while_running_cancels_old_run`, `..._not_running_does_not_cancel` |
+| 12 (reset, same key, running) | `test_row12_reset_with_same_key_while_running_does_not_cancel` |
+| pending lines spoken once, held while gated | `TestDrainBriefingLines` (held-while-intercom-closed/silenced/channel-busy; not-preserved-across-restart) |
+
+### Deviations (reported, as the brief required)
+
+1. **`--mission-understanding` (U4) was not removed.** The plan's Stage 5 paragraph names this
+   ("`--mission-understanding` per U4"), and U4's own recommendation is "remove." Not done: the
+   flag's own CLI tests (`test_main_rejects_neither_theatre_pair_nor_mission_understanding`,
+   `test_main_rejects_mission_understanding_without_world_model_dir`,
+   `test_main_rejects_unregistered_theatre_from_mission_understanding`, and two more in
+   `test_body.py`) directly exercise its removal-affected behaviour, and rewriting five tests to
+   reflect a flag's removal is a materially larger, separable task than this pass's mandate
+   (route path + full run + lines). The two mechanisms now coexist: `--mission-understanding`
+   still builds one `MissionPhaseTracker` at startup; `_advance_mission_briefing` rebuilds a
+   *second* one from `mission_reading` whenever that changes — whichever ran most recently is the
+   live one, which is sane (the per-mission one is strictly richer and arrives on every mission
+   start, so in practice it always wins once a mission has started with `--mission-interpreter-url`
+   configured). Flagged for the user/Stage 7's docs-cleanup pass to decide whether to still remove
+   it.
+2. **`--mission-interpreter-url` is optional, not required.** The plan's own module-list bullet
+   just names the flag with no required/optional call; `--audio-adapter-url` is required
+   (`parser.error` if omitted) per `BL-B96`'s "no mode flag" precedent, which could argue for the
+   same here. Chosen optional instead: a required flag would break every existing invocation/test/
+   run-script that predates this milestone and doesn't yet run the MI service, for a capability
+   this stage's own plan text frames as still maturing (U3: "the MI service runs in its own Mac
+   terminal tab started by hand... for now"). Local, reversible — tightening to required is a
+   one-line change whenever the user wants it.
+3. **The two stages share one module (`belief.briefing`) rather than splitting cleanly in two.**
+   The plan's own Co-moving Fields table interleaves Stage 5's rows (1–6) and Stage 6's rows
+   (7–13) as one state machine with one `advance_briefing_state` function; building them as two
+   separate functions would have meant either duplicating the `previous`/`route_result`/
+   `status_result` plumbing or introducing an artificial seam the design doesn't actually have.
+   The two stages are therefore split by **git commit** (`28852b0a`/`497f26bc`) rather than by
+   file — the second commit is deliberately the one piece (`briefing.lua` + its test fix) that
+   genuinely stands alone.
+4. **`_advance_mission_briefing` (the quiet-poll half) runs inside the existing `if runner.
+   last_ownship_state is not None:` guard**, the same nesting `EffectorTrigger.TAKEOFF`'s own edge
+   check already has. This means the give-up timer and route/status draining pause while no
+   ownship telemetry has arrived yet (e.g. before DCS connects). Accepted rather than hoisted out
+   of that guard: the lift-off edge this call also needs is only meaningful with a live telemetry
+   feed, and a cockpit feature with no telemetry has no crew interaction happening anyway.
+
+### Checks
+
+Same run as Stage 5's (one pass covered both, since they are one state machine) — see Stage 5's
+Checks section above. `tools/check_rules.py` (`body-layer/.venv/bin/python`, run manually since
+the git pre-commit hook's own venv probe found none in this worktree): `ok: 2 rule file(s)
+checked` (one warning: audio-adapter's own venv is absent in this worktree, so the wording/
+collision cross-check was skipped — not a finding, the same warning the probe always gives when
+that venv is missing).
