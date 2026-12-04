@@ -1,6 +1,6 @@
 ---
 name: bl-b154-one-law-inventory-findings
-description: BL-B154 one flight law (DCS video game add-on) -- what the logs measured (inventory 2026-12-03, plan and amendment 1 2026-12-04): stick effect grows with load and falls with speed, collective nose effect is delayed and follows angle of attack, one-step fits work where long models do not, control-left replay numbers
+description: BL-B154 one flight law (DCS video game add-on) -- what the logs measured (inventory 2026-12-03, plan and amendments 1 to 2a 2026-12-04): stick effect grows with load and falls with speed, collective nose effect is delayed and follows angle of attack, one-step fits work where long models do not, control-left replay numbers
 metadata:
   type: project
 ---
@@ -90,6 +90,32 @@ cross-axis balancing as part of it ("comes straight from physics"). Two cells ha
 - **A plan that says "bounded" without a number has no bound.** Amendment 2 found "bounded per
   axis" (wanted angular acceleration) and "c_ceiling from section 3" (a position defined only as
   a rate) left open through two amendments.
+
+**Added by amendment 2a, 2026-12-04** (plan section 1.12; user: 5 s stop to stop, no overspeed line,
+engine RPM as an input, cyclic "small fast, large gradual"):
+
+- **Collective top pace is 0.4 /s; a routine height change still asks about 0.2 /s** because the
+  height reference jerk was deliberately kept at 1.1 m/s3 (lift cell x 0.2 /s). Doubling the jerk
+  with the pace would open every small correction at the full pace.
+- **At 0.4 /s the pace does not shield sortie 15** (flown raise was about 0.4 /s: 0.79 against 0.85
+  at 179.12 s). Amendment 2's "the gradual raise does most of the backstop's work" was true only at
+  0.2 /s and is withdrawn. A finding sized off one constant dies with that constant: re-run it.
+- **Engine RPM and rotor droop:** hand-flown matched raises give droop per 1.0 raised of 6.4 / 7.4 /
+  12.6 / 22.6 % at engine RPM 86+ / 84-86 / 82-84 / under 82 % (n 15 / 9 / 5 / 3); a straight fit
+  over all 265 raises finds nothing; engine RPM before a raise correlates 0.85 with collective
+  before it. Direction supported, size a first cut (factor 1 at 86 % to 4 at 78.5 %).
+- **A slope-only engine factor is silent**: with engines spooled down the rotor is at 96-102 %, so
+  the margin to 88 % is 8-14 % and only dividing the whole raise side makes the line predict.
+- The engine factor is stricter than today's spool rule (0.1-0.2 /s against 0.2-0.58 /s) and pulls
+  against "as quick as he can keep in hand" in one case: pull-out from a descent with ground ahead.
+- Today's law reads the 100 % stand-in when the engine RPM read fails (`engine_rpm_valid` is never
+  looked at); the new law must treat it as missing.
+- Stick: an asked 10 deg nose change is 0.14 of stick over about 0.75 s, fastest 0.54 /s (derived
+  from 8 deg/s2 and K_rate 4 /s), inside the pilot's 0.84 s / 0.39-0.66 /s. A bound of 1.0 /s2 on
+  the stick's own rate would take 0.77 s for a 0.15 correction against a 0.65 s growth time: not taken.
+- Amendment 2 wrote "below its top 0.00 %" for control left where the measured figure was "flown
+  raise beyond the line 0.00 %" (left is under 0.6 for up to 2.9 %). Name which of the two a replay
+  percentage is.
 
 **How to apply:** when planning BL-B154, read the inventory's sections 4 and 6 before sizing
 anything; numpy is in `world-model/.venv`, not system python. Related:

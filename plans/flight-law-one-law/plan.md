@@ -48,6 +48,24 @@ place, marked **Superseded 2026-12-04 (amendment 2)**. The log checks are in sec
 showed". **Units:** for a control, "/s" is cockpit units per second on the control's −1 to +1 scale (full travel is 2.0),
 so 0.2 /s is a tenth of the full travel per second.
 
+**Amendment 2a, 2026-12-04** (architect pass on `feature/bl-b154-one-law` at `93abe34d`). The user answered amendment
+2's questions (verbatim in the feedback file: "Overspeed, nose rate, flying questions", "Collective pace 5 s, U69, U70,
+diagrams OK", "Cyclic pace"). What changed, and where:
+
+| Change | Where | The user's words it answers |
+|---|---|---|
+| The collective's top pace is 0.4 /s, stop to stop in 5 s, up and down (was 0.2 /s, 10 s). An ordinary height change still asks about 0.2 /s; the top pace is for several demands at once and for a climb the ground needs | new 1.12; 1.8; sections 3, 4, 5, 6, 7; Diagrams 2, 4 | *"small corrections and gradual changes, 0.2/s sounds reasonable"*; *"10s for 100% does sound very slow though. 5s is better."* |
+| No rotor RPM line on the high side. Amendment 2's 101 % line is withdrawn everywhere | 1.12; 1.4; sections 3, 4, 5, 6, 7; Diagrams 2, 4 | *"no, not a problem in DCS simulation."* |
+| The rotor RPM line takes engine RPM as an input: a raise is counted for more as engine RPM falls below 86 % (up to 4 times at 78.5 % and below). The engines' spool line is withdrawn from the new law; this replaces it | 1.12; sections 3, 4, 5, 6; Diagram 4 | *"no special rule, let the rotor RPM law handle. Rotor RPM rule must take the engine RPM value as input ... a collective increase would have a far greater affect on rotor RPM than when engine RPM is normal/high."* |
+| Stick and pedals: a change he asks for moves them gradually (about 0.75 s), a correction is small and immediate. No limit on how fast the stick itself may start moving; 1.5 /s and 0.8 /s stay as the fastest | 1.12; sections 5, 6 | *"I typically do many fast and small corrections while larges movemnts are more gradual."* |
+| U68 (nose rate 6 °/s), U69 (same pace for ground), U70 (no special rule) answered. Nothing is open | Decisions | *"6 deg/s - OK"*; *"U69 - see above"*; *"U70 - no special rule"* |
+| Recorded: the lowering feel matches; all four axes are linear in the user's DCS setup; the reference flights were in snowfall at −10 °C and are taken as valid | 1.12 | *"lowering feel - that is acceptable"*; *"all linear in my setup"*; *"Presume data is valid for normal flight."* |
+| Diagrams approved (*"Diagrams OK"*). Diagrams 2 and 4 carry small edits for the three changes above | Part 1; appendix note | |
+
+Every number sized off 0.2 /s is re-derived in 1.12, old beside new. Superseded text stays in place, marked
+**Superseded 2026-12-04 (amendment 2a)** or **Withdrawn 2026-12-04 (amendment 2a)**. Where an answer pulls against an
+earlier decision, 1.12 says so. The log checks are in section 6, "Amendment 2a: what the log check showed".
+
 ---
 
 ## Part 1: for the pilot
@@ -73,13 +91,24 @@ manoeuvre to the next: where the controls rest is simply where they are when not
   by what is expected in that state: a little aft out of a climb, almost nothing from level at first, then forward
   as the sink builds. After that he corrects from what the nose actually does. *(Amendment 1. Superseded
   2026-12-04: "On a lowering the pedals go with it and the stick follows the nose within a tenth of a second.")*
-- **The collective moves gradually, up and down (amendment 2).** At most 0.2 /s, a tenth of its full travel per
-  second: from a cruise setting to full takes about 2 to 3 s. In the reference flights 71 % of your 265 raises and 78 % of your 265 lowerings peak at or
-  under 0.2 /s (measured). It slows further while the rotor RPM is heading for 88 %, before the RPM gets there, and a
-  lowering slows as the RPM heads for 101 %. There is no faster lowering when the stick runs out.
-- **The nose moves calmly (amendment 2).** Within −20° to +20°, never asked to move faster than 6 °/s (first cut,
-  U68), and that rate builds and fades at 8 °/s²: a 10° change takes about 3 s, and stopping it takes 0.75 s and
+- **The collective moves gradually, up and down (amendments 2 and 2a).** At most 0.4 /s: stop to stop in 5 s, a
+  raise of 0.5 in about 1.3 s. An ordinary height change asks about 0.2 /s; the top pace is reached when several
+  things ask at once or the ground needs a climb. In the reference flights 89 % of your 265 raises and 97 % of your
+  265 lowerings peak at or under 0.4 /s (measured). A raise slows while the rotor RPM is heading for 88 %, before
+  the RPM gets there. With the engines spooled down (after a descent with the collective low) a raise starts more
+  slowly: about a third of the pace at 80 % engine RPM, the full pace again as the engines come up through 86 %.
+  There is no faster lowering when the stick runs out, and no limit for the rotor running fast.
+  *(Superseded 2026-12-04 (amendment 2a): "At most 0.2 /s, a tenth of its full travel per second: from a cruise
+  setting to full takes about 2 to 3 s", "71 % of your 265 raises and 78 % of your 265 lowerings peak at or under
+  0.2 /s", and "a lowering slows as the RPM heads for 101 %".)*
+- **The nose moves calmly (amendment 2).** Within −20° to +20°, never asked to move faster than 6 °/s (U68,
+  accepted), and that rate builds and fades at 8 °/s²: a 10° change takes about 3 s, and stopping it takes 0.75 s and
   about 2°. A nose that moves when it was not asked to is still corrected quickly.
+- **Stick and pedals: small corrections quick, larger movements slower (amendment 2a).** A change he asks for moves
+  the stick over about 0.75 s: a 10° nose change is about 0.14 of stick, fastest near 0.5 /s. Your own stick
+  movements of 0.1 to 0.2 last 0.84 s and peak at 0.39 /s (measured). A correction of what the nose does unasked is
+  small and immediate. Nothing delays the start of a stick movement, because at 250 km/h that delay is what the nose
+  cannot afford. 1.5 /s (stick) and 0.8 /s (pedals) stay as the fastest he ever moves them, your own fastest.
 - **A firmer stick when the aircraft is loaded.** The same stick movement turns the nose harder at 1.5 g than at
   1 g (measured, below), so in a pull or a steep turn his stick movements are smaller for the same correction.
 - **No nose kick on a raise at 250.** In sortie 15 the stick sat 0.15 to 0.2 aft of where it needed to be for the
@@ -98,15 +127,19 @@ manoeuvre to the next: where the controls rest is simply where they are when not
 - **What may be worse at first:** height and speed holds may be a little looser than today until the values are
   tuned from flights; the pedals at speed are the least changed part and the right yaw at level-off may persist
   until Stage 2.
-- **What will be slower than today (amendment 2).** Today's law moved the collective faster than 0.25 /s for 0 to
-  7 % of the time in the logged sorties, and the nose faster than 6 °/s for 0 to 12 % (measured). So a climb, a
-  level-off and a speed change each begin more gently, and 150 to 250 km/h takes about 22 s where it took about 20 s
-  (inferred: the nose takes about 3 s to come down 10° where it took about 1.5 s). A climb that
-  the ground needs builds at the same collective pace (U69).
+- **What will be slower than today (amendments 2 and 2a).** Today's law moved the collective up faster than
+  0.4 /s for 0 to 2.7 % of the time in the logged sorties and down faster than 0.4 /s for 0 to 2.6 %, and the nose
+  faster than 6 °/s for 0 to 12 % (measured). So a climb, a level-off and a speed change each begin more gently, and
+  150 to 250 km/h takes about 22 s where it took about 20 s (inferred: the nose takes about 3 s to come down 10°
+  where it took about 1.5 s; the collective's pace does not enter this number). A climb that the ground needs builds
+  at the same collective pace (U69, answered), and after a descent with the engines spooled down it starts more
+  slowly than today's law starts it (1.12). *(Superseded 2026-12-04 (amendment 2a): "faster than 0.25 /s for 0 to
+  7 % of the time".)*
 
 ### What you must do
 
-1. Answer U68 to U70 (U63 to U67 are answered, below). Look at Diagrams 2 and 4 again: they changed.
+1. Nothing to answer: U63 to U70 are answered (below). Diagrams 2 and 4 carry small edits for amendment 2a (the
+   pace, no high-side line, engine RPM in the rotor RPM line). *(Superseded 2026-12-04 (amendment 2a): "Answer U68 to U70".)*
 2. Fly one measurement flight before the new law flies at all (Stage 0, about 25 minutes with the amendment 1 and 2 additions, hands on the controls
    plus a short written-step run). It decides three numbers the logs cannot give.
 3. Then one short card per stage. `main` keeps flying today's law unless you put a flag file in place before the flight.
@@ -142,9 +175,11 @@ flowchart TD
 ### Diagram 2: a collective movement at 250, either way, step by step
 
 *Amendments 1 and 2. The stick and pedal go with the collective by what is expected in the present state, up or down;
-then the law watches and corrects. The collective moves at a gradual pace, 0.2 /s at most, in both directions. A raise
-slows when the rotor RPM is heading for its limit or the stick is running out, with no step. (The version reviewed on
-2026-12-04, with "plenty of stick left, the collective is free", is in the appendix.)*
+then the law watches and corrects. The collective moves at a gradual pace, 0.4 /s at most, in both directions. A raise
+slows when the rotor RPM is heading for its limit or the stick is running out, with no step, and starts more slowly
+with the engines spooled down. (The version reviewed on 2026-12-04, with "plenty of stick left, the collective is
+free", is in the appendix. Amendment 2a edited this one in place: 0.2 became 0.4 per second, the engine RPM lines
+came in, the 101 percent line went out.)*
 
 ```mermaid
 sequenceDiagram
@@ -153,9 +188,9 @@ sequenceDiagram
   participant C as Controls
   participant A as Aircraft
   G->>L: more lift wanted, or less
-  L->>L: read the state, speed, load, angle of attack, climb or sink, rotor RPM and where it is heading
+  L->>L: read the state, speed, load, angle of attack, climb or sink, rotor RPM and where it is heading, engine RPM
   L->>L: expect what this collective movement does to nose and yaw in this state
-  L->>C: collective moves a little, at most 0.2 per second, stick and pedal move with it by what is expected
+  L->>C: collective moves a little, at most 0.4 per second, stick and pedal move with it by what is expected
   Note over L,C: raise from level at 250 km/h, stick forward about 0.29 of it, right pedal 0.23 of it
   Note over L,C: lowering out of a climb, stick a little aft, left pedal 0.23 of it
   Note over L,C: lowering from level, pedal with it, stick forward as the sink builds
@@ -164,11 +199,11 @@ sequenceDiagram
   L->>L: nose not doing what was expected? correct the stick now, quickly, never in one jump
   L->>L: where will the rotor RPM be in 1 s? how much stick is left to stop the nose?
   L->>C: next small movement
-  Note over L,C: rotor RPM steady and plenty of stick left, the collective keeps its normal pace, 0.2 per second
+  Note over L,C: rotor RPM steady and plenty of stick left, the collective moves at up to 0.4 per second
   Note over L,C: rotor RPM heading for 88 percent, the raise slows before the RPM gets there
+  Note over L,C: engines spooled down, the raise starts more slowly and frees as they come up
   Note over L,C: less stick left, the raise slows in proportion
   Note over L,C: less still, the collective comes down, at the same gradual pace
-  Note over L,C: on a lowering, rotor RPM heading for 101 percent, the lowering slows
 ```
 
 ### Diagram 3: what gives when something runs out
@@ -176,7 +211,8 @@ sequenceDiagram
 *Amendment 1. Two different shortages. Short of lift: what is steady lends up to 10 %. Short of control: one dial, not
 two thresholds. As control left falls, the collective's rise slows to nothing and turns into a lowering, the pace of
 changes eases, and the axis with least left gets the largest share of the controls. Amendment 2: "up" is at the normal
-pace of 0.2 /s, never "freely", and the lowering is at the same pace (the box read "up freely with plenty left").*
+pace, never "freely", and the lowering is at the same pace (the box read "up freely with plenty left"). Amendment 2a:
+that pace is 0.4 /s at most (was 0.2 /s); the boxes carry no number and are unchanged.*
 
 ```mermaid
 flowchart TD
@@ -232,7 +268,7 @@ flowchart TD
 
 ### Diagram 4: where protections enter
 
-*Every protection hands the law a number: a bound on a change, a ceiling on the collective, or a climb that is needed. None of them moves a control itself. Amendment 1a: the collective ceiling's rate is the smallest of four lines, each in proportion to its own margin, with no threshold in any. Amendment 2: no line allows more than the normal pace of 0.2 /s; the rotor RPM line reads where the RPM will be in 1 s; a line on the high side of the rotor RPM bounds the lowering.*
+*Every protection hands the law a number: a bound on a change, a ceiling on the collective, or a climb that is needed. None of them moves a control itself. Amendment 1a: the collective ceiling's rate is the smallest of four lines, each in proportion to its own margin, with no threshold in any. Amendment 2: no line allows more than the collective's pace; the rotor RPM line reads where the RPM will be in 1 s. Amendment 2a: the pace is 0.4 /s at most; the rotor RPM line counts a raise for more when the engines are spooled down, which replaces the separate engines line, so there are three lines; the high-side line is withdrawn. (Superseded 2026-12-04 (amendment 2a): "the normal pace of 0.2 /s", "a line on the high side of the rotor RPM bounds the lowering", and the boxes "Engines spooling" and "Rotor RPM, high side".)*
 
 ```mermaid
 flowchart LR
@@ -248,12 +284,10 @@ flowchart LR
     P7["Ground ahead"]
   end
   subgraph B3["Collective, how fast it may move"]
-    P0["Normal pace, up and down<br/>0.2 per second"]
-    P8["Rotor RPM, low side<br/>where it will be in 1 s<br/>against 88 %"]
-    P9["Engines spooling<br/>as today, now never<br/>under the normal pace"]
+    P0["Pace, up and down<br/>at most 0.4 per second<br/>stop to stop in 5 s"]
+    P8["Rotor RPM<br/>where it will be in 1 s<br/>against 88 %<br/>a raise counts for more<br/>with engines spooled down"]
     P10["Blade stall speed margin<br/>rate in proportion"]
     P11["Control left on nose, bank, yaw<br/>rate in proportion"]
-    P12["Rotor RPM, high side<br/>a lowering slows as<br/>the RPM heads for 101 %"]
   end
   B1 --> SC["Smooth change"]
   B2 --> WANT["Wanted up acceleration<br/>the larger of routine and needed"]
@@ -318,7 +352,19 @@ recommended"*; *"U67 - as recommended"*. So: U63 yes (two laws, flag file); U64 
 proposed (20 °/s, 40° in a break), nose rate asked back as U68; U65 yes (bank gives first in a break); U66 yes (below
 100 km/h today's law, a speed command under 100 km/h flown as 100 km/h with "unable"); U67 yes (measurement flight first).
 
-**Open, amendment 2:**
+**Answered 2026-12-04 (user, verbatim):** U68: *"6 deg/s - OK"*. U69: *"U69 - see above"*, the "above" being
+*"collective pace: - in normal flight small corrections and gradual changes, 0.2/s sounds reasonable. However if/when
+there is need for a quick response, I may move the collective 100% in about 2s. But that is rare and should not be part
+of Petrovich normal flight. 10s for 100% does sound very slow though. 5s is better."* U70: *"U70 - no special rule, let
+the rotor RPM law handle. Rotor RPM rule must take the engine RPM value as input, since that directly influences how
+much torque is applied to the rotor disc. If engine RPM is low, then rotor RPM protection needs to predict that a
+collective increase would have a far greater affect on rotor RPM than when engine RPM is normal/high."* So: U68 yes
+(nose rate at most 6 °/s; the 8 °/s² was not objected to and stays a first cut); U69 the same pace for a climb the
+ground needs, now 0.4 /s at most, with no faster exception (the 2 s full-travel move is the pilot's, not Petrovich's
+normal flight); U70 no separate rule for spooled-down engines, and the rotor RPM line takes engine RPM as an input
+(1.12). The same message: *"Diagrams OK."* Nothing is open.
+
+**Asked by amendment 2, answered above** (the 0.2 /s in U69 and U70 is the pace as it stood when they were asked):
 
 - **U68: Nose rate: he never asks the nose to move faster than 6 °/s, and that rate changes by at most 8 °/s²?**
   recommend: yes as first cuts, both tunable; why: your own nose changes of 5° to 10° peak at 4.9 °/s (median) and of
@@ -589,7 +635,9 @@ gradual pace is not a shortage, a limit is. (b) A slack value that changes with 
 a hold; `a_need` starts to bind; a break begins) moves to its new value at no more than 2.0 per second
 (`slack_rate_per_s`, first cut), so the shares never step. (c) The same table is used in mirror when the collective
 cannot come *down* as far as asked (the rotor RPM high side, 1.11): the excess lift is taken from the wanted
-accelerations by the same slack.
+accelerations by the same slack. *(Withdrawn 2026-12-04 (amendment 2a), item (c) only: the high-side line is gone, so
+nothing but the pace bounds a lowering and (c) has no case. (a) now points at 1.12 for the pace; the definition of
+`c_ceiling` is unchanged.)*
 
 **1.5 Direction and length**
 
@@ -632,6 +680,8 @@ omega_dot*    = clamp( K_rate * (omega* - omega), -corr_max, +corr_max )        
 `theta_dot*` and `phi_dot*` are now carried in the law state (Co-moving Fields). The first two lines bound the change
 that is asked for. The last line is the correction of what the nose is doing against what was asked, and keeps its
 larger bound: a nose running at 18 °/s unasked is still met with up to 20 °/s². Sizes and sources: 1.11.
+**Amendment 2a:** U68 is answered, 6 °/s stands. What these two kinds of bound make of the stick's own movement, set
+beside the pilot's, is in 1.12 ("Stick and pedal pace").
 *Superseded 2026-12-04 (amendment 2): `nose_rate_max` 10 °/s; nose limits −15° to +15°.*
 
 **1.7 The solve**
@@ -804,8 +854,9 @@ Each control has a lower and upper bound for the step: its travel stop; for the 
 (Y8, Y9, kept); for the collective the ceiling of section 3 and the routine floor (`routine_collective_min`); and a
 per-step movement bound for all four (first cuts below; the output stage's 4.0 /s stays behind it).
 **Amendment 2, 2026-12-04:** the movement bounds are 1.5 /s for stick and roll stick, 0.8 /s for the pedals and
-0.2 /s for the collective (1.11). The collective's bounds for the step are `up_rate` and `down_rate` of 1.11; there is
-no stored ceiling.
+0.4 /s for the collective (amendment 2a, 1.12; superseded 2026-12-04: "0.2 /s for the collective (1.11)"). The
+collective's bounds for the step are `up_rate` and `down_rate` of 1.12 (superseded: "of 1.11"); there is no stored
+ceiling.
 
 1. Solve all four. 2. Clamp each to its bounds. 3. If one clamped, fix it at its bound and solve the remaining rows
 again for the free controls. At most three passes of a 4 by 4 elimination.
@@ -877,6 +928,22 @@ s12b, s14a, s14b and s14c. Keeping the old "free at 0.7" with the new bound (`k_
 s12b and withhold 0.11 of collective there: not taken. In sortie 15 the line slows the raise from 179.34 s and
 lowers from 179.57 s, as before. What changes is the size: see "Sortie 15 in the new form" in section 3.
 
+**Amendment 2a, 2026-12-04: the same line inside a pace of 0.4 /s.**
+
+```
+line_left = clamp( k_left * (left - left_zero),  -0.4, +0.4 )  per second        k_left 2.0 /s, left_zero 0.4
+```
+
+The three points on `left` do not move: the full pace (0.4 /s) with 0.6 or more left, no rise at 0.4, the full 0.4 /s
+down at 0.2 left. Only the rates between them double. *Superseded 2026-12-04 (amendment 2a): the bounds −0.2 and
++0.2 /s and `k_left` 1.0 /s.* **Replayed** (section 6, amendment 2a; replay only, away-from-target test): the line is
+under its top for 0.0 to 2.9 % of mode-1 time in s11, s12a, s12b, s14a, s14b and s14c, and the flown collective rose
+faster than it allows for **0.00 %** of each of them. (Amendment 2's "below its top for 0.00 %" meant this second
+figure; `left` itself is under 0.6 for up to 2.9 %, as 1.2 already says.) It asks the collective down for 0.37 % of
+s14c (the same break episode as before) and for 0.00 % of the other five. Normal pace from 0.7 left (`k_left`
+1.33 /s) would put the line under its top for 20 % of s14a and 8 % of s12b: not taken. In sortie 15 it slows the
+raise from 179.31 s and lowers from 179.57 s, as before; the size is in 1.12.
+
 **Replayed over the logs** (section 6; load-scaled cells, `T_stop` 0.7 s; **replay only: the unwanted rate by the away-from-target test, because today's logs carry no wanted rate**): the flown collective rose faster than
 this ceiling allows for **0.00 %** of s11, s12a, s12b, s14a and s14b; for 0.11 % of s14c (one moment in a break,
 0.01 of collective withheld, and the ceiling eases down for 0.3 s there: the same episode the stepped form held
@@ -917,7 +984,7 @@ Whether the design meets it:
 | (1) delay | Total about 0.15 to 0.2 s (**measured parts**). On a delayed, unstable toy axis the pitch row holds a growth time of 0.4 s with 0.10 s of transport delay, and wobbles or diverges at 0.15 s with the effect under-estimated by half (**toy, sanity only**). Meets it with a margin of about 1.5. Thin, not comfortable **Amendment 2:** the stick now moves at most 1.5 /s, so a correction of 0.15 takes 0.1 s where the plan assumed one step. Against the divergence measured in sortie 15 (0.036 of stick per degree of angle of attack; 0.36 /s of stick at a nose rate of 10 °/s, 0.65 /s at 18 °/s) the bound leaves a factor of 2.3 at the worst rate flown. The toy check is to be re-run with the bound in it (section 6, test (o)) |
 | (2) effect | Hand-flown: within ±7 % from 50 to 250, and 57 to 65 at 273 to 276 IAS (**measured**; see the correction in section 6). Law-flown sorties fit 46 to 57 against 65 (Euler rate, small inputs): a 12 to 30 % gap **not explained**. Stage 0's written steps settle it. **Amendment 1:** the effect is now sized by load (44 to 89 from 0.5 to 2 g), which keeps the assumed effect inside the window in a pull or an unloading; load explains only a small part of the law-flown gap, 10 to 13 % remains at 1 g (1.7) |
 | (3) early authority | Forward and aft stick have the same first effect, 60 to 70 both ways, to 275 IAS (**measured**). The "half effect forward" in the reference note is the steady nose rate, not the control power. In sortie 15, 0.7 to 1.0 of forward travel was unused until the nose had passed −3° (**measured**) |
-| (4) backstop | Control left, above. Silent in passed flights, 1.8 s earlier than the flown cut in sortie 15 (**measured replay**). By itself late: at 179.5 s the collective was already at 0.93. It is a backstop, not the prevention. **Amendment 1:** the continuous form binds at 179.3 s (collective 0.90), lowers from 179.57 s, 1.85 s before the flown cut; silent in the five passed sorties. Still a backstop **Amendment 2:** the lowering is at 0.2 /s, not 0.8 /s. What it loses as a backstop the gradual raise gives back earlier: with the 0.2 /s pace alone the collective would have stood at 0.57 at 179.12 s (0.84 flown) and 0.62 at 179.57 s (0.94 flown), and at 0.46 at 180.50 s where the amendment 1 form had 0.35 and the flight 0.96 (open loop, replay only) |
+| (4) backstop | Control left, above. Silent in passed flights, 1.8 s earlier than the flown cut in sortie 15 (**measured replay**). By itself late: at 179.5 s the collective was already at 0.93. It is a backstop, not the prevention. **Amendment 1:** the continuous form binds at 179.3 s (collective 0.90), lowers from 179.57 s, 1.85 s before the flown cut; silent in the five passed sorties. Still a backstop **Amendment 2:** the lowering is at 0.2 /s, not 0.8 /s. What it loses as a backstop the gradual raise gives back earlier: with the 0.2 /s pace alone the collective would have stood at 0.57 at 179.12 s (0.84 flown) and 0.62 at 179.57 s (0.94 flown), and at 0.46 at 180.50 s where the amendment 1 form had 0.35 and the flight 0.96 (open loop, replay only) **Amendment 2a:** at 0.4 /s the gradual raise no longer does that work. The flown raise was itself about 0.4 /s, so with the pace alone the collective stands at 0.79 at 179.12 s (0.85 flown) and 0.95 at 179.58 s (0.95 flown). The line then lowers it at 0.4 /s: 0.76 at 180.00 s, 0.56 at 180.50 s, 0.36 at 181.00 s (flown 0.96 throughout). So the backstop is between amendment 1's and amendment 2's in strength, and need (3), the stick that goes with the raise, is again what has to prevent the upset (1.12) |
 
 Plainly: the logs show the upset began as a lagging stick with authority to spare, and that is what this form
 removes. They do not show that the new law holds a full raise at 245 km/h while sinking in a bank, because the
@@ -930,6 +997,15 @@ sinking nose-low at 250 with high collective (sortie 15 is the only sample, flow
 276 IAS, below 50 km/h, or in banks over 45°.
 
 **1.11 Gradual on every axis (amendment 2, 2026-12-04)**
+
+**Superseded in part, 2026-12-04 (amendment 2a); 1.12 has the numbers in force.** In this section: the collective's
+pace 0.2 /s and every line bound of −0.2 to +0.2 /s now read 0.4 /s; `k_rpm` 0.2 /s per % reads 0.4 /s per % with the
+engine factor; `k_left` 1.0 /s reads 2.0 /s; `k_stall` 0.01 reads 0.02 /s per km/h; the high-side line
+(`line_rpm_high`, `k_rpm_hi`, `rpm_top`, `down_rate` as a line) is **withdrawn**; the engines' spool line
+(`line_engines`) is **withdrawn**; "Every bound in one table" is replaced as a whole by the table in 1.12; U68 to U70
+are answered. Unchanged and in force: the look-ahead (`T_rpm` 1.0 s, `rpm_rate`), `rpm_zero` 88 % and its reason, the
+non-finite rule for the rotor RPM, "What lift available means", the nose and bank bounds, the stick and pedal top
+rates, and the height reference's jerk of 1.1 m/s³ (for the reason given in 1.12).
 
 The user: *"rapid collective increases lead to rapid rise of rotor blade load, that leads to drag on the blades slowing
 down the rotor -> rotor RPM limit. So, collective is not bound by cyclic only, but also by the engines capability to
@@ -953,9 +1029,13 @@ down_rate  = min( c_pace, line_rpm_high )                                       
 each step:   -down_rate * dt  <=  delta_c  <=  up_rate * dt
 ```
 
+*(Superseded 2026-12-04 (amendment 2a), the block above: `c_pace` is 0.4 /s; `line_rpm_low` becomes `line_rpm` with the
+engine factor; `line_engines` and `line_rpm_high` are withdrawn; `down_rate` is `c_pace`. The block in force is in 1.12.)*
+
 A negative `up_rate` means the collective must come down by at least that much; a negative `down_rate` means it must
 come up. If both ask at once (the stick running out while the rotor overspeeds), the upper bound wins:
-controllability is rank 1. The routine floor (`routine_collective_min`, −0.5, **existing**) and the travel stops
+controllability is rank 1. *(Withdrawn 2026-12-04 (amendment 2a): `down_rate` can no longer be negative, so the two
+never meet.)* The routine floor (`routine_collective_min`, −0.5, **existing**) and the travel stops
 stay. The trace names which line is the smallest on each side.
 
 **The rotor RPM line looks ahead.** The amendment 1a line read only the RPM's level, so a raise could pull several
@@ -989,6 +1069,9 @@ line_rpm_low = clamp( k_rpm * (rpm_ahead - rpm_zero),  -0.2, +0.2 )  per second 
   both RPM lines give 0, so the collective does not move for that step, and the existing output hold hands back if
   it lasts. The 90 % stand-in value of `read_rotor_rpm_pct` is never used as a reading. A valid level with a rate
   that is not yet available (the first 0.4 s of samples) uses the level alone, and the trace says so.
+
+**Withdrawn 2026-12-04 (amendment 2a), this paragraph, its formula and its replay.** The user: *"no, not a problem in
+DCS simulation."* The measurements below stay as a record of what the logs show; no line is built from them.
 
 **Rotor RPM, high side: a line of the same form on the lowering.** Asked: does a gradual lowering need an overspeed
 line? **Yes, and not because of the pace.** In the pilot's 265 lowerings the RPM rise follows the *size* of the
@@ -1041,8 +1124,9 @@ from the logs as asked (`noserate.py`, 341 nose changes, and this pass):
 
 The flights include axis tests and recoveries, so the two lower rows are not normal flight.
 
-- `nose_rate_max` **6 °/s** (**first cut, pending the user's word, U68**; range 4 to 10 °/s): between the medians of
-  his small and middle nose changes.
+- `nose_rate_max` **6 °/s** (**accepted by the user, 2026-12-04**: *"6 deg/s - OK"*; range 4 to 10 °/s; superseded
+  2026-12-04 (amendment 2a): "first cut, pending the user's word, U68"): between the medians of his small and middle
+  nose changes.
 - `nose_accel_max` **8 °/s²** (**measured**: in his 145 nose changes that peak at 4 to 8 °/s the peak nose
   acceleration has a median of 8.9 °/s², quartiles 7.2 and 12.2; range 5 to 15 °/s²). This is the number that answers
   *"a correction then is fighting a lot of momentum"*: stopping or reversing the asked rate from 6 °/s takes 0.75 s and
@@ -1059,6 +1143,7 @@ The flights include axis tests and recoveries, so the two lower rows are not nor
   the `one_law` block.
 
 **Every bound in one table.** Asked of every path: can it give a large change in one step?
+*(Superseded 2026-12-04 (amendment 2a) as a whole: the table in force is in 1.12. This one stays as the record.)*
 
 | What moves | Bound | Per law step | Source | Was |
 |---|---|---|---|---|
@@ -1098,6 +1183,7 @@ rate, a stick or pedal rate below the output stage, or the rotor RPM's high side
 high side *"No high-side rotor-overspeed guard is built"*).
 
 **Where the user's words pull against an earlier decision** (said here, not chosen silently)
+*(Amendment 2a: the rows for U69, U70 and the backstop are answered or re-sized in the table of the same name in 1.12.)*
 
 | Earlier | Now | What the plan does |
 |---|---|---|
@@ -1107,6 +1193,268 @@ high side *"No high-side rotor-overspeed guard is built"*).
 | *"if/when rate of change exceeds what cyclic/pedals can compensate, collective must come down"*, built as a lowering at up to 0.8 /s | *"lowering gradual as well. Let's not yet add the protective exception"* | Lowering at 0.2 /s. The backstop is weaker in rate and the raise it backs is slower; the replay is in section 3. If a flight shows it is needed, the exception is one number (the lower bound of `line_left`) |
 | U64's first cut of 10 °/s was "just above the calm nose rates in passed flights (9 °/s measured)" | 6 °/s | Petrovich's nose will move more slowly than today's law does in flights that passed (it exceeded 6 °/s for 0 to 12 % of mode-1 time). Said in Part 1; Stage 2's "100 km/h in about 20 s" becomes about 22 s |
 | *"All at once. Full collective as near as rotor RPM limit allows"* | confirmed (Q2: *"yes"*): all three changes together, full collective reached gradually | unchanged in 1.4; the collective gets there at 0.2 /s |
+
+**1.12 Amendment 2a (2026-12-04): pace at 5 s, engine RPM in the rotor RPM line, no high side, stick and pedal pace**
+
+Units as in 1.11: a control's "/s" is cockpit units per second on its −1 to +1 scale (full travel 2.0); one law step
+is 1/30 s; rotor and engine RPM are gauge percent (argument x 110).
+
+**The collective's pace.** The user: *"in normal flight small corrections and gradual changes, 0.2/s sounds reasonable.
+However if/when there is need for a quick response, I may move the collective 100% in about 2s. But that is rare and
+should not be part of Petrovich normal flight. 10s for 100% does sound very slow though. 5s is better."* So `c_pace`
+is **0.4 /s**: stop to stop in 5 s, a raise of 0.5 in 1.25 s, 0.0133 per law step, both ways. His own 2 s move
+(1.0 /s) is not built. Measured: 89 % of his 265 raises and 97 % of his 265 lowerings peak at or under 0.4 /s (83 %
+and 92 % at or under 0.3 /s; 71 % and 78 % at or under 0.2 /s). Range 0.2 to 0.6 /s.
+
+```
+line_left  = clamp( k_left  * (left - left_zero),     -c_pace, +c_pace )     k_left 2.0 /s, left_zero 0.4                  (1.8)
+line_stall = clamp( k_stall * (V_stall_line - IAS),   -c_pace, +c_pace )     k_stall 0.02 /s per km/h, V_stall_line 315 km/h (section 3)
+line_rpm   = the rotor RPM line with the engine factor, below
+up_rate    = min( c_pace, line_left, line_rpm, line_stall )        per second
+down_rate  = c_pace                                                per second
+each step:   -down_rate * dt  <=  delta_c  <=  up_rate * dt         at most 0.0133 per step
+```
+
+Three lines, not five. A negative `up_rate` still means the collective must come down by at least that much. The
+routine floor (`routine_collective_min`, −0.5, **existing**) and the travel stops stay. The trace names the smallest line.
+
+**Small changes stay at about 0.2 /s; 0.4 /s is the top.** This is how his two numbers are both kept, without a new
+mechanism. The height reference's jerk stays **1.1 m/s³**, which is the lift cell (5.5 m/s² per 1.0) times 0.2 /s: a
+routine height change by itself moves the collective at about 0.2 /s. Its acceleration cap (1.0 m/s², 2.0 m/s² from
+200 km/h, **existing**) is 0.18 to 0.36 of collective, reached in 0.9 to 1.8 s. The collective goes faster than
+0.2 /s, up to the pace of 0.4 /s, only when demands add: a bank going in while climbing (a 40° bank needs 1.31 g,
+0.55 of collective, and at 20 °/s of bank rate that alone is 0.27 /s), the correction terms of 1.3 on top of a change,
+a climb the ground needs (`a_need`), or a line that asks the collective down. Had the jerk been doubled with the pace
+(2.2 m/s³), every small height correction would open at the full 0.4 /s, which is the opposite of what he said. The
+references still never ask faster than the controls deliver (0.2 /s asked, 0.4 /s available), so test (p) stands.
+*(Not taken: a bound on how fast the collective's rate may change. From +0.4 /s to −0.4 /s it would add up to 2 s to
+the lowering that control left asks for.)*
+
+**The rotor RPM line takes engine RPM as an input (U70).** The user: *"Rotor RPM rule must take the engine RPM value as
+input, since that directly influences how much torque is applied to the rotor disc. If engine RPM is low, then rotor
+RPM protection needs to predict that a collective increase would have a far greater affect on rotor RPM than when
+engine RPM is normal/high."*
+
+```
+rpm_ahead     = rpm + T_rpm * rpm_rate                                        T_rpm 1.0 s; rpm_rate bounded to -5 .. +5 % per second (1.11, unchanged)
+line          = clamp( k_rpm * (rpm_ahead - rpm_zero),  -c_pace, +c_pace )    k_rpm 0.4 /s per %, rpm_zero 88 %
+engine_factor = 1 + clamp( (eng_ref - eng) / eng_span,  0,  f_max - 1 )       eng_ref 86 %, eng_span 2.5 %, f_max 4
+line_rpm      = line / engine_factor        while line > 0     (a raise is allowed)
+line_rpm      = line                        while line <= 0    (no raise, or the collective must come down)
+```
+
+- **What it says.** `engine_factor` is how many times more rotor RPM the same collective increase costs at this
+  engine RPM than with the engines up. The raise allowed per second is divided by it, so the rotor RPM is expected to
+  fall no faster than it would with the engines up. 1 at 86 % engine RPM and above; 2 at 83.5 % (0.2 /s at most);
+  3 at 81 % (0.13 /s); 4 at 78.5 % and below (0.1 /s).
+- **No threshold, no step.** The factor is one straight line in engine RPM between 86 % and 78.5 %, the rotor line is
+  the straight line of 1.11, and the two halves of `line_rpm` meet at zero. The engines never slow a lowering.
+- **It frees itself.** As the collective comes up the engines spool up and the factor falls back to 1. In the 17
+  law-flown raises begun under 86 % engine RPM the engines rose at 2.1 to 11.4 % per second at their fastest
+  (median 5.9, **measured**), so 78.5 % to 86 % takes about 1.3 s.
+- **Why the whole raise side is divided, not only the slope.** A form that only made the line steeper was replayed and
+  does nothing: when the engines are spooled down the rotor is running fast (96 to 102 % before those raises), the
+  margin to 88 % is 8 to 14 %, and a slope-only factor leaves the full pace until the rotor RPM is already falling.
+  That is a rule that reacts, where he asked for one that predicts.
+- **`k_rpm` 0.4 /s per %** keeps the three points of amendment 2: full pace with the rotor RPM 1 s ahead at 89 % or
+  more, no rise at 88 %, the full 0.4 /s down at 87 %. Keeping the old slope (0.2 /s per %, full pace only from 90 %)
+  puts the line under its top for 6 to 15 % of mode-1 time in seven of eight sorties, because the rotor sits at 89
+  to 90 % at sustained high collective: not taken.
+- **`eng`** is the lower of the two engines (arguments 40 and 41, x 110, calibrated 2026-11-25; **existing**
+  `read_engine_rpm_pct`), through the common 3-step box, bounded to 60 to 100 % before the factor is formed.
+- **Non-finite or invalid engine RPM** (`engine_rpm_valid` false, or `law_is_finite` fails where the estimator stores
+  it): the factor is missing, so the raise side of `line_rpm` gives 0 for that step. The collective does not rise; a
+  lowering is not affected; the trace says so; the existing output hold hands back if it lasts. The 100 % stand-in
+  that `read_engine_rpm_pct` returns when a read fails is never used as a reading (today's law does use it; the new
+  one must not). A rotor RPM that is itself invalid is handled as in 1.11.
+- **One engine out** reads as the lower engine far under 78.5 %: the factor is 4 and a raise is at most 0.1 /s. That
+  is a sane value, not a design for single-engine flight, which is out of scope.
+
+**What the logs say about engine RPM and droop** (section 6, amendment 2a; `e1.py`, `e2.py`, `r2.py`):
+
+| Engine RPM before the raise | Hand-flown, raises of 0.15 to 0.6 begun under −0.3 collective: rotor droop per 1.0 raised | Law-flown, all raises (flown with today's slower raise below 93 %) |
+|---|---|---|
+| 86 % and above | 6.4 % (15 raises) | 4.5 to 5.4 % (78 raises) |
+| 84 to 86 % | 7.4 % (9) | 2.0 % (3) |
+| 82 to 84 % (80 to 84 % law-flown) | 12.6 % (5) | 7.0 % (8) |
+| under 82 % (under 80 % law-flown) | 22.6 % (3) | 7.5 % (6) |
+
+- **The direction is supported in both sets**: the lower the engine RPM when the raise begins, the more rotor RPM the
+  same raise costs. Hand-flown the ratio is 1 : 1.15 : 2 : 3.5, which is what `eng_ref` 86 % and `eng_span` 2.5 %
+  reproduce (1.4, 2.2, 3.2 at the bin centres).
+- **The size is a first cut.** It rests on 32 matched hand-flown raises, 8 of them under 84 %. A straight fit over
+  all 265 raises finds no engine term (bootstrap interval −0.46 to +0.44 % per 1.0 per % of engine): the effect sits
+  at the low end, where the engines were for 1.7 % of the hand-flown time (under 82 %). Engine RPM before a raise
+  also goes with the collective position before it (correlation 0.85), so the two cannot be told apart in these
+  flights. `f_max` 4 because no raise was logged from under 76.9 % hand-flown; the line is not extended past the data.
+- **Law-flown, the ratio is smaller (about 1.5)**, and those raises were already slowed by today's spool rule (median
+  pace 0.16 /s under 80 %). That is consistent with slowing the raise being what helps; it is not proof.
+- **Replayed on the eight sorties** (`k_rpm` 0.4 /s per %, with the factor): the line is under the full pace for
+  0.0 % (s14a), 2.7 % (s12a), 3.7 % (s15a), 3.9 % (s14c), 6.6 % (s14b), 7.1 % (s11), 12.9 % (s12c) and 21.4 % (s12b)
+  of mode-1 time, most of it with the collective not rising. The flown collective rose faster than it allows for
+  0.00 % of s12a, s14a, s14b, s14c; 0.05 % of s15a; 0.62 % of s11 (0.06 of collective withheld in the longest
+  episode); 1.45 % of s12c (0.25 withheld); 1.76 % of s12b (0.57 withheld). The s12b episode is the rotor line
+  itself, with or without the factor: a 13 s raise from −0.99 to +0.71 out of a descent that took the rotor from
+  102.1 % to 87.5 %. The s11 and s12c figures are the factor: **it is stricter than today's spool rule in flights
+  that passed**.
+- **Against today's rule, in numbers.** Today's law allows 0.2 /s at 74 % engine RPM, 0.4 /s at 80.3 %, 0.58 /s at
+  86 % (**existing**). The new line allows 0.1 /s at 78.5 % and below, 0.12 /s at 80 %, 0.2 /s at 83.5 %, 0.4 /s at
+  86 %. Starting a raise at 74 % with the engines spooling at 5 % per second, the collective gains about 0.35 to
+  0.4 in the first 2.4 s, where today's rule gives about 0.75 and the plain pace 0.96 (**inferred**; whether the
+  engines spool as fast behind a slower raise is not known). This is the cost of the answer and it falls on the
+  pull-out from a descent: see the conflict table and Risks.
+- **"Lift available"** (1.11, unchanged form) uses `up_rate`, so with the engines spooled down the lift counted as
+  available shrinks by the same factor and 1.4 shares it out: the nose target comes up and speed lends for height
+  while the collective follows. Spooled-down engines are a limit, hence a shortage, not "not there yet".
+
+**The engines' spool line is withdrawn from the new law (U70).** `line_engines` (0.2 /s at 74 % to free at 93 %,
+**existing** in today's law) is not carried over. With the pace at 0.4 /s it would have bound again below 80.3 %
+engine RPM (amendment 2's "can no longer bind" was true only at 0.2 /s), and it would then be the "special rule" he
+declined. The engine factor is the same physics as an input to the rotor RPM line. Today's law keeps its own rule
+unchanged until Stage 8.
+
+**The rotor RPM high side is withdrawn.** The user: *"no, not a problem in DCS simulation."* Gone: `line_rpm_high`,
+`k_rpm_hi`, `rpm_top`, `down_rate` as a line, 1.4 (c), the section 4 row, test (l) and the 97 to 104 % sweep in test
+(j), Stage 0's deceleration item, Diagram 4's box and Diagram 2's note. The measurements (rotor over 101 % for 6.1 %
+of s12b, highest 103.1 %) stay in section 6 as a record. `flight_profile.lua`'s own *"No high-side rotor-overspeed
+guard is built"* is therefore still true of both laws.
+
+**Re-derived from the pace, old beside new**
+
+| What | Amendment 2 (0.2 /s) | Amendment 2a (0.4 /s) | How |
+|---|---|---|---|
+| Collective pace, both ways | 0.2 /s, stop to stop in 10 s | **0.4 /s, stop to stop in 5 s** | user, 2026-12-04 |
+| Per law step | 0.0067 | **0.0133** | 0.4 /s ÷ 30 |
+| A raise of 0.5 | 2.5 s | **1.25 s** (0.6 s in today's law) | |
+| Control-left line | `k_left` 1.0 /s, −0.2 to +0.2 /s | **`k_left` 2.0 /s, −0.4 to +0.4 /s**; same points 0.6 / 0.4 / 0.2 left | replayed |
+| Rotor RPM line | `k_rpm` 0.2 /s per %, −0.2 to +0.2 /s | **`k_rpm` 0.4 /s per %, −0.4 to +0.4 /s**, raise side ÷ engine factor; same points 89 / 88 / 87 % | replayed |
+| Rotor RPM high side | `k_rpm_hi` 0.2 /s per %, 101 % | **withdrawn** | user |
+| Engines' spool line | kept, unable to bind | **withdrawn**; engine factor 1 to 4 from 86 % down to 78.5 % | user; measured direction, first-cut size |
+| Blade stall line | `k_stall` 0.01 /s per km/h, −0.2 to +0.2 /s | **`k_stall` 0.02 /s per km/h, −0.4 to +0.4 /s**; same points 295 / 315 / 335 km/h | first cut, not replayable |
+| Expected stick and pedal with the collective (1.7a) | at most 0.1 /s, 0.0033 per step | **at most 0.2 /s, 0.0067 per step** | half the collective's movement |
+| With each step of collective at 250 km/h from level | 0.002 forward stick, 0.0015 right pedal | **0.004 forward stick, 0.003 right pedal** | 0.29 and 0.23 of 0.0133 |
+| A climb the ground needs (`a_need`) | delivered at 1.1 m/s² more each second | **2.2 m/s² more each second**, less with the engines spooled down | lift cell x pace |
+| Height reference jerk | 1.1 m/s³ | **1.1 m/s³, kept**: now the routine 0.2 /s under a 0.4 /s top | above |
+| Speed and turn reference jerk | 1.0 and 3.4 m/s³ | **unchanged**: they come from the nose rate (6 °/s) and the bank rate (20 °/s) | |
+| 150 to 250 km/h | about 22 s | **about 22 s, unchanged**: it is set by the nose (about 3 s to come down 10°), not by the collective | inferred |
+| Today's law faster than the pace | over 0.25 /s for 0 to 7 % of mode-1 time | **up over 0.4 /s for 0.0 to 2.7 %** (s15a 2.7 %, s14c 1.5 %, s11 0.2 %, the others 0.0 %); **down over 0.4 /s for 0.0 to 2.6 %** | measured |
+| Largest movement in one step, any path | 0.05 stick, 0.027 pedals, 0.0067 collective | 0.05 stick, 0.027 pedals, **0.0133 collective** | |
+| Sortie 15, pace alone (open loop) | 0.43 at 178.43 s, 0.57 at 179.12 s, 0.66 at 179.58 s | **0.51, 0.79, 0.95** (flown 0.57, 0.85, 0.95) | replayed |
+| Sortie 15, pace and control left | 0.62 at 179.58 s, 0.46 at 180.50 s, 0.36 at 181.00 s | **0.89, 0.56, 0.36** (flown 0.95, 0.96, 0.96; amendment 1 form 0.93, 0.35, −0.05) | replayed |
+
+(Amendment 2 wrote "0.62 at 179.57 s" for the pace alone; that figure is with the control-left line, and the pace alone
+gives 0.66. Corrected here.)
+
+**Sortie 15 at this pace.** The raise that was flown ran at about 0.4 /s (0.57 at 178.43 s to 0.85 at 179.12 s), so the
+new pace by itself would have changed it very little. Amendment 2's finding that "the gradual raise does most of what
+the fast protective lowering did" **no longer holds** and is withdrawn. What is left is what the plan had before
+amendment 2: the stick that goes forward with the raise and answers the nose within 0.1 s (1.10, need (3): 0.7 to 1.0
+of forward travel was unused while the nose went), and the control-left line as the backstop, slowing from 179.31 s
+and lowering from 179.57 s at 0.4 /s. In that event the engines were at 91.8 to 97.3 % and the rotor never under
+91.9 %, so neither the engine factor nor the rotor line acts. Open loop, as always: the aircraft would not have flown
+the same path.
+
+**Stick and pedal pace.** The user: *"For cyclic change rate, I cannot give a definitive value. Investigate the logs
+for how I move the cyclic during normal flight. I typically do many fast and small corrections while larges movemnts
+are more gradual."* Measured by the main loop (`stickpace.py`, reference flights, a movement is a run in one
+direction of 0.005 or more; reproduced in this pass; the flights include axis tests and recoveries, so the largest
+bin is not all normal flight):
+
+| Movement size | Stick: duration, peak rate (median) | Roll stick | Pedals |
+|---|---|---|---|
+| 0.005 to 0.02 | 0.37 s, 0.07 /s | 0.51 s, 0.06 /s | 0.69 s, 0.04 /s |
+| 0.02 to 0.05 | 0.50 s, 0.15 /s | 0.70 s, 0.14 /s | 0.96 s, 0.11 /s |
+| 0.05 to 0.1 | 0.66 s, 0.26 /s | 0.81 s, 0.26 /s | 1.18 s, 0.20 /s |
+| 0.1 to 0.2 | 0.84 s, 0.39 /s (90th: 0.66 /s) | 0.92 s, 0.41 /s (0.64 /s) | 1.46 s, 0.28 /s |
+| 0.2 to 0.4 | 0.95 s, 0.68 /s | 1.18 s, 0.64 /s | 2.05 s, 0.40 /s |
+| 0.4 and more | 1.15 s, 1.16 /s (90th: 1.85 /s) | 1.26 s, 1.31 /s | 2.68 s, 0.67 /s |
+
+58 % of his 3997 stick movements are under 0.05. A movement 50 times larger takes 3 times as long: small ones are
+quick, large ones take about a second. That is what he says.
+
+- **Where the shaping goes: on what is asked, not on the stick.** The law already has the two kinds he describes.
+  (1) A change that is *asked for* reaches the stick through the asked rate, which builds at 8 °/s² for the nose and
+  25 °/s² for the bank (1.6), and through `K_rate`, which lets the stick follow with a time constant of 0.25 s. So a
+  10° nose change moves the stick by about 0.14 (8 °/s² ÷ 59 °/s² per 1.0 at 1 g), most of it in 0.5 s and all of it
+  in about 0.75 s, fastest at 0.54 /s at the start. A bank change moves the roll stick by about 0.16, fastest at
+  0.66 /s (**derived**). Both sit between the median and the 90th percentile of his own movements of that size
+  (0.84 s and 0.39 to 0.66 /s; 0.92 s and 0.41 to 0.64 /s). (2) A *correction* of what the aircraft does unasked is
+  `K_rate` times the rate error: a nose rate 1 °/s off asks 4 °/s², which is 0.07 of stick, and it goes in at once.
+  Small because the error is small, quick because nothing shapes it. A large fast stick movement happens only when
+  something large is going wrong, and then it must be fast.
+- **No bound on how fast the stick's own rate may change.** A stick held to about 1.0 /s² (which would reproduce his
+  durations: 0.03 in 0.35 s, 0.15 in 0.77 s, 0.3 in 1.1 s) needs 0.36 s to reach the 0.36 /s that the sortie 15
+  divergence called for at a nose rate of 10 °/s, and 0.77 s for a correction of 0.15, against a growth time of
+  0.65 s (1.10, **inferred**). The delay margin there is about 1.5 before any of this. So the stick and pedals keep
+  only their top rates.
+- **The flat top rates stay**: 1.5 /s for stick and roll stick, 0.8 /s for the pedals (amendment 2, his 99.9th
+  percentiles over 0.2 s). They are the fastest he ever moves them, not the pace of an ordinary movement; the table
+  above is what an ordinary movement should look like.
+- **Pedals.** What is asked of them is already slow: 0.23 of the collective's movement (at most 0.09 /s) and 0.01 /s
+  with a speed change (1.7a). Their corrections are the ball and the yaw row, inside 0.8 /s. Unchanged.
+- **Checked, not bounded.** The replay tool reports the new law's own stick, roll-stick and pedal movements by size,
+  in the same run definition, beside the table above (section 6, test (t)), and the Stage 2 card reads it. **The
+  remedy if a flight shows asked changes moving the stick more briskly than he does** is one number per axis, a bound
+  on how fast the asked acceleration may change (16 °/s³ for the nose, 50 °/s³ for the bank would cap the stick at
+  0.27 /s and the roll stick at 0.33 /s for an asked change). Not taken now: it adds about 0.5 s to stopping an asked
+  nose rate (1.25 s and about 4° from 6 °/s, where U68's reasoning rests on 0.75 s and 2.25°), and the derived
+  movement is already inside his range.
+
+**Where the answers pull against an earlier decision** (said here, not chosen silently)
+
+| Earlier | Now | What the plan does |
+|---|---|---|
+| *"Normal raise pace: about 0.2 /s" - OK* (2026-12-04, amendment 2) | *"10s for 100% does sound very slow though. 5s is better."* | Both kept: 0.4 /s is the top, and a routine height change still asks about 0.2 /s through its jerk. Not a conflict once 0.2 /s is read as the pace of a small change |
+| Ground close: *"as quick as he can keep in hand"*, no easing (A2, 2026-12-04) | U69: the same pace, no faster exception; the 2 s move is *"rare and should not be part of Petrovich normal flight"* | A needed climb is delivered at 0.4 /s at most (2.2 m/s² more each second; a raise of 0.5 in 1.25 s where today's law takes 0.6 s). It is still exempt from the pace of changes (1.2), and the nose target comes up within its limits. Stage 4 replays the recorded terrain profiles with this pace before its card |
+| *"slower when the engines are spooled down"* (2026-11-24), built as the spool rule; amendment 2: the rule "stays in the code path unchanged and can no longer bind" | U70: *"no special rule, let the rotor RPM law handle"*, with engine RPM as an input | The spool line is withdrawn from the new law and the engine factor does its work inside the rotor RPM line. The intent of 2026-11-24 is kept; the mechanism is the one he now names |
+| Ground close, again | the engine factor makes a raise out of a descent start at 0.1 to 0.2 /s, slower than today's rule (0.2 to 0.58 /s) | **The two answers pull against each other in one case: a pull-out from a descent with the engines spooled down and ground ahead.** The plan follows the later and more specific words (the rotor RPM line, rank 1 of "Sane values, always": aircraft limits before a protective need). What answers first there is the nose (speed lent for height) and the look-ahead's seconds of warning. Stage 0 (g) measures the factor before anything flies on it; Stage 4's card has the case |
+| Amendment 2: "the gradual raise does most of what the fast protective lowering did" (sortie 15) | at 0.4 /s the flown raise is barely slowed | Withdrawn as a finding. The backstop lowers at 0.4 /s (amendment 1: 0.8 /s; amendment 2: 0.2 /s). *"Let's not yet add the protective exception, only if flights show we need it"* still stands; the exception is still one number |
+| Amendment 2: a line on the rotor RPM's high side, "needed" on the evidence of s12b | *"no, not a problem in DCS simulation."* | Withdrawn. The plan's "Yes" was a reading of the logs; whether it matters in the game is his to say |
+| *"Fast rate means a fast correction is needed"*; amendment 2's 1.5 /s and 0.8 /s | *"many fast and small corrections while larges movemnts are more gradual"* | No conflict: asked changes are gradual by the bounds on what is asked, corrections are quick and small, the top rates stay |
+
+**Recorded answers that change no number.** *"lowering feel - that is acceptable"*: the nose dipping slightly on a
+lowering out of a climb, and coming up from level after 0.5 to 1.5 s (1.7a), matches what he expects. *"pitch, bank,
+pedals and collective are all linear in my setup"*: the cockpit arguments and his hand movements are in the same
+scale, so no curve is undone anywhere in the fits or the bounds. *"it was snowfall, -10 deg C ... Presume data is valid
+for normal flight"*: the reference flights are used as they are; a cell that turns out to depend on temperature is a
+tuning matter for a later flight, and the constants' ranges (±30 %) cover it.
+
+**Every bound in one table (amendment 2a; replaces the table in 1.11)**
+
+| What moves | Bound | Per law step | Source |
+|---|---|---|---|
+| Collective, any cause | 0.4 /s, up and down | 0.0133 | user, 2026-12-04 (5 s stop to stop); measured: 89 % of his raises and 97 % of his lowerings at or under it |
+| Collective in a routine height change | about 0.2 /s | 0.0067 | the height reference's jerk, 1.1 m/s³; user: *"0.2/s sounds reasonable"* |
+| Collective lines: control left, rotor RPM, blade stall | −0.4 to +0.4 /s each | | the pace |
+| Rotor RPM line, raise side, engines spooled down | 0.4 /s ÷ engine factor: 0.2 /s at 83.5 % engine RPM, 0.1 /s at 78.5 % and below | 0.0067 to 0.0033 | user (U70); measured direction, first-cut size |
+| Stick, roll stick | 1.5 /s at most; no bound on the change of rate | 0.05 | measured: his 99.9th percentile over 0.2 s is 1.48 /s (stick); roll stick 1.02 /s at the 99th, 2.04 /s at the 99.9th |
+| Pedals | 0.8 /s at most | 0.027 | measured: 99.9th percentile 0.78 /s |
+| Stick for an asked nose change of 10° at 1 g | about 0.14, fastest 0.54 /s, over about 0.75 s | 0.018 | derived (8 °/s² and `K_rate` 4 /s); his own: 0.84 s, 0.39 /s median, 0.66 /s 90th |
+| Roll stick for an asked bank change at 1 g | about 0.16, fastest 0.66 /s, over about 0.75 s | 0.022 | derived (25 °/s²); his own: 0.92 s, 0.41 /s median, 0.64 /s 90th |
+| Output stage, shared with today's law | 4.0 /s (**existing** `OUTPUT_RATE_LIMIT_PER_S`) | 0.13 | unchanged; never reached by the new law (test (j)) |
+| Wanted nose rate | 6 °/s | | user, 2026-12-04 (U68) |
+| Change of the wanted nose rate | 8 °/s² | 0.27 °/s | measured; first cut, not objected to |
+| Wanted bank rate | 20 °/s | | U64, accepted |
+| Change of the wanted bank rate | 25 °/s² | 0.83 °/s | measured |
+| Correction asked, nose / bank | 20 / 60 °/s² | | first cut |
+| Wanted yaw rate near hover | 8 °/s (**existing** `hover_yaw_rate_max_deg_s`) | | Stage 7 sizes the rest |
+| References: rate and acceleration | 8 m/s climb and sink; 1.0 m/s² (2.0 m/s² from 200 km/h); 1.4 m/s²; 6 °/s² (**existing**) | | existing |
+| References: jerk, height / speed / turn | 1.1 / 1.0 / 3.4 m/s³, or the existing value where smaller | | derived: lift cell x 0.2 /s; g x nose rate; g x bank rate |
+| Pace of changes (1.2) | falls at most 2.0 per second, recovers 0.5 per second | 0.067 | first cut |
+| Slack values (1.4) | 2.0 per second | 0.067 | first cut |
+| Expected stick and pedal with the collective (1.7a) | at most 0.5 of the collective's movement: 0.2 /s | 0.0067 | derived |
+| Expected pedal with the speed reference (1.7a) | 0.002 per km/h x 5 km/h per second = 0.01 /s | 0.0003 | derived |
+| A climb that is needed (`a_need`) | asked up to 5 m/s² (**existing**); delivered at the collective's pace, 2.2 m/s² more each second, less with the engines spooled down | | derived; U69, U70 |
+| Row weights, lift shares, lines, engine factor | continuous in `left`, rotor RPM, engine RPM, speed | | by construction; the "no step" sweeps of section 6 |
+| A limit that changes with the state (bank 20° to 40° and back at a break; the pace row) | the target moves; the wanted rate still passes its rate and acceleration bounds | | by construction |
+| A new command | changes `x_goal` only; the three reference values carry on | | 1.2 |
+
+**Existing constants that govern this, checked again for amendment 2a** (grep of `flight_profile.lua` and
+`flight_control.lua`, step 3a): the list in 1.11 stands. For the engine factor: `spooled_rpm_pct` 93,
+`engine_rpm_gentle_floor_pct` 74 and `collective_rate_gentle_min_per_s` 0.2 are today's spool rule and are not read by
+the new law; `ENGINE_RPM_ARG_PILOT_L` / `_R` (40, 41), `ENGINE_RPM_ARG_SCALE_MAX_PCT` 110 and `read_engine_rpm_pct`
+(the lower of the two, with `engine_rpm_valid`) are shared and are what the new law reads. No existing constant
+bounds a stick or pedal acceleration.
 
 ### 2. What is not a rule any more
 
@@ -1181,12 +1529,12 @@ says so** (section 6).
 | Ground ahead (V11) | the climb rate that clears each point ahead, as an upward acceleration toward it, same bounds; relief under 10 % ignored (**existing**) | Same, and the look-ahead sees a hill seconds early, so the demand ramps |
 | Radar altitude following (V5, V9, V23) | the height goal (frozen ground height inside 10 %, following outside) and its rise rate `goal_rate` | It only changes the goal the height S-curve is already following |
 | Vortex ring (V24, V8) | sink bound by IAS: 2 m/s near 0, 4 at 50, 8 at 80 (**existing**) | A bound on `v_max`, approached at the generator's acceleration and jerk |
-| Rotor RPM (V43) | **amendment 2:** `line_rpm_low = clamp( k_rpm * (rpm_ahead − rpm_zero), −0.2, +0.2 )` per second, `rpm_ahead` the RPM 1 s ahead, `k_rpm` 0.2 /s per %, `rpm_zero` 88 % (1.11); and on the lowering `line_rpm_high` against 101 %. *Superseded 2026-12-04 (amendment 2), the level-only line that follows:* **amendment 1a:** collective ceiling rate `clamp( k_rpm * (rpm − rpm_zero), −0.3, +0.8 )` per second, `rpm_zero` 88 % and the −0.3 /s both **existing**, `k_rpm` 0.8 /s per % (**first cut, replayed**): free at 89 % and above, slower in proportion down to no rise at 88 %, coming down in proportion below it, at the existing 0.3 /s from 87.6 %. *Superseded 2026-12-04: "moves down at 0.3 /s under 88 %"* | A ceiling moves in proportion to the margin; lift available shrinks; 1.4 shares it out smoothly |
-| Engines spooling (V45) | **amendment 2:** unchanged, and no longer able to bind: its lowest value, 0.2 /s, is the collective's normal pace (U70). collective ceiling may rise at most 0.2 /s at 74 % to free at 93 % (**existing**) | Same |
-| Blade stall (V44) | **amendment 2:** the same line bounded to −0.2 to +0.2 /s with `k_stall` 0.01 /s per km/h: normal pace at 295 km/h and below (as before), no rise at 315 km/h, coming down in proportion above, at the full 0.2 /s from 335 km/h, the limit speed. *Superseded 2026-12-04 (amendment 2), the bounds and slope that follow:* **amendment 1a:** collective ceiling rate `clamp( k_stall * (V_stall_line − IAS), −0.3, +0.8 )` per second, `V_stall_line` 315 km/h (**existing**: 335 less the 20 km/h margin), `k_stall` 0.04 /s per km/h (**first cut, not replayable**: no sortie has passed 257 km/h): free at 295 and below, no rise at 315, coming down in proportion above it. *Superseded 2026-12-04: "no rise of the ceiling within 20 km/h of the limit speed"* | Same. It lies above the 280 cap, so it acts only in an excursion |
-| Nose and bank limits (P16, H17) | **amendment 2:** nose −20° to +20°; wanted nose rate at most 6 °/s (U68) changing by at most 8 °/s²; wanted bank rate at most 20 °/s changing by at most 25 °/s² (1.6, 1.11). bounds on `theta*`, `phi*`; rate bounds of U64 | The targets stop moving before the limit; `K_att` approaches it without overshoot by construction |
+| Rotor RPM (V43) | **amendment 2a:** `line_rpm`: `clamp( k_rpm * (rpm_ahead − rpm_zero), −0.4, +0.4 )` per second with `k_rpm` 0.4 /s per % and `rpm_zero` 88 %, and its raise side divided by the engine factor (1 at 86 % engine RPM and above, to 4 at 78.5 % and below; 1.12). No line on the high side. *Superseded 2026-12-04 (amendment 2a), the amendment 2 text that follows (0.2 /s, 0.2 /s per %, and `line_rpm_high`):* **amendment 2:** `line_rpm_low = clamp( k_rpm * (rpm_ahead − rpm_zero), −0.2, +0.2 )` per second, `rpm_ahead` the RPM 1 s ahead, `k_rpm` 0.2 /s per %, `rpm_zero` 88 % (1.11); and on the lowering `line_rpm_high` against 101 %. *Superseded 2026-12-04 (amendment 2), the level-only line that follows:* **amendment 1a:** collective ceiling rate `clamp( k_rpm * (rpm − rpm_zero), −0.3, +0.8 )` per second, `rpm_zero` 88 % and the −0.3 /s both **existing**, `k_rpm` 0.8 /s per % (**first cut, replayed**): free at 89 % and above, slower in proportion down to no rise at 88 %, coming down in proportion below it, at the existing 0.3 /s from 87.6 %. *Superseded 2026-12-04: "moves down at 0.3 /s under 88 %"* | A ceiling moves in proportion to the margin; lift available shrinks; 1.4 shares it out smoothly |
+| Engines spooling (V45) | **amendment 2a: withdrawn as a separate line in the new law** (U70: *"no special rule, let the rotor RPM law handle"*). Engine RPM enters the rotor RPM line as the engine factor (row above, 1.12). Today's law keeps its rule. *Superseded 2026-12-04 (amendment 2a), what follows:* **amendment 2:** unchanged, and no longer able to bind: its lowest value, 0.2 /s, is the collective's normal pace (U70). collective ceiling may rise at most 0.2 /s at 74 % to free at 93 % (**existing**) | Same |
+| Blade stall (V44) | **amendment 2a:** the same line bounded to −0.4 to +0.4 /s with `k_stall` 0.02 /s per km/h: the same three points, full pace at 295 km/h and below, no rise at 315 km/h, the full 0.4 /s down from 335 km/h, the limit speed. *Superseded 2026-12-04 (amendment 2a): amendment 2's −0.2 to +0.2 /s and 0.01 /s per km/h, which follow.* **amendment 2:** the same line bounded to −0.2 to +0.2 /s with `k_stall` 0.01 /s per km/h: normal pace at 295 km/h and below (as before), no rise at 315 km/h, coming down in proportion above, at the full 0.2 /s from 335 km/h, the limit speed. *Superseded 2026-12-04 (amendment 2), the bounds and slope that follow:* **amendment 1a:** collective ceiling rate `clamp( k_stall * (V_stall_line − IAS), −0.3, +0.8 )` per second, `V_stall_line` 315 km/h (**existing**: 335 less the 20 km/h margin), `k_stall` 0.04 /s per km/h (**first cut, not replayable**: no sortie has passed 257 km/h): free at 295 and below, no rise at 315, coming down in proportion above it. *Superseded 2026-12-04: "no rise of the ceiling within 20 km/h of the limit speed"* | Same. It lies above the 280 cap, so it acts only in an excursion |
+| Nose and bank limits (P16, H17) | **amendment 2:** nose −20° to +20°; wanted nose rate at most 6 °/s (U68, accepted 2026-12-04) changing by at most 8 °/s²; wanted bank rate at most 20 °/s changing by at most 25 °/s² (1.6, 1.11). bounds on `theta*`, `phi*`; rate bounds of U64 | The targets stop moving before the limit; `K_att` approaches it without overshoot by construction |
 | 280 | bound on the speed goal | A goal changes; the S-curve does the rest |
-| Control left | **amendment 2:** bounded to −0.2 to +0.2 /s, `k_left` 1.0 /s (1.8). collective ceiling rate, pace and row weights, all continuous in the one quantity (1.8, amendment 1) | A ceiling that moves in proportion; no threshold to cross |
+| Control left | **amendment 2a:** bounded to −0.4 to +0.4 /s, `k_left` 2.0 /s (1.8, 1.12). *Superseded 2026-12-04 (amendment 2a): amendment 2's −0.2 to +0.2 /s and 1.0 /s.* **amendment 2:** bounded to −0.2 to +0.2 /s, `k_left` 1.0 /s (1.8). collective ceiling rate, pace and row weights, all continuous in the one quantity (1.8, amendment 1) | A ceiling that moves in proportion; no threshold to cross |
 
 **The collective ceiling is one thing (amendment 1a, 2026-12-04).** Each step the ceiling's rate is the smallest of
 four lines of the same form, each a rate in proportion to a margin: control left (1.8), rotor RPM, blade stall, and
@@ -1196,6 +1544,10 @@ cross, the smaller takes over without a step in the ceiling itself. The trace na
 reads 1 s ahead; a fifth line, the rotor RPM's high side, bounds the lowering in the same form (1.11). The
 figures in the three bullets below are for the amendment 1a slopes and stay as the record; the amendment 2 replay
 is in section 6.
+**Amendment 2a, 2026-12-04:** the lines are three: control left, rotor RPM (with the engine factor on its raise
+side) and blade stall, each bounded to −0.4 to +0.4 /s. The high-side line and the engines' spool line are withdrawn
+(1.12). *Superseded 2026-12-04 (amendment 2a): "four lines", "a fifth line, the rotor RPM's high side", and the
+bound −0.2 to +0.2 /s.* The amendment 2a replay is in section 6.
 
 - **Rotor RPM in the logs** (percent = argument 42 times 110, calibrated against the gauge on 2026-11-25:
   `aircraft-layer/research/2026-11-27-mi24p-rotor-engine-limits.md`; wording corrected by amendment 2). The flown collective
@@ -1205,6 +1557,8 @@ is in section 6.
   a tenth of a second in s14c. With a gentler slope (0.3 or 0.4 per %) it would bind 0.2 to 0.9 % of s11 and s12b: not taken.
 - **Sortie 15 is untouched by it.** In the upset (176 to 184 s) the rotor never went under 91.9 %, so neither the old
   rule nor the line acts there. What shaped that raise was the engines' spool ramp, and that stays exactly as it is.
+  *(Superseded 2026-12-04 (amendment 2a): the spool ramp is not carried into the new law. In the upset the engines
+  were at 91.8 to 97.3 % (**measured**), so the engine factor is 1 there and does not act either.)*
 - **Blade stall cannot be sized from the logs.** Only the hand-flown "300" flights passed 295 km/h (2.5 to 4.5 % of
   three of them; one passed 315 for 1.5 %), and Petrovich's own sorties stopped at 257. First cut 0.04 /s per km/h,
   range 0.02 to 0.08. The lowering above the line is new (today's rule only stops a rise) and is bounded to the same
@@ -1243,6 +1597,16 @@ lowers it to 0.46 by 180.50 s, where the amendment 1 form (0.8 /s) had 0.35 and 
 kept the collective down in that second is the gradual raise, and the slower lowering costs 0.11 of collective at
 180.50 s. With a lowering at 0.4 /s (the exception the user did not take) it would be 0.41.
 
+**Amendment 2a, 2026-12-04, the same event at 0.4 /s.** The collective rises at 0.4 /s at most: 0.0133 per step, with
+0.004 of forward stick and 0.003 of right pedal going with it (superseded: 0.0067, 0.002 and 0.0015). The control-left
+points are unchanged (slowed under 0.6 left, no rise at 0.4, the full pace down at 0.2); the pace down is 0.4 /s.
+**Replayed, open loop:** the flown raise was itself about 0.4 /s, so the pace alone leaves the collective at 0.51 at
+178.43 s (0.57 flown), 0.79 at 179.12 s (0.85 flown) and 0.95 at 179.58 s (0.95 flown). The control-left line slows
+the raise from 179.31 s and lowers from 179.57 s: 0.89 at 179.58 s, 0.76 at 180.00 s, 0.56 at 180.50 s, 0.36 at
+181.00 s, where the flight held 0.96. *Superseded 2026-12-04 (amendment 2a): "most of what kept the collective down
+in that second is the gradual raise".* At this pace the event is prevented, if it is, by the stick that goes with the
+raise and answers the nose (the paragraph above), and the line is the backstop behind it.
+
 ### 4. Stop handling and priority, on paper
 
 In order of action within each case. "With it" means in the same solved step.
@@ -1256,6 +1620,8 @@ In order of action within each case. "With it" means in the same solved step.
 | **Lowering from level at 250** (amendment 1) | same | 1. almost none with it (0.03 to 0.09 aft per 1.0, less the larger the lowering). 2. forward as the angle of attack rises with the sink, and from the measured nose (it comes up, peak +7 °/s² hands-off) | holds | same | nothing. The nose-up of a large lowering is not anticipated, only followed; shown in Stage 2, measured in Stage 0 |
 | *Superseded 2026-12-04: both lowering rows read "no lead; follows the measured nose" for the stick* | | | | | |
 | **Left yaw at hover** (Stage 7) | 1. rises only as fast as the right pedal left allows. 2. comes down, in proportion, below 0.4 left (amendment 1) | holds, stable | holds, stable | 1. right, toward the learnt stop | the climb. With no height to give: the speed goal is raised (P5, P6, kept as a strategy) |
+| **Raise out of a descent, engines spooled down** (amendment 2a) | 1. rises at the pace divided by the engine factor: 0.1 /s at 78.5 % engine RPM and below, 0.2 /s at 83.5 %, 0.4 /s from 86 %. 2. frees as the engines come up (about 1.3 s from 78.5 % to 86 %, measured spool). 3. slows again if the rotor RPM 1 s ahead nears 88 % | forward with the collective, by what is expected (1.7a); nose target from `a_f*` after sharing: it comes up while lift is short | holds, or eases if lift is short | right with the collective | lift counted as available shrinks by the factor, so a held speed lends up to 10 % and changes in progress slow together; with ground the reason, height keeps its demand. All of it returns as the engines come up |
+| *Withdrawn 2026-12-04 (amendment 2a), the row below: no high-side line* | | | | | |
 | **Slowing down with the collective low, rotor RPM heading for 101 %** (amendment 2) | 1. lowers at 0.2 /s while the RPM 1 s ahead is at 100 % or less. 2. lowers more slowly, in proportion, to no lowering at 101 %. 3. comes up above that | nose target from `a_f*` after sharing: the nose comes up less | holds | follows the collective | the deceleration eases (slack 1), a held height lends up to 10 %; both return as the RPM comes back |
 | **Vortex ring approach** (slow, sinking) | holds the sink at the bound (2 to 4 m/s) | accelerates if the speed goal says so | holds | balance | the descent rate: the bound is on the reference, so he never asks for the sink that leads there. Recovery is out of scope |
 
@@ -1263,6 +1629,10 @@ In order of action within each case. "With it" means in the same solved step.
 the ceiling's rate (engines, at most 0.8 /s)", read **0.2 /s, up or down**. "Full rate at 0.7 left, none at 0.4"
 reads **normal pace at 0.6 left, none at 0.4, the full 0.2 /s down at 0.2**. "Free at 89 %, none at 88 %" now refers
 to the rotor RPM 1 s ahead. Stick and pedal corrections move at most 1.5 /s and 0.8 /s.
+
+**Amendment 2a, 2026-12-04, for the rows above.** Read **0.4 /s, up or down** for the collective wherever amendment 2
+says 0.2 /s: the full pace at 0.6 left, none at 0.4, the full 0.4 /s down at 0.2. "At the ceiling's rate (engines)"
+reads: at the pace, divided by the engine factor when the engines are under 86 %.
 
 ### 5. How it lives beside today's law
 
@@ -1313,7 +1683,7 @@ to the rotor RPM 1 s ahead. Stick and pedal corrections move at most 1.5 /s and 
 | `W` pitch / roll / lift | 1.0 / 0.7 / 0.5 | first cut; toy window 0.7 to 1.5 | 0.3 to 1.5 |
 | `K_att`, `K_rate` | 1.0, 4.0 /s | first cut | 0.5 to 2, 2 to 6 |
 | `k_v`, `k_w`, `k_h`, `k_psi` | 0.3, 0.3, 0.05, 0.3 | existing `k_speed_error`, `k_vs_error`, `k_alt_error`, `k_heading_track` | as today |
-| `nose_rate_max`, `roll_rate_max` (amendment 2) | 6 °/s, 20 °/s | first cut pending the user's word (U68), from the measured nose-rate table; U64 accepted | 4 to 10 °/s, 10 to 40 °/s |
+| `nose_rate_max`, `roll_rate_max` (amendments 2, 2a) | 6 °/s, 20 °/s | user, 2026-12-04 (U68: *"6 deg/s - OK"*), from the measured nose-rate table; U64 accepted | 4 to 10 °/s, 10 to 40 °/s |
 | `nose_accel_max`, `roll_accel_max` (amendment 2) | 8 °/s², 25 °/s² | measured: pilot's nose changes peaking 4 to 8 °/s (median 8.9 °/s²); bank changes peaking 12 to 25 °/s (lower quartile 24.3 °/s²) | 5 to 15 °/s², 15 to 50 °/s² |
 | `corr_max` pitch / roll (amendment 2) | 20 °/s², 60 °/s² | first cut: the pilot's 90th percentiles | 10 to 40 °/s², 30 to 100 °/s² |
 | nose limits (amendment 2) | −20° to +20° | user, 2026-12-04 (U64) | fixed by the user |
@@ -1321,23 +1691,28 @@ to the rotor RPM 1 s ahead. Stick and pedal corrections move at most 1.5 /s and 
 | pace rows: normal and break | existing caps; break `a_max`, `j_max` × 3.3 | existing `break_omega_heading` ÷ `omega_heading` | |
 | `pace_min`, `pace_recover_per_s` | 0.3, 0.5 per second | first cut | 0.1 to 1, 0.1 to 2 per second |
 | `pace_fall_per_s`, `slack_rate_per_s` (amendment 2) | 2.0 per second, 2.0 per second | first cut (the fastest fall of `left` in sortie 15 is a pace change of 0.8 per second) | 1 to 5 per second |
-| reference jerk at speed: height / speed / turn (amendment 2) | 1.1 m/s³, 1.0 m/s³, 3.4 m/s³ sideways | derived: lift cell x `c_pace`; g x `nose_rate_max`; g x `roll_rate_max`. The existing value where smaller (0.5 m/s³ near hover) | follow the paces |
+| reference jerk at speed: height / speed / turn (amendments 2, 2a) | 1.1 m/s³, 1.0 m/s³, 3.4 m/s³ sideways | derived: lift cell x **0.2 /s, the routine collective pace** (amendment 2a: no longer `c_pace`, which is the 0.4 /s top; 1.12); g x `nose_rate_max`; g x `roll_rate_max`. The existing value where smaller (0.5 m/s³ near hover) | height 0.6 to 2.2 m/s³; the others follow the rates |
 | lead bounds speed / height rate / heading | 3 m/s, 2 m/s, 5° | height: existing `w_ref_lead_max_mps`; others first cut | |
 | `deviation_frac` | 0.10 | user, 2026-11-30 and 12-04 | fixed by the user |
-| `left_zero`, `k_left`, `T_stop`, `left_pace` (amendments 1, 2) | 0.4, **1.0 /s**, 0.7 s, 0.6; line bounded to −0.2 to +0.2 /s | replayed over eight sorties (section 6, amendment 2) | 0.3 to 0.5, 0.67 to 2.67 /s, 0.5 to 1.0 s, 0.4 to 0.8 |
-| *Superseded 2026-12-04 (amendment 2): `k_left` 2.67 /s with bounds −0.8 to +0.8 /s* | | | |
+| `left_zero`, `k_left`, `T_stop`, `left_pace` (amendments 1, 2, 2a) | 0.4, **2.0 /s**, 0.7 s, 0.6; line bounded to −0.4 to +0.4 /s | replayed over eight sorties (section 6, amendment 2a) | 0.3 to 0.5, 1.33 to 4.0 /s, 0.5 to 1.0 s, 0.4 to 0.8 |
+| *Superseded 2026-12-04 (amendment 2): `k_left` 2.67 /s with bounds −0.8 to +0.8 /s. Superseded 2026-12-04 (amendment 2a): `k_left` 1.0 /s with bounds −0.2 to +0.2 /s* | | | |
 | Row weight floor at a stop | `left_i` not under 0.1 | first cut (a divisor needs a floor) | 0.05 to 0.2 |
 | `k_dV(V)`, pedal per km/h of speed reference change (amendment 1a) | 0.0018 at 100 and below to 0.0004 at 200 and above | measured: trim pedal in 1100 steady level windows, reference flights | 0 to 0.003 |
-| `c_pace`, the collective's pace both ways (amendment 2) | 0.2 /s | user, 2026-12-04; measured: 71 % of 265 pilot raises and 78 % of 265 lowerings peak at or under it | 0.1 to 0.4 /s |
-| `k_rpm`; `rpm_zero`; `T_rpm`; bounds (amendment 2) | 0.2 /s per %; 88 %; 1.0 s; −0.2 to +0.2 /s | first cut, replayed; existing `rotor_rpm_warning_pct`, kept for the measured reason in 1.11; first cut, replayed; the pace | 0.1 to 0.4 /s per %; as today; 0.5 to 2.0 s; the pace |
+| `c_pace`, the collective's top pace both ways (amendment 2a) | **0.4 /s** (stop to stop in 5 s) | user, 2026-12-04 (*"5s is better"*); measured: 89 % of 265 pilot raises and 97 % of 265 lowerings peak at or under it | 0.2 to 0.6 /s |
+| `k_rpm`; `rpm_zero`; `T_rpm`; bounds (amendments 2, 2a) | **0.4 /s per %**; 88 %; 1.0 s; −0.4 to +0.4 /s | first cut, replayed (keeps full pace at 89 %, none at 88 %); existing `rotor_rpm_warning_pct`, kept for the measured reason in 1.11; first cut, replayed; the pace | 0.2 to 0.8 /s per %; as today; 0.5 to 2.0 s; the pace |
+| `eng_ref`; `eng_span`; `f_max`: the engine factor on the rotor RPM line's raise side (amendment 2a) | 86 %; 2.5 % of engine RPM per +1 of the factor; 4 | user, 2026-12-04 (U70) for the input; **direction measured** (32 matched hand-flown raises, ratio 1 : 1.15 : 2 : 3.5 by engine RPM; law-flown about 1.5); **size a first cut**; `f_max` at the lowest engine RPM with a logged raise (76.9 to 78.5 %). Stage 0 (g) measures it | 84 to 88 %; 1.5 to 5 %; 2 to 6 |
+| engine RPM bound before the factor (amendment 2a) | 60 to 100 % | sane-value bound; the gauge's flight range | fixed |
+| *Superseded 2026-12-04 (amendment 2a): `c_pace` 0.2 /s (range 0.1 to 0.4 /s); `k_rpm` 0.2 /s per % with bounds −0.2 to +0.2 /s* | | | |
 | `rpm_rate` window and bound (amendment 2) | 0.4 s (12 steps); −5 to +5 % per second | first cut; measured range | 0.2 to 0.6 s; fixed |
+| *Withdrawn 2026-12-04 (amendment 2a), the row below: no high-side line (user: "no, not a problem in DCS simulation")* | | | |
 | `k_rpm_hi`; `rpm_top` (amendment 2) | 0.2 /s per %; 101 % | first cut (mirror of the low side), replayed; documented maximum, a reference | 0.1 to 0.4 /s per %; 100 to 103 % |
 | `T_av`, horizon of a closing limit in "lift available" (amendment 2) | 1.0 s | first cut | 0.5 to 2 s |
 | *Superseded 2026-12-04 (amendment 2): `k_rpm` 0.8 /s per % with a lower bound of −0.3 /s and no look-ahead* | | | |
-| `k_stall`; `V_stall_line`; bounds (amendments 1a, 2) | **0.01 /s per km/h**; 315 km/h; −0.2 to +0.2 /s | first cut, not replayable (it keeps "normal pace at 295 km/h and below"); existing (335 km/h − 20 km/h); the pace | 0.005 to 0.02 /s per km/h; as today; the pace |
-| *Superseded 2026-12-04 (amendment 2): `k_stall` 0.04 /s per km/h with a lower bound of −0.3 /s* | | | |
+| `k_stall`; `V_stall_line`; bounds (amendments 1a, 2, 2a) | **0.02 /s per km/h**; 315 km/h; −0.4 to +0.4 /s | first cut, not replayable (it keeps "full pace at 295 km/h and below"); existing (335 km/h − 20 km/h); the pace | 0.01 to 0.04 /s per km/h; as today; the pace |
+| *Superseded 2026-12-04 (amendment 2): `k_stall` 0.04 /s per km/h with a lower bound of −0.3 /s. Superseded 2026-12-04 (amendment 2a): 0.01 /s per km/h with bounds −0.2 to +0.2 /s* | | | |
 | *Superseded 2026-12-04: `left_hold`, `left_ease`, `T_stop`, `k_ease` = 0.5, 0.3, 1.0 s, 2.0 /s* | | | |
-| movement bound: stick, roll stick / pedals / collective (amendment 2) | 1.5 /s / 0.8 /s / 0.2 /s | measured: the pilot's 99.9th percentile over 0.2 s (stick 1.48 /s, pedal 0.78 /s; roll stick 1.02 /s at the 99th, 2.04 /s at the 99.9th); the collective's pace | 1.0 to 2.0 /s / 0.5 to 1.0 /s / 0.1 to 0.4 /s |
+| movement bound: stick, roll stick / pedals / collective (amendments 2, 2a) | 1.5 /s / 0.8 /s / **0.4 /s** | measured: the pilot's 99.9th percentile over 0.2 s (stick 1.48 /s, pedal 0.78 /s; roll stick 1.02 /s at the 99th, 2.04 /s at the 99.9th); the collective's pace. Top rates only: no bound on the change of a stick or pedal rate (1.12) | 1.0 to 2.0 /s / 0.5 to 1.0 /s / 0.2 to 0.6 /s |
+| *Not taken (amendment 2a), kept as the one-number remedy named in 1.12: a bound on the change of the asked nose and bank acceleration, 16 °/s³ and 50 °/s³* | | | |
 | *Superseded 2026-12-04 (amendment 2): "per-step movement: sticks, pedals / collective, 2.0 /s / 0.8 /s"* | | | |
 | `min_take_ias_kmh` (until Stage 7) | 100 | user, A4 | |
 
@@ -1421,6 +1796,31 @@ for the fastest movements. As before: a replay is one step ahead, never the clos
 | Bank acceleration in the pilot's bank changes | 226 changes of 10° or more. Peaking at 12 to 25 °/s (90): 29.8 °/s² median, quartiles 24.3 and 40.6, 1.2 s to the peak rate | `roll_accel_max` 25 °/s² |
 | Blade stall line | No law-flown sample above 257 km/h | **Not replayable**, as before |
 
+**Amendment 2a: what the log check showed (2026-12-04)**
+
+Scripts in `body-layer/logs/telemetry-analysis-scripts/b154amend2a/` (git-ignored; `e1.py`, `e2.py`, `r1.py`, `r2.py`,
+with amendment 2's `q1.py` to `q3.py` and the loader beside them), body-layer's numpy; logs read-only in the root
+checkout. The main loop's `stickpace.py` was re-run and reproduces. Rotor and engine RPM % = argument x 110 (rotor
+argument 42; engines 40 and 41, the lower of the two hand-flown, 40 law-flown). As before: a replay is one step
+ahead or open loop, never the closed loop.
+
+| Question | Result | Verdict |
+|---|---|---|
+| How much of the pilot's collective movement is inside 0.4 /s? | 265 raises: 71 % peak at or under 0.2 /s, 83 % at 0.3 /s, 89 % at 0.4 /s, 94 % at 0.5 /s, 99 % at 1.0 /s (fastest 1.28 /s). 265 lowerings: 78 %, 92 %, 97 %, 98 %, 99 % (fastest 1.19 /s) | 0.4 /s covers nine in ten of his raises; his 2 s move (1.0 /s) is the last 1 % |
+| How fast did today's law move it, against 0.4 /s? | Up faster than 0.4 /s (over 1 s) for 0.0 % of mode-1 time in s12a, s12b, s12c, s14a, s14b; 0.2 % s11; 1.5 % s14c; 2.7 % s15a. Down faster than 0.4 /s for 0.0 to 2.6 % | The pace is slower than what was flown by that much |
+| The rotor RPM line at `k_rpm` 0.4 /s per %, no engine factor | Under its top for 0.0 % (s12a, s14a), 1.4 % (s11), 2.3 % (s12c), 2.9 % (s15a), 3.7 % (s14b), 3.9 % (s14c), 4.3 % (s12b) of mode-1 time; asking the collective down for 0.0 to 2.6 %. Flown raise beyond it: 0.00 % in six sorties, 0.05 % s15a, 1.76 % s12b (0.57 of collective withheld in one episode: rotor 102.1 % to 87.5 % in a 13 s raise out of a descent) | Taken: the same three points as amendment 2 |
+| The same at 0.2 /s per % (full pace only from 90 %) | Under its top for 6.4 to 14.6 % of mode-1 time in seven sorties, 0.0 % in s12a | **Not taken** |
+| Does the rotor's droop after a raise depend on engine RPM? Hand-flown, matched (raises of 0.15 to 0.6 begun under −0.3 collective) | Droop per 1.0 raised: 6.4 % at 86 % engine RPM and above (15 raises), 7.4 % at 84 to 86 % (9), 12.6 % at 82 to 84 % (5), 22.6 % under 82 % (3). All 265 raises by engine RPM before: fastest rotor fall (median) −0.5 to −0.8 % per second at 86 % and above, −1.65 at 82 to 86 %, −3.1 under 82 % | **Direction supported**; this is where `eng_ref` 86 % and `eng_span` 2.5 % come from |
+| Is that a fit or a handful of events? | Straight engine term over all raises: +0.02 % per 1.0 per % of engine, bootstrap interval −0.46 to +0.44. With a knee at 84 %: +2.3 (0.07 to 4.0), 26 raises under it. With a knee at 82 %: +8.9 (7.1 to 12.7), 8 raises under it. Engine RPM before a raise correlates 0.85 with the collective before it. Engines under 82 % for 1.7 % of the hand-flown time, under 86 % for 7.1 % | **The size is a first cut.** Not separable from collective position in these flights |
+| The same in the law-flown sorties (95 raises, flown with today's spool rule) | Droop per 1.0 raised: 7.5 % under 80 % engine RPM (6 raises, median pace 0.16 /s), 7.0 % at 80 to 84 % (8), 2.0 % at 84 to 86 % (3), 4.5 % at 86 to 90 % (10), 5.4 % above (68). Engines rose at 2.1 to 11.4 % per second at their fastest in the 17 raises begun under 86 % (median 5.9) | Same direction, ratio about 1.5 with the raise already slowed |
+| Engine factor as a steeper slope only | Changes nothing in any sortie, at `eng_span` 2.5 % or 1.25 %: with the engines down the rotor is at 96 to 102 % and the margin is 8 to 14 % | **Refuted** as a way to make the line predict |
+| Engine factor dividing the raise side (`eng_ref` 86 %, `eng_span` 2.5 %, `f_max` 4) | Line under the full pace for 0.0 % (s14a), 2.7 % (s12a), 3.7 % (s15a), 3.9 % (s14c), 6.6 % (s14b), 7.1 % (s11), 12.9 % (s12c), 21.4 % (s12b). Flown raise beyond it, over what the rotor line alone refuses: 0.62 % of s11 (0.06 withheld), 1.45 % of s12c (0.25 withheld), nothing more elsewhere. With `eng_span` 5 %: 0.07 % and 0.62 % (0.01 and 0.10 withheld) | Taken at 2.5 % (what the matched raises give). **Stricter than today's rule in two sorties that passed**: said in 1.12 and Risks |
+| Today's spool rule under a 0.4 /s pace | Would bind (engine RPM under 80.3 %) for 0.0 % (s14a, s14b, s14c, s15a), 1.1 to 1.3 % (s11, s12a), 6.9 % (s12c), 13.9 % (s12b) of mode-1 time | Amendment 2's "can no longer bind" does not hold at 0.4 /s; the rule is withdrawn, not kept idle |
+| Control left inside the 0.4 /s pace | `k_left` 2.0 /s (full pace at 0.6 left): under its top 0.0 % (s12a, s12b, s14b), 1.0 % (s11), 2.4 % (s14c), 2.9 % (s14a); flown raise beyond it 0.00 % in all six; asking down 0.37 % of s14c only. `k_left` 1.33 /s (full pace at 0.7): under its top 20.4 % of s14a, 8.3 % of s12b. `k_left` 1.0 /s (0.8): 12 to 63 % | 2.0 /s taken |
+| Sortie 15 at 0.4 /s, open loop | Pace alone: 0.51 at 178.43 s (0.57 flown), 0.79 at 179.12 s (0.85), 0.95 at 179.58 s (0.95). With control left: slows from 179.31 s, lowers from 179.57 s; 0.89 at 179.58 s, 0.76 at 180.00 s, 0.56 at 180.50 s, 0.36 at 181.00 s (flown 0.96). At 0.2 /s the same replay gives 0.43, 0.57, 0.66 for the pace alone and 0.62, 0.56, 0.46, 0.36 with the line. Engines 91.8 to 97.3 %, rotor not under 91.9 % | The pace no longer does the backstop's work; amendment 2's finding is withdrawn |
+| How does the pilot move stick, roll stick and pedals, by size of movement? | Table in 1.12 (3997, 2607 and 1538 movements). Duration grows from 0.37 s to 1.15 s (stick) while the size grows 50 times; 58 % of stick movements are under 0.05 | Small quick, large gradual: **supported** |
+| What would the law's asked changes do to the stick? | Derived, not replayed: 0.14 of stick over about 0.75 s, fastest 0.54 /s, for a 10° nose change; 0.16 of roll stick, fastest 0.66 /s, for a bank change. His movements of 0.1 to 0.2: 0.84 s and 0.39 /s (90th 0.66 /s); 0.92 s and 0.41 /s (0.64 /s) | Inside his range without a new bound; test (t) and Stage 2 check it on the real law |
+
 **For the build (Stage 0 and on)**
 
 1. **One-step replay tool** (`aircraft-layer/tools/`, a new directory; reads a trace path given on the command line; not part of the
@@ -1470,6 +1870,23 @@ for the fastest movements. As before: a replay is one step ahead, never the clos
    150 to 250 km/h speed change on the toy plant do not bind the lead bound (the references do not ask faster than the
    controls' paces deliver); (q) "lift available" is continuous where `up_rate` passes zero and equals the lift at
    the travel stop with every line free.
+   **Amendment 2a changes and tests.** In (j) the collective's bound per step is **0.0133** (superseded: 0.0067), and
+   the sweep "from 97 % to 104 %" is withdrawn; engine RPM swept from 95 % to 60 % joins the inputs. In (k) "steady at
+   90 % the line is at its top" stands with the top at 0.4 /s. **(l) is withdrawn** (no high-side line). (f) reads
+   "the smallest of the three lines". New: (r) **the engine factor**: 1 at 86 % engine RPM and above, 2 at 83.5 %,
+   4 at 78.5 % and at 60 %; sweeping engine RPM from 95 % to 60 % changes `line_rpm` by no more than a set small
+   amount per step, at a rotor RPM margin of +10 %, +0.5 %, 0 and −1 %; with the margin negative the factor changes
+   nothing (a lowering is never slowed); a non-finite or invalid engine RPM gives no raise, leaves a lowering as it
+   is, and never uses the 100 % stand-in; "lift available" shrinks with the factor and is continuous. (s) **the
+   collective in a routine change**: a 50 m height change alone on the toy plant moves the collective at no more than
+   0.25 /s; the same with a 40° bank going in reaches more than 0.25 /s and never more than 0.4 /s. (t) **the shape
+   of stick movements** (replay tool and toy): for an asked 10° nose change at 1 g the stick moves 0.10 to 0.20 over
+   0.5 s or more and never faster than 0.66 /s; for a 1 °/s unasked nose rate it moves within two steps; the replay
+   tool prints the new law's movements by size (the run definition of `stickpace.py`) beside the pilot's table of
+   1.12. (o) **is widened**: (o1) as written, the pitch row with the stick's 1.5 /s top rate and no bound on the
+   change of rate holds a growth time of 0.4 s at 0.10 s transport delay; (o2) the same with the collective rising at
+   0.4 /s and the expected stick going with it; (o3) recorded, not a gate: the same toy with the stick's rate held to
+   a change of 1.0 /s², to put a number on why the movement itself is not shaped (expected: it does not hold).
 5. **"Gone" tests**: for each rule section 2 calls gone, the scenario that brought the rule, run on the new law
    without it (windup at a stop, the reference running away at full collective, sink beyond the band, the tilt at
    low g, the ball at low g).
@@ -1483,11 +1900,11 @@ names `main` and the flag file. Cards 1 to 3 are flown above 300 m over flat gro
 
 | Stage | Build | Card, and go or no-go |
 |---|---|---|
-| **0 Measure** | Estimator signals and trace fields (frame time, written command beside cockpit position, body rates, `law=`), the selection seam with no new law behind it, the replay tool, a written-step aid for all four controls (the existing collective-step aid's pattern, one-shot flag). **Amendment 2:** the rotor RPM's rate in the estimator and the trace; and the stale comment at `flight_control.lua` `read_rotor_rpm_pct` ("calibration unconfirmed -- owed by the next flight", with the "unconfirmed calibration" wording in the block above it) corrected to say the scale was calibrated on 2026-11-25 | One flight. (a) Hand-flown: collective steps of 0.3 at 250 and at 270 to 280, level and sinking, stick held and stick countering (the flight the diagnosis asked for). (b) Written steps of ±0.05 on each control at 150 and 250. **Amendment 1 adds:** (c) the written stick and roll-stick steps repeated in a steady 45° banked turn (1.4 g), to check the load term on written movements; (d) hand-flown, stick held: a collective lowering of 0.3 and of 0.6 from level and out of a steady climb at 150, 200 and 250 (the airframe's part, 1.7a); (e) one level leg at 200 in a set wind of 10 m/s, to see whether the exported angle of attack is against the air. **Amendment 2 adds:** (f) hand-flown at 200 km/h from the same level state each time: a collective raise of 0.4 in about 4 s, in about 2 s and in about 1 s, then the same three lowerings (this separates the size of a movement from its rate in the rotor RPM's droop and rise, which the logs confound); (g) one hand-flown deceleration from 250 km/h to 120 km/h holding height (the high-side case). **Go** if: written-step effect within 0.7 to 1.5 of the matrix **at 1 g and at 1.4 g**; total delay under 0.2 s; frame rate known. **No-go** returns to path C. (c) to (g) add about 10 minutes; none of them is a go or no-go by itself: (d) and (e) decide whether the airframe's part enters the expectation, (f) and (g) size `T_rpm`, `k_rpm` and `k_rpm_hi` |
+| **0 Measure** | Estimator signals and trace fields (frame time, written command beside cockpit position, body rates, `law=`), the selection seam with no new law behind it, the replay tool, a written-step aid for all four controls (the existing collective-step aid's pattern, one-shot flag). **Amendment 2:** the rotor RPM's rate in the estimator and the trace; and the stale comment at `flight_control.lua` `read_rotor_rpm_pct` ("calibration unconfirmed -- owed by the next flight", with the "unconfirmed calibration" wording in the block above it) corrected to say the scale was calibrated on 2026-11-25 | One flight. (a) Hand-flown: collective steps of 0.3 at 250 and at 270 to 280, level and sinking, stick held and stick countering (the flight the diagnosis asked for). (b) Written steps of ±0.05 on each control at 150 and 250. **Amendment 1 adds:** (c) the written stick and roll-stick steps repeated in a steady 45° banked turn (1.4 g), to check the load term on written movements; (d) hand-flown, stick held: a collective lowering of 0.3 and of 0.6 from level and out of a steady climb at 150, 200 and 250 (the airframe's part, 1.7a); (e) one level leg at 200 in a set wind of 10 m/s, to see whether the exported angle of attack is against the air. **Amendment 2 adds:** (f) hand-flown at 200 km/h from the same level state each time: a collective raise of 0.4 in about 4 s, in about 2 s and in about 1 s, then the same three lowerings (this separates the size of a movement from its rate in the rotor RPM's droop and rise, which the logs confound); (g) one hand-flown deceleration from 250 km/h to 120 km/h holding height (the high-side case). **Amendment 2a:** in (f) the three raises are 0.4 in about 4 s, 2 s and 1 s (0.1, 0.2 and 0.4 /s) and the lowerings are dropped (*withdrawn: "then the same three lowerings", there is no high side to size*). **(g) is replaced** (*withdrawn: the deceleration for the high-side case*): (g) hand-flown at 200 km/h, engines spooled down: descend for 10 s or more with the collective under −0.6 until engine RPM is under 82 %, then raise 0.4 in about 4 s; repeat with the raise in about 2 s and in about 1 s (this sizes the engine factor: how much more rotor RPM the same raise costs with the engines down, and how fast they come up behind a slow raise). **Go** if: written-step effect within 0.7 to 1.5 of the matrix **at 1 g and at 1.4 g**; total delay under 0.2 s; frame rate known. **No-go** returns to path C. (c) to (g) add about 10 minutes; none of them is a go or no-go by itself: (d) and (e) decide whether the airframe's part enters the expectation, (f) and (g) size `T_rpm`, `k_rpm` and `k_rpm_hi` (amendment 2a: `T_rpm`, `k_rpm` and the engine factor `eng_ref`, `eng_span`, `f_max`; no `k_rpm_hi`) |
 | **1 Hold and take** | The whole law (all of section 1), floor as input, flag-gated | Take level at 150, 200, 250; hold 60 s each; take in a 20° bank; hand back; seat change. **Go**: held within 10 %, any wobble dies out, controls nearly still, nothing jumps at take or hand-back |
-| **2 Single changes** | Tuning from card 1 only | Height ±100 m, speed 150 ↔ 250, heading 30° and 90°, one at a time, at 150 to 250. A lowering from level at 250, and (amendment 1) a level-off out of an 8 m/s climb at 200. **Go**: S-shaped, no nose kick on a raise or a lowering, ball near centre, 100 km/h in about 20 to 22 s (amendment 2: the nose takes about 3 s to get there), 8 m/s, the nose never asked faster than 6 °/s, the collective never faster than 0.2 /s |
+| **2 Single changes** | Tuning from card 1 only | Height ±100 m, speed 150 ↔ 250, heading 30° and 90°, one at a time, at 150 to 250. A lowering from level at 250, and (amendment 1) a level-off out of an 8 m/s climb at 200. **Go**: S-shaped, no nose kick on a raise or a lowering, ball near centre, 100 km/h in about 20 to 22 s (amendment 2: the nose takes about 3 s to get there), 8 m/s, the nose never asked faster than 6 °/s, the collective never faster than 0.4 /s and at about 0.2 /s in a height change flown alone (amendment 2a; superseded: "never faster than 0.2 /s"). Amendment 2a also reads the replay tool's table of stick movements by size against the pilot's (1.12): watched, not a go or no-go, unless asked changes move the stick faster than 0.66 /s |
 | **3 Together** | Sharing and pace exercised | Vignette B (three commands 2 s apart); a reversal mid-climb; held 250 with "altitude 500" (speed may sag 25 km/h and returns); turn, climb and acceleration at full collective (amendment 2: reached gradually; the rotor RPM stays at or above 88 % and the raise eases before it gets there) |
-| **4 Ground** | Ground ahead and radar altitude following as inputs | Today's terrain rows: floor, look-ahead, the 10 % rule, early climb, "altitude 50", late ridge; then vignette A |
+| **4 Ground** | Ground ahead and radar altitude following as inputs. Amendment 2a: before the card, the recorded terrain profiles are replayed with the 0.4 /s pace and with the engine factor at 78.5 % engine RPM | Today's terrain rows: floor, look-ahead, the 10 % rule, early climb, "altitude 50", late ridge; then vignette A. Amendment 2a adds one row: a descent of 10 s or more with the collective low, toward rising ground, so that the climb the ground needs begins with the engines spooled down |
 | **5 Breaks** | The break pace and 40° | Breaks at 150, 200, 250, left and right, in a row; a low break at 250 |
 | **6 250 to 280** | The 280 bound everywhere | Hold 270; a take at 290; a raise at 270 |
 | **7 Slow flight and hover** | The `λ` content, yaw row, pedal authority, vortex ring; `min_take_ias_kmh` removed | Needs its own reference flight below 50 km/h first. Today's hover rows. Then `[[BL-B144]]` on top |
@@ -1501,7 +1918,7 @@ names `main` and the flag file. Cards 1 to 3 are flown above 300 m over flat gro
 | Written steps on four controls at 150 and 250 | `W`, the lag alignment, the pedal's delay; Stage 1 |
 | Frame rate and vibration in mode 1 | whether the angular rows must run every frame (the form allows it) |
 | Slow-flight effect (reference flight below 50 km/h) | Stage 7 only |
-| Raises and lowerings at three paces, and one deceleration holding height (amendment 2) | the sizes of `T_rpm`, `k_rpm`, `k_rpm_hi`; blocks nothing (the first cuts fly). *Removed 2026-12-04 (amendment 2): the row "Rotor RPM calibration", which is confirmed (x 110, 2026-11-25)* |
+| Raises at three paces, engines up and engines spooled down (amendment 2a; superseded: "Raises and lowerings at three paces, and one deceleration holding height") | the sizes of `T_rpm`, `k_rpm` and the engine factor (superseded: `k_rpm_hi`); blocks nothing (the first cuts fly), but Stage 4's card waits for (g). *Removed 2026-12-04 (amendment 2): the row "Rotor RPM calibration", which is confirmed (x 110, 2026-11-25)* |
 | Written cyclic steps at 1.4 g (amendment 1) | whether the load term is kept; Stage 1 |
 | Stick-held lowerings from level and from a climb, 150 to 250 (amendment 1) | whether the airframe's part enters the expectation; blocks nothing (Stage 2 flies without it) |
 | Angle of attack in a set wind (amendment 1) | whether the expectation may use the angle of attack in wind; until then its weight is as designed and the card is flown in calm air |
@@ -1513,7 +1930,9 @@ names `main` and the flag file. Cards 1 to 3 are flown above 300 m over flat gro
 - `aircraft-layer/dcs-export/Petrobrain/flight_control.lua` — the flag read, the kind chosen at take, dispatch of the
   three functions, estimator additions, trace and status fields, the helper table. Today's law untouched until Stage 8.
   Amendment 2: the rotor RPM's rate joins the estimator additions, and the stale calibration comment at
-  `read_rotor_rpm_pct` is corrected in Stage 0 (a comment only).
+  `read_rotor_rpm_pct` is corrected in Stage 0 (a comment only). Amendment 2a: the estimator already carries
+  `engine_rpm_pct` and `engine_rpm_valid`; the new law reads both (today's law reads only the first) through the
+  common 3-step box, and both go in the trace with the engine factor.
 - `aircraft-layer/dcs-export/Petrobrain/flight_profile.lua` — the `one_law` block.
 - `aircraft-layer/dcs-export/Export.lua` — load the new module.
 - `aircraft-layer/tests/` — new test files for the new law; the syntax, local-order and digest tests extended.
@@ -1556,24 +1975,48 @@ update 5928, and the clears at 5481, 5662, 6066, 6093, 6396) and of `fc_mode`.
 | wanted rates `theta_dot*`, `phi_dot*` | internal | break begins, break ends, a new command, a limit changes | carried, never rebuilt; only the target they chase moves |
 | `rpm_rate` (amendment 2) | internal (shared estimator, runs before a take) | take; a gap in the RPM samples | with under 0.4 s of samples the rate is missing and the lines use the level alone; a non-finite level gives zero collective movement |
 
+| engine factor (amendment 2a) | internal | every step | computed from the present engine RPM; **not stored**. An invalid or non-finite engine RPM gives no raise for that step and is never replaced by a stand-in |
+
+Amendment 2a adds no stored value: the engine factor and the three lines are functions of the present readings, and
+no bound on the stick's rate of change was taken (which would have needed a stored rate per control).
+
 All of the amendment 2 state is built in the one `init_at_take` of the new law. The new law's state table has no
 second construction site, and the Stage 1 review greps `flight_law_one.lua` for one before it reads anything else.
 
 ### Risks & Unknowns
 
 - **The closed loop is unproven until flown.** Everything measured here is one step ahead.
-- **A needed climb builds more slowly (amendment 2).** At 0.2 /s the lift from the collective grows by 1.1 m/s² each
+- **A needed climb out of a descent starts slowly (amendment 2a).** With the engines spooled down the engine factor
+  holds a raise to 0.1 to 0.2 /s until they come up: about 0.35 to 0.4 of collective in the first 2.4 s from 74 %
+  engine RPM, where today's rule gives about 0.75 (inferred). That is the state in which ground ahead is most likely
+  to need the collective. The factor's size rests on 8 hand-flown raises under 84 %, and it withholds collective that
+  was flown and passed in s11 (0.06) and s12c (0.25). Stage 0 (g) measures it before anything flies on it, and Stage
+  4 has the case on its card. If it is too strict the remedy is `eng_span` (5 % halves the effect), not a second rule.
+- **Engine RPM and collective position cannot be told apart in the logs (amendment 2a).** The engines are low when
+  the collective has been low (correlation 0.85). The factor is the user's physics with a measured direction; (g)
+  flies the same raise at different engine RPM to separate them.
+- **The backstop lowers at 0.4 /s, and the pace no longer shields sortie 15 (amendment 2a).** At 0.4 /s the flown
+  raise is barely slowed (0.79 against 0.85 at 179.12 s), so the open-loop comfort of amendment 2 is gone. Prevention
+  rests on the stick that goes with the raise; if a flight shows the collective coming down too slowly with the stick
+  running out, the exception is the lower bound of one line, as before.
+- **Stick movements are checked against the pilot's, not bound to them (amendment 2a).** The derived movement for an
+  asked change (0.14 over about 0.75 s, fastest 0.54 /s) is inside his range, but it is derived at 1 g with first-cut
+  gains. If the real law is brisker, the one-number remedy costs 0.5 s on stopping an asked nose rate (1.12).
+- **A needed climb builds more slowly (amendment 2).** *(Amendment 2a: read 0.4 /s, 2.2 m/s² each second, and 1.25 s
+  for a raise of 0.5; U69 is answered.)* At 0.2 /s the lift from the collective grows by 1.1 m/s² each
   second; a raise of 0.5 takes 2.5 s where it took 0.6 s. The ground look-ahead and the floor line were sized by
   today's law with a faster collective. Stage 4 replays the recorded terrain profiles with the pace in them before
   its card, and U69 is the question. Until then the nose (speed lent for height) is what answers first.
-- **The backstop lowers at 0.2 /s (amendment 2).** By the user's decision. The replay says the gradual raise makes up
+- **The backstop lowers at 0.2 /s (amendment 2).** *(Superseded 2026-12-04 (amendment 2a) by the bullet above: 0.4 /s,
+  and the replay no longer says the gradual raise makes up for it.)* By the user's decision. The replay says the gradual raise makes up
   most of it in sortie 15, but that is open loop. If a flight shows the collective coming down too slowly with the
   stick running out, the exception is the lower bound of one line.
 - **The stick's movement bound eats delay margin (amendment 2).** 1.5 /s adds up to 0.1 s to a 0.15 correction. The
   margin of 1.10 was about 1.5 before it. Test (o) re-runs the toy with the bound; if it does not hold, the stick's
   bound goes back toward 2.0 /s (his roll stick's 99.9th percentile) before anything else is changed.
 - **Slower than today in flights that passed (amendment 2).** The nose at 6 °/s and the collective at 0.2 /s are both
-  under what today's law used for up to 12 % and 7 % of the time. Level-offs are the place to watch: a late or soft
+  under what today's law used for up to 12 % and 7 % of the time. *(Amendment 2a: the collective at 0.4 /s is under
+  what today's law used for up to 2.7 % of the time; the nose figure stands.)* Level-offs are the place to watch: a late or soft
   level-off would show as an overshoot of height. Stage 2's card has it.
 - **The rotor RPM's rate is a difference of a gauge argument (amendment 2).** Its noise is not measured separately.
   The 0.4 s window and the ±5 % per second bound are first cuts; the "no step" sweep covers the line, not the signal.
@@ -1622,7 +2065,17 @@ second helicopter becomes a matrix, a limits table and a pace table. The open am
 and suggest a value. Bank limits ok."*, *"U65 - as recommended"*, *"U66 - as recommended"*, *"U67 - as recommended"*
 (in full in Part 1).
 
-U63 to U67 are answered. Amendment 1 added none. **Amendment 2 adds three, written out in Part 1:**
+**Answered 2026-12-04 (user, verbatim):** *"6 deg/s - OK"* (U68); *"U69 - see above"*, the above being *"10s for 100%
+does sound very slow though. 5s is better."* with the 2 s move *"rare and should not be part of Petrovich normal
+flight"* (U69); *"U70 - no special rule, let the rotor RPM law handle. Rotor RPM rule must take the engine RPM value as
+input"* (U70; in full in Part 1).
+
+U63 to U70 are answered: U68 yes (6 °/s); U69 the same pace, 0.4 /s at most, no faster exception for ground; U70 no
+separate rule, engine RPM is an input of the rotor RPM line. **Amendment 2a adds no decision.** Its local choices are
+stated where they are made (1.12): the height reference's jerk kept at 0.2 /s of collective under the 0.4 /s top; the
+engine factor dividing the whole raise side; no bound on the stick's rate of change.
+
+U63 to U67 are answered. Amendment 1 added none. **Amendment 2 added three, written out in Part 1 and answered above:**
 
 - **U68: nose rate at most 6 °/s, changing by at most 8 °/s²?** recommend: yes; why: from his own nose changes.
 - **U69: a climb the ground needs keeps the collective's 0.2 /s pace?** recommend: yes for now; why: no protective
@@ -1681,6 +2134,23 @@ amount in one step, or faster than the user would?
 | 36 | Shared output stage, 4.0 /s | a rate above every bound of the new law | left: shared with today's law and never reached by the new one (test (j)) |
 | 37 | Section 3, `a_need` up to 5 m/s²; 1.7a "at full strength"; row weights `1 / max(left_i, 0.1)` | large demands | left: each is delivered through the bounded controls. `a_need` at the collective's pace is U69 |
 
+Amendment 2a, 2026-12-04. Rows above that it changes: 24 (the pace is 0.4 /s at most, about 0.2 /s in a routine
+change), 26 (**withdrawn**: no high-side line), 27 (the lower bounds are −0.4 /s), 30 (6 °/s accepted), 33 (the
+height jerk stays 1.1 m/s³ and now stands for the routine pace, not the top), 35 (**withdrawn** from the new law;
+see 40), 37 (U69 answered: the same pace). Asked of every part this time: is this a separate rule where he wants an
+input to the law, and does a small change move a control as fast as a large one?
+
+| # | Where | What it is | Verdict |
+|---|---|---|---|
+| 38 | 1.11, one collective pace for every size of change | a small height correction would open at the same rate as a full raise | **changed**: the top is 0.4 /s, a routine height change asks about 0.2 /s through its jerk (1.12). No new mechanism |
+| 39 | 1.11, rotor RPM line blind to engine RPM | a prediction that leaves out what he says decides it | **changed**: the engine factor divides the raise side (1.12) |
+| 40 | Section 3, engines' spool line (row 35) | a special rule beside the rotor RPM line; at 0.4 /s it would bind again below 80.3 % | **withdrawn** from the new law; 39 does its work |
+| 41 | The engine factor's two ends, 86 % and 78.5 % | a ramp between two numbers, of the same kind as row 9 | left: continuous, one straight line; the ends are the range of the data |
+| 42 | `line_rpm` divided by the factor only while it is positive | two branches by sign | left: both are zero where they meet, so nothing steps; a lowering must not be slowed by the engines |
+| 43 | 1.8, stick and pedal movement bounds 1.5 /s and 0.8 /s, the same for a small and a large movement | he says small ones are fast and large ones gradual | left as top rates. The shape comes from what is asked (8 °/s², 25 °/s², `K_rate`), derived inside his range; a bound on the stick's own rate of change is **not taken**, for the delay margin (1.12). Test (t) and Stage 2 check it |
+| 44 | Section 6, test (o), the toy check with the stick's bound | did not cover the collective moving at the same time, or say why the stick's rate of change is free | **widened**: (o1) to (o3) |
+| 45 | 1.11, rotor RPM high side | a line the game does not need | **withdrawn**, his word |
+
 ### Appendix: diagrams superseded by amendment 1 (2026-12-04)
 
 Kept for the record. Diagram 2 led only on a raise and held or lowered the collective at two thresholds. Diagram 3
@@ -1729,6 +2199,15 @@ flowchart TD
 Diagram 2 as reviewed with amendments 1 and 1a. The user objected to "plenty of stick left, the collective is free":
 the collective is bound by the rotor RPM as well, and moves gradually. Diagram 3's box read "up freely with plenty
 left", and Diagram 4's third group was "Collective ceiling" with four lines and no pace; both were edited in place.
+
+**Amendment 2a (2026-12-04) edited Diagrams 2 and 4 in place, after "Diagrams OK".** No diagram was redrawn, so none
+is copied here. Diagram 2: "at most 0.2 per second" and "keeps its normal pace, 0.2 per second" became 0.4 per second;
+"engine RPM" joined the state that is read; the note "engines spooled down, the raise starts more slowly and frees as
+they come up" came in; the note "on a lowering, rotor RPM heading for 101 percent, the lowering slows" went out.
+Diagram 4: the box "Normal pace, up and down, 0.2 per second" became "Pace, up and down, at most 0.4 per second, stop
+to stop in 5 s"; the rotor RPM box lost "low side" and gained "a raise counts for more with engines spooled down"; the
+boxes "Engines spooling, as today, now never under the normal pace" and "Rotor RPM, high side, a lowering slows as the
+RPM heads for 101 %" went out. Diagram 3: caption only.
 
 ```mermaid
 sequenceDiagram
