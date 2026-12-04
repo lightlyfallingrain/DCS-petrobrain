@@ -439,3 +439,111 @@ a reader or implementer might carry away from the surrounding prose.
 ### Questions for the user
 
 - None — this is editorial, not a decision; flagging for correction before Stage 0/1 build rather than asking.
+
+## Plan check (amendment 3) — 2026-12-04
+
+**Verdict:** ALIGNED.
+
+Checked amendment 3 (section 1.13, and the stage-order/Diagram 2/6 edits it made) against the goal check's OL1–OL22,
+`plans/flight-law-one-law/stage0-analysis.md` F1–F7, and the two acceptance records (`2026-12-04-bl-b154-stage0-flight2.md`,
+`2026-12-04-bl-b154-stage0-debug-flight.md`). Amendment 3 is a measuring flight landing on the plan's own numbers, not
+a new mechanism; most rows below carry forward the ALIGNED verdict of the whole-plan check and amendment 2b check,
+re-checked against real flight rather than left as projection.
+
+| expectation | stage | status |
+|---|---|---|
+| OL1 (never violent) | 1.13 (matrix confirmed in flight), hand-back list (U73, fourth threshold) | met, strengthened — the yaw-rate threshold closes the exact gap flight 1's loss of control exposed (nose/bank/sink all inside the first three thresholds while yaw reached 56–81 °/s); replayed silent on six passed sorties and both Stage 0 flights |
+| OL2 (dies out) | 1.13 ("Today's law in a turn roll-in"), test (u) | **deferred → test (u) (Stage 1 bench) and Stage 5's card.** The plan states plainly it has not shown the new law's 20 °/s roll-in avoids the 3.8–10.5° overshoot measured in today's law (F5); this is honestly disclosed as open, not assumed closed |
+| OL3 (fast movement, fast correction) | 1.13 (matrix unchanged) | met, confirmed in flight (stick 0.78–1.24 of the matrix across both g levels) |
+| OL4 (other controls move with the one that moves) | 1.13 (`rho_s`, Diagram 2) | met, now with real-flight confirmation: a forward stick going in with a 275 km/h raise held the nose within 0.9° where the same raise with the stick held reached +47 °/s |
+| OL5 (smooth hands) | 1.13 ("the law step is 0.038 s... a pace is a rate, the movement allowed is the rate times the step's own time, capped 0.05 s") | met, and this is amendment 3's own direct "sane values" fix: a long frame can no longer buy an oversized step |
+| OL6 (same stick does more at speed) | 1.13 (`rho_s` extended to 275 km/h, held constant above) | met |
+| OL13 (limits are numbers, not switching behaviour) | 1.13 (state factor `f` rewritten as a fixed-span linear form) | met, strengthened — this is the amendment's second direct "sane values" fix: the old `f = (alpha_0 − alpha_h)/(alpha_0 − alpha_level(V))` would have divided by 0.7° at 150 km/h once the measured level table replaced the first-cut one; the new `f = 1 + (alpha_level(V) − alpha_h)/alpha_span` is linear in a fixed 4.5° span, never a division by a state-dependent denominator |
+| OL14 (protection only adds a demand; order controllable, ground, rest) | 1.13 (engine factor `f_max` 2 confirmed at 78 % engine RPM) | met, confirmed in flight — flight 2 item 4 shows the factor does exactly what it is defined to do (same raise falls no faster at half pace from 78 % than at full pace from 88 %), without changing the rank order settled in the whole-plan check below |
+| OL21 (ordinary flight no worse) | section 7 ("Stage 0's verdict: go") | met, now on measured flight data rather than the architect's projection — every go criterion (written-step effect at 1 g and 1.4 g, total delay, frame rate) is in, confirmed by two flights |
+| OL1/world truth (the sortie-15 case, carried from the prior Plan check's open Question) | 1.10 ("Prevention works where it was tried"), F6, test (o4) | **unchanged status — still open, see Finding 1.** Flight 2 strengthens the mechanism's direction and the 275 km/h/0.88-collective case, but the sortie-15 magnitude itself (a raise ending above 0.85 while sinking) is, by the plan's own words, "not to be flown on purpose"; the bench gate (toy test (o4), replaying the three measured pitch-ups) is still the only check at that magnitude |
+| All other OL rows | unaffected by amendment 3 | unchanged from the 2026-12-04 whole-plan check above |
+
+### Findings
+
+1. **The sortie-15-magnitude case is still bench-only; the prior plan check's open Question is not superseded by flight
+   2, only partly de-risked.** Lens: world truth / grounded in.
+   - Flight 2 tested the stick-leading mechanism's *direction and sign* at 275 km/h (0.88 collective, level and
+     sinking at modest collective movement, ±0.15 to ±0.3) — real flight, real evidence, and it held the nose
+     within 0.9–1° where the stick-held case diverged. That is good evidence the mechanism works.
+   - It did not test a raise ending above 0.85 while sinking, which is the actual sortie-15 shape. `stage0-analysis.md`
+     F6 states this directly: *"A raise while sinking that ends above 0.85 (the sortie 15 state) with the stick
+     countering | Not to be flown on purpose. Bench gate (o)."*
+   - The pilot would see: if the bench's toy model is wrong about this one case, the first time the real aircraft
+     meets it is in Stage 1 or later flight, not before.
+   - Suggests: this is not a new problem amendment 3 created — the prior Plan check already asked this question and
+     it is still live. Carried forward below rather than re-opened as a new Finding each pass.
+2. **Turn roll-in overshoot: honestly unresolved, correctly deferred.** Lens: non-obvious case.
+   - `stage0-analysis.md` F5 measured today's law overshooting its commanded bank by 3.8° to 10.5° in a roll-in, and
+     the plan states plainly that its own bank-rate bound (20 °/s, building at 25 °/s²) sits between the two measured
+     settings and "whether that leaves an overshoot is not shown by either." Test (u) on the bench and the turn/break
+     cards (Stage 1, Stage 5) are where this is checked.
+   - Not a Finding against the plan: the alternative (asserting it is fine without measurement) is exactly the shape
+     this project's goal check warns against. Disclosed and scheduled, not assumed.
+3. **Diagram 6's "run again before cards 3 and 5" is loose for card 5.** Lens: grounded in.
+   - Card 3's build row (section 7) says explicitly "test (o4) is run again before this card." Card 5's build row
+     does not name (o4) again — it instead gives card 5 its own live abort criterion ("A break in which control left
+     goes under 0.4 ends the card"), which covers the same risk a different way.
+   - Not blocking: card 5's own criterion is a real safety gate, not a silent gap. But the diagram's caption claims a
+     specific mechanism (the bench gate re-run) that the text does not actually give that card — a reader checking
+     only the diagram would expect (o4) to run again there and not find it.
+   - Suggests: either add "(o4) run again" to card 5's build row, or soften the diagram caption to say card 5 has its
+     own live gate instead of implying the same re-run.
+
+### Questions for the user
+
+- **Carried forward from the Plan check of 2026-12-04:** now that two real flights are in, are you still comfortable
+  with the sortie-15 magnitude case (a raise ending above 0.85 while sinking) being checked only on the bench's toy
+  model (test o4) before Stage 1 flies, or do you want a real flight at that magnitude added before Stage 1's card?
+  (Recommend: keep it bench-only for Stage 1 — flying a known-dangerous case for its own sake is a cost the toy
+  replay already avoids — but say so explicitly in section 7 rather than leaving it implied by "not to be flown on
+  purpose.")
+- **U75** (keep the engine factor as it stands) has the plan's own recommendation but no "as recommended" from you
+  yet, unlike U72–U74 on the same page. It does not block Stage 1's build, but confirming it before Stage 1 closes
+  keeps the decision log honest.
+
+## Whole-plan check — 2026-12-04 (amendments 2b and 3)
+
+**Verdict:** ALIGNED. Two amendments (2b, 3) landed since the whole-plan check above, which covered amendments 1
+through 2a — the trigger condition for a fresh pass. Both are confirmations/measurements against already-settled
+mechanisms, not new ones, so the interaction surface is smaller than the 1→2a pass.
+
+| amendment | earlier decision/mechanism it touches | meaning changed in flight? | finding |
+|---|---|---|---|
+| 2b (`f_max` 4 → 2, spooled-down raise floor 0.1 → 0.2 /s) | amendment 2a's engine factor; the rank order (aircraft-limit engine factor over A2's ground-urgency wish) already checked in the prior whole-plan pass | no — same mechanism, a gentler first value. The rank-order finding from the 2a pass (aircraft limit overriding ground urgency in the Vignette A combination) is unchanged by a smaller factor; it is simply less restrictive than before | none new; already covered by the plan-aligner's own memory note on the stale-prose grep, applied and fixed before amendment 3 landed (verified: "78.5"/"83.5"/"f_max" are consistent across 1.12, the Protections table and the decision log as of this check) |
+| 3 (lift cell → `6.5 * cos(bank) * cos(nose)`, floored at 0.5; state factor `f` rewritten as a fixed-span linear form; `rho_s` extended to 275; step pacing as rate × step time, capped 0.05 s; yaw-rate hand-back; engine factor confirmed) | the lift-available formula (1.4, `n_av = n̂ + G_lift * (c_ceiling − ĉ) / g`) and `alpha_h` (1.7a), both of which now read a bank/nose-dependent `G_lift` instead of a fixed 5.5; the height reference's jerk, which stays at the old fixed-cell derivation on purpose | **yes, in one place, disclosed.** `G_lift` becoming state-dependent means "lift available" now shrinks with bank — a deeper break or turn gets less vertical acceleration per unit of remaining collective room than a fixed-cell law would have given it. The height reference's jerk is explicitly *not* re-derived to match (1.13: "stays 1.1 m/s³ (not re-derived to 1.3)"), so routine height-change jerk and the state-dependent lift cell now disagree by about 15 % in level flight on purpose | **checked, no violation — the two directions it moves are both toward caution, not away from it.** A shrinking `G_lift` in a bank makes the law *more* conservative about how much lift it believes a given collective movement buys (same shape as "the aircraft-limit factor wins" from the 2a pass), and the under-sized jerk keeps routine height corrections gentle rather than letting them run at the now-larger nominal lift cell. Neither can divide by zero (the product floor is 0.5) and neither removes a cap. This is the opposite of the BL-16 shape (an uncapped branch reading a routine goal as unlimited need) |
+| 3 (hand-back: yaw rate beyond 40 °/s for 2.0 s) | U71's existing three-threshold list (nose, bank, sink); the "not an input to the law" rule that list sits under | yes, but as intended — a fourth, independent threshold added to a rule that was already "hand back at once, no recovery attempted." It does not interact with the law's control inputs (it is the one place the law stops), so it cannot create the BL-16 shape (a protective mechanism whose input is a routine goal) | none; checked against U71's own wording, which the fourth threshold matches exactly in form |
+| 3 (step pacing: rate × the step's own time, capped at 0.05 s) | every existing rate bound in the plan (collective pace, control-left line, rotor-RPM line, nose/bank rate caps) | yes, uniformly — every rate bound that was implicitly "per 1/30 s" is now explicitly "per the measured 0.038 s, capped 0.05 s for a long frame." This tightens every bound's worst case (a long step can no longer move further) rather than loosening any of them | none; this is a pure sane-values hardening, the same direction as the BL-152 "finite-but-implausible values" backlog item this project already tracks |
+
+### Checking "ground avoidance", "lift available" and "control left" against their own names (again, after amendment 3)
+
+- **`a_need` (ground avoidance).** Unchanged by amendment 3: still real terrain/height state in, capped, delivered at
+  the collective's rate-limited (now explicitly time-based) pace. No change to this finding from the prior pass.
+- **`G_lift` / "lift available" (new this pass).** Its inputs are the present bank and nose — real aircraft state,
+  not a routine goal — and it is floored (the cosine product never below 0.5), so it cannot divide anything into an
+  unbounded value and cannot reach zero. It makes the law *more* cautious about available lift as bank or nose angle
+  grows, which is the right direction for a quantity feeding a limit, not a need.
+- **`left_i` (control left).** Unchanged by amendment 3; the subtraction of the law's own wanted rate (verified in
+  the prior pass) is untouched by anything in section 1.13.
+
+### Sane values, always (amendment 3's own two fixes, checked)
+
+Amendment 3 makes two changes whose entire stated purpose is root `CLAUDE.md`'s "Sane values, always":
+
+1. **The state factor `f`** was rewritten specifically because the old form (`alpha_0 − alpha_h` over `alpha_0 −
+   alpha_level(V)`) would divide by 0.7° at 150 km/h once the measured level-angle table replaced the first-cut one —
+   exactly the "unbounded ratio" this rule names. The new linear form has a fixed 4.5° denominator at every speed and
+   cannot do this. Checked against the formula directly, not the plan's own description of it.
+2. **The step-pacing rule** (rate × the step's own time, capped at 0.05 s) exists because "every pace is a rate" and
+   a long frame must not "buy a large movement" — the plan's own words. This closes a real gap: without the cap, a
+   65 ms step (the longest measured) would have let every rate-bounded control move 1.7× its nominal per-step amount.
+   The cap is a first cut (95th percentile step is 0.040 s) with a named source, not an arbitrary round number.
+
+No branch found in amendment 3 that removes a cap in the name of "need," and the one new state-dependent quantity
+(`G_lift`) tightens rather than loosens the limit it feeds. Both of amendment 3's own "sane values" fixes close gaps
+this check would otherwise have had to raise itself.
