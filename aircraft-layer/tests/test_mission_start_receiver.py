@@ -20,6 +20,8 @@ import time
 import zipfile
 from pathlib import Path
 
+import pytest
+
 from collector.cache import MissionStartCache
 from collector.mission_file import mission_key_from_bytes
 from collector.mission_start_receiver import MissionStartReceiver
@@ -227,6 +229,43 @@ def test_bad_temp_mission_path_yields_mission_file_error_not_a_crash(
     assert event is not None
     assert event.mission_key is None
     assert event.mission_file_error is not None
+
+
+def test_handle_datagram_exception_does_not_kill_receive_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Belt-and-braces guard (Stage 4 review fix, required-fix item 2): an
+    unexpected exception raised anywhere in `_handle_datagram` must not
+    end this (daemon) receive thread for the rest of the process's life.
+    Simulates a failure mode independent of `collector.mission_file`'s
+    own fix (already covered by `test_mission_file.py` and the two
+    `*_not_a_crash` tests above) -- this one proves the loop itself
+    survives *any* unexpected exception, not just the ones
+    `compute_mission_file_result` is now known to guard against."""
+    cache = MissionStartCache()
+    receiver = MissionStartReceiver(cache, host="127.0.0.1", port=0)
+    receiver.open()
+    port = receiver.port
+
+    original_handle = receiver._handle_datagram
+    calls = {"count": 0}
+
+    def _flaky_handle(data: bytes) -> None:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise RuntimeError("simulated unexpected failure")
+        original_handle(data)
+
+    monkeypatch.setattr(receiver, "_handle_datagram", _flaky_handle)
+
+    _send(port, {"sequence": 1, "theatre": "Syria"})
+    _send(port, {"sequence": 2, "theatre": "Caucasus"})
+    _run_receiver_briefly(receiver)
+
+    assert calls["count"] == 2
+    event = cache.latest()
+    assert event is not None
+    assert event.sequence == 2
 
 
 def test_a_shared_file_cache_can_be_passed_in(tmp_path: Path) -> None:

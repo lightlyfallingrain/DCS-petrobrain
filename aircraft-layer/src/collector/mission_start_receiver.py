@@ -30,8 +30,15 @@ re-open at request time. The result is pushed into a `MissionFileCache`
 `api.server`'s handler) and folded into the final `MissionStartEvent`
 (`mission_key`/`mission_size_bytes`/`mission_file_error`) via
 `dataclasses.replace` before that event reaches `MissionStartCache` --
-`mission_file.compute_mission_file_result` never raises, so this can
-never turn a wire parse failure into a receive-loop crash."""
+`mission_file.compute_mission_file_result` never raises (Stage 4 review
+fix broadened the exceptions it catches to cover decompression-time
+failures on a malformed/exotic `.miz`, not just open-time ones), so this
+can never turn a wire parse failure into a receive-loop crash.
+`serve_forever`'s own per-datagram call is additionally guarded against
+any *other* unexpected exception in `_handle_datagram` (belt and braces,
+same Stage 4 review fix) -- this thread is not allowed a single point of
+permanent failure from any future unguarded path, mirroring
+`audio_sender.AudioPlaybackSender._run`'s worker loop."""
 
 from __future__ import annotations
 
@@ -135,7 +142,19 @@ class MissionStartReceiver:
                 data, _addr = self._socket.recvfrom(_RECV_BUFFER_SIZE)
             except OSError:
                 return
-            self._handle_datagram(data)
+            try:
+                self._handle_datagram(data)
+            except Exception:
+                # Defense in depth, independent of `compute_mission_file_
+                # result`'s own "never raises" contract (Stage 4 review
+                # fix): an unexpected exception anywhere in
+                # `_handle_datagram` must not end this (daemon) thread
+                # permanently -- same posture as `audio_sender.
+                # AudioPlaybackSender._run`'s worker loop.
+                logger.warning(
+                    "unexpected error handling mission start datagram (continuing)",
+                    exc_info=True,
+                )
 
     def _handle_datagram(self, data: bytes) -> None:
         try:

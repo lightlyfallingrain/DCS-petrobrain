@@ -10,10 +10,18 @@ copy** immediately -- this is the "content" every later consumer wants
 serves -- then computes the **reuse key** from the **original**'s
 `mission`/`l10n/DEFAULT/dictionary`/`l10n/DEFAULT/mapResource` zip
 entries, falling back to the already-read temp copy's own entries only
-when the original's path is missing, unreadable, or not a valid zip (the
-plan's own wording for the fallback trigger). **Never raises** -- every
-failure becomes a `MissionFileResult.error` string instead, same
-defensive posture as `MissionStartReceiver._handle_datagram`.
+when the original's path is missing, unreadable, not a valid zip, or not
+actually decompressable -- a zip whose `mission` entry has an unsupported
+compression method or is password-protected opens and lists cleanly, and
+only fails once something reads its content; see `_DECOMPRESSION_ERRORS`
+(the plan's own wording for the fallback trigger covered only "missing,
+unreadable, or not a valid zip" -- Stage 4 review broadened it to this
+same decompression-time case the review reproduced live). **Never
+raises** -- every failure becomes a `MissionFileResult.error` string
+instead, same defensive posture as
+`MissionStartReceiver._handle_datagram`; this now also covers the case
+where even the temp copy's own entries can't be hashed, with no further
+fallback available.
 
 **Module independence (root `CLAUDE.md`)**: this is an independent
 implementation of the same SHA-256-over-three-entries algorithm
@@ -43,6 +51,7 @@ import logging
 import os
 import stat
 import zipfile
+import zlib
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
@@ -68,13 +77,34 @@ class MissionFileError(ValueError):
     every other failure mode into `MissionFileResult.error`."""
 
 
+#: Every exception `mission_key_from_bytes` can raise on a malformed,
+#: exotic, or protected zip -- not just `zipfile.BadZipFile` (open/list
+#: time), but also what `archive.read(member)` itself can raise once it
+#: actually decompresses an entry: `NotImplementedError` (unsupported
+#: compression method), `RuntimeError` (password-protected, no password
+#: given), `EOFError` (truncated member), `zlib.error` (corrupt deflate
+#: stream). Reviewer-reproduced (`plans/bl15-mission-start/
+#: review-stage2-stage4.md`): a zip whose `mission` entry's compression-
+#: method byte is patched to an unsupported value opens and lists
+#: cleanly -- `namelist()` never decompresses anything -- and only raises
+#: once something reads that member's content.
+_DECOMPRESSION_ERRORS: tuple[type[Exception], ...] = (
+    zipfile.BadZipFile,
+    NotImplementedError,
+    RuntimeError,
+    EOFError,
+    zlib.error,
+)
+
+
 def mission_key_from_bytes(data: bytes) -> str:
     """64-character lowercase hex SHA-256 over the uncompressed bytes of
     `_HASH_MEMBERS`, in that fixed order, any entry missing from the
     archive simply skipped. Raises `zipfile.BadZipFile` if `data` is not a
-    valid zip -- callers that need a safe path call this only after
-    confirming the bytes open as a zip (or are prepared to catch it, as
-    `compute_mission_file_result`'s own fallback path does)."""
+    valid zip at all, or any of `_DECOMPRESSION_ERRORS`'s other members if
+    `data` opens as a zip but a hashed member can't actually be
+    decompressed -- callers that need a safe path use
+    `_mission_key_from_bytes_safe` instead."""
     digest = hashlib.sha256()
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         names = set(archive.namelist())
@@ -82,6 +112,19 @@ def mission_key_from_bytes(data: bytes) -> str:
             if member in names:
                 digest.update(archive.read(member))
     return digest.hexdigest()
+
+
+def _mission_key_from_bytes_safe(data: bytes) -> str | None:
+    """`mission_key_from_bytes`, but every failure mode in
+    `_DECOMPRESSION_ERRORS` becomes `None` instead of propagating --
+    `compute_mission_file_result`'s "never raises" posture depends on
+    every call site that hashes a zip's content going through this, not
+    `mission_key_from_bytes` directly."""
+    try:
+        return mission_key_from_bytes(data)
+    except _DECOMPRESSION_ERRORS as exc:
+        logger.debug("mission key hash failed (%s: %s)", type(exc).__name__, exc)
+        return None
 
 
 def _read_file_bytes_capped(path: str, max_size: int) -> bytes:
@@ -165,6 +208,21 @@ def compute_mission_file_result(
         return MissionFileResult(None, None, None, f"temp mission file invalid: {exc}")
 
     key = _key_from_original_or_fallback(mission_path, temp_bytes, max_size)
+    if key is None:
+        # The original was unusable (or absent) *and* the temp copy itself
+        # couldn't be hashed either -- `_validate_as_mission_zip` only
+        # checked `namelist()`/member-presence, which doesn't decompress
+        # anything, so a temp copy with an unreadable `mission` entry
+        # passes that check and only fails here. There is no further
+        # fallback once the temp copy can't be hashed, so this becomes the
+        # same `MissionFileResult.error` outcome every other temp-copy
+        # failure above does, keeping the key/data/size_bytes invariant.
+        return MissionFileResult(
+            None,
+            None,
+            None,
+            f"could not compute mission key from temp copy {temp_mission_path!r}",
+        )
     return MissionFileResult(
         key=key, size_bytes=len(temp_bytes), data=temp_bytes, error=None
     )
@@ -172,25 +230,36 @@ def compute_mission_file_result(
 
 def _key_from_original_or_fallback(
     mission_path: str | None, temp_bytes: bytes, max_size: int
-) -> str:
+) -> str | None:
     """U1 REVISED: key from the original's three entries; fall back to
     the already-validated temp copy's own entries when the original's
-    path is missing, unreadable, or not a valid zip (plan wording). The
-    original is not required to carry a `mission` entry of its own --
-    `mission_key_from_bytes` tolerates absence, see module docstring."""
+    path is missing, unreadable, not a valid zip, or not actually
+    decompressable (plan wording, broadened by the Stage 4 review fix --
+    see `_DECOMPRESSION_ERRORS`). The original is not required to carry a
+    `mission` entry of its own -- `mission_key_from_bytes` tolerates
+    absence, see module docstring. Returns `None`, not a raised
+    exception, when even the temp copy's own entries can't be hashed --
+    `compute_mission_file_result` turns that into a `MissionFileResult.
+    error`."""
     if mission_path is None:
         logger.debug("no mission_path from Hook, keying from temp copy")
-        return mission_key_from_bytes(temp_bytes)
+        return _mission_key_from_bytes_safe(temp_bytes)
     try:
         original_bytes = _read_file_bytes_capped(mission_path, max_size)
-        key = mission_key_from_bytes(original_bytes)
-    except (MissionFileError, zipfile.BadZipFile) as exc:
+    except MissionFileError as exc:
         logger.debug(
-            "original mission file %r unusable for key (%s), falling back to temp copy",
+            "original mission file %r unreadable (%s), falling back to temp copy",
             mission_path,
             exc,
         )
-        return mission_key_from_bytes(temp_bytes)
+        return _mission_key_from_bytes_safe(temp_bytes)
+    key = _mission_key_from_bytes_safe(original_bytes)
+    if key is None:
+        logger.debug(
+            "original mission file %r could not be hashed, falling back to temp copy",
+            mission_path,
+        )
+        return _mission_key_from_bytes_safe(temp_bytes)
     return key
 
 

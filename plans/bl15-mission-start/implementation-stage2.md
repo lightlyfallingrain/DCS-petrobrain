@@ -394,3 +394,74 @@ this pass.
   is set") falls out naturally from the two-step design (validate temp copy fully before ever
   attempting a key) rather than needing to be asserted or guarded separately — worth keeping this
   shape if the fallback logic is ever extended.
+
+### Stage 4 review fixes (`plans/bl15-mission-start/review-stage2-stage4.md`)
+
+Addressed the review's one required fix plus its cheap optional item. `aircraft-layer` only
+(another implementer is building body-layer in parallel on a different worktree).
+
+**Required fix — `compute_mission_file_result` could raise, uncaught, killing the mission-start
+receiver thread permanently.** `_validate_as_mission_zip` only calls `archive.namelist()`, which
+never decompresses anything, so a `.miz` whose `mission` entry has an unsupported compression
+method (or is password-protected) passes that check cleanly; the failure only surfaces once
+something actually reads the entry's content, as `NotImplementedError`/`RuntimeError` (also guarded
+against now: `EOFError`, `zlib.error`) out of `archive.read(member)` inside `mission_key_from_bytes`.
+Two of the three call sites into that function had no `try` around them at all; the third's `except`
+only caught `(MissionFileError, zipfile.BadZipFile)`.
+
+- Added `_DECOMPRESSION_ERRORS` (`mission_file.py`) — the full exception-type audit the review called
+  for: `zipfile.BadZipFile` (open/list-time), plus `NotImplementedError`, `RuntimeError`, `EOFError`,
+  `zlib.error` (decompress-time) — and `_mission_key_from_bytes_safe`, which wraps
+  `mission_key_from_bytes` and turns any of those into `None` rather than letting them propagate.
+  Every call site that hashes a zip's content (`_key_from_original_or_fallback`'s three branches) now
+  goes through the safe wrapper, not `mission_key_from_bytes` directly.
+- `_key_from_original_or_fallback` now returns `str | None`: an unreadable/undecodable **original**
+  still falls back to the temp copy's own key (plan wording, unchanged — just now also covering the
+  decompression-time case, not only missing/unreadable/not-a-valid-zip); an unreadable/undecodable
+  **temp copy** (no further fallback available) returns `None`, and `compute_mission_file_result`
+  turns that into a `MissionFileResult.error` outcome with `key`/`data`/`size_bytes` all `None`,
+  keeping the dataclass's own invariant.
+- Belt and braces (the review's optional defense-in-depth item, done because it's cheap and this
+  project already has the pattern): `MissionStartReceiver.serve_forever`'s per-datagram call is now
+  wrapped in its own `try`/`except Exception`, logged and continued — mirrors
+  `audio_sender.AudioPlaybackSender._run`'s worker-loop guard verbatim (same shape, same reasoning).
+  This guards the thread against any *other* future unguarded path, independent of the narrower fix
+  above.
+
+**Optional item done** — a dedicated test for the original's own "oversized" case
+(`test_oversized_original_falls_back_to_temp_key`), previously covered only by inference from the
+shared `_read_file_bytes_capped` code path.
+
+**Counterfactuals run** (all restored by `shasum` match before re-running green, not by eye):
+- Reproduced the review's own crafted zip (compression-method byte patched to 99 on the `mission`
+  entry's local *and* central-directory headers — both needed, since `zipfile.ZipFile(...).read()`
+  re-reads the method from the central directory) directly against the pre-fix module: both the
+  no-original case and the bad-original/good-temp fallback case raised `NotImplementedError`
+  uncaught, confirmed live.
+- `git checkout -- src/collector/mission_file.py` (reverting to the pre-fix, still-committed state)
+  + running the two new `*_not_a_crash` tests: both failed with the exact uncaught
+  `NotImplementedError`, for the stated reason. Re-applied the fix as a patch and confirmed
+  `shasum` matched the fixed file exactly before re-running — all green.
+- Temporarily removed the `try`/`except` around `_handle_datagram` in `serve_forever`, ran
+  `test_handle_datagram_exception_does_not_kill_receive_loop`: failed (`calls["count"] == 1`, not
+  `2`) with the injected `RuntimeError` visible in the thread-exception warning, confirming the loop
+  really does die without the guard. Restored the guard and confirmed `shasum` matched the pre-removal
+  file exactly before re-running — green.
+
+**Tests added** (`aircraft-layer/tests/test_mission_file.py`,
+`aircraft-layer/tests/test_mission_start_receiver.py`):
+- `test_unreadable_temp_entry_is_mission_file_error_not_a_crash` — the review's own reproduction
+  against the temp copy, no original: `MissionFileResult.error`, not a raise.
+- `test_unreadable_original_entry_falls_back_to_temp_key_not_a_crash` — same reproduction against the
+  original, good temp copy: falls back to the temp copy's key, no error.
+- `test_oversized_original_falls_back_to_temp_key` — the review's optional item.
+- `test_handle_datagram_exception_does_not_kill_receive_loop` — the receiver-loop guard: a handler
+  that raises on the first datagram does not stop the second from being processed.
+
+**Checks**: `ruff format --check` / `ruff check` on `src`+`tests` (one file needed reformatting,
+fixed); `cd aircraft-layer && .venv/bin/mypy src` — clean, 32 source files; full
+`pytest aircraft-layer/tests -q` and `.claude/scripts/fast-tests.sh aircraft-layer` — both clean (see
+commit for exact counts). No worktree `.venv` (gitignored, per prior implementer-memory note) — ran
+`ruff`/`mypy`/`pytest` by absolute path against the main checkout's venv; `fast-tests.sh` specifically
+needed a temporary `.venv` symlink, removed immediately after, `git status --porcelain` confirmed
+clean before any `git add`.

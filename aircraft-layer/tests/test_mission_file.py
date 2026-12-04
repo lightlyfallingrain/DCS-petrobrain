@@ -243,6 +243,29 @@ def _write_miz(
     return path
 
 
+def _write_miz_with_unreadable_mission_entry(path: Path) -> Path:
+    """A zip that opens and lists cleanly (`namelist()` never decompresses
+    anything) but whose `mission` entry's compression-method field is
+    patched to an unsupported value (99) -- reviewer's own reproduction
+    (`plans/bl15-mission-start/review-stage2-stage4.md`): the failure only
+    surfaces once `archive.read("mission")` actually tries to decompress
+    it, raising `NotImplementedError`. `mission` is written first by
+    `_write_miz`, so both its local file header (the first 4 bytes of a
+    freshly-written zip) and its central directory record (the first
+    `PK\\x01\\x02` signature) are the first occurrences of each -- patching
+    the compression-method field (local header offset 8, central
+    directory offset 10) at those first occurrences hits exactly the
+    `mission` entry and no other member."""
+    _write_miz(path)
+    data = bytearray(path.read_bytes())
+    assert data[:4] == b"PK\x03\x04"  # mission's own local file header
+    data[8:10] = (99).to_bytes(2, "little")
+    central_dir_offset = data.index(b"PK\x01\x02")
+    data[central_dir_offset + 10 : central_dir_offset + 12] = (99).to_bytes(2, "little")
+    path.write_bytes(bytes(data))
+    return path
+
+
 # -- `mission_key_from_bytes` parity with `miz.mission_key.mission_key` --
 
 
@@ -373,6 +396,60 @@ def test_fallback_key_computed_from_temp_when_original_is_unusable(
         Path(original_path).mkdir()
 
     result = compute_mission_file_result(original_path, str(temp))
+
+    assert result.error is None
+    assert result.key == mission_key_from_bytes(temp.read_bytes())
+    assert result.data == temp.read_bytes()
+
+
+def test_unreadable_temp_entry_is_mission_file_error_not_a_crash(
+    tmp_path: Path,
+) -> None:
+    """Stage 4 review required fix: a `.miz` whose `mission` entry can't
+    actually be decompressed (unsupported compression method) must not
+    propagate `NotImplementedError` -- it opens and lists cleanly, so
+    `_validate_as_mission_zip` passes it, and only the later hash attempt
+    hits the unreadable entry. With no original to fall back to, this
+    becomes a `MissionFileResult.error`, same shape as every other
+    unreadable-temp-copy case."""
+    temp = _write_miz_with_unreadable_mission_entry(tmp_path / "temp.miz")
+
+    result = compute_mission_file_result(None, str(temp))
+
+    assert result.error is not None
+    assert result.key is None
+    assert result.data is None
+    assert result.size_bytes is None
+
+
+def test_unreadable_original_entry_falls_back_to_temp_key_not_a_crash(
+    tmp_path: Path,
+) -> None:
+    """Same decompression-time failure as above, but on the *original*,
+    with a perfectly good temp copy available -- must fall back to the
+    temp copy's own key (plan wording: unreadable original -> fall back),
+    not propagate `NotImplementedError` and not become
+    `mission_file_error` (the temp copy being served is fine)."""
+    original = _write_miz_with_unreadable_mission_entry(tmp_path / "original.miz")
+    temp = _write_miz(tmp_path / "temp.miz")
+
+    result = compute_mission_file_result(str(original), str(temp))
+
+    assert result.error is None
+    assert result.key == mission_key_from_bytes(temp.read_bytes())
+    assert result.data == temp.read_bytes()
+
+
+def test_oversized_original_falls_back_to_temp_key(tmp_path: Path) -> None:
+    """Optional refinement from the Stage 4 review: the original's own
+    "oversized" case had no dedicated test, though the shared
+    `_read_file_bytes_capped` code path made it very likely already
+    correct."""
+    temp = _write_miz(tmp_path / "temp.miz")
+    oversized_original = tmp_path / "original.miz"
+    oversized_original.write_bytes(b"0" * (MAX_MISSION_FILE_SIZE_BYTES + 1))
+
+    result = compute_mission_file_result(str(oversized_original), str(temp))
 
     assert result.error is None
     assert result.key == mission_key_from_bytes(temp.read_bytes())
