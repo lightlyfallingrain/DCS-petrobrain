@@ -280,3 +280,32 @@ On Diagram 2 of the review page ("plenty of stick left, the collective is free")
 > load, that leads to drag on the blades slowing down the rotor -> rotor RPM limit. So, collective is not bound by
 > cyclic only, but also by the engines capability to maintain rotor RPM. Petrobrain should aim for gradual collective
 > movements, we're building for normal flight, hard manouvres are left for the player to fly.
+
+## Gradual on every axis; U63 to U67, verbatim (2026-12-04)
+
+The questions answered (main loop, same day): Q1 should lowering be gradual too, with the protective lowering
+when stick runs out perhaps faster; Q2 does *"All at once. Full collective as near as rotor RPM limit allows"* still
+mean all three changes together, with full collective reached gradually; Q3 is 0.2 of travel per second about how
+the user raises. The note the user means is `aircraft-layer/research/2026-11-27-mi24p-rotor-engine-limits.md`
+("gauge % = draw arg x 110, calibrated 2026-11-25", against gauge readings in
+`docs/acceptance/2026-11-24-sortie-feedback.md`); the main loop had taken the stale code comment in
+`flight_control.lua` ("calibration unconfirmed -- owed by the next flight") over it.
+
+> how the RPM reading converts to percent is still unconfirmed -> this was measured during BL-16, there's supposed to
+> be a note written down about that.
+>
+> "Normal raise pace: about 0.2 /s" - OK
+> "The RPM limit looks ahead." -> OK
+>
+> Q1 - lowering gradual as well. Let's not yet add the protective exception, only if flights show we need it.
+> Q2 - yes. All the axises should really move gradually, that is what the S-curves are about. Some can be faster that
+> others, but instantanous large changes are unrealistic and would cause jerky flight behaviour.
+> Q3 - I cannot tell a raise rate, the logs show what I usually do.
+>
+> U63 - as recommended
+> U64 - Nose between +-20 deg. For nose movement 10 deg/s is a lot, it's just 3 s to move 30 deg and a correction then
+> is fighting a lot of momentum. I'm not sure if 5 deg/s is too slow. Look at the logs and suggest a value.
+> Bank limits ok.
+> U65 - as recommended
+> U66 - as recommended
+> U67 - as recommended

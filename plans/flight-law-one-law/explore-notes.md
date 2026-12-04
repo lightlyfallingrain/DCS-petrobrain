@@ -90,3 +90,45 @@ less. Rotor RPM droop within 4 s after the raise, by peak raise rate: 1.2 % (0.0
 together, the droop follows the **size** of the raise (+16 % per 1.0 of collective) and rate adds nothing on its own:
 the two are confounded in these flights (few fast raises, and those short). Either way the RPM line as planned reads
 only the RPM's level, so a 0.8 /s raise can pull several % before it reacts.
+
+## Gradual on every axis; U63 to U67 (user, verbatim, 2026-12-04)
+
+The questions answered (main loop, same day): Q1 should lowering be gradual too, with the protective lowering
+when stick runs out perhaps faster; Q2 does *"All at once. Full collective as near as rotor RPM limit allows"* still
+mean all three changes together, with full collective reached gradually; Q3 is 0.2 of travel per second about how
+the user raises. The note the user means is `aircraft-layer/research/2026-11-27-mi24p-rotor-engine-limits.md`
+("gauge % = draw arg x 110, calibrated 2026-11-25", against gauge readings in
+`docs/acceptance/2026-11-24-sortie-feedback.md`); the main loop had taken the stale code comment in
+`flight_control.lua` ("calibration unconfirmed -- owed by the next flight") over it.
+
+> how the RPM reading converts to percent is still unconfirmed -> this was measured during BL-16, there's supposed to
+> be a note written down about that.
+>
+> "Normal raise pace: about 0.2 /s" - OK
+> "The RPM limit looks ahead." -> OK
+>
+> Q1 - lowering gradual as well. Let's not yet add the protective exception, only if flights show we need it.
+> Q2 - yes. All the axises should really move gradually, that is what the S-curves are about. Some can be faster that
+> others, but instantanous large changes are unrealistic and would cause jerky flight behaviour.
+> Q3 - I cannot tell a raise rate, the logs show what I usually do.
+>
+> U63 - as recommended
+> U64 - Nose between +-20 deg. For nose movement 10 deg/s is a lot, it's just 3 s to move 30 deg and a correction then
+> is fighting a lot of momentum. I'm not sure if 5 deg/s is too slow. Look at the logs and suggest a value.
+> Bank limits ok.
+> U65 - as recommended
+> U66 - as recommended
+> U67 - as recommended
+
+**Nose rates measured for U64** (main loop, `body-layer/logs/telemetry-analysis-scripts/noserate.py`, reference
+flights 50 to 300 km/h, 341 nose changes of 5 deg or more; the flights include axis tests and recoveries, so the
+large changes are not normal flight):
+
+| nose change | changes | peak nose rate, median / 90th | average rate, median |
+|---|---|---|---|
+| 5-10 deg | 142 | 4.9 / 8.0 deg/s | 3.3 deg/s |
+| 10-20 deg | 94 | 8.2 / 13.3 deg/s | 5.0 deg/s |
+| 20-40 deg | 62 | 10.3 / 17.0 deg/s | 6.4 deg/s |
+| 40-90 deg | 36 | 20.4 / 29.6 deg/s | 10.8 deg/s |
+
+Suggested to the user: 6 deg/s peak nose rate, reached through the S-curve, so a 10 deg change takes about 3 s.
