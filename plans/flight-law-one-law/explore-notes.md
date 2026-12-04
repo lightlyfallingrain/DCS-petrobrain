@@ -82,3 +82,11 @@ Added by the user shortly after:
 
 Also from the same day: every number to the user carries its unit (*"when mentioning numbers like 250, do add
 the unit so that it's clear whether its km/h, m, degrees, etc."*).
+
+**Measured the same day** (main loop, reference flights 50 to 300 km/h, `body-layer/logs/telemetry-analysis-scripts/rpm.py`,
+265 raises; rotor RPM % = argument 42 x 110, calibration unconfirmed): 210 of 265 pilot raises peaked at 0.25 /s or
+less. Rotor RPM droop within 4 s after the raise, by peak raise rate: 1.2 % (0.05 to 0.15 /s), 1.7 % (0.15 to 0.25),
+3.6 % (0.25 to 0.35), 4.4 % (0.35 to 0.5), 4.2 % (0.5 to 1.0); worst single droop 13.2 %. Fitted on size and rate
+together, the droop follows the **size** of the raise (+16 % per 1.0 of collective) and rate adds nothing on its own:
+the two are confounded in these flights (few fast raises, and those short). Either way the RPM line as planned reads
+only the RPM's level, so a 0.8 /s raise can pull several % before it reacts.
