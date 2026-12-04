@@ -354,6 +354,10 @@ Not needed again: (b) at 1 g, the pedal steps (Stage 7 has its own flight), (d),
 
 ## Decisions Requiring User Input
 
+**Answered 2026-12-04 (user, verbatim):** *"as recommended."* So: U72 yes (Stage 1 may be built now; flight 2
+is flown before Stage 1's card); U73 yes (U71's hand-back list gains "yaw rate beyond 40 °/s for 2 s", first cut);
+U74 no new rule (Stage 1's toy test (o) replays the three pitch-ups first).
+
 - **U72: May Stage 1 be built now, with flight 2 flown before Stage 1's card?** recommend: yes; why: the bench
   work flies nothing and the card stays at 1.00 to 1.06 g, but the plan names the 1.4 g steps as blocking Stage 1
   and the only load evidence in this flight does not support waving them through.

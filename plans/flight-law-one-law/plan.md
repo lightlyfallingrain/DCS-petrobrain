@@ -2096,6 +2096,10 @@ second helicopter becomes a matrix, a limits table and a pace table. The open am
 
 ### Decisions Requiring User Input
 
+**U72 to U74** (Stage 0 analysis, `stage0-analysis.md`): answered 2026-12-04 (user, verbatim): *"as recommended."* So: U72 yes (Stage 1 may be built now; flight 2
+is flown before Stage 1's card); U73 yes (U71's hand-back list gains "yaw rate beyond 40 °/s for 2 s", first cut);
+U74 no new rule (Stage 1's toy test (o) replays the three pitch-ups first). To be folded into the plan by the next amendment.
+
 **Answered 2026-12-04 (user, verbatim):** *"U63 - as recommended"*, *"U64 - Nose between +-20 deg. ... Look at the logs
 and suggest a value. Bank limits ok."*, *"U65 - as recommended"*, *"U66 - as recommended"*, *"U67 - as recommended"*
 (in full in Part 1).
