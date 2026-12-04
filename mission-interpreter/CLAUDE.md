@@ -38,7 +38,8 @@ the plan this subproject was built from, and `docs/concept/MISSION_INTERPRETER.m
   `WorldModelClientError` on failure -- there is no "world-model not built yet" expected-empty
   state once this client is called. No spatial storage of its own.
 - **No model/LLM involved through MI-3; MI-4 is the first stage that adds one** (Decision 3:
-  Ollama's `qwen3:14b`, non-thinking mode). `src/synth/ollama_client.py`'s `OllamaClient` is this
+  Ollama's `qwen3:14b`, non-thinking mode; the default became `inkling-2-mini:latest` on 2026-12-04,
+  user decision, after it beat qwen on the graph-extraction bake-off in `[[X-B45]]`). `src/synth/ollama_client.py`'s `OllamaClient` is this
   subproject's second HTTP seam (stdlib `urllib.request`, mirrors `world_model_client.py`'s
   shape), against a local Ollama daemon's `/api/chat`. Unlike `WorldModelClient`'s single error
   type, it raises three distinct exceptions -- `OllamaUnavailableError` (daemon unreachable: an

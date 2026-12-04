@@ -393,6 +393,12 @@ MI-1/MI-1.5 Implementer sign-off** — see Decision 5's reasoning.
    plan's Decision 2 resolves favorably for this pair specifically**: MI-4 runs pre-mission/offline
    and PB-6 runs in-flight — they are temporally disjoint, not concurrent, so the natural pattern is
    swap (unload MI-4's model at "step into cockpit," load PB-6's), not both models resident at once.
+   **Revised 2026-12-04 (user): default model `inkling-2-mini:latest`** — *"Keep
+   qwen3:4b-instruct-2507-q4_K_M for brain layer, it earns it's place there. MI is better off on
+   inkling."* Reason: on three files of the `[[X-B45]]` graph-extraction bake-off (the same kind of
+   prose → structured JSON task) it took half qwen3.6:27b's time and found as much or more. Not yet
+   run on a mission: the live test and one `.miz` run are the check. The swap pattern stands; the
+   pair to swap is now inkling (~20 GB) → the brain's qwen3:4b.
    A future mid-mission escalation to a "senior model" (`PETROBRAIN_RUNTIME.md`'s separate,
    unbuilt concept) is a different question this doesn't resolve. MI-4 can now start.
 4. ~~Player-intent input form.~~ **Resolved: text console for MVP (MI-5, unchanged mechanism from
