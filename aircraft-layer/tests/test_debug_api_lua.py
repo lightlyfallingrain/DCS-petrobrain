@@ -186,13 +186,13 @@ acks()
 local c = cmd(); M.apply(5.0, 500, c); out(string.format("%.3f", c.collective))
 c = cmd(); M.apply(7.0, 500, c); out(string.format("%.3f", c.collective))
 out(M.hold_state())
-M.handle_hold_command('{"op":"debug_hold","axis":"collective","value":0.0,"ramp_s":1,"hold_s":2}', 7.0)
+M.handle_hold_command('{"op":"debug_hold","axis":"collective","value":0.0,"ramp_s":1,"hold_s":2,"release_s":0}', 7.0)
 acks()
 c = cmd(); M.apply(7.0, 500, c); out(string.format("%.3f", c.collective))
 c = cmd(); M.apply(7.5, 500, c); out(string.format("%.3f %.3f", c.collective, c.pitch))
 c = cmd(); M.apply(9.1, 500, c); out(string.format("%.3f", c.collective))
 acks()
-M.handle_hold_command('{"op":"debug_hold","axis":"pitch","value":0.15,"hold_s":10,"min_agl_m":300}', 10.0)
+M.handle_hold_command('{"op":"debug_hold","axis":"pitch","value":0.15,"hold_s":10,"min_agl_m":300,"release_s":0}', 10.0)
 M.handle_pulse_command('{"op":"debug_pulse","axis":"roll","offset":0.05,"hold_s":5}', 10.0)
 acks()
 c = cmd(); M.apply(10.1, 500, c); out(string.format("%.3f %.3f", c.pitch, c.roll))
@@ -219,6 +219,35 @@ acks()
     assert lines[11] == "0.150 0.050"
     assert lines[12] == "0.100 0.000"
     assert "all ended early: 250 m AGL is under 300 m" in lines[13]
-    assert lines[14] == "nil"
-    assert "value must be a number from -1 to 1" in lines[15]
-    assert "released: 0 holds" in lines[16]
+    assert "hold ended: pitch" in lines[14]
+    assert lines[15] == "nil"
+    assert "value must be a number from -1 to 1" in lines[16]
+    assert "released: 0 holds" in lines[17]
+
+
+def test_hold_hands_back_over_release_s(tmp_path: Path) -> None:
+    lines = _run(
+        tmp_path,
+        """
+local law = { pitch = 0.0, roll = 0.0, pedals = 0.0, collective = 0.5 }
+local function cmd() return { pitch = law.pitch, roll = 0.0, pedals = 0.0, collective = law.collective } end
+M.handle_hold_command('{"op":"debug_hold","axis":"collective","value":-0.5,"hold_s":2,"release_s":1}', 5.0)
+local c = cmd(); M.apply(5.0, 500, c); out(string.format("%.3f", c.collective))
+c = cmd(); M.apply(7.0, 500, c); out(string.format("%.3f", c.collective))
+c = cmd(); M.apply(7.5, 500, c); out(string.format("%.3f", c.collective))
+c = cmd(); M.apply(8.0, 500, c); out(string.format("%.3f", c.collective))
+out(M.hold_state())
+M.handle_hold_command('{"op":"debug_hold","axis":"pitch","value":0.2,"hold_s":30}', 9.0)
+c = cmd(); M.apply(9.0, 500, c)
+M.handle_release_command('{"op":"debug_release"}', 9.5)
+c = cmd(); M.apply(9.5, 500, c); out(string.format("%.3f", c.pitch))
+c = cmd(); M.apply(10.0, 500, c); out(string.format("%.3f", c.pitch))
+c = cmd(); M.apply(10.6, 500, c); out(string.format("%.3f", c.pitch))
+acks()
+""",
+        flag=True,
+    )
+    assert lines[:4] == ["-0.500", "-0.500", "0.000", "0.500"]  # halfway back at 7.5 s
+    assert lines[4] == "nil"
+    assert lines[5:8] == ["0.200", "0.100", "0.000"]
+    assert any("released: 1 holds handing back" in line for line in lines)
