@@ -37,7 +37,8 @@ cut to ask about, not a contract.
 - **OL1 — Never out of hand by his own doing.** In any ordinary manoeuvre, break or ground avoidance from 0 to 280,
   no control he moves leads to a violent or extreme attitude, with no special rule catching it. *"never let it rise
   so fast that it causes problems"*, *"even without any extra guardrails"* (FB3). Log, `(derived)` first cuts: nose
-  within −15°..+15° (−15: user, 24; +15: today's limit), and the stick never sits on its stop while the nose still moves away.
+  within −20°..+20° (user, U64, 2026-12-04, superseding the −15°..+15° first cut above), and the stick never sits on
+  its stop while the nose still moves away.
 - **OL2 — It dies out.** Unwanted movement is small, each swing is smaller than the one before, and it ends.
   *"Small amount of undesired movement is not critical as long as it eventually stabilizes"* (FB3);
   *"oscillation is to be avoided"* (LV, 2026-12-03). A wobble that keeps its size fails, however small.
@@ -268,3 +269,113 @@ parameter is allowed to reach a new set target and it returns; heading stays qui
 pitch for speed moves the collective at the same time. What must be kept: take and hand-back in the current style, terrain
 avoidance and radar altitude following, SAU. The rest of OL21 is *"maybe new is better than old"*: the passed table is a
 reference, not a bound, except for those three. Words in `docs/acceptance/2026-12-03-sortie-feedback.md`.
+
+## Plan check — 2026-12-04
+
+**Verdict:** ALIGNED.
+
+Checked against `plans/flight-law-one-law/plan.md` at `e976a1eb` (Part 1, Part 2, amendments 1, 1a, 2, 2a). OL1 above
+is corrected to −20°..+20° (was the stale −15°..+15° first cut; U64 superseded it the same day as the goal check).
+The plan carries its own section 8 traceability ("Asked of every part: is this a rule with a threshold where he wants
+the law itself, or an action with no lead where he wants an expectation?", 45 rows across three amendments) and a
+"where the answers pull against an earlier decision" table in 1.11/1.12 — most of the tracing below only confirms
+what the plan already says of itself against the log.
+
+| expectation | stage | status |
+|---|---|---|
+| OL1 (never violent, nose −20°..+20°) | 1 (limits), throughout (1.6, 1.8) | met — nose rate 6 °/s (U68), accel bound 8 °/s², stick movement bound 1.5 /s, control-left ceiling (1.8). Stage 2 card's go criterion is exactly this |
+| OL2 (dies out) | 1 (K_att 1.0 /s, K_rate 4.0 /s, "natural frequency 2 rad/s, damping 1") | met — Stage 1 card: "any wobble dies out" |
+| OL3 (fast movement, fast correction) | 1.2, 1.3 | met — pace (1.2) scales only the *change asked for*; the correction of unwanted movement (1.3) is "never pace-scaled". This is Finding 1 of the goal check, resolved explicitly |
+| OL4 (other controls move with the one that moves) | 1.7a, Diagram 2 | met — bidirectional collective expectation (amendment 1), "raising collective as well" |
+| OL5 (smooth hands) | 1.8, 1.11/1.12 | met — collective pace, stick/pedal bounds, S-curves. Stage 1 card: "controls nearly still" |
+| OL6 (same stick does more at speed) | 1.7 (`k_V` by speed) | met |
+| OL7 (every change is an S, no restart mid-change) | 1.2 | met — references carry on across a new command (Co-moving Fields) |
+| OL8 (not slow) | 1.11/1.12 (nose rate), 1.2 | met, narrowed by U68 — 100 km/h now ~22 s where the goal check's figure was ~20 s, because the nose rate cap (6 °/s) is slower than today's law for up to 12 % of mode-1 time. Disclosed in Part 1 ("What will be slower than today") and Stage 2's go criterion is updated to match. The break portion (clearly faster than a turn) is deferred: the simple break is paused, explicitly to be re-examined at Stage 5 — the target names the stage and Stage 5's own card ("Breaks at 150, 200, 250... a low break") delivers it |
+| OL9 (any combination) | 1.4 (sharing) | met — Stage 3 card: "turn, climb and acceleration at full collective" |
+| OL10 (at rest: level, wings level, ball centred) | 1.9 (resting trim), 1.3/1.5 | met for forward flight; near-hover zero-drift reading is explicitly deferred → Stage 7, which the alignment's own Finding 5 already settled and the plan's "still a special case" table (section 2) names as the `λ` blend |
+| OL11 (two paces; gentler when slow) | 1.2 (pace scoped to changes; low-speed schedule) | met — the low-speed schedule (`schedule_gain_min`..`schedule_full_speed_kmh`) is existing and reused, not deferred |
+| OL12 (held values ±10 %, terrain 10 %) | 1.4 (`deviation_frac` 0.10), section 3 (floor tolerance) | met |
+| OL13 (limits are numbers, not switching behaviours) | section 8 (whole table), 1.8, 1.11/1.12 | met — this is the plan's central and most heavily audited claim; every former threshold is walked to a continuous line or left as the user's own stated numeric limit |
+| OL14 (protection only adds a demand; order controllable, ground, rest) | 1.4 (`a_u* = max(a_u*, a_need)`), 1.8 ("the three turning rows... before the lift row: rank 1") | met — `a_need` is capped (`protective_accel_cap_mps2`, existing) and delivered at the collective's rate-limited pace, never bypassing the aircraft-limit rank. See the whole-plan check below for the amendment-2a interaction this expectation sits on top of |
+| OL15 (280 everywhere, including an unspoken take) | section 3 (speed goal bound), Stage 6 card | met — Stage 6's card explicitly flies "a take at 290", closing the gap the goal check marked "not built" |
+| OL16 (break: 40° bank, targets alone) | deferred → Stage 5 | deferred correctly: the simple break is paused by the user's own word ("re-examine once we get to break behaviour with it"), and Stage 5's card and build row name exactly this content |
+| OL17 (take and hand-back) | shared code, unchanged | met — Stage 1 card: take in a 20° bank, hand back, seat change |
+| OL18 (nothing new to hear) | no callouts added anywhere in the plan | met by absence |
+| OL19 (predictable, deterministic) | 1.9 (no integrator but the three references) | met — "no learning" is an explicit settled decision, not a planner's assumption |
+| OL20 (rough values enough) | every new constant carries a ±30 % (or similar) range | met |
+| OL21 (ordinary flight no worse) | narrowed by the user to three items (take/hand-back style, terrain avoidance + radar altitude following, SAU); Stage 8 card ("OL21 table re-flown row by row") | met, narrowed by the user's own settled answer, not the plan's choice |
+| OL22 (old stack gone at the end) | Stage 8 | met |
+
+### Findings
+
+1. **Withdrawing the spool line and the overspeed line: checked for a gap, none found.** Lens: world truth.
+   - Assumption to check: a withdrawn protective line leaves a state uncovered.
+   - In the sim: the spool line (engine-RPM-gated, independent of rotor RPM) is replaced by the engine factor inside
+     the rotor-RPM line, and the plan computes the comparison directly ("Against today's rule, in numbers", 1.12):
+     the new path is *more* restrictive at low engine RPM (0.1 /s against 0.2 /s at ~74–78 %) and the difference is
+     named as a Risk with a Stage 0(g) measurement and a Stage 4 card row. The overspeed line (101 %) is withdrawn on
+     the user's direct word (*"no, not a problem in DCS simulation"*), not a planning gap.
+   - The pilot would see: a slower raise out of a spooled-down descent than today's law gives, which the plan
+     already discloses in "What you will notice" and the Risks section.
+   - Grounded in: 1.12's "Against today's rule, in numbers" and the measured droop table.
+   - Suggests: no action needed; this is disclosed and tracked, not silent.
+2. **Whole-plan interaction: the safety backstop for the sortie-15 upset moved from a fast protective exception to
+   the collective's ordinary gradual pace, across amendments 2 and 2a, and the plan says so itself.** Lens: world
+   truth / non-obvious case. See the whole-plan check below for the full trace; surfaced here because it is the
+   single highest-stakes case in the project (the upset the whole law exists to prevent) and the toy test that
+   checks it (section 6, test (o1)–(o3)) has not yet been run against real flight.
+
+### Questions for the user
+
+- Stage 0's toy test (o1)–(o3) is the only check, before any flight, that the stick-leading mechanism (1.7a/1.10)
+  actually holds the sortie-15 case now that the collective's own fast-lowering backstop is gone (1.8, amendment 2:
+  *"Let's not yet add the protective exception, only if flights show we need it"*). Are you comfortable treating
+  that toy result as the Stage 0 go/no-go for this specific risk, or do you want it named explicitly in Stage 0's
+  go criteria rather than left inside the risk list?
+
+## Whole-plan check — 2026-12-04
+
+**Verdict:** ALIGNED. The plan's four amendments were each checked against the user's words at the point they were
+made, and section 8 of the plan already re-audits every earlier row after each amendment. This pass reads the
+amendments against each other, in the shape of the BL-16 retro (two amendments each sound alone, combined into an
+upset the per-amendment checks could not see).
+
+**User decisions and mechanisms, in order:** U62 (simple break approved, later paused) → amendment 1 (physics-based
+effect matrix; bidirectional 1.7a collective expectation; continuous control-left dial and row weights, no fixed
+order) → amendment 1a (rotor RPM and blade-stall lines in the same continuous form as control left; no sign test;
+pedal-vs-speed expectation) → U63–U67 (two laws by flag; nose/bank limits; break bank-gives-first; speed floor 100
+km/h; measurement flight first) → amendment 2 (collective made gradual both ways, 0.2 /s, removing the fast
+protective lowering; rotor-RPM look-ahead; a high-side RPM line added; every bound tabulated; U68–U70 asked) →
+amendment 2a (U68–U70 answered: collective pace raised to 0.4 /s top with ~0.2 /s routine; high-side RPM line and
+the engines' spool line withdrawn; engine RPM enters the rotor-RPM line as a dividing factor on its raise side).
+
+| amendment | earlier decision/mechanism it touches | meaning changed in flight? | finding |
+|---|---|---|---|
+| 1 (continuous control-left dial, row weights, physics matrix) | U63 (two laws); 1.8's and 1.7's earlier fixed-table/fixed-order design | yes — "priority at a stop" becomes a continuous weighting instead of a stepped order, exactly as the user asked | none; this is the change the user asked for, replayed before being written in (architect memory: `danger-measure-by-control-left-not-limit-room`) |
+| 1a (rotor RPM, blade stall as lines like control left; no sign test) | section 3's protections; amendment 1's control-left line | yes — rotor RPM and blade stall (aircraft-limit, rank 1) now share the identical mechanism as control left (also rank 1) | none; this is a rank-1-to-rank-1 merge, not a rank violation |
+| 2 (collective gradual both ways, 0.2 /s; no fast protective lowering) | 1.10's stated need (4), "a backstop that takes lift off when the stick is running out", originally built at 0.8 /s; U65/A1 | **yes.** The mechanism built specifically for the sortie-15 emergency is now paced identically to an ordinary height correction. The user's words that justify the gradual pace are about normal-flight comfort (*"we're building for normal flight, hard manoeuvres are left for the player to fly"*); the backstop fires precisely in the abnormal case | **this is the interaction the whole-plan check exists to catch** — but the plan catches it itself: amendment 2's own Risk list says "the backstop lowers at 0.2 /s... if a flight shows it is needed, the exception is one number", and amendment 2a's own finding says "the pace no longer shields sortie 15... prevention rests on the stick". Carried into the plan check's Finding 2 above, not re-raised as a new one |
+| 2a (pace to 0.4 /s top, ~0.2 /s routine; engine factor on rotor-RPM raise side; high-side and spool lines withdrawn) | amendment 2's weakened backstop; U69 (ground pace, "as quick as he can keep in hand"); U70 (spool rule) | yes, two ways: (a) partially restores backstop strength (0.4 vs 0.2 /s) but the plan's own replay still finds it does not shield sortie 15 as amendment 1's 0.8 /s did; (b) in the specific combination of ground ahead + engines spooled down (alignment's Vignette A), the aircraft-limit engine factor now overrides the ground-urgency wish from A2, slowing the raise to 0.1–0.2 /s | **checked, no violation.** This is the opposite of the BL-16 shape: a protective (ground) need is being bounded *by* an aircraft limit, which is exactly rank 1 over rank 2 in "Sane values, always". The plan computes the conflict explicitly (1.12's "where the answers pull against an earlier decision") and resolves it by the stated rank, with Stage 0(g) and Stage 4's card as the test |
+
+### Checking "ground avoidance" and "control left" against their own names
+
+- **`a_need` (ground avoidance).** Its inputs are height above the floor line and the look-ahead terrain profile —
+  real environmental state, never a routine goal. It is capped (`protective_accel_cap_mps2`, existing) and delivered
+  at the collective's rate-limited pace, never bypassing the aircraft-limit rank. No uncapped branch found; this is
+  the opposite of the BL-16 cause (an uncapped terrain branch taking a routine climb as unlimited need).
+- **`left_i` (control left, the aircraft-limit ceiling).** Its "unwanted" term is `omega_i − omega_i*`, where
+  `omega_i*` is the law's own wanted rate — which includes the rate a routine command (a turn, a climb) is asking
+  for. This looked, on first read, like exactly the shape the retro warns against ("a protective mechanism whose
+  input includes a routine goal"). It is not: because the wanted rate is subtracted out, flying a large routine
+  manoeuvre that tracks its own reference well does not consume "control left" — only a *deviation* from what was
+  asked does. The architect's own replay (binds ≈0 % of five passed sorties) and memory note
+  (`danger-measure-by-control-left-not-limit-room`) already verify this reads correctly rather than merely assuming
+  it from the formula.
+
+### Sane values, always
+
+Checked against root `CLAUDE.md`: every control and every wanted rate carries a stated bound with a source (1.11,
+1.12's "every bound in one table"); the three turning rows rank before the lift row by construction (1.8); `a_need`
+and the rotor-RPM/engine-factor ceiling are both capped and rate-limited, never bypassing the collective's physical
+pace. No branch found that removes a cap in the name of "need" — the one place a protective-shaped signal (ground)
+competes with an aircraft-limit signal (engine RPM), the aircraft limit wins by construction, matching the stated
+rank order.
