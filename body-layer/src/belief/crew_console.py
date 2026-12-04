@@ -2713,16 +2713,20 @@ class CrewConsole:
         """Shared gating for the three briefing lines (`plans/
         bl15-mission-start/plan-stage2.md` Stage 6, "Lines" section) --
         held while `not pending`, the intercom is closed, `self.silenced`,
-        or the channel is modeled busy (`self.scheduler.busy_until_sim`,
-        "when nothing else is being said"); the one respect in which these
-        three differ from `drain_config_error`'s shape. Returns whether the
-        line was actually spoken, so each public `drain_briefing_*` method
-        only has to clear its own flag on `True`."""
+        `self.refused` (`BL-15` Stage 3's loud-refusal mode -- the plan's
+        own "Lines" prose and Stage 6's test list both name this as a
+        fourth gate these three lines carry that `drain_config_error`
+        does not), or the channel is modeled busy (`self.scheduler.
+        busy_until_sim`, "when nothing else is being said"). Returns
+        whether the line was actually spoken, so each public `drain_
+        briefing_*` method only has to clear its own flag on `True`."""
         if not pending:
             return False
         if not intercom_open:
             return False
         if self.silenced:
+            return False
+        if self.refused:
             return False
         if now_sim < self.scheduler.busy_until_sim:
             return False

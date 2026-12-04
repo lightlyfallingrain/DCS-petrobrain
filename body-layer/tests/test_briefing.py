@@ -49,6 +49,7 @@ def _advance(
     mission_reading: object = None,
     *,
     reset: bool = False,
+    adopted: bool = False,
     event_key: str | None = None,
     event_theatre: str | None = None,
     on_ground: bool = False,
@@ -61,6 +62,7 @@ def _advance(
         previous if previous is not None else BriefingState(),
         mission_reading,
         reset=reset,
+        adopted=adopted,
         event_key=event_key,
         event_theatre=event_theatre,
         on_ground=on_ground,
@@ -94,6 +96,35 @@ def test_row2_reset_with_known_key_sets_key_and_lookup_phase() -> None:
     assert state.phase == "lookup"
     assert events.start_route_key == _KEY
     assert events.say_unable is False
+
+
+def test_row2_reset_adopted_still_starts_route_but_carries_the_flag() -> None:
+    """`adopted=True` (the required-fix distinction, plan's Invariants
+    E10) changes nothing about this transition itself -- the route is
+    still loaded either way -- it only marks the resulting state so a
+    later cold classification (row 4) can suppress the full-run request."""
+    state, _, events = _advance(
+        reset=True, adopted=True, event_key=_KEY, event_theatre="Syria"
+    )
+    assert state.adopted is True
+    assert state.phase == "lookup"
+    assert events.start_route_key == _KEY
+
+
+def test_row2_reset_not_adopted_defaults_the_flag_false() -> None:
+    state, _, _ = _advance(reset=True, event_key=_KEY, event_theatre="Syria")
+    assert state.adopted is False
+
+
+def test_row2_reset_never_inherits_adopted_from_the_previous_state() -> None:
+    """A genuine mission (re)start (`adopted=False`) must not leak a
+    previous key's `adopted=True` forward via `replace` -- each reset
+    builds this field fresh from its own `adopted` argument."""
+    previous = BriefingState(phase="running", key=_OTHER_KEY, adopted=True)
+    state, _, _ = _advance(
+        previous, reset=True, adopted=False, event_key=_KEY, event_theatre="Syria"
+    )
+    assert state.adopted is False
 
 
 # --- row 3: mission start, key null ------------------------------------
@@ -152,6 +183,37 @@ def test_row4_air_route_result_enters_route_only() -> None:
     assert events.request_full_key is None
 
 
+def test_row4_adopted_cold_route_result_never_requests_a_full_run() -> None:
+    """Required fix (Reviewer, `review-stage2-stages5-6.md` #1): a
+    cold-classified *adopted* mission (`body.py` started mid-mission, no
+    reset) must never call `request_full` -- the plan's Invariants (E10)
+    requires an adopted mid-mission event never starts a model run, and
+    before this fix `_apply_route_result`'s cold branch set `request_
+    full_key` unconditionally, regardless of `adopted`."""
+    previous = BriefingState(phase="lookup", key=_KEY, theatre="Syria", adopted=True)
+    route_result = RouteResultInput(
+        key=_KEY, route=((0, 0.0, 0.0), (1, 100.0, 0.0)), start_kind="cold", error=None
+    )
+    state, reading, events = _advance(previous, route_result=route_result)
+    assert events.request_full_key is None
+    assert state.phase == "route_only"
+    assert state.cold is True  # still recorded, just never acted on
+    assert state.resolving_since_wall is None  # no give-up timer either
+    assert reading is not None  # the route itself is still loaded, silently
+
+
+def test_row4_adopted_hot_route_result_unchanged() -> None:
+    """`adopted=True` changes nothing for a non-cold classification --
+    `request_full` was never going to be called either way."""
+    previous = BriefingState(phase="lookup", key=_KEY, theatre="Syria", adopted=True)
+    route_result = RouteResultInput(
+        key=_KEY, route=((0, 0.0, 0.0),), start_kind="hot", error=None
+    )
+    state, _, events = _advance(previous, route_result=route_result)
+    assert state.phase == "route_only"
+    assert events.request_full_key is None
+
+
 # --- row 5: route result, key not current -------------------------------
 
 
@@ -164,6 +226,28 @@ def test_row5_route_result_for_stale_key_is_dropped() -> None:
     assert state == previous
     assert reading is None
     assert events == BriefingEvents()
+
+
+# --- route result, error (the lower-severity fix: Q3's "early" rule) ----
+
+
+def test_route_result_error_says_unable_regardless_of_cold_unknown() -> None:
+    """Lower-severity fix (Reviewer #4): the route-fetch/`.miz`-fetch/
+    parse failure branch was previously untested -- `error=` never
+    appeared anywhere in this file. `say_unable` fires unconditionally
+    here (not `bool(state.cold)`, unlike `_apply_status_result`'s two
+    failure branches) because the start kind is never known at this
+    point -- Q3's "early" rule, the same reasoning `_apply_give_up_
+    timer`'s own `"lookup"` branch already carries."""
+    previous = BriefingState(phase="lookup", key=_KEY, theatre="Syria")
+    route_result = RouteResultInput(
+        key=_KEY, route=None, start_kind=None, error="MI unreachable"
+    )
+    state, reading, events = _advance(previous, route_result=route_result)
+    assert state.phase == "failed"
+    assert state.resolving_since_wall is None
+    assert reading is None
+    assert events.say_unable is True
 
 
 # --- row 6: full-reading result, theatre mismatch -----------------------

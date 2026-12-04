@@ -82,7 +82,6 @@ Two things that will bite:
 | `--world-model-dir` | this, or the pair below | directory of per-theatre `<theatre.lower()>-full.sqlite` stores — the theatre is read from DCS and its store picked from here |
 | `--theatre` | with `--world-model-db` | DCS theatre name — a fixed store from startup, for small test regions (`latakia-20km`) |
 | `--world-model-db` | with `--theatre` | path to a built region `.sqlite` |
-| `--mission-understanding` | no | mission-interpreter `--emit-compact` JSON artifact — mission-phase tracking; with `--world-model-dir` its theatre gives the initial store, until DCS reports its own |
 | `--poll-interval-s` | no | seconds between poll ticks |
 
 Give `--world-model-dir`, or `--theatre` with `--world-model-db` (that pair

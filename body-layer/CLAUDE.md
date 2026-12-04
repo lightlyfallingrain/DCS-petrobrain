@@ -99,9 +99,9 @@ event (the collector's latest one at startup, then each mission (re)start) and t
 resolved as `DIR/<theatre.lower()>-full.sqlite` then, by `body._maybe_switch_theatre`; until DCS
 has named a theatre, body-layer sits in the loud refusal mode described under "Theatre
 switching" below. The explicit alternative is `--theatre`/`--world-model-db` together (needed
-for small test regions like `latakia-20km`/`gemerek-20km`). `--mission-understanding` is
-optional (mission phase); with `--world-model-dir` its `theatre` field gives the initial store,
-which DCS's reported theatre overrides. Giving neither `--world-model-dir` nor the pair, a
+for small test regions like `latakia-20km`/`gemerek-20km`). Mission phase (`get_situation`'s
+`mission_phase` fact) comes from the per-mission route/reading path instead (`BL-15` Stages 5-6,
+U4) — there is no separate startup flag for it. Giving neither `--world-model-dir` nor the pair, a
 `--world-model-dir` that is not a directory, or a `--world-model-db` built for a different
 theatre than `--theatre`, is a startup error (`parser.error`), not a silent default or a
 wrong-projection run. From `cd body-layer`:
@@ -243,9 +243,9 @@ workaround.
 currently running, `body._maybe_switch_theatre` re-resolves the store at
 `--world-model-dir/<theatre.lower()>-full.sqlite` and switches to it live. The **first** event a
 process sees resets nothing but is still the live mission's, so its theatre is adopted the same
-way — that is how `--world-model-dir` alone gets its first store, and how an initial
-`--theatre`/`--mission-understanding` theatre DCS disagrees with is corrected without waiting for
-a restart. The REPL thread follows `ConsolePerceptionRunner.world_model_store`, never a
+way — that is how `--world-model-dir` alone gets its first store, and how an initial `--theatre`
+theatre DCS disagrees with is corrected without waiting for a restart. The REPL thread follows
+`ConsolePerceptionRunner.world_model_store`, never a
 startup-bound path.
 
 **On any failure to resolve the new theatre's store** — no `--world-model-dir` given, an unknown

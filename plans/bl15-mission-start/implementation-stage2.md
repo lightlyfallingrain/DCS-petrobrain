@@ -664,3 +664,166 @@ the git pre-commit hook's own venv probe found none in this worktree): `ok: 2 ru
 checked` (one warning: audio-adapter's own venv is absent in this worktree, so the wording/
 collision cross-check was skipped — not a finding, the same warning the probe always gives when
 that venv is missing).
+
+## Stages 5-6 review fixes
+
+Applied `plans/bl15-mission-start/review-stage2-stages5-6.md`'s three Required Fixes and its one
+lower-severity item, against the `NEEDS REVISION` verdict on `3696183b`/`28dda91d`/`471175ae`.
+
+**Fix 1 — an adopted mid-mission event no longer requests a full MI run.**
+`belief.briefing.BriefingState` gets a new field, `adopted: bool = False`, set only at
+`_advance_on_reset` from a new `adopted` keyword `advance_briefing_state` now carries (default
+`False`), and explicitly overridden — never inherited via `replace` — in both of that function's
+return branches, so a genuine reset can never leak a previous key's `adopted=True` forward.
+`_apply_route_result`'s cold branch now computes `run_full = cold and not state.adopted`, using
+`run_full` everywhere the old code used bare `cold` for the phase/timer/`request_full_key`
+decision; `cold` itself is still recorded on the new state (provenance), it just stops driving
+the run decision when the mission was adopted. `body.py`'s two `_maybe_start_mission_briefing`
+call sites each now pass an explicit `adopted=` keyword (`True` at the first-event-adopted site,
+`:4934`-ish; `False` at the genuine-reset site) straight through to `advance_briefing_state`.
+Tests: `test_briefing.py` gets four new unit tests (row 2's adopted-propagates / defaults-false /
+never-inherited-via-replace, and row 4's adopted-cold-suppresses-request-full plus an
+adopted-hot-unchanged sanity check) and `test_mission_start_reset.py` gets one wiring-level test,
+`test_adopted_first_event_cold_start_never_requests_a_full_run`, that drives the real
+`_check_for_new_mission` → `_advance_mission_briefing` path end to end with a fake
+`MissionInterpreterClient`-shaped recorder and asserts `request_full_calls == []` after a
+cold-classified route result arrives for the adopted key.
+
+**Fix 2 — the three proactive briefing lines now hold while `crew_console.refused`.**
+`_drain_briefing_line` gets one more guard, `if self.refused: return False`, placed with the
+other three gates (not pending / intercom closed / silenced) and before the channel-busy check.
+`drain_config_error` is deliberately left unchanged, matching the Reviewer's own finding that the
+plan's prose adds this as a fourth gate specific to these three lines, not a general inconsistency
+to fix elsewhere. Test: `TestDrainBriefingLines.test_held_while_refused`, mirroring the existing
+`test_held_while_silenced` shape (set `refused`, confirm silence, clear it, confirm the held line
+speaks).
+
+**Fix 3 — U4 (`remove --mission-understanding`) done, not re-opened.** The user's own answered
+decision stands; this pass does not re-raise or re-decide it. Removed: the `--mission-
+understanding` `argparse` argument itself; `body.py`'s `mission_data` loading
+(`load_mission_understanding(args.mission_understanding)`) and its own `elif mission_data is not
+None:` theatre-derivation branch (including that branch's own `THEATRE_PROJECTIONS` registry
+check, now redundant with `_maybe_switch_theatre`'s identical check on the one theatre-resolution
+path DCS ever drives — this closes the narrow bypass window Fix 3's own plan text named); the
+startup-time `MissionPhaseTracker(data=mission_data)` build. `MissionUnderstandingData` and
+`load_mission_understanding`/`load_mission_understanding_data` (the parsing functions, as
+opposed to the removed CLI path that called the former) are unchanged and still exported —
+`load_mission_understanding_data` is what the per-mission reading path
+(`mission_reading_from_full_reading`) already depends on, and `load_mission_understanding` is a
+general file-loading wrapper over it, independently tested in `test_mission_phase.py`, not
+specific to the removed flag. Doc updates: `body-layer/RUN.md`'s argument table (row dropped),
+`body-layer/CLAUDE.md` (two prose mentions rewritten to describe the per-mission path instead),
+and every docstring/comment in `body.py` that named the flag (module docstring, two
+`ConsolePerceptionRunner` field comments, `_advance_mission_briefing`'s and
+`_maybe_switch_theatre`'s own docstrings, the first-event-adopted comment, the `--world-model-dir`
+help text). `grep -rn "mission-understanding|mission_understanding"` run repo-wide (not just
+body-layer) after the edits: every remaining hit is either a historical `ROADMAP/BL-15.md`/
+`BL-W19.md` entry (left untouched — a done milestone's own record, not current documentation) or a
+reference to `load_mission_understanding`/`load_mission_understanding_data` themselves, which stay.
+
+Five tests in `test_body.py` named the flag; each was judged on whether it tested the flag's own
+removed code path or other behaviour that happens to have exercised it:
+- `test_main_rejects_neither_theatre_pair_nor_mission_understanding` → **kept, renamed** to
+  `test_main_rejects_neither_theatre_pair_nor_world_model_dir`. Its own body never passed
+  `--mission-understanding` in `argv` — it tests the final `else: parser.error(...)` branch (give
+  none of the three forms) — so the mechanism survives the flag's removal unchanged; only the name
+  and docstring, which referenced the flag, needed fixing.
+- `test_main_rejects_mission_understanding_without_world_model_dir` → **deleted**. Tested only the
+  (now-removed) `--mission-understanding`-requires-`--world-model-dir` dependency.
+- `_write_mission_understanding_with_theatre` (helper) → **deleted**, once both its callers below
+  were gone.
+- `test_main_rejects_unregistered_theatre_from_mission_understanding` (parametrized, 4 cases:
+  unknown-theatre/absolute-path/unc-path/query-string-injection) → **deleted**. Tested the
+  registry check inside the removed `elif mission_data is not None:` branch specifically. The
+  *mechanism* (reject an unregistered/injection-shaped theatre before any path is built) still
+  exists and is still tested, just on the one surviving theatre-resolution path:
+  `test_mission_start_reset.py::test_maybe_switch_theatre_enters_refusal_mode_for_unknown_theatre`
+  already covers `_maybe_switch_theatre`'s identical `THEATRE_PROJECTIONS` check with an unknown
+  theatre string ("Narnia"); it does not additionally cover the three exploit-shaped strings
+  (absolute-path/UNC/query-string). Noted here rather than silently dropped: adding those three
+  cases to that test would restore the exact coverage this deletion gives up, and is a small,
+  separate, non-risky addition the user may want — not done in this pass, since it was not asked
+  for and the removed mechanism it protected is gone.
+- `test_main_gives_clean_error_for_unbuilt_theatre_store` → **kept, rewritten**. Its own mechanism
+  (the `try/except (sqlite3.Error, OSError)`-wrapped mismatch guard giving a clean `parser.error`
+  rather than a raw traceback when the resolved store does not exist on disk) is reachable from
+  either surviving CLI form that sets `world_model_db`, so it was switched from
+  `--mission-understanding`/`--world-model-dir` to `--theatre Syria --world-model-db
+  <nonexistent-path>` directly — same assertions (`"world model"` and the expected path string in
+  stderr), same guard exercised, no loss of coverage.
+
+`test_console_runner_updates_mission_phase_tracker_on_the_poll_thread` (line ~436, BL-7) was left
+functionally unchanged — it constructs `ConsolePerceptionRunner(mission_phase_tracker=tracker)`
+directly and never touches the CLI flag — only its docstring, which opened with
+`` `--mission-understanding` (BL-7): ``, was corrected to note the tracker's current sole origin
+(the per-mission route/reading path) without implying the test depends on it.
+
+Removed as dead code once its one call site was gone: the `load_mission_understanding` import
+from `body.py` (the function itself, and its re-export, are untouched — `belief/mission_phase.py`
+still defines and exports it). `NoReturn` became an unused import in `test_body.py` once the
+parametrized test that was its only user was deleted; removed from the `typing` import.
+
+**Fix 4 (lower severity) — the route-result-error branch is now tested and documented.**
+`_apply_route_result`'s `route_result.error is not None` branch gets a comment citing Q3's "early"
+rule (mirroring `_apply_give_up_timer`'s own `"lookup"`-branch comment) explaining why
+`say_unable=True` is unconditional here, unlike `_apply_status_result`'s two failure branches
+(`bool(state.cold)`): the start kind is never known at this point, since the route fetch itself is
+what would have supplied it. No behaviour change — the prior code already set `say_unable=True`
+unconditionally, by coincidence rather than by a documented decision. Test:
+`test_route_result_error_says_unable_regardless_of_cold_unknown`, the first test anywhere in
+`test_briefing.py` to construct a `RouteResultInput` with `error` set.
+
+**Counterfactuals run for every new test** (edit → run → confirm red → restore exact text via
+`shasum` before/after, never by eye):
+- Fix 1: `run_full = cold and not state.adopted` → `run_full = cold` made
+  `test_row4_adopted_cold_route_result_never_requests_a_full_run` (`test_briefing.py`) and
+  `test_adopted_first_event_cold_start_never_requests_a_full_run`
+  (`test_mission_start_reset.py`) both fail with `request_full_key`/`request_full_calls` showing
+  the key that should have been suppressed. `briefing.py`'s sha256 confirmed identical
+  before/after.
+- Fix 2: removing the `if self.refused: return False` line from `_drain_briefing_line` made
+  `TestDrainBriefingLines.test_held_while_refused` fail (`"Briefing ready.\n" == ""` assertion,
+  i.e. the line spoke when it should have been held). `crew_console.py`'s sha256 confirmed
+  identical before/after.
+- Fix 4: `say_unable=True` → `say_unable=bool(state.cold)` made
+  `test_route_result_error_says_unable_regardless_of_cold_unknown` fail (`state.cold` is `None` at
+  that point, so `bool(None)` is `False`, and the assertion `events.say_unable is True` failed).
+  `briefing.py`'s sha256 confirmed identical before/after (same file both counterfactuals touched,
+  checked after each restore).
+
+### Checks (review-fix pass)
+
+- `ruff format --check src tests`: pass (247 files)
+- `ruff check src tests`: pass
+- `cd body-layer && mypy src` (main checkout's venv, worktree as CWD): pass, 101 source files
+- `pytest tests/test_briefing.py tests/test_crew_console.py tests/test_body.py
+  tests/test_mission_start_reset.py tests/test_mission_phase.py tests/test_aircraft_client.py
+  tests/test_rules_flight_actions.py -q -m "not slow"`: 797 passed
+- `pytest tests -q --collect-only`: 4052 collected, no errors
+- `pytest tests -q -m "not slow" -n auto` (full fast suite): 4021 passed, 4 xfailed
+- `python tools/check_rules.py`: `ok: 2 rule file(s) checked` (same pre-existing audio-adapter-venv
+  warning as Stage 5/6's own run, unrelated to this change)
+
+### Deviations (optional items from the review)
+
+- **Row 12 note.** The review flagged that `test_row12_reset_with_same_key_while_running_does_not_
+  cancel`'s own docstring (the questions line "may legitimately fire again" on a same-key restart)
+  reads in tension with Stage 6's separate "same-key restart... asks no second set of questions"
+  Implementation Plan bullet, and asked for a one-line cross-reference. Recorded here rather than
+  editing that test's docstring (not part of the required fixes, and the test itself is correct
+  per the Co-moving Fields table's own row-12 annotation, which is the more detailed, later-written
+  source): the Implementation Plan bullet is the stale, less-detailed statement; the table and the
+  test both already have it right.
+- **Construction-site grep re-run.** `grep -n "MissionReading(" src/` → 2 sites, both inside
+  `belief/briefing.py`'s own `mission_reading_from_route_result`/`mission_reading_from_full_
+  reading` constructor functions. `grep -n "MissionPhaseTracker(" src/` → 1 site now (`body.py`'s
+  `_advance_mission_briefing`), not 2 — the second, startup-time site the review found
+  (`body.py:8469`, the `--mission-understanding` one) no longer exists, removed by Fix 3 above.
+  `grep -n "BriefingState(" src/belief/briefing.py` → 0 matches outside `dataclasses.replace`
+  calls in that file (grep-enforced by
+  `test_briefing_py_never_constructs_briefingstate_directly`, which greps `briefing.py` only).
+  `grep -rn "BriefingState" src/body.py` → the import, the one type annotation
+  (`previous_briefing_state: BriefingState`), and `body.py`'s own runner-field default
+  (`field(default_factory=BriefingState)`, line 605) — a reference to the class passed as the
+  factory callable, not a call with parentheses, exactly as the module docstring already
+  describes; this is the only other place `BriefingState` appears anywhere in `src/`.

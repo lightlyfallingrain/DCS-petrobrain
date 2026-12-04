@@ -8468,6 +8468,22 @@ class TestDrainBriefingLines:
         console.drain_briefing_questions(2.0, intercom_open=True)
         assert output.getvalue() == MISSION_QUESTIONS_LINE + "\n"
 
+    def test_held_while_refused(self) -> None:
+        """`BL-15` Stage 3's loud-refusal mode is a fourth gate these three
+        lines carry that `drain_config_error` does not (plan's "Lines"
+        section, Stage 6's own test list)."""
+        console, output = self._console()
+        console.refused = True
+        console.briefing_ready_pending = True
+
+        console.drain_briefing_ready(1.0, intercom_open=True)
+        assert output.getvalue() == ""
+        assert console.briefing_ready_pending is True
+
+        console.refused = False
+        console.drain_briefing_ready(2.0, intercom_open=True)
+        assert output.getvalue() == BRIEFING_READY_LINE + "\n"
+
     def test_held_while_channel_is_busy(self) -> None:
         """The one respect in which these three differ from `drain_
         config_error`'s own shape: "when nothing else is being said.\""""

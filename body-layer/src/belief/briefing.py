@@ -144,6 +144,16 @@ class BriefingState:
     #: `None` otherwise (nothing to time out from `"route_only"`/`"ready"`/
     #: `"failed"`/`"idle"`).
     resolving_since_wall: float | None = None
+    #: `True` when this key was entered via the *adopted first event*
+    #: (`body.py` started mid-mission, with nothing to reset) rather than a
+    #: genuine DCS mission (re)start -- set once, at `_advance_on_reset`,
+    #: from the caller's own `adopted` argument, and read exactly once, by
+    #: `_apply_route_result`'s cold branch, to suppress `request_full_key`
+    #: (plan's Invariants, "Model work on the ground," E10: "an adopted
+    #: mid-mission event never starts one"). Always `False` for a genuine
+    #: reset, regardless of `previous.adopted` -- each reset builds a fresh
+    #: value for this field rather than inheriting it via `replace`.
+    adopted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,6 +270,7 @@ def advance_briefing_state(
     mission_reading: MissionReading | None,
     *,
     reset: bool,
+    adopted: bool = False,
     event_key: str | None,
     event_theatre: str | None,
     on_ground: bool,
@@ -275,6 +286,12 @@ def advance_briefing_state(
     (`reset=False`, both results `None`, `lifted_off=False`), so a quiet
     poll is a near no-op (only the give-up timer is re-checked).
 
+    `adopted` (default `False`, meaningful only when `reset=True`) is
+    `body.py`'s own distinction between a genuine DCS mission (re)start
+    and the adopted-first-event case (this process started mid-mission,
+    nothing to reset) -- see `_advance_on_reset`'s docstring for why this
+    module, not `body.py`, has to carry it past the reset transition.
+
     Returns `(new_state, new_mission_reading, events)` -- `mission_
     reading` is threaded through explicitly (not a field on `BriefingState`
     itself) because it is a richer, larger object `body.py` already holds
@@ -282,7 +299,7 @@ def advance_briefing_state(
     goes back to `"idle"`/`"lookup"`/`"failed"` on a mission start."""
     if reset:
         return _advance_on_reset(
-            previous, event_key, event_theatre, on_ground, now_wall
+            previous, event_key, event_theatre, on_ground, now_wall, adopted
         )
 
     state = previous
@@ -315,13 +332,21 @@ def _advance_on_reset(
     event_theatre: str | None,
     on_ground: bool,
     now_wall: float,
+    adopted: bool,
 ) -> tuple[BriefingState, None, BriefingEvents]:
     """Plan's Co-moving rows 1-3 and 11-12: every mission (re)start,
     including the adopted first event (`body.py`'s own `first_event_
     adopted` case passes `reset=True` here too -- both are "clean slate,
-    adopt this key" from this module's perspective; the only difference,
-    not loading a *stored* result silently vs. one freshly fetched, is
-    `body.py`'s own concern via `start_route_key`, not this function's).
+    adopt this key" from this module's perspective). **Not** a difference
+    this function can ignore, though: the plan's Invariants ("Model work
+    on the ground," E10) requires an adopted mid-mission event never
+    starts a full MI run, and that decision is made later, by `_apply_
+    route_result`'s cold branch, once this key's start kind is known --
+    too late for `body.py`'s own call site to supply the distinction
+    itself. So `adopted` is carried on the new `BriefingState` (`new_
+    state.adopted` below) rather than consulted here directly; this
+    function's own behaviour (load the route either way, via `start_
+    route_key`) is identical for both cases.
 
     A different key cancels an in-flight `"running"` run (row 11); the
     same key while `"running"` needs no special case at all -- re-issuing
@@ -343,6 +368,7 @@ def _advance_on_reset(
                 mi_status=None,
                 finish_sent=False,
                 resolving_since_wall=None,
+                adopted=False,
             ),
             None,
             BriefingEvents(say_unable=on_ground, cancel_key=cancel_key),
@@ -357,6 +383,7 @@ def _advance_on_reset(
             mi_status=None,
             finish_sent=False,
             resolving_since_wall=now_wall,
+            adopted=adopted,
         ),
         None,
         BriefingEvents(start_route_key=event_key, cancel_key=cancel_key),
@@ -385,6 +412,12 @@ def _apply_route_result(
         logger.warning(
             "route read failed for key %s: %s", state.key, route_result.error
         )
+        # Unconditional, not `bool(state.cold)` (unlike `_apply_status_
+        # result`'s two failure branches): the start kind is never known
+        # at this point (the route fetch itself is what would have
+        # supplied it) -- Q3's "early" rule, same reasoning `_apply_give_
+        # up_timer`'s own `"lookup"` branch already documents: say it
+        # regardless, since there is no cold/hot/air to condition on yet.
         return (
             replace(state, phase="failed", resolving_since_wall=None),
             mission_reading,
@@ -394,16 +427,27 @@ def _apply_route_result(
     if route_result.route is None or route_result.start_kind is None:
         return state, mission_reading, BriefingEvents(), False
     cold = route_result.start_kind == "cold"
+    # Plan's Invariants ("Model work on the ground," E10): an adopted
+    # mid-mission event never starts a full run, however it classifies --
+    # `run_full` is `False` for an adopted cold start, so it takes the
+    # same route-only, no-timer path as a hot/air start (`state.adopted`
+    # is not otherwise consulted below; `cold` is still recorded on the
+    # new state for provenance, even though nothing further ever reads it
+    # for this key -- no run is requested, so no status result or give-up
+    # timer edge will ever fire for it).
+    run_full = cold and not state.adopted
     new_reading = mission_reading_from_route_result(
         state.key, state.theatre or "", route_result.route
     )
     new_state = replace(
         state,
-        phase="running" if cold else "route_only",
+        phase="running" if run_full else "route_only",
         cold=cold,
-        resolving_since_wall=now_wall if cold else None,
+        resolving_since_wall=now_wall if run_full else None,
     )
-    events = BriefingEvents(request_full_key=state.key) if cold else BriefingEvents()
+    events = (
+        BriefingEvents(request_full_key=state.key) if run_full else BriefingEvents()
+    )
     return new_state, new_reading, events, True
 
 
