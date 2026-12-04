@@ -145,3 +145,53 @@ Full read of every file touched in `ea286184`..`ad7cdaa8` (mission-interpreter: 
 `api/server.py`; launcher: `services.py`; both subprojects' new test files read in full). Format/
 lint/type/test checks run directly in all three touched subprojects, not taken from the
 implementer's report.
+
+## Re-review of the fix
+
+Reviewed `cd5d1ea1` (`BL-15 Stage 2 review fix: reject non-finite route point x/y in
+route_read`) against this file's single required finding, per `plans/bl15-mission-start/
+implementation-stage2.md`'s "Review fixes" account. Full read of the diff, not the implementer's
+account alone.
+
+- **Boundary values sentence met.** `runtime/route_read.py`'s `read_route` now checks
+  `math.isfinite(point.x) and math.isfinite(point.y)` for every route point before building its
+  `CompactRoutePoint`, logs a warning, and raises `MizParseError` on the first non-finite value —
+  before any point from that route is appended, so no partial or plausible-looking route is ever
+  returned. `service/server.py`'s `PUT /missions/{key}` handler already catches `MizParseError` via
+  `BAD_MISSION_FILE_EXCEPTIONS` (confirmed by reading the handler, not the docstring's claim), so
+  the response is the same `400 bad_mission_file` as any other unparseable `.miz`, and nothing is
+  stored — matches the plan's "Boundary values" sentence verbatim, including "never a
+  plausible-looking point."
+- **`allow_nan=False` backstop in `service/store.py` cannot break an existing write path.** Read
+  every caller of `_atomic_write_json` (`save_miz`'s `meta` dict: key/path/int size/`time.time()`
+  wall clock/int schema version, all always-finite; `save_route`'s `dataclasses.asdict(route)`,
+  now guarded upstream by this fix; `save_reading`'s `compact`/`full`/`meta` dicts) and grepped
+  `schema/understanding.py` and `runtime/compact.py` for any NaN/inf sentinel use — none exists, so
+  no legitimate value flowing through this function today is non-finite. The backstop is inert
+  under current callers and fails loud (not silently) the day it isn't.
+- **Tests would fail without the fix — verified by mutation, not by reading.** Reverted
+  `route_read.py` to its pre-fix state (`cd5d1ea1~1`) and re-ran
+  `test_runtime_route_read.py::test_non_finite_route_point_fails_bad_mission_file`: all four
+  parametrized cases fail with `Failed: DID NOT RAISE MizParseError`, confirming the test is red
+  without the fix. Restored the fix afterward; working tree returned to clean.
+- **Docstring refinement correct.** `test_service_server.py`'s module docstring no longer claims a
+  key/bytes-mismatch *check* exists; it now says the key is "trusted as given (not re-derived from
+  the uploaded bytes' hash)", which matches `test_put_accepts_a_key_that_does_not_match_the_
+  uploaded_bytes_hash` and the server's actual, documented trust-boundary behavior.
+- **New docstring addition on `read_route`** (the `Raises MizParseError` paragraph) is accurate and
+  cites the plan's own sentence verbatim rather than paraphrasing it — no durable comment content
+  was lost in this change; nothing was pruned here.
+
+**Checks run** (mission-interpreter, venv resolved from the main checkout and symlinked into this
+worktree for the run, not committed):
+- `ruff format --check .` — pass (80 files)
+- `ruff check .` — pass
+- `cd mission-interpreter && .venv/bin/mypy src` — pass, 38 source files
+- `.claude/scripts/fast-tests.sh mission-interpreter` — pass, 134 passed, 2 skipped (smoke + 15
+  targeted files, parallel)
+
+### Final Verdict (Stages 1–3)
+
+**APPROVED.** The one required finding is fixed, verified by mutation to be load-bearing (not just
+present), and does not disturb any other write path. No new findings from this fix itself. Ready
+for Security's deep analysis / DoD per the batch cadence (`CLAUDE.md` "Agents").
