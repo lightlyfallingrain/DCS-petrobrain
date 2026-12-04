@@ -596,7 +596,11 @@ sample after a start) and `BRAIN_REPLY_MAX_AGE_S` (20 s, brain reply age) — di
   the temp copy) and Stage 4's file preference are both settled by the probe, not an assumption.
 - **Carrier/ship starts are out of scope** — the one disagreement between the original and the temp
   copy found by the probe was a carrier hot start; not designed for anywhere in this plan (user
-  decision, "Probe results" section).
+  decision, "Probe results" section). Reading the start kind from the temp copy happens to classify that
+  probed carrier start correctly anyway; nothing else about ship starts is checked.
+- **Mission Editor "Fly" was not probed** (the probe table's footnote). Not a gap: missions are started
+  from the mission menu (Q11, user), so the file-identity answer above covers how the user flies.
+  (Plan check, probe amendment, 2026-12-05.)
 - **Ollama with two models.** The brain's `qwen3:4b` and MI's `inkling-2-mini` share one Ollama on the
   ground; whether both stay resident or swap is unmeasured, as is `inkling-2-mini`'s MI run time
   (qwen 1:12–3:19 min:s). If they swap, brain answers on the ground slow during a run. Measure on the
