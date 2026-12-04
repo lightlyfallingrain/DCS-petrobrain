@@ -216,6 +216,7 @@ def _cmd_direct_serve(_: argparse.Namespace) -> None:
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             length = int(self.headers.get("Content-Length", "0") or "0")
+            out: dict[str, object]
             try:
                 data = json.loads(self.rfile.read(length) or b"{}")
                 sent = direct.send(str(data["kind"]), dict(data.get("fields", {})))

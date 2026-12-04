@@ -66,5 +66,8 @@ docs/concept/mi-24_info/*.pdf
 # 2026-10-23 stay tracked (an ignore rule does not untrack them) and stay in
 # history; no rewrite.
 *.log
+# Debug/test flight recordings (`body-layer/tools/flight_test.py record`, the
+# debug-flight skill) and other raw logs copied next to an acceptance doc.
+docs/acceptance/logs-*/
 
 

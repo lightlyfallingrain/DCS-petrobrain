@@ -44,6 +44,12 @@ endpoints:
   smooths the hand-back). Same mission-time and floor rules as a pulse;
   the floor ends every hold and the pulse at once. `debug_release` ends
   them all.
+  **Hand-back ramp** (2026-12-04, after the Stage 0 flight: an ended hold
+  jumped straight back to the law's wound-up output and jolted the
+  aircraft every time, twice into an upset): a hold, a floor stop and a
+  release all hand back over `release_s` (default 1 s): the written value
+  moves from where the hold left it to the law's own output of each frame
+  in a straight line, then the law has the control alone.
 - **`debug_profile` op**: sets one existing numeric key of
   `flight_profile.ACTIVE` (the law's gains, rates and limits) to a
   finite number, for experiments; `{"reset": true}` restores every
@@ -60,6 +66,7 @@ local PULSE_AXES = { pitch = true, roll = true, pedals = true, collective = true
 local MIN_MISSION_T_S = 1.0
 local DEFAULT_MIN_AGL_M = 100.0
 local MAX_HOLD_S = 60.0
+local DEFAULT_RELEASE_S = 1.0
 
 local function finite(v)
     return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
@@ -76,7 +83,8 @@ end)
 M.ENABLED = enabled_ok and enabled_check == true
 
 local pulse = nil          -- { axis, offset, until_t, min_agl_m }
--- axis -> { to, ramp_s, hold_s, min_agl_m, from, start_t, until_t, current }
+-- axis -> { to, ramp_s, hold_s, min_agl_m, release_s, from, start_t, until_t,
+--           current, release_t0, held }
 -- (`from`/`start_t`/`until_t` set on the first law frame that applies it)
 local holds = {}
 local profile_saved = {}   -- key -> original value, for reset
@@ -171,6 +179,7 @@ function M.handle_hold_command(data, t)
     local ramp_s = extract_json_number_field(data, "ramp_s") or 0.0
     local hold_s = extract_json_number_field(data, "hold_s")
     local min_agl_m = extract_json_number_field(data, "min_agl_m") or DEFAULT_MIN_AGL_M
+    local release_s = extract_json_number_field(data, "release_s") or DEFAULT_RELEASE_S
     if not finite(t) or t < MIN_MISSION_T_S then
         ack("hold refused: mission time under 1 s")
         return
@@ -195,9 +204,14 @@ function M.handle_hold_command(data, t)
         ack("hold refused: min_agl_m must be a number, 0 or more")
         return
     end
+    if not finite(release_s) or release_s < 0.0 or release_s > 10.0 then
+        ack("hold refused: release_s must be 0 to 10")
+        return
+    end
     local old = holds[axis]
     holds[axis] = {
         to = value, ramp_s = ramp_s, hold_s = hold_s, min_agl_m = min_agl_m,
+        release_s = release_s,
         from = old ~= nil and old.current or nil,
     }
     ack(string.format("hold taken: %s to %+.3f over %.2f s, for %.2f s, at t=%.3f, ends below %.0f m AGL",
@@ -209,11 +223,13 @@ function M.handle_release_command(_data, t)
         return
     end
     local n = 0
-    for _ in pairs(holds) do n = n + 1 end
-    holds = {}
+    for _, h in pairs(holds) do
+        n = n + 1
+        h.release_now = true
+    end
     local had_pulse = pulse ~= nil
     pulse = nil
-    ack(string.format("released: %d holds%s at t=%.3f", n, had_pulse and " and the pulse" or "", t or -1))
+    ack(string.format("released: %d holds handing back%s at t=%.3f", n, had_pulse and ", the pulse ended" or "", t or -1))
 end
 
 -- Called from `flight_control.lua`'s mode-1 write path every live law
@@ -232,10 +248,12 @@ function M.apply(t, agl_m, command)
     end
     if pulse ~= nil and (floor == nil or pulse.min_agl_m > floor) then floor = pulse.min_agl_m end
     if floor ~= nil and finite(agl_m) and agl_m < floor then
-        ack(string.format("all ended early: %.0f m AGL is under %.0f m at t=%.3f", agl_m, floor, t))
-        holds = {}
+        ack(string.format("all ended early: %.0f m AGL is under %.0f m at t=%.3f, handing back", agl_m, floor, t))
+        for _, h in pairs(holds) do
+            h.release_now = true
+            h.min_agl_m = 0.0
+        end
         pulse = nil
-        return
     end
     for axis, h in pairs(holds) do
         if h.start_t == nil then
@@ -248,9 +266,23 @@ function M.apply(t, agl_m, command)
                 h.from = h.to
             end
         end
-        if t >= h.until_t then
-            ack(string.format("hold ended: %s at t=%.3f, back to the law", axis, t))
-            holds[axis] = nil
+        if h.release_t0 == nil and (h.release_now or t >= h.until_t) then
+            h.release_t0 = t
+            h.held = h.current or h.from
+            h.min_agl_m = 0.0
+        end
+        if h.release_t0 ~= nil then
+            local k = 1.0
+            if h.release_s > 0.0 then
+                k = (t - h.release_t0) / h.release_s
+            end
+            if k >= 1.0 or not finite(command[axis]) then
+                ack(string.format("hold ended: %s at t=%.3f, back to the law", axis, t))
+                holds[axis] = nil
+            else
+                h.current = h.held + (command[axis] - h.held) * k
+                command[axis] = h.current
+            end
         else
             local k = 1.0
             if h.ramp_s > 0.0 then
