@@ -1,0 +1,329 @@
+--[[
+BL-B154 Stage 1 toy plant (`plans/flight-law-one-law/plan.md`, section 6,
+"Toy plant": sanity only, the user's rule; it gets the coupled raise and an
+unstable nose term so the tests have something to hold; no tuning on it).
+Video game add-on context: a crude stand-in for the simulated Mi-24P of DCS
+World, used only by `tests/test_flight_law_one_lua.py`.
+
+What it is, and every choice in it (implementation-stage1.md lists them):
+
+- A point mass with attitude. Load `n` (g, along the body's up axis) is the
+  load at the start plus the lift cell (6.5 m/s^2 per 1.0, 1.13) times the
+  collective moved since. Upward acceleration g*(n*cos(bank)*cos(nose) - 1);
+  forward g*(sin(level nose at this speed) - n*sin(nose)), so the nose of the
+  level angle-of-attack table holds a speed and a lower nose speeds up;
+  sideways n*g*sin(bank), turning the heading in a coordinated turn.
+- Pitch: the law's own stick cell (speed and load) times `true_scale`, the
+  roll stick's cross cell, the raise's own nose-up (23 deg/s^2 per 1.0 at
+  275 km/h, measured; scaled by `rho_s` below 275) arriving 0.3 s after the
+  collective, and an unstable term on the pitch rate the turn does not
+  explain: zero with the collective at 0.6 and below, growing in a straight
+  line to the setting's growth rate at its collective, continued on that line
+  (test (o4): 1/1.04 s at 0.92, measured; 1/0.65 s at 0.96, inferred), or one
+  growth rate at every collective (`sigma_const`, tests (o1) to (o3)). No
+  other pitch damping ("the measured pitch-up and nothing more").
+- Roll: the law's roll cell, its stick and pedal cross cells, and a roll
+  damping of 2.5 /s (measured 2.2 to 3.3 /s, Stage 0).
+- Controls: written -> transport delay (`delay_s`, default one law step) ->
+  first-order lag (`act_tau_s`, 0.09 s, Stage 0) -> cockpit position (what the
+  estimator reads) -> effect on the airframe `effect_steps` law steps later
+  (2 stick, 1 collective, 2 roll stick, 0 pedals, 1.13). Optionally the
+  stick's rate is held to a change of `stick_accel` /s^2 (test (o3)).
+- The start state is held: the load, the trim stick (`s_ref`) and the
+  collective the raise's nose-up counts from (`c_ref`) are those of the start
+  unless given; the estimator is primed on the frozen start state.
+- Rotor RPM by collective, steady 96 % low to 89.3 % at 0.86 and 87 % at the
+  top (Stage 0, measured shape), reached with a 1 s lag. Engines 92 %.
+--]]
+
+local T = {}
+
+local G = 9.81
+local RAD = math.pi / 180.0
+local DEG = 180.0 / math.pi
+
+local function interp(tbl, x)
+    if x <= tbl[1][1] then return tbl[1][2] end
+    for i = 2, #tbl do
+        if x <= tbl[i][1] then
+            local x0, y0, x1, y1 = tbl[i - 1][1], tbl[i - 1][2], tbl[i][1], tbl[i][2]
+            return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+        end
+    end
+    return tbl[#tbl][2]
+end
+
+local RPM_BY_C = { { -1.0, 96.5 }, { 0.1, 96.0 }, { 0.37, 95.3 }, { 0.61, 94.6 }, { 0.86, 89.3 }, { 1.0, 87.0 } }
+
+-- `opts`: v_kmh, h_m, nose_deg (default the level nose), bank_deg, w_mps,
+-- c (collective at the start), s, l, d (cockpit at the start), c_ref (the
+-- collective the raise's nose-up is counted from; default `c`), growth
+-- = { rate = 1/s, at_c = collective }, true_scale, delay_s, act_tau_s,
+-- stick_accel, q_deg_s, cfg (the profile's `one_law`), law_dt.
+function T.new(opts)
+    local cfg = opts.cfg
+    local p = {
+        cfg = cfg,
+        law_dt = opts.law_dt or 0.038,
+        V = (opts.v_kmh or 200.0) / 3.6,
+        h = opts.h_m or 1000.0,
+        w = opts.w_mps or 0.0,
+        psi = opts.psi_deg or 0.0,
+        phi = opts.bank_deg or 0.0,
+        q = opts.q_deg_s or 0.0,
+        p = 0.0,
+        growth = opts.growth or { rate = 1.0 / 1.04, at_c = 0.92 },
+        -- A growth rate at every collective (tests (o1) to (o3)), 1/s.
+        sigma_const = opts.sigma_const,
+        true_scale = opts.true_scale or 1.0,
+        delay_s = opts.delay_s or 0.038,
+        act_tau_s = opts.act_tau_s or 0.09,
+        effect_steps = opts.effect_steps or { s = 2, l = 2, c = 1, d = 0 },
+        stick_accel = opts.stick_accel,
+        stick_rate = 0.0,
+        t = 0.0,
+        steps = 0,
+    }
+    p.theta = opts.nose_deg or interp(cfg.alpha_level_table, p.V * 3.6)
+    local c = opts.c or 0.4
+    p.ck = { s = opts.s or 0.0, l = opts.l or 0.0, c = c, d = opts.d or 0.0 }
+    p.ref = { s = opts.s_ref or p.ck.s, l = p.ck.l, c = opts.c_ref or c, d = p.ck.d }
+    p.n0 = opts.n0 or 1.0 / (math.cos(p.phi * RAD) * math.cos(p.theta * RAD))
+    p.c0 = c
+    -- The angle of attack reads the level table's value in the start state.
+    local gamma = math.atan2(p.w, p.V) * DEG
+    p.alpha_off = interp(cfg.alpha_level_table, p.V * 3.6) - (p.theta - gamma)
+    p.rpm = interp(RPM_BY_C, c)
+    p.eng = 92.0
+    -- Histories, newest first: written commands (transport delay), cockpit
+    -- positions (effect delay), collective (the raise's nose-up, 0.3 s).
+    p.written = {}
+    p.ck_hist = {}
+    p.c_hist = {}
+    local hist_c = opts.c_hist or c
+    for i = 1, 40 do
+        p.ck_hist[i] = { s = p.ck.s, l = p.ck.l, c = p.ck.c, d = p.ck.d }
+        p.c_hist[i] = type(hist_c) == "function" and hist_c(i) or hist_c
+    end
+    p.acc = { f = 0.0, r = 0.0, u = 0.0 }
+    p.acc_hist = {}
+    p.max = { q_abs = 0.0, theta = p.theta, theta_min = p.theta, bank_abs = math.abs(p.phi), c = c,
+        c_rate = 0.0, s_rate = 0.0, r_abs = 0.0 }
+    return p
+end
+
+local function sigma(p, c)
+    if p.sigma_const ~= nil then return p.sigma_const end
+    if c <= 0.6 then return 0.0 end
+    return p.growth.rate * (c - 0.6) / (p.growth.at_c - 0.6)
+end
+
+-- The law's own cells, at the true load, times `true_scale` for the stick.
+local function cells(p, n)
+    local cfg = p.cfg
+    local nb = math.max(cfg.load_min_g, math.min(cfg.load_max_g, n))
+    local v_kmh = p.V * 3.6
+    local gp = interp(cfg.k_v_table, v_kmh) * (cfg.a_p + cfg.b_p * nb) * p.true_scale
+    local gr = cfg.a_r + cfg.b_r * nb
+    return gp, gr
+end
+
+-- One law step of the plant, after `written` (plan domain: s, l, c, d) was
+-- written at its start (nil: hold what was written before).
+function T.step(p, written)
+    local cfg = p.cfg
+    local dt = p.law_dt
+    table.insert(p.written, 1, { t = p.t, cmd = written })
+    -- The written command the actuator sees now: the newest at least
+    -- `delay_s` old.
+    local seen = nil
+    for i = 1, #p.written do
+        if p.t - p.written[i].t >= p.delay_s - 1e-9 then
+            seen = p.written[i].cmd
+            break
+        end
+    end
+    while #p.written > 60 do table.remove(p.written) end
+    local sub = 4
+    local h = dt / sub
+    for _ = 1, sub do
+        if seen ~= nil then
+            local k = math.min(1.0, h / p.act_tau_s)
+            for _, ax in ipairs({ "l", "c", "d" }) do
+                p.ck[ax] = p.ck[ax] + (seen[ax] - p.ck[ax]) * k
+            end
+            local want_rate = (seen.s - p.ck.s) * k / h
+            if p.stick_accel ~= nil then
+                local dr = want_rate - p.stick_rate
+                local lim = p.stick_accel * h
+                if dr > lim then dr = lim elseif dr < -lim then dr = -lim end
+                p.stick_rate = p.stick_rate + dr
+            else
+                p.stick_rate = want_rate
+            end
+            p.ck.s = p.ck.s + p.stick_rate * h
+        end
+        -- Effect positions: the cockpit `effect_steps` law steps ago.
+        local ef = p.effect_steps
+        local se = p.ck_hist[ef.s + 1].s
+        local le = p.ck_hist[ef.l + 1].l
+        local ce = p.ck_hist[ef.c + 1].c
+        local de = p.ck_hist[ef.d + 1].d
+        local c_nose = p.c_hist[8] -- 0.3 s at 0.038 s steps
+        local n = p.n0 + cfg.lift_cell / G * (ce - p.c0)
+        local gp, gr = cells(p, n)
+        local cosphi, sinphi = math.cos(p.phi * RAD), math.sin(p.phi * RAD)
+        local costh, sinth = math.cos(p.theta * RAD), math.sin(p.theta * RAD)
+        local a_r = n * G * sinphi
+        local psi_dot = a_r / math.max(p.V, 5.0) * DEG
+        local q_kin = psi_dot * costh * sinphi
+        local k_cn = 23.0 * interp(cfg.rho_s_table, p.V * 3.6) / 0.37
+        local q_dot = gp * (se - p.ref.s) + cfg.pitch_from_roll_stick * (le - p.ref.l)
+            + k_cn * (c_nose - p.ref.c) + sigma(p, ce) * (p.q - q_kin)
+        local p_kin = -psi_dot * sinth
+        local p_dot = gr * (le - p.ref.l) + cfg.roll_from_stick * (se - p.ref.s)
+            + cfg.roll_from_pedal_left * (de - p.ref.d) - 2.5 * (p.p - p_kin)
+        local theta_dot = (p.q - psi_dot * costh * sinphi) / math.max(cosphi, 0.05)
+        local phi_dot = p.p + psi_dot * sinth
+        local a_u = G * (n * cosphi * costh - 1.0)
+        local theta_lvl = interp(cfg.alpha_level_table, p.V * 3.6)
+        local a_f = G * (math.sin(theta_lvl * RAD) - n * sinth)
+        p.q = p.q + q_dot * h
+        p.p = p.p + p_dot * h
+        p.theta = p.theta + theta_dot * h
+        p.phi = p.phi + phi_dot * h
+        p.psi = (p.psi + psi_dot * h) % 360.0
+        p.V = math.max(5.0, p.V + a_f * h)
+        p.w = p.w + a_u * h
+        p.h = p.h + p.w * h
+        p.n = n
+        p.acc = { f = a_f, r = a_r, u = a_u }
+        p.psi_dot, p.theta_dot, p.phi_dot = psi_dot, theta_dot, phi_dot
+        p.r = psi_dot * costh * cosphi - theta_dot * sinphi
+        p.q_dot_true = q_dot
+        local rpm_target = interp(RPM_BY_C, ce)
+        p.rpm = p.rpm + (rpm_target - p.rpm) * math.min(1.0, h / 1.0)
+    end
+    p.t = p.t + dt
+    p.steps = p.steps + 1
+    table.insert(p.ck_hist, 1, { s = p.ck.s, l = p.ck.l, c = p.ck.c, d = p.ck.d })
+    table.remove(p.ck_hist)
+    table.insert(p.c_hist, 1, p.ck.c)
+    table.remove(p.c_hist)
+    table.insert(p.acc_hist, 1, p.acc)
+    while #p.acc_hist > 3 do table.remove(p.acc_hist) end
+    local m = p.max
+    m.q_abs = math.max(m.q_abs, math.abs(p.q))
+    m.theta = math.max(m.theta, p.theta)
+    m.theta_min = math.min(m.theta_min, p.theta)
+    m.bank_abs = math.max(m.bank_abs, math.abs(p.phi))
+    m.c = math.max(m.c, p.ck.c)
+    m.r_abs = math.max(m.r_abs, math.abs(p.r or 0.0))
+end
+
+-- What the estimator would read this step (`read_estimator_raw`'s fields).
+function T.raw(p)
+    local gamma = math.atan2(p.w, p.V) * DEG
+    return {
+        ang_ok = true, p_deg_s = p.p, q_deg_s = p.q, r_deg_s = p.r or 0.0, vec_u = p.w,
+        accel_units_y = p.n or p.n0, aoa = p.theta - gamma + p.alpha_off,
+        rotor_rpm_pct = p.rpm, rotor_rpm_valid = true,
+        engine_rpm_pct = p.eng, engine_rpm_valid = true,
+        ctl_pitch = p.ck.s, ctl_roll = p.ck.l, ctl_collective = -p.ck.c, ctl_pedals = -p.ck.d,
+    }
+end
+
+-- What `read_measured` and the estimator merge hand the law this step.
+function T.measured(p, sig, profile)
+    local acc = p.acc_hist[3] or p.acc
+    return {
+        pitch_deg = p.theta, bank_deg = p.phi, psi_deg = p.psi,
+        ias_mps = p.V, v_t_mps = p.V, w_mps = p.w, h_m = p.h, asl_m = p.h + 100.0,
+        asl_valid = true, ias_valid = true, bank_valid = true,
+        p_deg_s = p.p, q_deg_s = p.q, r_deg_s = p.r or 0.0,
+        a_f = acc.f, a_r = acc.r, a_u = acc.u,
+        theta_dot_deg_s = p.theta_dot or 0.0, phi_dot_deg_s = p.phi_dot or 0.0,
+        psi_dot_deg_s = p.psi_dot or 0.0, phi_bar = p.phi,
+        ball = profile.ball_centre, sig = sig,
+    }
+end
+
+-- `flight_control.lua`'s startup `fc_limits`, the values a bench case flies.
+T.LIMITS = {
+    takeover_level_bank_deg = 5.0, floor_agl_m = 50.0, max_ias_kmh = 280.0,
+    max_turn_bank_deg = 20.0, speed_band_frac = 0.10, alt_band_frac = 0.10,
+    alt_band_min_m = 10.0, heading_band_deg = 5.0, rotor_rpm_floor_pct = 85.0,
+    retreating_blade_stall_ias_kmh = 335.0, vrs_ias_threshold_kmh = 50.0,
+    vrs_max_descent_mps = 4.0, vrs_tight_ias_kmh = 25.0, vrs_tight_max_descent_mps = 2.0,
+}
+
+-- One bench case: the plant at its start state, the estimator's signals
+-- primed on it for `prime_steps` steps (plant frozen), a take, `goal(state,
+-- plant)` applied to the take's state, then `duration_s` of the law flying
+-- the plant. Returns what the tests read. `L`, `S` are the law and signals
+-- modules, `profile` the whole profile.
+function T.run_case(L, S, profile, plant_opts, goal, duration_s, on_step)
+    local cfg = profile.one_law
+    plant_opts.cfg = cfg
+    local p = T.new(plant_opts)
+    local sig = S.new()
+    local t = 0.0
+    for _ = 1, 12 do
+        S.sample(sig, t, T.raw(p), cfg)
+        t = t + p.law_dt
+    end
+    local measured = T.measured(p, sig, profile)
+    local command = { pitch = p.ck.s, roll = p.ck.l, collective = p.ck.c, pedals = -p.ck.d }
+    local state = L.init_at_take(measured, T.LIMITS, command, nil, profile)
+    if goal ~= nil then
+        state = goal(state, p)
+    end
+    local out = L.outputs(state, measured, profile)
+    local res = {
+        min_left = math.huge, handback = nil, handback_t = nil, max_c_rate = 0.0,
+        max_s_rate = 0.0, max_l_rate = 0.0, max_d_rate = 0.0, max_phi_dot_star = 0.0,
+        max_theta_dot_star = 0.0, max_cmd_c = -math.huge, steps = 0, max_out_step = 0.0,
+    }
+    local prev = { s = out.pitch, l = out.roll, c = out.collective, d = -out.pedals }
+    local written = prev
+    local n = math.floor(duration_s / p.law_dt + 0.5)
+    for _ = 1, n do
+        T.step(p, written)
+        S.sample(sig, t, T.raw(p), cfg)
+        t = t + p.law_dt
+        measured = T.measured(p, sig, profile)
+        state = L.update(state, p.law_dt, measured, T.LIMITS, profile)
+        res.steps = res.steps + 1
+        if state.handback_reason ~= nil then
+            res.handback, res.handback_t = state.handback_reason, p.t
+            break
+        end
+        out = L.outputs(state, measured, profile)
+        local cmd = {
+            s = out.pitch == out.pitch and out.pitch or prev.s,
+            l = out.roll == out.roll and out.roll or prev.l,
+            c = out.collective == out.collective and out.collective or prev.c,
+            d = out.pedals == out.pedals and -out.pedals or prev.d,
+        }
+        res.max_c_rate = math.max(res.max_c_rate, math.abs(cmd.c - prev.c) / p.law_dt)
+        res.max_s_rate = math.max(res.max_s_rate, math.abs(cmd.s - prev.s) / p.law_dt)
+        res.max_l_rate = math.max(res.max_l_rate, math.abs(cmd.l - prev.l) / p.law_dt)
+        res.max_d_rate = math.max(res.max_d_rate, math.abs(cmd.d - prev.d) / p.law_dt)
+        res.max_cmd_c = math.max(res.max_cmd_c, cmd.c)
+        if state.left ~= nil then
+            res.min_left = math.min(res.min_left, state.left)
+        end
+        res.max_phi_dot_star = math.max(res.max_phi_dot_star, math.abs(state.want.phi_dot))
+        res.max_theta_dot_star = math.max(res.max_theta_dot_star, math.abs(state.want.theta_dot))
+        if on_step ~= nil then
+            on_step(p, state, cmd)
+        end
+        prev = cmd
+        written = cmd
+    end
+    res.plant = p
+    res.state = state
+    return res
+end
+
+return T

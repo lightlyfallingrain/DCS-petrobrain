@@ -236,6 +236,104 @@ def test_a_profile_without_the_one_law_block_flies_todays_law() -> None:
     assert (init, module._field(status, "fc_law_kind")) == ("0", "rules")
 
 
+_LAW_LUA = _PETROBRAIN_DIR / "flight_law_one.lua"
+
+#: BL-B154 Stage 1: the real one law, loaded the way `Export.lua` loads it, with the whole
+#: shipped profile (the harness's mirror carries only today's fields).
+_REAL_ONE_LAW = f"""
+flight_law_one = dofile("{_lua_path(_LAW_LUA)}")
+flight_profile.ACTIVE = dofile("{_lua_path(_PROFILE_LUA)}").PROFILES["Mi-24P"]
+ap_seat = "pilot"
+ap_parked = false
+heading_rad = 0.0
+ias_mps = 200.0 / 3.6
+local function finite(v) return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge end
+local function report(tag, t)
+    flight_control.push_flight_control_state(t)
+    print(tag .. " " .. sent_lines[#sent_lines])
+end
+flight_control.run_flight_control(0.0)
+flight_control.request_take(1, 0.0)
+local all_finite, n_writes = true, 0
+for i = 1, 90 do
+    written = {{}}
+    flight_control.run_flight_control(i * 0.04)
+    for _, cmd in ipairs({{ 2001, 2002, 2003, 2087 }}) do
+        if written[cmd] ~= nil then
+            n_writes = n_writes + 1
+            if not finite(written[cmd]) then all_finite = false end
+        end
+    end
+end
+print("W " .. tostring(all_finite) .. " " .. n_writes)
+report("R1", 3.6)
+"""
+
+
+def _one_law_lines(after: str) -> dict[str, str]:
+    lines = module._run(
+        _NEW_MODULES + _SIGNAL_MOCKS + _REAL_ONE_LAW + after, patches=_ONE_LAW_ARMED
+    )
+    out = {}
+    for line in lines:
+        tag, _, rest = line.partition(" ")
+        if tag in ("W", "R1", "R2"):
+            out[tag] = rest
+    return out
+
+
+def test_the_one_law_flies_a_take_through_the_seam() -> None:
+    """Stage 1: with the flag and the real module, a take at 200 km/h is the one law's, and it
+    writes a finite command on every axis every frame."""
+    out = _one_law_lines("")
+    all_finite, n_writes = out["W"].split()
+    assert all_finite == "true" and int(n_writes) == 4 * 90
+    assert module._field(out["R1"], "fc_law_kind") == "one"
+    assert module._field(out["R1"], "fc_mode") == "active"
+
+
+def test_the_one_law_hands_back_through_the_existing_release() -> None:
+    """Section 3, U71: the nose beyond 30 deg hands back in the same law step through
+    `release_take`, with the threshold's own reason (which `flight_desired` turns into the
+    urgent line's cause), and the law state and its kind are cleared with it."""
+    out = _one_law_lines(
+        """
+pitch_rad = math.rad(31.0)
+for i = 91, 95 do flight_control.run_flight_control(i * 0.04) end
+report("R2", 3.8)
+"""
+    )
+    status = out["R2"]
+    assert module._field(status, "fc_mode") == "off"
+    assert module._field(status, "fc_release_reason") == "handback_nose"
+    assert module._field(status, "fc_law_kind") is None
+
+
+def test_the_one_laws_trace_fields_close_its_trace_lines() -> None:
+    """(i): while the one law flies, its own fields (the wanted body rates among them) end the
+    law's part of every trace line, right after the Stage 0 fields (`run_flight_control` adds
+    its own after that)."""
+    lines = module._run(
+        _NEW_MODULES + _SIGNAL_MOCKS + _REAL_ONE_LAW,
+        patches={
+            **_ONE_LAW_ARMED,
+            "local FLIGHT_TRACE_ENABLED = flight_trace_ok and flight_trace_check == true": (
+                "local FLIGHT_TRACE_ENABLED = true"
+            ),
+            "flight_trace_log(format_trace_line(": "print(format_trace_line(",
+        },
+    )
+    active = [line for line in lines if line.startswith("t=") and " law=one " in line]
+    assert active, lines[:3]
+    for line in active:
+        labels = [
+            label for label, _ in module.TestFlightTraceLineS12Fields._pairs(line)
+        ]
+        assert labels.index("sa_off") < labels.index("ol_left") < labels.index("ol_hb")
+        assert labels[labels.index("sa_off") + 1] == "ol_left"
+        assert "ol_q_s" in labels
+
+
 #: BL-B154 Stage 0: the fields appended after BL-B150 Stage 1's `u_c_rate_want=`.
 _TRACE_STAGE0_LABELS: tuple[str, ...] = (
     "law",
