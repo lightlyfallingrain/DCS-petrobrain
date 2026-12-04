@@ -166,3 +166,87 @@ was not just read but reproduced directly against the real module (a crafted zip
 (already reviewed separately, `review-stage2-stages1-3.md`) and anything live-DCS-only (no DCS box
 reachable from this worktree) -- the mechanical checks above are what a non-live review can cover,
 consistent with this subproject's own "live path has no automated test" testing note.
+
+## Re-review of the fix
+
+Re-reviewed commits `02026699` (fix) and `0ddd60b0` (implementer agent-memory) --
+`git diff 78954b69 0ddd60b0` isolated to `aircraft-layer/src/collector/mission_file.py`,
+`aircraft-layer/src/collector/mission_start_receiver.py`, and their two test files. Context:
+Petrobrain is a hobby add-on for the DCS World video game; nothing reviewed here controls real
+hardware.
+
+**Entry coverage, traced by hand.** All three `mission_key_from_bytes` call sites inside
+`_key_from_original_or_fallback` now go through `_mission_key_from_bytes_safe`: the `mission_path
+is None` branch (temp copy only), the `try` branch (the original, after `_read_file_bytes_capped`
+succeeds), and the fallback branch when the original's own key comes back `None`. Nothing bypasses
+the wrapper. `_read_file_bytes_capped`'s own `except OSError` paths (missing file, permission
+error, directory, over-cap) were already wrapped as `MissionFileError` before this fix and are
+unchanged -- confirmed by reading `_read_file_bytes_capped` itself, not assumed.
+
+**"Never raises" docstring now matches the code.** The module docstring and
+`_key_from_original_or_fallback`'s own docstring were both rewritten to name the decompression-time
+case explicitly (`_DECOMPRESSION_ERRORS`) alongside the original "missing, unreadable, or not a
+valid zip" wording, and `mission_key_from_bytes`'s own docstring was updated to say it raises
+`zipfile.BadZipFile` *or any of `_DECOMPRESSION_ERRORS`'s other members* rather than only naming the
+open-time case -- this closes exactly the gap my own prior-pass memory note
+(`feedback_never_raises_contract_needs_exception_type_audit.md`) flagged: a comment that says "never
+raises" has to be checked against what the `except` tuple actually holds, not against what the
+author intended.
+
+**Result invariant holds.** Read `compute_mission_file_result`'s two return paths directly: the new
+`key is None` branch returns `MissionFileResult(None, None, None, <error>)` -- key/data/size_bytes
+all `None` together, error set; the success path still returns all four fields together
+(`key`, `size_bytes=len(temp_bytes)`, `data=temp_bytes`, `error=None`). No path returns a partial
+combination.
+
+**Unreadable-original fallback matches the plan wording**, now covering the decompression-time
+case too, not just "missing, unreadable, or not a valid zip" -- read directly in
+`_key_from_original_or_fallback` and exercised by
+`test_unreadable_original_entry_falls_back_to_temp_key_not_a_crash`.
+
+**Receiver-loop guard matches `AudioPlaybackSender._run`'s pattern** -- same shape (`try` around
+the one risky call inside the loop body, `except Exception`, `logger.warning(..., exc_info=True)`,
+`continue`/fall-through back to the top of the `while True`, no `return`/`raise` that would end the
+thread) and, critically, does not swallow the loop's own shutdown path: the **separate** `except
+OSError: return` around `recvfrom` (used by `close()` to end `serve_forever` cleanly) is untouched
+and sits in its own `try`, outside the new guard's scope -- the new guard wraps only
+`self._handle_datagram(data)`, so a deliberate socket-close shutdown still returns normally rather
+than being caught and logged as an "unexpected error."
+
+**Verified by mutation, not by reading** (my own standing habit, restated in this task's brief):
+
+1. Removed `NotImplementedError` from `_DECOMPRESSION_ERRORS` and ran the two `*_not_a_crash`
+   tests -- both still passed. Traced why: `NotImplementedError` is a subclass of `RuntimeError` in
+   the stdlib hierarchy, so the remaining `RuntimeError` entry already catches it by inheritance:
+   the explicit listing is for clarity/documentation, not load-bearing on its own for this
+   particular case. To get a mutation that actually discriminates, I crafted an independent failure
+   mode -- a zip with its general-purpose bit flag's encryption bit set (simulating a
+   password-protected entry) -- and confirmed `mission_key_from_bytes` raises a **plain**
+   `RuntimeError` (not a `NotImplementedError` subclass) for that case, which `_DECOMPRESSION_ERRORS`
+   does catch. Restored the file; `git diff` against the committed state was empty before
+   re-running.
+2. Removed the `try`/`except` around `self._handle_datagram(data)` in `serve_forever` (reverting to
+   a bare call) and ran `test_handle_datagram_exception_does_not_kill_receive_loop`: it failed
+   exactly as the required-fix's own counterfactual in `implementation-stage2.md` describes
+   (`calls["count"] == 1`, not `2`), with the `RuntimeError` visible as an unhandled thread exception
+   warning -- the loop genuinely dies without the guard, and the test genuinely catches that.
+   Restored the file; `git diff` against the committed state was empty before re-running the full
+   suite green.
+
+**Checks (this worktree, fast-forwarded to `0ddd60b0`):** `ruff format --check` / `ruff check` on
+`aircraft-layer/src` + `tests` -- clean; `cd aircraft-layer && mypy src` (absolute venv path, no
+worktree `.venv` committed) -- `Success: no issues found in 32 source files`;
+`.claude/scripts/fast-tests.sh aircraft-layer` (temporary `.venv` symlink to the main checkout,
+removed immediately after, `git status --porcelain` confirmed clean before and after) -- 1234
+passed.
+
+### Final Stage 4 verdict
+
+**APPROVED.** The required fix fully closes the gap: every call site into
+`mission_key_from_bytes` is covered, the "never raises" claim now matches the exception tuple that
+backs it (confirmed by an independent failure mode, not just the reviewer's own reproduction), the
+result invariant holds on both return paths, the documented fallback behaviour is unchanged in
+substance and now broader in scope as intended, and the receiver-loop guard mirrors the existing
+`AudioPlaybackSender._run` pattern without touching the separate shutdown path. Both new tests were
+confirmed to actually fail when their corresponding fix is reverted, not merely to pass. All
+mechanical checks (format/lint/type/fast-suite) are clean on the fast-forwarded tip.
