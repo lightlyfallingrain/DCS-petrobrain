@@ -134,7 +134,12 @@ is a ship start, out of scope; in the four ground and air starts the original an
 start kind, briefing) from the temp copy, because that is what DCS spawns from; the original's path is reliable
 for a key. U1's premise ("the temp copy's mission table matches the original") does not hold.
 
-**What it means now (for the Stage 4 amendment, pending the user's choice):** with ship starts out of scope, the
+**Decided (user, verbatim, quoting the first recommendation):** *"Read the content from the temp copy <- this"*.
+So: **the content (route, start kind, briefing) is read from the temp copy; the reuse key is the hash over the
+original's tables** (the first recommendation's pair; the main loop's reading of the answer, said back to the user),
+with the temp copy's own tables as the key when the original's path is missing or unreadable.
+
+**The alternative offered after the carrier answer, not chosen:** with ship starts out of scope, the
 original file is enough on its own: `getMissionFilename()` names it every time, it does not change between starts,
 and its start agrees with what DCS flies. Read and key the original; fall back to the temp copy only when the
 original's path is missing or unreadable. U1's key is unchanged in kind (a hash over the original's tables).
