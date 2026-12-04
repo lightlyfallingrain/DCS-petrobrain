@@ -34,7 +34,7 @@ from synth.ollama_client import OllamaClient
 from synth.synthesize import synthesize_mission_understanding
 from world_enrich.enrich import enrich_mission, enrich_threat_signals
 
-_MODEL = "qwen3:14b"
+_MODEL = "inkling-2-mini:latest"  # the default model since 2026-12-04
 _OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 
 
