@@ -14,7 +14,7 @@ mission, not during the sortie.
 ```
  mission.miz ─▶ parse ─▶ filter author-only ─▶ enrich ──▶ synthesize ──▶ your answers ─▶ compact JSON
                                                 │            │                              │
-                                     world-model API     Ollama qwen3:14b       body-layer --mission-understanding
+                                     world-model API     Ollama inkling-2-mini  body-layer --mission-understanding
                                          :7792              :11434
 ```
 
@@ -39,10 +39,10 @@ the dev tools.
 You also need:
 
 - **A built world model for the mission's theatre** — see `world-model/RUN.md`.
-- **Ollama with `qwen3:14b` pulled**:
+- **Ollama with `inkling-2-mini` pulled** (the default since 2026-12-04; `qwen3:14b` before):
 
   ```zsh
-  ollama pull qwen3:14b
+  ollama pull inkling-2-mini:latest
   ```
 
   **Pull it first, deliberately.** The interpreter checks that the model is
@@ -77,7 +77,7 @@ PYTHONPATH=src .venv/bin/python -m player_intent.main \
 What happens:
 
 1. It parses, filters and enriches. This is deterministic, with no model.
-2. It asks `qwen3:14b` for purpose, task and known threats. If an answer comes
+2. It asks `inkling-2-mini` for purpose, task and known threats. If an answer comes
    back unusable, that one field is left empty rather than failing the run.
 3. It **asks you questions** on the terminal, but only where the mission is
    ambiguous: yes/no, a choice, or free text.
@@ -104,7 +104,7 @@ phase against your position. See `body-layer/RUN.md` and
 | `miz_path` | — | the `.miz` file |
 | `--theatre` | required | must match the running world-model API's `--theatre` |
 | `--world-model-url` | `http://127.0.0.1:7792` | world-model API |
-| `--ollama-model` | `qwen3:14b` | Ollama model |
+| `--ollama-model` | `inkling-2-mini:latest` | Ollama model |
 | `--emit-compact` | none | also write the compact runtime JSON here |
 
 ## 4. What never reaches the crew
@@ -136,7 +136,7 @@ From `mission-interpreter/`, with the venv's tools:
 is CWD-only.
 
 The suite needs no Ollama and no world model. `test_synth_live_ollama.py` is
-the one live test and skips itself when Ollama or `qwen3:14b` is absent. Tests
+the one live test and skips itself when Ollama or `inkling-2-mini` is absent. Tests
 against the real campaign sample (`research/samples/Mission 02-Bagram.miz`,
 gitignored) skip when it is not in your checkout.
 
@@ -146,7 +146,7 @@ gitignored) skip when it is not in your checkout.
 
 **`OllamaUnavailableError`** — the Ollama daemon is not running.
 
-**`OllamaModelNotPulledError`** — `ollama pull qwen3:14b` (or whichever model
+**`OllamaModelNotPulledError`** — `ollama pull inkling-2-mini:latest` (or whichever model
 you passed).
 
 **`WorldModelClientError`** — the world-model API is not running, is on another

@@ -14,6 +14,7 @@ Decisions locked in for this phase (`plans/mission-interpreter/plan.md`):
   `trig` is treated as an explicitly documented out-of-scope gap through MI-1.5.
 - **MI-4's capable-model choice/hosting**: still open (Decision 3) -- gates only MI-4; MI-0 through
   MI-3 do not need it.
+- **Model, 2026-12-04 (user): `inkling-2-mini:latest`** replaces `qwen3:14b` as the default (Decision 3 revised in `plans/mission-interpreter/plan.md`); the brain layer keeps `qwen3:4b-instruct-2507-q4_K_M`.
 
 Milestones below are from `plans/mission-interpreter/plan.md`'s Implementation Plan.
 

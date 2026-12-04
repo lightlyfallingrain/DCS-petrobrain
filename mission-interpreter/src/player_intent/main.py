@@ -40,7 +40,8 @@ from world_enrich.enrich import enrich_mission, enrich_threat_signals
 from world_enrich.world_model_client import WorldModelClient
 
 _DEFAULT_WORLD_MODEL_URL = "http://127.0.0.1:7792"
-_DEFAULT_OLLAMA_MODEL = "qwen3:14b"
+#: inkling-2-mini replaced qwen3:14b on 2026-12-04 (user: "MI is better off on inkling").
+_DEFAULT_OLLAMA_MODEL = "inkling-2-mini:latest"
 
 
 def main(argv: list[str] | None = None) -> None:
