@@ -233,3 +233,64 @@ flowchart TD
     which matter: briefing map, target photos, kneeboard pages?
 11. Do you start test missions from the Mission Editor's "Fly" button, or from the mission/campaign
     menu? (It may decide which file DCS names.)
+
+## Plan check — 2026-12-04
+
+Context: Petrobrain is a hobby add-on for the DCS World flight-simulation video game; the Mission
+Interpreter and Petrovich simulate crew cognition for the simulated Mi-24P. Nothing here controls
+real hardware.
+
+Checked against `plans/bl15-mission-start/plan-stage2.md` at `3f5034b1` (Decisions section records
+U1–U5 all accepted as recommended; diagrams approved). The branch has since moved to `09c067125` on
+two Stage-0 probe-card commits that touch neither `plan-stage2.md` nor this file, so the check below
+holds for the current tip too.
+
+**Verdict:** ALIGNED
+
+| expectation | stage | status |
+|---|---|---|
+| E1 (cold start → "briefing ready", once, a few minutes in) | 6 | met |
+| E2 (MI questions → "mission questions, commander" once, console reachable) | 2, 6 | met |
+| E3 (restart of unchanged mission: no re-read, no re-ask, existing reading stands) | 1 (key), 2 (per-key store/run), 5–6 | met |
+| E4 (edited mission re-read at next cold start) | 1 (hash key changes on edit, U1) | met |
+| E5 (hot start: no reading, no questions, no announcement) | 5–6 | met, narrowed — route is still loaded on a hot/air start (Q2, decision table); "reading" in E5 reads as the full MI run, which stays skipped. Not a contradiction: Q2 is the user's own later answer to Finding 7, asked precisely because E5 and E11 pulled against each other. |
+| E6 (never holds/uses/announces another mission's reading, old one gone at start) | Co-moving Fields row 1, Stages 5–6 | met — reset clears `mission_reading`/`mission_phase_tracker` at every mission start before any new result can land, closing Finding 1 (hot start, MI failure, restart-onto-different-mission all go through the same reset). |
+| E7 (failure → "unable" once, early, reason in a word or two) | 2 (closed failure-reason set), 6 (`MI_UNREACHABLE_GIVE_UP_S`, "Unable briefing.") | met, narrowed — the spoken line is fixed ("Unable briefing."); the reason goes to the log, not into the spoken line, per the user's own Q3 answer ("reason to the log only" — decision table). E7's "reason in a word or two" was `(derived)` from the project's "say again vs unable" rule, not a numbered user answer, so Q3 is the controlling source. |
+| E8 (images arrive intact, kept with the reading) | 1 (store), U5 | met — whole `.miz` kept beside the reading; nothing extracted or sent onward, exactly U5's accepted scope. |
+| E9 (no author-only knowledge via the new path) | 1, 2 (invariants) | met — route read and full run both go through `filter_crew_available`/`threat_signals`, the same front door as the CLI. |
+| E10 (model work on the ground; never costs voice/brain in flight) | 6 (Q4: finish-without-answers at lift-off edge; reading/model work may complete in flight) | met, narrowed — E10's own standing rule carries an exception "or with the player's permission"; Q4 is exactly that permission, asked and given for this feature. The unresolved part is performance, not alignment: the plan's own Risks section flags the Ollama-swap-in-flight question as unmeasured, not designed around. See Finding A below. |
+| E11 (waypoints: numbered reference points from the MI route only, never next-waypoint tracking) | 1 (route_read.py, WP0 = mission start location, running number — Q7/Q8), deferred → `[[BL-B143]]` for the "waypoint N" read path | met for the data; the read path is correctly deferred — `BL-B143.md`'s 2026-12-04 entry already names this exact remaining content ("BL-15 should include bringing the data... BL-B143 keeps the read path and its consumers"), so the deferral has a tracked, confirmed home. |
+
+### Findings
+
+1. **Model-swap-in-flight risk stays open, disclosed but unmeasured** — lens: Sane values, always /
+   The envelope.
+   - Assumption: Q4's permission to let a run finish in flight is safe because it only costs time,
+     not controllability.
+   - In the sim: MI's `inkling-2-mini` and the brain's `qwen3:4b` share one Ollama; if finishing a run
+     in flight forces a model swap, the brain's own replies could slow during that window — in flight,
+     not on the ground, which is exactly the case root `CLAUDE.md`'s standing rule singles out.
+   - The pilot would see: Petrovich slower to answer or act for whatever time the swap takes, with no
+     warning that it is happening.
+   - Grounded in: the plan's own Risks section ("same swap question... not designed around"; "Measure
+     on the first live run").
+   - Suggests: measuring this on Stage 0/6's first live run, as the plan already says, before treating
+     Q4's permission as settled for the swap case specifically (Q4 was asked about *waiting*, not
+     about *brain responsiveness while it finishes*). Not a blocker — the plan already names the
+     measurement step; flagging so it is not lost once Stage 6 ships.
+
+2. **Open assumptions were settled the way the goal check asked for, with one still pending its own
+   named probe** — lens: Verify state, not the account of it.
+   - Eight of nine open assumptions are settled serving the why (hash key not timestamp, reset-before-
+     load, one run per key, mission-file start type, Mac terminal console, status-notice gating,
+     readings dir outside git, image-crew-knowledge boundary written down).
+   - The ninth — "which file is the mission" — is correctly left open and named: the plan's Risks
+     section states "Stage 0's answers (U1's final form, file preference) — probe, not assumption,"
+     and U1's text keeps option B as the explicit fallback if Stage 0 falsifies the temp-copy-matches-
+     original assumption. This is the plan tracking its own open question, not silence.
+
+### Questions for the user
+
+- None new. Q1–Q11 from the goal check are each answered in the plan's decision table and traced
+  above; the one item worth a look before Stage 6 ships is Finding 1's measurement (not a decision —
+  a data point the plan already commits to taking).
