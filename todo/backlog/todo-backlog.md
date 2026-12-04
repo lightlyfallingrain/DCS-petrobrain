@@ -95,7 +95,7 @@ than normalised.
 - [[X-B42]] — Launcher: show a service running on the other machine as "connected" `[>]`
 - [[X-B43]] — One shared non-finite guard at every number parsed from JSON or Lua (after BL-B144)
 - [[X-B44]] — Test fakes must keep up with the real client's methods (after BL-B144)
-- [[X-B45]] — Fifty documents are permanently out of the knowledge graph (in progress: local-model night job built 2026-12-02, first run pending)
+- [[X-B45]] — Fifty documents are permanently out of the knowledge graph (done 2026-12-04: night job extracted all 50, merged into the graph)
 - [[X-B46]] — Anthropic's safety filter stops ordinary work on this project (8 stops recorded)
 
 ## One entry carries two checkbox blocks
