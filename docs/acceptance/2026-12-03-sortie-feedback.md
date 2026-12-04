@@ -358,3 +358,12 @@ check of the backstop at 0.4 /s should be a stated go/no-go before Stage 1 (main
 
 > 1 - use 0.2/s as starting value, test flight shows how it works. As engine RPM spools up, faster rate is allowed.
 > 2 - everything free to use 0.4/s, but only us what is needed, not all changes need max rate
+
+## Prevent, do not recover, verbatim (2026-12-04)
+
+Said after the plan check's finding that the control-left backstop (built at 0.8 /s for the sortie 15 nose-up) now
+lowers at the 0.4 /s pace, and the main loop's amendment 2b making a toy test of that backstop a go/no-go before
+Stage 1.
+
+> The abnormal case - instead of planning options for recovery, let's plan how not to end up in abnormal case. Recovery
+> from abnormal situations is out of scope.
