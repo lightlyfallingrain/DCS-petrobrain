@@ -1131,24 +1131,31 @@ M.PROFILES["Mi-24P"] = {
     pedal_truly_pinned_margin_frac = 0.02,
 
     -- ---- BL-B154, the one law (`plans/flight-law-one-law/plan.md`,
-    -- section 5, "New constants"). Read only by the estimator's added
-    -- signals (`flight_signals.lua`) and the law selection at a take;
-    -- today's law reads none of it. Stage 0 holds only what Stage 0
-    -- builds; Stage 1 adds the law's own values here. Each would want the
-    -- X-T26 tuning mechanism if this subproject grew one.
+    -- section 5, "New constants", with the values of 1.13 in force).
+    -- Read by the estimator's added signals (`flight_signals.lua`), the
+    -- law selection at a take and the one law (`flight_law_one.lua`);
+    -- today's law reads none of it. The one law also reads existing
+    -- fields above where the plan says "existing" (the generator's caps,
+    -- `k_*_error`, `omega_*`, the routine rates and floor, the ball and
+    -- yaw-damping pedal gains). Each would want the X-T26 tuning
+    -- mechanism if this subproject grew one.
     one_law = {
         -- Steps in the common box filter (plan 1.1: angular acceleration,
         -- lift-row acceleration, control positions, angle of attack, rotor
-        -- and engine RPM). Source: measured noise. Range 2 to 6.
+        -- and engine RPM): 0.115 s at the measured 0.038 s law step (1.13).
+        -- Source: measured noise. Range 2 to 6.
         filter_n = 3,
         -- Control-to-acceleration lag, in estimator steps: each filtered
         -- control position is taken this many steps back, so it describes
         -- the same instant as the acceleration it is compared with (plan
-        -- 1.1, "filtered alike"). Source: measured lag scan, best fit at 2
-        -- for pitch, 0 for roll and yaw; 1 for lift is a first cut. Stage 0
-        -- confirms. Range 0 to 4.
-        lag_steps = { pitch = 2, roll = 0, collective = 1, pedals = 0 },
-        -- Steps in the load factor's box (plan 1.1: 7 steps, 0.23 s).
+        -- 1.1, "filtered alike"). Measured in Stage 0 (1.13): cockpit to
+        -- acceleration 0.055 to 0.10 s for the stick (2 steps of 0.038 s),
+        -- 0.01 to 0.065 s for lift (1), 0.06 to 0.095 s for the roll stick
+        -- (2, a first cut). Pedals 0 (not solved at speed before Stage 7).
+        -- Range 0 to 4.
+        lag_steps = { pitch = 2, roll = 2, collective = 1, pedals = 0 },
+        -- Steps in the load factor's box: 0.27 s at the measured 0.038 s
+        -- law step (plan 1.1, 1.13).
         load_box_n = 7,
         -- The rotor RPM's rate is its change over this window, after the
         -- box (plan 1.11, amendment 2: 0.4 s, 12 steps). First cut. Range
@@ -1158,8 +1165,224 @@ M.PROFILES["Mi-24P"] = {
         -- (hand-flown 0.1th to 99.9th percentile, -4.5 to +5.7). Fixed.
         rpm_rate_bound_pct_s = 5.0,
         -- Below this IAS at a take today's law flies even with the one-law
-        -- flag file present (user, U66/A4), until Stage 7 removes it.
+        -- flag file present (user, U66/A4), until Stage 7 removes it. It is
+        -- also the lowest speed goal the one law flies (U66: "speed" below
+        -- 100 on the new law is flown as 100).
         min_take_ias_kmh = 100.0,
+
+        -- ---- Stage 1: the law (plan section 1, values of 1.13). A
+        -- control's "/s" is cockpit units per second on its -1..+1 scale.
+
+        -- Longest step time counted in a pace: a pace is a rate, and the
+        -- movement allowed in a step is the rate times the step's own time,
+        -- taken as at most this (1.13). First cut: the 95th percentile step
+        -- is 0.040 s, the longest met 0.202 s. Range 0.04 to 0.1 s.
+        step_dt_max_s = 0.05,
+
+        -- Effect matrix (1.7, amendment 1; 1.13: checked on written steps,
+        -- 0.78 to 1.24 of the stick cell, 0.69 to 1.06 of the roll cell).
+        -- Stick to nose: k_V * (a_p + b_p * load), deg/s^2 per 1.0 (hand-
+        -- flown fit, b_p +-5). Each +-30 %.
+        a_p = 29.0,
+        b_p = 30.0,
+        -- Roll stick to bank: a_r + b_r * load, deg/s^2 per 1.0 (b_r +-20).
+        a_r = 60.0,
+        b_r = 92.0,
+        -- The fall of the stick's effect with speed (the stub wings carrying
+        -- load, inferred), km/h -> factor, held at the ends.
+        k_v_table = { { 50.0, 1.07 }, { 100.0, 1.05 }, { 150.0, 1.02 },
+            { 200.0, 0.99 }, { 250.0, 0.92 }, { 275.0, 0.89 } },
+        -- The load enters a cell bounded to this range, g: the range the fit
+        -- covers (1.7). Fixed.
+        load_min_g = 0.5,
+        load_max_g = 2.0,
+        -- Cross cells, deg/s^2 per 1.0 (measured only, 1.7): roll stick to
+        -- nose, stick to bank, left pedal to bank (left pedal rolls right;
+        -- Stage 0 measured -40 and -33 for right pedal).
+        pitch_from_roll_stick = -4.0,
+        roll_from_stick = -20.0,
+        roll_from_pedal_left = 45.0,
+        -- Stick aft to upward acceleration, m/s^2 per 1.0 per km/h: turning
+        -- the nose turns the speed vector (0.9 at 50 to 2.9 at 250, 1.7).
+        lift_from_stick_per_kmh = 0.012,
+        -- Collective to upward acceleration, m/s^2 per 1.0 in level flight,
+        -- times cos(bank) * cos(nose), the product not under
+        -- `lift_cos_min` (1.13: 6.2 to 7.0 level, 4.5 to 4.6 in a 43.6 deg
+        -- bank). First cut inside +-30 %; range 5.0 to 8.0, floor fixed.
+        lift_cell = 6.5,
+        lift_cos_min = 0.5,
+        -- Gain per solved row (1.7): pitch, roll, lift. First cut; the toy
+        -- window is 0.7 to 1.5 of the true effect. Range 0.3 to 1.5.
+        w_pitch = 1.0,
+        w_roll = 0.7,
+        w_lift = 0.5,
+
+        -- Wanted turning (1.6): attitude to wanted rate (/s) and rate to
+        -- wanted angular acceleration (/s). First cuts; ranges 0.5 to 2 and
+        -- 2 to 6.
+        k_att = 1.0,
+        k_rate = 4.0,
+        -- The nose is never asked to move faster than this, deg/s (user,
+        -- U68: "6 deg/s - OK"; range 4 to 10), and the asked rate changes by
+        -- at most `nose_accel_max_deg_s2` (measured: his nose changes peaking
+        -- at 4 to 8 deg/s; range 5 to 15).
+        nose_rate_max_deg_s = 6.0,
+        nose_accel_max_deg_s2 = 8.0,
+        -- The bank: at most 20 deg/s (U64, accepted; range 10 to 40),
+        -- changing by at most 25 deg/s^2 (measured lower quartile 24.3 of
+        -- his bank changes peaking at 12 to 25 deg/s; range 15 to 50).
+        roll_rate_max_deg_s = 20.0,
+        roll_accel_max_deg_s2 = 25.0,
+        -- Bound on the correction asked of the nose and the bank, deg/s^2
+        -- (first cuts from his 90th percentiles; ranges 10 to 40, 30 to
+        -- 100). Larger than the asked bounds on purpose: an unasked nose
+        -- rate of 18 deg/s is met with up to 20 deg/s^2.
+        corr_max_pitch_deg_s2 = 20.0,
+        corr_max_roll_deg_s2 = 60.0,
+        -- Nose limits, ordinary flight and break (user, U64: "Nose between
+        -- +-20 deg"). Today's law keeps its own +-15.
+        nose_min_deg = -20.0,
+        nose_max_deg = 20.0,
+        -- The load the direction lines divide by is floored here, g
+        -- (existing H14, `TILT_FF_MIN_UP_G` in `flight_control.lua`).
+        tilt_floor_g = 0.7,
+
+        -- The generator (1.2, 1.11, 1.12). Jerk of the height reference,
+        -- m/s^3: the lift cell x 0.2 /s, so a routine height change alone
+        -- moves the collective at about 0.2 /s under the 0.4 /s top (1.12;
+        -- kept at 1.1 by 1.13). Range 0.6 to 2.2.
+        jerk_height_mps3 = 1.1,
+        -- The speed reference's change of acceleration, m/s^3: g x the nose
+        -- rate (9.81 x 6 deg/s, 1.11). Its own change, m/s^4, g x the nose
+        -- rate's change (9.81 x 8 deg/s^2): the plan names no value for it;
+        -- derived the same way (implementation-stage1.md).
+        jerk_speed_mps3 = 1.0,
+        snap_speed_mps4 = 1.37,
+        -- Sideways jerk of the turn reference, m/s^3: g x the bank rate
+        -- (9.81 x 20 deg/s, 1.11); divided by the speed for the heading.
+        jerk_turn_mps3 = 3.4,
+        -- How far a reference may run ahead of what is measured before it
+        -- waits (1.2): speed m/s, height rate m/s (existing
+        -- `w_ref_lead_max_mps`), heading deg. First cuts.
+        lead_speed_mps = 3.0,
+        lead_height_rate_mps = 2.0,
+        lead_heading_deg = 5.0,
+        -- Pace of asked changes (1.2): clamp(left / left_pace, pace_min, 1),
+        -- falling at most `pace_fall_per_s` and recovering at most
+        -- `pace_recover_per_s`. First cuts; ranges 0.1 to 1, 0.4 to 0.8, 1
+        -- to 5 and 0.1 to 2 per second. `left_pace` 0 switches it off.
+        pace_min = 0.3,
+        left_pace = 0.6,
+        pace_fall_per_s = 2.0,
+        pace_recover_per_s = 0.5,
+        -- Sharing when lift is short (1.4): a held value gives within this
+        -- share of its goal (user, 2026-11-30 and 12-04: 10 %); a slack
+        -- value moves at most `slack_rate_per_s` (first cut, 1 to 5).
+        deviation_frac = 0.10,
+        slack_rate_per_s = 2.0,
+
+        -- Control left (1.8): the stop time, and the line on the collective
+        -- clamp(k_left * (left - left_zero), -c_pace, +c_pace): the full pace
+        -- with 0.6 or more left, no rise at 0.4, the full pace down at 0.2.
+        -- Replayed over eight sorties; ranges 0.5 to 1.0 s, 0.3 to 0.5,
+        -- 1.33 to 4.0 /s. `k_left` 0 switches the line off.
+        t_stop_s = 0.7,
+        left_zero = 0.4,
+        k_left = 2.0,
+        -- Row weights at a stop are 1 / max(left, this) (first cut: a
+        -- divisor needs a floor; range 0.05 to 0.2).
+        left_weight_floor = 0.1,
+
+        -- The collective's pace both ways, /s (user: "5s is better"; range
+        -- 0.2 to 0.6); the stick and roll stick move at most 1.5 /s and the
+        -- pedals 0.8 /s (the pilot's 99.9th percentiles; ranges 1.0 to 2.0
+        -- and 0.5 to 1.0).
+        c_pace = 0.4,
+        stick_rate_max = 1.5,
+        pedal_rate_max = 0.8,
+        -- Rotor RPM line (1.11, 1.12): clamp(k_rpm * (rpm 1 s ahead -
+        -- rpm_zero), -c_pace, +c_pace): full pace with the RPM 1 s ahead at
+        -- 89 % or more, no rise at 88 %, down at the full pace at 87 %.
+        -- `rpm_zero_pct` is today's `rotor_rpm_warning_pct` (88 %, the
+        -- documented minimum). Ranges 0.2 to 0.8 /s per %, 0.5 to 1.0 s.
+        k_rpm = 0.4,
+        rpm_zero_pct = 88.0,
+        t_rpm_s = 1.0,
+        -- Engine factor on the rotor line's raise side (U70, 1.12; f_max 2
+        -- confirmed at 78 % engine RPM in Stage 0, 1.13): 1 at `eng_ref_pct`
+        -- and above, `f_max` at eng_ref - eng_span * (f_max - 1) and below.
+        -- The lower engine's RPM is bounded to 60..100 % first. Ranges 84 to
+        -- 90 %, 1.5 to 5 %, 2 to 3.
+        eng_ref_pct = 86.0,
+        eng_span_pct = 2.5,
+        f_max = 2.0,
+        eng_min_pct = 60.0,
+        eng_max_pct = 100.0,
+        -- Blade stall line (section 3, 1.12): clamp(k_stall * (V_stall_line
+        -- - IAS), -c_pace, +c_pace), V_stall_line the limit speed less
+        -- `retreating_blade_stall_margin_kmh` (315 km/h). First cut, not
+        -- replayable; range 0.01 to 0.04 /s per km/h.
+        k_stall = 0.02,
+        -- Horizon of a closing line in "lift available" (1.11), s. First
+        -- cut, range 0.5 to 2.
+        t_av_s = 1.0,
+
+        -- What a collective movement is expected to do (1.7a, 1.13). Forward
+        -- stick per 1.0 of raise from level, by km/h (reference flights;
+        -- 275 km/h measured in Stage 0), held at the ends.
+        rho_s_table = { { 50.0, 0.09 }, { 100.0, 0.10 }, { 150.0, 0.16 },
+            { 200.0, 0.22 }, { 250.0, 0.29 }, { 275.0, 0.37 } },
+        -- Right pedal per 1.0 of raise, by km/h (the pilot's own ratios).
+        rho_d_table = { { 50.0, 0.37 }, { 100.0, 0.21 }, { 150.0, 0.28 },
+            { 200.0, 0.24 }, { 250.0, 0.23 } },
+        -- Angle of attack in level flight, deg, by km/h (150 and up measured
+        -- in both Stage 0 flights; it belongs to that load-out).
+        alpha_level_table = { { 50.0, -5.0 }, { 100.0, -3.0 }, { 150.0, -0.7 },
+            { 200.0, -2.3 }, { 250.0, -4.5 }, { 275.0, -6.9 } },
+        -- State factor f = clamp(1 + (alpha_level - alpha_h) / alpha_span,
+        -- f_state_min, f_state_max) (1.13, first cuts; ranges 3 to 8 deg,
+        -- top 1 to 2).
+        alpha_span_deg = 4.5,
+        f_state_min = -0.5,
+        f_state_max = 1.5,
+        -- The angle of attack enters bounded to +-15 deg, and the lift
+        -- change still on its way moves it by at most +-6 deg (1.7a).
+        alpha_bound_deg = 15.0,
+        alpha_h_bound_deg = 6.0,
+        -- A lowering's share of a raise's expected stick (a measured
+        -- asymmetry, no physics behind it); the lag of the expected stick
+        -- behind the collective, s (supported in flight 2); the look-ahead
+        -- of the lift change, s. Ranges 0 to 1, 0 to 0.5 s, 0.5 to 2 s.
+        d_down = 0.35,
+        tau_c_s = 0.25,
+        t_h_s = 1.0,
+        -- The expected stick and pedal are each at most this share of the
+        -- collective's movement (the existing range of the counter tables).
+        expect_share = 0.5,
+        -- Written command to cockpit for the stick, s (Stage 0 table 2:
+        -- 0.08 to 0.09 s). The expected stick is kept on top of the cockpit
+        -- reading until the cockpit can show it: this, plus the stick's lag
+        -- steps and half the box (implementation-stage1.md).
+        stick_cockpit_lag_s = 0.09,
+        -- Left pedal per km/h of speed reference change: 0.0018 at 100 km/h
+        -- and below to 0.0004 at 200 and above (measured trim pedal by
+        -- speed, 1.7a); bounded with the collective's share plus
+        -- `k_dv_bound_per_kmh` per km/h. Range 0 to 0.003.
+        k_dv_table = { { 100.0, 0.0018 }, { 200.0, 0.0004 } },
+        k_dv_bound_per_kmh = 0.002,
+
+        -- Hand-back (section 3, U71, U73): any one of these hands back at
+        -- once with the existing urgent line; no recovery is attempted. Nose
+        -- beyond +-30 deg, bank beyond 60 deg, under 40 km/h and sinking
+        -- faster than 6 m/s, each for one step; a yaw rate beyond 40 deg/s
+        -- either way for 2.0 s without a break (first cuts; ranges 30 to
+        -- 60 deg/s and 1 to 3 s).
+        handback_nose_deg = 30.0,
+        handback_bank_deg = 60.0,
+        handback_vrs_ias_kmh = 40.0,
+        handback_vrs_sink_mps = 6.0,
+        handback_yaw_rate_deg_s = 40.0,
+        handback_yaw_rate_s = 2.0,
     },
 }
 

@@ -327,7 +327,10 @@ core.init(EXPORT_SCRIPT_VERSION)
 -- law-one-law/plan.md`) are only ever called by `flight_control`, which
 -- checks each global for nil, so a failed load costs that module alone;
 -- `flight_step_aid` reads its one-shot flag file as it loads. Neither
--- needs a local here: nothing in this file calls them.
+-- needs a local here: nothing in this file calls them. `flight_law_one`
+-- (Stage 1) is the same: reached only through `flight_control`'s seam,
+-- which flies it only with the one-law flag file and checks it has all
+-- three functions, so a failed load leaves today's law flying.
 local telemetry = load_module("telemetry")
 local petrovich = load_module("petrovich")
 local sight = load_module("sight")
@@ -336,6 +339,7 @@ local ai_pilot_wheel = load_module("ai_pilot_wheel")
 local flight_profile = load_module("flight_profile")
 load_module("flight_signals")
 load_module("flight_step_aid")
+load_module("flight_law_one")
 -- Testing aid (`debug_api.lua`, 2026-12-04): before `flight_control`,
 -- which reads `debug_api.ENABLED` at its own load; before `commands`,
 -- which registers its two ops.

@@ -4352,12 +4352,14 @@ local function read_measured()
     local v_t_mps = safe_call(LoGetTrueAirSpeed)
     if not law_is_finite(v_t_mps) then v_t_mps = ias_mps end
     local w_mps = safe_call(LoGetVerticalVelocity)
-    if not law_is_finite(w_mps) then w_mps = 0.0 end
+    local w_valid = law_is_finite(w_mps)
+    if not w_valid then w_mps = 0.0 end
     local agl = safe_call(LoGetAltitudeAboveGroundLevel)
     local radar_dist, radar_valid = safe_call(LoGetRadarAltimeter)
     local h_m = agl
     if radar_valid and law_is_finite(radar_dist) then h_m = radar_dist end
-    if not law_is_finite(h_m) then h_m = 0.0 end
+    local h_valid = law_is_finite(h_m)
+    if not h_valid then h_m = 0.0 end
     -- M3 (`plans/flight-lift-vector/plan.md`, section E): `asl_valid`
     -- tells the law whether `asl_m` is a genuine ASL read this frame or
     -- the AGL fallback below -- the look-ahead needs the real datum
@@ -4423,6 +4425,15 @@ local function read_measured()
         -- instead, the same way every other config-derived fact this
         -- loop needs reaches the law.
         collective_enabled = FC_AXES_ENABLED.collective,
+        -- BL-B154 (`plans/flight-law-one-law/plan.md`, 1.1): which of the
+        -- fail-soft zeros above were real reads. Today's law reads none of
+        -- these; the one law treats a `false` as a missing signal.
+        pitch_valid = law_is_finite(pitch_rad),
+        w_valid = w_valid,
+        h_valid = h_valid,
+        p_valid = type(ang) == "table" and law_is_finite(ang.x),
+        q_valid = type(ang) == "table" and law_is_finite(ang.z),
+        r_valid = type(ang) == "table" and law_is_finite(ang.y),
     }
 end
 
@@ -5088,7 +5099,7 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         sa_phase, sa_axis, sa_off = flight_step_aid.trace_fields()
     end
     local ang_ok = raw.ang_ok == true
-    return line .. " " .. string.format(
+    line = line .. " " .. string.format(
         "law=%s fdt=%s nfr=%s m_ias=%s m_tas=%s m_agl=%s m_alt=%s psi=%s pb=%s qb=%s rb=%s "
         .. "ck_p=%s ck_r=%s ck_c=%s ck_y=%s "
         .. "qd=%s pd=%s rd=%s au_lift=%s n_hat=%s aoa_hat=%s "
@@ -5105,6 +5116,17 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         num(ctl.pitch), num(ctl.roll), num(ctl.collective), num(ctl.pedals),
         num(sig.rpm), num(sig.rpm_rate), num(sig.eng),
         tostring(sa_phase), tostring(sa_axis), tostring(sa_off))
+    -- BL-B154 Stage 1, appended at the END while the one law flies: its own
+    -- fields (`flight_law_one.trace_fields`).
+    if fc_law_kind == "one" and law ~= nil and flight_law_one ~= nil
+        and type(flight_law_one.trace_fields) == "function"
+    then
+        local ok, fields = pcall(flight_law_one.trace_fields, law)
+        if ok and type(fields) == "string" then
+            line = line .. " " .. fields
+        end
+    end
+    return line
 end
 
 -- Runs one estimator step (plan, section A). `raw` is `read_estimator_
@@ -5843,6 +5865,9 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         measured.v_g = fc_est.v_g
         measured.v_g_f = fc_est.v_g_f
         measured.v_g_r = fc_est.v_g_r
+        -- BL-B154: the estimator's added signals (`flight_signals.lua`),
+        -- read only by the one law.
+        measured.sig = fc_est.sig
     end
     -- Low-speed yaw authority amendment, section A -- `fc_pedal_
     -- ceiling`/`fc_write_bias.pedals`'s own merge into `measured`, the
@@ -6072,6 +6097,12 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         fc_law = law_call(law_update, "update", fc_law, law_dt, measured, fc_limits, flight_profile.ACTIVE)
         fc_law_last_update_t = t
         fc_debug_law_update_count = fc_debug_law_update_count + 1
+        -- BL-B154 (plan section 3, U71, U73): the one law's hand-back, in
+        -- the same step, through the existing release and its urgent line.
+        if fc_law_kind == "one" and fc_law.handback_reason ~= nil then
+            release_take(fc_law.handback_reason)
+            return
+        end
         -- BL-16 Stage 3 (section 1, "Heading reference" / Co-moving
         -- table) -- the roll-out settle (turn -> heading) and the break
         -- settle (the rate override clearing) each write the settled

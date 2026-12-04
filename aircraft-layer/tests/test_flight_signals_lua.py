@@ -127,14 +127,18 @@ print(show(sig.q_dot), show(sig.p_dot))
 
 def test_control_positions_are_shifted_by_their_own_lag() -> None:
     """A step of every control at the same instant shows in roll (lag 0) two steps before pitch
-    (lag 2), and in the collective (lag 1) one step before pitch."""
+    (lag 2), and in the collective (lag 1) one step before pitch. The lags are set here, not
+    read from the profile, whose roll lag Stage 1 moved from 0 to 2 (plan 1.13)."""
     out = _run(
         _RAW
         + """
+local cfg = {}
+for k, v in pairs(CFG) do cfg[k] = v end
+cfg.lag_steps = { pitch = 2, roll = 0, collective = 1, pedals = 0 }
 local sig = S.new()
 for i = 0, 9 do
     local v = (i >= 5) and 1.0 or 0.0
-    S.sample(sig, i * DT, raw_at({ ctl_pitch = v, ctl_roll = v, ctl_collective = v }), CFG)
+    S.sample(sig, i * DT, raw_at({ ctl_pitch = v, ctl_roll = v, ctl_collective = v }), cfg)
     print(show(sig.ctl.pitch), show(sig.ctl.roll), show(sig.ctl.collective))
 end
 """
