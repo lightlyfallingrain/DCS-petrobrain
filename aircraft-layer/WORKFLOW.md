@@ -9,8 +9,8 @@ long-running process on the Windows box, polled live over LAN. See
 
 Copy `aircraft-layer/dcs-export/Export.lua` to `Saved Games\DCS\Scripts\Export.lua`, **and** the
 whole `aircraft-layer/dcs-export/Petrobrain\` folder to `Saved Games\DCS\Scripts\Petrobrain\` —
-`Export.lua` is now a loader (`AC-B12`, `plans/ac-b12-export-modules/plan.md`) that `dofile`s eight
-module files out of that folder; copying the loader alone leaves every feed silently absent.
+`Export.lua` is now a loader (`AC-B12`, `plans/ac-b12-export-modules/plan.md`) that `dofile`s every
+module file in that folder; copying the loader alone leaves every feed silently absent.
 Canonical source for both lives in this repo; never edit either deployed copy in place — same
 convention as `world-model/tools/wsl/` -> `win-mac-sync/run-wsl/`. A synced copy of both is kept at
 `win-mac-sync/to-windows/aircraft-layer/` (`Export.lua` and its own `Petrobrain/` subfolder) for
@@ -209,6 +209,26 @@ Add `--debug` for per-line DEBUG logging (received/parsed telemetry), or
 `--dump-interval N` to change how often the latest sample prints to stdout
 (default 1s; this stdout dump is separate from the LAN API and useful for
 watching the pipeline without a separate HTTP client).
+
+## Debug API (testing aid, off by default)
+
+User direction 2026-12-04: a debugging and testing API, on only when asked for, so a mission
+the user started can be driven and read from the Mac. Three switches, all off by default:
+
+- **Windows, DCS side:** create `Saved Games\DCS\Scripts\aircraft_layer_debug_api.flag` (empty)
+  **before starting the mission**. It stays on while the file exists. It forwards the flight
+  trace to the collector and accepts the `debug_pulse`/`debug_profile` ops
+  (`dcs-export/Petrobrain/debug_api.lua`).
+- **Windows, collector:** `run-aircraft-layer.sh --debug-api` adds `GET /debug/trace`,
+  `GET /debug/acks`, `POST /debug/pulse`, `POST /debug/profile` (`src/api/debug_routes.py`).
+- **Mac:** `run-body-layer.sh --debug-api` (state, said lines) and audio-adapter `--debug-api`
+  (`POST /debug/say`, typed text through the voice command path).
+
+Test flights are flown with `body-layer/tools/flight_test.py` (guards, markers, recording to the
+root's `docs/acceptance/logs-<date>/<session>/`), following the `debug-flight` skill;
+`body-layer/tools/dbg.py` is the raw one-call tool under it (its docstring lists the commands). A control pulse
+acts only while Petrovich has the controls, from mission time 1 s; a law setting changed with
+`set` lasts until `reset` or the end of the mission. A hold hands its control back to the law over 1 s (`release_s`).
 
 ## Firewall (Windows box, one-time)
 

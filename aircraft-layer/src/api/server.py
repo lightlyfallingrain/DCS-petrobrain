@@ -356,6 +356,7 @@ from types import TracebackType
 from typing import Any, Self
 from urllib.parse import urlparse
 
+from api import debug_routes
 from collector.arg_read_broker import (
     ArgReadBroker,
     ArgReadBrokerBusy,
@@ -385,6 +386,7 @@ from collector.command_sender import (
     LookDirectionSender,
     SearchMode,
 )
+from collector.debug_buffer import DebugBuffer
 from collector.firing_receiver import EmitterTracker
 from schema import MAX_WATCHED_ARG_NUMBER, MAX_WATCHED_ARGS
 from schema.line_of_sight import MAX_PROBE_POINTS, MAX_TERRAIN_POINTS
@@ -883,10 +885,17 @@ def _make_handler(
     ai_pilot_wheel_cache: AiPilotWheelCache,
     flight_control_cache: FlightControlCache,
     flight_desired_cache: FlightDesiredCache,
+    debug_buffer: DebugBuffer | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     class TelemetryRequestHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            path = urlparse(self.path).path
+            parsed = urlparse(self.path)
+            path = parsed.path
+            if debug_buffer is not None and path.startswith("/debug/"):
+                self._respond_json(
+                    *debug_routes.handle_get(path, parsed.query, debug_buffer)
+                )
+                return
             if path == _TELEMETRY_LATEST_PATH:
                 self._respond_json(200, _handle_telemetry_latest(cache))
                 return
@@ -958,6 +967,18 @@ def _make_handler(
 
         def do_POST(self) -> None:
             path = urlparse(self.path).path
+            if debug_buffer is not None and path.startswith("/debug/"):
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                raw_body = self.rfile.read(length) if length > 0 else b""
+                try:
+                    data = json.loads(raw_body.decode("utf-8"))
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    self._respond_json(400, {"error": "body must be valid JSON"})
+                    return
+                self._respond_json(
+                    *debug_routes.handle_post(path, data, command_sender)
+                )
+                return
             if path == _COMMAND_PETROVICH_SEARCH_PATH:
                 self._handle_command_petrovich_search()
                 return
@@ -2217,6 +2238,7 @@ class TelemetryAPIServer:
         ai_pilot_wheel_cache: AiPilotWheelCache | None = None,
         flight_control_cache: FlightControlCache | None = None,
         flight_desired_cache: FlightDesiredCache | None = None,
+        debug_buffer: DebugBuffer | None = None,
     ) -> None:
         # `world_objects_cache`/`petrovich_indication_cache`/
         # `petrovich_wheel_cache`/`unit_velocity_cache`/
@@ -2294,6 +2316,9 @@ class TelemetryAPIServer:
         # `/query/read_args` answers `503` rather than crashing when it
         # isn't configured.
         self._arg_read_broker = arg_read_broker
+        # Testing aid (`api.debug_routes`): `None` unless `--debug-api`,
+        # and then every `/debug/*` path is an ordinary 404.
+        self._debug_buffer = debug_buffer
         # `EmitterTracker` defaults to a fresh, never-fed instance -- same
         # "unconfigured answers the empty/default state, never crashes"
         # posture as every other optional cache above, just with no
@@ -2353,6 +2378,7 @@ class TelemetryAPIServer:
                 self._ai_pilot_wheel_cache,
                 self._flight_control_cache,
                 self._flight_desired_cache,
+                self._debug_buffer,
             ),
         )
         logger.info("telemetry API listening on %s:%d", self._host, self.port)

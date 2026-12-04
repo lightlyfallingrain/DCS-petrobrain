@@ -125,6 +125,7 @@ from collector.command_sender import (
     CommandSender,
     LookDirectionSender,
 )
+from collector.debug_buffer import DebugBuffer
 from collector.firing_receiver import DEFAULT_HOST as FIRING_DEFAULT_HOST
 from collector.firing_receiver import DEFAULT_PORT as FIRING_DEFAULT_PORT
 from collector.firing_receiver import EmitterTracker, FiringEventsReceiver
@@ -229,6 +230,14 @@ def main() -> None:
         type=float,
         default=1.0,
         help="seconds between stdout dumps of the latest sample",
+    )
+    parser.add_argument(
+        "--debug-api",
+        action="store_true",
+        help=(
+            "testing aid: serve /debug/trace, /debug/acks, /debug/pulse and "
+            "/debug/profile (Export.lua needs Scripts\\aircraft_layer_debug_api.flag)"
+        ),
     )
     parser.add_argument(
         "--debug",
@@ -338,6 +347,11 @@ def main() -> None:
     # same way).
     flight_desired_cache = FlightDesiredCache()
 
+    debug_buffer = DebugBuffer() if args.debug_api else None
+    if debug_buffer is not None:
+        logger.info(
+            "debug API on: /debug/trace, /debug/acks, /debug/pulse, /debug/profile"
+        )
     collector = CollectorServer(
         cache,
         world_objects_cache,
@@ -352,6 +366,7 @@ def main() -> None:
         ai_pilot_wheel_cache=ai_pilot_wheel_cache,
         flight_control_cache=flight_control_cache,
         flight_desired_cache=flight_desired_cache,
+        debug_buffer=debug_buffer,
         host=args.host,
         port=args.port,
     )
@@ -382,6 +397,7 @@ def main() -> None:
         ai_pilot_wheel_cache=ai_pilot_wheel_cache,
         flight_control_cache=flight_control_cache,
         flight_desired_cache=flight_desired_cache,
+        debug_buffer=debug_buffer,
     )
     api.open()
     api_thread = threading.Thread(target=api.serve_forever, daemon=True)

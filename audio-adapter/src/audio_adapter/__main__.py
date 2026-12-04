@@ -131,6 +131,14 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--debug-api",
+        action="store_true",
+        help=(
+            'testing aid: POST /debug/say {"text"} puts typed text through '
+            "the command matcher onto the transcript queue, as if spoken"
+        ),
+    )
+    parser.add_argument(
         "--debug",
         action="store_true",
         help="log every request at DEBUG level",
@@ -219,6 +227,7 @@ def main() -> None:
         stt_engine=stt_engine,
         latency_log=latency_log,
         rule_registry=rule_registry,
+        debug_api=args.debug_api,
     )
     server.open()
     logger.info(

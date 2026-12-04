@@ -1,0 +1,715 @@
+#!/usr/bin/env python3
+"""`flight_test` -- fly debug/test flights through the debug API, with guards,
+markers and recording (testing aid; DCS World video game add-on, nothing here
+controls real hardware). The `debug-flight` skill (`.claude/skills/
+debug-flight/SKILL.md`) is how to use it; `dbg.py` stays the raw one-call tool.
+
+Written after the BL-B154 Stage 0 flight (2026-12-04), from what went wrong
+there: an inverted collective found mid-flight, the pitch sign checked only
+afterwards, `climb N` stacking relative goals to 1900 m, a start with the
+collective nearly on its stop, no guard while a manoeuvre ran, run times noted
+by hand and a recorder started ad hoc.
+
+    PYTHONPATH=src:../world-model/src .venv/bin/python tools/flight_test.py <cmd>
+
+Session and recording (run `record` in the background first; it saves
+everything to the repo root's `docs/acceptance/logs-<date>/<session>/`):
+    record SESSION          trace.jsonl, acks.jsonl, said.jsonl, state.jsonl
+    status                  one line: who flies, where, how, recorder alive
+    events                  the session's markers with their metrics
+
+Petrovich's normal command path (typed through the voice matcher):
+    take | handback         "you have controls" / "I have controls"
+    goal [--hdg H] [--agl A] [--speed S] [--wait]
+                            absolute goals only; checks the matcher's slots and
+                            his readback; --wait waits until settled there
+
+Manoeuvres (each: a settled start with collective headroom, a guard while it
+runs, a marker with metrics; axes in physical terms):
+    steps [--size 0.05]     +-size, 1 s each, on pitch, roll, pedals, collective
+    move AXIS DELTA [--ramp R] [--hold S] [--back B] [--stick-held] [--to V]
+    spooldown [--eng 82] [--raise 0.4] [--ramp R]
+    release                 hand every hold back to the law now (ramped)
+    settle [--timeout S]
+
+Axes, physical terms (measured 2026-12-04 from block B's +-0.05 steps):
+pitch + = aft stick, nose up; roll + = right; pedals + = right yaw;
+collective + = up, more lift. The written-command domain is the same except
+the collective, which is inverted there (`SIGN.collective = -1`); this tool
+converts, so nothing above ever needs the command domain's sign.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Self
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from dbg import BODY_URL, _adapter, _call, _collector
+
+AXES = ("pitch", "roll", "pedals", "collective")
+STICK = ("pitch", "roll", "pedals")
+#: Guard limits while a manoeuvre runs: U71's abnormal attitude (nose +-30 deg,
+#: bank 60 deg), a sink and a floor. Crossing one releases every hold.
+GUARD_PITCH_DEG = 30.0
+GUARD_BANK_DEG = 60.0
+GUARD_SINK_MPS = 15.0
+GUARD_FLOOR_M = 300.0
+#: A manoeuvre starts only from here: steady, high enough, collective with
+#: room both ways (the lost run started at lift 0.98).
+START_MIN_AGL_M = 400.0
+START_LIFT = (-0.6, 0.75)
+SETTLE_S = 5.0
+POINTER = "body-layer/logs/flight-test-current.txt"
+
+
+class Aborted(Exception):
+    pass
+
+
+def repo_root() -> Path:
+    try:
+        common = subprocess.run(
+            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            check=True,
+            cwd=Path(__file__).resolve().parent,
+        ).stdout.strip()
+        return Path(common).parent
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return Path(__file__).resolve().parents[2]
+
+
+def session_dir(create_name: str | None = None) -> Path:
+    root = repo_root()
+    pointer = root / POINTER
+    if create_name is not None:
+        d = (
+            root
+            / "docs"
+            / "acceptance"
+            / f"logs-{datetime.now().astimezone().date().isoformat()}"
+            / create_name
+        )
+        d.mkdir(parents=True, exist_ok=True)
+        pointer.parent.mkdir(parents=True, exist_ok=True)
+        pointer.write_text(str(d))
+        return d
+    if not pointer.is_file():
+        sys.exit("no session: start `record SESSION` first")
+    return Path(pointer.read_text().strip())
+
+
+def append(path: Path, rows: list[dict[str, Any]]) -> None:
+    if rows:
+        with path.open("a") as f:
+            for row in rows:
+                f.write(json.dumps(row) + "\n")
+
+
+def latest() -> dict[str, Any]:
+    rows = _call(f"{_collector()}/debug/trace?limit=1")["rows"]
+    if not rows:
+        raise Aborted(
+            "no trace rows: is the collector running with --debug-api and the flag file in place?"
+        )
+    row: dict[str, Any] = rows[-1]
+    return row
+
+
+def lift(row: dict[str, Any]) -> float:
+    """Collective in lift terms (+ = up) from what was written, else the
+    cockpit position; NaN when neither is in the trace (the player flying,
+    or a build without the Stage 0 fields)."""
+    for key in ("out_collective", "ck_c"):
+        value = row.get(key)
+        if isinstance(value, (int, float)):
+            return -float(value)
+    return float("nan")
+
+
+def to_command(axis: str, physical: float) -> float:
+    return -physical if axis == "collective" else physical
+
+
+def physical_written(row: dict[str, Any], axis: str) -> float:
+    return to_command(axis, float(row[f"out_{axis}"]))
+
+
+def event(
+    label: str,
+    op: str,
+    params: dict[str, Any],
+    t0: float,
+    t1: float,
+    start: dict[str, Any],
+    result: str,
+) -> dict[str, Any]:
+    ev = {
+        "kind": "event",
+        "label": label,
+        "op": op,
+        "params": params,
+        "t0": t0,
+        "t1": t1,
+        "start": brief(start),
+        "result": result,
+        "wall": time.time(),
+    }
+    append(session_dir() / "events.jsonl", [ev])
+    return ev
+
+
+def brief(row: dict[str, Any]) -> dict[str, Any]:
+    keys = (
+        "t",
+        "ias",
+        "m_agl",
+        "v_u",
+        "pitch",
+        "bank",
+        "thetadot",
+        "rpm",
+        "eng",
+        "mode",
+        "law",
+    )
+    out = {k: row.get(k) for k in keys}
+    out["lift"] = round(lift(row), 3) if row.get("out_collective") is not None else None
+    return out
+
+
+# -- recording ------------------------------------------------------------------
+
+
+def cmd_record(args: argparse.Namespace) -> None:
+    d = session_dir(args.session)
+    print(f"recording to {d}", flush=True)
+    since: float | None = None
+    ack_n = said_n = restarts = 0
+    next_state = 0.0
+    while True:
+        try:
+            q = f"{_collector()}/debug/trace" + (
+                f"?since={since}" if since is not None else ""
+            )
+            body = _call(q)
+            append(d / "trace.jsonl", body["rows"])
+            if body["rows"]:
+                since = body["rows"][-1]["t"]
+            elif body["held"] == 0 or body["mission_restarts_seen"] != restarts:
+                since = None
+            restarts = body["mission_restarts_seen"]
+            acks = _call(f"{_collector()}/debug/acks?since={ack_n}")["acks"]
+            append(d / "acks.jsonl", acks)
+            ack_n = acks[-1]["n"] if acks else ack_n
+            try:
+                said = _call(f"{BODY_URL}/debug/said?since={said_n}")["said"]
+                append(d / "said.jsonl", said)
+                said_n = said[-1]["n"] if said else said_n
+                if time.time() >= next_state:
+                    append(
+                        d / "state.jsonl",
+                        [{"wall": time.time(), **_call(f"{BODY_URL}/debug/state")}],
+                    )
+                    next_state = time.time() + 2.0
+            except SystemExit:
+                pass  # body-layer not up: the trace is still worth keeping
+        except SystemExit as exc:
+            print(f"recorder: {exc}", file=sys.stderr, flush=True)
+        time.sleep(3.0)
+
+
+def cmd_status(_: argparse.Namespace) -> None:
+    r = latest()
+    rec = "no session"
+    pointer = repo_root() / POINTER
+    if pointer.is_file():
+        trace = Path(pointer.read_text().strip()) / "trace.jsonl"
+        age = time.time() - trace.stat().st_mtime if trace.is_file() else None
+        rec = f"recorder {'alive' if age is not None and age < 10 else 'STALE'}"
+        rec += f" ({age:.0f} s)" if age is not None else ""
+    print(
+        f"t={r['t']:.1f} mode={r['mode']} law={r.get('law')} agl={r.get('m_agl') or 0:.0f} m "
+        f"ias={r.get('ias') or 0:.0f} km/h hdg={r.get('psi') or 0:.0f} pitch={r['pitch']:+.1f} "
+        f"bank={r['bank']:+.1f} v_u={r['v_u']:+.1f} lift={lift(r):+.2f} rpm={r.get('rpm')} "
+        f"eng={r.get('eng')} hold={r.get('dbg_hold')} | {rec}"
+    )
+
+
+# -- normal command path ----------------------------------------------------------
+
+
+_ONES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+_TEENS = [
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+]
+_TENS = [
+    "",
+    "",
+    "twenty",
+    "thirty",
+    "forty",
+    "fifty",
+    "sixty",
+    "seventy",
+    "eighty",
+    "ninety",
+]
+
+
+def digits(n: int) -> str:
+    return " ".join(_ONES[int(c)] for c in str(n))
+
+
+def words(n: int) -> str:
+    """Plain English for 1..9999, the form "altitude seven hundred" matched."""
+    parts: list[str] = []
+    if n >= 1000:
+        parts += [_ONES[n // 1000], "thousand"]
+        n %= 1000
+    if n >= 100:
+        parts += [_ONES[n // 100], "hundred"]
+        n %= 100
+    if n >= 20:
+        parts.append(_TENS[n // 10])
+        n %= 10
+        if n:
+            parts.append(_ONES[n])
+    elif n >= 10:
+        parts.append(_TEENS[n - 10])
+    elif n:
+        parts.append(_ONES[n])
+    return " ".join(parts)
+
+
+def said_count() -> int:
+    said = _call(f"{BODY_URL}/debug/said?since=0")["said"]
+    return int(said[-1]["n"]) if said else 0
+
+
+def say(
+    text: str, token: str | None = None, slot: tuple[str, float] | None = None
+) -> list[str]:
+    """Through the voice matcher; checks the token and slot, then returns his
+    readback (new said lines within 4 s)."""
+    n0 = said_count()
+    res = _call(f"{_adapter()}/debug/say", {"text": text})
+    if token is not None and res.get("token") != token:
+        raise Aborted(f"{text!r} matched {res.get('token')!r}, not {token!r}")
+    if slot is not None:
+        got = (res.get("slots") or {}).get(slot[0])
+        if not isinstance(got, (int, float)) or abs(float(got) - slot[1]) > 0.5:
+            raise Aborted(f"{text!r} gave {slot[0]}={got!r}, not {slot[1]}")
+    replies: list[str] = []
+    end = time.time() + 4.0
+    while time.time() < end and not replies:
+        time.sleep(0.5)
+        replies = [
+            s["text"] for s in _call(f"{BODY_URL}/debug/said?since={n0}")["said"]
+        ]
+    print(f"> {text}  ->  {' | '.join(replies) or '(no reply)'}", flush=True)
+    return replies
+
+
+def cmd_take(_: argparse.Namespace) -> None:
+    say("you have controls", "you_have_controls")
+
+
+def cmd_handback(_: argparse.Namespace) -> None:
+    say("I have controls", "i_have_controls")
+
+
+def cmd_goal(args: argparse.Namespace) -> None:
+    if args.hdg is not None:
+        hdg = int(args.hdg) % 360
+        say(
+            f"fly heading {' '.join(_ONES[int(c)] for c in f'{hdg:03d}')}",
+            "turn_heading",
+            ("heading_deg", float(hdg)),
+        )
+    if args.agl is not None:
+        if not 1 <= args.agl <= 999:
+            raise Aborted(
+                "altitude must be 1..999 m: the matcher does not parse 'one thousand ...'"
+            )
+        say(
+            f"altitude {words(int(args.agl))}",
+            "set_altitude",
+            ("altitude_m", float(int(args.agl))),
+        )
+    if args.speed is not None:
+        say(f"speed {digits(int(args.speed))}", "set_speed")
+    if args.wait:
+        settle(args.timeout, speed=args.speed, agl=args.agl)
+
+
+# -- settle, guard ------------------------------------------------------------------
+
+
+def settle(
+    timeout: float,
+    speed: float | None = None,
+    agl: float | None = None,
+    need_headroom: bool = True,
+) -> dict[str, Any]:
+    end, good_since = time.time() + timeout, None
+    why = "no data"
+    while time.time() < end:
+        r = latest()
+        checks = {
+            "flying": r.get("mode") == "active",
+            "level": abs(r["v_u"]) < 1.0,
+            "nose steady": abs(r["thetadot"]) < 1.0,
+            "high enough": (r.get("m_agl") or 0) >= START_MIN_AGL_M,
+            "speed": speed is None or abs((r.get("ias") or 0) - speed) < 5.0,
+            "height": agl is None
+            or abs((r.get("m_agl") or 0) - agl) < max(15.0, 0.03 * agl),
+            "collective room": not need_headroom
+            or START_LIFT[0] <= lift(r) <= START_LIFT[1],
+        }
+        bad = [k for k, ok in checks.items() if not ok]
+        why = ", ".join(bad)
+        good_since = (good_since or time.time()) if not bad else None
+        if good_since and time.time() - good_since >= SETTLE_S:
+            print(f"settled: {brief(r)}", flush=True)
+            return r
+        time.sleep(0.5)
+    raise Aborted(f"not settled in {timeout:.0f} s: {why}")
+
+
+class Guard:
+    """Polls the trace while a manoeuvre runs; on a limit, hands every hold
+    back to the law and records why."""
+
+    def __init__(self, floor: float, start_ias: float) -> None:
+        self.floor = floor
+        self.min_ias = 60.0 if start_ias > 100.0 else 0.0
+        self.tripped: str | None = None
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def __enter__(self) -> Self:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._stop.set()
+        self._thread.join(timeout=2)
+
+    def check(self) -> None:
+        if self.tripped:
+            raise Aborted(self.tripped)
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                r = latest()
+                why = None
+                if abs(r["pitch"]) > GUARD_PITCH_DEG:
+                    why = f"nose {r['pitch']:+.0f} deg"
+                elif abs(r["bank"]) > GUARD_BANK_DEG:
+                    why = f"bank {r['bank']:+.0f} deg"
+                elif r["v_u"] < -GUARD_SINK_MPS:
+                    why = f"sinking {r['v_u']:.0f} m/s"
+                elif (r.get("m_agl") or 1e9) < self.floor:
+                    why = f"{r['m_agl']:.0f} m AGL"
+                elif (r.get("ias") or 1e9) < self.min_ias:
+                    why = f"{r['ias']:.0f} km/h"
+                if why:
+                    self.tripped = f"guard at t={r['t']:.1f}: {why}"
+                    _call(f"{_collector()}/debug/release", {})
+                    print(
+                        f"!!! {self.tripped} -- holds handed back, sequence stopped",
+                        flush=True,
+                    )
+                    return
+            except (SystemExit, Aborted):
+                pass
+            time.sleep(0.25)
+
+
+def sleep_guarded(guard: Guard, seconds: float) -> None:
+    end = time.time() + seconds
+    while time.time() < end:
+        guard.check()
+        time.sleep(min(0.1, max(0.0, end - time.time())))
+    guard.check()
+
+
+def hold(
+    axis: str,
+    physical: float,
+    hold_s: float,
+    ramp_s: float = 0.0,
+    release_s: float = 1.0,
+    floor: float = GUARD_FLOOR_M,
+) -> None:
+    value = max(-1.0, min(1.0, to_command(axis, physical)))
+    _call(
+        f"{_collector()}/debug/hold",
+        {
+            "axis": axis,
+            "value": value,
+            "hold_s": hold_s,
+            "ramp_s": ramp_s,
+            "release_s": release_s,
+            "min_agl_m": floor,
+        },
+    )
+
+
+def run_marked(
+    label: str,
+    op: str,
+    params: dict[str, Any],
+    body: Any,
+    settle_s: float,
+    speed: float | None,
+) -> None:
+    start = settle(settle_s, speed=speed) if settle_s > 0 else latest()
+    t0 = float(start["t"])
+    result = "ok"
+    try:
+        with Guard(GUARD_FLOOR_M, float(start.get("ias") or 0)) as guard:
+            body(guard, start)
+            sleep_guarded(guard, 2.0)
+    except Aborted as exc:
+        result = f"aborted: {exc}"
+    t1 = float(latest()["t"])
+    event(label, op, params, t0, t1, start, result)
+    print(f"[{label}] t {t0:.1f}-{t1:.1f}: {result}", flush=True)
+    if result != "ok":
+        sys.exit(3)
+
+
+# -- manoeuvres ------------------------------------------------------------------------
+
+
+def cmd_steps(args: argparse.Namespace) -> None:
+    def body(guard: Guard, _start: dict[str, Any]) -> None:
+        for axis in AXES:
+            for sign in (1, -1):
+                off = to_command(axis, sign * args.size)
+                _call(
+                    f"{_collector()}/debug/pulse",
+                    {
+                        "axis": axis,
+                        "offset": off,
+                        "hold_s": 1.0,
+                        "min_agl_m": GUARD_FLOOR_M,
+                    },
+                )
+                sleep_guarded(guard, 5.0)
+
+    run_marked(
+        args.label or f"steps {args.size}",
+        "steps",
+        {"size": args.size},
+        body,
+        args.settle_timeout,
+        None,
+    )
+
+
+def cmd_move(args: argparse.Namespace) -> None:
+    def body(guard: Guard, start: dict[str, Any]) -> None:
+        base = physical_written(start, args.axis)
+        target = args.to if args.to is not None else base + args.delta
+        total = args.ramp + args.hold + args.back + 0.5
+        if args.stick_held:
+            for axis in STICK:
+                if axis != args.axis:
+                    hold(axis, physical_written(start, axis), total + 1.0)
+        hold(args.axis, target, args.ramp + args.hold + 0.3, args.ramp)
+        print(
+            f"{args.axis} {base:+.3f} -> {target:+.3f} over {args.ramp} s, held {args.hold} s, "
+            f"stick {'held' if args.stick_held else 'law'}",
+            flush=True,
+        )
+        sleep_guarded(guard, args.ramp + args.hold)
+        if args.back > 0:
+            hold(args.axis, base, args.back + 0.4, args.back)
+            sleep_guarded(guard, args.back + 0.5)
+
+    params = {
+        k: getattr(args, k)
+        for k in ("axis", "delta", "to", "ramp", "hold", "back", "stick_held")
+    }
+    run_marked(
+        args.label or f"move {args.axis} {args.delta}",
+        "move",
+        params,
+        body,
+        args.settle_timeout,
+        None,
+    )
+
+
+def cmd_spooldown(args: argparse.Namespace) -> None:
+    def body(guard: Guard, start: dict[str, Any]) -> None:
+        base = lift(start)
+        hold("collective", args.low, 40.0, 1.0)
+        t_start = time.time()
+        while True:
+            sleep_guarded(guard, 0.3)
+            r = latest()
+            if (
+                time.time() - t_start >= 10.0 and (r.get("eng") or 100) < args.eng
+            ) or time.time() - t_start > 30:
+                break
+        print(
+            f"spooled down: eng {r.get('eng')} rpm {r.get('rpm')} agl {r.get('m_agl'):.0f}",
+            flush=True,
+        )
+        hold("collective", args.low + args.raise_, args.ramp + 2.3, args.ramp)
+        sleep_guarded(guard, args.ramp + 2.0)
+        hold("collective", base, 2.5, 2.0)
+        sleep_guarded(guard, 2.6)
+
+    params = {"eng": args.eng, "low": args.low, "raise": args.raise_, "ramp": args.ramp}
+    run_marked(
+        args.label or f"spooldown raise {args.raise_} over {args.ramp}",
+        "spooldown",
+        params,
+        body,
+        args.settle_timeout,
+        None,
+    )
+
+
+def cmd_release(_: argparse.Namespace) -> None:
+    print(_call(f"{_collector()}/debug/release", {}))
+
+
+def cmd_settle(args: argparse.Namespace) -> None:
+    settle(
+        args.timeout,
+        speed=args.speed,
+        agl=args.agl,
+        need_headroom=not args.any_collective,
+    )
+
+
+# -- reading back ------------------------------------------------------------------------
+
+
+def metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    def rng(k: str) -> str:
+        v = [r[k] for r in rows if isinstance(r.get(k), (int, float))]
+        return f"{min(v):+.1f}..{max(v):+.1f}" if v else "-"
+
+    return {
+        k: rng(k)
+        for k in ("pitch", "thetadot", "bank", "v_u", "ias", "m_agl", "rpm", "eng")
+    }
+
+
+def cmd_events(_: argparse.Namespace) -> None:
+    d = session_dir()
+    events = (
+        [json.loads(line) for line in (d / "events.jsonl").read_text().splitlines()]
+        if (d / "events.jsonl").is_file()
+        else []
+    )
+    trace = (
+        [json.loads(line) for line in (d / "trace.jsonl").read_text().splitlines()]
+        if (d / "trace.jsonl").is_file()
+        else []
+    )
+    for ev in events:
+        w = [r for r in trace if ev["t0"] - 0.5 <= r["t"] <= ev["t1"] + 1.0]
+        print(f"{ev['t0']:8.1f} {ev['label']:<34} {ev['result']:<10} {metrics(w)}")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("record")
+    s.add_argument("session")
+    sub.add_parser("status")
+    sub.add_parser("events")
+    sub.add_parser("take")
+    sub.add_parser("handback")
+    s = sub.add_parser("goal")
+    s.add_argument("--hdg", type=float)
+    s.add_argument("--agl", type=float)
+    s.add_argument("--speed", type=float)
+    s.add_argument("--wait", action="store_true")
+    s.add_argument("--timeout", type=float, default=120.0)
+    s = sub.add_parser("settle")
+    s.add_argument("--speed", type=float)
+    s.add_argument("--agl", type=float)
+    s.add_argument("--timeout", type=float, default=90.0)
+    s.add_argument("--any-collective", action="store_true")
+    for name in ("steps", "move", "spooldown"):
+        s = sub.add_parser(name)
+        s.add_argument("--label")
+        s.add_argument(
+            "--settle-timeout",
+            type=float,
+            default=90.0,
+            help="0 = start now without the settled check",
+        )
+        if name == "steps":
+            s.add_argument("--size", type=float, default=0.05)
+        elif name == "move":
+            s.add_argument("axis", choices=AXES)
+            s.add_argument("delta", type=float, nargs="?", default=0.0)
+            s.add_argument(
+                "--to", type=float, help="absolute physical value instead of delta"
+            )
+            s.add_argument("--ramp", type=float, default=0.25)
+            s.add_argument("--hold", type=float, default=3.0)
+            s.add_argument("--back", type=float, default=0.25)
+            s.add_argument("--stick-held", action="store_true")
+        else:
+            s.add_argument("--eng", type=float, default=82.0)
+            s.add_argument(
+                "--low", type=float, default=-0.65, help="collective, lift terms"
+            )
+            s.add_argument("--raise", dest="raise_", type=float, default=0.4)
+            s.add_argument("--ramp", type=float, default=4.0)
+    sub.add_parser("release")
+    args = p.parse_args()
+    handlers = {
+        "record": cmd_record,
+        "status": cmd_status,
+        "events": cmd_events,
+        "take": cmd_take,
+        "handback": cmd_handback,
+        "goal": cmd_goal,
+        "settle": cmd_settle,
+        "steps": cmd_steps,
+        "move": cmd_move,
+        "spooldown": cmd_spooldown,
+        "release": cmd_release,
+    }
+    try:
+        handlers[args.cmd](args)
+    except Aborted as exc:
+        print(f"ABORTED: {exc}", flush=True)
+        sys.exit(3)
+
+
+if __name__ == "__main__":
+    main()

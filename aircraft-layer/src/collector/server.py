@@ -74,6 +74,7 @@ from collector.cache import (
     WatchedArgsCache,
     WorldObjectsCache,
 )
+from collector.debug_buffer import DebugBuffer
 from schema import (
     AiPilotWheelParseError,
     AiPilotWheelState,
@@ -189,7 +190,9 @@ logger = logging.getLogger(__name__)
 #: `fd_epoch`/`fd_last_seq`/`fd_acks` fields on the flight-desired
 #: status line, and the `fc_mode` line's own dropped `fc_goal_*`/`fc_
 #: take_seq`/`fc_goal_seq`/`fc_last_cmd_seq` fields.
-EXPECTED_EXPORT_VERSION = "2026-11-20c"
+#: Bumped 2026-12-04 for the debug API's two lines ("ft", "dbg_ack") and
+#: its two ops (`debug_pulse`, `debug_profile`) -- testing aid, additive.
+EXPECTED_EXPORT_VERSION = "2026-12-04"
 #: Bumped 2026-10-05 (`plans/spu8-intercom/plan.md` Stage 1) for the new
 #: SPU-8 intercom state feed (args 377/664/457, wire key "net1") -- an
 #: additive wire-format change (an old deployed script keeps working, it
@@ -279,6 +282,10 @@ class CollectorServer:
         # `/query/read_args` handler), so it is kept required rather than
         # adding a fourth way to express "not configured".
         arg_read_broker: ArgReadBroker | None = None,
+        # Testing aid (`collector.debug_buffer`): `None` unless the
+        # collector runs with `--debug-api`; "ft"/"dbg_ack" lines are then
+        # dropped quietly.
+        debug_buffer: DebugBuffer | None = None,
         host: str = DEFAULT_HOST,
         port: int = DEFAULT_PORT,
     ) -> None:
@@ -295,6 +302,7 @@ class CollectorServer:
         self._ai_pilot_wheel_cache = ai_pilot_wheel_cache
         self._flight_control_cache = flight_control_cache
         self._flight_desired_cache = flight_desired_cache
+        self._debug_buffer = debug_buffer
         self._host = host
         self._port = port
         self._socket: socket.socket | None = None
@@ -430,7 +438,8 @@ class CollectorServer:
         stripped = line.strip()
         if not stripped:
             return
-        logger.debug("received line: %r", line)
+        if not stripped.startswith('{"ft"'):  # ~30 trace lines a second
+            logger.debug("received line: %r", line)
 
         try:
             data = json.loads(stripped)
@@ -439,6 +448,21 @@ class CollectorServer:
             return
         if not isinstance(data, dict):
             logger.warning("dropping non-object line: %r", line)
+            return
+
+        # Debug API lines (`Petrobrain/debug_api.lua`, testing aid): ahead
+        # of every other kind, never a telemetry fallthrough.
+        if "ft" in data:
+            trace_line = data.get("ft")
+            if self._debug_buffer is not None and isinstance(trace_line, str):
+                self._debug_buffer.push_trace_line(trace_line)
+            return
+        if "dbg_ack" in data:
+            ack_text = data.get("dbg_ack")
+            if isinstance(ack_text, str):
+                logger.info("debug-api: %s", ack_text)
+                if self._debug_buffer is not None:
+                    self._debug_buffer.push_ack(ack_text)
             return
 
         if "export_version" in data:

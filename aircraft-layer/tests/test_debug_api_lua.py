@@ -1,0 +1,253 @@
+"""`Petrobrain/debug_api.lua` (debug API, testing aid, 2026-12-04; DCS
+World video game add-on) run whole against a real Lua interpreter, with
+`core.lua`'s own JSON helpers sliced out of the real file and the DCS
+globals stubbed. Skips cleanly without a Lua interpreter on `PATH`.
+
+Covers: off without the flag file; a pulse refused before mission time
+1 s, taken after, ended by its clock and early by its floor; a law setting
+changed only when it exists as a number, restored by reset and by
+`on_stop`."""
+
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+_PETROBRAIN_DIR = Path(__file__).resolve().parent.parent / "dcs-export" / "Petrobrain"
+_EXEC_TOOLS: tuple[str, ...] = ("luajit", "lua5.5", "lua5.1", "lua")
+
+
+def _lua_executable() -> str | None:
+    for tool in _EXEC_TOOLS:
+        found = shutil.which(tool)
+        if found is not None:
+            return found
+    return None
+
+
+def _extract_lua_function(path: Path, name: str) -> str:
+    """Same technique as `test_core_lua.py`'s own copy (duplicated across
+    test files, this project's convention)."""
+    text = path.read_text(encoding="utf-8")
+    start_match = re.search(rf"local function {name}\(", text)
+    assert start_match is not None, f"{name} not found in {path.name}"
+    token_re = re.compile(r"--[^\n]*|\b(function|if|for|while|end)\b")
+    depth = 1
+    for token_match in token_re.finditer(text, start_match.end()):
+        keyword = token_match.group(1)
+        if keyword is None:
+            continue
+        if keyword == "end":
+            depth -= 1
+            if depth == 0:
+                return text[start_match.start() : token_match.end()]
+        else:
+            depth += 1
+    raise AssertionError(f"no matching end for {name}")
+
+
+def _run(tmp_path: Path, body: str, *, flag: bool) -> list[str]:
+    lua = _lua_executable()
+    if lua is None:
+        pytest.skip("no Lua interpreter on PATH")
+    if flag:
+        (tmp_path / "Scripts\\aircraft_layer_debug_api.flag").write_text("")
+    core = _PETROBRAIN_DIR / "core.lua"
+    helpers = "\n".join(
+        _extract_lua_function(core, n)
+        for n in (
+            "json_escape_string",
+            "extract_json_string_field",
+            "extract_json_number_field",
+        )
+    )
+    module_path = str(_PETROBRAIN_DIR / "debug_api.lua")
+    script = f"""
+lfs = {{ writedir = function() return {str(tmp_path) + "/"!r} end }}
+{helpers}
+_G.json_escape_string = json_escape_string
+_G.extract_json_string_field = extract_json_string_field
+_G.extract_json_number_field = extract_json_number_field
+debug_log = function(_) end
+sent = {{}}
+client = {{ send = function(_, line) sent[#sent + 1] = line; return true end,
+           close = function() end }}
+flight_profile = {{ ACTIVE = {{ omega_heading = 0.3, name = "Mi-24P" }} }}
+local M = dofile({module_path!r})
+local function out(s) io.write(tostring(s), "\\n") end
+local function acks() for _, l in ipairs(sent) do out("ACK " .. (l:gsub("\\n$", ""))) end; sent = {{}} end
+{body}
+"""
+    script_file = tmp_path / "run.lua"
+    script_file.write_text(script)
+    result = subprocess.run(
+        [lua, str(script_file)], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout.splitlines()
+
+
+def test_off_without_flag_file(tmp_path: Path) -> None:
+    lines = _run(
+        tmp_path,
+        """
+out(M.ENABLED)
+M.handle_pulse_command('{"op":"debug_pulse","axis":"pitch","offset":0.1,"hold_s":2}', 5.0)
+out(M.pulse_offset(5.5, 500))
+M.forward_trace("t=1.0 x=2")
+out(#sent)
+""",
+        flag=False,
+    )
+    assert lines == ["false", "nil", "0"]
+
+
+def test_pulse_lifecycle(tmp_path: Path) -> None:
+    lines = _run(
+        tmp_path,
+        """
+out(M.ENABLED)
+M.handle_pulse_command('{"op":"debug_pulse","axis":"pitch","offset":0.1,"hold_s":2}', 0.5)
+acks()
+out(M.pulse_offset(0.6, 500))
+M.handle_pulse_command('{"op":"debug_pulse","axis":"yaw","offset":0.1,"hold_s":2}', 5.0)
+acks()
+M.handle_pulse_command('{"op":"debug_pulse","axis":"pitch","offset":-0.05,"hold_s":2}', 5.0)
+acks()
+local a, o = M.pulse_offset(5.5, 500)
+out(a .. " " .. o)
+out(M.pulse_offset(7.1, 500))
+acks()
+M.handle_pulse_command('{"op":"debug_pulse","axis":"roll","offset":0.2,"hold_s":10,"min_agl_m":300}', 8.0)
+acks()
+out(M.pulse_offset(8.5, 250))
+acks()
+M.forward_trace('t=8.5 mode=active')
+acks()
+""",
+        flag=True,
+    )
+    assert lines[0] == "true"
+    assert "mission time under 1 s" in lines[1]
+    assert lines[2] == "nil"
+    assert "axis must be" in lines[3]
+    assert "pulse taken: pitch -0.050 for 2.00 s" in lines[4]
+    assert lines[5] == "pitch -0.05"
+    assert lines[6] == "nil"
+    assert "pulse ended: pitch" in lines[7]
+    assert "ends below 300 m AGL" in lines[8]
+    assert lines[9] == "nil"
+    assert "pulse ended early: 250 m AGL" in lines[10]
+    assert lines[11] == 'ACK {"ft":"t=8.5 mode=active"}'
+
+
+def test_profile_set_refuse_reset_and_stop(tmp_path: Path) -> None:
+    lines = _run(
+        tmp_path,
+        """
+M.handle_profile_command('{"op":"debug_profile","key":"omega_heading","value":0.5}', 3.0)
+acks()
+out(flight_profile.ACTIVE.omega_heading)
+M.handle_profile_command('{"op":"debug_profile","key":"name","value":1}', 3.0)
+acks()
+M.handle_profile_command('{"op":"debug_profile","key":"no_such_key","value":1}', 3.0)
+acks()
+M.handle_profile_command('{"op":"debug_profile","reset":true}', 3.0)
+acks()
+out(flight_profile.ACTIVE.omega_heading)
+M.handle_profile_command('{"op":"debug_profile","key":"omega_heading","value":0.9}', 3.0)
+acks()
+M.on_stop()
+out(flight_profile.ACTIVE.omega_heading)
+""",
+        flag=True,
+    )
+    assert "profile set: omega_heading 0.3 -> 0.5" in lines[0]
+    assert lines[1] == "0.5"
+    assert "name is not a number setting" in lines[2]
+    assert "no_such_key is not a number setting" in lines[3]
+    assert "1 keys restored" in lines[4]
+    assert lines[5] == "0.3"
+    assert "-> 0.9" in lines[6]
+    assert lines[7] == "0.3"
+
+
+def test_hold_ramps_carries_ends_and_floor_ends_all(tmp_path: Path) -> None:
+    lines = _run(
+        tmp_path,
+        """
+local function cmd() return { pitch = 0.1, roll = 0.0, pedals = 0.0, collective = 0.2 } end
+M.handle_hold_command('{"op":"debug_hold","axis":"collective","value":0.6,"ramp_s":4,"hold_s":10}', 5.0)
+acks()
+local c = cmd(); M.apply(5.0, 500, c); out(string.format("%.3f", c.collective))
+c = cmd(); M.apply(7.0, 500, c); out(string.format("%.3f", c.collective))
+out(M.hold_state())
+M.handle_hold_command('{"op":"debug_hold","axis":"collective","value":0.0,"ramp_s":1,"hold_s":2,"release_s":0}', 7.0)
+acks()
+c = cmd(); M.apply(7.0, 500, c); out(string.format("%.3f", c.collective))
+c = cmd(); M.apply(7.5, 500, c); out(string.format("%.3f %.3f", c.collective, c.pitch))
+c = cmd(); M.apply(9.1, 500, c); out(string.format("%.3f", c.collective))
+acks()
+M.handle_hold_command('{"op":"debug_hold","axis":"pitch","value":0.15,"hold_s":10,"min_agl_m":300,"release_s":0}', 10.0)
+M.handle_pulse_command('{"op":"debug_pulse","axis":"roll","offset":0.05,"hold_s":5}', 10.0)
+acks()
+c = cmd(); M.apply(10.1, 500, c); out(string.format("%.3f %.3f", c.pitch, c.roll))
+c = cmd(); M.apply(10.2, 250, c); out(string.format("%.3f %.3f", c.pitch, c.roll))
+acks()
+out(M.hold_state())
+M.handle_hold_command('{"op":"debug_hold","axis":"pitch","value":2,"hold_s":1}', 11.0)
+acks()
+M.handle_release_command('{"op":"debug_release"}', 12.0)
+acks()
+""",
+        flag=True,
+    )
+    assert "hold taken: collective to +0.600 over 4.00 s" in lines[0]
+    assert lines[1] == "0.200"
+    assert lines[2] == "0.400"  # halfway up the ramp
+    assert lines[3] == "collective:0.400"
+    assert "hold taken: collective to +0.000" in lines[4]
+    assert lines[5] == "0.400"  # carries on from where the old hold stood
+    assert lines[6] == "0.200 0.100"  # law's pitch untouched
+    assert lines[7] == "0.200"  # law has the collective again
+    assert "hold ended: collective" in lines[8]
+    assert "hold taken: pitch" in lines[9] and "pulse taken: roll" in lines[10]
+    assert lines[11] == "0.150 0.050"
+    assert lines[12] == "0.100 0.000"
+    assert "all ended early: 250 m AGL is under 300 m" in lines[13]
+    assert "hold ended: pitch" in lines[14]
+    assert lines[15] == "nil"
+    assert "value must be a number from -1 to 1" in lines[16]
+    assert "released: 0 holds" in lines[17]
+
+
+def test_hold_hands_back_over_release_s(tmp_path: Path) -> None:
+    lines = _run(
+        tmp_path,
+        """
+local law = { pitch = 0.0, roll = 0.0, pedals = 0.0, collective = 0.5 }
+local function cmd() return { pitch = law.pitch, roll = 0.0, pedals = 0.0, collective = law.collective } end
+M.handle_hold_command('{"op":"debug_hold","axis":"collective","value":-0.5,"hold_s":2,"release_s":1}', 5.0)
+local c = cmd(); M.apply(5.0, 500, c); out(string.format("%.3f", c.collective))
+c = cmd(); M.apply(7.0, 500, c); out(string.format("%.3f", c.collective))
+c = cmd(); M.apply(7.5, 500, c); out(string.format("%.3f", c.collective))
+c = cmd(); M.apply(8.0, 500, c); out(string.format("%.3f", c.collective))
+out(M.hold_state())
+M.handle_hold_command('{"op":"debug_hold","axis":"pitch","value":0.2,"hold_s":30}', 9.0)
+c = cmd(); M.apply(9.0, 500, c)
+M.handle_release_command('{"op":"debug_release"}', 9.5)
+c = cmd(); M.apply(9.5, 500, c); out(string.format("%.3f", c.pitch))
+c = cmd(); M.apply(10.0, 500, c); out(string.format("%.3f", c.pitch))
+c = cmd(); M.apply(10.6, 500, c); out(string.format("%.3f", c.pitch))
+acks()
+""",
+        flag=True,
+    )
+    assert lines[:4] == ["-0.500", "-0.500", "0.000", "0.500"]  # halfway back at 7.5 s
+    assert lines[4] == "nil"
+    assert lines[5:8] == ["0.200", "0.100", "0.000"]
+    assert any("released: 1 holds handing back" in line for line in lines)
