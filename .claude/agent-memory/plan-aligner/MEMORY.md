@@ -1,5 +1,6 @@
 # Memory Index
 
+- [BL-B154 amendment 2b f_max not backpropagated](project_bl_b154_amendment2b_fmax_not_backpropagated.md) — amendment's "Where" column was correct but incomplete; grep found 5 more unmarked stale spots for the same corrected constant.
 - [BL-B154 whole-plan self-audited](project_bl_b154_whole_plan_self_audited.md) — plan's own section-8 table did the whole-plan check's job; one real interaction (backstop pace vs sortie-15) flagged as a question, not a Finding.
 - [BL-B104 clean trace](project_bl_b104_clean_trace.md) — plan aligned cleanly because explore-notes pre-answered every open assumption before Architect wrote it.
 - [BL-B104 Stage 8 amendment](project_bl_b104_stage8_amendment.md) — growth-rate rule traced cleanly; review's Required Fix bar can quietly relax the user's own plural wording.
