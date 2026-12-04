@@ -92,3 +92,10 @@ and must not be dropped on the way; the whole chain is built at once (mission st
 body-layer picks the result up -> "briefing ready"); the walk-through (decisions 5 to 13 above) is a separate task
 with its own explore. Decisions 1 (cold start only), 4 (timestamp cache) and 9 (questions at MI's console) stand.
 Restarting the same mission does not re-run MI (decision 4 covers it: the cached reading is current).
+
+Added the same day:
+
+> BL-15 is a good time to make sure we get the waypoints into Petrobrain. There may be a separate backlog item about that.
+
+The item is `[[BL-B143]]` (deferred 2026-11-29, "Not yet"): the mission waypoints by number, as fixed reference points;
+source the MI route only; Petrovich never tracks which waypoint is next.
