@@ -73,3 +73,22 @@ Shown a mock walk-through (task → route → threats → "Questions?") before a
 **Stage 2 deferred as a whole, explore finished** — user, 2026-10-19: *"Defer MI stage of mission
 startup actions as a whole for now, but let's finish the explore."* These notes are the
 specification to plan from when it is picked up.
+
+## Picked up again, 2026-12-04
+
+Asked to look at it by the user while BL-B154 waits for a flight: *"can we take a look at the mission interpreter and
+having it automatically read the mission file when a mission starts. (restarting same mission to be ignored, the file
+is read already)"*. Main loop's summary of what was known, then three questions: (1) how the mission file gets from
+the Windows box to the Mac (the start Hook sends it, or a shared folder); (2) ship the X-T29 phase 1 (body-layer picks
+up an MI output file from a folder) on its own first, or the whole chain; (3) stop at "briefing ready", with the
+spoken walk-through later. Answers, verbatim:
+
+> Q1 - send file over HTTP. Note that there may be relevant images in the mission briefing.
+> Q2 - there's really no existing files to pick up, so let's do the whole chain
+> Q3 - stop at briefing ready. How to do the briefing is it's own task and exploration.
+
+So: the `.miz` travels from the DCS box to the Mac over HTTP (no shared folder); briefing images inside it may matter
+and must not be dropped on the way; the whole chain is built at once (mission start -> file -> cache check -> MI run ->
+body-layer picks the result up -> "briefing ready"); the walk-through (decisions 5 to 13 above) is a separate task
+with its own explore. Decisions 1 (cold start only), 4 (timestamp cache) and 9 (questions at MI's console) stand.
+Restarting the same mission does not re-run MI (decision 4 covers it: the cached reading is current).
