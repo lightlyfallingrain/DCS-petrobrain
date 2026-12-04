@@ -271,3 +271,12 @@ Question 5 ("most in danger": how fast it is going wrong, against how much contr
 Added by the user shortly after:
 
 > Speed vector is attached to CG
+
+## Gradual collective, rotor RPM, verbatim (2026-12-04)
+
+On Diagram 2 of the review page ("plenty of stick left, the collective is free"):
+
+> "plenty of stick left, the collective is free" -> rapid collective increases lead to rapid rise of rotor blade
+> load, that leads to drag on the blades slowing down the rotor -> rotor RPM limit. So, collective is not bound by
+> cyclic only, but also by the engines capability to maintain rotor RPM. Petrobrain should aim for gradual collective
+> movements, we're building for normal flight, hard manouvres are left for the player to fly.

@@ -72,3 +72,13 @@ Main-loop reading of "most in danger": how fast a movement is going wrong agains
 Added by the user shortly after:
 
 > Speed vector is attached to CG
+
+## Gradual collective; RPM bounds it too (user, verbatim, 2026-12-04)
+
+> "plenty of stick left, the collective is free" -> rapid collective increases lead to rapid rise of rotor blade
+> load, that leads to drag on the blades slowing down the rotor -> rotor RPM limit. So, collective is not bound by
+> cyclic only, but also by the engines capability to maintain rotor RPM. Petrobrain should aim for gradual collective
+> movements, we're building for normal flight, hard manouvres are left for the player to fly.
+
+Also from the same day: every number to the user carries its unit (*"when mentioning numbers like 250, do add
+the unit so that it's clear whether its km/h, m, degrees, etc."*).
