@@ -1,0 +1,181 @@
+# Review — BL-15 Stage 2, Stages 5 and 6 (body-layer: the route path, the full run, the four lines)
+
+Reviewed: `3696183b` (Stage 5), `28dda91d` (Stage 6), `471175ae` (implementation notes), against
+`plans/bl15-mission-start/plan-stage2.md` ("Amended 2026-12-04, later the same day"), `alignment-
+stage2.md` (E1–E11), and `implementation-stage2.md`'s "Stage 5"/"Stage 6" sections. Diff:
+`git diff bb2a4a79 471175ae -- body-layer/`.
+
+This is a DCS World video game add-on; Petrovich is the AI copilot of a simulated Mi-24P. Nothing
+reviewed here controls real hardware.
+
+### Review Summary
+
+Mechanism quality is high: `BriefingState`/`advance_briefing_state` is a clean, pure, well-
+documented state machine, the construction-site discipline is grep-enforced, every float crossing
+a process boundary is `math.isfinite`-checked at the parse (both in `mission_reading_client.py`
+and `mission_phase.py`'s shared `_parse_route_point`), the new tunable goes through `tuning.py`
+with a correctly-rendered `defaults.toml` entry, and 11 of the 12 Co-moving Fields rows have direct
+unit tests. `ruff format --check`, `ruff check`, `mypy --strict`, the full test suite (4018 passed,
+4 xfailed) and `tools/check_rules.py` all pass clean (re-run, not just trusted from the
+implementation log).
+
+But three things in this pass depart from what the plan explicitly asked for, two of them
+behavioural, and one test gap is real:
+
+1. **An adopted mid-mission event can still trigger a full MI run** — the plan's own Invariants
+   section and Risks section both say this must never happen, and it does.
+2. **The three proactive briefing lines are not held during `crew_console.refused`**, though the
+   plan's "Lines" section and Stage 6's own test list both name this gate explicitly.
+3. **U4 ("remove `--mission-understanding`") was not done**, and the reason given does not hold up
+   against the explicit, user-accepted decision it reopens.
+4. **The route-result-error branch has zero test coverage** and an undocumented behavioural choice
+   that contradicts the plan's own Stage 5 test list.
+
+None of these are deep design problems — the state machine itself is sound — but all four are
+either a stated invariant broken, a stated test never written, or an accepted decision silently
+reversed, and the project's own checklist (`reviewer.md`, "Every accepted plan decision is present")
+asks exactly this question.
+
+### Required Fixes
+
+1. **Adopted first event (body-layer started mid-mission) still requests a full MI run when the
+   mission turns out to be a cold start — the plan requires this never happen.**
+   `body-layer/src/belief/briefing.py:312-363` (`_advance_on_reset`) and `:366-407`
+   (`_apply_route_result`) make no distinction between "genuine mission (re)start" and "first event
+   this process has ever seen, adopted" — both call sites in `body-layer/src/body.py:4926-4927`
+   (first-event-adopted) and `:4992-4994` (genuine reset) pass through the same
+   `_maybe_start_mission_briefing` → `advance_briefing_state(reset=True, ...)` path, which always
+   sets `start_route_key`. Once the deferred `RouteResultInput` for that key comes back (on a later
+   poll, via `_advance_mission_briefing` → `_apply_route_result`), a `cold` classification
+   unconditionally sets `events.request_full_key = state.key` (`briefing.py:406`) — there is no
+   parameter anywhere in `BriefingState`/`BriefingEvents`/`advance_briefing_state`'s signature that
+   an "adopted, don't auto-run" caller could set to suppress it.
+   - The plan's own words this breaks: Stage 5, "An adopted first event (body-layer started
+     mid-mission) loads route and any stored reading silently and **never requests a run**."
+     Invariants: "**Model work on the ground** (E10): runs start only at a mission start; **an
+     adopted mid-mission event never starts one**." Risks & Unknowns: "Body-layer started
+     mid-mission **gets no automatic reading if none is stored** — deliberate (E10)."
+   - Consequence in the cockpit: body-layer started against an already-running, never-before-seen
+     cold-start mission (the common case — most sessions are cold starts) will silently kick off a
+     1–3 minute Ollama run and eventually say "Mission questions, commander" / "Briefing ready" for
+     a mission the pilot is already flying, exactly the behaviour the plan says must not happen.
+   - No test exercises the first-event-adopted path at the `body.py` wiring level at all —
+     `grep -n "mission_reading_client\|briefing_state" tests/test_body.py` returns nothing, and
+     `advance_briefing_state` itself (tested in isolation in `test_briefing.py`) has no "adopted"
+     parameter to even test this distinction against.
+   - Fix shape: thread a bool (e.g. `adopted: bool`) through `_maybe_start_mission_briefing` →
+     `advance_briefing_state(reset=True, ...)` → `_advance_on_reset`, carried on `BriefingState`
+     (or folded into a phase) so that `_apply_route_result`'s cold branch can suppress
+     `request_full_key` when the state was entered via adoption — and a body-layer-level test
+     proving a cold-classified adopted mission never calls `request_full`.
+
+2. **The three proactive briefing lines are not held while `crew_console.refused` is true**, though
+   both the plan and the Stage 6 test list say they must be.
+   `body-layer/src/belief/crew_console.py:2710-2729` (`_drain_briefing_line`) checks `pending`,
+   `intercom_open`, `self.silenced`, and the channel-busy clock — not `self.refused`. The plan's
+   "Lines" section (plan-stage2.md, around "All three proactive lines: once per mission, drained
+   like `drain_config_error` (held, never dropped, while the SPU-8 intercom is closed, `silenced`
+   is on, **or body-layer is in refusal mode**)...") and Stage 6's own Implementation Plan bullet
+   ("Tests: ... held while intercom closed / silenced / **refused** / channel busy, then spoken...")
+   both name this gate explicitly. `TestDrainBriefingLines` in `tests/test_crew_console.py`
+   (`:8399-8498`) covers intercom-closed, silenced, channel-busy and not-preserved-across-restart —
+   there is no `refused` case.
+   - `drain_config_error` itself also doesn't check `self.refused` (confirmed by inspection,
+     `crew_console.py:2614-2636`), so this isn't a new inconsistency with that one sibling — but
+     the plan's prose for *this* feature explicitly adds the refusal gate as a fourth condition the
+     other one-shot lines don't carry, and that's the line that was dropped.
+   - Fix: add a `not self.refused` check to `_drain_briefing_line`, plus a test case in
+     `TestDrainBriefingLines` mirroring the existing four.
+
+3. **U4 ("remove `--mission-understanding`") is an answered, accepted user decision, not a
+   recommendation the Implementer can re-open.** `plans/bl15-mission-start/plan-stage2.md`'s own
+   "Decisions Requiring User Input" section records: *"Answered 2026-12-04 (user, verbatim):
+   'for BL-15 Stage 2, recommendations accepted, diagrams ok. ok to proceed.' So: ... U4 remove
+   `--mission-understanding`..."* — this is closed, not open. `implementation-stage2.md`'s
+   Deviation 1 keeps the flag because "rewriting five tests to reflect a flag's removal is a
+   materially larger, separable task" — but deleting the tests that exist only to exercise a
+   flag's own removal-affected behaviour (`test_main_rejects_neither_theatre_pair_nor_
+   mission_understanding`, `test_main_rejects_mission_understanding_without_world_model_dir`,
+   `test_main_rejects_unregistered_theatre_from_mission_understanding`, and two more in
+   `test_body.py`) is a *deletion*, not a *rewrite* — the escalation bar in `AGENTS.md`
+   ("existing tests must be rewritten rather than extended") does not cover removing tests of
+   removed behaviour.
+   - This isn't only a process point: the plan's own stated reason for wanting the flag gone is
+     still a live gap while both mechanisms coexist — *"a hand-picked file is the one way a wrong
+     mission's route could still get in"* — because `--mission-understanding`'s startup-time
+     `MissionPhaseTracker` build bypasses `advance_briefing_state`'s theatre-match check entirely
+     (`body.py`'s pre-existing `main()` construction at `:8469` vs. the new, theatre-checked path at
+     `:3886`). The window this reopens is narrow (process start until the first mission-start event
+     is seen) but real, and it's exactly the window U4 was accepted to close.
+   - Fix: remove `--mission-understanding` and its CLI/arg-parsing tests per U4, or — if there is a
+     genuine new reason to keep it that the user hasn't seen — stop and ask rather than deciding it
+     unilaterally in an implementation note. Given the deletion is small, removing it is the
+     cheaper path.
+
+### Also worth fixing, lower severity
+
+4. **`_apply_route_result`'s error branch has no test and an undocumented behavioural choice.**
+   `body-layer/src/belief/briefing.py:384-392`: when the route fetch/`.miz` fetch/parse fails (MI
+   unreachable, bad mission file, etc.) before cold/hot/air is known, the branch unconditionally
+   sets `say_unable=True` — in every other failure path in this module (`_apply_status_result`'s
+   two failure branches) this is conditioned on `bool(state.cold)`, and the one other
+   unconditional case, `_apply_give_up_timer`'s `"lookup"` branch, carries an explicit comment
+   citing the reasoning ("Q3's 'early' rule: say it regardless"). This branch carries no such
+   comment, and `grep -n "error=" tests/test_briefing.py` shows no test ever constructs a
+   `RouteResultInput` with `error` set — the branch is simply never exercised.
+   This also contradicts the plan's own Stage 5 test list item: *"MI unreachable on a hot start →
+   log only."* Reading that item literally is impossible to satisfy (start kind isn't known yet
+   when the route fetch itself fails, so the code can't condition on it) — the more consistent
+   reading is Q3's "say it regardless, early" rule, which is what the give-up-timer branch already
+   documents and this branch happens to match by accident, not by design. Add a test for this
+   branch and a one-line comment citing Q3's rule (mirroring `_apply_give_up_timer`'s own), so the
+   choice is verified and documented rather than silently matching by coincidence.
+
+### Optional Refinements
+
+- The Co-moving Fields row 12 test (`test_row12_reset_with_same_key_while_running_does_not_cancel`)
+  documents that the questions line "may legitimately fire again" on a same-key restart — correctly
+  following the Co-moving Fields table's own row-12 annotation ("questions line may be said again,
+  clean slate, Q1's logic") — but this reads as in tension with Stage 6's separate Implementation
+  Plan bullet ("same-key restart... asks no second set of questions"). The table is the more
+  detailed, later-written source and the implementer followed it correctly; a one-line note in
+  `implementation-stage2.md`'s Deviations section cross-referencing this would have saved the next
+  reader the trace (optional).
+- The plan says "the implementer greps `MissionReading(`, `MissionPhaseTracker(` and
+  `BriefingState(` after Stage 6 and adds any site found to this table" — `implementation-stage2.md`
+  doesn't record that this grep was run. Doing it now: `MissionReading(` has exactly two sites
+  (both inside `briefing.py`'s own constructor functions); `MissionPhaseTracker(` has two
+  (`body.py:3886`, the new one, and `:8469`, the pre-existing `--mission-understanding` one) — both
+  benign, but worth one line in the plan's own table per its stated instruction (optional, no
+  behavioural issue found).
+- `config/defaults.toml`'s rendered `MI_UNREACHABLE_GIVE_UP_S` entry (checked at `:152-156`) carries
+  only the first sentence of the source `#:` comment, per the generator's known limitation — the
+  dropped second sentence ("30 s first cut: longer than...") is meta-reasoning, not a figure or
+  warning, so nothing misleading survives the render. Flagged as checked, not as a finding.
+
+### Checks run (this pass, not only trusted from the implementation log)
+
+- `ruff format --check src tests`: pass (247 files)
+- `ruff check src tests`: pass
+- `cd body-layer && mypy src` (main checkout's venv, worktree as CWD): pass, 101 source files
+- `pytest tests -q -m "not slow"` (targeted: `test_briefing.py`, `test_mission_reading_client.py`,
+  `test_aircraft_client.py`, `test_mission_phase.py`, `test_crew_console.py`,
+  `test_rules_flight_actions.py`): 499 passed
+- `pytest tests -q --collect-only` (smoke): 4049 collected, no errors
+- `pytest tests -q -m "not slow" -n auto` (full fast suite): 4018 passed, 4 xfailed
+- `python tools/check_rules.py`: `ok: 2 rule file(s) checked` (one pre-existing warning: audio-
+  adapter's own venv absent in this worktree, unrelated to this change)
+
+### Verdict
+
+**NEEDS REVISION** — Required Fixes 1–3 above (the adoption/full-run leak, the missing `refused`
+gate, and U4's reversal) need to go back through Implementer before this is ready for Security/DoD.
+
+### Review Confidence
+
+Full read of `belief/briefing.py`, `mission_reading_client.py`, the `body.py` diff, `aircraft_
+client.py`'s diff, `crew_console.py`/`speech.py`/`briefing.lua`'s diffs, and every new test file
+(`test_briefing.py`, `test_mission_reading_client.py`, the added cases in `test_aircraft_client.py`/
+`test_mission_phase.py`/`test_crew_console.py`). Verified by mutation-style check (traced each
+branch against its own test, not just read for shape) rather than by trusting the implementation
+log's own account.
