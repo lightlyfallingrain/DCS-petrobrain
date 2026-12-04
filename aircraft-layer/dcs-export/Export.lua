@@ -259,7 +259,7 @@ creating/deleting the flag file.
 -- have nothing drop its goal/take/release messages on the floor
 -- (unknown op, no-op), load-bearing for the same reason the prior bump
 -- was.
-local EXPORT_SCRIPT_VERSION = "2026-11-20c"
+local EXPORT_SCRIPT_VERSION = "2026-12-04"
 
 local MOD_DIR = lfs.writedir() .. "Scripts\\Petrobrain\\"
 
@@ -329,6 +329,10 @@ local sight = load_module("sight")
 local flight_desired = load_module("flight_desired")
 local ai_pilot_wheel = load_module("ai_pilot_wheel")
 local flight_profile = load_module("flight_profile")
+-- Testing aid (`debug_api.lua`, 2026-12-04): before `flight_control`,
+-- which reads `debug_api.ENABLED` at its own load; before `commands`,
+-- which registers its two ops.
+local debug_api = load_module("debug_api")
 local flight_control = load_module("flight_control")
 local effectors = load_module("effectors")
 local ptt_ics = load_module("ptt_ics")
@@ -363,6 +367,7 @@ function LuaExportStop()
     -- independent state (plan's own "Load mechanism" note).
     call_if(sight, "on_stop")
     call_if(flight_control, "on_stop")
+    call_if(debug_api, "on_stop")
     call_if(ai_pilot_wheel, "on_stop")
     call_if(flight_desired, "on_stop")
     call_if(petrovich, "on_stop")

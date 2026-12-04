@@ -1,0 +1,218 @@
+--[[
+Petrobrain / debug_api -- a testing aid, not normal-flight behaviour.
+Video game add-on context: the simulated Mi-24P in DCS World; nothing
+here controls real hardware.
+
+User direction, 2026-12-04: *"Aircraft and/or body layer to expose API
+for debugging, when command line arg is present. Allow sending control
+commands to direct - heading, alt, speed - change rates - individiual
+control movemnets Read back - telemetry - contorl postions - whatever
+else is needed"*; may take the controls *"When debug flag is on and a
+mission has started (mission time >1s)"*.
+
+Off unless `Scripts\aircraft_layer_debug_api.flag` exists when this
+module loads (checked once, not spent: it stays on for every mission
+while the file is there). Without it every entry point is a no-op and
+the two ops below are refused.
+
+Three things, all reached through the collector's `--debug-api`
+endpoints:
+
+- **Flight trace forwarding** (`forward_trace`): every estimator-step
+  trace line `flight_control.lua` formats also goes to the collector as
+  `{"ft": "<line>"}`, so the trace can be read over the LAN instead of
+  only from the Windows log file.
+- **`debug_pulse` op**: one control (`pitch`/`roll`/`pedals`/
+  `collective`) offset by `offset` for `hold_s`, added on top of what
+  the law writes, after its output stage -- the law keeps flying
+  underneath and does not know. Only while Petrovich has the controls
+  in mode 1 (this is called only from that write path) and only from
+  mission time 1 s. Ends early, for good, below `min_agl_m` (default
+  100 m; the caller's own guard against its own mistakes, not a cap the
+  user set). A new pulse replaces the running one. The written value is
+  still clamped to the control's travel by `write_outputs`.
+  **Departs on purpose** from body-layer's "no LAN message carries a
+  flight-axis value" invariant: the user asked for single control
+  movements, and only behind this flag.
+- **`debug_profile` op**: sets one existing numeric key of
+  `flight_profile.ACTIVE` (the law's gains, rates and limits) to a
+  finite number, for experiments; `{"reset": true}` restores every
+  changed key. Changed keys are restored at `LuaExportStop` too, so a
+  change never outlives the mission it was made in.
+
+Every op answers on the collector feed as `{"dbg_ack": "<text>"}` so the
+caller can see whether it was taken and why not.
+--]]
+
+local M = {}
+
+local PULSE_AXES = { pitch = true, roll = true, pedals = true, collective = true }
+local MIN_MISSION_T_S = 1.0
+local DEFAULT_MIN_AGL_M = 100.0
+local MAX_HOLD_S = 60.0
+
+local function finite(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local enabled_ok, enabled_check = pcall(function()
+    local f = io.open(lfs.writedir() .. "Scripts\\aircraft_layer_debug_api.flag", "r")
+    if f == nil then
+        return false
+    end
+    f:close()
+    return true
+end)
+M.ENABLED = enabled_ok and enabled_check == true
+
+local pulse = nil          -- { axis, offset, until_t, min_agl_m }
+local profile_saved = {}   -- key -> original value, for reset
+
+local function send_line(line)
+    if client == nil then
+        return
+    end
+    local ok, err = client:send(line .. "\n")
+    if not ok then
+        debug_log("debug-api send failed: " .. tostring(err))
+        client:close()
+        client = nil
+    end
+end
+
+local function ack(text)
+    send_line('{"dbg_ack":' .. json_escape_string(text) .. '}')
+    debug_log("debug-api: " .. text)
+end
+
+function M.forward_trace(line)
+    if not M.ENABLED then
+        return
+    end
+    send_line('{"ft":' .. json_escape_string(line) .. '}')
+end
+
+function M.handle_pulse_command(data, t)
+    if not M.ENABLED then
+        return
+    end
+    local axis = extract_json_string_field(data, "axis")
+    local offset = extract_json_number_field(data, "offset")
+    local hold_s = extract_json_number_field(data, "hold_s")
+    local min_agl_m = extract_json_number_field(data, "min_agl_m")
+    if min_agl_m == nil then
+        min_agl_m = DEFAULT_MIN_AGL_M
+    end
+    if not finite(t) or t < MIN_MISSION_T_S then
+        ack("pulse refused: mission time under 1 s")
+        return
+    end
+    if axis == nil or not PULSE_AXES[axis] then
+        ack("pulse refused: axis must be pitch, roll, pedals or collective")
+        return
+    end
+    if not finite(offset) or offset < -2.0 or offset > 2.0 then
+        ack("pulse refused: offset must be a number from -2 to 2")
+        return
+    end
+    if not finite(hold_s) or hold_s <= 0.0 or hold_s > MAX_HOLD_S then
+        ack("pulse refused: hold_s must be over 0 and at most 60")
+        return
+    end
+    if not finite(min_agl_m) or min_agl_m < 0.0 then
+        ack("pulse refused: min_agl_m must be a number, 0 or more")
+        return
+    end
+    pulse = { axis = axis, offset = offset, until_t = t + hold_s, min_agl_m = min_agl_m }
+    ack(string.format("pulse taken: %s %+.3f for %.2f s at t=%.3f, ends below %.0f m AGL",
+        axis, offset, hold_s, t, min_agl_m))
+end
+
+-- Called from `flight_control.lua`'s mode-1 write path, every live law
+-- frame, after the law's output stage. Returns axis, offset while a
+-- pulse runs, else nil.
+function M.pulse_offset(t, agl_m)
+    if not M.ENABLED or pulse == nil then
+        return nil
+    end
+    if not finite(t) or t >= pulse.until_t then
+        ack(string.format("pulse ended: %s at t=%.3f", pulse.axis, t or -1))
+        pulse = nil
+        return nil
+    end
+    if finite(agl_m) and agl_m < pulse.min_agl_m then
+        ack(string.format("pulse ended early: %.0f m AGL is under %.0f m at t=%.3f",
+            agl_m, pulse.min_agl_m, t))
+        pulse = nil
+        return nil
+    end
+    return pulse.axis, pulse.offset
+end
+
+-- For the trace: the running pulse, or nil.
+function M.pulse_state()
+    if pulse == nil then
+        return nil, nil
+    end
+    return pulse.axis, pulse.offset
+end
+
+local function restore_profile()
+    local profile = flight_profile ~= nil and flight_profile.ACTIVE or nil
+    if profile == nil then
+        profile_saved = {}
+        return 0
+    end
+    local n = 0
+    for key, value in pairs(profile_saved) do
+        profile[key] = value
+        n = n + 1
+    end
+    profile_saved = {}
+    return n
+end
+
+function M.handle_profile_command(data, t)
+    if not M.ENABLED then
+        return
+    end
+    if string.find(data, '"reset"%s*:%s*true') then
+        local n = restore_profile()
+        ack(string.format("profile reset: %d keys restored", n))
+        return
+    end
+    local key = extract_json_string_field(data, "key")
+    local value = extract_json_number_field(data, "value")
+    local profile = flight_profile ~= nil and flight_profile.ACTIVE or nil
+    if profile == nil then
+        ack("profile refused: no flight profile loaded")
+        return
+    end
+    if key == nil or not string.match(key, "^[%a_][%w_]*$") then
+        ack("profile refused: key must be a plain name")
+        return
+    end
+    if type(profile[key]) ~= "number" then
+        ack("profile refused: " .. key .. " is not a number setting of the active profile")
+        return
+    end
+    if not finite(value) then
+        ack("profile refused: value must be a finite number")
+        return
+    end
+    if profile_saved[key] == nil then
+        profile_saved[key] = profile[key]
+    end
+    local old = profile[key]
+    profile[key] = value
+    ack(string.format("profile set: %s %s -> %s at t=%.3f (original %s)",
+        key, tostring(old), tostring(value), t or -1, tostring(profile_saved[key])))
+end
+
+-- `LuaExportStop`: nothing outlives its mission.
+function M.on_stop()
+    pulse = nil
+    restore_profile()
+end
+
+return M

@@ -4745,6 +4745,13 @@ local flight_trace_ok, flight_trace_check = pcall(function()
     return true
 end)
 local FLIGHT_TRACE_ENABLED = flight_trace_ok and flight_trace_check == true
+-- Debug API (`debug_api.lua`, testing aid, 2026-12-04): its flag turns the
+-- trace on too, so the trace can be read over the LAN; the log file is
+-- still written only with the trace flag above.
+local FLIGHT_TRACE_FILE = FLIGHT_TRACE_ENABLED
+if debug_api ~= nil and debug_api.ENABLED == true then
+    FLIGHT_TRACE_ENABLED = true
+end
 
 -- Testing aid, sortie 12 design batch U40(b): the collective-step
 -- calibration (`law_collective_step_cal`). Armed for this DCS session only
@@ -4769,6 +4776,12 @@ local flight_trace_file = nil
 
 local function flight_trace_log(line)
     if not FLIGHT_TRACE_ENABLED then
+        return
+    end
+    if debug_api ~= nil then
+        safe_call(function() debug_api.forward_trace(line) end)
+    end
+    if not FLIGHT_TRACE_FILE then
         return
     end
     if flight_trace_file == nil then
@@ -5964,7 +5977,18 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
             end
         end
     end
-    write_outputs(command_for(law_outputs(fc_law, measured, flight_profile.ACTIVE), t, dt, true), dt)
+    local command = command_for(law_outputs(fc_law, measured, flight_profile.ACTIVE), t, dt, true)
+    -- Debug API (`debug_api.lua`, testing aid): a single control movement
+    -- goes on top of the law's command, outside the law, while armed.
+    if debug_api ~= nil and debug_api.ENABLED then
+        local axis, off = safe_call(function()
+            return debug_api.pulse_offset(t, measured.h_m)
+        end)
+        if axis ~= nil and law_is_finite(command[axis]) and law_is_finite(off) then
+            command[axis] = command[axis] + off
+        end
+    end
+    write_outputs(command, dt)
     if output_hold_axis(flight_profile.ACTIVE) ~= nil then
         release_take("output_hold")
     end
@@ -5996,8 +6020,13 @@ local function run_flight_control(t)
         local raw = read_estimator_raw(t, flight_profile_active.velocity_source)
         local ran = est_sample(fc_est, t, raw, flight_profile_active)
         if ran and FLIGHT_TRACE_ENABLED then
+            local dbg_axis, dbg_off = nil, nil
+            if debug_api ~= nil and debug_api.ENABLED then
+                dbg_axis, dbg_off = debug_api.pulse_state()
+            end
             flight_trace_log(format_trace_line(t, fc_est, raw, fc_law, fc_mode, fc_last_command)
-                .. " " .. trace_axis_args() .. " " .. trace_write_bias())
+                .. " " .. trace_axis_args() .. " " .. trace_write_bias()
+                .. " dbg_axis=" .. tostring(dbg_axis) .. " dbg_off=" .. tostring(dbg_off))
         end
         fc_debug_estimator_sample_count = fc_debug_estimator_sample_count + 1
     end
