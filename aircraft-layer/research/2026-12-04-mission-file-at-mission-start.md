@@ -126,6 +126,15 @@ Mission Editor "Fly" was not flown.)
 6. **The reuse key over the temp copy is stable across a restart** (starts 1 and 2 give one key). Whether DCS
    writes the same bytes again after DCS itself restarts is not shown (one session only).
 
-**What it means for the plan (for the Stage 4 amendment, not decided here):** read the mission's content (route,
+**The user on finding 4, verbatim:** *"Syria - Mi-8 - Hot Start -> this was surprisingly from an aircraft
+carrier. and therefore above ground level. An unusual case that we need not consider."* So the one disagreement
+is a ship start, out of scope; in the four ground and air starts the original and the temp copy agree on the start.
+
+**What it meant before that answer (superseded by the next paragraph):** read the mission's content (route,
 start kind, briefing) from the temp copy, because that is what DCS spawns from; the original's path is reliable
 for a key. U1's premise ("the temp copy's mission table matches the original") does not hold.
+
+**What it means now (for the Stage 4 amendment, pending the user's choice):** with ship starts out of scope, the
+original file is enough on its own: `getMissionFilename()` names it every time, it does not change between starts,
+and its start agrees with what DCS flies. Read and key the original; fall back to the temp copy only when the
+original's path is missing or unreadable. U1's key is unchanged in kind (a hash over the original's tables).
