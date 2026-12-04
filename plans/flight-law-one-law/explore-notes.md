@@ -132,3 +132,19 @@ large changes are not normal flight):
 | 40-90 deg | 36 | 20.4 / 29.6 deg/s | 10.8 deg/s |
 
 Suggested to the user: 6 deg/s peak nose rate, reached through the S-curve, so a 10 deg change takes about 3 s.
+
+## Overspeed, nose rate, flying questions (user, verbatim, 2026-12-04)
+
+Answers to: whether the law needs a rotor overspeed limit (amendment 2 had added a high-side line at 101 %); U68's
+nose rate of 6 deg/s; the four flying questions (the nose dips slightly lowering out of a climb and comes up from level
+after 0.5 to 1.5 s; any curve on the DCS axes; calm air in the reference flights).
+
+> "whether the law also needs a limit for the rotor running too fast." -> no, not a problem in DCS simulation.
+> 6 deg/s - OK
+> lowering feel - that is acceptable
+> axis setup id DCS - pitch, bank, pedals and collective are all linear in my setup.
+> calm air - it was snowfall, -10 deg C. But how much that affects things in DCS is unknown. Presume data is valid for
+> normal flight.
+
+So: no high-side rotor RPM line (amendment 2's is withdrawn); U68 yes at 6 deg/s; the lowering feel matches; all
+four axes linear (no curve to undo); reference flights in snowfall at -10 deg C, taken as valid for normal flight.

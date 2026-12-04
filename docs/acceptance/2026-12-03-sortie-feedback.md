@@ -309,3 +309,16 @@ the user raises. The note the user means is `aircraft-layer/research/2026-11-27-
 > U65 - as recommended
 > U66 - as recommended
 > U67 - as recommended
+
+## Overspeed, nose rate, flying questions, verbatim (2026-12-04)
+
+Answers to: whether the law needs a rotor overspeed limit (amendment 2 had added a high-side line at 101 %); U68's
+nose rate of 6 deg/s; the four flying questions (the nose dips slightly lowering out of a climb and comes up from level
+after 0.5 to 1.5 s; any curve on the DCS axes; calm air in the reference flights).
+
+> "whether the law also needs a limit for the rotor running too fast." -> no, not a problem in DCS simulation.
+> 6 deg/s - OK
+> lowering feel - that is acceptable
+> axis setup id DCS - pitch, bank, pedals and collective are all linear in my setup.
+> calm air - it was snowfall, -10 deg C. But how much that affects things in DCS is unknown. Presume data is valid for
+> normal flight.
