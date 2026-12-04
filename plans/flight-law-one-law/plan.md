@@ -185,7 +185,7 @@ manoeuvre to the next: where the controls rest is simply where they are when not
 
 **Amendment 3, 2026-12-04, in place of the three items below:**
 
-1. **Answer U75** (the engine factor, below). It does not hold up the build.
+1. ~~Answer U75~~ answered 2026-12-04: *"U75 - yes"*; the worst pitch-up case: *"use the bench"*.
 2. **Nothing to fly now.** The measuring flight is flown, twice, and it is a go (1.13). Stage 1 is built next, on
    the bench. Its card comes to you only after the bench gate passes (the three pitch-ups of the first measuring
    flight, replayed on the toy). If the gate does not pass, that comes to you first.
@@ -413,7 +413,10 @@ flowchart LR
 
 ### Decisions Requiring User Input
 
-**Amendment 3 (open; written out with its reasons in Part 2, "Decisions Requiring User Input"):**
+**Amendment 3 (answered below; written out with its reasons in Part 2, "Decisions Requiring User Input"):**
+
+**Answered 2026-12-04 (user, verbatim):** *"U75 - yes"* and, on the plan check's carried question (the sortie-15-magnitude raise checked on the bench only, before Stage 1 flies): *"The worst pitch-up case - use the bench"*. So the engine factor stays as 1.13 has it, and that case is checked by toy test (o4) only; it is not flown on purpose.
+
 
 - **U75: The engine factor, now that the flight has shown how it works: keep it as it is (a raise starts at
   0.2 /s with the engines at 83.5 % and below, and has the full 0.4 /s from 86 %)?** recommend: yes, keep; why:
@@ -2494,7 +2497,9 @@ second helicopter becomes a matrix, a limits table and a pace table. The open am
 
 ### Decisions Requiring User Input
 
-**Open (amendment 3, 2026-12-04). It does not block Stage 1's build: the recommended answer is what the plan
+**Answered 2026-12-04 (user, verbatim):** *"U75 - yes"* and, on the plan check's carried question (the sortie-15-magnitude raise checked on the bench only, before Stage 1 flies): *"The worst pitch-up case - use the bench"*. So the engine factor stays as 1.13 has it, and that case is checked by toy test (o4) only; it is not flown on purpose.
+
+**Amendment 3, 2026-12-04 (answered above). It did not block Stage 1's build: the recommended answer is what the plan
 already has.**
 
 - **U75: The engine factor, now that the flight has shown how it works: keep it as it is (a raise starts at
