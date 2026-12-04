@@ -1,0 +1,205 @@
+### Implementation Summary
+
+Implemented `plans/bl15-mission-start/plan-stage2.md`'s Stages 1, 2 and 3 only (Stages 0, 4, 5, 6, 7
+are out of scope for this pass). Branch `feature/bl15-stage2-mi-autostart` -- the worktree started on
+a different branch and HEAD was fast-forwarded (`git merge --ff-only`) onto the feature branch's tip
+(`32a3454b`, which already carried the Stage 0 probe-flight commits) before any implementation work.
+
+**Mid-task plan amendment, applied.** After Stages 1-3 were drafted and initially committed, the main
+loop relayed a same-day plan amendment (commit `887fd228`, "BL-15 Stage 2 plan: fold in Stage 0 probe
+results"), read in full via `git show 887fd228:plans/bl15-mission-start/plan-stage2.md` -- the plan's
+own "Amended 2026-12-04, later the same day" header and the Stage 2 PUT bullet (around that commit's
+line 433). Finding 3 from the probe: the temp copy DCS actually flies from is **not** byte-identical
+to the original (DCS re-serialises every table on load), so `PUT /missions/{key}`'s bytes (always the
+temp copy) and `key` (a hash over the *original* file's tables, computed by the collector, Stage 4)
+legitimately differ even for an unchanged mission. The plan's original Stage 2 description ("checks
+the key against the bytes' own hash") could not survive this -- I removed that check from
+`service/server.py`'s `_handle_put_mission` entirely, trusting the key named in the URL, and replaced
+`test_put_key_bytes_mismatch_is_400` with `test_put_accepts_a_key_that_does_not_match_the_uploaded_
+bytes_hash` (asserting the *opposite*: a key unrelated to the bytes is accepted and stored under it --
+the expected shape of every normal upload now). `miz/mission_key.py` stays in this subproject with no
+runtime caller -- only `tests/test_miz_mission_key.py`'s collector-parity hash test uses it; both
+`mission_key.py`'s and the test file's docstrings were corrected to say so (they previously claimed
+`server.py` called it, which stopped being true). Stages 1 and 3 were unaffected, exactly as the
+amendment said.
+
+### Files Changed
+
+**Stage 1** (commit `16568807`)
+- `mission-interpreter/src/schema/build.py` — lifted `_build_ownship`'s player-skill-match logic into
+  a public `find_ownship(groups: Iterable[Group]) -> tuple[OwnshipMatch | None, int]`, typed over
+  plain `miz.tree.Group` (not `EnrichedGroup`), so `runtime.route_read` reuses the exact resolver
+  rather than a second one. `_build_ownship` now calls it and maps the result back to the matching
+  `EnrichedGroup` by object identity (the enriched tree wraps the same raw `Group` object by
+  reference, confirmed by reading `world_enrich/enrich.py`'s `EnrichedGroup(group=group, ...)`).
+- `mission-interpreter/src/runtime/route_read.py` (new) — model-free route read: parse →
+  `filter_crew_available` → `find_ownship` → compact route (`runtime.compact.CompactRoutePoint`,
+  `place_name=None`, reusing MI-6's existing type rather than declaring a new one) → start kind (U2).
+  Unknown first-point types are logged and treated as `"air"` (never cold).
+- `mission-interpreter/src/miz/mission_key.py` (new) — the U1 reuse key. See the amendment note above
+  for why it ended up with no runtime caller in this subproject.
+- `mission-interpreter/src/service/store.py` (new), `service/__init__.py` (new) — `ReadingStore`: one
+  directory per 64-hex-char mission key under a caller-given root, atomic writes (temp file +
+  `os.replace`), key format validated before any path is built. Loads return plain JSON-shaped dicts
+  (not reconstructed dataclasses) — nothing downstream needs more than what was written and can
+  forward verbatim. A stored `reading.json` whose `schema_version` differs from this build's
+  `schema.understanding.SCHEMA_VERSION` is treated as absent.
+- `mission-interpreter/tests/fixtures/synthetic_mission.py` — `write_synthetic_miz` gained an optional
+  `first_point_type` parameter (default unchanged) so Stage 1/2 tests can exercise every start-kind
+  branch from the one fixture.
+- New tests: `test_runtime_route_read.py`, `test_miz_mission_key.py`, `test_service_store.py`.
+
+**Stage 2** (commit `670400f2`, PUT fix in `745c9ef8`'s predecessor amendment commit — see git log)
+- `mission-interpreter/src/player_intent/main.py` — the MI-1..MI-5 pipeline body factored into
+  `interpret()`, called by both this CLI and the new service (no second pipeline). `theatre` is now
+  read from the parsed mission file (`RawMission.theatre`) rather than a `--theatre` CLI flag, per the
+  plan's "theatre taken from the .miz and passed to the world-model API (validated there)" — this
+  removes `--theatre` from the CLI entirely; `RUN.md`'s worked example was updated in the same commit
+  since it would otherwise have gone stale immediately. Added `--ollama-url`/`DEFAULT_OLLAMA_URL` (the
+  pre-existing CLI never exposed this at all; needed so the service, and tests, can point `interpret()`
+  at a non-default Ollama daemon).
+- `mission-interpreter/src/player_intent/console.py` — fixed a real bug found while adding the stop
+  signal: `_read_line` could not distinguish true EOF (`readline()`'s raw return is `""`, zero bytes)
+  from a blank interactively-typed line (raw `"\n"`, which also strips to `""`), so a `free_text`
+  question at true EOF was accepted immediately as a valid empty answer and recorded as a confirmed
+  `FACT`. `_read_line` now returns `None` specifically for true EOF; `_ask`/`run` treat that exactly
+  like an externally-supplied `stop_event` firing — the question in progress and every later one are
+  left unanswered (absent from `player_intent`, never recorded with any value). Added
+  `on_question_count` (called once, before the first question, with the real pending count) so the MI
+  service can tell "has questions" from "doesn't" without a second `detect_questions` call or a second
+  console implementation.
+- `mission-interpreter/src/service/runs.py` (new) — `RunManager`: one worker thread, FIFO, one run per
+  key, idempotent (`has_reading`/in-memory record checked before queuing). `cancel`/
+  `finish_without_answers` set the run's `threading.Event`, honoured at the next stage boundary (the
+  in-flight Ollama/world-model call still completes; `_run_one` checks `cancel_requested` again right
+  before publishing, mirroring `brain-layer/src/server.py`'s `JobSlot.is_current` check). Failure
+  reasons are the plan's closed set (`ollama_unavailable`, `model_not_pulled`,
+  `world_model_unavailable`, `bad_mission_file`, `internal_error`); `_reason_for` is the one mapping
+  site. `state_of` combines the store (ground truth for `done`, survives a restart) with this
+  process's own in-memory record, falling back to `"route_ready"` when the store has a route but no
+  run is tracked (covers "runs in flight at a service restart are lost").
+- `mission-interpreter/src/service/server.py` (new) — `MissionInterpreterServer`, port 7802 (re-grepped
+  for `DEFAULT_PORT =` across every subproject: 7790–7799 taken by aircraft-layer's collector
+  receivers, 7791 its API, 7792 world-model, 7795 audio-adapter, 7796 brain-layer, 7801 raster-chart-
+  viewer, 7803/7804 body-layer's debug-API/direct-mode tools — 7802 confirmed free). `PUT /missions/
+  {key}` **does not** verify the key against the uploaded bytes' hash (amendment, see above). `POST
+  /readings/{key}/full` is 400 if no route is stored yet (`RunManager.request_full`'s own
+  `ValueError`). A `PUT` whose bytes hash-open as a zip but don't carry the required `.miz` members is
+  caught (`BAD_MISSION_FILE_EXCEPTIONS`, now a public name in `runs.py` so `server.py` can reuse it)
+  and turned into a `400`, not a crashed request handler.
+- `mission-interpreter/src/service/__main__.py` (new) — `python -m service`.
+- `mission-interpreter/tests/conftest.py` — `fake_world_model_server`/`fake_ollama_server` fixtures
+  (real loopback `http.server` doubles, same convention `test_world_model_client.py`/
+  `test_synth_ollama_client.py` already use), shared by the two new service test files.
+- New/changed tests: `test_player_intent_console.py` (EOF/stop-signal/`on_question_count` cases),
+  `test_service_server.py` (new).
+
+**Stage 3** (commit `745c9ef8`)
+- `world-model/src/api/server.py` — `WorldModelAPIServer` gains a `world_model_dir=...` constructor
+  mode (mutually exclusive with `conn`/`theatre`). `_TheatreConnectionCache.resolve` opens
+  `<dir>/<theatre.lower()>-full.sqlite` lazily, read-only (`file:...?mode=ro`, `check_same_thread=False`
+  since the connection is opened by whichever thread serves the first request for that theatre, which
+  need not be the thread that later calls `close()`), after the theatre-known-to-`THEATRE_PROJECTIONS`
+  guard (checked **before** any path or SQLite URI is built — the exact injection class the security
+  memory `project_mission_theatre_field_unsanitized_into_path_and_sqlite_uri` found) and the
+  built-region-matches-requested-theatre guard. `/find_place_by_name` requires `theatre` in this mode
+  only (the single-theatre mode's route never needed it, since there's nothing to swap). Factored the
+  three query bodies into shared module-level functions (`_describe_position_response`,
+  `_find_place_by_name_response`, `_line_of_sight_response`) so both handler factories call one
+  implementation each.
+- `world-model/src/api/__main__.py` — `--world-model-dir`, mutually exclusive with `--db`/`--theatre`.
+- `mission-interpreter/src/world_enrich/world_model_client.py` — `get_find_place_by_name` now always
+  sends `theatre` (harmless/ignored against a single-theatre server) so this client works unchanged
+  against either world-model API mode — found while implementing Stage 3: the plan's "the request's
+  theatre (already required on every route)" is true for `/describe_position`/`/line_of_sight` but
+  **not** for `/find_place_by_name`, which had no `theatre` param at all before this change.
+- `run-scripts/run-world-model-api.sh`, `run-mission-interpreter.sh` (new).
+  `launcher/src/launcher/services.py` — `world-model` added to `_MAC`, before `body-layer`; the MI
+  service is deliberately **not** added (U3: its own Mac terminal tab, started by hand, typed into
+  directly — the launcher's services get a stdin pipe that is never written).
+- New test: `world-model/tests/test_api_multi_theatre.py`.
+
+### Local, reversible choices made (not spelled out by the plan)
+
+- `interpret()` derives `theatre` from the parsed mission file rather than taking it as a parameter,
+  removing `--theatre` from the CLI. The plan's own words ("the theatre taken from the .miz and passed
+  to the world-model API") pointed this way; flagging it since it changes the CLI's observable
+  interface, in case the user wants `--theatre` kept as an override/sanity-check instead.
+- `GET /readings/{key}`'s `state` values add `"route_ready"` (plan's state diagram names it for the
+  "MI run (per key)" sub-state machine but the Implementation Plan prose doesn't list it alongside the
+  five closed failure reasons) — used when a route is stored but no full run has been requested or is
+  tracked.
+- `on_question_count`/`stop_event` added to `PlayerIntentConsole.run`/`interpret()` as explicit
+  parameters rather than a mutable field or a second console implementation — needed so the service can
+  tell "run is awaiting answers" from "run has nothing to ask" without duplicating `detect_questions`.
+
+### Tests Added
+
+- `test_runtime_route_read.py` — WP0 = first point, running numbers; every start-kind branch
+  (parametrized); unrecognized type logs and is treated as air; no-unique-ownship → empty route + air.
+- `test_miz_mission_key.py` — 64-hex-char shape; stable across a re-zip with different member order/
+  compression; changes when the `mission` entry changes; ignores other zip members; absent
+  `mapResource` doesn't change the hash; accepts an open binary stream; one pinned expected hex value
+  for the collector's own Stage 4 test to copy.
+- `test_service_store.py` — bad key rejected before naming a directory; `.miz`/route/reading round
+  trips; reading requires a stored route first; a stale `schema_version` reading is "not current";
+  keys don't collide; no `.tmp` file left behind after a write.
+- `test_player_intent_console.py` (added cases) — true EOF yields no answer, not an empty FACT; true
+  EOF mid-session stops asking further questions; `stop_event` set before/mid-session;
+  `on_question_count` reports 0 when nothing is ambiguous and the real count otherwise.
+- `test_service_server.py` — health; unknown/invalid key on GET; PUT route-read happy path;
+  PUT idempotent (doesn't re-touch the stored file); PUT accepts a key unrelated to the uploaded
+  bytes (the amendment); PUT bad-mission-file is 400 not a crash; oversized `Content-Length` rejected
+  without reading the body; full-run happy path with "none" questions; full run without a stored
+  route is 400; dedupe (second `/full` on a done key reports "done", no second run); cancel before the
+  worker picks it up; finish-without-answers on an unknown key is still 200; each of the three testable
+  failure reasons (`world_model_unavailable`, `ollama_unavailable`, `model_not_pulled`).
+- `test_api_multi_theatre.py` — two fixture regions, swap per request on all three routes;
+  `/find_place_by_name` requires `theatre` in this mode; unknown theatre is 400; a registered-but-
+  unbuilt theatre is 400; a built-region mismatch is 400; a path-shaped theatre string and a
+  SQLite-URI-injection-shaped one are both rejected before any path/URI is built (asserted via an
+  unchanged directory listing); a cached connection survives the underlying file being deleted.
+
+### Checks
+
+**mission-interpreter/** (venv created fresh this session: `python3 -m venv .venv` +
+`ruff==0.16.5`/`mypy==2.3.1`/`pytest==9.1.1`/`pytest-xdist==3.8.0`)
+- `ruff format --check src tests`: pass
+- `ruff check src tests`: pass
+- `cd mission-interpreter && .venv/bin/mypy src`: pass, 38 source files
+- `pytest tests -q`: 156 passed, 3 skipped (pre-existing skips: real-sample-mission-gated and live-Ollama-gated tests)
+
+**world-model/** (venv created fresh this session, plus runtime deps: `pyproj`/`pillow`/`osmium`/
+`numpy`/`scipy`, pinned per `pyproject.toml`)
+- `ruff format --check src tests`: pass
+- `ruff check src tests`: pass
+- `cd world-model && .venv/bin/mypy src`: pass, 73 source files
+- `pytest tests -q`: 599 passed, 3 skipped
+
+**launcher/** (venv created fresh this session)
+- `ruff format --check src tests`: pass
+- `ruff check src tests`: pass
+- `cd launcher && .venv/bin/mypy src`: pass, 7 source files
+- `pytest tests -q`: 9 passed (includes `test_every_listed_script_exists_and_forwards_args`, which
+  covers the two new run scripts)
+
+`.claude/scripts/fast-tests.sh` run for all three touched subprojects (mission-interpreter,
+world-model, launcher) after the final commit: all pass.
+
+### Notable Discoveries
+
+- **The plan's claim that every world-model route already required `theatre` was wrong for
+  `/find_place_by_name`** (it had no such param at all) — caught before it became a live bug only
+  because Stage 3 needed every route to resolve a connection somehow; fixed by requiring `theatre`
+  there in the new mode and having `WorldModelClient.get_find_place_by_name` send it unconditionally.
+- **`EnrichedGroup.group` holds the same raw `Group` object by reference**, not a copy — confirmed by
+  reading `world_enrich/enrich.py` before relying on `is` identity to map a `find_ownship` match (over
+  raw groups) back to its enriched wrapper in `schema/build.py`'s `_build_ownship`. Worth knowing for
+  any future code that needs to cross between the two trees.
+- **`io.BytesIO` works as a drop-in argument to `zipfile.ZipFile`**, so `miz.mission_key.mission_key`
+  needed no special-casing to accept either a path or an in-memory buffer — useful if a runtime caller
+  for it ever reappears (e.g. if a future stage needs to hash something already in memory).
+- The mid-task plan amendment (887fd228) was exactly the kind of finding `docs/PROCESS.md` describes:
+  a probe result (the temp copy isn't byte-identical to the original) that invalidated a plan section
+  written before the probe flew. Nothing in Stages 1/3 needed to change — the amendment's own claim
+  that only Stage 2's `PUT` was affected held up under implementation.
