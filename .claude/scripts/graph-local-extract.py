@@ -64,7 +64,8 @@ DIRECTIONS = (
     "its own node with file_type \"rationale\", labelled with the user's own phrase where there is "
     "one (e.g. a bold slogan), with a `rationale` attribute summarising what it requires and why.\n\n"
 )
-SECONDS_PER_KB = 60  # measured 2026-12-02: qwen3.6:27b took 5-10 min on 4-13 KB files
+SECONDS_PER_KB = 60  # measured 2026-12-02: qwen3.6:27b took 5-10 min on 4-13 KB files;
+# inkling-2-mini took 3-6 min on 6-13 KB (2026-12-04), so this stays a safe over-estimate
 
 
 def log(msg: str) -> None:
@@ -253,7 +254,9 @@ def save(path: str, result: dict, before: str, cache_root: Path | None) -> bool:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--model", default="qwen3.6:27b")
+    # inkling-2-mini replaced qwen3.6:27b on 2026-12-04 (X-B45 bake-off: half the time, as many
+    # or more nodes, directions as their own nodes); qwen's cached entries are kept.
+    ap.add_argument("--model", default="inkling-2-mini:latest")
     ap.add_argument("--url", default="http://localhost:11434")
     ap.add_argument("--window", default="02:00-09:00", help="local time, HH:MM-HH:MM")
     ap.add_argument("--anytime", action="store_true", help="ignore the window (manual run)")
