@@ -16,7 +16,12 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from aircraft_client import AircraftLayerClient, AircraftLayerError
+from aircraft_client import (
+    AircraftLayerClient,
+    AircraftLayerError,
+    MissionFileNotFound,
+    MissionFileStale,
+)
 
 _TELEMETRY_BODY = {"dcs_model_time_s": 123.5, "position_x_m": 1.0}
 _WORLD_OBJECTS_BODY = {"dcs_model_time_s": 123.5, "objects": []}
@@ -608,3 +613,87 @@ def test_post_probe_points_raises_on_unreachable_host() -> None:
     client = AircraftLayerClient(base_url="http://127.0.0.1:1")
     with pytest.raises(AircraftLayerError):
         client.post_probe_points(1, [(0, 0)])
+
+
+# --- get_mission_file (plans/bl15-mission-start/plan-stage2.md Stage 4) ---
+
+_MIZ_BYTES = b"PK\x03\x04-fake-zip-bytes-for-testing"
+
+
+def _make_mission_file_handler(
+    good_key: str = "a" * 64,
+) -> type[BaseHTTPRequestHandler]:
+    class _MissionFileHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            from urllib.parse import parse_qs, urlparse
+
+            parsed = urlparse(self.path)
+            if parsed.path != "/mission_start/miz":
+                self.send_response(404)
+                self.end_headers()
+                return
+            key = parse_qs(parsed.query).get("key", [None])[0]
+            if key == good_key:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(len(_MIZ_BYTES)))
+                self.end_headers()
+                self.wfile.write(_MIZ_BYTES)
+            elif key == "stale-key":
+                self.send_response(409)
+                self.end_headers()
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    return _MissionFileHandler
+
+
+@pytest.fixture
+def mission_file_server_url() -> Iterator[str]:
+    httpd = HTTPServer(("127.0.0.1", 0), _make_mission_file_handler())
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{httpd.server_port}"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+
+def test_get_mission_file_returns_bytes_on_match(mission_file_server_url: str) -> None:
+    client = AircraftLayerClient(base_url=mission_file_server_url)
+    result = client.get_mission_file("a" * 64)
+    assert result == _MIZ_BYTES
+
+
+def test_get_mission_file_raises_not_found_on_unknown_key(
+    mission_file_server_url: str,
+) -> None:
+    client = AircraftLayerClient(base_url=mission_file_server_url)
+    with pytest.raises(MissionFileNotFound):
+        client.get_mission_file("b" * 64)
+
+
+def test_get_mission_file_raises_stale_on_409(mission_file_server_url: str) -> None:
+    client = AircraftLayerClient(base_url=mission_file_server_url)
+    with pytest.raises(MissionFileStale):
+        client.get_mission_file("stale-key")
+
+
+def test_get_mission_file_raises_on_unreachable_host() -> None:
+    client = AircraftLayerClient(base_url="http://127.0.0.1:1")
+    with pytest.raises(AircraftLayerError):
+        client.get_mission_file("a" * 64)
+
+
+def test_mission_file_not_found_and_stale_are_aircraft_layer_errors() -> None:
+    """Both narrower exceptions are still catchable as the generic
+    `AircraftLayerError` -- `belief.mission_reading_client`'s own worker
+    threads catch the generic type."""
+    assert issubclass(MissionFileNotFound, AircraftLayerError)
+    assert issubclass(MissionFileStale, AircraftLayerError)

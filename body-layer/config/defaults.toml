@@ -149,6 +149,12 @@ ATTACK_RUN_RELATIVE_MAX_AGE_S = 2.0
 # source: belief/attack_run.py:SEEN_AIM_HEIGHT_OFFSET_M
 SEEN_AIM_HEIGHT_OFFSET_M = 1.2
 
+[belief.briefing]
+# How long body-layer waits, from the moment a mission key enters `"lookup"` or `"running"`, for the MI service to answer at all, before giving up and speaking "Unable briefing." (cold starts only -- plan's "Constants checked" section).
+# status: judgement | range: 5.0 .. 300.0
+# source: belief/briefing.py:MI_UNREACHABLE_GIVE_UP_S
+MI_UNREACHABLE_GIVE_UP_S = 30.0
+
 [belief.callouts]
 # A breath between lines, and slack absorbing a small under-estimate in `estimate_speech_duration_s` -- see that function's own docstring.
 # status: judgement | range: 0.1 .. 5.0

@@ -533,6 +533,13 @@ _UNABLE_TEMPLATES: dict[str, str] = {
     # ("I have controls") said in the overlay, which does not give the
     # stick back there and is not remembered.
     "AI_OVERLAY": "Unable, AI overlay.",
+    # `plans/bl15-mission-start/plan-stage2.md` -- the `briefing` rule's
+    # own fixed reply (U6: "Petrovich, briefing" -> "unable" until the
+    # walk-through exists), true whether or not a reading currently
+    # exists -- distinct from `UNABLE_BRIEFING_LINE` (`belief.
+    # crew_console`), which is the *proactive* one-shot line spoken when
+    # a cold-start briefing attempt itself fails.
+    "NO_BRIEFING_YET": "Unable, no briefing yet.",
 }
 
 

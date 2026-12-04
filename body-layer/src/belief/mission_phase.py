@@ -40,6 +40,7 @@ treat the value below as validated.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -185,10 +186,22 @@ def _parse_route_point(item: object) -> CompactRoutePoint:
     place_name = value.get("place_name")
     if (
         not isinstance(index, int)
+        or isinstance(x, bool)
         or not isinstance(x, (int, float))
+        or isinstance(y, bool)
         or not isinstance(y, (int, float))
     ):
         raise ValueError(f"malformed route point value: {value!r}")  # noqa: TRY004
+    # `plans/bl15-mission-start/plan-stage2.md` "Boundary values" --
+    # `json.loads` accepts the non-standard `NaN`/`Infinity` tokens, so a
+    # route point crossing this wire boundary (whether from a file read or,
+    # once `load_mission_understanding_data` below is used over HTTP, a
+    # live MI service response) is checked here, the one place every route
+    # point funnels through regardless of caller -- a bad value rejects the
+    # whole artifact, never a plausible-looking point (root CLAUDE.md,
+    # "Sane values, always").
+    if not (math.isfinite(x) and math.isfinite(y)):
+        raise ValueError(f"non-finite route point coordinate: x={x!r} y={y!r}")
     if place_name is not None and not isinstance(place_name, str):
         raise ValueError(f"malformed route point place_name: {value!r}")
     return CompactRoutePoint(
@@ -202,22 +215,39 @@ def _parse_route_point(item: object) -> CompactRoutePoint:
 
 
 def load_mission_understanding(path: Path) -> MissionUnderstandingData:
-    """Reads MI-6's `--emit-compact` JSON output, unwraps each `Tagged`
-    envelope, and builds `MissionUnderstandingData`. Raises a plain
-    `ValueError` with a clear message on any missing/malformed field --
-    this is a one-time startup load, not a per-poll hot path, so failing
+    """Reads MI-6's `--emit-compact` JSON output (a file on disk), unwraps
+    each `Tagged` envelope, and builds `MissionUnderstandingData`. Raises a
+    plain `ValueError` with a clear message on any missing/malformed field
+    -- this is a one-time startup load, not a per-poll hot path, so failing
     loudly here (rather than degrading silently) is the right posture,
     mirroring `aircraft_client`'s raise-on-write-failure precedent.
+
+    Thin wrapper over `load_mission_understanding_data` (`plans/
+    bl15-mission-start/plan-stage2.md`, "a `load_mission_understanding_
+    data(obj)` entry beside the path loader (same parser)") -- the only
+    thing this function does that the other doesn't is the file
+    read + JSON parse."""
+    raw = json.loads(path.read_text())
+    return load_mission_understanding_data(raw)
+
+
+def load_mission_understanding_data(raw: object) -> MissionUnderstandingData:
+    """Same parser as `load_mission_understanding` above, over an
+    already-parsed JSON object rather than a file path -- `belief.
+    mission_reading_client.MissionInterpreterClient` is the one caller
+    that needs this form: the MI service's `GET /readings/{key}` response
+    (`plans/bl15-mission-start/plan-stage2.md` Stage 6) is a live-received
+    HTTP body, already `json.loads`-parsed by that client, carrying the
+    same compact-artifact shape this module has always read from disk.
 
     Empty `phases`/`route` lists are valid (not an error) -- they degrade
     to `MissionPhaseTracker.current_phase() is None` rather than raising;
     only a missing or malformed field is treated as a schema violation.
     `theatre` (Stage 5, multi-theatre-afghanistan plan) is required here
-    -- every real `--emit-compact` artifact carries it (`schema/build.py`'s
+    -- every real compact artifact carries it (`schema/build.py`'s
     `Tagged[str]` field) -- and raises `ValueError` if missing or
     malformed, same fail-loud posture as `phases`/`route`.
     """
-    raw = json.loads(path.read_text())
     if not isinstance(raw, dict):
         raise ValueError("mission understanding artifact root is not a JSON object")  # noqa: TRY004
     phases = tuple(

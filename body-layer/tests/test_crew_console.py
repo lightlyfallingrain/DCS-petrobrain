@@ -35,9 +35,12 @@ from belief.crew_console import (
     _NOTHING_TO_STOP,
     ALTIMETER_QNH_NO_RESPONSE_LINE,
     ALTIMETER_QNH_TIMEOUT_LINE,
+    BRIEFING_READY_LINE,
     COMMAND_RESET_STALE_LINE,
     DISPATCHED_COMMAND_TOKENS,
+    MISSION_QUESTIONS_LINE,
     NO_RETURN_VALUE_COMMAND_TOKENS,
+    UNABLE_BRIEFING_LINE,
     CrewConsole,
     PendingPointRequest,
     _describe_token_for_confirm,
@@ -8391,3 +8394,105 @@ class TestBrainCommandsAreRealDispatchTokens:
         }
         brain_names = {c.name for c in BRAIN_COMMANDS}
         assert brain_names & excluded == set()
+
+
+class TestDrainBriefingLines:
+    """`CrewConsole.drain_briefing_ready`/`drain_briefing_questions`/
+    `drain_briefing_unable` -- `plans/bl15-mission-start/plan-stage2.md`
+    Stage 6. Same gated-until-open, deferred-while-silenced shape as
+    `drain_config_error`, **plus** a channel-clear check ("when nothing
+    else is being said") neither that line nor any other one-shot system
+    line has."""
+
+    def _console(self) -> tuple[CrewConsole, object]:
+        import io
+
+        output = io.StringIO()
+        return CrewConsole(store=ContactStore(), output=output), output
+
+    def test_ready_speaks_once_gate_open_and_channel_clear(self) -> None:
+        console, output = self._console()
+        console.briefing_ready_pending = True
+
+        console.drain_briefing_ready(1.0, intercom_open=True)
+
+        assert output.getvalue() == BRIEFING_READY_LINE + "\n"
+        assert console.briefing_ready_pending is False
+
+    def test_questions_speaks_once_gate_open_and_channel_clear(self) -> None:
+        console, output = self._console()
+        console.briefing_questions_pending = True
+
+        console.drain_briefing_questions(1.0, intercom_open=True)
+
+        assert output.getvalue() == MISSION_QUESTIONS_LINE + "\n"
+        assert console.briefing_questions_pending is False
+
+    def test_unable_speaks_once_gate_open_and_channel_clear(self) -> None:
+        console, output = self._console()
+        console.briefing_unable_pending = True
+
+        console.drain_briefing_unable(1.0, intercom_open=True)
+
+        assert output.getvalue() == UNABLE_BRIEFING_LINE + "\n"
+        assert console.briefing_unable_pending is False
+
+    def test_silent_when_not_pending(self) -> None:
+        console, output = self._console()
+        console.drain_briefing_ready(1.0, intercom_open=True)
+        console.drain_briefing_questions(1.0, intercom_open=True)
+        console.drain_briefing_unable(1.0, intercom_open=True)
+        assert output.getvalue() == ""
+
+    def test_held_while_intercom_gate_is_closed(self) -> None:
+        console, output = self._console()
+        console.briefing_ready_pending = True
+
+        console.drain_briefing_ready(1.0, intercom_open=False)
+        assert output.getvalue() == ""
+        assert console.briefing_ready_pending is True
+
+        console.drain_briefing_ready(2.0, intercom_open=True)
+        assert output.getvalue() == BRIEFING_READY_LINE + "\n"
+
+    def test_held_while_silenced(self) -> None:
+        console, output = self._console()
+        console.silenced = True
+        console.briefing_questions_pending = True
+
+        console.drain_briefing_questions(1.0, intercom_open=True)
+        assert output.getvalue() == ""
+        assert console.briefing_questions_pending is True
+
+        console.silenced = False
+        console.drain_briefing_questions(2.0, intercom_open=True)
+        assert output.getvalue() == MISSION_QUESTIONS_LINE + "\n"
+
+    def test_held_while_channel_is_busy(self) -> None:
+        """The one respect in which these three differ from `drain_
+        config_error`'s own shape: "when nothing else is being said.\""""
+        console, output = self._console()
+        console.briefing_unable_pending = True
+        console.scheduler.busy_until_sim = 5.0
+
+        console.drain_briefing_unable(1.0, intercom_open=True)
+        assert output.getvalue() == ""
+        assert console.briefing_unable_pending is True
+
+        console.drain_briefing_unable(5.0, intercom_open=True)
+        assert output.getvalue() == UNABLE_BRIEFING_LINE + "\n"
+
+    def test_not_preserved_across_a_mission_restart(self) -> None:
+        """Unlike `config_error_pending`, each flag describes *this
+        mission's* briefing attempt -- `advance_briefing_state` re-arms
+        (or not) a fresh one from the new mission's own transitions."""
+        console, _ = self._console()
+        console.briefing_ready_pending = True
+        console.briefing_questions_pending = True
+        console.briefing_unable_pending = True
+
+        console.reset_for_new_mission()
+
+        assert console.briefing_ready_pending is False
+        assert console.briefing_questions_pending is False
+        assert console.briefing_unable_pending is False
