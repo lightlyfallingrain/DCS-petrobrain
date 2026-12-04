@@ -367,3 +367,10 @@ Stage 1.
 
 > The abnormal case - instead of planning options for recovery, let's plan how not to end up in abnormal case. Recovery
 > from abnormal situations is out of scope.
+
+## Abnormal attitude or VRS: hand back, verbatim (2026-12-04)
+
+Answer to: if he ends up in an abnormal state anyway (nose well beyond its limits, stick used up), hand back with
+"your controls" and no recovery attempt, or keep flying the normal law?
+
+> in abnormal attitude, VRS, hand back control immediately and say it aloud
