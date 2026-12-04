@@ -87,3 +87,45 @@ in the temp copy.
   says "file name of the current mission", nil for an MP client).
 - Whether the temp copy's `mission` entry is byte-identical to the original's.
 - Whether the temp copy persists after load (it is read by the collector seconds later).
+
+**All three answered by the probe below (2026-12-04, evening).**
+
+## Probe results (2026-12-04)
+
+Flown by the user with `dcs-export/petrobrain-mission-file-probe-hook.lua`, 23:29 to 23:45 local, one DCS session.
+Data (git-ignored): the repo root's `docs/acceptance/logs-2026-12-04/bl15-stage2-probe/` (the Hook's log and the
+comparison scripts `probe_cmp.py`, `probe_sem.py`, `probe_player.py`); the ten copied `.miz` files are in
+`win-mac-sync/from-windows/petrobrain-mission-file-probe/`. Reading by the main loop.
+
+| # | Card block | `getMissionFilename()` (both callbacks) | Player's first route point, original → temp copy |
+|---|---|---|---|
+| 1 | A, mission menu, cold | `.\Mods\aircraft\Mi-8MTV2\Missions\Single\1. Documents.miz` | `TakeOffParking` → same |
+| 2 | B, restart of 1 | same as 1 | same as 1 |
+| 3 | C, hot start | `.\Mods\aircraft\Mi-8MTV2\Missions\quickStart/Syria - Mi-8 - Hot Start.miz` | **`Turning Point` at 150 m, 11.8 km from the unit → `TakeOff` ("From Runway"), alt 0, at the unit** |
+| 4 | E, campaign | `./Mods/campaigns/Mi-24P Outpost/M01.miz` | `TakeOffGround` → same |
+| 5 | D, air start | `.\Mods\aircraft\Mi-24P\Missions\quickStart/Mi-24P_CAUC_IA_Free Flight.miz` | `Turning Point`, 75 m → same |
+
+(The Hook's start counter and the copied files' numbers differ for 4 and 5; the pairs match by size.
+Mission Editor "Fly" was not flown.)
+
+1. **`DCS.getMissionFilename()` named the original file in 5 of 5 starts**, at `onMissionLoadBegin` and
+   `onSimulationStart` alike, including a restart, two quick starts and a campaign mission. The path is
+   **relative to DCS's working directory** (`.\Mods\...`, slashes mixed), so the Hook must make it absolute
+   (`lfs.currentdir()`) before the collector can open it. `DCS.getMissionName()` returns `tempMission` every time.
+2. **The temp copy is `lfs.tempdir() .. "tempMission.miz"`** (`C:\Users\<user>\AppData\Local\Temp\DCS\`); it
+   exists at both callbacks. A restart rewrites it (new modification time) with identical bytes.
+3. **The temp copy is not the original, in bytes or in content.** DCS re-serialises every Lua table (other key
+   order, tabs) and normalises the mission: empty countries dropped and the rest renumbered, default fields added
+   (`coldAtStart = false` on units), empty `trig`/`result` tables added, `currentKey` bumped. `options` becomes the
+   player's own settings (VR etc.). `warehouses` and `mapResource` are equal as data; `dictionary` equal as data in
+   3 of 4 missions.
+4. **The temp copy is what DCS actually flies, and it can disagree with the original on the start.** In the quick
+   start "Syria - Mi-8 - Hot Start" the original's first route point says air start; the temp copy says take-off at
+   the unit. Read from the original, the plan's U2 rule would call a hot start an air start.
+5. **Images survive**: entry counts equal in every pair (12, 1, 3, 28 images; kneeboard 4, 0, 0, 10).
+6. **The reuse key over the temp copy is stable across a restart** (starts 1 and 2 give one key). Whether DCS
+   writes the same bytes again after DCS itself restarts is not shown (one session only).
+
+**What it means for the plan (for the Stage 4 amendment, not decided here):** read the mission's content (route,
+start kind, briefing) from the temp copy, because that is what DCS spawns from; the original's path is reliable
+for a key. U1's premise ("the temp copy's mission table matches the original") does not hold.
