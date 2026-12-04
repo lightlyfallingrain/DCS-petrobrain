@@ -179,3 +179,195 @@ client.py`'s diff, `crew_console.py`/`speech.py`/`briefing.lua`'s diffs, and eve
 `test_mission_phase.py`/`test_crew_console.py`). Verified by mutation-style check (traced each
 branch against its own test, not just read for shape) rather than by trusting the implementation
 log's own account.
+
+## Re-review of the fixes
+
+Reviewed `dfd818fe` ("BL-15 Stage 2 Stages 5-6: review fixes") against this file's three Required
+Fixes and its lower-severity item, and against `implementation-stage2.md`'s "Stages 5-6 review
+fixes" section (the implementer's own account). Checked by reading the diff directly, not by
+trusting the account, and by re-deriving each counterfactual rather than citing the implementer's
+sha256 claim.
+
+**Fix 1 (adoption/full-run leak) — verified, correctly done.**
+`BriefingState.adopted` (`belief/briefing.py:144-153`) defaults `False`, and `_advance_on_reset`'s
+two branches each construct it as a **fresh keyword on a `replace(previous, ...)` call**
+(`:362-379`) — `adopted=False` on the no-key/failed branch, `adopted=adopted` (the caller's own
+argument) on the lookup branch — so neither branch can inherit a previous key's `adopted=True`
+forward; confirmed by reading every other `replace(state, ...)` / `replace(events, ...)` call in
+the file (`:321-529`) and finding none outside `_advance_on_reset` that touches `adopted` at all
+(correct: once set at reset, it must survive unchanged for that key's whole life, which is exactly
+what an *un*touched field does under `replace`). `body.py`'s two call sites
+(`_maybe_start_mission_briefing`'s two callers) pass `adopted=True` and `adopted=False` explicitly
+— grepped, confirmed. `_apply_route_result`'s cold branch now computes
+`run_full = cold and not state.adopted` and drives phase/timer/`request_full_key` off `run_full`,
+not bare `cold` (`:426-454`). The new wiring-level test,
+`test_adopted_first_event_cold_start_never_requests_a_full_run`
+(`test_mission_start_reset.py:626-700`), drives the real `_check_for_new_mission` →
+`_advance_mission_briefing` path with a fake `MissionInterpreterClient`, deposits a cold-classified
+`RouteResultInput`, and asserts `request_full_calls == []` and `phase == "route_only"` — this is
+exactly the proof the plan's Invariants (E10) demanded and the first pass had none of. **Required
+Fix 1 is satisfied.**
+
+**Fix 2 (refused gate) — verified, correctly done.**
+`_drain_briefing_line` (`crew_console.py:2713-2733`) gains `if self.refused: return False`,
+placed with the other three one-shot gates and before the channel-busy check.
+`TestDrainBriefingLines.test_held_while_refused` (`test_crew_console.py:8471-8486`) sets
+`refused = True`, confirms the line is held and the pending flag survives, clears `refused`, and
+confirms the line then speaks — the same shape as the three existing gate tests. `drain_config_
+error` is correctly left untouched, matching the Reviewer's own prior finding that this is a
+fourth gate specific to the three proactive lines, not a general inconsistency. **Required Fix 2
+is satisfied.**
+
+**Fix 3 (U4) — verified, correctly done; the registry-coverage question is answered below.**
+`grep -n "mission.understanding" -i body-layer/src/body.py` returns zero hits for the argparse
+flag, its `args.mission_understanding` read, or the startup-time `MissionPhaseTracker` build —
+all three are gone. `grep -rn "mission.understanding" -i .` (repo-wide, excluding
+`.claude/agent-memory/` and `plans/bl15-mission-start/`) turns up only: historical `ROADMAP/BL-
+15.md`/`BL-W19.md` entries (a done milestone's own record — correctly left alone), and references
+to `load_mission_understanding`/`load_mission_understanding_data` themselves, which the plan never
+asked to remove (they are the file-based artifact parser and the per-mission-reading path's own
+Tagged-envelope parser respectively, still exported and still used by `mission_reading_from_
+full_reading` and `test_mission_phase.py`). No stray reference reintroduces the flag.
+`THEATRE_PROJECTIONS` membership is now checked at exactly one call site in `body.py`
+(`_maybe_switch_theatre`, `:3978`) rather than two — the second, startup-time check inside the
+removed `--mission-understanding` branch is gone with it, closing the narrow bypass window the
+Required Fix named.
+
+**The registry-coverage question (task item 3): restoring the three exploit-shaped theatre
+strings is not required.** Read `_maybe_switch_theatre` (`body.py:3903-3987`): the registry check
+(`if event_theatre not in THEATRE_PROJECTIONS: ... return`, `:3978-3986`) runs unconditionally,
+structurally before `candidate_db = world_model_dir / f"{event_theatre.lower()}-full.sqlite"` is
+ever built (`:3987`) and before `open_world_model` is ever called — for *any* string that is not
+an exact key in the registry, regardless of its shape. This is a plain membership test with no
+per-character handling, so "Narnia" and `"Syria?mode=rwc&x="` take the identical code path and are
+rejected for the identical reason; the four exploit-shaped strings in the deleted parametrized
+test were only meaningfully distinct from "Narnia" when the surrounding mechanism they exercised
+*did* something shape-sensitive with the string before the registry check — which was true of the
+removed `--mission-understanding` branch's own guard (per the deleted test's own docstring,
+written against `security.md`'s reproduction of a SQLite URI-parser split), and is not true here:
+`_maybe_switch_theatre`'s check-then-return is a single unconditional gate with nothing upstream
+of it that could be made to parse the string differently by shape. `test_maybe_switch_theatre_
+enters_refusal_mode_for_unknown_theatre`'s one case ("Narnia") already demonstrates the mechanism
+this surviving path relies on. Restoring the four shaped strings here would be redundant coverage
+of the same three lines, not a closed gap — optional, not required.
+
+One correction to the implementer's own account, found while verifying this: `_maybe_switch_
+theatre`'s docstring (`:3935-3943`) independently states this exact ordering guarantee ("the
+`THEATRE_PROJECTIONS` membership check runs *before* ... `open_world_model` is ever called") and
+cites `security-plan-review.md`, i.e. this ordering was already a *required*, Security-reviewed
+invariant on the surviving path before this fix round touched anything — which is a stronger basis
+for "not required" than reading the code alone would have given. Worth noting in case a future
+reader assumes this call site's safety rests only on this review's own code-reading.
+
+The five `test_body.py` CLI tests were each judged correctly: `test_main_rejects_neither_theatre_
+pair_nor_mission_understanding` → renamed, mechanism (the final `else: parser.error` branch)
+unchanged by the flag's removal, confirmed by reading the test body (never passed `--mission-
+understanding` in `argv`). `test_main_rejects_mission_understanding_without_world_model_dir` →
+correctly deleted (tested only the removed dependency). `_write_mission_understanding_with_
+theatre`/`test_main_rejects_unregistered_theatre_from_mission_understanding` → correctly deleted
+per the registry-coverage finding above. `test_main_gives_clean_error_for_unbuilt_theatre_store` →
+correctly rewritten onto `--theatre`/`--world-model-db` directly, same guard, same assertions,
+confirmed by reading both the old and new test body. **Required Fix 3 is satisfied.**
+
+**Fix 4 (lower severity, route-result-error branch) — tested and documented as asked, but this
+pass surfaces a real, unresolved behavioural conflict that the comment and test do not settle.**
+
+`_apply_route_result`'s error branch (`briefing.py:410-424`) now carries a comment citing Q3's
+"early" rule and `test_route_result_error_says_unable_regardless_of_cold_unknown`
+(`test_briefing.py:234-250`) exercises it — this satisfies the letter of the lower-severity item
+(the branch is no longer silently coincidental). But re-reading the plan against this behaviour
+surfaces a conflict the comment papers over rather than resolves:
+
+- **E5** (`alignment-stage2.md:55`): "A hot start ... runs no reading, asks nothing, **announces
+  nothing**." Narrowed by Q2 to allow a silent route load, but the announcement silence itself is
+  not narrowed anywhere.
+- **Stage 5's own test list** (`plan-stage2.md:494`, verbatim): "**MI unreachable on a hot start →
+  log only**." Not "early and unconditional" — explicitly *log only*, for exactly this case.
+- **Stage 7's live-card list** (`plan-stage2.md:510`) keeps the two cases textually separate — "hot
+  start → silent, route logged; MI service stopped → 'unable briefing'" — which reads as two
+  independent single-variable cases, not as a statement about what happens when both are true at
+  once, so it does not settle the conflict either way on its own.
+
+The code as shipped: every mission (re)start enters `phase="lookup"` before start kind is known
+(`_advance_on_reset`, `:375-387`), regardless of what the start will turn out to be. If the route
+fetch then fails — the collector unreachable, MI stopped, the `.miz` unreadable, whatever — the
+error branch fires with `say_unable=True` unconditionally, **before** cold/hot/air is ever
+determined. There is no information available at that point to tell this case apart from a cold
+start's own MI-unreachable case; `state.on_ground` does not distinguish a hot ramp start from a
+cold one either (the alignment doc's own "Open assumptions" section says so explicitly:
+"the existing on-ground flag alone ... calls a hot ramp start cold"). **So a hot or air start with
+the route fetch unreachable will make Petrovich say "Unable briefing" out loud** — exactly the
+behaviour E5 and Stage 5's test list both say must not happen for this case, and exactly what the
+task that dispatched this re-review asked to check for.
+
+This is not something Fix 4 introduced — `_apply_give_up_timer`'s own pre-existing `"lookup"`
+branch (`:513-516`) has carried the identical unconditional-say-unable-before-classification
+behaviour since before this review-fix pass, and Fix 4's comment explicitly mirrors that branch's
+own reasoning rather than inventing new reasoning. What Fix 4 does do is **document and test the
+coincidence as if it were a settled design decision** ("Q3's 'early' rule... say it regardless"),
+when in fact Q3 and E5/Stage-5's test list make two different, unreconciled promises about the
+same situation, and the plan itself never asks the user the specific question "what happens when
+the mission would have been hot/air AND the route fetch fails" — Q2 and Q3 were each asked and
+answered about a single variable at a time (start kind; MI reachability), not their intersection.
+
+Satisfying "MI unreachable on a hot start → log only" literally is genuinely hard with the
+information available at error time (start kind is only ever learned from the same fetch that
+just failed) — but that is a reason to **ask the user how to resolve the conflict**, not a license
+to silently resolve it in favour of Q3 over E5 inside a code comment. A cheaper, mechanical path
+exists and was not explored: the existing (acknowledged-imperfect) on-ground telemetry flag cannot
+tell hot-ramp from cold, but it *can* tell ground from air, so an **air start** specifically could
+still be told apart without needing the failed fetch at all (telemetry shows airborne at the first
+sample) — meaning the "air start, route fetch fails" sub-case is solvable today even though the
+"hot ramp start, route fetch fails" sub-case is not. Nothing in this fix round investigates or
+takes that partial win, which is itself worth surfacing to the user alongside the main conflict.
+
+**This is a Required Fix for this re-review**, raised in severity from the first pass's "also
+worth fixing, lower severity," because the first pass's own finding (a plan test-list item the
+code cannot satisfy) is confirmed here as a genuine, unresolved specification conflict between two
+accepted user decisions (Q2/E5 vs Q3/E7), not a documentation gap — and `AGENTS.md`'s Escalation
+Rules name exactly this situation ("genuine ambiguity about expected behavior" / "the requested
+change conflicts with project invariants" in spirit, since one stated plan guarantee is currently
+being broken) as a stop-and-ask case, not one either an Implementer or a Reviewer should settle by
+picking a side in a comment. **Fix: take this back to the user before Security/DoD** — state the
+conflict (E5's "announces nothing" for hot/air vs Q3's "say unable, early, regardless") and the
+Stage 5 test list's explicit "log only" wording, offer the partial air-start-only option above as
+a middle path, and get an explicit answer; then update the plan (and, if the answer changes
+behaviour, the code and its test) to match. This is not a reason to re-litigate Fix 4's test or
+comment — both are correct given the chosen interpretation — only to confirm the interpretation
+was actually chosen, not inferred.
+
+### Checks run (re-review pass)
+
+- `ruff format --check src tests`: pass (247 files)
+- `ruff check src tests`: pass (all checks passed)
+- `cd body-layer && mypy src` (main checkout's venv, worktree as CWD): pass, 101 source files
+- `pytest tests/test_briefing.py tests/test_crew_console.py tests/test_body.py
+  tests/test_mission_start_reset.py tests/test_mission_phase.py tests/test_aircraft_client.py
+  tests/test_rules_flight_actions.py -q -m "not slow"`: 797 passed (matches implementation log)
+- `pytest tests -q --collect-only`: 4052 collected, no errors
+- `pytest tests -q -m "not slow" -n auto` (full fast suite): 4021 passed, 4 xfailed (matches
+  implementation log)
+- `python tools/check_rules.py`: `ok: 2 rule file(s) checked` (same pre-existing audio-adapter-venv
+  warning, unrelated)
+
+### Final Verdict (Stages 5-6)
+
+**NEEDS REVISION** — Required Fixes 1-3 from the first pass are confirmed done and correct by
+independent re-derivation (not by trusting the implementer's account). The registry-coverage
+question is resolved: restoring the four exploit-shaped strings is **not required** — the
+surviving `_maybe_switch_theatre` check is a single unconditional membership gate, string-shape-
+insensitive, and already Security-reviewed as ordered correctly before any path is built. One new
+Required Fix, raised from the first pass's lower-severity item: **the route-result-error branch's
+unconditional "Unable briefing" conflicts with E5/Stage 5's test list for a hot-or-air start whose
+route fetch fails, and the fix round documented the coincidence rather than resolving the
+conflict — this needs the user's decision before Security/DoD**, not a unilateral code change.
+
+### Re-review Confidence
+
+Full read of the `dfd818fe` diff against `body-layer/`, independent re-derivation of every
+counterfactual claimed in `implementation-stage2.md` (not trusted from the log), full read of
+`_maybe_switch_theatre`'s surrounding code to answer the registry-coverage question from the code
+itself rather than from the implementer's characterization, and a full re-read of `alignment-
+stage2.md`'s E1-E11 plus `plan-stage2.md`'s Stage 5/6/7 test lists and Q1-Q11 answers for the
+hot/air-start-silence question. All checks re-run from this worktree, not only trusted from either
+prior log.
