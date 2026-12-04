@@ -99,3 +99,35 @@ Added the same day:
 
 The item is `[[BL-B143]]` (deferred 2026-11-29, "Not yet"): the mission waypoints by number, as fixed reference points;
 source the MI route only; Petrovich never tracks which waypoint is next.
+
+## Goal-check answers (user, verbatim, 2026-12-04)
+
+Answers to the goal check's questions (`alignment-stage2.md`), as the main loop put them: Q1 say "briefing ready"
+again after a restart of the same mission; Q2 on a hot or air start still load the waypoints, no briefing or questions;
+Q3 on MI failure say "unable briefing" with a short reason once; Q4 lift-off while MI runs or waits: finish and announce
+when nothing else is being said; Q5 unanswered console questions: finish without them at lift-off; Q6 "Petrovich,
+briefing" before the walk-through exists gets "unable"; Q7 waypoint numbering; Q8 route only, or "waypoint N" by name
+now; Q9 missions hiding the player's own group; Q10 which images matter; Q11 how test missions are started.
+
+> BL-B143 - let it handle what is *done* with waypoints. BL-15 should include bringing the data from the mission file
+> so BL-B143 has the waypoints to do something with.
+>
+> Q1 - yes
+> Q2 - yes
+> Q3 - yes. Log reason, no need to say it.
+> Q4 - as recommended
+> Q5 - yes
+> Q6 - yes
+> Q7 - let's use mission start location (take off usually) as WP0. Then it's a running number. Ignore what F10 map says.
+> Q8 - waypoint data only, leave referencing them to BL-B143
+> Q9 - unknown, unlikely. Do not plan for that, ignore.
+> Q10 - map, possibly kneeboard pages. Prepare support for sending over the images, but let's not send them yet. Defer
+> image stuff in briefing.
+> Q11 - mission menu.
+
+So: BL-15 brings the route data in, per mission, cleared at every start; what is *done* with waypoints stays
+`[[BL-B143]]`'s. Waypoint 0 is the mission start location (usually the take-off point), then a running number; the
+F10 map's numbering is ignored. On MI failure "unable briefing" is said without the reason, which goes to the log.
+Missions are started from the mission menu (not the Mission Editor's "Fly"). Hidden own group: not planned for. Images:
+the briefing map and possibly kneeboard pages matter; build the support for sending them, but do not send them yet;
+images in the briefing are deferred.
