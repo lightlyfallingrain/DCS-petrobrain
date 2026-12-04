@@ -7967,17 +7967,12 @@ def main() -> None:
     )
     parser.add_argument(
         "--debug-api",
-        nargs="?",
-        type=int,
-        const=DEBUG_API_DEFAULT_PORT,
-        default=None,
-        metavar="PORT",
+        action="store_true",
         help=(
             "testing aid: serve GET /debug/state and GET /debug/said on "
-            f"127.0.0.1 (port {DEBUG_API_DEFAULT_PORT} unless given) -- "
-            "debug_api.py. Commands go in through audio-adapter's "
-            "--debug-api (POST /debug/say). Defaults off, a true no-op "
-            "when absent."
+            f"127.0.0.1:{DEBUG_API_DEFAULT_PORT} -- debug_api.py. Commands go "
+            "in through audio-adapter's --debug-api (POST /debug/say). "
+            "Defaults off, a true no-op when absent."
         ),
     )
     args = parser.parse_args()
@@ -8286,9 +8281,7 @@ def main() -> None:
     # Testing aid (`debug_api.py`): with `--debug-api`, the crew session's
     # printed lines also go to a ring the debug server reads.
     said_log = (
-        SaidLog(sys.stdout, lambda: crew_runner.last_t_sim)
-        if args.debug_api is not None
-        else None
+        SaidLog(sys.stdout, lambda: crew_runner.last_t_sim) if args.debug_api else None
     )
     crew_console = CrewConsole(
         store=crew_runner.store,
@@ -8418,7 +8411,7 @@ def main() -> None:
         daemon=True,
     )
     poll_thread.start()
-    if said_log is not None and args.debug_api is not None:
+    if said_log is not None:
 
         def _debug_state() -> dict[str, object]:
             crew = crew_console.current_crew_state()
@@ -8431,7 +8424,7 @@ def main() -> None:
                 "flight_authority": crew_console.flight_authority_state,
             }
 
-        DebugStateServer(_debug_state, said_log, port=args.debug_api).open()
+        DebugStateServer(_debug_state, said_log).open()
     print(CREW_TEXT_HELP_TEXT, file=sys.stdout)
     try:
         _run_crew_text_repl(crew_runner, crew_console)
