@@ -526,6 +526,12 @@ deferred) can reuse.
 
 ### Decisions Requiring User Input
 
+**Answered 2026-12-04 (user, verbatim):** *"for BL-15 Stage 2, recommendations accepted, diagrams ok. ok to
+proceed."* So: U1 A (a hash of the mission's own tables, computed on Windows); U2 the mission file's start type;
+U3 the MI service in its own Mac terminal tab, started by hand; U4 remove `--mission-understanding`; U5 the
+whole `.miz` travels intact and is kept beside its reading, nothing extracts or sends images yet. The Design
+Overview diagrams are approved as they stand.
+
 - **U1: Reuse key.** A) a hash of the mission's own tables (`mission`, briefing text, image map),
   computed on Windows; B) your timestamp rule, on the original file's Windows timestamp and size. —
   **recommend A**; why: DCS flies a temp copy whose timestamp changes every start, A works whichever
