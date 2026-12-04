@@ -67,11 +67,22 @@ def _env_ip(name: str) -> str:
         )
     )
     if env_file.is_file():
+        # The file refers to its own earlier lines (`AUDIO_ADAPTER_IP=$MAC_IP`),
+        # so expand against what it has set so far, then the environment.
+        seen: dict[str, str] = {}
         for line in env_file.read_text().splitlines():
             line = line.strip().removeprefix("export ").strip()
             key, sep, raw = line.partition("=")
-            if sep and key.strip() == name:
-                return raw.strip().strip('"').strip("'")
+            if not sep or line.startswith("#"):
+                continue
+            value = raw.strip().strip('"').strip("'")
+            for ref, ref_value in sorted(seen.items(), key=lambda kv: -len(kv[0])):
+                value = value.replace("${" + ref + "}", ref_value).replace(
+                    "$" + ref, ref_value
+                )
+            seen[key.strip()] = os.path.expandvars(value)
+        if seen.get(name):
+            return seen[name]
     sys.exit(f"{name} not set and not found in {env_file}")
 
 
