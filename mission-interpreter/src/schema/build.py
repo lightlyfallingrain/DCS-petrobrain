@@ -3,18 +3,26 @@ an `EnrichedMission` (MI-2's output) to a `MissionUnderstanding` -- see the
 plan's "Field mappings MI-3 populates" section, mirrored field-by-field
 below. No model/LLM involved -- deterministic mapping only.
 
-Player-slot resolution (`_find_ownship`) is the one piece of real logic
+Player-slot resolution (`find_ownship`) is the one piece of real logic
 here: DCS marks the player's own aircraft via `unit.skill in ("Player",
 "Client")` (see `mission-interpreter/research/
 2026-09-12-player-slot-skill-field.md`), but cardinality beyond "exactly
 one" is unverified in general, so 0 or >=2 matches both resolve to
-`UNKNOWN` rather than guessing the first match.
+`UNKNOWN` rather than guessing the first match. `find_ownship` is public
+and typed over plain `miz.tree.Group` (not `EnrichedGroup`) specifically
+so `runtime.route_read`'s model-free route read (`plans/bl15-mission-start/
+plan-stage2.md` Stage 1) can call the exact same resolver over
+`filter.crew_available.CrewAvailableMission`'s raw groups, rather than a
+second, independently-maintained copy of the same "exactly one Player/
+Client-skill unit" rule.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
+from miz.tree import Group
 from schema.tags import Tagged
 from schema.understanding import (
     SCHEMA_VERSION,
@@ -41,9 +49,26 @@ _PLAYER_SKILLS = ("Player", "Client")
 
 
 @dataclass(frozen=True, slots=True)
-class _OwnshipMatch:
-    group: EnrichedGroup
+class OwnshipMatch:
+    group: Group
     unit_type: str
+
+
+def find_ownship(groups: Iterable[Group]) -> tuple[OwnshipMatch | None, int]:
+    """Resolve the player's own aircraft among `groups` -- exactly one
+    `Player`/`Client`-skill unit, anywhere among them. Returns
+    `(match, match_count)`: `match` is `None` whenever `match_count != 1`
+    (0 or >=2 matches, see module docstring), so a caller that only cares
+    about the failure message still gets the count without re-walking
+    `groups` itself."""
+    matches: list[OwnshipMatch] = []
+    for group in groups:
+        for unit in group.units:
+            if unit.skill in _PLAYER_SKILLS:
+                matches.append(OwnshipMatch(group=group, unit_type=unit.type))
+    if len(matches) != 1:
+        return None, len(matches)
+    return matches[0], 1
 
 
 def build_mission_understanding(enriched: EnrichedMission) -> MissionUnderstanding:
@@ -78,29 +103,28 @@ def _all_groups(enriched: EnrichedMission) -> list[EnrichedGroup]:
 def _build_ownship(
     enriched: EnrichedMission,
 ) -> tuple[Tagged[Ownship | None], EnrichedGroup | None]:
-    matches: list[_OwnshipMatch] = []
-    for group in _all_groups(enriched):
-        for unit in group.group.units:
-            if unit.skill in _PLAYER_SKILLS:
-                matches.append(_OwnshipMatch(group=group, unit_type=unit.type))
+    enriched_groups = _all_groups(enriched)
+    match, match_count = find_ownship(group.group for group in enriched_groups)
 
-    if len(matches) != 1:
+    if match is None:
         tagged: Tagged[Ownship | None] = Tagged(
             value=None,
             epistemic_status="UNKNOWN",
             basis=(
-                f"found {len(matches)} Player/Client-skill units, expected exactly 1",
+                f"found {match_count} Player/Client-skill units, expected exactly 1",
             ),
         )
         return tagged, None
 
-    match = matches[0]
-    ownship = Ownship(
-        aircraft=match.unit_type, flight=match.group.group.name, role=None
-    )
+    ownship = Ownship(aircraft=match.unit_type, flight=match.group.name, role=None)
+    # `match.group` is the same raw `miz.tree.Group` object `EnrichedGroup.group`
+    # wraps by reference (`world_enrich.enrich`'s `EnrichedGroup(group=group, ...)`
+    # never copies it) -- identity comparison finds the enriched wrapper that
+    # carries this group's resolved route/world_ref.
+    resolved_group = next(g for g in enriched_groups if g.group is match.group)
     return (
         Tagged(value=ownship, epistemic_status="FACT", basis=("miz:unit.skill",)),
-        match.group,
+        resolved_group,
     )
 
 
