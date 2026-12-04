@@ -8,6 +8,10 @@ otherwise every `/debug/*` path answers 404 like any unknown path.
 - `GET /debug/acks?since=<n>` -- `Export.lua`'s answers to the debug ops.
 - `POST /debug/pulse` `{"axis", "offset", "hold_s", "min_agl_m"?}` -- one
   control movement on top of the law's command (`debug_api.lua`).
+- `POST /debug/hold` `{"axis", "value", "hold_s", "ramp_s"?, "min_agl_m"?}`
+  -- one control written at an absolute value, the law's output on it
+  ignored, reached over `ramp_s` (`debug_api.lua`).
+- `POST /debug/release` `{}` -- end every hold and the pulse.
 - `POST /debug/profile` `{"key", "value"}` or `{"reset": true}` -- change
   one numeric law setting for this mission, or restore them all.
 
@@ -29,6 +33,8 @@ TRACE_PATH = "/debug/trace"
 ACKS_PATH = "/debug/acks"
 PULSE_PATH = "/debug/pulse"
 PROFILE_PATH = "/debug/profile"
+HOLD_PATH = "/debug/hold"
+RELEASE_PATH = "/debug/release"
 
 _AXES = ("pitch", "roll", "pedals", "collective")
 _KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
@@ -110,6 +116,35 @@ def _validate_pulse(data: dict[str, Any]) -> tuple[dict[str, Any] | None, str | 
     return op, None
 
 
+def _validate_hold(data: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+    axis = data.get("axis")
+    if axis not in _AXES:
+        return None, f"'axis' must be one of {list(_AXES)}"
+    value = _num(data.get("value"))
+    if value is None or not (-1.0 <= value <= 1.0):
+        return None, "'value' must be a number from -1 to 1"
+    hold_s = _num(data.get("hold_s"))
+    if hold_s is None or not (0.0 < hold_s <= 60.0):
+        return None, "'hold_s' must be a number over 0 and at most 60"
+    op: dict[str, Any] = {
+        "op": "debug_hold",
+        "axis": axis,
+        "value": value,
+        "hold_s": hold_s,
+    }
+    if "ramp_s" in data:
+        ramp_s = _num(data["ramp_s"])
+        if ramp_s is None or not (0.0 <= ramp_s <= 30.0):
+            return None, "'ramp_s' must be a number from 0 to 30"
+        op["ramp_s"] = ramp_s
+    if "min_agl_m" in data:
+        min_agl_m = _num(data["min_agl_m"])
+        if min_agl_m is None or min_agl_m < 0.0:
+            return None, "'min_agl_m' must be a number, 0 or more"
+        op["min_agl_m"] = min_agl_m
+    return op, None
+
+
 def _validate_profile(
     data: dict[str, Any],
 ) -> tuple[dict[str, Any] | None, str | None]:
@@ -127,7 +162,7 @@ def _validate_profile(
 def handle_post(
     path: str, data: object, command_sender: CommandSender | None
 ) -> Response:
-    if path not in (PULSE_PATH, PROFILE_PATH):
+    if path not in (PULSE_PATH, PROFILE_PATH, HOLD_PATH, RELEASE_PATH):
         return 404, {"error": f"not found: {path}"}
     if command_sender is None:
         return 503, {"error": "command channel not configured"}
@@ -135,6 +170,10 @@ def handle_post(
         return 400, {"error": "body must be a JSON object"}
     if path == PULSE_PATH:
         op, error = _validate_pulse(data)
+    elif path == HOLD_PATH:
+        op, error = _validate_hold(data)
+    elif path == RELEASE_PATH:
+        op, error = {"op": "debug_release"}, None
     else:
         op, error = _validate_profile(data)
     if op is None:

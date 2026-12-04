@@ -5981,12 +5981,7 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
     -- Debug API (`debug_api.lua`, testing aid): a single control movement
     -- goes on top of the law's command, outside the law, while armed.
     if debug_api ~= nil and debug_api.ENABLED then
-        local axis, off = safe_call(function()
-            return debug_api.pulse_offset(t, measured.h_m)
-        end)
-        if axis ~= nil and law_is_finite(command[axis]) and law_is_finite(off) then
-            command[axis] = command[axis] + off
-        end
+        safe_call(function() debug_api.apply(t, measured.h_m, command) end)
     end
     write_outputs(command, dt)
     if output_hold_axis(flight_profile.ACTIVE) ~= nil then
@@ -6020,13 +6015,15 @@ local function run_flight_control(t)
         local raw = read_estimator_raw(t, flight_profile_active.velocity_source)
         local ran = est_sample(fc_est, t, raw, flight_profile_active)
         if ran and FLIGHT_TRACE_ENABLED then
-            local dbg_axis, dbg_off = nil, nil
+            local dbg_axis, dbg_off, dbg_hold = nil, nil, nil
             if debug_api ~= nil and debug_api.ENABLED then
                 dbg_axis, dbg_off = debug_api.pulse_state()
+                dbg_hold = debug_api.hold_state()
             end
             flight_trace_log(format_trace_line(t, fc_est, raw, fc_law, fc_mode, fc_last_command)
                 .. " " .. trace_axis_args() .. " " .. trace_write_bias()
-                .. " dbg_axis=" .. tostring(dbg_axis) .. " dbg_off=" .. tostring(dbg_off))
+                .. " dbg_axis=" .. tostring(dbg_axis) .. " dbg_off=" .. tostring(dbg_off)
+                .. " dbg_hold=" .. tostring(dbg_hold))
         end
         fc_debug_estimator_sample_count = fc_debug_estimator_sample_count + 1
     end

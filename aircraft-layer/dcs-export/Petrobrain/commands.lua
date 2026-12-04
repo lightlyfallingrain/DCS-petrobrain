@@ -99,6 +99,8 @@ if debug_api ~= nil and debug_api.ENABLED then
     -- Testing aid (`debug_api.lua`, 2026-12-04): only with its flag file.
     handlers.debug_pulse = debug_api.handle_pulse_command
     handlers.debug_profile = debug_api.handle_profile_command
+    handlers.debug_hold = debug_api.handle_hold_command
+    handlers.debug_release = debug_api.handle_release_command
 end
 if flight_desired ~= nil then
     -- BL-16 Stage 3 (`plans/flight-desired-state/plan.md`, section 5) --

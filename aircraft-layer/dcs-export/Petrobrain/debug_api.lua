@@ -34,6 +34,16 @@ endpoints:
   **Departs on purpose** from body-layer's "no LAN message carries a
   flight-axis value" invariant: the user asked for single control
   movements, and only behind this flag.
+- **`debug_hold` op** (2026-12-04, for the BL-B154 Stage 0 hand-flown
+  items: "stick held", a raise "over about 4 s"): one control written at
+  an absolute `value` (-1..1) for `hold_s`, reached from where it stands
+  in a straight line over `ramp_s`; the law's output on that control is
+  ignored meanwhile. Holds on different controls run side by side; a new
+  hold on a held control starts from where the old one stood. When it
+  ends the law has that control again (`write_outputs`' own rate limit
+  smooths the hand-back). Same mission-time and floor rules as a pulse;
+  the floor ends every hold and the pulse at once. `debug_release` ends
+  them all.
 - **`debug_profile` op**: sets one existing numeric key of
   `flight_profile.ACTIVE` (the law's gains, rates and limits) to a
   finite number, for experiments; `{"reset": true}` restores every
@@ -66,6 +76,9 @@ end)
 M.ENABLED = enabled_ok and enabled_check == true
 
 local pulse = nil          -- { axis, offset, until_t, min_agl_m }
+-- axis -> { to, ramp_s, hold_s, min_agl_m, from, start_t, until_t, current }
+-- (`from`/`start_t`/`until_t` set on the first law frame that applies it)
+local holds = {}
 local profile_saved = {}   -- key -> original value, for reset
 
 local function send_line(line)
@@ -149,6 +162,125 @@ function M.pulse_offset(t, agl_m)
     return pulse.axis, pulse.offset
 end
 
+function M.handle_hold_command(data, t)
+    if not M.ENABLED then
+        return
+    end
+    local axis = extract_json_string_field(data, "axis")
+    local value = extract_json_number_field(data, "value")
+    local ramp_s = extract_json_number_field(data, "ramp_s") or 0.0
+    local hold_s = extract_json_number_field(data, "hold_s")
+    local min_agl_m = extract_json_number_field(data, "min_agl_m") or DEFAULT_MIN_AGL_M
+    if not finite(t) or t < MIN_MISSION_T_S then
+        ack("hold refused: mission time under 1 s")
+        return
+    end
+    if axis == nil or not PULSE_AXES[axis] then
+        ack("hold refused: axis must be pitch, roll, pedals or collective")
+        return
+    end
+    if not finite(value) or value < -1.0 or value > 1.0 then
+        ack("hold refused: value must be a number from -1 to 1")
+        return
+    end
+    if not finite(ramp_s) or ramp_s < 0.0 or ramp_s > 30.0 then
+        ack("hold refused: ramp_s must be 0 to 30")
+        return
+    end
+    if not finite(hold_s) or hold_s <= 0.0 or hold_s > MAX_HOLD_S then
+        ack("hold refused: hold_s must be over 0 and at most 60")
+        return
+    end
+    if not finite(min_agl_m) or min_agl_m < 0.0 then
+        ack("hold refused: min_agl_m must be a number, 0 or more")
+        return
+    end
+    local old = holds[axis]
+    holds[axis] = {
+        to = value, ramp_s = ramp_s, hold_s = hold_s, min_agl_m = min_agl_m,
+        from = old ~= nil and old.current or nil,
+    }
+    ack(string.format("hold taken: %s to %+.3f over %.2f s, for %.2f s, at t=%.3f, ends below %.0f m AGL",
+        axis, value, ramp_s, hold_s, t, min_agl_m))
+end
+
+function M.handle_release_command(_data, t)
+    if not M.ENABLED then
+        return
+    end
+    local n = 0
+    for _ in pairs(holds) do n = n + 1 end
+    holds = {}
+    local had_pulse = pulse ~= nil
+    pulse = nil
+    ack(string.format("released: %d holds%s at t=%.3f", n, had_pulse and " and the pulse" or "", t or -1))
+end
+
+-- Called from `flight_control.lua`'s mode-1 write path every live law
+-- frame, after the law's output stage: holds replace their control's
+-- command, then the pulse is added. Mutates `command`.
+function M.apply(t, agl_m, command)
+    if not M.ENABLED then
+        return
+    end
+    if not finite(t) then
+        return
+    end
+    local floor = nil
+    for _, h in pairs(holds) do
+        if floor == nil or h.min_agl_m > floor then floor = h.min_agl_m end
+    end
+    if pulse ~= nil and (floor == nil or pulse.min_agl_m > floor) then floor = pulse.min_agl_m end
+    if floor ~= nil and finite(agl_m) and agl_m < floor then
+        ack(string.format("all ended early: %.0f m AGL is under %.0f m at t=%.3f", agl_m, floor, t))
+        holds = {}
+        pulse = nil
+        return
+    end
+    for axis, h in pairs(holds) do
+        if h.start_t == nil then
+            h.start_t = t
+            h.until_t = t + h.hold_s
+            if h.from == nil then
+                h.from = command[axis]
+            end
+            if not finite(h.from) then
+                h.from = h.to
+            end
+        end
+        if t >= h.until_t then
+            ack(string.format("hold ended: %s at t=%.3f, back to the law", axis, t))
+            holds[axis] = nil
+        else
+            local k = 1.0
+            if h.ramp_s > 0.0 then
+                k = math.min(1.0, (t - h.start_t) / h.ramp_s)
+            end
+            h.current = h.from + (h.to - h.from) * k
+            command[axis] = h.current
+        end
+    end
+    local axis, off = M.pulse_offset(t, agl_m)
+    if axis ~= nil and finite(command[axis]) and finite(off) then
+        command[axis] = command[axis] + off
+    end
+end
+
+-- For the trace: the held controls as `axis:value;...`, or nil.
+function M.hold_state()
+    local parts = {}
+    for _, axis in ipairs({ "pitch", "roll", "pedals", "collective" }) do
+        local h = holds[axis]
+        if h ~= nil and h.current ~= nil then
+            parts[#parts + 1] = string.format("%s:%.3f", axis, h.current)
+        end
+    end
+    if #parts == 0 then
+        return nil
+    end
+    return table.concat(parts, ";")
+end
+
 -- For the trace: the running pulse, or nil.
 function M.pulse_state()
     if pulse == nil then
@@ -212,6 +344,7 @@ end
 -- `LuaExportStop`: nothing outlives its mission.
 function M.on_stop()
     pulse = nil
+    holds = {}
     restore_profile()
 end
 
