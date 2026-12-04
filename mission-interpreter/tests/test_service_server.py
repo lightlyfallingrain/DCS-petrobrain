@@ -1,10 +1,11 @@
 """Tests for `service.server.MissionInterpreterServer` (BL-15 Stage 2,
 `plans/bl15-mission-start/plan-stage2.md`) -- the HTTP surface end to end,
 against the fake Ollama/world-model doubles in `conftest.py`. Covers: the
-route-read `PUT`, idempotency, key/bytes mismatch, size cap, the full-run
-`POST`, each failure reason, cancel, finish-without-answers (skip, no
-FACT), and dedupe (two `POST .../full` for the same key never produce a
-second run)."""
+route-read `PUT`, idempotency, key trusted as given (not re-derived from
+the uploaded bytes' hash), size cap, a non-finite route point, the
+full-run `POST`, each failure reason, cancel, finish-without-answers
+(skip, no FACT), and dedupe (two `POST .../full` for the same key never
+produce a second run)."""
 
 from __future__ import annotations
 
@@ -377,3 +378,100 @@ def test_put_bad_mission_file_is_400_not_a_crash(
     assert status == 400
     assert "bad mission file" in body["error"]
     assert not store.has_route(key)
+
+
+_NON_FINITE_ROUTE_POINT_MISSION_LUA = """
+mission =
+{
+    ["theatre"] = "TestTheatre",
+    ["date"] = { ["Year"] = 2024, ["Month"] = 1, ["Day"] = 1 },
+    ["weather"] = {},
+    ["trig"] = {},
+    ["triggers"] = { ["zones"] = {} },
+    ["trigrules"] = {},
+    ["coalition"] =
+    {
+        ["blue"] =
+        {
+            ["country"] =
+            {
+                [1] =
+                {
+                    ["id"] = 1,
+                    ["name"] = "USA",
+                    ["helicopter"] =
+                    {
+                        ["group"] =
+                        {
+                            [1] =
+                            {
+                                ["groupId"] = 1,
+                                ["name"] = "Visible Group",
+                                ["hidden"] = false,
+                                ["hiddenOnPlanner"] = false,
+                                ["hiddenOnMFD"] = false,
+                                ["lateActivation"] = false,
+                                ["route"] =
+                                {
+                                    ["points"] =
+                                    {
+                                        [1] =
+                                        {
+                                            ["x"] = 1e400,
+                                            ["y"] = 20,
+                                            ["alt"] = 500,
+                                            ["alt_type"] = "BARO",
+                                            ["speed"] = 50,
+                                            ["type"] = "TakeOffGround",
+                                            ["action"] = "From Ground Area",
+                                            ["ETA"] = 0,
+                                            ["ETA_locked"] = true,
+                                        },
+                                    },
+                                },
+                                ["units"] =
+                                {
+                                    [1] = { ["unitId"] = 1, ["name"] = "Unit1", ["type"] = "Mi-24P", ["x"] = 10, ["y"] = 20, ["skill"] = "Player" },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+        ["red"] = { ["country"] = {} },
+        ["neutrals"] = { ["country"] = {} },
+    },
+}
+"""
+
+
+def test_put_non_finite_route_point_is_400_bad_mission_file(
+    running_server: tuple[str, ReadingStore, RunManager],
+) -> None:
+    # `1e400` is a well-formed Lua number literal (the vendored tokenizer
+    # accepts digits/`.`/`e`/`-`) that Python's `float()` parses as
+    # `inf` -- the one way to get a non-finite coordinate through the real
+    # `.miz` parse pipeline in a test, rather than a plausible-looking
+    # point. Proves the service path end to end: `route_read.read_route`'s
+    # new `isfinite` check raises `MizParseError`, and `PUT /missions/
+    # {key}` maps it to the same `400 bad mission file` response as any
+    # other unparseable mission -- never stored, never a `route_ready`
+    # state a later `GET /readings/{key}` could report.
+    base_url, store, _ = running_server
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("mission", _NON_FINITE_ROUTE_POINT_MISSION_LUA)
+        archive.writestr("l10n/DEFAULT/dictionary", "dictionary = {}")
+        archive.writestr("theatre", "TestTheatre")
+    miz_bytes = buffer.getvalue()
+    key = "f" * 64
+
+    status, body = _put(base_url, f"/missions/{key}", miz_bytes)
+
+    assert status == 400
+    assert "bad mission file" in body["error"]
+    assert not store.has_route(key)
+
+    get_status, _get_body = _get(base_url, f"/readings/{key}")
+    assert get_status == 404

@@ -13,6 +13,18 @@ from pathlib import Path
 import pytest
 from fixtures.synthetic_mission import write_synthetic_miz
 
+import runtime.route_read as route_read_module
+from miz.reader import MizParseError
+from miz.tree import (
+    BriefingText,
+    Coalition,
+    Country,
+    Group,
+    RawMission,
+    Route,
+    RoutePoint,
+    Unit,
+)
 from runtime.route_read import read_route
 
 
@@ -129,3 +141,77 @@ def test_no_unique_ownship_yields_empty_route_and_air(
     assert result.route == ()
     assert result.start_kind == "air"
     assert any("Player/Client-skill units" in message for message in caplog.messages)
+
+
+def _raw_mission_with_route_point(x: float, y: float) -> RawMission:
+    # Built directly from `miz.tree` dataclasses, not via a Lua-text
+    # fixture: the vendored Lua parser's number tokenizer (`_vendor.
+    # dcs_lua.parse.py`'s `number()`) only accepts digits/`.`/`e`/`-`, so a
+    # NaN literal has no spellable Lua-source form -- this is the only way
+    # to get a non-finite `RoutePoint.x`/`.y` into the pipeline for a test.
+    point = RoutePoint(
+        x=x,
+        y=y,
+        alt=500,
+        alt_type="BARO",
+        speed=50,
+        type="TakeOffGround",
+        action="From Ground Area",
+        eta=0,
+        eta_locked=True,
+        raw={},
+    )
+    unit = Unit(
+        unit_id=1, name="Unit1", type="Mi-24P", x=10, y=20, skill="Player", raw={}
+    )
+    group = Group(
+        group_id=1,
+        name="Visible Group",
+        category="helicopter",
+        hidden=False,
+        hidden_on_planner=False,
+        hidden_on_mfd=False,
+        late_activation=False,
+        route=Route(points=(point,)),
+        units=(unit,),
+        raw={},
+    )
+    country = Country(name="USA", country_id=1, groups=(group,))
+    coalition = Coalition(side="blue", countries=(country,))
+    return RawMission(
+        theatre="TestTheatre",
+        date={},
+        weather={},
+        coalitions=(coalition,),
+        trigger_zones=(),
+        trigger_rules=(),
+        briefing=BriefingText(None, None, None, None, None),
+        kneeboard_images=(),
+        trig_raw={},
+        raw={},
+    )
+
+
+@pytest.mark.parametrize(
+    "x,y",
+    [
+        (float("nan"), 20.0),
+        (10.0, float("nan")),
+        (float("inf"), 20.0),
+        (10.0, float("-inf")),
+    ],
+)
+def test_non_finite_route_point_fails_bad_mission_file(
+    monkeypatch: pytest.MonkeyPatch, x: float, y: float
+) -> None:
+    # Plan's "Boundary values": "a non-finite x/y makes that mission's
+    # route empty and the route read fails `bad_mission_file` (never a
+    # plausible-looking point)" -- `MizParseError` is the exception
+    # `service/server.py`'s `PUT /missions/{key}` handler already maps to
+    # that failure reason via `BAD_MISSION_FILE_EXCEPTIONS`.
+    monkeypatch.setattr(
+        route_read_module, "read_miz", lambda path: _raw_mission_with_route_point(x, y)
+    )
+
+    with pytest.raises(MizParseError, match="non-finite"):
+        read_route(Path("unused.miz"))

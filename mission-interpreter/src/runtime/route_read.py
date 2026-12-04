@@ -15,12 +15,13 @@ crew; nothing here touches real hardware.
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from filter.crew_available import CrewAvailableMission, filter_crew_available
-from miz.reader import read_miz
+from miz.reader import MizParseError, read_miz
 from miz.tree import Group
 from runtime.compact import CompactRoutePoint
 from schema.build import find_ownship
@@ -62,7 +63,17 @@ def read_route(miz_path: str | Path) -> RouteRead:
     raises on an unresolved ownship or a routeless group -- both degrade to
     an empty route and `start_kind="air"` (never cold), logged -- the
     same "no plausible-looking default" posture as every other parse
-    failure in this pipeline (root `CLAUDE.md`'s "Sane values, always")."""
+    failure in this pipeline (root `CLAUDE.md`'s "Sane values, always").
+
+    Raises `MizParseError` if any route point's `x`/`y` is non-finite
+    (`.miz` is a third-party, community-authored boundary like any other
+    parsed-from-outside-the-process float -- plan's "Boundary values":
+    "a non-finite x/y makes that mission's route empty and the route read
+    fails `bad_mission_file`, never a plausible-looking point"). The
+    caller (`service/server.py`'s `PUT /missions/{key}` handler) already
+    catches `MizParseError` via `BAD_MISSION_FILE_EXCEPTIONS` and responds
+    the same way it does for a mission that fails to parse at all, so no
+    plausible-looking value is ever stored or returned for that mission."""
     raw = read_miz(miz_path)
     crew_available = filter_crew_available(raw)
     groups = _all_groups(crew_available)
@@ -79,12 +90,25 @@ def read_route(miz_path: str | Path) -> RouteRead:
     if match.group.route is None:
         return RouteRead(route=(), start_kind="air")
 
-    points = tuple(
-        CompactRoutePoint(index=index, x=point.x, y=point.y, place_name=None)
-        for index, point in enumerate(match.group.route.points)
-    )
+    points = []
+    for index, point in enumerate(match.group.route.points):
+        if not (math.isfinite(point.x) and math.isfinite(point.y)):
+            logger.warning(
+                "route_read: non-finite route point coordinate at index %d "
+                "(x=%r, y=%r) -- bad_mission_file, no route stored",
+                index,
+                point.x,
+                point.y,
+            )
+            raise MizParseError(
+                f"non-finite route point coordinate at index {index} "
+                f"(x={point.x!r}, y={point.y!r})"
+            )
+        points.append(
+            CompactRoutePoint(index=index, x=point.x, y=point.y, place_name=None)
+        )
     first_type = match.group.route.points[0].type if match.group.route.points else ""
-    return RouteRead(route=points, start_kind=_classify_start(first_type))
+    return RouteRead(route=tuple(points), start_kind=_classify_start(first_type))
 
 
 def _all_groups(mission: CrewAvailableMission) -> list[Group]:

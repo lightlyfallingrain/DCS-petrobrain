@@ -228,4 +228,10 @@ def _atomic_write_bytes(path: Path, data: bytes) -> None:
 
 
 def _atomic_write_json(path: Path, obj: Any) -> None:
-    _atomic_write_bytes(path, json.dumps(obj).encode("utf-8"))
+    # `allow_nan=False` (BL-15 Stage 2 review fix): a backstop, not the
+    # primary guard -- `runtime.route_read.read_route` already rejects a
+    # non-finite route point before it reaches here, so this only fires if
+    # some future caller writes a non-finite float through this function
+    # another way; raising loudly here is strictly better than emitting
+    # the non-standard `NaN`/`Infinity` JSON tokens into a stored file.
+    _atomic_write_bytes(path, json.dumps(obj, allow_nan=False).encode("utf-8"))

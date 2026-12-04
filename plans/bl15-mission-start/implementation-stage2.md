@@ -203,3 +203,46 @@ world-model, launcher) after the final commit: all pass.
   a probe result (the temp copy isn't byte-identical to the original) that invalidated a plan section
   written before the probe flew. Nothing in Stages 1/3 needed to change — the amendment's own claim
   that only Stage 2's `PUT` was affected held up under implementation.
+
+### Review fixes (`plans/bl15-mission-start/review-stage2-stages1-3.md`)
+
+**Required fix** — `runtime/route_read.py`'s `read_route` now checks `math.isfinite(point.x) and
+math.isfinite(point.y)` for every route point before building its `CompactRoutePoint`; the first
+non-finite coordinate logs a warning and raises `MizParseError` (reusing the existing exception type,
+already in `service.runs.BAD_MISSION_FILE_EXCEPTIONS`), so `service/server.py`'s `PUT /missions/{key}`
+handler's existing `except BAD_MISSION_FILE_EXCEPTIONS` block turns it into the same `400 bad mission
+file` response as any other unparseable `.miz` — no code change needed there, the exception type
+alone was enough. No partial route and no plausible-looking point is ever built or stored (plan's
+"Boundary values" section, verbatim). Also added `allow_nan=False` to `service/store.py`'s
+`_atomic_write_json` as a backstop beyond the review's required fix — not the primary guard (the
+`read_route` check already prevents a non-finite value from ever reaching this function), but a
+second line of defense against the non-standard `NaN`/`Infinity` JSON tokens if some future caller
+ever writes a non-finite float through this function another way. Counterfactual run: removed the
+`isfinite` guard, re-ran the five new tests — all five failed, four (`test_runtime_route_read.py`) on
+the missing `MizParseError`, the fifth (`test_service_server.py`, end to end through the real HTTP
+`PUT`) on the `allow_nan=False` backstop itself (`ValueError: Out of range float values are not JSON
+compliant: inf` inside `_handle_put_mission` → `save_route`) — confirming both guards are load-bearing
+for the reason claimed, not tautological. Restored by checksum (`shasum` before/after matched) before
+re-confirming green.
+
+Tests added: `test_runtime_route_read.py::test_non_finite_route_point_fails_bad_mission_file`
+(parametrized over `nan`/`inf`/`-inf` on both `x` and `y`, 4 cases — built via a hand-constructed
+`RawMission`/`RoutePoint`/etc., not the Lua-text fixture, since the vendored Lua tokenizer's `number()`
+has no spellable NaN literal) and `test_service_server.py::
+test_put_non_finite_route_point_is_400_bad_mission_file` (a real `.miz` through the actual HTTP `PUT`,
+using the Lua literal `1e400` — a well-formed number token that Python's `float()` parses as `inf` —
+to prove the fix end to end through the service path, including that a subsequent `GET
+/readings/{key}` 404s rather than reporting a stored state).
+
+**Optional refinement, applied** — `test_service_server.py`'s module docstring no longer lists
+"key/bytes mismatch" (no such check exists since the 2026-12-04 amendment); reworded to "key trusted
+as given (not re-derived from the uploaded bytes' hash)" plus a mention of the new non-finite-route-
+point coverage.
+
+Checks (mission-interpreter only; this fix touched no other subproject):
+- `ruff format --check src tests`: pass (57 files)
+- `ruff check src tests`: pass (one lint finding along the way — an unused `get_body` unpacked
+  variable in the new service test — fixed by prefixing with `_`)
+- `cd mission-interpreter && .venv/bin/mypy src`: pass, 38 source files
+- `.claude/scripts/fast-tests.sh mission-interpreter`: pass, 134 passed, 2 skipped (smoke + 15
+  targeted files; was 129 passed before this fix, +5 for the new tests)
