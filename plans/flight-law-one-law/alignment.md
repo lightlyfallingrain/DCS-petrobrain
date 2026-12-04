@@ -379,3 +379,63 @@ and the rotor-RPM/engine-factor ceiling are both capped and rate-limited, never 
 pace. No branch found that removes a cap in the name of "need" — the one place a protective-shaped signal (ground)
 competes with an aircraft-limit signal (engine RPM), the aircraft limit wins by construction, matching the stated
 rank order.
+
+## Amendment 2b check — 2026-12-04
+
+**Verdict:** CONCERNS
+
+Checked amendment 2b (main loop, `563f1e0a`) against `docs/acceptance/2026-12-03-sortie-feedback.md`, "Engine
+factor start, top pace use", and against the plan's own prior text.
+
+| point | says what the user said? | status |
+|---|---|---|
+| Spooled-down raise starts at 0.2 /s (not 0.1 /s), rising to 0.4 /s at 86 % engine RPM | yes — matches *"use 0.2/s as starting value ... as engine RPM spools up, faster rate is allowed"* | met |
+| `f_max` 4 → 2 (factor 1 at 86 %+, 2 at 83.5 % and below), as a first value pending flight data | yes — matches *"a first value; the flight shows how it works"* | met |
+| Every collective movement may use the 0.4 /s top pace; shaping asks only what is needed (confirms 1.12, no mechanism change) | yes — matches *"everything free to use 0.4/s, but only us what is needed"*; consistent with the jerk argument already in 1.12 (1.1 m/s³ keeps routine changes at ~0.2 /s without a new bound) | met |
+| Backstop-at-0.4-/s go/no-go before Stage 1 | yes — wired into Stage 1's card ("Before the card (amendment 2b): toy test (o) with the control-left backstop lowering at 0.4 /s in it is a stated go/no-go; a no-go comes back to the user before anything flies", line 1913) | met |
+
+**The formula, the bounds table and test (r) were correctly updated** (1.12 formula line 1250: `f_max 2 (amendment
+2b; was 4)`; bounds table lines 1438, 1712; test (r) line 1886). These are what an implementer would actually build
+from, and they are right.
+
+### Findings
+
+1. **`f_max`'s own explanatory prose, immediately below the corrected formula, was not updated and still asserts
+   the old value — grep for "78.5" and "0.1 /s" finds it.** Lens: grounded in / the pilot would see.
+   - In section 1.12, right after the formula box (which correctly says `f_max 2`), the "What it says" bullet still
+     reads *"1 at 86 % ... 2 at 83.5 % (0.2 /s at most); 3 at 81 % (0.13 /s); 4 at 78.5 % and below (0.1 /s)"*
+     (lines 1256–1258) — three and four are impossible once `f_max` is 2. "No threshold, no step" (line 1259)
+     still says the factor ramps "between 86 % and 78.5 %" (should be 86 % to 83.5 %). "One engine out" (lines
+     1279–1280) still says *"the factor is 4 and a raise is at most 0.1 /s"*. The "Against today's rule, in
+     numbers" paragraph (lines 1309–1311) and its `f_max` rationale (line 1298, *"`f_max` 4 because no raise was
+     logged from under 76.9 % hand-flown"*) are likewise unmarked and stale.
+   - Outside 1.12: section 3's Protections table, the live (unsuperseded) "amendment 2a" entry for Rotor RPM (V43,
+     line 1541) still reads *"1 ... to 4 at 78.5 % and below"*. The decision log's row 41 (line 2158, "The engine
+     factor's two ends, 86 % and 78.5 %") is also unmarked.
+   - None of these five spots is in a dated before/after comparison table (those exist elsewhere, e.g. the
+     "Re-derived from the pace, old beside new" table at ~1341, and are fine left as history) — they are all live,
+     unqualified design prose, sitting one paragraph from text that gives the opposite number. A reader working
+     from 1.12 top-to-bottom, or from the Protections table, hits the old value with nothing marking it superseded.
+   - Not a finding: Stage 4's card (line 1916, "the engine factor at 78.5 % engine RPM") is stale as a label but not
+     wrong as a test point — 78.5 % still sits inside the new plateau (factor = 2 from 83.5 % down), so replaying
+     there still exercises `f_max` 2's ceiling. Also not a finding: the Risks section's amendment-2a numbers (line
+     1998) are explicitly annotated as "the stricter amendment 2a case", kept on purpose.
+   - **Why this matters**: amendment 2b's own "Where" column names "1.12 formula; constants; bounds table; section
+     4 row; test (r); Risks" as what it touched, and all of those are in fact correct — but the explanatory prose
+     bound to the same formula, and a second summary table describing the same mechanism, were not in that list and
+     were not touched. This is the same shape as the plan-aligner's own prior catches on this feature (a corrected
+     value landing in the formula/table but not every prose location that states it) — which is exactly why the
+     brief asked for a grep rather than trusting the amendment's own "Where" column.
+
+### Recommendation
+
+Before Stage 1 implementation, correct lines 1256–1260, 1279–1280, 1298, 1309–1311 (section 1.12), line 1541 (V43,
+Protections table), and line 2158 (decision log row 41) to say `f_max` 2, "2 at 83.5 % and below (0.2 /s at most)",
+and the range "86 % to 83.5 %" — or mark each explicitly `Superseded 2026-12-04 (amendment 2b)` if any is meant to
+stay as history. This is a documentation-consistency fix, not a design change: the formula, bounds table, test (r)
+and Stage 1 card already carry the right numbers, so no behaviour the plan commits to building is wrong — only what
+a reader or implementer might carry away from the surrounding prose.
+
+### Questions for the user
+
+- None — this is editorial, not a decision; flagging for correction before Stage 0/1 build rather than asking.
