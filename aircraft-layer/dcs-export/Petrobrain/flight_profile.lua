@@ -1129,6 +1129,38 @@ M.PROFILES["Mi-24P"] = {
     -- so the speed-up only fires once there is genuinely nothing left
     -- to give. First cut, unmeasured against a real flight.
     pedal_truly_pinned_margin_frac = 0.02,
+
+    -- ---- BL-B154, the one law (`plans/flight-law-one-law/plan.md`,
+    -- section 5, "New constants"). Read only by the estimator's added
+    -- signals (`flight_signals.lua`) and the law selection at a take;
+    -- today's law reads none of it. Stage 0 holds only what Stage 0
+    -- builds; Stage 1 adds the law's own values here. Each would want the
+    -- X-T26 tuning mechanism if this subproject grew one.
+    one_law = {
+        -- Steps in the common box filter (plan 1.1: angular acceleration,
+        -- lift-row acceleration, control positions, angle of attack, rotor
+        -- and engine RPM). Source: measured noise. Range 2 to 6.
+        filter_n = 3,
+        -- Control-to-acceleration lag, in estimator steps: each filtered
+        -- control position is taken this many steps back, so it describes
+        -- the same instant as the acceleration it is compared with (plan
+        -- 1.1, "filtered alike"). Source: measured lag scan, best fit at 2
+        -- for pitch, 0 for roll and yaw; 1 for lift is a first cut. Stage 0
+        -- confirms. Range 0 to 4.
+        lag_steps = { pitch = 2, roll = 0, collective = 1, pedals = 0 },
+        -- Steps in the load factor's box (plan 1.1: 7 steps, 0.23 s).
+        load_box_n = 7,
+        -- The rotor RPM's rate is its change over this window, after the
+        -- box (plan 1.11, amendment 2: 0.4 s, 12 steps). First cut. Range
+        -- 0.2 to 0.6 s.
+        rpm_rate_window_s = 0.4,
+        -- Bound on that rate, % per second either way: the measured range
+        -- (hand-flown 0.1th to 99.9th percentile, -4.5 to +5.7). Fixed.
+        rpm_rate_bound_pct_s = 5.0,
+        -- Below this IAS at a take today's law flies even with the one-law
+        -- flag file present (user, U66/A4), until Stage 7 removes it.
+        min_take_ias_kmh = 100.0,
+    },
 }
 
 M.ACTIVE = M.PROFILES["Mi-24P"]

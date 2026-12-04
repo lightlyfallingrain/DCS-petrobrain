@@ -323,12 +323,19 @@ core.init(EXPORT_SCRIPT_VERSION)
 -- `plans/flight-lift-vector/plan.md`) loads right before `flight_
 -- control` -- the law reads `flight_profile.ACTIVE` at call time, so
 -- the profile only needs to exist by then, not any earlier.
+-- `flight_signals` and `flight_step_aid` (BL-B154 Stage 0, `plans/flight-
+-- law-one-law/plan.md`) are only ever called by `flight_control`, which
+-- checks each global for nil, so a failed load costs that module alone;
+-- `flight_step_aid` reads its one-shot flag file as it loads. Neither
+-- needs a local here: nothing in this file calls them.
 local telemetry = load_module("telemetry")
 local petrovich = load_module("petrovich")
 local sight = load_module("sight")
 local flight_desired = load_module("flight_desired")
 local ai_pilot_wheel = load_module("ai_pilot_wheel")
 local flight_profile = load_module("flight_profile")
+load_module("flight_signals")
+load_module("flight_step_aid")
 local flight_control = load_module("flight_control")
 local effectors = load_module("effectors")
 local ptt_ics = load_module("ptt_ics")

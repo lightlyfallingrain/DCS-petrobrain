@@ -381,17 +381,15 @@ local LEVER_TRAVEL = 2.0
 -- layer/research/2026-11-19-mi24p-readable-args-recon.md`) via the
 -- same `GetDevice(0):get_argument_value` already used for other
 -- draw-arg reads in this codebase (`ai_pilot_wheel.lua`'s stick-park
--- read) -- not a new, unverified Lua call pattern, only a new arg id
--- with unconfirmed calibration. One flag flips the source; nothing
--- else in the law changes. Ships with `"dummy"` -- the swap to
--- `"arg_proxy"` is a one-line flip once a flight confirms arg 42
--- tracks rotor RPM and resolves its calibration.
+-- read) -- not a new, unverified Lua call pattern. One flag flips the
+-- source; nothing else in the law changes.
 -- Calibrated 2026-11-25 (fifth re-fly, RPM calibration flight,
--- `docs/acceptance/2026-11-24-sortie-feedback.md`): "gauge % = arg x
--- 110" fit all six of the user's three reference-state readings
--- (engine and rotor) within 1.1%, confirming the dial's top mark is
--- 110%, not 100% -- the 2026-11-19 guess corrected. Flips the source
--- to live.
+-- `docs/acceptance/2026-11-24-sortie-feedback.md`; recorded in
+-- `aircraft-layer/research/2026-11-27-mi24p-rotor-engine-limits.md`):
+-- "gauge % = arg x 110" fit all six of the user's three reference-state
+-- readings (engine and rotor) within 1.1%, confirming the dial's top
+-- mark is 110%, not 100% -- the 2026-11-19 guess corrected. The source
+-- has shipped live (`"arg_proxy"`) since.
 local ROTOR_RPM_SOURCE = "arg_proxy" -- "dummy" | "arg_proxy"
 local ROTOR_RPM_ARG_PILOT = 42
 local ROTOR_RPM_DUMMY_PCT = 90.0
@@ -405,7 +403,7 @@ local function read_rotor_rpm_pct()
     if type(raw) ~= "number" or raw ~= raw or math.abs(raw) == math.huge then
         return ROTOR_RPM_DUMMY_PCT, false
     end
-    return raw * ROTOR_RPM_ARG_SCALE_MAX_PCT, true -- calibration unconfirmed -- owed by the next flight
+    return raw * ROTOR_RPM_ARG_SCALE_MAX_PCT, true -- gauge % = arg x 110, calibrated 2026-11-25
 end
 
 -- LV-1 amendment (2026-11-24, fourth re-fly, section C correction box):
@@ -470,6 +468,13 @@ local OUTPUT_RATE_LIMIT_PER_S = 4.0
 -- takes it as an explicit parameter and returns a new one, so the
 -- toy-plant tests can drive it with no DCS mock at all.
 local fc_law = nil
+
+-- BL-B154 (`plans/flight-law-one-law/plan.md`, section 5): which law
+-- flies this take, "rules" (today's) or "one", chosen once at the take
+-- and never swapped in the air. Cleared with `fc_law` at every site that
+-- clears it, so a state of one kind never reaches the other kind's
+-- functions (Co-moving Fields).
+local fc_law_kind = nil
 
 -- BL-16 lift-vector law, Stage LV-1 fix (review-lv1.md, required fix 1)
 -- -- the model-time `law_update` last actually ran, in DCS model time
@@ -4709,6 +4714,8 @@ local function est_reset(est)
     -- forward law) until the estimator primes and this is overwritten.
     est.lambda = nil
     est.primed = false
+    -- BL-B154 Stage 0: the added signals start again from "missing".
+    est.sig = nil
 end
 
 -- Cheap pre-check, no `LoGet*` reads -- the caller (`run_flight_
@@ -4764,6 +4771,26 @@ local collective_step_cal_ok, collective_step_cal_check = pcall(function()
     return os.rename(path, path .. ".used") == true
 end)
 local COLLECTIVE_STEP_CAL_ARMED = collective_step_cal_ok and collective_step_cal_check == true
+
+-- BL-B154 (`plans/flight-law-one-law/plan.md`, section 5): the one law
+-- is chosen before the flight by `Scripts\aircraft_layer_one_law.flag`,
+-- read once at load. Persistent, unlike the calibration flag above: it is
+-- not spent on reading, so it holds for every take of the DCS session
+-- (the user's deploy script copies `Petrobrain/` whole, so the choice
+-- lives outside what is deployed). No file, no new law. Same load-time
+-- `pcall` posture as the trace flag; one local, so the main chunk stays
+-- inside `BL-B151`'s budget.
+local ONE_LAW_ARMED = (function()
+    local ok, present = pcall(function()
+        local f = io.open(lfs.writedir() .. "Scripts\\aircraft_layer_one_law.flag", "r")
+        if f == nil then
+            return false
+        end
+        f:close()
+        return true
+    end)
+    return ok and present == true
+end)()
 
 local flight_trace_file = nil
 
@@ -4855,33 +4882,51 @@ local function read_estimator_raw(t, velocity_source)
         end
     end
 
-    -- Logged only, trace-gated (plan, section A: "Logged only... None
-    -- of them closes a loop"). `LoGetAccelerationUnits`'s own return
+    -- BL-B154 Stage 0 (`plans/flight-law-one-law/plan.md`, 1.1): the
+    -- inputs of the estimator's added signals (`flight_signals.lua`),
+    -- read every step in every mode. `LoGetAccelerationUnits`'s return
     -- shape is undocumented (`Sim_ControlAPI.md` lists the name with no
-    -- args/results); read defensively the same way `LoGetAngularVelocity`
-    -- already is, expecting an `{x,y,z}` table -- a wrong guess here
-    -- shows up as an always-nil trace field, never a crash.
-    if FLIGHT_TRACE_ENABLED then
-        local accel_units = safe_call(LoGetAccelerationUnits)
-        if type(accel_units) == "table" then
-            raw.accel_units_x = accel_units.x
-            raw.accel_units_y = accel_units.y
-            raw.accel_units_z = accel_units.z
+    -- args/results); read defensively, expecting an `{x,y,z}` table -- a
+    -- wrong guess shows up as a missing signal, never a crash. The RPM
+    -- reads carry their validity, so a stand-in value is never a sample.
+    -- The control positions are the seat being flown, in the command
+    -- domain (`SIGN * arg`), comparable with what is written.
+    raw.ang_ok = type(ang) == "table"
+    local accel_units = safe_call(LoGetAccelerationUnits)
+    if type(accel_units) == "table" then
+        raw.accel_units_x = accel_units.x
+        raw.accel_units_y = accel_units.y
+        raw.accel_units_z = accel_units.z
+    end
+    raw.aoa = safe_call(LoGetAngleOfAttack)
+    raw.rotor_rpm_pct, raw.rotor_rpm_valid = read_rotor_rpm_pct()
+    raw.engine_rpm_pct, raw.engine_rpm_valid = read_engine_rpm_pct()
+    local ctl_seat = (fc_mode == "active" and fc_capture_seat) or fc_last_steady_seat or "pilot"
+    for _, axis in ipairs({ "pitch", "roll", "collective", "pedals" }) do
+        local arg = read_axis(ctl_seat, axis)
+        if law_is_finite(arg) then
+            raw["ctl_" .. axis] = SIGN[axis] * arg
         end
-        raw.aoa = safe_call(LoGetAngleOfAttack)
+    end
+
+    -- Logged only, trace-gated: nothing reads these but the trace.
+    if FLIGHT_TRACE_ENABLED then
         raw.aoss = safe_call(LoGetAngleOfSideSlip)
         -- LV-1 amendment, section C correction box ("log args 40, 41,
         -- 42 (and 838/839/845) in the flight trace so that flight can
-        -- calibrate them") -- read directly here, independent of
-        -- `ROTOR_RPM_SOURCE`/`ENGINE_RPM_SOURCE` (both "dummy" until
-        -- U9), so a calibration flight sees the real raw values even
-        -- while the schedule/guard stay off.
+        -- calibrate them"): the raw args, beside the calibrated reads.
         raw.eng_rpm_40 = safe_call(function() return GetDevice(0):get_argument_value(40) end)
         raw.eng_rpm_41 = safe_call(function() return GetDevice(0):get_argument_value(41) end)
         raw.eng_rpm_838 = safe_call(function() return GetDevice(0):get_argument_value(838) end)
         raw.eng_rpm_839 = safe_call(function() return GetDevice(0):get_argument_value(839) end)
         raw.rotor_rpm_42 = safe_call(function() return GetDevice(0):get_argument_value(42) end)
         raw.rotor_rpm_845 = safe_call(function() return GetDevice(0):get_argument_value(845) end)
+        -- BL-B154 Stage 0: what a hand-flown flight needs and the law's
+        -- own fields leave `nil` while off (the approach of the BL-B150
+        -- reference-flight trace, `chore/ref-flight-telemetry`).
+        raw.m_ias = safe_call(LoGetIndicatedAirSpeed)
+        raw.m_tas = safe_call(LoGetTrueAirSpeed)
+        raw.m_agl = safe_call(LoGetAltitudeAboveGroundLevel)
     end
 
     return raw
@@ -4905,7 +4950,7 @@ end
 local function format_trace_line(t, est, raw, law, mode, last_command)
     local l = law or {}
     local c = last_command or {}
-    return string.format(
+    local line = string.format(
         "t=%.3f v_n=%.3f v_u=%.3f v_e=%.3f a_f=%.4f a_r=%.4f a_u=%.4f vg=%.3f vgf=%.3f vgr=%.3f "
         .. "phidot=%.3f thetadot=%.3f psidot=%.3f ball=%.4f lambda=%.3f "
         .. "vec_n=%s vec_u=%s vec_e=%s au_x=%s au_y=%s au_z=%s aoa=%s aoss=%s "
@@ -5011,6 +5056,42 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         tostring(l.stick_lead), tostring(l.stick_trim_pending), tostring(l.u_c_lag),
         tostring(l.dbg_k_stick_stay), tostring(l.dbg_k_stick_fade),
         tostring(l.dbg_u_c_lag_s), tostring(l.dbg_u_c_rate_want))
+    -- BL-B154 Stage 0 (`plans/flight-law-one-law/plan.md`, section 7),
+    -- appended at the END again: which law flies (`nil` with none), the
+    -- last frame's dt and the frames since the previous line (the frame
+    -- rate), the measured speeds and heights, body rates (deg/s, `pb`
+    -- roll, `qb` pitch, `rb` yaw, heading-increasing positive), the
+    -- cockpit position of the seat being flown in the command domain
+    -- (`ck_*`, beside the written `out_*` above), the estimator's added
+    -- signals (`flight_signals.lua`), and the written-step aid's phase,
+    -- axis and step. A missing or non-finite value prints `nil`.
+    local function num(v)
+        return law_is_finite(v) and string.format("%.4f", v) or "nil"
+    end
+    local sig = est.sig or {}
+    local ctl = sig.ctl or {}
+    local sa_phase, sa_axis, sa_off = "nil", "nil", "nil"
+    if law ~= nil and flight_step_aid ~= nil and flight_step_aid.trace_fields ~= nil then
+        sa_phase, sa_axis, sa_off = flight_step_aid.trace_fields()
+    end
+    local ang_ok = raw.ang_ok == true
+    return line .. " " .. string.format(
+        "law=%s fdt=%s nfr=%s m_ias=%s m_tas=%s m_agl=%s m_alt=%s psi=%s pb=%s qb=%s rb=%s "
+        .. "ck_p=%s ck_r=%s ck_c=%s ck_y=%s "
+        .. "qd=%s pd=%s rd=%s au_lift=%s n_hat=%s aoa_hat=%s "
+        .. "cf_p=%s cf_r=%s cf_c=%s cf_y=%s rpm=%s rpm_rate=%s eng=%s "
+        .. "sa=%s sa_axis=%s sa_off=%s",
+        tostring(fc_law_kind), num(est.frame_dt), tostring(est.trace_frames),
+        num(raw.m_ias), num(raw.m_tas), num(raw.m_agl),
+        raw.pos_valid and num(raw.pos_u) or "nil", num(raw.psi_deg),
+        ang_ok and num(raw.p_deg_s) or "nil", ang_ok and num(raw.q_deg_s) or "nil",
+        ang_ok and num(raw.r_deg_s) or "nil",
+        num(raw.ctl_pitch), num(raw.ctl_roll), num(raw.ctl_collective), num(raw.ctl_pedals),
+        num(sig.q_dot), num(sig.p_dot), num(sig.r_dot), num(sig.a_u_lift),
+        num(sig.load), num(sig.aoa),
+        num(ctl.pitch), num(ctl.roll), num(ctl.collective), num(ctl.pedals),
+        num(sig.rpm), num(sig.rpm_rate), num(sig.eng),
+        tostring(sa_phase), tostring(sa_axis), tostring(sa_off))
 end
 
 -- Runs one estimator step (plan, section A). `raw` is `read_estimator_
@@ -5171,6 +5252,18 @@ local function est_sample(est, t, raw, profile)
     -- 0 (full hover law) rather than letting a negative speed read as
     -- "fast forward."
     est.lambda = law_lambda(est.v_g_f, profile)
+
+    -- BL-B154 Stage 0: the one law's signals (`flight_signals.lua`, its
+    -- header lists them). Nothing above reads them, so a missing or
+    -- failing module costs those signals only.
+    if flight_signals ~= nil then
+        safe_call(function()
+            if est.sig == nil then
+                est.sig = flight_signals.new()
+            end
+            flight_signals.sample(est.sig, t, raw, profile.one_law)
+        end)
+    end
 
     return true
 end
@@ -5479,6 +5572,7 @@ local function request_release(seq)
     -- `on_stop`/the self-arm branches below.
     fc_last_stowed_pilot_capture = nil
     fc_law = nil
+    fc_law_kind = nil
     fc_law_last_update_t = nil
     fc_law_deferred_last_frame = false
     fc_last_command = nil
@@ -5650,6 +5744,19 @@ local function trace_write_bias()
     return table.concat(parts, " ")
 end
 
+-- BL-B154 (`plans/flight-law-one-law/plan.md`, section 5): the selection
+-- seam. Calls today's law (`fn_rules`), or the one law's function `name`
+-- (`init_at_take`, `update`, `outputs`, same arguments) when this take
+-- chose it. The one law is reached through the `flight_law_one` global,
+-- the way modules reach each other (`AC-B12`); with `fc_law_kind` not
+-- "one", today's path is the only one called.
+local function law_call(fn_rules, name, ...)
+    if fc_law_kind == "one" then
+        return flight_law_one[name](...)
+    end
+    return fn_rules(...)
+end
+
 -- Lua's own self-release mid-take, with its cause on the status line
 -- (`fc_release_reason`; `flight_desired`'s `derive_cause` turns it into
 -- `fd_mode_cause`, on which body-layer speaks "You have controls!").
@@ -5660,6 +5767,7 @@ local function release_take(reason)
     fc_release_reason = reason
     fc_refuse_cause = nil
     fc_law = nil
+    fc_law_kind = nil
     fc_law_last_update_t = nil
     fc_law_deferred_last_frame = false
     fc_last_command = nil
@@ -5788,13 +5896,33 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         -- `desired` verbatim (Decision 32/Q4), a voice take only the
         -- parts stamped after this take's own seq.
         local seed, desired_at_take = build_take_seed(measured.psi_deg)
-        fc_law = law_init_at_take(
+        -- BL-B154 (`plans/flight-law-one-law/plan.md`, section 5): the law
+        -- for this whole take. The one law only with the flag file, a
+        -- module that has all three functions, and the take at or above
+        -- `min_take_ias_kmh` (U66, until Stage 7); otherwise today's.
+        fc_law_kind = "rules"
+        local one_cfg = flight_profile.ACTIVE.one_law
+        if ONE_LAW_ARMED and type(flight_law_one) == "table"
+            and type(flight_law_one.init_at_take) == "function"
+            and type(flight_law_one.update) == "function"
+            and type(flight_law_one.outputs) == "function"
+            and type(one_cfg) == "table" and law_is_finite(one_cfg.min_take_ias_kmh)
+            and measured.ias_valid and measured.ias_mps * 3.6 >= one_cfg.min_take_ias_kmh
+        then
+            fc_law_kind = "one"
+        end
+        fc_law = law_call(law_init_at_take, "init_at_take",
             measured, fc_limits, law_domain(command), seed, flight_profile.ACTIVE)
         -- Testing aid U40(b): every take in an armed session runs one
-        -- calibration sequence once settled.
-        if COLLECTIVE_STEP_CAL_ARMED then
+        -- calibration sequence once settled. Today's law only.
+        if COLLECTIVE_STEP_CAL_ARMED and fc_law_kind == "rules" then
             fc_law.cal_phase = "settle"
             fc_law.cal_t = 0.0
+        end
+        -- Testing aid, BL-B154 Stage 0: the written-step aid starts its
+        -- sequence again on every take of an armed session.
+        if flight_step_aid ~= nil then
+            safe_call(flight_step_aid.on_take)
         end
         fc_write_bias_anchor = {}
         -- Testing aid (`debug-2026-11-24b.md`, question 4): one line per
@@ -5807,9 +5935,10 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
                 seat = safe_call(ai_pilot_wheel.player_seat)
             end
             debug_log(string.format(
-                "flight take t=%.3f origin=%s player_seat=%s source=%s "
+                "flight take t=%.3f law=%s one_law_flag=%s origin=%s player_seat=%s source=%s "
                 .. "captured p=%s r=%s c=%s y=%s command p=%s r=%s c=%s y=%s args %s",
-                t, tostring(fc_take_origin), tostring(seat), tostring(fc_capture_source),
+                t, tostring(fc_law_kind), tostring(ONE_LAW_ARMED),
+                tostring(fc_take_origin), tostring(seat), tostring(fc_capture_source),
                 tostring(fc_captured.pitch), tostring(fc_captured.roll),
                 tostring(fc_captured.collective), tostring(fc_captured.pedals),
                 tostring(command.pitch), tostring(command.roll),
@@ -5848,7 +5977,8 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
             fc_applied_stamp_alt = desired_at_take.stamp_alt
             fc_applied_stamp_spd = desired_at_take.stamp_spd
         end
-        write_outputs(command_for(law_outputs(fc_law, measured, flight_profile.ACTIVE), t, dt, false), nil)
+        write_outputs(command_for(law_call(law_outputs, "outputs",
+            fc_law, measured, flight_profile.ACTIVE), t, dt, false), nil)
         return
     end
     apply_desired_changes_to_law(measured.psi_deg)
@@ -5862,7 +5992,8 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
     -- current measured attitude against last frame's own target
     -- (never a literally frozen axis value).
     if not fc_est.primed then
-        write_outputs(command_for(law_outputs(fc_law, measured, flight_profile.ACTIVE), t, dt, true), dt)
+        write_outputs(command_for(law_call(law_outputs, "outputs",
+            fc_law, measured, flight_profile.ACTIVE), t, dt, true), dt)
         if output_hold_axis(flight_profile.ACTIVE) ~= nil then
             release_take("output_hold")
         end
@@ -5925,7 +6056,7 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         local prev_turn_mode = fc_law.turn_mode
         local prev_rate_override = fc_law.rate_override_deg_s
         local prev_bank_hold = fc_law.bank_hold_deg
-        fc_law = law_update(fc_law, law_dt, measured, fc_limits, flight_profile.ACTIVE)
+        fc_law = law_call(law_update, "update", fc_law, law_dt, measured, fc_limits, flight_profile.ACTIVE)
         fc_law_last_update_t = t
         fc_debug_law_update_count = fc_debug_law_update_count + 1
         -- BL-16 Stage 3 (section 1, "Heading reference" / Co-moving
@@ -5964,7 +6095,29 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
             end
         end
     end
-    write_outputs(command_for(law_outputs(fc_law, measured, flight_profile.ACTIVE), t, dt, true), dt)
+    local command = command_for(law_call(law_outputs, "outputs",
+        fc_law, measured, flight_profile.ACTIVE), t, dt, true)
+    -- Testing aid, BL-B154 Stage 0 (`flight_step_aid.lua`): while armed,
+    -- the written step goes on top of the law's command, outside the law.
+    if flight_step_aid ~= nil and flight_step_aid.ARMED then
+        local offsets = safe_call(function()
+            return flight_step_aid.offsets(dt, {
+                in_band = fc_law.in_band_altitude == true and fc_law.in_band_speed == true,
+                agl_m = measured.h_m,
+                sink_mps = -measured.w_mps,
+                protective = fc_law.floor_binding == true or fc_law.terrain_binding == true
+                    or fc_law.pedal_binding == true,
+            }, command)
+        end)
+        if type(offsets) == "table" then
+            for axis, off in pairs(offsets) do
+                if law_is_finite(command[axis]) and law_is_finite(off) then
+                    command[axis] = command[axis] + off
+                end
+            end
+        end
+    end
+    write_outputs(command, dt)
     if output_hold_axis(flight_profile.ACTIVE) ~= nil then
         release_take("output_hold")
     end
@@ -5977,6 +6130,12 @@ local function run_flight_control(t)
         dt = t - fc_last_frame_t
     end
     fc_last_frame_t = t
+    -- BL-B154 Stage 0, trace only: the frame rate, as the last frame's dt
+    -- and the frames since the previous trace line.
+    if FLIGHT_TRACE_ENABLED then
+        fc_est.frame_dt = dt
+        fc_est.trace_frames = (fc_est.trace_frames or 0) + 1
+    end
 
     -- BL-16 lift-vector law, Stage LV-0 (`plans/flight-lift-vector/
     -- plan.md`): the estimator runs here, every frame, in every mode
@@ -5998,6 +6157,7 @@ local function run_flight_control(t)
         if ran and FLIGHT_TRACE_ENABLED then
             flight_trace_log(format_trace_line(t, fc_est, raw, fc_law, fc_mode, fc_last_command)
                 .. " " .. trace_axis_args() .. " " .. trace_write_bias())
+            fc_est.trace_frames = 0
         end
         fc_debug_estimator_sample_count = fc_debug_estimator_sample_count + 1
     end
@@ -6064,6 +6224,7 @@ local function run_flight_control(t)
         -- session's shaper/integrator state.
         fc_last_stowed_pilot_capture = nil
         fc_law = nil
+        fc_law_kind = nil
         fc_law_last_update_t = nil
         fc_law_deferred_last_frame = false
         fc_last_command = nil
@@ -6091,6 +6252,7 @@ local function run_flight_control(t)
             fc_mode = "armed"
             fc_last_stowed_pilot_capture = nil
             fc_law = nil
+            fc_law_kind = nil
             fc_law_last_update_t = nil
             fc_law_deferred_last_frame = false
             fc_last_command = nil
@@ -6299,6 +6461,8 @@ local function push_flight_control_state(t)
         -- (section 1), not a second copy here.
         .. ',"fc_take_origin":' .. text_or_null(fc_take_origin)
         .. ',"fc_takeover_mode":' .. text_or_null(fc_takeover_mode)
+        -- BL-B154: which law flies this take, "rules" or "one"; null with none.
+        .. ',"fc_law_kind":' .. text_or_null(fc_law_kind)
         .. ',"fc_measured_heading":' .. fmt_num_or_null(measured_heading)
         .. ',"fc_measured_altitude":' .. fmt_num_or_null(measured_altitude)
         .. ',"fc_measured_speed":' .. fmt_num_or_null(measured_speed)
@@ -6394,6 +6558,7 @@ local function on_stop()
     fc_pedal_ceiling = {}
     fc_capture_seat = nil
     fc_law = nil
+    fc_law_kind = nil
     fc_law_last_update_t = nil
     fc_law_deferred_last_frame = false
     fc_last_command = nil
