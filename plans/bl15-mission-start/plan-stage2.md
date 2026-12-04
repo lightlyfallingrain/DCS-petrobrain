@@ -11,6 +11,29 @@ the specification), `alignment-stage2.md` (E1–E11, findings 1–9), `body-laye
 this pass: `aircraft-layer/research/2026-12-04-mission-file-at-mission-start.md` (DCS flies a temp
 copy of every mission).
 
+**Amended 2026-12-04, later the same day, with Stage 0's probe results** (same research note,
+"Probe results (2026-12-04)" section). Read this before touching Stages 1–3, which are being built
+from this plan right now:
+
+- **Stage 0 is done.** The probe flight ran; the research note carries the full results.
+- The temp copy is confirmed **not** byte-identical to the original (DCS re-serialises every
+  table). The content decision is: **route, start kind and briefing are read from the temp copy**
+  (what DCS actually flies from), **the reuse key is a hash over the original's tables** (unchanged
+  from U1's accepted recommendation) — user, verbatim, quoting the first recommendation: *"Read the
+  content from the temp copy <- this."* Falls back to hashing the temp copy's own tables only when
+  the original's path is missing or unreadable.
+- **Carrier/ship starts are out of scope** — the one case where the temp copy's start type disagreed
+  with the original's was a hot start from a carrier deck; user, verbatim: *"this was surprisingly
+  from an aircraft carrier. and therefore above ground level. An unusual case that we need not
+  consider."* Not designed for; no special-casing added anywhere below.
+- **One thing in Stages 1–3 must change**: Stage 2's `PUT /missions/{key}` description below said it
+  "checks the key against the bytes' own hash." That check cannot hold once content and key come
+  from different files (the uploaded bytes are the temp copy; the key is the original's hash, and
+  the two hash differently even when the mission is unchanged — finding 3). See Stage 2, revised,
+  below. Nothing else in Stages 1–3 changes: Stage 1's route read, store and tests are unaffected
+  (they operate on whatever `.miz` bytes they are given, which is the temp copy either way); Stage
+  3 (world-model multi-theatre mode) is unrelated to this finding.
+
 ### Goal
 
 At every DCS mission start, the running mission's `.miz` reaches the Mac, and Petrovich ends up
@@ -35,6 +58,7 @@ nothing from any other mission survives the start.
 | missions started from the mission menu; hidden own group not planned for | user, Q11, Q9 |
 | questions at a console where MI runs | user, decision 9 (**which console is U3**) |
 | content key from the `mission`/`dictionary`/`mapResource` entries | **mine** (U1 asks) |
+| content (route, start kind, briefing) from the temp copy; key from the original; carrier/ship starts out of scope | user, 2026-12-04 (Stage 0 probe results, verbatim quotes above) |
 | cold start read from the mission file's start type | **mine** (U2 asks) |
 | MI becomes a small HTTP service on the Mac; body-layer orchestrates; MI never talks to DCS | **mine** |
 | body-layer fetches the `.miz` from the collector and hands it to MI; the collector reads the file | **mine** |
@@ -75,16 +99,23 @@ Mac-side stages (1–3) do not depend on it and run meanwhile.
 **aircraft-layer**
 - `dcs-export/petrobrain-mission-start-hook.lua` — two more best-effort fields in the existing
   datagram, read exactly like `qnh` (`pcall`, `nil` on any failure): `mission_path`
-  (`DCS.getMissionFilename()`) and `temp_mission_path` (the loaded temp copy, path per Stage 0).
+  (`DCS.getMissionFilename()`, made **absolute** via `lfs.currentdir()` — confirmed by the probe to
+  return a path relative to DCS's working directory, e.g. `.\Mods\aircraft\...`) and
+  `temp_mission_path` (`lfs.tempdir() .. "tempMission.miz"`, confirmed by the probe — Stage 0's
+  "path per Stage 0" is now this exact value).
 - `src/schema/mission_start.py` — `MissionStartEvent` gains `mission_path`, `temp_mission_path`
   (from the Hook), and collector-computed `mission_key: str | None`, `mission_size_bytes: int | None`,
   `mission_file_error: str | None`.
 - `src/collector/mission_start_receiver.py` (or a new `collector/mission_file.py` it calls) — on each
-  event, pick the file (preference set by Stage 0), validate it (`.miz` suffix, regular file, size ≤
-  cap, a zip with a `mission` entry), compute the key (U1), never raise.
-- `src/api/server.py` — `GET /mission_start/miz?key=<key>`: the bytes of the current event's file,
-  `application/zip`, `409` if the key no longer matches (file changed or a newer event), `404` if
-  none. Read-only.
+  event, **read and cache the temp copy's bytes immediately** (U1 revised: "read it promptly" is how
+  the 409 path below stays correct — the temp copy is overwritten at the next start, so the bytes
+  served must be the ones read at this event, not re-opened later), validate it (`.miz` suffix,
+  regular file, size ≤ cap, a zip with a `mission` entry), and compute the key from the **original**
+  path's three entries (`mission_path`, made absolute by the Hook); if that path is missing or
+  unreadable, key from the cached temp copy's own entries instead. Never raise.
+- `src/api/server.py` — `GET /mission_start/miz?key=<key>`: the **cached temp-copy bytes** of the
+  current event, `application/zip`, `409` if the key no longer matches (a newer event has replaced
+  the cache) or the key differs from the one just computed, `404` if none. Read-only.
 - `WORKFLOW.md`, `CLAUDE.md` — Hook redeploy note; channel inventory line.
 
 **mission-interpreter**
@@ -95,9 +126,14 @@ Mac-side stages (1–3) do not depend on it and run meanwhile.
   enriched tree: lift it to work on the crew-available groups and have `build.py` call the same
   function — not a second resolver) → compact route points with `place_name=None`, plus the start
   kind (U2). No world model, no Ollama.
-- `src/miz/mission_key.py` (new) — the U1 key. The collector computes the same key on Windows; module
-  independence means each subproject carries its own few lines, so both test against **one committed
-  expected hex value for the synthetic fixture**, copied into each test, so a drift fails both.
+- `src/miz/mission_key.py` (new) — the U1 key algorithm. The collector computes the same key on
+  Windows, over the **original's** entries; module independence means each subproject carries its
+  own few lines, so both test against **one committed expected hex value for the synthetic
+  fixture**, copied into each test, so a drift fails both. **No runtime caller in MI** (U1 revised,
+  Stage 2 below): MI is only ever handed the temp copy, whose entries hash differently from the
+  original's even when the mission is unchanged, so this module cannot be used to verify what `PUT
+  /missions/{key}` receives. It exists for the parity test alone, and for the day the original also
+  becomes reachable from MI.
 - `src/player_intent/console.py` — a stop signal: a question not answered when stopped yields **no
   answer**, never an empty `FACT` (today EOF records `""` as a `player:console` FACT — that must not
   happen on a skip).
@@ -260,7 +296,41 @@ drops `mission_phase_tracker` today). A restart of the same file re-enters `LOOK
 key and **attaches to the run in flight** — MI holds one run per key, so no second run and no second
 set of questions.
 
-### The reuse key (U1)
+### The reuse key (U1) — REVISED (Stage 0 probe results, 2026-12-04)
+
+Stage 0's probe (`aircraft-layer/research/2026-12-04-mission-file-at-mission-start.md`, "Probe
+results") overturns this section's open contingency: the temp copy is **not** byte-identical to the
+original, in bytes or in content — DCS re-serialises every Lua table (other key order, tabs),
+normalises the mission (empty countries dropped and renumbered, default fields added, empty
+`trig`/`result` tables added, `currentKey` bumped) and overwrites `options` with the player's own
+settings. So a hash over the temp copy's entries and a hash over the original's entries diverge
+**even when the mission is otherwise unchanged** — the recommended key below must be computed from
+the original, never from the temp copy, or every restart would look like a new mission.
+
+The recommendation itself stands, confirmed rather than contradicted: `DCS.getMissionFilename()`
+named the original in 5 of 5 probe starts (mission-menu, restart, two quick starts, a campaign
+mission), always relative to DCS's working directory, never changing between a restart of the same
+mission (probe findings 1 and 6).
+
+**Decided (user, verbatim, quoting the first recommendation): "Read the content from the temp copy
+<- this."** So the split is: **content (route, start kind, briefing) is read from the temp copy** —
+the file DCS actually flies from — **the reuse key is the hash over the original's tables**, with
+the temp copy's own tables as the key only when the original's path is missing or unreadable. The
+one case where the temp copy's start kind disagreed with the original's — a carrier hot start — is
+out of scope by the user's own words (quoted above); in every ground and air start probed, the two
+agree on the start.
+
+This changes two things below: **Stage 4** (which file the collector serves as content, which file
+it hashes for the key, and the fallback when the original is unreadable) and **Stage 2** (the
+`PUT /missions/{key}` endpoint can no longer verify the key against the uploaded bytes' own hash,
+because the uploaded bytes are the temp copy and the key is the original's — see Stage 2, revised).
+
+### The reuse key (U1) — original
+
+> Superseded by "The reuse key (U1) — REVISED" above: the paragraph below's open contingency ("if
+> [the temp copy's mission table does not match the original]") is resolved — it does not match —
+> and the resolution is content from the temp copy, key from the original, not "the collector must
+> read the original path" outright. Kept for the reasoning that still holds (why a timestamp fails).
 
 The user's rule (decision 4) is *"edited since it was read → read again"*. The obvious timestamp
 breaks it here: DCS loads a **temp copy** at every start (research note, finding 1), and the API that
@@ -290,6 +360,11 @@ player group's first route point `type` — `TakeOffParking` / `TakeOffGround` s
 are pydcs knowledge, confirmed by Stage 0's hot-start mission. An unknown type is **not cold**
 (route only, logged). This is the same fact DCS spawns from, known before anything runs, with no new
 export channel or Mi-24P arg hunt.
+
+**Read from the temp copy, per the U1 revision above** — it is what DCS actually flies from, and in
+one probed case (a carrier hot start, out of scope) it disagreed with the original on the start
+type. In every ground and air start probed, the original and the temp copy agree, so this only
+matters for the excluded case.
 
 ### Waypoints (BL-B143's data)
 
@@ -326,19 +401,22 @@ these are status notices, not scanning.
 
 ### Implementation Plan
 
-**Stage 0 — probe flight (user, Windows; can start now).** A throwaway Hook
-(`dcs-export/petrobrain-mission-file-probe-hook.lua`, deleted after) logging at `onMissionLoadBegin`
-and `onSimulationStart`: `DCS.getMissionFilename()`, `DCS.getMissionName()`, `lfs.tempdir()`,
-`lfs.attributes()` of both paths. Fly: a mission-menu start of a cold-start mission; an in-sim
-restart; a hot-start (ramp, engines running) mission; an air-start mission; one campaign mission.
-Then copy the original `.miz` and `tempMission.miz` of one start into `win-mac-sync/from-windows/`.
-On the Mac: compare the three entries' hashes; check images survive in the temp copy; read each
-mission's player start type. Result appended to the 2026-12-04 research note. **Gates Stage 4's file
-preference and U1's final form; nothing else.** Test card via `/test-card`, branch `main` not needed
-(probe Hook only).
+**Stage 0 — probe flight. DONE 2026-12-04.** Flown by the user with
+`dcs-export/petrobrain-mission-file-probe-hook.lua` (23:29–23:45 local, one session); results in
+`aircraft-layer/research/2026-12-04-mission-file-at-mission-start.md`, "Probe results (2026-12-04)".
+Summary: `DCS.getMissionFilename()` named the original in 5 of 5 starts, relative to DCS's working
+directory; the temp copy is `lfs.tempdir() .. "tempMission.miz"`, present at both callbacks, rewritten
+identically on a restart; it is **not** byte-identical to the original (re-serialised); one hot start
+(a carrier deck) disagreed with the original on start type and is out of scope by user decision;
+images survive in the temp copy in every pair. This settled U1's final form (key from the original,
+content from the temp copy — see "The reuse key (U1) — REVISED" above) and Stage 4's file
+preference. The original "what a probe must confirm" list above (in the research note) is fully
+answered; nothing further gates Stage 4.
 
 **Stage 1 — MI: route read, start kind, readings store (library, no HTTP).** `route_read.py`
-(model-free; place names `None`), the start-kind table (U2), `service/store.py`: one directory per
+(model-free; place names `None`) parses whichever `.miz` bytes it is handed — in practice always the
+temp copy (U1 revised) — so no change here from the U1 revision beyond that note; the start-kind
+table (U2), `service/store.py`: one directory per
 key under a `--readings-dir` **outside the repo** (run script default `~/dcs-petrobrain-mission-
 readings/`, beside the world-models directory — third-party missions never near version control),
 holding the received `.miz`, `route.json`, `reading.json` (compact) + `understanding.json` (full),
@@ -352,8 +430,14 @@ still in the path); store round-trip; bad key rejected.
 **Stage 2 — MI service.** `service/server.py`, port **7802** (7790–7801 are taken; 7809 once —
 implementer re-greps), mirroring brain-layer's server and job shape:
 `GET /readings/{key}` → `{state, start_kind, route, reading, reason}`;
-`PUT /missions/{key}` (zip body, size cap 100 MB — a first cut, 6× the one measured sample; checks
-the key against the bytes' own hash) → runs the route read synchronously, stores, returns it;
+`PUT /missions/{key}` (zip body, size cap 100 MB — a first cut, 6× the one measured sample)
+**REVISED (U1 probe results, 2026-12-04): trusts the `key` named in the URL; does not re-derive or
+verify it against the uploaded bytes' own hash.** The bytes it receives are always the temp copy
+(U1 revised above); the key is a hash over the *original's* entries, computed by the collector —
+hashing the uploaded temp-copy bytes with `mission_key.py` would produce a different value even when
+the mission is unchanged (re-serialisation, finding 3), so a bytes-vs-key check would reject every
+normal upload. The collector is the sole source of truth for the key; `PUT` just stores under it →
+runs the route read synchronously, stores, returns it;
 `POST /readings/{key}/full` (idempotent: an existing run or reading for the key is returned, never a
 second run); `POST /readings/{key}/finish-without-answers`; `POST /readings/{key}/cancel`;
 `GET /health`. One worker thread, FIFO. The full run is the CLI's `interpret(...)`, with the theatre
@@ -366,7 +450,9 @@ is thrown away); a cancelled run stores nothing. Failure reasons are a closed se
 `internal_error`) plus the exception text in the MI log. Startup re-reads the store; runs in flight
 at a service restart are lost (body-layer sees "none" and re-requests on its next lookup). Tests
 against the existing fake Ollama/world-model doubles: dedupe, cancel, skip (no FACT), each failure
-reason, size cap, key/bytes mismatch, CLI unchanged.
+reason, size cap, CLI unchanged. **(Revised: no "key/bytes mismatch" test — there is no such check;
+a test instead confirms `PUT` accepts a key that does *not* match the uploaded bytes' own hash,
+since that is the expected shape of every normal upload.)**
 
 **Stage 3 — world-model API multi-theatre mode; run scripts.** `--world-model-dir` mode as above
 (lazy per-theatre connections on the single serving thread; unknown or unbuilt theatre → `400` with
@@ -375,14 +461,27 @@ a reason, which MI maps to `world_model_unavailable`). `run-world-model-api.sh` 
 theatre, path-shaped theatre string rejected before any path is built (security memory
 `project_mission_theatre_field_unsanitized_into_path_and_sqlite_uri`).
 
-**Stage 4 — aircraft-layer: path in, key and bytes out (after Stage 0).** Hook fields, schema,
-collector file pick/validate/key, `GET /mission_start/miz`. The collector opens only a path named by
-the latest event, only a regular `*.miz` file under the cap, read-only; a forged loopback datagram
-can at most make it serve another `.miz` on the box (the Stage 1 forged-datagram risk class, accepted
-2026-10-19 — Security re-confirms). Tests: real server, fixture `.miz`; key stable across a re-zip of
-identical entries and changed by an edit; oversized, non-zip, missing entry, non-`.miz`, directory →
-`mission_file_error`, key `null`; `409` after the file changes; old Hook (no path fields) still parses;
-`luac5.1 -p` and the `GETGLOBAL` check on the Hook.
+**Stage 4 — aircraft-layer: path in, key and bytes out. Stage 0's gate is cleared; REVISED (U1 probe
+results, 2026-12-04) for the content/key split.** Hook fields (`mission_path` made absolute,
+`temp_mission_path`), schema, collector file pick/validate/key, `GET /mission_start/miz`. On each
+event the collector **reads and caches the temp copy's bytes immediately** (this is the "read it
+promptly" half of the staleness guard — the temp copy is overwritten at the next mission start, so
+serving must use the bytes read at event time, never a re-open at request time) and computes the key
+from the **original**'s three entries (`mission_path`); if that path is missing, unreadable, or not
+a valid zip, the key is computed from the cached **temp copy's** own entries instead and the reason
+is logged. The collector opens only paths named by the latest event, only regular `*.miz` files under
+the cap, read-only; a forged loopback datagram can at most make it serve another `.miz` on the box
+(the Stage 1 forged-datagram risk class, accepted 2026-10-19 — Security re-confirms). `GET
+/mission_start/miz?key=<key>` serves the **cached temp-copy bytes**, `409` if the requested key does
+not match the current event's key (a newer event has replaced the cache — this is the other half of
+the staleness guard, covering the race the prompt read does not). Tests: real server, fixture `.miz`
+pair (original + temp copy); key computed from the original, stable across a restart that rewrites
+the temp copy (probe finding 6) and changed by an edit to the original; fallback key computed from
+the temp copy when the original path is missing/unreadable/non-zip; served bytes are always the temp
+copy's, never the original's; oversized, non-zip, missing entry, non-`.miz`, directory →
+`mission_file_error`, key `null` (checked against whichever file was being read, original first);
+`409` after a newer event replaces the cache; old Hook (no path fields) still parses; `luac5.1 -p`
+and the `GETGLOBAL` check on the Hook.
 
 **Stage 5 — body-layer: the route path.** `MissionInterpreterClient`, `belief/briefing.py`,
 runner fields, wiring: after `_check_for_new_mission` (both a genuine start and the adopted first
@@ -493,7 +592,11 @@ sample after a start) and `BRAIN_REPLY_MAX_AGE_S` (20 s, brain reply age) — di
 
 ### Risks & Unknowns
 
-- **Stage 0's answers** (U1's final form, file preference) — probe, not assumption.
+- **Stage 0's answers** — resolved, 2026-12-04: U1's final form (key from the original, content from
+  the temp copy) and Stage 4's file preference are both settled by the probe, not an assumption.
+- **Carrier/ship starts are out of scope** — the one disagreement between the original and the temp
+  copy found by the probe was a carrier hot start; not designed for anywhere in this plan (user
+  decision, "Probe results" section).
 - **Ollama with two models.** The brain's `qwen3:4b` and MI's `inkling-2-mini` share one Ollama on the
   ground; whether both stay resident or swap is unmeasured, as is `inkling-2-mini`'s MI run time
   (qwen 1:12–3:19 min:s). If they swap, brain answers on the ground slow during a run. Measure on the
@@ -501,8 +604,10 @@ sample after a start) and `BRAIN_REPLY_MAX_AGE_S` (20 s, brain reply age) — di
 - **A run that finishes in flight** loads the model in flight (Q4 accepted); same swap question.
 - **The console in VR** means headset off mid-startup — accepted as temporary (decisions 3 and 9).
 - **Body-layer started mid-mission** gets no automatic reading if none is stored — deliberate (E10).
-- **The temp copy may vanish** before the collector reads it (Stage 0 checks); the original path is
-  then required.
+- **The temp copy may vanish** before the collector reads it — resolved by Stage 4's "read it
+  promptly" design (cache the bytes at event-receipt time, per the probe: the temp copy exists at
+  both Hook callbacks, so reading it when the event arrives is reliable); the `409` path covers the
+  remaining race where a newer event has already replaced the cache by the time it is requested.
 - **`onMissionLoadBegin` would give a ~10–60 s head start** (research note, finding 3) — not used:
   it adds a "load started, sim not yet" state and an aborted-load case. A cheap later improvement.
 - **Kneeboard pages outside the `.miz`** (the user's own `Saved Games\DCS\Kneeboard\` folder) are not
@@ -531,6 +636,14 @@ proceed."* So: U1 A (a hash of the mission's own tables, computed on Windows); U
 U3 the MI service in its own Mac terminal tab, started by hand; U4 remove `--mission-understanding`; U5 the
 whole `.miz` travels intact and is kept beside its reading, nothing extracts or sends images yet. The Design
 Overview diagrams are approved as they stand.
+
+**Answered 2026-12-04, later the same day, by the Stage 0 probe (user, verbatim, quoting the first
+recommendation): "Read the content from the temp copy <- this."** This elaborates U1 A rather than
+reopening it: the hash (U1 A) is still computed from the original's tables; it additionally settles
+which file supplies route/start-kind/briefing content — the temp copy, not the original — a question
+U1 did not originally ask because the probe that answers it had not yet flown. No new U-number: the
+user's words above are the whole of the decision; see "The reuse key (U1) — REVISED" for the reasoning
+and the carrier-start exclusion.
 
 - **U1: Reuse key.** A) a hash of the mission's own tables (`mission`, briefing text, image map),
   computed on Windows; B) your timestamp rule, on the original file's Windows timestamp and size. —
