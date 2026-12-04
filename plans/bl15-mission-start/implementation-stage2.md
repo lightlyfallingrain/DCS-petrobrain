@@ -246,3 +246,151 @@ Checks (mission-interpreter only; this fix touched no other subproject):
 - `cd mission-interpreter && .venv/bin/mypy src`: pass, 38 source files
 - `.claude/scripts/fast-tests.sh mission-interpreter`: pass, 134 passed, 2 skipped (smoke + 15
   targeted files; was 129 passed before this fix, +5 for the new tests)
+
+### Stage 4
+
+Implemented `plans/bl15-mission-start/plan-stage2.md`'s Stage 4 only (aircraft-layer: the Hook's two
+path fields, the collector's mission file read/validate/key logic, and `GET /mission_start/miz`).
+Commit `438cdc5f`. Stages 1–3 (above) were not touched; Stages 0, 5, 6, 7 remain out of scope for
+this pass.
+
+**Files Changed**
+
+- `aircraft-layer/dcs-export/petrobrain-mission-start-hook.lua` — `resolveMissionPath()`
+  (`DCS.getMissionFilename()`, made absolute via `lfs.currentdir()` when it is returned relative —
+  the Stage 0 probe's own confirmation that this is always the case in practice; a drive-letter-
+  prefixed result is passed through unchanged, for the one case the probe's own evidence left open)
+  and `resolveTempMissionPath()` (`lfs.tempdir() .. "tempMission.miz"`, the exact value the probe
+  pinned), both `pcall`'d and `nil`-on-failure exactly like `resolveQnh()`. `sendMissionStart` and
+  `onSimulationStart` gained the two new parameters/fields; the wire payload now carries
+  `mission_path`/`temp_mission_path` alongside the existing fields.
+- `aircraft-layer/src/schema/mission_start.py` — `MissionStartEvent` gained `mission_path`,
+  `temp_mission_path` (parsed from the wire by `from_dict`, same lenient string-or-null handling as
+  `theatre`) and `mission_key`, `mission_size_bytes`, `mission_file_error` (collector-computed —
+  `from_dict` never sets them from the wire, even if a payload names them; only
+  `MissionStartReceiver`'s own `dataclasses.replace` call is allowed to). `to_dict()` serialises all
+  five.
+- `aircraft-layer/src/collector/mission_file.py` (new) — `compute_mission_file_result(mission_path,
+  temp_mission_path)`, never raises, returns a frozen `MissionFileResult(key, size_bytes, data,
+  error)`. Reads and validates the **temp copy** first (`.miz` suffix, regular file, size ≤
+  `MAX_MISSION_FILE_SIZE_BYTES` = 100 MB, a valid zip carrying a `mission` entry) — this is the
+  "content" every later consumer wants and the bytes `GET /mission_start/miz` serves. The key is then
+  computed from the **original**'s three entries (`mission_key_from_bytes`, an independent
+  implementation of `mission-interpreter`'s `miz.mission_key.mission_key` algorithm — module
+  independence, root `CLAUDE.md`), falling back to the already-validated temp copy's own entries only
+  when the original's path is missing, unreadable, or not a valid zip. `MissionFileCache` is the
+  "latest of one" cache `GET /mission_start/miz` reads from, fed by the receiver on every event
+  (including a failed one, so a stale file is never served after a newer event fails).
+- `aircraft-layer/src/collector/mission_start_receiver.py` — after a datagram parses, calls
+  `compute_mission_file_result` on the two Hook-reported paths, pushes the result into a
+  `MissionFileCache` (new constructor parameter `file_cache`, defaulting to a fresh instance — same
+  "optional, self-contained" posture as every other cache in this codebase), and folds
+  `mission_key`/`mission_size_bytes`/`mission_file_error` into the event via `dataclasses.replace`
+  before pushing it to `MissionStartCache`. This read happens synchronously on the receive-loop
+  thread, deliberately — the plan's "read it promptly" (Stage 4 bullet): the temp copy is overwritten
+  at the *next* mission start, so the bytes served later must be the ones read at this event, not a
+  re-open at request time.
+- `aircraft-layer/src/api/server.py` — `GET /mission_start/miz?key=<key>`: `400` if `key` is
+  missing/empty (the plan specifies the `404`/`409` split but says nothing about an absent query
+  param; this is a local, reversible call, not specified against); `404` if nothing is cached yet or
+  the current event's own file failed to validate; `409` if `key` does not match the current event's
+  key (a newer event has replaced the cache); `200` with `application/zip` and the cached bytes
+  otherwise. New `_respond_bytes` helper (the one endpoint on this server that isn't JSON).
+  `TelemetryAPIServer` gained a `mission_file_cache` constructor parameter, wired through
+  `_make_handler`, same optional-with-fresh-default posture as `mission_start_cache`.
+- `aircraft-layer/src/collector/__main__.py` — `mission_start_receiver.file_cache` is handed to
+  `TelemetryAPIServer` as `mission_file_cache` — the two halves of the pipeline share one
+  `MissionFileCache` instance, same wiring pattern as `watched_args_cache`/`arg_read_broker`.
+- `aircraft-layer/WORKFLOW.md`, `aircraft-layer/CLAUDE.md` — Hook redeploy note (new fields, no new
+  `autoexec.cfg` entry); channel inventory line describing the new path fields and
+  `GET /mission_start/miz`.
+
+**Tests Added**
+
+- `tests/test_mission_file.py` (new) — `mission_key_from_bytes` parity with the pinned
+  `_SYNTHETIC_FIXTURE_KEY` mission-interpreter's own `test_miz_mission_key.py` pins (the fixture's
+  `_MISSION_LUA`/`_DICTIONARY_LUA` Lua text is copied **verbatim** from
+  `mission-interpreter/tests/fixtures/synthetic_mission.py`, per module independence — see below);
+  ignores-other-members, changes-on-mission-edit, missing-member-tolerance, bad-zip-raises for the
+  hash function itself; `compute_mission_file_result`: content from temp/key from original, key
+  stable across a temp-copy-rewriting restart, key changes when the original is edited, key falls
+  back to the temp copy when the original is missing/not-a-zip/a-directory or `mission_path is None`,
+  a missing `mission` entry in the original does *not* trigger the fallback (tolerated, not an
+  error), and the parametrized bad-temp-copy set (oversized/non-zip/missing-entry/non-`.miz`-suffix/
+  directory) → `mission_file_error` with `key`/`data`/`size_bytes` all `None`.
+- `tests/test_mission_start_schema.py` (added cases) — `mission_path`/`temp_mission_path` parse from
+  the wire and round-trip through `to_dict()`; absent/`null` default to `None`; non-string raises;
+  the three collector-computed fields are never set by `from_dict` even if a crafted payload names
+  them.
+- `tests/test_mission_start_api.py` — `test_pushed_event_is_returned`'s exact-dict assertion updated
+  to include the five new fields (required by the schema change itself, not an unrelated edit).
+- `tests/test_mission_start_miz_api.py` (new) — `GET /mission_start/miz` HTTP surface only (the
+  file-read logic is `test_mission_file.py`'s job): missing/empty `key` → `400`; nothing cached →
+  `404`; a cached error result → `404`; mismatched key → `409`; matching key → `200` +
+  `application/zip` + the exact cached bytes; unconfigured cache → `404` (never crashes).
+- `tests/test_mission_start_receiver.py` (added cases) — old Hook with no path fields still parses
+  (`mission_file_error` set, no crash); end-to-end with real files on disk (`mission_key` matches
+  hashing the original directly, `mission_size_bytes` matches the temp copy's length, `file_cache`
+  holds the same key + the temp copy's bytes); a bad `temp_mission_path` yields
+  `mission_file_error`, not a crash; an injected shared `MissionFileCache` is the same instance the
+  receiver's `file_cache` property returns (confirms the collector's real wiring pattern).
+
+**Checks**
+
+- `ruff format --check aircraft-layer/src aircraft-layer/tests`: pass
+- `ruff check aircraft-layer/src aircraft-layer/tests`: pass
+- `cd aircraft-layer && .venv/bin/mypy src`: pass, 32 source files
+- `pytest aircraft-layer/tests -q` (full suite, this worktree had no `.venv` so the main checkout's
+  was used via `/Users/sg/Code/DCS-petrobrain/aircraft-layer/.venv/bin/python`, cwd inside this
+  worktree's `aircraft-layer/`): 1868 passed, 2 xfailed
+- `.claude/scripts/fast-tests.sh aircraft-layer` (via a temporary `.venv` symlink to the main
+  checkout's venv, removed afterward — this worktree carries no venv of its own): smoke + 34
+  targeted test files, 1230 passed
+- `luac5.1 -p` on every `dcs-export/*.lua` file: clean
+- `luac5.1 -l -p` `GETGLOBAL` check on the mission-start Hook specifically (and the full
+  `test_dcs_export_lua_local_order.py`/`test_dcs_export_lua_syntax.py` parametrized suites, which
+  glob every Hook file and ran clean as part of the full test run above): no leaked locals, every
+  global read is a genuine Lua stdlib/DCS API name (`lfs`, `log`, `net`, `pcall`, `require`,
+  `tostring`, `type`, `package`, `loadfile`)
+
+**Deviations from the plan, with reasons**
+
+- **`GET /mission_start/miz` with a missing/empty `key` query parameter answers `400`.** The plan
+  specifies only the `404`/`409` outcomes; a client with no key to ask for has nothing useful to
+  request, so this is a local, reversible addition rather than a plan departure that changes any
+  named behaviour.
+- **`MissionFileCache` lives in `collector/mission_file.py`, not `collector/cache.py`.** The plan
+  offered both locations ("`mission_start_receiver.py` (or a new `collector/mission_file.py` it
+  calls)"); keeping the cache next to the `MissionFileResult` type it holds (rather than splitting
+  them across two files) seemed the more local, self-contained choice. `cache.py`'s own module
+  docstring is otherwise unchanged.
+- **The Stage 4 test-list phrase "oversized, non-zip, missing entry, non-`.miz`, directory →
+  mission_file_error, key null (checked against whichever file was being read, original first)" was
+  read as describing the temp-copy (content) validation path, not the original.** Per the plan's own
+  prose two paragraphs earlier, the original's key-fallback only triggers on "missing, unreadable, or
+  not a valid zip" — three conditions, not five, and explicitly tolerant of a missing `mission` entry
+  (the key hash already skips absent members by design, so a missing entry in the original degrades
+  the key, it does not invalidate it). Applying the full five-condition list to the original would
+  mean a merely-odd original (e.g. missing one of the three hashed members) produces `mission_file_
+  error`/`key: null` even though the temp copy — the file actually being served — is perfectly valid,
+  which contradicts "a readable temp copy always yields a key" (the shape `MissionFileResult` itself
+  assumes: `key`/`data`/`error` are never independently `None`). I therefore applied the five-
+  condition list to the temp copy (where it is unambiguous: an invalid temp copy really does mean
+  "nothing to serve, no key either") and tested the three fallback-trigger conditions
+  (missing/not-a-zip/directory, which `os.stat`/`zipfile.ZipFile` already distinguish) against the
+  original separately, plus an explicit test that a missing `mission` entry in the *original* does
+  **not** trigger the fallback. Flagging this interpretation rather than silently picking one, per
+  the escalation rules on ambiguous plan wording ("pick one and proceed... state which approach was
+  chosen and why").
+
+**Notable Discoveries**
+
+- The probe hook (`petrobrain-mission-file-probe-hook.lua`) already demonstrates `lfs` is a plain
+  Hook-state global, no `require` needed — confirmed the mission-start Hook's own
+  `resolveMissionPath`/`resolveTempMissionPath` could use `lfs.currentdir()`/`lfs.tempdir()` directly,
+  matching the existing script's style (`socket`/`DCS` are the only two `require`d modules in this
+  file).
+- `MissionFileResult`'s invariant ("`key`/`data`/`size_bytes` are all `None` together whenever `error`
+  is set") falls out naturally from the two-step design (validate temp copy fully before ever
+  attempting a key) rather than needing to be asserted or guarded separately — worth keeping this
+  shape if the fallback logic is ever extended.
