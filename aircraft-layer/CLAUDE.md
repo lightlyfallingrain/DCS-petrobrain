@@ -53,6 +53,14 @@ This is a **live-process/networked service, not an offline batch pipeline** — 
   missing, never a stand-in), `Petrobrain/flight_step_aid.lua` (a testing aid: +-0.05 written steps on all four
   controls, one-shot flag `Scripts\aircraft_layer_written_step.flag`), the trace fields after `u_c_rate_want=`, and
   `tools/replay_one_law.py` (offline: timing, written-step delay and effect beside the matrix, movements by size).
+  **Stage 1** adds the law itself, `Petrobrain/flight_law_one.lua` (constants in `flight_profile.lua`'s `one_law`
+  block; it also reads today's existing gains where the plan says "existing"). It reads the estimator's signals from
+  `measured.sig` and the new `*_valid` flags `read_measured` carries (a `false` is a missing signal); a missing signal
+  makes its control output NaN, so the existing output hold keeps the last write and hands back if it lasts. Its
+  hand-back (`handback_nose`/`_bank`/`_vrs`/`_yaw`) goes through `release_take`, and `flight_desired.lua`'s
+  `derive_cause` passes those reasons through so body-layer speaks "You have controls!". While it flies, its own
+  `ol_*` fields close the trace's law part. Bench: `tests/one_law_toy.lua` (toy plant, sanity only) and
+  `tests/test_flight_law_one_lua.py`; `tools/replay_one_law.py --law` steps it one step ahead over a trace (luajit).
 
 ## Commands
 
