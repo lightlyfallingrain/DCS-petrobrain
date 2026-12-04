@@ -374,3 +374,11 @@ Answer to: if he ends up in an abnormal state anyway (nose well beyond its limit
 "your controls" and no recovery attempt, or keep flying the normal law?
 
 > in abnormal attitude, VRS, hand back control immediately and say it aloud
+
+## U71, today's law unchanged, verbatim (2026-12-04)
+
+Answers to U71 (hand back at nose beyond ±30°, bank beyond 60°, or under 40 km/h sinking faster than 6 m/s) and
+whether today's law should get the same hand-back while it is still the default.
+
+> U71 - OK
+> today's law - leave it as it is

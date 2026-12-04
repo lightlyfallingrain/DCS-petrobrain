@@ -364,9 +364,10 @@ flowchart LR
 
 ### Decisions Requiring User Input
 
-**Open, amendment 2c:**
+**Amendment 2c (answered):**
 
-- **U71: When is it abnormal, so that he hands back?** recommend, as first cuts, tunable: **abnormal attitude** = nose
+- **U71 (answered 2026-12-04, *"U71 - OK"*: as recommended; today's law is left as it is, *"today's law - leave it as it
+  is"*, so the hand-back is the new law's only): When is it abnormal, so that he hands back?** recommend, as first cuts, tunable: **abnormal attitude** = nose
   beyond −30° or +30° (10° past the law's ±20°), or bank beyond 60° (20° past the 40° break limit); **vortex ring** =
   under 40 km/h indicated and sinking faster than 6 m/s (1.5 times the law's own 4 m/s sink bound at 50 km/h). Any one
   of them, for one step, hands back at once with "You have controls!". why: well past anything the law asks, so it
