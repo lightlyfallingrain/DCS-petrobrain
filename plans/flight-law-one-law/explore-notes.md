@@ -174,3 +174,13 @@ faster exception for ground; U70 no special rule, and the rotor RPM look-ahead t
 
 > For cyclic change rate, I cannot give a definitive value. Investigate the logs for how I move the cyclic during normal
 > flight. I typically do many fast and small corrections while larges movemnts are more gradual.
+
+## Engine factor start, top pace use (user, verbatim, 2026-12-04)
+
+Answers to: (1) with the engines spooled down a raise out of a descent would start at 0.1 to 0.2 /s; is that the
+"far greater effect" meant, or too timid? (2) an ordinary height change asks about 0.2 /s and 0.4 /s only when
+several demands add up; right, or every collective movement free to use 0.4 /s? Not answered: whether the toy
+check of the backstop at 0.4 /s should be a stated go/no-go before Stage 1 (main loop recommended yes; taken).
+
+> 1 - use 0.2/s as starting value, test flight shows how it works. As engine RPM spools up, faster rate is allowed.
+> 2 - everything free to use 0.4/s, but only us what is needed, not all changes need max rate
