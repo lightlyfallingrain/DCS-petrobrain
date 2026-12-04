@@ -174,3 +174,51 @@ out(flight_profile.ACTIVE.omega_heading)
     assert lines[5] == "0.3"
     assert "-> 0.9" in lines[6]
     assert lines[7] == "0.3"
+
+
+def test_hold_ramps_carries_ends_and_floor_ends_all(tmp_path: Path) -> None:
+    lines = _run(
+        tmp_path,
+        """
+local function cmd() return { pitch = 0.1, roll = 0.0, pedals = 0.0, collective = 0.2 } end
+M.handle_hold_command('{"op":"debug_hold","axis":"collective","value":0.6,"ramp_s":4,"hold_s":10}', 5.0)
+acks()
+local c = cmd(); M.apply(5.0, 500, c); out(string.format("%.3f", c.collective))
+c = cmd(); M.apply(7.0, 500, c); out(string.format("%.3f", c.collective))
+out(M.hold_state())
+M.handle_hold_command('{"op":"debug_hold","axis":"collective","value":0.0,"ramp_s":1,"hold_s":2}', 7.0)
+acks()
+c = cmd(); M.apply(7.0, 500, c); out(string.format("%.3f", c.collective))
+c = cmd(); M.apply(7.5, 500, c); out(string.format("%.3f %.3f", c.collective, c.pitch))
+c = cmd(); M.apply(9.1, 500, c); out(string.format("%.3f", c.collective))
+acks()
+M.handle_hold_command('{"op":"debug_hold","axis":"pitch","value":0.15,"hold_s":10,"min_agl_m":300}', 10.0)
+M.handle_pulse_command('{"op":"debug_pulse","axis":"roll","offset":0.05,"hold_s":5}', 10.0)
+acks()
+c = cmd(); M.apply(10.1, 500, c); out(string.format("%.3f %.3f", c.pitch, c.roll))
+c = cmd(); M.apply(10.2, 250, c); out(string.format("%.3f %.3f", c.pitch, c.roll))
+acks()
+out(M.hold_state())
+M.handle_hold_command('{"op":"debug_hold","axis":"pitch","value":2,"hold_s":1}', 11.0)
+acks()
+M.handle_release_command('{"op":"debug_release"}', 12.0)
+acks()
+""",
+        flag=True,
+    )
+    assert "hold taken: collective to +0.600 over 4.00 s" in lines[0]
+    assert lines[1] == "0.200"
+    assert lines[2] == "0.400"  # halfway up the ramp
+    assert lines[3] == "collective:0.400"
+    assert "hold taken: collective to +0.000" in lines[4]
+    assert lines[5] == "0.400"  # carries on from where the old hold stood
+    assert lines[6] == "0.200 0.100"  # law's pitch untouched
+    assert lines[7] == "0.200"  # law has the collective again
+    assert "hold ended: collective" in lines[8]
+    assert "hold taken: pitch" in lines[9] and "pulse taken: roll" in lines[10]
+    assert lines[11] == "0.150 0.050"
+    assert lines[12] == "0.100 0.000"
+    assert "all ended early: 250 m AGL is under 300 m" in lines[13]
+    assert lines[14] == "nil"
+    assert "value must be a number from -1 to 1" in lines[15]
+    assert "released: 0 holds" in lines[16]

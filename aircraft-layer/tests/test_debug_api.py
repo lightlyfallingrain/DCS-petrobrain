@@ -185,6 +185,19 @@ def test_pulse_and_profile_endpoints(
     assert sender.sent[-1] == {"op": "debug_profile", "reset": True}
     assert _call(server, "/debug/profile", {"key": "a b", "value": 1})[0] == 400
     assert _call(server, "/debug/profile", {"key": "x", "value": "1"})[0] == 400
+    hold = {"axis": "collective", "value": -0.65, "hold_s": 12, "ramp_s": 1}
+    assert _call(server, "/debug/hold", hold)[0] == 200
+    assert sender.sent[-1] == {
+        "op": "debug_hold",
+        "axis": "collective",
+        "value": -0.65,
+        "hold_s": 12.0,
+        "ramp_s": 1.0,
+    }
+    assert _call(server, "/debug/hold", {**hold, "value": 1.5})[0] == 400
+    assert _call(server, "/debug/hold", {**hold, "ramp_s": 31})[0] == 400
+    assert _call(server, "/debug/release", {})[0] == 200
+    assert sender.sent[-1] == {"op": "debug_release"}
     sender.fail = True
     assert _call(server, "/debug/pulse", ok)[0] == 502
 

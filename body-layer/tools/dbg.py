@@ -21,6 +21,9 @@ Aircraft layer:
     trace [--last S | --since T] [--fields a,b] [--every K] [--json]
     acks [--since N]
     pulse AXIS OFFSET HOLD_S [--min-agl M]   AXIS: pitch roll pedals collective
+    hold AXIS VALUE HOLD_S [--ramp R] [--min-agl M]   absolute value, law ignored
+    freeze AXES HOLD_S [--min-agl M]  hold e.g. pitch,roll,pedals where written now
+    release                          end every hold and the pulse
     set KEY VALUE                    reset
     tele                             desired
 
@@ -52,7 +55,7 @@ BODY_URL = "http://127.0.0.1:7803"
 DIRECT_PORT = 7804
 TRACE_DEFAULT_FIELDS = (
     "mode,ias,h_m,bank,pitch,psidot,v_u,u_c,out_pitch,out_roll,out_pedals,"
-    "out_collective,rot42,eng40,dbg_axis,dbg_off"
+    "out_collective,rot42,eng40,dbg_axis,dbg_off,dbg_hold"
 )
 
 
@@ -257,6 +260,17 @@ def main() -> None:
     p.add_argument("offset", type=float)
     p.add_argument("hold_s", type=float)
     p.add_argument("--min-agl", type=float)
+    p = sub.add_parser("hold")
+    p.add_argument("axis", choices=("pitch", "roll", "pedals", "collective"))
+    p.add_argument("value", type=float)
+    p.add_argument("hold_s", type=float)
+    p.add_argument("--ramp", type=float, default=0.0)
+    p.add_argument("--min-agl", type=float)
+    p = sub.add_parser("freeze")
+    p.add_argument("axes", help="comma-separated, e.g. pitch,roll,pedals")
+    p.add_argument("hold_s", type=float)
+    p.add_argument("--min-agl", type=float)
+    sub.add_parser("release")
     p = sub.add_parser("set")
     p.add_argument("key")
     p.add_argument("value", type=float)
@@ -290,6 +304,31 @@ def main() -> None:
         if args.min_agl is not None:
             body["min_agl_m"] = args.min_agl
         _print(_call(f"{_collector()}/debug/pulse", body))
+    elif args.cmd == "hold":
+        body = {
+            "axis": args.axis,
+            "value": args.value,
+            "hold_s": args.hold_s,
+            "ramp_s": args.ramp,
+        }
+        if args.min_agl is not None:
+            body["min_agl_m"] = args.min_agl
+        _print(_call(f"{_collector()}/debug/hold", body))
+    elif args.cmd == "freeze":
+        rows = _call(f"{_collector()}/debug/trace?limit=1")["rows"]
+        if not rows:
+            sys.exit("no trace rows to read the written values from")
+        for axis in args.axes.split(","):
+            value = rows[-1].get(f"out_{axis}")
+            if not isinstance(value, float):
+                sys.exit(f"no written value for {axis}: is he flying?")
+            body = {"axis": axis, "value": value, "hold_s": args.hold_s}
+            if args.min_agl is not None:
+                body["min_agl_m"] = args.min_agl
+            _call(f"{_collector()}/debug/hold", body)
+            print(f"{axis} held at {value:+.3f} for {args.hold_s} s")
+    elif args.cmd == "release":
+        _print(_call(f"{_collector()}/debug/release", {}))
     elif args.cmd == "set":
         _print(
             _call(
