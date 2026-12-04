@@ -12,17 +12,43 @@ Unlike the aircraft-layer API, this server has **no `POST` routes at all**
 -- world-model's query surface is entirely read-only, so only the `400`
 "bad query param" case applies here, never `503`/non-GET handling.
 
-One server instance is bound to exactly one already-open
-`sqlite3.Connection` and one `theatre` string at construction time (mirrors
-`describe_position`'s own `(conn, theatre, ...)` signature -- the
-connection is already scoped to one theatre's `.sqlite`, see `world-model/
-CLAUDE.md`'s "one SQLite file per region" decision). Every route that takes
-a `theatre` query param validates it against this bound `theatre` and
-answers `400` on a mismatch, rather than silently querying with the wrong
-projection (`describe_position` calls `coordinates.dcs_to_wgs84(theatre,
-...)` internally -- a caller passing the wrong theatre string against this
+**Two modes (BL-15 Stage 2, `plans/bl15-mission-start/plan-stage2.md`
+Implementation Plan Stage 3).** The original, single-theatre mode binds
+one server instance to exactly one already-open `sqlite3.Connection` and
+one `theatre` string at construction time (mirrors `describe_position`'s
+own `(conn, theatre, ...)` signature -- the connection is already scoped
+to one theatre's `.sqlite`, see `world-model/CLAUDE.md`'s "one SQLite file
+per region" decision). Every route that takes a `theatre` query param
+validates it against this bound `theatre` and answers `400` on a
+mismatch, rather than silently querying with the wrong projection
+(`describe_position` calls `coordinates.dcs_to_wgs84(theatre, ...)`
+internally -- a caller passing the wrong theatre string against this
 process would otherwise get a plausible-looking but wrong lat/lon with no
 indication anything went wrong).
+
+**The new `world_model_dir` mode** (`WorldModelAPIServer(world_model_dir=...)`,
+no `conn`/`theatre`) instead resolves a connection *per request*, from
+the request's own `theatre` query param -- `_TheatreConnectionCache.
+resolve` opens `<world_model_dir>/<theatre.lower()>-full.sqlite` lazily,
+read-only (`file:...?mode=ro`, the same URI form `body-layer/src/
+perception/geometry.py`'s `open_world_model` uses), caches it by theatre
+name, and applies the identical two guards body-layer's own
+`_maybe_switch_theatre` runs before trusting a store: `theatre` must be a
+known key of `coordinates.projections.THEATRE_PROJECTIONS` (closes the
+path-injection/SQLite-URI-injection class described in the security
+memory `project_mission_theatre_field_unsanitized_into_path_and_sqlite_uri`
+-- `theatre` here is as untrusted as the LAN caller sending it, so it is
+checked against this closed registry *before* it ever reaches a path or a
+URI string), and the opened store's own built region (if any) must agree
+with the requested `theatre`. **In this mode, `/find_place_by_name` also
+requires `theatre`** (the single-theatre mode's own route never needed
+it, since there was only ever one theatre to query) -- `world_enrich.
+world_model_client.WorldModelClient.get_find_place_by_name` already sends
+it on every call (harmless, ignored, in single-theatre mode) specifically
+so this mode's requirement costs that caller nothing. Serialized onto the
+same single `HTTPServer` thread as the single-theatre mode (see below),
+so the connection cache needs no locking. `close()` closes every cached
+connection, not just one.
 
 `named_places_radius_m`/`navaids_radius_m`/`los_samples`/`probe_db_path`
 are constructor args on `WorldModelAPIServer`, not query params -- no
@@ -49,7 +75,10 @@ access* half of sqlite3's thread rules -- if `serve_forever()` is ever run
 on a different thread than the one that opened `conn` (e.g. a background
 server thread in a test), the connection must still be opened with
 `check_same_thread=False` by the caller; this module does not open the
-connection itself, so it cannot enforce that.
+connection itself, so it cannot enforce that. (The new `world_model_dir`
+mode opens its own connections, always with `mode=ro`, which does not need
+`check_same_thread=False` -- every open and every query happens on
+whichever single thread calls `serve_forever()`.)
 
 Response bodies for the two dataclass-returning routes are built with
 stdlib `dataclasses.asdict()` -- every dataclass involved
@@ -77,9 +106,11 @@ from types import TracebackType
 from typing import Any, Self
 from urllib.parse import parse_qs, urlparse
 
+from coordinates.projections import THEATRE_PROJECTIONS
 from query.describe import describe_position
 from query.line_of_sight import line_of_sight_clear
 from query.search import find_place_by_name
+from store.reader import load_only_region
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +157,131 @@ def _require_theatre(params: dict[str, str], bound_theatre: str) -> None:
         )
 
 
+def _describe_position_response(
+    conn: sqlite3.Connection,
+    theatre: str,
+    params: dict[str, str],
+    probe_db_path: Path | None,
+    named_places_radius_m: float | None,
+    navaids_radius_m: float | None,
+) -> tuple[int, Any]:
+    """`(status, body)` for `/describe_position` -- shared by both the
+    single-theatre and `world_model_dir` handler factories so the one
+    query body exists once."""
+    try:
+        x = _require_float(params, "x")
+        z = _require_float(params, "z")
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+    kwargs: dict[str, Any] = {"probe_db_path": probe_db_path}
+    if named_places_radius_m is not None:
+        kwargs["named_places_radius_m"] = named_places_radius_m
+    if navaids_radius_m is not None:
+        kwargs["navaids_radius_m"] = navaids_radius_m
+
+    result = describe_position(conn, theatre, x, z, **kwargs)
+    return 200, asdict(result)
+
+
+def _find_place_by_name_response(
+    conn: sqlite3.Connection, params: dict[str, str]
+) -> tuple[int, Any]:
+    """`(status, body)` for `/find_place_by_name` -- `find_place_by_name`
+    itself takes no `theatre` (it is not a coordinate lookup), so this
+    function needs none either; see the module docstring for which modes
+    still require `theatre` in the query string regardless."""
+    text = params.get("text")
+    if text is None:
+        return 400, {"error": "missing required query param 'text'"}
+
+    kinds_param = params.get("kinds")
+    kinds = kinds_param.split(",") if kinds_param is not None else None
+
+    matches = find_place_by_name(conn, text, kinds)
+    return 200, [asdict(match) for match in matches]
+
+
+def _line_of_sight_response(
+    conn: sqlite3.Connection,
+    theatre: str,
+    params: dict[str, str],
+    los_samples: int | None,
+) -> tuple[int, Any]:
+    """`(status, body)` for `/line_of_sight`."""
+    try:
+        ox = _require_float(params, "ox")
+        oz = _require_float(params, "oz")
+        oalt = _require_float(params, "oalt")
+        tx = _require_float(params, "tx")
+        tz = _require_float(params, "tz")
+        talt = _require_float(params, "talt")
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+    kwargs: dict[str, Any] = {}
+    if los_samples is not None:
+        kwargs["samples"] = los_samples
+
+    clear = line_of_sight_clear(conn, theatre, (ox, oz, oalt), (tx, tz, talt), **kwargs)
+    return 200, {"clear": clear}
+
+
+class _TheatreConnectionCache:
+    """The `world_model_dir` mode's per-theatre lazy connection pool --
+    see the module docstring's "The new `world_model_dir` mode" section
+    for the two guards `resolve` applies and why. Never raises: every
+    failure mode (unknown theatre, store not built, built-region
+    mismatch) is returned as a plain error-message string, which the
+    caller turns into a `400`."""
+
+    def __init__(self, world_model_dir: Path) -> None:
+        self._world_model_dir = world_model_dir
+        self._connections: dict[str, sqlite3.Connection] = {}
+
+    def resolve(self, theatre: str) -> sqlite3.Connection | str:
+        cached = self._connections.get(theatre)
+        if cached is not None:
+            return cached
+
+        if theatre not in THEATRE_PROJECTIONS:
+            return (
+                f"theatre {theatre!r} is not a known theatre -- no entry in "
+                "coordinates.projections.THEATRE_PROJECTIONS"
+            )
+
+        db_path = self._world_model_dir / f"{theatre.lower()}-full.sqlite"
+        try:
+            # `check_same_thread=False`: this connection is opened lazily
+            # by whichever thread handles the first request for `theatre`
+            # (`serve_forever()`'s own thread, which need not be the
+            # thread that later calls `close_all()` -- same reasoning as
+            # `api/__main__.py`'s single-theatre `conn`, see that
+            # module's own comment).
+            conn = sqlite3.connect(
+                f"file:{db_path}?mode=ro", uri=True, check_same_thread=False
+            )
+            built_region = load_only_region(conn)
+        except sqlite3.Error:
+            return f"world model for theatre {theatre!r} not built: {db_path}"
+
+        if built_region is not None and built_region.theatre != theatre:
+            conn.close()
+            return (
+                f"world-model store {db_path} was built for theatre "
+                f"{built_region.theatre!r}, but the requested theatre is "
+                f"{theatre!r}"
+            )
+
+        self._connections[theatre] = conn
+        return conn
+
+    def close_all(self) -> None:
+        for conn in self._connections.values():
+            conn.close()
+        self._connections.clear()
+
+
 def _make_handler(
     conn: sqlite3.Connection,
     theatre: str,
@@ -150,57 +306,32 @@ def _make_handler(
 
         def _handle_describe_position(self, params: dict[str, str]) -> None:
             try:
-                x = _require_float(params, "x")
-                z = _require_float(params, "z")
                 _require_theatre(params, theatre)
             except ValueError as exc:
                 self._respond_json(400, {"error": str(exc)})
                 return
-
-            kwargs: dict[str, Any] = {"probe_db_path": probe_db_path}
-            if named_places_radius_m is not None:
-                kwargs["named_places_radius_m"] = named_places_radius_m
-            if navaids_radius_m is not None:
-                kwargs["navaids_radius_m"] = navaids_radius_m
-
-            result = describe_position(conn, theatre, x, z, **kwargs)
-            self._respond_json(200, asdict(result))
+            status, body = _describe_position_response(
+                conn,
+                theatre,
+                params,
+                probe_db_path,
+                named_places_radius_m,
+                navaids_radius_m,
+            )
+            self._respond_json(status, body)
 
         def _handle_find_place_by_name(self, params: dict[str, str]) -> None:
-            text = params.get("text")
-            if text is None:
-                self._respond_json(
-                    400, {"error": "missing required query param 'text'"}
-                )
-                return
-
-            kinds_param = params.get("kinds")
-            kinds = kinds_param.split(",") if kinds_param is not None else None
-
-            matches = find_place_by_name(conn, text, kinds)
-            self._respond_json(200, [asdict(match) for match in matches])
+            status, body = _find_place_by_name_response(conn, params)
+            self._respond_json(status, body)
 
         def _handle_line_of_sight(self, params: dict[str, str]) -> None:
             try:
-                ox = _require_float(params, "ox")
-                oz = _require_float(params, "oz")
-                oalt = _require_float(params, "oalt")
-                tx = _require_float(params, "tx")
-                tz = _require_float(params, "tz")
-                talt = _require_float(params, "talt")
                 _require_theatre(params, theatre)
             except ValueError as exc:
                 self._respond_json(400, {"error": str(exc)})
                 return
-
-            kwargs: dict[str, Any] = {}
-            if los_samples is not None:
-                kwargs["samples"] = los_samples
-
-            clear = line_of_sight_clear(
-                conn, theatre, (ox, oz, oalt), (tx, tz, talt), **kwargs
-            )
-            self._respond_json(200, {"clear": clear})
+            status, body = _line_of_sight_response(conn, theatre, params, los_samples)
+            self._respond_json(status, body)
 
         def _respond_json(self, status: int, body: Any) -> None:
             payload = json.dumps(body).encode("utf-8")
@@ -216,24 +347,138 @@ def _make_handler(
     return WorldModelRequestHandler
 
 
+def _make_multi_theatre_handler(
+    cache: _TheatreConnectionCache,
+    probe_db_path: Path | None,
+    named_places_radius_m: float | None,
+    navaids_radius_m: float | None,
+    los_samples: int | None,
+) -> type[BaseHTTPRequestHandler]:
+    """The `world_model_dir` mode's handler -- every route resolves its
+    own `(conn, theatre)` per request via `cache.resolve`, rather than
+    closing over one bound connection, see the module docstring."""
+
+    class MultiTheatreWorldModelRequestHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            path, params = _parse_query(self.path)
+            if path == _DESCRIBE_POSITION_PATH:
+                self._handle_describe_position(params)
+                return
+            if path == _FIND_PLACE_BY_NAME_PATH:
+                self._handle_find_place_by_name(params)
+                return
+            if path == _LINE_OF_SIGHT_PATH:
+                self._handle_line_of_sight(params)
+                return
+            self._respond_json(404, {"error": f"not found: {path}"})
+
+        def _resolve(
+            self, params: dict[str, str]
+        ) -> tuple[sqlite3.Connection, str] | None:
+            """Validates/resolves `theatre` from `params`, responding
+            itself (`400`) and returning `None` on any failure -- a
+            path-shaped or otherwise unregistered `theatre` is rejected
+            by `cache.resolve` before any path or SQLite URI is built
+            (module docstring's security-memory reference)."""
+            theatre = params.get("theatre")
+            if theatre is None:
+                self._respond_json(
+                    400, {"error": "missing required query param 'theatre'"}
+                )
+                return None
+            resolved = cache.resolve(theatre)
+            if isinstance(resolved, str):
+                self._respond_json(400, {"error": resolved})
+                return None
+            return resolved, theatre
+
+        def _handle_describe_position(self, params: dict[str, str]) -> None:
+            resolved = self._resolve(params)
+            if resolved is None:
+                return
+            conn, theatre = resolved
+            status, body = _describe_position_response(
+                conn,
+                theatre,
+                params,
+                probe_db_path,
+                named_places_radius_m,
+                navaids_radius_m,
+            )
+            self._respond_json(status, body)
+
+        def _handle_find_place_by_name(self, params: dict[str, str]) -> None:
+            # Unlike the single-theatre mode, `theatre` is required here
+            # too -- there is no bound connection to fall back to (module
+            # docstring).
+            resolved = self._resolve(params)
+            if resolved is None:
+                return
+            conn, _theatre = resolved
+            status, body = _find_place_by_name_response(conn, params)
+            self._respond_json(status, body)
+
+        def _handle_line_of_sight(self, params: dict[str, str]) -> None:
+            resolved = self._resolve(params)
+            if resolved is None:
+                return
+            conn, theatre = resolved
+            status, body = _line_of_sight_response(conn, theatre, params, los_samples)
+            self._respond_json(status, body)
+
+        def _respond_json(self, status: int, body: Any) -> None:
+            payload = json.dumps(body).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, format: str, *args: object) -> None:
+            logger.debug("%s - %s", self.address_string(), format % args)
+
+    return MultiTheatreWorldModelRequestHandler
+
+
 class WorldModelAPIServer:
     """Owns the read-only world-model LAN API; mirrors `aircraft-layer`'s
     `TelemetryAPIServer` shape (`open()`/`close()`/`serve_forever()`/
-    `port`/context manager)."""
+    `port`/context manager).
+
+    Give either `(conn, theatre)` (the original single-theatre mode) or
+    `world_model_dir` (BL-15 Stage 2's new multi-theatre mode) -- never
+    both, never neither. See the module docstring for what each mode
+    actually does."""
 
     def __init__(
         self,
-        conn: sqlite3.Connection,
-        theatre: str,
+        conn: sqlite3.Connection | None = None,
+        theatre: str | None = None,
         host: str = DEFAULT_HOST,
         port: int = DEFAULT_PORT,
         probe_db_path: Path | None = None,
         named_places_radius_m: float | None = None,
         navaids_radius_m: float | None = None,
         los_samples: int | None = None,
+        *,
+        world_model_dir: Path | None = None,
     ) -> None:
+        single_theatre_given = conn is not None or theatre is not None
+        if single_theatre_given == (world_model_dir is not None):
+            raise ValueError(
+                "give exactly one of (conn, theatre) or world_model_dir, "
+                "never both and never neither"
+            )
+        if single_theatre_given and (conn is None or theatre is None):
+            raise ValueError("single-theatre mode needs both conn and theatre")
+
         self._conn = conn
         self._theatre = theatre
+        self._theatre_cache = (
+            _TheatreConnectionCache(world_model_dir)
+            if world_model_dir is not None
+            else None
+        )
         self._host = host
         self._port = port
         self._probe_db_path = probe_db_path
@@ -263,17 +508,25 @@ class WorldModelAPIServer:
 
     def open(self) -> None:
         """Bind and start listening. Does not block."""
-        self._httpd = HTTPServer(
-            (self._host, self._port),
-            _make_handler(
+        if self._theatre_cache is not None:
+            handler = _make_multi_theatre_handler(
+                self._theatre_cache,
+                self._probe_db_path,
+                self._named_places_radius_m,
+                self._navaids_radius_m,
+                self._los_samples,
+            )
+        else:
+            assert self._conn is not None and self._theatre is not None
+            handler = _make_handler(
                 self._conn,
                 self._theatre,
                 self._probe_db_path,
                 self._named_places_radius_m,
                 self._navaids_radius_m,
                 self._los_samples,
-            ),
-        )
+            )
+        self._httpd = HTTPServer((self._host, self._port), handler)
         logger.info("world-model API listening on %s:%d", self._host, self.port)
 
     def close(self) -> None:
@@ -281,6 +534,8 @@ class WorldModelAPIServer:
             self._httpd.shutdown()
             self._httpd.server_close()
             self._httpd = None
+        if self._theatre_cache is not None:
+            self._theatre_cache.close_all()
 
     def serve_forever(self) -> None:
         """Serve requests until `close()` is called from another thread."""

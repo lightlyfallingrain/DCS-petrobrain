@@ -41,6 +41,12 @@ _MAC: tuple[Service, ...] = (
     Service("audio-adapter", "run-audio-adapter.sh"),
     Service("piper", "run-piper-mac.sh"),
     Service("brain", "run-brain.sh"),
+    # BL-15 Stage 2 (plans/bl15-mission-start/plan-stage2.md Stage 3):
+    # world-model's multi-theatre API, which body-layer (next) talks to.
+    # The MI service itself is deliberately not here -- U3 runs it in its
+    # own Mac terminal tab, typed into directly; see run-mission-
+    # interpreter.sh's own comment.
+    Service("world-model", "run-world-model-api.sh"),
     Service("body-layer", "run-body-layer.sh", _BODY_HIDDEN),
 )
 
