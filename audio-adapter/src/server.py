@@ -82,6 +82,10 @@ _TRANSCRIBE_PATH = "/transcribe"
 _TRANSCRIPTS_POLL_PATH = "/transcripts/poll"
 _STOP_PATH = "/stop"
 _RULES_PATH = "/rules"
+#: Testing aid (debug API, user direction 2026-12-04): typed text through
+#: the same matcher and queue as a spoken command. Only with `--debug-api`.
+_DEBUG_SAY_PATH = "/debug/say"
+_MAX_DEBUG_SAY_LEN = 200
 
 #: `X-Rules-Version` header name (`[[BL-17]]` D2). Module independence
 #: forbids importing this constant into body-layer's own `belief.
@@ -202,6 +206,7 @@ def _make_handler(
     transcript_queue: TranscriptQueue,
     latency_log: LatencyLogWriter | None = None,
     rule_registry: RuleRegistry | None = None,
+    debug_api: bool = False,
 ) -> type[BaseHTTPRequestHandler]:
     rule_state = rule_registry if rule_registry is not None else RuleRegistry()
 
@@ -238,6 +243,9 @@ def _make_handler(
                 return
             if path == _STOP_PATH:
                 self._handle_stop()
+                return
+            if debug_api and path == _DEBUG_SAY_PATH:
+                self._handle_debug_say()
                 return
             self._respond_json(404, {"error": f"not found: {path}"})
 
@@ -459,6 +467,62 @@ def _make_handler(
             )
             self._respond_json(200, {"ok": True})
 
+        def _handle_debug_say(self) -> None:
+            """`POST /debug/say` (`{"text": str}`, testing aid) -- the text
+            goes through `command_matcher.match_transcript` with the rules in
+            force and onto `TranscriptQueue` exactly as `_handle_transcribe`
+            does after speech recognition, at confidence 1.0, so body-layer
+            acts on it as a spoken command. Answers with what the matcher
+            made of it."""
+            raw_body = self._read_body()
+            if raw_body is None:
+                return
+            try:
+                data = json.loads(raw_body.decode("utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                self._respond_json(400, {"error": "body must be valid JSON"})
+                return
+            text = data.get("text") if isinstance(data, dict) else None
+            if not isinstance(text, str) or not text.strip():
+                self._respond_json(400, {"error": "'text' must be a non-empty string"})
+                return
+            if len(text) > _MAX_DEBUG_SAY_LEN:
+                self._respond_json(
+                    400, {"error": f"'text' is over {_MAX_DEBUG_SAY_LEN} characters"}
+                )
+                return
+            text = text.strip()
+            match = match_transcript(
+                text, rules=rule_state.rules, anchor_words=rule_state.anchor_words
+            )
+            transcript_queue.push(
+                TranscriptEvent(
+                    transcript=text,
+                    confidence=1.0,
+                    token=match.token,
+                    match_ratio=match.match_ratio,
+                    verb_anchored=match.verb_anchored,
+                    ambiguous=match.ambiguous,
+                    t_wall=time.time(),
+                    slots=match.slots,
+                    correlation_id=None,
+                    addressed=match.addressed,
+                )
+            )
+            logger.info("debug say: %r -> %s", text, match.token)
+            self._respond_json(
+                200,
+                {
+                    "queued": text,
+                    "token": match.token,
+                    "match_ratio": match.match_ratio,
+                    "verb_anchored": match.verb_anchored,
+                    "ambiguous": match.ambiguous,
+                    "addressed": match.addressed,
+                    "slots": match.slots,
+                },
+            )
+
         def _handle_stop(self) -> None:
             """`POST /stop` (no request body -- `AudioSink.interrupt` takes
             no arguments) -- forwards straight to `sink.interrupt()`. No
@@ -623,8 +687,10 @@ class TTSAdapterServer:
         transcript_queue: TranscriptQueue | None = None,
         latency_log: LatencyLogWriter | None = None,
         rule_registry: RuleRegistry | None = None,
+        debug_api: bool = False,
     ) -> None:
         self._engine = engine
+        self._debug_api = debug_api
         self._sink = sink
         self._host = host
         self._port = port
@@ -671,6 +737,7 @@ class TTSAdapterServer:
                 self._transcript_queue,
                 self._latency_log,
                 self._rule_registry,
+                self._debug_api,
             ),
         )
         logger.info("audio-adapter listening on %s:%d", self._host, self.port)
