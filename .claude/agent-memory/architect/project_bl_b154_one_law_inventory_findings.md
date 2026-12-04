@@ -64,10 +64,32 @@ cross-axis balancing as part of it ("comes straight from physics"). Two cells ha
   0.8 per % from 88 %, blade stall 0.04 per km/h from 315, engine spool unchanged), smallest wins.
   Control left uses the law's own wanted rate and the nearer stop; the away-from-target sign test is
   for replaying old logs only. Trim pedal by speed, hand-flown: 0.0018 per km/h below 160, 0.0004
-  above 125 (R2 0.89 with collective). Rotor RPM % = arg 42 x 110, calibration unconfirmed.
+  above 125 (R2 0.89 with collective). Rotor RPM % = arg 42 x 110, **calibrated 2026-11-25** (research note
+  2026-11-27-mi24p-rotor-engine-limits.md); "unconfirmed" came from a stale code comment, not from the record.
 - Process lesson: a "rule with a threshold" and a "no lead" were both in my own first plan although
   the user's words against them were already in the feedback file. Run the two questions of
   section 8 over a flight-law plan before handing it over, not after the user reads the diagrams.
+
+**Added by amendment 2, 2026-12-04** (plan section 1.11; user: gradual on every axis):
+
+- Pilot's collective: 71 % of 265 raises and 78 % of 265 lowerings peak at or under 0.2 /s (cockpit
+  units, scale -1 to +1, so 0.2 /s is a tenth of full travel per second). Today's law exceeded
+  0.25 /s for 0-7 % of mode-1 time and a nose rate of 6 deg/s for 0-12 %.
+- Rotor RPM droop and overspeed follow the **size** of a collective movement, not its rate
+  (confounded in the logs). At sustained full collective the rotor sits at 88.9-89.2 %, so a
+  low-side zero above 88 % takes full collective away (zero at 90 % binds 6-15 % of mode-1 time).
+  Overspeed is real with slow lowerings too (s12b over 101 % for 6 % of the time).
+- Pilot's fastest control movements over 0.2 s (99.9th percentile): stick 1.48 /s, roll stick
+  2.04 /s, pedal 0.78 /s. Nose changes peaking 4-8 deg/s use 8.9 deg/s2 (median); bank changes
+  peaking 12-25 deg/s use 24-30 deg/s2.
+- With a 0.2 /s collective pace alone, sortie 15's collective would have been 0.57 where 0.84 was
+  flown (open loop): the gradual raise does most of what the fast protective lowering did.
+- **When one control's pace changes, check every reference jerk that asks through it.** The
+  existing 5 m/s3 jerk asked lift four times faster than a 0.2 /s collective delivers and nose
+  five times faster than 6 deg/s; the reference would have run ahead onto the lead bound.
+- **A plan that says "bounded" without a number has no bound.** Amendment 2 found "bounded per
+  axis" (wanted angular acceleration) and "c_ceiling from section 3" (a position defined only as
+  a rate) left open through two amendments.
 
 **How to apply:** when planning BL-B154, read the inventory's sections 4 and 6 before sizing
 anything; numpy is in `world-model/.venv`, not system python. Related:
