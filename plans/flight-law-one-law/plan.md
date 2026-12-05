@@ -637,7 +637,7 @@ arrives later, without speeding up at the end to make good the time.
 
 ### Decisions Requiring User Input
 
-**Amendment 6 (open, 2026-12-05; written out with their reasons in Part 2):** U81 (is "not lazy" this: 100 m at
+**Amendment 6 (answered 2026-12-05, user verbatim: *"diagram accepted. Questions - as recommended."*; Diagram 10 accepted; written out with their reasons in Part 2):** U81 (is "not lazy" this: 100 m at
 200 km/h inside 2 m for good within 22 s when he can give the planned rate, and otherwise no more than 3 s after
 a plan drawn for the rate he gave?), U82 (nothing learnt in flight: the plan waits step by step and the lift
 loss is a measured value; agreed?), U83 (a sink line at your 10 m/s: not now?), U84 (a climb at 250 km/h the
@@ -4006,7 +4006,7 @@ is a per-aircraft cell, so a second helicopter fills it in with the rest of its 
 
 ### Decisions Requiring User Input
 
-**Amendment 6, 2026-12-05 (open).** Already decided by the user and built into 1.16, not asked again: no fixed
+**Amendment 6, 2026-12-05 (answered the same day, user verbatim: *"diagram accepted. Questions - as recommended."*).** So Diagram 10 is accepted and U81 to U85 are as recommended below: U81 yes, U82 yes (no learning), U83 not now, U84 yes, U85 yes. Already decided by the user and built into 1.16, not asked again: no fixed
 collective floor in the one law; no rotor overspeed guard; the plan re-timed to what the aircraft gives, not
 lazy.
 
