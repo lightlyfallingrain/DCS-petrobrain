@@ -156,7 +156,8 @@ def test_shipped_rule_files_load_with_zero_failures() -> None:
     2026-11-18 -- Stages P3+P4 ready to build"). `briefing` is `briefing.
     lua`'s own single rule (`plans/bl15-mission-start/plan-stage2.md`
     U6) -- `DEFAULT_RULES_DIR` loads every file in the directory, not
-    just `flight.lua`, so a later file's rule shows up here too."""
+    just `flight.lua`, so a later file's rule shows up here too.
+    `fence_in`/`fence_out` are `fence.lua`'s stubs (user, 2026-12-05)."""
     sandbox = RuleSandbox()
     ctx = ActionContext(console=CrewConsole(store=ContactStore()))
     rule_set = RuleSet.load(DEFAULT_RULES_DIR, sandbox, ACTION_NAMESPACES, ctx)
@@ -185,6 +186,8 @@ def test_shipped_rule_files_load_with_zero_failures() -> None:
         "you_have_controls",
         "i_have_controls",
         "briefing",
+        "fence_in",
+        "fence_out",
     }
 
 
