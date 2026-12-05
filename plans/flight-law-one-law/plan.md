@@ -157,6 +157,32 @@ Superseded text stays in place, marked **Superseded 2026-12-05 (amendment 5)**. 
 Bench scripts kept from this pass: `bench/pedal_lead.lua`, `bench/yaw_fit.py`, `bench/height_lag.py`, and the
 candidate as a diff, `bench/candidate-amendment5.diff` (a sketch for the build, not the implementation).
 
+**Amendment 6, 2026-12-05** (architect pass on `feature/bl-b154-one-law` at `fb011bc8`). Card 2 is flown
+(`docs/acceptance/2026-12-05-bl-b154-card2-flight.md`; the law of 1.15 at `3d53c1ef`, over the sea at 500 m, calm,
+all SAU channels off, bank limit 30°). Turns, holds and speed changes met the go. The two 100 m height changes did
+not: 3.7 m and 2.8 m past against 2 m. The user (verbatim, in full in the flight file): *"1 - yes. 2 - no, DCS does
+not simulate rotor overpeed adverce effects. ... 3 - yes. If the aircraft lags behind the S-curve, do not overcorrect,
+instead shift the S-curve end time forward so that it matches what the aircraft is giving. ... This must not cause lazy
+changes where reaching a goal is overly slow, but aligning the curve to what the aircraft cna actually provide,
+dynamically in the air."* Design only; no law code is changed by this pass. What changed, and where:
+
+| Change | Where | What decides it |
+|---|---|---|
+| **The lift row's shortfall is found: the aircraft loses 0.50 m/s² of upward acceleration for every 1 m/s of vertical speed, and the toy had no such loss.** With it, the toy repeats the flight: 0.81 of the asked acceleration (flown 0.78), 3.0 m past (flown 3.7 m) | new 1.16 (1), (2); 1.15 D5-5 | measured, three height changes on two flights: 0.50, 0.50, 0.54 m/s² per m/s. Bench: the law as built on the toy with that loss |
+| **Both overruns happen while the plan brakes**, with the aircraft's vertical speed 0.6 to 0.7 m/s above the plan's for 13 s. A waiting plan cannot cure that part; an aircraft that gives the braking it is asked can | 1.16 (1) | measured: the aircraft gains 7.8 m (climb) and 9.3 m (descent) on the plan during the brake |
+| **The lift row counts the lift the vertical speed is about to take** (D6-3): it asks for the wanted upward acceleration times 1.2 at 200 km/h | 1.16 (4); 1.7; constants | bench: delivery 0.97 to 1.00, 0.2 to 0.3 m past; still inside 2 m if the true loss is 0.3 or 0.7 m/s² per m/s |
+| **The height plan waits on height, 5 m, as the speed and heading plans already wait on their own value** (D6-2). It waited on the climb rate with a 2 m/s lead, which is why it never slowed, and which can stop it for good | 1.16 (1), (3); 1.14 (3) D4-1; Diagram 10 | measured: the climb rate was never more than 1.1 m/s (climb) and 1.4 m/s (descent) behind; the clock starts to slow at 1.6 m/s. Bench: a climb the collective cannot give stops 39 m to 57 m short for good with the clock on the rate, and arrives 0.1 m to 0.4 m past with it on the height |
+| **No fixed collective floor in the one law** (D6-1). Today's law keeps it (U71) | 1.16 (5); 1.8, 1.11, 1.12 | the user: *"1 - yes"*. Card 2: the −0.5 floor gave 6.1 to 7.0 m/s against the plan's 7.8 m/s for 5.9 s |
+| **No rotor overspeed guard** | 1.16 (5) | the user: *"2 - no ... Keeping it a little bit simpler."* It agrees with 1.12's withdrawal of the 101 % line |
+| **Nothing is learnt in flight.** The re-timing is the clock, each step; the lift loss is a measured per-aircraft value | 1.16 (3), (6); U82 | the user, 2026-12-04: *"keep the per aircraft values. drop the idea about learing during flight and the aircraft memory."* |
+| "Not lazy" as numbers: **U81**. No learning: **U82**. A sink line at 10 m/s: **U83**. A climb at 250 km/h that the collective cannot give: **U84**. The routine sink rate: **U85** | Decisions | |
+| New tests (aj) to (ao); the toy loses lift to its vertical speed by default; three existing bench cases are re-based | 1.16 (7); section 6 | the 318 one-law bench cases were run on the candidate: 306 pass, 9 xfail as before, 3 move |
+| The next card: height changes at 200 and at 250 km/h (at 200 km/h with the new term off and on), and turns at both speeds | 1.16 (8); section 7 | |
+
+Superseded text stays in place, marked **Superseded 2026-12-05 (amendment 6)**. The numbers in force are in 1.16.
+Bench scripts kept from this pass: `bench/lift_per_vs_fit.py`, `bench/height_retime.lua`, and the candidate as a
+diff, `bench/candidate-amendment6.diff` (a sketch for the build, not the implementation).
+
 ---
 
 ## Part 1: for the pilot
@@ -563,7 +589,60 @@ flowchart TB
   end
 ```
 
+### Diagram 10: a height change, and what the plan does when the aircraft is behind (amendment 6)
+
+```mermaid
+flowchart LR
+  GOAL["Height goal"] --> PLAN["Height plan<br/>(S-curve: height, climb rate,<br/>how fast that changes;<br/>at most 8 m/s up or down)"]
+  GAP["How far the plan is<br/>ahead of the aircraft, m"] ==>|"NEW: under 4 m, full speed;<br/>at 5 m the plan stands still"| CLK["The plan's clock"]
+  CLK ==> PLAN
+  PLAN -->|"acceleration planned"| WANT["Wanted upward<br/>acceleration"]
+  PLAN -->|"small corrections:<br/>rate and height error"| WANT
+  WANT ==>|"NEW: plus the lift the<br/>vertical speed will take<br/>(x 1.2 at 200 km/h)"| ROW["Lift row"]
+  ROW --> COLL["Collective<br/>at most 0.4 /s;<br/>its stops, the stick left<br/>and the rotor RPM bound it.<br/>REMOVED: the fixed -0.5 floor"]
+  COLL --> AC["Aircraft:<br/>lift from the collective<br/>LESS 0.5 m/s2 for every<br/>1 m/s of vertical speed"]
+  AC --> H["Height, vertical speed"]
+  H --> GAP
+  PLAN --> GAP
+  H -->|"measured"| WANT
+```
+
+*Thick arrows are new. Who owns what: the plan owns the shape of the change and never takes a value from the
+aircraft; the clock owns how fast the plan runs, and slows only while the plan is in front of the aircraft; the
+lift row owns the collective and now moves it for the lift the climb or descent itself costs, before that loss
+shows. Speed and heading already wait this way (3 m/s and 5° in front); height now does too.*
+
+```mermaid
+flowchart TB
+  subgraph FLOWN["Card 2, 500 m to 600 m at 200 km/h (measured)"]
+    A1["Climb builds: he gets 0.78<br/>of the acceleration asked"] --> A2["4.5 m behind the plan;<br/>climbs 8.3 m/s to catch up<br/>(plan 7.9 m/s)"]
+    A2 --> A3["Plan brakes for 13 s; his climb<br/>rate stays 0.6 m/s above it"]
+    A3 --> A4["3.7 m past, then back"]
+  end
+  subgraph NOW["Amendment 6 (bench)"]
+    B1["Collective moves for the lift<br/>the climb will cost"] --> B2["1.4 m behind the plan,<br/>no catching up"]
+    B2 --> B3["He brakes with the plan"]
+    B3 --> B4["0.3 m past, inside 2 m<br/>for good after 19.5 s"]
+  end
+  subgraph SHORT["When the collective cannot give the plan's climb (bench)"]
+    C1["He climbs at what he has,<br/>4.95 m/s of the plan's 8 m/s"] --> C2["Plan runs at 0.6 of its speed,<br/>4.6 m in front of him"]
+    C2 --> C3["Arrives 0.1 m past after 27.6 s<br/>(a plan drawn for 4.95 m/s: 25.2 s)"]
+  end
+```
+
+**What you will notice (amendment 6).** A height change should stop on its height without the 3 m to 4 m beyond it.
+In a descent the collective goes as low as 8 m/s needs (about −0.6 to −0.7 at 200 km/h, where the floor held it at
+−0.5), still at no more than 0.4 /s. Where he cannot give the planned climb or descent, he flies what he has and
+arrives later, without speeding up at the end to make good the time.
+
 ### Decisions Requiring User Input
+
+**Amendment 6 (open, 2026-12-05; written out with their reasons in Part 2):** U81 (is "not lazy" this: 100 m at
+200 km/h inside 2 m for good within 22 s when he can give the planned rate, and otherwise no more than 3 s after
+a plan drawn for the rate he gave?), U82 (nothing learnt in flight: the plan waits step by step and the lift
+loss is a measured value; agreed?), U83 (a sink line at your 10 m/s: not now?), U84 (a climb at 250 km/h the
+collective cannot give is flown slower at the held speed, for now?), U85 (the routine descent stays 8 m/s, with
+the collective wherever that needs it?).
 
 **Amendment 5 (answered 2026-12-05, user verbatim: *"Diagram accepted. U79, U80 as recommended"*; Diagram 9
 accepted; written out with their reasons in Part 2):** U79 (is "no oscillation" this: past the goal at
@@ -1162,7 +1241,8 @@ movement with the collective takes measured values at 200 and 250 km/h (D5-4). *
 **1.8 Bounds, and what happens at a stop**
 
 Each control has a lower and upper bound for the step: its travel stop; for the pedals the learnt reachable stop
-(Y8, Y9, kept); for the collective the ceiling of section 3 and the routine floor (`routine_collective_min`); and a
+(Y8, Y9, kept); for the collective the ceiling of section 3 and the routine floor (`routine_collective_min`; *superseded
+2026-12-05 (amendment 6): no routine floor in the one law, 1.16 D6-1*); and a
 per-step movement bound for all four (first cuts below; the output stage's 4.0 /s stays behind it).
 **Amendment 2, 2026-12-04:** the movement bounds are 1.5 /s for stick and roll stick, 0.8 /s for the pedals and
 0.4 /s for the collective (amendment 2a, 1.12; superseded 2026-12-04: "0.2 /s for the collective (1.11)"). The
@@ -1353,7 +1433,7 @@ A negative `up_rate` means the collective must come down by at least that much; 
 come up. If both ask at once (the stick running out while the rotor overspeeds), the upper bound wins:
 controllability is rank 1. *(Withdrawn 2026-12-04 (amendment 2a): `down_rate` can no longer be negative, so the two
 never meet.)* The routine floor (`routine_collective_min`, −0.5, **existing**) and the travel stops
-stay. The trace names which line is the smallest on each side.
+stay. *(Superseded 2026-12-05 (amendment 6): the one law has no routine floor, 1.16 D6-1; the travel stops stay.)* The trace names which line is the smallest on each side.
 
 **The rotor RPM line looks ahead.** The amendment 1a line read only the RPM's level, so a raise could pull several
 percent before it reacted. Now it reads where the RPM will be:
@@ -1534,6 +1614,7 @@ each step:   -down_rate * dt  <=  delta_c  <=  up_rate * dt         at most 0.01
 
 Three lines, not five. A negative `up_rate` still means the collective must come down by at least that much. The
 routine floor (`routine_collective_min`, −0.5, **existing**) and the travel stops stay. The trace names the smallest line.
+*(Superseded 2026-12-05 (amendment 6): the one law has no routine floor, 1.16 D6-1; the travel stops stay.)*
 
 **Small changes stay at about 0.2 /s; 0.4 /s is the top.** This is how his two numbers are both kept, without a new
 mechanism. The height reference's jerk stays **1.1 m/s³**, which is the lift cell (5.5 m/s² per 1.0) times 0.2 /s: a
@@ -2359,6 +2440,8 @@ up went 5.1 m past, 100 m down 3.5 m past and then 1.5 m the other side.
     arriving, 0.38 m past.
   - **Where the 0.26 goes is not known.** A plant with lift lost to the climb rate and a slow collective loop
     was tried and does not fit (0.75 m against 0.20 m). So nothing is designed on it here ((4), D5-5).
+    *Superseded 2026-12-05 (amendment 6): it is the lift the aircraft loses to its own vertical speed, 0.50 m/s²
+    per m/s, which the toy did not have; 1.16 (2).*
 
 **(4) The changes**
 
@@ -2544,6 +2627,371 @@ law its own copies of shared values for the same reason. So:
 - a toy test: a 200 to 250 km/h speed-up at 250 km/h never asks the nose more than 10° down;
 - the next card's speed changes also print the lowest nose angle reached (go: not below −10°).
 D5-6 stays behind its bench gate as written; this cap comes first and may make D5-6 unnecessary.
+
+**1.16 Amendment 6 (2026-12-05): what card 2 showed on height, and what changes**
+
+The flight: `docs/acceptance/2026-12-05-bl-b154-card2-flight.md` (the user's words, the main loop's readings).
+What flew: `feature/bl-b154-one-law` at `3d53c1ef`, the law of 1.15. Trace: recorder session `b154-card2`, one
+mission, 30 472 rows, t 0 to 1182 s, 26 per second (no time reset in it; card 1's file is read after its last
+reset, the second mission only). Calm air, over the sea (500 m AGL = 500 m MSL), all SAU channels off, bank limit
+30°, 200 km/h for both height changes. Everything "measured" is read from the trace by a scratch script; "bench"
+is the toy, sanity only. The user's direction for this amendment is in the header above and, in full, in the
+flight file. The framing the main loop offered and the user accepted for (1) and (3): **limits on goals (how fast
+a goal may change), margins on controls (no fixed control positions).**
+
+**(1) The two overruns: what the trace shows**
+
+| Reading | 500 m → 600 m (from t 394.9 s) | 600 m → 500 m (from t 468.1 s) |
+|---|---|---|
+| The plan itself, furthest past the goal | 0.44 m | 0.44 m |
+| The aircraft, furthest past | **3.66 m** | **2.83 m** |
+| Achieved over asked upward acceleration | 0.78, 0.27 s later | 0.69, 0.08 s later |
+| Furthest the plan ran ahead of the aircraft | 4.5 m (t 402.4 s) | 9.4 m (t 479.7 s) |
+| Largest the plan's vertical speed was ahead of the aircraft's | 1.10 m/s (t 398.3 s) | 1.36 m/s (t 475.5 s) |
+| When the plan began to brake: the aircraft's place and vertical speed | 4.1 m behind; 8.28 m/s against the plan's 7.88 m/s | 8.1 m behind; 6.76 m/s against 7.88 m/s |
+| While the plan braked (12.9 s): the aircraft's vertical speed over the plan's | 0.60 m/s on average, 0.90 m/s at most | 0.72 m/s on average, 1.38 m/s at most |
+| So the aircraft gained on the plan, during the brake | 7.8 m | 9.3 m |
+| Collective (+ up), and its fastest movement | −0.04 to +0.75; 0.24 /s | **−0.50 for 5.9 s**; 0.26 /s |
+| Rotor RPM | 95.5 % → 92.2 % | 95.6 % → 96.6 % |
+
+  - **The overrun is made in the brake, both times.** Each change starts its brake behind the plan and ends past
+    it. Behind by 4.1 m and then 7.8 m gained is 3.7 m past; behind by 8.1 m and 9.3 m gained is, with the plan's
+    own 0.4 m and the correction's pull, 2.8 m past.
+  - **Why the aircraft keeps too much vertical speed in the brake.** The plan asks for a deceleration of about
+    1 m/s². The aircraft gives 0.78 of what is asked. The law makes up the rest only through its correction on
+    the rate, 0.3 /s (`k_vs_error`, existing), and that term needs the aircraft to be too fast before it asks for
+    anything: 1 m/s² × (1 / 0.78 − 1) / 0.3 /s = 0.94 m/s. Measured: 0.60 to 0.90 m/s. The same sum gives the
+    4 m it falls behind while the climb builds.
+  - **The catching up makes it a little worse, as the user said it would.** The 4.5 m behind asks, through the
+    correction on height (0.05 /s², `k_alt_error`), for more climb: 8.28 to 8.35 m/s where the plan has 7.88 m/s.
+    The aircraft arrives at the brake too fast as well as under-braked.
+  - **The descent's floor.** The collective sat on −0.50 for 5.9 s while the plan asked 7.8 m/s and the aircraft
+    sank 6.1 to 7.0 m/s. That put it 8 m to 9 m behind, which hid part of the brake's overrun; it did not cause it.
+    On the bench without the floor the same descent goes 2.8 m past.
+
+*Why the height clock never slowed (D4-1, `ol_wait_h` 1.0 for the whole flight).* It was built on the climb
+rate, not on the height: 1.14 kept "the quantity its lead has always bounded", `lead_height_rate_mps` 2 m/s, the
+old `w_ref_lead_max_mps`. With `lead_wait_from` 0.8 it starts to slow when the plan's vertical speed is 1.6 m/s
+ahead of the aircraft's and stops at 2.0 m/s. The largest on card 2 was 1.10 m/s and 1.36 m/s. The 4.5 m and
+9.4 m of height it was ahead by are not a thing that clock reads.
+
+*And that clock has a fault of its own, found on the bench.* Once the plan's vertical speed is 2 m/s ahead, the
+clock stops; a stopped plan keeps its vertical speed; the aircraft, flying to a plan that no longer moves,
+levels off; the 2 m/s never closes. On the toy a 100 m climb the collective cannot give stops **39 m to 57 m
+short and stays there** (90 s), and so does a descent on the old floor where the floor gives 4.6 m/s (41 m short). A clock on
+the value cannot do this: an aircraft flying to a stopped plan closes the gap, and the clock runs again. Card 2
+was 0.24 m/s from the start of that (1.36 against 1.6 m/s).
+
+**(2) The lift row's shortfall: what it is**
+
+*The aircraft loses lift to its own vertical speed, and the toy did not.* Fitted on each height change:
+upward acceleration = lift cell × collective moved − `z_w` × vertical speed (`bench/lift_per_vs_fit.py`).
+
+| Height change | Lift cell, m/s² per 1.0 | `z_w`, m/s² lost per m/s | As collective per m/s | Fit, rms |
+|---|---|---|---|---|
+| Card 2, 500 m → 600 m, 200 km/h | 6.03 | **0.50** | 0.083 | 0.17 m/s² |
+| Card 2, 600 m → 500 m, 200 km/h | 6.84 | **0.50** | 0.073 | 0.16 m/s² |
+| Card 1 (second mission), 473 m → 500 m, 200 km/h | 5.30 | **0.54** | 0.102 | 0.18 m/s² |
+
+  - The steady readings agree: a held climb of 7.9 m/s stands with the collective 0.72 above level (0.091 per
+    m/s, the rotor at 92.4 %); the floor's −0.50 gave 6.1 m/s rising to 7.0 m/s (0.07 to 0.08 per m/s).
+  - It is the rotor's own resistance to moving up or down through the air: climbing, the air comes at the disc
+    from above and each blade bites less. The toy's lift was the collective and nothing else, so a held climb on
+    the toy needed the collective back where it started.
+  - **Why that reads as a share of what is asked.** The lift row moves the collective from its cockpit reading
+    by half of what the present acceleration error needs (`w_lift` 0.5). It learns of a loss only once the loss
+    is in the measured acceleration. While the vertical speed changes at `a`, the loss grows at 0.5 × `a` per
+    second, and a loop that closes its error in about 0.4 s is always about 0.5 × 0.4 = 0.2 of `a` behind. So it
+    delivers about 0.8, at any size of `a`, up or down, with a short lag. That is the signature 1.15 (3) measured.
+
+*The bench with that one term added to the toy* (`bench/height_retime.lua`; the law as built, no change):
+
+| | Flight | Toy, no loss (before) | Toy, 0.3 /s | **Toy, 0.5 /s** | Toy, 0.7 /s |
+|---|---|---|---|---|---|
+| 100 m up: achieved over asked | 0.78 at 0.27 s | 0.98 at 0.38 s | 0.88 at 0.34 s | **0.81 at 0.30 s** | 0.76 at 0.30 s |
+| 100 m up: past; furthest behind | 3.66 m; 4.5 m | 0.15 m; 1.5 m | 1.85 m; 2.7 m | **3.00 m; 3.8 m** | 4.15 m; 5.0 m |
+| 100 m down: achieved over asked | 0.69 at 0.08 s | 0.99 at 0.34 s | 0.89 at 0.30 s | **0.59 at 0.00 s** | clock stopped |
+| 100 m down: past; furthest behind; collective | 2.83 m; 9.4 m; on −0.50 | 0.17 m; 1.4 m; −0.34 | 1.73 m; 2.4 m; on −0.50 | **2.45 m; 13.3 m; on −0.50** | 41 m short for good |
+| 27 m up: achieved over asked; past | 0.74 at 0.23 s; 1.91 m (card 1) | 0.96; 0.44 m | 0.86; 1.01 m | **0.80; 1.36 m** | 0.75; 1.69 m |
+| Height clock slowed | never | never | never | **never** | stopped for good (down) |
+
+  - **How much of the shortfall is left.** With the loss at the fitted 0.5 /s the toy reads 0.81 where the
+    aircraft read 0.78 (and 0.80 against card 1's 0.74), with the lag within 0.07 s. What is left is 0.03 to
+    0.06. One number for the lift cell (the three fits give 5.3 to 6.8) and the rotor RPM's dip in the climb
+    (95.5 % to 92.2 %) are both of that size; they are not separated here. The descent's 0.69 is the same loss
+    plus 5.9 s on the floor (the toy: 0.59, its floor giving 6.5 m/s).
+  - **This corrects 1.15 (3)**, "a plant with lift lost to the climb rate and a slow collective loop was tried
+    and does not fit". That attempt replayed the height against an assumed loop and is not on file; this one
+    fits the acceleration against the collective and the vertical speed directly, on three changes, and then
+    flies the unchanged law on the toy. *Superseded 2026-12-05 (amendment 6): in 1.15 (3), "**Where the 0.26 goes
+    is not known.**" and the sentence after it; in the build notes, "the 0.26 is something that takes
+    acceleration away fast".* The build's reading that it is not the law's arithmetic stands: the same law on a
+    toy with no loss delivers 0.98.
+  - Step 3a, the existing constants for the same thing: today's law has `k_vff_climb` 0.09 and `k_vff_descent`
+    0.036 (collective per m/s of wanted vertical speed, fitted on sortie 10). Times the lift cell they are 0.59
+    and 0.23 m/s² per m/s; card 2 reads 0.50 both ways at 200 km/h. They belong to today's law, which is not
+    moved (U71), so the one law gets its own value. The descent value differing by a factor of two between
+    sortie 10 and card 2 is the user's point: it depends on the speed.
+
+**(3) Is the user's (3) D4-1 working properly, or something more?**
+
+Both, and they are two different halves of a change.
+
+| Half of the change | What goes wrong | What cures it | Is it D4-1? |
+|---|---|---|---|
+| The plan is in front of the aircraft (the start; a climb or descent the collective cannot give) | the law asks for more to catch up; the aircraft arrives fast | the plan waits: it runs slower, so its end moves later | **yes: D4-1, made to read the height (D6-2)** |
+| The aircraft is in front of a braking plan (the end) | it keeps 0.6 to 0.9 m/s too much and goes past | the aircraft gives the braking it is asked for (D6-3) | **no.** A clock can only slow a plan. Slowing a plan the aircraft is already overtaking makes the gap larger |
+
+  - *"Shift the S-curve end time forward so that it matches what the aircraft is giving ... dynamically in the
+    air"* is the first row, and it needs nothing learnt and nothing stored. While the plan is 4 m to 5 m in
+    front, its clock runs at the share of its speed the aircraft is giving: on the bench, climbing 4.95 m/s
+    against a plan of 8 m/s, the clock settles at about 0.6 and the rest of the S, its brake included, is
+    flown at the aircraft's pace. When the aircraft closes up, the clock is whole again.
+  - **Re-timing from a learnt rate is not built.** "What the collective delivers at this speed, learnt in
+    flight" would be a number kept from one change for the next. The user dropped learning in flight on
+    2026-12-04 (*"keep the per aircraft values. drop the idea about learing during flight and the aircraft
+    memory."*), and his (3) asks for the re-timing *"dynamically in the air"*, which the clock is. What a learnt
+    rate would add over the clock is small on the bench: the waited plan arrives 0.9 to 2.4 s after a plan drawn
+    for the achieved rate from the start ((6)). U82 asks.
+  - **Heading and speed.** Their clocks already read their own value (5° and 3 m/s in front), and card 2 met
+    its go on both: the heading clock slowed in 1.45 % of the steps, the speed clock in none. Neither is
+    changed. After D6-2 all three plans wait the same way, on the thing they plan.
+
+**(4) The changes**
+
+*D6-1. No fixed collective floor in the one law.* The solver's lower collective bound is the travel stop and the
+pace, nothing else:
+
+```
+lo_c = max( -1, c_prev - down_rate * dt )            was: max( -1, min(c_prev, routine_collective_min), ... )
+```
+
+  - `routine_collective_min` (−0.5) stays in `flight_profile.lua` for today's law, untouched (U71: *"today's law
+    - leave it as it is"*). The one law no longer reads it. What keeps the descent in hand is in (5).
+  - *Superseded 2026-12-05 (amendment 6): "the routine floor (`routine_collective_min`)" in 1.8; "The routine
+    floor (`routine_collective_min`, −0.5, **existing**) and the travel stops stay" in 1.11 and 1.12. The travel
+    stops stay.*
+  - **No rotor overspeed guard is added** (the user: *"DCS does not simulate rotor overpeed adverce effects.
+    Therefore we do not need to guard against it. Keeping it a little bit simpler."*). 1.12 had already
+    withdrawn the 101 % line on the same grounds. Card 2's highest was 96.6 %.
+
+*D6-2. The height plan waits on height.*
+
+```
+dir     = sign(v_ref_h)                       (sign(goal - x_ref_h) while v_ref_h is zero)
+gap_h   = ( x_ref_h - h ) * dir               m; h in the plan's own frame (AGL or barometric)
+wait_h  = clamp( (lead_height_m - gap_h) / ((1 - lead_wait_from) * lead_height_m), 0, 1 )
+```
+
+  - This is `wait_factor`, the function the speed and heading plans already use, given the height in place of
+    the vertical speed. One-sided as before: with the aircraft in front, `gap_h` is negative and the clock is
+    whole. Nothing is stored and nothing is taken from the aircraft into the plan.
+  - `one_law.lead_height_m` **5 m** (new; first cut, bench; range 2 to 10 m). With `lead_wait_from` 0.8
+    (existing) the plan runs whole until it is 4 m in front and stands still at 5 m. On the bench 3 m, 5 m and
+    8 m arrive within 0.2 s of each other and differ only in how far behind the aircraft flies; 5 m is clear of
+    the 1.4 m to 2.1 m an ordinary change trails by, and is the user's ±10 % at the 50 m floor. Step 3a: no
+    existing constant bounds how far a height plan may lead in metres. `lead_height_rate_mps` leaves the
+    `one_law` table. *Superseded 2026-12-05 (amendment 6): "height on its rate" in the build of D4-1; "lead
+    bounds ... height rate ... 2 m/s" in section 5's table, for the one law.*
+  - **The correction on the rate is not slowed with the clock.** It still compares the aircraft with the plan's
+    own vertical speed, so with the plan waiting it keeps asking for all the aircraft has. Tried the other way
+    on the bench (compare with the plan's speed times the clock): the same climb took 32.1 s, not 27.6 s, and
+    40.7 s, not 34.1 s, and went no less far past. Not adopted: it is the lazy version.
+  - **Non-finite.** No value crosses the process boundary. A height that is missing, NaN or infinite gives
+    `wait_h` 1 (the existing `wait_factor` path: nothing to wait for) and drops the height term from the wanted
+    acceleration, as today; it is never read as "on the plan" by way of a stand-in height.
+
+*D6-3. The lift row counts the lift the vertical speed is about to take.*
+
+```
+z_w     = lift_per_vs_scale * lift_per_vs(V)                     m/s^2 lost per m/s; a table by km/h
+ahead   = min( z_w * lift_ahead_s, 0.5 )
+e_lift  = w_lift * ( a_u* * (1 + ahead) - a_u )                  was: w_lift * ( a_u* - a_u )
+```
+
+  - In words: the vertical speed will change by `a_u*` × `lift_ahead_s` over the time the lift loop needs to
+    answer, and that much more vertical speed will cost `z_w` times as much lift. The row asks for it now. It is
+    the user's look-ahead rule (*"anticipating what is going to happen and reacting early"*) and amendment 1's
+    *"by what I expect is needed. Then I observe and correct"*, applied to the one control that was still only
+    correcting. In a held climb or descent `a_u*` is zero and the term is zero: it adds nothing at rest and
+    holds nothing off its value.
+  - `a_u*` is the wanted upward acceleration the row already has (after the sharing and the floor's bound).
+    Nothing measured is differentiated and nothing is stored.
+  - `one_law.lift_per_vs_table` (m/s² per m/s, by km/h): 150: 0.50, **200: 0.50 measured ((2))**, 250: 0.50,
+    300: 0.50; all but 200 km/h **inferred**, and the next card measures 250 km/h. Under 100 km/h it is Stage
+    7's. `one_law.lift_ahead_s` **0.4 s** (bench: 0.2 s leaves 1.5 m past, 0.4 s 0.3 m, 0.5 s 0.04 m with a
+    delivery of 1.01 to 1.04, 0.8 s over-delivers at 1.13 to 1.17; range 0 to 0.8 s). `one_law.lift_per_vs_scale`
+    **1.0** (range 0 to 2; 0 is off and flies as card 2 did). The product is bounded at 0.5, so the row never
+    asks more than 1.5 times the wanted acceleration; the wanted acceleration keeps its own bounds (−0.3 g,
+    +1.0 g) and the collective its pace.
+  - At 200 km/h the factor is 1 + 0.50 × 0.4 = 1.2. It is, in effect, one over the 0.8 the aircraft delivered,
+    reached from the measured loss and the loop's answer time and not set as a ratio.
+  - **Missing signals.** With the speed missing or non-finite the table cannot be read and `ahead` is zero: the
+    row is card 2's row. Never a stand-in speed.
+
+*D6-4. The toy loses lift to its vertical speed.* `one_law_toy.lua` gets `lift_per_vs` (m/s² per m/s), **0.5 by
+default**, taken off the upward acceleration times the vertical speed. One term, from the flight; nothing else
+in the toy is fitted to it. The user's rule for the toy stands (a simple sanity model, not a match for DCS):
+this is the one piece of physics without which the toy passed a height change the aircraft failed, twice.
+
+*D6-5. The trace, the replay tool, the in-flight list.* Trace: `ol_gap_h` (m, how far the plan is in front) and
+`ol_lift_ahead` (the factor less 1). `ONE_LAW_KEYS` gains `lead_height_m` 2 to 10, `lift_per_vs_scale` 0 to 2,
+`lift_ahead_s` 0 to 0.8, each refused outside its range and when non-finite, by the existing check. The replay
+tool prints, per height change: the fit of (2) (lift cell, `z_w`); the lowest collective and its fastest
+movement; the largest vertical speed; when the height was inside 2 m for good; the lowest value of the clock;
+and, where the clock slowed, the time the plan's own generator needs with its top rate set to the largest
+vertical speed the aircraft held ((6)). The new constants are in `flight_profile.lua`'s `one_law` block,
+outside body-layer, so they are ordinary profile values; they would want the tuning mechanism (root `CLAUDE.md`).
+`EXPORT_SCRIPT_VERSION` moves on, as in the last two builds.
+
+**What the bench shows** (`bench/height_retime.lua`; the toy with D6-4 at 0.5 /s unless said; 200 km/h, level
+collective 0.0 as flown):
+
+| Case | Law as built | D6-1 alone | D6-1 and D6-3 | D6-1, D6-2, D6-3 |
+|---|---|---|---|---|
+| 100 m up: past / achieved over asked / inside 2 m for good | 3.00 m / 0.81 / 27.8 s | the same | 0.31 m / 0.97 / 19.5 s | **0.31 m / 0.97 / 19.5 s** |
+| 100 m down | 2.45 m / 0.59 / 30.7 s (floor) | 2.78 m / 0.83 / 27.5 s | 0.18 m / 1.00 / 19.7 s | **0.18 m / 1.00 / 19.7 s** |
+| 27 m up; 27 m down | 1.36 m / 0.80 | | 0.45 m; 0.46 m / 0.96; 0.98 | **the same; 10.9 s** |
+| Height clock in these | never slowed | never | never | **never (1.00 throughout)** |
+| 100 m up from a collective of 0.55 (the stop gives 4.95 m/s) | stops 39 m short for good | the same | stops 41 m short for good | **0.10 m past; 27.6 s; clock 0.60** |
+
+  - With the true loss other than the 0.5 /s assumed, the whole candidate, 100 m up / down: 0.3 /s: 0.05 m /
+    0.06 m past, delivery 1.05 to 1.07; 0.7 /s: 1.23 m / 1.01 m, 0.91 to 0.94; 0.9 /s: 1.52 m / 1.58 m, the
+    collective reaching a stop both ways and the clock down to 0.83; no loss at all (the toy before): 0.08 m,
+    delivery 1.18, inside 2 m after 23.1 s. Inside the 2 m go from 0 to 0.9 /s.
+  - At 150 km/h and at 250 km/h (the toy's loss the same 0.5 /s, which is not measured there): 0.02 m to 0.42 m
+    past, delivery 0.92 to 1.02, 100 m inside 2 m for good after 19.8 s to 20.6 s, 300 m after 44.8 s to 45.8 s.
+  - **Turns and speed changes are not moved.** The 318 bench cases of `test_flight_law_one_lua.py` were run on
+    the candidate with the toy's loss on: 306 pass and the same 9 are xfail. All 36 turns of (ad), the bank's
+    lead, the turn's pedal and U80's nose bound pass unchanged. The three that move are in (7).
+  - **What the bench does not have.** The toy's loss is one number at every speed and both ways. The rotor
+    RPM's dip in a climb is not in its lift. Its level collective at 250 km/h is a guess. Expect more than the
+    bold column in flight; the card's go is (8)'s numbers.
+
+**(5) The floor gone: what stops "collective to minimum for seconds" coming back**
+
+Sortie 12 (2026-11-30): the collective dropped to its bottom stop for several seconds, the sink went past
+10 m/s, and arresting it overshot badly. The user then: *"In normal flight descend rate should be capped to
+something sensible that can be easily recovered from. Definately not more than 10 m/s."* The floor at −0.5 was
+built from his *"about 30% of collective"*. On card 2 that position gave 6.1 to 7.0 m/s, not 8 to 10 m/s; his
+answer: *"-> speed dependent. This is again why I resist fixed numeric limits."*
+
+What bounds a descent in the one law, with no control position in the list:
+
+| Bound | Kind | Size | Source |
+|---|---|---|---|
+| The plan's vertical speed downward | a limit on the goal | 8 m/s from 80 km/h up, less below (the vortex-ring ramp) | existing `routine_descent_rate_mps`, the user's *"8 m/s in general"* |
+| How fast that builds | a limit on the goal | 2.0 m/s² and 1.1 m/s³ at 200 km/h | existing `alt_accel_cap_fast_mps2`, `jerk_height_mps3` |
+| The wanted downward acceleration | a limit on the goal | 0.3 g | existing `a_u_d_down_max_g` |
+| The collective's pace | a margin on the control | 0.4 /s, both ways | existing `c_pace`, the user's 5 s stop to stop |
+| The plan waits when the aircraft is 4 m to 5 m behind it | D6-2 | | new |
+| The collective is moved for the sink the plan asks, as it builds | D6-3 | | new |
+
+On the bench (toy 0.5 /s, and 0.3 /s in brackets):
+
+| Case | Lowest collective | Fastest movement | Largest sink |
+|---|---|---|---|
+| 100 m down | −0.70 (−0.56) | 0.34 /s | 8.09 m/s |
+| 300 m down | −0.70 (−0.56) | 0.34 /s | 8.09 m/s |
+| "Down 100 m" given in a climb of 8 m/s (sortie 12's reversal) | −0.66 (−0.53) | 0.40 /s | 7.7 m/s |
+| A take 60 m above the goal, already sinking 6 m/s | −0.59 (−0.46) | 0.40 /s | 6.2 m/s (6.7 m/s) |
+| A take sinking 12 m/s, told to hold | −0.51 up to +0.56 | 0.40 /s | 12 m/s at the take, arrested; no hand-back |
+
+  - So at 200 km/h a planned 8 m/s descent is expected to put the collective at about −0.6 to −0.7, held, and
+    reached at 0.3 /s. That is 15 % to 20 % of the travel where the user's own figure was 30 %; U85 asks about
+    the rate, since the position is now whatever the rate needs.
+  - **If the bottom stop is reached** (a speed where the loss is nearer 0.9 /s: on the bench both stops are
+    reached for a moment at 0.9 /s), the stop binds, the aircraft sinks at what that gives, and the plan waits
+    (D6-2). The collective then does stand on its stop, but the sink is still at most the plan's 8 m/s, which is
+    what made sortie 12 a lurch. The card reads the lowest collective at each speed.
+  - **A sink line at the user's 10 m/s** (the wanted downward acceleration shrinking to nothing as the measured
+    sink reaches 10 m/s, in the form of the floor's bound) was put on the bench: it changes nothing in any case
+    above, because the sink never passes 8.1 m/s once the law is flying. It is not built. U83 asks; the
+    candidate's diff has it for the day a card shows a sink past the plan's.
+  - Vortex ring: the plan's sink bound by speed below 80 km/h and the hand-back under 40 km/h with 6 m/s of
+    sink are unchanged. No card here goes below 150 km/h.
+
+**(6) "Not lazy", in numbers**
+
+| Case | Reading | Bench | Go for the test and the card |
+|---|---|---|---|
+| He can give the plan's rate: 100 m at 200 km/h, up or down | inside 2 m of the goal for good | 19.5 s and 19.7 s (the plan flown on a toy with no loss at all: 19.5 s) | **at most 22 s**, and the height clock at 1.00 throughout |
+| The same, 27 m | | 10.9 s | at most 13 s |
+| He cannot (the collective on a stop): 100 m with 4.95 m/s, 3.57 m/s available | against a plan drawn for that rate from the start | 27.6 s against 25.2 s; 34.1 s against 31.9 s | **at most 3 s later** than the plan drawn for the rate he gave |
+| The same, on the old floor (6.5 m/s, 4.65 m/s) | | 22.7 s against 21.6 s; 27.2 s against 26.3 s | |
+| 300 m at 275 km/h from a collective of 0.62 (3.8 m/s available) | | 82.8 s against 83.1 s | |
+| Any change | the clock never stays at zero | lowest 0.42 | the clock is above 0.3 whenever the aircraft is moving toward the goal |
+
+  - Card 2 flew its two changes to *first* inside 2 m in 18.4 s and 20.4 s and then went past; the 22 s is "for
+    good", with nothing past 2 m after it.
+  - Speed and heading keep their own goes (1.15 (6)): 50 km/h in about 18 s to 19 s as flown, and the turns.
+    Their clocks are not changed, so nothing here can slow them.
+  - The 2.4 s is what waiting costs over knowing the rate beforehand: the aircraft flies 4.6 m behind a plan
+    that is being slowed, and closes that at the end. It is the price of learning nothing ((3), U82).
+
+**(7) Tests**
+
+New, section 6's list continued:
+
+- **(aj)** the counterfactual: on the toy with its loss at 0.5 /s and `lift_per_vs_scale` 0, a 100 m climb at
+  200 km/h delivers under 0.85 of what is asked and goes more than 2.5 m past (bench 0.81, 3.00 m; flown 0.78,
+  3.66 m). With the toy's loss at 0, the same law reads 0.95 to 1.05 (what (ag) asserted).
+- **(ak)** height changes with D6-3: 27 m and 100 m, up and down, at 150, 200 and 250 km/h: delivery 0.90 to
+  1.10; at most 1 m past; back through by at most 0.5 m; 100 m inside 2 m for good in at most 22 s; the clock
+  1.00 throughout; the collective never faster than 0.4 /s. With the toy's loss at 0.3 and at 0.7 /s: at most
+  2 m past. Recorded, not asserted: 0 and 0.9 /s.
+- **(al)** the plan waits and still arrives: 100 m up from a collective of 0.55 with the toy's loss at 0.5 and
+  0.7 /s: at most 1 m past; inside 2 m for good no more than 3 s after the same change with
+  `routine_climb_rate_mps` set to the rate held (bench 2.4 s and 2.2 s); the clock never under 0.3. And the
+  fault of (1): a plan standing still 5 m in front of a level aircraft runs again as soon as the aircraft has
+  closed the gap to under 5 m (the clock on the rate never did).
+- **(am)** the floor gone: 100 m and 300 m down at 200 km/h: collective never under −0.85, never faster than
+  0.4 /s, sink never over 8.5 m/s; "down 100 m" from a climb of 8 m/s the same; a take sinking 12 m/s holds
+  without a hand-back. `routine_collective_min` set to −0.2 in the profile changes no write of the one law,
+  step for step; today's law's pinned digest is unchanged.
+- **(an)** the height clock by itself: 1 at 4 m in front, 0 at 5 m, 1 with the aircraft in front; 1 with the
+  height missing, NaN or infinite; unchanged across a change of frame (AGL to barometric and back) with the
+  same gap; `lead_height_m` changed in a hold moves no control.
+- **(ao)** the lift row's look-ahead by itself: `lift_per_vs_scale` 0 writes, step for step over a 100 m climb,
+  what the law without the term writes; the factor is 1.2 at 200 km/h and never over 1.5 at any setting in
+  range; zero in a held climb; with the speed missing, NaN or infinite it is zero and the row still corrects;
+  a scale changed in a hold moves no control.
+- The replay tool: the fit of (2) on a synthetic climb with a known loss; the "plan drawn for the rate held"
+  time against a hand-run generator; card 2's trace as a smoke run, reading 0.50, 0.50 and the two overruns.
+
+Existing tests that move on the candidate (each forced, nothing loosened):
+
+| Test | On the candidate | What it becomes |
+|---|---|---|
+| (ag) `test_ag_the_lift_row_delivers_what_it_asks_on_the_toy[100]` | 0.71: it starts at a collective of 0.4, and with the toy's loss an 8 m/s climb needs 0.7 more than level, past the stop | starts at the flown level collective (0.0 at 200 km/h); folded into (ak) |
+| `test_a_reference_too_far_ahead_stops_its_clock_and_asks_only_the_correction[height]` | fails: it puts the plan's vertical speed ahead, which the clock no longer reads | rewritten on the height, as its speed and heading cases are |
+| (o5) `test_o5_a_weaker_true_stick_holds_without_a_wobble[climb]` | 0.72 °/s in its last 5 s: the 300 m climb at 275 km/h from 0.62 now runs on the stop at 3.8 m/s and takes 82.9 s, so the 60 s window is mid-climb | run for 90 s (reads 0.02 °/s); the test's own comment names this window problem |
+
+**(8) The next card (card 3)**
+
+Branch and flag as card 2. Over the sea, 500 m, calm, all SAU channels off, bank limit 30°, air start, the
+debug API flying it. Each goal sent, then held 45 s; a hold is read from 40 s after the last change.
+
+| # | What | Why |
+|---|---|---|
+| 1 | Take at 200 km/h, hold | the base |
+| 2 | `lift_per_vs_scale` 0, then 500 m → 600 m → 500 m | the new term off, with D6-1 and D6-2 in: what the clock and the missing floor do alone |
+| 3 | `lift_per_vs_scale` 1, then 500 m → 600 m → 500 m | the change itself, beside 2 |
+| 4 | 500 m → 530 m → 500 m | a small change |
+| 5 | 500 m → 800 m → 500 m | a long steady part: the lowest collective, the sink held |
+| 6 | 200 → 250 km/h, hold | card 2's speed change again |
+| 7 | 500 m → 600 m → 500 m at 250 km/h | the loss at 250 km/h; whether the collective runs out going up (U84) |
+| 8 | 500 m → 530 m → 500 m at 250 km/h | |
+| 9 | Turns at 250 km/h: 30° each way, 90° each way | nothing regressed |
+| 10 | 250 → 200 km/h, then 90° each way at 200 km/h | the same |
+
+**Go.** Height: at most 2 m past (2 % of the change if that is more), back through by at most 1 m (U79,
+unchanged); 100 m inside 2 m for good in at most 22 s where the clock stayed at 1.00, and otherwise at most 3 s
+after the plan drawn for the rate he held (U81); achieved over asked 0.9 to 1.1 with the term on; sink never
+over 8.5 m/s; the collective never faster than 0.4 /s. Row 2 is a comparison and has no go of its own. Turns,
+holds and speed changes: 1.15 (6), as card 2 met them. **Read, no go:** the fitted loss at 200 and at 250 km/h
+(it sets the table's 250 km/h value); the lowest collective in each descent; the lowest rotor RPM in each
+climb; how low the clock went on row 7.
 
 ### 2. What is not a rule any more
 
@@ -2782,7 +3230,7 @@ reads: at the pace, divided by the engine factor when the engines are under 86 %
 | `pace_min`, `pace_recover_per_s` | 0.3, 0.5 per second | first cut | 0.1 to 1, 0.1 to 2 per second |
 | `pace_fall_per_s`, `slack_rate_per_s` (amendment 2) | 2.0 per second, 2.0 per second | first cut (the fastest fall of `left` in sortie 15 is a pace change of 0.8 per second) | 1 to 5 per second |
 | reference jerk at speed: height / speed / turn (amendments 2, 2a) | 1.1 m/s³, 1.0 m/s³, 3.4 m/s³ sideways | derived: lift cell x **0.2 /s, the routine collective pace** (amendment 2a: no longer `c_pace`, which is the 0.4 /s top; 1.12); g x `nose_rate_max`; g x `roll_rate_max`. The existing value where smaller (0.5 m/s³ near hover) | height 0.6 to 2.2 m/s³; the others follow the rates |
-| lead bounds speed / height rate / heading | 3 m/s, 2 m/s, 5° | height: existing `w_ref_lead_max_mps`; others first cut | |
+| lead bounds speed / height rate / heading | 3 m/s, 2 m/s, 5° | height: existing `w_ref_lead_max_mps`; others first cut | *Superseded 2026-12-05 (amendment 6) for the one law: the height plan waits on height, `lead_height_m` 5 m, 1.16 D6-2* |
 | `deviation_frac` | 0.10 | user, 2026-11-30 and 12-04 | fixed by the user |
 | `left_zero`, `k_left`, `T_stop`, `left_pace` (amendments 1, 2, 2a) | 0.4, **2.0 /s**, 0.7 s, 0.6; line bounded to −0.4 to +0.4 /s | replayed over eight sorties (section 6, amendment 2a) | 0.3 to 0.5, 1.33 to 4.0 /s, 0.5 to 1.0 s, 0.4 to 0.8 |
 | *Superseded 2026-12-04 (amendment 2): `k_left` 2.67 /s with bounds −0.8 to +0.8 /s. Superseded 2026-12-04 (amendment 2a): `k_left` 1.0 /s with bounds −0.2 to +0.2 /s* | | | |
@@ -3080,6 +3528,12 @@ four hand-back thresholds on the eight sorties and both Stage 0 flights (silent 
    most once, the speed ends at most 3 km/h past, the height stays within 10 m, and the time to 250 km/h is
    recorded beside the as-built time.
 
+   **Amendment 6 (1.16 (7)):** tests **(aj)** to **(ao)** are written out there: the counterfactual on a toy that
+   loses lift to its vertical speed; height changes with the lift row's look-ahead at three speeds and with the
+   loss wrong both ways; a plan that waits and still arrives; the floor gone; the height clock and the lift row's
+   look-ahead by themselves. (ag) is folded into (ak). The toy's loss is on by default (D6-4), so every bench
+   case from here on flies with it.
+
 5. **"Gone" tests**: for each rule section 2 calls gone, the scenario that brought the rule, run on the new law
    without it (windup at a stop, the reference running away at full collective, sink beyond the band, the tilt at
    low g, the ball at low g).
@@ -3120,6 +3574,13 @@ stage as on the others; performance, security, DoD and the merge stay once for t
 2026-12-04). The in-flight list gains `turn_ped_scale`, `turn_ped_lead_s`, `bank_lead_share`, `beta_rest_ball`
 and `lift_wait_span_g`.
 
+**Amendment 6, 2026-12-05: Stage 1 continues, and card 3 is height.** Card 2 passed turns, holds and speed
+changes and failed its two height changes (1.16). Stage 1's build takes 1.16 (4), is reviewed, the plan is
+checked, and card 3 flies height changes at 200 and at 250 km/h with a repeat of four turns (1.16 (8) has the
+card and its go). The in-flight list gains `lead_height_m`, `lift_per_vs_scale` and `lift_ahead_s`; D5-6's
+`lift_wait_span_g` was never built and is not on it. The Reviewer runs on this stage; performance, security, DoD
+and the merge stay once for the whole one-law change (user, 2026-12-04).
+
 **Measured first, and what blocks on it**
 
 | Measurement | Blocks |
@@ -3143,6 +3604,13 @@ card has it); the slow-flight effect and the pedal's effect (Stage 7). Vibration
 not looked at separately; the step fits' remainders (R² 0.94 to 0.99 for the stick) leave little room for it.
 
 ### Affected Modules / Files
+
+**Amendment 6 (1.16):** `flight_law_one.lua` (the lower collective bound; the height clock's input; the lift
+row's error), `flight_profile.lua` (`one_law`: `lead_height_m`, `lift_per_vs_table`, `lift_per_vs_scale`,
+`lift_ahead_s` in; `lead_height_rate_mps` out; `routine_collective_min` untouched), `debug_api.lua`
+(`ONE_LAW_KEYS`), `tests/one_law_toy.lua` (`lift_per_vs`), `tests/test_flight_law_one_lua.py`,
+`tools/replay_one_law.py` and its test, `aircraft-layer/CLAUDE.md` (the one-law paragraph), `Export.lua`'s
+version string. Today's law and `flight_control.lua` are not touched.
 
 - `aircraft-layer/dcs-export/Petrobrain/flight_law_one.lua` — new: the law.
 - `aircraft-layer/dcs-export/Petrobrain/flight_control.lua` — the flag read, the kind chosen at take, dispatch of the
@@ -3220,6 +3688,14 @@ test (ah); (f) D5-4's two values; (g) test (ad) whole, and (aa), (ab), (u) and t
 trace fields, the in-flight names, the replay tool's line; (j) the replay over card 1's trace as a smoke run
 (rows after the last time reset only). A case that does not pass stops the stage and comes to the user with
 its numbers, untuned. Then the Reviewer, then the plan check, then card 1 again.
+
+**Amendment 6, the order of this continuation:** (a) D6-4, the toy's loss, off, and test (aj) with the law
+unchanged: it must go more than 2.5 m past with the loss at 0.5 /s, or the build stops and reports; (b) D6-3
+and test (ao), then (ak); (c) D6-2 and tests (an), (al), and the height case of the "too far ahead" test
+rewritten; (d) D6-1 and test (am), with today's law's digest read again; (e) the toy's loss on by default, the
+whole bench run, (ag) and (o5)'s climb re-based as 1.16 (7) says, and any other case that moves brought back
+with its numbers, untuned; (f) the trace fields, the in-flight names, the replay tool's lines; (g) the replay
+over card 2's trace as a smoke run. Then the Reviewer, then the plan check, then card 3.
 
 ### Co-moving Fields
 
@@ -3309,7 +3785,50 @@ step; the build gives it its own name so that a debug field is not a law input.
 | lift left | internal | every step, after the sharing | set from that step's `n_av` and `n*`; missing when `n_av` is |
 | speed plan `(x_ref, v_ref, a_ref)` | internal, the generator only | a step with the lift left under `lift_wait_span_g` | its clock slows; no value of it is set from a measurement (D4-1's rule, unchanged) |
 
+**Amendment 6.** Construction sites grepped in `flight_law_one.lua`: the three clocks are built in one place
+(`local wait = { spd = 1.0, h = 1.0, hdg = 1.0 }` in `step_references`) and are never stored on the state; the
+height plan `ref_h` is built at the take, re-expressed at a change of frame, and stepped by `advance_reference`,
+nowhere else. D6-2 and D6-3 add no stored field.
+
+| Field | Written by | Transition | Must hold true after |
+|---|---|---|---|
+| `wait.h` (derived each step, not stored) | internal | every step | computed from the plan's height and the measured height **in the same frame**; never from the vertical speed |
+| `ref_h`, `ref_h_frame` | internal | a height command changes the frame (AGL ↔ barometric) | the gap the clock reads is the same before and after: the plan and the measured height change frame in the same step |
+| `ref_h` | internal | take | starts at the measured height and vertical speed, so the gap is zero and the clock is whole |
+| `lead_height_m`, `lift_per_vs_scale`, `lift_ahead_s` | external (the in-flight values aid) | a value changed in flight | in a hold nothing moves (the gap and the wanted acceleration are near zero); during a change the clock or the row's error may change at once, bounded by the collective's pace, so the card changes them only in a hold |
+| the solver's lower collective bound | internal | every step | the travel stop and the pace only; no branch reads `routine_collective_min` in the one law |
+
 ### Risks & Unknowns
+
+**Amendment 6, 2026-12-05.**
+
+- **One speed, one weight, one day.** The 0.50 m/s² per m/s is read at 200 km/h on three height changes. The
+  table's other speeds are that number repeated. The user's own point is that it depends on the speed. The
+  bench holds the 2 m go with the true value anywhere from 0 to 0.9; card 3 reads it at 250 km/h before the
+  table is trusted there, and Stage 7 below 100 km/h.
+- **The toy is now fitted, in one term, to the flight it is judged against.** It repeating card 2 (0.81 against
+  0.78, 3.0 m against 3.7 m) is the evidence for the cause; the candidate then passing on that toy is weaker
+  evidence, of the usual kind. The 0.03 to 0.06 of delivery not explained is named in 1.16 (2).
+- **Amendment 5 wrote that a climb-rate loss "does not fit", and this amendment says it is the cause.** The
+  earlier attempt is not on file; this one is (`bench/lift_per_vs_fit.py`, `bench/height_retime.lua`). If card
+  3's row 2 and row 3 do not differ by about what the bench says (3 m past becoming under 1 m), the cause is
+  not the whole story and the build stops there.
+- **The look-ahead raises what the lift row asks by a fifth, for every wanted acceleration**, the corrections
+  of a hold and the floor's bound included. On the bench the turns, holds and the floor's cases pass unchanged;
+  a hold in rough air has no bench.
+- **A climb at 250 km/h may ask more collective than there is.** On card 1 the collective reached 0.92 in level
+  turns at 250 km/h. Then the plan waits and the climb is slow at the held speed (U84). The user's own way,
+  nose up and speed given, is not in this amendment.
+- **The collective may go lower than anyone has watched it go.** About −0.6 to −0.7 is expected at 200 km/h for
+  8 m/s; a speed with a larger loss puts it on its stop for the length of the descent. The sink stays at the
+  plan's 8 m/s; the card reads the lowest collective and the rotor RPM (96.6 % at the most on card 2; no guard,
+  the user's decision).
+- **A sink beyond the plan has no line of its own** (U83). Air that sinks, or a take in a fast descent, is
+  arrested by the corrections alone: 12 m/s at a take was, on the bench.
+- **The clock on the rate could stop for good, and it flew two cards.** Named so that the same shape is looked
+  for elsewhere: a clock must read the value its plan moves, never that value's rate.
+- **5 m of lead is one number at every height.** At the 50 m floor it is the whole of the user's ±10 %. No card
+  has flown a height change that low on the one law; Stage 4 reads it.
 
 **Amendment 5, 2026-12-05.**
 
@@ -3478,7 +3997,48 @@ second helicopter becomes a matrix, a limits table and a pace table. The open am
 a starting point for Stage 7's yaw row, which has only hand-flown cells today; and with the pedals leading,
 Stage 6a (the SAU as a stabiliser) is less likely to be needed, which is what its entry condition already says.
 
+**Amendment 6:** Stage 3 (changes together) and Stage 4 (ground) both raise the collective for a climb the
+ground or a command needs; with the lift row giving what it is asked, the floor's bound and the look-ahead
+climbs get the acceleration they are sized on, and the height clock is what flies a climb that power cannot
+give. The user's flight modes (smooth, normal, performance: *"how fast the transitions to set goals should
+be"*) become values of the plans' limits on goals, which is where D6-1 left the bounds. The lift lost per m/s
+is a per-aircraft cell, so a second helicopter fills it in with the rest of its matrix.
+
 ### Decisions Requiring User Input
+
+**Amendment 6, 2026-12-05 (open).** Already decided by the user and built into 1.16, not asked again: no fixed
+collective floor in the one law; no rotor overspeed guard; the plan re-timed to what the aircraft gives, not
+lazy.
+
+- **U81: Is this what "not lazy" means, as the card's go?** A 100 m height change at 200 km/h is inside 2 m of
+  its goal, for good, within **22 s** when he can give the planned 8 m/s, with the plan never slowed; and when
+  he cannot, it arrives **no more than 3 s after** a plan drawn from the start for the rate he actually held.
+  recommend: yes; why: the plan alone takes 19.5 s and the bench flies 19.5 s to 19.7 s, so 22 s leaves the
+  aircraft 2.5 s; waiting costs 0.9 s to 2.4 s on the bench against knowing the rate beforehand. Speed and
+  heading keep the goes card 2 met.
+- **U82: Nothing is learnt in flight. Agreed?** The main loop's (3) said "learnt in flight" and you answered
+  *"3 - yes"* with *"dynamically in the air"*; on 2026-12-04 you said *"drop the idea about learing during
+  flight and the aircraft memory."* This design follows the second: the plan waits step by step from the gap it
+  sees, and the lift the vertical speed takes is one measured per-aircraft value by speed. Nothing is carried
+  from one change to the next. recommend: yes, no learning; why: it does what you asked for and has no memory
+  to go stale; a learnt rate would save at most about 2 s on a change the aircraft cannot keep up with.
+- **U83: A line at your 10 m/s of sink, now or when a card shows the need?** With the floor gone, a descent is
+  bounded by the plan (8 m/s), its build-up, and the collective's pace. A further line would stop the law
+  asking downward at all once the measured sink reaches 10 m/s. recommend: not now; why: on the bench the sink
+  never passes 8.1 m/s in any case tried, so the line changes nothing; card 3 prints the largest sink, and the
+  line is one small addition the day it reads over 8.5 m/s.
+- **U84: At 250 km/h a 100 m climb may want more collective than there is. For card 3, is a slower climb at the
+  held speed acceptable?** You described your own way: *"If climbing at fast speed, collective may not be
+  enough, so pitch up a bit, allow speed to bleed off a little, then reaccelerate once at desired alt."* This
+  amendment does not build that. He would climb at what the collective gives, the plan waiting, speed held.
+  recommend: yes for card 3; why: you set the order (*"Priority is getting a working mode 1 ... then we can
+  tune what the limits are"*), and the card will show how much climb 250 km/h leaves, which is the number the
+  later change needs.
+- **U85: Does the routine descent stay 8 m/s, with the collective wherever that needs it?** Your figure was 8
+  to 10 m/s at about 30 % of collective. Card 2 measured 6.1 to 7.0 m/s at 25 % (200 km/h); 8 m/s is expected
+  to need about 15 % to 20 %. recommend: yes, keep 8 m/s as the goal and let the collective follow; why: it is
+  the limit on the goal you agreed to, and card 3 prints the collective it took at 200 and at 250 km/h, so you
+  can change the rate with the number in front of you.
 
 **Amendment 5, 2026-12-05 (answered the same day, user verbatim: *"Diagram accepted. U79, U80 as recommended"*).**
 So: Diagram 9 is accepted; **U79** yes, the numbers below are the next card's go (1.15 (6)), replacing U77's 5° and

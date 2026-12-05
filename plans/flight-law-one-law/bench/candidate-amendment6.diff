@@ -1,0 +1,70 @@
+--- aircraft-layer/dcs-export/Petrobrain/flight_law_one.lua
++++ aircraft-layer/dcs-export/Petrobrain/flight_law_one.lua (amendment 6 candidate, bench only)
+@@ -1151,8 +1151,13 @@
+     nx.height_goal_frame = goal_h
+     nx.height_meas = h_meas
+     local e_h = (goal_h or nx.ref_h.x) - nx.ref_h.x
+-    wait.h = M.wait_factor(ahead_of(nx.ref_h.v, inp.w, nx.ref_h.v, e_h, false),
+-        cfg.lead_height_rate_mps, wait_from)
++    if cfg.lead_height_m ~= nil then
++        wait.h = M.wait_factor(ahead_of(nx.ref_h.x, h_meas, nx.ref_h.v, e_h, false),
++            cfg.lead_height_m, wait_from)
++    else
++        wait.h = M.wait_factor(ahead_of(nx.ref_h.v, inp.w, nx.ref_h.v, e_h, false),
++            cfg.lead_height_rate_mps, wait_from)
++    end
+     nx.ref_h = M.advance_reference(nx.ref_h, e_h, 0.0, height_row(inp, limits, profile, g_s), dt,
+         pace * wait.h, k_end)
+     nx.h_ref = nx.ref_h.x
+@@ -1203,6 +1208,14 @@
+         a_u = a_u + profile.k_alt_error * (nx.ref_h.x - nx.height_meas)
+     end
+     a_u = clamp(a_u, -profile.a_u_d_down_max_g * GRAVITY, profile.a_u_d_up_max_g * GRAVITY)
++    if cfg.sink_line and inp.w ~= nil then
++        local row = height_row(inp, limits, profile, 1.0)
++        local ceil = -row.v_lo * profile.routine_descent_rate_max_mps / profile.routine_descent_rate_mps
++        local a_sink = clamp(profile.k_sink_ceiling * (-inp.w - ceil),
++            -profile.a_u_d_down_max_g * GRAVITY, profile.protective_accel_cap_mps2)
++        nx.dbg_a_sink = a_sink
++        if a_sink > a_u then a_u = a_sink end
++    end
+     local psi_dot_star = nx.ref_hdg.v * wait.hdg
+     if inp.psi_s ~= nil then
+         psi_dot_star = psi_dot_star + profile.k_heading_track * wrap180(nx.ref_hdg.x - inp.psi_s)
+@@ -1416,6 +1429,7 @@
+         controls[#controls + 1] = "c"
+         base.c = inp.c
+         local floor_c = math.min(prev.c, profile.routine_collective_min)
++        if cfg.no_collective_floor then floor_c = -1.0 end
+         lo.c = math.max(-1.0, floor_c, prev.c - nx.down_rate * dt_eff)
+         hi.c = math.min(1.0, prev.c + nx.up_rate * dt_eff)
+         if hi.c < lo.c then
+@@ -1425,7 +1439,7 @@
+         -- always"): a tiny weight, so it is met only with what they leave.
+         rows[#rows + 1] = {
+             g = { s = cfg.lift_from_stick_per_kmh * inp.ias_kmh, l = 0.0, c = g_lift },
+-            e = cfg.w_lift * (a_u - inp.a_u),
++            e = cfg.w_lift * (a_u * (1.0 + (cfg.lift_per_vs or 0.0) * (cfg.lift_ahead_s or 0.0)) - inp.a_u),
+             w = 1e-4,
+         }
+     else
+--- aircraft-layer/tests/one_law_toy.lua
++++ aircraft-layer/tests/one_law_toy.lua (amendment 6 candidate, bench only)
+@@ -97,7 +97,7 @@
+     local cfg = opts.cfg
+     local p = {
+         cfg = cfg,
+-        law_dt = opts.law_dt or 0.038,
++        law_dt = opts.law_dt or 0.038, zw = opts.zw,
+         V = (opts.v_kmh or 200.0) / 3.6,
+         h = opts.h_m or 1000.0,
+         w = opts.w_mps or 0.0,
+@@ -268,7 +268,7 @@
+             + cfg.roll_from_pedal_left * (de - p.ref.d) - 2.5 * (p.p - p_kin)
+         local theta_dot = (p.q - psi_dot * costh * sinphi) / math.max(cosphi, 0.05)
+         local phi_dot = p.p + psi_dot * sinth
+-        local a_u = G * (n * cosphi * costh - 1.0)
++        local a_u = G * (n * cosphi * costh - 1.0) - (p.zw or 0.0) * p.w
+         local theta_lvl = interp(cfg.alpha_level_table, p.V * 3.6)
+         local a_f = G * (math.sin(theta_lvl * RAD) - n * sinth)
+         p.q = p.q + q_dot * h
