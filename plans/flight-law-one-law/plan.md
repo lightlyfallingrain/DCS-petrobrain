@@ -231,8 +231,8 @@ manoeuvre to the next: where the controls rest is simply where they are when not
 
 **Amendment 5, 2026-12-05, in place of the items below:**
 
-1. **Answer U79 and U80** (below). The recommended answers are what the plan has; neither holds up the build.
-2. **Look at Diagram 9.** It is the one new mechanism.
+1. ~~Answer U79 and U80~~ answered 2026-12-05, both as recommended.
+2. ~~Look at Diagram 9~~ accepted 2026-12-05.
 3. **Nothing to fly now.** The changes of 1.15 are built and reviewed first.
 4. **Then card 1 again**, from the branch the card will name: the same turns (20°, 30° and 90° at 200 and at
    250 km/h, each way, SAU off, calm, over the sea, bank limit 30°), and this time also 500 m to 600 m and back
@@ -565,7 +565,8 @@ flowchart TB
 
 ### Decisions Requiring User Input
 
-**Amendment 5 (open; written out with their reasons in Part 2):** U79 (is "no oscillation" this: past the goal at
+**Amendment 5 (answered 2026-12-05, user verbatim: *"Diagram accepted. U79, U80 as recommended"*; Diagram 9
+accepted; written out with their reasons in Part 2):** U79 (is "no oscillation" this: past the goal at
 most once, by at most 2° of nose, 2 m or 2 % of a height change, 3 km/h of speed, and never back through it by
 more than 0.5°, 1 m, 1 km/h?), U80 (a routine speed-up asks the nose 14° down today; cap it at 10°?).
 
@@ -3466,7 +3467,10 @@ Stage 6a (the SAU as a stabiliser) is less likely to be needed, which is what it
 
 ### Decisions Requiring User Input
 
-**Amendment 5, 2026-12-05 (open). Neither blocks the build; the recommended answers are what 1.15 has.**
+**Amendment 5, 2026-12-05 (answered the same day, user verbatim: *"Diagram accepted. U79, U80 as recommended"*).**
+So: Diagram 9 is accepted; **U79** yes, the numbers below are the next card's go (1.15 (6)), replacing U77's 5° and
+2°; **U80** yes, a routine speed change puts the nose at most 10° below the horizon, so `speed_accel_cap_mps2` goes
+from 1.4 to about 0.9 m/s² (the build sets the exact value so the total with the speed correction stays inside 10°).
 
 - **U79: Is this what "S-curve without oscillation" means, for the next card?** Past the goal at most once and
   by at most: **2° of nose** for a heading; **2 m, or 2 % of the change if that is more,** for a height;
