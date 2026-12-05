@@ -853,3 +853,164 @@ keep doing what it did on card 1 rather than what the user asked for.
 
 - Carried from the per-amendment check: should `speed_accel_cap_mps2` be lowered for both laws or for `one_law`
   only, now that U80 is answered (Finding 1)?
+
+**Note, closed before amendment 6: Finding 1 (U80 unwired) fixed.** `plan.md` 1.15 (7), "U80, wired into the
+build (main-loop addition, 2026-12-05, after the plan check found it unwired)": `one_law.speed_accel_cap_mps2`
+added to the one law's own profile table (scoped, not shared with `flight_control.lua`), a toy test and a card
+go-criterion added. Verified in code: `flight_law_one.lua:872` reads `cfg.speed_accel_cap_mps2`,
+`flight_profile.lua:1278` sets `one_law.speed_accel_cap_mps2 = 0.8` separately from the top-level `1.4` at line
+120 that `flight_control.lua:2882` still reads. The question above (both laws or `one_law` only) is answered in
+the doing: `one_law` only.
+
+## Plan check, amendment 6 (2026-12-05)
+
+**Verdict:** ALIGNED.
+
+Checked amendment 6 (the header table, Diagram 10, section 1.16 (1)–(8), U81–U85) against the goal check's
+OL1–OL22 and `docs/acceptance/2026-12-05-bl-b154-card2-flight.md` (the user's words are the specification:
+*"shift the S-curve end time forward so that it matches what the aircraft is giving ... This must not cause
+lazy changes ... but aligning the curve to what the aircraft can actually provide, dynamically in the air"*;
+*"DCS does not simulate rotor overpeed adverce effects"*; *"speed dependent. This is again why I resist fixed
+numeric limits"*). Design only — no law code changes in this pass (confirmed: `grep` for `lead_height_m`,
+`lift_per_vs`, and `wait_h`'s formula in `flight_law_one.lua` shows the pre-amendment-6 code still in place,
+e.g. `floor_c = math.min(prev.c, profile.routine_collective_min)` at line 1418, and `wait.h` still built on
+`cfg.lead_height_rate_mps` at line 1154–1155). Amendment 6 continues the same diagnosis-and-fix habit as 2b/3/4/5
+— most of what follows confirms the plan's own account against the trace and the bench rather than finding
+something new.
+
+| expectation | stage | status |
+|---|---|---|
+| OL1 (never violent, no special rule catches it) | D6-1, D6-3 | met, bench only — no new behavioural branch; `lo_c` is still only the travel stop and the pace (1.16 (4)); the lift row's look-ahead is bounded at ×1.5 (`min(..., 0.5)`) and is zero at rest. Not yet flown; gated by card 3 |
+| OL2 (dies out) | D6-2, D6-3 | met, bench only — the two overruns (3.66 m, 2.83 m) fall to 0.31 m / 0.18 m on the bench with no new oscillation introduced; the fault that could have made it worse (a clock stuck for good, found in (1)) is the thing D6-2 removes, not adds |
+| OL7 (every change is an S) | D6-2 (`wait_h`) | met — `wait_h` is `wait_factor`, the same continuous function speed and heading already use, applied to height's own value; no new case or switching branch |
+| OL8 (not slow; climb/sink about 8 m/s) | D6-1, (5) | met, and improved — the removed fixed floor was *under*-delivering the user's own 8–10 m/s figure (6.1–7.0 m/s at −0.5); D6-1 lets the plan's existing 8 m/s cap (`routine_descent_rate_mps`, untouched) actually reach the collective, rather than being silently capped below it by a position-based proxy |
+| OL13 (limits are numbers, margins on controls, not switching behaviour) | D6-1 | met, squarely — this is the amendment's own stated frame (header: "limits on goals ... margins on controls ... no fixed control positions") and directly answers the user's *"speed dependent ... I resist fixed numeric limits"*; the removed `routine_collective_min` was exactly a fixed control position |
+| OL14 (protection only adds a demand; rank order: aircraft limit, then protective, then routine) | D6-1, D6-2 | met, verified in code, not just the plan's description — `a_need`/`a_lo` (the floor's protective line, `flight_law_one.lua:1212-1217`) is computed independently of `wait.h` and is never multiplied by it; only `nx.ref_h.a` (the routine plan's own acceleration, line 1198) is scaled by the clock. So D6-2's new wait mechanism throttles the routine height plan only and cannot be read by ground avoidance or the floor — the opposite of the BL-16 "uncapped terrain branch fed by a routine goal" shape |
+| OL19 (predictable, no learning) | U82; D6-2, D6-4 | met — U82's own text quotes both the proposal's "learnt in flight" wording and the user's 2026-12-04 "drop... learning... aircraft memory" and states which one the design follows (the second); D6-2's clock and D6-4's toy loss are both pure functions of the present state, nothing carried between changes |
+| OL20 (rough values are enough) | D6-3's `lift_per_vs_table` | met, with disclosed uncertainty — one speed (200 km/h) is measured, the other three entries are the same value repeated and named as inferred in the table itself; the bench shows the 2 m go holds for any true loss from 0 to 0.9 m/s² per m/s, which is the margin the "rough value" expectation needs |
+| OL21 (ordinary flight no worse) | deferred → (8), card 3's go | deferred correctly — (8) is a complete, numbered go list (height, and a repeat of card 2's turns/holds/speed) and explicitly carries forward 1.15 (6)'s criteria for everything amendment 6 does not touch |
+
+### The four interactions this check was asked to trace
+
+1. **D6-2 (height clock waits on height, 5 m lead) against D4-1's speed/heading clocks and the clock-restart
+   fault.** Consistent, and D6-2 is the fix for a real fault, not a cosmetic change. Before this amendment,
+   height's clock waited on the climb *rate* (`lead_height_rate_mps`, the quantity 1.14's D4-1 note says height
+   "kept... the quantity its lead has always bounded" rather than switching to the value, unlike heading and
+   speed which already waited on their own planned value). The plan's own bench finding: a clock built on the
+   rate can stop for good — once the plan's vertical speed is far enough ahead, the clock halts, the aircraft
+   flies to a plan that no longer moves, closes the gap in rate but never in height, and the clock never
+   restarts (1.16 (1): "a clock on the value cannot do this: an aircraft flying to a stopped plan closes the gap,
+   and the clock runs again"). Card 2 was 0.24 m/s from the start of exactly that failure (1.36 against a 1.6 m/s
+   stop point). D6-2 switches height to wait on the height gap itself, the same form `wait_factor` already gives
+   speed (3 m/s lead) and heading (5° lead) — "after D6-2 all three plans wait the same way, on the thing they
+   plan" (1.16 (3)). This also closes a loose end from the amendment-4 whole-plan check's own carried question
+   (whether speed and height share heading's "copies the aircraft's rate" defect) in a way that check did not
+   anticipate: the 2026-12-05 "Stage 1 continuation" note said D4-1 was "built for speed and height... as well as
+   heading," but height's *lead quantity* stayed the rate, not the value — a real, if narrow, gap between what
+   was reported closed and what the code did. Amendment 6 finds this itself (self-audited) and fixes it; no
+   finding needed here, same shape the prior checks have repeatedly accepted when the plan catches its own gap.
+2. **D6-3 (lift row counts the loss ahead of it, ×1.2 at 200 km/h, bounded ×1.5) against the floor's `a_lo`, the
+   rotor RPM line, the sharing at the collective stop, and amendment 5's U80 speed cap.** No conflict found.
+   `a_lo` (the floor's protective bound, D4-1 era): D6-3's `e_lift` term is computed from `a_u*`, the *wanted*
+   upward acceleration the row already has "after the sharing and the floor's bound" (1.16 (4)) — it adds a
+   look-ahead on top of what the floor already decided, never bypasses it. The rotor RPM line: unaffected: it
+   still bounds how fast the collective's *rise* may go by where the RPM will be in 1 s; D6-3 changes what
+   acceleration is asked for, not how fast the collective is allowed to answer it, so the existing pace/RPM
+   bounds apply to the result exactly as before. The sharing at a collective stop (Diagram 3's "one dial, least
+   left of the three"): D6-3's term still goes through the ordinary solve and "the wanted acceleration keeps its
+   own bounds (−0.3 g, +1.0 g) and the collective its pace" (1.16 (4)) — it is not a side-channel write.
+   U80's speed cap (`one_law.speed_accel_cap_mps2`): a different axis (forward acceleration/pitch vs. upward
+   acceleration/collective), solved together in the same step (1.7) as before; nothing in D6-3's text or formula
+   reads or changes the speed cap, and the two are independent inputs into the same unchanged multi-axis solve
+   that amendment 2a's whole-plan check already verified. No new coupling.
+3. **D6-1 (no fixed collective floor) against what stops the sortie-12 "collective to minimum" lurch.** Answered
+   directly by 1.16 (5), with bench cases for exactly the failure shape. What replaces the removed position floor
+   is not one thing but a stack of bounds that are each a real limit, not an approximation: the plan's own 8 m/s
+   descent cap (`routine_descent_rate_mps`, a limit on the *goal*, unchanged), how fast that builds
+   (`alt_accel_cap_fast_mps2`, `jerk_height_mps3`), the collective's pace (0.4 /s both ways, unchanged), D6-2 (the
+   plan waits once the aircraft falls behind), and D6-3 (the collective is moved for the sink as it builds, not
+   after). On the bench this combination settles a descent at about −0.6 to −0.7, reached gradually (0.3–0.4 /s),
+   never the lurch's "sits on the bottom stop for several seconds while the sink passes 10 m/s." Table (5)'s own
+   worst row ("a take sinking 12 m/s, told to hold") is the sortie-12 shape directly: on the bench it is "arrested;
+   no hand-back," collective recovering through −0.51 up to +0.56, not pinned at the bottom. The one caveat the
+   plan names itself: at a higher per-aircraft lift loss (0.9 /s, untested in flight) "both stops are reached for
+   a moment," and the bottom-stop case *is* allowed — but bounded, because "the sink is still at most the plan's
+   8 m/s, which is what made sortie 12 a lurch" (1.16 (5)) was a sink well past that, with no plan governing it at
+   all. The lurch's actual cause (an unbounded demand with no goal-level cap) is removed; the position floor that
+   had stood in for that cap is retired only once its job is done by real limits elsewhere.
+4. **Card 3's off/on pair (rows 2 and 3) as the real test of the cause.** Correctly isolates the claim. Row 2
+   (`lift_per_vs_scale` 0, D6-1 and D6-2 only) and row 3 (`lift_per_vs_scale` 1, D6-3 added) fly the identical
+   height change with only D6-3 toggled — exactly the controlled pair the bench table in (4) needs a flight
+   counterpart for: the bench shows D6-1 alone barely changes (or, for the descent, slightly worsens) the
+   overshoot (2.78 m past vs. the as-built 2.45 m), while D6-1+D6-3 together bring it to 0.18–0.31 m. If card 3's
+   row 2 and row 3 do not differ by about what the bench says, the plan says so itself: "the cause is not the
+   whole story and the build stops there" (Risks). The card is the right instrument for the claim it is testing.
+
+### Findings
+
+None blocking. One self-found-and-fixed gap is noted above (interaction 1) rather than raised as a finding, per
+the standing practice of not re-raising what the plan's own pass already caught and closed.
+
+### Questions for the user
+
+- `lead_height_m` (5 m) is one number at every height, and the plan says so itself: at the 50 m floor it is the
+  whole of your ±10 % tolerance, and no card has yet flown a height change that low on the one law. Stage 4
+  (ground) is named as where this gets read — worth confirming that Stage 4's card will in fact test a height
+  change starting near the floor, not only ground-avoidance climbs, since that is the case this number is
+  tightest on.
+- U84 (a climb at 250 km/h the collective cannot give is flown slower, speed held, for card 3) defers the user's
+  own stated technique (nose up, let speed bleed, reaccelerate at altitude) past this amendment. Confirm this
+  stays deferred rather than becoming a silent permanent answer once card 3 passes.
+
+## Whole-plan check — 2026-12-05 (amendment 6)
+
+**Verdict:** ALIGNED. Triggered by AGENTS.md's "before each flight card" rule: amendment 6's own header names
+card 3 next, and two amendments (5, 6) have landed since the last whole-plan check.
+
+**User decisions and mechanisms, in order, carried from the prior whole-plan checks plus amendment 6's own:**
+U62–U85 as listed above, through amendment 5's D5-1–D5-6 and the main-loop's U80 wiring fix; and amendment 6's
+D6-1 (no fixed collective floor), D6-2 (height clock waits on height), D6-3 (lift row's look-ahead), D6-4 (toy
+loses lift to vertical speed), D6-5 (trace/replay additions).
+
+| amendment | earlier decision/mechanism it touches | meaning changed in flight? | finding |
+|---|---|---|---|
+| 6, D6-1 (no fixed collective floor) | `routine_collective_min` / U71 ("today's law — leave it as it is") | yes for the one law's descent only — the one law no longer reads the constant at all; `flight_control.lua` and today's law are untouched, and this is not merely asserted: test (am) sets `routine_collective_min` to −0.2 in the shared profile and asserts the one law's step-by-step writes and today's law's pinned digest both do not move. The lower collective bound becomes the travel stop and the pace alone | none — scope is proven, not assumed, the same discipline applied after the amendment-5 `speed_accel_cap_mps2` scoping gap was caught |
+| 6, D6-2 (height clock waits on height, not rate) | D4-1 (speed/heading wait on their own value); the "Stage 1 continuation" note that said D4-1 was built for height too | yes, and this is the real whole-plan catch of this pass (interaction 1 above) — height's *lead quantity* had stayed the rate through amendment 4 and 5 despite the note saying D4-1 covered it; amendment 6 finds and fixes this itself, closing a latent "clock stuck for good" fault that card 2 came within 0.24 m/s of hitting | none to raise — self-found and self-fixed within the same pass, before this check |
+| 6, D6-3 (lift row's look-ahead) | `a_lo` (floor), the rotor RPM line, the collective-stop sharing, U80's `speed_accel_cap_mps2` | no — checked against each formula directly (interaction 2 above); D6-3 adds an anticipation term on top of the wanted acceleration the floor and sharing already bound, through the unchanged solve; it does not read or alter the speed axis's own cap | none |
+| 6, D6-1 and D6-2 and D6-3 together | the sortie-12 lurch (collective pinned at the bottom stop for seconds, sink past 10 m/s) | yes, and this is the pair the retro warned about ("two amendments each sound alone... together flew an unlimited need") — checked directly (interaction 3 above) and found to be the opposite shape: the fixed position floor is retired only because real, bounded limits (the goal's 8 m/s cap, the collective's pace, D6-2's wait, D6-3's anticipation) now do the job it stood in for, each named with its own source. No mechanism here was uncapped by a later amendment — D6-1 removes a cap, but what replaces it is itself capped at every one of its own layers | none |
+| 6, no rotor overspeed guard | 1.12's earlier withdrawal of the 101 % high-side rotor line, on the same stated ground | no — same user-given reason repeated (*"DCS does not simulate rotor overpeed adverce effects"*), consistent with the earlier withdrawal rather than a new, separate relaxation | none |
+
+### Checking "ground avoidance", "control left" and the floor against their own names (again, after amendment 6)
+
+- **`a_need` (ground avoidance).** Unchanged by amendment 6 in form; verified directly in code (not just the
+  plan's text) that it is computed independently of D6-2's new `wait.h` and is never scaled by it (see OL14
+  above) — it still takes real terrain/height state in, capped and rate-limited, never a routine goal's input.
+- **`a_lo` (floor).** Unchanged in form. D6-1 removes the old *control-position* floor (`routine_collective_min`)
+  entirely from the one law, which is a different thing from `a_lo` (the acceleration-domain floor built in
+  amendment 4) — the two were never the same mechanism, and the plan does not conflate them.
+- **`left_i` (control left).** Unchanged by amendment 6.
+- **D6-2's `wait_h` (the new mechanism this pass adds).** Takes only the routine height plan's own gap against
+  the aircraft as input (`gap_h`, `x_ref_h`, `h`) — never `a_need`, never a protective quantity. Bounded to
+  `[0, 1]`. This is the same shape `left_i` and `lift_wait` already have, checked against the BL-16 retro's
+  warning (a protective mechanism whose input includes a routine goal) by reading the formula rather than the
+  name: `wait_h` is not protective at all, it only ever slows a *routine* plan, and it cannot be read by anything
+  upstream of the routine acceleration term (verified above).
+
+### Sane values, always
+
+Checked against root `CLAUDE.md`. D6-1 removes a bound but does not leave the descent unbounded: the goal's own
+8 m/s cap, the collective's pace, D6-2's wait and D6-3's anticipation each name their own source (the user's "8
+m/s in general," the user's "5 s stop to stop," a bench measurement, a bench measurement) and the bench shows the
+combination never reaches the lurch's shape. D6-3's look-ahead is clamped at ×1.5 of the wanted acceleration,
+which itself keeps its existing −0.3 g/+1.0 g bounds. The declined rotor-overspeed guard is not a "sane values"
+gap: the user's own stated reason is that DCS does not simulate the adverse effect, so there is no real aircraft
+limit being left unguarded — consistent with "a need must be real before it is acted on." The rank order (aircraft
+limit, then protective, then routine) is preserved and, for this amendment, verified directly in the code rather
+than only in the plan's prose (OL14, interaction 2 above).
+
+### Questions for the user
+
+- Carried from the per-amendment check: confirm Stage 4's card will fly a height change starting near the 50 m
+  floor, where `lead_height_m`'s fixed 5 m is tightest against the ±10 % tolerance.
+- Carried from the per-amendment check: confirm U84's "slower climb at the held speed" is a card-3 answer only,
+  not a standing substitute for the user's own nose-up/speed-bleed technique.
