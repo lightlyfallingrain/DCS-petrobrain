@@ -2499,8 +2499,10 @@ print(show(w), show(n), show(w14), show(n14), show(P.speed_accel_cap_mps2), show
     reason=(
         "Amendment 5, D5-6's bench gate: the toy with lift falling 0.054 g per % of rotor RPM "
         "(1.14's number) does not nod the nose on 200 to 250 km/h as the aircraft did: one "
-        "reversal, none by more than 5 deg, at cap 1.4 and 0.8 and from a collective of 0.0, 0.4 "
-        "and 0.5 (card 1: three reversals of 7.6 to 10 deg). From 0.6 up the toy instead sinks "
+        "reversal of more than 5 deg, the nose's return as the speed arrives (-13.8 to -3.8 deg), "
+        "at cap 1.4 and 0.8 and from a collective of 0.0, 0.4 and 0.5; the collective never "
+        "nears its stop (0.47 at most from 0.4). Card 1: three reversals of 7.6 to 10 deg with "
+        "the collective on its stop. From 0.6 up the toy instead sinks "
         "without end (its rotor RPM is set by the collective alone, so a raise loses more lift "
         "than it gives). D5-6 is not built on a guess (plan 1.15 (4)); it comes back with these "
         "numbers."
