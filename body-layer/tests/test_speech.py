@@ -270,7 +270,7 @@ def test_render_engage_readback_includes_range_and_clock() -> None:
         "relative_now": {"clock_position": 2, "range_m": 1500.0},
     }
     speech = render_engage_readback(facts)
-    assert speech.text == "Attack run, armor, 2 o'clock, 1.5 kilometres."
+    assert speech.text == "Attack run, armor, 2 o'clock, close."
     assert speech.template == "attack_run"
 
 
@@ -283,7 +283,7 @@ def test_render_engage_readback_appends_terrain_qualifier() -> None:
         "terrain_qualifier": "next valley",
     }
     speech = render_engage_readback(facts)
-    assert speech.text == "Attack run, armor, 2 o'clock, 1.5 kilometres next valley."
+    assert speech.text == "Attack run, armor, 2 o'clock, close, next valley."
 
 
 def test_render_engage_readback_with_no_relative_now_omits_clock_and_range() -> None:
@@ -1542,18 +1542,23 @@ def test_route_event_classification_changed_omits_range_when_not_enriched() -> N
     assert speech.text == "armor is T-72."
 
 
-def test_format_range_km_rounds_to_nearest_half_km_no_trailing_zero() -> None:
-    assert _format_range_km(5000.0) == "5 kilometres"
-    assert _format_range_km(1500.0) == "1.5 kilometres"
+def test_format_range_km_speaks_the_report_bands() -> None:
+    """Every contact report says a band, never a figure (user, 2026-12-06):
+    very close < 0.5 km, close < 2 km, medium distance 2-5 km, far 5 km+
+    (BL-13's report bands, `speech.CLOSE_RANGE_M`/`FAR_RANGE_M`)."""
+    assert _format_range_km(1500.0) == "close"
+    assert _format_range_km(3000.0) == "medium distance"
+    assert _format_range_km(9000.0) == "far"
 
 
-def test_format_range_km_boundary_cases() -> None:
-    # 1250m/1750m sit exactly on a 0.5 km rounding boundary; Python's
-    # round() (banker's rounding, ties to even) resolves them to 1 and 2
-    # respectively -- pinned here so a future change to the rounding
-    # implementation is a deliberate, visible diff.
-    assert _format_range_km(1250.0) == "1 kilometre"
-    assert _format_range_km(1750.0) == "2 kilometres"
+def test_format_range_km_band_boundaries() -> None:
+    """Each boundary belongs to the band above it, as the report filter's
+    half-open `[lo, hi)` bands do -- so a contact at exactly 2 km is
+    "medium distance" whether heard or asked for."""
+    assert _format_range_km(1999.0) == "close"
+    assert _format_range_km(2000.0) == "medium distance"
+    assert _format_range_km(4999.0) == "medium distance"
+    assert _format_range_km(5000.0) == "far"
 
 
 def test_format_range_km_says_very_close_under_half_a_kilometre() -> None:
@@ -1561,8 +1566,8 @@ def test_format_range_km_says_very_close_under_half_a_kilometre() -> None:
     fact of proximity does instead (2026-09-19 roadmap item)."""
     assert _format_range_km(0.0) == "very close"
     assert _format_range_km(499.0) == "very close"
-    # 500m itself is the boundary, not "very close" -- it rounds normally.
-    assert _format_range_km(500.0) == "0.5 kilometres"
+    # 500m itself is the boundary, not "very close" -- it is "close".
+    assert _format_range_km(500.0) == "close"
 
 
 def test_strip_trailing_distance_drops_the_parenthetical() -> None:
@@ -1746,7 +1751,7 @@ def test_render_engage_readback_with_semantic_fact_speaks_landmark_word(
 
     speech = render_engage_readback(facts)
 
-    assert speech.text == "Attack run, armor, 2 o'clock, 1.5 kilometres near a village."
+    assert speech.text == "Attack run, armor, 2 o'clock, close, near a village."
     assert "Jableh" not in speech.text
     assert "250" not in speech.text
 
@@ -2173,10 +2178,10 @@ class TestSpokenVocabularyIsSayable:
         assert speech_module._unit_type_display("OP_SPAAG", "class") == "triple A"
         assert speech_module._unit_type_display("OP_ZU23", "class") == "triple A"
 
-    def test_one_kilometre_is_singular(self) -> None:
-        assert speech_module._format_range_km(1000.0) == "1 kilometre"
-        assert speech_module._format_range_km(1500.0) == "1.5 kilometres"
-        assert speech_module._format_range_km(500.0) == "0.5 kilometres"
+    def test_range_is_a_band_word_never_a_figure(self) -> None:
+        for range_m in (0.0, 500.0, 1000.0, 1500.0, 3000.0, 12000.0):
+            spoken = speech_module._format_range_km(range_m)
+            assert not any(ch.isdigit() for ch in spoken), spoken
 
 
 # --- _contact_report_text: lead/event_clause affixes (watch-reporting) -----

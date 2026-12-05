@@ -1331,8 +1331,13 @@ def test_2c_transcript_fixture_renders_three_lines_not_seven(
     for t in (12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0):
         poll(t)
 
+    # Range bands (user, 2026-12-06): every report says a band word, not a
+    # figure. The shorter lines leave the scheduler room for the 12-o'clock
+    # infantry pair's own disclosure inside this polling window -- a real
+    # pair, reported once, not a repeat.
     assert spoken == [
-        "infantry, 1 o'clock, 0.5 kilometres.",
+        "infantry, 1 o'clock, close.",
+        "Pair of infantry, 12 o'clock, close.",
         "armor 1 o'clock, very close is BTR-70.",
         "unit 12 o'clock, very close is truck.",
     ]
@@ -2993,7 +2998,7 @@ def test_exempt_line_discloses_only_belief_derived_facts(
     assert store.contacts[0].last_observable_sim is None
 
     assert scheduler.tick(store, now_sim=0.0, enrichment=enrichment) == [
-        "Danger, ZU-23-3 Sergey, 6 o'clock, 1 kilometre."
+        "Danger, ZU-23-3 Sergey, 6 o'clock, close."
     ]
 
 

@@ -161,8 +161,11 @@ something else entirely would be exactly the unrequested cardinality
 narration settled decision 4 warns against).
 
 **Contact report fine tuning -- the cheap `speech.py` items (`ROADMAP.md`,
-opened 2026-09-18, this pass 2026-09-19).** Units are spelled out for TTS
-(`_format_range_km` now returns `"5 kilometres"`, not `"5 km"`). The
+opened 2026-09-18, this pass 2026-09-19).** Units were spelled out for TTS
+(`"5 kilometres"`, not `"5 km"`). **Superseded 2026-12-06** (user: every
+contact report says a range band): `_format_range_km` now speaks
+`"very close"`/`"close"`/`"medium distance"`/`"far"`, never a figure --
+see `CLOSE_RANGE_M`. The
 enrichment-distance parenthetical this item also spelled out
 (`"(~400 metres)"`, not `"(~400m)"`) is superseded by `landmark-words-
 no-names` (F7 settled, 2026-10-20): the figure is dropped entirely now,
@@ -585,8 +588,8 @@ def render_target_readback(facts: dict[str, object]) -> OutgoingSpeech:
 
 def render_engage_readback(facts: dict[str, object]) -> OutgoingSpeech:
     """`engage`'s own readback (Stage 5, `plans/attack-run/plan.md`
-    "Spoken vocabulary") -- `"Attack run, armour, 2 o'clock, 1.5
-    kilometres."`, **range spoken exactly once, here**, per §1's "no range
+    "Spoken vocabulary") -- `"Attack run, armour, 2 o'clock, close."`
+    (a range band since 2026-12-06), **range spoken exactly once, here**, per §1's "no range
     beyond the initial report" (`render_target_readback`'s own sibling
     note). A terrain acquisition fragment (§8) is appended when available,
     exactly as `_contact_report_text` appends one -- not reused directly,
@@ -612,12 +615,12 @@ def render_engage_readback(facts: dict[str, object]) -> OutgoingSpeech:
     text = f"Attack run, {', '.join(parts)}."
     terrain_qualifier = facts.get("terrain_qualifier")
     if isinstance(terrain_qualifier, str):
-        text = f"{text[:-1]} {terrain_qualifier}."
+        text = f"{text[:-1]}, {terrain_qualifier}."
     else:
         semantic = facts.get("semantic")
         if isinstance(semantic, list) and semantic:
             best = max(semantic, key=lambda fact: fact["confidence"])
-            text = f"{text[:-1]} {_landmark_speech_text(best)}."
+            text = f"{text[:-1]}, {_landmark_speech_text(best)}."
     return OutgoingSpeech(text=text, template="attack_run")
 
 
@@ -2066,35 +2069,38 @@ _cardinality_phrase = cardinality_phrase
 
 #: Below this slant range, the exact figure stops mattering and the fact of
 #: proximity starts to (2026-09-19 roadmap item) -- `_format_range_km`
-#: speaks `"very close"` instead of a rounded distance. Threshold, not a
-#: rounding artefact: it is checked against the raw `range_m`, before the
-#: nearest-0.5-km rounding below ever runs.
+#: speaks `"very close"`. Threshold, checked against the raw `range_m`.
 _VERY_CLOSE_RANGE_M: Final[float] = 500.0
+
+#: The spoken range bands every contact report uses, whatever the contact's
+#: class (user, 2026-12-06: *"All contacts regardless of
+#: group/classification/type should use the "(very) far/close/medium range".
+#: What those ranges are, has been specified in some item."*). The item is
+#: BL-13's report grammar (decision 12): near < 2 km, medium distance
+#: 2-5 km, far 5 km+. `crew_console._REPORT_BAND_BOUNDS_M` builds the
+#: "report ... near/medium/far" filter from these same two numbers, so the
+#: band a pilot asks for and the band he hears cannot drift apart.
+CLOSE_RANGE_M: Final[float] = 2000.0
+FAR_RANGE_M: Final[float] = 5000.0
 
 
 def _format_range_km(range_m: float) -> str:
-    """Round a range in metres to the nearest 0.5 km, spelled out for TTS
-    (`5000.0 -> "5 kilometres"`, `1500.0 -> "1.5 kilometres"`) -- shorthand
-    like `"km"` is not spoken correctly. Below `_VERY_CLOSE_RANGE_M`, returns
-    `"very close"` instead of a figure (see that constant's docstring). See
-    module docstring's "Contact report format" note.
-
-    Spelled `"kilometres"` (not `"kilometers"`), matching this file's own
-    existing British spelling elsewhere (the module docstring's own worked
-    example, `"two kilometres"`) rather than picking a spelling fresh --
-    either reads fine for TTS, so there is nothing to gain from churning it."""
+    """The spoken range band for a slant range in metres: `"very close"`
+    under `_VERY_CLOSE_RANGE_M`, `"close"` under `CLOSE_RANGE_M`,
+    `"medium distance"` under `FAR_RANGE_M`, else `"far"`. No figure: the
+    user's direction (2026-12-06, `CLOSE_RANGE_M`) replaced the rounded
+    kilometres every non-infantry report used to carry. "medium distance"
+    is the user's own wording (2026-10-05 sortie feedback: *"armor, 3
+    o'clock, next valley, medium distance"*) and does not collide with the
+    "medium range SAM" class word. The name is kept so every call site
+    reads unchanged."""
     if range_m < _VERY_CLOSE_RANGE_M:
         return "very close"
-    range_km = round(range_m / 500.0) * 0.5
-    if range_km == int(range_km):
-        range_str = str(int(range_km))
-    else:
-        range_str = f"{range_km:g}"
-    # "1 kilometres" was heard live (2026-09-23). Only exactly 1 takes the
-    # singular: 0.5 and 1.5 are both plural in English, which is why this is
-    # an equality check rather than a "less than or equal to one" test.
-    unit = "kilometre" if range_km == 1 else "kilometres"
-    return f"{range_str} {unit}"
+    if range_m < CLOSE_RANGE_M:
+        return "close"
+    if range_m < FAR_RANGE_M:
+        return "medium distance"
+    return "far"
 
 
 #: BL-12 Stage 4's extent guard (`plans/group-contact-identity/plan.md`
@@ -2335,12 +2341,12 @@ def _contact_report_text(
         # you and it" outranks "it is near a road" for a pilot deciding
         # whether to climb, and only fires when `belief.enrichment.
         # terrain_divide_qualifier` found exactly one divide crossed.
-        text += f" {terrain_qualifier}"
+        text += f", {terrain_qualifier}"
     else:
         semantic = facts.get("semantic")
         if isinstance(semantic, list) and semantic:
             best = max(semantic, key=lambda fact: fact["confidence"])
-            text += f" {_landmark_speech_text(best)}"
+            text += f", {_landmark_speech_text(best)}"
     if event_clause is not None:
         text += f", {event_clause}"
     else:
