@@ -231,7 +231,7 @@ flowchart LR
 </section>
 </div>
 
-<footer>Source: <code>audio-adapter/src/vocabulary.py</code> (PHRASES and the slot word lists) and, for card 9, <code>body-layer/config/rules/flight.lua</code> (flying commands are Lua rules since BL-17) and, for “briefing” on card 8, <code>body-layer/config/rules/briefing.lua</code>. Phrasings shown are the ones the recogniser is tuned toward; close variants may also match. Kept current by <code>.claude/scripts/command-map-check.py</code>, run at every merge.</footer>
+<footer>Source: <code>audio-adapter/src/vocabulary.py</code> (PHRASES and the slot word lists) and, for card 9, <code>body-layer/config/rules/flight.lua</code> (flying commands are Lua rules since BL-17) and, for “briefing” on card 8, <code>body-layer/config/rules/briefing.lua</code>. Phrasings shown are the ones the recogniser is tuned toward; close variants may also match. Kept current by <code>.claude/scripts/command-map-check.py</code> (vocabulary and the spoken Lua rules), run at every merge.</footer>
 <script type="application/json" id="command-map-manifest">
 {
  "vocabulary_sha256": "d8f289c033fb529f73b0d2081d5ce97c21241e835e2d1465bb1ead74737ea21e",
@@ -304,8 +304,32 @@ flowchart LR
   "greeting": 8,
   "mark_here": 8,
   "mark_target": 8,
-  "launch": 7
- }
+  "launch": 7,
+  "rule:briefing": 8,
+  "rule:turn_heading_relative": 9,
+  "rule:turn_heading": 9,
+  "rule:level_flight": 9,
+  "rule:set_speed": 9,
+  "rule:speed_step": 9,
+  "rule:set_altitude": 9,
+  "rule:altitude_step": 9,
+  "rule:hold_altitude": 9,
+  "rule:level_off": 9,
+  "rule:cbtm_align": 9,
+  "rule:cbtm_align_for_launch": 9,
+  "rule:cbtm_break": 9,
+  "rule:cbtm_break_away": 9,
+  "rule:hvrt_translate_left": 10,
+  "rule:hvrt_translate_right": 10,
+  "rule:hvrt_translate_forward": 10,
+  "rule:hvrt_translate_back": 10,
+  "rule:hvrt_hold": 10,
+  "rule:hvrt_step_up": 10,
+  "rule:hvrt_step_down": 10,
+  "rule:you_have_controls": 9,
+  "rule:i_have_controls": 9
+ },
+ "rules_sha256": "32e0cbd1c2e60ca30d0829197b9baaeae8c3bb0d7fef943514041aac23981465"
 }
 </script>
 </div>
