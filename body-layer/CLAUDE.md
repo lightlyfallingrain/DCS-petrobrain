@@ -101,7 +101,13 @@ has named a theatre, body-layer sits in the loud refusal mode described under "T
 switching" below. The explicit alternative is `--theatre`/`--world-model-db` together (needed
 for small test regions like `latakia-20km`/`gemerek-20km`). Mission phase (`get_situation`'s
 `mission_phase` fact) comes from the per-mission route/reading path instead (`BL-15` Stages 5-6,
-U4) — there is no separate startup flag for it. Giving neither `--world-model-dir` nor the pair, a
+U4) — there is no separate startup flag for it; that path is driven by `--mission-interpreter-url`
+(mission-interpreter's MI service, `mission-interpreter/RUN.md` §3b), omitted by default (a true
+no-op). With it given, `MissionInterpreterClient` (`src/mission_reading_client.py`) fetches this
+mission's `.miz` from the collector and talks to the MI service on a background thread every DCS
+mission start; `belief/briefing.py`'s `BriefingState`/`advance_briefing_state` is the single
+construction site for the resulting phase ("Briefing ready." / "Mission questions, commander." /
+"Unable briefing."), gated the same way as `drain_config_error`. Giving neither `--world-model-dir` nor the pair, a
 `--world-model-dir` that is not a directory, or a `--world-model-db` built for a different
 theatre than `--theatre`, is a startup error (`parser.error`), not a silent default or a
 wrong-projection run. From `cd body-layer`:

@@ -36,3 +36,25 @@
   red, just the system speaking about state that should have been wiped) the moment a future
   change reaches the degrade mode by a different path than the one that currently makes it safe
   (`plans/bl15-mission-start/review.md`).
+- **DCS loads every mission from a temp copy it re-serialises, not the original file —
+  byte-identity across a restart cannot be assumed even when the content is unchanged.**
+  `DCS.getMissionFilename()` names the original (confirmed 5/5 probe starts), but the file DCS
+  actually flies from (`lfs.tempdir() .. "tempMission.miz"`) has a different key order, dropped
+  empty countries, added default fields, and overwritten `options` — so hashing the temp copy and
+  hashing the original diverge even for the identical mission. A cache/reuse key keyed on
+  "the file DCS is running" has to pick deliberately between *which* file supplies content (what
+  DCS actually flies — the temp copy) and *which* file supplies the reuse key (stable across
+  re-serialisation — the original); conflating the two breaks either the reuse guarantee or the
+  "read what's actually flying" guarantee (`plans/bl15-mission-start/plan-stage2.md`, "The reuse
+  key (U1) — REVISED", Stage 0 probe).
+- **A risk judged "not worth filing" while a parser only ran offline from a CLI needs
+  re-judging, not just re-citing, the moment that same code gets a network-facing caller.**
+  A decompression-bomb guard on `.miz` zip-member reads was explicitly declined on
+  2026-10-16 ("judged not worth it at current scope") when mission-interpreter only ran as an
+  offline CLI a human invoked directly; BL-15 Stage 2 put the identical parser behind
+  `PUT /missions/{key}`, a LAN-facing HTTP endpoint, and the same risk was re-filed for real
+  (`[[MI-B5]]`) rather than assumed still covered by the old judgement. Exposure surface is part
+  of a risk's acceptance, not a one-time property of the code — a milestone that moves existing
+  code onto a new caller should re-ask every previously-declined finding on that code, not only
+  review what the milestone itself added (`plans/bl15-mission-start/security-deep-analysis-stage2.md`,
+  `[[MI-B2]]`, `[[MI-B5]]`).
