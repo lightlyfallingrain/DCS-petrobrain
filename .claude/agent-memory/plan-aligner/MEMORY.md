@@ -1,5 +1,6 @@
 # Memory Index
 
+- [BL-B154 amendment 5: U80 not wired](project_bl_b154_amendment5_u80_not_wired.md) — an answered Decision (lower `speed_accel_cap_mps2`) never reached the build order/Files Changed/go criteria; the constant is also shared with today's still-default law, unscoped in the Decisions text.
 - [BL-B154 amendment 4 heading steering clean](project_bl_b154_amendment4_heading_steering_clean.md) — heading-steered-by-speed-vector/SAU-deferred/full-collective all traced clean; real finding was a disclosed-not-fixed sibling defect (speed/height share heading's un-fixed lead-bound code) and a new `a_lo` that fixed an over-restrictive protective formula in the safe direction.
 - [BL-B154 amendment 3 measuring flight clean](project_bl_b154_amendment3_measuring_flight_clean.md) — two formula rewrites were purpose-built sane-values fixes (fixed division risk, step-time cap); one open question (sortie-15 magnitude still bench-only) carries forward, not new.
 - [BL-B154 amendment 2b f_max not backpropagated](project_bl_b154_amendment2b_fmax_not_backpropagated.md) — amendment's "Where" column was correct but incomplete; grep found 5 more unmarked stale spots for the same corrected constant.

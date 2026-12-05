@@ -711,3 +711,145 @@ never the ground track.
 
 The one question this check still carries forward unresolved is the D4-1 sibling-mechanism question (speed and
 height keeping heading's un-fixed lead-bound property) — none of U76–U78 touches it.
+
+### Note: the D4-1 sibling-mechanism question is closed, 2026-12-05 (Stage 1 continuation, amendment 4 build)
+
+`implementation-stage1.md`, "Stage 1 continuation (amendment 4)": during the build the user said, verbatim,
+*"Speed and height change slower, so it may be alright because of that. But it should still use the look ahead
+rather that follow behind logic. Everything really, should use look ahead logic... anticipating what is going to
+happen and reacting early."* So D4-1 (every reference waits by its own clock) was built for speed and height as
+well as heading, and the old lead-bound code is gone. This answers the question this file carried forward above
+— no separate action needed.
+
+## Plan check, amendment 5 (2026-12-05)
+
+**Verdict:** ALIGNED, with one gap worth fixing before the next card flies.
+
+Checked amendment 5 (the header table, Part 1's "What you must do", Diagram 9, section 1.15, tests (ad)–(ai),
+U79/U80) against the goal check's OL1–OL22 and `docs/acceptance/2026-12-05-bl-b154-card1-flight.md` (the user's
+words are the specification: *"5 deg overshoot is not bad, but it does cause a little bit of oscillation back
+and forth before stabilizing. Acceptable, but I'd prefer S-curve without oscillation for all the alt,speed,
+heading goals."*). Amendment 5 is, like 2b/3/4, a diagnosis-and-fix pass on a real flight, and most rows below
+confirm the plan's own account against the trace rather than find something new.
+
+| expectation | stage | status |
+|---|---|---|
+| OL1 (never violent) | 1.15 (4) D5-1–D5-4; Diagram 9 | met, bench only — the bench (built to reproduce card 1 within 0.5°) shows the nose past the goal falling from 4.6°–9.1° (as built) to 0.1°–0.9° with all four changes; not yet flown. Gated by card 1's own re-flight and 1.15 (6)'s go criteria |
+| OL2 (dies out) | 1.15 (1)–(4) | met, and this is the amendment's own reason for existing — the card's measured swing (one every 22 s, each 0.34–0.48 of the one before) is traced to a specific cause (the pedal trailing the roll-out by the ball's 10 s) and the fix (D5-1, D5-3) targets that cause directly, not a general damping term |
+| OL3 (fast correction) | unaffected by amendment 5 | met, carried |
+| OL7 (every change is an S) | 1.15 (4) D5-6 (`lift_wait`) | met — D5-6 is a continuous input on the speed plan's own clock (`wait_spd = min(wait_spd, lift_wait)`), the same form as 1.8's control-left pace; no new case or switching branch |
+| OL13 (limits are numbers, not switching behaviour) | 1.15 (4): `k_turn_table`, `turn_ped_lead_s`, `turn_ped_scale`, `turn_ped_max`, `bank_lead_share`, `beta_rest_ball`, `lift_wait_span_g` | met — seven new values, each with a source and a range, on the in-flight tuning list; none is a new behavioural branch |
+| OL14 (protection only adds a demand; rank order) | D5-2's lead scaled by `share` (1.4's existing lift-sharing allowance); D5-6's `lift_wait` | met — D5-2's bank lead is reduced, never amplified, by how much lift-sharing allowance the turn has left, so when an aircraft limit is binding the look-ahead refinement backs off toward the plainer `k_att`-alone behaviour (the conservative case), not the other way round. D5-6 throttles the **routine** speed plan by the real lift shortfall the law's own last step measured (`n_av - n*`, same shape as 1.8's `left_i`, not a routine goal leaking into a protective term) |
+| OL19 (predictable, no learning) | D5-3 narrows `beta_rest`'s "at rest" gate (adds nose rate < 0.3 °/s and ball within 0.01 of centre) | met, narrowed further — still a resting trim reset at every take, now gated more strictly so it cannot update mid-swing (card 1's own measured failure mode) |
+| OL21 (ordinary flight no worse) | deferred → 1.15 (6), the next card's go criteria | deferred correctly — 1.15 (6) is a complete, numbered go list (heading, bank, hold, height, speed) for exactly the behaviour this amendment changes |
+
+### The four pairs this check was asked to trace
+
+1. **D5-1 (pedal 0.5 s ahead of the bank) and the yaw damping / D4-3's ball pedal.** No conflict. D5-1 is a new
+   **feed-forward position** term ("only its change moves the pedals, as the yaw damping already works," 1.15
+   (4)) added to the existing pedal content (expected pedal with the collective, pedal against speed, the ball's
+   slow 0.3 /s correction, and damping of yaw the bank does not explain) — it replaces none of them. The target
+   stays a centred ball; D5-1 only changes how much residual the ball's slow correction has to find. Card 1's own
+   trace supports this reading directly: the turn's pedal (0.26 right of level) was previously found *only*
+   through the ball, over 8 s; D5-1 supplies that same pedal position up front, from the bank the law is already
+   asking for, so the ball is left with "the small remainder" (Diagram 9's own words). This is ordinary
+   feed-forward-plus-feedback, not double-counting.
+2. **D5-2 (roll rate leads the roll-out only) and the bank limits / D4-1's wait clock.** Checked and found
+   deliberately asymmetric, which is the right shape. The plan tried the symmetric version and rejected it on
+   exactly this ground: *"the same lead toward more bank took the bank 3.4° to 4.1° past its limit... so it is
+   not used there; the roll-in keeps D4-1's waiting clock"* (D5-2's own text). So the lead only ever shortens a
+   turn's exit, never lengthens its entry past the 30°/40° limit (U76/U78), and the roll rate keeps its existing
+   20 °/s / 25 °/s² bounds regardless — "nothing can move faster than before" (D5-2's own words). No finding.
+3. **D5-6 (speed plan eases as lift margin falls) and U80's lower `speed_accel_cap_mps2` / the rotor-RPM line.**
+   **Finding 1, below** — U80 was answered "yes" but the constant change it names is not in amendment 5's own
+   build order, Files Changed list, or the next card's go criteria.
+4. **D5-5 (the lift row's 0.74 shortfall) and anything that already assumes full delivery.** U79's recommended
+   2 m / 2 % height go-criterion for the next card is explicitly sized on the assumption the shortfall gets fixed
+   ("why: ... what the height does once the lift row gives what it is asked"). This is **not** a silent
+   assumption: the plan's own Risks section states the failure mode by name and with numbers — *"If it is [the
+   aircraft's and not the law's], height changes keep a single overshoot of about 2 m in 27 m... until a further
+   design pass. Inside the user's ±10 % of height, outside U79's recommended 2 m."* Checked and disclosed, not a
+   Finding — the same shape this check has repeatedly accepted (amendment 3's Finding 2; the amendment 4 D4-1
+   sibling question, closed above) when a gap is named with its consequence rather than carried silently.
+
+### Findings
+
+1. **U80 was answered "yes," but nothing in amendment 5's own build steps, Files Changed list, or the next
+   card's go criteria changes `speed_accel_cap_mps2`.** Lens: grounded in / world truth.
+   - The Decisions text states the action plainly: *"U80 yes, a routine speed change puts the nose at most 10°
+     below the horizon, so `speed_accel_cap_mps2` goes from 1.4 to about 0.9 m/s² (the build sets the exact
+     value..."* and *"Nothing is changed until you answer"* (now answered).
+   - In the plan: "Amendment 5, the order of this continuation" ((a) through (j)) has no step for it; the Files
+     Changed list for "Amendment 5 (Stage 1, continued again)" names seven new `flight_profile.lua` constants and
+     two `rho_d_table` values (D5-4) but not `speed_accel_cap_mps2`; 1.15 (6)'s go criteria for a speed change
+     check overshoot, back-through and "the nose reversing by more than 2° at most once" — none checks the peak
+     nose angle itself, which is what U80 actually answered.
+   - The plan's own Risks section even treats U80 as a safety net for D5-6: *"If [D5-6] is not built, a 50 km/h
+     speed-up at 250 km/h keeps nodding the nose twice; U80's answer (a gentler speed plan) would then be the
+     simpler cure."* If U80's change is never wired in, that net does not exist — regardless of whether D5-6's
+     bench gate (ai) passes or fails, the user's accepted 10°-nose recommendation has no path into the build.
+   - `speed_accel_cap_mps2` is also **not** scoped to `one_law`: it lives at the top level of `flight_profile.lua`
+     (line 120) and is read by both `flight_control.lua` (today's law, line 2882) and `flight_law_one.lua` (the
+     new law, line 825) — a change made for BL-B154 reaches today's default, still-flying law too, which the
+     Decisions text does not mention.
+   - The pilot would see: a routine 50 km/h speed-up still asking the nose 14° down and the whole collective at
+     250 km/h — exactly what card 1 showed and what U80 was answered to fix — with no go-criterion in place to
+     catch it on the next card.
+   - Suggests: add the `speed_accel_cap_mps2` change to amendment 5's build steps and Files Changed, and add a
+     peak-nose-angle check (≤10°, U80) to 1.15 (6)'s speed-change go criteria; and confirm with the user whether
+     retuning this shared constant for today's law too (not just `one_law`) is intended or should be scoped to
+     the `one_law` block only.
+
+### Questions for the user
+
+- Folded into Finding 1: should `speed_accel_cap_mps2` (shared between today's law and the new one) actually be
+  lowered for **both** laws, or only for `one_law`'s own speed plan? The Decisions text names the shared
+  constant without saying.
+- Carried, unresolved: none — the D4-1 sibling question is closed (note above); U76–U78 are answered.
+
+## Whole-plan check — 2026-12-05 (amendment 5)
+
+**Verdict:** ALIGNED, with Finding 1 above carried in. Triggered by AGENTS.md's "before each flight card" rule:
+amendment 5's own "What you must do" names card 1 again, plus two kinds of change (100 m height, 50 km/h speed)
+not flown on a card before.
+
+**User decisions and mechanisms, in order, carried from the prior whole-plan checks plus amendment 5's own:**
+U62–U80 as listed above, through amendment 4's rank order, `a_lo`, D4-1 (now built for all three references),
+D4-2, D4-3, Stage 6a; and amendment 5's D5-1 (turn pedal, feed-forward), D5-2 (bank lead, one-sided), D5-3
+(narrowed `beta_rest` gate), D5-4 (two `rho_d_table` values), D5-5 (lift-row shortfall, measured, not yet
+designed on), D5-6 (speed-plan easing on lift margin, behind its own bench gate).
+
+| amendment | earlier decision/mechanism it touches | meaning changed in flight? | finding |
+|---|---|---|---|
+| 5, D5-1 (turn pedal, feed-forward) | the pedal content of 1.7 ("Pedals": expected pedal with the collective, pedal against speed, the ball's slow 0.3 /s correction, damping of yaw the bank does not explain) | yes, additively — a fourth, new term, not a replacement of any of the other three. Checked against the formula: it is a position, so only its *change* moves the pedals, the same convention the existing damping term already uses; a take in a bank moves nothing (roll rate zero at a take) | none — feed-forward reduces what the slow ball-centring feedback has to find; it does not compete with it (pair 1 above) |
+| 5, D5-2 (bank lead, roll rate) | the 30°/40° bank limit (U76/U78); D4-1's roll-in wait clock | yes, but bounded by construction and tested against the limit directly — the symmetric (both-directions) version was tried on the bench, found to push the bank 3.4°–4.1° past its limit, and rejected for exactly that reason. The shipped form only ever reduces bank (`lead * phi > 0` zeroes it), so it cannot interact with the bank-limit rank the way an unbounded lead could | none (pair 2 above) |
+| 5, D5-3 (narrower `beta_rest` gate) | 1.14's existing "at rest" condition (heading reference under 0.3 °/s, bank under 5°) | yes, narrowing only — two conditions added (nose's own turn rate < 0.3 °/s, ball within 0.01 of centre), none removed. Still a resting trim, reset at every take (OL19) | none |
+| 5, D5-6 (speed-plan `lift_wait`) | 1.8's `left_i` (control left, the same `n_av`/`n*` shape); U80's `speed_accel_cap_mps2` recommendation; the floor's `a_lo` (amendment 4) | **yes, and incompletely carried through** — D5-6 is itself gated (built only if its own bench test shows the fault) and, if built, is the structural fix for the same symptom U80's cap reduction was recommended to fix as "the simpler cure." Neither mechanism's presence is conditioned on the other in the plan, and U80's half of the pair is not wired into any build step at all (Finding 1) | **Finding 1** |
+| 5, D5-5 (lift-row shortfall, measured only) | U79's 2 m / 2 % height go-criterion for the next card | yes, and disclosed — the go-criterion's size assumes the shortfall is fixed; the Risks section states the alternative outcome and its number if it is the aircraft's and not the law's | none (pair 4 above; disclosed, not silent) |
+
+### Checking "ground avoidance", "control left" and the floor against their own names (again, after amendment 5)
+
+- **`a_need` (ground avoidance).** Untouched by amendment 5.
+- **`a_lo` (floor).** Untouched by amendment 5.
+- **`left_i` (control left).** Untouched directly, but amendment 5 adds a sibling of the same shape, `lift_wait`
+  (D5-6): `lift_left = n_av - n*`, i.e. the real shortfall between what the lift row delivered and what the law's
+  own last step asked for — not a routine goal read as if it were a need (the BL-16 retro's warning shape). It is
+  bounded to `[0, 1]` by `lift_wait_span_g` and only ever **throttles down** the routine speed plan's own clock,
+  never up, and never touches the floor or ground-avoidance paths. Consistent with `left_i`'s own shape (verified
+  in the amendment 2a/2b whole-plan check) and with CLAUDE.md's rank order: a real aircraft-limit shortfall
+  tempering a routine ambition, not the reverse.
+
+### Sane values, always
+
+Checked against root `CLAUDE.md`. Every new amendment-5 mechanism is bounded: D5-1 by `turn_ped_max`; D5-2's lead
+is one-sided and the roll rate keeps its existing 20 °/s / 25 °/s² bounds; D5-3 only narrows an existing gate;
+D5-6's `lift_wait` is clamped to `[0, 1]` and only reduces a routine demand. No new mechanism can move a control
+faster or further than before amendment 5. The one gap (Finding 1) is not a "sane values" violation in the sense
+of an unbounded or unphysical output — it is an accepted user recommendation (a tighter nose-angle bound, itself
+a safety-flavoured tightening) that the plan's own build steps do not yet carry out, so the aircraft would simply
+keep doing what it did on card 1 rather than what the user asked for.
+
+### Questions for the user
+
+- Carried from the per-amendment check: should `speed_accel_cap_mps2` be lowered for both laws or for `one_law`
+  only, now that U80 is answered (Finding 1)?
