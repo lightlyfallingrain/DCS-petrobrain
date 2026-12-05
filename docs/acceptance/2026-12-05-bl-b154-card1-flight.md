@@ -38,6 +38,14 @@ direction of flight at roll-out. The reference is a clean S-curve; the remaining
 6.4/7.0, 2.2/2.0; 1.0 -> 9.6/6.4, 3.7/2.1. Not the lever; left at 0.3. `rho_d_scale` not tried (pedal with
 collective is asymmetric left/right turns, so it cannot cure a symmetric overrun).
 
+**After amendment 5, on U80 and how he speeds up (user, verbatim, 2026-12-05):** *"Let that 10 deg nose down
+for accel build, test will tell how it behaves. For information, I might fly it like this: acceleration 200 to 250
+km/h, push nose down, at the same time pull full collective, adjust vertical speed with pitch while maintaining
+full collective, ease off pitch and collective smoothly to maintain 250."* So the 10° cap is built and the next
+card judges it. Not yet in the plan: in his technique the collective is held at full **on purpose** and the
+height is flown with the nose during the speed-up, where card 1's law, with the collective on its stop, took
+the forward acceleration away and handed it back (the two nods). For the design pass after the next card.
+
 **For the next design pass:** the pedals in a turn follow behind (the build's list); with the user's look-ahead
 principle and *"S-curve without oscillation for all the alt,speed,heading goals"*, the pedals should lead the
 roll-out (expected pedal from the wanted turn rate's change), not wait for the ball.
