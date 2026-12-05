@@ -51,6 +51,7 @@ nothing from any other mission survives the start.
 | restart of the same mission: "briefing ready" again | user, goal-check Q1 |
 | hot or air start: no run, no questions, no speech, **route still loaded** | user, Q2 |
 | MI failure: "unable briefing" once, early; reason to the log only | user, Q3 |
+| failure before the start kind is known (route fetch fails, MI down): "unable briefing" on the ground, silent in the air (telemetry tells air from ground; ground cannot tell hot from cold, so a hot ramp start also hears it) | user, 2026-12-05: *"BL-15 - option A"* (Stages 5–6 re-review, E5 vs Q3) |
 | lift-off during a run or questions: finish, announce when nothing else is said; questions skipped | user, Q4, Q5 |
 | "Petrovich, briefing" → "unable" until the walk-through exists | user, Q6 |
 | WP0 = mission start location, then a running number; F10 numbering ignored; data only | user, Q7, Q8 |
@@ -390,7 +391,9 @@ if its key equals `runner.briefing_state.key` **and** its theatre equals the DCS
 
 - `"Briefing ready."` — cold start, reading loaded.
 - `"Mission questions, commander."` — MI is waiting at its console.
-- `"Unable briefing."` — failure on a cold start, or no file on the ground; reason to the log.
+- `"Unable briefing."` — failure on a cold start, or no file on the ground; reason to the log. A failure
+  before the start kind is known speaks **on the ground only**; in the air it is logged, not said (user,
+  2026-12-05, *"option A"*). A hot ramp start whose route fetch fails therefore hears it: accepted.
 - `"Unable, no briefing yet."` — the `briefing` rule, true whether or not a reading exists.
 
 All three proactive lines: once per mission, drained like `drain_config_error` (held, never dropped,
@@ -491,7 +494,7 @@ mid-mission) loads route and any stored reading silently and **never** requests 
 understanding` per U4. Results with a non-current key or a theatre ≠ DCS's are dropped. Tests: every
 row of the Co-moving Fields tables below that this stage reaches; the reset clears reading, tracker
 and briefing state (generic test); stale-key result discarded; restart of the same key loads again
-without a new `PUT`; MI unreachable on a hot start → log only; non-finite route coordinate → whole
+without a new `PUT`; MI unreachable on a hot start → log only once the start kind is known; a failure before it is known → "unable" on the ground, log only in the air (option A, 2026-12-05); non-finite route coordinate → whole
 reading rejected; no transfer on the poll thread (the client is the only caller of the `.miz` fetch).
 
 **Stage 6 — body-layer: the full run and the four lines.** Cold → `full`; status mirroring; the three
