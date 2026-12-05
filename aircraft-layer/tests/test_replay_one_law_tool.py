@@ -410,3 +410,133 @@ def test_a_speed_change_gives_the_lowest_nose_and_its_reversals() -> None:
     assert tool._nose_reversals([0.0, -5.0, -9.0, -3.0, -2.5]) == 1
     assert tool._nose_reversals([-1.0, -1.5, -1.2, -2.9, -1.0]) == 0
     assert tool._nose_reversals([]) == 0
+
+
+# Amendment 6 (plan 1.16 (2), (6), (8)): per height change, the lift the aircraft gave, the
+# collective, the vertical speed, inside 2 m for good, the height clock, and the plan drawn for
+# the rate held.
+
+
+def _climb_rows(cell: float, z_w: float, *, clock: float = 1.0) -> list[tool.Record]:
+    """A 100 m climb at 200 km/h whose upward acceleration is exactly `cell` x the collective
+    moved - `z_w` x the vertical speed; the collective ramps up at 0.25 /s to 0.7, holds, and
+    comes back down at 0.25 /s from 14 s (so the climb brakes)."""
+    rows: list[tool.Record] = []
+    w, h, c = 0.0, 500.0, 0.0
+    for i in range(int(40.0 / _DT)):
+        t = i * _DT
+        target = 0.7 if t < 14.0 else 0.0
+        c += max(-0.25 * _DT, min(0.25 * _DT, target - c))
+        w += (cell * c - z_w * w) * _DT
+        h += w * _DT
+        rows.append(
+            {
+                "t": t,
+                "alt_ref": "agl",
+                "alt_goal_m": 500.0 if i < 10 else 600.0,
+                "m_agl": h,
+                "v_u": w,
+                "ck_c": -c,
+                "ol_wait_h": clock if 5.0 < t < 10.0 else 1.0,
+                "ias": 200.0,
+            }
+        )
+    return rows
+
+
+def test_the_lift_fit_reads_a_known_loss() -> None:
+    """1.16 (2): the fit gives back the lift cell and the lift lost per m/s of vertical speed it
+    was made with (card 2's 6.03 and 0.50 m/s^2 per m/s); too few rows give no number."""
+    rows = _climb_rows(6.03, 0.50)
+    cells = tool.lift_fit(
+        [(_num(r, "t"), _num(r, "v_u"), -_num(r, "ck_c")) for r in rows]
+    )
+    assert cells is not None
+    # The slope is a central difference over 8 rows each side, which rounds the collective's
+    # corners: the cell reads 1.5 % high on this ramp.
+    assert cells[0] == pytest.approx(6.03, abs=0.15)
+    assert cells[1] == pytest.approx(0.50, abs=0.02)
+    assert tool.lift_fit([(i * _DT, 0.0, 0.0) for i in range(50)]) is None
+    # Nothing moving: no number, never a made-up one.
+    assert tool.lift_fit([(i * _DT, 0.0, 0.0) for i in range(200)]) is None
+
+
+def test_inside_for_good_and_the_fastest_movement() -> None:
+    """The time from which the height stays inside 2 m to the end (none when outside at the
+    end); and a movement read over at least 0.25 s, not row to row."""
+    errs = [(0.0, -10.0), (1.0, -3.0), (2.0, 1.0), (3.0, 2.5), (4.0, 1.5), (5.0, 0.2)]
+    assert tool._inside_for_good(errs, 0.0) == 3.0
+    assert tool._inside_for_good(errs[:4], 0.0) is None
+    assert tool._inside_for_good([], 0.0) is None
+    # A 0.4 /s ramp logged with a jittered clock: row to row it reads up to 0.72 /s.
+    ramp = [(i * _DT + (0.017 if i % 2 else 0.0), 0.4 * i * _DT) for i in range(100)]
+    row_to_row = max((b[1] - a[1]) / (b[0] - a[0]) for a, b in itertools.pairwise(ramp))
+    assert row_to_row > 0.7
+    fastest = tool._fastest(ramp)
+    assert fastest == pytest.approx(0.4, abs=0.06)
+    assert tool._fastest([(0.0, 0.0), (0.1, 1.0)]) is None
+
+
+def test_a_height_change_reads_the_collective_the_climb_and_the_lift_it_gave() -> None:
+    """1.16 (8)'s read lines, on the synthetic climb: the lowest collective and its fastest
+    movement, the largest vertical speed, inside 2 m for good, the lift cell and the lift lost,
+    and the lowest height clock."""
+    (line,) = tool.change_report(_climb_rows(6.03, 0.50))
+    assert line.startswith("height change at t 0.4 s: +100.0 m; past ")
+    assert re.search(r"collective lowest \+0\.00, fastest 0\.25 /s", line), line
+    found = re.search(r"largest vertical speed ([\d.]+) m/s", line)
+    assert found is not None and float(found.group(1)) > 5.0, line
+    assert re.search(
+        r"lift cell 6\.[01]\d m/s\^2 per 1\.0, lift lost 0\.5\d m/s\^2", line
+    )
+    assert "height clock lowest 1.00" in line
+    assert "the plan drawn for" not in line  # the clock never slowed
+
+
+def test_the_plan_drawn_for_the_rate_held_is_the_plans_own_generator() -> None:
+    """1.16 (6), U81: the time the height plan's own generator takes to stay within 2 m of a
+    100 m change with its top rate set to the rate held, against the same generator stepped by
+    hand here; at the plan's 8 m/s about the 19.5 s of 1.16 (6); a slower rate takes longer. A change whose clock slowed carries it in its line."""
+    lua = shutil.which("luajit") or shutil.which("lua5.1") or shutil.which("lua")
+    if lua is None:
+        pytest.skip("no Lua interpreter on PATH")
+    at8, at5, down = tool.plan_times(
+        [(100.0, 8.0, 200.0), (100.0, 4.95, 200.0), (-100.0, 8.0, 200.0)]
+    )
+    petro = tool._PETROBRAIN_DIR.as_posix()
+    hand = subprocess.run(
+        [
+            lua,
+            "-e",
+            f"""
+local P = dofile("{petro}/flight_profile.lua").PROFILES["Mi-24P"]
+local L = dofile("{petro}/flight_law_one.lua")
+local limits = {{ vrs_ias_threshold_kmh = 50.0, vrs_max_descent_mps = 4.0,
+    vrs_tight_max_descent_mps = 2.0 }}
+local row = L.height_plan_row(200.0, limits, P)
+row.v_hi = 4.95
+local ref, t, last = {{ x = 0.0, v = 0.0, a = 0.0 }}, 0.0, 0.0
+for _ = 1, 4000 do
+    ref = L.advance_reference(ref, 100.0 - ref.x, 0.0, row, 0.038, 1.0, P.one_law.gen_end_share)
+    t = t + 0.038
+    if math.abs(100.0 - ref.x) > 2.0 then last = t end
+end
+print(string.format("%.3f", last))
+""",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert at5 == pytest.approx(float(hand.stdout), abs=1e-6)
+    # The plan alone is inside 2 m at 20.0 s; the aircraft on the toy with no loss at 19.5 s
+    # (1.16 (6)), since it passes the goal by 0.3 m where the plan's own end is gentler.
+    assert at8 == pytest.approx(20.0, abs=0.3)
+    assert down == pytest.approx(at8, abs=0.5)
+    assert at5 > at8 + 3.0
+    (line,) = tool.change_report(_climb_rows(6.03, 0.50, clock=0.6))
+    found = re.search(
+        r"the plan drawn for ([\d.]+) m/s: inside 2 m from ([\d.]+) s", line
+    )
+    assert found is not None, line
+    assert "height clock lowest 0.60" in line

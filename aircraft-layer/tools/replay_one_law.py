@@ -529,12 +529,12 @@ _SEAT_ARGS = {
 _SEAT_SIGN = (1.0, 1.0, -1.0, -1.0)
 _OUT_LABELS = ("out_pitch", "out_roll", "out_collective", "out_pedals")
 
-_LAW_DRIVER = r"""
+#: What both Lua drivers start with: the profile, the law and `flight_control.lua`'s startup
+#: `fc_limits`, the values a take flies with.
+_LUA_HEAD = r"""
 local dir = arg[1]
 local P = dofile(dir .. "/flight_profile.lua").PROFILES["Mi-24P"]
 local L = dofile(dir .. "/flight_law_one.lua")
-local S = dofile(dir .. "/flight_signals.lua")
-local CFG = P.one_law
 local LIMITS = {
     takeover_level_bank_deg = 5.0, floor_agl_m = 50.0, max_ias_kmh = 280.0,
     max_turn_bank_deg = 20.0, speed_band_frac = 0.10, alt_band_frac = 0.10,
@@ -542,6 +542,13 @@ local LIMITS = {
     retreating_blade_stall_ias_kmh = 335.0, vrs_ias_threshold_kmh = 50.0,
     vrs_max_descent_mps = 4.0, vrs_tight_ias_kmh = 25.0, vrs_tight_max_descent_mps = 2.0,
 }
+"""
+
+_LAW_DRIVER = (
+    _LUA_HEAD
+    + r"""
+local S = dofile(dir .. "/flight_signals.lua")
+local CFG = P.one_law
 local NAMES = {}
 for name in string.gmatch(arg[2], "[^,]+") do NAMES[#NAMES + 1] = name end
 local function finite(v) return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge end
@@ -626,6 +633,7 @@ for line in io.lines() do
     end
 end
 """
+)
 
 
 def _lua_executable() -> str | None:
@@ -684,23 +692,22 @@ def _opt(token: str) -> float | None:
     return None if token == "n" else float(token)
 
 
-def run_law(session: Sequence[Record]) -> list[LawStep]:
-    """Steps `flight_law_one.update` over one session in a Lua interpreter (see the module
-    docstring); empty without one."""
+def _run_lua(driver: str, args: Sequence[str], rows: Sequence[str]) -> list[str]:
+    """Runs `driver` with the Petrobrain directory and `args` as its arguments and `rows` on
+    stdin; its output lines. Raises without a Lua interpreter or on a Lua error."""
     exe = _lua_executable()
     if exe is None:
         raise RuntimeError("no Lua interpreter on PATH (luajit, lua5.1 or lua)")
-    driver_dir = _PETROBRAIN_DIR.as_posix()
     # The driver runs from a temporary file so that its `io.lines()` reads the rows from stdin.
     with tempfile.NamedTemporaryFile(
         mode="w", suffix=".lua", delete=False, encoding="utf-8"
     ) as handle:
-        handle.write(_LAW_DRIVER)
+        handle.write(driver)
         script = handle.name
     try:
         proc = subprocess.run(
-            [exe, script, driver_dir, ",".join(_LAW_FIELDS)],
-            input="\n".join(_law_rows(session)) + "\n",
+            [exe, script, _PETROBRAIN_DIR.as_posix(), *args],
+            input="\n".join(rows) + "\n",
             capture_output=True,
             text=True,
             check=False,
@@ -709,8 +716,15 @@ def run_law(session: Sequence[Record]) -> list[LawStep]:
         Path(script).unlink(missing_ok=True)
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip())
+    return proc.stdout.splitlines()
+
+
+def run_law(session: Sequence[Record]) -> list[LawStep]:
+    """Steps `flight_law_one.update` over one session in a Lua interpreter (see the module
+    docstring); empty without one."""
+    out = _run_lua(_LAW_DRIVER, [",".join(_LAW_FIELDS)], _law_rows(session))
     steps = []
-    for line in proc.stdout.splitlines():
+    for line in out:
         tok = line.split()
         steps.append(
             LawStep(
@@ -840,6 +854,18 @@ _SLOPE_HALF_ROWS = 10
 _DELIVERY_MAX_LAG = 40
 #: A reversal of the nose counts when it comes back by more than this, deg (1.15 (6)).
 _NOSE_REVERSAL_DEG = 2.0
+#: Amendment 6 (plan 1.16 (2), (6), (8)): the lift fit's vertical speed slope is over this many
+#: rows each side and needs at least `_LIFT_FIT_MIN_ROWS` rows (`bench/lift_per_vs_fit.py`),
+#: and ends `_LIFT_FIT_AFTER_S` after the height is inside 2 m for good (card 2: 0.50 and 0.49
+#: m/s^2 per m/s, the bench's 0.50 and 0.50; read to the next goal, the descent gave 0.47);
+#: "inside the goal" is within `_INSIDE_M`; the collective's movement is its change over at
+#: least `_RATE_SPAN_S`; a height clock under `_CLOCK_SLOWED` has slowed.
+_LIFT_FIT_HALF_ROWS = 8
+_LIFT_FIT_MIN_ROWS = 100
+_LIFT_FIT_AFTER_S = 10.0
+_INSIDE_M = 2.0
+_RATE_SPAN_S = 0.25
+_CLOCK_SLOWED = 0.999
 
 
 def _goal_changes(
@@ -943,6 +969,119 @@ def _nose_reversals(noses: Sequence[float]) -> int:
     return count
 
 
+def _solve3(m: list[list[float]], b: list[float]) -> list[float] | None:
+    """Three unknowns by elimination with partial pivoting; None when singular."""
+    a = [row[:] + [b[i]] for i, row in enumerate(m)]
+    for i in range(3):
+        p = max(range(i, 3), key=lambda k: abs(a[k][i]))
+        if abs(a[p][i]) < 1e-12:
+            return None
+        a[i], a[p] = a[p], a[i]
+        for k in range(i + 1, 3):
+            f = a[k][i] / a[i][i]
+            for j in range(i, 4):
+                a[k][j] -= f * a[i][j]
+    x = [0.0, 0.0, 0.0]
+    for i in reversed(range(3)):
+        x[i] = (a[i][3] - sum(a[i][j] * x[j] for j in range(i + 1, 3))) / a[i][i]
+    return x
+
+
+def lift_fit(rows: Sequence[tuple[float, float, float]]) -> tuple[float, float] | None:
+    """The lift row's two cells as the aircraft gave them over a height change (plan 1.16 (2),
+    `bench/lift_per_vs_fit.py`): `rows` of (t, vertical speed m/s, collective + up), and the
+    upward acceleration (the vertical speed's slope) fitted as k0 + cell x (collective moved)
+    - z_w x vertical speed. Returns (cell m/s^2 per 1.0, z_w m/s^2 per m/s), or None with too
+    few rows or nothing moving."""
+    n = len(rows)
+    if n < _LIFT_FIT_MIN_ROWS:
+        return None
+    half = _LIFT_FIT_HALF_ROWS
+    acc = []
+    for i in range(n):
+        lo, hi = max(0, i - half), min(n - 1, i + half)
+        span = rows[hi][0] - rows[lo][0]
+        if span <= 0.0:
+            return None
+        acc.append((rows[hi][1] - rows[lo][1]) / span)
+    cols = [[1.0] * n, [r[2] - rows[0][2] for r in rows], [-r[1] for r in rows]]
+    m = [
+        [sum(x * y for x, y in zip(ci, cj, strict=True)) for cj in cols] for ci in cols
+    ]
+    b = [sum(x * y for x, y in zip(ci, acc, strict=True)) for ci in cols]
+    x = _solve3(m, b)
+    if x is None or not all(math.isfinite(v) for v in x):
+        return None
+    return x[1], x[2]
+
+
+def _fastest(rows: Sequence[tuple[float, float]]) -> float | None:
+    """The largest |change| / time of `rows` of (t, value), each change over the first row at
+    least `_RATE_SPAN_S` later (a row-to-row difference reads the trace's own jitter)."""
+    best: float | None = None
+    j = 0
+    for i in range(len(rows)):
+        j = max(j, i + 1)
+        while j < len(rows) and rows[j][0] - rows[i][0] < _RATE_SPAN_S:
+            j += 1
+        if j >= len(rows):
+            break
+        rate = abs(rows[j][1] - rows[i][1]) / (rows[j][0] - rows[i][0])
+        best = rate if best is None else max(best, rate)
+    return best
+
+
+def _inside_for_good(rows: Sequence[tuple[float, float]], t0: float) -> float | None:
+    """`rows` of (t, height error): the time after `t0` from which the error stays within
+    `_INSIDE_M` to the end of the rows; None when it is outside at the end."""
+    if not rows or abs(rows[-1][1]) > _INSIDE_M:
+        return None
+    last_out = t0
+    for t, e in rows:
+        if abs(e) > _INSIDE_M:
+            last_out = t
+    return last_out - t0
+
+
+#: The plan's own generator from rest to a height change, its top rate set to a given rate
+#: (plan 1.16 (6), "the plan drawn for the rate held"): one line in per change, `change m,
+#: rate m/s, IAS km/h`; one line out, the time after which it stays within 2 m of the change.
+_PLAN_DRIVER = (
+    _LUA_HEAD
+    + r"""
+local dt, inside = 0.038, 2.0
+for line in io.lines() do
+    local change, rate, ias = line:match("(%S+) (%S+) (%S+)")
+    change, rate, ias = tonumber(change), tonumber(rate), tonumber(ias)
+    local row = L.height_plan_row(ias, LIMITS, P)
+    if change > 0 then row.v_hi = math.min(row.v_hi, rate) else row.v_lo = math.max(row.v_lo, -rate) end
+    local ref, t, t_out = { x = 0.0, v = 0.0, a = 0.0 }, 0.0, 0.0
+    while t < 900.0 do
+        ref = L.advance_reference(ref, change - ref.x, 0.0, row, dt, 1.0, P.one_law.gen_end_share)
+        t = t + dt
+        local e = math.abs(change - ref.x)
+        if e > inside then
+            t_out = t
+        elseif e < 0.01 and math.abs(ref.v) < 0.01 then
+            break
+        end
+    end
+    print(string.format("%.3f", t_out))
+end
+"""
+)
+
+
+def plan_times(changes: Sequence[tuple[float, float, float]]) -> list[float]:
+    """For each (change m, rate held m/s, IAS km/h), the time the height plan's own generator
+    takes to stay within 2 m of the change with its top rate set to the rate held (plan 1.16
+    (6), U81's comparison). Needs a Lua interpreter."""
+    if not changes:
+        return []
+    out = _run_lua(_PLAN_DRIVER, [], [f"{c!r} {r!r} {v!r}" for c, r, v in changes])
+    return [float(line) for line in out]
+
+
 def _ias_kmh(record: Record) -> float | None:
     ias = num(record, "ias")
     if ias is not None:
@@ -954,19 +1093,29 @@ def _ias_kmh(record: Record) -> float | None:
 def change_report(session: Sequence[Record]) -> list[str]:
     """Each height and speed change the law was given (plan 1.15 (6), the next card's go): how
     far past the goal and back through it. A height change also gives the lift row's delivery,
-    achieved over asked upward acceleration (D5-5); a speed change the lowest nose (U80, 1.15
-    (7): not below -10 deg) and the nose's reversals by more than 2 deg."""
-    lines = []
+    achieved over asked upward acceleration (D5-5), and (1.16 (2), (6), (8)) the lift cell and
+    the lift lost per m/s of vertical speed as the aircraft gave them, the lowest collective and
+    its fastest movement, the largest vertical speed, when the height was inside 2 m for good,
+    the lowest height clock and, where it slowed, the time the plan's own generator needs with
+    its top rate set to the largest vertical speed held (U81: at most 3 s more). A speed change
+    gives the lowest nose (U80, 1.15 (7): not below -10 deg) and the nose's reversals by more
+    than 2 deg."""
+    lines: list[str] = []
+    owed: list[tuple[int, float, float, float, float | None]] = []
     for start, end, old, new in _goal_changes(
         session, "alt_goal_m", _HEIGHT_CHANGE_MIN_M
     ):
         sign = 1.0 if new > old else -1.0
         window = session[start:end]
         errors = []
+        timed = []
         for r in window:
             h = num(r, "m_alt") if r.get("alt_ref") == "baro" else num(r, "m_agl")
+            t = num(r, "t")
             if h is not None:
                 errors.append((h - new) * sign)
+                if t is not None:
+                    timed.append((t, h - new))
         if not errors:
             continue
         past, back = _past_and_back(errors)
@@ -983,10 +1132,80 @@ def change_report(session: Sequence[Record]) -> list[str]:
             if fit is not None
             else "; delivery: no law fields"
         )
-        lines.append(
-            f"height change at t {_fmt(num(session[start], 't'), '.1f')} s: {new - old:+.1f} m;"
-            f" past {past:.2f} m, back through {back:.2f} m{ratio}"
+        t0 = num(session[start], "t")
+        extra = ""
+        speeds = [w * sign for r in window if (w := num(r, "v_u")) is not None]
+        held = max(speeds) if speeds else None
+        if held is not None:
+            extra += f"; largest vertical speed {held:.2f} m/s"
+        inside = _inside_for_good(timed, t0) if t0 is not None else None
+        extra += (
+            f"; inside 2 m for good from {inside:.1f} s"
+            if inside is not None
+            else "; not inside 2 m for good"
         )
+        collective = [
+            (t, -c)
+            for r in window
+            if (t := num(r, "t")) is not None and (c := num(r, "ck_c")) is not None
+        ]
+        if collective:
+            fastest = _fastest(collective)
+            extra += f"; collective lowest {min(c for _, c in collective):+.2f}" + (
+                f", fastest {fastest:.2f} /s" if fastest is not None else ""
+            )
+        # The fit stops `_LIFT_FIT_AFTER_S` after the height is inside 2 m for good: the
+        # hold after it moves nothing and only adds the hold's noise.
+        fit_end = (
+            t0 + inside + _LIFT_FIT_AFTER_S
+            if t0 is not None and inside is not None
+            else math.inf
+        )
+        cells = lift_fit(
+            [
+                (t, w, -c)
+                for r in window
+                if (t := num(r, "t")) is not None
+                and t <= fit_end
+                and (w := num(r, "v_u")) is not None
+                and (c := num(r, "ck_c")) is not None
+            ]
+        )
+        if cells is not None:
+            extra += (
+                f"; lift cell {cells[0]:.2f} m/s^2 per 1.0,"
+                f" lift lost {cells[1]:.2f} m/s^2 per m/s"
+            )
+        clocks = [w for r in window if (w := num(r, "ol_wait_h")) is not None]
+        if clocks:
+            extra += f"; height clock lowest {min(clocks):.2f}"
+            ias = _ias_kmh(session[start])
+            if (
+                min(clocks) < _CLOCK_SLOWED
+                and held is not None
+                and held > 0.0
+                and ias is not None
+            ):
+                owed.append((len(lines), new - old, held, ias, inside))
+        lines.append(
+            f"height change at t {_fmt(t0, '.1f')} s: {new - old:+.1f} m;"
+            f" past {past:.2f} m, back through {back:.2f} m{ratio}{extra}"
+        )
+    if owed:
+        try:
+            times: list[float | None] = list(
+                plan_times([(ch, rate, v) for _, ch, rate, v, _ in owed])
+            )
+        except RuntimeError:
+            times = [None] * len(owed)
+        for (k, _, rate, _, inside), drawn in zip(owed, times, strict=True):
+            if drawn is None:
+                lines[k] += "; the plan drawn for the rate held: no Lua interpreter"
+                continue
+            lines[k] += (
+                f"; the plan drawn for {rate:.2f} m/s: inside 2 m from {drawn:.1f} s"
+                + (f" ({inside - drawn:+.1f} s)" if inside is not None else "")
+            )
     for start, end, old, new in _goal_changes(
         session, "speed_goal", _SPEED_CHANGE_MIN_MPS
     ):

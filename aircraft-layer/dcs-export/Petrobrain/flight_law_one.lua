@@ -884,6 +884,13 @@ local function height_row(inp, limits, profile, g_s)
     }
 end
 
+-- The height plan's bounds at a speed, outside a step: what the replay tool
+-- runs the plan's own generator with (1.16 (6), "the plan drawn for the rate
+-- held").
+function M.height_plan_row(ias_kmh, limits, profile)
+    return height_row({ ias_kmh = ias_kmh }, limits, profile, schedule(ias_kmh, profile))
+end
+
 -- The one law's own speed cap (1.15 (7), U80), so today's shared value and
 -- today's law are left alone.
 local function speed_row(profile, g_s)
