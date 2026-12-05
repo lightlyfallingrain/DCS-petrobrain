@@ -39,7 +39,8 @@ on the index without opening anything.
   cards in stack order, what to do with the results, then BL-17 waits/cancel → unset. Read first
 - [[X-T29]] — **Standing priority order, 2026-11-17** — BL-17, then BL-16 raw-axes flight, seats,
   light/weather, offset marks, launcher, helicopter gating, MI wiring, wingman recon. Read this
-  before choosing what to start; supersedes X-T27
+  before choosing what to start; supersedes X-T27. State 2026-12-05: rows 2, 4, 6, 8 done; BL-17 parked;
+  BL-B154 (one flight law) in progress
 - [[X-T27]] — *(superseded by X-T29)* Standing priority order, 2026-10-16 — bugs first (per-bug judgement), then
   the 9K113 chain (detection done, effectors, ATGM), then the attack run's remaining halves.
   Read this before choosing what to start.
