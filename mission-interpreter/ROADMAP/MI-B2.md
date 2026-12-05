@@ -24,4 +24,14 @@
 
   **Deliberately not filed**, from the same survey, so the decision is visible rather than
   forgotten: no size cap on individual `.miz` zip-member reads (single-member zip-bomb). Judged not
-  worth it at current scope.
+  worth it at current scope. **Revisited 2026-12-05, filed as [[MI-B5]]**: BL-15 Stage 2 made that
+  parser reachable from a live network pipeline rather than only an offline CLI, which changed the
+  scope judgment.
+
+  **Exposure raised, not the mechanism, 2026-12-05** (BL-15 Stage 2 security deep analysis,
+  `plans/bl15-mission-start/security-deep-analysis-stage2.md`): both exception shapes are now
+  reachable from `PUT /missions/{key}`, a LAN-facing endpoint fed automatically from whatever
+  mission the user flies, via `mission-interpreter/src/service/runs.py`'s
+  `BAD_MISSION_FILE_EXCEPTIONS` (still missing both). Not a process-killer (`ThreadingHTTPServer`
+  isolates the one bad request to its own thread) — the request just gets no clean `400` instead
+  of a stack trace to stderr. Still low severity, now worth doing rather than merely noted.
