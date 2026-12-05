@@ -2532,6 +2532,19 @@ through by at most 1 m, and the achieved-over-asked ratio of D5-5 printed. Speed
 *Superseded 2026-12-05 (amendment 5), pending U79: in 1.14 (4), "the nose at most 5° past, and inside 2° from
 10 s after the roll-out; no swing larger than ±1° after 20 s".*
 
+**(7) U80, wired into the build (main-loop addition, 2026-12-05, after the plan check found it unwired; not the
+architect's text).** U80 was answered "as recommended": a routine speed change puts the nose at most 10° below
+the horizon. The one law reads the shared `speed_accel_cap_mps2` (1.4 m/s²), which today's law also reads. The
+user's direction for today's law stands (U71: *"today's law - leave it as it is"*), and D4-3 already gave the one
+law its own copies of shared values for the same reason. So:
+- add `one_law.speed_accel_cap_mps2` in the one law's own profile table, set so the speed plan's acceleration
+  plus the speed correction keeps the nose inside 10° below the horizon (about 0.9 m/s²; the build sets the value
+  on the toy and states it), bounded and debug-API settable like the other `one_law` values;
+- the one law reads its own copy; `flight_control.lua`'s `speed_accel_cap_mps2` and today's law are unchanged;
+- a toy test: a 200 to 250 km/h speed-up at 250 km/h never asks the nose more than 10° down;
+- the next card's speed changes also print the lowest nose angle reached (go: not below −10°).
+D5-6 stays behind its bench gate as written; this cap comes first and may make D5-6 unnecessary.
+
 ### 2. What is not a rule any more
 
 By the inventory's section 5 groups (114 rules; the break's own rules already left with the simple break).
