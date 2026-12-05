@@ -266,7 +266,13 @@ creating/deleting the flag file.
 -- `flight_control.lua` (`read_measured` hands over the sideslip) and
 -- `debug_api.lua` (`one_law__NAME` keys). No wire field changes; bumped
 -- because this string is the whole deployment-staleness check (AC-B12 U1).
-local EXPORT_SCRIPT_VERSION = "2026-12-05"
+--
+-- `"2026-12-05b"` (BL-B154 amendment 5, plan 1.15): `flight_law_one.lua`
+-- (the turn's pedal, the bank's lead, the narrower sideslip at rest, its
+-- own speed cap, two trace fields), `flight_profile.lua` and
+-- `debug_api.lua` (five more `one_law__NAME` keys). No wire field changes;
+-- same reason as the bump above.
+local EXPORT_SCRIPT_VERSION = "2026-12-05b"
 
 local MOD_DIR = lfs.writedir() .. "Scripts\\Petrobrain\\"
 
