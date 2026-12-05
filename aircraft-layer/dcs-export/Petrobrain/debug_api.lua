@@ -321,6 +321,28 @@ function M.pulse_state()
     return pulse.axis, pulse.offset
 end
 
+-- FLIGHT TEST (test/bl-b154-flight-values, 2026-12-05, not for merge): the
+-- one law's settings live in `profile.one_law`; a key `one_law__NAME` sets
+-- NAME there. Only these, each inside sane bounds (bench ranges, sane values).
+local ONE_LAW_KEYS = {
+    k_rate_pitch = { 1.0, 6.0 },
+    k_rate = { 2.0, 6.0 },
+    stick_rate_max = { 0.5, 4.0 },
+    w_pitch = { 0.3, 1.5 },
+    w_roll = { 0.3, 1.5 },
+    gen_stop_distance = { 0, 1 },
+    gen_end_share = { 1.0, 4.0 },
+}
+
+-- (table, field) a profile key names: `one_law__NAME` -> profile.one_law.
+local function profile_slot(profile, key)
+    local sub = string.match(key, "^one_law__([%a_][%w_]*)$")
+    if sub ~= nil then
+        return profile.one_law, sub
+    end
+    return profile, key
+end
+
 local function restore_profile()
     local profile = flight_profile ~= nil and flight_profile.ACTIVE or nil
     if profile == nil then
@@ -329,7 +351,10 @@ local function restore_profile()
     end
     local n = 0
     for key, value in pairs(profile_saved) do
-        profile[key] = value
+        local tbl, field = profile_slot(profile, key)
+        if tbl ~= nil then
+            tbl[field] = value
+        end
         n = n + 1
     end
     profile_saved = {}
@@ -356,7 +381,19 @@ function M.handle_profile_command(data, t)
         ack("profile refused: key must be a plain name")
         return
     end
-    if type(profile[key]) ~= "number" then
+    local tbl, field = profile_slot(profile, key)
+    if tbl ~= profile then
+        local b = ONE_LAW_KEYS[field]
+        if tbl == nil or b == nil then
+            ack("profile refused: " .. key .. " is not a settable one-law setting")
+            return
+        end
+        if not finite(value) or value < b[1] or value > b[2] then
+            ack(string.format("profile refused: %s must be from %s to %s", key, tostring(b[1]), tostring(b[2])))
+            return
+        end
+    end
+    if type(tbl[field]) ~= "number" then
         ack("profile refused: " .. key .. " is not a number setting of the active profile")
         return
     end
@@ -365,10 +402,10 @@ function M.handle_profile_command(data, t)
         return
     end
     if profile_saved[key] == nil then
-        profile_saved[key] = profile[key]
+        profile_saved[key] = tbl[field]
     end
-    local old = profile[key]
-    profile[key] = value
+    local old = tbl[field]
+    tbl[field] = value
     ack(string.format("profile set: %s %s -> %s at t=%.3f (original %s)",
         key, tostring(old), tostring(value), t or -1, tostring(profile_saved[key])))
 end

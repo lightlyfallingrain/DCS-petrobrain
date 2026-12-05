@@ -251,3 +251,30 @@ acks()
     assert lines[4] == "nil"
     assert lines[5:8] == ["0.200", "0.100", "0.000"]
     assert any("released: 1 holds handing back" in line for line in lines)
+
+
+def test_profile_one_law_keys_bounded_and_reset(tmp_path: Path) -> None:
+    """FLIGHT TEST branch: `one_law__NAME` sets profile.one_law.NAME inside its bounds."""
+    lines = _run(
+        tmp_path,
+        """
+flight_profile.ACTIVE.one_law = { k_rate_pitch = 2.5, stick_rate_max = 1.5 }
+M.handle_profile_command('{"op":"debug_profile","key":"one_law__k_rate_pitch","value":4.0}', 3.0)
+acks()
+out(flight_profile.ACTIVE.one_law.k_rate_pitch)
+M.handle_profile_command('{"op":"debug_profile","key":"one_law__stick_rate_max","value":9.0}', 3.0)
+acks()
+M.handle_profile_command('{"op":"debug_profile","key":"one_law__lift_cell","value":6.0}', 3.0)
+acks()
+M.handle_profile_command('{"op":"debug_profile","reset":true}', 3.0)
+acks()
+out(flight_profile.ACTIVE.one_law.k_rate_pitch)
+""",
+        flag=True,
+    )
+    assert "profile set: one_law__k_rate_pitch 2.5 -> 4" in lines[0]
+    assert lines[1] == "4" or lines[1] == "4.0"
+    assert "must be from 0.5 to 4" in lines[2]
+    assert "not a settable one-law setting" in lines[3]
+    assert "1 keys restored" in lines[4]
+    assert lines[5] == "2.5"

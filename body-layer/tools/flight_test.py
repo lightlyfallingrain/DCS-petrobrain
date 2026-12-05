@@ -595,6 +595,24 @@ def cmd_spooldown(args: argparse.Namespace) -> None:
     )
 
 
+def cmd_law(args: argparse.Namespace) -> None:
+    """Set one one-law setting in flight (flight-test branch only), and mark it.
+
+    `law reset` restores every changed setting. The ack says what was set."""
+    if args.key == "reset":
+        body: dict[str, Any] = {"reset": True}
+    else:
+        if args.value is None:
+            raise SystemExit("law KEY VALUE (or: law reset)")
+        body = {"key": f"one_law__{args.key}", "value": args.value}
+    reply = _call(f"{_collector()}/debug/profile", body)
+    print(reply)
+    row = latest()
+    t = float(row.get("t", 0.0))
+    label = f"law {args.key} {'' if args.value is None else args.value}".strip()
+    event(label, "law", body, t, t, row, "set")
+
+
 def cmd_release(_: argparse.Namespace) -> None:
     print(_call(f"{_collector()}/debug/release", {}))
 
@@ -690,6 +708,11 @@ def main() -> None:
             s.add_argument("--raise", dest="raise_", type=float, default=0.4)
             s.add_argument("--ramp", type=float, default=4.0)
     sub.add_parser("release")
+    s = sub.add_parser("law")
+    s.add_argument(
+        "key", help="one-law setting (k_rate_pitch, stick_rate_max, ...) or 'reset'"
+    )
+    s.add_argument("value", type=float, nargs="?")
     args = p.parse_args()
     handlers = {
         "record": cmd_record,
@@ -698,6 +721,7 @@ def main() -> None:
         "take": cmd_take,
         "handback": cmd_handback,
         "goal": cmd_goal,
+        "law": cmd_law,
         "settle": cmd_settle,
         "steps": cmd_steps,
         "move": cmd_move,

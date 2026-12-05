@@ -339,10 +339,38 @@ end
 -- One step of a smooth reference (1.2). `ref` = {x, v, a}; `e` = goal minus
 -- `ref.x` (0 for a goal with a rate and no end value); `row` = {v_lo, v_hi,
 -- a_max, j_max, t_a}. Pace scales only the change asked for.
-function M.advance_reference(ref, e, goal_rate, row, dt, pace)
-    local v_des = clamp(sign(e) * math.sqrt(2.0 * row.a_max * math.abs(e)), row.v_lo, row.v_hi)
-        + goal_rate
-    local a_des = clamp((v_des - ref.v) / row.t_a, -row.a_max, row.a_max)
+-- FLIGHT TEST (test/bl-b154-flight-values, 2026-12-05, not for merge): `gen`
+-- (= profile.one_law) picks the braking line. `gen_stop_distance` 0 = the
+-- committed square-root line; 1 = the bench candidate (bench-stage1-remedies.md):
+-- brake by the generator's own stop distance, end share `gen_end_share`.
+function M.advance_reference(ref, e, goal_rate, row, dt, pace, gen)
+    local v_des, t_a
+    if gen ~= nil and gen.gen_stop_distance == 1 then
+        local K = gen.gen_end_share or 2.0
+        local v_cap = e >= 0.0 and row.v_hi or -row.v_lo
+        t_a = math.min(row.a_max, math.sqrt(row.j_max * math.max(row.v_hi, -row.v_lo))) / row.j_max
+        local function stop_distance(v)
+            local a_b = math.min(row.a_max, math.sqrt(row.j_max * v))
+            if a_b <= 0.0 then return 0.0 end
+            return v * v / (2.0 * a_b) + v * (K * t_a + a_b / (2.0 * row.j_max))
+        end
+        local dist = math.abs(e)
+        local lo, hi = 0.0, v_cap
+        if stop_distance(v_cap) <= dist then
+            lo = v_cap
+        else
+            for _ = 1, 30 do
+                local mid = 0.5 * (lo + hi)
+                if stop_distance(mid) <= dist then lo = mid else hi = mid end
+            end
+        end
+        v_des = sign(e) * lo + goal_rate
+    else
+        v_des = clamp(sign(e) * math.sqrt(2.0 * row.a_max * math.abs(e)), row.v_lo, row.v_hi)
+            + goal_rate
+        t_a = row.t_a
+    end
+    local a_des = clamp((v_des - ref.v) / t_a, -row.a_max, row.a_max)
     local a = ref.a + clamp(a_des - ref.a, -row.j_max * dt * pace, row.j_max * dt * pace)
     local v = ref.v + a * dt * pace
     return { x = ref.x + v * dt * pace, v = v, a = a }
@@ -539,7 +567,7 @@ function M.wanted_turning(prev, theta_star, phi_star, psi_dot_star, inp, dt, cfg
     out.p = out.phi_dot - psi_dot * math.sin(theta)
     out.r = psi_dot * math.cos(phi) * math.cos(theta) - out.theta_dot * math.sin(phi)
     if inp.q ~= nil then
-        out.q_dot = clamp(cfg.k_rate * (out.q - inp.q), -cfg.corr_max_pitch_deg_s2, cfg.corr_max_pitch_deg_s2)
+        out.q_dot = clamp((cfg.k_rate_pitch or cfg.k_rate) * (out.q - inp.q), -cfg.corr_max_pitch_deg_s2, cfg.corr_max_pitch_deg_s2)
     end
     if inp.p ~= nil then
         out.p_dot = clamp(cfg.k_rate * (out.p - inp.p), -cfg.corr_max_roll_deg_s2, cfg.corr_max_roll_deg_s2)
@@ -960,7 +988,7 @@ local function step_references(nx, inp, dt, limits, profile)
     local speed_goal = clamp(nx.speed_goal_mps * 3.6, cfg.min_take_ias_kmh, limits.max_ias_kmh) / 3.6
     nx.speed_goal_flown_mps = speed_goal
     local prev_spd = nx.ref_spd.x
-    nx.ref_spd = M.advance_reference(nx.ref_spd, speed_goal - nx.ref_spd.x, 0.0, speed_row(profile, g_s), dt, pace)
+    nx.ref_spd = M.advance_reference(nx.ref_spd, speed_goal - nx.ref_spd.x, 0.0, speed_row(profile, g_s), dt, pace, profile.one_law)
     local bound
     nx.ref_spd, bound = lead_bound_value(nx.ref_spd, inp.ias or nx.ref_spd.x, inp.a_f, cfg.lead_speed_mps, false)
     nx.dbg_lead_spd = bound
@@ -988,7 +1016,7 @@ local function step_references(nx, inp, dt, limits, profile)
     nx.height_goal_frame = goal_h
     nx.height_meas = h_meas
     nx.ref_h = M.advance_reference(nx.ref_h, (goal_h or nx.ref_h.x) - nx.ref_h.x, 0.0,
-        height_row(inp, limits, profile, g_s), dt, pace)
+        height_row(inp, limits, profile, g_s), dt, pace, profile.one_law)
     if inp.w ~= nil then
         nx.ref_h, bound = lead_bound_rate(nx.ref_h, inp.w, cfg.lead_height_rate_mps)
         nx.dbg_lead_h = bound
@@ -1008,7 +1036,7 @@ local function step_references(nx, inp, dt, limits, profile)
     elseif finite(nx.heading_goal_deg) then
         e = wrap180(nx.heading_goal_deg - nx.ref_hdg.x)
     end
-    local ref = M.advance_reference(nx.ref_hdg, e, goal_rate, heading_row(nx, inp, limits, profile, g_s), dt, pace)
+    local ref = M.advance_reference(nx.ref_hdg, e, goal_rate, heading_row(nx, inp, limits, profile, g_s), dt, pace, profile.one_law)
     ref.x = wrap360(ref.x)
     if inp.psi ~= nil then
         ref, bound = lead_bound_value(ref, inp.psi, inp.psi_dot, cfg.lead_heading_deg, true)
@@ -1046,12 +1074,18 @@ local function step_wanted(nx, inp, dt, speed_goal, limits, profile)
     local a_r = (inp.v_t or v) * psi_dot_star * RAD
 
     local a_need = M.floor_need(inp.h, inp.w, floor_line(nx, limits, profile), profile)
-    local a_need_binds = a_need > a_u
+    -- FLIGHT TEST: the bench's floor fix (bench-stage1-remedies.md). The plan's
+    -- `max(a_u*, a_need)` never let a_u go below 0 (a climb never stopped);
+    -- the floor now leaves room to ask down, shrinking as the need grows.
+    local a_free = profile.a_u_d_down_max_g * GRAVITY
+    local a_lo = a_need - a_free * math.max(0.0, 1.0 - a_need / profile.alt_accel_cap_mps2)
+    local a_need_binds = a_lo > a_u
     nx.floor_binding = a_need_binds
     nx.dbg_a_need = a_need
     if a_need_binds then
-        a_u = a_need
+        a_u = a_lo
     end
+    a_need = a_lo
 
     local up, down, reason, lines = M.collective_rates(nx.left, inp, limits, profile)
     nx.up_rate, nx.down_rate, nx.lim_reason = up, down, reason

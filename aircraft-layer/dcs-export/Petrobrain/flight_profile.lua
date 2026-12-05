@@ -1222,6 +1222,12 @@ M.PROFILES["Mi-24P"] = {
         -- 2 to 6.
         k_att = 1.0,
         k_rate = 4.0,
+        -- FLIGHT TEST (test/bl-b154-flight-values, not for merge): pitch's own
+        -- rate gain (bench candidate 2.5) and the generator switch; set in
+        -- flight with `flight_test.py law KEY VALUE`. Defaults = committed law.
+        k_rate_pitch = 2.5,
+        gen_stop_distance = 1,
+        gen_end_share = 2.0,
         -- The nose is never asked to move faster than this, deg/s (user,
         -- U68: "6 deg/s - OK"; range 4 to 10), and the asked rate changes by
         -- at most `nose_accel_max_deg_s2` (measured: his nose changes peaking
