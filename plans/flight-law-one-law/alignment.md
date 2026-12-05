@@ -547,3 +547,129 @@ Amendment 3 makes two changes whose entire stated purpose is root `CLAUDE.md`'s 
 No branch found in amendment 3 that removes a cap in the name of "need," and the one new state-dependent quantity
 (`G_lift`) tightens rather than loosens the limit it feeds. Both of amendment 3's own "sane values" fixes close gaps
 this check would otherwise have had to raise itself.
+
+## Plan check, amendment 4 (2026-12-05)
+
+**Verdict:** ALIGNED.
+
+Checked amendment 4 (section 1.14, Diagram 8, the "What you must do" rewrite, Stage 6a, U76–U78) against
+`docs/acceptance/2026-12-05-bl-b154-values-flight.md` (the user's words are the specification) and the goal
+check's OL1–OL22. Amendment 4 is itself a diagnosis-and-fix pass on the first real flight of the law, carrying
+the same self-audit habit as amendments 2b and 3 (its own "what the trace shows", "what the bench shows" and
+"what is not" sections) — most rows below confirm the plan's own account against the log rather than finding
+something new.
+
+| expectation | stage | status |
+|---|---|---|
+| OL1 (never violent) | 1.14 (2)(c), (3) D4-1/D4-2; Stage 1 go criteria | met, self-corrected — the flight itself found a violation (steps of 20°–25° in the wanted bank, bank to 43.7°, past the 40° break limit, named explicitly as "outside 'nothing jumps' and 'sane values, always'" in the plan's own words) and the fix (D4-1, D4-2) is bench-shown to cut the heading overshoot from 17°–30° to 2°–4°. Not yet flown; gated by Stage 1's own go criteria (wanted bank ≤3° per step, bank ≤3° past wanted, nose ≤5° past) before it counts as met in the air |
+| OL2 (dies out) | 1.14 (1) `k_rate_pitch` 1.5 /s; (2)(b) heading hunting | met — the pitch circling that prompted this amendment is gone (stick sd 0.001 at rest, user: *"about still, acceptable"*); the heading's own hunting at rest already dies out on the flown data (±2°–4°, each swing 22 % smaller than the last) |
+| OL3 (fast correction) | unaffected by amendment 4 | met, carried from the prior check |
+| OL7 (every change is an S) | 1.14 (1), the stop-distance generator replacing the square-root braking line | met — still a continuous value/rate/acceleration profile bounded by `v_max`; bench test (z) asserts no goal is passed by more than 2 % and a non-finite/zero `j_max` row moves nothing |
+| OL13 (limits are numbers, not switching behaviour) | U76 (ordinary-turn bank limit) open | met, pending — 30° is proposed as a tunable first value for the next card, not a new behavioural branch; see Finding 1 below on how it sits next to the break's 40° |
+| OL14 (protection only adds a demand) | 1.14 (1), the floor's `a_lo` | met, and this is itself a "sane values" fix in the other direction from the usual case — the old `max(a_u*, a_need)` could *never* ask the collective down, even with zero protective need, which is a routine behaviour silently gated by a protective-shaped formula that never released. `a_lo` is bounded between `−a_free` (existing downward cap) and `a_need` itself, so when need is real it is undiminished and when need is zero the floor no longer blocks an ordinary descent |
+| OL14 / rank order (aircraft limit before protective, before routine) | 1.14 (2)(c) | met, re-confirmed in flight, not just design — the collective sat at its stop in both measured turns and the trace shows "the limiter switched from pace to the rpm line" exactly at 89.1–89.3 % rotor RPM, i.e. the aircraft-limit line (rank 1) bound before the turn's own demand (rank 3) got everything it asked for, as designed since the amendment 2a/2b whole-plan check |
+| OL19 (predictable, no learning) | 1.14 (3) D4-2, new `beta_rest` state | met, narrowed — `beta_rest` only moves while the aircraft is near rest (`turn_settle_deg_s`, `takeover_level_bank_deg`, both existing) and is explicitly placed in the same category as 1.9's resting trim, not a cross-flight memory; it is reset at every take |
+| OL21 (ordinary flight no worse) | deferred → Stage 1's card (section 7, "Amendment 4: Stage 1 continues, and its card changes") | deferred correctly — the named target states its own go criteria for the heading content this amendment exists to fix, and the target entry explicitly carries this expectation forward ("Stage 2's own card then keeps height and speed changes...") |
+
+**The three things this check was specifically asked to trace:**
+
+1. **Does D4-2's steering by the speed vector still serve "heading 141 = the nose"?** Yes, by construction, checked
+   against the formula, not the plan's description of it. `psi_s = psi + beta − beta_rest`, and `beta_rest` only
+   tracks while `|v_ref| < 0.3 °/s` and `|bank| < 5°` — so at rest `psi_s` equals the nose's heading exactly, and a
+   take resets `beta_rest` to the present sideslip. The commanded goal (Diagram 8's `G` node) is labelled "the
+   nose's heading," and 1.14 (3) states plainly: "the in-band flag, the status line, the spoken readback and the
+   yaw damping keep reading the nose." The speed-vector steering is an *internal* feedback variable used only to
+   decide how hard to bank mid-turn — it never substitutes for the nose in what the pilot is told or what the law
+   reports as reached.
+2. **Does Stage 6a (1.14 (5)) read the user's words on the SAU faithfully?** Yes, checked clause by clause against
+   the flight file's verbatim quote. "A channel is on only while the law holds a reached, settled attitude" matches
+   *"when desired attitude/heading is reached and is fairly stable, then SAU can stabilize it"*; "while it changes
+   attitude on purpose the trimmer is held or the channel is off" matches *"when changing attitude deliberately,
+   either the trimmer must be kept pressed, or the channel switched off"*; "H for a held heading only" matches *"H
+   channel is for holding a heading, cannot be used in turns"*; "a channel holds what it had at switch-on" matches
+   *"each channel tries to stabilize to the setting it was at when turned on."* The stage's placement (after Stage
+   6, built only if a swing at rest remains, with its own explore first) matches *"First priority is to get the
+   Mode 1 flying to work"* — the SAU stage is explicitly not required for Mode 1 to work, only for comfort on top
+   of it.
+3. **Does the full-collective rule avoid a false "sane values" breach for a control on its stop alone?** Yes. 1.14
+   (2)(c) quotes the user's rule directly ("100 % is ok as long as it does not lead to other problems like rotor
+   RPM dropping too low, or the other axises going out of control") and its own reading of the turns concludes "the
+   collective and the rotor are inside what is allowed. The axis that was not in hand is yaw" — the plan correctly
+   locates the real gap (pedal authority, deferred to D4-3 and the next card) rather than flagging the collective's
+   own position. This matches the CLAUDE.md "Sane values, always" rule's shape exactly: a control sitting on its
+   physical stop is not itself the violation; an uncontrolled axis elsewhere is.
+
+### Findings
+
+1. **An ordinary turn's bank limit (45° in the user's own tuning file) can now exceed a break's defining 40° — the
+   plan names the number but not the tension with OL16's wording.** Lens: non-obvious case / grounded in.
+   - OL16 reads *"A break is a turn with 40° of bank... just a faster turn"*, and says the distinguishing feature
+     is *"by targets and the break pace alone"* — not bank magnitude. So this is not a contradiction of what OL16
+     actually asserts.
+   - In the sim: with the tuning file as it stands, an "ordinary" turn can bank 5° deeper than a break, and U76's
+     own text acknowledges both numbers side by side (*"Your tuning file sets the ordinary turn's bank limit to
+     45° (the default is 20°; a break is 40°)"*) without discussing whether that is the intended relationship.
+   - The pilot would see: an ordinary turn holding more bank than the break he last flew, which may read as
+     "turns are breaks now" even though the law distinguishes them by pace and target, not bank.
+   - Suggests: confirm with U76 whether an ordinary turn should ever be allowed to out-bank a break, or whether the
+     ordinary-turn limit should be capped at or below 40° regardless of the tuning file's current value. Not
+     blocking — the tuning file is the pilot's own setting, not something the plan introduced.
+
+### Questions for the user
+
+- Folded into U76 above: should an ordinary turn's bank cap be bounded at or below the break's 40°, independent
+  of whatever the tuning file currently holds, so "break" keeps bank as one of its distinguishing marks even
+  though OL16 does not require it?
+- U77 and U78 are unresolved too, but neither changes what gets built; U76 is the one that sizes the next card
+  directly ("fly the next card at 30°") and is worth settling before that flight, not just before the build.
+
+## Whole-plan check — 2026-12-05 (amendment 4)
+
+**Verdict:** ALIGNED. Triggered by AGENTS.md's "before each flight card" rule (amendment 4's own "What you must
+do" names one flight next), not by amendment count — only one amendment (4) has landed since the last whole-plan
+check (2026-12-04, amendments 2b and 3).
+
+**User decisions and mechanisms, in order, carried from the prior whole-plan checks plus amendment 4's own:**
+U62–U78 as listed above, through amendment 3's confirmed rank order (aircraft limit, then protective, then
+routine) and amendment 4's: `k_rate_pitch` split from roll's gain; the floor's `a_lo` (bounded downward ask); the
+stop-distance generator; D4-1 (reference waits by its own clock, never copies the aircraft's rate); D4-2 (bank
+steers the speed vector, pedals bring the nose, `psi_s` used only internally); D4-3 (yaw numbers deferred to
+flight); Stage 6a named and deferred.
+
+| amendment | earlier decision/mechanism it touches | meaning changed in flight? | finding |
+|---|---|---|---|
+| 4, `a_lo` (floor's downward bound) | 1.3/section 3's `a_u* = max(a_u*, a_need)`, the rank-order check from the amendment 2a/2b whole-plan pass | yes, but in the safe direction — the floor line can now ask the collective down, where before it could only ever ask up or do nothing. Checked against the formula: when `a_need` is real (close to a_ref or above), `a_lo → a_need`, identical to before; when `a_need` is zero, `a_lo` is bounded at `−a_free`, an *existing* downward-acceleration cap, not a new unbounded release | none — this closes a real "a need must be real before it is acted on" gap (CLAUDE.md) rather than opening one. It is the opposite of the BL-16 shape: a protective-shaped formula that used to silently restrict routine flight (never allowed a descent) now correctly stands aside when there is no real need, and still binds at full strength when there is |
+| 4, `k_rate_pitch` split to 1.5 /s | amendment 1a's shared `K_rate` 4.0 /s (pitch and roll together), carried through every stage-table go criterion that reads nose rate | yes — pitch is now its own, slower number; roll is unchanged and separately re-measured (3.4°–4.5° lag at 8.5 °/s, judged fine). No interaction found with the rank order or any protective line: this is purely the inner rate loop's own gain, the same class of change as amendment 3's `rho_s`/`alpha_span` re-measurements | none |
+| 4, D4-1 (reference waits by its own clock) applied to heading only | 1.2's existing lead-bound mechanism, shared code with speed and height references | **yes, and this is the interaction this check exists to catch.** The defect D4-1 fixes (the reference copying the aircraft's own rate once 5° ahead, which let the heading step the wanted bank by 20°–25° and carry the reference past the goal) lived in code speed and height references still use. The plan does not silently assume they are fine: 1.14 (3) says so itself — *"Speed and height keep theirs for now (not flown as a fault: both heights ended within 5 m). They have the same property and it is a named risk with a bench case."* So the same latent defect is left in two sibling mechanisms, disclosed rather than hidden, but not yet fixed or even bench-tested for the equivalent fault (a height or speed goal set far enough ahead, with the aircraft briefly running ahead of its own reference, stepping the wanted climb or acceleration the way the heading case stepped the wanted bank) | **carried as a question below, not a blocking Finding** — disclosed and risk-tracked, the same shape the plan-aligner has repeatedly found acceptable (amendment 3's Finding 2, the lift-vector memory notes) when a gap is named rather than silent. The size of the gap for speed/height is unmeasured, unlike heading's, which was measured directly from a real upset |
+| 4, D4-2 (`psi_s` replaces `psi` in 1.2/1.3's heading error) | nothing downstream of the heading-rate formula changes reference — hand-back's yaw-rate threshold (U73), the in-band flag, readback, and `left_i`'s wanted-rate subtraction all still read the raw nose/measured rate, not `psi_s` | no — `psi_s` is scoped to exactly the one formula (wanted turn rate) that needed the earlier feedback fixed; every other consumer of heading state is unchanged, checked directly against 1.14 (3)'s own list of what still reads the nose | none |
+| 4, Stage 6a (SAU) | nothing yet — no mechanism built, only named and deferred behind its own six open questions and an explore | no | none; this is scheduling, not a mechanism |
+
+### Checking "ground avoidance", "control left" and the floor against their own names (again, after amendment 4)
+
+- **`a_need` (ground avoidance).** Unchanged by amendment 4: still real terrain/height state in, capped at
+  `protective_accel_cap_mps2`, delivered at the collective's rate-limited pace.
+- **`a_lo` (floor, new this pass).** Its two terms are `a_need` (real state) and a fixed existing downward cap
+  (`a_free`) scaled by how far `a_need` is from its own reference (`a_ref`) — both existing constants, no new
+  state-dependent multiplier that could grow unbounded. It takes no routine goal as an input; it only widens or
+  narrows how much routine descent the floor permits, and only when there is genuinely little protective need.
+- **`left_i` (control left).** Unchanged by amendment 4; still subtracts the law's own wanted rate before measuring
+  deviation (verified in the prior two passes), and amendment 4 does not touch it.
+
+### Sane values, always
+
+Checked against root `CLAUDE.md`. The one real cross-mechanism interaction amendment 4 introduces (`a_lo`) moves
+in the safe direction and stays inside existing, named caps. The rank order (aircraft limit before protective
+before routine) was not just asserted but *measured* in this amendment's own flight — the rotor-RPM line visibly
+took over from the pace line at 89.1–89.3 % in both turns, exactly where it should. The one open item (speed and
+height keeping the un-fixed lead-bound behaviour D4-1 replaced for heading) is disclosed by the plan itself, not
+silently carried, and is recorded below as a question rather than a Finding because the plan already names it as
+a risk with a bench case rather than treating it as closed.
+
+### Questions for the user
+
+- D4-1's fix removed a measured defect for heading (a 20°–25° step in the wanted bank). Speed and height share the
+  same underlying lead-bound code and, by the plan's own words, "have the same property." Do you want the
+  equivalent bench case built and run for speed and height before Stage 2's card, rather than carrying the same
+  class of defect forward on the strength that it "was not flown as a fault" so far?
+- Carried from the per-amendment check: should the ordinary-turn bank cap (U76) ever be allowed to exceed the
+  break's 40°, independent of the tuning file's current 45°?
