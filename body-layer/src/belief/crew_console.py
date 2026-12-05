@@ -174,10 +174,9 @@ from belief.optic_policy import (
 )
 from belief.optic_policy import SIGHT_SEARCH_NEAR_M as _POINT_NEAR_M
 from belief.optic_policy import SIGHT_SEARCH_WIDE_FAR_M as _POINT_FAR_M
+from belief.range_bands import CLOSE_RANGE_M, FAR_RANGE_M
 from belief.referent import Mention, ReferentMemory, resolve_referent
 from belief.speech import (
-    CLOSE_RANGE_M,
-    FAR_RANGE_M,
     OutgoingSpeech,
     UrgentCall,
     _contact_report_text,
