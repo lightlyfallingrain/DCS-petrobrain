@@ -21,6 +21,11 @@ DCS World video game add-on: the simulated Mi-24P. Branch `test/bl-b154-flight-v
 - *"H channel is for holding a *heading*, cannot be used in turns."*
 - *"note that each channel tries to stabilize to the setting it was at when turned on."*
 
+- On the hand-back at the end (t about 2133 s: bank to 49°, nose to +27° then −20° within 4 s of "You have
+  controls"): *"I was not paying attention and had my joystick in a bad position, that caused it. No need for
+  actions."* (The trace agrees: the roll stick reads 0.305 in the first row after the hand-back, where the law
+  had held 0.004.)
+
 ## Readings (main loop, from the trace)
 
 - Take at 166 km/h, 323 m AGL, climbing +3.4 m/s: level within about 4 s (floor fix: the law can ask down).

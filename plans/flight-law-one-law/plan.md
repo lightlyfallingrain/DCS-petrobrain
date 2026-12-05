@@ -111,6 +111,29 @@ every criterion. Stage 1 may be built as this amendment leaves it.** What change
 Superseded text stays in place, marked **Superseded 2026-12-04 (amendment 3)**. The numbers in force are in 1.13.
 Scripts and tables behind them: `stage0-analysis.md`, sections 1 to 6 (flight 1) and F1 to F7 (flight 2).
 
+**Amendment 4, 2026-12-05** (architect pass on `feature/bl-b154-one-law` at `b6bbdeb2`). The law has flown once
+(`docs/acceptance/2026-12-05-bl-b154-values-flight.md`; flown from `test/bl-b154-flight-values` at `9a455e51`, the
+bench candidates of `bench-stage1-remedies.md` switchable in flight). Design only; no law code is changed by this
+pass. What changed, and where:
+
+| Change | Where | What decides it |
+|---|---|---|
+| Pitch rate gain **1.5 /s**, its own number (`k_rate_pitch`); roll keeps 4.0 /s | new 1.14 (1); 1.6; constants | measured in flight: 4.0 /s circles the stick ±0.25 at 1.1 Hz, 2.5 /s ±0.05 at 1.3 Hz, 1.5 /s ±0.001. The user: *"about still, acceptable."* |
+| The floor's bound may ask downward (`a_lo`) | 1.14 (1); 1.3; section 3 | the plan's `max(a_u*, a_need)` never stopped a climb (bench); flown: a 3.4 m/s climb at the take was level in about 4 s, 100 m up and down within 5 m |
+| The generator brakes by its own stop distance | 1.14 (1); 1.2 | flown both ways on one turn: the square-root line swung ±35° with a 28 s period |
+| **A reference waits by slowing its own clock, and never takes the aircraft's rate** (D4-1) | 1.14 (2a), (3); 1.2; Diagram 8 | measured: every step of 20° to 25° in the wanted bank, and the 43° past the goal, is the lead bound handing the reference the nose's rate |
+| **The bank steers the speed vector's heading; the pedals bring the nose to it** (D4-2) | 1.14 (2b), (3); 1.3; Diagram 8 | measured: the nose is 4° to 10° off the speed vector in a turn and answers the bank 2 to 3 s late; the user's physics of 1.0 |
+| Yaw's two numbers are found in flight, not designed here (D4-3) | 1.14 (2c), (3) | the toy has no yaw; the ball stayed 0.1 to 0.3 out through each turn |
+| The trace carries the references (D4-4) | 1.14 (3) | this diagnosis had to infer them |
+| Bench tests re-based on 1.5 /s; new tests (y) to (ac) | 1.14 (1); section 6 | bench at 1.5 /s: every case that passed at 2.5 /s passes |
+| **The SAU as a stabiliser is a named later stage (6a), not built now** | 1.14 (5); section 7; Diagram 6 | the user: *"First priority is to get the Mode 1 fying to work."* |
+| The hand-back at the end of the flight: no change | 1.14 (6) | the user: *"I was not paying attention and had my joystick in a bad position, that caused it. No need for actions."* |
+| New: **U76** (the ordinary turn's bank limit), **U77** (what counts as on heading), **U78** (where the SAU stage sits) | Decisions | |
+
+Superseded text stays in place, marked **Superseded 2026-12-05 (amendment 4)**. The numbers in force are in 1.14.
+`bench-stage1-remedies.md` stays as the record of the bench pass; where it and 1.14 differ (the pitch gain: 2.5 /s
+there, 1.5 /s here), 1.14 is in force.
+
 ---
 
 ## Part 1: for the pilot
@@ -182,6 +205,24 @@ manoeuvre to the next: where the controls rest is simply where they are when not
   7 % of the time".)*
 
 ### What you must do
+
+**Amendment 4, 2026-12-05, in place of the items below:**
+
+1. **Answer U76 to U78** (below). The recommended answers are what the plan has; none of them holds up the build.
+2. **Nothing to fly now.** The heading changes of 1.14 are built and reviewed first.
+3. **Then one flight**, from the branch the card will name: hold and take as card 1 has it, then heading changes
+   of 20°, 30° and 90° at 200 and at 250 km/h, each way, **all SAU channels off**, calm air, the Stage 0 mission.
+   Two pedal numbers are tried in flight on that card, the way the pitch gain was.
+
+*What the first flight found, for the pilot.* Holding is good: with the pitch gain at 1.5 /s the stick is still
+and height changes end within 5 m. The turns went past their heading (43° on a 90° turn at 200 km/h, 12° to 13°
+on 20° and 30° turns at 250 km/h) for two reasons that are the law's, not the aircraft's. First, a safety on the
+heading plan (it may not run more than 5° ahead of the nose) was built so that it copied the nose's own turn
+rate; when the nose swung past the heading, the plan was carried along and the law rolled back into the turn.
+Second, the law steered by the nose, and in a turn the nose trails the direction of flight by 4° to 10° and
+answers the bank 2 to 3 s late, so the law was always steering on old news. Now it steers the direction of
+flight and lets the pedals bring the nose round (Diagram 8). What will still show: the nose passing the heading
+by about 5° for a few seconds after a roll-out, until the pedal numbers are found.
 
 **Amendment 3, 2026-12-04, in place of the three items below:**
 
@@ -407,11 +448,39 @@ flowchart LR
   S4 --> S5["5 Breaks"]
   S5 --> S6["6 250 to 280,<br/>the 280 cap"]
   S6 --> S7["7 Slow flight<br/>and hover"]
+  S6 -.->|"only if a swing at rest<br/>is still there (amendment 4)"| S6A["6a SAU as stabiliser"]
   S7 --> S8["8 Old law removed,<br/>new is the default"]
   S2 -.->|"no-go: stay with today's law,<br/>tidy it instead"| ALT["Cheaper path C"]
 ```
 
+### Diagram 8: how a heading change is steered (amendment 4)
+
+```mermaid
+flowchart LR
+  G["Heading goal<br/>(the nose's heading)"] --> GEN["Heading plan:<br/>S-curve, brakes by its<br/>own stop distance"]
+  GEN --> W{"Plan more than 4°<br/>ahead of the aircraft?"}
+  W -->|"yes: the plan's clock slows,<br/>stopped at 5°. It never<br/>copies the aircraft's rate"| GEN
+  W -->|"no"| PSI["Wanted turn rate =<br/>plan's rate + 0.3 /s x<br/>(plan - steered heading)"]
+  PSI --> BANK["Wanted bank<br/>(lift vector sideways)"]
+  BANK --> ROLL["Roll stick"]
+  ROLL --> VEC["Direction of flight turns<br/>(at once, with the bank)"]
+  VEC --> NOSE["Nose follows 2 to 3 s later<br/>(4° to 10° behind in a turn)"]
+  PED["Pedals: ball to centre,<br/>pedal with the collective"] --> NOSE
+  VEC ==>|"now: nose heading + sideslip,<br/>less the sideslip at rest"| PSI
+  NOSE -.->|"as flown 2026-12-05:<br/>nose heading alone"| PSI
+```
+
+*Who owns what: the heading plan owns where the heading should be now; the bank owns the direction of flight;
+the pedals own the nose. At rest the steered heading is the nose's heading, so "heading 141" still means the
+nose. As flown, the dotted line closed the loop on the late nose, and the diamond copied the nose's rate into the
+plan (1.14).*
+
 ### Decisions Requiring User Input
+
+**Amendment 4 (open; written out with their reasons in Part 2, "Decisions Requiring User Input"):** U76 (your
+tuning file allows 45° of bank in an ordinary turn; fly the next card at 30°?), U77 (on heading means: direction
+of flight within 3°, nose within 5° and inside 2° ten seconds after the roll-out?), U78 (the SAU stage after the
+250 to 280 stage, and only if a swing is still there?).
 
 **Amendment 3 (answered below; written out with its reasons in Part 2, "Decisions Requiring User Input"):**
 
@@ -707,6 +776,16 @@ v_ref += a_ref * dt * pace ;   x_ref += v_ref * dt * pace
 - **At a take** `(x_ref, v_ref, a_ref)` start at the measured value, rate and acceleration, so the flight state is
   held. **A new command** changes `x_goal` only; the three reference values carry on.
 
+**Amendment 4, 2026-12-05 (1.14).** Two things in 1.2 are replaced. (a) The braking line: `v_des` is the largest
+rate from which the generator itself can still stop in the distance left, and `T_g` (the time its jerk needs to
+build its deceleration) takes the place of `T_a`. (b) The lead bound for heading: the reference waits by slowing
+its own clock (`wait`, multiplying the step's time beside `pace`), only when it is ahead of the aircraft the way it
+is going, and nothing of the reference is set from a measurement after the take. *Superseded 2026-12-05
+(amendment 4): the first line of the formula above; "`T_a` is one time constant per goal ..."; and, for heading,
+"`x_ref` and `v_ref` may run ahead of the measured value by at most a set amount" as it was built (the value
+moved to the measured one plus the lead, the rate set to the measured rate). Speed and height keep that form for
+now (Risks).*
+
 **1.3 Wanted acceleration (the lift vector that is asked for)**
 
 ```
@@ -718,6 +797,12 @@ a_u* = max( a_u*, a_need )                                                      
 
 The `k` terms are the correction of unwanted movement: fast, never pace-scaled. There is no integral term: an error
 that persists keeps a non-zero wanted acceleration, and the control keeps moving until it is gone.
+
+**Amendment 4, 2026-12-05 (1.14).** (a) In the third line `psi` is the steered heading `psi_s` (the nose's heading
+plus the sideslip, less the sideslip at rest) and `v_ref(heading)` is multiplied by `wait`. (b) The fourth line is
+`a_u* = max(a_u*, a_lo)`, `a_lo = a_need − a_free × max(0, 1 − a_need / a_ref)`: with no need the bound is the
+existing downward limit, from a need of 1.0 m/s² up it is the need. *Superseded 2026-12-05 (amendment 4):
+`a_u* = max( a_u*, a_need )`, which could never ask downward.*
 
 **1.4 Sharing when lift is short**
 
@@ -791,6 +876,10 @@ larger bound: a nose running at 18 °/s unasked is still met with up to 20 °/s�
 **Amendment 2a:** U68 is answered, 6 °/s stands. What these two kinds of bound make of the stick's own movement, set
 beside the pilot's, is in 1.12 ("Stick and pedal pace").
 *Superseded 2026-12-04 (amendment 2): `nose_rate_max` 10 °/s; nose limits −15° to +15°.*
+
+**Amendment 4, 2026-12-05 (1.14).** `K_rate` is two numbers: **1.5 /s for pitch** (`k_rate_pitch`, measured in
+flight) and 4.0 /s for roll (unchanged). The pitch loop's natural frequency is then 1.2 rad/s. *Superseded
+2026-12-05 (amendment 4): "`K_rate` 4.0 /s" for pitch.*
 
 **1.7 The solve**
 
@@ -1760,6 +1849,252 @@ overshoot. The one-number remedy, if a card shows it, is `roll_rate_max`.
 **Not measured, and what waits on it:** the wind leg (nothing; cards in calm air until it is flown); a raise
 from spooled-down engines to full collective (Stage 4's card); the pedal's effect, properly (Stage 7).
 
+**1.14 Amendment 4 (2026-12-05): what the first flight of the law showed, and what changes**
+
+The flight: `docs/acceptance/2026-12-05-bl-b154-values-flight.md` (the user's words, the readings, the SAU table).
+What flew: `test/bl-b154-flight-values` at `9a455e51` (the bench candidates of `bench-stage1-remedies.md`, each
+switchable in flight). Trace: recorder session `b154-values`, 55 852 rows at 26 per second. Mission air was calm
+(the ground track and the nose's heading plus the exported sideslip agree within 3° through every turn read).
+Everything "measured" below is read from that trace by a scratch script; everything "bench" is the toy, sanity
+only. The bench scripts kept from this pass are `bench/turns.lua` and `bench/heading_candidate.py`.
+
+**(1) Adopted from the flight: three changes that flew, with the values that flew**
+
+| What | Before | Now | What decides it |
+|---|---|---|---|
+| Pitch rate gain, `one_law.k_rate_pitch` (new; pitch line of 1.6 only) | 4.0 /s, shared with roll | **1.5 /s**; range 1.0 to 2.5 /s | **measured in flight**, hold at 200 km/h and 500 m, 15 s each: 4.0 /s, the stick circles ±0.25 at 1.13 Hz (nose rate sd 1.24 °/s); 2.5 /s, ±0.05 at 1.33 Hz (0.21 °/s), the user: *"cyclic keeps moving in a circular fashion \*constantly\*, not good"*; 1.5 /s, ±0.001 (0.01 °/s), the user: *"about still, acceptable."* Held at 250 km/h too (±0.001, nose rate sd 0.04 °/s). Written steps of 0.05 flown at 1.5 /s at 200 and at 250 km/h without an upset |
+| Roll rate gain, `one_law.k_rate` | 4.0 /s | **4.0 /s, unchanged**, roll only | measured: with the wanted bank moving steadily at 8.5 °/s the bank follows 3.4° to 4.5° behind (0.4 to 0.5 s). The 7° the bank went past in the roll-in is a step of the wanted bank, not the roll loop; (2) below |
+| The floor's bound on the wanted upward acceleration (1.3, section 3) | `a_u* = max(a_u*, a_need)` | `a_u* = max(a_u*, a_lo)`, `a_lo = a_need − a_free × max(0, 1 − a_need / a_ref)`, `a_free` = `a_u_d_down_max_g` × g (2.9 m/s², existing), `a_ref` = `alt_accel_cap_mps2` (1.0 m/s², existing). "Binds" means `a_lo > a_u*` | the plan's line could never ask downward (bench: a 100 m climb still climbing 8.1 m/s after 60 s). **Flown:** a take at 166 km/h and 323 m while climbing 3.4 m/s was level in about 4 s; 500 m to 600 m and back peaked at 605 m and bottomed at 496 m. No new constant |
+| The generator's braking line (1.2) | `v_des = sign(e) × sqrt(2 × a_max × |e|)`, lag `T_a = 1 / omega` | the stop distance the generator itself needs: `a_b(v) = min(a_max, sqrt(j_max × v))`, `d(v) = v² / (2 × a_b) + v × (K × T_g + a_b / (2 × j_max))`, `v_des` the largest rate up to `v_max` with `d(v) ≤ |e|`, `T_g = a_b(v_max) / j_max` in place of `T_a`. `K` = `one_law.gen_end_share` **2.0** (first cut, range 1 to 4) | **flown both ways on one heading change of 90° at 200 km/h:** the square-root line went 29° past and then swung ±35° with a period of about 28 s, the bank reaching 43.7°; switched to the stop distance at t 519.6 s, in the same swing, it was inside ±5° by t 550 s. The heights above are this generator. A row with `j_max` zero or non-finite moves nothing (the reference holds) |
+
+- *Superseded 2026-12-05 (amendment 4): the first line of 1.2's formula and "`T_a` is one time constant per goal";
+  `a_u* = max(a_u*, a_need)` in 1.3 and section 3; "`K_rate` 4.0 /s" for pitch in 1.6 (it stands for roll).*
+- The in-flight switch `gen_stop_distance` is not carried over: the square-root line is gone, not kept as an option.
+- **What the bench says at 1.5 /s** (the flown law, `bench/remedies_grid.lua` and `bench/margins.lua`): every case
+  that passed at 2.5 /s passes at 1.5 /s. Better: the harsher inferred growth (0.65 s) after a 5 °/s kick is now
+  held (2.5 /s handed back at 5.6 s); (o5) at 0.7 in the climb reads 0.00 °/s on the grid at both gains (the test branch's own test read 0.507 °/s
+  against its 0.5 °/s limit with 2.5 /s, so the two measures differ; the implementer re-reads it at 1.5 /s); the stick's true effect may be 0.60 to 1.90 times the cell on a
+  neutral nose (0.60 to 1.70 at 2.5 /s) and 0.80 to 1.80 on the measured 1.04 s growth (0.90 to 1.60). Worse: a
+  5 °/s kick on a neutral nose moves the nose 2.7° and is quiet after 5.9 s (2.2° and 4.1 s at 2.5 /s); in the
+  break case (o4) P1 the nose ranges −3.5° to −0.8° (−2.8° to −1.3°). Still not held: a growth of 0.40 s on the
+  measured delay path (hand-back at 6.7 s), which is faster than anything measured (1.04 s) or inferred (0.65 s).
+- **So the bench tests are re-based on 1.5 /s:** the profile's default is 1.5 /s; the three strict xfails ((o1),
+  (o5) at 1.6 twice) become plain passes; the test branch's extra xfail ((o5) at 0.7, climb) is re-read at 1.5 /s and comes back to the plan if it
+  still does not pass;
+  the 0.65 s growth with a 5 °/s kick becomes a pass that is asserted; the 0.40 s case stays a recorded reading.
+- **The toy was more forgiving than the aircraft, and the plan now says so.** At 2.5 /s the toy is quiet (nose
+  rate swing 0.01 to 0.02 °/s on the measured delay path) and the aircraft circled at 1.3 Hz. A swing at 1.1 to
+  1.3 Hz is what a delay of about 0.2 s around a rate loop gives, so the loop in the air has more gain or more
+  delay than the toy's, by a factor of at least 1.7 (2.5 over 1.5). It is not known which. The written steps
+  flown at 1.5 /s (t 305.8 to 348.1 s at 200 km/h, t 1112.6 to 1155.2 s at 250 km/h) are in the trace for the
+  replay tool to fit; test (ac) of section 6 turns the answer into a bench case. Until then **a bench pass on the
+  pitch loop is necessary and not sufficient**, and a gain is only raised in flight.
+
+**(2) The turns: what the trace shows**
+
+Three things, in the order they matter. The first two are the law's; the third is why they bite.
+
+*(a) The lead bound hands the reference the aircraft's own turn rate, in both directions.* 1.2's "a reference
+that cannot be followed waits" was built as: more than 5° apart, put the reference 5° from the nose **and set its
+rate to the measured rate**. The wanted turn rate is then the measured rate plus or minus 0.3 /s × 5° = 1.5 °/s,
+whatever the generator had planned. Every step of the wanted bank in the flight is that line switching on:
+
+| Turn | Moment | Wanted turn rate, °/s | Wanted bank, ° | Measured nose rate, and the check |
+|---|---|---|---|---|
+| 30° at 250 km/h, roll-in | t 1167.67 to 1168.09 s | 5.00 → 1.44 | 37.4 → 12.1 | 0.1 °/s; 0.1 + 1.5 = 1.6 |
+| the same turn, nose 5.7° past the goal | t 1179.07 to 1179.49 s | −0.65 → +2.27 | −4.0 → +16.6 | 3.83 °/s; 3.83 − 1.5 = 2.33 |
+| 90° at 200 km/h, nose 0.5° before the goal | t 374.69 to 375.00 s | 1.88 → 6.34 | 12.0 → 36.8 | 7.8 °/s; 7.8 − 1.5 = 6.3 |
+| 20° at 250 km/h, roll-in; then 4.6° past | t 1417.0 to 1417.6 s; t 1425.0 to 1425.6 s | 3.76 → 2.15; −0.23 → +2.11 | 28.8 → 17.5; 0.1 → 16.5 | 0.7 °/s; 3.63 °/s |
+
+  - *The 90° turn's 43°.* The generator began to brake at the right place (t 372.4 s, 19° before the goal, at
+    6.7 °/s) and the bank came off from 36° to 20°. At the goal the nose was still turning at 7.8 °/s (why: (c)).
+    It got 5° ahead of the reference, the bound gave the reference the nose's 7.8 °/s, and for the next 3.4 s the
+    law asked for the nose's own rate less 1.5 °/s: 36° to 38° of bank again, through another 43°. The reference
+    did not run past the goal by its own plan; it was carried past it.
+  - *The roll-in's 7°.* The wanted bank dropped 25° in one step while the bank was rising at 19 °/s. Stopping
+    19 °/s at the 25 °/s² bound takes 7.2°. The bank peaked 34.9° against a wanted 25.6°.
+  - A step of 20° to 25° in the wanted bank is itself outside "nothing jumps" (1.11) and "sane values, always".
+
+*(b) The heading loop is closed on the nose, and the nose does not sit on the speed vector while it turns.* The
+bank turns the speed vector at once; the nose comes after it, through the fin and the pedals.
+
+| Reading | 90° at 200 km/h | 30° at 250 km/h | 20° at 250 km/h |
+|---|---|---|---|
+| Roll-in: how far the nose had moved when the bank was already at 24° to 32° | +1.9° (bank 32°, 3.0 s in) | −0.6°, the wrong way (bank 32°, 2.6 s in) | +0.4° (bank 24°, 2.5 s in) |
+| Sideslip in the turn (speed vector right of the nose) | 7.3° to 10.2° at 6.2 °/s | 3.4° to 5.8° at 3.3 °/s | 4.0° to 4.4° at 3.2 °/s |
+| Roll-out: nose rate while the bank fell | 6.8 → 8.4 °/s, bank 36° → 15° | 3.6 → 4.2 °/s, bank 26° → 6° | 3.5 → 3.7 °/s, bank 23° → 3° |
+| Sideslip after the roll-out (nose on the far side) | −7.5° | −5.1° | −4.1° |
+| Where the speed vector was when the nose reached the goal | 2.5° past | 1.9° past | 2.7° past |
+| Furthest past the goal: nose; speed vector | 43.3°; 37.5° | 12.8°; 7.9° | 12.1°; 8.2° |
+
+  The slow swing afterwards is the same loop at rest: at 250 km/h the heading swings ±2° to ±4° about the goal with a
+  period of 15.3 s, the bank ±5° to ±8°, the sideslip ±1.4° to ±1.9°, each swing 22 % smaller than the last. The
+  nose's rate peaks 2.3 s after the bank's. A heading held through the bank on a signal that answers 2 to 3 s
+  late is lightly damped at 0.3 /s; that is the ±3° to ±5° hunting, with no generator and no lead bound in it.
+
+*(c) Why the nose was so far off the speed vector: the collective was on its stop in every turn, and the pedals
+were behind it.* The tuning file in use sets the ordinary turn's bank limit to 45° (`MAX_TURN_BANK_DEG`; the
+default is 20°), so a heading change asks for whatever the lift can give.
+
+| Reading | 90° at 200 km/h | 30° at 250 km/h |
+|---|---|---|
+| Collective (lift terms) | +1.00 for about 8 s | +1.00 for about 3 s, then 0.93 to 1.00 |
+| Rotor RPM, before and lowest | 95.9 %, 89.6 % | 95.4 %, 89.3 % (the limiter went from pace to the rpm line) |
+| Bank held, load | 34° to 38°, 1.20 to 1.24 g | 21° to 26° after sharing, 1.08 to 1.13 g |
+| Speed, height | 200 → 217 km/h, −5.9 m | 250 → 256.6 km/h, −6.4 m |
+| Ball, pedals | 0.10 to 0.22 out, pedals 0.14 → 0.76 | 0.08 to 0.32 out, pedals 0.22 → 0.63 |
+
+  - By the user's rule (*"100% is ok as long as it does not lead to other problems like rotor RPM dropping too
+    low, or the other axises going out of control"*, *"89% rotor RPM is fine"*) the collective and the rotor are
+    inside what is allowed. The axis that was not in hand is yaw: the ball stayed 0.1 to 0.3 out for the whole of
+    each turn, the pedals still moving right when the turn ended.
+  - At 250 km/h a collective 0.72 higher gave about 0.1 g, not the 0.43 g the lift cell of 1.13 predicts for a small
+    movement: with the rotor 6 % slower a full raise gives little. This aircraft, as loaded, holds about 25° of
+    bank level at 250 km/h. Recorded; the sharing of 1.4 handled it (share 0.2 to 0.5) and is not changed.
+  - After the 20° turn the pedals stood at 0.42 to 0.37 with the collective back where it began (0.21 before the
+    turn). The ball's movement takes that off at about 0.03 /s, so about 6 s: that is the nose on the far side.
+
+*What it is not.* Not the roll gain ((1), row 2). Not the heading row's `a_max` or `j_max`: the reference alone
+ends a 90° change 0.2° past (bench) and began braking in flight where it should. Not the generator.
+
+**(3) The changes**
+
+*D4-1. A reference waits by slowing its own clock. It never takes a value from the aircraft after the take.*
+
+```
+dir      = sign(v_ref)                         (sign(e + goal_rate) while v_ref is zero)
+ahead    = wrap(x_ref - psi_s) * dir           how far the reference is in front, the way it is going
+wait     = clamp( (lead - ahead) / ((1 - wait_from) * lead), 0, 1 )
+generator step of 1.2 with  dt * pace * wait
+psi_dot* = v_ref * wait + k_psi * wrap(x_ref - psi_s)
+```
+
+  - `lead` is `lead_heading_deg`, 5° (existing). `one_law.lead_wait_from` **0.8** (new; first cut, bench; range
+    0.5 to 0.9): the clock is whole until the reference is 4° in front and stopped at 5°. `wait` multiplies the
+    step's time exactly as `pace` already does, so this is the existing mechanism with one more factor, and the
+    reference's value, rate and acceleration are all continuous. Nothing is stored (Co-moving Fields).
+  - **One-sided by construction.** With the aircraft in front of the reference, `ahead` is negative, `wait` is 1
+    and the reference carries on to its goal and stops there; the `k_psi` term then pulls the aircraft back, as
+    far as the bank limit allows. A nose swinging past the goal can no longer move the reference.
+  - Cost, bench: a break's roll-in to 40° takes 3.46 s at 200 km/h (3.31 s before) and 4.52 s at 150 km/h
+    (5.40 s). At `wait_from` 0.5 they were 5.09 s and 6.65 s, which is why 0.8.
+  - `lead_bound_value` is no longer called for heading. **Speed and height keep theirs for now** (not flown as a
+    fault: both heights ended within 5 m). They have the same property and it is a named risk with a bench case.
+
+*D4-2. The bank steers the speed vector's heading; the pedals bring the nose to it.* This is 1.0's own physics
+(*"Speed vector is attached to CG"*; the lift vector turns the speed vector, the airframe pivots about the CG):
+the heading row had been reading the airframe.
+
+```
+beta       = clamp( sideslip, -15 deg, +15 deg )      exported sideslip, + with the speed vector right of the nose
+psi_s      = psi + beta - beta_rest                   the steered heading; read wherever 1.2 and 1.3 read psi
+beta_rest -> beta with 5 s, only while |v_ref| < 0.3 deg/s and |bank| < 5 deg; bounded to +-3 deg
+at a take:  beta_rest = clamp(beta, -3, +3),  x_ref = psi_s
+```
+
+  - `beta_rest` is the sideslip this aircraft rests at (measured: +1.9° to +2.0° level at 200 km/h with the ball
+    0.03 out, −0.5° to 0° at 250 km/h). Without it the nose would rest that far off the commanded heading. It
+    follows only at rest (`turn_settle_deg_s` 0.3 °/s and `takeover_level_bank_deg` 5°, both existing), so it is a
+    resting trim in the sense of 1.9 and holds its value through a turn. With it `psi_s` equals the nose's heading
+    whenever the aircraft is at rest, so **the goal is still the nose's heading** and a take changes nothing.
+  - The in-band flag, the status line, the spoken readback and the yaw damping keep reading the nose.
+  - **Non-finite.** The sideslip is a new input, checked with `math.isfinite()` where `read_measured` hands it
+    over. Missing or non-finite: the last `beta − beta_rest` is kept for up to 0.5 s, then goes to zero at
+    2 °/s (so `psi_s` becomes the nose's heading, which is what flew, without a step), and `beta_rest` is not
+    updated. It is never read as "no sideslip".
+  - Sign and source, checked on the trace: the nose's heading plus the exported sideslip is the ground track
+    within 0° to 3° through all three turns. **In wind it is not known** whether the exported sideslip is against
+    the air (the wind leg of Stage 0 was not flown); cards stay in calm air until it is, as 1.13 already has it.
+  - New constants (`one_law`): `beta_max_deg` 15° (a bound, from the largest measured 10.2°), `beta_rest_max_deg`
+    3° (from the measured 2.0°), `beta_rest_tau_s` 5 s (first cut, range 3 to 10 s), `beta_hold_s` 0.5 s and
+    `beta_fade_deg_s` 2 °/s (first cuts). Outside body-layer, so declared as ordinary profile values; they would
+    want the tuning mechanism (root `CLAUDE.md`). Grep for an existing constant governing sideslip or a steered
+    heading in `flight_profile.lua` and `flight_law_one.lua`: none.
+
+*D4-3. Yaw is not redesigned here; its two numbers are found in flight, as the pitch gain was.* The pedal
+content of 1.7 stands (expected pedal with the collective, a slow movement to a centred ball, damping). What the
+flight says is that it is too slow in a turn at high collective. The toy has no yaw, so the bench cannot size it.
+The new law gets its own copy of the ball's pace, `one_law.k_ball_pedal` **0.3 /s** (today's `k_ball_pedal`,
+unchanged in value; its own name so that today's law, which shares `main`, is not moved; it goes with today's
+law at Stage 8), and a scale on the expected pedal, `one_law.rho_d_scale` **1.0** (range 0.5 to 2.0; 1.13
+measured the torque over the pedal's effect at 0.29 to 0.39 against a table of 0.23 to 0.28). Both are on the
+in-flight values list. The next card reads the ball and the sideslip in a held turn at each setting.
+
+*D4-4. The trace carries the references.* This diagnosis had to infer the heading reference from the wanted
+turn rate. New fields: `ol_ref_hdg`, `ol_ref_hdg_v`, `ol_psi_s`, `ol_wait`, `ol_beta_rest`, `ol_ref_spd`,
+`ol_ref_h_v`.
+
+**What the bench shows for D4-1 and D4-2** (`bench/turns.lua`; the toy with a nose added on top: the sideslip
+goes to 2° + 1.3 s × the turn rate + 7° per 1.0 of collective moved in the last 4 s, with a 0.7 s lag; fitted
+by eye to this flight and nothing else; bank limit 40°). Furthest the nose goes past the goal, and the largest
+change of the wanted bank in one law step:
+
+| Turn | As flown | D4-1 alone | D4-1 and D4-2 |
+|---|---|---|---|
+| 90° at 200 km/h | 17.9°, step 30.7° | 9.4°, step 4.8° | **3.1°, step 2.3°** |
+| 30° at 200 km/h | 5.4°, step 24.8° | 6.8°, step 3.2° | **1.9°, step 0.8°** |
+| 30° at 250 km/h | 4.7°, step 29.3° | 6.7°, step 3.9° | **1.9°, step 1.0°** |
+| 20° at 250 km/h | 2.9°, step 20.6° | 5.0°, step 2.0° | **1.3°, step 0.7°** |
+| 90° at 150 km/h | 29.3°, step 29.9° | 13.9°, step 5.0° | **4.4°, step 3.8°** |
+| A slower nose (2.5 s, lag 1.5 s, 15° per 1.0): 90° at 200; 30° at 250 km/h | 30.9°, then swinging −8.6° to +3.7° for good; 16.3° | 19.0°; 10.8° | **6.7°; 2.3°** |
+
+  - The toy reproduces the kind of fault (steps of 20° to 30° in the wanted bank, tens of degrees past, and with
+    the slower nose the swing that does not die) and not its size. With both changes the nose is inside 2° for
+    good 9 to 22 s after the command (15 to 39 s as flown). D4-1 alone removes the steps and does not cure the
+    overshoot: the loop is still closed on the late nose. Both are needed.
+  - **What the bench cannot show:** the nose on the far side after the roll-out (4° to 7.5° in flight) comes from
+    the pedals, which the toy does not have. Expect the nose to pass the heading by about that much, briefly,
+    until D4-3's numbers are found, while the speed vector stops on it.
+  - Height in these runs stays within −2.4 m to +2.0 m.
+
+**(4) Stage 1 after this amendment, and the go for its card**
+
+Stage 1's build continues with (1) and (3), then the Reviewer, then its card. The card is Stage 1's (hold and
+take) with Stage 2's heading changes read as well, because they have now been flown once: 20°, 30° and 90° at
+200 and at 250 km/h, each way, all SAU channels off. **Go for the heading part:** the wanted bank never changes
+by more than 3° in one law step; the bank goes at most 3° past the wanted bank (test (u)'s number); the speed
+vector's heading goes at most 3° past the goal; the nose at most 5° past, and inside 2° from 10 s after the
+roll-out; no swing larger than ±1° after 20 s. The nose's 5° is the one number here that waits on D4-3 and on
+U77.
+
+**(5) The SAU as a stabiliser: a named later stage, not built now**
+
+The user, after the channel test (verbatim, in the flight file): *"The real use case for SAU in Mode 1 is
+satabilization of current attitude, removal of the pilot induced oscillation. But for that to work, the controls
+must we fairly static ... when changing attitude deliberately, either the trimmer must be kept pressed, or the
+channel swithced off. When desired attitude/heading is reached and is fairly stable, then SAU can stabilize it
+(if the contorl axises are fairly stable so that SAU and the law do not fight each other)."* and *"First
+priority is to get the Mode 1 fying to work."* Also: *"H channel is for holding a \*heading\*, cannot be used in
+turns."* and *"note that each channel tries to stabilize to the setting it was at when turned on."*
+
+Measured in the channel test (250 km/h, 500 m; B off throughout): K alone cut a 20° turn's overshoot from 12.1°
+to 4.0° and made the hold worse (bank sd 3.67° against 0.33° with everything off, stick fast part 0.009 against
+0.001). K with T while the law moved the stick fought it (stick fast part 0.18 to 0.28, roll rate sd 5.5 °/s).
+So with the law's present gains a channel that is on is a different aircraft, and not a quieter one.
+
+**Stage 6a, "SAU as stabiliser"**, after Stage 6 and before Stage 7, behind its own explore with the user. It is
+built only if a card still shows a swing at rest once D4-1 to D4-3 have flown. The rule it starts from is the
+user's: a channel is on only while the law holds a reached, settled attitude; while the law changes attitude on
+purpose the trimmer is held or the channel is off; H is for a held heading only; a channel holds what it had at
+switch-on. Open questions it must answer first (an investigator pass on the SAU's internals belongs here):
+
+1. Which channels: K and T at rest, H at rest on a held heading, B never? (B was off in every reading.)
+2. Can the law hold the trimmer through the cockpit command path, or only switch channels (device 10, commands
+   3001 to 3015 were used in the test)? Which is gentler at the moment of switching?
+3. What "settled" is, as numbers: reference at rest, rates under what, stick fast part under what, for how long.
+   And what ends it: a new command, a break, a protection, a hand-back.
+4. What the law's stick loop must be while a channel is on (K alone made the hold worse): written steps with
+   each channel on give the effect the law would have to be sized for.
+5. How much stick the SAU can move, and whether the law's cockpit readings show the SAU's part.
+6. In which state the channels are left at a hand-back: as the pilot had them at the take?
+
+**(6) The hand-back at the end of the flight (t 2133 s)**
+
+The user (verbatim): *"I was not paying attention and had my joystick in a bad position, that caused it. No need
+for actions."* The trace agrees: in the row after "You have controls" the roll stick reads 0.305 where the law
+had held 0.004, and the bank follows it to 41° in 2.2 s; the pitch stick moves 2.2 s later. Nothing in the law
+moved. **No change.**
+
 ### 2. What is not a rule any more
 
 By the inventory's section 5 groups (114 rules; the break's own rules already left with the simple break).
@@ -2249,6 +2584,26 @@ four hand-back thresholds on the eight sorties and both Stage 0 flights (silent 
    lift row. **(x)** the replay tool on the two Stage 0 traces finds all 24 written steps (16 in flight 1, 8 in
    flight 2) and reproduces table 1's column A and table F1's within 10 % (a check run by hand at the Stage 1
    review: the traces are not in the repository).
+   **Amendment 4 tests (2026-12-05; 1.14).** Every existing bench case is run again with `k_rate_pitch` 1.5 /s,
+   the floor's `a_lo` and the stop-distance generator as the committed law. **(y)** heights, read as heights: a
+   climb and a descent of 100 m at 200 km/h end within 10 m of the goal and stay there; a hold after a 5 m/s
+   upward kick comes back within 10 m; a take at 80 m sinking 10 m/s holding 80 m does not go lower than it does
+   today (47.5 m) and is back within 10 m at 20 s. **(z)** the generator alone: for height, speed, heading and
+   the break row no change passes its goal by more than 2 % of the change, the reference's rate never passes
+   `v_max`, and a row with `j_max` zero or non-finite moves nothing. **(aa)** heading on the toy with a nose
+   (`bench/turns.lua`'s nose as an option of the toy, off by default; sanity only): 20°, 30° and 90° at 150, 200
+   and 250 km/h, each way: the wanted bank never changes by more than 3° in one law step (5° on the slower
+   nose); the nose ends inside 2° for good; furthest past the goal under 5° (under 8° on the slower nose of
+   1.14's table). The same turns with the sideslip missing, non-finite, and dropping out mid-turn: no step of
+   the wanted bank above 3°, and the law steers the nose. **(ab)** the wait is one-sided: with the reference at
+   rest on its goal, put the nose 10° past it at 5 °/s: the reference does not move (as flown it is carried
+   5° and takes the 5 °/s) and the wanted turn rate is 0.3 /s × the error, toward the goal. Recorded, not
+   asserted: the same upset on the speed and height references, which keep the old bound. **(ac)** a
+   flight-matched pitch case: fit the written steps flown at 1.5 /s with the replay tool, then set the toy's
+   stick effect or delay so that 2.5 /s swings at about 1.3 Hz and 4.0 /s larger, as the aircraft did; on that
+   setting 1.5 /s must be quiet with the stick's effect a further 1.3 times stronger. If no setting of the toy
+   does that, say so with the numbers and leave the case recorded: it is not tuned to pass.
+
 5. **"Gone" tests**: for each rule section 2 calls gone, the scenario that brought the rule, run on the new law
    without it (windup at a stop, the reference running away at full collective, sink beyond the band, the tilt at
    low g, the ball at low g).
@@ -2269,8 +2624,17 @@ names `main` and the flag file. Cards 1 to 3 are flown above 300 m over flat gro
 | **4 Ground** | Ground ahead and radar altitude following as inputs. Amendment 2a: before the card, the recorded terrain profiles are replayed with the 0.4 /s pace and with the engine factor at 78.5 % engine RPM | Today's terrain rows: floor, look-ahead, the 10 % rule, early climb, "altitude 50", late ridge; then vignette A. Amendment 2a adds one row: a descent of 10 s or more with the collective low, toward rising ground, so that the climb the ground needs begins with the engines spooled down |
 | **5 Breaks** | The break pace and 40° | Breaks at 150, 200, 250, left and right, in a row; a low break at 250. **Amendment 3:** this is the card that enters the regime of 1.13 on purpose (1.3 g with the collective near the top from 200 km/h up). It is flown in that order, slowest first, the ordinary breaks above 500 m AGL (first cut: flight 1's upsets lost 80 to 210 m) and the low break last, and each break reads: the highest collective, the pitch rate, control left, the bank's overshoot. A break in which control left goes under 0.4 ends the card |
 | **6 250 to 280** | The 280 bound everywhere | Hold 270; a take at 290; a raise at 270. **Amendment 3:** the raise at 270 km/h is the flown case of flight 2 (0.37 of forward stick per 1.0 going in with it); it reads the nose's largest movement, which with the stick held by hand at 0.33 per 1.0 was 0.9° in 3.8 s |
+| **6a SAU as stabiliser** (amendment 4; later, not built now) | Built only if a card still shows a swing at rest after 1.14's changes. Starts from the user's rule: a channel is on only while the law holds a reached, settled attitude; while it changes attitude on purpose the trimmer is held or the channel is off; H for a held heading only; a channel holds what it had at switch-on | Its own explore with the user and an investigator pass on the SAU first (1.14 (5), six open questions). No card is defined yet |
 | **7 Slow flight and hover** | The `λ` content, yaw row, pedal authority, vortex ring; `min_take_ias_kmh` removed | Needs its own reference flight below 50 km/h first. Today's hover rows. Then `[[BL-B144]]` on top |
 | **8 Removal** | Default flips, today's law and its tests deleted, the flag retired, the rule count redone | OL21 table re-flown row by row |
+
+**Amendment 4, 2026-12-05: Stage 1 continues, and its card changes.** The values flight was not card 1; it was
+a testing flight that found three values and two faults. Stage 1's build takes 1.14 (1) and (3), is reviewed
+again, and then flies its card with Stage 2's heading changes read as well (1.14 (4) has the go). Stage 2's own
+card then keeps height and speed changes and the lowering at 250 km/h. In Stage 2's row, "the bank's overshoot
+in the 30° and 90° heading changes (under 3°)" is joined by 1.14 (4)'s numbers. The in-flight values aid on
+`test/bl-b154-flight-values` (the `law KEY VALUE` command) is a testing aid and takes the light path; its list
+gains `k_ball_pedal`, `rho_d_scale`, `lead_wait_from`, `gen_end_share` and `beta_rest_tau_s`.
 
 **Measured first, and what blocks on it**
 
@@ -2320,6 +2684,16 @@ not looked at separately; the step fits' remainders (R² 0.94 to 0.99 for the st
   The estimator (`flight_signals.lua`) is not changed. In the profile's existing `one_law` block `lag_steps.roll`
   goes from 0 to 2 and the comments beside `filter_n`, `load_box_n` and `lag_steps` take the measured times.
 
+- **Amendment 4 (Stage 1, continued):** `flight_law_one.lua`: the floor's `a_lo`; the stop-distance generator
+  (no switch); `k_rate_pitch`; the heading reference's `wait` in place of `lead_bound_value`; the steered heading
+  and `beta_rest`; its own ball pace and the expected pedal's scale; the new trace fields.
+  `flight_control.lua`: `read_measured` hands over the sideslip (the estimator already exports it as `aoss` in
+  the trace), checked finite there, and the replay path gets the same field. `flight_profile.lua`: the new
+  `one_law` values of 1.14. `aircraft-layer/tests/one_law_toy.lua`: an optional nose (off by default), for test
+  (aa) only. `aircraft-layer/tools/replay_one_law.py`: reads the sideslip and the new trace fields.
+  `plans/flight-law-one-law/bench/`: `turns.lua` and `heading_candidate.py` are this pass's scratch, kept as the
+  record; they are not the implementation. Nothing in body-layer changes.
+
 ### Implementation Plan
 
 1. Stage 0: seam, signals, trace, tools; digest proves no change. Measurement card. **Done 2026-12-04: built,
@@ -2334,6 +2708,12 @@ not looked at separately; the step fits' remainders (R² 0.94 to 0.99 for the st
 3. Stages 2 to 6: one card each; changes between cards are values and the inputs named in the stage table.
 4. Stage 7: slow flight, after its own explore and reference flight.
 5. Stage 8: removal.
+
+**Amendment 4, the order of Stage 1's continuation:** (a) the three flown changes as committed law, with their
+guards, and the existing bench cases re-based on 1.5 /s; tests (y) and (z); (b) D4-1 and test (ab); (c) D4-2,
+the toy's optional nose and test (aa); (d) D4-3's two values and D4-4's trace fields; (e) test (ac); (f) the
+bench gate (o4) again; (g) the replay over the values flight's trace as a smoke run. A case that does not pass
+stops the stage and comes to the user with its numbers, untuned, as before. Then the Reviewer, then the card.
 
 ### Co-moving Fields
 
@@ -2386,7 +2766,50 @@ readings and are not stored.
 All of the amendment 2 state is built in the one `init_at_take` of the new law. The new law's state table has no
 second construction site, and the Stage 1 review greps `flight_law_one.lua` for one before it reads anything else.
 
+**Amendment 4 adds two stored values and removes one write.** Construction sites grepped at `b6bbdeb2`
+(`grep -n 'ref_hdg' aircraft-layer/dcs-export/Petrobrain/*.lua`): the heading reference is built once, in the
+new law's `init_at_take` (line 897), advanced in one place (`step_references`, lines 1011 to 1017) and read in
+two (lines 497 and 1042 to 1044). There is no second construction site, and `flight_control.lua` does not touch
+it. `wait` is computed and used inside one step and is not stored.
+
+| Field | Written by | Transition | Must hold true after |
+|---|---|---|---|
+| heading reference `(x_ref, v_ref, a_ref)` (amendment 4) | internal, the generator only | every step | no value of it is set from a measurement after the take; when it waits, all three keep their values and only its clock slows |
+| heading reference | external (a new heading, a break, "turn", a held bank) | any command | carried, never rebuilt; only the goal or the row moves (unchanged) |
+| `beta_rest` (new) | internal | take, unpark take | `clamp(sideslip, ±3°)`, so the steered heading is the nose's heading and the take moves nothing; with the sideslip missing at the take, zero and the steered heading is the nose's |
+| `beta_rest` | internal | reference at rest and bank under 5° | follows the sideslip with 5 s, inside ±3° |
+| `beta_rest` | internal | a turn, a break, a held bank; a step with the sideslip missing | holds its value |
+| the kept sideslip offset and its age (new; for a missing sideslip) | internal | take | offset zero, age zero |
+| the kept sideslip offset | internal | a step with the sideslip missing or non-finite | held for 0.5 s, then to zero at 2 °/s; a good reading takes over again at no more than 2 °/s, so the steered heading never steps |
+| heading goal | internal | a turn with no end value settles (`turn_mode` ends) | set to the reference's value, which is in steered terms; at rest that is the nose's heading |
+| in-band flag for heading | internal | every step | reads the nose's heading against the goal, as today; it does not read the steered heading |
+
 ### Risks & Unknowns
+
+**Amendment 4, 2026-12-05.**
+
+- **The nose after a roll-out.** With the speed vector stopped on the heading, the nose can still pass it by 4°
+  to 7.5° (measured sideslip on the far side) until the pedals are quicker. D4-3 finds that in flight; the bench
+  cannot. If the two numbers do not do it, the pedal content of 1.7 is the next thing to design, and that is a
+  new amendment, not a tuning.
+- **The exported sideslip in wind: not known** whether it is against the air. In calm air it matches the ground
+  track within 3°. Cards stay in calm air until the wind leg of Stage 0 is flown; if it turns out to be against
+  the ground, `beta_rest`'s ±3° cannot take a crosswind's drift and D4-2 needs the air's direction from elsewhere.
+- **`beta_rest` moves while a slow swing is on** (it follows whenever the reference is at rest and the bank is
+  under 5°). With a 5 s time constant against a 15 s swing it could feed it. Test (aa)'s late swing reads zero on
+  the toy; the card reads the swing after 20 s. The remedy, if it shows, is a longer time constant.
+- **Speed and height references keep the old lead bound**, which also takes the aircraft's rate when the aircraft
+  is ahead. Not seen as a fault in flight. Test (ab) records what an upset does to them; if it carries either
+  past its goal, they take D4-1's form in the same build and the plan is told.
+- **The toy's pitch loop is more forgiving than the aircraft's** (quiet at 2.5 /s where the aircraft circled).
+  Until test (ac) has a flight-matched case, a bench pass does not clear a higher pitch gain.
+- **The ordinary turn rides the collective's stop** at the 45° bank limit in the user's tuning file: rotor RPM
+  89.3 to 89.6 % (floor 88 %), speed up to 17 km/h over, height within 6.4 m. Allowed by the user's rule, and the
+  sharing held it. It is also where the pedals fall behind. U76.
+- **A break was not flown.** D4-1 slows a break's roll-in on the bench by 0.15 s at 200 km/h. Stage 5 reads it.
+- *Closed:* "Today's law overshoots its bank in a roll-in; not shown that the new law does not" (1.13): the new
+  law's 7° was a step of the wanted bank, and with the wanted bank moving steadily the bank is 3.4° to 4.5°
+  behind and does not pass it.
 
 **Amendment 3, 2026-12-04: what Stage 0 closed, changed and added.**
 
@@ -2502,6 +2925,25 @@ second helicopter becomes a matrix, a limits table and a pace table. The open am
 
 ### Decisions Requiring User Input
 
+**Amendment 4, 2026-12-05 (open). None of the three blocks the build; the recommended answers are what the plan
+has. The hand-back at the end of the flight is not a question: answered 2026-12-05 (user, verbatim): *"I was not
+paying attention and had my joystick in a bad position, that caused it. No need for actions."***
+
+- **U76: Your tuning file sets the ordinary turn's bank limit to 45° (the default is 20°; a break is 40°). Fly
+  the next card with it at 30°?** recommend: yes, 30° for the one-law cards, and decide the lasting value after
+  that card; why: at 250 km/h the aircraft held 21° to 26° level with the collective on its stop and the rotor
+  at 89.3 %, so 45° does not turn it faster there, it only decides how far the roll-in goes past what can be
+  held, and the pedals fall behind while the collective is on the stop. The law must fly sanely at 45° as well;
+  the bench runs it at 40°.
+- **U77: Is this what "on the heading" means after a turn: the direction of flight no more than 3° past, the
+  nose no more than 5° past and inside 2° from ten seconds after the roll-out, no swing over ±1° after 20 s?**
+  recommend: yes for the next card; why: the nose's 5° is what the pedals leave today (4° to 7.5° measured), and
+  the card finds the pedal numbers; your *"Heading I'd like to keep quite stable"* is the 2° and the ±1°.
+- **U78: The SAU stage sits after the 250 to 280 stage, and is built only if a swing at rest is still there
+  once these changes have flown?** recommend: yes; why: *"First priority is to get the Mode 1 fying to work"*,
+  and with a channel on, the hold was worse than with all off (bank sd 3.67° against 0.33°), so it is its own
+  piece of work with its own measurements.
+
 **Answered 2026-12-04 (user, verbatim):** *"U75 - yes"* and, on the plan check's carried question (the sortie-15-magnitude raise checked on the bench only, before Stage 1 flies): *"The worst pitch-up case - use the bench"*. So the engine factor stays as 1.13 has it, and that case is checked by toy test (o4) only; it is not flown on purpose.
 
 **Amendment 3, 2026-12-04 (answered above). It did not block Stage 1's build: the recommended answer is what the plan
@@ -2575,7 +3017,7 @@ where he wants an expectation? Everything found is listed, including what is lef
 | 9 | Section 3, engines spooling, 0.2 /s at 74 % to free at 93 % | a ramp between two numbers | left: continuous already |
 | 10 | 1.4, held heading slack 0; break acceleration slack 0 under 200 | hard zeros | left: the first is his words (*"Heading I'd like to keep quite stable"*), the second is U65, open **Amendment 2:** U65 is answered yes. |
 | 11 | 1.4, held speed or height: slack falls from 1 to 0 over 10 % | a ramp | left: his number, continuous |
-| 12 | 1.2, lead bound: the reference waits when it is too far ahead | a clamp | left: a limit on the reference, approached smoothly by the square-root profile |
+| 12 | 1.2, lead bound: the reference waits when it is too far ahead | a clamp | left: a limit on the reference, approached smoothly by the square-root profile  **Amendment 4 (2026-12-05): changed for heading.** As built the clamp also copied the measured rate into the reference, which stepped the wanted bank by 20° to 25° and carried the reference past its goal. Now the reference's clock slows and nothing is copied (1.14, D4-1) |
 | 13 | 1.7, pedals at speed: ball and damping, no expectation against speed | an action with no lead: slowing down needs right pedal, speeding up left, and he knows it before the ball shows it | **changed (amendment 1a)**: an expected pedal movement with the speed reference, sized by the measured trim pedal by speed (1.7a). *(First verdict, superseded: "left, flagged".)* |
 | 14 | 1.7, roll row: no expectation of the roll a collective movement brings | no lead | left: the cell is 0 in the fits; nothing to expect |
 | 15 | 1.5, stick moving the lift and the lift moving with nose and bank | the reverse of 4 | left: already in the solve (1.7a, last paragraph) |
