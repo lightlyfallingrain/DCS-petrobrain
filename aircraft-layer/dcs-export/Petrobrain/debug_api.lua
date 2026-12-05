@@ -326,8 +326,10 @@ end
 -- The one law's settings (`profile.one_law`, BL-B154 plan 1.14) that may be
 -- set in flight with a key `one_law__NAME`: only these, each inside the
 -- plan's own range for it (sane values; `plans/flight-law-one-law/plan.md`
--- 1.6, 1.7, 1.12, 1.14). `k_ball_pedal`'s range is a first cut (the plan
--- names none); the pedals' own 0.8 /s bound applies on top.
+-- 1.6, 1.7, 1.12, 1.14, 1.15). `k_ball_pedal`'s range is a first cut (the
+-- plan names none); the pedals' own 0.8 /s bound applies on top.
+-- `turn_ped_scale` and `bank_lead_share` reach 0, which is off and flies as
+-- card 1 did (1.15 (4)); `speed_accel_cap_mps2` tops out at today's 1.4.
 local ONE_LAW_KEYS = {
     k_rate_pitch = { 1.0, 2.5 },
     k_rate = { 2.0, 6.0 },
@@ -339,6 +341,11 @@ local ONE_LAW_KEYS = {
     k_ball_pedal = { 0.1, 1.0 },
     rho_d_scale = { 0.5, 2.0 },
     beta_rest_tau_s = { 3.0, 10.0 },
+    turn_ped_scale = { 0.0, 1.5 },
+    turn_ped_lead_s = { 0.0, 1.5 },
+    bank_lead_share = { 0.0, 1.5 },
+    beta_rest_ball = { 0.005, 0.05 },
+    speed_accel_cap_mps2 = { 0.5, 1.4 },
 }
 
 -- The table and field a profile key names: `one_law__NAME` is

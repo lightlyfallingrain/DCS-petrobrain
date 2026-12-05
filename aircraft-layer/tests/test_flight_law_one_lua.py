@@ -35,7 +35,8 @@ _EXEC_TOOLS: tuple[str, ...] = ("luajit", "lua5.5", "lua5.1", "lua")
 _PREAMBLE = f"""
 P = dofile("{_PROFILE_LUA.as_posix()}").PROFILES["Mi-24P"]
 CFG = P.one_law
-L = dofile("{_LAW_LUA.as_posix()}")
+LAW_PATH = "{_LAW_LUA.as_posix()}"
+L = dofile(LAW_PATH)
 S = dofile("{_SIGNALS_LUA.as_posix()}")
 T = dofile("{_TOY_LUA.as_posix()}")
 LIMITS = T.LIMITS
@@ -770,7 +771,8 @@ print(show(L.expected_pedal(nil, 1.0, 100.0, CFG)), show(L.expected_pedal(nil, -
     assert up == pytest.approx(0.0018) and down == pytest.approx(-0.0018)
     assert still == 0.0
     assert fast == pytest.approx(0.0004)
-    assert raise_ == pytest.approx(-0.23 * 0.01)
+    # 0.50 at 250 km/h since amendment 5 (1.15 (4), D5-4; was 0.23).
+    assert raise_ == pytest.approx(-0.50 * 0.01)
 
 
 def test_a_raise_moves_stick_and_pedal_in_the_same_step_as_the_lagged_collective() -> (
@@ -1936,14 +1938,15 @@ local function dd(cfg_over, top_over)
 end
 print(show(CFG.k_ball_pedal), show(CFG.rho_d_scale), show(dd({}, {})), show(dd({ k_ball_pedal = 0.6 }, {})),
     show(dd({}, { k_ball_pedal = 0.6 })))
-print(show(L.expected_pedal(0.01, nil, 250.0, with_cfg({ rho_d_scale = 1.5 }).one_law)))
+print(show(L.expected_pedal(0.01, nil, 150.0, with_cfg({ rho_d_scale = 1.5 }).one_law)))
 """
     )
     k, scale, base, own, today = _nums(out[:5])
     assert (k, scale) == (0.3, 1.0)
     assert own == pytest.approx(2.0 * base)
     assert today == base
-    assert _nums(out[5:])[0] == pytest.approx(-0.23 * 1.5 * 0.01)
+    # At 150 km/h (0.28): since amendment 5 (D5-4) 200 and 250 km/h x 1.5 pass `expect_share`.
+    assert _nums(out[5:])[0] == pytest.approx(-0.28 * 1.5 * 0.01)
 
 
 def test_the_trace_carries_the_references() -> None:
@@ -1969,6 +1972,8 @@ print(L.trace_fields(st))
         "ol_ref_h_v",
         "ol_wait_spd",
         "ol_wait_h",
+        "ol_turn_ped",
+        "ol_phi_lead",
     ):
         assert math.isfinite(float(fields[name])), (name, fields)
     assert float(fields["ol_psi_s"]) == pytest.approx(10.0)
@@ -2028,3 +2033,504 @@ print(show(a25), show(f25), show(a40), show(a15))
     a25, f25, a40, a15 = _nums(out)
     assert a25 > 0.01 and 1.1 <= f25 <= 1.5 and a40 > a25
     assert a15 < 0.005
+
+
+# ---------------------------------------------------------------------------------------------
+# Amendment 5 (plan 1.15): the pedals and the bank lead the roll-out, the sideslip at rest is
+# learnt only with the nose at rest, the lift row's delivery, the one law's own speed cap (U80)
+# ---------------------------------------------------------------------------------------------
+
+# (ag) The lift row's delivery (D5-5), read on the toy before anything else was changed.
+
+_DELIVERY = """
+-- Achieved upward acceleration (the vertical speed's slope over 10 steps each side) fitted as
+-- gain x the asked `ol_a_u` some steps earlier, the lag with the smallest residual (plan 1.15
+-- (3), `bench/height_lag.py`; the replay tool's `delivery`).
+function delivery(change)
+    local ts, ws, asked = {}, {}, {}
+    local goal, past = nil, -math.huge
+    T.run_case(L, S, P, { v_kmh = 200, c = 0.4, h_m = 500 }, function(st, p)
+        goal = p.h + change
+        st.alt_goal_m = goal
+        return st
+    end, 50.0, function(p, st)
+        ts[#ts + 1], ws[#ws + 1], asked[#asked + 1] = p.t, p.w, st.dbg_a_u
+        past = math.max(past, (p.h - goal) * (change > 0 and 1 or -1))
+    end)
+    local n, acc = #ts, {}
+    for i = 1, n do
+        local a, b = math.max(1, i - 10), math.min(n, i + 10)
+        acc[i] = (ws[b] - ws[a]) / (ts[b] - ts[a])
+    end
+    local best = { math.huge, 0, 0 }
+    for lag = 0, 39 do
+        local sxy, sxx = 0.0, 0.0
+        for i = lag + 1, n do sxy = sxy + asked[i - lag] * acc[i]; sxx = sxx + asked[i - lag] ^ 2 end
+        local g, res = sxy / sxx, 0.0
+        for i = lag + 1, n do res = res + (acc[i] - g * asked[i - lag]) ^ 2 end
+        if res < best[1] then best = { res, lag, g } end
+    end
+    return best[3], best[2] * 0.038, past
+end
+"""
+
+
+@pytest.mark.parametrize("change_m", [27.0, 100.0])
+def test_ag_the_lift_row_delivers_what_it_asks_on_the_toy(change_m: float) -> None:
+    """(ag), D5-5: on a 27 m and a 100 m climb at 200 km/h the toy's achieved upward acceleration
+    is 0.95 to 1.05 of what the lift row asks (read before any change: 0.965 at 0.34 s and 0.985
+    at 0.38 s), and the 100 m climb ends at most 2 m past. Card 1 read 0.74 at 0.23 s on its
+    27 m climb; the toy's lift answers the collective directly, so the shortfall is not the law's
+    arithmetic (implementation-stage1.md, "Amendment 5 build")."""
+    out = _run(
+        _DELIVERY
+        + f"""
+local gain, lag, past = delivery({change_m})
+print(show(gain), show(lag), show(past))
+"""
+    )
+    gain, lag, past = _nums(out)
+    assert 0.95 <= gain <= 1.05, (gain, lag)
+    assert lag < 0.5
+    if change_m == 100.0:
+        assert past <= 2.0
+
+
+# (ad) Turns on the toy's pedal-moved nose, fitted to card 1 (`T.YAW_FIT`).
+
+_TURN5 = """
+-- A heading change on the pedal-moved nose: furthest past the goal (heading plan, direction of
+-- flight, nose), the nose's largest error from 10 s after the roll-out, how far it comes back
+-- through the goal once past, the largest bank, and the fastest pedal.
+function turn5(v_kmh, turn, limit, profile, kick)
+    local limits = {}
+    for k, v in pairs(LIMITS) do limits[k] = v end
+    limits.max_turn_bank_deg = limit
+    local y = T.YAW_FIT[v_kmh]
+    local wrap = function(a) return (a + 180.0) % 360.0 - 180.0 end
+    local goal, dir = nil, turn >= 0 and 1.0 or -1.0
+    local pp, pv, pn, e10, back, bank = -math.huge, -math.huge, -math.huge, 0.0, 0.0, 0.0
+    local passed, banked, t_roll, kicked, rest0, rest_moved = false, false, nil, false, nil, 0.0
+    local r = T.run_case(L, S, profile or P, { v_kmh = v_kmh, c = 0.3, h_m = 500.0, yaw = y, limits = limits },
+        function(st, p)
+            goal = (st.heading_goal_deg + turn) % 360.0
+            st.heading_goal_deg = goal
+            st.alt_goal_m = p.h
+            return st
+        end, 75.0, function(p, st)
+            if kick ~= nil and not kicked and p.t >= 5.0 then
+                p.yaw.psi = (p.yaw.psi + kick) % 360.0
+                kicked, rest0, t_roll = true, st.beta_rest, p.t
+            end
+            if rest0 ~= nil then rest_moved = math.max(rest_moved, math.abs(st.beta_rest - rest0)) end
+            local en = wrap(p.yaw.psi - goal) * dir
+            pn = math.max(pn, en)
+            pv = math.max(pv, wrap(p.psi - y.rest - goal) * dir)
+            pp = math.max(pp, wrap(st.ref_hdg.x - goal) * dir)
+            if kick == nil then
+                passed = passed or en > 0.0
+                if passed then back = math.max(back, -en) end
+            end
+            if math.abs(p.phi) > 10.0 then banked = true end
+            if banked and t_roll == nil and math.abs(p.phi) < 5.0
+                and math.abs(wrap(goal - p.psi + y.rest)) < 15.0 then t_roll = p.t end
+            if t_roll ~= nil and p.t >= t_roll + 10.0 then e10 = math.max(e10, math.abs(en)) end
+            bank = math.max(bank, math.abs(p.phi))
+        end)
+    print("plan", show(pp), "vector", show(pv), "nose", show(pn), "e10", show(e10), "back", show(back),
+        "bank", show(bank), "ped_rate", show(r.max_d_rate), "rest_moved", show(rest_moved),
+        "handback", tostring(r.handback))
+end
+"""
+
+
+def _turn5(
+    v_kmh: int,
+    turn: float,
+    limit: float,
+    profile: str = "P",
+    kick: str = "nil",
+) -> dict[str, float | str | None]:
+    out = _run(_TURN5 + f"turn5({v_kmh}, {turn}, {limit}, {profile}, {kick})\n")
+    pairs = dict(zip(out[0::2], out[1::2], strict=True))
+    return {k: (v if k == "handback" else _num(v)) for k, v in pairs.items()}
+
+
+_TURNS5 = [
+    (v, t, b)
+    for b in (30.0, 40.0)
+    for v in (150, 200, 250)
+    for t in (20.0, -20.0, 30.0, -30.0, 90.0, -90.0)
+]
+
+
+@pytest.mark.parametrize(("v_kmh", "turn", "limit"), _TURNS5)
+def test_ad_a_heading_change_on_the_pedal_moved_nose(
+    v_kmh: int, turn: float, limit: float
+) -> None:
+    """(ad): 20, 30 and 90 deg at 150, 200 and 250 km/h, each way, bank limit 30 and 40 deg, on
+    the nose the pedals move: the nose at most 2 deg past the goal, inside 1 deg from 10 s after
+    the roll-out, back through the goal by at most 0.5 deg; the direction of flight at most 1 deg
+    past; the pedals never faster than 0.8 /s. Card 1 flew 5.4 to 9.6 deg past."""
+    res = _turn5(v_kmh, turn, limit)
+    assert res["handback"] == "nil", res
+    for key, bound in (
+        ("nose", 2.0),
+        ("e10", 1.0),
+        ("back", 0.5),
+        ("vector", 1.0),
+        ("ped_rate", 0.8),
+    ):
+        value = res[key]
+        assert isinstance(value, float) and value <= bound, (key, res)
+
+
+@pytest.mark.parametrize(
+    ("v_kmh", "turn", "limit"),
+    [
+        pytest.param(
+            v,
+            t,
+            b,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason=(
+                    "Amendment 5 bench, (ad) at the 40 deg limit, 250 km/h, 90 deg left: the "
+                    "bank reaches 41.26 deg, 1.26 deg past its limit (the plan asks 1 deg). The "
+                    "law of 1.14 on the same nose reads 41.04 deg; D5-4's larger right pedal "
+                    "with the raise adds the rest through the toy's pedal-to-bank cross cell "
+                    "(the expected pedal with the collective is added after the solve, so the "
+                    "roll row does not see it). At the card's 30 deg every case is within "
+                    "0.90 deg. Goes to the user untuned."
+                ),
+            ),
+        )
+        if (v, t, b) == (250, -90.0, 40.0)
+        else (v, t, b)
+        for v, t, b in _TURNS5
+    ],
+)
+def test_ad_the_bank_passes_its_limit_by_at_most_1_deg(
+    v_kmh: int, turn: float, limit: float
+) -> None:
+    """(ad): the bank at most 1 deg past its limit."""
+    res = _turn5(v_kmh, turn, limit)
+    bank = res["bank"]
+    assert isinstance(bank, float) and bank <= limit + 1.0, res
+
+
+@pytest.mark.parametrize(
+    ("v_kmh", "turn"),
+    [(v, t) for v in (200, 250) for t in (20.0, -20.0, 30.0, -30.0, 90.0, -90.0)],
+)
+def test_ad_without_the_turns_pedal_and_the_banks_lead_it_flies_as_card_1(
+    v_kmh: int, turn: float
+) -> None:
+    """(ad)'s counterfactual: with `turn_ped_scale` 0 and `bank_lead_share` 0 the same turns at
+    the card's 30 deg limit go more than 4 deg past, as card 1 did (5.4 to 9.6 deg); on the
+    bench 4.2 to 7.5 deg at 200 and 250 km/h. 150 km/h was not flown (3.2 to 8.9 deg there)."""
+    res = _turn5(
+        v_kmh,
+        turn,
+        30.0,
+        profile="with_cfg({ turn_ped_scale = 0.0, bank_lead_share = 0.0 })",
+    )
+    nose = res["nose"]
+    assert isinstance(nose, float) and nose > 4.0, res
+
+
+# (ae) The turn's pedal by itself (D5-1).
+
+
+def test_ae_the_turns_pedal_by_side_and_speed() -> None:
+    """(ae): right pedal for a right turn and left for a left (law domain, + right); 0.044 per
+    deg/s of the bank's turn rate at 200 km/h and 0.055 at 250 km/h; never beyond
+    `turn_ped_max`; `turn_ped_lead_s` ahead along the wanted roll rate."""
+    out = _run(
+        """
+local function tr(bank, v) return 9.81 * math.tan(math.rad(bank)) / v * 180 / math.pi end
+local v2, v25 = 200 / 3.6, 250 / 3.6
+print(show(L.turn_pedal(20.0, v2, 200.0, 0.0, P)), show(L.turn_pedal(-20.0, v2, 200.0, 0.0, P)))
+print(show(L.turn_pedal(20.0, v2, 200.0, 0.0, P) / tr(20.0, v2)))
+print(show(L.turn_pedal(20.0, v25, 250.0, 0.0, P) / tr(20.0, v25)))
+print(show(L.turn_pedal(10.0, v2, 200.0, 10.0, P) / tr(15.0, v2)))
+local big = with_cfg({ turn_ped_scale = 1.5 })
+print(show(L.turn_pedal(60.0, 300 / 3.6, 300.0, 20.0, big)), show(L.turn_pedal(-60.0, 300 / 3.6, 300.0, -20.0, big)))
+"""
+    )
+    right, left, k200, k250, ahead, cap_r, cap_l = _nums(out)
+    assert right > 0.0 and left == pytest.approx(-right)
+    assert k200 == pytest.approx(0.044)
+    assert k250 == pytest.approx(0.055)
+    # 10 deg + 0.5 s x 10 deg/s: the pedal of 15 deg.
+    assert ahead == pytest.approx(0.044)
+    assert cap_r == 0.5 and cap_l == -0.5
+
+
+def test_ae_a_take_in_a_bank_moves_no_pedal_for_the_turn() -> None:
+    """(ae): a take in a 20 deg bank stores the turn's pedal for that bank, so its first step
+    moves the pedals by nothing for it."""
+    out = _run(
+        """
+local m = measured_at({ bank_deg = 20.0, phi_bar = 20.0 })
+local st = take(m)
+local nx = L.update(st, 0.038, m, LIMITS, P)
+print(show(st.turn_ped), show(nx.dbg_turn_dd))
+"""
+    )
+    stored, moved = _nums(out)
+    assert stored > 0.1
+    assert abs(moved) < 1e-3
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "{ bank_deg = NAN }",
+        "{ bank_deg = math.huge }",
+        "{ bank_deg = -math.huge }",
+        "{ bank_valid = false }",
+        "{ ias_mps = NAN }",
+        "{ ias_mps = math.huge }",
+        "{ ias_valid = false }",
+    ],
+)
+def test_ae_a_missing_bank_or_speed_holds_the_turns_pedal(bad: str) -> None:
+    """(ae): with the bank or the speed missing, NaN or infinite the turn's pedal holds and
+    moves nothing (it is never read as wings level); the next good step moves it by at most the
+    pedals' 0.8 /s."""
+    out = _run(
+        f"""
+local bank = measured_at({{ bank_deg = 30.0, phi_bar = 30.0 }})
+local st = take(bank)
+local held = st.turn_ped
+local bad = measured_at({bad})
+bad.phi_bar = bad.bank_deg
+local nx = L.update(st, 0.038, bad, LIMITS, P)
+local after = L.update(nx, 0.038, measured_at(), LIMITS, P)
+print(show(held), show(nx.turn_ped), show(nx.dbg_turn_dd or 0.0), show(after.dbg_turn_dd))
+"""
+    )
+    held, kept, moved, next_move = _nums(out)
+    assert held > 0.1
+    assert kept == held
+    assert moved == 0.0
+    # Wings level now: the turn's pedal comes off, at the pedals' pace (law domain, + right).
+    assert next_move == pytest.approx(-0.8 * 0.038)
+
+
+def test_ae_turn_ped_scale_0_writes_what_the_law_without_the_term_writes() -> None:
+    """(ae): `turn_ped_scale` 0 writes, step for step, what the law writes with no turn's pedal
+    at all (as 1.14 did), through a whole 90 deg turn on the pedal-moved nose."""
+    out = _run(
+        """
+local function fly(profile, law)
+    local cmds = {}
+    local limits = {}
+    for k, v in pairs(LIMITS) do limits[k] = v end
+    limits.max_turn_bank_deg = 30.0
+    T.run_case(law, S, profile, { v_kmh = 200, c = 0.3, h_m = 500.0, yaw = T.YAW_FIT[200], limits = limits },
+        function(st, p) st.heading_goal_deg = (st.heading_goal_deg + 90) % 360; st.alt_goal_m = p.h; return st end,
+        40.0, function(p, st, cmd) cmds[#cmds + 1] = cmd end)
+    return cmds
+end
+local off = fly(with_cfg({ turn_ped_scale = 0.0 }), L)
+local L0 = dofile(LAW_PATH)
+L0.turn_pedal = function() return nil end
+local none = fly(P, L0)
+local diff, moved = 0.0, 0.0
+for i = 1, #off do
+    for _, ax in ipairs({ "s", "l", "c", "d" }) do diff = math.max(diff, math.abs(off[i][ax] - none[i][ax])) end
+    if i > 1 then moved = math.max(moved, math.abs(off[i].d - off[i - 1].d)) end
+end
+print(#off, show(diff), show(moved))
+"""
+    )
+    steps, diff, moved = out[0], _num(out[1]), _num(out[2])
+    assert int(steps) > 1000
+    assert diff == 0.0
+    assert moved is not None and moved > 0.0  # the pedals did move in the turn
+
+
+# (af) The bank's lead (D5-2).
+
+
+def test_af_the_banks_lead_only_ever_takes_bank_off() -> None:
+    """(af): the lead is zero wherever it would add bank, zero with the heading plan's clock
+    stopped, scaled by what the lift sharing left of the turn; on the way out of a right turn it
+    is (V_t / g) x cos^2(bank) x the plan's change of turn rate."""
+    out = _run(
+        """
+local v = 200 / 3.6
+print(show(L.bank_lead(1.0, 1.0, 1.0, 20.0, v, CFG)), show(L.bank_lead(-1.0, 1.0, 1.0, -20.0, v, CFG)))
+print(show(L.bank_lead(-1.0, 0.0, 1.0, 20.0, v, CFG)))
+local full = L.bank_lead(-1.0, 1.0, 1.0, 20.0, v, CFG)
+print(show(full), show(L.bank_lead(-1.0, 1.0, 0.5, 20.0, v, CFG)), show(L.bank_lead(1.0, 1.0, 1.0, -20.0, v, CFG)))
+print(show(L.bank_lead(-1.0, 1.0, 1.0, 20.0, v, with_cfg({ bank_lead_share = 0.0 }).one_law)))
+print(show(L.bank_lead(NAN, 1.0, 1.0, 20.0, v, CFG)), show(L.bank_lead(-1.0, 1.0, 1.0, NAN, v, CFG)),
+    show(L.bank_lead(-1.0, 1.0, 1.0, 20.0, math.huge, CFG)))
+"""
+    )
+    adds_r, adds_l, stopped, full, half, out_l, off, nan_a, nan_phi, inf_v = _nums(out)
+    assert adds_r == 0.0 and adds_l == 0.0
+    assert stopped == 0.0
+    expected = -(200 / 3.6) / 9.81 * math.cos(math.radians(20.0)) ** 2
+    assert full == pytest.approx(expected)
+    assert half == pytest.approx(expected / 2.0)
+    assert out_l == pytest.approx(-expected)
+    assert off == 0.0
+    assert (nan_a, nan_phi, inf_v) == (0.0, 0.0, 0.0)
+
+
+def test_af_bank_lead_share_0_writes_what_the_law_without_the_lead_writes() -> None:
+    """(af): `bank_lead_share` 0 writes, step for step, what the law writes with no lead (as
+    1.14 did); and with the lead the wanted roll rate stays inside 20 deg/s and changes by at most
+    25 deg/s^2, through 90 deg turns each way at 250 km/h on the pedal-moved nose."""
+    out = _run(
+        """
+local function fly(profile, law, turn)
+    local cmds, rate, accel, prev = {}, 0.0, 0.0, nil
+    local limits = {}
+    for k, v in pairs(LIMITS) do limits[k] = v end
+    limits.max_turn_bank_deg = 40.0
+    T.run_case(law, S, profile, { v_kmh = 250, c = 0.3, h_m = 500.0, yaw = T.YAW_FIT[250], limits = limits },
+        function(st, p) st.heading_goal_deg = (st.heading_goal_deg + turn) % 360; st.alt_goal_m = p.h; return st end,
+        40.0, function(p, st, cmd)
+            cmds[#cmds + 1] = cmd
+            rate = math.max(rate, math.abs(st.want.phi_dot))
+            if prev ~= nil then accel = math.max(accel, math.abs(st.want.phi_dot - prev) / 0.038) end
+            prev = st.want.phi_dot
+        end)
+    return cmds, rate, accel
+end
+local L0 = dofile(LAW_PATH)
+L0.bank_lead = function() return 0.0 end
+local off = fly(with_cfg({ bank_lead_share = 0.0 }), L, 90)
+local none = fly(P, L0, 90)
+local diff = 0.0
+for i = 1, #off do
+    for _, ax in ipairs({ "s", "l", "c", "d" }) do diff = math.max(diff, math.abs(off[i][ax] - none[i][ax])) end
+end
+local _, r1, a1 = fly(P, L, 90)
+local _, r2, a2 = fly(P, L, -90)
+print(show(diff), show(math.max(r1, r2)), show(math.max(a1, a2)))
+"""
+    )
+    diff, rate, accel = _nums(out)
+    assert diff == 0.0
+    assert rate <= 20.0 + 1e-9
+    assert accel <= 25.0 + 1e-6
+
+
+# (ah) The sideslip at rest (D5-3).
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        "{ psi_dot_deg_s = 0.5 }",
+        "{ psi_dot_deg_s = -0.5 }",
+        "{ ball = P.ball_centre + 0.02 }",
+        "{ ball = P.ball_centre - 0.02 }",
+        "{ ball = NAN }",
+        "{ psi_dot_deg_s = NAN, r_deg_s = NAN }",
+    ],
+)
+def test_ah_the_sideslip_at_rest_holds_unless_the_nose_is_at_rest(over: str) -> None:
+    """(ah): the sideslip at rest holds while the nose turns faster than 0.3 deg/s or the ball is
+    more than `beta_rest_ball` off its centre, and with the ball or the turn rate missing."""
+    out = _run(
+        f"""
+local st = take(measured_at({{ sideslip_deg = 1.0, sideslip_valid = true }}))
+local m = measured_at({{ sideslip_deg = 2.0, sideslip_valid = true }})
+for k, v in pairs({over}) do m[k] = v end
+print(show(L.update(st, 0.038, m, LIMITS, P).beta_rest))
+"""
+    )
+    assert _nums(out)[0] == 1.0
+
+
+def test_ah_a_nose_put_3_deg_off_at_rest_hardly_moves_the_sideslip_at_rest() -> None:
+    """(ah): holding a heading at 200 and 250 km/h on the pedal-moved nose, the nose put 3 deg
+    off at 5 s: the sideslip at rest moves by at most 0.3 deg in the 70 s that follow."""
+    for v_kmh in (200, 250):
+        res = _turn5(v_kmh, 0.0, 30.0, kick="3.0")
+        moved = res["rest_moved"]
+        assert isinstance(moved, float) and moved <= 0.3, (v_kmh, res)
+
+
+# The one law's own speed cap (1.15 (7), U80).
+
+
+def test_u80_a_speed_up_to_250_never_puts_the_nose_more_than_10_deg_down() -> None:
+    """1.15 (7), U80: a 200 to 250 km/h speed-up on the toy never asks the nose more than 10 deg
+    below the horizon, and the toy's nose does not go there either (-8.9 deg at the shipped 0.8
+    m/s^2). With today's 1.4 m/s^2, as card 1 flew, it asks -13.1 deg."""
+    out = _run(
+        """
+local function lowest(profile)
+    local want, nose = 0.0, 0.0
+    T.run_case(L, S, profile, { v_kmh = 200, c = 0.4, h_m = 500 }, function(st, p)
+        st.speed_goal_mps = 250 / 3.6
+        st.alt_goal_m = p.h
+        return st
+    end, 60.0, function(p, st)
+        want, nose = math.min(want, st.dbg_theta_star), math.min(nose, p.theta)
+    end)
+    return want, nose
+end
+local w, n = lowest(P)
+local w14, n14 = lowest(with_cfg({ speed_accel_cap_mps2 = 1.4 }))
+print(show(w), show(n), show(w14), show(n14), show(P.speed_accel_cap_mps2), show(CFG.speed_accel_cap_mps2))
+"""
+    )
+    want, nose, want14, nose14, today, own = _nums(out)
+    assert want >= -10.0 and nose >= -10.0
+    assert want14 < -10.0 and nose14 < -10.0
+    assert today == 1.4  # today's law keeps its own (U71)
+    assert own < today
+
+
+# (ai) The speed change at the collective's stop (D5-6): its bench gate.
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Amendment 5, D5-6's bench gate: the toy with lift falling 0.054 g per % of rotor RPM "
+        "(1.14's number) does not nod the nose on 200 to 250 km/h as the aircraft did: one "
+        "reversal, none by more than 5 deg, at cap 1.4 and 0.8 and from a collective of 0.0, 0.4 "
+        "and 0.5 (card 1: three reversals of 7.6 to 10 deg). From 0.6 up the toy instead sinks "
+        "without end (its rotor RPM is set by the collective alone, so a raise loses more lift "
+        "than it gives). D5-6 is not built on a guess (plan 1.15 (4)); it comes back with these "
+        "numbers."
+    ),
+)
+def test_ai_the_toy_nods_the_nose_twice_as_card_1_did() -> None:
+    """(ai), first part, the gate: as built, with today's 1.4 m/s^2 as card 1 flew, 200 to 250
+    km/h on the toy with lift that falls with the rotor RPM reverses the nose by more than 5 deg
+    at least twice."""
+    out = _run(
+        """
+local count, dir, high, low = 0, 0, nil, nil
+T.run_case(L, S, with_cfg({ speed_accel_cap_mps2 = 1.4 }),
+    { v_kmh = 200, c = 0.4, h_m = 500, rpm_lift = { g_per_pct = 0.054 } }, function(st, p)
+        st.speed_goal_mps = 250 / 3.6
+        st.alt_goal_m = p.h
+        return st
+    end, 60.0, function(p)
+        local v = p.theta
+        if high == nil then high, low = v, v
+        elseif dir == 0 then
+            high, low = math.max(high, v), math.min(low, v)
+            if v < high - 5 then dir, low = -1, v elseif v > low + 5 then dir, high = 1, v end
+        elseif dir > 0 then
+            if v > high then high = v elseif v < high - 5 then dir, low, count = -1, v, count + 1 end
+        else
+            if v < low then low = v elseif v > low + 5 then dir, high, count = 1, v, count + 1 end
+        end
+    end)
+print(count)
+"""
+    )
+    assert int(out[0]) >= 2

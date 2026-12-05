@@ -306,7 +306,9 @@ def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
     block = re.search(r"local ONE_LAW_KEYS = \{(.*?)\n\}", text, re.DOTALL)
     assert block is not None
     keys = re.findall(r"(\w+) = \{ ([\d.]+), ([\d.]+) \}", block.group(1))
-    assert len(keys) == 10
+    # 10 of amendment 4, and 5 of amendment 5 (plan 1.15 (4) D5-7 less `lift_wait_span_g`,
+    # D5-6 not built; and 1.15 (7)'s `speed_accel_cap_mps2`).
+    assert len(keys) == 15
     script = f"""
 local P = dofile({str(_PETROBRAIN_DIR / "flight_profile.lua")!r}).PROFILES["Mi-24P"].one_law
 for _, name in ipairs({{ {", ".join(repr(k[0]) for k in keys)} }}) do

@@ -1264,6 +1264,18 @@ M.PROFILES["Mi-24P"] = {
         -- derived the same way (implementation-stage1.md).
         jerk_speed_mps3 = 1.0,
         snap_speed_mps4 = 1.37,
+        -- The speed reference's top acceleration, m/s^2: the one law's own
+        -- copy of today's `speed_accel_cap_mps2` (1.4, which today's law
+        -- keeps; U71), lowered by U80 (user, 2026-12-05, "as recommended"):
+        -- a routine speed change puts the nose at most 10 deg below the
+        -- horizon. Card 1's 1.4 asked 1.7 to 2.1 m/s^2 with the correction,
+        -- the nose 14 deg down. Set on the toy (1.15 (7)), 200 to 250 km/h,
+        -- lowest nose: 0.9 gives -9.7 deg, 0.8 gives -8.9 (wanted -8.9), 0.7
+        -- gives -8.4. At 1.4 the toy reads -13.8 where card 1 flew -14.3
+        -- (its nose 0.8 deg past the wanted -13.5), so 0.8 keeps about 1 deg
+        -- for that; 18 s to within 1 km/h (U80's recommendation: "about 20
+        -- s"). Range 0.5 to 1.4.
+        speed_accel_cap_mps2 = 0.8,
         -- Sideways jerk of the turn reference, m/s^3: g x the bank rate
         -- (9.81 x 20 deg/s, 1.11); divided by the speed for the heading.
         jerk_turn_mps3 = 3.4,
@@ -1366,9 +1378,12 @@ M.PROFILES["Mi-24P"] = {
         -- 275 km/h measured in Stage 0), held at the ends.
         rho_s_table = { { 50.0, 0.09 }, { 100.0, 0.10 }, { 150.0, 0.16 },
             { 200.0, 0.22 }, { 250.0, 0.29 }, { 275.0, 0.37 } },
-        -- Right pedal per 1.0 of raise, by km/h (the pilot's own ratios).
+        -- Right pedal per 1.0 of raise, by km/h. 150 km/h and below the
+        -- pilot's own ratios; 200 and 250 km/h fitted on card 1, 2026-12-05
+        -- (1.15 (4), D5-4: 0.40 and 0.50, were 0.24 and 0.23; the steady
+        -- turns gave 0.36 and 0.59). At 250 it equals `expect_share`.
         rho_d_table = { { 50.0, 0.37 }, { 100.0, 0.21 }, { 150.0, 0.28 },
-            { 200.0, 0.24 }, { 250.0, 0.23 } },
+            { 200.0, 0.40 }, { 250.0, 0.50 } },
         -- Scale on that expected pedal (1.14 (3), D4-3; found in flight:
         -- 1.13 measured the torque over the pedal's effect at 0.29 to 0.39
         -- against the table's 0.23 to 0.28). Range 0.5 to 2.0; the pedal
@@ -1379,6 +1394,31 @@ M.PROFILES["Mi-24P"] = {
         -- change here leaves today's law alone (1.14 (3), D4-3; found in
         -- flight).
         k_ball_pedal = 0.3,
+        -- The pedal a turn needs (1.15 (4), D5-1): right pedal per deg/s of
+        -- the turn rate the bank will give, by km/h. 200 and 250 measured on
+        -- card 1, 2026-12-05 (0.044, 0.055: the fitted nose; the steady turns
+        -- gave 0.038, 0.052); 50, 150 and 300 the same line through them,
+        -- inferred. Read `turn_ped_lead_s` ahead along the law's own wanted
+        -- roll rate (the nose answers a pedal in 0.5 to 0.67 s, measured;
+        -- range 0 to 1.5 s). `turn_ped_scale` on it (range 0.5 to 1.5; 0 is
+        -- off and flies as card 1 did); never beyond `turn_ped_max` (a
+        -- bound: 40 deg of bank at 250 km/h asks 0.37).
+        k_turn_table = { { 50.0, 0.011 }, { 150.0, 0.033 }, { 200.0, 0.044 },
+            { 250.0, 0.055 }, { 300.0, 0.066 } },
+        turn_ped_lead_s = 0.5,
+        turn_ped_scale = 1.0,
+        turn_ped_max = 0.5,
+        -- The bank leaves a turn with the heading plan (1.15 (4), D5-2): the
+        -- share of the plan's own change of turn rate put into the wanted
+        -- roll rate, toward less bank only. 1.0 asks for the bank the plan
+        -- wants 1 / `k_att` = 1 s ahead, the lag card 1 measured. Range 0 to
+        -- 1.5; 0 is off.
+        bank_lead_share = 1.0,
+        -- The sideslip at rest is learnt only with the ball within this of
+        -- its centre (1.15 (4), D5-3): about 0.5 deg of sideslip at 200 km/h
+        -- and 0.3 deg at 250 (measured 0.022 and 0.039 of ball per deg).
+        -- Range 0.005 to 0.05.
+        beta_rest_ball = 0.01,
         -- Angle of attack in level flight, deg, by km/h (150 and up measured
         -- in both Stage 0 flights; it belongs to that load-out).
         alpha_level_table = { { 50.0, -5.0 }, { 100.0, -3.0 }, { 150.0, -0.7 },

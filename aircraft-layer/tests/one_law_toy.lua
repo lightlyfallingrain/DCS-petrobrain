@@ -42,6 +42,19 @@ What it is, and every choice in it (implementation-stage1.md lists them):
   flight and nothing else). The law then reads the nose's heading and rate,
   and the sideslip unless `beta_mode` says it is "missing", "nan", or
   missing from `drop_at` s on.
+- Optional, off by default, for the amendment 5 tests (plan 1.15 (2),
+  `bench/pedal_lead.lua`): a nose that the PEDALS move, fitted to card 1's
+  flight of 2026-12-05 (`bench/yaw_fit.py`; the nose within 0.34 to 0.48 deg
+  rms). beta = the speed vector's heading less the nose's; r_dot = n_b x
+  (beta - rest) - n_r x r + n_d x (pedals right - at the start) - kap x n_d x
+  (collective - at the start); the ball is the profile's centre + k_ball x
+  (beta - rest). `T.YAW_FIT` holds the fitted values by km/h. The law reads
+  the nose's heading and rate, the sideslip and the ball.
+- Optional, off by default, for test (ai) (plan 1.15 (4), D5-6): lift that
+  falls with the rotor RPM, `rpm_lift` = { g_per_pct = g of load lost per %
+  of rotor RPM under the start's }. From 1.14 (2): at 250 km/h a collective
+  0.72 higher gave about 0.1 g where the lift cell predicts 0.43 g, with the
+  rotor from 95.4 % to 89.3 %, so (0.43 - 0.1) / 6.1 = 0.054 g per %.
 --]]
 
 local T = {}
@@ -62,6 +75,16 @@ local function interp(tbl, x)
 end
 
 local RPM_BY_C = { { -1.0, 96.5 }, { 0.1, 96.0 }, { 0.37, 95.3 }, { 0.61, 94.6 }, { 0.86, 89.3 }, { 1.0, 87.0 } }
+
+-- The pedal-moved nose fitted to card 1 (plan 1.15 (2)): n_r /s, n_b deg/s^2
+-- per deg, n_d deg/s^2 per 1.0 of pedal, kap pedal per 1.0 of collective,
+-- rest deg (the sideslip at rest), k_ball ball per deg. 200 and 250 km/h
+-- fitted; 150 km/h inferred, not flown (`bench/pedal_lead.lua`).
+T.YAW_FIT = {
+    [150] = { n_r = 1.1, n_b = 1.0, n_d = 35.0, kap = 0.40, rest = 2.0, k_ball = 0.015 },
+    [200] = { n_r = 1.5, n_b = 1.0, n_d = 35.0, kap = 0.40, rest = 2.0, k_ball = 0.022 },
+    [250] = { n_r = 2.0, n_b = 1.0, n_d = 35.0, kap = 0.50, rest = 0.0, k_ball = 0.039 },
+}
 
 -- `opts`: v_kmh, h_m, nose_deg (default the level nose), bank_deg, w_mps,
 -- c (collective at the start), s, l, d (cockpit at the start), c_ref (the
@@ -104,6 +127,8 @@ function T.new(opts)
     local gamma = math.atan2(p.w, p.V) * DEG
     p.alpha_off = interp(cfg.alpha_level_table, p.V * 3.6) - (p.theta - gamma)
     p.rpm = interp(RPM_BY_C, c)
+    p.rpm0 = p.rpm
+    p.rpm_lift = opts.rpm_lift
     p.eng = 92.0
     -- Histories, newest first: written commands (transport delay), cockpit
     -- positions (effect delay), collective (the raise's nose-up, 0.3 s).
@@ -128,6 +153,16 @@ function T.new(opts)
         }
         p.nose.psi = (p.psi - nose.rest) % 360.0
     end
+    if opts.yaw ~= nil then
+        local y = {}
+        for k, v in pairs(opts.yaw) do y[k] = v end
+        y.psi = (p.psi - y.rest) % 360.0
+        y.r = 0.0
+        y.beta = y.rest
+        y.d0 = -p.ck.d
+        y.c0 = c
+        p.yaw = y
+    end
     return p
 end
 
@@ -144,6 +179,17 @@ local function step_nose(p, dt)
     local psi = (p.psi - n.beta) % 360.0
     n.rate = wrap180(psi - n.psi) / dt
     n.psi = psi
+end
+
+-- The pedal-moved nose after one law step `dt` (see the header).
+local function step_yaw(p, dt)
+    local y = p.yaw
+    y.beta = wrap180(p.psi - y.psi)
+    local r_dot = y.n_b * (y.beta - y.rest) - y.n_r * y.r
+        + y.n_d * ((-p.ck.d) - y.d0) - y.kap * y.n_d * (p.ck.c - y.c0)
+    y.r = y.r + r_dot * dt
+    y.psi = (y.psi + y.r * dt) % 360.0
+    y.beta = wrap180(p.psi - y.psi)
 end
 
 local function sigma(p, c)
@@ -205,6 +251,9 @@ function T.step(p, written)
         local de = p.ck_hist[ef.d + 1].d
         local c_nose = p.c_hist[8] -- 0.3 s at 0.038 s steps
         local n = p.n0 + cfg.lift_cell / G * (ce - p.c0)
+        if p.rpm_lift ~= nil then
+            n = n - p.rpm_lift.g_per_pct * (p.rpm0 - p.rpm)
+        end
         local gp, gr = cells(p, n)
         local cosphi, sinphi = math.cos(p.phi * RAD), math.sin(p.phi * RAD)
         local costh, sinth = math.cos(p.theta * RAD), math.sin(p.theta * RAD)
@@ -242,6 +291,9 @@ function T.step(p, written)
     p.steps = p.steps + 1
     if p.nose ~= nil then
         step_nose(p, dt)
+    end
+    if p.yaw ~= nil then
+        step_yaw(p, dt)
     end
     table.insert(p.ck_hist, 1, { s = p.ck.s, l = p.ck.l, c = p.ck.c, d = p.ck.d })
     table.remove(p.ck_hist)
@@ -298,6 +350,14 @@ function T.measured(p, sig, profile)
         else
             m.sideslip_deg, m.sideslip_valid = n.beta, true
         end
+    end
+    local y = p.yaw
+    if y ~= nil then
+        m.psi_deg = y.psi
+        m.psi_dot_deg_s = y.r
+        m.r_deg_s = y.r
+        m.sideslip_deg, m.sideslip_valid = y.beta, true
+        m.ball = profile.ball_centre + y.k_ball * (y.beta - y.rest)
     end
     return m
 end

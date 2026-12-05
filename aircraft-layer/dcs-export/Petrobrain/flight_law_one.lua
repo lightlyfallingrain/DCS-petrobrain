@@ -1,6 +1,6 @@
 --[[
 Petrobrain / flight_law_one -- BL-B154 Stage 1 (`plans/flight-law-one-law/
-plan.md`, section 1 as 1.13 and 1.14 amend it, sections 3 and 5): the one
+plan.md`, section 1 as 1.13 to 1.15 amend it, sections 3 and 5): the one
 flight law for mode 1. Video game add-on context: this flies the simulated
 Mi-24P in DCS World for the player's AI copilot; nothing here controls real
 hardware.
@@ -34,9 +34,10 @@ into a wanted attitude (1.5) and wanted body rates and angular
 accelerations (1.6); one incremental solve (1.7) moves stick, roll stick and
 collective by the effect matrix, under each control's bounds (1.8), with the
 stick and pedal a collective movement is expected to need (1.7a). Pedals at
-speed are not solved on yaw acceleration: they move with the collective and
-the speed reference by what is expected, toward a centred ball, and against
-yaw the bank does not explain (1.7, "Pedals").
+speed are not solved on yaw acceleration: they move with the collective, the
+speed reference and the turn the bank is about to give by what is expected
+(1.15, D5-1), toward a centred ball, and against yaw the bank does not
+explain (1.7, "Pedals").
 
 Protections are inputs: the floor (`a_need`), and the three lines that bound
 how fast the collective may rise (control left, rotor RPM with the engine
@@ -564,18 +565,42 @@ function M.direction(a_f_star, a_r_star, inp, n_hat, bank_limit, cfg)
     return theta_star, phi_star
 end
 
+-- The bank's lead out of a turn (1.15 (4), D5-2), deg/s: the roll rate that
+-- keeps the bank with the heading plan's own change of turn rate,
+-- `bank_lead_share` x (V_t / g) x cos^2(bank) x the plan's acceleration x
+-- its clock (`wait`) x what the lift sharing left of the turn (`share`).
+-- Zero where it would add bank: toward more bank it carried the bank 3.4 to
+-- 4.1 deg past its limit on the bench and bought nothing. Nothing measured
+-- is differentiated; zero without the bank or the speed.
+function M.bank_lead(a_ref, wait, share, phi, v_t, cfg)
+    if not (finite(a_ref) and finite(wait) and finite(share) and finite(phi) and finite(v_t)
+        and finite(cfg.bank_lead_share))
+    then
+        return 0.0
+    end
+    local cosphi = math.cos(clamp(phi, -80.0, 80.0) * RAD)
+    local lead = cfg.bank_lead_share * v_t / GRAVITY * cosphi * cosphi * a_ref
+        * clamp(wait, 0.0, 1.0) * clamp(share, 0.0, 1.0)
+    if lead * phi > 0.0 then
+        return 0.0
+    end
+    return clamp(lead, -cfg.roll_rate_max_deg_s, cfg.roll_rate_max_deg_s)
+end
+
 -- Wanted turning (1.6): the asked nose and bank rates, bounded and changing
 -- at most at their acceleration bounds; then body rates with the turn
 -- kinematics, then the wanted angular acceleration (the correction, with its
--- own larger bound; pitch has its own gain, 1.14 (1)).
-function M.wanted_turning(prev, theta_star, phi_star, psi_dot_star, inp, dt, cfg)
+-- own larger bound; pitch has its own gain, 1.14 (1)). `phi_lead` (deg/s,
+-- D5-2) is added to the asked bank rate inside its bounds.
+function M.wanted_turning(prev, theta_star, phi_star, psi_dot_star, inp, dt, cfg, phi_lead)
     local out = { theta_dot = prev.theta_dot, phi_dot = prev.phi_dot }
     if theta_star ~= nil and inp.theta ~= nil then
         local des = clamp(cfg.k_att * (theta_star - inp.theta), -cfg.nose_rate_max_deg_s, cfg.nose_rate_max_deg_s)
         out.theta_dot = approach(prev.theta_dot, des, cfg.nose_accel_max_deg_s2 * dt)
     end
     if phi_star ~= nil and inp.phi ~= nil then
-        local des = clamp(cfg.k_att * (phi_star - inp.phi), -cfg.roll_rate_max_deg_s, cfg.roll_rate_max_deg_s)
+        local des = clamp(cfg.k_att * (phi_star - inp.phi) + (phi_lead or 0.0),
+            -cfg.roll_rate_max_deg_s, cfg.roll_rate_max_deg_s)
         out.phi_dot = approach(prev.phi_dot, des, cfg.roll_accel_max_deg_s2 * dt)
     end
     local phi = (inp.phi or 0.0) * RAD
@@ -746,6 +771,26 @@ function M.expected_pedal(d_c, d_v_ref_kmh, v_kmh, cfg)
     return clamp(amount, -bound, bound)
 end
 
+-- The pedal a turn needs (1.15 (4), D5-1), law domain (+ right): the pedal
+-- that holds the nose round with the direction of flight, `k_turn` per deg/s
+-- of the turn rate the bank will give `turn_ped_lead_s` from now, the bank
+-- moving at the law's own wanted roll rate `phi_dot_star`. Today's law's
+-- `k_turn_coord_pedal`, brought in with its measured size and read from the
+-- bank, which the direction of flight turns with. A position: its change is
+-- the movement. nil without the bank or the speed (the term then holds; it
+-- is never read as wings level).
+function M.turn_pedal(phi, v_t, ias_kmh, phi_dot_star, profile)
+    local cfg = profile.one_law
+    if not (finite(phi) and finite(v_t) and finite(ias_kmh)) then
+        return nil
+    end
+    local rate = finite(phi_dot_star) and phi_dot_star or 0.0
+    local look = clamp(phi + cfg.turn_ped_lead_s * rate, -profile.break_max_bank_deg, profile.break_max_bank_deg)
+    local turn = turn_rate_at_bank(look, math.max(v_t, profile.yaw_damp_v_floor_mps))
+    local ped = cfg.turn_ped_scale * interp(cfg.k_turn_table, ias_kmh) * turn
+    return clamp(ped, -cfg.turn_ped_max, cfg.turn_ped_max)
+end
+
 -- The hand-back (section 3, U71, U73): the one place this law stops. Returns
 -- the reason (nil: none) and the yaw-rate count, in seconds: it grows by the
 -- step's time while the yaw rate is beyond the threshold, returns to zero the
@@ -820,9 +865,11 @@ local function height_row(inp, limits, profile, g_s)
     }
 end
 
+-- The one law's own speed cap (1.15 (7), U80), so today's shared value and
+-- today's law are left alone.
 local function speed_row(profile, g_s)
     local cfg = profile.one_law
-    local v_max = profile.speed_accel_cap_mps2 * g_s
+    local v_max = cfg.speed_accel_cap_mps2 * g_s
     return {
         v_lo = -v_max, v_hi = v_max,
         a_max = cfg.jerk_speed_mps3 * g_s, j_max = cfg.snap_speed_mps4 * g_s,
@@ -991,6 +1038,9 @@ function M.init_at_take(measured, limits, command, seed, profile)
     -- The yaw damping already in the captured pedals, so the first step adds
     -- only its change.
     state.yaw_damp = M.yaw_damping(inp, profile)
+    -- Likewise the turn's pedal, for the bank at the take with the roll rate
+    -- zero (D5-1), so a take in a bank moves no pedal for it.
+    state.turn_ped = M.turn_pedal(inp.phi, inp.v_t, inp.ias_kmh, 0.0, profile)
     return state
 end
 
@@ -1012,10 +1062,14 @@ end
 -- The steered heading (1.14 (3), D4-2): the nose's heading plus the sideslip,
 -- less the sideslip this aircraft rests at, so the bank steers the direction
 -- of flight through the air (never the ground track, U77). The sideslip at
--- rest follows only with the heading reference at rest and the wings level.
--- A missing or non-finite sideslip keeps the last offset for `beta_hold_s`,
--- then fades it to zero (the nose's heading) at `beta_fade_deg_s`; a good
--- reading joins again at that rate. Writes `nx`; nil without a heading.
+-- rest follows only at rest: the heading reference at rest, the wings level,
+-- and the nose at rest too (1.15 (4), D5-3: its own turn rate under the
+-- settle rate and the ball within `beta_rest_ball` of its centre; card 1
+-- measured it following the nose's swing after a roll-out). A missing turn
+-- rate or ball is not "at rest". A missing or non-finite sideslip keeps the
+-- last offset for `beta_hold_s`, then fades it to zero (the nose's heading)
+-- at `beta_fade_deg_s`; a good reading joins again at that rate. Writes
+-- `nx`; nil without a heading.
 local function step_steered(nx, inp, dt, limits, profile)
     local cfg = profile.one_law
     if inp.psi == nil then
@@ -1024,7 +1078,9 @@ local function step_steered(nx, inp, dt, limits, profile)
     local fade = cfg.beta_fade_deg_s * dt
     if inp.beta ~= nil then
         local beta = clamp(inp.beta, -cfg.beta_max_deg, cfg.beta_max_deg)
-        if math.abs(nx.ref_hdg.v) < profile.turn_settle_deg_s and inp.phi ~= nil
+        local nose_at_rest = inp.psi_dot ~= nil and math.abs(inp.psi_dot) < profile.turn_settle_deg_s
+            and inp.ball ~= nil and math.abs(inp.ball - profile.ball_centre) < cfg.beta_rest_ball
+        if nose_at_rest and math.abs(nx.ref_hdg.v) < profile.turn_settle_deg_s and inp.phi ~= nil
             and math.abs(inp.phi) < limits.takeover_level_bank_deg
         then
             local k = math.min(1.0, dt / cfg.beta_rest_tau_s)
@@ -1182,8 +1238,11 @@ local function step_wanted(nx, inp, dt, speed_goal, wait, limits, profile)
     if a_need_binds and u2 < a_lo then
         u2 = a_lo
     end
+    -- What the sharing left of the turn, for the bank's lead (D5-2).
+    nx.turn_share = 1.0
     if math.abs(a_r) > 1e-9 then
         psi_dot_star = psi_dot_star * r2 / a_r
+        nx.turn_share = clamp(r2 / a_r, 0.0, 1.0)
     end
     nx.dbg_psi_dot_star = psi_dot_star
     nx.dbg_a_f, nx.dbg_a_r, nx.dbg_a_u = f2, r2, u2
@@ -1191,11 +1250,23 @@ local function step_wanted(nx, inp, dt, speed_goal, wait, limits, profile)
 end
 
 -- The pedals' movement for the step before the collective's share is known
--- (plan domain, + left): the expected pedal with the speed reference, toward
--- a centred ball, against yaw the bank does not explain.
-local function step_pedal_pre(nx, inp, dt, profile)
+-- (plan domain, + left): the expected pedal with the speed reference, the
+-- turn's pedal (D5-1), toward a centred ball, against yaw the bank does not
+-- explain. The turn's pedal is a stored position moving toward its value at
+-- no more than the pedals' own pace, so a scale changed in flight is taken
+-- off by movement, never as a step.
+local function step_pedal_pre(nx, inp, dt, profile, phi_dot_star)
     local cfg = profile.one_law
     local dd = M.expected_pedal(nil, nx.d_v_ref_kmh, inp.ias_kmh, cfg)
+    local turn_ped = M.turn_pedal(inp.phi, inp.v_t, inp.ias_kmh, phi_dot_star, profile)
+    nx.dbg_turn_dd = 0.0
+    if turn_ped ~= nil then
+        local held = nx.turn_ped or turn_ped
+        local moved = approach(held, turn_ped, cfg.pedal_rate_max * dt)
+        nx.dbg_turn_dd = moved - held
+        dd = dd - nx.dbg_turn_dd
+        nx.turn_ped = moved
+    end
     if inp.ball ~= nil then
         local weight = 1.0
         if inp.load ~= nil and profile.ball_load_full_g > profile.ball_load_zero_g then
@@ -1299,13 +1370,15 @@ function M.update(state, dt, measured, limits, profile)
     local a_f, a_r, a_u, psi_dot_star = step_wanted(nx, inp, dt_eff, speed_goal, wait, limits, profile)
     local n_hat = M.load_for_cells(inp.load, cfg)
     local theta_star, phi_star = M.direction(a_f, a_r, inp, n_hat or 1.0, bank_limit_deg(nx, limits, profile), cfg)
-    local turning = M.wanted_turning(nx.want, theta_star, phi_star, psi_dot_star, inp, dt_eff, cfg)
+    local phi_lead = M.bank_lead(nx.ref_hdg.a, wait.hdg, nx.turn_share, inp.phi, inp.v_t, cfg)
+    nx.dbg_phi_lead = phi_lead
+    local turning = M.wanted_turning(nx.want, theta_star, phi_star, psi_dot_star, inp, dt_eff, cfg, phi_lead)
     nx.want = { theta_dot = turning.theta_dot, phi_dot = turning.phi_dot }
     nx.omega_star = { q = turning.q, p = turning.p, r = turning.r }
     nx.dbg_theta_star, nx.dbg_phi_star = theta_star, phi_star
     nx.dbg_q_dot_star, nx.dbg_p_dot_star = turning.q_dot, turning.p_dot
 
-    local dd_pre = step_pedal_pre(nx, inp, dt_eff, profile)
+    local dd_pre = step_pedal_pre(nx, inp, dt_eff, profile, turning.phi_dot)
     step_expectation(nx, inp, dt_eff, profile)
 
     -- The solve (1.7, 1.8): which rows and controls have their signals.
@@ -1408,7 +1481,8 @@ end
 -- value (deg) and rate (deg/s), the steered heading (deg), the heading
 -- clock's `wait`, the sideslip at rest (deg), the speed reference (m/s), the
 -- height reference's value (m, in its frame) and rate (m/s), and the speed
--- and height clocks' `wait`.
+-- and height clocks' `wait`; the turn's pedal (law domain, + right) and the
+-- bank's lead (deg/s) (1.15 (4), D5-7).
 function M.trace_fields(state)
     local function n(v)
         return finite(v) and string.format("%.4f", v) or "nil"
@@ -1427,7 +1501,8 @@ function M.trace_fields(state)
         .. "ol_q_s=%s ol_p_s=%s ol_r_s=%s ol_qd_s=%s ol_pd_s=%s "
         .. "ol_exp_s=%s ol_exp_ov=%s ol_f=%s ol_dd=%s ol_xc=%s ol_hb_yaw=%s ol_hb=%s "
         .. "ol_ref_hdg=%s ol_ref_hdg_v=%s ol_psi_s=%s ol_wait=%s ol_beta_rest=%s "
-        .. "ol_ref_spd=%s ol_ref_h=%s ol_ref_h_v=%s ol_wait_spd=%s ol_wait_h=%s",
+        .. "ol_ref_spd=%s ol_ref_h=%s ol_ref_h_v=%s ol_wait_spd=%s ol_wait_h=%s "
+        .. "ol_turn_ped=%s ol_phi_lead=%s",
         n(state.left), n(state.left_p), n(state.left_r), n(state.pace),
         tostring(state.lim_reason), n(state.up_rate),
         n(lines.left), n(lines.rpm), n(lines.stall),
@@ -1439,7 +1514,8 @@ function M.trace_fields(state)
         n(state.dbg_exp_s), n(state.exp_overlay), n(state.dbg_f), n(state.dbg_dd), n(state.x_c),
         n(state.hb_yaw_s), tostring(state.handback_reason),
         n(r_hdg.x), n(r_hdg.v), n(state.dbg_psi_s), n(state.dbg_wait), n(state.beta_rest),
-        n(r_spd.x), n(r_h.x), n(r_h.v), n(state.dbg_wait_spd), n(state.dbg_wait_h))
+        n(r_spd.x), n(r_h.x), n(r_h.v), n(state.dbg_wait_spd), n(state.dbg_wait_h),
+        n(state.turn_ped), n(state.dbg_phi_lead))
 end
 
 return M
