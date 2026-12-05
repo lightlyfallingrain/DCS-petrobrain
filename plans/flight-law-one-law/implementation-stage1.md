@@ -242,7 +242,7 @@ pedals 60.8 and 45.4 against 58.4 and 44.6: **all within 10 %**. The collective'
   pace ends); the test takes 90.9 %.
 - **(o1)'s "0.10 s transport delay"** is built as 0.024 s of transport plus the effect's 2 law steps, with no
   actuator lag. The measured path (one step, 0.09 s lag, 2 steps) is recorded beside it above.
-- **U66's "unable" line is not built.** The law flies a speed goal under 100 km/h as 100 km/h (and over 280 as 280).
+- **U66's "unable" line is not built** — and will not be: the user dropped it 2026-12-05 (plan.md, U66 narrowed). The law flies a speed goal under 100 km/h as 100 km/h (and over 280 as 280).
   The spoken "unable" needs body-layer to know the law kind, i.e. `fc_law_kind` in `schema/flight_control.py`, which
   means extending the existing `test_to_api_dict_carries_every_field`; not changed without permission (carried from
   Stage 0).

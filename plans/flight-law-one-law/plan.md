@@ -447,6 +447,11 @@ recommended"*; *"U67 - as recommended"*. So: U63 yes (two laws, flag file); U64 
 proposed (20 °/s, 40° in a break), nose rate asked back as U68; U65 yes (bank gives first in a break); U66 yes (below
 100 km/h today's law, a speed command under 100 km/h flown as 100 km/h with "unable"); U67 yes (measurement flight first).
 
+**U66 narrowed 2026-12-05 (user, verbatim):** *"\"the \"unable\" line for a speed below 100 km/h.\" -> ignore, this is
+just temporary until we build flying slower that 100 km/h"*. So the spoken "unable" is **not built**: a speed under
+100 km/h on the new law is flown as 100 km/h silently until the slow-flight stage. `fc_law_kind` is not added for it.
+The rest of U66 (a take below 100 km/h uses today's law) stands.
+
 **Answered 2026-12-04 (user, verbatim):** U68: *"6 deg/s - OK"*. U69: *"U69 - see above"*, the "above" being
 *"collective pace: - in normal flight small corrections and gradual changes, 0.2/s sounds reasonable. However if/when
 there is need for a quick response, I may move the collective 100% in about 2s. But that is rare and should not be part
