@@ -477,7 +477,7 @@ plan (1.14).*
 
 ### Decisions Requiring User Input
 
-**Amendment 4 (open; written out with their reasons in Part 2, "Decisions Requiring User Input"):** U76 (your
+**Amendment 4 (answered 2026-12-05: U76 yes, U77 yes for the nose only (crosswind), U78 yes; verbatim in Part 2):** U76 (your
 tuning file allows 45° of bank in an ordinary turn; fly the next card at 30°?), U77 (on heading means: direction
 of flight within 3°, nose within 5° and inside 2° ten seconds after the roll-out?), U78 (the SAU stage after the
 250 to 280 stage, and only if a swing is still there?).
@@ -2925,7 +2925,18 @@ second helicopter becomes a matrix, a limits table and a pace table. The open am
 
 ### Decisions Requiring User Input
 
-**Amendment 4, 2026-12-05 (open). None of the three blocks the build; the recommended answers are what the plan
+**Amendment 4 answered 2026-12-05 (user, verbatim):** *"U76 - yes. And I can change the tuning.toml values to whatever
+is needed during BL-B154."*; *"U77 - yes for \*nose\*. Note that with cross wind the actual velocity vector may not have
+the same heading."*; *"U78 - yes, let's first see how flight law behaves and SAU stage only if needed"*. So:
+**U76** yes: the next one-law card flies with `MAX_TURN_BANK_DEG` 30° (the card names the `tuning.toml` line; the user
+sets tuning values as BL-B154 needs). **U77** yes **for the nose only**: nose at most 5° past and inside 2° from 10 s
+after the roll-out, no swing over ±1° after 20 s; **the "direction of flight at most 3° past" criterion is dropped**,
+because in a crosswind the velocity vector's heading differs from the nose's at rest. D4-2 must hold that in mind:
+the steered heading is the air-relative direction (nose + sideslip − sideslip at rest), never the ground track, and
+whether the exported sideslip is air-relative in wind stays unverified (cards in calm air until it is). **U78** yes:
+the SAU stage only if a swing is still there once the law has flown.
+
+**Amendment 4, 2026-12-05 (as asked). None of the three blocks the build; the recommended answers are what the plan
 has. The hand-back at the end of the flight is not a question: answered 2026-12-05 (user, verbatim): *"I was not
 paying attention and had my joystick in a bad position, that caused it. No need for actions."***
 
