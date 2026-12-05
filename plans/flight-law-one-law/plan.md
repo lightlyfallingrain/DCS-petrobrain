@@ -455,6 +455,8 @@ flowchart LR
 
 ### Diagram 8: how a heading change is steered (amendment 4)
 
+**Reviewed 2026-12-05 (user, verbatim):** *"diagram accepted"*.
+
 ```mermaid
 flowchart LR
   G["Heading goal<br/>(the nose's heading)"] --> GEN["Heading plan:<br/>S-curve, brakes by its<br/>own stop distance"]
