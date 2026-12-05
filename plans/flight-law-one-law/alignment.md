@@ -673,3 +673,41 @@ a risk with a bench case rather than treating it as closed.
   class of defect forward on the strength that it "was not flown as a fault" so far?
 - Carried from the per-amendment check: should the ordinary-turn bank cap (U76) ever be allowed to exceed the
   break's 40°, independent of the tuning file's current 45°?
+
+### Note: U76–U78 answered, 2026-12-05 (`ab831daf` on the feature branch, not merged into this worktree)
+
+The user answered all three (verbatim): *"U76 - yes. And I can change the tuning.toml values to whatever is
+needed during BL-B154."* / *"U77 - yes for nose. Note that with cross wind the actual velocity vector may not
+have the same heading."* / *"U78 - yes, let's first see how flight law behaves and SAU stage only if needed."*
+Recorded on `ab831daf` (`plan.md`, Part 2): U77's "direction of flight ≤ 3° past" go criterion is dropped from
+Stage 1 (4)'s list — "the speed vector's heading goes at most 3° past the goal" above — the nose criteria (≤5°
+past, inside 2° at 10 s, no swing over ±1° after 20 s) stand alone; D4-2's steered heading must be air-relative,
+never the ground track.
+
+**Effect on this check: none of it changes the verdict, and two of the three strengthen it.**
+
+- **U77 confirms, in the user's own words, exactly what the per-amendment check above verified against the
+  formula:** "heading 141" means the nose, not the speed vector — *"yes for nose"* — and the reason given
+  (crosswind can separate the velocity vector's heading from the nose's) is the same reason D4-2 scopes `psi_s`
+  to one internal formula and leaves readback, status and the in-band flag reading the raw nose. Dropping the
+  speed-vector-proximity criterion from Stage 1's go list removes a proxy measure, not the real one; the
+  expectation this check traced (OL17's "heading 141 still means the nose") is, if anything, now more squarely
+  the card's actual gate rather than shared with an intermediate variable.
+- **"Air-relative, never ground track" directly answers the open risk D4-2 already carried** (1.14 (3): *"In
+  wind it is not known whether the exported sideslip is against the air"*, cards held to calm air until it is).
+  This is now a stated design requirement rather than an open question — before Stage 1's card can fly in any
+  wind, the exported sideslip signal (or `beta`'s source) must be confirmed or made air-relative, not derived
+  from ground track. That confirmation is still outstanding (the wind leg, 1.13's item (e), has still not been
+  flown), so the calm-air gate on every card stands exactly as this check already read it; nothing here is newly
+  at risk, and the requirement narrows how Stage 1 may later be extended to wind rather than loosening anything
+  that was checked above.
+- **U76 answered "yes" and explicitly keeps the tuning value in the user's own hands** ("I can change the
+  tuning.toml values to whatever is needed"), which is a direct answer to this check's Finding 1 and first
+  Question: the user has chosen to own the ordinary-turn/break bank relationship as a tuning decision for the
+  duration of BL-B154 rather than have the plan fix a rule for it. Finding 1 is resolved, not outstanding — not
+  because the tension disappeared, but because the user has said who decides it and how.
+- **U78 confirms Stage 6a's placement and condition exactly as the per-amendment check traced it** ("SAU stage
+  only if needed," after seeing how the law behaves) — no change to that row.
+
+The one question this check still carries forward unresolved is the D4-1 sibling-mechanism question (speed and
+height keeping heading's un-fixed lead-bound property) — none of U76–U78 touches it.

@@ -48,4 +48,16 @@ speed/height references), check whether the plan's own text says the others shar
 anything, is scheduled to close that gap — a disclosed-but-unfixed sibling defect is the kind of whole-plan
 interaction this check exists to surface, even when it is not silent.
 
+**U76-U78 answered same day (`ab831daf`, feature branch): confirms the check rather than changing it.** U77 ("yes
+for nose... with cross wind the actual velocity vector may not have the same heading") is the user independently
+reaching the same conclusion the formula trace already established — the speed-vector-proximity go criterion was
+dropped, nose criteria stand alone. The answer also turned D4-2's open wind risk ("not known whether the exported
+sideslip is against the air") into a stated requirement (must be air-relative, never ground track) rather than
+closing it — the calm-air gate on every card is unchanged until the wind leg is flown. U76 ("yes, and I can change
+tuning.toml to whatever is needed") resolved the break/turn bank Finding by the user choosing to own that
+relationship as a tuning decision, not by the tension disappearing. **How to apply:** when a late-arriving user
+answer confirms a formula-level trace rather than contradicting it, say so explicitly and move on — don't treat
+agreement as requiring new work, but do check whether it converts an open risk into a firmer requirement (here it
+did, without closing the risk itself).
+
 Related: [[project_bl_b154_amendment3_measuring_flight_clean]], [[project_bl_b154_whole_plan_self_audited]].
