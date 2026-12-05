@@ -62,6 +62,14 @@ comment: the user's *"I fly about 8-10 m/s at 200 km/h. That's about 30% of coll
 level, -0.5 gave 6.1-7.0 m/s. The height plan does not know this bound, so it plans a sink the collective is not
 allowed to give. The climb hit no hard bound (the collective's 0.4 /s raise pace at the start only).
 
+**User, verbatim, on this finding:** *"You said about 30 % collective gives 8–10 m/s. -> speed dependent. This is
+again why I resist fixed numeric limits. In helicopter everything affects everything else and a fixed limit like
+this will sometimes be appropriate and sometimes cause unwanted behaviour."*
+
+Origin of the floor, for the design pass: sortie 12 (2026-11-30) Petrovich dropped the collective to minimum for
+seconds; the user then gave the routine rate (*"descend rate - I fly about 8-10 m/s at 200 km/h. That's about 30%
+of collective that I use."*, `docs/acceptance/2026-11-30-sortie-feedback.md`), and the floor was built from it.
+
 ## Verdict against the go
 
 - Turns, holds and speed changes: **met**.
