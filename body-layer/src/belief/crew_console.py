@@ -176,6 +176,8 @@ from belief.optic_policy import SIGHT_SEARCH_NEAR_M as _POINT_NEAR_M
 from belief.optic_policy import SIGHT_SEARCH_WIDE_FAR_M as _POINT_FAR_M
 from belief.referent import Mention, ReferentMemory, resolve_referent
 from belief.speech import (
+    CLOSE_RANGE_M,
+    FAR_RANGE_M,
     OutgoingSpeech,
     UrgentCall,
     _contact_report_text,
@@ -684,9 +686,9 @@ _SECTOR_FOR_WORD: dict[str, Sector] = {
 #: since the adapter has no business knowing ranges. Each side tests its
 #: own table's membership.
 _REPORT_BAND_BOUNDS_M: dict[str, tuple[float, float]] = {
-    "near": (0.0, 2000.0),
-    "medium": (2000.0, 5000.0),
-    "far": (5000.0, float("inf")),
+    "near": (0.0, CLOSE_RANGE_M),
+    "medium": (CLOSE_RANGE_M, FAR_RANGE_M),
+    "far": (FAR_RANGE_M, float("inf")),
 }
 
 #: The spoken form of each band, for `speech.render_report_summary`'s

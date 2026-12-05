@@ -1995,7 +1995,7 @@ def test_watch_nearest_selects_the_nearest_contact_by_range(
 
     # Contact-report wording (unit type, clock, range), no spoken id -- the
     # player named no contact, so the readback has to say which one it was.
-    assert lines == ["Watching T-72, 12 o'clock, 0.5 kilometres near a village."]
+    assert lines == ["Watching T-72, 12 o'clock, close, near a village."]
     assert near_contact.id not in lines[0]
     assert near_contact.attention == "watch"
 
@@ -4053,7 +4053,7 @@ def test_report_speaks_a_persisted_group_as_one_counted_answer(
         store, store.groups[0], now_sim=0.0, enrichment=console.enrichment
     )
     assert pushed is not None
-    assert pushed.text == "Three BMP-2, 3 o'clock, 1 kilometre."
+    assert pushed.text == "Three BMP-2, 3 o'clock, close."
 
 
 def test_report_speaks_an_already_spoken_group_in_full(
