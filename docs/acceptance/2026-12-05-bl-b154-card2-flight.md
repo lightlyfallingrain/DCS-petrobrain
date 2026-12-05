@@ -70,6 +70,23 @@ Origin of the floor, for the design pass: sortie 12 (2026-11-30) Petrovich dropp
 seconds; the user then gave the routine rate (*"descend rate - I fly about 8-10 m/s at 200 km/h. That's about 30%
 of collective that I use."*, `docs/acceptance/2026-11-30-sortie-feedback.md`), and the floor was built from it.
 
+**Proposal put to the user** (main loop): limits on goals (how fast a goal may change), margins on controls (no
+fixed control positions); for amendment 6: (1) drop the fixed collective floor from the one law (today's law keeps
+it, U71); (2) a rotor overspeed guard instead; (3) the height plan built from what the collective actually delivers,
+learnt in flight.
+
+**User, verbatim, 2026-12-05:** *"1 - yes. 2 - no, DCS does not simulate rotor overpeed adverce effects. Therefore
+we do not need to guard against it. Keeping it a little bit simpler. 3 - yes. If the aircraft lags behind the
+S-curve, do not overcorrect, instead shift the S-curve end time forward so that it matches what the aircraft is
+giving. Once the actual performance and the goal S-curve align, then the rest of the climb/turn/acceleration can be
+flown smoothly. Chasing a curve the aircraft is behind on will lead to overshoots and oscillations easily. This must
+not cause lazy changes where reaching a goal is overly slow, but aligning the curve to what the aircraft cna
+actually provide, dynamically in the air."*
+
+Trace note for the design pass: the height reference's wait clock (D4-1, `ol_wait_h`) stayed at 1.0 for the whole
+flight ("height clock slowed 0.00 % of steps", replay tool), although the aircraft ran up to 4 m (climb) and 9 m
+(descent) behind the plan.
+
 ## Verdict against the go
 
 - Turns, holds and speed changes: **met**.
