@@ -1108,10 +1108,13 @@ def _wobble(true_scale: float, case: str) -> list[float]:
             "nil",
             20.0,
         ),
+        # 60 s, not 40 (1.14 (1)): with the floor's bound the 300 m climb levelled off at 35 to
+        # 50 s, and a window inside the level-off read the asked nose change (0.55 deg/s at the
+        # 0.7 end), not a wobble. Before it the climb never ended.
         # 90 s: with the toy's lift lost to the vertical speed (plan 1.16 (7), D6-4) the 300 m
-        # climb at 275 km/h from 0.62 runs on the collective's stop at 3.8 m/s and takes 82.9 s,
-        # and a window inside the climb or its level-off reads the asked nose change (0.72 deg/s
-        # at 60 s), not a wobble.
+        # climb at 275 km/h from 0.62 runs on the collective's stop (largest climb 4.06 m/s) and is inside 2 m
+        # for good at 82.8 s (stick 0.7 of the cell), and a window inside the climb reads the
+        # asked nose change (0.72 deg/s at 60 s), not a wobble; at 90 s, 0.02 deg/s.
         "climb": (
             "{ v_kmh = 275, c = 0.62, true_scale = S }",
             "function(st, p) st.alt_goal_m = p.h + 300; return st end",
