@@ -751,3 +751,178 @@ aircraft-layer: `ruff format --check` pass; `ruff check` pass; `mypy src` (stric
 tools/replay_one_law.py` pass; `luac5.1 -p` on the five changed Lua files pass, globals read by `flight_law_one.lua`
 stdlib only; `.claude/scripts/fast-tests.sh aircraft-layer`: 1921 passed, 10 xfailed. body-layer: only
 `ROADMAP/BL-B154.md` (text) changed; no code.
+
+## Amendment 6 build
+
+Video game add-on context: the law flies the simulated Mi-24P in DCS World for the player's AI copilot; nothing
+here controls real hardware.
+
+### Implementation Summary
+
+Built on `feature/bl-b154-one-law` from `5c26165b`, in "Amendment 6, the order of this continuation" (plan,
+Implementation Plan): (a) the toy's loss and (aj) on the unchanged law first; (b) D6-3, (ao), (ak); (c) D6-2, (an),
+(al), the height case of the "too far ahead" test; (d) D6-1, (am), today's digest read again; (e) the toy's loss on
+by default, the whole bench, (ag) and (o5) re-based; (f) trace, keys, replay tool; (g) card 2's trace as a smoke run.
+Today's law, `flight_control.lua` and `flight_desired.lua` are untouched (U71); `routine_collective_min` stays at
+-0.5 in the profile for it.
+
+1. **(a) The gate held.** The toy losing 0.5 m/s² per m/s (`T.new` option `lift_per_vs`) with the law of 1.15:
+   100 m up 0.81 at 0.30 s, **3.00 m past**; 100 m down 0.59, 2.45 m, the collective on -0.50; 27 m up 0.80, 1.36 m.
+   The plan's "law as built" column to the hundredth. With the loss at 0 the same law delivers 0.98 / 0.99 / 0.96.
+2. **D6-3** `M.lift_ahead(ias_kmh, cfg)` = clamp(`lift_per_vs_scale` x interp(`lift_per_vs_table`, IAS) x
+   `lift_ahead_s`, 0, `lift_ahead_max`); the lift row's error is `w_lift x (a_u* x (1 + ahead) - a_u)`, `a_u*` the
+   wanted upward acceleration after the sharing and the floor's bound (the value the row already used). A missing or
+   non-finite IAS gives 0; through `update` a missing IAS holds every control before the row is reached (existing).
+   `lift_ahead_max` 0.5 is a profile value marked fixed, not an in-flight key: the plan writes it as a bound.
+3. **D6-2** the height clock is `wait_factor(ahead_of(ref_h.x, h_meas, ref_h.v, e_h), lead_height_m, wait_from)`,
+   `h_meas` in the plan's own frame (the existing frame handling); `lead_height_rate_mps` is gone from `one_law`.
+   The rate correction is not scaled by the clock (unchanged; the plan's "not lazy" choice).
+4. **D6-1** `lo.c = max(-1, c_prev - down_rate x dt)`; the one law reads `routine_collective_min` nowhere.
+5. **D6-4** on by default (0.5), so every bench case flies with it.
+6. **D6-5** trace `ol_gap_h` (m; nil with the height missing) and `ol_lift_ahead`; `ONE_LAW_KEYS` gains
+   `lead_height_m` 2-10, `lift_per_vs_scale` 0-2, `lift_ahead_s` 0-0.8. **Card 3 row 2's `law lift_per_vs_scale 0`
+   is accepted and `1` puts it back** (`test_card_3s_lift_term_can_be_switched_off_and_nothing_past_its_range`; out
+   of range and `1e999` refused).
+7. **Replay tool**, per height change, on the same line as before: the largest vertical speed; inside 2 m for good;
+   the collective's lowest and fastest (its change over at least 0.25 s: row to row reads the log's clock jitter); the
+   lift cell and the lift lost per m/s (`bench/lift_per_vs_fit.py`'s fit, ending 10 s after inside 2 m for good); the
+   lowest height clock; and where it slowed (under 0.999), the plan's own generator (`advance_reference` with the
+   law's new `M.height_plan_row`, run in Lua) from rest to the change with its top rate set to the largest vertical
+   speed held, and the difference. The two Lua drivers share one head (profile, law, `fc_limits`), so the limits are
+   written once.
+8. **`EXPORT_SCRIPT_VERSION` / `EXPECTED_EXPORT_VERSION` -> `2026-12-05c`** (three deployed modules, no wire field).
+9. `aircraft-layer/CLAUDE.md`'s one-law paragraph gains amendment 6.
+
+### Bench numbers against 1.16 and U81 (toy, sanity only; 200 km/h, toy 0.5 /s unless said)
+
+| Case | 1.16 bold column | built |
+|---|---|---|
+| 100 m up: past / delivery / inside 2 m | 0.31 m / 0.97 / 19.5 s | 0.31 m / 0.97 at 0.30 s / 19.5 s |
+| 100 m down | 0.18 m / 1.00 / 19.7 s | 0.18 m / 1.00 / 19.7 s; collective -0.70, 0.34 /s, sink 8.09 m/s |
+| 27 m up; 27 m down | 0.45; 0.46 m / 0.96; 0.98; 10.9 s | the same |
+| height clock | 1.00 throughout | 1.00 in every (ak) case (asserted exactly) |
+| 100 m up from 0.55 (stop) | 0.10 m; 27.6 s; clock 0.60 | 0.10 m; 27.6 s; 0.60 (toy 0.7: 0.24 m; 34.1 s; 0.42) |
+| 150 / 250 km/h | 0.02-0.42 m, 0.92-1.02 | 0.02-0.42 m past, 0.92-1.02; 100 m inside 2 m 19.8-20.6 s |
+
+**U81.** Can give the rate: 100 m inside 2 m for good in 19.5 s (up) and 19.7 s (down) against 22 s, the clock at
+1.00 (asserted in (ak) at 150, 200 and 250 km/h). Cannot: 27.6 s against 25.8 s for the same change flown with
+`routine_climb_rate_mps` set to the 5.04 m/s held (+1.8 s), toy 0.7: 34.1 s against 31.7 s (+2.4 s); the go is 3 s
+(asserted in (al) with the rate the test measures, not the plan's rounded 4.95). The replay tool's comparison is the
+**generator alone**, which is about 0.5 s slower than the aircraft at the same rate (at 8 m/s: the plan inside 2 m
+at 20.0 s, the toy aircraft at 19.5 s, because the aircraft passes by 0.3 m where the plan ends gently): at 4.95 m/s
+25.5 s, at 3.57 m/s 32.2 s. So the card's tool line reads the waiting cost about 0.5 s smaller than the bench's way.
+
+**The off/on pair of card 3 (rows 2 and 3), on the toy, D6-1 and D6-2 in both:**
+
+| | `lift_per_vs_scale` 0 | 1 |
+|---|---|---|
+| 100 m up | 0.81; 3.00 m past; 27.8 s | 0.97; 0.31 m; 19.5 s |
+| 100 m down | 0.83; 2.78 m; 27.5 s; collective -0.65 | 1.00; 0.18 m; 19.7 s; -0.70 |
+| 30 m up / down | 0.80 / 0.82; 1.47 / 1.48 m | 0.96 / 0.99; 0.46 / 0.47 m |
+| 300 m up / down | 2.66 / 2.50 m; 51.8 / 51.6 s | 0.23 / 0.14 m; 44.7 / 44.9 s |
+
+Row 2 with the term off is card 2's overrun without the floor (down 2.78 m where card 2 flew 2.83 m on the floor).
+**Recorded, not asserted** (the toy's loss wrong far): at 0 the term over-delivers, 1.18, 0.08 m past, 23.1 s; at
+0.9 both stops are reached for a moment, 0.72 / 0.83, 1.52 / 1.58 m, the clock down to 0.83. So if DCS's true loss
+at some speed were near 0, card 3's "achieved over asked 0.9 to 1.1" would read about 1.18 and fail while the height
+goes only 0.1 m past: read the past-the-goal number first.
+
+(am): down 100 m from an 8 m/s climb: -0.66, 0.40 /s, sink 7.68 m/s; a take sinking 12 m/s told to hold: -0.51 to
++0.56, arrested, no hand-back, inside 2 m from 19.6 s. 300 m down: -0.70, 8.09 m/s. With `routine_collective_min`
+-0.2 the one law writes the same, step for step, on a descent whose collective reaches -0.70.
+
+### Tests
+
+**New** (`test_flight_law_one_lua.py` unless named): (aj) the counterfactual (2 runs); (ak) 27 m and 100 m up and
+down at 150, 200, 250 km/h with all of 1.16 (7)'s bounds (3 tests of 4 changes), and with the toy at 0.3 and 0.7 /s
+at most 2 m past (6 of 4); (al) the stop-bound climb at 0.5 and 0.7 /s against the plan drawn for the rate held,
+and the stood-still plan that runs again once the gap closes; (am) four bounded descents and the
+`routine_collective_min` independence; (an) the clock at 4, 4.5, 5 m and with the aircraft in front, the missing
+height (NaN, +-inf, invalid: clock 1, gap nil, no height term), the clock in either frame and across a frame change,
+`lead_height_m` 2 and 10 in a hold; (ao) the factor 0.2 at 200 km/h and at most 0.5 over the in-flight ranges and
+100-300 km/h, 0 for nil/NaN/+-inf, scale 0 against the law without the term over a 100 m climb, zero in a held
+climb, the row still correcting with the look-ahead at 0, the scale changed in a hold. Trace test reads the two new
+fields. `test_debug_api_lua.py`: card 3's key. `test_replay_one_law_tool.py`: the fit on a synthetic climb (6.03 and
+0.50 back within 0.15 and 0.02: the ±8-row slope rounds the collective's corners, 1.5 % high on the cell), inside 2
+m for good and the jitter-proof fastest movement, the new line parts, and the plan drawn for the rate held against
+the generator stepped by hand in the test (and 20.0 s at 8 m/s).
+
+**Existing tests moved, as 1.16 (7) names them:** (ag) is folded into (ak) (its 27 m and 100 m climbs at 200 km/h are
+(ak)'s, from the flown level collective 0.0; its no-loss 0.95 to 1.05 is (aj)'s second half); the height case of
+`test_a_reference_too_far_ahead_stops_its_clock_and_asks_only_the_correction` puts the plan 6 m in front (expected
+`k_vs_error x 3 + k_alt_error x 6`); (o5)'s climb runs 90 s (0.72 deg/s at 60 s, 0.02 deg/s at 90 s, measured). **Not
+named by the plan, edited because forced:** `test_every_one_law_key_names_a_profile_number_inside_its_bounds` counts
+18 keys (was 15; the plan adds three). Every test 1.16 (7) names exists.
+
+**Strict xfails that now pass: none.** The nine stand. Two of their recorded numbers moved with the toy's loss and
+are updated in the reason, untuned: (ad) 40 deg at 250 km/h 41.26 -> **41.18 deg**; (aa) on the slower nose, 200
+km/h, 90 deg, the wanted bank's step **6.24 deg** (it read 7.83 on amendment 5's tip already, against the 7.06 the
+reason was written with: that drift predates this build). The others are unchanged to 0.01 ((aa) 3.777 deg, 4.85
+deg; (t) 0.093; (ai) one reversal, -13.8 to -3.7 deg, collective 0.46). Two reasons carry stale numbers that this
+build did not move: (aa)'s 3.80 deg (3.78 since amendment 5) and the no-sideslip 5.21 deg (4.84 at the base, 4.85
+now).
+
+**Counterfactuals run** (the law mutated in place, the amendment 6 tests run, restored by copy; `shasum`
+`754ec235` before and after each): the lift row without the factor: 10 red ((ak) 3 + 3 of the wrong-loss cases,
+(al) 2, (am) down-300, (ao) scale-0). The height clock back on the rate with a 2 m/s lead: 9 red ((an) 6, (al) 3).
+The -0.5 floor back: 4 red ((ak) 150 and 200, (am) down-300, (am) the `routine_collective_min` test).
+
+### Replay over card 2's trace (smoke)
+
+Rows of `b154-card2/trace.jsonl` (one session, t 0 to 1182 s). The 500 -> 600 m change: 3.66 m past, 0.78 at 0.27 s,
+lift cell 6.03, **lift lost 0.50**, collective -0.04 to its top, fastest 0.25 /s, largest climb 8.35 m/s, inside 2 m
+for good from 29.3 s. The 600 -> 500 m change: 2.83 m past, 0.69 at 0.08 s, cell 6.80, **lift lost 0.49** (0.47 if
+read to the next goal, which is why the fit ends 10 s after inside), collective lowest -0.50, fastest 0.23 /s, sink
+7.04 m/s, 29.8 s. Height clock 1.00 in both (the rate clock never slowed, as 1.16 (1) says). The plan read 0.24 /s
+and 0.26 /s for the fastest collective by a method not on file. `--law` one step ahead over 30 459 steps with this
+build's law: control left at least 0.41, pace at least 0.69, the collective bounded by the pace 100 %, no hand-back.
+
+### Places that follow behind, after this build
+
+Converted: the lift row now asks for the lift the vertical speed is about to take (D6-3) instead of learning of it
+from the measured acceleration. Still following, as listed after amendment 5: 1 pace from control left now; 2 blade
+stall on the present IAS; 4 the expected stick from the cockpit collective; 5 the floor; 6 the engine factor; 10 the
+nose through `k_att` alone; 11 the sharing at the stop; and the expected pedal applied after the solve. **Found in
+this build:** lift available for the sharing (`n_av` = present load + the lift cell x the collective left) does not
+count the lift a further climb will cost, so at the collective's stop the sharing still offers the climb the stop
+cannot hold; D6-2's clock is what absorbs it (the stop-bound climb's clock at 0.60). Same shape as row 11.
+
+### Constants (behaviour-affecting, outside body-layer: no loader)
+
+New in `one_law`: `lead_height_m` 5, `lift_per_vs_table` (0.50 at 150, 200, 250, 300 km/h; 200 measured),
+`lift_per_vs_scale` 1, `lift_ahead_s` 0.4, `lift_ahead_max` 0.5 (fixed); removed `lead_height_rate_mps`. Each would
+want the X-T26 mechanism. **Couplings, not guarded:** `lead_height_m` x `lead_wait_from` (0.8) is where the clock
+starts to slow: at the bottom of the in-flight range (2 m) that is 1.6 m, inside the 1.4 to 2.1 m an ordinary change
+trails by, so 2 m would slow ordinary changes; `lift_per_vs_scale` x table x `lift_ahead_s` against
+`lift_ahead_max`: above 0.5 the product is clipped (at 200 km/h scale above 1.25 with `lift_ahead_s` 0.8, or
+`lift_ahead_s` above 0.5 at scale 2), so the top of both in-flight ranges is partly inert; `lift_ahead_s` is the lift
+loop's answer time and depends on `w_lift` (0.5): a different `w_lift` wants a different `lift_ahead_s`;
+`routine_descent_rate_mps` (8, shared with today's law) is now the only routine bound on the sink, so the collective
+a descent reaches follows from it and the lift table (-0.70 at 200 km/h on the toy). The debug aid's bounds
+duplicate the plan's ranges; the test holds every shipped value inside them.
+
+### Pruned
+
+Two comment blocks next to changed code: `step_references`' header ("height on its rate (the quantity its lead has
+always bounded, `lead_height_rate_mps`)", stale) and the profile's lead comment ("height rate m/s (existing
+`w_ref_lead_max_mps`)", moved to `lead_height_m`'s own). (o5)'s 60 s comment kept, its 90 s reason added beside it.
+
+### Notable Discoveries
+
+- **The plan's generator alone is slower to the 2 m band than the aircraft flying it** (20.0 s against 19.5 s at 8
+  m/s on a loss-free toy): the plan ends gently, the aircraft passes by 0.3 m and is inside sooner. Any "plan drawn
+  for the rate" comparison should say whether it is the generator or an aircraft flying it; they differ by about
+  0.5 s.
+- **A missing height's "no height term" is only checkable against the plan's moved state.** The wanted acceleration
+  after a step is the plan's acceleration and rate *after* `advance_reference` moved them; a test written with the
+  pre-step values is off by `j_max x dt` and reads as a stray height term.
+- **A held climb on a unit step is not held**: the plan moves `v x dt` before the wanted acceleration is formed, so
+  the height term reads `k_alt_error x v x dt` unless the aircraft is put where the plan will be.
+
+### Checks
+
+aircraft-layer: `ruff format --check` pass; `ruff check` pass; `mypy src` (strict) pass; `mypy --strict
+tools/replay_one_law.py` pass; `luac5.1 -p` on the five changed Lua files (`flight_law_one.lua`,
+`flight_profile.lua`, `debug_api.lua`, `Export.lua`, `tests/one_law_toy.lua`) pass, globals read by
+`flight_law_one.lua` stdlib only (`ipairs math pairs string tostring type`); `.claude/scripts/fast-tests.sh
+aircraft-layer`: 1955 passed, 10 xfailed; `test_flight_control_one_law_seam.py` (today's law's digest) pass.
