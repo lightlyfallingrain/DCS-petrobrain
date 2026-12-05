@@ -50,6 +50,18 @@ Card 1 (same turns): 5.4 to 8.3 deg past, +10 s 1.4 to 3.3 deg.
 
 Card 1's 200 -> 250 km/h: nose -14, -4, -14, -7 deg, collective to its stop, rotor 88.6 %.
 
+## What held the collective on the descent (main loop, from the trace and the code)
+
+600 -> 500 m, t 472-478 s: the collective output sat at exactly -0.50 (`u_c`; trace `out_collective` +0.50 in the
+inverted cockpit domain, `ol_xc` -0.5002) while the law asked -0.6 to -1.0 m/s^2 and got about -0.2; sink 6.1 to
+7.0 m/s against the plan's 7.8 m/s, 9 m behind the plan at 10-12 s. The bound is `routine_collective_min = -0.5`
+(`flight_profile.lua`, shared with today's law), applied as the solver's lower collective bound in
+`flight_law_one.lua` (`floor_c = math.min(prev.c, profile.routine_collective_min)`). Its source, in the profile
+comment: the user's *"I fly about 8-10 m/s at 200 km/h. That's about 30% of collective"* (= -0.4) plus 0.1 of room
+(U35, debug-2026-11-30-s12.md); the comment equates -0.5 to 25 % of collective. On card 2, at 200 km/h at sea
+level, -0.5 gave 6.1-7.0 m/s. The height plan does not know this bound, so it plans a sink the collective is not
+allowed to give. The climb hit no hard bound (the collective's 0.4 /s raise pace at the start only).
+
 ## Verdict against the go
 
 - Turns, holds and speed changes: **met**.
