@@ -827,3 +827,81 @@ unconditionally, by coincidence rather than by a documented decision. Test:
   (`field(default_factory=BriefingState)`, line 605) — a reference to the class passed as the
   factory callable, not a call with parentheses, exactly as the module docstring already
   describes; this is the only other place `BriefingState` appears anywhere in `src/`.
+
+### Option A fix (2026-12-05)
+
+Resolves the `review-stage2-stages5-6.md` "Fix 4 (lower severity..." conflict (E5's "announces
+nothing" for a hot/air start vs Q3's "early rule, say it regardless") per the user's own decision,
+2026-12-05, verbatim: *"BL-15 - option A"*. Before the start kind is known, "unable briefing" now
+fires only when the aircraft is on the ground; in the air the failure is logged, not said. On the
+ground he cannot tell hot from cold either, so a hot ramp start whose route fetch fails also hears
+it (accepted, per the decision).
+
+**Files changed**
+
+- `body-layer/src/belief/briefing.py` — `_apply_route_result`'s error branch now takes
+  `on_ground: bool` and uses `say_unable=on_ground` instead of the unconditional `True`; its
+  comment now cites the 2026-12-05 option A decision instead of "Q3's early rule," and explains
+  why `on_ground` rather than `bool(state.cold)` (the start kind is not known yet). `_apply_give_
+  up_timer` now takes `on_ground: bool` too: `say_unable` is `on_ground` when firing from
+  `"lookup"` (start kind unknown) and unconditionally `True` when firing from `"running"` (reached
+  only once `cold is True`, so the start kind is already known and `on_ground` plays no part).
+  `advance_briefing_state` forwards its own `on_ground` parameter — already present on the
+  function's signature, previously read only by `_advance_on_reset` — into both calls.
+- `body-layer/src/body.py` — `_advance_mission_briefing` (the per-poll, non-reset call site that
+  reaches both changed branches) was passing `on_ground=False` as a literal, unconditionally; it
+  now reads `crew_console.on_ground if crew_console is not None else False`, the same expression
+  `_maybe_start_mission_briefing`'s reset call site already uses. This was the actual defect: the
+  `on_ground` parameter already existed and was already correct in `_advance_on_reset`, but the
+  per-poll call site that `_apply_route_result`/`_apply_give_up_timer` live on was never given the
+  real telemetry value, so threading `on_ground` through those two branches would otherwise have
+  been silently inert (always `False`, i.e. always silent, never "unable" on the ground either).
+- `body-layer/tests/test_briefing.py` — replaced
+  `test_route_result_error_says_unable_regardless_of_cold_unknown` with
+  `test_route_result_error_on_ground_says_unable` and `test_route_result_error_in_air_stays_
+  silent`. Renamed `test_row9_give_up_timer_fires_unable_from_lookup_regardless_of_cold` to
+  `test_row9_give_up_timer_fires_unable_from_lookup_on_ground` (now passes `on_ground=True`
+  explicitly instead of relying on the helper's `False` default) and added its air sibling,
+  `test_row9_give_up_timer_in_lookup_in_air_stays_silent` — this existing test's own behaviour
+  changed under the fix (the `_advance` helper's `on_ground` default is `False`, so it would have
+  started asserting `say_unable is True` against code that now returns `False`), so it could not
+  be left as "unrelated."
+
+**Tests added**
+
+- `test_route_result_error_on_ground_says_unable` — route-fetch error, on the ground → "unable"
+  said once.
+- `test_route_result_error_in_air_stays_silent` — same error, in the air → nothing said, logged
+  only.
+- `test_row9_give_up_timer_fires_unable_from_lookup_on_ground` (renamed) — give-up timer firing
+  from `"lookup"`, on the ground → said.
+- `test_row9_give_up_timer_in_lookup_in_air_stays_silent` — same firing, in the air → not said.
+
+Existing cold/hot coverage left unchanged and still passing: `test_row3_reset_with_null_key_on_
+ground_says_unable`/`..._in_air_stays_silent` (the no-key branch, already correct before this
+fix), `test_row9_give_up_timer_fires_unable_from_running` (known-cold, unconditional), and every
+`_apply_status_result` test (`row6`/`row8`/`row9`'s `failed`/`cancelled` branches — untouched;
+`bool(state.cold)` there, never `on_ground`, because the start kind is always known by the time a
+status result exists).
+
+**Checks**
+
+- `ruff format src tests`: pass (247 files unchanged)
+- `ruff check src tests`: pass (all checks passed)
+- `cd body-layer && .venv/bin/mypy src` (main checkout's venv, worktree as CWD, no venv in this
+  worktree): pass, 101 source files
+- `pytest tests/test_briefing.py tests/test_crew_console.py tests/test_body.py
+  tests/test_mission_start_reset.py tests/test_mission_phase.py tests/test_aircraft_client.py
+  tests/test_rules_flight_actions.py -q -m "not slow"`: 799 passed (797 + 2 net new, confirmed by
+  name in an unfiltered `-v` run, including every renamed/added test above)
+- `pytest tests -q --collect-only`: 4054 collected, no errors (smoke)
+- `python tools/check_rules.py`: `ok: 2 rule file(s) checked` (same pre-existing
+  audio-adapter-venv warning as every prior run on this plan, unrelated)
+
+**Notable discoveries**
+
+- The `on_ground` parameter on `advance_briefing_state` already existed, type-correct, before this
+  fix — it was never a missing plumbing surface, only a mis-wired one at a single call site
+  (`body.py`'s `_advance_mission_briefing`). A grep for `on_ground=False` or `on_ground=True` as a
+  literal (rather than a variable) in a production call site is a cheap check worth repeating
+  whenever a "the mechanism is there but nothing feeds it" finding comes up again.

@@ -307,7 +307,7 @@ def advance_briefing_state(
 
     if route_result is not None:
         state, mission_reading, events, handled = _apply_route_result(
-            state, mission_reading, route_result, now_wall
+            state, mission_reading, route_result, now_wall, on_ground
         )
         if handled:
             return state, mission_reading, events
@@ -321,7 +321,7 @@ def advance_briefing_state(
         state = replace(state, finish_sent=True)
         events = replace(events, finish_without_answers_key=state.key)
 
-    state, events = _apply_give_up_timer(state, events, now_wall)
+    state, events = _apply_give_up_timer(state, events, now_wall, on_ground)
 
     return state, mission_reading, events
 
@@ -395,6 +395,7 @@ def _apply_route_result(
     mission_reading: MissionReading | None,
     route_result: RouteResultInput,
     now_wall: float,
+    on_ground: bool,
 ) -> tuple[BriefingState, MissionReading | None, BriefingEvents, bool]:
     """Plan's Co-moving rows 4-5: `handled` is `True` when this result
     produced a real transition (so the caller returns immediately, same
@@ -412,16 +413,19 @@ def _apply_route_result(
         logger.warning(
             "route read failed for key %s: %s", state.key, route_result.error
         )
-        # Unconditional, not `bool(state.cold)` (unlike `_apply_status_
-        # result`'s two failure branches): the start kind is never known
-        # at this point (the route fetch itself is what would have
-        # supplied it) -- Q3's "early" rule, same reasoning `_apply_give_
-        # up_timer`'s own `"lookup"` branch already documents: say it
-        # regardless, since there is no cold/hot/air to condition on yet.
+        # `say_unable=on_ground`, not `bool(state.cold)` (unlike `_apply_
+        # status_result`'s two failure branches): the start kind is never
+        # known at this point (the route fetch itself is what would have
+        # supplied it), so there is no cold/hot/air to condition on. The
+        # user's own decision (option A, 2026-12-05, "BL-15 - option A"):
+        # on the ground he cannot tell hot from cold either, so he says
+        # "unable" regardless of what the start would have turned out to
+        # be; in the air the failure is logged only, same reasoning
+        # `_apply_give_up_timer`'s own `"lookup"` branch now carries.
         return (
             replace(state, phase="failed", resolving_since_wall=None),
             mission_reading,
-            BriefingEvents(say_unable=True),
+            BriefingEvents(say_unable=on_ground),
             True,
         )
     if route_result.route is None or route_result.start_kind is None:
@@ -505,15 +509,17 @@ def _apply_status_result(
 
 
 def _apply_give_up_timer(
-    state: BriefingState, events: BriefingEvents, now_wall: float
+    state: BriefingState, events: BriefingEvents, now_wall: float, on_ground: bool
 ) -> tuple[BriefingState, BriefingEvents]:
     """Plan's Co-moving row 9's "unreachable past give-up" half -- the
     `"failed"/"cancelled"` half is `_apply_status_result`'s. Fires only
     from `"lookup"`/`"running"` (the only two phases that set `resolving_
-    since_wall`); always speaks "unable" when it fires -- in `"lookup"`
-    the start kind is not known yet (Q3's "early" rule: say it regardless),
-    and `"running"` is only ever reached when `cold is True`, so "iff cold"
-    is unconditionally true there too."""
+    since_wall`). In `"lookup"` the start kind is not known yet, so
+    `say_unable` follows the user's option A decision (2026-12-05,
+    "BL-15 - option A"): on the ground only, since he cannot tell hot
+    from cold either; silent in the air. `"running"` is only ever
+    reached when `cold is True`, so "iff cold" is unconditionally true
+    there -- `on_ground` plays no part once the start kind is known."""
     if (
         state.phase not in ("lookup", "running")
         or state.resolving_since_wall is None
@@ -526,8 +532,9 @@ def _apply_give_up_timer(
         state.key,
         MI_UNREACHABLE_GIVE_UP_S,
     )
+    say_unable = on_ground if state.phase == "lookup" else True
     return replace(state, phase="failed", resolving_since_wall=None), replace(
-        events, say_unable=True
+        events, say_unable=say_unable
     )
 
 

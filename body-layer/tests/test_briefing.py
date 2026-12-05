@@ -228,26 +228,42 @@ def test_row5_route_result_for_stale_key_is_dropped() -> None:
     assert events == BriefingEvents()
 
 
-# --- route result, error (the lower-severity fix: Q3's "early" rule) ----
+# --- route result, error (option A, 2026-12-05) -------------------------
 
 
-def test_route_result_error_says_unable_regardless_of_cold_unknown() -> None:
-    """Lower-severity fix (Reviewer #4): the route-fetch/`.miz`-fetch/
-    parse failure branch was previously untested -- `error=` never
-    appeared anywhere in this file. `say_unable` fires unconditionally
-    here (not `bool(state.cold)`, unlike `_apply_status_result`'s two
-    failure branches) because the start kind is never known at this
-    point -- Q3's "early" rule, the same reasoning `_apply_give_up_
-    timer`'s own `"lookup"` branch already carries."""
+def test_route_result_error_on_ground_says_unable() -> None:
+    """Option A (user, 2026-12-05, "BL-15 - option A"): a route-fetch/
+    `.miz`-fetch/parse failure before the start kind is known says
+    "unable" when the aircraft is on the ground -- he cannot tell hot
+    from cold either at that point, so a hot ramp start whose fetch
+    fails also hears it (accepted per the decision)."""
     previous = BriefingState(phase="lookup", key=_KEY, theatre="Syria")
     route_result = RouteResultInput(
         key=_KEY, route=None, start_kind=None, error="MI unreachable"
     )
-    state, reading, events = _advance(previous, route_result=route_result)
+    state, reading, events = _advance(
+        previous, route_result=route_result, on_ground=True
+    )
     assert state.phase == "failed"
     assert state.resolving_since_wall is None
     assert reading is None
     assert events.say_unable is True
+
+
+def test_route_result_error_in_air_stays_silent() -> None:
+    """Same failure, in the air: logged only, nothing said (option A,
+    2026-12-05) -- the reason is still reachable via the log line this
+    branch writes, never lost."""
+    previous = BriefingState(phase="lookup", key=_KEY, theatre="Syria")
+    route_result = RouteResultInput(
+        key=_KEY, route=None, start_kind=None, error="MI unreachable"
+    )
+    state, reading, events = _advance(
+        previous, route_result=route_result, on_ground=False
+    )
+    assert state.phase == "failed"
+    assert reading is None
+    assert events.say_unable is False
 
 
 # --- row 6: full-reading result, theatre mismatch -----------------------
@@ -358,13 +374,25 @@ def test_row9_mi_reports_cancelled_does_not_say_unable_twice() -> None:
     assert events2.say_unable is False
 
 
-def test_row9_give_up_timer_fires_unable_from_lookup_regardless_of_cold() -> None:
+def test_row9_give_up_timer_fires_unable_from_lookup_on_ground() -> None:
+    """Option A (user, 2026-12-05, "BL-15 - option A"): the start kind is
+    not known yet from `"lookup"`, so this follows the on-ground/in-air
+    split rather than firing regardless."""
     previous = BriefingState(
         phase="lookup", key=_KEY, theatre="Syria", resolving_since_wall=0.0
     )
-    state, _, events = _advance(previous, now_wall=1000.0)
+    state, _, events = _advance(previous, now_wall=1000.0, on_ground=True)
     assert state.phase == "failed"
     assert events.say_unable is True
+
+
+def test_row9_give_up_timer_in_lookup_in_air_stays_silent() -> None:
+    previous = BriefingState(
+        phase="lookup", key=_KEY, theatre="Syria", resolving_since_wall=0.0
+    )
+    state, _, events = _advance(previous, now_wall=1000.0, on_ground=False)
+    assert state.phase == "failed"
+    assert events.say_unable is False
 
 
 def test_row9_give_up_timer_fires_unable_from_running() -> None:

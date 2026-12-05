@@ -3869,13 +3869,14 @@ def _advance_mission_briefing(
     if mission_reading_client is None:
         return
     results = mission_reading_client.drain_results()
+    on_ground = crew_console.on_ground if crew_console is not None else False
     new_state, new_reading, events = advance_briefing_state(
         runner.briefing_state,
         runner.mission_reading,
         reset=False,
         event_key=None,
         event_theatre=None,
-        on_ground=False,
+        on_ground=on_ground,
         route_result=results.route,
         status_result=results.status,
         lifted_off=lifted_off,
