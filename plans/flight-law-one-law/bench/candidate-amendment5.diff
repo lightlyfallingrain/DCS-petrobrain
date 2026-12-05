@@ -1,0 +1,125 @@
+--- aircraft-layer/dcs-export/Petrobrain/flight_law_one.lua	2026-12-05 13:22:43
++++ aircraft-layer/dcs-export/Petrobrain/flight_law_one.lua (amendment 5 candidate, bench only)	2026-12-05 13:38:07
+@@ -568,14 +568,15 @@
+ -- at most at their acceleration bounds; then body rates with the turn
+ -- kinematics, then the wanted angular acceleration (the correction, with its
+ -- own larger bound; pitch has its own gain, 1.14 (1)).
+-function M.wanted_turning(prev, theta_star, phi_star, psi_dot_star, inp, dt, cfg)
++function M.wanted_turning(prev, theta_star, phi_star, psi_dot_star, inp, dt, cfg, phi_lead)
+     local out = { theta_dot = prev.theta_dot, phi_dot = prev.phi_dot }
+     if theta_star ~= nil and inp.theta ~= nil then
+         local des = clamp(cfg.k_att * (theta_star - inp.theta), -cfg.nose_rate_max_deg_s, cfg.nose_rate_max_deg_s)
+         out.theta_dot = approach(prev.theta_dot, des, cfg.nose_accel_max_deg_s2 * dt)
+     end
+     if phi_star ~= nil and inp.phi ~= nil then
+-        local des = clamp(cfg.k_att * (phi_star - inp.phi), -cfg.roll_rate_max_deg_s, cfg.roll_rate_max_deg_s)
++        local des = clamp(cfg.k_att * (phi_star - inp.phi) + (phi_lead or 0.0),
++            -cfg.roll_rate_max_deg_s, cfg.roll_rate_max_deg_s)
+         out.phi_dot = approach(prev.phi_dot, des, cfg.roll_accel_max_deg_s2 * dt)
+     end
+     local phi = (inp.phi or 0.0) * RAD
+@@ -991,6 +992,7 @@
+     -- The yaw damping already in the captured pedals, so the first step adds
+     -- only its change.
+     state.yaw_damp = M.yaw_damping(inp, profile)
++    state.turn_ped = M.turn_pedal(inp, 0.0, profile)
+     return state
+ end
+ 
+@@ -1024,7 +1026,15 @@
+     local fade = cfg.beta_fade_deg_s * dt
+     if inp.beta ~= nil then
+         local beta = clamp(inp.beta, -cfg.beta_max_deg, cfg.beta_max_deg)
+-        if math.abs(nx.ref_hdg.v) < profile.turn_settle_deg_s and inp.phi ~= nil
++        -- At rest means the nose at rest too (amendment 5, D5-3): its rate
++        -- under the settle rate and the ball within `beta_rest_ball` of its
++        -- centre. A missing rate or ball is not "at rest".
++        local quiet = true
++        if finite(cfg.beta_rest_ball) then
++            quiet = inp.psi_dot ~= nil and math.abs(inp.psi_dot) < profile.turn_settle_deg_s
++                and inp.ball ~= nil and math.abs(inp.ball - profile.ball_centre) < cfg.beta_rest_ball
++        end
++        if quiet and math.abs(nx.ref_hdg.v) < profile.turn_settle_deg_s and inp.phi ~= nil
+             and math.abs(inp.phi) < limits.takeover_level_bank_deg
+         then
+             local k = math.min(1.0, dt / cfg.beta_rest_tau_s)
+@@ -1182,20 +1192,45 @@
+     if a_need_binds and u2 < a_lo then
+         u2 = a_lo
+     end
++    nx.dbg_share_r = 1.0
+     if math.abs(a_r) > 1e-9 then
+         psi_dot_star = psi_dot_star * r2 / a_r
++        nx.dbg_share_r = clamp(r2 / a_r, 0.0, 1.0)
+     end
+     nx.dbg_psi_dot_star = psi_dot_star
+     nx.dbg_a_f, nx.dbg_a_r, nx.dbg_a_u = f2, r2, u2
+     return f2, r2, u2, psi_dot_star
++end
++
++-- The pedal a turn is expected to need (amendment 5, D5-1), law domain
++-- (+ right): `k_turn` per deg/s of the turn rate the bank will give
++-- `turn_ped_lead_s` from now, the bank moving at the law's own wanted roll
++-- rate. A position; its change is the movement. nil without its signals.
++function M.turn_pedal(inp, phi_dot_star, profile)
++    local cfg = profile.one_law
++    if inp.phi == nil or inp.v_t == nil or inp.ias_kmh == nil or cfg.k_turn_table == nil then
++        return nil
++    end
++    local lead = finite(cfg.turn_ped_lead_s) and cfg.turn_ped_lead_s or 0.0
++    local rate = finite(phi_dot_star) and phi_dot_star or 0.0
++    local look = clamp(inp.phi + lead * rate, -profile.break_max_bank_deg, profile.break_max_bank_deg)
++    local v_t = math.max(inp.v_t, profile.yaw_damp_v_floor_mps)
++    local ped = interp(cfg.k_turn_table, inp.ias_kmh) * turn_rate_at_bank(look, v_t)
++    return clamp(ped, -cfg.turn_ped_max, cfg.turn_ped_max)
+ end
+ 
+ -- The pedals' movement for the step before the collective's share is known
+ -- (plan domain, + left): the expected pedal with the speed reference, toward
+ -- a centred ball, against yaw the bank does not explain.
+-local function step_pedal_pre(nx, inp, dt, profile)
++local function step_pedal_pre(nx, inp, dt, profile, phi_dot_star)
+     local cfg = profile.one_law
+     local dd = M.expected_pedal(nil, nx.d_v_ref_kmh, inp.ias_kmh, cfg)
++    local turn_ped = M.turn_pedal(inp, phi_dot_star, profile)
++    if turn_ped ~= nil then
++        dd = dd - (turn_ped - (nx.turn_ped or turn_ped))
++        nx.turn_ped = turn_ped
++    end
++
+     if inp.ball ~= nil then
+         local weight = 1.0
+         if inp.load ~= nil and profile.ball_load_full_g > profile.ball_load_zero_g then
+@@ -1299,13 +1334,30 @@
+     local a_f, a_r, a_u, psi_dot_star = step_wanted(nx, inp, dt_eff, speed_goal, wait, limits, profile)
+     local n_hat = M.load_for_cells(inp.load, cfg)
+     local theta_star, phi_star = M.direction(a_f, a_r, inp, n_hat or 1.0, bank_limit_deg(nx, limits, profile), cfg)
+-    local turning = M.wanted_turning(nx.want, theta_star, phi_star, psi_dot_star, inp, dt_eff, cfg)
++    local limit = bank_limit_deg(nx, limits, profile)
++    local phi_lead = 0.0
++    if finite(cfg.bank_lead_share) and cfg.bank_lead_share > 0.0 and inp.phi ~= nil and inp.v_t ~= nil then
++        -- How fast the heading plan's own turn rate is changing (its
++        -- acceleration, as fast as its clock runs and as far as the lift is
++        -- shared), as the roll rate that keeps the bank with it. Never a
++        -- measured derivative.
++        local om_dot = nx.ref_hdg.a * (nx.dbg_wait or 1.0) * (nx.dbg_share_r or 1.0)
++        local cosphi = math.cos(inp.phi * RAD)
++        phi_lead = cfg.bank_lead_share * inp.v_t / GRAVITY * cosphi * cosphi * om_dot
++        -- Only toward a smaller bank: toward more bank it carried the bank
++        -- 3 to 4 deg past its limit on the bench and bought nothing.
++        if phi_lead * inp.phi > 0.0 then
++            phi_lead = 0.0
++        end
++    end
++    nx.dbg_phi_lead = phi_lead
++    local turning = M.wanted_turning(nx.want, theta_star, phi_star, psi_dot_star, inp, dt_eff, cfg, phi_lead)
+     nx.want = { theta_dot = turning.theta_dot, phi_dot = turning.phi_dot }
+     nx.omega_star = { q = turning.q, p = turning.p, r = turning.r }
+     nx.dbg_theta_star, nx.dbg_phi_star = theta_star, phi_star
+     nx.dbg_q_dot_star, nx.dbg_p_dot_star = turning.q_dot, turning.p_dot
+ 
+-    local dd_pre = step_pedal_pre(nx, inp, dt_eff, profile)
++    local dd_pre = step_pedal_pre(nx, inp, dt_eff, profile, turning.phi_dot)
+     step_expectation(nx, inp, dt_eff, profile)
+ 
+     -- The solve (1.7, 1.8): which rows and controls have their signals.
