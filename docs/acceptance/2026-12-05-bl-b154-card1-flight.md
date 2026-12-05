@@ -70,6 +70,13 @@ the forward acceleration away and handed it back (the two nods). For the design 
 >
 > You can offer counter opinions and other options.
 
+**Answer (user, verbatim, 2026-12-05):** *"Option A. Priority is getting a working mode 1. Once the law is proven to
+work in normal cases, we can tune what the limits are and how they are handled. We might have flight modes: smooth,
+normal, performance. That'd make a lot of sense. That would then decide how fast the transitions to set goals
+should be. Using those, hover would always be smooth."* So: card 2 flies today's amendment 5 build; the margin law
+and the flight modes (smooth / normal / performance, setting how fast transitions to goals are; hover always
+smooth) come after the law is proven in normal cases.
+
 **For the next design pass:** the pedals in a turn follow behind (the build's list); with the user's look-ahead
 principle and *"S-curve without oscillation for all the alt,speed,heading goals"*, the pedals should lead the
 roll-out (expected pedal from the wanted turn rate's change), not wait for the ball.
