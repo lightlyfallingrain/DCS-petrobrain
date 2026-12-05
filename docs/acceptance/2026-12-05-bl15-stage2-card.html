@@ -1,0 +1,396 @@
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Briefing Ready Card</title>
+<style>
+/*
+  Design plan
+  Color: --bg (near-black cockpit ground), --panel (raised card), --fg (main text),
+         --dim (secondary text), --accent (amber instrument glow), --rail (record-this stripe, cyan)
+  Type: --display (Barlow Condensed, headings/eyebrows), --body (Source Sans 3, running text),
+        --mono (JetBrains Mono, commands/numbers)
+  Layout: single scrolling column of numbered test blocks, each do/expect/record, cockpit-dark
+          throughout (committing to one look rather than a light/dark toggle)
+*/
+:root {
+  --bg: #0b0e0a;
+  --panel: #151a14;
+  --panel-2: #1c231a;
+  --fg: #e8ecd8;
+  --dim: #8a9480;
+  --accent: #e8a33d;
+  --rail: #5fd4c8;
+  --bad: #e06a5a;
+  --display: "Barlow Condensed", sans-serif;
+  --body: "Source Sans 3", sans-serif;
+  --mono: "JetBrains Mono", monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--body);
+  font-size: 16px;
+  line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 0;
+}
+.wrap { max-width: 720px; margin: 0 auto; padding-bottom: 3rem; }
+
+.hero {
+  margin-top: calc(-1 * env(safe-area-inset-top, 0px));
+  padding-top: calc(env(safe-area-inset-top, 0px) + 2rem);
+  padding-bottom: 1.5rem;
+  background: linear-gradient(180deg, #121710 0%, var(--bg) 100%);
+  border-bottom: 1px solid #263021;
+}
+.hero-inner {
+  max-width: 720px;
+  margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.eyebrow {
+  font-family: var(--display);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-size: 0.8rem;
+  color: var(--accent);
+  font-weight: 600;
+}
+h1 {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: clamp(1.8rem, 6vw, 2.6rem);
+  margin: 0.3rem 0 0.6rem;
+  text-wrap: balance;
+  letter-spacing: 0.01em;
+}
+.sub { color: var(--dim); font-size: 0.98rem; max-width: 60ch; }
+.video-game-note {
+  margin-top: 0.9rem;
+  font-size: 0.82rem;
+  color: var(--dim);
+  border-left: 2px solid #334029;
+  padding-left: 0.7rem;
+}
+
+section { margin-top: 1.8rem; }
+h2 {
+  font-family: var(--display);
+  font-size: 1.3rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  margin: 0 0 0.5rem;
+  color: var(--fg);
+}
+.panel {
+  background: var(--panel);
+  border: 1px solid #263021;
+  border-radius: 10px;
+  padding: 1rem 1.1rem;
+}
+.unverified {
+  background: #211614;
+  border: 1px solid #4a2b24;
+  border-radius: 10px;
+  padding: 1rem 1.1rem;
+}
+.unverified .tag {
+  font-family: var(--display);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.75rem;
+  color: var(--bad);
+  font-weight: 700;
+}
+pre {
+  background: #0d100b;
+  border: 1px solid #263021;
+  border-radius: 8px;
+  padding: 0.7rem 0.9rem;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 0.86rem;
+  color: #cfe8c9;
+  margin: 0.5rem 0;
+}
+code { font-family: var(--mono); font-size: 0.9em; }
+
+.setup-step { margin-top: 0.9rem; }
+.setup-step .label {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  color: var(--dim);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.case {
+  display: flex;
+  gap: 0.9rem;
+  margin-top: 1rem;
+  background: var(--panel);
+  border: 1px solid #263021;
+  border-radius: 10px;
+  padding: 1rem 1.1rem;
+  align-items: flex-start;
+}
+.case-num {
+  font-family: var(--display);
+  font-size: 1.6rem;
+  font-weight: 700;
+  color: var(--accent);
+  min-width: 2ch;
+  line-height: 1.1;
+}
+.case-body { flex: 1; min-width: 0; }
+.case-title { font-weight: 600; margin-bottom: 0.4rem; }
+.row { margin-top: 0.4rem; font-size: 0.95rem; }
+.row .k {
+  font-family: var(--display);
+  text-transform: uppercase;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  color: var(--dim);
+  margin-right: 0.4rem;
+}
+.row.record { border-left: 3px solid var(--rail); padding-left: 0.6rem; margin-top: 0.6rem; }
+.row.record .k { color: var(--rail); }
+
+.check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin-top: 0.6rem;
+}
+.check-row input[type=checkbox] {
+  margin-top: 0.2rem;
+  width: 1.1rem;
+  height: 1.1rem;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+.check-row label { font-size: 0.92rem; color: var(--dim); }
+
+.prize {
+  margin-top: 1.8rem;
+  background: linear-gradient(135deg, #2a2110 0%, var(--panel) 60%);
+  border: 1px solid #4a3a1a;
+  border-radius: 10px;
+  padding: 1.1rem 1.2rem;
+}
+.prize .tag {
+  font-family: var(--display);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  font-size: 0.78rem;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.bring-back { margin-top: 1.8rem; }
+.bring-back ul { margin: 0.5rem 0 0; padding-left: 0; list-style: none; }
+.bring-back li {
+  padding: 0.6rem 0;
+  border-bottom: 1px solid #263021;
+  font-size: 0.97rem;
+}
+.bring-back li:last-child { border-bottom: none; color: var(--accent); font-weight: 600; }
+
+footer {
+  margin-top: 2.5rem;
+  font-size: 0.82rem;
+  color: var(--dim);
+  border-top: 1px solid #263021;
+  padding-top: 1rem;
+}
+</style>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Source+Sans+3:wght@400;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+<div class="hero">
+  <div class="hero-inner">
+    <div class="eyebrow">BL-15 Stage 2 — Acceptance Card</div>
+    <h1>Briefing Ready</h1>
+    <p class="sub">Every DCS mission start, the running mission's file reaches the Mac and
+      Petrovich ends up holding this mission's route and reading, then says "Briefing ready."
+      Nothing from a previous mission survives a restart.</p>
+    <p class="video-game-note">Petrobrain is a hobby add-on for the DCS World flight-simulation
+      video game. Everything on this card concerns the simulated Mi-24P and simulated missions —
+      nothing here controls real hardware.</p>
+  </div>
+</div>
+
+<div class="wrap">
+
+<section>
+  <div class="unverified">
+    <span class="tag">Unverified from here</span>
+    <p style="margin: 0.5rem 0 0;">Every command below needs Windows, a live DCS session, and the
+      Mac services running together — none of it could be run from the machine that built this
+      card. Each command is exact; none has been executed. Windows was off when this card was
+      written (2026-12-05).</p>
+  </div>
+</section>
+
+<section>
+  <h2>Setup, once, before flying</h2>
+  <p class="sub">Three Mac terminal tabs, from <code>run-scripts/</code>:</p>
+
+  <div class="setup-step">
+    <div class="label">Terminal 1 — world model</div>
+    <pre>./run-world-model-api.sh</pre>
+  </div>
+  <div class="setup-step">
+    <div class="label">Terminal 2 — mission interpreter (questions typed here)</div>
+    <pre>./run-mission-interpreter.sh</pre>
+  </div>
+  <div class="setup-step">
+    <div class="label">Terminal 3 — body layer</div>
+    <pre>./run-body-layer.sh --mission-interpreter-url http://127.0.0.1:7802</pre>
+  </div>
+
+  <div class="panel" style="margin-top: 0.9rem;">
+    <strong>The flag that turns Stage 2 on.</strong> Omit <code>--mission-interpreter-url</code>
+    and body-layer behaves exactly as before Stage 2 existed — a true no-op. If none of the lines
+    below ever speak, check this flag is on the command line first.
+  </div>
+
+  <div class="setup-step">
+    <div class="label">Windows — redeploy the Hook (gained two fields this stage)</div>
+    <p class="sub" style="margin: 0.3rem 0;">Copy
+      <code>aircraft-layer/dcs-export/petrobrain-mission-start-hook.lua</code> to
+      <code>Saved Games\DCS\Scripts\Hooks\petrobrain-mission-start-hook.lua</code>, then
+      <strong>restart DCS</strong> — not just the mission.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Test cases</h2>
+
+  <div class="case">
+    <div class="case-num">1</div>
+    <div class="case-body">
+      <div class="case-title">Cold start of a mission never read before</div>
+      <div class="row"><span class="k">Expect</span>Within 1–3 min: "Mission questions,
+        commander." if the mission is ambiguous (type answers in Terminal 2), then "Briefing
+        ready."</div>
+      <div class="row record"><span class="k">Record</span>How long from spawn to "Briefing
+        ready."</div>
+      <div class="check-row"><input type="checkbox" data-k="case1"><label>Checked</label></div>
+    </div>
+  </div>
+
+  <div class="case">
+    <div class="case-num">2</div>
+    <div class="case-body">
+      <div class="case-title">Restart the same mission in-sim</div>
+      <div class="row"><span class="k">Expect</span>"Briefing ready." again within seconds — no
+        new questions, no re-run.</div>
+      <div class="row record"><span class="k">Record</span>Did it feel instant, or was there a
+        wait?</div>
+      <div class="check-row"><input type="checkbox" data-k="case2"><label>Checked</label></div>
+    </div>
+  </div>
+
+  <div class="case">
+    <div class="case-num">3</div>
+    <div class="case-body">
+      <div class="case-title">Edit and save the mission, then fly it again</div>
+      <div class="row"><span class="k">Expect</span>Re-read from scratch — new questions, new
+        wait, not reused.</div>
+      <div class="row record"><span class="k">Record</span>Did it notice the edit?</div>
+      <div class="check-row"><input type="checkbox" data-k="case3"><label>Checked</label></div>
+    </div>
+  </div>
+
+  <div class="case">
+    <div class="case-num">4</div>
+    <div class="case-body">
+      <div class="case-title">Hot or air start</div>
+      <div class="row"><span class="k">Expect</span>Silence. No "Briefing ready.", no questions,
+        nothing spoken.</div>
+      <div class="row record"><span class="k">Record</span>Confirm nothing was said.</div>
+      <div class="check-row"><input type="checkbox" data-k="case4"><label>Checked</label></div>
+    </div>
+  </div>
+
+  <div class="case">
+    <div class="case-num">5</div>
+    <div class="case-body">
+      <div class="case-title">Stop the MI service, then cold-start a mission</div>
+      <div class="row"><span class="k">Expect</span>"Unable briefing." once, on the ground, after
+        about 30 s.</div>
+      <div class="row record"><span class="k">Record</span>Did it wait ~30 s, or fire
+        immediately?</div>
+      <div class="check-row"><input type="checkbox" data-k="case5"><label>Checked</label></div>
+    </div>
+  </div>
+
+  <div class="case">
+    <div class="case-num">6</div>
+    <div class="case-body">
+      <div class="case-title">Lift off while questions are still open</div>
+      <div class="row"><span class="k">Expect</span>The run finishes with no further questions;
+        "Briefing ready." arrives in flight when nothing else is being said.</div>
+      <div class="row record"><span class="k">Record</span>Roughly how long after lift-off it
+        arrived.</div>
+      <div class="check-row"><input type="checkbox" data-k="case6"><label>Checked</label></div>
+    </div>
+  </div>
+
+  <div class="case">
+    <div class="case-num">7</div>
+    <div class="case-body">
+      <div class="case-title">Say "Petrovich, briefing"</div>
+      <div class="row"><span class="k">Expect</span>"Unable, no briefing yet." — the
+        walk-through itself doesn't exist yet, so this is the expected answer, not a bug.</div>
+      <div class="row record"><span class="k">Record</span>Confirm the exact wording heard.</div>
+      <div class="check-row"><input type="checkbox" data-k="case7"><label>Checked</label></div>
+    </div>
+  </div>
+</section>
+
+<section class="prize">
+  <div class="tag">Worth most</div>
+  <p style="margin: 0.5rem 0 0;"><strong>Case 1's timing.</strong> The whole chain — Windows →
+    Mac → model run → spoken line — has never run against a live DCS session. The model alone
+    measured 1:12–3:19 on the CLI. If the real thing takes meaningfully longer, or never
+    completes, that's the first thing to report back.</p>
+</section>
+
+<section class="bring-back">
+  <h2>Bring back</h2>
+  <ul>
+    <li>How long cold start 1 actually took, end to end.</li>
+    <li>Did the restart (case 2) truly skip the model, or did it feel like a fresh run?</li>
+    <li>Anything that surprised you — worth more than anything on this list.</li>
+  </ul>
+</section>
+
+<footer>
+  Source: <code>docs/acceptance/2026-12-05-bl15-stage2-card.md</code> ·
+  Plan: <code>plans/bl15-mission-start/plan-stage2.md</code> Stage 7
+</footer>
+
+</div>
+
+<script>
+(function () {
+  try {
+    const KEY = 'bl15-stage2-briefing-card';
+    const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+    document.querySelectorAll('input[type=checkbox][data-k]').forEach((b) => {
+      if (saved[b.dataset.k]) b.checked = true;
+      b.addEventListener('change', () => {
+        try {
+          const s = JSON.parse(localStorage.getItem(KEY) || '{}');
+          s[b.dataset.k] = b.checked;
+          localStorage.setItem(KEY, JSON.stringify(s));
+        } catch (e) {}
+      });
+    });
+  } catch (e) {}
+})();
+</script>
