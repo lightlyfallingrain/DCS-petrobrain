@@ -371,3 +371,155 @@ itself rather than from the implementer's characterization, and a full re-read o
 stage2.md`'s E1-E11 plus `plan-stage2.md`'s Stage 5/6/7 test lists and Q1-Q11 answers for the
 hot/air-start-silence question. All checks re-run from this worktree, not only trusted from either
 prior log.
+
+---
+
+## Option A fix review (2026-12-05)
+
+This is a DCS World video game add-on; Petrovich is the AI copilot of a simulated Mi-24P. Nothing
+reviewed here controls real hardware.
+
+Reviewed: `9e078df3` ("BL-15 Stage 2: option A for unable-before-start-kind-known"), diff
+`9639175217..9e078df3 -- body-layer/`, against `plan-stage2.md`'s decision row dated 2026-12-05
+("option A", `:54`), the "Lines" section (`:396`), the Stage 5 test list (`:497`), and
+`implementation-stage2.md`'s "Option A fix (2026-12-05)" section. This is the required fix the
+re-review above raised: the user's own words, verbatim, were *"BL-15 - option A"* — resolving the
+unreconciled E5-vs-Q3 conflict by making the pre-classification "unable briefing" fire on the
+ground only, silent in the air, accepting that a hot ramp start whose route fetch fails also
+hears it (he cannot tell hot from cold on the ground either).
+
+### What changed, and why it is the right fix
+
+`_apply_route_result`'s error branch and `_apply_give_up_timer`'s `"lookup"` branch both now take
+`on_ground: bool` and use `say_unable=on_ground` (for the timer, only in the `"lookup"` half —
+`"running"` stays unconditional `True`, correctly, since it is only ever reached once
+`cold is True`, i.e. the start kind is already known and the option A decision does not apply
+there at all). `advance_briefing_state` already forwarded its own `on_ground` parameter into both
+calls; nothing new needed there.
+
+The actual defect, independent of the branch logic the plan asked for, was at the one call site
+that reaches both changed branches: `body.py`'s `_advance_mission_briefing` (the per-poll,
+non-reset path) was passing `on_ground=False` as a hardcoded literal, unconditionally. Threading
+the parameter through the two `briefing.py` branches would have been silently inert against that
+— always `False`, i.e. always silent, never "unable" on the ground either, which is not what
+option A asks for (ground hears it; only air is silent). The fix changes that call site to
+`crew_console.on_ground if crew_console is not None else False`, the same expression its sibling
+reset call site (`_maybe_start_mission_briefing`) already used. This matches `.claude/agent-
+memory/implementer/feedback_param_exists_but_call_site_hardcodes_it.md`'s own stated lesson
+exactly, and the fix is correct: `mypy` cannot catch a literal passed where a variable belongs,
+and the function body gives no signal the caller is the broken link, so grepping every call site
+for the parameter as a bare literal — which this fix round did — was the right way to find it.
+
+**Confirmed no other call site exists**: `grep -n "advance_briefing_state(" src/body.py` finds
+exactly two call sites, both now reading `crew_console.on_ground if crew_console is not None else
+False` (lines 3832/3833 and 3872/3873) — the reset path and the per-poll path respectively. Both
+were already correct for the reset path before this fix (confirmed by the implementation note and
+independently re-derived here); only the per-poll path was broken.
+
+**Traced every use of `on_ground` in `advance_briefing_state` and below** (`grep -n "on_ground"
+src/belief/briefing.py`): it reaches four places — `_advance_on_reset`'s own no-key branch
+(`say_unable=on_ground`, unchanged by this fix, pre-existing and correct), `_apply_route_result`'s
+error branch (new), and `_apply_give_up_timer`'s `"lookup"` half (new) vs. its `"running"` half
+(unconditional `True`, correctly untouched). No other branch reads it, and no branch fed by
+`on_ground` changes behaviour this fix did not intend — `_apply_status_result`'s two failure
+branches (`row6`/`row8`/`row9`'s `failed`/`cancelled`) use `bool(state.cold)`, never `on_ground`,
+and are untouched by this diff; confirmed by reading `_apply_status_result` directly rather than
+trusting the implementation note's claim.
+
+**Cannot fire "unable" twice in one mission.** Both changed branches set `state.phase="failed"`
+on the same transition that sets `say_unable`. `_apply_give_up_timer` only fires at all from
+`state.phase in ("lookup", "running")` — once either branch has moved the state to `"failed"`,
+neither branch can fire again against the same `BriefingState` without an intervening reset (a new
+`event_key`, which re-enters `_advance_on_reset` and starts a fresh `BriefingState` for the new
+key). This guard is structural and pre-existing, not introduced or weakened by this fix — the fix
+only changed *what value* `say_unable` carries when the branch fires, never whether it can fire
+more than once. `test_row9_mi_reports_cancelled_does_not_say_unable_twice` already proves the
+once-only guarantee for the sibling status-result branch via the same mechanism; the two new
+branches rely on an identical state transition, so the same reasoning applies, though no test in
+this diff exercises it directly for the two *new* branches specifically (see Optional Refinements).
+
+### The ground/air edge the task asked to check
+
+`on_ground` is read fresh every poll from `crew_console.on_ground` (refreshed every poll a real
+ownship sample exists, `body.py:6190-6200`, well before `_advance_mission_briefing` is called at
+`body.py:6663`) — not a value captured once at mission start. This means the two changed branches
+react to *current* ground/air state at the moment the failure fires, not the state the mission
+started in. Concretely: a cold start whose route fetch fails while the aircraft is still parked
+says "unable" (ground, as intended) — but if the player takes off before `MI_UNREACHABLE_GIVE_UP_S`
+elapses, or before a slow route fetch fails, and the failure/give-up only resolves after that
+lift-off, the branch sees `on_ground=False` at that moment and stays silent, even though the start
+was cold and the player might reasonably expect to be told why no briefing ever arrived.
+
+This is not a defect relative to the plan: the decision row and the "Lines" section both state the
+rule as a function of ground/air state at the point the line would be said ("on the ground",
+"in the air"), not of how the mission started, and the user's own option A reasoning explicitly
+reasons from "he cannot tell hot from cold either" — a statement about what is knowable *at that
+moment*, which is exactly what `on_ground` (read live) gives. So the implementation matches the
+decision as written. It is worth surfacing to the user as a real, if narrow, behavioural
+consequence: a player who starts cold, gets impatient, and lifts off before the give-up timer or a
+slow failure resolves will fly with no explanation for a missing briefing, logged only. Whether
+that is acceptable is the same judgment call option A already made for the ordinary hot-ramp case
+(silence accepted because the ground truth was not knowable in time) — this is the same acceptance
+applied to a timing race rather than a start-kind ambiguity, and nothing here suggests the user
+was asked about this specific sub-case. Flagging it, not blocking on it: the behaviour is a
+faithful implementation of the stated rule, and re-litigating the rule itself is out of scope for
+this fix review.
+
+### Test coverage
+
+Ground and air are both covered for both changed branches: `test_route_result_error_on_ground_
+says_unable` / `test_route_result_error_in_air_stays_silent` (route-fetch error) and
+`test_row9_give_up_timer_fires_unable_from_lookup_on_ground` (renamed from the old
+"_regardless_of_cold" test, now passing `on_ground=True` explicitly rather than relying on the
+helper's default) / `test_row9_give_up_timer_in_lookup_in_air_stays_silent` (give-up timer). The
+pre-existing `"running"`-branch test (`test_row9_give_up_timer_fires_unable_from_running`) and the
+`_apply_status_result` tests are untouched and still pass, confirming the fix did not reach past
+its intended scope. All four new/renamed tests were run directly and pass (see Checks below);
+their assertions match the behaviour read directly from the diff, not only the implementation
+note's account of it.
+
+No test in this diff specifically re-asserts "and a second poll against the same failed state does
+not say it twice" for the two new branches — see Optional Refinements.
+
+### Required Fixes
+
+None.
+
+### Optional Refinements
+
+- **Add an explicit once-only regression test for the two new branches** (route-result error and
+  give-up-from-lookup), mirroring `test_row9_mi_reports_cancelled_does_not_say_unable_twice`'s
+  shape: fire the branch once, assert `say_unable`, advance again with the same inputs, assert
+  `say_unable is False` the second time. The guarantee already holds structurally (`state.phase`
+  leaves `"lookup"`/`"running"` on the first fire), so this is belt-and-suspenders, not a gap in
+  current correctness — but it is the kind of thing a later refactor of the phase machine could
+  break silently without a direct test naming it (optional).
+- **Surface the lift-off-crossing timing edge to the user** (see above) — not because the
+  implementation is wrong, but because it is a real, slightly surprising consequence of the rule
+  as written that nobody has been asked about directly: a cold start that fails late enough to
+  cross a lift-off before resolving goes silent rather than "unable." One sentence alongside the
+  next flight card would be enough (optional; does not block this fix).
+
+### Verdict
+
+APPROVED
+
+### Review Confidence
+
+Full read of the scoped diff (`body-layer/src/belief/briefing.py`, `body-layer/src/body.py`,
+`body-layer/tests/test_briefing.py`) against `plan-stage2.md`'s option A decision row, "Lines"
+section, and Stage 5 test list, and against `implementation-stage2.md`'s own account of the fix
+(verified, not trusted) — including an independent grep of every `advance_briefing_state(` call
+site and every `on_ground` reference in `briefing.py` and `body.py`'s poll-ordering code around
+`crew_console.on_ground`'s refresh point. All checks (`ruff format --check`, `ruff check`, `mypy
+src`, the targeted test files, the full fast suite, `check_rules.py`) re-run from this worktree.
+
+### Checks run (option A fix review)
+
+- `ruff format --check src tests`: pass (247 files already formatted)
+- `ruff check src tests`: pass (all checks passed)
+- `cd body-layer && .venv/bin/mypy src`: pass, 101 source files
+- `pytest tests/test_briefing.py tests/test_body.py -q -m "not slow"`: 295 passed
+- `pytest tests -q -m "not slow" -n auto` (full fast suite): 4023 passed, 4 xfailed
+- `python tools/check_rules.py`: `ok: 2 rule file(s) checked` (same pre-existing
+  audio-adapter-venv warning as every prior run on this plan, unrelated)
