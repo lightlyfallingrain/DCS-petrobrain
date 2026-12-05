@@ -12,14 +12,37 @@ Wire format, one JSON object per datagram (matches `schema.mission_start.
 MissionStartEvent.from_dict`):
 
     {"sequence": <int>, "theatre": "<string>"|null,
-     "qnh": <number>|null, "atmosphere_type": <int>|null}
+     "qnh": <number>|null, "atmosphere_type": <int>|null,
+     "mission_path": "<string>"|null, "temp_mission_path": "<string>"|null}
 
 A malformed or unparseable datagram is dropped and logged at debug level,
 never crashes the receive loop -- same defensive posture as
-`UnitVelocityReceiver._handle_datagram`."""
+`UnitVelocityReceiver._handle_datagram`.
+
+**BL-15 Stage 2 (`plans/bl15-mission-start/plan-stage2.md`, Stage 4):**
+after a datagram parses, the receiver immediately calls
+`collector.mission_file.compute_mission_file_result` on the Hook's two
+best-effort paths -- "read it promptly" (that module's docstring), since
+the temp copy is overwritten at the *next* mission start, so the bytes
+`GET /mission_start/miz` later serves must be the ones read here, not a
+re-open at request time. The result is pushed into a `MissionFileCache`
+(served bytes + the current key, for the `409`/`404` logic in
+`api.server`'s handler) and folded into the final `MissionStartEvent`
+(`mission_key`/`mission_size_bytes`/`mission_file_error`) via
+`dataclasses.replace` before that event reaches `MissionStartCache` --
+`mission_file.compute_mission_file_result` never raises (Stage 4 review
+fix broadened the exceptions it catches to cover decompression-time
+failures on a malformed/exotic `.miz`, not just open-time ones), so this
+can never turn a wire parse failure into a receive-loop crash.
+`serve_forever`'s own per-datagram call is additionally guarded against
+any *other* unexpected exception in `_handle_datagram` (belt and braces,
+same Stage 4 review fix) -- this thread is not allowed a single point of
+permanent failure from any future unguarded path, mirroring
+`audio_sender.AudioPlaybackSender._run`'s worker loop."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import socket
@@ -28,6 +51,7 @@ from types import TracebackType
 from typing import Self
 
 from collector.cache import MissionStartCache
+from collector.mission_file import MissionFileCache, compute_mission_file_result
 from schema import MissionStartEvent, MissionStartParseError
 
 logger = logging.getLogger(__name__)
@@ -56,11 +80,25 @@ class MissionStartReceiver:
         cache: MissionStartCache,
         host: str = DEFAULT_HOST,
         port: int = DEFAULT_PORT,
+        file_cache: MissionFileCache | None = None,
     ) -> None:
         self._cache = cache
         self._host = host
         self._port = port
         self._socket: socket.socket | None = None
+        # Defaults to a fresh, never-populated cache -- same "optional,
+        # self-contained" posture as every other optional cache/sender in
+        # this codebase (e.g. `api.server.TelemetryAPIServer`'s own
+        # constructor defaults) -- keeps every existing
+        # `MissionStartReceiver(cache, host=..., port=...)` call site
+        # (tests included) working unchanged.
+        self._file_cache = file_cache if file_cache is not None else MissionFileCache()
+
+    @property
+    def file_cache(self) -> MissionFileCache:
+        """The `MissionFileCache` this receiver feeds -- handed to
+        `api.server.TelemetryAPIServer` for `GET /mission_start/miz`."""
+        return self._file_cache
 
     def __enter__(self) -> Self:
         self.open()
@@ -104,7 +142,19 @@ class MissionStartReceiver:
                 data, _addr = self._socket.recvfrom(_RECV_BUFFER_SIZE)
             except OSError:
                 return
-            self._handle_datagram(data)
+            try:
+                self._handle_datagram(data)
+            except Exception:
+                # Defense in depth, independent of `compute_mission_file_
+                # result`'s own "never raises" contract (Stage 4 review
+                # fix): an unexpected exception anywhere in
+                # `_handle_datagram` must not end this (daemon) thread
+                # permanently -- same posture as `audio_sender.
+                # AudioPlaybackSender._run`'s worker loop.
+                logger.warning(
+                    "unexpected error handling mission start datagram (continuing)",
+                    exc_info=True,
+                )
 
     def _handle_datagram(self, data: bytes) -> None:
         try:
@@ -126,7 +176,27 @@ class MissionStartReceiver:
             logger.debug("dropping malformed mission start datagram: %r", data)
             return
 
+        file_result = compute_mission_file_result(
+            event.mission_path, event.temp_mission_path
+        )
+        self._file_cache.push(file_result)
+        event = dataclasses.replace(
+            event,
+            mission_key=file_result.key,
+            mission_size_bytes=file_result.size_bytes,
+            mission_file_error=file_result.error,
+        )
+        if file_result.error is not None:
+            logger.info(
+                "mission start: sequence=%d mission file error: %s",
+                event.sequence,
+                file_result.error,
+            )
+
         logger.debug(
-            "mission start: sequence=%d theatre=%r", event.sequence, event.theatre
+            "mission start: sequence=%d theatre=%r mission_key=%r",
+            event.sequence,
+            event.theatre,
+            event.mission_key,
         )
         self._cache.push(event)

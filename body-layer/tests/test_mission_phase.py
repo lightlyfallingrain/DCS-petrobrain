@@ -21,6 +21,7 @@ from belief.mission_phase import (
     MissionPhaseTracker,
     MissionUnderstandingData,
     load_mission_understanding,
+    load_mission_understanding_data,
     mission_phase_relevance,
 )
 from perception.geometry import GeoPosition
@@ -120,6 +121,69 @@ def test_load_mission_understanding_raises_on_missing_basis(tmp_path: Path) -> N
     bad_path = tmp_path / "bad.json"
     bad_path.write_text(json.dumps(raw))
     with pytest.raises(ValueError):
+        load_mission_understanding(bad_path)
+
+
+# --- load_mission_understanding_data (plans/bl15-mission-start/
+# plan-stage2.md Stages 5-6 -- "a load_mission_understanding_data(obj)
+# entry beside the path loader (same parser)") -----------------------------
+
+
+def test_load_mission_understanding_data_parses_the_same_fixture_object() -> None:
+    """Same parser, over an already-`json.loads`-parsed object rather
+    than a path -- `belief.mission_reading_client.MissionInterpreterClient`
+    is the real caller (the MI service's live `GET /readings/{key}`
+    response), but this test only needs to prove the two loaders agree."""
+    raw = json.loads(_FIXTURE_PATH.read_text())
+    data = load_mission_understanding_data(raw)
+    assert data == load_mission_understanding(_FIXTURE_PATH)
+
+
+def test_load_mission_understanding_data_raises_on_non_dict_root() -> None:
+    with pytest.raises(ValueError, match="not a JSON object"):
+        load_mission_understanding_data(["not", "a", "dict"])
+
+
+def test_load_mission_understanding_data_raises_on_missing_theatre() -> None:
+    raw = json.loads(_FIXTURE_PATH.read_text())
+    del raw["theatre"]
+    with pytest.raises(ValueError, match="theatre"):
+        load_mission_understanding_data(raw)
+
+
+# --- isfinite route-coordinate boundary check (plan's "Boundary values":
+# "json.loads accepts the non-standard NaN/Infinity tokens, so every x/y
+# is math.isfinite-checked; one bad value rejects the whole reading") ----
+
+
+@pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize("field_name", ["x", "y"])
+def test_load_mission_understanding_data_rejects_non_finite_route_coordinate(
+    bad_value: float, field_name: str
+) -> None:
+    raw = json.loads(_FIXTURE_PATH.read_text())
+    raw["route"][0]["value"][field_name] = bad_value
+    # `json.dumps` with the default `allow_nan=True` emits the non-
+    # standard `NaN`/`Infinity`/`-Infinity` tokens -- round-tripping
+    # through `json.loads` here (rather than handing the dict straight
+    # to the parser) is the point: it proves the wire boundary this
+    # check guards is real, not merely a Python-float edge case.
+    round_tripped = json.loads(json.dumps(raw))
+    with pytest.raises(ValueError, match="non-finite"):
+        load_mission_understanding_data(round_tripped)
+
+
+def test_load_mission_understanding_data_rejects_non_finite_via_file_loader_too(
+    tmp_path: Path,
+) -> None:
+    """The same guard, reached through the pre-existing file-based
+    `load_mission_understanding` -- both loaders funnel through the one
+    `_parse_route_point` check."""
+    raw = json.loads(_FIXTURE_PATH.read_text())
+    raw["route"][0]["value"]["x"] = float("inf")
+    bad_path = tmp_path / "bad.json"
+    bad_path.write_text(json.dumps(raw))
+    with pytest.raises(ValueError, match="non-finite"):
         load_mission_understanding(bad_path)
 
 

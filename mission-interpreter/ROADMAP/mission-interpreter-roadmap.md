@@ -59,6 +59,9 @@ sibling follows.
   never been measured
 - [[MI-B4]] — Raster chart viewer — **moved 2026-11-16 to [[RC-1]]**, in the new
   `raster-chart-viewer/ROADMAP/` (its own subproject now; ID retired here)
+- [[MI-B5]] — filed 2026-12-05, BL-15 Stage 2 security deep analysis: no decompression-bomb guard
+  on `.miz` zip-member reads (`archive.read(member)` with no uncompressed-size cap), now reachable
+  from a live network pipeline (collector + MI's `PUT /missions/{key}`), not just an offline CLI
 
 `MI-6` was the last planned Mission Interpreter stage per the parent plan's own stage list. The
 two sections below are orientation narrative rather than entries, and are kept here verbatim: the

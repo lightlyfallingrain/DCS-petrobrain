@@ -1,6 +1,6 @@
 ---
 name: project-recurring-unguarded-nonfinite-float-before-conversion
-description: eight findings now, across six sessions -- three in one day (2026-10-13) in two body-layer modules, a fourth on 2026-10-30 (BL-B104, a new wire field converted with int() before any isfinite check, at the LAN-HTTP boundary into body-layer), a fifth on 2026-11-17 (BL-17, the same gap at a non-LAN boundary -- Lua-to-Python action dispatch), a sixth on 2026-11-19/20 (fix/handover-ack-seq, the first occurrence on the ENCODE side -- core.lua's fmt_num_or_null blanket-formatted int-strict schema fields as %.5f, silently dropping every flight_control telemetry line for a full day before being traced), a seventh on 2026-11-25 (BL-B124/BL-B137, a float()-not-int() parse that does not raise on "nan"/"inf" at all, propagating through a clamp to a concrete, silently wrong daylight value -- the worst-consequence instance yet), and an eighth on 2026-12-01 (BL-16 mode 1, read_estimator_raw, 13 raw DCS telemetry reads type-checked with type(x)=="number" -- which NaN passes -- rather than finite-checked, each able to put a stick hard over on a single bad frame; fixed as its own pre-DoD review question (Q-b), not found fresh). All a non-finite or wrong-typed numeric value crossing a boundary this codebase did not fully construct, with no validation anywhere it enters or leaves. A recurring category, not isolated bugs, still being caught at Security/DoD/Debugger/Reviewer rather than earlier, now confirmed to generalize past "wire boundary," past "parse side," past "LAN/HTTP," past "int() raises," and past "a fresh discovery" to a case where the review that asked the literal fix question still had to re-derive the guard shape from scratch.
+description: nine findings now, across seven sessions -- three in one day (2026-10-13) in two body-layer modules, a fourth on 2026-10-30 (BL-B104, a new wire field converted with int() before any isfinite check, at the LAN-HTTP boundary into body-layer), a fifth on 2026-11-17 (BL-17, the same gap at a non-LAN boundary -- Lua-to-Python action dispatch), a sixth on 2026-11-19/20 (fix/handover-ack-seq, the first occurrence on the ENCODE side -- core.lua's fmt_num_or_null blanket-formatted int-strict schema fields as %.5f, silently dropping every flight_control telemetry line for a full day before being traced), a seventh on 2026-11-25 (BL-B124/BL-B137, a float()-not-int() parse that does not raise on "nan"/"inf" at all, propagating through a clamp to a concrete, silently wrong daylight value -- the worst-consequence instance yet), an eighth on 2026-12-01 (BL-16 mode 1, read_estimator_raw, 13 raw DCS telemetry reads type-checked with type(x)=="number" -- which NaN passes -- rather than finite-checked, each able to put a stick hard over on a single bad frame; fixed as its own pre-DoD review question (Q-b), not found fresh), and a ninth on 2026-12-04/05 (BL-15 Stage 2, mission-interpreter's route_read.py, caught at Reviewer this time rather than Security/DoD -- one role earlier than most prior instances). All a non-finite or wrong-typed numeric value crossing a boundary this codebase did not fully construct, with no validation anywhere it enters or leaves. A recurring category, not isolated bugs, still being caught at Security/DoD/Debugger/Reviewer rather than earlier, now confirmed to generalize past "wire boundary," past "parse side," past "LAN/HTTP," past "int() raises," and past "a fresh discovery" to a case where the review that asked the literal fix question still had to re-derive the guard shape from scratch.
 metadata:
   type: project
 ---
@@ -101,6 +101,17 @@ upstream, and now a fourth time in a different feature entirely:
    instead of `math.max(rise, 0.0)`), and a finite-but-implausible value (a near-vertical-pitch
    `tan(theta)`, or any value with no magnitude bound) can still clamp to a hard-over stick even
    with every NaN/inf guard in place — filed as `[[BL-B152]]`, not fixed this pass.
+
+9. `BL-15` Stage 2 (2026-12-04/05, Reviewer, `plans/bl15-mission-start/review-stage2-stages1-3.md`
+   Required Fix): `mission-interpreter/src/runtime/route_read.py` parsed `.miz` route `x`/`y`
+   straight through with no `isfinite` check, the first instance of this category caught at
+   **Reviewer** rather than Security or DoD — a sign the earlier "raise it at
+   Architect/Implementer time" recommendation is starting to land (caught one role earlier than
+   findings 1–8), not that the category has stopped recurring. Same fix shape: `math.isfinite` on
+   every route coordinate, one bad value rejects the whole route/reading as malformed rather than
+   a plausible-looking point (the plan's own "Boundary values" section states this explicitly —
+   the first time this category's fix was *specified in the plan itself* before Implementer wrote
+   the code, rather than found after).
 
 The common root: a raw float/int entering from somewhere this codebase did not fully construct
 itself — DCS telemetry, a wire payload, or (as of finding 5) a sandboxed scripting language's own

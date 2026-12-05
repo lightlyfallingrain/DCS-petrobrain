@@ -233,11 +233,18 @@ dictionary =
 """
 
 
-def write_synthetic_miz(path: Path) -> Path:
+def write_synthetic_miz(path: Path, first_point_type: str = "TakeOffGround") -> Path:
     """Write the synthetic fixture as a real `.miz` (zip) file at `path`
-    and return it, so tests can pass it straight to `miz.reader.read_miz`."""
+    and return it, so tests can pass it straight to `miz.reader.read_miz`.
+
+    `first_point_type` (BL-15 Stage 1, `plans/bl15-mission-start/
+    plan-stage2.md`) overrides the ownship route's first waypoint `type` --
+    the field `runtime.route_read._classify_start` reads to tell cold/hot/
+    air starts apart (U2). Defaults to the original fixture's own
+    `"TakeOffGround"` so every existing call site is unaffected."""
+    mission_lua = _MISSION_LUA.replace('"TakeOffGround"', f'"{first_point_type}"', 1)
     with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("mission", _MISSION_LUA)
+        archive.writestr("mission", mission_lua)
         archive.writestr("l10n/DEFAULT/dictionary", _DICTIONARY_LUA)
         archive.writestr("theatre", THEATRE_NAME)
         archive.writestr(KNEEBOARD_IMAGE_PATH, b"\x89PNG\r\n\x1a\nfake-png-bytes")

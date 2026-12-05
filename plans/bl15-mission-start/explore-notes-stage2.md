@@ -73,3 +73,61 @@ Shown a mock walk-through (task → route → threats → "Questions?") before a
 **Stage 2 deferred as a whole, explore finished** — user, 2026-10-19: *"Defer MI stage of mission
 startup actions as a whole for now, but let's finish the explore."* These notes are the
 specification to plan from when it is picked up.
+
+## Picked up again, 2026-12-04
+
+Asked to look at it by the user while BL-B154 waits for a flight: *"can we take a look at the mission interpreter and
+having it automatically read the mission file when a mission starts. (restarting same mission to be ignored, the file
+is read already)"*. Main loop's summary of what was known, then three questions: (1) how the mission file gets from
+the Windows box to the Mac (the start Hook sends it, or a shared folder); (2) ship the X-T29 phase 1 (body-layer picks
+up an MI output file from a folder) on its own first, or the whole chain; (3) stop at "briefing ready", with the
+spoken walk-through later. Answers, verbatim:
+
+> Q1 - send file over HTTP. Note that there may be relevant images in the mission briefing.
+> Q2 - there's really no existing files to pick up, so let's do the whole chain
+> Q3 - stop at briefing ready. How to do the briefing is it's own task and exploration.
+
+So: the `.miz` travels from the DCS box to the Mac over HTTP (no shared folder); briefing images inside it may matter
+and must not be dropped on the way; the whole chain is built at once (mission start -> file -> cache check -> MI run ->
+body-layer picks the result up -> "briefing ready"); the walk-through (decisions 5 to 13 above) is a separate task
+with its own explore. Decisions 1 (cold start only), 4 (timestamp cache) and 9 (questions at MI's console) stand.
+Restarting the same mission does not re-run MI (decision 4 covers it: the cached reading is current).
+
+Added the same day:
+
+> BL-15 is a good time to make sure we get the waypoints into Petrobrain. There may be a separate backlog item about that.
+
+The item is `[[BL-B143]]` (deferred 2026-11-29, "Not yet"): the mission waypoints by number, as fixed reference points;
+source the MI route only; Petrovich never tracks which waypoint is next.
+
+## Goal-check answers (user, verbatim, 2026-12-04)
+
+Answers to the goal check's questions (`alignment-stage2.md`), as the main loop put them: Q1 say "briefing ready"
+again after a restart of the same mission; Q2 on a hot or air start still load the waypoints, no briefing or questions;
+Q3 on MI failure say "unable briefing" with a short reason once; Q4 lift-off while MI runs or waits: finish and announce
+when nothing else is being said; Q5 unanswered console questions: finish without them at lift-off; Q6 "Petrovich,
+briefing" before the walk-through exists gets "unable"; Q7 waypoint numbering; Q8 route only, or "waypoint N" by name
+now; Q9 missions hiding the player's own group; Q10 which images matter; Q11 how test missions are started.
+
+> BL-B143 - let it handle what is *done* with waypoints. BL-15 should include bringing the data from the mission file
+> so BL-B143 has the waypoints to do something with.
+>
+> Q1 - yes
+> Q2 - yes
+> Q3 - yes. Log reason, no need to say it.
+> Q4 - as recommended
+> Q5 - yes
+> Q6 - yes
+> Q7 - let's use mission start location (take off usually) as WP0. Then it's a running number. Ignore what F10 map says.
+> Q8 - waypoint data only, leave referencing them to BL-B143
+> Q9 - unknown, unlikely. Do not plan for that, ignore.
+> Q10 - map, possibly kneeboard pages. Prepare support for sending over the images, but let's not send them yet. Defer
+> image stuff in briefing.
+> Q11 - mission menu.
+
+So: BL-15 brings the route data in, per mission, cleared at every start; what is *done* with waypoints stays
+`[[BL-B143]]`'s. Waypoint 0 is the mission start location (usually the take-off point), then a running number; the
+F10 map's numbering is ignored. On MI failure "unable briefing" is said without the reason, which goes to the log.
+Missions are started from the mission menu (not the Mission Editor's "Fly"). Hidden own group: not planned for. Images:
+the briefing map and possibly kneeboard pages matter; build the support for sending them, but do not send them yet;
+images in the briefing are deferred.

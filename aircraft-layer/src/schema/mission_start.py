@@ -48,7 +48,25 @@ sync loop drives the cockpit toward. `atmosphere_type` (`env.mission.
 weather.atmosphere_type`) rides beside it purely for the record -- a
 dynamic-weather mission's `qnh` may not be meaningful (the recon note's
 own caveat), and this field is what a later wrong-reading report would
-cite; no code here special-cases its value."""
+cite; no code here special-cases its value.
+
+**`mission_path`/`temp_mission_path` added by BL-15 Stage 2**
+(`plans/bl15-mission-start/plan-stage2.md`, Stage 4) -- read the same
+best-effort, `null`-on-failure way as `theatre`/`qnh`: `mission_path` is
+`DCS.getMissionFilename()` made absolute by the Hook script
+(`lfs.currentdir()`), the original file the player edits;
+`temp_mission_path` is `lfs.tempdir() .. "tempMission.miz"`, the file DCS
+actually flies from (Stage 0 probe findings, `aircraft-layer/research/
+2026-12-04-mission-file-at-mission-start.md`). Both are parsed from the
+wire exactly like `theatre` -- a string or `null`.
+
+**`mission_key`/`mission_size_bytes`/`mission_file_error` are
+collector-computed, not wire fields** -- `from_dict` never sets them
+(they default to `None`/absent here); `collector.mission_start_receiver.
+MissionStartReceiver` fills them in via `dataclasses.replace` after
+calling `collector.mission_file.compute_mission_file_result` on the two
+paths above, so they still round-trip through `to_dict()`/the
+`GET /mission_start/latest` response for body-layer to read."""
 
 from __future__ import annotations
 
@@ -77,6 +95,21 @@ class MissionStartEvent:
     #: `[[BL-B118]]` -- `env.mission.weather.atmosphere_type`, carried for
     #: the record only (see module docstring); `None` on absence/unreadable.
     atmosphere_type: int | None = None
+    #: BL-15 Stage 2 -- the original mission file's path (Hook-resolved,
+    #: absolute), `None` on absence/unreadable. See module docstring.
+    mission_path: str | None = None
+    #: BL-15 Stage 2 -- the temp copy DCS actually flies from, `None` on
+    #: absence/unreadable. See module docstring.
+    temp_mission_path: str | None = None
+    #: BL-15 Stage 2 -- collector-computed, never parsed from the wire.
+    #: See module docstring.
+    mission_key: str | None = None
+    #: BL-15 Stage 2 -- collector-computed; the served temp-copy bytes'
+    #: size, or `None` alongside `mission_file_error`.
+    mission_size_bytes: int | None = None
+    #: BL-15 Stage 2 -- collector-computed; a human-readable reason the
+    #: mission file could not be read/validated, or `None` on success.
+    mission_file_error: str | None = None
 
     @staticmethod
     def from_dict(
@@ -111,12 +144,27 @@ class MissionStartEvent:
                 f"{atmosphere_type!r}"
             )
 
+        mission_path = data.get("mission_path")
+        if mission_path is not None and not isinstance(mission_path, str):
+            raise MissionStartParseError(
+                f"field 'mission_path' must be a string or null, got {mission_path!r}"
+            )
+
+        temp_mission_path = data.get("temp_mission_path")
+        if temp_mission_path is not None and not isinstance(temp_mission_path, str):
+            raise MissionStartParseError(
+                "field 'temp_mission_path' must be a string or null, got "
+                f"{temp_mission_path!r}"
+            )
+
         return MissionStartEvent(
             sequence=sequence,
             theatre=theatre,
             received_wall_clock_s=received_wall_clock_s,
             qnh=float(qnh) if qnh is not None else None,
             atmosphere_type=atmosphere_type,
+            mission_path=mission_path,
+            temp_mission_path=temp_mission_path,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -126,4 +174,9 @@ class MissionStartEvent:
             "atmosphere_type": self.atmosphere_type,
             "theatre": self.theatre,
             "received_wall_clock_s": self.received_wall_clock_s,
+            "mission_path": self.mission_path,
+            "temp_mission_path": self.temp_mission_path,
+            "mission_key": self.mission_key,
+            "mission_size_bytes": self.mission_size_bytes,
+            "mission_file_error": self.mission_file_error,
         }

@@ -48,21 +48,21 @@ that) -- a connection opened on one thread and queried from another raises
 thread-local `sqlite3.Connection`/`EnrichmentContext` instead of reading
 `runner.enrichment` at all.
 
-**`--mission-understanding PATH` (BL-7, `plans/bl7-mission-phase-relevance/
-plan.md`)**: optional. When given, `main()` calls `belief.mission_phase.
-load_mission_understanding(path)` once at startup (a mission-interpreter
-`--emit-compact` JSON artifact -- a plain file read/JSON parse, never a
-Python import of mission-interpreter's own code, per root `CLAUDE.md`'s
-module-independence rule) and constructs one `belief.mission_phase.
-MissionPhaseTracker`, held alongside (not inside) `EnrichmentContext` --
-mission phase isn't world-model/ownship-shaped state, it has its own
-lifecycle. The *same* tracker instance is threaded into `ConsolePerceptionRunner`
+**`mission_phase_tracker` (BL-7, `plans/bl7-mission-phase-relevance/
+plan.md`, built since `BL-15` Stages 5-6, `plans/bl15-mission-start/
+plan-stage2.md`, by the per-mission route/reading path, U4)**: `belief.
+mission_phase.MissionPhaseTracker`, held alongside (not inside)
+`EnrichmentContext` -- mission phase isn't world-model/ownship-shaped
+state, it has its own lifecycle. `_advance_mission_briefing` rebuilds it
+whenever `runner.mission_reading`'s route/phases actually change (its own
+docstring has the mechanism); `main()` never builds one at startup. The
+*same* tracker instance is threaded into `ConsolePerceptionRunner`
 (`.update()`, poll thread) and into `get_situation`'s `mission_phase` fact
 (`.current_phase()`, REPL thread) -- the same write-thread/read-thread split
 `EnrichmentContext.ownship` already uses, deliberately, to avoid
 reproducing this codebase's recurring sqlite thread-affinity defect class
-in a new field. Omitted (default `None`): a true no-op, `get_situation`'s
-`mission_phase` fact is absent entirely.
+in a new field. `None` until the first route/reading lands this mission: a
+true no-op, `get_situation`'s `mission_phase` fact is absent entirely.
 
 **The player-facing crew session (BL-5a,
 `plans/bl5a-text-mode-crew-interaction/plan.md`)**: runs `belief.
@@ -172,6 +172,11 @@ from belief.attention import (
 )
 from belief.audio_client import AudioAdapterClient, AudioAdapterError
 from belief.brain_client import BrainLayerClient
+from belief.briefing import (
+    BriefingState,
+    MissionReading,
+    advance_briefing_state,
+)
 from belief.contacts import Contact, ContactStore
 from belief.crew_console import HELP_TEXT as CREW_TEXT_HELP_TEXT
 from belief.crew_console import ON_GROUND_AGL_THRESHOLD_M, CrewConsole
@@ -221,7 +226,7 @@ from belief.mission_phase import (
     MissionPhaseInfo,
     MissionPhaseTracker,
     MissionUnderstandingData,
-    load_mission_understanding,
+    TaggedTheatre,
 )
 from belief.optic_policy import (
     HANDS_BUSY_DURATION_S,
@@ -279,6 +284,7 @@ from mission_memory.admission import FiredOnTracker, LostContactTracker
 from mission_memory.entries import MarkPayload
 from mission_memory.log import MissionMemoryLogWriter
 from mission_memory.store import MissionMemory
+from mission_reading_client import MissionInterpreterClient
 from perception.association import PLAYER_BUBBLE_RADIUS_M, SightCone
 from perception.cockpit_mask import COCKPIT_MASKS, STATION_CO_PILOT, is_visible
 from perception.detection_trace import DetectionTrace, DetectionTraceCollector
@@ -568,9 +574,9 @@ class ConsolePerceptionRunner:
     area_forest_occlusion: ForestOcclusion | None = None
     area_settlement_occlusion: ForestOcclusion | None = None
     #: BL-7's mission-phase tracker (`plans/bl7-mission-phase-relevance/
-    #: plan.md`), built once by `main()` (a plain JSON file load, not a
-    #: sqlite connection -- no thread-affinity concern, unlike `sources`/
-    #: `world_model_conn`/`enrichment` above) and shared as the *same*
+    #: plan.md`), rebuilt by `_advance_mission_briefing` whenever the
+    #: per-mission route/reading changes (`BL-15` Stages 5-6, U4 -- there
+    #: is no startup-time build any more), and shared as the *same*
     #: instance across the poll thread and the REPL/crew-text thread.
     #: `run_once` below is the only place that ever calls `.update()` on
     #: it (poll thread, write); `_run_console_repl`/`Console` only ever
@@ -579,10 +585,34 @@ class ConsolePerceptionRunner:
     #: already use, chosen deliberately to avoid reproducing the sqlite
     #: thread-affinity defect class this codebase has hit twice (BL-2
     #: Stage 6, BL-5's REPL-thread enrichment fix above). `None` (the
-    #: default, when `--mission-understanding` is omitted) is a true
-    #: no-op: `run_once` never touches this field, `get_situation` reports
-    #: no phase data, unchanged from before this milestone.
+    #: default, before any route/reading has loaded this mission) is a
+    #: true no-op: `run_once` never touches this field, `get_situation`
+    #: reports no phase data.
     mission_phase_tracker: MissionPhaseTracker | None = None
+    #: `plans/bl15-mission-start/plan-stage2.md` Stages 5-6 -- per-mission
+    #: briefing state, advanced once per poll by `belief.briefing.
+    #: advance_briefing_state` (the one construction site besides this
+    #: default; see that module's own docstring). **Not** in `reset_for_
+    #: new_mission`'s preserved-field list below -- resets to this
+    #: declared default on every mission (re)start, like `mission_phase_
+    #: tracker` above; `_run_crew_text_poll_loop`'s poll block captures
+    #: this field's value *before* a reset fires (mirroring `_check_for_
+    #: new_mission`'s own `pre_reset_t_sim` capture) so `advance_
+    #: briefing_state` can still see what the previous mission's briefing
+    #: state was, for exactly one purpose: deciding whether an in-flight
+    #: MI run under the old key needs cancelling (plan's Co-moving row
+    #: 11).
+    briefing_state: BriefingState = field(default_factory=BriefingState)
+    #: The per-mission reading this briefing state has loaded so far --
+    #: route-only once a cold/hot/air classification lands, replaced by
+    #: the richer full reading once a cold start's MI run completes.
+    #: `None` before anything has loaded, and again after every mission
+    #: (re)start (same non-preserved shape as `briefing_state` above).
+    #: `belief.mission_phase.MissionPhaseTracker` is rebuilt from this
+    #: field's `route`/`phases` whenever it changes (`_advance_mission_
+    #: briefing`'s own wiring, the sole source of `mission_phase_tracker`
+    #: since U4 removed the startup-time `--mission-understanding` path).
+    mission_reading: MissionReading | None = None
     #: The `perception.gaze.ScanPlan` this poll resolved (`_active_gaze`) --
     #: `FREE_SCAN_PLAN` until the first poll runs. A read, not new state:
     #: `run_once` already computes this every poll to hand it to
@@ -1006,7 +1036,8 @@ class ConsolePerceptionRunner:
         `reset_for_new_mission()` must already have run before this call,
         via `_reset_mission_state`'s explicit ordering). Everything else
         (`last_t_sim`, `last_ownship_state`, `enrichment`, `mission_phase_
-        tracker`, `scan_plan`, `optic_state`, `attack_run_state`,
+        tracker`, `briefing_state`, `mission_reading`, `scan_plan`,
+        `optic_state`, `attack_run_state`,
         `atgm_run_state`,
         `guidance_unit_state`, `effector_state`, `sau_takeover_retry_
         until_sim`, `watch_args_last_sent_sim`,
@@ -3729,6 +3760,147 @@ def _maybe_start_altimeter_qnh_sync(
     )
 
 
+def _dispatch_briefing_events(
+    client: MissionInterpreterClient,
+    crew_console: CrewConsole | None,
+    events: Any,
+) -> None:
+    """Forwards one `belief.briefing.BriefingEvents`' commands to
+    `client` (the action-with-explicit-params side -- `belief.briefing`
+    decided *when*, this is pure mechanical dispatch) and sets whichever
+    `CrewConsole` pending-line flag it asks for. Shared by both of
+    `advance_briefing_state`'s call sites (`_maybe_start_mission_
+    briefing`'s reset-transition call and `_advance_mission_briefing`'s
+    per-poll call) so neither duplicates this plumbing."""
+    if events.start_route_key is not None:
+        client.ensure_route(events.start_route_key)
+    if events.request_full_key is not None:
+        client.request_full(events.request_full_key)
+    if events.finish_without_answers_key is not None:
+        client.finish_without_answers(events.finish_without_answers_key)
+    if events.cancel_key is not None:
+        client.cancel(events.cancel_key)
+    if crew_console is not None:
+        if events.say_ready:
+            crew_console.briefing_ready_pending = True
+        if events.say_questions:
+            crew_console.briefing_questions_pending = True
+        if events.say_unable:
+            crew_console.briefing_unable_pending = True
+
+
+def _maybe_start_mission_briefing(
+    runner: ConsolePerceptionRunner,
+    crew_console: CrewConsole | None,
+    previous_briefing_state: BriefingState,
+    event: dict[str, Any],
+    mission_reading_client: MissionInterpreterClient | None,
+    *,
+    adopted: bool,
+) -> None:
+    """`plans/bl15-mission-start/plan-stage2.md` Stages 5-6 -- the
+    "reset" half of `belief.briefing.advance_briefing_state` (Co-moving
+    rows 1-3 and 11-12), called from both of `_check_for_new_mission`'s
+    own adoption sites with `reset=True`. The "quiet poll" half (rows
+    4-10, the give-up timer) runs separately, every poll regardless of
+    whether a reset fired this poll -- see `_advance_mission_briefing`
+    below, called from `_run_crew_text_poll_loop`'s own poll block.
+
+    `previous_briefing_state` is the caller's own pre-reset capture (the
+    genuine-reset call site) or simply `runner.briefing_state` as it
+    already stands (the first-event-adopted call site, where nothing has
+    reset it) -- see `_check_for_new_mission`'s own `pre_reset_briefing_
+    state` comment for why the distinction matters.
+
+    `adopted` is the *other* half of that same distinction, forwarded
+    straight to `advance_briefing_state` -- `True` only from the
+    first-event-adopted call site, so `belief.briefing._apply_route_
+    result`'s cold branch can suppress `request_full_key` for this key
+    (plan's Invariants, E10: an adopted mid-mission event never starts a
+    model run).
+
+    A no-op when `mission_reading_client is None` (`--mission-
+    interpreter-url` omitted) -- `runner.briefing_state`/`mission_
+    reading` are left exactly as whatever already set them (`_reset_
+    mission_state`'s `__init__` re-run, or the process-start default)."""
+    if mission_reading_client is None:
+        return
+    event_key_raw = event.get("mission_key")
+    event_key = event_key_raw if isinstance(event_key_raw, str) else None
+    event_theatre_raw = event.get("theatre")
+    event_theatre = event_theatre_raw if isinstance(event_theatre_raw, str) else None
+    on_ground = crew_console.on_ground if crew_console is not None else False
+    new_state, new_reading, events = advance_briefing_state(
+        previous_briefing_state,
+        None,
+        reset=True,
+        adopted=adopted,
+        event_key=event_key,
+        event_theatre=event_theatre,
+        on_ground=on_ground,
+        route_result=None,
+        status_result=None,
+        lifted_off=False,
+        now_wall=time.monotonic(),
+    )
+    runner.briefing_state = new_state
+    runner.mission_reading = new_reading
+    _dispatch_briefing_events(mission_reading_client, crew_console, events)
+
+
+def _advance_mission_briefing(
+    runner: ConsolePerceptionRunner,
+    crew_console: CrewConsole | None,
+    mission_reading_client: MissionInterpreterClient | None,
+    lifted_off: bool,
+) -> None:
+    """The per-poll, non-reset half of `belief.briefing.
+    advance_briefing_state` (Co-moving rows 4-10, the give-up timer) --
+    called unconditionally, every poll, from `_run_crew_text_poll_loop`'s
+    own poll block, after this poll's own lift-off edge is known. A
+    no-op when `mission_reading_client is None`.
+
+    Also rebuilds `runner.mission_phase_tracker` whenever the loaded
+    reading's route/phases actually changed -- the sole source of a
+    `belief.mission_phase.MissionPhaseTracker` since U4 removed the
+    startup-time `--mission-understanding` path. Rebuilt wholesale
+    (cheap: at most a few dozen points/phases) rather than diffed, and
+    only on a genuine change, not every poll."""
+    if mission_reading_client is None:
+        return
+    results = mission_reading_client.drain_results()
+    on_ground = crew_console.on_ground if crew_console is not None else False
+    new_state, new_reading, events = advance_briefing_state(
+        runner.briefing_state,
+        runner.mission_reading,
+        reset=False,
+        event_key=None,
+        event_theatre=None,
+        on_ground=on_ground,
+        route_result=results.route,
+        status_result=results.status,
+        lifted_off=lifted_off,
+        now_wall=time.monotonic(),
+    )
+    runner.briefing_state = new_state
+    runner.mission_reading = new_reading
+    _dispatch_briefing_events(mission_reading_client, crew_console, events)
+    if new_reading is not None and (
+        runner.mission_phase_tracker is None
+        or runner.mission_phase_tracker.data.route != new_reading.route
+        or runner.mission_phase_tracker.data.phases != new_reading.phases
+    ):
+        runner.mission_phase_tracker = MissionPhaseTracker(
+            data=MissionUnderstandingData(
+                phases=new_reading.phases,
+                route=new_reading.route,
+                theatre=TaggedTheatre(
+                    value=new_reading.theatre, epistemic_status="FACT", basis=()
+                ),
+            )
+        )
+
+
 def _maybe_switch_theatre(
     runner: ConsolePerceptionRunner,
     crew_console: CrewConsole | None,
@@ -3757,10 +3929,9 @@ def _maybe_switch_theatre(
 
     **`world_model_dir is None`**: there is nothing to resolve a new store
     from even if the theatre did change (this stage needs `--world-model-
-    dir` regardless of whether `--theatre`/`--world-model-db` or
-    `--mission-understanding` supplied the *initial* theatre -- plan Stage
-    3) -- enters refusal mode, logging that `--world-model-dir` was not
-    given.
+    dir` regardless of whether `--theatre`/`--world-model-db` supplied the
+    *initial* theatre -- plan Stage 3) -- enters refusal mode, logging
+    that `--world-model-dir` was not given.
 
     **Security ordering, carried over unchanged from `main()`'s own
     startup guard and required at Mode 2 deep analysis**
@@ -4639,6 +4810,7 @@ def _check_for_new_mission(
     speech_worker: SpeechWorker | None = None,
     own_weapon_object_names: frozenset[str] = frozenset(),
     own_weapon_tracker: OwnWeaponTracker | None = None,
+    mission_reading_client: MissionInterpreterClient | None = None,
 ) -> bool:
     """`BL-15` Stage 1 -- poll `GET /mission_start/latest` and, if its
     `sequence` has moved since the last poll, reset belief/mission memory
@@ -4698,6 +4870,12 @@ def _check_for_new_mission(
     -- `_maybe_switch_theatre` itself is the only thing that reads them,
     and it is only ever invoked below, after a reset actually fires.
 
+    **`mission_reading_client`** (`plans/bl15-mission-start/
+    plan-stage2.md` Stages 5-6) defaults to `None`, a true no-op --
+    `_maybe_start_mission_briefing` is only ever invoked below, at the
+    same two adoption points `_maybe_switch_theatre` already has, and is
+    itself a no-op when this is `None`.
+
     A transport failure degrades to "skip this poll, try again next
     cycle," never stops the poll loop -- same posture as every other
     aircraft-layer call in this file's poll loops (e.g. `post_look_
@@ -4737,8 +4915,8 @@ def _check_for_new_mission(
         # the latest event's theatre is still the live mission's own --
         # adopt it now rather than waiting for the next mission (re)start.
         # This is how `--world-model-dir` alone gets its first store, and
-        # how an initial theatre given on the command line (or derived
-        # from `--mission-understanding`) is corrected if DCS disagrees.
+        # how an initial theatre given on the command line (`--theatre`)
+        # is corrected if DCS disagrees.
         _maybe_switch_theatre(
             runner,
             crew_console,
@@ -4753,6 +4931,22 @@ def _check_for_new_mission(
         # same first-event-adopted moment.
         _maybe_start_altimeter_qnh_sync(
             runner, event.get("qnh"), event.get("atmosphere_type")
+        )
+        # `plans/bl15-mission-start/plan-stage2.md` Stages 5-6 -- same
+        # reasoning as the two calls just above: the briefing state's own
+        # "mission start, adopt this key" transition happens at this same
+        # first-event-adopted moment too. `runner.briefing_state` here is
+        # still the process-start default (nothing has reset it yet).
+        # `adopted=True` -- the required-fix distinction (plan's
+        # Invariants, E10): this is the adopted-first-event call site, so
+        # a cold classification must never request a full MI run.
+        _maybe_start_mission_briefing(
+            runner,
+            crew_console,
+            runner.briefing_state,
+            event,
+            mission_reading_client,
+            adopted=True,
         )
         return False
     if sequence == runner.last_mission_start_sequence:
@@ -4770,6 +4964,14 @@ def _check_for_new_mission(
     # fresh, not the previous mission's last cached one (explore-notes,
     # "Two new triggers: mission start").
     pre_reset_t_sim = runner.last_t_sim
+    # `plans/bl15-mission-start/plan-stage2.md` Stages 5-6 -- captured for
+    # the same reason as `pre_reset_t_sim` above: `_reset_mission_state`
+    # below wipes `runner.briefing_state` back to its declared default
+    # before `_maybe_start_mission_briefing` ever runs, so whatever key/
+    # phase was active a moment ago (needed to decide whether an
+    # in-flight MI run under the *old* key must be cancelled, Co-moving
+    # row 11) must be read now, not after.
+    pre_reset_briefing_state = runner.briefing_state
     _reset_mission_state(
         runner,
         crew_console,
@@ -4796,6 +4998,25 @@ def _check_for_new_mission(
     # own run.
     _maybe_start_altimeter_qnh_sync(
         runner, event.get("qnh"), event.get("atmosphere_type")
+    )
+    # `plans/bl15-mission-start/plan-stage2.md` Stages 5-6 -- same
+    # reasoning as the two calls just above: the briefing state's own
+    # "mission start, adopt this key" transition (and, if the previous
+    # mission's own run was still `"running"` under a *different* key,
+    # cancelling it) happens at this same genuine-reset moment.
+    # `pre_reset_briefing_state`, not `runner.briefing_state` (already
+    # wiped by `_reset_mission_state` above) -- see that capture's own
+    # comment. `adopted=False` -- this is a genuine mission (re)start, so
+    # a cold classification is free to request a full run (plan's
+    # Invariants, E10, applies only to the adopted-first-event case
+    # above).
+    _maybe_start_mission_briefing(
+        runner,
+        crew_console,
+        pre_reset_briefing_state,
+        event,
+        mission_reading_client,
+        adopted=False,
     )
     # `[[BL-17]]` D2/U11 -- "rule files reload at mission restart," so the
     # pilot's edit-and-retry loop needs no body-layer restart. Reloads
@@ -5603,6 +5824,7 @@ def _run_crew_text_poll_loop(
     polled_args: Sequence[int] | None = None,
     expected_area_log_base: Path | None = None,
     rule_runtime: RuleRuntime | None = None,
+    mission_reading_client: MissionInterpreterClient | None = None,
 ) -> None:
     """The crew session's background poll thread: opens `world_model_conn`
     and builds `runner.sources` here, on this thread (`sqlite3.Connection`s
@@ -5667,7 +5889,13 @@ def _run_crew_text_poll_loop(
     and re-pushes to the adapter. `None` (every existing test, and a call
     site built before this plan) means no rule engine is wired --
     `crew_console.enabled_rule_ids` then stays whatever `main()` set it
-    to (empty, if `main()` never built one either)."""
+    to (empty, if `main()` never built one either).
+
+    `mission_reading_client` (`plans/bl15-mission-start/plan-stage2.md`
+    Stages 5-6) is `None` unless `--mission-interpreter-url` was given --
+    a true no-op then, same posture as every other optional collaborator
+    here: the poll block's own `advance_briefing_state` call is skipped
+    entirely."""
     effector_sequences_by_key: Mapping[tuple[str, str, str], SequenceFile] = (
         effector_sequences if effector_sequences is not None else {}
     )
@@ -5826,6 +6054,7 @@ def _run_crew_text_poll_loop(
                     speech_worker=crew_console.speech_worker,
                     own_weapon_object_names=atgm_config.own_weapon_object_names,
                     own_weapon_tracker=own_weapon_tracker,
+                    mission_reading_client=mission_reading_client,
                 ):
                     trace_writer, belief_truth_writer, slew_trace_writer = (
                         _reroll_run_logs(
@@ -6417,6 +6646,30 @@ def _run_crew_text_poll_loop(
                                 EffectorTrigger.TAKEOFF,
                                 runner.last_t_sim,
                             )
+                        # `plans/bl15-mission-start/plan-stage2.md` Stage 6
+                        # (Co-moving row 10) -- the per-poll briefing
+                        # advance, run every poll regardless of whether
+                        # this poll's own mission-start resolution/takeoff
+                        # branches above fired. Same ground->air edge as
+                        # `EffectorTrigger.TAKEOFF` just above, suppressed
+                        # the same way during `mission_start_resolving` --
+                        # `belief.briefing.advance_briefing_state`'s own
+                        # `state.phase == "running"` guard would make an
+                        # unsuppressed edge harmless anyway (an air start
+                        # can never be `"running"` yet), but suppressing it
+                        # here keeps this edge's meaning identical to
+                        # `TAKEOFF`'s, not a second, slightly different
+                        # reading of the same telemetry transition.
+                        _advance_mission_briefing(
+                            runner,
+                            crew_console,
+                            mission_reading_client,
+                            lifted_off=(
+                                not mission_start_resolving
+                                and was_on_ground
+                                and not crew_console.on_ground
+                            ),
+                        )
                         # Seat-change triggers (user, 2026-11-16). Same
                         # suppression as `TAKEOFF`: while a mission
                         # (re)start resolves, the AI-wheel feed may still
@@ -6697,6 +6950,12 @@ def _run_crew_text_poll_loop(
                             # flag `/spu8/state` fetch, same reasoning.
                             or crew_console.action_file_error_pending
                             or crew_console.command_reset_slow_pending
+                            # `plans/bl15-mission-start/plan-stage2.md`
+                            # Stage 6 -- same reasoning, a third set of
+                            # one-shot flags sharing this same fetch.
+                            or crew_console.briefing_ready_pending
+                            or crew_console.briefing_questions_pending
+                            or crew_console.briefing_unable_pending
                         ):
                             spu8_latest = aircraft_client.get_spu8_state_latest()
                             intercom_open = (
@@ -6719,6 +6978,15 @@ def _run_crew_text_poll_loop(
                             runner.last_t_sim, intercom_open=intercom_open
                         )
                         crew_console.drain_command_reset_slow(
+                            runner.last_t_sim, intercom_open=intercom_open
+                        )
+                        crew_console.drain_briefing_ready(
+                            runner.last_t_sim, intercom_open=intercom_open
+                        )
+                        crew_console.drain_briefing_questions(
+                            runner.last_t_sim, intercom_open=intercom_open
+                        )
+                        crew_console.drain_briefing_unable(
                             runner.last_t_sim, intercom_open=intercom_open
                         )
                         runner.attack_run_state = crew_console.drain_attack_run(
@@ -7708,9 +7976,9 @@ def main() -> None:
             "startup, then each mission (re)start) and the matching store is "
             "loaded then; until DCS has named a theatre, perception is off and "
             "every player command is answered 'system error, world model not "
-            "loaded'. Also optional alongside --theatre/--world-model-db or "
-            "--mission-understanding, which then only give the initial store: "
-            "a mission-start event naming a different theatre switches to "
+            "loaded'. Also optional alongside --theatre/--world-model-db, "
+            "which then only give the initial store: a mission-start event "
+            "naming a different theatre switches to "
             "<dir>/<theatre.lower()>-full.sqlite (BL-15 Stage 3). Without it, "
             "a theatre DCS reports that differs from the initial one has "
             "nowhere to resolve a store from and enters that same refusal mode "
@@ -7724,17 +7992,18 @@ def main() -> None:
         help="seconds between poll ticks",
     )
     parser.add_argument(
-        "--mission-understanding",
-        type=Path,
+        "--mission-interpreter-url",
         default=None,
         help=(
-            "path to a mission-interpreter --emit-compact JSON artifact "
-            "(BL-7, plans/bl7-mission-phase-relevance/plan.md) -- when "
-            "given, loaded once at startup and used to track live mission "
-            "phase against ownship position, surfaced via get_situation's "
-            "'situation' command. Optional: omitted (default) gives no phase "
-            "data. With --world-model-dir, its theatre field gives the initial "
-            "store, which DCS's own reported theatre then overrides."
+            "mission-interpreter's MI service base URL, e.g. "
+            "http://127.0.0.1:7802 (plans/bl15-mission-start/"
+            "plan-stage2.md Stages 5-6) -- optional: omitted (default) "
+            "means no per-mission route/reading is ever fetched, a true "
+            "no-op, same as every other additive flag in this CLI. With "
+            "it given but the MI service unreachable, body-layer still "
+            "runs unaffected (perception/flight/everything else) -- "
+            "only a cold start eventually says 'Unable briefing.' once "
+            "MI_UNREACHABLE_GIVE_UP_S has elapsed."
         ),
     )
     parser.add_argument(
@@ -8033,54 +8302,25 @@ def main() -> None:
     if args.brain_client == "http" and args.brain_url is None:
         parser.error("--brain-client http requires --brain-url")
 
-    # Stage 5 (multi-theatre-afghanistan plan): resolve theatre/world-
-    # model-db. --theatre/--world-model-db win unchanged when both are
-    # given (needed for small test regions like latakia-20km/
-    # gemerek-20km, and for running without a mission-understanding
-    # artifact at all). Otherwise derive both from a loaded
-    # --mission-understanding artifact's own theatre field -- never a
-    # silent fallback to a default theatre.
-    mission_data: MissionUnderstandingData | None = None
-    if args.mission_understanding is not None:
-        mission_data = load_mission_understanding(args.mission_understanding)
-
-    # `theatre`/`world_model_db` stay `None` for the third form,
-    # `--world-model-dir` alone: the theatre is not known until the poll
-    # loop reads it from DCS's own mission-start event (`_check_for_new_
-    # mission`), and the store is resolved from it then, by the same
-    # `_maybe_switch_theatre` that handles a live theatre change.
+    # Stage 5 (multi-theatre-afghanistan plan), U4 (`plans/
+    # bl15-mission-start/plan-stage2.md`, "recommendations accepted ...
+    # ok to proceed") removed the third form this used to have
+    # (deriving theatre from a startup-loaded --mission-understanding
+    # artifact): that path left a window from process start until the
+    # first mission-start event in which `_maybe_switch_theatre`'s own
+    # theatre-match check (body.py's own security ordering, below) was
+    # bypassed entirely, since the startup-time check lived here instead.
+    # Only two forms remain. `theatre`/`world_model_db` stay `None` for
+    # the second, `--world-model-dir` alone: the theatre is not known
+    # until the poll loop reads it from DCS's own mission-start event
+    # (`_check_for_new_mission`), and the store is resolved from it then,
+    # by the same `_maybe_switch_theatre` that handles a live theatre
+    # change.
     theatre: str | None = None
     world_model_db: Path | None = None
     if args.theatre is not None and args.world_model_db is not None:
         theatre = args.theatre
         world_model_db = args.world_model_db
-    elif mission_data is not None:
-        if mission_data.theatre is None:
-            parser.error(
-                "--mission-understanding artifact has no 'theatre' field -- "
-                "cannot derive --theatre/--world-model-db from it"
-            )
-        if args.world_model_dir is None:
-            parser.error(
-                "deriving theatre from --mission-understanding requires "
-                "--world-model-dir"
-            )
-        theatre = mission_data.theatre.value
-        # Security (multi-theatre-afghanistan plan, required fix): `theatre`
-        # is the raw .miz-derived string from an externally-sourced mission
-        # file, unvalidated all the way up the mission-interpreter chain
-        # (see plans/multi-theatre-afghanistan/security.md). Reject anything
-        # outside the known-theatre registry before it is used to build a
-        # path or (transitively, via open_world_model's sqlite3 URI) a
-        # connection string -- a path-traversal/UNC/absolute-path value or a
-        # SQLite URI-query-string injection otherwise reaches both.
-        if theatre not in THEATRE_PROJECTIONS:
-            parser.error(
-                f"--mission-understanding artifact's theatre {theatre!r} is "
-                "not a known theatre -- no entry in "
-                "coordinates.projections.THEATRE_PROJECTIONS"
-            )
-        world_model_db = args.world_model_dir / f"{theatre.lower()}-full.sqlite"
     elif args.world_model_dir is not None:
         if not args.world_model_dir.is_dir():
             parser.error(f"--world-model-dir {args.world_model_dir} is not a directory")
@@ -8186,15 +8426,23 @@ def main() -> None:
 
     aircraft_client = AircraftLayerClient(base_url=args.aircraft_layer_url)
 
-    # BL-7: `mission_data` was already loaded above (Stage 5 needs it to
-    # resolve theatre before this point) -- built once, on the main
-    # thread, before either poll thread starts, and shared as the same
-    # MissionPhaseTracker instance across threads (see
-    # ConsolePerceptionRunner.mission_phase_tracker's own docstring for the
-    # write-thread/read-thread split this relies on).
+    # `plans/bl15-mission-start/plan-stage2.md` Stages 5-6 -- `None`
+    # (the default, `--mission-interpreter-url` omitted) is a true
+    # no-op: `_run_crew_text_poll_loop`'s own poll block below never
+    # calls `advance_briefing_state` at all when this is `None`, so
+    # body-layer behaves exactly as it did before this milestone.
+    mission_reading_client: MissionInterpreterClient | None = None
+    if args.mission_interpreter_url is not None:
+        mission_reading_client = MissionInterpreterClient(
+            base_url=args.mission_interpreter_url, aircraft_client=aircraft_client
+        )
+
+    # BL-7/U4: no startup-time build any more -- `_advance_mission_
+    # briefing` is the sole source of `mission_phase_tracker`, rebuilt
+    # from the per-mission route/reading the first time one loads (see
+    # `ConsolePerceptionRunner.mission_phase_tracker`'s own docstring for
+    # the write-thread/read-thread split that instance then relies on).
     mission_phase_tracker: MissionPhaseTracker | None = None
-    if mission_data is not None:
-        mission_phase_tracker = MissionPhaseTracker(data=mission_data)
 
     brain_client: BrainClient
     if args.brain_client == "http":
@@ -8407,6 +8655,7 @@ def main() -> None:
             polled_args_set.args,
             expected_area_log_base,
             rule_runtime,
+            mission_reading_client,
         ),
         daemon=True,
     )

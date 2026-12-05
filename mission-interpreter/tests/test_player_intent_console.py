@@ -7,6 +7,7 @@ and the re-prompt-once-then-give-up path for both `bool` and `choice`."""
 from __future__ import annotations
 
 import io
+import threading
 
 from player_intent.console import PlayerIntentConsole, _parse
 from player_intent.questions import Question
@@ -175,8 +176,9 @@ def test_choice_question_reprompts_once_then_gives_up_as_free_text() -> None:
     console = PlayerIntentConsole(
         input_=io.StringIO("nonsense\nstill-nonsense\n"), output=io.StringIO()
     )
-    answer = console._ask(question)
+    answer = console._ask(question, None)
 
+    assert answer is not None
     assert answer.epistemic_status == "FACT"
     assert answer.basis == ("player:console",)
     assert answer.value.question_kind == "choice"
@@ -199,3 +201,99 @@ def test_multiple_questions_are_asked_in_order() -> None:
     assert ids == ["purpose", "task"]
     assert result.player_intent[0].value.parsed is True
     assert result.player_intent[1].value.parsed == "Escort the convoy"
+
+
+def test_true_eof_on_a_free_text_question_yields_no_answer_not_an_empty_fact() -> None:
+    """BL-15 Stage 2's fix: before, the first `readline()` at true EOF
+    returned raw `""`, which `_parse` accepted immediately as a valid
+    (empty) `free_text` answer -- recorded as a confirmed `FACT`. `""`
+    (zero bytes) is what `io.StringIO("")` gives on every `readline()`
+    call, unlike a blank interactive line (`"\\n"`, see the test above
+    this one in the file for that case)."""
+    understanding = _base_understanding(purpose=None)
+
+    result = _run(understanding, "")
+
+    assert result.player_intent == ()
+
+
+def test_true_eof_mid_session_stops_asking_further_questions() -> None:
+    purpose = Tagged(
+        value="Interdict armor",
+        epistemic_status="INFERENCE",
+        basis=("synth:ollama",),
+        confidence="low",
+    )
+    understanding = _base_understanding(purpose=purpose, task=None)
+
+    # One real answer, then EOF -- the second question ("task") must be
+    # left unanswered, not recorded with an empty value.
+    result = _run(understanding, "yes\n")
+
+    assert len(result.player_intent) == 1
+    assert result.player_intent[0].value.question_id == "purpose"
+
+
+def test_stop_event_set_before_the_first_question_yields_no_answers() -> None:
+    understanding = _base_understanding(purpose=None)
+    console = PlayerIntentConsole(
+        input_=io.StringIO("Escort the convoy\n"), output=io.StringIO()
+    )
+    stop_event = threading.Event()
+    stop_event.set()
+
+    result = console.run(understanding, stop_event)
+
+    assert result.player_intent == ()
+
+
+def test_stop_event_set_mid_session_leaves_the_rest_unanswered() -> None:
+    purpose = Tagged(
+        value="Interdict armor",
+        epistemic_status="INFERENCE",
+        basis=("synth:ollama",),
+        confidence="low",
+    )
+    understanding = _base_understanding(purpose=purpose, task=None)
+    console = PlayerIntentConsole(
+        input_=io.StringIO("yes\nEscort the convoy\n"), output=io.StringIO()
+    )
+    stop_event = threading.Event()
+
+    def on_question_count(count: int) -> None:
+        # Fires once, before the first question -- set the stop signal
+        # right then, as if a `finish-without-answers` arrived the
+        # instant this run started.
+        stop_event.set()
+
+    result = console.run(understanding, stop_event, on_question_count)
+
+    assert result.player_intent == ()
+
+
+def test_on_question_count_reports_zero_when_nothing_is_ambiguous() -> None:
+    understanding = _base_understanding()  # purpose/task both resolved, high-confidence
+    console = PlayerIntentConsole(input_=io.StringIO(""), output=io.StringIO())
+    counts: list[int] = []
+
+    console.run(understanding, on_question_count=counts.append)
+
+    assert counts == [0]
+
+
+def test_on_question_count_reports_the_real_pending_count() -> None:
+    purpose = Tagged(
+        value="Interdict armor",
+        epistemic_status="INFERENCE",
+        basis=("synth:ollama",),
+        confidence="low",
+    )
+    understanding = _base_understanding(purpose=purpose, task=None)
+    console = PlayerIntentConsole(
+        input_=io.StringIO("yes\nEscort the convoy\n"), output=io.StringIO()
+    )
+    counts: list[int] = []
+
+    console.run(understanding, on_question_count=counts.append)
+
+    assert counts == [2]

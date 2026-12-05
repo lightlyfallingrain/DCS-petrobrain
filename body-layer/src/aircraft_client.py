@@ -189,7 +189,22 @@ layer's own process-start reset -- `POST /command/reset`, same raise-
 on-failure, pure-pass-through posture as `write_flight_control`/`write_
 ai_pilot_goal`. `body.py`'s own poll loop is the one caller, deciding
 when to (re)send it and when it has been confirmed; this client does no
-retry or confirmation logic of its own."""
+retry or confirmation logic of its own.
+
+`get_mission_file` (`plans/bl15-mission-start/plan-stage2.md` Stage 4) is
+this seam's `GET /mission_start/miz?key=<key>` counterpart -- the one
+read here that returns raw bytes, not JSON, and the one method whose
+caller (`belief.mission_reading_client.MissionInterpreterClient`, on its
+own background thread, never the poll thread) genuinely needs the two
+non-generic failure reasons the collector's route defines: `404` (nothing
+cached yet) and `409` (a newer mission-start event has already replaced
+the cache -- the staleness guard the plan's Stage 4 describes). Both are
+distinct exceptions, not the ordinary `AircraftLayerError`, because the
+caller's own retry/give-up logic needs to tell them apart from a plain
+transport failure. This client enforces its own size cap on the response
+body as it streams it (mirroring `read_args`'s re-validation posture --
+the HTTP response is a trust boundary regardless of what `Content-Length`
+claims), independent of whatever cap the collector itself applies."""
 
 from __future__ import annotations
 
@@ -197,6 +212,7 @@ import json
 import math
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -204,10 +220,35 @@ from typing import Any, Literal
 
 _DEFAULT_TIMEOUT_S = 2.0
 
+#: `get_mission_file`'s own size cap -- the collector's response is a
+#: trust boundary independent of its own 100 MB cap (`plans/
+#: bl15-mission-start/plan-stage2.md` Stage 4, "a first cut, 6x the one
+#: measured sample"); this client enforces the same figure rather than
+#: trusting `Content-Length` or streaming without bound.
+_MISSION_FILE_MAX_BYTES = 100 * 1024 * 1024
+
+#: `get_mission_file`'s own timeout -- a `.miz` transfer over the LAN is
+#: not the sub-second round trip every other call here expects, so this
+#: is independent of `AircraftLayerClient.timeout_s`, not a reuse of it.
+_MISSION_FILE_TIMEOUT_S = 15.0
+
 
 class AircraftLayerError(RuntimeError):
     """Raised when the aircraft-layer API is unreachable, times out, or
     returns a response that isn't valid JSON."""
+
+
+class MissionFileNotFound(AircraftLayerError):
+    """`GET /mission_start/miz` returned `404` -- no mission file is
+    cached for any key yet (`plans/bl15-mission-start/plan-stage2.md`
+    Stage 4)."""
+
+
+class MissionFileStale(AircraftLayerError):
+    """`GET /mission_start/miz` returned `409` -- the requested `key` no
+    longer matches the collector's cached event (a newer mission start
+    has replaced it). The caller's own key check means this is never
+    acted on as if it were the requested mission's data."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -770,6 +811,40 @@ class AircraftLayerClient:
         a real behavioral gap the caller needs to know about (see the
         module docstring)."""
         self._post_json("/command/petrovich_search", {"mode": mode})
+
+    def get_mission_file(self, key: str) -> bytes:
+        """`GET /mission_start/miz?key=<key>` -> the cached temp-copy
+        `.miz` bytes for `key` (aircraft-layer Stage 4, `plans/
+        bl15-mission-start/plan-stage2.md`). Raises `MissionFileNotFound`
+        on a `404` (nothing cached), `MissionFileStale` on a `409` (a
+        newer mission-start event already replaced the cache), or plain
+        `AircraftLayerError` on any other transport failure -- see the
+        module docstring. `belief.mission_reading_client.
+        MissionInterpreterClient` is the one caller, on its own
+        background thread; this client does no retry of its own."""
+        url = f"{self.base_url}/mission_start/miz?key={urllib.parse.quote(key)}"
+        try:
+            with urllib.request.urlopen(
+                url, timeout=_MISSION_FILE_TIMEOUT_S
+            ) as response:
+                body: bytes = response.read(_MISSION_FILE_MAX_BYTES + 1)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                raise MissionFileNotFound(
+                    f"no mission file cached for key {key!r}"
+                ) from exc
+            if exc.code == 409:
+                raise MissionFileStale(
+                    f"key {key!r} no longer matches the collector's cached event"
+                ) from exc
+            raise AircraftLayerError(f"request to {url} failed: {exc}") from exc
+        except (urllib.error.URLError, OSError) as exc:
+            raise AircraftLayerError(f"request to {url} failed: {exc}") from exc
+        if len(body) > _MISSION_FILE_MAX_BYTES:
+            raise AircraftLayerError(
+                f"mission file at {url} exceeded {_MISSION_FILE_MAX_BYTES} bytes"
+            )
+        return body
 
     def _get_json(self, path: str) -> Any:
         url = f"{self.base_url}{path}"

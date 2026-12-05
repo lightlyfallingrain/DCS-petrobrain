@@ -125,6 +125,18 @@ other port in this file — picked up by the collector's `MissionStartReceiver` 
 theatre, that is exactly what a live check is for; this deploy step alone does not confirm the
 script actually works.
 
+**BL-15 Stage 2** (`plans/bl15-mission-start/plan-stage2.md`, Stage 4) adds two more best-effort
+fields to the same datagram: `mission_path` (`DCS.getMissionFilename()`, made absolute) and
+`temp_mission_path` (`lfs.tempdir() .. "tempMission.miz"`, the file DCS actually flies from —
+Stage 0's probe, `aircraft-layer/research/2026-12-04-mission-file-at-mission-start.md`). **Redeploy
+this script after pulling Stage 2** — same "copy, restart DCS" procedure as above, no new
+`autoexec.cfg` entry needed. On each event the collector reads and caches the temp copy's bytes,
+computes a reuse key from the original's zip entries (falling back to the temp copy's own entries
+if the original is unreadable), and serves the cached bytes from `GET /mission_start/miz?key=
+<key>` (the key named by the matching `GET /mission_start/latest` response's own `mission_key`
+field) — `400` with no/empty `key`, `404` with nothing cached, `409` if a newer mission start has
+already replaced the cache.
+
 **No-DCS-required manual check** (once the collector is running, see "Run the collector" below):
 send a datagram by hand and confirm `GET /mission_start/latest` reflects it, without needing DCS or
 the Hook script running at all —
