@@ -66,6 +66,12 @@ This is a **live-process/networked service, not an offline batch pipeline** — 
   `LoGetAngleOfSideSlip`) less the sideslip at rest, while the in-band flag and readback stay on the nose; the
   references are in the trace (`ol_ref_*`, `ol_psi_s`, `ol_wait*`, `ol_beta_rest`). `debug_api.lua`'s `debug_profile`
   takes `one_law__NAME` for a short bounded list (`ONE_LAW_KEYS`), set in flight with `flight_test.py law KEY VALUE`.
+  **Amendment 5** (plan 1.15): the pedals carry the turn's pedal (`turn_pedal`, from the bank 0.5 s ahead), the bank
+  leads the roll-out (`bank_lead`), the sideslip at rest is learnt only with the nose at rest, and the one law reads its
+  own `one_law.speed_accel_cap_mps2` (U80) while today's law keeps the shared one; trace `ol_turn_ped`, `ol_phi_lead`.
+  The toy has two more options, off by default: a nose the pedals move (`yaw`, `T.YAW_FIT`) and lift that falls with
+  the rotor RPM (`rpm_lift`). `tools/replay_one_law.py` prints, per height change, the lift row's delivery and, per
+  speed change, the lowest nose.
 
 ## Commands
 
