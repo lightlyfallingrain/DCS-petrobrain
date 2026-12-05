@@ -2938,6 +2938,15 @@ the steered heading is the air-relative direction (nose + sideslip − sideslip 
 whether the exported sideslip is air-relative in wind stays unverified (cards in calm air until it is). **U78** yes:
 the SAU stage only if a swing is still there once the law has flown.
 
+**The plan check's carried question (speed and height share the heading's follow-behind lead bound), answered
+2026-12-05 (user, verbatim):** *"Speed and height change slower, so it may be alright because of that. But it should
+still use the look ahead rather that follow behind logic. Everything really, should use look ahead logic, that's how a
+human is supposed to fly as well, anticipating what is going to happen and reacting early."* So D4-1 is built for
+**speed and height too**, not heading only (the Risks entry that kept their old bound is superseded), and **look ahead,
+not follow behind, is a standing principle of the law**: where a predicted value is available, the law acts on it, not
+on the measured one after the fact. The Stage 1 continuation's implementation note lists the places that still follow
+behind, for the next design pass.
+
 **Amendment 4, 2026-12-05 (as asked). None of the three blocks the build; the recommended answers are what the plan
 has. The hand-back at the end of the flight is not a question: answered 2026-12-05 (user, verbatim): *"I was not
 paying attention and had my joystick in a bad position, that caused it. No need for actions."***
