@@ -80,3 +80,14 @@ axises are fairly stable so that SAU and the law do not fight each other).*
 
 *First priority is to get the Mode 1 fying to work. SAU would be usefull for reducing pilot induced oscillation without
 us having to build that into the law."*
+
+### Altitude of this flight, and the next mission (user, 2026-12-05, verbatim)
+
+*"I just realized that the test mission was about 500 m AGL, but about 1500 m MSL. I moved the starting point over sea,
+so next time AGL will equal MSL. I'm expecting there may be some effect from the altitude change, but not significant.
+This is for information so that if there is unexpected difference in the values, this is one probable cause. No need
+for actions now, information for future."*
+
+So every number above was flown at about 1500 m MSL (trace `m_alt`); the next flight is over the sea, at about 500 m
+MSL. A difference between the two flights (power margin, collective on its stop, rotor RPM, stick effect) has this as
+one probable cause.
