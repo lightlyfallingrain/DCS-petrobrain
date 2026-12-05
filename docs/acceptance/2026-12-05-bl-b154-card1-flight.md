@@ -46,6 +46,30 @@ card judges it. Not yet in the plan: in his technique the collective is held at 
 height is flown with the nose during the speed-up, where card 1's law, with the collective on its stop, took
 the forward acceleration away and handed it back (the two nods). For the design pass after the next card.
 
+**Then, on fixed limits (user, verbatim, 2026-12-05, after the amendment 5 build):**
+
+> From what I said would follow:
+> - at fast speed, there's not much additional collective range left, so full collective gives best acceleration
+>   and pitch controls altitude.
+> - at slow speed, acceleration can be fast if using lots of collective (rpm allowing) and pitching nose down to
+>   control alt. Speed vector will then get significant forward component. To get going from a slow speed, I might
+>   pull full or near full collective while pushing nose down to -30 deg. Once speed builds up, bringing nose up
+>   and reducing collective and then smooth accel to desired speed. In this case, speed change is the goal, so alt
+>   may vary the specified 10%.
+>
+> If climbing at fast speed, collective may not be enough, so pitch up a bit, allow speed to bleed off a little,
+> then reaccelerate once at desired alt.
+>
+> With this I'm trying to demonstrate that fixed values and limits are not the best solution. There are situations
+> where more than -10 deg pitch down makes sense. Or full collective. Or 60 deg bank. On the other hand pitch over
+> 50, bank over 80 likely causes loss of control, so some limits are necessary.
+>
+> I still emphasise that we need to control the lift vector as it affects the speed vector. And instead of fixed
+> limits on anything I'd prefer smooth controlling towards set goals. If one param/axis starts to lose
+> controllability the others compensate by easing off the load.
+>
+> You can offer counter opinions and other options.
+
 **For the next design pass:** the pedals in a turn follow behind (the build's list); with the user's look-ahead
 principle and *"S-curve without oscillation for all the alt,speed,heading goals"*, the pedals should lead the
 roll-out (expected pedal from the wanted turn rate's change), not wait for the ball.
