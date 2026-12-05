@@ -2,7 +2,9 @@
 """Is the Petrovich command map current with the spoken vocabulary?
 
 The map (`docs/status/petrovich-commands.html`, published as an artifact) is a
-hand-drawn view of `audio-adapter/src/vocabulary.py`. Drawing it needs
+hand-drawn view of `audio-adapter/src/vocabulary.py` and of the spoken rules in
+`body-layer/config/rules/*.lua` (`when.speech("<id>", ...)`, BL-17; flying since
+BL-16, "briefing" since BL-15). Drawing it needs
 judgement -- grouping, slots, which parts are optional -- so it is regenerated
 by the main loop (`/command-map`), not by a script. What a script *can* do is
 say, mechanically, when it has fallen behind. That is this file.
@@ -13,13 +15,20 @@ The page carries a JSON manifest:
     {"vocabulary_sha256": "...", "cards": {"scan_ahead": 3, ...}}
     </script>
 
-`cards` maps every token the page claims to show to the card it is on. Stale
-means any of:
+`cards` maps every token the page claims to show to the card it is on; a
+spoken rule's token is `rule:<id>`. Stale means any of:
 
-  1. vocabulary.py's hash differs from the stamped one (a phrase, slot word
-     or token changed -- the map may or may not need a redraw, a human looks);
-  2. a token in `TOKENS` is not in `cards` (a command the map does not show);
-  3. a token in `cards` is no longer in `TOKENS` (the map shows a dead command).
+  1. vocabulary.py's hash, or the rule files' combined hash, differs from the
+     stamped one (a phrase, slot word, pattern or token changed -- the map may
+     or may not need a redraw, a human looks);
+  2. a token in `TOKENS` or a rule id is not in `cards` (a command the map
+     does not show);
+  3. a token in `cards` is no longer in `TOKENS` or the rules (the map shows a
+     dead command).
+
+Why the rules are read (2026-12-05): BL-15's `briefing.lua` added a spoken
+command the check could not see, and it reported "current" while the map
+lacked it.
 
 Exit 0 current, 1 stale (reasons printed), 2 the check itself could not run.
 
@@ -28,7 +37,7 @@ so the stamp cannot paper over a token the redraw missed. Stamping is the
 regenerator saying "I looked"; the token lists are what keep that honest.
 
 vocabulary.py is stdlib-only, so it is loaded straight from its path and this
-runs without audio-adapter's venv.
+runs without audio-adapter's venv. Rule ids are read with a regex, not Lua.
 """
 
 from __future__ import annotations
@@ -44,6 +53,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 VOCAB = REPO / "audio-adapter" / "src" / "vocabulary.py"
 PAGE = REPO / "docs" / "status" / "petrovich-commands.html"
+RULES_DIR = REPO / "body-layer" / "config" / "rules"
+RULE_ID_RE = re.compile(r'when\.speech\(\s*"([^"]+)"')
 MANIFEST_RE = re.compile(
     r'(<script type="application/json" id="command-map-manifest">)(.*?)(</script>)',
     re.DOTALL,
@@ -59,13 +70,25 @@ def load_tokens() -> tuple[str, ...]:
     return tuple(module.TOKENS)
 
 
+def load_rule_tokens() -> tuple[tuple[str, ...], str]:
+    """Every `when.speech` id in the rule files as `rule:<id>`, and one hash over the files."""
+    digest = hashlib.sha256()
+    ids: list[str] = []
+    for path in sorted(RULES_DIR.glob("*.lua")):
+        text = path.read_bytes()
+        digest.update(path.name.encode() + b"\0" + text)
+        ids.extend(f"rule:{i}" for i in RULE_ID_RE.findall(text.decode("utf-8")))
+    return tuple(ids), digest.hexdigest()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--stamp", action="store_true", help="record the current vocabulary hash")
     args = parser.parse_args()
 
     try:
-        tokens = load_tokens()
+        rule_tokens, rules_hash = load_rule_tokens()
+        tokens = load_tokens() + rule_tokens
         vocab_hash = hashlib.sha256(VOCAB.read_bytes()).hexdigest()
         page = PAGE.read_text(encoding="utf-8")
         match = MANIFEST_RE.search(page)
@@ -80,26 +103,33 @@ def main() -> int:
     missing = [t for t in tokens if t not in cards]
     dead = sorted(set(cards) - set(tokens))
     hash_changed = manifest.get("vocabulary_sha256") != vocab_hash
+    rules_changed = manifest.get("rules_sha256") != rules_hash
 
     if args.stamp:
         if missing or dead:
             print("refusing to stamp: the token lists disagree -- fix the page first")
         else:
             manifest["vocabulary_sha256"] = vocab_hash
+            manifest["rules_sha256"] = rules_hash
             body = "\n" + json.dumps(manifest, indent=1) + "\n"
             PAGE.write_text(
                 page[: match.start(2)] + body + page[match.end(2) :], encoding="utf-8"
             )
-            print(f"stamped {PAGE.relative_to(REPO)} with vocabulary {vocab_hash[:12]}")
+            print(
+                f"stamped {PAGE.relative_to(REPO)} with vocabulary {vocab_hash[:12]}"
+                f" and rules {rules_hash[:12]}"
+            )
             return 0
 
     if missing:
         print("not on the map:", ", ".join(missing))
     if dead:
-        print("on the map but no longer in TOKENS:", ", ".join(dead))
+        print("on the map but no longer in TOKENS or the rules:", ", ".join(dead))
     if hash_changed and not (missing or dead):
         print("vocabulary.py changed since the map was stamped -- check phrases and slot words")
-    if missing or dead or hash_changed:
+    if rules_changed and not (missing or dead):
+        print("a rule file changed since the map was stamped -- check the spoken patterns")
+    if missing or dead or hash_changed or rules_changed:
         print("command map STALE -- run /command-map")
         return 1
     print(f"command map current ({len(tokens)} tokens)")
