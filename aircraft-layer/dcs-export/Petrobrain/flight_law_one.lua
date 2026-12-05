@@ -1,6 +1,6 @@
 --[[
 Petrobrain / flight_law_one -- BL-B154 Stage 1 (`plans/flight-law-one-law/
-plan.md`, section 1 with the values of 1.13, sections 3 and 5): the one
+plan.md`, section 1 as 1.13 and 1.14 amend it, sections 3 and 5): the one
 flight law for mode 1. Video game add-on context: this flies the simulated
 Mi-24P in DCS World for the player's AI copilot; nothing here controls real
 hardware.
@@ -176,6 +176,8 @@ local function read_inputs(measured)
     inp.a_f = valid(measured, "a_f")
     inp.a_r = valid(measured, "a_r")
     inp.ball = valid(measured, "ball")
+    -- Sideslip, deg, + with the speed vector right of the nose (1.14 (3)).
+    inp.beta = valid(measured, "sideslip_deg", "sideslip_valid")
     if inp.ias ~= nil then
         inp.ias_kmh = inp.ias * 3.6
     end
@@ -336,52 +338,84 @@ function M.pace_step(pace, left, dt, cfg)
     return approach(pace, target, cfg.pace_recover_per_s * dt)
 end
 
--- One step of a smooth reference (1.2). `ref` = {x, v, a}; `e` = goal minus
--- `ref.x` (0 for a goal with a rate and no end value); `row` = {v_lo, v_hi,
--- a_max, j_max, t_a}. Pace scales only the change asked for.
-function M.advance_reference(ref, e, goal_rate, row, dt, pace)
-    local v_des = clamp(sign(e) * math.sqrt(2.0 * row.a_max * math.abs(e)), row.v_lo, row.v_hi)
-        + goal_rate
-    local a_des = clamp((v_des - ref.v) / row.t_a, -row.a_max, row.a_max)
+-- The deceleration a reference can reach from rate `v` (its jerk builds it),
+-- and the distance it needs to stop from `v` (1.14 (1)): `end_share` x `t_g`
+-- of it is the gentle end.
+local function stop_distance(v, row, t_g, end_share)
+    if v <= 0.0 then
+        return 0.0
+    end
+    local a_b = math.min(row.a_max, math.sqrt(row.j_max * v))
+    return v * v / (2.0 * a_b) + v * (end_share * t_g + a_b / (2.0 * row.j_max))
+end
+
+-- One step of a smooth reference (1.2, 1.14 (1)). `ref` = {x, v, a}; `e` =
+-- goal minus `ref.x` (0 for a goal with a rate and no end value); `row` =
+-- {v_lo, v_hi, a_max, j_max}. It brakes by its own stop distance: the rate
+-- asked is the largest from which it can still stop in what is left. `pace`
+-- (with the heading's `wait`) scales only the change asked for: it is the
+-- reference's clock. A row with no finite, positive `a_max` or `j_max`
+-- moves nothing.
+function M.advance_reference(ref, e, goal_rate, row, dt, pace, end_share)
+    if not (finite(row.a_max) and row.a_max > 0.0 and finite(row.j_max) and row.j_max > 0.0) then
+        return { x = ref.x, v = ref.v, a = ref.a }
+    end
+    local v_max = math.max(row.v_hi, -row.v_lo, 0.0)
+    local t_g = math.min(row.a_max, math.sqrt(row.j_max * v_max)) / row.j_max
+    if not (t_g > 0.0) then
+        t_g = row.a_max / row.j_max
+    end
+    local v_cap = math.max(e >= 0.0 and row.v_hi or -row.v_lo, 0.0)
+    local dist = math.abs(e)
+    local lo, hi = 0.0, v_cap
+    if stop_distance(v_cap, row, t_g, end_share) <= dist then
+        lo = v_cap
+    else
+        for _ = 1, 30 do
+            local mid = 0.5 * (lo + hi)
+            if stop_distance(mid, row, t_g, end_share) <= dist then
+                lo = mid
+            else
+                hi = mid
+            end
+        end
+    end
+    local v_des = sign(e) * lo + goal_rate
+    local a_des = clamp((v_des - ref.v) / t_g, -row.a_max, row.a_max)
     local a = ref.a + clamp(a_des - ref.a, -row.j_max * dt * pace, row.j_max * dt * pace)
     local v = ref.v + a * dt * pace
     return { x = ref.x + v * dt * pace, v = v, a = a }
 end
 
--- A reference that cannot be followed waits (1.2): its value (speed,
--- heading) or its rate (height) is kept within `lead` of what is measured,
--- and what drives it further away is held to what is measured.
-local function lead_bound_value(ref, meas_x, meas_v, lead, wrap)
-    local diff = ref.x - meas_x
+-- How much of its clock a reference keeps (1.14 (3), D4-1; for speed and
+-- height too, user 2026-12-05: "Everything really, should use look ahead
+-- logic"): 1 until it is `wait_from` x `lead` in front of the aircraft the
+-- way it is going, 0 at `lead`. One-sided: an aircraft in front of the
+-- reference (`ahead` negative) leaves it whole. Nothing of the reference is
+-- ever set from a measurement after the take.
+function M.wait_factor(ahead, lead, wait_from)
+    if not (finite(ahead) and finite(lead) and lead > 0.0 and finite(wait_from) and wait_from < 1.0) then
+        return 1.0
+    end
+    return clamp((lead - ahead) / ((1.0 - wait_from) * lead), 0.0, 1.0)
+end
+
+-- `ahead` for `wait_factor`: how far `ref_q` is in front of `meas_q` the way
+-- `going` points (`fallback` when `going` is zero). nil `meas_q`: nothing
+-- to wait for.
+local function ahead_of(ref_q, meas_q, going, fallback, wrap)
+    if meas_q == nil then
+        return nil
+    end
+    local dir = sign(going)
+    if dir == 0.0 then
+        dir = sign(fallback)
+    end
+    local diff = ref_q - meas_q
     if wrap then
         diff = wrap180(diff)
     end
-    if math.abs(diff) <= lead then
-        return ref, false
-    end
-    local out = { x = meas_x + sign(diff) * lead, v = ref.v, a = ref.a }
-    if wrap then
-        out.x = wrap360(out.x)
-    end
-    if finite(meas_v) and (ref.v - meas_v) * diff > 0.0 then
-        out.v = meas_v
-    end
-    if out.a * diff > 0.0 then
-        out.a = 0.0
-    end
-    return out, true
-end
-
-local function lead_bound_rate(ref, meas_v, lead)
-    local diff = ref.v - meas_v
-    if math.abs(diff) <= lead then
-        return ref, false
-    end
-    local out = { x = ref.x, v = meas_v + sign(diff) * lead, a = ref.a }
-    if out.a * diff > 0.0 then
-        out.a = 0.0
-    end
-    return out, true
+    return diff * dir
 end
 
 -- The low-speed schedule (existing `schedule_gain_min` to
@@ -407,6 +441,18 @@ function M.floor_need(h_agl, w, floor_line_m, profile)
         return cap
     end
     return math.min(cap, w * w / (2.0 * math.max(left_h, 0.01)))
+end
+
+-- The floor's lower bound on the wanted upward acceleration (1.14 (1)): the
+-- existing downward limit with no need, the need itself once it is as large
+-- as a routine level-off's deceleration, a straight line between.
+function M.floor_bound(a_need, profile)
+    local a_free = profile.a_u_d_down_max_g * GRAVITY
+    local a_ref = profile.alt_accel_cap_mps2
+    if not (a_ref > 0.0) then
+        return a_need
+    end
+    return a_need - a_free * math.max(0.0, 1.0 - a_need / a_ref)
 end
 
 -- The floor in force (M3's `F_eff`) less its tolerance (V13).
@@ -521,7 +567,7 @@ end
 -- Wanted turning (1.6): the asked nose and bank rates, bounded and changing
 -- at most at their acceleration bounds; then body rates with the turn
 -- kinematics, then the wanted angular acceleration (the correction, with its
--- own larger bound).
+-- own larger bound; pitch has its own gain, 1.14 (1)).
 function M.wanted_turning(prev, theta_star, phi_star, psi_dot_star, inp, dt, cfg)
     local out = { theta_dot = prev.theta_dot, phi_dot = prev.phi_dot }
     if theta_star ~= nil and inp.theta ~= nil then
@@ -539,7 +585,7 @@ function M.wanted_turning(prev, theta_star, phi_star, psi_dot_star, inp, dt, cfg
     out.p = out.phi_dot - psi_dot * math.sin(theta)
     out.r = psi_dot * math.cos(phi) * math.cos(theta) - out.theta_dot * math.sin(phi)
     if inp.q ~= nil then
-        out.q_dot = clamp(cfg.k_rate * (out.q - inp.q), -cfg.corr_max_pitch_deg_s2, cfg.corr_max_pitch_deg_s2)
+        out.q_dot = clamp(cfg.k_rate_pitch * (out.q - inp.q), -cfg.corr_max_pitch_deg_s2, cfg.corr_max_pitch_deg_s2)
     end
     if inp.p ~= nil then
         out.p_dot = clamp(cfg.k_rate * (out.p - inp.p), -cfg.corr_max_roll_deg_s2, cfg.corr_max_roll_deg_s2)
@@ -681,8 +727,8 @@ function M.expected_stick(d_x_c, f, v_kmh, dt, cfg)
 end
 
 -- The pedal a collective movement and a speed reference change are expected
--- to need (1.7a): right with a raise by `rho_d`, left for speeding up by
--- `k_dV`; plan domain (+ left).
+-- to need (1.7a): right with a raise by `rho_d` x `rho_d_scale` (1.14 (3),
+-- D4-3), left for speeding up by `k_dV`; plan domain (+ left).
 function M.expected_pedal(d_c, d_v_ref_kmh, v_kmh, cfg)
     if not finite(v_kmh) then
         return 0.0
@@ -690,7 +736,7 @@ function M.expected_pedal(d_c, d_v_ref_kmh, v_kmh, cfg)
     local amount = 0.0
     local bound = 0.0
     if finite(d_c) then
-        amount = amount - interp(cfg.rho_d_table, v_kmh) * d_c
+        amount = amount - interp(cfg.rho_d_table, v_kmh) * cfg.rho_d_scale * d_c
         bound = bound + cfg.expect_share * math.abs(d_c)
     end
     if finite(d_v_ref_kmh) then
@@ -770,7 +816,7 @@ local function height_row(inp, limits, profile, g_s)
     end
     return {
         v_lo = -sink, v_hi = profile.routine_climb_rate_mps,
-        a_max = a_max, j_max = cfg.jerk_height_mps3 * g_s, t_a = 1.0 / profile.omega_alt,
+        a_max = a_max, j_max = cfg.jerk_height_mps3 * g_s,
     }
 end
 
@@ -780,7 +826,6 @@ local function speed_row(profile, g_s)
     return {
         v_lo = -v_max, v_hi = v_max,
         a_max = cfg.jerk_speed_mps3 * g_s, j_max = cfg.snap_speed_mps4 * g_s,
-        t_a = 1.0 / profile.omega_speed,
     }
 end
 
@@ -790,17 +835,15 @@ local function heading_row(state, inp, limits, profile, g_s)
     local is_break = state.rate_override_deg_s ~= nil
     local v_max = turn_rate_at_bank(bank_limit_deg(state, limits, profile), v_t)
     local a_max = profile.heading_accel_cap_deg_s2 * g_s
-    local t_a = 1.0 / profile.omega_heading
     if is_break then
         a_max = a_max * profile.break_omega_heading / profile.omega_heading
-        t_a = 1.0 / profile.break_omega_heading
         if finite(state.rate_override_deg_s) and state.rate_override_deg_s ~= 0.0 then
             v_max = math.min(v_max, math.abs(state.rate_override_deg_s))
         end
     end
     return {
         v_lo = -v_max, v_hi = v_max,
-        a_max = a_max, j_max = cfg.jerk_turn_mps3 / v_t * DEG * g_s, t_a = t_a,
+        a_max = a_max, j_max = cfg.jerk_turn_mps3 / v_t * DEG * g_s,
     }
 end
 
@@ -865,6 +908,17 @@ function M.init_at_take(measured, limits, command, seed, profile)
     if alt_ref == "baro" and inp.asl ~= nil then
         h_frame = inp.asl
     end
+    -- The steered heading at the take (1.14 (3), D4-2): the sideslip at rest
+    -- starts at the present sideslip within its bound, so with an ordinary
+    -- sideslip the steered heading is the nose's and the take moves nothing.
+    -- With the sideslip missing it starts at zero, and the first good reading
+    -- joins at the fade rate.
+    local beta_rest, beta_off = 0.0, 0.0
+    if inp.beta ~= nil then
+        local beta = clamp(inp.beta, -cfg.beta_max_deg, cfg.beta_max_deg)
+        beta_rest = clamp(beta, -cfg.beta_rest_max_deg, cfg.beta_rest_max_deg)
+        beta_off = beta - beta_rest
+    end
     local state = {
         kind = "one",
         -- Goal fields, today's names (`law_apply_goal`, `law_break_goal`).
@@ -894,7 +948,13 @@ function M.init_at_take(measured, limits, command, seed, profile)
         ref_spd = { x = ias, v = inp.a_f or 0.0, a = 0.0 },
         ref_h = { x = h_frame, v = w, a = 0.0 },
         ref_h_frame = alt_ref,
-        ref_hdg = { x = psi, v = inp.psi_dot or 0.0, a = 0.0 },
+        ref_hdg = { x = wrap360(psi + beta_off), v = inp.psi_dot or 0.0, a = 0.0 },
+        -- The steered heading's sideslip at rest, the offset in use and the
+        -- time since a good sideslip reading (1.14 (3); Co-moving Fields).
+        beta_rest = beta_rest,
+        beta_off = beta_off,
+        beta_age = 0.0,
+        beta_rejoin = inp.beta == nil,
         -- The commands, plan domain; `outputs` gives `command` back.
         cmd = {
             s = command.pitch or 0.0,
@@ -949,21 +1009,68 @@ end
 -- update
 -- ---------------------------------------------------------------------
 
+-- The steered heading (1.14 (3), D4-2): the nose's heading plus the sideslip,
+-- less the sideslip this aircraft rests at, so the bank steers the direction
+-- of flight through the air (never the ground track, U77). The sideslip at
+-- rest follows only with the heading reference at rest and the wings level.
+-- A missing or non-finite sideslip keeps the last offset for `beta_hold_s`,
+-- then fades it to zero (the nose's heading) at `beta_fade_deg_s`; a good
+-- reading joins again at that rate. Writes `nx`; nil without a heading.
+local function step_steered(nx, inp, dt, limits, profile)
+    local cfg = profile.one_law
+    if inp.psi == nil then
+        return nil
+    end
+    local fade = cfg.beta_fade_deg_s * dt
+    if inp.beta ~= nil then
+        local beta = clamp(inp.beta, -cfg.beta_max_deg, cfg.beta_max_deg)
+        if math.abs(nx.ref_hdg.v) < profile.turn_settle_deg_s and inp.phi ~= nil
+            and math.abs(inp.phi) < limits.takeover_level_bank_deg
+        then
+            local k = math.min(1.0, dt / cfg.beta_rest_tau_s)
+            nx.beta_rest = clamp(nx.beta_rest + (beta - nx.beta_rest) * k,
+                -cfg.beta_rest_max_deg, cfg.beta_rest_max_deg)
+        end
+        local target = beta - nx.beta_rest
+        if nx.beta_rejoin then
+            nx.beta_off = approach(nx.beta_off, target, fade)
+            nx.beta_rejoin = nx.beta_off ~= target
+        else
+            nx.beta_off = target
+        end
+        nx.beta_age = 0.0
+    else
+        nx.beta_age = nx.beta_age + dt
+        if nx.beta_age > cfg.beta_hold_s then
+            nx.beta_off = approach(nx.beta_off, 0.0, fade)
+        end
+        nx.beta_rejoin = true
+    end
+    return wrap360(inp.psi + nx.beta_off)
+end
+
 -- The references (1.2) and goals for the step: speed, height (in the goal's
--- frame, re-expressed when the frame changes), heading. Writes `nx`.
+-- frame, re-expressed when the frame changes), heading. Each waits by
+-- slowing its own clock (D4-1): speed on its value, height on its rate (the
+-- quantity its lead has always bounded, `lead_height_rate_mps`), heading on
+-- the steered heading. Writes `nx`; returns the speed goal flown and the
+-- three `wait` factors.
 local function step_references(nx, inp, dt, limits, profile)
     local cfg = profile.one_law
     local g_s = schedule(inp.ias_kmh, profile)
     local pace = nx.pace
+    local k_end = cfg.gen_end_share
+    local wait_from = cfg.lead_wait_from
+    local wait = { spd = 1.0, h = 1.0, hdg = 1.0 }
     -- Speed: the 280 cap and U66's 100 km/h bound the goal wherever it came
     -- from.
     local speed_goal = clamp(nx.speed_goal_mps * 3.6, cfg.min_take_ias_kmh, limits.max_ias_kmh) / 3.6
     nx.speed_goal_flown_mps = speed_goal
     local prev_spd = nx.ref_spd.x
-    nx.ref_spd = M.advance_reference(nx.ref_spd, speed_goal - nx.ref_spd.x, 0.0, speed_row(profile, g_s), dt, pace)
-    local bound
-    nx.ref_spd, bound = lead_bound_value(nx.ref_spd, inp.ias or nx.ref_spd.x, inp.a_f, cfg.lead_speed_mps, false)
-    nx.dbg_lead_spd = bound
+    local e_spd = speed_goal - nx.ref_spd.x
+    wait.spd = M.wait_factor(ahead_of(nx.ref_spd.x, inp.ias, nx.ref_spd.v, e_spd, false),
+        cfg.lead_speed_mps, wait_from)
+    nx.ref_spd = M.advance_reference(nx.ref_spd, e_spd, 0.0, speed_row(profile, g_s), dt, pace * wait.spd, k_end)
     nx.d_v_ref_kmh = (nx.ref_spd.x - prev_spd) * 3.6
 
     -- Height, in the goal's frame.
@@ -987,12 +1094,11 @@ local function step_references(nx, inp, dt, limits, profile)
     end
     nx.height_goal_frame = goal_h
     nx.height_meas = h_meas
-    nx.ref_h = M.advance_reference(nx.ref_h, (goal_h or nx.ref_h.x) - nx.ref_h.x, 0.0,
-        height_row(inp, limits, profile, g_s), dt, pace)
-    if inp.w ~= nil then
-        nx.ref_h, bound = lead_bound_rate(nx.ref_h, inp.w, cfg.lead_height_rate_mps)
-        nx.dbg_lead_h = bound
-    end
+    local e_h = (goal_h or nx.ref_h.x) - nx.ref_h.x
+    wait.h = M.wait_factor(ahead_of(nx.ref_h.v, inp.w, nx.ref_h.v, e_h, false),
+        cfg.lead_height_rate_mps, wait_from)
+    nx.ref_h = M.advance_reference(nx.ref_h, e_h, 0.0, height_row(inp, limits, profile, g_s), dt,
+        pace * wait.h, k_end)
     nx.h_ref = nx.ref_h.x
     if nx.ref_h_frame == "baro" and offset ~= nil then
         nx.h_ref = nx.ref_h.x - offset
@@ -1008,30 +1114,32 @@ local function step_references(nx, inp, dt, limits, profile)
     elseif finite(nx.heading_goal_deg) then
         e = wrap180(nx.heading_goal_deg - nx.ref_hdg.x)
     end
-    local ref = M.advance_reference(nx.ref_hdg, e, goal_rate, heading_row(nx, inp, limits, profile, g_s), dt, pace)
+    wait.hdg = M.wait_factor(ahead_of(nx.ref_hdg.x, inp.psi_s, nx.ref_hdg.v, e + goal_rate, true),
+        cfg.lead_heading_deg, wait_from)
+    local ref = M.advance_reference(nx.ref_hdg, e, goal_rate, heading_row(nx, inp, limits, profile, g_s), dt,
+        pace * wait.hdg, k_end)
     ref.x = wrap360(ref.x)
-    if inp.psi ~= nil then
-        ref, bound = lead_bound_value(ref, inp.psi, inp.psi_dot, cfg.lead_heading_deg, true)
-        nx.dbg_lead_hdg = bound
-    end
     nx.ref_hdg = ref
+    nx.dbg_wait, nx.dbg_wait_spd, nx.dbg_wait_h = wait.hdg, wait.spd, wait.h
     if nx.turn_mode and math.abs(nx.turn_goal_deg_s or 0.0) < 1e-6
         and math.abs(ref.v) < profile.turn_settle_deg_s
     then
         nx.turn_mode = false
         nx.heading_goal_deg = ref.x
     end
-    return speed_goal
+    return speed_goal, wait
 end
 
 -- Wanted acceleration (1.3), the floor as an input (section 3), the
 -- collective's lines (1.8, 1.11, 1.12) and sharing (1.4). Writes `nx`;
--- returns the wanted accelerations and the wanted heading rate.
-local function step_wanted(nx, inp, dt, speed_goal, limits, profile)
+-- returns the wanted accelerations and the wanted heading rate, which is
+-- closed on the steered heading (1.14 (3)). Each reference's own rate of
+-- change is asked only as fast as its clock runs (`wait`, D4-1).
+local function step_wanted(nx, inp, dt, speed_goal, wait, limits, profile)
     local cfg = profile.one_law
     local v = inp.ias or 0.0
-    local a_f = nx.ref_spd.v + profile.k_speed_error * (nx.ref_spd.x - v)
-    local a_u = nx.ref_h.a
+    local a_f = nx.ref_spd.v * wait.spd + profile.k_speed_error * (nx.ref_spd.x - v)
+    local a_u = nx.ref_h.a * wait.h
     if inp.w ~= nil then
         a_u = a_u + profile.k_vs_error * (nx.ref_h.v - inp.w)
     end
@@ -1039,18 +1147,19 @@ local function step_wanted(nx, inp, dt, speed_goal, limits, profile)
         a_u = a_u + profile.k_alt_error * (nx.ref_h.x - nx.height_meas)
     end
     a_u = clamp(a_u, -profile.a_u_d_down_max_g * GRAVITY, profile.a_u_d_up_max_g * GRAVITY)
-    local psi_dot_star = nx.ref_hdg.v
-    if inp.psi ~= nil then
-        psi_dot_star = psi_dot_star + profile.k_heading_track * wrap180(nx.ref_hdg.x - inp.psi)
+    local psi_dot_star = nx.ref_hdg.v * wait.hdg
+    if inp.psi_s ~= nil then
+        psi_dot_star = psi_dot_star + profile.k_heading_track * wrap180(nx.ref_hdg.x - inp.psi_s)
     end
     local a_r = (inp.v_t or v) * psi_dot_star * RAD
 
     local a_need = M.floor_need(inp.h, inp.w, floor_line(nx, limits, profile), profile)
-    local a_need_binds = a_need > a_u
+    local a_lo = M.floor_bound(a_need, profile)
+    local a_need_binds = a_lo > a_u
     nx.floor_binding = a_need_binds
     nx.dbg_a_need = a_need
     if a_need_binds then
-        a_u = a_need
+        a_u = a_lo
     end
 
     local up, down, reason, lines = M.collective_rates(nx.left, inp, limits, profile)
@@ -1070,12 +1179,13 @@ local function step_wanted(nx, inp, dt, speed_goal, limits, profile)
     nx.slack = slack
     local f2, r2, u2, k, n_star = M.share_lift(a_f, a_r, a_u, n_av, slack)
     nx.dbg_share_k, nx.dbg_n_star, nx.dbg_n_av = k, n_star, n_av
-    if a_need_binds and u2 < a_need then
-        u2 = a_need
+    if a_need_binds and u2 < a_lo then
+        u2 = a_lo
     end
     if math.abs(a_r) > 1e-9 then
         psi_dot_star = psi_dot_star * r2 / a_r
     end
+    nx.dbg_psi_dot_star = psi_dot_star
     nx.dbg_a_f, nx.dbg_a_r, nx.dbg_a_u = f2, r2, u2
     return f2, r2, u2, psi_dot_star
 end
@@ -1092,7 +1202,7 @@ local function step_pedal_pre(nx, inp, dt, profile)
             weight = clamp((inp.load - profile.ball_load_zero_g)
                 / (profile.ball_load_full_g - profile.ball_load_zero_g), 0.0, 1.0)
         end
-        dd = dd - dt * profile.k_ball_pedal * weight * (inp.ball - profile.ball_centre)
+        dd = dd - dt * cfg.k_ball_pedal * weight * (inp.ball - profile.ball_centre)
     end
     local damp = M.yaw_damping(inp, profile)
     dd = dd - (damp - nx.yaw_damp)
@@ -1183,8 +1293,10 @@ function M.update(state, dt, measured, limits, profile)
     nx.left, nx.left_p, nx.left_r = left, left_p, left_r
     nx.pace = M.pace_step(nx.pace, left, dt_eff, cfg)
 
-    local speed_goal = step_references(nx, inp, dt_eff, limits, profile)
-    local a_f, a_r, a_u, psi_dot_star = step_wanted(nx, inp, dt_eff, speed_goal, limits, profile)
+    inp.psi_s = step_steered(nx, inp, dt_eff, limits, profile)
+    nx.dbg_psi_s = inp.psi_s
+    local speed_goal, wait = step_references(nx, inp, dt_eff, limits, profile)
+    local a_f, a_r, a_u, psi_dot_star = step_wanted(nx, inp, dt_eff, speed_goal, wait, limits, profile)
     local n_hat = M.load_for_cells(inp.load, cfg)
     local theta_star, phi_star = M.direction(a_f, a_r, inp, n_hat or 1.0, bank_limit_deg(nx, limits, profile), cfg)
     local turning = M.wanted_turning(nx.want, theta_star, phi_star, psi_dot_star, inp, dt_eff, cfg)
@@ -1292,7 +1404,11 @@ end
 -- wanted attitude, the wanted body rates (1.8: "written to the trace, so
 -- every later replay has it"), the wanted angular accelerations, the
 -- expected stick and its state factor, the pedal movement, the yaw-rate
--- count, the hand-back reason.
+-- count, the hand-back reason; and the references (1.14 (3), D4-4): heading
+-- value (deg) and rate (deg/s), the steered heading (deg), the heading
+-- clock's `wait`, the sideslip at rest (deg), the speed reference (m/s), the
+-- height reference's value (m, in its frame) and rate (m/s), and the speed
+-- and height clocks' `wait`.
 function M.trace_fields(state)
     local function n(v)
         return finite(v) and string.format("%.4f", v) or "nil"
@@ -1300,13 +1416,18 @@ function M.trace_fields(state)
     local lines = state.dbg_lines or {}
     local slack = state.slack or {}
     local om = state.omega_star or {}
+    local r_hdg = state.ref_hdg or {}
+    local r_spd = state.ref_spd or {}
+    local r_h = state.ref_h or {}
     return string.format(
         "ol_left=%s ol_left_p=%s ol_left_r=%s ol_pace=%s ol_lim=%s ol_up=%s "
         .. "ol_line_left=%s ol_line_rpm=%s ol_line_stall=%s "
         .. "ol_n_star=%s ol_n_av=%s ol_share=%s ol_slack_f=%s ol_slack_r=%s ol_slack_u=%s "
         .. "ol_a_need=%s ol_a_f=%s ol_a_r=%s ol_a_u=%s ol_theta_s=%s ol_phi_s=%s "
         .. "ol_q_s=%s ol_p_s=%s ol_r_s=%s ol_qd_s=%s ol_pd_s=%s "
-        .. "ol_exp_s=%s ol_exp_ov=%s ol_f=%s ol_dd=%s ol_xc=%s ol_hb_yaw=%s ol_hb=%s",
+        .. "ol_exp_s=%s ol_exp_ov=%s ol_f=%s ol_dd=%s ol_xc=%s ol_hb_yaw=%s ol_hb=%s "
+        .. "ol_ref_hdg=%s ol_ref_hdg_v=%s ol_psi_s=%s ol_wait=%s ol_beta_rest=%s "
+        .. "ol_ref_spd=%s ol_ref_h=%s ol_ref_h_v=%s ol_wait_spd=%s ol_wait_h=%s",
         n(state.left), n(state.left_p), n(state.left_r), n(state.pace),
         tostring(state.lim_reason), n(state.up_rate),
         n(lines.left), n(lines.rpm), n(lines.stall),
@@ -1316,7 +1437,9 @@ function M.trace_fields(state)
         n(state.dbg_theta_star), n(state.dbg_phi_star),
         n(om.q), n(om.p), n(om.r), n(state.dbg_q_dot_star), n(state.dbg_p_dot_star),
         n(state.dbg_exp_s), n(state.exp_overlay), n(state.dbg_f), n(state.dbg_dd), n(state.x_c),
-        n(state.hb_yaw_s), tostring(state.handback_reason))
+        n(state.hb_yaw_s), tostring(state.handback_reason),
+        n(r_hdg.x), n(r_hdg.v), n(state.dbg_psi_s), n(state.dbg_wait), n(state.beta_rest),
+        n(r_spd.x), n(r_h.x), n(r_h.v), n(state.dbg_wait_spd), n(state.dbg_wait_h))
 end
 
 return M

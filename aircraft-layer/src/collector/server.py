@@ -192,7 +192,10 @@ logger = logging.getLogger(__name__)
 #: take_seq`/`fc_goal_seq`/`fc_last_cmd_seq` fields.
 #: Bumped 2026-12-04 for the debug API's two lines ("ft", "dbg_ack") and
 #: its two ops (`debug_pulse`, `debug_profile`) -- testing aid, additive.
-EXPECTED_EXPORT_VERSION = "2026-12-04"
+#: Bumped 2026-12-05 (BL-B154 Stage 1 continuation): no wire field changes,
+#: but four deployed `Petrobrain/` modules changed and one was added
+#: without a bump in Stage 1; this string is the whole staleness check.
+EXPECTED_EXPORT_VERSION = "2026-12-05"
 #: Bumped 2026-10-05 (`plans/spu8-intercom/plan.md` Stage 1) for the new
 #: SPU-8 intercom state feed (args 377/664/457, wire key "net1") -- an
 #: additive wire-format change (an old deployed script keeps working, it

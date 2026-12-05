@@ -34,6 +34,14 @@ What it is, and every choice in it (implementation-stage1.md lists them):
   unless given; the estimator is primed on the frozen start state.
 - Rotor RPM by collective, steady 96 % low to 89.3 % at 0.86 and 87 % at the
   top (Stage 0, measured shape), reached with a 1 s lag. Engines 92 %.
+- Optional, off by default, for test (aa) only (plan 1.14, `bench/turns.lua`):
+  a nose that does not sit on the speed vector. The toy's heading is the
+  speed vector's; the nose is that less a sideslip which goes, with a lag
+  `lag` s, to `rest` + `t_beta` x the speed vector's turn rate + `k_c` x the
+  collective less its 4 s average (deg; fitted by eye to the 2026-12-05
+  flight and nothing else). The law then reads the nose's heading and rate,
+  and the sideslip unless `beta_mode` says it is "missing", "nan", or
+  missing from `drop_at` s on.
 --]]
 
 local T = {}
@@ -59,7 +67,9 @@ local RPM_BY_C = { { -1.0, 96.5 }, { 0.1, 96.0 }, { 0.37, 95.3 }, { 0.61, 94.6 }
 -- c (collective at the start), s, l, d (cockpit at the start), c_ref (the
 -- collective the raise's nose-up is counted from; default `c`), growth
 -- = { rate = 1/s, at_c = collective }, true_scale, delay_s, act_tau_s,
--- stick_accel, q_deg_s, cfg (the profile's `one_law`), law_dt.
+-- stick_accel, q_deg_s, cfg (the profile's `one_law`), law_dt, nose = {
+-- rest, t_beta, k_c, lag, beta_mode, drop_at } (off when nil), limits (the
+-- case's limits; default `T.LIMITS`).
 function T.new(opts)
     local cfg = opts.cfg
     local p = {
@@ -109,7 +119,31 @@ function T.new(opts)
     p.acc_hist = {}
     p.max = { q_abs = 0.0, theta = p.theta, theta_min = p.theta, bank_abs = math.abs(p.phi), c = c,
         c_rate = 0.0, s_rate = 0.0, r_abs = 0.0 }
+    if opts.nose ~= nil then
+        local nose = opts.nose
+        p.nose = {
+            rest = nose.rest, t_beta = nose.t_beta, k_c = nose.k_c, lag = nose.lag,
+            beta_mode = nose.beta_mode, drop_at = nose.drop_at,
+            beta = nose.rest, c_slow = c, rate = 0.0,
+        }
+        p.nose.psi = (p.psi - nose.rest) % 360.0
+    end
     return p
+end
+
+local function wrap180(deg)
+    return (deg + 180.0) % 360.0 - 180.0
+end
+
+-- The optional nose after one law step `dt` (see the header).
+local function step_nose(p, dt)
+    local n = p.nose
+    n.c_slow = n.c_slow + (p.ck.c - n.c_slow) * math.min(1.0, dt / 4.0)
+    local eq = n.rest + n.t_beta * (p.psi_dot or 0.0) + n.k_c * (p.ck.c - n.c_slow)
+    n.beta = n.beta + (eq - n.beta) * math.min(1.0, dt / n.lag)
+    local psi = (p.psi - n.beta) % 360.0
+    n.rate = wrap180(psi - n.psi) / dt
+    n.psi = psi
 end
 
 local function sigma(p, c)
@@ -206,6 +240,9 @@ function T.step(p, written)
     end
     p.t = p.t + dt
     p.steps = p.steps + 1
+    if p.nose ~= nil then
+        step_nose(p, dt)
+    end
     table.insert(p.ck_hist, 1, { s = p.ck.s, l = p.ck.l, c = p.ck.c, d = p.ck.d })
     table.remove(p.ck_hist)
     table.insert(p.c_hist, 1, p.ck.c)
@@ -236,7 +273,7 @@ end
 -- What `read_measured` and the estimator merge hand the law this step.
 function T.measured(p, sig, profile)
     local acc = p.acc_hist[3] or p.acc
-    return {
+    local m = {
         pitch_deg = p.theta, bank_deg = p.phi, psi_deg = p.psi,
         ias_mps = p.V, v_t_mps = p.V, w_mps = p.w, h_m = p.h, asl_m = p.h + 100.0,
         asl_valid = true, ias_valid = true, bank_valid = true,
@@ -246,6 +283,23 @@ function T.measured(p, sig, profile)
         psi_dot_deg_s = p.psi_dot or 0.0, phi_bar = p.phi,
         ball = profile.ball_centre, sig = sig,
     }
+    local n = p.nose
+    if n ~= nil then
+        m.psi_deg = n.psi
+        m.psi_dot_deg_s = n.rate
+        local mode = n.beta_mode
+        if n.drop_at ~= nil and p.t >= n.drop_at then
+            mode = "missing"
+        end
+        if mode == "missing" then
+            m.sideslip_valid = false
+        elseif mode == "nan" then
+            m.sideslip_deg, m.sideslip_valid = 0.0 / 0.0, true
+        else
+            m.sideslip_deg, m.sideslip_valid = n.beta, true
+        end
+    end
+    return m
 end
 
 -- `flight_control.lua`'s startup `fc_limits`, the values a bench case flies.
@@ -265,6 +319,7 @@ T.LIMITS = {
 function T.run_case(L, S, profile, plant_opts, goal, duration_s, on_step)
     local cfg = profile.one_law
     plant_opts.cfg = cfg
+    local limits = plant_opts.limits or T.LIMITS
     local p = T.new(plant_opts)
     local sig = S.new()
     local t = 0.0
@@ -274,7 +329,7 @@ function T.run_case(L, S, profile, plant_opts, goal, duration_s, on_step)
     end
     local measured = T.measured(p, sig, profile)
     local command = { pitch = p.ck.s, roll = p.ck.l, collective = p.ck.c, pedals = -p.ck.d }
-    local state = L.init_at_take(measured, T.LIMITS, command, nil, profile)
+    local state = L.init_at_take(measured, limits, command, nil, profile)
     if goal ~= nil then
         state = goal(state, p)
     end
@@ -292,7 +347,7 @@ function T.run_case(L, S, profile, plant_opts, goal, duration_s, on_step)
         S.sample(sig, t, T.raw(p), cfg)
         t = t + p.law_dt
         measured = T.measured(p, sig, profile)
-        state = L.update(state, p.law_dt, measured, T.LIMITS, profile)
+        state = L.update(state, p.law_dt, measured, limits, profile)
         res.steps = res.steps + 1
         if state.handback_reason ~= nil then
             res.handback, res.handback_t = state.handback_reason, p.t

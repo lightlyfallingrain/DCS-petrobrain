@@ -4393,6 +4393,12 @@ local function read_measured()
     -- just reads `engine_rpm_pct` and never looks at `engine_rpm_valid`
     -- (same fail-soft posture as every other field here).
     local engine_rpm_pct, engine_rpm_valid = read_engine_rpm_pct()
+    -- BL-B154 (`plans/flight-law-one-law/plan.md`, 1.14 (3)): sideslip, deg,
+    -- + with the speed vector right of the nose (the trace's `aoss`). Only
+    -- the one law reads it; non-finite is missing, never "no sideslip".
+    local sideslip_deg = safe_call(LoGetAngleOfSideSlip)
+    local sideslip_valid = law_is_finite(sideslip_deg)
+    if not sideslip_valid then sideslip_deg = nil end
     return {
         pitch_deg = pitch_deg,
         bank_deg = bank_deg,
@@ -4434,6 +4440,8 @@ local function read_measured()
         p_valid = type(ang) == "table" and law_is_finite(ang.x),
         q_valid = type(ang) == "table" and law_is_finite(ang.z),
         r_valid = type(ang) == "table" and law_is_finite(ang.y),
+        sideslip_deg = sideslip_deg,
+        sideslip_valid = sideslip_valid,
     }
 end
 

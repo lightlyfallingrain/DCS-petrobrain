@@ -17,6 +17,9 @@ JSON lines (`trace.jsonl`; rows with `"kind": "trace"` or no `kind` at all):
   criteria, "effect within 0.7 to 1.5 of the matrix" and "total delay under 0.2 s". A debug API
   step is dated from the row where the written command (`out_*`) changes: `dbg_off` shows one row
   earlier (plan section 6, amendment 3);
+- **the references** (plan 1.14, D4-4), when the one law's own `ol_*` reference fields are in the
+  trace: how often each reference's clock was slowed or stopped, how far the steered heading
+  stood off the nose, and the sideslip at rest;
 - **movements by size** (`--movements`): each control's movements in the run definition of the
   architect's `stickpace.py`, to read beside the pilot's table in plan section 1.12;
 - **the one law, one step ahead** (`--law`): `flight_law_one.update` stepped over every logged
@@ -497,6 +500,7 @@ _LAW_FIELDS = (
     "a_u",
     "phi_bar",
     "ball",
+    "aoss",
     "au_y",
     "aoa",
     "rot42",
@@ -583,6 +587,7 @@ for line in io.lines() do
         ias_valid = ias ~= nil, bank_valid = ph ~= nil, q_deg_s = q, p_deg_s = p, r_deg_s = rr,
         a_f = r.a_f, a_r = r.a_r, a_u = r.a_u, theta_dot_deg_s = r.thetadot, phi_dot_deg_s = r.phidot,
         psi_dot_deg_s = r.psidot, phi_bar = r.phi_bar or ph, ball = r.ball, sig = sig,
+        sideslip_deg = r.aoss, sideslip_valid = r.aoss ~= nil,
     }
     -- One step ahead: each step is a take on the previous row (references and goals at what
     -- was flown, the command at the cockpit), carrying the law's slow state (pace, slack, the
@@ -783,6 +788,42 @@ def _share(values: Sequence[float], below: float) -> float:
     return 100.0 * sum(1 for v in values if v < below) / len(values)
 
 
+def reference_report(session: Sequence[Record]) -> list[str]:
+    """The one law's references as its own trace carries them (plan 1.14, D4-4): how often
+    each reference's clock was slowed, how far the steered heading stood off the nose, and the
+    sideslip at rest. Empty for a trace without them (flown before amendment 4)."""
+    rows = [r for r in session if num(r, "ol_wait") is not None]
+    if not rows:
+        return []
+    lines = [f"references, from the law's own trace: {len(rows)} steps"]
+    for label, name in (
+        ("ol_wait", "heading"),
+        ("ol_wait_spd", "speed"),
+        ("ol_wait_h", "height"),
+    ):
+        waits = [w for r in rows if (w := num(r, label)) is not None]
+        if waits:
+            lines.append(
+                f"{name} clock slowed {_share(waits, 0.999):.2f} % of steps,"
+                f" stopped {_share(waits, 0.001):.2f} %"
+            )
+    offsets = [
+        abs((s - p + 180.0) % 360.0 - 180.0)
+        for r in rows
+        if (s := num(r, "ol_psi_s")) is not None and (p := num(r, "psi")) is not None
+    ]
+    if offsets:
+        off50, off99 = _percentiles(offsets, (0.5, 0.99))
+        lines.append(
+            f"steered heading off the nose: median {off50:.2f} deg,"
+            f" 99th {off99:.2f} deg, largest {max(offsets):.2f} deg"
+        )
+    rests = [b for r in rows if (b := num(r, "ol_beta_rest")) is not None]
+    if rests:
+        lines.append(f"sideslip at rest: {min(rests):+.2f} to {max(rests):+.2f} deg")
+    return lines
+
+
 def report(
     records: Sequence[Record], with_movements: bool, with_law: bool = False
 ) -> list[str]:
@@ -816,6 +857,7 @@ def report(
                 f" | {_fmt(res.response_delay_s, '.3f')} | {_fmt(res.effect, '.1f')}"
                 f" | {_fmt(res.cell, '.1f')} | {_fmt(res.ratio, '.2f')}"
             )
+        lines.extend(reference_report(session))
         if with_movements:
             for label, name in (
                 ("ck_p", "stick"),

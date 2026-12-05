@@ -568,12 +568,12 @@ local ref = { x = 0.0, v = 0.0, a = 0.0 }
 local worst_da, max_v = 0.0, 0.0
 for i = 1, 1200 do
     local prev = ref
-    ref = L.advance_reference(ref, 100.0 - ref.x, 0.0, row, 0.038, 1.0)
+    ref = L.advance_reference(ref, 100.0 - ref.x, 0.0, row, 0.038, 1.0, CFG.gen_end_share)
     worst_da = math.max(worst_da, math.abs(ref.a - prev.a))
     max_v = math.max(max_v, ref.v)
     if i == 300 then
         local before = ref
-        local after = L.advance_reference(ref, 50.0 - ref.x, 0.0, row, 0.038, 1.0)
+        local after = L.advance_reference(ref, 50.0 - ref.x, 0.0, row, 0.038, 1.0, CFG.gen_end_share)
         print(show(math.abs(after.a - before.a)), show(math.abs(after.v - before.v)))
     end
 end
@@ -1055,18 +1055,10 @@ def _pitch_row(
     return _bench(plant, "nil", 15.0, profile=profile)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Stage 1 bench, (o1) does not pass: with the stick's 1.5 /s top rate the pitch row "
-        "diverges (hand-back on the nose) at a 0.4 s growth time and 0.10 s delay from a 1 deg/s "
-        "disturbance; it holds with 2.0 /s or no bound. Goes to the user untuned "
-        "(implementation-stage1.md)."
-    ),
-)
 def test_o1_the_pitch_row_holds_a_0_4_s_growth_at_0_10_s_delay() -> None:
     """(o1): the pitch row with the stick's 1.5 /s top rate and no bound on the change of rate
-    holds a growth time of 0.4 s at 0.10 s transport delay."""
+    holds a growth time of 0.4 s at 0.10 s transport delay. A strict xfail at a pitch gain of
+    4.0 /s; passes at the flown 1.5 /s (plan 1.14 (1))."""
     res = _pitch_row(0.4, 1.0)
     assert res["handback"] == "nil", res
     nose_min, nose_max = res["nose_min"], res["nose_max"]
@@ -1114,10 +1106,13 @@ def _wobble(true_scale: float, case: str) -> list[float]:
             "nil",
             20.0,
         ),
+        # 60 s, not 40: with the floor's bound of 1.14 (1) the 300 m climb now levels off at
+        # 35 to 50 s, and a window inside the level-off reads the asked nose change (0.55 deg/s
+        # at the 0.7 end), not a wobble. Before it the climb never ended.
         "climb": (
             "{ v_kmh = 275, c = 0.62, true_scale = S }",
             "function(st, p) st.alt_goal_m = p.h + 300; return st end",
-            40.0,
+            60.0,
         ),
     }
     plant, goal, duration = plants[case]
@@ -1146,19 +1141,45 @@ def test_o5_a_weaker_true_stick_holds_without_a_wobble(case: str) -> None:
     assert late < 0.5
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Stage 1 bench, (o5) does not pass at 1.6: with the stick's true effect 1.6 of the "
-        "assumed (Stage 0's damped fit) the nose keeps a buzz of about 2.5 deg/s. Goes to the user "
-        "untuned (implementation-stage1.md)."
-    ),
-)
 @pytest.mark.parametrize("case", ["hold", "climb"])
 def test_o5_a_stronger_true_stick_holds_without_a_buzz(case: str) -> None:
-    """(o5), the 1.6 end: no buzz that keeps its size."""
+    """(o5), the 1.6 end: no buzz that keeps its size. A strict xfail at a pitch gain of 4.0 /s
+    (a 2.5 deg/s buzz); passes at the flown 1.5 /s (plan 1.14 (1))."""
     _early, late = _wobble(1.6, case)
     assert late < 0.5
+
+
+def _kick(growth_s: float, q0: float) -> dict[str, float | str | None]:
+    """A hold at 250 km/h on the toy's measured delay path (one law step, 0.09 s lag, 2 steps
+    of effect), the unstable pitch term at `growth_s` at any collective, a nose kick `q0`."""
+    out = _run(
+        f"""
+local late = 0.0
+local r = T.run_case(L, S, P, {{ v_kmh = 250, c = 0.5, sigma_const = {1.0 / growth_s},
+    q_deg_s = {q0} }}, nil, 15.0,
+    function(p) if p.t > 10.0 then late = math.max(late, math.abs(p.theta_dot or 0.0)) end end)
+print(show(late), tostring(r.handback), show(r.handback_t))
+"""
+    )
+    return {"late": _num(out[0]), "handback": out[1], "handback_t": _num(out[2])}
+
+
+def test_a_0_65_s_growth_after_a_5_deg_s_kick_is_held() -> None:
+    """Plan 1.14 (1): the inferred harsher growth (0.65 s) after a 5 deg/s nose kick, on the
+    measured delay path, is held at the flown 1.5 /s (handed back at 5.6 s with 2.5 /s): no
+    hand-back and the nose rate under 0.5 deg/s over the last 5 s."""
+    res = _kick(0.65, 5.0)
+    assert res["handback"] == "nil", res
+    late = res["late"]
+    assert isinstance(late, float) and late < 0.5, res
+
+
+def test_recorded_a_0_40_s_growth_on_the_measured_delay_path_is_not_held() -> None:
+    """Recorded, not a gate (plan 1.14 (1)): a growth of 0.40 s on the measured delay path is
+    still not held at 1.5 /s (hand-back on the nose, 6.7 s in the plan's bench). It is faster
+    than anything measured (1.04 s) or inferred (0.65 s)."""
+    res = _kick(0.40, 1.0)
+    assert res["handback"] == "handback_nose", res
 
 
 @pytest.mark.parametrize("setting", sorted(_SETTINGS))
@@ -1198,6 +1219,15 @@ def test_u_a_roll_in_passes_its_bank_by_less_than_3_deg(v_kmh: int, bank: int) -
     assert isinstance(phi_dot, float) and phi_dot <= 20.0 + 1e-9, res
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Amendment 4 re-base, (t) does not pass at the flown pitch gain of 1.5 /s: the stick "
+        "moves 0.093 at most (the test asks 0.10 to 0.20), fastest 0.21 /s, over 3.6 s; the "
+        "nose still reaches 9.5 deg at 2.9 s (3.1 s at 4.0 /s). Passes at 2.0 /s (0.106). "
+        "Goes to the user untuned (implementation-stage1.md, Stage 1 continuation)."
+    ),
+)
 def test_t_an_asked_nose_change_moves_the_stick_like_the_pilot() -> None:
     """(t), on an ideal pitch axis at 1 g (no lag, the stick's effect exactly the cell, the
     stick's 1.5 /s bound kept): a 10 deg nose change asked through the law's own wanted turning
@@ -1250,3 +1280,751 @@ print(show(moved_at), show(st.cmd.s - COMMAND.pitch))
     moved_at, delta = _nums(out)
     assert moved_at <= 2
     assert delta < 0.0  # forward, against the nose-up rate
+
+
+# ---------------------------------------------------------------------------------------------
+# Amendment 4 (plan 1.14): the floor's bound, the stop-distance generator, the references'
+# clocks (D4-1, for speed and height too: user 2026-12-05), the steered heading (D4-2), the
+# pedal values (D4-3) and the references in the trace (D4-4)
+# ---------------------------------------------------------------------------------------------
+
+
+def test_the_floor_bound_asks_down_with_no_need_and_the_need_once_it_is_large() -> None:
+    """1.14 (1): `a_lo = a_need - a_free * max(0, 1 - a_need / a_ref)`: with no need it is the
+    existing downward limit (0.3 g), from a need of 1.0 m/s^2 up it is the need, continuous."""
+    out = _run(
+        """
+for _, n in ipairs({ 0.0, 0.5, 0.999999, 1.0, 3.0 }) do io.write(show(L.floor_bound(n, P)), " ") end
+"""
+    )
+    none, half, near, one, three = _nums(out)
+    assert none == pytest.approx(-0.3 * 9.81)
+    assert half == pytest.approx(0.5 - 0.3 * 9.81 * 0.5)
+    assert near == pytest.approx(1.0, abs=1e-5)
+    assert one == 1.0 and three == 3.0
+
+
+def _height_case(
+    plant: str, goal: str, duration: float, tol: float = 10.0
+) -> list[float]:
+    out = _run(
+        f"""
+local goal, last_out, lowest, past = nil, 0.0, math.huge, -math.huge
+local r = T.run_case(L, S, P, {plant}, function(st, p)
+    goal = {goal}
+    st.alt_goal_m = goal
+    return st
+end, {duration}, function(p)
+    if math.abs(p.h - goal) > {tol} then last_out = p.t end
+    lowest = math.min(lowest, p.h)
+    past = math.max(past, p.h - goal)
+end)
+print(show(last_out), show(r.plant.h - goal), show(lowest), show(past), tostring(r.handback))
+"""
+    )
+    assert out[4] == "nil", out
+    return _nums(out[:4])
+
+
+@pytest.mark.parametrize("change_m", [100.0, -100.0])
+def test_y_a_100_m_height_change_ends_within_10_m_and_stays(change_m: float) -> None:
+    """(y): a climb and a descent of 100 m at 200 km/h end within 10 m of the goal and stay
+    there (the committed law of Stage 1 never levelled off: 457 m up after 60 s)."""
+    last_out, end_off, _lowest, _past = _height_case(
+        "{ v_kmh = 200, c = 0.4, h_m = 500 }", f"p.h + {change_m}", 60.0
+    )
+    assert last_out < 40.0
+    assert abs(end_off) < 1.0
+
+
+def test_y_a_hold_comes_back_after_an_upward_kick() -> None:
+    """(y): holding a height at 200 km/h, a 5 m/s upward kick is back within 10 m and stays."""
+    last_out, end_off, _lowest, past = _height_case(
+        "{ v_kmh = 200, c = 0.4, h_m = 500 }",
+        "p.h; p.w = 5.0",
+        40.0,
+    )
+    assert last_out < 20.0
+    assert abs(end_off) < 1.0
+    assert past > 5.0  # the kick did move the aircraft
+
+
+def test_y_a_take_sinking_at_80_m_goes_no_lower_than_today() -> None:
+    """(y): a take at 80 m sinking 10 m/s, holding 80 m: lowest no lower than the committed
+    law's 47.5 m, and back within 10 m of 80 m at 20 s."""
+    last_out, _end_off, lowest, _past = _height_case(
+        "{ v_kmh = 200, c = 0.4, h_m = 80, w_mps = -10 }", "80.0", 30.0
+    )
+    assert lowest >= 47.4
+    assert last_out < 20.0
+
+
+@pytest.mark.parametrize("change_kmh", [50.0, -50.0])
+def test_a_50_km_h_speed_change_ends_in_its_band_and_stays(change_kmh: float) -> None:
+    """Speed with its clock (D4-1 for speed, user 2026-12-05): 200 to 250 km/h and 250 to 200
+    on the toy end inside the held speed's 10 % (`deviation_frac`, the plan's) and stay there,
+    and are steady at the goal at 60 s (within 1 km/h)."""
+    start = 200.0 if change_kmh > 0 else 250.0
+    out = _run(
+        f"""
+local goal, last_out = nil, 0.0
+local r = T.run_case(L, S, P, {{ v_kmh = {start}, c = 0.4, h_m = 500 }}, function(st, p)
+    goal = p.V + {change_kmh} / 3.6
+    st.speed_goal_mps = goal
+    st.alt_goal_m = p.h
+    return st
+end, 60.0, function(p)
+    if math.abs(p.V - goal) > CFG.deviation_frac * goal then last_out = p.t end
+end)
+print(show(last_out), show((r.plant.V - goal) * 3.6), tostring(r.handback))
+"""
+    )
+    assert out[2] == "nil", out
+    last_out, end_off = _nums(out[:2])
+    assert last_out < 30.0
+    assert abs(end_off) < 1.0
+
+
+_GENERATOR_ROWS = """
+local v_t = 200 / 3.6
+local function tr(bank) return 9.81 * math.tan(math.rad(bank)) / v_t * 180 / math.pi end
+local j_turn = CFG.jerk_turn_mps3 / v_t * 180 / math.pi
+ROWS = {
+    height = { v_lo = -P.routine_descent_rate_mps, v_hi = P.routine_climb_rate_mps,
+        a_max = P.alt_accel_cap_mps2, j_max = CFG.jerk_height_mps3 },
+    speed = { v_lo = -P.speed_accel_cap_mps2, v_hi = P.speed_accel_cap_mps2,
+        a_max = CFG.jerk_speed_mps3, j_max = CFG.snap_speed_mps4 },
+    heading = { v_lo = -tr(20), v_hi = tr(20), a_max = P.heading_accel_cap_deg_s2, j_max = j_turn },
+    brk = { v_lo = -tr(40), v_hi = tr(40),
+        a_max = P.heading_accel_cap_deg_s2 * P.break_omega_heading / P.omega_heading, j_max = j_turn },
+}
+"""
+
+
+@pytest.mark.parametrize(
+    ("row", "change"),
+    [
+        ("height", 100.0),
+        ("height", -100.0),
+        ("height", 30.0),
+        ("speed", 100.0 / 3.6),
+        ("speed", -50.0 / 3.6),
+        ("heading", 30.0),
+        ("heading", 90.0),
+        ("brk", 30.0),
+        ("brk", 90.0),
+    ],
+)
+def test_z_the_generator_passes_no_goal_by_more_than_2_percent(
+    row: str, change: float
+) -> None:
+    """(z): the reference alone, rows as the law builds them at 200 km/h: no change passes its
+    goal by more than 2 % of the change, the reference's rate never passes its bound, and it
+    ends on the goal. The square-root line went to 104.3 deg on a 90 deg break and never settled
+    (`bench-stage1-remedies.md`, Part 2)."""
+    out = _run(
+        _GENERATOR_ROWS
+        + f"""
+local row, goal = ROWS["{row}"], {change}
+local ref = {{ x = 0.0, v = 0.0, a = 0.0 }}
+local dir = goal > 0 and 1 or -1
+local past, rate = -math.huge, 0.0
+for i = 1, 2000 do
+    ref = L.advance_reference(ref, goal - ref.x, 0.0, row, 0.038, 1.0, CFG.gen_end_share)
+    past = math.max(past, (ref.x - goal) * dir)
+    rate = math.max(rate, ref.v > 0 and ref.v / row.v_hi or -ref.v / -row.v_lo)
+end
+print(show(past / math.abs(goal)), show(rate), show(ref.x - goal))
+"""
+    )
+    past, rate, end_off = _nums(out)
+    assert past <= 0.02
+    assert rate <= 1.0 + 1e-9
+    assert abs(end_off) < 1e-3 * abs(change)
+
+
+@pytest.mark.parametrize(
+    "bad", ["a_max = 0.0", "j_max = 0.0", "j_max = NAN", "a_max = math.huge"]
+)
+def test_z_a_row_with_no_usable_bound_moves_nothing(bad: str) -> None:
+    """(z): a row whose `a_max` or `j_max` is zero or non-finite moves nothing: the reference
+    holds its value, rate and acceleration."""
+    out = _run(
+        f"""
+local row = {{ v_lo = -8.0, v_hi = 8.0, a_max = 1.0, j_max = 1.1 }}
+row.{bad}
+local ref = L.advance_reference({{ x = 3.0, v = 2.0, a = 0.5 }}, 50.0, 0.0, row, 0.038, 1.0, 2.0)
+print(show(ref.x), show(ref.v), show(ref.a))
+"""
+    )
+    assert _nums(out) == [3.0, 2.0, 0.5]
+
+
+def test_the_wait_factor_is_one_sided_and_continuous() -> None:
+    """D4-1: whole until the reference is 0.8 of its lead in front, stopped at the lead, a
+    straight line between; an aircraft in front (`ahead` negative) leaves the clock whole; a
+    non-finite `ahead` too."""
+    out = _run(
+        """
+for _, a in ipairs({ -10.0, 0.0, 4.0, 4.5, 5.0, 9.0, NAN, math.huge }) do
+    io.write(show(L.wait_factor(a, 5.0, CFG.lead_wait_from)), " ")
+end
+"""
+    )
+    assert _nums(out) == pytest.approx([1.0, 1.0, 1.0, 0.5, 0.0, 0.0, 1.0, 1.0])
+
+
+def _upset(axis: str, law: str = "L") -> list[float]:
+    """Each reference at rest on its goal, the aircraft past the goal and moving away from it,
+    ten law steps: the reference's value, rate and acceleration after them, and what is asked
+    (heading: the wanted turn rate, deg/s; speed: forward acceleration; height: upward
+    acceleration, m/s^2)."""
+    setups = {
+        # Nose 10 deg past the heading goal, turning on at 5 deg/s.
+        "heading": (
+            "st.heading_goal_deg = 10.0; st.ref_hdg = { x = 10.0, v = 0.0, a = 0.0 }",
+            "{ psi_deg = 20.0 + 5.0 * t, psi_dot_deg_s = 5.0, r_deg_s = 5.0 }",
+            "st.ref_hdg",
+            "st.dbg_psi_dot_star",
+        ),
+        # 18 km/h past the speed goal and still accelerating at 1 m/s^2.
+        "speed": (
+            "st.speed_goal_mps = 200 / 3.6; st.ref_spd = { x = 200 / 3.6, v = 0.0, a = 0.0 }",
+            "{ ias_mps = 200 / 3.6 + 5.0 + t, v_t_mps = 200 / 3.6 + 5.0 + t, a_f = 1.0 }",
+            "st.ref_spd",
+            "st.dbg_a_f",
+        ),
+        # Climbing at 5 m/s, 10 m above the height goal.
+        "height": (
+            "st.alt_goal_m = 500.0; st.ref_h = { x = 500.0, v = 0.0, a = 0.0 }",
+            "{ h_m = 510.0 + 5.0 * t, asl_m = 610.0 + 5.0 * t, w_mps = 5.0 }",
+            "st.ref_h",
+            "st.dbg_a_u",
+        ),
+    }
+    setup, meas, ref, asked = setups[axis]
+    out = _run(
+        f"""
+L = {law}
+local st = take()
+{setup}
+for i = 1, 10 do
+    local t = i * 0.038
+    st = L.update(st, 0.038, measured_at({meas}), LIMITS, P)
+end
+local t = 10 * 0.038
+local m = measured_at({meas})
+print(show({ref}.x), show({ref}.v), show({ref}.a), show({asked}), show(m.psi_deg), show(m.ias_mps),
+    show(P.k_heading_track), show(P.k_speed_error))
+"""
+    )
+    return _nums(out)
+
+
+def test_ab_a_heading_reference_on_its_goal_is_not_carried_past_it() -> None:
+    """(ab): with the reference at rest on its goal and the nose 10 deg past it at 5 deg/s, the
+    reference does not move (as flown it was carried 5 deg and took the 5 deg/s), and the
+    wanted turn rate is `k_heading_track` (0.3 /s) x the error, toward the goal."""
+    x, v, a, asked, psi, _ias, k_psi, _k_v = _upset("heading")
+    assert (x, v, a) == (10.0, 0.0, 0.0)
+    assert asked == pytest.approx(k_psi * (10.0 - psi), rel=1e-6)
+    assert asked < 0.0
+
+
+def test_ab_a_speed_reference_on_its_goal_is_not_carried_past_it() -> None:
+    """D4-1 for speed (user 2026-12-05; the plan's recorded case, now passing): the aircraft
+    18 km/h past its speed goal and still accelerating leaves the reference on the goal (the
+    old bound put it 3 m/s behind the aircraft and gave it the aircraft's acceleration), and the
+    wanted acceleration is the correction toward the goal alone."""
+    x, v, a, asked, _psi, ias, _k_psi, k_v = _upset("speed")
+    assert (x, v, a) == pytest.approx(
+        (200 / 3.6, 0.0, 0.0), abs=1e-8
+    )  # printed to 1e-9
+    assert asked == pytest.approx(k_v * (200 / 3.6 - ias), rel=1e-6)
+
+
+def test_ab_a_height_reference_on_its_goal_is_not_carried_past_it() -> None:
+    """D4-1 for height (user 2026-12-05; the plan's recorded case, now passing): climbing at
+    5 m/s past the goal leaves the reference on the goal (the old bound gave it the aircraft's
+    rate less 2 m/s), and what is asked is downward."""
+    x, v, a, asked, _psi, _ias, _k_psi, _k_v = _upset("height")
+    assert (x, v, a) == (500.0, 0.0, 0.0)
+    assert asked < 0.0
+
+
+@pytest.mark.parametrize(
+    ("setup", "meas", "ref", "asked", "expected"),
+    [
+        # Heading 6 deg in front of the nose and turning on at 5 deg/s.
+        (
+            "st.heading_goal_deg = 90.0; st.ref_hdg = { x = 16.0, v = 5.0, a = 0.5 }",
+            "{}",
+            "st.ref_hdg",
+            "st.dbg_psi_dot_star",
+            "P.k_heading_track * 6.0",
+        ),
+        # Speed 4 m/s in front of the aircraft and still accelerating at 1 m/s^2.
+        (
+            "st.speed_goal_mps = 250 / 3.6; st.ref_spd = { x = 200 / 3.6 + 4.0, v = 1.0, a = 0.2 }",
+            "{}",
+            "st.ref_spd",
+            "st.dbg_a_f",
+            "P.k_speed_error * 4.0",
+        ),
+        # The height rate 3 m/s in front of the aircraft's, rising at 0.5 m/s^2.
+        (
+            "st.alt_goal_m = 900.0; st.ref_h = { x = 500.0, v = 3.0, a = 0.5 }",
+            "{}",
+            "st.ref_h",
+            "st.dbg_a_u",
+            "P.k_vs_error * 3.0",
+        ),
+    ],
+    ids=["heading", "speed", "height"],
+)
+def test_a_reference_too_far_ahead_stops_its_clock_and_asks_only_the_correction(
+    setup: str, meas: str, ref: str, asked: str, expected: str
+) -> None:
+    """D4-1 (heading, and speed and height by the user's 2026-12-05 words): a reference more
+    than its lead in front of the aircraft, the way it is going, stops its clock (value, rate
+    and acceleration all kept) and its own rate of change is not asked: what is asked is the
+    correction alone."""
+    out = _run(
+        f"""
+local st = take()
+{setup}
+local before = {{ x = {ref}.x, v = {ref}.v, a = {ref}.a }}
+st = L.update(st, 0.038, measured_at({meas}), LIMITS, P)
+print(show({ref}.x - before.x), show({ref}.v - before.v), show({ref}.a - before.a), show({asked}),
+    show({expected}))
+"""
+    )
+    dx, dv, da, asked_v, expected_v = _nums(out)
+    assert (dx, dv, da) == (0.0, 0.0, 0.0)
+    assert asked_v == pytest.approx(expected_v, rel=1e-6)
+
+
+_NOSE = "{ rest = 2.0, t_beta = 1.3, k_c = 7.0, lag = 0.7 }"
+_SLOW_NOSE = "{ rest = 2.0, t_beta = 2.5, k_c = 15.0, lag = 1.5 }"
+
+
+def _turn(
+    v_kmh: int, turn: float, nose: str = _NOSE, extra: str = ""
+) -> dict[str, float | str | None]:
+    """A heading change on the toy with the nose (`bench/turns.lua` as an option of the toy;
+    sanity only), bank limit 40 deg as in the plan's bench, 60 s."""
+    out = _run(
+        f"""
+local limits = {{}}
+for k, v in pairs(LIMITS) do limits[k] = v end
+limits.max_turn_bank_deg = 40.0
+local nose = {nose}
+{extra}
+local goal, dir = nil, {turn} >= 0 and 1.0 or -1.0
+local past, last_out, step, prev, lo, hi, steer = -math.huge, 0.0, 0.0, nil, math.huge, -math.huge, 0.0
+local wrap = function(a) return (a + 180.0) % 360.0 - 180.0 end
+local r = T.run_case(L, S, P, {{ v_kmh = {v_kmh}, c = 0.3, h_m = 500.0, nose = nose, limits = limits }},
+    function(st, p)
+        goal = (st.heading_goal_deg + {turn}) % 360.0
+        st.heading_goal_deg = goal
+        st.alt_goal_m = p.h
+        return st
+    end, 60.0, function(p, st)
+        local en = wrap(p.nose.psi - goal) * dir
+        past = math.max(past, en)
+        if math.abs(en) > 2.0 then last_out = p.t end
+        if p.t > 45.0 then lo, hi = math.min(lo, en), math.max(hi, en) end
+        if prev ~= nil then step = math.max(step, math.abs(st.dbg_phi_star - prev)) end
+        prev = st.dbg_phi_star
+        steer = math.abs(wrap(st.dbg_psi_s - p.nose.psi))
+    end)
+print("past", show(past))
+print("last_out", show(last_out))
+print("step", show(step))
+print("swing", show(hi - lo))
+print("steer_end", show(steer))
+print("handback", tostring(r.handback))
+"""
+    )
+    pairs = dict(zip(out[0::2], out[1::2], strict=True))
+    return {k: (v if k == "handback" else _num(v)) for k, v in pairs.items()}
+
+
+_TURNS = [
+    (v, t) for v in (150, 200, 250) for t in (20.0, -20.0, 30.0, -30.0, 90.0, -90.0)
+]
+
+
+@pytest.mark.parametrize(("v_kmh", "turn"), _TURNS)
+def test_aa_a_heading_change_ends_on_the_nose(v_kmh: int, turn: float) -> None:
+    """(aa): 20, 30 and 90 deg at 150, 200 and 250 km/h, each way, on the toy with a nose:
+    the nose goes less than 5 deg past the goal and is inside 2 deg for good (the last 15 s of
+    60 s), with no swing larger than +-1 deg after 20 s; as flown a 90 deg change went 43 deg
+    past."""
+    res = _turn(v_kmh, turn)
+    assert res["handback"] == "nil", res
+    past, last_out, swing = res["past"], res["last_out"], res["swing"]
+    assert isinstance(past, float) and past < 5.0, res
+    assert isinstance(last_out, float) and last_out < 45.0, res
+    assert isinstance(swing, float) and swing < 2.0, res
+
+
+_STEP_XFAIL = pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Amendment 4 bench, (aa) does not pass at 150 km/h on a 90 deg change: the wanted bank "
+        "changes by 3.80 deg in one law step (the plan asks 3 deg; its own bench table reads 3.8 "
+        "deg there). The heading clock's `wait` falls from 0.95 to 0.80 in one step during the "
+        "roll-in, taking 1 deg/s out of the wanted turn rate. Goes to the user untuned."
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("v_kmh", "turn"),
+    [
+        pytest.param(v, t, marks=_STEP_XFAIL) if (v, abs(t)) == (150, 90.0) else (v, t)
+        for v, t in _TURNS
+    ],
+)
+def test_aa_the_wanted_bank_never_steps_more_than_3_deg(
+    v_kmh: int, turn: float
+) -> None:
+    """(aa): the wanted bank never changes by more than 3 deg in one law step (as flown, steps
+    of 20 to 30 deg)."""
+    res = _turn(v_kmh, turn)
+    step = res["step"]
+    assert isinstance(step, float) and step <= 3.0, res
+
+
+@pytest.mark.parametrize(
+    ("v_kmh", "turn"),
+    [
+        pytest.param(
+            200,
+            90.0,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason=(
+                    "Amendment 4 bench, (aa) on the slower nose does not pass its step bound at "
+                    "200 km/h on a 90 deg change: the wanted bank steps 7.06 deg in one law step "
+                    "(the plan asks 5 deg); the nose goes 6.7 deg past (under 8, as asked). "
+                    "Goes to the user untuned."
+                ),
+            ),
+        ),
+        (200, -90.0),
+        (250, 30.0),
+        (250, -30.0),
+    ],
+)
+def test_aa_on_the_slower_nose(v_kmh: int, turn: float) -> None:
+    """(aa): on the slower nose of 1.14's table (2.5 s, lag 1.5 s, 15 deg per 1.0), the two
+    cases of that table each way: the nose goes less than 8 deg past and the wanted bank steps
+    at most 5 deg."""
+    res = _turn(v_kmh, turn, nose=_SLOW_NOSE)
+    assert res["handback"] == "nil", res
+    past, step = res["past"], res["step"]
+    assert isinstance(past, float) and past < 8.0, res
+    assert isinstance(step, float) and step <= 5.0, res
+
+
+@pytest.mark.parametrize("mode", ["missing", "nan", "drop"])
+@pytest.mark.parametrize(("v_kmh", "turn"), [(150, 90.0), (200, -90.0), (250, 30.0)])
+def test_aa_without_a_sideslip_the_law_steers_the_nose(
+    mode: str, v_kmh: int, turn: float
+) -> None:
+    """(aa): with the sideslip missing, non-finite, or dropping out mid-turn (8 s in), the
+    steered heading ends on the nose's heading (the law steers the nose, as it flew), with no
+    hand-back, and the nose still ends inside 2 deg for good."""
+    extra = {
+        "missing": 'nose.beta_mode = "missing"',
+        "nan": 'nose.beta_mode = "nan"',
+        "drop": "nose.drop_at = 8.0",
+    }[mode]
+    res = _turn(v_kmh, turn, extra=extra)
+    assert res["handback"] == "nil", res
+    assert res["steer_end"] == 0.0, res
+    last_out = res["last_out"]
+    assert isinstance(last_out, float) and last_out < 45.0, res
+
+
+@pytest.mark.parametrize(("v_kmh", "turn"), _TURNS)
+def test_aa_a_sideslip_dropping_out_mid_turn_steps_nothing(
+    v_kmh: int, turn: float
+) -> None:
+    """(aa): the sideslip dropping out 8 s into the turn (the offset then 1.6 to 13.5 deg) adds
+    no step of the wanted bank above 3 deg from the drop on: the offset is held 0.5 s and then
+    fades at 2 deg/s."""
+    out = _run(
+        f"""
+local limits = {{}}
+for k, v in pairs(LIMITS) do limits[k] = v end
+limits.max_turn_bank_deg = 40.0
+local step, prev = 0.0, nil
+T.run_case(L, S, P, {{ v_kmh = {v_kmh}, c = 0.3, h_m = 500.0, limits = limits,
+    nose = {{ rest = 2.0, t_beta = 1.3, k_c = 7.0, lag = 0.7, drop_at = 8.0 }} }},
+    function(st, p)
+        st.heading_goal_deg = (st.heading_goal_deg + {turn}) % 360.0
+        st.alt_goal_m = p.h
+        return st
+    end, 30.0, function(p, st)
+        if prev ~= nil and p.t >= 8.0 then step = math.max(step, math.abs(st.dbg_phi_star - prev)) end
+        prev = st.dbg_phi_star
+    end)
+print(show(step))
+"""
+    )
+    assert _nums(out)[0] <= 3.0
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Amendment 4 bench, (aa) with the sideslip missing from the take (the law steering the "
+        "nose, D4-1 alone): the wanted bank steps up to 5.21 deg in one law step (150 km/h, 90 "
+        "deg; 3.1 to 5.2 deg in the 30 and 90 deg changes), against the plan's 3 deg. The "
+        "plan's own D4-1-alone column reads 2.0 to 5.0 deg. Goes to the user untuned."
+    ),
+)
+@pytest.mark.parametrize("mode", ["missing", "nan"])
+def test_aa_without_a_sideslip_the_wanted_bank_never_steps_more_than_3_deg(
+    mode: str,
+) -> None:
+    worst = 0.0
+    for v_kmh, turn in _TURNS:
+        res = _turn(v_kmh, turn, extra=f'nose.beta_mode = "{mode}"')
+        step = res["step"]
+        assert isinstance(step, float)
+        worst = max(worst, step)
+    assert worst <= 3.0
+
+
+# The steered heading (D4-2), unit by unit.
+
+
+@pytest.mark.parametrize(
+    ("beta", "rest", "ref_off"), [(2.0, 2.0, 0.0), (-1.0, -1.0, 0.0), (6.0, 3.0, 3.0)]
+)
+def test_a_take_starts_the_sideslip_at_rest_at_the_sideslip(
+    beta: float, rest: float, ref_off: float
+) -> None:
+    """Co-moving Fields (amendment 4): at a take the sideslip at rest is the sideslip within
+    +-3 deg, so with an ordinary sideslip the heading reference is the nose's heading (the take
+    moves nothing); beyond 3 deg the reference starts on the steered heading."""
+    out = _run(
+        f"""
+local st = take(measured_at({{ sideslip_deg = {beta}, sideslip_valid = true }}))
+print(show(st.beta_rest), show(st.ref_hdg.x - 10.0), tostring(st.beta_rejoin))
+"""
+    )
+    assert _nums(out[:2]) == pytest.approx([rest, ref_off])
+    assert out[2] == "false"
+
+
+def test_a_take_without_a_sideslip_steers_the_nose_and_a_reading_joins_gradually() -> (
+    None
+):
+    """With the sideslip missing at the take the sideslip at rest is zero and the steered
+    heading is the nose's; a good reading then joins at no more than 2 deg/s (no step)."""
+    out = _run(
+        """
+local st = take()
+print(show(st.beta_rest), show(st.beta_off), tostring(st.beta_rejoin))
+local m = measured_at({ sideslip_deg = 6.0, sideslip_valid = true })
+local worst, prev = 0.0, st.beta_off
+for i = 1, 120 do
+    st = L.update(st, 0.038, m, LIMITS, P)
+    worst = math.max(worst, math.abs(st.beta_off - prev))
+    prev = st.beta_off
+end
+print(show(worst), show(st.beta_off + st.beta_rest), tostring(st.beta_rejoin))
+"""
+    )
+    assert _nums(out[:2]) == [0.0, 0.0] and out[2] == "true"
+    worst, total = _nums(out[3:5])
+    assert worst <= 2.0 * 0.038 + 1e-9
+    assert total == pytest.approx(6.0)
+    assert out[5] == "false"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "sideslip_deg = NAN, sideslip_valid = true",
+        "sideslip_deg = math.huge, sideslip_valid = true",
+        "sideslip_deg = -math.huge, sideslip_valid = true",
+        "sideslip_valid = false",
+    ],
+)
+def test_a_lost_sideslip_is_held_then_faded_never_read_as_none(bad: str) -> None:
+    """D4-2, non-finite: a missing or non-finite sideslip keeps the last offset for 0.5 s, then
+    fades it to zero at 2 deg/s (the steered heading becomes the nose's without a step); the
+    sideslip at rest is not moved by it. Never read as "no sideslip"."""
+    out = _run(
+        f"""
+local good = measured_at({{ sideslip_deg = 8.0, sideslip_valid = true }})
+local st = take(good)
+local off0, rest0 = st.beta_off, st.beta_rest
+local held, worst, prev = nil, 0.0, off0
+for i = 1, 200 do
+    st = L.update(st, 0.038, measured_at({{ {bad} }}), LIMITS, P)
+    if i == 13 then held = st.beta_off end
+    worst = math.max(worst, math.abs(st.beta_off - prev))
+    prev = st.beta_off
+end
+print(show(off0), show(held), show(worst), show(st.beta_off), show(st.beta_rest - rest0))
+"""
+    )
+    off0, held, worst, final, rest_moved = _nums(out)
+    assert off0 == 5.0
+    assert held == 5.0  # 13 steps = 0.49 s: still held
+    assert worst <= 2.0 * 0.038 + 1e-9
+    assert final == 0.0
+    assert rest_moved == 0.0
+
+
+def test_the_sideslip_at_rest_follows_only_at_rest() -> None:
+    """D4-2: the sideslip at rest follows the sideslip with 5 s while the heading reference is
+    at rest and the wings level, inside +-3 deg; while the reference turns it holds."""
+    out = _run(
+        """
+local st = take(measured_at({ sideslip_deg = 1.0, sideslip_valid = true }))
+local m = measured_at({ sideslip_deg = 2.0, sideslip_valid = true })
+local rest = L.update(st, 0.038, m, LIMITS, P).beta_rest
+st.ref_hdg = { x = st.ref_hdg.x, v = 1.0, a = 0.0 }
+local turning = L.update(st, 0.038, m, LIMITS, P).beta_rest
+local s2 = take(measured_at({ sideslip_deg = 1.0, sideslip_valid = true }))
+local big = measured_at({ sideslip_deg = 9.0, sideslip_valid = true })
+for i = 1, 2000 do s2 = L.update(s2, 0.038, big, LIMITS, P) end
+print(show(rest), show(turning), show(s2.beta_rest))
+"""
+    )
+    rest, turning, bounded = _nums(out)
+    assert rest == pytest.approx(1.0 + (2.0 - 1.0) * 0.038 / 5.0)
+    assert turning == 1.0
+    assert bounded == 3.0
+
+
+def test_the_in_band_flag_reads_the_nose_not_the_steered_heading() -> None:
+    """D4-2 and U77: on heading means the nose. With the nose on its goal and a 10 deg
+    sideslip (the steered heading 7 deg off), the heading is in band."""
+    out = _run(
+        """
+local m = measured_at({ sideslip_deg = 10.0, sideslip_valid = true })
+local st = take(m)
+st.heading_goal_deg = 10.0
+st = L.update(st, 0.038, m, LIMITS, P)
+print(tostring(st.in_band_heading), show(st.dbg_psi_s))
+"""
+    )
+    assert out[0] == "true"
+    assert _num(out[1]) == pytest.approx(17.0)
+
+
+def test_the_one_law_reads_its_own_ball_pace_and_pedal_scale() -> None:
+    """D4-3: the one law's ball pace is its own `one_law.k_ball_pedal` (0.3 /s, today's value;
+    today's `k_ball_pedal` is left alone), and the expected pedal with a raise is scaled by
+    `rho_d_scale` (1.0)."""
+    out = _run(
+        """
+local m = measured_at({ ball = P.ball_centre + 0.5 })
+local function dd(cfg_over, top_over)
+    local p = with_cfg(cfg_over)
+    for k, v in pairs(top_over) do p[k] = v end
+    return L.update(take(m, p), 0.038, m, LIMITS, p).dbg_dd
+end
+print(show(CFG.k_ball_pedal), show(CFG.rho_d_scale), show(dd({}, {})), show(dd({ k_ball_pedal = 0.6 }, {})),
+    show(dd({}, { k_ball_pedal = 0.6 })))
+print(show(L.expected_pedal(0.01, nil, 250.0, with_cfg({ rho_d_scale = 1.5 }).one_law)))
+"""
+    )
+    k, scale, base, own, today = _nums(out[:5])
+    assert (k, scale) == (0.3, 1.0)
+    assert own == pytest.approx(2.0 * base)
+    assert today == base
+    assert _nums(out[5:])[0] == pytest.approx(-0.23 * 1.5 * 0.01)
+
+
+def test_the_trace_carries_the_references() -> None:
+    """D4-4: the trace line carries the heading reference and its rate, the steered heading,
+    the three clocks' `wait`, the sideslip at rest, the speed reference, and the height
+    reference and its rate."""
+    out = _run(
+        """
+local m = measured_at({ sideslip_deg = 1.5, sideslip_valid = true })
+local st = L.update(take(m), 0.038, m, LIMITS, P)
+print(L.trace_fields(st))
+"""
+    )
+    fields = dict(token.split("=", 1) for token in out)
+    for name in (
+        "ol_ref_hdg",
+        "ol_ref_hdg_v",
+        "ol_psi_s",
+        "ol_wait",
+        "ol_beta_rest",
+        "ol_ref_spd",
+        "ol_ref_h",
+        "ol_ref_h_v",
+        "ol_wait_spd",
+        "ol_wait_h",
+    ):
+        assert math.isfinite(float(fields[name])), (name, fields)
+    assert float(fields["ol_psi_s"]) == pytest.approx(10.0)
+    assert float(fields["ol_beta_rest"]) == pytest.approx(1.5)
+    assert float(fields["ol_wait"]) == 1.0
+
+
+# (ac), the flight-matched pitch case.
+
+_AC_SWING = """
+local function prof(kp)
+    local p = with_cfg({ k_rate_pitch = kp })
+    return p
+end
+-- The stick's swing over the last 10 s of a 25 s hold at 200 km/h after a 1 deg/s kick: half
+-- its peak to peak, and its frequency from crossings of its mean.
+function swing(kp, scale)
+    local xs = {}
+    local r = T.run_case(L, S, prof(kp), { v_kmh = 200, c = 0.4, h_m = 500, q_deg_s = 1.0,
+        true_scale = scale }, function(st, p) st.alt_goal_m = p.h; return st end, 25.0,
+        function(p, st, cmd) if p.t > 15.0 then xs[#xs + 1] = cmd.s end end)
+    if r.handback then return 99.0, 0.0 end
+    local lo, hi, mean = math.huge, -math.huge, 0.0
+    for _, x in ipairs(xs) do lo, hi, mean = math.min(lo, x), math.max(hi, x), mean + x end
+    mean = mean / #xs
+    local cross = 0
+    for i = 2, #xs do if (xs[i - 1] - mean) * (xs[i] - mean) < 0 then cross = cross + 1 end end
+    return (hi - lo) / 2, cross / 2 / 10.0
+end
+"""
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Amendment 4 bench, (ac) recorded: no toy setting of the stick's effect (0.9 to 3.0 of "
+        "the cell), transport delay (0.038 to 0.3 s) and actuator lag (0.05 to 0.2 s) makes 2.5 "
+        "/s swing at about 1.3 Hz, 4.0 /s more, and 1.5 /s quiet with the stick 1.3 times "
+        "stronger. Nearest, 2.0 x the cell on the measured path: 2.5 /s +-0.27 at 1.30 Hz, 4.0 "
+        "/s +-0.41, 1.5 /s at 2.6 x +-0.30 at 1.20 Hz. The flight's written steps put the stick "
+        "at 0.84 to 0.95 of the cell, 0.16 to 0.20 s to acceleration. Not tuned to pass."
+    ),
+)
+def test_ac_a_flight_matched_pitch_case() -> None:
+    """(ac): on the toy setting where 2.5 /s swings at about 1.3 Hz and 4.0 /s more (as the
+    aircraft did on 2026-12-05: +-0.05 at 1.33 Hz and +-0.25 at 1.13 Hz), 1.5 /s is quiet with
+    the stick's effect a further 1.3 times stronger."""
+    out = _run(
+        _AC_SWING
+        + """
+local a25, f25 = swing(2.5, 2.0)
+local a40 = swing(4.0, 2.0)
+local a15 = swing(1.5, 2.6)
+print(show(a25), show(f25), show(a40), show(a15))
+"""
+    )
+    a25, f25, a40, a15 = _nums(out)
+    assert a25 > 0.01 and 1.1 <= f25 <= 1.5 and a40 > a25
+    assert a15 < 0.005

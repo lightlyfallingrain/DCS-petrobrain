@@ -251,3 +251,72 @@ acks()
     assert lines[4] == "nil"
     assert lines[5:8] == ["0.200", "0.100", "0.000"]
     assert any("released: 1 holds handing back" in line for line in lines)
+
+
+def test_profile_one_law_keys_bounded_reset_and_stop(tmp_path: Path) -> None:
+    """BL-B154 in-flight values (testing aid): `one_law__NAME` sets `profile.one_law.NAME`, only
+    for a listed name and inside its bounds; `reset` and the mission's stop restore it."""
+    lines = _run(
+        tmp_path,
+        """
+flight_profile.ACTIVE.one_law = { k_rate_pitch = 1.5, stick_rate_max = 1.5, lift_cell = 6.5 }
+M.handle_profile_command('{"op":"debug_profile","key":"one_law__k_rate_pitch","value":2.0}', 3.0)
+acks()
+out(flight_profile.ACTIVE.one_law.k_rate_pitch)
+M.handle_profile_command('{"op":"debug_profile","key":"one_law__stick_rate_max","value":9.0}', 3.0)
+acks()
+M.handle_profile_command('{"op":"debug_profile","key":"one_law__k_rate_pitch","value":0.5}', 3.0)
+acks()
+M.handle_profile_command('{"op":"debug_profile","key":"one_law__lift_cell","value":6.0}', 3.0)
+acks()
+M.handle_profile_command('{"op":"debug_profile","key":"one_law__beta_rest_tau_s","value":4.0}', 3.0)
+acks()
+M.handle_profile_command('{"op":"debug_profile","reset":true}', 3.0)
+acks()
+out(flight_profile.ACTIVE.one_law.k_rate_pitch)
+M.handle_profile_command('{"op":"debug_profile","key":"one_law__k_rate_pitch","value":2.5}', 3.0)
+acks()
+M.on_stop()
+out(flight_profile.ACTIVE.one_law.k_rate_pitch)
+out(flight_profile.ACTIVE.one_law.lift_cell)
+""",
+        flag=True,
+    )
+    assert "profile set: one_law__k_rate_pitch 1.5 -> 2" in lines[0]
+    assert lines[1] in ("2", "2.0")
+    assert "one_law__stick_rate_max must be from 1 to 2" in lines[2]
+    assert "one_law__k_rate_pitch must be from 1 to 2.5" in lines[3]
+    assert "lift_cell is not a settable one-law setting" in lines[4]
+    # A listed name the profile does not carry is refused, not created.
+    assert "is not a number setting" in lines[5]
+    assert "1 keys restored" in lines[6]
+    assert lines[7] == "1.5"
+    assert "-> 2.5" in lines[8]
+    assert lines[9] == "1.5"
+    assert lines[10] == "6.5"
+
+
+def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
+    """Each in-flight one-law key exists in the shipped profile as a number, and the shipped
+    value sits inside the key's bounds (so `reset` returns to a value the aid would accept)."""
+    lua = _lua_executable()
+    if lua is None:
+        pytest.skip("no Lua interpreter on PATH")
+    text = (_PETROBRAIN_DIR / "debug_api.lua").read_text(encoding="utf-8")
+    block = re.search(r"local ONE_LAW_KEYS = \{(.*?)\n\}", text, re.DOTALL)
+    assert block is not None
+    keys = re.findall(r"(\w+) = \{ ([\d.]+), ([\d.]+) \}", block.group(1))
+    assert len(keys) == 10
+    script = f"""
+local P = dofile({str(_PETROBRAIN_DIR / "flight_profile.lua")!r}).PROFILES["Mi-24P"].one_law
+for _, name in ipairs({{ {", ".join(repr(k[0]) for k in keys)} }}) do
+    io.write(name, " ", tostring(P[name]), "\\n")
+end
+"""
+    result = subprocess.run(
+        [lua, "-e", script], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    shipped = dict(line.split() for line in result.stdout.splitlines())
+    for name, lo, hi in keys:
+        assert float(lo) <= float(shipped[name]) <= float(hi), (name, shipped[name])

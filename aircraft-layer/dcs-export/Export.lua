@@ -259,7 +259,14 @@ creating/deleting the flag file.
 -- have nothing drop its goal/take/release messages on the floor
 -- (unknown op, no-op), load-bearing for the same reason the prior bump
 -- was.
-local EXPORT_SCRIPT_VERSION = "2026-12-04"
+--
+-- `"2026-12-05"` (BL-B154 Stage 1 continuation, `plans/flight-law-one-law/
+-- plan.md` 1.14): the one law's module `flight_law_one.lua` (added in
+-- Stage 1 without a bump) and changes to it, `flight_profile.lua`,
+-- `flight_control.lua` (`read_measured` hands over the sideslip) and
+-- `debug_api.lua` (`one_law__NAME` keys). No wire field changes; bumped
+-- because this string is the whole deployment-staleness check (AC-B12 U1).
+local EXPORT_SCRIPT_VERSION = "2026-12-05"
 
 local MOD_DIR = lfs.writedir() .. "Scripts\\Petrobrain\\"
 

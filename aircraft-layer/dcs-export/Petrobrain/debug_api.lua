@@ -54,7 +54,9 @@ endpoints:
   `flight_profile.ACTIVE` (the law's gains, rates and limits) to a
   finite number, for experiments; `{"reset": true}` restores every
   changed key. Changed keys are restored at `LuaExportStop` too, so a
-  change never outlives the mission it was made in.
+  change never outlives the mission it was made in. A key `one_law__NAME`
+  sets `NAME` in the one law's own block (BL-B154): only the names in
+  `ONE_LAW_KEYS`, each inside its bounds.
 
 Every op answers on the collector feed as `{"dbg_ack": "<text>"}` so the
 caller can see whether it was taken and why not.
@@ -321,6 +323,34 @@ function M.pulse_state()
     return pulse.axis, pulse.offset
 end
 
+-- The one law's settings (`profile.one_law`, BL-B154 plan 1.14) that may be
+-- set in flight with a key `one_law__NAME`: only these, each inside the
+-- plan's own range for it (sane values; `plans/flight-law-one-law/plan.md`
+-- 1.6, 1.7, 1.12, 1.14). `k_ball_pedal`'s range is a first cut (the plan
+-- names none); the pedals' own 0.8 /s bound applies on top.
+local ONE_LAW_KEYS = {
+    k_rate_pitch = { 1.0, 2.5 },
+    k_rate = { 2.0, 6.0 },
+    stick_rate_max = { 1.0, 2.0 },
+    w_pitch = { 0.3, 1.5 },
+    w_roll = { 0.3, 1.5 },
+    gen_end_share = { 1.0, 4.0 },
+    lead_wait_from = { 0.5, 0.9 },
+    k_ball_pedal = { 0.1, 1.0 },
+    rho_d_scale = { 0.5, 2.0 },
+    beta_rest_tau_s = { 3.0, 10.0 },
+}
+
+-- The table and field a profile key names: `one_law__NAME` is
+-- `profile.one_law.NAME`, any other key the profile's own field.
+local function profile_slot(profile, key)
+    local sub = string.match(key, "^one_law__([%a_][%w_]*)$")
+    if sub ~= nil then
+        return profile.one_law, sub
+    end
+    return profile, key
+end
+
 local function restore_profile()
     local profile = flight_profile ~= nil and flight_profile.ACTIVE or nil
     if profile == nil then
@@ -329,7 +359,10 @@ local function restore_profile()
     end
     local n = 0
     for key, value in pairs(profile_saved) do
-        profile[key] = value
+        local tbl, field = profile_slot(profile, key)
+        if tbl ~= nil then
+            tbl[field] = value
+        end
         n = n + 1
     end
     profile_saved = {}
@@ -356,7 +389,20 @@ function M.handle_profile_command(data, t)
         ack("profile refused: key must be a plain name")
         return
     end
-    if type(profile[key]) ~= "number" then
+    local tbl, field = profile_slot(profile, key)
+    if tbl ~= profile then
+        local bounds = ONE_LAW_KEYS[field]
+        if tbl == nil or bounds == nil then
+            ack("profile refused: " .. key .. " is not a settable one-law setting")
+            return
+        end
+        if not finite(value) or value < bounds[1] or value > bounds[2] then
+            ack(string.format("profile refused: %s must be from %s to %s",
+                key, tostring(bounds[1]), tostring(bounds[2])))
+            return
+        end
+    end
+    if type(tbl[field]) ~= "number" then
         ack("profile refused: " .. key .. " is not a number setting of the active profile")
         return
     end
@@ -365,10 +411,10 @@ function M.handle_profile_command(data, t)
         return
     end
     if profile_saved[key] == nil then
-        profile_saved[key] = profile[key]
+        profile_saved[key] = tbl[field]
     end
-    local old = profile[key]
-    profile[key] = value
+    local old = tbl[field]
+    tbl[field] = value
     ack(string.format("profile set: %s %s -> %s at t=%.3f (original %s)",
         key, tostring(old), tostring(value), t or -1, tostring(profile_saved[key])))
 end

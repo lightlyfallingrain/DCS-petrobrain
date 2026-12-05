@@ -279,3 +279,35 @@ def test_the_report_runs_end_to_end(
     assert "frame rate 12" in out  # 4 frames per 1/30 s step, times rounded to 1 ms
     assert "pitch +0.050 | 3.00 | 200 | 1.00 |" in out
     assert "stick (ck_p):" in out
+
+
+def test_the_references_are_read_from_the_laws_own_trace() -> None:
+    """Plan 1.14, D4-4: the law's reference fields give how often each clock was slowed, the
+    steered heading's offset from the nose (across north), and the sideslip at rest; a trace
+    flown before them gives nothing."""
+    rows: list[tool.Record] = [
+        {
+            "t": i / 26.0,
+            "psi": 359.0,
+            "ol_psi_s": 1.0 if i < 2 else 359.0,
+            "ol_wait": 0.5 if i == 0 else 1.0,
+            "ol_wait_spd": 0.0 if i == 1 else 1.0,
+            "ol_wait_h": 1.0,
+            "ol_beta_rest": 1.5 if i else -0.5,
+        }
+        for i in range(4)
+    ]
+    lines = tool.reference_report(rows)
+    assert lines[0] == "references, from the law's own trace: 4 steps"
+    assert "heading clock slowed 25.00 % of steps, stopped 0.00 %" in lines
+    assert "speed clock slowed 25.00 % of steps, stopped 25.00 %" in lines
+    assert "height clock slowed 0.00 % of steps, stopped 0.00 %" in lines
+    assert any(line.endswith("largest 2.00 deg") for line in lines)
+    assert "sideslip at rest: -0.50 to +1.50 deg" in lines
+    assert tool.reference_report([{"t": 0.0, "psi": 10.0}]) == []
+
+
+def test_the_law_replay_hands_the_sideslip_over() -> None:
+    """The `--law` driver passes the trace's `aoss` to the law as its sideslip."""
+    assert "aoss" in tool._LAW_FIELDS
+    assert "sideslip_deg = r.aoss, sideslip_valid = r.aoss ~= nil" in tool._LAW_DRIVER

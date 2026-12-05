@@ -1218,10 +1218,16 @@ M.PROFILES["Mi-24P"] = {
         w_lift = 0.5,
 
         -- Wanted turning (1.6): attitude to wanted rate (/s) and rate to
-        -- wanted angular acceleration (/s). First cuts; ranges 0.5 to 2 and
-        -- 2 to 6.
+        -- wanted angular acceleration (/s), the second for roll only. First
+        -- cuts; ranges 0.5 to 2 and 2 to 6.
         k_att = 1.0,
         k_rate = 4.0,
+        -- Pitch's own rate gain, /s (1.14 (1)), measured in flight
+        -- 2026-12-05 at 200 km/h: 4.0 circled the stick +-0.25 at 1.1 Hz,
+        -- 2.5 +-0.05 at 1.3 Hz, 1.5 +-0.001 ("about still, acceptable").
+        -- Range 1.0 to 2.5; raised only in flight (the toy is more
+        -- forgiving than the aircraft).
+        k_rate_pitch = 1.5,
         -- The nose is never asked to move faster than this, deg/s (user,
         -- U68: "6 deg/s - OK"; range 4 to 10), and the asked rate changes by
         -- at most `nose_accel_max_deg_s2` (measured: his nose changes peaking
@@ -1261,12 +1267,40 @@ M.PROFILES["Mi-24P"] = {
         -- Sideways jerk of the turn reference, m/s^3: g x the bank rate
         -- (9.81 x 20 deg/s, 1.11); divided by the speed for the heading.
         jerk_turn_mps3 = 3.4,
-        -- How far a reference may run ahead of what is measured before it
-        -- waits (1.2): speed m/s, height rate m/s (existing
-        -- `w_ref_lead_max_mps`), heading deg. First cuts.
+        -- The generator brakes by its own stop distance (1.14 (1)); this is
+        -- the share of its own time `T_g` it keeps for the end (near the
+        -- goal the rate is the distance left / (share x T_g)). Flown
+        -- 2026-12-05; first cut, bench: 4 overshoots nothing and is slow, 2
+        -- goes 0.7 deg past a 90 deg break. Range 1 to 4.
+        gen_end_share = 2.0,
+        -- How far a reference may run ahead of the aircraft, the way it is
+        -- going, before its clock stops (1.2, 1.14 (3)): speed m/s, height
+        -- rate m/s (existing `w_ref_lead_max_mps`), heading deg (on the
+        -- steered heading). First cuts.
         lead_speed_mps = 3.0,
         lead_height_rate_mps = 2.0,
         lead_heading_deg = 5.0,
+        -- Every reference waits by slowing its own clock, never by taking
+        -- the aircraft's value or rate (1.14 (3), D4-1; speed and height too,
+        -- user 2026-12-05: "Everything really, should use look ahead
+        -- logic"): whole until it is this share of its lead in front, stopped
+        -- at the lead. One value for all three (1.14 sized it on heading
+        -- only). First cut, bench: a break's roll-in to 40 deg takes 3.46 s
+        -- at 200 km/h (5.09 s at 0.5). Range 0.5 to 0.9.
+        lead_wait_from = 0.8,
+        -- The steered heading (1.14 (3), D4-2): nose heading + sideslip -
+        -- sideslip at rest. The sideslip enters bounded to `beta_max_deg`
+        -- (the largest measured 10.2 deg); the sideslip at rest is bounded
+        -- to `beta_rest_max_deg` (measured +1.9 to +2.0 deg at 200 km/h,
+        -- -0.5 to 0 at 250) and follows the sideslip with
+        -- `beta_rest_tau_s` (first cut, range 3 to 10 s) only at rest. A
+        -- missing sideslip keeps the last offset `beta_hold_s`, then fades
+        -- it at `beta_fade_deg_s` (first cuts).
+        beta_max_deg = 15.0,
+        beta_rest_max_deg = 3.0,
+        beta_rest_tau_s = 5.0,
+        beta_hold_s = 0.5,
+        beta_fade_deg_s = 2.0,
         -- Pace of asked changes (1.2): clamp(left / left_pace, pace_min, 1),
         -- falling at most `pace_fall_per_s` and recovering at most
         -- `pace_recover_per_s`. First cuts; ranges 0.1 to 1, 0.4 to 0.8, 1
@@ -1335,6 +1369,16 @@ M.PROFILES["Mi-24P"] = {
         -- Right pedal per 1.0 of raise, by km/h (the pilot's own ratios).
         rho_d_table = { { 50.0, 0.37 }, { 100.0, 0.21 }, { 150.0, 0.28 },
             { 200.0, 0.24 }, { 250.0, 0.23 } },
+        -- Scale on that expected pedal (1.14 (3), D4-3; found in flight:
+        -- 1.13 measured the torque over the pedal's effect at 0.29 to 0.39
+        -- against the table's 0.23 to 0.28). Range 0.5 to 2.0; the pedal
+        -- is still at most `expect_share` of the collective's movement.
+        rho_d_scale = 1.0,
+        -- The pedals' pace toward a centred ball, /s per 1.0 of ball: the
+        -- one law's own copy of today's `k_ball_pedal` (same value), so a
+        -- change here leaves today's law alone (1.14 (3), D4-3; found in
+        -- flight).
+        k_ball_pedal = 0.3,
         -- Angle of attack in level flight, deg, by km/h (150 and up measured
         -- in both Stage 0 flights; it belongs to that load-out).
         alpha_level_table = { { 50.0, -5.0 }, { 100.0, -3.0 }, { 150.0, -0.7 },

@@ -61,6 +61,11 @@ This is a **live-process/networked service, not an offline batch pipeline** — 
   `derive_cause` passes those reasons through so body-layer speaks "You have controls!". While it flies, its own
   `ol_*` fields close the trace's law part. Bench: `tests/one_law_toy.lua` (toy plant, sanity only) and
   `tests/test_flight_law_one_lua.py`; `tools/replay_one_law.py --law` steps it one step ahead over a trace (luajit).
+  **Amendment 4** (plan 1.14): every reference waits by slowing its own clock and never takes the aircraft's value or
+  rate; the bank steers the nose heading plus the sideslip (`read_measured`'s `sideslip_deg`/`sideslip_valid`, from
+  `LoGetAngleOfSideSlip`) less the sideslip at rest, while the in-band flag and readback stay on the nose; the
+  references are in the trace (`ol_ref_*`, `ol_psi_s`, `ol_wait*`, `ol_beta_rest`). `debug_api.lua`'s `debug_profile`
+  takes `one_law__NAME` for a short bounded list (`ONE_LAW_KEYS`), set in flight with `flight_test.py law KEY VALUE`.
 
 ## Commands
 

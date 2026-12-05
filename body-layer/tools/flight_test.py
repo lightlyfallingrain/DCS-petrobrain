@@ -31,6 +31,10 @@ runs, a marker with metrics; axes in physical terms):
     spooldown [--eng 82] [--raise 0.4] [--ramp R]
     release                 hand every hold back to the law now (ramped)
     settle [--timeout S]
+    law KEY VALUE | law reset
+                            set one of the one law's in-flight values
+                            (BL-B154; `debug_api.lua` lists and bounds them),
+                            marked in events.jsonl; restored at mission stop
 
 Axes, physical terms (measured 2026-12-04 from block B's +-0.05 steps):
 pitch + = aft stick, nose up; roll + = right; pedals + = right yaw;
@@ -43,6 +47,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import subprocess
 import sys
 import threading
@@ -122,6 +127,22 @@ def latest() -> dict[str, Any]:
             "no trace rows: is the collector running with --debug-api and the flag file in place?"
         )
     row: dict[str, Any] = rows[-1]
+    return with_ias(row)
+
+
+def with_ias(row: dict[str, Any]) -> dict[str, Any]:
+    """`ias` (km/h) is today's law's own field, empty under the one law or with
+    no law flying; fall back to the measured `m_ias` (m/s) so the guard, the
+    settle check and the status line always see the speed. A non-finite
+    `m_ias` leaves `ias` empty (no speed), never a number."""
+    m_ias = row.get("m_ias")
+    if (
+        row.get("ias") is None
+        and isinstance(m_ias, (int, float))
+        and not isinstance(m_ias, bool)
+        and math.isfinite(m_ias)
+    ):
+        row["ias"] = float(m_ias) * 3.6
     return row
 
 
@@ -595,6 +616,23 @@ def cmd_spooldown(args: argparse.Namespace) -> None:
     )
 
 
+def cmd_law(args: argparse.Namespace) -> None:
+    """Set one of the one law's in-flight values (BL-B154; Export.lua's
+    `debug_api.lua` lists which, and bounds each), or `reset` them all, and
+    mark it in events.jsonl. The ack says what was set or why not."""
+    if args.key == "reset":
+        body: dict[str, Any] = {"reset": True}
+    else:
+        if args.value is None or not math.isfinite(args.value):
+            raise SystemExit("law KEY VALUE (a finite number), or: law reset")
+        body = {"key": f"one_law__{args.key}", "value": args.value}
+    print(_call(f"{_collector()}/debug/profile", body))
+    row = latest()
+    t = float(row.get("t", 0.0))
+    label = f"law {args.key} {'' if args.value is None else args.value}".strip()
+    event(label, "law", body, t, t, row, "set")
+
+
 def cmd_release(_: argparse.Namespace) -> None:
     print(_call(f"{_collector()}/debug/release", {}))
 
@@ -630,7 +668,10 @@ def cmd_events(_: argparse.Namespace) -> None:
         else []
     )
     trace = (
-        [json.loads(line) for line in (d / "trace.jsonl").read_text().splitlines()]
+        [
+            with_ias(json.loads(line))
+            for line in (d / "trace.jsonl").read_text().splitlines()
+        ]
         if (d / "trace.jsonl").is_file()
         else []
     )
@@ -690,6 +731,11 @@ def main() -> None:
             s.add_argument("--raise", dest="raise_", type=float, default=0.4)
             s.add_argument("--ramp", type=float, default=4.0)
     sub.add_parser("release")
+    s = sub.add_parser("law")
+    s.add_argument(
+        "key", help="one-law value (k_rate_pitch, lead_wait_from, ...) or 'reset'"
+    )
+    s.add_argument("value", type=float, nargs="?")
     args = p.parse_args()
     handlers = {
         "record": cmd_record,
@@ -703,6 +749,7 @@ def main() -> None:
         "move": cmd_move,
         "spooldown": cmd_spooldown,
         "release": cmd_release,
+        "law": cmd_law,
     }
     try:
         handlers[args.cmd](args)

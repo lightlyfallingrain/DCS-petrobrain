@@ -300,3 +300,243 @@ body-layer: only `ROADMAP/BL-B154.md` (docs) changed; no code.
 3. `fc_law_kind` in the schema, for U66's "unable" line (needs permission to extend an existing test).
 4. `EXPORT_SCRIPT_VERSION` and `WORKFLOW.md`'s module count, carried from Stage 0 (the file set grows by one more).
 5. U75 is still open (does not block).
+
+---
+
+## Stage 1 continuation (amendment 4)
+
+Video game add-on context: the law flies the simulated Mi-24P in DCS World for the player's AI copilot; nothing
+here controls real hardware.
+
+### Implementation Summary
+
+Built on `feature/bl-b154-one-law` from `cec38d39`, in the order of "Amendment 4, the order of Stage 1's
+continuation", plus one scope change from the user during the build (2026-12-05, verbatim, relayed by the main
+loop): *"Speed and height change slower, so it may be alright because of that. But it should still use the look
+ahead rather that follow behind logic. Everything really, should use look ahead logic, that's how a human is
+supposed to fly as well, anticipating what is going to happen and reacting early."* So **D4-1 is built for speed
+and height as well as heading**, and the old lead bound (`lead_bound_value`/`lead_bound_rate`) is gone.
+
+1. **(1) The three flown changes, committed.** `one_law.k_rate_pitch` 1.5 /s on the pitch line of `wanted_turning`
+   (roll keeps `k_rate` 4.0 /s). The floor's bound `a_lo = a_need − a_free × max(0, 1 − a_need / a_ref)`
+   (`M.floor_bound`; `a_free` = `a_u_d_down_max_g` × g = 2.94 m/s², `a_ref` = `alt_accel_cap_mps2` = 1.0 m/s², both
+   existing); "binds" is `a_lo > a_u*`, and after sharing `a_u*` is not let under `a_lo` while it binds. The
+   generator brakes by its own stop distance, `gen_end_share` 2.0, the only generator (no switch); the rows lost
+   `t_a`, and a row with `a_max` or `j_max` zero or non-finite moves nothing.
+2. **D4-1, every reference waits by slowing its own clock** (`M.wait_factor`, one-sided, `lead_wait_from` 0.8 for
+   all three: 1.14 sized it on heading only and names no per-axis value). What is "ahead":
+   - heading: the reference's value against the **steered** heading, the way its rate points, lead 5° (existing);
+   - speed: the reference's value against the IAS, the way its acceleration points, lead 3 m/s (existing);
+   - height: the reference's **rate** against the vertical speed, the way the rate points, lead 2 m/s (existing
+     `lead_height_rate_mps`; the height bound has always been on the rate, so the same quantity is kept). The
+     effect: a climb's reference waits for an aircraft that has not built its climb rate yet; at the level-off
+     (aircraft still climbing faster than the reference) it does not wait and decelerates on schedule.
+   Each reference's own rate of change is asked only as fast as its clock runs: `psi_dot* = v_ref × wait + k_psi
+   × (x_ref − psi_s)`; `a_f* = v_ref(speed) × wait + k_v × (x_ref − V)`; `a_u* = a_ref(height) × wait + k_w ×
+   (v_ref − w) + k_h × (x_ref − h)`. No value of a reference is set from a measurement after the take.
+3. **D4-2, the steered heading** (`step_steered`): `psi_s = psi + beta − beta_rest`, `beta` the sideslip from
+   `read_measured` (`LoGetAngleOfSideSlip`, deg, + speed vector right of the nose; checked on the values flight:
+   `aoss` equals `atan2(vgr, vgf)` within 0.42° on 11 rows sampled every 5000th), bounded to ±15°; `beta_rest` follows it with 5 s only with the
+   heading reference under 0.3 °/s and the bank under 5° (`limits.takeover_level_bank_deg`), bounded to ±3°. A
+   missing or non-finite sideslip keeps the last offset 0.5 s, then fades it to zero at 2 °/s; a good reading
+   joins again at 2 °/s. At a take `beta_rest` = the sideslip within ±3° and the heading reference starts at
+   `psi_s`. The goal, the in-band flag, the readback and yaw damping read the nose. The steered heading is
+   air-relative (nose + sideslip), never the ground track (U77).
+4. **D4-3:** `one_law.k_ball_pedal` 0.3 /s (the one law's own copy; today's law untouched) and `one_law.rho_d_scale`
+   1.0 on the expected pedal with a raise.
+5. **D4-4, trace:** `ol_ref_hdg` (deg), `ol_ref_hdg_v` (deg/s), `ol_psi_s` (deg), `ol_wait`, `ol_beta_rest` (deg),
+   `ol_ref_spd` (m/s), `ol_ref_h` (m, in its frame), `ol_ref_h_v` (m/s), and `ol_wait_spd`, `ol_wait_h` (the speed
+   and height clocks, added with the scope change).
+6. **The in-flight values aid**, ported from `test/bl-b154-flight-values` (`9a455e51`, `74247856`) without its
+   `gen_stop_distance` switch or its test edits: `debug_api.lua`'s `one_law__NAME` keys, ten names, each bounded to
+   the plan's range (`k_rate_pitch` 1.0–2.5 /s, `k_rate` 2–6 /s, `stick_rate_max` 1.0–2.0 /s, `w_pitch`/`w_roll`
+   0.3–1.5, `gen_end_share` 1–4, `lead_wait_from` 0.5–0.9, `k_ball_pedal` 0.1–1.0 /s (first cut: the plan names
+   no range; the pedals' 0.8 /s bound applies on top), `rho_d_scale` 0.5–2.0, `beta_rest_tau_s` 3–10 s);
+   `flight_test.py law KEY VALUE` / `law reset` with an events.jsonl marker; `with_ias` (status, guard, settle and
+   events read `m_ias` × 3.6 when `ias` is empty, and a non-finite `m_ias` stays empty: `math.isfinite`, which
+   the test branch's `isinstance` check did not have). The `debug-flight` skill names the command.
+7. **Replay tool:** the `--law` driver hands `aoss` over as the sideslip; a new "references" summary reads the
+   law's own reference fields from a trace that has them.
+8. **`EXPORT_SCRIPT_VERSION` / `EXPECTED_EXPORT_VERSION` → `2026-12-05`**: no wire field changes, but four
+   deployed modules changed and `flight_law_one.lua` was added in Stage 1 without a bump; the string is the whole
+   staleness check (AC-B12 U1). `WORKFLOW.md` names no module count, so nothing there changes.
+
+### Files Changed
+
+- `aircraft-layer/dcs-export/Petrobrain/flight_law_one.lua` — (1) to (5) above; `dbg_psi_dot_star` (the wanted
+  heading rate after sharing, for test (ab)).
+- `aircraft-layer/dcs-export/Petrobrain/flight_profile.lua` — `k_rate_pitch`, `gen_end_share`, `lead_wait_from`,
+  the five `beta_*` values, `rho_d_scale`, `k_ball_pedal`; lead and `k_rate` comments now say what they bound.
+- `aircraft-layer/dcs-export/Petrobrain/flight_control.lua` — `read_measured` returns `sideslip_deg` (nil when
+  non-finite) and `sideslip_valid`.
+- `aircraft-layer/dcs-export/Petrobrain/debug_api.lua` — `ONE_LAW_KEYS`, `profile_slot`, bounded set and restore.
+- `aircraft-layer/dcs-export/Export.lua`, `aircraft-layer/src/collector/server.py` — version `2026-12-05`.
+- `aircraft-layer/tests/one_law_toy.lua` — the optional nose (off by default; `bench/turns.lua`'s, as an option of
+  the toy, with `beta_mode` missing/nan and `drop_at`), and a per-case `limits`.
+- `aircraft-layer/tools/replay_one_law.py` — sideslip in the driver, `reference_report`.
+- `body-layer/tools/flight_test.py` — `law`, `with_ias`.
+- Tests: `aircraft-layer/tests/test_flight_law_one_lua.py`, `test_debug_api_lua.py`,
+  `test_replay_one_law_tool.py`; `body-layer/tests/test_flight_test_tool.py` (new).
+- `aircraft-layer/CLAUDE.md`, `body-layer/ROADMAP/BL-B154.md`, `.claude/skills/debug-flight/SKILL.md` — currency.
+
+### Tests
+
+**Re-based on 1.5 /s:** (o1) and (o5) at 1.6 (hold, climb) were strict xfails at 4.0 /s and are plain passes.
+(o5) at 0.7 in the climb, re-read at 1.5 /s as 1.14 asks: **0.550 °/s against 0.5 °/s over the last 5 s of 40 s,
+and that window is the level-off** (the floor's bound now ends the 300 m climb at about 35 s; before it the climb
+never ended). At 60 s the same case reads 0.00 °/s (0.001 to 0.004 °/s from 53 s on), so the climb case runs 60 s;
+the reason is in the test. **(t) now fails and is a strict xfail** (below). Existing test edits: the
+`advance_reference` calls in `test_a_reference_moves_as_an_s_and_a_new_goal_steps_nothing` pass `gen_end_share`
+(the signature gained it; assertions unchanged); the climb duration above; the three xfail decorators. **The plan's
+test list did not name (t)** (a missing entry, role step 1b).
+
+**New** (`test_flight_law_one_lua.py` unless named):
+- floor bound: −2.94 m/s² with no need, the need from 1.0 m/s² up, continuous.
+- (y): 100 m climb and descent at 200 km/h within 10 m and staying; a 5 m/s upward kick back within 10 m; a take at
+  80 m sinking 10 m/s: lowest 47.5 m (not under 47.4 m), back within 10 m before 20 s.
+- speed (scope change): 200 → 250 and 250 → 200 km/h end inside `deviation_frac` (10 %) and steady within
+  1 km/h at 60 s.
+- (z): height ±100 m and +30 m, speed +100 and −50 km/h, heading 30° and 90°, break 30° and 90° at 200 km/h: none
+  passes its goal by more than 2 %, no rate past its bound, ends on the goal; a row with `a_max` or `j_max` zero,
+  NaN or inf moves nothing.
+- `wait_factor`: one-sided, continuous, non-finite → 1.
+- (ab) heading, and the same case for speed and height (the plan's "recorded" case, now passing): a reference at
+  rest on its goal with the aircraft past it and moving away is not moved; heading asks `k_psi` × error toward the
+  goal, speed asks `k_v` × error, height asks downward.
+- a reference more than its lead ahead stops its clock and asks only the correction, per axis (three cases).
+- 0.65 s growth after a 5 °/s kick held (asserted); 0.40 s on the measured delay path recorded as handed back.
+- (aa) on the toy's nose: 18 turns (20°, 30°, 90° × 150, 200, 250 km/h × each way) end under 5° past and inside 2°
+  for good with no swing over ±1° after 20 s; wanted-bank steps ≤ 3° (two xfails, below); the slower nose (90° at
+  200, 30° at 250, each way): under 8° past, steps ≤ 5° (one xfail); sideslip missing / NaN / dropping out at 8 s:
+  the steered heading ends on the nose, nose inside 2° for good; the dropout adds no wanted-bank step over 3° (18
+  turns); with the sideslip missing from the take, the 3° step bound (one xfail, below).
+- steered heading units: the take (2°, −1°, 6° of sideslip), a missing sideslip at the take then a reading joining
+  at ≤ 2 °/s, a lost sideslip (NaN, ±inf, invalid) held 0.5 s then faded and never read as zero, `beta_rest` only
+  at rest and bounded, the in-band flag on the nose.
+- D4-3: the one law's own ball pace (today's `k_ball_pedal` changed does not move it), `rho_d_scale`.
+- D4-4: the ten new trace fields, finite, with the steered heading and sideslip at rest as set.
+- (ac): strict xfail, recorded (below).
+- `test_debug_api_lua.py`: `one_law__NAME` set, out-of-range refused (two names), an unlisted name refused, a listed
+  name the profile lacks refused, `reset` and `on_stop` restore; every listed name exists in the shipped profile
+  and its shipped value sits inside its bounds.
+- `test_replay_one_law_tool.py`: the references summary (across north); the driver hands `aoss` over.
+- `body-layer/tests/test_flight_test_tool.py`: `with_ias` falls back, keeps the law's own `ias`, leaves it empty for
+  NaN, ±inf, `True`, a string, None; `law` refuses a missing or non-finite value before sending anything.
+
+**Counterfactuals run** (scratch copies of the law, of `debug_api.lua` and of `flight_test.py`; the working file's
+`shasum` checked before and after, unchanged): the base law at `cec38d39` on the three (ab) drivers carries each
+reference (heading to the nose − 5° at 5 °/s; speed to the IAS − 3 m/s with the aircraft's 1 m/s²; height rate to
+w − 2 = 3 m/s): red for all three. Removing the wait scale from each wanted line, or the clock slowing for
+heading: red for that axis only. Sideslip non-finite read as 0: 4 red. No fade: 20 red. No hold: 4 red. In-band
+on the steered heading: red. Ball pace from today's constant: red. `beta_rest` following always: red. The old
+floor (`a_lo = a_need`): 4 red. `debug_api.lua` without the bounds / with any one-law name / restoring at top
+level: red each. `with_ias` without the finite check: 4 red (NaN, ±inf, `True`).
+
+### Bench numbers (toy, sanity only)
+
+Pitch, `bench/margins.lua` at 1.5 /s: true stick effect held 0.60 to 1.90 of the cell (neutral nose), 0.80 to 1.80
+(1.04 s growth); fastest growth held 0.55 s after a 1 °/s kick, 0.60 s after a 5 °/s kick (measured path), 0.35 s on
+the plan's 0.10 s delay; a 5 °/s kick on a neutral nose moves the nose 2.72° and is quiet after 5.85 s; roll-in to
+40° in 3.46 s at 200 km/h and 4.52 s at 150 km/h. All as 1.14 has them.
+
+(aa), nose past the goal / largest wanted-bank step per law step, bank limit 40° (the plan's bench):
+
+| km/h | 20° | 30° | 90° |
+|---|---|---|---|
+| 150 | 1.7° / 0.61° | 2.3° / 1.17° | 4.3° / **3.80°** |
+| 200 | 1.4° / 0.60° | 1.9° / 0.83° | 3.1° / 2.25° |
+| 250 | 1.4° / 0.72° | 1.9° / 0.99° | 2.6° / 1.04° |
+
+(the worse of the two directions; the 1.14 table's "D4-1 and D4-2" column reproduces within 0.1°: 3.1° / 2.3°, 1.9° / 0.8°,
+1.9° / 1.0°, 1.3° / 0.7°, 4.4° / 3.8°). Bank largest 40.0° to 41.2° against the 40° limit. Nose inside 2° for good
+from 7.4 s to 23.5 s after the command; height within −2.4 m to +2.0 m. **At the card's 30° bank limit (U76)** the
+90° changes read 3.1° / 1.44° (150 km/h), 2.4° / 0.85° (200), 2.0° / 0.85° (250): every step under 3°.
+
+Speed and height on their clocks (toy, 200 km/h unless named): a 100 m climb and descent go 0.16 m and 0.17 m past
+and are within 10 m from 16 s; a 5 m/s upward kick takes the aircraft 11.7 m above the goal, the reference stays on
+the goal (0.00 m), back within 10 m at 7.4 s; 200 → 250 km/h and 250 → 200 km/h go 2.35 and 2.41 km/h past, within
+5 km/h from 10.3 s; a +10 km/h kick: the reference stays on the goal; the sinking take at 80 m bottoms at 47.5 m and
+is within 10 m at 12.4 s.
+
+Generator alone (z), furthest past as a share of the change: height ±100 m 0.06 %, +30 m 0.19 %; speed +100 km/h
+0.11 %, −50 km/h 0.23 %; heading 30° 0.60 %, 90° 0.20 %; break 30° 1.57 %, 90° 0.72 %; within 2 % from 11.1 s
+(heading 30°) to 26.3 s (heading 90°).
+
+(g) Replay over the values flight (`docs/acceptance/logs-2026-12-05/b154-values/trace.jsonl`, one step ahead,
+55 618 steps): no hand-back; control left min 0.18, under 0.4 for 0.04 % of steps; collective bounded by the pace
+99.5 %, the rotor line 0.3 %, control left 0.2 %. The replay's written-step table for the 1.5 /s steps: stick
+effect 0.84 to 0.95 of the cell, 0.16 to 0.20 s from written step to acceleration.
+
+### What does not pass, for the user (untuned; each a strict xfail with these numbers)
+
+1. **(t), the stick for an asked 10° nose change at 1.5 /s:** 0.093 at most (the test asks 0.10 to 0.20, the
+   pilot's own range), fastest 0.21 /s, over 3.6 s; the nose still reaches 9.5° at 2.9 s (3.1 s at 4.0 /s). Passes
+   at 2.0 /s (0.106). The flown gain is gentler on the stick than the pilot here, not slower on the nose. Not in
+   1.14's list of re-based cases.
+2. **(aa) the wanted bank steps 3.80° in one step at 150 km/h on a 90° change** (asks 3°; the plan's own table reads
+   3.8° there). Mechanism, measured: the heading clock's `wait` falls from 0.95 to 0.80 in one 0.038 s step in the
+   roll-in, taking 1 °/s out of the wanted turn rate (the reference turning at 6.9 °/s). It is the 40° bench limit:
+   at the card's 30° it is 1.44°. The one-number remedy is `lead_wait_from` lower (a wider ramp, slower roll-in).
+3. **(aa) slower nose, 90° at 200 km/h: a 7.06° step** (asks 5°); the nose goes 6.7° past (under 8°, as asked).
+4. **(aa) with the sideslip missing from the take (the law steering the nose): steps up to 5.21°** (asks 3°; 3.11°
+   to 5.21° across the 30° and 90° changes). The plan's own D4-1-alone column reads 2.0° to 5.0°. The dropout
+   mid-turn (the fade) adds no step over 3°; it is steering on the late nose that steps, as the plan found.
+5. **(ac) no toy setting matches the flight.** Searched the stick's effect 0.9 to 3.0 of the cell, transport delay
+   0.038 to 0.3 s, actuator lag 0.05 to 0.2 s: wherever 2.5 /s swings at 1.1 to 1.5 Hz and 4.0 /s more, 1.5 /s with
+   the stick 1.3 times stronger swings too. Nearest (2.0 × the cell, the measured delay path): 2.5 /s ±0.27 at
+   1.30 Hz, 4.0 /s ±0.41 at 0.95 Hz, 1.5 /s at 2.6 × ±0.30 at 1.20 Hz. The aircraft swung ±0.05 at 1.33 Hz at
+   2.5 /s and ±0.25 at 1.13 Hz at 4.0 /s, and the written steps put its stick at 0.84 to 0.95 of the cell with the
+   toy's own delay. So the toy needs about twice the measured stick effect to swing at all, and then swings at
+   ±0.3 rather than ±0.05: the loop in the air has something the toy lacks (a pitch dynamic or a filter delay),
+   not a different gain. Recorded, not tuned.
+
+Items 2 to 4 are criteria the plan wrote beside bench numbers that already broke them; the code reproduces the
+plan's own figures.
+
+### Speed and height, and the plan's Risks row
+
+1.14 kept the old bound for speed and height "for now", with a recorded test, and Risks said that if the upset case
+carried either past its goal they take D4-1's form in the same build. On the base law it does (speed to 3 m/s
+behind the aircraft, past the goal; height rate set to 3 m/s upward past the goal), and the user's direction
+arrived during the build, so both take D4-1's form here and the recorded case is now a passing test.
+
+### Places in the law that follow behind (listed, not changed; the user's direction)
+
+Where the law acts on a measured value after the fact while a predicted one is available:
+
+1. **Pace** (1.2) is set from control left measured now, against the last step's wanted rates; it slows a change
+   once the stick is short, not before a change that will run it short.
+2. **The blade-stall line** (section 3) reads the present IAS; the speed reference's own plan says where the speed
+   is going.
+3. **Pedals in a turn** move only on the measured ball and on yaw the bank does not explain; the turn the heading
+   reference plans (and its 1.3 s × turn-rate sideslip, the toy's fit) has no expected pedal. This is D4-3's subject.
+4. **The expected stick** (1.7a) counts the collective's movement from the cockpit reading through the lag `x_c`,
+   though the law knows the collective it just commanded one step earlier.
+5. **The floor's need** (section 3) is the stop of the present sink at the present height; the height reference's
+   own plan and the ground ahead (Stage 4) are not in it.
+6. **The engine factor** reads the present engine RPM, not where the spool-up will have it by the time a raise
+   bites (1.12 measured the deepest droop after the factor let go).
+7. **The steered heading's `beta_rest`** follows the measured sideslip at rest (by design, a resting trim).
+Already looking ahead: the rotor RPM line (1 s ahead), control left's `t_stop`, the three references.
+
+### Constants (behaviour-affecting, outside body-layer: no loader)
+
+New in `one_law`, each with its source and range in `flight_profile.lua`: `k_rate_pitch`, `gen_end_share`,
+`lead_wait_from`, `beta_max_deg`, `beta_rest_max_deg`, `beta_rest_tau_s`, `beta_hold_s`, `beta_fade_deg_s`,
+`rho_d_scale`, `k_ball_pedal`. Each would want the X-T26 mechanism. **Couplings, not guarded:** `beta_rest_max_deg`
+≤ `beta_max_deg`; `lead_wait_from` < 1 (`wait_factor` returns 1 otherwise); `rho_d_scale` × the table's largest
+0.37 is clipped by `expect_share` 0.5 above a scale of 1.35, so the top of its range (2.0) is partly inert at 50 km/h
+and from 2.17 at 250 km/h; the debug aid's bounds duplicate the plan's ranges (not read from the profile; a test
+holds every shipped value inside them).
+
+### Pruned
+
+1 comment block in `flight_law_one.lua` (the lead bound's, with its code); `t_a` dropped from the generator's
+comment and rows.
+
+### Not done
+
+- The U66 "unable" line and `fc_law_kind` (dropped by the user); the SAU (stage 6a).
+- (ac) as a passing case (no toy setting; above).
+- The plan's "in wind it is not known whether the exported sideslip is against the air": unchanged; cards stay in
+  calm air.
