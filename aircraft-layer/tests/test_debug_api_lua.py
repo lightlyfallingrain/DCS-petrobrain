@@ -296,6 +296,51 @@ out(flight_profile.ACTIVE.one_law.lift_cell)
     assert lines[10] == "6.5"
 
 
+def test_card_3s_lift_term_can_be_switched_off_and_nothing_past_its_range(
+    tmp_path: Path,
+) -> None:
+    """BL-B154 amendment 6 (plan 1.16 (8), card 3 row 2): `one_law__lift_per_vs_scale` 0 is
+    accepted (the lift row's look-ahead off) and 1 puts it back; each of the three new keys is
+    refused outside its range (1.16 (4), D6-5) and when not finite."""
+    lines = _run(
+        tmp_path,
+        """
+flight_profile.ACTIVE.one_law = { lift_per_vs_scale = 1.0, lift_ahead_s = 0.4, lead_height_m = 5.0 }
+local function set(key, value)
+    M.handle_profile_command('{"op":"debug_profile","key":"one_law__' .. key .. '","value":'
+        .. value .. '}', 3.0)
+    acks()
+end
+set("lift_per_vs_scale", "0")
+out(flight_profile.ACTIVE.one_law.lift_per_vs_scale)
+set("lift_per_vs_scale", "1")
+out(flight_profile.ACTIVE.one_law.lift_per_vs_scale)
+set("lift_per_vs_scale", "2.1")
+set("lift_per_vs_scale", "-0.1")
+set("lift_ahead_s", "0.9")
+set("lead_height_m", "1.5")
+set("lead_height_m", "10.5")
+set("lead_height_m", "1e999")
+out(flight_profile.ACTIVE.one_law.lift_ahead_s)
+out(flight_profile.ACTIVE.one_law.lead_height_m)
+""",
+        flag=True,
+    )
+    assert "profile set: one_law__lift_per_vs_scale 1 -> 0" in lines[0].replace(
+        ".0", ""
+    )
+    assert lines[1] in ("0", "0.0")
+    assert lines[3] in ("1", "1.0")
+    assert "one_law__lift_per_vs_scale must be from 0 to 2" in lines[4]
+    assert "one_law__lift_per_vs_scale must be from 0 to 2" in lines[5]
+    assert "one_law__lift_ahead_s must be from 0 to 0.8" in lines[6]
+    assert "one_law__lead_height_m must be from 2 to 10" in lines[7]
+    assert "one_law__lead_height_m must be from 2 to 10" in lines[8]
+    assert "one_law__lead_height_m must be from 2 to 10" in lines[9]
+    assert lines[10] == "0.4"
+    assert lines[11] in ("5", "5.0")
+
+
 def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
     """Each in-flight one-law key exists in the shipped profile as a number, and the shipped
     value sits inside the key's bounds (so `reset` returns to a value the aid would accept)."""
@@ -306,9 +351,10 @@ def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
     block = re.search(r"local ONE_LAW_KEYS = \{(.*?)\n\}", text, re.DOTALL)
     assert block is not None
     keys = re.findall(r"(\w+) = \{ ([\d.]+), ([\d.]+) \}", block.group(1))
-    # 10 of amendment 4, and 5 of amendment 5 (plan 1.15 (4) D5-7 less `lift_wait_span_g`,
-    # D5-6 not built; and 1.15 (7)'s `speed_accel_cap_mps2`).
-    assert len(keys) == 15
+    # 10 of amendment 4, 5 of amendment 5 (plan 1.15 (4) D5-7 less `lift_wait_span_g`,
+    # D5-6 not built; and 1.15 (7)'s `speed_accel_cap_mps2`), and 3 of amendment 6 (1.16 (4),
+    # D6-5: `lead_height_m`, `lift_per_vs_scale`, `lift_ahead_s`).
+    assert len(keys) == 18
     script = f"""
 local P = dofile({str(_PETROBRAIN_DIR / "flight_profile.lua")!r}).PROFILES["Mi-24P"].one_law
 for _, name in ipairs({{ {", ".join(repr(k[0]) for k in keys)} }}) do

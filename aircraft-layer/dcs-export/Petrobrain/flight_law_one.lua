@@ -1,6 +1,6 @@
 --[[
 Petrobrain / flight_law_one -- BL-B154 Stage 1 (`plans/flight-law-one-law/
-plan.md`, section 1 as 1.13 to 1.15 amend it, sections 3 and 5): the one
+plan.md`, section 1 as 1.13 to 1.16 amend it, sections 3 and 5): the one
 flight law for mode 1. Video game add-on context: this flies the simulated
 Mi-24P in DCS World for the player's AI copilot; nothing here controls real
 hardware.
@@ -791,6 +791,25 @@ function M.turn_pedal(phi, v_t, ias_kmh, phi_dot_star, profile)
     return clamp(ped, -cfg.turn_ped_max, cfg.turn_ped_max)
 end
 
+-- How much more than the wanted upward acceleration the lift row asks, as a
+-- share of it (1.16 (4), D6-3): the vertical speed changes by the wanted
+-- acceleration x `lift_ahead_s` over the time the lift loop takes to answer,
+-- and each m/s of it costs `lift_per_vs_table` m/s^2 of lift (measured), so
+-- the row asks for that now rather than after the loss shows. What it adds,
+-- the wanted acceleration x this share, is zero in a held climb or descent.
+-- A missing or non-finite speed gives 0: the table is never read at a
+-- stand-in speed.
+function M.lift_ahead(ias_kmh, cfg)
+    if not finite(ias_kmh) then
+        return 0.0
+    end
+    local ahead = cfg.lift_per_vs_scale * interp(cfg.lift_per_vs_table, ias_kmh) * cfg.lift_ahead_s
+    if not finite(ahead) then
+        return 0.0
+    end
+    return clamp(ahead, 0.0, cfg.lift_ahead_max)
+end
+
 -- The hand-back (section 3, U71, U73): the one place this law stops. Returns
 -- the reason (nil: none) and the yaw-rate count, in seconds: it grows by the
 -- step's time while the yaw rate is beyond the threshold, returns to zero the
@@ -1107,10 +1126,9 @@ end
 
 -- The references (1.2) and goals for the step: speed, height (in the goal's
 -- frame, re-expressed when the frame changes), heading. Each waits by
--- slowing its own clock (D4-1): speed on its value, height on its rate (the
--- quantity its lead has always bounded, `lead_height_rate_mps`), heading on
--- the steered heading. Writes `nx`; returns the speed goal flown and the
--- three `wait` factors.
+-- slowing its own clock (D4-1) on its own value: speed, height (1.16 (4),
+-- D6-2), and the steered heading. Writes `nx`; returns the speed goal flown
+-- and the three `wait` factors.
 local function step_references(nx, inp, dt, limits, profile)
     local cfg = profile.one_law
     local g_s = schedule(inp.ias_kmh, profile)
@@ -1151,8 +1169,11 @@ local function step_references(nx, inp, dt, limits, profile)
     nx.height_goal_frame = goal_h
     nx.height_meas = h_meas
     local e_h = (goal_h or nx.ref_h.x) - nx.ref_h.x
-    wait.h = M.wait_factor(ahead_of(nx.ref_h.v, inp.w, nx.ref_h.v, e_h, false),
-        cfg.lead_height_rate_mps, wait_from)
+    -- On the height in the plan's own frame (D6-2): a clock on the climb
+    -- rate could stop for good, the plan's rate never closing on an aircraft
+    -- flying to a plan that no longer moves (1.16 (1)).
+    nx.dbg_gap_h = ahead_of(nx.ref_h.x, h_meas, nx.ref_h.v, e_h, false)
+    wait.h = M.wait_factor(nx.dbg_gap_h, cfg.lead_height_m, wait_from)
     nx.ref_h = M.advance_reference(nx.ref_h, e_h, 0.0, height_row(inp, limits, profile, g_s), dt,
         pace * wait.h, k_end)
     nx.h_ref = nx.ref_h.x
@@ -1412,20 +1433,25 @@ function M.update(state, dt, measured, limits, profile)
     else
         nx.miss.l = true
     end
+    nx.dbg_lift_ahead = M.lift_ahead(inp.ias_kmh, cfg)
     if g_lift ~= nil and inp.c ~= nil and inp.a_u ~= nil and nx.lim_reason ~= "rpm_missing" then
         controls[#controls + 1] = "c"
         base.c = inp.c
-        local floor_c = math.min(prev.c, profile.routine_collective_min)
-        lo.c = math.max(-1.0, floor_c, prev.c - nx.down_rate * dt_eff)
+        -- No fixed collective floor (1.16 (4), D6-1): the travel stop and the
+        -- pace; the descent is bounded by its goal (5). Today's law keeps
+        -- `routine_collective_min` (U71).
+        lo.c = math.max(-1.0, prev.c - nx.down_rate * dt_eff)
         hi.c = math.min(1.0, prev.c + nx.up_rate * dt_eff)
         if hi.c < lo.c then
             hi.c = lo.c
         end
         -- The lift row comes after the turning rows (rank 1 of "Sane values,
         -- always"): a tiny weight, so it is met only with what they leave.
+        -- It asks for the lift the vertical speed is about to take as well
+        -- (D6-3).
         rows[#rows + 1] = {
             g = { s = cfg.lift_from_stick_per_kmh * inp.ias_kmh, l = 0.0, c = g_lift },
-            e = cfg.w_lift * (a_u - inp.a_u),
+            e = cfg.w_lift * (a_u * (1.0 + nx.dbg_lift_ahead) - inp.a_u),
             w = 1e-4,
         }
     else
@@ -1482,7 +1508,8 @@ end
 -- clock's `wait`, the sideslip at rest (deg), the speed reference (m/s), the
 -- height reference's value (m, in its frame) and rate (m/s), and the speed
 -- and height clocks' `wait`; the turn's pedal (law domain, + right) and the
--- bank's lead (deg/s) (1.15 (4), D5-7).
+-- bank's lead (deg/s) (1.15 (4), D5-7); how far the height plan is in front
+-- of the aircraft (m) and the lift row's factor less 1 (1.16 (4), D6-5).
 function M.trace_fields(state)
     local function n(v)
         return finite(v) and string.format("%.4f", v) or "nil"
@@ -1502,7 +1529,7 @@ function M.trace_fields(state)
         .. "ol_exp_s=%s ol_exp_ov=%s ol_f=%s ol_dd=%s ol_xc=%s ol_hb_yaw=%s ol_hb=%s "
         .. "ol_ref_hdg=%s ol_ref_hdg_v=%s ol_psi_s=%s ol_wait=%s ol_beta_rest=%s "
         .. "ol_ref_spd=%s ol_ref_h=%s ol_ref_h_v=%s ol_wait_spd=%s ol_wait_h=%s "
-        .. "ol_turn_ped=%s ol_phi_lead=%s",
+        .. "ol_turn_ped=%s ol_phi_lead=%s ol_gap_h=%s ol_lift_ahead=%s",
         n(state.left), n(state.left_p), n(state.left_r), n(state.pace),
         tostring(state.lim_reason), n(state.up_rate),
         n(lines.left), n(lines.rpm), n(lines.stall),
@@ -1515,7 +1542,7 @@ function M.trace_fields(state)
         n(state.hb_yaw_s), tostring(state.handback_reason),
         n(r_hdg.x), n(r_hdg.v), n(state.dbg_psi_s), n(state.dbg_wait), n(state.beta_rest),
         n(r_spd.x), n(r_h.x), n(r_h.v), n(state.dbg_wait_spd), n(state.dbg_wait_h),
-        n(state.turn_ped), n(state.dbg_phi_lead))
+        n(state.turn_ped), n(state.dbg_phi_lead), n(state.dbg_gap_h), n(state.dbg_lift_ahead))
 end
 
 return M

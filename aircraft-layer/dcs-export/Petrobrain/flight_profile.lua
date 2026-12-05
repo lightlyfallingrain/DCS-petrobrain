@@ -1216,6 +1216,22 @@ M.PROFILES["Mi-24P"] = {
         w_pitch = 1.0,
         w_roll = 0.7,
         w_lift = 0.5,
+        -- The lift row asks, on top of the wanted upward acceleration, for
+        -- the lift the vertical speed is about to take (1.16 (4), D6-3):
+        -- the factor is 1 + min(scale x loss x `lift_ahead_s`,
+        -- `lift_ahead_max`), 1.2 at 200 km/h. The loss is m/s^2 of upward
+        -- acceleration per m/s of vertical speed, by km/h: 200 measured on
+        -- cards 1 and 2, 2026-12-05 (0.50, 0.50, 0.54; plan 1.16 (2)); 150,
+        -- 250 and 300 the same value, inferred. `lift_ahead_s` is the time
+        -- the lift loop takes to answer (bench, 1.16 (4): 0.2 s leaves 1.5 m
+        -- past, 0.4 s 0.3 m, 0.8 s over-delivers 1.13 to 1.17; range 0 to
+        -- 0.8 s). `lift_per_vs_scale` range 0 to 2; 0 is off and flies as
+        -- card 2 did. `lift_ahead_max` is a bound, fixed: the row never asks
+        -- more than 1.5 x the wanted acceleration.
+        lift_per_vs_table = { { 150.0, 0.50 }, { 200.0, 0.50 }, { 250.0, 0.50 }, { 300.0, 0.50 } },
+        lift_per_vs_scale = 1.0,
+        lift_ahead_s = 0.4,
+        lift_ahead_max = 0.5,
 
         -- Wanted turning (1.6): attitude to wanted rate (/s) and rate to
         -- wanted angular acceleration (/s), the second for roll only. First
@@ -1286,12 +1302,16 @@ M.PROFILES["Mi-24P"] = {
         -- goes 0.7 deg past a 90 deg break. Range 1 to 4.
         gen_end_share = 2.0,
         -- How far a reference may run ahead of the aircraft, the way it is
-        -- going, before its clock stops (1.2, 1.14 (3)): speed m/s, height
-        -- rate m/s (existing `w_ref_lead_max_mps`), heading deg (on the
-        -- steered heading). First cuts.
+        -- going, before its clock stops (1.2, 1.14 (3)): speed m/s, heading
+        -- deg (on the steered heading). First cuts.
         lead_speed_mps = 3.0,
-        lead_height_rate_mps = 2.0,
         lead_heading_deg = 5.0,
+        -- The same for height, m (1.16 (4), D6-2: on the height itself, not
+        -- the climb rate). First cut, bench: 3, 5 and 8 m arrive within 0.2 s
+        -- of each other; 5 m is clear of the 1.4 to 2.1 m an ordinary change
+        -- trails by, and is the user's +-10 % at the 50 m floor. Range 2 to
+        -- 10 m.
+        lead_height_m = 5.0,
         -- Every reference waits by slowing its own clock, never by taking
         -- the aircraft's value or rate (1.14 (3), D4-1; speed and height too,
         -- user 2026-12-05: "Everything really, should use look ahead

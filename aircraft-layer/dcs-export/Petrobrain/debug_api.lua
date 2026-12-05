@@ -329,7 +329,8 @@ end
 -- 1.6, 1.7, 1.12, 1.14, 1.15). `k_ball_pedal`'s range is a first cut (the
 -- plan names none); the pedals' own 0.8 /s bound applies on top.
 -- `turn_ped_scale` and `bank_lead_share` reach 0, which is off and flies as
--- card 1 did (1.15 (4)); `speed_accel_cap_mps2` tops out at today's 1.4.
+-- card 1 did (1.15 (4)); `speed_accel_cap_mps2` tops out at today's 1.4;
+-- `lift_per_vs_scale` 0 is off and flies as card 2 did (1.16 (4), D6-5).
 local ONE_LAW_KEYS = {
     k_rate_pitch = { 1.0, 2.5 },
     k_rate = { 2.0, 6.0 },
@@ -346,6 +347,9 @@ local ONE_LAW_KEYS = {
     bank_lead_share = { 0.0, 1.5 },
     beta_rest_ball = { 0.005, 0.05 },
     speed_accel_cap_mps2 = { 0.5, 1.4 },
+    lead_height_m = { 2.0, 10.0 },
+    lift_per_vs_scale = { 0.0, 2.0 },
+    lift_ahead_s = { 0.0, 0.8 },
 }
 
 -- The table and field a profile key names: `one_law__NAME` is

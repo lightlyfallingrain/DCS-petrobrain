@@ -55,6 +55,13 @@ What it is, and every choice in it (implementation-stage1.md lists them):
   of rotor RPM under the start's }. From 1.14 (2): at 250 km/h a collective
   0.72 higher gave about 0.1 g where the lift cell predicts 0.43 g, with the
   rotor from 95.4 % to 89.3 %, so (0.43 - 0.1) / 6.1 = 0.054 g per %.
+- Lift lost to the vertical speed (plan 1.16 (2), D6-4): `lift_per_vs` m/s^2
+  of upward acceleration per m/s of vertical speed, taken off the upward
+  acceleration. Fitted on card 2's two height changes and card 1's climb
+  (0.50, 0.50, 0.54 at 200 km/h, `bench/lift_per_vs_fit.py`): the rotor bites
+  less with the air coming at the disc from above. One number at every speed
+  and both ways; on by default at 0.5, so every bench case flies with it; 0 is
+  the toy before amendment 6.
 --]]
 
 local T = {}
@@ -90,7 +97,8 @@ T.YAW_FIT = {
 -- c (collective at the start), s, l, d (cockpit at the start), c_ref (the
 -- collective the raise's nose-up is counted from; default `c`), growth
 -- = { rate = 1/s, at_c = collective }, true_scale, delay_s, act_tau_s,
--- stick_accel, q_deg_s, cfg (the profile's `one_law`), law_dt, nose = {
+-- stick_accel, q_deg_s, cfg (the profile's `one_law`), law_dt, lift_per_vs
+-- (m/s^2 per m/s), nose = {
 -- rest, t_beta, k_c, lag, beta_mode, drop_at } (off when nil), limits (the
 -- case's limits; default `T.LIMITS`).
 function T.new(opts)
@@ -98,6 +106,7 @@ function T.new(opts)
     local p = {
         cfg = cfg,
         law_dt = opts.law_dt or 0.038,
+        lift_per_vs = opts.lift_per_vs or 0.5,
         V = (opts.v_kmh or 200.0) / 3.6,
         h = opts.h_m or 1000.0,
         w = opts.w_mps or 0.0,
@@ -268,7 +277,7 @@ function T.step(p, written)
             + cfg.roll_from_pedal_left * (de - p.ref.d) - 2.5 * (p.p - p_kin)
         local theta_dot = (p.q - psi_dot * costh * sinphi) / math.max(cosphi, 0.05)
         local phi_dot = p.p + psi_dot * sinth
-        local a_u = G * (n * cosphi * costh - 1.0)
+        local a_u = G * (n * cosphi * costh - 1.0) - p.lift_per_vs * p.w
         local theta_lvl = interp(cfg.alpha_level_table, p.V * 3.6)
         local a_f = G * (math.sin(theta_lvl * RAD) - n * sinth)
         p.q = p.q + q_dot * h

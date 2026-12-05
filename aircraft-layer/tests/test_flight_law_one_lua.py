@@ -1108,13 +1108,14 @@ def _wobble(true_scale: float, case: str) -> list[float]:
             "nil",
             20.0,
         ),
-        # 60 s, not 40: with the floor's bound of 1.14 (1) the 300 m climb now levels off at
-        # 35 to 50 s, and a window inside the level-off reads the asked nose change (0.55 deg/s
-        # at the 0.7 end), not a wobble. Before it the climb never ended.
+        # 90 s: with the toy's lift lost to the vertical speed (plan 1.16 (7), D6-4) the 300 m
+        # climb at 275 km/h from 0.62 runs on the collective's stop at 3.8 m/s and takes 82.9 s,
+        # and a window inside the climb or its level-off reads the asked nose change (0.72 deg/s
+        # at 60 s), not a wobble.
         "climb": (
             "{ v_kmh = 275, c = 0.62, true_scale = S }",
             "function(st, p) st.alt_goal_m = p.h + 300; return st end",
-            60.0,
+            90.0,
         ),
     }
     plant, goal, duration = plants[case]
@@ -1573,13 +1574,14 @@ def test_ab_a_height_reference_on_its_goal_is_not_carried_past_it() -> None:
             "st.dbg_a_f",
             "P.k_speed_error * 4.0",
         ),
-        # The height rate 3 m/s in front of the aircraft's, rising at 0.5 m/s^2.
+        # The height 6 m in front of the aircraft and climbing at 3 m/s (1.16 (4), D6-2: the
+        # height clock reads the height, as speed and heading read theirs).
         (
-            "st.alt_goal_m = 900.0; st.ref_h = { x = 500.0, v = 3.0, a = 0.5 }",
+            "st.alt_goal_m = 900.0; st.ref_h = { x = 506.0, v = 3.0, a = 0.5 }",
             "{}",
             "st.ref_h",
             "st.dbg_a_u",
-            "P.k_vs_error * 3.0",
+            "P.k_vs_error * 3.0 + P.k_alt_error * 6.0",
         ),
     ],
     ids=["heading", "speed", "height"],
@@ -1711,7 +1713,9 @@ def test_aa_the_wanted_bank_never_steps_more_than_3_deg(
                     "Amendment 4 bench, (aa) on the slower nose does not pass its step bound at "
                     "200 km/h on a 90 deg change: the wanted bank steps 7.06 deg in one law step "
                     "(the plan asks 5 deg); the nose goes 6.7 deg past (under 8, as asked). "
-                    "Goes to the user untuned."
+                    "Read again at amendment 6: 7.83 deg on amendment 5's law, 6.24 deg with "
+                    "the toy losing lift to its vertical speed (D6-4). Goes to the user "
+                    "untuned."
                 ),
             ),
         ),
@@ -1951,8 +1955,8 @@ print(show(L.expected_pedal(0.01, nil, 150.0, with_cfg({ rho_d_scale = 1.5 }).on
 
 def test_the_trace_carries_the_references() -> None:
     """D4-4: the trace line carries the heading reference and its rate, the steered heading,
-    the three clocks' `wait`, the sideslip at rest, the speed reference, and the height
-    reference and its rate."""
+    the three clocks' `wait`, the sideslip at rest, the speed reference, the height reference
+    and its rate; how far the height plan is in front, and the lift row's look-ahead."""
     out = _run(
         """
 local m = measured_at({ sideslip_deg = 1.5, sideslip_valid = true })
@@ -1974,11 +1978,17 @@ print(L.trace_fields(st))
         "ol_wait_h",
         "ol_turn_ped",
         "ol_phi_lead",
+        "ol_gap_h",
+        "ol_lift_ahead",
     ):
         assert math.isfinite(float(fields[name])), (name, fields)
     assert float(fields["ol_psi_s"]) == pytest.approx(10.0)
     assert float(fields["ol_beta_rest"]) == pytest.approx(1.5)
     assert float(fields["ol_wait"]) == 1.0
+    # Amendment 6 (1.16 (4), D6-5): on its goal the height plan is nowhere in front, and the
+    # lift row's factor less 1 is 0.2 at 200 km/h.
+    assert float(fields["ol_gap_h"]) == 0.0
+    assert float(fields["ol_lift_ahead"]) == pytest.approx(0.2)
 
 
 # (ac), the flight-matched pitch case.
@@ -2040,61 +2050,7 @@ print(show(a25), show(f25), show(a40), show(a15))
 # learnt only with the nose at rest, the lift row's delivery, the one law's own speed cap (U80)
 # ---------------------------------------------------------------------------------------------
 
-# (ag) The lift row's delivery (D5-5), read on the toy before anything else was changed.
-
-_DELIVERY = """
--- Achieved upward acceleration (the vertical speed's slope over 10 steps each side) fitted as
--- gain x the asked `ol_a_u` some steps earlier, the lag with the smallest residual (plan 1.15
--- (3), `bench/height_lag.py`; the replay tool's `delivery`).
-function delivery(change)
-    local ts, ws, asked = {}, {}, {}
-    local goal, past = nil, -math.huge
-    T.run_case(L, S, P, { v_kmh = 200, c = 0.4, h_m = 500 }, function(st, p)
-        goal = p.h + change
-        st.alt_goal_m = goal
-        return st
-    end, 50.0, function(p, st)
-        ts[#ts + 1], ws[#ws + 1], asked[#asked + 1] = p.t, p.w, st.dbg_a_u
-        past = math.max(past, (p.h - goal) * (change > 0 and 1 or -1))
-    end)
-    local n, acc = #ts, {}
-    for i = 1, n do
-        local a, b = math.max(1, i - 10), math.min(n, i + 10)
-        acc[i] = (ws[b] - ws[a]) / (ts[b] - ts[a])
-    end
-    local best = { math.huge, 0, 0 }
-    for lag = 0, 39 do
-        local sxy, sxx = 0.0, 0.0
-        for i = lag + 1, n do sxy = sxy + asked[i - lag] * acc[i]; sxx = sxx + asked[i - lag] ^ 2 end
-        local g, res = sxy / sxx, 0.0
-        for i = lag + 1, n do res = res + (acc[i] - g * asked[i - lag]) ^ 2 end
-        if res < best[1] then best = { res, lag, g } end
-    end
-    return best[3], best[2] * 0.038, past
-end
-"""
-
-
-@pytest.mark.parametrize("change_m", [27.0, 100.0])
-def test_ag_the_lift_row_delivers_what_it_asks_on_the_toy(change_m: float) -> None:
-    """(ag), D5-5: on a 27 m and a 100 m climb at 200 km/h the toy's achieved upward acceleration
-    is 0.95 to 1.05 of what the lift row asks (read before any change: 0.965 at 0.34 s and 0.985
-    at 0.38 s), and the 100 m climb ends at most 2 m past. Card 1 read 0.74 at 0.23 s on its
-    27 m climb; the toy's lift answers the collective directly, so the shortfall is not the law's
-    arithmetic (implementation-stage1.md, "Amendment 5 build")."""
-    out = _run(
-        _DELIVERY
-        + f"""
-local gain, lag, past = delivery({change_m})
-print(show(gain), show(lag), show(past))
-"""
-    )
-    gain, lag, past = _nums(out)
-    assert 0.95 <= gain <= 1.05, (gain, lag)
-    assert lag < 0.5
-    if change_m == 100.0:
-        assert past <= 2.0
-
+# (ag), the lift row's delivery on the toy (D5-5), is folded into (ak) (plan 1.16 (7)).
 
 # (ad) Turns on the toy's pedal-moved nose, fitted to card 1 (`T.YAW_FIT`).
 
@@ -2201,7 +2157,8 @@ def test_ad_a_heading_change_on_the_pedal_moved_nose(
                     "with the raise adds the rest through the toy's pedal-to-bank cross cell "
                     "(the expected pedal with the collective is added after the solve, so the "
                     "roll row does not see it). At the card's 30 deg every case is within "
-                    "0.90 deg. Goes to the user untuned."
+                    "0.90 deg. With the toy losing lift to its vertical speed (amendment 6, "
+                    "D6-4): 41.18 deg. Goes to the user untuned."
                 ),
             ),
         )
@@ -2536,3 +2493,514 @@ print(count)
 """
     )
     assert int(out[0]) >= 2
+
+
+# ---------------------------------------------------------------------------------------------
+# Amendment 6 (plan 1.16): no fixed collective floor in the one law, the height plan waits on
+# the height, the lift row asks for the lift the vertical speed is about to take, and the toy
+# loses that lift (0.5 m/s^2 per m/s by default)
+# ---------------------------------------------------------------------------------------------
+
+_HEIGHT6 = """
+-- The profile with some top-level and some `one_law` fields replaced.
+function with_both(top, cfg)
+    local p = with_cfg(cfg or {})
+    for k, v in pairs(top or {}) do p[k] = v end
+    return p
+end
+-- One height change of `change` m on the toy at 500 m, flown for `dur` s: the lift row's
+-- delivery (achieved upward acceleration, the vertical speed's slope over 10 steps each side,
+-- fitted as gain x the asked `ol_a_u` some steps earlier; the lag with the smallest residual,
+-- the replay tool's `delivery`), how far past the goal and back through it, the last time it
+-- was more than 2 m from the goal, the lowest height clock, the collective's range and fastest
+-- movement, the largest vertical speed either way, and any hand-back.
+function hchange(change, plant, profile, dur)
+    local ts, ws, asked = {}, {}, {}
+    local goal, past, back, t_out, wait_min = nil, -math.huge, 0.0, 0.0, 1.0
+    local dir = change > 0 and 1 or -1
+    local passed, c_lo, c_hi, w_hi, w_lo = false, math.huge, -math.huge, -math.huge, math.huge
+    plant.h_m = plant.h_m or 500
+    plant.v_kmh = plant.v_kmh or 200
+    plant.c = plant.c or 0.0
+    local r = T.run_case(L, S, profile or P, plant, function(st, p)
+        goal = p.h + change
+        st.alt_goal_m = goal
+        return st
+    end, dur or 60.0, function(p, st, cmd)
+        ts[#ts + 1], ws[#ws + 1], asked[#asked + 1] = p.t, p.w, st.dbg_a_u
+        local e = (p.h - goal) * dir
+        past = math.max(past, e)
+        passed = passed or e > 0
+        if passed then back = math.max(back, -e) end
+        if math.abs(e) > 2.0 then t_out = p.t end
+        wait_min = math.min(wait_min, st.dbg_wait_h or 1.0)
+        c_lo, c_hi = math.min(c_lo, cmd.c), math.max(c_hi, cmd.c)
+        w_hi, w_lo = math.max(w_hi, p.w), math.min(w_lo, p.w)
+    end)
+    local n, acc = #ts, {}
+    for i = 1, n do
+        local a, b = math.max(1, i - 10), math.min(n, i + 10)
+        acc[i] = (ws[b] - ws[a]) / (ts[b] - ts[a])
+    end
+    local best = { math.huge, 0, 0 }
+    for lag = 0, 39 do
+        local sxy, sxx = 0.0, 0.0
+        for i = lag + 1, n do sxy = sxy + asked[i - lag] * acc[i]; sxx = sxx + asked[i - lag] ^ 2 end
+        local g, res = sxy / sxx, 0.0
+        for i = lag + 1, n do res = res + (acc[i] - g * asked[i - lag]) ^ 2 end
+        if res < best[1] then best = { res, lag, g } end
+    end
+    io.write("gain=", show(best[3]), " lag=", show(best[2] * 0.038), " past=", show(past),
+        " back=", show(back), " t_in=", show(t_out), " wait_min=", show(wait_min),
+        " c_lo=", show(c_lo), " c_hi=", show(c_hi), " c_rate=", show(r.max_c_rate),
+        " w_hi=", show(w_hi), " w_lo=", show(w_lo), " handback=", tostring(r.handback), "\\n")
+end
+"""
+
+
+def _height6(calls: str) -> list[dict[str, str]]:
+    """Runs `_HEIGHT6` and then `calls`; one dict per `hchange(...)` called."""
+    out = _run(_HEIGHT6 + calls)
+    rows: list[dict[str, str]] = []
+    for token in out:
+        key, value = token.split("=", 1)
+        if key == "gain":
+            rows.append({})
+        rows[-1][key] = value
+    return rows
+
+
+def _f(row: dict[str, str], key: str) -> float:
+    value = _num(row[key])
+    assert value is not None, (key, row)
+    return value
+
+
+# (aj) The counterfactual: without the lift row's look-ahead, the toy that loses lift to its
+# vertical speed falls short and goes past as the aircraft did on card 2.
+
+
+def test_aj_without_the_look_ahead_a_toy_that_loses_lift_falls_short_as_card_2_did() -> (
+    None
+):
+    """(aj): on the toy losing 0.5 m/s^2 per m/s of vertical speed, with `lift_per_vs_scale` 0,
+    a 100 m climb at 200 km/h from the flown level collective (0.0) delivers under 0.85 of what
+    the lift row asks and goes more than 2.5 m past (bench 0.81, 3.00 m; flown 0.78, 3.66 m).
+    With the toy's loss at 0, the same law delivers 0.95 to 1.05 (what (ag) asserted)."""
+    lossy, plain = _height6(
+        """
+local off = with_cfg({ lift_per_vs_scale = 0.0 })
+hchange(100, { lift_per_vs = 0.5 }, off)
+hchange(100, { lift_per_vs = 0.0 }, off)
+"""
+    )
+    assert _f(lossy, "gain") < 0.85, lossy
+    assert _f(lossy, "past") > 2.5, lossy
+    assert 0.95 <= _f(plain, "gain") <= 1.05, plain
+    assert lossy["handback"] == plain["handback"] == "nil"
+
+
+# (ak) Height changes with the look-ahead, at three speeds; (ag) is folded in (the 27 m and
+# 100 m climbs at 200 km/h, now from the flown level collective).
+
+_AK_START_C = {150: 0.0, 200: 0.0, 250: 0.3}
+
+
+@pytest.mark.parametrize("v_kmh", [150, 200, 250])
+def test_ak_height_changes_stop_on_their_height_with_the_look_ahead(v_kmh: int) -> None:
+    """(ak), D6-3: 27 m and 100 m, up and down, on the toy losing 0.5 m/s^2 per m/s: achieved
+    over asked 0.90 to 1.10 and at most 0.5 s later; at most 1 m past; back through by at most
+    0.5 m; 100 m inside 2 m for good in at most 22 s (U81); the height clock 1.00 throughout;
+    the collective never faster than 0.4 /s. The start collective is 0.0 at 150 and 200 km/h
+    (flown, 200 km/h) and 0.3 at 250 km/h (the plan's bench; a guess, 1.16 (4))."""
+    rows = _height6(
+        "\n".join(
+            f"hchange({ch}, {{ v_kmh = {v_kmh}, c = {_AK_START_C[v_kmh]} }})"
+            for ch in (27, -27, 100, -100)
+        )
+    )
+    for change, row in zip((27, -27, 100, -100), rows, strict=True):
+        assert row["handback"] == "nil", (change, row)
+        assert 0.90 <= _f(row, "gain") <= 1.10, (change, row)
+        assert _f(row, "lag") < 0.5, (change, row)
+        assert _f(row, "past") <= 1.0, (change, row)
+        assert _f(row, "back") <= 0.5, (change, row)
+        assert _f(row, "wait_min") == 1.0, (change, row)
+        assert _f(row, "c_rate") <= 0.4 + 1e-9, (change, row)
+        if abs(change) == 100:
+            assert _f(row, "t_in") <= 22.0, (change, row)
+
+
+@pytest.mark.parametrize("loss", [0.3, 0.7])
+@pytest.mark.parametrize("v_kmh", [150, 200, 250])
+def test_ak_with_the_toys_loss_wrong_both_ways_at_most_2_m_past(
+    v_kmh: int, loss: float
+) -> None:
+    """(ak): the lift row's table says 0.5 m/s^2 per m/s; with the toy losing 0.3 or 0.7, the
+    same changes go at most 2 m past (bench, 1.16 (4): 0.05 to 1.23 m)."""
+    rows = _height6(
+        "\n".join(
+            f"hchange({ch}, {{ v_kmh = {v_kmh}, c = {_AK_START_C[v_kmh]},"
+            f" lift_per_vs = {loss} }})"
+            for ch in (27, -27, 100, -100)
+        )
+    )
+    for change, row in zip((27, -27, 100, -100), rows, strict=True):
+        assert row["handback"] == "nil", (change, row)
+        assert _f(row, "past") <= 2.0, (change, row)
+
+
+# (al) A plan the collective cannot keep waits, and still arrives.
+
+_AL_HELD = """
+local function held_rate(loss)
+    local held = 0.0
+    T.run_case(L, S, P, { v_kmh = 200, c = 0.55, h_m = 500, lift_per_vs = loss }, function(st, p)
+        st.alt_goal_m = p.h + 100
+        return st
+    end, 90.0, function(p) held = math.max(held, p.w) end)
+    return held
+end
+"""
+
+
+@pytest.mark.parametrize("loss", [0.5, 0.7])
+def test_al_a_climb_the_collective_cannot_give_waits_and_still_arrives(
+    loss: float,
+) -> None:
+    """(al), D6-2, U81: 100 m up at 200 km/h from a collective of 0.55, so the stop gives less
+    than the plan's 8 m/s (bench 4.95 and 3.57 m/s): at most 1 m past; the height clock never
+    under 0.3 (bench 0.60, 0.42); inside 2 m for good no more than 3 s after the same change
+    with `routine_climb_rate_mps` set to the rate held (bench 2.4 s and 2.2 s)."""
+    waited, drawn = _height6(
+        _AL_HELD
+        + f"""
+hchange(100, {{ c = 0.55, lift_per_vs = {loss} }}, P, 90.0)
+hchange(100, {{ c = 0.55, lift_per_vs = {loss} }},
+    with_both({{ routine_climb_rate_mps = held_rate({loss}) }}), 90.0)
+"""
+    )
+    assert waited["handback"] == drawn["handback"] == "nil"
+    assert _f(waited, "past") <= 1.0, waited
+    assert _f(waited, "wait_min") >= 0.3, waited
+    assert _f(waited, "wait_min") < 0.9, waited  # it did wait: the stop bound the climb
+    assert _f(waited, "t_in") <= _f(drawn, "t_in") + 3.0, (waited, drawn)
+
+
+def test_al_a_plan_standing_5_m_in_front_runs_again_once_the_aircraft_closes() -> None:
+    """(al), the fault of 1.16 (1): a height plan 5 m in front of a level aircraft, climbing at
+    3 m/s, stands still; with the aircraft 0.5 m higher (the gap 4.5 m) it runs again at half its
+    clock. (A clock on the climb rate never ran again: the plan's 3 m/s stays 3 m/s ahead of a
+    level aircraft, whatever the gap.)"""
+    out = _run(
+        """
+local function step(h)
+    local st = take()
+    st.alt_goal_m = 900.0
+    st.ref_h = { x = 505.0, v = 3.0, a = 0.0 }
+    st = L.update(st, 0.038, measured_at({ h_m = h, asl_m = h + 100.0, w_mps = 0.0 }), LIMITS, P)
+    return st.dbg_wait_h, st.ref_h.x - 505.0
+end
+local w0, dx0 = step(500.0)
+local w1, dx1 = step(500.5)
+print(show(w0), show(dx0), show(w1), show(dx1))
+"""
+    )
+    w0, dx0, w1, dx1 = _nums(out)
+    assert w0 == 0.0 and dx0 == 0.0
+    assert w1 == pytest.approx(0.5)
+    assert dx1 > 0.0
+
+
+# (am) The floor gone (D6-1).
+
+
+@pytest.mark.parametrize(
+    ("call", "sink_max"),
+    [
+        ("hchange(-100, {}, P, 60.0)", 8.5),
+        ("hchange(-300, {}, P, 70.0)", 8.5),
+        # "Down 100 m" given in a climb of 8 m/s (sortie 12's reversal).
+        ("hchange(-100, { w_mps = 8.0 }, P, 60.0)", 8.5),
+        # A take sinking 12 m/s, told to hold: the take's own sink, arrested.
+        ("hchange(0.001, { w_mps = -12.0 }, P, 40.0)", 12.0 + 1e-6),
+    ],
+    ids=["down-100", "down-300", "down-from-a-climb", "take-sinking-12"],
+)
+def test_am_with_no_floor_a_descent_is_bounded_by_its_goal(
+    call: str, sink_max: float
+) -> None:
+    """(am), D6-1: at 200 km/h on the toy (0.5 m/s^2 per m/s), the collective never under -0.85,
+    never faster than 0.4 /s, the sink never over 8.5 m/s (bench: -0.70, 0.34 /s, 8.09 m/s; from
+    a climb -0.66, 7.7 m/s); a take sinking 12 m/s holds without a hand-back. Each ends inside
+    2 m of its goal."""
+    (row,) = _height6(call)
+    assert row["handback"] == "nil", row
+    assert _f(row, "c_lo") >= -0.85, row
+    assert _f(row, "c_rate") <= 0.4 + 1e-9, row
+    assert -_f(row, "w_lo") <= sink_max, row
+    assert _f(row, "t_in") < 50.0, row
+
+
+def test_am_the_one_law_does_not_read_routine_collective_min() -> None:
+    """(am): `routine_collective_min` set to -0.2 changes no write of the one law, step for step,
+    over a 100 m descent at 200 km/h whose collective goes below -0.2 (so a floor read anywhere
+    would have bound). The shipped value stays -0.5 for today's law (U71), whose pinned digest is
+    `test_flight_control_one_law_seam.py`'s."""
+    out = _run(
+        """
+local function fly(profile)
+    local cmds, lo = {}, math.huge
+    T.run_case(L, S, profile, { v_kmh = 200, c = 0.0, h_m = 500 }, function(st, p)
+        st.alt_goal_m = p.h - 100
+        return st
+    end, 40.0, function(p, st, cmd) cmds[#cmds + 1] = cmd; lo = math.min(lo, cmd.c) end)
+    return cmds, lo
+end
+local base, lo = fly(P)
+local high = {}
+for k, v in pairs(P) do high[k] = v end
+high.routine_collective_min = -0.2
+local other = fly(high)
+local diff = 0.0
+for i = 1, #base do
+    for _, ax in ipairs({ "s", "l", "c", "d" }) do
+        diff = math.max(diff, math.abs(base[i][ax] - other[i][ax]))
+    end
+end
+print(#base, show(diff), show(lo), show(P.routine_collective_min))
+"""
+    )
+    steps, diff, lowest, shipped = int(out[0]), _num(out[1]), _num(out[2]), _num(out[3])
+    assert steps > 1000
+    assert diff == 0.0
+    assert lowest is not None and lowest < -0.2
+    assert shipped == -0.5
+
+
+# (an) The height clock by itself (D6-2).
+
+
+def test_an_the_height_clock_reads_the_height() -> None:
+    """(an): with the plan climbing at 3 m/s, the clock is 1 with the plan 4 m in front of the
+    aircraft, 0.5 at 4.5 m, 0 at 5 m, and 1 with the aircraft 3 m in front of the plan."""
+    out = _run(
+        """
+for _, x in ipairs({ 504.0, 504.5, 505.0, 497.0 }) do
+    local st = take()
+    st.alt_goal_m = 900.0
+    st.ref_h = { x = x, v = 3.0, a = 0.0 }
+    st = L.update(st, 0.038, measured_at(), LIMITS, P)
+    io.write(show(st.dbg_wait_h), " ", show(st.dbg_gap_h), " ")
+end
+"""
+    )
+    w4, g4, w45, g45, w5, g5, w_in_front, g_in_front = _nums(out)
+    assert (w4, w45, w5, w_in_front) == pytest.approx((1.0, 0.5, 0.0, 1.0))
+    assert (g4, g45, g5, g_in_front) == pytest.approx((4.0, 4.5, 5.0, -3.0))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "{ h_m = NAN }",
+        "{ h_m = math.huge }",
+        "{ h_m = -math.huge }",
+        "{ h_valid = false }",
+    ],
+)
+def test_an_a_missing_height_leaves_the_clock_whole_and_drops_the_height_term(
+    bad: str,
+) -> None:
+    """(an): with the height missing, NaN or infinite the height clock is 1 (nothing to wait
+    for) and the wanted upward acceleration has no height term: the height is never read as on
+    the plan through a stand-in. The plan is 10 m in front."""
+    out = _run(
+        f"""
+local st = take()
+st.alt_goal_m = 900.0
+st.ref_h = {{ x = 510.0, v = 3.0, a = 0.0 }}
+st = L.update(st, 0.038, measured_at({bad}), LIMITS, P)
+-- The plan's own acceleration (it moved this step) and the correction on the rate; no height.
+print(show(st.dbg_wait_h), show(st.dbg_gap_h), show(st.dbg_a_u), show(st.ref_h.a + P.k_vs_error * st.ref_h.v))
+"""
+    )
+    wait, gap, asked, rate_only = _num(out[0]), out[1], _num(out[2]), _num(out[3])
+    assert wait == 1.0
+    assert gap == "nil"
+    assert asked == pytest.approx(rate_only)
+
+
+def test_an_the_height_clock_is_the_same_in_either_frame() -> None:
+    """(an): the same 4.5 m gap gives the same clock with the plan in its AGL frame, already in
+    the barometric frame, and re-expressed from one frame to the other in the step (the ground
+    100 m above sea level, `measured_at`)."""
+    out = _run(
+        """
+local function one(frame, goal_ref, goal, x)
+    local st = take()
+    st.ref_h_frame, st.alt_goal_ref, st.alt_goal_m = frame, goal_ref, goal
+    st.ref_h = { x = x, v = 3.0, a = 0.0 }
+    st = L.update(st, 0.038, measured_at(), LIMITS, P)
+    io.write(show(st.dbg_wait_h), " ", show(st.dbg_gap_h), " ")
+end
+one("agl", "agl", 900.0, 504.5)
+one("baro", "baro", 1000.0, 604.5)
+one("agl", "baro", 1000.0, 504.5)
+one("baro", "agl", 900.0, 604.5)
+"""
+    )
+    values = _nums(out)
+    assert values[0::2] == pytest.approx([0.5] * 4)
+    assert values[1::2] == pytest.approx([4.5] * 4)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("lead_height_m", 2.0), ("lead_height_m", 10.0), ("lift_per_vs_scale", 0.0)],
+)
+def test_an_ao_a_value_changed_in_a_hold_moves_no_control(
+    key: str, value: float
+) -> None:
+    """(an), (ao): holding 500 m at 200 km/h on the toy, `lead_height_m` or `lift_per_vs_scale`
+    changed after 10 s writes, step for step, what the unchanged hold writes."""
+    out = _run(
+        f"""
+local function fly(change)
+    local cmds = {{}}
+    local profile = with_cfg({{}})
+    T.run_case(L, S, profile, {{ v_kmh = 200, c = 0.0, h_m = 500 }}, function(st, p)
+        st.alt_goal_m = p.h
+        return st
+    end, 20.0, function(p, st, cmd)
+        cmds[#cmds + 1] = cmd
+        if change and p.t >= 10.0 then profile.one_law.{key} = {value} end
+    end)
+    return cmds
+end
+local a, b = fly(false), fly(true)
+local diff = 0.0
+for i = 1, #a do
+    for _, ax in ipairs({{ "s", "l", "c", "d" }}) do
+        diff = math.max(diff, math.abs(a[i][ax] - b[i][ax]))
+    end
+end
+print(#a, show(diff))
+"""
+    )
+    assert int(out[0]) > 500
+    # In a hold the wanted upward acceleration the look-ahead scales is the correction alone,
+    # of order 1e-7 m/s^2 on the toy, so the scale changes the collective by at most 1e-8;
+    # the lead changes nothing at all (the plan does not move, so there is no gap).
+    diff = _num(out[1])
+    assert diff is not None
+    assert diff < 1e-6 if key == "lift_per_vs_scale" else diff == 0.0
+
+
+# (ao) The lift row's look-ahead by itself (D6-3).
+
+
+def test_ao_the_look_ahead_is_1_2_at_200_and_never_over_1_5() -> None:
+    """(ao): the factor less 1 is 0.2 at 200 km/h (0.50 m/s^2 per m/s x 0.4 s), and never over
+    0.5 at any setting in the in-flight ranges (scale 0 to 2, `lift_ahead_s` 0 to 0.8) and any
+    speed the one law flies; 0 with the scale at 0; 0 with the speed missing, NaN or
+    infinite."""
+    out = _run(
+        """
+local top = 0.0
+for _, scale in ipairs({ 0.0, 0.5, 1.0, 1.5, 2.0 }) do
+    for _, ts in ipairs({ 0.0, 0.2, 0.4, 0.6, 0.8 }) do
+        local cfg = with_cfg({ lift_per_vs_scale = scale, lift_ahead_s = ts }).one_law
+        for v = 100, 300, 10 do top = math.max(top, L.lift_ahead(v, cfg)) end
+    end
+end
+print(show(L.lift_ahead(200.0, CFG)), show(top),
+    show(L.lift_ahead(200.0, with_cfg({ lift_per_vs_scale = 0.0 }).one_law)),
+    show(L.lift_ahead(nil, CFG)), show(L.lift_ahead(NAN, CFG)),
+    show(L.lift_ahead(math.huge, CFG)), show(L.lift_ahead(-math.huge, CFG)))
+"""
+    )
+    at200, top, off, none, nan, inf, ninf = _nums(out)
+    assert at200 == pytest.approx(0.2)
+    assert top == pytest.approx(0.5)
+    assert (off, none, nan, inf, ninf) == (0.0, 0.0, 0.0, 0.0, 0.0)
+
+
+def test_ao_scale_0_writes_what_the_law_without_the_term_writes() -> None:
+    """(ao): `lift_per_vs_scale` 0 writes, step for step over a 100 m climb at 200 km/h on the
+    toy, what the law writes with no look-ahead at all; and the look-ahead does move the
+    collective (so the equality is not for want of a term)."""
+    out = _run(
+        """
+local function fly(profile, law)
+    local cmds = {}
+    T.run_case(law, S, profile, { v_kmh = 200, c = 0.0, h_m = 500 }, function(st, p)
+        st.alt_goal_m = p.h + 100
+        return st
+    end, 40.0, function(p, st, cmd) cmds[#cmds + 1] = cmd end)
+    return cmds
+end
+local L0 = dofile(LAW_PATH)
+L0.lift_ahead = function() return 0.0 end
+local off = fly(with_cfg({ lift_per_vs_scale = 0.0 }), L)
+local none = fly(P, L0)
+local on = fly(P, L)
+local diff, moved = 0.0, 0.0
+for i = 1, #off do
+    for _, ax in ipairs({ "s", "l", "c", "d" }) do
+        diff = math.max(diff, math.abs(off[i][ax] - none[i][ax]))
+    end
+    moved = math.max(moved, math.abs(on[i].c - off[i].c))
+end
+print(#off, show(diff), show(moved))
+"""
+    )
+    steps, diff, moved = int(out[0]), _num(out[1]), _num(out[2])
+    assert steps > 1000
+    assert diff == 0.0
+    assert moved is not None and moved > 0.01
+
+
+def test_ao_the_look_ahead_adds_nothing_in_a_held_climb() -> None:
+    """(ao): in a held climb (the plan and the aircraft both at 8 m/s, on the plan) the wanted
+    upward acceleration is zero, and the law writes the same with the look-ahead on and off."""
+    out = _run(
+        """
+local function one(profile, h)
+    local m = measured_at({ w_mps = 8.0, h_m = h, asl_m = h + 100.0 })
+    local st = take(measured_at({ w_mps = 8.0 }))
+    st.alt_goal_m = 900.0
+    st.ref_h = { x = 500.0, v = 8.0, a = 0.0 }
+    return L.update(st, 0.038, m, LIMITS, profile)
+end
+-- The aircraft where the plan is after the step (the plan moves 8 m/s x one step first).
+local h = one(P, 500.0).ref_h.x
+local on, off = one(P, h), one(with_cfg({ lift_per_vs_scale = 0.0 }), h)
+print(show(on.dbg_a_u), show(on.dbg_lift_ahead), show(on.cmd.c - off.cmd.c),
+    show(on.cmd.s - off.cmd.s))
+"""
+    )
+    asked, ahead, dc, ds = _nums(out)
+    assert asked == 0.0
+    assert ahead == pytest.approx(0.2)
+    assert dc == 0.0 and ds == 0.0
+
+
+def test_ao_with_the_look_ahead_at_zero_the_row_still_corrects() -> None:
+    """(ao): the path a missing speed takes in the look-ahead (`lift_ahead` 0, never a stand-in
+    speed) still leaves the lift row correcting: an aircraft losing 1 m/s^2 of upward
+    acceleration with nothing asked has its collective raised. (A missing IAS holds every
+    control for the step before the row is reached:
+    `test_a_missing_signal_holds_the_controls_that_need_it`.)"""
+    out = _run(
+        """
+local L0 = dofile(LAW_PATH)
+L0.lift_ahead = function(_, cfg) return L.lift_ahead(NAN, cfg) end
+local m = measured_at({}, { a_u_lift = -1.0 })
+local st = L0.update(take(m), 0.038, m, LIMITS, P)
+print(show(st.dbg_lift_ahead), show(st.cmd.c - COMMAND.collective))
+"""
+    )
+    ahead, raised = _nums(out)
+    assert ahead == 0.0
+    assert raised > 0.0
