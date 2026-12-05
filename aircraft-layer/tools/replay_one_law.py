@@ -20,6 +20,10 @@ JSON lines (`trace.jsonl`; rows with `"kind": "trace"` or no `kind` at all):
 - **the references** (plan 1.14, D4-4), when the one law's own `ol_*` reference fields are in the
   trace: how often each reference's clock was slowed or stopped, how far the steered heading
   stood off the nose, and the sideslip at rest;
+- **height and speed changes** (plan 1.15 (6), (7)): for each change of `alt_goal_m` or
+  `speed_goal`, how far past the goal and back through it; for a height change the lift row's
+  delivery, achieved over asked upward acceleration and how late (`ol_a_u`, D5-5); for a speed
+  change the lowest nose and its reversals by more than 2 deg;
 - **movements by size** (`--movements`): each control's movements in the run definition of the
   architect's `stickpace.py`, to read beside the pilot's table in plan section 1.12;
 - **the one law, one step ahead** (`--law`): `flight_law_one.update` stepped over every logged
@@ -824,6 +828,186 @@ def reference_report(session: Sequence[Record]) -> list[str]:
     return lines
 
 
+#: A goal change of at least this much starts a change (height m, speed m/s); a change is read
+#: until the next one or for at most `_CHANGE_WINDOW_S`.
+_HEIGHT_CHANGE_MIN_M = 1.0
+_SPEED_CHANGE_MIN_MPS = 0.5 / 3.6
+_CHANGE_WINDOW_S = 60.0
+#: The achieved upward acceleration is the vertical speed's slope over this many rows each
+#: side, and is searched up to `_DELIVERY_MAX_LAG` rows behind what was asked (plan 1.15 (3),
+#: `bench/height_lag.py`, which read 0.74 and 0.23 s on card 1's 27 m climb).
+_SLOPE_HALF_ROWS = 10
+_DELIVERY_MAX_LAG = 40
+#: A reversal of the nose counts when it comes back by more than this, deg (1.15 (6)).
+_NOSE_REVERSAL_DEG = 2.0
+
+
+def _goal_changes(
+    session: Sequence[Record], label: str, least: float
+) -> list[tuple[int, int, float, float]]:
+    """`(start, end, old goal, new goal)` for each change of `label` by `least` or more; `end`
+    is the next change or `_CHANGE_WINDOW_S` later, whichever is first."""
+    marks: list[tuple[int, float, float]] = []
+    last: float | None = None
+    for i, record in enumerate(session):
+        goal = num(record, label)
+        if goal is None:
+            continue
+        if last is not None and abs(goal - last) >= least:
+            marks.append((i, last, goal))
+        last = goal
+    out = []
+    for k, (start, old, new) in enumerate(marks):
+        t0 = num(session[start], "t")
+        assert t0 is not None
+        end = marks[k + 1][0] if k + 1 < len(marks) else len(session)
+        while end > start + 1:
+            t_end = num(session[end - 1], "t")
+            assert t_end is not None
+            if t_end - t0 <= _CHANGE_WINDOW_S:
+                break
+            end -= 1
+        out.append((start, end, old, new))
+    return out
+
+
+def _past_and_back(errors: Sequence[float]) -> tuple[float, float]:
+    """Furthest past the goal, and after first passing it, furthest back through it (the
+    errors signed so that past the goal is positive)."""
+    past, back, passed = -math.inf, 0.0, False
+    for e in errors:
+        past = max(past, e)
+        passed = passed or e > 0.0
+        if passed:
+            back = max(back, -e)
+    return past, back
+
+
+def delivery(
+    rows: Sequence[tuple[float, float, float]],
+) -> tuple[float, float] | None:
+    """The lift row's delivery (plan 1.15 (3), D5-5): `rows` of (t, vertical speed, asked upward
+    acceleration `ol_a_u`). The achieved upward acceleration is the vertical speed's slope; it is
+    fitted as gain x what was asked some rows earlier, the lag with the smallest residual.
+    Returns (gain, lag s), or None with too few rows or nothing asked."""
+    n = len(rows)
+    if n < 2 * _SLOPE_HALF_ROWS + _DELIVERY_MAX_LAG:
+        return None
+    acc = []
+    for i in range(n):
+        lo, hi = max(0, i - _SLOPE_HALF_ROWS), min(n - 1, i + _SLOPE_HALF_ROWS)
+        span = rows[hi][0] - rows[lo][0]
+        acc.append((rows[hi][1] - rows[lo][1]) / span if span > 0.0 else 0.0)
+    best: tuple[float, int, float] | None = None
+    for lag in range(_DELIVERY_MAX_LAG):
+        xs = [rows[i - lag][2] for i in range(lag, n)]
+        ys = acc[lag:]
+        sxx = sum(x * x for x in xs)
+        if sxx <= 0.0:
+            return None
+        gain = sum(x * y for x, y in zip(xs, ys, strict=True)) / sxx
+        res = sum((y - gain * x) ** 2 for x, y in zip(xs, ys, strict=True))
+        if best is None or res < best[0]:
+            best = (res, lag, gain)
+    assert best is not None
+    dt = statistics.median(rows[i + 1][0] - rows[i][0] for i in range(n - 1))
+    return best[2], best[1] * dt
+
+
+def _nose_reversals(noses: Sequence[float]) -> int:
+    """How many times the nose turns back by more than `_NOSE_REVERSAL_DEG` from its last
+    extreme."""
+    if not noses:
+        return 0
+    # Until the first move of more than the threshold there is no direction: the highest and
+    # lowest so far are both candidates for the first extreme.
+    high = low = noses[0]
+    direction, count = 0, 0
+    for nose in noses[1:]:
+        if direction == 0:
+            high, low = max(high, nose), min(low, nose)
+            if nose < high - _NOSE_REVERSAL_DEG:
+                direction, low = -1, nose
+            elif nose > low + _NOSE_REVERSAL_DEG:
+                direction, high = 1, nose
+        elif direction > 0:
+            if nose > high:
+                high = nose
+            elif nose < high - _NOSE_REVERSAL_DEG:
+                direction, low, count = -1, nose, count + 1
+        else:
+            if nose < low:
+                low = nose
+            elif nose > low + _NOSE_REVERSAL_DEG:
+                direction, high, count = 1, nose, count + 1
+    return count
+
+
+def _ias_kmh(record: Record) -> float | None:
+    ias = num(record, "ias")
+    if ias is not None:
+        return ias
+    m_ias = num(record, "m_ias")
+    return None if m_ias is None else m_ias * 3.6
+
+
+def change_report(session: Sequence[Record]) -> list[str]:
+    """Each height and speed change the law was given (plan 1.15 (6), the next card's go): how
+    far past the goal and back through it. A height change also gives the lift row's delivery,
+    achieved over asked upward acceleration (D5-5); a speed change the lowest nose (U80, 1.15
+    (7): not below -10 deg) and the nose's reversals by more than 2 deg."""
+    lines = []
+    for start, end, old, new in _goal_changes(
+        session, "alt_goal_m", _HEIGHT_CHANGE_MIN_M
+    ):
+        sign = 1.0 if new > old else -1.0
+        window = session[start:end]
+        errors = []
+        for r in window:
+            h = num(r, "m_alt") if r.get("alt_ref") == "baro" else num(r, "m_agl")
+            if h is not None:
+                errors.append((h - new) * sign)
+        if not errors:
+            continue
+        past, back = _past_and_back(errors)
+        rows = [
+            (t, w, a)
+            for r in window
+            if (t := num(r, "t")) is not None
+            and (w := num(r, "v_u")) is not None
+            and (a := num(r, "ol_a_u")) is not None
+        ]
+        fit = delivery(rows)
+        ratio = (
+            f"; achieved upward acceleration {fit[0]:.2f} x asked, {fit[1]:.2f} s later"
+            if fit is not None
+            else "; delivery: no law fields"
+        )
+        lines.append(
+            f"height change at t {_fmt(num(session[start], 't'), '.1f')} s: {new - old:+.1f} m;"
+            f" past {past:.2f} m, back through {back:.2f} m{ratio}"
+        )
+    for start, end, old, new in _goal_changes(
+        session, "speed_goal", _SPEED_CHANGE_MIN_MPS
+    ):
+        sign = 1.0 if new > old else -1.0
+        window = session[start:end]
+        errors = [
+            (v - new * 3.6) * sign for r in window if (v := _ias_kmh(r)) is not None
+        ]
+        noses = [n for r in window if (n := num(r, "pitch")) is not None]
+        if not errors or not noses:
+            continue
+        past, back = _past_and_back(errors)
+        lines.append(
+            f"speed change at t {_fmt(num(session[start], 't'), '.1f')} s:"
+            f" {(new - old) * 3.6:+.0f} km/h; past {past:.2f} km/h, back through {back:.2f} km/h;"
+            f" lowest nose {min(noses):+.1f} deg;"
+            f" nose reversals over {_NOSE_REVERSAL_DEG:.0f} deg: {_nose_reversals(noses)}"
+        )
+    return lines
+
+
 def report(
     records: Sequence[Record], with_movements: bool, with_law: bool = False
 ) -> list[str]:
@@ -858,6 +1042,7 @@ def report(
                 f" | {_fmt(res.cell, '.1f')} | {_fmt(res.ratio, '.2f')}"
             )
         lines.extend(reference_report(session))
+        lines.extend(change_report(session))
         if with_movements:
             for label, name in (
                 ("ck_p", "stick"),

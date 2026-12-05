@@ -9,8 +9,10 @@ The tool lives outside `src/` (a development tool, plan section 6), so it is loa
 from __future__ import annotations
 
 import importlib.util
+import itertools
 import json
 import math
+import re
 import shutil
 import subprocess
 import sys
@@ -311,3 +313,100 @@ def test_the_law_replay_hands_the_sideslip_over() -> None:
     """The `--law` driver passes the trace's `aoss` to the law as its sideslip."""
     assert "aoss" in tool._LAW_FIELDS
     assert "sideslip_deg = r.aoss, sideslip_valid = r.aoss ~= nil" in tool._LAW_DRIVER
+
+
+_DT = 0.038
+
+
+def _height_change_rows(share: float, lag_rows: int) -> list[tool.Record]:
+    """A 20 s climb asked as a smooth pulse of upward acceleration; the synthetic aircraft makes
+    `share` of it `lag_rows` rows later. The goal goes from 500 to 520 m at row 10."""
+    n = int(30.0 / _DT)
+    asked = [
+        1.5 * math.sin(math.pi * (i - 10) * _DT / 4.0)
+        if 10 <= i < 10 + int(8.0 / _DT)
+        else 0.0
+        for i in range(n)
+    ]
+    rows: list[tool.Record] = []
+    w, h = 0.0, 500.0
+    for i in range(n):
+        a = share * asked[i - lag_rows] if i >= lag_rows else 0.0
+        w += a * _DT
+        h += w * _DT
+        rows.append(
+            {
+                "t": i * _DT,
+                "alt_ref": "agl",
+                "alt_goal_m": 500.0 if i < 10 else 520.0,
+                "m_agl": h,
+                "v_u": w,
+                "ol_a_u": asked[i],
+            }
+        )
+    return rows
+
+
+def test_the_lift_rows_delivery_is_read_per_height_change() -> None:
+    """Plan 1.15 (3), D5-5: per height change, the achieved upward acceleration over the asked
+    one and how late, as `bench/height_lag.py` read card 1 (0.74, 0.23 s)."""
+    fit = tool.delivery(
+        [
+            (_num(r, "t"), _num(r, "v_u"), _num(r, "ol_a_u"))
+            for r in _height_change_rows(0.74, 6)
+        ]
+    )
+    assert fit is not None
+    gain, lag = fit
+    assert gain == pytest.approx(0.74, abs=0.02)
+    assert lag == pytest.approx(6 * _DT, abs=_DT)
+    lines = tool.change_report(_height_change_rows(1.0, 3))
+    assert len(lines) == 1
+    assert lines[0].startswith("height change at t 0.4 s: +20.0 m; past ")
+    found = re.search(
+        r"achieved upward acceleration ([\d.]+) x asked, ([\d.]+) s later", lines[0]
+    )
+    assert found is not None, lines
+    assert float(found.group(1)) == pytest.approx(1.0, abs=0.02)
+    assert float(found.group(2)) == pytest.approx(3 * _DT, abs=_DT)
+    # Too short, or nothing asked: no fit, never a made-up number.
+    assert tool.delivery([(0.0, 0.0, 1.0)] * 5) is None
+    assert tool.delivery([(i * _DT, 0.0, 0.0) for i in range(200)]) is None
+
+
+def _num(record: tool.Record, label: str) -> float:
+    value = tool.num(record, label)
+    assert value is not None
+    return value
+
+
+def test_a_speed_change_gives_the_lowest_nose_and_its_reversals() -> None:
+    """Plan 1.15 (6) and (7): per speed change, how far past and back through the goal, the
+    lowest nose (U80: not below -10 deg) and the reversals of the nose by more than 2 deg (card
+    1's 200 to 250 km/h: -14, -4, -14, -7 deg, three)."""
+    path = [-1.7, -14.3, -4.3, -14.2, -6.6, -6.0, -4.6]
+    noses: list[float] = []
+    for a, b in itertools.pairwise(path):
+        noses.extend(a + (b - a) * k / 20.0 for k in range(20))
+    rows: list[tool.Record] = []
+    for i, nose in enumerate(noses):
+        ias = min(250.6, 200.0 + 2.0 * i) if i < 100 else 250.0
+        rows.append(
+            {
+                "t": i * 0.1,
+                "speed_goal": 200.0 / 3.6 if i < 2 else 250.0 / 3.6,
+                "ias": ias,
+                "pitch": nose,
+            }
+        )
+    lines = tool.change_report(rows)
+    assert lines == [
+        (
+            "speed change at t 0.2 s: +50 km/h; past 0.60 km/h, back through 0.00 km/h;"
+            " lowest nose -14.3 deg; nose reversals over 2 deg: 3"
+        )
+    ]
+    # A nose that only goes down and comes back once reverses once; a still nose never.
+    assert tool._nose_reversals([0.0, -5.0, -9.0, -3.0, -2.5]) == 1
+    assert tool._nose_reversals([-1.0, -1.5, -1.2, -2.9, -1.0]) == 0
+    assert tool._nose_reversals([]) == 0
