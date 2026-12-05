@@ -72,6 +72,15 @@ This is a **live-process/networked service, not an offline batch pipeline** — 
   The toy has two more options, off by default: a nose the pedals move (`yaw`, `T.YAW_FIT`) and lift that falls with
   the rotor RPM (`rpm_lift`). `tools/replay_one_law.py` prints, per height change, the lift row's delivery and, per
   speed change, the lowest nose.
+  **Amendment 6** (plan 1.16): the one law has no fixed collective floor (its lower bound is the travel stop and the
+  pace; today's law keeps `routine_collective_min`, U71), the height plan's clock waits on the height
+  (`one_law.lead_height_m`), and the lift row asks for the lift the vertical speed is about to take
+  (`lift_per_vs_table`, `lift_per_vs_scale`, `lift_ahead_s`; 1.2 x the wanted acceleration at 200 km/h); trace
+  `ol_gap_h`, `ol_lift_ahead`; in-flight keys `lead_height_m`, `lift_per_vs_scale` (0 is off), `lift_ahead_s`. The toy
+  loses 0.5 m/s² of upward acceleration per m/s of vertical speed by default (`lift_per_vs`). The replay tool adds,
+  per height change, the lift cell and the lift lost per m/s as the aircraft gave them, the collective's lowest and
+  fastest, the largest vertical speed, inside 2 m for good, the lowest height clock and, where it slowed, the time
+  of the plan drawn for the rate held (`height_plan_row`).
 
 ## Commands
 

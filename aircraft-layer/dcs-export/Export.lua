@@ -272,7 +272,12 @@ creating/deleting the flag file.
 -- own speed cap, two trace fields), `flight_profile.lua` and
 -- `debug_api.lua` (five more `one_law__NAME` keys). No wire field changes;
 -- same reason as the bump above.
-local EXPORT_SCRIPT_VERSION = "2026-12-05b"
+--
+-- `"2026-12-05c"` (BL-B154 amendment 6, plan 1.16): `flight_law_one.lua` (no
+-- fixed collective floor, the height clock on the height, the lift row's
+-- look-ahead, two trace fields), `flight_profile.lua` and `debug_api.lua`
+-- (three more `one_law__NAME` keys). No wire field changes; same reason.
+local EXPORT_SCRIPT_VERSION = "2026-12-05c"
 
 local MOD_DIR = lfs.writedir() .. "Scripts\\Petrobrain\\"
 
