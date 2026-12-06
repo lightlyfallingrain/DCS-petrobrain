@@ -1,0 +1,35 @@
+--- aircraft-layer/dcs-export/Petrobrain/flight_law_one.lua	2026-12-06 13:25:11
++++ candidate/flight_law_one.lua	2026-12-06 13:32:54
+@@ -551,7 +551,13 @@
+     local n = math.max(n_hat, cfg.tilt_floor_g)
+     local theta_star, phi_star = inp.theta, inp.phi_bar
+     if finite(inp.a_f) and inp.theta ~= nil then
+-        theta_star = inp.theta - (a_f_star - inp.a_f) / (GRAVITY * n) * DEG
++        -- D7-2 (1.17): the acceleration is  old, so the wanted
++        -- change is added to the nose of that moment, not of this step.
++        local base = inp.theta
++        if cfg.accel_age_s and inp.q ~= nil then
++            base = inp.theta - inp.q * cfg.accel_age_s
++        end
++        theta_star = base - (a_f_star - inp.a_f) / (GRAVITY * n) * DEG
+     end
+     if finite(inp.a_r) and inp.phi_bar ~= nil then
+         phi_star = inp.phi_bar + (a_r_star - inp.a_r) / (GRAVITY * n) * DEG
+@@ -1222,7 +1228,16 @@
+ local function step_wanted(nx, inp, dt, speed_goal, wait, limits, profile)
+     local cfg = profile.one_law
+     local v = inp.ias or 0.0
+-    local a_f = nx.ref_spd.v * wait.spd + profile.k_speed_error * (nx.ref_spd.x - v)
++    -- D7-3 (1.17): the correction reads the plan where the aircraft is
++    -- expected to be,  behind an accelerating plan.
++    local a_plan = nx.ref_spd.v * wait.spd
++    local trail = (cfg.speed_trail_s or 0.0) * a_plan
++    local a_f = a_plan + profile.k_speed_error * (nx.ref_spd.x - trail - v)
++    -- Not chosen, kept for the bench's comparison: the plan read ahead.
++    if cfg.speed_lead_s then
++        local cap = cfg.speed_accel_cap_mps2
++        a_f = a_f - a_plan + clamp(nx.ref_spd.v + cfg.speed_lead_s * nx.ref_spd.a, -cap, cap) * wait.spd
++    end
+     local a_u = nx.ref_h.a * wait.h
+     if inp.w ~= nil then
+         a_u = a_u + profile.k_vs_error * (nx.ref_h.v - inp.w)

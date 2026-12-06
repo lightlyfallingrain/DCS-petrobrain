@@ -183,6 +183,29 @@ Superseded text stays in place, marked **Superseded 2026-12-05 (amendment 6)**. 
 Bench scripts kept from this pass: `bench/lift_per_vs_fit.py`, `bench/height_retime.lua`, and the candidate as a
 diff, `bench/candidate-amendment6.diff` (a sketch for the build, not the implementation).
 
+**Amendment 7, 2026-12-06** (architect pass on `feature/bl-b154-one-law` at `7bf8f7b3`). Cards 3 and 4 are flown
+(`docs/acceptance/2026-12-06-bl-b154-card3-flight.md`, `docs/acceptance/2026-12-06-bl-b154-card4-flight.md`; the
+law of 1.16 at `34494f00`, over the sea at 500 m, calm, SAU off, bank limit 30°). Height changes met their go at
+150, 200 and 250 km/h. Two things did not: the nose rests 4.3° short of the heading at 150 km/h, and the
+150 → 250 km/h speed-up turns the nose three times. Both are narrow. Design only; no law code is changed by this
+pass. What changed, and where:
+
+| Change | Where | What decides it |
+|---|---|---|
+| **The sideslip at rest has no bound of its own** (D7-1). It was held to ±3°; it is now bounded only by the sideslip it follows, and that bound goes from 15° to 20° | new 1.17 (1), (3); 1.14 (3) D4-2; Co-moving Fields | measured: at 150 km/h the aircraft rests at 7.0° to 7.3° of sideslip, the learnt value stood at exactly 3.000° through every hold, and the nose 4.1° to 4.4° short. The learning gate was open 83 % to 100 % of every hold, so the bound alone binds. The user: *"a fixed limit like this will sometimes be appropriate and sometimes cause unwanted behaviour"* |
+| **The early nod is not new and not a 150 km/h thing.** Cards 2 and 3 flew the same 2.1° nod on 200 → 250 km/h; the count read it as one turn there because the acceleration ended before the nose had to go on down | 1.17 (2) | measured, four speed-ups on three cards: 2.15°, 2.15°, 2.12°, 2.16° |
+| **The speed correction reads the plan where the aircraft is expected to be** (D7-3): 1.0 s behind an accelerating plan | 1.17 (2), (3); 1.3 | measured: the plan's speed runs 2.6 km/h ahead in the first 2.4 s, the correction asks 1.01 m/s² where the plan asks 0.80 m/s², and takes it back once the aircraft has caught up. Bench: 1.15° of the toy's 1.44° nod |
+| **The wanted nose is counted from the nose of the acceleration's own moment** (D7-2): the forward acceleration the law reads is 0.15 s old | 1.17 (2), (3); 1.5 | measured: 0.16 s, 0.16 s and 0.11 s on three speed-ups; with the nose moving 2.8 °/s that carries the wanted nose 0.45° too far. Bench: 0.45° of the toy's nod |
+| Not the cause: the sharing, the collective's stop, the speed clock, the expected stick | 1.17 (2) | measured: the share is 0, the clock 1.000, the collective at most 0.65, the expected stick under 0.001 through both speed-ups |
+| A gentler start of the speed plan, and the plan's acceleration read ahead: tried on the bench, not chosen | 1.17 (2) | bench, against 1.44° as built: the gentler start leaves 0.81° to 1.76° and at its best is 1.0 s slower; the plan read ahead leaves 1.33° to 1.53° |
+| New tests (ap) to (as); nothing in the existing bench moves | 1.17 (4); section 6 | the 347 one-law bench cases were run on the candidate: 338 pass, 9 xfail as before |
+| After a speed change the nose comes onto the heading over about 15 to 20 s: **U86** | Decisions | |
+| The next card: 150 km/h turns, 150 → 250 → 150 km/h, and the three takes Stage 1 still owes | 1.17 (5); section 7 | |
+
+Superseded text stays in place, marked **Superseded 2026-12-06 (amendment 7)**. The numbers in force are in 1.17.
+Bench scripts kept from this pass: `bench/speed_nod.lua`, `bench/rest_sideslip.lua`, `bench/accel_age_fit.py`, and
+the candidate as a diff, `bench/candidate-amendment7.diff` (a sketch for the build, not the implementation).
+
 ---
 
 ## Part 1: for the pilot
@@ -255,7 +278,20 @@ manoeuvre to the next: where the controls rest is simply where they are when not
 
 ### What you must do
 
-**Amendment 5, 2026-12-05, in place of the items below:**
+**Amendment 7, 2026-12-06, in place of the items below:**
+
+1. **Answer U86** (one question, below).
+2. **Nothing to fly now.** The three changes of 1.17 are built and reviewed first.
+3. **Then card 5**, from the branch the card will name (1.17 (5)). The main loop flies the turns and the speed
+   changes. **You fly three states by hand and say when you are there**, and the main loop takes each: level at
+   150 km/h, level at 250 km/h, and a steady 20° bank at 200 km/h.
+
+*What cards 3 and 4 found, for the pilot.* Height changes are done: 100 m in 19 s to 20 s, at most 1.3 m past,
+at every speed flown. Two things are left. At 150 km/h he stops a turn with the nose 4° short of the heading:
+the aircraft flies 7° sideways there, and he was only allowed to learn 3° of it. And at the start of every
+speed-up the nose dips 2° too far and comes back: he chases a plan that started faster than a nose can.
+
+**Amendment 5, 2026-12-05 (superseded by amendment 7's items above):**
 
 1. ~~Answer U79 and U80~~ answered 2026-12-05, both as recommended.
 2. ~~Look at Diagram 9~~ accepted 2026-12-05.
@@ -636,6 +672,10 @@ In a descent the collective goes as low as 8 m/s needs (about −0.6 to −0.7 a
 arrives later, without speeding up at the end to make good the time.
 
 ### Decisions Requiring User Input
+
+**Amendment 7 (open; written out with its reasons in Part 2):** U86 (after a speed change at low speed the nose
+comes onto the heading over about 15 to 20 s, where today it stays 4° off for good; accept that for now, and add
+a per-speed table of the sideslip at rest only if the next card shows it bothers?).
 
 **Amendment 6 (answered 2026-12-05, user verbatim: *"diagram accepted. Questions - as recommended."*; Diagram 10 accepted; written out with their reasons in Part 2):** U81 (is "not lazy" this: 100 m at
 200 km/h inside 2 m for good within 22 s when he can give the planned rate, and otherwise no more than 3 s after
@@ -2193,7 +2233,9 @@ at a take:  beta_rest = clamp(beta, -3, +3),  x_ref = psi_s
   - New constants (`one_law`): `beta_max_deg` 15° (a bound, from the largest measured 10.2°), `beta_rest_max_deg`
     3° (from the measured 2.0°), `beta_rest_tau_s` 5 s (first cut, range 3 to 10 s), `beta_hold_s` 0.5 s and
     `beta_fade_deg_s` 2 °/s (first cuts). Outside body-layer, so declared as ordinary profile values; they would
-    want the tuning mechanism (root `CLAUDE.md`). Grep for an existing constant governing sideslip or a steered
+    want the tuning mechanism (root `CLAUDE.md`). **Superseded 2026-12-06 (amendment 7, 1.17 D7-1):** the ±3°
+    bound on `beta_rest` here and in the block above is gone, `beta_rest_max_deg` is removed and `beta_max_deg`
+    is 20°; card 4 flew a rest sideslip of 7.3° at 150 km/h. Grep for an existing constant governing sideslip or a steered
     heading in `flight_profile.lua` and `flight_law_one.lua`: none.
 
 *(Amendment 5, 1.15: card 1 tried the ball's pace at 0.3, 0.6 and 1.0 /s and it is not the lever; the pedals
@@ -2993,6 +3035,219 @@ holds and speed changes: 1.15 (6), as card 2 met them. **Read, no go:** the fitt
 (it sets the table's 250 km/h value); the lowest collective in each descent; the lowest rotor RPM in each
 climb; how low the clock went on row 7.
 
+**1.17 Amendment 7 (2026-12-06): what card 4 showed on heading at 150 km/h and on the speed-up, and what changes**
+
+The flights: `docs/acceptance/2026-12-06-bl-b154-card4-flight.md` (the user's words, the main loop's readings) and
+`docs/acceptance/2026-12-06-bl-b154-card3-flight.md`. What flew: `feature/bl-b154-one-law` at `34494f00`, the law
+of 1.16. Trace: recorder session `b154-card4`, one mission, 54 603 rows, no time reset; cards 2 and 3's traces
+beside it for the speed-ups. "Measured" is read from a trace by a scratch script; "bench" is the toy, sanity only.
+The user's standing direction for (1): *"a fixed limit like this will sometimes be appropriate and sometimes
+cause unwanted behaviour"*; *"instead of fixed limits on anything I'd prefer smooth controlling towards set
+goals"*; and U77, on heading means the nose.
+
+**(1) The nose 4° short at 150 km/h: the bound binds, the gate does not**
+
+| Reading, at rest | 150 km/h | 200 km/h | 250 km/h |
+|---|---|---|---|
+| Sideslip the aircraft rests at | 6.9° to 7.3° | 1.7° | −0.05° |
+| Sideslip at rest as learnt (`ol_beta_rest`) | **3.000°**, every hold | 1.7° | −0.05° |
+| Nose against the goal heading | **4.1° to 4.4° short** | on it | on it |
+| Steered heading against the goal | on it | on it | on it |
+| Ball | 0.029 to 0.032 | 0.029 to 0.031 | 0.029 to 0.031 |
+| Learning gate open, share of each 20 s of hold | 0.83 to 1.00 | 1.00 | 1.00 |
+
+  - **The ball's 0.03 is its centre** (`ball_centre` 0.03, existing; the pedals hold it there). So the gate of
+    D5-3 (nose under 0.3 °/s, ball within 0.01 of the centre) is open through every hold at 150 km/h. The brief
+    asked whether the gate or the bound binds: **only the bound.** The value went −3.0° → +3.0° in the first
+    minute after the take (it follows) and then stood on the bound at every hold at 150 km/h.
+  - The sideslip at rest is a steep function of speed at the low end: 7.3° at 150 km/h against 1.7° at 200 km/h.
+    The ±3° was sized on 200 and 250 km/h alone (1.14 (3)).
+  - It also follows the speed during a change: on 150 → 250 km/h the gate opened 15 s into the change and the
+    value was at 0.0° on arrival, the nose on the heading. On 250 → 150 km/h the ball sat 0.012 to 0.017 off
+    its centre, the gate stayed shut for most of the change, and the value arrived at 2.6°.
+  - Seen beside it, read only: the largest sideslip of the flight was **16.2°** (a 30° banked left turn, the
+    speed sagging from 150 to 134 km/h), past `beta_max_deg` 15°. And the speed in a 90° turn at 150 km/h went
+    134 km/h one way and 158 km/h the other. The next card reads both; nothing is designed on them here.
+
+**(2) The early nod: the same on every speed-up flown, and what it is made of**
+
+| Speed-up | Nose lowest | Then back to | Nod | Plan's speed ahead, most | Asked acceleration, most | Flown acceleration, most |
+|---|---|---|---|---|---|---|
+| Card 4, 150 → 250 km/h, t 576.8 s | −7.35° at 3.9 s | −5.20° at 7.2 s | **2.15°** | 2.60 km/h at 2.4 s | 1.01 m/s² at 2.6 s | 1.13 m/s² at 4.4 s |
+| Card 4, 150 → 250 km/h, t 795.8 s | −7.42° at 3.9 s | −5.27° at 7.3 s | **2.15°** | 2.59 km/h at 2.3 s | 1.01 m/s² at 2.5 s | 1.13 m/s² at 4.1 s |
+| Card 3, 200 → 250 km/h | −9.70° at 4.1 s | −7.58° at 7.3 s | **2.12°** | 2.70 km/h at 2.5 s | 1.02 m/s² at 2.7 s | 1.18 m/s² at 4.4 s |
+| Card 2, 200 → 250 km/h | −9.70° at 5.0 s | −7.54° at 8.2 s | **2.16°** | 2.72 km/h at 3.4 s | 1.02 m/s² at 3.4 s | 1.19 m/s² at 5.3 s |
+
+  - **It was always there.** U79 counts turns of more than 2°. On 200 → 250 km/h the acceleration lasts 16 s and
+    the nose, after the nod, has 1.4° further down to go: the count reads one turn. On 150 → 250 km/h it lasts
+    35 s, the level nose goes from −0.3° to −4.5° as the speed rises, so the nose goes on down to −8.9°: the
+    same nod now reads as three turns. That long way down is the plan, not a fault.
+  - **Not the cause** (measured through both of card 4's speed-ups): the sharing (share 0.000), the speed clock
+    (1.000 throughout), the collective's stop (highest 0.65, pace at most 0.2 /s), the expected stick with the
+    collective (under 0.001). D5-6 stays unbuilt.
+  - **The wanted nose itself nods**, and the nose follows it within 0.4°. The wanted nose is the present nose
+    plus the change that gives the missing acceleration (1.5), and the asked acceleration is the plan's plus
+    0.3 /s times how far the speed is behind the plan (1.3). Three parts:
+
+| Part | Flown, of 2.15° | Toy, of 1.44° | What it is |
+|---|---|---|---|
+| The correction on the plan's head start | about 1.2° | 1.15° | The plan reaches 0.80 m/s² in about 1.3 s. A nose bounded to 6 °/s and 8 °/s² needs about 3 s. In between the plan's speed gets 2.6 km/h ahead; the correction adds 0.21 m/s² (1.2° of nose) to catch that up, and takes it away again once it is caught |
+| The acceleration is older than the nose | about 0.45° | 0.45° | The forward acceleration the law reads is 0.11 s to 0.16 s old (estimator windows; fitted, `bench/accel_age_fit.py`). The wanted change is added to the nose of this step, which has moved 2.8 °/s × 0.16 s further since |
+| The nose passing its wanted value | about 0.4° | the rest | Pitch rate gain 1.5 /s on an attitude gain of 1.0 /s (1.14 (1): the flight set 1.5 /s; not touched) |
+
+  - Bench (`bench/speed_nod.lua`; the toy as built nods 1.44° on 150 → 250 km/h and 1.36° on 200 → 250 km/h, so
+    it shows the kind at two thirds of the size):
+
+| On the toy, 150 → 250 km/h | Early nod | Past the goal | Inside 1 km/h from |
+|---|---|---|---|
+| As built | 1.44° | 1.64 km/h | 39.6 s |
+| A gentler start alone, `jerk_speed_mps3` 0.5 / 0.3 / 0.2 m/s³ (not chosen) | 1.76° / 1.38° / 0.81° | 1.95 / 1.80 / 1.45 km/h | 39.4 / 39.8 / 40.6 s |
+| The plan's acceleration read 0.5 / 1.0 / 1.5 s ahead (not chosen) | 1.33° / 1.53° / 1.53° | 0.72 / 0.00 / 0.00 km/h | 35.6 / 35.8 / 40.1 s |
+| D7-2 alone, 0.114 s (the toy's own age) | 0.99° | 1.80 km/h | 40.2 s |
+| D7-3 alone, 1.0 s | 0.55° | 0.06 km/h | 37.0 s |
+| **D7-2 and D7-3** | **0.24°** | **0.26 km/h** | **36.9 s** |
+| the same with D7-2 at 0 / 0.25 / 0.4 s | 0.55° / 0.05° / 0.01° | 0.06 / 0.50 / 0.73 km/h | 37.0 / 36.9 / 36.9 s |
+| the same with D7-3 at 0.5 / 0.75 / 1.5 / 2.0 s | 0.59° / 0.40° / 0.01° / 0.00° | 0.95 / 0.58 / 0.00 / 0.00 km/h | 36.2 / 36.5 / 38.0 / 39.1 s |
+
+    The other changes (200 → 250, 150 → 200, 250 → 150, 250 → 200 km/h) read 0.08° to 0.24° of nod, 0.26 to
+    0.32 km/h past and 2.7 s sooner inside 1 km/h than as built. Nothing gets slower.
+  - Read, not designed on: the aircraft gives **0.138 m/s² per degree** of nose on a speed-up and **0.087 m/s²
+    per degree** on a slow-down, where the law counts 0.171 (g). So the law asks too little nose each step and
+    gets there in more steps; that is slower, not a nod, and the slow-downs flew one turn. The toy gives 0.171.
+
+**(3) What changes**
+
+*D7-1. The sideslip at rest has no bound of its own.* While the gate of D5-3 is open, the measured sideslip
+**is** the sideslip at rest; the gate is what keeps a wrong value out, and a bound on top of it can only be right
+at some speeds.
+
+```
+beta       = clamp( sideslip, -20 deg, +20 deg )      was 15 deg
+beta_rest -> beta with 5 s, only while the gate of D5-3 is open        no other bound
+at a take:  beta_rest = beta
+```
+
+  - `beta_rest_max_deg` is removed (profile, law, the take, the in-flight list never had it). The value is a
+    slow copy of a bounded input, so it cannot leave ±20°.
+  - `beta_max_deg` **20°** (was 15°, "from the largest measured 10.2°"; card 4 measured 16.2°). It stays a
+    bound on an input, which is what sane values asks of one; it is not a limit on what he flies.
+  - Not chosen: bounding it at 15° by a second constant (the same number twice), and a bound that follows the
+    speed (a table that has to be right at every speed, weight and wind to never bind; the gate already is).
+  - *Superseded 2026-12-06 (amendment 7): in 1.14 (3) D4-2, "bounded to +-3 deg", "`beta_rest = clamp(beta, -3,
+    +3)`", "`beta_max_deg` 15°" and "`beta_rest_max_deg` 3° (from the measured 2.0°)"; in Co-moving Fields,
+    "`clamp(sideslip, ±3°)`" and "inside ±3°".*
+  - Bench (`bench/rest_sideslip.lua`; the toy's pedal-moved nose resting at 7.3°): a 30° turn at 150 km/h ends
+    with the nose 4.30° short as built and 0.00° with D7-1, inside 1° from 9.1 s. At rests of 1.7° and 0.0°
+    nothing changes. A value that starts wrong by 4.3° / 7.3° / 4.7° is inside 1° for good after 16.9 / 24.6 /
+    18.0 s (flown: 4.6° learnt in about 17 s, t 140 to 160 s). That time is U86.
+  - **Below 150 km/h (Stage 7; not now).** The sideslip at rest grows fast as the speed falls and stops meaning
+    anything near the hover, where the exported sideslip is the direction of a small speed. Stage 7 has to decide
+    how the steered heading of D4-2 hands over to the nose's heading as the speed goes; the ±20° on the input is
+    the only thing that holds until then, and it is not a design for slow flight. The one law takes no take under
+    100 km/h (`min_take_ias_kmh`, existing) and no card flies under 150 km/h before Stage 7. If a card between
+    now and then goes to 120 km/h, it reads the sideslip and the nose there first.
+
+*D7-2. The wanted nose is counted from the nose of the acceleration's own moment.*
+
+```
+theta_then = theta - clamp( q x accel_age_s, +-(nose_rate_max x accel_age_s) )
+theta*     = theta_then - (a_f* - a_f) / (g x n)            was: theta - ...
+```
+
+  - `accel_age_s` **0.15 s** (new; measured 0.16 s, 0.16 s, 0.11 s; the estimator's 0.1 s mean and 0.2 s slope
+    give 0.15 s by themselves; range 0 to 0.4 s; 0 is the law as built). `q` is the measured pitch rate,
+    existing and already checked; missing means no shift. The shift is bounded to what the largest asked nose
+    rate gives (6 °/s × 0.15 s = 0.9°), so an upset's pitch rate cannot move the wanted nose by more. (The
+    candidate diff was benched without this bound and without the trace field; the build adds both.)
+  - Pitch only. The bank's side of 1.5 already reads a bank averaged over 0.1 s (`phi_bar`), 0.1 s younger than
+    its acceleration; no fault has flown there (turns met their go) and it is not changed.
+  - Step 3a: `w_v_s` 0.1 s, `w_a_s` 0.2 s (the windows whose age this is), `lift_ahead_s` 0.4 s and the control
+    positions' lag shift in `flight_signals.lua` are the existing constants of this kind. None dates the
+    acceleration against the attitude.
+
+*D7-3. The speed correction reads the plan where the aircraft is expected to be.*
+
+```
+a_plan = ref_spd.v x wait_spd                                 as built
+a_f*   = a_plan + k_speed_error x ( ref_spd.x - speed_trail_s x a_plan - v )
+```
+
+  - An aircraft following an accelerating plan through a nose that takes time is behind it in speed by the
+    acceleration times that time. That much is expected and is not an error to chase. It is the user's rule of
+    amendment 6 on the speed axis: *"If the aircraft lags behind the S-curve, do not overcorrect"*; and it is
+    not lazy, because the plan's own acceleration is still asked in full (bench: 2.7 s sooner inside 1 km/h).
+  - `speed_trail_s` **1.0 s** (new; 1 / `k_att`, the time the nose takes to answer, the number D5-2 already
+    uses for the bank; flown: 2.6 km/h behind at 0.8 to 1.0 m/s² is 0.75 s to 0.9 s with the correction already
+    pulling; range 0 to 2 s; 0 is the law as built). The term is at most 2 s × 1.4 m/s² = 2.8 m/s and is zero
+    in a hold and at the goal, where the plan's acceleration is zero, so the held speed and the end are closed
+    on the plan as before.
+  - Not chosen: a gentler start (it has to go to 0.2 m/s³ to help and is then slower) and the plan read ahead
+    (it steps the asked acceleration at the start, and the nose's own limits then make the nod).
+  - Step 3a: `k_speed_error` 0.3 /s, `lead_speed_mps` 3 m/s (the speed clock waits from 2.4 m/s behind; the nod
+    is made at 0.7 m/s and the clock is not for routine lag), `jerk_speed_mps3`, `speed_accel_cap_mps2`. None
+    discounts an expected lag.
+  - The height row has the same shape (the plan's vertical speed against the aircraft's). It met its go on
+    cards 3 and 4 and is not changed.
+
+*D7-4. The trace and the in-flight list.* New field `ol_spd_trail` (m/s, the expected lag taken off). The
+in-flight list gains `accel_age_s` (0 to 0.4) and `speed_trail_s` (0 to 2), set only in a hold. The replay tool
+prints, per speed change, the early nod (the first turning point of the nose in the first 12 s and how far it
+comes back) beside the lowest nose. Outside body-layer, so ordinary profile values; they would want the tuning
+mechanism (root `CLAUDE.md`). No new value crosses the process boundary except the two in-flight keys, which the
+debug API already checks finite and bounds.
+
+```mermaid
+flowchart LR
+    P["speed plan<br/>speed, acceleration"] -->|acceleration| S(("+"))
+    P -->|"speed, less 1.0 s x acceleration<br/>(D7-3: where he is expected to be)"| E(("−"))
+    V["measured speed"] --> E
+    E -->|"x 0.3 /s"| S
+    S -->|wanted forward acceleration| D["wanted nose =<br/>nose 0.15 s ago (D7-2)<br/>+ change for the missing acceleration"]
+    A["measured forward acceleration<br/>(0.15 s old)"] --> D
+    Q["measured pitch rate"] --> D
+```
+
+**(4) Tests** (section 6; the toy, sanity only)
+
+- **(ap)** the nose at 150 km/h on a toy resting at 7.3° of sideslip (the pedal-moved nose): a 30° turn each
+  way ends with the nose within 0.5° of the goal and the learnt value within 0.2° of 7.3°; at rests of 1.7° and
+  0.0° the result is what it was. Bench: 0.00°.
+- **(aq)** a sideslip at rest that starts 4.3° and 7.3° wrong is inside 1° of the goal for good within 30 s,
+  and never moves while the gate is shut (nose rate over 0.3 °/s, or the ball off centre). Bench: 16.9 s, 24.6 s.
+- **(ar)** the early nod: on 150 → 250, 200 → 250 and 150 → 200 km/h the nose comes back by at most 0.5° after
+  its first turning point, the speed goes at most 1 km/h past, and it is inside 1 km/h no later than the law as
+  built. The counterfactual, in the same test: with both values at 0 the nod is over 1.2°. Bench: 0.17° to 0.24°.
+- **(as)** each by itself: with `accel_age_s` 0 and `speed_trail_s` 0 the law writes, step for step, what it
+  wrote before; in a hold `ol_spd_trail` is 0; a pitch rate of 30 °/s moves the wanted nose by no more than
+  0.9°; a missing pitch rate moves it by nothing.
+- The 347 existing one-law cases were run on the candidate with both values on: 338 pass, 9 xfail as before.
+  Nothing is re-based.
+
+**(5) The next card (card 5), and its go.** Calm, over the sea, 500 m, SAU off, bank limit 30°, each goal held
+45 s. The main loop flies rows 1 to 6; rows 7 to 9 are the takes Stage 1 still owes, where the user flies the
+state by hand and the main loop takes.
+
+| # | What | Why |
+|---|---|---|
+| 1 | Take at 150 km/h (main loop's), hold 60 s | the sideslip at rest learnt past 3° |
+| 2 | 150 km/h: heading 30° right, back, 90° right, back, 90° left, back | D7-1 |
+| 3 | 150 → 250 km/h, hold; 250 → 150 km/h, hold | D7-2, D7-3; and the nose's heading after each (U86) |
+| 4 | `accel_age_s` 0 and `speed_trail_s` 0, then 150 → 250 → 150 km/h | the off side, beside 3, as card 3 did for the lift term |
+| 5 | both back on; 150 → 200 km/h, 200 → 250 km/h | card 2 and 3's change again |
+| 6 | 250 km/h: 500 → 600 → 500 m; 90° each way | nothing regressed |
+| 7 | **User flies level at 150 km/h, says so; take; hold 60 s; hand back** | owed by Stage 1 |
+| 8 | **User flies level at 250 km/h; take; hold 60 s; hand back** | owed by Stage 1 |
+| 9 | **User flies a steady 20° bank at 200 km/h; take; hold 30 s; hand back** | owed by Stage 1; reads the bank's overshoot at the take |
+
+**Go.** Turns at 150 km/h: the nose at most 2° past, inside 1° from 10 s after the roll-out (1.15 (6),
+unchanged; card 4 read 4.1° to 4.4° short). Speed changes: at most 3 km/h past and 1 km/h back (unchanged), the
+nose turning by more than 2° at most once (U79, unchanged), and the early nod at most 1° (new; flown 2.15°).
+Takes: Stage 1's go as written (held within 10 %, any wobble dies out, nothing jumps at the take or the
+hand-back). Row 4 is a comparison and has no go of its own. **Read, no go:** how long after each speed change
+the nose is inside 1° of the heading (U86); the largest sideslip and the speed's sag in the 90° turns at
+150 km/h; the acceleration's age and the acceleration per degree of nose from the replay tool; the bank's
+overshoot on row 9.
+
 ### 2. What is not a rule any more
 
 By the inventory's section 5 groups (114 rules; the break's own rules already left with the simple break).
@@ -3533,6 +3788,9 @@ four hand-back thresholds on the eight sorties and both Stage 0 flights (silent 
    loss wrong both ways; a plan that waits and still arrives; the floor gone; the height clock and the lift row's
    look-ahead by themselves. (ag) is folded into (ak). The toy's loss is on by default (D6-4), so every bench
    case from here on flies with it.
+   **Amendment 7 (1.17 (4)):** tests **(ap)** to **(as)** are written out there: the nose at 150 km/h on a toy
+   resting at 7.3° of sideslip; a sideslip at rest that starts wrong; the early nod of a speed-up with its
+   counterfactual; and each new value by itself, with its off value writing what the law wrote before.
 
 5. **"Gone" tests**: for each rule section 2 calls gone, the scenario that brought the rule, run on the new law
    without it (windup at a stop, the reference running away at full collective, sink beyond the band, the tilt at
@@ -3585,6 +3843,15 @@ card and its go). The in-flight list gains `lead_height_m`, `lift_per_vs_scale` 
 `lift_wait_span_g` was never built and is not on it. The Reviewer runs on this stage; performance, security, DoD
 and the merge stay once for the whole one-law change (user, 2026-12-04).
 
+**Amendment 7, 2026-12-06: Stage 1 continues, and card 5 closes Stages 1 and 2 if it passes.** Cards 3 and 4
+met the go for height at every speed, for the lowering at 250 km/h, the level-off out of a full climb and the
+speed changes' past and back. Left: the nose's heading at 150 km/h and the early nod (1.17), and Stage 1's three
+takes, which need the user to fly the state (level at 150 and at 250 km/h, a 20° bank). Stage 1's build takes
+1.17 (3), is reviewed, the plan is checked, and card 5 flies (1.17 (5) has the card and its go). The in-flight
+list gains `accel_age_s` and `speed_trail_s`. The Reviewer runs on this stage; performance, security, DoD and the
+merge stay once for the whole one-law change (user, 2026-12-04). **Parked by the user until normal cases fly
+well, and not started here:** the user's own speed-up technique, the margin law and the flight modes.
+
 **Measured first, and what blocks on it**
 
 | Measurement | Blocks |
@@ -3608,6 +3875,16 @@ card has it); the slow-flight effect and the pedal's effect (Stage 7). Vibration
 not looked at separately; the step fits' remainders (R² 0.94 to 0.99 for the stick) leave little room for it.
 
 ### Affected Modules / Files
+
+**Amendment 7 (1.17):** `flight_law_one.lua` (`M.direction`: the nose of the acceleration's moment;
+`step_wanted`: the expected lag off the speed correction; `init_at_take` and `step_steered`: no bound on the
+sideslip at rest; the trace field `ol_spd_trail`), `flight_profile.lua` (`one_law`: `accel_age_s`,
+`speed_trail_s` in; `beta_rest_max_deg` out; `beta_max_deg` 20), `debug_api.lua` (`ONE_LAW_KEYS`: the two new
+names with their ranges), `tests/test_flight_law_one_lua.py` (tests (ap) to (as)), `tools/replay_one_law.py` and
+its test (the early nod per speed change), `aircraft-layer/CLAUDE.md` (the one-law paragraph). The toy is not
+changed. `flight_control.lua`, today's law and body-layer are not touched. `plans/flight-law-one-law/bench/`:
+`speed_nod.lua`, `rest_sideslip.lua`, `accel_age_fit.py` and `candidate-amendment7.diff` are this pass's
+scratch, kept as the record; the diff is not the implementation.
 
 **Amendment 6 (1.16):** `flight_law_one.lua` (the lower collective bound; the height clock's input; the lift
 row's error), `flight_profile.lua` (`one_law`: `lead_height_m`, `lift_per_vs_table`, `lift_per_vs_scale`,
@@ -3700,6 +3977,14 @@ rewritten; (d) D6-1 and test (am), with today's law's digest read again; (e) the
 whole bench run, (ag) and (o5)'s climb re-based as 1.16 (7) says, and any other case that moves brought back
 with its numbers, untuned; (f) the trace fields, the in-flight names, the replay tool's lines; (g) the replay
 over card 2's trace as a smoke run. Then the Reviewer, then the plan check, then card 3.
+
+**Amendment 7, the order of this continuation:** (a) test (ar)'s counterfactual first, with the law unchanged:
+the toy must nod more than 1.2° on 150 → 250 km/h, or the build stops and reports; (b) D7-2 and D7-3, each
+with its off value, and tests (as), (ar); (c) D7-1 and tests (ap), (aq), with (aa), (ah) and the take cases run
+again (they read the sideslip at rest); (d) the whole bench: a case that moves comes back with its numbers,
+untuned (the candidate moved none); (e) the trace field, the two in-flight names, the replay tool's line;
+(f) the replay over card 4's trace as a smoke run: it must print 2.1° to 2.2° of early nod for both speed-ups.
+Then the Reviewer, then the plan check (per amendment and whole plan), then card 5.
 
 ### Co-moving Fields
 
@@ -3802,7 +4087,42 @@ nowhere else. D6-2 and D6-3 add no stored field.
 | `lead_height_m`, `lift_per_vs_scale`, `lift_ahead_s` | external (the in-flight values aid) | a value changed in flight | in a hold nothing moves (the gap and the wanted acceleration are near zero); during a change the clock or the row's error may change at once, bounded by the collective's pace, so the card changes them only in a hold |
 | the solver's lower collective bound | internal | every step | the travel stop and the pace only; no branch reads `routine_collective_min` in the one law |
 
+**Amendment 7.** Construction sites grepped in `flight_law_one.lua`: `beta_rest` is written in two places only,
+`init_at_take` (line 992) and `step_steered` (line 1113), and both carry the ±3° clamp that D7-1 removes; no
+other site builds or resets it. D7-2 and D7-3 store nothing: both are computed in the step from fields that
+already exist (`ref_spd`, the measured pitch rate). The rows above that say `clamp(sideslip, ±3°)` and "inside
+±3°" are superseded:
+
+| Field | Written by | Transition | Must hold true after |
+|---|---|---|---|
+| `beta_rest` | internal | take, unpark take | the sideslip as measured (inside its own ±20°), so the steered heading is the nose's heading and the take moves nothing, at any speed; with the sideslip missing, zero |
+| `beta_rest` | internal | gate of D5-3 open | follows the sideslip with 5 s; no other bound |
+| `beta_rest` | internal | gate shut, or a signal missing | holds its value |
+| `accel_age_s`, `speed_trail_s` | external (the in-flight values aid) | a value changed in flight | in a hold nothing moves (the plan's acceleration and the pitch rate are near zero); during a speed change the asked acceleration steps by up to 0.3 /s × the trail, so the card changes them only in a hold |
+
 ### Risks & Unknowns
+
+**Amendment 7, 2026-12-06.**
+
+- **A sideslip at rest learnt wrong is no longer held to 3°.** The gate is the only guard. It opened for 15 s
+  in the middle of the 150 → 250 km/h change and learnt the sideslip of the moment; that was right there (the
+  nose arrived on the heading), and it is what a slow steady swing inside 0.3 °/s with the ball centred would
+  also do. A wrong value puts the nose that far off the heading until the next rest, about 17 s for 4°. The
+  card reads `ol_beta_rest` against the sideslip at every hold.
+- **After a speed change the nose comes onto the heading late** (U86): 15 to 25 s for 4° to 7° on the bench. A
+  table of the sideslip at rest by speed would start the value right; it is not built now.
+- **The toy shows two thirds of the nod and has no drag of the aircraft's kind.** The aircraft gives 0.138 and
+  0.087 m/s² per degree of nose where the toy gives 0.171, and the nose's own time may differ, so 1.0 s of
+  trail is a first value; both numbers are on the in-flight list and row 4 of the card flies them off.
+- **`speed_trail_s` too long reads as a late start, not a nod** (bench at 2.0 s: 0.00° of nod, inside 1 km/h
+  at 39.1 s against 36.9 s, still sooner than as built). Too short leaves part of the nod. Neither goes past
+  the goal by more than 1 km/h on the bench.
+- **The speed held in a turn at 150 km/h sagged to 134 km/h and rose to 158 km/h** (card 4, the 90° turns).
+  Not designed on in this pass; the card reads it, and it may be the next finding.
+- **Below 150 km/h is unflown** for D4-2 as a whole (1.17 (3), D7-1's last point). Stage 7.
+- **Wind.** Still calm-air only (1.14 (3)). With the bound gone, a crosswind's drift would be learnt as
+  sideslip at rest if the exported sideslip turns out to be against the ground; the nose would still end on the
+  heading, which is what U77 asks. Unverified.
 
 **Amendment 6, 2026-12-05.**
 
@@ -4001,6 +4321,13 @@ second helicopter becomes a matrix, a limits table and a pace table. The open am
 a starting point for Stage 7's yaw row, which has only hand-flown cells today; and with the pedals leading,
 Stage 6a (the SAU as a stabiliser) is less likely to be needed, which is what its entry condition already says.
 
+**Amendment 7:** Stage 7 (slow flight) inherits a sideslip at rest with no bound of its own and must decide
+how the steered heading hands over to the nose near the hover; the per-speed table of U86 would be a cell of
+the per-aircraft matrix. The expected lag of D7-3 is the first place a plan's correction discounts what the
+aircraft is known to trail by; the user's flight modes (how fast a goal may change) change the plan's limits
+and leave it alone. Stage 3's changes together start from speed changes that no longer dip the nose 2° at the
+start.
+
 **Amendment 6:** Stage 3 (changes together) and Stage 4 (ground) both raise the collective for a climb the
 ground or a command needs; with the lift row giving what it is asked, the floor's bound and the look-ahead
 climbs get the acceleration they are sized on, and the height clock is what flies a climb that power cannot
@@ -4009,6 +4336,22 @@ be"*) become values of the plans' limits on goals, which is where D6-1 left the 
 is a per-aircraft cell, so a second helicopter fills it in with the rest of its matrix.
 
 ### Decisions Requiring User Input
+
+**Amendment 7, 2026-12-06 (open).** Already decided by the user's standing words and built into 1.17, not asked
+again: no fixed limit on the sideslip at rest (*"a fixed limit like this will sometimes be appropriate and
+sometimes cause unwanted behaviour"*); on heading means the nose (U77); the plan is not chased when the aircraft
+trails it as expected (*"do not overcorrect"*).
+
+- **U86: After a speed change at low speed, the nose comes onto the heading over about 15 to 20 s. Is that
+  acceptable for now?** At 150 km/h the aircraft flies 7° sideways, at 250 km/h none, so a speed change moves
+  the nose's resting place by up to 7°. Today he ends 4° off and stays there. With 1.17 he ends on the heading,
+  but only after he has re-learnt the sideslip at rest, which he does at rest: about 17 s for 4° (flown), up to
+  25 s for 7° (bench). Speeding up it is quicker, because he already learns on the way (card 4: on the heading
+  at arrival). The alternative is a per-aircraft table of the sideslip at rest by speed (three values measured:
+  7.3° at 150, 1.7° at 200, 0° at 250 km/h), so the nose stays on the heading through the change and the
+  learning only trims what is left. recommend: accept for now, and add the table only if card 5 reads the nose
+  more than 2° off the heading for longer than 20 s after a speed change; why: the table needs values below
+  150 km/h that nothing has measured, it is the smaller fault of the two, and the card reads exactly this.
 
 **Amendment 6, 2026-12-05 (answered the same day, user verbatim: *"diagram accepted. Questions - as recommended."*).** So Diagram 10 is accepted and U81 to U85 are as recommended below: U81 yes, U82 yes (no learning), U83 not now, U84 yes, U85 yes. Already decided by the user and built into 1.16, not asked again: no fixed
 collective floor in the one law; no rotor overspeed guard; the plan re-timed to what the aircraft gives, not
