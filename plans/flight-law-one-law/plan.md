@@ -820,7 +820,22 @@ line are 5 m apart, so the floor's need will often be what is flying him; the ca
 
 ### Decisions Requiring User Input
 
-**Amendment 9 (open; written out with their reasons in Part 2):** U88 (is Diagram 11 the design); U89 (the floor
+**Amendment 9 answered 2026-12-06 (user, verbatim):** *"U88 - I see no obvious issues, diagram OK / U89 - OK /
+U90 - I found data that 140 km/h is max climb speed. OK to slow to that temporarily when necessary. / U91 - see
+U90 / U92 - OK / U93 - OK"*. So: Diagram 11 accepted; U89, U92, U93 as recommended; **U90 and U91 changed**: on
+ground steeper than his climb, to keep the set height and to keep the floor alike, the speed goal flown may come
+down temporarily **as far as 140 km/h (the best-climb speed the user found), never below it**; the 50 km/h and
+100 km/h numbers are superseded (and a speed already under 140 km/h is not slowed for ground). D9-6 is built with
+140 km/h as its one lower bound, as a function of the geometry ahead as before. The bench numbers that used 50 and
+100 km/h are re-run in the build.
+
+**The user's idea, recorded (not designed):** *"you mentioned ground line and floor line. A 3D track would
+actually be a really good goal representation for the flight law. I'm not sure if it's practical, though."* A
+goal as a 3D track (position and height over the ground along a path, with the speed along it) rather than
+separate heading, height and speed goals. For a later design pass: whether the heading, height and speed plans can
+be read as one track's three projections, and what that buys over today's three S-curves.
+
+**Amendment 9 (as written before the answers; written out with their reasons in Part 2):** U88 (is Diagram 11 the design); U89 (the floor
 ahead protects 45 m at a 50 m floor, with no trigger; today's law, once it fires, climbs for the full 50 m);
 U90 (he slows by up to 50 km/h to keep the set height on steep ground); U91 (to keep the floor he slows as far
 as 100 km/h, past your "typically 50"); U92 (2 km of look-ahead for the mountain legs, your tuning value);
