@@ -49,7 +49,11 @@ What it is, and every choice in it (implementation-stage1.md lists them):
   (beta - rest) - n_r x r + n_d x (pedals right - at the start) - kap x n_d x
   (collective - at the start); the ball is the profile's centre + k_ball x
   (beta - rest). `T.YAW_FIT` holds the fitted values by km/h. The law reads
-  the nose's heading and rate, the sideslip and the ball.
+  the nose's heading and rate, the sideslip and the ball. Two more options
+  on it, both off by default (plan 1.18 (3), D8-4): `rest_of(km/h)` makes
+  `rest` follow the toy's speed every step (an aircraft whose sideslip at
+  rest moves with its speed), and `beta0` starts the sideslip there instead
+  of at `rest`, with the pedals out by what holds it (the ball out at a take).
 - Optional, off by default, for test (ai) (plan 1.15 (4), D5-6): lift that
   falls with the rotor RPM, `rpm_lift` = { g_per_pct = g of load lost per %
   of rotor RPM under the start's }. From 1.14 (2): at 250 km/h a collective
@@ -165,10 +169,13 @@ function T.new(opts)
     if opts.yaw ~= nil then
         local y = {}
         for k, v in pairs(opts.yaw) do y[k] = v end
-        y.psi = (p.psi - y.rest) % 360.0
+        if y.rest_of ~= nil then y.rest = y.rest_of(p.V * 3.6) end
+        local b0 = y.beta0 or y.rest
+        y.psi = (p.psi - b0) % 360.0
         y.r = 0.0
-        y.beta = y.rest
-        y.d0 = -p.ck.d
+        y.beta = b0
+        -- The pedals at the start hold the nose at `b0`: no yaw acceleration.
+        y.d0 = -p.ck.d + y.n_b * (b0 - y.rest) / y.n_d
         y.c0 = c
         p.yaw = y
     end
@@ -193,6 +200,7 @@ end
 -- The pedal-moved nose after one law step `dt` (see the header).
 local function step_yaw(p, dt)
     local y = p.yaw
+    if y.rest_of ~= nil then y.rest = y.rest_of(p.V * 3.6) end
     y.beta = wrap180(p.psi - y.psi)
     local r_dot = y.n_b * (y.beta - y.rest) - y.n_r * y.r
         + y.n_d * ((-p.ck.d) - y.d0) - y.kap * y.n_d * (p.ck.c - y.c0)
