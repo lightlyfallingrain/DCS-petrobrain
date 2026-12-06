@@ -1133,3 +1133,117 @@ standing bias. No new mechanism in this amendment is uncapped, and none reads a 
   per-speed table ahead of card 5?
 - Carried, unanswered: Stage 4's card flying a height change near the 50 m floor; U84's "slower climb" staying a
   card-3-only answer.
+
+## Plan check, amendment 8 (2026-12-06)
+
+**Verdict:** ALIGNED.
+
+Checked amendment 8 (section 1.18 (1)–(7), D8-1 to D8-4, U87) against `docs/acceptance/2026-12-06-bl-b154-card5-flight.md`
+and `docs/acceptance/2026-12-06-bl-b154-card6-flight.md` (the user's words and readings are the specification) and
+the goal check's OL1–OL22. No law code is changed by this pass (design only; confirmed — `beta_fn`/`beta_trim` do
+not exist yet in `flight_law_one.lua`, only `beta_rest_ball` from amendment 5). U86 was answered 2026-12-06
+(*"accepting the 15–20 s for now. Don't build the table"*) before this amendment, and amendment 8 is not a reopening
+of it: card 5/6 triggered U86's own falsifying condition (nose more than 2° off for longer than 20 s, both after
+slowing to 150 km/h and after a turn ending in a speed-up), but the fix built is the function the user separately
+and generally directed (*"Yes, I agree to functions... Highly recommended"*; *"That too is really a function of
+speed, not a table"*), not the per-speed table U86's own recommendation named as the alternative. Both of the
+user's directions are satisfied by the same mechanism, which is why this reads as resolving U86's symptom rather
+than overriding its answer.
+
+| expectation | stage | status |
+|---|---|---|
+| D8-1 against U86 ("Don't build the table") | D8-1 (`beta_fn = a/V² + b`, fitted on 68 holds, 0.21° rms / 0.60° max residual) | met — a function, not a table, exactly the form the user asked for twice in the same session; the plan's own comparison of forms (a/V, a/V³, a/V⁴, a straight line) shows the chosen V² form is within 0.02° of the best fit, so the shape was picked by measurement, not convenience |
+| D8-1 against U77 (on heading means the nose; crosswind may differ) | 1.18 (5), Risks | met, narrowed — the function reads indicated airspeed and gives a sideslip against the air; if the export is against the air (suggested, not shown, by a 0°–3° match to ground track in calm air) nothing changes at all in a crosswind. If it turns out to be against the ground the plan states the consequence plainly (a speed change in a crosswind brings part of the creep back) and names where this is settled: "Cards stay in calm air until Stage 0's wind leg is flown" — a real, already-tracked item (1.13; Stage 0 table, item (e), "not flown: the wind leg. It blocks nothing"), not a dangling reference. **Deferred correctly** to Stage 0 (e) |
+| D8-2 (`beta_rest = beta_fn + beta_trim`) against D5-3's gate | D8-2 | met — the gate (nose under 0.3°/s, ball within `beta_rest_ball` of centre, bank under 5°, plan at rest) is stated unchanged and reused verbatim; 1.18 (2) explicitly re-measured that the gate, not a bound, was already open through every hold, same habit as amendment 7's check on D7-1 |
+| D8-2 against D7-1 (no fixed limit on the learnt part) | D8-2 | met — the trim inherits D7-1's "no bound of its own" by name, and the plan derives its actual bound from the formula rather than asserting it: input `beta` clamped to ±20° (`beta_max_deg`, unchanged from amendment 7), `beta_fn` bounded to −1.80°..+7.08° inside the 150–320 km/h window, so `beta_trim = beta − beta_fn` cannot exceed ±(20 + 7.08) ≈ ±27.1°, exactly the figure the plan states |
+| D8-3 (take with ball out) against U77 | 1.18 (3); open as **U87** | met for recommendation (a), open for the decision — the plan is explicit that D8-3 "is what the plan builds unless the user answers otherwise," and recommendation (a) is argued on U77 directly ("the goal stays the heading the nose had"). This is the right shape: a recommendation stated and argued, not silently built as settled |
+| OL10 / OL12 (on heading at rest; sustained offset fails) | D8-1, D8-2 | met, improved over amendment 7 — the replay table in 1.18 (4) shows the amendment-7 transient (card 6: 8.1°–8.6° for 28–31 s; card 5: 6.1°–6.9° for 28–33 s) falling to 1.0°–1.9° for 0–18 s under the rule, and the bench shows some cases (150→250, 90° turns) never leaving 1° at all. No new sustained offset is introduced |
+| OL13 (limits are numbers, not switching behaviours) | D8-1's 150–320 km/h window, D8-2's gate | met — the speed window is a plain clamp with a stated held-last-value behaviour outside it (no new case/branch), and the "missing or non-finite speed" handling is checked with `math.isfinite()`, matching the existing `lift_per_vs` pattern rather than inventing a new one |
+| OL19 (predictable, no learning) | D8-2 (trim) | met, narrowed, carried from the amendment-7 reading — the trim is still a resting-adjustment loop gated by the unchanged "at rest" condition (finding 6 of the goal check: adjusting to the present flight is not memory); what moved is only how much of `beta_rest` the loop has to cover (7° down to ±0.6° on the flown holds), which makes the loop's job smaller, not different in kind |
+| OL20 (rough values are enough) | D8-1 (`a`, `b` fitted on one aircraft, one weight) | met, with a disclosed limit, not a silent one — Risks states plainly that a different weight/stores changes `a` and the trim "cannot follow a wrong curve during a speed change" (bench: 2.3° residual, gone ~10 s after arrival at a 1.3× mismatch), and names the card's own tell (a trim standing beyond ±1° at one speed says the fit needs another point) |
+| OL21 (ordinary flight no worse) | deferred → 1.18 (7), card 7's go | deferred correctly — (7) names its own next card (card 6's two turns-with-speed-up repeated, a 250→150 slow-down with heading held, a hand-flown take at 150 km/h, a 90° left turn) and that card's own criteria carry forward 1.17 (5)'s unchanged go for what amendment 8 does not touch |
+| OL22 (the stack is gone at the end) | not touched by this amendment | not applicable — amendment 8 only changes how `beta_rest` is computed inside the one law; it adds no parallel rule and removes none |
+
+### What this check was asked to trace
+
+1. **D8-1 against U86 and U77.** Covered in the table above. One more check worth stating: the function's own
+   stated form (tail-rotor side thrust over dynamic pressure, less the fin's share) is not asserted as physics —
+   the plan calls it "inferred" and backs the choice with the comparison-of-forms table, so the V² shape is a
+   measured pick, not an assumed one dressed as a derivation.
+2. **D8-2 against D5-3's gate and D7-1.** Covered above. Also checked: D8-2's "not learning while the plan moves
+   was replayed and is worse" line (59 s vs 73 s over 1° on card 5) is a real counterfactual run on the flown
+   traces, not an assertion — the plan states the replayed numbers for the rejected alternative, the same habit as
+   amendment 7's rejected alternatives (gentler plan start, read-ahead).
+3. **D8-3's take behaviour and U87.** The three options (a/b/c) are argued against the same measurements (six level
+   takes, up to 12.1° of sideslip at the take, every one resting within 0.6° of the function after relearning), and
+   the recommendation names its own cost plainly (up to ~15° of bank for a few seconds right after a take with the
+   ball far out) rather than only its benefit. Option (c), "as today," is offered as a one-line change back if the
+   visible bank reads as "something jumps at the take" — this is the same shape as U86's own falsifying condition,
+   a named way the recommendation could be wrong, checked by the next card rather than assumed right.
+4. **The collective-coupling finding (not designed on).** Properly disclosed, not silently dropped: 1.18 (2) states
+   the measurement (≈1.8° per 1.0 collective at 200 km/h, sign not understood), 1.18's "read, not designed on" line
+   and the Risks entry both name it, and both state the trigger for acting on it ("a second term if card 7 shows it
+   matters"). This is the same shape as amendment 8's own habit elsewhere of naming a falsifying condition rather
+   than building ahead of the evidence.
+
+### Findings
+
+None blocking.
+
+### Questions for the user
+
+- **U87** (plan's own wording): when he takes the aircraft with the ball out, should he fly a small heading change
+  straight away to put the nose back on the heading it had (recommended, (a)), keep the flight path with no bank
+  ((b)), or stay as today, a slow creep back over 30–65 s ((c), which you called card 5's instance of acceptable)?
+- Carried, unanswered: Stage 4's card flying a height change near the 50 m floor; U84's "slower climb" staying a
+  card-3-only answer; U86's own per-speed-table alternative, now effectively superseded by the function rather than
+  separately withdrawn — worth a one-line confirmation that the function is accepted in its place.
+
+## Whole-plan check — 2026-12-06 (card 7 follows)
+
+**Verdict:** ALIGNED. Triggered by the stated two-or-more-amendments-since-the-last-whole-plan-check rule
+(amendments 7 and 8 have landed since the 2026-12-06 amendment-7 whole-plan check) and by AGENTS.md's "before each
+flight card" rule (1.18 (7) names card 7 next).
+
+**User decisions and mechanisms, in order, carried from the prior whole-plan checks plus amendment 8's own:**
+U62–U87 as listed above (U87 open), through amendment 7's D7-1–D7-4; and amendment 8's D8-1 (`beta_fn`, the
+sideslip-at-rest function of speed), D8-2 (`beta_trim`, the learning that trims what the function leaves), D8-3
+(take behaviour, open as U87), D8-4 (trace/toy additions).
+
+| amendment | earlier decision/mechanism it touches | meaning changed in flight? | finding |
+|---|---|---|---|
+| 8, D8-1/D8-2 (`beta_rest` = `beta_fn` + `beta_trim`, replacing "one learnt number") | D4-2's `psi_s` formula (`psi + beta − beta_rest`); D7-1's input clamp (`beta_max_deg` 20°, unchanged); D5-3's gate (unchanged) | no to the formula, the clamp or the gate — all three are read and reused exactly as before (checked against the formula, not the plan's framing: `psi_s` is computed from whatever `beta_rest` now is, and nothing downstream of it changed). What changed is only how `beta_rest` itself is assembled, and the plan states this as "Superseded," not as a silent reinterpretation | none — `beta_rest`'s derived bound (±27.1°, worked out above) is tighter than D7-1's own stated "cannot leave ±20°" framing only in the sense that it is now two summed bounded terms instead of one; neither term is uncapped |
+| 8, D8-1 against U77 (crosswind) | the steered-heading formula's use of sideslip "against the air" | not yet — correctly left as an open, named unknown (Stage 0's wind leg), not assumed either way; the plan states the consequence of being wrong (creep returns, scaled by drift angle) rather than asserting the assumption holds | none — this is a disclosed unknown with a named resolution point, not a gap |
+| 8, D8-3 (take behaviour) | U77 (on heading means the nose); the take's existing `beta_off`/`ref_hdg.x` mechanism (unchanged formula, new input) | yes, pending U87 — which of (a)/(b)/(c) ships changes how visibly the aircraft moves right after a take with the ball out (0 to ~15° of bank). This is squarely a routine-flying decision, not a protective one, and the plan does not build ahead of the answer where it would commit to a specific visible behaviour | none — correctly held open, with its own cost named per option, same as U86 was |
+
+### Checking "ground avoidance", "control left" and the floor against their own names (again, after amendment 8)
+
+- **`a_need` (ground avoidance).** Untouched. Grepped: amendment 8's full text (1.18) contains no reference to
+  `a_need`.
+- **`a_lo` (floor).** Untouched; same grep, no reference.
+- **`left_i` (control left).** Untouched; same grep, no reference.
+- **`beta`/`beta_rest`/`beta_fn`/`beta_trim` (the mechanism this pass touches).** Feed only `psi_s`, the internal
+  heading-steering quantity (confirmed again, carried from the amendment-4/7 whole-plan checks) — never a
+  protective or ground-avoidance line. Amendment 8 does not widen or remove any protective cap; it restructures a
+  routine mechanism's own internal computation. The BL-16 retro's warning shape (a protective mechanism whose input
+  quietly grows to include a routine goal, worsened by an uncapped branch) does not apply: nothing here is
+  protective, and nothing here is uncapped — the new derived bound (±27.1°) is tighter in form than "no bound
+  stated" would be, since it is now visibly the sum of two named bounded terms.
+
+### Sane values, always
+
+Checked against root `CLAUDE.md`. `beta_fn` is bounded by its own stated speed window (150–320 km/h) with a
+held-last-value behaviour outside it and on a missing/non-finite speed (checked with `math.isfinite()`), so it
+cannot itself produce an unbounded or NaN/inf value. `beta_trim` is a slow (5 s) copy of a bounded difference, with
+its bound derived rather than asserted (±27.1°, worked out above) — matching the rule that "each bound names where
+its number comes from" (here: a measurement, `beta_max_deg`, plus the function's own fitted range). Neither new
+mechanism is a control output or a protective demand, so the rank order (aircraft limits, then protective need,
+then routine) is untouched, consistent with every prior whole-plan check on this plan.
+
+### Questions for the user
+
+- Carried from the per-amendment check: **U87** — on a take with the ball out, fly a small heading change at once
+  ((a), recommended), keep the flight path ((b)), or stay as today ((c))?
+- Carried, unanswered: Stage 4's card flying a height change near the 50 m floor; U84's "slower climb" staying a
+  card-3-only answer; a one-line confirmation that the function (D8-1/D8-2) is accepted in place of U86's own
+  per-speed-table alternative.
