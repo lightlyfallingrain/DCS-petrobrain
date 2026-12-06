@@ -809,19 +809,35 @@ function M.turn_pedal(phi, v_t, ias_kmh, phi_dot_star, profile)
     return clamp(ped, -cfg.turn_ped_max, cfg.turn_ped_max)
 end
 
+-- The lift lost per m/s of vertical speed, m/s^2 per m/s, at an indicated
+-- airspeed in km/h (Part 2, main-loop addition 2026-12-06; user: "That too is
+-- really a function of speed, not a table"): a straight line in speed,
+-- `lift_per_vs_rotor` + `lift_per_vs_wing_per_kmh` x IAS, bounded to
+-- `lift_per_vs_min`..`lift_per_vs_max`. 0 for a missing or non-finite speed:
+-- never read at a stand-in speed.
+function M.lift_per_vs(ias_kmh, cfg)
+    if not finite(ias_kmh) then
+        return 0.0
+    end
+    local loss = cfg.lift_per_vs_rotor + cfg.lift_per_vs_wing_per_kmh * ias_kmh
+    if not finite(loss) then
+        return 0.0
+    end
+    return clamp(loss, cfg.lift_per_vs_min, cfg.lift_per_vs_max)
+end
+
 -- How much more than the wanted upward acceleration the lift row asks, as a
 -- share of it (1.16 (4), D6-3): the vertical speed changes by the wanted
 -- acceleration x `lift_ahead_s` over the time the lift loop takes to answer,
--- and each m/s of it costs `lift_per_vs_table` m/s^2 of lift (measured), so
--- the row asks for that now rather than after the loss shows. What it adds,
--- the wanted acceleration x this share, is zero in a held climb or descent.
--- A missing or non-finite speed gives 0: the table is never read at a
--- stand-in speed.
+-- and each m/s of it costs `lift_per_vs` of lift, so the row asks for that
+-- now rather than after the loss shows. What it adds, the wanted acceleration
+-- x this share, is zero in a held climb or descent. A missing or non-finite
+-- speed gives 0.
 function M.lift_ahead(ias_kmh, cfg)
     if not finite(ias_kmh) then
         return 0.0
     end
-    local ahead = cfg.lift_per_vs_scale * interp(cfg.lift_per_vs_table, ias_kmh) * cfg.lift_ahead_s
+    local ahead = cfg.lift_per_vs_scale * M.lift_per_vs(ias_kmh, cfg) * cfg.lift_ahead_s
     if not finite(ahead) then
         return 0.0
     end
@@ -1568,7 +1584,7 @@ function M.trace_fields(state)
         .. "ol_exp_s=%s ol_exp_ov=%s ol_f=%s ol_dd=%s ol_xc=%s ol_hb_yaw=%s ol_hb=%s "
         .. "ol_ref_hdg=%s ol_ref_hdg_v=%s ol_psi_s=%s ol_wait=%s ol_beta_rest=%s "
         .. "ol_ref_spd=%s ol_ref_h=%s ol_ref_h_v=%s ol_wait_spd=%s ol_wait_h=%s "
-        .. "ol_turn_ped=%s ol_phi_lead=%s ol_gap_h=%s ol_lift_ahead=%s",
+        .. "ol_turn_ped=%s ol_phi_lead=%s ol_gap_h=%s ol_lift_ahead=%s ol_spd_trail=%s",
         n(state.left), n(state.left_p), n(state.left_r), n(state.pace),
         tostring(state.lim_reason), n(state.up_rate),
         n(lines.left), n(lines.rpm), n(lines.stall),
@@ -1581,7 +1597,8 @@ function M.trace_fields(state)
         n(state.hb_yaw_s), tostring(state.handback_reason),
         n(r_hdg.x), n(r_hdg.v), n(state.dbg_psi_s), n(state.dbg_wait), n(state.beta_rest),
         n(r_spd.x), n(r_h.x), n(r_h.v), n(state.dbg_wait_spd), n(state.dbg_wait_h),
-        n(state.turn_ped), n(state.dbg_phi_lead), n(state.dbg_gap_h), n(state.dbg_lift_ahead))
+        n(state.turn_ped), n(state.dbg_phi_lead), n(state.dbg_gap_h), n(state.dbg_lift_ahead),
+        n(state.dbg_spd_trail))
 end
 
 return M

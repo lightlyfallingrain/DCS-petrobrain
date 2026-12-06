@@ -1219,16 +1219,30 @@ M.PROFILES["Mi-24P"] = {
         -- The lift row asks, on top of the wanted upward acceleration, for
         -- the lift the vertical speed is about to take (1.16 (4), D6-3):
         -- the factor is 1 + min(scale x loss x `lift_ahead_s`,
-        -- `lift_ahead_max`), 1.2 at 200 km/h. The loss is m/s^2 of upward
-        -- acceleration per m/s of vertical speed, by km/h: 200 measured on
-        -- cards 1 and 2, 2026-12-05 (0.50, 0.50, 0.54; plan 1.16 (2)); 150,
-        -- 250 and 300 the same value, inferred. `lift_ahead_s` is the time
-        -- the lift loop takes to answer (bench, 1.16 (4): 0.2 s leaves 1.5 m
-        -- past, 0.4 s 0.3 m, 0.8 s over-delivers 1.13 to 1.17; range 0 to
-        -- 0.8 s). `lift_per_vs_scale` range 0 to 2; 0 is off and flies as
-        -- card 2 did. `lift_ahead_max` is a bound, fixed: the row never asks
-        -- more than 1.5 x the wanted acceleration.
-        lift_per_vs_table = { { 150.0, 0.50 }, { 200.0, 0.50 }, { 250.0, 0.50 }, { 300.0, 0.50 } },
+        -- `lift_ahead_max`), 1.21 at 200 km/h. The loss is m/s^2 of upward
+        -- acceleration per m/s of vertical speed, a straight line in IAS
+        -- (km/h): rotor + wing_per_kmh x IAS (Part 2, main-loop addition
+        -- 2026-12-06; the wing's share grows about with speed,
+        -- `research/2026-12-06-mi24-wing-lift-share.md`). Both fitted by
+        -- least squares to the replay tool's per-change fits of cards 2 to
+        -- 4, every height change of 30 m or more (22: 3 at 150 km/h, 13 at
+        -- 200, 6 at 250): 0.345 at 150, 0.53 at 200, 0.715 at 250 (measured
+        -- means 0.39, 0.51, 0.73); residual 0.11 rms, 0.28 at most (a
+        -- collective-limited climb at 250). The fitted value at 0 km/h is
+        -- negative, so `rotor` is the line's offset over 150 to 250 km/h,
+        -- not a rotor share by itself. Bounded to `lift_per_vs_min` ..
+        -- `lift_per_vs_max`, fixed: the measured fits' range, 0.31 to 0.97,
+        -- rounded out (the line meets 0.3 at about 140 km/h and 1.0 at
+        -- about 330). Above 250 km/h nothing is measured. `lift_ahead_s` is
+        -- the time the lift loop takes to answer (bench, 1.16 (4): 0.2 s
+        -- leaves 1.5 m past, 0.4 s 0.3 m, 0.8 s over-delivers 1.13 to 1.17;
+        -- range 0 to 0.8 s). `lift_per_vs_scale` range 0 to 2; 0 is off and
+        -- flies as card 2 did. `lift_ahead_max` is a bound, fixed: the row
+        -- never asks more than 1.5 x the wanted acceleration.
+        lift_per_vs_rotor = -0.21,
+        lift_per_vs_wing_per_kmh = 0.0037,
+        lift_per_vs_min = 0.3,
+        lift_per_vs_max = 1.0,
         lift_per_vs_scale = 1.0,
         lift_ahead_s = 0.4,
         lift_ahead_max = 0.5,

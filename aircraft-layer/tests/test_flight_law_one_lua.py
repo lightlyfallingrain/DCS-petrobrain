@@ -1962,7 +1962,8 @@ print(show(L.expected_pedal(0.01, nil, 150.0, with_cfg({ rho_d_scale = 1.5 }).on
 def test_the_trace_carries_the_references() -> None:
     """D4-4: the trace line carries the heading reference and its rate, the steered heading,
     the three clocks' `wait`, the sideslip at rest, the speed reference, the height reference
-    and its rate; how far the height plan is in front, and the lift row's look-ahead."""
+    and its rate; how far the height plan is in front, and the lift row's look-ahead; the
+    expected lag taken off the speed correction (amendment 7, D7-4)."""
     out = _run(
         """
 local m = measured_at({ sideslip_deg = 1.5, sideslip_valid = true })
@@ -1986,15 +1987,19 @@ print(L.trace_fields(st))
         "ol_phi_lead",
         "ol_gap_h",
         "ol_lift_ahead",
+        "ol_spd_trail",
     ):
         assert math.isfinite(float(fields[name])), (name, fields)
     assert float(fields["ol_psi_s"]) == pytest.approx(10.0)
     assert float(fields["ol_beta_rest"]) == pytest.approx(1.5)
     assert float(fields["ol_wait"]) == 1.0
     # Amendment 6 (1.16 (4), D6-5): on its goal the height plan is nowhere in front, and the
-    # lift row's factor less 1 is 0.2 at 200 km/h.
+    # lift row's factor less 1 is 0.212 at 200 km/h (0.53 x 0.4 s; the main-loop addition of
+    # 2026-12-06 made the loss a line in speed).
     assert float(fields["ol_gap_h"]) == 0.0
-    assert float(fields["ol_lift_ahead"]) == pytest.approx(0.2)
+    assert float(fields["ol_lift_ahead"]) == pytest.approx(0.212)
+    # Amendment 7 (D7-4): in a hold no expected lag is taken off.
+    assert float(fields["ol_spd_trail"]) == 0.0
 
 
 # (ac), the flight-matched pitch case.
@@ -2907,7 +2912,9 @@ print(#a, show(diff))
 
 
 def test_ao_the_look_ahead_is_1_2_at_200_and_never_over_1_5() -> None:
-    """(ao): the factor less 1 is 0.2 at 200 km/h (0.50 m/s^2 per m/s x 0.4 s), and never over
+    """(ao): the factor less 1 is 0.212 at 200 km/h (0.53 m/s^2 per m/s x 0.4 s; 0.2 with the
+    table of amendment 6, 0.50 at every speed, until the main-loop addition of 2026-12-06), and
+    never over
     0.5 at any setting in the in-flight ranges (scale 0 to 2, `lift_ahead_s` 0 to 0.8) and any
     speed the one law flies; 0 with the scale at 0; 0 with the speed missing, NaN or
     infinite."""
@@ -2927,7 +2934,7 @@ print(show(L.lift_ahead(200.0, CFG)), show(top),
 """
     )
     at200, top, off, none, nan, inf, ninf = _nums(out)
-    assert at200 == pytest.approx(0.2)
+    assert at200 == pytest.approx(0.212)
     assert top == pytest.approx(0.5)
     assert (off, none, nan, inf, ninf) == (0.0, 0.0, 0.0, 0.0, 0.0)
 
@@ -2988,7 +2995,7 @@ print(show(on.dbg_a_u), show(on.dbg_lift_ahead), show(on.cmd.c - off.cmd.c),
     )
     asked, ahead, dc, ds = _nums(out)
     assert asked == 0.0
-    assert ahead == pytest.approx(0.2)
+    assert ahead == pytest.approx(0.212)
     assert dc == 0.0 and ds == 0.0
 
 
@@ -3010,6 +3017,37 @@ print(show(st.dbg_lift_ahead), show(st.cmd.c - COMMAND.collective))
     ahead, raised = _nums(out)
     assert ahead == 0.0
     assert raised > 0.0
+
+
+def test_the_lift_lost_per_vertical_speed_is_a_bounded_line_in_speed() -> None:
+    """Main-loop addition 2026-12-06 (plan Part 2, beside U86): the lift lost per m/s of
+    vertical speed is -0.21 + 0.0037 x IAS (km/h), fitted to cards 2 to 4: 0.345 at 150, 0.53
+    at 200, 0.715 at 250 km/h; never under 0.3 or over 1.0 at any finite speed (it meets them at
+    about 138 and 327 km/h); 0 for a missing, NaN or infinite speed. `lift_per_vs_scale` stays
+    on top: the look-ahead at 250 km/h is 0.715 x 0.4 s, and half that at scale 0.5."""
+    out = _run(
+        """
+local lo, hi = math.huge, -math.huge
+for v = -100, 600, 1 do
+    local x = L.lift_per_vs(v, CFG)
+    lo, hi = math.min(lo, x), math.max(hi, x)
+end
+print(show(L.lift_per_vs(150.0, CFG)), show(L.lift_per_vs(200.0, CFG)),
+    show(L.lift_per_vs(250.0, CFG)), show(L.lift_per_vs(100.0, CFG)),
+    show(L.lift_per_vs(400.0, CFG)), show(lo), show(hi),
+    show(L.lift_per_vs(nil, CFG)), show(L.lift_per_vs(NAN, CFG)),
+    show(L.lift_per_vs(math.huge, CFG)), show(L.lift_per_vs(-math.huge, CFG)),
+    show(L.lift_ahead(250.0, CFG)),
+    show(L.lift_ahead(250.0, with_cfg({ lift_per_vs_scale = 0.5 }).one_law)))
+"""
+    )
+    v150, v200, v250, v100, v400, lo, hi, none, nan, inf, ninf, ahead, half = _nums(out)
+    assert (v150, v200, v250) == pytest.approx((0.345, 0.53, 0.715))
+    assert (v100, v400) == (0.3, 1.0)
+    assert lo == 0.3 and hi == 1.0
+    assert (none, nan, inf, ninf) == (0.0, 0.0, 0.0, 0.0)
+    assert ahead == pytest.approx(0.715 * 0.4)
+    assert half == pytest.approx(0.5 * 0.715 * 0.4)
 
 
 # ---------------------------------------------------------------------------------------------
