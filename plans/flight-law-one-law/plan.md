@@ -307,7 +307,7 @@ manoeuvre to the next: where the controls rest is simply where they are when not
 
 **Amendment 8, 2026-12-06, in place of the items below:**
 
-1. **Answer U87** (one question, below): what he should do when he takes the aircraft with the ball out.
+1. ~~Answer U87~~ answered 2026-12-06: *"U87 - A"* (a planned heading change straight away puts the nose back on the take's heading).
 2. **Nothing to fly now.** 1.18 is built and reviewed first.
 3. **Then card 7**, from the branch the card will name (1.18 (7)). The main loop flies card 6's two turns with
    a speed-up again, a slow-down from 250 to 150 km/h on one heading, and a 90° left turn at 150 km/h. **You
@@ -715,7 +715,7 @@ arrives later, without speeding up at the end to make good the time.
 
 ### Decisions Requiring User Input
 
-**Amendment 8 (open; written out with its reasons in Part 2):** U87 (when he takes the aircraft with the ball
+**Amendment 8 (answered 2026-12-06, user verbatim: *"U87 - A"*; D8-3 is built as written; written out with its reasons in Part 2):** U87 (when he takes the aircraft with the ball
 out, he flies a small heading change in the first 10 s or so to put the nose back on the heading it had, where
 today the nose drifts 8° to 12° off and creeps back over 30 to 65 s; agreed?).
 
