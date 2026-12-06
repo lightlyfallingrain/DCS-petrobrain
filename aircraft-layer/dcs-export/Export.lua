@@ -283,7 +283,12 @@ creating/deleting the flag file.
 -- at rest unbounded, the nose of the acceleration's moment, the speed plan
 -- trailed, one trace field), `flight_profile.lua` and `debug_api.lua` (two
 -- more `one_law__NAME` keys). No wire field changes; same reason.
-local EXPORT_SCRIPT_VERSION = "2026-12-06a"
+--
+-- `"2026-12-06b"` (BL-B154 amendment 8, plan 1.18): `flight_law_one.lua` (the
+-- sideslip at rest a function of speed plus a learnt trim, the take with the
+-- ball out, one trace field) and `flight_profile.lua` (four values). No new
+-- in-flight key, no wire field changes; same reason.
+local EXPORT_SCRIPT_VERSION = "2026-12-06b"
 
 local MOD_DIR = lfs.writedir() .. "Scripts\\Petrobrain\\"
 

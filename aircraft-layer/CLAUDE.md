@@ -89,6 +89,14 @@ This is a **live-process/networked service, not an offline batch pipeline** — 
   `lift_per_vs_min`..`lift_per_vs_max`, fitted to cards 2 to 4) instead of a table; trace `ol_spd_trail`; in-flight
   keys `accel_age_s`, `speed_trail_s` (0 is the law of 1.16). The replay tool adds, per speed change, the early nod
   (`early_nod`: how far the nose comes back from its first turning point in the first 12 s).
+  **Amendment 8** (plan 1.18): the sideslip at rest is a function of speed plus a learnt trim (`beta_rest_fn`:
+  `beta_rest_a` / V² + `beta_rest_b`, V the IAS taken inside `beta_rest_v_lo_kmh`..`beta_rest_v_hi_kmh`, so +7.08
+  to −1.80°; held at its last value while the speed is missing); the trim follows the sideslip less the function
+  through the same rest gate with the same 5 s. A take at rest (`beta_at_rest`) measures; a take with the ball out
+  starts the trim at 0, so the heading plan flies the nose back onto the take's heading (U87). Trace `ol_beta_trim`
+  (`ol_beta_rest` is the sum); no new in-flight key. The toy's pedal-moved nose takes `rest_of` (a sideslip at rest
+  that follows its speed) and `beta0` (the ball out at the take), both off by default. The replay tool adds the
+  nose against the heading reference per speed change and per roll-out, and the trim per hold.
 
 ## Commands
 
