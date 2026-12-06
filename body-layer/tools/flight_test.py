@@ -66,6 +66,10 @@ STICK = ("pitch", "roll", "pedals")
 GUARD_PITCH_DEG = 30.0
 GUARD_BANK_DEG = 60.0
 GUARD_SINK_MPS = 15.0
+#: The floor the guard and the collector's hold/pulse safety use, metres AGL.
+#: 300 by default; the top-level `--floor M` sets it, 0 for none (user,
+#: 2026-12-06: *"ok to modify flight tool to allow any altitude"*, for the
+#: BL-B154 ground card).
 GUARD_FLOOR_M = 300.0
 #: A manoeuvre starts only from here: steady, high enough, collective with
 #: room both ways (the lost run started at lift 0.98).
@@ -481,8 +485,10 @@ def hold(
     hold_s: float,
     ramp_s: float = 0.0,
     release_s: float = 1.0,
-    floor: float = GUARD_FLOOR_M,
+    floor: float | None = None,
 ) -> None:
+    if floor is None:
+        floor = GUARD_FLOOR_M
     value = max(-1.0, min(1.0, to_command(axis, physical)))
     _call(
         f"{_collector()}/debug/hold",
@@ -680,9 +686,23 @@ def cmd_events(_: argparse.Namespace) -> None:
         print(f"{ev['t0']:8.1f} {ev['label']:<34} {ev['result']:<10} {metrics(w)}")
 
 
+def _set_floor(floor_m: float) -> None:
+    """`--floor`: the guard's floor and the manoeuvre start height (floor +
+    100 m; none with no floor)."""
+    global GUARD_FLOOR_M, START_MIN_AGL_M
+    GUARD_FLOOR_M = max(0.0, floor_m)
+    START_MIN_AGL_M = GUARD_FLOOR_M + 100.0 if GUARD_FLOOR_M > 0.0 else 0.0
+
+
 def main() -> None:
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    p.add_argument(
+        "--floor",
+        type=float,
+        default=300.0,
+        help="guard floor, m AGL (0 = none); manoeuvres start from floor + 100",
     )
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("record")
@@ -737,6 +757,7 @@ def main() -> None:
     )
     s.add_argument("value", type=float, nargs="?")
     args = p.parse_args()
+    _set_floor(float(args.floor))
     handlers = {
         "record": cmd_record,
         "status": cmd_status,
