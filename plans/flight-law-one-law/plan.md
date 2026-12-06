@@ -3827,8 +3827,8 @@ gains `k_ball_pedal`, `rho_d_scale`, `lead_wait_from`, `gen_end_share` and `beta
 **2026-12-06, user (verbatim), on card 5's take in a 20° bank (he held the bank and kept turning):** *"take in
 bank: keep the bank, if it is over 4 deg. If bank <= +-4deg, level off. As it works with the main branch."* So
 the take rule stands as built: both laws share `takeover_level_bank_deg` (`flight_control.lua`, 5.0 today) and
-hold a bank at or over it, level one under it. The user's number is 4°, the code's 5°; which one is kept went
-back to the user. (Main-loop note.)
+hold a bank at or over it, level one under it. The user's number was 4°, the code's 5°; answer (verbatim): *"keep 5 deg"*.
+(Main-loop note.)
 
 **2026-12-06, user (verbatim): *"Seat change has no effect unless coupled with Mode 2 change."*** So Stage 1's
 card drops the seat change: in mode 1 he keeps flying across a seat swap; a seat change matters only together with
