@@ -3566,6 +3566,10 @@ in the 30° and 90° heading changes (under 3°)" is joined by 1.14 (4)'s number
 `test/bl-b154-flight-values` (the `law KEY VALUE` command) is a testing aid and takes the light path; its list
 gains `k_ball_pedal`, `rho_d_scale`, `lead_wait_from`, `gen_end_share` and `beta_rest_tau_s`.
 
+**2026-12-06, user (verbatim): *"Seat change has no effect unless coupled with Mode 2 change."*** So Stage 1's
+card drops the seat change: in mode 1 he keeps flying across a seat swap; a seat change matters only together with
+a change to mode 2, which is not this law's card. (Main-loop note, not an architect amendment.)
+
 **Amendment 5, 2026-12-05: Stage 1 continues once more, and card 1 is flown again.** Card 1 found the turns'
 last fault (the pedals and the bank follow behind at the roll-out, 1.15). Stage 1's build takes 1.15 (4), is
 reviewed, and flies card 1 again with a 100 m height change and a 50 km/h speed change each way added, because
