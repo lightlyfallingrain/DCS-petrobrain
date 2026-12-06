@@ -1134,3 +1134,177 @@ tools/replay_one_law.py` pass; `luac5.1 -p` on `Export.lua`, every `Petrobrain/*
 pass, globals read by `flight_law_one.lua` stdlib only (`ipairs math pairs string tostring type`);
 `.claude/scripts/fast-tests.sh aircraft-layer`: 1975 passed, 9 xfailed; `test_flight_control_one_law_seam.py`
 (today's law's digest) and `test_export_lua_constants_parity.py` pass.
+
+## Amendment 8 build
+
+Video game add-on context: the law flies the simulated Mi-24P in DCS World for the player's AI copilot; nothing
+here controls real hardware.
+
+### Implementation Summary
+
+Built on `feature/bl-b154-one-law` from `e60a19b0`, in "Amendment 8, the order of this continuation" (plan,
+Implementation Plan). U87 answered (user, verbatim: *"U87 - A"*): D8-3 built as written. Today's law,
+`flight_control.lua`, `flight_desired.lua` and `debug_api.lua` are untouched (U71; the pinned digest passes).
+`bench/candidate-amendment8.diff` was read as a sketch: its `beta_take_mode` switch and its "function is nil when
+`a` and `b` are both 0" are not built (with both at 0 the function is simply 0 at every speed).
+
+1. **(a) The gate held, on the law unchanged.** The toy's two options first (`yaw.rest_of`, `yaw.beta0`, off by
+   default; the candidate's toy change, with the start's pedal offset `n_b x (beta0 - rest) / n_d` so the nose has
+   no yaw acceleration at the start), then test (au) on the unchanged law: 150 -> 250 km/h **3.62°** off (over
+   3°), the 90° right turn with 150 -> 250 km/h **6.51°** past (over 5°). (au) red on all five of its "on" cases.
+2. **(b) D8-1, D8-2 with the take still measuring.** `M.beta_rest_fn(ias_kmh, cfg)` beside `M.lift_per_vs`, same
+   shape: nil for a missing or non-finite speed (and for a non-finite result), V clamped to
+   `beta_rest_v_lo_kmh`..`beta_rest_v_hi_kmh`. `step_steered` holds `beta_fn` while the function gives nil, learns
+   `beta_trim -> (beta - beta_fn)` through D5-3's gate (now `M.beta_at_rest` plus the plan at rest) only with a good
+   speed, and writes `beta_rest = beta_fn + beta_trim` every step, before the offset is read. A take with no good
+   speed has `beta_fn` 0 and `beta_fn_ok` false; the first good speed lowers the trim by the function's arrival in
+   that step, so the sum does not step (Co-moving Fields). **Check: with `beta_rest_a` and `beta_rest_b` at 0 the
+   whole one-law file read what it read before** except the four tests that write `st.beta_rest` directly (and
+   (au), whose "on" half needs the function): profile edited, run, restored by checksum
+   (`ce2d29e6…` before and after).
+3. **(c) D8-3.** At a take, `M.beta_at_rest` (nose under 0.3 °/s, ball within `beta_rest_ball`, bank under 5°) or
+   no good speed: the trim is the sideslip less the function (the take measures). Otherwise the trim is 0,
+   `beta_off = beta - beta_fn`, and the heading reference starts at `psi + beta_off`, the steered heading; the goal
+   stays the nose's heading. A missing sideslip at the take: trim 0, `beta_rest` the function alone, `beta_off` 0.
+4. **(e) D8-4.** Trace `ol_beta_trim` (last field; `ol_beta_rest` stays the sum). Replay tool: per speed change
+   (appended to its line) and per roll-out (`roll_outs`), the nose's largest distance from the heading reference
+   while the reference is under 0.3 °/s and the bank under 5°, and how long it is more than 1° off
+   (`nose_off_reference`); per hold (`holds`, 1.18 (2)'s rule: reference at rest, bank under 5°, |a_f| under
+   0.15 m/s², |v_u| under 1 m/s for 25 s or more, the first 10 s dropped) the trim's mean and range, only when the
+   trace carries `ol_beta_trim`. Profile `one_law`: `beta_rest_a` 256 000, `beta_rest_b` −4.3,
+   `beta_rest_v_lo_kmh` 150, `beta_rest_v_hi_kmh` 320. No new in-flight key.
+5. **`EXPORT_SCRIPT_VERSION` / `EXPECTED_EXPORT_VERSION` -> `2026-12-06b`** (two deployed modules, no wire field).
+   `aircraft-layer/CLAUDE.md`'s one-law paragraph gains amendment 8.
+
+### Bench numbers against 1.18's go (toy, sanity only; the toy resting where the function says unless stated)
+
+| Case | 1.18 (bench) | built | as built (a, b at 0) |
+|---|---|---|---|
+| 150 -> 250 km/h, heading held: nose off most, outside 1° until | 0.74°, never | **0.74°, never** | 3.62°, 38.3 s |
+| 250 -> 150 km/h | 1.13°, a moment at arrival | **1.13°, until 40.2 s (arrival 36.9 s)** | 4.21°, 55.7 s |
+| 200 -> 250 / 150 -> 200 / 250 -> 200 km/h | 0.51° to 0.73°, never | **0.51° / 0.73° / 0.55°, never** | 1.09° / 3.62° / 1.22° |
+| 90° right with 150 -> 250 km/h: off most after the plan stops | 0.78°, never | **0.78° (0.25° past), never** | 6.51° past, until 56.4 s |
+| 90° left with 150 -> 250 km/h | 1.64°, 6.6 s after | **1.64°, until 33.6 s (plan stops 27.0 s)** | 7.09° short, until 47.2 s |
+| Holds 150 / 200 / 250 km/h; 30° turn at 150 and 250 km/h | 0.00°; 0.35°, 0.28° | **0.00°; 0.35°, 0.28°** | the same |
+| True rest 1.3 x function: 250 -> 150; 150 -> 250 km/h | 2.34°, gone 10 s after; 1.66° | **2.34°, until 45.6 s (arrival 36.9 s); 1.66°** | |
+| True rest 0.7 x, or the function +-1.5° | 0.34° to 1.13° | **0.34° to 1.13°** | |
+| Hold on 1.3 x / 0.7 x / +-1.5°: trim at 150, 250 km/h | | **+2.12, −0.06 / −2.12, +0.06 / +-1.50°** | |
+| Take at rest, true rest function + 1.5° | 0.00° | **0.00°, trim 1.50°** | |
+| Take at 150 km/h with −5°: inside 1° for good, largest bank | 11.8 s, 15.2° | **11.78 s, 15.18°** | measuring: 44.23 s, 4.14° |
+| Take at 200 km/h with +5.4° | 6.0 s, 5.9° | **6.04 s, 5.94°** | measuring: 19.08 s, 2.04° |
+| Take at 250 km/h with −1.9° | never outside 1°, 3.9° | **never, 3.86°** | measuring: 15.62 s, 1.03° |
+| Take at 150 km/h with +2.0° (not in 1.18's table) | | **9.42 s, 6.79°** | measuring: 26.90 s, 2.05° |
+| Take into a 20° bank with +5.4° at 200 km/h | holds the bank as before | **bank 5.80° to 20.08°, identical step for step to the take measuring; trim 0** | |
+
+Every 1.18 (6) go holds. `beta_rest` minus (function + trim) is exactly 0 on every step of every (au), (av), (aw)
+run. The first step after a ball-out take moves a control at most 0.0149 (150 km/h) and 0.0152 (200 km/h), the
+first step of an ordinary 30° heading change 0.0155 at 150 km/h (the test compares at each speed).
+
+**Replay over card 6's trace as flown (smoke, (f))**: roll-out of row 1 (t 156.9 s) **9.27°**, off by more than 1°
+for 31.6 s; row 4 (t 617.7 s) **8.46°**, 34.3 s (go: 8° to 10°). The speed changes read 9.27° (+100 km/h at
+108.5 s, row 1's window) and 8.46° (+100 km/h at 578.6 s). No hold line: card 6 has no `ol_beta_trim`.
+
+### The whole bench (step (d)): what moved, untuned
+
+Every `_run` driver of `test_flight_law_one_lua.py` recorded on the base law (`e60a19b0`'s law, profile and toy)
+and on the build, compared output for output: **231 drivers identical; every existing case that moved still
+passes; no strict xfail passes.** What moved, all on toys whose sideslip at rest does not follow their speed (the
+`nose` option's 2.0°, `T.YAW_FIT`'s 2.0 / 2.0 / 0.0°) while the speed sags in a turn, so the function moves under
+them:
+
+- `test_aa_on_the_slower_nose[200-90.0]`: the wanted bank's largest step **4.37° -> 3.32°** (bound 5°), past
+  1.455° -> 1.459°. The other three slower-nose cases move by under 0.04°.
+- `test_aa_a_sideslip_dropping_out_mid_turn_steps_nothing[250-±90.0]`: **2.17° -> 1.85° and 2.68° -> 2.34°**
+  (bound 3°); the other sixteen by under 0.04°.
+- The rest, largest move per family: `test_aa_a_heading_change_ends_on_the_nose` 0.11 s (a last-outside time,
+  9.58 -> 9.46 s) and 0.07° (the wanted bank's step); `test_aa_without_a_sideslip_the_law_steers_the_nose` (its
+  drop cases) 0.06°; `test_ad_a_heading_change_on_the_pedal_moved_nose` 0.05°; `test_ad_without_the_turns_pedal…`
+  0.04°; `test_ah_a_nose_put_3_deg_off…` 0.0001°; `test_ap_…` 0.04 s; `test_ae_turn_ped_scale_0…` 5e-8.
+- Strict xfails' recorded numbers: (aa) 150 km/h ±90° step 3.777° -> 3.779° (reason text says 3.80°); (ad) 250 km/h
+  −90° at 40° 41.17° unchanged; the others did not move.
+- `test_the_wanted_rates_are_traced_every_step`: `ol_beta_rest` 0 -> 2.10 (no sideslip at the take: the function
+  alone at 200 km/h).
+
+### Tests
+
+**New** (`test_flight_law_one_lua.py`, helper `rest8` on `yaw.rest_of` / `yaw.beta0`): (au) five speed changes and
+the turn each way, counterfactual (`beta_rest_a`, `beta_rest_b` at 0) in the same test (7); (at) the function and
+its bounds, the missing speed held for `ias_valid = false`, NaN, +inf and −inf with the sum not stepping on return,
+the take without a speed (6); (av) four truths, holds and both speed changes and the sum on every step (4); the
+trim not moving for nose rate, ball, bank and a moving plan, each against the open gate (4); both values at 0 write
+step for step what the law with the function taken out writes, and the shipped values write something else (1);
+(aw) the take at rest measures (also 1.5° off the function), the ball-out take writes the captured command bit for
+bit with the reference on the steered heading, the nose back within 15 s at 150 and 200 km/h with the
+measuring-take counterfactual past 40 s at 150 km/h, and the take into a 20° bank (5).
+`test_replay_one_law_tool.py`: `test_the_nose_against_the_heading_reference_after_a_roll_out`,
+`test_the_trim_is_read_per_hold`.
+
+**Counterfactuals run** (law edited in place, restored by copy, `shasum` `5d0cecde…` before and after): the take
+always measuring: four (aw) red. The first good speed not re-anchoring the trim: the take-without-speed (at) red.
+The trim's gate forced open: all four (av) gate-shut cases red (with 28 others). (au) red on the law of 1.17
+(step (a) above).
+
+**Existing tests edited.** The plan's list: the four places that wrote `st.beta_rest` now write the trim
+(`test_a_lost_sideslip_is_held_then_faded_never_read_as_none`, `test_the_in_band_flag_reads_the_nose_not_the_steered_heading`,
+`rest7`'s `start_rest` used by (aq), and `test_aq_the_sideslip_at_rest_never_moves_while_the_gate_is_shut`, which
+now reads how far the sum moved, exactly 0, instead of `== 2.0`, since 2 − fn + fn is not 2.0 in floating point);
+`test_a_take_starts_the_sideslip_at_rest_at_the_sideslip` renamed `test_a_take_at_rest_starts_…` with its docstring
+(its assertions pass unchanged: `measured_at` is at rest). **Not in the plan's list:**
+`test_a_take_without_a_sideslip_steers_the_nose_and_a_reading_joins_gradually` asserted `beta_rest == 0` at a take
+without a sideslip; by the plan's own Co-moving Fields row it is the function alone (2.10° at 200 km/h), so it now
+asserts trim 0, `beta_rest == beta_fn` and the function's value; its gradual-join half is unchanged. The trace test
+gains `ol_beta_trim`.
+
+**Strict xfails that now pass: none.** The eight in this file and one elsewhere stand.
+
+### Deviations from the plan's wording, for the Reviewer
+
+- (au)'s turn counterfactual: the plan says "more than 5° past"; the left turn's nose ends **7.09° short**, not
+  past (the stale 7° puts the nose right of the goal whichever way the turn went). The test asserts more than 5°
+  **off**, and adds "at most 2° off either side" to the "at most 2° past" go.
+- (aw)'s "the take's step moves no control" is tested two ways: `outputs` on the ball-out take state gives the
+  captured command bit for bit, and the first law step moves no control more than the first step of a 30° heading
+  change on the same toy.
+- "Arrival" in (au) and (av) is the first step with the IAS within 1 km/h of the goal.
+
+### Couplings (not guarded)
+
+- `beta_rest_a` and `beta_rest_b` are one fit and change together; with `beta_rest_v_lo_kmh` / `_hi_kmh` they fix
+  the function's range (+7.08° to −1.80°). With `beta_max_deg` (20°) that bounds the trim to about ±27.1°.
+- `M.beta_at_rest` is now shared by the trim's gate and the D8-3 take: `turn_settle_deg_s`, `beta_rest_ball` and
+  `takeover_level_bank_deg` move both together.
+- A ball-out take's bank is the heading plan's own, inside `max_turn_bank_deg` (20° in the bench limits, 30° on the
+  cards); the toy's 15.2° at −5° and 150 km/h is the largest read.
+- The toy's `YAW_FIT` rests (2.0 / 2.0 / 0.0°) differ from the function (7.08 / 2.10 / −0.20°); cases that do not set
+  `rest_of` learn the difference into the trim at the take and carry it, which is why (aa) and (ad) moved a little.
+
+### Constants (behaviour-affecting, outside body-layer: no loader)
+
+New in `one_law`: `beta_rest_a` 256 000, `beta_rest_b` −4.3, `beta_rest_v_lo_kmh` 150, `beta_rest_v_hi_kmh` 320, each
+sourced in the profile comment (1.18 (2): 68 holds, 0.21° rms, 0.60° most; 150 km/h the lowest hold; 320 km/h a
+first cut). Not in-flight keys (1.18 (3): a change steps the steered heading). Each would want the X-T26 mechanism.
+
+### Pruned
+
+Three comment blocks next to changed code, rewritten rather than appended to: the take's steered-heading comment and
+`step_steered`'s header in `flight_law_one.lua`, and the steered-heading block in `flight_profile.lua` (dated
+measurements kept). `trace_fields`' header also lacked `ol_spd_trail` (amendment 7) and now names it.
+
+### Notable Discoveries
+
+- **A test that writes a state field the next step recomputes passes vacuously.** With the function built and the
+  take still measuring, (aq)'s "learnt within 30 s" passed before its `st.beta_rest = start` was changed to the trim:
+  the write was overwritten by `beta_fn + beta_trim` on the first step, so nothing started wrong. Found by the
+  a, b = 0 run, where the other three direct writers went red and this one did not.
+- **The left-turn counterfactual is short, not past** (above).
+- The toy's `YAW_FIT` rests are amendment 5's; with the function on they no longer match it at 150 km/h (2.0° against
+  7.08°). Whether `T.YAW_FIT[*].rest` should follow the function is not decided here (1.18 (2) keeps them).
+
+### Checks
+
+aircraft-layer: `ruff format --check src tests tools` pass; `ruff check src tests tools` pass; `mypy src` (strict)
+pass (31 files); `mypy --strict tools/replay_one_law.py` pass; `luac5.1 -p` on `Export.lua`, `flight_law_one.lua`,
+`flight_profile.lua`, `tests/one_law_toy.lua` pass, globals read by `flight_law_one.lua` stdlib only (`ipairs math
+pairs string tostring type`); `.claude/scripts/fast-tests.sh aircraft-layer`: **2004 passed, 9 xfailed**;
+`test_flight_control_one_law_seam.py` (today's law's digest) and `test_export_lua_constants_parity.py`: 15 passed.
+`aircraft-layer/.venv` was a temporary symlink to the main checkout's, never staged, removed after the last commit.
