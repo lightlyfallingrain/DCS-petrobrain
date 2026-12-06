@@ -3007,3 +3007,165 @@ print(show(st.dbg_lift_ahead), show(st.cmd.c - COMMAND.collective))
     ahead, raised = _nums(out)
     assert ahead == 0.0
     assert raised > 0.0
+
+
+# ---------------------------------------------------------------------------------------------
+# Amendment 7 (plan 1.17): the sideslip at rest has no bound of its own, the wanted nose counts
+# from the nose of the acceleration's own moment, and the speed correction reads the plan where
+# the aircraft is expected to be
+# ---------------------------------------------------------------------------------------------
+
+_SPEED7 = """
+-- One speed change on the toy at 500 m, flown for the change at 0.8 m/s^2 plus 25 s: the early
+-- nod (the nose's first turning point in the first 12 s, and how far it comes back from it
+-- before going on; `bench/speed_nod.lua`'s reading), how far past the goal and back, the last
+-- time it was more than 1 km/h off, the largest expected lag taken off, any hand-back, and the
+-- writes. The start collective is the bench's (0.0 at 150 and 200 km/h, 0.2 at 250).
+function schange(v0, v1, profile, law)
+    local ts, th, cmds = {}, {}, {}
+    local dirn = v1 > v0 and 1 or -1
+    local past, back, passed, t_out, trail = -math.huge, 0.0, false, 0.0, 0.0
+    local c0 = ({ [150] = 0.0, [200] = 0.0, [250] = 0.2 })[v0]
+    local r = T.run_case(law or L, S, profile or P, { v_kmh = v0, c = c0, h_m = 500 }, function(st)
+        st.speed_goal_mps = v1 / 3.6
+        return st
+    end, math.abs(v1 - v0) / 3.6 / 0.8 + 25.0, function(p, st, cmd)
+        ts[#ts + 1], th[#th + 1], cmds[#cmds + 1] = p.t, p.theta, cmd
+        local e = (p.V * 3.6 - v1) * dirn
+        past = math.max(past, e)
+        passed = passed or e > 0
+        if passed then back = math.max(back, -e) end
+        if math.abs(e) > 1.0 then t_out = p.t end
+        trail = math.max(trail, math.abs(st.dbg_spd_trail))
+    end)
+    local nod, i_lo = 0.0, nil
+    for i = 2, #th - 1 do
+        if ts[i] > 12.0 then break end
+        if not i_lo then
+            if (th[i + 1] - th[i]) * dirn > 0.0 and math.abs(th[i] - th[1]) > 0.5 then i_lo = i end
+        else
+            nod = math.max(nod, (th[i] - th[i_lo]) * dirn)
+        end
+    end
+    return { nod = nod, past = past, back = back, t_in = t_out, trail = trail,
+        handback = r.handback, cmds = cmds }
+end
+function show_change(c)
+    io.write("nod=", show(c.nod), " past=", show(c.past), " back=", show(c.back), " t_in=",
+        show(c.t_in), " trail=", show(c.trail), " handback=", tostring(c.handback), "\\n")
+end
+OFF7 = with_cfg({ accel_age_s = 0.0, speed_trail_s = 0.0 })
+"""
+
+
+def _speed7(calls: str) -> list[dict[str, str]]:
+    """Runs `_SPEED7` and then `calls`; one dict per `show_change(...)` called."""
+    out = _run(_SPEED7 + calls)
+    rows: list[dict[str, str]] = []
+    for token in out:
+        key, value = token.split("=", 1)
+        if key == "nod":
+            rows.append({})
+        rows[-1][key] = value
+    return rows
+
+
+# (ar) The early nod (D7-2 and D7-3 together), with its counterfactual in the same test.
+
+_AR_CHANGES = [(150, 250), (200, 250), (150, 200)]
+
+
+@pytest.mark.parametrize(("v0", "v1"), _AR_CHANGES)
+def test_ar_a_speed_up_nods_the_nose_at_most_0_5_deg(v0: int, v1: int) -> None:
+    """(ar): on 150 -> 250, 200 -> 250 and 150 -> 200 km/h the nose comes back by at most 0.5 deg
+    after its first turning point, the speed goes at most 1 km/h past, and it is inside 1 km/h
+    no later than the law as built (`accel_age_s` and `speed_trail_s` 0). The counterfactual:
+    with both at 0 the nod is over 1.2 deg (card 4 flew 2.15 deg; the toy as built 1.44, 1.36,
+    1.44). Bench, built: 0.17, 0.11, 0.17 deg."""
+    on, off = _speed7(
+        f"show_change(schange({v0}, {v1}))\nshow_change(schange({v0}, {v1}, OFF7))\n"
+    )
+    assert on["handback"] == off["handback"] == "nil"
+    assert _f(off, "nod") > 1.2, off
+    assert _f(on, "nod") <= 0.5, on
+    assert _f(on, "past") <= 1.0, on
+    assert _f(on, "t_in") <= _f(off, "t_in"), (on, off)
+
+
+# (as) Each new value by itself.
+
+
+def test_as_both_values_at_0_write_what_the_law_without_them_writes() -> None:
+    """(as): with `accel_age_s` 0 and `speed_trail_s` 0, the law writes, step for step over a
+    150 -> 250 km/h speed-up on the toy, what the law writes with both terms taken out (the nose
+    of this step, no trail); and with the shipped values it writes something else, so the
+    equality is not for want of a term."""
+    out = _run(
+        _SPEED7
+        + """
+local L0 = dofile(LAW_PATH)
+L0.nose_then = function(theta) return theta end
+L0.speed_trail = function() return 0.0 end
+local off = schange(150, 250, OFF7).cmds
+local none = schange(150, 250, P, L0).cmds
+local on = schange(150, 250).cmds
+local diff, moved = 0.0, 0.0
+for i = 1, #off do
+    for _, ax in ipairs({ "s", "l", "c", "d" }) do
+        diff = math.max(diff, math.abs(off[i][ax] - none[i][ax]))
+        moved = math.max(moved, math.abs(on[i][ax] - off[i][ax]))
+    end
+end
+print(#off, #none, show(diff), show(moved))
+"""
+    )
+    steps, steps0 = int(out[0]), int(out[1])
+    diff, moved = _num(out[2]), _num(out[3])
+    assert steps == steps0 and steps > 1000
+    assert diff == 0.0
+    assert moved is not None and moved > 0.01
+
+
+def test_as_in_a_hold_the_expected_lag_is_zero() -> None:
+    """(as): in a held speed (200 km/h, no change asked) the expected lag taken off the speed
+    correction, `ol_spd_trail`, is zero at every step; during a speed-up it is not (up to 1 s x
+    0.8 m/s^2)."""
+    out = _run(
+        _SPEED7
+        + """
+local most = 0.0
+T.run_case(L, S, P, { v_kmh = 200, c = 0.0, h_m = 500 }, nil, 30.0, function(p, st)
+    most = math.max(most, math.abs(st.dbg_spd_trail))
+end)
+print(show(most), show(schange(150, 250).trail))
+"""
+    )
+    held, changing = _nums(out)
+    assert held == 0.0
+    assert 0.5 < changing <= 1.0 * 0.8 + 1e-9
+
+
+def test_as_the_pitch_rate_shift_is_bounded_and_missing_moves_nothing() -> None:
+    """(as): a pitch rate of +-30 deg/s moves the wanted nose by no more than 0.9 deg (6 deg/s x
+    0.15 s); 2 deg/s moves it by 0.3 deg; a missing (nil), NaN or infinite pitch rate moves it by
+    nothing, as does an age of 0."""
+    out = _run(
+        """
+local function nose(q, cfg)
+    local inp = { theta = -5.0, phi_bar = 0.0, a_f = 0.2, a_r = 0.0, q = q }
+    local th = L.direction(0.5, 0.0, inp, 1.0, 30.0, cfg or CFG)
+    return th
+end
+local base = nose(nil)
+print(show(nose(30.0) - base), show(nose(-30.0) - base), show(nose(2.0) - base),
+    show(nose(NAN) - base), show(nose(math.huge) - base), show(nose(-math.huge) - base),
+    show(nose(30.0, with_cfg({ accel_age_s = 0.0 }).one_law) - base),
+    show(L.nose_then(-5.0, 30.0, CFG)))
+"""
+    )
+    up, down, small, nan, inf, ninf, age0, then = _nums(out)
+    assert up == pytest.approx(-0.9)
+    assert down == pytest.approx(0.9)
+    assert small == pytest.approx(-0.3)
+    assert (nan, inf, ninf, age0) == (0.0, 0.0, 0.0, 0.0)
+    assert then == pytest.approx(-5.9)

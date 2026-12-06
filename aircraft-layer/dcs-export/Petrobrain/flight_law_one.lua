@@ -546,12 +546,30 @@ local function slack_targets(nx, inp, a_need_binds, speed_goal, profile)
     return t
 end
 
+-- The nose at the moment the measured forward acceleration belongs to (1.17
+-- (3), D7-2): that acceleration is `accel_age_s` old, so the wanted change is
+-- added to the nose of that moment, not of this step. The shift is bounded to
+-- what the largest asked nose rate gives in that time, so an upset's pitch
+-- rate cannot move the wanted nose further. A missing or non-finite pitch
+-- rate, or an age of 0, shifts nothing.
+function M.nose_then(theta, q, cfg)
+    local age = cfg.accel_age_s
+    if not (finite(q) and finite(age) and age > 0.0 and finite(cfg.nose_rate_max_deg_s)) then
+        return theta
+    end
+    local most = cfg.nose_rate_max_deg_s * age
+    return theta - clamp(q * age, -most, most)
+end
+
 -- Wanted attitude from wanted acceleration (1.5), bounded to the limits.
+-- Pitch counts from the nose of the acceleration's own moment (D7-2); the
+-- bank already reads `phi_bar`, averaged over the same window as its
+-- acceleration, and is not shifted.
 function M.direction(a_f_star, a_r_star, inp, n_hat, bank_limit, cfg)
     local n = math.max(n_hat, cfg.tilt_floor_g)
     local theta_star, phi_star = inp.theta, inp.phi_bar
     if finite(inp.a_f) and inp.theta ~= nil then
-        theta_star = inp.theta - (a_f_star - inp.a_f) / (GRAVITY * n) * DEG
+        theta_star = M.nose_then(inp.theta, inp.q, cfg) - (a_f_star - inp.a_f) / (GRAVITY * n) * DEG
     end
     if finite(inp.a_r) and inp.phi_bar ~= nil then
         phi_star = inp.phi_bar + (a_r_star - inp.a_r) / (GRAVITY * n) * DEG
@@ -1214,6 +1232,21 @@ local function step_references(nx, inp, dt, limits, profile)
     return speed_goal, wait
 end
 
+-- How far behind an accelerating speed plan the aircraft is expected to be,
+-- m/s (1.17 (3), D7-3): the plan's asked acceleration x `speed_trail_s`, the
+-- time the nose takes to answer. The speed correction reads the plan that
+-- much behind, so an expected lag is not chased ("If the aircraft lags behind
+-- the S-curve, do not overcorrect"); the plan's own acceleration is still
+-- asked in full. Zero in a hold and at the goal, where the plan's
+-- acceleration is zero; zero when it is not finite.
+function M.speed_trail(a_plan, cfg)
+    local trail_s = cfg.speed_trail_s
+    if not (finite(a_plan) and finite(trail_s)) then
+        return 0.0
+    end
+    return trail_s * a_plan
+end
+
 -- Wanted acceleration (1.3), the floor as an input (section 3), the
 -- collective's lines (1.8, 1.11, 1.12) and sharing (1.4). Writes `nx`;
 -- returns the wanted accelerations and the wanted heading rate, which is
@@ -1222,7 +1255,9 @@ end
 local function step_wanted(nx, inp, dt, speed_goal, wait, limits, profile)
     local cfg = profile.one_law
     local v = inp.ias or 0.0
-    local a_f = nx.ref_spd.v * wait.spd + profile.k_speed_error * (nx.ref_spd.x - v)
+    local a_plan = nx.ref_spd.v * wait.spd
+    nx.dbg_spd_trail = M.speed_trail(a_plan, cfg)
+    local a_f = a_plan + profile.k_speed_error * (nx.ref_spd.x - nx.dbg_spd_trail - v)
     local a_u = nx.ref_h.a * wait.h
     if inp.w ~= nil then
         a_u = a_u + profile.k_vs_error * (nx.ref_h.v - inp.w)

@@ -1268,6 +1268,13 @@ M.PROFILES["Mi-24P"] = {
         -- The load the direction lines divide by is floored here, g
         -- (existing H14, `TILT_FF_MIN_UP_G` in `flight_control.lua`).
         tilt_floor_g = 0.7,
+        -- How old the measured forward acceleration is, s: the wanted nose
+        -- is counted from the nose of that moment (1.17 (3), D7-2). Measured
+        -- 0.16, 0.16 and 0.11 s on cards 2 to 4 (`bench/accel_age_fit.py`);
+        -- the estimator's 0.1 s mean and 0.2 s slope windows give 0.15 s by
+        -- themselves. The shift is bounded to `nose_rate_max_deg_s` x this
+        -- (0.9 deg). Range 0 to 0.4 s; 0 is the law of 1.16.
+        accel_age_s = 0.15,
 
         -- The generator (1.2, 1.11, 1.12). Jerk of the height reference,
         -- m/s^3: the lift cell x 0.2 /s, so a routine height change alone
@@ -1292,6 +1299,14 @@ M.PROFILES["Mi-24P"] = {
         -- for that; 18 s to within 1 km/h (U80's recommendation: "about 20
         -- s"). Range 0.5 to 1.4.
         speed_accel_cap_mps2 = 0.8,
+        -- How long the aircraft is expected to trail an accelerating speed
+        -- plan, s: the speed correction reads the plan this much x its
+        -- acceleration behind (1.17 (3), D7-3). 1 / `k_att`, the time the
+        -- nose takes to answer (as D5-2 uses for the bank); flown, 2.6 km/h
+        -- behind at 0.8 to 1.0 m/s^2 is 0.75 to 0.9 s. Bench (toy, 150 ->
+        -- 250 km/h): the early nod 1.44 deg as built, 0.24 deg with this and
+        -- `accel_age_s`. Range 0 to 2 s; 0 is the law of 1.16.
+        speed_trail_s = 1.0,
         -- Sideways jerk of the turn reference, m/s^3: g x the bank rate
         -- (9.81 x 20 deg/s, 1.11); divided by the speed for the heading.
         jerk_turn_mps3 = 3.4,
