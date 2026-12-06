@@ -52,3 +52,10 @@ rests at about 0 deg. It is relearnt at rest over about 30 s, which is the creep
   the rotor at or above 88.5 %; nothing departs.
 - **Not met:** the heading in a turn that ends during a speed change, 8.5-9.6 deg past for 30-40 s. Height 2.2-3.3
   m past (go 2 m) and the nose to -10.6 deg (U80's 10 deg) in the full-power rows: small.
+
+## The user's answer, verbatim
+
+Asked whether today's sharing priority in row 1 (height first; the speed-up slowed to about half its rate while
+the climb held the collective at its top, not stopped) is fine for normal flying: *"Is today's priority fine for
+normal flying -> yes."* So the sharing stays as it is. Next: the sideslip at rest as a function of speed
+(amendment 8).
