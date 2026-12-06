@@ -4342,13 +4342,26 @@ again: no fixed limit on the sideslip at rest (*"a fixed limit like this will so
 sometimes cause unwanted behaviour"*); on heading means the nose (U77); the plan is not chased when the aircraft
 trails it as expected (*"do not overcorrect"*).
 
+**Main-loop addition 2026-12-06 (not the architect's text): the lift lost to vertical speed as a function of
+speed.** User, verbatim, on the main loop's proposal to set `lift_per_vs_table` from cards 3 and 4: *"take the
+lift loss in. That too is really a function of speed, not a table."* Measured (`replay_one_law.py` per-change
+fits): 0.42 and 0.43 at 150 km/h (card 4), about 0.50 at 200 km/h (0.42 to 0.67, cards 2 to 4), 0.57 to 0.97 at
+250 km/h (cards 3, 4; about 0.8 on descents). `aircraft-layer/research/2026-12-06-mi24-wing-lift-share.md` gives
+the physical shape: a rotor part plus a wing part that grows about with airspeed (the wing's angle-of-attack
+change is about `vs / V` while its lift slope grows with `V^2`). So the build replaces `lift_per_vs_table` with a
+function of indicated airspeed of that form, `rotor + wing_per_kmh x V`, both coefficients fitted to cards 2 to 4
+(the fit and its residual stated), bounded to a stated sane range, the same `lift_per_vs_scale` on top, and 0 for
+a missing or non-finite speed (as `lift_ahead` already does). Above 250 km/h nothing is measured; the function is
+used there as fitted and the 280 km/h stage reads it.
+
 **U86 answered 2026-12-06 (user, verbatim): *"U86, seems acceptable as long as the heading first stabilizes close
 to the goal."*** So the slow creep is accepted only after the nose has first settled close to the goal. Main-loop
 reading, for card 5's go: after a speed change the nose first settles within 2° of the goal heading (U79's 2°),
 then creeps in. Speeding up meets that (card 4: on the heading at arrival). **Slowing from 250 to 150 km/h is
 expected not to**: the learnt value starts from 250 km/h's 0° while the aircraft rests at 7.3°, so the nose first
 settles up to about 7° off. Whether the per-aircraft seed table is built now or after card 5 went back to the
-user the same day.
+user the same day, and the answer (verbatim): *"for U86 I meant "I recommend accepting the 15–20 s for now".
+Don't build the table."* So **no table**; the creep after a slowing-down is accepted as it is, and card 5 reads it.
 
 - **U86: After a speed change at low speed, the nose comes onto the heading over about 15 to 20 s. Is that
   acceptable for now?** At 150 km/h the aircraft flies 7° sideways, at 250 km/h none, so a speed change moves
