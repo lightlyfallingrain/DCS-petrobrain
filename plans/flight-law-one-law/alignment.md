@@ -1014,3 +1014,122 @@ than only in the plan's prose (OL14, interaction 2 above).
   floor, where `lead_height_m`'s fixed 5 m is tightest against the ±10 % tolerance.
 - Carried from the per-amendment check: confirm U84's "slower climb at the held speed" is a card-3 answer only,
   not a standing substitute for the user's own nose-up/speed-bleed technique.
+
+## Plan check, amendment 7 (2026-12-06)
+
+**Verdict:** ALIGNED.
+
+Checked amendment 7 (section 1.17 (1)–(5), U86) against `docs/acceptance/2026-12-06-bl-b154-card4-flight.md` and
+`docs/acceptance/2026-12-06-bl-b154-card3-flight.md` (the user's words and the readings are the specification) and
+the goal check's OL1–OL22. Amendment 7 continues the same diagnosis-and-fix habit as 2b/3/4/5/6 — card 4's own
+"Verdict" names both faults this amendment exists to fix ("heading at 150 km/h… not met"; "the 150→250 km/h
+speed-up's nose reverses three times… not met, U79") and 1.17 (1)/(2) traces each to its cause by measurement
+before building anything. Most rows below confirm the plan's own account against the trace and bench rather than
+finding something new.
+
+| expectation | stage | status |
+|---|---|---|
+| OL1 (never violent, no special rule catches it) | D7-1 (`beta_max_deg` 15°→20°) | met — this is a bound on an *input* (sideslip), not a new behavioural branch, and the plan's own number (20°) was sized against card 4's own worst measured case (16.2°, a 30° turn sagging through 134 km/h), not a round figure. The 20° bound still exists, so an upset's sideslip cannot drive the steered-heading formula unboundedly — the plan states this itself ("the value is a slow copy of a bounded input, so it cannot leave ±20°") |
+| OL3 (fast movement gets a fast correction) | D7-2 (`accel_age_s`, bounded to the largest asked nose rate × its own age, 0.9°) | met — the shift is capped so an upset's pitch rate cannot move the wanted nose by more than 0.9°; test (as) asserts this directly. A genuine fast correction is not slowed by this change — only the nose's *dating* of an already-measured acceleration is corrected |
+| OL3 / OL7 (every change is an S; U79's "nose turns by more than 2° at most once") | D7-2, D7-3 | met, measured — card 4's own fault ("the 150→250 km/h speed-up's nose reverses three times") is exactly what the bench isolates and fixes: the toy's 1.44° nod (two reversals' worth) falls to 0.24° with both D7-2 and D7-3, and the counterfactual (both at 0) reproduces the card's fault at over 1.2° in the same test (ar). Nothing is made slower: the bench shows 2.7 s sooner inside 1 km/h on every other speed-up read |
+| OL10 (at rest: on the commanded heading) / U77 (on heading means the nose) | D7-1 | met, with a named transient — card 4's fault ("nose settles about 4 deg short of the goal heading") was a *sustained* offset (the ±3° bound never let it close); D7-1 removes the extra bound so the learnt value can reach the true rest value, and bench (`rest_sideslip.lua`) shows it converges to within 1° of the goal in 16.9–24.6 s rather than staying off forever. The transient itself (15–20 s after a speed change before the nose is on the heading) is **U86, open** — see below |
+| OL12 (held values; a sustained offset fails) | D7-1 | met — this closes exactly the sustained-offset shape OL12 forbids: before, the nose stood 4° off the heading at every 150 km/h hold indefinitely; after, it is a transient that clears within the measured/benched window, not a standing error |
+| OL13 (limits are numbers he stays inside, not behaviours that switch on) | D7-1 (`beta_max_deg` 20°), D7-3 (`speed_trail_s`), D7-2 (`accel_age_s`) | met — all three are numbers on the existing tuning list with a stated source and range (measured, 1/k_att, bench-fitted), none is a new switching branch, and D7-2/D7-3 both write 0 as "the law as built" so they are pure extensions of the existing formulas, not new cases |
+| OL19 (predictable, no learning) | D7-1's `beta_rest` (unchanged mechanism, only its bound relaxed) | met, narrowed, carried from the amendment-4/5 reading — `beta_rest` is still a resting-trim state, reset at every take, gated by the unchanged D5-3 "at rest" condition; D7-1 changes only the ceiling it may reach, not the gate or the reset. OL19's "no learning" reading (finding 6: a loop that adjusts to the present flight is not memory) applies unchanged |
+| OL21 (ordinary flight no worse) | deferred → 1.17 (5), card 5's go | deferred correctly — (5) is a complete, numbered go list naming its own criteria for exactly the content this amendment touches (turns at 150 km/h, the early nod at most 1°) and explicitly keeps 1.15 (6)'s criteria for what amendment 7 does not touch |
+
+### The three things this check was asked to trace
+
+1. **D7-1 (rest-sideslip bound removed, `beta_max_deg` 15°→20°) against D4-2's steered heading, D5-3's learning
+   gate, D5-1's turn pedal, and U77.** No conflict. D4-2's formula (`psi_s = psi + beta − beta_rest`) is untouched;
+   D7-1 only widens the input clamp on `beta` and removes the second clamp on `beta_rest`, so `psi_s` is computed
+   exactly as before, from a wider-but-still-bounded sideslip. D5-3's gate (nose rate < 0.3 °/s, ball within 0.01 of
+   centre) is unchanged — 1.17 (1) itself measures that the gate, not the bound, was already open through every
+   150 km/h hold ("only the bound binds"), so removing the bound lets the gate's own output through rather than
+   changing when the gate opens. D5-1 (turn pedal, feed-forward) is a mid-turn mechanism and is not read by
+   `beta_rest`, which only updates at rest. U77 ("on heading means the nose") is the expectation D7-1 exists to
+   serve, and is served more completely than before (OL10 row above) — the steered heading (the air-relative
+   quantity U77's crosswind caveat is about) was already on the goal throughout; what was wrong was the nose's own
+   convergence, which D7-1 fixes.
+2. **D7-2/D7-3 (acceleration dated to its own moment; speed correction reads the plan trailed by `speed_trail_s`)
+   against D4-1's speed clock, U80's own-speed cap, D5-6's ungated sharing, D6's height row, and the 6 °/s nose
+   bound.** No conflict, each checked against its formula. D4-1 (the speed reference waits on its own value, not
+   the aircraft's rate, `wait_factor`) is untouched by D7-3: `a_plan` is still `ref_spd.v × wait_spd` exactly as
+   built; D7-3 only changes what the *measured* side of the error is compared against (the plan trailed by 1.0 s),
+   not how the plan itself advances. U80's `speed_accel_cap_mps2` (the own-speed cap at 0.8 m/s²) is read by D7-3's
+   `a_plan` term unchanged — the plan's own acceleration is still asked in full, and 1.17 (3) explicitly says so
+   ("it is not lazy, because the plan's own acceleration is still asked in full"). D5-6 (ungated sharing at the
+   stop) stays unbuilt, and 1.17 (2) measures it is not the cause ("share 0.000… D5-6 stays unbuilt") — D7-2/D7-3
+   do not touch it. D6's height row shares the same "expected lag, do not overcorrect" shape and 1.17 (3) states
+   it explicitly ("The height row has the same shape… It met its go on cards 3 and 4 and is not changed") — the
+   two rows are analogous by design, not coupled. The 6 °/s nose-rate bound bounds D7-2's shift (`accel_age_s ×
+   nose_rate_max`), so a pitch-rate reading cannot move the wanted nose past what the aircraft's own rate limit
+   would allow in that time; test (as) asserts the 0.9° ceiling directly.
+3. **U86 (open): is the 15–20 s re-learning transient after a low-speed change acceptable for now?** Correctly
+   left open rather than silently built as a permanent answer — 1.17's "Decisions Requiring User Input" lists it
+   as open, not folded into "already decided," and the recommendation (accept for now, add a per-speed table only
+   if card 5 reads the nose more than 2° off the heading for longer than 20 s) is stated with its own reasons and
+   its own falsifying condition on the next card, the same shape U81–U85 were answered in. This is consistent with
+   the user's standing direction against fixed per-speed tables ("a fixed limit like this will sometimes be
+   appropriate and sometimes cause unwanted behaviour") being read as a reason to try the simpler mechanism first,
+   not as a reason to avoid asking.
+
+### Findings
+
+None blocking.
+
+### Questions for the user
+
+- **U86** itself (plan's own wording, repeated here since it is the one open item this amendment carries): after a
+  speed change at low speed, is the nose taking about 15–20 s to settle onto the heading acceptable for now, or
+  should a per-aircraft sideslip-at-rest table be built ahead of card 5 rather than waiting to see whether the
+  card reads it worse than 2° off for more than 20 s?
+- Carried, unanswered: Stage 4's card flying a height change near the 50 m floor; U84's "slower climb" staying a
+  card-3-only answer.
+
+## Whole-plan check — 2026-12-06 (amendment 7)
+
+**Verdict:** ALIGNED. Triggered both by AGENTS.md's "before each flight card" rule (1.17 (5) names card 5 next)
+and by the stated two-or-more-amendments trigger: amendments 6 and 7 have landed since the last whole-plan check
+(2026-12-05, amendment 6).
+
+**User decisions and mechanisms, in order, carried from the prior whole-plan checks plus amendment 7's own:**
+U62–U86 as listed above, through amendment 6's D6-1–D6-5; and amendment 7's D7-1 (rest-sideslip bound removed,
+`beta_max_deg` 15°→20°), D7-2 (wanted nose dated to the acceleration's own moment, `accel_age_s`), D7-3 (speed
+correction reads the plan trailed by `speed_trail_s`), D7-4 (trace/in-flight-list additions).
+
+| amendment | earlier decision/mechanism it touches | meaning changed in flight? | finding |
+|---|---|---|---|
+| 7, D7-1 (`beta_max_deg` 15°→20°, `beta_rest_max_deg` removed) | D4-2's `psi_s` formula; D5-3's "at rest" gate (nose rate < 0.3 °/s, ball within 0.01 of centre); U77 | no to the gate or the formula, yes to what the bound alone used to suppress — checked against the formula (interaction 1 above): `psi_s` is unchanged, the gate is unchanged, and 1.17 (1)'s own measurement shows the gate was already open through every 150 km/h hold, so removing the second clamp lets an already-gated, already-bounded value through rather than opening a new path. The 20° ceiling is itself sized from card 4's own worst measured sideslip (16.2°), not left unbounded | none — this is the inverse of the BL-16 shape (a cap removed that turns out to feed an uncapped protective branch): `beta`/`beta_rest` feed only the steered-heading formula, never a protective or ground-avoidance line, and the new ceiling (20°) is still a real, named bound, not "needed means needed" |
+| 7, D7-2 (`accel_age_s`) and D7-3 (`speed_trail_s`) | U80's forward-speed cap (0.8 m/s²); D6's height-row "expected lag" shape; the 6 °/s nose-rate bound; D5-6 (unbuilt) | no — each checked against its own formula (interaction 2 above). `a_plan` (U80's cap) is read unchanged by D7-3; the height row is explicitly stated as sharing the same shape and is explicitly not touched; D7-2's shift is bounded by the existing 6 °/s nose-rate limit so it cannot itself become an unbounded demand | none — both new terms are zero at the goal and in a hold (1.17 (3)), so they cannot become a standing offset, and both default to the pre-amendment-7 behaviour at their 0 setting (tested directly, (as)) |
+| 7, D7-1 together with U86 (open) | OL10/OL12 (on the heading at rest; a sustained offset fails) | yes, in the direction the goal check wants — the sustained 4° offset OL12 forbids is replaced by a bounded, falsifiable transient (15–20 s), with its own card-5 test (U86's "add the table only if card 5 reads the nose more than 2° off... for longer than 20 s") rather than a silent acceptance | none — carried as the single open question above, not a Finding, because the plan names its own falsifying condition on the very next card rather than treating "accept for now" as closed |
+
+### Checking "ground avoidance", "control left" and the floor against their own names (again, after amendment 7)
+
+- **`a_need` (ground avoidance).** Untouched by amendment 7; nothing in D7-1/D7-2/D7-3 reads or writes it.
+- **`a_lo` (floor).** Untouched; amendment 7 is entirely on the heading/pitch and forward-speed axes.
+- **`left_i` (control left).** Untouched.
+- **`beta`/`beta_rest` (the new/changed mechanism this pass touches).** Takes only the measured sideslip as input,
+  gated by D5-3's unchanged "at rest" condition; it feeds only `psi_s` (an internal steering quantity for the
+  heading-rate formula, per the amendment-4 whole-plan check) and never a protective or ground-avoidance line.
+  Widening its bound (15°→20°) therefore cannot make a protective demand larger — the BL-16 retro's warning shape
+  (a protective mechanism whose input includes a routine goal, made worse by an uncapped branch) does not apply
+  here: this is a routine mechanism's own input bound, raised because the old one was too tight for what the
+  mechanism is allowed to measure, not a protective cap being removed.
+
+### Sane values, always
+
+Checked against root `CLAUDE.md`. D7-1's relaxed bound (15°→20°) is itself sized from a measurement (card 4's
+16.2°), not left open-ended, and it bounds an input to a routine steering formula, not a control output or a
+protective demand — so it does not touch the rank order (aircraft limits, then protective need, then routine).
+D7-2's shift is explicitly bounded to what the aircraft's own 6 °/s nose-rate limit allows in `accel_age_s`
+seconds (0.9°), named as such in the plan ("so an upset's pitch rate cannot move the wanted nose by more"). D7-3's
+term is bounded (at most 2 s × 1.4 m/s² = 2.8 m/s) and is zero at rest and at the goal, so it cannot become a
+standing bias. No new mechanism in this amendment is uncapped, and none reads a protective quantity.
+
+### Questions for the user
+
+- Carried from the per-amendment check: **U86** — accept the 15–20 s re-learning transient for now, or build the
+  per-speed table ahead of card 5?
+- Carried, unanswered: Stage 4's card flying a height change near the 50 m floor; U84's "slower climb" staying a
+  card-3-only answer.
