@@ -562,9 +562,9 @@ function M.nose_then(theta, q, cfg)
 end
 
 -- Wanted attitude from wanted acceleration (1.5), bounded to the limits.
--- Pitch counts from the nose of the acceleration's own moment (D7-2); the
--- bank already reads `phi_bar`, averaged over the same window as its
--- acceleration, and is not shifted.
+-- Pitch counts from the nose of the acceleration's own moment (D7-2). The
+-- bank reads `phi_bar`, the bank averaged over the estimator's `w_v_s`
+-- (0.1 s), and is not shifted (1.17 (3): no fault has flown there).
 function M.direction(a_f_star, a_r_star, inp, n_hat, bank_limit, cfg)
     local n = math.max(n_hat, cfg.tilt_floor_g)
     local theta_star, phi_star = inp.theta, inp.phi_bar

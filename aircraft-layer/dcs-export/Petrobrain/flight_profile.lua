@@ -1233,7 +1233,9 @@ M.PROFILES["Mi-24P"] = {
         -- not a rotor share by itself. Bounded to `lift_per_vs_min` ..
         -- `lift_per_vs_max`, fixed: the measured fits' range, 0.31 to 0.97,
         -- rounded out (the line meets 0.3 at about 140 km/h and 1.0 at
-        -- about 330). Above 250 km/h nothing is measured. `lift_ahead_s` is
+        -- about 330). Above 250 km/h nothing is measured. Until then it was
+        -- a table of 0.50 at every speed, 200 km/h measured on cards 1 and 2,
+        -- 2026-12-05 (0.50, 0.50, 0.54; plan 1.16 (2)). `lift_ahead_s` is
         -- the time the lift loop takes to answer (bench, 1.16 (4): 0.2 s
         -- leaves 1.5 m past, 0.4 s 0.3 m, 0.8 s over-delivers 1.13 to 1.17;
         -- range 0 to 0.8 s). `lift_per_vs_scale` range 0 to 2; 0 is off and
@@ -1352,10 +1354,12 @@ M.PROFILES["Mi-24P"] = {
         -- The steered heading (1.14 (3), D4-2): nose heading + sideslip -
         -- sideslip at rest. The sideslip enters bounded to `beta_max_deg`
         -- (card 4, 2026-12-06: the largest measured 16.2 deg, a 30 deg turn
-        -- at 150 km/h; 1.17 (3), D7-1); a bound on the input, not on what he
-        -- flies. The sideslip at rest has no bound of its own (D7-1: it
-        -- rests at 7.3 deg at 150 km/h, 1.7 at 200, 0 at 250; the old 3 deg
-        -- held the nose 4 deg short at 150): it follows the bounded sideslip
+        -- at 150 km/h; 1.17 (3), D7-1; it was 15 from the largest measured
+        -- 10.2 deg); a bound on the input, not on what he flies. The
+        -- sideslip at rest has no bound of its own (D7-1: it rests at 7.3
+        -- deg at 150 km/h, 1.7 at 200, 0 at 250; the old 3 deg, from the
+        -- measured +1.9 to +2.0 deg at 200 km/h and -0.5 to 0 at 250, held
+        -- the nose 4 deg short at 150): it follows the bounded sideslip
         -- with `beta_rest_tau_s` (first cut, range 3 to 10 s) only at rest. A
         -- missing sideslip keeps the last offset `beta_hold_s`, then fades
         -- it at `beta_fade_deg_s` (first cuts).
