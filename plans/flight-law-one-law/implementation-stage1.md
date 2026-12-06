@@ -926,3 +926,211 @@ tools/replay_one_law.py` pass; `luac5.1 -p` on the five changed Lua files (`flig
 `flight_profile.lua`, `debug_api.lua`, `Export.lua`, `tests/one_law_toy.lua`) pass, globals read by
 `flight_law_one.lua` stdlib only (`ipairs math pairs string tostring type`); `.claude/scripts/fast-tests.sh
 aircraft-layer`: 1955 passed, 10 xfailed; `test_flight_control_one_law_seam.py` (today's law's digest) pass.
+
+## Amendment 7 build
+
+Video game add-on context: the law flies the simulated Mi-24P in DCS World for the player's AI copilot; nothing
+here controls real hardware.
+
+### Implementation Summary
+
+Built on `feature/bl-b154-one-law` from `7f2c2b52`, in "Amendment 7, the order of this continuation" (plan,
+Implementation Plan), plus the main-loop addition of 2026-12-06 (plan Part 2, beside U86). U86 answered: no
+rest-sideslip table. Today's law, `flight_control.lua` and `flight_desired.lua` are untouched (U71; the pinned
+digest passes); the toy is not changed.
+
+1. **(a) The gate held.** Test (ar)'s counterfactual on the unchanged law: the toy nods **1.44°** on 150 → 250 km/h
+   (1.36° on 200 → 250, 1.44° on 150 → 200), past the 1.2° it must exceed; the plan's "as built" column to the
+   hundredth.
+2. **D7-2** `M.nose_then(theta, q, cfg)` = `theta - clamp(q x accel_age_s, ±nose_rate_max_deg_s x accel_age_s)`;
+   `M.direction` counts the wanted nose from it. A nil/NaN/±inf pitch rate, an age of 0 or a non-finite
+   `nose_rate_max_deg_s` returns `theta` itself, so 0 is the law of 1.16 bit for bit. The candidate diff had no
+   bound; the build has it (0.9° at the shipped values).
+3. **D7-3** `M.speed_trail(a_plan, cfg)` = `speed_trail_s x a_plan` (0 when either is non-finite); `step_wanted`
+   writes `a_f = a_plan + k_speed_error x (ref_spd.x - trail - v)` with `a_plan = ref_spd.v x wait.spd` as built.
+   The trail is kept in `nx.dbg_spd_trail`. The candidate's "plan read ahead" branch (`speed_lead_s`, not chosen) is
+   not built.
+4. **D7-1** `beta_rest_max_deg` removed from the profile, the take and `step_steered`; the take sets
+   `beta_rest = clamp(beta, ±beta_max_deg)` and `beta_off = 0`; the learnt value is a convex step toward the
+   bounded input (k = min(1, dt / tau), dt > 0 checked in `update`), so it cannot leave ±20°. `beta_max_deg` 20.
+5. **D7-4** trace `ol_spd_trail` (last field); `ONE_LAW_KEYS` gains `accel_age_s` 0 to 0.4 and `speed_trail_s` 0
+   to 2 (20 keys); the replay tool's `early_nod` (below); `aircraft-layer/CLAUDE.md`'s one-law paragraph.
+6. **The main-loop addition**: `lift_per_vs_table` replaced by `M.lift_per_vs(ias_kmh, cfg)` =
+   `clamp(lift_per_vs_rotor + lift_per_vs_wing_per_kmh x IAS, lift_per_vs_min, lift_per_vs_max)`, 0 for a
+   missing or non-finite speed (and for a non-finite product); `M.lift_ahead` reads it with `lift_per_vs_scale`
+   on top as before. Fit below.
+7. **`EXPORT_SCRIPT_VERSION` / `EXPECTED_EXPORT_VERSION` → `2026-12-06a`** (three deployed modules, no wire field).
+
+### The lift lost per m/s of vertical speed: the fit
+
+Input: the replay tool's own per-change fit (`lift_fit`, ending 10 s after inside 2 m for good) for **every height
+change of 30 m or more** in the three traces, each cut at its last `t` reset (each is one session), with the
+change's mean IAS over the same rows (scratch script; the tool's functions, nothing re-implemented). 22 changes:
+card 2 two (200 km/h), card 3 twelve (eight at 200, four at 250), card 4 eight (three at 150, two at 250, three at
+200). Left out by the rule: card 2's −20 m and card 3's +3.6 m (largest vertical speed 3.2 and 0.4 m/s; fits −0.05
+and −0.03, the vertical speed too small to separate the loss).
+
+| IAS | n | per-change fits | mean | the line |
+|---|---|---|---|---|
+| 150 km/h | 3 | 0.31, 0.42, 0.43 | 0.39 | 0.345 |
+| 200 km/h | 13 | 0.39 to 0.67 | 0.51 | 0.53 |
+| 250 km/h | 6 | 0.44, 0.57, 0.77, 0.81, 0.83, 0.97 | 0.73 | 0.715 |
+
+Ordinary least squares over the 22 points, each change one point: **rotor −0.206, wing_per_kmh 0.00367**, shipped
+rounded as **−0.21 and 0.0037** (residual with the shipped values: **0.11 rms, 0.28 at most**, mean −0.003; at
+250 km/h alone 0.18 rms). The largest residual is card 4's collective-limited 300 m climb at 250 km/h (0.44, clock
+0.72); at 250 km/h the climbs read 0.44 to 0.77 and the descents 0.81 to 0.97. Two other weightings, for the
+record: one point per speed (the three means) gives −0.145 and 0.00344; leaving out card 4's first climb (0.31, a
+168 m climb from the take height that is not a card row) gives −0.185 and 0.00357. All three put the line within
+0.03 of each other between 150 and 250 km/h.
+
+**The fitted value at 0 km/h is negative**, in every weighting. So the measured loss rises faster across 150 to
+250 km/h than a fixed rotor part plus a wing part proportional to speed would; `lift_per_vs_rotor` is the line's
+offset over the measured band, not a rotor share by itself (the profile comment says so). **Bounded to 0.3 to 1.0**
+(`lift_per_vs_min` / `_max`, fixed, not in-flight keys): the measured fits' range, 0.31 to 0.97, rounded out. The
+line meets 0.3 at about 138 km/h and 1.0 at about 327 km/h; 280 km/h reads 0.83, 300 km/h 0.90 (nothing measured
+above 250 km/h; the 280 km/h stage reads it). Below 150 km/h the 0.3 floor holds where the line would fall to 0.16
+at 100 km/h; Stage 7's.
+
+The look-ahead's factor less 1 is now **0.138 / 0.212 / 0.286 / 0.360 at 150 / 200 / 250 / 300 km/h** (was 0.2
+everywhere).
+
+### Amendment 6's bench numbers (aj) to (ao) with the line (toy, sanity only; the toy still loses 0.5 at every speed)
+
+Read before (`007ff42c`, D7-1 to D7-3 built, the table) and after (`18c7bb59`) by a scratch driver over the test
+helpers. **The toy's 0.5 now differs from the law's line at 150 km/h (0.345) and 250 km/h (0.715)**, so the (ak)
+main cases there are no longer "the law knows the loss".
+
+| Case | before | after |
+|---|---|---|
+| (aj) scale 0, toy 0.5 / 0.0 | 0.81, 3.00 m / 0.98 | the same (scale 0 does not read the line) |
+| (ak) 150 km/h, 100 m up / down: gain, past | 0.98, 0.09 m / 0.99, 0.02 m | **0.93, 0.83 m / 0.94, 0.72 m** |
+| (ak) 150 km/h, 27 m up / down | 0.97, 0.42 m / 0.98, 0.41 m | 0.92, 0.64 m / 0.93, 0.63 m |
+| (ak) 200 km/h, 100 m up / down | 0.97, 0.31 m / 1.00, 0.18 m | 0.98, 0.19 m / 1.01, 0.07 m |
+| (ak) 250 km/h, 100 m up / down | 0.92, 0.28 m / 1.02, 0.07 m | 0.96, 0.05 m / 1.09, 0.06 m |
+| (ak) 250 km/h, 27 m up / down | 0.97 / 1.01 | 1.04 / 1.08 |
+| (ak) wrong loss, toy 0.7 at 150 km/h, 100 m up | 0.91, 1.05 m | **0.87, 1.86 m** (test bound 2 m) |
+| (ak) wrong loss, toy 0.3 at 250 km/h | 1.05 to 1.08 | 1.11 to 1.16, past at most 0.07 m |
+| (al) stop-bound climb, toy 0.5 / 0.7 | 27.55 s, clock 0.60 / 34.12 s, 0.42 | 27.63 s, 0.60 / 34.16 s, 0.42 |
+| (am) down-100 / down-300 / from a climb / take sinking 12 | -0.70, 8.08 / -0.70 / -0.66, 7.68 / arrested | the same to 0.03 |
+| (ao) factor less 1 at 200 km/h | 0.200 | **0.212** |
+
+Every (aj) to (ao) assertion still holds. Moved enough to name: (ak) at 150 km/h (up to 0.83 m past against 1 m),
+and (ak)'s wrong-loss case at 150 km/h with the toy at 0.7 (1.86 m against 2 m): both the law's 0.345 under the
+toy's loss. Whether the toy's loss should follow the same line is not decided here (D6-4 is "one term, from the
+flight"; the main-loop addition did not name the toy); it would move every bench case.
+
+### Bench numbers against 1.17's go (toy, sanity only)
+
+| Case | 1.17 | built |
+|---|---|---|
+| (ar) 150 → 250 km/h: early nod, past, inside 1 km/h | 0.24°, 0.26 km/h, 36.9 s (age 0.114 s) | **0.17°, 0.33 km/h, 36.9 s** (as built 1.44°, 1.64, 39.6 s) |
+| (ar) 200 → 250 / 150 → 200 km/h | 0.08° to 0.24° | 0.11° / 0.17°; 0.33 / 0.38 km/h; 19.6 / 19.5 s (as built 22.2 / 22.3 s) |
+| 250 → 150 / 250 → 200 km/h (not in (ar)) | — | 0.03° / 0.03°; 0.39 / 0.33 km/h (as built 1.11° nod) |
+| (ap) 30° turn each way at 150 km/h, resting 7.3° | 0.00°, inside 1° from 9.1 s | **0.00°, 9.2 s / 9.0 s**; learnt 7.30° |
+| (ap) rests 1.7° and 0.0° | unchanged | the learnt value never leaves ±3° (most 1.76° / 0.25°), so the old bound never bound |
+| (aq) rest starting 4.3° / 7.3° wrong | 16.9 s / 24.6 s | **16.9 s / 24.6 s** |
+| (as) pitch rate ±30 °/s | at most 0.9° | 0.9° exactly; 2 °/s 0.3°; nil/NaN/±inf 0 |
+
+`accel_age_s` is 0.15 s (the plan's chosen value), not the bench's 0.114 s, hence 0.17° against 0.24°.
+
+**Replay over the traces (smoke, (f))**: the replay tool's early nod on card 4's two 150 → 250 km/h speed-ups reads
+**2.15° and 2.15°** (go: 2.1 to 2.2), at 4.7 s after the goal (1.17's table counts 3.9 s from 576.8 s, where the plan
+started moving; the tool counts from the goal's change at 576.0 s); cards 2 and 3's 200 → 250 km/h read 2.16° and
+2.12° (1.17: 2.16, 2.12). `--law` over card 4 with this build: 54 590 steps, control left at least 0.65, pace 1.00,
+the collective bounded by the pace 99.5 %, no hand-back.
+
+### Tests
+
+**New** (`test_flight_law_one_lua.py`): (ar) per change, the nod, past and inside-1-km/h against both values at 0,
+with the counterfactual over 1.2° in the same test (3); (as) both at 0 write step for step what the law with both
+terms taken out writes (`nose_then`/`speed_trail` replaced, as (ao) does for `lift_ahead`), and the shipped values
+write something else; `ol_spd_trail` exactly 0 in a 30 s hold and 0.5 to 0.8 m/s in a speed-up; the shift bounded
+and nothing for a missing pitch rate; (ap) both ways at 7.3°, and at 1.7° and 0.0° with the "never left ±3°" proof
+(3); (aq) from 3.0 and 0.0 (2), and the gate shut for nose rate ±0.5 °/s and ball ±0.02 with the open gate moving
+the same value past 8° (4); `test_the_lift_lost_per_vertical_speed_is_a_bounded_line_in_speed`.
+`test_debug_api_lua.py`: card 5 row 4's two keys to 0 and back, refused at 0.41, −0.01, 2.1 and 1e999.
+`test_replay_one_law_tool.py`: `test_the_early_nod_of_a_speed_change` (card 4's shape 2.15° at 3.9 s; a slow-down;
+none for a one-way nose, a turn under 0.1°, one after 12 s, a nose that never leaves its start, no rows).
+
+**Counterfactuals run** (the law edited in place, restored by copy, `shasum` the same before and after): both
+`nose_then` and `speed_trail` made identity: (ar) red at 1.44°, 1.36°, 1.44°. `speed_trail` + 0.01: the hold test
+red at 0.01. The ±3° bound put back at the take and in `step_steered`: (ap) and both (aq) learning cases red, and the
+gate-shut test red on its open half. The gate forced open: three of the four gate-shut cases red at 8.86 to 8.87°
+(the fourth, nose rate +0.5 °/s or −0.5 °/s, has another condition shut too).
+
+**Existing tests edited because forced** (the plan names (aa), (ah) and the take cases to be run again; none
+named these edits): `test_a_take_starts_the_sideslip_at_rest_at_the_sideslip` (6.0 → 3.0/3.0 becomes 7.3 → 7.3/0.0
+and 25 → 20/0.0); `test_the_sideslip_at_rest_follows_only_at_rest` (stopped at 3.0 → reaches 9.0, stops at 20 for
+35); `test_the_in_band_flag_reads_the_nose_not_the_steered_heading` and
+`test_a_lost_sideslip_is_held_then_faded_never_read_as_none` (both needed an offset the take no longer makes: the
+sideslip at rest is set to 3° after the take, as a speed change leaves it; the first with the ball off centre so it
+is not learnt in its one step); (ao)'s two 0.2 → 0.212 and the trace test's 0.2 → 0.212 (plus `ol_spd_trail`);
+`test_every_one_law_key_names_a_profile_number_inside_its_bounds` counts 20; the replay tool's speed-change line
+gains the early nod. (ah) and the other take cases pass unchanged.
+
+**Strict xfails that now pass: one, un-xfailed.** `test_aa_on_the_slower_nose[200-90.0]`: the wanted bank steps
+**4.40°** (was 6.24°; bound 5°), the nose 1.46° past (was 3.21°). D7-1 moved it: the same case after D7-2 and D7-3
+alone (`fd5684f9`) still read 6.25°. The other eight stand, and their recorded numbers moved by at most 0.01
+((ad) 41.18 → 41.17°, (aa) 3.777°, no-sideslip 4.849°).
+
+### Places that follow behind, after this build
+
+Converted: the wanted nose no longer adds the change to a nose 0.15 s newer than its acceleration (D7-2), and the
+speed correction no longer chases the lag it expects (D7-3). Still following, as listed after amendment 6: 1 pace
+from control left now; 2 blade stall on the present IAS; 4 the expected stick from the cockpit collective; 5 the
+floor; 6 the engine factor; 10 the nose through `k_att` alone; 11 the sharing at the stop; the expected pedal applied
+after the solve; lift available not counting the lift a further climb costs. Named by 1.17 and left as it says: the
+bank's side of 1.5 (`phi_bar`, not dated); the height row's same "expected lag" shape (met its go); the sideslip at
+rest re-learnt only at rest after a speed change (U86, accepted).
+
+### Constants (behaviour-affecting, outside body-layer: no loader)
+
+New in `one_law`: `accel_age_s` 0.15 (in-flight 0 to 0.4), `speed_trail_s` 1.0 (0 to 2), `lift_per_vs_rotor`
+−0.21, `lift_per_vs_wing_per_kmh` 0.0037, `lift_per_vs_min` 0.3 and `lift_per_vs_max` 1.0 (fixed); changed
+`beta_max_deg` 15 → 20; removed `beta_rest_max_deg`, `lift_per_vs_table`. Each would want the X-T26 mechanism.
+**Couplings, not guarded:**
+
+- `accel_age_s` x `nose_rate_max_deg_s` is the shift's bound (0.9°); a larger nose rate widens it. The age itself
+  comes from the estimator's windows (`w_v_s` 0.1 s, `w_a_s` 0.2 s): changing them wants a new age.
+- `speed_trail_s` is 1 / `k_att`; a different `k_att` wants a different trail. **`speed_trail_s` x
+  `speed_accel_cap_mps2` against `lead_speed_mps` x `lead_wait_from` (3 x 0.8 = 2.4 m/s)**: the speed clock measures
+  the gap without the trail, so at the top of both in-flight ranges (2 s x 1.4 m/s² = 2.8 m/s) an aircraft exactly
+  on its expected trail would already slow the speed clock. At the shipped values the trail is 0.8 m/s.
+- `beta_max_deg` is now the only bound on the sideslip at rest.
+- `lift_per_vs_rotor` and `lift_per_vs_wing_per_kmh` are one fit and change together. `lift_per_vs_max` (1.0) x
+  `lift_per_vs_scale` x `lift_ahead_s` against `lift_ahead_max` (0.5): at 250 km/h `lift_ahead_s` above 0.70 s is
+  clipped at scale 1 (was above 1.0 s, i.e. never in range), so more of the top of that in-flight range is inert at
+  speed than before.
+- The toy's `lift_per_vs` (0.5 at every speed) no longer equals the law's line except near 192 km/h.
+- The debug aid's bounds duplicate the plan's ranges; the key test holds every shipped value inside them.
+
+### Pruned
+
+Four comment blocks next to changed code: `lift_ahead`'s header ("costs `lift_per_vs_table`", "the table is never
+read at a stand-in speed") and the take's steered-heading comment ("within its bound") in `flight_law_one.lua`; the
+lift-loss and steered-heading blocks in `flight_profile.lua`, rewritten for the line and for D7-1. The superseded
+measurements in those two profile blocks are kept beside the new values (0.50/0.50/0.54 at 200 km/h, 2026-12-05;
+10.2°; +1.9 to +2.0° and −0.5 to 0°).
+
+### Notable Discoveries
+
+- **The slow-downs nod too, by 1.5° to 1.7°, and nothing counted it.** The replay tool's new line reads 1.52° and
+  1.70° on cards 2 and 3's 250 → 200 km/h and 1.70° / 1.68° on card 4's 250 → 150 and 250 → 200 km/h (nose up
+  first, back by that much at about 6.4 s). Each reads one reversal under U79's 2°, so it passed. Card 5's new go
+  ("the early nod at most 1°") is written under "Speed changes"; if it is read for slow-downs as well, those flew
+  1.5° to 1.7°. The toy as built nods 1.11° on a slow-down and 0.03° built, so the build is expected to help; the
+  card reads it.
+- **The lift loss's line has a negative intercept in every weighting tried**, so the "rotor + wing x V" shape fits
+  the band 150 to 250 km/h only as a line, not as two physical shares. At 250 km/h the climbs read lower (0.44 to
+  0.77) than the descents (0.81 to 0.97); the climbs there were collective-limited.
+- **Card 4's first change (+168 m at 150 km/h from the take height) fits 0.31**, below the card rows' 0.42 and 0.43
+  that the plan quotes; it is in the fit by the rule, and moves the line by at most 0.02 between 150 and 250 km/h.
+
+### Checks
+
+aircraft-layer: `ruff format --check` pass; `ruff check` pass; `mypy src` (strict) pass; `mypy --strict
+tools/replay_one_law.py` pass; `luac5.1 -p` on `Export.lua`, every `Petrobrain/*.lua` and `tests/one_law_toy.lua`
+pass, globals read by `flight_law_one.lua` stdlib only (`ipairs math pairs string tostring type`);
+`.claude/scripts/fast-tests.sh aircraft-layer`: 1975 passed, 9 xfailed; `test_flight_control_one_law_seam.py`
+(today's law's digest) and `test_export_lua_constants_parity.py` pass.
