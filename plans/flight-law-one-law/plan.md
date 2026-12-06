@@ -233,6 +233,32 @@ Kept from this pass: `bench/rest_sideslip_fit.py` (the holds, the fit and the re
 `bench/rest_sideslip_speed.lua`, and the candidate as a diff, `bench/candidate-amendment8.diff` (a sketch for the
 build, not the implementation).
 
+**Amendment 9, 2026-12-06** (architect pass on `feature/bl-b154-one-law` at `018961ca`). Stages 0 to 3 are flown
+and meet their go. This is **Stage 4, ground**: ground ahead and radar altitude following as inputs to the one
+law. Until now its only ground input was the floor under him (`a_need` from the present sink at the present
+height); `tf_mode`, `terrain_binding` and `terrain_return` were constants. Design only; no law code is changed by
+this pass. What changed, and where:
+
+| Change | Where | What decides it |
+|---|---|---|
+| **One ground line from the terrain points ahead** (D9-2): the lowest height of the ground under his track, now, from which an unhurried climb (4 m/s) still passes over every point ahead. One function, both ways: it rises before a hill and falls only once the ground under him has fallen | new 1.19 (3); section 3; Diagram 11 | bench, the 30 m rise sortie 14 flew at "altitude 100": 75 m lowest with no look-ahead (flown: 72 m), 91 m with the line. The form is today's `law_terrain_w_floor` geometry solved for height, not for a rate |
+| **Ahead means along the direction of flight, not the nose** (D9-1) | 1.19 (3) | at 150 km/h he rests at 7° of sideslip (1.18): 1000 m ahead the nose line is 122 m beside the track, outside the 100 m the routine look-ahead reads |
+| **With a height above ground set, the height plan flies sea-level height toward "ground line + set height"**, with the line's own rate read 1 s ahead (D9-4). Radar altitude enters as the ground under him. A barometric goal is bounded below by the line plus the floor | 1.19 (3); 1.2, 1.3; Diagram 11 | *"It only changes the goal the height S-curve is already following"* (section 3). Bench: reading the rate ahead is 91 m against 84 m lowest on the 30 m rise |
+| **The 10 % rule is one test on the ground line** (D9-3): level over a frozen ground height while the line stays within 10 % of the set height; hold and follow differ only in the goal | 1.19 (3); Co-moving Fields | the user, 2026-11-30: *"If terrain elevation change affects desired AGL by <=10%, ignore it"*. No frame switch is left, so today's bumpless shift is not needed |
+| **The floor's need looks ahead** (D9-5): the upward acceleration that puts him on the floor line over each point ahead when he gets there, beside the need from the present sink. Counted 0.6 s early for the collective's pace, and by the engine factor more with the engines spooled down | 1.19 (3); section 3; 1.15 (5) rows 5 and 6 | bench, a 60 m ridge at 250 km/h and "altitude 50": 4 m lowest with the law as built, 47 m with the need ahead. U69 and U70 stand: the same 0.4 /s, no special rule |
+| **The speed the ground allows** (D9-6): when the line ahead is steeper than his climb at the speed flown, the speed goal flown comes down to the speed at which the climb follows it. By at most 50 km/h for the set height; as far as 100 km/h for the floor | 1.19 (3); 1.4; **U90**, **U91** | the user, 2026-11-28: *"Trade speed for lift when necessary ... slow down enough to get lift, but speed delta should typically not exceed 50 km/h"*. Measured: 6.2 m/s of climb at 250 km/h (card 3), so he cannot follow ground steeper than 9 % there. Bench, a 15 % flank at 250 km/h: into the ground with no give, 26 m with the give capped at 50 km/h, 47 m without the cap |
+| **A plan whose own rate points away from its goal does not wait** (D9-7). The height clock of 1.16 took its direction from the plan's rate alone | 1.19 (2), (3); 1.16 (4) D6-2 | bench, real ground at "altitude 50": a plan stopped while sinking, under an aircraft the floor's need holds up, never ran again (135 s more than 10 % low, 16 m lowest); with the line, 1 s and 42 m |
+| **The recorded terrain profiles amendment 2a asked to replay do not exist.** Only four traces carry a height above ground, and each flew 3 m to 7 m of relief | 1.19 (1), (5) | measured, every trace in `docs/acceptance/logs-2026-11-24` to `-12-01`. Replaced by toy profiles, the world model's ground along card 8's legs, and card 8's own first leg once the trace carries the ground's height |
+| Today's three rate helpers (`law_terrain_w_floor`, `law_terrain_rise_rate`, `law_terrain_follow`) are not called by the one law. The relay, its parsing, its projection and every existing terrain number are shared as they are | 1.19 (4); section 5 | they hand rates to a law that adds rates; the one law needs one line its plan follows |
+| Gone in the one law: the terrain trigger (V15), the ease-down after a terrain climb (V23), `terrain_return` | 1.19 (4) | the need is computed every step and is continuous; the plan's own 8 m/s bounds the way down |
+| New tests (ax) to (be); the toy plant gets ground under it | 1.19 (5); section 6 | |
+| New: **U88** (the design, Diagram 11), **U89** (the floor ahead protects 45 m), **U90**, **U91** (speed for ground), **U92** (2 km of look-ahead for the mountain legs), **U93** (ground he cannot out-climb) | Decisions | |
+| Card 8, on real ground south and east of Polis | 1.19 (6); section 7 | the world model's ground on three headings from the start point |
+
+Superseded text stays in place, marked **Superseded 2026-12-06 (amendment 9)**. The numbers in force are in 1.19.
+Kept from this pass: `bench/ground_line.py` (the candidate functions, the toy profiles and the world-model
+profiles; a plan-level bench, not the law).
+
 ---
 
 ## Part 1: for the pilot
@@ -305,7 +331,17 @@ manoeuvre to the next: where the controls rest is simply where they are when not
 
 ### What you must do
 
-**Amendment 8, 2026-12-06, in place of the items below:**
+**Amendment 9, 2026-12-06, in place of the items below:**
+
+1. Look at **Diagram 11** (ground ahead into the law) and answer **U88 to U93**. U90 and U91 decide whether he
+   slows for ground; U92 is one tuning value of yours; U93 is what he does when the ground beats him.
+2. Nothing is built until the diagram is accepted. Then Stage 4 is built, reviewed, the plan is checked (per
+   amendment and whole plan), and **card 8** flies from your start point off Polis: the sea first, then the hills
+   to the south, the ridge to the south-east, and last, optionally, the mountain side. 1.19 (6) has the card.
+3. On the hill and ridge legs keep a hand near the controls. Below about 40 m above ground with the ground still
+   rising, take over; nothing in this stage speaks a warning (U93).
+
+**Amendment 8, 2026-12-06 (done: card 7 flown), in place of the items below:**
 
 1. ~~Answer U87~~ answered 2026-12-06: *"U87 - A"* (a planned heading change straight away puts the nose back on the take's heading).
 2. **Nothing to fly now.** 1.18 is built and reviewed first.
@@ -713,7 +749,83 @@ In a descent the collective goes as low as 8 m/s needs (about −0.6 to −0.7 a
 −0.5), still at no more than 0.4 /s. Where he cannot give the planned climb or descent, he flies what he has and
 arrives later, without speeding up at the end to make good the time.
 
+### Diagram 11: ground ahead into the law (amendment 9)
+
+*Where the ground comes from, what is made of it, and where each result enters. Thick arrows are new. Nothing
+here moves a control: the ground changes a goal, a bound on the wanted climb, and the speed flown.*
+
+```mermaid
+flowchart TB
+  subgraph SRC["Where the ground comes from (unchanged)"]
+    BODY["Body layer<br/>lays a grid ahead of the nose<br/>every second: 1 km long,<br/>200 m rows, 200 m each side"]
+    DCS["DCS, in the mission<br/>ground height at each point"]
+    RELAY["Relay to the aircraft script<br/>points in world coordinates,<br/>1 to 3 s old, dropped after 5 s"]
+    RADAR["Radar altitude and<br/>sea-level height, every step:<br/>the ground under him now"]
+    BODY --> DCS --> RELAY
+  end
+  RELAY ==>|"NEW: laid along the<br/>direction of flight,<br/>not the nose"| LINE
+  RADAR ==> LINE
+  LINE["GROUND LINE (one function)<br/>the lowest ground height now from<br/>which a 4 m/s climb still passes<br/>over every point ahead on his track"]
+  RELAY ==> FLOORL["FLOOR LINE AHEAD<br/>every point of the grid, all its width,<br/>plus the floor less 10 %<br/>(45 m at a 50 m floor)"]
+  RADAR ==> FLOORL
+
+  LINE ==> RULE{"Within 10 % of the<br/>set height above ground?"}
+  RULE ==>|"yes: hold"| FROZEN["Ground height frozen:<br/>he flies level"]
+  RULE ==>|"no: follow"| MOVING["Ground height = the line,<br/>with its rate 1 s ahead"]
+  FROZEN ==> GOAL["Height goal =<br/>ground height + set height"]
+  MOVING ==> GOAL
+  GOAL ==> PLAN["Height plan (Diagram 10)<br/>S-curve, at most 8 m/s,<br/>its clock, the lift look-ahead"]
+
+  FLOORL ==> NEED["NEED: the upward acceleration<br/>that puts him on the floor line<br/>over each point when he gets there,<br/>or stops the present sink at the floor.<br/>At most 5 m/s2. Counted earlier<br/>with the engines spooled down"]
+  PLAN --> WANT["Wanted upward acceleration<br/>the larger of plan and need"]
+  NEED ==> WANT
+  WANT --> ROW["Lift row and collective<br/>at most 0.4 per second;<br/>rotor RPM, engine RPM and<br/>control left bound it (rank 1)"]
+
+  LINE ==> SPD["SPEED THE GROUND ALLOWS<br/>the speed at which an 8 m/s climb<br/>follows the steepest line ahead"]
+  FLOORL ==> SPD
+  SPD ==>|"for the set height: by at most 50 km/h<br/>for the floor: not under 100 km/h"| SGOAL["Speed goal flown"]
+  SGOAL --> SPLAN["Speed plan (S-curve)<br/>the nose comes up,<br/>speed is lent for height,<br/>and returns after the crest"]
+```
+
+*Who owns what: the body layer owns where the grid lies; DCS owns the heights; the aircraft script owns every
+decision, each step, from where he is now, so the relay's age only shortens how far he sees. The ground line
+owns the routine: following the ground at the set height. The floor line owns the protection, and reads the real
+ground and his real height, never the plan. The collective's limits stay above both.*
+
+```mermaid
+flowchart LR
+  subgraph TODAY["The one law as built, 60 m ridge, 250 km/h, 'altitude 50' (bench)"]
+    T1["Sees only the ground<br/>under him"] --> T2["Radar height falls,<br/>he follows behind"]
+    T2 --> T3["4 m above the ridge"]
+  end
+  subgraph NEW["Amendment 9 (bench)"]
+    N1["Ridge enters the grid<br/>about 13 s ahead"] --> N2["Goal rises before the foot;<br/>collective comes in at its pace"]
+    N2 --> N3["47 m over the ridge;<br/>the floor's need bound for 4 s"]
+    N3 --> N4["Over the crest he is up to 84 m,<br/>then down at 8 m/s at most"]
+  end
+  subgraph STEEP["Ground steeper than his climb: 15 % flank, 250 km/h (bench)"]
+    S1["Climb at 250 km/h: 6.2 m/s<br/>(card 3). The flank needs 10 m/s"] --> S2["Speed goal flown comes down<br/>toward 190 km/h"]
+    S2 --> S3["47 m lowest at 'altitude 50';<br/>250 km/h returns after the top"]
+  end
+```
+
+**What you will notice (amendment 9).** With a height above ground set, he starts up before the foot of a hill
+and comes down after its crest, not before it. Over rolling ground that moves his height by less than 10 % he
+flies level, as today. After a crest he is high for a while (25 m to 50 m in the bench): the ground falls away
+faster than his 8 m/s. On ground steeper than his climb he slows, by up to 50 km/h to keep the set height and
+further (never under 100 km/h) to keep the floor, and takes the speed back afterwards. The collective never
+moves faster than 0.4 per second for ground either (U69), so a ridge that shows late at 250 km/h is met with the
+nose and the speed as well as the collective. At "altitude 50" over real hills the set height and the floor
+line are 5 m apart, so the floor's need will often be what is flying him; the card reads how often.
+
 ### Decisions Requiring User Input
+
+**Amendment 9 (open; written out with their reasons in Part 2):** U88 (is Diagram 11 the design); U89 (the floor
+ahead protects 45 m at a 50 m floor, with no trigger; today's law, once it fires, climbs for the full 50 m);
+U90 (he slows by up to 50 km/h to keep the set height on steep ground); U91 (to keep the floor he slows as far
+as 100 km/h, past your "typically 50"); U92 (2 km of look-ahead for the mountain legs, your tuning value);
+U93 (ground he cannot out-climb even slowed: he flies what he has and says nothing new, for now). Recommended:
+yes to all six.
 
 **Amendment 8 (answered 2026-12-06, user verbatim: *"U87 - A"*; D8-3 is built as written; written out with its reasons in Part 2):** U87 (when he takes the aircraft with the ball
 out, he flies a small heading change in the first 10 s or so to put the nose back on the heading it had, where
@@ -2687,8 +2799,8 @@ pass.
 | 2 | The blade-stall line reads the present IAS | later | the line is at 335 km/h and the cap at 280 km/h; nothing reaches it. With Stage 5 (250 to 280 km/h): read the speed plan's value a few seconds ahead |
 | 3 | Pedals in a turn move only on the ball | **now** | D5-1 |
 | 4 | The expected stick counts the collective from the cockpit reading, through a lag | later, with D5-6's bench | the nod of (3) may have a part of this in it; the bench that reproduces the nod shows whether it does. If so: count from the collective just written |
-| 5 | The floor's need is the present sink at the present height | later | Stage 4 (ground ahead) is this, already staged |
-| 6 | The engine factor reads the present engine RPM | later | Stage 4's card (a raise from spooled-down engines) measures it; not flown since 1.12 |
+| 5 | The floor's need is the present sink at the present height | later | Stage 4 (ground ahead) is this, already staged. **Amendment 9: converted, 1.19 D9-5 (the need from the floor line ahead)** |
+| 6 | The engine factor reads the present engine RPM | later | Stage 4's card (a raise from spooled-down engines) measures it; not flown since 1.12. **Amendment 9: for ground its cost is paid ahead (1.19 D9-5: the need is asked earlier by the factor); card 8 row 9 measures the raise** |
 | 7 | The sideslip at rest follows the measured sideslip | **now** | D5-3: only with the nose at rest. It stays a resting trim; a trim cannot look ahead |
 | 8 (new) | Pedal with the collective was half of what a raise needs | **now** | D5-4 |
 | 9 (new) | The bank follows its wanted value through `k_att` alone | **now**, out of a turn | D5-2. Into a turn: not now, it buys nothing on the bench |
@@ -2865,7 +2977,8 @@ lo_c = max( -1, c_prev - down_rate * dt )            was: max( -1, min(c_prev, r
     Therefore we do not need to guard against it. Keeping it a little bit simpler."*). 1.12 had already
     withdrawn the 101 % line on the same grounds. Card 2's highest was 96.6 %.
 
-*D6-2. The height plan waits on height.*
+*D6-2. The height plan waits on height.* *(Amendment 9, 1.19 D9-7: and it does not wait while its own rate
+points away from its goal. The rest of D6-2 stands.)*
 
 ```
 dir     = sign(v_ref_h)                       (sign(goal - x_ref_h) while v_ref_h is zero)
@@ -3587,6 +3700,339 @@ this amendment's). **Read, no go:** row 6's turn; `ol_beta_trim` in every hold (
 sideslip against the function in the middle of each speed change, with the collective (the second term, if
 any); the largest bank in the first 15 s after the take in row 7.
 
+**1.19 Amendment 9 (2026-12-06): Stage 4, ground ahead and radar altitude following as inputs**
+
+Architect pass on `feature/bl-b154-one-law` at `018961ca`. Design only. Numbers are marked **measured** (a
+flown trace or card), **bench** (`bench/ground_line.py`, a plan-level model: the one law's generator, clock and
+floor functions ported, an aircraft that is a point whose lift moves at the collective's pace, loses 0.5 m/s²
+per m/s of vertical speed and tops out at 8 m/s of climb at 200 km/h and below and 6.2 m/s at 250 km/h),
+**world model** (the SRTM grid in the world-model store, 500 m samples: external data, not DCS's own ground),
+**existing** (already in `flight_profile.lua` or body-layer's tuning) or **first cut**. The bench sizes things:
+how early, how low, how fast. It does not show how the aircraft handles.
+
+**(1) What reading the code, the logs and the memory turned up (steps 2, 3, 3a)**
+
+- **Where today's terrain comes from: DCS itself, not the world model.** Body-layer composes a grid ahead of the
+  nose each poll (`belief/terrain_ahead.py`: 1000 m long, rows every 200 m, columns at 0 and ±200 m, plus the
+  point beneath; all four are the user's numbers, tunable in `tuning.toml`). The Hook answers each point with
+  `land.getHeight`. The newest answered grid rides the `flight_lease` to `flight_control.lua`
+  (`parse_terrain_relay`, at most 32 points, finite and bounded), which projects it every law step against the
+  present position into `measured.terrain` = `{distance along the nose, ground height, offset to the side}` and
+  drops it after 5 s. The one law is handed the same `measured`. So the source is DCS-authoritative, already on
+  the wire, and already re-projected each step (age shortens the reach, it does not bend the geometry). All of
+  it is reused as it is. No investigator pass was needed: nothing here depends on an unverified DCS fact.
+- **The one law reads none of it.** `flight_law_one.lua`: `tf_mode = "follow"`, `terrain_binding = false`,
+  `terrain_return = false` at the take and never written again; the only ground input is `M.floor_need(h, w)`
+  (follow-behind row 5 of 1.15).
+- **Today's law makes three things of the grid**, each a rate: `law_terrain_rise_rate` (the ground's mean rise
+  over the next 4 s on the track, rises only, added to the climb reference); `law_terrain_w_floor` (the climb
+  rate that clears each point by the floor, `(T + c − height) / max(d/V − 2 s, 1 s)`, behind a two-part
+  trigger); `law_terrain_follow` (the 10 % hold, with a frozen ground height and a shift of the reference when
+  the measurement frame changes).
+- **Existing numbers, by grep of `flight_profile.lua`, `flight_control.lua` and `body-layer/config/defaults.toml`
+  for every `terrain_`, `floor_`, `protective_`, `speed_give_` and `ground` name.** Reused unchanged:
+  `terrain_lead_s` 2.0 s, `terrain_tau_min_s` 1.0 s, `terrain_min_speed_mps` 3 m/s, `terrain_max_age_s` 5 s,
+  `terrain_follow_half_width_m` 100 m, `terrain_follow_deadband_frac` 0.10, `terrain_follow_release_frac` 0.3,
+  `terrain_follow_settle_mps` 1.0 m/s, `floor_relief_deadband_frac` 0.10, `floor_dip_tolerance_frac` 0.05,
+  `protective_accel_cap_mps2` 5 m/s², `protective_w_cap_mps` 12 m/s, `speed_give_max_delta_kmh` 50 km/h,
+  `speed_give_floor_kmh` 100 km/h, `limits.floor_agl_m` 50 m, and body-layer's `TERRAIN_LOOKAHEAD_M` 1000 m,
+  `TERRAIN_STEP_M` 200 m, `TERRAIN_HALF_WIDTH_M` 200 m. **Not used by the one law:**
+  `terrain_follow_window_s` 4.0 s (bench: reading the line's rate 1 s or 2 s ahead gives 91 m lowest on the
+  30 m rise, 4 s gives 89 m) and `terrain_ease_down_mps` 10 m/s (the plan's own 8 m/s bounds the way down).
+  Three new numbers govern nothing an existing one does; they are in (3).
+- **Memory (all roles searched).** "Relay facts, not control quantities, across latency" (architect): kept, the
+  points stay world-frame facts. "A deadband on a trigger is not a deadband on the loop" (architect): every
+  reader of the height signal is listed in Co-moving Fields, and the routine band is checked against the
+  protective line in (2). "A routine tolerance riding onto a protective never" (plan-aligner): the floor line's
+  10 % is asked as U89, not assumed. "Mutually exclusive routine and protective flags" (plan-aligner, the cause A
+  shape): here the two never share a formula; (3) states it in one place.
+- **The recorded terrain profiles do not exist** (**measured**). Stage 4's row says "the recorded terrain
+  profiles are replayed". Every flight trace in `docs/acceptance/logs-2026-11-24` to `logs-2026-12-01` was read:
+  only s14a, s14b, s14c and s15a carry a height above ground, and their ground has 7 m, 3 m, 6 m and 7 m of
+  relief over 3.7 km to 14.9 km. The sortie that passed the slope rows (2026-12-01 evening) left no trace on
+  disk. (5) says what replaces the replay.
+- **Sizing, from numbers on file, not reasoned.** Climb the collective gives: 8.0 m/s at 200 km/h, 6.2 m/s at
+  250 km/h (**measured**, card 3). So the steepest ground he can follow by lift alone is 14 % at 200 km/h and
+  9 % at 250 km/h, and 19 % at 150 km/h if the 8 m/s holds there. The ground on card 8's legs has stretches of
+  15 % (south) and 30 % (south-east and east) over 500 m (**world model**; DCS's own ground is sharper). So
+  speed for ground is not an extra: without it the mountain legs cannot be flown at all.
+
+**(2) Three places where the law as built and this stage meet badly, found on the bench**
+
+- **Speed is not lent for height by the sharing.** 1.4 says a held speed lends up to 10 % when lift is short,
+  and section 4 says "the nose target comes up" for a hill. `M.share_lift` scales a wanted acceleration toward
+  zero and no further; a held speed has no wanted acceleration to give. So with the collective at its top the
+  one law has nothing more to answer rising ground with. Bench, 15 % flank at 250 km/h, "altitude 50": into the
+  ground. D9-6 is the answer, and it is the user's own rule of 2026-11-28.
+- **The height clock can stop for good once the goal moves and the floor's need holds the aircraft up.** D6-2's
+  clock takes "ahead" from the sign of the plan's own rate. A plan stopped while sinking keeps that sign with
+  the clock at zero. If the floor's need then holds the aircraft above it, the aircraft never comes within 5 m
+  and the plan never runs, while the ground rises past it. Bench, the world model's ground on heading 105,
+  "altitude 50", 150 km/h: more than 10 % low for 135 s, 16 m lowest, the need bound for 376 s. It could not
+  happen over the sea at 500 m, where cards 1 to 7 flew. The same shape as 1.16's finding ("a clock must read
+  the value its plan moves"), one level further: **a clock must not wait on a plan that has to turn round.**
+  D9-7.
+- **At "altitude 50" the routine band and the protective line are the same height.** The 10 % rule lets the
+  height drift to 45 m; the floor line ahead (10 % under the floor, U38) is 45 m. Tried on the bench: keeping
+  the hold band 2.5 m off the floor line made rolling ±4 m ground switch between hold and follow 21 times in
+  8 km and changed nothing on real ground. **Not built.** The two numbers stay the user's, the floor's need
+  takes over inside the last metres as designed, and card 8 reads how often it binds at "altitude 50".
+
+**(3) The design: seven decisions**
+
+*One sentence each, then the form. The functions are pure; none stores anything except where the Co-moving
+Fields table says so.*
+
+**D9-1 Ahead is along the direction of flight.** Each point of `measured.terrain` is turned by the angle between
+the nose and the steered heading (`psi_s − psi`, the sideslip the law already carries): `d' = d·cos + s·sin`,
+`s' = s·cos − d·sin`. A point counts for the routine line when `|s'| ≤ terrain_follow_half_width_m` (100 m,
+**existing**) and `d' > 0`; the floor line reads every point with `d' > 0`, the grid's whole width (as today).
+The grid itself stays laid along the nose by body-layer: at 7° of sideslip its ±200 m covers the track out to
+1000 m. *In a turn the track bends away from a straight grid: at 30° of bank and 200 km/h it leaves the ±200 m
+after about 470 m. Not changed here; Risks.*
+
+**D9-2 The ground line.** `M.ground_line(points, g0, v, shift, cfg)`, with `g0` the ground under him
+(`asl − radar height`, this step), `v` the ground speed along the track, `points` the track's points:
+
+```
+E(shift) = max( ground under the track at v·shift,
+                max over points with tau_i > 0 of  T_i − v_rise × max(tau_i − terrain_lead_s, 0) )
+tau_i  = d_i / v − shift
+v_rise = ground_rise_share × routine_climb_rate_mps        (0.5 × 8 = 4 m/s, first cut)
+```
+
+It is the lowest ground height from which a climb at `v_rise`, begun now, is over each point 2 s before he gets
+there. On flat ground it is the ground under him. A hill enters it when the hill is `height / 4 m/s` seconds
+away or enters the grid, whichever is later; on ground steeper than `v_rise / v` the far point binds and the line
+runs ahead of the ground. It falls only when the ground under him falls and nothing ahead holds it up, so he
+never descends toward a crest. It is the geometry of `law_terrain_w_floor` (`(T + c − height) / (d/V − lead)`)
+solved for the height instead of the rate, which is what lets one function serve the rise and the fall. With no
+usable grid it is `g0` alone: plain radar-altitude following.
+
+**D9-3 The 10 % rule, on the line.** With a height above ground set (`alt_goal_ref == "agl"`), `band =
+terrain_follow_deadband_frac × alt_goal_m` (10 %, **existing**):
+
+- *hold*: the ground height `D` is frozen. He stays in hold while `|E(0) − D| ≤ band`. Because `E` already
+  contains the rise ahead, this one test is "the height above ground has drifted past 10 %" and "a rise ahead
+  would take it there" together.
+- *follow*: `D = E(0)` each step. He returns to hold when the plan has arrived and the ground is quiet:
+  `|goal − plan| ≤ terrain_follow_release_frac × band`, the plan's rate and the line's rate both under
+  `terrain_follow_settle_mps`, and `E` 1 s ahead within the release band of `E(0)`. Then `D` freezes at `E(0)`,
+  so the goal does not move at the change.
+- Leaving hold moves the goal by up to the band at once. It is a goal of the S-curve, so nothing steps
+  (*"A goal changes; the S-curve does the rest"*). A new height command leaves hold (shared `law_apply_goal`,
+  unchanged). A bound floor need leaves hold (V17). A barometric goal, a band of 0, or no ground line: always
+  follow.
+
+**D9-4 The height plan flies sea-level height when there is a ground line.** With an AGL goal, a valid
+sea-level height and a valid radar height, `ref_h` is kept in sea-level height (the existing frame
+re-expression does the change, once, at the first step that has both) and:
+
+```
+goal      = D + alt_goal_m
+goal_rate = clamp( (E(ground_rate_ahead_s) − E(0)) / ground_rate_ahead_s, −sink, +climb )   in follow, 0 in hold
+            a fall is read no further than 1 s ahead, whatever ground_rate_ahead_s is: he does not start down before a crest
+row       = the height row with v_hi − max(goal_rate, 0) and v_lo − min(goal_rate, 0)
+ref_h     = advance_reference(ref_h, goal − ref_h.x, goal_rate, row, dt, pace × wait.h, k_end)
+```
+
+`ground_rate_ahead_s` 1.0 s (**first cut**; bench, the 30 m rise: 91 m lowest at 1 s and at 2 s, 89 m at 4 s, 84 m with the rate not read ahead). The
+narrowed row keeps the plan's own rate plus the ground's inside the 8 m/s both ways; `advance_reference` is not
+changed. The corrections close on sea-level height, which is smooth where the radar height steps (a cliff edge
+is an 80 m step in the radar height and a moved goal here; bench, an 80 m cliff: the goal moves once and the
+plan sinks at its own 8 m/s). What
+the pilot commanded keeps its own frame: `height_goal_frame` and `height_meas` stay the AGL goal and the radar
+height, so the held-height slack (10 % of the *set height above ground*) and `in_band_altitude` read what they
+read today. A barometric goal is flown as today with one bound: `goal = max(goal, E_floor + floor)` (V2), where
+`E_floor` is the same function over the grid's whole width with `v_rise` = the full 8 m/s.
+**Non-finite or missing:** a point with a non-finite `d`, `T` or offset makes the grid missing for that step; a
+missing or non-finite sea-level height, radar height or ground speed, or a speed under `terrain_min_speed_mps`,
+gives no ground line and the plan flies the AGL frame against the radar height as built. Never a stand-in value.
+D6-2's clock and D6-3's lift look-ahead act on this plan unchanged, with D9-7.
+
+**D9-5 The floor's need looks ahead.** `a_need = min( protective_accel_cap_mps2, max( need_now, need_ahead ) )`:
+
+```
+need_now   = M.floor_need(h, w, floor line)                       as built (1.14): w² / (2 × height left), when sinking
+need_ahead = max over every point ahead of  2 × (T_i + floor × (1 − floor_relief_deadband_frac) − asl − w × tau_i) / tau_i²
+tau_i      = max( d_i / v − ground_need_lag_s × engine_factor, terrain_tau_min_s )
+```
+
+`need_ahead` is the upward acceleration which, held from now, puts him on the floor line over the point when he
+gets there (*"the climb rate that clears each point ahead, as an upward acceleration toward it"*, section 3).
+It is zero while his present height and climb already carry him over, so flat ground and a climb the plan is
+already flying ask nothing: **a need is real or it is zero**, and it never reads the goal or the plan. It then
+enters exactly where the floor's need enters today (`a_lo = M.floor_bound(a_need)`, `a_u* = max(a_u*, a_lo)`,
+slack 0 for height and 1 for the rest while it binds). No need is asked while he is climbing faster than
+`protective_w_cap_mps` (12 m/s, **existing**). `terrain_binding` is "the need ahead is the larger and binds";
+`floor_binding` keeps its meaning.
+
+*How it meets the collective's pace and the engine factor (U69, U70).* The need is an input; the collective
+answers it at 0.4 /s at most, and more slowly through the rotor RPM line with the engines spooled down. Nothing
+is exempted. What changes is **when it is asked**: `ground_need_lag_s` 0.6 s (**first cut**: half the 1.25 s a
+raise of 0.5 takes, the mean lateness of the lift) is taken off each point's time, times the engine factor (1
+to 2), so with the engines at 83.5 % and below the same hill is asked for 0.6 s earlier still. This is
+follow-behind row 6 turned round for ground: the engine factor is read now, and its cost is paid ahead. Bench,
+a 60 m ridge at 250 km/h and "altitude 50": 47 m lowest; with the raise at half pace, 41 m. A 150 m ridge:
+41 m, and 40 m at half pace. With 2000 m of look-ahead: 48 m (U92).
+
+*Routine and protective never share a formula* (the cause A shape, stated once): the routine side is D9-2 to
+D9-4, read from the track only, and changes a goal. The protective side is D9-5, read from the whole grid and
+his real height, and changes the bound on the wanted climb. The only place they meet is `max(a_u*, a_lo)`.
+
+**D9-6 The speed the ground allows.** `M.speed_allowed(points, asl, v, clearance, cfg)`:
+
+```
+gamma     = max over points ahead of  (T_i + clearance − asl) / max( d_i − v × lag, v × terrain_tau_min_s )
+v_allowed = routine_climb_rate_mps / gamma          (no bound when gamma ≤ 0)
+speed goal flown = min( speed goal,
+                        max( v_allowed(set height less 10 %), speed goal − speed_give_max_delta_kmh, speed_give_floor_kmh ),
+                        max( v_allowed(floor less 10 %),                                             speed_give_floor_kmh ) )
+```
+
+`gamma` is the steepest line from where he is to the line over a point ahead; `v_allowed` is the speed at which
+the plan's own climb rate follows it. It enters where the 280 km/h cap enters, as a bound on the speed goal
+flown, so the speed S-curve does the slowing and the return, at the one law's own 0.8 m/s². Slowing is also what
+lends speed for height: 0.8 m/s² at 250 km/h is worth 5.7 m/s of climb while it lasts. It is a function of the
+geometry only, so it cannot hunt against the climb it causes. The first bound is the user's *"typically not
+exceed 50 km/h"*, for the set height (track points). The second, for the floor (all points), goes as far as
+100 km/h (U91): bench, 15 % flank at 250 km/h and "altitude 50": 26 m lowest and 66 s under the floor line
+with the give capped at 50 km/h, 47 m and 0.5 s without the cap; a 25 % flank with the cap ends in the ground.
+With a barometric goal only the floor's bound applies. *"A goal is not terrain"* is kept: nothing here reads a
+goal as ground; real ground bounds a goal, as 280 km/h does.
+
+**D9-7 A plan whose own rate points away from its goal does not wait.** In `step_references`, for height:
+`wait.h = 1` whenever `ref_h.v × (goal − ref_h.x) < 0`; otherwise D6-2 as built. One line. A reversed command
+already flies this way in effect (card 6 row 2), and a plan moving toward its goal is untouched, so cards 3 to
+7's height changes are unchanged; test (bc) pins that on the existing bench. Speed and heading clocks are not
+changed here: neither has a moving goal with a protective need behind it.
+
+**New values** (`flight_profile.lua`, `one_law` block; aircraft-layer has no tuning loader, so they are declared
+there with a range and would want the X-T26 mechanism): `ground_rise_share` 0.5 (0.25 to 1.0);
+`ground_rate_ahead_s` 1.0 s (0.5 to 4); `ground_need_lag_s` 0.6 s (0 to 2). Each is settable through the debug
+API's in-flight list, and each has an off value: share 1.0 is the latest climb the plan can fly; rate-ahead at
+its floor is the bench's "rate not read ahead" within 1 m; lag 0 asks at the point's own time.
+`one_law.ground_ahead` (true; false = the law as built, floor under him only, bit for bit) is the stage's
+switch.
+
+**(4) What changes against today's terrain code, and why (do not reinvent the wheel)**
+
+| Today | One law | Why |
+|---|---|---|
+| The grid, the Hook's heights, the relay, `parse_terrain_relay`, the projection, the 5 s age | **shared, unchanged** | they are facts and plumbing; both laws need the same |
+| Every terrain and floor number of (1) | **shared, unchanged** | the user's numbers and flown first cuts |
+| `law_terrain_rise_rate`: the mean rise over 4 s, as a rate added to the climb reference, rises only | **not called.** D9-2 and D9-4 | a rate added to a reference is today's law's shape; the one law's plan wants a goal and the goal's rate, both ways |
+| `law_terrain_w_floor` behind the two-part trigger (V15) | **not called.** D9-5 | the same geometry as an acceleration that is zero until real, so there is no trigger and no edge |
+| `law_terrain_follow`: hold, the frozen ground height, the shift of the reference at the frame change | **not called.** D9-3; `tf_mode` and `ground_ref_asl` keep their names and meaning | the plan flies sea-level height in both modes, so there is no frame change to make bumpless |
+| The ease-down after a terrain climb (V23, `terrain_return`) | **gone**; `terrain_return` stays false | the plan's sink bound is 8 m/s |
+| Speed gives only while protection binds, by a gain on the shortfall | D9-6, a function of the geometry | no shortfall gain to tune; nothing switches on |
+
+**Decision REVISED (section 5, "Shared, by reference, not copied").** It listed the three helpers as shared.
+They are not called by the one law; the relay, the projection and the numbers are. The original sentence stays
+in place with a pointer here. Section 2's "the hold-or-follow mode stays a small state machine inside the
+terrain helper" stands in meaning (two states, it changes a goal and never a control) and moves into
+`flight_law_one.lua`.
+
+**(5) Proof without flying**
+
+*The toy plant gets ground under it* (`tests/one_law_toy.lua`): a ground profile by distance, the radar height
+as sea-level height less the ground, and a `measured.terrain` built the way `run_active_frame` builds it, from
+a grid laid every 1 s along the nose at the position 1.5 s earlier. Off by default: the existing cases are
+unchanged. New tests, real Lua on the toy unless said:
+
+- **(ax)** the functions alone: the ground line on flat ground is the ground under him; a hill enters it at
+  `height / v_rise` seconds; it never falls while a point ahead holds it; `need_ahead` is zero on flat ground and
+  on a climb that already clears, and at most 5 m/s²; `speed_allowed` has no bound on flat ground; every one of
+  them with a non-finite point, speed or height returns "missing", never a number. Sweeping a hill's distance
+  from 1000 m to 0 moves each output by no more than a set small amount per metre (no edge).
+- **(ay)** the 30 m rise of sortie 14 at "altitude 100", 200 km/h. Counterfactual first, `ground_ahead` off:
+  the lowest height above ground must be under 80 m (flown 72 m, bench 75 m), or the toy is not showing the
+  fault and the build stops. On: at least 88 m, never over 111 m, the collective rising before the ground under
+  him does.
+- **(az)** the 10 % rule: rolling ±4 m ground at "altitude 100": hold throughout, no switch, the collective
+  still within 0.02; an 80 m cliff down: the goal moves once, nothing steps, the plan's sink at most 8 m/s.
+  At "altitude 50": the number of switches and of need bindings is printed, not judged.
+- **(ba)** ridges at "altitude 50" and "altitude 100", 150, 200 and 250 km/h, 60 m and 150 m: never more
+  than 10 m under the floor line (bench: 39.6 m at the worst, engines spooled, 250 km/h, 150 m ridge), the
+  collective never faster than 0.4 /s, the rotor RPM never under 88 %. The same with the raise at half pace
+  (engine RPM held at 78.5 %, amendment 2a's case): the need is asked earlier and the lowest height is within
+  8 m of the full-pace case (bench: 5.7 m lower on the 60 m ridge, 1.4 m on the 150 m ridge, both at 250 km/h).
+- **(bb)** steep ground: a 15 % flank at 250 km/h and "altitude 50" with D9-6 off must go under 20 m
+  (counterfactual; bench: into the ground); with it on, never under 40 m (bench 47 m), the speed never under 100 km/h (bench 191 km/h), and
+  250 km/h back within 60 s of the top (first cut; the bench did not read it). At "altitude 100" the speed gives at most 50 km/h until the floor line
+  asks.
+- **(bc)** D9-7: every existing height case of (aj) to (ao) and (y) run with the line in: no result moves. A
+  plan stopped while sinking under an aircraft held 10 m above it, with the goal then set above both: the plan
+  runs within one step.
+- **(bd)** the whole one-law bench with `ground_ahead` on over flat ground (the sea): a case that moves comes
+  back with its numbers. With it off: the digest of the law as built, bit for bit.
+- **(be)** `replay_one_law.py` reads the trace's new ground field and replays a recorded leg through the three
+  functions, printing the line, the mode, the need and the speed allowed beside what was flown.
+
+*In place of amendment 2a's replay of recorded profiles, which do not exist:* (i) the toy profiles above, with
+the 0.4 /s pace and with the raise at half pace; (ii) `bench/ground_line.py store`, the world model's ground
+along card 8's three legs, as a plan-level reading before the card (table below); (iii) card 8's first leg,
+recorded with the ground's height in the trace, becomes the recorded profile for test (be) and for every later
+change to this stage.
+
+Bench, plan level, lowest and highest height above ground (the full table is the script's output):
+
+| Case | Lowest | Highest | Time more than 10 % low | Slowest |
+|---|---|---|---|---|
+| 30 m rise, "altitude 100", 200 km/h: no look-ahead / the line | 75 m / 91 m | 100 m / 101 m | 8.0 s / 0 s | 200 km/h |
+| Rolling ±4 m, "altitude 100" | 96 m | 104 m | 0 s, no switch | 200 km/h |
+| 60 m ridge, "altitude 50": 150 / 200 / 250 km/h | 49 / 44 / 47 m | 84 / 76 / 84 m | 0 / 0.2 / 0 s | no give |
+| 60 m ridge, "altitude 50", 250 km/h, the law as built | 4 m | 81 m | 7.9 s | 250 km/h |
+| 150 m ridge, "altitude 50": 150 / 200 / 250 km/h | 48 / 43 / 41 m | 101 / 104 / 194 m | 0 / 0.4 / 1.1 s | 150 / 200 / 224 km/h |
+| 150 m ridge, "altitude 50", 250 km/h: 2000 m of look-ahead | 48 m | 145 m | 0 s | 250 km/h |
+| 15 % flank, 6 km, "altitude 50", 250 km/h: no give / capped 50 / D9-6 | ground / 26 m / 47 m | | 121 / 59 / 0 s | 250 / 200 / 191 km/h |
+| 15 % flank, "altitude 100", 250 km/h: floor give only / D9-6 | 49 m / 69 m | 127 m | 104 s / 61 s | 192 / 200 km/h |
+| 25 % flank, "altitude 50": 150 / 200 / 250 km/h | 46 / 46 / 33 m | 125 / 116 / 100 m | 0 / 0 / 82 s | 116 / 115 / 100 km/h |
+| World model, heading 180 (15 %), "altitude 100": 150 / 200 / 250 km/h | 74 / 88 / 89 m | 142 / 156 / 183 m | 16 / 2 / 2 s | 122 / 200 / 236 km/h |
+| World model, heading 120 (31 %), "altitude 100": 150 / 200 / 250 km/h | 48 / 90 / 47 m | 221 / 180 / 203 m | 21 / 0 / 70 s | 112 / 150 / 189 km/h |
+| World model, heading 105 (30 %), "altitude 100": 150 / 200 / 250 km/h | 84 / 42 / 25 m | 203 / 217 / 223 m | 14 / 27 / 46 s | 126 / 111 / 173 km/h |
+| World model, heading 105, "altitude 100", 250 km/h, 2000 m of look-ahead | 76 m | 245 m | 8 s | 202 km/h |
+| World model, heading 105, "altitude 50", 150 km/h: clock as 1.16 / D9-7 | 16 m / 42 m | 148 / 152 m | 135 s / 0.9 s | 100 / 124 km/h |
+
+Read with care: the 25 % flank at 250 km/h and the 30 % stretches are ground he cannot out-climb at any speed
+(8 m/s at 100 km/h is 29 %); U93. After a crest he is 25 m to 100 m high for a while, because the ground falls
+faster than 8 m/s; the user: overshoots that reach the goal are acceptable.
+
+**(6) Card 8, and its go**
+
+Mission: Syria map, air start at the user's point **N35°02'38" E32°24'30"** (just off Polis, Cyprus), 300 m,
+200 km/h, calm, SAU off, bank limit 30°, the one-law flag in place. Three legs, each from a fresh start; flown
+by the main loop through the debug API with its guard on every row, the user flying the take state and keeping
+a hand near the controls. `main` is the branch to fly once Stage 4 has merged; until then
+`feature/bl-b154-one-law`. The ground below is the **world model's** (500 m samples), a guide to where things
+are; the go is judged on the ground the trace records.
+
+| Leg | Heading | Ground along it (distance from the start: ground height) |
+|---|---|---|
+| S, small hills | 180° | 1 km 23 m · 3 km 94 m · 4 km 111 m · 5 km 209 m · 6 km 324 m · 8 km 422 m · 9 km 516 m · 11 km 571 m · **13 km 630 m, the top** · 16 km 570 m · 18 km 422 m · 20 km 246 m. Steepest 500 m: 15 % (4 km to 6 km) |
+| E, the first ridge | 120° | 3 km 42 m · 5 km 76 m · 6 km 203 m · 7 km 371 m · **8 km 424 m, the first ridge** (350 m up in 3 km, 31 % at its steepest) · 9 km 340 m · 12 km 574 m · 15 km 365 m · 20 km 839 m |
+| M, the mountain side | 105° | 5 km 116 m · 10 km 435 m · 12 km 351 m · 15 km 652 m · 18 km 803 m · 21 km 1044 m · 25 km 1255 m. Stretches of 30 % |
+
+| Row | Where and how | Go |
+|---|---|---|
+| 1 Floor | Leg S start, turned out over the bay (heading 000°), 200 km/h: "altitude 50" from 300 m | lowest height above ground at least 47.5 m; inside 47.5 m to 52.5 m from 10 s after arriving; the floor's need not bound |
+| 2 A height change near the floor (the plan check's carried item) | over the bay: "altitude 80", then "altitude 50" | at most 2 m past each; never under 47.5 m; the largest gap between plan and aircraft printed (the 5 m clock lead at a 50 m floor) |
+| 3 "Altitude 50" held | over the bay, 2 min | 47.5 m to 52.5 m throughout; the ground line equal to the ground under him; no hold-follow switch; need 0 |
+| 4 The 10 % rule and the early climb | leg S, heading 180°, 150 km/h, "altitude 100", coast to the top at 13 km | 90 m to 110 m, outside it for no more than 10 s at a time and never under 80 m; on the 4 km to 6 km slope the collective starts up before the ground under him does; hold over the first 3 km. The bench reads 74 m lowest and 16 s low in all on this leg, with the speed giving to about 120 km/h, so a miss of the 80 m here is expected to be the 4 km to 6 km slope and is a finding to bring back, not a surprise |
+| 5 Over the top and down | leg S on, 13 km to 20 km | never under 90 m; the sink at most 8.5 m/s; back inside 110 m within 30 s of the ground levelling |
+| 6 The same hill at 200 km/h | turn back at 20 km, heading 000°, "altitude 100", 200 km/h | never under 80 m; outside 90 m to 110 m no more than 10 s at a time going up |
+| 7 Look-ahead, "altitude 50" | leg E, heading 120°, 150 km/h, "altitude 50", to the first ridge at 8 km | never under 45 m for more than 3 s, never under 40 m (the bench reads 41 m lowest and 4 s under 45 m in all on this leg, so this row is expected to be close); the collective never faster than 0.4 /s; how long the floor's need was bound, printed |
+| 8 Late ridge | leg E again at 200 km/h, "altitude 50", flown 20° left of the leg to 5 km, then heading 140° so the ridge shows late | never under 40 m; the nose never asked faster than 6 °/s; the speed may give; 200 km/h back within 60 s of the crest |
+| 9 Engines spooled down toward rising ground (amendment 2a's row) | leg E from 400 m: "altitude 50" given at 2 km, so about 40 s of descent with the collective low ends on the 6 km slope | never under 40 m; rotor RPM never under 88 %; the collective's raise at 0.2 /s while engine RPM is under 83.5 %; lowest engine RPM and the raise's pace printed (follow-behind row 6) |
+| 10 Vignette A | leg E at 250 km/h, 60 m, a 10° banked turn toward the 6 km slope after a descent | never under 40 m (bench, ridges at 250 km/h with the raise at half pace: 40 m to 41 m with 1000 m of look-ahead, 48 m with 2000 m, so this row is flown with U92's value); the bank eases; the speed down by 50 km/h at most unless the floor line asks more; heading and 250 km/h back after the crest; nothing spoken, no kick (collective at most 0.4 /s, nose at most 6 °/s) |
+| 11 The mountain side (optional, last, hand on the controls) | leg M, heading 105°, 150 km/h, "altitude 100", to 20 km. With U92: look-ahead 2000 m | never under 45 m; the speed never under 100 km/h; where the ground beats him, the user takes over and the trace shows how early the need and the speed function saw it |
+
+Every row prints: lowest and highest height above ground, seconds more than 10 % low, seconds the floor's need
+was bound and its largest value, the slowest speed, the number of hold-follow switches, the fastest collective
+movement, the lowest rotor RPM. A row fails outright on: a collective movement faster than 0.4 /s; control
+left under 0.4; a step in the goal the S-curve did not smooth (the wanted upward acceleration changing by more
+than 2.2 m/s² in one second with no need bound).
+
 ### 2. What is not a rule any more
 
 By the inventory's section 5 groups (114 rules; the break's own rules already left with the simple break).
@@ -3640,7 +4086,7 @@ says so** (section 6).
 
 | Special case | How it enters |
 |---|---|
-| Terrain: floor, ground ahead, radar altitude following | Three inputs (section 3). The hold-or-follow mode (V5, five ways out and one in) stays a small state machine inside the terrain helper; it changes a goal, never a control |
+| Terrain: floor, ground ahead, radar altitude following | Three inputs (section 3). The hold-or-follow mode (V5, five ways out and one in) stays a small state machine inside the terrain helper; it changes a goal, never a control. **Amendment 9:** the two states live in `flight_law_one.lua` (1.19 D9-3), not in today's helper; still a goal and never a control |
 | Engine spool, rotor RPM, blade stall | Three of the four terms of the collective ceiling |
 | Take | The references start at the measured value, rate and acceleration; the controls start where they are; a take in over 5° of bank keeps it (H5), an inherited rate is not cut (H4) |
 | Park, unpark, hand-back, SAU | Shared code, unchanged |
@@ -3658,6 +4104,7 @@ says so** (section 6).
 |---|---|---|
 | Floor (V1, V2, V12) | `a_need = w² / (2 * height left above the floor line)` when sinking, bounded by `protective_accel_cap_mps2` (5, **existing**) | Computed every step from the same formula, so it grows from zero as the floor nears; it enters as `max(a_u*, a_need)`, a meeting of two continuous values |
 | Ground ahead (V11) | the climb rate that clears each point ahead, as an upward acceleration toward it, same bounds; relief under 10 % ignored (**existing**) | Same, and the look-ahead sees a hill seconds early, so the demand ramps |
+| *Amendment 9 (1.19), for the row above and the row below* | **Ground ahead:** `need_ahead`, the upward acceleration that puts him on the floor line (the floor less 10 %) over each point when he gets there; zero until real; no trigger (D9-5). It also bounds the speed goal flown (D9-6). **Radar altitude following:** the goal is the ground line plus the set height, with the line's rate read 1 s ahead, the plan flown in sea-level height; hold and follow differ only in the goal (D9-2 to D9-4) | A need that is zero or real; a goal the S-curve follows; a bound on a goal, like 280 km/h |
 | Radar altitude following (V5, V9, V23) | the height goal (frozen ground height inside 10 %, following outside) and its rise rate `goal_rate` | It only changes the goal the height S-curve is already following |
 | Vortex ring (V24, V8) | sink bound by IAS: 2 m/s near 0, 4 at 50, 8 at 80 (**existing**) | A bound on `v_max`, approached at the generator's acceleration and jerk |
 | Abnormal attitude or vortex ring (amendment 2c) | nose beyond ±30°, bank beyond 60°, or under 40 km/h sinking faster than 6 m/s (U71, first cuts). **Amendment 3 (U73, first cut): or a yaw rate beyond 40 °/s, either way, for 2.0 s without a break** (1.13: why, the replay, the non-finite case) | **Not an input to the law: the one place the new law stops.** It hands back at once and says "You have controls!" (the existing urgent line). No recovery is attempted (*"Recovery from abnormal situations is out of scope"*) |
@@ -3780,6 +4227,9 @@ reads: at the pace, divided by the engine factor when the engines are under 86 %
   deployed. **No flag, no new law**: the default path does not call into the new file at all.
 - **Chosen at the take, never swapped in the air.** The kind is fixed for the whole take. Until Stage 7 a take below
   100 km/h IAS uses today's law even with the flag (U66). The status line and the trace carry `law=rules|one`.
+- *Decision REVISED 2026-12-06 (amendment 9, 1.19 (4)): of the terrain items in the next bullet, the relay, its
+  projection and its numbers are shared; the three helpers `law_terrain_w_floor`, `law_terrain_rise_rate` and
+  `law_terrain_follow` are not called by the one law, which has its own ground line. The bullet stays as written.*
 - **Shared, by reference, not copied:** the estimator (extended, below), `read_measured`, goals (`law_apply_goal`,
   `law_break_goal`, the desired stamps), `fc_limits`, the terrain relay and its helpers (`law_terrain_w_floor`,
   `law_terrain_rise_rate`, `law_terrain_follow`), take, release, park and SAU handling, and the output stage
@@ -4152,7 +4602,7 @@ names `main` and the flag file. Cards 1 to 3 are flown above 300 m over flat gro
 | **1 Hold and take** | The whole law (all of section 1 **as amended by 1.13**), floor as input, flag-gated. **Amendment 3:** the hand-back's fourth threshold (U73); the replay tool reading the debug API's steps; the bench tests (o4) to (o6), (u), (v), (w) | Take level at 150, 200, 250; hold 60 s each; take in a 20° bank; hand back; seat change. **Go**: held within 10 %, any wobble dies out, controls nearly still, nothing jumps at take or hand-back. **Before the card (amendment 2b, reframed 2026-12-04 by the user's *"plan how not to end up in abnormal case. Recovery from abnormal situations is out of scope"*):** toy test (o) is a stated go/no-go **on prevention**: replaying a sortie 15-like raise at 250 km/h, the new law (expected stick with the collective, paces, control-left line slowing the raise) keeps control left above 0.4 and the nose inside its limits, so the abnormal state is never reached. How the lowering would recover from it is not tested or planned around. A no-go comes back to the user before anything flies. **Amendment 2c:** the hand-back in an abnormal attitude or vortex ring state (U71) is built in this stage and tested on the bench (each threshold crossed once: hand-back in the same step, the urgent line said once); it is not flown on purpose. **Amendment 3 (U72, U74):** the measuring flight this stage waited on is flown, so nothing measured blocks the build or the card. **The bench gate is test (o4), run first:** the three pitch-ups of flight 1 replayed on the toy (a 40° break at 200 km/h, a climb commanded at 275 km/h, a take in the hand-back state), then (o1), (o2) and (o5). The yaw-rate hand-back is tested on the bench with the other three (test (v)). The card is flown in the Stage 0 mission (the level angle of attack table is that aircraft's), in calm air; it adds one reading, not a go or no-go: the bank overshoot on the take in a 20° bank |
 | **2 Single changes** | Tuning from card 1 only | Height ±100 m, speed 150 ↔ 250, heading 30° and 90°, one at a time, at 150 to 250. A lowering from level at 250, and (amendment 1) a level-off out of an 8 m/s climb at 200. **Go**: S-shaped, no nose kick on a raise or a lowering, ball near centre, 100 km/h in about 20 to 22 s (amendment 2: the nose takes about 3 s to get there), 8 m/s, the nose never asked faster than 6 °/s, the collective never faster than 0.4 /s and at about 0.2 /s in a height change flown alone (amendment 2a; superseded: "never faster than 0.2 /s"). Amendment 2a also reads the replay tool's table of stick movements by size against the pilot's (1.12): watched, not a go or no-go, unless asked changes move the stick faster than 0.66 /s. **Amendment 3** adds three readings, watched: the bank's overshoot in the 30° and 90° heading changes (under 3°; today's law went 10.5° past at 31 °/s); the ball on a raise at 250 km/h (the pedal with the collective may be up to 0.16 per 1.0 short there); the nose on a raise begun while sinking (the expectation turns round 4.5° above the level angle of attack, a first cut). Same mission as Stage 0 |
 | **3 Together** | Sharing and pace exercised | Vignette B (three commands 2 s apart); a reversal mid-climb; held 250 with "altitude 500" (speed may sag 25 km/h and returns); turn, climb and acceleration at full collective (amendment 2: reached gradually; the rotor RPM stays at or above 88 % and the raise eases before it gets there). **Amendment 3:** test (o4) is run again before this card with the values cards 1 and 2 tuned; the turn with a climb at full collective reads the highest collective, the pitch rate and control left. In a full-power climb at 200 to 250 km/h the rotor rests at 89.2 to 89.5 % (measured), so the rotor line setting the top of the collective there is expected, not a fault |
-| **4 Ground** | Ground ahead and radar altitude following as inputs. Amendment 2a: before the card, the recorded terrain profiles are replayed with the 0.4 /s pace and with the engine factor at 78.5 % engine RPM | Today's terrain rows: floor, look-ahead, the 10 % rule, early climb, "altitude 50", late ridge; then vignette A. Amendment 2a adds one row: a descent of 10 s or more with the collective low, toward rising ground, so that the climb the ground needs begins with the engines spooled down |
+| **4 Ground** | Ground ahead and radar altitude following as inputs. Amendment 2a: before the card, the recorded terrain profiles are replayed with the 0.4 /s pace and with the engine factor at 78.5 % engine RPM | Today's terrain rows: floor, look-ahead, the 10 % rule, early climb, "altitude 50", late ridge; then vignette A. Amendment 2a adds one row: a descent of 10 s or more with the collective low, toward rising ground, so that the climb the ground needs begins with the engines spooled down. **Amendment 9 (1.19):** the build is D9-1 to D9-7. *Superseded 2026-12-06 (amendment 9): "the recorded terrain profiles are replayed"*: no recorded profile with relief exists (1.19 (1)); toy profiles, the world model's ground on the card's legs and the card's own first leg take its place (1.19 (5)). The card is card 8, 1.19 (6): these rows laid on real ground off Polis, plus a height change near the floor |
 | **5 Breaks** | The break pace and 40° | Breaks at 150, 200, 250, left and right, in a row; a low break at 250. **Amendment 3:** this is the card that enters the regime of 1.13 on purpose (1.3 g with the collective near the top from 200 km/h up). It is flown in that order, slowest first, the ordinary breaks above 500 m AGL (first cut: flight 1's upsets lost 80 to 210 m) and the low break last, and each break reads: the highest collective, the pitch rate, control left, the bank's overshoot. A break in which control left goes under 0.4 ends the card |
 | **6 250 to 280** | The 280 bound everywhere | Hold 270; a take at 290; a raise at 270. **Amendment 3:** the raise at 270 km/h is the flown case of flight 2 (0.37 of forward stick per 1.0 going in with it); it reads the nose's largest movement, which with the stick held by hand at 0.33 per 1.0 was 0.9° in 3.8 s |
 | **6a SAU as stabiliser** (amendment 4; later, not built now) | Built only if a card still shows a swing at rest after 1.14's changes. Starts from the user's rule: a channel is on only while the law holds a reached, settled attitude; while it changes attitude on purpose the trimmer is held or the channel is off; H for a held heading only; a channel holds what it had at switch-on | Its own explore with the user and an investigator pass on the SAU first (1.14 (5), six open questions). No card is defined yet |
@@ -4208,6 +4658,13 @@ is reviewed, the plan is checked (per amendment and whole plan), and card 7 flie
 its go). Nothing is added to the in-flight list. The Reviewer runs on this stage; performance, security, DoD
 and the merge stay once for the whole one-law change (user, 2026-12-04).
 
+**Amendment 9, 2026-12-06: Stage 4 is built, and card 8 flies it.** Card 7 closed Stage 3. Stage 4's build
+takes 1.19 (3) once Diagram 11 is accepted (U88), is reviewed, the plan is checked (per amendment and whole
+plan), and card 8 flies (1.19 (6) has the legs, the rows and the go). Stage 5 (breaks) follows; a break over
+rising ground is on its card, not this one. The in-flight list gains `ground_ahead`, `ground_rise_share`,
+`ground_rate_ahead_s` and `ground_need_lag_s`. The Reviewer runs on this stage; performance, security, DoD and
+the merge stay once for the whole one-law change (user, 2026-12-04).
+
 **Measured first, and what blocks on it**
 
 | Measurement | Blocks |
@@ -4231,6 +4688,21 @@ card has it); the slow-flight effect and the pedal's effect (Stage 7). Vibration
 not looked at separately; the step fits' remainders (R² 0.94 to 0.99 for the stick) leave little room for it.
 
 ### Affected Modules / Files
+
+**Amendment 9 (1.19):** `flight_law_one.lua` (new pure functions `M.track_points`, `M.ground_line`,
+`M.need_ahead`, `M.speed_allowed`, `M.ground_mode`; `step_references`: the frame wanted, the goal and its rate,
+the narrowed row, D9-7's line, the speed goal flown; `step_wanted`: the need; `init_at_take`: nothing new is
+stored there beyond what it already builds; trace fields `ol_ground`, `ol_gline`, `ol_gdatum`, `ol_grate`,
+`ol_tf`, `ol_need_now`, `ol_need_ahead`, `ol_v_allow`, `ol_gpts`), `flight_profile.lua` (`one_law`:
+`ground_ahead`, `ground_rise_share`, `ground_rate_ahead_s`, `ground_need_lag_s`, each with range and source),
+`debug_api.lua` (the four names on the in-flight list), `tests/one_law_toy.lua` (ground under the toy, the
+grid as `run_active_frame` builds it, a speed that lends height when it slows),
+`tests/test_flight_law_one_lua.py` (tests (ax) to (bd)), `tools/replay_one_law.py` and its test (the ground
+field, test (be)), `plans/flight-law-one-law/bench/ground_line.py` (kept). **Not touched:**
+`flight_control.lua`'s terrain relay, projection and helpers, today's law, and everything in body-layer and in
+the collector (U92 is a value in the user's `tuning.toml`, not code). If `measured.terrain`'s third element or
+the heading the projection used turns out not to reach the one law at the seam, that is reported, not worked
+around.
 
 **Amendment 8 (1.18):** `flight_law_one.lua` (new `M.beta_rest_fn(ias_kmh, cfg)` beside `M.lift_per_vs`, the
 same shape; `init_at_take`: the trim at a take, D8-3; `step_steered`: the function each step, the trim through
@@ -4369,6 +4841,16 @@ and the replay tool's lines; (f) the replay over card 6's trace as a smoke run: 
 nose after the roll-out of rows 1 and 4 as flown. Then the Reviewer, then the plan check (per amendment and
 whole plan), then card 7.
 
+**Amendment 9, the order of this stage:** (a) the toy's ground, and the two counterfactuals first with the law
+unchanged: test (ay) must read under 80 m on the 30 m rise and test (bb) under 20 m on the 15 % flank, or the
+build stops and reports, because a toy that does not show the faults cannot show the cure; (b) D9-7 alone and
+test (bc): no existing height case moves; (c) D9-1, D9-2, D9-3, D9-4 behind `ground_ahead`, tests (ax), (ay),
+(az); (d) D9-5 and test (ba), with the half-pace case; (e) D9-6 and test (bb), **only as U90 and U91 are
+answered** (answered "no": the function is not built and (bb) keeps its counterfactual as an xfail that names
+the gap); (f) the whole bench, test (bd), flag off and on; (g) the trace fields, the in-flight names, the
+replay tool and test (be); (h) `bench/ground_line.py store` run once more for the three legs, as a smoke
+reading before the card. Then the Reviewer, then the plan check (per amendment and whole plan), then card 8.
+
 ### Co-moving Fields
 
 Built from the construction sites of the law state (`grep -n 'fc_law = '`: take 5791, goal apply 5280 and 5835,
@@ -4382,7 +4864,7 @@ update 5928, and the clears at 5481, 5662, 6066, 6093, 6396) and of `fc_mode`.
 | goal fields (`hdg_mode`, heading, `alt_goal_m`, `alt_goal_ref`, `speed_goal_mps`, `rate_override_deg_s`) | external (commands, via `law_apply_goal`) | any command | names and meaning identical in both kinds; the new law's references `(x_ref, v_ref, a_ref)` are **not** rebuilt, only `x_goal` moves |
 | `rate_override_deg_s` (break marker) | external; cleared internally in band | break begins, break ends | the pace row and the bank limit both follow it in the same step; no third field records "in a break" |
 | `alt_goal_ref` (agl or baro) | external | a height command changes the frame | the height reference is re-expressed in the new frame at the same height, rate and acceleration |
-| terrain hold-or-follow mode | internal (terrain helper) | hold ↔ follow | only the height goal and `goal_rate` change; no control bound, pace or slack reads the mode |
+| terrain hold-or-follow mode | internal (terrain helper) | hold ↔ follow | only the height goal and `goal_rate` change; no control bound, pace or slack reads the mode. *Amendment 9: written out per field below* |
 | references at take | internal | take, unpark take with a seed | start at measured value, rate, acceleration; a seeded goal sets `x_goal` only |
 | pedal stops, write offset | internal (output stage) | every step | shared by both kinds; the new law reads them, never writes them |
 | lagged collective `x_c` (amendment 1) | internal | take, unpark take | starts at the measured collective, so the expectation is zero at a take and nothing moves; built in the same place as the references, never in a second construction site |
@@ -4505,7 +4987,69 @@ three `beta_rest` rows of amendment 7 above are superseded:
 | `beta_off`, `ref_hdg.x` | internal | take | `beta_off` = sideslip − `beta_rest` (zero when the take measures); the reference starts at nose + `beta_off`, the steered heading, so the heading error is zero on the take's step whichever way the trim started |
 | `heading_goal_deg` | internal | take | the nose's heading, as built (U77); with the ball out the heading plan then flies from the steered heading to it |
 
+**Amendment 9.** The trigger of step 6a fires: the height frame and the ground mode move together, one side
+written by a command (`alt_goal_ref`, `alt_goal_m`, through the shared `law_apply_goal`) and the other by the
+law. Construction sites grepped at `018961ca`: the one law's state is built in **one** place
+(`M.init_at_take`, `flight_law_one.lua` 1081 to 1100: `tf_mode = "follow"`, `tf_offset = 0.0`,
+`terrain_binding = false`, `terrain_return = false`, `ref_h`, `ref_h_frame`); every step works on
+`copy(state)` (1478), so nothing is rebuilt; `flight_control.lua`'s `law_apply_goal` writes `tf_mode`,
+`ground_ref_asl`, `tf_offset` and `h_ref` on a new height goal (1080 to 1085) and reads `tf_mode` and
+`tf_offset` through `law_h_ref_agl` (961 to 966) on either law's state.
+
+| Field | Written by | Transition | Must hold true after |
+|---|---|---|---|
+| `alt_goal_ref`, `alt_goal_m` | external (command) | a new height goal | `tf_mode` is `"follow"` and `ground_ref_asl` is nil in the same step (shared code, as today); the plan is **not** rebuilt, only its goal moves |
+| the frame wanted (not stored: a function of `alt_goal_ref` and of whether sea-level and radar height are valid) | internal | every step | `"baro"` (sea-level height) for a barometric goal and for an AGL goal with both readings valid; `"agl"` otherwise |
+| `ref_h_frame` | internal | the frame wanted changes | re-expressed at the same height, rate and acceleration by the existing offset, in the step it changes; **compared against the frame wanted, never against `alt_goal_ref`**, or an AGL goal would be converted back every step |
+| `ref_h_frame` | internal | a reading goes missing | no conversion without the offset: the plan holds where it stands (existing fallback); the ground line, the mode and D9-6 are all "missing" in that same step |
+| `tf_mode` | internal (`M.ground_mode`); external reset by `law_apply_goal` | follow → hold | `ground_ref_asl` set to `E(0)` in the same step, so the goal does not move |
+| `tf_mode` | internal | hold → follow (the line leaves the band; the need binds; the goal turns barometric; the band is 0; no ground line) | `ground_ref_asl` nil in the same step; only the goal and its rate change |
+| `ground_ref_asl` | internal | every step in hold | unchanged; never read in follow |
+| `tf_offset` | never by the one law | always | 0.0, because `law_h_ref_agl` subtracts it in hold on either law's state |
+| `h_ref` | internal | every step | the plan as a height above the ground under him now (`ref_h.x − offset` in the sea-level frame), in hold and in follow alike; this is what `law_apply_goal` and the status line read |
+| `height_goal_frame`, `height_meas` | internal | every step | the **commanded** frame: the AGL goal and the radar height for an AGL goal, whatever frame the plan flies. Read by the held-height slack and by `in_band_altitude`, both of which scale a band by the goal's size (10 % of 600 m of sea-level height would be 60 m) |
+| the plan's own goal and measured height (new, not stored) | internal | every step | the plan's frame; read only by `advance_reference`, the clock and the corrections |
+| `terrain_binding` | internal | every step | true only while `need_ahead` is the larger need and binds; read by nothing but the trace and `tf_mode`'s exit |
+| `terrain_return` | never | always | false (V23 is gone in the one law) |
+| `speed_goal_flown_mps` | internal | every step | the commanded speed inside its existing bounds, then D9-6's bound; `speed_goal_mps` itself is never written by ground, so the speed returns by itself and `in_band_speed` keeps reading the command |
+| slack values | internal | the need ahead binds or releases | the same row as the floor's need today (height 0, the rest 1), reached at 2.0 per second |
+
+`M.ground_line`, `M.need_ahead`, `M.speed_allowed` and the points turned to the track are functions of the
+present readings and store nothing.
+
 ### Risks & Unknowns
+
+**Amendment 9, 2026-12-06.**
+- **The bench is a point with a climb limit, not the aircraft.** It says how early and how low. It cannot say
+  whether a nose that comes up for a ridge at 250 km/h with the collective rising stays inside what 1.13 found
+  about that regime (the pitch-up follows collective above 0.85 under load). Card 8 rows 8 and 10 enter it at
+  low height. They are flown last on their leg, and a row in which control left goes under 0.4 ends the card.
+- **Slowing as the way to lend speed for height is first flown here.** D9-6 rests on physics the law does not
+  model (the flight path follows the nose at speed). If the card shows the speed coming down and the climb not
+  improving, D9-6 is the wrong lever and the question goes back to the user's own technique (U84, parked).
+- **Ground he cannot out-climb.** Stretches of 30 % are on legs E and M; 8 m/s at 100 km/h is 29 %. Nothing in
+  this stage turns him away or speaks (U93). The pilot owns navigation; the card says where to take over.
+- **At "altitude 50" over real hills the floor's need flies him much of the time** (bench, heading 180: bound
+  for 80 s to 120 s of a 26 km leg), because the set height and the floor line are 5 m apart. Each binding is a
+  bounded input at the collective's pace, but many small ones may be felt. Card rows 3 and 7 read it. The cure
+  tried (the hold band kept off the floor line) made it worse on rolling ground and is not built.
+- **After a crest he is high**: 25 m to 50 m over a ridge, up to 100 m after a long steep flank, until the
+  plan's 8 m/s catches the falling ground. Not led on purpose (he never starts down before a crest).
+- **In a turn the straight grid leaves the track** (30° of bank at 200 km/h: after about 470 m). The floor line
+  reads the whole width, so protection keeps most of its reach; the routine line shortens. Laying the grid along
+  the turn is a body-layer change and is not in this stage.
+- **1 km of look-ahead is 14 s at 250 km/h, less the relay's 1 s to 3 s.** Bench: a 150 m ridge at 250 km/h
+  reads 41 m lowest with 1000 m and 48 m with 2000 m. U92.
+- **The world model's ground is SRTM at 500 m**, smoother than DCS's. Card 8's distances and heights are a guide
+  to where things are; every go is judged on the ground the trace records.
+- **The plan now closes on sea-level height.** Cards 1 to 7 flew the AGL frame over the sea, where the two are
+  the same. The frame change is the existing re-expression, exercised until now only by barometric goals; test
+  (bd) runs the whole bench through it.
+- **Two user numbers give the floor two edges**: the present floor line is 5 % under (47.5 m), the line ahead
+  10 % under (45 m). Both are existing and the user's. U89 asks about the second.
+- **D9-7 changes a clock that has flown five cards.** It acts only when the plan's rate points away from its
+  goal; test (bc) holds every existing height case still, and card 8 rows 1 and 2 fly the plain height changes
+  again.
 
 **Amendment 8, 2026-12-06.**
 
@@ -4750,6 +5294,14 @@ second helicopter becomes a matrix, a limits table and a pace table. The open am
 a starting point for Stage 7's yaw row, which has only hand-flown cells today; and with the pedals leading,
 Stage 6a (the SAU as a stabiliser) is less likely to be needed, which is what its entry condition already says.
 
+**Amendment 9:** Stage 5 (breaks) inherits a floor that looks ahead, so a break toward rising ground is bounded
+by the same need and no break-specific ground rule is wanted; its card needs one such break. Stage 7 (slow
+flight) inherits `terrain_min_speed_mps` as the speed under which nothing ahead counts, and has to say what
+"ahead" means near hover. Stage 8's row-by-row re-flight of the OL21 table gets its terrain rows from card 8.
+Outside this plan: the trace's ground field makes every later low-level sortie a recorded terrain profile, and
+`[[BL-B138]]` (the fog clip of the look-ahead) still narrows the grid in the composer only. A spoken warning
+for ground he cannot out-climb (U93) would be a new backlog item, not part of this stage.
+
 **Amendment 8:** Stage 7 (slow flight) inherits a function that is flat below 150 km/h and has to give it
 its low-speed part together with the hand-over of the steered heading near the hover; `a` and `b` are two more
 cells of the per-aircraft matrix, so a second helicopter fills them in from its own holds with
@@ -4772,6 +5324,44 @@ be"*) become values of the plans' limits on goals, which is where D6-1 left the 
 is a per-aircraft cell, so a second helicopter fills it in with the rest of its matrix.
 
 ### Decisions Requiring User Input
+
+**Amendment 9, 2026-12-06 (open).** Already decided by the user's words and built into 1.19, not asked again:
+the collective keeps its 0.4 /s for a climb the ground needs (U69); no special rule for spooled-down engines,
+the rotor RPM line reads engine RPM (U70); the 10 % rule for terrain following (2026-11-30); a need must be
+real, and a goal is not terrain (2026-11-29); look ahead, not follow behind (2026-12-05); functions, not tables
+or fixed limits (2026-12-06); overshoots that reach the goal are acceptable.
+
+- **U88: Is Diagram 11 the design?** One ground line that the height plan follows; the floor line ahead as a
+  need; the speed the ground allows. recommend: yes; why: each is one function of the ground ahead, each enters
+  where an input already enters (a goal, the floor's bound, the speed cap), and nothing moves a control or
+  switches on. The bench repeats sortie 14's 72 m with no look-ahead (75 m) and reads 91 m with the line.
+- **U89: Ahead of him the floor protects 45 m at a 50 m floor (the floor less 10 %), with no trigger. Agreed?**
+  Today's law ignores a rise under 10 % and, once it fires, climbs for the full 50 m. Here the routine plan
+  aims at the full set height and the protection behind it is one continuous line at 45 m. recommend: yes; why:
+  it is your *"10% also for the floor, temporarily"* without a trigger to tune (the trigger had 52 edges once),
+  and the present-floor line stays at 47.5 m. It does narrow what protection alone guarantees from 50 m to
+  45 m ahead of him, which is why it is asked and not assumed.
+- **U90: On ground steeper than his climb, he slows by up to 50 km/h to keep the set height. Agreed?** At
+  250 km/h the collective gives 6.2 m/s (card 3): ground steeper than 9 % cannot be followed there. With this,
+  "altitude 100" at 250 km/h up a 15 % flank reads 69 m lowest and 61 s low on the bench; without it, 49 m and
+  104 s. recommend: yes; why: it is your *"slow down enough to get lift, but speed delta should typically not
+  exceed 50 km/h"*, as a function of the ground ahead. It differs from U84 (a commanded climb at 250 km/h is
+  flown slower in climb, speed held): this applies only when real ground asks, never for a commanded height.
+- **U91: To keep the floor itself he slows further, as far as 100 km/h. Agreed?** Your words were "typically"
+  50 km/h and "slowing to 100 km/h is overkill". On the bench a 15 % flank at 250 km/h with the give capped at
+  50 km/h leaves him 26 m above ground and under the floor line for 66 s; a 25 % flank ends in the ground.
+  Uncapped (never under 100 km/h): 47 m, and 33 m on the 25 % flank. recommend: yes; why: the floor is the
+  untypical case, and rank 2 (a real protective need) comes before the routine speed. The alternative is to
+  keep the 50 km/h cap and take over by hand on steep ground.
+- **U92: For the mountain legs, 2000 m of look-ahead?** It is your tuning value
+  (`belief.terrain_ahead.TERRAIN_LOOKAHEAD_M`; 10 rows of 3 plus the point beneath is 31 points, inside the 32
+  the wire carries), no code. Bench at 250 km/h: a 150 m ridge 41 m → 48 m lowest; the world model's heading
+  105 at "altitude 100", 25 m → 76 m, and 46 s → 8 s low. recommend: fly rows 1 to 9 at your 1000 m, then set
+  2000 m for rows 10 and 11; why: the card then shows both, and 1000 m is what today's law was accepted with.
+- **U93: Ground he cannot out-climb even slowed to 100 km/h: for now he flies what he has and says nothing
+  new. Agreed?** Stretches of 30 % are on two of the card's legs. recommend: yes for this stage; why: you own
+  navigation, the priority is a working mode 1, and a warning ("terrain", or the hand-back line) is a callout
+  to design with you, not a flight-law input. If you want it now, say so and it becomes its own small item.
 
 **Amendment 8, 2026-12-06 (open).** Already decided by the user's words and built into 1.18, not asked again:
 the sideslip at rest is a function, not a table (*"Yes, I agree to functions ... Highly recommended."*;
