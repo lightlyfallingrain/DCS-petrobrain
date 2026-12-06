@@ -23,7 +23,7 @@ JSON lines (`trace.jsonl`; rows with `"kind": "trace"` or no `kind` at all):
 - **height and speed changes** (plan 1.15 (6), (7)): for each change of `alt_goal_m` or
   `speed_goal`, how far past the goal and back through it; for a height change the lift row's
   delivery, achieved over asked upward acceleration and how late (`ol_a_u`, D5-5); for a speed
-  change the lowest nose and its reversals by more than 2 deg;
+  change the lowest nose, its early nod (1.17 (2)) and its reversals by more than 2 deg;
 - **movements by size** (`--movements`): each control's movements in the run definition of the
   architect's `stickpace.py`, to read beside the pilot's table in plan section 1.12;
 - **the one law, one step ahead** (`--law`): `flight_law_one.update` stepped over every logged
@@ -854,6 +854,14 @@ _SLOPE_HALF_ROWS = 10
 _DELIVERY_MAX_LAG = 40
 #: A reversal of the nose counts when it comes back by more than this, deg (1.15 (6)).
 _NOSE_REVERSAL_DEG = 2.0
+#: Amendment 7 (plan 1.17 (2), D7-4): the early nod of a speed change is read in the first
+#: `_NOD_WINDOW_S` after the goal changes, once the nose has gone more than `_NOD_START_DEG` the
+#: change's way (`bench/speed_nod.lua`'s 12 s and 0.5 deg); its first turning point is the first
+#: extreme it comes back from by more than `_NOD_TURN_DEG` (the trace's own jitter; a smaller
+#: nod reads as none).
+_NOD_WINDOW_S = 12.0
+_NOD_START_DEG = 0.5
+_NOD_TURN_DEG = 0.1
 #: Amendment 6 (plan 1.16 (2), (6), (8)): the lift fit's vertical speed slope is over this many
 #: rows each side and needs at least `_LIFT_FIT_MIN_ROWS` rows (`bench/lift_per_vs_fit.py`),
 #: and ends `_LIFT_FIT_AFTER_S` after the height is inside 2 m for good (card 2: 0.50 and 0.49
@@ -967,6 +975,39 @@ def _nose_reversals(noses: Sequence[float]) -> int:
             elif nose > low + _NOSE_REVERSAL_DEG:
                 direction, high, count = 1, nose, count + 1
     return count
+
+
+def early_nod(
+    rows: Sequence[tuple[float, float]], speed_up: bool
+) -> tuple[float, float] | None:
+    """The early nod of a speed change (plan 1.17 (2), D7-4): `rows` of (t, nose deg) from the
+    goal's change, the nose going down for a speed-up and up for a slow-down. Returns (how far
+    the nose comes back from its first turning point inside `_NOD_WINDOW_S`, the turning
+    point's time after the first row), or None when it does not turn in that window."""
+    if not rows:
+        return None
+    way = -1.0 if speed_up else 1.0
+    t0, start = rows[0]
+    extreme: tuple[float, float] | None = None
+    turned = False
+    nod = 0.0
+    for t, nose in rows:
+        if t - t0 > _NOD_WINDOW_S:
+            break
+        if extreme is None:
+            if (nose - start) * way > _NOD_START_DEG:
+                extreme = (t, nose)
+            continue
+        if not turned:
+            if (nose - extreme[1]) * way > 0.0:
+                extreme = (t, nose)
+            elif (extreme[1] - nose) * way > _NOD_TURN_DEG:
+                turned = True
+        if turned:
+            nod = max(nod, (extreme[1] - nose) * way)
+    if not turned or extreme is None:
+        return None
+    return nod, extreme[0] - t0
 
 
 def _solve3(m: list[list[float]], b: list[float]) -> list[float] | None:
@@ -1098,8 +1139,9 @@ def change_report(session: Sequence[Record]) -> list[str]:
     its fastest movement, the largest vertical speed, when the height was inside 2 m for good,
     the lowest height clock and, where it slowed, the time the plan's own generator needs with
     its top rate set to the largest vertical speed held (U81: at most 3 s more). A speed change
-    gives the lowest nose (U80, 1.15 (7): not below -10 deg) and the nose's reversals by more
-    than 2 deg."""
+    gives the lowest nose (U80, 1.15 (7): not below -10 deg), the early nod (1.17 (2), D7-4:
+    how far the nose comes back from its first turning point, and when) and the nose's
+    reversals by more than 2 deg."""
     lines: list[str] = []
     owed: list[tuple[int, float, float, float, float | None]] = []
     for start, end, old, new in _goal_changes(
@@ -1218,10 +1260,23 @@ def change_report(session: Sequence[Record]) -> list[str]:
         if not errors or not noses:
             continue
         past, back = _past_and_back(errors)
+        nod = early_nod(
+            [
+                (t, n)
+                for r in window
+                if (t := num(r, "t")) is not None and (n := num(r, "pitch")) is not None
+            ],
+            new > old,
+        )
+        nod_text = (
+            f"; early nod {nod[0]:.2f} deg at {nod[1]:.1f} s"
+            if nod is not None
+            else "; early nod: none"
+        )
         lines.append(
             f"speed change at t {_fmt(num(session[start], 't'), '.1f')} s:"
             f" {(new - old) * 3.6:+.0f} km/h; past {past:.2f} km/h, back through {back:.2f} km/h;"
-            f" lowest nose {min(noses):+.1f} deg;"
+            f" lowest nose {min(noses):+.1f} deg{nod_text};"
             f" nose reversals over {_NOSE_REVERSAL_DEG:.0f} deg: {_nose_reversals(noses)}"
         )
     return lines

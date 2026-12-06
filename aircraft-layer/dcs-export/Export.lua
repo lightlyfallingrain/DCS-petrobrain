@@ -277,7 +277,13 @@ creating/deleting the flag file.
 -- fixed collective floor, the height clock on the height, the lift row's
 -- look-ahead, two trace fields), `flight_profile.lua` and `debug_api.lua`
 -- (three more `one_law__NAME` keys). No wire field changes; same reason.
-local EXPORT_SCRIPT_VERSION = "2026-12-05c"
+--
+-- `"2026-12-06a"` (BL-B154 amendment 7, plan 1.17, and the lift lost per m/s
+-- of vertical speed as a line in speed): `flight_law_one.lua` (the sideslip
+-- at rest unbounded, the nose of the acceleration's moment, the speed plan
+-- trailed, one trace field), `flight_profile.lua` and `debug_api.lua` (two
+-- more `one_law__NAME` keys). No wire field changes; same reason.
+local EXPORT_SCRIPT_VERSION = "2026-12-06a"
 
 local MOD_DIR = lfs.writedir() .. "Scripts\\Petrobrain\\"
 

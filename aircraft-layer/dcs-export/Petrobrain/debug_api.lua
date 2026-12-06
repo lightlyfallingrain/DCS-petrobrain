@@ -330,7 +330,9 @@ end
 -- plan names none); the pedals' own 0.8 /s bound applies on top.
 -- `turn_ped_scale` and `bank_lead_share` reach 0, which is off and flies as
 -- card 1 did (1.15 (4)); `speed_accel_cap_mps2` tops out at today's 1.4;
--- `lift_per_vs_scale` 0 is off and flies as card 2 did (1.16 (4), D6-5).
+-- `lift_per_vs_scale` 0 is off and flies as card 2 did (1.16 (4), D6-5);
+-- `accel_age_s` and `speed_trail_s` 0 fly the law of 1.16 (1.17 (3), D7-4),
+-- and the card changes them only in a hold.
 local ONE_LAW_KEYS = {
     k_rate_pitch = { 1.0, 2.5 },
     k_rate = { 2.0, 6.0 },
@@ -350,6 +352,8 @@ local ONE_LAW_KEYS = {
     lead_height_m = { 2.0, 10.0 },
     lift_per_vs_scale = { 0.0, 2.0 },
     lift_ahead_s = { 0.0, 0.8 },
+    accel_age_s = { 0.0, 0.4 },
+    speed_trail_s = { 0.0, 2.0 },
 }
 
 -- The table and field a profile key names: `one_law__NAME` is

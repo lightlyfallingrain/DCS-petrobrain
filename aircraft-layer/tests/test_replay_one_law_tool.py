@@ -403,13 +403,51 @@ def test_a_speed_change_gives_the_lowest_nose_and_its_reversals() -> None:
     assert lines == [
         (
             "speed change at t 0.2 s: +50 km/h; past 0.60 km/h, back through 0.00 km/h;"
-            " lowest nose -14.3 deg; nose reversals over 2 deg: 3"
+            " lowest nose -14.3 deg; early nod 10.00 deg at 1.8 s; nose reversals over 2 deg: 3"
         )
     ]
     # A nose that only goes down and comes back once reverses once; a still nose never.
     assert tool._nose_reversals([0.0, -5.0, -9.0, -3.0, -2.5]) == 1
     assert tool._nose_reversals([-1.0, -1.5, -1.2, -2.9, -1.0]) == 0
     assert tool._nose_reversals([]) == 0
+
+
+def test_the_early_nod_of_a_speed_change() -> None:
+    """Plan 1.17 (2), D7-4: the early nod is how far the nose comes back from its first turning
+    point in the first 12 s, beside when that was. Card 4's 150 to 250 km/h shape: down to -7.35
+    deg at 3.9 s, back to -5.20 deg at 7.2 s, then on down (2.15 deg); a slow-down's nose goes
+    up first; a nose that only goes one way, a turn under 0.1 deg, or one after 12 s reads none,
+    and so does a nose that never leaves its start by 0.5 deg."""
+
+    def shape(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+        out: list[tuple[float, float]] = []
+        for (ta, na), (tb, nb) in itertools.pairwise(points):
+            steps = round((tb - ta) / 0.04)
+            out.extend(
+                (ta + (tb - ta) * k / steps, na + (nb - na) * k / steps)
+                for k in range(steps)
+            )
+        out.append(points[-1])
+        return out
+
+    card4 = shape([(0.0, -0.3), (3.9, -7.35), (7.2, -5.20), (20.0, -8.9), (35.0, -4.5)])
+    nod = tool.early_nod(card4, speed_up=True)
+    assert nod is not None
+    assert nod[0] == pytest.approx(2.15)
+    assert nod[1] == pytest.approx(3.9, abs=0.05)
+    slow = shape([(0.0, -4.5), (5.0, 2.0), (8.0, 0.5), (30.0, 3.0)])
+    slow_nod = tool.early_nod(slow, speed_up=False)
+    assert slow_nod is not None and slow_nod[0] == pytest.approx(1.5)
+    assert tool.early_nod(shape([(0.0, 0.0), (20.0, -9.0)]), speed_up=True) is None
+    assert (
+        tool.early_nod(
+            shape([(0.0, 0.0), (4.0, -7.0), (6.0, -6.95), (20.0, -9.0)]), True
+        )
+        is None
+    )
+    assert tool.early_nod(shape([(0.0, 0.0), (13.0, -7.0), (16.0, -5.0)]), True) is None
+    assert tool.early_nod(shape([(0.0, 0.0), (4.0, -0.4), (8.0, 0.0)]), True) is None
+    assert tool.early_nod([], speed_up=True) is None
 
 
 # Amendment 6 (plan 1.16 (2), (6), (8)): per height change, the lift the aircraft gave, the

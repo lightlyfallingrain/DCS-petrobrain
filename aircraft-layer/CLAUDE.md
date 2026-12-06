@@ -75,12 +75,20 @@ This is a **live-process/networked service, not an offline batch pipeline** — 
   **Amendment 6** (plan 1.16): the one law has no fixed collective floor (its lower bound is the travel stop and the
   pace; today's law keeps `routine_collective_min`, U71), the height plan's clock waits on the height
   (`one_law.lead_height_m`), and the lift row asks for the lift the vertical speed is about to take
-  (`lift_per_vs_table`, `lift_per_vs_scale`, `lift_ahead_s`; 1.2 x the wanted acceleration at 200 km/h); trace
+  (`lift_per_vs`, `lift_per_vs_scale`, `lift_ahead_s`; 1.21 x the wanted acceleration at 200 km/h); trace
   `ol_gap_h`, `ol_lift_ahead`; in-flight keys `lead_height_m`, `lift_per_vs_scale` (0 is off), `lift_ahead_s`. The toy
   loses 0.5 m/s² of upward acceleration per m/s of vertical speed by default (`lift_per_vs`). The replay tool adds,
   per height change, the lift cell and the lift lost per m/s as the aircraft gave them, the collective's lowest and
   fastest, the largest vertical speed, inside 2 m for good, the lowest height clock and, where it slowed, the time
   of the plan drawn for the rate held (`height_plan_row`).
+  **Amendment 7** (plan 1.17) and the main-loop addition of 2026-12-06: the sideslip at rest has no bound of its
+  own (the input's `beta_max_deg` 20°), the wanted nose counts from the nose of the acceleration's own moment
+  (`nose_then`, `one_law.accel_age_s`, shift at most `nose_rate_max_deg_s` x the age), the speed correction reads
+  the plan `speed_trail_s` x its acceleration behind (`speed_trail`), and the lift lost per m/s of vertical speed is
+  a bounded line in IAS (`lift_per_vs`: `lift_per_vs_rotor` + `lift_per_vs_wing_per_kmh` x km/h, within
+  `lift_per_vs_min`..`lift_per_vs_max`, fitted to cards 2 to 4) instead of a table; trace `ol_spd_trail`; in-flight
+  keys `accel_age_s`, `speed_trail_s` (0 is the law of 1.16). The replay tool adds, per speed change, the early nod
+  (`early_nod`: how far the nose comes back from its first turning point in the first 12 s).
 
 ## Commands
 
