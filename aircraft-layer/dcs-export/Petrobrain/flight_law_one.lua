@@ -1000,15 +1000,13 @@ function M.init_at_take(measured, limits, command, seed, profile)
         h_frame = inp.asl
     end
     -- The steered heading at the take (1.14 (3), D4-2): the sideslip at rest
-    -- starts at the present sideslip within its bound, so with an ordinary
-    -- sideslip the steered heading is the nose's and the take moves nothing.
-    -- With the sideslip missing it starts at zero, and the first good reading
-    -- joins at the fade rate.
+    -- starts at the present sideslip, within the input's own bound and no
+    -- other (1.17 (3), D7-1), so the steered heading is the nose's and the take
+    -- moves nothing. With the sideslip missing it starts at zero, and the
+    -- first good reading joins at the fade rate.
     local beta_rest, beta_off = 0.0, 0.0
     if inp.beta ~= nil then
-        local beta = clamp(inp.beta, -cfg.beta_max_deg, cfg.beta_max_deg)
-        beta_rest = clamp(beta, -cfg.beta_rest_max_deg, cfg.beta_rest_max_deg)
-        beta_off = beta - beta_rest
+        beta_rest = clamp(inp.beta, -cfg.beta_max_deg, cfg.beta_max_deg)
     end
     local state = {
         kind = "one",
@@ -1128,8 +1126,7 @@ local function step_steered(nx, inp, dt, limits, profile)
             and math.abs(inp.phi) < limits.takeover_level_bank_deg
         then
             local k = math.min(1.0, dt / cfg.beta_rest_tau_s)
-            nx.beta_rest = clamp(nx.beta_rest + (beta - nx.beta_rest) * k,
-                -cfg.beta_rest_max_deg, cfg.beta_rest_max_deg)
+            nx.beta_rest = nx.beta_rest + (beta - nx.beta_rest) * k
         end
         local target = beta - nx.beta_rest
         if nx.beta_rejoin then

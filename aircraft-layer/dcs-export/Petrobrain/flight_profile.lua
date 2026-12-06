@@ -1304,8 +1304,8 @@ M.PROFILES["Mi-24P"] = {
         -- acceleration behind (1.17 (3), D7-3). 1 / `k_att`, the time the
         -- nose takes to answer (as D5-2 uses for the bank); flown, 2.6 km/h
         -- behind at 0.8 to 1.0 m/s^2 is 0.75 to 0.9 s. Bench (toy, 150 ->
-        -- 250 km/h): the early nod 1.44 deg as built, 0.24 deg with this and
-        -- `accel_age_s`. Range 0 to 2 s; 0 is the law of 1.16.
+        -- 250 km/h): the early nod 1.44 deg as built, 0.17 deg with this and
+        -- `accel_age_s` 0.15 s. Range 0 to 2 s; 0 is the law of 1.16.
         speed_trail_s = 1.0,
         -- Sideways jerk of the turn reference, m/s^3: g x the bank rate
         -- (9.81 x 20 deg/s, 1.11); divided by the speed for the heading.
@@ -1337,14 +1337,15 @@ M.PROFILES["Mi-24P"] = {
         lead_wait_from = 0.8,
         -- The steered heading (1.14 (3), D4-2): nose heading + sideslip -
         -- sideslip at rest. The sideslip enters bounded to `beta_max_deg`
-        -- (the largest measured 10.2 deg); the sideslip at rest is bounded
-        -- to `beta_rest_max_deg` (measured +1.9 to +2.0 deg at 200 km/h,
-        -- -0.5 to 0 at 250) and follows the sideslip with
-        -- `beta_rest_tau_s` (first cut, range 3 to 10 s) only at rest. A
+        -- (card 4, 2026-12-06: the largest measured 16.2 deg, a 30 deg turn
+        -- at 150 km/h; 1.17 (3), D7-1); a bound on the input, not on what he
+        -- flies. The sideslip at rest has no bound of its own (D7-1: it
+        -- rests at 7.3 deg at 150 km/h, 1.7 at 200, 0 at 250; the old 3 deg
+        -- held the nose 4 deg short at 150): it follows the bounded sideslip
+        -- with `beta_rest_tau_s` (first cut, range 3 to 10 s) only at rest. A
         -- missing sideslip keeps the last offset `beta_hold_s`, then fades
         -- it at `beta_fade_deg_s` (first cuts).
-        beta_max_deg = 15.0,
-        beta_rest_max_deg = 3.0,
+        beta_max_deg = 20.0,
         beta_rest_tau_s = 5.0,
         beta_hold_s = 0.5,
         beta_fade_deg_s = 2.0,

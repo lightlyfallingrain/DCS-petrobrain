@@ -1707,21 +1707,9 @@ def test_aa_the_wanted_bank_never_steps_more_than_3_deg(
 @pytest.mark.parametrize(
     ("v_kmh", "turn"),
     [
-        pytest.param(
-            200,
-            90.0,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason=(
-                    "Amendment 4 bench, (aa) on the slower nose does not pass its step bound at "
-                    "200 km/h on a 90 deg change: the wanted bank steps 7.06 deg in one law step "
-                    "(the plan asks 5 deg); the nose goes 6.7 deg past (under 8, as asked). "
-                    "Read again at amendment 6: 7.83 deg on amendment 5's law, 6.24 deg with "
-                    "the toy losing lift to its vertical speed (D6-4). Goes to the user "
-                    "untuned."
-                ),
-            ),
-        ),
+        # A strict xfail from amendment 4 to 6 (the wanted bank stepped 7.06, then 7.83, then
+        # 6.24 deg); passes since amendment 7's D7-1 (4.40 deg, the nose 1.46 deg past).
+        (200, 90.0),
         (200, -90.0),
         (250, 30.0),
         (250, -30.0),
@@ -1813,14 +1801,16 @@ def test_aa_without_a_sideslip_the_wanted_bank_never_steps_more_than_3_deg(
 
 
 @pytest.mark.parametrize(
-    ("beta", "rest", "ref_off"), [(2.0, 2.0, 0.0), (-1.0, -1.0, 0.0), (6.0, 3.0, 3.0)]
+    ("beta", "rest", "ref_off"),
+    [(2.0, 2.0, 0.0), (-1.0, -1.0, 0.0), (7.3, 7.3, 0.0), (25.0, 20.0, 0.0)],
 )
 def test_a_take_starts_the_sideslip_at_rest_at_the_sideslip(
     beta: float, rest: float, ref_off: float
 ) -> None:
-    """Co-moving Fields (amendment 4): at a take the sideslip at rest is the sideslip within
-    +-3 deg, so with an ordinary sideslip the heading reference is the nose's heading (the take
-    moves nothing); beyond 3 deg the reference starts on the steered heading."""
+    """Co-moving Fields (amendments 4 and 7, D7-1): at a take the sideslip at rest is the
+    sideslip within the input's own bound (`beta_max_deg`, 20 deg) and no other, so the heading
+    reference is the nose's heading and the take moves nothing (it was +-3 deg until amendment
+    7, and 150 km/h's 7.3 deg started 4.3 deg off)."""
     out = _run(
         f"""
 local st = take(measured_at({{ sideslip_deg = {beta}, sideslip_valid = true }}))
@@ -1869,11 +1859,14 @@ print(show(worst), show(st.beta_off + st.beta_rest), tostring(st.beta_rejoin))
 def test_a_lost_sideslip_is_held_then_faded_never_read_as_none(bad: str) -> None:
     """D4-2, non-finite: a missing or non-finite sideslip keeps the last offset for 0.5 s, then
     fades it to zero at 2 deg/s (the steered heading becomes the nose's without a step); the
-    sideslip at rest is not moved by it. Never read as "no sideslip"."""
+    sideslip at rest is not moved by it. Never read as "no sideslip". The offset of 5 deg is
+    made by a sideslip at rest of 3 deg against a sideslip of 8 deg (as a speed change leaves
+    it; since amendment 7 a take starts with no offset)."""
     out = _run(
         f"""
 local good = measured_at({{ sideslip_deg = 8.0, sideslip_valid = true }})
 local st = take(good)
+st.beta_rest, st.beta_off = 3.0, 5.0
 local off0, rest0 = st.beta_off, st.beta_rest
 local held, worst, prev = nil, 0.0, off0
 for i = 1, 200 do
@@ -1895,7 +1888,9 @@ print(show(off0), show(held), show(worst), show(st.beta_off), show(st.beta_rest 
 
 def test_the_sideslip_at_rest_follows_only_at_rest() -> None:
     """D4-2: the sideslip at rest follows the sideslip with 5 s while the heading reference is
-    at rest and the wings level, inside +-3 deg; while the reference turns it holds."""
+    at rest and the wings level; while the reference turns it holds. Since amendment 7 (D7-1)
+    it has no bound of its own: it reaches 9 deg, and past the input's own 20 deg it stops at
+    20 (it stopped at 3 deg before)."""
     out = _run(
         """
 local st = take(measured_at({ sideslip_deg = 1.0, sideslip_valid = true }))
@@ -1903,25 +1898,33 @@ local m = measured_at({ sideslip_deg = 2.0, sideslip_valid = true })
 local rest = L.update(st, 0.038, m, LIMITS, P).beta_rest
 st.ref_hdg = { x = st.ref_hdg.x, v = 1.0, a = 0.0 }
 local turning = L.update(st, 0.038, m, LIMITS, P).beta_rest
-local s2 = take(measured_at({ sideslip_deg = 1.0, sideslip_valid = true }))
-local big = measured_at({ sideslip_deg = 9.0, sideslip_valid = true })
-for i = 1, 2000 do s2 = L.update(s2, 0.038, big, LIMITS, P) end
-print(show(rest), show(turning), show(s2.beta_rest))
+local function settle(beta)
+    local s2 = take(measured_at({ sideslip_deg = 1.0, sideslip_valid = true }))
+    local big = measured_at({ sideslip_deg = beta, sideslip_valid = true })
+    for i = 1, 2000 do s2 = L.update(s2, 0.038, big, LIMITS, P) end
+    return s2.beta_rest
+end
+print(show(rest), show(turning), show(settle(9.0)), show(settle(35.0)))
 """
     )
-    rest, turning, bounded = _nums(out)
+    rest, turning, nine, past_bound = _nums(out)
     assert rest == pytest.approx(1.0 + (2.0 - 1.0) * 0.038 / 5.0)
     assert turning == 1.0
-    assert bounded == 3.0
+    assert nine == pytest.approx(9.0, abs=1e-4)
+    assert past_bound == pytest.approx(20.0, abs=1e-4)
+    assert past_bound <= 20.0
 
 
 def test_the_in_band_flag_reads_the_nose_not_the_steered_heading() -> None:
     """D4-2 and U77: on heading means the nose. With the nose on its goal and a 10 deg
-    sideslip (the steered heading 7 deg off), the heading is in band."""
+    sideslip (the steered heading 7 deg off: a sideslip at rest of 3 deg, as a speed change
+    leaves it, with the ball off its centre so it is not learnt in the step), the heading is in
+    band."""
     out = _run(
         """
-local m = measured_at({ sideslip_deg = 10.0, sideslip_valid = true })
+local m = measured_at({ sideslip_deg = 10.0, sideslip_valid = true, ball = P.ball_centre + 0.02 })
 local st = take(m)
+st.beta_rest = 3.0
 st.heading_goal_deg = 10.0
 st = L.update(st, 0.038, m, LIMITS, P)
 print(tostring(st.in_band_heading), show(st.dbg_psi_s))
@@ -3169,3 +3172,119 @@ print(show(nose(30.0) - base), show(nose(-30.0) - base), show(nose(2.0) - base),
     assert small == pytest.approx(-0.3)
     assert (nan, inf, ninf, age0) == (0.0, 0.0, 0.0, 0.0)
     assert then == pytest.approx(-5.9)
+
+
+_REST7 = """
+-- A heading change of `turn` deg at 150 km/h on the pedal-moved nose (`T.YAW_FIT[150]`, its
+-- rest set to `rest` deg; `bench/rest_sideslip.lua`), flown 70 s; `start_rest` (deg) overrides
+-- the sideslip at rest the take gave, as a speed change leaves it. Prints where the nose ends
+-- against the goal, the last time it was more than 1 deg off, the sideslip at rest learnt, and
+-- the largest sideslip at rest over the run.
+function rest7(rest, turn, start_rest)
+    local y = {}
+    for k, v in pairs(T.YAW_FIT[150]) do y[k] = v end
+    y.rest = rest
+    local wrap = function(a) return (a + 180.0) % 360.0 - 180.0 end
+    local goal, last, t_out, learnt, most = nil, 0.0, 0.0, 0.0, 0.0
+    local r = T.run_case(L, S, P, { v_kmh = 150, c = 0.0, h_m = 500.0, yaw = y }, function(st, p)
+        goal = (p.yaw.psi + turn) % 360.0
+        st.heading_goal_deg = goal
+        if start_rest ~= nil then st.beta_rest = start_rest end
+        most = math.abs(st.beta_rest)
+        return st
+    end, 70.0, function(p, st)
+        last = wrap(p.yaw.psi - goal)
+        learnt = st.beta_rest
+        most = math.max(most, math.abs(st.beta_rest))
+        if math.abs(last) > 1.0 then t_out = p.t end
+    end)
+    io.write("last=", show(last), " t_in=", show(t_out), " learnt=", show(learnt), " most=",
+        show(most), " handback=", tostring(r.handback), "\\n")
+end
+"""
+
+
+def _rest7(calls: str) -> list[dict[str, str]]:
+    """Runs `_REST7` and then `calls`; one dict per `rest7(...)` called."""
+    out = _run(_REST7 + calls)
+    rows: list[dict[str, str]] = []
+    for token in out:
+        key, value = token.split("=", 1)
+        if key == "last":
+            rows.append({})
+        rows[-1][key] = value
+    return rows
+
+
+# (ap) The nose at 150 km/h, where the aircraft rests at 7.3 deg of sideslip (D7-1).
+
+
+def test_ap_a_turn_at_150_ends_with_the_nose_on_the_goal() -> None:
+    """(ap): on the toy resting at 7.3 deg of sideslip, a 30 deg turn each way ends with the
+    nose within 0.5 deg of the goal and the learnt sideslip at rest within 0.2 deg of 7.3 (with
+    the old +-3 deg bound the nose stood 4.30 deg short, card 4 flew 4.1 to 4.4). Bench:
+    0.00 deg."""
+    for turn in (30.0, -30.0):
+        (row,) = _rest7(f"rest7(7.3, {turn})\n")
+        assert row["handback"] == "nil", (turn, row)
+        assert abs(_f(row, "last")) <= 0.5, (turn, row)
+        assert abs(_f(row, "learnt") - 7.3) <= 0.2, (turn, row)
+
+
+@pytest.mark.parametrize("rest", [1.7, 0.0])
+def test_ap_at_the_rests_of_200_and_250_nothing_changes(rest: float) -> None:
+    """(ap): at rests of 1.7 deg (200 km/h) and 0.0 deg (250 km/h) the result is what it was:
+    the sideslip at rest never leaves +-3 deg over the whole run, so the bound D7-1 removed
+    never bound and the law wrote what it wrote with it; and the nose ends within 0.5 deg of
+    the goal."""
+    for turn in (30.0, -30.0):
+        (row,) = _rest7(f"rest7({rest}, {turn})\n")
+        assert row["handback"] == "nil", (turn, row)
+        assert _f(row, "most") <= 3.0, (turn, row)
+        assert abs(_f(row, "last")) <= 0.5, (turn, row)
+        assert abs(_f(row, "learnt") - rest) <= 0.2, (turn, row)
+
+
+# (aq) A sideslip at rest that starts wrong (D7-1; U86: the creep is accepted, no table).
+
+
+@pytest.mark.parametrize("start", [3.0, 0.0])
+def test_aq_a_wrong_sideslip_at_rest_is_learnt_within_30_s(start: float) -> None:
+    """(aq): with no turn, a sideslip at rest that starts 4.3 deg (from 3.0) and 7.3 deg (from
+    0.0) wrong, as a speed change leaves it, has the nose inside 1 deg of the goal for good
+    within 30 s. Bench: 16.9 s and 24.6 s; flown, 4.6 deg learnt in about 17 s."""
+    (row,) = _rest7(f"rest7(7.3, 0.0, {start})\n")
+    assert row["handback"] == "nil", row
+    assert _f(row, "t_in") <= 30.0, row
+    assert abs(_f(row, "learnt") - 7.3) <= 0.2, row
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        "{ psi_dot_deg_s = 0.5 }",
+        "{ psi_dot_deg_s = -0.5 }",
+        "{ ball = P.ball_centre + 0.02 }",
+        "{ ball = P.ball_centre - 0.02 }",
+    ],
+)
+def test_aq_the_sideslip_at_rest_never_moves_while_the_gate_is_shut(over: str) -> None:
+    """(aq): with the nose turning faster than 0.3 deg/s or the ball off its centre, a sideslip
+    at rest 7 deg away from the sideslip (2 against 9 deg, beyond the old 3 deg bound) does not
+    move in 20 s; with the gate open it does."""
+    out = _run(
+        f"""
+local function run(extra)
+    local m = measured_at({{ sideslip_deg = 9.0, sideslip_valid = true }})
+    for k, v in pairs(extra) do m[k] = v end
+    local st = take(m)
+    st.beta_rest = 2.0
+    for i = 1, 526 do st = L.update(st, 0.038, m, LIMITS, P) end
+    return st.beta_rest
+end
+print(show(run({over})), show(run({{}})))
+"""
+    )
+    shut, open_ = _nums(out)
+    assert shut == 2.0
+    assert open_ > 8.0
