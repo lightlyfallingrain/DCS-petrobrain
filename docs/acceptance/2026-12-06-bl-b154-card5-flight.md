@@ -62,3 +62,18 @@ rate held. 600 -> 500 m: 0.36 m past, 0.26 back, 19.5 s.
 - **Not met:** the 150 km/h 90 deg left turn (4.4 deg past, 3.5 after 10 s); the nose after slowing to 150 km/h
   (first 6 deg off, U86's condition); take 1's nose wander (up to 8.5 deg, "nothing jumps at take").
 - All three misses are the sideslip at rest being learnt late at low speed: it is right only once learnt at rest.
+
+## The user's reading, verbatim (after the card)
+
+*"Yes, I agree to functions. You are welcome to use mathematical functions to calculate values, of anything
+really. Function over time or speed or any other value that produces some other value to use for control law.
+Highly recommended."*
+
+*"The three misses: none of them are very important as long as the goal is reached, those overshoots are
+acceptable. The take at 150 km/h and nose wandering up. If the desired 150 km/h and alt was maintained, then that
+is ok. If it caused non-trivial deviations, then it should be fixed."*
+
+From the trace, take 1 held 161 km/h (the speed at the take) and 487-488 m (the stopping height of a take made
+climbing 1.9 m/s at 484 m) throughout the nose's wander, bank 0.5 to 3.1 deg. So by the user's test it is
+acceptable. The three misses are accepted; the sideslip at rest as a function of speed rides with the next
+amendment as a small item, not its own pass.
