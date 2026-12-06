@@ -4342,6 +4342,14 @@ again: no fixed limit on the sideslip at rest (*"a fixed limit like this will so
 sometimes cause unwanted behaviour"*); on heading means the nose (U77); the plan is not chased when the aircraft
 trails it as expected (*"do not overcorrect"*).
 
+**U86 answered 2026-12-06 (user, verbatim): *"U86, seems acceptable as long as the heading first stabilizes close
+to the goal."*** So the slow creep is accepted only after the nose has first settled close to the goal. Main-loop
+reading, for card 5's go: after a speed change the nose first settles within 2° of the goal heading (U79's 2°),
+then creeps in. Speeding up meets that (card 4: on the heading at arrival). **Slowing from 250 to 150 km/h is
+expected not to**: the learnt value starts from 250 km/h's 0° while the aircraft rests at 7.3°, so the nose first
+settles up to about 7° off. Whether the per-aircraft seed table is built now or after card 5 went back to the
+user the same day.
+
 - **U86: After a speed change at low speed, the nose comes onto the heading over about 15 to 20 s. Is that
   acceptable for now?** At 150 km/h the aircraft flies 7° sideways, at 250 km/h none, so a speed change moves
   the nose's resting place by up to 7°. Today he ends 4° off and stays there. With 1.17 he ends on the heading,
