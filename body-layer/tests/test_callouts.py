@@ -1743,12 +1743,12 @@ def test_watched_contact_speaks_a_range_crossing() -> None:
     )
     contact_id = store.contacts[0].id
     set_attention(store, contact_id, "watch")
-    store.tick(now_sim=0.0, ownship=_ownship())  # silent seed at km=4
-    store.tick(now_sim=1.0, ownship=_ownship(x=1500.0))  # range=3000 -> km=3
+    store.tick(now_sim=0.0, ownship=_ownship())  # silent seed: 1 km, close
+    store.tick(now_sim=1.0, ownship=_ownship(x=800.0))  # 200 m -> very close
 
     scheduler = CalloutScheduler()
     spoken = scheduler.tick(store, now_sim=1.0)
-    # "Getting closer" since km went 4 -> 3 (Decision 3 REVISED, 2026-09-25).
+    # "Getting closer": close -> very close (bands, 2026-12-06) (Decision 3 REVISED, 2026-09-25).
     # Before that revision this asserted the bare "BMP-2.", which was also
     # exactly what a fresh CONTACT_DETECTED rendered -- so this test could
     # not have told the two apart. It can now.
@@ -1798,8 +1798,8 @@ def test_scanned_but_unwatched_contact_never_speaks_a_range_crossing() -> None:
         store, now_sim=0.0
     )  # drain CONTACT_DETECTED (spoken regardless)
     store.tick(
-        now_sim=1.0, ownship=_ownship(x=1500.0)
-    )  # range=500 -> would cross if watched
+        now_sim=1.0, ownship=_ownship(x=800.0)
+    )  # range=200 -> close to very close: would cross if watched
 
     assert not any(e.kind == CONTACT_RANGE_CROSSED for e in store.events)
 
@@ -1836,9 +1836,9 @@ def test_attack_run_target_never_speaks_a_range_crossing() -> None:
     )
     contact_id = store.contacts[0].id
     set_attention(store, contact_id, "priority")
-    store.tick(now_sim=0.0, ownship=_ownship())  # silent seed at km=4
+    store.tick(now_sim=0.0, ownship=_ownship())  # silent seed: 1 km, close
     CalloutScheduler().tick(store, now_sim=0.0)  # drain CONTACT_DETECTED
-    store.tick(now_sim=1.0, ownship=_ownship(x=1500.0))  # range=3000 -> km=3
+    store.tick(now_sim=1.0, ownship=_ownship(x=800.0))  # 200 m -> very close
 
     scheduler = CalloutScheduler()
     spoken = scheduler.tick(store, now_sim=1.0, attack_run_target_contact_id=contact_id)
@@ -1870,7 +1870,9 @@ def test_attack_run_suppression_is_narrow_to_the_one_contact_id() -> None:
     contact_id = store.contacts[0].id
     set_attention(store, contact_id, "priority")
     store.tick(now_sim=0.0, ownship=_ownship())
-    store.tick(now_sim=1.0, ownship=_ownship(x=1500.0))
+    store.tick(
+        now_sim=1.0, ownship=_ownship(x=800.0)
+    )  # 1 km -> 200 m: close -> very close
 
     scheduler = CalloutScheduler()
     spoken = scheduler.tick(

@@ -239,6 +239,7 @@ from belief.events import (
 from belief.group_view import CollapseDepth, CollapseNode, collapse_members
 from belief.groups import Group
 from belief.position_belief import Covariance2D, PositionEstimate
+from belief.range_bands import VERY_CLOSE_RANGE_M, band_word
 from belief.threat import envelope_for
 from belief.tools import (
     ContactResult,
@@ -2067,21 +2068,10 @@ def cardinality_phrase(lo: int, hi: float, attended: bool = False) -> str | None
 _cardinality_phrase = cardinality_phrase
 
 
-#: Below this slant range, the exact figure stops mattering and the fact of
-#: proximity starts to (2026-09-19 roadmap item) -- `_format_range_km`
-#: speaks `"very close"`. Threshold, checked against the raw `range_m`.
-_VERY_CLOSE_RANGE_M: Final[float] = 500.0
-
-#: The spoken range bands every contact report uses, whatever the contact's
-#: class (user, 2026-12-06: *"All contacts regardless of
-#: group/classification/type should use the "(very) far/close/medium range".
-#: What those ranges are, has been specified in some item."*). The item is
-#: BL-13's report grammar (decision 12): near < 2 km, medium distance
-#: 2-5 km, far 5 km+. `crew_console._REPORT_BAND_BOUNDS_M` builds the
-#: "report ... near/medium/far" filter from these same two numbers, so the
-#: band a pilot asks for and the band he hears cannot drift apart.
-CLOSE_RANGE_M: Final[float] = 2000.0
-FAR_RANGE_M: Final[float] = 5000.0
+#: The band edges live in `belief.range_bands` (shared with the watched
+#: contact's band crossing in `belief.contacts`); re-exported here because
+#: `crew_console` builds its report filter from the same module.
+_VERY_CLOSE_RANGE_M: Final[float] = VERY_CLOSE_RANGE_M
 
 
 def _format_range_km(range_m: float) -> str:
@@ -2094,13 +2084,7 @@ def _format_range_km(range_m: float) -> str:
     o'clock, next valley, medium distance"*) and does not collide with the
     "medium range SAM" class word. The name is kept so every call site
     reads unchanged."""
-    if range_m < _VERY_CLOSE_RANGE_M:
-        return "very close"
-    if range_m < CLOSE_RANGE_M:
-        return "close"
-    if range_m < FAR_RANGE_M:
-        return "medium distance"
-    return "far"
+    return band_word(range_m)
 
 
 #: BL-12 Stage 4's extent guard (`plans/group-contact-identity/plan.md`
@@ -3555,12 +3539,12 @@ def _render_lifecycle_text(result: ContactResult, event: Event) -> str | None:
         # the whole-kilometre band either side of the crossing, which is
         # what `belief.contacts`' range block compared to decide the event
         # fires at all.
-        if event.range_km is None or event.previous_range_km is None:
+        if event.range_band is None or event.previous_range_band is None:
             # Defensive only: `belief.events.range_crossing_event` never
             # emits this kind without both bands. Falling back to the bare
             # form is better than saying a direction we cannot support.
             return _contact_report_text(result["facts"])
-        closing = event.range_km < event.previous_range_km
+        closing = event.range_band < event.previous_range_band
         lead = "Getting closer, " if closing else "Moving away, "
         return _contact_report_text(result["facts"], lead=lead)
     if event.kind == CONTACT_BURNING_SEEN:

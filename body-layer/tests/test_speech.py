@@ -2574,8 +2574,8 @@ def test_route_event_contact_range_crossed_says_which_way_it_crossed() -> None:
         kind="CONTACT_RANGE_CROSSED",
         t_sim=0.0,
         certainty="observed",
-        previous_range_km=4,
-        range_km=3,
+        previous_range_band=2,
+        range_band=1,
     )
     speech = route_event(store, closing, now_sim=0.0)
     assert speech is not None
@@ -2589,8 +2589,8 @@ def test_route_event_contact_range_crossed_says_which_way_it_crossed() -> None:
         kind="CONTACT_RANGE_CROSSED",
         t_sim=0.0,
         certainty="observed",
-        previous_range_km=3,
-        range_km=4,
+        previous_range_band=1,
+        range_band=2,
     )
     speech = route_event(store, opening, now_sim=0.0)
     assert speech is not None
@@ -2609,7 +2609,7 @@ def test_route_event_contact_range_crossed_falls_back_without_both_bands() -> No
         kind="CONTACT_RANGE_CROSSED",
         t_sim=0.0,
         certainty="observed",
-        range_km=3,
+        range_band=1,
     )
     speech = route_event(store, event, now_sim=0.0)
     assert speech is not None
@@ -2624,8 +2624,8 @@ def test_route_event_contact_range_crossed_returns_none_for_unknown_contact() ->
         kind="CONTACT_RANGE_CROSSED",
         t_sim=0.0,
         certainty="observed",
-        previous_range_km=4,
-        range_km=3,
+        previous_range_band=2,
+        range_band=1,
     )
     assert route_event(store, event, now_sim=0.0) is None
 
