@@ -1359,12 +1359,30 @@ M.PROFILES["Mi-24P"] = {
         -- sideslip at rest has no bound of its own (D7-1: it rests at 7.3
         -- deg at 150 km/h, 1.7 at 200, 0 at 250; the old 3 deg, from the
         -- measured +1.9 to +2.0 deg at 200 km/h and -0.5 to 0 at 250, held
-        -- the nose 4 deg short at 150): it follows the bounded sideslip
-        -- with `beta_rest_tau_s` (first cut, range 3 to 10 s) only at rest. A
-        -- missing sideslip keeps the last offset `beta_hold_s`, then fades
-        -- it at `beta_fade_deg_s` (first cuts).
+        -- the nose 4 deg short at 150). It is a function of speed plus a
+        -- trim (1.18 (3), D8-1, D8-2): `beta_rest_a` / V^2 + `beta_rest_b`
+        -- deg, V the IAS in km/h taken inside `beta_rest_v_lo_kmh` ..
+        -- `beta_rest_v_hi_kmh`, so +7.08 to -1.80 deg; the trim follows the
+        -- bounded sideslip less the function with `beta_rest_tau_s` (first
+        -- cut, range 3 to 10 s) only at rest. Fit (1.18 (2), 2026-12-06): 68
+        -- holds on cards 2 to 6, least squares on the mean per speed
+        -- (255 400, -4.27, rounded); 0.21 deg rms, 0.60 at most; 6.99 deg
+        -- measured at 150, 1.89 at 200, -0.07 at 250 km/h. 150 km/h is the
+        -- lowest speed with a hold (below it the 150 value holds and the trim
+        -- learns the rest, Stage 7); 320 km/h a first cut above any card, so
+        -- 250 to 320 km/h is the curve carried on, unflown. One aircraft, one
+        -- weight, calm air: `a` and `b` are one fit and change together, and
+        -- not in flight (a change steps the steered heading by its size).
+        -- Both at 0, after a take at rest, is the law of 1.17 (a take with
+        -- the ball out then starts the trim at 0, D8-3). A missing sideslip keeps the last
+        -- offset `beta_hold_s`, then fades it at `beta_fade_deg_s` (first
+        -- cuts).
         beta_max_deg = 20.0,
         beta_rest_tau_s = 5.0,
+        beta_rest_a = 256000.0,
+        beta_rest_b = -4.3,
+        beta_rest_v_lo_kmh = 150.0,
+        beta_rest_v_hi_kmh = 320.0,
         beta_hold_s = 0.5,
         beta_fade_deg_s = 2.0,
         -- Pace of asked changes (1.2): clamp(left / left_pace, pace_min, 1),

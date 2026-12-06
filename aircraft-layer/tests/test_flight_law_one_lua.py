@@ -1804,13 +1804,14 @@ def test_aa_without_a_sideslip_the_wanted_bank_never_steps_more_than_3_deg(
     ("beta", "rest", "ref_off"),
     [(2.0, 2.0, 0.0), (-1.0, -1.0, 0.0), (7.3, 7.3, 0.0), (25.0, 20.0, 0.0)],
 )
-def test_a_take_starts_the_sideslip_at_rest_at_the_sideslip(
+def test_a_take_at_rest_starts_the_sideslip_at_rest_at_the_sideslip(
     beta: float, rest: float, ref_off: float
 ) -> None:
-    """Co-moving Fields (amendments 4 and 7, D7-1): at a take the sideslip at rest is the
-    sideslip within the input's own bound (`beta_max_deg`, 20 deg) and no other, so the heading
-    reference is the nose's heading and the take moves nothing (it was +-3 deg until amendment
-    7, and 150 km/h's 7.3 deg started 4.3 deg off)."""
+    """Co-moving Fields (amendments 4, 7 and 8, D7-1, D8-3): at a take at rest (the ball centred,
+    the nose still, the wings level) the sideslip at rest is the sideslip within the input's own
+    bound (`beta_max_deg`, 20 deg) and no other, so the heading reference is the nose's heading
+    and the take moves nothing (it was +-3 deg until amendment 7, and 150 km/h's 7.3 deg started
+    4.3 deg off). A take with the ball out is (aw)'s."""
     out = _run(
         f"""
 local st = take(measured_at({{ sideslip_deg = {beta}, sideslip_valid = true }}))
@@ -1824,12 +1825,14 @@ print(show(st.beta_rest), show(st.ref_hdg.x - 10.0), tostring(st.beta_rejoin))
 def test_a_take_without_a_sideslip_steers_the_nose_and_a_reading_joins_gradually() -> (
     None
 ):
-    """With the sideslip missing at the take the sideslip at rest is zero and the steered
-    heading is the nose's; a good reading then joins at no more than 2 deg/s (no step)."""
+    """With the sideslip missing at the take the trim is zero, so the sideslip at rest is the
+    function alone (amendment 8, Co-moving Fields; it was zero before), and the steered heading
+    is the nose's; a good reading then joins at no more than 2 deg/s (no step)."""
     out = _run(
         """
 local st = take()
-print(show(st.beta_rest), show(st.beta_off), tostring(st.beta_rejoin))
+print(show(st.beta_trim), show(st.beta_off), tostring(st.beta_rejoin))
+print(show(st.beta_rest - st.beta_fn), show(st.beta_fn))
 local m = measured_at({ sideslip_deg = 6.0, sideslip_valid = true })
 local worst, prev = 0.0, st.beta_off
 for i = 1, 120 do
@@ -1841,10 +1844,13 @@ print(show(worst), show(st.beta_off + st.beta_rest), tostring(st.beta_rejoin))
 """
     )
     assert _nums(out[:2]) == [0.0, 0.0] and out[2] == "true"
-    worst, total = _nums(out[3:5])
+    rest_less_fn, fn = _nums(out[3:5])
+    assert rest_less_fn == 0.0
+    assert fn == pytest.approx(2.10, abs=0.005)
+    worst, total = _nums(out[5:7])
     assert worst <= 2.0 * 0.038 + 1e-9
     assert total == pytest.approx(6.0)
-    assert out[5] == "false"
+    assert out[7] == "false"
 
 
 @pytest.mark.parametrize(
@@ -1861,12 +1867,14 @@ def test_a_lost_sideslip_is_held_then_faded_never_read_as_none(bad: str) -> None
     fades it to zero at 2 deg/s (the steered heading becomes the nose's without a step); the
     sideslip at rest is not moved by it. Never read as "no sideslip". The offset of 5 deg is
     made by a sideslip at rest of 3 deg against a sideslip of 8 deg (as a speed change leaves
-    it; since amendment 7 a take starts with no offset)."""
+    it; since amendment 7 a take starts with no offset). Since amendment 8 the sideslip at rest
+    is the function plus the trim, so the case sets the trim."""
     out = _run(
         f"""
 local good = measured_at({{ sideslip_deg = 8.0, sideslip_valid = true }})
 local st = take(good)
-st.beta_rest, st.beta_off = 3.0, 5.0
+st.beta_trim, st.beta_off = 3.0 - st.beta_fn, 5.0
+st.beta_rest = st.beta_fn + st.beta_trim
 local off0, rest0 = st.beta_off, st.beta_rest
 local held, worst, prev = nil, 0.0, off0
 for i = 1, 200 do
@@ -1924,7 +1932,7 @@ def test_the_in_band_flag_reads_the_nose_not_the_steered_heading() -> None:
         """
 local m = measured_at({ sideslip_deg = 10.0, sideslip_valid = true, ball = P.ball_centre + 0.02 })
 local st = take(m)
-st.beta_rest = 3.0
+st.beta_trim = 3.0 - st.beta_fn
 st.heading_goal_deg = 10.0
 st = L.update(st, 0.038, m, LIMITS, P)
 print(tostring(st.in_band_heading), show(st.dbg_psi_s))
@@ -1963,7 +1971,8 @@ def test_the_trace_carries_the_references() -> None:
     """D4-4: the trace line carries the heading reference and its rate, the steered heading,
     the three clocks' `wait`, the sideslip at rest, the speed reference, the height reference
     and its rate; how far the height plan is in front, and the lift row's look-ahead; the
-    expected lag taken off the speed correction (amendment 7, D7-4)."""
+    expected lag taken off the speed correction (amendment 7, D7-4); the sideslip at rest's trim
+    (amendment 8, D8-4), with `ol_beta_rest` the function plus it."""
     out = _run(
         """
 local m = measured_at({ sideslip_deg = 1.5, sideslip_valid = true })
@@ -1988,6 +1997,7 @@ print(L.trace_fields(st))
         "ol_gap_h",
         "ol_lift_ahead",
         "ol_spd_trail",
+        "ol_beta_trim",
     ):
         assert math.isfinite(float(fields[name])), (name, fields)
     assert float(fields["ol_psi_s"]) == pytest.approx(10.0)
@@ -2000,6 +2010,9 @@ print(L.trace_fields(st))
     assert float(fields["ol_lift_ahead"]) == pytest.approx(0.212)
     # Amendment 7 (D7-4): in a hold no expected lag is taken off.
     assert float(fields["ol_spd_trail"]) == 0.0
+    # Amendment 8 (D8-4): the take at rest measured 1.5 deg; the trim is that less the function
+    # at 200 km/h (2.10 deg), to the trace's four decimals.
+    assert float(fields["ol_beta_trim"]) == pytest.approx(1.5 - 2.1, abs=1e-4)
 
 
 # (ac), the flight-matched pitch case.
@@ -3227,7 +3240,10 @@ function rest7(rest, turn, start_rest)
     local r = T.run_case(L, S, P, { v_kmh = 150, c = 0.0, h_m = 500.0, yaw = y }, function(st, p)
         goal = (p.yaw.psi + turn) % 360.0
         st.heading_goal_deg = goal
-        if start_rest ~= nil then st.beta_rest = start_rest end
+        if start_rest ~= nil then
+            st.beta_trim = start_rest - st.beta_fn
+            st.beta_rest = start_rest
+        end
         most = math.abs(st.beta_rest)
         return st
     end, 70.0, function(p, st)
@@ -3309,20 +3325,436 @@ def test_aq_a_wrong_sideslip_at_rest_is_learnt_within_30_s(start: float) -> None
 def test_aq_the_sideslip_at_rest_never_moves_while_the_gate_is_shut(over: str) -> None:
     """(aq): with the nose turning faster than 0.3 deg/s or the ball off its centre, a sideslip
     at rest 7 deg away from the sideslip (2 against 9 deg, beyond the old 3 deg bound) does not
-    move in 20 s; with the gate open it does."""
+    move in 20 s; with the gate open it does. Since amendment 8 the case sets the trim (the
+    sideslip at rest is the function plus the trim) and reads how far the sum moved."""
     out = _run(
         f"""
 local function run(extra)
     local m = measured_at({{ sideslip_deg = 9.0, sideslip_valid = true }})
     for k, v in pairs(extra) do m[k] = v end
     local st = take(m)
-    st.beta_rest = 2.0
+    st.beta_trim = 2.0 - st.beta_fn
+    local rest0 = st.beta_fn + st.beta_trim
     for i = 1, 526 do st = L.update(st, 0.038, m, LIMITS, P) end
-    return st.beta_rest
+    return st.beta_rest - rest0, st.beta_rest
 end
-print(show(run({over})), show(run({{}})))
+local shut = run({over})
+local _, open_ = run({{}})
+print(show(shut), show(open_))
 """
     )
     shut, open_ = _nums(out)
-    assert shut == 2.0
+    assert shut == 0.0
     assert open_ > 8.0
+
+
+# ---------------------------------------------------------------------------------------------
+# Amendment 8 (plan 1.18): the sideslip at rest is a function of speed plus a learnt trim
+# ---------------------------------------------------------------------------------------------
+
+_REST8 = """
+-- The toy's own sideslip at rest (`yaw.rest_of`): the fit of 1.18 (2) times `scale` plus `shift`
+-- deg. The aircraft's, so written out here rather than read from the law's profile.
+function truth(scale, shift)
+    return function(v_kmh)
+        local v = math.max(v_kmh, 100.0)
+        return scale * (256000.0 / (v * v) - 4.3) + shift
+    end
+end
+OFF8 = with_cfg({ beta_rest_a = 0.0, beta_rest_b = 0.0 })
+-- One case on the pedal-moved nose (`T.YAW_FIT[v0]`) whose sideslip at rest follows its speed
+-- (`bench/rest_sideslip_speed.lua`). `o`: v0, v1 (km/h; nil holds the speed), turn (deg; nil
+-- holds the heading), scale, shift (the truth), beta0 (the sideslip at the take, deg), profile,
+-- dur (s), bank (deg at the start), measure (the take of 1.17: the sideslip at rest set to the
+-- sideslip, the reference to the nose). The goal is the nose's heading at the take plus `turn`.
+-- Prints, while the heading plan is at rest on the goal and the bank under 5 deg, the nose's
+-- largest distance from the goal (`worst`) and the last time it is more than 1 deg off
+-- (`t_out`); the last time at any step (`t_all`); the nose's most past the goal after the plan
+-- stops; when the plan stopped and when the speed first came within 1 km/h of its goal; the
+-- largest bank and the bank's lowest and highest; the trim and the function at the end, and the
+-- sum's largest distance from `beta_rest` over the run; at the take, the trim, the offset and the
+-- heading reference less the nose; the largest control change on the first step.
+function rest8(o)
+    local y = {}
+    for k, v in pairs(T.YAW_FIT[o.v0]) do y[k] = v end
+    y.rest_of = truth(o.scale or 1.0, o.shift or 0.0)
+    y.beta0 = o.beta0
+    local wrap = function(a) return (a + 180.0) % 360.0 - 180.0 end
+    local c0 = ({ [150] = 0.0, [200] = 0.0, [250] = 0.2 })[o.v0]
+    local turn = o.turn or 0.0
+    local goal, worst, t_out, past, t_plan, t_arr, bank = nil, 0.0, 0.0, 0.0, nil, nil, 0.0
+    local t_all, phi_lo, phi_hi = 0.0, math.huge, -math.huge
+    local sum_off, take, take_ref, ck0, step1 = 0.0, nil, nil, nil, nil
+    local v1 = o.v1 or o.v0
+    local r = T.run_case(L, S, o.profile or P,
+        { v_kmh = o.v0, c = c0, h_m = 500.0, yaw = y, bank_deg = o.bank }, function(st, p)
+        goal = (p.yaw.psi + turn) % 360.0
+        if turn ~= 0.0 then st.heading_goal_deg = goal end
+        st.speed_goal_mps = v1 / 3.6
+        if o.measure then
+            local beta = st.beta_off + st.beta_rest
+            st.beta_trim, st.beta_rest, st.beta_off = beta - st.beta_fn, beta, 0.0
+            st.ref_hdg.x = p.yaw.psi
+        end
+        take = { beta_trim = st.beta_trim, beta_off = st.beta_off, bank_hold = st.bank_hold_deg }
+        take_ref = wrap(st.ref_hdg.x - p.yaw.psi)
+        ck0 = { s = p.ck.s, l = p.ck.l, c = p.ck.c, d = p.ck.d }
+        return st
+    end, o.dur, function(p, st, cmd)
+        if step1 == nil then
+            step1 = 0.0
+            for _, ax in ipairs({ "s", "l", "c", "d" }) do
+                step1 = math.max(step1, math.abs(cmd[ax] - ck0[ax]))
+            end
+        end
+        bank = math.max(bank, math.abs(p.phi))
+        phi_lo, phi_hi = math.min(phi_lo, p.phi), math.max(phi_hi, p.phi)
+        if t_arr == nil and math.abs(p.V * 3.6 - v1) <= 1.0 then t_arr = p.t end
+        local at_rest = math.abs(st.ref_hdg.v) < 0.3 and math.abs(wrap(st.ref_hdg.x - goal)) < 0.5
+        if at_rest and t_plan == nil then t_plan = p.t end
+        local e = wrap(p.yaw.psi - goal)
+        if math.abs(e) > 1.0 then t_all = p.t end
+        if t_plan ~= nil and turn ~= 0.0 then
+            past = math.max(past, (turn > 0.0 and 1.0 or -1.0) * e)
+        end
+        if at_rest and math.abs(p.phi) < 5.0 then
+            worst = math.max(worst, math.abs(e))
+            if math.abs(e) > 1.0 then t_out = p.t end
+        end
+        sum_off = math.max(sum_off, math.abs(st.beta_rest - (st.beta_fn + st.beta_trim)))
+    end)
+    io.write("worst=", show(worst), " t_out=", show(t_out), " t_all=", show(t_all), " past=",
+        show(past), " t_plan=", show(t_plan), " t_arr=", show(t_arr), " bank=", show(bank),
+        " phi_lo=", show(phi_lo), " phi_hi=", show(phi_hi), " trim=", show(r.state.beta_trim),
+        " fn=", show(r.state.beta_fn), " sum_off=", show(sum_off),
+        " take_trim=", show(take.beta_trim), " take_off=", show(take.beta_off),
+        " take_ref=", show(take_ref), " hold=", show(take.bank_hold), " step1=", show(step1),
+        " handback=", tostring(r.handback), "\\n")
+end
+"""
+
+
+def _rest8(calls: str) -> list[dict[str, str]]:
+    """Runs `_REST8` and then `calls`; one dict per `rest8(...)` called."""
+    out = _run(_REST8 + calls)
+    rows: list[dict[str, str]] = []
+    for token in out:
+        key, value = token.split("=", 1)
+        if key == "worst":
+            rows.append({})
+        rows[-1][key] = value
+    return rows
+
+
+def _change_s(v0: int, v1: int) -> float:
+    """The bench's run length for a speed change: the change at 0.8 m/s^2 plus 45 s."""
+    return abs(v1 - v0) / 3.6 / 0.8 + 45.0
+
+
+# (au) Speed changes and a turn with a speed-up on a toy whose sideslip at rest follows its speed.
+
+_AU_CHANGES = [(150, 250), (250, 150), (200, 250), (150, 200), (250, 200)]
+
+
+@pytest.mark.parametrize(("v0", "v1"), _AU_CHANGES)
+def test_au_a_speed_change_keeps_the_nose_on_the_heading(v0: int, v1: int) -> None:
+    """(au): with the heading held, on the toy resting where the function says, the nose is never
+    more than 2 deg off the heading and is inside 1 deg from 10 s after the speed arrives. The
+    counterfactual, `beta_rest_a` and `beta_rest_b` at 0 (the law of 1.17): more than 3 deg off
+    after 150 -> 250 km/h. Bench: 0.51 to 1.13 deg; 3.62 deg without."""
+    on, off = _rest8(
+        f"rest8({{ v0 = {v0}, v1 = {v1}, dur = {_change_s(v0, v1)} }})\n"
+        f"rest8({{ v0 = {v0}, v1 = {v1}, dur = {_change_s(v0, v1)}, profile = OFF8 }})\n"
+    )
+    assert on["handback"] == off["handback"] == "nil"
+    assert _f(on, "worst") <= 2.0, on
+    assert _f(on, "t_out") <= _f(on, "t_arr") + 10.0, on
+    if (v0, v1) == (150, 250):
+        assert _f(off, "worst") > 3.0, off
+
+
+@pytest.mark.parametrize("turn", [90.0, -90.0])
+def test_au_a_turn_ending_in_a_speed_up_ends_on_the_goal(turn: float) -> None:
+    """(au), card 6 rows 1 and 4 in kind: a 90 deg turn each way together with 150 -> 250 km/h
+    ends with the nose at most 2 deg past (and at most 2 deg off either side once the plan is at
+    rest and the wings level) and inside 1 deg from 10 s after the heading plan stops. The
+    counterfactual, `beta_rest_a` and `beta_rest_b` at 0: more than 5 deg off. The old value
+    (about 7 deg, learnt at 150 km/h) puts the nose right of the goal whichever way the turn went,
+    so it is 6.51 deg past after the right turn and 7.09 deg short after the left. Bench: 0.78 and
+    1.64 deg."""
+    on, off = _rest8(
+        f"rest8({{ v0 = 150, v1 = 250, turn = {turn}, dur = 90.0 }})\n"
+        f"rest8({{ v0 = 150, v1 = 250, turn = {turn}, dur = 90.0, profile = OFF8 }})\n"
+    )
+    assert on["handback"] == off["handback"] == "nil"
+    assert _f(on, "past") <= 2.0, on
+    assert _f(on, "worst") <= 2.0, on
+    assert _f(on, "t_out") <= _f(on, "t_plan") + 10.0, on
+    assert _f(off, "worst") > 5.0, off
+
+
+# (at) The function by itself.
+
+
+def test_at_the_function_of_speed_and_its_bounds() -> None:
+    """(at): 7.08, 2.10 and -0.20 deg at 150, 200 and 250 km/h; the 150 km/h value at any speed
+    under 150 and the 320 km/h value, -1.80 deg, at any over 320; inside -1.80 to +7.08 deg for a
+    speed of 0, negative or 1e9 km/h; no value (nil) for a missing, NaN or infinite speed."""
+    out = _run(
+        """
+local f = function(v) return L.beta_rest_fn(v, CFG) end
+print(show(f(150)), show(f(200)), show(f(250)), show(f(100)), show(f(0)), show(f(-50)),
+    show(f(320)), show(f(400)), show(f(1e9)))
+print(show(f(nil)), show(f(NAN)), show(f(math.huge)), show(f(-math.huge)))
+"""
+    )
+    at150, at200, at250, at100, at0, neg, at320, at400, huge = _nums(out[:9])
+    assert at150 == pytest.approx(7.08, abs=0.005)
+    assert at200 == pytest.approx(2.10, abs=0.005)
+    assert at250 == pytest.approx(-0.20, abs=0.005)
+    assert at100 == at0 == neg == at150
+    assert at320 == pytest.approx(-1.80, abs=0.005)
+    assert at400 == huge == at320
+    assert out[9:] == ["nil", "nil", "nil", "nil"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "ias_valid = false",
+        "ias_mps = NAN",
+        "ias_mps = math.huge",
+        "ias_mps = -math.huge",
+    ],
+)
+def test_at_a_missing_speed_holds_the_function_and_the_trim(bad: str) -> None:
+    """(at): with the speed missing or non-finite for 2 s the function holds its last value and
+    the trim does not move (the gate is open and the sideslip 6 deg off where the aircraft is
+    taken to rest); when the speed comes back the sum does not step (it moves by one ordinary
+    learning step, 6 deg x 0.038 s / 5 s, and no more)."""
+    out = _run(
+        f"""
+local m = measured_at({{ sideslip_deg = 2.0, sideslip_valid = true }})
+local st = take(m)
+local fn0, trim0 = st.beta_fn, st.beta_trim
+local bad = measured_at({{ sideslip_deg = 8.0, sideslip_valid = true, {bad} }})
+for i = 1, 53 do st = L.update(st, 0.038, bad, LIMITS, P) end
+local fn1, trim1, rest1 = st.beta_fn, st.beta_trim, st.beta_rest
+st = L.update(st, 0.038, measured_at({{ sideslip_deg = 8.0, sideslip_valid = true }}), LIMITS, P)
+print(show(fn1 - fn0), show(trim1 - trim0), show(st.beta_rest - rest1))
+"""
+    )
+    fn_moved, trim_moved, back = _nums(out)
+    assert fn_moved == 0.0
+    assert trim_moved == 0.0
+    assert 0.0 < back <= 6.0 * 0.038 / 5.0 + 1e-9
+
+
+def test_at_a_take_without_a_speed_measures_and_the_first_speed_steps_nothing() -> None:
+    """(at), Co-moving Fields: a take with no good speed has the function at 0 and the trim the
+    whole measured sideslip (the take measures); on the first good speed the trim is lowered by
+    the function's value in the same step, so the sideslip at rest does not step."""
+    out = _run(
+        """
+local m = measured_at({ sideslip_deg = 6.0, sideslip_valid = true, ias_valid = false })
+local st = take(m)
+print(show(st.beta_fn), show(st.beta_trim), show(st.beta_rest), show(st.beta_off))
+st = L.update(st, 0.038, measured_at({ sideslip_deg = 6.0, sideslip_valid = true }), LIMITS, P)
+print(show(st.beta_fn), show(st.beta_rest))
+"""
+    )
+    fn0, trim0, rest0, off0, fn1, rest1 = _nums(out)
+    assert (fn0, trim0, rest0, off0) == (0.0, 6.0, 6.0, 0.0)
+    assert fn1 == pytest.approx(2.10, abs=0.005)
+    assert rest1 == pytest.approx(6.0, abs=1e-12)
+
+
+# (av) The trim, on an aircraft the function is wrong for.
+
+_AV_TRUTHS = [(1.3, 0.0), (0.7, 0.0), (1.0, 1.5), (1.0, -1.5)]
+
+
+@pytest.mark.parametrize(("scale", "shift"), _AV_TRUTHS)
+def test_av_the_trim_takes_what_the_function_leaves(scale: float, shift: float) -> None:
+    """(av): on a toy resting at 1.3 x and 0.7 x the function and at the function +-1.5 deg, a
+    hold at 150 and at 250 km/h ends with the nose within 0.5 deg of the heading and the trim at
+    the difference; after 250 -> 150 and 150 -> 250 km/h the nose is at most 3 deg off and inside
+    1 deg from 15 s after arrival; `beta_rest` is the function plus the trim on every step.
+    Bench: 2.34 deg at worst (1.3 x, 250 -> 150 km/h), inside 1 deg 8.6 s after arrival."""
+    truth = f"scale = {scale}, shift = {shift}"
+    rows = _rest8(
+        f"rest8({{ v0 = 150, {truth}, dur = 60 }})\n"
+        f"rest8({{ v0 = 250, {truth}, dur = 60 }})\n"
+        f"rest8({{ v0 = 250, v1 = 150, {truth}, dur = 80 }})\n"
+        f"rest8({{ v0 = 150, v1 = 250, {truth}, dur = 80 }})\n"
+    )
+    for row, v in zip(rows[:2], (150.0, 250.0), strict=True):
+        fit = 256000.0 / (v * v) - 4.3
+        assert row["handback"] == "nil", row
+        assert _f(row, "worst") <= 0.5, row
+        assert _f(row, "trim") == pytest.approx((scale - 1.0) * fit + shift, abs=0.1), (
+            row
+        )
+    for row in rows:
+        assert _f(row, "sum_off") == 0.0, row
+    for row in rows[2:]:
+        assert row["handback"] == "nil", row
+        assert _f(row, "worst") <= 3.0, row
+        assert _f(row, "t_out") <= _f(row, "t_arr") + 15.0, row
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        "m.psi_dot_deg_s = 0.5",
+        "m.ball = P.ball_centre + 0.02",
+        "m.bank_deg = 6.0; m.phi_bar = 6.0",
+        "st.ref_hdg = { x = st.ref_hdg.x, v = 1.0, a = 0.0 }",
+    ],
+)
+def test_av_the_trim_does_not_move_while_the_gate_is_shut(over: str) -> None:
+    """(av): one step with the nose turning faster than 0.3 deg/s, the ball off its centre, the
+    bank 5 deg or more, or the heading plan moving leaves the trim where it was (a sideslip 7 deg
+    from where the aircraft is taken to rest); the open gate moves it."""
+    out = _run(
+        f"""
+local function run(shut)
+    local m = measured_at({{ sideslip_deg = 9.0, sideslip_valid = true }})
+    local st = take(m)
+    st.beta_trim = 2.0 - st.beta_fn
+    local trim0 = st.beta_trim
+    if shut then {over} end
+    st = L.update(st, 0.038, m, LIMITS, P)
+    return st.beta_trim - trim0
+end
+print(show(run(true)), show(run(false)))
+"""
+    )
+    shut, open_ = _nums(out)
+    assert shut == 0.0
+    assert open_ == pytest.approx(7.0 * 0.038 / 5.0)
+
+
+def test_av_both_values_at_0_write_what_the_law_with_no_function_writes() -> None:
+    """(av), 1.18 (6): with `beta_rest_a` and `beta_rest_b` at 0 and a take at rest, the law
+    writes, step for step over 150 -> 250 km/h on the toy whose sideslip at rest follows its
+    speed, what the law with the function taken out writes (the trim is then the whole value, as
+    the one learnt number was); with the shipped values it writes something else."""
+    out = _run(
+        _REST8
+        + """
+local L0 = dofile(LAW_PATH)
+L0.beta_rest_fn = function() return 0.0 end
+local function cmds(law, profile)
+    local y = {}
+    for k, v in pairs(T.YAW_FIT[150]) do y[k] = v end
+    y.rest_of = truth(1.0, 0.0)
+    local out = {}
+    T.run_case(law, S, profile, { v_kmh = 150, c = 0.0, h_m = 500.0, yaw = y }, function(st)
+        st.speed_goal_mps = 250 / 3.6
+        return st
+    end, 60.0, function(p, st, cmd) out[#out + 1] = cmd end)
+    return out
+end
+local off, none, on = cmds(L, OFF8), cmds(L0, P), cmds(L, P)
+local diff, moved = 0.0, 0.0
+for i = 1, #off do
+    for _, ax in ipairs({ "s", "l", "c", "d" }) do
+        diff = math.max(diff, math.abs(off[i][ax] - none[i][ax]))
+        moved = math.max(moved, math.abs(on[i][ax] - off[i][ax]))
+    end
+end
+print(#off, #none, show(diff), show(moved))
+"""
+    )
+    steps, steps0 = int(out[0]), int(out[1])
+    diff, moved = _num(out[2]), _num(out[3])
+    assert steps == steps0 and steps > 1000
+    assert diff == 0.0
+    assert moved is not None and moved > 0.01
+
+
+# (aw) The take (D8-3, U87: "U87 - A").
+
+
+def test_aw_a_take_at_rest_measures() -> None:
+    """(aw): with the ball centred and the nose still the take measures, trim = sideslip less the
+    function, and the heading reference is the nose's heading; on a toy resting 1.5 deg off the
+    function the nose stays on the take's heading (bench 0.00 deg)."""
+    out = _run(
+        """
+local st = take(measured_at({ sideslip_deg = 5.0, sideslip_valid = true }))
+print(show(st.beta_trim + st.beta_fn), show(st.beta_off), show(st.ref_hdg.x - 10.0))
+"""
+    )
+    assert _nums(out) == pytest.approx([5.0, 0.0, 0.0], abs=1e-12)
+    (row,) = _rest8("rest8({ v0 = 150, shift = 1.5, dur = 60 })\n")
+    assert row["handback"] == "nil", row
+    assert _f(row, "take_trim") == pytest.approx(1.5, abs=1e-9), row
+    assert _f(row, "take_off") == 0.0, row
+    assert _f(row, "worst") <= 0.1, row
+
+
+def test_aw_a_take_with_the_ball_out_writes_the_captured_command_exactly() -> None:
+    """(aw): a take with the ball out (-5 deg of sideslip at 150 km/h, the ball 0.02 off its
+    centre) starts the trim at 0 and the heading reference at the steered heading, the goal at
+    the nose's heading; `outputs` on the take state gives the captured command back bit for
+    bit."""
+    out = _run(
+        """
+local m = measured_at({ sideslip_deg = -5.0, sideslip_valid = true, ball = P.ball_centre + 0.02,
+    ias_mps = 150 / 3.6, v_t_mps = 150 / 3.6 })
+local st = take(m)
+local o = L.outputs(st, m, P)
+print(string.format("%.17g %.17g %.17g %.17g", o.pitch, o.roll, o.collective, o.pedals))
+print(show(st.beta_trim), show((st.ref_hdg.x - (10.0 + st.beta_off) + 180.0) % 360.0 - 180.0),
+    show(st.beta_off + st.beta_fn), show(st.heading_goal_deg))
+"""
+    )
+    assert _nums(out[:4]) == [0.05, -0.02, 0.40, 0.10]
+    trim, ref_less_steered, beta, goal = _nums(out[4:])
+    assert trim == 0.0
+    assert ref_less_steered == pytest.approx(0.0, abs=1e-9)
+    assert beta == pytest.approx(-5.0, abs=1e-12)
+    assert goal == 10.0
+
+
+@pytest.mark.parametrize(("v_kmh", "beta0"), [(150, -5.0), (200, 5.4)])
+def test_aw_a_take_with_the_ball_out_puts_the_nose_back(
+    v_kmh: int, beta0: float
+) -> None:
+    """(aw): with -5 deg of sideslip at 150 km/h and +5.4 deg at 200 km/h (the ball out) the trim
+    starts at 0, the reference at the steered heading, the first step moves no control more than
+    the first step of an ordinary 30 deg heading change, the nose is inside 1 deg of the take's
+    heading for good within 15 s, and the bank stays under 20 deg. The counterfactual, the take
+    measuring (1.17's take): outside 1 deg past 40 s at 150 km/h. Bench: 11.8 s and 15.2 deg;
+    6.0 s and 5.9 deg; 44.2 s."""
+    on, measured, turn = _rest8(
+        f"rest8({{ v0 = {v_kmh}, beta0 = {beta0}, dur = 70 }})\n"
+        f"rest8({{ v0 = {v_kmh}, beta0 = {beta0}, dur = 70, measure = true }})\n"
+        f"rest8({{ v0 = {v_kmh}, turn = 30.0, dur = 1 }})\n"
+    )
+    assert on["handback"] == measured["handback"] == "nil"
+    assert _f(on, "take_trim") == 0.0, on
+    assert _f(on, "take_ref") == pytest.approx(_f(on, "take_off"), abs=1e-9), on
+    assert abs(_f(on, "take_off")) > 1.0, on
+    assert _f(on, "step1") <= _f(turn, "step1"), (on, turn)
+    assert _f(on, "t_all") <= 15.0, on
+    assert _f(on, "bank") < 20.0, on
+    if v_kmh == 150:
+        assert _f(measured, "t_all") > 40.0, measured
+
+
+def test_aw_a_take_into_a_bank_holds_the_bank_as_before() -> None:
+    """(aw): a take into a 20 deg bank with the ball out (+5.4 deg at 200 km/h) starts the trim at
+    0 (the bank is 5 deg or more) and holds the bank as the take of 1.17 did: the same bank, step
+    for step, as the take measuring."""
+    on, measured = _rest8(
+        "rest8({ v0 = 200, beta0 = 5.4, bank = 20.0, dur = 30 })\n"
+        "rest8({ v0 = 200, beta0 = 5.4, bank = 20.0, dur = 30, measure = true })\n"
+    )
+    assert on["handback"] == measured["handback"] == "nil"
+    assert _f(on, "take_trim") == 0.0, on
+    assert _f(on, "hold") == 20.0, on
+    for key in ("phi_lo", "phi_hi", "bank"):
+        assert _f(on, key) == _f(measured, key), (key, on, measured)

@@ -826,6 +826,35 @@ function M.lift_per_vs(ias_kmh, cfg)
     return clamp(loss, cfg.lift_per_vs_min, cfg.lift_per_vs_max)
 end
 
+-- The sideslip this aircraft rests at, deg, at an indicated airspeed in km/h
+-- (1.18 (2), D8-1): `beta_rest_a` / V^2 + `beta_rest_b`, the tail rotor's
+-- side thrust carried by the fuselage over the dynamic pressure, less the
+-- fin's share. V is taken inside `beta_rest_v_lo_kmh`..`beta_rest_v_hi_kmh`,
+-- so the value stays inside what those two speeds give. nil for a missing or
+-- non-finite speed (the caller holds the last value; never read at a
+-- stand-in speed), as for a non-finite result.
+function M.beta_rest_fn(ias_kmh, cfg)
+    if not finite(ias_kmh) then
+        return nil
+    end
+    local v = clamp(ias_kmh, cfg.beta_rest_v_lo_kmh, cfg.beta_rest_v_hi_kmh)
+    local beta = cfg.beta_rest_a / (v * v) + cfg.beta_rest_b
+    if not finite(beta) then
+        return nil
+    end
+    return beta
+end
+
+-- The aircraft at rest in yaw on this step, the gate of D5-3 less the
+-- heading plan's part (1.15 (4); 1.18 (3), D8-3): the nose's own turn rate
+-- under the settle rate, the ball within `beta_rest_ball` of its centre and
+-- the bank under `takeover_level_bank_deg`. A missing reading is not at rest.
+function M.beta_at_rest(inp, profile, limits)
+    return inp.psi_dot ~= nil and math.abs(inp.psi_dot) < profile.turn_settle_deg_s
+        and inp.ball ~= nil and math.abs(inp.ball - profile.ball_centre) < profile.one_law.beta_rest_ball
+        and inp.phi ~= nil and math.abs(inp.phi) < limits.takeover_level_bank_deg
+end
+
 -- How much more than the wanted upward acceleration the lift row asks, as a
 -- share of it (1.16 (4), D6-3): the vertical speed changes by the wanted
 -- acceleration x `lift_ahead_s` over the time the lift loop takes to answer,
@@ -1016,14 +1045,30 @@ function M.init_at_take(measured, limits, command, seed, profile)
         h_frame = inp.asl
     end
     -- The steered heading at the take (1.14 (3), D4-2): the sideslip at rest
-    -- starts at the present sideslip, within the input's own bound and no
-    -- other (1.17 (3), D7-1), so the steered heading is the nose's and the take
-    -- moves nothing. With the sideslip missing it starts at zero, and the
+    -- is the function of speed plus the trim (1.18 (3), D8-1 to D8-3, U87).
+    -- Taken at rest (`beta_at_rest`) or with no good speed, the take measures:
+    -- the trim is the present sideslip (within the input's own bound, D7-1)
+    -- less the function, and the steered heading is the nose's. Taken with
+    -- the ball out, the trim is 0: the function alone says where the aircraft
+    -- rests (six level takes measured up to 12.1 deg from where it then
+    -- rested, the function within 0.6 deg), so the heading reference starts
+    -- at the steered heading, the goal stays the nose's heading, and the
+    -- heading plan flies the nose back. No control moves on the take's step
+    -- either way. With no good speed the function is 0 until the first good
+    -- one (`beta_fn_ok`). With the sideslip missing the trim is 0 and the
     -- first good reading joins at the fade rate.
-    local beta_rest, beta_off = 0.0, 0.0
+    local beta_fn = M.beta_rest_fn(inp.ias_kmh, cfg)
+    local beta_fn_ok = beta_fn ~= nil
+    beta_fn = beta_fn or 0.0
+    local beta_trim, beta_off = 0.0, 0.0
     if inp.beta ~= nil then
-        beta_rest = clamp(inp.beta, -cfg.beta_max_deg, cfg.beta_max_deg)
+        local beta = clamp(inp.beta, -cfg.beta_max_deg, cfg.beta_max_deg)
+        if not beta_fn_ok or M.beta_at_rest(inp, profile, limits) then
+            beta_trim = beta - beta_fn
+        end
+        beta_off = beta - (beta_fn + beta_trim)
     end
+    local beta_rest = beta_fn + beta_trim
     local state = {
         kind = "one",
         -- Goal fields, today's names (`law_apply_goal`, `law_break_goal`).
@@ -1054,9 +1099,13 @@ function M.init_at_take(measured, limits, command, seed, profile)
         ref_h = { x = h_frame, v = w, a = 0.0 },
         ref_h_frame = alt_ref,
         ref_hdg = { x = wrap360(psi + beta_off), v = inp.psi_dot or 0.0, a = 0.0 },
-        -- The steered heading's sideslip at rest, the offset in use and the
-        -- time since a good sideslip reading (1.14 (3); Co-moving Fields).
+        -- The steered heading's sideslip at rest (the function of speed plus
+        -- the trim, 1.18 (3)), the offset in use and the time since a good
+        -- sideslip reading (1.14 (3); Co-moving Fields).
         beta_rest = beta_rest,
+        beta_fn = beta_fn,
+        beta_fn_ok = beta_fn_ok,
+        beta_trim = beta_trim,
         beta_off = beta_off,
         beta_age = 0.0,
         beta_rejoin = inp.beta == nil,
@@ -1120,30 +1169,44 @@ end
 -- The steered heading (1.14 (3), D4-2): the nose's heading plus the sideslip,
 -- less the sideslip this aircraft rests at, so the bank steers the direction
 -- of flight through the air (never the ground track, U77). The sideslip at
--- rest follows only at rest: the heading reference at rest, the wings level,
--- and the nose at rest too (1.15 (4), D5-3: its own turn rate under the
--- settle rate and the ball within `beta_rest_ball` of its centre; card 1
--- measured it following the nose's swing after a roll-out). A missing turn
--- rate or ball is not "at rest". A missing or non-finite sideslip keeps the
--- last offset for `beta_hold_s`, then fades it to zero (the nose's heading)
--- at `beta_fade_deg_s`; a good reading joins again at that rate. Writes
--- `nx`; nil without a heading.
+-- rest is the function of speed plus the trim (1.18 (3), D8-1, D8-2); the
+-- function holds its last value while the speed is missing. The trim follows
+-- only at rest and with a good speed: the heading reference at rest, the
+-- wings level, and the nose at rest too (1.15 (4), D5-3: its own turn rate
+-- under the settle rate and the ball within `beta_rest_ball` of its centre;
+-- card 1 measured it following the nose's swing after a roll-out). A missing
+-- turn rate or ball is not "at rest". A missing or non-finite sideslip keeps
+-- the last offset for `beta_hold_s`, then fades it to zero (the nose's
+-- heading) at `beta_fade_deg_s`; a good reading joins again at that rate.
+-- Writes `nx`; nil without a heading.
 local function step_steered(nx, inp, dt, limits, profile)
     local cfg = profile.one_law
     if inp.psi == nil then
         return nil
     end
-    local fade = cfg.beta_fade_deg_s * dt
-    if inp.beta ~= nil then
-        local beta = clamp(inp.beta, -cfg.beta_max_deg, cfg.beta_max_deg)
-        local nose_at_rest = inp.psi_dot ~= nil and math.abs(inp.psi_dot) < profile.turn_settle_deg_s
-            and inp.ball ~= nil and math.abs(inp.ball - profile.ball_centre) < cfg.beta_rest_ball
-        if nose_at_rest and math.abs(nx.ref_hdg.v) < profile.turn_settle_deg_s and inp.phi ~= nil
-            and math.abs(inp.phi) < limits.takeover_level_bank_deg
-        then
-            local k = math.min(1.0, dt / cfg.beta_rest_tau_s)
-            nx.beta_rest = nx.beta_rest + (beta - nx.beta_rest) * k
+    local fn = M.beta_rest_fn(inp.ias_kmh, cfg)
+    if fn ~= nil then
+        if not nx.beta_fn_ok then
+            -- The first good speed after a take without one: the trim takes
+            -- the function's arrival, so the sum does not step.
+            nx.beta_trim = nx.beta_trim - (fn - nx.beta_fn)
+            nx.beta_fn_ok = true
         end
+        nx.beta_fn = fn
+    end
+    local beta = nil
+    if inp.beta ~= nil then
+        beta = clamp(inp.beta, -cfg.beta_max_deg, cfg.beta_max_deg)
+    end
+    if beta ~= nil and fn ~= nil and M.beta_at_rest(inp, profile, limits)
+        and math.abs(nx.ref_hdg.v) < profile.turn_settle_deg_s
+    then
+        local k = math.min(1.0, dt / cfg.beta_rest_tau_s)
+        nx.beta_trim = nx.beta_trim + (beta - nx.beta_fn - nx.beta_trim) * k
+    end
+    nx.beta_rest = nx.beta_fn + nx.beta_trim
+    local fade = cfg.beta_fade_deg_s * dt
+    if beta ~= nil then
         local target = beta - nx.beta_rest
         if nx.beta_rejoin then
             nx.beta_off = approach(nx.beta_off, target, fade)
@@ -1564,7 +1627,9 @@ end
 -- height reference's value (m, in its frame) and rate (m/s), and the speed
 -- and height clocks' `wait`; the turn's pedal (law domain, + right) and the
 -- bank's lead (deg/s) (1.15 (4), D5-7); how far the height plan is in front
--- of the aircraft (m) and the lift row's factor less 1 (1.16 (4), D6-5).
+-- of the aircraft (m) and the lift row's factor less 1 (1.16 (4), D6-5); the
+-- expected lag taken off the speed correction (m/s, 1.17 (3), D7-4); the
+-- sideslip at rest's trim (deg, 1.18 (3), D8-4; `ol_beta_rest` is the sum).
 function M.trace_fields(state)
     local function n(v)
         return finite(v) and string.format("%.4f", v) or "nil"
@@ -1584,7 +1649,8 @@ function M.trace_fields(state)
         .. "ol_exp_s=%s ol_exp_ov=%s ol_f=%s ol_dd=%s ol_xc=%s ol_hb_yaw=%s ol_hb=%s "
         .. "ol_ref_hdg=%s ol_ref_hdg_v=%s ol_psi_s=%s ol_wait=%s ol_beta_rest=%s "
         .. "ol_ref_spd=%s ol_ref_h=%s ol_ref_h_v=%s ol_wait_spd=%s ol_wait_h=%s "
-        .. "ol_turn_ped=%s ol_phi_lead=%s ol_gap_h=%s ol_lift_ahead=%s ol_spd_trail=%s",
+        .. "ol_turn_ped=%s ol_phi_lead=%s ol_gap_h=%s ol_lift_ahead=%s ol_spd_trail=%s "
+        .. "ol_beta_trim=%s",
         n(state.left), n(state.left_p), n(state.left_r), n(state.pace),
         tostring(state.lim_reason), n(state.up_rate),
         n(lines.left), n(lines.rpm), n(lines.stall),
@@ -1598,7 +1664,7 @@ function M.trace_fields(state)
         n(r_hdg.x), n(r_hdg.v), n(state.dbg_psi_s), n(state.dbg_wait), n(state.beta_rest),
         n(r_spd.x), n(r_h.x), n(r_h.v), n(state.dbg_wait_spd), n(state.dbg_wait_h),
         n(state.turn_ped), n(state.dbg_phi_lead), n(state.dbg_gap_h), n(state.dbg_lift_ahead),
-        n(state.dbg_spd_trail))
+        n(state.dbg_spd_trail), n(state.beta_trim))
 end
 
 return M

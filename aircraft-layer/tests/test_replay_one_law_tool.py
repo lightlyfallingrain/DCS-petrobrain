@@ -578,3 +578,82 @@ print(string.format("%.3f", last))
     )
     assert found is not None, line
     assert "height clock lowest 0.60" in line
+
+
+# Amendment 8 (plan 1.18 (3), D8-4): the nose against the heading reference per speed change and
+# per roll-out, and the trim per hold.
+
+
+def _turn_rows(nose_off: float, *, trim: float | None = None) -> list[tool.Record]:
+    """10 s level at heading 100, a 90 deg turn over 18 s with 20 deg of bank, then 40 s with
+    the reference at rest on 190 and the nose `nose_off` deg past it for the first 10 s (back to
+    0 over the next 5 s); 10 Hz. A speed goal change at 5 s, 150 to 250 km/h."""
+    rows: list[tool.Record] = []
+    for i in range(680):
+        t = i * 0.1
+        if t < 10.0:
+            ref, ref_v, bank, off = 100.0, 0.0, 0.0, 0.0
+        elif t < 28.0:
+            ref, ref_v, bank, off = 100.0 + 5.0 * (t - 10.0), 5.0, 20.0, 0.0
+        else:
+            ref, ref_v, bank = 190.0, 0.0, 0.0
+            off = (
+                nose_off if t < 38.0 else max(0.0, nose_off * (1.0 - (t - 38.0) / 5.0))
+            )
+        row: tool.Record = {
+            "t": t,
+            "psi": (ref + off) % 360.0,
+            "ol_ref_hdg": ref % 360.0,
+            "ol_ref_hdg_v": ref_v,
+            "bank": bank,
+            "speed_goal": 150.0 / 3.6 if t < 5.0 else 250.0 / 3.6,
+            "ias": min(250.0, 150.0 + 4.0 * max(0.0, t - 5.0)),
+            "pitch": -2.0,
+            "a_f": 0.0 if t >= 31.0 else 1.0,
+            "v_u": 0.0,
+        }
+        if trim is not None:
+            row["ol_beta_trim"] = trim
+        rows.append(row)
+    return rows
+
+
+def test_the_nose_against_the_heading_reference_after_a_roll_out() -> None:
+    """1.18 (3), D8-4: per roll-out the nose's largest distance from the heading reference while
+    the reference is at rest and the bank under 5 deg (not during the turn, where the bank is
+    20 deg), and how long it is more than 1 deg off (card 6 row 1 as flown read 9.27 deg); the
+    speed change carries the same reading; a trace without the reference gives none."""
+    rows = _turn_rows(8.5)
+    assert tool.roll_outs(rows) == [(280, 680)]
+    nose = tool.nose_off_reference(rows[280:])
+    assert nose is not None
+    assert nose[0] == pytest.approx(8.5)
+    # Off from 28.0 s until 1 deg is left at 38 + 5 x (7.5 / 8.5) = 42.41 s, counted per row.
+    assert nose[1] == pytest.approx(14.5, abs=0.11)
+    lines = tool.rest_report(rows)
+    assert lines[0].startswith(
+        "roll-out at t 28.0 s; nose off the heading reference at most"
+    )
+    assert "8.50 deg, off by more than 1 deg for 14.5 s" in lines[0]
+    (speed,) = [line for line in tool.change_report(rows) if line.startswith("speed")]
+    assert "nose off the heading reference at most 8.50 deg" in speed
+    assert tool.nose_off_reference([{"t": 0.0, "psi": 10.0, "bank": 0.0}]) is None
+    assert tool.roll_outs([{"t": 0.0, "psi": 10.0}]) == []
+
+
+def test_the_trim_is_read_per_hold() -> None:
+    """1.18 (2), (3): a hold is the reference at rest, the bank level, forward acceleration under
+    0.15 m/s^2 and vertical speed under 1 m/s for 25 s or more, its first 10 s dropped; per hold
+    the trim's mean and range. A trace flown before amendment 8 (no `ol_beta_trim`) gives no hold
+    line, and nor does a steady stretch shorter than 25 s."""
+    rows = _turn_rows(0.0, trim=-0.4)
+    assert tool.holds(rows) == [(410, 680)]
+    lines = tool.rest_report(rows)
+    assert (
+        lines[-1]
+        == "hold at t 41.0 s, 27 s at 250 km/h: trim -0.40 deg (-0.40 to -0.40)"
+    )
+    assert not any(
+        line.startswith("hold") for line in tool.rest_report(_turn_rows(0.0))
+    )
+    assert tool.holds(rows[:500]) == []

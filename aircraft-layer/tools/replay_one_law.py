@@ -24,6 +24,9 @@ JSON lines (`trace.jsonl`; rows with `"kind": "trace"` or no `kind` at all):
   `speed_goal`, how far past the goal and back through it; for a height change the lift row's
   delivery, achieved over asked upward acceleration and how late (`ol_a_u`, D5-5); for a speed
   change the lowest nose, its early nod (1.17 (2)) and its reversals by more than 2 deg;
+- **the nose against the heading reference** (plan 1.18 (3), D8-4): per speed change and per
+  roll-out, its largest distance while the reference is at rest and the bank under 5 deg, and how
+  long it is more than 1 deg off; per hold, the sideslip at rest's trim (`ol_beta_trim`);
 - **movements by size** (`--movements`): each control's movements in the run definition of the
   architect's `stickpace.py`, to read beside the pilot's table in plan section 1.12;
 - **the one law, one step ahead** (`--law`): `flight_law_one.update` stepped over every logged
@@ -874,6 +877,165 @@ _LIFT_FIT_AFTER_S = 10.0
 _INSIDE_M = 2.0
 _RATE_SPAN_S = 0.25
 _CLOCK_SLOWED = 0.999
+#: Amendment 8 (plan 1.18 (3), D8-4): the nose is read against the heading reference while the
+#: reference is at rest (under D5-3's settle rate, `turn_settle_deg_s` 0.3 deg/s) and the bank
+#: under `takeover_level_bank_deg` (5 deg); off by more than `_NOSE_OFF_DEG` counts as off. A
+#: roll-out ends a stretch of the reference moving that turned it by at least `_ROLL_OUT_MIN_DEG`.
+#: A hold is the fit's of 1.18 (2): reference at rest, bank under 5 deg, forward acceleration
+#: under 0.15 m/s^2 and vertical speed under 1 m/s for `_HOLD_MIN_S` or more, its first
+#: `_HOLD_DROP_S` dropped.
+_REF_AT_REST_DEG_S = 0.3
+_LEVEL_BANK_DEG = 5.0
+_NOSE_OFF_DEG = 1.0
+_ROLL_OUT_MIN_DEG = 1.0
+_HOLD_ACCEL_MPS2 = 0.15
+_HOLD_VS_MPS = 1.0
+_HOLD_MIN_S = 25.0
+_HOLD_DROP_S = 10.0
+
+
+def _wrap180(deg: float) -> float:
+    return (deg + 180.0) % 360.0 - 180.0
+
+
+def _settled(record: Record) -> tuple[float, float] | None:
+    """(t, the nose less the heading reference, deg) for a row with the reference at rest and
+    the bank level; None otherwise, or with a value missing."""
+    t, psi, ref = num(record, "t"), num(record, "psi"), num(record, "ol_ref_hdg")
+    ref_v, bank = num(record, "ol_ref_hdg_v"), num(record, "bank")
+    if t is None or psi is None or ref is None or ref_v is None or bank is None:
+        return None
+    if abs(ref_v) >= _REF_AT_REST_DEG_S or abs(bank) >= _LEVEL_BANK_DEG:
+        return None
+    return t, _wrap180(psi - ref)
+
+
+def nose_off_reference(rows: Sequence[Record]) -> tuple[float, float] | None:
+    """The nose against the heading reference over `rows` (plan 1.18 (3), D8-4): its largest
+    distance (deg) while the reference is at rest and the bank level, and how long (s) it is
+    off by more than `_NOSE_OFF_DEG` then, each row counted to the next. None when no row
+    qualifies (no reference in the trace, or never at rest)."""
+    worst: float | None = None
+    off_s = 0.0
+    for k, row in enumerate(rows):
+        settled = _settled(row)
+        if settled is None:
+            continue
+        t, e = settled
+        worst = abs(e) if worst is None else max(worst, abs(e))
+        t_next = num(rows[k + 1], "t") if k + 1 < len(rows) else None
+        if abs(e) > _NOSE_OFF_DEG and t_next is not None and t_next > t:
+            off_s += t_next - t
+    return None if worst is None else (worst, off_s)
+
+
+def _nose_text(rows: Sequence[Record]) -> str:
+    nose = nose_off_reference(rows)
+    if nose is None:
+        return ""
+    return (
+        f"; nose off the heading reference at most {nose[0]:.2f} deg,"
+        f" off by more than {_NOSE_OFF_DEG:.0f} deg for {nose[1]:.1f} s"
+    )
+
+
+def roll_outs(session: Sequence[Record]) -> list[tuple[int, int]]:
+    """`(start, end)` for each roll-out: from the row where the heading reference comes to rest
+    after turning by `_ROLL_OUT_MIN_DEG` or more, to the row where it moves again or
+    `_CHANGE_WINDOW_S` later."""
+    out: list[tuple[int, int]] = []
+    moving_from: float | None = None
+    i = 0
+    while i < len(session):
+        ref, ref_v = num(session[i], "ol_ref_hdg"), num(session[i], "ol_ref_hdg_v")
+        if ref is None or ref_v is None:
+            i += 1
+            continue
+        if abs(ref_v) >= _REF_AT_REST_DEG_S:
+            if moving_from is None:
+                moving_from = ref
+            i += 1
+            continue
+        if (
+            moving_from is not None
+            and abs(_wrap180(ref - moving_from)) >= _ROLL_OUT_MIN_DEG
+        ):
+            t0 = num(session[i], "t")
+            end = i + 1
+            while end < len(session):
+                t, v = num(session[end], "t"), num(session[end], "ol_ref_hdg_v")
+                if v is not None and abs(v) >= _REF_AT_REST_DEG_S:
+                    break
+                if t is not None and t0 is not None and t - t0 > _CHANGE_WINDOW_S:
+                    break
+                end += 1
+            out.append((i, end))
+        moving_from = None
+        i += 1
+    return out
+
+
+def holds(session: Sequence[Record]) -> list[tuple[int, int]]:
+    """`(start, end)` of each hold (plan 1.18 (2)'s rule, `_HOLD_*`), the first `_HOLD_DROP_S`
+    already dropped from `start`."""
+    out: list[tuple[int, int]] = []
+
+    def steady(record: Record) -> bool:
+        a_f, v_u = num(record, "a_f"), num(record, "v_u")
+        return (
+            _settled(record) is not None
+            and a_f is not None
+            and abs(a_f) < _HOLD_ACCEL_MPS2
+            and v_u is not None
+            and abs(v_u) < _HOLD_VS_MPS
+        )
+
+    i = 0
+    while i < len(session):
+        if not steady(session[i]):
+            i += 1
+            continue
+        j = i
+        while j < len(session) and steady(session[j]):
+            j += 1
+        t0, t1 = num(session[i], "t"), num(session[j - 1], "t")
+        if t0 is not None and t1 is not None and t1 - t0 >= _HOLD_MIN_S:
+            k = i
+            while (
+                k < j
+                and (tk := num(session[k], "t")) is not None
+                and tk - t0 < _HOLD_DROP_S
+            ):
+                k += 1
+            out.append((k, j))
+        i = j
+    return out
+
+
+def rest_report(session: Sequence[Record]) -> list[str]:
+    """Amendment 8 (plan 1.18 (3), D8-4): per roll-out, the nose against the heading reference
+    (`nose_off_reference`); per hold, the sideslip at rest's trim `ol_beta_trim` (a trace flown
+    before amendment 8 has none, and its holds give no line)."""
+    lines: list[str] = []
+    for start, end in roll_outs(session):
+        text = _nose_text(session[start:end])
+        if text:
+            lines.append(
+                f"roll-out at t {_fmt(num(session[start], 't'), '.1f')} s{text}"
+            )
+    for start, end in holds(session):
+        rows = session[start:end]
+        trims = [b for r in rows if (b := num(r, "ol_beta_trim")) is not None]
+        speeds = [v for r in rows if (v := _ias_kmh(r)) is not None]
+        if not trims or not speeds:
+            continue
+        t0, t1 = num(rows[0], "t"), num(rows[-1], "t")
+        span = t1 - t0 if t0 is not None and t1 is not None else 0.0
+        lines.append(
+            f"hold at t {_fmt(t0, '.1f')} s, {span:.0f} s at {statistics.fmean(speeds):.0f} km/h:"
+            f" trim {statistics.fmean(trims):+.2f} deg ({min(trims):+.2f} to {max(trims):+.2f})"
+        )
+    return lines
 
 
 def _goal_changes(
@@ -1140,8 +1302,8 @@ def change_report(session: Sequence[Record]) -> list[str]:
     the lowest height clock and, where it slowed, the time the plan's own generator needs with
     its top rate set to the largest vertical speed held (U81: at most 3 s more). A speed change
     gives the lowest nose (U80, 1.15 (7): not below -10 deg), the early nod (1.17 (2), D7-4:
-    how far the nose comes back from its first turning point, and when) and the nose's
-    reversals by more than 2 deg."""
+    how far the nose comes back from its first turning point, and when), the nose's reversals
+    by more than 2 deg and (1.18 (3), D8-4) the nose against the heading reference."""
     lines: list[str] = []
     owed: list[tuple[int, float, float, float, float | None]] = []
     for start, end, old, new in _goal_changes(
@@ -1278,6 +1440,7 @@ def change_report(session: Sequence[Record]) -> list[str]:
             f" {(new - old) * 3.6:+.0f} km/h; past {past:.2f} km/h, back through {back:.2f} km/h;"
             f" lowest nose {min(noses):+.1f} deg{nod_text};"
             f" nose reversals over {_NOSE_REVERSAL_DEG:.0f} deg: {_nose_reversals(noses)}"
+            f"{_nose_text(window)}"
         )
     return lines
 
@@ -1317,6 +1480,7 @@ def report(
             )
         lines.extend(reference_report(session))
         lines.extend(change_report(session))
+        lines.extend(rest_report(session))
         if with_movements:
             for label, name in (
                 ("ck_p", "stick"),
