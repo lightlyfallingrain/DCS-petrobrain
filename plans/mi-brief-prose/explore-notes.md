@@ -223,7 +223,17 @@ Not built now; the plan must keep it possible: the page renders from structured 
 text), nav-table numbers are computed from waypoints rather than stored, and an edited value has a
 place to live that is distinct from what was read from the file.
 
-## Open (asked 2026-12-07)
+## ETA column (user, 2026-12-08)
+
+*"ETA column, keep it. It can be usefull especially when player editing is built."* Kept even when
+the author's route times are leftovers (here WP1 ETA = takeoff time).
+
+## Explore closed (2026-12-08)
+
+User approved: merge `fix/briefing-give-up-timer` first, then this as its own milestone through
+goal-aligner → architect (diagrams for review) → plan-aligner.
+
+## Open (asked 2026-12-07) — all answered above
 
 - What makes a friendly flight relevant to the pilot — the geometry above, or something else?
 - What DCS's "known threats" list shows for this mission, to pin which file groups it comes from.
