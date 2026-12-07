@@ -87,13 +87,14 @@ class MissionPhase:
 
 @dataclass(frozen=True, slots=True)
 class ImportantLocation:
-    """A named `Group`/`TriggerZone` whose `world_ref.name_matches` is
-    non-empty (see `build.py`). `relevance` (the concept doc's
+    """A named `TriggerZone` whose `world_ref.name_matches` is non-empty
+    (see `build.py`). Never a unit group: units are mission data, not
+    world data (user, 2026-12-07). `relevance` (the concept doc's
     `"objective"`/`"masking terrain"` field) is deliberately not modeled
     here yet -- that's a tactical judgment, MI-4's job, not MI-3's."""
 
     id: str
-    kind: str  # "unit_group" | "trigger_zone"
+    kind: str  # "trigger_zone"
     world_ref: WorldRef
 
 

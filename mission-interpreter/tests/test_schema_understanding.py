@@ -200,8 +200,9 @@ def test_two_player_units_resolves_ownship_and_route_to_unknown() -> None:
 def test_important_locations_only_from_named_matches_not_route_waypoints(
     tmp_path: Path,
 ) -> None:
-    """`important_locations` must come from `EnrichedGroup`/
-    `EnrichedTriggerZone` whose `world_ref.name_matches` is non-empty, never
+    """`important_locations` must come from `EnrichedTriggerZone`s whose
+    `world_ref.name_matches` is non-empty -- never a unit group (units are
+    mission data, not world data, user 2026-12-07), and never
     from route waypoints (the pipeline has no per-waypoint name resolution
     at all -- see the plan's scope-narrowing note)."""
     enriched = _happy_path_enriched(tmp_path)
@@ -209,7 +210,7 @@ def test_important_locations_only_from_named_matches_not_route_waypoints(
     understanding = build_mission_understanding(enriched)
 
     for location in understanding.important_locations:
-        assert location.value.kind in ("unit_group", "trigger_zone")
+        assert location.value.kind == "trigger_zone"
     # The 2 named trigger zones (groups are not name-searched since
     # 2026-12-07) -- no waypoint-derived entries snuck in.
     assert len(understanding.important_locations) == 2
