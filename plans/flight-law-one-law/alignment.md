@@ -1247,3 +1247,98 @@ then routine) is untouched, consistent with every prior whole-plan check on this
 - Carried, unanswered: Stage 4's card flying a height change near the 50 m floor; U84's "slower climb" staying a
   card-3-only answer; a one-line confirmation that the function (D8-1/D8-2) is accepted in place of U86's own
   per-speed-table alternative.
+
+## Plan check, amendment 9 (2026-12-07)
+
+**Verdict:** CONCERNS.
+
+Checked amendment 9 (1.19 (1)–(6), D9-1 to D9-7, Diagram 11, U88–U93) against `plan.md` at `dbe35d15`, the goal
+check's OL1–OL22, and root `CLAUDE.md`'s "Sane values, always". Design only; no law code is changed by this pass.
+U87 (carried open from the amendment-8 check) was answered 2026-12-06 before this amendment (*"U87 - A"*) and
+Stage 4's card now flies the height-change-near-the-floor item the last two whole-plan checks carried as open
+(card 8 row 2) — both close cleanly, so this check is free to focus on amendment 9's own content.
+
+| expectation | stage | status |
+|---|---|---|
+| OL14 / U89 (floor's need looks ahead, protective, capped, rate-limited) | D9-5 | met — `need_ahead` is zero while already clear ("a need is real or it is zero"), capped at `protective_accel_cap_mps2` (5 m/s²), delivered at the collective's existing 0.4 /s and through the unchanged rotor/engine RPM lines (rank 1 untouched). "Routine and protective never share a formula" is stated once and checked: D9-2–D9-4 (routine) and D9-5 (protective) meet only at `max(a_u*, a_lo)` |
+| OL13 (limits are numbers, not switching behaviours) / D9-3 (10 % rule on the line) | D9-3 | met — hold/follow is a plain two-state mode changing only a goal, never a control; the plan states the frame-change bumplessness today's helper needed is no longer needed, since both modes fly sea-level height |
+| OL12 (held values, floor) / U89 | D9-4, D9-5 | met, disclosed — the Risk list names the two edges (47.5 m present floor, 45 m floor line ahead) as the user's own two numbers, not a planning gap |
+| OL19 (predictable; "a need must be real") | D9-2, D9-5 | met — both are pure functions of present readings; nothing is stored beyond the existing law state, and the toy's non-finite handling (test (ax)) returns "missing," never a stand-in |
+| U93 (ground he cannot out-climb: fly what he has, say nothing new) | not built, by design | met by absence — OL18 ("nothing new to hear") is respected; the Risk list names it and the card says where the pilot takes over |
+| U92 (2 km look-ahead for the mountain legs) | D9-5's `ground_need_lag_s` path; card 8 row 10/11 | met |
+| **U90 / U91, as answered (ground steeper than his climb: speed goal flown may come down as far as 140 km/h, never below it, the same rule for set height and floor; already under 140 is not slowed further)** | D9-6 | **contradicted** — the only place "140 km/h" appears in the whole file is the one-paragraph decision note (lines 823–830). D9-6's actual formula (1.19 (3)), the "New values"/existing-constants list, the bench table's own column headers ("capped 50"), Diagram 11 (both the flowchart edge label and "What you will notice"), the Risks list for this amendment, the Co-moving Fields row for `speed_goal_flown_mps`, test (bb)'s assertion ("speed never under 100 km/h"), and card 8's own go criteria (row 10: "down by 50 km/h at most"; row 11: "never under 100 km/h") all still state the superseded `speed_give_max_delta_kmh` (50) / `speed_give_floor_kmh` (100) figures as what is built and tested. The note that the build uses 140 is not the same document as the one the Implementer would read for the formula, the tests, or the card's pass/fail numbers |
+| OL1 / "sane values, always" (a bound's number is named and current) | D9-6 | **concerns** — the 140 km/h bound is itself well-sourced (the user's own measured best-climb speed) and is a tighter, simpler rule than the two it replaces, but a bound that is right in one place and stale in six others is not yet a bound the Implementer can build from without re-deriving the user's answer themselves |
+
+### Findings
+
+1. **U90/U91's answer is not backpropagated into the design it changes.** Lens: world truth.
+   - Assumption to check (per the retro this role carries in memory): an answered `U<n>` that changes a number
+     reaches every place that number governs behaviour or is tested.
+   - In the sim: card 8 is about to fly real 15–31 % mountain grades off Polis (rows 7, 8, 10, 11) specifically
+     to exercise D9-6. If Stage 4 is built from 1.19 (3)'s literal formula, the speed-for-ground mechanism keeps
+     its old two-part shape (delta-capped 50 km/h for the routine line, an absolute 100 km/h floor for the
+     protective line) instead of the single 140 km/h floor the user asked for on both. Test (bb) and card 8 row
+     11 would then both *pass* a speed reading between 100 and 140 km/h — exactly the band the user said must
+     never be flown.
+   - The pilot would see: on the mountain leg (row 11, hand on the controls), the aircraft slowing further than
+     the user just said was ever acceptable, with the written test unable to catch it because it still checks
+     against the old number.
+   - Grounded in: the user's own words ("the 50 km/h and 100 km/h numbers are superseded"), present in the plan
+     one paragraph above every place that still uses them.
+   - Suggests: before Stage 4's build starts, rewrite D9-6 (1.19 (3)) as the single 140 km/h floor, and carry
+     the number into the bench table headers, Diagram 11 (both the flowchart label and "What you will notice"),
+     the Risks entry, test (bb), and card 8's rows 10 and 11. This is a mechanical pass, not a design change —
+     the design decision is already made and is exactly what the note at lines 827–830 says to build.
+
+### Questions for the user
+
+None — U90/U91 are already answered; the finding above is a plan-document gap, not an open decision. Fix it and
+proceed.
+
+## Whole-plan check — 2026-12-07 (card 8 follows)
+
+**Verdict:** CONCERNS, carried from the per-amendment check above. Triggered by the stated
+two-or-more-amendments-since-the-last-whole-plan-check rule (amendments 8 and 9 have landed since the
+2026-12-06 amendment-8 whole-plan check) and by AGENTS.md's "before each flight card" rule (1.19 (6) names
+card 8 next, and it is this plan's first card over real, varied terrain rather than the sea or flat ground).
+
+**User decisions and mechanisms, in order, carried from the prior whole-plan checks plus amendment 9's own:**
+U62–U87 (all closed) through amendment 8's D8-1–D8-4; and amendment 9's D9-1 (ahead = along the track, using
+the law's own sideslip), D9-2 (the ground line), D9-3 (10 % rule on the line), D9-4 (height plan flies
+sea-level height toward the line), D9-5 (floor's need looks ahead), D9-6 (the speed the ground allows,
+**U90/U91 changed**), D9-7 (a plan whose rate points away from its goal does not wait).
+
+| amendment | earlier decision/mechanism it touches | meaning changed in flight? | finding |
+|---|---|---|---|
+| 9, D9-5 (floor's need looks ahead) | the existing floor need (`M.floor_need`, `a_lo = M.floor_bound(...)`); `protective_accel_cap_mps2`; the collective's rank-1 rate limit and rotor/engine RPM lines | no — checked against the formula, not the plan's framing: `need_ahead` enters exactly where today's floor need enters (`max(a_u*, a_lo)`), is capped the same way, and is paced and RPM-bound the same way. What changed is only *when* a real need is computed (ahead of the point, not only at it) | none — this is the plan's own stated "routine and protective never share a formula" line, checked directly: D9-5 reads the grid and his real height only, never a goal or the plan |
+| 9, D9-2–D9-4 (the ground line; the height plan flies sea-level height) | the height S-curve (1.2/1.3); D6-2's clock; D6-3's lift look-ahead; the existing frame re-expression (used until now only by barometric goals) | no to the generator or the clocks (D9-4 states this is "the existing row... not changed"); yes to which frame the plan closes on (sea-level, not AGL, whenever a ground line exists) — a real but disclosed change, with its own Risk entry and test (bd) | none — the commanded frame (`height_goal_frame`, `height_meas`) is kept separate from the plan's working frame by name, so the held-height slack and `in_band_altitude` read what the pilot asked for either way |
+| 9, D9-6 (the speed the ground allows) **as answered (U90/U91)** | U80's forward-speed cap (0.8 m/s², still read unchanged); U66 (speed under 100 km/h flown as 100 silently — 140 km/h sits above it, no overlap); the 2026-11-28 "typically not exceed 50 km/h" figure (explicitly superseded by this same amendment) | yes, and only partly carried into the document — the mechanism itself (a bound on the speed goal, at the existing 0.8 m/s², "a goal is not terrain") is unchanged in kind, but the number governing it changed from two figures (50/100) to one (140), and six places that state the old figures were not updated (Finding 1 above) | **the backpropagation gap is itself the whole-plan-check finding**: an amendment that changes a number mid-document, the same day, is exactly the shape the retro's `grep -l 'deferred'` check was built to catch, except here the gap has no `deferred` tag to find — it is a plain stale repetition, caught only by reading the design math, the Risks, the tests and the card rows against the decision note rather than trusting any one of them |
+| 9, D9-7 (a plan whose rate points away from its goal does not wait) | D6-2's clock (unchanged in every other case); OL12 ("a sustained offset fails") | yes, in the direction the goal check wants, and self-disclosed: "the same shape as 1.16's finding, one level further" — the only new case is a plan stopped while the floor's need holds the aircraft above a rising goal, which test (bc) pins against every existing height case so it cannot move a result that already passed | none |
+
+### Checking "ground avoidance", "control left" and the floor against their own names (again, after amendment 9)
+
+- **`a_need` / `a_lo` (ground avoidance, floor).** Now fed by `need_ahead` as well as the present-sink need, but
+  the input is still only real terrain and real height — never a routine goal, never the plan's own rate. Capped
+  at `protective_accel_cap_mps2` and rate-limited by the collective's existing lines. This is the opposite of
+  the BL-16 shape (an uncapped branch fed by a routine quantity): the branch stays capped and its input stays
+  real ground.
+- **`left_i` (control left).** Untouched by amendment 9; grepped, no reference in 1.19.
+- **The ground line / speed-the-ground-allows (the new routine mechanism).** Reads only the track and his real
+  height/speed; changes only a goal (height) or a bound on a goal (speed), never a control output directly. The
+  routine/protective separation is stated once in the plan and holds on inspection (D9-5's note above).
+
+### Sane values, always
+
+Checked against root `CLAUDE.md`. Every new quantity is capped and sourced: `need_ahead` at
+`protective_accel_cap_mps2`, `ground_rise_share`/`ground_rate_ahead_s`/`ground_need_lag_s` as first cuts with
+stated ranges and off-values, and D9-6's bound is a real, named number (140 km/h, the user's own measured
+best-climb speed) — the rank order (aircraft limits, then protective need, then routine) is preserved throughout
+D9-1–D9-7. The one place this check does not pass cleanly is the "named" half of "each bound names where its
+number comes from": D9-6's number is named correctly in one paragraph of the plan and left as two different,
+superseded numbers everywhere else the plan states what will be built or tested. A bound that is sourced but
+inconsistently stated is not yet a bound the Implementer can build from reliably.
+
+### Questions for the user
+
+None — this is a plan-document fix, not a decision. Carried, unanswered from before: U84's "slower climb" staying
+a card-3-only answer rather than a standing substitute for the user's own speed-bleed technique.
