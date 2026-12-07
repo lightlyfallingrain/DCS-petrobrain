@@ -1450,11 +1450,18 @@ M.PROFILES["Mi-24P"] = {
         -- 275 km/h measured in Stage 0), held at the ends.
         rho_s_table = { { 50.0, 0.09 }, { 100.0, 0.10 }, { 150.0, 0.16 },
             { 200.0, 0.22 }, { 250.0, 0.29 }, { 275.0, 0.37 } },
-        -- Right pedal per 1.0 of raise, by km/h. 150 km/h and below the
-        -- pilot's own ratios; 200 and 250 km/h fitted on card 1, 2026-12-05
-        -- (1.15 (4), D5-4: 0.40 and 0.50, were 0.24 and 0.23; the steady
-        -- turns gave 0.36 and 0.59). At 250 it equals `expect_share`.
-        rho_d_table = { { 50.0, 0.37 }, { 100.0, 0.21 }, { 150.0, 0.28 },
+        -- Right pedal per 1.0 of raise, by km/h, with the pedals on the
+        -- sideslip (`slip_pedals` 1). 50 and 100 km/h the pilot's own ratios
+        -- (Stage 7); 150 to 250 km/h 0.45 (1.20 (3), D10-4): measured at rest
+        -- on card 8, 2026-12-07, 0.46, 0.47 and 0.43, one value within their
+        -- scatter. Inside `expect_share` 0.5. Range 0.25 to 0.5.
+        rho_d_table = { { 50.0, 0.37 }, { 100.0, 0.21 }, { 150.0, 0.45 },
+            { 200.0, 0.45 }, { 250.0, 0.45 } },
+        -- The same with `slip_pedals` 0, the law before amendment 10: 200
+        -- and 250 km/h fitted on card 1, 2026-12-05 (1.15 (4), D5-4: 0.40
+        -- and 0.50, were 0.24 and 0.23; the steady turns gave 0.36 and
+        -- 0.59); 150 km/h the pilot's 0.28. At 250 it equals `expect_share`.
+        rho_d_table_ball = { { 50.0, 0.37 }, { 100.0, 0.21 }, { 150.0, 0.28 },
             { 200.0, 0.40 }, { 250.0, 0.50 } },
         -- Scale on that expected pedal (1.14 (3), D4-3; found in flight:
         -- 1.13 measured the torque over the pedal's effect at 0.29 to 0.39
@@ -1466,6 +1473,34 @@ M.PROFILES["Mi-24P"] = {
         -- change here leaves today's law alone (1.14 (3), D4-3; found in
         -- flight).
         k_ball_pedal = 0.3,
+        -- The pedals close on the sideslip off rest, in degrees (1.20 (3),
+        -- D10-4, D10-5, D10-7; U96 (a), the nose holds its heading). The
+        -- switch: 1 on; 0 the yaw of the law before amendment 10, bit for
+        -- bit (`rho_d_table_ball`, the pedals toward a centred ball, D5-3's
+        -- gate as it was), so card 9 rows 1 and 2 fly "as built, then
+        -- amended" with one in-flight key.
+        slip_pedals = 1,
+        -- Right pedal /s per deg of sideslip off rest: what `k_ball_pedal`
+        -- is at 250 km/h (0.3 x 0.039 of ball per deg, measured), now the
+        -- same at every speed. And right pedal per deg as a position, its
+        -- change the movement (first cut; bench `yaw_collective.py`: 0.008
+        -- to 0.03 all within 2.5 deg of nose movement). Both found in flight
+        -- as yaw's numbers always were (D4-3). Ranges 0 to 0.03; both 0 is
+        -- the ball loop as built. The sideslip off rest enters bounded to
+        -- `beta_max_deg`, so the position is at most 0.30 of pedal and the
+        -- rate at most 0.24 /s, inside the pedals' own 0.8 /s.
+        k_slip_pedal = 0.012,
+        k_slip_pedal_p = 0.015,
+        -- The ball teaches the sideslip at rest in level flight only
+        -- (D10-7): the height plan's rate and the vertical speed both under
+        -- this, m/s (first cut, range 0.5 to 3), and the collective within
+        -- `beta_rest_c_still` of its lagged value (the plan's 0.01; first
+        -- cut, range 0.005 to 0.05). With `slip_pedals` 0 neither is read.
+        -- The plan's third condition (live readings) is D10-6, parked
+        -- (U94, 2026-12-07: "this is probably a Windows thing that Player
+        -- needs to handle, not Petrovich").
+        beta_rest_vs_mps = 1.0,
+        beta_rest_c_still = 0.01,
         -- The pedal a turn needs (1.15 (4), D5-1): right pedal per deg/s of
         -- the turn rate the bank will give, by km/h. 200 and 250 measured on
         -- card 1, 2026-12-05 (0.044, 0.055: the fitted nose; the steady turns
@@ -1571,6 +1606,37 @@ M.PROFILES["Mi-24P"] = {
         -- `speed_give_floor_kmh` 100 and its 50 km/h delta. Range 100 to 280
         -- km/h; 280 (`limits.max_ias_kmh`) never slows.
         speed_give_floor_kmh = 100.0,
+
+        -- Ground that needs it is flown toward the performance end, a blend
+        -- by its own driver, not a mode (plan 1.20 (3), D10-0 to D10-3;
+        -- U97, 2026-12-07: "Terrain avoidance is allowed to use full
+        -- performance when needed. When safe, come back the the earlier
+        -- style."). The switch: 1 on; 0 the law of 1.19, bit for bit.
+        ground_perf = 1,
+        -- D10-1: the height plan's climb bound for ground is the climb the
+        -- ground ahead needs, at least `routine_climb_rate_mps`, bounded
+        -- by the collective's own lines and the height clock; this is NOT a
+        -- performance limit (U95, 2026-12-07: "I'd allow whatever climb the
+        -- aircraft can deliver"). It is a sane-values ceiling on a quotient
+        -- whose divisor can reach `terrain_tau_min_s` (a wall 1 s ahead asks
+        -- tens of m/s): 25 m/s is above the most both sources of climb could
+        -- give together, the collective at its top (10.1 to 10.6 m/s
+        -- measured, card 8b, 201 to 202 km/h steady, plan 1.20 (1)) plus
+        -- slowing at `perf_slow_accel_mps2` from 280 km/h (77.8 x 1.5 /
+        -- 9.81 = 11.9 m/s), 22.5 m/s; card 8b's
+        -- largest flown climb was 12.4 m/s. Range 15 to 30 m/s.
+        climb_sane_max_mps = 25.0,
+        -- D10-2: slowing for ground, m/s^2: (speed flown - speed goal flown)
+        -- / `ground_slow_time_s`, between `speed_accel_cap_mps2` (the
+        -- routine end) and this (the performance end), while D9-6 holds the
+        -- speed goal flown under the commanded one and under the speed
+        -- flown. First cut (U95: "other values ok as first values"): twice
+        -- the routine, about 9 deg of nose above level. Bench
+        -- (`ground_perf.py`): 1.2, 1.5, 2.5 all 48 m lowest. Range 0.8 to
+        -- 2.5. The time: first cut, 1000 m of look-ahead is 14 s at 250
+        -- km/h; bench 5, 10, 20 s all 48 m lowest. Range 5 to 20 s.
+        perf_slow_accel_mps2 = 1.5,
+        ground_slow_time_s = 10.0,
     },
 }
 

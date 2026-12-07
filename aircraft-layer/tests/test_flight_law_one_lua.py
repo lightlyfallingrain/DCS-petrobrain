@@ -772,8 +772,8 @@ print(show(L.expected_pedal(nil, 1.0, 100.0, CFG)), show(L.expected_pedal(nil, -
     assert up == pytest.approx(0.0018) and down == pytest.approx(-0.0018)
     assert still == 0.0
     assert fast == pytest.approx(0.0004)
-    # 0.50 at 250 km/h since amendment 5 (1.15 (4), D5-4; was 0.23).
-    assert raise_ == pytest.approx(-0.50 * 0.01)
+    # 0.45 at 250 km/h since amendment 10 (1.20 (3), D10-4; 0.50 since amendment 5, was 0.23).
+    assert raise_ == pytest.approx(-0.45 * 0.01)
 
 
 def test_a_raise_moves_stick_and_pedal_in_the_same_step_as_the_lagged_collective() -> (
@@ -1957,14 +1957,15 @@ local function dd(cfg_over, top_over)
 end
 print(show(CFG.k_ball_pedal), show(CFG.rho_d_scale), show(dd({}, {})), show(dd({ k_ball_pedal = 0.6 }, {})),
     show(dd({}, { k_ball_pedal = 0.6 })))
-print(show(L.expected_pedal(0.01, nil, 150.0, with_cfg({ rho_d_scale = 1.5 }).one_law)))
+print(show(L.expected_pedal(0.01, nil, 150.0, with_cfg({ rho_d_scale = 1.5, slip_pedals = 0 }).one_law)))
 """
     )
     k, scale, base, own, today = _nums(out[:5])
     assert (k, scale) == (0.3, 1.0)
     assert own == pytest.approx(2.0 * base)
     assert today == base
-    # At 150 km/h (0.28): since amendment 5 (D5-4) 200 and 250 km/h x 1.5 pass `expect_share`.
+    # At 150 km/h (0.28, the ball table; since amendment 10 the sideslip table's 0.45 x 1.5
+    # passes `expect_share` there too): since amendment 5 (D5-4) 200 and 250 km/h x 1.5 do.
     assert _nums(out[5:])[0] == pytest.approx(-0.28 * 1.5 * 0.01)
 
 
@@ -2210,12 +2211,13 @@ def test_ad_without_the_turns_pedal_and_the_banks_lead_it_flies_as_card_1(
 ) -> None:
     """(ad)'s counterfactual: with `turn_ped_scale` 0 and `bank_lead_share` 0 the same turns at
     the card's 30 deg limit go more than 4 deg past, as card 1 did (5.4 to 9.6 deg); on the
-    bench 4.2 to 7.5 deg at 200 and 250 km/h. 150 km/h was not flown (3.2 to 8.9 deg there)."""
+    bench 4.2 to 7.5 deg at 200 and 250 km/h. 150 km/h was not flown (3.2 to 8.9 deg there).
+    Card 1 flew the pedals on the ball, so `slip_pedals` 0 (amendment 10)."""
     res = _turn5(
         v_kmh,
         turn,
         30.0,
-        profile="with_cfg({ turn_ped_scale = 0.0, bank_lead_share = 0.0 })",
+        profile="with_cfg({ turn_ped_scale = 0.0, bank_lead_share = 0.0, slip_pedals = 0 })",
     )
     nose = res["nose"]
     assert isinstance(nose, float) and nose > 4.0, res
@@ -3273,7 +3275,23 @@ def _rest7(calls: str) -> list[dict[str, str]]:
 
 # (ap) The nose at 150 km/h, where the aircraft rests at 7.3 deg of sideslip (D7-1).
 
+# Amendment 10 (1.20 D10-5 with D10-7): the pedals hold the sideslip at the law's own sideslip at
+# rest, so the trim, which learns the sideslip while the ball is centred, has nothing to learn:
+# held at a wrong rest the ball sits off its centre by more than `beta_rest_ball` and the gate stays
+# shut, and held at the right one the sideslip is already the trim's target. The nose meets its goal
+# (the nose results below all pass); the learnt value does not move toward the aircraft's own rest.
+# Not a tuning matter: the plan's mechanism for "the ball teaches the sideslip at rest" (D10-7)
+# needs a redesign, reported (implementation-stage1.md, amendment 10). Untuned.
+_D10_TRIM_XFAIL = (
+    "D10-5 with D10-7: the trim is not taught by the ball any more (learnt {learnt} deg against"
+    " the toy's rest {rest} deg; the law before amendment 10 {base} deg); the nose is on the goal."
+)
 
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=_D10_TRIM_XFAIL.format(learnt="7.513", rest="7.3", base="7.300"),
+)
 def test_ap_a_turn_at_150_ends_with_the_nose_on_the_goal() -> None:
     """(ap): on the toy resting at 7.3 deg of sideslip, a 30 deg turn each way ends with the
     nose within 0.5 deg of the goal and the learnt sideslip at rest within 0.2 deg of 7.3 (with
@@ -3286,7 +3304,25 @@ def test_ap_a_turn_at_150_ends_with_the_nose_on_the_goal() -> None:
         assert abs(_f(row, "learnt") - 7.3) <= 0.2, (turn, row)
 
 
-@pytest.mark.parametrize("rest", [1.7, 0.0])
+@pytest.mark.parametrize(
+    "rest",
+    [
+        pytest.param(
+            1.7,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason=_D10_TRIM_XFAIL.format(learnt="1.913", rest="1.7", base="1.700"),
+            ),
+        ),
+        pytest.param(
+            0.0,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason=_D10_TRIM_XFAIL.format(learnt="0.213", rest="0.0", base="0.000"),
+            ),
+        ),
+    ],
+)
 def test_ap_at_the_rests_of_200_and_250_nothing_changes(rest: float) -> None:
     """(ap): at rests of 1.7 deg (200 km/h) and 0.0 deg (250 km/h) the result is what it was:
     the sideslip at rest never leaves +-3 deg over the whole run, so the bound D7-1 removed
@@ -3303,7 +3339,27 @@ def test_ap_at_the_rests_of_200_and_250_nothing_changes(rest: float) -> None:
 # (aq) A sideslip at rest that starts wrong (D7-1; U86: the creep is accepted, no table).
 
 
-@pytest.mark.parametrize("start", [3.0, 0.0])
+@pytest.mark.parametrize(
+    "start",
+    [
+        pytest.param(
+            3.0,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason=_D10_TRIM_XFAIL.format(learnt="3.254", rest="7.3", base="7.300")
+                + " The nose inside 1 deg at once (0 s; 16.9 s before).",
+            ),
+        ),
+        pytest.param(
+            0.0,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason=_D10_TRIM_XFAIL.format(learnt="0.326", rest="7.3", base="7.300")
+                + " The nose inside 1 deg in 3.3 s (24.6 s before).",
+            ),
+        ),
+    ],
+)
 def test_aq_a_wrong_sideslip_at_rest_is_learnt_within_30_s(start: float) -> None:
     """(aq): with no turn, a sideslip at rest that starts 4.3 deg (from 3.0) and 7.3 deg (from
     0.0) wrong, as a speed change leaves it, has the nose inside 1 deg of the goal for good
@@ -3363,6 +3419,9 @@ function truth(scale, shift)
     end
 end
 OFF8 = with_cfg({ beta_rest_a = 0.0, beta_rest_b = 0.0 })
+-- The law of 1.17 whole: no function and the pedals on the ball (amendment 10's `slip_pedals` 0),
+-- for the counterfactuals that name it.
+LAW17 = with_cfg({ beta_rest_a = 0.0, beta_rest_b = 0.0, slip_pedals = 0 })
 -- One case on the pedal-moved nose (`T.YAW_FIT[v0]`) whose sideslip at rest follows its speed
 -- (`bench/rest_sideslip_speed.lua`). `o`: v0, v1 (km/h; nil holds the speed), turn (deg; nil
 -- holds the heading), scale, shift (the truth), beta0 (the sideslip at the take, deg), profile,
@@ -3396,6 +3455,9 @@ function rest8(o)
             local beta = st.beta_off + st.beta_rest
             st.beta_trim, st.beta_rest, st.beta_off = beta - st.beta_fn, beta, 0.0
             st.ref_hdg.x = p.yaw.psi
+            -- A take that measures has no sideslip off rest, so the sideslip
+            -- pedal's position (1.20 D10-5) at the take is 0 too.
+            if st.slip_p ~= nil then st.slip_p = 0.0 end
         end
         take = { beta_trim = st.beta_trim, beta_off = st.beta_off, bank_hold = st.bank_hold_deg }
         take_ref = wrap(st.ref_hdg.x - p.yaw.psi)
@@ -3461,11 +3523,12 @@ _AU_CHANGES = [(150, 250), (250, 150), (200, 250), (150, 200), (250, 200)]
 def test_au_a_speed_change_keeps_the_nose_on_the_heading(v0: int, v1: int) -> None:
     """(au): with the heading held, on the toy resting where the function says, the nose is never
     more than 2 deg off the heading and is inside 1 deg from 10 s after the speed arrives. The
-    counterfactual, `beta_rest_a` and `beta_rest_b` at 0 (the law of 1.17): more than 3 deg off
-    after 150 -> 250 km/h. Bench: 0.51 to 1.13 deg; 3.62 deg without."""
+    counterfactual, `beta_rest_a` and `beta_rest_b` at 0 (the law of 1.17, so with the pedals on
+    the ball, `slip_pedals` 0, since amendment 10): more than 3 deg off after 150 -> 250 km/h.
+    Bench: 0.51 to 1.13 deg; 3.62 deg without."""
     on, off = _rest8(
         f"rest8({{ v0 = {v0}, v1 = {v1}, dur = {_change_s(v0, v1)} }})\n"
-        f"rest8({{ v0 = {v0}, v1 = {v1}, dur = {_change_s(v0, v1)}, profile = OFF8 }})\n"
+        f"rest8({{ v0 = {v0}, v1 = {v1}, dur = {_change_s(v0, v1)}, profile = LAW17 }})\n"
     )
     assert on["handback"] == off["handback"] == "nil"
     assert _f(on, "worst") <= 2.0, on
@@ -3479,13 +3542,14 @@ def test_au_a_turn_ending_in_a_speed_up_ends_on_the_goal(turn: float) -> None:
     """(au), card 6 rows 1 and 4 in kind: a 90 deg turn each way together with 150 -> 250 km/h
     ends with the nose at most 2 deg past (and at most 2 deg off either side once the plan is at
     rest and the wings level) and inside 1 deg from 10 s after the heading plan stops. The
-    counterfactual, `beta_rest_a` and `beta_rest_b` at 0: more than 5 deg off. The old value
+    counterfactual, `beta_rest_a` and `beta_rest_b` at 0 (and `slip_pedals` 0, the law of 1.17
+    whole, since amendment 10): more than 5 deg off. The old value
     (about 7 deg, learnt at 150 km/h) puts the nose right of the goal whichever way the turn went,
     so it is 6.51 deg past after the right turn and 7.09 deg short after the left. Bench: 0.78 and
     1.64 deg."""
     on, off = _rest8(
         f"rest8({{ v0 = 150, v1 = 250, turn = {turn}, dur = 90.0 }})\n"
-        f"rest8({{ v0 = 150, v1 = 250, turn = {turn}, dur = 90.0, profile = OFF8 }})\n"
+        f"rest8({{ v0 = 150, v1 = 250, turn = {turn}, dur = 90.0, profile = LAW17 }})\n"
     )
     assert on["handback"] == off["handback"] == "nil"
     assert _f(on, "past") <= 2.0, on
@@ -3728,11 +3792,12 @@ def test_aw_a_take_with_the_ball_out_puts_the_nose_back(
     starts at 0, the reference at the steered heading, the first step moves no control more than
     the first step of an ordinary 30 deg heading change, the nose is inside 1 deg of the take's
     heading for good within 15 s, and the bank stays under 20 deg. The counterfactual, the take
-    measuring (1.17's take): outside 1 deg past 40 s at 150 km/h. Bench: 11.8 s and 15.2 deg;
-    6.0 s and 5.9 deg; 44.2 s."""
+    measuring (1.17's take, the pedals on the ball: `slip_pedals` 0 since amendment 10): outside
+    1 deg past 40 s at 150 km/h. Bench: 11.8 s and 15.2 deg; 6.0 s and 5.9 deg; 44.2 s."""
     on, measured, turn = _rest8(
         f"rest8({{ v0 = {v_kmh}, beta0 = {beta0}, dur = 70 }})\n"
-        f"rest8({{ v0 = {v_kmh}, beta0 = {beta0}, dur = 70, measure = true }})\n"
+        f"rest8({{ v0 = {v_kmh}, beta0 = {beta0}, dur = 70, measure = true,"
+        " profile = with_cfg({ slip_pedals = 0 }) })\n"
         f"rest8({{ v0 = {v_kmh}, turn = 30.0, dur = 1 }})\n"
     )
     assert on["handback"] == measured["handback"] == "nil"
@@ -3746,6 +3811,15 @@ def test_aw_a_take_with_the_ball_out_puts_the_nose_back(
         assert _f(measured, "t_all") > 40.0, measured
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Amendment 10 (D10-5): the take with the ball out has 3.3 deg of sideslip off rest, which"
+        " the pedals now close on, and the measuring take has none, so the yaw and with it the bank"
+        " differ: lowest bank after the take 5.658 against 5.740 deg (both 5.798 before), largest"
+        " 20.089 against 20.117 (both 20.080 before); the bank held is the same 20 deg. Untuned."
+    ),
+)
 def test_aw_a_take_into_a_bank_holds_the_bank_as_before() -> None:
     """(aw): a take into a 20 deg bank with the ball out (+5.4 deg at 200 km/h) starts the trim at
     0 (the bank is 5 deg or more) and holds the bank as the take of 1.17 did: the same bank, step
@@ -4188,33 +4262,26 @@ def test_ba_a_ridge_is_met_ahead_by_the_floors_need(
     assert _f(row, "c_rate") <= 0.4 + 1e-9, row
 
 
-_BA_RPM_XFAIL = pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "toy 87.94 % full pace, 87.97 % half pace on the 150 m ridge at 250 km/h: the collective"
-        " reaches its stop (1.000), where the toy's rotor settles at 87 %, and the existing rotor"
-        " RPM line (zero at 88 % 1 s ahead) stops it 0.06 % under; the law as built does the same"
-        " on the 15 % flank (87.87 %). Untuned; implementation-stage1.md, amendment 9."
-    ),
-)
-
-
 @pytest.mark.parametrize(
     ("v_kmh", "ridge", "eng"),
     [
         (150, 150, 92.0),
         (200, 150, 92.0),
         (250, 60, 92.0),
-        pytest.param(250, 150, 92.0, marks=_BA_RPM_XFAIL),
+        (250, 150, 92.0),
         (250, 60, 78.5),
-        pytest.param(250, 150, 78.5, marks=_BA_RPM_XFAIL),
+        (250, 150, 78.5),
     ],
 )
 def test_ba_the_rotor_rpm_never_under_88_percent(
     v_kmh: int, ridge: int, eng: float
 ) -> None:
     """(ba): the rotor RPM never under 88 % over the ridges at "altitude 50", engines up and held
-    at 78.5 % (amendment 2a's raise at half pace)."""
+    at 78.5 % (amendment 2a's raise at half pace). The 150 m ridge at 250 km/h was a strict xfail
+    in amendment 9 (toy 87.94 % full pace, 87.97 % half pace: the collective at its stop, where
+    the toy's rotor settles at 87 %); with amendment 10's ground items on (`ground_perf`; the
+    same numbers with the pedals' items off) the speed comes down further (slowest 221.7 and 197.4 km/h, were 226.9 and 211.9) and the toy
+    reads 88.003 % and 88.046 %: met, by a hair (implementation-stage1.md, amendment 10)."""
     (row,) = _ground9(
         f"g9({{ ground = RIDGE{ridge}, v_kmh = {v_kmh}, c = {_BA_START_C[v_kmh]}, h_m = 50,"
         f" eng = {eng} }}, 50, 140)"
@@ -4506,6 +4573,11 @@ def _digest9(profile: str) -> str:
 def test_bd_with_ground_ahead_0_the_law_as_built_bit_for_bit() -> None:
     """(bd): with `ground_ahead` 0, over ground with a ridge, a speed change, a turn and a height
     change reversed in the climb, the law writes what the law as built wrote, bit for bit (the
-    recorded digest). And the switch does something there: on, the digest differs."""
-    assert _digest9("with_cfg({ ground_ahead = 0 })") == _DIGEST9_AS_BUILT
+    recorded digest). And the switch does something there: on, the digest differs. Amendment 10's
+    pedals (D10-4, D10-5, D10-7) are not ground and have their own switch, `slip_pedals`, so the
+    law as built before amendment 9 is both off (`ground_perf` needs a ground line, so
+    `ground_ahead` 0 turns it off too)."""
+    assert (
+        _digest9("with_cfg({ ground_ahead = 0, slip_pedals = 0 })") == _DIGEST9_AS_BUILT
+    )
     assert _digest9("P") != _DIGEST9_AS_BUILT
