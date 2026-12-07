@@ -1472,3 +1472,67 @@ needs to handle, not Petrovich."* D10-6 is parked and not built in this amendmen
 (12 m/s still the climb's top in Diagram 12, the values table, tests (bf)/(bg) and Risks) is carried by the build:
 the climb's performance end is what the aircraft delivers (U95); any number left there is a sane-values ceiling
 above the Mi-24P's climb, named as such. No question for the user remains.
+
+## Plan check, amendment 10a (2026-12-07)
+
+**Verdict:** ALIGNED.
+
+Checked amendment 10a (1.20 (8), D10-8, new 1.20 (8a)-(8g)) against `plan.md` at `9c16a2de968a71bd3313874041531409ba95692a`,
+U96(a) ("the nose holds its heading; the ball may sit off centre in a climb or descent" — line 980), the
+"what you will notice" text's own operationalisation ("the ball... comes back in level flight, within about
+half a minute", line 955), D10-5/D10-7 (1.20 (3)), `review-stage1-amendment10.md` (which flagged D10-7's own
+purpose as having no mechanism once D10-5 shipped), and root `CLAUDE.md`'s "Sane values, always". Design
+only — confirmed by grep: `flight_law_one.lua` has no `ball_per_deg`, `ball_seen`, `ball_age`,
+`beta_rest_rate_deg_s` or `beta_rest_ball_live_s`; `M.beta_at_rest` (line 1137) still carries the pre-10a
+ball-centred dead zone the plan's own (8a) names as the bug. No law code is changed by this pass.
+
+| expectation | stage | status |
+|---|---|---|
+| U96(a): ball comes back to centre in level flight, within about half a minute, without the pedals steering the nose off its heading to do it | D10-8 (8b), (8d) | met — `centred` (where the ball would sit at the current sideslip) feeds only `beta_trim`, never the pedal command directly; `beta_rest`'s own change is rate-bounded to `beta_rest_rate_deg_s` 0.5 °/s and the toy shows the nose moving at most 1.1° in 10 s while the trim learns (8b); card 9 row 2's new go line is literally "the ball is back within 0.01 of its centre inside 30 s" — the half-minute figure, now a tested criterion, not just prose |
+| D10-7's own purpose ("the ball still teaches the sideslip at rest, in level flight") — the gap amendment 10 shipped with D10-5 and disclosed as a Risk (five strict xfails, (ap)/(aq)) | D10-8 (8a), (8b) | met — (8a) names the exact mechanism of the gap (the old dead zone only opens when the trim is already wrong *and* the ball happens to centre by coincidence) and (8b)'s `centred = sideslip − (ball − ball_centre)/g` removes that dead zone from the learner while keeping it for the take (D8-3, U87, unchanged); (ap)/(aq) pass on the candidate (8e) |
+| can it learn in a climb, a descent, or a turn? (U96(a)'s own boundary — it must not) | D10-7 (vertical speed/collective-steady, unchanged), D5-3 (turn-rate/bank, unchanged) | met — neither gate condition is touched by D10-8, only the ball-related condition is swapped (ball-centred removed, ball-live added); toy's collective cycle (climb/descent, 80 s) shows the trim moving 0.00°, and D5-3's bank/turn-rate condition is carried unchanged into the same `all of these hold` list (8b) |
+| the new "ball live within 0.6 s" check does not quietly reopen D10-6 or U94's "Windows thing, Player's job" (U94, later answer) | D10-8 (8d) | met, and the plan says so itself: "This is not D10-6 (no control position, no RPM, no collective bound): two stored numbers for one reader" — the check only withholds *learning* from one quantity when its own input is provably frozen (measured: a live ball never read the same value for >0.47 s in 12 534 s of flight, so the check can only ever trip on a genuinely dead signal); it does not fly the controls differently, read the rotor RPM, or cap the collective, which is what D10-6 and the parked decision were about. The sideslip pedals themselves (D10-5) already stopped reading the ball at all (amendment 10), so this is the one place amendment 10a reads it again, and only to decide whether to teach from it |
+| sane values: the trim's own rate and range stay physically bounded regardless of a wrong `ball_per_deg_k` | D10-8 (8d) | met — rate-bounded (0.5 °/s, toy across a ×0.31 to ×5.0 gain error: no swing, 10.9 s to 48 s to converge), `centred` clamped to ±`beta_max_deg` 20° same as the sideslip itself, non-finite ball/speed/gain all hold rather than propagate |
+
+### Findings
+
+1. **A leftover, unrevised block of Co-moving Fields rows describes the parked D10-6 as if it were built, immediately beside the row 10a correctly updated.** Lens: grounded in / the pilot would see.
+   - Assumption to check: a row updated for 10a (`beta_trim`'s transition, "never learnt from a ball that
+     stood still") sits in a table whose neighbouring rows (`stale_s`, `stale`, `cockpit_stale_s`,
+     `stale_collective_max`, "`up_rate` and the collective's ceiling... computed... from the stale bound")
+     still describe D10-6's mechanics as live state transitions.
+   - Grounded in: `flight_law_one.lua` has no `stale_s`/`cockpit_stale_s` at all (grepped), matching the
+     "Affected Modules" section's own "As built (D10-6 parked, U94): no `M.cockpit_stale`, `stale_s`..." note
+     a few hundred lines later in the same file — so the behaviour is correctly absent, only this one table
+     was not marked superseded when D10-6 was parked.
+   - The pilot would see: nothing — this is pure documentation staleness, not a behaviour gap. It predates
+     10a (it is amendment 10's own leftover from the same-day U94 parking) and 10a's own row is the one that
+     *is* correct.
+   - Suggests: mark the stale-cockpit rows of the "Amendment 10" Co-moving Fields subsection superseded
+     (D10-6 parked, U94), the same way the Decisions, Risks and Affected Modules sections already were — a
+     one-line housekeeping fix, not a required fix for this amendment, and not blocking.
+
+### Whole-plan check — 2026-12-07 (amendments 5, 8, 10 and 10a, the pedals and the sideslip at rest)
+
+**Verdict:** ALIGNED.
+
+| mechanism | earlier decision/mechanism it touches | meaning changed in flight? | finding |
+|---|---|---|---|
+| 10a, D10-8 (trim chases the ball-centred sideslip, not the sideslip flown) | 8, D8-2 (trim chases `sideslip − beta_fn` when the ball happens to be centred) | yes, on purpose, and it is the fix for a disclosed regression: D10-8 replaces D8-2's dead zone (removed from the learner, kept for the take) with a ball-offset-to-degrees conversion, so the trim can learn again once D10-5 (amendment 10) stopped the pedals from ever driving the ball to centre | none — (8a) states the old mechanism's failure mode in the code, not just in prose, and the toy reproduces both the failure (xfails pass unmodified) and the fix |
+| 10a, D10-8 | 5, D5-3 (turn/roll-out gate: bank <5°, turn rate <0.3 °/s) | no — D5-3's gate is explicitly carried unchanged into D10-8's own condition list (8b); `turn_ped` (5's own pedal term) is never read or written by D10-8 | none |
+| 10a, D10-8 | 10, D10-5/D10-7 (pedals close on sideslip off rest in degrees; ball teaches trim in level flight, collective steady) | yes, narrowly: D10-7's "ball within `beta_rest_ball` of centre" condition is removed from the learner (kept for the take only); D10-7's other two conditions (vertical speed, collective steadiness) are unchanged | none — (8b)'s table marks each surviving condition "unchanged" against its own amendment, and the removed one is the dead zone (8a) names as the actual cause of the regression, not a protective bound |
+| 10a, D10-8 | any protective branch (`a_need`, `left_i`, a collective cap) | no | none — grepped 1.20 (8)'s full text (lines 4732-4897): zero hits for `a_need`, `left_i`, `a_lo`; D10-8 is a routine learner (the sideslip-at-rest trim) with no path into a protective branch, the same conclusion reached for every prior amendment on this plan |
+
+**Checking "the ball teaches the sideslip at rest" and "stale" against their own names, once more.** D10-8 keeps
+the name's promise (the ball, when live, is again what moves the learnt value) without reopening "stale" —
+U94's "Windows thing, Player's job" parking of D10-6 is about *flying through* a frozen cockpit, which D10-8
+does not attempt; it only withholds one piece of learning from a frozen input, the narrower and more
+defensible claim. No Cause-A shape (a protective mechanism whose input quietly includes a routine goal, or an
+uncapped protective branch): D10-8 touches neither a protective branch nor any cap.
+
+### Questions for the user
+
+- None. U96 is answered and D10-8 delivers (a) as answered; the one residual risk the plan discloses itself
+  (the ball-per-degree function is known only within about a factor of two at 150 km/h, which changes how fast
+  the trim learns but not where it ends, per (8b)'s own toy table) is a flight-test item for card 9, not a
+  decision for you now.
