@@ -15,14 +15,19 @@ plan-stage2.md` Stage 1) can call the exact same resolver over
 `filter.crew_available.CrewAvailableMission`'s raw groups, rather than a
 second, independently-maintained copy of the same "exactly one Player/
 Client-skill unit" rule.
-"""
+
+`find_ownship_side` (`plans/mi-briefing-reading/plan.md` Stage 2) reuses
+`find_ownship` the same way to resolve which coalition side is the
+player's own, over `RawMission` directly (before `filter.crew_available`
+has run at all -- that filter now needs this result as an input, to know
+which side is "own")."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from miz.tree import Group
+from miz.tree import Group, RawMission
 from schema.tags import Tagged
 from schema.understanding import (
     SCHEMA_VERSION,
@@ -52,6 +57,28 @@ _PLAYER_SKILLS = ("Player", "Client")
 class OwnshipMatch:
     group: Group
     unit_type: str
+
+
+def find_ownship_side(mission: RawMission) -> str | None:
+    """Resolves which `Coalition.side` contains the player's own aircraft
+    (`plans/mi-briefing-reading/plan.md` Stage 2) -- walks `mission.
+    coalitions` and reuses `find_ownship`, no second resolver. `None`
+    whenever `find_ownship` itself would return `None` (0 or >=2
+    Player/Client-skill units found across every side), the same
+    cardinality posture every other stage uses."""
+    groups_with_side = [
+        (coalition.side, group)
+        for coalition in mission.coalitions
+        for country in coalition.countries
+        for group in country.groups
+    ]
+    match, _ = find_ownship(group for _, group in groups_with_side)
+    if match is None:
+        return None
+    for side, group in groups_with_side:
+        if group is match.group:
+            return side
+    return None  # unreachable: match.group came from this same iterable
 
 
 def find_ownship(groups: Iterable[Group]) -> tuple[OwnshipMatch | None, int]:

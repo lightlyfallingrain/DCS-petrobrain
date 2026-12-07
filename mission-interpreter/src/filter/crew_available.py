@@ -1,7 +1,17 @@
 """Produces the "crew-available" subset of a parsed mission: `RawMission`
-in, `CrewAvailableMission` out, with every `hidden`/`hiddenOnPlanner`/
-`hiddenOnMFD`/`lateActivation` group removed so their existence cannot
-appear anywhere in the output.
+in, `CrewAvailableMission` out.
+
+**Side-aware since `plans/mi-briefing-reading/plan.md` Stage 2.** A group
+is "known" iff it is on the player's own side (`own_side`, resolved by
+the caller via `schema.build.find_ownship_side`) **and** not
+`late_activation` -- `hidden`/`hidden_on_planner`/`hidden_on_mfd` no
+longer exclude an own-side group (user, explore notes: "location of own
+coalition units is known, they would report to HQ and a briefing would
+have them"). Every group on any other side is excluded regardless of its
+flags, full stop -- enemy/neutral positions wait for the fog-of-war stage
+(deferred). `own_side=None` (0 or >=2 Player/Client-skill units found)
+excludes every group: with no side resolved as "own," nothing qualifies,
+the same deny-by-default posture this module always had.
 
 `CrewAvailableMission` deliberately does **not** carry a raw-passthrough
 field the way `miz.tree.RawMission` does (`RawMission.raw`/`trig_raw`) --
@@ -39,8 +49,12 @@ class CrewAvailableMission:
     kneeboard_images: tuple[str, ...]
 
 
-def filter_crew_available(mission: RawMission) -> CrewAvailableMission:
-    """Build the crew-available view of `mission`.
+def filter_crew_available(
+    mission: RawMission, own_side: str | None
+) -> CrewAvailableMission:
+    """Build the crew-available view of `mission`, given the player's own
+    side (`own_side`, `schema.build.find_ownship_side`'s result -- see
+    module docstring for the side-aware rule this applies).
 
     Trigger zones (`RawMission.trigger_zones`) are passed through
     unfiltered -- a zone's geometry alone does not reveal a specific unit's
@@ -51,7 +65,9 @@ def filter_crew_available(mission: RawMission) -> CrewAvailableMission:
     (e.g. `"Ambush-Zone-3"`), that is a new, separate finding to handle
     explicitly -- not assumed away here.
     """
-    coalitions = tuple(_filter_coalition(coalition) for coalition in mission.coalitions)
+    coalitions = tuple(
+        _filter_coalition(coalition, own_side) for coalition in mission.coalitions
+    )
     return CrewAvailableMission(
         theatre=mission.theatre,
         coalitions=coalitions,
@@ -61,26 +77,30 @@ def filter_crew_available(mission: RawMission) -> CrewAvailableMission:
     )
 
 
-def _filter_coalition(coalition: Coalition) -> Coalition:
-    countries = tuple(_filter_country(country) for country in coalition.countries)
+def _filter_coalition(coalition: Coalition, own_side: str | None) -> Coalition:
+    countries = tuple(
+        _filter_country(country, coalition.side, own_side)
+        for country in coalition.countries
+    )
     return Coalition(side=coalition.side, countries=countries)
 
 
-def _filter_country(country: Country) -> Country:
-    groups = tuple(group for group in country.groups if _is_crew_available(group))
+def _filter_country(
+    country: Country, coalition_side: str, own_side: str | None
+) -> Country:
+    groups = tuple(
+        group
+        for group in country.groups
+        if _is_crew_available(group, coalition_side, own_side)
+    )
     return Country(name=country.name, country_id=country.country_id, groups=groups)
 
 
-def _is_crew_available(group: Group) -> bool:
-    """A group is crew-available only if none of the real author-only
-    markers (`hidden`, `hiddenOnPlanner`, `hiddenOnMFD`, `lateActivation`)
-    are set. Any one of them being true drops the group entirely -- this is
-    deny-by-default, per the plan's "treat any new/unrecognized marker as
-    investigate-before-assuming-safe" posture applied to the four markers
-    already known."""
-    return not (
-        group.hidden
-        or group.hidden_on_planner
-        or group.hidden_on_mfd
-        or group.late_activation
-    )
+def _is_crew_available(group: Group, coalition_side: str, own_side: str | None) -> bool:
+    """A group is crew-available iff it is on the player's own side and
+    not `late_activation` -- see module docstring. A group on any other
+    side is excluded regardless of its flags; `own_side=None` excludes
+    every group (deny-by-default when no side is known as "own")."""
+    if own_side is None or coalition_side != own_side:
+        return False
+    return not group.late_activation

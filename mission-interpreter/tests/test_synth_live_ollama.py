@@ -28,7 +28,7 @@ from conftest import REAL_SAMPLE_MIZ_PATH
 
 from filter.crew_available import filter_crew_available
 from miz.reader import read_miz
-from schema.build import build_mission_understanding
+from schema.build import build_mission_understanding, find_ownship_side
 from synth.ollama_client import OllamaClient
 from synth.synthesize import synthesize_mission_understanding
 from world_enrich.enrich import enrich_mission
@@ -76,7 +76,8 @@ def _ollama_has_model(model: str) -> bool:
 )
 def test_synthesize_against_real_sample_mission_and_live_model() -> None:
     raw = read_miz(REAL_SAMPLE_MIZ_PATH)
-    crew_available = filter_crew_available(raw)
+    own_side = find_ownship_side(raw)
+    crew_available = filter_crew_available(raw, own_side)
     world_client = _FakeWorldModelClient()
     enriched = enrich_mission(crew_available, world_client)
     understanding = build_mission_understanding(enriched)

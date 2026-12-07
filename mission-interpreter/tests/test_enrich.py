@@ -25,6 +25,7 @@ from fixtures.synthetic_mission import VISIBLE_GROUP_NAME, write_synthetic_miz
 
 from filter.crew_available import filter_crew_available
 from miz.reader import read_miz
+from schema.build import find_ownship_side
 from world_enrich.enrich import enrich_mission
 
 
@@ -50,7 +51,8 @@ class FakeWorldModelClient:
 
 def _crew_available(tmp_path: Path) -> Any:
     raw = read_miz(write_synthetic_miz(tmp_path / "synthetic.miz"))
-    return filter_crew_available(raw)
+    own_side = find_ownship_side(raw)
+    return filter_crew_available(raw, own_side)
 
 
 def test_route_waypoint_maps_y_to_z_not_x(tmp_path: Path) -> None:
@@ -197,10 +199,14 @@ def test_call_count_is_bounded_and_deterministic(tmp_path: Path) -> None:
 
     enrich_mission(mission, client)
 
-    # Hidden groups are already dropped by filter_crew_available, so only
-    # the visible group remains: 1 representative position + 3 route
-    # waypoints (TakeOffGround/Turning Point/Land) = 4 calls, plus 2 trigger
-    # zones (circle + polygon) = 2 more calls.
-    assert len(client.describe_position_calls) == 6
-    # Named entities: the visible group + 2 trigger zones = 3 calls.
-    assert len(client.find_place_by_name_calls) == 3
+    # Stage 2 (`plans/mi-briefing-reading/plan.md`): the synthetic
+    # fixture's own-side (blue) hidden/hiddenOnPlanner/hiddenOnMFD groups
+    # are now crew-available too (not late_activation) -- see
+    # `filter.crew_available`. Visible group: 1 representative position +
+    # 3 route waypoints = 4 calls; the 3 other own-side groups (Hidden/
+    # Planner Hidden/MFD Hidden, none with a route) add 1 representative
+    # position each = 3 more; 2 trigger zones (circle + polygon) = 2 more.
+    # Total: 4 + 3 + 2 = 9.
+    assert len(client.describe_position_calls) == 9
+    # Named entities: the 4 crew-available groups + 2 trigger zones = 6.
+    assert len(client.find_place_by_name_calls) == 6

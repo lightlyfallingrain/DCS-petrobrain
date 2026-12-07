@@ -7,7 +7,11 @@ stdin/stdout, and print the final `MissionUnderstanding` as JSON.
 
 **`plans/mi-briefing-reading/plan.md` Stage 1** removes the old threat-
 signal mechanism (`filter.threat_signals`, `known_threats`) entirely --
-the own-side-hidden-units-as-threats defect, E3.
+the own-side-hidden-units-as-threats defect, E3. **Stage 2** resolves the
+player's own side once (`schema.build.find_ownship_side`) and threads it
+through `filter.crew_available.filter_crew_available`, which is now
+side-aware (an own-side hidden/hiddenOnPlanner/hiddenOnMFD group is
+"known," any other side's group is excluded regardless of its flags).
 
 No committed MI-3->MI-4->MI-5 CLI chain existed before this stage
 (`mission-interpreter/ROADMAP.md`), so this follows the exact same
@@ -51,7 +55,7 @@ from filter.crew_available import filter_crew_available
 from miz.reader import read_miz
 from player_intent.console import PlayerIntentConsole
 from runtime.compile import compile_current_mission
-from schema.build import build_mission_understanding
+from schema.build import build_mission_understanding, find_ownship_side
 from schema.understanding import MissionUnderstanding
 from synth.ollama_client import OllamaClient
 from synth.synthesize import synthesize_mission_understanding
@@ -88,7 +92,8 @@ def interpret(
     neither, so only true EOF can end its console session early
     (`console.py`'s own docstring)."""
     raw = read_miz(miz_path)
-    crew_available = filter_crew_available(raw)
+    own_side = find_ownship_side(raw)
+    crew_available = filter_crew_available(raw, own_side)
 
     world_client = WorldModelClient(base_url=world_model_url, theatre=raw.theatre)
     enriched = enrich_mission(crew_available, world_client)

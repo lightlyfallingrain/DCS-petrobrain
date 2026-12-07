@@ -26,7 +26,7 @@ from fixtures.synthetic_mission import write_synthetic_miz
 from filter.crew_available import filter_crew_available
 from miz.reader import read_miz
 from miz.tree import BriefingText, Group, Unit
-from schema.build import build_mission_understanding
+from schema.build import build_mission_understanding, find_ownship_side
 from schema.tags import Tagged
 from schema.understanding import SCHEMA_VERSION, MissionUnderstanding, PlayerAnswer
 from world_enrich.enrich import enrich_mission
@@ -54,7 +54,8 @@ class _FakeWorldModelClient:
 
 def _happy_path_enriched(tmp_path: Path) -> EnrichedMission:
     raw = read_miz(write_synthetic_miz(tmp_path / "synthetic.miz"))
-    crew_available = filter_crew_available(raw)
+    own_side = find_ownship_side(raw)
+    crew_available = filter_crew_available(raw, own_side)
     return enrich_mission(crew_available, _FakeWorldModelClient())
 
 
@@ -154,8 +155,20 @@ def test_happy_path_populates_expected_fields(tmp_path: Path) -> None:
     for phase in understanding.mission_phases:
         assert phase.epistemic_status == "FACT"
 
+    # Stage 2 (`plans/mi-briefing-reading/plan.md`): the synthetic
+    # fixture's own-side (blue) hidden/hiddenOnPlanner/hiddenOnMFD groups
+    # are now "known" (not late_activation) -- see `filter.crew_available`
+    # -- so they are enriched and named too, alongside the two trigger
+    # zones. Only the late-activation group stays excluded.
     location_ids = {loc.value.id for loc in understanding.important_locations}
-    assert location_ids == {"Visible Group", "Zone-Circle", "Zone-Poly"}
+    assert location_ids == {
+        "Visible Group",
+        "Hidden Group",
+        "Planner Hidden Group",
+        "MFD Hidden Group",
+        "Zone-Circle",
+        "Zone-Poly",
+    }
     for location in understanding.important_locations:
         assert location.epistemic_status == "OBSERVATION"
 
@@ -207,9 +220,9 @@ def test_important_locations_only_from_named_matches_not_route_waypoints(
 
     for location in understanding.important_locations:
         assert location.value.kind in ("unit_group", "trigger_zone")
-    # Exactly the named group + 2 named trigger zones -- no waypoint-derived
-    # entries snuck in.
-    assert len(understanding.important_locations) == 3
+    # The 4 named, crew-available (own-side, not late_activation) groups
+    # + 2 named trigger zones -- no waypoint-derived entries snuck in.
+    assert len(understanding.important_locations) == 6
 
 
 def test_no_tagged_value_is_ever_inference_or_assumption(tmp_path: Path) -> None:
