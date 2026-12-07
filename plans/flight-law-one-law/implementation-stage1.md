@@ -1468,3 +1468,58 @@ pass (31 files); `mypy --strict tools/replay_one_law.py` pass; `luac5.1 -p` on e
 globals read by `flight_law_one.lua` stdlib only (`ipairs math pairs string table tostring type`);
 `.claude/scripts/fast-tests.sh aircraft-layer`: **2048 passed, 14 xfailed** (9 before, 5 new). body-layer and world-model not touched.
 `aircraft-layer/.venv` was a temporary symlink to the main checkout's, never staged, removed after the last commit.
+
+## Amendment 9, the ground slow-down bound 140 -> 100 km/h (2026-12-07)
+
+User answer (U90/U91 answered again, recorded in `plan.md` after the U88-U93 note): *"OK to slow down to 100 km/h
+for terrain clearance. Below that lift is increasingly used to maintain altitude and climb rate decreases."* A DCS
+World video game add-on: the "aircraft" is the simulated Mi-24P. Built on `feature/bl-b154-one-law` from `fd660b29`.
+
+- **Code**: `one_law.speed_give_floor_kmh` 140 -> 100 (`flight_profile.lua`, comment cites the answer). It has no
+  `debug_api.lua` key (`ONE_LAW_KEYS` carries only the four amendment 9 keys `ground_ahead`, `ground_rise_share`,
+  `ground_rate_ahead_s`, `ground_need_lag_s`), so there was no bound to move there. `aircraft-layer/CLAUDE.md` and
+  `bench/ground_line.py` (`GIVE_FLOOR_ANSWERED` and its comments) carry 100. Export version `2026-12-07b`
+  (`Export.lua`, `collector/server.py`); the card can tell the build by it. The version is not named in `CLAUDE.md`.
+- **Coupling**: 100 = `min_take_ias_kmh`, the lowest speed goal the law flies (`speed_goal` is clamped to it before
+  the ground bound), and `speed_for_ground` returns `min(goal, max(allowed, floor))`, so the result is never under
+  100 whatever `allowed` is: no speed goal flown under the take speed. The profile's range 100 to 280 holds. Range
+  low end equals the floor, so the old coupling (`speed_give_floor_kmh` at or above `min_take_ias_kmh`) is at its edge,
+  not broken.
+- **Tests** (`test_flight_law_one_lua.py`): (ax)'s `speed_for_ground` calls pass 100; the low-goal case uses a 90 km/h
+  goal (130 would now be floored to 100, which is no longer a goal under the bound). (bb) tests renamed
+  `..._no_further_than_100` and `..._at_a_goal_of_100_the_bound_is_the_same` (goal 100 km/h, flown exactly 100). The
+  `g9(..., 140)` calls elsewhere are the run time in seconds, not a speed; untouched. **New**:
+  `test_bb_ground_steeper_than_any_permitted_speed_climbs_takes_the_goal_to_100_exactly`, a 20 % flank (1200 m over
+  6 km) where the bound binds: goal flown exactly 100 (floor 100), 140 (floor 140) and 250 (floor 280, never given),
+  so it tells the bound apart. Reason: on the 15 % flank the toy's slowest goal flown is 183 km/h at "altitude 50" and
+  182 km/h at "altitude 100", the same at floor 100 and floor 140, so (bb)'s `>= 100` bound is never reached there and
+  asserts little by itself. The old (bb) numbers in the docstrings stand unchanged (46.6 m, 90.1 m, 21 s).
+- **Bench** (`bench/ground_line.py toy`, and `store 180 120 105` on `~/dcs-petrobrain-world-models/syria-full.sqlite`,
+  the world model's SRTM grid, 500 m samples): tables in plan 1.19 (5) (the 140 km/h table kept and marked
+  superseded). The toy and the bench hold the climb rate at 8 m/s at every speed, so they show the steeper path only,
+  not the climb rate the user says falls below 100 km/h. Numbers (lowest height above ground / slowest speed):
+
+  | Case | 150 / 200 / 250 km/h | 140 km/h bound, same cases |
+  |---|---|---|
+  | 25 % flank, "altitude 50" | 46 / 46 / 33 m; 116 / 115 / 100 km/h | ground (-58 / -83 / -50 m); 140 |
+  | 25 % flank, "altitude 100" | 92 / 92 / 42 m; 116 / 115 / 100 km/h | ground (-15 / -35 / -50 m); 140 |
+  | leg E (heading 120), "altitude 50" | 41 / 42 / 39 m; 115 / 138 / 172 km/h | 17 / 42 / 39 m |
+  | leg M (heading 105), "altitude 50" | 42 / 37 / 5 m; 124 / 114 / 172 km/h | 23 / 10 / 5 m |
+  | leg S (heading 180), "altitude 100" | 74 / 88 / 89 m; 122 / 200 / 236 km/h | 74 / 88 / 89 m |
+
+  The 25 % flank at 250 km/h still reaches 100 km/h exactly and ends 33 m (alt 50) / 42 m (alt 100) lowest, 82 s /
+  111 s more than 10 % low, and the 30 % stretches of leg M still beat him at 250 km/h (5 m): ground he cannot
+  out-climb at 8 m/s and 100 km/h (29 %), U93's case. The 15 % flank is unchanged (the bound is not reached): "altitude 50"
+  46.6 m, slowest 191.5 km/h; "altitude 100" 89.2 m, 191.7 km/h. **Card 8 row 7** (leg E, 150 km/h, "altitude 50",
+  go 40 m): bench 40.7 m lowest, 4.1 s more than 10 % low, the speed giving to 115 km/h, so the go is met by 0.7 m in
+  the bench (was 17 m at 140 km/h, where the row was expected to miss); the row carries the hand-ready note still.
+  Rows 4 (74 m, 16 s, 122 km/h), 10 and 11 (84 m, 126 km/h at "altitude 100") updated in the plan.
+- **Not done / notes**: the toy is a sanity model, so none of these numbers say what the aircraft climbs at 100 km/h;
+  the card's flown rows are the test. The plan's (5) first table (first written D9-6) is unchanged.
+
+### Checks
+
+aircraft-layer: `ruff format --check src tests tools` pass; `ruff check src tests tools` pass; `mypy src` (strict)
+pass (31 files); `luac5.1 -p` on `Export.lua` and `flight_profile.lua` pass; `.claude/scripts/fast-tests.sh
+aircraft-layer`: **2049 passed, 14 xfailed** (2048 and 14 before, 1 new). `aircraft-layer/.venv` was a temporary
+symlink to the main checkout's, never staged, removed afterwards.
