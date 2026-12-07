@@ -1720,3 +1720,148 @@ tostring type`). `test_flight_law_one_lua.py`: **476 passed, 20 xfailed** (424 a
 xfails, six on existing tests and three on new ones, and two removed). `.claude/scripts/fast-tests.sh
 aircraft-layer`: **2149 passed, 21 xfailed**. body-layer and world-model not touched. `aircraft-layer/.venv` was
 a temporary symlink to the main checkout's, never staged, removed after the last commit.
+
+## Amendment 10a build (D10-8: the trim learns from the ball's offset in degrees)
+
+Built on `feature/bl-b154-one-law` from `2e7fcebc` (2026-12-07), plan 1.20 (8) and the plan-aligner's check
+(ALIGNED). A DCS World video game add-on: the "aircraft" is the simulated Mi-24P.
+
+### Implementation Summary
+
+- **The law and its values** (`7b0aa445`): `M.ball_per_deg(ias_kmh, cfg)` = `ball_per_deg_k` x V², V inside
+  `beta_rest_v_lo_kmh`..`beta_rest_v_hi_kmh`; nil for a non-finite speed or a `ball_per_deg_k` that is not a
+  positive finite number. `M.beta_at_rest` takes `any_ball` (the ball's centre condition dropped, the ball still
+  required). In `step_steered`, with `slip_pedals` on and `ball_per_deg_k` > 0: `centred = clamp(sideslip − (ball
+  − ball_centre) / g, ±beta_max_deg)`, the trim moves by `(centred − function − trim) x min(1, dt / 5 s)`, held to
+  ± `beta_rest_rate_deg_s` x dt, only while the ball's reading changed within `beta_rest_ball_live_s` and the gate
+  of D5-3 and D10-7 holds. Otherwise (`ball_per_deg_k` 0, negative or non-finite) the learner of amendment 10, and
+  `slip_pedals` 0 the learner of 1.19, both untouched. The ball's count (`ball_seen`, `ball_age`) runs every step
+  `step_steered` runs; both built only in `init_at_take` (the take's ball, and `beta_rest_ball_live_s`, so not
+  live until the reading first changes). Trace `ol_ball_deg` (the offset in degrees on a step the learner ran,
+  nil otherwise), appended after `ol_slip_p`. Profile `ball_per_deg_k` 5.8e-7, `beta_rest_rate_deg_s` 0.5,
+  `beta_rest_ball_live_s` 0.6, each with range and source. Same commit: the (ap)/(aq) marks off and the restated
+  one-step cases (Tests).
+- **Tests (bo)** (`ede75d2f`).
+- **Version** (`c5733739`): export `2026-12-07d` in `Export.lua` and `server.py`; **the card confirms the new
+  export by `ol_ball_deg` in the trace** (a number on a level, ball-live stretch). `aircraft-layer/CLAUDE.md`
+  gains the amendment 10a sentence.
+- **Plan** (this record's commit): the Co-moving Fields rows for D10-6 under amendment 10 marked *Superseded
+  2026-12-07 (U94: D10-6 parked)* (seven rows; the plan-aligner's one finding), and an as-built line under
+  Affected Modules.
+
+### Toy numbers (sanity only)
+
+| Case | as built (amendment 10) | built |
+|---|---|---|
+| (ap) 30 deg turn each way, rests 7.3 / 1.7 / 0.0 deg | learnt 7.513 / 1.913 / 0.213 | **learnt 7.300 / 1.700 / 0.000**, nose 0.00 deg off, inside 1 deg at 9.4 s |
+| (aq) trim 4.3 deg wrong (start 3.0) | learnt 3.254 | **7.300**; nose inside 1 deg from 0 s; within 0.5 deg of 7.3 from 13.0 s |
+| (aq) trim 7.3 deg wrong (start 0.0) | learnt 0.326 | **7.300**; nose inside 1 deg from 3.4 s; within 0.5 deg from 20.1 s |
+| (bo) (1) one step, ball 0.02 high, 200 km/h | 0 | trim -0.00655 deg (= 0.02 / 0.0232 x 0.038 / 5); degrees per ball doubled -0.01310; pedal command two steps on -0.000189 and -0.000377 (ratio 2.00) |
+| (bo) (2) ball changes once then stands 0.095 off, 27 s | | **-0.304 deg** (16 live steps at 0.5 deg/s); no check -13.509 deg |
+| (bo) (3) ball per degree x0.31 / x5.0 | | within 0.5 deg from **48.2 s / 15.1 s**; nose at most 0.89 / 1.14 deg in 10 s |
+| (bo) (4) collective cycle, 150 km/h, card 8's ball | | trim range **0.0017 deg**; D10-7's two conditions out 2.48 deg |
+| (bo) (5) 30 deg turn, trim 3 deg wrong | | 190 steps banked 5 deg or more, trim moved 0.000 in each; 3.00 deg learnt over the run |
+
+The architect's `bench/trim_from_ball.lua` re-run on the build reproduces the plan's 1.20 (8b) and (8d) numbers
+within 0.5 s and 0.02 deg except where the take's ball seeds `ball_seen` (below).
+
+### Tests
+
+**Un-marked:** (ap) x3, (aq) x2 pass untouched; `_D10_TRIM_XFAIL` and its comment block removed, a three-line
+note kept naming their mutation check (the law of amendment 10 fails them: learnt 7.513, 1.913, 0.213, 3.254,
+0.326 deg, run on the build with `ball_per_deg_k` 0 through the bench).
+
+**Restated** (inputs only; the law not changed for them). A preamble helper `live_ball(m, i)`: a copy of `m` whose
+ball is 1e-12 higher on odd steps (8e-11 deg at 150 km/h), so a constant reading no longer stands for a live one.
+- `test_the_sideslip_at_rest_follows_only_at_rest`: live ball; `settle` 2000 -> 3000 steps (at 0.5 deg/s, 16.5 of
+  the 19 deg to the bound take 33 s; at 2000 it ended 4.5e-4 deg short of 20).
+- (at) x4 missing speed: live ball; the come-back step 0.5 x 0.038 deg (the rate bound) instead of "> 0 and at most
+  6 x 0.038 / 5"; its reading must differ from the take's (next section).
+- (av) x4 gate shut: live ball; the open arm 0.5 x 0.038 deg; the ball 0.02 off case on `slip_pedals` 0, open arm
+  7 x 0.038 / 5 as before.
+- (aq) x4 "never moves while the gate is shut": live ball; the two ball 0.02 off cases on `slip_pedals` 0.
+- (ah) x6: the two ball 0.02 off cases on `slip_pedals` 0 (the plan's list); the other four given the live ball too,
+  so the turn rate, not a stale ball, is what shuts them (not in the plan's list; a strengthening).
+- (bn): live ball, docstring without "strict xfails".
+- `test_bl_the_pedals_close_on_the_sideslip_off_rest_in_degrees` (`_SLIP`) and
+  `test_the_in_band_flag_reads_the_nose_not_the_steered_heading`: unchanged inputs (a constant ball, stale), and
+  each now says so.
+- (bl)'s `cyc` prints `trim_range` (additive) for (bo) (4).
+
+**New, (bo)** — nine: (1) one step by the ball in degrees, x2 with twice the degrees, reaching `cmd.d`; the trace
+carries `ol_ball_deg` (a number while learning, nil with the ball still); (2) the frozen ball; (3) x2 the ball per
+degree off by x0.31 and x5.0; (4) the collective cycle; (5) the turn; (6) NaN/infinite ball and speed, and
+`ball_per_deg_k` 0, negative, NaN, infinite giving amendment 10's learner, `M.ball_per_deg`'s ends; (7) the digests.
+
+**Counterfactuals run:** (bo) (5) with D5-3's part taken out of D10-8's gate (working file edited, restored by
+`shasum`, 62ec6a4b before and after): red, the trim moved 0.018 deg in a banked step. (bo) (2), (4), (6) and (7)
+carry their own counterfactual arm (no live check -13.5 deg; D10-7 out 2.48 deg; a finite ball moves the trim;
+the shipped value's digest differs).
+
+**Digest (bit for bit).** `_digest9` on (bd)'s scenario before the build: `P` `009ddbad…`, `slip_pedals` 0
+`83b85121…`, `ground_ahead` 0 + `slip_pedals` 0 `d2a924f7…` (= `_DIGEST9_AS_BUILT`); after: identical, and
+`ball_per_deg_k` 0 `009ddbad…`. That scenario has no sideslip, so `P` is also `009ddbad…`: it cannot tell D10-8
+from amendment 10. So (bo) (7) adds `_DIGEST10A` (the pedal-moved nose at 150 km/h resting at 7.3 deg, the trim
+4.3 deg short, a 30 deg turn, 60 s), recorded on scratch copies of 2e7fcebc's law and profile through this file's
+own `_PREAMBLE`: `afc0af14…` and, `slip_pedals` 0, `f5a66140…`; the build gives both exactly with
+`ball_per_deg_k` 0 and `slip_pedals` 0, and `63c2b0c9…` with the shipped value. (bh) and (bd) unchanged and pass.
+
+### Built differently from the plan, with the reason
+
+- **`ball_seen` at the take is the take's ball** (1.20 (8d), as written); the bench candidate left it nil. One
+  more live step when the first reading differs from the take's: the bench re-run gives (aq) within 0.5 deg from
+  13.0 s (plan 13.2) and the x0.31 row 47.5 s (plan 48), and its frozen case (two changes: the take at the
+  centre, step 1 0.094 off, then 0.095) -0.323 deg where the plan says 0.30. (bo) (2) uses one change, as "a ball
+  standing still 0.095 off centre" reads: -0.304, inside its 0.31.
+- **(bo) (1)'s "the gain doubled"** is read as twice the degrees per ball (`ball_per_deg_k` halved), which moves
+  the trim twice as far; `ball_per_deg_k` doubled would halve it.
+- **(bo) (7)** pins a second scenario (above), since the named one cannot see the learner.
+- A trace test for `ol_ball_deg`, not in the plan's list.
+
+### Couplings (not guarded)
+
+- `beta_rest_rate_deg_s` x `beta_rest_tau_s` (0.5 x 5 = 2.5 deg): below that error the 5 s filter is what paces
+  the trim, above it the bound.
+- `beta_rest_ball_live_s` must stay above the longest live stand-still (0.47 s measured) and well above one law
+  step (`step_dt_max_s`), or a live ball reads frozen between changes. It is also the "not live" value the count
+  is reset to; with it 0 (no check) that reset is irrelevant.
+- `ball_per_deg_k` shares `beta_rest_v_lo_kmh`/`beta_rest_v_hi_kmh` with the sideslip function: moving those moves
+  where `g` stops too.
+- `beta_rest_ball` now acts only at the take and with `slip_pedals` 0 (or `ball_per_deg_k` 0).
+
+### Constants (behaviour-affecting, outside body-layer: no loader)
+
+`one_law.ball_per_deg_k` 5.8e-7 ball per deg per (km/h)² (range 3e-7 to 1.2e-6), `beta_rest_rate_deg_s` 0.5
+deg/s (0.1 to 1.5), `beta_rest_ball_live_s` 0.6 s (0.5 to 1.0); each with range and source in the profile
+comment; none on the in-flight list (plan 1.20 (8d)). Each would want the X-T26 mechanism. `BALL_AGE_CAP_S`
+(1e6 s, where the count stops) is a bound that keeps the count finite, not a behaviour value.
+
+### Pruned
+
+One comment block in `test_flight_law_one_lua.py` (the 8-line `_D10_TRIM_XFAIL` rationale, untrue once D10-8
+built) replaced by a 3-line mutation note. In `flight_law_one.lua` the comments above `beta_at_rest` and
+`step_steered` gained a sentence each for D10-8 and kept the rest; the profile's `beta_rest_ball` comment gained
+"read only at the take" with D10-8 on.
+
+### Notable Discoveries
+
+- **The ball's count does not run while the speed is missing**: `update` returns before `step_steered` when the
+  IAS is missing, so after such a gap the first reading is compared with the last one before it. If they differ
+  it counts as live. At most `beta_rest_ball_live_s` of learning at 0.5 deg/s follows (0.3 deg); not changed
+  (the plan puts the count in `step_steered`). (at) needed its come-back reading to differ from the take's for
+  this reason.
+- (bd)'s digest scenario has no sideslip, so D10-8 (and D10-5's sideslip pedal) never acts in it; `slip_pedals`
+  still changes its digest (`009ddbad…` against `83b85121…`), through D10-4's table.
+- In (bo) (3), with no turn asked and the trim set wrong at the take, the bank the law read was 5 deg or more on
+  18 steps (0.7 s); the learner held on each. Not looked into further.
+
+### Checks
+
+aircraft-layer: `ruff format --check src tests tools` pass; `ruff check src tests tools` pass; `mypy src` (strict,
+from inside aircraft-layer) pass (32 files); `luac5.1 -p` on `Export.lua`, `flight_law_one.lua`,
+`flight_profile.lua` pass; the globals `flight_law_one.lua` reads are stdlib only (`ipairs math pairs string
+table tostring type`). `test_flight_law_one_lua.py`: **490 passed, 15 xfailed** (the five strict xfails gone,
+nine new tests). `.claude/scripts/fast-tests.sh aircraft-layer`: **2163 passed, 16 xfailed** (51 targeted
+files). With `slip_pedals` 0 and `ground_ahead` 0 the (bd) digest is the law before amendment 9, re-run. body-layer
+and world-model not touched. `aircraft-layer/.venv` was a temporary symlink to the main checkout's, never staged,
+removed after the last commit.

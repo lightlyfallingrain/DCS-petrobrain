@@ -5580,6 +5580,10 @@ ball's own condition made the caller's choice; `step_steered`: D10-8 and the bal
 `beta_rest_rate_deg_s`, `beta_rest_ball_live_s`), `tests/test_flight_law_one_lua.py` ((ap), (aq), the restated
 one-step cases, (bo)), `aircraft-layer/CLAUDE.md` (one sentence under amendment 10). `debug_api.lua`, the toy and
 `tools/replay_one_law.py` (it already prints the trim per hold): no change.
+*As built, 2026-12-07:* as listed, plus `Export.lua` and the collector's expected version `2026-12-07d`, and
+(bl)'s `cyc` printing the trim's range for (bo) (4). (bo) (7) pins `ball_per_deg_k` 0 and `slip_pedals` 0 on a
+second scenario with the pedal-moved nose (`_DIGEST10A`), because (bd)'s has no sideslip and cannot tell D10-8
+from amendment 10. Record: `implementation-stage1.md`, amendment 10a.
 
 **Amendment 10 (1.20):** `flight_law_one.lua` (new pure functions `M.ground_climb`, `M.slow_pace`,
 `M.cockpit_stale`; `step_references`: the height row's upper rate and `goal_rate`'s bound, the speed plan's
@@ -5941,14 +5945,14 @@ row are functions of the present ground and speeds.
 | `slip_p` | internal | every step with a good sideslip | recomputed; the pedals move by the difference from the stored value and by nothing else for this term |
 | `slip_p` | internal | a step with the sideslip missing or non-finite | holds; no pedal movement from D10-5; the ball's term acts on that step if the ball is live |
 | `slip_p` | external (`k_slip_pedal_p` set in flight) | the step after | the difference is taken off by movement inside the pedals' 0.8 /s, never as a step |
-| `stale_s`, the last five readings (new) | internal | take, unpark take | 0, and the readings of the take's step |
-| `stale_s` | internal | every step | +dt while all five readings equal the last step's to the last digit; 0 on the first step any one differs |
-| stale (not stored: `stale_s ≥ cockpit_stale_s`) | internal | becomes true | in the **same** step: the solve's base positions and the lagged collective come from the last command; the ball is missing for the pedals and for the trim's gate; the collective's raise is bounded (0.2 /s, 0.8). No one of the four without the others |
-| stale | internal | becomes false | in the same step all four return to the readings; the base moves from the command to the cockpit position, which are within what one step's movement allows (the cockpit follows in 0.09 s), and the test pins no step over 0.05 |
+| *Superseded 2026-12-07 (U94: D10-6 parked)* `stale_s`, the last five readings (new) | internal | take, unpark take | 0, and the readings of the take's step |
+| *Superseded 2026-12-07 (U94: D10-6 parked)* `stale_s` | internal | every step | +dt while all five readings equal the last step's to the last digit; 0 on the first step any one differs |
+| *Superseded 2026-12-07 (U94: D10-6 parked)* stale (not stored: `stale_s ≥ cockpit_stale_s`) | internal | becomes true | in the **same** step: the solve's base positions and the lagged collective come from the last command; the ball is missing for the pedals and for the trim's gate; the collective's raise is bounded (0.2 /s, 0.8). No one of the four without the others |
+| *Superseded 2026-12-07 (U94: D10-6 parked)* stale | internal | becomes false | in the same step all four return to the readings; the base moves from the command to the cockpit position, which are within what one step's movement allows (the cockpit follows in 0.09 s), and the test pins no step over 0.05 |
 | `beta_trim` | internal | stale, or a climb or descent over `beta_rest_vs_mps`, or the collective moving | holds (D10-7); never learnt from a ball that stood still |
-| `x_c` (lagged collective) | internal | stale | follows the command, so the expected stick and pedal keep describing the movement being made |
-| `up_rate` and the collective's ceiling | internal | stale | computed each step from the stale bound **and** every existing line; the smallest wins; not stored |
-| `cockpit_stale_s`, `stale_collective_max` | external (the in-flight list) | a value changed in flight | takes effect on the next step's test; nothing is rebuilt |
+| *Superseded 2026-12-07 (U94: D10-6 parked)* `x_c` (lagged collective) | internal | stale | follows the command, so the expected stick and pedal keep describing the movement being made |
+| *Superseded 2026-12-07 (U94: D10-6 parked)* `up_rate` and the collective's ceiling | internal | stale | computed each step from the stale bound **and** every existing line; the smallest wins; not stored |
+| *Superseded 2026-12-07 (U94: D10-6 parked)* `cockpit_stale_s`, `stale_collective_max` | external (the in-flight list) | a value changed in flight | takes effect on the next step's test; nothing is rebuilt |
 | `ground_perf` | external (the in-flight list) | switched in flight | the height row's upper rate and the slowing pace go to their routine ends on the next step; the plans are not rebuilt, their own S-curves carry the change |
 | forward slack | internal | D10-2's condition begins or ends | moves toward its row at 2.0 per second like every slack; no step in the wanted acceleration |
 
