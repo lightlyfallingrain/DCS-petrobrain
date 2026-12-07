@@ -109,7 +109,7 @@ stage is reviewed as done.
   (mirrors `raster_chart_viewer/server.py`'s `_serve_static`/content-type table exactly, not a new
   pattern). Stage 6.
 - `mission-interpreter/static/index.html` (new directory + file) — the page itself, two-column
-  (brief left, images right), built against mock 9's accepted layout. Stage 6.
+  (brief left, images right), built against the accepted mock's layout (artifact version 9; notes "Mock 6" onward). Stage 6.
 - Tests across all of the above.
 
 ### Design Overview (diagrams)
@@ -267,6 +267,21 @@ flowchart TD
    (group 725, category confirmed from the real file) yields `target_place_name is None` (mobile);
    a synthetic fixture with a `category == "static"` target yields a resolved place name.
 
+   **Friendly ground units on the route (E10; added by the main loop 2026-12-08 after the plan
+   check found it missing).** User, mock 3: *"`Friendly ground: BTR-82A group "PAN" beside WP1, 37S
+   BV 314 505` -> this is good addition"*. New `FriendlyGround` (group name, first unit's type and
+   its display name where the shared type table has one, nearest own-route waypoint number,
+   position, MGRS via the world-model's `describe_position` `mgrs` field, `relevant: bool`) and
+   `BriefingFacts.friendly_ground: tuple[FriendlyGround, ...] = ()`, built from every own-side
+   `vehicle`/`ship` group that MI-7's crew-available filter keeps (own side, not late activation —
+   HQ knows its own units). `relevant` = the group's position lies within `PLAYER_BUBBLE_RADIUS_M`
+   of any leg of the own route or of the shared destination (the same geometry helper Stage 3
+   uses). Like flights: every group is kept as data, the page shows only `relevant` ones, as one
+   line each — *"Friendly ground: <type> group "<name>" beside WP<n>, <MGRS>"*, no unit count
+   (own units are known, but the mock line carried none and the count adds nothing for the pilot).
+   Test: CSAR's "PAN" (BTR-82A, 37S BV 314 505) is relevant and names WP1; "SAA" (BTR-80 near
+   36S YE 608 367, off-route) is kept but not relevant.
+
 5. **Short weapon names.** `miz/weapon_names.short_weapon_name`: a documented regex over the
    existing generated long name (`"<pod> - <N> x UnGd Rkts, <cal> mm <designation> <descriptor...>"`
    -> `"<N> x <designation>"`, keeping a trailing colour word for smoke; `"<pod> (<N>x<missile>...
@@ -314,7 +329,7 @@ flowchart TD
    - Static serving (`/`, `index.html`, etc.) added exactly as `raster_chart_viewer/server.py`'s
      `_serve_static`/`_guess_static_content_type` — same traversal-safety check
      (`candidate.relative_to(resolved_static_dir)`), same content-type table, not a new pattern.
-   `static/index.html`: two-column layout (brief left, images right — mock 9's accepted layout),
+   `static/index.html`: two-column layout (brief left, images right — the accepted mock's layout (artifact version 9; notes "Mock 6" onward)),
    plain JS `fetch('/brief/current')` + `fetch('/brief/<key>/images/<n>.png')`, no build step, no
    third-party JS framework (root `CLAUDE.md`: a new dependency is escalation-worthy). Tests:
    `build_pilot_brief_json` against the CSAR mission's stored reading reproduces the section order
