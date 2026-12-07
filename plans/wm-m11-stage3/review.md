@@ -30,3 +30,12 @@ body-layer `tests/test_tools.py` 79 passed. `EXPLAIN QUERY PLAN` confirms
 - `tools/benchmark_wm_m11_stage3.py` `_parse_positions`: no `math.isfinite()` guard (dev-only CLI).
 - `_resident_cache` is unbounded; fine under the one-connection-per-store server, worth a docstring
   note.
+
+## Re-review after `d68d93b4` (U3 cache removal), 2026-12-08
+
+**Verdict: APPROVED.** No required or optional fixes. Repo-wide grep finds no remaining
+resident-cache references; items 1 and 3 untouched by the fix commit; `isfinite` guard applied.
+Required fix 1 above is moot (the mechanism is gone). Checks on a `d68d93b4` snapshot: ruff clean on
+touched files (pre-existing failures in `tools/validate_m7_stage3.py`, `tools/spike_junction_walk.py`
+date from before the branch); mypy 74 files clean; world-model 620 passed, 3 skipped; body-layer
+`test_tools.py` + `test_enrichment.py` 157 passed against this snapshot's world-model.
