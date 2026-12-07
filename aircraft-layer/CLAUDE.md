@@ -97,6 +97,20 @@ This is a **live-process/networked service, not an offline batch pipeline** — 
   (`ol_beta_rest` is the sum); no new in-flight key. The toy's pedal-moved nose takes `rest_of` (a sideslip at rest
   that follows its speed) and `beta0` (the ball out at the take), both off by default. The replay tool adds the
   nose against the heading reference per speed change and per roll-out, and the trim per hold.
+  **Amendment 9** (plan 1.19, Stage 4, ground): the relayed grid (`measured.terrain`, unchanged) is turned onto the
+  direction of flight by the measured sideslip; one ground line (`ground_line`: the lowest ground height from which
+  a climb at `ground_rise_share` x 8 m/s passes over every track point `terrain_lead_s` early); with an AGL goal and
+  a line the height plan flies sea-level height toward the line plus the set height, the line's rate read
+  `ground_rate_ahead_s` ahead (a fall 1 s at most), and the 10 % rule is hold (frozen `ground_ref_asl`) or follow on
+  the line; the floor's need takes the larger of the present sink and the floor line ahead (`need_ahead`, each
+  point `ground_need_lag_s` x the engine factor early); the speed goal flown comes down for ground steeper than the
+  climb (`speed_allowed`), never under `one_law.speed_give_floor_kmh` 140 (U90, U91; today's law keeps its 100 and
+  its 50 km/h delta); a height plan whose rate points away from its goal does not wait. All behind
+  `one_law.ground_ahead` (1; 0 is the law as built, digest-pinned). Trace `ol_ground`, `ol_gline`, `ol_gdatum`,
+  `ol_grate`, `ol_tf`, `ol_need_now`, `ol_need_ahead`, `ol_v_allow`, `ol_gpts`; in-flight keys `ground_ahead`,
+  `ground_rise_share`, `ground_rate_ahead_s`, `ground_need_lag_s`. The toy takes `ground(x, z)` with a grid relayed
+  as `run_active_frame` builds it, `eng`, and `lend` (a speed that lends height when it slows), all off by
+  default. `tools/replay_one_law.py --ground` replays a recorded leg through the ground functions.
 
 ## Commands
 
