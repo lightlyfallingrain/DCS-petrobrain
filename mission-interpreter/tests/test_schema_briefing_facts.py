@@ -304,6 +304,7 @@ def _rescue_angels_mission() -> RawMission:
         trigger_rules=(),
         briefing=_EMPTY_BRIEFING,
         kneeboard_images=(),
+        briefing_images={},
         trig_raw={"start_time": 47400},
         raw={"start_time": 47400},
     )

@@ -45,6 +45,7 @@ def _mission_with_drawings(layers: list[dict[str, object]]) -> RawMission:
         trigger_rules=(),
         briefing=_EMPTY_BRIEFING,
         kneeboard_images=(),
+        briefing_images={},
         trig_raw={},
         raw={"drawings": {"layers": layers}},
     )
@@ -200,6 +201,7 @@ def test_no_drawings_at_all_yields_no_objects_in_scope() -> None:
         trigger_rules=(),
         briefing=_EMPTY_BRIEFING,
         kneeboard_images=(),
+        briefing_images={},
         trig_raw={},
         raw={},
     )
@@ -323,6 +325,7 @@ def test_mission_with_no_drawings_yields_empty_territory_and_no_candidates() -> 
         trigger_rules=(),
         briefing=_EMPTY_BRIEFING,
         kneeboard_images=(),
+        briefing_images={},
         trig_raw={},
         raw={},
     )

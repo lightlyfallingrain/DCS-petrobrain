@@ -78,6 +78,7 @@ def _mission(
         trigger_rules=(),
         briefing=_EMPTY_BRIEFING,
         kneeboard_images=(),
+        briefing_images={},
         trig_raw={},
         raw={},
     )

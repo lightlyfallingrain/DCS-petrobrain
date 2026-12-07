@@ -235,5 +235,11 @@ class RawMission:
     trigger_rules: tuple[TriggerRule, ...]
     briefing: BriefingText
     kneeboard_images: tuple[str, ...]
+    #: `plans/mi-brief-prose/plan.md` Stage 1 -- side-letter (`"R"`/`"B"`/
+    #: `"N"`) -> ordered, already-`mapResource`-resolved filenames (e.g.
+    #: `"6-1ENG.png"`), never the raw bytes themselves (opened on demand
+    #: by the server, Stage 6). `()` for a side with no briefing images
+    #: or a mission with no `l10n/DEFAULT/mapResource` member at all.
+    briefing_images: Mapping[str, tuple[str, ...]]
     trig_raw: Mapping[str, Any]
     raw: Mapping[str, Any]

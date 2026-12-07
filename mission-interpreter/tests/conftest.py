@@ -58,6 +58,37 @@ REAL_RESCUE_ANGELS_MIZ_PATH = (
     / "Mi-8MTV2 - Syria - Rescue Angels.miz"
 )
 
+#: `plans/mi-brief-prose/plan.md` (MI-8) -- the CSAR mission this plan
+#: was written against, shipped by DCS **unpacked** (a directory, not a
+#: `.miz` zip -- `mission-interpreter/research/
+#: 2026-12-08-pilot-brief-real-bytes.md`). Not present in every checkout;
+#: guard with `@pytest.mark.skipif(not REAL_CSAR_MISSION_DIR.exists(),
+#: ...)`, same convention as `REAL_SAMPLE_MIZ_PATH`. Use
+#: `zip_real_csar_mission` to get a real `.miz` file `miz.reader.read_miz`
+#: can open.
+REAL_CSAR_MISSION_DIR = (
+    Path(__file__).resolve().parents[2]
+    / "win-mac-sync"
+    / "from-windows"
+    / "mission-files"
+    / "mi-24-syria-csar"
+)
+
+
+def zip_real_csar_mission(tmp_path: Path) -> Path:
+    """Zips `REAL_CSAR_MISSION_DIR`'s unpacked members into a real
+    `.miz` file under `tmp_path` and returns its path. Callers must
+    guard on `REAL_CSAR_MISSION_DIR.exists()` first."""
+    import zipfile
+
+    miz_path = tmp_path / "mi-24-syria-csar.miz"
+    with zipfile.ZipFile(miz_path, "w") as archive:
+        for member in sorted(REAL_CSAR_MISSION_DIR.rglob("*")):
+            if member.is_file():
+                archive.write(member, member.relative_to(REAL_CSAR_MISSION_DIR))
+    return miz_path
+
+
 #: Shape `synth.synthesize._parse_response` requires -- copied from
 #: `test_synth_synthesize.py`'s own `_HAPPY_RESPONSE`, not imported (that
 #: module is a test file, not a fixture module). Restructured
