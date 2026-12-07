@@ -48,3 +48,81 @@ whole-plan interaction check (triggered at ≥2 amendments) does not apply yet.
 ### Questions for the user
 
 - None beyond the plan's own U1–U4, which are the Architect's legitimate open decisions (MANPADS vocabulary, the bubble-radius literal's provenance, the altitude-ceiling value *and* its ASL/AGL treatment, the fixed-target gap) and are already surfaced in `plan.md` "Decisions Requiring User Input" for the orchestrator to ask. This check adds one new item: **should E10 (friendly ground units on the route) get its own stage in this plan, or an explicit deferral to a named milestone?** — it is currently neither.
+
+## Re-check (3eabe1bf)
+
+Checked `plan.md` at `3eabe1bf` against `480b281e` (the version this role last checked). Two things
+changed in the amendment: a fix to Finding 2's "mock 9" citation, and a new Stage 4 addition closing
+Finding 1 (E10). `gq.sh "friendly ground units on the brief page"` was queried first — nothing in
+the graph documents a friendly-ground-unit page field anywhere else in the project, and a direct
+`git show 3eabe1bf:mission-interpreter/src/schema/briefing_facts.py | grep -i ground` still returns
+nothing — confirming the gap Finding 1 named was real and that this stage is genuinely new, not a
+rebuild of something that already existed.
+
+**E10 closure, checked against the user's own words.** Mock 3 (`explore-notes.md` line 97): *"BTR-82A
+group "PAN" beside WP1, 37S BV 314 505": "this is good addition"*. The new Stage 4 paragraph
+produces exactly this shape — *"Friendly ground: <type> group "<name>" beside WP<n>, <MGRS>"* — with
+no unit count, matching the mock's own line (which carries no count either). `relevant` is computed
+with the same bubble-radius geometry helper Stage 3 already built (no new geometry mechanism), and
+the source set is "every own-side `vehicle`/`ship` group MI-7's crew-available filter keeps (own
+side, not late activation)" — this is exactly E10's own stated rule, carried over from `alignment.md`
+verbatim (*"under MI-7's own-side rule (hidden-on-map: known; late activation: not there yet)"*):
+hidden-on-map own units are included, late-activation own units are excluded. Checked `Group.category`
+exists as a parsed field (`mission-interpreter/src/miz/tree.py` line 96) at this commit, so the
+`vehicle`/`ship` category test the new paragraph relies on is not invented. The test case named
+(CSAR's "PAN" relevant/named WP1; "SAA" kept but not relevant) matches the two-tier "kept as data,
+shown only if relevant" posture the rest of the plan already uses for flights — same shape, not a
+new filtering idea. **E10: now met, Stage 4.**
+
+**Citation fix, checked.** The new text reads "the accepted mock's layout (artifact version 9; notes
+'Mock 6' onward)" in both places the old "mock 9" text appeared (Affected Modules and Stage 6 prose;
+the Design Overview's diagram comment was not part of this diff but doesn't carry the citation
+itself). This resolves Finding 2 correctly: it keeps the information the "9" carried (the artifact
+revision the user actually approved) while pointing a reader at the real `explore-notes.md` heading
+("Mock 6") instead of a non-existent one. No remaining drift between the plan's citation and the
+notes.
+
+**Whole-plan check: not yet triggered.** This plan has had exactly **two** amendments since Architect
+first wrote it: (1) the main-loop amendment widening "operating in the area" to attack-task
+waypoints (first checked at `e1d3b994`, already in the table above as part of E8's "narrowed"
+status), and (2) this E10/citation amendment (`3eabe1bf`). The rule in `docs/BEHAVIOUR_ALIGNMENT.md`
+triggers the whole-plan interaction check "before every flight card for a plan that has had two or
+more amendments since the last whole-plan check" — two now stand, so it is run here rather than
+deferred again.
+
+**Interaction table:**
+
+| amendment | earlier decision/mechanism it touches | meaning changed? | finding |
+|---|---|---|---|
+| Attack-task-as-"operating in area" (Stage 3, `is_relevant_flight`'s `ORBIT`/operating-in-area branch) | Stage 3's own altitude-ceiling branch (`_LOW_ALTITUDE_CEILING_M`, U3); the relevance test's overall shape (4 independent OR branches) | No — it adds a **fifth, separate** OR branch (orbit/attack-task, altitude ignored) alongside the existing "low and in area" branch (altitude checked). The altitude ceiling's own meaning is untouched: it still gates only the "plain transit leg" branch, exactly as before. The new branch is reached only by a different, named task-type test (`Orbit`/`AttackGroup`/etc.), not by relaxing the altitude test itself. |
+| Friendly-ground-units stage (Stage 4, new `FriendlyGround`/`friendly_ground`) | the bubble-radius geometry helper (`PLAYER_BUBBLE_RADIUS_M`, U2) that Stage 3 built first | No — it's a **second consumer** of the same helper, with its own, simpler relevance test (position-only, no task-type or altitude branch at all, since a ground unit's "task" and "altitude" aren't the geometry this fact cares about). It doesn't add a branch to Stage 3's function, touch `_LOW_ALTITUDE_CEILING_M`, or change what "relevant" means for a flight. |
+
+**Is there a BL-16-shaped combination?** No. The BL-16 upset came from two amendments that shared one
+*protective* mechanism (the terrain branch) and together removed its only cap, so a routine climb got
+read as an unlimited ground-avoidance need. Here the two amendments touch **different fields**
+(`FriendlyFlight.relevant` vs. the new `FriendlyGround.relevant`) computed by **different functions**,
+sharing only a geometry *helper* (point-to-polyline distance + a radius constant), not a shared
+branch or a shared cap. Widening the attack-task branch doesn't make the ground-unit test any more or
+less permissive, and adding ground units doesn't touch the flight relevance test's altitude ceiling.
+Neither amendment removes a cap from a mechanism the other amendment also writes to.
+
+**Concept-name check.** "Relevant" (on both `FriendlyFlight` and the new `FriendlyGround`) still means
+exactly what E8/E10 describe: operating near the player's own route or destination, by one of a
+small, named set of geometric/task tests — never a protective or safety concept, so the "sane values,
+always" ranking (aircraft limits > protective need > routine profile) doesn't apply here; this plan
+doesn't control the aircraft, it renders a briefing page. No concept was stretched to take on an input
+it wasn't named for.
+
+**Verdict for the re-check: CONCERNS → both open items now closed.** E10 is met (Stage 4), the
+citation is fixed, and the whole-plan interaction check finds no cross-amendment problem. Nothing in
+this re-check reopens U1–U4 (the Architect's own open decisions), which remain for the orchestrator to
+ask as before.
+
+**Revised verdict: ALIGNED.**
+
+### Questions for the user
+
+- Carried from before: U1–U4 in `plan.md` "Decisions Requiring User Input" (MANPADS vocabulary,
+  the bubble-radius literal's provenance, the altitude-ceiling value and its ASL/AGL treatment, the
+  fixed-target gap) — Architect's own open decisions, unaffected by this amendment.
+- No new question from this re-check.
