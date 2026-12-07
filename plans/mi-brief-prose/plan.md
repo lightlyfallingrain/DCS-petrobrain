@@ -410,6 +410,11 @@ rather than leaving it fully open.
 
 ### Decisions Requiring User Input
 
+**Settled 2026-12-08 on the recommendations below.** User: *"when fix branch merges, go ahead and
+implement MI-8 unless there's something critical to ask"*. None of U1–U4 was judged critical; all
+four take the recommendation as written, and were shown to the user in the diagram artifact
+(https://claude.ai/artifact/S6Q9q1Lh4RhdEs1eqT5Zr4) with "say if you disagree".
+
 - **U1: `has_manpads` as a second keyword exception on `type_prior`, or accept the coarser
   "infantry" phrasing with no MANPADS distinction?** `op_class` buckets MANPAD teams under
   `OP_INFANTRY` (deliberate, per the predecessor plan's own U1) — recommend: add `has_manpads` as a
