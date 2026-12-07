@@ -135,3 +135,83 @@ mission-interpreter venv, removed before handoff). Rendered the territory/legend
 directly against the real Flaming Aleppo `.miz` (via its absolute path in the main checkout,
 read-only, nothing copied or committed) to verify the implementer's own reported counts. The
 Required Fix above was reproduced directly in this worktree, not inferred from reading alone.
+
+---
+
+### Fix round, 2026-12-07
+
+Context: Petrobrain is a hobby add-on for the DCS World flight-simulation video game; everything
+below concerns simulated game systems in a video game, nothing real.
+
+Reviewed the fix for Required Fix 1 above, commit `af25629e6cdf6e708813dca294c861ad95f60720`
+(`feature/mi-briefing-reading`'s tip), described in `implementation.md`'s "Review fixes, Stages
+5-7". `has_reading(key) = self.load_reading(key) is not None` -- exactly the shape suggested.
+
+**Counterfactual, reproduced myself, not taken on the implementer's word:** reverted `has_reading`
+to the bare `Path.exists()` check, ran `tests/test_service_runs.py` -- both new tests fail exactly
+as the Required Fix predicted (`assert not True` on `has_reading`; `assert 'done' == 'queued'` on
+`request_full`). Restored the one-line fix and confirmed by `shasum` that `store.py` matched its
+committed content exactly (no stray diff). Re-ran green.
+
+**Every caller checked, not just the ones implementation.md names:**
+
+- `RunManager.state_of`/`request_full` (`service/runs.py:145,163`) and `announce_mission_start`
+  (`:185`) -- all three gated on `has_reading`, all three now schema-aware. Confirmed by grep: no
+  other call site exists.
+- `server.py`'s `GET /readings/{key}` handler builds its response from `manager.state_of(key)`
+  (now fixed) and a **second**, separate `store.load_reading(key)` call for the `"reading"` field
+  (which was already schema-aware before this fix -- `load_reading` was never the buggy method).
+  So a stale key now correctly surfaces as a non-`"done"` state with a `null` `"reading"` field
+  over HTTP, not a mismatched pair.
+- `body-layer/src/mission_reading_client.py` -- confirmed directly, not just by implementation.md's
+  claim: it only reads the server's own `state`/`reading`/`route`/`reason` JSON fields back
+  (`_parse_plain_route` and friends), no local existence check of its own. Nothing here needed to
+  change, and nothing here relied on the old "exists means done" shortcut.
+- `test_service_server.py`'s four `assert not store.has_reading(...)` calls (cancelled, three
+  failure-reason cases) are unaffected -- a cancelled/failed run never writes `reading.json` at
+  all, so `Path.exists()` and `load_reading(...) is not None` agree in every case those tests
+  cover.
+
+**Performance**: `has_reading` now reads and `json.loads`'s `reading.json` on every call, where it
+previously was a bare stat. Call frequency is low by construction, not by luck -- `state_of` is
+polled by `body-layer`'s `mission_reading_client.py` every `status_poll_interval_s` (2.0 s default)
+only until a terminal state is reached (`_TERMINAL_STATES`), and `request_full`/
+`announce_mission_start` fire once per mission (re)start, not per poll. `reading.json` is the
+*compact* `RuntimeMissionUnderstanding` (`runtime/compact.py`), not the full `MissionUnderstanding`
+(that is `understanding.json`, never touched by `has_reading`) -- a small file. **One real,
+pre-existing inefficiency, not introduced by this fix**: `GET /readings/{key}`'s handler now reads
+and parses `reading.json` twice per call (once inside `state_of`'s `has_reading`, once directly for
+the `"reading"` field) where it read it once before (the old `has_reading` didn't touch the file).
+At this call rate and file size this is not worth a required fix -- flagging as optional only.
+
+**No caller relied on existence alone and got missed** -- the review's own "every caller" framing
+held up under a second check with grep as the instrument, not memory.
+
+**Checks**, run from inside this worktree (`.venv/bin/mypy`/`ruff`/`pytest`), `.venv` symlinked from
+the main checkout's `mission-interpreter/.venv`, removed before handoff:
+
+- `ruff format --check src tests` -- pass (65 files already formatted).
+- `ruff check src tests` -- pass.
+- `mypy --strict src` -- pass (42 source files).
+- `.claude/scripts/fast-tests.sh mission-interpreter` -- 197 passed, 4 skipped.
+- Full `pytest` (`fast-tests.sh --full`) -- 219 passed, 4 skipped, matching implementation.md's own
+  reported count exactly (two more than the prior pass's 217, both new).
+
+### Optional Refinements (fix round)
+
+- **`GET /readings/{key}` parses `reading.json` twice per call** (once via `state_of`'s
+  `has_reading`, once directly for the response's `"reading"` field) -- harmless at this call rate
+  (2 s poll, small file, stops at a terminal state) but a one-line tidy (`server.py` could reuse
+  one `load_reading` result for both) if anyone is in that function again. (optional)
+
+### Verdict (fix round)
+
+APPROVED
+
+### Review Confidence (fix round)
+
+Full read -- the fix diff (`store.py`, new `tests/test_service_runs.py`, implementation.md's new
+section), `service/runs.py` (every `has_reading` call site), `server.py`'s `GET /readings/{key}`
+handler, and `body-layer/src/mission_reading_client.py`'s read-side. Counterfactual revert/re-run/
+restore performed directly in this worktree, not inferred from implementation.md's own account of
+having done so.
