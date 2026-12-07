@@ -152,6 +152,22 @@ So until the fog-of-war rules exist (MI-7's deferred Stage 8), an allied flight'
 shown only when its target is fixed (static object, building, airfield, fixed SAM site); a mobile
 target (here the Su-25s' FSA infantry group) is not named — the row says "CAS" only.
 
+## Mock 6: briefing images beside the text (2026-12-08)
+
+User: *"Make the page two-column. Left side the briefing text, right side images from miz file."*
+Pending: Q1 (all allied flights or relevant only) and Q2 (ETA column) — *"I'll come back to
+Q1,Q2"*.
+
+The mission carries 5 briefing-window images for red (`pictureFileNameR` → `ResKey_ImageBriefing_
+420..424` → `l10n/DEFAULT/mapResource` → `6-1ENG.png`, `M6-1ENG.png` … `M6-4ENG.png`) and 8
+kneeboard pages (`KNEEBOARD/IMAGES/*.png`). They hold facts the text does not:
+- `M6-1ENG`: route DP → WP-1 **009°/27** with ILS 109.10 MHz 179° — the author's course is
+  magnetic (our true course is 015°, 28.0 km; Syria's variation is ~6° E).
+- `M6-2ENG`: the **SAR area** box and the **Su-24 crash site**, over the territory colours.
+- `M6-3ENG`: the **helicopter landing site** at Khmeimim, spot 43.
+- `M6-4ENG`: a racetrack approach (100 km/h, 100 m, 15° bank).
+- Kneeboard `PLN-M6-1`: the comms/NDB plan in Russian (same as the text).
+
 ## Open (asked 2026-12-07)
 
 - What makes a friendly flight relevant to the pilot — the geometry above, or something else?
