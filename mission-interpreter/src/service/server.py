@@ -162,6 +162,7 @@ def _make_handler(
                 # Idempotent -- plan: "PUT on a key with a stored route
                 # returns it without re-parsing."
                 self._respond_json(200, store.load_route(key))
+                manager.announce_mission_start(key)
                 return
 
             # No key/bytes hash check here -- see the module docstring's
@@ -181,6 +182,7 @@ def _make_handler(
                 return
             store.save_route(key, result)
             self._respond_json(200, store.load_route(key))
+            manager.announce_mission_start(key)
 
         def _handle_post_full(self, key: str) -> None:
             if not is_valid_key(key):

@@ -50,6 +50,7 @@ def _running_server(
         world_model_url=world_model_url,
         ollama_model=ollama_model,
         ollama_url=ollama_url,
+        console_output=io.StringIO(),
     )
     server = MissionInterpreterServer(store, manager, host="127.0.0.1", port=0)
     with server:
@@ -272,6 +273,39 @@ def test_full_run_is_deduped_second_post_does_not_start_a_second_run(
     status, body = _post(base_url, f"/readings/{synthetic_key}/full")
     assert status == 200
     assert body["state"] == "done"
+
+
+def test_mission_start_and_reused_reading_are_printed_to_the_console(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    """User, 2026-12-07: the MI terminal is the one place the reading is
+    visible, so every mission start says so and a reused reading prints
+    the same briefing a fresh run does."""
+    base_url, _, manager = running_server
+    output = manager._output()
+    assert isinstance(output, io.StringIO)
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    _post(base_url, f"/readings/{synthetic_key}/full")
+    _wait_for_terminal_state(base_url, synthetic_key)
+    assert f"mission start: key {synthetic_key[:12]}..." in output.getvalue()
+    assert "no saved reading" in output.getvalue()
+    assert "=== done: reading saved (questions: none) ===" in output.getvalue()
+
+    output.seek(0)
+    output.truncate()
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    status, body = _post(base_url, f"/readings/{synthetic_key}/full")
+
+    assert (status, body["state"]) == (200, "done")
+    text = output.getvalue()
+    assert "saved reading on file" in text
+    assert (
+        f"=== using saved reading, key {synthetic_key[:12]}... (questions: none) ==="
+        in text
+    )
+    assert "Theatre: TestTheatre  [FACT]" in text
 
 
 def test_cancel_before_worker_picks_it_up(
