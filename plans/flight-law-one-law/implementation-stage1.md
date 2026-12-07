@@ -1466,5 +1466,5 @@ None removed. Comments rewritten next to changed code: `step_references`' and `s
 aircraft-layer: `ruff format --check src tests tools` pass; `ruff check src tests tools` pass; `mypy src` (strict)
 pass (31 files); `mypy --strict tools/replay_one_law.py` pass; `luac5.1 -p` on every `dcs-export` Lua file pass,
 globals read by `flight_law_one.lua` stdlib only (`ipairs math pairs string table tostring type`);
-`.claude/scripts/fast-tests.sh aircraft-layer`: see the final report. body-layer and world-model are not touched.
+`.claude/scripts/fast-tests.sh aircraft-layer`: **2048 passed, 14 xfailed** (9 before, 5 new). body-layer and world-model not touched.
 `aircraft-layer/.venv` was a temporary symlink to the main checkout's, never staged, removed after the last commit.
