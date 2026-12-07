@@ -27,6 +27,8 @@ JSON lines (`trace.jsonl`; rows with `"kind": "trace"` or no `kind` at all):
 - **the nose against the heading reference** (plan 1.18 (3), D8-4): per speed change and per
   roll-out, its largest distance while the reference is at rest and the bank under 5 deg, and how
   long it is more than 1 deg off; per hold, the sideslip at rest's trim (`ol_beta_trim`);
+- **the performance end** (plan 1.20 (3), card 9 row 5): how long and how far the climb bound
+  and the slowing pace for ground stood above their routine ends, and the sideslip pedal's range;
 - **movements by size** (`--movements`): each control's movements in the run definition of the
   architect's `stickpace.py`, to read beside the pilot's table in plan section 1.12;
 - **the ground** (`--ground`, plan 1.19 (5), test (be)): the recorded leg (the ground under the
@@ -60,7 +62,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -1043,6 +1045,61 @@ def rest_report(session: Sequence[Record]) -> list[str]:
     return lines
 
 
+def performance_report(session: Sequence[Record]) -> list[str]:
+    """Amendment 10 (plan 1.20 (3), card 9 row 5): how far the ground took the two values toward
+    their performance ends, read from the law's own trace. The climb: the seconds the height
+    plan's climb bound (`ol_climb_top`) stood above the routine climb and its largest value, beside
+    the largest climb the ground needed (`ol_perf_h`). The slowing: the seconds the speed plan's
+    slowing bound (`ol_slow_pace`) stood above the routine pace, its largest value, and the largest
+    speed flown above the speed goal flown (`ol_perf_v`). And the sideslip pedal's range
+    (`ol_slip_p`, D10-5). A trace flown before amendment 10 has none of them and gives no line."""
+    lines: list[str] = []
+    tops = [(num(r, "t"), num(r, "ol_climb_top"), num(r, "ol_perf_h")) for r in session]
+    tops_seen = [(t, c, w) for t, c, w in tops if t is not None and c is not None]
+    if tops_seen:
+        routine = min(c for _, c, _ in tops_seen)
+        above = _seconds_where(tops_seen, lambda c: c > routine + 1e-6)
+        needs = [w for _, _, w in tops_seen if w is not None]
+        lines.append(
+            f"climb bound for ground: above the routine {routine:.1f} m/s for {above:.1f} s,"
+            f" largest {max(c for _, c, _ in tops_seen):.1f} m/s;"
+            f" the ground needed at most {_fmt(max(needs) if needs else None, '.1f')} m/s"
+        )
+    paces = [
+        (num(r, "t"), num(r, "ol_slow_pace"), num(r, "ol_perf_v")) for r in session
+    ]
+    paces_seen = [(t, p, e) for t, p, e in paces if t is not None and p is not None]
+    if paces_seen:
+        routine = min(p for _, p, _ in paces_seen)
+        above = _seconds_where(paces_seen, lambda p: p > routine + 1e-6)
+        excess = [e for _, _, e in paces_seen if e is not None]
+        lines.append(
+            f"slowing for ground: above the routine {routine:.2f} m/s^2 for {above:.1f} s,"
+            f" largest {max(p for _, p, _ in paces_seen):.2f} m/s^2;"
+            f" speed flown at most {_fmt(max(excess) * 3.6 if excess else None, '.0f')} km/h"
+            " over the speed goal flown"
+        )
+    slips = [s for r in session if (s := num(r, "ol_slip_p")) is not None]
+    if slips:
+        lines.append(
+            f"sideslip pedal (D10-5): {min(slips):+.3f} to {max(slips):+.3f} of pedal"
+        )
+    return lines
+
+
+def _seconds_where(
+    rows: Sequence[tuple[float | None, float | None, float | None]],
+    test: Callable[[float], bool],
+) -> float:
+    """The time, s, over which the second value of consecutive rows passes `test`, each row
+    counted until the next."""
+    total = 0.0
+    for (t0, v0, _), (t1, _, _) in itertools.pairwise(rows):
+        if t0 is not None and t1 is not None and v0 is not None and test(v0):
+            total += t1 - t0
+    return total
+
+
 def _goal_changes(
     session: Sequence[Record], label: str, least: float
 ) -> list[tuple[int, int, float, float]]:
@@ -1674,6 +1731,7 @@ def report(
         lines.extend(reference_report(session))
         lines.extend(change_report(session))
         lines.extend(rest_report(session))
+        lines.extend(performance_report(session))
         if with_movements:
             for label, name in (
                 ("ck_p", "stick"),

@@ -360,6 +360,18 @@ local ONE_LAW_KEYS = {
     ground_rise_share = { 0.25, 1.0 },
     ground_rate_ahead_s = { 0.5, 4.0 },
     ground_need_lag_s = { 0.0, 2.0 },
+    -- Amendment 10 (plan 1.20 (3)): the ground's switch (1 on, 0 the law of
+    -- 1.19) and its slowing pace and time; the pedals' switch (1 on, 0 the
+    -- yaw before amendment 10, card 9 rows 1 and 2) and its two gains (both
+    -- 0 is the ball loop). `climb_sane_max_mps` is a sane-values ceiling,
+    -- not a value to fly with (U95), so it is not here; nor are D10-6's two
+    -- (parked, U94).
+    ground_perf = { 0, 1 },
+    perf_slow_accel_mps2 = { 0.8, 2.5 },
+    ground_slow_time_s = { 5.0, 20.0 },
+    slip_pedals = { 0, 1 },
+    k_slip_pedal = { 0.0, 0.03 },
+    k_slip_pedal_p = { 0.0, 0.03 },
 }
 
 -- The table and field a profile key names: `one_law__NAME` is

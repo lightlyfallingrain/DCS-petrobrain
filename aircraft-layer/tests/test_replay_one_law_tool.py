@@ -659,6 +659,36 @@ def test_the_trim_is_read_per_hold() -> None:
     assert tool.holds(rows[:500]) == []
 
 
+def test_the_performance_end_is_read_from_the_laws_own_trace() -> None:
+    """1.20 (3), card 9 row 5: rows every 0.5 s; the climb bound at the routine 8 m/s, then 11 m/s
+    for 3 s (the ground needing up to 11.5), back to 8; the slowing bound at 0.8 m/s^2, then 1.5
+    for 2 s with the speed flown 10 m/s over the goal flown; the sideslip pedal from -0.02 to
+    +0.05. A trace without the fields gives no line."""
+    rows: list[tool.Record] = []
+    for i in range(20):
+        t = 0.5 * i
+        high = 4 <= i < 10
+        slow = 12 <= i < 16
+        rows.append(
+            {
+                "t": t,
+                "ol_climb_top": 11.0 if high else 8.0,
+                "ol_perf_h": 11.5 if high else 0.0,
+                "ol_slow_pace": 1.5 if slow else 0.8,
+                "ol_perf_v": 10.0 if slow else 0.0,
+                "ol_slip_p": -0.02 + 0.07 * i / 19,
+            }
+        )
+    assert tool.performance_report(rows) == [
+        "climb bound for ground: above the routine 8.0 m/s for 3.0 s, largest 11.0 m/s;"
+        " the ground needed at most 11.5 m/s",
+        "slowing for ground: above the routine 0.80 m/s^2 for 2.0 s, largest 1.50 m/s^2;"
+        " speed flown at most 36 km/h over the speed goal flown",
+        "sideslip pedal (D10-5): -0.020 to +0.050 of pedal",
+    ]
+    assert tool.performance_report([{"t": 0.0}, {"t": 0.5}]) == []
+
+
 def _leg_rows(*, with_ground_field: bool) -> list[tool.Record]:
     """A recorded leg at 200 km/h (55.6 m/s), "altitude 100" held level at 200 m of sea-level
     height over flat ground at 100 m that rises 30 m between 3000 m and 3300 m (the 30 m rise of
