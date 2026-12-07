@@ -14,6 +14,10 @@ Usage:
   python3 ground_line.py toy
   python3 ground_line.py store <syria-full.sqlite> <world-model/src> [heading_deg ...]
 
+D9-6 runs as answered (U90, U91, 2026-12-07: one 140 km/h lower bound for the
+set height and the floor alike); `answered=False` gives the form first written
+(50 km/h delta, 100 km/h floor), kept for the superseded rows of plan 1.19 (5).
+
 The store is the world-model's SRTM grid (500 m samples, external data, not
 DCS's own terrain): the profile is read at run time and never written here.
 """
@@ -51,8 +55,12 @@ TAU_MIN = 1.0  # terrain_tau_min_s
 LIFT_JERK = 2.2  # lift cell x collective pace (1.12)
 LOSS = 0.5  # lift lost per m/s of vertical speed (1.16)
 SPEED_ACC = 0.8  # one_law.speed_accel_cap_mps2
-GIVE_MAX = 50.0 / 3.6  # speed_give_max_delta_kmh
-GIVE_FLOOR = 100.0 / 3.6  # speed_give_floor_kmh
+GIVE_MAX = 50.0 / 3.6  # speed_give_max_delta_kmh (superseded for the one law, U90/U91)
+GIVE_FLOOR = 100.0 / 3.6  # speed_give_floor_kmh (today's law; superseded for the one law)
+# U90/U91 as answered (user, 2026-12-06): the speed goal flown comes down no
+# further than 140 km/h, the best-climb speed the user found, for the set
+# height and the floor alike; no delta cap. `one_law.speed_give_floor_kmh`.
+GIVE_FLOOR_ANSWERED = 140.0 / 3.6
 # New in 1.19, first cuts.
 RISE_SHARE = 0.5  # one_law.ground_rise_share
 NEED_LAG_S = 0.6  # one_law.ground_need_lag_s: half the 1.25 s a raise of 0.5 takes
@@ -182,7 +190,7 @@ def run(profile: Callable[[float], float], length_m: float, v_kmh: float, c_goal
         ahead: bool = True, give: bool = True, eng_factor: float = 1.0,
         look: bool = True, ahead_s: float = AHEAD_S, give_goal: bool = True,
         cap50: bool = False, clock_goal: bool = True,
-        low_band: bool = False) -> dict[str, float]:
+        low_band: bool = False, answered: bool = True) -> dict[str, float]:
     v_goal = v_kmh / 3.6
     v = v_goal
     s = 0.0
@@ -267,7 +275,15 @@ def run(profile: Callable[[float], float], length_m: float, v_kmh: float, c_goal
             out["bind_s"] += DT
         # D9-6: the speed the ground allows.
         v_flown = v_goal
-        if give:
+        if give and answered:
+            # D9-6 as answered (U90, U91): one lower bound, 140 km/h, for both
+            # lines; a speed goal at or under 140 km/h is not slowed.
+            sa = speed_allowed(pts, asl, v, f_eff * (1.0 - RELIEF), lag)
+            if give_goal:
+                sa = min(sa, speed_allowed(pts, asl, v, c_goal * (1.0 - BAND), lag))
+            v_flown = min(v_goal, max(sa, GIVE_FLOOR_ANSWERED))
+        elif give:
+            # D9-6 as first written (superseded 2026-12-07, U90, U91).
             # For the floor line: as slow as lift needs, never under 100 km/h.
             v_flown = min(v_goal, max(speed_allowed(pts, asl, v, f_eff * (1.0 - RELIEF), lag),
                                       GIVE_FLOOR if not cap50 else v_goal - GIVE_MAX, GIVE_FLOOR))
@@ -353,8 +369,10 @@ def toy() -> None:
             for kmh in (150, 200, 250):
                 show(f"{name}, 'altitude {c}', {kmh} km/h", run(prof, length, kmh, c))
             show(f"{name}, 'altitude {c}', 250 km/h, floor give only", run(prof, length, 250, c, give_goal=False))
-            show(f"{name}, 'altitude {c}', 250 km/h, floor give capped 50 km/h",
-                 run(prof, length, 250, c, give_goal=False, cap50=True))
+            show(f"{name}, 'altitude {c}', 250 km/h, floor give capped 50 km/h (superseded)",
+                 run(prof, length, 250, c, give_goal=False, cap50=True, answered=False))
+            show(f"{name}, 'altitude {c}', 250 km/h, D9-6 as first written (superseded)",
+                 run(prof, length, 250, c, answered=False))
             show(f"{name}, 'altitude {c}', 250 km/h, no speed give", run(prof, length, 250, c, give=False))
 
 
