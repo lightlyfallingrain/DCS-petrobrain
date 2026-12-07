@@ -138,3 +138,43 @@ committing forward. Every one of the four commits above passes `ruff format --ch
   test suite (there are many, across `test_filter.py`, `test_schema_understanding.py`,
   `test_runtime_route_read.py`, `test_filter_type_prior.py`) needed no changes at all for Stage 4's
   `miz.tree` amendment.
+- **Optional refinement, reconciled**: the plan's "Effort against value" section describes
+  "changes the schema twice (`SCHEMA_VERSION` bump)"; the actual cadence is one bump (→2, Stage 1)
+  with Stages 3/4's new fields added under that same version — sound per `service/store.py`'s
+  existing "any version mismatch is simply not current" handling (a version-keyed cache miss, not
+  a per-field migration), just not what the plan's own wording described. Noted here rather than
+  edited into the plan, per the review's optional item.
+
+### Review fixes (`plans/mi-briefing-reading/review-stages1-4.md`)
+
+**Required fix 1 — `type_prior.py`'s pinning test pinned against a copy of itself.**
+`test_pinning_copied_rows_match_body_layer_object_model` asserted `type_prior._TYPE_TO_OP_CLASS`
+against a hand-typed `expected` dict living in the same test file — both "sides" of that
+comparison were maintained by the same hand, so a real drift in either table could never fail it.
+Fixed by following `test_miz_mission_key.py`'s own precedent exactly (one externally-fixed value
+both sides' tests assert against independently): a single `_PINNED_TYPE_TO_OP_CLASS` tuple,
+computed once by running body-layer's real `profile_for` against every row (checked 2026-12-07),
+copied verbatim into **both** `mission-interpreter/tests/test_filter_type_prior.py` and the new
+`body-layer/tests/test_object_model_type_prior_pin.py`. Neither subproject imports the other —
+mission-interpreter's test asserts `type_prior.py`'s own table against the anchor; body-layer's
+new test asserts `profile_for`'s real result against the same anchor. A drift on either side now
+fails that side's own test.
+
+**Required fix 2 — non-finite float parses in Stage 4's new fields.** `miz/reader.py`'s
+`_parse_coalition` (`Coalition.bullseye`) and `_parse_group` (`Group.frequency`) both did a bare
+`float()` on untrusted `.miz` content with no finiteness check. Added `_finite_float` (mirrors
+`runtime/route_read.py`'s own `math.isfinite` precedent) and routed both parses through it —
+non-finite degrades to `None`, the same outcome a *missing* field already gets, rather than
+propagating a NaN/Inf into `schema.briefing_facts._bullseye_name`'s world-model call or
+`BriefingFacts.friendly_flights[].frequency_mhz`. `schema/briefing_facts.py::_build_weather`'s own
+`qnh`/`temperature`/`cloud_base`/`groundTurbulence`/per-level wind conversions got the same
+treatment via a local `_finite_or_none` helper: any of the four scalar fields non-finite degrades
+the whole `Weather` to `None` (same posture as a missing required field); a non-finite `speed`/
+`dir` on one wind level drops only that level, same as a missing one already does. Tests: 6 new in
+`test_reader.py` (`_finite_float` directly, plus `_parse_coalition`/`_parse_group` with a
+NaN/Inf-carrying hand-built node, each paired with a finite-value control case) and 5 new in
+`test_schema_briefing_facts.py` (`_build_weather` called directly with each scalar field in turn
+set to NaN/Inf, plus the per-level wind skip).
+
+**Optional refinements addressed**: `player_intent/main.py::interpret`'s docstring no longer says
+"known_threats" (removed by Stage 1); the `SCHEMA_VERSION` cadence note above.

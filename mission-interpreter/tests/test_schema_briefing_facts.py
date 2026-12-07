@@ -15,6 +15,7 @@ from that check, not invented.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from filter.crew_available import filter_crew_available
@@ -28,7 +29,7 @@ from miz.tree import (
     RoutePoint,
     Unit,
 )
-from schema.briefing_facts import build_briefing_facts
+from schema.briefing_facts import _build_weather, build_briefing_facts
 from schema.build import find_ownship_side
 from world_enrich.enrich import enrich_mission
 
@@ -361,6 +362,50 @@ def test_weather_conversions() -> None:
     assert round(by_level["at8000"].from_bearing_deg, 0) == 2
     assert by_level["atGround"].altitude_m == 0.0
     assert by_level["at2000"].altitude_m == 2000.0
+
+
+def test_weather_rejects_non_finite_qnh() -> None:
+    """Review required fix 2 (`plans/mi-briefing-reading/review-
+    stages1-4.md`): a non-finite weather field degrades the whole
+    `Weather` to `None` -- same "no guessed value" posture as a missing
+    field -- rather than carrying NaN/Inf into `qnh_hpa`/`qnh_inhg`."""
+    weather = dict(_RESCUE_ANGELS_WEATHER, qnh=math.nan)
+
+    assert _build_weather(weather) is None
+
+
+def test_weather_rejects_non_finite_temperature() -> None:
+    weather = dict(_RESCUE_ANGELS_WEATHER, season={"temperature": math.inf})
+
+    assert _build_weather(weather) is None
+
+
+def test_weather_rejects_non_finite_cloud_base() -> None:
+    weather = dict(_RESCUE_ANGELS_WEATHER, clouds={"base": -math.inf})
+
+    assert _build_weather(weather) is None
+
+
+def test_weather_rejects_non_finite_turbulence() -> None:
+    weather = dict(_RESCUE_ANGELS_WEATHER, groundTurbulence=math.nan)
+
+    assert _build_weather(weather) is None
+
+
+def test_weather_skips_only_the_non_finite_wind_level() -> None:
+    """A single wind level's non-finite `speed`/`dir` drops only that
+    level -- the same per-level skip a missing field already gets --
+    rather than discarding the whole `Weather`."""
+    weather = dict(_RESCUE_ANGELS_WEATHER)
+    weather["wind"] = dict(_RESCUE_ANGELS_WEATHER["wind"])
+    weather["wind"]["atGround"] = {"speed": math.inf, "dir": 47}
+
+    built = _build_weather(weather)
+
+    assert built is not None
+    levels = {w.level for w in built.wind}
+    assert "atGround" not in levels
+    assert "at2000" in levels
 
 
 def test_loadout_and_radio_presets_present_and_typed() -> None:

@@ -98,8 +98,8 @@ def interpret(
 ) -> MissionUnderstanding:
     """MI-1 through MI-5 over one `.miz`, end to end -- parse, filter
     author-only knowledge, enrich against world-model, build the
-    mechanical `MissionUnderstanding`, synthesize purpose/task/
-    known_threats, then run `console` over whatever questions remain.
+    mechanical `MissionUnderstanding`, synthesize purpose/task, then run
+    `console` over whatever questions remain.
     `stop_event`/`on_question_count` (the MI service's own seams, Stage 2)
     are forwarded to `console.run` unchanged; the CLI's own call passes
     neither, so only true EOF can end its console session early

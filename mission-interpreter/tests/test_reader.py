@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import pytest
@@ -10,7 +11,7 @@ from fixtures.synthetic_mission import (
     write_synthetic_miz,
 )
 
-from miz.reader import read_miz
+from miz.reader import _finite_float, _parse_coalition, _parse_group, read_miz
 
 
 def test_reads_synthetic_fixture(tmp_path: Path) -> None:
@@ -122,3 +123,62 @@ def test_reads_real_sample_mission() -> None:
 
     assert len(mission.trigger_rules) > 0
     assert any(rule.predicate == "triggerStart" for rule in mission.trigger_rules)
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+def test_finite_float_rejects_non_finite(value: float) -> None:
+    """`_finite_float` is the boundary guard for every float parsed
+    directly from `.miz` content in this module (review required fix 2,
+    `plans/mi-briefing-reading/review-stages1-4.md`) -- a NaN/Inf source
+    value must degrade to `None`, the same "absent" outcome a missing
+    field already gets, never propagate."""
+    assert _finite_float(value) is None
+
+
+def test_finite_float_passes_through_a_normal_value() -> None:
+    assert _finite_float(12.5) == 12.5
+    assert _finite_float(0) == 0.0
+
+
+def test_finite_float_missing_value_is_none() -> None:
+    assert _finite_float(None) is None
+
+
+def test_parse_coalition_rejects_non_finite_bullseye() -> None:
+    """A non-finite `bullseye.x`/`.y` must not reach `Coalition.bullseye`
+    -- it degrades to `None`, same as a mission that never set a
+    bullseye at all, rather than carrying NaN/Inf onward to a world-model
+    call (`schema.briefing_facts._bullseye_name`)."""
+    node = {"bullseye": {"x": math.nan, "y": 100.0}, "country": {}}
+
+    coalition = _parse_coalition("blue", node)
+
+    assert coalition.bullseye is None
+
+
+def test_parse_coalition_keeps_finite_bullseye() -> None:
+    node = {"bullseye": {"x": 10.0, "y": 20.0}, "country": {}}
+
+    coalition = _parse_coalition("blue", node)
+
+    assert coalition.bullseye == (10.0, 20.0)
+
+
+def test_parse_group_rejects_non_finite_frequency() -> None:
+    """A non-finite `frequency` must not reach `Group.frequency` -- it
+    degrades to `None`, the same outcome as a group that never set a
+    frequency, rather than carrying NaN/Inf into
+    `BriefingFacts.friendly_flights[].frequency_mhz`."""
+    node = {"frequency": math.inf, "groupId": 1, "name": "G", "units": {}}
+
+    group = _parse_group(node, "plane")
+
+    assert group.frequency is None
+
+
+def test_parse_group_keeps_finite_frequency() -> None:
+    node = {"frequency": 127.5, "groupId": 1, "name": "G", "units": {}}
+
+    group = _parse_group(node, "plane")
+
+    assert group.frequency == 127.5

@@ -20,6 +20,7 @@ doesn't crash the whole parse.
 
 from __future__ import annotations
 
+import math
 import zipfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -160,6 +161,22 @@ def _build_raw_mission(
     )
 
 
+def _finite_float(value: Any) -> float | None:
+    """`float(value)`, or `None` if `value` is missing or does not parse
+    to a finite number (NaN/Inf included -- `math.isfinite` is the check,
+    not `isinstance`, since `float("nan")` and `float("inf")` both parse
+    without raising). Mirrors `runtime/route_read.py`'s own
+    `math.isfinite` check for the same "a value parsed from the `.miz`
+    file crosses a boundary" reason (root `CLAUDE.md`, "Sane values,
+    always") -- here the caller's posture is "no guessed value" (the
+    plan's own Invariants section), so a non-finite source value degrades
+    to absent rather than raising/failing the whole parse."""
+    if value is None:
+        return None
+    parsed = float(value)
+    return parsed if math.isfinite(parsed) else None
+
+
 def _as_ordered_list(value: Any) -> list[Any]:
     """DCS's Lua tables use `[1]`, `[2]`, ... integer keys for what are
     really arrays; the vendored parser (`_vendor.dcs_lua.loads`) returns
@@ -178,13 +195,16 @@ def _parse_coalition(side: str, node: Mapping[str, Any]) -> Coalition:
         _parse_country(c) for c in _as_ordered_list(node.get("country", {}))
     )
     bullseye_node = node.get("bullseye")
-    bullseye = (
-        (float(bullseye_node["x"]), float(bullseye_node["y"]))
-        if isinstance(bullseye_node, dict)
+    bullseye = None
+    if (
+        isinstance(bullseye_node, dict)
         and "x" in bullseye_node
         and "y" in bullseye_node
-        else None
-    )
+    ):
+        bullseye_x = _finite_float(bullseye_node["x"])
+        bullseye_y = _finite_float(bullseye_node["y"])
+        if bullseye_x is not None and bullseye_y is not None:
+            bullseye = (bullseye_x, bullseye_y)
     return Coalition(side=side, countries=countries, bullseye=bullseye)
 
 
@@ -221,7 +241,7 @@ def _parse_group(node: Mapping[str, Any], category: str) -> Group:
         units=units,
         raw=node,
         task=str(node.get("task", "")),
-        frequency=float(frequency_raw) if frequency_raw is not None else None,
+        frequency=_finite_float(frequency_raw),
         modulation=int(modulation_raw) if modulation_raw is not None else None,
     )
 

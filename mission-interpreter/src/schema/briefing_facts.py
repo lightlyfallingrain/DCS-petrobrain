@@ -222,18 +222,36 @@ def _start_time(raw_mission: Mapping[str, Any]) -> str | None:
     return f"{hours:02d}:{minutes:02d}:{secs:02d}"
 
 
+def _finite_or_none(value: Any) -> float | None:
+    """`float(value)`, or `None` if `value` isn't an `int`/`float` or
+    doesn't parse to a finite number -- mirrors `miz/reader.py`'s own
+    `_finite_float` for the same reason (root `CLAUDE.md`, "Sane values,
+    always"): `weather` is raw `.miz`-file content crossing the same
+    boundary, and this module's own "no guessed value" posture (module
+    docstring) means a non-finite source value degrades to absent rather
+    than propagating a NaN/Inf into a conversion."""
+    if not isinstance(value, (int, float)):
+        return None
+    parsed = float(value)
+    return parsed if math.isfinite(parsed) else None
+
+
 def _build_weather(weather: Mapping[str, Any]) -> Weather | None:
     season = weather.get("season")
-    qnh_mmhg = weather.get("qnh")
     clouds = weather.get("clouds")
-    turbulence_raw = weather.get("groundTurbulence")
+    temperature_c = (
+        _finite_or_none(season.get("temperature")) if isinstance(season, dict) else None
+    )
+    qnh_mmhg_f = _finite_or_none(weather.get("qnh"))
+    cloud_base_m = (
+        _finite_or_none(clouds.get("base")) if isinstance(clouds, dict) else None
+    )
+    turbulence_mps = _finite_or_none(weather.get("groundTurbulence"))
     if (
-        not isinstance(season, dict)
-        or "temperature" not in season
-        or not isinstance(qnh_mmhg, (int, float))
-        or not isinstance(clouds, dict)
-        or "base" not in clouds
-        or not isinstance(turbulence_raw, (int, float))
+        temperature_c is None
+        or qnh_mmhg_f is None
+        or cloud_base_m is None
+        or turbulence_mps is None
     ):
         return None
 
@@ -244,29 +262,26 @@ def _build_weather(weather: Mapping[str, Any]) -> Weather | None:
             reading = wind_raw.get(level)
             if not isinstance(reading, dict):
                 continue
-            speed = reading.get("speed")
-            to_bearing = reading.get("dir")
-            if not isinstance(speed, (int, float)) or not isinstance(
-                to_bearing, (int, float)
-            ):
+            speed = _finite_or_none(reading.get("speed"))
+            to_bearing = _finite_or_none(reading.get("dir"))
+            if speed is None or to_bearing is None:
                 continue
             wind.append(
                 WindReading(
                     level=level,
                     altitude_m=altitude_m,
-                    speed_mps=float(speed),
-                    from_bearing_deg=(float(to_bearing) + 180.0) % 360.0,
+                    speed_mps=speed,
+                    from_bearing_deg=(to_bearing + 180.0) % 360.0,
                 )
             )
 
-    qnh_mmhg_f = float(qnh_mmhg)
     return Weather(
-        temperature_c=float(season["temperature"]),
+        temperature_c=temperature_c,
         qnh_hpa=qnh_mmhg_f * _HPA_PER_MMHG,
         qnh_mmhg=qnh_mmhg_f,
         qnh_inhg=qnh_mmhg_f * _INHG_PER_MMHG,
-        cloud_base_m=float(clouds["base"]),
-        turbulence_mps=float(turbulence_raw) * _TURBULENCE_MPS_PER_UNIT,
+        cloud_base_m=cloud_base_m,
+        turbulence_mps=turbulence_mps * _TURBULENCE_MPS_PER_UNIT,
         wind=tuple(wind),
     )
 

@@ -202,53 +202,70 @@ def test_no_threat_signal_shaped_leak_anywhere_in_output() -> None:
             assert str(unit.y) not in serialized
 
 
-def test_pinning_copied_rows_match_body_layer_object_model() -> None:
-    """Pins `type_prior.py`'s copied `(object_type, expected_op_class)`
-    rows against the literal values checked directly against body-layer's
-    `perception.object_model.profile_for` (and `DEFAULT_OP_CLASS`),
-    2026-12-07 -- copied, not imported (module independence), same
-    posture `test_miz_mission_key.py` already has for its own shared hex
-    constant. A future drift in either table fails this test, not
-    silently."""
+#: **The shared anchor, `mission_key`-style (review required fix 1,
+#: `plans/mi-briefing-reading/review-stages1-4.md`).** `test_miz_mission_key
+#: .py`'s own pin is against one *externally computed* value (a SHA-256
+#: over fixture bytes) that both the mission-interpreter and collector
+#: sides independently assert against -- a drift in *either* side's
+#: implementation changes what it computes and fails that side's own
+#: test. This table is the same shape: it was computed once, externally
+#: to both implementations, by running body-layer's real `profile_for`
+#: against every unit-type string below (checked directly, 2026-12-07 --
+#: see `filter/type_prior.py`'s own module docstring) and is now copied
+#: verbatim into **both** `test_filter_type_prior.py` (here) and
+#: `body-layer/tests/test_object_model_type_prior_pin.py`. Neither
+#: subproject imports the other (module independence) -- this test
+#: catches a drift in `type_prior.py`'s own `_TYPE_TO_OP_CLASS`; the
+#: body-layer test catches a drift in `profile_for`'s real result for
+#: these same strings. Keep the two literal tuples identical; a future
+#: change to either side's table that isn't mirrored in the other now
+#: fails that side's own test, not silently.
+_PINNED_TYPE_TO_OP_CLASS: tuple[tuple[str, str], ...] = (
+    ("T-55", "OP_ARMORED"),
+    ("T-72B", "OP_ARMORED"),
+    ("BMP-2", "OP_ARMORED"),
+    ("BMD-1", "OP_ARMORED"),
+    ("BTR-80", "OP_ARMORED"),
+    ("BTR-82A", "OP_ARMORED"),
+    ("BRDM-2", "OP_ARMORED"),
+    ("PT_76", "OP_ARMORED"),
+    ("Tigr_233036", "OP_ARMORED"),
+    ("ZSU-23-4 Shilka", "OP_SPAAG"),
+    ("ZU-23 Emplacement", "OP_ZU23"),
+    ("tt_ZU-23", "OP_ZU23"),
+    ("Ural-375 ZU-23 Insurgent", "OP_ZU23"),
+    ("tt_DSHK", "OP_TRUCK"),
+    ("HL_DSHK", "OP_TRUCK"),
+    ("tt_KORD", "OP_TRUCK"),
+    ("HL_KORD", "OP_TRUCK"),
+    ("KAMAZ Truck", "OP_TRUCK"),
+    ("Infantry AK", "OP_INFANTRY"),
+    ("Infantry AK Ins", "OP_INFANTRY"),
+    ("Soldier M4 GRG", "OP_INFANTRY"),
+    ("Soldier RPG", "OP_INFANTRY"),
+    ("Soldier stinger", "OP_INFANTRY"),
+    ("Kub 1S91 str", "OP_MRSAM"),
+    ("Kub 2P25 ln", "OP_MRSAM"),
+    ("snr s-125 tr", "OP_SRSAM"),
+    ("5p73 s-125 ln", "OP_SRSAM"),
+    ("p-19 s-125 sr", "OP_SRSAM"),
+    ("Mi-24P", DEFAULT_OP_CLASS),
+    ("Mi-24V", DEFAULT_OP_CLASS),
+    ("Mi-8MT", DEFAULT_OP_CLASS),
+    ("MiG-21Bis", DEFAULT_OP_CLASS),
+    ("L-39ZA", DEFAULT_OP_CLASS),
+    ("Su-24MR", DEFAULT_OP_CLASS),
+    ("Su-25", DEFAULT_OP_CLASS),
+    ("UAZ-469", DEFAULT_OP_CLASS),
+)
+
+
+def test_pinning_rows_match_the_shared_anchor_table() -> None:
+    """Asserts `type_prior.py`'s own `_TYPE_TO_OP_CLASS` against the
+    shared anchor above -- this is the mission-interpreter side of the
+    cross-subproject drift check; see the anchor's own comment."""
     from filter.type_prior import _TYPE_TO_OP_CLASS
 
-    expected: dict[str, str] = {
-        "T-55": "OP_ARMORED",
-        "T-72B": "OP_ARMORED",
-        "BMP-2": "OP_ARMORED",
-        "BMD-1": "OP_ARMORED",
-        "BTR-80": "OP_ARMORED",
-        "BTR-82A": "OP_ARMORED",
-        "BRDM-2": "OP_ARMORED",
-        "PT_76": "OP_ARMORED",
-        "Tigr_233036": "OP_ARMORED",
-        "ZSU-23-4 Shilka": "OP_SPAAG",
-        "ZU-23 Emplacement": "OP_ZU23",
-        "tt_ZU-23": "OP_ZU23",
-        "Ural-375 ZU-23 Insurgent": "OP_ZU23",
-        "tt_DSHK": "OP_TRUCK",
-        "HL_DSHK": "OP_TRUCK",
-        "tt_KORD": "OP_TRUCK",
-        "HL_KORD": "OP_TRUCK",
-        "KAMAZ Truck": "OP_TRUCK",
-        "Infantry AK": "OP_INFANTRY",
-        "Infantry AK Ins": "OP_INFANTRY",
-        "Soldier M4 GRG": "OP_INFANTRY",
-        "Soldier RPG": "OP_INFANTRY",
-        "Soldier stinger": "OP_INFANTRY",
-        "Kub 1S91 str": "OP_MRSAM",
-        "Kub 2P25 ln": "OP_MRSAM",
-        "snr s-125 tr": "OP_SRSAM",
-        "5p73 s-125 ln": "OP_SRSAM",
-        "p-19 s-125 sr": "OP_SRSAM",
-        "Mi-24P": DEFAULT_OP_CLASS,
-        "Mi-24V": DEFAULT_OP_CLASS,
-        "Mi-8MT": DEFAULT_OP_CLASS,
-        "MiG-21Bis": DEFAULT_OP_CLASS,
-        "L-39ZA": DEFAULT_OP_CLASS,
-        "Su-24MR": DEFAULT_OP_CLASS,
-        "Su-25": DEFAULT_OP_CLASS,
-        "UAZ-469": DEFAULT_OP_CLASS,
-    }
+    expected = dict(_PINNED_TYPE_TO_OP_CLASS)
     assert _TYPE_TO_OP_CLASS == expected
     assert DEFAULT_OP_CLASS == "OP_GROUPSOMETHING"
