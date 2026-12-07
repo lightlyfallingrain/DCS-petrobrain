@@ -246,7 +246,7 @@ this pass. What changed, and where:
 | **With a height above ground set, the height plan flies sea-level height toward "ground line + set height"**, with the line's own rate read 1 s ahead (D9-4). Radar altitude enters as the ground under him. A barometric goal is bounded below by the line plus the floor | 1.19 (3); 1.2, 1.3; Diagram 11 | *"It only changes the goal the height S-curve is already following"* (section 3). Bench: reading the rate ahead is 91 m against 84 m lowest on the 30 m rise |
 | **The 10 % rule is one test on the ground line** (D9-3): level over a frozen ground height while the line stays within 10 % of the set height; hold and follow differ only in the goal | 1.19 (3); Co-moving Fields | the user, 2026-11-30: *"If terrain elevation change affects desired AGL by <=10%, ignore it"*. No frame switch is left, so today's bumpless shift is not needed |
 | **The floor's need looks ahead** (D9-5): the upward acceleration that puts him on the floor line over each point ahead when he gets there, beside the need from the present sink. Counted 0.6 s early for the collective's pace, and by the engine factor more with the engines spooled down | 1.19 (3); section 3; 1.15 (5) rows 5 and 6 | bench, a 60 m ridge at 250 km/h and "altitude 50": 4 m lowest with the law as built, 47 m with the need ahead. U69 and U70 stand: the same 0.4 /s, no special rule |
-| **The speed the ground allows** (D9-6): when the line ahead is steeper than his climb at the speed flown, the speed goal flown comes down to the speed at which the climb follows it. **As answered (U90, U91; user, 2026-12-06; carried here 2026-12-07 by the build):** never below 140 km/h, for the set height and the floor alike; a goal at or under 140 km/h is not slowed. *Superseded 2026-12-07 (U90, U91)*: ~~by at most 50 km/h for the set height; as far as 100 km/h for the floor~~ | 1.19 (3); 1.4; **U90**, **U91** | the user, 2026-11-28: *"Trade speed for lift when necessary ... slow down enough to get lift, but speed delta should typically not exceed 50 km/h"*. Measured: 6.2 m/s of climb at 250 km/h (card 3), so he cannot follow ground steeper than 9 % there. Bench, a 15 % flank at 250 km/h: into the ground with no give, 26 m with the give capped at 50 km/h, 47 m without the cap. Re-run as answered (2026-12-07): 46.6 m, slowest 191.5 km/h; a 25 % flank now ends in the ground at every speed (U93) |
+| **The speed the ground allows** (D9-6): when the line ahead is steeper than his climb at the speed flown, the speed goal flown comes down to the speed at which the climb follows it. **As answered (U90, U91, answered again 2026-12-07):** never below 100 km/h, for the set height and the floor alike; a goal at or under 100 km/h is not slowed. *Superseded 2026-12-07 (U90, U91 answered again)*: ~~never below 140 km/h, for the set height and the floor alike; a goal at or under 140 km/h is not slowed~~. *Superseded 2026-12-07 (U90, U91)*: ~~by at most 50 km/h for the set height; as far as 100 km/h for the floor~~ | 1.19 (3); 1.4; **U90**, **U91** | the user, 2026-11-28: *"Trade speed for lift when necessary ... slow down enough to get lift, but speed delta should typically not exceed 50 km/h"*. Measured: 6.2 m/s of climb at 250 km/h (card 3), so he cannot follow ground steeper than 9 % there. Bench, a 15 % flank at 250 km/h: into the ground with no give, 26 m with the give capped at 50 km/h, 47 m without the cap. Re-run as answered (2026-12-07, 100 km/h): 46.6 m, slowest 191.5 km/h; a 25 % flank at "altitude 50" 46 / 46 / 33 m at 150 / 200 / 250 km/h, slowest 116 / 115 / 100 km/h (*Superseded 2026-12-07 (U90, U91 answered again)*: ~~at 140 km/h it ended in the ground at every speed~~) |
 | **A plan whose own rate points away from its goal does not wait** (D9-7). The height clock of 1.16 took its direction from the plan's rate alone | 1.19 (2), (3); 1.16 (4) D6-2 | bench, real ground at "altitude 50": a plan stopped while sinking, under an aircraft the floor's need holds up, never ran again (135 s more than 10 % low, 16 m lowest); with the line, 1 s and 42 m |
 | **The recorded terrain profiles amendment 2a asked to replay do not exist.** Only four traces carry a height above ground, and each flew 3 m to 7 m of relief | 1.19 (1), (5) | measured, every trace in `docs/acceptance/logs-2026-11-24` to `-12-01`. Replaced by toy profiles, the world model's ground along card 8's legs, and card 8's own first leg once the trace carries the ground's height |
 | Today's three rate helpers (`law_terrain_w_floor`, `law_terrain_rise_rate`, `law_terrain_follow`) are not called by the one law. The relay, its parsing, its projection and every existing terrain number are shared as they are | 1.19 (4); section 5 | they hand rates to a law that adds rates; the one law needs one line its plan follows |
@@ -783,7 +783,7 @@ flowchart TB
 
   LINE ==> SPD["SPEED THE GROUND ALLOWS<br/>the speed at which an 8 m/s climb<br/>follows the steepest line ahead"]
   FLOORL ==> SPD
-  SPD ==>|"never under 140 km/h,<br/>set height and floor alike (U90, U91)"| SGOAL["Speed goal flown"]
+  SPD ==>|"never under 100 km/h,<br/>set height and floor alike (U90, U91)"| SGOAL["Speed goal flown"]
   SGOAL --> SPLAN["Speed plan (S-curve)<br/>the nose comes up,<br/>speed is lent for height,<br/>and returns after the crest"]
 ```
 
@@ -814,10 +814,10 @@ flowchart LR
 **What you will notice (amendment 9).** With a height above ground set, he starts up before the foot of a hill
 and comes down after its crest, not before it. Over rolling ground that moves his height by less than 10 % he
 flies level, as today. After a crest he is high for a while (25 m to 50 m in the bench): the ground falls away
-faster than his 8 m/s. On ground steeper than his climb he slows, never under 140 km/h, to keep the set height
-and the floor alike (as answered, U90 and U91; *Superseded 2026-12-07 (U90, U91)*: ~~by up to 50 km/h to keep the set height and further
+faster than his 8 m/s. On ground steeper than his climb he slows, never under 100 km/h, to keep the set height
+and the floor alike (as answered, U90 and U91, answered again 2026-12-07; *Superseded 2026-12-07 (U90, U91 answered again)*: ~~never under 140 km/h~~; *Superseded 2026-12-07 (U90, U91)*: ~~by up to 50 km/h to keep the set height and further
 (never under 100 km/h) to keep the floor~~), and takes the speed back afterwards. Ground steeper than about
-20 % he cannot out-climb at 140 km/h; there the pilot takes over (U93). The collective never
+29 % he cannot out-climb at 100 km/h (8 m/s; *Superseded 2026-12-07 (U90, U91 answered again)*: ~~about 20 % at 140 km/h~~); there the pilot takes over (U93). The collective never
 moves faster than 0.4 per second for ground either (U69), so a ridge that shows late at 250 km/h is met with the
 nose and the speed as well as the collective. At "altitude 50" over real hills the set height and the floor
 line are 5 m apart, so the floor's need will often be what is flying him; the card reads how often.
@@ -3765,7 +3765,7 @@ how early, how low, how fast. It does not show how the aircraft handles.
   `terrain_follow_settle_mps` 1.0 m/s, `floor_relief_deadband_frac` 0.10, `floor_dip_tolerance_frac` 0.05,
   `protective_accel_cap_mps2` 5 m/s², `protective_w_cap_mps` 12 m/s, `speed_give_max_delta_kmh` 50 km/h,
   `speed_give_floor_kmh` 100 km/h (*Superseded 2026-12-07 (U90, U91)*: the one law reads neither; it has its own
-  `one_law.speed_give_floor_kmh` 140 km/h, below, and no delta cap; today's law keeps both), `limits.floor_agl_m` 50 m, and body-layer's `TERRAIN_LOOKAHEAD_M` 1000 m,
+  `one_law.speed_give_floor_kmh` 100 km/h, below (*Superseded 2026-12-07 (U90, U91 answered again)*: ~~140 km/h~~), and no delta cap; today's law keeps both), `limits.floor_agl_m` 50 m, and body-layer's `TERRAIN_LOOKAHEAD_M` 1000 m,
   `TERRAIN_STEP_M` 200 m, `TERRAIN_HALF_WIDTH_M` 200 m. **Not used by the one law:**
   `terrain_follow_window_s` 4.0 s (bench: reading the line's rate 1 s or 2 s ahead gives 91 m lowest on the
   30 m rise, 4 s gives 89 m) and `terrain_ease_down_mps` 10 m/s (the plan's own 8 m/s bounds the way down).
@@ -3916,22 +3916,23 @@ his real height, and changes the bound on the wanted climb. The only place they 
 
 **D9-6 The speed the ground allows.** `M.speed_allowed(points, asl, v, clearance, cfg)`:
 
-**As answered (U90 and U91, 2026-12-06; written in 2026-12-07 by the main loop from the user's answer, in force):**
+**As answered (U90 and U91, answered again 2026-12-07; the bound below is 100 km/h, *Superseded 2026-12-07 (U90, U91 answered again)*: ~~140 km/h~~, kept in the text for the record; written in 2026-12-07 by the main loop from the user's answer, in force):**
 
 ```
 gamma     = max over points ahead of  (T_i + clearance − asl) / max( d_i − v × lag, v × terrain_tau_min_s )
 v_allowed = routine_climb_rate_mps / gamma          (no bound when gamma ≤ 0)
 speed goal flown = min( speed goal,
                         max( min( v_allowed(set height less 10 %), v_allowed(floor less 10 %) ),
-                             speed_give_floor_kmh ) )          speed_give_floor_kmh = 140 km/h
+                             speed_give_floor_kmh ) )          speed_give_floor_kmh = 100 km/h  (was 140)
 ```
 
-One lower bound for both: the speed goal flown comes down no further than 140 km/h, the best-climb speed the user
-found (*"I found data that 140 km/h is max climb speed. OK to slow to that temporarily when necessary."*). A speed
-goal already at or under 140 km/h is not slowed for ground (the outer `min` returns it). There is no delta cap:
+One lower bound for both: the speed goal flown comes down no further than 100 km/h (*"OK to slow down to 100 km/h for
+terrain clearance. Below that lift is increasingly used to maintain altitude and climb rate decreases."*, 2026-12-07;
+*Superseded 2026-12-07 (U90, U91 answered again)*: ~~140 km/h, the best-climb speed the user found (*"I found data that 140 km/h is max climb speed. OK to slow to that temporarily when necessary."*, 2026-12-06)~~). 100 km/h is `min_take_ias_kmh`, the lowest speed goal the one law flies, so a speed goal flown is never under the take speed. A speed
+goal already at or under 100 km/h is not slowed for ground (the outer `min` returns it). There is no delta cap:
 `speed_give_max_delta_kmh` is gone. The set-height line uses the track points, the floor line all points, as
 before; with a barometric goal only the floor's line applies. The bench numbers below that name 50 km/h or 100 km/h
-are re-run with 140 km/h in the build. *Superseded 2026-12-07 (U90, U91): the formula and the two bounds that
+are re-run with 100 km/h in the build (first with 140 km/h; the 100 km/h re-run of 2026-12-07 is the second table of (5)). *Superseded 2026-12-07 (U90, U91): the formula and the two bounds that
 follow.*
 
 ```
@@ -3968,8 +3969,7 @@ its floor is the bench's "rate not read ahead" within 1 m; lag 0 asks at the poi
 2026-12-07 in the build: not so for the rate ahead. At its floor, 0.5 s, the bench reads 91.3 m on the 30 m rise,
 the same as 1 s; "not read ahead" (84 m) is the line's rate not read at all, which no value of this one gives.*
 `one_law.ground_ahead` (true; false = the law as built, floor under him only, bit for bit) is the stage's
-switch. **As answered (U90, U91; user, 2026-12-06; carried here 2026-12-07 by the build):** `one_law.speed_give_floor_kmh` 140 km/h (the user's
-best-climb speed; range 100 to 280 km/h, 280 = `limits.max_ias_kmh` never slows, the build's off value for test
+switch. **As answered (U90, U91, answered again 2026-12-07):** `one_law.speed_give_floor_kmh` 100 km/h (the user's answer, *Superseded 2026-12-07 (U90, U91 answered again)*: ~~140 km/h, the best-climb speed~~; range 100 to 280 km/h, 280 = `limits.max_ias_kmh` never slows, the build's off value for test
 (bb)'s counterfactual), D9-6's one lower bound, the one law's own copy so today's law keeps its
 100 km/h; there is no `one_law.speed_give_max_delta_kmh`.
 
@@ -4016,10 +4016,10 @@ unchanged. New tests, real Lua on the toy unless said:
   (engine RPM held at 78.5 %, amendment 2a's case): the need is asked earlier and the lowest height is within
   8 m of the full-pace case (bench: 5.7 m lower on the 60 m ridge, 1.4 m on the 150 m ridge, both at 250 km/h).
 - **(bb)** steep ground: a 15 % flank at 250 km/h and "altitude 50" with D9-6 off must go under 20 m
-  (counterfactual; bench: into the ground); with it on, never under 40 m (bench 47 m), the speed never under 140 km/h (as answered, U90 and U91; bench
-  191.5 km/h), and 250 km/h back within 60 s of the top (first cut; the bench did not read it). At "altitude 100"
-  the speed never under 140 km/h either (bench 191.7 km/h, 89.2 m lowest); a goal of 140 km/h or less is never
-  slowed. *Superseded 2026-12-07 (U90, U91)*: ~~the speed never under 100 km/h; at "altitude 100" the speed gives at most 50 km/h until
+  (counterfactual; bench: into the ground); with it on, never under 40 m (bench 47 m), the speed never under 100 km/h (as answered, U90 and U91, *Superseded 2026-12-07 (U90, U91 answered again)*: ~~140 km/h~~; bench
+  191.5 km/h, the bound not reached), and 250 km/h back within 60 s of the top (first cut; the bench did not read it). At "altitude 100"
+  the speed never under 100 km/h either (bench 191.7 km/h, 89.2 m lowest); a goal of 100 km/h or less is never
+  slowed (*Superseded 2026-12-07 (U90, U91 answered again)*: ~~140 km/h~~); on a 20 % flank the speed goal flown reaches 100 km/h exactly and stops there. *Superseded 2026-12-07 (U90, U91)*: ~~the speed never under 100 km/h; at "altitude 100" the speed gives at most 50 km/h until
   the floor line asks~~.
 - **(bc)** D9-7: every existing height case of (aj) to (ao) and (y) run with the line in: no result moves. A
   plan stopped while sinking under an aircraft held 10 m above it, with the goal then set above both: the plan
@@ -4054,7 +4054,7 @@ Bench, plan level, lowest and highest height above ground (the full table is the
 | World model, heading 105, "altitude 100", 250 km/h, 2000 m of look-ahead | 76 m | 245 m | 8 s | 202 km/h |
 | World model, heading 105, "altitude 50", 150 km/h: clock as 1.16 / D9-7 | 16 m / 42 m | 148 / 152 m | 135 s / 0.9 s | 100 / 124 km/h |
 
-**As answered (U90, U91; user, 2026-12-06; carried here 2026-12-07 by the build):** the same bench re-run 2026-12-07 with D9-6 as answered (one
+**As answered at 140 km/h (U90, U91; user, 2026-12-06; carried here 2026-12-07 by the build). *Superseded 2026-12-07 (U90, U91 answered again)* by the 100 km/h table below:** the same bench re-run 2026-12-07 with D9-6 as answered (one
 140 km/h lower bound for both lines; `bench/ground_line.py`, `answered=True`, its default now; `toy` and `store 180 120
 105`). Rows that do not slow (no give, or slowest at or above 140 km/h before) read as in the first table; the rows
 where the speed gave are these:
@@ -4076,15 +4076,42 @@ where the speed gave are these:
 | World model, heading 105, "altitude 50": 150 / 200 / 250 km/h | 23 / 10 / 5 m | 151 / 176 / 228 m | 6.7 / 13 / 16 s | 140 / 140 / 172 km/h |
 | World model, heading 105, "altitude 50", 150 km/h: clock as 1.16 / D9-7 | ground (−33 m) / 23 m | 148 / 151 m | 128 s / 6.7 s | 140 / 140 km/h |
 
-*What the answer moved (read, not designed on):* on the 15 % flank the set height now holds (89 m where the
+**As answered (U90, U91, answered again 2026-12-07): one 100 km/h lower bound.** The same bench re-run 2026-12-07
+with `GIVE_FLOOR_ANSWERED` 100 km/h (`bench/ground_line.py`, `toy` and `store 180 120 105` over
+`syria-full.sqlite`). Rows that do not slow read as in the first table; the rows where the speed gave are these. The
+toy and the bench hold the climb rate the same at every speed (8 m/s), so these rows show the steeper path only,
+not the climb rate the user says falls below 100 km/h:
+
+| Case | Lowest | Highest | Time more than 10 % low | Slowest |
+|---|---|---|---|---|
+| 15 % flank, 6 km, "altitude 50", 250 km/h: no give / D9-6 as answered | ground / 46.6 m | 81.6 m | 121 / 0 s | 250 / 191.5 km/h |
+| 15 % flank, "altitude 100", 250 km/h: floor give only / D9-6 as answered | 49.4 m / 89.2 m | 127.1 m | 103.5 s / 0.4 s | 192.1 / 191.7 km/h |
+| 25 % flank, "altitude 50": 150 / 200 / 250 km/h | 46 / 46 / 33 m | 125 / 116 / 100 m | 0 / 0 / 82 s | 116 / 115 / 100 km/h |
+| 25 % flank, "altitude 100": 150 / 200 / 250 km/h | 92 / 92 / 42 m | 168 / 166 / 150 m | 0 / 0 / 111 s | 116 / 115 / 100 km/h |
+| 150 m ridge, "altitude 50": 150 / 200 / 250 km/h (unchanged: slowest 224 km/h) | 48 / 43 / 41 m | 101 / 104 / 194 m | 0 / 0.4 / 1.1 s | 150 / 200 / 224 km/h |
+| World model, heading 180 (15 %), "altitude 100": 150 / 200 / 250 km/h | 74 / 88 / 89 m | 142 / 156 / 183 m | 16 / 1.8 / 2.0 s | 122 / 200 / 236 km/h |
+| World model, heading 180, "altitude 50": 150 / 200 / 250 km/h | 45 / 45 / 45 m | 94 / 129 / 158 m | 0.3 / 0.1 / 0 s | 150 / 200 / 233 km/h |
+| World model, heading 120 (31 %), "altitude 100": 150 / 200 / 250 km/h | 48 / 90 / 47 m | 221 / 180 / 196 m | 21 / 0.1 / 64 s | 112 / 142 / 146 km/h |
+| World model, heading 120, "altitude 50": 150 / 200 / 250 km/h | 41 / 42 / 39 m | 160 / 186 / 193 m | 4.1 / 0.7 / 6.6 s | 115 / 138 / 172 km/h |
+| World model, heading 105 (30 %), "altitude 100": 150 / 200 / 250 km/h | 84 / 49 / 26 m | 203 / 217 / 222 m | 14 / 28 / 45 s | 126 / 101 / 165 km/h |
+| World model, heading 105, "altitude 50": 150 / 200 / 250 km/h | 42 / 37 / 5 m | 152 / 176 / 228 m | 0.9 / 4.8 / 16 s | 124 / 114 / 172 km/h |
+| World model, heading 105, "altitude 50", 150 km/h: clock as 1.16 / D9-7 | 16 m / 42 m | 148 / 152 m | 135 / 0.9 s | 100 / 124 km/h |
+
+*What the second answer moved (read against the 140 km/h table, not designed on):* the 25 % flank is climbed again
+at 150 and 200 km/h (46 m where 140 km/h ended in the ground), the world model's leg E at "altitude 50" reads 41 m
+at 150 km/h (140 km/h: 17 m), and leg M at "altitude 50" reads 42 / 37 m at 150 / 200 km/h (140 km/h: 23 / 10 m). Ground steeper
+than about 29 % (8 m/s at 100 km/h) is still ground he cannot out-climb: the 30 % stretches of leg M, and the 25 %
+flank at 250 km/h, which starts at the bound and ends 33 m lowest. U93 stays as it was.
+
+*What the 140 km/h answer moved (Superseded 2026-12-07 (U90, U91 answered again); read, not designed on):* on the 15 % flank the set height now holds (89 m where the
 50 km/h cap left 69 m). Ground steeper than about 20 % (8 m/s at 140 km/h is 20.6 %) is now ground he cannot
 out-climb: the 25 % flank ends in the ground at every speed where 100 km/h left 33 m to 46 m, and the world
 model's legs E and M at "altitude 50" read 5 m to 23 m lowest where they read 42 m. That is U93's case (he flies
 what he has, says nothing new, the pilot takes over); card 8 rows 7, 10 and 11 below carry it.
 
 Read with care: the 25 % flank at 250 km/h and the 30 % stretches are ground he cannot out-climb at any speed
-(8 m/s at 100 km/h is 29 %); U93. **As answered (U90, U91; user, 2026-12-06; carried here 2026-12-07 by the build):** at 140 km/h, 8 m/s is 20.6 %,
-so the 25 % flank at every speed is ground he cannot out-climb too. After a crest he is 25 m to 100 m high for a while, because the ground falls
+(8 m/s at 100 km/h is 29 %); U93. **As answered at 140 km/h, *Superseded 2026-12-07 (U90, U91 answered again)*:** ~~at 140 km/h, 8 m/s is 20.6 %,
+so the 25 % flank at every speed is ground he cannot out-climb too~~; at 100 km/h only the 25 % flank at 250 km/h and the 30 % stretches are. After a crest he is 25 m to 100 m high for a while, because the ground falls
 faster than 8 m/s; the user: overshoots that reach the goal are acceptable.
 
 **(6) Card 8, and its go**
@@ -4107,15 +4134,14 @@ are; the go is judged on the ground the trace records.
 | 1 Floor | Leg S start, turned out over the bay (heading 000°), 200 km/h: "altitude 50" from 300 m | lowest height above ground at least 47.5 m; inside 47.5 m to 52.5 m from 10 s after arriving; the floor's need not bound |
 | 2 A height change near the floor (the plan check's carried item) | over the bay: "altitude 80", then "altitude 50" | at most 2 m past each; never under 47.5 m; the largest gap between plan and aircraft printed (the 5 m clock lead at a 50 m floor) |
 | 3 "Altitude 50" held | over the bay, 2 min | 47.5 m to 52.5 m throughout; the ground line equal to the ground under him; no hold-follow switch; need 0 |
-| 4 The 10 % rule and the early climb | leg S, heading 180°, 150 km/h, "altitude 100", coast to the top at 13 km | 90 m to 110 m, outside it for no more than 10 s at a time and never under 80 m; on the 4 km to 6 km slope the collective starts up before the ground under him does; hold over the first 3 km. The bench reads 74 m lowest and 16 s low in all on this leg, with the speed giving to about 120 km/h (*Superseded 2026-12-07 (U90, U91)*; as answered: to 140 km/h, 74 m and 18 s), so a miss of the 80 m here is expected to be the 4 km to 6 km slope and is a finding to bring back, not a surprise |
+| 4 The 10 % rule and the early climb | leg S, heading 180°, 150 km/h, "altitude 100", coast to the top at 13 km | 90 m to 110 m, outside it for no more than 10 s at a time and never under 80 m; on the 4 km to 6 km slope the collective starts up before the ground under him does; hold over the first 3 km. The bench reads 74 m lowest and 16 s low in all on this leg, with the speed giving to about 120 km/h (as answered, 100 km/h, 2026-12-07: to 122 km/h, 74 m and 16 s; *Superseded 2026-12-07 (U90, U91 answered again)*: ~~as answered at 140 km/h: to 140 km/h, 74 m and 18 s~~; *Superseded 2026-12-07 (U90, U91)*), so a miss of the 80 m here is expected to be the 4 km to 6 km slope and is a finding to bring back, not a surprise |
 | 5 Over the top and down | leg S on, 13 km to 20 km | never under 90 m; the sink at most 8.5 m/s; back inside 110 m within 30 s of the ground levelling |
 | 6 The same hill at 200 km/h | turn back at 20 km, heading 000°, "altitude 100", 200 km/h | never under 80 m; outside 90 m to 110 m no more than 10 s at a time going up |
-| 7 Look-ahead, "altitude 50" | leg E, heading 120°, 150 km/h, "altitude 50", to the first ridge at 8 km | never under 45 m for more than 3 s, never under 40 m (the bench reads 41 m lowest and 4 s under 45 m in all on this leg, so this row is expected to be close; *Superseded 2026-12-07 (U90, U91)*: as answered, the bench reads 17 m lowest on this leg, the 31 % stretch past 20 %, so this row is expected to
-miss and is flown with the user's hand ready, U93; the go is not changed here); the collective never faster than 0.4 /s; how long the floor's need was bound, printed |
+| 7 Look-ahead, "altitude 50" | leg E, heading 120°, 150 km/h, "altitude 50", to the first ridge at 8 km | never under 45 m for more than 3 s, never under 40 m (the bench reads 41 m lowest and 4 s under 45 m in all on this leg, so this row is expected to be close; as answered at 100 km/h, 2026-12-07: 40.7 m lowest, 4.1 s more than 10 % low, the speed giving to 115 km/h, so the go of 40 m is expected to be met by a hair and the hand is kept ready, U93; *Superseded 2026-12-07 (U90, U91 answered again)*: ~~as answered at 140 km/h the bench read 17 m lowest on this leg, the 31 % stretch past 20 %, so this row was expected to miss~~; the go is not changed. The bench holds the climb rate at every speed: these numbers show the steeper path only); the collective never faster than 0.4 /s; how long the floor's need was bound, printed |
 | 8 Late ridge | leg E again at 200 km/h, "altitude 50", flown 20° left of the leg to 5 km, then heading 140° so the ridge shows late | never under 40 m; the nose never asked faster than 6 °/s; the speed may give; 200 km/h back within 60 s of the crest |
 | 9 Engines spooled down toward rising ground (amendment 2a's row) | leg E from 400 m: "altitude 50" given at 2 km, so about 40 s of descent with the collective low ends on the 6 km slope | never under 40 m; rotor RPM never under 88 %; the collective's raise at 0.2 /s while engine RPM is under 83.5 %; lowest engine RPM and the raise's pace printed (follow-behind row 6) |
-| 10 Vignette A | leg E at 250 km/h, 60 m, a 10° banked turn toward the 6 km slope after a descent | never under 40 m (bench, ridges at 250 km/h with the raise at half pace: 40 m to 41 m with 1000 m of look-ahead, 48 m with 2000 m, so this row is flown with U92's value); the bank eases; the speed never under 140 km/h (as answered, U90 and U91; *Superseded 2026-12-07 (U90, U91)*: ~~the speed down by 50 km/h at most unless the floor line asks more~~); heading and 250 km/h back after the crest; nothing spoken, no kick (collective at most 0.4 /s, nose at most 6 °/s) |
-| 11 The mountain side (optional, last, hand on the controls) | leg M, heading 105°, 150 km/h, "altitude 100", to 20 km. With U92: look-ahead 2000 m | never under 45 m; the speed never under 140 km/h (as answered, U90 and U91; *Superseded 2026-12-07 (U90, U91)*: ~~never under 100 km/h~~; bench at 150 km/h on this leg: 72 m at "altitude 100"); where the ground beats him, the user takes over and the trace shows how early the need and the speed function saw it |
+| 10 Vignette A | leg E at 250 km/h, 60 m, a 10° banked turn toward the 6 km slope after a descent | never under 40 m (bench, ridges at 250 km/h with the raise at half pace: 40 m to 41 m with 1000 m of look-ahead, 48 m with 2000 m, so this row is flown with U92's value); the bank eases; the speed never under 100 km/h (as answered, U90 and U91, answered again 2026-12-07; *Superseded 2026-12-07 (U90, U91 answered again)*: ~~never under 140 km/h~~; *Superseded 2026-12-07 (U90, U91)*: ~~the speed down by 50 km/h at most unless the floor line asks more~~); heading and 250 km/h back after the crest; nothing spoken, no kick (collective at most 0.4 /s, nose at most 6 °/s) |
+| 11 The mountain side (optional, last, hand on the controls) | leg M, heading 105°, 150 km/h, "altitude 100", to 20 km. With U92: look-ahead 2000 m | never under 45 m; the speed never under 100 km/h (as answered, U90 and U91, answered again 2026-12-07; bench at 150 km/h on this leg: 84 m at "altitude 100", the speed giving to 126 km/h; *Superseded 2026-12-07 (U90, U91 answered again)*: ~~never under 140 km/h; bench 72 m~~); where the ground beats him, the user takes over and the trace shows how early the need and the speed function saw it |
 
 Every row prints: lowest and highest height above ground, seconds more than 10 % low, seconds the floor's need
 was bound and its largest value, the slowest speed, the number of hold-follow switches, the fastest collective
@@ -5101,7 +5127,7 @@ law. Construction sites grepped at `018961ca`: the one law's state is built in *
 | the plan's own goal and measured height (new, not stored) | internal | every step | the plan's frame; read only by `advance_reference`, the clock and the corrections |
 | `terrain_binding` | internal | every step | true only while `need_ahead` is the larger need and binds; read by nothing but the trace and `tf_mode`'s exit |
 | `terrain_return` | never | always | false (V23 is gone in the one law) |
-| `speed_goal_flown_mps` | internal | every step | the commanded speed inside its existing bounds, then D9-6's bound (as answered, U90 and U91: never brought under 140 km/h by ground, and a commanded speed at or under 140 km/h never slowed); `speed_goal_mps` itself is never written by ground, so the speed returns by itself and `in_band_speed` keeps reading the command |
+| `speed_goal_flown_mps` | internal | every step | the commanded speed inside its existing bounds, then D9-6's bound (as answered, U90 and U91, answered again 2026-12-07: never brought under 100 km/h by ground, and a commanded speed at or under 100 km/h never slowed; *Superseded 2026-12-07 (U90, U91 answered again)*: ~~140 km/h both times~~); `speed_goal_mps` itself is never written by ground, so the speed returns by itself and `in_band_speed` keeps reading the command |
 | slack values | internal | the need ahead binds or releases | the same row as the floor's need today (height 0, the rest 1), reached at 2.0 per second |
 
 `M.ground_line`, `M.need_ahead`, `M.speed_allowed` and the points turned to the track are functions of the
@@ -5118,8 +5144,8 @@ present readings and store nothing.
   model (the flight path follows the nose at speed). If the card shows the speed coming down and the climb not
   improving, D9-6 is the wrong lever and the question goes back to the user's own technique (U84, parked).
 - **Ground he cannot out-climb.** Stretches of 30 % are on legs E and M; 8 m/s at 100 km/h is 29 %. **As answered (U90, U91; user, 2026-12-06; carried here 2026-12-07 by the build):** with the
-  speed given no further than 140 km/h, 8 m/s is 20.6 %: the bench's 25 % flank ends in the ground at every speed,
-  and legs E and M at "altitude 50" read 5 m to 23 m lowest (1.19 (5), the re-run). More of card 8 is U93's case than
+  speed given no further than 100 km/h, only the 25 % flank at 250 km/h (33 m lowest) and the 30 % stretches are ground he cannot
+  out-climb, and legs E and M at "altitude 50" read 5 m to 42 m lowest (1.19 (5), the 100 km/h re-run); *Superseded 2026-12-07 (U90, U91 answered again)*: ~~with the speed given no further than 140 km/h, 8 m/s is 20.6 %: the bench's 25 % flank ended in the ground at every speed, and legs E and M at "altitude 50" read 5 m to 23 m lowest~~. More of card 8 is U93's case than
   amendment 9 sized; rows 7, 10 and 11 are where the pilot's hand is expected to be needed. Nothing in
   this stage turns him away or speaks (U93). The pilot owns navigation; the card says where to take over.
 - **At "altitude 50" over real hills the floor's need flies him much of the time** (bench, heading 180: bound
