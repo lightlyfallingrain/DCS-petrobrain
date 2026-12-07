@@ -17,7 +17,7 @@ convention)."""
 
 from __future__ import annotations
 
-from player_intent.questions import detect_questions
+from player_intent.questions import colour_name, detect_questions
 from schema.briefing_narrative import BriefingNarrative
 from schema.tags import Tagged
 from schema.territory import LegendColourCandidate
@@ -161,7 +161,19 @@ def test_one_legend_question_per_distinct_colour_with_nearest_label() -> None:
     by_id = {q.id: q for q in legend_questions}
     first = by_id["territory_legend:0xff000028"]
     assert first.kind == "free_text"
-    assert "0xff000028" in first.text
-    assert "nearest label: 'Outpost-347'" in first.text
+    assert first.text == "What does the red shaded area near 'Outpost-347' mean?"
     second = by_id["territory_legend:0x0080001e"]
-    assert "nearest label" not in second.text
+    assert second.text == "What does the green shaded area mean?"
+
+
+def test_legend_colour_names_for_real_mission_colours() -> None:
+    """The fill colours of a real Syria mission (2026-12-07): plain
+    words, never the hex code the pilot cannot read."""
+    assert colour_name("0x00000032") == "grey"
+    assert colour_name("0x00800028") == "green"
+    assert colour_name("0xffff0028") == "yellow"
+    assert colour_name("0xff000028") == "red"
+    assert colour_name("0xff00000f") == "red"
+    assert colour_name("0x0000ff80") == "blue"
+    assert colour_name("0xffffff65") == "white"
+    assert colour_name("not-a-colour") == "not-a-colour"

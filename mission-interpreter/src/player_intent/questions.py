@@ -132,19 +132,57 @@ def _detect_legend_questions(
     is empty (no visible, non-transparent-filled drawings in scope)."""
     questions: list[Question] = []
     for candidate in legend_candidates:
-        label_clause = (
-            f" (nearest label: '{candidate.nearest_label}')"
-            if candidate.nearest_label
-            else ""
-        )
+        near = f" near '{candidate.nearest_label}'" if candidate.nearest_label else ""
         questions.append(
             Question(
                 id=f"{LEGEND_QUESTION_ID_PREFIX}{candidate.fill_color}",
                 text=(
-                    f"What does the {candidate.fill_color} area on the map "
-                    f"mean?{label_clause}"
+                    f"What does the {colour_name(candidate.fill_color)} shaded "
+                    f"area{near} mean?"
                 ),
                 kind="free_text",
             )
         )
     return tuple(questions)
+
+
+#: Basic colour names the pilot would use looking at the F10 map, by
+#: RGB. Black is "grey": a drawing's fill is always see-through on the
+#: map, and see-through black reads as grey shading.
+_COLOUR_NAMES: tuple[tuple[str, tuple[int, int, int]], ...] = (
+    ("red", (255, 0, 0)),
+    ("red", (128, 0, 0)),
+    ("green", (0, 128, 0)),
+    ("green", (0, 255, 0)),
+    ("blue", (0, 0, 255)),
+    ("blue", (0, 0, 128)),
+    ("light blue", (0, 255, 255)),
+    ("yellow", (255, 255, 0)),
+    ("orange", (255, 165, 0)),
+    ("purple", (128, 0, 128)),
+    ("pink", (255, 0, 255)),
+    ("brown", (139, 69, 19)),
+    ("white", (255, 255, 255)),
+    ("grey", (128, 128, 128)),
+    ("grey", (0, 0, 0)),
+)
+
+
+def colour_name(colour: str) -> str:
+    """A DCS drawing colour (`"0xRRGGBBAA"`) as the plain colour word a
+    pilot would use -- the nearest `_COLOUR_NAMES` entry by RGB distance;
+    opacity is ignored. The raw string itself when it does not parse.
+    User, 2026-12-07: a hex code in the legend question meant nothing
+    ("I cannot know what "0x00000032" means here"); wording is just
+    "<colour> shaded area" and near what."""
+    text = colour[2:] if colour.lower().startswith("0x") else colour
+    if len(text) != 8:
+        return colour
+    try:
+        r, g, b = (int(text[i : i + 2], 16) for i in (0, 2, 4))
+    except ValueError:
+        return colour
+    return min(
+        _COLOUR_NAMES,
+        key=lambda entry: sum((c - e) ** 2 for c, e in zip((r, g, b), entry[1])),
+    )[0]
