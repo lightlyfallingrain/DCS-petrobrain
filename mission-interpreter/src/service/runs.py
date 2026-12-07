@@ -172,6 +172,9 @@ class RunManager:
             if existing is not None:
                 return existing.state
             self._records[key] = _RunRecord(key=key)
+        logger.info(
+            "MI run: key %s... queued (%d run(s) ahead)", key[:12], self._queue.qsize()
+        )
         self._queue.put(key)
         return "queued"
 
@@ -245,6 +248,7 @@ class RunManager:
 
         miz_path = self._store.miz_path(key)
         record.state = "running"
+        logger.info("MI run: key %s... started", key[:12])
         console = PlayerIntentConsole(
             input_=sys.stdin,
             output=self._output(),
@@ -294,6 +298,7 @@ class RunManager:
             questions=questions,
         )
         record.state = "done"
+        logger.info("MI run: key %s... done, reading saved", key[:12])
         facts_dict = (
             dataclasses.asdict(understanding.briefing_facts.value)
             if understanding.briefing_facts is not None

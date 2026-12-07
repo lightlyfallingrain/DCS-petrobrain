@@ -408,6 +408,57 @@ def test_row9_give_up_timer_fires_unable_from_running() -> None:
     assert events.say_unable is True
 
 
+def test_row9_mi_answers_keep_a_long_run_alive() -> None:
+    """2026-12-07, live: a real reading runs for minutes. MI answering
+    every poll ("queued"/"running"/"awaiting_answers") restarts the
+    clock, so the give-up only ever measures MI being silent."""
+    state = BriefingState(
+        phase="running",
+        key=_KEY,
+        theatre="Syria",
+        cold=True,
+        resolving_since_wall=0.0,
+    )
+    for t, mi_state in (
+        (20.0, "queued"),
+        (40.0, "running"),
+        (60.0, "awaiting_answers"),
+    ):
+        state, _, events = _advance(
+            state,
+            status_result=StatusResultInput(
+                key=_KEY, state=mi_state, reading=None, reason=None
+            ),
+            now_wall=t,
+        )
+        assert state.phase == "running"
+        assert state.resolving_since_wall == t
+        assert events.say_unable is False
+    # ...and once MI goes silent, the bound applies from its last answer.
+    state, _, events = _advance(state, now_wall=60.0 + 1000.0)
+    assert state.phase == "failed"
+    assert events.say_unable is True
+
+
+def test_row9_status_for_other_key_does_not_restart_the_clock() -> None:
+    previous = BriefingState(
+        phase="running",
+        key=_KEY,
+        theatre="Syria",
+        cold=True,
+        resolving_since_wall=0.0,
+    )
+    state, _, events = _advance(
+        previous,
+        status_result=StatusResultInput(
+            key=_OTHER_KEY, state="running", reading=None, reason=None
+        ),
+        now_wall=1000.0,
+    )
+    assert state.phase == "failed"
+    assert events.say_unable is True
+
+
 def test_row9_give_up_timer_does_not_fire_before_the_bound() -> None:
     previous = BriefingState(
         phase="lookup", key=_KEY, theatre="Syria", resolving_since_wall=990.0

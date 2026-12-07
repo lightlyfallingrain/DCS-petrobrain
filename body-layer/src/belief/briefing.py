@@ -314,7 +314,7 @@ def advance_briefing_state(
 
     if status_result is not None and status_result.key == state.key:
         state, mission_reading, events = _apply_status_result(
-            state, mission_reading, status_result, events
+            state, mission_reading, status_result, events, now_wall
         )
 
     if lifted_off and state.phase == "running" and not state.finish_sent:
@@ -460,13 +460,24 @@ def _apply_status_result(
     mission_reading: MissionReading | None,
     status_result: StatusResultInput,
     events: BriefingEvents,
+    now_wall: float,
 ) -> tuple[BriefingState, MissionReading | None, BriefingEvents]:
-    """Plan's Co-moving rows 6-9."""
+    """Plan's Co-moving rows 6-9.
+
+    Any answer from the MI service while `"running"` -- queued, running,
+    awaiting answers -- restarts the give-up clock: `MI_UNREACHABLE_GIVE_
+    UP_S` bounds how long the service may stay *silent*, not how long a
+    model run may take (a real reading runs for minutes). Before this,
+    the clock ran from the full-run request regardless, so every real
+    run was given up on at 30 s while MI was answering every poll
+    (2026-12-07, live)."""
     questions_edge = (
         status_result.state == "awaiting_answers"
         and state.mi_status != "awaiting_answers"
     )
     state = replace(state, mi_status=status_result.state)
+    if state.phase == "running":
+        state = replace(state, resolving_since_wall=now_wall)
     if questions_edge:
         events = replace(events, say_questions=True)
 
