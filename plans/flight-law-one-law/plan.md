@@ -943,7 +943,24 @@ cockpit readings stop, he should hold the nose as before (U94 asks what else he 
 
 ### Decisions Requiring User Input
 
-**Amendment 10, 2026-12-07 (open): U94 to U97**, in Part 2's list: what he does when the cockpit readings stand
+**Amendment 10 answered 2026-12-07 (user, verbatim):** *"U94 - map for a moment, mostly in cockpit. I did see
+significant nose swings sitting in cockpit at pilots seat, just observing. / U95 - I'd allow whatever climb the
+aircraft can deliver. other values ok as first values. / U96 - A / U97 - yes. Terrain avoidance is allowed to use
+full performance when needed. When safe, come back the the earlier style."* So (main loop's reading, written here
+from the answer):
+- **U94:** the freeze is **not** explained by the map: the readings stood still for up to 77 s while the user was
+  mostly in the cockpit, and the large swings were seen from the pilot's seat. The cause is investigated before
+  D10-6 is built (investigator pass, Risks). D10-6's question (fly on bounded, or hand back) is not answered by
+  this; it waits on the cause.
+- **U95:** the climb's performance end is **whatever the aircraft delivers**: no fixed 12 m/s top on the height
+  plan for ground; the collective's own lines (rotor RPM, engine RPM, control left) and the height clock bound it.
+  Any number left in that place is a sane-values ceiling above what the Mi-24P can climb, named as such, not a
+  performance limit. 1.5 m/s² slowing and the other values stand as first values.
+- **U96:** (a), the nose holds its heading; the ball may sit off centre in a climb or descent.
+- **U97:** yes; and the user adds that terrain avoidance may use full performance when needed and, when safe,
+  comes back to the earlier style: the blend returns to the routine end as the ground's need falls.
+
+*Superseded by the answer above:* **Amendment 10, 2026-12-07 (open): U94 to U97**, in Part 2's list: what he does when the cockpit readings stand
 still (and whether you were on the map), the two performance values, nose steady or ball centred in a climb,
 and how this sits with the parked flight modes. Diagram 12 is for review before the build.
 
