@@ -104,7 +104,7 @@ This is a **live-process/networked service, not an offline batch pipeline** — 
   `ground_rate_ahead_s` ahead (a fall 1 s at most), and the 10 % rule is hold (frozen `ground_ref_asl`) or follow on
   the line; the floor's need takes the larger of the present sink and the floor line ahead (`need_ahead`, each
   point `ground_need_lag_s` x the engine factor early); the speed goal flown comes down for ground steeper than the
-  climb (`speed_allowed`), never under `one_law.speed_give_floor_kmh` 140 (U90, U91; today's law keeps its 100 and
+  climb (`speed_allowed`), never under `one_law.speed_give_floor_kmh` 100 (U90, U91, answered again 2026-12-07; today's law keeps its 100 and
   its 50 km/h delta); a height plan whose rate points away from its goal does not wait. All behind
   `one_law.ground_ahead` (1; 0 is the law as built, digest-pinned). Trace `ol_ground`, `ol_gline`, `ol_gdatum`,
   `ol_grate`, `ol_tf`, `ol_need_now`, `ol_need_ahead`, `ol_v_allow`, `ol_gpts`; in-flight keys `ground_ahead`,

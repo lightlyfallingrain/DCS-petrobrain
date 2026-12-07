@@ -1561,13 +1561,16 @@ M.PROFILES["Mi-24P"] = {
         -- point's own time.
         ground_need_lag_s = 0.6,
         -- The speed the ground may take the speed goal flown down to, km/h
-        -- (D9-6 as answered, U90 and U91; user, 2026-12-06: "I found data
-        -- that 140 km/h is max climb speed. OK to slow to that temporarily
-        -- when necessary."), for the set height and the floor alike; a goal
-        -- at or under it is never slowed for ground. The one law's own copy:
-        -- today's law keeps `speed_give_floor_kmh` 100 and its 50 km/h delta.
-        -- Range 100 to 280 km/h; 280 (`limits.max_ias_kmh`) never slows.
-        speed_give_floor_kmh = 140.0,
+        -- (D9-6 as answered, U90 and U91, answered again 2026-12-07: "OK to
+        -- slow down to 100 km/h for terrain clearance. Below that lift is
+        -- increasingly used to maintain altitude and climb rate decreases."),
+        -- for the set height and the floor alike; a goal at or under it is
+        -- never slowed for ground. 100 is also `min_take_ias_kmh`, the lowest
+        -- speed goal the law flies, so no goal flown is ever under the take
+        -- speed. The one law's own copy: today's law keeps its own
+        -- `speed_give_floor_kmh` 100 and its 50 km/h delta. Range 100 to 280
+        -- km/h; 280 (`limits.max_ias_kmh`) never slows.
+        speed_give_floor_kmh = 100.0,
     },
 }
 

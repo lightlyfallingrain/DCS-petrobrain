@@ -3954,17 +3954,17 @@ print(show(need(flat, 50.0, 0.0)), show(need(hill, 50.0, 10.0)), show(need(hill,
 def test_ax_the_speed_allowed_has_no_bound_on_flat_ground() -> None:
     """(ax), D9-6: no point asks on flat ground (`false`, no bound); a 15 % line at "altitude 50"
     asks the speed at which 8 m/s climbs it, about 190 km/h; and D9-6 as answered never takes
-    the goal under 140 km/h nor above itself."""
+    the goal under 100 km/h nor above itself."""
     out = _run(
         """
 local flat = { { 200, 0.0 }, { 1000, 0.0 } }
 local flank = { { 1000, 150.0 } }
 local a = L.speed_allowed(flank, 50.0, 250.0 / 3.6, 45.0, 0.0, P)
 print(tostring(L.speed_allowed(flat, 50.0, 250.0 / 3.6, 45.0, 0.6, P)), show(a * 3.6),
-    show(L.speed_for_ground(250.0 / 3.6, a, 140.0 / 3.6) * 3.6),
-    show(L.speed_for_ground(250.0 / 3.6, 20.0, 140.0 / 3.6) * 3.6),
-    show(L.speed_for_ground(130.0 / 3.6, 20.0, 140.0 / 3.6) * 3.6),
-    show(L.speed_for_ground(250.0 / 3.6, false, 140.0 / 3.6) * 3.6))
+    show(L.speed_for_ground(250.0 / 3.6, a, 100.0 / 3.6) * 3.6),
+    show(L.speed_for_ground(250.0 / 3.6, 20.0, 100.0 / 3.6) * 3.6),
+    show(L.speed_for_ground(90.0 / 3.6, 20.0, 100.0 / 3.6) * 3.6),
+    show(L.speed_for_ground(250.0 / 3.6, false, 100.0 / 3.6) * 3.6))
 """
     )
     assert out[0] == "false"
@@ -3973,8 +3973,8 @@ print(tostring(L.speed_allowed(flat, 50.0, 250.0 / 3.6, 45.0, 0.6, P)), show(a *
         8.0 / ((150.0 + 45.0 - 50.0) / 1000.0) * 3.6, abs=1e-6
     )
     assert flown == pytest.approx(allowed, abs=1e-6)
-    assert floored == pytest.approx(140.0, abs=1e-9)
-    assert low_goal == pytest.approx(130.0, abs=1e-9)
+    assert floored == pytest.approx(100.0, abs=1e-9)
+    assert low_goal == pytest.approx(90.0, abs=1e-9)
     assert unbounded == pytest.approx(250.0, abs=1e-9)
 
 
@@ -4240,12 +4240,12 @@ def test_ba_with_the_raise_at_half_pace_the_need_is_asked_earlier(ridge: int) ->
 # (bb) Steep ground: the speed the ground allows (D9-6 as answered, U90 and U91).
 
 
-def test_bb_a_15_percent_flank_is_climbed_by_slowing_no_further_than_140() -> None:
+def test_bb_a_15_percent_flank_is_climbed_by_slowing_no_further_than_100() -> None:
     """(bb), D9-6: a 15 % flank at 250 km/h, "altitude 50". Counterfactual: with the speed never
     given (`speed_give_floor_kmh` 280, the goal) it goes under 20 m (bench: into the ground; toy
     -125 m). On: never under 40 m (bench 46.6 m; toy 46.6 m), the speed goal flown never under
-    140 km/h (toy 183 km/h), and 250 km/h back within 60 s of the top (toy 21 s). The same with
-    the toy lending height as it slows (toy 46.7 m)."""
+    100 km/h (toy 183 km/h, the bound is not reached on this flank), and 250 km/h back within
+    60 s of the top (toy 21 s). The same with the toy lending height as it slows (toy 46.7 m)."""
     off, on, lend = _ground9(
         """
 g9({ ground = FLANK15, v_kmh = 250, c = 0.3, h_m = 50 }, 50, 170, with_cfg({ speed_give_floor_kmh = 280 }))
@@ -4257,25 +4257,46 @@ g9({ ground = FLANK15, v_kmh = 250, c = 0.3, h_m = 50, lend = 1.0 }, 50, 200, P,
     for row in (on, lend):
         assert row["handback"] == "nil"
         assert _f(row, "lo") >= 40.0, row
-        assert _f(row, "flown_min") >= 140.0 - 1e-9, row
+        assert _f(row, "flown_min") >= 100.0 - 1e-9, row
         assert _f(row, "flown_min") < 240.0, row  # it did slow
         assert _f(row, "t_slow") - _f(row, "t_top") <= 60.0, row
 
 
-def test_bb_at_altitude_100_and_at_140_the_bound_is_the_same() -> None:
+def test_bb_at_altitude_100_and_at_a_goal_of_100_the_bound_is_the_same() -> None:
     """(bb), as answered: at "altitude 100" the speed goal flown on the 15 % flank never goes under
-    140 km/h either (bench 191.7 km/h, 89.2 m; toy 182 km/h, 90.1 m), and a goal of 140 km/h is
+    100 km/h either (bench 191.7 km/h, 89.2 m; toy 182 km/h, 90.1 m), and a goal of 100 km/h is
     never slowed for ground at all."""
     high, slow = _ground9(
         """
 g9({ ground = FLANK15, v_kmh = 250, c = 0.3, h_m = 100 }, 100, 200, P, 8000)
-g9({ ground = FLANK15, v_kmh = 140, c = 0.0, h_m = 100 }, 100, 200, P, 8000)
+g9({ ground = FLANK15, v_kmh = 100, c = 0.0, h_m = 100 }, 100, 200, P, 8000)
 """
     )
     assert high["handback"] == slow["handback"] == "nil"
-    assert _f(high, "flown_min") >= 140.0 - 1e-9, high
+    assert _f(high, "flown_min") >= 100.0 - 1e-9, high
     assert _f(high, "lo") >= 80.0, high
-    assert _f(slow, "flown_min") == pytest.approx(140.0, abs=1e-9), slow
+    assert _f(slow, "flown_min") == pytest.approx(100.0, abs=1e-9), slow
+
+
+def test_bb_ground_steeper_than_any_permitted_speed_climbs_takes_the_goal_to_100_exactly() -> (
+    None
+):
+    """(bb), as answered 2026-12-07: a 20 % flank (1200 m over 6 km) at 250 km/h, "altitude 50",
+    asks for less than the bound at every speed, so the speed goal flown reaches the bound and
+    stops there: exactly 100 km/h, never under the take speed (100, `min_take_ias_kmh`); with the
+    bound at 140 it stops at 140 and with the speed never given it stays 250 (toy). Only the
+    goal flown is asserted: the toy cannot climb this ground at any speed (lowest height -300 m)."""
+    low, mid, never = _ground9(
+        """
+local STEEP = pw({ { 0, 0 }, { 2000, 0 }, { 8000, 1200 }, { 11000, 1200 } })
+g9({ ground = STEEP, v_kmh = 250, c = 0.3, h_m = 50 }, 50, 200, P, 8000)
+g9({ ground = STEEP, v_kmh = 250, c = 0.3, h_m = 50 }, 50, 200, with_cfg({ speed_give_floor_kmh = 140 }), 8000)
+g9({ ground = STEEP, v_kmh = 250, c = 0.3, h_m = 50 }, 50, 200, with_cfg({ speed_give_floor_kmh = 280 }), 8000)
+"""
+    )
+    assert _f(low, "flown_min") == pytest.approx(100.0, abs=1e-9), low
+    assert _f(mid, "flown_min") == pytest.approx(140.0, abs=1e-9), mid
+    assert _f(never, "flown_min") == pytest.approx(250.0, abs=1e-9), never
 
 
 def test_the_trace_carries_the_ground() -> None:

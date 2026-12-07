@@ -14,8 +14,8 @@ Usage:
   python3 ground_line.py toy
   python3 ground_line.py store <syria-full.sqlite> <world-model/src> [heading_deg ...]
 
-D9-6 runs as answered (U90, U91, 2026-12-07: one 140 km/h lower bound for the
-set height and the floor alike); `answered=False` gives the form first written
+D9-6 runs as answered (U90, U91, answered again 2026-12-07: one 100 km/h lower
+bound for the set height and the floor alike); `answered=False` gives the form first written
 (50 km/h delta, 100 km/h floor), kept for the superseded rows of plan 1.19 (5).
 
 The store is the world-model's SRTM grid (500 m samples, external data, not
@@ -57,10 +57,12 @@ LOSS = 0.5  # lift lost per m/s of vertical speed (1.16)
 SPEED_ACC = 0.8  # one_law.speed_accel_cap_mps2
 GIVE_MAX = 50.0 / 3.6  # speed_give_max_delta_kmh (superseded for the one law, U90/U91)
 GIVE_FLOOR = 100.0 / 3.6  # speed_give_floor_kmh (today's law; superseded for the one law)
-# U90/U91 as answered (user, 2026-12-06): the speed goal flown comes down no
-# further than 140 km/h, the best-climb speed the user found, for the set
-# height and the floor alike; no delta cap. `one_law.speed_give_floor_kmh`.
-GIVE_FLOOR_ANSWERED = 140.0 / 3.6
+# U90/U91 answered again (user, 2026-12-07: "OK to slow down to 100 km/h for
+# terrain clearance. Below that lift is increasingly used to maintain altitude
+# and climb rate decreases."): the speed goal flown comes down no further than
+# 100 km/h for the set height and the floor alike; no delta cap. Was 140 km/h
+# (2026-12-06). `one_law.speed_give_floor_kmh`.
+GIVE_FLOOR_ANSWERED = 100.0 / 3.6
 # New in 1.19, first cuts.
 RISE_SHARE = 0.5  # one_law.ground_rise_share
 NEED_LAG_S = 0.6  # one_law.ground_need_lag_s: half the 1.25 s a raise of 0.5 takes
@@ -276,8 +278,8 @@ def run(profile: Callable[[float], float], length_m: float, v_kmh: float, c_goal
         # D9-6: the speed the ground allows.
         v_flown = v_goal
         if give and answered:
-            # D9-6 as answered (U90, U91): one lower bound, 140 km/h, for both
-            # lines; a speed goal at or under 140 km/h is not slowed.
+            # D9-6 as answered (U90, U91): one lower bound, 100 km/h, for both
+            # lines; a speed goal at or under 100 km/h is not slowed.
             sa = speed_allowed(pts, asl, v, f_eff * (1.0 - RELIEF), lag)
             if give_goal:
                 sa = min(sa, speed_allowed(pts, asl, v, c_goal * (1.0 - BAND), lag))

@@ -200,7 +200,8 @@ logger = logging.getLogger(__name__)
 #: Bumped "2026-12-06a" (BL-B154 amendment 7): the same three modules changed, no wire field.
 #: Bumped "2026-12-06b" (BL-B154 amendment 8): two deployed modules changed, no wire field.
 #: Bumped "2026-12-07a" (BL-B154 amendment 9): three deployed modules changed, no wire field.
-EXPECTED_EXPORT_VERSION = "2026-12-07a"
+#: Bumped "2026-12-07b": the one law's ground slow-down bound, 140 -> 100 km/h; no wire field.
+EXPECTED_EXPORT_VERSION = "2026-12-07b"
 #: Bumped 2026-10-05 (`plans/spu8-intercom/plan.md` Stage 1) for the new
 #: SPU-8 intercom state feed (args 377/664/457, wire key "net1") -- an
 #: additive wire-format change (an old deployed script keeps working, it
