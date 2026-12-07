@@ -110,6 +110,17 @@
      101× cheaper**, with a 91 ms one-time load. This is on body-layer's per-poll path via
      `CalloutScheduler.tick`, so it compounds with [[BL-11]] Stage 3 — measure after both, not after
      either.
+
+     **DROPPED 2026-12-08 (U3).** Measured on a syria-v4 migrated copy
+     (`research/2026-12-07-wm-m11-stage3-benchmark.md`): `ridge`/`valley` have held ~235k rows each
+     since WM-M10, well above the 2,000-row resident-cache gate, so only `airfield`/`runway` would
+     ever go resident in practice — saving ~3.6 ms of ~50 ms per `describe_position`, not the 101×/
+     0.296 ms figure above, which was sized against the pre-WM-M10 86-feature count. User direction:
+     drop it (the implementer's own recommendation). `use_resident_cache`, `_resident_cache`,
+     `_resident_cache_key`, `_resident_features`, `_RESIDENT_CACHE_MAX_FEATURES` and the
+     `describe.py` wiring were removed; item 1 (`idx_feature_kind`) and item 3
+     (`find_place_by_name`) stand unchanged. The ~40 ms road-network cost this measurement surfaced
+     is filed as [[WM-B17]].
   3. **`find_place_by_name` decodes ~49.5k rows to answer one name search** (added 2026-12-07 from
      the mission-interpreter session, by user direction; **user picked option 1**). Measured on
      `syria-full.sqlite` via HTTP `GET /find_place_by_name`: **0.74–0.97 s per call**; MI-7 had run

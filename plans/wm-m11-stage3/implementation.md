@@ -152,3 +152,42 @@ done anyway, see below)
   requirement, the `instr()`-not-`LIKE` choice, the `(id, name_ascii)` SQL-result
   confidence computation, the resident-cache key shape, and the four `use_resident_
   cache=True` call sites all match the plan as written.
+
+### U3 — resident cache (item 2) removed, 2026-12-08
+
+Per `plans/wm-m11-stage3/plan.md`'s "U3 — drop item 2, the resident cache": the
+`research/2026-12-07-wm-m11-stage3-benchmark.md` measurement found `ridge`/`valley`
+now hold ~235k rows each (WM-M10 growth), above the 2,000-row gate, so the 101×/0.296
+ms figure this stage shipped on no longer held — only `airfield`/`runway` would ever
+go resident, for ~3.6 ms of ~50 ms. User decided to drop it.
+
+- `world-model/src/store/reader.py` — removed `use_resident_cache` from
+  `nearest_feature`'s signature and docstring, `_resident_cache`/`_resident_cache_key`/
+  `_resident_cache_db_path`/`_resident_features`/`_nearest_in_feature_set`, and
+  `_RESIDENT_CACHE_MAX_FEATURES` with its module-level comment. The now-unused
+  `pathlib.Path` import went with it.
+- `world-model/src/query/describe.py` — the four `use_resident_cache=True` call sites
+  (`ridge`, `valley`, `airfield`, `runway`) dropped the argument; `nearest_feature` now
+  always takes the plain expanding-radius path for them.
+- `world-model/tests/test_store_reader.py` — removed the three resident-cache tests
+  (`..._agrees_with_sql_path`, `..._gate_falls_back_above_threshold`,
+  `..._invalidates_on_rebuilt_file`) and the now-unused `_RESIDENT_CACHE_MAX_FEATURES`
+  import. No tests in `test_describe_position.py` or `test_api_multi_theatre.py` were
+  cache-specific — confirmed by grep before editing — so nothing there needed removal.
+  `test_api_multi_theatre.py::test_connection_is_cached_not_reopened_per_request`
+  (the API server's own connection cache, unrelated to the dropped feature cache) is
+  untouched, as the task specified.
+- `world-model/tools/benchmark_wm_m11_stage3.py` — module docstring no longer claims to
+  measure "101x / 0.296 ms for the resident cache" (stale now that item 2 is gone);
+  reworded to name only the remaining `find_place_by_name` prefilter and point at this
+  U3 entry. Also added a `math.isfinite()` guard in `_parse_positions` on the reviewer's
+  suggestion — a non-finite `--positions` value now raises `ValueError` instead of
+  silently reaching `describe_position`.
+- `world-model/ROADMAP/WM-M11.md` — Stage 3 item 2's original text is kept verbatim;
+  appended a "DROPPED 2026-12-08 (U3)" note citing the benchmark note and `[[WM-B17]]`
+  (the road-lookup cost the same benchmark surfaced).
+- `plans/wm-m11-stage3/plan.md` already carried the U3 decision (written 2026-12-08,
+  before this implementation pass) — no change needed here.
+
+Items 1 (`idx_feature_kind`, `SCHEMA_VERSION` 4) and 3 (`name_ascii`/`text_fold`/
+`find_place_by_name` prefilter) are untouched by this pass.

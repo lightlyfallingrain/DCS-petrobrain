@@ -2,11 +2,13 @@
 """WM-M11 Stage 3's before/after measurement tool (Implementation Plan
 step 4) -- times `query.search.find_place_by_name` and `query.describe.
 describe_position` against a real store, so this stage's mechanism-
-grounded estimates (low-single-digit ms for the `find_place_by_name`
-prefilter; 101x / 0.296 ms for the resident cache,
-`world-model/ROADMAP/WM-M11.md` Stage 3) get measured, not merely argued
-(this stage's plan, Risks & Unknowns: "must not be reported as done until
-measured").
+grounded estimate (low-single-digit ms for the `find_place_by_name`
+prefilter, `world-model/ROADMAP/WM-M11.md` Stage 3) gets measured, not
+merely argued (this stage's plan, Risks & Unknowns: "must not be reported
+as done until measured"). Item 2, the resident cache this docstring once
+also measured, was dropped 2026-12-08 (U3) -- see `plans/wm-m11-stage3/
+plan.md` and `research/2026-12-07-wm-m11-stage3-benchmark.md`; this tool's
+`describe_position` timing still exercises the remaining items (1 and 3).
 
 **Run once on `main` (before this stage's commits) and once on this
 feature branch (after), against the SAME `.sqlite` file, and diff the two
@@ -35,6 +37,7 @@ the theatre being measured.
 
 import argparse
 import json
+import math
 import sqlite3
 import sys
 import time
@@ -112,7 +115,10 @@ def _parse_positions(text: str) -> list[tuple[float, float]]:
     positions = []
     for pair in text.split(";"):
         x_str, z_str = pair.split(",")
-        positions.append((float(x_str), float(z_str)))
+        x, z = float(x_str), float(z_str)
+        if not (math.isfinite(x) and math.isfinite(z)):
+            raise ValueError(f"--positions entry {pair!r} is not finite")
+        positions.append((x, z))
     return positions
 
 

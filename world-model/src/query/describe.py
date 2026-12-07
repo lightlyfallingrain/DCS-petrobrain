@@ -716,12 +716,8 @@ def describe_position(
     )
     inside_landcover = _landcover_info(inside_landcover_matches)
 
-    nearby_ridges = _terrain_line_info(
-        nearest_feature(conn, ["ridge"], x, z, use_resident_cache=True), x, z
-    )
-    nearby_valleys = _terrain_line_info(
-        nearest_feature(conn, ["valley"], x, z, use_resident_cache=True), x, z
-    )
+    nearby_ridges = _terrain_line_info(nearest_feature(conn, ["ridge"], x, z), x, z)
+    nearby_valleys = _terrain_line_info(nearest_feature(conn, ["valley"], x, z), x, z)
 
     nearest_junction = _junction_info(nearest_feature(conn, ["junction"], x, z))
 
@@ -750,12 +746,8 @@ def describe_position(
         key=lambda info: info.distance_m,
     )
 
-    nearest_airfield = _airfield_info(
-        nearest_feature(conn, ["airfield"], x, z, use_resident_cache=True)
-    )
-    nearest_runway = _runway_info(
-        nearest_feature(conn, ["runway"], x, z, use_resident_cache=True)
-    )
+    nearest_airfield = _airfield_info(nearest_feature(conn, ["airfield"], x, z))
+    nearest_runway = _runway_info(nearest_feature(conn, ["runway"], x, z))
 
     navaid_candidates = features_in_bbox(
         conn,
