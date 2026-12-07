@@ -68,6 +68,8 @@
 
 var terrainSelect = document.getElementById("terrain-select");
 var tierButtons = document.getElementById("tier-buttons");
+// The tier a terrain opens on, when it has it (labels are "<scale>m").
+var DEFAULT_TIER = "32m";
 var statusEl = document.getElementById("status");
 
 // Width of the first view of a terrain, as a fraction of the chart's
@@ -208,8 +210,11 @@ function populateTiers(terrain) {
       });
       tierButtons.appendChild(btn);
     });
+    // Open on the 32 m tier when the terrain has one (user, 2026-12-07:
+    // "set default scale to use to 32 m"), else the first tier listed.
     if (data.tiers.length > 0) {
-      openTier(terrain, data.tiers[0], false);
+      var initial = data.tiers.indexOf(DEFAULT_TIER) >= 0 ? DEFAULT_TIER : data.tiers[0];
+      openTier(terrain, initial, false);
     }
   }).catch(function (err) {
     setStatus("error: " + err.message);

@@ -31,6 +31,15 @@
   https://claude.ai/artifact/NQKitRSRpEc8GDf3jxpRks. Branch to test: `main` (merged). Clears when a
   real sortie confirms the card's checks; until then this tag stays.
 
+  **Live-testing fixes, 2026-12-07/08** (branch `fix/briefing-give-up-timer`, same sortie that flew
+  this card): the printed brief gained weapon names with pylon numbers and units on cloud
+  base/wind (no 8000 m wind line), radio presets numbered per-aircraft from 0 (cockpit numbering,
+  not the mission file's), the legend question names the colour in plain words and gives the
+  area's MGRS, and group names were dropped from world-model name-search (callsigns are not place
+  names, and the search cost ~286 s/mission before this fix). Reviewed/perf/security APPROVED;
+  detail in `plans/briefing-give-up-timer/dod-check.md`. Acceptance card (shared with BL-15's own
+  `#needs-flight` note): https://claude.ai/artifact/H87QFK4dgLxFPR6rxBVBcE.
+
   **What does not travel yet, by design**: `type_prior`/`territory`/`friendly_flights` exist as
   stable, versioned, transported fields on `RuntimeMissionUnderstanding` — no `belief/` consumer,
   no identification logic, reads them yet. body-layer's `perception.object_model.profile_for` has
