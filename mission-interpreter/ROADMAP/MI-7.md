@@ -3,7 +3,7 @@
 - [x] **MI-7 — Mission reading from the briefing: the pilot's printed brief and Petrovich's mission
   data, both limited to what the player's own side knows.** #status/done #needs-flight Opened
   2026-12-07 from the first live run of BL-15 Stage 2's briefing autostart, merged 2026-12-07.
-  Branch `feature/mi-briefing-reading` (merge commit: see root `ROADMAP.md`'s status row for this
+  Branch `feature/mi-briefing-reading` (merge commit `157e7ee7`; root `ROADMAP.md`'s status row for this
   subproject). Plan `plans/mi-briefing-reading/plan.md`; explore notes and the user's own briefing
   layout in `plans/mi-briefing-reading/explore-notes.md`; goal check `alignment.md`; plan check
   `plan-alignment.md`; implementation log `implementation.md`; reviews
