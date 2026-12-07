@@ -168,6 +168,15 @@ kneeboard pages (`KNEEBOARD/IMAGES/*.png`). They hold facts the text does not:
 - `M6-4ENG`: a racetrack approach (100 km/h, 100 m, 15° bank).
 - Kneeboard `PLN-M6-1`: the comms/NDB plan in Russian (same as the text).
 
+### Images: `l10n/DEFAULT` only (user, 2026-12-08)
+
+*"Now there's both english and russian language images. There's l10n/DEFAULT and l10n/RU
+folders. Only use DEFAULT/."* So: the side's briefing images (`pictureFileNameR`/`B`, resolved
+through `l10n/DEFAULT/mapResource`), nothing from `l10n/RU`, and not the `KNEEBOARD/IMAGES` pages
+(not language-split; here partly Russian). Trigger-action pictures in `DEFAULT` (`ResKey_Action_*`:
+"mission completed/FAILED", in-flight message pictures) are mid-mission events, not briefing, and
+are left out.
+
 ## Open (asked 2026-12-07)
 
 - What makes a friendly flight relevant to the pilot — the geometry above, or something else?
