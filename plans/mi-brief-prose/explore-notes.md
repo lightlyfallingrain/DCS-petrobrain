@@ -87,6 +87,22 @@ Group task plus waypoint actions (`route.points[*].task.params.tasks[*]`, `Wrapp
 
 Not a flight but relevant: friendly ground group "PAN" (BTR-82A) at 37S BV 314 505, beside our WP1.
 
+## Mock 2, order
+
+User: *"move navigation plan after allied flights"*. Order now: Mission, Flight, Threat, Allied
+flights, Navigation plan, Comms, NDBs, Weather, Take off and departure, Radio presets.
+
+## Mock 3, user's corrections (2026-12-08, verbatim)
+
+- Friendly ground group on the route ("BTR-82A group "PAN" beside WP1, 37S BV 314 505"): *"this is
+  good addition"*.
+- Weapon names: *"`B-8V20A, 20 x S-8OFP2` -> "20 x S-80FP2"; `2 x 9M120 Ataka (AT-9 Spiral-2)
+  ATGM` -> "2 x 9M120 Ataka". Do similar for other weapon names."* (The DCS designation is
+  S-8**O**FP2, letter O; kept as DCS spells it.) So: ordnance count and designation only; no pod
+  name, NATO name, guidance or warhead descriptors.
+- Radio presets: *"grid is fine"*.
+- Nav plan: *"MGRS as last column"*.
+
 ## Open (asked 2026-12-07)
 
 - What makes a friendly flight relevant to the pilot — the geometry above, or something else?
