@@ -78,3 +78,37 @@ out to describe only one of two real shapes.
   not the prose) — `{x: 0, y: 0}` resolves to whatever place-name lookup gives the origin (almost
   certainly nothing nearby, so `None`/omitted), which is a correct outcome for a mission that never
   set one, not a bug to paper over with a guessed name.
+
+## Added 2026-12-07, third pass — drawing-object geometry per primitive type (U5, territory carries the shapes)
+
+Checked directly against Flaming Aleppo's `mission` file (unzipped alongside `M04.miz`, parsed with
+the vendored Lua parser) via `mission.drawings.layers[4]` (`Common`, the layer that carries every
+object in this sample — the per-coalition layers are empty here). 34 objects total: 12 `Polygon`
+(9 `free`, 1 `rect`, 3 `oval` — the Flaming Aleppo note above said "11 filled polygons... 3 ovals,
+2 lines"; the real count is 12 `Polygon` + 2 `Line`, with one of the 12 being the invisible-fill
+`rect` the note's visual count naturally missed), 2 `Line`, 20 `TextBox`.
+
+- **`Polygon` / `polygonMode: "free"`** (9 objects) — `points` is a dict keyed `1..N`, each
+  `{x, y}`, **relative to the object's own `mapX`/`mapY`** — every sampled object's first point is
+  `{x: 0, y: 0}`, confirming the offset is from the drawing's own anchor, not an absolute
+  coordinate. No `angle`/`width`/`height` fields present on this shape. Absolute DCS map coordinate
+  per point = `(mapX + point.x, mapY + point.y)`.
+- **`Polygon` / `polygonMode: "rect"`** (1 object, "Polygon-1") — no `points` field at all;
+  instead `mapX`, `mapY` (centre), `width: 98049.78`, `height: 69746.75`, `angle: 0`. This object's
+  `fillColorString` is `"0xff000000"` — see the alpha finding below; it is excluded from
+  `Territory` despite being the only `rect`, because its fill is fully transparent.
+- **`Polygon` / `polygonMode: "oval"`** (3 objects) — no `points`; `mapX`, `mapY` (centre), `r1`,
+  `r2` (two radii, e.g. `470.35`/`501.92` — a near-circle, not a true circle), `angle`. All three
+  have `fillColorString: "0x00000000"` (alpha `0x00` — fully transparent) and `colorString:
+  "0x000000ff"` (opaque black outline) — outline-only circles, consistent with a decorative or
+  range-ring overlay, not a territory marker. None would be carried even if ovals were supported.
+- **`Line`** (2 objects) — `points` in the same relative-offset shape as `free` polygons, plus
+  `closed: False` on both, and no `fillColorString` field at all (only `colorString`). One line's
+  points span roughly 18 km in `x` — consistent with the explore notes' "front line (XXX)" on the
+  territory kneeboard image.
+- **Colour format is `RRGGBBAA` (alpha last byte), not `AARRGGBB`.** Confirmed from the real fills:
+  `"0xff000000"` (the `rect`, alpha `0x00`, fully transparent — correctly excluded),
+  `"0x00800028"`/`"0xffff0028"`/`"0xff000028"` (green/yellow/red territory fills, alpha `0x28`,
+  translucent — correctly included), `"0x0080001e"` (green, alpha `0x1e`, more translucent still —
+  included). This is the basis for the "filled area" selection rule: `visible: True` **and**
+  fill alpha byte non-zero.

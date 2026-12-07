@@ -94,6 +94,79 @@ place lookup `departure_field_name` already uses — never taken from the model'
 this value. A mission that never set a real bullseye (`{0, 0}`, Flaming Aleppo's case) resolves to
 no nearby place and the line is omitted, same "no guessed value" posture as `departure_field_name`.
 
+### Decisions, amended 2026-12-07 (second pass — territory carries the shapes)
+
+**U5 answered (user, verbatim): *"carry the shapes, they are necessary"*** — in response to
+`plan-aligner`'s Finding 2 (`plan-alignment.md`): the first pass's Stage 6 shipped
+`territory_legend` as a flat `tuple[Tagged[str], ...]` of free-text captions with nothing
+connecting a sentence back to a colour, a polygon, or a side — plan-aligner found this could not
+satisfy E7 ("Petrovich holds labelled friendly/enemy/neutral territory... as the pilot labelled
+them"), since a caption alone is not a labelled *area*. Stage 6's output changes from captions-only
+to a typed `Territory` object: each filled area's outline (in DCS map coordinates), its fill
+colour, and the pilot's legend answer for that colour, joined — plus territory-relevant lines (a
+front line), carried uncaptioned since a line has no fill colour to ask a legend question about.
+
+Checked directly against Flaming Aleppo's real drawing bytes (`mission-interpreter/research/
+2026-12-07-briefing-fields-real-bytes.md`, "Added 2026-12-07, third pass") to decide how each
+`primitiveType`/`polygonMode` stores geometry and how to carry or exclude each:
+
+- **`Polygon` / `polygonMode: "free"`** — `points` is a dict of `{x, y}` offsets *relative to* the
+  object's own `mapX`/`mapY` (confirmed: every hand-drawn fill in the sample starts its first point
+  at `{0, 0}` and walks outward in metres from there). Absolute DCS map coordinate for each point =
+  `(mapX + point.x, mapY + point.y)`, in order — carried as `FilledArea.outline`.
+- **`Polygon` / `polygonMode: "rect"`** — no `points` at all; instead `width`, `height`, `angle`
+  (degrees) around the centre `(mapX, mapY)`. Carried as the same `outline` shape (4 corners, computed
+  from the half-extents rotated by `angle` then translated by `(mapX, mapY)`) so a consumer never
+  branches on `polygonMode`. **Untested against a non-zero `angle`** — the one `rect` object in the
+  sample has `angle: 0`; flagged in Risks.
+- **`Polygon` / `polygonMode: "oval"`** — **excluded, not carried.** No `points`; an oval is a centre
+  plus two radii (`r1`, `r2`) plus `angle` — a genuinely different primitive from a polygon outline,
+  not just another point list. All three ovals in the sample carry `fillColorString` with alpha
+  `0x00` (fully transparent — not a territory marker; more likely a decorative range-ring overlay),
+  so nothing in either sample mission needs a filled oval. Approximating an ellipse into an outline
+  polygon is a real design question (how many sample points, what resolution a consumer needs) that
+  neither sample forces an answer to — deferred by name until a mission actually ships a filled
+  oval, rather than guessed at now.
+- **`Line`** — **carried, as territory-relevant, but uncaptioned.** `points` (same relative-offset
+  shape as `free` polygons) plus `closed: bool`. The sample's two `Line` objects run the width of
+  its territory map — this is the front line the explore notes name ("a front line (XXX)"). A
+  `Line` object has no `fillColorString` at all (only an outline `colorString`), so Stage 6's legend
+  question (which fires per distinct *fill* colour) never asks about it and has nothing to join it
+  to — carried as a separate, uncaptioned `TerritoryLine`, never folded into `FilledArea`.
+- **Filled-area selection, corrected**: only `Polygon` objects (`rect`/`free`), `visible: True`
+  (Stage 6's existing scope filter, unchanged), whose `fillColorString`'s **alpha byte is non-zero**
+  count as a filled area. The colour format is `RRGGBBAA` (alpha last), confirmed from the sample's
+  own fills: the one large reference rectangle has `fillColorString: "0xff000000"` (red, alpha
+  `0x00` — invisible, correctly excluded) while the three translucent territory fills read
+  `"0xff000028"`/`"0x00800028"`/`"0xffff0028"` (red/green/yellow, alpha `0x28` — correctly
+  included). **This corrects the plan's prior unstated assumption** that any present
+  `fillColorString` means a filled area — the reference rectangle in this exact sample needed the
+  alpha check to be excluded correctly, so the first-pass design would have surfaced one spurious
+  "what does this area mean?" question with no visible fill behind it.
+
+New types, `schema/territory.py` (new, Stage 6):
+
+```
+FilledArea:    outline: tuple[tuple[float, float], ...]  # absolute DCS map (x, y)
+               fill_color: str                             # raw fillColorString, e.g. "0xff000028"
+               legend: str | None                           # pilot's answer for this colour
+TerritoryLine: points: tuple[tuple[float, float], ...]     # absolute DCS map (x, y)
+               closed: bool
+Territory:     areas: tuple[FilledArea, ...]
+               lines: tuple[TerritoryLine, ...]
+```
+
+`RuntimeMissionUnderstanding.territory_legend: tuple[Tagged[str], ...]` becomes
+`territory: Tagged[Territory]` — one tag for the whole object (same "no per-field granularity
+needed" posture `BriefingNarrative` already uses, Stage 5). The join happens in
+`player_intent/main.py`'s `interpret()`, after the console has collected every legend answer:
+match each `FilledArea.fill_color` to the answer asked for that colour (Stage 6's question is
+already asked once per distinct fill colour, so this is a lookup, not a new ambiguity); an area
+whose colour was somehow never asked about gets `legend: None` rather than blocking the build. This
+changes what travels to Petrovich's data, not what reaches the console (still one free-text
+question per distinct fill colour) or the printed brief (still nothing — Finding 1's fix below
+keeps that boundary).
+
 ### Affected Modules / Files
 
 - `mission-interpreter/src/filter/threat_signals.py` — **deleted**. Its one deterministic
@@ -138,9 +211,15 @@ no nearby place and the line is omitted, same "no guessed value" posture as `dep
   count, frequency, and route waypoints for every other known own-side flight, carried but not
   rendered this pass**. All FACT, all code, no model call.
 - `mission-interpreter/src/player_intent/questions.py` — drops the `known_threats` confidence
-  question (Stage 1); gains the map-legend question (Stage 6).
+  question (Stage 1); gains the map-legend question (Stage 6), one per distinct visible fill
+  colour in scope with non-zero fill alpha (amended — see the territory-geometry decision above).
 - `mission-interpreter/src/player_intent/main.py` — `interpret()` resolves the own side once and
-  threads it through; drops the threat-signal calls (Stage 1).
+  threads it through; drops the threat-signal calls (Stage 1); gains the geometry/legend-answer
+  join that builds `Territory` after the console finishes (Stage 6, amended).
+- `mission-interpreter/src/schema/territory.py` (new, Stage 6, amended) — `FilledArea`,
+  `TerritoryLine`, `Territory` dataclasses and the pure-geometry extraction from
+  `mission.drawings.layers`' raw dicts (rect corners, free-polygon absolute points, line points;
+  excludes `oval`) — see the territory-geometry decision above for the full account.
 - `mission-interpreter/src/runtime/compact.py`, `compile.py` — drop `expected_threats`/
   `_reconcile_threats` (Stage 1); carry `briefing_facts`/`type_prior` straight through, untouched —
   no reconciliation needed, nothing in `player_intent` answers them (Stage 3/4).
@@ -165,10 +244,12 @@ flowchart TD
   OWNTEXT --> NARR["synth (Stage 5): model turns prose<br/>into the brief's narrative sections<br/>— never invents a number"]
   R --> DRAW["drawings.layers: Common +<br/>own coalition, visible only"]
   DRAW --> LEGQ["player_intent.questions (Stage 6):<br/>'what does this colour mean?'"]
-  LEGQ -. pilot's answer .-> BRIEF
+  DRAW --> GEOM["schema.territory (Stage 6):<br/>filled-area outlines + lines<br/>(rect/free only, oval excluded)"]
+  LEGQ -. pilot's answer .-> PDATA
+  GEOM --> PDATA
   BF --> BRIEF["service.briefing_text (Stage 7):<br/>fixed template, printed to<br/>the MI console — the pilot's brief"]
   NARR --> BRIEF
-  TP --> PDATA["MissionUnderstanding.type_prior<br/>+ territory (legend answer)<br/>— Petrovich's data, schema only,<br/>not rendered, not yet consumed"]
+  TP --> PDATA["MissionUnderstanding.type_prior<br/>+ territory (shapes + legend,<br/>joined by colour)<br/>— Petrovich's data, schema only,<br/>not rendered, not yet consumed"]
   R -. "hidden-unit POSITIONS,<br/>enemy/neutral task text,<br/>hidden drawings" .-> NOWHERE["nowhere"]
 ```
 
@@ -196,8 +277,8 @@ flowchart LR
   SIDE --> SYNTH
   FACTS --> RENDER
   SYNTH --> RENDER
-  QUEST --> RENDER
-  TYPE -. "schema only, not rendered" .-> OUT["MissionUnderstanding /<br/>RuntimeMissionUnderstanding"]
+  QUEST -. "pilot's answer, joined<br/>to drawing geometry" .-> OUT["MissionUnderstanding /<br/>RuntimeMissionUnderstanding"]
+  TYPE -. "schema only, not rendered" .-> OUT
   FACTS -. "also carried, unparsed by body-layer" .-> OUT
 ```
 
@@ -359,21 +440,41 @@ flowchart TD
    `descriptionRedTask` and `descriptionBlueTask` non-empty) proves only the resolved own side's
    task reaches the prompt.
 
-6. **Legend question replaces the threat questions.** `player_intent/questions.py` gains
-   `_detect_legend_questions`: read `mission.drawings.layers` filtered to `Common` plus the own
-   coalition's named layer (`Red`/`Blue`/`Neutrals`, from Stage 2's `own_side`), `visible` objects
-   only (U2), collect distinct `fillColorString`/`colorString` values, and for each ask one
-   `free_text` question: `"What does the <colour> area on the map mean? (nearest label: '<label>',
-   if any)"` — nearest label by planar distance among the same scope's `TextBox`-shaped objects.
-   No question at all if the mission has no visible drawings in scope. Answers are recorded the same
-   way as every other `player_intent` answer (`FACT`, `basis=("player:console",)`) but have no
-   reconciliation step — they are forwarded into `RuntimeMissionUnderstanding` as a
-   `territory_legend: tuple[Tagged[str], ...]` field for Petrovich's data, not rendered into the
-   pilot's own brief (the pilot already has the map in front of them; the question exists so
-   Petrovich's own territory data has a legend, not so the pilot is told their own map back).
-   Tests: Flaming Aleppo's three fill colours produce three questions, nearest-label matching
-   verified against its own territory labels; the hidden "Free Syrian Army" label (`visible: false`)
-   never becomes a nearest-label candidate; a mission with no drawings asks nothing.
+6. **Legend question replaces the threat questions; territory carries the shapes (amended
+   2026-12-07, U5).** `player_intent/questions.py` gains `_detect_legend_questions`: read
+   `mission.drawings.layers` filtered to `Common` plus the own coalition's named layer
+   (`Red`/`Blue`/`Neutrals`, from Stage 2's `own_side`), `visible` objects only (U2), collect
+   distinct `fillColorString` values **whose alpha byte is non-zero** (the `RRGGBBAA` format and
+   the alpha-exclusion correction — see the territory-geometry decision above), and for each ask
+   one `free_text` question: `"What does the <colour> area on the map mean? (nearest label:
+   '<label>', if any)"` — nearest label by planar distance among the same scope's `TextBox`-shaped
+   objects. No question at all if the mission has no visible, non-transparent-filled drawings in
+   scope.
+
+   New `schema/territory.py` extracts, independently of the console, every `FilledArea` (`Polygon`,
+   `rect`/`free`, same visible+non-zero-alpha scope as the question) and every `TerritoryLine`
+   (`Line`, same visible scope, no fill test since lines carry no fill colour) from the same
+   drawing dicts — `rect` corners computed from `width`/`height`/`angle` around `(mapX, mapY)`,
+   `free`/`Line` points translated from their relative offsets to absolute DCS map coordinates;
+   `oval` objects are read but never emitted (excluded, see decision above).
+
+   Answers are recorded the same way as every other `player_intent` answer (`FACT`,
+   `basis=("player:console",)`). `player_intent/main.py`'s `interpret()` joins them after the
+   console finishes: each `FilledArea.fill_color` is matched to the answer asked for that colour,
+   producing `legend: str | None`. The joined result is forwarded into `RuntimeMissionUnderstanding`
+   as a `territory: Tagged[Territory]` field for Petrovich's data, not rendered into the pilot's own
+   brief (the pilot already has the map in front of them; the question and the geometry exist so
+   Petrovich's own territory data holds labelled areas, not so the pilot is told their own map
+   back).
+
+   Tests: Flaming Aleppo's three visible, non-zero-alpha fill colours produce three questions and
+   three-or-more joined `FilledArea`s (nearest-label matching verified against its own territory
+   labels); the one reference `rect` with alpha `0x00` produces neither a question nor a
+   `FilledArea`; the two `Line` objects are carried as uncaptioned `TerritoryLine`s; the three
+   `oval` objects produce neither a question nor any `Territory` output; a `rect`'s computed
+   outline at `angle: 0` matches its four axis-aligned corners exactly (the only angle the sample
+   can prove); the hidden "Free Syrian Army" label (`visible: false`) never becomes a nearest-label
+   candidate; a mission with no drawings asks nothing and yields an empty `Territory`.
 
 7. **Printed brief: fixed template, not a key-value dump.** `service/briefing_text.py` replaced
    with `render_pilot_briefing(facts: BriefingFacts, narrative: BriefingNarrative) -> str` in the
@@ -405,19 +506,25 @@ Performance and Security run once, after Stage 7, per root `CLAUDE.md`'s cadence
 
 ### How far Petrovich's data travels in this plan
 
-`type_prior` (Stage 3) and `territory_legend` (Stage 6) are declared on `MissionUnderstanding`,
-carried unmodified through `compile_current_mission` into `RuntimeMissionUnderstanding`, and reach
-body-layer exactly the way every other compact field already does — inside `compact_artifact`, the
-opaque JSON blob `belief.briefing.MissionReading` already keeps "for the later walk-through"
-(`plans/bl15-mission-start/plan-stage2.md`). **This plan does not add body-layer-side parsing or any
-`belief/` consumer for either field.** Reasoning: identification (telling friend from foe on a
-detected contact) is its own unbuilt feature with its own design questions (how a type-category
-prior interacts with `belief/classification.py`'s specificity lattice, how territory interacts with
-`belief/percept.py`'s no-omniscience boundary) — designing that consumer now, without its own
-explore/goal-check pass, is exactly the kind of judgment call step 1a exists to catch. Shipping the
-data as a typed, versioned, transported field now (rather than leaving it in `RawMission` only) is
-what the explore notes actually asked for ("I use it... Petrovich will need to use its data") — the
-"will need to" is honoured by making the data exist and travel; "use" is a separate, future plan.
+`type_prior` (Stage 3) and `territory` (Stage 6, amended — `Territory`, not a flat caption tuple)
+are declared on `MissionUnderstanding`, carried unmodified through `compile_current_mission` into
+`RuntimeMissionUnderstanding`, and reach body-layer exactly the way every other compact field
+already does — inside `compact_artifact`, the opaque JSON blob `belief.briefing.MissionReading`
+already keeps "for the later walk-through" (`plans/bl15-mission-start/plan-stage2.md`). **This plan
+does not add body-layer-side parsing or any `belief/` consumer for either field.** Reasoning:
+identification (telling friend from foe on a detected contact) and territory-aware behaviour are
+their own unbuilt features with their own design questions (how a type-category prior interacts
+with `belief/classification.py`'s specificity lattice, how a labelled area interacts with
+`belief/percept.py`'s no-omniscience boundary and with contact positions in DCS map coordinates) —
+designing that consumer now, without its own explore/goal-check pass, is exactly the kind of
+judgment call step 1a exists to catch. Shipping the data as a typed, versioned, transported field
+now (rather than leaving it in `RawMission` only) is what the explore notes actually asked for ("I
+use it... Petrovich will need to use its data") — the "will need to" is honoured by making the data
+exist and travel; "use" is a separate, future plan. **The U5 amendment changes what travels, not
+whether it travels or who consumes it**: `Territory` now carries real outline geometry in DCS map
+coordinates (not just captions), which is what a future territory-aware consumer would need to
+actually compare against a contact's position — but no such comparison is built or planned by this
+pass.
 
 **`friendly_flights` (Stage 4, U3) travels exactly the same way, one level down.** It sits on
 `BriefingFacts`, not directly on `MissionUnderstanding`, but `briefing_facts` itself is already a
@@ -479,23 +586,40 @@ consumer, no rendering into the printed brief, is added by this plan.
   already treats a mismatched version as "not current" (BL-15 Stage 1), so this is a correct,
   already-handled re-read, not a migration risk — flagging only so Implementer doesn't add migration
   code that isn't needed.
+- **`rect` corner computation is untested against a non-zero `angle` (Stage 6, U5)** — the only
+  `rect` object in the sample has `angle: 0`, so the rotation formula is unverified against a real
+  rotated rectangle; a synthetic fixture with a non-zero angle should be added rather than trusting
+  the formula on the real sample alone.
+- **`oval` is excluded from territory entirely (Stage 6, U5)** — if a future mission ships a
+  genuinely filled oval (non-zero fill alpha), that area is silently absent from `Territory` rather
+  than reported with a coarse approximation. Named here as a known gap, not a defect to "fix" by
+  guessing an ellipse-to-polygon sampling scheme no sample has justified yet.
+- **The `RRGGBBAA` alpha-byte fill test is confirmed on one mission's objects only** — Flaming
+  Aleppo happens to contain exactly one non-zero-colour, zero-alpha object (the reference
+  rectangle) to prove the exclusion is needed; a mission that never exercises this boundary (every
+  fill either fully opaque or fully transparent) would not have caught a wrong byte-order
+  assumption on its own. Re-check against Rescue Angels' drawings (if it has any) before relying on
+  this further.
 
 ### Second-order effect
 
 This settles the shape `MissionUnderstanding`/`RuntimeMissionUnderstanding` carries before BL-7's
 future identification work designs its own consumer — that work can now assume a stable
-`type_prior`/`territory_legend` field exists rather than discovering mid-plan that threat_signals'
-old position-bearing shape has to be reworked first. It also removes the one console-question
-pattern ("is that a real threat?") that the fog-of-war stage (Stage 8) would otherwise have had to
-account for or remove itself.
+`type_prior`/`territory` field (now carrying real outline geometry, not just captions — U5) exists
+rather than discovering mid-plan that threat_signals' old position-bearing shape has to be reworked
+first, or that territory needs a geometry pass added on top of a captions-only first cut. It also
+removes the one console-question pattern ("is that a real threat?") that the fog-of-war stage
+(Stage 8) would otherwise have had to account for or remove itself.
 
 ### Decisions Requiring User Input
 
 **Answered 2026-12-07 (user, verbatim):** U1 — *"use the categories perception already uses"*;
 U2 — *"as recommended"*; U3 — *"prose for now. But bring the data in for later use. Bring also
 other friendly flight's waypoint data (wp number, location, alt, speed, time, action at wp)."*;
-U4 — *"OK for the bullseye amend"* (main loop's flag, accepted). Full account of each answer and
-what it changed in this plan: the "Decisions, amended 2026-12-07 (user)" section near the top.
+U4 — *"OK for the bullseye amend"* (main loop's flag, accepted); U5 — *"carry the shapes, they are
+necessary"* (plan-aligner's Finding 2, main loop's relay). Full account of each answer and what it
+changed in this plan: the "Decisions, amended 2026-12-07 (user)" section near the top for U1–U4,
+"Decisions, amended 2026-12-07 (second pass — territory carries the shapes)" for U5.
 
 - **U1: Type-prior coarsening granularity (Stage 3).** The old `_UNIT_TYPE_CATEGORY` table's six
   categories (armor/aaa/logistics/sam/infantry/unknown) collapse Flaming Aleppo's enemy-only Shilka,
@@ -517,3 +641,12 @@ what it changed in this plan: the "Decisions, amended 2026-12-07 (user)" section
   from `mission.coalition.<own_side>.bullseye`, named via the world-model place lookup, moved from
   Stage 5's narrative to Stage 4's facts — **answered: accepted.** Built: Stage 4's `bullseye_name`
   field; Stage 5's `BriefingNarrative` no longer carries this field at all.
+- **U5: Territory as caption-only legend answers, or carrying the drawing geometry (Stage 6,
+  raised by `plan-aligner`'s Finding 2).** Caption-only `territory_legend: tuple[Tagged[str], ...]`
+  could not satisfy E7 ("Petrovich holds labelled... territory... as the pilot labelled them")
+  since nothing connected a caption back to an area — recommended deferring the labelled-geometry
+  object to a later, named stage; **answered: carry the shapes, they are necessary.** Built: Stage
+  6's `schema/territory.py` (`FilledArea`/`TerritoryLine`/`Territory`), replacing the flat caption
+  tuple; see the "Decisions, amended 2026-12-07 (second pass — territory carries the shapes)"
+  section for the full account of what geometry each DCS drawing primitive carries and how each is
+  represented or excluded.
