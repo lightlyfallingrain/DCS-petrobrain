@@ -3950,10 +3950,13 @@ changed here: neither has a moving goal with a protective need behind it.
 there with a range and would want the X-T26 mechanism): `ground_rise_share` 0.5 (0.25 to 1.0);
 `ground_rate_ahead_s` 1.0 s (0.5 to 4); `ground_need_lag_s` 0.6 s (0 to 2). Each is settable through the debug
 API's in-flight list, and each has an off value: share 1.0 is the latest climb the plan can fly; rate-ahead at
-its floor is the bench's "rate not read ahead" within 1 m; lag 0 asks at the point's own time.
+its floor is the bench's "rate not read ahead" within 1 m; lag 0 asks at the point's own time. *Measured
+2026-12-07 in the build: not so for the rate ahead. At its floor, 0.5 s, the bench reads 91.3 m on the 30 m rise,
+the same as 1 s; "not read ahead" (84 m) is the line's rate not read at all, which no value of this one gives.*
 `one_law.ground_ahead` (true; false = the law as built, floor under him only, bit for bit) is the stage's
 switch. **As answered (U90, U91; user, 2026-12-06; carried here 2026-12-07 by the build):** `one_law.speed_give_floor_kmh` 140 km/h (the user's
-best-climb speed; range 100 to 200 km/h), D9-6's one lower bound, the one law's own copy so today's law keeps its
+best-climb speed; range 100 to 280 km/h, 280 = `limits.max_ias_kmh` never slows, the build's off value for test
+(bb)'s counterfactual), D9-6's one lower bound, the one law's own copy so today's law keeps its
 100 km/h; there is no `one_law.speed_give_max_delta_kmh`.
 
 **(4) What changes against today's terrain code, and why (do not reinvent the wheel)**

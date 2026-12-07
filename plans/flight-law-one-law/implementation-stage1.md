@@ -1308,3 +1308,163 @@ pass (31 files); `mypy --strict tools/replay_one_law.py` pass; `luac5.1 -p` on `
 pairs string tostring type`); `.claude/scripts/fast-tests.sh aircraft-layer`: **2004 passed, 9 xfailed**;
 `test_flight_control_one_law_seam.py` (today's law's digest) and `test_export_lua_constants_parity.py`: 15 passed.
 `aircraft-layer/.venv` was a temporary symlink to the main checkout's, never staged, removed after the last commit.
+
+## Amendment 9 build (Stage 4, ground)
+
+Built on `feature/bl-b154-one-law` from `3e243591` (2026-12-07), plan 1.19 with D9-6 as answered (U90, U91: one
+140 km/h lower bound). A DCS World video game add-on: the "aircraft" is the simulated Mi-24P.
+
+### Implementation Summary
+
+- **Step 0, the plan** (`b42f5906`): the 140 km/h answer carried into every place that still stated 50 km/h or
+  100 km/h as in force for D9-6 (summary row, Diagram 11's edge label and "What you will notice", the existing and
+  new values lists, test (bb), the Co-moving row, the Risks entry, card 8 rows 4, 7, 10, 11), superseded text kept
+  and marked. `bench/ground_line.py` runs D9-6 as answered by default (`answered=False` is the first form) and the
+  bench was re-run (`toy`; `store 180 120 105`); the new table is in 1.19 (5).
+- **(a) the toy** (`6c5a2015`): `ground(x, z)`, a grid laid every 1 s along the nose at the position 1.5 s earlier
+  (body-layer's composition) and projected each step as `run_active_frame` projects it; `eng`; `lend`; `v_g` in
+  every case. Counterfactuals on the law as built (3e243591's law and profile, this toy): the 30 m rise **74.4 m**
+  (gate under 80 m), the 15 % flank **into the ground** (gate under 20 m). Both shown before any law change.
+- **(b) to (f) the law** (`3cbc2b4e`): `flight_law_one.lua` gains the pure functions `ground_on`, `track_points`
+  (D9-1), `ground_line` (D9-2), `ground_mode`, `ground_release` (D9-3), `need_ahead` (D9-5), `speed_allowed`,
+  `speed_for_ground` (D9-6), and `step_ground`; `step_references` takes the frame wanted, the plan's own goal and
+  rate, the narrowed row, D9-7 and the speed goal flown; `step_wanted` the need ahead. `flight_profile.lua`'s
+  `one_law` gains `ground_ahead` 1, `ground_rise_share` 0.5, `ground_rate_ahead_s` 1.0, `ground_need_lag_s` 0.6,
+  `speed_give_floor_kmh` 140. Everything is behind `ground_ahead`; 0 writes what 3e243591 wrote, bit for bit.
+- **(g)** (`311f5c5c`): nine trace fields, four in-flight keys, `replay_one_law.py --ground` (test (be)).
+- **Version** (`37ad63ee`): export `2026-12-07a` in `Export.lua` and `server.py`; the card confirms the new export
+  by `ol_gline` in the trace. `aircraft-layer/CLAUDE.md`'s one-law paragraph gains amendment 9.
+- **(h)** `bench/ground_line.py store` for the three legs was run once, at 140 km/h, in step 0; its numbers are the
+  re-run table of 1.19 (5).
+
+### Bench numbers (toy, sanity only) against 1.19's go and the plan's bench
+
+| Case | 1.19 bench | toy, as built (`ground_ahead` 0) | toy, built |
+|---|---|---|---|
+| 30 m rise, "altitude 100", 200 km/h: lowest / highest | 75 m (no look-ahead) / 91 m, 101 m | **74.4 m**, 9.0 s more than 10 % low | **90.4 m / 100.8 m**, 0 s; collective up at 53.12 s, the ground under him at 54.11 s |
+| Rolling ±4 m, "altitude 100" | 96 to 104 m, no switch | | **96.9 to 107.0 m, 0 switches**; collective from 20 s −0.00002 to 0.0003 (the first 20 s are the take's goal, the line where it stood, 2.8 m up) |
+| Rolling ±4 m, "altitude 50" (printed, not judged) | 46 to 54 m, no switch | 45.8 to 56.1 m; need bound 5.4 s; collective −0.06 to 0.25 | **45.5 to 52.3 m; 18 switches; need bound 11.3 s, its largest the 5 m/s² cap; collective from 20 s −0.16 to 0.33** |
+| 80 m cliff down, "altitude 100" | 99.6 to 179.9 m | | **99.8 to 180.0 m; 2 switches; plan sink 7.56 m/s; wanted upward acceleration at most 1.19 m/s² per 1 s** |
+| 60 m ridge, "altitude 50", 250 km/h | 4 m as built; 47 m | **0.3 m** | **49.0 m** |
+| 150 m ridge, "altitude 50", 250 km/h | 41 m | **−44.8 m** | **40.5 m**, slowest 227 km/h |
+| Ridges 60 / 150 m, "altitude 50", 150 / 200 / 250 km/h: lowest | 49, 48 / 44, 43 / 47, 41 m | | **49.4, 48.9 / 46.0, 44.7 / 49.0, 40.5 m** |
+| The same, "altitude 100" | 99.5, 98.5 / 94.3, 92.1 / 94.0, 81.5 m | | **99.1, 99.3 / 95.7, 94.7 / 98.1, 84.2 m** |
+| Raise at half pace (engines 78.5 %), 250 km/h, 60 / 150 m | 40.8 / 39.6 m | | **48.4 / 41.6 m** (full pace 49.0 / 40.5 m) |
+| Rotor RPM lowest over the ridges | | | 88.6 to 96 %, except the 150 m ridge at 250 km/h: **87.94 %**, half pace **87.97 %** |
+| 15 % flank, "altitude 50", 250 km/h: D9-6 off (floor 280) / as answered | ground / 46.6 m, 191.5 km/h | | **−125 m / 46.6 m; slowest flown 190.9 km/h, goal flown 182.9 km/h; 250 km/h back 21.1 s after the top** |
+| The same with the toy lending height as it slows | | | **46.7 m**, goal flown 177.4 km/h |
+| 15 % flank, "altitude 100", 250 km/h | 89.2 m, 191.7 km/h | | **90.1 m**, goal flown 182.0 km/h |
+| 15 % flank, goal 140 km/h, "altitude 100" | | | goal flown **140 km/h exactly** throughout; 100.0 m lowest |
+
+The plan's re-run bench at 140 km/h (1.19 (5), second table) is the plan-level reading for card 8; the toy rows
+above agree with it to within 3 m where both exist.
+
+### The whole bench with the line in (step (f), test (bd))
+
+The toy now hands the law `v_g` in every case, so every existing bench case flies with the ground line over flat
+ground (the sea), the plan in sea-level height, the 10 % rule and D9-7. `test_flight_law_one_lua.py` passes whole
+(**423 passed, 13 xfailed**; before the build 383 and 8; the five new xfails are below). Every height case of (aj)
+to (am) and (y) was compared on against off value for value: **18 identical to 1e-6 (1 + 12 + 1 + 2 + 2 of (aj), (ak), (al), (am), (y)); three moved**, recorded as
+strict xfails with their numbers, untuned (`test_bc_a_plan_turning_round_moves_nothing`):
+
+- (am)'s reversal, "down 100 m" in an 8 m/s climb: the clock dipped to 0.986 as built and stays 1; delivery
+  1.0048263 against 1.0048227, past 0.0385715 m against 0.0385702 m, fastest sink 6.8e-5 m/s less.
+- (am)'s take sinking 12 m/s: the plan starts at the sink with its goal above, so D9-7 runs its clock (lowest 0.724
+  as built): past −0.04 m against 0.23 m, back 0 against 0.33 m, inside 2 m 0.7 s sooner, collective top 0.517
+  against 0.560.
+- (y)'s take at 80 m sinking 10 m/s: clock 0.767 as built; past 0.26 m against 0.36 m, back 0.41 m against 0.33 m,
+  inside 2 m 1.0 s sooner, collective top 0.823 against 0.848.
+
+All three still meet their own (am) and (y) tests. (bd): with `ground_ahead` 0 the digest over a ridge, a speed
+change, a turn and a reversed height change is **d2a924f7…**, recorded on 3e243591's law and profile (scratch
+copies through the test file's own preamble) and matched by the build; on, it differs.
+
+### Tests
+
+**New** in `test_flight_law_one_lua.py` (driver `g9` on the toy's ground): (ax) nine function tests (flat line,
+the hill entering at height / rise rate, the line held by a point ahead, the need zero until real and capped, the
+speed allowed unbounded on flat ground and D9-6 as answered, non-finite NaN/+inf/−inf in every function giving
+nil, a hill swept in 1 m at a time with no edge, the 10 % rule's mode and release, ahead along the direction of
+flight); (ay) the counterfactual and the cure in one test; (az) three; (ba) 12 ridge cases, 6 rotor RPM cases (2
+strict xfails), 2 half-pace cases; (bb) two; (bc) the 18 unmoved cases (one test), the 3 moved (strict xfails) and the
+deadlock (on and off); (bd) the digest; the trace's ground fields. `test_replay_one_law_tool.py`: (be) the leg
+replayed with and without `ol_ground`, and `--ground` in the report. `test_debug_api_lua.py`: the four keys.
+
+**Existing tests edited**: `test_every_one_law_key_names_a_profile_number_inside_its_bounds` counts 24 keys (was
+20), as every amendment before it did. No other existing test changed; none in the plan's list was missing; the
+plan named no existing test to rework, and none needed it (the toy's `v_g` reached every bench case and none
+failed).
+
+**Counterfactuals run**: (ay) and (bb) red on the law as built (step (a)); (bc)'s deadlock red with `ground_ahead`
+0 (clock 0, the plan's rate unchanged); (bd) the switch on changes the digest.
+
+### Deviations from the plan, for the Reviewer
+
+- **D9-1 turns the grid by the measured sideslip, not by `psi_s − psi`.** The plan's formula names `psi_s − psi`
+  as "the sideslip the law already carries"; in the law `psi_s − psi` is `beta_off`, the sideslip *less the
+  sideslip at rest*, which is about 0 at rest, so it would not turn the 7° at 150 km/h that D9-1 exists for (its own
+  number: the track 122 m beside the nose line at 1000 m). The measured sideslip (`inp.beta`, clamped to
+  `beta_max_deg`) is the direction of flight through the air; with it missing, the nose. Calm air only: wind would
+  need the ground track (`v_g_f`, `v_g_r`), which the plan does not ask for.
+- **D9-7 is behind `ground_ahead` too.** The plan defines 0 as "the law as built ... bit for bit"; D9-7 changes the
+  clock outside ground (the three cases above), so with it unconditional 0 could not be the law as built.
+- **`ground_ahead` is a number (1 / 0), not a boolean**: the debug API sets numbers only and its key test requires
+  a number; the law reads `== 1` or `== true`.
+- **`one_law.speed_give_floor_kmh`** is the one law's own copy (140); today's law keeps the top-level 100 and its
+  50 km/h delta. Its off value for (bb)'s counterfactual is 280 (`max_ias_kmh`). Not an in-flight key (the plan
+  names four).
+- **The engine factor with the engine RPM missing**: the lag uses `f_max` (2), the earlier ask; the RPM line then
+  refuses the raise anyway.
+- **(bc) "no result moves"** does not hold for three cases (above).
+- **(az) "the collective still within 0.02"** is read from 20 s on: before that the take's own goal moves (the line
+  at the take stood 2.8 m over the ground under the toy).
+- **(ba) "rotor RPM never under 88 %"** fails on the 150 m ridge at 250 km/h by 0.06 % (two strict xfails). The
+  collective reaches its stop, where the toy's rotor settles at 87 %, and the existing RPM line (zero at 88 % 1 s
+  ahead) stops it there; the law as built does the same on the 15 % flank (87.87 %). The limit is
+  `rotor_rpm_floor_pct` 85 %.
+- **The plan's claim that `ground_rate_ahead_s` at its floor is "rate not read ahead" within 1 m is not so**: 0.5 s
+  reads 91.3 m, as 1 s does; noted in 1.19 (3).
+- Body-layer is not touched (the plan: the grid stays laid along the nose; D9-1 turns it in the law).
+
+### Couplings (not guarded)
+
+- `ground_rise_share` × `routine_climb_rate_mps` is the line's climb; `routine_climb_rate_mps` is also D9-6's climb
+  and the plan's own top, so changing it moves all three.
+- `terrain_follow_deadband_frac` is both the hold band and the set height's clearance in D9-6;
+  `floor_relief_deadband_frac` both the floor line ahead and D9-6's floor clearance.
+- `ground_need_lag_s` × the engine factor (1 to `f_max` 2) is the lag of both D9-5 and D9-6.
+- `speed_give_floor_kmh` must stay at or above `min_take_ias_kmh` (100) for the bound to mean anything; at 280 it
+  never slows.
+
+### Constants (behaviour-affecting, outside body-layer: no loader)
+
+`one_law.ground_ahead` 1, `ground_rise_share` 0.5, `ground_rate_ahead_s` 1.0 s, `ground_need_lag_s` 0.6 s (first
+cuts, 1.19 (3)), `speed_give_floor_kmh` 140 km/h (the user's, U90/U91), each with its range in the profile comment.
+Each would want the X-T26 mechanism.
+
+### Pruned
+
+None removed. Comments rewritten next to changed code: `step_references`' and `step_wanted`'s headers,
+`slack_targets`' height lines, `trace_fields`' header (it gains the ground fields).
+
+### Notable Discoveries
+
+- **The 140 km/h answer turns more of card 8 into ground he cannot out-climb.** 8 m/s at 140 km/h is 20.6 %: the
+  bench's 25 % flank now ends in the ground at every speed (it held 33 m to 46 m with 100 km/h), and legs E and M
+  at "altitude 50" read 5 m to 23 m lowest where they read 42 m. Row 7 (leg E, 150 km/h, "altitude 50") reads
+  **17 m** on the bench against a go of 40 m. The design follows the user's answer; the card needs his hand there
+  (U93). For the user before card 8.
+- **At "altitude 50" over rolling ground the floor's present-sink need (as built) hits its 5 m/s² cap** whenever
+  the radar height dips under 47.5 m while sinking; with the ground stage on the toy's collective swings −0.16 to
+  0.33 with 18 hold-follow switches over 10 km (as built: −0.06 to 0.25). The Risks entry names this; card rows 3
+  and 7 read it.
+- **The take starts in follow**, so a take with a hill in the grid moves its goal to the line at once (2.8 m on the
+  rolling toy). It is a goal the S-curve follows, not a step.
+
+### Checks
+
+aircraft-layer: `ruff format --check src tests tools` pass; `ruff check src tests tools` pass; `mypy src` (strict)
+pass (31 files); `mypy --strict tools/replay_one_law.py` pass; `luac5.1 -p` on every `dcs-export` Lua file pass,
+globals read by `flight_law_one.lua` stdlib only (`ipairs math pairs string table tostring type`);
+`.claude/scripts/fast-tests.sh aircraft-layer`: see the final report. body-layer and world-model are not touched.
+`aircraft-layer/.venv` was a temporary symlink to the main checkout's, never staged, removed after the last commit.

@@ -4043,6 +4043,44 @@ print(show(worst[1]), show(worst[2]), show(worst[3]))
     assert speed <= 1.0
 
 
+def test_ax_the_10_percent_rule_holds_inside_the_band_and_leaves_on_a_bound_need() -> (
+    None
+):
+    """(ax), D9-3: hold stays while the line is within the band of the frozen height (10 m at
+    "altitude 100"), leaves past it, leaves on a floor need bound on the last step (V17), and is
+    follow with a band of 0 or no line; follow returns to hold only with the plan arrived and the
+    ground quiet (release band 3 m, settle 1 m/s)."""
+    out = _run(
+        """
+local function m(...) local a, b = L.ground_mode(...); return a .. ":" .. tostring(b) end
+print(m("hold", 100.0, 109.0, 10.0, false), m("hold", 100.0, 111.0, 10.0, false),
+    m("hold", 100.0, 100.0, 10.0, true), m("hold", 100.0, 100.0, 0.0, false),
+    m("hold", 100.0, nil, 10.0, false), m("follow", nil, 100.0, 10.0, false),
+    tostring(L.ground_release(2.9, 0.9, 0.9, 2.9, 10.0, P)),
+    tostring(L.ground_release(3.1, 0.0, 0.0, 0.0, 10.0, P)),
+    tostring(L.ground_release(0.0, 1.1, 0.0, 0.0, 10.0, P)),
+    tostring(L.ground_release(0.0, 0.0, 1.1, 0.0, 10.0, P)),
+    tostring(L.ground_release(0.0, 0.0, 0.0, 3.1, 10.0, P)))
+"""
+    )
+    assert out[0] in (
+        "hold:100",
+        "hold:100.0",
+    )  # luajit / lua5.5 print 100.0 differently
+    assert out[1:] == [
+        "follow:nil",
+        "follow:nil",
+        "follow:nil",
+        "follow:nil",
+        "follow:nil",
+        "true",
+        "false",
+        "false",
+        "false",
+        "false",
+    ]
+
+
 def test_ax_ahead_is_along_the_direction_of_flight() -> None:
     """(ax), D9-1: at 150 km/h he rests at 7 deg of sideslip (1.18): a point on the track 1000 m
     ahead sits 122 m left of the nose line, outside the 100 m the routine line reads. Turned by
