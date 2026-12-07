@@ -170,8 +170,8 @@ flowchart TD
   ORDER -- yes --> YES["relevant = true"]
   ORDER -- no --> DEST{"final waypoint near a<br/>shared destination<br/>(our task's named place, or<br/>our final waypoint)?"}
   DEST -- yes --> YES
-  DEST -- no --> ORBIT{"has an Orbit waypoint<br/>within the player bubble<br/>of our route?"}
-  ORBIT -- yes --> YES2["relevant = true<br/>(continuous overhead -- altitude ignored)"]
+  DEST -- no --> ORBIT{"has an Orbit or attack-task waypoint<br/>within the player bubble<br/>of our route or destination?"}
+  ORBIT -- yes --> YES2["relevant = true<br/>(operating in the area -- altitude ignored)"]
   ORBIT -- no --> LOWAREA{"any waypoint both<br/>below the altitude ceiling<br/>AND within the player bubble<br/>of our route?"}
   LOWAREA -- yes --> YES
   LOWAREA -- no --> NO["relevant = false<br/>(kept in data, not shown on the page)"]
@@ -231,15 +231,23 @@ flowchart TD
    - **shared destination**: the flight's final waypoint's place name matches `own_task_place`
      (world-model-resolved name of a place the author's task text names, e.g. "Kepir") or is within
      `PLAYER_BUBBLE_RADIUS_M` of ownship's own final waypoint.
-   - **continuous overhead**: any waypoint whose `action` denotes an orbit/racetrack pattern lies
-     within `PLAYER_BUBBLE_RADIUS_M` of any leg of `own_route` — altitude not checked at all here
-     (explore notes: *"If something is operating continuously overhead, that gets in"*).
+   - **operating in the area**: any waypoint carrying an orbit/racetrack pattern **or an attack
+     task** (`AttackGroup`, `AttackUnit`, `AttackMapObject`, `Bombing`, `BombingRunway`,
+     `EngageTargetsInZone` — read from the waypoint's own task list, the same raw-task walk as the
+     order test) lies within `PLAYER_BUBBLE_RADIUS_M` of any leg of `own_route` or of the shared
+     destination — altitude not checked at all here (explore notes: *"If something is operating
+     continuously overhead, that gets in"*; and for the Su-25s attacking ~4 km from the pickup:
+     *"4km is close enough to cound them in. Let's say, if they operate within the player bubble
+     range of expected palyer route/operation area, count them in."*). The altitude ceiling below
+     applies only to plain transit legs. **Amended by the main loop 2026-12-08** — the first draft
+     had orbit only, which dropped the Su-25s the user counted in.
    - **low and in area**: any waypoint both `altitude_m <= _LOW_ALTITUDE_CEILING_M` and within
      `PLAYER_BUBBLE_RADIUS_M` of any leg of `own_route`.
    `False` if none hold. Tests, against the real CSAR mission's worked table (explore notes): the
-   Mi-8 pair (21+252) -> `True` (shared destination + low+in-area); Su-33 CAP, Su-25 strike pair,
-   parked Mi-26 -> `False`; WingLoong UAV orbiting over WP1 at 6000 m -> `True` (continuous-overhead
-   exception, not the altitude test); the hidden late-activation Mi-8 near the pickup never reaches
+   Mi-8 pair (21+252) -> `True` (shared destination + low+in-area); Su-25 strike pair -> `True`
+   (attack task within the bubble of the pickup, user 2026-12-08); Su-33 CAP, parked Mi-26 ->
+   `False`; WingLoong UAV orbiting over WP1 at 6000 m -> `True` (operating-in-area test, not the
+   altitude test); the hidden late-activation Mi-8 near the pickup never reaches
    this function at all (Stage 2's own-side/not-late-activation filter already excludes it, MI-7).
 
 4. **Flight grouping and fixed-target naming.** `schema/briefing_facts._build_friendly_flights`:
