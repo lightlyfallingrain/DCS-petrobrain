@@ -21,13 +21,22 @@ Nothing in this service (Stage 2's `GET /readings/{key}`) needs anything
 more than what it already wrote and can forward verbatim -- re-typing a
 `MissionUnderstanding`/`RuntimeMissionUnderstanding` back out of its own
 `dataclasses.asdict()` JSON would be a second, parallel deserializer this
-module has no reader that needs.
+module has no reader that needs. `service.briefing_text.render_pilot_
+briefing` (Stage 7, `plans/mi-briefing-reading/plan.md`) is one exception:
+it reads `understanding.json`'s `briefing_facts`/`narrative` keys back as
+plain dicts (still not reconstructed dataclasses) to print the reused-
+reading brief -- the rest of `understanding.json` stays opaque to every
+reader in this service, as before.
 
 **A stored reading whose own `schema_version` differs from this build's
 `schema.understanding.SCHEMA_VERSION` is not current** (plan Stage 1) --
 `load_reading` returns `None` for it, the same signal as "nothing stored
 at all"; the caller (Stage 2's service) treats that as "run again," never
-as a parse failure.
+as a parse failure. `has_reading` shares this guarantee (it is defined in
+terms of `load_reading`, review fix, `plans/mi-briefing-reading/
+review-stages5-7.md`) -- a bare `Path.exists()` check here would have let
+`RunManager.state_of`/`request_full` report a stale reading as "done"
+forever.
 
 **Key format is validated before it ever names a directory** -- every
 public method routes through `_key_dir`, which raises `ValueError` on
@@ -89,7 +98,16 @@ class ReadingStore:
         return (self._key_dir(key) / _ROUTE_FILE).exists()
 
     def has_reading(self, key: str) -> bool:
-        return (self._key_dir(key) / _READING_FILE).exists()
+        """Whether a *current* reading is stored -- `load_reading(key) is
+        not None`, not a bare file-existence check, so a reading stored
+        under an older `schema.understanding.SCHEMA_VERSION` is treated as
+        absent here too, the same signal `load_reading` already gives its
+        own callers (module docstring). Every caller of this method
+        (`RunManager.state_of`/`request_full`/`announce_mission_start`)
+        decides "is this key already done" from it, so a version-unaware
+        check here would report a stale reading as done forever and never
+        queue a fresh run."""
+        return self.load_reading(key) is not None
 
     # -- .miz bytes ---------------------------------------------------
 

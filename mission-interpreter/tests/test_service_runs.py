@@ -1,0 +1,77 @@
+"""Tests for `service.runs.RunManager` against a pre-`SCHEMA_VERSION`-bump
+stored reading (review fix, `plans/mi-briefing-reading/
+review-stages5-7.md` Required Fix 1): before the fix, `ReadingStore.
+has_reading` was a bare `Path.exists()` check with no schema-version
+awareness, so `RunManager.state_of`/`request_full` reported a stale
+reading as "done" forever and never queued a fresh run. Neither
+`test_service_store.py` (which only exercises `ReadingStore` in
+isolation) nor `test_service_server.py` (which never stores a reading
+under anything but the current `SCHEMA_VERSION`) covered this path."""
+
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+
+from runtime.route_read import RouteRead
+from service.runs import RunManager
+from service.store import ReadingStore
+
+_VALID_KEY = "a" * 64
+
+
+def _stale_reading_store(tmp_path: Path) -> ReadingStore:
+    """A store holding a stored route plus a hand-built pre-bump reading
+    -- `schema_version: 1` (this plan's own Stage 1 bumped it to 2), none
+    of the keys Stage 7's fixed-template renderer needs. Written directly
+    to disk, not via `ReadingStore.save_reading`, since that method always
+    stamps the *current* `SCHEMA_VERSION` -- the whole point here is a
+    reading from a build that predates it, which can only arise from an
+    on-disk leftover."""
+    store = ReadingStore(tmp_path)
+    store.save_route(_VALID_KEY, RouteRead(route=(), start_kind="cold"))
+    key_dir = tmp_path / _VALID_KEY
+    (key_dir / "reading.json").write_text(json.dumps({"schema_version": 1}))
+    (key_dir / "understanding.json").write_text(json.dumps({"schema_version": 1}))
+    (key_dir / "meta.json").write_text(
+        json.dumps({"key": _VALID_KEY, "model": "old-model", "questions": "none"})
+    )
+    return store
+
+
+def _manager(store: ReadingStore) -> RunManager:
+    return RunManager(
+        store,
+        # Unreachable on purpose -- a queued run may fail against these in
+        # the background (daemon thread, never awaited by this test); this
+        # test only checks the immediate decision `state_of`/`request_full`
+        # make before any run starts, not that a run completes.
+        world_model_url="http://127.0.0.1:1",
+        ollama_model="unused",
+        ollama_url="http://127.0.0.1:1",
+        console_output=io.StringIO(),
+    )
+
+
+def test_state_of_does_not_report_a_stale_reading_as_done(tmp_path: Path) -> None:
+    store = _stale_reading_store(tmp_path)
+    assert not store.has_reading(_VALID_KEY)
+
+    manager = _manager(store)
+
+    assert manager.state_of(_VALID_KEY) != "done"
+    assert manager.state_of(_VALID_KEY) == "route_ready"
+
+
+def test_request_full_queues_a_fresh_run_for_a_stale_reading(
+    tmp_path: Path,
+) -> None:
+    store = _stale_reading_store(tmp_path)
+    manager = _manager(store)
+
+    # Before the fix: `has_reading` saw the leftover file, `request_full`
+    # returned "done" immediately and never queued anything -- the
+    # service would serve this near-empty stale reading forever.
+    state = manager.request_full(_VALID_KEY)
+    assert state == "queued"

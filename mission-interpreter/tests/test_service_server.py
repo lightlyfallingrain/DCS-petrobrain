@@ -305,7 +305,11 @@ def test_mission_start_and_reused_reading_are_printed_to_the_console(
         f"=== using saved reading, key {synthetic_key[:12]}... (questions: none) ==="
         in text
     )
-    assert "Theatre: TestTheatre  [FACT]" in text
+    # The fixed-template Stage 7 brief (`service.briefing_text.
+    # render_pilot_briefing`), built from the stored `understanding.json`'s
+    # `briefing_facts`/`narrative` -- `HAPPY_OLLAMA_RESPONSE` (conftest.py)
+    # is what the fake Ollama server always returns.
+    assert "Mission: Escort a supply convoy through hostile territory." in text
 
 
 def test_cancel_before_worker_picks_it_up(

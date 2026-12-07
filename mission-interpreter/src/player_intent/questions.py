@@ -3,13 +3,24 @@
 
 Grounded in what MI-3/MI-4 actually produce today
 (`Tagged.epistemic_status == "UNKNOWN"`, `Tagged.confidence == "low"`,
-`purpose`/`task` left `None`) -- not the concept doc's three worked
-examples, which depend on schema fields (`task.type`, `protected_element`,
-a masking-terrain marker) that don't exist yet on `MissionUnderstanding`
+`narrative` left `None`) -- not the concept doc's three worked examples,
+which depend on schema fields (`task.type`, `protected_element`, a
+masking-terrain marker) that don't exist yet on `MissionUnderstanding`
 (see the plan's Decision 1, resolved).
 
-Pure function: reads `understanding` only, no model, no world-model call,
-no I/O -- the cheapest stage of this plan to test.
+`plans/mi-briefing-reading/plan.md` Stage 5 replaced the separate
+`purpose`/`task` confidence questions with one `narrative` question (the
+schema change that retired those two fields). Stage 6 (U5) adds the
+map-legend question, one per distinct visible, non-zero-fill-alpha
+drawing colour in scope -- replacing the "is that a real threat?"
+question Stage 1 removed; `legend_candidates` carries that scope's
+already-computed colours/nearest-labels in (`schema.territory.
+candidate_legend_colours`, computed by the caller from `RawMission`
+directly, since drawings are not part of `MissionUnderstanding` at all).
+
+Otherwise a pure function: reads `understanding`/`legend_candidates`
+only, no model, no world-model call, no I/O -- the cheapest stage of
+this plan to test.
 """
 
 from __future__ import annotations
@@ -17,6 +28,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal
 
+from schema.territory import LEGEND_QUESTION_ID_PREFIX, LegendColourCandidate
 from schema.understanding import MissionUnderstanding
 
 
@@ -32,30 +44,18 @@ class Question:
     options: tuple[str, ...] = field(default=())
 
 
-def detect_questions(understanding: MissionUnderstanding) -> tuple[Question, ...]:
+def detect_questions(
+    understanding: MissionUnderstanding,
+    legend_candidates: tuple[LegendColourCandidate, ...] = (),
+) -> tuple[Question, ...]:
     questions: list[Question] = []
 
     ownship_question = _detect_ownship_question(understanding)
     if ownship_question is not None:
         questions.append(ownship_question)
 
-    questions.extend(
-        _detect_purpose_or_task_question(understanding, field_name="purpose")
-    )
-    questions.extend(_detect_purpose_or_task_question(understanding, field_name="task"))
-
-    for index, threat in enumerate(understanding.known_threats):
-        if threat.confidence == "low":
-            questions.append(
-                Question(
-                    id=f"threat_{index}",
-                    text=(
-                        "Petrovich isn't sure about this: "
-                        f"'{threat.value.description}'. Is that a real threat?"
-                    ),
-                    kind="bool",
-                )
-            )
+    questions.extend(_detect_narrative_question(understanding))
+    questions.extend(_detect_legend_questions(legend_candidates))
 
     return tuple(questions)
 
@@ -90,30 +90,61 @@ def _ownship_candidates(understanding: MissionUnderstanding) -> tuple[str, ...]:
     return ()
 
 
-def _detect_purpose_or_task_question(
-    understanding: MissionUnderstanding, *, field_name: Literal["purpose", "task"]
+def _detect_narrative_question(
+    understanding: MissionUnderstanding,
 ) -> tuple[Question, ...]:
-    tagged = understanding.purpose if field_name == "purpose" else understanding.task
+    """One question about the whole `BriefingNarrative` -- it is tagged
+    once, as a whole (`schema.briefing_narrative`'s own docstring), so
+    there is one question here, not a `purpose`/`task` pair."""
+    tagged = understanding.narrative
 
     if tagged is None:
-        prompt_text = (
-            "What is the mission's overall purpose?"
-            if field_name == "purpose"
-            else "What is ownship's task on this mission?"
-        )
-        return (Question(id=field_name, text=prompt_text, kind="free_text"),)
-
-    if tagged.confidence == "low":
-        label = "purpose" if field_name == "purpose" else "task"
         return (
             Question(
-                id=field_name,
+                id="narrative",
+                text="What is the mission's purpose and ownship's task?",
+                kind="free_text",
+            ),
+        )
+
+    if tagged.confidence == "low":
+        return (
+            Question(
+                id="narrative",
                 text=(
-                    f"Petrovich's best guess at the mission {label} is: "
-                    f"'{tagged.value}'. Is that right?"
+                    "Petrovich's best guess at the mission is: "
+                    f"'{tagged.value.mission_summary}'. Is that right?"
                 ),
                 kind="bool",
             ),
         )
 
     return ()
+
+
+def _detect_legend_questions(
+    legend_candidates: tuple[LegendColourCandidate, ...],
+) -> tuple[Question, ...]:
+    """One `free_text` question per distinct, in-scope, non-zero-fill-
+    alpha drawing colour -- `legend_candidates` is already scoped/
+    deduplicated by the caller (`schema.territory.
+    candidate_legend_colours`). No question at all when `legend_candidates`
+    is empty (no visible, non-transparent-filled drawings in scope)."""
+    questions: list[Question] = []
+    for candidate in legend_candidates:
+        label_clause = (
+            f" (nearest label: '{candidate.nearest_label}')"
+            if candidate.nearest_label
+            else ""
+        )
+        questions.append(
+            Question(
+                id=f"{LEGEND_QUESTION_ID_PREFIX}{candidate.fill_color}",
+                text=(
+                    f"What does the {candidate.fill_color} area on the map "
+                    f"mean?{label_clause}"
+                ),
+                kind="free_text",
+            )
+        )
+    return tuple(questions)

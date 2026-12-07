@@ -24,7 +24,7 @@ from filter.crew_available import CrewAvailableMission, filter_crew_available
 from miz.reader import MizParseError, read_miz
 from miz.tree import Group
 from runtime.compact import CompactRoutePoint
-from schema.build import find_ownship
+from schema.build import find_ownship, find_ownship_side
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +75,8 @@ def read_route(miz_path: str | Path) -> RouteRead:
     the same way it does for a mission that fails to parse at all, so no
     plausible-looking value is ever stored or returned for that mission."""
     raw = read_miz(miz_path)
-    crew_available = filter_crew_available(raw)
+    own_side = find_ownship_side(raw)
+    crew_available = filter_crew_available(raw, own_side)
     groups = _all_groups(crew_available)
 
     match, match_count = find_ownship(groups)

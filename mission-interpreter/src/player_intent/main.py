@@ -1,9 +1,25 @@
 """MI-5 entry point (`plans/mi5-player-questions/plan.md`, Implementation
 Plan stage 4): wires MI-1 through MI-5 into one script -- parse a `.miz`,
 filter author-only knowledge, enrich against world-model, build the
-mechanical `MissionUnderstanding`, synthesize purpose/task/known_threats
+mechanical `MissionUnderstanding`, synthesize the briefing narrative
 against a local Ollama daemon, run the player-question console over real
 stdin/stdout, and print the final `MissionUnderstanding` as JSON.
+
+**`plans/mi-briefing-reading/plan.md` Stages 1-6** resolve the player's
+own side once (`schema.build.find_ownship_side`) and thread it through:
+`filter.crew_available.filter_crew_available` is now side-aware (an
+own-side hidden/hiddenOnPlanner/hiddenOnMFD group is "known," any other
+side's group is excluded regardless of its flags); `filter.type_prior`
+derives the per-coalition unit-type identification prior (every group,
+every side, deliberately past every author-only marker); `schema.
+briefing_facts` builds the pilot's printed-brief facts from the resolved
+ownship group; `synth.synthesize` produces one `BriefingNarrative`
+(Stage 5, replacing the original `purpose`/`task` fields) from the
+own side's own text only; `schema.territory` extracts the drawing
+geometry once and joins it to the pilot's legend answers after the
+console finishes (Stage 6, U5). The old threat-signal mechanism
+(`filter.threat_signals`, `known_threats`) was removed by Stage 1 -- the
+own-side-hidden-units-as-threats defect, E3.
 
 No committed MI-3->MI-4->MI-5 CLI chain existed before this stage
 (`mission-interpreter/ROADMAP.md`), so this follows the exact same
@@ -44,15 +60,29 @@ from collections.abc import Callable
 from pathlib import Path
 
 from filter.crew_available import filter_crew_available
-from filter.threat_signals import derive_threat_signals
+from filter.type_prior import derive_type_priors
 from miz.reader import read_miz
 from player_intent.console import PlayerIntentConsole
 from runtime.compile import compile_current_mission
-from schema.build import build_mission_understanding
+from schema.briefing_facts import build_briefing_facts
+from schema.build import (
+    OwnshipMatch,
+    build_mission_understanding,
+    find_ownship,
+    find_ownship_side,
+)
+from schema.tags import Tagged
+from schema.territory import (
+    LEGEND_QUESTION_ID_PREFIX,
+    candidate_legend_colours,
+    extract_territory,
+    join_legend_answers,
+)
 from schema.understanding import MissionUnderstanding
 from synth.ollama_client import OllamaClient
 from synth.synthesize import synthesize_mission_understanding
-from world_enrich.enrich import enrich_mission, enrich_threat_signals
+from world_enrich.enrich import enrich_mission
+from world_enrich.schema import EnrichedGroup, EnrichedMission
 from world_enrich.world_model_client import WorldModelClient
 
 DEFAULT_WORLD_MODEL_URL = "http://127.0.0.1:7792"
@@ -78,28 +108,116 @@ def interpret(
 ) -> MissionUnderstanding:
     """MI-1 through MI-5 over one `.miz`, end to end -- parse, filter
     author-only knowledge, enrich against world-model, build the
-    mechanical `MissionUnderstanding`, synthesize purpose/task/
-    known_threats, then run `console` over whatever questions remain.
+    mechanical `MissionUnderstanding`, synthesize the briefing narrative,
+    then run `console` over whatever questions remain (including the
+    legend question, Stage 6), and join the territory legend answers in.
     `stop_event`/`on_question_count` (the MI service's own seams, Stage 2)
     are forwarded to `console.run` unchanged; the CLI's own call passes
     neither, so only true EOF can end its console session early
     (`console.py`'s own docstring)."""
     raw = read_miz(miz_path)
-    crew_available = filter_crew_available(raw)
+    own_side = find_ownship_side(raw)
+    crew_available = filter_crew_available(raw, own_side)
 
     world_client = WorldModelClient(base_url=world_model_url, theatre=raw.theatre)
     enriched = enrich_mission(crew_available, world_client)
     understanding = build_mission_understanding(enriched)
 
-    threat_signals = derive_threat_signals(raw)
-    enriched_threats = enrich_threat_signals(threat_signals, world_client)
+    type_priors = derive_type_priors(raw)
+    understanding = dataclasses.replace(
+        understanding,
+        type_prior=tuple(
+            Tagged(
+                value=prior,
+                epistemic_status="FACT",
+                basis=("miz:coalition.country.*.group[*].units[*].type",),
+            )
+            for prior in type_priors
+        ),
+    )
+
+    ownship_match, ownship_group = _resolve_ownship_group(enriched)
+    briefing_facts = build_briefing_facts(
+        raw,
+        enriched,
+        own_side,
+        ownship_group,
+        ownship_match.unit_type if ownship_match is not None else None,
+        world_client,
+    )
+    understanding = dataclasses.replace(
+        understanding,
+        briefing_facts=Tagged(
+            value=briefing_facts, epistemic_status="FACT", basis=("miz:mission",)
+        ),
+    )
 
     ollama_client = OllamaClient(model=ollama_model, base_url=ollama_url)
     understanding = synthesize_mission_understanding(
-        understanding, raw.briefing, enriched_threats, ollama_client
+        understanding, raw.briefing, ollama_client, own_side
     )
 
-    return console.run(understanding, stop_event, on_question_count)
+    # Stage 6 (U5): geometry is extracted once, independently of the
+    # console (`legend` left `None` on every area); the legend question
+    # is asked alongside the rest, and the two are joined only after the
+    # console finishes -- see `schema.territory`'s module docstring.
+    legend_candidates = candidate_legend_colours(raw, own_side)
+    territory_pending = extract_territory(raw, own_side)
+
+    understanding = console.run(
+        understanding,
+        stop_event,
+        on_question_count,
+        legend_candidates=legend_candidates,
+    )
+
+    legend_answers = {
+        answer.question_id[len(LEGEND_QUESTION_ID_PREFIX) :]: answer.parsed
+        for tagged in understanding.player_intent
+        for answer in (tagged.value,)
+        if answer.question_id.startswith(LEGEND_QUESTION_ID_PREFIX)
+        and isinstance(answer.parsed, str)
+    }
+    territory = join_legend_answers(territory_pending, legend_answers)
+    understanding = dataclasses.replace(
+        understanding,
+        territory=Tagged(
+            value=territory,
+            epistemic_status="FACT",
+            basis=(
+                ("miz:mission.drawings.layers", "player:console")
+                if legend_answers
+                else ("miz:mission.drawings.layers",)
+            ),
+        ),
+    )
+
+    return understanding
+
+
+def _resolve_ownship_group(
+    enriched: EnrichedMission,
+) -> tuple[OwnshipMatch | None, EnrichedGroup | None]:
+    """Resolves the ownship group among `enriched`'s own groups via
+    `schema.build.find_ownship` -- the exact same resolver `schema.build.
+    build_mission_understanding` uses internally, called again here
+    rather than threaded through its return value, mirroring `runtime.
+    route_read`'s own precedent for an independent caller of this public
+    resolver. `schema.briefing_facts` deliberately does not import
+    `schema.build` (circular import -- see that module's own docstring),
+    so this resolution happens here, in the one caller both modules
+    share."""
+    groups = [
+        group
+        for coalition in enriched.coalitions
+        for country in coalition.countries
+        for group in country.groups
+    ]
+    match, _ = find_ownship(group.group for group in groups)
+    if match is None:
+        return None, None
+    resolved = next((g for g in groups if g.group is match.group), None)
+    return match, resolved
 
 
 def main(argv: list[str] | None = None) -> None:

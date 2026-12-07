@@ -41,6 +41,7 @@ subproject, so the prefix stays reserved.
 - [[MI-5]] — Player questions — text console MVP
 - [[MI-5b]] — Player questions — web form
 - [[MI-6]] — Runtime compilation
+- [[MI-7]] — Mission reading from the briefing
 
 ## Backlog
 

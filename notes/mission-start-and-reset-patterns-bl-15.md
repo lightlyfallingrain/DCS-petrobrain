@@ -58,3 +58,17 @@
   code onto a new caller should re-ask every previously-declined finding on that code, not only
   review what the milestone itself added (`plans/bl15-mission-start/security-deep-analysis-stage2.md`,
   `[[MI-B2]]`, `[[MI-B5]]`).
+- **A stored-reading "is this done" check and its own "load it" check can silently diverge on what
+  "current" means, and only the first schema-version bump the mechanism ever survives proves it.**
+  MI-7's `ReadingStore.has_reading` was a bare `Path.exists()`, while `load_reading` (the method the
+  module's own docstring actually described the "not current" invariant for) correctly treated a
+  mismatched `schema_version` as absent. Every caller that gated on "is this already done"
+  (`RunManager.state_of`/`request_full`/`announce_mission_start`) used the first, unguarded method —
+  invisible through MI-7's own prior history, because nothing had ever bumped the schema version
+  before. The first real bump turned a pre-change stored reading into a permanent "done," silently
+  served forever with an empty body, with no re-run ever queued. Two lessons: (1) when a module
+  states an invariant ("a stale record is treated as absent"), grep every method that makes the
+  same existence-shaped decision, not just the one whose docstring states it; (2) a mechanism that
+  has never actually been exercised by the event it exists to handle (here: a schema bump) is
+  unverified by construction, however long it has sat in the codebase looking correct
+  (`plans/mi-briefing-reading/review-stages5-7.md`, Required Fix 1).
