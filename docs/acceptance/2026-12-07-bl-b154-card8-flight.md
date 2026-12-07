@@ -83,3 +83,6 @@ fix you proposed, though."*
 "approved" answers the main loop's proposal: amendment 10, (1) the climb asked for grows with what the ground
 ahead needs, up to the power available, in place of the fixed 8 m/s top; (2) slowing for ground gets its own,
 firmer pace, started early, not the routine 0.8 m/s².
+
+Added while amendment 10 was being designed: *"one idea: with smooth/normal/performance tule, terrain avoidance
+would fly performance"* (the parked flight modes; passed to the architect).
