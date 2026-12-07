@@ -1,0 +1,104 @@
+# Mission reading from the briefing — explore notes
+
+Started 2026-12-07, from the first live BL-15 Stage 2 run. Example mission:
+`win-mac-sync/from-windows/t/Mi-8MTV2 - Syria - Rescue Angels.miz` (unzipped alongside; the same
+mission MI last handled, key `90acb185790b…`). It's a Mi-8 mission, used here only as an example
+of a briefing's shape. Petrovich remains the Mi-24P operator.
+
+## What the check found before the conversation
+
+1. **The red task never reached the model.** `synth/prompts.py:118-122` passes
+   `description_text`, `description_blue_task` and `sortie`. `description_red_task` is read
+   (`miz/reader.py:144`) but not used. On a red mission, which Mi-24 missions usually are, the
+   whole task paragraph is dropped: callsign, base, course/range, ADF channel, friendlies and
+   bullseye.
+2. **The two console questions came from hidden/late-activation groups.** "Armor reported/expected
+   in an unnamed area" and "Unknown … near Atma Camp, Al-Karama IDP Camp, Al-Assad Military
+   Academy, and Afis Air Base" are `filter/threat_signals.py` hints, which are coarse by design
+   (MI-4). The model rated them low confidence, `detect_questions` turned them into "is that a
+   real threat?" questions, and the user answered "no" to both. The pilot cannot know about a
+   scripted surprise, so the question cannot be answered. **Open, see below.**
+
+## The user's answers
+
+- **Who works the ARK-UD (ADF) to home on the beacon:** *"player"*. Petrovich does not set it.
+- **Friendly callsigns:** *"keep them"*.
+
+## The user's own reading of the briefing (verbatim; this is the specification)
+
+Situation alone:
+
+> - Task: CSAR for ejected Su-24 crew.
+> - location: Ryehanli area
+> - Threat: terrorist groups around target area.
+
+Red task alone:
+
+> - my callsign: 800
+> - route: Taftanaz > 325 deg, 37 km > Ryehanli area > ELT on ARK-UD channel 4, Taftanaz
+> - friendlies:
+>   - 2 x Mi-24 CAP, callsigns 241, 242
+>   - 1 x EAW (callsign 124) CnC
+>   - ground attack aircraft near Aleppo region, callsings 225, 226
+> - bullseye: Reynhali
+
+**Situation and task read as a whole**, which is the target shape:
+
+> - Mission: CSAR, rescue ejected Su-24 pilots near Reynhali.
+> - Flight: 1 * Mi-8 callsign 800
+> - Route: Taftanaz > 325 deg, 37 km > Ryehanli area > ELT on ARK-UD channel 4, Taftanaz
+>   - formatted as a nav table
+> - Support: 2 * Mi-24 CAP, callsign 241 and 242
+> - Threat: terrorist groups around target area.
+> - Friendly operations:
+>   - 2 x Mi-24 CAP, callsigns 241, 242
+>   - 1 x EAW (callsign 124) CnC
+>   - ground attack aircraft near Aleppo region, callsings 225, 226
+> - bullseye: Reynhali
+
+The CAP Hinds appear both as **Support** (they protect this flight) and under **Friendly
+operations**.
+
+**Other items from the DCS briefing screen** (user: *"I'm looking at DCS birefing screen"*):
+
+> - start time and date: 2015-04-24 13:10:00   <-- do use ISO format yyyy-mm-dd
+> - My side: russia
+> - my flight: Mi-8 x 1
+> - task: transport
+>
+> Weather data:
+> Temp: +14C
+> QNH: 1013.25 hPa / 760 mmHg / 29.92 inHg
+> Cloud cover: base 3200
+> nav wind:
+>   - at GRND 5 m/s, 47 meteo 227    <-- here I want to know the bearing wind is blowing *from* not *to*, so keep only that one
+>   - at 2000 m 24 m/s, 274 meteo 94
+> Turbulence: 1.3 m/s
+>
+> Take off and departure:
+> group name: 800
+> AB/FARP: Taftanaz
+> Frequency: 40.150 MHz, 122.800 Mhz, 251.700 Mhz, 4.625 Mhz
+> QFE: 976.30 hPA, 732.29 mmHG, 28.83 inHg
+
+## Where each briefing-screen item comes from (checked against the `mission` file)
+
+| item | source | note |
+|---|---|---|
+| date | `mission.date` {Year 2015, Month 4, Day 24} | FACT |
+| start time | `mission.start_time` = 47400 s → 13:10:00 | FACT |
+| side, flight, task | player group's coalition/country, unit count/type, group `task` | FACT |
+| temperature | `weather.season.temperature` = 14 | FACT |
+| QNH | `weather.qnh` = 760 mmHg | FACT; hPa/inHg by conversion |
+| cloud base | `weather.clouds.base` = 3200 | FACT |
+| wind | `weather.wind.atGround` {5, dir 47}, `at2000` {24, 274}, `at8000` {13, 182} | file `dir` is the *to* bearing; *from* (meteo) = dir + 180 → 227 / 94 / 2. User keeps *from* only. The screen showed ground and 2000 m only. |
+| turbulence | `weather.groundTurbulence` = 13 | ×0.1 → 1.3 m/s |
+| airfield frequencies | **not in the mission file** | DCS terrain/airdrome data, so a world-model or investigator question |
+| QFE | **not in the mission file** | derivable from QNH and Taftanaz field elevation (world-model) |
+
+## Still open
+
+- **Threat hints from hidden units.** Should they reach the reading at all, and should the pilot
+  ever be asked about them? (He can only know what the briefing says.)
+- **Where the reading is used.** The MI console printout for the pilot, Petrovich's knowledge, or
+  both. Which items Petrovich actually acts on or speaks.
