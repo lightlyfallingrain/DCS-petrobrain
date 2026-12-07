@@ -63,3 +63,61 @@ per-amendment trace, with explicit attention to how U1–U4 interact with the un
 
 1. Finding 2: should this pass ship `territory_legend` as caption-only data (explicitly deferring the labelled-geometry object to a later, named stage), or should Stage 6 be extended now to carry the drawing geometry so Petrovich's data genuinely holds territory this pass? Recommend: defer explicitly, named in Risks, rather than silently shipping half of E7.
 2. Finding 1: should the two design diagrams be redrawn to match Stage 6's text before Implementer starts, given they were the artifact reviewed under the diagram-review step?
+
+## Plan check — 2026-12-07 (second pass, U5)
+
+**Verdict:** ALIGNED
+
+Checked the second amendment (commit tip `a688195d`, "Decisions, amended 2026-12-07 (second pass —
+territory carries the shapes)", U5: *"carry the shapes, they are necessary"*) against the first
+pass's two Findings, E1–E10 (`alignment.md`), and the decisions in `explore-notes.md`. Queried
+`gq.sh` and `memory-search.py` first — the territory/legend mechanism is not graphed (no consumer
+exists yet, nothing to index) and no prior memory covers it; this pass's open question below is
+genuinely new, not a documented miss.
+
+### Prior findings
+
+| finding | resolution |
+|---|---|
+| Finding 1 (both diagrams route the legend answer into the pilot's brief, contradicting Stage 6's text) | **resolved** — both diagrams now read `LEGQ -. pilot's answer .-> PDATA` and `QUEST -. "...joined to drawing geometry" .-> OUT`; neither feeds `BRIEF`/`RENDER`. Plan states explicitly: "Finding 1's fix below keeps that boundary" (line 523–527). |
+| Finding 2 (`territory_legend` was a flat caption tuple, no geometry — could not satisfy E7) | **resolved** — Stage 6 now extracts real outline geometry (`FilledArea.outline`, `TerritoryLine.points`, absolute DCS map coordinates, computed and byte-checked against Flaming Aleppo's real drawing data) and joins each area's fill colour to the pilot's legend answer for that colour. |
+
+### Expectations re-traced (U5's scope only — E1–E6, E8–E10 unaffected by this amendment)
+
+| expectation | stage | status |
+|---|---|---|
+| E7 (Petrovich holds friendly/enemy/neutral territory from the drawings, labelled as the pilot labelled them; no drawing/no legend → no territory) | 6 | met, with one open question — see below |
+| E3 (no hidden drawings) | 6 | met — unchanged; U5 reuses U2's visible-only, own-coalition+`Common` scope; the hidden "Free Syrian Army" label is explicitly tested as never becoming a nearest-label candidate |
+| E4 (legend question only, answerable from what DCS shows the pilot) | 6 | met — same one-question-per-distinct-fill-colour shape; the alpha-byte correction *removes* a spurious question (the invisible reference rectangle) rather than adding scope |
+
+### Findings
+
+1. **"No legend → no territory" is implemented as "no legend → geometry carried, `legend: None`," not as "area dropped"** — lens: crew sense / world truth
+   - Assumption: E7's own wording is "where there is no drawing or no legend, he holds no territory rather than an invented one." U5's join logic: "an area whose colour was somehow never asked about gets `legend: None` rather than blocking the build."
+   - In the sim: a `FilledArea` with `legend: None` still carries a real outline in `Territory.areas` — the geometry exists, only its meaning is unset.
+   - The pilot would see nothing (this is Petrovich's data, not the brief); a future `belief/` consumer, though, would see an area it could mistake for "territory with an unknown-but-present label" rather than "no territory here at all," if it is written without checking `legend is not None` first.
+   - Grounded in: the plan's own two sentences side by side (E7's wording vs. the join-logic sentence) — not my own reading of what "no territory" should mean.
+   - This is not a contradiction of the plan's own stated intent — "no invented label" (not inventing *meaning*) is a defensible reading of E7, and keeping the geometry is consistent with "ships now, consumed later" (a future consumer could still ask the pilot later, or use the shape for something that doesn't need a label). It is a genuine fork in what E7 asks for, not yet closed by the user, and no `belief/` consumer exists yet to force the question — recorded rather than guessed at.
+
+### Whole-plan check — 2026-12-07
+
+Two amendments on file (U1–U4, then U5) — trigger met per AGENTS.md "before every flight card ...
+and whenever the orchestrator asks."
+
+| amendment | earlier decision/mechanism it touches | meaning changed in flight? | finding |
+|---|---|---|---|
+| U1 (type_prior categories → body-layer's `op_class`, copied) | none — Stage 3 only, no shared state with Stages 4–7 | no | none |
+| U2 (drawing scope: `Common` + own coalition, visible only) | feeds both the legend question (Stage 6) and, after U5, the geometry extraction (Stage 6) — one scope filter, two consumers | no — U5 reuses the scope unchanged, it does not widen or bypass it | none |
+| U3 (`friendly_flights`: carried structured, not rendered) | same "ships now, consumed later" posture U5 later repeats for `territory` | no — independent field, no shared state | none |
+| U4 (bullseye moved from Stage 5/model to Stage 4/code) | reinforces the Invariant "code owns facts, model only prose" that U1–U3/U5 all already respect | no | none |
+| U5 (territory carries real geometry, joined to legend by colour) | (a) Finding 1's diagram fix — same Stage-6-to-Petrovich's-data boundary, plan states it "keeps that boundary"; (b) U2's scope filter — reused, not altered; (c) adds a new, previously-unstated alpha-byte correction to filled-area selection (tightens, does not loosen, the selection) | no cockpit/pilot-facing behaviour changes — this pipeline has no consumer yet, so nothing an earlier decision "meant in flight" is reinterpreted the way BL-16's terrain-branch uncapping was | the `legend: None` fork above; otherwise none |
+
+No amendment here removes a cap, widens a protective branch, or changes a priority ordering — this
+is a data-schema/pipeline plan with no aircraft-control surface, so the BL-16 "two amendments each
+sound alone, together an upset" shape has no analogous mechanism to check here. The one relevant
+`CLAUDE.md` angle, "Sane values, always" (no invented plausible-looking defaults), is respected:
+`legend: None` and the omitted oval-geometry case are both named gaps, not guesses.
+
+### Questions for the user
+
+1. When `Territory.areas` is eventually consumed (a future plan, not this one): should a `FilledArea` whose colour was never answered (`legend: None`) be treated as "no territory there" by that future consumer, or as "territory of unknown label"? This plan ships the geometry either way; the answer only matters once a consumer is designed. Recommend: note it now in that future plan's own goal check rather than deciding today, since no `belief/` consumer exists to act on either answer yet.
