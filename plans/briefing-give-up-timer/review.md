@@ -94,3 +94,113 @@ APPROVED WITH MINOR FIXES
 ### Review Confidence
 Full read — plan cross-check, full diff read, state machine traced by hand (lookup vs running
 phases, key-gating, lift-off exit path), all four touched subprojects' checks run and passing.
+
+---
+
+## Re-review (1f025200)
+
+Branch `fix/briefing-give-up-timer`, diff `ea3c414c..1f025200` (the tip was checked out in the
+feature worktree `/Users/sg/Code/DCS-petrobrain-briefing-timer`, so this pass was verified against
+an isolated `git archive 1f025200` snapshot before the ff-only merge below; checks below were run
+twice — once against the snapshot, once after the fast-forward landed the identical content in this
+worktree). DCS World video-game add-on; nothing here controls real hardware.
+
+**1. `ceb68813` — required doc fix.** `BriefingState.resolving_since_wall`'s docstring now reads
+"...and again on every MI status answer for this key while `"running"` (so the bound measures MI
+silence, not run length -- 2026-12-07)..." — states the exact mechanism the original fix added, in
+the field's own docstring, the first place a reader checks. **Closes the required fix.**
+
+**2. `1f025200` — group names dropped from world-model search.** `_enrich_group` now builds
+`WorldRef(position=client.get_describe_position(...), name_matches=())` instead of calling
+`_world_ref_for` (which ran `find_place_by_name` on the group's name). Trigger zones are untouched
+and still search. Measured cost cited (~0.8 s/call, ~350 lookups, ~5 min on a real Syria mission) is
+consistent with one `find_place_by_name` call per named entity at that rate. Docstring and module
+header updated to match (`enrich.py`'s module docstring bullet now says "per named `TriggerZone`
+(never a `Group`...)").
+
+**Consumer sweep for `group.world_ref.name_matches == ()` (now always empty for groups):**
+
+- `schema/build.py` `_build_important_locations` — **this is the required fix below**, not a
+  benign fallback. See below.
+- `schema/briefing_facts.py` `_place_name` — only ever called on *route-point* `world_ref`s
+  (`_departure_field_name`, the leg `from`/`to` names, the bullseye synthetic `WorldRef`) and the
+  trigger-zone path is untouched; route points never searched names even before this change (the
+  pre-existing module docstring's scope list already excluded them), so `_place_name`'s
+  name-matches-then-nearest-settlement fallback behaves exactly as it did before this diff. No
+  group-derived call site exists here. Correct — a departure field or leg endpoint falls back to
+  nearest settlement, which is the right behaviour for a point on a route, independent of this
+  change.
+- `runtime/compile.py` `_build_route`/`_build_key_locations` — read `name_matches` off
+  `EnrichedRoutePoint.world_ref` (route points, unaffected) and off `ImportantLocation.world_ref`
+  (only ever a trigger zone now, see below) — `_first_place_name` returns `None` cleanly on `()`,
+  no crash, no wrong value.
+- `synth/prompts.py` — no reference to `world_ref`/`name_matches` at all (confirmed by grep); not a
+  consumer.
+
+**Required fix — the `unit_group` branch in `_build_important_locations` must be removed, not just
+left dead.** User direction, 2026-12-07, stated directly during this re-review: *"A group of units
+can be important information, but it is never *world* data. It cannot be queried from world model.
+A nearby village or other landmark is world data and can be queried from world model, but that is a
+different thing."* That is: searching a group's name against world-model was conceptually wrong for
+`important_locations`, not merely slow — a group's importance is mission data (crew-available
+groups, friendly flights), its surroundings are `describe_position`'s job, and neither is
+`find_place_by_name` on a callsign.
+
+This diff made the branch permanently dead (`group.world_ref.name_matches` is now always `()`) but
+left it in place, along with the vocabulary it implies:
+
+- `schema/build.py` `_build_important_locations` still has `if group.world_ref is not None and
+  group.world_ref.name_matches:` building a `kind="unit_group"` `ImportantLocation` — unreachable
+  code now, and conceptually the wrong mechanism per the user's statement above even when it was
+  reachable.
+- `schema/understanding.py` `ImportantLocation.kind: str  # "unit_group" | "trigger_zone"` and its
+  class docstring ("A named `Group`/`TriggerZone` whose `world_ref.name_matches` is non-empty") are
+  stale in both directions: the type comment still advertises a kind that can never occur, and the
+  docstring still asserts groups populate this.
+- `test_schema_understanding.py::test_important_locations_only_from_named_matches_not_route_waypoints`
+  was loosened from (implicitly) expecting both kinds to `assert location.value.kind in
+  ("unit_group", "trigger_zone")` — written to tolerate a branch that can never fire, rather than
+  proving it can't. A test that accepts a value its own code can no longer produce is not proving
+  anything about that value.
+
+Fix: delete the group loop in `_build_important_locations` (keep only the trigger-zone loop),
+narrow `ImportantLocation.kind` to the literal `"trigger_zone"` (or drop the type comment's
+alternation) and its docstring to "A named `TriggerZone`...", and tighten the test assertion to
+`== "trigger_zone"`. `plans/mi3-mission-understanding-schema/plan.md`'s line citing
+`kind="unit_group"|"trigger_zone"` is a historical plan record from an earlier stage and does not
+need editing (supersession is marked by this review entry, not retroactive plan surgery), but any
+*current* doc asserting groups are name-searched should go with the code fix — none was found
+(`mission-interpreter/CLAUDE.md` and `docs/concept/MISSION_INTERPRETER.md` were checked; neither
+makes that claim).
+
+This is scope the Implementer should have caught from its own diff (removing the only producer of a
+`kind` value and not removing the consumer branch that depended on it), and it is exactly the kind of
+miss this role's own checklist item "no more, no less" scope exists to catch — noting it here as a
+miss on this pass rather than letting it ride to Security/DoD.
+
+**Checks run** (venvs symlinked from the main checkout, not committed):
+- `mission-interpreter`: `.venv/bin/ruff format --check .` and `ruff check .` clean; `mypy src`
+  clean (42 source files); `pytest --collect-only` (224 collected, smoke); `pytest
+  tests/test_enrich.py tests/test_schema_understanding.py` (17 passed); full suite
+  `-m "not slow"` (220 passed, 4 skipped).
+- `body-layer`: `ruff format --check`/`ruff check` on `src/belief/briefing.py` clean; `mypy src`
+  clean (102 source files); `pytest tests/ -k briefing -m "not slow"` (45 passed).
+
+### Required Fixes (re-review)
+- Remove the now-unreachable, conceptually-wrong `unit_group` branch from
+  `schema/build.py::_build_important_locations`; narrow `ImportantLocation.kind`
+  (`schema/understanding.py`) to the `"trigger_zone"` literal and update its class docstring;
+  tighten `test_schema_understanding.py`'s `kind in ("unit_group", "trigger_zone")` assertion to
+  `== "trigger_zone"`. User direction, 2026-12-07: group importance is mission data, never
+  world-model-queryable, so the branch was wrong even before it became unreachable.
+
+### Verdict (re-review)
+NEEDS REVISION — one required fix (above). `ceb68813`'s doc fix from the prior pass is confirmed
+closed; the `1f025200` group/name-search change is otherwise sound (measured cost, correct scope
+narrowing, all real consumers checked and behaving correctly on empty `name_matches`) but ships a
+dead, conceptually-wrong branch that must come out before this merges.
+
+### Review Confidence (re-review)
+Full read — diff read in full, every `name_matches` call site grepped and traced (not just the
+changed files), checks run against an isolated snapshot before the ff-only merge and reconfirmed
+after.
