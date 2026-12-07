@@ -66,6 +66,25 @@ What it is, and every choice in it (implementation-stage1.md lists them):
   less with the air coming at the disc from above. One number at every speed
   and both ways; on by default at 0.5, so every bench case flies with it; 0 is
   the toy before amendment 6.
+- Ground (plan 1.19 (5), amendment 9), off by default: `ground(x, z)` is the
+  ground's sea-level height under a world point (x north, z east, m; the toy
+  starts at 0, 0). With it the toy keeps its position, its height is a
+  sea-level height (`h_m` at the start is the height above the ground there),
+  the radar height is that less the ground under it, and the law is handed a
+  `measured.terrain` built the way `run_active_frame` builds it: a grid laid
+  every `grid.every_s` (1 s) along the nose at the position `grid.age_s`
+  (1.5 s) earlier, the point beneath and rows every `step_m` (200 m) to
+  `reach_m` (1000 m) at columns 0 and +-`half_m` (200 m) (body-layer's
+  `compose_terrain_grid`), projected each step against the present position
+  and nose. Before the first grid the toy is taken to have flown straight.
+- A speed that lends height when it slows (plan 1.19 (5)), off by default:
+  `lend` (share, 1 = energy kept) adds `lift_per_vs` x V x the deceleration /
+  g to the upward acceleration, so a steady deceleration `a` adds V a / g to
+  the climb the toy holds (the bench's own form: 0.8 m/s^2 at 250 km/h is
+  5.7 m/s of climb).
+- The horizontal ground speed is handed over as `v_g` (the toy's speed) in
+  every case; without `ground` the radar height is `h` and the sea-level height
+  `h` + 100 as before, so the ground under it is flat (the sea).
 --]]
 
 local T = {}
@@ -166,6 +185,20 @@ function T.new(opts)
         }
         p.nose.psi = (p.psi - nose.rest) % 360.0
     end
+    if opts.ground ~= nil then
+        local g = opts.grid or {}
+        p.ground = opts.ground
+        p.x, p.z = 0.0, 0.0
+        p.h = (opts.h_m or 1000.0) + opts.ground(0.0, 0.0)
+        p.grid = {
+            reach_m = g.reach_m or 1000.0, step_m = g.step_m or 200.0, half_m = g.half_m or 200.0,
+            every_s = g.every_s or 1.0, age_s = g.age_s or 1.5,
+        }
+        p.poses = {}
+        p.grid_pts = nil
+        p.grid_t = 0.0
+    end
+    p.lend = opts.lend
     if opts.yaw ~= nil then
         local y = {}
         for k, v in pairs(opts.yaw) do y[k] = v end
@@ -179,7 +212,44 @@ function T.new(opts)
         y.c0 = c
         p.yaw = y
     end
+    if p.ground ~= nil then
+        -- The first grid: laid from where a straight-flying toy was `age_s` ago.
+        local back = p.V * p.grid.age_s
+        local r = T.nose_psi(p) * RAD
+        T.lay_grid(p, p.x - back * math.cos(p.psi * RAD), p.z - back * math.sin(p.psi * RAD), r)
+    end
     return p
+end
+
+-- The nose's heading, deg: the speed vector's unless a nose option is on.
+function T.nose_psi(p)
+    if p.yaw ~= nil then return p.yaw.psi end
+    if p.nose ~= nil then return p.nose.psi end
+    return p.psi
+end
+
+-- body-layer's `compose_terrain_grid` at (x, z) along nose heading `r` (rad),
+-- answered with the toy's ground.
+function T.lay_grid(p, x, z, r)
+    local g = p.grid
+    local nx, nz = math.cos(r), math.sin(r)
+    local rx, rz = -math.sin(r), math.cos(r)
+    local pts = { { x, z, p.ground(x, z) } }
+    local rows = math.floor(g.reach_m / g.step_m + 0.5)
+    for row = 1, rows do
+        local d = row * g.step_m
+        for _, off in ipairs({ 0.0, -g.half_m, g.half_m }) do
+            local px, pz = x + d * nx + off * rx, z + d * nz + off * rz
+            pts[#pts + 1] = { px, pz, p.ground(px, pz) }
+        end
+    end
+    p.grid_pts = pts
+end
+
+-- The height above the ground under the toy, m.
+function T.agl(p)
+    if p.ground == nil then return p.h end
+    return p.h - p.ground(p.x, p.z)
 end
 
 local function wrap180(deg)
@@ -288,10 +358,17 @@ function T.step(p, written)
         local a_u = G * (n * cosphi * costh - 1.0) - p.lift_per_vs * p.w
         local theta_lvl = interp(cfg.alpha_level_table, p.V * 3.6)
         local a_f = G * (math.sin(theta_lvl * RAD) - n * sinth)
+        if p.lend ~= nil and a_f < 0.0 then
+            a_u = a_u + p.lend * p.lift_per_vs * p.V * (-a_f) / G
+        end
         p.q = p.q + q_dot * h
         p.p = p.p + p_dot * h
         p.theta = p.theta + theta_dot * h
         p.phi = p.phi + phi_dot * h
+        if p.ground ~= nil then
+            p.x = p.x + p.V * math.cos(p.psi * RAD) * h
+            p.z = p.z + p.V * math.sin(p.psi * RAD) * h
+        end
         p.psi = (p.psi + psi_dot * h) % 360.0
         p.V = math.max(5.0, p.V + a_f * h)
         p.w = p.w + a_u * h
@@ -311,6 +388,23 @@ function T.step(p, written)
     end
     if p.yaw ~= nil then
         step_yaw(p, dt)
+    end
+    if p.ground ~= nil then
+        table.insert(p.poses, 1, { t = p.t, x = p.x, z = p.z, psi = T.nose_psi(p) })
+        while #p.poses > 2 and p.poses[#p.poses - 1].t < p.t - p.grid.age_s - 1.0 do
+            table.remove(p.poses)
+        end
+        if p.t - p.grid_t >= p.grid.every_s - 1e-9 then
+            p.grid_t = p.t
+            local pose = p.poses[#p.poses]
+            for _, q in ipairs(p.poses) do
+                if p.t - q.t >= p.grid.age_s - 1e-9 then
+                    pose = q
+                    break
+                end
+            end
+            T.lay_grid(p, pose.x, pose.z, pose.psi * RAD)
+        end
     end
     table.insert(p.ck_hist, 1, { s = p.ck.s, l = p.ck.l, c = p.ck.c, d = p.ck.d })
     table.remove(p.ck_hist)
@@ -350,7 +444,7 @@ function T.measured(p, sig, profile)
         a_f = acc.f, a_r = acc.r, a_u = acc.u,
         theta_dot_deg_s = p.theta_dot or 0.0, phi_dot_deg_s = p.phi_dot or 0.0,
         psi_dot_deg_s = p.psi_dot or 0.0, phi_bar = p.phi,
-        ball = profile.ball_centre, sig = sig,
+        ball = profile.ball_centre, sig = sig, v_g = p.V,
     }
     local n = p.nose
     if n ~= nil then
@@ -375,6 +469,20 @@ function T.measured(p, sig, profile)
         m.r_deg_s = y.r
         m.sideslip_deg, m.sideslip_valid = y.beta, true
         m.ball = profile.ball_centre + y.k_ball * (y.beta - y.rest)
+    end
+    if p.ground ~= nil then
+        m.asl_m = p.h
+        m.h_m = T.agl(p)
+        -- `run_active_frame`'s projection: {along the nose, ground height,
+        -- to the right of the nose}, against the present position and nose.
+        local r = m.psi_deg * RAD
+        local nx, nz = math.cos(r), math.sin(r)
+        local terrain = {}
+        for _, pt in ipairs(p.grid_pts) do
+            local dx, dz = pt[1] - p.x, pt[2] - p.z
+            terrain[#terrain + 1] = { dx * nx + dz * nz, pt[3], dz * nx - dx * nz }
+        end
+        m.terrain = terrain
     end
     return m
 end
