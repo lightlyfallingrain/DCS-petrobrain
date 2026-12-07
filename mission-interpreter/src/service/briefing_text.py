@@ -271,14 +271,23 @@ def _sorted_channel_keys(channels: Mapping[str, Any]) -> list[str]:
         return sorted(channels.keys())
 
 
-#: `(aircraft type, mission-file radio id)` -> `(radio name, channel
-#: number offset)`: how that cockpit's own selector numbers the presets
-#: the mission file lists from 1. The Mi-24P's R-863 selector counts from
-#: 0 (user, 2026-12-07, confirmed in the cockpit; a CSAR mission's author
-#: text gives "119.700 MHz CHANNEL 9" for the file's 10th preset). Radios
-#: not listed print the file's own numbering under "Radio <id>".
-_RADIO_COCKPIT_NUMBERING: dict[tuple[str, str], tuple[str, int]] = {
-    ("Mi-24P", "1"): ("R-863", -1),
+#: Radios whose cockpit channel selector counts from 0 while the mission
+#: file lists presets from 1 (user, 2026-12-07: "R-828 and R-863 behave
+#: the same in all aircraft that have them", both from 0; a CSAR
+#: mission's author text gives "119.700 MHz CHANNEL 9" for the file's
+#: 10th R-863 preset).
+_ZERO_BASED_RADIOS: frozenset[str] = frozenset({"R-863", "R-828"})
+
+#: `(aircraft type, mission-file radio id)` -> that cockpit radio's name.
+#: Mi-24P: confirmed against two real Syria missions' preset frequencies
+#: (VHF on 1, FM 21.5-59.9 MHz on 2). Mi-8MT: same radio set, from DCS
+#: knowledge, not yet checked against a real mission file. Radios not
+#: listed print as "Radio <id>" with the file's own numbering.
+_COCKPIT_RADIOS: dict[tuple[str, str], str] = {
+    ("Mi-24P", "1"): "R-863",
+    ("Mi-24P", "2"): "R-828",
+    ("Mi-8MT", "1"): "R-863",
+    ("Mi-8MT", "2"): "R-828",
 }
 
 
@@ -287,7 +296,7 @@ def _radio_preset_lines(radio_presets: Any, unit_type: str | None) -> list[str]:
     them, append to end of briefing") -- this is always this renderer's
     last-written content, since `Take off and departure` is itself the
     template's last section. Channel numbers are the cockpit's own where
-    `_RADIO_COCKPIT_NUMBERING` knows them."""
+    `_COCKPIT_RADIOS` knows the radio."""
     if not isinstance(radio_presets, Mapping) or not radio_presets:
         return []
     lines: list[str] = ["Radio presets:"]
@@ -297,9 +306,10 @@ def _radio_preset_lines(radio_presets: Any, unit_type: str | None) -> list[str]:
         channels = radio.get("channels") if isinstance(radio, Mapping) else None
         if not isinstance(channels, Mapping) or not channels:
             continue
-        name, offset = _RADIO_COCKPIT_NUMBERING.get(
-            (unit_type or "", str(radio_id)), (f"Radio {radio_id}", 0)
+        name = _COCKPIT_RADIOS.get(
+            (unit_type or "", str(radio_id)), f"Radio {radio_id}"
         )
+        offset = -1 if name in _ZERO_BASED_RADIOS else 0
         parts = [
             f"ch{_shifted(ch, offset)}: {channels[ch]:.3f} MHz"
             for ch in _sorted_channel_keys(channels)
