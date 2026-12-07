@@ -90,3 +90,5 @@ would fly performance"* (the parked flight modes; passed to the architect).
 On the cockpit readings that stood still (U94), the user: *"map for a moment, mostly in cockpit. I did see
 significant nose swings sitting in cockpit at pilots seat, just observing."* Then: *"Update issue: might be a
 windows thing. Screen saver. Be looking at another window."*
+*"Let's not pay much attention to that now, this is probably a Windows thing that Player needs to handle, not
+Petrovich."*

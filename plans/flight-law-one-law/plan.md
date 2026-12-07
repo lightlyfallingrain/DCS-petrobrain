@@ -956,6 +956,13 @@ from the answer):
   plan for ground; the collective's own lines (rotor RPM, engine RPM, control left) and the height clock bound it.
   Any number left in that place is a sane-values ceiling above what the Mi-24P can climb, named as such, not a
   performance limit. 1.5 m/s² slowing and the other values stand as first values.
+- **U94, later the same day (user, verbatim):** *"Update issue: might be a windows thing. Screen saver. Be looking
+  at another window."* then *"Let's not pay much attention to that now, this is probably a Windows thing that
+  Player needs to handle, not Petrovich."* So keeping DCS in front and the screen saver off is the player's job.
+  Main loop's reading for the build: D10-6 is **not built** in this amendment (parked, with the investigator's
+  note); D10-5 already takes the pedals off the ball, the reading that froze, so the large swings' mechanism goes
+  with it. D10-7 keeps its "readings live" condition only if it costs nothing extra; otherwise level flight and
+  the collective at rest suffice.
 - **U96:** (a), the nose holds its heading; the ball may sit off centre in a climb or descent.
 - **U97:** yes; and the user adds that terrain avoidance may use full performance when needed and, when safe,
   comes back to the earlier style: the blend returns to the routine end as the ground's need falls.
