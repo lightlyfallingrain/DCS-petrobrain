@@ -259,6 +259,36 @@ Superseded text stays in place, marked **Superseded 2026-12-06 (amendment 9)**. 
 Kept from this pass: `bench/ground_line.py` (the candidate functions, the toy profiles and the world-model
 profiles; a plan-level bench, not the law).
 
+**Amendment 10, 2026-12-07** (architect pass on `feature/bl-b154-one-law` at `5c7dc821`). Card 8 is flown, twice
+(`docs/acceptance/2026-12-07-bl-b154-card8-flight.md`; the law of 1.19 at `ab1b3e95`, real ground off Polis).
+Rows 1 to 3 met their go. Two things did not: on steep ground at 250 km/h the aircraft fell behind ground it
+could have climbed (13 m lowest on a crest), and at 150 km/h the nose swung 13° to 20° inside 10 s with the
+collective moving. The user (verbatim): *"approved."* (the main loop's proposal: the climb asked grows with what
+the ground needs, and slowing for ground gets its own firmer pace); *"with collective changes nose swang
+left/right sometimes quite a lot. That needs fixing. A few degrees is ok, here there were large swings."*;
+*"avoiding terrain that is not within Petroviches capabilities remains Player's responsibility. We do need that
+fix you proposed, though."*; and, during this pass: *"one idea: with smooth/normal/performance tule, terrain
+avoidance would fly performance"*. Design only; no law code is changed by this pass. What changed, and where:
+
+| Change | Where | What decides it |
+|---|---|---|
+| **Ground that needs it is flown at the performance end, as a blend, not a mode** (D10-0). Two values get a routine end and a performance end; the ground ahead moves each between its ends by its own function. Over flat ground and for a commanded change both sit at the routine end | new 1.20 (3); Diagram 12 | the user: *"terrain avoidance would fly performance"*; *"functions ... Highly recommended"*; *"a goal is not terrain"* |
+| **The height plan's climb bound is what the ground ahead needs, between 8 m/s and 12 m/s** (D10-1). The aircraft gives what its power has: the collective's lines bound it and the plan's clock (D6-2) keeps the plan within 5 m of what the aircraft gives | 1.20 (1), (3); 1.19 D9-4 | measured, card 8b: the plan's rate stood at 8.00 m/s for 35 s while the ground line ran up to 151 m above the plan (the goal 211 m) and the aircraft climbed 10 to 12.4 m/s; the plan then pulled him down at 2.9 m/s² each time the floor's need let go. Bench, the recorded ground: into the ground as built, 45 m with this alone |
+| **Slowing for ground has its own pace, between 0.8 and 1.5 m/s², by how far the speed flown is above the speed the ground allows** (D10-2). The return is at the routine 0.8 m/s² | 1.20 (1), (3); 1.19 D9-6 | measured: the speed allowed fell 231 → 12 km/h in 30 s and the speed flown came down 250 → 203 km/h. Slowing from 250 to 157 km/h is worth 149 m of height; to 203 km/h, 84 m |
+| **A deceleration the ground asks for is not taken away when lift is short** (D10-3). It is what lends the height | 1.20 (1), (3); 1.4; 1.19 (2) | measured, card 8b from t 318 s: with the collective at its top and the floor's need bound, the sharing took the whole wanted deceleration (share 1.0, wanted 0.000 m/s²) and the speed stood at 203 km/h for the last 11 s. 1.19 (2) named this gap and D9-6 did not close it |
+| **The nose swings have two causes.** (1) **Every cockpit reading stood still** for 9.5 s and for 27 s (and for 77 s over the sea): the ball, the four control positions, rotor and engine RPM, to the last digit, while the aircraft moved. The pedals kept moving toward a ball that no longer read anything: 0.18 and 0.17 of pedal, 22° and 19° of nose. (2) With the readings live, the pedal that goes with a raise at 150 km/h is 0.28 where the aircraft needs 0.40 to 0.46, the ball loop is weakest there, and the sideslip at which the ball centres moves 7° per 1.0 of collective | 1.20 (2) | measured, card 8: seventeen swings of 4° to 9° off rest with the readings live, all at 150 km/h; one of 4.7° at 200 km/h |
+| **The pedals close on the sideslip off rest, in degrees, not on the ball** (D10-5). The same firmness at every speed, from a reading that did not stand still. The ball still teaches the sideslip at rest, in level flight only (D10-7) | 1.20 (3); 1.14 (3) D4-3; 1.18 D8-2 | bench (a nose fitted to card 8): 5.0° to 5.6° off rest as built (flown 7.7° to 7.9°), 0.8° to 1.8° with this and D10-4 |
+| **Right pedal with a raise: 0.45 per 1.0 at 150, 200 and 250 km/h** (D10-4; were 0.28, 0.40, 0.50) | 1.20 (3); 1.15 D5-4 | measured at rest on card 8: 0.46 at 150, 0.47 at 200, 0.43 at 250 km/h |
+| **A reading that stands still is not a reading** (D10-6): the law notices it within 0.3 s, flies the controls from its own last commands, does not read the ball, and bounds the collective while it cannot see the rotor RPM. What he does when it lasts is **U94** | 1.20 (2), (3); section 3; Co-moving Fields | the rotor RPM line, a first-rank limit, read a 27 s old value through collective movements of 0.26 |
+| New tests (bf) to (bn); the toy's ground gets a recorded profile and a speed that lends height; the toy's nose rests at a sideslip that moves with the collective | 1.20 (5); section 6 | |
+| New: **U94** (readings that stand still), **U95** (the two performance values), **U96** (nose steady or ball centred in a climb), **U97** (the parked flight modes) | Decisions | |
+| Card 9: the nose at 150 km/h, card 8's rows 10 and 11 again, a climb at full collective by speed | 1.20 (6); section 7 | |
+
+Superseded text stays in place, marked **Superseded 2026-12-07 (amendment 10)**. The numbers in force are in 1.20.
+Kept from this pass: `bench/ground_perf.py` (the recorded ground of both flights, as built against D10-1 to
+D10-3) and `bench/yaw_collective.py` (the nose fitted to card 8, the law's pedals on it). Both are plan-level
+benches, not the law and not the toy.
+
 ---
 
 ## Part 1: for the pilot
@@ -330,6 +360,18 @@ manoeuvre to the next: where the controls rest is simply where they are when not
   7 % of the time".)*
 
 ### What you must do
+
+**Amendment 10, 2026-12-07, in place of the items below:**
+
+1. Look at **Diagram 12** and answer **U94 to U97**. U94 needs your memory of the flight: were you on the F10
+   map or an outside view around the time you said "turn west"?
+2. Nothing is built until the diagram is accepted. Then the build, its review and the plan check, and **card 9**
+   flies from the same start off Polis (`feature/bl-b154-one-law`): first a short probe over the bay where you
+   open the map on purpose, then the nose at 150 km/h, then card 8's steep rows again. 1.20 (6) has the card.
+3. On the steep rows keep a hand near the controls, as on card 8. Ground he cannot climb at 100 km/h with the
+   collective at its top is yours to avoid.
+
+*(Superseded 2026-12-07 (amendment 10): the items of amendment 9 below, which are done.)*
 
 **Amendment 9, 2026-12-06, in place of the items below:**
 
@@ -822,7 +864,88 @@ moves faster than 0.4 per second for ground either (U69), so a ridge that shows 
 nose and the speed as well as the collective. At "altitude 50" over real hills the set height and the floor
 line are 5 m apart, so the floor's need will often be what is flying him; the card reads how often.
 
+### Diagram 12: ground that asks for performance, and the nose with the collective (amendment 10)
+
+*Thick arrows are new. Left to right in the first picture: the same ground line and floor line as Diagram 11;
+what is new is that the ground's own steepness sets how hard the height plan may climb and how firmly the speed
+comes down, each between a routine end and a performance end. Nothing here moves a control.*
+
+```mermaid
+flowchart TB
+  GRID["Ground ahead on his track<br/>(Diagram 11, unchanged)"]
+  GRID ==> NEEDC["CLIMB THE GROUND NEEDS<br/>steepest rise from the ground under him<br/>to a point ahead, taken 2 s early<br/>0 over flat or falling ground"]
+  GRID --> ALLOW["SPEED THE GROUND ALLOWS<br/>(Diagram 11, unchanged)<br/>never under 100 km/h"]
+
+  subgraph ENDS["Two values, each with two ends"]
+    CL["Climb the height plan may ask<br/>routine 8 m/s ... performance 12 m/s"]
+    SL["Pace of slowing for ground<br/>routine 0.8 m/s2 ... performance 1.5 m/s2"]
+  end
+  NEEDC ==>|"the need itself,<br/>held between the two ends"| CL
+  ALLOW ==>|"how far the speed flown is above it,<br/>over 10 s, held between the two ends"| SL
+
+  CL ==> PLAN["Height plan (S-curve)<br/>toward ground line + set height"]
+  PLAN --> CLOCK["Its clock (Diagram 10):<br/>never more than 5 m ahead<br/>of what the aircraft gives"]
+  CLOCK --> LIFT["Lift row and collective<br/>0.4 per second at most;<br/>rotor RPM, engine RPM, control left<br/>bound it FIRST (rank 1)"]
+  SL ==> SPLAN["Speed plan (S-curve)<br/>down toward the speed allowed"]
+  SPLAN ==> NOSE["Nose comes up:<br/>speed turns into height"]
+  SHARE["Lift short<br/>(collective at its top)"] ==>|"NEW: a slowing the ground asked for<br/>is NOT taken away"| SPLAN
+  SHARE -->|"as before: a turn and a speed-up give"| GIVE["Turn, speed-up"]
+  NOSE --> BACK["After the crest: the speed allowed rises,<br/>the speed returns at the routine 0.8 m/s2,<br/>the height comes back out of the descent"]
+```
+
+*Who owns what: the ground owns how much of the performance end is used, each step, from where he is. The
+collective's lines own how much climb the aircraft really gives; the plan never asks the collective past them.
+The player owns ground beyond that (U93): slowed to 100 km/h at full collective is all Petrovich has.*
+
+```mermaid
+flowchart LR
+  subgraph ASFLOWN["Card 8b row 10 as flown: 250 km/h, 'altitude 60', ground rising 20 %"]
+    A1["Plan's climb held at 8 m/s<br/>ground line up to 151 m above it"] --> A2["Aircraft out-climbs its plan (12 m/s);<br/>the plan pulls him down,<br/>the floor pushes him up"]
+    A2 --> A3["Speed comes down at 0.8 m/s2:<br/>250 to 203 km/h in 30 s"]
+    A3 --> A4["Collective at its top:<br/>the slowing is taken away,<br/>203 km/h for the last 11 s"]
+    A4 --> A5["13 m over the crest"]
+  end
+  subgraph NEW10["Amendment 10 on the same ground (bench)"]
+    B1["Plan climbs with the ground,<br/>up to 12 m/s"] --> B2["Speed comes down at up to 1.5 m/s2,<br/>to 157 km/h: 149 m of height lent"]
+    B2 --> B3["48 m lowest;<br/>the floor's need bound 7 s"]
+  end
+```
+
+*The nose and the collective. Today the pedals follow the ball; card 8 showed the ball standing still, and at
+150 km/h a ball that centres at a different sideslip for every collective position.*
+
+```mermaid
+flowchart TB
+  subgraph CAUSE["Why the nose swung (card 8, 150 km/h)"]
+    C1["Cockpit readings stood still<br/>(9.5 s and 27 s): ball, control<br/>positions, rotor and engine RPM"] --> C2["Pedals kept moving toward<br/>a ball that read nothing:<br/>22 deg and 19 deg of nose"]
+    C3["Raise at 150 km/h: 0.28 of pedal<br/>per 1.0, the aircraft needs 0.45"] --> C5["4 deg to 9 deg off rest,<br/>seventeen times"]
+    C4["Ball loop weakest at 150 km/h;<br/>the ball centres at a sideslip that<br/>moves 7 deg per 1.0 of collective"] --> C5
+  end
+  subgraph FIX["Amendment 10"]
+    F1["Sideslip off rest, in degrees<br/>(read from the flight model,<br/>it did not stand still)"] ==> F2["PEDALS: toward zero sideslip off rest,<br/>same firmness at every speed"]
+    F3["Collective movement"] ==>|"0.45 of right pedal per 1.0,<br/>150 to 250 km/h"| F2
+    F4["Turn, yaw damping (unchanged)"] --> F2
+    F5["Ball"] ==>|"only in level flight,<br/>collective still, readings live:<br/>slowly trims the sideslip at rest"| F1
+    F6["Every cockpit reading unchanged<br/>for 0.3 s while he moves controls"] ==> F7["READINGS STAND STILL:<br/>controls flown from his own last commands,<br/>ball not read, collective bounded (U94)"]
+  end
+```
+
+**What you will notice (amendment 10).** On ground that rises faster than his routine 8 m/s he now climbs as
+hard as the collective gives, and the speed comes down sooner and more firmly (up to 1.5 m/s², about 5 km/h each
+second; the nose about 9° above its level attitude), as far as 100 km/h. It is your own technique: collective
+toward its top and held, height by the nose. Over the crest he is high and slow for a while; the speed comes
+back at the usual pace as the ground falls away. Over flat ground, over rolling ground inside the 10 % rule and
+for a height or speed you command, nothing changes: a goal is not terrain. Ground he cannot climb at 100 km/h
+with the collective at its top is still yours to avoid (U93). At 150 km/h the nose should stay within a few
+degrees of its heading while the collective works over hills; the ball may sit a little off centre during a
+climb or a descent and comes back in level flight (U96). If you look at the map or an outside view and the
+cockpit readings stop, he should hold the nose as before (U94 asks what else he should do then).
+
 ### Decisions Requiring User Input
+
+**Amendment 10, 2026-12-07 (open): U94 to U97**, in Part 2's list: what he does when the cockpit readings stand
+still (and whether you were on the map), the two performance values, nose steady or ball centred in a climb,
+and how this sits with the parked flight modes. Diagram 12 is for review before the build.
 
 **Amendment 9 answered 2026-12-06 (user, verbatim):** *"U88 - I see no obvious issues, diagram OK / U89 - OK /
 U90 - I found data that 140 km/h is max climb speed. OK to slow to that temporarily when necessary. / U91 - see
@@ -2430,7 +2553,7 @@ at a take:  beta_rest = clamp(beta, -3, +3),  x_ref = psi_s
 *(Amendment 5, 1.15: card 1 tried the ball's pace at 0.3, 0.6 and 1.0 /s and it is not the lever; the pedals
 get the turn's own pedal, D5-1, and measured values with the collective, D5-4. `rho_d_scale` was not tried.)*
 
-*D4-3. Yaw is not redesigned here; its two numbers are found in flight, as the pitch gain was.* The pedal
+*(Decision REVISED 2026-12-07 (amendment 10, 1.20 D10-5): the pedals close on the sideslip off rest in degrees; the ball is the fallback and the teacher of the sideslip at rest. The original stays below.)* *D4-3. Yaw is not redesigned here; its two numbers are found in flight, as the pitch gain was.* The pedal
 content of 1.7 stands (expected pedal with the collective, a slow movement to a centred ball, damping). What the
 flight says is that it is too slow in a turn at high collective. The toy has no yaw, so the bench cannot size it.
 The new law gets its own copy of the ball's pace, `one_law.k_ball_pedal` **0.3 /s** (today's `k_ball_pedal`,
@@ -2735,7 +2858,7 @@ pedals' own target, so at rest both hold. A missing ball or turn rate is not "at
 *Superseded 2026-12-05 (amendment 5): in 1.14 (3) D4-2, "It follows only at rest (`turn_settle_deg_s` 0.3 °/s
 and `takeover_level_bank_deg` 5°, both existing)" as the whole condition.*
 
-*D5-4. Right pedal with a raise, as measured.* `rho_d_table` at 200 km/h **0.40** (was 0.24) and at 250 km/h
+*(Superseded 2026-12-07 (amendment 10, 1.20 D10-4): 0.45 at 150, 200 and 250 km/h, measured at rest on card 8.)* *D5-4. Right pedal with a raise, as measured.* `rho_d_table` at 200 km/h **0.40** (was 0.24) and at 250 km/h
 **0.50** (was 0.23); 150 km/h and below unchanged (not flown). Sources: the fit of (2) (0.40, 0.50), the
 steady turns (0.36, 0.59), 1.13's written steps (0.29 to 0.39 at 150 to 250 km/h). `rho_d_scale` stays 1.0 and
 on the in-flight list. At 250 km/h the value equals `expect_share` (0.5), the most the expected pedal may be
@@ -3538,7 +3661,7 @@ beta_fn    = a / V^2 + b,  V inside 150 to 320 km/h        held at its last valu
 beta_rest  = beta_fn + beta_trim                            read wherever D4-2 reads beta_rest
 ```
 
-*D8-2. The learning trims what the function leaves.* The gate of D5-3 and its 5 s are unchanged; what follows
+*(Amendment 10, 1.20 D10-7: the gate gains level flight, the collective at rest and live readings.)* *D8-2. The learning trims what the function leaves.* The gate of D5-3 and its 5 s are unchanged; what follows
 the measured sideslip through the gate is the trim, not the whole value:
 
 ```
@@ -3793,7 +3916,9 @@ how early, how low, how fast. It does not show how the aircraft handles.
   and section 4 says "the nose target comes up" for a hill. `M.share_lift` scales a wanted acceleration toward
   zero and no further; a held speed has no wanted acceleration to give. So with the collective at its top the
   one law has nothing more to answer rising ground with. Bench, 15 % flank at 250 km/h, "altitude 50": into the
-  ground. D9-6 is the answer, and it is the user's own rule of 2026-11-28.
+  ground. D9-6 is the answer, and it is the user's own rule of 2026-11-28. *Decision REVISED 2026-12-07
+  (amendment 10, 1.20 D10-3): card 8b showed the sharing taking the deceleration D9-6 asks for (share 1.0 from
+  t 318 s); D9-6 with D10-3 is the answer.*
 - **The height clock can stop for good once the goal moves and the floor's need holds the aircraft up.** D6-2's
   clock takes "ahead" from the sign of the plan's own rate. A plan stopped while sinking keeps that sign with
   the clock at zero. If the floor's need then holds the aircraft above it, the aircraft never comes within 5 m
@@ -3872,7 +3997,8 @@ ref_h     = advance_reference(ref_h, goal − ref_h.x, goal_rate, row, dt, pace 
 
 `ground_rate_ahead_s` 1.0 s (**first cut**; bench, the 30 m rise: 91 m lowest at 1 s and at 2 s, 89 m at 4 s, 84 m with the rate not read ahead). The
 narrowed row keeps the plan's own rate plus the ground's inside the 8 m/s both ways; `advance_reference` is not
-changed. The corrections close on sea-level height, which is smooth where the radar height steps (a cliff edge
+changed. *Superseded 2026-12-07 (amendment 10, 1.20 D10-1), upward only: the upper bound of the row and of
+`goal_rate` is the climb the ground needs, between 8 m/s and 12 m/s; the sink side keeps 8 m/s.* The corrections close on sea-level height, which is smooth where the radar height steps (a cliff edge
 is an 80 m step in the radar height and a moved goal here; bench, an 80 m cliff: the goal moves once and the
 plan sinks at its own 8 m/s). What
 the pilot commanded keeps its own frame: `height_goal_frame` and `height_meas` stay the AGL goal and the radar
@@ -3945,7 +4071,7 @@ speed goal flown = min( speed goal,
 
 `gamma` is the steepest line from where he is to the line over a point ahead; `v_allowed` is the speed at which
 the plan's own climb rate follows it. It enters where the 280 km/h cap enters, as a bound on the speed goal
-flown, so the speed S-curve does the slowing and the return, at the one law's own 0.8 m/s². Slowing is also what
+flown, so the speed S-curve does the slowing and the return, at the one law's own 0.8 m/s² (*Superseded 2026-12-07 (amendment 10, 1.20 D10-2), for the slowing only: its pace is 0.8 to 1.5 m/s² by how far the speed flown is above the speed allowed; the return keeps 0.8 m/s²*). Slowing is also what
 lends speed for height: 0.8 m/s² at 250 km/h is worth 5.7 m/s of climb while it lasts. It is a function of the
 geometry only, so it cannot hunt against the climb it causes. *Superseded 2026-12-07 (U90, U91)*, from here to the end of the
 paragraph's bounds: the first bound is the user's *"typically not
@@ -4148,6 +4274,380 @@ was bound and its largest value, the slowest speed, the number of hold-follow sw
 movement, the lowest rotor RPM. A row fails outright on: a collective movement faster than 0.4 /s; control
 left under 0.4; a step in the goal the S-curve did not smooth (the wanted upward acceleration changing by more
 than 2.2 m/s² in one second with no need bound).
+
+**1.20 Amendment 10 (2026-12-07): ground that asks for the performance end, and the nose with the collective**
+
+Architect pass on `feature/bl-b154-one-law` at `5c7dc821`. Design only. Numbers are marked **measured** (the two
+card 8 traces, read by scratch scripts: `logs-2026-12-07/b154-card8` and `b154-card8b`), **bench**
+(`bench/ground_perf.py`, `bench/yaw_collective.py`; plan-level models, see (5) for what each can and cannot
+show), **existing** or **first cut**. Speeds are indicated airspeed.
+
+**(1) Ground: what the trace shows (card 8b row 10, t 292 to 329 s; "altitude 60", 250 km/h)**
+
+The ground rose 471 → 888 m in 37 s. Three things, each measured, none of them the protective side failing:
+
+| What | Measured | What it did |
+|---|---|---|
+| The height plan's climb is bounded by `routine_climb_rate_mps` | `ol_ref_h_v` 7.95 to 8.00 m/s from t 294 to 329 s; the ground line up to 151 m above the plan, the goal 211 m | the plan could not follow the ground. The aircraft out-climbed its own plan (10 to 12.4 m/s, on the speed it was losing), so the plan asked for **less** lift: −2.9 m/s² (the full downward bound) each time the floor's need let go, and the floor's need then pushed back at 5 m/s². The collective went from its top down to 0.42 and back to its top inside 25 s |
+| The speed the ground allows is approached at the routine 0.8 m/s² | `ol_v_allow` 231 → 12 km/h; the speed flown 250 → 203 km/h in 26 s | 84 m of height lent where slowing to 157 km/h would have lent 149 m; and he arrived on the steepest part at 203 km/h, where 20 % of slope is 11 m/s of ground |
+| With the collective at its top and the floor's need bound, the sharing takes the wanted deceleration | from t 318 s: `ol_share` 1.000, `ol_a_f` 0.000 m/s², the speed clock down to 0.03; 203 → 201 km/h in 11 s; nose −0.9° | the one thing that still lent height stopped at the moment nothing else was left. 1.19 (2) named it (*"Speed is not lent for height by the sharing"*) and gave D9-6 as the answer; D9-6 sets the speed goal, and the sharing then takes the acceleration toward it |
+
+Also **measured** in those last seconds, and used in (5): with the collective at its top and the speed steady at
+201 to 202 km/h he climbs 10.1 to 10.6 m/s at 89.8 % rotor RPM. The 8.0 m/s the plan and the bench carried for
+200 km/h was the plan's own bound, never the aircraft's. At 250 km/h card 3's 6.2 m/s stands.
+
+Card 8's last 20 s (t 1709 to 1729 s) are the same first row with power spare: plan at 7.99 m/s, lift needed
+0.99 to 1.12 of 1.05 to 1.26 available, the ground rising up to 13 m/s under him.
+
+**(2) The nose: what the trace shows (card 8, 150 km/h, heading plan at rest, bank under 10°)**
+
+*Checked against the brief's suggestion first (the pedal per raise, the sideslip terms, the learnt trim, the turn
+pedal, bank): three of them are in it, and the largest swings are none of them.*
+
+**(2a) Every cockpit reading stood still, four times.** From t 1063.5 to 1073.2 s and from 1094.9 to 1122.1 s
+(and 204.5 to 281.2 s over the sea, and 1162.3 to 1164.5 s) these trace fields did not change in the last digit:
+the ball, the four control positions (`ck_*`, `a1100` to `a1103`), rotor RPM (`rot42`), engine RPM (`eng40`,
+`eng41`). The readings that come from the flight model went on moving: heading, sideslip, angle of attack,
+speeds, heights, accelerations. While the one law flies, no control position stands still for 0.25 s anywhere
+else in 1700 s but once (1.4 s at t 1214.6 s). **What the law did with them:**
+
+| Reading | Stood at | What followed |
+|---|---|---|
+| The ball | 0.125 (centre is 0.03), then 0.052 | `k_ball_pedal` asked the pedals right at 0.029 /s and 0.007 /s for as long as it stood: 0.35 → 0.53 and 0.23 → 0.40. The sideslip went from +4.5° to −7.6° off rest while it stood (−11.4° before the pedals came back) and from −0.2° to −13.3° (−14.0° at most); the nose 171.5° → 193.7° and 179.2° → 198.7°; then back at 2 °/s when the ball moved again. **These are the two large swings** |
+| The four control positions | their last values | the solve adds each step's change to the position it reads, so with a still reading it became "the same position plus this step's correction": no build-up. It flew, by luck of the form |
+| Rotor RPM, engine RPM | 94.6 %, then 95.2 % | the rotor RPM line and the engine factor read a value up to 27 s old through collective movements of 0.26. **A first-rank limit was blind**; nothing went wrong only because the collective stayed under 0.5 |
+| The sideslip at rest's trim | −2.11° to −2.29° through both windows | not moved while the ball stood off centre (the gate was shut); +2.2° by t 1328 s from another cause (see 2c) |
+
+*Why they stood still is not established.* All of them are read from the cockpit's own drawn instruments
+(`GetDevice(0):get_argument_value`); the others come from the flight model. The windows fit the user looking
+away from the cockpit (the F10 map to steer the route; *"turn west"* was said at t 1137 s), which would stop the
+cockpit being drawn. **Inferred, not verified**; U94 asks, and card 9 row 0 tests it on purpose. The design in
+(3) does not depend on the reason. No investigator pass was run: the question needs DCS running on the user's
+machine, and nothing below rests on the answer.
+
+**(2b) With the readings live: seventeen swings of 4° to 9° off rest, all at 150 km/h** (one of 4.7° at
+200 km/h in card 8b). Each follows a collective movement of 0.6 to 1.3 inside 10 s. Three measured causes:
+
+- **The pedal that goes with a raise is too small at 150 km/h.** At rest (turn rate under 0.4 °/s, bank under
+  3°, sideslip within 1.5° of rest, ball near centre; 12 412 rows at 150 km/h, 11 467 at 200, 1 396 at 250) the
+  pedals stand at 0.46, 0.47 and 0.43 per 1.0 of collective. `rho_d_table` has 0.28, 0.40 and 0.50. The
+  fitted nose of (5) gives 0.40 at 150 km/h. So a raise of 0.7 leaves about 0.1 of pedal to find, and 1.0 of
+  pedal is about 50° of sideslip at rest there (**bench fit**; about 50° to 60° from the two still-ball windows).
+- **The ball loop is weakest where the pedal table is most wrong.** The ball moves 0.0082 to 0.011 per degree at
+  150 km/h, 0.022 at 200 and 0.039 at 250 (**measured**; it goes with the dynamic pressure). `k_ball_pedal`
+  0.3 /s per 1.0 of ball is therefore 0.003 /s of pedal per degree at 150 km/h against 0.012 at 250: 7° off
+  rest is corrected at 0.02 /s, and 0.1 of pedal takes 5 s.
+- **The ball does not centre at one sideslip.** On the yaw-quiet rows at 150 km/h the ball is
+  `0.0082 × sideslip + 0.058 × collective − 0.020`: it centres at 6.1° less 7.1° per 1.0 of collective. At
+  200 km/h the same reads −2.2° per 1.0; at 250 km/h nothing. (1.18 (2) read 1.8° per 1.0 at 200 km/h and left
+  it.) So pedals that follow the ball **must** move the nose by several degrees whenever the collective moves
+  at 150 km/h, even with a perfect pedal table. The cause in the aircraft is not established (the side force
+  of the rotor and the tail with power is the likely one); the law needs only the measured fact.
+
+**(2c) The sideslip at rest's trim was learnt in climbs.** D5-3's gate asks for the nose and the ball at rest
+and the wings level; it does not ask for level flight. At t 1328 s the trim stood at +2.2° (sideslip at rest
+9.3°, the function gives 7.1°), learnt in a climb with the ball centred at that climb's sideslip. The steered
+heading then carries 2° to 4° of error into the next level stretch.
+
+**Not a cause:** the turn's pedal (under 0.05 throughout), the bank (it follows the swing, 2° to 9°, it does not
+lead it), the heading plan (at rest), the speed (41.2 to 42.7 m/s).
+
+**(3) What changes: eight decisions**
+
+**D10-0 Ground that needs it is flown at the performance end; a blend, not a mode.** The user's idea (*"with
+smooth/normal/performance tule, terrain avoidance would fly performance"*) is taken as the shape of D10-1 and
+D10-2: two values each get a routine end (what is in force today) and a performance end, and the ground ahead
+places each between its ends by a function of its own physical driver. There is no flag, no state and no
+switch: over flat ground both functions return the routine end, and every step recomputes them. How this sits
+against the parked flight modes is in (7) and U97.
+
+```
+perf_climb_rate_mps   12.0 m/s      the performance end of the climb the height plan may ask
+perf_slow_accel_mps2   1.5 m/s2     the performance end of the pace of slowing for ground
+```
+
+**D10-1 The climb the height plan may ask is the climb the ground needs.** `M.ground_climb(points, g0, v, cfg)`,
+with the track's points of D9-1, `g0` the ground under him and `v` the ground speed along the track:
+
+```
+w_g   = max over points with T_i > g0 of  (T_i − g0) / max( d_i / v − terrain_lead_s, terrain_tau_min_s )
+climb = clamp( w_g, routine_climb_rate_mps, perf_climb_rate_mps )         8 m/s ... 12 m/s
+```
+
+`w_g` is the climb rate that keeps his height over the ground while it rises to each point ahead, taken 2 s
+early: on a steady slope it is the slope times his speed, a little more for the nearest points. It reads the
+ground only, never the goal or the plan, so a commanded climb over flat ground still has 8 m/s (*"a goal is not
+terrain"*). In D9-4, `climb` takes the place of `routine_climb_rate_mps` in the height row's upper rate and in
+the bound on `goal_rate`; the sink side keeps 8 m/s. Nothing else in D9-2 to D9-5 or D9-7 changes.
+
+*Up to the power available, with the limits first.* No number for the aircraft's power enters. The plan asks;
+the lift row raises the collective at 0.4 /s at most; the control-left, rotor RPM (with the engine factor) and
+blade stall lines bound it as they do today (rank 1); and D6-2's clock holds the plan no more than 5 m ahead of
+the height the aircraft actually has, which is the user's own rule of amendment 6 (*"aligning the curve to what
+the aircraft cna actually provide, dynamically in the air"*). So on ground that needs 12 m/s he flies with the
+collective at what the lines allow and the plan beside him, which is the pilot's technique (*full collective
+held*), and the rest of the height comes from the nose (D10-2, D10-3). 12 m/s is a bound for sanity, not a
+performance figure: it is `protective_w_cap_mps` (**existing**: the climb above which the floor asks nothing), so
+the routine and the protective side agree on the fastest climb ever asked, and card 8b's largest climb was
+12.4 m/s.
+
+**D10-2 Slowing for ground has its own pace.** In `step_references`, for the speed plan, while D9-6 holds the
+speed goal flown under the commanded one **and** under the speed flown:
+
+```
+slow = clamp( (v − speed goal flown) / ground_slow_time_s, speed_accel_cap_mps2, perf_slow_accel_mps2 )   0.8 ... 1.5 m/s2
+```
+
+`slow` is the speed plan's largest deceleration for that step; its jerk and snap (1.0 m/s³, 1.37 m/s⁴) and its
+clock are unchanged, so it is still an S-curve and still waits for the aircraft. `ground_slow_time_s` 10 s
+(**first cut**: 1000 m of look-ahead is 14 s at 250 km/h). It starts early because D9-6 already reads the
+look-ahead: the pace reaches its performance end as soon as the speed allowed is 15 m/s under the speed flown
+(card 8b: at t 300 s, 29 s before the crest, where the flight was still at 0.8 m/s²). 1.5 m/s² is about 9° of
+nose above the level attitude (+1° at 250 km/h, +8° at 150 km/h), inside the ±20° and the 6 °/s. **The lower
+bound stays 100 km/h** (U90, U91). Speeding up, and slowing for a command, keep 0.8 m/s² (U80).
+
+*How slowing lends height, and how it returns.* While he slows at `a`, the speed lost is height gained at
+`v × a / g`: 10.6 m/s of climb at 250 km/h and 1.5 m/s², 6.4 m/s at 150 km/h. Afterwards the same climb rate
+follows a steeper line because he is slower. Over the crest D9-6's bound lifts by itself (the steepest line
+ahead no longer rises), the speed goal flown returns to the commanded speed, and the speed plan speeds up at the
+routine 0.8 m/s², nose at most 10° down (U80). That takes height back (`v × a / g` again, 4 to 5 m/s), which is
+where the height he is carrying over the crest goes: he is 25 m to 100 m high there, the ground falling faster
+than 8 m/s (1.19 (5); *overshoots that reach the goal are acceptable*). If the ground rises again before the
+speed is back, the bound returns first, since it reads the look-ahead every step. No rule is added for the
+return.
+
+**D10-3 A deceleration the ground asks for is not taken away when lift is short.** In the slack table
+(`slack_targets`): while D10-2's condition holds and the wanted forward acceleration is negative, the forward
+slack is 0. The turn and an upward acceleration keep their rows; a speed-up still gives everything (it costs
+height). One row. The sharing's sum is unchanged, so with the collective at its lines the lift row is simply not
+met in full, as designed (*"What is in control/stable gives"*), while the nose keeps coming up. This is 1.4's
+"a held speed lends" made true for ground. *Decision REVISED (1.19 (2), first bullet): D9-6 alone is not the
+answer; D9-6 with D10-3 is.*
+
+**D10-4 Right pedal with a raise: 0.45 per 1.0 from 150 to 250 km/h.** `rho_d_table` at 150, 200 and 250 km/h
+becomes 0.45 (were 0.28, 0.40, 0.50). One value because the three measured ones are one value within their
+scatter (0.46, 0.47, 0.43). 50 and 100 km/h keep the pilot's own ratios (Stage 7). It stays inside
+`expect_share` 0.5. A lag of the pedal behind the collective (the torque's own, 0.5 s in the fit) was tried on
+the bench and gains nothing: not built.
+
+**D10-5 The pedals close on the sideslip off rest, in degrees.** In `step_pedal_pre`, with `off` the sideslip
+(inside `beta_max_deg`) less the sideslip at rest, the value the steered heading already uses (`beta_off`):
+
+```
+slip_p          = k_slip_pedal_p × off                         a position, stored like the turn's pedal
+pedals (right) += dt × k_slip_pedal × off + (slip_p − its last value)
+the ball's term  = as built, only when the sideslip is missing and the ball is live
+```
+
+`k_slip_pedal` 0.012 /s per degree: what `k_ball_pedal` already is at 250 km/h (0.3 × 0.039), now the same at
+every speed. `k_slip_pedal_p` 0.015 per degree (**first cut**; bench). Both are found in flight as yaw's numbers
+always were (D4-3), and both are on the in-flight list; both 0 is the law as built. It is D4-2's own sentence
+(*"the pedals bring the nose to it"*) with a reading in degrees: the nose is brought to the direction of flight
+less the sideslip at rest, so with the direction of flight held by the bank the nose holds its heading, whatever
+the collective does. The ball keeps one job (D10-7). The yaw damping, the turn's pedal (D5-1) and the speed
+term are unchanged. *Decision REVISED (1.14 (3) D4-3): the pedals' signal is the sideslip off rest; the ball is
+its fallback.*
+
+**D10-6 A reading that stands still is not a reading.** `M.cockpit_stale(state, inp, dt)`: the four control
+positions and the ball are compared with the last step's; `stale_s` counts the time all five have been equal to
+the last digit and returns to 0 when any one differs. From `cockpit_stale_s` 0.3 s the cockpit readings are
+**stale**, and for as long as they are:
+
+- the solve takes each control's position from the law's own last command (the cockpit shows a written command
+  0.08 to 0.09 s later, Stage 0), and the lagged collective follows the command;
+- the ball is missing: no pedal from it, no trim learnt (D10-7);
+- rotor and engine RPM are not known. As recommended in **U94**: the collective rises at half pace (the engine
+  factor at its top, 0.2 /s) and not above `stale_collective_max` 0.8; it lowers freely. With the floor's need
+  bound the cap still holds: rank 1 is above rank 2.
+
+Missing or non-finite readings keep their own paths (`rpm_missing` and the rest); stale is a third state and is
+never treated as a good reading. A false alarm costs nothing: in a still hold the commands are the positions.
+`ol_stale` goes in the trace. Today's law has the same exposure and is not changed here (Risks).
+
+**D10-7 The ball teaches the sideslip at rest in level flight only.** D5-3's gate gains three conditions: the
+readings are not stale; the height plan's rate and the vertical speed are both under `beta_rest_vs_mps`
+1.0 m/s; the collective is at rest (within 0.01 of its lagged value). Otherwise the trim holds. So the trim is
+what level flight shows, and in a climb or a descent the nose stays on its heading with the ball up to about
+0.05 off centre (7.1° per 1.0 × 0.6 of collective × 0.0082 per degree, at 150 km/h; half that at 200 km/h,
+nothing at 250 km/h). **U96** asks whether that is the right choice.
+
+**New values** (`flight_profile.lua`, `one_law` block; declared with range and source; aircraft-layer has no
+tuning loader, so they would want the X-T26 mechanism). Existing constants were searched first (`grep` of
+`flight_profile.lua` and `body-layer/config/defaults.toml` for `climb`, `accel_cap`, `speed_give`, `ball`,
+`pedal`, `stale`, `age`): `routine_climb_rate_mps` 8, `protective_w_cap_mps` 12, `speed_accel_cap_mps2` 0.8,
+`terrain_lead_s` 2, `terrain_tau_min_s` 1, `k_ball_pedal` 0.3, `beta_max_deg` 20, `terrain_max_age_s` 5 (the
+relay's age, not the cockpit's) are reused; no existing constant governs a stale cockpit reading.
+
+| Value | First value | Range | Where the number comes from | Off |
+|---|---|---|---|---|
+| `ground_perf` | 1 | 0 or 1 | the switch for D10-1 to D10-3 | 0: the law of 1.19, bit for bit |
+| `perf_climb_rate_mps` | 12.0 m/s | 8 to 15 | `protective_w_cap_mps`; card 8b's largest climb 12.4 m/s. Bench: 10, 12, 15 m/s all 48 m lowest | 8 |
+| `perf_slow_accel_mps2` | 1.5 m/s² | 0.8 to 2.5 | first cut: twice the routine, 9° of nose. Bench: 1.2, 1.5, 2.0, 2.5 all 48 m lowest; slowest 159, 157, 156, 156 km/h | 0.8 |
+| `ground_slow_time_s` | 10 s | 5 to 20 | first cut. Bench: 5, 10, 20 s all 48 m; slowest 155, 157, 162 km/h | (none; the ends bound it) |
+| `rho_d_table` at 150, 200, 250 km/h | 0.45 | 0.25 to 0.5 | measured at rest on card 8: 0.46, 0.47, 0.43 | 0.28, 0.40, 0.50 |
+| `k_slip_pedal` | 0.012 /s per deg | 0 to 0.03 | `k_ball_pedal` × the ball per degree at 250 km/h | 0 (with the next: the ball as built) |
+| `k_slip_pedal_p` | 0.015 per deg | 0 to 0.03 | first cut; bench 0.008 to 0.03 all inside 2.5° of nose movement | 0 |
+| `cockpit_stale_s` | 0.3 s | 0.2 to 1.0 | measured: no control reading stood still 0.25 s outside the windows | 1.0 is the slowest |
+| `stale_collective_max` | 0.8 | 0.6 to 1.0 | first cut: card 8b, rotor 89.5 % with the collective at 1.0, 91 % to 93.5 % at 0.85 | 1.0 |
+| `beta_rest_vs_mps` | 1.0 m/s | 0.5 to 3 | first cut | (a large value: the gate of 1.18) |
+
+Sane values: every new output is bounded where it is made. `climb` and `slow` are clamped between two profile
+numbers; the sideslip enters inside ±20°, so `slip_p` is at most 0.30 of pedal and the integral at most
+0.24 /s, inside the pedals' own 0.8 /s and their stops; a non-finite ground point, speed or height gives "no
+ground line" as in D9-4 and with it the routine ends; a non-finite sideslip gives no movement from D10-5 and
+the stored `slip_p` holds. No value is parsed from outside the process by this amendment.
+
+**(4) What is not changed, and why**
+
+- **D9-6's function** (`v_allowed = routine_climb_rate_mps / gamma`). With the aircraft giving 10 m/s at
+  200 km/h and 6.2 m/s at 250 km/h, 8 m/s is late at 250 km/h and early at 200 km/h. A climb available as a
+  function of speed belongs there, and nothing below 200 km/h is measured (the user: best climb at 140 km/h,
+  falling under 100 km/h). Card 9 row 3 measures it; the function follows that, not this pass.
+- **The collective's pace, 0.4 /s** (U69), and every line on it.
+- **The floor's need** (D9-5). It worked as designed; it was fighting the plan, and D10-1 removes the fight.
+- **Height by the stick directly.** The lift row's stick cell stays at its tiny weight: the nose is asked
+  through the speed plan, where its bounds and its S-curve already are. A second path from height to the stick
+  would be a rule beside the law.
+- **Warning or turning away** on ground beyond him: U93 stands, and the user restated it.
+
+**(5) Proof without flying**
+
+*`bench/ground_perf.py`* reuses `ground_line.py` (amendment 9's generator, ground line, need and point aircraft)
+on **DCS's own ground as recorded** under both card 8 tracks (`m_alt − m_agl` against distance, every 50 m), and
+adds the three as-built facts of (1) and D10-1 to D10-3. Its aircraft climbs 10 m/s at 200 km/h and below and
+6.2 m/s at 250 km/h (**measured** at those two speeds only), plus `v × a / g` while it slows. It is weaker than
+the real aircraft where it matters: as built it ends in the ground on the row the flight survived at 13 m. So
+it shows the fault in kind and overstates its size; the differences between rows are what it is for.
+
+| Card 8b row 10 (recorded ground, 250 km/h, "altitude 60") | Lowest above ground | Slowest | Floor's need bound | Largest climb |
+|---|---|---|---|---|
+| Flown | **13 m** | 201 km/h | | 12.4 m/s |
+| As built (climb 8 m/s, pace 0.8 m/s², slowing taken away) | in the ground | 236 km/h | 30 s | 8.3 m/s |
+| D10-1 alone | 45 m | 170 km/h | 8 s | 12.5 m/s |
+| D10-2 alone | in the ground | 223 km/h | 31 s | 8.6 m/s |
+| D10-3 alone | 22 m | 167 km/h | 22 s | 12.1 m/s |
+| **Amendment 10 (all three)** | **48 m** | 157 km/h | 7 s | 12.5 m/s |
+| Amendment 10, 2000 m of look-ahead (U92) | 50 m | 202 km/h | 4 s | 12.5 m/s |
+| Amendment 10 with the weaker aircraft of `ground_line.py` (8 m/s at 200 km/h) | 48 m | 156 km/h | 7 s | 12.5 m/s |
+| The same ground at 200 km/h: as built / amendment 10 | 43 m / 55 m | 127 / 169 km/h | 12 s / 4 s | |
+| The same ground at 150 km/h: as built / amendment 10 | 49 m / 49 m | 145 / 145 km/h | 3 s / 3 s | |
+
+Read with care: D10-1 carries most of it, because a plan that keeps up stops the plan and the floor fighting and
+lets the slowing run before lift is short. D10-2 alone does nothing here while the slowing is still taken away.
+D10-3 does not show once D10-1 and D10-2 are in on this row; it is kept because the flight shows the mechanism
+and nothing else closes it on ground the bench does not have. Card 8's last 39 s read 53 m lowest as built and
+with the amendment alike (the data ends before anything is decided there).
+
+| Amendment 9's toy ground, "altitude 50": as built / amendment 10 | Lowest | Slowest |
+|---|---|---|
+| Flat; rolling ±4 m; the 30 m rise; the 60 m ridge, at 150, 200 and 250 km/h | identical to the metre and the km/h | |
+| 150 m ridge, 250 km/h | 41 m / 39 m | 221 / 236 km/h |
+| 15 % flank, 250 km/h | 47 m / 45 m | 192 / 216 km/h |
+| 25 % flank, 150 / 200 / 250 km/h | 46, 46, in the ground / 50, 45, 45 m | 116, 115, 230 / 150, 149, 147 km/h |
+| 35 % flank, 150 / 200 / 250 km/h | 27 m, in the ground, in the ground / 45, 45, 46 m | 100, 147, 241 / 106, 106, 100 km/h |
+
+Two rows read 2 m lower with the amendment (he arrives faster, having climbed more and slowed less); both are
+inside the floor's own 10 %. **The 35 % row is not a promise:** the bench gives its aircraft 10 m/s at every
+speed down to 100 km/h, which is not measured and which the user says falls away. Where the real limit lies is
+card 9 row 3's to measure, and ground past it stays the player's (U93).
+
+*`bench/yaw_collective.py`* fits a nose to card 8 at 150 km/h (t 800 to 960 s, pedals and collective as flown):
+the sideslip off rest follows `(0.40 × collective, 0.5 s behind, + 0.07 − pedals) / 0.020` as a second-order
+response (the airframe's own damping 1.5 /s, 35 °/s² per 1.0 of pedal taken from amendment 5). 0.67° rms on the
+fitted stretch, 2.1° to 2.3° on two held-out stretches whose own swing is 3.1° to 4.3° rms: **it explains about
+half.** The ball is the measured one of (2b), centring at a sideslip that moves with the collective. The law's
+pedals are then run in closed loop on it, with the collective, the bank and the direction of flight as flown.
+
+| 150 km/h, collective as flown (−0.7 to +0.65) | Sideslip off rest, largest | rms | Nose moves at most, in 10 s |
+|---|---|---|---|
+| Flown, t 800 to 1060 s / t 1180 to 1360 s | 7.9° / 7.7° | 3.2° / 3.1° | 11.3° / 13.0° |
+| As built on the model | 5.6° / 5.0° | 1.9° / 2.5° | 6.2° / 5.1° |
+| D10-4 alone (the model's own ratio, 0.40; the ball loop kept) | 4.1° / 5.0° | 1.5° / 2.4° | 4.7° / 6.1° |
+| D10-5 alone (0.012, 0.015; pedal table as built) | 1.8° / 1.0° | 0.5° / 0.5° | 3.4° / 2.9° |
+| **D10-4 and D10-5** | **1.8° / 0.8°** | 0.3° / 0.2° | **2.4° / 2.2°** |
+| The same, the aircraft's ratio 0.32 or 0.48 | 1.8° / 0.8° to 1.2° | 0.3° to 0.5° | 1.9° to 3.0° |
+| The same, the torque 3 s behind the collective | 2.1° / 2.3° | 0.8° to 0.9° | 3.5° / 3.7° |
+| The same, 36° or 71° of sideslip per 1.0 of pedal; the airframe's damping 0.9 or 2.4 /s | 1.8° / 0.8° | 0.2° to 0.3° | 2.2° to 2.6° |
+| With the two still-ball windows (t 1040 to 1135 s): flown | 14.0° | 6.7° | 19.9° |
+| As built on the model, the ball standing still as flown / live | 4.8° / 4.8° | 2.3° / 2.0° | 9.5° / 7.9° |
+| D10-4 and D10-5 (no ball in the loop) | 4.3° (the start) | 0.8° | 5.2° |
+
+Read with care. The model shows the fault at about two thirds of its flown size with the readings live and half
+with the ball still, so the numbers with the amendment are a direction, not a forecast. The nose's movement in
+the amended rows is mostly the direction of flight as flown (it wandered ±4° because the bank was chasing the
+swings), which the bench cannot remove. What the bench does establish: D10-4 alone is not enough while the
+pedals follow a ball that moves with the collective; D10-5 is what holds the nose; and it is not sensitive to
+the fitted numbers by ±30 %. **Not on this bench: turns.** D10-5's integral is 3 to 4 times the ball's at
+150 km/h, and a turn carries 10° to 16° of sideslip. Test (bl) runs amendment 5's turn bench on it before the
+build is accepted.
+
+**Tests to add** (real Lua on the toy unless said; sanity only):
+
+- **(bf)** the functions alone: `M.ground_climb` is the routine 8 m/s on flat and on falling ground, the slope
+  times the speed on a ramp, never above `perf_climb_rate_mps`; the slowing pace is 0.8 m/s² unless D9-6 holds
+  the speed goal flown under the speed flown, and never above `perf_slow_accel_mps2`; sweeping a hill's
+  distance from 1000 m to 0 moves each by no more than a set small amount per metre (no edge); a non-finite
+  point, speed or height gives the routine ends, never a number of its own.
+- **(bg)** the toy gets the recorded ground of card 8b row 10 and a speed that lends height when it slows.
+  Counterfactual first, `ground_perf` 0: the lowest height above ground must be under 25 m (flown 13 m), or the
+  toy is not showing the fault and the build stops. On: never under 40 m; never slower than 100 km/h; the
+  collective never faster than 0.4 /s; rotor RPM never under 88 %; control left never under 0.4; the nose
+  inside ±20° and never asked faster than 6 °/s; the largest change of wanted upward acceleration in one second
+  under 2.2 m/s² unless the need binds (the plan and the floor no longer fight).
+- **(bh)** a goal is not terrain: a commanded 300 m climb and a 150 → 250 → 150 km/h speed change over flat
+  ground with `ground_perf` on give the digest of `ground_perf` off. Tests (ax) to (be) over flat ground: no
+  result moves. With `ground_perf` 0: the digest of the law of 1.19, bit for bit.
+- **(bi)** D10-3: on a flank with the collective at its line and the floor's need bound, the wanted
+  deceleration after the sharing equals the one before it; a wanted speed-up still gives all of it; a turn
+  still gives.
+- **(bj)** the return: after the crest of (bg) the commanded speed is back within 60 s, the speed plan never
+  faster than 0.8 m/s² going up, and no descent begins before the crest.
+- **(bk)** ground beyond him: a 45 % flank at 150 km/h. The speed goal flown stops at 100 km/h exactly; every
+  collective line holds (rotor 88 %, control left 0.4); nothing is non-finite; the law does not hand back by
+  itself. It does go under the floor: the test pins that this is flown as U93 says, not prevented.
+- **(bl)** the toy's pedal-moved nose (amendment 5) gets the ball of (2b). A collective cycle of ±0.3 over 10 s
+  at 150 km/h, heading held: as built the nose must move more than 4° (or the toy is not showing the fault);
+  with D10-4 and D10-5 at most 3°. At 200 and 250 km/h: at most 3°, and no worse than as built. Amendment 5's
+  turn cases (ad) to (ai) at 150, 200 and 250 km/h with D10-5 on: the nose no more than 1° further past the
+  goal than as built, and the pedals never on a stop.
+- **(bm)** stale readings: the cockpit readings held for 30 s through the cycle of (bl). As built the pedals
+  wind by more than 0.1. With D10-6: stale within 0.4 s; no pedal movement from the ball; the nose within 3°;
+  while stale the collective never above 0.8 and never rising faster than 0.2 /s; when the readings move again
+  no control steps by more than 0.05. A missing or non-finite reading still takes its own path, not this one.
+- **(bn)** D10-7: in a steady 5 m/s climb with the ball 0.05 off centre the trim does not move; in level flight
+  it learns as in (at) to (aw), unchanged.
+
+**(6) Card 9, and its go**
+
+Same mission and start as card 8 (off Polis, 300 m, 200 km/h, calm, SAU off, bank limit 30°), flown by the main
+loop through the debug API with its guard, the user in the cockpit. `feature/bl-b154-one-law` until the one-law
+change merges. Rows 0 to 3 over the bay; 4 to 7 on card 8's legs.
+
+| Row | Where and how | Go |
+|---|---|---|
+| 0 Readings that stand still (a probe, and D10-6) | level at 200 km/h, 300 m, heading held. On the main loop's word the user opens the F10 map for 20 s, returns for 20 s, an outside view for 20 s, returns. Then once more with "altitude 250" given while he is on the map | the trace shows whether and when the cockpit readings stand still (answers 2a's "why"); `ol_stale` rises within 0.4 s each time; the nose within 2° throughout; no control steps on return; while stale the collective at most 0.8 and 0.2 /s |
+| 1 The nose at 150 km/h, as built | 150 km/h, heading held: "altitude 200", "altitude 300", "altitude 200", each given as the last arrives; `k_slip_pedal` and `k_slip_pedal_p` 0, `rho_d` as it was | not judged: the largest nose movement in 10 s is printed (expected 8° to 13°, as on card 8). If it is under 4°, the sea does not show the fault and row 4 is the test |
+| 2 The same with the amendment | the same three commands, D10-4 and D10-5 on | **the nose never more than 3° from its heading and never moving more than 4° in 10 s** ("a few degrees"); the ball's largest offset printed (U96); pedals never on a stop |
+| 2b Turns | 90° left and right at 150 km/h, 30° and 90° at 200 and 250 km/h | card 7's go, unchanged: no more than 2° past (U79), no swing back; if a turn is worse than card 7, `k_slip_pedal` is halved in flight and the row repeated |
+| 3 What the collective gives, by speed (a measurement) | from 300 m: "altitude 900" at 100, 140, 200 and 250 km/h with the height row's climb set to 12 m/s by hand for this row | not judged: the steady climb rate, the collective, rotor RPM and what bounded it, printed per speed. This is the climb D9-6 and the bench should use |
+| 4 Card 8's row 4 again | leg S, heading 180°, 150 km/h, "altitude 100", coast to the top | card 8's go for the height; **the nose within 4° of its heading throughout** |
+| 5 Card 8's row 10 again | leg E as flown on card 8b: 250 km/h, "altitude 60", the same descent toward the slope | **never under 40 m**; the slowing at its performance pace at least 15 s before the crest; never slower than 100 km/h; collective never faster than 0.4 /s; control left never under 0.4; rotor RPM never under 88 %; 250 km/h back within 60 s of the ground levelling. Printed: the share of the performance end used (climb and pace), seconds the floor's need was bound (card 8b: collective at its top 17 s) |
+| 6 The same at 200 km/h | leg E, 200 km/h, "altitude 60" | never under 45 m |
+| 7 Card 8's row 11, the mountain side (optional, last, hand on the controls) | leg M, heading 105°, 150 km/h, "altitude 100", look-ahead 2000 m (U92) | never under 45 m where the ground is one he can climb at 100 km/h; where it is not, the user takes over, and the trace shows the speed at 100 km/h and the collective at its lines before he did: all Petrovich has was in use (U93) |
+
+A row fails outright as on card 8 (a collective movement faster than 0.4 /s; control left under 0.4), and on a
+nose rate asked beyond 6 °/s.
+
+**(7) How D10-0 sits against the parked flight modes**
+
+The parked item (smooth, normal, performance: *"how fast the transitions to set goals should"* be; margins, not
+fixed limits; hover always smooth) is about **how firmly a commanded change is flown**. D10-0 does not build it
+and does not pre-empt it. It introduces the one thing both need: a value with a named routine end and a named
+performance end. When the flight modes are designed, a mode becomes the choice of the *routine* end for
+commanded changes (smooth lower, performance at the performance end), and ground keeps doing what it does here:
+moving from whatever the mode's end is toward the performance end as far as the ground needs. Two values have
+ends today (the climb bound, the slowing pace); the modes item will name the others (the collective's use of
+its pace, the bank, the speed-up). **U97** asks whether that reading is the user's.
 
 ### 2. What is not a rule any more
 
@@ -4781,6 +5281,17 @@ rising ground is on its card, not this one. The in-flight list gains `ground_ahe
 `ground_rate_ahead_s` and `ground_need_lag_s`. The Reviewer runs on this stage; performance, security, DoD and
 the merge stay once for the whole one-law change (user, 2026-12-04).
 
+**Amendment 10, 2026-12-07: Stage 4 continues, and card 9 closes it if it passes.** Card 8 met rows 1 to 3;
+rows 4 to 10 flew with the two faults of 1.20 and row 11 was not flown. The build takes 1.20 (3) once Diagram 12
+is accepted and U94 to U96 are answered, in this order so each can be reviewed alone: D10-6 and D10-7 (stale
+readings, the trim's gate), D10-4 and D10-5 (the pedals), D10-1 to D10-3 (ground). Test (bg)'s and (bl)'s
+counterfactuals are go/no-go before anything flies. The plan is checked per amendment **and as a whole**
+(amendments 9 and 10 meet in the height row, the speed goal flown and the slack table; amendments 5, 8 and 10
+meet in the pedals and the sideslip at rest). Card 9 flies (1.20 (6)). The in-flight list gains `ground_perf`,
+`perf_climb_rate_mps`, `perf_slow_accel_mps2`, `ground_slow_time_s`, `k_slip_pedal`, `k_slip_pedal_p`,
+`cockpit_stale_s` and `stale_collective_max`. The Reviewer runs on this stage; performance, security, DoD and
+the merge stay once for the whole one-law change (user, 2026-12-04).
+
 **Measured first, and what blocks on it**
 
 | Measurement | Blocks |
@@ -4804,6 +5315,19 @@ card has it); the slow-flight effect and the pedal's effect (Stage 7). Vibration
 not looked at separately; the step fits' remainders (R² 0.94 to 0.99 for the stick) leave little room for it.
 
 ### Affected Modules / Files
+
+**Amendment 10 (1.20):** `flight_law_one.lua` (new pure functions `M.ground_climb`, `M.slow_pace`,
+`M.cockpit_stale`; `step_references`: the height row's upper rate and `goal_rate`'s bound, the speed plan's
+deceleration bound; `slack_targets`: D10-3's row; `step_pedal_pre`: D10-5, the ball as fallback;
+`step_steered` and `M.beta_at_rest`: D10-7's gate; `read_inputs` and the solve's `base`: D10-6;
+`collective_rates`: the stale bound; `init_at_take`: `slip_p`, `stale_s` and the last readings; trace fields
+`ol_perf_h`, `ol_perf_v`, `ol_climb_top`, `ol_slow_pace`, `ol_slip_p`, `ol_stale`), `flight_profile.lua`
+(`one_law`: the values of 1.20 (3), `rho_d_table`), `debug_api.lua` (the eight names on the in-flight list),
+`tests/one_law_toy.lua` (a recorded ground profile, a speed that lends height when it slows, the ball of 1.20
+(2b), cockpit readings that can be held still), `tests/test_flight_law_one_lua.py` (tests (bf) to (bn)),
+`tools/replay_one_law.py` (prints the new fields), `plans/flight-law-one-law/bench/ground_perf.py` and
+`yaw_collective.py` (kept). **Not touched:** today's law in `flight_control.lua` (it reads the same cockpit
+values and has the same exposure to a still ball; Risks), the estimator, the relay, body-layer, the collector.
 
 **Amendment 9 (1.19):** `flight_law_one.lua` (new pure functions `M.track_points`, `M.ground_line`,
 `M.need_ahead`, `M.speed_allowed`, `M.ground_mode`; `step_references`: the frame wanted, the goal and its rate,
@@ -5133,7 +5657,60 @@ law. Construction sites grepped at `018961ca`: the one law's state is built in *
 `M.ground_line`, `M.need_ahead`, `M.speed_allowed` and the points turned to the track are functions of the
 present readings and store nothing.
 
+**Amendment 10.** The trigger of step 6a fires for the stale state: it is written by the law, it moves together
+with what the solve, the pedals, the trim and the collective's bound read, and two values that act on the same
+paths are written from outside (the in-flight list). Construction sites grepped at `5c7dc821`: the one law's
+state is still built in **one** place (`M.init_at_take`, `flight_law_one.lua` 1206; the take's pedal positions
+`yaw_damp` and `turn_ped` at 1343 and 1346), every step works on `copy(state)` (1816), and `flight_control.lua`
+calls the take at one site (5952). D10-1 to D10-3 store nothing: the climb bound, the slowing pace and the slack
+row are functions of the present ground and speeds.
+
+| Field | Written by | Transition | Must hold true after |
+|---|---|---|---|
+| `slip_p` (new; D10-5's proportional pedal as a position) | internal | take, unpark take | its value for the sideslip off rest at the take, so the first step moves no pedal for it (as `turn_ped` and `yaw_damp` are built, in the same place) |
+| `slip_p` | internal | every step with a good sideslip | recomputed; the pedals move by the difference from the stored value and by nothing else for this term |
+| `slip_p` | internal | a step with the sideslip missing or non-finite | holds; no pedal movement from D10-5; the ball's term acts on that step if the ball is live |
+| `slip_p` | external (`k_slip_pedal_p` set in flight) | the step after | the difference is taken off by movement inside the pedals' 0.8 /s, never as a step |
+| `stale_s`, the last five readings (new) | internal | take, unpark take | 0, and the readings of the take's step |
+| `stale_s` | internal | every step | +dt while all five readings equal the last step's to the last digit; 0 on the first step any one differs |
+| stale (not stored: `stale_s ≥ cockpit_stale_s`) | internal | becomes true | in the **same** step: the solve's base positions and the lagged collective come from the last command; the ball is missing for the pedals and for the trim's gate; the collective's raise is bounded (0.2 /s, 0.8). No one of the four without the others |
+| stale | internal | becomes false | in the same step all four return to the readings; the base moves from the command to the cockpit position, which are within what one step's movement allows (the cockpit follows in 0.09 s), and the test pins no step over 0.05 |
+| `beta_trim` | internal | stale, or a climb or descent over `beta_rest_vs_mps`, or the collective moving | holds (D10-7); never learnt from a ball that stood still |
+| `x_c` (lagged collective) | internal | stale | follows the command, so the expected stick and pedal keep describing the movement being made |
+| `up_rate` and the collective's ceiling | internal | stale | computed each step from the stale bound **and** every existing line; the smallest wins; not stored |
+| `cockpit_stale_s`, `stale_collective_max` | external (the in-flight list) | a value changed in flight | takes effect on the next step's test; nothing is rebuilt |
+| `ground_perf` | external (the in-flight list) | switched in flight | the height row's upper rate and the slowing pace go to their routine ends on the next step; the plans are not rebuilt, their own S-curves carry the change |
+| forward slack | internal | D10-2's condition begins or ends | moves toward its row at 2.0 per second like every slack; no step in the wanted acceleration |
+
+
 ### Risks & Unknowns
+
+**Amendment 10, 2026-12-07.**
+- **Why the cockpit readings stood still is inferred, not verified.** The design does not depend on it, but two
+  things do: whether a live source exists for rotor RPM and the control positions (then D10-6's collective
+  bound is not needed), and how often the user will be looking away. Card 9 row 0 tests the view; a desk and
+  probe pass by the investigator on which export readings stay live is recommended before D10-6's collective
+  part is built, and is the main loop's to dispatch.
+- **Today's law reads the same still readings.** Its pedals follow the ball the same way and its rotor RPM
+  guard reads the same value. Not changed here (the one law is the path forward); it wants its own backlog
+  item, and until then mode 1 on today's law should not be flown from the map.
+- **A first-rank limit that cannot see.** While stale, the rotor RPM line has no reading. The bound of D10-6 is
+  a first cut on one flight's numbers; U94's other answer (hand back) is the safe one.
+- **D10-5 changes the pedals in turns, and the bench has no turn.** At 150 km/h its integral is 3 to 4 times
+  the ball's. Test (bl) and card 9 row 2b are the gate; halving `k_slip_pedal` in flight is the first remedy.
+- **The nose is held, so the ball is not.** In a climb at 150 km/h the ball sits up to about 0.05 off centre and
+  a small bank holds the direction of flight. If that feels like flying sideways, U96's other answer applies.
+- **Slowing with the collective at its top enters 1.13's regime** (the pitch-up follows collective above 0.85
+  under load, from 200 km/h up), now with the nose coming up at up to 1.5 m/s² by design. The pace row slows
+  every asked change as control left falls and the turning rows keep first rank; test (bg) reads control left,
+  and card 9 row 5 fails on control left under 0.4.
+- **The benches are weaker or simpler than the aircraft.** `ground_perf.py` ends in the ground where the flight
+  had 13 m; `yaw_collective.py` shows half to two thirds of the flown swing. Both give directions and
+  sensitivities; the go is card 9's.
+- **The climb the aircraft gives below 200 km/h is not measured**, and D9-6 still divides by 8 m/s. Card 9
+  row 3 measures it. Until then the bench's steep rows (35 %) say nothing about where his limit is.
+- **12 m/s and 1.5 m/s² are bounds chosen for sanity, not performance figures.** The bench is flat across 10 to
+  15 m/s and 1.2 to 2.5 m/s²; U95 asks for the user's feel.
 
 **Amendment 9, 2026-12-06.**
 - **The bench is a point with a climb limit, not the aircraft.** It says how early and how low. It cannot say
@@ -5404,6 +5981,12 @@ present readings and store nothing.
 
 ### Second-order effect
 
+**Amendment 10:** the routine end and the performance end of a value are the seam the parked flight modes need
+(1.20 (7)); a break (Stage 5) over rising ground now meets a plan that may climb at 12 m/s, which its card must
+read; the stale state is the first place the one law knows it cannot see the cockpit, which the SAU stage (6a)
+and any switch-reading behaviour will need as well; and a pedal loop in degrees removes the ball's
+load-factor weighting from the fast loop, which Stage 7 (slow flight, where the ball means little) inherits.
+
 `[[BL-B144]]` (hover commands) and rates as goals become goal rows of the generator, not new rules, but only after
 Stage 7; until then they stay on today's law. `[[BL-B151]]` is relieved when Stage 8 deletes about 1200 lines. A
 second helicopter becomes a matrix, a limits table and a pace table. The open amendments in
@@ -5443,6 +6026,46 @@ be"*) become values of the plans' limits on goals, which is where D6-1 left the 
 is a per-aircraft cell, so a second helicopter fills it in with the rest of its matrix.
 
 ### Decisions Requiring User Input
+
+**Amendment 10, 2026-12-07 (open).** Already decided by the user's words and built into 1.20, not asked again:
+the climb asked grows with what the ground needs and slowing for ground gets its own pace (*"approved."*); the
+nose within a few degrees (*"A few degrees is ok"*); ground beyond him stays the player's (*"avoiding terrain
+that is not within Petroviches capabilities remains Player's responsibility"*; U93); terrain flies the
+performance end (*"terrain avoidance would fly performance"*); never under 100 km/h for ground (U90, U91); the
+collective's 0.4 /s (U69); functions, not fixed limits; a goal is not terrain; limits before protection before
+routine.
+
+- **U94: The cockpit readings stood still four times on card 8 (the ball, the control positions, rotor and
+  engine RPM), for 9.5 s, 27 s, 77 s and 2 s. Were you looking away from the cockpit then (the F10 map, an
+  outside view), around t 1064 s to 1122 s before "turn west"? And what should he do while he cannot read
+  them?**
+  - **(a) Fly on, bounded** (D10-6 as written): controls from his own last commands, pedals from the sideslip,
+    no ball, and the collective raised at half pace and not above 0.8 because he cannot see the rotor RPM.
+    Nothing spoken.
+  - **(b) Hand back** with the existing line after a few seconds without readings.
+  - recommend: **(a)**; why: you steer the route from the map while he flies, so (b) would end his flying
+    every time you look. Its cost is a first-rank limit flown on a bound instead of a reading, on one flight's
+    numbers; if a live source for rotor RPM is found (the investigator pass in Risks) the bound goes away. If
+    you were **not** looking away, say so: then the readings stop for another reason and that is investigated
+    first.
+- **U95: On ground that needs it he may climb at up to 12 m/s and slow at up to 1.5 m/s² (about 5 km/h each
+  second, the nose about 9° above its level attitude). Are those the right performance ends?** recommend: yes
+  as first values; why: the bench reads the same lowest height from 10 to 15 m/s and from 1.2 to 2.5 m/s², so
+  the choice is yours by feel, and 1.5 m/s² is the gentlest that still reads 48 m. Both are in-flight values.
+- **U96: In a climb or a descent at 150 km/h, nose steady or ball centred?** The ball centres at a different
+  sideslip for every collective position there (7° per 1.0). He can hold one, not both.
+  - **(a) The nose holds its heading**; the ball sits up to about 0.05 off centre while he climbs or descends
+    and returns in level flight (D10-5, D10-7 as written).
+  - **(b) The ball stays centred**; the nose moves about 3° to 4° each way with the collective at 150 km/h
+    (2° at 200 km/h, nothing at 250 km/h), smoothly, as a function of the collective.
+  - recommend: **(a)**; why: your words were about the nose, and holding the nose with the pedals through a
+    collective change is what a pilot does. (b) is one function added to the sideslip at rest, if the ball off
+    centre bothers you in the cockpit.
+- **U97: The parked flight modes (smooth, normal, performance): is this the reading you meant?** A mode sets
+  how firmly a change **you command** is flown (the routine end). Ground does not pick a mode: it moves from
+  that end toward the performance end only as far as the ground needs, and only for the climb and for slowing.
+  recommend: yes; why: it keeps the modes item parked and unbuilt, gives it its seam (two named ends per
+  value), and keeps hover and flat-ground flying exactly as they are.
 
 **Amendment 9, 2026-12-06 (open).** Already decided by the user's words and built into 1.19, not asked again:
 the collective keeps its 0.4 /s for a climb the ground needs (U69); no special rule for spooled-down engines,
