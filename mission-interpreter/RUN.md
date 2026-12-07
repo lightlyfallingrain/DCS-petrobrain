@@ -132,7 +132,7 @@ PYTHONPATH=src .venv/bin/python -m service \
   --ollama-model inkling-2-mini:latest
 ```
 
-Listens on `127.0.0.1:7802` by default (`--host`/`--port` to change). Routes:
+Listens on `127.0.0.1:7802` by default (`--host`/`--port` to change); `run-mission-interpreter.sh` passes `--host 0.0.0.0` so body-layer can reach it from another machine at `$MISSION_INTERPRETER_IP` (`run-scripts/petrobrain.env`). Routes:
 
 | route | purpose |
 |---|---|

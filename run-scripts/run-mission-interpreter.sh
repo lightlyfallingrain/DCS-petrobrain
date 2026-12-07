@@ -5,13 +5,17 @@ source ./petrobrain.env
 # NOT in launcher/src/launcher/services.py's _MAC table (whose services
 # get a stdin pipe that is never written).
 #
-# No --host: server.py's own DEFAULT_HOST is 127.0.0.1, and loopback is
-# the right default -- body-layer and this service share the Mac (U3),
-# same reasoning run-brain.sh's own comment gives. --world-model-url's
-# own default already matches run-world-model-api.sh's default port
-# (7792), assuming both run on this same Mac too. Pass --host 0.0.0.0
-# explicitly if body-layer ever ends up on a different box.
+# --host 0.0.0.0: body-layer reaches this service at
+# $MISSION_INTERPRETER_IP (run-body-layer.sh), and nothing ties the two to
+# one machine -- body-layer also runs from the WSL launcher (user,
+# 2026-12-07: "nothing forces MI to run on same computer as body layer").
+# Same choice run-brain.sh makes for the same reason.
+#
+# --world-model-url's own default (127.0.0.1:7792) matches
+# run-world-model-api.sh, which still has to run on this same machine;
+# pass --world-model-url via $@ if it does not.
 pushd ../mission-interpreter/
 PYTHONPATH=src .venv/bin/python -m service \
+    --host 0.0.0.0 \
     $@
 popd
