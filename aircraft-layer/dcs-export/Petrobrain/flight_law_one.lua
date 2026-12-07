@@ -58,6 +58,9 @@ local GRAVITY = 9.81
 local DEG = 180.0 / math.pi
 local RAD = math.pi / 180.0
 local NAN = 0.0 / 0.0
+-- Where the ball's stand-still count stops: it is only ever compared with
+-- `beta_rest_ball_live_s` (at most 1 s), so this only keeps it finite.
+local BALL_AGE_CAP_S = 1.0e6
 
 -- `flight_control.lua`'s `law_clamp` passes NaN through (security review,
 -- `AC-B24`); everything here is checked finite before it is clamped.
@@ -1125,6 +1128,26 @@ function M.beta_rest_fn(ias_kmh, cfg)
     return beta
 end
 
+-- Ball per degree of sideslip at an indicated airspeed in km/h (1.20 (8c),
+-- D10-8): `ball_per_deg_k` x V^2, the ball reading side force over weight
+-- and the fuselage's side force per degree going with the dynamic
+-- pressure. V is taken inside `beta_rest_v_lo_kmh`..`beta_rest_v_hi_kmh`,
+-- as the sideslip function's is. nil for a missing or non-finite speed, and
+-- for a `ball_per_deg_k` that is not a positive finite number (the off
+-- value: the learner as built).
+function M.ball_per_deg(ias_kmh, cfg)
+    local k = cfg.ball_per_deg_k
+    if not (finite(ias_kmh) and finite(k) and k > 0.0) then
+        return nil
+    end
+    local v = clamp(ias_kmh, cfg.beta_rest_v_lo_kmh, cfg.beta_rest_v_hi_kmh)
+    local g = k * v * v
+    if not (finite(g) and g > 0.0) then
+        return nil
+    end
+    return g
+end
+
 -- The aircraft at rest in yaw on this step, the gate of D5-3 less the
 -- heading plan's part (1.15 (4); 1.18 (3), D8-3): the nose's own turn rate
 -- under the settle rate, the ball within `beta_rest_ball` of its centre and
@@ -1133,11 +1156,14 @@ end
 -- vertical speed under `beta_rest_vs_mps`, and the collective within
 -- `beta_rest_c_still` of its lagged value `x_c`, because the ball centres
 -- at a different sideslip for every collective position at 150 km/h (1.20
--- (2b)). A missing reading is not at rest.
-function M.beta_at_rest(inp, profile, limits, plan_v, x_c)
+-- (2b)). A missing reading is not at rest. `any_ball` drops the ball's
+-- centre condition (it still has to be there): D10-8's learner reads the
+-- ball's offset instead of waiting for it to centre (1.20 (8b)).
+function M.beta_at_rest(inp, profile, limits, plan_v, x_c, any_ball)
     local cfg = profile.one_law
     local rest = inp.psi_dot ~= nil and math.abs(inp.psi_dot) < profile.turn_settle_deg_s
-        and inp.ball ~= nil and math.abs(inp.ball - profile.ball_centre) < cfg.beta_rest_ball
+        and inp.ball ~= nil
+        and (any_ball or math.abs(inp.ball - profile.ball_centre) < cfg.beta_rest_ball)
         and inp.phi ~= nil and math.abs(inp.phi) < limits.takeover_level_bank_deg
     if rest and M.slip_on(cfg) then
         local vs = cfg.beta_rest_vs_mps
@@ -1403,6 +1429,10 @@ function M.init_at_take(measured, limits, command, seed, profile)
         beta_off = beta_off,
         beta_age = 0.0,
         beta_rejoin = inp.beta == nil,
+        -- The ball's last reading and the seconds since it changed (1.20
+        -- (8d)): not live at the take until the reading first changes.
+        ball_seen = inp.ball,
+        ball_age = cfg.beta_rest_ball_live_s,
         -- The commands, plan domain; `outputs` gives `command` back.
         cmd = {
             s = command.pitch or 0.0,
@@ -1499,7 +1529,15 @@ end
 -- pedals on the sideslip, in level flight with the collective still (1.20
 -- D10-7; the plan's rate and the lagged collective are the last step's,
 -- read before this step moves them). A missing
--- turn rate or ball is not "at rest". A missing or non-finite sideslip keeps
+-- turn rate or ball is not "at rest". With the pedals on the sideslip and a
+-- ball per degree (1.20 (8), D10-8) the ball need not be centred: the trim
+-- follows the sideslip at which the ball would be centred, `sideslip -
+-- (ball - ball_centre) / g`, bounded to `beta_max_deg`, at most
+-- `beta_rest_rate_deg_s`, and only while the ball's reading changed within
+-- `beta_rest_ball_live_s` (a ball frozen off centre would run the trim
+-- away; measured, a live ball never stood still longer than 0.47 s). The
+-- pedals hold the sideslip at rest and this moves the rest toward a fact
+-- about the aircraft, so the two do not fight (8b). A missing or non-finite sideslip keeps
 -- the last offset for `beta_hold_s`, then fades it to zero (the nose's
 -- heading) at `beta_fade_deg_s`; a good reading joins again at that rate.
 -- Writes `nx`; nil without a heading.
@@ -1522,8 +1560,36 @@ local function step_steered(nx, inp, dt, limits, profile)
     if inp.beta ~= nil then
         beta = clamp(inp.beta, -cfg.beta_max_deg, cfg.beta_max_deg)
     end
-    if beta ~= nil and fn ~= nil and M.beta_at_rest(inp, profile, limits, nx.ref_h.v, nx.x_c)
-        and math.abs(nx.ref_hdg.v) < profile.turn_settle_deg_s
+    -- Seconds since the ball's reading last changed (D10-8, (8d)); a missing
+    -- ball is not live, and neither is the first reading after it.
+    if inp.ball ~= nil then
+        if nx.ball_seen ~= nil and inp.ball ~= nx.ball_seen then
+            nx.ball_age = 0.0
+        else
+            nx.ball_age = math.min(nx.ball_age + dt, BALL_AGE_CAP_S)
+        end
+        nx.ball_seen = inp.ball
+    else
+        nx.ball_seen, nx.ball_age = nil, cfg.beta_rest_ball_live_s
+    end
+    nx.dbg_ball_deg = nil
+    local settled = math.abs(nx.ref_hdg.v) < profile.turn_settle_deg_s
+    if M.slip_on(cfg) and finite(cfg.ball_per_deg_k) and cfg.ball_per_deg_k > 0.0 then
+        local g_ball = M.ball_per_deg(inp.ias_kmh, cfg)
+        local live = cfg.beta_rest_ball_live_s <= 0.0 or nx.ball_age < cfg.beta_rest_ball_live_s
+        if g_ball ~= nil and beta ~= nil and fn ~= nil and live and settled
+            and M.beta_at_rest(inp, profile, limits, nx.ref_h.v, nx.x_c, true)
+        then
+            local ball_deg = (inp.ball - profile.ball_centre) / g_ball
+            local centred = clamp(beta - ball_deg, -cfg.beta_max_deg, cfg.beta_max_deg)
+            local k = math.min(1.0, dt / cfg.beta_rest_tau_s)
+            local step = cfg.beta_rest_rate_deg_s * dt
+            local want = (centred - nx.beta_fn - nx.beta_trim) * k
+            nx.beta_trim = nx.beta_trim + clamp(want, -step, step)
+            nx.dbg_ball_deg = ball_deg
+        end
+    elseif beta ~= nil and fn ~= nil and settled
+        and M.beta_at_rest(inp, profile, limits, nx.ref_h.v, nx.x_c)
     then
         local k = math.min(1.0, dt / cfg.beta_rest_tau_s)
         nx.beta_trim = nx.beta_trim + (beta - nx.beta_fn - nx.beta_trim) * k
@@ -2158,7 +2224,9 @@ end
 -- the plan's climb bound (m/s), how far the speed flown is above the speed
 -- goal flown while slowing for ground and the speed plan's slowing bound
 -- (m/s, m/s^2), each nil with `ground_perf` off or no ground line, and the
--- sideslip pedal's position (law domain, + right; nil on the ball).
+-- sideslip pedal's position (law domain, + right; nil on the ball); the
+-- ball's offset in degrees while D10-8 learns from it (1.20 (8d); nil
+-- otherwise).
 function M.trace_fields(state)
     local function n(v)
         return finite(v) and string.format("%.4f", v) or "nil"
@@ -2181,7 +2249,7 @@ function M.trace_fields(state)
         .. "ol_turn_ped=%s ol_phi_lead=%s ol_gap_h=%s ol_lift_ahead=%s ol_spd_trail=%s "
         .. "ol_beta_trim=%s ol_ground=%s ol_gline=%s ol_gdatum=%s ol_grate=%s ol_tf=%s "
         .. "ol_need_now=%s ol_need_ahead=%s ol_v_allow=%s ol_gpts=%s "
-        .. "ol_perf_h=%s ol_climb_top=%s ol_perf_v=%s ol_slow_pace=%s ol_slip_p=%s",
+        .. "ol_perf_h=%s ol_climb_top=%s ol_perf_v=%s ol_slow_pace=%s ol_slip_p=%s ol_ball_deg=%s",
         n(state.left), n(state.left_p), n(state.left_r), n(state.pace),
         tostring(state.lim_reason), n(state.up_rate),
         n(lines.left), n(lines.rpm), n(lines.stall),
@@ -2200,7 +2268,7 @@ function M.trace_fields(state)
         tostring(state.tf_mode), n(state.dbg_need_now), n(state.dbg_need_ahead), n(state.dbg_v_allow),
         state.dbg_gpts ~= nil and tostring(state.dbg_gpts) or "nil",
         n(state.dbg_perf_h), n(state.dbg_climb_top), n(state.dbg_perf_v), n(state.dbg_slow_pace),
-        n(state.slip_p))
+        n(state.slip_p), n(state.dbg_ball_deg))
 end
 
 return M

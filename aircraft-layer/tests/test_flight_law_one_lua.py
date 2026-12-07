@@ -83,6 +83,17 @@ function measured_at(over, sig_over)
     for k, v in pairs(over or {{}}) do m[k] = v end
     return m
 end
+-- A copy of `m` whose ball reads as live on step `i` (1.20 (8d)): its last
+-- digit alternates, 1e-12 of ball on odd steps (8e-11 deg of sideslip at
+-- 150 km/h with the shipped `ball_per_deg_k`, less faster), so step 1
+-- already differs from a take on `m`. A ball held
+-- constant reads as standing still and teaches D10-8 nothing.
+function live_ball(m, i)
+    local c = {{}}
+    for k, v in pairs(m) do c[k] = v end
+    c.ball = m.ball + ((i % 2 == 1) and 1e-12 or 0.0)
+    return c
+end
 -- The command the cockpit in `measured_at` shows, law domain.
 COMMAND = {{ pitch = 0.05, roll = -0.02, collective = 0.40, pedals = 0.10 }}
 function take(m, profile)
@@ -1899,18 +1910,20 @@ def test_the_sideslip_at_rest_follows_only_at_rest() -> None:
     """D4-2: the sideslip at rest follows the sideslip with 5 s while the heading reference is
     at rest and the wings level; while the reference turns it holds. Since amendment 7 (D7-1)
     it has no bound of its own: it reaches 9 deg, and past the input's own 20 deg it stops at
-    20 (it stopped at 3 deg before)."""
+    20 (it stopped at 3 deg before). Since amendment 10a (1.20 (8)) the ball is live and centred,
+    so the sideslip is where the ball centres, and the one step is under the 0.5 deg/s bound."""
     out = _run(
         """
 local st = take(measured_at({ sideslip_deg = 1.0, sideslip_valid = true }))
-local m = measured_at({ sideslip_deg = 2.0, sideslip_valid = true })
+local m = live_ball(measured_at({ sideslip_deg = 2.0, sideslip_valid = true }), 1)
 local rest = L.update(st, 0.038, m, LIMITS, P).beta_rest
 st.ref_hdg = { x = st.ref_hdg.x, v = 1.0, a = 0.0 }
 local turning = L.update(st, 0.038, m, LIMITS, P).beta_rest
 local function settle(beta)
     local s2 = take(measured_at({ sideslip_deg = 1.0, sideslip_valid = true }))
     local big = measured_at({ sideslip_deg = beta, sideslip_valid = true })
-    for i = 1, 2000 do s2 = L.update(s2, 0.038, big, LIMITS, P) end
+    -- 114 s: at 0.5 deg/s the first 16.5 of 19 deg take 33 s before the 5 s filter takes over.
+    for i = 1, 3000 do s2 = L.update(s2, 0.038, live_ball(big, i), LIMITS, P) end
     return s2.beta_rest
 end
 print(show(rest), show(turning), show(settle(9.0)), show(settle(35.0)))
@@ -1928,7 +1941,8 @@ def test_the_in_band_flag_reads_the_nose_not_the_steered_heading() -> None:
     """D4-2 and U77: on heading means the nose. With the nose on its goal and a 10 deg
     sideslip (the steered heading 7 deg off: a sideslip at rest of 3 deg, as a speed change
     leaves it, with the ball off its centre so it is not learnt in the step), the heading is in
-    band."""
+    band. The ball is held constant, so D10-8 reads it as standing still and does not learn from
+    it either (1.20 (8d)); a live ball would move the trim under the case."""
     out = _run(
         """
 local m = measured_at({ sideslip_deg = 10.0, sideslip_valid = true, ball = P.ball_centre + 0.02 })
@@ -2412,26 +2426,34 @@ print(show(diff), show(math.max(r1, r2)), show(math.max(a1, a2)))
 # (ah) The sideslip at rest (D5-3).
 
 
+_OFF10 = "with_cfg({ slip_pedals = 0 })"
+
+
 @pytest.mark.parametrize(
-    "over",
+    ("over", "profile"),
     [
-        "{ psi_dot_deg_s = 0.5 }",
-        "{ psi_dot_deg_s = -0.5 }",
-        "{ ball = P.ball_centre + 0.02 }",
-        "{ ball = P.ball_centre - 0.02 }",
-        "{ ball = NAN }",
-        "{ psi_dot_deg_s = NAN, r_deg_s = NAN }",
+        ("{ psi_dot_deg_s = 0.5 }", "P"),
+        ("{ psi_dot_deg_s = -0.5 }", "P"),
+        ("{ ball = P.ball_centre + 0.02 }", _OFF10),
+        ("{ ball = P.ball_centre - 0.02 }", _OFF10),
+        ("{ ball = NAN }", "P"),
+        ("{ psi_dot_deg_s = NAN, r_deg_s = NAN }", "P"),
     ],
 )
-def test_ah_the_sideslip_at_rest_holds_unless_the_nose_is_at_rest(over: str) -> None:
-    """(ah): the sideslip at rest holds while the nose turns faster than 0.3 deg/s or the ball is
-    more than `beta_rest_ball` off its centre, and with the ball or the turn rate missing."""
+def test_ah_the_sideslip_at_rest_holds_unless_the_nose_is_at_rest(
+    over: str, profile: str
+) -> None:
+    """(ah): the sideslip at rest holds while the nose turns faster than 0.3 deg/s, and with the
+    ball or the turn rate missing (the ball live, 1.20 (8d)). The ball more than `beta_rest_ball`
+    off its centre shuts the gate of 1.19, so those two run with `slip_pedals` 0, where that gate
+    still is; with it on, D10-8 learns from that ball (bo)."""
     out = _run(
         f"""
-local st = take(measured_at({{ sideslip_deg = 1.0, sideslip_valid = true }}))
-local m = measured_at({{ sideslip_deg = 2.0, sideslip_valid = true }})
+local prof = {profile}
+local st = take(measured_at({{ sideslip_deg = 1.0, sideslip_valid = true }}), prof)
+local m = live_ball(measured_at({{ sideslip_deg = 2.0, sideslip_valid = true }}), 1)
 for k, v in pairs({over}) do m[k] = v end
-print(show(L.update(st, 0.038, m, LIMITS, P).beta_rest))
+print(show(L.update(st, 0.038, m, LIMITS, prof).beta_rest))
 """
     )
     assert _nums(out)[0] == 1.0
@@ -3277,29 +3299,17 @@ def _rest7(calls: str) -> list[dict[str, str]]:
 
 
 # (ap) The nose at 150 km/h, where the aircraft rests at 7.3 deg of sideslip (D7-1).
-
-# Amendment 10 (1.20 D10-5 with D10-7): the pedals hold the sideslip at the law's own sideslip at
-# rest, so the trim, which learns the sideslip while the ball is centred, has nothing to learn:
-# held at a wrong rest the ball sits off its centre by more than `beta_rest_ball` and the gate stays
-# shut, and held at the right one the sideslip is already the trim's target. The nose meets its goal
-# (the nose results below all pass); the learnt value does not move toward the aircraft's own rest.
-# Not a tuning matter: the plan's mechanism for "the ball teaches the sideslip at rest" (D10-7)
-# needs a redesign, reported (implementation-stage1.md, amendment 10). Untuned.
-_D10_TRIM_XFAIL = (
-    "D10-5 with D10-7: the trim is not taught by the ball any more (learnt {learnt} deg against"
-    " the toy's rest {rest} deg; the law before amendment 10 {base} deg); the nose is on the goal."
-)
+#
+# With the pedals on the sideslip (D10-5) the trim learns from the ball's offset in degrees (1.20
+# (8), D10-8); without it (the law of amendment 10) these five cases fail: learnt 7.513, 1.913,
+# 0.213 deg and, from a wrong start, 3.254 and 0.326 deg. That is their mutation check.
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=_D10_TRIM_XFAIL.format(learnt="7.513", rest="7.3", base="7.300"),
-)
 def test_ap_a_turn_at_150_ends_with_the_nose_on_the_goal() -> None:
     """(ap): on the toy resting at 7.3 deg of sideslip, a 30 deg turn each way ends with the
     nose within 0.5 deg of the goal and the learnt sideslip at rest within 0.2 deg of 7.3 (with
     the old +-3 deg bound the nose stood 4.30 deg short, card 4 flew 4.1 to 4.4). Bench:
-    0.00 deg."""
+    0.00 deg, learnt 7.300."""
     for turn in (30.0, -30.0):
         (row,) = _rest7(f"rest7(7.3, {turn})\n")
         assert row["handback"] == "nil", (turn, row)
@@ -3307,30 +3317,12 @@ def test_ap_a_turn_at_150_ends_with_the_nose_on_the_goal() -> None:
         assert abs(_f(row, "learnt") - 7.3) <= 0.2, (turn, row)
 
 
-@pytest.mark.parametrize(
-    "rest",
-    [
-        pytest.param(
-            1.7,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason=_D10_TRIM_XFAIL.format(learnt="1.913", rest="1.7", base="1.700"),
-            ),
-        ),
-        pytest.param(
-            0.0,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason=_D10_TRIM_XFAIL.format(learnt="0.213", rest="0.0", base="0.000"),
-            ),
-        ),
-    ],
-)
+@pytest.mark.parametrize("rest", [1.7, 0.0])
 def test_ap_at_the_rests_of_200_and_250_nothing_changes(rest: float) -> None:
     """(ap): at rests of 1.7 deg (200 km/h) and 0.0 deg (250 km/h) the result is what it was:
     the sideslip at rest never leaves +-3 deg over the whole run, so the bound D7-1 removed
     never bound and the law wrote what it wrote with it; and the nose ends within 0.5 deg of
-    the goal."""
+    the goal. Bench: learnt 1.700 and 0.000."""
     for turn in (30.0, -30.0):
         (row,) = _rest7(f"rest7({rest}, {turn})\n")
         assert row["handback"] == "nil", (turn, row)
@@ -3342,31 +3334,12 @@ def test_ap_at_the_rests_of_200_and_250_nothing_changes(rest: float) -> None:
 # (aq) A sideslip at rest that starts wrong (D7-1; U86: the creep is accepted, no table).
 
 
-@pytest.mark.parametrize(
-    "start",
-    [
-        pytest.param(
-            3.0,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason=_D10_TRIM_XFAIL.format(learnt="3.254", rest="7.3", base="7.300")
-                + " The nose inside 1 deg at once (0 s; 16.9 s before).",
-            ),
-        ),
-        pytest.param(
-            0.0,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason=_D10_TRIM_XFAIL.format(learnt="0.326", rest="7.3", base="7.300")
-                + " The nose inside 1 deg in 3.3 s (24.6 s before).",
-            ),
-        ),
-    ],
-)
+@pytest.mark.parametrize("start", [3.0, 0.0])
 def test_aq_a_wrong_sideslip_at_rest_is_learnt_within_30_s(start: float) -> None:
     """(aq): with no turn, a sideslip at rest that starts 4.3 deg (from 3.0) and 7.3 deg (from
     0.0) wrong, as a speed change leaves it, has the nose inside 1 deg of the goal for good
-    within 30 s. Bench: 16.9 s and 24.6 s; flown, 4.6 deg learnt in about 17 s."""
+    within 30 s. Bench: the nose inside 1 deg from 0 s and 3.4 s (the law of 1.19: 16.9 s and
+    24.6 s), learnt 7.300; flown, 4.6 deg learnt in about 17 s."""
     (row,) = _rest7(f"rest7(7.3, 0.0, {start})\n")
     assert row["handback"] == "nil", row
     assert _f(row, "t_in") <= 30.0, row
@@ -3374,28 +3347,34 @@ def test_aq_a_wrong_sideslip_at_rest_is_learnt_within_30_s(start: float) -> None
 
 
 @pytest.mark.parametrize(
-    "over",
+    ("over", "profile"),
     [
-        "{ psi_dot_deg_s = 0.5 }",
-        "{ psi_dot_deg_s = -0.5 }",
-        "{ ball = P.ball_centre + 0.02 }",
-        "{ ball = P.ball_centre - 0.02 }",
+        ("{ psi_dot_deg_s = 0.5 }", "P"),
+        ("{ psi_dot_deg_s = -0.5 }", "P"),
+        ("{ ball = P.ball_centre + 0.02 }", _OFF10),
+        ("{ ball = P.ball_centre - 0.02 }", _OFF10),
     ],
 )
-def test_aq_the_sideslip_at_rest_never_moves_while_the_gate_is_shut(over: str) -> None:
+def test_aq_the_sideslip_at_rest_never_moves_while_the_gate_is_shut(
+    over: str, profile: str
+) -> None:
     """(aq): with the nose turning faster than 0.3 deg/s or the ball off its centre, a sideslip
     at rest 7 deg away from the sideslip (2 against 9 deg, beyond the old 3 deg bound) does not
     move in 20 s; with the gate open it does. Since amendment 8 the case sets the trim (the
-    sideslip at rest is the function plus the trim) and reads how far the sum moved."""
+    sideslip at rest is the function plus the trim) and reads how far the sum moved. The ball is
+    live (1.20 (8d)); the ball off its centre shuts the gate of 1.19, so those two run with
+    `slip_pedals` 0. Open with it on: 9 s at the 0.5 deg/s bound, then 11 s of the 5 s filter,
+    8.7 deg."""
     out = _run(
         f"""
+local prof = {profile}
 local function run(extra)
     local m = measured_at({{ sideslip_deg = 9.0, sideslip_valid = true }})
     for k, v in pairs(extra) do m[k] = v end
-    local st = take(m)
+    local st = take(m, prof)
     st.beta_trim = 2.0 - st.beta_fn
     local rest0 = st.beta_fn + st.beta_trim
-    for i = 1, 526 do st = L.update(st, 0.038, m, LIMITS, P) end
+    for i = 1, 526 do st = L.update(st, 0.038, live_ball(m, i), LIMITS, prof) end
     return st.beta_rest - rest0, st.beta_rest
 end
 local shut = run({over})
@@ -3598,24 +3577,28 @@ print(show(f(nil)), show(f(NAN)), show(f(math.huge)), show(f(-math.huge)))
 def test_at_a_missing_speed_holds_the_function_and_the_trim(bad: str) -> None:
     """(at): with the speed missing or non-finite for 2 s the function holds its last value and
     the trim does not move (the gate is open and the sideslip 6 deg off where the aircraft is
-    taken to rest); when the speed comes back the sum does not step (it moves by one ordinary
-    learning step, 6 deg x 0.038 s / 5 s, and no more)."""
+    taken to rest; the ball live, 1.20 (8d)); when the speed comes back the sum does not step (it
+    moves by one ordinary learning step and no more: 6 deg x 0.038 s / 5 s, held to the trim's
+    0.5 deg/s, so 0.5 x 0.038 deg)."""
     out = _run(
         f"""
 local m = measured_at({{ sideslip_deg = 2.0, sideslip_valid = true }})
 local st = take(m)
 local fn0, trim0 = st.beta_fn, st.beta_trim
 local bad = measured_at({{ sideslip_deg = 8.0, sideslip_valid = true, {bad} }})
-for i = 1, 53 do st = L.update(st, 0.038, bad, LIMITS, P) end
+for i = 1, 53 do st = L.update(st, 0.038, live_ball(bad, i), LIMITS, P) end
 local fn1, trim1, rest1 = st.beta_fn, st.beta_trim, st.beta_rest
-st = L.update(st, 0.038, measured_at({{ sideslip_deg = 8.0, sideslip_valid = true }}), LIMITS, P)
+local good = measured_at({{ sideslip_deg = 8.0, sideslip_valid = true }})
+-- `update` stops before the ball is read while the speed is missing, so the last reading seen is
+-- the take's: an odd step's ball differs from it.
+st = L.update(st, 0.038, live_ball(good, 1), LIMITS, P)
 print(show(fn1 - fn0), show(trim1 - trim0), show(st.beta_rest - rest1))
 """
     )
     fn_moved, trim_moved, back = _nums(out)
     assert fn_moved == 0.0
     assert trim_moved == 0.0
-    assert 0.0 < back <= 6.0 * 0.038 / 5.0 + 1e-9
+    assert back == pytest.approx(min(6.0 * 0.038 / 5.0, 0.5 * 0.038), abs=1e-9)
 
 
 def test_at_a_take_without_a_speed_measures_and_the_first_speed_steps_nothing() -> None:
@@ -3672,27 +3655,32 @@ def test_av_the_trim_takes_what_the_function_leaves(scale: float, shift: float) 
 
 
 @pytest.mark.parametrize(
-    "over",
+    ("over", "profile", "open_step"),
     [
-        "m.psi_dot_deg_s = 0.5",
-        "m.ball = P.ball_centre + 0.02",
-        "m.bank_deg = 6.0; m.phi_bar = 6.0",
-        "st.ref_hdg = { x = st.ref_hdg.x, v = 1.0, a = 0.0 }",
+        ("m.psi_dot_deg_s = 0.5", "P", 0.5 * 0.038),
+        ("m.ball = P.ball_centre + 0.02", _OFF10, 7.0 * 0.038 / 5.0),
+        ("m.bank_deg = 6.0; m.phi_bar = 6.0", "P", 0.5 * 0.038),
+        ("st.ref_hdg = { x = st.ref_hdg.x, v = 1.0, a = 0.0 }", "P", 0.5 * 0.038),
     ],
 )
-def test_av_the_trim_does_not_move_while_the_gate_is_shut(over: str) -> None:
+def test_av_the_trim_does_not_move_while_the_gate_is_shut(
+    over: str, profile: str, open_step: float
+) -> None:
     """(av): one step with the nose turning faster than 0.3 deg/s, the ball off its centre, the
     bank 5 deg or more, or the heading plan moving leaves the trim where it was (a sideslip 7 deg
-    from where the aircraft is taken to rest); the open gate moves it."""
+    from where the aircraft is taken to rest); the open gate moves it. The ball is live (1.20
+    (8d)), so the open step is held to 0.5 deg/s (7 x 0.038 / 5 deg is more); the ball off its
+    centre shuts the gate of 1.19, so that case runs with `slip_pedals` 0, unbounded."""
     out = _run(
         f"""
+local prof = {profile}
 local function run(shut)
-    local m = measured_at({{ sideslip_deg = 9.0, sideslip_valid = true }})
-    local st = take(m)
+    local m = live_ball(measured_at({{ sideslip_deg = 9.0, sideslip_valid = true }}), 0)
+    local st = take(m, prof)
     st.beta_trim = 2.0 - st.beta_fn
     local trim0 = st.beta_trim
     if shut then {over} end
-    st = L.update(st, 0.038, m, LIMITS, P)
+    st = L.update(st, 0.038, live_ball(m, 1), LIMITS, prof)
     return st.beta_trim - trim0
 end
 print(show(run(true)), show(run(false)))
@@ -3700,7 +3688,7 @@ print(show(run(true)), show(run(false)))
     )
     shut, open_ = _nums(out)
     assert shut == 0.0
-    assert open_ == pytest.approx(7.0 * 0.038 / 5.0)
+    assert open_ == pytest.approx(open_step)
 
 
 def test_av_both_values_at_0_write_what_the_law_with_no_function_writes() -> None:
@@ -5139,6 +5127,8 @@ def test_bl_at_250_no_worse_than_as_built_on_the_toy_fitted_to_card_1() -> None:
 _SLIP = """
 -- 200 km/h, wings level, the nose still, 5.1 deg of sideslip and the ball 0.05 off its centre:
 -- the take has the ball out, so the trim starts at 0 and the sideslip off rest is about 3 deg.
+-- The ball is held constant, so D10-8 reads it as standing still and the trim stays put (1.20
+-- (8d)); a live ball 0.05 off would move the trim under the pedal terms this case reads.
 local function m(over)
     local base = { sideslip_deg = 5.1, sideslip_valid = true, ball = P.ball_centre + 0.05 }
     for k, v in pairs(over or {}) do base[k] = v end
@@ -5238,18 +5228,18 @@ _BN = """
 -- 130 steps at 200 km/h with 4 deg of sideslip and the ball centred, the trim set to 1 deg after
 -- the 30th (the function gives 2.1 deg, so the trim's target is 1.9 deg; the 30 steps let a
 -- collective movement's lag settle); `w` the vertical speed, `dc` the collective's movement per
--- step. Prints the trim at the end.
+-- step. The ball is live (1.20 (8d)). Prints the trim at the end.
 local function run(profile, w, dc)
-    local function m(c)
-        return measured_at({ sideslip_deg = 4.0, sideslip_valid = true, w_mps = w },
-            { ctl = { pitch = 0.05, roll = -0.02, collective = -c, pedals = 0.10 } })
+    local function m(c, i)
+        return live_ball(measured_at({ sideslip_deg = 4.0, sideslip_valid = true, w_mps = w },
+            { ctl = { pitch = 0.05, roll = -0.02, collective = -c, pedals = 0.10 } }), i)
     end
     local c = 0.40
-    local st = take(m(c), profile)
+    local st = take(m(c, 0), profile)
     for i = 1, 130 do
         if i == 31 then st.beta_trim = 1.0 end
         c = c + dc
-        st = L.update(st, 0.038, m(c), LIMITS, profile)
+        st = L.update(st, 0.038, m(c, i), LIMITS, profile)
     end
     return show(st.beta_trim)
 end
@@ -5262,8 +5252,9 @@ def test_bn_the_trim_learns_in_level_flight_only() -> None:
     """(bn), D10-7, U96 (a): with the ball centred, in a steady 5 m/s climb the trim does not move
     (as built it does), nor with the collective moving 0.05 /s (its lagged value 0.013 behind,
     over `beta_rest_c_still` 0.01; as built it moves), and in level flight with the collective
-    still it learns as before. That the trim learns in closed loop with the pedals on the sideslip
-    is (ap) and (aq), strict xfails: the pedals leave it nothing to learn (reported)."""
+    still it learns as before (the ball centred, so D10-8's target is the sideslip, and 0.9 deg
+    off over 5 s asks 0.18 deg/s, under the 0.5 deg/s bound). That the trim learns in closed loop with the
+    pedals on the sideslip is (ap) and (aq)."""
     climb, climb_off, moving, moving_off, level = _nums(_run(_BN))
     assert climb == 1.0
     assert moving == 1.0

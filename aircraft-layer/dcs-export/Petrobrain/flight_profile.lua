@@ -1501,6 +1501,23 @@ M.PROFILES["Mi-24P"] = {
         -- needs to handle, not Petrovich").
         beta_rest_vs_mps = 1.0,
         beta_rest_c_still = 0.01,
+        -- In that level flight the ball teaches the trim from its offset in
+        -- degrees (1.20 (8), D10-8; read only with `slip_pedals` 1): ball per
+        -- degree of sideslip = `ball_per_deg_k` x V^2, V the IAS in km/h
+        -- inside `beta_rest_v_lo_kmh`..`beta_rest_v_hi_kmh`. Measured 0.0082,
+        -- 0.022 and 0.039 at 150, 200 and 250 km/h (1.20 (2b), 1.15), least
+        -- squares through the origin; range 3e-7 to 1.2e-6. A wrong value
+        -- changes how fast the trim learns, not where it ends (8b). 0 is the
+        -- learner of amendment 10 (the ball within `beta_rest_ball`).
+        ball_per_deg_k = 5.8e-7,
+        -- The trim moves at most this, deg/s (first cut, toy: 4.3 deg learnt
+        -- in 13.2 s; range 0.1 to 1.5; a large value is no bound).
+        beta_rest_rate_deg_s = 0.5,
+        -- The ball teaches only while its reading changed within this, s:
+        -- measured on cards 1 to 8b, a live ball never stood still longer
+        -- than 0.47 s and the shortest frozen window was 1.2 s. Range 0.5 to
+        -- 1.0; 0 is no check.
+        beta_rest_ball_live_s = 0.6,
         -- The pedal a turn needs (1.15 (4), D5-1): right pedal per deg/s of
         -- the turn rate the bank will give, by km/h. 200 and 250 measured on
         -- card 1, 2026-12-05 (0.044, 0.055: the fitted nose; the steady turns
@@ -1524,6 +1541,7 @@ M.PROFILES["Mi-24P"] = {
         -- The sideslip at rest is learnt only with the ball within this of
         -- its centre (1.15 (4), D5-3): about 0.5 deg of sideslip at 200 km/h
         -- and 0.3 deg at 250 (measured 0.022 and 0.039 of ball per deg).
+        -- With D10-8 on (above) it is read only at the take (D8-3).
         -- Range 0.005 to 0.05.
         beta_rest_ball = 0.01,
         -- Angle of attack in level flight, deg, by km/h (150 and up measured
