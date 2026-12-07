@@ -40,6 +40,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from miz.weapon_names import weapon_name
+
 #: `weather.wind[*].level` -> a short display label -- real, DCS-shipped
 #: keys (`schema.briefing_facts._WIND_LEVEL_ALTITUDES_M`), duplicated
 #: here as a display-only mapping rather than imported (that dict is
@@ -48,8 +50,12 @@ from typing import Any
 _WIND_LEVEL_LABELS: dict[str, str] = {
     "atGround": "GRND",
     "at2000": "2000 m",
-    "at8000": "8000 m",
 }
+
+#: Wind levels the brief does not print: 8000 m is far above where a
+#: Mi-24P flies (user, 2026-12-07, "fix the other minor things"). The
+#: data keeps it.
+_WIND_LEVELS_NOT_PRINTED: frozenset[str] = frozenset({"at8000"})
 
 
 def render_pilot_briefing(
@@ -64,9 +70,9 @@ def render_pilot_briefing(
     if mission_summary:
         lines.append(f"Mission: {mission_summary}")
 
+    # "Flight:" is printed once, in the side/flight/task block below
+    # (user, 2026-12-07).
     flight_line = _flight_line(facts)
-    if flight_line:
-        lines.append(f"Flight: {flight_line}")
 
     nav_lines = _nav_table_lines(facts.get("nav_table"))
     if nav_lines:
@@ -174,7 +180,7 @@ def _weather_lines(weather: Any) -> list[str]:
         )
     cloud_base_m = weather.get("cloud_base_m")
     if isinstance(cloud_base_m, (int, float)):
-        lines.append(f"Cloud cover: base {cloud_base_m:.0f}")
+        lines.append(f"Cloud cover: base {cloud_base_m:.0f} m")
     wind = weather.get("wind")
     if isinstance(wind, Sequence) and wind:
         lines.append("Nav wind:")
@@ -188,8 +194,10 @@ def _weather_lines(weather: Any) -> list[str]:
                 from_bearing, (int, float)
             ):
                 continue
+            if str(level) in _WIND_LEVELS_NOT_PRINTED:
+                continue
             label = _WIND_LEVEL_LABELS.get(str(level), str(level))
-            lines.append(f"  - at {label} {speed:.0f} m/s, {from_bearing:.0f} meteo")
+            lines.append(f"  - at {label} {speed:.0f} m/s, {from_bearing:.0f}°")
     turbulence_mps = weather.get("turbulence_mps")
     if isinstance(turbulence_mps, (int, float)):
         lines.append(f"Turbulence: {turbulence_mps:.1f} m/s")
@@ -218,8 +226,36 @@ def _loadout_lines(loadout: Any) -> list[str]:
         lines.append(f"Fuel: {fuel_kg:.0f} kg")
     pylons = loadout.get("pylons")
     if isinstance(pylons, Sequence) and pylons:
-        lines.append(f"Loadout: {', '.join(str(p) for p in pylons)}")
+        lines.append("Loadout:")
+        lines.extend(f"  - {item}" for item in _loadout_items(pylons, loadout))
     return lines
+
+
+def _loadout_items(pylons: Sequence[Any], loadout: Mapping[str, Any]) -> list[str]:
+    """One line per distinct weapon, by display name (`miz.weapon_names`,
+    user 2026-12-07: "need proper weapon names"), with the pylon numbers
+    it hangs on, in first-pylon order."""
+    stations_raw = loadout.get("stations")
+    stations: Sequence[Any] = stations_raw if isinstance(stations_raw, Sequence) else ()
+    order: list[str] = []
+    where: dict[str, list[str]] = {}
+    for index, clsid in enumerate(pylons):
+        name = weapon_name(str(clsid))
+        if name not in where:
+            order.append(name)
+            where[name] = []
+        station = stations[index] if index < len(stations) else None
+        if isinstance(station, int) and not isinstance(station, bool):
+            where[name].append(str(station))
+    items: list[str] = []
+    for name in order:
+        numbers = where[name]
+        if numbers:
+            label = "pylon" if len(numbers) == 1 else "pylons"
+            items.append(f"{name} ({label} {', '.join(numbers)})")
+        else:
+            items.append(name)
+    return items
 
 
 def _sorted_channel_keys(channels: Mapping[str, Any]) -> list[str]:

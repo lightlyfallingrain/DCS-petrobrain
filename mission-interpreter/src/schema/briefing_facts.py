@@ -108,13 +108,14 @@ class NavLeg:
 
 @dataclass(frozen=True, slots=True)
 class Loadout:
-    """`unit.payload.fuel`/`.pylons[*].CLSID` verbatim -- no CLSID ->
-    weapon-name lookup exists in this subproject yet (a known, stated
-    gap, not a blocker: the pilot already knows their own loadout from
-    the ME screen)."""
+    """`unit.payload.fuel`/`.pylons[*].CLSID` verbatim, plus each pylon's
+    own station number (`.pylons[*].num`, `None` when absent) in the same
+    order. The brief prints names (`miz.weapon_names`); the data keeps the
+    CLSIDs, the stable identity."""
 
     fuel_kg: float | None
     pylons: tuple[str, ...]
+    stations: tuple[int | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -380,12 +381,6 @@ def _player_unit(group: Group) -> Unit | None:
     return None
 
 
-def _ordered_values(value: Any) -> list[Any]:
-    if isinstance(value, dict):
-        return [value[key] for key in sorted(value.keys())]
-    return []
-
-
 def _build_loadout(ownship_group: EnrichedGroup | None) -> Loadout | None:
     if ownship_group is None:
         return None
@@ -397,15 +392,34 @@ def _build_loadout(ownship_group: EnrichedGroup | None) -> Loadout | None:
         return None
     fuel = payload.get("fuel")
     pylons_raw = payload.get("pylons")
-    pylons = tuple(
-        str(pylon["CLSID"])
-        for pylon in _ordered_values(pylons_raw)
+    # The pylon table's key is the station number (`pylons = {[1] = {CLSID
+    # = ...}, ...}` in a real Syria `.miz`, 2026-12-07); an explicit `num`
+    # field wins where an exporter writes one.
+    loaded = [
+        (key, pylon)
+        for key, pylon in (
+            sorted(pylons_raw.items(), key=lambda item: str(item[0]).zfill(8))
+            if isinstance(pylons_raw, dict)
+            else ()
+        )
         if isinstance(pylon, dict) and "CLSID" in pylon
-    )
+    ]
     return Loadout(
         fuel_kg=float(fuel) if isinstance(fuel, (int, float)) else None,
-        pylons=pylons,
+        pylons=tuple(str(pylon["CLSID"]) for _, pylon in loaded),
+        stations=tuple(
+            _station(pylon["num"]) if "num" in pylon else _station(key)
+            for key, pylon in loaded
+        ),
     )
+
+
+def _station(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value != int(value):
+        return None
+    return int(value)
 
 
 def _build_radio_presets(
