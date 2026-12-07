@@ -41,11 +41,65 @@ real file is more certain than a secondhand source and this subproject's own con
 (`miz/reader.py`'s docstring) is exactly that: write the parser against a real sample. No unverified
 DCS-internals claim remains open.
 
+### Decisions, amended 2026-12-07 (user)
+
+**U1 answered (user, verbatim): *"use the categories perception already uses"***. `filter/
+type_prior.py`'s categories are body-layer's own `op_class` vocabulary (`perception.object_model.
+ObjectTypeProfile.op_class`: `OP_ARMORED`, `OP_COMBATHELI`, `OP_GROUPSOMETHING`, `OP_HELI`,
+`OP_INFANTRY`, `OP_JET`, `OP_LRSAM`, `OP_MRSAM`, `OP_PROPPLANE`, `OP_SHIP`, `OP_SPAAG`, `OP_SRSAM`,
+`OP_TRANSPORTHELI`, `OP_TRUCK`, `OP_UNMANNED`, `OP_ZU23`), not the deleted `threat_signals.py`'s
+own six-bucket scheme (armor/aaa/logistics/sam/infantry/unknown) extended with new ad hoc
+categories. This also settles U1 differently than the plan's own stated recommendation below (kept
+for the record, not acted on): no `manpad`/`technical`/`aa_light` split is added — body-layer's own
+table already buckets dismounted MANPAD teams under `OP_INFANTRY` (same reasoning as its own
+`"manpad"` keyword row: a MANPAD team is still a soldier, not its own class) and towed/emplaced
+guns (ZU-23) under `OP_ZU23` distinct from self-propelled (`OP_SPAAG`) — exactly the separation
+Flaming Aleppo's overlap table needed, already present in the existing vocabulary. **Module
+independence holds**: mission-interpreter does not import body-layer. `filter/type_prior.py`
+carries its own copy of the keyword→`op_class` table (the subset this subproject's own unit-type
+strings need, not the full ~150-row table), with the same posture `miz/mission_key.py` already
+established for a value both sides must agree on — see that module's own docstring: "every
+subproject carries its own few lines... both sides' tests assert against one committed expected
+value... so a drift in either implementation fails both, not just one." `tests/
+test_filter_type_prior.py` pins a committed table of `(object_type, expected_op_class)` pairs
+copied verbatim from `body-layer/src/perception/object_model.py`'s own rows (not a cross-subproject
+import, a copied literal, same as `mission_key`'s copied hex constant) — a future change to either
+side's table that isn't mirrored in the other fails this test, not silently.
+
+**U2 answered (user, verbatim): *"as recommended"***. Confirms the plan's own Stage 6 scoping
+(`Common` plus the own coalition's named layer, never the other side's) — no change to Stage 6.
+
+**U3 answered (user, verbatim): *"prose for now. But bring the data in for later use. Bring also
+other friendly flight's waypoint data (wp number, location, alt, speed, time, action at wp)."***
+Support/friendly-operations stay prose in the printed brief (Stage 5/7 unchanged on that point —
+U3's original recommendation stands for *rendering*), but each known own-side flight besides
+ownship now gets a structured, carried (not rendered this pass) record: callsign, aircraft type,
+unit count, frequency, and its route as waypoints (number, location, altitude, speed, time, action
+at the waypoint) — see Stage 4's amendment below. "Known" is Stage 2's own-side rule (kept, not
+late-activation), the same test Stage 2 already applies to any other own-side group. Confirmed
+against real bytes in both sample missions (`mission-interpreter/research/
+2026-12-07-briefing-fields-real-bytes.md`'s "Added 2026-12-07, second pass" section): `unit.
+callsign` is `int | Mapping[str, Any] | None` (two real shapes, not one — Rescue Angels' flights
+are bare integers, Flaming Aleppo's are a `{1,2,3,name}` NATO-callsign mapping); `group.frequency`/
+`.modulation` exist per-group, independent of the player's own `unit.Radio` preset table; each
+"2 x Mi-24 CAP" flight in the explore notes is in fact two separate single-aircraft groups, so
+`count = len(group.units)`, not a parsed headcount.
+
+**Bullseye, moved from Stage 5 to Stage 4 (main loop's flag, user: *"OK for the bullseye
+amend"*).** `BriefingFacts` gains `bullseye_name`, read by code from `mission.coalition.<own_side>.
+bullseye` (`{x, y}`, own coalition only — real-bytes-confirmed present on every side of both sample
+missions, `research/2026-12-07-briefing-fields-real-bytes.md`) and named via the same world-model
+place lookup `departure_field_name` already uses — never taken from the model's narrative.
+`BriefingNarrative` (Stage 5) loses its `bullseye_name` field entirely; the model never touches
+this value. A mission that never set a real bullseye (`{0, 0}`, Flaming Aleppo's case) resolves to
+no nearby place and the line is omitted, same "no guessed value" posture as `departure_field_name`.
+
 ### Affected Modules / Files
 
 - `mission-interpreter/src/filter/threat_signals.py` — **deleted**. Its one deterministic
-  lookup table (`_UNIT_TYPE_CATEGORY`) moves, unchanged, into the new type-prior module (Stage 3);
-  everything else (`ThreatSignal`, `derive_threat_signals`) is retired with the mechanism it served.
+  lookup table (`_UNIT_TYPE_CATEGORY`) is **not** reused (see U1 amendment above — the replacement
+  vocabulary is body-layer's own `op_class` set, copied, not this table); everything (`ThreatSignal`,
+  `derive_threat_signals`, `_UNIT_TYPE_CATEGORY`) is retired with the mechanism it served.
 - `mission-interpreter/src/world_enrich/enrich.py`, `schema.py` — `enrich_threat_signals`/
   `EnrichedThreatSignal` removed (Stage 1); no replacement — the type prior (Stage 3) never calls
   world-model at all (it carries no position to resolve).
@@ -65,13 +119,24 @@ DCS-internals claim remains open.
   the fog-of-war stage). `CrewAvailableMission` narrows accordingly — this changes what
   `world_enrich.enrich_mission`/`schema.build._build_important_locations` see, in the direction the
   fog-of-war rule requires (visible enemy groups no longer become "important locations").
+- `mission-interpreter/src/miz/tree.py` (amended, Stage 4) — new `Coalition.bullseye: tuple[float,
+  float] | None` field (own-side bullseye amendment, moved from Stage 5); new `Unit.callsign:
+  int | Mapping[str, Any] | None` field (U3; real-bytes-confirmed two shapes, see the research
+  note); new `Group.task: str`, `Group.frequency: float | None`, `Group.modulation: int | None`
+  fields (U3 + the already-planned `task` field, same amendment site).
+- `mission-interpreter/src/miz/reader.py` — `_parse_coalition`/`_parse_unit`/`_parse_group` updated
+  to populate the four new fields above.
 - `mission-interpreter/src/filter/type_prior.py` (new, Stage 3) — walks every group on every side,
   every visibility flag, no filtering at all; emits one `CoalitionTypePrior` per side (a coarsened
-  type-category set, never a position/count/name). Reuses `threat_signals.py`'s old
-  `_UNIT_TYPE_CATEGORY` table verbatim.
+  type-category set, never a position/count/name). **Amended (U1): categories are body-layer's own
+  `op_class` vocabulary, copied (not the deleted `_UNIT_TYPE_CATEGORY` table)** — see the Decisions
+  amendment above for the full account and the sharing mechanism.
 - `mission-interpreter/src/schema/briefing_facts.py` (new, Stage 4) — `BriefingFacts`: date/time
   (ISO), side/flight/task, weather (converted units, from-bearing wind only), departure field name,
-  loadout, own-aircraft radio presets, nav table (true courses). All FACT, all code, no model call.
+  **bullseye name (amended, moved from Stage 5)**, loadout, own-aircraft radio presets, nav table
+  (true courses), **`friendly_flights: tuple[FriendlyFlight, ...]` (new, U3) — callsign, type,
+  count, frequency, and route waypoints for every other known own-side flight, carried but not
+  rendered this pass**. All FACT, all code, no model call.
 - `mission-interpreter/src/player_intent/questions.py` — drops the `known_threats` confidence
   question (Stage 1); gains the map-legend question (Stage 6).
 - `mission-interpreter/src/player_intent/main.py` — `interpret()` resolves the own side once and
@@ -95,7 +160,7 @@ flowchart TD
   OS --> CK["filter.crew_available (Stage 2):<br/>own side, not late-activation<br/>→ CrewAvailableMission<br/>(position-bearing, own side only)"]
   OS --> TP["filter.type_prior (Stage 3):<br/>every side, every group,<br/>hidden or not<br/>→ CoalitionTypePrior"]
   CK --> ENR["world_enrich: world-model lookups<br/>(route waypoints, named locations)"]
-  ENR --> BF["schema.briefing_facts (Stage 4):<br/>date/time, weather, loadout,<br/>radios, departure field, nav table<br/>— all FACT, no model"]
+  ENR --> BF["schema.briefing_facts (Stage 4):<br/>date/time, weather, loadout,<br/>radios, departure field, bullseye name,<br/>nav table, friendly_flights (U3, not rendered)<br/>— all FACT, no model"]
   R --> OWNTEXT["own side's situation + task text only<br/>(Stage 2's side resolution)"]
   OWNTEXT --> NARR["synth (Stage 5): model turns prose<br/>into the brief's narrative sections<br/>— never invents a number"]
   R --> DRAW["drawings.layers: Common +<br/>own coalition, visible only"]
@@ -116,7 +181,7 @@ flowchart LR
     SIDE["schema.build.find_ownship_side"]
     FILT["filter.crew_available<br/>(own-side position boundary)"]
     TYPE["filter.type_prior<br/>(per-coalition, no position)"]
-    FACTS["schema.briefing_facts<br/>(date/weather/loadout/radios/nav)"]
+    FACTS["schema.briefing_facts<br/>(date/weather/loadout/radios/nav/<br/>bullseye name/friendly_flights)"]
   end
   subgraph MODEL["Model (prose only)"]
     SYNTH["synth.prompts / synthesize<br/>own-side text → narrative sections"]
@@ -181,20 +246,36 @@ flowchart TD
    side present, walking **every** group regardless of `hidden`/`hidden_on_planner`/
    `hidden_on_mfd`/`late_activation` — this is the one place in the pipeline that deliberately reads
    past every author-only marker, on purpose, for every side including the player's own.
-   `CoalitionTypePrior = {side: str, categories: frozenset[str]}` — categories from the
-   `_UNIT_TYPE_CATEGORY` table carried over verbatim from the deleted `threat_signals.py`, extended
-   with the categories the Flaming Aleppo check needs to actually separate (`manpad`, `technical`,
-   `aa_light` for ZU-23-style emplacements vs. `aaa` for radar-guided) — see U1. Never a position,
-   count, name, or activation timing; never passed to the model (no world-model call, no synth
-   call — it is pure code reading `RawMission` directly). Carried on `MissionUnderstanding.
+   `CoalitionTypePrior = {side: str, categories: frozenset[str]}` — **categories are body-layer's
+   own `op_class` vocabulary (U1, answered 2026-12-07: "use the categories perception already
+   uses")**: `OP_ARMORED`/`OP_COMBATHELI`/`OP_GROUPSOMETHING`/`OP_HELI`/`OP_INFANTRY`/`OP_JET`/
+   `OP_LRSAM`/`OP_MRSAM`/`OP_PROPPLANE`/`OP_SHIP`/`OP_SPAAG`/`OP_SRSAM`/`OP_TRANSPORTHELI`/
+   `OP_TRUCK`/`OP_UNMANNED`/`OP_ZU23`, from `body-layer/src/perception/object_model.py`'s
+   `ObjectTypeProfile.op_class` — **not** the deleted `threat_signals.py`'s own six-bucket scheme,
+   and not a new `manpad`/`technical`/`aa_light` split (U1's own stated recommendation is
+   superseded by the user's answer — body-layer's table already separates ZU-23-style towed guns
+   (`OP_ZU23`) from self-propelled (`OP_SPAAG`) and buckets MANPAD teams under `OP_INFANTRY`, which
+   is exactly the separation Flaming Aleppo's overlap table needs). **Sharing mechanism, module
+   independence preserved**: mission-interpreter does not import body-layer (root `CLAUDE.md`'s
+   rule); `type_prior.py` carries its own copied keyword→`op_class` table, scoped to the unit-type
+   strings this subproject's two sample missions actually need, following the precedent
+   `miz/mission_key.py` already set for a cross-subproject value ("every subproject carries its own
+   few lines... both sides' tests assert against one committed expected value... a drift in either
+   implementation fails both, not just one") rather than inventing a new sharing mechanism. Never a
+   position, count, name, or activation timing; never passed to the model (no world-model call, no
+   synth call — it is pure code reading `RawMission` directly). Carried on `MissionUnderstanding.
    type_prior` and through, unmodified, to `RuntimeMissionUnderstanding.type_prior` — no
    reconciliation step exists because nothing in `player_intent` ever answers a question about it.
    Tests: Flaming Aleppo's own type-overlap table (T-55/BMP-2/ZU-23/infantry on both sides,
    Shilka/BMD-1/DShK/Stinger enemy-only, T-72B/BTR/Tigr/MiG-21/Mi-24P/Mi-8 own-only) reproduced as a
-   fixture and asserted row-by-row; a hidden own-side unit's type appears in the own-side prior; no
-   `ThreatSignal`-shaped leak (position/name/count) anywhere in the output — the coordinate-leak
-   regression test `threat_signals` used to carry, re-homed here since this is now the one module
-   touching every group unconditionally.
+   fixture and asserted row-by-row against `OP_*` values; a hidden own-side unit's type appears in
+   the own-side prior; no `ThreatSignal`-shaped leak (position/name/count) anywhere in the output —
+   the coordinate-leak regression test `threat_signals` used to carry, re-homed here since this is
+   now the one module touching every group unconditionally; **a pinning test** asserting
+   `type_prior.py`'s copied `(object_type, expected_op_class)` rows match the literal values
+   currently in `body-layer/src/perception/object_model.py` (copied, not imported — a future drift
+   in either table fails this test, same posture `test_miz_mission_key.py` already has for its own
+   shared hex constant).
 
 4. **Deterministic briefing facts.** New `schema/briefing_facts.py`:
    `build_briefing_facts(raw: RawMission, enriched_ownship_route, own_side: str) ->
@@ -214,6 +295,28 @@ flowchart TD
      world-model lookup and **not** `route.points[0].airdromeId` (confirmed unresolvable from the
      file alone, research note). If WP0 resolves to no place name, this field is `None` and the
      rendered brief omits the line rather than guessing — see Risks.
+   - `bullseye_name` (**amended 2026-12-07, moved here from Stage 5**): read by code from
+     `mission.coalition.<own_side>.bullseye` (`{x, y}`, own coalition only — `miz/tree.py`'s new
+     `Coalition.bullseye` field), named via the same world-model place lookup
+     `departure_field_name` already calls — never the model, never the prose. A mission whose
+     bullseye was never set (`{0, 0}`, confirmed real on Flaming Aleppo) resolves to no nearby
+     place and the field is `None`, same "omit, don't guess" posture as `departure_field_name`.
+   - `friendly_flights` (**new, U3**): `tuple[FriendlyFlight, ...]`, one per other known own-side
+     group (Stage 2's own-side/not-late-activation rule, excluding ownship's own group) —
+     `callsign` (the group's single unit's `Unit.callsign`, resolved from its two real shapes: the
+     mapping's `name` key when present, else the bare integer itself — see research note),
+     `aircraft_type` (`Unit.type`), `count` (`len(group.units)`), `frequency`/`modulation`
+     (`Group.frequency`/`.modulation`, `None` if the group carries neither), and `waypoints:
+     tuple[FriendlyWaypoint, ...]` — one per `Route.points[]` entry, carrying waypoint number
+     (its index), location (the already-enriched `world_ref`, same enrichment WP0 gets), altitude,
+     speed, ETA (time), and action, i.e. `RoutePoint`'s existing `alt`/`speed`/`eta`/`action` fields
+     plus the enriched position — no new parser fields beyond `Coalition.bullseye`/`Unit.callsign`/
+     `Group.frequency`/`.modulation` above, since `Route`/`RoutePoint` already carry everything
+     else needed. **Carried on `BriefingFacts`, not rendered into the printed brief this pass** (U3:
+     "prose for now... bring the data in for later use") — `service/briefing_text.py` (Stage 7) has
+     no code path reading `friendly_flights`, matching `type_prior`'s own "data exists and travels,
+     consumption is a separate future plan" posture (see "How far Petrovich's data travels in this
+     plan" below).
    - `loadout`: `unit.payload.fuel` (kg) + `unit.payload.pylons[*].CLSID` as raw strings (no
      CLSID → weapon-name lookup exists in this subproject yet — rendered as the raw CLSID string
      this stage, a known gap, not a blocker: the pilot already knows their own loadout from the ME
@@ -228,7 +331,15 @@ flowchart TD
    conversions against Rescue Angels' own worked numbers (13:10:00 from 47400s, 227°/94° from-bearing
    from 47°/274° to-bearing, 1.3 m/s turbulence from 13); nav-table true bearings against the
    Flaming Aleppo route (057° vs. 062° disagreement in the author's prose is never consulted here);
-   loadout/radio fields present and typed; `task` field round-trips through `Group`.
+   loadout/radio fields present and typed; `task` field round-trips through `Group`; **Rescue
+   Angels' own `red`-side bullseye (`x: 136187.16`, `y: 64335.01`) resolves to a named
+   `bullseye_name`, Flaming Aleppo's unset `{0, 0}` bullseye resolves to `None`**; **Rescue Angels'
+   `friendly_flights` reproduces the explore-notes' own worked table** (callsigns 241/242/124/
+   225/226, each `count == 1`) **and each flight's `callsign` resolves correctly from both real
+   shapes** (a bare-integer group and, using a Flaming Aleppo fixture, a `{1,2,3,name}` group
+   resolving to its `name`); `friendly_flights` is present on `BriefingFacts` but
+   `render_pilot_briefing` (Stage 7) never reads it — asserted directly, the same "not rendered"
+   proof Stage 7's own tests give `type_prior`.
 
 5. **Narrative sections from the model.** `synth/prompts.py`/`synthesize.py` narrowed to the
    **own side's** situation + task text only (`find_ownship_side` from Stage 2; `description_text`
@@ -237,7 +348,9 @@ flowchart TD
    `known_threats` to one `BriefingNarrative` object: `mission_summary` (one line), `threat`
    (lifted from the situation text), `support`/`friendly_operations` (lists, lifted from the
    task text — not cross-checked against `CrewAvailableMission`'s own-side groups this stage, see
-   U3), `bullseye_name`. One `Tagged[BriefingNarrative]` (single epistemic tag for the whole object,
+   U3). **No `bullseye_name` field on this object (amended 2026-12-07) — it moved to `BriefingFacts`
+   (Stage 4), code-read and world-model-named, never the model's.** One `Tagged[BriefingNarrative]`
+   (single epistemic tag for the whole object,
    matching the existing `purpose`/`task` single-tag precedent, not per-field tags — no consumer
    needs per-field granularity here). System prompt instructs: reformat, never invent a number,
    never add a unit/position not in the given text. Tests: a mission whose author put everything in
@@ -265,7 +378,9 @@ flowchart TD
 7. **Printed brief: fixed template, not a key-value dump.** `service/briefing_text.py` replaced
    with `render_pilot_briefing(facts: BriefingFacts, narrative: BriefingNarrative) -> str` in the
    explore-notes' own section order: Mission / Flight / Route (nav table) / Support / Threat /
-   Friendly operations / Bullseye, then start date-time / side / flight / task, then Weather, then
+   Friendly operations / Bullseye (**amended: this line now reads `facts.bullseye_name`, not a
+   narrative field — see the Stage 4/5 bullseye amendment**), then start date-time / side / flight
+   / task, then Weather, then
    Take off and departure (field name, frequency, loadout), then radio presets appended at the end.
    Sentences and a nav table, not `key: value` lines (the thing this replaces). `answers_from_
    understanding`'s console-answers appendix is kept (still useful for "what did I answer"), moved
@@ -304,6 +419,14 @@ data as a typed, versioned, transported field now (rather than leaving it in `Ra
 what the explore notes actually asked for ("I use it... Petrovich will need to use its data") — the
 "will need to" is honoured by making the data exist and travel; "use" is a separate, future plan.
 
+**`friendly_flights` (Stage 4, U3) travels exactly the same way, one level down.** It sits on
+`BriefingFacts`, not directly on `MissionUnderstanding`, but `briefing_facts` itself is already a
+`Tagged[BriefingFacts]` field carried unmodified through `compile_current_mission` — so
+`friendly_flights` reaches `RuntimeMissionUnderstanding`/`MissionReading` the same way `type_prior`
+does, with no separate wiring needed. Same "ships now, consumed later" posture: U3's own words
+("bring the data in for later use") are honoured by making it exist and travel; no `belief/`
+consumer, no rendering into the printed brief, is added by this plan.
+
 ### Invariants
 
 - **DCS authoritative / code owns facts** — `BriefingFacts` is 100% code-derived; the model never
@@ -341,9 +464,17 @@ what the explore notes actually asked for ("I use it... Petrovich will need to u
   actual own-side groups disagree (text mentions a flight that isn't in the file, or omits one that
   is), the brief will read the text's version uncontested. Both sample missions' text and file
   agreed closely enough that this wasn't visible; the next mission checked might show it.
-- **`type_prior`'s category table (Stage 3) is a hand-maintained, deliberately incomplete lookup**
-  — an unmapped DCS unit type surfaces as `"unknown"`, same posture the deleted `threat_signals.py`
-  already had; this plan extends the table's categories (U1) but does not make it exhaustive.
+- **`type_prior`'s category table (Stage 3) is a hand-maintained, deliberately incomplete lookup,
+  copied from body-layer rather than extended (U1, amended 2026-12-07)** — an unmapped DCS unit
+  type surfaces as whatever `op_class` default body-layer's own table resolves to (not a new
+  `"unknown"` bucket this plan invents), same posture the deleted `threat_signals.py` already had;
+  this plan copies the subset of `op_class` rows the two sample missions need, not the full table,
+  so a unit type absent from both samples is a real near-term gap — the pinning test only proves
+  the copied rows agree with body-layer's, not that the copy is complete.
+- **The copied `op_class` vocabulary can drift from body-layer's own table** — the pinning test
+  (Stage 3) catches a drift in the rows it covers, but nothing re-runs it automatically when
+  body-layer's table changes; a reviewer touching `object_model.py` would need to know this test
+  exists. Same exposure `mission_key`'s own copy accepts, not a new risk class.
 - **SCHEMA_VERSION bump (→2) invalidates every reading stored under version 1** — `service/store.py`
   already treats a mismatched version as "not current" (BL-15 Stage 1), so this is a correct,
   already-handled re-read, not a migration risk — flagging only so Implementer doesn't add migration
@@ -360,23 +491,29 @@ account for or remove itself.
 
 ### Decisions Requiring User Input
 
+**Answered 2026-12-07 (user, verbatim):** U1 — *"use the categories perception already uses"*;
+U2 — *"as recommended"*; U3 — *"prose for now. But bring the data in for later use. Bring also
+other friendly flight's waypoint data (wp number, location, alt, speed, time, action at wp)."*;
+U4 — *"OK for the bullseye amend"* (main loop's flag, accepted). Full account of each answer and
+what it changed in this plan: the "Decisions, amended 2026-12-07 (user)" section near the top.
+
 - **U1: Type-prior coarsening granularity (Stage 3).** The old `_UNIT_TYPE_CATEGORY` table's six
   categories (armor/aaa/logistics/sam/infantry/unknown) collapse Flaming Aleppo's enemy-only Shilka,
   BMD-1, DShK technicals and Stinger MANPADs into just two buckets (aaa, armor/unknown), losing the
-  separation that makes the prior useful for that mission's "only enemy" rows. — **Recommend**:
-  extend the table with a handful of new categories (`manpad`, `technical`, `aa_light` for towed/
-  emplaced guns vs. radar `aaa`) rather than inventing a different coarsening scheme; keep it a flat
-  category string, not a hierarchy — why: matches the existing, proven mechanism and the explore
-  notes' own "family or category level" suggestion; a hierarchy is unneeded complexity until a
-  second mission shows the flat table losing a real distinction.
+  separation that makes the prior useful for that mission's "only enemy" rows. — Originally
+  recommended extending the table with new categories (`manpad`/`technical`/`aa_light`); **answered
+  instead**: use body-layer's own `op_class` vocabulary, copied (not imported) into
+  `filter/type_prior.py`, which already has the needed separation (`OP_ZU23` vs. `OP_SPAAG`,
+  MANPAD teams under `OP_INFANTRY`) without a new scheme. Built: Stage 3, as amended.
 - **U2: Drawing-layer scope for the legend question (Stage 6).** `Common` only, or `Common` plus the
-  player's own coalition's named layer (`Red`/`Blue`/`Neutrals`)? — **Recommend**: both (as scoped
-  above); why: the per-coalition layers exist as a real, separate structure (confirmed this pass),
-  and an own-side-only territory marking left there would otherwise never reach the pilot or
-  Petrovich — the enemy/neutral layers stay excluded, matching the fog-of-war rule.
+  player's own coalition's named layer (`Red`/`Blue`/`Neutrals`)? — Recommended both; **answered: as
+  recommended**, no change to Stage 6.
 - **U3: Do Support/Friendly-operations sections (Stage 5) cross-check against the file's own own-side
-  groups, or stay pure prose reformatting this pass?** — **Recommend**: pure prose reformatting for
-  this plan (as scoped in Stage 5); why: both sample missions' text and file already agree closely,
-  cross-checking is real new design work (how to merge a code fact with a model paraphrase without
-  either silently overriding the other), and it can be added later as a pure refinement to Stage 5's
-  prompt/parse without touching anything else in this plan.
+  groups, or stay pure prose reformatting this pass?** — Recommended pure prose reformatting;
+  **answered: prose stays, and own-side flights' structured data (callsign, type, count, frequency,
+  route waypoints) is additionally carried on `BriefingFacts` for later use, not rendered this
+  pass.** Built: Stage 4's `friendly_flights` field, as amended; Stage 5 unchanged.
+- **U4: Bullseye source (raised by the main loop, not originally posed as a U-item).** Read by code
+  from `mission.coalition.<own_side>.bullseye`, named via the world-model place lookup, moved from
+  Stage 5's narrative to Stage 4's facts — **answered: accepted.** Built: Stage 4's `bullseye_name`
+  field; Stage 5's `BriefingNarrative` no longer carries this field at all.

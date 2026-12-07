@@ -42,3 +42,39 @@ convention (`miz/reader.py`'s own docstring) is to write such parsers against a 
 None of this contradicts anything in `2026-09-12-miz-file-structure.md`/
 `2026-09-12-miz-validation-against-real-sample.md`; it extends them with fields neither note's
 real-bytes check happened to exercise (payload, radios, callsigns, group task, drawing layers).
+
+## Added 2026-12-07, second pass — own-side friendly-flight data and the bullseye (U3, bullseye amend)
+
+Checked against both sample missions this time (`M04.miz` / Flaming Aleppo, and
+`Mi-8MTV2 - Syria - Rescue Angels.miz`), because the first pass's `unit.callsign` note above turns
+out to describe only one of two real shapes.
+
+- **`unit.callsign` has two real shapes, confirmed across the two missions, not one.** Rescue
+  Angels: a bare integer (`["callsign"] = 800`, `241`, `242`, `124`, `225`, `226` — exactly the
+  numbers the explore notes' own worked example names). Flaming Aleppo: the `{1, 2, 3, name}`
+  mapping already recorded above (`"Enfield11"`, `"Springfield11"`, `"Springfield12"`). Both are
+  real, current-DCS-version output, not an old-vs-new format difference this project can assume
+  away — a NATO-callsign-preset group gets the mapping shape, a plain-number-callsign group gets
+  the bare integer. Any reader of this field must handle `int | Mapping[str, Any] | None`; the
+  mapping's `name` key is the human-readable string ("Springfield11") to use when present, the bare
+  integer is the human-readable value itself when it isn't.
+- **`group.frequency`/`.modulation`/`.communication`/`.radioSet`** — confirmed again on Rescue
+  Angels' CAP/EAW/strike groups (241, 242, 124, 225/226): each own-side group below ownship carries
+  its own single `frequency` (MHz, e.g. `122.8`) and `modulation` (0/1 = AM/FM) — distinct from
+  `unit.Radio`'s per-radio preset table (which only the player's own unit needs for the brief's
+  radio-presets line; a wingman/CAP/EAW group's `unit.Radio` is not read for this feature).
+- **Each friendly flight above is its own single-aircraft group, not one group with several
+  units.** Rescue Angels' "2 x Mi-24 CAP, callsigns 241, 242" is two separate `Group` entries (one
+  unit each), not a two-unit group — confirmed by each group's `units` table having exactly one
+  entry. `count` for a friendly-flight record is therefore `len(group.units)`, generally 1, but the
+  field is still needed since nothing guarantees every mission keeps this convention.
+- **`mission.coalition.<side>.bullseye`** — `{x, y}` in DCS's native planar coordinates, present on
+  every side's `Coalition` node (confirmed on all three sides of both missions). Flaming Aleppo's
+  three sides are all `{x: 0, y: 0}` (this mission never set a real bullseye — the mission author's
+  choice, not a parse failure); Rescue Angels' `red` side (the player's own) is a real non-zero
+  point (`x: 136187.16`, `y: 64335.01`), matching the explore notes' "bullseye: Reynhali." This
+  confirms the bullseye amendment: it is a code-read fact (`Coalition.bullseye`, own side only),
+  named via the same world-model place lookup `departure_field_name` already uses (not the model,
+  not the prose) — `{x: 0, y: 0}` resolves to whatever place-name lookup gives the origin (almost
+  certainly nothing nearby, so `None`/omitted), which is a correct outcome for a mission that never
+  set one, not a bug to paper over with a guessed name.
