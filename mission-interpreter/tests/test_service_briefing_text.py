@@ -90,9 +90,10 @@ def test_rescue_angels_worked_example_sections_in_order() -> None:
     lines = text.splitlines()
 
     assert lines[0] == "Mission: CSAR, rescue ejected Su-24 pilots near Reyhanli."
-    assert lines[1] == "Flight: Mi-8MT x1 callsign 800"
-    assert lines[2] == "Route:"
-    assert "Taftanaz -> 326°, 37.9 km -> Reyhanli area" in lines[3]
+    # "Flight:" is printed once, in the side/flight/task block (2026-12-07).
+    assert lines[1] == "Route:"
+    assert "Taftanaz -> 326°, 37.9 km -> Reyhanli area" in lines[2]
+    assert lines.count("Flight: Mi-8MT x1 callsign 800") == 1
     assert "Support:" in lines
     assert "  - 2 x Mi-24 CAP, callsign 241 and 242" in lines
     assert "Threat: Terrorist groups around target area." in lines
@@ -108,10 +109,10 @@ def test_rescue_angels_worked_example_sections_in_order() -> None:
     assert "Weather:" in lines
     assert "  Temp: +14C" in lines
     assert "  QNH: 1013.25 hPa / 760 mmHg / 29.92 inHg" in lines
-    assert "  Cloud cover: base 3200" in lines
+    assert "  Cloud cover: base 3200 m" in lines
     assert "  Nav wind:" in lines
-    assert "    - at GRND 5 m/s, 227 meteo" in lines
-    assert "    - at 2000 m 24 m/s, 94 meteo" in lines
+    assert "    - at GRND 5 m/s, 227°" in lines
+    assert "    - at 2000 m 24 m/s, 94°" in lines
     assert "  Turbulence: 1.3 m/s" in lines
 
     # Take off and departure is the final section; its radio-presets
@@ -200,3 +201,68 @@ def test_answers_from_understanding_reads_stored_json_and_skips_junk() -> None:
 
     assert answers_from_understanding(stored) == [("Real threat?", True)]
     assert answers_from_understanding(None) == []
+
+
+def test_loadout_prints_weapon_names_with_pylons_and_no_8000m_wind() -> None:
+    """User, 2026-12-07: "need proper weapon names"; the 8000 m wind and
+    the "meteo" word are gone. Pylons from the Syria mission flown that
+    day (stations 1..6)."""
+    facts = {
+        "weather": {
+            "wind": [
+                {"level": "atGround", "speed_mps": 3.0, "from_bearing_deg": 300.0},
+                {"level": "at8000", "speed_mps": 0.0, "from_bearing_deg": 180.0},
+            ]
+        },
+        "loadout": {
+            "fuel_kg": 1300.0,
+            "pylons": [
+                "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}",
+                "{2x9M114_with_adapter}",
+                "B_8V20A_OFP2",
+                "B_8V20A_OFP2",
+                "{2x9M114_with_adapter}",
+                "{some-mod-store}",
+            ],
+            "stations": [1, 2, 3, 4, 5, 6],
+        },
+    }
+
+    text = render_pilot_briefing(facts, None)
+
+    assert "8000 m" not in text
+    assert "meteo" not in text
+    assert "    - at GRND 3 m/s, 300°" in text.splitlines()
+    assert (
+        "    - 2 x 9M114 Shturm (AT-6 Spiral) - ATGM, SACLOS, HEAT (pylons 1, 2, 5)"
+        in text.splitlines()
+    )
+    assert (
+        "    - B-8V20A - 20 x UnGd Rkts, 80 mm S-8OFP2 MPP (pylons 3, 4)"
+        in text.splitlines()
+    )
+    assert "    - {some-mod-store} (pylon 6)" in text.splitlines()
+
+
+def test_r863_and_r828_presets_use_cockpit_numbering_from_zero() -> None:
+    """User, 2026-12-07: both R-863 and R-828 count from 0, in every
+    aircraft that has them. The CSAR mission's own text gives Volga
+    119.700 MHz as CHANNEL 9 -- the file's 10th preset. An aircraft whose
+    radios are not mapped keeps the file's numbering."""
+    presets = {
+        "1": {"channels": {1: 119.7, 10: 119.7, 11: 118.5}},
+        "2": {"channels": {1: 21.5}},
+    }
+
+    mi24 = render_pilot_briefing(
+        {"radio_presets": presets, "ownship_unit_type": "Mi-24P"}, None
+    ).splitlines()
+    other = render_pilot_briefing(
+        {"radio_presets": presets, "ownship_unit_type": "UH-1H"}, None
+    ).splitlines()
+
+    assert "    R-863: ch0: 119.700 MHz, ch9: 119.700 MHz, ch10: 118.500 MHz" in mi24
+    assert "    R-828: ch0: 21.500 MHz" in mi24
+    assert (
+        "    Radio 1: ch1: 119.700 MHz, ch10: 119.700 MHz, ch11: 118.500 MHz" in other
+    )

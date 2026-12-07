@@ -128,13 +128,22 @@ def test_visible_group_representative_position_uses_first_unit(
     }
 
 
-def test_named_group_gets_name_matches(tmp_path: Path) -> None:
+def test_group_names_are_never_searched_as_places(tmp_path: Path) -> None:
+    """2026-12-07 (user decision): group names are callsigns/labels, and
+    one ~0.8 s name search per group cost a real mission ~5 minutes.
+    Groups get a position lookup only; trigger zones keep the search."""
     mission = _crew_available(tmp_path)
     client = FakeWorldModelClient()
 
-    enrich_mission(mission, client)
+    result = enrich_mission(mission, client)
 
-    assert VISIBLE_GROUP_NAME in client.find_place_by_name_calls
+    assert VISIBLE_GROUP_NAME not in client.find_place_by_name_calls
+    assert "Zone-Circle" in client.find_place_by_name_calls
+    groups = [g for side in result.coalitions for c in side.countries for g in c.groups]
+    assert groups
+    for group in groups:
+        if group.world_ref is not None:
+            assert group.world_ref.name_matches == ()
 
 
 def test_trigger_zone_circle_uses_own_x_y(tmp_path: Path) -> None:
@@ -193,7 +202,8 @@ def test_briefing_and_kneeboard_images_pass_through_unchanged(
 def test_call_count_is_bounded_and_deterministic(tmp_path: Path) -> None:
     """One `describe_position` call per route waypoint + one per group
     representative position + one per trigger zone; one
-    `find_place_by_name` call per non-empty named group/zone."""
+    `find_place_by_name` call per non-empty named trigger zone (groups
+    get none, 2026-12-07)."""
     mission = _crew_available(tmp_path)
     client = FakeWorldModelClient()
 
@@ -208,5 +218,5 @@ def test_call_count_is_bounded_and_deterministic(tmp_path: Path) -> None:
     # position each = 3 more; 2 trigger zones (circle + polygon) = 2 more.
     # Total: 4 + 3 + 2 = 9.
     assert len(client.describe_position_calls) == 9
-    # Named entities: the 4 crew-available groups + 2 trigger zones = 6.
-    assert len(client.find_place_by_name_calls) == 6
+    # Name searches: the 2 trigger zones only -- groups get none.
+    assert len(client.find_place_by_name_calls) == 2

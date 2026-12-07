@@ -99,10 +99,15 @@ class LegendColourCandidate:
     question per colour. `nearest_label` is the nearest in-scope
     `TextBox`'s own text, by planar distance from the first matching
     area's outline centroid -- `None` if no `TextBox` is in scope at
-    all."""
+    all. `anchor` is that centroid (DCS x, z; `None` if the outline could
+    not be read); `mgrs` is its MGRS grid reference, filled in from the
+    world-model by the caller (`player_intent.main.interpret`), since a
+    label alone does not say where the area is (user, 2026-12-07)."""
 
     fill_color: str
     nearest_label: str | None
+    anchor: tuple[float, float] | None = None
+    mgrs: str | None = None
 
 
 def _finite_float(value: Any) -> float | None:
@@ -350,7 +355,9 @@ def candidate_legend_colours(
             else None
         )
         candidates.append(
-            LegendColourCandidate(fill_color=fill_color, nearest_label=label)
+            LegendColourCandidate(
+                fill_color=fill_color, nearest_label=label, anchor=anchor
+            )
         )
     return tuple(candidates)
 

@@ -54,9 +54,12 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import logging
 import sys
 import threading
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from filter.crew_available import filter_crew_available
@@ -74,6 +77,7 @@ from schema.build import (
 from schema.tags import Tagged
 from schema.territory import (
     LEGEND_QUESTION_ID_PREFIX,
+    LegendColourCandidate,
     candidate_legend_colours,
     extract_territory,
     join_legend_answers,
@@ -96,6 +100,21 @@ DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_OLLAMA_MODEL = "inkling-2-mini:latest"
 
 
+logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _stage(name: str) -> Iterator[None]:
+    """One line when a run stage starts and one when it ends, with its
+    duration -- a run is minutes of otherwise silent work, and the
+    person at the MI console needs to see it progress (user,
+    2026-12-07: "it's good to see what it is doing, how it progresses")."""
+    logger.info("MI run: %s ...", name)
+    started = time.monotonic()
+    yield
+    logger.info("MI run: %s done (%.1f s)", name, time.monotonic() - started)
+
+
 def interpret(
     miz_path: str | Path,
     *,
@@ -115,12 +134,14 @@ def interpret(
     are forwarded to `console.run` unchanged; the CLI's own call passes
     neither, so only true EOF can end its console session early
     (`console.py`'s own docstring)."""
-    raw = read_miz(miz_path)
+    with _stage(f"reading mission file {Path(miz_path).name}"):
+        raw = read_miz(miz_path)
     own_side = find_ownship_side(raw)
     crew_available = filter_crew_available(raw, own_side)
 
     world_client = WorldModelClient(base_url=world_model_url, theatre=raw.theatre)
-    enriched = enrich_mission(crew_available, world_client)
+    with _stage("world-model lookups (route, places)"):
+        enriched = enrich_mission(crew_available, world_client)
     understanding = build_mission_understanding(enriched)
 
     type_priors = derive_type_priors(raw)
@@ -137,14 +158,15 @@ def interpret(
     )
 
     ownship_match, ownship_group = _resolve_ownship_group(enriched)
-    briefing_facts = build_briefing_facts(
-        raw,
-        enriched,
-        own_side,
-        ownship_group,
-        ownship_match.unit_type if ownship_match is not None else None,
-        world_client,
-    )
+    with _stage("briefing facts"):
+        briefing_facts = build_briefing_facts(
+            raw,
+            enriched,
+            own_side,
+            ownship_group,
+            ownship_match.unit_type if ownship_match is not None else None,
+            world_client,
+        )
     understanding = dataclasses.replace(
         understanding,
         briefing_facts=Tagged(
@@ -153,23 +175,28 @@ def interpret(
     )
 
     ollama_client = OllamaClient(model=ollama_model, base_url=ollama_url)
-    understanding = synthesize_mission_understanding(
-        understanding, raw.briefing, ollama_client, own_side
-    )
+    with _stage(f"model reading the briefing text ({ollama_model})"):
+        understanding = synthesize_mission_understanding(
+            understanding, raw.briefing, ollama_client, own_side
+        )
 
     # Stage 6 (U5): geometry is extracted once, independently of the
     # console (`legend` left `None` on every area); the legend question
     # is asked alongside the rest, and the two are joined only after the
     # console finishes -- see `schema.territory`'s module docstring.
-    legend_candidates = candidate_legend_colours(raw, own_side)
+    legend_candidates = tuple(
+        _with_mgrs(candidate, world_client)
+        for candidate in candidate_legend_colours(raw, own_side)
+    )
     territory_pending = extract_territory(raw, own_side)
 
-    understanding = console.run(
-        understanding,
-        stop_event,
-        on_question_count,
-        legend_candidates=legend_candidates,
-    )
+    with _stage("questions"):
+        understanding = console.run(
+            understanding,
+            stop_event,
+            on_question_count,
+            legend_candidates=legend_candidates,
+        )
 
     legend_answers = {
         answer.question_id[len(LEGEND_QUESTION_ID_PREFIX) :]: answer.parsed
@@ -193,6 +220,22 @@ def interpret(
     )
 
     return understanding
+
+
+def _with_mgrs(
+    candidate: LegendColourCandidate, world_client: WorldModelClient
+) -> LegendColourCandidate:
+    """The legend question's location: the area's own MGRS, from the
+    world-model (the one place coordinate math lives). Left `None` when the
+    area has no readable outline or the world-model is an older build
+    without the `mgrs` field -- the question then names the label only."""
+    if candidate.anchor is None:
+        return candidate
+    position = world_client.get_describe_position(*candidate.anchor)
+    mgrs = position.get("mgrs")
+    if not isinstance(mgrs, str) or not mgrs:
+        return candidate
+    return dataclasses.replace(candidate, mgrs=mgrs)
 
 
 def _resolve_ownship_group(

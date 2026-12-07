@@ -200,20 +200,12 @@ def _build_mission_phases(
 def _build_important_locations(
     enriched: EnrichedMission,
 ) -> tuple[Tagged[ImportantLocation], ...]:
+    # Trigger zones only. A unit group is never world data (user,
+    # 2026-12-07: "A group of units can be important information, but it
+    # is never *world* data. It cannot be queried from world model."), so
+    # it is never a world-model-matched location; its importance lives in
+    # mission data (`briefing_facts`' friendly flights).
     locations: list[Tagged[ImportantLocation]] = []
-    for group in _all_groups(enriched):
-        if group.world_ref is not None and group.world_ref.name_matches:
-            locations.append(
-                Tagged(
-                    value=ImportantLocation(
-                        id=group.group.name,
-                        kind="unit_group",
-                        world_ref=group.world_ref,
-                    ),
-                    epistemic_status="OBSERVATION",
-                    basis=("world_model:find_place_by_name",),
-                )
-            )
     for zone in enriched.trigger_zones:
         if zone.world_ref.name_matches:
             locations.append(

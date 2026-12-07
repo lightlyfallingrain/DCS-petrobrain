@@ -40,6 +40,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from miz.weapon_names import weapon_name
+
 #: `weather.wind[*].level` -> a short display label -- real, DCS-shipped
 #: keys (`schema.briefing_facts._WIND_LEVEL_ALTITUDES_M`), duplicated
 #: here as a display-only mapping rather than imported (that dict is
@@ -48,8 +50,12 @@ from typing import Any
 _WIND_LEVEL_LABELS: dict[str, str] = {
     "atGround": "GRND",
     "at2000": "2000 m",
-    "at8000": "8000 m",
 }
+
+#: Wind levels the brief does not print: 8000 m is far above where a
+#: Mi-24P flies (user, 2026-12-07, "fix the other minor things"). The
+#: data keeps it.
+_WIND_LEVELS_NOT_PRINTED: frozenset[str] = frozenset({"at8000"})
 
 
 def render_pilot_briefing(
@@ -64,9 +70,9 @@ def render_pilot_briefing(
     if mission_summary:
         lines.append(f"Mission: {mission_summary}")
 
+    # "Flight:" is printed once, in the side/flight/task block below
+    # (user, 2026-12-07).
     flight_line = _flight_line(facts)
-    if flight_line:
-        lines.append(f"Flight: {flight_line}")
 
     nav_lines = _nav_table_lines(facts.get("nav_table"))
     if nav_lines:
@@ -174,7 +180,7 @@ def _weather_lines(weather: Any) -> list[str]:
         )
     cloud_base_m = weather.get("cloud_base_m")
     if isinstance(cloud_base_m, (int, float)):
-        lines.append(f"Cloud cover: base {cloud_base_m:.0f}")
+        lines.append(f"Cloud cover: base {cloud_base_m:.0f} m")
     wind = weather.get("wind")
     if isinstance(wind, Sequence) and wind:
         lines.append("Nav wind:")
@@ -188,8 +194,10 @@ def _weather_lines(weather: Any) -> list[str]:
                 from_bearing, (int, float)
             ):
                 continue
+            if str(level) in _WIND_LEVELS_NOT_PRINTED:
+                continue
             label = _WIND_LEVEL_LABELS.get(str(level), str(level))
-            lines.append(f"  - at {label} {speed:.0f} m/s, {from_bearing:.0f} meteo")
+            lines.append(f"  - at {label} {speed:.0f} m/s, {from_bearing:.0f}°")
     turbulence_mps = weather.get("turbulence_mps")
     if isinstance(turbulence_mps, (int, float)):
         lines.append(f"Turbulence: {turbulence_mps:.1f} m/s")
@@ -205,7 +213,13 @@ def _departure_lines(facts: Mapping[str, Any]) -> list[str]:
     if departure_field_name:
         lines.append(f"AB/FARP: {departure_field_name}")
     lines.extend(_loadout_lines(facts.get("loadout")))
-    lines.extend(_radio_preset_lines(facts.get("radio_presets")))
+    unit_type = facts.get("ownship_unit_type")
+    lines.extend(
+        _radio_preset_lines(
+            facts.get("radio_presets"),
+            unit_type if isinstance(unit_type, str) else None,
+        )
+    )
     return lines
 
 
@@ -218,8 +232,36 @@ def _loadout_lines(loadout: Any) -> list[str]:
         lines.append(f"Fuel: {fuel_kg:.0f} kg")
     pylons = loadout.get("pylons")
     if isinstance(pylons, Sequence) and pylons:
-        lines.append(f"Loadout: {', '.join(str(p) for p in pylons)}")
+        lines.append("Loadout:")
+        lines.extend(f"  - {item}" for item in _loadout_items(pylons, loadout))
     return lines
+
+
+def _loadout_items(pylons: Sequence[Any], loadout: Mapping[str, Any]) -> list[str]:
+    """One line per distinct weapon, by display name (`miz.weapon_names`,
+    user 2026-12-07: "need proper weapon names"), with the pylon numbers
+    it hangs on, in first-pylon order."""
+    stations_raw = loadout.get("stations")
+    stations: Sequence[Any] = stations_raw if isinstance(stations_raw, Sequence) else ()
+    order: list[str] = []
+    where: dict[str, list[str]] = {}
+    for index, clsid in enumerate(pylons):
+        name = weapon_name(str(clsid))
+        if name not in where:
+            order.append(name)
+            where[name] = []
+        station = stations[index] if index < len(stations) else None
+        if isinstance(station, int) and not isinstance(station, bool):
+            where[name].append(str(station))
+    items: list[str] = []
+    for name in order:
+        numbers = where[name]
+        if numbers:
+            label = "pylon" if len(numbers) == 1 else "pylons"
+            items.append(f"{name} ({label} {', '.join(numbers)})")
+        else:
+            items.append(name)
+    return items
 
 
 def _sorted_channel_keys(channels: Mapping[str, Any]) -> list[str]:
@@ -229,11 +271,32 @@ def _sorted_channel_keys(channels: Mapping[str, Any]) -> list[str]:
         return sorted(channels.keys())
 
 
-def _radio_preset_lines(radio_presets: Any) -> list[str]:
+#: Radios whose cockpit channel selector counts from 0 while the mission
+#: file lists presets from 1 (user, 2026-12-07: "R-828 and R-863 behave
+#: the same in all aircraft that have them", both from 0; a CSAR
+#: mission's author text gives "119.700 MHz CHANNEL 9" for the file's
+#: 10th R-863 preset).
+_ZERO_BASED_RADIOS: frozenset[str] = frozenset({"R-863", "R-828"})
+
+#: `(aircraft type, mission-file radio id)` -> that cockpit radio's name.
+#: Mi-24P: confirmed against two real Syria missions' preset frequencies
+#: (VHF on 1, FM 21.5-59.9 MHz on 2). Mi-8MT: same radio set, from DCS
+#: knowledge, not yet checked against a real mission file. Radios not
+#: listed print as "Radio <id>" with the file's own numbering.
+_COCKPIT_RADIOS: dict[tuple[str, str], str] = {
+    ("Mi-24P", "1"): "R-863",
+    ("Mi-24P", "2"): "R-828",
+    ("Mi-8MT", "1"): "R-863",
+    ("Mi-8MT", "2"): "R-828",
+}
+
+
+def _radio_preset_lines(radio_presets: Any, unit_type: str | None) -> list[str]:
     """Appended at the very end of the whole brief (decision #6, "take
     them, append to end of briefing") -- this is always this renderer's
     last-written content, since `Take off and departure` is itself the
-    template's last section."""
+    template's last section. Channel numbers are the cockpit's own where
+    `_COCKPIT_RADIOS` knows the radio."""
     if not isinstance(radio_presets, Mapping) or not radio_presets:
         return []
     lines: list[str] = ["Radio presets:"]
@@ -243,15 +306,26 @@ def _radio_preset_lines(radio_presets: Any) -> list[str]:
         channels = radio.get("channels") if isinstance(radio, Mapping) else None
         if not isinstance(channels, Mapping) or not channels:
             continue
+        name = _COCKPIT_RADIOS.get(
+            (unit_type or "", str(radio_id)), f"Radio {radio_id}"
+        )
+        offset = -1 if name in _ZERO_BASED_RADIOS else 0
         parts = [
-            f"ch{ch}: {channels[ch]:.3f} MHz"
+            f"ch{_shifted(ch, offset)}: {channels[ch]:.3f} MHz"
             for ch in _sorted_channel_keys(channels)
             if isinstance(channels[ch], (int, float))
         ]
         if parts:
-            lines.append(f"  Radio {radio_id}: {', '.join(parts)}")
+            lines.append(f"  {name}: {', '.join(parts)}")
             wrote_any = True
     return lines if wrote_any else []
+
+
+def _shifted(channel: Any, offset: int) -> str:
+    try:
+        return str(int(str(channel)) + offset)
+    except ValueError:
+        return str(channel)
 
 
 def render_briefing_report(

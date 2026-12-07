@@ -541,3 +541,31 @@ def test_no_ownship_resolved_degrades_to_none_not_a_guess() -> None:
     # Mission-level facts (not side-dependent) are still populated.
     assert facts.start_date_iso == "2015-04-24"
     assert facts.weather is not None
+
+
+def test_loadout_station_numbers_come_from_the_pylon_table_key() -> None:
+    """A real Syria `.miz` (2026-12-07) keys `payload.pylons` by station
+    number with no `num` field; the brief prints those numbers."""
+    raw = _rescue_angels_mission()
+    for coalition in raw.coalitions:
+        for country in coalition.countries:
+            for group in country.groups:
+                for unit in group.units:
+                    if unit.skill == "Player":
+                        unit.raw["payload"]["pylons"] = {
+                            6: {"CLSID": "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}"},
+                            1: {"CLSID": "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}"},
+                            3: {"CLSID": "B_8V20A_OFP2"},
+                            10: {"CLSID": "X", "num": 9},
+                            4: "not a pylon",
+                        }
+
+    facts = _build_facts(raw)
+
+    assert facts.loadout.pylons == (
+        "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}",
+        "B_8V20A_OFP2",
+        "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}",
+        "X",
+    )
+    assert facts.loadout.stations == (1, 3, 6, 9)

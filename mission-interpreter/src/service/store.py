@@ -88,6 +88,11 @@ class ReadingStore:
 
     def __init__(self, root: Path) -> None:
         self._root = root
+        # Keys already warned about an old-schema reading. `load_reading`
+        # runs twice per status poll, so without this one stale reading
+        # flooded the console at 1 line/s and buried the run's own
+        # output (2026-12-07, live).
+        self._stale_warned: set[str] = set()
 
     def _key_dir(self, key: str) -> Path:
         if not is_valid_key(key):
@@ -197,6 +202,9 @@ class ReadingStore:
         if data is None:
             return None
         if data.get("schema_version") != SCHEMA_VERSION:
+            if key in self._stale_warned:
+                return None
+            self._stale_warned.add(key)
             logger.warning(
                 "stored reading for key %s has schema_version %r, this build "
                 "is %d -- treating as not current",
