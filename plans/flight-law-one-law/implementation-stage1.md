@@ -1523,3 +1523,200 @@ aircraft-layer: `ruff format --check src tests tools` pass; `ruff check src test
 pass (31 files); `luac5.1 -p` on `Export.lua` and `flight_profile.lua` pass; `.claude/scripts/fast-tests.sh
 aircraft-layer`: **2049 passed, 14 xfailed** (2048 and 14 before, 1 new). `aircraft-layer/.venv` was a temporary
 symlink to the main checkout's, never staged, removed afterwards.
+
+## Amendment 10 build (Stage 4 continues: ground toward the performance end, the pedals on the sideslip)
+
+Built on `feature/bl-b154-one-law` from `c013d6ff` (2026-12-07), plan 1.20 with U94 to U97 as answered (U95: no
+performance top on the climb; U96 (a); U97 yes; U94, later the same day: D10-6 parked). A DCS World video game
+add-on: the "aircraft" is the simulated Mi-24P.
+
+### Implementation Summary
+
+- **The law** (`84cbedb4`): two switches in `one_law`, each 0 = the law of 1.19 bit for bit.
+  - `ground_perf` 1: D10-1 `M.ground_climb(points, g0, v, profile)` (the climb the ground needs, `w_g`, each
+    point `terrain_lead_s` early and never under `terrain_tau_min_s`; the bound `clamp(w_g, 8,
+    climb_sane_max_mps)`) replaces `routine_climb_rate_mps` as the height row's upper rate, and so as the bound
+    on the line's rate, for an AGL goal with a ground line; D10-2 `M.slow_pace(v, goal_flown, cfg)` is the speed
+    row's `v_lo` while D9-6 holds the goal flown under the commanded one and under the speed flown
+    (`nx.ground_slowing`); D10-3 in `slack_targets`: that state with the wanted forward acceleration negative
+    sets the forward slack's target to 0, in the need-bound branch and the other alike. Nothing is stored: both
+    values return to their routine ends as their driver falls (U97: a function of the falling need, no timer, no
+    latch).
+  - `slip_pedals` 1: D10-4 `rho_d_table` 0.45 at 150, 200, 250 km/h (the old table kept as `rho_d_table_ball`,
+    read with the switch off); D10-5 in `step_pedal_pre`: `slip_p` (`M.slip_pedal`, a stored position moving at
+    the pedals' 0.8 /s, set at the take) plus `k_slip_pedal` x the offset x dt, the offset from `M.slip_off`
+    (the bounded sideslip less the sideslip at rest, bounded again to `beta_max_deg`); the ball's term only with
+    the sideslip missing or both gains 0; D10-7 in `M.beta_at_rest(inp, profile, limits, plan_v, x_c)`: the
+    vertical speed and the height plan's rate under `beta_rest_vs_mps`, the collective within
+    `beta_rest_c_still` of its lagged value (the take passes the vertical speed and the collective).
+  - Trace: `ol_perf_h` (the ground's need, m/s), `ol_climb_top`, `ol_perf_v` (speed over the goal flown while
+    slowing for ground, m/s), `ol_slow_pace`, `ol_slip_p`, appended after `ol_gpts`.
+- **Keys and replay** (`695c72fd`): six `ONE_LAW_KEYS` (`ground_perf`, `perf_slow_accel_mps2`,
+  `ground_slow_time_s`, `slip_pedals`, `k_slip_pedal`, `k_slip_pedal_p`); `replay_one_law.py`'s
+  `performance_report` (seconds above and largest value of the climb bound and the slowing pace; the sideslip
+  pedal's range), printed in every report.
+- **Toy and tests** (`01737de2`): the toy's `ball_c` and `T.CARD8B_ROW10` (checked equal to the bench's
+  `CARD8B`, 93 knots); tests (bf) to (bl), (bn); the law exposes `dbg_slip_dd`, `dbg_ball_dd`, `dbg_a_f_want`.
+- **Version** (`9600abc3`): export `2026-12-07c` in `Export.lua` and `server.py`; **the card confirms the new
+  export by `ol_climb_top` in the trace**. `aircraft-layer/CLAUDE.md` gains the amendment 10 paragraph.
+- **Plan and benches** (`1ea74eac`): U95 and the parked D10-6 carried into 1.20, Diagram 12, the values table,
+  (bf), Risks, the build order, card 9 row 0 and Affected Modules (old text kept, marked); benches re-run.
+
+### The switch decision (asked by the brief)
+
+D10-4, D10-5 and D10-7 sit behind **their own switch, `slip_pedals`**, not behind `ground_perf` or
+`ground_ahead`: card 9 rows 1 and 2 fly "as built, then amended" with one in-flight key, and `rho_d` is a table
+the debug API cannot set. `ground_ahead` 0 turns `ground_perf` off too (it needs a ground line), so the law
+before amendment 9 is `ground_ahead` 0 **and** `slip_pedals` 0; test (bd) now says so (edited, below).
+
+### Proven bit for bit
+
+The whole one-law test file was recorded driver by driver (a scratch pytest plugin, as
+[[feedback-bench-diff-by-recording-lua-driver-outputs]]). With `slip_pedals` 0 and `ground_perf` 0, run against
+c013d6ff's law, profile and toy: 465 drivers identical; the 16 that differ are the 3 that print the trace line
+(five fields appended) and 13 of the new tests, which call functions or toy fields the base does not have. With
+only `ground_perf` on, the drivers that move are the hill and flank cases ((ba) 19, (bb) 3) and (bd)'s
+on-digest; every flat-ground case ((ax), (ay), (az), (bc)) reads identically. Test (bh) pins the digest of 1.19
+(`be4f5889…`, recorded on scratch copies of c013d6ff's files).
+
+### Bench numbers (toy, sanity only) against 1.20's go
+
+| Case | as built (switch 0) | built |
+|---|---|---|
+| (bg) card 8b row 10, 250 km/h, "altitude 60", the toy lending height | **2.8 m** lowest (gate: under 25 m) | **48.5 m**; slowest 188 km/h; highest 164.6 m; control left 0.69; nose -13.1 to +4.6 deg, asked at most 3.5 deg/s; wanted upward acceleration at most 1.39 m/s^2 in 1 s; climb bound above 8 m/s for 53 s (at the 25 m/s ceiling), slowing pace above 0.8 m/s^2 for 12 s; rotor **87.92 %** |
+| The same, the ceiling at 12 m/s (the plan's first cut) | | 48.5 m; slowest 157 km/h; highest 135.8 m |
+| The same without lending height | -49.8 m | **-6.1 m** (the toy does not climb this without the speed's height) |
+| (bj) the return | | 250 km/h back 10.8 s after the crest; speed-up never over 0.8 m/s^2; the plan's lowest rate on the final rise +0.74 m/s |
+| (bk) 45 % flank, 150 km/h, "altitude 50" | -5.2 m | 49.4 m (the toy's climb does not fall with speed); goal flown 100 km/h exactly; rotor 87.93 % |
+| (bk) 70 % flank | | -305 m (U93); goal flown 100 km/h; no hand-back |
+| (bl) collective cycle +-0.5 at 150 km/h, card 8's ball | nose **4.25 deg** in 10 s | **0.54 deg**, at most 0.27 deg off; D10-4 alone (gains 0) 2.58 deg |
+| (bl) 200 km/h | 1.82 deg | 0.95 deg |
+| (bl) 250 km/h, the toy fitted to card 1 (pedal per raise 0.50) | **0.26 deg** | **1.47 deg** (strict xfail) |
+| (bl) 250 km/h, the toy at card 8's 0.43 | 2.33 deg | 0.31 deg |
+| (bl) amendment 5's 36 turns, nose past the goal | | at most +0.19 deg worse than as built (most better); pedals at most 0.63 (the stop's seed 0.678) |
+| (ba) 150 m ridge, 250 km/h, rotor RPM | 87.94 / 87.97 % (strict xfails) | **88.003 / 88.046 %**: met, the xfails removed |
+
+### Benches re-run (plan 1.20 (5) carries the numbers)
+
+Both re-run as committed first: they reproduce the plan's tables exactly. Then `ground_perf.py` with the
+ceiling at 25 m/s (`PERF_CLIMB`; 12 kept as a row): card 8b row 10 **48.3 m** lowest (the same as at 12), slowest
+**186.6 km/h** (157.1 at 12), highest **175.1 m** (133.7 at 12), the floor's need bound 7.0 s; amendment 9's toy
+grounds' lowest heights within 1.1 m of the 12 m/s rows (the largest, the 35 % flank at 250 km/h, 44.9 against
+46.0 m). `yaw_collective.py` with a line at the built 0.45 at once: 1.8 / 0.8 deg
+largest, the nose 2.5 / 2.4 deg in 10 s live, 5.4 deg with the still-ball windows (within 0.3 deg of the plan's
+D10-4 + D10-5 row, which used the model's 0.40 with 0.5 s of lag).
+
+### Tests
+
+**New** (`test_flight_law_one_lua.py`): (bf) six (flat and falling, ramp, wall and non-finite x3, the pace, the
+step, the sweep); (bg) two (one strict xfail: rotor RPM); (bh) three (flat-ground identity with a guard that the
+code ran, `_BC_CASES` on and off exactly equal, the 1.19 digest); (bi) one (kept, its counterfactual, a speed-up,
+a turn); (bj) one; (bk) two (one strict xfail: rotor RPM); (bl) 41 (150/200/250 cycles with one strict xfail,
+the 36 turns, the D10-5 step); (bn) one. `test_debug_api_lua.py`: the six keys; `test_replay_one_law_tool.py`:
+the performance lines. `_GROUND9`'s `g9` prints more keys (additive) and takes `x_rise`; `_TURN5` prints
+`d_abs` (additive).
+
+**Counterfactuals run on mutated scratch copies of the law** (the working file never touched): D10-7's
+conditions removed: (bn) red. D10-3's row removed: (bi) red. D10-1 returning the routine end: (bf) x5, (bg),
+(bj), (bk) red. D10-2's row removed: (bj) red. D10-5's movement computed but not added: the D10-5 step test red
+(it asserts the movement reaches `cmd.d`); D10-5 not computed: that and (bl) at 200 km/h red. **D10-5's movement
+removed with the ball term off too passed every closed-loop (bl) case**: at 150 km/h the toy's nose holds with
+D10-4 alone (2.58 deg), so only the one-step test pins D10-5.
+
+**Existing tests edited**, each the minimum:
+- (h) `test_the_expected_pedal_moves_with_the_collective_and_the_speed_reference`: 0.45 at 250 km/h (D10-4
+  changes this exact number, as amendment 5 did).
+- `test_the_one_law_reads_its_own_ball_pace_and_pedal_scale`: its 150 km/h scale case reads the ball table
+  (`slip_pedals` 0), since 0.45 x 1.5 passes `expect_share`.
+- Counterfactuals that name an older law gain `slip_pedals` 0, since that law had the pedals on the ball: (ad)'s
+  "as card 1", (au)'s two (`LAW17`, a new name beside `OFF8`, which (av) still uses unchanged), (aw)'s measuring
+  take ("1.17's take"). Without it each showed D10-5 holding the nose and no longer showed what it names.
+- `_REST8`'s measuring take sets `slip_p` to 0 (it rewrites the sideslip at rest after the take).
+- (ba)'s two rotor RPM xfails removed (they pass, by 0.003 % and 0.046 %); the numbers in the docstring.
+- (bd) runs with `slip_pedals` 0 too (the switch decision above).
+- Strict xfails with numbers: (ap) x3 and (aq) x2, the trim not learnt (next section); (aw)'s take into a bank,
+  the lowest bank 5.658 against 5.740 deg (D10-5 acts on the take with the ball out, not on the measuring take).
+- The plan's test list named no existing test and none was missing; the affected unnamed ones are the above.
+
+### Built differently from the plan, with the reason
+
+- **D10-6 not built** (U94 as answered later the same day): no `ol_stale`, no held readings in the toy, no (bm),
+  and D10-7 without its "live readings" condition (it would need D10-6's detection).
+- **`perf_climb_rate_mps` is `climb_sane_max_mps` 25 m/s**, named a sane-values ceiling (U95) and not an
+  in-flight key. 25 is above the collective's top climb, 10.6 m/s, plus slowing at 1.5 m/s^2 from 280 km/h,
+  11.9 m/s: 22.5. **It binds on real ground**: (bg) and the bench reach it on card 8b's row, because the plan's
+  formula asks tens of m/s for a near point (its 1 s floor). The result: the same lowest height, less slowing,
+  more height over the crest (bench 175 m against 134 m at 12 m/s). Overshoots that reach the goal are
+  acceptable (user, 2026-12-06), but it is worth a line to him before card 9.
+- **`slip_pedals`**, a switch the plan does not name (above); its off value reads `rho_d_table_ball`.
+- `M.ground_climb` takes the profile (it needs `terrain_lead_s` and `terrain_tau_min_s`); the plan wrote `cfg`.
+- D10-5's offset is bounded to `beta_max_deg` a second time (the sideslip at rest can reach 27 deg), so the
+  plan's 0.30 of pedal and 0.24 /s hold.
+- (bl)'s collective cycle is +-0.5 (40 m height steps every 10 s), not +-0.3: at +-0.4 the toy moves the nose
+  3.6 deg as built and the counterfactual would not show; card 8 flew movements of 0.6 to 1.3 inside 10 s.
+- (bl) at 150 km/h uses card 8's ball per degree (0.0082) with `ball_c` 0.058; the toy's own 0.015 there was
+  inferred, never flown.
+- (bk) adds a 70 % flank: the toy climbs the plan's 45 % at 100 km/h, so "it does go under the floor" is pinned
+  on ground it cannot climb.
+- (bj)'s "no descent begins before the crest" reads the height plan's lowest rate on the final rise (3600 m to
+  the crest), since the row starts with a descent to "altitude 60".
+
+### The finding that stops part of the design: the ball teaches the trim nothing
+
+With `slip_pedals` 1 the pedals hold the sideslip at the law's own sideslip at rest (D10-5 has an integral). The
+trim (D5-3, D8-2) learns the sideslip while the ball is centred. Held at a wrong rest, the ball sits off centre
+by more than `beta_rest_ball` and the gate stays shut; held at the right one, the sideslip is already the
+trim's target. **So D10-7's promise, "the ball still teaches the sideslip at rest, in level flight", has no
+mechanism.** On the toy: a trim started 4.3 deg wrong ends at 3.25 deg (truth 7.3; the law of 1.19 learns it in
+16.9 s); started 7.3 deg wrong it ends at 0.33 deg. The nose meets its goal in both (0 s and 3.3 s, sooner than
+before), with the ball off centre in level flight, which U96 (a) accepted in climbs only. Not a tuning matter, and
+not redesigned here. One direction for the architect: the trim learns from the ball's offset converted to
+degrees (ball per degree goes with the dynamic pressure: 0.0082, 0.022, 0.039 measured at 150, 200, 250 km/h),
+inside D10-7's level, still gate. In flight now: a take at rest measures the trim and that stands; a take with
+the ball out keeps the function alone (0.6 deg at most off on the holds it was fitted to).
+
+### Couplings (not guarded)
+
+- `climb_sane_max_mps` must stay at or above `routine_climb_rate_mps` (the code takes the larger).
+- `perf_slow_accel_mps2` at or above `speed_accel_cap_mps2` (the code takes the larger); raising the latter in
+  flight moves the pace's lower end with it.
+- `k_slip_pedal` x `beta_max_deg` (0.24 /s at 0.012) must stay well inside `pedal_rate_max` 0.8 /s.
+- `beta_rest_c_still` against `tau_c_s` 0.25 s: a collective moving at r /s sits r x 0.25 behind its lagged
+  value, so 0.01 is 0.04 /s.
+- `rho_d_table` at 0.45 is inside `expect_share` 0.5 only for `rho_d_scale` under 1.11.
+
+### Constants (behaviour-affecting, outside body-layer: no loader)
+
+`one_law.ground_perf` 1, `climb_sane_max_mps` 25 m/s, `perf_slow_accel_mps2` 1.5 m/s^2, `ground_slow_time_s`
+10 s, `slip_pedals` 1, `k_slip_pedal` 0.012 /s per deg, `k_slip_pedal_p` 0.015 per deg, `beta_rest_vs_mps`
+1.0 m/s, `beta_rest_c_still` 0.01, `rho_d_table` (0.45 from 150 to 250 km/h), `rho_d_table_ball` (the old
+table); each with range and source in the profile comment. Each would want the X-T26 mechanism.
+
+### Pruned
+
+None removed. Comments rewritten next to the changed code (8 blocks in `flight_law_one.lua`: the module header's
+pedal sentence, `step_steered`, `step_references`, `slack_targets`, `beta_at_rest`, `expected_pedal`,
+`step_pedal_pre`, `trace_fields`); the profile's `rho_d_table` comment, its history moved to `rho_d_table_ball`.
+
+### Notable Discoveries
+
+- The finding above (the trim).
+- U95's ceiling binds: the plan's `w_g` takes each point 2 s early with a 1 s floor, so a 20 m rise 200 m ahead at
+  250 km/h asks 20 m/s; the bound is then the ceiling, the plan climbs harder and the aircraft arrives over the
+  crest higher and faster than at 12 m/s; the same lowest height on every bench row.
+- At 250 km/h the toy's nose (card 1's 0.50 of pedal per raise) disagrees with card 8's 0.43; D10-4 follows card
+  8, so on the card 1 toy the amendment is worse there (1.47 against 0.26 deg, inside the 3 deg go). Card 9 rows
+  2 and 2b read it in flight.
+- The rotor RPM go (88 %) is unmet on the toy wherever the collective reaches its stop, where the toy's rotor
+  settles at 87 %: (bg) and (bk), as amendment 9's ridges were; those ridge rows now pass because the speed comes
+  down further.
+
+### Checks
+
+aircraft-layer: `ruff format --check src tests tools` pass; `ruff check src tests tools` pass; `mypy src`
+(strict) pass (32 files); `mypy --strict tools/replay_one_law.py` pass; `luac5.1 -p` on every `dcs-export` Lua
+file and the toy pass; the globals `flight_law_one.lua` reads are stdlib only (`ipairs math pairs string table
+tostring type`). `test_flight_law_one_lua.py`: **476 passed, 20 xfailed** (424 and 13 before: nine new strict
+xfails, six on existing tests and three on new ones, and two removed). `.claude/scripts/fast-tests.sh
+aircraft-layer`: **2149 passed, 21 xfailed**. body-layer and world-model not touched. `aircraft-layer/.venv` was
+a temporary symlink to the main checkout's, never staged, removed after the last commit.
