@@ -264,3 +264,169 @@ needs changing.
 ### Review Confidence (re-review, bce7011a)
 Full read — diff read in full (one commit, three files), every `unit_group`/`ImportantLocation.kind`
 reference in the tree grepped and checked, all mission-interpreter checks run and passing.
+
+---
+
+## Review (c17e61ee..57f7d0f7)
+
+Branch `fix/briefing-give-up-timer`, diff `c17e61ee..57f7d0f7`, five commits from live testing on
+2026-12-07/08 (`74057aef`, `f46b25d8`, `855156a5`, `ba7dab37`, `57f7d0f7`). DCS World video-game
+add-on; nothing here controls real hardware. The tip was checked out in the feature worktree
+(`/Users/sg/Code/DCS-petrobrain-briefing-timer`), so this pass was verified against an isolated
+`git archive 57f7d0f7` snapshot (venvs symlinked in, removed afterward, nothing committed).
+
+**`74057aef` — legend colour in plain words.** `colour_name` maps a `"0xRRGGBBAA"` string to the
+nearest of 15 basic colour names by RGB Euclidean distance, opacity ignored, with `0,0,0`
+("black") mapped to "grey" per the user's own reasoning (a drawing's fill is always see-through on
+the F10 map). Falls back to the raw string on anything that doesn't parse as 8 hex chars or fails
+`int(..., 16)`. New test covers every real colour from the cited Syria mission plus a
+non-hex-string input. Correct and well-scoped.
+
+**`f46b25d8` — MGRS.** `world-model/src/coordinates/mgrs.py`'s `wgs84_to_mgrs` is checked against
+independent references, not against itself — the checklist's own bar for a coordinate transform:
+- `test_equator_prime_meridian_reference` and `test_washington_reference` pin exact strings against
+  published MGRS values (equator/prime-meridian textbook case; the White House's known
+  `18S UJ 23394 07395`), which exercises the even-zone row offset and column-set selection.
+- `test_southern_hemisphere_square_letters`, `test_norway_zone_exception`,
+  `test_syria_zone_37_and_precision` (plus the `digits` truncation check) round out hemisphere,
+  zone-exception and precision coverage. All nine tests in `test_mgrs.py` pass.
+- Traced the zone-exception logic (`_utm_zone`) by hand against the standard MGRS exceptions:
+  Norway (`56°–64°N, 3°–12°E` → zone 32, correctly leaving `0°–3°E` at the default zone 31) and the
+  Svalbard/band-X widened zones (31/33/35/37 covering `0°–9°/9°–21°/21°–33°/33°–42°E`, correctly
+  omitting the regular 32/34/36). Manually verified extra points beyond the tests (band X at
+  72°N/83.9°N, equator southern-hemisphere band C, `digits=1` and `digits=5` truncation, and the
+  `digits=0`/`digits=6`/non-finite `ValueError` paths) — all consistent with the stated contract.
+  **One boundary curiosity, not a defect worth gating on:** at exactly `lat=84.0` the band letter
+  comes out `'X'` (`(84+80)//8` clamped to the last band) but the `72.0 <= lat < 84.0` zone-exception
+  guard is false at that exact value, so `84.0°N` falls through to the unmodified default zone
+  instead of the widened band-X zone that real MGRS would assign there. No DCS theatre reaches
+  anywhere near 84°N (`project_m7_direction`/`operating_altitude_envelope` memory: even the
+  highest-latitude theatre under consideration, Kola, is nowhere close), so this is immaterial in
+  practice — noting it as an optional tightening (`<=` on the upper guard, or document the
+  intentional exclusivity), not a required fix.
+- Coordinate math stays confined to `coordinates.mgrs` (world-model); mission-interpreter never
+  does its own geometry — `player_intent.main._with_mgrs` only calls the world-model HTTP seam
+  (`WorldModelClient.get_describe_position(x, z)`, same `(x, z)` order `LegendColourCandidate.anchor`
+  already uses) and reads back a plain `"mgrs"` string, degrading to `None` on an older world-model
+  build or an out-of-range position (`_mgrs_or_none` catches `ValueError`). Confirmed via
+  `test_with_mgrs_looks_up_the_area_anchor` and
+  `test_with_mgrs_leaves_candidate_without_anchor_or_old_world_model`.
+- No provenance/confidence field was added for `mgrs`, and none is needed: this is a deterministic
+  coordinate transform of a DCS-truth lat/lon, not a feature derived from mixing DCS with an
+  external GIS source — the project's provenance/confidence rule doesn't apply here.
+
+**`855156a5` — weapon names, units, one Flight line, no 8000 m wind.**
+- `_flight_line`'s value is computed once and used once, in the side/flight/task block — the
+  earlier early-append is removed, not duplicated; traced the full `render_pilot_briefing` body to
+  confirm no second print site exists.
+- Cloud base now carries `" m"`; wind direction now carries `"°"` and drops `"meteo"` — matches
+  "Numbers carry units" (project memory) and the user's own words in the commit message.
+- `Loadout.stations` (pylon table key, `num` field wins when present) and `_station`'s finite/
+  integer check (`math.isfinite`, `!= int(value)`, explicit `bool` exclusion since `bool` is an
+  `int` subclass) satisfy the "every new float parsed from outside the process checked with
+  `math.isfinite()`" rule for this new parse path. `test_loadout_station_numbers_come_from_the_
+  pylon_table_key` pins the sort order (`str(key).zfill(8)`) against mixed int keys plus a `num`
+  override and a malformed non-dict pylon entry — real behaviour test, not decorative.
+- `_loadout_items` groups by resolved display name, preserving first-appearance order, and lists
+  the pylon numbers per distinct weapon — matches the commit's stated intent and the test
+  (`test_loadout_prints_weapon_names_with_pylons_and_no_8000m_wind`, read in full) exercises an
+  unknown CLSID (prints as itself), a multi-pylon weapon, and the 8000 m wind suppression together.
+- **Licensing note, worth the user's attention, not a required fix.** `miz/weapon_names.py` is
+  generated by `tools/generate_weapon_names.py` from pydcs's `weapons_data.py`/`helicopters.py`,
+  read as text and never imported (consistent with this subproject's existing, narrower LGPL-3.0
+  vendoring of pydcs's `dcs.lua` subpackage). The new generated table's own docstring and the tool's
+  module docstring both name pydcs/LGPL-3.0 as the source, but — unlike `_vendor/dcs_lua`, which
+  ships pydcs's `LICENSE.txt` verbatim "per the license's own terms for redistributing a
+  (sub-)component of the covered library" — `weapon_names.py` ships no license file alongside it.
+  Project memory records "no GPL deps" as stated policy for this public, CC BY-NC-SA 4.0 project.
+  Whether a ~200-entry CLSID→display-name data table (ultimately DCS's own game-data strings,
+  extracted via pydcs rather than copied from DCS directly) triggers the same LGPL redistribution
+  term as the vendored parser code is a licensing judgment call this role is not positioned to
+  settle — flagging it as a question for the user/DoD rather than blocking on it.
+
+**`ba7dab37`/`57f7d0f7` — radio preset numbering, from 0.** `_COCKPIT_RADIOS` maps
+`(aircraft type, mission-file radio id)` to a cockpit name; `_ZERO_BASED_RADIOS` (`{"R-863",
+"R-828"}`) decides the `-1` shift, generalized cleanly from the single-radio `ba7dab37` version to
+the two-radio, two-aircraft `57f7d0f7` version (the commit replaces the narrower
+`_RADIO_COCKPIT_NUMBERING` dict with the split table + frozenset, and the test was widened in the
+same commit from a Mi-8MT check to an unmapped-aircraft ("UH-1H") check that confirms the file's own
+numbering survives untouched when the aircraft/radio pair isn't known). `_shifted` falls back to
+the raw channel string on a non-integer channel key rather than raising. `BriefingFacts.
+ownship_unit_type` is plumbed through from the already-resolved ownship group (no new world-model
+or `.miz` read).
+
+**Frozen-dataclass fields with defaults vs. stored readings — no `SCHEMA_VERSION` bump needed, and
+this is not an oversight.** Traced `service/store.py` end to end: `ReadingStore` never reconstructs
+`BriefingFacts`/`Loadout` (or any `MissionUnderstanding` field) from stored JSON — "Loads return
+plain JSON-shaped dicts, never reconstructed dataclasses" is the module's own stated contract, and
+`service/briefing_text.py`'s module docstring independently confirms the same reasoning for why it
+operates on `Mapping[str, Any]` rather than the dataclasses themselves. Every new field this diff
+added (`Loadout.stations`, `BriefingFacts.ownship_unit_type`) is read back with `.get()` and a safe
+default at every consumption site (`stations_raw = loadout.get("stations")` falls back to `()`;
+`unit_type = facts.get("ownship_unit_type")` falls back to `None`, which in turn makes
+`_COCKPIT_RADIOS.get((unit_type or "", ...))` miss and fall back to the pre-fix "Radio `<id>`"
+behaviour). A pre-upgrade stored reading replayed through `_print_saved_reading` therefore degrades
+gracefully (no stations printed, generic radio names, no crash) rather than erroring or printing
+something wrong-looking — the same "older build degrades to less information" pattern this diff
+already uses deliberately for an old world-model's missing `mgrs` field. `SCHEMA_VERSION` exists to
+gate `MissionUnderstanding`'s own shape assumptions where they're load-bearing elsewhere (Stage 1's
+`store.py` docstring); it is not the mechanism protecting field-level dict access, so leaving it at
+2 here is correct, not a gap.
+
+**Docs checked for staleness** (`mission-interpreter/CLAUDE.md`, `world-model/CLAUDE.md`,
+`docs/concept/MISSION_INTERPRETER.md`): none assert anything this diff changed (no stale claim
+about "no CLSID → weapon-name lookup", "meteo" wording, or un-cockpit-numbered radios found outside
+`docs/acceptance/2026-12-07-mi7-briefing-reading-card.md`, which is a dated acceptance record and is
+correctly left alone — supersession is marked by this review entry, not retroactive edits to a
+dated note). `world-model/CLAUDE.md` does not yet mention `coordinates/mgrs.py` by name alongside
+its other coordinate-subsystem notes; optional, not required, since the module's own docstring and
+`docs/concept/WORLD_MODEL_BUILDER.md`'s "Validation" control-point rule already cover it.
+
+**Scope.** Five commits, each addressing one piece of the cited live-testing feedback, each with
+its own test(s) in the same commit. No vocabulary/STT change, no new behaviour-affecting constant
+needing the `tuning.py` mechanism (none of these constants live in body-layer, where that mechanism
+exists), no write to the DCS install, nothing staged under `world-model/data/`.
+
+**Checks run** (venvs symlinked from the main checkout into the isolated `git archive 57f7d0f7`
+snapshot, removed afterward — never committed):
+- `mission-interpreter`: `.venv/bin/ruff format --check .` → 93 files already formatted;
+  `ruff check .` → all checks passed; `.venv/bin/mypy src` → clean, 43 source files;
+  `pytest --collect-only -q` → 231 collected (smoke); targeted
+  (`test_player_intent_questions.py`/`test_schema_briefing_facts.py`/`test_service_briefing_text.py`)
+  → 39 passed; full suite `-m "not slow"` → 227 passed, 4 skipped.
+- `world-model`: targeted file checks (`src/coordinates/mgrs.py`, `src/query/describe.py`,
+  `tests/test_mgrs.py`) clean under `ruff check`/`ruff format --check`; `.venv/bin/mypy src` → clean,
+  74 source files; full suite `-m "not slow"` → 608 passed, 3 skipped. (Whole-tree `ruff check`/
+  `ruff format --check` surfaced 23 pre-existing findings, all in `tools/` scripts untouched by this
+  diff — e.g. `validate_m7_stage3.py`, `validate_osm_landcover.py` — confirmed out of scope rather
+  than silently ignored.)
+
+### Required Fixes (c17e61ee..57f7d0f7)
+None.
+
+### Optional Refinements (c17e61ee..57f7d0f7)
+- Confirm with the user/DoD whether `miz/weapon_names.py` (pydcs-derived, LGPL-3.0-sourced data
+  table) needs the same license-file treatment `_vendor/dcs_lua` gives its own LGPL-3.0 vendoring,
+  given this project's stated "no GPL deps" / CC BY-NC-SA 4.0 public-release posture — a licensing
+  judgment call, not a code defect (optional, but flagged for a decision before a public release).
+- `wgs84_to_mgrs`'s band-X zone-exception guard (`72.0 <= lat < 84.0`) excludes the exact upper
+  boundary `84.0`, where the band letter is already `'X'` — immaterial for any DCS theatre, worth a
+  one-line note or a `<=` fix only if this module is ever reused outside Petrobrain (optional).
+- `world-model/CLAUDE.md` could name `coordinates/mgrs.py` alongside its other coordinate-subsystem
+  bullets, for discoverability — not required, since the module's own docstring already states its
+  scope and the control-point validation rule already covers it (optional).
+
+### Verdict (c17e61ee..57f7d0f7)
+APPROVED — all five commits are correctly scoped, each real-behaviour-tested against the user's own
+live-testing words, the MGRS transform is pinned against independent references rather than itself,
+and the frozen-dataclass-with-defaults question is answered: no `SCHEMA_VERSION` bump is needed
+because stored readings are never reconstructed into these dataclasses and every new field's
+read site already defaults safely. Nothing here blocks merge.
+
+### Review Confidence (c17e61ee..57f7d0f7)
+Full read — diff read in full across all five commits, `wgs84_to_mgrs`'s zone/band logic traced by
+hand against the standard MGRS exceptions and manually probed beyond the committed tests (band X
+edges, digit truncation, out-of-range paths), the `SCHEMA_VERSION`/stored-reading question traced
+through `service/store.py` and `service/briefing_text.py` end to end rather than assumed, and every
+touched subproject's format/lint/type/test checks run against an isolated snapshot of the exact
+tip.
