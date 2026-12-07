@@ -141,6 +141,8 @@ class BriefingState:
     #: `time.monotonic()` this key entered `"lookup"`/`"running"` -- the
     #: anchor `MI_UNREACHABLE_GIVE_UP_S` is measured from. Reset to the
     #: current call's `now_wall` on every phase entry into either state,
+    #: and again on every MI status answer for this key while `"running"`
+    #: (so the bound measures MI silence, not run length -- 2026-12-07),
     #: `None` otherwise (nothing to time out from `"route_only"`/`"ready"`/
     #: `"failed"`/`"idle"`).
     resolving_since_wall: float | None = None
