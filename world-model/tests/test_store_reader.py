@@ -14,6 +14,7 @@ import pytest
 from geometry import distance_point_point, distance_point_polyline, point_in_polygon
 from store.models import ElevationGrid, StoredFeature, SurfaceGrid
 from store.reader import (
+    _RESIDENT_CACHE_MAX_FEATURES,
     containing_polygons,
     grid_provenance,
     load_full_grid,
@@ -197,6 +198,118 @@ def test_nearest_feature_filters_by_provenance_geometry(tmp_path: Path) -> None:
         assert osm_match[0].name == "OSM Road"
     finally:
         conn.close()
+
+
+# --- resident cache for rare kinds (WM-M11 Stage 3) --------------------
+
+
+def test_nearest_feature_resident_cache_agrees_with_sql_path(tmp_path: Path) -> None:
+    # Same spirit as the R*Tree-vs-brute-force agreement test above: an
+    # optimization must answer identically to the path it is replacing,
+    # not just plausibly.
+    rng = random.Random(99)
+    features = [
+        _point_feature(
+            i, rng.uniform(-5000, 5000), rng.uniform(-5000, 5000), kind="ridge"
+        )
+        for i in range(50)
+    ]
+    conn = _build_synthetic_store(tmp_path, features)
+    try:
+        for i in range(30):
+            query = (rng.uniform(-6000, 6000), rng.uniform(-6000, 6000))
+            sql_path = nearest_feature(conn, ["ridge"], query[0], query[1])
+            cached_path = nearest_feature(
+                conn, ["ridge"], query[0], query[1], use_resident_cache=True
+            )
+
+            assert sql_path is not None and cached_path is not None
+            sql_feature, sql_distance = sql_path
+            cached_feature, cached_distance = cached_path
+            assert sql_feature.id == cached_feature.id
+            assert abs(sql_distance - cached_distance) < 1e-6
+    finally:
+        conn.close()
+
+
+def test_nearest_feature_resident_cache_gate_falls_back_above_threshold(
+    tmp_path: Path,
+) -> None:
+    # A real threshold crossing, not a mocked one: insert one more feature
+    # than `_RESIDENT_CACHE_MAX_FEATURES` and confirm the gate's fallback
+    # path is exercised for real -- results must still be correct, exactly
+    # as if `use_resident_cache` had never been passed.
+    rng = random.Random(123)
+    n_features = _RESIDENT_CACHE_MAX_FEATURES + 1
+    features = [
+        _point_feature(
+            i, rng.uniform(-5000, 5000), rng.uniform(-5000, 5000), kind="over_threshold"
+        )
+        for i in range(n_features)
+    ]
+    conn = _build_synthetic_store(tmp_path, features)
+    try:
+        query = (0.0, 0.0)
+        cached_path = nearest_feature(
+            conn, ["over_threshold"], query[0], query[1], use_resident_cache=True
+        )
+        brute = _brute_force_nearest(query, features)
+
+        assert cached_path is not None
+        cached_feature, cached_distance = cached_path
+        brute_feature, brute_distance = brute
+        assert cached_feature.name == brute_feature.name
+        assert abs(cached_distance - brute_distance) < 1e-6
+    finally:
+        conn.close()
+
+
+def test_nearest_feature_resident_cache_invalidates_on_rebuilt_file(
+    tmp_path: Path,
+) -> None:
+    # The exact property the mtime/size cache key exists to guarantee:
+    # rebuilding a *different* feature set at the *same* path must not
+    # silently serve the first build's stale cached features.
+    db_path = tmp_path / "rebuilt.sqlite"
+
+    first_conn = open_for_build(db_path)
+    insert_features(first_conn, [_point_feature(0, 0.0, 0.0, kind="rebuild_test")])
+    match = nearest_feature(
+        first_conn, ["rebuild_test"], 0.0, 0.0, use_resident_cache=True
+    )
+    assert match is not None
+    assert match[0].name == "point-0"
+    first_conn.close()
+
+    second_conn = open_for_build(db_path)
+    insert_features(
+        second_conn, [_point_feature(1, 9000.0, 9000.0, kind="rebuild_test")]
+    )
+    try:
+        match = nearest_feature(
+            second_conn,
+            ["rebuild_test"],
+            9000.0,
+            9000.0,
+            use_resident_cache=True,
+        )
+        assert match is not None
+        assert match[0].name == "point-1"
+        assert match[1] == 0.0
+
+        # The old point is gone from the rebuilt store -- a stale cache
+        # hit would still find something near the origin.
+        stale_check = nearest_feature(
+            second_conn,
+            ["rebuild_test"],
+            0.0,
+            0.0,
+            max_radius_m=500.0,
+            use_resident_cache=True,
+        )
+        assert stale_check is None
+    finally:
+        second_conn.close()
 
 
 def test_containing_polygons_finds_point_inside_and_not_outside(tmp_path: Path) -> None:

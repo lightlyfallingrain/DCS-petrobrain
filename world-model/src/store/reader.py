@@ -15,6 +15,7 @@ agreement test, which is what keeps this claim honest).
 import json
 import sqlite3
 from dataclasses import dataclass
+from pathlib import Path
 
 from geometry import (
     Point,
@@ -27,6 +28,13 @@ from geometry import (
 from .models import ElevationGrid, Region, StoredFeature
 
 _EXPANDING_RADII_M = (500.0, 2000.0, 8000.0, 30000.0)
+
+#: WM-M11 Stage 3's resident-cache gate (`_resident_features`, below): the
+#: count threshold under which holding a `kinds` combination fully resident
+#: beats the expanding-radius `features_in_bbox` path -- matches the
+#: 2026-10-05 performance review's own "a couple thousand" framing. A
+#: larger combination falls through to the ordinary path unchanged.
+_RESIDENT_CACHE_MAX_FEATURES = 2000
 
 
 def load_region(conn: sqlite3.Connection, name: str) -> Region | None:
@@ -361,6 +369,112 @@ def closest_point_on_feature(x: float, z: float, feature: StoredFeature) -> Poin
     raise ValueError(f"Unknown geom_type {feature.geom_type!r}")
 
 
+#: WM-M11 Stage 3 resident-cache store, keyed by `(absolute_db_path,
+#: mtime_ns, size_bytes, sorted(kinds))`, never by connection identity --
+#: `sqlite3.Connection` supports neither arbitrary attribute assignment nor
+#: `weakref` (verified directly: `conn.foo = 1` raises `AttributeError`,
+#: `weakref.ref(conn)` raises `TypeError`), and a plain `dict` keyed by
+#: `id(conn)` would be unsafe, since a closed connection's id can be
+#: reassigned to an unrelated new connection. A store file's mtime/size
+#: changing is exactly the "this is a different store now" signal, because
+#: a store is always rebuilt whole, never patched in place
+#: (`writer.open_for_build`'s own contract) -- this is what keeps a
+#: rebuilt-at-the-same-path store (e.g. several pytest fixtures sharing one
+#: `tmp_path` filename across a session) from serving another store's stale
+#: cached features. A value of `None` records "this `kinds` combination
+#: exceeds `_RESIDENT_CACHE_MAX_FEATURES` in this store" so a repeat call
+#: with the same key skips `count_features` too, not just the feature load.
+_ResidentCacheKey = tuple[str, int, int, tuple[str, ...]]
+_resident_cache: dict[_ResidentCacheKey, list[StoredFeature] | None] = {}
+
+
+def _resident_cache_db_path(conn: sqlite3.Connection) -> str | None:
+    """The absolute path of `conn`'s `main` database, or `None` for an
+    in-memory connection (`PRAGMA database_list`'s `main` row's `file`
+    column is `''` for `:memory:`) -- treated as "no cache available",
+    never an error, since there is nothing on disk whose mtime/size could
+    key a cache entry."""
+    for _seq, name, file in conn.execute("PRAGMA database_list"):
+        if name == "main":
+            return str(file) if file else None
+    return None
+
+
+def _resident_cache_key(
+    conn: sqlite3.Connection, kinds: tuple[str, ...]
+) -> _ResidentCacheKey | None:
+    db_path = _resident_cache_db_path(conn)
+    if db_path is None:
+        return None
+    try:
+        stat = Path(db_path).stat()
+    except OSError:
+        # The path a long-lived connection was opened against can stop
+        # existing on disk after the fact (the connection itself stays
+        # perfectly usable -- `api/server.py`'s cached-connection-survives-
+        # a-deleted-file contract, `test_api_multi_theatre.py::
+        # test_connection_is_cached_not_reopened_per_request`). No stat
+        # means no mtime/size to key a cache entry on, so this is "no
+        # cache available", the same as an in-memory connection -- never
+        # an error that should take the caller down with it.
+        return None
+    return (db_path, stat.st_mtime_ns, stat.st_size, tuple(sorted(kinds)))
+
+
+def _resident_features(
+    conn: sqlite3.Connection, kinds: list[str]
+) -> list[StoredFeature] | None:
+    """Return every feature of one of `kinds`, held resident and reused
+    across calls that share the same cache key, or `None` if the cache
+    gate declines -- an in-memory connection (no stat-able file to key on),
+    or `kinds`' combined count in this store exceeding
+    `_RESIDENT_CACHE_MAX_FEATURES`. Callers must fall back to the ordinary
+    `features_in_bbox`/expanding-radius path in that case; see
+    `nearest_feature`'s `use_resident_cache` parameter, the sole caller."""
+    key = _resident_cache_key(conn, tuple(kinds))
+    if key is None:
+        return None
+    if key in _resident_cache:
+        return _resident_cache[key]
+    if count_features(conn, kinds) > _RESIDENT_CACHE_MAX_FEATURES:
+        _resident_cache[key] = None
+        return None
+    features = all_features(conn, kinds)
+    _resident_cache[key] = features
+    return features
+
+
+def _nearest_in_feature_set(
+    features: list[StoredFeature],
+    x: float,
+    z: float,
+    max_radius_m: float,
+    provenance_geometry: str | None,
+) -> tuple[StoredFeature, float] | None:
+    """A plain linear scan over `features` for the true minimum distance
+    within `max_radius_m` -- the resident-cache path's counterpart to
+    `nearest_feature`'s expanding-radius loop, simpler because holding
+    every candidate resident removes the reason to step through radii at
+    all (there is nothing left to prune)."""
+    best: StoredFeature | None = None
+    best_distance: float | None = None
+    for feature in features:
+        if (
+            provenance_geometry is not None
+            and feature.provenance.get("geometry") != provenance_geometry
+        ):
+            continue
+        distance = _distance_to_feature(x, z, feature)
+        if distance <= max_radius_m and (
+            best_distance is None or distance < best_distance
+        ):
+            best, best_distance = feature, distance
+    if best is None:
+        return None
+    assert best_distance is not None
+    return best, best_distance
+
+
 def nearest_feature(
     conn: sqlite3.Connection,
     kinds: list[str] | None,
@@ -368,6 +482,7 @@ def nearest_feature(
     z: float,
     max_radius_m: float = 30000.0,
     provenance_geometry: str | None = None,
+    use_resident_cache: bool = False,
 ) -> tuple[StoredFeature, float] | None:
     """Find the nearest feature of one of `kinds` to `(x, z)`, searching an
     expanding radius (500 m, 2 km, 8 km, 30 km, capped at `max_radius_m`)
@@ -379,7 +494,24 @@ def nearest_feature(
     `provenance["geometry"]` equals it -- e.g. `query/describe.py` uses this
     to answer `nearest_road` restricted to DCS-only candidates, since
     `kind == "road"` features can in principle carry other provenance values.
-    """
+
+    `use_resident_cache`, if `True` and `kinds` is given, tries holding
+    `kinds` fully resident (`_resident_features`) and answering with a
+    plain linear scan instead of the expanding-radius/R*Tree path -- a 101x
+    win for rare kinds like `ridge`/`valley`/`airfield`/`runway` (86
+    features theatre-wide in `syria-full`, whose radius search otherwise
+    exhausts all four radii proving a negative). Falls through to the
+    ordinary path unchanged when the cache gate declines (no stat-able
+    file, or `kinds`' count exceeds `_RESIDENT_CACHE_MAX_FEATURES` in this
+    store) -- see `plans/wm-m11-stage3/plan.md`'s "Design: resident cache
+    for rare kinds"."""
+    if use_resident_cache and kinds is not None:
+        resident = _resident_features(conn, kinds)
+        if resident is not None:
+            return _nearest_in_feature_set(
+                resident, x, z, max_radius_m, provenance_geometry
+            )
+
     radii = [r for r in _EXPANDING_RADII_M if r <= max_radius_m]
     if not radii or radii[-1] < max_radius_m:
         radii.append(max_radius_m)
