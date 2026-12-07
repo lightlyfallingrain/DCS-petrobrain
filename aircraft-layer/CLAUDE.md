@@ -127,6 +127,11 @@ This is a **live-process/networked service, not an offline batch pipeline** — 
   `ground_slow_time_s`, `slip_pedals`, `k_slip_pedal`, `k_slip_pedal_p`. The toy takes `ball_c` (the ball
   centring at a sideslip that moves with the collective) and `T.CARD8B_ROW10` (card 8b's recorded ground); the
   replay tool prints the performance ends' use.
+  **Amendment 10a** (plan 1.20 (8), D10-8): with `slip_pedals` on, the trim learns from the ball's offset in degrees
+  (`ball_per_deg`: `ball_per_deg_k` x V², the ball centring at `sideslip − (ball − ball_centre) / g`), at most
+  `beta_rest_rate_deg_s`, only while the ball's reading changed within `beta_rest_ball_live_s` (state `ball_seen`,
+  `ball_age`), through the same level-flight gate; `ball_per_deg_k` 0 is amendment 10's learner, digest-pinned.
+  Trace `ol_ball_deg`; no new in-flight key; export `2026-12-07d`.
 
 ## Commands
 

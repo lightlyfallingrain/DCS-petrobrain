@@ -305,7 +305,13 @@ creating/deleting the flag file.
 -- `flight_profile.lua` (`one_law` values, the two switches `ground_perf` and
 -- `slip_pedals`) and `debug_api.lua` (six more `one_law__NAME` keys). No wire
 -- field changes; same reason.
-local EXPORT_SCRIPT_VERSION = "2026-12-07c"
+--
+-- `"2026-12-07d"` (BL-B154 amendment 10a, plan 1.20 (8)): `flight_law_one.lua`
+-- (the trim learns from the ball's offset in degrees, one trace field,
+-- `ol_ball_deg` the one the card confirms the export by) and
+-- `flight_profile.lua` (three `one_law` values). No new in-flight key, no wire
+-- field changes; same reason.
+local EXPORT_SCRIPT_VERSION = "2026-12-07d"
 
 local MOD_DIR = lfs.writedir() .. "Scripts\\Petrobrain\\"
 
