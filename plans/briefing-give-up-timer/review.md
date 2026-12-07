@@ -204,3 +204,63 @@ dead, conceptually-wrong branch that must come out before this merges.
 Full read — diff read in full, every `name_matches` call site grepped and traced (not just the
 changed files), checks run against an isolated snapshot before the ff-only merge and reconfirmed
 after.
+
+---
+
+## Re-review (bce7011a)
+
+Branch `fix/briefing-give-up-timer`, diff `74bdb5b1..bce7011a` (one commit,
+`bce7011a "MI: unit groups are never important locations (review fix)"`). DCS World video-game
+add-on; nothing here controls real hardware. Base was a strict ancestor of this tip on a clean
+worktree tree, so the tip was merged `--ff-only` into this review worktree (no snapshot needed);
+checks below ran against that merged tree.
+
+**The one required fix from the prior pass is closed, fully, not partially.**
+
+- `schema/build.py::_build_important_locations` — the `unit_group` loop over `_all_groups(enriched)`
+  is removed entirely; only the trigger-zone loop remains. `_all_groups` itself is not dead — it is
+  still called at line 133 for route/ownship resolution, so this is not a case of removing a branch
+  and leaving an unused helper behind.
+- `schema/understanding.py::ImportantLocation` — `kind: str  # "unit_group" | "trigger_zone"`
+  narrowed to `# "trigger_zone"`; the class docstring now reads "A named `TriggerZone`... Never a
+  unit group: units are mission data, not world data (user, 2026-12-07)" — states the rule, not just
+  the mechanism, which is the right level for a boundary this is enforcing.
+- `test_schema_understanding.py::test_important_locations_only_from_named_matches_not_route_waypoints`
+  — the loosened `kind in ("unit_group", "trigger_zone")` is now `kind == "trigger_zone"`, an exact
+  assertion that would fail if the dead branch (or any future equivalent) ever produced a second
+  kind again. This is the tightened-not-loosened shape the prior review's memory note
+  (`feedback_dead_branch_after_producer_removed.md`) names as the thing to check for.
+- Grepped `unit_group` across the whole `mission-interpreter/` tree (code and docs): zero hits
+  remaining. Grepped every `ImportantLocation`/`.kind` reference outside the two changed files
+  (`runtime/compact.py`, the two `__pycache__` binaries) — none branch on the string value, so
+  nothing downstream assumed `"unit_group"` could occur.
+- The added comment above the trigger-zone loop in `build.py` carries the user's own words verbatim
+  ("A group of units can be important information, but it is never *world* data. It cannot be
+  queried from world model.") with the date — this is exactly the durable, dated quote this
+  project's comment-pruning rule asks to keep, and it is new here rather than pruned, so there is
+  nothing to check under "Checking a pruned comment block."
+
+**Scope.** The diff touches only the three files the required fix named, one commit, no unrelated
+changes. No new behaviour-affecting constant, no vocabulary change, no coordinate math, no new
+DCS-internals claim, no write to the DCS install, nothing staged under `world-model/data/`.
+
+**Checks run** (venv symlinked from the main checkout into this worktree, not committed):
+- `mission-interpreter`: `.venv/bin/ruff format --check .` → 91 files already formatted;
+  `ruff check .` → all checks passed; `.venv/bin/mypy src` → clean, 42 source files;
+  `fast-tests.sh mission-interpreter` (from repo root) → smoke collect-all passed, targeted run
+  157 passed / 3 skipped; `pytest tests/test_schema_understanding.py -v -m "not slow"` → 8 passed,
+  including the tightened assertion.
+- No `body-layer` files changed in this diff, so no `body-layer` checks were re-run for this pass
+  (they were run and passed on the prior re-review, and this diff does not touch that subproject).
+
+### Required Fixes (re-review, bce7011a)
+None.
+
+### Verdict (re-review, bce7011a)
+APPROVED — the required fix from the `1f025200` pass (remove the dead `unit_group` branch, narrow
+`kind`, tighten the test) is fully closed with no regression. Nothing else in this one-commit diff
+needs changing.
+
+### Review Confidence (re-review, bce7011a)
+Full read — diff read in full (one commit, three files), every `unit_group`/`ImportantLocation.kind`
+reference in the tree grepped and checked, all mission-interpreter checks run and passing.
