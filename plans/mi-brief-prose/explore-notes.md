@@ -103,6 +103,55 @@ flights, Navigation plan, Comms, NDBs, Weather, Take off and departure, Radio pr
 - Radio presets: *"grid is fine"*.
 - Nav plan: *"MGRS as last column"*.
 
+## Known threats (2026-12-08)
+
+DCS's briefing screen lists, for this mission:
+
+```
+MANPADS Stinger * 4
+Insurgent AKM * 13
+LUV Land Rover 109 * 1
+Scout LC with DSHK 12.7mm * 10
+Infantry M4 Georgia * 23
+SPAAA LC with ZU-23 * 1
+SPAAA ZSU-57-2 * 1
+Truck KrAZ-6322 6x6 * 3
+IFV BMP-2 * 1
+```
+
+User: *"But I do not like this list, I do not think we would know the threat so exactly, it breaks
+my no-omniscience principle"*. So the brief does not copy DCS's list: no exact types and no
+counts.
+
+### Threat line: option B (user, 2026-12-08)
+
+Three levels were shown: A = author's prose only; B = the categories that matter to a helicopter
+("Insurgent infantry with MANPADS; technicals with heavy MGs and light AAA; some armour"), built
+from Petrovich's own coarse classes (`type_prior`); C = DCS's list without counts.
+
+1. *"yes B, believable intelligence data"*.
+2. When the author's text says nothing about threats: *"B"*.
+3. Exact types for Petrovich: *"for IFF purposes yes, but belief must not know there is one."* —
+   the type set may inform identification of what he actually sees; it must never become a belief
+   that such a unit exists.
+
+### Short weapon names (user, 2026-12-08)
+
+Rule: ordnance count and designation only. Edge cases confirmed: smoke rockets keep the colour
+(*"yes, keep color"*, "20 x S-8TsM orange"); *"KMGU-2, 96 x PTAB-2.5KO" -> ok*; APU-68UM3 as
+*"1 x S-24B" -> ok*; GUV pods as "GUV-8700, 12.7 + 2 x 7.62 mm MG" / "GUV-8700, AP-30 grenade
+launcher" (*"GUV -> ok"*).
+
+### An allied flight's target (user, 2026-12-08, verbatim)
+
+> *"only if it is "known unit". Fixed targets like buildings, airfields, fixed SAM sites - yes.
+> Non-fixed targets - if HQ knows about it, using the rules we laid out, but that are not built
+> yet."*
+
+So until the fog-of-war rules exist (MI-7's deferred Stage 8), an allied flight's attack order is
+shown only when its target is fixed (static object, building, airfield, fixed SAM site); a mobile
+target (here the Su-25s' FSA infantry group) is not named — the row says "CAS" only.
+
 ## Open (asked 2026-12-07)
 
 - What makes a friendly flight relevant to the pilot — the geometry above, or something else?
