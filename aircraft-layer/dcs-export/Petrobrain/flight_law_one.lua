@@ -456,12 +456,205 @@ function M.floor_bound(a_need, profile)
     return a_need - a_free * math.max(0.0, 1.0 - a_need / a_ref)
 end
 
--- The floor in force (M3's `F_eff`) less its tolerance (V13).
-local function floor_line(state, limits, profile)
+-- ---------------------------------------------------------------------
+-- Ground ahead (1.19 (3), amendment 9). Pure functions of the present
+-- readings; none stores anything. A point is `{d, T}`: metres ahead along
+-- the direction of flight, the ground's sea-level height there.
+-- ---------------------------------------------------------------------
+
+-- The stage's switch (`one_law.ground_ahead`): 1 (or true) on; anything
+-- else is the law as built, the floor under him only.
+function M.ground_on(cfg)
+    return cfg.ground_ahead == 1 or cfg.ground_ahead == true
+end
+
+-- D9-1: `measured.terrain` (`{along the nose, ground height, right of the
+-- nose}` per point) turned onto the direction of flight, `alpha_deg` right
+-- of the nose. Returns the track's points (within `half_width` of the
+-- track, ahead, nearest first) and every point ahead; nil for anything but
+-- a table, or for a grid with any non-finite number in it (the grid is then
+-- missing for the step, never read in part).
+function M.track_points(terrain, alpha_deg, half_width)
+    if type(terrain) ~= "table" or not finite(alpha_deg) or not finite(half_width) then
+        return nil
+    end
+    local ca, sa = math.cos(alpha_deg * RAD), math.sin(alpha_deg * RAD)
+    local track, all = {}, {}
+    for _, pt in ipairs(terrain) do
+        if type(pt) ~= "table" or not (finite(pt[1]) and finite(pt[2]) and finite(pt[3])) then
+            return nil
+        end
+        local d = pt[1] * ca + pt[3] * sa
+        local s = pt[3] * ca - pt[1] * sa
+        if d > 0.0 then
+            all[#all + 1] = { d, pt[2] }
+            if math.abs(s) <= half_width then
+                track[#track + 1] = { d, pt[2] }
+            end
+        end
+    end
+    table.sort(track, function(a, b) return a[1] < b[1] end)
+    return track, all
+end
+
+-- D9-2, the ground line: the lowest ground height, `shift` s from now, from
+-- which a climb at `v_rise` m/s begun then is over every point ahead `lead`
+-- s before he gets there; never under the ground under the track at that
+-- moment (`g0` now, then the track's points, straight lines between). It is
+-- `law_terrain_w_floor`'s geometry solved for the height instead of the
+-- rate, so one function serves the rise and the fall: a hill enters it
+-- `height / v_rise` s away (or when it enters the grid), and it falls only
+-- when the ground under him falls with nothing ahead holding it up. `points`
+-- nearest first (`M.track_points`). nil for any non-finite input or a speed
+-- that is not positive: never a stand-in.
+function M.ground_line(points, g0, v, shift, v_rise, lead)
+    if not (finite(g0) and finite(v) and v > 0.0 and finite(shift) and shift >= 0.0
+        and finite(v_rise) and finite(lead))
+    then
+        return nil
+    end
+    for _, pt in ipairs(points) do
+        if not (finite(pt[1]) and finite(pt[2])) then
+            return nil
+        end
+    end
+    local here = g0
+    if shift > 0.0 then
+        local d_s = v * shift
+        local lo_d, lo_t = 0.0, g0
+        here = nil
+        for _, pt in ipairs(points) do
+            if pt[1] >= d_s then
+                here = lo_t + (pt[2] - lo_t) * (d_s - lo_d) / math.max(pt[1] - lo_d, 1e-6)
+                break
+            end
+            lo_d, lo_t = pt[1], pt[2]
+        end
+        here = here or lo_t
+    end
+    local e = here
+    for _, pt in ipairs(points) do
+        local tau = pt[1] / v - shift
+        if tau > 0.0 then
+            local over = pt[2] - v_rise * math.max(tau - lead, 0.0)
+            if over > e then
+                e = over
+            end
+        end
+    end
+    return e
+end
+
+-- D9-3, the 10 % rule on the line: the mode for this step and the frozen
+-- ground height of hold (nil in follow). Hold stays while the line is
+-- within `band` of the frozen height and no floor need bound on the last
+-- step (V17); anything else, a band of 0 or no line, is follow. The way back
+-- to hold is `M.ground_release`.
+function M.ground_mode(mode, datum, e0, band, need_bound)
+    if not (finite(e0) and finite(band) and band > 0.0) then
+        return "follow", nil
+    end
+    if mode == "hold" and finite(datum) and not need_bound and math.abs(e0 - datum) <= band then
+        return "hold", datum
+    end
+    return "follow", nil
+end
+
+-- D9-3: follow returns to hold when the plan has arrived and the ground is
+-- quiet: the plan within `terrain_follow_release_frac` x the band of its
+-- goal (`e`), its rate and the line's rate under `terrain_follow_settle_mps`,
+-- and the line 1 s ahead within the release band of the line now (`de`).
+function M.ground_release(e, plan_v, goal_rate, de, band, profile)
+    if not (finite(e) and finite(plan_v) and finite(goal_rate) and finite(de) and finite(band)) then
+        return false
+    end
+    local rel = clamp(profile.terrain_follow_release_frac, 0.0, 1.0) * band
+    local settle = profile.terrain_follow_settle_mps
+    return math.abs(e) <= rel and math.abs(plan_v) <= settle and math.abs(goal_rate) <= settle
+        and math.abs(de) <= rel
+end
+
+-- D9-5, the floor's need ahead, m/s^2: the upward acceleration which, held
+-- from now, puts him `clearance` m over each point ahead (the floor line)
+-- when he gets there, each point's time taken `lag` s early. Zero while his
+-- height and climb already carry him over (a need is real or it is zero),
+-- and while he climbs faster than `protective_w_cap_mps`; at most
+-- `protective_accel_cap_mps2`. It never reads the goal or the plan. nil for
+-- any non-finite input or a speed that is not positive.
+function M.need_ahead(points, asl, w, v, clearance, lag, profile)
+    if not (finite(asl) and finite(w) and finite(v) and v > 0.0 and finite(clearance) and finite(lag)) then
+        return nil
+    end
+    for _, pt in ipairs(points) do
+        if not (finite(pt[1]) and finite(pt[2])) then
+            return nil
+        end
+    end
+    if w > profile.protective_w_cap_mps then
+        return 0.0
+    end
+    local need = 0.0
+    for _, pt in ipairs(points) do
+        if pt[1] > 0.0 then
+            local tau = math.max(pt[1] / v - lag, profile.terrain_tau_min_s)
+            local a = 2.0 * (pt[2] + clearance - asl - w * tau) / (tau * tau)
+            if a > need then
+                need = a
+            end
+        end
+    end
+    return math.min(profile.protective_accel_cap_mps2, need)
+end
+
+-- D9-6, the speed the ground allows, m/s: the speed at which the plan's own
+-- climb (`routine_climb_rate_mps`) follows the steepest line from here to
+-- `clearance` m over a point ahead. `false` when no point asks (flat ground
+-- or ground below the line: no bound); nil for any non-finite input or a
+-- speed that is not positive.
+function M.speed_allowed(points, asl, v, clearance, lag, profile)
+    if not (finite(asl) and finite(v) and v > 0.0 and finite(clearance) and finite(lag)) then
+        return nil
+    end
+    local gamma = 0.0
+    for _, pt in ipairs(points) do
+        if not (finite(pt[1]) and finite(pt[2])) then
+            return nil
+        end
+        if pt[1] > 0.0 then
+            local slope = (pt[2] + clearance - asl) / math.max(pt[1] - v * lag, v * profile.terrain_tau_min_s)
+            if slope > gamma then
+                gamma = slope
+            end
+        end
+    end
+    if not (gamma > 0.0) then
+        return false
+    end
+    return profile.routine_climb_rate_mps / gamma
+end
+
+-- D9-6 as answered (U90, U91): the speed goal flown, never brought under
+-- `floor_mps` by ground and never above the goal, so a goal at or under it
+-- is not slowed. `allowed` false or nil leaves the goal as it is.
+function M.speed_for_ground(speed_goal, allowed, floor_mps)
+    if type(allowed) ~= "number" or not finite(allowed) or not finite(floor_mps) then
+        return speed_goal
+    end
+    return math.min(speed_goal, math.max(allowed, floor_mps))
+end
+
+-- The floor in force (M3's `F_eff`): the floor, or an AGL goal under it.
+local function floor_in_force(state, limits)
     local f_eff = limits.floor_agl_m
     if state.alt_goal_ref ~= "baro" and finite(state.alt_goal_m) then
         f_eff = math.min(f_eff, state.alt_goal_m)
     end
+    return f_eff
+end
+
+-- The floor in force (M3's `F_eff`) less its tolerance (V13).
+local function floor_line(state, limits, profile)
+    local f_eff = floor_in_force(state, limits)
     local dip = profile.floor_dip_tolerance_frac
     if not finite(dip) then
         dip = 0.0
@@ -530,10 +723,13 @@ local function slack_targets(nx, inp, a_need_binds, speed_goal, profile)
     then
         t.f = 0.0
     end
-    -- Height: the same two rows.
+    -- Height: the same two rows. A change in progress is read in the plan's
+    -- own frame (`plan_goal_h`, sea-level height over ground, 1.19 D9-4); how
+    -- far a held height is off reads the commanded frame.
     local goal_h = nx.height_goal_frame
     local h_meas = nx.height_meas
-    if finite(goal_h) and math.abs(goal_h - nx.ref_h.x) > 2.0 then
+    local plan_goal = nx.plan_goal_h
+    if finite(plan_goal) and math.abs(plan_goal - nx.ref_h.x) > 2.0 then
         t.u = 1.0
     elseif finite(goal_h) and finite(h_meas) and math.abs(goal_h) > 1.0 then
         t.u = 1.0 - clamp(math.abs(h_meas - goal_h) / (band * math.abs(goal_h)), 0.0, 1.0)
@@ -1225,12 +1421,65 @@ local function step_steered(nx, inp, dt, limits, profile)
     return wrap360(inp.psi + nx.beta_off)
 end
 
+-- The ground ahead for the step (1.19 (3)): what the references and the
+-- floor's need read. `g.on` is the switch; `g.ok` that there is a ground
+-- line: the sea-level height, the radar height and the ground speed all
+-- finite and the speed at or over `terrain_min_speed_mps` (otherwise the
+-- plan flies the AGL frame against the radar height, as built). A grid that
+-- is absent, stale or has a non-finite point leaves only the ground under
+-- him (`g0`): plain radar-altitude following. "Ahead" is along the direction
+-- of flight: the grid, laid along the nose, is turned by the measured
+-- sideslip (D9-1; the nose itself when the sideslip is missing). Writes the
+-- trace fields; stores nothing the next step reads.
+local function step_ground(nx, inp, measured, limits, profile)
+    local cfg = profile.one_law
+    local g = { on = M.ground_on(cfg), ok = false }
+    nx.dbg_ground, nx.dbg_gline, nx.dbg_grate, nx.dbg_v_allow = nil, nil, nil, nil
+    nx.dbg_need_now, nx.dbg_need_ahead, nx.dbg_gpts = nil, nil, nil
+    if not g.on then
+        return g
+    end
+    local v = valid(measured, "v_g")
+    if inp.asl == nil or inp.h == nil or v == nil or v < profile.terrain_min_speed_mps then
+        return g
+    end
+    g.g0, g.v = inp.asl - inp.h, v
+    local alpha = 0.0
+    if inp.beta ~= nil then
+        alpha = clamp(inp.beta, -cfg.beta_max_deg, cfg.beta_max_deg)
+    end
+    local track, all = M.track_points(measured.terrain, alpha, profile.terrain_follow_half_width_m)
+    g.track, g.all = track or {}, all or {}
+    local v_rise = cfg.ground_rise_share * profile.routine_climb_rate_mps
+    local lead = profile.terrain_lead_s
+    g.ahead_s = cfg.ground_rate_ahead_s
+    g.e0 = M.ground_line(g.track, g.g0, v, 0.0, v_rise, lead)
+    g.e1 = M.ground_line(g.track, g.g0, v, g.ahead_s, v_rise, lead)
+    g.e_near = M.ground_line(g.track, g.g0, v, math.min(g.ahead_s, 1.0), v_rise, lead)
+    -- The barometric goal's bound (V2): the same line over the whole grid,
+    -- with the plan's full climb.
+    g.e_floor = M.ground_line(g.all, g.g0, v, 0.0, profile.routine_climb_rate_mps, lead)
+    -- Each point's time is taken `ground_need_lag_s` early for the
+    -- collective's pace, more by the engine factor (U70); with the engine RPM
+    -- missing, by its largest (the raise is then refused by the RPM line).
+    g.lag = cfg.ground_need_lag_s * (M.engine_factor(inp.eng, cfg) or cfg.f_max)
+    g.f_eff = floor_in_force(nx, limits)
+    g.ok = g.e0 ~= nil and g.e1 ~= nil and g.e_near ~= nil and g.e_floor ~= nil
+        and finite(g.ahead_s) and g.ahead_s > 0.0 and finite(g.lag)
+    nx.dbg_ground, nx.dbg_gline, nx.dbg_gpts = g.g0, g.e0, #g.all
+    return g
+end
+
 -- The references (1.2) and goals for the step: speed, height (in the goal's
 -- frame, re-expressed when the frame changes), heading. Each waits by
 -- slowing its own clock (D4-1) on its own value: speed, height (1.16 (4),
--- D6-2), and the steered heading. Writes `nx`; returns the speed goal flown
--- and the three `wait` factors.
-local function step_references(nx, inp, dt, limits, profile)
+-- D6-2), and the steered heading. With the ground ahead (`g`, 1.19 (3)):
+-- the speed goal flown is bounded by the speed the ground allows (D9-6),
+-- an AGL goal is flown in sea-level height toward the ground line plus the
+-- set height (D9-3, D9-4), and the height plan does not wait while its own
+-- rate points away from its goal (D9-7). Writes `nx`; returns the speed
+-- goal flown and the three `wait` factors.
+local function step_references(nx, inp, dt, limits, profile, g)
     local cfg = profile.one_law
     local g_s = schedule(inp.ias_kmh, profile)
     local pace = nx.pace
@@ -1240,6 +1489,23 @@ local function step_references(nx, inp, dt, limits, profile)
     -- Speed: the 280 cap and U66's 100 km/h bound the goal wherever it came
     -- from.
     local speed_goal = clamp(nx.speed_goal_mps * 3.6, cfg.min_take_ias_kmh, limits.max_ias_kmh) / 3.6
+    if g.ok then
+        -- D9-6 as answered: the floor's line over every point, and for an AGL
+        -- goal the set height's line over the track, the lower of the two.
+        local allowed = M.speed_allowed(g.all, inp.asl, g.v,
+            g.f_eff * (1.0 - profile.floor_relief_deadband_frac), g.lag, profile)
+        if nx.alt_goal_ref ~= "baro" and finite(nx.alt_goal_m) then
+            local set = M.speed_allowed(g.track, inp.asl, g.v,
+                nx.alt_goal_m * (1.0 - profile.terrain_follow_deadband_frac), g.lag, profile)
+            if type(set) == "number" and (type(allowed) ~= "number" or set < allowed) then
+                allowed = set
+            end
+        end
+        if type(allowed) == "number" then
+            nx.dbg_v_allow = allowed
+        end
+        speed_goal = M.speed_for_ground(speed_goal, allowed, cfg.speed_give_floor_kmh / 3.6)
+    end
     nx.speed_goal_flown_mps = speed_goal
     local prev_spd = nx.ref_spd.x
     local e_spd = speed_goal - nx.ref_spd.x
@@ -1248,16 +1514,20 @@ local function step_references(nx, inp, dt, limits, profile)
     nx.ref_spd = M.advance_reference(nx.ref_spd, e_spd, 0.0, speed_row(profile, g_s), dt, pace * wait.spd, k_end)
     nx.d_v_ref_kmh = (nx.ref_spd.x - prev_spd) * 3.6
 
-    -- Height, in the goal's frame.
+    -- Height, in the frame wanted: the goal's, except that an AGL goal with a
+    -- ground line is flown in sea-level height (D9-4), compared against the
+    -- frame wanted and never against `alt_goal_ref`.
     local offset = nil
     if inp.asl ~= nil and inp.h ~= nil then
         offset = inp.asl - inp.h
     end
-    if nx.ref_h_frame ~= nx.alt_goal_ref and offset ~= nil then
+    local ground_goal = g.ok and nx.alt_goal_ref ~= "baro" and finite(nx.alt_goal_m)
+    local frame_want = ground_goal and "baro" or nx.alt_goal_ref
+    if nx.ref_h_frame ~= frame_want and offset ~= nil then
         local ref = copy(nx.ref_h)
-        ref.x = nx.alt_goal_ref == "baro" and ref.x + offset or ref.x - offset
+        ref.x = frame_want == "baro" and ref.x + offset or ref.x - offset
         nx.ref_h = ref
-        nx.ref_h_frame = nx.alt_goal_ref
+        nx.ref_h_frame = frame_want
     end
     local h_meas = inp.h
     if nx.ref_h_frame == "baro" then
@@ -1267,16 +1537,70 @@ local function step_references(nx, inp, dt, limits, profile)
     if nx.ref_h_frame ~= nx.alt_goal_ref then
         goal_h = nx.ref_h.x
     end
+    local row = height_row(inp, limits, profile, g_s)
+    -- The plan's own goal and its rate, in the plan's frame; the commanded
+    -- goal and height (`height_goal_frame`, `height_meas`) stay what the
+    -- held-height slack and `in_band_altitude` read.
+    local plan_goal, goal_rate = goal_h, 0.0
     nx.height_goal_frame = goal_h
     nx.height_meas = h_meas
-    local e_h = (goal_h or nx.ref_h.x) - nx.ref_h.x
+    if ground_goal then
+        -- D9-3: hold over a frozen ground height while the line stays within
+        -- 10 % of the set height; follow the line otherwise.
+        local band = profile.terrain_follow_deadband_frac * nx.alt_goal_m
+        local mode, datum = M.ground_mode(nx.tf_mode, nx.ground_ref_asl, g.e0, band,
+            nx.floor_binding or nx.terrain_binding)
+        if mode == "follow" then
+            datum = g.e0
+            -- D9-4: the line's own rate, read `ground_rate_ahead_s` ahead; a
+            -- fall no further than 1 s ahead, so he does not start down
+            -- before a crest.
+            local rate = (g.e1 - g.e0) / g.ahead_s
+            if rate < 0.0 then
+                rate = math.min((g.e_near - g.e0) / math.min(g.ahead_s, 1.0), 0.0)
+            end
+            goal_rate = clamp(rate, row.v_lo, row.v_hi)
+        end
+        plan_goal = datum + nx.alt_goal_m
+        if mode == "follow" and M.ground_release(plan_goal - nx.ref_h.x, nx.ref_h.v, goal_rate,
+            g.e1 - g.e0, band, profile)
+        then
+            -- The ground height freezes where the line stands, so the goal
+            -- does not move at the change.
+            mode = "hold"
+        end
+        nx.tf_mode, nx.ground_ref_asl = mode, mode == "hold" and datum or nil
+        nx.height_goal_frame = nx.alt_goal_m
+        nx.height_meas = inp.h
+    elseif g.on then
+        nx.tf_mode, nx.ground_ref_asl = "follow", nil
+        if g.ok and nx.alt_goal_ref == "baro" and nx.ref_h_frame == "baro" and finite(goal_h) then
+            -- V2: a barometric goal is bounded below by the line over the
+            -- whole grid plus the floor.
+            plan_goal = math.max(goal_h, g.e_floor + limits.floor_agl_m)
+        end
+    end
+    nx.plan_goal_h, nx.plan_meas_h = plan_goal, h_meas
+    nx.dbg_grate = ground_goal and goal_rate or nil
+    if goal_rate ~= 0.0 then
+        -- The plan's own rate plus the ground's stay inside the row both ways.
+        row = copy(row)
+        row.v_hi = math.max(row.v_hi - math.max(goal_rate, 0.0), 0.0)
+        row.v_lo = math.min(row.v_lo - math.min(goal_rate, 0.0), 0.0)
+    end
+    local e_h = (plan_goal or nx.ref_h.x) - nx.ref_h.x
     -- On the height in the plan's own frame (D6-2): a clock on the climb
     -- rate could stop for good, the plan's rate never closing on an aircraft
     -- flying to a plan that no longer moves (1.16 (1)).
     nx.dbg_gap_h = ahead_of(nx.ref_h.x, h_meas, nx.ref_h.v, e_h, false)
     wait.h = M.wait_factor(nx.dbg_gap_h, cfg.lead_height_m, wait_from)
-    nx.ref_h = M.advance_reference(nx.ref_h, e_h, 0.0, height_row(inp, limits, profile, g_s), dt,
-        pace * wait.h, k_end)
+    -- D9-7: nor may it wait while its own rate points away from its goal: a
+    -- plan stopped while sinking, under an aircraft the floor's need holds
+    -- up, kept that sign and never ran again (1.19 (2)).
+    if g.on and nx.ref_h.v * e_h < 0.0 then
+        wait.h = 1.0
+    end
+    nx.ref_h = M.advance_reference(nx.ref_h, e_h, goal_rate, row, dt, pace * wait.h, k_end)
     nx.h_ref = nx.ref_h.x
     if nx.ref_h_frame == "baro" and offset ~= nil then
         nx.h_ref = nx.ref_h.x - offset
@@ -1323,12 +1647,13 @@ function M.speed_trail(a_plan, cfg)
     return trail_s * a_plan
 end
 
--- Wanted acceleration (1.3), the floor as an input (section 3), the
--- collective's lines (1.8, 1.11, 1.12) and sharing (1.4). Writes `nx`;
+-- Wanted acceleration (1.3), the floor as an input (section 3) and, with the
+-- ground ahead, the floor line ahead (1.19 D9-5), the collective's lines
+-- (1.8, 1.11, 1.12) and sharing (1.4). Writes `nx`;
 -- returns the wanted accelerations and the wanted heading rate, which is
 -- closed on the steered heading (1.14 (3)). Each reference's own rate of
 -- change is asked only as fast as its clock runs (`wait`, D4-1).
-local function step_wanted(nx, inp, dt, speed_goal, wait, limits, profile)
+local function step_wanted(nx, inp, dt, speed_goal, wait, limits, profile, g)
     local cfg = profile.one_law
     local v = inp.ias or 0.0
     local a_plan = nx.ref_spd.v * wait.spd
@@ -1338,8 +1663,8 @@ local function step_wanted(nx, inp, dt, speed_goal, wait, limits, profile)
     if inp.w ~= nil then
         a_u = a_u + profile.k_vs_error * (nx.ref_h.v - inp.w)
     end
-    if finite(nx.height_meas) then
-        a_u = a_u + profile.k_alt_error * (nx.ref_h.x - nx.height_meas)
+    if finite(nx.plan_meas_h) then
+        a_u = a_u + profile.k_alt_error * (nx.ref_h.x - nx.plan_meas_h)
     end
     a_u = clamp(a_u, -profile.a_u_d_down_max_g * GRAVITY, profile.a_u_d_up_max_g * GRAVITY)
     local psi_dot_star = nx.ref_hdg.v * wait.hdg
@@ -1349,9 +1674,22 @@ local function step_wanted(nx, inp, dt, speed_goal, wait, limits, profile)
     local a_r = (inp.v_t or v) * psi_dot_star * RAD
 
     local a_need = M.floor_need(inp.h, inp.w, floor_line(nx, limits, profile), profile)
+    local need_now, need_ahead = a_need, 0.0
+    if g.ok then
+        -- D9-5: the need from the floor line ahead beside the need from the
+        -- present sink; the larger, at most the protective cap, enters where
+        -- the floor's need always has. Routine and protective never share a
+        -- formula: this reads the whole grid and his real height only.
+        nx.dbg_need_now = a_need
+        need_ahead = M.need_ahead(g.all, inp.asl, inp.w, g.v,
+            g.f_eff * (1.0 - profile.floor_relief_deadband_frac), g.lag, profile) or 0.0
+        nx.dbg_need_ahead = need_ahead
+        a_need = math.min(profile.protective_accel_cap_mps2, math.max(a_need, need_ahead))
+    end
     local a_lo = M.floor_bound(a_need, profile)
     local a_need_binds = a_lo > a_u
-    nx.floor_binding = a_need_binds
+    nx.terrain_binding = a_need_binds and need_ahead > need_now
+    nx.floor_binding = a_need_binds and not nx.terrain_binding
     nx.dbg_a_need = a_need
     if a_need_binds then
         a_u = a_lo
@@ -1505,8 +1843,9 @@ function M.update(state, dt, measured, limits, profile)
 
     inp.psi_s = step_steered(nx, inp, dt_eff, limits, profile)
     nx.dbg_psi_s = inp.psi_s
-    local speed_goal, wait = step_references(nx, inp, dt_eff, limits, profile)
-    local a_f, a_r, a_u, psi_dot_star = step_wanted(nx, inp, dt_eff, speed_goal, wait, limits, profile)
+    local g = step_ground(nx, inp, measured, limits, profile)
+    local speed_goal, wait = step_references(nx, inp, dt_eff, limits, profile, g)
+    local a_f, a_r, a_u, psi_dot_star = step_wanted(nx, inp, dt_eff, speed_goal, wait, limits, profile, g)
     local n_hat = M.load_for_cells(inp.load, cfg)
     local theta_star, phi_star = M.direction(a_f, a_r, inp, n_hat or 1.0, bank_limit_deg(nx, limits, profile), cfg)
     local phi_lead = M.bank_lead(nx.ref_hdg.a, wait.hdg, nx.turn_share, inp.phi, inp.v_t, cfg)

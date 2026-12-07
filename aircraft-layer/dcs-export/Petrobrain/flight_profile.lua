@@ -1539,6 +1539,35 @@ M.PROFILES["Mi-24P"] = {
         handback_vrs_sink_mps = 6.0,
         handback_yaw_rate_deg_s = 40.0,
         handback_yaw_rate_s = 2.0,
+
+        -- Ground ahead and radar-altitude following as inputs (plan 1.19,
+        -- amendment 9). The switch: 1 on, 0 the law as built (the floor
+        -- under him only, bit for bit; the plan clock of 1.16 as it was).
+        ground_ahead = 1,
+        -- The ground line's climb (D9-2), as a share of
+        -- `routine_climb_rate_mps`: a hill enters the line its height / (this
+        -- x 8 m/s) seconds away. First cut 0.5 (4 m/s, unhurried); 1.0 is the
+        -- latest climb the plan can fly. Range 0.25 to 1.0.
+        ground_rise_share = 0.5,
+        -- How far ahead the line's own rate is read for the plan (D9-4), s; a
+        -- fall is never read more than 1 s ahead. Bench, the 30 m rise at
+        -- "altitude 100": 91 m lowest at 0.5 s, 1 s and 2 s, 89 m at 4 s,
+        -- 84 m with the rate not read at all. First cut. Range 0.5 to 4 s.
+        ground_rate_ahead_s = 1.0,
+        -- Each point's time is taken this much early for the floor's need
+        -- ahead and the speed the ground allows (D9-5, D9-6), s, times the
+        -- engine factor: half the 1.25 s a raise of 0.5 takes at 0.4 /s, the
+        -- mean lateness of the lift. First cut. Range 0 to 2 s; 0 asks at the
+        -- point's own time.
+        ground_need_lag_s = 0.6,
+        -- The speed the ground may take the speed goal flown down to, km/h
+        -- (D9-6 as answered, U90 and U91; user, 2026-12-06: "I found data
+        -- that 140 km/h is max climb speed. OK to slow to that temporarily
+        -- when necessary."), for the set height and the floor alike; a goal
+        -- at or under it is never slowed for ground. The one law's own copy:
+        -- today's law keeps `speed_give_floor_kmh` 100 and its 50 km/h delta.
+        -- Range 100 to 280 km/h; 280 (`limits.max_ias_kmh`) never slows.
+        speed_give_floor_kmh = 140.0,
     },
 }
 

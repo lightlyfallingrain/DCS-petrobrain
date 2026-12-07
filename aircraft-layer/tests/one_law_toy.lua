@@ -33,7 +33,7 @@ What it is, and every choice in it (implementation-stage1.md lists them):
   collective the raise's nose-up counts from (`c_ref`) are those of the start
   unless given; the estimator is primed on the frozen start state.
 - Rotor RPM by collective, steady 96 % low to 89.3 % at 0.86 and 87 % at the
-  top (Stage 0, measured shape), reached with a 1 s lag. Engines 92 %.
+  top (Stage 0, measured shape), reached with a 1 s lag. Engines 92 % (`eng`).
 - Optional, off by default, for test (aa) only (plan 1.14, `bench/turns.lua`):
   a nose that does not sit on the speed vector. The toy's heading is the
   speed vector's; the nose is that less a sideslip which goes, with a lag
@@ -120,7 +120,8 @@ T.YAW_FIT = {
 -- c (collective at the start), s, l, d (cockpit at the start), c_ref (the
 -- collective the raise's nose-up is counted from; default `c`), growth
 -- = { rate = 1/s, at_c = collective }, true_scale, delay_s, act_tau_s,
--- stick_accel, q_deg_s, cfg (the profile's `one_law`), law_dt, lift_per_vs
+-- stick_accel, q_deg_s, cfg (the profile's `one_law`), law_dt, lift_per_vs, eng (%),
+-- ground, grid, lend (amendment 9; see the header)
 -- (m/s^2 per m/s), nose = {
 -- rest, t_beta, k_c, lag, beta_mode, drop_at } (off when nil), limits (the
 -- case's limits; default `T.LIMITS`).
@@ -161,7 +162,8 @@ function T.new(opts)
     p.rpm = interp(RPM_BY_C, c)
     p.rpm0 = p.rpm
     p.rpm_lift = opts.rpm_lift
-    p.eng = 92.0
+    -- Engines 92 % unless `eng` holds them elsewhere (amendment 2a's 78.5 %).
+    p.eng = opts.eng or 92.0
     -- Histories, newest first: written commands (transport delay), cockpit
     -- positions (effect delay), collective (the raise's nose-up, 0.3 s).
     p.written = {}
