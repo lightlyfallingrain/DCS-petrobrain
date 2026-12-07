@@ -3897,6 +3897,24 @@ his real height, and changes the bound on the wanted climb. The only place they 
 
 **D9-6 The speed the ground allows.** `M.speed_allowed(points, asl, v, clearance, cfg)`:
 
+**As answered (U90 and U91, 2026-12-06; written in 2026-12-07 by the main loop from the user's answer, in force):**
+
+```
+gamma     = max over points ahead of  (T_i + clearance − asl) / max( d_i − v × lag, v × terrain_tau_min_s )
+v_allowed = routine_climb_rate_mps / gamma          (no bound when gamma ≤ 0)
+speed goal flown = min( speed goal,
+                        max( min( v_allowed(set height less 10 %), v_allowed(floor less 10 %) ),
+                             speed_give_floor_kmh ) )          speed_give_floor_kmh = 140 km/h
+```
+
+One lower bound for both: the speed goal flown comes down no further than 140 km/h, the best-climb speed the user
+found (*"I found data that 140 km/h is max climb speed. OK to slow to that temporarily when necessary."*). A speed
+goal already at or under 140 km/h is not slowed for ground (the outer `min` returns it). There is no delta cap:
+`speed_give_max_delta_kmh` is gone. The set-height line uses the track points, the floor line all points, as
+before; with a barometric goal only the floor's line applies. The bench numbers below that name 50 km/h or 100 km/h
+are re-run with 140 km/h in the build. *Superseded 2026-12-07 (U90, U91): the formula and the two bounds that
+follow.*
+
 ```
 gamma     = max over points ahead of  (T_i + clearance − asl) / max( d_i − v × lag, v × terrain_tau_min_s )
 v_allowed = routine_climb_rate_mps / gamma          (no bound when gamma ≤ 0)
