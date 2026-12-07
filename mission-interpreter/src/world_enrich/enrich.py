@@ -27,7 +27,8 @@ not restated here):
   (`kind == 2`) -- mirroring `query.search.find_place_by_name`'s own
   established point-for-polygon convention (mean of vertices), not a
   different approximation.
-- One `find_place_by_name` call per named `Group`/`TriggerZone`, skipped
+- One `find_place_by_name` call per named `TriggerZone` (never a `Group`:
+  its name is a callsign/label, see `_enrich_group`, 2026-12-07), skipped
   (no call made) when the name is empty/whitespace-only, mirroring
   `find_place_by_name`'s own empty-string guard so an unnamed entity
   doesn't burn a call for nothing.
@@ -91,7 +92,18 @@ def _enrich_group(group: Group, client: WorldModelClient) -> EnrichedGroup:
     if group.units:
         first_unit = group.units[0]
         # `first_unit.y` is DCS's `z` axis -- see the module docstring.
-        world_ref = _world_ref_for(client, first_unit.x, first_unit.y, group.name)
+        # Position only, no `find_place_by_name` on the group's name: group
+        # names are callsigns and author labels ("Group 1", "Springfield11")
+        # that almost never name a place, and at ~0.8 s per world-model
+        # name search they cost a real mission ~5 minutes before the model
+        # step even started (measured 2026-12-07, ~350 lookups). Where the
+        # group is comes from `describe_position` (nearest settlement).
+        # Trigger zones keep the name search -- authors name those after
+        # places. User decision, 2026-12-07.
+        world_ref = WorldRef(
+            position=client.get_describe_position(first_unit.x, first_unit.y),
+            name_matches=(),
+        )
 
     route: tuple[EnrichedRoutePoint, ...] | None = None
     if group.route is not None:
