@@ -34,13 +34,13 @@ import threading
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TextIO
 
 from miz.reader import MizParseError
 from player_intent.console import PlayerIntentConsole
 from player_intent.main import DEFAULT_OLLAMA_URL, interpret
 from runtime.compile import compile_current_mission
-from service.briefing_text import render_briefing
+from service.briefing_text import answers_from_understanding, render_briefing
 from service.store import QuestionsOutcome, ReadingStore
 from synth.ollama_client import (
     OllamaModelNotPulledError,
@@ -115,8 +115,14 @@ class RunManager:
         world_model_url: str,
         ollama_model: str,
         ollama_url: str = DEFAULT_OLLAMA_URL,
+        console_output: TextIO | None = None,
     ) -> None:
         self._store = store
+        # The questions console's own stream (`sys.stdout` unless a test
+        # passes one) -- also where mission starts and reused readings are
+        # announced, so the person at this terminal sees every reading
+        # Petrovich is given (user, 2026-12-07).
+        self._out = console_output
         self._world_model_url = world_model_url
         self._ollama_model = ollama_model
         self._ollama_url = ollama_url
@@ -154,6 +160,7 @@ class RunManager:
         (the server turns this into a `400`) if no route was ever stored
         for `key` -- `PUT /missions/{key}` must precede this call."""
         if self._store.has_reading(key):
+            self._print_saved_reading(key)
             return "done"
         if not self._store.has_route(key):
             raise ValueError(
@@ -166,6 +173,43 @@ class RunManager:
             self._records[key] = _RunRecord(key=key)
         self._queue.put(key)
         return "queued"
+
+    def announce_mission_start(self, key: str) -> None:
+        """One line per `PUT /missions/{key}` -- every DCS mission start
+        body-layer hands over, reused or new, hot or cold."""
+        route = self._store.load_route(key) or {}
+        start_kind = route.get("start_kind", "unknown")
+        saved = (
+            "saved reading on file"
+            if self._store.has_reading(key)
+            else "no saved reading"
+        )
+        out = self._output()
+        out.write(
+            f"--- mission start: key {key[:12]}..., {start_kind} start, {saved} ---\n"
+        )
+        out.flush()
+
+    def _print_saved_reading(self, key: str) -> None:
+        reading = self._store.load_reading(key)
+        if reading is None:
+            return
+        meta = self._store.load_meta(key) or {}
+        out = self._output()
+        out.write(
+            render_briefing(
+                reading,
+                answers_from_understanding(self._store.load_understanding(key)),
+                title=(
+                    f"using saved reading, key {key[:12]}... "
+                    f"(questions: {meta.get('questions', 'unknown')})"
+                ),
+            )
+        )
+        out.flush()
+
+    def _output(self) -> TextIO:
+        return self._out if self._out is not None else sys.stdout
 
     def finish_without_answers(self, key: str) -> None:
         record = self._records.get(key)
@@ -195,7 +239,9 @@ class RunManager:
         miz_path = self._store.miz_path(key)
         record.state = "running"
         console = PlayerIntentConsole(
-            input_=sys.stdin, output=sys.stdout, discard_pending=_discard_typed_ahead
+            input_=sys.stdin,
+            output=self._output(),
+            discard_pending=_discard_typed_ahead,
         )
         self._print_run_header(console, key, miz_path)
 
@@ -244,8 +290,11 @@ class RunManager:
         console.output.write(
             render_briefing(
                 dataclasses.asdict(compact),
-                understanding.player_intent,
-                questions=questions,
+                [
+                    (tagged.value.question_text, tagged.value.parsed)
+                    for tagged in understanding.player_intent
+                ],
+                title=f"done: reading saved (questions: {questions})",
             )
         )
         console.output.flush()

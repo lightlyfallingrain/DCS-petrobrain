@@ -3,9 +3,7 @@ briefing printout on the MI service's console (user, 2026-12-07)."""
 
 from __future__ import annotations
 
-from schema.tags import Tagged
-from schema.understanding import PlayerAnswer
-from service.briefing_text import render_briefing
+from service.briefing_text import answers_from_understanding, render_briefing
 
 
 def test_render_briefing_shows_fields_tags_lists_and_answers() -> None:
@@ -27,25 +25,27 @@ def test_render_briefing_shows_fields_tags_lists_and_answers() -> None:
         ],
         "key_locations": [],
     }
-    answers = (
-        Tagged(
-            value=PlayerAnswer(
-                question_id="threat",
-                question_text="Is that a real threat?",
-                question_kind="bool",
-                parsed=True,
-            ),
-            epistemic_status="FACT",
-            basis=("player:console",),
-        ),
-    )
+    answers = [("Is that a real threat?", True)]
 
-    text = render_briefing(reading, answers, questions="answered")
+    text = render_briefing(reading, answers, title="done: reading saved")
 
-    assert text.startswith("=== done: reading saved (questions: answered) ===")
+    assert text.startswith("=== done: reading saved ===")
     assert "schema_version" not in text.lower().replace(" ", "_")
     assert "Theatre: Syria  [FACT]" in text
     assert "Purpose: Close air support  [INFERENCE, high]" in text
     assert "  - index=0 x=42987 y=6474  [FACT]" in text
     assert "Key locations: (none)" in text
     assert "  - Is that a real threat? -> True" in text
+
+
+def test_answers_from_understanding_reads_stored_json_and_skips_junk() -> None:
+    stored = {
+        "player_intent": [
+            {"value": {"question_text": "Real threat?", "parsed": True}},
+            "junk",
+            {"value": None},
+        ]
+    }
+
+    assert answers_from_understanding(stored) == [("Real threat?", True)]
+    assert answers_from_understanding(None) == []

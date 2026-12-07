@@ -12,19 +12,19 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from schema.tags import Tagged
-from schema.understanding import PlayerAnswer
-
 _SKIP_KEYS = frozenset({"schema_version"})
 
 
 def render_briefing(
     reading: Mapping[str, Any],
-    answers: Sequence[Tagged[PlayerAnswer]],
+    answers: Sequence[tuple[str, object]],
     *,
-    questions: str,
+    title: str,
 ) -> str:
-    lines = [f"=== done: reading saved (questions: {questions}) ==="]
+    """`answers` is `(question_text, parsed)` pairs -- from a just-finished
+    run's `PlayerAnswer`s, or read back out of a stored
+    `understanding.json` when a saved reading is reused."""
+    lines = [f"=== {title} ==="]
     for key, value in reading.items():
         if key in _SKIP_KEYS:
             continue
@@ -36,11 +36,26 @@ def render_briefing(
             lines.append(f"{label}: {_item(value)}")
     if answers:
         lines.append("Your answers:")
-        for tagged in answers:
-            answer = tagged.value
-            lines.append(f"  - {answer.question_text} -> {answer.parsed!r}")
+        for question_text, parsed in answers:
+            lines.append(f"  - {question_text} -> {parsed!r}")
     lines.append("=" * 40)
     return "\n".join(lines) + "\n"
+
+
+def answers_from_understanding(
+    understanding: Mapping[str, Any] | None,
+) -> list[tuple[str, object]]:
+    """`(question_text, parsed)` pairs out of a stored, JSON-shaped
+    `MissionUnderstanding` (`ReadingStore.load_understanding`); anything
+    malformed is skipped rather than failing the printout."""
+    if understanding is None:
+        return []
+    pairs: list[tuple[str, object]] = []
+    for tagged in understanding.get("player_intent") or ():
+        value = tagged.get("value") if isinstance(tagged, Mapping) else None
+        if isinstance(value, Mapping):
+            pairs.append((str(value.get("question_text")), value.get("parsed")))
+    return pairs
 
 
 def _item(value: Any) -> str:
