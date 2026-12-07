@@ -199,6 +199,30 @@ are left out.
 Section order now: Mission, Flight, Loadout, Threat, Allied flights, Comms, Navigation plan, NDBs,
 Weather, Take off and departure, Radio presets; briefing images (`l10n/DEFAULT`) beside it.
 
+## Relevant allied flights, and their mission label (user, 2026-12-08, verbatim)
+
+Candidate tests and answers:
+- Same departure base: *"same base may launch very different flights - no"*.
+- Route through our route's area or the SAR area: *"yes, but with limitations. I'm not interested
+  in friendly jets passing over at high alt. Friendlies low of operating in same area - yes."*
+- A shared destination: *"yes"*.
+- An order naming our flight (follow/escort us): *"yes and a flight (or ground units) that I need
+  to follow or escort"* — i.e. also the reverse: our own group's follow/escort orders name it.
+
+Mission label: *"that's DCS limitation, use editor task name"* — the Mi-8s print as "Transport",
+not an inferred "SAR".
+
+## Later: the pilot edits the brief, and edits come back as knowledge (user, 2026-12-08)
+
+> *"Later stage will be user *editing* the data and those edits coming back to Petrobrain as
+> knowledge that can be used. Take this into account when planning, though this is not yet to be
+> implemented. For example, user might - edit loadout - edit navigation plan: add, edit, delete
+> waypoints. -> automatic recalculation of nav data."*
+
+Not built now; the plan must keep it possible: the page renders from structured data (not baked
+text), nav-table numbers are computed from waypoints rather than stored, and an edited value has a
+place to live that is distinct from what was read from the file.
+
 ## Open (asked 2026-12-07)
 
 - What makes a friendly flight relevant to the pilot — the geometry above, or something else?
