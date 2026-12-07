@@ -300,8 +300,6 @@ Not applicable — no phase/mode state machine here.
 
 ### Second-order effect
 
-`[[WM-B8]]` (the LOS fixture grid, filed but intentionally not landed until Stage 3 is decided per
-the roadmap's own milestone-completion note) is unblocked by this plan's item 1 landing, since the
-roadmap explicitly gates it on Stage 3's index decision. No other milestone is narrowed or
+`[[WM-B8]]` was REJECTED 2026-10-16, so nothing is unblocked here (main-loop correction 2026-12-07). Body-layer's `belief/tools.py` also calls `find_place_by_name`, so accent-insensitive matching reaches Petrovich's place lookup too — a gain, not a contract change. No other milestone is narrowed or
 complicated: `find_place_by_name`'s external contract (`PlaceMatch` shape, HTTP response shape in
 `api/server.py`) is unchanged, so mission-interpreter's `world_model_client` needs no change.
