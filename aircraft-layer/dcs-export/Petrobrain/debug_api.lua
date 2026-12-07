@@ -354,6 +354,12 @@ local ONE_LAW_KEYS = {
     lift_ahead_s = { 0.0, 0.8 },
     accel_age_s = { 0.0, 0.4 },
     speed_trail_s = { 0.0, 2.0 },
+    -- Amendment 9 (plan 1.19 (3)): the stage's switch (1 on, 0 the law as
+    -- built) and its three values.
+    ground_ahead = { 0, 1 },
+    ground_rise_share = { 0.25, 1.0 },
+    ground_rate_ahead_s = { 0.5, 4.0 },
+    ground_need_lag_s = { 0.0, 2.0 },
 }
 
 -- The table and field a profile key names: `one_law__NAME` is

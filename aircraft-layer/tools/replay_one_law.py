@@ -29,6 +29,11 @@ JSON lines (`trace.jsonl`; rows with `"kind": "trace"` or no `kind` at all):
   long it is more than 1 deg off; per hold, the sideslip at rest's trim (`ol_beta_trim`);
 - **movements by size** (`--movements`): each control's movements in the run definition of the
   architect's `stickpace.py`, to read beside the pilot's table in plan section 1.12;
+- **the ground** (`--ground`, plan 1.19 (5), test (be)): the recorded leg (the ground under the
+  aircraft, the law's own `ol_ground` or the sea-level height less the radar height, by distance
+  flown) read 200 m to 1000 m ahead of each row and replayed through the one law's ground line,
+  its mode (the plan taken as arrived), the floor's need ahead and the speed the ground allows,
+  beside what the law's own trace carries (`ol_gline`, `ol_tf`, `ol_need_ahead`, `ol_v_allow`);
 - **the one law, one step ahead** (`--law`): `flight_law_one.update` stepped over every logged
   step at or above `min_take_ias_kmh`, in a Lua interpreter, with the estimator's added signals
   computed from the trace by `flight_signals.lua` (plan section 6, "Whole-sortie replay"). Per
@@ -39,7 +44,7 @@ JSON lines (`trace.jsonl`; rows with `"kind": "trace"` or no `kind` at all):
 Not part of the test suite's inputs: the logs are not in the repository. Standard library only,
 like the rest of `aircraft-layer`; `--law` needs `luajit` (or `lua5.1`/`lua`) on `PATH`.
 
-    python tools/replay_one_law.py TRACE [TRACE ...] [--movements] [--law]
+    python tools/replay_one_law.py TRACE [TRACE ...] [--movements] [--law] [--ground]
 """
 
 from __future__ import annotations
@@ -1445,8 +1450,196 @@ def change_report(session: Sequence[Record]) -> list[str]:
     return lines
 
 
+#: The recorded leg read ahead of each row for the ground replay (plan 1.19 (5), test (be)): the
+#: relayed grid's own rows, every 200 m to 1000 m (body-layer's `TERRAIN_STEP_M`,
+#: `TERRAIN_LOOKAHEAD_M`), on the track only.
+_GROUND_STEP_M = 200.0
+_GROUND_ROWS = 5
+
+_GROUND_DRIVER = (
+    _LUA_HEAD
+    + r"""
+local CFG = P.one_law
+local function finite(v) return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge end
+local function fmt(v) return finite(v) and string.format("%.5f", v) or "n" end
+local v_rise = CFG.ground_rise_share * P.routine_climb_rate_mps
+local mode, datum = "follow", nil
+for line in io.lines() do
+    -- An explicit index: a missing value ("n") is a hole, and `#` is not defined over one.
+    local r, n = {}, 0
+    for tok in string.gmatch(line, "%S+") do
+        n = n + 1
+        r[n] = (tok ~= "n") and tonumber(tok) or nil
+    end
+    local t, g0, asl, w, v, goal, eng = r[1], r[2], r[3], r[4], r[5], r[6], r[7]
+    local pts = {}
+    for k = 8, n - 1, 2 do
+        if r[k] ~= nil and r[k + 1] ~= nil then pts[#pts + 1] = { r[k], r[k + 1] } end
+    end
+    local e0, e1, need, allowed = nil, nil, nil, nil
+    if finite(g0) and finite(v) and v >= P.terrain_min_speed_mps then
+        e0 = L.ground_line(pts, g0, v, 0.0, v_rise, P.terrain_lead_s)
+        e1 = L.ground_line(pts, g0, v, CFG.ground_rate_ahead_s, v_rise, P.terrain_lead_s)
+        local lag = CFG.ground_need_lag_s * (L.engine_factor(eng, CFG) or CFG.f_max)
+        local f_eff = LIMITS.floor_agl_m
+        if finite(goal) then f_eff = math.min(f_eff, goal) end
+        local line_c = f_eff * (1.0 - P.floor_relief_deadband_frac)
+        need = L.need_ahead(pts, asl, w, v, line_c, lag, P)
+        allowed = L.speed_allowed(pts, asl, v, line_c, lag, P)
+        if finite(goal) then
+            local set = L.speed_allowed(pts, asl, v, goal * (1.0 - P.terrain_follow_deadband_frac), lag, P)
+            if type(set) == "number" and (type(allowed) ~= "number" or set < allowed) then allowed = set end
+        end
+    end
+    -- The mode as the line alone gives it: the plan is taken as arrived and at rest.
+    local band = finite(goal) and P.terrain_follow_deadband_frac * goal or nil
+    mode, datum = L.ground_mode(mode, datum, e0, band, false)
+    if mode == "follow" and e0 ~= nil and e1 ~= nil
+        and L.ground_release(0.0, 0.0, (e1 - e0) / CFG.ground_rate_ahead_s, e1 - e0, band, P)
+    then
+        mode, datum = "hold", e0
+    end
+    print(string.format("%.3f %s %s %s %s", t, fmt(e0), mode, fmt(need),
+        allowed == false and "none" or fmt(allowed)))
+end
+"""
+)
+
+
+@dataclass(frozen=True)
+class GroundStep:
+    t: float
+    line: float | None
+    mode: str
+    need: float | None
+    #: m/s; None with no bound or missing
+    allowed: float | None
+
+
+def _ground_under(record: Record) -> float | None:
+    """The ground's sea-level height under the aircraft: the law's own `ol_ground` (amendment
+    9), else the sea-level height less the radar height."""
+    g = num(record, "ol_ground")
+    if g is not None:
+        return g
+    asl, agl = num(record, "m_alt"), num(record, "m_agl")
+    return None if asl is None or agl is None else asl - agl
+
+
+def ground_rows(session: Sequence[Record]) -> list[str]:
+    """One input line per row for `_GROUND_DRIVER`: time, the ground under him, the sea-level
+    height, the vertical speed, the ground speed, the AGL goal, the engine RPM, then the recorded
+    ground on the track every 200 m to 1000 m ahead (the leg itself, where the aircraft later
+    was: the distance flown is the ground speed integrated), `n` past the recording's end."""
+    track: list[tuple[float, float]] = []
+    s, last_t = 0.0, None
+    dist: list[float | None] = []
+    for record in session:
+        t, v, g = num(record, "t"), num(record, "vg"), _ground_under(record)
+        if t is not None and last_t is not None and v is not None:
+            s += v * (t - last_t)
+        last_t = t if t is not None else last_t
+        dist.append(s)
+        if g is not None:
+            track.append((s, g))
+
+    def ground_at(x: float) -> float | None:
+        if not track or x > track[-1][0]:
+            return None
+        return _interp(track, x)
+
+    out = []
+    for record, here in zip(session, dist, strict=True):
+        e40, e41 = num(record, "eng40"), num(record, "eng41")
+        eng = None if e40 is None or e41 is None else min(e40, e41) * 110.0
+        w = num(record, "vec_u")
+        values: list[float | None] = [
+            num(record, "t"),
+            _ground_under(record),
+            num(record, "m_alt"),
+            w if w is not None else num(record, "v_u"),
+            num(record, "vg"),
+            num(record, "alt_goal_m") if record.get("alt_ref") != "baro" else None,
+            eng,
+        ]
+        for k in range(1, _GROUND_ROWS + 1):
+            d = k * _GROUND_STEP_M
+            values += [d, None if here is None else ground_at(here + d)]
+        out.append(" ".join("n" if v is None else repr(v) for v in values))
+    return out
+
+
+def run_ground(session: Sequence[Record]) -> list[GroundStep]:
+    """The recorded leg through the one law's ground functions (`ground_line`, `need_ahead`,
+    `speed_allowed`, `ground_mode`), row by row; raises without a Lua interpreter."""
+    rows = [r for r in session if num(r, "t") is not None]
+    out = _run_lua(_GROUND_DRIVER, [], ground_rows(rows))
+    return [
+        GroundStep(
+            t=float(tok[0]),
+            line=_opt(tok[1]),
+            mode=tok[2],
+            need=_opt(tok[3]),
+            allowed=None if tok[4] in ("none", "n") else float(tok[4]),
+        )
+        for tok in (line.split() for line in out)
+    ]
+
+
+def ground_report(session: Sequence[Record], steps: Sequence[GroundStep]) -> list[str]:
+    """The ground replay beside what was flown (plan 1.19 (5), test (be)): the line, the mode, the
+    floor's need ahead and the speed the ground allows, replayed and as the law's own trace
+    carries them (`ol_gline`, `ol_tf`, `ol_need_ahead`, `ol_v_allow`), and the lowest height above
+    ground flown."""
+    if not steps:
+        return ["ground replay: no rows"]
+    by_t = {num(r, "t"): r for r in session}
+    lines = [f"ground replay, the recorded leg read ahead: {len(steps)} rows"]
+    gaps, switches, flown_switches = [], 0, 0
+    prev_mode, prev_flown = None, None
+    for step in steps:
+        rec = by_t.get(step.t, {})
+        flown = num(rec, "ol_gline")
+        if step.line is not None and flown is not None:
+            gaps.append(abs(step.line - flown))
+        if prev_mode is not None and step.mode != prev_mode:
+            switches += 1
+        prev_mode = step.mode
+        tf = rec.get("ol_tf")
+        if isinstance(tf, str) and tf in ("hold", "follow"):
+            if prev_flown is not None and tf != prev_flown:
+                flown_switches += 1
+            prev_flown = tf
+    if gaps:
+        lines.append(
+            f"ground line against the flown one: largest {max(gaps):.2f} m,"
+            f" median {statistics.median(gaps):.2f} m"
+        )
+    lines.append(f"hold-follow switches: replayed {switches}, flown {flown_switches}")
+    needs = [s.need for s in steps if s.need is not None]
+    flown_needs = [n for r in session if (n := num(r, "ol_need_ahead")) is not None]
+    lines.append(
+        f"floor's need ahead: replayed largest {_fmt(max(needs) if needs else None, '.2f')} m/s^2,"
+        f" flown largest {_fmt(max(flown_needs) if flown_needs else None, '.2f')} m/s^2"
+    )
+    allowed = [s.allowed for s in steps if s.allowed is not None]
+    flown_allowed = [a for r in session if (a := num(r, "ol_v_allow")) is not None]
+    lines.append(
+        "speed the ground allows: replayed slowest "
+        f"{_fmt(min(allowed) * 3.6 if allowed else None, '.0f')} km/h,"
+        f" flown slowest {_fmt(min(flown_allowed) * 3.6 if flown_allowed else None, '.0f')} km/h"
+    )
+    agls = [a for r in session if (a := num(r, "m_agl")) is not None]
+    if agls:
+        lines.append(f"lowest height above ground flown: {min(agls):.1f} m")
+    return lines
+
+
 def report(
-    records: Sequence[Record], with_movements: bool, with_law: bool = False
+    records: Sequence[Record],
+    with_movements: bool,
+    with_law: bool = False,
+    with_ground: bool = False,
 ) -> list[str]:
     lines = []
     for k, session in enumerate(sessions(records), start=1):
@@ -1499,6 +1692,8 @@ def report(
                     moves = movements(series, "cmd")
                     lines.append(f"one law's {name}: {len(moves)} movements")
                     lines.extend(movement_table(moves))
+        if with_ground:
+            lines.extend(ground_report(session, run_ground(session)))
     return lines
 
 
@@ -1513,12 +1708,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="step the one law over the trace, one step ahead (needs luajit or lua)",
     )
+    parser.add_argument(
+        "--ground",
+        action="store_true",
+        help="replay the recorded leg through the one law's ground functions (needs luajit or lua)",
+    )
     args = parser.parse_args(argv)
     for path in args.traces:
         with path.open(encoding="utf-8", errors="replace") as handle:
             records = parse_trace(handle)
         print(f"# {path} ({len(records)} trace lines)")
-        for line in report(records, args.movements, args.law):
+        for line in report(records, args.movements, args.law, args.ground):
             print(line)
     return 0
 

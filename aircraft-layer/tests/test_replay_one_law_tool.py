@@ -657,3 +657,91 @@ def test_the_trim_is_read_per_hold() -> None:
         line.startswith("hold") for line in tool.rest_report(_turn_rows(0.0))
     )
     assert tool.holds(rows[:500]) == []
+
+
+def _leg_rows(*, with_ground_field: bool) -> list[tool.Record]:
+    """A recorded leg at 200 km/h (55.6 m/s), "altitude 100" held level at 200 m of sea-level
+    height over flat ground at 100 m that rises 30 m between 3000 m and 3300 m (the 30 m rise of
+    sortie 14), rows at 2 per second; the law's own ground field `ol_ground` in the trace or not
+    (the ground then from the sea-level height less the radar height)."""
+    v = 200.0 / 3.6
+    rows: list[tool.Record] = []
+    for i in range(160):
+        t = i / 2.0
+        x = v * t
+        ground = 100.0 + 30.0 * min(max((x - 3000.0) / 300.0, 0.0), 1.0)
+        row: tool.Record = {
+            "t": t,
+            "vg": v,
+            "m_alt": 200.0,
+            "m_agl": 200.0 - ground,
+            "vec_u": 0.0,
+            "alt_goal_m": 100.0,
+            "eng40": 92.0 / 110.0,
+            "eng41": 92.0 / 110.0,
+            "ol_gline": ground,
+            "ol_tf": "hold",
+        }
+        if with_ground_field:
+            row["ol_ground"] = ground
+        rows.append(row)
+    return rows
+
+
+@pytest.mark.parametrize("with_ground_field", [True, False])
+def test_be_a_recorded_leg_replays_through_the_ground_functions(
+    with_ground_field: bool,
+) -> None:
+    """(be), plan 1.19 (5): the recorded leg read ahead and replayed through the one law's own
+    ground line, mode, need ahead and speed allowed. On the 30 m rise the replayed line rises before
+    the ground under him does (the top, 3300 m, enters it 30 / 4 + 2 = 9.5 s or 528 m away, at
+    2772 m; the ground rises from 3000 m) and is the high ground once over it; the mode goes to
+    follow and back to hold; the need ahead is zero on the flat (100 m over the ground, the floor
+    line 45 m) and the speed allowed has no bound there. Past the recording's end nothing is read
+    ahead and the line is the ground under him. The same from the radar height when the trace has
+    no `ol_ground`."""
+    if tool._lua_executable() is None:
+        pytest.skip("no Lua interpreter on PATH")
+    rows = _leg_rows(with_ground_field=with_ground_field)
+    steps = tool.run_ground(rows)
+    assert len(steps) == len(rows)
+    by_t = {s.t: s for s in steps}
+    x = [200.0 / 3.6 * s.t for s in steps]
+    flat = [s for s, xi in zip(steps, x, strict=True) if xi < 2000.0]
+    assert all(s.line == pytest.approx(100.0) for s in flat)
+    assert all(s.need == 0.0 for s in flat)
+    assert all(s.allowed is None for s in flat)
+    assert all(s.mode == "hold" for s in flat)
+    before = [s for s, xi in zip(steps, x, strict=True) if 2500.0 <= xi < 3000.0]
+    assert any(s.line is not None and s.line > 100.5 for s in before)
+    over = [s for s, xi in zip(steps, x, strict=True) if 3300.0 <= xi < 7000.0]
+    assert all(s.line == pytest.approx(130.0) for s in over)
+    assert any(s.mode == "follow" for s in before)
+    assert by_t[79.5].mode == "hold"
+    assert by_t[79.5].line == pytest.approx(130.0)
+    assert all(s.allowed is None or 0.0 < s.allowed < 1e4 for s in steps)
+    report = tool.ground_report(rows, steps)
+    assert report[0].startswith("ground replay, the recorded leg read ahead:")
+    assert any(
+        line.startswith("hold-follow switches: replayed 2, flown 0") for line in report
+    )
+    assert any("lowest height above ground flown: 70.0 m" in line for line in report)
+
+
+def test_be_the_report_takes_the_ground_flag(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """(be): `--ground` adds the ground replay to the report of a text trace."""
+    if tool._lua_executable() is None:
+        pytest.skip("no Lua interpreter on PATH")
+    trace = tmp_path / "trace.log"
+    trace.write_text(
+        "\n".join(
+            " ".join(f"{k}={v}" for k, v in row.items())
+            for row in _leg_rows(with_ground_field=True)
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert tool.main([str(trace), "--ground"]) == 0
+    assert "ground replay, the recorded leg read ahead:" in capsys.readouterr().out

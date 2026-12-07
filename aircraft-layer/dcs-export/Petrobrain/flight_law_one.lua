@@ -1968,7 +1968,12 @@ end
 -- bank's lead (deg/s) (1.15 (4), D5-7); how far the height plan is in front
 -- of the aircraft (m) and the lift row's factor less 1 (1.16 (4), D6-5); the
 -- expected lag taken off the speed correction (m/s, 1.17 (3), D7-4); the
--- sideslip at rest's trim (deg, 1.18 (3), D8-4; `ol_beta_rest` is the sum).
+-- sideslip at rest's trim (deg, 1.18 (3), D8-4; `ol_beta_rest` is the sum);
+-- the ground ahead (1.19): the ground under him (m, sea level), the ground
+-- line now, the frozen ground height of hold, the line's rate the plan
+-- follows (m/s), the mode (`hold`/`follow`), the floor's need from the
+-- present sink and from the floor line ahead (m/s^2), the speed the ground
+-- allows (m/s; nil: no bound) and the number of grid points ahead.
 function M.trace_fields(state)
     local function n(v)
         return finite(v) and string.format("%.4f", v) or "nil"
@@ -1989,7 +1994,8 @@ function M.trace_fields(state)
         .. "ol_ref_hdg=%s ol_ref_hdg_v=%s ol_psi_s=%s ol_wait=%s ol_beta_rest=%s "
         .. "ol_ref_spd=%s ol_ref_h=%s ol_ref_h_v=%s ol_wait_spd=%s ol_wait_h=%s "
         .. "ol_turn_ped=%s ol_phi_lead=%s ol_gap_h=%s ol_lift_ahead=%s ol_spd_trail=%s "
-        .. "ol_beta_trim=%s",
+        .. "ol_beta_trim=%s ol_ground=%s ol_gline=%s ol_gdatum=%s ol_grate=%s ol_tf=%s "
+        .. "ol_need_now=%s ol_need_ahead=%s ol_v_allow=%s ol_gpts=%s",
         n(state.left), n(state.left_p), n(state.left_r), n(state.pace),
         tostring(state.lim_reason), n(state.up_rate),
         n(lines.left), n(lines.rpm), n(lines.stall),
@@ -2003,7 +2009,10 @@ function M.trace_fields(state)
         n(r_hdg.x), n(r_hdg.v), n(state.dbg_psi_s), n(state.dbg_wait), n(state.beta_rest),
         n(r_spd.x), n(r_h.x), n(r_h.v), n(state.dbg_wait_spd), n(state.dbg_wait_h),
         n(state.turn_ped), n(state.dbg_phi_lead), n(state.dbg_gap_h), n(state.dbg_lift_ahead),
-        n(state.dbg_spd_trail), n(state.beta_trim))
+        n(state.dbg_spd_trail), n(state.beta_trim),
+        n(state.dbg_ground), n(state.dbg_gline), n(state.ground_ref_asl), n(state.dbg_grate),
+        tostring(state.tf_mode), n(state.dbg_need_now), n(state.dbg_need_ahead), n(state.dbg_v_allow),
+        state.dbg_gpts ~= nil and tostring(state.dbg_gpts) or "nil")
 end
 
 return M

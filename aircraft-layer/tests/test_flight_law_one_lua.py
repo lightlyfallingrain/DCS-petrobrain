@@ -3969,7 +3969,9 @@ print(tostring(L.speed_allowed(flat, 50.0, 250.0 / 3.6, 45.0, 0.6, P)), show(a *
     )
     assert out[0] == "false"
     allowed, flown, floored, low_goal, unbounded = _nums(out[1:])
-    assert allowed == pytest.approx(8.0 / ((150.0 + 45.0 - 50.0) / 1000.0) * 3.6, abs=1e-6)
+    assert allowed == pytest.approx(
+        8.0 / ((150.0 + 45.0 - 50.0) / 1000.0) * 3.6, abs=1e-6
+    )
     assert flown == pytest.approx(allowed, abs=1e-6)
     assert floored == pytest.approx(140.0, abs=1e-9)
     assert low_goal == pytest.approx(130.0, abs=1e-9)
@@ -3977,7 +3979,9 @@ print(tostring(L.speed_allowed(flat, 50.0, 250.0 / 3.6, 45.0, 0.6, P)), show(a *
 
 
 @pytest.mark.parametrize("bad", ["0/0", "1/0", "-1/0"], ids=["nan", "inf", "-inf"])
-def test_ax_a_non_finite_point_speed_or_height_is_missing_never_a_number(bad: str) -> None:
+def test_ax_a_non_finite_point_speed_or_height_is_missing_never_a_number(
+    bad: str,
+) -> None:
     """(ax): every function with a non-finite point distance, height or offset, speed or height
     returns missing (nil), never a number; `track_points` drops the whole grid."""
     out = _run(
@@ -4087,7 +4091,9 @@ def test_az_rolling_ground_at_altitude_100_is_held_level() -> None:
     """(az), D9-3: rolling +-4 m ground at "altitude 100", 200 km/h: hold from the first step on
     and no switch; from 20 s on the collective stays within 0.02 (toy: 0.0. The first seconds are
     the take's own goal, the line where it stood at the take, 2.8 m up)."""
-    (row,) = _ground9("g9({ ground = ROLL4, v_kmh = 200, c = 0.0, h_m = 100 }, 100, 140)")
+    (row,) = _ground9(
+        "g9({ ground = ROLL4, v_kmh = 200, c = 0.0, h_m = 100 }, 100, 140)"
+    )
     assert row["handback"] == "nil"
     assert _f(row, "hold_t") <= 0.1, row
     assert _f(row, "switches") == 0.0, row
@@ -4099,7 +4105,9 @@ def test_az_an_80_m_cliff_down_moves_the_goal_once_and_steps_nothing() -> None:
     """(az), D9-3, D9-4: an 80 m cliff down at "altitude 100", 200 km/h: one follow and back to
     hold (two switches), the plan's sink at most 8 m/s, the wanted upward acceleration never
     changing by more than 2.2 m/s^2 in 1 s (toy: 7.56 m/s, 1.19 m/s^2)."""
-    (row,) = _ground9("g9({ ground = CLIFF80, v_kmh = 200, c = 0.0, h_m = 100 }, 100, 100)")
+    (row,) = _ground9(
+        "g9({ ground = CLIFF80, v_kmh = 200, c = 0.0, h_m = 100 }, 100, 100)"
+    )
     assert row["handback"] == "nil"
     assert _f(row, "switches") == 2.0, row
     assert _f(row, "sink_max") <= 8.0 + 1e-9, row
@@ -4126,7 +4134,9 @@ _BA_CASES = [
 
 
 @pytest.mark.parametrize(("agl", "v_kmh", "ridge"), _BA_CASES)
-def test_ba_a_ridge_is_met_ahead_by_the_floors_need(agl: int, v_kmh: int, ridge: int) -> None:
+def test_ba_a_ridge_is_met_ahead_by_the_floors_need(
+    agl: int, v_kmh: int, ridge: int
+) -> None:
     """(ba), D9-5: 60 m and 150 m ridges at "altitude 50" and "altitude 100", 150 to 250 km/h:
     never more than 10 m under the floor line ahead (the floor in force less 10 %, 45 m: so never
     under 35 m; bench 39.6 m at the worst; toy 40.5 m at the worst), the collective never faster
@@ -4162,7 +4172,9 @@ _BA_RPM_XFAIL = pytest.mark.xfail(
         pytest.param(250, 150, 78.5, marks=_BA_RPM_XFAIL),
     ],
 )
-def test_ba_the_rotor_rpm_never_under_88_percent(v_kmh: int, ridge: int, eng: float) -> None:
+def test_ba_the_rotor_rpm_never_under_88_percent(
+    v_kmh: int, ridge: int, eng: float
+) -> None:
     """(ba): the rotor RPM never under 88 % over the ridges at "altitude 50", engines up and held
     at 78.5 % (amendment 2a's raise at half pace)."""
     (row,) = _ground9(
@@ -4228,10 +4240,56 @@ g9({ ground = FLANK15, v_kmh = 140, c = 0.0, h_m = 100 }, 100, 200, P, 8000)
     assert _f(slow, "flown_min") == pytest.approx(140.0, abs=1e-9), slow
 
 
+def test_the_trace_carries_the_ground() -> None:
+    """1.19 (Affected Modules): the trace line carries the ground under him, the ground line, the
+    frozen ground height, the line's rate, the mode, both floor needs, the speed the ground allows
+    and the number of points ahead. With a 30 m rise 400 m ahead (the line 30 - 4 x (400 / 55.6
+    - 2) = 9.2 m over flat ground at 100 m) on a level step at 200 km/h: the ground 100 m, the line
+    109.2 m, follow, need from the sink 0, 3 points ahead. With `ground_ahead` 0 the ground fields
+    read nil and the mode is the take's follow."""
+    out = _run(
+        """
+local function m()
+    return measured_at({ v_g = 200.0 / 3.6, terrain = {
+        { -50.0, 100.0, 0.0 }, { 400.0, 130.0, 0.0 }, { 400.0, 100.0, -200.0 },
+        { 400.0, 100.0, 200.0 } } })
+end
+local on = L.update(take(m()), 0.038, m(), LIMITS, P)
+local off_p = with_cfg({ ground_ahead = 0 })
+local off = L.update(take(m(), off_p), 0.038, m(), LIMITS, off_p)
+print(L.trace_fields(on))
+print(L.trace_fields(off))
+"""
+    )
+    half = len(out) // 2
+    on = dict(token.split("=", 1) for token in out[:half])
+    off = dict(token.split("=", 1) for token in out[half:])
+    assert float(on["ol_ground"]) == pytest.approx(100.0)
+    assert float(on["ol_gline"]) == pytest.approx(
+        100.0 + 30.0 - 4.0 * (400.0 / (200.0 / 3.6) - 2.0)
+    )
+    assert on["ol_tf"] == "follow"
+    assert on["ol_gdatum"] == "nil"
+    assert math.isfinite(float(on["ol_grate"]))
+    assert float(on["ol_need_now"]) == 0.0
+    assert math.isfinite(float(on["ol_need_ahead"]))
+    assert on["ol_gpts"] == "3"
+    for name in (
+        "ol_ground",
+        "ol_gline",
+        "ol_grate",
+        "ol_need_now",
+        "ol_need_ahead",
+        "ol_gpts",
+    ):
+        assert off[name] == "nil", (name, off)
+    assert off["ol_tf"] == "follow"
+
+
 # (bc) D9-7: a plan whose own rate points away from its goal does not wait.
 
 _BC_CASES = (
-    'hchange(100, { lift_per_vs = 0.5 }, with_cfg({ lift_per_vs_scale = 0.0, ground_ahead = G }))',
+    "hchange(100, { lift_per_vs = 0.5 }, with_cfg({ lift_per_vs_scale = 0.0, ground_ahead = G }))",
     *(
         f"hchange({ch}, {{ v_kmh = {v}, c = {c} }}, with_cfg({{ ground_ahead = G }}))"
         for v, c in ((150, 0.0), (200, 0.0), (250, 0.3))
@@ -4261,7 +4319,12 @@ def test_bc_no_existing_height_case_moves_with_the_line_in() -> None:
         for key, value in a.items():
             if key == "handback":
                 continue
-            assert _f(a, key) == pytest.approx(_f(b, key), abs=1e-6), (case, key, value, b[key])
+            assert _f(a, key) == pytest.approx(_f(b, key), abs=1e-6), (
+                case,
+                key,
+                value,
+                b[key],
+            )
 
 
 _BC_MOVED = [
@@ -4321,7 +4384,9 @@ def test_bc_a_plan_turning_round_moves_nothing(call: str) -> None:
 
 
 @pytest.mark.parametrize("ground_ahead", [1, 0])
-def test_bc_a_plan_stopped_while_sinking_runs_once_its_goal_is_above(ground_ahead: int) -> None:
+def test_bc_a_plan_stopped_while_sinking_runs_once_its_goal_is_above(
+    ground_ahead: int,
+) -> None:
     """(bc), D9-7: a height plan stopped while sinking (10 m under the aircraft, -0.5 m/s), with the
     goal then set 50 m above both: on, it runs within one step (its clock 1, its rate rising). With
     `ground_ahead` 0, the clock of 1.16: it stays stopped (the deadlock of 1.19 (2))."""
