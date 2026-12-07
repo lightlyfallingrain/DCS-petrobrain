@@ -18,6 +18,8 @@ velocities agrees with the world model's ground within 20 m to 50 m.
 - *"carry on"*
 - *"crashed. stop and see data"*
 - *"windows lost network, data flow stopped early. Rebooting."*
+- On the Windows-side trace: *"the log is 1.5GB, that's too large. I'll rather start new flight and you can
+  continue the test."* (so the crash's last seconds stay unread; a second flight continues the card)
 
 ## What was flown (segments by goal, from the trace)
 
