@@ -96,9 +96,26 @@ operations**.
 | airfield frequencies | **not in the mission file** | DCS terrain/airdrome data, so a world-model or investigator question |
 | QFE | **not in the mission file** | derivable from QNH and Taftanaz field elevation (world-model) |
 
+## Decided 2026-12-07
+
+- **Threat hints from hidden units: drop.** User: *"player (or player coalition side in general)
+  is not supposed to know about hidden units -> drop."* This reverses MI-4's "a lateActivation
+  group may still inform derived threat expectations" (`filter/threat_signals.py`). With the
+  hints gone, the console has no source for "is that a real threat?" questions.
+- **The reading is used by both.** User: *"both. I use it for a brief on the mission. Petrovich
+  will need to use its data (not the format) to understand expected friendly/enemy/neutral
+  territory, units, unit types (what unit types does the read/blue coaltion use, eg. NATO vs
+  soviet types that make IFF a lot simpler.)"*
+  - Pilot: the printed brief, in the shape above.
+  - Petrovich: the data. Which territory is friendly, enemy or neutral; which units; and **which
+    unit types each coalition fields**, as an identification prior (e.g. NATO types versus Soviet
+    types).
+- **What Petrovich says comes later.** User: *"take what Petrovich says later, let's focus on
+  understanding the mission first."*
+- **Next:** look at a second mission file before designing anything. User: *"We need to look at a
+  diffent mission file first, I'll copy it over."*
+
 ## Still open
 
-- **Threat hints from hidden units.** Should they reach the reading at all, and should the pilot
-  ever be asked about them? (He can only know what the briefing says.)
-- **Where the reading is used.** The MI console printout for the pilot, Petrovich's knowledge, or
-  both. Which items Petrovich actually acts on or speaks.
+- How much of the visible (non-hidden) units' placement counts as knowledge the player's side
+  has. The F10 map visibility options may decide it.
