@@ -203,6 +203,37 @@ def test_no_threat_signal_shaped_leak_anywhere_in_output() -> None:
             assert str(unit.y) not in serialized
 
 
+def test_has_manpads_true_when_a_stinger_team_is_present() -> None:
+    """`plans/mi-brief-prose/plan.md` Stage 2 -- Flaming Aleppo's enemy
+    side carries "Soldier stinger" (`_OVERLAP_TABLE`), hidden; this is the
+    one deliberate exception that reads past `hidden` on purpose (see
+    `test_hidden_enemy_group_still_contributes_its_type`)."""
+    mission = _flaming_aleppo_mission()
+
+    priors = derive_type_priors(mission)
+
+    assert _prior_for(priors, "blue").has_manpads is True
+
+
+def test_has_manpads_false_when_no_manpad_keyword_matches() -> None:
+    mission = _flaming_aleppo_mission()
+
+    priors = derive_type_priors(mission)
+
+    # The own ("red") side's own types (`_OVERLAP_TABLE`, `present_on_own`)
+    # never include "Soldier stinger".
+    assert _prior_for(priors, "red").has_manpads is False
+
+
+def test_has_manpads_matches_case_insensitively() -> None:
+    group = _group(6, "MANPAD team", ("Infantry MANPAD Team",))
+    mission = _mission((group,), ())
+
+    priors = derive_type_priors(mission)
+
+    assert _prior_for(priors, "red").has_manpads is True
+
+
 #: **The shared anchor, `mission_key`-style (review required fix 1,
 #: `plans/mi-briefing-reading/review-stages1-4.md`).** `test_miz_mission_key
 #: .py`'s own pin is against one *externally computed* value (a SHA-256
