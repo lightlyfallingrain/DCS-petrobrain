@@ -271,6 +271,8 @@ def main():
         for ki, kp in ((0.004, 0.0), (0.012, 0.0), (0.012, 0.015), (0.02, 0.02)):
             line('D10-5 only (0.28 at once; k_slip %.3f, p %.3f)' % (ki, kp),
                  closed_loop(s, m, rho=0.28, k_ball=0.0, k_slip=ki, k_slip_p=kp))
+        line('as built in amendment 10 (0.45 at once; k_slip 0.012, p 0.015)',
+             closed_loop(s, m, rho=0.45, k_ball=0.0, k_slip=0.012, k_slip_p=0.015))
         for ki, kp in ((0.006, 0.008), (0.012, 0.015), (0.02, 0.02), (0.03, 0.03)):
             line('D10-4 + D10-5 (k_slip %.3f, p %.3f)' % (ki, kp),
                  closed_loop(s, m, rho=kap, rho_lag=tau_q, k_ball=0.0, k_slip=ki, k_slip_p=kp))

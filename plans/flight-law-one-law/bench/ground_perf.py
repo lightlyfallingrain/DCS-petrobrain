@@ -15,7 +15,7 @@ and adds what card 8 showed and what 1.20 changes:
 
   amendment 10
     D10-1  the plan's climb bound = clamp(what the ground ahead needs,
-           routine 8 m/s, performance 12 m/s)
+           routine 8 m/s, the sane-values ceiling 25 m/s; U95)
     D10-2  the slowing pace = clamp((speed flown - speed the ground allows) /
            T_SLOW, routine 0.8 m/s2, performance 1.5 m/s2)
     D10-3  a deceleration the ground asks for is not shed: it is what lends height
@@ -40,7 +40,10 @@ from typing import Callable
 
 import ground_line as gl
 
-PERF_CLIMB = 12.0  # one_law.perf_climb_rate_mps (first cut = protective_w_cap_mps)
+# one_law.climb_sane_max_mps: U95 (2026-12-07, "whatever climb the aircraft can deliver") made the
+# climb's top a sane-values ceiling, 25 m/s, not a performance limit; the plan's first cut, 12 m/s
+# (= protective_w_cap_mps), is kept as a row below. Superseded 2026-12-07 (U95): PERF_CLIMB = 12.0.
+PERF_CLIMB = 25.0
 PERF_SLOW = 1.5  # one_law.perf_slow_accel_mps2 (first cut)
 T_SLOW = 10.0  # one_law.ground_slow_time_s (first cut)
 J_SPEED = 1.0  # one_law.jerk_speed_mps3
@@ -248,7 +251,7 @@ def main() -> None:
     for ts in (5.0, 20.0):
         show(f"amendment 10, slow time {ts:.0f} s", run(p8b, 4600, 250, 60, asl0=522.6, w0=-2.7, top_need=True,
                                                          slow_need=True, shed=False, t_slow=ts))
-    for pc in (10.0, 15.0):
+    for pc in (10.0, 12.0, 15.0):
         show(f"amendment 10, performance climb {pc:.0f} m/s", run(p8b, 4600, 250, 60, asl0=522.6, w0=-2.7,
                                                                  top_need=True, slow_need=True, shed=False, perf_climb=pc))
     for kmh in (150, 200):
