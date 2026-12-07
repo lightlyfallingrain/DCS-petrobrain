@@ -5020,7 +5020,8 @@ _CYC10 = """
 -- stepping 40 m up and back every 10 s for 80 s (the collective cycling about +-0.5, a 1.0
 -- movement inside 10 s: card 8 flew 0.6 to 1.3). Prints the nose's largest distance from the
 -- heading, its largest movement inside any 10 s, the collective's range from 5 s, the ball's
--- largest offset, the pedals' largest position either way and any hand-back.
+-- largest offset, the pedals' largest position either way, any hand-back, and how far the trim
+-- of the sideslip at rest ranged ((bo), 1.20 (8d)).
 function cyc(v_kmh, profile, kb, bc, kap)
     local y = {}
     for k, v in pairs(T.YAW_FIT[v_kmh]) do y[k] = v end
@@ -5032,6 +5033,7 @@ function cyc(v_kmh, profile, kb, bc, kap)
     local wrap = function(a) return (a + 180.0) % 360.0 - 180.0 end
     local h0, goal, hist = nil, nil, {}
     local worst, swing, c_lo, c_hi, ball, d_abs = 0.0, 0.0, math.huge, -math.huge, 0.0, 0.0
+    local t_lo, t_hi = math.huge, -math.huge
     local r = T.run_case(L, S, profile, { v_kmh = v_kmh, c = c0, h_m = 500.0, yaw = y },
         function(st, p)
             goal, h0 = p.yaw.psi, p.h
@@ -5051,10 +5053,11 @@ function cyc(v_kmh, profile, kb, bc, kap)
             local m = T.measured(p, S.new(), P)
             ball = math.max(ball, math.abs(m.ball - P.ball_centre))
             d_abs = math.max(d_abs, math.abs(cmd.d))
+            t_lo, t_hi = math.min(t_lo, st.beta_trim), math.max(t_hi, st.beta_trim)
         end)
     io.write("worst=", show(worst), " swing=", show(swing), " c_lo=", show(c_lo), " c_hi=",
         show(c_hi), " ball=", show(ball), " d_abs=", show(d_abs), " handback=",
-        tostring(r.handback), "\\n")
+        tostring(r.handback), " trim_range=", show(t_hi - t_lo), "\\n")
 end
 OFF10 = with_cfg({ slip_pedals = 0 })
 """
@@ -5253,11 +5256,308 @@ def test_bn_the_trim_learns_in_level_flight_only() -> None:
     (as built it does), nor with the collective moving 0.05 /s (its lagged value 0.013 behind,
     over `beta_rest_c_still` 0.01; as built it moves), and in level flight with the collective
     still it learns as before (the ball centred, so D10-8's target is the sideslip, and 0.9 deg
-    off over 5 s asks 0.18 deg/s, under the 0.5 deg/s bound). That the trim learns in closed loop with the
-    pedals on the sideslip is (ap) and (aq)."""
+    off over 5 s asks 0.18 deg/s, under the 0.5 deg/s bound). That the trim learns in closed
+    loop with the pedals on the sideslip is (ap) and (aq)."""
     climb, climb_off, moving, moving_off, level = _nums(_run(_BN))
     assert climb == 1.0
     assert moving == 1.0
     assert climb_off > 1.05 and moving_off > 1.05
     assert level > 1.05
     assert level == pytest.approx(climb_off)
+
+
+# ---------------------------------------------------------------------------------------------
+# Amendment 10a (plan 1.20 (8), D10-8): the trim learns from the ball's offset in degrees
+# ---------------------------------------------------------------------------------------------
+
+# (bo) The ball's offset, turned into degrees, says where the ball would centre.
+
+_BO_STEP = """
+-- 200 km/h, the sideslip at the function's rest and the ball 0.02 above its centre, so the take
+-- has the ball out (the trim 0) and the only thing to learn is the ball's offset. One step with
+-- the ball live, then two more; prints the trim's first step and the pedal command after the third.
+local fn = L.beta_rest_fn(200.0, CFG)
+local base = measured_at({ sideslip_deg = fn, sideslip_valid = true, ball = P.ball_centre + 0.02 })
+local function run(profile)
+    local st = take(base, profile)
+    local trim0 = st.beta_trim
+    st = L.update(st, 0.038, live_ball(base, 1), LIMITS, profile)
+    local first = st.beta_trim - trim0
+    for i = 2, 3 do st = L.update(st, 0.038, live_ball(base, i), LIMITS, profile) end
+    return first, st.cmd.d
+end
+local t_on, d_on = run(P)
+local t_half, d_half = run(with_cfg({ ball_per_deg_k = CFG.ball_per_deg_k / 2.0 }))
+local t_off, d_off = run(with_cfg({ ball_per_deg_k = 0.0 }))
+print(show(CFG.ball_per_deg_k), show(L.ball_per_deg(200.0, CFG)), show(t_on), show(t_half),
+    show(t_off), show(d_on - d_off), show(d_half - d_off))
+"""
+
+
+def test_bo_one_step_moves_the_trim_by_the_ball_in_degrees_and_reaches_the_pedals() -> (
+    None
+):
+    """(bo) (1), 1.20 (8b), (8c): one step with a live ball 0.02 above its centre at 200 km/h
+    moves the trim down by 0.02 / g x 0.038 s / 5 s, g = 5.8e-7 x 200^2 ball per deg; with twice
+    the degrees per ball (`ball_per_deg_k` halved) twice as far; with `ball_per_deg_k` 0 (the
+    learner of amendment 10, whose gate the ball 0.02 off shuts) not at all. Read from the trim
+    and from the pedal command two steps on, against `ball_per_deg_k` 0: right pedal (plan
+    domain, + left, so negative), twice as much with twice the degrees. A field the law computes
+    is not a term that reaches the command until the command shows it. Bench: -0.00655 and
+    -0.01310 deg; -0.000189 and -0.000377 of pedal."""
+    k, g, t_on, t_half, t_off, d_on, d_half = _nums(_run(_BO_STEP))
+    assert k == 5.8e-7
+    assert g == pytest.approx(5.8e-7 * 200.0**2)
+    assert t_on == pytest.approx(-0.02 / g * 0.038 / 5.0, rel=1e-6)
+    assert t_half == pytest.approx(2.0 * t_on, rel=1e-6)
+    assert t_off == 0.0
+    assert d_on < 0.0
+    assert d_half == pytest.approx(2.0 * d_on, rel=0.02)
+
+
+def test_bo_the_trace_carries_the_ball_in_degrees_while_it_teaches() -> None:
+    """(bo), 1.20 (8d): `ol_ball_deg` is the ball's offset in degrees on a step D10-8 learns from
+    it (0.02 / 0.0232 at 200 km/h), and nil on a step it does not (the ball standing still)."""
+    out = _run(
+        """
+local base = measured_at({ sideslip_deg = L.beta_rest_fn(200.0, CFG), sideslip_valid = true,
+    ball = P.ball_centre + 0.02 })
+local st = L.update(take(base), 0.038, live_ball(base, 1), LIMITS, P)
+local still = L.update(take(base), 0.038, base, LIMITS, P)
+for _, s in ipairs({ st, still }) do
+    print(string.match(L.trace_fields(s), "ol_ball_deg=(%S+)"))
+end
+"""
+    )
+    assert _num(out[0]) == pytest.approx(0.02 / 0.0232, abs=1e-4)
+    assert out[1] == "nil"
+
+
+_BO_FROZEN = """
+-- 150 km/h, the sideslip held at the law's sideslip at rest every step (the pedals' job, D10-5),
+-- the ball read 0.094 above its centre at the take, 0.095 from the first step on and then never
+-- again different, for 711 steps (27 s, card 8's second window). Prints how far the trim moved.
+local function frozen(profile)
+    local function m(beta, ball)
+        return measured_at({ ias_mps = 150.0 / 3.6, v_t_mps = 150.0 / 3.6, sideslip_deg = beta,
+            sideslip_valid = true, ball = ball })
+    end
+    local st = take(m(L.beta_rest_fn(150.0, CFG), P.ball_centre + 0.094), profile)
+    local trim0 = st.beta_trim
+    for i = 1, 711 do
+        st = L.update(st, 0.038, m(st.beta_rest, P.ball_centre + 0.095), LIMITS, profile)
+    end
+    return st.beta_trim - trim0
+end
+print(show(frozen(P)), show(frozen(with_cfg({ beta_rest_ball_live_s = 0.0 }))))
+"""
+
+
+def test_bo_a_ball_standing_still_teaches_nothing() -> None:
+    """(bo) (2), 1.20 (8d): a ball that changes once and then stands still 0.095 off its centre
+    for 27 s moves the trim no more than 0.31 deg (it learns while the reading is under 0.6 s old:
+    16 steps at the 0.5 deg/s bound, 0.304 deg); without the check (`beta_rest_ball_live_s` 0) the
+    frozen offset keeps saying "further" and the trim runs away (bench -13.5 deg)."""
+    held, unchecked = _nums(_run(_BO_FROZEN))
+    assert -0.31 <= held < -0.25
+    assert unchecked < -5.0
+
+
+_BO_REST = """
+-- The pedal-moved nose at 150 km/h resting at `rest` deg (`T.YAW_FIT[150]`), its ball `kb_scale`
+-- x the law's ball per degree (nil: the toy's own 0.015, x 1.15), a heading change of `turn` deg,
+-- the sideslip at rest set to `start_rest` at the take, flown 70 s. Prints the last time the
+-- sideslip at rest was more than 0.5 deg from `rest`, the nose's largest movement inside any
+-- 10 s, the trim's largest movement in one step with the bank the law read at 5 deg or more and
+-- the number of those steps, how far the trim moved over the run, and any hand-back.
+function bo_rest(rest, turn, start_rest, kb_scale)
+    local y = {}
+    for k, v in pairs(T.YAW_FIT[150]) do y[k] = v end
+    y.rest = rest
+    if kb_scale ~= nil then y.k_ball = kb_scale * CFG.ball_per_deg_k * 150.0 * 150.0 end
+    local wrap = function(a) return (a + 180.0) % 360.0 - 180.0 end
+    local goal, hist, t_far, swing = nil, {}, 0.0, 0.0
+    local banked, banked_n, trim0, prev = 0.0, 0, 0.0, 0.0
+    local r = T.run_case(L, S, P, { v_kmh = 150, c = 0.0, h_m = 500.0, yaw = y }, function(st, p)
+        goal = (p.yaw.psi + turn) % 360.0
+        st.heading_goal_deg = goal
+        st.beta_trim = start_rest - st.beta_fn
+        st.beta_rest = start_rest
+        trim0, prev = st.beta_trim, st.beta_trim
+        return st
+    end, 70.0, function(p, st)
+        if math.abs(st.beta_rest - rest) > 0.5 then t_far = p.t end
+        hist[#hist + 1] = { p.t, wrap(p.yaw.psi - goal) }
+        local lo, hi = math.huge, -math.huge
+        for i = #hist, 1, -1 do
+            if p.t - hist[i][1] > 10.0 then break end
+            lo, hi = math.min(lo, hist[i][2]), math.max(hi, hist[i][2])
+        end
+        swing = math.max(swing, hi - lo)
+        if math.abs(p.phi) >= LIMITS.takeover_level_bank_deg then
+            banked = math.max(banked, math.abs(st.beta_trim - prev))
+            banked_n = banked_n + 1
+        end
+        prev = st.beta_trim
+    end)
+    io.write("t_far=", show(t_far), " swing=", show(swing), " banked=", show(banked),
+        " banked_n=", tostring(banked_n), " moved=", show(prev - trim0), " handback=",
+        tostring(r.handback), "\\n")
+end
+"""
+
+
+def _bo_rest(calls: str) -> list[dict[str, str]]:
+    """Runs `_BO_REST` and then `calls`; one dict per `bo_rest(...)` called."""
+    rows: list[dict[str, str]] = []
+    for token in _run(_BO_REST + calls):
+        key, value = token.split("=", 1)
+        if key == "t_far":
+            rows.append({})
+        rows[-1][key] = value
+    return rows
+
+
+@pytest.mark.parametrize("scale", [0.31, 5.0])
+def test_bo_a_wrong_ball_per_degree_changes_the_pace_not_the_end(scale: float) -> None:
+    """(bo) (3), 1.20 (8b): with the aircraft's ball per degree 0.31 x and 5.0 x the law's, a
+    trim 4.3 deg wrong at 150 km/h is learnt to within 0.5 deg inside 50 s, and the nose never
+    moves more than 2 deg inside 10 s. Bench: 48.2 s and 15.1 s; 0.89 and 1.14 deg."""
+    (row,) = _bo_rest(f"bo_rest(7.3, 0.0, 3.0, {scale})\n")
+    assert row["handback"] == "nil", row
+    assert _f(row, "t_far") <= 50.0, row
+    assert _f(row, "swing") <= 2.0, row
+    assert _f(row, "moved") > 3.5, row
+
+
+def test_bo_no_learning_through_a_collective_cycle() -> None:
+    """(bo) (4), 1.20 (8d), U96 (a): (bl)'s collective cycle at 150 km/h with card 8's ball (40 m
+    up and back every 10 s, 80 s): the trim ranges less than 0.05 deg (bench 0.0017); with
+    D10-7's two conditions taken out (`beta_rest_vs_mps` and `beta_rest_c_still` large) more than
+    0.5 deg (bench 2.48), so the gate is what holds it."""
+    gated, open_ = _cyc10(
+        "cyc(150, P, 0.0082, 0.058)\n"
+        "cyc(150, with_cfg({ beta_rest_vs_mps = 1.0e9, beta_rest_c_still = 1.0e9 }), 0.0082, 0.058)\n"
+    )
+    assert gated["handback"] == open_["handback"] == "nil"
+    assert _f(gated, "trim_range") < 0.05, gated
+    assert _f(open_, "trim_range") > 0.5, open_
+
+
+def test_bo_no_learning_while_banked() -> None:
+    """(bo) (5), D5-3 unchanged: a 30 deg turn at 150 km/h started with the trim 3 deg wrong: the
+    trim does not move on any step the law read a bank of 5 deg or more, and there are such steps;
+    over the run it does learn (outside the turn). Bench: 190 such steps, 3.00 deg learnt. With
+    D5-3's part taken out of D10-8's gate the trim moves 0.018 deg in a banked step (run once,
+    2026-12-07)."""
+    (row,) = _bo_rest("bo_rest(7.3, 30.0, 4.3)\n")
+    assert row["handback"] == "nil", row
+    assert int(row["banked_n"]) > 25, row
+    assert _f(row, "banked") == 0.0, row
+    assert _f(row, "moved") > 2.5, row
+
+
+_BO_BAD = """
+-- 200 km/h, the sideslip at the function's rest, the ball 0.02 above its centre at the take; one
+-- step with the ball live and `over` applied. Prints how far the trim moved.
+local base = measured_at({ sideslip_deg = L.beta_rest_fn(200.0, CFG), sideslip_valid = true,
+    ball = P.ball_centre + 0.02 })
+local function one(over, profile)
+    profile = profile or P
+    local st = take(base, profile)
+    local trim0 = st.beta_trim
+    local m = live_ball(base, 1)
+    for k, v in pairs(over) do m[k] = v end
+    st = L.update(st, 0.038, m, LIMITS, profile)
+    return show(st.beta_trim - trim0)
+end
+print(one({}), one({ ball = NAN }), one({ ball = math.huge }), one({ ball = -math.huge }),
+    one({ ias_mps = NAN }), one({ ias_mps = math.huge }), one({ ias_mps = -math.huge }))
+-- `ball_per_deg_k` off its range: the learner of amendment 10. The ball 0.02 off shuts its gate;
+-- with the ball centred and the sideslip 1 deg off rest it learns 1 x 0.038 / 5 deg.
+local centred = { ball = P.ball_centre, sideslip_deg = L.beta_rest_fn(200.0, CFG) + 1.0 }
+for _, k in ipairs({ 0.0, -1.0e-6, NAN, math.huge }) do
+    local prof = with_cfg({ ball_per_deg_k = k })
+    print(one({}, prof), one(centred, prof))
+end
+local f = function(v) return show(L.ball_per_deg(v, CFG)) end
+print(f(150.0), f(100.0), f(0.0), f(320.0), f(1e9), f(NAN), f(math.huge), f(-math.huge), f(nil))
+"""
+
+
+def test_bo_non_finite_ball_and_speed_hold_the_trim() -> None:
+    """(bo) (6), 1.20 (8d), sane values: a NaN or infinite ball, or speed, holds the trim (where
+    the finite ball moves it); a `ball_per_deg_k` of 0, negative, NaN or infinite is the learner of
+    amendment 10 (the ball 0.02 off shuts it, a centred ball teaches as before); the ball per
+    degree is nil for a missing or non-finite speed and held to its 150 and 320 km/h values
+    outside them."""
+    out = _run(_BO_BAD)
+    moved, *bad = _nums(out[:7])
+    assert moved < 0.0
+    assert bad == [0.0] * 6
+    for i in range(4):
+        shut, learns = _nums(out[7 + 2 * i : 9 + 2 * i])
+        assert shut == 0.0, i
+        assert learns == pytest.approx(1.0 * 0.038 / 5.0), i
+    g150, g100, g0, g320, g_huge = _nums(out[15:20])
+    assert g150 == pytest.approx(5.8e-7 * 150.0**2)
+    assert g100 == g0 == g150
+    assert g320 == pytest.approx(5.8e-7 * 320.0**2)
+    assert g_huge == g320
+    assert out[20:] == ["nil", "nil", "nil", "nil"]
+
+
+_DIGEST10A = """
+-- 60 s at 150 km/h on the pedal-moved nose resting at 7.3 deg, the trim set 4.3 deg short at the
+-- take and a 30 deg heading change asked: the trim has something to learn and the ball is live.
+local function scenario10a(profile)
+    local out = {}
+    local y = {}
+    for k, v in pairs(T.YAW_FIT[150]) do y[k] = v end
+    y.rest = 7.3
+    T.run_case(L, S, profile, { v_kmh = 150, c = 0.0, h_m = 500.0, yaw = y }, function(st, p)
+        st.heading_goal_deg = (p.yaw.psi + 30.0) % 360.0
+        st.beta_trim = 3.0 - st.beta_fn
+        st.beta_rest = 3.0
+        return st
+    end, 60.0, function(p, st, cmd)
+        if p.steps % 10 == 0 then
+            out[#out + 1] = string.format("%.17g %.17g %.17g %.17g %.17g", cmd.s, cmd.l, cmd.c,
+                cmd.d, st.beta_rest)
+        end
+    end)
+    return table.concat(out, "\\n")
+end
+"""
+
+# The digests of `_DIGEST10A`'s scenario on the law as built before amendment 10a (2e7fcebc's law
+# and profile, written to scratch copies with `git show` and run through this file's own
+# `_PREAMBLE` with their two paths replaced; luajit, 2026-12-07): with the shipped profile, and
+# with `slip_pedals` 0.
+_DIGEST10A_AS_BUILT = "afc0af144b7d3ef69d42376d8c71812123eea99ffb03c9e987a477417c98363f"
+_DIGEST10A_AS_BUILT_SLIP0 = (
+    "f5a66140bfd5d47bf2da8821dde92362ad1f5a08fbaa8fa24e439d825feedbf8"
+)
+
+# The digest of `_DIGEST9`'s scenario (`G`, `P`) on the law of amendment 10 (2e7fcebc), recorded
+# with this file's own `_digest9("P")` before amendment 10a was built (luajit, 2026-12-07).
+_DIGEST9_AMENDMENT10 = (
+    "009ddbadd1e1b091e7a41aa3973588bde06704d0fc98899437e5fad40978d6a0"
+)
+
+
+def _digest10a(profile: str) -> str:
+    out = _run(_DIGEST10A + f"io.write(scenario10a({profile}))")
+    return hashlib.sha256(" ".join(out).encode()).hexdigest()
+
+
+def test_bo_ball_per_deg_k_0_is_the_law_as_built_bit_for_bit() -> None:
+    """(bo) (7): with `ball_per_deg_k` 0 the law writes what the law of amendment 10 wrote, bit for
+    bit, on a scenario where D10-8 has something to learn (the recorded digest), and with
+    `slip_pedals` 0 what that law wrote with it 0; the shipped value writes something else. On
+    (bd)'s scenario, which has no sideslip and so nothing to learn, 0 is amendment 10's digest
+    there too."""
+    assert _digest10a("with_cfg({ ball_per_deg_k = 0 })") == _DIGEST10A_AS_BUILT
+    assert _digest10a("with_cfg({ slip_pedals = 0 })") == _DIGEST10A_AS_BUILT_SLIP0
+    assert _digest10a("P") != _DIGEST10A_AS_BUILT
+    assert _digest9("with_cfg({ ball_per_deg_k = 0 })") == _DIGEST9_AMENDMENT10
