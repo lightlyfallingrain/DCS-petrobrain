@@ -233,6 +233,31 @@ the author's route times are leftovers (here WP1 ETA = takeoff time).
 User approved: merge `fix/briefing-give-up-timer` first, then this as its own milestone through
 goal-aligner → architect (diagrams for review) → plan-aligner.
 
+## Goal check answers (user, 2026-12-08, verbatim)
+
+Questions from `alignment.md` (verdict CONCERNS):
+
+- **Gap 2 (page filters, data does not):** *"yes."* Petrovich keeps every own-side flight as data;
+  relevance is stored per flight and only the page filters on it.
+- **Q1, threat categories from hidden enemy units:** *"no. In a war/conflict it is know what unit
+  types, what weapon systems each side operates. Therefore "MANPADS; self-propelled AAA" is normal
+  intelligence data, those are generally expected to be operating in enemy controlled territory.
+  Where excatly, that is a different question and the later stage "does HQ know" answers that."*
+  So the threat categories are built from **all** enemy units, hidden and late-activation
+  included: knowing which weapon systems the enemy operates is ordinary intelligence. What stays
+  hidden is *where* and *how many* (the fog-of-war stage).
+- **Q2, Petrovich keeps all allied flights as data:** *"yes"*.
+- **Q3, the Su-25s ~4 km from the pickup:** *"4km is close enough to cound them in. Let's say, if
+  they operate within the player bubble range of expected palyer route/operation area, count them
+  in."* Relevance radius = the player bubble range around the expected route / operation area.
+- **Q4, the Wing Loong orbiting over WP1 at 6 000 m:** *"my "nothing high" is about transient high
+  aircraft. If something is operating continuosly overhead, that gets in."* High-altitude cut
+  applies only to transient passes; continuous operation overhead (orbit) counts.
+- **Q5, time overlap:** *"not yet, keep all for now. Need to test."*
+- On the 19 km gap to the pickup and the image-only SAR box: *"we are of course limited by the
+  data that the miz file has ... this is why the later stage of editing the plan is important"*.
+- Which mission the page shows: *"always show the current active mission"*.
+
 ## Open (asked 2026-12-07) — all answered above
 
 - What makes a friendly flight relevant to the pilot — the geometry above, or something else?
