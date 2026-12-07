@@ -129,3 +129,109 @@ string from the main checkout's `body-layer/.venv` (worktree has no own venv for
 beyond what the plan's own quoted excerpts already carry forward. Stages 5-7 were confirmed absent
 (no `schema/territory.py`, no `briefing_text.py` rewrite, no legend-question code) but not reviewed
 otherwise, per the task's scope.
+
+---
+
+## Fix round, 2026-12-07
+
+Reviewed commit `a021716b` ("MI-7 review fixes: real type_prior cross-subproject pin, non-finite
+float guards") plus implementer-memory commit `b257a73a`, against this review's two required
+fixes, as described in `implementation.md`'s "Review fixes" section.
+
+Branch verification: this worktree's HEAD (`6c7b8d6f`) was a strict ancestor of the expected tip
+`b257a73a71cc1446fe888dc560aa301d08d168f3` and the tree was clean, so `git merge --ff-only
+b257a73a` was run and succeeded; HEAD now equals the expected sha.
+
+### Required fix 1 — type_prior.py's self-pinned test
+
+**Resolved.** The old `test_pinning_copied_rows_match_body_layer_object_model` (asserted
+`type_prior._TYPE_TO_OP_CLASS` against a hand-typed `expected` dict in the same test file) is
+replaced by `test_miz_mission_key.py`'s own precedent: one externally-fixed anchor tuple
+(`_PINNED_TYPE_TO_OP_CLASS`), computed once by actually running `profile_for`, copied verbatim
+into both `mission-interpreter/tests/test_filter_type_prior.py` and the new
+`body-layer/tests/test_object_model_type_prior_pin.py`. Confirmed the two copies of the anchor
+table are byte-identical (diffed the two literal tuples directly).
+
+**Verified by mutation, both directions, run then reverted:**
+- Changed `"T-55"`'s `op_class` in `body-layer/src/perception/object_model.py` from
+  `"OP_ARMORED"` to a nonsense value → `body-layer/tests/test_object_model_type_prior_pin.py::
+  test_profile_for_op_class_matches_the_shared_anchor_table` failed, as expected.
+- Changed `"T-55"`'s entry in `mission-interpreter/src/filter/type_prior.py`'s
+  `_TYPE_TO_OP_CLASS` to a nonsense value → `mission-interpreter/tests/test_filter_type_prior.py::
+  test_pinning_rows_match_the_shared_anchor_table` failed, as expected (one other, unrelated test
+  in the same file also failed on this specific row — `test_late_activation_group_still_
+  contributes_its_type` — which is itself a sign the row is load-bearing elsewhere too, not a
+  problem with the fix).
+
+Both subprojects' own test now fails on a real drift in either table, with neither importing the
+other. This matches `implementer.md`'s own `[[feedback_cross_subproject_pin_needs_external_
+anchor]]` memory note and this role's `feedback_a_literal_pin_is_not_a_drift_guard`/
+`feedback_equivalence_test_must_not_import_the_code_it_pins` memories — no new reviewer memory
+needed; the existing ones already name this exact shape.
+
+### Required fix 2 — missing math.isfinite() guards
+
+**Resolved.** `miz/reader.py` gained `_finite_float` (mirrors `runtime/route_read.py`'s own
+precedent); both `_parse_coalition`'s `bullseye` and `_parse_group`'s `frequency` now route
+through it, degrading to `None` on NaN/Inf — the same outcome a *missing* field already gets.
+`schema/briefing_facts.py::_build_weather` gained the equivalent `_finite_or_none`: a non-finite
+`qnh`/`temperature`/`cloud_base`/`turbulence` degrades the whole `Weather` to `None`; a non-finite
+`speed`/`dir` on one wind level drops only that level. `_bullseye_name` already null-checks
+`coalition.bullseye` before use, so a rejected bullseye correctly never reaches the world-model
+call that was this fix's main concrete risk.
+
+**Verified by mutation**: stripped the `math.isfinite` guard out of `_finite_float` (made it a
+bare passthrough) and reran `test_reader.py -k finite` — 5 of the 9 new/touched tests failed red,
+including `test_parse_coalition_rejects_non_finite_bullseye` and
+`test_parse_group_rejects_non_finite_frequency`, confirming the tests exercise the real guard and
+not a vacuous assertion. Reverted.
+
+New tests are specific and exercise the guard directly (11 new: 6 in `test_reader.py` —
+`_finite_float` parametrized over nan/inf/-inf plus pass-through/missing-value/coalition/group
+cases — and 5 in `test_schema_briefing_facts.py` covering all four `Weather` scalars plus the
+per-level wind skip), not decorative.
+
+### What the fix itself might have broken — checked
+
+- No other call site reads `Coalition.bullseye`/`Group.frequency`/`_build_weather`'s output
+  besides the single production paths already covered by the review (`_bullseye_name`,
+  `BriefingFacts.friendly_flights`, `build_briefing_facts`'s weather assembly) — grepped, one
+  call site each.
+- `turbulence_mps` is multiplied by `_TURBULENCE_MPS_PER_UNIT` *after* the finiteness check, not
+  before — a finite value times a finite constant stays finite, so this ordering is fine.
+- No new float field was added anywhere else in this commit, so the two fixed call sites are the
+  complete set the required fix named.
+
+### Checks (both subprojects, from inside each with its own venv, symlinked and removed after)
+
+mission-interpreter:
+- `ruff format --check src tests`: pass (61 files already formatted)
+- `ruff check src tests`: pass
+- `cd mission-interpreter && .venv/bin/mypy src`: pass, 40 source files
+- `.claude/scripts/fast-tests.sh mission-interpreter`: 160 passed, 3 skipped
+
+body-layer:
+- `ruff format --check src tests`: pass (249 files already formatted)
+- `ruff check src tests`: pass
+- `cd body-layer && .venv/bin/mypy src`: pass, 102 source files
+- `.claude/scripts/fast-tests.sh body-layer`: 2 passed (the one new/touched file,
+  `test_object_model_type_prior_pin.py`; confirmed its full content runs and passes directly)
+
+### Optional refinements (from the first pass)
+
+Both addressed per `implementation.md`: `player_intent/main.py`'s docstring no longer says
+`known_threats` as a current field (the one remaining mention correctly describes it as removed
+by Stage 1); `implementation.md` gained a reconciling note on the actual `SCHEMA_VERSION` bump
+cadence.
+
+### Verdict
+
+APPROVED
+
+### Review Confidence
+
+Full read of the fix commit's diff (all 8 changed files) and both new/changed test files in
+full. Both required fixes verified by mutation (edit the guarded code, confirm red, revert) rather
+than by reasoning alone, per this task's instruction. Did not re-review Stages 1-4's own logic
+beyond what the fix touched — that was this file's first-pass scope and is unchanged by this
+commit. Stages 5-7 remain unbuilt and out of scope.
