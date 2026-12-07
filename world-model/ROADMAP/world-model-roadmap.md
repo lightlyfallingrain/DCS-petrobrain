@@ -116,6 +116,7 @@ renumbered, `[x]` items included (root `CLAUDE.md`, "Backlog Management").
 - [[WM-B14]] — A region-row-less store slips past body-layer's startup guard
 - [[WM-B15]] — Multi-theatre support — Afghanistan, Caucasus, Kola
 - [[WM-B16]] — Incremental per-layer pipeline builds
+- [[WM-B17]] — `describe_position`'s road lookup is ~80 % of its cost (filed 2026-12-08 from WM-M11 Stage 3's benchmark)
 
 `WM-B15` and `WM-B16` were minted by the 2026-10-09 conversion. Both were prose bullets in this
 section with no checkbox and no ID, and both are distinct outstanding actions rather than

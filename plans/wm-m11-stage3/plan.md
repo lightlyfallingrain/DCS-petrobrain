@@ -308,3 +308,7 @@ complicated: `find_place_by_name`'s external contract (`PlaceMatch` shape, HTTP 
 ## U2 — existing probe stores and the SCHEMA_VERSION 3→4 bump (decided 2026-12-07)
 
 The bump makes every existing `<region>-probe.sqlite` fail `check_probe_paired_with_base` against a rebuilt base store; `describe_position` then falls back to base-only elevation/surface_type. Asked: keep probe data via a separate pairing version, or accept. **User: "Orphan them, it's fine."** Built as is; no separate pairing version.
+
+## U3 — drop item 2, the resident cache (decided 2026-12-08)
+
+Measured on syria (migrated v4 copy): ridge/valley hold ~235k each since WM-M10, so the 2,000-row gate excludes them; only airfield/runway go resident, saving ~3.6 ms of ~50 ms per `describe_position`. Asked keep vs drop; **user: drop it (recommended)**. Remove `use_resident_cache`, `_resident_cache*`, `_RESIDENT_CACHE_MAX_FEATURES`, their tests and the `describe.py` wiring; keep `idx_feature_kind` (item 1) and item 3. The road cost (~40 ms) is filed as `[[WM-B17]]`.
