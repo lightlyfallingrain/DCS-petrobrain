@@ -154,6 +154,49 @@ User, verbatim:
   start" needs a defined approximation, still open below.
 - This mission's `forcedOptions` is empty, so the F10 view is the player's own setting.
 
+## Second mission: Flaming Aleppo (Mi-24P), 2026-12-07
+
+`win-mac-sync/from-windows/t/mi-24-syria-flaming-aleppo/M04.miz`, unzipped alongside. Player
+`01-A-Mi-24P011`, coalition red (countries Syria, CJTF Red, Russia), date 2013-06-05.
+
+What this mission adds that the first one did not show:
+
+1. **All briefing text is in `description_text`**; the red and blue task fields are empty. So
+   the reading must take every text field, whichever the mission author filled.
+2. **A structured comms plan sits inside the prose:** NDBs (Aleppo 396 kHz, Assad Military
+   Academy 687 kHz), and R-863/R-828 channels with callsigns (Sarukh ground ch 4, Sarukh-Control
+   ch 5, Asadun CCO ch 9, Almakfir Tiger Forces ch 3, observation post "38th" ch 8, wingman ch 9).
+   Also flight timings (start-up 08:00, takeoff 08:10), loadout, and the roles of Fursatun
+   (helicopters to follow), Saykal (escort to relieve) and Almakfir (convoy to cover).
+3. **Kneeboard images carry briefing content the text doesn't**:
+   - `PLN-M4-1`: the comms plan again, Russian and English.
+   - `PLN-M4-2`: the nav plan, DP → WP-1 062°/34 → WP-2 325°/22, plus the Almakfir convoy route.
+   - `PLN-M4-3`: a territory map with coloured areas, a front line (XXX) and labels ("Free Syrian
+     Army", "Outpost-347", "Al Safira military base").
+   - `PLN-M4-4`: close-up of the chemical-weapons use area.
+4. **"Study the occupied areas on the map" refers to mission drawings**, which are geometry
+   in the file. `drawings.layers.Common` holds 11 filled polygons in red/yellow/green fills, 3
+   ovals, 2 lines and 19 text labels: place names, "Free Syrian Army" (one copy hidden),
+   "Area of application of chemical weapons", "325°/22", "057°/34". **No legend.** Colour
+   meaning is implicit.
+5. **The author's numbers disagree:** the map label says 057°/34 for the first leg, the kneeboard
+   says 062°/34. Compute legs from the route, don't copy either.
+6. **Every enemy unit is hidden.** Blue (CJTF Blue) has no visible group, so under fog of war the
+   pilot knows no enemy positions; the territory drawing stands in for that.
+7. **The two sides' unit types overlap heavily**, which is exactly the case the user's type-prior
+   caveat names:
+
+   | type | own side (red) | enemy (blue, all hidden) |
+   |---|---|---|
+   | T-55 | ✓ | ✓ |
+   | BMP-2 | ✓ (hidden) | ✓ |
+   | ZU-23 | emplacement | technical (`tt_ZU-23`) |
+   | infantry | Soldier M4 GRG | Soldier M4 GRG, AK insurgents, RPG, Stinger |
+   | only enemy | | ZSU-23-4 Shilka, BMD-1, DShK/Kord technicals, smoke |
+   | only own | T-72B, BTR-80/82A, Tigr, S-125, Kub, MiG-21, L-39, Mi-24P, Mi-8 | |
+
+   A type prior helps only for the "only" rows. A T-55 or a BMP-2 tells nothing either way here.
+
 ## Still open
 
 - **The pre-mission fog-of-war approximation for enemy units:** which own unit "sees" which enemy
