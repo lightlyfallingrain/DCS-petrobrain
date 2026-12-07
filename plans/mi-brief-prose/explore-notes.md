@@ -1,0 +1,69 @@
+# Explore notes: the brief's prose and what is relevant in a briefing
+
+Started 2026-12-07, `/explore the prose section and what is relevant in briefing`. Builds on
+`plans/mi-briefing-reading/explore-notes.md` (MI-7), whose target shape (Mission / Flight / Route
+/ Support / Threat / Friendly operations / Bullseye) and rule "code reads facts, the model only
+reshapes prose" still stand.
+
+## Trigger
+
+Mission `mi-24-syria-csar` (Syria, 2015-11-24, red, Mi-24P x2 callsign 53, files in
+`win-mac-sync/from-windows/mission-files/mi-24-syria-csar/`). Its `description_text` is ~6 000
+characters, mostly story (Major Shilov in his "kimba") and world news (Caliber cruise missiles, UK
+approval, Charles de Gaulle), with the real tasking in a "COORDINATION AND SUPPORT" block and a
+comms plan in "COMMAND, CONTROL AND COMMUNICATION". The MI-7 prose sections came out as:
+- "Friendly operations" full of world news;
+- the actual task (CSAR for the downed Su-24M crew) missing, the shoot-down filed under "Support";
+- timings, NDBs and the controller dropped;
+- "Task: CAS" (the group's editor setting) beside a CSAR sortie.
+
+## Mock shown, user: "That is a good condensation."
+
+```
+Mission: CSAR. Su-24M (tail 83) crew ejected near Kepir at 10:24, over enemy
+         territory. Find and pick them up, return, land on the helipad you took off from.
+Flight:  Mi-24P x2, lead 53, AI wingman 14 (radio menu)
+Times:   start-up 10:35, takeoff 10:45, ~60 min
+Route:   Khmeimim Air Base -> 15°, 28.0 km -> WP1
+Control: Volga (middle zone controller, to 75 km) 119.700 MHz, R-863 ch9
+Threat:  terrorist groups; enemy-held areas marked on the map
+Comms:   Baikal ATC 118.500 (ch10), wingman 119.700 (ch9)
+NDBs:    Al Hanadi 414, Khmeimim OM 703 / MM 805, 25th SF field base 723,
+         FAC Zveroboy 737, Syrian Army checkpoint 635 kHz
+Friendly operations: (nothing for this sortie)
+```
+
+## User's answers (verbatim)
+
+1. **Story:** *"Only story very relevant to task, like "Su-24M (tail 83) crew ejected near Kepir at
+   10:24, over enemy territory. Find and pick them up, return, land on the helipad you took off
+   from." I can read the full story from DCS briefing window, not needed here."*
+2. **Comms plan and NDBs from the author's text:** *"do belong, own block"*.
+3. **Author's text vs the mission file:** *"file over prose. Files are what DCS reads for layout and
+   everything else."*
+4. **Task:** *"from text, if available. Fall back to editor setting (options there are limited)."*
+
+## New input from the DCS briefing screen
+
+- **Allies flights.** DCS's briefing shows, for this mission:
+  > *Mi-26 \* 1, Su-25 \* 2, Su-33 \* 2, Mi-8MTV2 \* 2, WingLoong-I \* 1*
+
+  *"The Mi-8 flight is relevant to my flight, though that is not really said anywhere on the
+  mission description. Allied (=friendly) flights is still important data."*
+
+  From the file: the two Mi-8s are **two separate single-ship groups** (`0MI-8MTV2-21`,
+  `0MI-8MTV2-252`, task Transport) that DCS lists together by type; a third, hidden late-activation
+  Mi-8 (`MI-8MTV2-17-2`) is not in DCS's list. Both visible Mi-8s take off from our own base
+  (36S YE 683 224). `-21`'s route passes our WP1 (37S BV 305 498 vs its 37S BV 291 498/306 500) and
+  runs north to 37S BV 345 689; `-252` flies straight to 37S BV 345 689 (ETA +11 min), which looks
+  like the pickup site near Kepir. So "relevant" here is visible in geometry: same departure field,
+  route through our area, a shared destination.
+- **Known threats.** *"DCS briefing lists 'known threats', this can be used for the coalition unit
+  types listing."* (The coalition unit-types list is MI-7's `type_prior`.)
+- **Route:** *"Route needs to become a standard navigation plan table"*.
+
+## Open (asked 2026-12-07)
+
+- What makes a friendly flight relevant to the pilot — the geometry above, or something else?
+- What DCS's "known threats" list shows for this mission, to pin which file groups it comes from.
+- Columns of the standard navigation plan table.
