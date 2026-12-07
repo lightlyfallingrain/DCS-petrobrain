@@ -172,6 +172,25 @@ def test_stale_schema_version_reading_is_not_current(tmp_path: Path) -> None:
     assert store.load_reading(_VALID_KEY) is None
 
 
+def test_stale_schema_warning_logged_once_per_key(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """2026-12-07, live: every status poll reads the reading twice, so
+    one stale reading flooded the console and buried the run's output."""
+    key_dir = tmp_path / _VALID_KEY
+    key_dir.mkdir()
+    (key_dir / "reading.json").write_text('{"schema_version": -1}')
+    store = ReadingStore(tmp_path)
+
+    with caplog.at_level("WARNING"):
+        for _ in range(5):
+            assert store.load_reading(_VALID_KEY) is None
+            assert not store.has_reading(_VALID_KEY)
+
+    stale = [r for r in caplog.records if "treating as not current" in r.message]
+    assert len(stale) == 1
+
+
 def test_keys_do_not_collide(tmp_path: Path) -> None:
     store = ReadingStore(tmp_path)
     store.save_miz(_VALID_KEY, b"first")
