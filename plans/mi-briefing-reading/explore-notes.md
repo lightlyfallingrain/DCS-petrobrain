@@ -115,7 +115,47 @@ operations**.
 - **Next:** look at a second mission file before designing anything. User: *"We need to look at a
   diffent mission file first, I'll copy it over."*
 
+### Refined 2026-12-07: hidden units still inform the enemy's *unit types*, for identification
+
+The "drop" above is about the briefing and about *where*. User, verbatim:
+
+> - the hidden units of "enemy" coalition are a very good hint for what *unit types* the enemy is
+>   expected to have. That is information a real crew would have, even if a DCS mission does not
+>   provide it. This is (mostly) needed for IFF, telling apart enemy/neural/friendly units. Do not
+>   bring this to the player facing briefing. Petrovich must not know *where* they are or how many
+>   or the exact set of units or unit types. But he can use the types to tell apart friend from
+>   foe, given that both sides don't use the same unit types.
+>   - IFF is yet to be built, but this is important input data for IFF
+
+So hidden enemy units feed **a per-coalition unit-type prior** for identification, and nothing
+else:
+- never the player-facing brief;
+- never a position, a count, or the exact set of units or types;
+- useful only where the two sides' types differ.
+
+The coarsening (types → something less than "the exact set") is a design question for the
+plan. Examples: a family or category ("Soviet-era SAM", "NATO MBT"), or a type only when a
+visible unit on the same side also has it.
+
+### Fog of war is the knowledge rule for unit positions
+
+User, verbatim:
+
+> - I have my F10 set to "fog of war", we should follow that principle.
+>   - location of own coalition units is known, they would report to HQ and a briefing would have
+>     them
+>   - friendly units would report enemy sightings/contacts to HQ and, while imperfect, the
+>     fog-of-war knowledge of enemy units and positions would be in briefing
+
+- **Own-coalition units:** positions known, and in the brief.
+- **Enemy units:** known only as far as own units would have seen and reported them,
+  imperfectly. DCS's fog-of-war F10 view shows enemy units the coalition currently detects. A
+  pre-mission reading has no live detection, so "what own units would have reported at mission
+  start" needs a defined approximation, still open below.
+- This mission's `forcedOptions` is empty, so the F10 view is the player's own setting.
+
 ## Still open
 
-- How much of the visible (non-hidden) units' placement counts as knowledge the player's side
-  has. The F10 map visibility options may decide it.
+- **The pre-mission fog-of-war approximation for enemy units:** which own unit "sees" which enemy
+  unit at start, and how imperfect the report is (position blurred? type coarsened? count?).
+- **Neutral coalition:** same rule as enemy, or known like own?
