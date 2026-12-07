@@ -303,3 +303,8 @@ Not applicable — no phase/mode state machine here.
 `[[WM-B8]]` was REJECTED 2026-10-16, so nothing is unblocked here (main-loop correction 2026-12-07). Body-layer's `belief/tools.py` also calls `find_place_by_name`, so accent-insensitive matching reaches Petrovich's place lookup too — a gain, not a contract change. No other milestone is narrowed or
 complicated: `find_place_by_name`'s external contract (`PlaceMatch` shape, HTTP response shape in
 `api/server.py`) is unchanged, so mission-interpreter's `world_model_client` needs no change.
+
+
+## U2 — existing probe stores and the SCHEMA_VERSION 3→4 bump (decided 2026-12-07)
+
+The bump makes every existing `<region>-probe.sqlite` fail `check_probe_paired_with_base` against a rebuilt base store; `describe_position` then falls back to base-only elevation/surface_type. Asked: keep probe data via a separate pairing version, or accept. **User: "Orphan them, it's fine."** Built as is; no separate pairing version.
