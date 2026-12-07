@@ -833,6 +833,16 @@ down temporarily **as far as 140 km/h (the best-climb speed the user found), nev
 140 km/h as its one lower bound, as a function of the geometry ahead as before. The bench numbers that used 50 and
 100 km/h are re-run in the build.
 
+**U90/U91 answered again 2026-12-07 (user, verbatim), after the build showed that at 140 km/h the steady climb follows
+ground only up to 20.6 % and asked whether a slower speed gives the steeper climb path:** *"OK to slow down to 100
+km/h for terrain clearance. Below that lift is increasingly used to maintain altitude and climb rate decreases."*
+So D9-6's one lower bound becomes **100 km/h**, for the set height and the floor alike (the main loop reads "terrain
+clearance" as both, since the 140 km/h answer made them one rule); a speed goal already at or under 100 km/h is not
+slowed for ground. 100 km/h equals `min_take_ias_kmh`, so the bound stays at or above it. *Superseded 2026-12-07:
+the 140 km/h bound above and everywhere it was carried.* Note for the bench and the toy: they hold the climb rate
+the same at every speed, so slowing toward 100 km/h shows only the steeper path, not the climb rate the user says
+starts falling below 100 km/h.
+
 **The user's idea, recorded (not designed):** *"you mentioned ground line and floor line. A 3D track would
 actually be a really good goal representation for the flight law. I'm not sure if it's practical, though."* A
 goal as a 3D track (position and height over the ground along a path, with the speed along it) rather than
