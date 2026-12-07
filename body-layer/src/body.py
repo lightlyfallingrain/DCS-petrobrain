@@ -3830,6 +3830,28 @@ def _maybe_start_mission_briefing(
     event_theatre_raw = event.get("theatre")
     event_theatre = event_theatre_raw if isinstance(event_theatre_raw, str) else None
     on_ground = crew_console.on_ground if crew_console is not None else False
+    # One line per mission start, whichever way it goes: both the key-less
+    # failure and a successful hand-off were otherwise silent (2026-12-07,
+    # an old Windows collector sent no key and nothing said so anywhere).
+    if event_key is not None:
+        logger.info(
+            "mission briefing: key %s (theatre %r, adopted=%s) -- asking MI service",
+            event_key,
+            event_theatre,
+            adopted,
+        )
+    elif "mission_key" not in event:
+        logger.warning(
+            "mission briefing: mission-start event has no 'mission_key' field -- "
+            "collector or mission-start Hook predates BL-15 Stage 2; update both "
+            "(Hook: copy to Saved Games\\DCS\\Scripts\\Hooks, restart DCS)"
+        )
+    else:
+        logger.warning(
+            "mission briefing: no mission key (mission_file_error=%r, mission_path=%r)",
+            event.get("mission_file_error"),
+            event.get("mission_path"),
+        )
     new_state, new_reading, events = advance_briefing_state(
         previous_briefing_state,
         None,
