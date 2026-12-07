@@ -228,9 +228,28 @@ What this mission adds that the first one did not show:
   fix."* The reading does not reconcile or correct author-written headings.
 
 - **Nav table: computed from the route, true courses.** User: *"true courses."*
+- **Weapons and fuel loadout go in the brief.** User: *"weapons and fuel loadout is also needed in
+  briefing"*. Both are FACTs from the player unit's payload in the mission file.
+- **Fog of war for visible enemy units: a later stage, rule sketched.** User, on the thought
+  experiment (BMP group 6 km in the open, ZU-23 15 km behind a hill, SA-6 40 km inside
+  early-warning coverage):
+
+  > defer as alter stage. But using the example, what a friendly unit can realistically detect ->
+  > BMP group, yes. ZU-23, no. SA-6, yes since non-mobile SAM sites would get picked up by EAW
+  > flights, their positions would be known. Mobile SAM may move unpredictably and keep it's radar
+  > off while doing so, therefore it's location cannot be known unless its radar is on and EAW can
+  > detect it. This is all deterministic code checks.
+
+  - What a friendly unit could realistically see: reported (the BMP group in the open, near).
+  - Masked by terrain: not reported (the ZU-23 behind a hill).
+  - **Fixed SAM sites: known**, because early-warning flights pick them up.
+  - **Mobile SAMs: unknown** unless the radar is on and early warning can detect it.
+  - **All deterministic code, no model.**
+- **Neutral coalition: fog of war**, same as enemy. User: *"fog of war"*.
+- **Printout: the pilot's brief, not key-value lists**, fixed on this branch. User: *"There's little
+  value in key-value pair lists for me, in branch."*
 
 ## Still open
 
-- **The pre-mission fog-of-war approximation for enemy units:** which own unit "sees" which enemy
-  unit at start, and how imperfect the report is (position blurred? type coarsened? count?).
-- **Neutral coalition:** same rule as enemy, or known like own?
+- Nothing blocking. The fog-of-war stage's own details (ranges, line-of-sight source, which
+  types count as fixed versus mobile SAM, how a report is coarsened) are for that stage's plan.
