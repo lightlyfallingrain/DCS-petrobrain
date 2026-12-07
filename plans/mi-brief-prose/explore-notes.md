@@ -62,6 +62,31 @@ Friendly operations: (nothing for this sortie)
   types listing."* (The coalition unit-types list is MI-7's `type_prior`.)
 - **Route:** *"Route needs to become a standard navigation plan table"*.
 
+## Mock 1 (artifact, https://claude.ai/artifact/Pk97KEb4XkgH7A8rGd9X7k), user's corrections (verbatim)
+
+- Known threats with counts: *"hide counts, we're not supposed to know exact numbres."*
+- Allied flights: *"can their mission be determined? from their mission/waypoint data, there should
+  be some mention of what they do. Aircraft type alone is useless."*
+- "You lead; wingman (tail 14) is AI, controlled from the radio menu": *"drop, not usefull this is
+  the standard case."*
+- Map legend lines: *"this is mostly information for Petrovich, not me."*
+- Weather, departure, presets: *"one item per line for easy reading"*.
+
+### What the file says each allied flight does (2026-12-07, this mission)
+
+Group task plus waypoint actions (`route.points[*].task.params.tasks[*]`, `WrappedAction`s skipped):
+
+| group | type ×n, callsign | file | reads as |
+|---|---|---|---|
+| Rotary-3 | Mi-26 ×1, 106 | Transport, one point, TakeOffParking | parked at Khmeimim |
+| 0MI-8MTV2-21 | Mi-8MT ×1, 21 | Transport, 22-point loop north through our WP1 area to 37S BV 345 689 and back, Land at Khmeimim | search pattern |
+| 0MI-8MTV2-252 | Mi-8MT ×1, 252 | Transport, `Follow` group 21, then `Land` at 37S BV 345 689 for 3 900 s | the rescue pickup |
+| SU-35-23 | Su-33 ×2, 77 | CAP, `EngageTargets` Air, `Orbit` race-track 4 500 m near 36S YE 670 331 | air cover over the coast |
+| SU-25-30 | Su-25 ×2, 30 | CAS, `EngageTargets` helos/ground/ships, `AttackGroup` → FSA infantry (blue, visible) near 36S YE 624 615 | strike on an enemy group |
+| UAV-1 | WingLoong-I ×1, Enfield11 | `Orbit` race-track 6 000 m over 37S BV 298 521 (our WP1 area) | overwatch of the SAR area |
+
+Not a flight but relevant: friendly ground group "PAN" (BTR-82A) at 37S BV 314 505, beside our WP1.
+
 ## Open (asked 2026-12-07)
 
 - What makes a friendly flight relevant to the pilot — the geometry above, or something else?
