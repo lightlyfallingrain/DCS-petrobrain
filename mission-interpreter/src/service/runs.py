@@ -26,6 +26,7 @@ a caller (this process has no reason to echo a stack trace over HTTP)."""
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import queue
 import sys
@@ -33,12 +34,13 @@ import threading
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TextIO
 
 from miz.reader import MizParseError
 from player_intent.console import PlayerIntentConsole
 from player_intent.main import DEFAULT_OLLAMA_URL, interpret
 from runtime.compile import compile_current_mission
+from service.briefing_text import answers_from_understanding, render_briefing
 from service.store import QuestionsOutcome, ReadingStore
 from synth.ollama_client import (
     OllamaModelNotPulledError,
@@ -113,8 +115,14 @@ class RunManager:
         world_model_url: str,
         ollama_model: str,
         ollama_url: str = DEFAULT_OLLAMA_URL,
+        console_output: TextIO | None = None,
     ) -> None:
         self._store = store
+        # The questions console's own stream (`sys.stdout` unless a test
+        # passes one) -- also where mission starts and reused readings are
+        # announced, so the person at this terminal sees every reading
+        # Petrovich is given (user, 2026-12-07).
+        self._out = console_output
         self._world_model_url = world_model_url
         self._ollama_model = ollama_model
         self._ollama_url = ollama_url
@@ -152,6 +160,7 @@ class RunManager:
         (the server turns this into a `400`) if no route was ever stored
         for `key` -- `PUT /missions/{key}` must precede this call."""
         if self._store.has_reading(key):
+            self._print_saved_reading(key)
             return "done"
         if not self._store.has_route(key):
             raise ValueError(
@@ -164,6 +173,43 @@ class RunManager:
             self._records[key] = _RunRecord(key=key)
         self._queue.put(key)
         return "queued"
+
+    def announce_mission_start(self, key: str) -> None:
+        """One line per `PUT /missions/{key}` -- every DCS mission start
+        body-layer hands over, reused or new, hot or cold."""
+        route = self._store.load_route(key) or {}
+        start_kind = route.get("start_kind", "unknown")
+        saved = (
+            "saved reading on file"
+            if self._store.has_reading(key)
+            else "no saved reading"
+        )
+        out = self._output()
+        out.write(
+            f"--- mission start: key {key[:12]}..., {start_kind} start, {saved} ---\n"
+        )
+        out.flush()
+
+    def _print_saved_reading(self, key: str) -> None:
+        reading = self._store.load_reading(key)
+        if reading is None:
+            return
+        meta = self._store.load_meta(key) or {}
+        out = self._output()
+        out.write(
+            render_briefing(
+                reading,
+                answers_from_understanding(self._store.load_understanding(key)),
+                title=(
+                    f"using saved reading, key {key[:12]}... "
+                    f"(questions: {meta.get('questions', 'unknown')})"
+                ),
+            )
+        )
+        out.flush()
+
+    def _output(self) -> TextIO:
+        return self._out if self._out is not None else sys.stdout
 
     def finish_without_answers(self, key: str) -> None:
         record = self._records.get(key)
@@ -192,7 +238,11 @@ class RunManager:
 
         miz_path = self._store.miz_path(key)
         record.state = "running"
-        console = PlayerIntentConsole(input_=sys.stdin, output=sys.stdout)
+        console = PlayerIntentConsole(
+            input_=sys.stdin,
+            output=self._output(),
+            discard_pending=_discard_typed_ahead,
+        )
         self._print_run_header(console, key, miz_path)
 
         def _on_question_count(count: int) -> None:
@@ -237,6 +287,17 @@ class RunManager:
             questions=questions,
         )
         record.state = "done"
+        console.output.write(
+            render_briefing(
+                dataclasses.asdict(compact),
+                [
+                    (tagged.value.question_text, tagged.value.parsed)
+                    for tagged in understanding.player_intent
+                ],
+                title=f"done: reading saved (questions: {questions})",
+            )
+        )
+        console.output.flush()
 
     def _print_run_header(
         self, console: PlayerIntentConsole, key: str, miz_path: Path
@@ -247,3 +308,17 @@ class RunManager:
         # wrapper, since nothing else about `PlayerIntentConsole` needs
         # changing for this.
         console.output.write(f"--- {miz_path.name} (key {key[:12]}...) ---\n")
+
+
+def _discard_typed_ahead() -> None:
+    """Drop whatever was typed into the terminal before a question appeared
+    (`player_intent.console`'s own docstring): `TCIFLUSH` discards the
+    tty's pending input. A no-op when stdin is not a terminal (tests, a
+    pipe) or `termios` is unavailable -- never fails a run over this."""
+    try:
+        import termios
+
+        if sys.stdin.isatty():
+            termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+    except (ImportError, OSError, ValueError):
+        pass

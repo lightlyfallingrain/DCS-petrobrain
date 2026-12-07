@@ -13,8 +13,18 @@ attempt also fails, the raw line is recorded as-is with `question_kind`
 still reflecting what was actually asked (not silently promoted to look
 like a real typed answer) -- so a consumer reading `PlayerAnswer` can tell
 "this is a real `bool`" from "this is unparsed text left over from a
-failed `bool` question." `"free_text"` questions never fail to parse
-(any line, including blank, is accepted verbatim).
+failed `bool` question." `"free_text"` questions never fail to parse.
+
+**A blank or whitespace-only line is never an answer, of any kind** (user,
+2026-12-07): it is skipped without counting as an attempt, and the read
+continues. A stray Enter pressed while a long run was still working had
+answered a `bool` question with `""` and burned its re-prompt.
+
+**Input typed before a question appears is discarded** (user, 2026-12-07):
+`discard_pending`, when given, is called before each question's first
+prompt -- the MI service passes a terminal input flush, so a line typed
+during the minutes-long model run cannot answer a question its author never
+saw (or a later mission's).
 
 **A stop signal -- true EOF or an externally-set `stop_event` -- yields no
 answer, never an empty `FACT`** (`plans/bl15-mission-start/
@@ -61,6 +71,7 @@ class PlayerIntentConsole:
 
     input_: TextIO
     output: TextIO
+    discard_pending: Callable[[], None] | None = None
 
     def run(
         self,
@@ -107,6 +118,8 @@ class PlayerIntentConsole:
                 return None
             if attempt > 0:
                 self.output.write(_RETRY_PROMPT + "\n")
+            elif self.discard_pending is not None:
+                self.discard_pending()
             self._print_prompt(question)
             maybe_line = self._read_line()
             if maybe_line is None:
@@ -146,13 +159,16 @@ class PlayerIntentConsole:
 
     def _read_line(self) -> str | None:
         """`None` means true EOF -- `readline()`'s own raw return is `""`
-        (zero characters) only then; a blank interactively-typed line
-        reads raw as `"\\n"`, which still strips to `""` but is a real
-        answer, not an end of input (module docstring)."""
-        raw = self.input_.readline()
-        if raw == "":
-            return None
-        return raw.rstrip("\n")
+        (zero characters) only then. A blank or whitespace-only line is
+        skipped and the read continues (module docstring), so the line
+        returned always has non-whitespace content."""
+        while True:
+            raw = self.input_.readline()
+            if raw == "":
+                return None
+            line = raw.rstrip("\n")
+            if line.strip():
+                return line
 
 
 def _parse(question: Question, line: str) -> bool | str | int | None:
