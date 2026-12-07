@@ -59,14 +59,6 @@ def _full_compact() -> RuntimeMissionUnderstanding:
                 basis=("world_model:find_place_by_name",),
             ),
         ),
-        expected_threats=(
-            Tagged(
-                value="sam: near the ridge",
-                epistemic_status="INFERENCE",
-                basis=("model:qwen3", "player:console"),
-                confidence="high",
-            ),
-        ),
     )
 
 
@@ -86,7 +78,6 @@ def test_asdict_json_round_trip() -> None:
     assert round_tripped["phases"][0]["value"]["name"] == "DEPARTURE"
     assert round_tripped["route"][0]["value"]["place_name"] == "Ridgeline"
     assert round_tripped["key_locations"][0]["value"]["id"] == "Zone-Circle"
-    assert round_tripped["expected_threats"][0]["value"] == "sam: near the ridge"
 
 
 def test_absent_optional_field_values_serialize_as_null() -> None:

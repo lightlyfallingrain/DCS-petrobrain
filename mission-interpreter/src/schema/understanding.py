@@ -3,11 +3,15 @@ Understanding -- `plans/mi3-mission-understanding-schema/plan.md`.
 
 This module declares shape only; `build.py`'s `build_mission_understanding`
 does the actual mapping from an `EnrichedMission` (MI-2's output). Fields
-MI-3 doesn't populate (`purpose`, `task`, `known_threats`, `player_intent`)
-are declared now with `None`/`()` defaults so BL-7 and any hand-written
-fixture can already target the full intended shape without this stage
-pretending to populate them -- they become real `Tagged[...]` values once
-MI-4 (capable-model synthesis) exists to fill them in.
+MI-3 doesn't populate (`purpose`, `task`, `player_intent`) are declared now
+with `None`/`()` defaults so BL-7 and any hand-written fixture can already
+target the full intended shape without this stage pretending to populate
+them -- they become real `Tagged[...]` values once MI-4 (capable-model
+synthesis) exists to fill them in.
+
+`known_threats`/`Threat` (MI-4's own-side-hidden-units-as-threats
+mechanism) were removed by `plans/mi-briefing-reading/plan.md` Stage 1 --
+the own-side-hidden-units-as-threats defect, E3 -- `SCHEMA_VERSION` -> 2.
 
 Every populated field uses `tags.Tagged[T]` -- see that module's docstring
 for the FACT/OBSERVATION definitions used here:
@@ -38,7 +42,12 @@ from typing import Literal
 from schema.tags import Tagged
 from world_enrich.schema import EnrichedRoutePoint, WorldRef
 
-SCHEMA_VERSION = 1
+#: Bumped to 2 by `plans/mi-briefing-reading/plan.md` Stage 1: `Threat`/
+#: `known_threats` removed (the own-side-hidden-units-as-threats defect,
+#: E3). A reading stored under version 1 is simply "not current" --
+#: `service/store.py` already treats a version mismatch that way, so no
+#: migration path is needed.
+SCHEMA_VERSION = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,25 +81,6 @@ class ImportantLocation:
     id: str
     kind: str  # "unit_group" | "trigger_zone"
     world_ref: WorldRef
-
-
-@dataclass(frozen=True, slots=True)
-class Threat:
-    """One model-inferred (MI-4) known threat. `kind` is a coarse category
-    (e.g. `"armor"`, `"sam"`, `"unknown"` -- see `filter.threat_signals`'s
-    lookup table, the deterministic source the model's threat summary is
-    ultimately derived from) and `description` is the model's own prose.
-
-    `area_ref` is deliberately always `None` for MI-4's first pass: the
-    model receives threat-signal place names only as prose (never a
-    `WorldRef`, see `synth/prompts.py`), and re-resolving its free-text
-    output back to a specific `WorldRef` is itself a judgment call this
-    stage doesn't make yet -- left `None` rather than guessed, the same
-    posture as `Ownship.role`."""
-
-    kind: str
-    description: str
-    area_ref: WorldRef | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,7 +120,6 @@ class MissionUnderstanding:
     # Deferred to later stages -- never populated, never guessed, by MI-3:
     purpose: Tagged[str] | None = None
     task: Tagged[str] | None = None
-    known_threats: tuple[Tagged[Threat], ...] = field(default=())
     # MI-5 (player_intent/questions.py, console.py) populates this --
     # every populated entry uses epistemic_status="FACT" (the player
     # stating their own intent directly is the most ground-truth a value

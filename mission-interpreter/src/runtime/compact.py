@@ -88,4 +88,3 @@ class RuntimeMissionUnderstanding:
     phases: tuple[Tagged[MissionPhase], ...] = field(default=())
     route: tuple[Tagged[CompactRoutePoint], ...] = field(default=())
     key_locations: tuple[Tagged[CompactLocation], ...] = field(default=())
-    expected_threats: tuple[Tagged[str], ...] = field(default=())

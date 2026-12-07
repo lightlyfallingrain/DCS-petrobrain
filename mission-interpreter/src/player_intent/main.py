@@ -1,9 +1,13 @@
 """MI-5 entry point (`plans/mi5-player-questions/plan.md`, Implementation
 Plan stage 4): wires MI-1 through MI-5 into one script -- parse a `.miz`,
 filter author-only knowledge, enrich against world-model, build the
-mechanical `MissionUnderstanding`, synthesize purpose/task/known_threats
-against a local Ollama daemon, run the player-question console over real
+mechanical `MissionUnderstanding`, synthesize purpose/task against a
+local Ollama daemon, run the player-question console over real
 stdin/stdout, and print the final `MissionUnderstanding` as JSON.
+
+**`plans/mi-briefing-reading/plan.md` Stage 1** removes the old threat-
+signal mechanism (`filter.threat_signals`, `known_threats`) entirely --
+the own-side-hidden-units-as-threats defect, E3.
 
 No committed MI-3->MI-4->MI-5 CLI chain existed before this stage
 (`mission-interpreter/ROADMAP.md`), so this follows the exact same
@@ -44,7 +48,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 from filter.crew_available import filter_crew_available
-from filter.threat_signals import derive_threat_signals
 from miz.reader import read_miz
 from player_intent.console import PlayerIntentConsole
 from runtime.compile import compile_current_mission
@@ -52,7 +55,7 @@ from schema.build import build_mission_understanding
 from schema.understanding import MissionUnderstanding
 from synth.ollama_client import OllamaClient
 from synth.synthesize import synthesize_mission_understanding
-from world_enrich.enrich import enrich_mission, enrich_threat_signals
+from world_enrich.enrich import enrich_mission
 from world_enrich.world_model_client import WorldModelClient
 
 DEFAULT_WORLD_MODEL_URL = "http://127.0.0.1:7792"
@@ -78,10 +81,10 @@ def interpret(
 ) -> MissionUnderstanding:
     """MI-1 through MI-5 over one `.miz`, end to end -- parse, filter
     author-only knowledge, enrich against world-model, build the
-    mechanical `MissionUnderstanding`, synthesize purpose/task/
-    known_threats, then run `console` over whatever questions remain.
-    `stop_event`/`on_question_count` (the MI service's own seams, Stage 2)
-    are forwarded to `console.run` unchanged; the CLI's own call passes
+    mechanical `MissionUnderstanding`, synthesize purpose/task, then run
+    `console` over whatever questions remain. `stop_event`/
+    `on_question_count` (the MI service's own seams, Stage 2) are
+    forwarded to `console.run` unchanged; the CLI's own call passes
     neither, so only true EOF can end its console session early
     (`console.py`'s own docstring)."""
     raw = read_miz(miz_path)
@@ -91,12 +94,9 @@ def interpret(
     enriched = enrich_mission(crew_available, world_client)
     understanding = build_mission_understanding(enriched)
 
-    threat_signals = derive_threat_signals(raw)
-    enriched_threats = enrich_threat_signals(threat_signals, world_client)
-
     ollama_client = OllamaClient(model=ollama_model, base_url=ollama_url)
     understanding = synthesize_mission_understanding(
-        understanding, raw.briefing, enriched_threats, ollama_client
+        understanding, raw.briefing, ollama_client
     )
 
     return console.run(understanding, stop_event, on_question_count)

@@ -4,9 +4,12 @@ double (same "no wire-format fidelity needed at this layer" posture as
 `test_enrich.py`'s `FakeWorldModelClient` -- `test_synth_ollama_client.py`
 already covers the real HTTP client).
 
-`test_prompt_never_contains_a_raw_coordinate` is the concrete regression
-test for the plan's "never leak hidden-unit position" invariant -- see
-`prompts.py`'s module docstring.
+The threat-signal channel this prompt used to also carry (and its own
+coordinate-leak regression test) was removed by `plans/
+mi-briefing-reading/plan.md` Stage 1; the equivalent "no raw
+position/name leak" regression test is re-homed to `filter.type_prior`
+(Stage 3), the one module that now reads every hidden group's type --
+see `tests/test_filter_type_prior.py`.
 """
 
 from __future__ import annotations
@@ -22,7 +25,6 @@ from schema.understanding import MissionUnderstanding, Ownship
 from synth.ollama_client import OllamaOutputError
 from synth.prompts import build_messages
 from synth.synthesize import synthesize_mission_understanding
-from world_enrich.schema import EnrichedThreatSignal, WorldRef
 
 _EMPTY_BRIEFING = BriefingText(
     description_text="Escort the convoy through the valley.",
@@ -74,25 +76,26 @@ _HAPPY_RESPONSE: dict[str, Any] = {
         "basis": "blue task text",
         "confidence": "high",
     },
-    "known_threats": [
-        {
-            "kind": "armor",
-            "description": "Armor reported near Jablah.",
-            "epistemic_status": "ASSUMPTION",
-            "basis": "threat signal summary",
-            "confidence": "low",
-        }
-    ],
 }
 
 
-def test_happy_path_populates_purpose_task_known_threats() -> None:
+def test_build_messages_carries_theatre_and_briefing_text() -> None:
+    understanding = _base_understanding()
+
+    messages = build_messages(understanding, _EMPTY_BRIEFING)
+
+    assert len(messages) == 2
+    assert messages[0]["role"] == "system"
+    user_text = messages[1]["content"]
+    assert "TestTheatre" in user_text
+    assert "Escort the convoy through the valley." in user_text
+
+
+def test_happy_path_populates_purpose_task() -> None:
     understanding = _base_understanding()
     client = _FakeOllamaClient(_HAPPY_RESPONSE)
 
-    result = synthesize_mission_understanding(
-        understanding, _EMPTY_BRIEFING, (), client
-    )
+    result = synthesize_mission_understanding(understanding, _EMPTY_BRIEFING, client)
 
     assert result.purpose is not None
     assert result.purpose.value == "Escort a supply convoy through hostile territory."
@@ -101,13 +104,6 @@ def test_happy_path_populates_purpose_task_known_threats() -> None:
 
     assert result.task is not None
     assert result.task.epistemic_status == "INFERENCE"
-
-    assert len(result.known_threats) == 1
-    threat_tag = result.known_threats[0]
-    assert threat_tag.epistemic_status == "ASSUMPTION"
-    assert threat_tag.confidence == "low"
-    assert threat_tag.value.kind == "armor"
-    assert threat_tag.value.area_ref is None
 
 
 def test_model_claiming_fact_is_rejected_not_upgraded() -> None:
@@ -119,100 +115,21 @@ def test_model_claiming_fact_is_rejected_not_upgraded() -> None:
     understanding = _base_understanding()
     client = _FakeOllamaClient(bad_response)
 
-    result = synthesize_mission_understanding(
-        understanding, _EMPTY_BRIEFING, (), client
-    )
+    result = synthesize_mission_understanding(understanding, _EMPTY_BRIEFING, client)
 
-    # Degrades gracefully: purpose/task/known_threats stay unpopulated,
-    # not silently accepted with an upgraded/overwritten epistemic_status.
+    # Degrades gracefully: purpose/task stay unpopulated, not silently
+    # accepted with an upgraded/overwritten epistemic_status.
     assert result.purpose is None
     assert result.task is None
-    assert result.known_threats == ()
 
 
 def test_ollama_output_error_leaves_understanding_unchanged() -> None:
     understanding = _base_understanding()
     client = _FakeOllamaClient(response=None)  # configured to raise
 
-    result = synthesize_mission_understanding(
-        understanding, _EMPTY_BRIEFING, (), client
-    )
+    result = synthesize_mission_understanding(understanding, _EMPTY_BRIEFING, client)
 
     assert result is understanding
-
-
-def test_prompt_never_contains_a_raw_coordinate() -> None:
-    """The concrete regression test for "never leak hidden-unit position":
-    build a threat signal whose world_ref carries an easily-greppable
-    coordinate, and assert neither that coordinate nor the generic
-    'x'/'z' JSON keys ever appear in the constructed prompt string."""
-    leak_x, leak_z = 123456.789, 987654.321
-    threat_signal = EnrichedThreatSignal(
-        kind="armor",
-        world_ref=WorldRef(
-            position={
-                "x": leak_x,
-                "z": leak_z,
-                "nearest_settlement": {"name": "Jablah"},
-            },
-            name_matches=(),
-        ),
-    )
-    understanding = _base_understanding()
-
-    messages = build_messages(understanding, _EMPTY_BRIEFING, (threat_signal,))
-
-    full_text = json.dumps(messages)
-    assert str(leak_x) not in full_text
-    assert str(leak_z) not in full_text
-    assert "Jablah" in full_text  # the place name itself is expected to appear
-
-
-def test_prompt_uses_name_matches_over_nearest_settlement() -> None:
-    threat_signal = EnrichedThreatSignal(
-        kind="sam",
-        world_ref=WorldRef(
-            position={"x": 1.0, "z": 2.0, "nearest_settlement": {"name": "Fallback"}},
-            name_matches=({"name": "Preferred"},),
-        ),
-    )
-    understanding = _base_understanding()
-
-    messages = build_messages(understanding, _EMPTY_BRIEFING, (threat_signal,))
-
-    full_text = json.dumps(messages)
-    assert "Preferred" in full_text
-    assert "sam reported/expected near Preferred" in full_text
-
-
-def test_prompt_handles_no_named_place_gracefully() -> None:
-    threat_signal = EnrichedThreatSignal(
-        kind="unknown",
-        world_ref=WorldRef(
-            position={"x": 1.0, "z": 2.0, "nearest_settlement": None},
-            name_matches=(),
-        ),
-    )
-    understanding = _base_understanding()
-
-    messages = build_messages(understanding, _EMPTY_BRIEFING, (threat_signal,))
-
-    full_text = json.dumps(messages)
-    assert "no named place nearby" in full_text
-
-
-def test_response_missing_known_threats_raises_output_error_and_degrades() -> None:
-    bad_response = json.loads(json.dumps(_HAPPY_RESPONSE))
-    del bad_response["known_threats"]
-    understanding = _base_understanding()
-    client = _FakeOllamaClient(bad_response)
-
-    result = synthesize_mission_understanding(
-        understanding, _EMPTY_BRIEFING, (), client
-    )
-
-    assert result.known_threats == ()
-    assert result.purpose is None
 
 
 @pytest.mark.parametrize("bad_confidence", ["FACT", "urgent", "", None, 5])
@@ -222,8 +139,6 @@ def test_invalid_confidence_is_rejected(bad_confidence: object) -> None:
     understanding = _base_understanding()
     client = _FakeOllamaClient(bad_response)
 
-    result = synthesize_mission_understanding(
-        understanding, _EMPTY_BRIEFING, (), client
-    )
+    result = synthesize_mission_understanding(understanding, _EMPTY_BRIEFING, client)
 
     assert result.purpose is None

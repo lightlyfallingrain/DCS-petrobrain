@@ -44,19 +44,6 @@ def detect_questions(understanding: MissionUnderstanding) -> tuple[Question, ...
     )
     questions.extend(_detect_purpose_or_task_question(understanding, field_name="task"))
 
-    for index, threat in enumerate(understanding.known_threats):
-        if threat.confidence == "low":
-            questions.append(
-                Question(
-                    id=f"threat_{index}",
-                    text=(
-                        "Petrovich isn't sure about this: "
-                        f"'{threat.value.description}'. Is that a real threat?"
-                    ),
-                    kind="bool",
-                )
-            )
-
     return tuple(questions)
 
 

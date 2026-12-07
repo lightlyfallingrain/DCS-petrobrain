@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from player_intent.questions import detect_questions
 from schema.tags import Tagged
-from schema.understanding import MissionUnderstanding, Ownship, Threat
+from schema.understanding import MissionUnderstanding, Ownship
 
 _RESOLVED_OWNSHIP: Tagged[Ownship | None] = Tagged(
     value=Ownship(aircraft="Mi-24P", flight="Visible Group", role=None),
@@ -114,34 +114,6 @@ def test_task_still_none_produces_a_free_text_question() -> None:
     assert task_questions[0].kind == "free_text"
 
 
-def test_low_confidence_threat_produces_a_bool_question() -> None:
-    threats = (
-        Tagged(
-            value=Threat(
-                kind="armor", description="tanks near the FARP", area_ref=None
-            ),
-            epistemic_status="INFERENCE",
-            basis=("synth:ollama",),
-            confidence="low",
-        ),
-        Tagged(
-            value=Threat(kind="sam", description="SA-6 battery", area_ref=None),
-            epistemic_status="INFERENCE",
-            basis=("synth:ollama",),
-            confidence="high",
-        ),
-    )
-    understanding = _base_understanding(known_threats=threats)
-
-    questions = detect_questions(understanding)
-
-    threat_questions = [q for q in questions if q.id.startswith("threat_")]
-    assert len(threat_questions) == 1
-    assert threat_questions[0].id == "threat_0"
-    assert threat_questions[0].kind == "bool"
-    assert "tanks near the FARP" in threat_questions[0].text
-
-
 def test_medium_or_high_confidence_purpose_produces_no_question() -> None:
     purpose = Tagged(
         value="Interdict enemy armor column",
@@ -169,17 +141,7 @@ def test_fully_resolved_high_confidence_understanding_produces_no_questions() ->
         basis=("synth:ollama",),
         confidence="high",
     )
-    threats = (
-        Tagged(
-            value=Threat(kind="sam", description="SA-6 battery", area_ref=None),
-            epistemic_status="INFERENCE",
-            basis=("synth:ollama",),
-            confidence="high",
-        ),
-    )
-    understanding = _base_understanding(
-        purpose=purpose, task=task, known_threats=threats
-    )
+    understanding = _base_understanding(purpose=purpose, task=task)
 
     questions = detect_questions(understanding)
 

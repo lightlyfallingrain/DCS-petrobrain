@@ -35,17 +35,9 @@ independently-testable rules, one per question-id pattern MI-5's
   return `Tagged[str | None]`, never a bare `None`, which is why
   `RuntimeMissionUnderstanding.purpose`/`.task` are typed `Tagged[str |
   None]` rather than `Tagged[str] | None`.
-- `question_id.startswith("threat_")` -- the trailing integer indexes into
-  `understanding.known_threats` (stable: nothing between question
-  detection and this compilation mutates that tuple). `True` keeps the
-  threat in `expected_threats`, raises `confidence` to `"high"`, adds
-  `"player:console"` to `basis`. `False` drops it from the *compact*
-  projection only -- the raw `MissionUnderstanding.known_threats` this
-  reads from is never mutated, mirroring MI-1.5's "raw tree keeps
-  everything, filtered tree doesn't" pattern applied to a different filter
-  axis. **This index-based lookup silently breaks if a future stage
-  inserted between MI-5 and MI-6 reorders/filters `known_threats`** --
-  flagged in the plan's Risks & Unknowns, not addressed here.
+`known_threats`/`expected_threats` (the "is that a real threat?" question
+and its reconciliation) were removed by `plans/mi-briefing-reading/
+plan.md` Stage 1 -- the own-side-hidden-units-as-threats defect, E3.
 """
 
 from __future__ import annotations
@@ -56,7 +48,7 @@ from runtime.compact import (
     RuntimeMissionUnderstanding,
 )
 from schema.tags import Tagged
-from schema.understanding import MissionUnderstanding, PlayerAnswer, Threat
+from schema.understanding import MissionUnderstanding, PlayerAnswer
 
 
 def compile_current_mission(
@@ -65,7 +57,6 @@ def compile_current_mission(
     ownship = _reconcile_ownship(understanding)
     purpose = _reconcile_purpose_or_task(understanding, field_name="purpose")
     task = _reconcile_purpose_or_task(understanding, field_name="task")
-    expected_threats = _reconcile_threats(understanding)
 
     return RuntimeMissionUnderstanding(
         schema_version=understanding.schema_version,
@@ -76,7 +67,6 @@ def compile_current_mission(
         phases=understanding.mission_phases,
         route=_build_route(understanding),
         key_locations=_build_key_locations(understanding),
-        expected_threats=expected_threats,
     )
 
 
@@ -219,34 +209,3 @@ def _first_place_name(name_matches: tuple[dict[str, object], ...]) -> str | None
         return None
     name = name_matches[0].get("name")
     return name if isinstance(name, str) else None
-
-
-def _format_threat(threat: Threat) -> str:
-    return f"{threat.kind}: {threat.description}"
-
-
-def _reconcile_threats(understanding: MissionUnderstanding) -> tuple[Tagged[str], ...]:
-    threats: list[Tagged[str]] = []
-    for index, tagged_threat in enumerate(understanding.known_threats):
-        answer = _find_answer(understanding, f"threat_{index}")
-        if answer is not None and isinstance(answer.parsed, bool):
-            if not answer.parsed:
-                continue
-            threats.append(
-                Tagged(
-                    value=_format_threat(tagged_threat.value),
-                    epistemic_status=tagged_threat.epistemic_status,
-                    basis=(*tagged_threat.basis, "player:console"),
-                    confidence="high",
-                )
-            )
-            continue
-        threats.append(
-            Tagged(
-                value=_format_threat(tagged_threat.value),
-                epistemic_status=tagged_threat.epistemic_status,
-                basis=tagged_threat.basis,
-                confidence=tagged_threat.confidence,
-            )
-        )
-    return tuple(threats)

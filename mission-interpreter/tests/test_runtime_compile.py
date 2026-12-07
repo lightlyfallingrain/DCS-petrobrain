@@ -22,7 +22,6 @@ from schema.understanding import (
     MissionUnderstanding,
     Ownship,
     PlayerAnswer,
-    Threat,
 )
 from world_enrich.schema import EnrichedRoutePoint, WorldRef
 
@@ -53,7 +52,6 @@ def _base_understanding(
     ownship: Tagged[Ownship | None] | None = None,
     purpose: Tagged[str] | None = None,
     task: Tagged[str] | None = None,
-    known_threats: tuple[Tagged[Threat], ...] = (),
     player_intent: tuple[Tagged[PlayerAnswer], ...] = (),
     route: tuple[EnrichedRoutePoint, ...] = (),
     mission_phases: tuple[Tagged[MissionPhase], ...] = (),
@@ -76,7 +74,6 @@ def _base_understanding(
         important_locations=important_locations,
         purpose=purpose,
         task=task,
-        known_threats=known_threats,
         player_intent=player_intent,
     )
 
@@ -230,64 +227,6 @@ def test_purpose_untouched_when_no_matching_player_intent_entry() -> None:
     compact = compile_current_mission(understanding)
 
     assert compact.purpose == high_confidence_purpose
-
-
-def test_threat_confirmed_kept_and_confidence_raised() -> None:
-    threat = Tagged(
-        value=Threat(kind="sam", description="near the ridge", area_ref=None),
-        epistemic_status="INFERENCE",
-        basis=("model:qwen3",),
-        confidence="low",
-    )
-    answer = _player_answer(True, "threat_0", "bool", True)
-    understanding = _base_understanding(
-        known_threats=(threat,), player_intent=(answer,)
-    )
-
-    compact = compile_current_mission(understanding)
-
-    assert len(compact.expected_threats) == 1
-    assert compact.expected_threats[0].value == "sam: near the ridge"
-    assert compact.expected_threats[0].confidence == "high"
-    assert compact.expected_threats[0].basis == ("model:qwen3", "player:console")
-    # The raw MissionUnderstanding.known_threats itself is untouched --
-    # compaction only trims the compact projection.
-    assert understanding.known_threats == (threat,)
-
-
-def test_threat_rejected_dropped_from_compact_but_not_from_raw() -> None:
-    threat = Tagged(
-        value=Threat(kind="armor", description="in the valley", area_ref=None),
-        epistemic_status="INFERENCE",
-        basis=("model:qwen3",),
-        confidence="low",
-    )
-    answer = _player_answer(True, "threat_0", "bool", False)
-    understanding = _base_understanding(
-        known_threats=(threat,), player_intent=(answer,)
-    )
-
-    compact = compile_current_mission(understanding)
-
-    assert compact.expected_threats == ()
-    assert understanding.known_threats == (threat,)
-
-
-def test_threat_untouched_when_no_matching_player_intent_entry() -> None:
-    threat = Tagged(
-        value=Threat(kind="unknown", description="somewhere", area_ref=None),
-        epistemic_status="INFERENCE",
-        basis=("model:qwen3",),
-        confidence=None,
-    )
-    understanding = _base_understanding(known_threats=(threat,), player_intent=())
-
-    compact = compile_current_mission(understanding)
-
-    assert len(compact.expected_threats) == 1
-    assert compact.expected_threats[0].value == "unknown: somewhere"
-    assert compact.expected_threats[0].confidence is None
-    assert compact.expected_threats[0].basis == ("model:qwen3",)
 
 
 def test_route_extracts_xy_and_place_name() -> None:

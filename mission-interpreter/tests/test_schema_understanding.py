@@ -28,7 +28,7 @@ from miz.reader import read_miz
 from miz.tree import BriefingText, Group, Unit
 from schema.build import build_mission_understanding
 from schema.tags import Tagged
-from schema.understanding import MissionUnderstanding, PlayerAnswer
+from schema.understanding import SCHEMA_VERSION, MissionUnderstanding, PlayerAnswer
 from world_enrich.enrich import enrich_mission
 from world_enrich.schema import (
     EnrichedCoalition,
@@ -133,7 +133,7 @@ def test_happy_path_populates_expected_fields(tmp_path: Path) -> None:
 
     understanding = build_mission_understanding(enriched)
 
-    assert understanding.schema_version == 1
+    assert understanding.schema_version == SCHEMA_VERSION
     assert understanding.theatre.value == "TestTheatre"
     assert understanding.theatre.epistemic_status == "FACT"
 
@@ -161,7 +161,6 @@ def test_happy_path_populates_expected_fields(tmp_path: Path) -> None:
 
     assert understanding.purpose is None
     assert understanding.task is None
-    assert understanding.known_threats == ()
     assert understanding.player_intent == ()
 
 
@@ -233,7 +232,7 @@ def test_mission_understanding_round_trips_through_json(tmp_path: Path) -> None:
 
     payload = json.loads(json.dumps(asdict(understanding)))
 
-    assert payload["schema_version"] == 1
+    assert payload["schema_version"] == SCHEMA_VERSION
     assert payload["theatre"]["value"] == "TestTheatre"
     assert isinstance(payload["mission_phases"], list)
     assert isinstance(payload["important_locations"], list)

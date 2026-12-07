@@ -1,7 +1,9 @@
 """`synthesize_mission_understanding`: MI-4's entry point -- calls the
 Ollama client with the prompt built by `prompts.py`, and parses the
-response into `purpose`/`task`/`known_threats` `Tagged` values on a new
+response into `purpose`/`task` `Tagged` values on a new
 `MissionUnderstanding` (`plans/mi4-capable-model-synthesis/plan.md`).
+`known_threats` was removed by `plans/mi-briefing-reading/plan.md` Stage 1
+(the own-side-hidden-units-as-threats defect, E3).
 
 **Defense in depth beyond the JSON schema constraint**: `prompts.py`'s
 `RESPONSE_SCHEMA` already restricts `epistemic_status`/`confidence` to
@@ -14,14 +16,14 @@ silently accepted or upgraded.
 
 **Graceful degradation, not a hard failure**: on `OllamaOutputError` (bad
 or schema-violating model output), this returns `understanding`
-unchanged -- `purpose`/`task`/`known_threats` stay at MI-3's `None`/`()`
-defaults for this pass, rather than failing the whole synthesis run over
-one bad response. This is a real, stated tradeoff (see the plan's Risks
-section): a MI-4 run can end up indistinguishable from "MI-4 never ran"
-for whichever field failed, with only a log line as a signal. Whether that
-needs a more visible signal (or a retry-with-stricter-instruction path) is
-left to be revisited once a live run against the real sample mission shows
-how often it actually happens (plan stage 6/7).
+unchanged -- `purpose`/`task` stay at MI-3's `None` defaults for this
+pass, rather than failing the whole synthesis run over one bad response.
+This is a real, stated tradeoff (see the plan's Risks section): a MI-4
+run can end up indistinguishable from "MI-4 never ran" for whichever
+field failed, with only a log line as a signal. Whether that needs a more
+visible signal (or a retry-with-stricter-instruction path) is left to be
+revisited once a live run against the real sample mission shows how often
+it actually happens (plan stage 6/7).
 
 `OllamaUnavailableError` (the daemon itself unreachable) and
 `OllamaModelNotPulledError` (the daemon's fail-closed guard against
@@ -39,10 +41,9 @@ from typing import Any
 
 from miz.tree import BriefingText
 from schema.tags import Confidence, EpistemicStatus, Tagged
-from schema.understanding import MissionUnderstanding, Threat
+from schema.understanding import MissionUnderstanding
 from synth.ollama_client import OllamaClient, OllamaOutputError
 from synth.prompts import RESPONSE_SCHEMA, build_messages
-from world_enrich.schema import EnrichedThreatSignal
 
 logger = logging.getLogger(__name__)
 
@@ -53,38 +54,27 @@ _VALID_CONFIDENCE = ("low", "medium", "high")
 def synthesize_mission_understanding(
     understanding: MissionUnderstanding,
     briefing: BriefingText,
-    threat_signals: tuple[EnrichedThreatSignal, ...],
     client: OllamaClient,
 ) -> MissionUnderstanding:
-    messages = build_messages(understanding, briefing, threat_signals)
+    messages = build_messages(understanding, briefing)
     try:
         response = client.chat_json(messages, RESPONSE_SCHEMA)
-        purpose, task, known_threats = _parse_response(response)
+        purpose, task = _parse_response(response)
     except OllamaOutputError:
         logger.warning(
-            "MI-4 synthesis produced unusable output; leaving purpose/task/"
-            "known_threats unpopulated for this pass",
+            "MI-4 synthesis produced unusable output; leaving purpose/task "
+            "unpopulated for this pass",
             exc_info=True,
         )
         return understanding
 
-    return dataclasses.replace(
-        understanding, purpose=purpose, task=task, known_threats=known_threats
-    )
+    return dataclasses.replace(understanding, purpose=purpose, task=task)
 
 
-def _parse_response(
-    response: dict[str, Any],
-) -> tuple[Tagged[str], Tagged[str], tuple[Tagged[Threat], ...]]:
+def _parse_response(response: dict[str, Any]) -> tuple[Tagged[str], Tagged[str]]:
     purpose = _parse_tagged_text(response.get("purpose"), field_name="purpose")
     task = _parse_tagged_text(response.get("task"), field_name="task")
-
-    raw_threats = response.get("known_threats")
-    if not isinstance(raw_threats, list):
-        raise OllamaOutputError("expected 'known_threats' to be a list")
-    known_threats = tuple(_parse_tagged_threat(item) for item in raw_threats)
-
-    return purpose, task, known_threats
+    return purpose, task
 
 
 def _parse_tagged_text(raw: Any, *, field_name: str) -> Tagged[str]:
@@ -95,26 +85,6 @@ def _parse_tagged_text(raw: Any, *, field_name: str) -> Tagged[str]:
         raise OllamaOutputError(f"expected '{field_name}.value' to be a string")
     return Tagged(
         value=value,
-        epistemic_status=_validated_epistemic_status(raw.get("epistemic_status")),
-        basis=_validated_basis(raw.get("basis")),
-        confidence=_validated_confidence(raw.get("confidence")),
-    )
-
-
-def _parse_tagged_threat(raw: Any) -> Tagged[Threat]:
-    if not isinstance(raw, dict):
-        raise OllamaOutputError(
-            "expected each 'known_threats' entry to be a JSON object"
-        )
-    kind = raw.get("kind")
-    description = raw.get("description")
-    if not isinstance(kind, str) or not isinstance(description, str):
-        raise OllamaOutputError(
-            "expected each 'known_threats' entry to have string 'kind'/'description'"
-        )
-    threat = Threat(kind=kind, description=description, area_ref=None)
-    return Tagged(
-        value=threat,
         epistemic_status=_validated_epistemic_status(raw.get("epistemic_status")),
         basis=_validated_basis(raw.get("basis")),
         confidence=_validated_confidence(raw.get("confidence")),
