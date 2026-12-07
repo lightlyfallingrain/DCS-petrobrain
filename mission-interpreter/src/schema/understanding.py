@@ -12,6 +12,8 @@ synthesis) exists to fill them in.
 `known_threats`/`Threat` (MI-4's own-side-hidden-units-as-threats
 mechanism) were removed by `plans/mi-briefing-reading/plan.md` Stage 1 --
 the own-side-hidden-units-as-threats defect, E3 -- `SCHEMA_VERSION` -> 2.
+`type_prior` (that plan's Stage 3) is populated by pure deterministic
+code, never the model -- see `filter.type_prior`.
 
 Every populated field uses `tags.Tagged[T]` -- see that module's docstring
 for the FACT/OBSERVATION definitions used here:
@@ -39,6 +41,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal
 
+from filter.type_prior import CoalitionTypePrior
 from schema.tags import Tagged
 from world_enrich.schema import EnrichedRoutePoint, WorldRef
 
@@ -120,6 +123,11 @@ class MissionUnderstanding:
     # Deferred to later stages -- never populated, never guessed, by MI-3:
     purpose: Tagged[str] | None = None
     task: Tagged[str] | None = None
+    # Stage 3 (`filter.type_prior`, `plans/mi-briefing-reading/plan.md`):
+    # one per coalition side present, every group read regardless of
+    # hidden/lateActivation -- identification only, never a position/count/
+    # name. Pure code, no model.
+    type_prior: tuple[Tagged[CoalitionTypePrior], ...] = field(default=())
     # MI-5 (player_intent/questions.py, console.py) populates this --
     # every populated entry uses epistemic_status="FACT" (the player
     # stating their own intent directly is the most ground-truth a value

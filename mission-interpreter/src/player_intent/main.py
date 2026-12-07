@@ -12,6 +12,10 @@ player's own side once (`schema.build.find_ownship_side`) and threads it
 through `filter.crew_available.filter_crew_available`, which is now
 side-aware (an own-side hidden/hiddenOnPlanner/hiddenOnMFD group is
 "known," any other side's group is excluded regardless of its flags).
+**Stage 3** adds `filter.type_prior.derive_type_priors` -- the
+per-coalition unit-type identification prior (every group, every side,
+deliberately past every author-only marker; never a position, count, or
+name).
 
 No committed MI-3->MI-4->MI-5 CLI chain existed before this stage
 (`mission-interpreter/ROADMAP.md`), so this follows the exact same
@@ -52,10 +56,12 @@ from collections.abc import Callable
 from pathlib import Path
 
 from filter.crew_available import filter_crew_available
+from filter.type_prior import derive_type_priors
 from miz.reader import read_miz
 from player_intent.console import PlayerIntentConsole
 from runtime.compile import compile_current_mission
 from schema.build import build_mission_understanding, find_ownship_side
+from schema.tags import Tagged
 from schema.understanding import MissionUnderstanding
 from synth.ollama_client import OllamaClient
 from synth.synthesize import synthesize_mission_understanding
@@ -98,6 +104,19 @@ def interpret(
     world_client = WorldModelClient(base_url=world_model_url, theatre=raw.theatre)
     enriched = enrich_mission(crew_available, world_client)
     understanding = build_mission_understanding(enriched)
+
+    type_priors = derive_type_priors(raw)
+    understanding = dataclasses.replace(
+        understanding,
+        type_prior=tuple(
+            Tagged(
+                value=prior,
+                epistemic_status="FACT",
+                basis=("miz:coalition.country.*.group[*].units[*].type",),
+            )
+            for prior in type_priors
+        ),
+    )
 
     ollama_client = OllamaClient(model=ollama_model, base_url=ollama_url)
     understanding = synthesize_mission_understanding(
