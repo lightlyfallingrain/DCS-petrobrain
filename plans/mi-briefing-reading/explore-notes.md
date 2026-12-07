@@ -227,6 +227,8 @@ What this mission adds that the first one did not show:
   heading is the reason but nothing tells which is which. Mission authors mistake, not for us to
   fix."* The reading does not reconcile or correct author-written headings.
 
+- **Nav table: computed from the route, true courses.** User: *"true courses."*
+
 ## Still open
 
 - **The pre-mission fog-of-war approximation for enemy units:** which own unit "sees" which enemy
