@@ -68,10 +68,12 @@ def test_no_questions_leaves_player_intent_empty() -> None:
     assert result.player_intent == ()
 
 
-def test_free_text_question_accepts_any_line_including_blank() -> None:
+def test_free_text_question_skips_blank_and_whitespace_lines() -> None:
+    """User, 2026-12-07: a blank or whitespace-only line is never an
+    answer -- it is skipped and the read continues."""
     understanding = _base_understanding(purpose=None)
 
-    result = _run(understanding, "\n")
+    result = _run(understanding, "\n   \n\t\nEscort the convoy\n")
 
     assert len(result.player_intent) == 1
     tagged = result.player_intent[0]
@@ -79,7 +81,56 @@ def test_free_text_question_accepts_any_line_including_blank() -> None:
     assert tagged.basis == ("player:console",)
     assert tagged.value.question_id == "purpose"
     assert tagged.value.question_kind == "free_text"
-    assert tagged.value.parsed == ""
+    assert tagged.value.parsed == "Escort the convoy"
+
+
+def test_only_blank_lines_then_eof_yields_no_answer() -> None:
+    understanding = _base_understanding(purpose=None)
+
+    result = _run(understanding, "\n  \n")
+
+    assert result.player_intent == ()
+
+
+def test_blank_lines_do_not_burn_a_bool_questions_reprompt() -> None:
+    """The 2026-12-07 case: two stray Enters used to fail both attempts
+    and record `""`; now they are skipped and the real answer lands."""
+    purpose = Tagged(
+        value="Interdict armor",
+        epistemic_status="INFERENCE",
+        basis=("synth:ollama",),
+        confidence="low",
+    )
+    understanding = _base_understanding(purpose=purpose)
+    output = io.StringIO()
+    console = PlayerIntentConsole(input_=io.StringIO("\n\nyes\n"), output=output)
+
+    result = console.run(understanding)
+
+    assert result.player_intent[0].value.parsed is True
+    assert "Sorry" not in output.getvalue()
+
+
+def test_discard_pending_runs_once_before_each_question() -> None:
+    purpose = Tagged(
+        value="Interdict armor",
+        epistemic_status="INFERENCE",
+        basis=("synth:ollama",),
+        confidence="low",
+    )
+    understanding = _base_understanding(purpose=purpose, task=None)
+    calls: list[int] = []
+    console = PlayerIntentConsole(
+        input_=io.StringIO("maybe\nyes\nEscort the convoy\n"),
+        output=io.StringIO(),
+        discard_pending=lambda: calls.append(1),
+    )
+
+    result = console.run(understanding)
+
+    # Two questions; the bool's re-prompt does not discard again.
+    assert len(calls) == 2
+    assert len(result.player_intent) == 2
 
 
 def test_free_text_question_accepts_verbatim_text() -> None:
@@ -208,8 +259,8 @@ def test_true_eof_on_a_free_text_question_yields_no_answer_not_an_empty_fact() -
     returned raw `""`, which `_parse` accepted immediately as a valid
     (empty) `free_text` answer -- recorded as a confirmed `FACT`. `""`
     (zero bytes) is what `io.StringIO("")` gives on every `readline()`
-    call, unlike a blank interactive line (`"\\n"`, see the test above
-    this one in the file for that case)."""
+    call, unlike a blank interactive line (`"\\n"`, which is now skipped,
+    see the blank-line tests above)."""
     understanding = _base_understanding(purpose=None)
 
     result = _run(understanding, "")

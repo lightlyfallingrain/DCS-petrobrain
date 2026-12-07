@@ -26,6 +26,7 @@ a caller (this process has no reason to echo a stack trace over HTTP)."""
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import queue
 import sys
@@ -39,6 +40,7 @@ from miz.reader import MizParseError
 from player_intent.console import PlayerIntentConsole
 from player_intent.main import DEFAULT_OLLAMA_URL, interpret
 from runtime.compile import compile_current_mission
+from service.briefing_text import render_briefing
 from service.store import QuestionsOutcome, ReadingStore
 from synth.ollama_client import (
     OllamaModelNotPulledError,
@@ -192,7 +194,9 @@ class RunManager:
 
         miz_path = self._store.miz_path(key)
         record.state = "running"
-        console = PlayerIntentConsole(input_=sys.stdin, output=sys.stdout)
+        console = PlayerIntentConsole(
+            input_=sys.stdin, output=sys.stdout, discard_pending=_discard_typed_ahead
+        )
         self._print_run_header(console, key, miz_path)
 
         def _on_question_count(count: int) -> None:
@@ -237,6 +241,14 @@ class RunManager:
             questions=questions,
         )
         record.state = "done"
+        console.output.write(
+            render_briefing(
+                dataclasses.asdict(compact),
+                understanding.player_intent,
+                questions=questions,
+            )
+        )
+        console.output.flush()
 
     def _print_run_header(
         self, console: PlayerIntentConsole, key: str, miz_path: Path
@@ -247,3 +259,17 @@ class RunManager:
         # wrapper, since nothing else about `PlayerIntentConsole` needs
         # changing for this.
         console.output.write(f"--- {miz_path.name} (key {key[:12]}...) ---\n")
+
+
+def _discard_typed_ahead() -> None:
+    """Drop whatever was typed into the terminal before a question appeared
+    (`player_intent.console`'s own docstring): `TCIFLUSH` discards the
+    tty's pending input. A no-op when stdin is not a terminal (tests, a
+    pipe) or `termios` is unavailable -- never fails a run over this."""
+    try:
+        import termios
+
+        if sys.stdin.isatty():
+            termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+    except (ImportError, OSError, ValueError):
+        pass
