@@ -1,6 +1,6 @@
 ---
 name: recurring_stale_state_on_transition
-description: this defect shape -- state that should reset/carry on a transition and doesn't -- has now recurred ten times across four features (BL-14 x4, BL-B64/BL-B80 x3, BL-B89/BL-B98 x2, BL-B67 x1); raise it at Architect time for any "mode/phase with more than one field that should move together" feature, not only at Reviewer/Security; BL-B67's instance is the first where the Co-moving Fields table was already correct and the code just didn't follow it
+description: this defect shape -- state that should reset/carry on a transition and doesn't -- has now recurred eleven times across five features (BL-14 x4, BL-B64/BL-B80 x3, BL-B89/BL-B98 x2, BL-B67 x1, fix/briefing-give-up-timer x1); raise it at Architect time for any "mode/phase with more than one field that should move together" feature, not only at Reviewer/Security; BL-B67's instance is the first where the Co-moving Fields table was already correct and the code just didn't follow it; the eleventh is the first outside body-layer's sight/attack-run subsystem entirely, so the category is not confined to one module
 metadata:
   type: project
 ---
@@ -102,6 +102,32 @@ which transitions" to also ask "does anything outside this state machine read on
 unconditionally, and if so, does it need to gate on the same transition?" -- this is the third
 feature in this category and the first where the existing mitigation was in place and still didn't
 reach the actual instance.
+
+**Eleventh occurrence, 2026-12-07/08, `fix/briefing-give-up-timer` (`mission-interpreter`/
+`body-layer`, not the sight/attack-run subsystem) -- the first instance outside body-layer's
+`optic_policy.py`/attack-run area, and the first a live sortie found rather than a role:**
+
+11. `BriefingState.resolving_since_wall` (`body-layer/src/belief/briefing.py`) was set once, at the
+    moment a full MI run was first requested, and never restarted -- so a real mission reading
+    (minutes long) was abandoned at `MI_UNREACHABLE_GIVE_UP_S` (30 s) even while the MI service kept
+    answering a status poll every 2 s. The correct behaviour (what the field's own meaning,
+    "MI silence," requires) is to restart the clock on *every* status answer while
+    `state.phase == "running"` -- a recurring-event reset, not a one-shot one, which is the exact
+    shape #8/#9 above already named ("resume at last position" only true when a value happened not
+    to have been nulled yet; a field reset only matches its documented meaning if every triggering
+    event, not just the first, re-triggers it). Found on a live flight, not by any role pass -- the
+    unit tests before this fix exercised only a single short `status_result`, never a sequence of
+    several spanning more than 30 s, so the gap was invisible at the test level the same way #6's
+    gap was invisible because every existing test happened to keep two fields in agreement.
+
+**Now eleven occurrences across five features, and no longer confined to one module.** The
+category generalizes beyond "phase/mode state machine with co-moving fields" to the narrower but
+more common shape "a clock/counter meant to measure silence-since-last-recurring-event, anchored
+instead at a one-shot triggering event." **Process signal for Architect/Implementer**: for any
+give-up/timeout/staleness clock, name explicitly *which event resets it* -- "first request" and
+"most recent answer" are easy to conflate, and only a multi-sample test (several status answers
+spanning longer than the timeout) catches the difference; a test with one short-lived sample never
+exercises the reset path at all.
 
 **Fourth and fifth occurrences, 2026-10-25, `BL-B89`/`BL-B98` (`plans/9k113-scan-procedure/`) --
 two more instances in one feature, same `optic_policy.py`/`body.py` state machine, caught at two
