@@ -1693,11 +1693,17 @@ local function step_references(nx, inp, dt, limits, profile, g)
     if g.ok then
         -- D9-6 as answered: the floor's line over every point, and for an AGL
         -- goal the set height's line over the track, the lower of the two.
+        -- The set height's line never asks for more height over the ground
+        -- ahead than he has over the ground under him: under the set height
+        -- it reads only the ground's own rise, so a goal above him is not
+        -- ground (card 9, 2026-12-07: "altitude 900" from 300 m over the sea
+        -- slowed him to 100 km/h).
         local allowed = M.speed_allowed(g.all, inp.asl, g.v,
             g.f_eff * (1.0 - profile.floor_relief_deadband_frac), g.lag, profile)
         if nx.alt_goal_ref ~= "baro" and finite(nx.alt_goal_m) then
             local set = M.speed_allowed(g.track, inp.asl, g.v,
-                nx.alt_goal_m * (1.0 - profile.terrain_follow_deadband_frac), g.lag, profile)
+                math.min(nx.alt_goal_m * (1.0 - profile.terrain_follow_deadband_frac), inp.h),
+                g.lag, profile)
             if type(set) == "number" and (type(allowed) ~= "number" or set < allowed) then
                 allowed = set
             end

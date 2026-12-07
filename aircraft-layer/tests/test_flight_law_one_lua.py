@@ -4897,7 +4897,12 @@ def test_bh_no_existing_height_case_moves_with_the_performance_end_in() -> None:
 # The digest of `_DIGEST9`'s scenario (`G`, `P`) on the law of 1.19 (c013d6ff's law, profile and
 # toy, written to scratch copies and run through this file's own `_PREAMBLE` with their three
 # paths replaced; luajit, 2026-12-07).
-_DIGEST9_LAW_119 = "be4f588940ab10b8edd06edeb8e9d8fbb84938f72108d755b21cc0700bb1945d"
+# Re-recorded 2026-12-07 with the card 9 fix (D9-6's set-height line no longer reads a goal above
+# him as ground; test (bp)): the scenario commands "altitude 150" from 100 m at step 1000, which
+# the law of 1.19 slowed for (was be4f588940ab10b8edd06edeb8e9d8fbb84938f72108d755b21cc0700bb1945d).
+# With that command and its reversal taken out of the scenario the law before and after the fix
+# write the same digest, so nothing else moved.
+_DIGEST9_LAW_119 = "64416d791bcbd41d79f44b50a734a986af8249e41af22e8f37f03a633c488094"
 
 
 def test_bh_with_both_switches_0_the_law_of_1_19_bit_for_bit() -> None:
@@ -5009,6 +5014,76 @@ def test_bk_the_rotor_rpm_never_under_88_percent() -> None:
     """(bk): rotor RPM never under 88 % on the 45 % flank."""
     f45, _ = _ground9(_BK)
     assert _f(f45, "rpm_min") >= 88.0, f45
+
+
+# (bp) A commanded climb is not ground (card 9, 2026-12-07; D9-6's set-height line).
+
+_BP = """
+SEA = function(x, z) return 0.0 end
+-- The toy over `ground` at `from` m above it and `v_kmh`; from 10 s the AGL goal is `to`.
+-- Prints the lowest speed goal flown and speed (km/h), whether ground ever slowed the goal
+-- flown, whether D9-6 ever gave a bound, the lowest and last height above ground, the hand-back.
+function climb(ground, v_kmh, from, to, dur)
+    local flown_min, v_min, slowed, bound, lo, last = math.huge, math.huge, false, false, math.huge
+    local r = T.run_case(L, S, P, { ground = ground, v_kmh = v_kmh, c = 0.0, h_m = from },
+        function(st, p) st.alt_goal_m = from; return st end, dur,
+        function(p, st, cmd)
+            if p.t >= 10.0 then st.alt_goal_m = to end
+            flown_min = math.min(flown_min, st.speed_goal_flown_mps * 3.6)
+            v_min = math.min(v_min, p.V * 3.6)
+            lo, last = math.min(lo, T.agl(p)), T.agl(p)
+            slowed = slowed or st.ground_slowing
+            bound = bound or st.dbg_v_allow ~= nil
+        end)
+    print(show(flown_min), show(v_min), tostring(slowed), tostring(bound), show(lo), show(last),
+        tostring(r.handback))
+end
+"""
+
+
+def _climbs(calls: str) -> list[list[str]]:
+    out = _run(_GROUND9 + _BP + calls)
+    assert len(out) % 7 == 0
+    return [out[i : i + 7] for i in range(0, len(out), 7)]
+
+
+@pytest.mark.parametrize(
+    ("v_kmh", "start", "goal", "dur"),
+    [
+        (250, 300, 900, 100),  # card 9 row 3: 250 -> 100 km/h before the fix
+        (200, 300, 900, 100),
+        (140, 300, 900, 100),
+        (200, 50, 80, 60),  # card 8 row 2, the small case: 175 km/h before the fix
+        (250, 900, 300, 100),  # a descent never had a bound
+    ],
+)
+def test_bp_a_commanded_height_change_over_the_sea_slows_nothing(
+    v_kmh: int, start: int, goal: int, dur: int
+) -> None:
+    """(bp), "a goal is not terrain": over flat ground at 0 m, with the grid relayed as in
+    flight, a commanded height change leaves the speed goal flown at the commanded speed on every
+    step, D9-6 gives no bound at all, and the height is reached. Before the fix the set-height
+    line read (set height less 10 %) - (his height) as ground to climb: "altitude 900" from 300 m
+    at 250 km/h brought the goal flown to 100 km/h (card 9, t 1758 s)."""
+    ((flown_min, v_min, slowed, bound, _lo, last, handback),) = _climbs(
+        f"climb(SEA, {v_kmh}, {start}, {goal}, {dur})"
+    )
+    assert float(flown_min) == pytest.approx(v_kmh, abs=1e-9)
+    assert (slowed, bound, handback) == ("false", "false", "nil")
+    assert float(v_min) > v_kmh - 2.0
+    assert float(last) == pytest.approx(goal, abs=2.0)
+
+
+def test_bp_real_ground_met_in_a_commanded_climb_still_slows() -> None:
+    """(bp), D9-6's purpose kept: "altitude 300" from 50 m at 250 km/h into (bb)'s 15 % flank
+    (steeper than the 8 m/s climb at that speed) still brings the speed goal flown down, for the
+    ground's own rise, and he is never under the height he started with."""
+    ((flown_min, _v_min, slowed, bound, lo, _last, handback),) = _climbs(
+        "climb(FLANK15, 250, 50, 300, 120)"
+    )
+    assert 100.0 <= float(flown_min) < 200.0
+    assert (slowed, bound, handback) == ("true", "true", "nil")
+    assert float(lo) > 49.0
 
 
 # (bl) The pedals on the sideslip: the nose through a collective cycle, and turns.
@@ -5541,8 +5616,10 @@ _DIGEST10A_AS_BUILT_SLIP0 = (
 
 # The digest of `_DIGEST9`'s scenario (`G`, `P`) on the law of amendment 10 (2e7fcebc), recorded
 # with this file's own `_digest9("P")` before amendment 10a was built (luajit, 2026-12-07).
+# Re-recorded 2026-12-07 with the card 9 fix, for the reason given at `_DIGEST9_LAW_119` (was
+# 009ddbadd1e1b091e7a41aa3973588bde06704d0fc98899437e5fad40978d6a0).
 _DIGEST9_AMENDMENT10 = (
-    "009ddbadd1e1b091e7a41aa3973588bde06704d0fc98899437e5fad40978d6a0"
+    "40bad3d6518f20fe786a6bd41acd716b0e7956108da528409e5e5fe7c1f2b0bb"
 )
 
 

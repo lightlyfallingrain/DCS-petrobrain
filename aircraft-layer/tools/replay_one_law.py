@@ -1543,8 +1543,10 @@ for line in io.lines() do
         local line_c = f_eff * (1.0 - P.floor_relief_deadband_frac)
         need = L.need_ahead(pts, asl, w, v, line_c, lag, P)
         allowed = L.speed_allowed(pts, asl, v, line_c, lag, P)
-        if finite(goal) then
-            local set = L.speed_allowed(pts, asl, v, goal * (1.0 - P.terrain_follow_deadband_frac), lag, P)
+        if finite(goal) and finite(asl) then
+            -- As the law: never more height over the ground ahead than he has (a goal is not ground).
+            local set = L.speed_allowed(pts, asl, v,
+                math.min(goal * (1.0 - P.terrain_follow_deadband_frac), asl - g0), lag, P)
             if type(set) == "number" and (type(allowed) ~= "number" or set < allowed) then allowed = set end
         end
     end
