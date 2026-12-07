@@ -213,7 +213,13 @@ def _departure_lines(facts: Mapping[str, Any]) -> list[str]:
     if departure_field_name:
         lines.append(f"AB/FARP: {departure_field_name}")
     lines.extend(_loadout_lines(facts.get("loadout")))
-    lines.extend(_radio_preset_lines(facts.get("radio_presets")))
+    unit_type = facts.get("ownship_unit_type")
+    lines.extend(
+        _radio_preset_lines(
+            facts.get("radio_presets"),
+            unit_type if isinstance(unit_type, str) else None,
+        )
+    )
     return lines
 
 
@@ -265,11 +271,23 @@ def _sorted_channel_keys(channels: Mapping[str, Any]) -> list[str]:
         return sorted(channels.keys())
 
 
-def _radio_preset_lines(radio_presets: Any) -> list[str]:
+#: `(aircraft type, mission-file radio id)` -> `(radio name, channel
+#: number offset)`: how that cockpit's own selector numbers the presets
+#: the mission file lists from 1. The Mi-24P's R-863 selector counts from
+#: 0 (user, 2026-12-07, confirmed in the cockpit; a CSAR mission's author
+#: text gives "119.700 MHz CHANNEL 9" for the file's 10th preset). Radios
+#: not listed print the file's own numbering under "Radio <id>".
+_RADIO_COCKPIT_NUMBERING: dict[tuple[str, str], tuple[str, int]] = {
+    ("Mi-24P", "1"): ("R-863", -1),
+}
+
+
+def _radio_preset_lines(radio_presets: Any, unit_type: str | None) -> list[str]:
     """Appended at the very end of the whole brief (decision #6, "take
     them, append to end of briefing") -- this is always this renderer's
     last-written content, since `Take off and departure` is itself the
-    template's last section."""
+    template's last section. Channel numbers are the cockpit's own where
+    `_RADIO_COCKPIT_NUMBERING` knows them."""
     if not isinstance(radio_presets, Mapping) or not radio_presets:
         return []
     lines: list[str] = ["Radio presets:"]
@@ -279,15 +297,25 @@ def _radio_preset_lines(radio_presets: Any) -> list[str]:
         channels = radio.get("channels") if isinstance(radio, Mapping) else None
         if not isinstance(channels, Mapping) or not channels:
             continue
+        name, offset = _RADIO_COCKPIT_NUMBERING.get(
+            (unit_type or "", str(radio_id)), (f"Radio {radio_id}", 0)
+        )
         parts = [
-            f"ch{ch}: {channels[ch]:.3f} MHz"
+            f"ch{_shifted(ch, offset)}: {channels[ch]:.3f} MHz"
             for ch in _sorted_channel_keys(channels)
             if isinstance(channels[ch], (int, float))
         ]
         if parts:
-            lines.append(f"  Radio {radio_id}: {', '.join(parts)}")
+            lines.append(f"  {name}: {', '.join(parts)}")
             wrote_any = True
     return lines if wrote_any else []
+
+
+def _shifted(channel: Any, offset: int) -> str:
+    try:
+        return str(int(str(channel)) + offset)
+    except ValueError:
+        return str(channel)
 
 
 def render_briefing_report(

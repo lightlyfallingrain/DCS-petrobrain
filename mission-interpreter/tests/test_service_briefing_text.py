@@ -242,3 +242,24 @@ def test_loadout_prints_weapon_names_with_pylons_and_no_8000m_wind() -> None:
         in text.splitlines()
     )
     assert "    - {some-mod-store} (pylon 6)" in text.splitlines()
+
+
+def test_mi24p_r863_presets_use_cockpit_numbering_from_zero() -> None:
+    """User, 2026-12-07: "R-863 channel selector counts from 0". The CSAR
+    mission's own text gives Volga 119.700 MHz as CHANNEL 9 -- the file's
+    10th preset. Other radios and aircraft keep the file's numbering."""
+    presets = {
+        "1": {"channels": {1: 119.7, 10: 119.7, 11: 118.5}},
+        "2": {"channels": {1: 21.5}},
+    }
+
+    mi24 = render_pilot_briefing(
+        {"radio_presets": presets, "ownship_unit_type": "Mi-24P"}, None
+    ).splitlines()
+    mi8 = render_pilot_briefing(
+        {"radio_presets": presets, "ownship_unit_type": "Mi-8MT"}, None
+    ).splitlines()
+
+    assert "    R-863: ch0: 119.700 MHz, ch9: 119.700 MHz, ch10: 118.500 MHz" in mi24
+    assert "    Radio 2: ch1: 21.500 MHz" in mi24
+    assert "    Radio 1: ch1: 119.700 MHz, ch10: 119.700 MHz, ch11: 118.500 MHz" in mi8

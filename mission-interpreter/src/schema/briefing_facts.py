@@ -172,6 +172,10 @@ class BriefingFacts:
     #: unit's callsign (`Unit.callsign`'s two real shapes). `None` when
     #: the player's own unit has no callsign.
     own_callsign: str | None = None
+    #: The player's own aircraft type (DCS unit type, e.g. "Mi-24P"), so
+    #: the brief can number radio channels the way that cockpit's own
+    #: selector does (`service.briefing_text._RADIO_COCKPIT_NUMBERING`).
+    ownship_unit_type: str | None = None
 
 
 def build_briefing_facts(
@@ -220,6 +224,7 @@ def build_briefing_facts(
         radio_presets=radio_presets,
         friendly_flights=friendly_flights,
         own_callsign=own_callsign,
+        ownship_unit_type=ownship_unit_type,
     )
 
 
