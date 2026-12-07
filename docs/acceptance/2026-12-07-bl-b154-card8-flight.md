@@ -69,3 +69,17 @@ plan (the plan cannot rise faster than the ground at 250 km/h on 12 % or more), 
 entering as a goal that the speed plan approaches at the routine 0.8 m/s², so slowing arrives too late to lend
 height. The protective side worked as designed but started at 45 m above ground with the ground rising 11 m/s.
 Row 11 not flown.
+
+## The user's observations and answer, verbatim (after both flights)
+
+*"approved.*
+
+*My obervations:*
+*- with collective changes nose swang left/right sometimes quite a lot. That needs fixing. A few degrees is ok,
+here there were large swings.*
+*- avoiding terrain that is not within Petroviches capabilities remains Player's responsibility. We do need that
+fix you proposed, though."*
+
+"approved" answers the main loop's proposal: amendment 10, (1) the climb asked for grows with what the ground
+ahead needs, up to the power available, in place of the fixed 8 m/s top; (2) slowing for ground gets its own,
+firmer pace, started early, not the routine 0.8 m/s².
