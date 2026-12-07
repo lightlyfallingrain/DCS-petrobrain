@@ -83,7 +83,7 @@ Two things that will bite:
 | `--theatre` | with `--world-model-db` | DCS theatre name — a fixed store from startup, for small test regions (`latakia-20km`) |
 | `--world-model-db` | with `--theatre` | path to a built region `.sqlite` |
 | `--poll-interval-s` | no | seconds between poll ticks |
-| `--mission-interpreter-url` | no | mission-interpreter's MI service base URL, e.g. `http://127.0.0.1:7802` (`BL-15` Stage 2) — omitted (default) is a true no-op: no per-mission route or reading is ever fetched, and nothing about the briefing lines fires. Given, every DCS mission start fetches this mission's `.miz` from the collector, hands it to the MI service, and loads its route (always) and full reading (cold starts) — "Briefing ready." / "Mission questions, commander." / "Unable briefing." See `mission-interpreter/RUN.md` §3b for running that service. |
+| `--mission-interpreter-url` | no | mission-interpreter's MI service base URL, e.g. `http://127.0.0.1:7802` (`BL-15` Stage 2; `run-body-layer.sh` passes `http://$MISSION_INTERPRETER_IP:7802` from `run-scripts/petrobrain.env`) — omitted (default) is a true no-op: no per-mission route or reading is ever fetched, and nothing about the briefing lines fires. Given, every DCS mission start fetches this mission's `.miz` from the collector, hands it to the MI service, and loads its route (always) and full reading (cold starts) — "Briefing ready." / "Mission questions, commander." / "Unable briefing." See `mission-interpreter/RUN.md` §3b for running that service. |
 
 Give `--world-model-dir`, or `--theatre` with `--world-model-db` (that pair
 wins as the initial store if both are present). With `--world-model-dir`, the
