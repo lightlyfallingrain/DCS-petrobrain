@@ -166,6 +166,32 @@ def test_one_legend_question_per_distinct_colour_with_nearest_label() -> None:
     assert second.text == "What does the green shaded area mean?"
 
 
+def test_legend_question_names_the_area_mgrs() -> None:
+    """User, 2026-12-07: a label alone does not say where the area is --
+    the question carries the area's own MGRS."""
+    candidates = (
+        LegendColourCandidate(
+            fill_color="0x00000032",
+            nearest_label="Military research base",
+            mgrs="37S CA 32269 07977",
+        ),
+        LegendColourCandidate(
+            fill_color="0xff000028", nearest_label=None, mgrs="37S CA 1 2"
+        ),
+    )
+
+    questions = detect_questions(_base_understanding(), candidates)
+
+    texts = [q.text for q in questions if q.id.startswith("territory_legend:")]
+    assert texts == [
+        (
+            "What does the grey shaded area near 'Military research base' "
+            "(37S CA 32269 07977) mean?"
+        ),
+        "What does the red shaded area at 37S CA 1 2 mean?",
+    ]
+
+
 def test_legend_colour_names_for_real_mission_colours() -> None:
     """The fill colours of a real Syria mission (2026-12-07): plain
     words, never the hex code the pilot cannot read."""
@@ -177,3 +203,38 @@ def test_legend_colour_names_for_real_mission_colours() -> None:
     assert colour_name("0x0000ff80") == "blue"
     assert colour_name("0xffffff65") == "white"
     assert colour_name("not-a-colour") == "not-a-colour"
+
+
+class _FakeWorld:
+    def __init__(self, response: dict[str, object]) -> None:
+        self.response = response
+        self.calls: list[tuple[float, float]] = []
+
+    def get_describe_position(self, x: float, z: float) -> dict[str, object]:
+        self.calls.append((x, z))
+        return self.response
+
+
+def test_with_mgrs_looks_up_the_area_anchor() -> None:
+    from player_intent.main import _with_mgrs
+
+    world = _FakeWorld({"mgrs": "37S CA 32269 07977"})
+    candidate = LegendColourCandidate(
+        fill_color="0x00000032", nearest_label=None, anchor=(100.0, 200.0)
+    )
+
+    result = _with_mgrs(candidate, world)  # type: ignore[arg-type]
+
+    assert world.calls == [(100.0, 200.0)]
+    assert result.mgrs == "37S CA 32269 07977"
+
+
+def test_with_mgrs_leaves_candidate_without_anchor_or_old_world_model() -> None:
+    from player_intent.main import _with_mgrs
+
+    no_anchor = LegendColourCandidate(fill_color="0x00000032", nearest_label=None)
+    assert _with_mgrs(no_anchor, _FakeWorld({})) is no_anchor  # type: ignore[arg-type]
+    old_world = LegendColourCandidate(
+        fill_color="0x00000032", nearest_label=None, anchor=(1.0, 2.0)
+    )
+    assert _with_mgrs(old_world, _FakeWorld({})).mgrs is None  # type: ignore[arg-type]

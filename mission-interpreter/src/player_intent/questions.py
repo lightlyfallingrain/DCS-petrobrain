@@ -133,6 +133,8 @@ def _detect_legend_questions(
     questions: list[Question] = []
     for candidate in legend_candidates:
         near = f" near '{candidate.nearest_label}'" if candidate.nearest_label else ""
+        if candidate.mgrs:
+            near = f"{near} ({candidate.mgrs})" if near else f" at {candidate.mgrs}"
         questions.append(
             Question(
                 id=f"{LEGEND_QUESTION_ID_PREFIX}{candidate.fill_color}",

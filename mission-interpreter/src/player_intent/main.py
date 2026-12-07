@@ -77,6 +77,7 @@ from schema.build import (
 from schema.tags import Tagged
 from schema.territory import (
     LEGEND_QUESTION_ID_PREFIX,
+    LegendColourCandidate,
     candidate_legend_colours,
     extract_territory,
     join_legend_answers,
@@ -183,7 +184,10 @@ def interpret(
     # console (`legend` left `None` on every area); the legend question
     # is asked alongside the rest, and the two are joined only after the
     # console finishes -- see `schema.territory`'s module docstring.
-    legend_candidates = candidate_legend_colours(raw, own_side)
+    legend_candidates = tuple(
+        _with_mgrs(candidate, world_client)
+        for candidate in candidate_legend_colours(raw, own_side)
+    )
     territory_pending = extract_territory(raw, own_side)
 
     with _stage("questions"):
@@ -216,6 +220,22 @@ def interpret(
     )
 
     return understanding
+
+
+def _with_mgrs(
+    candidate: LegendColourCandidate, world_client: WorldModelClient
+) -> LegendColourCandidate:
+    """The legend question's location: the area's own MGRS, from the
+    world-model (the one place coordinate math lives). Left `None` when the
+    area has no readable outline or the world-model is an older build
+    without the `mgrs` field -- the question then names the label only."""
+    if candidate.anchor is None:
+        return candidate
+    position = world_client.get_describe_position(*candidate.anchor)
+    mgrs = position.get("mgrs")
+    if not isinstance(mgrs, str) or not mgrs:
+        return candidate
+    return dataclasses.replace(candidate, mgrs=mgrs)
 
 
 def _resolve_ownship_group(
