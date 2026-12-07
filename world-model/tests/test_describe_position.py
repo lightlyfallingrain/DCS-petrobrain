@@ -62,6 +62,7 @@ from probe_store.writer import (
 from query import describe_position
 from store.chunks import chunk_index_for
 from store.models import ElevationGrid, Region, StoredFeature, SurfaceGrid
+from store.schema import SCHEMA_VERSION
 from store.writer import insert_features, insert_grid, insert_region, open_for_build
 
 
@@ -477,7 +478,7 @@ def test_describe_position_probe_store_answers_inside_probed_cell_falls_back_out
     conn = _fixture_conn_with_grid(tmp_path)
     probe_path = tmp_path / "probe.sqlite"
     chunk_ix, chunk_iz = chunk_index_for(_ARP_X, _ARP_Z)
-    probe_conn = open_probe_store(probe_path, "Syria", 3)
+    probe_conn = open_probe_store(probe_path, "Syria", SCHEMA_VERSION)
     try:
         upsert_grid_samples(
             probe_conn,
@@ -525,9 +526,9 @@ def test_describe_position_probe_store_wrong_theatre_falls_back_to_base(
     conn = _fixture_conn_with_grid(tmp_path)
     probe_path = tmp_path / "probe.sqlite"
     chunk_ix, chunk_iz = chunk_index_for(_ARP_X, _ARP_Z)
-    # Same schema version (3), same chunk lattice, but built for "Kola" --
+    # Same schema version, same chunk lattice, but built for "Kola" --
     # exactly the reviewer's reproduction.
-    probe_conn = open_probe_store(probe_path, "Kola", 3)
+    probe_conn = open_probe_store(probe_path, "Kola", SCHEMA_VERSION)
     try:
         upsert_grid_samples(
             probe_conn,
@@ -563,7 +564,9 @@ def test_describe_position_probe_store_wrong_chunk_lattice_falls_back_to_base(
     theatre."""
     conn = _fixture_conn_with_grid(tmp_path)
     probe_path = tmp_path / "probe.sqlite"
-    probe_conn = open_probe_store(probe_path, "Syria", 3, chunk_size_m=1000.0)
+    probe_conn = open_probe_store(
+        probe_path, "Syria", SCHEMA_VERSION, chunk_size_m=1000.0
+    )
     try:
         upsert_grid_samples(
             probe_conn,

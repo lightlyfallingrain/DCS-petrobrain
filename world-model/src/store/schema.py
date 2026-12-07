@@ -13,11 +13,23 @@ DCS-live-probe grid path, so a `grid` row's own `kind` ("elevation" /
 "surface_type") is no longer enough to say which of the two produced it.
 See `store/models.py`'s `ElevationGrid`/`SurfaceGrid` docstrings and
 `build/ingest_srtm.py`/`build/ingest_probe.py`.
+
+Version 4 (WM-M11 Stage 3): `idx_feature_kind` indexes `feature(kind, id)`,
+since `nearest_feature`'s kind-filtered candidate search had no index to
+narrow by `kind` at all (`store/reader.py`'s `_EXPANDING_RADII_M` note).
+`feature.name_ascii` is a derived, casefolded/diacritic-folded copy of
+`name` (`text_fold.fold_name`), with its own `idx_feature_kind_name_ascii`
+covering index, so `query.search.find_place_by_name` can prefilter in SQL
+instead of decoding every named feature's geometry to compare a substring.
+See `text_fold.py`'s own docstring for the one hazard this introduces:
+changing the fold function later does not retroactively re-fold a built
+store's stored `name_ascii` values, so such a change must bump this
+version by hand too.
 """
 
 import sqlite3
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _DDL = """
 CREATE TABLE meta (
@@ -50,6 +62,7 @@ CREATE TABLE feature (
     geom_type TEXT,
     geom_json TEXT,
     name TEXT,
+    name_ascii TEXT,
     subtype TEXT,
     tags_json TEXT,
     source_id INTEGER REFERENCES source(id),
@@ -58,6 +71,10 @@ CREATE TABLE feature (
     confidence_json TEXT,
     position_uncertainty_m REAL
 );
+
+CREATE INDEX idx_feature_kind ON feature(kind, id);
+
+CREATE INDEX idx_feature_kind_name_ascii ON feature(kind, name_ascii);
 
 CREATE VIRTUAL TABLE feature_bbox USING rtree(
     id,
