@@ -170,6 +170,84 @@ def test_find_place_by_name_empty_text_matches_nothing(tmp_path: Path) -> None:
     assert results == []
 
 
+# --- minimum query length (WM-M11 Stage 3 security fix, 2026-12-08) ---
+
+
+def test_find_place_by_name_one_char_query_matches_nothing(tmp_path: Path) -> None:
+    conn = _fixture_conn(tmp_path)
+    try:
+        results = find_place_by_name(conn, "J")
+    finally:
+        conn.close()
+
+    assert results == []
+
+
+def test_find_place_by_name_two_char_query_matches_nothing(tmp_path: Path) -> None:
+    conn = _fixture_conn(tmp_path)
+    try:
+        results = find_place_by_name(conn, "Ja")
+    finally:
+        conn.close()
+
+    assert results == []
+
+
+def test_find_place_by_name_three_char_query_matches(tmp_path: Path) -> None:
+    conn = _fixture_conn(tmp_path)
+    try:
+        results = find_place_by_name(conn, "LAT")
+    finally:
+        conn.close()
+
+    assert len(results) == 1
+    assert results[0].name == "LATAKIA"
+
+
+def test_find_place_by_name_whitespace_padded_three_char_query_matches(
+    tmp_path: Path,
+) -> None:
+    conn = _fixture_conn(tmp_path)
+    try:
+        results = find_place_by_name(conn, "  LAT  ")
+    finally:
+        conn.close()
+
+    assert len(results) == 1
+    assert results[0].name == "LATAKIA"
+
+
+def test_find_place_by_name_padding_does_not_rescue_a_too_short_trimmed_query(
+    tmp_path: Path,
+) -> None:
+    # User clarification, 2026-12-08: "3 letters, after trim to remove
+    # whitespace" -- the raw string is 6 characters long, but it trims to
+    # "ja" (2), so it is rejected exactly like the bare 2-character query
+    # above, not treated as long enough because of the padding.
+    conn = _fixture_conn(tmp_path)
+    try:
+        results = find_place_by_name(conn, "  ja  ")
+    finally:
+        conn.close()
+
+    assert results == []
+
+
+def test_find_place_by_name_two_char_non_ascii_fold_matches_nothing(
+    tmp_path: Path,
+) -> None:
+    # The length floor's own worked example: "As" folds to "as" (2
+    # characters), so it is rejected on its *folded* length even though
+    # the query text itself contains a non-ASCII letter.
+    conn = _fixture_conn(tmp_path)
+    try:
+        results = find_place_by_name(conn, "Ås")
+    finally:
+        conn.close()
+
+    assert results == []
+
+
 def test_find_place_by_name_unnamed_feature_never_matches(tmp_path: Path) -> None:
     conn = _fixture_conn(tmp_path)
     try:

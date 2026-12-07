@@ -191,3 +191,73 @@ go resident, for ~3.6 ms of ~50 ms. User decided to drop it.
 
 Items 1 (`idx_feature_kind`, `SCHEMA_VERSION` 4) and 3 (`name_ascii`/`text_fold`/
 `find_place_by_name` prefilter) are untouched by this pass.
+
+### Security review Required Fix 1 — 3-letter minimum query length, 2026-12-08
+
+`plans/wm-m11-stage3/security-review.md`'s Required Fix 1: a short `find_place_by_name` query can
+match thousands of rows and `features_by_ids`'s one-bind-parameter-per-id query then raises
+`sqlite3.OperationalError: too many SQL variables`. Fixed at the source per user direction,
+2026-12-08, verbatim: *"there are no single letter place names. make 3 letters minimum search name
+lenght."*, clarified the same day: *"3 letters, after trim to remove whitespace."*
+
+- `world-model/src/query/search.py` — new module constant `_MIN_QUERY_LEN = 3`, with a comment
+  quoting both user-direction sentences and naming the fix it closes. `find_place_by_name`'s guard
+  changed from `if not needle_ascii` to `if len(needle_ascii) < _MIN_QUERY_LEN`, so the length is
+  measured on `fold_name(text.strip())` — the same folded needle the rest of the function already
+  uses — not on the raw query. The existing empty/whitespace-only guard is now the `0 < 3` case of
+  the same check, not a separate branch. Docstrings (module and function) updated to say so.
+- `world-model/src/api/server.py` — no change needed. `/find_place_by_name` already returns `200`
+  with `[]` for a query that `find_place_by_name` rejects (confirmed by reading
+  `_find_place_by_name_response`: only a *missing* `text` param returns `400`); a too-short query
+  now takes the same already-200 path an empty query always took.
+- `body-layer/src/belief/tool_api.py` — `TOOL_SET`'s `find_place` entry is the only
+  model-facing tool description with text to update (`BRAIN_TOOLS`'s `BrainTool`/`ParamSpec` carry
+  no description field at all — confirmed by reading the dataclasses — so there was nothing to
+  change there). Added one sentence: "A query under 3 letters (after trimming whitespace) matches
+  nothing."
+- `body-layer/src/belief/tools.py` — `find_place`'s docstring gained the same one-sentence note,
+  pointing at `search.py`'s `_MIN_QUERY_LEN` comment for the reasoning.
+- `world-model/src/store/schema.py` — separately, the performance review
+  (`plans/wm-m11-stage3/performance.md`) found the version-4 docstring's rationale for
+  `idx_feature_kind` stale: `EXPLAIN QUERY PLAN` on the real store shows `nearest_feature`/
+  `features_in_bbox` never touch it (they lead with the R*Tree candidate id list); its real,
+  confirmed beneficiary is `all_features`/`count_features` (build-time only). Docstring corrected
+  to say so.
+- `world-model/tests/test_query_search.py` — six new tests: 1- and 2-character queries return
+  `[]`; a 3-character substring query matches (`"LAT"` against the fixture's `"LATAKIA"` — the
+  first 3-character fixture tried, `"Jab"`, ambiguously matched both `"Jablah"` and `"Jabal
+  Test"`, so the assertion was rewritten against an unambiguous needle rather than widened); the
+  same 3-character query padded with whitespace still matches; whitespace padding that only
+  widens the *raw* string does not rescue a trimmed query that is still too short (`"  ja  "` ->
+  `"ja"`, user clarification's own distinction); and the plan's own worked example, `"Ås"` -> `"as"`
+  (2 characters), rejected on its folded length despite containing a non-ASCII letter. No existing
+  test in this file used a query shorter than 3 characters expecting a non-empty result (checked
+  by reading every call site before editing), so none needed updating.
+
+Checks (world-model/, body-layer/):
+- `ruff format --check src tests` (world-model), `ruff format --check src/belief/tool_api.py
+  src/belief/tools.py` (body-layer): pass
+- `ruff check src tests` (both): pass
+- `cd world-model && .venv/bin/mypy src`: pass, 74 source files
+- `cd body-layer && .venv/bin/mypy src`: pass, 102 source files
+- `pytest tests -q` (world-model, full suite): 626 passed, 3 skipped
+- `pytest tests/test_tools.py tests/test_tool_api.py -q` (body-layer): 84 passed (no test asserts
+  the `find_place` tool description's exact text, so none needed updating; both files monkeypatch
+  `find_place_by_name` rather than exercising the real length guard — same limitation the Stage 3
+  implementation pass already noted for this seam)
+
+Mission-interpreter's `world_enrich/` was not touched or checked for short-name callers — out of
+scope per user direction, 2026-12-08: the world model holds no data this check would have been
+about.
+
+**Measured context for the 3-character floor (main loop, 2026-12-08, all four full stores,
+provided for this entry rather than independently re-measured here):** worst-case 3-character
+match counts are Syria 1,845 (`"al "`), Afghanistan 2,796 (`"cha"`), Caucasus 793, Kola 5,203
+(`"jar"`, all kinds) — well under SQLite's common `SQLITE_LIMIT_VARIABLE_NUMBER` default of
+32,766, though above the pre-3.32 default of 999. The 3-character floor removes the specific
+1-/2-character reproduction the security review found (`find_place_by_name(conn, "a",
+["settlement"])` against ~2,000 matching rows); it is a floor on query length, not a cap on match
+count, so a 3-character needle that is itself common (worst case above) still relies on this
+margin rather than a hard bound on `features_by_ids`'s bind count. Chunking that function's id
+list (the security review's other suggested remedy) was not built — not asked for by the user
+direction driving this fix, and the measured margin is the reason it was not missed.

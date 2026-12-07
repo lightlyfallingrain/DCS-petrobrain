@@ -14,7 +14,8 @@ must match "Gümüşler"), restricted to the same place-bearing kinds
 `named_place`, `airfield`, `navaid`. Deliberately **not** fuzzy/synonym
 matching -- "the LZ" or "the ridge to the west" will not resolve here, only
 names literally close (once folded) to a stored feature's `name` field.
-See the plan's Risks & Unknowns.
+See the plan's Risks & Unknowns. A folded query shorter than
+`_MIN_QUERY_LEN` matches nothing -- see that constant's own comment.
 
 The SQL prefilter (`store.reader.feature_name_ascii_matches`) narrows to a
 small candidate-id set entirely from `idx_feature_kind_name_ascii`'s own
@@ -46,6 +47,20 @@ PLACE_KINDS: list[str] = ["settlement", "named_place", "airfield", "navaid"]
 #: against "Gümüşler") counts as exact, per U1.
 _EXACT_MATCH_CONFIDENCE = 1.0
 _SUBSTRING_MATCH_CONFIDENCE = 0.6
+
+#: Shortest folded query `find_place_by_name` will search for; below this
+#: it matches nothing, the same treatment as an empty query. User
+#: direction, 2026-12-08: "there are no single letter place names. make 3
+#: letters minimum search name lenght." Clarified the same day: "3
+#: letters, after trim to remove whitespace" -- so the length is measured
+#: on `text.strip()` after `fold_name`, not on the raw query (see
+#: `needle_ascii` below). world-model has no tuning loader yet (root
+#: `CLAUDE.md`'s "Tuning"), so this is a plain module constant rather than
+#: a `tuning.*` declaration. Closes `plans/wm-m11-stage3/security-
+#: review.md`'s Required Fix 1 at the source: a 1-2 character needle is
+#: exactly what produced the thousands-of-rows match set that overflowed
+#: `features_by_ids`'s one-bind-per-id query.
+_MIN_QUERY_LEN = 3
 
 
 @dataclass(frozen=True)
@@ -84,21 +99,26 @@ def find_place_by_name(
 ) -> list[PlaceMatch]:
     """Accent-/case-insensitive substring match of `text` against every
     place-shaped feature's `name` in the store (`kinds`, or `PLACE_KINDS`
-    by default). Empty/whitespace-only `text` matches nothing rather than
-    returning every place, mirroring `belief.tools.find_contact`'s same
-    guard on the body-layer side. Unnamed features (`name is None`, so
-    `name_ascii is None` too) never match. Results are sorted
-    exact-match-first, then by name, for a deterministic order -- there is
-    no relevance ranking beyond that (no fuzzy score to sort by).
+    by default). Empty/whitespace-only `text`, or a folded query shorter
+    than `_MIN_QUERY_LEN` characters, matches nothing rather than
+    returning every place (the empty-query guard mirrors `belief.tools.
+    find_contact`'s same guard on the body-layer side; the length floor is
+    `_MIN_QUERY_LEN`'s own user direction -- see its comment). Unnamed
+    features (`name is None`, so `name_ascii is None` too) never match.
+    Results are sorted exact-match-first, then by name, for a
+    deterministic order -- there is no relevance ranking beyond that (no
+    fuzzy score to sort by).
 
     `text` is folded once (`text_fold.fold_name`) and the SQL prefilter
     (`store.reader.feature_name_ascii_matches`) does the substring search
     entirely in that folded space -- the match confidence below is then
     computed from that SQL result's own `name_ascii` column, with no
     second Python-side fold, and no row's geometry is ever decoded for a
-    non-match."""
+    non-match. The length floor is checked on this same folded needle, so
+    a short query that folds from a longer non-ASCII name (e.g. "Ås" ->
+    "as") is rejected on its folded length, not its raw one."""
     needle_ascii = fold_name(text.strip())
-    if not needle_ascii:
+    if len(needle_ascii) < _MIN_QUERY_LEN:
         return []
 
     search_kinds = kinds if kinds is not None else PLACE_KINDS
