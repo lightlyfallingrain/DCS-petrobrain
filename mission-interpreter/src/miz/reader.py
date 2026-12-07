@@ -177,7 +177,15 @@ def _parse_coalition(side: str, node: Mapping[str, Any]) -> Coalition:
     countries = tuple(
         _parse_country(c) for c in _as_ordered_list(node.get("country", {}))
     )
-    return Coalition(side=side, countries=countries)
+    bullseye_node = node.get("bullseye")
+    bullseye = (
+        (float(bullseye_node["x"]), float(bullseye_node["y"]))
+        if isinstance(bullseye_node, dict)
+        and "x" in bullseye_node
+        and "y" in bullseye_node
+        else None
+    )
+    return Coalition(side=side, countries=countries, bullseye=bullseye)
 
 
 def _parse_country(node: Mapping[str, Any]) -> Country:
@@ -199,6 +207,8 @@ def _parse_group(node: Mapping[str, Any], category: str) -> Group:
     route_node = node.get("route")
     route = _parse_route(route_node) if isinstance(route_node, dict) else None
     units = tuple(_parse_unit(u) for u in _as_ordered_list(node.get("units", {})))
+    frequency_raw = node.get("frequency")
+    modulation_raw = node.get("modulation")
     return Group(
         group_id=int(node.get("groupId", 0)),
         name=str(node.get("name", "")),
@@ -210,6 +220,9 @@ def _parse_group(node: Mapping[str, Any], category: str) -> Group:
         route=route,
         units=units,
         raw=node,
+        task=str(node.get("task", "")),
+        frequency=float(frequency_raw) if frequency_raw is not None else None,
+        modulation=int(modulation_raw) if modulation_raw is not None else None,
     )
 
 
@@ -222,7 +235,21 @@ def _parse_unit(node: Mapping[str, Any]) -> Unit:
         y=float(node.get("y", 0.0)),
         skill=str(node.get("skill", "")),
         raw=node,
+        callsign=_parse_callsign(node.get("callsign")),
     )
+
+
+def _parse_callsign(raw: Any) -> int | Mapping[str, Any] | None:
+    # Two real shapes, confirmed -- see `miz.tree.Unit`'s docstring. `bool`
+    # is deliberately excluded even though it is an `int` subclass: no
+    # real `callsign` value is ever boolean.
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        return int(raw)
+    return None
 
 
 def _parse_route(node: Mapping[str, Any]) -> Route:

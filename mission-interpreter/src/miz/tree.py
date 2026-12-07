@@ -59,7 +59,14 @@ class Unit:
     (multiplayer slot, unverified against a real sample -- see that
     research note) is the player's own aircraft; every other observed value
     (`"Average"`, `"High"`, etc.) is an AI skill level, not a player marker.
-    """
+
+    `callsign` (`plans/mi-briefing-reading/plan.md` Stage 4, U3) has two
+    real shapes, both confirmed (`mission-interpreter/research/
+    2026-12-07-briefing-fields-real-bytes.md`, second pass): a bare
+    integer (e.g. `800`), or a `{1, 2, 3, name}` mapping whose `name` key
+    is the human-readable string actually shown in the DCS UI. `None` when
+    the key is absent entirely (not every unit has a callsign, e.g. ground
+    troops)."""
 
     unit_id: int
     name: str
@@ -68,6 +75,7 @@ class Unit:
     y: float
     skill: str
     raw: Mapping[str, Any]
+    callsign: int | Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +101,19 @@ class Group:
     route: Route | None
     units: tuple[Unit, ...]
     raw: Mapping[str, Any]
+    #: The Mission Editor's own group-level "Task" dropdown (e.g. `"CAS"`,
+    #: `"Transport"`) -- real-bytes-confirmed a plain string
+    #: (`mission-interpreter/research/
+    #: 2026-12-07-briefing-fields-real-bytes.md`). Distinct from a route
+    #: point's own nested `ComboTask`, which is not surfaced. `""` when
+    #: absent.
+    task: str = ""
+    #: The group's own single "primary" comms frequency (MHz) and AM/FM
+    #: modulation flag (`0`/`1`) -- real-bytes-confirmed present per-group,
+    #: independent of a unit's own `Radio` preset table. `None` when
+    #: either key is absent.
+    frequency: float | None = None
+    modulation: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,10 +126,18 @@ class Country:
 @dataclass(frozen=True, slots=True)
 class Coalition:
     """`side` is one of `"blue"`, `"red"`, `"neutrals"` -- the real
-    top-level keys under `mission.coalition`."""
+    top-level keys under `mission.coalition`.
+
+    `bullseye` (`plans/mi-briefing-reading/plan.md` Stage 4) is `{x, y}` in
+    DCS's native planar coordinates, real-bytes-confirmed present on every
+    side's `Coalition` node of both sample missions (`mission-interpreter/
+    research/2026-12-07-briefing-fields-real-bytes.md`, second pass). A
+    mission that never set a real bullseye reports `{0, 0}` here, not a
+    missing key -- `None` means the key itself was absent, not "unset"."""
 
     side: str
     countries: tuple[Country, ...]
+    bullseye: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True, slots=True)

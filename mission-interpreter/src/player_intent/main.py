@@ -5,17 +5,17 @@ mechanical `MissionUnderstanding`, synthesize purpose/task against a
 local Ollama daemon, run the player-question console over real
 stdin/stdout, and print the final `MissionUnderstanding` as JSON.
 
-**`plans/mi-briefing-reading/plan.md` Stage 1** removes the old threat-
-signal mechanism (`filter.threat_signals`, `known_threats`) entirely --
-the own-side-hidden-units-as-threats defect, E3. **Stage 2** resolves the
-player's own side once (`schema.build.find_ownship_side`) and threads it
-through `filter.crew_available.filter_crew_available`, which is now
-side-aware (an own-side hidden/hiddenOnPlanner/hiddenOnMFD group is
-"known," any other side's group is excluded regardless of its flags).
-**Stage 3** adds `filter.type_prior.derive_type_priors` -- the
-per-coalition unit-type identification prior (every group, every side,
-deliberately past every author-only marker; never a position, count, or
-name).
+**`plans/mi-briefing-reading/plan.md` Stages 1-4** resolve the player's
+own side once (`schema.build.find_ownship_side`) and thread it through:
+`filter.crew_available.filter_crew_available` is now side-aware (an
+own-side hidden/hiddenOnPlanner/hiddenOnMFD group is "known," any other
+side's group is excluded regardless of its flags); `filter.type_prior`
+derives the per-coalition unit-type identification prior (every group,
+every side, deliberately past every author-only marker); `schema.
+briefing_facts` builds the pilot's printed-brief facts from the resolved
+ownship group. The old threat-signal mechanism (`filter.threat_signals`,
+`known_threats`) was removed by Stage 1 -- the own-side-hidden-units-as-
+threats defect, E3.
 
 No committed MI-3->MI-4->MI-5 CLI chain existed before this stage
 (`mission-interpreter/ROADMAP.md`), so this follows the exact same
@@ -60,12 +60,19 @@ from filter.type_prior import derive_type_priors
 from miz.reader import read_miz
 from player_intent.console import PlayerIntentConsole
 from runtime.compile import compile_current_mission
-from schema.build import build_mission_understanding, find_ownship_side
+from schema.briefing_facts import build_briefing_facts
+from schema.build import (
+    OwnshipMatch,
+    build_mission_understanding,
+    find_ownship,
+    find_ownship_side,
+)
 from schema.tags import Tagged
 from schema.understanding import MissionUnderstanding
 from synth.ollama_client import OllamaClient
 from synth.synthesize import synthesize_mission_understanding
 from world_enrich.enrich import enrich_mission
+from world_enrich.schema import EnrichedGroup, EnrichedMission
 from world_enrich.world_model_client import WorldModelClient
 
 DEFAULT_WORLD_MODEL_URL = "http://127.0.0.1:7792"
@@ -91,10 +98,10 @@ def interpret(
 ) -> MissionUnderstanding:
     """MI-1 through MI-5 over one `.miz`, end to end -- parse, filter
     author-only knowledge, enrich against world-model, build the
-    mechanical `MissionUnderstanding`, synthesize purpose/task, then run
-    `console` over whatever questions remain. `stop_event`/
-    `on_question_count` (the MI service's own seams, Stage 2) are
-    forwarded to `console.run` unchanged; the CLI's own call passes
+    mechanical `MissionUnderstanding`, synthesize purpose/task/
+    known_threats, then run `console` over whatever questions remain.
+    `stop_event`/`on_question_count` (the MI service's own seams, Stage 2)
+    are forwarded to `console.run` unchanged; the CLI's own call passes
     neither, so only true EOF can end its console session early
     (`console.py`'s own docstring)."""
     raw = read_miz(miz_path)
@@ -118,12 +125,53 @@ def interpret(
         ),
     )
 
+    ownship_match, ownship_group = _resolve_ownship_group(enriched)
+    briefing_facts = build_briefing_facts(
+        raw,
+        enriched,
+        own_side,
+        ownship_group,
+        ownship_match.unit_type if ownship_match is not None else None,
+        world_client,
+    )
+    understanding = dataclasses.replace(
+        understanding,
+        briefing_facts=Tagged(
+            value=briefing_facts, epistemic_status="FACT", basis=("miz:mission",)
+        ),
+    )
+
     ollama_client = OllamaClient(model=ollama_model, base_url=ollama_url)
     understanding = synthesize_mission_understanding(
         understanding, raw.briefing, ollama_client
     )
 
     return console.run(understanding, stop_event, on_question_count)
+
+
+def _resolve_ownship_group(
+    enriched: EnrichedMission,
+) -> tuple[OwnshipMatch | None, EnrichedGroup | None]:
+    """Resolves the ownship group among `enriched`'s own groups via
+    `schema.build.find_ownship` -- the exact same resolver `schema.build.
+    build_mission_understanding` uses internally, called again here
+    rather than threaded through its return value, mirroring `runtime.
+    route_read`'s own precedent for an independent caller of this public
+    resolver. `schema.briefing_facts` deliberately does not import
+    `schema.build` (circular import -- see that module's own docstring),
+    so this resolution happens here, in the one caller both modules
+    share."""
+    groups = [
+        group
+        for coalition in enriched.coalitions
+        for country in coalition.countries
+        for group in country.groups
+    ]
+    match, _ = find_ownship(group.group for group in groups)
+    if match is None:
+        return None, None
+    resolved = next((g for g in groups if g.group is match.group), None)
+    return match, resolved
 
 
 def main(argv: list[str] | None = None) -> None:

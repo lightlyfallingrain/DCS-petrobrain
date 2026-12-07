@@ -9,11 +9,11 @@ target the full intended shape without this stage pretending to populate
 them -- they become real `Tagged[...]` values once MI-4 (capable-model
 synthesis) exists to fill them in.
 
+`type_prior` (Stage 3) and `briefing_facts` (Stage 4), both
+`plans/mi-briefing-reading/plan.md`, are populated by pure deterministic
+code, never the model -- see `filter.type_prior`/`schema.briefing_facts`.
 `known_threats`/`Threat` (MI-4's own-side-hidden-units-as-threats
-mechanism) were removed by `plans/mi-briefing-reading/plan.md` Stage 1 --
-the own-side-hidden-units-as-threats defect, E3 -- `SCHEMA_VERSION` -> 2.
-`type_prior` (that plan's Stage 3) is populated by pure deterministic
-code, never the model -- see `filter.type_prior`.
+mechanism) were removed by that plan's Stage 1, `SCHEMA_VERSION` -> 2.
 
 Every populated field uses `tags.Tagged[T]` -- see that module's docstring
 for the FACT/OBSERVATION definitions used here:
@@ -42,14 +42,15 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from filter.type_prior import CoalitionTypePrior
+from schema.briefing_facts import BriefingFacts
 from schema.tags import Tagged
 from world_enrich.schema import EnrichedRoutePoint, WorldRef
 
 #: Bumped to 2 by `plans/mi-briefing-reading/plan.md` Stage 1: `Threat`/
 #: `known_threats` removed (the own-side-hidden-units-as-threats defect,
-#: E3). A reading stored under version 1 is simply "not current" --
-#: `service/store.py` already treats a version mismatch that way, so no
-#: migration path is needed.
+#: E3), `type_prior`/`briefing_facts` added (Stages 3/4). A reading stored
+#: under version 1 is simply "not current" -- `service/store.py` already
+#: treats a version mismatch that way, so no migration path is needed.
 SCHEMA_VERSION = 2
 
 
@@ -128,6 +129,11 @@ class MissionUnderstanding:
     # hidden/lateActivation -- identification only, never a position/count/
     # name. Pure code, no model.
     type_prior: tuple[Tagged[CoalitionTypePrior], ...] = field(default=())
+    # Stage 4 (`schema.briefing_facts`): the pilot's printed-brief facts --
+    # date/weather/loadout/radios/nav table/bullseye/friendly_flights, all
+    # FACT, all code, no model call. `None` until Stage 4 populates it
+    # (e.g. a hand-built fixture that predates this field).
+    briefing_facts: Tagged[BriefingFacts] | None = None
     # MI-5 (player_intent/questions.py, console.py) populates this --
     # every populated entry uses epistemic_status="FACT" (the player
     # stating their own intent directly is the most ground-truth a value
