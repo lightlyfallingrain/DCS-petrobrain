@@ -4,12 +4,14 @@ double (same "no wire-format fidelity needed at this layer" posture as
 `test_enrich.py`'s `FakeWorldModelClient` -- `test_synth_ollama_client.py`
 already covers the real HTTP client).
 
-The threat-signal channel this prompt used to also carry (and its own
-coordinate-leak regression test) was removed by `plans/
-mi-briefing-reading/plan.md` Stage 1; the equivalent "no raw
-position/name leak" regression test is re-homed to `filter.type_prior`
-(Stage 3), the one module that now reads every hidden group's type --
-see `tests/test_filter_type_prior.py`.
+`plans/mi-briefing-reading/plan.md` Stage 5 replaced the free `purpose`/
+`task` fields with one `narrative` (`BriefingNarrative`) object, and
+narrowed the prompt to the own side's situation + task text only (closes
+alignment Finding 1). The threat-signal channel this prompt used to also
+carry (and its own coordinate-leak regression test) was removed by
+Stage 1; the equivalent "no raw position/name leak" regression test is
+re-homed to `filter.type_prior` (Stage 3) -- see
+`tests/test_filter_type_prior.py`.
 """
 
 from __future__ import annotations
@@ -26,12 +28,23 @@ from synth.ollama_client import OllamaOutputError
 from synth.prompts import build_messages
 from synth.synthesize import synthesize_mission_understanding
 
-_EMPTY_BRIEFING = BriefingText(
+_BOTH_SIDES_BRIEFING = BriefingText(
     description_text="Escort the convoy through the valley.",
-    description_blue_task="Provide close air support.",
-    description_red_task=None,
+    description_blue_task="Blue-only task text that must never reach the prompt.",
+    description_red_task="Provide close air support to the convoy.",
     description_neutrals_task=None,
     sortie="Convoy Escort",
+)
+
+_EVERYTHING_IN_DESCRIPTION_BRIEFING = BriefingText(
+    description_text=(
+        "Escort the convoy. Threat: terrorist groups near the route. "
+        "Support: 2 x Mi-24 CAP."
+    ),
+    description_blue_task=None,
+    description_red_task=None,
+    description_neutrals_task=None,
+    sortie=None,
 )
 
 
@@ -64,17 +77,16 @@ def _base_understanding() -> MissionUnderstanding:
 
 
 _HAPPY_RESPONSE: dict[str, Any] = {
-    "purpose": {
-        "value": "Escort a supply convoy through hostile territory.",
+    "narrative": {
+        "value": {
+            "mission_summary": "Escort a supply convoy through hostile territory.",
+            "threat": "Terrorist groups near the route.",
+            "support": ["2 x Mi-24 CAP"],
+            "friendly_operations": ["2 x Mi-24 CAP, callsigns 241, 242"],
+        },
         "epistemic_status": "INFERENCE",
         "basis": "briefing text",
         "confidence": "medium",
-    },
-    "task": {
-        "value": "Provide close air support to the convoy.",
-        "epistemic_status": "INFERENCE",
-        "basis": "blue task text",
-        "confidence": "high",
     },
 }
 
@@ -82,7 +94,7 @@ _HAPPY_RESPONSE: dict[str, Any] = {
 def test_build_messages_carries_theatre_and_briefing_text() -> None:
     understanding = _base_understanding()
 
-    messages = build_messages(understanding, _EMPTY_BRIEFING)
+    messages = build_messages(understanding, _BOTH_SIDES_BRIEFING, "red")
 
     assert len(messages) == 2
     assert messages[0]["role"] == "system"
@@ -91,19 +103,62 @@ def test_build_messages_carries_theatre_and_briefing_text() -> None:
     assert "Escort the convoy through the valley." in user_text
 
 
-def test_happy_path_populates_purpose_task() -> None:
+def test_build_messages_only_includes_the_resolved_own_sides_task() -> None:
+    """E9 / alignment Finding 1: only the resolved own side's task text
+    reaches the prompt, never the other side's -- a two-sided-briefed
+    fixture (both `description_blue_task`/`description_red_task`
+    non-empty) proves it."""
+    understanding = _base_understanding()
+
+    messages = build_messages(understanding, _BOTH_SIDES_BRIEFING, "red")
+
+    user_text = messages[1]["content"]
+    assert "Provide close air support to the convoy." in user_text
+    assert "Blue-only task text that must never reach the prompt." not in user_text
+
+
+def test_build_messages_with_no_own_side_carries_no_task_text() -> None:
+    understanding = _base_understanding()
+
+    messages = build_messages(understanding, _BOTH_SIDES_BRIEFING, None)
+
+    user_text = messages[1]["content"]
+    assert "Blue-only task text that must never reach the prompt." not in user_text
+    assert "Provide close air support to the convoy." not in user_text
+
+
+def test_build_messages_handles_everything_in_description_text() -> None:
+    """E9: a mission whose author put everything in `description_text`
+    (Flaming Aleppo's shape) still produces user text with the briefing
+    content -- the prompt doesn't require a populated side-task field."""
+    understanding = _base_understanding()
+
+    messages = build_messages(understanding, _EVERYTHING_IN_DESCRIPTION_BRIEFING, "red")
+
+    user_text = messages[1]["content"]
+    assert "Escort the convoy. Threat: terrorist groups near the route." in user_text
+
+
+def test_happy_path_populates_narrative() -> None:
     understanding = _base_understanding()
     client = _FakeOllamaClient(_HAPPY_RESPONSE)
 
-    result = synthesize_mission_understanding(understanding, _EMPTY_BRIEFING, client)
+    result = synthesize_mission_understanding(
+        understanding, _BOTH_SIDES_BRIEFING, client, "red"
+    )
 
-    assert result.purpose is not None
-    assert result.purpose.value == "Escort a supply convoy through hostile territory."
-    assert result.purpose.epistemic_status == "INFERENCE"
-    assert result.purpose.confidence == "medium"
-
-    assert result.task is not None
-    assert result.task.epistemic_status == "INFERENCE"
+    assert result.narrative is not None
+    assert (
+        result.narrative.value.mission_summary
+        == "Escort a supply convoy through hostile territory."
+    )
+    assert result.narrative.value.threat == "Terrorist groups near the route."
+    assert result.narrative.value.support == ("2 x Mi-24 CAP",)
+    assert result.narrative.value.friendly_operations == (
+        "2 x Mi-24 CAP, callsigns 241, 242",
+    )
+    assert result.narrative.epistemic_status == "INFERENCE"
+    assert result.narrative.confidence == "medium"
 
 
 def test_model_claiming_fact_is_rejected_not_upgraded() -> None:
@@ -111,23 +166,26 @@ def test_model_claiming_fact_is_rejected_not_upgraded() -> None:
     rejected -- the whole point of the structural + defense-in-depth
     validation (see `synthesize.py`'s module docstring)."""
     bad_response = json.loads(json.dumps(_HAPPY_RESPONSE))
-    bad_response["purpose"]["epistemic_status"] = "FACT"
+    bad_response["narrative"]["epistemic_status"] = "FACT"
     understanding = _base_understanding()
     client = _FakeOllamaClient(bad_response)
 
-    result = synthesize_mission_understanding(understanding, _EMPTY_BRIEFING, client)
+    result = synthesize_mission_understanding(
+        understanding, _BOTH_SIDES_BRIEFING, client, "red"
+    )
 
-    # Degrades gracefully: purpose/task stay unpopulated, not silently
+    # Degrades gracefully: narrative stays unpopulated, not silently
     # accepted with an upgraded/overwritten epistemic_status.
-    assert result.purpose is None
-    assert result.task is None
+    assert result.narrative is None
 
 
 def test_ollama_output_error_leaves_understanding_unchanged() -> None:
     understanding = _base_understanding()
     client = _FakeOllamaClient(response=None)  # configured to raise
 
-    result = synthesize_mission_understanding(understanding, _EMPTY_BRIEFING, client)
+    result = synthesize_mission_understanding(
+        understanding, _BOTH_SIDES_BRIEFING, client, "red"
+    )
 
     assert result is understanding
 
@@ -135,10 +193,36 @@ def test_ollama_output_error_leaves_understanding_unchanged() -> None:
 @pytest.mark.parametrize("bad_confidence", ["FACT", "urgent", "", None, 5])
 def test_invalid_confidence_is_rejected(bad_confidence: object) -> None:
     bad_response = json.loads(json.dumps(_HAPPY_RESPONSE))
-    bad_response["purpose"]["confidence"] = bad_confidence
+    bad_response["narrative"]["confidence"] = bad_confidence
     understanding = _base_understanding()
     client = _FakeOllamaClient(bad_response)
 
-    result = synthesize_mission_understanding(understanding, _EMPTY_BRIEFING, client)
+    result = synthesize_mission_understanding(
+        understanding, _BOTH_SIDES_BRIEFING, client, "red"
+    )
 
-    assert result.purpose is None
+    assert result.narrative is None
+
+
+@pytest.mark.parametrize(
+    "field_name,bad_value",
+    [
+        ("mission_summary", 5),
+        ("threat", None),
+        ("support", "not a list"),
+        ("friendly_operations", [1, 2]),
+    ],
+)
+def test_malformed_narrative_value_field_is_rejected(
+    field_name: str, bad_value: object
+) -> None:
+    bad_response = json.loads(json.dumps(_HAPPY_RESPONSE))
+    bad_response["narrative"]["value"][field_name] = bad_value
+    understanding = _base_understanding()
+    client = _FakeOllamaClient(bad_response)
+
+    result = synthesize_mission_understanding(
+        understanding, _BOTH_SIDES_BRIEFING, client, "red"
+    )
+
+    assert result.narrative is None

@@ -178,3 +178,188 @@ set to NaN/Inf, plus the per-level wind skip).
 
 **Optional refinements addressed**: `player_intent/main.py::interpret`'s docstring no longer says
 "known_threats" (removed by Stage 1); the `SCHEMA_VERSION` cadence note above.
+
+### Implementation Summary (Stages 5–7)
+
+Implemented Stages 5–7 of `plans/mi-briefing-reading/plan.md` in mission-interpreter: Stage 5
+(narrative sections from the model), Stage 6 (territory geometry + legend question, U5), and
+Stage 7 (fixed-template printed brief). All checks (`ruff format --check`, `ruff check`,
+`mypy --strict`, `pytest`, `.claude/scripts/fast-tests.sh mission-interpreter`) pass on the final
+state.
+
+### Files Changed
+
+- `src/schema/briefing_narrative.py` (new, Stage 5) — `BriefingNarrative`
+  (`mission_summary`/`threat`/`support`/`friendly_operations`).
+- `src/schema/understanding.py` — `purpose`/`task` replaced by `narrative: Tagged[BriefingNarrative]
+  | None` (Stage 5); new `territory: Tagged[Territory] | None` (Stage 6).
+- `src/synth/prompts.py` — `build_messages` takes `own_side`; `RESPONSE_SCHEMA` restructured to one
+  `narrative` object; system prompt rewritten; only the resolved own side's task text is read
+  (`_SIDE_TASK_FIELDS`), closing alignment Finding 1.
+- `src/synth/synthesize.py` — parses the `narrative` object instead of `purpose`/`task`; same
+  defense-in-depth validation posture, extended to `support`/`friendly_operations` list typing.
+- `src/player_intent/questions.py` — `_detect_purpose_or_task_question` replaced by
+  `_detect_narrative_question` (one question, not two); new `_detect_legend_questions` (Stage 6),
+  driven by `legend_candidates` (`schema.territory.candidate_legend_colours`), a new
+  `detect_questions` parameter defaulting to `()`.
+- `src/player_intent/console.py` — `run` gains `legend_candidates` (new, last, default `()`),
+  forwarded to `detect_questions` unchanged.
+- `src/schema/territory.py` (new, Stage 6) — `FilledArea`/`TerritoryLine`/`Territory`/
+  `LegendColourCandidate`; `objects_in_scope`, `extract_territory`, `candidate_legend_colours`,
+  `join_legend_answers`; `rect` corner rotation, `free`/`Line` relative-point translation, the
+  `RRGGBBAA` alpha-byte filled-area test, `oval` exclusion — all per the plan's U5 geometry
+  decision, confirmed against Flaming Aleppo's real drawing bytes directly (see Notable
+  Discoveries).
+- `src/player_intent/main.py` — `synthesize_mission_understanding` call threads `own_side`; new
+  territory extraction/legend-candidate computation before `console.run`, and the legend-answer
+  join after it, setting `understanding.territory`.
+- `src/runtime/compact.py`/`compile.py` — `purpose`/`task` replaced by one `narrative`
+  reconciliation (`_reconcile_narrative`, same mechanism, one question instead of two); **also
+  closes a gap left open by Stages 1–4**: `type_prior`/`briefing_facts` (declared on
+  `MissionUnderstanding` since Stages 3/4, but never threaded through `compile_current_mission`
+  into `RuntimeMissionUnderstanding`) and the new `territory` are now carried straight through —
+  without this, the plan's own "How far Petrovich's data travels" section (type_prior/territory
+  "reach body-layer exactly the way every other compact field already does") would have been false
+  for the actually-built pipeline. Found during the Stage 1b test-impact check (`grep` for existing
+  tests touching `compact.py`/`compile.py` showed none asserting these fields).
+- `src/schema/briefing_facts.py` (Stage 7 addition to the already-built Stage 4 module) —
+  `NavLeg` gains `from_place_name`/`to_place_name` (reusing the already-enriched `world_ref` each
+  route point carries, no new world-model lookup); `BriefingFacts` gains `own_callsign` (resolved
+  via the same `_callsign_display` every other unit's callsign already uses) — both needed for
+  Stage 7's rendering (the explore notes' "Flight: 1 * Mi-8 callsign 800" / "group name: 800"
+  lines and the nav table's place names).
+- `src/service/briefing_text.py` — `render_briefing`/`_item`/`_plain` (the generic key-value dump)
+  replaced by `render_pilot_briefing` (fixed template, explore-notes' own section order) and
+  `render_briefing_report` (wraps it with the run title + console-answers appendix, for
+  `service/runs.py`'s two print sites). `answers_from_understanding` unchanged.
+- `src/service/runs.py` — both print sites (`_run_one`, `_print_saved_reading`) now call
+  `render_briefing_report`. `_print_saved_reading` reads the full `understanding.json` (not the
+  compact `reading.json`) so it has `briefing_facts`/`narrative` to render from.
+- `src/service/store.py` — one docstring sentence corrected: `understanding.json` is no longer
+  *entirely* opaque to every reader in this service (`render_pilot_briefing` reads
+  `briefing_facts`/`narrative` back as plain dicts for the reused-reading printout) — pruned per
+  "when you change code, read the comment attached to it," even though this file's own code wasn't
+  touched.
+- Tests: `tests/test_schema_territory.py` (new); `tests/test_synth_synthesize.py`,
+  `tests/test_player_intent_questions.py`, `tests/test_player_intent_console.py`,
+  `tests/test_runtime_compile.py`, `tests/test_runtime_compact.py`, `tests/test_player_intent_main.py`,
+  `tests/test_schema_understanding.py`, `tests/test_service_store.py`,
+  `tests/test_service_briefing_text.py` (rewritten), `tests/test_schema_briefing_facts.py` (two new
+  tests), `tests/test_service_server.py` (one assertion updated), `tests/conftest.py`
+  (`HAPPY_OLLAMA_RESPONSE` restructured; two new real-sample path constants).
+
+### Tests Added
+
+- `tests/test_schema_territory.py` — `objects_in_scope` (Common + own-coalition layer, own_side
+  `None`, hidden objects excluded, no-drawings case); `free`/`rect` (including a synthetic
+  non-zero-`angle` rotation, since the real sample's only `rect` has `angle: 0`) outline geometry;
+  `oval` never emitted; zero-alpha fill excluded; `Line` carried uncaptioned; hidden label never a
+  nearest-label candidate; non-finite point drops the whole shape (Sane values, always);
+  `candidate_legend_colours` dedup; `join_legend_answers` matches by colour, `None` when never
+  asked; one skip-guarded real-Flaming-Aleppo test (three-plus distinct colours, the reference
+  rectangle excluded, two lines).
+- `tests/test_synth_synthesize.py` — only the resolved own side's task text reaches the prompt
+  (two-sided-briefed fixture); no own side carries no task text; `description_text`-only mission
+  (E9); happy-path narrative population; `FACT`-claiming rejection; malformed `narrative.value`
+  sub-fields each rejected.
+- `tests/test_player_intent_questions.py`/`test_player_intent_console.py` — narrative free_text/bool
+  questions (collapsed from the two-question purpose/task mechanism); legend questions one per
+  distinct candidate, nearest-label clause present/absent; `legend_candidates` forwarded through
+  `console.run`.
+- `tests/test_runtime_compile.py` — narrative reconciliation (never-populated/confirmed/rejected/
+  untouched, mirroring the retired purpose/task tests exactly); `type_prior`/`briefing_facts`/
+  `territory` passthrough.
+- `tests/test_service_briefing_text.py` — the Rescue Angels worked-example numbers rendered through
+  the fixed template, section order, empty-section omission, radio-presets-last; narrative-absent
+  degrades gracefully; `friendly_flights` present on facts but never rendered (U3).
+- `tests/test_schema_briefing_facts.py` — `own_callsign` resolution; nav-leg place names from the
+  already-enriched route.
+
+### Checks
+
+(mission-interpreter/ — world-model/ and aircraft-layer/ untouched)
+
+- ruff format --check: pass
+- ruff check: pass
+- mypy --strict (`cd mission-interpreter && .venv/bin/mypy src`): pass, 42 source files
+- pytest (full suite, `.venv/bin/python -m pytest tests -q`): 217 passed, 4 skipped (the real-sample-
+  guarded tests, including the new territory one — `win-mac-sync/` third-party content is not
+  present inside this worktree, only in the main checkout, see Notable Discoveries)
+- `.claude/scripts/fast-tests.sh mission-interpreter`: 195 passed, 4 skipped
+
+### Deviations from the plan, with reasons
+
+1. **`render_pilot_briefing(facts, narrative)` takes `Mapping[str, Any]` (an already-`asdict()`'d
+   dict), not real `BriefingFacts`/`BriefingNarrative` dataclass instances**, as the plan's own
+   signature sketch names. Reason: `service/runs.py`'s reused-reading path only has the stored
+   `understanding.json`'s plain JSON dict (`service/store.py`'s own "never reconstructed
+   dataclasses" convention) — reconstructing real dataclasses from it would be a second, parallel
+   deserializer. A fresh run converts its real objects via `dataclasses.asdict` once, at the one
+   call site, so both paths share the one renderer. Documented in `briefing_text.py`'s own module
+   docstring.
+2. **The nav table does not reproduce the mission author's exact prose** (explore notes'
+   "Taftanaz > 325 deg, 37 km > Ryehanli area... ELT on ARK-UD channel 4, Taftanaz"). That sentence
+   blends structured nav data with a free-text operational detail (the ELT channel) that is not
+   itself a `BriefingFacts` field anywhere in this pipeline. Each leg instead renders as
+   `<place or WPn> -> <bearing>°, <distance> km -> <place or WPn+1>`, using the newly-added
+   `NavLeg.from_place_name`/`.to_place_name`.
+3. **"Radio presets appended at the end" is realised as the last lines of the single final "Take
+   off and departure" section, not a separate trailing section.** The plan's Implementation Plan
+   text ("Take off and departure (field name, frequency, loadout)... then radio presets appended at
+   the end") reads as naming two things; read against the explore notes' own worked layout (where
+   the frequency list sits inside "Take off and departure," which is itself the brief's last
+   section), the simpler, consistent reading is one section whose own last lines are the radio
+   presets — avoiding inventing a second "ownship group frequency" field that doesn't exist on
+   `BriefingFacts` (only friendly flights carry `Group.frequency`).
+4. **The legend question's "(nearest label: '<label>', if any)" clause is omitted entirely when no
+   label is found**, rather than always printed with "if any" literally in the text — read as
+   describing the clause's conditionality, not a literal fixed suffix.
+5. **`type_prior`/`briefing_facts`/`territory` passthrough added to `RuntimeMissionUnderstanding`/
+   `compile_current_mission`**, not named as its own plan stage — see the Files Changed entry for
+   `runtime/compact.py`/`compile.py` above. Without it the plan's own "How far Petrovich's data
+   travels" section would not hold for the pipeline as actually built.
+6. **Step 1b check**: grepped every test touching `compact.py`/`compile.py`/`questions.py`/
+   `console.py`/`main.py`/`schema/understanding.py`/`synth/prompts.py`/`synth/synthesize.py`/
+   `service/runs.py`/`service/briefing_text.py`/`service/store.py` before starting. The plan's own
+   Affected Modules list was accurate for which files would change; the gap found was the one named
+   in #5 above (no existing test asserted `type_prior`/`briefing_facts` ever reached
+   `RuntimeMissionUnderstanding` — because nothing did).
+7. **Commits: one combined commit for Stages 5–7, not three.** Unlike Stages 1–4 (each
+   independently buildable/testable, per that section above), Stages 5–7 share five files whose
+   changes are not independently separable without substantial rework: `schema/understanding.py`
+   (narrative field added by Stage 5, territory field by Stage 6, in the same dataclass),
+   `player_intent/questions.py`/`console.py`/`main.py` (Stage 5's narrative wiring and Stage 6's
+   legend/territory wiring touch the same functions' bodies and signatures), and
+   `runtime/compact.py`/`compile.py` (Stage 5's narrative reconciliation and the Stage
+   3/4/6-closing passthrough fix share the same dataclass/function). I attempted the same
+   roll-back-and-reconstruct approach Stages 1–4 used (confirmed working: reverted
+   `schema/understanding.py`, `player_intent/questions.py`, `player_intent/console.py` to a
+   Stage-5-only state, format/lint/mypy clean) but the test suite at that checkpoint would have
+   needed `test_schema_territory.py` deleted, `test_player_intent_questions.py`/
+   `test_player_intent_console.py`'s legend tests removed, and `test_runtime_compile.py`'s
+   territory-passthrough test removed — then re-added for Stage 6, then Stage 7's own facts/
+   rendering changes layered on top. Given the orchestrator's explicit fallback ("one commit naming
+   all three stages and saying why it couldn't be split"), I took that path rather than spend
+   further time on a reconstruction whose main value (an independently-bisectable history) is
+   already covered by this plan's own stage boundaries being documented here and in `plan.md`.
+
+### Notable Discoveries
+
+- **The 2026-12-07 "third pass" research note's object counts were off by one in two places**,
+  confirmed directly against Flaming Aleppo's real `mission` file: the real counts are **10** `free`
+  polygons (not 9) and **18** `TextBox` objects (not 20); `rect` (1), `oval` (3), `Line` (2) were all
+  correct. This does not affect the implementation (the alpha-byte/scope rules are the same
+  regardless of count) but is worth a one-line correction in the research note if it is read again
+  for a future stage.
+- **Rendering both example missions end to end** (no live Ollama/world-model reachable from this
+  worktree; see the verbatim output in the implementer's report) confirmed the whole Stage 5–7
+  pipeline runs correctly against real files: Rescue Angels produces a clean brief with no
+  territory (no drawings in that mission) and an empty Flaming-Aleppo-shaped `type_prior` is not
+  the case — Flaming Aleppo's own run correctly extracts 10 filled areas / 2 lines / 6 distinct
+  legend colours and a non-trivial `type_prior` for both sides.
+- **`win-mac-sync/` is not present inside an agent worktree** (confirmed: it exists only in the main
+  checkout, `/Users/sg/Code/DCS-petrobrain/win-mac-sync/`) — the new skip-guarded real-sample test in
+  `test_schema_territory.py` correctly skips here and would run in the main checkout or a worktree
+  that has it. Rendering the two example briefs for this report was done by invoking this
+  worktree's own `.venv`/`src` against the main checkout's absolute file paths directly (not copying
+  the files anywhere).

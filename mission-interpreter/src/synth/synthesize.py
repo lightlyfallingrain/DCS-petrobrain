@@ -1,9 +1,11 @@
 """`synthesize_mission_understanding`: MI-4's entry point -- calls the
 Ollama client with the prompt built by `prompts.py`, and parses the
-response into `purpose`/`task` `Tagged` values on a new
-`MissionUnderstanding` (`plans/mi4-capable-model-synthesis/plan.md`).
-`known_threats` was removed by `plans/mi-briefing-reading/plan.md` Stage 1
-(the own-side-hidden-units-as-threats defect, E3).
+response into one `narrative` `Tagged` value on a new
+`MissionUnderstanding` (`plans/mi4-capable-model-synthesis/plan.md`,
+narrowed by `plans/mi-briefing-reading/plan.md` Stage 5 to produce
+`BriefingNarrative` instead of free `purpose`/`task` text).
+`known_threats` was removed by that plan's Stage 1 (the
+own-side-hidden-units-as-threats defect, E3).
 
 **Defense in depth beyond the JSON schema constraint**: `prompts.py`'s
 `RESPONSE_SCHEMA` already restricts `epistemic_status`/`confidence` to
@@ -16,14 +18,8 @@ silently accepted or upgraded.
 
 **Graceful degradation, not a hard failure**: on `OllamaOutputError` (bad
 or schema-violating model output), this returns `understanding`
-unchanged -- `purpose`/`task` stay at MI-3's `None` defaults for this
-pass, rather than failing the whole synthesis run over one bad response.
-This is a real, stated tradeoff (see the plan's Risks section): a MI-4
-run can end up indistinguishable from "MI-4 never ran" for whichever
-field failed, with only a log line as a signal. Whether that needs a more
-visible signal (or a retry-with-stricter-instruction path) is left to be
-revisited once a live run against the real sample mission shows how often
-it actually happens (plan stage 6/7).
+unchanged -- `narrative` stays at MI-3's `None` default for this pass,
+rather than failing the whole synthesis run over one bad response.
 
 `OllamaUnavailableError` (the daemon itself unreachable) and
 `OllamaModelNotPulledError` (the daemon's fail-closed guard against
@@ -40,6 +36,7 @@ import logging
 from typing import Any
 
 from miz.tree import BriefingText
+from schema.briefing_narrative import BriefingNarrative
 from schema.tags import Confidence, EpistemicStatus, Tagged
 from schema.understanding import MissionUnderstanding
 from synth.ollama_client import OllamaClient, OllamaOutputError
@@ -55,40 +52,63 @@ def synthesize_mission_understanding(
     understanding: MissionUnderstanding,
     briefing: BriefingText,
     client: OllamaClient,
+    own_side: str | None,
 ) -> MissionUnderstanding:
-    messages = build_messages(understanding, briefing)
+    messages = build_messages(understanding, briefing, own_side)
     try:
         response = client.chat_json(messages, RESPONSE_SCHEMA)
-        purpose, task = _parse_response(response)
+        narrative = _parse_response(response)
     except OllamaOutputError:
         logger.warning(
-            "MI-4 synthesis produced unusable output; leaving purpose/task "
+            "MI-4 synthesis produced unusable output; leaving narrative "
             "unpopulated for this pass",
             exc_info=True,
         )
         return understanding
 
-    return dataclasses.replace(understanding, purpose=purpose, task=task)
+    return dataclasses.replace(understanding, narrative=narrative)
 
 
-def _parse_response(response: dict[str, Any]) -> tuple[Tagged[str], Tagged[str]]:
-    purpose = _parse_tagged_text(response.get("purpose"), field_name="purpose")
-    task = _parse_tagged_text(response.get("task"), field_name="task")
-    return purpose, task
-
-
-def _parse_tagged_text(raw: Any, *, field_name: str) -> Tagged[str]:
+def _parse_response(response: dict[str, Any]) -> Tagged[BriefingNarrative]:
+    raw = response.get("narrative")
     if not isinstance(raw, dict):
-        raise OllamaOutputError(f"expected '{field_name}' to be a JSON object")
-    value = raw.get("value")
-    if not isinstance(value, str):
-        raise OllamaOutputError(f"expected '{field_name}.value' to be a string")
+        raise OllamaOutputError("expected 'narrative' to be a JSON object")
+    value = _parse_narrative_value(raw.get("value"))
     return Tagged(
         value=value,
         epistemic_status=_validated_epistemic_status(raw.get("epistemic_status")),
         basis=_validated_basis(raw.get("basis")),
         confidence=_validated_confidence(raw.get("confidence")),
     )
+
+
+def _parse_narrative_value(raw: Any) -> BriefingNarrative:
+    if not isinstance(raw, dict):
+        raise OllamaOutputError("expected 'narrative.value' to be a JSON object")
+    mission_summary = raw.get("mission_summary")
+    threat = raw.get("threat")
+    if not isinstance(mission_summary, str):
+        raise OllamaOutputError(
+            "expected 'narrative.value.mission_summary' to be a string"
+        )
+    if not isinstance(threat, str):
+        raise OllamaOutputError("expected 'narrative.value.threat' to be a string")
+    return BriefingNarrative(
+        mission_summary=mission_summary,
+        threat=threat,
+        support=_validated_string_list(raw.get("support"), field_name="support"),
+        friendly_operations=_validated_string_list(
+            raw.get("friendly_operations"), field_name="friendly_operations"
+        ),
+    )
+
+
+def _validated_string_list(raw: Any, *, field_name: str) -> tuple[str, ...]:
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        raise OllamaOutputError(
+            f"expected 'narrative.value.{field_name}' to be a list of strings"
+        )
+    return tuple(raw)
 
 
 def _validated_epistemic_status(raw: Any) -> EpistemicStatus:

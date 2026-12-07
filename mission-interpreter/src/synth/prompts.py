@@ -2,6 +2,15 @@
 system + user messages, and the structured-output JSON schema
 (`plans/mi4-capable-model-synthesis/plan.md`).
 
+**Narrowed to the own side's situation + task text only** (`plans/
+mi-briefing-reading/plan.md` Stage 5, closes alignment Finding 1): the
+only task text in `_build_user_text` is the one matching `own_side`
+(`schema.build.find_ownship_side`'s result) -- `description_blue_task`/
+`description_red_task`/`description_neutrals_task` are never all three
+read unconditionally the way this prompt used to; the other sides' task
+text never reaches the model, matching what the DCS briefing screen
+itself shows the pilot.
+
 **Structural prevention of overclaiming**: `RESPONSE_SCHEMA`'s
 `epistemic_status` enum is restricted to `["INFERENCE", "ASSUMPTION"]`
 only -- `FACT`/`OBSERVATION`/`UNKNOWN` are not valid values the schema
@@ -13,17 +22,17 @@ defense in depth, since Ollama's structured-output enforcement is not
 confirmed live against the installed daemon/model (see
 `ollama_client.py`'s docstring).
 
-**Never a raw coordinate, never a group name.** The only mission facts
-that make it into `_build_user_text` are already-established
-`MissionUnderstanding` fields (theatre, ownship, route length -- all
-FACT/OBSERVATION, never touching a hidden/lateActivation group) and
-briefing prose. The threat-signal channel this prompt used to also carry
-(a sanitized-of-identity, not-yet-sanitized-of-position hint derived from
-hidden/lateActivation groups) was removed by `plans/mi-briefing-reading/
-plan.md` Stage 1 -- the own-side-hidden-units-as-threats defect, E3; see
-`filter.type_prior` for the replacement identification mechanism, which
-never reaches this prompt at all.
-"""
+**Never a raw coordinate, never a group name, never the bullseye.** The
+only mission facts that make it into `_build_user_text` are already-
+established `MissionUnderstanding` fields (theatre, ownship, route
+length -- all FACT/OBSERVATION, never touching a hidden/lateActivation
+group) and the own-side briefing prose. The threat-signal channel this
+prompt used to also carry was removed by Stage 1 (the
+own-side-hidden-units-as-threats defect, E3) -- see `filter.type_prior`
+for the replacement identification mechanism, which never reaches this
+prompt at all. `bullseye_name` is code-read, world-model-named, on
+`schema.briefing_facts.BriefingFacts` -- it never crosses into this
+prompt or `BriefingNarrative` (amended 2026-12-07, moved from here)."""
 
 from __future__ import annotations
 
@@ -35,25 +44,54 @@ from schema.understanding import MissionUnderstanding
 _EPISTEMIC_STATUS_ENUM = ["INFERENCE", "ASSUMPTION"]
 _CONFIDENCE_ENUM = ["low", "medium", "high"]
 
+#: `miz.tree.BriefingText`'s own side-task field names, keyed by the
+#: `Coalition.side` value that task belongs to -- real, DCS-shipped
+#: `"blue"`/`"red"`/`"neutrals"` (`schema.build.find_ownship_side`'s own
+#: vocabulary).
+_SIDE_TASK_FIELDS: dict[str, str] = {
+    "blue": "description_blue_task",
+    "red": "description_red_task",
+    "neutrals": "description_neutrals_task",
+}
+
 _SYSTEM_PROMPT = (
     "You are assisting a DCS World Mi-24P Hind crew's pre-mission briefing "
     "analysis. You are given established mission facts (theatre, ownship, "
-    "route) and a mission briefing. From this alone, infer the mission's "
-    "overall purpose and ownship's specific task.\n\n"
+    "route) and the pilot's own-side briefing text (situation plus the "
+    "player's own side's task, if given). From this alone, produce four "
+    "sections: a one-line mission summary, the threat described in the "
+    "text, the support described for this flight, and the friendly "
+    "operations named in the text.\n\n"
     "You have no information beyond what is given to you. You must never "
-    "claim direct knowledge or certainty: every value you produce must be "
-    "tagged 'INFERENCE' (a reasoned conclusion drawn from the given facts) "
-    "or 'ASSUMPTION' (a plausible guess not directly supported by the "
-    "given facts). Also give each value a 'confidence' of 'low', 'medium', "
-    "or 'high', and a short 'basis' string naming what you based it on."
+    "invent a number, a unit, a position, or a frequency that is not "
+    "already in the given text. You must never claim direct knowledge or "
+    "certainty: every value you produce must be tagged 'INFERENCE' (a "
+    "reasoned conclusion drawn from the given facts) or 'ASSUMPTION' (a "
+    "plausible guess not directly supported by the given facts). Also "
+    "give the whole result a 'confidence' of 'low', 'medium', or 'high', "
+    "and a short 'basis' string naming what you based it on."
 )
 
 
-def _tagged_text_schema() -> dict[str, Any]:
+def _narrative_value_schema() -> dict[str, Any]:
+    string_list = {"type": "array", "items": {"type": "string"}}
     return {
         "type": "object",
         "properties": {
-            "value": {"type": "string"},
+            "mission_summary": {"type": "string"},
+            "threat": {"type": "string"},
+            "support": string_list,
+            "friendly_operations": string_list,
+        },
+        "required": ["mission_summary", "threat", "support", "friendly_operations"],
+    }
+
+
+def _tagged_narrative_schema() -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {
+            "value": _narrative_value_schema(),
             "epistemic_status": {"type": "string", "enum": _EPISTEMIC_STATUS_ENUM},
             "basis": {"type": "string"},
             "confidence": {"type": "string", "enum": _CONFIDENCE_ENUM},
@@ -64,25 +102,27 @@ def _tagged_text_schema() -> dict[str, Any]:
 
 RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
-    "properties": {
-        "purpose": _tagged_text_schema(),
-        "task": _tagged_text_schema(),
-    },
-    "required": ["purpose", "task"],
+    "properties": {"narrative": _tagged_narrative_schema()},
+    "required": ["narrative"],
 }
 
 
 def build_messages(
-    understanding: MissionUnderstanding, briefing: BriefingText
+    understanding: MissionUnderstanding,
+    briefing: BriefingText,
+    own_side: str | None,
 ) -> list[dict[str, str]]:
     return [
         {"role": "system", "content": _SYSTEM_PROMPT},
-        {"role": "user", "content": _build_user_text(understanding, briefing)},
+        {
+            "role": "user",
+            "content": _build_user_text(understanding, briefing, own_side),
+        },
     ]
 
 
 def _build_user_text(
-    understanding: MissionUnderstanding, briefing: BriefingText
+    understanding: MissionUnderstanding, briefing: BriefingText, own_side: str | None
 ) -> str:
     lines = [f"Theatre: {understanding.theatre.value}"]
 
@@ -91,12 +131,16 @@ def _build_user_text(
         lines.append(f"Ownship aircraft: {ownship.aircraft}, flight: {ownship.flight}")
     lines.append(f"Ownship route has {len(understanding.route.value)} waypoint(s).")
 
-    for label, text in (
-        ("Mission briefing", briefing.description_text),
-        ("Blue task", briefing.description_blue_task),
-        ("Sortie", briefing.sortie),
-    ):
-        if text:
-            lines.append(f"{label}: {text}")
+    if briefing.description_text:
+        lines.append(f"Mission briefing: {briefing.description_text}")
+
+    own_task_field = _SIDE_TASK_FIELDS.get(own_side) if own_side is not None else None
+    if own_task_field is not None:
+        own_task_text = getattr(briefing, own_task_field)
+        if own_task_text:
+            lines.append(f"Own side's task: {own_task_text}")
+
+    if briefing.sortie:
+        lines.append(f"Sortie: {briefing.sortie}")
 
     return "\n".join(lines)

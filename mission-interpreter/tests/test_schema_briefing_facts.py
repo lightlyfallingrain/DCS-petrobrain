@@ -469,6 +469,25 @@ def test_nav_table_true_bearings() -> None:
     assert 0.0 <= leg0.true_bearing_deg < 360.0
 
 
+def test_nav_table_legs_carry_place_names_from_already_enriched_route() -> None:
+    """Stage 7's rendering needs a place name per leg endpoint -- reuses
+    the same already-enriched `world_ref` each route point carries (MI-2),
+    not a new world-model lookup (`_FakeWorldModelClient` resolves every
+    position to `f"Place({x},{z})"`)."""
+    facts = _build_facts(_rescue_angels_mission())
+
+    leg0 = facts.nav_table[0]
+    assert leg0.from_place_name is not None
+    assert leg0.from_place_name.startswith("Place(")
+    assert leg0.to_place_name is not None
+
+
+def test_own_callsign_resolves_from_the_players_own_unit() -> None:
+    facts = _build_facts(_rescue_angels_mission())
+
+    assert facts.own_callsign == "800"
+
+
 def test_friendly_flights_present_with_correct_counts_and_callsigns() -> None:
     facts = _build_facts(_rescue_angels_mission())
 
@@ -518,6 +537,7 @@ def test_no_ownship_resolved_degrades_to_none_not_a_guess() -> None:
     assert facts.loadout is None
     assert facts.radio_presets is None
     assert facts.friendly_flights == ()
+    assert facts.own_callsign is None
     # Mission-level facts (not side-dependent) are still populated.
     assert facts.start_date_iso == "2015-04-24"
     assert facts.weather is not None

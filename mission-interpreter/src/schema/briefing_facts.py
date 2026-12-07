@@ -90,12 +90,20 @@ class NavLeg:
     coordinates are already a flat projection, no geodesy needed) and
     distance between two consecutive waypoints. Never reconciled against
     the author's own prose heading (explore notes: Flaming Aleppo's
-    "057° vs. 062° disagreement" is never consulted here)."""
+    "057° vs. 062° disagreement" is never consulted here).
+
+    `from_place_name`/`to_place_name` (added for Stage 7's rendering,
+    `plans/mi-briefing-reading/plan.md`) reuse the same already-enriched
+    `world_ref` each route point already carries (MI-2) -- not a new
+    world-model lookup, the same "already-enriched" reuse `departure_
+    field_name`/`friendly_flights` waypoints already rely on."""
 
     from_index: int
     to_index: int
     true_bearing_deg: float
     distance_m: float
+    from_place_name: str | None = None
+    to_place_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +164,13 @@ class BriefingFacts:
     loadout: Loadout | None
     radio_presets: Mapping[str, Any] | None
     friendly_flights: tuple[FriendlyFlight, ...]
+    #: The player's own aircraft's callsign display string (Stage 7's
+    #: rendering, added for the "Flight: 1 * Mi-8 callsign 800" / "group
+    #: name: 800" lines in the explore notes' worked example) -- resolved
+    #: the same way as `_callsign_display` already resolves every other
+    #: unit's callsign (`Unit.callsign`'s two real shapes). `None` when
+    #: the player's own unit has no callsign.
+    own_callsign: str | None = None
 
 
 def build_briefing_facts(
@@ -188,6 +203,7 @@ def build_briefing_facts(
     loadout = _build_loadout(ownship_group)
     radio_presets = _build_radio_presets(ownship_group)
     friendly_flights = _build_friendly_flights(enriched, own_side, ownship_group)
+    own_callsign = _own_callsign(ownship_group)
 
     return BriefingFacts(
         start_date_iso=_start_date_iso(raw.date),
@@ -202,6 +218,7 @@ def build_briefing_facts(
         loadout=loadout,
         radio_presets=radio_presets,
         friendly_flights=friendly_flights,
+        own_callsign=own_callsign,
     )
 
 
@@ -349,6 +366,8 @@ def _build_nav_table(ownship_group: EnrichedGroup | None) -> tuple[NavLeg, ...]:
                 to_index=index + 1,
                 true_bearing_deg=math.degrees(math.atan2(dy, dx)) % 360.0,
                 distance_m=math.hypot(dx, dy),
+                from_place_name=_place_name(points[index].world_ref),
+                to_place_name=_place_name(points[index + 1].world_ref),
             )
         )
     return tuple(legs)
@@ -414,6 +433,15 @@ def _callsign_display(callsign: int | Mapping[str, Any] | None) -> str | None:
             return name
         return None
     return None
+
+
+def _own_callsign(ownship_group: EnrichedGroup | None) -> str | None:
+    if ownship_group is None:
+        return None
+    unit = _player_unit(ownship_group.group)
+    if unit is None:
+        return None
+    return _callsign_display(unit.callsign)
 
 
 def _build_friendly_flights(

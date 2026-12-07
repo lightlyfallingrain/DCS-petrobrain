@@ -17,24 +17,35 @@ independently-testable rules, one per question-id pattern MI-5's
   (`_ownship_candidates` is always empty, see `questions.py`'s docstring),
   so the player's raw answer string becomes the compact `ownship` display
   identifier, tagged `FACT`, `basis=("player:console",)`.
-- `question_id in ("purpose", "task")` -- two cases mirroring
-  `_detect_purpose_or_task_question`: (a) the source field was `None`
-  (always asked `free_text`) -> the answer *is* the compact value, `FACT`;
-  if there is no answer either (no player_intent stage ran, or this
-  question was never reached), the field stays unpopulated as
-  `Tagged(value=None, epistemic_status="UNKNOWN", basis=())` -- "never had
-  a guess". (b) the source field existed at `confidence == "low"` (always
-  asked `bool`) -> `True` keeps the existing value but raises `confidence`
-  to `"high"` and appends `"player:console"` to `basis` (`epistemic_status`
-  is untouched -- player confirmation doesn't turn a model inference into
-  ground truth); `False` clears the *value* to `None` but keeps the
-  wrapping `Tagged` (`epistemic_status` unchanged from `source`, `basis`
-  gains `"player:rejected"`, `confidence` reset to `None`) -- "the model
-  guessed, and the player said it's wrong," a different fact from "never
-  had a guess," distinguished by non-empty `basis` alone. Both cases
-  return `Tagged[str | None]`, never a bare `None`, which is why
-  `RuntimeMissionUnderstanding.purpose`/`.task` are typed `Tagged[str |
-  None]` rather than `Tagged[str] | None`.
+- `question_id == "narrative"` -- mirrors the original two-field
+  `_detect_purpose_or_task_question` mechanism, collapsed to one question
+  since `plans/mi-briefing-reading/plan.md` Stage 5 replaced `purpose`/
+  `task` with one `Tagged[BriefingNarrative]`: (a) the source field was
+  `None` (always asked `free_text`) -> the raw answer string becomes a
+  `BriefingNarrative` whose `mission_summary` is that string and whose
+  other three fields are empty, `FACT`; if there is no answer either (no
+  player_intent stage ran, or this question was never reached), the field
+  stays unpopulated as `Tagged(value=None, epistemic_status="UNKNOWN",
+  basis=())` -- "never had a guess". (b) the source field existed at
+  `confidence == "low"` (always asked `bool`) -> `True` keeps the existing
+  value but raises `confidence` to `"high"` and appends `"player:console"`
+  to `basis` (`epistemic_status` is untouched -- player confirmation
+  doesn't turn a model inference into ground truth); `False` clears the
+  *value* to `None` but keeps the wrapping `Tagged` (`epistemic_status`
+  unchanged from `source`, `basis` gains `"player:rejected"`, `confidence`
+  reset to `None`) -- "the model guessed, and the player said it's wrong,"
+  a different fact from "never had a guess," distinguished by non-empty
+  `basis` alone. Both cases return `Tagged[BriefingNarrative | None]`,
+  never a bare `None`, which is why `RuntimeMissionUnderstanding.
+  narrative` is typed `Tagged[BriefingNarrative | None]` rather than
+  `Tagged[BriefingNarrative] | None`.
+
+`type_prior`/`briefing_facts`/`territory` are carried straight through,
+untouched -- nothing in `player_intent` answers them directly (Stage 6's
+territory legend answers are already joined into `understanding.
+territory` by `player_intent.main.interpret`, before this function ever
+runs, so by the time this module sees it, it is the fully-joined value).
+
 `known_threats`/`expected_threats` (the "is that a real threat?" question
 and its reconciliation) were removed by `plans/mi-briefing-reading/
 plan.md` Stage 1 -- the own-side-hidden-units-as-threats defect, E3.
@@ -47,26 +58,30 @@ from runtime.compact import (
     CompactRoutePoint,
     RuntimeMissionUnderstanding,
 )
+from schema.briefing_narrative import BriefingNarrative
 from schema.tags import Tagged
 from schema.understanding import MissionUnderstanding, PlayerAnswer
+
+_NARRATIVE_QUESTION_ID = "narrative"
 
 
 def compile_current_mission(
     understanding: MissionUnderstanding,
 ) -> RuntimeMissionUnderstanding:
     ownship = _reconcile_ownship(understanding)
-    purpose = _reconcile_purpose_or_task(understanding, field_name="purpose")
-    task = _reconcile_purpose_or_task(understanding, field_name="task")
+    narrative = _reconcile_narrative(understanding)
 
     return RuntimeMissionUnderstanding(
         schema_version=understanding.schema_version,
         theatre=understanding.theatre,
         ownship=ownship,
-        purpose=purpose,
-        task=task,
+        narrative=narrative,
         phases=understanding.mission_phases,
         route=_build_route(understanding),
         key_locations=_build_key_locations(understanding),
+        type_prior=understanding.type_prior,
+        briefing_facts=understanding.briefing_facts,
+        territory=understanding.territory,
     )
 
 
@@ -102,24 +117,34 @@ def _reconcile_ownship(understanding: MissionUnderstanding) -> Tagged[str]:
     )
 
 
-def _reconcile_purpose_or_task(
-    understanding: MissionUnderstanding, *, field_name: str
-) -> Tagged[str | None]:
-    source = understanding.purpose if field_name == "purpose" else understanding.task
-    answer = _find_answer(understanding, field_name)
+def _reconcile_narrative(
+    understanding: MissionUnderstanding,
+) -> Tagged[BriefingNarrative | None]:
+    source = understanding.narrative
+    answer = _find_answer(understanding, _NARRATIVE_QUESTION_ID)
 
     if source is None:
-        # Never populated by MI-4 -- `questions.py` always asks a
-        # `free_text` question in this case. If the player answered, that
-        # answer *is* the value; if not (no player_intent stage ran at
-        # all, or this question was never reached), the field stays
-        # unpopulated -- but as `Tagged(None, "UNKNOWN", basis=())`, not a
-        # bare `None`, so this "never had a guess" case stays
-        # distinguishable from the "guessed and rejected" case below
-        # purely by `basis` (empty here, non-empty there).
+        # Never populated (model never ran, or produced unusable output)
+        # -- `questions.py` always asks a `free_text` question in this
+        # case. If the player answered, that raw string becomes a
+        # `BriefingNarrative` whose `mission_summary` is the answer and
+        # whose other three fields are empty (there is nothing else to
+        # fill them from); if not (no player_intent stage ran at all, or
+        # this question was never reached), the field stays unpopulated
+        # -- but as `Tagged(None, "UNKNOWN", basis=())`, not a bare
+        # `None`, so this "never had a guess" case stays distinguishable
+        # from the "guessed and rejected" case below purely by `basis`
+        # (empty here, non-empty there).
         if answer is not None and isinstance(answer.parsed, str):
             return Tagged(
-                value=answer.parsed, epistemic_status="FACT", basis=("player:console",)
+                value=BriefingNarrative(
+                    mission_summary=answer.parsed,
+                    threat="",
+                    support=(),
+                    friendly_operations=(),
+                ),
+                epistemic_status="FACT",
+                basis=("player:console",),
             )
         return Tagged(value=None, epistemic_status="UNKNOWN", basis=())
 

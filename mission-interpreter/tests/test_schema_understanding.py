@@ -172,8 +172,7 @@ def test_happy_path_populates_expected_fields(tmp_path: Path) -> None:
     for location in understanding.important_locations:
         assert location.epistemic_status == "OBSERVATION"
 
-    assert understanding.purpose is None
-    assert understanding.task is None
+    assert understanding.narrative is None
     assert understanding.player_intent == ()
 
 

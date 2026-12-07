@@ -47,8 +47,7 @@ def _compact() -> RuntimeMissionUnderstanding:
             value="Syria", epistemic_status="FACT", basis=("miz:mission.theatre",)
         ),
         ownship=Tagged(value="Mi-24P (Hip-1)", epistemic_status="FACT", basis=()),
-        purpose=Tagged(value=None, epistemic_status="UNKNOWN", basis=()),
-        task=Tagged(value=None, epistemic_status="UNKNOWN", basis=()),
+        narrative=Tagged(value=None, epistemic_status="UNKNOWN", basis=()),
     )
 
 

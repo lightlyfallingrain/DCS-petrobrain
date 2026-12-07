@@ -21,7 +21,12 @@ Nothing in this service (Stage 2's `GET /readings/{key}`) needs anything
 more than what it already wrote and can forward verbatim -- re-typing a
 `MissionUnderstanding`/`RuntimeMissionUnderstanding` back out of its own
 `dataclasses.asdict()` JSON would be a second, parallel deserializer this
-module has no reader that needs.
+module has no reader that needs. `service.briefing_text.render_pilot_
+briefing` (Stage 7, `plans/mi-briefing-reading/plan.md`) is one exception:
+it reads `understanding.json`'s `briefing_facts`/`narrative` keys back as
+plain dicts (still not reconstructed dataclasses) to print the reused-
+reading brief -- the rest of `understanding.json` stays opaque to every
+reader in this service, as before.
 
 **A stored reading whose own `schema_version` differs from this build's
 `schema.understanding.SCHEMA_VERSION` is not current** (plan Stage 1) --

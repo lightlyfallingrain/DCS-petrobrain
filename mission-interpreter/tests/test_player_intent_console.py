@@ -2,7 +2,13 @@
 in-memory `io.StringIO` pairs, mirroring `body-layer/tests`' fixture-only,
 no-live-dependency convention (`plans/mi5-player-questions/plan.md`,
 Implementation Plan stage 3). Covers the bool/choice/free_text parse paths
-and the re-prompt-once-then-give-up path for both `bool` and `choice`."""
+and the re-prompt-once-then-give-up path for both `bool` and `choice`.
+
+`plans/mi-briefing-reading/plan.md` Stage 5 replaced the separate
+`purpose`/`task` questions with one `narrative` question -- tests that
+used to exercise two questions in sequence now pair an unresolved
+`ownship` with a low-confidence `narrative` instead (the two distinct
+question types `detect_questions` can still produce today)."""
 
 from __future__ import annotations
 
@@ -11,6 +17,7 @@ import threading
 
 from player_intent.console import PlayerIntentConsole, _parse
 from player_intent.questions import Question
+from schema.briefing_narrative import BriefingNarrative
 from schema.tags import Tagged
 from schema.understanding import MissionUnderstanding, Ownship
 
@@ -19,37 +26,46 @@ _RESOLVED_OWNSHIP: Tagged[Ownship | None] = Tagged(
     epistemic_status="FACT",
     basis=("miz:unit.skill",),
 )
+_UNRESOLVED_OWNSHIP: Tagged[Ownship | None] = Tagged(
+    value=None, epistemic_status="UNKNOWN", basis=("found 0",)
+)
 _EMPTY_ROUTE: Tagged[tuple[()]] = Tagged(
     value=(), epistemic_status="FACT", basis=("miz: group has no route",)
 )
 _THEATRE: Tagged[str] = Tagged(
     value="TestTheatre", epistemic_status="FACT", basis=("miz:mission.theatre",)
 )
-_RESOLVED_PURPOSE: Tagged[str] = Tagged(
-    value="Interdict enemy armor column",
+_RESOLVED_NARRATIVE: Tagged[BriefingNarrative] = Tagged(
+    value=BriefingNarrative(
+        mission_summary="Interdict enemy armor column",
+        threat="",
+        support=(),
+        friendly_operations=(),
+    ),
     epistemic_status="INFERENCE",
     basis=("synth:ollama",),
     confidence="high",
 )
-_RESOLVED_TASK: Tagged[str] = Tagged(
-    value="Escort the convoy",
+_LOW_CONFIDENCE_NARRATIVE: Tagged[BriefingNarrative] = Tagged(
+    value=BriefingNarrative(
+        mission_summary="Interdict armor", threat="", support=(), friendly_operations=()
+    ),
     epistemic_status="INFERENCE",
     basis=("synth:ollama",),
-    confidence="high",
+    confidence="low",
 )
 
 
 def _base_understanding(**overrides: object) -> MissionUnderstanding:
-    # purpose/task default to resolved, high-confidence values so a test
+    # narrative defaults to a resolved, high-confidence value so a test
     # exercising one detector rule doesn't accidentally also trip the
-    # "purpose/task is None" free_text rule for the field it isn't testing.
+    # "narrative is None" free_text rule for the field it isn't testing.
     fields: dict[str, object] = {
         "schema_version": 1,
         "theatre": _THEATRE,
         "ownship": _RESOLVED_OWNSHIP,
         "route": _EMPTY_ROUTE,
-        "purpose": _RESOLVED_PURPOSE,
-        "task": _RESOLVED_TASK,
+        "narrative": _RESOLVED_NARRATIVE,
     }
     fields.update(overrides)
     return MissionUnderstanding(**fields)  # type: ignore[arg-type]
@@ -71,7 +87,7 @@ def test_no_questions_leaves_player_intent_empty() -> None:
 def test_free_text_question_skips_blank_and_whitespace_lines() -> None:
     """User, 2026-12-07: a blank or whitespace-only line is never an
     answer -- it is skipped and the read continues."""
-    understanding = _base_understanding(purpose=None)
+    understanding = _base_understanding(narrative=None)
 
     result = _run(understanding, "\n   \n\t\nEscort the convoy\n")
 
@@ -79,13 +95,13 @@ def test_free_text_question_skips_blank_and_whitespace_lines() -> None:
     tagged = result.player_intent[0]
     assert tagged.epistemic_status == "FACT"
     assert tagged.basis == ("player:console",)
-    assert tagged.value.question_id == "purpose"
+    assert tagged.value.question_id == "narrative"
     assert tagged.value.question_kind == "free_text"
     assert tagged.value.parsed == "Escort the convoy"
 
 
 def test_only_blank_lines_then_eof_yields_no_answer() -> None:
-    understanding = _base_understanding(purpose=None)
+    understanding = _base_understanding(narrative=None)
 
     result = _run(understanding, "\n  \n")
 
@@ -95,13 +111,7 @@ def test_only_blank_lines_then_eof_yields_no_answer() -> None:
 def test_blank_lines_do_not_burn_a_bool_questions_reprompt() -> None:
     """The 2026-12-07 case: two stray Enters used to fail both attempts
     and record `""`; now they are skipped and the real answer lands."""
-    purpose = Tagged(
-        value="Interdict armor",
-        epistemic_status="INFERENCE",
-        basis=("synth:ollama",),
-        confidence="low",
-    )
-    understanding = _base_understanding(purpose=purpose)
+    understanding = _base_understanding(narrative=_LOW_CONFIDENCE_NARRATIVE)
     output = io.StringIO()
     console = PlayerIntentConsole(input_=io.StringIO("\n\nyes\n"), output=output)
 
@@ -112,29 +122,26 @@ def test_blank_lines_do_not_burn_a_bool_questions_reprompt() -> None:
 
 
 def test_discard_pending_runs_once_before_each_question() -> None:
-    purpose = Tagged(
-        value="Interdict armor",
-        epistemic_status="INFERENCE",
-        basis=("synth:ollama",),
-        confidence="low",
+    understanding = _base_understanding(
+        ownship=_UNRESOLVED_OWNSHIP, narrative=_LOW_CONFIDENCE_NARRATIVE
     )
-    understanding = _base_understanding(purpose=purpose, task=None)
     calls: list[int] = []
     console = PlayerIntentConsole(
-        input_=io.StringIO("maybe\nyes\nEscort the convoy\n"),
+        input_=io.StringIO("Mi-8 Hook-2\nyes\n"),
         output=io.StringIO(),
         discard_pending=lambda: calls.append(1),
     )
 
     result = console.run(understanding)
 
-    # Two questions; the bool's re-prompt does not discard again.
+    # Two questions (ownship free_text, narrative bool); the bool's
+    # re-prompt does not discard again.
     assert len(calls) == 2
     assert len(result.player_intent) == 2
 
 
 def test_free_text_question_accepts_verbatim_text() -> None:
-    understanding = _base_understanding(purpose=None)
+    understanding = _base_understanding(narrative=None)
 
     result = _run(understanding, "Escort the convoy to the FARP.\n")
 
@@ -143,13 +150,7 @@ def test_free_text_question_accepts_verbatim_text() -> None:
 
 
 def test_bool_question_parses_yes_variants() -> None:
-    purpose = Tagged(
-        value="Interdict armor",
-        epistemic_status="INFERENCE",
-        basis=("synth:ollama",),
-        confidence="low",
-    )
-    understanding = _base_understanding(purpose=purpose)
+    understanding = _base_understanding(narrative=_LOW_CONFIDENCE_NARRATIVE)
 
     result = _run(understanding, "YES\n")
 
@@ -159,13 +160,7 @@ def test_bool_question_parses_yes_variants() -> None:
 
 
 def test_bool_question_parses_no_variants() -> None:
-    purpose = Tagged(
-        value="Interdict armor",
-        epistemic_status="INFERENCE",
-        basis=("synth:ollama",),
-        confidence="low",
-    )
-    understanding = _base_understanding(purpose=purpose)
+    understanding = _base_understanding(narrative=_LOW_CONFIDENCE_NARRATIVE)
 
     result = _run(understanding, "0\n")
 
@@ -174,13 +169,7 @@ def test_bool_question_parses_no_variants() -> None:
 
 
 def test_bool_question_reprompts_once_then_gives_up_as_free_text() -> None:
-    purpose = Tagged(
-        value="Interdict armor",
-        epistemic_status="INFERENCE",
-        basis=("synth:ollama",),
-        confidence="low",
-    )
-    understanding = _base_understanding(purpose=purpose)
+    understanding = _base_understanding(narrative=_LOW_CONFIDENCE_NARRATIVE)
 
     result = _run(understanding, "maybe\nunclear\n")
 
@@ -192,13 +181,7 @@ def test_bool_question_reprompts_once_then_gives_up_as_free_text() -> None:
 
 
 def test_bool_question_succeeds_on_second_attempt() -> None:
-    purpose = Tagged(
-        value="Interdict armor",
-        epistemic_status="INFERENCE",
-        basis=("synth:ollama",),
-        confidence="low",
-    )
-    understanding = _base_understanding(purpose=purpose)
+    understanding = _base_understanding(narrative=_LOW_CONFIDENCE_NARRATIVE)
 
     result = _run(understanding, "maybe\nyes\n")
 
@@ -237,21 +220,17 @@ def test_choice_question_reprompts_once_then_gives_up_as_free_text() -> None:
 
 
 def test_multiple_questions_are_asked_in_order() -> None:
-    purpose = Tagged(
-        value="Interdict armor",
-        epistemic_status="INFERENCE",
-        basis=("synth:ollama",),
-        confidence="low",
+    understanding = _base_understanding(
+        ownship=_UNRESOLVED_OWNSHIP, narrative=_LOW_CONFIDENCE_NARRATIVE
     )
-    understanding = _base_understanding(purpose=purpose, task=None)
 
-    result = _run(understanding, "yes\nEscort the convoy\n")
+    result = _run(understanding, "Mi-8 Hook-2\nyes\n")
 
     assert len(result.player_intent) == 2
     ids = [tagged.value.question_id for tagged in result.player_intent]
-    assert ids == ["purpose", "task"]
-    assert result.player_intent[0].value.parsed is True
-    assert result.player_intent[1].value.parsed == "Escort the convoy"
+    assert ids == ["ownship", "narrative"]
+    assert result.player_intent[0].value.parsed == "Mi-8 Hook-2"
+    assert result.player_intent[1].value.parsed is True
 
 
 def test_true_eof_on_a_free_text_question_yields_no_answer_not_an_empty_fact() -> None:
@@ -261,7 +240,7 @@ def test_true_eof_on_a_free_text_question_yields_no_answer_not_an_empty_fact() -
     (zero bytes) is what `io.StringIO("")` gives on every `readline()`
     call, unlike a blank interactive line (`"\\n"`, which is now skipped,
     see the blank-line tests above)."""
-    understanding = _base_understanding(purpose=None)
+    understanding = _base_understanding(narrative=None)
 
     result = _run(understanding, "")
 
@@ -269,24 +248,21 @@ def test_true_eof_on_a_free_text_question_yields_no_answer_not_an_empty_fact() -
 
 
 def test_true_eof_mid_session_stops_asking_further_questions() -> None:
-    purpose = Tagged(
-        value="Interdict armor",
-        epistemic_status="INFERENCE",
-        basis=("synth:ollama",),
-        confidence="low",
+    understanding = _base_understanding(
+        ownship=_UNRESOLVED_OWNSHIP, narrative=_LOW_CONFIDENCE_NARRATIVE
     )
-    understanding = _base_understanding(purpose=purpose, task=None)
 
-    # One real answer, then EOF -- the second question ("task") must be
-    # left unanswered, not recorded with an empty value.
-    result = _run(understanding, "yes\n")
+    # One real answer (ownship free_text), then EOF -- the second
+    # question (narrative) must be left unanswered, not recorded with an
+    # empty value.
+    result = _run(understanding, "Mi-8 Hook-2\n")
 
     assert len(result.player_intent) == 1
-    assert result.player_intent[0].value.question_id == "purpose"
+    assert result.player_intent[0].value.question_id == "ownship"
 
 
 def test_stop_event_set_before_the_first_question_yields_no_answers() -> None:
-    understanding = _base_understanding(purpose=None)
+    understanding = _base_understanding(narrative=None)
     console = PlayerIntentConsole(
         input_=io.StringIO("Escort the convoy\n"), output=io.StringIO()
     )
@@ -299,15 +275,11 @@ def test_stop_event_set_before_the_first_question_yields_no_answers() -> None:
 
 
 def test_stop_event_set_mid_session_leaves_the_rest_unanswered() -> None:
-    purpose = Tagged(
-        value="Interdict armor",
-        epistemic_status="INFERENCE",
-        basis=("synth:ollama",),
-        confidence="low",
+    understanding = _base_understanding(
+        ownship=_UNRESOLVED_OWNSHIP, narrative=_LOW_CONFIDENCE_NARRATIVE
     )
-    understanding = _base_understanding(purpose=purpose, task=None)
     console = PlayerIntentConsole(
-        input_=io.StringIO("yes\nEscort the convoy\n"), output=io.StringIO()
+        input_=io.StringIO("Mi-8 Hook-2\nyes\n"), output=io.StringIO()
     )
     stop_event = threading.Event()
 
@@ -323,7 +295,7 @@ def test_stop_event_set_mid_session_leaves_the_rest_unanswered() -> None:
 
 
 def test_on_question_count_reports_zero_when_nothing_is_ambiguous() -> None:
-    understanding = _base_understanding()  # purpose/task both resolved, high-confidence
+    understanding = _base_understanding()  # ownship/narrative both resolved
     console = PlayerIntentConsole(input_=io.StringIO(""), output=io.StringIO())
     counts: list[int] = []
 
@@ -333,18 +305,30 @@ def test_on_question_count_reports_zero_when_nothing_is_ambiguous() -> None:
 
 
 def test_on_question_count_reports_the_real_pending_count() -> None:
-    purpose = Tagged(
-        value="Interdict armor",
-        epistemic_status="INFERENCE",
-        basis=("synth:ollama",),
-        confidence="low",
+    understanding = _base_understanding(
+        ownship=_UNRESOLVED_OWNSHIP, narrative=_LOW_CONFIDENCE_NARRATIVE
     )
-    understanding = _base_understanding(purpose=purpose, task=None)
     console = PlayerIntentConsole(
-        input_=io.StringIO("yes\nEscort the convoy\n"), output=io.StringIO()
+        input_=io.StringIO("Mi-8 Hook-2\nyes\n"), output=io.StringIO()
     )
     counts: list[int] = []
 
     console.run(understanding, on_question_count=counts.append)
 
     assert counts == [2]
+
+
+def test_legend_candidates_add_questions_forwarded_to_detect_questions() -> None:
+    from schema.territory import LegendColourCandidate
+
+    understanding = _base_understanding()
+    console = PlayerIntentConsole(
+        input_=io.StringIO("red means enemy-held\n"), output=io.StringIO()
+    )
+    candidates = (LegendColourCandidate(fill_color="0xff000028", nearest_label=None),)
+
+    result = console.run(understanding, legend_candidates=candidates)
+
+    assert len(result.player_intent) == 1
+    assert result.player_intent[0].value.question_id == "territory_legend:0xff000028"
+    assert result.player_intent[0].value.parsed == "red means enemy-held"

@@ -3,17 +3,25 @@ Understanding -- `plans/mi3-mission-understanding-schema/plan.md`.
 
 This module declares shape only; `build.py`'s `build_mission_understanding`
 does the actual mapping from an `EnrichedMission` (MI-2's output). Fields
-MI-3 doesn't populate (`purpose`, `task`, `player_intent`) are declared now
+MI-3 doesn't populate (`narrative`, `player_intent`) are declared now
 with `None`/`()` defaults so BL-7 and any hand-written fixture can already
 target the full intended shape without this stage pretending to populate
-them -- they become real `Tagged[...]` values once MI-4 (capable-model
-synthesis) exists to fill them in.
+them -- they become real `Tagged[...]` values once a later stage (MI-4's
+model synthesis, MI-5's console) exists to fill them in.
 
 `type_prior` (Stage 3) and `briefing_facts` (Stage 4), both
 `plans/mi-briefing-reading/plan.md`, are populated by pure deterministic
 code, never the model -- see `filter.type_prior`/`schema.briefing_facts`.
 `known_threats`/`Threat` (MI-4's own-side-hidden-units-as-threats
 mechanism) were removed by that plan's Stage 1, `SCHEMA_VERSION` -> 2.
+
+`narrative` (Stage 5) replaces the original `purpose`/`task` fields with
+one `Tagged[BriefingNarrative]` -- the model's reformatting of the
+pilot's own-side briefing prose into fixed sections, never a number/
+position/unit it wasn't given. `territory` (Stage 6, U5) carries the
+drawing-derived `Territory` (filled-area outlines + lines, joined to the
+pilot's legend answers by fill colour) -- Petrovich's data only, never
+rendered into the printed brief.
 
 Every populated field uses `tags.Tagged[T]` -- see that module's docstring
 for the FACT/OBSERVATION definitions used here:
@@ -43,7 +51,9 @@ from typing import Literal
 
 from filter.type_prior import CoalitionTypePrior
 from schema.briefing_facts import BriefingFacts
+from schema.briefing_narrative import BriefingNarrative
 from schema.tags import Tagged
+from schema.territory import Territory
 from world_enrich.schema import EnrichedRoutePoint, WorldRef
 
 #: Bumped to 2 by `plans/mi-briefing-reading/plan.md` Stage 1: `Threat`/
@@ -121,9 +131,11 @@ class MissionUnderstanding:
     route: Tagged[tuple[EnrichedRoutePoint, ...]]
     mission_phases: tuple[Tagged[MissionPhase], ...] = field(default=())
     important_locations: tuple[Tagged[ImportantLocation], ...] = field(default=())
-    # Deferred to later stages -- never populated, never guessed, by MI-3:
-    purpose: Tagged[str] | None = None
-    task: Tagged[str] | None = None
+    # Stage 5 (`schema.briefing_narrative`): the model's reformatting of
+    # the pilot's own-side briefing prose into fixed sections -- replaces
+    # the original `purpose`/`task` fields. `None` until Stage 5 produces
+    # it (or the model's output was unusable, see `synth.synthesize`).
+    narrative: Tagged[BriefingNarrative] | None = None
     # Stage 3 (`filter.type_prior`, `plans/mi-briefing-reading/plan.md`):
     # one per coalition side present, every group read regardless of
     # hidden/lateActivation -- identification only, never a position/count/
@@ -134,6 +146,12 @@ class MissionUnderstanding:
     # FACT, all code, no model call. `None` until Stage 4 populates it
     # (e.g. a hand-built fixture that predates this field).
     briefing_facts: Tagged[BriefingFacts] | None = None
+    # Stage 6 (`schema.territory`, U5): friendly/enemy/neutral territory
+    # as the pilot labelled it -- filled-area outlines + lines, joined to
+    # the pilot's legend answers by fill colour. Petrovich's data only,
+    # never rendered into the printed brief. `None` until Stage 6
+    # populates it.
+    territory: Tagged[Territory] | None = None
     # MI-5 (player_intent/questions.py, console.py) populates this --
     # every populated entry uses epistemic_status="FACT" (the player
     # stating their own intent directly is the most ground-truth a value

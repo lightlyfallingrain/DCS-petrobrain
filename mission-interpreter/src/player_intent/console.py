@@ -53,6 +53,7 @@ from typing import TextIO
 
 from player_intent.questions import Question, detect_questions
 from schema.tags import Tagged
+from schema.territory import LegendColourCandidate
 from schema.understanding import MissionUnderstanding, PlayerAnswer
 
 _BOOL_TRUE = ("y", "yes", "true", "1")
@@ -78,6 +79,7 @@ class PlayerIntentConsole:
         understanding: MissionUnderstanding,
         stop_event: threading.Event | None = None,
         on_question_count: Callable[[int], None] | None = None,
+        legend_candidates: tuple[LegendColourCandidate, ...] = (),
     ) -> MissionUnderstanding:
         """`stop_event`, when given, is checked before each question (and
         again after each blocking read returns) -- a service-side
@@ -92,8 +94,14 @@ class PlayerIntentConsole:
         `questions` is empty) -- the MI service's own seam for knowing
         whether this run has any question to wait on at all, without a
         second `detect_questions` call or a second console
-        implementation (see `service/runs.py`'s own docstring)."""
-        questions = detect_questions(understanding)
+        implementation (see `service/runs.py`'s own docstring).
+
+        `legend_candidates` (`plans/mi-briefing-reading/plan.md` Stage 6)
+        is forwarded to `detect_questions` unchanged -- the caller
+        (`player_intent.main.interpret`) computes it once from the raw
+        mission's drawings, since drawings are not part of
+        `MissionUnderstanding` at all."""
+        questions = detect_questions(understanding, legend_candidates)
         if on_question_count is not None:
             on_question_count(len(questions))
         answers: list[Tagged[PlayerAnswer]] = []
