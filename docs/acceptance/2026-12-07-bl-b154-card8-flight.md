@@ -52,3 +52,20 @@ time is not recorded. The main loop's commands after the loss ("altitude 150", "
 - World model along the last track: ground 445 m rising to about 540 m 1.2 km ahead (about 10 %), then falling.
 
 Analysis per card row (go criteria) not yet done; the crash's last seconds are not in the data.
+
+## Second flight (same day, session `b154-card8b`)
+
+Same start, heading 111 at about 480 m, 195 km/h. The user: *"ready"*. Flown: take; heading 120, 200 km/h;
+row 9 at +30 s; row 10 at +170 s; the main loop's guard (35 m above ground: "altitude 150", 200 km/h) fired in
+row 10; hand-back after.
+
+| Row | Reading |
+|---|---|
+| 9 ("altitude 50" from about 470 m, 7-8 m/s descent, toward the slope) | engine RPM lowest 85.7 % (not under 83.5 %, so the spooled-down raise was not reached); rotor 91.4 % lowest; 48.9 m lowest once down, then 52 m to 121 m over the ridges |
+| 10 ("altitude 60", 250 km/h) | **13 m lowest**, at t about 327 s on a crest at about 890 m. From t 300 s the ground rose 553 -> 887 m in 29 s (about 11.5 m/s at 210-250 km/h, 20 % and steeper). The height plan's rate stood at its 8 m/s top throughout while the ground line ran 35 -> 290 m above the plan; the aircraft out-climbed the plan (10-12 m/s) on the floor's need, which reached its 5 m/s² cap at t 315 s; collective at its top from t 317 s; lift asked 1.51 of 0.96-1.0 available; rotor 89.5 % lowest. The speed allowed fell 192 -> 12 km/h, but the speed flown came down only 242 -> 191 km/h (the speed plan's 0.8 m/s²). The guard's command came at 33 m, after the collective was already at its top |
+
+**Reading (main loop):** two things together let the ground beat him: the routine climb's 8 m/s top on the height
+plan (the plan cannot rise faster than the ground at 250 km/h on 12 % or more), and the ground's speed bound
+entering as a goal that the speed plan approaches at the routine 0.8 m/s², so slowing arrives too late to lend
+height. The protective side worked as designed but started at 45 m above ground with the ground rising 11 m/s.
+Row 11 not flown.
