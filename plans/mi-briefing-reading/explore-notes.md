@@ -197,6 +197,19 @@ What this mission adds that the first one did not show:
 
    A type prior helps only for the "only" rows. A T-55 or a BMP-2 tells nothing either way here.
 
+### Decided 2026-12-07, on the second mission
+
+- **Map colours are mission-specific, so ask.** User, asked what the territory colours mean: *"mission
+  specific -> ask the user"*. Asked how a player works out a legend-less map: *"ask the user for
+  legend"*. The MI questions console asks the pilot for the legend of the mission's map drawings.
+  This replaces the hidden-unit threat questions as a question source.
+- **Kneeboard images: not interpreted.** User: *"no. The data should be available in text/number
+  format as well. Player can figure out the nav data. Ignore the images for now, but later (with
+  web viewer) we can diplay them without needing to run interpretation on them."*
+- **The 057° vs 062° disagreement is the author's, and stays theirs.** User: *"Magnetic vs true
+  heading is the reason but nothing tells which is which. Mission authors mistake, not for us to
+  fix."* The reading does not reconcile or correct author-written headings.
+
 ## Still open
 
 - **The pre-mission fog-of-war approximation for enemy units:** which own unit "sees" which enemy
