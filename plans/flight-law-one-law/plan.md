@@ -289,6 +289,15 @@ Kept from this pass: `bench/ground_perf.py` (the recorded ground of both flights
 D10-3) and `bench/yaw_collective.py` (the nose fitted to card 8, the law's pedals on it). Both are plan-level
 benches, not the law and not the toy.
 
+**Amendment 10a, 2026-12-07** (architect pass at `98b108cc`; design only). Found in the build: with the pedals on
+the sideslip (D10-5) the trim of the sideslip at rest learnt nothing, because it learnt only with the ball
+centred and a wrong trim now keeps the ball off centre; the ball then stays off centre in level flight, which
+U96 (a) accepted only in a climb or a descent. **D10-8, new 1.20 (8):** in level flight the ball's offset is
+turned into degrees by a function of speed (`5.8e-7 × V²` ball per degree) and the trim follows the sideslip at
+which the ball would be centred, at no more than 0.5 °/s, and only while the ball's reading is live. Nothing is
+learnt in a climb, a descent or a turn (D10-7's gate, unchanged). Tests (ap) and (aq) pass on the scratch
+candidate; new tests (bo); card 9 gains read-outs, no new flying. No new decision for the user.
+
 ---
 
 ## Part 1: for the pilot
@@ -943,7 +952,7 @@ back at the usual pace as the ground falls away. Over flat ground, over rolling 
 for a height or speed you command, nothing changes: a goal is not terrain. Ground he cannot climb at 100 km/h
 with the collective at its top is still yours to avoid (U93). At 150 km/h the nose should stay within a few
 degrees of its heading while the collective works over hills; the ball may sit a little off centre during a
-climb or a descent and comes back in level flight (U96). If you look at the map or an outside view and the
+climb or a descent and comes back in level flight, within about half a minute (U96; 1.20 (8)). If you look at the map or an outside view and the
 cockpit readings stop, he should hold the nose as before (U94 asks what else he should do then).
 
 ### Decisions Requiring User Input
@@ -3690,7 +3699,7 @@ beta_fn    = a / V^2 + b,  V inside 150 to 320 km/h        held at its last valu
 beta_rest  = beta_fn + beta_trim                            read wherever D4-2 reads beta_rest
 ```
 
-*(Amendment 10, 1.20 D10-7: the gate gains level flight, the collective at rest and live readings.)* *D8-2. The learning trims what the function leaves.* The gate of D5-3 and its 5 s are unchanged; what follows
+*(Amendment 10, 1.20 D10-7: the gate gains level flight, the collective at rest and live readings.)* *(Decision REVISED 2026-12-07 (amendment 10a, 1.20 (8) D10-8): with the pedals on the sideslip the trim follows the ball-centred sideslip, from the ball's offset in degrees; the ball's own condition leaves the gate.)* *D8-2. The learning trims what the function leaves.* The gate of D5-3 and its 5 s are unchanged; what follows
 the measured sideslip through the gate is the trim, not the whole value:
 
 ```
@@ -4720,6 +4729,172 @@ moving from whatever the mode's end is toward the performance end as far as the 
 ends today (the climb bound, the slowing pace); the modes item will name the others (the collective's use of
 its pace, the bank, the speed-up). **U97** asks whether that reading is the user's.
 
+**(8) Amendment 10a (2026-12-07): how the ball teaches the sideslip at rest, now that the pedals steer on the
+sideslip**
+
+Architect pass on `feature/bl-b154-one-law` at `98b108cc`. Design only; no law code is changed by this pass.
+Numbers are marked **measured** (traces of cards 1 to 8b, read by the scripts named in (8f)), **toy** (a
+scratch copy of the law with `bench/candidate-amendment10a.diff` applied, on `tests/one_law_toy.lua`),
+**existing** or **first cut**.
+
+**(8a) The gap, checked in the code.** `step_steered` moves the trim toward `sideslip − function` only while
+`M.beta_at_rest` holds, and that asks for the ball within `beta_rest_ball` 0.01 of its centre. That rule was
+right while the pedals drove the ball to its centre. With D10-5 the pedals drive the sideslip to the law's own
+sideslip at rest instead, so: with the trim wrong, the ball sits off centre and the gate never opens; with the
+trim right, the sideslip already is the target. Nothing is ever learnt. **Toy, as built:** a trim 4.3° wrong
+ends at 3.25° against 7.3° after 70 s, the ball 0.061 off centre in level flight (at 200 km/h: 4.3° wrong ends
+4.0° wrong, the ball 0.088 off). That is the ball off centre in level flight, which U96 (a) accepted only in a
+climb or a descent.
+
+**(8b) D10-8: in level flight the ball's offset, turned into degrees, says where the ball would centre; the
+trim follows that.** The implementer's direction is taken. In `step_steered`, with `slip_pedals` on:
+
+```
+g         = ball_per_deg_k × V²                 ball per degree; V the IAS in km/h inside
+                                                beta_rest_v_lo_kmh .. beta_rest_v_hi_kmh (150 .. 320, existing)
+centred   = clamp( sideslip − (ball − ball_centre) / g , ±beta_max_deg )
+                                                the sideslip at which the ball would be centred now
+want      = (centred − function − trim) × dt / beta_rest_tau_s            (5 s, existing)
+trim     += clamp( want , ± beta_rest_rate_deg_s × dt )
+```
+
+only while **all** of these hold (otherwise the trim holds):
+
+| Condition | From |
+|---|---|
+| the nose's turn rate and the heading plan's rate under `turn_settle_deg_s` 0.3 °/s; bank under `takeover_level_bank_deg` 5° | D5-3, unchanged: no learning in a turn or a roll-out |
+| the height plan's rate and the vertical speed under `beta_rest_vs_mps` 1.0 m/s; the collective within `beta_rest_c_still` 0.01 of its lagged value | D10-7, unchanged: no learning in a climb or a descent |
+| sideslip, speed and ball all finite | a missing or non-finite one of them: the trim holds, as for a missing speed today |
+| **the ball's reading changed within the last `beta_rest_ball_live_s` 0.6 s** | new, see (8d) |
+
+The condition "the ball within `beta_rest_ball` of its centre" is **removed from the learner** (it is the dead
+zone of (8a)); it stays for the take (D8-3, U87: a take with the ball out starts the trim at 0, unchanged) and
+for `slip_pedals` 0. Sign, checked in the code: a ball above its centre asks for right pedal in the ball term
+and a sideslip above rest asks for right pedal in D10-5, so a ball above its centre means the sideslip is above
+the centred one, and the offset is subtracted. *Decision REVISED (1.18 (3) D8-2, 1.20 D10-7): with the pedals
+on the sideslip the trim follows the ball-centred sideslip, not the sideslip flown; the gate keeps every
+condition but the ball's.*
+
+**Why this cannot fight D10-5.** They are two loops in a row, not two loops on one quantity. D10-5 moves the
+**sideslip** to the sideslip at rest (pedals, within a few seconds). D10-8 moves the **sideslip at rest** to the
+ball-centred sideslip, which is a fact about the aircraft and does not depend on where the pedals hold the
+sideslip: if the pedals move the sideslip 1°, the ball moves `g` and `centred` stays where it was. So with `g`
+exact there is no loop through the pedals at all, only a 5 s filter on a measurement. With `g` wrong by a
+factor, `centred` leans toward the sideslip flown and the learning takes 5 s divided by that factor; the place
+it ends is the same, because it stops only where the ball is centred. **Toy, the aircraft's ball per degree
+against the law's, a trim 4.3° wrong at 150 km/h:** ×0.31: within 0.5° after 48 s; ×0.63: 23.5 s; ×0.84:
+17.5 s; ×1.15 (the toy as it is): 13.2 s; ×1.84: 10.9 s; ×3.1: 14.1 s; ×5.0: 15.2 s. No swing in any of them
+(the nose moves at most 1.1° inside 10 s). The rate bound is what keeps the fast end calm.
+
+**(8c) Ball per degree as a function of speed: `g = 5.8e-7 × V²`** (V in km/h; ball per degree).
+
+| Speed | Measured (1.20 (2b), 1.15) | The function | Residual | Re-read in this pass |
+|---|---|---|---|---|
+| 150 km/h | 0.0082 to 0.011 | 0.0131 | +0.0049 to +0.0021 | level, yaw-quiet rows: 0.0085 to 0.0091 (the same method). From changes over 1.5 s: 0.012 to 0.026 by card (the pedals' own side force is in it) |
+| 200 km/h | 0.022 | 0.0232 | +0.0012 | from changes over 1.5 s: 0.026 |
+| 250 km/h | 0.039 | 0.0363 | −0.0027 | from changes over 1.5 s: 0.041 |
+
+One number, least squares through the origin on the three measured values. The form is the physics the plan
+already names (*"it goes with the dynamic pressure"*): the ball reads side force over weight, and the
+fuselage's side force per degree goes with V². A line `7.7e-7 × V² − 0.0091` meets all three points exactly
+and was **not** taken: two numbers on three points, and it reads zero at 109 km/h and negative below. The
+largest residual is at 150 km/h, on the side that makes `g` too large, which is the slow, calm side of (8b)
+(×0.63 to ×0.84). And the residual does not move the result: **replayed over the flown traces** (cards 3 to
+8b, rows inside the gate, 149 701 of them) both forms give the same trim to learn, median −0.04° at 150 km/h,
+−0.50° at 200 km/h, +0.14° at 250 km/h, 80 % of rows within ±0.35° of that. The replay is valid open loop
+because `centred` is the aircraft's, whatever loop flew it; what it cannot show is the closed loop, which is
+the toy's job. Below 150 km/h and above 320 km/h the function holds its end value, as the sideslip function
+does; below 150 km/h that makes `g` too large again (slow side).
+
+**(8d) Sane values.**
+
+- **A ball that stands still teaches nothing.** D10-6 is parked (U94) and stays parked. But this is the one
+  place where 10a reads the ball again, and a ball frozen off centre is the worst input it could get: the
+  pedals hold the sideslip at rest, the frozen offset keeps saying "further", and the trim runs away. **Toy,
+  one-step loop, the ball standing 0.095 off centre for 27 s (card 8's second window):** the trim moves 0.30°
+  with the check, 13.5° without it, 26.6° without it and without the rate bound. So the learner alone asks
+  that the ball's reading changed within the last 0.6 s. **Measured:** in 12 534 s of one-law flight (cards 1
+  to 8b) a live ball never read the same value for longer than 0.47 s; the frozen windows were 1.2 s, 2.0 s,
+  9.5 s, 27 s and 77 s. A dead-steady live ball can trip the check only when it is not moving at all, which is
+  when there is nothing to learn. Not live at the take until the reading first changes. This is not D10-6
+  (no control position, no RPM, no collective bound): two stored numbers for one reader.
+- **The trim moves at most `beta_rest_rate_deg_s` 0.5 °/s.** A learnt value has no business moving the nose's
+  target faster. Toy: 4.3° learnt in 13.2 s, 7.3° in 20.1 s (without the bound 11.7 s and 14.6 s; the law of
+  1.19: 16.9 s and 24.6 s).
+- **`centred` is bounded to ±`beta_max_deg` 20°**, as the sideslip itself is, so the sideslip at rest stays
+  inside what it could reach before.
+- **Non-finite:** a non-finite ball is "not live" and teaches nothing; a non-finite speed gives no `g` and the
+  trim holds; a `ball_per_deg_k` that is 0, negative or non-finite gives the learner as built (the off value).
+  No value is parsed from outside the process; none of the three goes on the in-flight list (the place the
+  learning ends does not depend on them).
+- **No learning in a climb, a descent or a turn:** the gate's other conditions are untouched. **Toy, (bl)'s
+  collective cycle at 150 km/h with card 8's ball (40 m up and back every 10 s, 80 s):** the trim does not
+  move (0.00°), the nose and the ball exactly as built; with D10-7's two conditions taken out as a
+  counterfactual the trim wanders −1.5° to +1.0°. So U96 (a) holds as answered: off centre in a climb or a
+  descent, back to centre in level flight, and now it does come back.
+
+| Value | First value | Range | Where the number comes from | Off |
+|---|---|---|---|---|
+| `ball_per_deg_k` | 5.8e-7 ball per degree per (km/h)² | 3e-7 to 1.2e-6 | measured: 0.0082, 0.022, 0.039 at 150, 200, 250 km/h, least squares through the origin | 0: the learner as built |
+| `beta_rest_rate_deg_s` | 0.5 °/s | 0.1 to 1.5 | first cut; toy (above) | a large value: no bound |
+| `beta_rest_ball_live_s` | 0.6 s | 0.5 to 1.0 | measured: longest live stand-still 0.47 s, shortest frozen window 1.2 s | 0: no check |
+
+Existing constants searched first (`grep` of `flight_profile.lua` for `ball`, `beta_rest`, `stale`, `live`,
+`rate_deg_s`): `beta_rest_tau_s`, `beta_rest_v_lo_kmh`, `beta_rest_v_hi_kmh`, `beta_max_deg`,
+`beta_rest_vs_mps`, `beta_rest_c_still`, `turn_settle_deg_s`, `ball_centre` are reused; `beta_rest_ball`
+keeps the take; no existing constant governs ball per degree, a bound on the trim's rate, or a live reading
+(`cockpit_stale_s` is in the plan only, parked). aircraft-layer has no tuning loader; they are declared in the
+`one_law` block with range and source, as the rest are.
+
+State: two new fields, `ball_seen` and `ball_age`. The state is built in one place (`init_at_take`:
+`ball_seen` the ball at the take, `ball_age` = `beta_rest_ball_live_s`, so not live) and copied whole by
+`update`; no other construction site (`grep` of `beta_age`, which has the same life). Trace: `ol_ball_deg`,
+the ball's offset in degrees while the gate is open, missing otherwise.
+
+**(8e) Tests.** The scratch candidate against the whole bench (481 cases beside the 15 that are expected failures for other
+reasons; not the repo's law): 462 pass as they are.
+
+- **(ap), (aq): the five strict xfails pass**, untouched: the marks and `_D10_TRIM_XFAIL` come off. (ap)
+  7.3°, 1.7°, 0.0°: nose on the goal, learnt 7.300, 1.700, 0.000. (aq) from 3.0° and 0.0°: nose inside 1°
+  from 0 s and 3.4 s, learnt 7.300. Deleting D10-8 from the candidate is the law as built, where they fail:
+  that is their mutation check.
+- **Fourteen one-step cases need their inputs restated, not the law changed.** They hold every reading
+  constant, so the ball reads as standing still, or they expect more than 0.5 °/s: (at) ×4, (av) ×4, (aq)
+  "never moves while the gate is shut" ×4, (bn), `test_the_sideslip_at_rest_follows_only_at_rest`. Give the
+  bench one helper for a live ball (the last digit alternating each step) and state the open arm's expected
+  movement with the rate bound. The cases that put the ball 0.02 off centre and expect a shut gate ((ah) ×2,
+  (aq) ×2, (av) ×1; (ah) passes on the candidate only because its constant ball reads as standing still) pin
+  the gate of 1.19: run them with `slip_pedals` 0, where that gate still is.
+  `test_bl_the_pedals_close_on_the_sideslip_off_rest_in_degrees` and
+  `test_the_in_band_flag_reads_the_nose_not_the_steered_heading` hold a ball off centre for other reasons;
+  with a live ball the trim would move under them, so they keep a constant ball (stale, as today) and say so.
+- **New, (bo):** (1) one step with a live ball 0.02 above centre at 200 km/h moves the trim down by
+  `0.02 / g × dt / 5`, and the same with the gain doubled moves it twice as far, read from `beta_trim`
+  **and** from the pedal command two steps on (the lesson of this stage: a field the law computes is not a
+  term that reaches the command); (2) a ball standing still 0.095 off centre moves the trim no more than
+  0.31° in 27 s; (3) the toy with its ball per degree ×0.31 and ×5.0 learns 4.3° inside 50 s with no nose
+  movement over 2° in 10 s; (4) the collective cycle: the trim moves less than 0.05° with the gate, more than
+  0.5° with `beta_rest_vs_mps` and `beta_rest_c_still` set large; (5) a 30° turn started with the trim 3°
+  wrong: the trim does not move while the bank is over 5°; (6) NaN and infinite ball and speed: the trim
+  holds; (7) `ball_per_deg_k` 0 is the law as built, digest-pinned beside `slip_pedals` 0.
+
+**(8f) Kept from this pass** (`plans/flight-law-one-law/bench/`): `candidate-amendment10a.diff` (the scratch
+candidate; a sketch for the bench, not the build), `trim_from_ball.lua` (every toy number above),
+`ball_per_degree.py`, `ball_live.py`, `trim_replay_rows.py` with `trim_replay.py` (the measured numbers).
+The repo's own pytest bench was run on a scratch copy pointed at the candidate, never on the repo's law.
+
+**(8g) Card 9.** No new flying; three read-outs on rows already there, and one go added to row 2:
+
+| Row | Added |
+|---|---|
+| 0 (readings that stand still, if flown) | the trim moves no more than 0.3° in each window |
+| 2 (the three height changes at 150 km/h) | **in each level stretch the ball is back within 0.01 of its centre inside 30 s**; the trim does not change by more than 0.1° across a climb or a descent; the trim printed per level stretch (expected −0.5° to +0.2° from the replay; over 1.5° either way is reported, not failed) |
+| 2b (turns) | the trim before and after each turn, printed |
+
+**Not decided here, and no decision needed from the user:** U96 (a) stands and is what this delivers. If the
+ball off centre *in a climb* turns out to bother in the cockpit, U96 (b) is still "one function added to the
+sideslip at rest", and D10-8 would then learn that function's level-flight end with no change.
+
 ### 2. What is not a rule any more
 
 By the inventory's section 5 groups (114 rules; the break's own rules already left with the simple break).
@@ -5370,6 +5545,11 @@ D10-4 and D10-5, D10-1 to D10-3, and test (bm) is not written. The in-flight lis
 `k_slip_pedal` and `k_slip_pedal_p`; not `perf_climb_rate_mps` (U95 made it `climb_sane_max_mps`, a sane-values
 ceiling, not a value to fly with) and not D10-6's two. Record: `implementation-stage1.md`, amendment 10.
 
+**Amendment 10a, 2026-12-07:** one more build step before card 9, D10-8 (1.20 (8)): the learner in
+`step_steered`, three profile values, tests (ap) and (aq) un-marked, the fourteen one-step cases restated, new
+(bo). The Reviewer runs on it; plan-aligner checks 10a against U96 (a) and as a whole with amendments 5, 8 and
+10 (the pedals and the sideslip at rest). Card 9's rows 0, 2 and 2b gain the read-outs of 1.20 (8g).
+
 **Measured first, and what blocks on it**
 
 | Measurement | Blocks |
@@ -5393,6 +5573,13 @@ card has it); the slow-flight effect and the pedal's effect (Stage 7). Vibration
 not looked at separately; the step fits' remainders (R² 0.94 to 0.99 for the stick) leave little room for it.
 
 ### Affected Modules / Files
+
+**Amendment 10a (1.20 (8)):** `flight_law_one.lua` (new pure function `M.ball_per_deg`; `M.beta_at_rest`: the
+ball's own condition made the caller's choice; `step_steered`: D10-8 and the ball's live count; `init_at_take`:
+`ball_seen`, `ball_age`; trace field `ol_ball_deg`), `flight_profile.lua` (`ball_per_deg_k`,
+`beta_rest_rate_deg_s`, `beta_rest_ball_live_s`), `tests/test_flight_law_one_lua.py` ((ap), (aq), the restated
+one-step cases, (bo)), `aircraft-layer/CLAUDE.md` (one sentence under amendment 10). `debug_api.lua`, the toy and
+`tools/replay_one_law.py` (it already prints the trim per hold): no change.
 
 **Amendment 10 (1.20):** `flight_law_one.lua` (new pure functions `M.ground_climb`, `M.slow_pace`,
 `M.cockpit_stale`; `step_references`: the height row's upper rate and `goal_rate`'s bound, the speed plan's
@@ -5808,7 +5995,12 @@ row are functions of the present ground and speeds.
   (*"the ball still teaches the sideslip at rest, in level flight only"*) needs a mechanism this amendment does
   not have; for the architect (`implementation-stage1.md`, amendment 10). In flight the trim measured at a take
   at rest stands, the function's own error is 0.6° at most (1.18 (2)), and a take with the ball out keeps the
-  function alone.
+  function alone. **Answered 2026-12-07 (amendment 10a, 1.20 (8), D10-8):** the trim follows the ball-centred
+  sideslip, from the ball's offset in degrees. Left open by it: the ball per degree at 150 km/h is known only
+  within about a factor of two (0.0082 level, up to 0.024 from short changes); that changes how fast the trim
+  learns (toy: 11 s to 48 s for 4.3° across a factor of 0.31 to 5), not where it ends. And the live check rests
+  on one measurement (a live ball never still for 0.5 s in 12 534 s); if a flight shows the trim not learning in
+  a long, dead-calm level stretch with the ball off centre, that check is the first suspect.
 - **D10-6 is parked (U94).** The four Risks above that concern stale readings describe the parked design;
   keeping DCS in front and the screen saver off is the player's job.
 
