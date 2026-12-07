@@ -311,7 +311,13 @@ creating/deleting the flag file.
 -- `ol_ball_deg` the one the card confirms the export by) and
 -- `flight_profile.lua` (three `one_law` values). No new in-flight key, no wire
 -- field changes; same reason.
-local EXPORT_SCRIPT_VERSION = "2026-12-07d"
+--
+-- `"2026-12-07e"` (BL-B154, card 9's finding): `flight_law_one.lua` (the speed
+-- the ground allows no longer reads a commanded climb as ground, D9-6) and
+-- `debug_api.lua` (`one_law__routine_climb_rate_mps` settable, 4 to 15 m/s;
+-- the key being accepted confirms the export). No wire field changes; same
+-- reason.
+local EXPORT_SCRIPT_VERSION = "2026-12-07e"
 
 local MOD_DIR = lfs.writedir() .. "Scripts\\Petrobrain\\"
 

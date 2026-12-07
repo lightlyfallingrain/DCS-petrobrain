@@ -132,6 +132,12 @@ This is a **live-process/networked service, not an offline batch pipeline** — 
   `beta_rest_rate_deg_s`, only while the ball's reading changed within `beta_rest_ball_live_s` (state `ball_seen`,
   `ball_age`), through the same level-flight gate; `ball_per_deg_k` 0 is amendment 10's learner, digest-pinned.
   Trace `ol_ball_deg`; no new in-flight key; export `2026-12-07d`.
+  **Card 9 fix** (2026-12-07, `plans/flight-law-one-law/debug-card9-climb-slows.md`): D9-6's set-height line asks
+  for the set height less 10 % over the ground ahead, but never more than the height he has over the ground under
+  him, so a goal above him is not ground (before, "altitude 900" from 300 m over the sea slowed him to 100 km/h);
+  the floor's line is unchanged. In-flight key `routine_climb_rate_mps` (`flight_test.py law routine_climb_rate_mps
+  12`; 4 to 15 m/s): it sets the profile's top-level value, which the height plan's climb, the ground line, the
+  floor's line, D9-6 and D10-1's routine end all read (and today's law). Export `2026-12-07e`.
 
 ## Commands
 

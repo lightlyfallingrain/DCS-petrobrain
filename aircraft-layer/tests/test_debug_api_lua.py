@@ -296,6 +296,48 @@ out(flight_profile.ACTIVE.one_law.lift_cell)
     assert lines[10] == "6.5"
 
 
+def test_card_9s_climb_is_settable_as_a_one_law_key_inside_its_bounds(
+    tmp_path: Path,
+) -> None:
+    """Card 9 row 3 (2026-12-07, testing aid): `one_law__routine_climb_rate_mps` sets the
+    profile's own top-level `routine_climb_rate_mps` (it is not in the `one_law` block, which is
+    why the card's key was refused), from 4 to 15 m/s; outside that, or not finite, it is
+    refused; `reset` restores it; nothing is created in the `one_law` block."""
+    lines = _run(
+        tmp_path,
+        """
+flight_profile.ACTIVE.one_law = { k_rate_pitch = 1.5 }
+flight_profile.ACTIVE.routine_climb_rate_mps = 8.0
+local function set(value)
+    M.handle_profile_command('{"op":"debug_profile","key":"one_law__routine_climb_rate_mps","value":'
+        .. value .. '}', 3.0)
+    acks()
+end
+set("12")
+out(flight_profile.ACTIVE.routine_climb_rate_mps)
+set("15.5")
+set("3.9")
+set("1e999")
+out(flight_profile.ACTIVE.routine_climb_rate_mps)
+out(tostring(flight_profile.ACTIVE.one_law.routine_climb_rate_mps))
+M.handle_profile_command('{"op":"debug_profile","reset":true}', 3.0)
+acks()
+out(flight_profile.ACTIVE.routine_climb_rate_mps)
+""",
+        flag=True,
+    )
+    assert "profile set: one_law__routine_climb_rate_mps 8 -> 12" in lines[0].replace(
+        ".0", ""
+    )
+    assert lines[1] in ("12", "12.0")
+    for line in lines[2:5]:
+        assert "one_law__routine_climb_rate_mps must be from 4 to 15" in line
+    assert lines[5] in ("12", "12.0")
+    assert lines[6] == "nil"
+    assert "1 keys restored" in lines[7]
+    assert lines[8] in ("8", "8.0")
+
+
 def test_card_3s_lift_term_can_be_switched_off_and_nothing_past_its_range(
     tmp_path: Path,
 ) -> None:

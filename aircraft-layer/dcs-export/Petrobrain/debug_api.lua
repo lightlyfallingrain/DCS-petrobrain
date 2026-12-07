@@ -56,7 +56,9 @@ endpoints:
   changed key. Changed keys are restored at `LuaExportStop` too, so a
   change never outlives the mission it was made in. A key `one_law__NAME`
   sets `NAME` in the one law's own block (BL-B154): only the names in
-  `ONE_LAW_KEYS`, each inside its bounds.
+  `ONE_LAW_KEYS`, each inside its bounds; and the one name in
+  `ONE_LAW_SHARED_KEYS` (`routine_climb_rate_mps`), which is the
+  profile's own top-level value, bounded the same way.
 
 Every op answers on the collector feed as `{"dbg_ack": "<text>"}` so the
 caller can see whether it was taken and why not.
@@ -374,12 +376,28 @@ local ONE_LAW_KEYS = {
     k_slip_pedal_p = { 0.0, 0.03 },
 }
 
+-- The one value the one law reads from the profile's own top level that a
+-- card sets in flight (card 9 row 3, 2026-12-07: the height row's climb):
+-- `one_law__routine_climb_rate_mps` names `profile.routine_climb_rate_mps`.
+-- It is one number with several readers: the height plan's climb, the
+-- ground line and the floor's line (1.19 D9-2), D9-6's speed the ground
+-- allows and D10-1's routine end all move with it (and today's law reads
+-- it too). Bounds, a first cut: 4 m/s is half the shipped 8; 15 m/s is
+-- above the 8.5 to 10.5 m/s flown (sortie 10) and under
+-- `climb_sane_max_mps` 25.
+local ONE_LAW_SHARED_KEYS = {
+    routine_climb_rate_mps = { 4.0, 15.0 },
+}
+
 -- The table and field a profile key names: `one_law__NAME` is
 -- `profile.one_law.NAME`, any other key the profile's own field.
 local function profile_slot(profile, key)
     local sub = string.match(key, "^one_law__([%a_][%w_]*)$")
     if sub ~= nil then
-        return profile.one_law, sub
+        if ONE_LAW_SHARED_KEYS[sub] ~= nil then
+            return profile, sub, ONE_LAW_SHARED_KEYS[sub]
+        end
+        return profile.one_law, sub, ONE_LAW_KEYS[sub]
     end
     return profile, key
 end
@@ -422,9 +440,8 @@ function M.handle_profile_command(data, t)
         ack("profile refused: key must be a plain name")
         return
     end
-    local tbl, field = profile_slot(profile, key)
-    if tbl ~= profile then
-        local bounds = ONE_LAW_KEYS[field]
+    local tbl, field, bounds = profile_slot(profile, key)
+    if field ~= key then
         if tbl == nil or bounds == nil then
             ack("profile refused: " .. key .. " is not a settable one-law setting")
             return
