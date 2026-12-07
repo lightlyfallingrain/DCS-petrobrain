@@ -3810,6 +3810,10 @@ the nose and the steered heading (`psi_s − psi`, the sideslip the law already 
 The grid itself stays laid along the nose by body-layer: at 7° of sideslip its ±200 m covers the track out to
 1000 m. *In a turn the track bends away from a straight grid: at 30° of bank and 200 km/h it leaves the ±200 m
 after about 470 m. Not changed here; Risks.*
+*As built 2026-12-07 (implementation record, Deviations 1; Reviewer agreed): the angle is the measured
+sideslip, not `psi_s − psi`. In the code `psi_s − psi` is the sideslip less the sideslip at rest, about 0 at rest,
+so it would not turn the 7° at 150 km/h this item exists for. Calm air only: a following wind would need the
+ground track.*
 
 **D9-2 The ground line.** `M.ground_line(points, g0, v, shift, cfg)`, with `g0` the ground under him
 (`asl − radar height`, this step), `v` the ground speed along the track, `points` the track's points:
