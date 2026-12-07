@@ -197,6 +197,23 @@ What this mission adds that the first one did not show:
 
    A type prior helps only for the "only" rows. A T-55 or a BMP-2 tells nothing either way here.
 
+### What MI produced for Flaming Aleppo (current `main`), 2026-12-07
+
+- **Defect: own-side hidden units are reported as threats.** `filter/threat_signals.py`
+  `derive_threat_signals` walks every coalition with no side filter. Red (the player's side) has
+  about 140 hidden units, so "Armor reported/expected near … Abu adh-Dhuhour Air Base" (the
+  player's own home base) reached `expected_threats`. This exists on `main` regardless of this
+  feature. The decision above (drop hidden-unit hints from the reading) removes it.
+- Purpose and task: good, including the Fursatun → Saykal → Almakfir roles.
+- Missing: comms plan, timings, loadout, wingman, territory.
+- Key locations: short group names fuzzy-matched to place names ("SA-3" → "SA-3 Goa",
+  "SG" → "Asgata", "SP" → "Aspak 2 Sanayi Sitesi"). Noise.
+- Console questions: "is friendly-fire risk a real threat?" and "are unlocated unknown threats
+  real?". Neither is answerable by the pilot, and the first isn't a threat.
+- Pattern across both missions: the model handles prose well (purpose, task, roles). The
+  mechanical parts are where it fails: hidden-unit hints, place-name matching, confidence-driven
+  questions. Facts should be read from the file by code; the model is for prose only.
+
 ### Decided 2026-12-07, on the second mission
 
 - **Map colours are mission-specific, so ask.** User, asked what the territory colours mean: *"mission
