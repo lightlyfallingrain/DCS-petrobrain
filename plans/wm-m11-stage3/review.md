@@ -39,3 +39,14 @@ Required fix 1 above is moot (the mechanism is gone). Checks on a `d68d93b4` sna
 touched files (pre-existing failures in `tools/validate_m7_stage3.py`, `tools/spike_junction_walk.py`
 date from before the branch); mypy 74 files clean; world-model 620 passed, 3 skipped; body-layer
 `test_tools.py` + `test_enrichment.py` 157 passed against this snapshot's world-model.
+
+## Review of `bb8f21a4` (3-character minimum, security fix), 2026-12-08
+
+**Verdict: APPROVED.** No required fixes. Trim → fold → `len < 3` matches the user's direction;
+mutation (`_MIN_QUERY_LEN = 1`) turns the 1-char, 2-char and padded-to-2 tests red. No
+mission/trigger-zone references. Checks on a `bb8f21a4` snapshot: world-model 626 passed, 3 skipped,
+ruff/mypy clean; body-layer ruff/mypy clean (102 files), `test_tools.py` + `test_tool_api.py` 84 passed.
+
+Optional: the bind-limit margin was measured on the dev machines, not the Windows DCS box where
+body-layer runs world-model in-process. Python 3.11+ makes a pre-3.32 SQLite implausible, so this is
+a reasoned closure, not a measured one.
