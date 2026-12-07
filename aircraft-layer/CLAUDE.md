@@ -111,6 +111,22 @@ This is a **live-process/networked service, not an offline batch pipeline** — 
   `ground_rise_share`, `ground_rate_ahead_s`, `ground_need_lag_s`. The toy takes `ground(x, z)` with a grid relayed
   as `run_active_frame` builds it, `eng`, and `lend` (a speed that lends height when it slows), all off by
   default. `tools/replay_one_law.py --ground` replays a recorded leg through the ground functions.
+  **Amendment 10** (plan 1.20, U95 to U97 answered; D10-6, stale cockpit readings, parked by U94): two switches.
+  `one_law.ground_perf` (1; 0 is the law of 1.19): with an AGL goal and a ground line the height plan's climb
+  bound is the climb the ground needs (`ground_climb`: the steepest rise to a track point, each `terrain_lead_s`
+  early), at least `routine_climb_rate_mps`, capped only by `climb_sane_max_mps` 25, a sane-values ceiling and not
+  a performance limit (U95); while D9-6 holds the speed goal flown under the commanded one and the speed flown,
+  the speed plan slows at `slow_pace` (speed over the goal flown / `ground_slow_time_s`, 0.8 to
+  `perf_slow_accel_mps2` 1.5 m/s²) and that deceleration is not shared away (D10-3); both return to their routine
+  ends as the ground's need falls, with nothing stored (U97). `one_law.slip_pedals` (1; 0 is the yaw before
+  amendment 10): `rho_d_table` 0.45 at 150 to 250 km/h (`rho_d_table_ball` keeps the old one), the pedals close on
+  the sideslip off rest in degrees (`k_slip_pedal`, `k_slip_pedal_p`; the ball only when the sideslip is missing
+  or both are 0), and the trim learns only in level flight with the collective still (`beta_rest_vs_mps`,
+  `beta_rest_c_still`). Both 0 is the law of 1.19, digest-pinned. Trace `ol_perf_h`, `ol_climb_top`,
+  `ol_perf_v`, `ol_slow_pace`, `ol_slip_p`; in-flight keys `ground_perf`, `perf_slow_accel_mps2`,
+  `ground_slow_time_s`, `slip_pedals`, `k_slip_pedal`, `k_slip_pedal_p`. The toy takes `ball_c` (the ball
+  centring at a sideslip that moves with the collective) and `T.CARD8B_ROW10` (card 8b's recorded ground); the
+  replay tool prints the performance ends' use.
 
 ## Commands
 

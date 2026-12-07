@@ -298,7 +298,14 @@ creating/deleting the flag file.
 -- `"2026-12-07b"` (BL-B154 amendment 9, the ground slow-down bound 140 -> 100
 -- km/h, user, 2026-12-07): `flight_profile.lua` only (`one_law.speed_give_floor_kmh`).
 -- No wire field changes; same reason.
-local EXPORT_SCRIPT_VERSION = "2026-12-07b"
+--
+-- `"2026-12-07c"` (BL-B154 amendment 10, plan 1.20): `flight_law_one.lua`
+-- (ground toward the performance end, the pedals on the sideslip, five trace
+-- fields, `ol_climb_top` the one the card confirms the export by),
+-- `flight_profile.lua` (`one_law` values, the two switches `ground_perf` and
+-- `slip_pedals`) and `debug_api.lua` (six more `one_law__NAME` keys). No wire
+-- field changes; same reason.
+local EXPORT_SCRIPT_VERSION = "2026-12-07c"
 
 local MOD_DIR = lfs.writedir() .. "Scripts\\Petrobrain\\"
 

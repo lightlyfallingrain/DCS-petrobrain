@@ -680,10 +680,14 @@ def test_the_performance_end_is_read_from_the_laws_own_trace() -> None:
             }
         )
     assert tool.performance_report(rows) == [
-        "climb bound for ground: above the routine 8.0 m/s for 3.0 s, largest 11.0 m/s;"
-        " the ground needed at most 11.5 m/s",
-        "slowing for ground: above the routine 0.80 m/s^2 for 2.0 s, largest 1.50 m/s^2;"
-        " speed flown at most 36 km/h over the speed goal flown",
+        (
+            "climb bound for ground: above the routine 8.0 m/s for 3.0 s, largest 11.0 m/s;"
+            " the ground needed at most 11.5 m/s"
+        ),
+        (
+            "slowing for ground: above the routine 0.80 m/s^2 for 2.0 s, largest 1.50 m/s^2;"
+            " speed flown at most 36 km/h over the speed goal flown"
+        ),
         "sideslip pedal (D10-5): -0.020 to +0.050 of pedal",
     ]
     assert tool.performance_report([{"t": 0.0}, {"t": 0.5}]) == []
