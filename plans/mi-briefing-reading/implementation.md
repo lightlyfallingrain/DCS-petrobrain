@@ -363,3 +363,47 @@ state.
   that has it. Rendering the two example briefs for this report was done by invoking this
   worktree's own `.venv`/`src` against the main checkout's absolute file paths directly (not copying
   the files anywhere).
+
+### Review fixes, Stages 5-7
+
+Addressed the one Required Fix from `plans/mi-briefing-reading/review-stages5-7.md` (MI-7): a
+stored reading from before this plan's own `SCHEMA_VERSION` 1->2 bump was reported "done" forever,
+because `ReadingStore.has_reading` was a bare `Path.exists()` check with no version awareness, while
+`load_reading` (the only method the module docstring's "not current" invariant actually described)
+was. `RunManager.state_of`/`request_full` and `announce_mission_start` all gate on `has_reading`, so
+all three inherited the gap.
+
+**Fix**: `has_reading(key) = self.load_reading(key) is not None`, exactly the shape the review
+suggested — every caller now gets the "done means current" guarantee for free, and a stale reading
+is treated identically to no reading at all (triggers a fresh run via `request_full`). Also updated
+`store.py`'s module docstring, which previously stated the "not current" invariant only in terms of
+`load_reading`'s own caller — now says `has_reading` shares it and why a bare existence check would
+have been wrong.
+
+**body-layer caller checked, no change needed**: `mission_reading_client.py`'s `_run_full`/
+`_fetch_route` only ever read the MI service's own `GET /readings/{key}` response's `state`/
+`reading` fields verbatim — both already reflect the fixed, schema-aware `state_of`/`load_reading`
+server-side, so a stale key now surfaces as a non-`"done"` state over HTTP (traced the call chain:
+`belief.briefing`'s `request_full` -> client's background worker -> `POST .../full` ->
+`RunManager.request_full`, which now actually queues a fresh run for a stale key instead of
+short-circuiting). No code in `body-layer/src/mission_reading_client.py` needed to change.
+
+**Test added**: `tests/test_service_runs.py` (new file — no existing file exercised `RunManager`
+against a stored reading, per the review's own note that `test_service_store.py` tests `ReadingStore`
+in isolation and `test_service_server.py` never stores anything but a current-schema reading).
+`test_state_of_does_not_report_a_stale_reading_as_done` and
+`test_request_full_queues_a_fresh_run_for_a_stale_reading` build a `ReadingStore` with a stored
+route plus a hand-written pre-bump reading (`schema_version: 1`, none of Stage 7's required keys)
+and assert directly on `RunManager.state_of`/`request_full`'s return values — no HTTP server needed,
+since the bug is in the pre-run decision, not the run itself. **Counterfactual run**: reverted
+`has_reading` to the bare `Path.exists()` check, confirmed both new tests fail with
+`AssertionError: assert 'done' == 'queued'` (the exact defect), restored the fix and confirmed by
+`shasum` that `store.py` matched its pre-revert content, re-ran green.
+
+**Checks** (from inside this worktree, `.venv` symlinked from the main checkout and removed before
+handoff): `ruff format --check src tests` pass, `ruff check src tests` pass, `mypy --strict src` (42
+source files) pass, full `pytest` (219 passed, 4 skipped — two more than the prior pass's 217, both
+new), `.claude/scripts/fast-tests.sh mission-interpreter` (197 passed, 4 skipped) pass.
+
+**Comment pruning**: none beyond the one docstring line corrected above (the `has_reading` method
+itself had no prior comment to prune — it was two lines with none).
