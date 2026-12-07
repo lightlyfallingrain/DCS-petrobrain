@@ -249,6 +249,34 @@ What this mission adds that the first one did not show:
 - **Printout: the pilot's brief, not key-value lists**, fixed on this branch. User: *"There's little
   value in key-value pair lists for me, in branch."*
 
+### Decided 2026-12-07, on the goal check's questions (`alignment.md`)
+
+1. **Text: the situation plus the player's own side's task only**, which is what the DCS briefing
+   screen shows. User: *"yes"*. Never the other side's task.
+2. **Own side's hidden units: positions known, in the brief; types count.** User: *"those are
+   not shown on the F10 map, but using my rules HQ would know where they are and therefore that
+   is known information for briefing. Types do count."*
+3. **Both flags count, with different meanings.** User: *"'hidden on map' is what we don't know
+   -> hidden, not in briefing. 'late activation' means they are not there at the time of briefing
+   -> not in briefing, types do count. So both."*
+4. **Enemy and neutral positions, until the fog-of-war stage:** only from the author's text, no
+   visible enemy units listed. User: *"yes"*.
+5. **QFE and airfield frequencies: left out.** User: *"leave out, for player to note down when
+   starting mission"*.
+6. **The player aircraft's radio presets go in the brief, appended at the end.** User: *"take
+   them, append to end of briefing"*.
+
+**Main loop's reading of 2 and 3 together**, stated for the user to correct:
+
+| unit | position in brief / Petrovich | type in the per-side list |
+|---|---|---|
+| own, visible | yes | yes |
+| own, hidden on map | yes (HQ knows, answer 2) | yes |
+| own, late activation | no (not there yet) | yes |
+| enemy/neutral, visible | no, until the fog-of-war stage (answer 4) | yes |
+| enemy/neutral, hidden on map | no | yes, coarsened |
+| enemy/neutral, late activation | no | yes, coarsened |
+
 ## Still open
 
 - Nothing blocking. The fog-of-war stage's own details (ranges, line-of-sight source, which
