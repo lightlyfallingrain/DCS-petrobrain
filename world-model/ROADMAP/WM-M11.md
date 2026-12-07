@@ -1,8 +1,8 @@
 # WM-M11 — Provenance out of the LOS primitive
 
-- [ ] **WM-M11 — RESCOPED 2026-10-16 and 2026-12-03: Stages 1 (the LOS primitive's provenance), 2
+- [~] **WM-M11 — RESCOPED 2026-10-16 and 2026-12-03: Stages 1 (the LOS primitive's provenance), 2
   (the stored vertical error) and 4 (build time) are REJECTED; Stages 3 and 5 stand. Filed 2026-10-05,
-  not started.** #status/open · **queued after `[[BL-B150]]`, ahead of `[[BL-B144]]`** (user, 2026-12-03)
+  Stage 3 in progress 2026-12-07 (`feature/wm-m11-stage3`).** #status/in-progress · **queued after `[[BL-B150]]`, ahead of `[[BL-B144]]`** (user, 2026-12-03)
 
   **User direction, 2026-10-16:** *"WM-* could cleanup and reject the LOS items."* Taken at its
   word for the LOS half and **deliberately not wider**, because this milestone is only
