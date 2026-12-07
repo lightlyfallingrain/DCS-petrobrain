@@ -70,9 +70,12 @@ was built for**; the store cannot tell you.
 cd mission-interpreter
 PYTHONPATH=src .venv/bin/python -m player_intent.main \
   "path/to/Mission.miz" \
-  --theatre Syria \
   --emit-compact out/mission-compact.json
 ```
+
+There is no `--theatre` flag: the theatre is read from the mission file
+itself and passed to the world-model API, which rejects it if it does not
+match what that API is actually serving (BL-15 Stage 2).
 
 What happens:
 
@@ -102,10 +105,49 @@ phase against your position. See `body-layer/RUN.md` and
 | argument | default | meaning |
 |---|---|---|
 | `miz_path` | — | the `.miz` file |
-| `--theatre` | required | must match the running world-model API's `--theatre` |
 | `--world-model-url` | `http://127.0.0.1:7792` | world-model API |
 | `--ollama-model` | `inkling-2-mini:latest` | Ollama model |
 | `--emit-compact` | none | also write the compact runtime JSON here |
+
+There is no `--theatre` flag — the theatre comes from the mission file itself (`RawMission.theatre`).
+
+## 3b. The MI service (BL-15 Stage 2) — body-layer's per-mission briefing
+
+For every DCS mission start, body-layer calls this service instead of running
+the CLI by hand. It is a small HTTP service, run in its own terminal tab,
+**started by hand** (U3 — the questions console is this process's stdin, so
+it is deliberately not under the launcher, which cannot pipe stdin):
+
+```zsh
+./run-scripts/run-mission-interpreter.sh
+```
+
+or directly:
+
+```zsh
+cd mission-interpreter
+PYTHONPATH=src .venv/bin/python -m service \
+  --readings-dir ~/dcs-petrobrain-mission-readings \
+  --world-model-url http://127.0.0.1:7792 \
+  --ollama-model inkling-2-mini:latest
+```
+
+Listens on `127.0.0.1:7802` by default (`--host`/`--port` to change); `run-mission-interpreter.sh` passes `--host 0.0.0.0` so body-layer can reach it from another machine at `$MISSION_INTERPRETER_IP` (`run-scripts/petrobrain.env`). Routes:
+
+| route | purpose |
+|---|---|
+| `GET /health` | `{"ok": true}` |
+| `PUT /missions/{key}` | the `.miz` bytes; model-free route + start-kind read, stored under `key` |
+| `POST /readings/{key}/full` | queue (or return) the full `interpret(...)` run for `key` |
+| `GET /readings/{key}` | `{state, start_kind, route, reading, reason}` |
+| `POST /readings/{key}/finish-without-answers` | stop waiting on questions for `key` |
+| `POST /readings/{key}/cancel` | cancel the run for `key` |
+
+Questions for a run in progress are typed directly into this terminal's
+stdin, same as the CLI. Readings persist under `--readings-dir` (default
+`~/dcs-petrobrain-mission-readings/`, outside the repo — third-party
+missions never near version control), keyed by the collector's mission-key
+hash (`body-layer/CLAUDE.md`, `aircraft-layer`'s `mission_key.py`).
 
 ## 4. What never reaches the crew
 

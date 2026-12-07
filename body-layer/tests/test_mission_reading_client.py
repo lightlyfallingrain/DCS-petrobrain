@@ -1,0 +1,436 @@
+"""Tests for `mission_reading_client.MissionInterpreterClient` -- `plans/
+bl15-mission-start/plan-stage2.md` Stages 5-6.
+
+Two small fake HTTP servers, built directly on `http.server` (module
+independence -- no import of `mission-interpreter/`'s or
+`aircraft-layer/`'s own server code), mirroring `tests/test_aircraft_
+client.py`/`tests/test_brain_client.py`'s existing pattern: a fake MI
+service (`GET /readings/{key}`, `PUT /missions/{key}`, the three `POST`
+actions) and a fake collector (`GET /mission_start/miz?key=`), queried
+through the real `AircraftLayerClient.get_mission_file`.
+
+Every background-worker assertion polls `drain_results()` in a bounded
+loop (`_wait_for`) rather than sleeping a fixed guess -- the client's own
+`status_poll_interval_s` is set very short in these tests so that loop
+resolves in well under a second."""
+
+from __future__ import annotations
+
+import json
+import math
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Self
+from urllib.parse import parse_qs, urlparse
+
+from aircraft_client import AircraftLayerClient
+from belief.briefing import RouteResultInput, StatusResultInput
+from mission_reading_client import ClientResults, MissionInterpreterClient
+
+_KEY = "a" * 64
+_MIZ_BYTES = b"PK\x03\x04-fake-miz-bytes-"
+
+
+class _FakeCollectorServer:
+    """Stands in for aircraft-layer's `GET /mission_start/miz?key=` --
+    serves `_MIZ_BYTES` for `_KEY`, `404` for anything else."""
+
+    def __enter__(self) -> Self:
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                parsed = urlparse(self.path)
+                key = parse_qs(parsed.query).get("key", [None])[0]
+                if parsed.path == "/mission_start/miz" and key == _KEY:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Length", str(len(_MIZ_BYTES)))
+                    self.end_headers()
+                    self.wfile.write(_MIZ_BYTES)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._httpd.shutdown()
+        self._httpd.server_close()
+        self._thread.join(timeout=5)
+
+    @property
+    def base_url(self) -> str:
+        return f"http://127.0.0.1:{self._httpd.server_address[1]}"
+
+
+class _FakeMiServer:
+    """Stands in for `mission-interpreter/src/service/server.py`.
+
+    `readings_queue[key]` is a list of `{state, start_kind, route,
+    reading, reason}` dicts, each `GET /readings/{key}` call popping the
+    next one (sticking on the last once exhausted) -- deterministic
+    scripting of a run's progress with no sleep-based racing. `put_bodies`
+    records every `PUT /missions/{key}` request body received; `put_
+    response` is what every `PUT` returns. `full_calls`/`finish_calls`/
+    `cancel_calls` record every `POST` by key."""
+
+    def __init__(self) -> None:
+        self.readings_queue: dict[str, list[dict[str, Any]]] = {}
+        self.put_bodies: list[bytes] = []
+        self.put_response: dict[str, Any] = {
+            "route": [{"index": 0, "x": 0.0, "y": 0.0, "place_name": None}],
+            "start_kind": "cold",
+        }
+        self.full_calls: list[str] = []
+        self.finish_calls: list[str] = []
+        self.cancel_calls: list[str] = []
+
+    def _next_reading(self, key: str) -> dict[str, Any] | None:
+        queue = self.readings_queue.get(key)
+        if not queue:
+            return None
+        if len(queue) > 1:
+            return queue.pop(0)
+        return queue[0]
+
+    def __enter__(self) -> Self:
+        server = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                parsed = urlparse(self.path)
+                if not parsed.path.startswith("/readings/"):
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                key = parsed.path[len("/readings/") :]
+                reading = server._next_reading(key)
+                if reading is None:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self._respond(200, reading)
+
+            def do_PUT(self) -> None:
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                body = self.rfile.read(length) if length > 0 else b""
+                server.put_bodies.append(body)
+                self._respond(200, server.put_response)
+
+            def do_POST(self) -> None:
+                parsed = urlparse(self.path)
+                if parsed.path.endswith("/full"):
+                    key = parsed.path[len("/readings/") : -len("/full")]
+                    server.full_calls.append(key)
+                    self._respond(200, {"state": "queued"})
+                elif parsed.path.endswith("/finish-without-answers"):
+                    key = parsed.path[
+                        len("/readings/") : -len("/finish-without-answers")
+                    ]
+                    server.finish_calls.append(key)
+                    self._respond(200, {"ok": True})
+                elif parsed.path.endswith("/cancel"):
+                    key = parsed.path[len("/readings/") : -len("/cancel")]
+                    server.cancel_calls.append(key)
+                    self._respond(200, {"ok": True})
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def _respond(self, status: int, body: object) -> None:
+                payload = json.dumps(body).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._httpd.shutdown()
+        self._httpd.server_close()
+        self._thread.join(timeout=5)
+
+    @property
+    def base_url(self) -> str:
+        return f"http://127.0.0.1:{self._httpd.server_address[1]}"
+
+
+def _wait_for(predicate, timeout_s: float = 2.0, interval_s: float = 0.01):
+    deadline = time.monotonic() + timeout_s
+    last: Any = None
+    while time.monotonic() < deadline:
+        last = predicate()
+        if last:
+            return last
+        time.sleep(interval_s)
+    raise AssertionError(f"condition never became true within {timeout_s}s")
+
+
+def _drain_route(client: MissionInterpreterClient) -> RouteResultInput | None:
+    results: ClientResults = client.drain_results()
+    return results.route
+
+
+def _drain_status(client: MissionInterpreterClient) -> StatusResultInput | None:
+    results: ClientResults = client.drain_results()
+    return results.status
+
+
+# --- ensure_route --------------------------------------------------------
+
+
+def test_ensure_route_uses_stored_route_when_mi_already_has_one() -> None:
+    with _FakeMiServer() as mi, _FakeCollectorServer() as collector:
+        mi.readings_queue[_KEY] = [
+            {
+                "state": "route_ready",
+                "start_kind": "hot",
+                "route": [{"index": 0, "x": 1.0, "y": 2.0, "place_name": None}],
+                "reading": None,
+                "reason": None,
+            }
+        ]
+        client = MissionInterpreterClient(
+            base_url=mi.base_url,
+            aircraft_client=AircraftLayerClient(base_url=collector.base_url),
+        )
+        client.ensure_route(_KEY)
+        result = _wait_for(lambda: _drain_route(client))
+        assert result.key == _KEY
+        assert result.start_kind == "hot"
+        assert result.route == ((0, 1.0, 2.0),)
+        assert result.error is None
+        # No .miz fetch/PUT was needed -- the stored route already existed.
+        assert mi.put_bodies == []
+
+
+def test_ensure_route_fetches_miz_and_puts_when_no_route_stored() -> None:
+    with _FakeMiServer() as mi, _FakeCollectorServer() as collector:
+        client = MissionInterpreterClient(
+            base_url=mi.base_url,
+            aircraft_client=AircraftLayerClient(base_url=collector.base_url),
+        )
+        client.ensure_route(_KEY)
+        result = _wait_for(lambda: _drain_route(client))
+        assert result.key == _KEY
+        assert result.start_kind == "cold"
+        assert result.route == ((0, 0.0, 0.0),)
+        assert mi.put_bodies == [_MIZ_BYTES]
+
+
+def test_ensure_route_deposits_error_on_malformed_start_kind() -> None:
+    with _FakeMiServer() as mi, _FakeCollectorServer() as collector:
+        mi.put_response = {"route": [], "start_kind": "not-a-real-kind"}
+        client = MissionInterpreterClient(
+            base_url=mi.base_url,
+            aircraft_client=AircraftLayerClient(base_url=collector.base_url),
+        )
+        client.ensure_route(_KEY)
+        result = _wait_for(lambda: _drain_route(client))
+        assert result.error is not None
+        assert result.route is None
+
+
+def test_ensure_route_deposits_error_on_non_finite_coordinate() -> None:
+    """Root `CLAUDE.md` "Sane values, always" -- `json.loads` accepts the
+    non-standard tokens, so a `NaN`/`Infinity` route point from the wire
+    must still be rejected here, independent of MI's own server-side
+    check."""
+    with _FakeMiServer() as mi, _FakeCollectorServer() as collector:
+        mi.put_response = {
+            "route": [{"index": 0, "x": math.inf, "y": 0.0, "place_name": None}],
+            "start_kind": "cold",
+        }
+        client = MissionInterpreterClient(
+            base_url=mi.base_url,
+            aircraft_client=AircraftLayerClient(base_url=collector.base_url),
+        )
+        client.ensure_route(_KEY)
+        result = _wait_for(lambda: _drain_route(client))
+        assert result.error is not None
+        assert "non-finite" in result.error
+        assert result.route is None
+
+
+def test_ensure_route_deposits_error_when_miz_fetch_fails() -> None:
+    with _FakeMiServer() as mi, _FakeCollectorServer() as collector:
+        client = MissionInterpreterClient(
+            base_url=mi.base_url,
+            # A collector that has nothing cached for this key -- 404.
+            aircraft_client=AircraftLayerClient(base_url=collector.base_url),
+        )
+        client.ensure_route("b" * 64)  # not _KEY -- the fake collector 404s
+        result = _wait_for(lambda: _drain_route(client))
+        assert result.error is not None
+        assert result.route is None
+
+
+# --- request_full / drain_results status polling -------------------------
+
+
+def test_request_full_polls_until_done_and_deposits_each_state() -> None:
+    with _FakeMiServer() as mi, _FakeCollectorServer() as collector:
+        mi.readings_queue[_KEY] = [
+            {
+                "state": "awaiting_answers",
+                "start_kind": "cold",
+                "route": [],
+                "reading": None,
+                "reason": None,
+            },
+            {
+                "state": "done",
+                "start_kind": "cold",
+                "route": [],
+                "reading": {"theatre": {"value": "Syria"}},
+                "reason": None,
+            },
+        ]
+        client = MissionInterpreterClient(
+            base_url=mi.base_url,
+            aircraft_client=AircraftLayerClient(base_url=collector.base_url),
+            status_poll_interval_s=0.01,
+        )
+        client.request_full(_KEY)
+        _wait_for(lambda: mi.full_calls)
+        assert mi.full_calls == [_KEY]
+
+        seen_states: list[str] = []
+
+        def _collect_until_done() -> bool:
+            status = _drain_status(client)
+            if status is not None:
+                seen_states.append(status.state)
+            return seen_states[-1:] == ["done"]
+
+        _wait_for(_collect_until_done)
+        assert "awaiting_answers" in seen_states
+        assert seen_states[-1] == "done"
+
+
+def test_request_full_is_a_noop_while_already_in_flight_for_the_same_key() -> None:
+    with _FakeMiServer() as mi, _FakeCollectorServer() as collector:
+        mi.readings_queue[_KEY] = [
+            {
+                "state": "running",
+                "start_kind": "cold",
+                "route": [],
+                "reading": None,
+                "reason": None,
+            }
+        ]
+        client = MissionInterpreterClient(
+            base_url=mi.base_url,
+            aircraft_client=AircraftLayerClient(base_url=collector.base_url),
+            status_poll_interval_s=0.01,
+        )
+        client.request_full(_KEY)
+        _wait_for(lambda: mi.full_calls)
+        client.request_full(_KEY)
+        time.sleep(0.05)
+        assert mi.full_calls == [_KEY]
+        client.cancel(_KEY)
+
+
+def test_finish_without_answers_is_sent_once_and_polling_continues() -> None:
+    with _FakeMiServer() as mi, _FakeCollectorServer() as collector:
+        mi.readings_queue[_KEY] = [
+            {
+                "state": "awaiting_answers",
+                "start_kind": "cold",
+                "route": [],
+                "reading": None,
+                "reason": None,
+            },
+            {
+                "state": "done",
+                "start_kind": "cold",
+                "route": [],
+                "reading": {"theatre": {"value": "Syria"}},
+                "reason": None,
+            },
+        ]
+        client = MissionInterpreterClient(
+            base_url=mi.base_url,
+            aircraft_client=AircraftLayerClient(base_url=collector.base_url),
+            status_poll_interval_s=0.01,
+        )
+        client.request_full(_KEY)
+        _wait_for(lambda: mi.full_calls)
+        client.finish_without_answers(_KEY)
+
+        def _done() -> bool:
+            status = _drain_status(client)
+            return status is not None and status.state == "done"
+
+        _wait_for(_done)
+        assert mi.finish_calls == [_KEY]
+
+
+def test_cancel_stops_polling_and_posts_cancel_even_with_no_local_worker() -> None:
+    with _FakeMiServer() as mi, _FakeCollectorServer() as collector:
+        client = MissionInterpreterClient(
+            base_url=mi.base_url,
+            aircraft_client=AircraftLayerClient(base_url=collector.base_url),
+        )
+        # No `request_full` ever called for this key -- `cancel` must
+        # still fire the POST (MI's own no-op-on-unknown-key posture).
+        client.cancel(_KEY)
+        _wait_for(lambda: mi.cancel_calls)
+        assert mi.cancel_calls == [_KEY]
+
+
+def test_request_full_with_a_different_key_abandons_the_old_generation() -> None:
+    other_key = "b" * 64
+    with _FakeMiServer() as mi, _FakeCollectorServer() as collector:
+        mi.readings_queue[_KEY] = [
+            {
+                "state": "running",
+                "start_kind": "cold",
+                "route": [],
+                "reading": None,
+                "reason": None,
+            }
+        ]
+        mi.readings_queue[other_key] = [
+            {
+                "state": "done",
+                "start_kind": "cold",
+                "route": [],
+                "reading": {"theatre": {"value": "Syria"}},
+                "reason": None,
+            }
+        ]
+        client = MissionInterpreterClient(
+            base_url=mi.base_url,
+            aircraft_client=AircraftLayerClient(base_url=collector.base_url),
+            status_poll_interval_s=0.01,
+        )
+        client.request_full(_KEY)
+        _wait_for(lambda: mi.full_calls)
+        client.request_full(other_key)
+
+        def _other_done() -> bool:
+            status = _drain_status(client)
+            return (
+                status is not None
+                and status.key == other_key
+                and status.state == "done"
+            )
+
+        _wait_for(_other_done)
+        assert other_key in mi.full_calls

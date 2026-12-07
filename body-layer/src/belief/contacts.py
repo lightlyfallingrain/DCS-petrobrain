@@ -121,6 +121,7 @@ from belief.position_belief import (
     clamp_to_detection_envelope,
     fold_position,
 )
+from belief.range_bands import band_index, edge_between
 from belief.threat import envelope_for
 from perception.association import RANGE_CAP_M as _HYBRID_RANGE_CAP_M
 from perception.cockpit_mask import COCKPIT_MASKS, STATION_CO_PILOT, is_visible
@@ -161,12 +162,10 @@ def _max_detection_range_m(source: str) -> float:
     return _MAX_DETECTION_RANGE_M.get(source, _FALLBACK_MAX_DETECTION_RANGE_M)
 
 
-#: `plans/watch-reporting/plan.md` Decision 5 -- the user's own cap: a
-#: watched contact's whole-kilometre range mark is only ever announced
-#: inside this radius. Past it, `CONTACT_RANGE_CROSSED` simply stops firing
-#: (`Contact.last_announced_range_km` is left at whatever it last was, per
-#: `tick`'s sixth block).
-WATCH_RANGE_REPORT_MAX_KM: Final[int] = 5
+#: `plans/watch-reporting/plan.md` Decision 5's 5 km cap on whole-kilometre
+#: crossings (`WATCH_RANGE_REPORT_MAX_KM`) went with the kilometres
+#: (2026-12-06): with range bands the last crossing is into "far" at 5 km,
+#: and nothing past it changes band.
 
 #: Decision 5a-i's floor on the uncertainty-derived deadband -- a Schmitt
 #: gap around the whole-kilometre boundary, sized so a very tight position
@@ -489,12 +488,12 @@ class Contact:
     #: field's `None` state drives). Written only by `tick`, never by
     #: `record` -- this is a speech-adjacent bookkeeping field, not a belief
     #: fold.
-    last_announced_range_km: int | None = None
+    last_announced_range_band: int | None = None
     #: `plans/watch-reporting/plan.md` Stage 4's engagement bookkeeping --
     #: the believed engaged/not-engaged state this contact was last
     #: *evaluated* at, `None` whenever it is not currently watched or has
     #: no resolvable envelope (`ContactStore.tick`'s seventh block clears
-    #: it, the same "clear on unwatch" rule `last_announced_range_km`
+    #: it, the same "clear on unwatch" rule `last_announced_range_band`
     #: follows). Unlike that field, there is no silent seed -- the first
     #: evaluation after `None` compares against an implicit `False`
     #: ("outside"), so a contact already inside its envelope the moment it
@@ -2041,7 +2040,7 @@ class ContactStore:
             # contact (`plans/watch-reporting/plan.md` Decisions 1/5/5a).
             # **Gated (and its own bookkeeping kept) at emission, not via a
             # pure comparison function in `events.py`** -- unlike every
-            # block above, `last_announced_range_km` is only meaningful for
+            # block above, `last_announced_range_band` is only meaningful for
             # a watched contact, and computing/emitting it for every
             # contact in the theatre would flood the event log (see
             # `CONTACT_RANGE_CROSSED`'s own docstring).
@@ -2050,27 +2049,29 @@ class ContactStore:
                 if not is_watched:
                     # Decision 1: clear on un-watch so a re-watched contact
                     # re-seeds rather than comparing against a stale mark.
-                    contact.last_announced_range_km = None
-                elif contact.last_announced_range_km is None:
+                    contact.last_announced_range_band = None
+                elif contact.last_announced_range_band is None:
                     # Decision 1: silent seed -- the first tick this
                     # contact is watched (or the first tick after being
                     # re-watched), emit nothing.
                     observer = GeoPosition(
                         x=ownship.x, z=ownship.z, alt_m=ownship.alt_m
                     )
-                    contact.last_announced_range_km = math.floor(
-                        range_m(observer, contact.last_position) / 1000.0
+                    contact.last_announced_range_band = band_index(
+                        range_m(observer, contact.last_position)
                     )
                 else:
                     observer = GeoPosition(
                         x=ownship.x, z=ownship.z, alt_m=ownship.alt_m
                     )
                     range_m_value = range_m(observer, contact.last_position)
-                    current_km = math.floor(range_m_value / 1000.0)
-                    if (
-                        current_km != contact.last_announced_range_km
-                        and current_km <= WATCH_RANGE_REPORT_MAX_KM
-                    ):
+                    # Range bands, not whole kilometres (user, 2026-12-06:
+                    # "yes, do it" to firing only when the spoken band
+                    # changes). The band edges (`belief.range_bands`) are
+                    # the same ones the report says, so the line is news
+                    # exactly when its words change.
+                    current_band = band_index(range_m_value)
+                    if current_band != contact.last_announced_range_band:
                         # Decision 5a-i: the deadband is the belief's own
                         # down-range uncertainty, floored/ceilinged rather
                         # than a bare tuned constant.
@@ -2082,12 +2083,12 @@ class ContactStore:
                             # multi-km jump in one tick (e.g. a
                             # reacquisition after a gap), the first edge
                             # outside the narrower of the two bands.
-                            boundary_km = (
-                                min(current_km, contact.last_announced_range_km) + 1
+                            boundary_m = edge_between(
+                                current_band, contact.last_announced_range_band
                             )
                             deadband_m = max(RANGE_CROSS_MIN_DEADBAND_M, sigma_m)
                             past_deadband = (
-                                abs(range_m_value - boundary_km * 1000.0) >= deadband_m
+                                abs(range_m_value - boundary_m) >= deadband_m
                             )
                             # Decision 5: gate on freshness, not just the
                             # arithmetic -- a decayed position must never
@@ -2103,7 +2104,7 @@ class ContactStore:
                             )
                             # Fix A (Stage 1): the observability gate
                             # governs both the event and the `last_
-                            # announced_range_km` update, matching `fresh`'s
+                            # announced_range_band` update, matching `fresh`'s
                             # own shape immediately above -- a contact that
                             # has been unobservable past the grace window
                             # must not silently adopt a new baseline either,
@@ -2120,14 +2121,14 @@ class ContactStore:
                                             kind=CONTACT_RANGE_CROSSED,
                                             t_sim=now_sim,
                                             certainty=current_certainty,
-                                            previous_range_km=contact.last_announced_range_km,
-                                            range_km=current_km,
+                                            previous_range_band=contact.last_announced_range_band,
+                                            range_band=current_band,
                                         )
                                     )
                                     contact.last_event_emitted_sim[
                                         CONTACT_RANGE_CROSSED
                                     ] = now_sim
-                                contact.last_announced_range_km = current_km
+                                contact.last_announced_range_band = current_band
 
             # Seventh block: believed engagement state for a watched
             # contact (`plans/watch-reporting/plan.md` Decision 4).

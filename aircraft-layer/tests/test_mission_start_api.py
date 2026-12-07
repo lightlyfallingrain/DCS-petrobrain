@@ -64,6 +64,11 @@ def test_pushed_event_is_returned(
         "atmosphere_type": None,
         "theatre": "Afghanistan",
         "received_wall_clock_s": 1000.0,
+        "mission_path": None,
+        "temp_mission_path": None,
+        "mission_key": None,
+        "mission_size_bytes": None,
+        "mission_file_error": None,
     }
 
 

@@ -38,6 +38,7 @@ from belief.speech_worker import SpeechClient, SpeechWorker
 from belief.tasks import TaskStore
 from body import (
     ConsolePerceptionRunner,
+    _advance_mission_briefing,
     _check_for_new_mission,
     _enter_refusal_mode,
     _maybe_switch_theatre,
@@ -46,6 +47,11 @@ from body import (
 from mission_memory.admission import FiredOnTracker, LostContactTracker
 from mission_memory.entries import FiredOnPayload
 from mission_memory.store import MissionMemory
+from mission_reading_client import (
+    ClientResults,
+    MissionInterpreterClient,
+    RouteResultInput,
+)
 from store.models import Region
 from store.writer import insert_region, open_for_build
 
@@ -617,6 +623,89 @@ def test_check_for_new_mission_clears_qnh_sync_when_qnh_non_numeric() -> None:
     assert runner.altimeter_qnh_sync is None
 
 
+class _FakeMissionReadingClient:
+    """Minimal stand-in for `mission_reading_client.MissionInterpreterClient`
+    -- records every `ensure_route`/`request_full` call (what `_dispatch_
+    briefing_events` forwards) and lets a test deposit one `RouteResultInput`
+    for `_advance_mission_briefing`'s next `drain_results()` to return."""
+
+    def __init__(self) -> None:
+        self.ensure_route_calls: list[str] = []
+        self.request_full_calls: list[str] = []
+        self._pending_route: RouteResultInput | None = None
+
+    def ensure_route(self, key: str) -> None:
+        self.ensure_route_calls.append(key)
+
+    def request_full(self, key: str) -> None:
+        self.request_full_calls.append(key)
+
+    def finish_without_answers(self, key: str) -> None:
+        pass
+
+    def cancel(self, key: str) -> None:
+        pass
+
+    def deposit_route_result(self, result: RouteResultInput) -> None:
+        self._pending_route = result
+
+    def drain_results(self) -> ClientResults:
+        route, self._pending_route = self._pending_route, None
+        return ClientResults(route=route, status=None)
+
+
+def test_adopted_first_event_cold_start_never_requests_a_full_run() -> None:
+    """Wiring-level proof of required fix #1 (Reviewer,
+    `review-stage2-stages5-6.md`): `_check_for_new_mission`'s
+    first-event-adopted call site must pass `adopted=True` all the way
+    through to `belief.briefing._apply_route_result`, so that once the
+    deferred route result classifies this mission as a cold start (a
+    later poll, via `_advance_mission_briefing`), `request_full` is never
+    called -- the plan's Invariants (E10): an adopted mid-mission event
+    never starts a model run. Before the fix, both call sites behaved
+    identically and this cold-classified adopted mission would silently
+    kick off a full MI run."""
+    key = "a" * 64
+    start_client = _FakeMissionStartClient()
+    start_client.event = {
+        "sequence": 1,
+        "mission_key": key,
+        "theatre": "Syria",
+        "received_wall_clock_s": 0.0,
+    }
+    reading_client = _FakeMissionReadingClient()
+    runner = ConsolePerceptionRunner(
+        aircraft_client=cast(AircraftLayerClient, object())
+    )
+
+    reset_happened = _check_for_new_mission(
+        runner,
+        None,
+        MissionMemory(),
+        cast(AircraftLayerClient, start_client),
+        mission_reading_client=cast(MissionInterpreterClient, reading_client),
+    )
+
+    assert reset_happened is False  # first-event-adopted, not a reset
+    assert runner.briefing_state.adopted is True
+    assert reading_client.ensure_route_calls == [key]  # route is still loaded
+
+    # The deferred route result arrives on a later poll, classified cold.
+    reading_client.deposit_route_result(
+        RouteResultInput(key=key, route=((0, 0.0, 0.0),), start_kind="cold", error=None)
+    )
+    _advance_mission_briefing(
+        runner,
+        None,
+        cast(MissionInterpreterClient, reading_client),
+        lifted_off=False,
+    )
+
+    assert reading_client.request_full_calls == []  # never requested
+    assert runner.briefing_state.phase == "route_only"  # not "running"
+    assert runner.briefing_state.cold is True
+
+
 def test_reset_mission_state_resets_store_tasks_sources_and_mission_memory() -> None:
     runner = ConsolePerceptionRunner(
         aircraft_client=cast(AircraftLayerClient, object())
@@ -1123,9 +1212,9 @@ def test_check_for_new_mission_first_poll_stays_refused_without_a_theatre(
 def test_check_for_new_mission_first_poll_corrects_a_wrong_initial_theatre(
     tmp_path: Path,
 ) -> None:
-    """An initial theatre given on the command line (or derived from a
-    mission-understanding artifact) that DCS contradicts is replaced on the
-    first poll, not carried until the next mission (re)start."""
+    """An initial theatre given on the command line (`--theatre`) that DCS
+    contradicts is replaced on the first poll, not carried until the next
+    mission (re)start."""
     syria_path = tmp_path / "syria-full.sqlite"
     afghanistan_path = tmp_path / "afghanistan-full.sqlite"
     _build_region_store(syria_path, "Syria")

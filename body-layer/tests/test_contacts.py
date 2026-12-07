@@ -1873,7 +1873,7 @@ def test_position_runaway_does_not_corrupt_a_second_contacts_cardinality() -> No
     assert (separate_contact.cardinality.lo, separate_contact.cardinality.hi) == (4, 5)
 
 
-# --- kilometre range crossings (plans/watch-reporting/plan.md Stage 2) -----
+# --- range band crossings (plans/watch-reporting/plan.md Stage 2; bands 2026-12-06)
 
 
 def test_range_crossing_seeds_silently_when_first_watched() -> None:
@@ -1882,7 +1882,7 @@ def test_range_crossing_seeds_silently_when_first_watched() -> None:
     contact_id = store.contacts[0].id
     set_attention(store, contact_id, "watch")
     store.tick(now_sim=0.0, ownship=_ownship())
-    assert store.contacts[0].last_announced_range_km == 4
+    assert store.contacts[0].last_announced_range_band == 2  # 4.5 km: medium distance
     assert not any(e.kind == CONTACT_RANGE_CROSSED for e in store.events)
 
 
@@ -1890,7 +1890,7 @@ def test_unwatched_contact_never_gets_range_crossing_bookkeeping() -> None:
     store = ContactStore()
     store.ingest([_observation(obs_id="OBS_1", t_sim=0.0, range_m=4500.0)], now_sim=0.0)
     store.tick(now_sim=0.0, ownship=_ownship())
-    assert store.contacts[0].last_announced_range_km is None
+    assert store.contacts[0].last_announced_range_band is None
     assert not any(e.kind == CONTACT_RANGE_CROSSED for e in store.events)
 
 
@@ -1899,14 +1899,16 @@ def test_range_crossing_fires_when_ownship_closes_past_the_deadband() -> None:
     store.ingest([_observation(obs_id="OBS_1", t_sim=0.0, range_m=4500.0)], now_sim=0.0)
     contact_id = store.contacts[0].id
     set_attention(store, contact_id, "watch")
-    store.tick(now_sim=0.0, ownship=_ownship())  # silent seed at km=4
-    store.tick(now_sim=1.0, ownship=_ownship(x=1500.0))  # range=3000 -> km=3
+    store.tick(
+        now_sim=0.0, ownship=_ownship()
+    )  # silent seed: 4.5 km, medium distance (band 2)
+    store.tick(now_sim=1.0, ownship=_ownship(x=3000.0))  # 1.5 km -> close (band 1)
     contact = store.contacts[0]
-    assert contact.last_announced_range_km == 3
+    assert contact.last_announced_range_band == 1
     crossed = [e for e in store.events if e.kind == CONTACT_RANGE_CROSSED]
     assert len(crossed) == 1
-    assert crossed[0].previous_range_km == 4
-    assert crossed[0].range_km == 3
+    assert crossed[0].previous_range_band == 2
+    assert crossed[0].range_band == 1
 
 
 def test_range_crossing_fires_on_opening_too() -> None:
@@ -1916,29 +1918,41 @@ def test_range_crossing_fires_on_opening_too() -> None:
     store.ingest([_observation(obs_id="OBS_1", t_sim=0.0, range_m=1500.0)], now_sim=0.0)
     contact_id = store.contacts[0].id
     set_attention(store, contact_id, "watch")
-    store.tick(now_sim=0.0, ownship=_ownship())  # silent seed at km=1
-    store.tick(now_sim=1.0, ownship=_ownship(x=-1500.0))  # range=3000 -> km=3
+    store.tick(now_sim=0.0, ownship=_ownship())  # silent seed: 1.5 km, close (band 1)
+    store.tick(
+        now_sim=1.0, ownship=_ownship(x=-1500.0)
+    )  # 3 km -> medium distance (band 2)
     crossed = [e for e in store.events if e.kind == CONTACT_RANGE_CROSSED]
     assert len(crossed) == 1
-    assert crossed[0].previous_range_km == 1
-    assert crossed[0].range_km == 3
+    assert crossed[0].previous_range_band == 1
+    assert crossed[0].range_band == 2
 
 
-def test_range_crossing_never_fires_beyond_the_cap() -> None:
-    """`WATCH_RANGE_REPORT_MAX_KM` -- the user's own cap. A reading beyond
-    it is never adopted as the new baseline either, so re-entering the cap
-    later still compares against the last value that was actually inside
-    it."""
+def test_range_crossing_is_silent_while_the_band_stays_far() -> None:
+    """Range bands (user, 2026-12-06): past 5 km everything is "far", so
+    closing from 8 km to 6 km changes nothing he would say."""
     store = ContactStore()
     store.ingest([_observation(obs_id="OBS_1", t_sim=0.0, range_m=8000.0)], now_sim=0.0)
     contact_id = store.contacts[0].id
     set_attention(store, contact_id, "watch")
-    store.tick(now_sim=0.0, ownship=_ownship())  # silent seed at km=8
-    store.tick(
-        now_sim=1.0, ownship=_ownship(x=2000.0)
-    )  # range=6000 -> km=6, still > cap
+    store.tick(now_sim=0.0, ownship=_ownship())  # silent seed: far (band 3)
+    store.tick(now_sim=1.0, ownship=_ownship(x=2000.0))  # 6 km, still far
     assert not any(e.kind == CONTACT_RANGE_CROSSED for e in store.events)
-    assert store.contacts[0].last_announced_range_km == 8
+    assert store.contacts[0].last_announced_range_band == 3
+
+
+def test_range_crossing_is_silent_across_a_whole_kilometre_inside_one_band() -> None:
+    """The change the user asked for (2026-12-06): 4.5 km to 3.5 km used to
+    say "Getting closer" at the 4 km mark; both are "medium distance" now,
+    so it is not news."""
+    store = ContactStore()
+    store.ingest([_observation(obs_id="OBS_1", t_sim=0.0, range_m=4500.0)], now_sim=0.0)
+    contact_id = store.contacts[0].id
+    set_attention(store, contact_id, "watch")
+    store.tick(now_sim=0.0, ownship=_ownship())
+    store.tick(now_sim=1.0, ownship=_ownship(x=1000.0))  # 3.5 km
+    assert not any(e.kind == CONTACT_RANGE_CROSSED for e in store.events)
+    assert store.contacts[0].last_announced_range_band == 2
 
 
 def test_range_crossing_deadband_suppresses_a_boundary_jitter() -> None:
@@ -1946,36 +1960,36 @@ def test_range_crossing_deadband_suppresses_a_boundary_jitter() -> None:
     store.ingest([_observation(obs_id="OBS_1", t_sim=0.0, range_m=4500.0)], now_sim=0.0)
     contact_id = store.contacts[0].id
     set_attention(store, contact_id, "watch")
-    store.tick(now_sim=0.0, ownship=_ownship())  # silent seed at km=4
-    # range=3990 -> km=3, but only 10m past the 4000m boundary -- well
+    store.tick(now_sim=0.0, ownship=_ownship())  # silent seed: medium distance (band 2)
+    # range=1990 -> close, but only 10m past the 2000m band edge -- well
     # inside even the bare RANGE_CROSS_MIN_DEADBAND_M (50m) floor.
-    store.tick(now_sim=1.0, ownship=_ownship(x=510.0))
+    store.tick(now_sim=1.0, ownship=_ownship(x=2510.0))
     assert not any(e.kind == CONTACT_RANGE_CROSSED for e in store.events)
-    assert store.contacts[0].last_announced_range_km == 4
+    assert store.contacts[0].last_announced_range_band == 2
 
 
 def test_range_crossing_gated_on_freshness_not_position_alone() -> None:
     """Decision 5's own named risk: a decayed position must never
     manufacture a crossing nobody observed. `contact.last_announced_
-    range_km` stays untouched too -- Decision 5's "keeps its own last-
+    range_band` stays untouched too -- Decision 5's "keeps its own last-
     announced mark" rule, resuming on reacquisition rather than replaying a
-    silent km jump."""
+    silent band jump."""
     store = ContactStore()
     store.ingest([_observation(obs_id="OBS_1", t_sim=0.0, range_m=4500.0)], now_sim=0.0)
     contact_id = store.contacts[0].id
     set_attention(store, contact_id, "watch")
-    store.tick(now_sim=0.0, ownship=_ownship())  # silent seed at km=4
+    store.tick(now_sim=0.0, ownship=_ownship())  # silent seed: medium distance (band 2)
     stale_t = 60.0  # between POSITION_HALF_LIFE_S (30) and LOST_THRESHOLD_S (120) -> "estimated"
     store.tick(
-        now_sim=stale_t, ownship=_ownship(x=1500.0)
-    )  # would cross to km=3 if fresh
+        now_sim=stale_t, ownship=_ownship(x=3000.0)
+    )  # would cross to close if fresh
     assert not any(e.kind == CONTACT_RANGE_CROSSED for e in store.events)
-    assert store.contacts[0].last_announced_range_km == 4
+    assert store.contacts[0].last_announced_range_band == 2
 
 
 def test_range_crossing_suppressed_when_uncertainty_exceeds_the_sigma_ceiling() -> None:
     """Decision 5a-i's ceiling: a fresh but imprecise estimate cannot
-    resolve which kilometre it is in, so nothing is reported -- distinct
+    resolve which band it is in, so nothing is reported -- distinct
     from (and not caught by) the freshness gate above."""
     huge_uncertainty = PositionUncertainty(sigma_cross_m=10.0, sigma_down_m=1000.0)
     store = ContactStore()
@@ -1993,10 +2007,10 @@ def test_range_crossing_suppressed_when_uncertainty_exceeds_the_sigma_ceiling() 
     )
     contact_id = store.contacts[0].id
     set_attention(store, contact_id, "watch")
-    store.tick(now_sim=0.0, ownship=_ownship())  # silent seed at km=4
-    store.tick(now_sim=1.0, ownship=_ownship(x=1500.0))  # would cross to km=3
+    store.tick(now_sim=0.0, ownship=_ownship())  # silent seed: medium distance (band 2)
+    store.tick(now_sim=1.0, ownship=_ownship(x=3000.0))  # would cross to close
     assert not any(e.kind == CONTACT_RANGE_CROSSED for e in store.events)
-    assert store.contacts[0].last_announced_range_km == 4
+    assert store.contacts[0].last_announced_range_band == 2
 
 
 def test_range_crossing_clears_on_unwatch_and_reseeds_on_rewatch() -> None:
@@ -2005,17 +2019,17 @@ def test_range_crossing_clears_on_unwatch_and_reseeds_on_rewatch() -> None:
     contact_id = store.contacts[0].id
     set_attention(store, contact_id, "watch")
     store.tick(now_sim=0.0, ownship=_ownship())
-    assert store.contacts[0].last_announced_range_km == 4
+    assert store.contacts[0].last_announced_range_band == 2
 
     set_attention(store, contact_id, "normal")
     store.tick(now_sim=1.0, ownship=_ownship(x=1500.0))
-    assert store.contacts[0].last_announced_range_km is None
+    assert store.contacts[0].last_announced_range_band is None
 
     set_attention(store, contact_id, "watch")
     store.tick(
-        now_sim=2.0, ownship=_ownship(x=1500.0)
-    )  # range=3000 -> re-seeds at km=3
-    assert store.contacts[0].last_announced_range_km == 3
+        now_sim=2.0, ownship=_ownship(x=3000.0)
+    )  # range=1500 -> re-seeds at close (band 1)
+    assert store.contacts[0].last_announced_range_band == 1
     assert not any(e.kind == CONTACT_RANGE_CROSSED for e in store.events)
 
 
@@ -2027,7 +2041,7 @@ def test_tick_without_ownship_is_a_no_op_for_range_crossing() -> None:
     contact_id = store.contacts[0].id
     set_attention(store, contact_id, "watch")
     store.tick(now_sim=0.0)
-    assert store.contacts[0].last_announced_range_km is None
+    assert store.contacts[0].last_announced_range_band is None
     assert not any(e.kind == CONTACT_RANGE_CROSSED for e in store.events)
 
 
@@ -2063,12 +2077,14 @@ def test_range_crossing_does_not_fire_for_a_contact_behind_the_cockpit_mask() ->
     )
     contact_id = store.contacts[0].id
     set_attention(store, contact_id, "watch")
-    store.tick(now_sim=0.0, ownship=_ownship())  # silent seed at km=4, still astern
+    store.tick(
+        now_sim=0.0, ownship=_ownship()
+    )  # silent seed: medium distance, still astern
     # Ownship closes on the (stationary) contact while never turning to
     # face it -- heading stays 0, contact stays at 180 degrees relative,
     # past the 130-degree rear cutoff the whole time. Moving toward
     # negative x closes the range on a contact placed behind (bearing 180).
-    store.tick(now_sim=1.0, ownship=_ownship(x=-1500.0))
+    store.tick(now_sim=1.0, ownship=_ownship(x=-3000.0))  # 1.5 km: close
     assert not any(e.kind == CONTACT_RANGE_CROSSED for e in store.events)
 
 
@@ -2093,24 +2109,24 @@ def test_range_crossing_still_fires_within_the_observability_grace_window() -> N
     contact_id = store.contacts[0].id
     set_attention(store, contact_id, "watch")
     # First tick: dead ahead, clears the cockpit mask -- establishes
-    # last_observable_sim=0.0. Silent seed at km=4.
+    # last_observable_sim=0.0. Silent seed: medium distance (band 2).
     store.tick(now_sim=0.0, ownship=_ownship())
 
     # Ownship turns to face directly away from the (stationary) contact,
     # putting it dead astern -- unobservable -- while also closing range
-    # past the 4/3 km boundary. Only one second has passed since it was
+    # past the 2 km band edge. Only one second has passed since it was
     # last confirmed observable, well inside CALLOUT_OBSERVABILITY_GRACE_S
     # (10.0).
     store.tick(
         now_sim=1.0,
         ownship=OwnshipState(
-            t_sim=1.0, x=1500.0, z=0.0, alt_m=500.0, heading_true_deg=180.0
+            t_sim=1.0, x=3000.0, z=0.0, alt_m=500.0, heading_true_deg=180.0
         ),
     )
     crossed = [e for e in store.events if e.kind == CONTACT_RANGE_CROSSED]
     assert len(crossed) == 1
-    assert crossed[0].previous_range_km == 4
-    assert crossed[0].range_km == 3
+    assert crossed[0].previous_range_band == 2
+    assert crossed[0].range_band == 1
 
 
 # --- believed engagement (plans/watch-reporting/plan.md Stage 4) -----------

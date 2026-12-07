@@ -174,6 +174,7 @@ from belief.optic_policy import (
 )
 from belief.optic_policy import SIGHT_SEARCH_NEAR_M as _POINT_NEAR_M
 from belief.optic_policy import SIGHT_SEARCH_WIDE_FAR_M as _POINT_FAR_M
+from belief.range_bands import CLOSE_RANGE_M, FAR_RANGE_M
 from belief.referent import Mention, ReferentMemory, resolve_referent
 from belief.speech import (
     OutgoingSpeech,
@@ -684,9 +685,9 @@ _SECTOR_FOR_WORD: dict[str, Sector] = {
 #: since the adapter has no business knowing ranges. Each side tests its
 #: own table's membership.
 _REPORT_BAND_BOUNDS_M: dict[str, tuple[float, float]] = {
-    "near": (0.0, 2000.0),
-    "medium": (2000.0, 5000.0),
-    "far": (5000.0, float("inf")),
+    "near": (0.0, CLOSE_RANGE_M),
+    "medium": (CLOSE_RANGE_M, FAR_RANGE_M),
+    "far": (FAR_RANGE_M, float("inf")),
 }
 
 #: The spoken form of each band, for `speech.render_report_summary`'s
@@ -1372,6 +1373,22 @@ ACTION_FILE_ERROR_LINE: Final[str] = "Action file error."
 #: deployed `Export.lua`/`Petrobrain/*.lua`) goes in the `WARNING` log
 #: line, not here -- this is only the pilot-facing heads-up.
 COMMAND_RESET_STALE_LINE: Final[str] = "System error, aircraft scripts out of date."
+
+#: `plans/bl15-mission-start/plan-stage2.md`, "Lines (mine -- change
+#: freely)" -- the three proactive briefing-status lines, each held
+#: (never dropped) while the SPU-8 intercom is closed, `silenced` is on,
+#: or the channel is modeled busy (`drain_briefing_ready`/`drain_
+#: briefing_questions`/`drain_briefing_unable`'s own shared gating), and
+#: spoken at most once per mission -- same deferral `CONFIG_ERROR_LINE`
+#: already uses, plus the channel-clear check neither that line nor any
+#: of the other one-shot system lines above needs ("when nothing else is
+#: being said," the plan's own wording). The fourth line the plan names
+#: ("Unable, no briefing yet.") is not here -- it is `speech.
+#: _UNABLE_TEMPLATES["NO_BRIEFING_YET"]`, the `briefing` rule's own fixed
+#: `unable(...)` reply, not a proactive one-shot.
+BRIEFING_READY_LINE: Final[str] = "Briefing ready."
+MISSION_QUESTIONS_LINE: Final[str] = "Mission questions, commander."
+UNABLE_BRIEFING_LINE: Final[str] = "Unable briefing."
 
 #: BL-16 mode 1 Decision 22's own forced-handover/self-release wording
 #: ("You have controls!", reused for both Co-moving row 9a's unpark-take
@@ -2234,6 +2251,20 @@ class CrewConsole:
     #: also fails.
     altimeter_qnh_failed_pending: bool = field(default=False, repr=False)
 
+    #: `plans/bl15-mission-start/plan-stage2.md` Stage 6 -- the three
+    #: proactive briefing-status one-shot flags, set by `body.py`'s poll
+    #: loop from `belief.briefing.BriefingEvents.say_ready`/`say_
+    #: questions`/`say_unable`, drained by `drain_briefing_ready`/`drain_
+    #: briefing_questions`/`drain_briefing_unable`. **Not** preserved
+    #: across a mission (re)start (unlike `config_error_pending`) -- each
+    #: describes *this mission's* briefing attempt, and
+    #: `advance_briefing_state` re-arms them fresh (or not) from the new
+    #: mission's own transitions, never from whatever the previous
+    #: mission left pending.
+    briefing_ready_pending: bool = field(default=False, repr=False)
+    briefing_questions_pending: bool = field(default=False, repr=False)
+    briefing_unable_pending: bool = field(default=False, repr=False)
+
     #: `[[BL-17]]` (`plans/speech-rules/plan.md` D4) -- `body.py`'s own
     #: closure over its `RuleSandbox`/current `RuleSet`/`ActionContext`;
     #: `(token, slots) -> (lines, error)`. Deliberately a plain tuple, not
@@ -2676,6 +2707,67 @@ class CrewConsole:
         )
         self._print([line], now_sim)
         self.altimeter_qnh_failed_pending = False
+
+    def _drain_briefing_line(
+        self, now_sim: float, *, intercom_open: bool, pending: bool, line: str
+    ) -> bool:
+        """Shared gating for the three briefing lines (`plans/
+        bl15-mission-start/plan-stage2.md` Stage 6, "Lines" section) --
+        held while `not pending`, the intercom is closed, `self.silenced`,
+        `self.refused` (`BL-15` Stage 3's loud-refusal mode -- the plan's
+        own "Lines" prose and Stage 6's test list both name this as a
+        fourth gate these three lines carry that `drain_config_error`
+        does not), or the channel is modeled busy (`self.scheduler.
+        busy_until_sim`, "when nothing else is being said"). Returns
+        whether the line was actually spoken, so each public `drain_
+        briefing_*` method only has to clear its own flag on `True`."""
+        if not pending:
+            return False
+        if not intercom_open:
+            return False
+        if self.silenced:
+            return False
+        if self.refused:
+            return False
+        if now_sim < self.scheduler.busy_until_sim:
+            return False
+        self._print([line], now_sim)
+        return True
+
+    def drain_briefing_ready(self, now_sim: float, *, intercom_open: bool) -> None:
+        """Speaks `BRIEFING_READY_LINE` the first poll `self.briefing_
+        ready_pending` and every gate in `_drain_briefing_line` passes."""
+        if self._drain_briefing_line(
+            now_sim,
+            intercom_open=intercom_open,
+            pending=self.briefing_ready_pending,
+            line=BRIEFING_READY_LINE,
+        ):
+            self.briefing_ready_pending = False
+
+    def drain_briefing_questions(self, now_sim: float, *, intercom_open: bool) -> None:
+        """Speaks `MISSION_QUESTIONS_LINE` the first poll `self.briefing_
+        questions_pending` and every gate in `_drain_briefing_line`
+        passes."""
+        if self._drain_briefing_line(
+            now_sim,
+            intercom_open=intercom_open,
+            pending=self.briefing_questions_pending,
+            line=MISSION_QUESTIONS_LINE,
+        ):
+            self.briefing_questions_pending = False
+
+    def drain_briefing_unable(self, now_sim: float, *, intercom_open: bool) -> None:
+        """Speaks `UNABLE_BRIEFING_LINE` the first poll `self.briefing_
+        unable_pending` and every gate in `_drain_briefing_line`
+        passes."""
+        if self._drain_briefing_line(
+            now_sim,
+            intercom_open=intercom_open,
+            pending=self.briefing_unable_pending,
+            line=UNABLE_BRIEFING_LINE,
+        ):
+            self.briefing_unable_pending = False
 
     def drain_effector_speech(self, now_sim: float, spoken: tuple[str, ...]) -> None:
         """Speaks every effector-sequence row's own `petrovich-says` line

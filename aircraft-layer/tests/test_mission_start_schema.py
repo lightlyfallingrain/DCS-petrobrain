@@ -41,6 +41,42 @@ def test_to_dict_round_trips() -> None:
         "atmosphere_type": 0,
         "theatre": "Afghanistan",
         "received_wall_clock_s": 1000.0,
+        "mission_path": None,
+        "temp_mission_path": None,
+        "mission_key": None,
+        "mission_size_bytes": None,
+        "mission_file_error": None,
+    }
+
+
+def test_to_dict_round_trips_mission_path_fields() -> None:
+    """BL-15 Stage 2 -- `mission_path`/`temp_mission_path` (Hook-reported)
+    and the collector-computed `mission_key`/`mission_size_bytes`/
+    `mission_file_error` triple all round-trip through `to_dict()`."""
+    event = MissionStartEvent(
+        sequence=2,
+        theatre="Afghanistan",
+        received_wall_clock_s=1000.0,
+        mission_path="C:\\Users\\pilot\\Saved Games\\DCS\\Missions\\m.miz",
+        temp_mission_path="C:\\Users\\pilot\\AppData\\Local\\Temp\\DCS\\tempMission.miz",
+        mission_key="a" * 64,
+        mission_size_bytes=1234,
+        mission_file_error=None,
+    )
+
+    assert event.to_dict() == {
+        "sequence": 2,
+        "qnh": None,
+        "atmosphere_type": None,
+        "theatre": "Afghanistan",
+        "received_wall_clock_s": 1000.0,
+        "mission_path": "C:\\Users\\pilot\\Saved Games\\DCS\\Missions\\m.miz",
+        "temp_mission_path": (
+            "C:\\Users\\pilot\\AppData\\Local\\Temp\\DCS\\tempMission.miz"
+        ),
+        "mission_key": "a" * 64,
+        "mission_size_bytes": 1234,
+        "mission_file_error": None,
     }
 
 
@@ -142,3 +178,84 @@ def test_from_dict_non_int_atmosphere_type_raises() -> None:
             {"sequence": 1, "theatre": None, "atmosphere_type": "1"},
             received_wall_clock_s=1000.0,
         )
+
+
+def test_from_dict_parses_mission_path_fields() -> None:
+    """BL-15 Stage 2 -- `mission_path`/`temp_mission_path`, the Hook's own
+    best-effort path fields, parsed the same lenient way as `theatre`."""
+    event = MissionStartEvent.from_dict(
+        {
+            "sequence": 1,
+            "theatre": "Syria",
+            "mission_path": "C:\\Mods\\m.miz",
+            "temp_mission_path": "C:\\Temp\\DCS\\tempMission.miz",
+        },
+        received_wall_clock_s=1000.0,
+    )
+
+    assert event.mission_path == "C:\\Mods\\m.miz"
+    assert event.temp_mission_path == "C:\\Temp\\DCS\\tempMission.miz"
+
+
+def test_from_dict_accepts_null_mission_path_fields() -> None:
+    event = MissionStartEvent.from_dict(
+        {
+            "sequence": 1,
+            "theatre": None,
+            "mission_path": None,
+            "temp_mission_path": None,
+        },
+        received_wall_clock_s=1000.0,
+    )
+
+    assert event.mission_path is None
+    assert event.temp_mission_path is None
+
+
+def test_from_dict_missing_mission_path_fields_default_to_none() -> None:
+    """Same lenient `.get()` handling as a missing `theatre`/`qnh` --
+    an old deployed Hook with no path fields at all still parses."""
+    event = MissionStartEvent.from_dict(
+        {"sequence": 1, "theatre": "Syria"}, received_wall_clock_s=1000.0
+    )
+
+    assert event.mission_path is None
+    assert event.temp_mission_path is None
+
+
+def test_from_dict_non_string_mission_path_raises() -> None:
+    with pytest.raises(MissionStartParseError):
+        MissionStartEvent.from_dict(
+            {"sequence": 1, "theatre": None, "mission_path": 42},
+            received_wall_clock_s=1000.0,
+        )
+
+
+def test_from_dict_non_string_temp_mission_path_raises() -> None:
+    with pytest.raises(MissionStartParseError):
+        MissionStartEvent.from_dict(
+            {"sequence": 1, "theatre": None, "temp_mission_path": 42},
+            received_wall_clock_s=1000.0,
+        )
+
+
+def test_from_dict_never_parses_collector_computed_fields() -> None:
+    """`mission_key`/`mission_size_bytes`/`mission_file_error` are
+    collector-computed, not wire fields -- `from_dict` must ignore them
+    even if a crafted payload includes them, since only
+    `MissionStartReceiver`'s own `dataclasses.replace` call after
+    `compute_mission_file_result` is allowed to set them."""
+    event = MissionStartEvent.from_dict(
+        {
+            "sequence": 1,
+            "theatre": None,
+            "mission_key": "not-from-the-wire",
+            "mission_size_bytes": 999,
+            "mission_file_error": "not-from-the-wire",
+        },
+        received_wall_clock_s=1000.0,
+    )
+
+    assert event.mission_key is None
+    assert event.mission_size_bytes is None
+    assert event.mission_file_error is None

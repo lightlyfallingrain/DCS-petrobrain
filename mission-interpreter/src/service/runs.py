@@ -1,0 +1,249 @@
+"""The MI service's one-worker-thread, FIFO run queue (`plans/
+bl15-mission-start/plan-stage2.md` Implementation Plan Stage 2) -- at most
+one full interpretation runs at a time, one run per mission key.
+
+**Idempotent by key** (plan: "an existing run or reading for the key is
+returned, never a second run"). `request_full` checks `ReadingStore.
+has_reading` and this manager's own in-memory record before ever queuing
+anything new.
+
+**Cancel/finish-without-answers are honoured at the next stage boundary**
+(plan: "the in-flight model call completes and is thrown away"): both set
+the run's `threading.Event`, which `player_intent.console.
+PlayerIntentConsole.run` already checks before/during each question
+(`console.py`'s own "stop signal" docstring) -- there is no cooperative
+cancellation point inside a blocking Ollama/world-model HTTP call, so a
+cancel requested mid-model-call still lets that one call finish before the
+worker notices; `_run_one` checks `cancel_requested` again immediately
+before publishing a result, mirroring `brain-layer/src/server.py`'s
+`JobSlot.is_current` check at the one point that matters.
+
+**Failure reasons are a closed set** (plan): `ollama_unavailable`,
+`model_not_pulled`, `world_model_unavailable`, `bad_mission_file`,
+`internal_error` -- `_reason_for` is the one place that maps an exception
+to one of these; the exception's own text goes to the log only, never to
+a caller (this process has no reason to echo a stack trace over HTTP)."""
+
+from __future__ import annotations
+
+import logging
+import queue
+import sys
+import threading
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
+
+from miz.reader import MizParseError
+from player_intent.console import PlayerIntentConsole
+from player_intent.main import DEFAULT_OLLAMA_URL, interpret
+from runtime.compile import compile_current_mission
+from service.store import QuestionsOutcome, ReadingStore
+from synth.ollama_client import (
+    OllamaModelNotPulledError,
+    OllamaUnavailableError,
+)
+from world_enrich.world_model_client import WorldModelClientError
+
+logger = logging.getLogger(__name__)
+
+RunState = Literal[
+    "route_ready",
+    "queued",
+    "running",
+    "awaiting_answers",
+    "done",
+    "failed",
+    "cancelled",
+]
+
+FailureReason = Literal[
+    "ollama_unavailable",
+    "model_not_pulled",
+    "world_model_unavailable",
+    "bad_mission_file",
+    "internal_error",
+]
+
+BAD_MISSION_FILE_EXCEPTIONS: tuple[type[Exception], ...] = (
+    MizParseError,
+    zipfile.BadZipFile,
+    KeyError,
+    UnicodeDecodeError,
+    FileNotFoundError,
+)
+
+
+def _reason_for(exc: Exception) -> FailureReason:
+    if isinstance(exc, OllamaUnavailableError):
+        return "ollama_unavailable"
+    if isinstance(exc, OllamaModelNotPulledError):
+        return "model_not_pulled"
+    if isinstance(exc, WorldModelClientError):
+        return "world_model_unavailable"
+    if isinstance(exc, BAD_MISSION_FILE_EXCEPTIONS):
+        return "bad_mission_file"
+    return "internal_error"
+
+
+@dataclass
+class _RunRecord:
+    key: str
+    state: RunState = "queued"
+    reason: FailureReason | None = None
+    pending_questions: int = 0
+    stop_event: threading.Event = field(default_factory=threading.Event)
+    cancel_requested: bool = False
+
+
+class RunManager:
+    """Owns every key's `_RunRecord` plus the single FIFO worker thread
+    that actually calls `interpret(...)`. Constructed once per service
+    process; `world_model_url`/`ollama_model`/`ollama_url` are fixed for
+    the process's lifetime. `store` is also consulted directly by
+    `state_of` -- a completed reading (`ReadingStore.has_reading`)
+    survives a service restart even though this manager's own in-memory
+    records do not."""
+
+    def __init__(
+        self,
+        store: ReadingStore,
+        *,
+        world_model_url: str,
+        ollama_model: str,
+        ollama_url: str = DEFAULT_OLLAMA_URL,
+    ) -> None:
+        self._store = store
+        self._world_model_url = world_model_url
+        self._ollama_model = ollama_model
+        self._ollama_url = ollama_url
+        self._records: dict[str, _RunRecord] = {}
+        self._records_lock = threading.Lock()
+        self._queue: queue.Queue[str] = queue.Queue()
+        self._worker = threading.Thread(
+            target=self._run_loop, daemon=True, name="mi-run-worker"
+        )
+        self._worker.start()
+
+    def state_of(self, key: str) -> RunState | None:
+        """The key's lifecycle, combining the store (ground truth for
+        `done`, survives a restart) with this process's own in-memory
+        record (`queued`/`running`/`awaiting_answers`/`failed`/
+        `cancelled`, lost on restart -- "runs in flight at a service
+        restart are lost," plan Stage 2). `None` means nothing is known
+        for this key at all -- never `PUT`."""
+        if self._store.has_reading(key):
+            return "done"
+        record = self._records.get(key)
+        if record is not None:
+            return record.state
+        if self._store.has_route(key):
+            return "route_ready"
+        return None
+
+    def reason_of(self, key: str) -> FailureReason | None:
+        record = self._records.get(key)
+        return record.reason if record is not None else None
+
+    def request_full(self, key: str) -> RunState:
+        """Queues a full run for `key` unless one is already stored or in
+        flight -- idempotent, see module docstring. Raises `ValueError`
+        (the server turns this into a `400`) if no route was ever stored
+        for `key` -- `PUT /missions/{key}` must precede this call."""
+        if self._store.has_reading(key):
+            return "done"
+        if not self._store.has_route(key):
+            raise ValueError(
+                f"no stored route for key {key!r} -- PUT /missions/{key} first"
+            )
+        with self._records_lock:
+            existing = self._records.get(key)
+            if existing is not None:
+                return existing.state
+            self._records[key] = _RunRecord(key=key)
+        self._queue.put(key)
+        return "queued"
+
+    def finish_without_answers(self, key: str) -> None:
+        record = self._records.get(key)
+        if record is not None:
+            record.stop_event.set()
+
+    def cancel(self, key: str) -> None:
+        record = self._records.get(key)
+        if record is not None:
+            record.cancel_requested = True
+            record.stop_event.set()
+
+    def _run_loop(self) -> None:
+        while True:
+            key = self._queue.get()
+            try:
+                self._run_one(key)
+            except Exception:
+                logger.exception("mi-run-worker: unhandled error running %s", key)
+
+    def _run_one(self, key: str) -> None:
+        record = self._records[key]
+        if record.cancel_requested:
+            record.state = "cancelled"
+            return
+
+        miz_path = self._store.miz_path(key)
+        record.state = "running"
+        console = PlayerIntentConsole(input_=sys.stdin, output=sys.stdout)
+        self._print_run_header(console, key, miz_path)
+
+        def _on_question_count(count: int) -> None:
+            record.pending_questions = count
+            if count > 0 and not record.cancel_requested:
+                record.state = "awaiting_answers"
+
+        try:
+            understanding = interpret(
+                miz_path,
+                world_model_url=self._world_model_url,
+                ollama_model=self._ollama_model,
+                console=console,
+                ollama_url=self._ollama_url,
+                stop_event=record.stop_event,
+                on_question_count=_on_question_count,
+            )
+        except Exception as exc:
+            reason = _reason_for(exc)
+            logger.exception("mi-run-worker: run for %s failed (%s)", key, reason)
+            record.state = "failed"
+            record.reason = reason
+            return
+
+        if record.cancel_requested:
+            record.state = "cancelled"
+            return
+
+        questions: QuestionsOutcome
+        if record.pending_questions == 0:
+            questions = "none"
+        elif len(understanding.player_intent) >= record.pending_questions:
+            questions = "answered"
+        else:
+            questions = "skipped"
+        compact = compile_current_mission(understanding)
+        self._store.save_reading(
+            key,
+            compact=compact,
+            full=understanding,
+            model=self._ollama_model,
+            questions=questions,
+        )
+        record.state = "done"
+
+    def _print_run_header(
+        self, console: PlayerIntentConsole, key: str, miz_path: Path
+    ) -> None:
+        # The console prints a header naming the mission file before its
+        # first question (plan Stage 2) -- written directly to the
+        # console's own output stream rather than a second console
+        # wrapper, since nothing else about `PlayerIntentConsole` needs
+        # changing for this.
+        console.output.write(f"--- {miz_path.name} (key {key[:12]}...) ---\n")

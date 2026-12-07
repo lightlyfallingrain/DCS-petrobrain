@@ -1,0 +1,132 @@
+<title>Mission-File Probe</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Source+Sans+3:wght@400;600&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+/* cockpit kneeboard: dark ground, amber instrument accent, teal "record" rail */
+:root{--bg:#f1f2ee;--panel:#ffffff;--line:#c9cdc3;--fg:#171a14;--dim:#4d5446;--accent:#9a5a00;--rec:#0d6b62;
+--disp:"Barlow Condensed","Arial Narrow",sans-serif;--body:"Source Sans 3","Segoe UI",sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121410;--panel:#1b1e18;--line:#323829;--fg:#e8ebe2;--dim:#a4ab98;--accent:#f2a93b;--rec:#4fc9b8;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#121410;--panel:#1b1e18;--line:#323829;--fg:#e8ebe2;--dim:#a4ab98;--accent:#f2a93b;--rec:#4fc9b8;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:400 19px/1.5 var(--body)}
+main{max-width:860px;margin:0 auto;padding-block:24px 64px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:22px}
+main>*{min-width:0}
+h1{font:700 46px/1 var(--disp);margin:0;letter-spacing:.01em;text-wrap:balance}
+h2{font:700 30px/1.1 var(--disp);margin:0;text-wrap:balance}
+p{margin:0;max-width:65ch}
+code,pre{font:500 .86em var(--mono);overflow-wrap:anywhere}
+pre{margin:0;font-size:15px;white-space:pre-wrap}
+.lede{color:var(--dim)}
+.branch{border:2px solid var(--accent);border-radius:6px;padding:14px 16px;display:grid;gap:8px;background:var(--panel)}
+.lbl,.tag{font:700 14px/1 var(--disp);letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}
+section.block{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:16px;display:grid;gap:10px}
+section.block.prize{border:2px solid var(--accent)}
+.head{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+.head label{display:flex;gap:10px;align-items:center;cursor:pointer}
+.head input{width:24px;height:24px;accent-color:var(--accent)}
+dl{margin:0;display:grid;grid-template-columns:7.5em 1fr;gap:6px 12px}
+dt{font:700 17px/1.5 var(--disp);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+dt.rec{color:var(--rec)}
+dd{margin:0;min-width:0}
+dd.rec{border-left:3px solid var(--rec);padding-left:10px}
+@media (max-width:520px){dl{grid-template-columns:1fr}dt{margin-top:4px}}
+ul,ol{margin:0;padding-left:1.2em;display:grid;gap:6px}
+.note{color:var(--dim);font-size:17px}
+.done{opacity:.55}
+input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+</style>
+<main>
+<header style="display:grid;gap:8px">
+<h1>Mission-File Probe</h1>
+<p class="lede">BL-15 Stage 2, Stage 0. DCS World, any aircraft (Mi-24P is fine). About 15 minutes, no flying: each start only needs you in the cockpit for about 10 s. A throwaway Hook writes down which mission file DCS loads and copies it, so the reading can be keyed and fetched at mission start.</p>
+</header>
+
+<div class="branch">
+<span class="lbl">Branch</span>
+<p><strong>No checkout.</strong> Keep the root on whatever it is on; nothing else is deployed. The one file comes from the sync folder:</p>
+<pre>win-mac-sync\to-windows\petrobrain-mission-file-probe-hook.lua
+  → Saved Games\DCS\Scripts\Hooks\</pre>
+<p class="note">Its source is on <code>feature/bl15-stage2-mi-autostart</code>. Petrobrain's own services can run or not; the probe does not use them.</p>
+</div>
+
+<section class="block" id="b-setup">
+<div class="head"><label><input type="checkbox" data-k="setup"><h2>Setup</h2></label></div>
+<ol>
+<li>Copy the Hook as above, then start DCS (Hooks load at DCS start, not mission start).</li>
+<li>Check it loaded: <code>Saved Games\DCS\Logs\petrobrain-mission-file-probe.log</code> exists and says <code>probe loaded</code>.</li>
+</ol>
+<p class="note">At each mission start it copies the mission file (about 17 MB) once: a short hitch at the start is the probe, not DCS.</p>
+</section>
+
+<section class="block prize" id="b-menu">
+<div class="head"><label><input type="checkbox" data-k="menu"><span class="tag">Prize</span></label><h2>A · Mission-menu start, cold</h2></div>
+<dl>
+<dt>Do</dt><dd>From the main menu → Mission, start a mission where you start <strong>cold on the ground</strong>. Sit in the cockpit about 10 s.</dd>
+<dt>Expect</dt><dd>Nothing visible. The log gains lines for this start, and <code>Logs\petrobrain-mission-file-probe\</code> gains <code>1-returned-….miz</code> and <code>1-tempMission.miz</code>.</dd>
+<dt class="rec">Record</dt><dd class="rec">Which mission was it?</dd>
+</dl>
+</section>
+
+<section class="block" id="b-restart">
+<div class="head"><label><input type="checkbox" data-k="restart"><h2>B · Restart the same mission in the sim</h2></label></div>
+<dl>
+<dt>Do</dt><dd>Esc → Restart mission. Sit about 10 s.</dd>
+<dt>Expect</dt><dd>Another pair of files, numbered 2.</dd>
+<dt class="rec">Record</dt><dd class="rec">Anything different about the restart, like a missing briefing screen?</dd>
+</dl>
+</section>
+
+<section class="block" id="b-hot">
+<div class="head"><label><input type="checkbox" data-k="hot"><h2>C · Hot start (ramp, engines running)</h2></label></div>
+<dl>
+<dt>Do</dt><dd>Quit to menu, start a mission where you start with engines running. Sit about 10 s.</dd>
+<dt class="rec">Record</dt><dd class="rec">Which mission was it?</dd>
+</dl>
+</section>
+
+<section class="block" id="b-air">
+<div class="head"><label><input type="checkbox" data-k="air"><h2>D · Air start</h2></label></div>
+<dl>
+<dt>Do</dt><dd>A mission that starts in the air. Sit about 10 s.</dd>
+<dt class="rec">Record</dt><dd class="rec">Which mission was it?</dd>
+</dl>
+</section>
+
+<section class="block" id="b-camp">
+<div class="head"><label><input type="checkbox" data-k="camp"><h2>E · A campaign mission</h2></label></div>
+<dl>
+<dt>Do</dt><dd>Start one campaign mission the normal way. Sit about 10 s.</dd>
+<dt class="rec">Record</dt><dd class="rec">Which campaign and mission?</dd>
+</dl>
+</section>
+
+<section class="block" id="b-me">
+<div class="head"><label><input type="checkbox" data-k="me"><h2>F · Mission Editor "Fly" (optional)</h2></label></div>
+<dl>
+<dt>Do</dt><dd>Open any mission in the Mission Editor and press Fly. Sit about 10 s.</dd>
+</dl>
+</section>
+
+<section class="block" id="b-back">
+<div class="head"><label><input type="checkbox" data-k="back"><h2>Bring back, then clean up</h2></label></div>
+<ul>
+<li>Copy <code>Saved Games\DCS\Logs\petrobrain-mission-file-probe.log</code> and the folder <code>Saved Games\DCS\Logs\petrobrain-mission-file-probe\</code> into <code>win-mac-sync\from-windows\</code>.</li>
+<li><strong>Delete</strong> <code>Saved Games\DCS\Scripts\Hooks\petrobrain-mission-file-probe-hook.lua</code>.</li>
+<li>One line per start: which mission it was.</li>
+<li>Anything that surprises you is worth more than anything on this list.</li>
+</ul>
+<p class="note">What the Mac then checks: whether DCS names the file you picked or its temp copy, whether the temp copy's mission content is identical to the original (the reuse key rests on it), and whether the briefing and kneeboard images survive the copy.</p>
+</section>
+</main>
+<script>
+(function(){
+  var KEY='bl15-stage2-probe';
+  function load(){try{return JSON.parse(localStorage.getItem(KEY)||'{}')}catch(e){return {}}}
+  function save(s){try{localStorage.setItem(KEY,JSON.stringify(s))}catch(e){}}
+  var saved=load();
+  document.querySelectorAll('input[type=checkbox][data-k]').forEach(function(b){
+    var sec=b.closest('section');
+    if(saved[b.dataset.k]){b.checked=true;sec.classList.add('done')}
+    b.addEventListener('change',function(){var s=load();s[b.dataset.k]=b.checked;save(s);sec.classList.toggle('done',b.checked)});
+  });
+})();
+</script>

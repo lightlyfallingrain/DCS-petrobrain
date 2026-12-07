@@ -4,7 +4,8 @@ description: Redraw and republish the Petrovich voice-command map when the spoke
 type: user-invocable
 ---
 
-Bring `docs/status/petrovich-commands.html` current with `audio-adapter/src/vocabulary.py` and
+Bring `docs/status/petrovich-commands.html` current with `audio-adapter/src/vocabulary.py` and the spoken
+rules in `body-layer/config/rules/*.lua` (`when.speech`), and
 republish it. Usage: `/command-map`. The merge skill runs it whenever the check below says the map is
 stale, so in practice it fires on every merge that touches the vocabulary.
 
@@ -22,15 +23,16 @@ python3 .claude/scripts/command-map-check.py
 ```
 
 Exit 0 current — stop, nothing to do. Exit 1 stale, with the reason: tokens not on the map, tokens
-on the map that no longer exist, or `vocabulary.py` changed since the last stamp (a phrase or slot
+on the map that no longer exist (a spoken rule's token is `rule:<id>`), or `vocabulary.py` or a rule
+file changed since the last stamp (a phrase, pattern or slot
 word moved; look, and redraw only if the pilot would say something different). Exit 2 means the check
 itself broke — say so, do not treat it as current.
 
 ## Redrawing
 
-**The page is a view; `vocabulary.py` is the truth.** If they disagree, the page is wrong.
+**The page is a view; `vocabulary.py` and the rule files are the truth.** If they disagree, the page is wrong.
 
-1. Read the diff to `vocabulary.py` since the stamp, and what changed in behaviour — gating, refusals,
+1. Read the diff to `vocabulary.py` and `body-layer/config/rules/` since the stamp, and what changed in behaviour — gating, refusals,
    automatic actions (card 7's "after takeoff" is one). `body-layer/src/belief/crew_console.py` is
    where tokens acquire behaviour.
 2. Edit the Mermaid cards. One card per pilot job, read left to right as words said in order; slots

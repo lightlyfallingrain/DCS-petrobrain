@@ -32,7 +32,8 @@ failure.
 **Wire format (this script -> collector), UDP, one JSON object per
 datagram** (matches `aircraft-layer/src/schema/mission_start.py`):
     {"sequence": <int>, "theatre": "<string>"|null,
-     "qnh": <number>|null, "atmosphere_type": <int>|null}
+     "qnh": <number>|null, "atmosphere_type": <int>|null,
+     "mission_path": "<string>"|null, "temp_mission_path": "<string>"|null}
 
 Reuses DCS's own shipped JSON encoder (`Scripts\JSON.lua`) and LuaSocket's
 `package.path`/`cpath` extension, same approach as every other Hook script
@@ -46,6 +47,20 @@ altimeter sync loop drives the cockpit toward; `atmosphere_type`
 (`env.mission.weather.atmosphere_type`) rides beside it purely for the
 record, in case a dynamic-weather mission's `qnh` turns out not to be
 meaningful -- neither field is special-cased here.
+
+**`mission_path`/`temp_mission_path` added by BL-15 Stage 2**
+(`plans/bl15-mission-start/plan-stage2.md`, Stage 4), read the same
+best-effort, `pcall`/`nil`-on-failure way: `mission_path` is
+`DCS.getMissionFilename()`, made **absolute** via `lfs.currentdir()`
+(the Stage 0 probe confirmed it is returned relative to DCS's working
+directory, e.g. `.\Mods\aircraft\...`, in all 5 of 5 starts probed --
+`aircraft-layer/research/2026-12-04-mission-file-at-mission-start.md`);
+`temp_mission_path` is `lfs.tempdir() .. "tempMission.miz"`, the exact
+path the same probe confirmed DCS flies from. The collector reads the
+content from `temp_mission_path` and computes the reuse key from
+`mission_path`'s file (falling back to the temp copy's own entries if
+that path is unusable) -- see `collector.mission_file`'s module
+docstring for the split.
 --]]
 
 log.write("PetrobrainMissionStart", log.INFO, "Loading - Petrobrain mission start")
@@ -118,7 +133,47 @@ local function resolveAtmosphereType()
     return nil
 end
 
-local function sendMissionStart(seq, theatre, qnh, atmosphereType)
+--: BL-15 Stage 2 (`plans/bl15-mission-start/plan-stage2.md`, Stage 4) --
+--: best-effort absolute path of the original mission file.
+--: `DCS.getMissionFilename()` is confirmed by the Stage 0 probe to return
+--: a path relative to DCS's working directory (e.g. `.\Mods\aircraft\
+--: ...`) in every start probed, mixing `\`/`/` separators -- made
+--: absolute here via `lfs.currentdir()` so the collector (a separate
+--: process, possibly not started from DCS's own working directory) can
+--: open it without guessing. Returns `nil` (never raises) on any
+--: failure, or if the returned path is already absolute (a drive letter
+--: prefix), unchanged.
+local function resolveMissionPath()
+    local ok, filename = pcall(function() return DCS.getMissionFilename() end)
+    if not ok or type(filename) ~= "string" or filename == "" then
+        return nil
+    end
+    if filename:match("^%a:[\\/]") then
+        return filename
+    end
+    local curOk, curDir = pcall(lfs.currentdir)
+    if not curOk or type(curDir) ~= "string" or curDir == "" then
+        return nil
+    end
+    local relative = filename:gsub("^%.[\\/]+", "")
+    return curDir .. "\\" .. relative
+end
+
+--: BL-15 Stage 2 -- the temp copy DCS actually flies from, confirmed by
+--: the Stage 0 probe to be exactly `lfs.tempdir() .. "tempMission.miz"`,
+--: present at both `onMissionLoadBegin` and `onSimulationStart`. Returns
+--: `nil` (never raises) only if `lfs.tempdir()` itself fails -- this
+--: does not check the file exists; that is the collector's job when it
+--: reads it.
+local function resolveTempMissionPath()
+    local ok, tempDir = pcall(lfs.tempdir)
+    if not ok or type(tempDir) ~= "string" or tempDir == "" then
+        return nil
+    end
+    return tempDir .. "tempMission.miz"
+end
+
+local function sendMissionStart(seq, theatre, qnh, atmosphereType, missionPath, tempMissionPath)
     if sendSocket == nil then
         sendSocket = socket.udp()
     end
@@ -127,6 +182,8 @@ local function sendMissionStart(seq, theatre, qnh, atmosphereType)
         theatre = theatre,
         qnh = qnh,
         atmosphere_type = atmosphereType,
+        mission_path = missionPath,
+        temp_mission_path = tempMissionPath,
     })
     local ok, err = sendSocket:sendto(payload, MISSION_START_HOST, MISSION_START_PORT)
     if not ok then
@@ -142,14 +199,26 @@ function petrobrainMissionStart.onSimulationStart()
     local resolvedQnh = qnhOk and qnh or nil
     local atmosphereOk, atmosphereType = pcall(resolveAtmosphereType)
     local resolvedAtmosphereType = atmosphereOk and atmosphereType or nil
+    local missionPathOk, missionPath = pcall(resolveMissionPath)
+    local resolvedMissionPath = missionPathOk and missionPath or nil
+    local tempMissionPathOk, tempMissionPath = pcall(resolveTempMissionPath)
+    local resolvedTempMissionPath = tempMissionPathOk and tempMissionPath or nil
     logi(
         "onSimulationStart sequence=" .. tostring(sequence)
             .. " theatre=" .. tostring(resolvedTheatre)
             .. " qnh=" .. tostring(resolvedQnh)
             .. " atmosphere_type=" .. tostring(resolvedAtmosphereType)
+            .. " mission_path=" .. tostring(resolvedMissionPath)
+            .. " temp_mission_path=" .. tostring(resolvedTempMissionPath)
     )
     local ok, err = pcall(
-        sendMissionStart, sequence, resolvedTheatre, resolvedQnh, resolvedAtmosphereType
+        sendMissionStart,
+        sequence,
+        resolvedTheatre,
+        resolvedQnh,
+        resolvedAtmosphereType,
+        resolvedMissionPath,
+        resolvedTempMissionPath
     )
     if not ok then
         logi("sendMissionStart failed: " .. tostring(err))

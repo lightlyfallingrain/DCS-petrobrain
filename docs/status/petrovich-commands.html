@@ -39,7 +39,7 @@ footer{color:var(--muted);font-size:.8rem}
 <div class="wrap">
 <header>
   <h1>Petrovich Command Map</h1>
-  <p>Every deterministic voice command on <code>main</code>, updated 2026-12-01. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
+  <p>Every deterministic voice command on <code>main</code>, updated 2026-12-05. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
 </header>
 
 <div class="legend">
@@ -166,13 +166,13 @@ flowchart LR
   LP -.-> LD
   WP(["weapons"]) --> AR["armed"]
   WP --> SF["safe"]
-  LN(["launch  ⟵ new"]) --> LNa["he presses the launch button<br/>(only the copilot can launch)"]
+  LN(["launch"]) --> LNa["he presses the launch button<br/>(only the copilot can launch)"]
   </pre></div>
 </section>
 
 <section>
   <h2><span class="n">8</span> Crew &amp; memory</h2>
-  <p class="note">Talk control, checks, and marks for the post-flight notepad.</p>
+  <p class="note">Talk control, checks, marks for the post-flight notepad, and the mission briefing, and the fence in / fence out calls (read back only for now; the checks come later). At a cold start he reads the mission himself and says “Briefing ready.”; the spoken walk-through comes later.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
   T1(["stop"]) --> T1a["cuts off what he is saying"]
@@ -186,6 +186,9 @@ flowchart LR
   MK --> MI["it / that"]
   RM(["remember"]) --> RL["this location"]
   RM --> RT["target"]
+  BR(["briefing · ready for briefing · do briefing"]) --> BRa["“Unable, no briefing yet.”<br/>(walk-through not built)"]
+  FI(["fence in  ⟵ new"]) --> FIa["“Fence in.”<br/>(checks not built yet)"]
+  FO(["fence out  ⟵ new"]) --> FOa["“Fence out.”<br/>(checks not built yet)"]
   </pre></div>
 </section>
 </div>
@@ -196,22 +199,22 @@ flowchart LR
   <p class="note">Two ways to give him the aircraft. <b>“You have controls”</b>: he flies the cyclic, collective and pedals himself and answers “I have controls.”; <b>“I have controls”</b> takes it back (“You have controls.”). Or, in the operator seat, the DCS “Request Aircraft Control” binding: he flies through ED's AI pilot. The commands below work either way unless marked. Numbers digit by digit, metres and km/h. Not flying: “Unable, not flying.”</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
-  YH(["you have controls  ⟵ new"]) --> YHa["he flies: “I have controls.”"]
-  IH(["i have controls  ⟵ new"]) --> IHa["you fly: “You have controls.”"]
+  YH(["you have controls"]) --> YHa["he flies: “I have controls.”"]
+  IH(["i have controls"]) --> IHa["you fly: “You have controls.”"]
   RAC["Request Aircraft Control<br/>(DCS binding, operator seat)"] --> RACa["he flies through ED's AI pilot"]
-  HD(["turn heading · fly heading  ⟵ new"]) --> HDa["three digits “three one five”"]
+  HD(["turn heading · fly heading"]) --> HDa["three digits “three one five”"]
   TN(["turn"]) --> TD["left · right"] -.-> TDd["degrees “two zero”"]
-  TD --> TDn["no degrees: keeps turning  ⟵ new"]
-  ST(["stop turn  ⟵ new"]) --> STa["hold current heading"]
+  TD --> TDn["no degrees: keeps turning"]
+  ST(["stop turn"]) --> STa["hold current heading"]
   LF(["level flight · level off"]) --> LFa["freeze heading, altitude, speed"]
   AL(["altitude"]) --> ALa["metres “three zero zero”"] -.-> ALr["radar · barometric"]
   CL(["climb · descend"]) --> CLa["metres “five zero”"]
   HA(["hold altitude"])
   SP(["speed"]) --> SPa["km/h “two zero zero” · max"]
   SS(["slow down · speed up"])
-  BT(["break turn  ⟵ new"]) --> BTd["left · right"]
-  BA(["break away  ⟵ new"])
-  AG(["align · align for launch  ⟵ new"]) --> AGa["AI-pilot mode only"]
+  BT(["break turn"]) --> BTd["left · right"]
+  BA(["break away"])
+  AG(["align · align for launch"]) --> AGa["AI-pilot mode only"]
   </pre></div>
 </section>
 
@@ -230,7 +233,7 @@ flowchart LR
 </section>
 </div>
 
-<footer>Source: <code>audio-adapter/src/vocabulary.py</code> (PHRASES and the slot word lists) and, for card 9, <code>body-layer/config/rules/flight.lua</code> (flying commands are Lua rules since BL-17). Phrasings shown are the ones the recogniser is tuned toward; close variants may also match. Kept current by <code>.claude/scripts/command-map-check.py</code>, run at every merge.</footer>
+<footer>Source: <code>audio-adapter/src/vocabulary.py</code> (PHRASES and the slot word lists) and, for card 9, <code>body-layer/config/rules/flight.lua</code> (flying commands are Lua rules since BL-17) and, for “briefing” and “fence in / out” on card 8, <code>body-layer/config/rules/briefing.lua</code> and <code>fence.lua</code>. Phrasings shown are the ones the recogniser is tuned toward; close variants may also match. Kept current by <code>.claude/scripts/command-map-check.py</code> (vocabulary and the spoken Lua rules), run at every merge.</footer>
 <script type="application/json" id="command-map-manifest">
 {
  "vocabulary_sha256": "d8f289c033fb529f73b0d2081d5ce97c21241e835e2d1465bb1ead74737ea21e",
@@ -303,8 +306,34 @@ flowchart LR
   "greeting": 8,
   "mark_here": 8,
   "mark_target": 8,
-  "launch": 7
- }
+  "launch": 7,
+  "rule:briefing": 8,
+  "rule:fence_in": 8,
+  "rule:fence_out": 8,
+  "rule:turn_heading_relative": 9,
+  "rule:turn_heading": 9,
+  "rule:level_flight": 9,
+  "rule:set_speed": 9,
+  "rule:speed_step": 9,
+  "rule:set_altitude": 9,
+  "rule:altitude_step": 9,
+  "rule:hold_altitude": 9,
+  "rule:level_off": 9,
+  "rule:cbtm_align": 9,
+  "rule:cbtm_align_for_launch": 9,
+  "rule:cbtm_break": 9,
+  "rule:cbtm_break_away": 9,
+  "rule:hvrt_translate_left": 10,
+  "rule:hvrt_translate_right": 10,
+  "rule:hvrt_translate_forward": 10,
+  "rule:hvrt_translate_back": 10,
+  "rule:hvrt_hold": 10,
+  "rule:hvrt_step_up": 10,
+  "rule:hvrt_step_down": 10,
+  "rule:you_have_controls": 9,
+  "rule:i_have_controls": 9
+ },
+ "rules_sha256": "06eed9c4cc20dc7a0ac27910fa85c275e40ba41b1c7a04b02eade32548a78a16"
 }
 </script>
 </div>

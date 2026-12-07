@@ -1,0 +1,466 @@
+"""HTTP client for mission-interpreter's MI service (`plans/
+bl15-mission-start/plan-stage2.md` Stages 5-6, port 7802 per `service/
+server.py`'s `DEFAULT_PORT`). `MissionInterpreterClient` mirrors `belief.
+brain_client.BrainLayerClient`'s shape -- stdlib `urllib.request`, a
+background worker thread per concern, never blocking the poll thread --
+with one structural difference: `BrainLayerClient` has exactly one slot
+each for "escalate" and "poll"; this client needs *two* independent
+background workers (route fetch, full-run-and-poll) because `belief.
+briefing.advance_briefing_state` may ask for a route well before it ever
+asks for a full run (a hot/air start never does), and asking for a full
+run is a decision made in a *later* poll than the one that asked for the
+route -- by which time the route worker has already finished and exited.
+
+**Module independence**: this is body-layer's own, independent copy of
+an HTTP seam against a sibling subproject's service, same posture as
+`belief.audio_client.AudioAdapterClient` against `audio-adapter` and
+`aircraft_client.AircraftLayerClient` against `aircraft-layer` -- no
+import of anything under `mission-interpreter/`.
+
+**Every float that crosses this wire is `math.isfinite`-checked at the
+parse** (root `CLAUDE.md`, "Sane values, always" / the tuning section's
+boundary rule, and `.claude/agent-memory/reviewer/feedback_route_read_
+missing_isfinite_check.md`'s own lesson from this same plan's Stage 1-3
+pass): `json.loads` accepts the non-standard `NaN`/`Infinity` tokens, and
+MI's own server-side check (`runtime.route_read.read_route`) is a
+*different process* on the LAN, not a guarantee this client may skip --
+`_parse_plain_route` below rejects a non-finite `x`/`y` the moment it is
+parsed, the same way `belief.briefing.mission_reading_from_full_reading`
+relies on `belief.mission_phase.load_mission_understanding_data`'s own
+check for the full-reading path.
+
+**Fire-and-forget, newest-key-wins per concern.** `ensure_route`/
+`request_full` each start a background worker only if one is not already
+in flight for the *same* key; calling either for a *different* key starts
+a fresh worker and the old one's own next loop iteration notices its
+generation has been superseded and exits without depositing anything more
+-- `belief.briefing.advance_briefing_state` is what decides a result is
+stale by its `key` field regardless, so an old worker's last deposit
+before noticing the supersession is harmless (dropped by the key check,
+not acted on)."""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Any
+
+from aircraft_client import AircraftLayerClient, AircraftLayerError
+from belief.briefing import RouteResultInput, StatusResultInput
+
+logger = logging.getLogger(__name__)
+
+#: MI service default port (`mission-interpreter/src/service/server.py`'s
+#: own `DEFAULT_PORT`) -- not read from there (module independence); kept
+#: here only as the default `base_url` suffix for callers that build one.
+DEFAULT_PORT = 7802
+
+_DEFAULT_REQUEST_TIMEOUT_S = 5.0
+_DEFAULT_STATUS_POLL_INTERVAL_S = 2.0
+
+#: `.miz` upload size is bounded by `aircraft_client.get_mission_file`'s
+#: own cap on the read side; this is the matching bound on the PUT body
+#: this client sends on, mirroring MI's own `MAX_MIZ_BODY_BYTES` (module
+#: independence -- no shared constant, each side declares its own).
+_MAX_MIZ_BODY_BYTES = 100 * 1024 * 1024
+
+#: `GET /readings/{key}` `state` values that mean "the run has reached a
+#: terminal outcome, stop polling" -- `service/runs.py`'s closed set plus
+#: `"done"`, which `_run_full` checks separately since it also carries
+#: the reading.
+_TERMINAL_STATES = frozenset({"done", "failed", "cancelled"})
+
+
+class MissionInterpreterError(RuntimeError):
+    """Raised internally, inside this client's own background workers, on
+    a transport/parse failure talking to the MI service -- never raised to
+    a caller of `ensure_route`/`request_full`/`finish_without_answers`/
+    `cancel` (all fire-and-forget); caught and turned into an `error`
+    field on the deposited result instead, same posture `belief.
+    brain_client.BrainLayerError` already has for its own background
+    poll thread."""
+
+
+@dataclass(frozen=True, slots=True)
+class ClientResults:
+    """What `drain_results()` returns -- at most one of each kind, the
+    *latest* deposited since the previous drain (an intermediate status
+    update superseded by a later one in the same drain interval carries no
+    information `advance_briefing_state` needs that the later one does
+    not already carry, since it is a monotonic state machine)."""
+
+    route: RouteResultInput | None = None
+    status: StatusResultInput | None = None
+
+
+def _parse_plain_route(raw: object) -> tuple[tuple[int, float, float], ...]:
+    """Parses the plain, untagged route shape `PUT /missions/{key}` and
+    `GET /readings/{key}`'s top-level `route` field both carry (`runtime.
+    route_read.RouteRead.route`'s own `dataclasses.asdict` JSON) --
+    `[{"index", "x", "y", "place_name"}, ...]`. Raises `ValueError` on any
+    malformed or non-finite value -- caught by this module's own callers
+    and turned into a `RouteResultInput.error`, never passed on as a
+    plausible-looking point (module docstring)."""
+    if not isinstance(raw, list):
+        raise ValueError(  # noqa: TRY004
+            f"expected a JSON list for route, got {type(raw).__name__}"
+        )
+    points: list[tuple[int, float, float]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ValueError(f"malformed route point: {item!r}")  # noqa: TRY004
+        index = item.get("index")
+        x = item.get("x")
+        y = item.get("y")
+        if isinstance(index, bool) or not isinstance(index, int):
+            raise ValueError(f"malformed route point index: {item!r}")  # noqa: TRY004
+        if (
+            isinstance(x, bool)
+            or not isinstance(x, (int, float))
+            or isinstance(y, bool)
+            or not isinstance(y, (int, float))
+        ):
+            raise ValueError(f"malformed route point coordinate: {item!r}")  # noqa: TRY004
+        if not (math.isfinite(x) and math.isfinite(y)):
+            raise ValueError(f"non-finite route point coordinate: x={x!r} y={y!r}")
+        points.append((index, float(x), float(y)))
+    return tuple(points)
+
+
+@dataclass
+class MissionInterpreterClient:
+    """`base_url` has no trailing slash, e.g. `"http://127.0.0.1:7802"`.
+    `aircraft_client` is the already-configured `AircraftLayerClient` this
+    process already has -- the `.miz` itself comes from the collector
+    (`GET /mission_start/miz?key=`), not from the MI service."""
+
+    base_url: str
+    aircraft_client: AircraftLayerClient
+    request_timeout_s: float = _DEFAULT_REQUEST_TIMEOUT_S
+    status_poll_interval_s: float = _DEFAULT_STATUS_POLL_INTERVAL_S
+
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _route_key: str | None = field(default=None, repr=False)
+    _route_worker: threading.Thread | None = field(default=None, repr=False)
+    _status_key: str | None = field(default=None, repr=False)
+    _status_worker: threading.Thread | None = field(default=None, repr=False)
+    #: Bumped every `request_full` call -- a worker reads its own
+    #: generation once at start and compares it on every poll iteration;
+    #: a mismatch means a later `request_full`/`cancel` has superseded it,
+    #: so it exits without depositing anything more (module docstring).
+    _status_generation: int = field(default=0, repr=False)
+    _finish_requested: set[int] = field(default_factory=set, repr=False)
+    _cancel_requested: set[int] = field(default_factory=set, repr=False)
+    _results_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _results: deque[RouteResultInput | StatusResultInput] = field(
+        default_factory=deque, repr=False
+    )
+
+    # -- public, fire-and-forget -----------------------------------------
+
+    def ensure_route(self, key: str) -> None:
+        """Starts a background worker that resolves `key`'s route (via a
+        stored route, or a fresh `.miz` fetch + `PUT`) and deposits one
+        `RouteResultInput` -- a no-op if a worker for this exact key is
+        already running. Never blocks."""
+        with self._lock:
+            if (
+                self._route_key == key
+                and self._route_worker is not None
+                and self._route_worker.is_alive()
+            ):
+                return
+            self._route_key = key
+            worker = threading.Thread(
+                target=self._fetch_route, args=(key,), daemon=True
+            )
+            self._route_worker = worker
+            worker.start()
+
+    def request_full(self, key: str) -> None:
+        """Starts a background worker that requests a full run for `key`
+        and polls its status every `status_poll_interval_s` until a
+        terminal state, depositing one `StatusResultInput` per change --
+        a no-op if a worker for this exact key is already running (MI's
+        own `POST .../full` is additionally idempotent, so even a second,
+        genuinely new worker for the same key would cost nothing but a
+        wasted round trip). Never blocks."""
+        with self._lock:
+            if (
+                self._status_key == key
+                and self._status_worker is not None
+                and self._status_worker.is_alive()
+            ):
+                return
+            self._status_generation += 1
+            generation = self._status_generation
+            self._status_key = key
+            worker = threading.Thread(
+                target=self._run_full, args=(generation, key), daemon=True
+            )
+            self._status_worker = worker
+            worker.start()
+
+    def finish_without_answers(self, key: str) -> None:
+        """Marks the currently-tracked run for `key` (if any) to be told
+        `finish-without-answers` at its own next poll iteration. A no-op
+        if no worker is currently tracking `key` -- `belief.briefing`
+        only ever calls this while its own `BriefingState.phase ==
+        "running"`, which implies a `request_full` was already issued for
+        this key, but a worker that has already reached a terminal state
+        (and exited) between that and this call is a race this method
+        tolerates silently, same posture as `cancel` below."""
+        with self._lock:
+            if self._status_key == key:
+                self._finish_requested.add(self._status_generation)
+
+    def cancel(self, key: str) -> None:
+        """Marks any currently-tracked run for `key` to stop polling, and
+        fires `POST /readings/{key}/cancel` directly on its own short-lived
+        thread regardless -- MI's own route is a no-op on an unknown key
+        (`server.py`'s own docstring), so sending it even when this client
+        has no worker tracking `key` (e.g. a process restart lost the
+        local tracking state) is always safe. Never blocks."""
+        with self._lock:
+            if self._status_key == key:
+                self._cancel_requested.add(self._status_generation)
+        threading.Thread(
+            target=self._post_cancel_best_effort, args=(key,), daemon=True
+        ).start()
+
+    def drain_results(self) -> ClientResults:
+        """Non-blocking: returns the latest `RouteResultInput`/
+        `StatusResultInput` deposited since the previous call, or `None`
+        for either kind not seen this interval. Safe to call every poll
+        regardless of whether any worker is running."""
+        with self._results_lock:
+            items = list(self._results)
+            self._results.clear()
+        route: RouteResultInput | None = None
+        status: StatusResultInput | None = None
+        for item in items:
+            if isinstance(item, RouteResultInput):
+                route = item
+            else:
+                status = item
+        return ClientResults(route=route, status=status)
+
+    # -- background workers ----------------------------------------------
+
+    def _deposit(self, item: RouteResultInput | StatusResultInput) -> None:
+        with self._results_lock:
+            self._results.append(item)
+
+    def _fetch_route(self, key: str) -> None:
+        try:
+            existing = self._get_reading(key)
+        except MissionInterpreterError as exc:
+            self._deposit(
+                RouteResultInput(key=key, route=None, start_kind=None, error=str(exc))
+            )
+            return
+        route_raw = existing.get("route") if existing else None
+        start_kind_raw = existing.get("start_kind") if existing else None
+        if route_raw is None or start_kind_raw is None:
+            try:
+                data = self.aircraft_client.get_mission_file(key)
+            except AircraftLayerError as exc:
+                self._deposit(
+                    RouteResultInput(
+                        key=key, route=None, start_kind=None, error=str(exc)
+                    )
+                )
+                return
+            try:
+                put_result = self._put_mission(key, data)
+            except MissionInterpreterError as exc:
+                self._deposit(
+                    RouteResultInput(
+                        key=key, route=None, start_kind=None, error=str(exc)
+                    )
+                )
+                return
+            route_raw = put_result.get("route")
+            start_kind_raw = put_result.get("start_kind")
+        try:
+            route = _parse_plain_route(route_raw)
+        except ValueError as exc:
+            self._deposit(
+                RouteResultInput(key=key, route=None, start_kind=None, error=str(exc))
+            )
+            return
+        if start_kind_raw not in ("cold", "hot", "air"):
+            self._deposit(
+                RouteResultInput(
+                    key=key,
+                    route=None,
+                    start_kind=None,
+                    error=f"bad start_kind: {start_kind_raw!r}",
+                )
+            )
+            return
+        self._deposit(
+            RouteResultInput(
+                key=key, route=route, start_kind=start_kind_raw, error=None
+            )
+        )
+
+    def _run_full(self, generation: int, key: str) -> None:
+        try:
+            self._post_full(key)
+        except MissionInterpreterError as exc:
+            self._deposit(
+                StatusResultInput(
+                    key=key, state="failed", reading=None, reason=str(exc)
+                )
+            )
+            return
+        finish_sent = False
+        while True:
+            with self._lock:
+                if generation != self._status_generation:
+                    return
+                should_cancel = generation in self._cancel_requested
+                should_finish = generation in self._finish_requested
+            if should_cancel:
+                self._post_cancel_best_effort(key)
+                return
+            if should_finish and not finish_sent:
+                self._post_finish_without_answers(key)
+                finish_sent = True
+            try:
+                result = self._get_reading(key)
+            except MissionInterpreterError as exc:
+                self._deposit(
+                    StatusResultInput(
+                        key=key, state="failed", reading=None, reason=str(exc)
+                    )
+                )
+                return
+            state = (result.get("state") if result else None) or "failed"
+            self._deposit(
+                StatusResultInput(
+                    key=key,
+                    state=state,
+                    reading=result.get("reading") if result else None,
+                    reason=result.get("reason") if result else None,
+                )
+            )
+            if state in _TERMINAL_STATES:
+                return
+            time.sleep(self.status_poll_interval_s)
+
+    # -- plumbing ----------------------------------------------------------
+
+    def _get_reading(self, key: str) -> dict[str, Any] | None:
+        """`GET /readings/{key}` -> the parsed JSON object, or `None` on a
+        `404` (nothing known for `key` yet -- `server.py`'s own posture).
+        Raises `MissionInterpreterError` on any other failure."""
+        url = f"{self.base_url}/readings/{urllib.parse.quote(key)}"
+        try:
+            with urllib.request.urlopen(
+                url, timeout=self.request_timeout_s
+            ) as response:
+                body = response.read()
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return None
+            raise MissionInterpreterError(f"request to {url} failed: {exc}") from exc
+        except (urllib.error.URLError, OSError) as exc:
+            raise MissionInterpreterError(f"request to {url} failed: {exc}") from exc
+        return self._parse_json_object(body, url)
+
+    def _put_mission(self, key: str, data: bytes) -> dict[str, Any]:
+        """`PUT /missions/{key}` with `data` (the `.miz` bytes) ->
+        `{"route", "start_kind"}` (`server.py`'s own docstring). Raises
+        `MissionInterpreterError` on any failure, including a `400`
+        (bad mission file -- carried in the message, not a distinct
+        exception type: `_fetch_route`'s own caller treats every failure
+        here the same way, "unable briefing")."""
+        if len(data) > _MAX_MIZ_BODY_BYTES:
+            raise MissionInterpreterError(
+                f"mission file ({len(data)} bytes) exceeds {_MAX_MIZ_BODY_BYTES} byte cap"
+            )
+        url = f"{self.base_url}/missions/{urllib.parse.quote(key)}"
+        request = urllib.request.Request(
+            url,
+            data=data,
+            headers={"Content-Type": "application/zip"},
+            method="PUT",
+        )
+        try:
+            with urllib.request.urlopen(
+                request, timeout=self.request_timeout_s
+            ) as response:
+                body = response.read()
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise MissionInterpreterError(
+                f"PUT {url} failed: {exc} ({detail})"
+            ) from exc
+        except (urllib.error.URLError, OSError) as exc:
+            raise MissionInterpreterError(f"request to {url} failed: {exc}") from exc
+        return self._parse_json_object(body, url)
+
+    def _post_full(self, key: str) -> None:
+        self._post_empty(f"/readings/{urllib.parse.quote(key)}/full")
+
+    def _post_finish_without_answers(self, key: str) -> None:
+        try:
+            self._post_empty(
+                f"/readings/{urllib.parse.quote(key)}/finish-without-answers"
+            )
+        except MissionInterpreterError:
+            logger.warning(
+                "finish-without-answers POST failed for key %s (continuing)", key
+            )
+
+    def _post_cancel_best_effort(self, key: str) -> None:
+        try:
+            self._post_empty(f"/readings/{urllib.parse.quote(key)}/cancel")
+        except MissionInterpreterError:
+            logger.warning("cancel POST failed for key %s (continuing)", key)
+
+    def _post_empty(self, path: str) -> None:
+        url = f"{self.base_url}{path}"
+        request = urllib.request.Request(url, data=b"", method="POST")
+        try:
+            with urllib.request.urlopen(
+                request, timeout=self.request_timeout_s
+            ) as response:
+                response.read()
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise MissionInterpreterError(
+                f"POST {url} failed: {exc} ({detail})"
+            ) from exc
+        except (urllib.error.URLError, OSError) as exc:
+            raise MissionInterpreterError(f"request to {url} failed: {exc}") from exc
+
+    @staticmethod
+    def _parse_json_object(body: bytes, url: str) -> dict[str, Any]:
+        try:
+            result = json.loads(body)
+        except json.JSONDecodeError as exc:
+            raise MissionInterpreterError(f"invalid JSON from {url}: {exc}") from exc
+        if not isinstance(result, dict):
+            raise MissionInterpreterError(
+                f"expected a JSON object from {url}, got {type(result).__name__}"
+            )
+        return result
+
+
+__all__ = [
+    "DEFAULT_PORT",
+    "ClientResults",
+    "MissionInterpreterClient",
+    "MissionInterpreterError",
+]

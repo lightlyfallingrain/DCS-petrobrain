@@ -79,10 +79,17 @@ class WorldModelClient:
     def get_find_place_by_name(
         self, text: str, kinds: list[str] | None = None
     ) -> list[dict[str, Any]]:
-        """`GET /find_place_by_name?text=<text>[&kinds=<comma-separated>]`
-        -> a list of raw `PlaceMatch` JSON objects (see `world-model/src/
-        query/search.py`)."""
-        params: dict[str, str] = {"text": text}
+        """`GET /find_place_by_name?text=<text>&theatre=<theatre>[&kinds=
+        <comma-separated>]` -> a list of raw `PlaceMatch` JSON objects
+        (see `world-model/src/query/search.py`). `theatre` is sent on
+        every call even though single-theatre-mode servers ignore it
+        (that route takes no `theatre` param there) -- world-model's new
+        `--world-model-dir` multi-theatre mode (BL-15 Stage 2,
+        `plans/bl15-mission-start/plan-stage2.md` Implementation Plan
+        Stage 3) requires it on this route too, since there is no single
+        bound connection to fall back to; sending it unconditionally
+        means this client works unchanged against either server mode."""
+        params: dict[str, str] = {"text": text, "theatre": self.theatre}
         if kinds is not None:
             params["kinds"] = ",".join(kinds)
         query = urllib.parse.urlencode(params)
