@@ -54,6 +54,16 @@ What it is, and every choice in it (implementation-stage1.md lists them):
   `rest` follow the toy's speed every step (an aircraft whose sideslip at
   rest moves with its speed), and `beta0` starts the sideslip there instead
   of at `rest`, with the pedals out by what holds it (the ball out at a take).
+  One more, off by default (plan 1.20 (2b), test (bl)): `ball_c`, ball per
+  1.0 of collective above the start's, so the ball centres at a sideslip
+  that moves with the collective by -`ball_c` / `k_ball` deg per 1.0 (card
+  8 at 150 km/h: 0.058, so 7.1 deg per 1.0 with `k_ball` 0.0082; at 200
+  km/h 2.2 deg per 1.0; at 250 km/h nothing).
+- The ground of card 8b row 10 as recorded (plan 1.20 (5), test (bg)),
+  `T.CARD8B_ROW10`: DCS's own sea-level ground height under the flown track
+  every 50 m from t 262 s to the crest (`m_alt - m_agl` against the distance
+  flown, `bench/ground_perf.py`'s `CARD8B`), as `{distance m, height m}`
+  knots; a test lays it along the toy's track north.
 - Optional, off by default, for test (ai) (plan 1.15 (4), D5-6): lift that
   falls with the rotor RPM, `rpm_lift` = { g_per_pct = g of load lost per %
   of rotor RPM under the start's }. From 1.14 (2): at 250 km/h a collective
@@ -114,6 +124,28 @@ T.YAW_FIT = {
     [150] = { n_r = 1.1, n_b = 1.0, n_d = 35.0, kap = 0.40, rest = 2.0, k_ball = 0.015 },
     [200] = { n_r = 1.5, n_b = 1.0, n_d = 35.0, kap = 0.40, rest = 2.0, k_ball = 0.022 },
     [250] = { n_r = 2.0, n_b = 1.0, n_d = 35.0, kap = 0.50, rest = 0.0, k_ball = 0.039 },
+}
+
+-- Card 8b row 10's ground (see the header), {distance m, sea-level height m}.
+T.CARD8B_ROW10 = {
+    { 0, 393.3 }, { 51, 402.2 }, { 102, 411.7 }, { 151, 421.1 }, { 200, 429.5 }, { 252, 437.9 },
+    { 302, 444.4 }, { 351, 449.3 }, { 400, 454.8 }, { 452, 459.1 }, { 501, 460.4 }, { 550, 453.8 },
+    { 602, 447.4 }, { 651, 445.2 }, { 702, 444.9 }, { 751, 443.7 }, { 800, 438.9 }, { 851, 436.1 },
+    { 901, 432.8 }, { 952, 427.9 }, { 1001, 423.4 }, { 1051, 419.3 }, { 1101, 417.0 },
+    { 1151, 418.1 }, { 1201, 419.1 }, { 1251, 411.5 }, { 1301, 401.9 }, { 1351, 392.3 },
+    { 1401, 404.9 }, { 1451, 419.5 }, { 1503, 434.5 }, { 1552, 443.4 }, { 1602, 451.3 },
+    { 1651, 449.6 }, { 1702, 439.4 }, { 1751, 433.5 }, { 1800, 427.3 }, { 1852, 426.4 },
+    { 1901, 429.4 }, { 1950, 432.4 }, { 2003, 441.4 }, { 2051, 451.4 }, { 2103, 462.2 },
+    { 2151, 484.2 }, { 2202, 511.2 }, { 2251, 511.6 }, { 2302, 509.7 }, { 2350, 509.0 },
+    { 2401, 508.4 }, { 2451, 503.0 }, { 2501, 498.8 }, { 2550, 515.9 }, { 2602, 528.5 },
+    { 2650, 538.8 }, { 2702, 551.7 }, { 2751, 541.5 }, { 2802, 536.4 }, { 2852, 544.0 },
+    { 2902, 556.1 }, { 2951, 566.1 }, { 3000, 577.0 }, { 3052, 590.0 }, { 3102, 592.9 },
+    { 3152, 587.7 }, { 3200, 583.6 }, { 3252, 590.1 }, { 3301, 596.2 }, { 3351, 602.8 },
+    { 3401, 609.4 }, { 3451, 613.2 }, { 3501, 622.5 }, { 3552, 631.2 }, { 3602, 629.9 },
+    { 3652, 644.0 }, { 3702, 666.0 }, { 3752, 684.3 }, { 3802, 703.5 }, { 3851, 722.8 },
+    { 3902, 746.5 }, { 3951, 763.5 }, { 4002, 784.2 }, { 4051, 801.4 }, { 4101, 817.8 },
+    { 4150, 829.2 }, { 4202, 839.3 }, { 4252, 848.6 }, { 4302, 860.2 }, { 4352, 867.8 },
+    { 4402, 879.1 }, { 4451, 887.3 }, { 4502, 888.4 }, { 4552, 877.6 }, { 4602, 865.7 },
 }
 
 -- `opts`: v_kmh, h_m, nose_deg (default the level nose), bank_deg, w_mps,
@@ -471,6 +503,9 @@ function T.measured(p, sig, profile)
         m.r_deg_s = y.r
         m.sideslip_deg, m.sideslip_valid = y.beta, true
         m.ball = profile.ball_centre + y.k_ball * (y.beta - y.rest)
+        if y.ball_c ~= nil then
+            m.ball = m.ball + y.ball_c * (p.ck.c - y.c0)
+        end
     end
     if p.ground ~= nil then
         m.asl_m = p.h

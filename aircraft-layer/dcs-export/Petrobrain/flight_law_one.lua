@@ -1908,13 +1908,15 @@ local function step_pedal_pre(nx, inp, dt, profile, phi_dot_star)
         nx.turn_ped = moved
     end
     local use_ball = true
+    nx.dbg_slip_dd, nx.dbg_ball_dd = 0.0, 0.0
     if M.slip_on(cfg) then
         local off = M.slip_off(inp.beta, nx.beta_rest, cfg)
         if off ~= nil then
             local slip_p = cfg.k_slip_pedal_p * off
             local held = nx.slip_p or slip_p
             local moved = approach(held, slip_p, cfg.pedal_rate_max * dt)
-            dd = dd - dt * cfg.k_slip_pedal * off - (moved - held)
+            nx.dbg_slip_dd = -dt * cfg.k_slip_pedal * off - (moved - held)
+            dd = dd + nx.dbg_slip_dd
             nx.slip_p = moved
             use_ball = cfg.k_slip_pedal == 0.0 and cfg.k_slip_pedal_p == 0.0
         end
@@ -1927,7 +1929,8 @@ local function step_pedal_pre(nx, inp, dt, profile, phi_dot_star)
             weight = clamp((inp.load - profile.ball_load_zero_g)
                 / (profile.ball_load_full_g - profile.ball_load_zero_g), 0.0, 1.0)
         end
-        dd = dd - dt * cfg.k_ball_pedal * weight * (inp.ball - profile.ball_centre)
+        nx.dbg_ball_dd = -dt * cfg.k_ball_pedal * weight * (inp.ball - profile.ball_centre)
+        dd = dd + nx.dbg_ball_dd
     end
     local damp = M.yaw_damping(inp, profile)
     dd = dd - (damp - nx.yaw_damp)
