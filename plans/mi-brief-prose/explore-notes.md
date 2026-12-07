@@ -177,6 +177,28 @@ through `l10n/DEFAULT/mapResource`), nothing from `l10n/RU`, and not the `KNEEBO
 "mission completed/FAILED", in-flight message pictures) are mid-mission events, not briefing, and
 are left out.
 
+## Mock 7, user's decisions (2026-12-08, verbatim)
+
+- *"`Take off and departure` -> separate loadout (fuel and weapons) to it's own topic, place below
+  'flight'"*.
+- *"comms above nav plan."*
+- *"In this mission Mi-8 flight #252 and #21 is really two units of same flight -> group them as
+  single flight with Mission (rename 'doing' to 'mission') SAR."* (In the file, 252 has a `Follow`
+  task on 21 — the link that makes them one flight.)
+- *"Keep kneeboard images out, they are in the in cockpit kneeboard anyway"*.
+- Courses: *"true courses, that's what's used in cockpit"*.
+- Pointing to images: *"not pointing to images, that would require image inference. Do not do
+  image inference."*
+- Allied flights: *"relevent allied flights, not all. How to determine relevant is another
+  question."*
+- **The brief becomes a LAN page:** *"I like the artifact's style, it's easy to read and use. MI
+  should serve this kind of briefing page on LAN, similar to how chart-viewer does currently."*
+  (`raster-chart-viewer` serves `static/index.html` plus JSON endpoints from a stdlib
+  `ThreadingHTTPServer`, port 7801; MI's service already runs a `ThreadingHTTPServer` on 7802.)
+
+Section order now: Mission, Flight, Loadout, Threat, Allied flights, Comms, Navigation plan, NDBs,
+Weather, Take off and departure, Radio presets; briefing images (`l10n/DEFAULT`) beside it.
+
 ## Open (asked 2026-12-07)
 
 - What makes a friendly flight relevant to the pilot — the geometry above, or something else?
