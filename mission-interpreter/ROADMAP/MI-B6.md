@@ -45,3 +45,13 @@
   `NotImplementedError` and respond `404`/`500` cleanly instead of letting them escape.
 
   Site: `mission-interpreter/src/service/server.py`'s `_handle_get_brief_image`.
+
+  **Fixed on `fix/miz-read-guards`.** `_handle_get_brief_image` now reuses `miz.reader.
+  read_capped_zip_member` (capped to `MAX_IMAGE_MEMBER_BYTES`, its own wider cap -- real briefing
+  images run several MB, larger than any Lua entry) in place of `archive.read(member)`; the
+  `except` tuple is now `(FileNotFoundError, zipfile.BadZipFile, MizParseError)` -- narrower in
+  element count than the plan's own "(FileNotFoundError, KeyError, zipfile.BadZipFile,
+  NotImplementedError, RuntimeError, zlib.error)", but it covers the same set: a missing member, an
+  oversized member, and every decompression-time failure are all folded into `MizParseError` by
+  the shared helper now, so the call site needs only one additional type, not five.
+  `plans/miz-read-guards/implementation.md` has the detail. Status stays open until merge.

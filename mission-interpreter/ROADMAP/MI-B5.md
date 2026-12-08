@@ -32,3 +32,16 @@
   Sites: `aircraft-layer/src/collector/mission_file.py` (`mission_key_from_bytes`),
   `mission-interpreter/src/miz/reader.py` (`_read_zip_members`); lowest priority at
   `mission-interpreter/src/miz/mission_key.py` (`mission_key` — test-only, no runtime caller).
+
+  **Fixed on `fix/miz-read-guards`.** All three sites now cap at a per-entry decompressed-size
+  limit (`MAX_LUA_MEMBER_BYTES`/`MAX_IMAGE_MEMBER_BYTES` in `miz/reader.py`,
+  `MAX_MIZ_MEMBER_BYTES` in `collector/mission_file.py` and `miz/mission_key.py`) — **checking
+  `ZipInfo.file_size` alone, as this entry's own "Fix" wording above proposed, turned out
+  insufficient and is not what ships**: confirmed live that `ZipFile.read(member)` (an unbounded
+  `n=-1` read) decompresses through to the real end of the stream regardless of what the header
+  declares, so a lying header bypasses a pre-read-only check entirely. The actual fix reads through
+  `ZipFile.open(member).read(cap + 1)` instead, which bounds memory via zlib's own `max_length`
+  parameter no matter what the header claims; the `file_size` pre-check is kept only as a cheap
+  fast path for the common, honest case. `plans/miz-read-guards/implementation.md` has the live
+  measurement and the cap values (measured across five real sample missions, not just the one
+  Bagram sample this entry's own numbers came from). Status stays open until merge.
