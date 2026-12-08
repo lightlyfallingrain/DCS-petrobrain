@@ -239,8 +239,12 @@ def test_loadout_prints_weapon_names_with_pylons_and_no_8000m_wind() -> None:
     assert "8000 m" not in text
     assert "meteo" not in text
     assert "    - at GRND 3 m/s, 300°" in text.splitlines()
+    # 2026-12-08 brief-page feedback, item 2: ATGM pylons come in pairs
+    # per physical hardpoint (3 pylons -> 1 hardpoint -> 2 missiles,
+    # unchanged from the launcher's own bare count here); rockets are
+    # one launcher per pylon (20 * 2 pylons == 40 rounds, not 20).
     assert "    - 2 x 9M114 Shturm (pylons 1, 2, 5)" in text.splitlines()
-    assert "    - 20 x S-8OFP2 (pylons 3, 4)" in text.splitlines()
+    assert "    - 40 x S-8OFP2 (pylons 3, 4)" in text.splitlines()
     assert "    - {some-mod-store} (pylon 6)" in text.splitlines()
 
 

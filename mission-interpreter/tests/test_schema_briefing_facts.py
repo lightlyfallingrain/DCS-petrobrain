@@ -358,6 +358,29 @@ def test_side_flight_task() -> None:
     assert facts.task == "Transport"  # round-trips through Group.task
 
 
+def test_mission_name_from_sortie() -> None:
+    """2026-12-08 brief-page feedback, item 1: the page's title is the
+    mission's own `sortie` field, already DictKey-resolved."""
+    import dataclasses
+
+    raw = dataclasses.replace(
+        _rescue_angels_mission(),
+        briefing=dataclasses.replace(_EMPTY_BRIEFING, sortie="Counteraction"),
+    )
+
+    facts = _build_facts(raw)
+
+    assert facts.mission_name == "Counteraction"
+
+
+def test_mission_name_falls_back_to_theatre_when_sortie_is_absent() -> None:
+    """Never the mission's storage key hash -- this function has no
+    access to it at all and falls back to `raw.theatre` instead."""
+    facts = _build_facts(_rescue_angels_mission())
+
+    assert facts.mission_name == "TestTheatre"
+
+
 def test_weather_conversions() -> None:
     facts = _build_facts(_rescue_angels_mission())
 
@@ -802,6 +825,85 @@ def test_follow_linked_group_folds_into_one_friendly_flight() -> None:
     assert merged.count == 2
     assert merged.mission_label == "Transport"
     assert merged.callsign == "21, 22"
+
+
+def test_own_group_follow_order_folds_lead_into_the_flight_line() -> None:
+    """2026-12-08 brief-page feedback, item 3: when the player's own
+    group is linked by a `Follow`/`Escort` order to a lead group, the
+    Flight line counts the whole flight and that lead group leaves the
+    Allied operations table entirely (data, not just the page filter --
+    it is our own flight, not an ally's).
+
+    **Measured against the real CSAR mission (this pass): no such
+    structural link exists there** -- group `220`'s own route carries
+    only an `EngageTargets` task, and `218`'s route carries none naming
+    `220` either; the "220, wingman to 218" relationship in that
+    mission's own `mission_summary` comes from the model reading the
+    author's free-text briefing, not a `Follow`/`Escort` task. So this
+    test exercises the mechanism against a synthetic fixture, the same
+    posture `test_follow_linked_group_folds_into_one_friendly_flight`
+    already uses for the predecessor Follow-fold case -- see this
+    pass's `implementation.md` for the full finding."""
+    lead = Group(
+        group_id=218,
+        name="218",
+        category="helicopter",
+        hidden=False,
+        hidden_on_planner=False,
+        hidden_on_mfd=False,
+        late_activation=False,
+        route=Route(points=(_route_point(700.0, 700.0, 400.0, 50.0),)),
+        units=(
+            Unit(
+                unit_id=218,
+                name="218",
+                type="Mi-24P",
+                x=700.0,
+                y=700.0,
+                skill="Average",
+                raw={},
+                callsign=218,
+            ),
+        ),
+        raw={},
+        task="CAS",
+    )
+
+    raw = _with_extra_red_groups(_rescue_angels_mission(), lead)
+    # Ownship's own route carries a `Follow` task naming the lead
+    # group's id -- the own-flight-direction case `filter.relevance.
+    # named_in_order` already tests, reused here.
+    ownship = next(g for g in raw.coalitions[0].countries[0].groups if g.name == "800")
+    import dataclasses
+
+    followed_wp0 = dataclasses.replace(
+        ownship.route.points[0],
+        raw={
+            "task": {
+                "params": {"tasks": {1: {"id": "Follow", "params": {"groupId": 218}}}}
+            }
+        },
+    )
+    new_ownship = dataclasses.replace(
+        ownship, route=Route(points=(followed_wp0, *ownship.route.points[1:]))
+    )
+    country = raw.coalitions[0].countries[0]
+    groups = tuple(g if g.name != "800" else new_ownship for g in country.groups)
+    raw = dataclasses.replace(
+        raw,
+        coalitions=(
+            dataclasses.replace(
+                raw.coalitions[0],
+                countries=(dataclasses.replace(country, groups=groups),),
+            ),
+        ),
+    )
+
+    facts = _build_facts(raw)
+
+    assert facts.flight == "Mi-8MT x2"
+    assert 218 not in {f.group_id for f in facts.friendly_flights}
+    assert "218" not in {f.callsign for f in facts.friendly_flights}
 
 
 def test_attack_task_names_a_static_target_but_not_a_mobile_one() -> None:

@@ -30,7 +30,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from filter.relevance import is_point_relevant_to_route, is_relevant_flight
+from filter.relevance import (
+    is_point_relevant_to_route,
+    is_relevant_flight,
+    named_in_order,
+)
 from miz.tree import Coalition, Group, RawMission, RoutePoint, Unit, find_group_by_id
 from world_enrich.schema import (
     EnrichedGroup,
@@ -243,6 +247,12 @@ class BriefingFacts:
     side: str | None
     flight: str | None
     task: str | None
+    #: The pilot brief page's title (2026-12-08 brief-page feedback, item
+    #: 1): the mission's own `sortie` field (dictionary-resolved,
+    #: `RawMission.briefing.sortie`), or `raw.theatre` when `sortie` is
+    #: absent/empty -- **never** the mission's storage key hash, which
+    #: has no relation to the mission's own content at all.
+    mission_name: str | None
     weather: Weather | None
     departure_field_name: str | None
     bullseye_name: str | None
@@ -285,11 +295,8 @@ def build_briefing_facts(
     always" -- root `CLAUDE.md`)."""
     weather = _build_weather(raw.weather)
     side = own_side
-    flight = (
-        f"{ownship_unit_type} x{len(ownship_group.group.units)}"
-        if ownship_group is not None and ownship_unit_type is not None
-        else None
-    )
+    mission_name = _mission_name(raw)
+    own_group_id = ownship_group.group.group_id if ownship_group is not None else None
     task = ownship_group.group.task if ownship_group is not None else None
     departure_field_name = _departure_field_name(ownship_group)
     bullseye_name = _bullseye_name(raw, own_side, world_client)
@@ -299,8 +306,13 @@ def build_briefing_facts(
     own_route = _build_waypoints(
         ownship_group.route if ownship_group is not None else None
     )
-    friendly_flights = _build_friendly_flights(
-        raw, enriched, own_side, ownship_group, own_route, world_client
+    friendly_flights, own_wingman_units = _build_friendly_flights(
+        raw, enriched, own_side, own_group_id, own_route, world_client
+    )
+    flight = (
+        f"{ownship_unit_type} x{len(ownship_group.group.units) + own_wingman_units}"
+        if ownship_group is not None and ownship_unit_type is not None
+        else None
     )
     friendly_ground = _build_friendly_ground(enriched, own_side, own_route)
     own_callsign = _own_callsign(ownship_group)
@@ -311,6 +323,7 @@ def build_briefing_facts(
         side=side,
         flight=flight,
         task=task,
+        mission_name=mission_name,
         weather=weather,
         departure_field_name=departure_field_name,
         bullseye_name=bullseye_name,
@@ -443,6 +456,19 @@ def _bullseye_name(
         position=world_client.get_describe_position(x, y), name_matches=()
     )
     return _place_name(world_ref)
+
+
+def _mission_name(raw: RawMission) -> str | None:
+    """The page's title (2026-12-08 brief-page feedback, item 1): the
+    mission's own `sortie` field, already DictKey-resolved
+    (`RawMission.briefing.sortie`), or `raw.theatre` when `sortie` is
+    absent or empty -- never the mission's storage key hash, which this
+    function has no access to and which carries no relation to the
+    mission's own content."""
+    sortie = raw.briefing.sortie
+    if isinstance(sortie, str) and sortie:
+        return sortie
+    return raw.theatre or None
 
 
 def _coalition_for_side(raw: RawMission, side: str) -> Coalition | None:
@@ -735,27 +761,43 @@ def _build_friendly_flights(
     raw: RawMission,
     enriched: EnrichedMission,
     own_side: str | None,
-    ownship_group: EnrichedGroup | None,
+    own_group_id: int | None,
     own_route: tuple[FriendlyWaypoint, ...],
     world_client: WorldModelClient,
-) -> tuple[FriendlyFlight, ...]:
+) -> tuple[tuple[FriendlyFlight, ...], int]:
+    """Returns `(flights, own_wingman_units)` -- `own_wingman_units` is
+    the unit count of every own-side flight directly linked to
+    *ownship's own group* by a `Follow`/`Escort` order, either direction
+    (`filter.relevance.named_in_order`, 2026-12-08 brief-page feedback,
+    item 3: "the Flight line counts the whole flight ... and that lead
+    group leaves the Allied operations table"). Such a flight is not an
+    ally -- it is folded into the Flight line by the caller and never
+    appears in `flights` or in the ordinary Follow-fold clustering below
+    (which is for two *other* own-side groups folding into each other,
+    e.g. the predecessor plan's 21+252 worked example)."""
     if own_side is None:
-        return ()
-    own_group_id = ownship_group.group.group_id if ownship_group is not None else None
+        return (), 0
 
     members: list[tuple[Group, tuple[FriendlyWaypoint, ...]]] = []
+    own_wingman_units = 0
     for coalition in enriched.coalitions:
         if coalition.side != own_side:
             continue
         for country in coalition.countries:
             for group in country.groups:
-                if ownship_group is not None and group.group is ownship_group.group:
+                if own_group_id is not None and group.group.group_id == own_group_id:
                     continue
                 if not group.group.units:
                     continue
                 if group.group.category not in _FLIGHT_CATEGORIES:
                     continue
-                members.append((group.group, _build_waypoints(group.route)))
+                waypoints = _build_waypoints(group.route)
+                if own_group_id is not None and named_in_order(
+                    waypoints, own_route, own_group_id, group.group.group_id
+                ):
+                    own_wingman_units += len(group.group.units)
+                    continue
+                members.append((group.group, waypoints))
 
     roots = _follow_leads(members)
     by_id: dict[int, tuple[Group, tuple[FriendlyWaypoint, ...]]] = {
@@ -796,7 +838,7 @@ def _build_friendly_flights(
                 target_place_name=_target_place_name(raw, world_client, lead_waypoints),
             )
         )
-    return tuple(flights)
+    return tuple(flights), own_wingman_units
 
 
 def _nearest_own_waypoint_index(

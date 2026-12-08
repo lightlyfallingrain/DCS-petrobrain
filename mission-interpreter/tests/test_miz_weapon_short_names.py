@@ -5,7 +5,11 @@ documented fallback behaviour -- no invented expected values."""
 
 from __future__ import annotations
 
-from miz.weapon_short_names import short_weapon_name
+from miz.weapon_short_names import (
+    loadout_display_items,
+    short_weapon_name,
+    total_round_count,
+)
 
 
 def test_unguided_rocket_pod_drops_pod_name_and_descriptor() -> None:
@@ -49,3 +53,48 @@ def test_unparseable_known_long_name_falls_back_verbatim() -> None:
     assert short_weapon_name("M261_MK151") == (
         "M261 - 19 x UnGd Rkts, 70 mm Hydra 70 M151 HE"
     )
+
+
+def test_total_round_count_halves_paired_atgm_pylons() -> None:
+    """2026-12-08 brief-page feedback, item 2, the real CSAR mission's
+    own loadout verbatim: 4 pylons of `{B919B0F4...}` ("2 x 9M114
+    Shturm") is 4 missiles total, not 8 -- a physical Mi-24P ATGM
+    hardpoint occupies two DCS pylon numbers."""
+    assert total_round_count("{B919B0F4-7C25-455E-9A02-CEA51DB895E3}", 4) == 4
+    assert total_round_count("{2x9M120_Ataka_V}", 4) == 4
+
+
+def test_total_round_count_does_not_halve_rocket_pods() -> None:
+    """Rockets are one launcher per pylon: 2 pylons of a 20-round pod is
+    40 rounds, matching the real CSAR mission's own `{6A4B9E69...}`
+    ("20 x S-8KOM") on pylons 3, 4."""
+    assert total_round_count("{6A4B9E69-64FE-439a-9163-3A87FB6A4D81}", 2) == 40
+
+
+def test_total_round_count_none_for_a_store_with_no_leading_count() -> None:
+    """A fixed gun (`"Kord 12.7mm HMG"`) has no "N x" count at all --
+    nothing to total."""
+    assert total_round_count("KORD_12_7", 2) is None
+
+
+def test_total_round_count_zero_pylons_is_none_not_zero() -> None:
+    assert total_round_count("B_8V20A_OFP2", 0) is None
+
+
+def test_loadout_display_items_prints_the_total_not_the_bare_launcher_count() -> None:
+    """The one shared formatter both the console brief and the LAN page
+    use -- pylon numbers unchanged, only the leading count corrected."""
+    pylons = [
+        "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}",
+        "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}",
+        "{6A4B9E69-64FE-439a-9163-3A87FB6A4D81}",
+        "{6A4B9E69-64FE-439a-9163-3A87FB6A4D81}",
+        "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}",
+        "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}",
+    ]
+    stations = [1, 2, 3, 4, 5, 6]
+
+    assert loadout_display_items(pylons, stations) == [
+        "4 x 9M114 Shturm (pylons 1, 2, 5, 6)",
+        "40 x S-8KOM (pylons 3, 4)",
+    ]

@@ -12,10 +12,13 @@ def _tagged(value: object) -> dict[str, object]:
     return {"value": value, "epistemic_status": "FACT", "basis": ["test"]}
 
 
-def test_allied_flights_and_friendly_ground_filtered_to_relevant_only() -> None:
+def test_allied_operations_and_friendly_ground_filtered_to_relevant_only() -> None:
     """Plan Invariants/alignment Finding 2: every known own-side flight/
     ground group stays in `understanding.json`; the page is the one
-    place that drops the non-relevant ones."""
+    place that drops the non-relevant ones. 2026-12-08 brief-page
+    feedback: renamed "Allied flights" -> "Allied operations" (now an
+    object with `flights`/`notes`); the ground group's own editor name
+    ("PAN") is dropped from the page (item 5)."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -28,6 +31,7 @@ def test_allied_flights_and_friendly_ground_filtered_to_relevant_only() -> None:
                         "mission_label": "Transport",
                         "target_place_name": None,
                         "relevant": True,
+                        "group_id": 21,
                     },
                     {
                         "callsign": "77",
@@ -36,6 +40,7 @@ def test_allied_flights_and_friendly_ground_filtered_to_relevant_only() -> None:
                         "mission_label": "CAP",
                         "target_place_name": None,
                         "relevant": False,
+                        "group_id": 77,
                     },
                 ],
                 "friendly_ground": [
@@ -60,23 +65,91 @@ def test_allied_flights_and_friendly_ground_filtered_to_relevant_only() -> None:
 
     page = build_pilot_brief_json(understanding)
 
-    assert page["allied_flights"] == [
-        {
-            "callsign": "21, 252",
-            "type": "Mi-8MTV2",
-            "count": 2,
-            "mission_label": "Transport",
-            "target_place_name": None,
-        }
-    ]
+    assert page["allied_operations"] == {
+        "flights": [
+            {
+                "callsign": "21, 252",
+                "type": "Mi-8MTV2",
+                "count": 2,
+                "mission_label": "Transport",
+                "target_place_name": None,
+            }
+        ],
+        "notes": [],
+    }
     assert page["friendly_ground"] == [
         {
-            "name": "PAN",
             "unit_type": "BTR-82A",
             "nearest_waypoint_index": 1,
             "mgrs": "37S BV 314 505",
         }
     ]
+
+
+def test_friendly_ground_sorted_by_waypoint_number() -> None:
+    """2026-12-08 brief-page feedback, item 5: "sort by wp number (or
+    other location param) so that it follows the route progression" --
+    a group with no resolved waypoint sorts last."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "friendly_ground": [
+                    {
+                        "name": "BRONIA",
+                        "unit_type": "T-72B",
+                        "nearest_waypoint_index": 2,
+                        "mgrs": "37T GH 24944 22121",
+                        "relevant": True,
+                    },
+                    {
+                        "name": "B2",
+                        "unit_type": "ATZ-10",
+                        "nearest_waypoint_index": 3,
+                        "mgrs": "37T GH 26392 21414",
+                        "relevant": True,
+                    },
+                    {
+                        "name": "B1",
+                        "unit_type": "Strela-10M3",
+                        "nearest_waypoint_index": 2,
+                        "mgrs": "37T GH 26042 21295",
+                        "relevant": True,
+                    },
+                    {
+                        "name": "OFFROUTE",
+                        "unit_type": "ZSU-23-4",
+                        "nearest_waypoint_index": None,
+                        "mgrs": None,
+                        "relevant": True,
+                    },
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert [g["unit_type"] for g in page["friendly_ground"]] == [
+        "Strela-10M3",
+        "T-72B",
+        "ATZ-10",
+        "ZSU-23-4",
+    ]
+
+
+def test_mission_name_comes_from_briefing_facts() -> None:
+    """2026-12-08 brief-page feedback, item 1: the page's title is the
+    mission's own name, never the storage key hash -- `schema.
+    briefing_facts._mission_name` already resolves the fallback, this
+    page just passes the value through."""
+    understanding = {
+        "briefing_facts": _tagged({"side": "red", "mission_name": "Counteraction"}),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["mission_name"] == "Counteraction"
 
 
 def test_threat_line_built_from_type_prior_falls_back_to_narrative() -> None:
@@ -145,9 +218,46 @@ def test_loadout_uses_short_weapon_names() -> None:
     }
 
 
-def test_comms_and_ndbs_come_from_narrative() -> None:
+def test_loadout_totals_atgm_pylon_pairs_and_rocket_pods() -> None:
+    """2026-12-08 brief-page feedback, item 2, the real CSAR mission's
+    own loadout verbatim: `{B919B0F4...}` ("2 x 9M114 Shturm") on
+    pylons 1, 2, 5, 6 is 4 missiles total (paired per physical
+    hardpoint), not 8; `{6A4B9E69...}` ("20 x S-8KOM") on pylons 3, 4 is
+    40 rounds (one launcher per pylon). Pylon numbers are unchanged."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "loadout": {
+                    "fuel_kg": 1700.0,
+                    "pylons": [
+                        "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}",
+                        "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}",
+                        "{6A4B9E69-64FE-439a-9163-3A87FB6A4D81}",
+                        "{6A4B9E69-64FE-439a-9163-3A87FB6A4D81}",
+                        "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}",
+                        "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}",
+                    ],
+                    "stations": [1, 2, 3, 4, 5, 6],
+                },
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["loadout"]["items"] == [
+        "4 x 9M114 Shturm (pylons 1, 2, 5, 6)",
+        "40 x S-8KOM (pylons 3, 4)",
+    ]
+
+
+def test_comms_and_navaids_come_from_narrative() -> None:
     """With no `radio_presets` on `briefing_facts`, `comms` items carry
-    no resolved channel -- nothing to resolve against."""
+    no resolved channel -- nothing to resolve against. 2026-12-08
+    brief-page feedback, item 8: "ndbs" renamed to "navaids" on the
+    page's own JSON (the stored field name, `BriefingNarrative.ndbs`,
+    is unchanged)."""
     understanding = {
         "briefing_facts": _tagged({"side": "red"}),
         "narrative": _tagged(
@@ -167,7 +277,7 @@ def test_comms_and_ndbs_come_from_narrative() -> None:
     assert page["comms"] == [
         {"text": "Volga, 119.700 MHz, zone control", "radio_channels": []}
     ]
-    assert page["ndbs"] == ["Al Hanadi, 414 kHz"]
+    assert page["navaids"] == ["Al Hanadi, 414 kHz"]
 
 
 def test_comms_channel_resolved_from_ownship_radio_presets() -> None:
@@ -277,8 +387,227 @@ def test_nav_table_carries_mgrs_as_last_field() -> None:
 def test_missing_briefing_facts_degrades_to_empty_sections_not_an_exception() -> None:
     page = build_pilot_brief_json({})
 
-    assert page["allied_flights"] == []
+    assert page["allied_operations"] == {"flights": [], "notes": []}
     assert page["friendly_ground"] == []
     assert page["nav_table"] == []
     assert page["loadout"] is None
     assert page["images"] == []
+    assert page["mission_name"] is None
+    assert page["flight"]["note"] is None
+    assert page["radio_presets"] == {}
+
+
+def test_radio_presets_reshaped_to_cockpit_name_and_zero_based_channel() -> None:
+    """2026-12-08 brief-page feedback, item 9: keyed by cockpit radio
+    name, channel numbered from 0 (the file's own channel 1 -> cockpit
+    ch0) -- the same shift the console brief and the comms channel
+    resolution already use."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {
+                    "1": {"channels": {1: 127.5, 2: 119.7}},
+                    "2": {"channels": {1: 31.5}},
+                },
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["radio_presets"] == {
+        "R-863": [
+            {"channel": "0", "frequency_mhz": 127.5},
+            {"channel": "1", "frequency_mhz": 119.7},
+        ],
+        "R-828": [{"channel": "0", "frequency_mhz": 31.5}],
+    }
+
+
+def test_comms_text_named_contact_matched_by_callsign_brings_role_into_table() -> None:
+    """2026-12-08 brief-page feedback, item 7's amendment: a text-named
+    contact line with no frequency, matched to a table row by its own
+    "callsign <n>" mention, moves its "what they do" phrase onto that
+    row rather than staying as a line under the table."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "friendly_flights": [
+                    {
+                        "callsign": "803",
+                        "aircraft_type": "Su-25",
+                        "count": 2,
+                        "mission_label": "CAS",
+                        "target_place_name": None,
+                        "relevant": True,
+                        "group_id": 52,
+                    },
+                ],
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    (
+                        "Pair of Su-25 CAS (callsign 803) - coordinate/be aware "
+                        "of friendly CAS."
+                    )
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["allied_operations"] == {
+        "flights": [
+            {
+                "callsign": "803",
+                "type": "Su-25",
+                "count": 2,
+                "mission_label": "coordinate/be aware of friendly CAS",
+                "target_place_name": None,
+            }
+        ],
+        "notes": [],
+    }
+    assert page["comms"] == []
+
+
+def test_comms_text_named_contact_matched_by_type_and_count_when_callsign_disagrees() -> (
+    None
+):
+    """The real CSAR mission's own discrepancy: the text's "callsign
+    255" matches no table row (the DCS editor's own callsign for that
+    pair is "111") -- falls back to the unique type+count match among
+    unmatched rows, per the amendment's own words ("the text's callsign
+    can differ from the editor's ... fall back to an unambiguous
+    type+count match")."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "friendly_flights": [
+                    {
+                        "callsign": "111",
+                        "aircraft_type": "Mi-24P",
+                        "count": 2,
+                        "mission_label": "Nothing",
+                        "target_place_name": None,
+                        "relevant": True,
+                        "group_id": 144,
+                    },
+                    {
+                        "callsign": "218",
+                        "aircraft_type": "Mi-24P",
+                        "count": 1,
+                        "mission_label": "CAS",
+                        "target_place_name": None,
+                        "relevant": True,
+                        "group_id": 55,
+                    },
+                ],
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": ["First pair of Mi-24P (callsign 255) - prior-strike pair."],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    by_callsign = {f["callsign"]: f for f in page["allied_operations"]["flights"]}
+    assert by_callsign["111"]["mission_label"] == "prior-strike pair"
+    # The count-1 row shares the type but not the count hint ("pair" ==
+    # 2) -- left unmatched, its own editor task label unchanged.
+    assert by_callsign["218"]["mission_label"] == "CAS"
+    assert page["allied_operations"]["notes"] == []
+
+
+def test_comms_text_named_contact_with_no_match_stays_as_a_note() -> None:
+    """A contact the text names that matches no table row at all (no
+    callsign token, no type/count the table carries) stays as a line
+    under the Allied operations table -- amendment, 2026-12-08: "lines
+    without one move to Allied operations as lines under the table"."""
+    understanding = {
+        "briefing_facts": _tagged({"side": "red", "friendly_flights": []}),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": ["Airborne command - 'Zarya-1' - airborne command contact."],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["allied_operations"] == {
+        "flights": [],
+        "notes": ["Airborne command - 'Zarya-1' - airborne command contact."],
+    }
+
+
+def test_own_flight_comms_line_dropped_when_it_says_nothing_more() -> None:
+    """Amendment, 2026-12-08: the own-flight self-description belongs
+    with the Flight line, not the table -- dropped entirely here since
+    it says nothing beyond "own flight"."""
+    understanding = {
+        "briefing_facts": _tagged({"side": "red", "own_callsign": "220"}),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": ["Second pair of Mi-24P (lead 218, player 220) - own flight."],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["flight"]["note"] is None
+    assert page["allied_operations"] == {"flights": [], "notes": []}
+    assert page["comms"] == []
+
+
+def test_own_flight_comms_line_attaches_extra_role_to_flight_line() -> None:
+    """When the own-flight line says more than "own flight", that extra
+    text becomes the Flight line's own `note` rather than being lost."""
+    understanding = {
+        "briefing_facts": _tagged({"side": "red", "own_callsign": "220"}),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    (
+                        "Second pair of Mi-24P (lead 218, player 220) - own "
+                        "flight, second in strike sequence."
+                    )
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["flight"]["note"] == "own flight, second in strike sequence"
