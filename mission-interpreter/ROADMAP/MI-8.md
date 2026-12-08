@@ -48,7 +48,7 @@
   **Follow-up, 2026-12-08 — brief-page fixes from the first real flight test.** The user's `#needs-
   flight` flight above surfaced nine concrete issues, captured verbatim in
   `docs/acceptance/2026-12-08-brief-page-feedback.md` before any fix was attempted (capture-then-
-  explore). Branch `feature/mi-brief-page-fixes`, `plans/mi-brief-page-fixes/implementation.md`.
+  explore). Branch `feature/mi-brief-page-fixes`, **merged to main b581250c (2026-12-08)**, `plans/mi-brief-page-fixes/implementation.md`.
   Mission name from `.miz` `sortie` (never the storage hash); ATGM/rocket loadout totals corrected
   (pylon-pair halving for Shturm/Ataka, derived from the generated name's own `"- ATGM,"` marker,
   not a CLSID hand list); own-flight Follow/Escort fold built (does not fire on this mission's own
