@@ -51,13 +51,14 @@ def test_emit_compact_writes_parseable_round_tripping_json(tmp_path: Path) -> No
     assert parsed["route"] == []
 
 
-def test_player_questions_are_off_by_default() -> None:
-    """MI-B7 (user, 2026-12-08): questions stay off until a consumer reads
-    the answers -- pins both the switch and `interpret`'s default to it."""
+def test_no_questions_flag_turns_questions_off() -> None:
+    """MI-B7 (user, 2026-12-08: "command line arg to disable questions"):
+    questions are asked by default; `--no-questions` switches them off."""
     import inspect
 
     from player_intent import main as mi_main
 
-    assert mi_main.ASK_PLAYER_QUESTIONS is False
     default = inspect.signature(mi_main.interpret).parameters["ask_questions"].default
-    assert default is mi_main.ASK_PLAYER_QUESTIONS
+    assert default is True
+    assert mi_main._parse_args(["x.miz"]).no_questions is False
+    assert mi_main._parse_args(["x.miz", "--no-questions"]).no_questions is True

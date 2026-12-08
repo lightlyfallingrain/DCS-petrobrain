@@ -117,8 +117,12 @@ class RunManager:
         ollama_model: str,
         ollama_url: str = DEFAULT_OLLAMA_URL,
         console_output: TextIO | None = None,
+        ask_questions: bool = True,
     ) -> None:
         self._store = store
+        # `--no-questions` (MI-B7, user 2026-12-08): skip the player
+        # questions -- nothing downstream consumes the answers yet.
+        self._ask_questions = ask_questions
         # The questions console's own stream (`sys.stdout` unless a test
         # passes one) -- also where mission starts and reused readings are
         # announced, so the person at this terminal sees every reading
@@ -282,6 +286,7 @@ class RunManager:
                 ollama_model=self._ollama_model,
                 console=console,
                 ollama_url=self._ollama_url,
+                ask_questions=self._ask_questions,
                 stop_event=record.stop_event,
                 on_question_count=_on_question_count,
             )

@@ -99,14 +99,6 @@ DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 #: inkling-2-mini replaced qwen3:14b on 2026-12-04 (user: "MI is better off on inkling").
 DEFAULT_OLLAMA_MODEL = "inkling-2-mini:latest"
 
-#: Player questions are switched off until something consumes the answers
-#: (user, 2026-12-08: *"Temporarily disable the questions until a consumer
-#: is built."*). Today nothing downstream reads them: body-layer takes only
-#: route/phases/theatre, and the brief page reads the pre-answer narrative.
-#: The console, detection and legend join stay intact; flip this back (and
-#: build the consumer) per `mission-interpreter/ROADMAP/MI-B7.md`.
-ASK_PLAYER_QUESTIONS = False
-
 
 logger = logging.getLogger(__name__)
 
@@ -132,15 +124,16 @@ def interpret(
     ollama_url: str = DEFAULT_OLLAMA_URL,
     stop_event: threading.Event | None = None,
     on_question_count: Callable[[int], None] | None = None,
-    ask_questions: bool = ASK_PLAYER_QUESTIONS,
+    ask_questions: bool = True,
 ) -> MissionUnderstanding:
     """MI-1 through MI-5 over one `.miz`, end to end -- parse, filter
     author-only knowledge, enrich against world-model, build the
     mechanical `MissionUnderstanding`, synthesize the briefing narrative,
     then run `console` over whatever questions remain (including the
     legend question, Stage 6), and join the territory legend answers in.
-    **Questions are off by default** (`ASK_PLAYER_QUESTIONS`, MI-B7):
-    with `ask_questions=False` the console is never run, no answer is
+    **`ask_questions=False`** (the `--no-questions` flag on this CLI and on
+    the MI service, MI-B7 -- nothing consumes the answers yet): the console
+    is never run, no answer is
     recorded, territory keeps `legend=None`, and `on_question_count(0)`
     is still called once.
     `stop_event`/`on_question_count` (the MI service's own seams, Stage 2)
@@ -291,6 +284,7 @@ def main(argv: list[str] | None = None) -> None:
         ollama_model=args.ollama_model,
         ollama_url=args.ollama_url,
         console=console,
+        ask_questions=not args.no_questions,
     )
 
     json.dump(dataclasses.asdict(understanding), sys.stdout, indent=2)
@@ -336,6 +330,12 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         default=None,
         help="If given, also compile the runtime-facing "
         "RuntimeMissionUnderstanding and write it as JSON to this path.",
+    )
+    parser.add_argument(
+        "--no-questions",
+        action="store_true",
+        help="Do not ask the player questions (MI-B7: nothing consumes the "
+        "answers yet).",
     )
     return parser.parse_args(argv)
 

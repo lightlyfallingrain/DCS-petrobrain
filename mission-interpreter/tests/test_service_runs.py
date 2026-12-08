@@ -14,6 +14,8 @@ import io
 import json
 from pathlib import Path
 
+import pytest
+
 from runtime.route_read import RouteRead
 from service.runs import RunManager
 from service.store import ReadingStore
@@ -75,3 +77,33 @@ def test_request_full_queues_a_fresh_run_for_a_stale_reading(
     # service would serve this near-empty stale reading forever.
     state = manager.request_full(_VALID_KEY)
     assert state == "queued"
+
+
+def test_run_forwards_no_questions_to_interpret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MI-B7: the service's `--no-questions` reaches `interpret` as
+    `ask_questions=False`; the default stays `True`."""
+    from service import runs
+
+    seen: list[object] = []
+
+    def _fake_interpret(*_args: object, **kwargs: object) -> object:
+        seen.append(kwargs.get("ask_questions"))
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr(runs, "interpret", _fake_interpret)
+    store = ReadingStore(tmp_path)
+    for ask in (True, False):
+        manager = RunManager(
+            store,
+            world_model_url="http://127.0.0.1:1",
+            ollama_model="unused",
+            ollama_url="http://127.0.0.1:1",
+            console_output=io.StringIO(),
+            ask_questions=ask,
+        )
+        manager._records[_VALID_KEY] = runs._RunRecord(key=_VALID_KEY)
+        manager._run_one(_VALID_KEY)
+        assert manager._records[_VALID_KEY].state == "failed"
+    assert seen == [True, False]

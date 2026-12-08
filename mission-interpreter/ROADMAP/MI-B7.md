@@ -1,6 +1,6 @@
-# MI-B7 — player questions are switched off until something consumes the answers
+# MI-B7 — player questions can be switched off (`--no-questions`) until something consumes the answers
 
-- [ ] **MI-B7 — turn the MI player questions back on once a consumer reads the answers.**
+- [ ] **MI-B7 — give the MI player questions a consumer; until then `--no-questions` skips them.**
   #status/open · filed 2026-12-08
 
   User, 2026-12-08: *"Temporarily disable the questions until a consumer is built."* Asked after
@@ -16,11 +16,13 @@
 
   The questions cost the pilot time and change nothing.
 
-  Switched off by `player_intent.main.ASK_PLAYER_QUESTIONS = False` (`interpret(...,
-  ask_questions=...)`). The detection, console and legend join are intact, and the territory keeps
-  `legend=None`.
+  Switched off on demand, not by default (user, same day: *"Better solution: command line arg to
+  disable questions."*): `--no-questions` on the MI service (`python -m service`, so also
+  `run-scripts/run-mission-interpreter.sh --no-questions`) and on the `player_intent.main` CLI,
+  reaching `interpret(..., ask_questions=False)`. Detection, console and legend join are intact;
+  without answers territory keeps `legend=None`.
 
-  **Re-enable when** one of these is built, and turn on only the questions it needs:
+  **Done when** one of these is built, and turn on only the questions it needs:
   - Petrovich uses the territory legend (which side holds which ground — the likeliest consumer);
   - the brief page honours a rejected or confirmed summary;
   - something reads the ownship answer.
