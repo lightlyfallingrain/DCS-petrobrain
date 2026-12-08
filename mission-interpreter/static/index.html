@@ -142,9 +142,12 @@ function renderList(items, emptyText) {
 }
 
 function renderComms(items, emptyText) {
-  // Each item is {text, radio_channels}: radio_channels is always
-  // resolved by code from the mission file, never the model's own
-  // prose claim about which channel it is ("file over prose").
+  // Each item is {text, radio_channels}. radio_channels is the
+  // resolved-from-the-file radio/channel, appended here as a tag only
+  // when `text` doesn't already carry it inline -- a cleanly-split line
+  // embeds "<radio> <channel>" into its own text and reports no
+  // separate radio_channels (`schema.pilot_brief_page._split_comms_line`);
+  // an unsplittable line still gets the tag appended here, as before.
   if (!items || !items.length) { return emptyNote(emptyText); }
   var node = el("div", { class: "mono" });
   items.forEach(function (item) {
@@ -190,16 +193,26 @@ function renderAlliedOperations(operations, ground) {
     wrap.appendChild(el("p", { class: "note line", text: note }));
   });
   if (ground && ground.length) {
+    // Table, not a line-per-group list -- 2026-12-08 brief-comms
+    // feedback, item 3 ("good content by format in table: | <what> |
+    // where | <mgrs> |"); sort (route progression) is already done by
+    // `schema.pilot_brief_page._friendly_ground`.
     wrap.appendChild(el("h3", { class: "subhead", text: "Friendly ground:" }));
-    var groundList = el("div", { class: "mono" });
+    var groundTable = el("table");
+    groundTable.appendChild(el("tr", {}, [
+      el("th", { text: "What" }),
+      el("th", { text: "Where" }),
+      el("th", { text: "MGRS" }),
+    ]));
     ground.forEach(function (g) {
       var wp = g.nearest_waypoint_index != null ? "WP" + g.nearest_waypoint_index : "route";
-      var mgrs = g.mgrs || "position unknown";
-      groundList.appendChild(el("div", { text:
-        (g.unit_type || "unit") + " group beside " + wp + ", " + mgrs
-      }));
+      groundTable.appendChild(el("tr", {}, [
+        el("td", { text: (g.unit_type || "unit") + " group" }),
+        el("td", { text: "beside " + wp }),
+        el("td", { text: g.mgrs || "position unknown" }),
+      ]));
     });
-    wrap.appendChild(groundList);
+    wrap.appendChild(groundTable);
   }
   return wrap;
 }

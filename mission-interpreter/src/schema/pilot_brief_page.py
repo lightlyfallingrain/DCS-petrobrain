@@ -41,14 +41,29 @@ from miz.radio_presets import (
 from miz.weapon_short_names import loadout_display_items
 from schema.threat_line import build_threat_line
 
-#: Decimal-only -- a radio frequency is always written with a decimal
-#: point in this project's data (`"119.700"`), while a bare channel
-#: number the model's prose may also mention (`"channel 9"`) is not, so
-#: this intentionally never matches a channel number as if it were a
-#: frequency (required fix, `plans/mi-brief-prose/plan.md`'s
-#: review-stages4-6.md: "channel numbers on the page come from code, not
-#: the model").
-_FREQUENCY_RE = re.compile(r"\d+\.\d+")
+#: A frequency is a number immediately followed by "MHz" -- with or
+#: without a decimal part (2026-12-08 brief-comms feedback: a
+#: whole-number frequency written as "124 MHz" was never read, only
+#: "124.550" matched, because this used to require a decimal point).
+#: The `(?=...MHz\b)` lookahead is what still keeps a bare channel
+#: number ("channel 9") or a callsign/waypoint token ("38th", "WP2")
+#: from ever matching as if it were a frequency -- those are never
+#: followed by "MHz", so the lookahead alone is the guard, not the
+#: presence of a decimal point.
+_FREQUENCY_RE = re.compile(r"\b\d+(?:\.\d+)?(?=\s?MHz\b)", re.IGNORECASE)
+
+#: The model's own band word, dropped from a cleanly-split comms line
+#: once a radio is shown in its place (2026-12-08 brief-comms feedback,
+#: item 2: "Drop the model's band word (VHF/UHF/FM/AM) when a radio is
+#: shown").
+_BAND_WORDS: frozenset[str] = frozenset({"VHF", "UHF", "FM", "AM"})
+
+#: The frequency segment of a cleanly-split comms line (`_split_comms_line`'s
+#: own `" - "`-delimited second segment) -- anchored full-match, not a
+#: search, so a segment carrying extra text beyond "<number> MHz" (the
+#: older mission's own "127.5 MHz, R-863 radio, ch 0") is rejected and
+#: falls back to `_comms_item_fallback` rather than being parsed wrong.
+_COMMS_FREQ_SEGMENT_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*MHz\s*$", re.IGNORECASE)
 
 #: The model's own "<radio name> radio, ch <n>" wording, written right
 #: beside a frequency the model was given (review follow-up, 2026-12-08:
@@ -159,13 +174,73 @@ def _string_list(raw: Any) -> list[str]:
 def _comms_item(
     line: str, presets: Mapping[str, Any] | None, unit_type: str | None
 ) -> dict[str, Any]:
-    """One `narrative.comms` line (already verbatim-number checked by
-    `synth.synthesize` -- see that module's docstring), plus
-    `radio_channels`: the cockpit radio name(s)/channel(s) the mission
-    file itself gives for any frequency named in the line. The channel
-    number is always code's, never the model's own prose claim about it
-    ("file over prose" -- explore notes, 2026-12-07; required fix,
-    `plans/mi-brief-prose/plan.md`'s review-stages4-6.md).
+    """One `narrative.comms` line, formatted for the page. Tries the
+    clean "<name> - <radio> <channel(s)> - <what for> (<frequency>)"
+    rebuild first (`_split_comms_line`, 2026-12-08 brief-comms feedback,
+    item 2 -- "the R-863/828 channel is more important than frequency");
+    a line that cannot be split that way falls back to
+    `_comms_item_fallback` so the text is never lost."""
+    split = _split_comms_line(line, presets, unit_type)
+    if split is not None:
+        return split
+    return _comms_item_fallback(line, presets, unit_type)
+
+
+def _split_comms_line(
+    line: str, presets: Mapping[str, Any] | None, unit_type: str | None
+) -> dict[str, Any] | None:
+    """Rebuilds `line` as "<name> - <radio> <channel(s)> - <what for>
+    (<frequency>)" (or, with no preset match, "<name> - <what for>
+    (<frequency>)") when it cleanly splits into exactly those parts on
+    `" - "` -- `None` otherwise, so the caller can fall back rather than
+    guess. Code facts (the radio/channel) win over the model's own band
+    word, which is dropped once a radio is shown (`_BAND_WORDS`)."""
+    segments = line.split(" - ")
+    if len(segments) < 3:
+        return None
+    name = segments[0].strip()
+    freq_match = _COMMS_FREQ_SEGMENT_RE.match(segments[1])
+    if not name or freq_match is None:
+        return None
+    freq_text = freq_match.group(1)
+    remaining = segments[2:]
+    if remaining[0].strip().upper() in _BAND_WORDS:
+        remaining = remaining[1:]
+    purpose = " - ".join(remaining).strip().rstrip(".").strip()
+    if not purpose:
+        return None
+
+    grouped: dict[str, list[str]] = {}
+    for radio_name, channel in channels_for_frequency(
+        presets, unit_type, float(freq_text)
+    ):
+        grouped.setdefault(radio_name, []).append(channel)
+
+    if grouped:
+        radio_part = ", ".join(
+            f"{radio_name} " + ", ".join(f"ch{channel}" for channel in channels)
+            for radio_name, channels in grouped.items()
+        )
+        text = f"{name} - {radio_part} - {purpose} ({freq_text} MHz)"
+    else:
+        text = f"{name} - {purpose} ({freq_text} MHz)"
+    # Radio/channel is embedded in `text` itself here, unlike
+    # `_comms_item_fallback`'s own separate tag -- nothing left for the
+    # client to add alongside it.
+    return {"text": text, "radio_channels": []}
+
+
+def _comms_item_fallback(
+    line: str, presets: Mapping[str, Any] | None, unit_type: str | None
+) -> dict[str, Any]:
+    """One `narrative.comms` line that `_split_comms_line` could not
+    cleanly rebuild (already verbatim-number checked by `synth.
+    synthesize` -- see that module's docstring), plus `radio_channels`:
+    the cockpit radio name(s)/channel(s) the mission file itself gives
+    for any frequency named in the line. The channel number is always
+    code's, never the model's own prose claim about it ("file over
+    prose" -- explore notes, 2026-12-07; required fix, `plans/
+    mi-brief-prose/plan.md`'s review-stages4-6.md).
 
     When a channel is resolved, the model's own "<radio> radio, ch <n>"
     wording for that same fact is stripped from `text` (review
