@@ -63,3 +63,12 @@ the map; whether tools survive reload. The user:
 
 C6's screen-px floor on the handle size is removed; the circles are sized in chart px and scale
 with the ruler.
+
+## Touchpad (2026-12-09)
+
+> *"two finger scroll gesture (mac touchpad) must pan the map, not zoom"*
+
+Reading: on a Mac touchpad, a two-finger scroll pans the chart in both axes; a pinch still zooms
+(the browser reports a pinch as a wheel event with `ctrlKey` set). A mouse wheel keeps zooming.
+Telling a touchpad scroll from a mouse wheel is a browser heuristic, not a flag the browser
+gives, so a misread is possible on some mice; to check live.
