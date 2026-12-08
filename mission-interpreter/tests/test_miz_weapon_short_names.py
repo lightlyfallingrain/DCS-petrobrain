@@ -188,6 +188,18 @@ def test_loadout_display_items_mi24_clean_wingtip_has_no_rack_number() -> None:
     ]
 
 
+def test_loadout_display_items_mi24_wingtip_only_non_atgm_has_no_suffix() -> None:
+    """A non-ATGM store carried **only** on wingtip hardpoints (1 and/or
+    6) maps to an empty rack-number set -- review-round4.md's required
+    fix: print the item with no pylon/station suffix at all, not a
+    dangling '(pylons )'."""
+    assert loadout_display_items(["<CLEAN>"], [1], "Mi-24P") == ["<CLEAN>"]
+    assert loadout_display_items(["<CLEAN>"], [6], "Mi-24P") == ["<CLEAN>"]
+    assert loadout_display_items(["<CLEAN>", "<CLEAN>"], [1, 6], "Mi-24P") == [
+        "<CLEAN>"
+    ]
+
+
 def test_loadout_display_items_non_mi24_keeps_editor_pylon_numbers() -> None:
     """2026-12-08 brief-route-loadout feedback's own example: the Ka-50
     is never renumbered, Mi-24 numbering or not -- "12 x 9M127 Vikhr

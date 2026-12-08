@@ -78,6 +78,17 @@ _COMMS_SEGMENT_SEP_RE = re.compile(" [-–] ")
 #: parsed wrong.
 _COMMS_FREQ_SEGMENT_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*MHz\s*$", re.IGNORECASE)
 
+#: A "call sign <X>"-shaped segment -- folded into `name`, never taken
+#: as the purpose, whatever the candidate count (review-round4.md's
+#: required fix: the real CSAR reading's own "Middle Zone Controller
+#: (up to 75 km from airbase) - call sign Volga - 119.700 MHz" has only
+#: one candidate between name and frequency, and the "sole candidate is
+#: the purpose" rule used to take it verbatim, putting a callsign in
+#: the "What for" column). Classified by content, same as everything
+#: else `_split_comms_line` sorts, so this applies before candidate
+#: count is even considered.
+_COMMS_CALLSIGN_SEGMENT_RE = re.compile(r"^call\s*sign\s+\S", re.IGNORECASE)
+
 #: A purpose segment's own leading "for " -- always stripped, since the
 #: Comms table's own column is "What for" (main loop, 2026-12-09, after
 #: the Springfield replay showed "for ground contact" beside "Rayak control
@@ -263,13 +274,19 @@ def _split_comms_line(
     "call sign" segment between name and frequency). The first segment
     is always the name; among the rest, the one that fully matches
     `_COMMS_FREQ_SEGMENT_RE` is the frequency, a bare band word is
-    dropped, and whatever is left are "purpose candidates". With one
+    dropped, and whatever is left are "purpose candidates" -- except a
+    `_COMMS_CALLSIGN_SEGMENT_RE`-shaped candidate, which is never a
+    purpose candidate at all and always folds into the name, whatever
+    the remaining candidate count (the CSAR reading's own sole-
+    candidate "call sign Volga" line). Of what remains: with one
     candidate, it is the purpose, used verbatim. With more than one, the
     candidate starting "for " is the purpose (`_COMMS_PURPOSE_FOR_RE`
     strips that prefix -- the "What for" column already says "for");
     every other candidate is folded into the name, in parentheses, in
     the order it appeared (the Rayak line's own "call sign Almakfir").
-    No frequency, or no purpose candidate at all, returns `None`."""
+    If nothing remains once callsign segments are folded out, `purpose`
+    is empty (acceptable when the only candidate was a callsign). No
+    frequency, or no candidate segment at all, returns `None`."""
     segments = [segment.strip() for segment in _COMMS_SEGMENT_SEP_RE.split(line)]
     if len(segments) < 3:
         return None
@@ -292,11 +309,20 @@ def _split_comms_line(
         return None
 
     extra_name_parts: list[str] = []
-    if len(candidates) == 1:
-        purpose_text = candidates[0]
+    purpose_candidates: list[str] = []
+    for candidate in candidates:
+        if _COMMS_CALLSIGN_SEGMENT_RE.match(candidate):
+            extra_name_parts.append(candidate)
+        else:
+            purpose_candidates.append(candidate)
+
+    if not purpose_candidates:
+        purpose_text = ""
+    elif len(purpose_candidates) == 1:
+        purpose_text = purpose_candidates[0]
     else:
         chosen: str | None = None
-        for candidate in candidates:
+        for candidate in purpose_candidates:
             for_match = _COMMS_PURPOSE_FOR_RE.match(candidate)
             if chosen is None and for_match is not None:
                 chosen = candidate[for_match.end() :]
@@ -309,7 +335,7 @@ def _split_comms_line(
 
     purpose = _COMMS_PURPOSE_FOR_RE.sub("", purpose_text.strip())
     purpose = purpose.rstrip(".").strip()
-    if not purpose:
+    if not purpose and not extra_name_parts:
         return None
     if extra_name_parts:
         name = name + " (" + ", ".join(extra_name_parts) + ")"

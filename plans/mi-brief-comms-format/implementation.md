@@ -582,3 +582,95 @@ does carry. A mission read freshly with this round's code would carry
    leaving a reader of the replay output to wonder why three of four
    rows show `mgrs: None` when the mission obviously has terrain data
    for them.
+
+### Round 4 follow-up (2026-12-09): review-round4.md's two required fixes
+
+**(1) Wingtip-only non-ATGM store (`weapon_short_names.py`).**
+`_mi24_numbering` can legitimately return an empty rack-number list
+(every editor hardpoint carrying the item is a wingtip, 1 or 6, neither
+of which is in `_MI24_EDITOR_TO_RACK`) -- `loadout_display_items` didn't
+guard that case and printed `"<item> (pylons )"`. Fixed by checking
+`places_numbers` for emptiness before building the `"(label places)"`
+suffix, falling back to the no-suffix path already used for an
+unmapped pylon (`stations[index] is None`). Also rewrote the docstring
+sentence that stated the now-false assumption ("presumed never to
+occupy a wingtip") -- triggered by editing the code right next to it,
+per this role's standing comment-pruning habit, not a separate sweep.
+Added `test_loadout_display_items_mi24_wingtip_only_non_atgm_has_no_suffix`
+(stations `[1]`, `[6]`, and `[1, 6]`, all `<CLEAN>`) -- the exact case
+the review named plus its sibling wingtip.
+
+**(2) Sole-candidate "call sign" segment (`pilot_brief_page.py`
+`_split_comms_line`).** The old rule took the sole candidate between
+name and frequency as the purpose unconditionally, so a line with only
+one candidate and that candidate shaped `"call sign <X>"` (the real
+CSAR reading's "Middle Zone Controller ... - call sign Volga - 119.700
+MHz") put a callsign in the "What for" column. Fixed by classifying a
+new `_COMMS_CALLSIGN_SEGMENT_RE`-shaped candidate as a name-fold
+**before** candidate count is considered at all, consistent with this
+round's own "classify by content, not position" principle -- it is now
+pulled out of `candidates` into `extra_name_parts` first, and the
+existing sole-candidate / multi-candidate "for " logic runs only on
+what's left. When nothing is left (the Volga line: its only candidate
+*was* the callsign), `purpose` is empty rather than the function
+returning `None` and falling back -- the review's own "an empty purpose
+is acceptable when the only candidate was a call sign." Guarded the
+`None`-return so it still fires when candidates remain but none yields
+a usable purpose (unchanged from before). Added
+`test_comms_sole_candidate_call_sign_folds_into_name_not_purpose` (the
+Volga line, through `build_pilot_brief_json`) and re-replayed both
+`test_comms_splits_a_line_with_an_extra_segment_before_the_frequency`
+(Rayak-Control, still passing) and the real CSAR/Springfield readings
+below to confirm neither regressed.
+
+**Optional item done**: `test_no_questions_flag_actually_skips_console_run`
+in `test_player_intent_main.py` exercises `interpret()`'s real
+`ask_questions=False` branch -- not a fake `interpret`, not a signature
+check -- over the committed synthetic `.miz` fixture, with only the two
+network seams (`WorldModelClient`, `OllamaClient`) replaced by minimal
+local fakes; every other stage runs for real. `PlayerIntentConsole.run`
+is monkeypatched on the class (it's a frozen dataclass, so an
+instance-level patch would raise `FrozenInstanceError`) to raise if
+called, so the test is not a tautology -- verified by temporarily
+flipping `if ask_questions:` to `if True:` in `main.py`, confirming the
+test fails for exactly that reason (`console.run must not be called
+when ask_questions=False`), then restoring the file and checking its
+sha256 against the pre-edit value.
+
+**Full replay, both stored readings, through `build_pilot_brief_json`
+directly (read-only, `python3 -I`, no server)** -- CSAR's Volga line is
+now fixed, its other two comms lines (fallback-path, unrelated to this
+fix) unchanged, and Springfield's Rayak-Control line unaffected:
+
+```
+=== CSAR ===
+{'name': 'ATC Khmeimim Air Base - call sign Baikal - 118.500 MHz (name not given? frequency only; radio/channel numbers excluded) [R-863 ch10]', 'radio_channel': '', 'purpose': '', 'frequency': ''}
+{'name': 'Middle Zone Controller (up to 75 km from airbase) (call sign Volga)', 'radio_channel': 'R-863 ch0, ch9', 'purpose': '', 'frequency': '119.700 MHz'}
+{'name': 'Wingman - 119.700 MHz [R-863 ch0, R-863 ch9]', 'radio_channel': '', 'purpose': '', 'frequency': ''}
+
+=== Springfield ===
+{'name': 'Hajar-Ground', 'radio_channel': 'R-863 ch9', 'purpose': 'ground contact', 'frequency': '122.350 MHz'}
+{'name': 'Hajar-Control', 'radio_channel': 'R-863 ch8', 'purpose': 'control contact', 'frequency': '122.400 MHz'}
+{'name': 'Beirut Control', 'radio_channel': 'R-863 ch7', 'purpose': 'Beirut control contact', 'frequency': '118.900 MHz'}
+{'name': 'Rayak-Control (call sign Almakfir)', 'radio_channel': 'R-863 ch6', 'purpose': 'Rayak control contact', 'frequency': '124.500 MHz'}
+{'name': 'Rayak-Ground', 'radio_channel': 'R-863 ch5', 'purpose': 'Rayak ground contact', 'frequency': '124.550 MHz'}
+```
+
+CSAR's first and third comms lines still fall back (unsplittable --
+"ATC Khmeimim..." carries an inline model aside the splitter correctly
+declines to guess at, "Wingman..." names no purpose candidate at all);
+both are pre-existing, unrelated to either required fix.
+
+**Checks, run from inside `mission-interpreter/` using the main
+checkout's `.venv` (none exists in this worktree):**
+- `ruff format --check src tests`: 1 file needed reformatting
+  (`test_miz_weapon_short_names.py`, the new wingtip-only test's long
+  assert line) -- reformatted with `ruff format`, then clean.
+- `ruff check src tests`: pass.
+- `mypy src` (strict): pass, 48 source files, no issues.
+- `pytest tests -q`: 379 passed, 5 skipped (376 passed, 5 skipped before
+  this round's three new tests).
+- `.claude/scripts/fast-tests.sh mission-interpreter`: could not run in
+  this worktree (no `mission-interpreter/.venv` here, by the worktree
+  setup itself) -- ran the full suite above instead, which is a
+  superset.

@@ -14,9 +14,15 @@ rather than by shelling out to `main()`.
 
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
+from typing import Any
 
+import pytest
+from fixtures.synthetic_mission import write_synthetic_miz
+
+from player_intent.console import PlayerIntentConsole
 from player_intent.main import write_compact
 from schema.tags import Tagged
 from schema.understanding import SCHEMA_VERSION, MissionUnderstanding, Ownship
@@ -62,3 +68,96 @@ def test_no_questions_flag_turns_questions_off() -> None:
     assert default is True
     assert mi_main._parse_args(["x.miz"]).no_questions is False
     assert mi_main._parse_args(["x.miz", "--no-questions"]).no_questions is True
+
+
+class _FakeWorldModelClient:
+    """Minimal double for `interpret()`'s own world-model calls (route/
+    place lookups during enrichment and briefing-facts building) --
+    same shape as `test_enrich.py`'s `FakeWorldModelClient`/
+    `test_schema_briefing_facts.py`'s `_FakeWorldModelClient`, just
+    local to this one test rather than imported, since `interpret()`
+    constructs its own client from a module-level name
+    (`player_intent.main.WorldModelClient`) that this test replaces."""
+
+    def get_describe_position(self, x: float, z: float) -> dict[str, Any]:
+        return {"x": x, "z": z, "nearest_settlement": None}
+
+    def get_find_place_by_name(
+        self, text: str, kinds: list[str] | None = None
+    ) -> list[dict[str, Any]]:
+        return []
+
+
+class _FakeOllamaClient:
+    """Minimal double for `interpret()`'s own synthesis call -- same
+    canned happy response shape as `test_synth_synthesize.py`'s
+    `_HAPPY_RESPONSE`/`_FakeOllamaClient`, local to this test for the
+    same reason as `_FakeWorldModelClient` above."""
+
+    def chat_json(
+        self, messages: list[dict[str, str]], json_schema: dict[str, Any]
+    ) -> dict[str, Any]:
+        return {
+            "narrative": {
+                "value": {
+                    "mission_summary": "Test mission.",
+                    "threat": "",
+                    "support": [],
+                    "friendly_operations": [],
+                },
+                "epistemic_status": "INFERENCE",
+                "basis": "briefing text",
+                "confidence": "medium",
+            },
+        }
+
+
+def test_no_questions_flag_actually_skips_console_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The review-round4.md optional item: `test_no_questions_flag_turns_
+    questions_off` above only checks the signature default and CLI arg
+    parsing; `test_run_forwards_no_questions_to_interpret`
+    (`test_service_runs.py`) only checks that `RunManager` forwards the
+    kwarg, via a fake `interpret` that raises before reaching the real
+    branch. Neither proves `interpret()`'s own `if ask_questions: ...
+    else: on_question_count(0)` branch actually skips `console.run` and
+    actually calls `on_question_count(0)`.
+
+    Exercised against the real `interpret()` over the committed
+    synthetic `.miz` fixture, with only the two network seams
+    (`WorldModelClient`, `OllamaClient` -- both module-level names
+    `player_intent.main` constructs itself) replaced by minimal fakes;
+    every other pipeline stage (`read_miz`, the filter/enrich/build/
+    synthesize/territory calls) runs for real. `PlayerIntentConsole.run`
+    is patched to raise, so a regression that calls it anyway fails loud
+    rather than passing by accident."""
+    from player_intent import main as mi_main
+
+    miz_path = write_synthetic_miz(tmp_path / "synthetic.miz")
+
+    monkeypatch.setattr(
+        mi_main, "WorldModelClient", lambda **_kwargs: _FakeWorldModelClient()
+    )
+    monkeypatch.setattr(mi_main, "OllamaClient", lambda **_kwargs: _FakeOllamaClient())
+
+    def _run_must_not_be_called(
+        self: PlayerIntentConsole, *_args: object, **_kwargs: object
+    ) -> MissionUnderstanding:
+        raise AssertionError("console.run must not be called when ask_questions=False")
+
+    monkeypatch.setattr(PlayerIntentConsole, "run", _run_must_not_be_called)
+
+    question_counts: list[int] = []
+    console = PlayerIntentConsole(input_=io.StringIO(), output=io.StringIO())
+
+    mi_main.interpret(
+        miz_path,
+        world_model_url="unused",
+        ollama_model="unused",
+        console=console,
+        ask_questions=False,
+        on_question_count=question_counts.append,
+    )
+
+    assert question_counts == [0]

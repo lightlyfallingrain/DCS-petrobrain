@@ -207,8 +207,10 @@ def loadout_display_items(
     prints `pylons <...>` with each editor hardpoint mapped through
     `_MI24_EDITOR_TO_RACK` to its rack number -- a wingtip hardpoint (1
     or 6) has no rack number at all, so it is dropped from that mapped
-    set, which happens only for a non-ATGM store presumed never to
-    occupy a wingtip on this airframe.
+    set; if every editor hardpoint carrying the item is a wingtip, the
+    mapped set is empty and the item prints with no pylon/station
+    suffix at all, same as an unmapped-pylon (`stations[index] is
+    None`) item.
 
     The one shared formatter for both the console brief
     (`service.briefing_text._loadout_lines`) and the LAN page
@@ -239,9 +241,12 @@ def loadout_display_items(
             singular, places_numbers = (
                 _mi24_numbering(numbers, clsid) if mi24 else ("pylon", sorted(numbers))
             )
-            label = singular if len(places_numbers) == 1 else f"{singular}s"
-            places = ", ".join(str(n) for n in places_numbers)
-            items.append(f"{display_name} ({label} {places})")
+            if places_numbers:
+                label = singular if len(places_numbers) == 1 else f"{singular}s"
+                places = ", ".join(str(n) for n in places_numbers)
+                items.append(f"{display_name} ({label} {places})")
+            else:
+                items.append(display_name)
         else:
             items.append(display_name)
     return items

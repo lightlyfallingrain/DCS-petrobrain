@@ -732,6 +732,51 @@ def test_comms_splits_a_line_with_an_extra_segment_before_the_frequency() -> Non
     ]
 
 
+def test_comms_sole_candidate_call_sign_folds_into_name_not_purpose() -> None:
+    """review-round4.md's required fix, the real CSAR reading's own
+    line: with only **one** candidate segment between name and
+    frequency, the old "sole candidate is the purpose, used verbatim"
+    rule took a "call sign <X>" segment as the purpose -- the "What
+    for" column showed a callsign. A callsign-shaped segment is never a
+    purpose, however many candidates there are; folded into the name
+    instead, leaving purpose empty (acceptable when the only candidate
+    was a callsign)."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {"1": {"channels": {10: 119.7}}},
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    (
+                        "Middle Zone Controller (up to 75 km from airbase) - "
+                        "call sign Volga - 119.700 MHz R-863 CHANNEL 9"
+                    )
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"] == [
+        {
+            "name": "Middle Zone Controller (up to 75 km from airbase) (call sign Volga)",
+            "radio_channel": "R-863 ch9",
+            "purpose": "",
+            "frequency": "119.700 MHz",
+        }
+    ]
+
+
 def test_comms_fallback_strips_model_channel_wording_leaving_one_channel() -> None:
     """2026-12-08 late follow-up: "the fallback also states the radio
     channel twice (the model's wording plus the code's bracket)" -- the
