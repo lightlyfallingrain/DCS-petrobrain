@@ -89,46 +89,24 @@ _SHORT_NAME_OVERRIDES: dict[str, str] = {
 #: total in (`total_round_count`/`loadout_display_items` below).
 _LEADING_COUNT_RE = re.compile(r"^(?P<count>\d+)\s*x\s+")
 
-#: A Shturm/Ataka ATGM pod name -- `"- ATGM,"` verbatim in the generated
-#: long name (`miz.weapon_names.WEAPON_NAMES`).
-_ATGM_MARKER_RE = re.compile(r"-\s*ATGM\b")
-
-#: The two missile families this pylon-pairing rule is scoped to (user,
-#: 2026-12-08, `docs/acceptance/2026-12-08-brief-page-feedback.md`:
-#: "that's actually 4 ATGM missiles, they come in pairs (both Shturm and
-#: Ataka)"). Every other ATGM/AGM/AAM pod in `WEAPON_NAMES` (Vikhr,
-#: HOT-3, TOW, Hellfire) belongs to a different aircraft and is not
-#: known to share the Mi-24P's pylon layout, so it is left untouched by
-#: `_is_paired_atgm` -- scoped by name, not a CLSID hand list, per the
-#: task's own "derive from data, not a per-CLSID hand list" instruction.
-_PAIRED_ATGM_FAMILIES: tuple[str, ...] = ("shturm", "ataka")
-
-
-def _is_paired_atgm(long_name: str) -> bool:
-    """`True` for a Shturm/Ataka ATGM pod's long name -- see the module-
-    level comment above for why only these two families."""
-    if not _ATGM_MARKER_RE.search(long_name):
-        return False
-    lowered = long_name.lower()
-    return any(family in lowered for family in _PAIRED_ATGM_FAMILIES)
-
-
 def total_round_count(clsid: str, pylon_count: int) -> int | None:
     """The total missiles/rounds across every pylon carrying `clsid`,
     given how many pylons carry it -- `None` when the short display name
     carries no leading "N x" count at all (a fixed gun, e.g. `KORD_12_7`,
     one per pylon, nothing to total).
 
-    **Shturm/Ataka (`_is_paired_atgm`) are halved first**: a physical
-    Mi-24P ATGM hardpoint occupies two DCS pylon numbers (user, 2026-12-
-    08 -- the real CSAR mission's own loadout: `{B919B0F4...}`, "2 x
-    9M114 Shturm", on pylons 1, 2, 5, 6 is 4 missiles total, not 8 --
-    `2 x (4 // 2) == 4`), so `pylon_count` is first halved to the number
-    of physical hardpoints. **Every other counted store** (rockets,
-    dispensers, bombs, a non-ATGM missile pod) is one launcher per pylon,
-    so its own "N x" count is simply multiplied by `pylon_count`
-    (confirmed: `{6A4B9E69...}`, "20 x S-8KOM", on pylons 3, 4 is
-    `20 * 2 == 40` rounds)."""
+    **Uniform rule, no per-family special case** (user, 2026-12-08,
+    `docs/acceptance/2026-12-08-brief-route-loadout-feedback.md`: "take
+    the amount of missiles/rockets/rounds per module and multiply it by
+    how many modules are carried" -- corrected the same day from an
+    earlier halving rule once the user explained the Mi-24P's own wing
+    layout: each DCS pylon number is one physical hardpoint, so a pylon
+    carrying an ATGM pair is one launcher, not half of one). Every
+    counted store -- ATGM pod, rocket pod, dispenser, bomb -- is simply
+    its own "N x" count multiplied by `pylon_count` (confirmed:
+    `{B919B0F4...}`, "2 x 9M114 Shturm", on pylons 1, 2, 5, 6 is
+    `2 * 4 == 8` missiles; `{6A4B9E69...}`, "20 x S-8KOM", on pylons 3, 4
+    is `20 * 2 == 40` rounds)."""
     if pylon_count <= 0:
         return None
     name = short_weapon_name(clsid)
@@ -136,19 +114,7 @@ def total_round_count(clsid: str, pylon_count: int) -> int | None:
     if match is None:
         return None
     per_launcher = int(match["count"])
-    # Halving assumes the Mi-24P's own two-pylon-per-hardpoint ATGM rack
-    # (review, 2026-12-08) -- a multi-round Ataka/Shturm rack mounted as
-    # one launcher per pylon on a *different* airframe (e.g. a Tiger's
-    # `{CHAP_8x9M120_Ataka_V}`) would be wrongly halved. Safe today only
-    # because `loadout`'s one call site (`schema.briefing_facts.
-    # _build_loadout`) is reachable exclusively from ownship's own
-    # loadout, and this project's ownship is always a Mi-24P.
-    hardpoints = (
-        pylon_count // 2 if _is_paired_atgm(weapon_name(clsid)) else pylon_count
-    )
-    if hardpoints <= 0:
-        return None
-    return per_launcher * hardpoints
+    return per_launcher * pylon_count
 
 
 def loadout_display_items(
