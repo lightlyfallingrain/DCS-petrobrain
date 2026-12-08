@@ -78,16 +78,13 @@ _COMMS_SEGMENT_SEP_RE = re.compile(" [-–] ")
 #: parsed wrong.
 _COMMS_FREQ_SEGMENT_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*MHz\s*$", re.IGNORECASE)
 
-#: A purpose segment's own leading "for " -- stripped only when there
-#: was more than one candidate segment and this one was picked out from
-#: among them *because* it started with "for " (2026-12-08 late
-#: follow-up: "Rayak-Control - call sign Almakfir - 124.500 MHz - for
-#: Rayak control contact (R-863 Channel 6)." -> purpose "Rayak control
-#: contact", not "for Rayak control contact"). When there is only one
-#: candidate segment, it is used verbatim regardless of how it starts
-#: (e.g. "for convoy support" keeps its own "for" -- the real mission's
-#: own single-candidate lines read oddly without it under the "What
-#: for" column, but that was never in question here, so left as-is).
+#: A purpose segment's own leading "for " -- always stripped, since the
+#: Comms table's own column is "What for" (main loop, 2026-12-09, after
+#: the Springfield replay showed "for ground contact" beside "Rayak control
+#: contact" in one table). With several candidate segments, the one that
+#: starts with "for " is the purpose (2026-12-08 late follow-up: "Rayak-
+#: Control - call sign Almakfir - 124.500 MHz - for Rayak control contact
+#: (R-863 Channel 6)." -> purpose "Rayak control contact").
 _COMMS_PURPOSE_FOR_RE = re.compile(r"^for\s+", re.IGNORECASE)
 
 #: The model's own radio/channel wording, written right beside a
@@ -310,7 +307,8 @@ def _split_comms_line(
         # purpose rather than guessing further.
         purpose_text = chosen if chosen is not None else extra_name_parts.pop()
 
-    purpose = purpose_text.strip().rstrip(".").strip()
+    purpose = _COMMS_PURPOSE_FOR_RE.sub("", purpose_text.strip())
+    purpose = purpose.rstrip(".").strip()
     if not purpose:
         return None
     if extra_name_parts:
@@ -638,9 +636,12 @@ def _nav_table(raw: Any) -> list[dict[str, Any]]:
             "place_name": leg.get("from_place_name"),
             "true_bearing_deg": leg.get("true_bearing_deg"),
             "distance_m": leg.get("distance_m"),
-            "mgrs": leg.get("from_mgrs"),
+            # A reading stored before `from_mgrs` existed: the previous
+            # leg's own `to_mgrs` is this same waypoint.
+            "mgrs": leg.get("from_mgrs")
+            or (legs[i - 1].get("to_mgrs") if i > 0 else None),
         }
-        for leg in legs
+        for i, leg in enumerate(legs)
     ]
     last_leg = legs[-1]
     rows.append(

@@ -579,7 +579,7 @@ def test_comms_line_builder_rebuilds_name_radio_channel_purpose_frequency() -> N
         {
             "name": "Special Forces Group Commander, Tiger Forces (Almakfir)",
             "radio_channel": "R-828 ch3",
-            "purpose": "for convoy support",
+            "purpose": "convoy support",
             "frequency": "28 MHz",
         }
     ]
@@ -641,7 +641,7 @@ def test_comms_line_builder_drops_radio_segment_with_no_preset_match() -> None:
         {
             "name": "Abu ad-Duhur Ground (Sarukh)",
             "radio_channel": "",
-            "purpose": "for ground coordination",
+            "purpose": "ground coordination",
             "frequency": "124.550 MHz",
         }
     ]
