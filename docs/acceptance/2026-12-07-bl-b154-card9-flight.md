@@ -135,3 +135,10 @@ before rechecking:
 *if any of those checks fail, lower 20% more."*
 
 (Read as "20 % of collective travel".)
+
+**The user, on the two open points of the step-down (2026-12-08), verbatim:**
+
+- How far down, and if the rotor keeps falling: *"if it keeps falling even with lowered collective we have an
+  engine out -> out of scope."*
+- Giving the collective back: *"this must be gradual. Since the used value caused RPM drop, raise gradually to
+  find sustainable collective value."*
