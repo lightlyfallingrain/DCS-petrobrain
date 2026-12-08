@@ -30,8 +30,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from miz.tree import Coalition, Group, RawMission, Unit
-from world_enrich.schema import EnrichedGroup, EnrichedMission, WorldRef
+from filter.relevance import is_relevant_flight
+from miz.tree import Coalition, Group, RawMission, RoutePoint, Unit
+from world_enrich.schema import (
+    EnrichedGroup,
+    EnrichedMission,
+    EnrichedRoutePoint,
+    WorldRef,
+)
 from world_enrich.world_model_client import WorldModelClient
 
 #: The real, DCS-shipped `unit.skill` values that mark a player-controlled
@@ -119,11 +125,31 @@ class Loadout:
 
 
 @dataclass(frozen=True, slots=True)
+class WaypointTask:
+    """One task attached to a route point's own
+    `task.params.tasks[*]` entry (`RoutePoint.raw`, real shape confirmed
+    against the CSAR mission, `mission-interpreter/research/
+    2026-12-08-pilot-brief-real-bytes.md`) -- its `id` (e.g. `"Follow"`/
+    `"Orbit"`/`"AttackGroup"`) and, when present, the group id it names
+    (`params.groupId`). `WrappedAction` entries (editor-option toggles --
+    ROE, reaction-to-threat, and the like -- never a real order) are
+    never captured here, see `_parse_waypoint_tasks`. Read by
+    `filter.relevance` for the order/operating-in-area tests; a later
+    Follow-grouping stage reuses this same field rather than re-walking
+    the route (plan Stage 3's own note)."""
+
+    id: str
+    group_id: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class FriendlyWaypoint:
     """One `Route.points[]` entry on a friendly flight's route -- waypoint
     number (its index), the already-enriched place name, altitude, speed,
     ETA and action, i.e. `RoutePoint`'s own fields plus the enrichment
-    WP0 already gets."""
+    WP0 already gets. `x`/`y` (DCS's native planar coordinates) and
+    `tasks` (Stage 3 above) were added so `filter.relevance` can test
+    geometry/orders without a second pass over the raw route."""
 
     index: int
     place_name: str | None
@@ -131,6 +157,9 @@ class FriendlyWaypoint:
     speed_mps: float
     eta_s: float
     action: str
+    x: float
+    y: float
+    tasks: tuple[WaypointTask, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,7 +167,15 @@ class FriendlyFlight:
     """One other known own-side flight (U3) -- callsign, aircraft type,
     unit count, comms, and its route. **Carried, not rendered this pass**
     (U3: "prose for now... bring the data in for later use") --
-    `service/briefing_text.py` (Stage 7) has no code path reading this."""
+    `service/briefing_text.py` (Stage 7) has no code path reading this.
+
+    `relevant` (Stage 3, `filter.relevance.is_relevant_flight`) is
+    computed and stored for **every** known own-side flight -- the page
+    (Stage 6, not built yet) is the only place that filters on it (plan
+    Invariants: "Code owns facts; the page filters, the data doesn't").
+    `group_id` is the flight's own `Group.group_id` -- needed by
+    `filter.relevance`'s order test (naming this flight from ownship's
+    own route) and by a later Follow-grouping stage."""
 
     callsign: str | None
     aircraft_type: str
@@ -146,6 +183,8 @@ class FriendlyFlight:
     frequency_mhz: float | None
     modulation: int | None
     waypoints: tuple[FriendlyWaypoint, ...]
+    group_id: int
+    relevant: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -463,6 +502,63 @@ def _own_callsign(ownship_group: EnrichedGroup | None) -> str | None:
     return _callsign_display(unit.callsign)
 
 
+def _parse_waypoint_tasks(point: RoutePoint) -> tuple[WaypointTask, ...]:
+    """Reads `point.raw["task"]["params"]["tasks"]` (real shape
+    confirmed, `mission-interpreter/research/
+    2026-12-08-pilot-brief-real-bytes.md`) -- `WrappedAction` entries
+    (editor-option toggles, never a real order) are skipped. Mirrors
+    `miz/reader.py`'s own `_as_ordered_list` for the integer-keyed
+    `tasks` table, duplicated rather than imported since that helper is
+    private to `miz.reader` and this is the one other place needing it."""
+    task_node = point.raw.get("task")
+    if not isinstance(task_node, dict):
+        return ()
+    params = task_node.get("params")
+    tasks_node = params.get("tasks") if isinstance(params, dict) else None
+    if not isinstance(tasks_node, dict):
+        return ()
+    tasks: list[WaypointTask] = []
+    for key in sorted(tasks_node.keys()):
+        entry = tasks_node[key]
+        if not isinstance(entry, dict):
+            continue
+        task_id = entry.get("id")
+        if not isinstance(task_id, str) or task_id == "WrappedAction":
+            continue
+        entry_params = entry.get("params")
+        group_id_raw = (
+            entry_params.get("groupId") if isinstance(entry_params, dict) else None
+        )
+        group_id = (
+            group_id_raw
+            if isinstance(group_id_raw, int) and not isinstance(group_id_raw, bool)
+            else None
+        )
+        tasks.append(WaypointTask(id=task_id, group_id=group_id))
+    return tuple(tasks)
+
+
+def _build_waypoints(
+    route: tuple[EnrichedRoutePoint, ...] | None,
+) -> tuple[FriendlyWaypoint, ...]:
+    if not route:
+        return ()
+    return tuple(
+        FriendlyWaypoint(
+            index=index,
+            place_name=_place_name(point.world_ref),
+            altitude_m=point.point.alt,
+            speed_mps=point.point.speed,
+            eta_s=point.point.eta,
+            action=point.point.action,
+            x=point.point.x,
+            y=point.point.y,
+            tasks=_parse_waypoint_tasks(point.point),
+        )
+        for index, point in enumerate(route)
+    )
+
+
 def _build_friendly_flights(
     enriched: EnrichedMission,
     own_side: str | None,
@@ -470,6 +566,10 @@ def _build_friendly_flights(
 ) -> tuple[FriendlyFlight, ...]:
     if own_side is None:
         return ()
+    own_route = _build_waypoints(
+        ownship_group.route if ownship_group is not None else None
+    )
+    own_group_id = ownship_group.group.group_id if ownship_group is not None else None
     flights: list[FriendlyFlight] = []
     for coalition in enriched.coalitions:
         if coalition.side != own_side:
@@ -481,16 +581,14 @@ def _build_friendly_flights(
                 first_unit = group.group.units[0] if group.group.units else None
                 if first_unit is None:
                     continue
-                waypoints = tuple(
-                    FriendlyWaypoint(
-                        index=index,
-                        place_name=_place_name(point.world_ref),
-                        altitude_m=point.point.alt,
-                        speed_mps=point.point.speed,
-                        eta_s=point.point.eta,
-                        action=point.point.action,
+                waypoints = _build_waypoints(group.route)
+                flight_group_id = group.group.group_id
+                relevant = (
+                    is_relevant_flight(
+                        waypoints, own_route, None, own_group_id, flight_group_id
                     )
-                    for index, point in enumerate(group.route or ())
+                    if own_group_id is not None
+                    else False
                 )
                 flights.append(
                     FriendlyFlight(
@@ -500,6 +598,8 @@ def _build_friendly_flights(
                         frequency_mhz=group.group.frequency,
                         modulation=group.group.modulation,
                         waypoints=waypoints,
+                        group_id=flight_group_id,
+                        relevant=relevant,
                     )
                 )
     return tuple(flights)

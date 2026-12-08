@@ -518,6 +518,86 @@ def test_ownship_group_excluded_from_friendly_flights() -> None:
     assert "800" not in {f.callsign for f in facts.friendly_flights}
 
 
+def test_friendly_flights_carry_group_id() -> None:
+    """`plans/mi-brief-prose/plan.md` Stage 3: `group_id` is the flight's
+    own `Group.group_id`, needed by `filter.relevance`'s order test and
+    a later Follow-grouping stage."""
+    facts = _build_facts(_rescue_angels_mission())
+
+    by_callsign = {f.callsign: f for f in facts.friendly_flights}
+    assert by_callsign["241"].group_id == 2
+    assert by_callsign["242"].group_id == 3
+
+
+def test_friendly_flights_with_no_route_are_never_relevant() -> None:
+    """Every other-side flight in this fixture has `route=Route(points=
+    ())` -- `filter.relevance.is_relevant_flight`'s own single-waypoint
+    guard means none of them can be relevant, regardless of position."""
+    facts = _build_facts(_rescue_angels_mission())
+
+    assert all(not f.relevant for f in facts.friendly_flights)
+
+
+def test_friendly_flight_near_own_route_is_relevant() -> None:
+    """Stage 3's own wiring, end to end: a flight with a real waypoint
+    sitting on ownship's own route, at a low altitude, is relevant --
+    added on top of the base fixture rather than editing it."""
+    import dataclasses
+
+    raw = _rescue_angels_mission()
+    extra_flight = Group(
+        group_id=7,
+        name="Relevant Flight",
+        category="helicopter",
+        hidden=False,
+        hidden_on_planner=False,
+        hidden_on_mfd=False,
+        late_activation=False,
+        route=Route(
+            points=(
+                _route_point(0.0, 0.0, 500.0, 50.0),
+                # Sits exactly on ownship's own WP1 (see
+                # `_rescue_angels_mission`'s own route), at a low altitude.
+                _route_point(136185.90912865, 64335.566100338, 500.0, 50.0),
+            )
+        ),
+        units=(
+            Unit(
+                unit_id=8,
+                name="RelevantUnit",
+                type="Mi-8MT",
+                x=0.0,
+                y=0.0,
+                skill="Average",
+                raw={},
+                callsign=900,
+            ),
+        ),
+        raw={},
+        task="Transport",
+    )
+    country = raw.coalitions[0].countries[0]
+    raw = dataclasses.replace(
+        raw,
+        coalitions=(
+            dataclasses.replace(
+                raw.coalitions[0],
+                countries=(
+                    dataclasses.replace(
+                        country, groups=(*country.groups, extra_flight)
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    facts = _build_facts(raw)
+
+    by_callsign = {f.callsign: f for f in facts.friendly_flights}
+    assert by_callsign["900"].relevant is True
+    assert by_callsign["900"].group_id == 7
+
+
 def test_no_ownship_resolved_degrades_to_none_not_a_guess() -> None:
     """`own_side`/`ownship_group`/`ownship_unit_type` all `None` (the
     caller's own degrade path when `find_ownship` found 0/>=2 matches) --
