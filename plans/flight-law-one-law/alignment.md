@@ -1580,3 +1580,95 @@ attitude hand-backs," 2.3).
 - Should Part 1 get the one-line disclosure above before this ships, or is it acceptable that the pilot
   learns about the link-lost hand-back from the trace/status after the fact (as D11-1's own text already
   plans for)? Either answer is consistent with the rule as built; this only changes when the pilot finds out.
+
+## Plan check — 2026-12-08 (amendment 12a)
+
+Checked against `plans/flight-law-one-law/plan.md` at `d40b77e2`, section 1.22 (8)–(13), Diagram 13, the
+change-table rows (289–291), and the Decisions block "Amendment 12a answered 2026-12-08." The expectation
+checked is the user's own purpose, stated verbatim in that Decisions block: *"The goal here is to avoid the
+rotor RPM drop. Very steep terrain avoidance remains Players responsibility."* — plus OL12, OL14 and A1 from
+the 2026-12-04 goal check, since 12a touches exactly the mechanism A1 settled.
+
+**Verdict:** CONCERNS. The design is well-grounded in the card 9c/9d trace and does what the user asked for
+the case that was measured; two of its effects reach past that case without being named as touching an
+earlier decision.
+
+| expectation | stage | status |
+|---|---|---|
+| E1: the ground's slow-down floor moves from 100 to 135 km/h, both set-height and floor cases (U90/U91 answered a third time) | D9-6 via D12-9, 1.19(3) | met — grep across the whole plan finds every prior "100 km/h"/"140 km/h" occurrence in D9-6's role (Diagrams 11–13, test (bb), Co-moving Fields, limits table, "what you will notice") marked `*Superseded 2026-12-08*` in place, not just the Decisions note. This is the exact backpropagation gap amendment 9's own check found missing, and it is not repeated here |
+| E2: a speed floor lifts a commanded speed under 135 km/h toward 135 when the ground genuinely needs more than the routine climb, and returns when it stops (option A) | D12-10 | met — mirrors D9-6, ends on the same value, tested (by)/(bz)/(cc), pace is the existing 0.8 m/s² speed-up (U80) |
+| E3: a goal is not terrain — a commanded climb/height change at 100 km/h over flat ground is still flown at 100 km/h, no speed lift | D12-10's own bullet; test (cb) | met |
+| E4: neither protection of amendment 12 (pedal bound D12-1, stepped rotor rule D12-2–D12-6) is built | 1.22 (3), (4), marked "Parked 2026-12-08" | met |
+| E5: ground steeper than about 30–35 % at the 135 km/h bound is the player's (U93, U102) | Risks (13), bench `floor_135.py` | met — disclosed with numbers (30 % flank 43–44 m lowest; 35 % into the ground) |
+| E6 (A1, settled 2026-12-04): "the collective comes down when the rate of change exceeds what cyclic and pedals can compensate" — the rank-1 aircraft-controllability check that OL14 ranks before any protective or routine demand | D12-1, the pedal-exhaustion line that is A1's own build | **contradicted for the floor's protective need under 135 km/h** — D12-1 is parked, and D9-5 (the floor's need) is explicitly *not* bounded by `open`, so it can still drive the collective to its top under 135 km/h with no proactive pedal/yaw check; only the existing control-left line (pitch/roll, not yaw) catches it, reactively, after the nose has already gone — the same chain amendment 12's own trace (1) measured (45–57° off before control-left acted). Disclosed as Risk (13) item 1 and tested with a hand near the controls (card 10 row 2), but the deferral's target is "D12-1 … parked … for a later card" with no card number, and the one named stage (Stage 7, "the at-speed half of Stage 7's `left_yaw`," 1.22 end-of-(4) note) is titled "slow flight and hover" — nothing in the plan confirms Stage 7's `left_yaw` will actually cover the at-speed (100–135 km/h) case this risk lives in, as opposed to only the near-hover case it is being built for |
+| E7 (U95/U97, settled 2026-12-07): ground avoidance (the height plan's climb for ground, D10-1) "may use whatever climb the aircraft can deliver," full performance when needed, no performance top | D12-11, `open` gates D10-1's upper rate by speed | **narrowed, undisclosed as a revision** — at 100 km/h `open` is 0, so the height plan's climb for ground is capped at the routine 8 m/s regardless of how much the ground actually needs, directly where U95 said "no performance top." The cap is well-grounded (amendment 12a's own finding (1) shows the rank-1 lines U95 relied on — rotor RPM, engine RPM, control left — did not in fact bound the climb safely at 100 km/h, because D12-1 was never built) but no part of the plan says "this narrows U95/U97's answer below 135 km/h"; a reader checking only the Decisions block would still believe ground avoidance has no performance top at any speed |
+
+### Findings
+
+1. **D12-11 narrows an already-answered decision (U95/U97) without naming it as a narrowing.** Lens: world
+   truth / the pilot would see.
+   - Assumption: capping the height plan's ground-climb by speed is purely new behaviour, not a change to
+     something already settled.
+   - In the sim: below 135 km/h, ground that needs a 15 m/s climb now gets 8 m/s from the height plan (D10-1),
+     not "whatever the aircraft can deliver" — the opposite of what U95 said in as many words.
+   - The pilot would see: a climb for genuinely rising ground that stays gentle below 135 km/h, where the
+     amendment-10 plan told them it would be as hard as the aircraft allows.
+   - Grounded in: U95 (*"I'd allow whatever climb the aircraft can deliver"*), U97 (*"Terrain avoidance is
+     allowed to use full performance when needed"*), D12-11's text (which cites only "the user's root cause
+     taken literally," not U95/U97).
+   - Suggests: say so explicitly — one line stating that D12-11 re-scopes U95/U97 to apply at or above
+     135 km/h, grounded in the finding that the rank-1 lines alone did not bound the climb safely at 100 km/h.
+     The correction itself looks right; it is the silent scope change on a settled decision that is the
+     finding, the same shape the whole-plan check exists to catch.
+2. **D12-1's parking removes A1's own build from the one case A1 was written for, and its replacement is not
+   verified to reach there.** Lens: world truth.
+   - Assumption: the existing control-left line (pitch/roll) plus the speed changes of 12a are enough to keep
+     A1's promise under 135 km/h.
+   - In the sim: card 9c's own trace (used to justify parking D12-1) shows control-left did act, but only
+     after the nose was already 45–57° off and the pedal had sat on its stop for 13 s — exactly the "catches it
+     late" failure A1 was meant to prevent by moving on the pedal, not the stick.
+   - The pilot would see: the same late, deep correction on a ridge seen late at 100 km/h that card 10 row 2 is
+     flown with a hand on the controls specifically because of this.
+   - Grounded in: A1 (2026-12-04, *"the collective comes down when the rate of change exceeds what cyclic and
+     pedals can compensate"*), 1.22 (1)'s own measured chain, Risk (13) item 1.
+   - Suggests: this is user-accepted for now (U98 "neither," "proposal 1 and 2 accepted") and already flown
+     cautiously, so not a blocker — but the plan should name a card number or stage entry (not "a later card")
+     for D12-1, and Stage 7's roadmap entry should say in as many words whether its `left_yaw` cell covers the
+     at-speed case or only near-hover, before this risk is treated as closed rather than open.
+
+### Whole-plan check — 2026-12-08 (amendments 9, 10, 12a)
+
+| amendment | earlier decision/mechanism touched | meaning changed in flight? | finding |
+|---|---|---|---|
+| 9 (D9-6, ground line, the speed the ground allows) | none from before amendment 9 | no — 12a only moves D9-6's own bound (100→135 km/h), which amendment 9's own U90/U91 already anticipated being revisited | none |
+| 10 (D10-1..D10-3, performance blend; U95/U97) | U95/U97's "no performance top for ground need" | **yes** — D12-11 makes that "no top" conditional on flying at or above 135 km/h; below it, the ground-need climb is capped at the routine end regardless of what the ground asks | Finding 1 above |
+| 12a (D12-9/D12-10, the speed bounds) | D9-6 and D12-10 are each other's mirror; neither can push past 135 km/h | no — the plan itself proves this algebraically (one `max`, one `min`, both ending at the same value) and tests it (cc) | none |
+| 12a (D12-1 parked) | A1 (2026-12-04): collective comes down on pedal/cyclic exhaustion, the rank-1 check OL14 puts before any protective or routine demand | **yes** — under 135 km/h, A1's own mechanism is absent; the floor's need (D9-5, rank 2, uncapped by design) is the only thing that can still drive the collective to its top there, with nothing at rank 1 bounding it proactively | Finding 2 above |
+
+**Checking "ground avoidance" and "the floor's need" against their own names, per the BL-16 retro's step 3:**
+D9-5 (the floor's need) still takes only real terrain/height state as input, is capped at 5 m/s² and the
+collective's 0.4 /s, and amendment 12a does not add a routine goal to its input — it stays the protective
+mechanism its name says, not the Cause A shape. What amendment 12a changes is not the floor's own input but
+the *rank-1 bound that was supposed to sit above it* (D12-1, parked). The CLAUDE.md order — aircraft limits
+and controllability first, then protective need, then routine — is still the order built; the gap is that
+one of the rank-1 checks that order depends on (pedal exhaustion) is not there yet, a known and disclosed gap,
+not an inversion of the order.
+
+**Why this is CONCERNS, not MISALIGNED:** both findings describe a real, disclosed, user-accepted residual
+(card 10 row 2 is flown specifically to probe it, hand near the controls) rather than a hidden defect — the
+purpose stated in the Decisions block ("avoid the rotor RPM drop") is delivered for the measured case (a
+commanded full climb at 100 km/h, now capped by D12-11) and left open, on the user's own acceptance, for the
+unmeasured one (the floor's own protective need on a ridge seen late). What is missing is the plan saying so
+in the places that state U95/U97 and A1, not a wrong design choice.
+
+### Questions for the user
+
+- U95 and U97 said ground avoidance may use "whatever climb the aircraft can deliver" with no performance top.
+  Amendment 12a's D12-11 makes that true only at or above 135 km/h; below it, the height plan's climb for
+  ground is capped at the routine 8 m/s. Is that the behaviour you want for genuinely steep ground met at a
+  commanded 100 km/h (not just the measured vertical-climb case), or should the floor's own need (not the
+  routine ground-following climb) be the only place "no performance top" still applies?
+- D12-1 (the pedal-exhaustion line that was your own answer to A1) is parked "for a later card," and its named
+  home is Stage 7's `left_yaw`, which is scoped to slow flight and hover. Should Stage 7's entry say explicitly
+  whether that cell will also cover the at-speed case (100–135 km/h) that card 10 row 2 is testing cautiously,
+  or does the pedal line (D12-1) need its own stage/card number instead of riding on Stage 7?
