@@ -246,7 +246,7 @@ this pass. What changed, and where:
 | **With a height above ground set, the height plan flies sea-level height toward "ground line + set height"**, with the line's own rate read 1 s ahead (D9-4). Radar altitude enters as the ground under him. A barometric goal is bounded below by the line plus the floor | 1.19 (3); 1.2, 1.3; Diagram 11 | *"It only changes the goal the height S-curve is already following"* (section 3). Bench: reading the rate ahead is 91 m against 84 m lowest on the 30 m rise |
 | **The 10 % rule is one test on the ground line** (D9-3): level over a frozen ground height while the line stays within 10 % of the set height; hold and follow differ only in the goal | 1.19 (3); Co-moving Fields | the user, 2026-11-30: *"If terrain elevation change affects desired AGL by <=10%, ignore it"*. No frame switch is left, so today's bumpless shift is not needed |
 | **The floor's need looks ahead** (D9-5): the upward acceleration that puts him on the floor line over each point ahead when he gets there, beside the need from the present sink. Counted 0.6 s early for the collective's pace, and by the engine factor more with the engines spooled down | 1.19 (3); section 3; 1.15 (5) rows 5 and 6 | bench, a 60 m ridge at 250 km/h and "altitude 50": 4 m lowest with the law as built, 47 m with the need ahead. U69 and U70 stand: the same 0.4 /s, no special rule |
-| **The speed the ground allows** (D9-6): when the line ahead is steeper than his climb at the speed flown, the speed goal flown comes down to the speed at which the climb follows it. **Corrected 2026-12-07 (card 9):** the set height's line never asks for more height over the ground ahead than he has over the ground under him, so a goal above him is not ground (*Superseded*: ~~the set height itself as the clearance~~, which slowed every commanded climb to 100 km/h over the sea). **As answered (U90, U91, answered again 2026-12-07):** never below 100 km/h, for the set height and the floor alike; a goal at or under 100 km/h is not slowed. *Superseded 2026-12-07 (U90, U91 answered again)*: ~~never below 140 km/h, for the set height and the floor alike; a goal at or under 140 km/h is not slowed~~. *Superseded 2026-12-07 (U90, U91)*: ~~by at most 50 km/h for the set height; as far as 100 km/h for the floor~~ | 1.19 (3); 1.4; **U90**, **U91** | the user, 2026-11-28: *"Trade speed for lift when necessary ... slow down enough to get lift, but speed delta should typically not exceed 50 km/h"*. Measured: 6.2 m/s of climb at 250 km/h (card 3), so he cannot follow ground steeper than 9 % there. Bench, a 15 % flank at 250 km/h: into the ground with no give, 26 m with the give capped at 50 km/h, 47 m without the cap. Re-run as answered (2026-12-07, 100 km/h): 46.6 m, slowest 191.5 km/h; a 25 % flank at "altitude 50" 46 / 46 / 33 m at 150 / 200 / 250 km/h, slowest 116 / 115 / 100 km/h (*Superseded 2026-12-07 (U90, U91 answered again)*: ~~at 140 km/h it ended in the ground at every speed~~) |
+| **The speed the ground allows** (D9-6): when the line ahead is steeper than his climb at the speed flown, the speed goal flown comes down to the speed at which the climb follows it. **Corrected 2026-12-07 (card 9):** the set height's line never asks for more height over the ground ahead than he has over the ground under him, so a goal above him is not ground (*Superseded*: ~~the set height itself as the clearance~~, which slowed every commanded climb to 100 km/h over the sea). **As answered a third time (2026-12-08, amendment 12a, 1.22 (8) D12-9):** never below 135 km/h, the best-climb speed (`one_law.best_climb_kmh`), for the set height and the floor alike; a goal at or under 135 km/h is not slowed for ground. *Superseded 2026-12-08 (amendment 12a, 1.22 (8) D12-9)*, the 100 km/h in the sentence that follows: **As answered (U90, U91, answered again 2026-12-07):** never below 100 km/h, for the set height and the floor alike; a goal at or under 100 km/h is not slowed. *Superseded 2026-12-07 (U90, U91 answered again)*: ~~never below 140 km/h, for the set height and the floor alike; a goal at or under 140 km/h is not slowed~~. *Superseded 2026-12-07 (U90, U91)*: ~~by at most 50 km/h for the set height; as far as 100 km/h for the floor~~ | 1.19 (3); 1.4; **U90**, **U91** | the user, 2026-11-28: *"Trade speed for lift when necessary ... slow down enough to get lift, but speed delta should typically not exceed 50 km/h"*. Measured: 6.2 m/s of climb at 250 km/h (card 3), so he cannot follow ground steeper than 9 % there. Bench, a 15 % flank at 250 km/h: into the ground with no give, 26 m with the give capped at 50 km/h, 47 m without the cap. Re-run as answered (2026-12-07, 100 km/h): 46.6 m, slowest 191.5 km/h; a 25 % flank at "altitude 50" 46 / 46 / 33 m at 150 / 200 / 250 km/h, slowest 116 / 115 / 100 km/h (*Superseded 2026-12-07 (U90, U91 answered again)*: ~~at 140 km/h it ended in the ground at every speed~~) |
 | **A plan whose own rate points away from its goal does not wait** (D9-7). The height clock of 1.16 took its direction from the plan's rate alone | 1.19 (2), (3); 1.16 (4) D6-2 | bench, real ground at "altitude 50": a plan stopped while sinking, under an aircraft the floor's need holds up, never ran again (135 s more than 10 % low, 16 m lowest); with the line, 1 s and 42 m |
 | **The recorded terrain profiles amendment 2a asked to replay do not exist.** Only four traces carry a height above ground, and each flew 3 m to 7 m of relief | 1.19 (1), (5) | measured, every trace in `docs/acceptance/logs-2026-11-24` to `-12-01`. Replaced by toy profiles, the world model's ground along card 8's legs, and card 8's own first leg once the trace carries the ground's height |
 | Today's three rate helpers (`law_terrain_w_floor`, `law_terrain_rise_rate`, `law_terrain_follow`) are not called by the one law. The relay, its parsing, its projection and every existing terrain number are shared as they are | 1.19 (4); section 5 | they hand rates to a law that adds rates; the one law needs one line its plan follows |
@@ -284,8 +284,13 @@ avoidance would fly performance"*. Design only; no law code is changed by this p
 | New: **U94** (readings that stand still), **U95** (the two performance values), **U96** (nose steady or ball centred in a climb), **U97** (the parked flight modes) | Decisions | |
 | Card 9: the nose at 150 km/h, card 8's rows 10 and 11 again, a climb at full collective by speed | 1.20 (6); section 7 | |
 | **The link to body-layer silent for more than 5 s hands back** (D11-1), for either law. With the link down he cannot be heard saying so | new 1.21 | the user: *"if connection to body layer is lost (for more than ~5 s), hand back immediately."* Card 8 flight 1 flew on unseen after Windows lost its network |
-| **Amendment 12: the pedals' remaining travel bounds the collective** (D12-1), and **the rotor line's take-back becomes a step of 20 % of travel with checks at 1, 2 and 3 s, a slow give-back that stops where the rotor holds 89 %, and a too-high mark that lives for the present climb** (D12-2 to D12-6) | new 1.22; 1.8 (`left_yaw`); 1.11, 1.12 (the rotor line) | measured, card 9c at 100 km/h: the rotor line took back 0, 9 % and 11 % of the travel in the three break-offs; the control-left line took 41 % to 45 %, after the pedal had been on its stop for 10 s with the rotor at 88 % and the nose had gone 47° to 57° off. The user: *"I'd lower it by about 20% then recheck if RPM recovers"*; *"raise gradually to find sustainable collective value"*; *"clear that value once the current climb ends"* |
-| New tests (bp) to (bw); the toy gets a pedal that can run out and a rotor that sags; `bench/rotor_steps.py`; card 10; new **U98** to **U100** | 1.22 (5), (6); Decisions | |
+| *Parked 2026-12-08 (amendment 12a; the user: "Then maybe neither protection law is needed."; "proposal 1 and 2 accepted"): not built, kept for a later card.* **Amendment 12: the pedals' remaining travel bounds the collective** (D12-1), and **the rotor line's take-back becomes a step of 20 % of travel with checks at 1, 2 and 3 s, a slow give-back that stops where the rotor holds 89 %, and a too-high mark that lives for the present climb** (D12-2 to D12-6) | new 1.22; 1.8 (`left_yaw`); 1.11, 1.12 (the rotor line) | measured, card 9c at 100 km/h: the rotor line took back 0, 9 % and 11 % of the travel in the three break-offs; the control-left line took 41 % to 45 %, after the pedal had been on its stop for 10 s with the rotor at 88 % and the nose had gone 47° to 57° off. The user: *"I'd lower it by about 20% then recheck if RPM recovers"*; *"raise gradually to find sustainable collective value"*; *"clear that value once the current climb ends"* |
+| *Parked 2026-12-08 (amendment 12a) with D12-1 to D12-7; `bench/rotor_steps.py` is kept.* New tests (bp) to (bw); the toy gets a pedal that can run out and a rotor that sags; `bench/rotor_steps.py`; card 10; new **U98** to **U100** | 1.22 (5), (6); Decisions | |
+| **Amendment 12a (2026-12-08): full climbs are flown at the best-climb speed, 135 km/h, one value** (`one_law.best_climb_kmh`, D12-8). The ground's slow-down stops there, not at 100 km/h (D12-9; U90, U91 answered a third time) | 1.22 (8); 1.19 D9-6; Diagram 13 | the user: *"The root cause seems to be max climb at 100 km/h. Solution: speed 130-140 km/h. Then maybe neither protection law is needed."*; *"proposal 1 and 2 accepted / option A"*. Measured, card 9c: 100 km/h three break-offs; 140 km/h 12.3 m/s at its peak, collective never at its top, pedal 0.64 at most; 200 km/h 10.8 m/s; 250 km/h 7.3 m/s |
+| **A speed floor from the ground** (D12-10, option A): with a commanded speed under 135 km/h, the speed goal flown rises toward 135 km/h by how far the climb the ground asks at the commanded speed is above the routine 8 m/s, and returns when the ground stops asking. The mirror of D9-6; the two cannot meet (each ends at 135 km/h). A commanded climb never lifts the speed | 1.22 (8); Diagram 13 | option A. Reckoned: 100 to 135 km/h at the routine 0.8 m/s² takes about 13 s and costs 32 m of height |
+| **The performance end of the climb opens with speed** (D12-11): at 100 km/h the height plan asks no more than the routine 8 m/s for ground, at 135 km/h and above what the ground needs (D10-1, unchanged there) | 1.22 (8); 1.20 D10-1 | *"The root cause seems to be max climb at 100 km/h"*. Without it the plan asks the full climb before the speed has arrived |
+| **What the 135 km/h bound costs**: ground of about 30 % stays inside him, 35 % does not | 1.22 (8); **U102** | bench (`bench/floor_135.py`, 10 m/s at every speed): 30 % flank 43 m to 44 m lowest with the bound at 135 km/h (44 m to 47 m at 100 km/h); 35 % flank into the ground at 135 km/h (45 m at 100 km/h, on a climb the real aircraft does not hold there) |
+| New tests (bx) to (cd); `bench/floor_135.py`; card 10 rewritten; **U98** to **U100** answered; new **U101**, **U102** | 1.22 (11), (12); Decisions | |
 
 Superseded text stays in place, marked **Superseded 2026-12-07 (amendment 10)**. The numbers in force are in 1.20.
 Kept from this pass: `bench/ground_perf.py` (the recorded ground of both flights, as built against D10-1 to
@@ -372,6 +377,14 @@ manoeuvre to the next: where the controls rest is simply where they are when not
   7 % of the time".)*
 
 ### What you must do
+
+**Amendment 12a, 2026-12-08, in place of the items below:**
+
+1. Look at **Diagram 13** and answer **U101** and **U102**.
+2. Then the build, its review and the plan check, and **card 10** (1.22 (12)), branch
+   `feature/bl-b154-one-law`: `git checkout feature/bl-b154-one-law` in the root. Rows 1 and 2 fly a commanded
+   100 km/h into rising ground; keep a hand near the controls on row 2.
+3. Ground steeper than about 30 % is yours to avoid: 135 km/h with the collective at its top is all he has.
 
 **Amendment 10, 2026-12-07, in place of the items below:**
 
@@ -837,11 +850,11 @@ flowchart TB
 
   LINE ==> SPD["SPEED THE GROUND ALLOWS<br/>the speed at which an 8 m/s climb<br/>follows the steepest line ahead"]
   FLOORL ==> SPD
-  SPD ==>|"never under 100 km/h,<br/>set height and floor alike (U90, U91)"| SGOAL["Speed goal flown"]
+  SPD ==>|"never under 135 km/h (best-climb speed),<br/>set height and floor alike<br/>(U90, U91; amendment 12a)"| SGOAL["Speed goal flown"]
   SGOAL --> SPLAN["Speed plan (S-curve)<br/>the nose comes up,<br/>speed is lent for height,<br/>and returns after the crest"]
 ```
 
-*The edge label above carries the user's answer (U90, U91, 2026-12-07). *Superseded 2026-12-07 (U90, U91)*: it read "for the set height: by at most 50 km/h / for the floor: not under 100 km/h".*
+*The edge label above carries the user's answer (U90, U91, 2026-12-07). *Superseded 2026-12-07 (U90, U91)*: it read "for the set height: by at most 50 km/h / for the floor: not under 100 km/h".* *Superseded 2026-12-08 (amendment 12a, 1.22 (8) D12-9): it read "never under 100 km/h, set height and floor alike (U90, U91)". Diagram 13 has the bound from below.*
 
 *Who owns what: the body layer owns where the grid lies; DCS owns the heights; the aircraft script owns every
 decision, each step, from where he is now, so the relay's age only shortens how far he sees. The ground line
@@ -868,10 +881,10 @@ flowchart LR
 **What you will notice (amendment 9).** With a height above ground set, he starts up before the foot of a hill
 and comes down after its crest, not before it. Over rolling ground that moves his height by less than 10 % he
 flies level, as today. After a crest he is high for a while (25 m to 50 m in the bench): the ground falls away
-faster than his 8 m/s. On ground steeper than his climb he slows, never under 100 km/h, to keep the set height
+faster than his 8 m/s. On ground steeper than his climb he slows, never under 135 km/h (*Superseded 2026-12-08 (amendment 12a, 1.22 (8) D12-9)*: ~~100 km/h~~), to keep the set height
 and the floor alike (as answered, U90 and U91, answered again 2026-12-07; *Superseded 2026-12-07 (U90, U91 answered again)*: ~~never under 140 km/h~~; *Superseded 2026-12-07 (U90, U91)*: ~~by up to 50 km/h to keep the set height and further
 (never under 100 km/h) to keep the floor~~), and takes the speed back afterwards. Ground steeper than about
-29 % he cannot out-climb at 100 km/h (8 m/s; *Superseded 2026-12-07 (U90, U91 answered again)*: ~~about 20 % at 140 km/h~~); there the pilot takes over (U93). The collective never
+29 % he cannot out-climb at 100 km/h (8 m/s; *Superseded 2026-12-07 (U90, U91 answered again)*: ~~about 20 % at 140 km/h~~); there the pilot takes over (U93). *Amendment 12a (2026-12-08): the bound is 135 km/h, where his measured climb (12.3 m/s at its peak, card 9c) follows about 33 % and the routine 8 m/s follows 21 %; ground steeper than about 30 % is the pilot's (U102).* The collective never
 moves faster than 0.4 per second for ground either (U69), so a ridge that shows late at 250 km/h is met with the
 nose and the speed as well as the collective. At "altitude 50" over real hills the set height and the floor
 line are 5 m apart, so the floor's need will often be what is flying him; the card reads how often.
@@ -886,7 +899,7 @@ comes down, each between a routine end and a performance end. Nothing here moves
 flowchart TB
   GRID["Ground ahead on his track<br/>(Diagram 11, unchanged)"]
   GRID ==> NEEDC["CLIMB THE GROUND NEEDS<br/>steepest rise from the ground under him<br/>to a point ahead, taken 2 s early<br/>0 over flat or falling ground"]
-  GRID --> ALLOW["SPEED THE GROUND ALLOWS<br/>(Diagram 11, unchanged)<br/>never under 100 km/h"]
+  GRID --> ALLOW["SPEED THE GROUND ALLOWS<br/>(Diagram 11)<br/>never under 135 km/h<br/>(amendment 12a; was 100 km/h)"]
 
   subgraph ENDS["Two values, each with two ends"]
     CL["Climb the height plan may ask<br/>routine 8 m/s ... what the ground needs<br/>(no performance top, U95;<br/>sane-values ceiling 25 m/s)"]
@@ -908,6 +921,8 @@ flowchart TB
 *Who owns what: the ground owns how much of the performance end is used, each step, from where he is. The
 collective's lines own how much climb the aircraft really gives; the plan never asks the collective past them.
 The player owns ground beyond that (U93): slowed to 100 km/h at full collective is all Petrovich has.*
+
+*Superseded 2026-12-08 (amendment 12a, 1.22 (8)): "slowed to 100 km/h at full collective". All Petrovich has is 135 km/h at full collective; under 135 km/h the climb's performance end is not fully open (D12-11, Diagram 13).*
 
 *Superseded 2026-12-07 (U95), in the picture above: the box read "routine 8 m/s ... performance 12 m/s". The
 climb's performance end is whatever the aircraft delivers; 25 m/s (`climb_sane_max_mps`) bounds only the
@@ -953,7 +968,7 @@ second; the nose about 9° above its level attitude), as far as 100 km/h. It is 
 toward its top and held, height by the nose. Over the crest he is high and slow for a while; the speed comes
 back at the usual pace as the ground falls away. Over flat ground, over rolling ground inside the 10 % rule and
 for a height or speed you command, nothing changes: a goal is not terrain. Ground he cannot climb at 100 km/h
-with the collective at its top is still yours to avoid (U93). At 150 km/h the nose should stay within a few
+with the collective at its top is still yours to avoid (U93). *(Amendment 12a, 2026-12-08: at 135 km/h, not 100 km/h; about 30 %, U102.)* At 150 km/h the nose should stay within a few
 degrees of its heading while the collective works over hills; the ball may sit a little off centre during a
 climb or a descent and comes back in level flight, within about half a minute (U96; 1.20 (8)). If you look at the map or an outside view and the
 cockpit readings stop, he should hold the nose as before (U94 asks what else he should do then).
@@ -963,7 +978,55 @@ cockpit readings stop, he should hold the nose as before (U94 asks what else he 
 is body-layer's and cannot reach you over a dead link. You feel it as the controls going to wherever your own
 hands have them. The reason ("link lost") is in the Windows trace and in the status once the link returns (1.21).
 
-**What you will notice (amendment 12).** The three break-offs in the 100 km/h climb were not the rotor protection: the right pedal was on its stop, the nose went up to 57° off and he slid sideways, and the collective came down because the roll stick was running out (1.22 (1)). Now the collective stops rising when the right pedal is nearly used up and eases down if it reaches the stop, so at 100 km/h he climbs with the collective a little under its top, slower than 12 m/s, nose held. At 140 km/h and above nothing changes. Separately, when the rotor sags under 88 % he now does what you described: the collective comes down by 20 % of its travel in about a second, he watches the rotor for 3 s (1 s: no longer falling; 2 s: still not falling; 3 s: rising or recovered), takes another 20 % if a check fails, and then brings the collective back slowly (about 2 % of travel a second, slower near the value that made it sag) until the rotor settles at 89 %. That value is forgotten when the climb is over (3 m/s or less). A rotor that keeps falling whatever he lowers is an engine out, and that is not handled. In ordinary flight the rotor sits at 88.5 % to 89.6 % with the collective at its top and none of this happens.
+### Diagram 13: one best-climb speed, two bounds on the speed goal, and the climb by speed (amendment 12a)
+
+```mermaid
+flowchart TB
+  BEST(["BEST-CLIMB SPEED 135 km/h<br/>one value, measured on card 9c<br/>(100 km/h: break-offs; 140 km/h: 12.3 m/s, clean)"])
+  GRID["Ground ahead on his track<br/>(Diagram 11, unchanged)"]
+
+  GRID ==> ALLOW["SPEED THE GROUND ALLOWS<br/>(Diagram 11, unchanged)"]
+  GRID ==> ASK["CLIMB THE GROUND ASKS<br/>AT THE SPEED YOU SET<br/>0 over flat or falling ground;<br/>never reads a height you command"]
+
+  ALLOW ==>|"you set MORE than 135 km/h:<br/>down toward 135 km/h, never under it<br/>(was 100 km/h)"| SG["Speed goal flown"]
+  ASK ==>|"you set LESS than 135 km/h:<br/>up toward 135 km/h, never over it,<br/>by how far the ask is above the routine 8 m/s<br/>(all the way at 10 m/s)"| SG
+  BEST -.- ALLOW
+  BEST -.- ASK
+
+  SG --> SPLAN["Speed plan (S-curve)<br/>speed-up and return at the routine 0.8 m/s2<br/>100 to 135 km/h: about 13 s, 32 m of height"]
+  SPLAN --> FLOWN["Speed flown"]
+  FLOWN ==>|"0 at 100 km/h ... 1 at 135 km/h"| OPEN["How much of the climb's<br/>performance end is open"]
+  BEST -.- OPEN
+  OPEN ==> CL["Climb the height plan may ask for ground<br/>100 km/h: the routine 8 m/s<br/>135 km/h and above: what the ground needs (Diagram 12)"]
+  ASK -->|"ground stops asking:<br/>both fall back the same step"| CL
+```
+
+*Who owns what: you own the speed; the ground may move the speed goal toward 135 km/h from either side and never
+across it. The ground owns how much climb is asked; the speed flown owns how much of it the plan may ask under
+135 km/h. Nothing is stored: every arrow is computed afresh each step. Parked, not in the picture: the pedal
+line and the stepped rotor rule of amendment 12.*
+
+**What you will notice (amendment 12a, 2026-12-08; in place of the amendment 12 note below, which is parked).**
+Your decision, as planned: *"The root cause seems to be max climb at 100 km/h. Solution: speed 130-140 km/h.
+Then maybe neither protection law is needed."* One number, 135 km/h, the best-climb speed (1.22 (8)):
+
+- **Slowing for steep ground stops at 135 km/h**, not 100 km/h.
+- **If you set less than 135 km/h and the ground ahead asks for more than the routine 8 m/s climb at your
+  speed, he speeds up toward 135 km/h** (about 13 s from 100 km/h, nose a few degrees down), climbs there, and
+  comes back to your speed once the ground stops asking. A height or a speed you command never does this:
+  "altitude 900" at 100 km/h over flat ground is flown at 100 km/h and 8 m/s, as today.
+- **Under 135 km/h the full climb is not asked**: at 100 km/h the height plan asks the routine 8 m/s for ground,
+  and the rest opens as the speed arrives.
+- **Neither protection of amendment 12 is built** (the pedal bound, the stepped rotor rule). Both are kept in
+  1.22 (3) and (4) for a later card.
+
+Two things to know before you accept the picture. What the speed-up buys is the nose, not a steeper path: 8 m/s
+at 100 km/h follows 29 % of slope, and your measured 12.3 m/s at 140 km/h follows 33 % at its peak; getting to
+135 km/h spends about 32 m of height (U101). And the bound at 135 km/h gives up the steepest ground: on the
+bench a 30 % flank still passes (43 m to 44 m lowest) and a 35 % flank does not, where the 100 km/h bound passed
+it on a climb the aircraft turned out not to hold (U102). That ground was already yours (U93).
+
+**What you will notice (amendment 12).** *Parked 2026-12-08 (amendment 12a): the first two sentences stand as the finding; nothing from "Now the collective stops rising" onward is built.* The three break-offs in the 100 km/h climb were not the rotor protection: the right pedal was on its stop, the nose went up to 57° off and he slid sideways, and the collective came down because the roll stick was running out (1.22 (1)). Now the collective stops rising when the right pedal is nearly used up and eases down if it reaches the stop, so at 100 km/h he climbs with the collective a little under its top, slower than 12 m/s, nose held. At 140 km/h and above nothing changes. Separately, when the rotor sags under 88 % he now does what you described: the collective comes down by 20 % of its travel in about a second, he watches the rotor for 3 s (1 s: no longer falling; 2 s: still not falling; 3 s: rising or recovered), takes another 20 % if a check fails, and then brings the collective back slowly (about 2 % of travel a second, slower near the value that made it sag) until the rotor settles at 89 %. That value is forgotten when the climb is over (3 m/s or less). A rotor that keeps falling whatever he lowers is an engine out, and that is not handled. In ordinary flight the rotor sits at 88.5 % to 89.6 % with the collective at its top and none of this happens.
 
 ### Decisions Requiring User Input
 
@@ -1003,6 +1066,16 @@ down temporarily **as far as 140 km/h (the best-climb speed the user found), nev
 100 km/h numbers are superseded (and a speed already under 140 km/h is not slowed for ground). D9-6 is built with
 140 km/h as its one lower bound, as a function of the geometry ahead as before. The bench numbers that used 50 and
 100 km/h are re-run in the build.
+
+**U90/U91 answered a third time 2026-12-08 (user, verbatim), after card 9c showed three break-offs in a full
+climb at 100 km/h (the right pedal on its stop, 1.22 (1)):** *"The root cause seems to be max climb at 100 km/h.
+Solution: speed 130-140 km/h. Then maybe neither protection law is needed."*; and to the main loop's proposals:
+*"proposal 1 and 2 accepted / option A"*. So D9-6's one lower bound becomes **135 km/h**, the best-climb speed
+(`one_law.best_climb_kmh`, 1.22 (8) D12-8 and D12-9), for the set height and the floor alike; a speed goal at or
+under 135 km/h is not slowed for ground, and one under it is lifted toward it when the ground asks for more than
+the routine climb (option A, D12-10). *Superseded 2026-12-08: the 100 km/h bound of the next paragraph and
+everywhere it was carried (marked in place). The 2026-12-06 answer named 140 km/h for the same reason; the bench
+that turned it down then had an 8 m/s climb at every speed, before amendment 10 let the ground ask for more.*
 
 **U90/U91 answered again 2026-12-07 (user, verbatim), after the build showed that at 140 km/h the steady climb follows
 ground only up to 20.6 % and asked whether a slower speed gives the steeper climb path:** *"OK to slow down to 100
@@ -3936,7 +4009,7 @@ how early, how low, how fast. It does not show how the aircraft handles.
   `terrain_follow_settle_mps` 1.0 m/s, `floor_relief_deadband_frac` 0.10, `floor_dip_tolerance_frac` 0.05,
   `protective_accel_cap_mps2` 5 m/s², `protective_w_cap_mps` 12 m/s, `speed_give_max_delta_kmh` 50 km/h,
   `speed_give_floor_kmh` 100 km/h (*Superseded 2026-12-07 (U90, U91)*: the one law reads neither; it has its own
-  `one_law.speed_give_floor_kmh` 100 km/h, below (*Superseded 2026-12-07 (U90, U91 answered again)*: ~~140 km/h~~), and no delta cap; today's law keeps both), `limits.floor_agl_m` 50 m, and body-layer's `TERRAIN_LOOKAHEAD_M` 1000 m,
+  `one_law.speed_give_floor_kmh` 100 km/h, below (*Superseded 2026-12-07 (U90, U91 answered again)*: ~~140 km/h~~; *Superseded 2026-12-08 (amendment 12a, 1.22 (8) D12-9)*: the one law's bound is `one_law.best_climb_kmh` 135 km/h and `one_law.speed_give_floor_kmh` is gone), and no delta cap; today's law keeps both), `limits.floor_agl_m` 50 m, and body-layer's `TERRAIN_LOOKAHEAD_M` 1000 m,
   `TERRAIN_STEP_M` 200 m, `TERRAIN_HALF_WIDTH_M` 200 m. **Not used by the one law:**
   `terrain_follow_window_s` 4.0 s (bench: reading the line's rate 1 s or 2 s ahead gives 91 m lowest on the
   30 m rise, 4 s gives 89 m) and `terrain_ease_down_mps` 10 m/s (the plan's own 8 m/s bounds the way down).
@@ -4106,6 +4179,20 @@ with the set height itself as the clearance~~, which read a goal above him as gr
 300 m over the sea at 250 km/h: `ol_v_allow` 1.07 m/s, the speed goal flown 100 km/h for 60 s). The formula block
 below is kept as written; its first argument of the inner `min` is the superseded one.
 
+**As answered a third time (2026-12-08, amendment 12a, 1.22 (8) D12-9; in force):**
+
+```
+speed goal flown = min( speed goal,
+                        max( min( v_allowed(set height), v_allowed(floor less 10 %) ),
+                             best_climb_kmh ) )               best_climb_kmh = 135 km/h  (was speed_give_floor_kmh, 100)
+```
+
+`gamma` and `v_allowed` are unchanged, and so is the set height's clearance (the card 9 correction above). The
+one lower bound is `one_law.best_climb_kmh`, the value D12-10 and D12-11 also read (1.22 (8) D12-8). A speed goal
+at or under 135 km/h is not slowed for ground; one under it may be lifted toward it (D12-10). *Superseded 2026-12-08 (amendment 12a, 1.22 (8) D12-9)*: the
+block that follows, with its 100 km/h, and the sentence *"100 km/h is `min_take_ias_kmh` ... never under the
+take speed"* (the bound is now 35 km/h above the take speed).
+
 **As answered (U90 and U91, answered again 2026-12-07; the bound below is 100 km/h, *Superseded 2026-12-07 (U90, U91 answered again)*: ~~140 km/h~~, kept in the text for the record; written in 2026-12-07 by the main loop from the user's answer, in force):**
 
 ```
@@ -4159,7 +4246,7 @@ its floor is the bench's "rate not read ahead" within 1 m; lag 0 asks at the poi
 2026-12-07 in the build: not so for the rate ahead. At its floor, 0.5 s, the bench reads 91.3 m on the 30 m rise,
 the same as 1 s; "not read ahead" (84 m) is the line's rate not read at all, which no value of this one gives.*
 `one_law.ground_ahead` (true; false = the law as built, floor under him only, bit for bit) is the stage's
-switch. **As answered (U90, U91, answered again 2026-12-07):** `one_law.speed_give_floor_kmh` 100 km/h (the user's answer, *Superseded 2026-12-07 (U90, U91 answered again)*: ~~140 km/h, the best-climb speed~~; range 100 to 280 km/h, 280 = `limits.max_ias_kmh` never slows, the build's off value for test
+switch. **As answered a third time (2026-12-08, amendment 12a, 1.22 (8) D12-8):** `one_law.best_climb_kmh` 135 km/h takes the place of `one_law.speed_give_floor_kmh`, which leaves the one law's block (today's law keeps its own top-level `speed_give_floor_kmh` 100 km/h). *Superseded 2026-12-08 (amendment 12a, 1.22 (8) D12-9)*, from here to the end of the paragraph: **As answered (U90, U91, answered again 2026-12-07):** `one_law.speed_give_floor_kmh` 100 km/h (the user's answer, *Superseded 2026-12-07 (U90, U91 answered again)*: ~~140 km/h, the best-climb speed~~; range 100 to 280 km/h, 280 = `limits.max_ias_kmh` never slows, the build's off value for test
 (bb)'s counterfactual), D9-6's one lower bound, the one law's own copy so today's law keeps its
 100 km/h; there is no `one_law.speed_give_max_delta_kmh`.
 
@@ -4205,7 +4292,7 @@ unchanged. New tests, real Lua on the toy unless said:
   collective never faster than 0.4 /s, the rotor RPM never under 88 %. The same with the raise at half pace
   (engine RPM held at 78.5 %, amendment 2a's case): the need is asked earlier and the lowest height is within
   8 m of the full-pace case (bench: 5.7 m lower on the 60 m ridge, 1.4 m on the 150 m ridge, both at 250 km/h).
-- **(bb)** steep ground: a 15 % flank at 250 km/h and "altitude 50" with D9-6 off must go under 20 m
+- **(bb)** *(Amendment 12a, 2026-12-08, 1.22 (11): every "100 km/h" in this test reads 135 km/h, `best_climb_kmh`; the 20 % flank case reads "reaches 135 km/h exactly and stops there"; the counterfactual value 280 km/h is set with `speed_lift` 0. Re-pinned by name, with the new readings reported.)* steep ground: a 15 % flank at 250 km/h and "altitude 50" with D9-6 off must go under 20 m
   (counterfactual; bench: into the ground); with it on, never under 40 m (bench 47 m), the speed never under 100 km/h (as answered, U90 and U91, *Superseded 2026-12-07 (U90, U91 answered again)*: ~~140 km/h~~; bench
   191.5 km/h, the bound not reached), and 250 km/h back within 60 s of the top (first cut; the bench did not read it). At "altitude 100"
   the speed never under 100 km/h either (bench 191.7 km/h, 89.2 m lowest); a goal of 100 km/h or less is never
@@ -4266,7 +4353,7 @@ where the speed gave are these:
 | World model, heading 105, "altitude 50": 150 / 200 / 250 km/h | 23 / 10 / 5 m | 151 / 176 / 228 m | 6.7 / 13 / 16 s | 140 / 140 / 172 km/h |
 | World model, heading 105, "altitude 50", 150 km/h: clock as 1.16 / D9-7 | ground (−33 m) / 23 m | 148 / 151 m | 128 s / 6.7 s | 140 / 140 km/h |
 
-**As answered (U90, U91, answered again 2026-12-07): one 100 km/h lower bound.** The same bench re-run 2026-12-07
+*Superseded 2026-12-08 (amendment 12a, 1.22 (8) D12-9)*: *the bound is 135 km/h. The table below is kept for the record; `bench/ground_line.py` is re-run in the build with 135 km/h (1.22 (11) step (a)) and `bench/floor_135.py` has the amendment 10 aircraft at both bounds (1.22 (8)).* **As answered (U90, U91, answered again 2026-12-07): one 100 km/h lower bound.** The same bench re-run 2026-12-07
 with `GIVE_FLOOR_ANSWERED` 100 km/h (`bench/ground_line.py`, `toy` and `store 180 120 105` over
 `syria-full.sqlite`). Rows that do not slow read as in the first table; the rows where the speed gave are these. The
 toy and the bench hold the climb rate the same at every speed (8 m/s), so these rows show the steeper path only,
@@ -4481,7 +4568,7 @@ clock are unchanged, so it is still an S-curve and still waits for the aircraft.
 look-ahead: the pace reaches its performance end as soon as the speed allowed is 15 m/s under the speed flown
 (card 8b: at t 300 s, 29 s before the crest, where the flight was still at 0.8 m/s²). 1.5 m/s² is about 9° of
 nose above the level attitude (+1° at 250 km/h, +8° at 150 km/h), inside the ±20° and the 6 °/s. **The lower
-bound stays 100 km/h** (U90, U91). Speeding up, and slowing for a command, keep 0.8 m/s² (U80).
+bound stays 100 km/h** (U90, U91). *Superseded 2026-12-08 (amendment 12a, 1.22 (8) D12-9)*: *135 km/h, `best_climb_kmh`.* Speeding up, and slowing for a command, keep 0.8 m/s² (U80).
 
 *How slowing lends height, and how it returns.* While he slows at `a`, the speed lost is height gained at
 `v × a / g`: 10.6 m/s of climb at 250 km/h and 1.5 m/s², 6.4 m/s at 150 km/h. Afterwards the same climb rate
@@ -4696,7 +4783,7 @@ build is accepted.
   point, speed or height gives the routine ends, never a number of its own.
 - **(bg)** the toy gets the recorded ground of card 8b row 10 and a speed that lends height when it slows.
   Counterfactual first, `ground_perf` 0: the lowest height above ground must be under 25 m (flown 13 m), or the
-  toy is not showing the fault and the build stops. On: never under 40 m; never slower than 100 km/h; the
+  toy is not showing the fault and the build stops. On: never under 40 m; never slower than 100 km/h (*amendment 12a, 2026-12-08: 135 km/h; re-run and re-pinned by name, 1.22 (11)*); the
   collective never faster than 0.4 /s; rotor RPM never under 88 %; control left never under 0.4; the nose
   inside ±20° and never asked faster than 6 °/s; the largest change of wanted upward acceleration in one second
   under 2.2 m/s² unless the need binds (the plan and the floor no longer fight).
@@ -4954,6 +5041,15 @@ the one law both. Card: no flying needed; a flight that loses the link shows it.
 
 **1.22 Amendment 12 (2026-12-08): the pedals at their stop bound the collective, and the rotor line's take-back becomes the user's stepped rule**
 
+**Revised the same day (amendment 12a, architect pass at `25cc67fb`): the user's decision, in force, is (8) to
+(13) below.** The finding of (1) and the constants of (2) stand. The two protections, (3) and (4) with their
+tests (5), card (6), risks and fields (7), are **parked, not built**. The user, verbatim, on (1): *"The root
+cause seems to be max climb at 100 km/h. Solution: speed 130-140 km/h. Then maybe neither protection law is
+needed."*; and to the main loop's proposals: *"proposal 1 and 2 accepted / option A"*
+(`docs/acceptance/2026-12-07-bl-b154-card9-flight.md`). Proposal 1: the ground's slow-down stops at 135 km/h,
+not 100 km/h. Proposal 2: both protections parked. Option A: flying a commanded speed under 130 km/h when the
+ground asks for a full climb, he speeds up to about 135 km/h for the climb and returns after.
+
 Architect pass on `feature/bl-b154-one-law` at `0957c7c0`. Design only; no law code is changed by this pass.
 Numbers are marked **measured** (card 9c and 9d traces, read by `bench/rotor_steps.py`), **stand-in** (the same
 script's first-order rotor, closed loop), **existing**, **the user** or **first cut**. Collective positions are in
@@ -5024,7 +5120,7 @@ turned at about 23 °/s at most). Today's law has its own `rotor_rpm_warning_pct
 existing constant holds a pedal bound on the collective, a step size, a check time or a give-back pace. D10-6
 (cockpit readings that stand still) is parked; (4) says what the hold does with a reading that does not move.
 
-**(3) The pedal line (D12-1)**
+**(3) The pedal line (D12-1)** *Parked 2026-12-08 (amendment 12a; the user: "Then maybe neither protection law is needed."; "proposal 1 and 2 accepted"): not built. The text is kept as written so a later card can take it up.*
 
 *D12-1. The pedals' remaining travel is a line on the collective, like the three it has.* A raise needs right
 pedal (D10-4: 0.45 per 1.0); with no right pedal left a raise can only turn the nose.
@@ -5051,7 +5147,7 @@ and have no cell at speed, 1.7); Stage 7 replaces it with the cell form when the
 - At 100 km/h he will therefore climb with the collective a little under its top and slower than card 9c's
   12 m/s. That is the aircraft's climb at that speed with the nose held; 140 km/h stays the best-climb speed.
 
-**(4) The stepped hold (D12-2 to D12-6)**
+**(4) The stepped hold (D12-2 to D12-6)** *Parked 2026-12-08 (amendment 12a; the user: "Then maybe neither protection law is needed."; "proposal 1 and 2 accepted"): not built. The text is kept as written so a later card can take it up.*
 
 ```mermaid
 stateDiagram-v2
@@ -5126,7 +5222,7 @@ always met today. When Stage 7 brings hover in, a vertical speed under 3 m/s is 
 reading would forget the mark at once; Stage 7 gives the hover its own reading (the hold's own end, D12-5) and
 this one applies above the hover blend only.
 
-*D12-7. Two switches.* `one_law.ped_line` (1) and `one_law.rpm_steps` (1); both 0 is the law of 1.21, digest
+*(Parked 2026-12-08 with D12-1 to D12-6: neither switch, value, in-flight key nor trace field of this paragraph is built.)* *D12-7. Two switches.* `one_law.ped_line` (1) and `one_law.rpm_steps` (1); both 0 is the law of 1.21, digest
 pinned. Each alone is flyable. In-flight keys: `ped_line`, `k_ped`, `ped_zero`, `rpm_steps`, `rpm_step`,
 `rpm_give_per_s`, `rpm_climb_end_vs_mps`, each bounded in `ONE_LAW_KEYS`, a non-finite value refused there.
 Trace: `ol_line_ped`, `ol_rh_hold`, `ol_rh_mark`, `ol_rh_steps`, `ol_rh_chk` (checks passed), and `ol_lim`
@@ -5152,7 +5248,7 @@ The same script found two faults in the first draft of the rule, both corrected 
 level alone stepped a rotor that was rising, and a third check that asked only for "rising" stepped a rotor
 that had recovered and levelled.
 
-**(5) Affected files, tests**
+**(5) Affected files, tests** *Parked 2026-12-08 (amendment 12a; the user: "Then maybe neither protection law is needed."; "proposal 1 and 2 accepted"): not built. The text is kept as written so a later card can take it up.* *The files and tests in force are in (11); the letters (bp) to (bw) stay with the parked tests.*
 
 - `flight_law_one.lua`: `M.line_ped`; `M.rotor_hold` (one pure step function: state in, state and `line_hold`
   out); `M.collective_rates` takes both; `init_at_take` seeds the hold's fields; the trace line.
@@ -5189,7 +5285,7 @@ Tests, new:
   result moves (no case there has the pedal above 0.80 or the rotor under 88 %; if one does, it is reported,
   not re-pinned).
 
-**(6) Card 10, and its go**
+**(6) Card 10, and its go** *Parked 2026-12-08 (amendment 12a; the user: "Then maybe neither protection law is needed."; "proposal 1 and 2 accepted"): not built. The text is kept as written so a later card can take it up.* *Card 10 in force is (12). This one is "card 10, parked form"; a later card that takes the protections up starts from it.*
 
 Same mission and start as card 9 row 3 (over the sea, heading 000, 300 m, calm, SAU off), flown by the main
 loop through the debug API with its guard, the user in the cockpit. `feature/bl-b154-one-law`.
@@ -5204,7 +5300,7 @@ loop through the debug API with its guard, the user in the cockpit. `feature/bl-
 Row 3 needs `rpm_zero_pct` and `rpm_clear_pct` on the in-flight list for the card (bounded 86 to 92 %); the
 clear level moves with it (+1 %). A row fails outright as on card 9.
 
-**(7) Risks**
+**(7) Risks** *Parked 2026-12-08 (amendment 12a; the user: "Then maybe neither protection law is needed."; "proposal 1 and 2 accepted"): not built. The text is kept as written so a later card can take it up.* *Its second risk (ground avoidance reaching 100 km/h with the performance climb) is what (8) removes; the risks in force are (13).*
 
 - **The pedal line's numbers are first cuts with no nose model under 150 km/h behind them.** If it hunts or
   settles too low on row 1, `k_ped` and `ped_zero` are in-flight values.
@@ -5231,9 +5327,260 @@ clear level moves with it (+1 %). A row fails outright as on card 9.
 | all | external (`rpm_steps` set to 0 in flight) | next step | all nil or 0 together; `line_hold` absent; the rotor line's lowering side moves the collective again |
 | all | internal | release, hand-back, reset | gone with `fc_law` (existing clears) |
 
-**Second-order effect.** D12-1 is the at-speed half of Stage 7's `left_yaw`; Stage 7 replaces it rather than
+**Second-order effect** *(of the parked part; (13) has the one in force)*. D12-1 is the at-speed half of Stage 7's `left_yaw`; Stage 7 replaces it rather than
 adding beside it. The climb-by-speed function that D9-6 and the benches use gets a 100 km/h point from card 10
 row 1 that is lower than card 9c's 12 m/s.
+
+**(8) Amendment 12a: full climbs are flown at the best-climb speed (D12-8 to D12-12)**
+
+Design only; no law code is changed by this pass. Numbers are marked **measured** (card 9c), **bench**
+(`bench/floor_135.py`, run in this pass), **reckoned** (arithmetic on measured values), **existing**, **the user**
+or **first cut**.
+
+*What already governs this (step 3a).* `one_law.speed_give_floor_kmh` 100 km/h (D9-6's lower bound; today's law
+has its own top-level copy, untouched), `one_law.min_take_ias_kmh` 100 km/h (the lowest speed goal the one law
+flies), `routine_climb_rate_mps` 8 m/s, `climb_sane_max_mps` 25 m/s, `terrain_lead_s` 2 s, `terrain_tau_min_s`
+1 s, `one_law.speed_accel_cap_mps2` 0.8 m/s² (U80), `perf_slow_accel_mps2` 1.5 m/s² and `ground_slow_time_s`
+10 s (D10-2, slowing only), `M.ground_climb` (D10-1, the climb the ground needs, `ol_perf_h`), `M.speed_allowed`
+and `M.speed_for_ground` (D9-6). No existing constant holds a best-climb speed, a speed bound from below, or a
+bound on the climb by speed. The amendment adds one speed, one span and two switches, and reuses the rest.
+
+*D12-8. One value: the best-climb speed.* `one_law.best_climb_kmh` **135 km/h** (**the user**: *"speed 130-140
+km/h"*; **measured**, card 9c, "altitude 900" from 300 m with the collective free to its top):
+
+| Speed | Climb | Collective | Right pedal, largest | Result |
+|---|---|---|---|---|
+| 100 km/h | 12.0 m/s at its peak | at its top | on its stop for 13 s | three break-offs (1) |
+| 140 km/h | 12.3 m/s at its peak, 9.4 m/s mean | never at its top | 0.64 | clean, 71 s |
+| 200 km/h | 10.8 m/s at its peak | at its top | 0.64 | clean |
+| 250 km/h | 7.3 m/s at its peak | at its top | 0.59 | clean |
+
+It is the only place 135 km/h is written. D12-9, D12-10 and D12-11 read it; nothing else holds a copy. Range in
+the profile 100 to 280 km/h (100 km/h with both switches of D12-12 off is the law of 1.21); in flight 120 to
+150 km/h.
+
+*D12-9. The ground's slow-down stops at the best-climb speed* (proposal 1; U90 and U91 answered a third time).
+D9-6 as it stands, with `best_climb_kmh` where `speed_give_floor_kmh` stood; the formula in force is in 1.19 (3).
+`one_law.speed_give_floor_kmh` leaves the one law's block. A commanded speed at or under 135 km/h is not slowed
+for ground. *Superseded 2026-12-08: 100 km/h as D9-6's bound, everywhere it was carried (marked in place).*
+
+*D12-10. A speed floor from the ground: the mirror of D9-6* (option A). In `step_references`, after D9-6:
+
+```
+v_at_goal = g.v × min( 1, commanded / ias )           the ground speed he would have at the commanded speed
+w_track   = the climb the ground needs (M.ground_climb's second value) over the track points,
+            from the ground under him, at v_at_goal                                 (a height above ground set)
+w_floor   = the same function over all points, from ( asl − floor in force less 10 % ), at v_at_goal
+ask       = max( w_track, w_floor )                                                 m/s; 0 over flat or falling ground
+lift      = clamp( ( ask − routine_climb_rate_mps ) / lift_span_mps, 0, 1 )
+low       = min( commanded, best_climb )
+speed goal flown = max( D9-6's result,  low + ( best_climb − low ) × lift )
+```
+
+`lift_span_mps` **2.0 m/s** (**first cut**; range 0.5 to 4): the floor is fully up when the ground asks 10 m/s
+at the commanded speed.
+
+- **The reading is the ground's, at the speed he was told to fly.** `ask` is D10-1's own function
+  (`M.ground_climb`, no new geometry), evaluated at the commanded speed and not the speed flown. So it answers
+  one question both ways: "would the ground ask more than the routine climb if I flew the speed I was given?"
+  Yes lifts the speed; no, later, returns it. Because the speed he flies does not enter, the lift cannot feed
+  itself (the climb the ground needs grows with speed) and cannot hunt.
+- **A goal is not terrain.** Neither `w_track` nor `w_floor` reads the height goal, the plan or the vertical
+  speed. "Altitude 900" from 300 m at 100 km/h over flat ground has `ask` 0 and is flown at 100 km/h.
+- **It cannot fight D9-6.** D9-6 only lowers a goal that is above 135 km/h and stops at 135 km/h; the floor only
+  raises a goal that is under 135 km/h and stops at 135 km/h. For a commanded speed at or above 135 km/h the
+  floor's term equals 135 km/h, which D9-6's result is never under; for one under it D9-6 returns the command
+  untouched. One `max` and one `min`, both ending on the same value.
+- **No 130 km/h threshold.** The main loop's wording was "under 130 km/h". As a function a commanded 132 km/h is
+  lifted by 3 km/h at most; no case is cut out at 130.
+- **Pace: the routine speed-up, 0.8 m/s²** (U80), the speed plan's own S-curve, nose at most 10° down. D10-2's
+  performance pace is for slowing only and its condition is not met (the goal flown is above the commanded
+  one). **Reckoned:** 100 to 135 km/h takes about 13 s; the speed gained is worth 32 m of height, and while it
+  lasts the speed-up costs 2.3 to 3.1 m/s of climb. The sharing is unchanged: with lift short a speed-up gives
+  first (1.4), so near the ground the floor's need still outranks the lift.
+- **What ends it: the ground stops asking.** `ask` falls under the routine climb (over the crest no point ahead
+  is above the ground under him), `lift` returns to 0, the speed goal flown is the commanded speed again and the
+  speed plan slows at the routine 0.8 m/s² (slowing for a command, U80). No clock, no state. The user's own
+  climb-end reading (*"VSI <= +3 m/s ... when not in hover"*, held 2 s in D12-6) was considered as the end and is
+  **not built here**: it would be a latch with a clock, and D12-11 already takes the full climb away the step
+  the ground stops asking, about 4 s (**reckoned**) before the speed has lost its first 10 km/h. Card 10 row 1
+  prints the vertical speed at the moment the speed goal starts down; if he is seen climbing harder than the
+  routine while slowing through 125 km/h, the hold on the user's reading is the next step, and it is named in
+  (13).
+- **Missing or non-finite:** `ias` missing, not finite or not positive, `g.v` not positive, a non-finite point
+  or height: `lift` is 0, the same as no ground. A non-finite `best_climb_kmh` or `lift_span_mps` is refused
+  where it is set (`ONE_LAW_KEYS`), and inside the function gives `lift` 0.
+- **Sane values:** the speed goal flown stays between 100 km/h and the larger of the commanded speed and
+  135 km/h, inside the 280 km/h cap, and reaches the aircraft only through the speed plan's S-curve.
+
+*D12-11. The performance end of the climb opens with speed.* In D10-1, where the plan's upper rate is set:
+
+```
+open  = clamp( ( ias − min_take_ias ) / ( best_climb − min_take_ias ), 0, 1 )     0 at 100 km/h, 1 at 135 km/h and above
+climb = routine_climb_rate_mps + ( clamp( w_g, routine_climb_rate_mps, climb_sane_max_mps ) − routine_climb_rate_mps ) × open
+```
+
+At 135 km/h and above this is D10-1 as built. At 100 km/h the plan asks the routine 8 m/s for ground and no
+more, which is the user's root cause taken literally (*"max climb at 100 km/h"*): the full climb is asked as the
+speed arrives. Both ends are **measured** (100 km/h: break-offs with the collective at its top; 138 to 140 km/h:
+none); the straight line between them is a **first cut**. `best_climb` at or under `min_take_ias`: `open` is 1
+(the off form). `ias` missing or non-finite otherwise: `open` 0, the routine end, as `M.ground_climb` already
+gives for a non-finite input. The floor's need (D9-5) is not bounded by `open`: it is the protective side and
+moves the collective directly (rank 2), which is the remaining way to the corner and is named in (13).
+
+*D12-12. Switches, in-flight values, trace.* `one_law.speed_lift` (1) for D12-10 and `one_law.climb_by_speed`
+(1) for D12-11; each alone is flyable. Both 0 with `best_climb_kmh` 100 is the law of 1.21, digest pinned.
+In-flight (`ONE_LAW_KEYS`, bounded, a non-finite value refused): `speed_lift` 0 or 1, `climb_by_speed` 0 or 1,
+`best_climb_kmh` 120 to 150, `lift_span_mps` 0.5 to 4. Trace: `ol_lift_w` (`ask`, m/s), `ol_lift` (0 to 1),
+`ol_open` (0 to 1); each nil with its switch off or no ground. Aircraft-layer has no tuning loader, so the values
+are declared in `flight_profile.lua` with range and source and would want the X-T26 mechanism.
+
+**How it sits with "one law, no per-case rules" and "functions over tables".** Three pure functions of readings,
+no state, no clock, no mode: the ground's two speed bounds end on one value, and the climb's performance end
+is a function of speed. No departure from the one-law shape. The parked part's one departure (the stepped rule's
+clock) is not built.
+
+**What this buys, and what it does not (step 1a, said plainly).**
+
+| Speed | Climb | The steepest ground that climb follows |
+|---|---|---|
+| 100 km/h, routine | 8 m/s | 29 % |
+| 100 km/h, collective at its top | 12 m/s (**measured**) | 43 %, **not controllable** (three break-offs) |
+| 135 km/h, routine | 8 m/s | 21 % |
+| 135 km/h, full climb | 12.3 m/s at its peak, 9.4 m/s mean (**measured** at 140 km/h) | 33 % at the peak, 25 % on the mean |
+
+All **reckoned** from the measured climbs. Speeding up from 100 to 135 km/h does not make the path steeper than
+the routine climb at 100 km/h already was (29 % against 25 % to 33 %), and it spends 32 m of height on the way.
+What it buys is the nose: the full climb is flown where the pedal has travel left. On a steady flank the floor
+of D12-10 therefore earns little; it earns its place on ground that asks for a short, hard climb (a ridge seen
+late, the floor line above him), where the climb rate is what counts. That is U101.
+
+**Bench** (`bench/floor_135.py`: amendment 10's aircraft, 10 m/s of climb at every speed up to 200 km/h, D9-6's
+bound at 100 and at 135 km/h; "altitude 50"; lowest height above ground and slowest speed):
+
+| Ground | Speed | Bound 100 km/h | Bound 135 km/h |
+|---|---|---|---|
+| Card 8b row 10, recorded, "altitude 60" | 250 km/h | 48 m, 187 km/h | 48 m, 187 km/h |
+| 15 % flank | 150 / 200 / 250 km/h | 50 / 50 / 45 m | the same |
+| 25 % flank | 150 / 200 / 250 km/h | 49 / 45 / 44 m, 150 / 150 / 153 km/h | the same |
+| 30 % flank | 150 / 200 / 250 km/h | 47 / 46 / 44 m, 125 / 129 / 133 km/h | 44 / 43 / 44 m, 135 km/h |
+| 35 % flank | 150 / 200 / 250 km/h | 45 / 45 / 45 m, 106 / 108 / 109 km/h | **into the ground**, 135 km/h |
+
+Ground up to 25 % never used the speeds under 135 km/h. 30 % loses 3 m. 35 % is lost: at 100 km/h the bench
+passed it on 10 m/s of climb at 106 to 109 km/h, which is the climb card 9c showed the aircraft does not hold
+with the nose (1.20 (5) already called that row *"not a promise"*). The bench does not model D12-10 or D12-11.
+That is U102.
+
+**(9) Design overview**
+
+Diagram 13 (Part 1) is the picture for review: one value, two bounds on the speed goal that end on it, and the
+climb's performance end by speed.
+
+**(10) Co-moving fields**
+
+Step 6a's trigger does not fire: nothing in (8) is a phase, a mode or a stored field. `lift` and `open` are
+recomputed every step from readings; the only field written is `speed_goal_flown_mps`, which already exists and
+whose row in the Co-moving Fields table carries the new bound. The trace fields `dbg_lift_w`, `dbg_lift` and
+`dbg_open` are cleared with the other ground fields at the top of `step_references` each step (the existing
+clearing line), so none survives a step in which the ground or a switch is off. The parked rows (`rh_*`) are
+not built.
+
+**(11) Affected files, tests, build order**
+
+- `aircraft-layer/dcs-export/Petrobrain/flight_law_one.lua`: `M.speed_lift` (pure: commanded, `ask`, best-climb
+  speed, span in; the floor out) and `M.climb_open` (pure); `step_references` calls both and D9-6 with
+  `best_climb_kmh`; three trace fields.
+- `flight_profile.lua` (`one_law`): `best_climb_kmh` 135, `lift_span_mps` 2.0, `speed_lift` 1, `climb_by_speed`
+  1, each with its source in the comment; `one_law.speed_give_floor_kmh` removed (the top-level one, today's
+  law's, stays).
+- `debug_api.lua` (`ONE_LAW_KEYS`: the four names; `speed_give_floor_kmh` leaves the list if it is on it).
+- `tests/test_flight_law_one_lua.py`; `tests/one_law_toy.lua` only if (bz) needs a steeper flank than it has.
+- `tools/replay_one_law.py`: prints the three fields and, per climb, the seconds with the collective within
+  0.05 of its top under 125 km/h and the pedal's largest value.
+- `aircraft-layer/CLAUDE.md` (an amendment 12a paragraph). Not touched: today's law, body-layer, the wire.
+
+Tests, new:
+
+- **(bx)** one value: with `best_climb_kmh` 135, D9-6 never brings the speed goal under 135 km/h and does not
+  slow a goal of 135 km/h or less; moving the one value to 140 moves D9-6's bound, the floor's top and `open`'s
+  upper end together; no other 135 or 100 stands in for it in the one law's block.
+- **(by)** `M.speed_lift` and `M.climb_open` alone: `lift` 0 at an ask of 8 m/s and below, 1 at 10 m/s and
+  above, no edge in a sweep of 0.01 m/s; the floor never above 135 km/h and never under the commanded speed;
+  `open` 0 at 100 km/h, 1 at 135 km/h and above; every non-finite or missing input gives `lift` 0 and the
+  routine end; a non-finite constant is refused.
+- **(bz)** the corner on the toy: commanded 100 km/h, "altitude 60", a flank of 33 % after 3 km of flat.
+  Counterfactual first, both switches 0: the collective within 0.05 of its top for 5 s or more while under
+  110 km/h (or the toy is not showing the corner and the build stops). On: the speed goal flown reaches 130 km/h
+  or more on the flank; the collective within 0.05 of its top under 125 km/h for no more than 3 s in all; the
+  speed-up never faster than 0.8 m/s²; back at 100 km/h (±3 km/h) within 40 s of the ground levelling; never
+  under 40 m.
+- **(ca)** `climb_by_speed` alone on the same ground at a commanded 100 km/h: the plan's upper rate is 8.0 m/s
+  at 100 km/h and what the ground needs at 135 km/h and above; at 150, 200 and 250 km/h the digest of the
+  switch off.
+- **(cb)** a goal is not terrain: 100 km/h, "altitude 900" from 300 m over flat ground at the routine 8 m/s,
+  and again with the routine climb set to 12 m/s: the speed goal flown is 100 km/h on every step, `lift` 0.
+- **(cc)** no fight: commanded speed swept 100 to 280 km/h against the speed the ground allows (10 to 300 km/h)
+  and `lift` (0 to 1): the speed goal flown is always between the commanded speed and 135 km/h; for a command at
+  or above 135 km/h it equals D9-6 alone; for one at or under it D9-6 changes nothing.
+- **(cd)** both switches 0 and `best_climb_kmh` 100: the digest of the law of 1.21, bit for bit. Tests (bf) to
+  (bo) with the amendment on: every result that moves is listed with its old and new reading and the reason
+  (a speed that went under 135 km/h before); nothing is re-pinned silently.
+
+Re-pinned by name: (bb) and (bg) (their "100 km/h" reads 135 km/h, marked in place).
+
+Build order: (a) D12-8 and D12-9 with (bx); `bench/ground_line.py` (`toy` and `store 180 120 105`) and the
+toy's steep cases re-run at 135 km/h, the new table written under 1.19 (5) as "as answered a third time", and
+**every row that falls under its go at 135 km/h is reported to the user before card 10**, not re-pinned; (b)
+D12-10 with (by), (bz), (cb), (cc); (c) D12-11 with (ca); (d) (cd), the trace, the in-flight names, the replay
+tool. Then the Reviewer, then the plan check (per amendment and whole plan, with amendments 9 and 10), then
+card 10.
+
+**(12) Card 10, and its go**
+
+Same mission and start as card 9 (off Polis, 300 m, calm, SAU off), flown by the main loop through the debug
+API with its guard, the user in the cockpit, hand near the controls on rows 1 and 2. Branch
+`feature/bl-b154-one-law`.
+
+| Row | Where and how | Go |
+|---|---|---|
+| 0 The commanded climb at 100 km/h | over the sea, heading 000, 100 km/h, "altitude 900" from 300 m at the routine 8 m/s, then back to 300 m | **the speed 97 to 103 km/h throughout**, `ol_lift` 0 on every step; the nose within 5° of its heading; no break-off. Printed: the pedal's largest value and the collective's (the first reading of the routine climb at 100 km/h) |
+| 1 The corner, on gentle ground (provoked) | leg S, heading 180°, commanded 100 km/h, "altitude 100", with `routine_climb_rate_mps` set to 4 m/s by hand so that ground of 15 % asks more than the routine at 100 km/h | the speed goal rises toward 135 km/h where `ol_lift_w` passes 4 m/s and **returns to 100 km/h after the ground stops asking**; the speed-up at 0.8 m/s² at most; the nose within 5°; never under 80 m. Printed: the vertical speed when the speed goal starts down. If `ol_lift` stays 0 on leg S (its ground does not ask 4 m/s at 100 km/h), the row is flown on leg E |
+| 2 The corner, real (hand on the controls) | leg E, heading 120°, commanded 100 km/h, "altitude 60", to the first ridge; flown twice: as built, and with `speed_lift` 0 (the climb still bounded by speed) | **the nose within 5° of its heading, no break-off, no sink before the crest**; the collective within 0.05 of its top under 125 km/h for no more than 3 s; the pedal written never above 0.90 for more than 1 s; never under 40 m. Printed for both runs: the lowest height, the slowest and fastest speed, the seconds the floor's need was bound (U101) |
+| 3 A performance climb from 250 km/h to the bound | leg E, 250 km/h, "altitude 60", with `routine_climb_rate_mps` set to 4 m/s by hand so that the ground asks him to slow | **the speed never under 130 km/h** (the goal flown never under 135 km/h); the slowing at its performance pace; never under 40 m; 250 km/h back within 60 s of the ground levelling |
+| 4 Routine | 150 km/h level, "altitude 600" at the routine 8 m/s, a 90° turn | `ol_lift` 0 and `ol_open` 1 throughout; as card 9 |
+
+Rows 1 and 3 need `routine_climb_rate_mps` on the in-flight list (it is, 4 to 15 m/s) and set back to 8 m/s
+after each. A row fails outright as on card 9 (a collective movement faster than 0.4 /s; control left under
+0.4; a nose rate asked beyond 6 °/s). Not on this card: a climb at 100 km/h with the routine climb raised to
+12 m/s by hand (card 9c's row). With the protections parked nothing bounds it; it is a test setting, not flight.
+
+**(13) Risks, and the second-order effect**
+
+- **The floor's need can still take the collective to its top under 135 km/h.** D12-11 bounds what the plan
+  asks, not the protective need (rank 2), and with lift short the sharing gives the speed-up away first. A ridge
+  seen late at a commanded 100 km/h is that case, and it is the corner of (1) with nothing bounding it. Card 10
+  row 2 flies it with a hand on the controls. If the nose leaves there, the answer is already written: D12-1,
+  the pedal line, parked in (3).
+- **The lift starts when the ground asks, not 13 s before.** On a steady flank that is near its foot, and he
+  speeds up while already climbing. Counting the ask earlier by the speed-up's time was tried on paper and
+  dropped: with 14 s of lead a 10 m rock 300 m ahead reads as 10 m/s. If row 2 shows the lift arriving too
+  late, the lever is `lift_span_mps` (a smaller span lifts sooner), in flight.
+- **The return may start while he still climbs at the routine rate.** That is the commanded-speed case of row 0
+  and is meant to be fine; row 0 is its first measurement (card 9's first flight climbed 8 m/s at 100 km/h for
+  about 40 s with no break-off reported, by the wrong mechanism). If row 0 shows the pedal near its stop, the routine
+  climb at 100 km/h is itself too much and `open` wants a lower end; the user's climb-end reading is the hold to
+  add to D12-10.
+- **Ground of 30 % to 35 % is given up** (bench above; U102). U93 already makes it the player's.
+- **`open` between its ends is a straight line through two measured points.** Nothing is measured between 100
+  and 138 km/h.
+- **The provoked rows change `routine_climb_rate_mps` in flight.** It is shared with today's law; the card sets
+  it back, and a take by today's law in between would fly 4 m/s.
+
+**Second-order effect.** Stage 7 (slow flight and hover) inherits a law that leaves 100 km/h upward when ground
+asks; its own speed range starts under `min_take_ias_kmh`, where `open` is 0 by construction, so the hover law
+never meets the performance end until it has its own yaw bound (D12-1's cell form). The climb-by-speed function
+that D9-6 still lacks (1.20 (4)) now has its low end fixed at 135 km/h, so it is needed only from 135 to
+280 km/h, where card 9c measured three points.
 
 ### 2. What is not a rule any more
 
@@ -5896,6 +6243,13 @@ ceiling, not a value to fly with) and not D10-6's two. Record: `implementation-s
 (bo). The Reviewer runs on it; plan-aligner checks 10a against U96 (a) and as a whole with amendments 5, 8 and
 10 (the pedals and the sideslip at rest). Card 9's rows 0, 2 and 2b gain the read-outs of 1.20 (8g).
 
+**Amendment 12a, 2026-12-08:** the build before card 10 is 1.22 (11): D12-8 and D12-9 first (one value, the
+benches re-run at 135 km/h and every row that falls under its go reported before the card), then D12-10, then
+D12-11, then the digest and the trace. Amendment 12's protections (D12-1 to D12-7) are parked and not part of
+any stage. The Reviewer runs on it; plan-aligner checks 12a against the user's words of 2026-12-08 and as a
+whole with amendments 9 and 10 (two bounds on one speed goal, and the climb's two ends). Card 10 is 1.22 (12).
+The in-flight list gains `speed_lift`, `climb_by_speed`, `best_climb_kmh` and `lift_span_mps`.
+
 **Measured first, and what blocks on it**
 
 | Measurement | Blocks |
@@ -5919,6 +6273,15 @@ card has it); the slow-flight effect and the pedal's effect (Stage 7). Vibration
 not looked at separately; the step fits' remainders (R² 0.94 to 0.99 for the stick) leave little room for it.
 
 ### Affected Modules / Files
+
+**Amendment 12a (1.22 (8) to (13)):** `flight_law_one.lua` (new pure functions `M.speed_lift` and
+`M.climb_open`; `step_references`: D9-6 reads `best_climb_kmh`, the floor of D12-10 after it, `open` on D10-1's
+upper rate; trace fields `ol_lift_w`, `ol_lift`, `ol_open`), `flight_profile.lua` (`one_law`: `best_climb_kmh`,
+`lift_span_mps`, `speed_lift`, `climb_by_speed`; `one_law.speed_give_floor_kmh` removed), `debug_api.lua` (the
+four names), `tests/test_flight_law_one_lua.py` (tests (bx) to (cd); (bb) and (bg) re-pinned by name),
+`tools/replay_one_law.py`, `aircraft-layer/CLAUDE.md`, `plans/flight-law-one-law/bench/floor_135.py` (kept).
+**Not touched:** today's law and its own `speed_give_floor_kmh`, body-layer, the wire. **Not built:** everything
+1.22 (5) lists for the parked protections.
 
 **Amendment 10a (1.20 (8)):** `flight_law_one.lua` (new pure function `M.ball_per_deg`; `M.beta_at_rest`: the
 ball's own condition made the caller's choice; `step_steered`: D10-8 and the ball's live count; `init_at_take`:
@@ -6271,7 +6634,7 @@ law. Construction sites grepped at `018961ca`: the one law's state is built in *
 | the plan's own goal and measured height (new, not stored) | internal | every step | the plan's frame; read only by `advance_reference`, the clock and the corrections |
 | `terrain_binding` | internal | every step | true only while `need_ahead` is the larger need and binds; read by nothing but the trace and `tf_mode`'s exit |
 | `terrain_return` | never | always | false (V23 is gone in the one law) |
-| `speed_goal_flown_mps` | internal | every step | the commanded speed inside its existing bounds, then D9-6's bound (as answered, U90 and U91, answered again 2026-12-07: never brought under 100 km/h by ground, and a commanded speed at or under 100 km/h never slowed; *Superseded 2026-12-07 (U90, U91 answered again)*: ~~140 km/h both times~~); `speed_goal_mps` itself is never written by ground, so the speed returns by itself and `in_band_speed` keeps reading the command |
+| `speed_goal_flown_mps` | internal | every step | the commanded speed inside its existing bounds, then D9-6's bound **(amendment 12a, 2026-12-08, 1.22 (8): the bound is 135 km/h, and D12-10's floor is applied after it, so the value is never under the commanded speed's own 100 km/h, never above the larger of the commanded speed and 135 km/h, and computed afresh every step with nothing stored; *Superseded 2026-12-08 (amendment 12a, 1.22 (8) D12-9)*, the two "100 km/h" that follow)** (as answered, U90 and U91, answered again 2026-12-07: never brought under 100 km/h by ground, and a commanded speed at or under 100 km/h never slowed; *Superseded 2026-12-07 (U90, U91 answered again)*: ~~140 km/h both times~~); `speed_goal_mps` itself is never written by ground, so the speed returns by itself and `in_band_speed` keeps reading the command |
 | slack values | internal | the need ahead binds or releases | the same row as the floor's need today (height 0, the rest 1), reached at 2.0 per second |
 
 `M.ground_line`, `M.need_ahead`, `M.speed_allowed` and the points turned to the track are functions of the
@@ -6304,6 +6667,11 @@ row are functions of the present ground and speeds.
 
 
 ### Risks & Unknowns
+
+**Amendment 12a, 2026-12-08.** 1.22 (13) has the list. The two that matter most: the floor's need can still take
+the collective to its top under 135 km/h (D12-11 bounds the plan, not the protective need), which is the corner
+of card 9c with the parked pedal line as its written answer; and ground of 30 % to 35 % is given up with the
+bound at 135 km/h (U102).
 
 **Amendment 10, 2026-12-07.**
 - **Why the cockpit readings stood still is inferred, not verified.** The design does not depend on it, but two
@@ -6362,7 +6730,7 @@ row are functions of the present ground and speeds.
 - **Slowing as the way to lend speed for height is first flown here.** D9-6 rests on physics the law does not
   model (the flight path follows the nose at speed). If the card shows the speed coming down and the climb not
   improving, D9-6 is the wrong lever and the question goes back to the user's own technique (U84, parked).
-- **Ground he cannot out-climb.** Stretches of 30 % are on legs E and M; 8 m/s at 100 km/h is 29 %. **As answered (U90, U91; user, 2026-12-06; carried here 2026-12-07 by the build):** with the
+- **Ground he cannot out-climb.** Stretches of 30 % are on legs E and M; 8 m/s at 100 km/h is 29 %. **Amendment 12a (2026-12-08): the speed is given no further than 135 km/h, where 8 m/s is 21 % and the measured 12.3 m/s (peak, card 9c) is 33 %. Bench (`bench/floor_135.py`): a 30 % flank 43 m to 44 m lowest, a 35 % flank into the ground (U102). The 100 km/h numbers that follow are superseded and `bench/ground_line.py`'s legs are re-run in the build (1.22 (11)).** **As answered (U90, U91; user, 2026-12-06; carried here 2026-12-07 by the build):** with the
   speed given no further than 100 km/h, only the 25 % flank at 250 km/h (33 m lowest) and the 30 % stretches are ground he cannot
   out-climb, and legs E and M at "altitude 50" read 5 m to 42 m lowest (1.19 (5), the 100 km/h re-run); *Superseded 2026-12-07 (U90, U91 answered again)*: ~~with the speed given no further than 140 km/h, 8 m/s is 20.6 %: the bench's 25 % flank ended in the ground at every speed, and legs E and M at "altitude 50" read 5 m to 23 m lowest~~. More of card 8 is U93's case than
   amendment 9 sized; rows 7, 10 and 11 are where the pilot's hand is expected to be needed. Nothing in
@@ -6623,6 +6991,10 @@ row are functions of the present ground and speeds.
 
 ### Second-order effect
 
+**Amendment 12a:** Stage 7 (slow flight and hover) inherits a law that leaves 100 km/h upward when ground asks
+and that never opens the climb's performance end under 100 km/h; and D9-6's missing climb-by-speed function now
+has its low end at 135 km/h (1.22 (13)).
+
 **Amendment 10:** the routine end and the performance end of a value are the seam the parked flight modes need
 (1.20 (7)); a break (Stage 5) over rising ground now meets a plan that may climb at 12 m/s, which its card must
 read; the stale state is the first place the one law knows it cannot see the cockpit, which the SAU stage (6a)
@@ -6669,7 +7041,35 @@ is a per-aircraft cell, so a second helicopter fills it in with the rest of its 
 
 ### Decisions Requiring User Input
 
-**Amendment 12, 2026-12-08 (open).** Already decided by the user's words and built into 1.22, not asked again:
+**Answered 2026-12-08 (user, verbatim):** *"The root cause seems to be max climb at 100 km/h. Solution: speed
+130-140 km/h. Then maybe neither protection law is needed."*; then, to the main loop's proposals (1: the ground
+slow-down stops at 135 km/h, not 100 km/h; 2: both protections of amendment 12 parked, not built; and the
+question whether, under 130 km/h on a commanded speed with the ground asking for a full climb, he (a) speeds up
+to about 135 km/h for the climb and back after or (b) stays and climbs what 100 km/h allows): *"proposal 1 and
+2 accepted / option A"*. So:
+
+- **U98: answered, neither.** Both the pedal bound (D12-1) and the stepped rotor rule (D12-2 to D12-6) are
+  parked, not built (1.22 (3), (4)).
+- **U99: answered, the speed rises.** Not "less collective": he flies the full climb at about 135 km/h (option
+  A; 1.22 (8) D12-10, D12-11).
+- **U100: not answered, parked with the rule it asks about.** It is asked again if the stepped rule is taken up.
+- **U90, U91: answered a third time, 135 km/h** (1.22 (8) D12-9).
+
+**Amendment 12a, 2026-12-08 (open).**
+
+- **U101: The speed-up buys the nose, not a steeper path. Keep option A as decided, and fly card 10 row 2 both
+  ways?** At 100 km/h the routine 8 m/s follows 29 % of slope; at 135 km/h your measured climb follows 25 %
+  (mean) to 33 % (peak), and getting there costs about 32 m of height and 13 s. With `speed_lift` off he would
+  stay at 100 km/h and climb the routine 8 m/s (the full climb is closed under 135 km/h either way, D12-11).
+  recommend: yes, build A as decided and fly row 2 once with it and once without; why: it is two small
+  functions, and the trace of the two runs shows which one clears the ridge higher. Where A clearly earns its
+  place is a short hard climb (a ridge seen late), not a long flank.
+- **U102: With the bound at 135 km/h, ground of about 30 % to 35 % is given up. Accepted as yours (U93)?** Bench:
+  a 30 % flank 43 m to 44 m lowest; a 35 % flank into the ground, where the 100 km/h bound read 45 m on a climb
+  (10 m/s at 106 km/h) that card 9c showed he does not hold with the nose. recommend: yes; why: the 100 km/h
+  number was never real, and U93 already says ground beyond him is the player's.
+
+*Superseded 2026-12-08 (answered above; kept for the record):* **Amendment 12, 2026-12-08 (open).** Already decided by the user's words and built into 1.22, not asked again:
 the step is 20 % of the collective's travel and the checks are at 1 s, 2 s and 3 s; a rotor that keeps falling
 with the collective lowered is an engine out and out of scope; the give-back is gradual and finds the
 sustainable collective; the too-high value is cleared when the climb ends, read as a vertical speed of 3 m/s
@@ -6699,7 +7099,7 @@ or less outside hover.
 the climb asked grows with what the ground needs and slowing for ground gets its own pace (*"approved."*); the
 nose within a few degrees (*"A few degrees is ok"*); ground beyond him stays the player's (*"avoiding terrain
 that is not within Petroviches capabilities remains Player's responsibility"*; U93); terrain flies the
-performance end (*"terrain avoidance would fly performance"*); never under 100 km/h for ground (U90, U91); the
+performance end (*"terrain avoidance would fly performance"*); never under 100 km/h for ground (U90, U91; *Superseded 2026-12-08 (amendment 12a, 1.22 (8) D12-9)*: 135 km/h); the
 collective's 0.4 /s (U69); functions, not fixed limits; a goal is not terrain; limits before protection before
 routine.
 
@@ -6751,6 +7151,7 @@ or fixed limits (2026-12-06); overshoots that reach the goal are acceptable.
   it is your *"10% also for the floor, temporarily"* without a trigger to tune (the trigger had 52 edges once),
   and the present-floor line stays at 47.5 m. It does narrow what protection alone guarantees from 50 m to
   45 m ahead of him, which is why it is asked and not assumed.
+- *U90 and U91 below: answered 2026-12-06 (140 km/h), again 2026-12-07 (100 km/h), and a third time 2026-12-08 (135 km/h, amendment 12a; the note at the head of this section and 1.22 (8) D12-9).*
 - **U90: On ground steeper than his climb, he slows by up to 50 km/h to keep the set height. Agreed?** At
   250 km/h the collective gives 6.2 m/s (card 3): ground steeper than 9 % cannot be followed there. With this,
   "altitude 100" at 250 km/h up a 15 % flank reads 69 m lowest and 61 s low on the bench; without it, 49 m and
