@@ -129,6 +129,12 @@ class RunManager:
         self._ollama_url = ollama_url
         self._records: dict[str, _RunRecord] = {}
         self._records_lock = threading.Lock()
+        # `plans/mi-brief-prose/plan.md` Stage 6, `GET /brief/current` --
+        # the most-recently-started mission key, in-memory, lost on a
+        # service restart (same posture `RunManager`'s own in-flight
+        # records already accept -- the plan's Risks section: "the pilot
+        # would see a 404 until the next PUT /missions/{key}").
+        self._current_key: str | None = None
         self._queue: queue.Queue[str] = queue.Queue()
         self._worker = threading.Thread(
             target=self._run_loop, daemon=True, name="mi-run-worker"
@@ -178,9 +184,17 @@ class RunManager:
         self._queue.put(key)
         return "queued"
 
+    def current_key(self) -> str | None:
+        """The most-recently-started mission key (`GET /brief/current`,
+        plan Stage 6), or `None` if no mission has started this process."""
+        return self._current_key
+
     def announce_mission_start(self, key: str) -> None:
         """One line per `PUT /missions/{key}` -- every DCS mission start
-        body-layer hands over, reused or new, hot or cold."""
+        body-layer hands over, reused or new, hot or cold. Also the one
+        place `current_key()` is updated -- "always show the current
+        active mission" (explore notes, 2026-12-08)."""
+        self._current_key = key
         route = self._store.load_route(key) or {}
         start_kind = route.get("start_kind", "unknown")
         saved = (

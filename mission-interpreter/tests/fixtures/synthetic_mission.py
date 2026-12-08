@@ -286,4 +286,13 @@ def write_synthetic_miz(
                 + BRIEFING_IMAGE_FILENAME
                 + '" }',
             )
+            # The resolved image file itself -- `plans/mi-brief-prose/
+            # plan.md` Stage 6's `GET /brief/{key}/images/{n}.png` opens
+            # this zip member on demand; a fake PNG byte string is
+            # enough (never decoded by this subproject, see `miz/
+            # reader.py`'s own docstring on kneeboard images).
+            archive.writestr(
+                f"l10n/DEFAULT/{BRIEFING_IMAGE_FILENAME}",
+                b"\x89PNG\r\n\x1a\nfake-briefing-png-bytes",
+            )
     return path

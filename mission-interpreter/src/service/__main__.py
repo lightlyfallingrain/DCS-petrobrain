@@ -20,7 +20,12 @@ from player_intent.main import (
     DEFAULT_WORLD_MODEL_URL,
 )
 from service.runs import RunManager
-from service.server import DEFAULT_HOST, DEFAULT_PORT, MissionInterpreterServer
+from service.server import (
+    DEFAULT_HOST,
+    DEFAULT_PORT,
+    DEFAULT_STATIC_DIR,
+    MissionInterpreterServer,
+)
 from service.store import ReadingStore
 
 logger = logging.getLogger(__name__)
@@ -58,6 +63,15 @@ def main() -> None:
         help=f"Ollama daemon base URL (default: {DEFAULT_OLLAMA_URL})",
     )
     parser.add_argument(
+        "--static-dir",
+        type=Path,
+        default=DEFAULT_STATIC_DIR,
+        help=(
+            "pilot brief page's static assets directory "
+            f"(default: {DEFAULT_STATIC_DIR})"
+        ),
+    )
+    parser.add_argument(
         "--debug",
         action="store_true",
         help="log every request at DEBUG level",
@@ -77,7 +91,13 @@ def main() -> None:
         ollama_model=args.ollama_model,
         ollama_url=args.ollama_url,
     )
-    server = MissionInterpreterServer(store, manager, host=args.host, port=args.port)
+    server = MissionInterpreterServer(
+        store,
+        manager,
+        host=args.host,
+        port=args.port,
+        static_dir=args.static_dir,
+    )
     server.open()
     logger.info(
         "mission-interpreter service ready (readings_dir=%s)", args.readings_dir

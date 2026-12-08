@@ -58,10 +58,14 @@ _SYSTEM_PROMPT = (
     "You are assisting a DCS World Mi-24P Hind crew's pre-mission briefing "
     "analysis. You are given established mission facts (theatre, ownship, "
     "route) and the pilot's own-side briefing text (situation plus the "
-    "player's own side's task, if given). From this alone, produce four "
+    "player's own side's task, if given). From this alone, produce six "
     "sections: a one-line mission summary, the threat described in the "
-    "text, the support described for this flight, and the friendly "
-    "operations named in the text.\n\n"
+    "text, the support described for this flight, the friendly "
+    "operations named in the text, the communications/control plan "
+    "described in the text (who to contact, on what frequency, for what "
+    "purpose -- one line per contact, empty if the text says nothing "
+    "about this), and the navigation beacons (NDBs) named in the text "
+    "(one line per beacon, empty if none are named).\n\n"
     "You have no information beyond what is given to you. You must never "
     "invent a number, a unit, a position, or a frequency that is not "
     "already in the given text. You must never claim direct knowledge or "
@@ -82,6 +86,11 @@ def _narrative_value_schema() -> dict[str, Any]:
             "threat": {"type": "string"},
             "support": string_list,
             "friendly_operations": string_list,
+            # `plans/mi-brief-prose/plan.md` Stage 6 -- not in `required`:
+            # the model is invited, not forced, to produce these (see
+            # `schema.briefing_narrative`'s own module docstring).
+            "comms": string_list,
+            "ndbs": string_list,
         },
         "required": ["mission_summary", "threat", "support", "friendly_operations"],
     }

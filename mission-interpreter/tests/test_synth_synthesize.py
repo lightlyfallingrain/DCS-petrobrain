@@ -159,6 +159,28 @@ def test_happy_path_populates_narrative() -> None:
     )
     assert result.narrative.epistemic_status == "INFERENCE"
     assert result.narrative.confidence == "medium"
+    # `comms`/`ndbs` are absent from `_HAPPY_RESPONSE` -- plan Stage 6's
+    # optional fields degrade to `()`, not a parse failure.
+    assert result.narrative.value.comms == ()
+    assert result.narrative.value.ndbs == ()
+
+
+def test_comms_and_ndbs_populate_when_the_model_provides_them() -> None:
+    """Plan Stage 6: `comms`/`ndbs` are two more free-text sections, same
+    shape as `support`/`friendly_operations`, when the model does
+    provide them."""
+    response = json.loads(json.dumps(_HAPPY_RESPONSE))
+    response["narrative"]["value"]["comms"] = ["Volga, 119.700 MHz, zone control"]
+    response["narrative"]["value"]["ndbs"] = ["Al Hanadi, 414 kHz"]
+    client = _FakeOllamaClient(response)
+
+    result = synthesize_mission_understanding(
+        _base_understanding(), _BOTH_SIDES_BRIEFING, client, "red"
+    )
+
+    assert result.narrative is not None
+    assert result.narrative.value.comms == ("Volga, 119.700 MHz, zone control",)
+    assert result.narrative.value.ndbs == ("Al Hanadi, 414 kHz",)
 
 
 def test_model_claiming_fact_is_rejected_not_upgraded() -> None:

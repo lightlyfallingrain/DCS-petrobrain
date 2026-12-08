@@ -100,6 +100,8 @@ def _parse_narrative_value(raw: Any) -> BriefingNarrative:
         friendly_operations=_validated_string_list(
             raw.get("friendly_operations"), field_name="friendly_operations"
         ),
+        comms=_validated_optional_string_list(raw.get("comms"), field_name="comms"),
+        ndbs=_validated_optional_string_list(raw.get("ndbs"), field_name="ndbs"),
     )
 
 
@@ -109,6 +111,17 @@ def _validated_string_list(raw: Any, *, field_name: str) -> tuple[str, ...]:
             f"expected 'narrative.value.{field_name}' to be a list of strings"
         )
     return tuple(raw)
+
+
+def _validated_optional_string_list(raw: Any, *, field_name: str) -> tuple[str, ...]:
+    """`comms`/`ndbs` (plan Stage 6) are optional -- absent entirely
+    (`raw is None`, an older stored reading or a model that omits them)
+    degrades to `()` rather than raising, unlike `support`/
+    `friendly_operations`'s own required check (`schema.
+    briefing_narrative`'s own module docstring)."""
+    if raw is None:
+        return ()
+    return _validated_string_list(raw, field_name=field_name)
 
 
 def _validated_epistemic_status(raw: Any) -> EpistemicStatus:

@@ -71,6 +71,12 @@ _ROUTE_FILE = "route.json"
 _READING_FILE = "reading.json"
 _UNDERSTANDING_FILE = "understanding.json"
 _META_FILE = "meta.json"
+#: `plans/mi-brief-prose/plan.md` Stage 6 -- the own side's briefing-
+#: image filenames (`runtime.route_read.read_briefing_images`), written
+#: once per key at `PUT /missions/{key}` time, same as `route.json`.
+#: Images are not FACT data the model touches, so they are never added
+#: to `BriefingFacts`/`understanding.json` -- this is their one home.
+_IMAGES_FILE = "images.json"
 
 QuestionsOutcome = Literal["answered", "skipped", "none"]
 
@@ -164,6 +170,21 @@ class ReadingStore:
         run, `server.py`'s `PUT`-before-`POST /full` ordering) is what
         this module relies on for that."""
         return self._key_dir(key) / _MISSION_FILE
+
+    # -- briefing images (Stage 6 of `plans/mi-brief-prose/plan.md`) --
+
+    def save_images(self, key: str, images: tuple[str, ...]) -> None:
+        _atomic_write_json(self._key_dir(key) / _IMAGES_FILE, {"images": list(images)})
+
+    def load_images(self, key: str) -> tuple[str, ...]:
+        """`()` when nothing was ever saved for `key` (a key stored
+        before this field existed, or a mission with no briefing
+        images) -- never a missing-file error."""
+        data = _read_json(self._key_dir(key) / _IMAGES_FILE)
+        images = data.get("images") if data is not None else None
+        if not isinstance(images, list):
+            return ()
+        return tuple(name for name in images if isinstance(name, str))
 
     # -- route (Stage 1's model-free read) -----------------------------
 
