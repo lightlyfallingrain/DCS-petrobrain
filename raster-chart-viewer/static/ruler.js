@@ -147,6 +147,27 @@
   }
 
   // The ruler's own bounding half-extents at `angleDeg`, for glass-tools.js's clampCenter -- the
+  // The engraved (ticked) edge of the ruler as a screen-space segment, from the 0 km end to the
+  // far end. The ticks are drawn along the face's local top edge (y = 0), 0 at the local left,
+  // and the face is rotated by `angleDeg` about its centre. Exposed for the next RC-3 stage,
+  // marker snapping to the ruler edge (plan.md, "Out of scope": "The ruler's code should expose
+  // its edge line"). Returns null for a non-finite input.
+  function engravedEdgeLine(center, lengthPx, widthPx, angleDeg) {
+    if (
+      !center || !isFiniteNumber(center.x) || !isFiniteNumber(center.y) ||
+      !isFiniteNumber(lengthPx) || !isFiniteNumber(widthPx) || !isFiniteNumber(angleDeg)
+    ) {
+      return null;
+    }
+    var rad = (angleDeg * Math.PI) / 180;
+    var cos = Math.cos(rad);
+    var sin = Math.sin(rad);
+    function toScreen(u, v) {
+      return { x: center.x + u * cos - v * sin, y: center.y + u * sin + v * cos };
+    }
+    return { zero: toScreen(-lengthPx / 2, -widthPx / 2), end: toScreen(lengthPx / 2, -widthPx / 2) };
+  }
+
   // AABB of a `lengthPx` x `widthPx` rectangle rotated by `angleDeg` about its own centre.
   function rectHalfExtent(lengthPx, widthPx, angleDeg) {
     if (!isFiniteNumber(lengthPx) || !isFiniteNumber(widthPx) || !isFiniteNumber(angleDeg)) {
@@ -167,7 +188,8 @@
     MIN_LABEL_SPACING_PX: MIN_LABEL_SPACING_PX,
     pickMinorStepKm: pickMinorStepKm,
     buildTickList: buildTickList,
-    rectHalfExtent: rectHalfExtent
+    rectHalfExtent: rectHalfExtent,
+    engravedEdgeLine: engravedEdgeLine
   };
 
   // DOM/glass-tools wiring. Guarded so this file loads cleanly under `node --test` (no
@@ -364,6 +386,14 @@
         onTierOpened: function (terrainKey, tier) {
           tool.enabled = tier === "32m";
           setOut(false);
+        },
+        // The engraved edge as a screen-space segment {zero, end} in chartAreaElement px, or
+        // null while the ruler is put away. For the marker-snapping stage; read-only.
+        getEdgeLine: function () {
+          if (!tool.out || !tool.enabled) {
+            return null;
+          }
+          return core.engravedEdgeLine(tool.center, tool.lengthPx, RULER_WIDTH_PX, tool.angleDeg);
         }
       };
     };

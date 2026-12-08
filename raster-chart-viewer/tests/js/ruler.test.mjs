@@ -92,3 +92,20 @@ test("rectHalfExtent falls back to a zero extent for non-finite input (sane valu
   assert.deepEqual(Ruler.rectHalfExtent(NaN, 20, 0), { halfW: 0, halfH: 0 });
   assert.deepEqual(Ruler.rectHalfExtent(100, 20, Infinity), { halfW: 0, halfH: 0 });
 });
+
+test("engravedEdgeLine: horizontal ruler's ticked edge runs along its top, 0 at the left", () => {
+  const edge = Ruler.engravedEdgeLine({ x: 100, y: 50 }, 200, 20, 0);
+  assert.deepEqual(edge, { zero: { x: 0, y: 40 }, end: { x: 200, y: 40 } });
+});
+
+test("engravedEdgeLine: rotated 90 degrees about the centre", () => {
+  const edge = Ruler.engravedEdgeLine({ x: 100, y: 50 }, 200, 20, 90);
+  assert.ok(Math.abs(edge.zero.x - 110) < 1e-9 && Math.abs(edge.zero.y - -50) < 1e-9);
+  assert.ok(Math.abs(edge.end.x - 110) < 1e-9 && Math.abs(edge.end.y - 150) < 1e-9);
+});
+
+test("engravedEdgeLine returns null for non-finite input (sane values)", () => {
+  assert.equal(Ruler.engravedEdgeLine({ x: NaN, y: 0 }, 200, 20, 0), null);
+  assert.equal(Ruler.engravedEdgeLine({ x: 0, y: 0 }, 200, 20, Infinity), null);
+  assert.equal(Ruler.engravedEdgeLine(null, 200, 20, 0), null);
+});
