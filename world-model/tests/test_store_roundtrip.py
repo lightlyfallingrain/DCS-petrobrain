@@ -133,6 +133,38 @@ def test_feature_roundtrip_preserves_provenance_and_confidence_json(
         conn.close()
 
 
+def test_feature_insert_computes_name_ascii_from_name(tmp_path: Path) -> None:
+    # WM-M11 Stage 3: `name_ascii` is derived at insert time
+    # (`text_fold.fold_name`), not authored on `StoredFeature` -- a feature
+    # with no name stores `name_ascii = NULL` too, never an empty string.
+    db_path = tmp_path / "test.sqlite"
+    conn = open_for_build(db_path)
+    try:
+        named = _feature()
+        unnamed = StoredFeature(
+            kind="water",
+            geom_type="LineString",
+            geometry=[(0.0, 0.0), (1.0, 1.0)],
+            name=None,
+            subtype=None,
+            tags={},
+            source_id=None,
+            source_ref=None,
+            provenance={},
+            confidence={},
+            position_uncertainty_m=None,
+        )
+        insert_features(conn, [named, unnamed])
+
+        rows = conn.execute(
+            "SELECT name, name_ascii FROM feature ORDER BY id"
+        ).fetchall()
+        assert rows[0] == ("Test Town", "test town")
+        assert rows[1] == (None, None)
+    finally:
+        conn.close()
+
+
 def test_feature_insert_populates_rtree_bbox(tmp_path: Path) -> None:
     db_path = tmp_path / "test.sqlite"
     conn = open_for_build(db_path)
@@ -209,6 +241,21 @@ def test_check_schema_version_raises_on_mismatch(tmp_path: Path) -> None:
         conn.commit()
         with pytest.raises(ValueError, match="schema_version"):
             check_schema_version(conn)
+    finally:
+        conn.close()
+
+
+def test_open_for_build_creates_feature_indexes(tmp_path: Path) -> None:
+    # WM-M11 Stage 3: `idx_feature_kind` (so `nearest_feature`'s
+    # kind-filtered candidate search has an index to narrow by `kind` at
+    # all) and `idx_feature_kind_name_ascii` (so `find_place_by_name` can
+    # prefilter in SQL without decoding every named feature).
+    db_path = tmp_path / "test.sqlite"
+    conn = open_for_build(db_path)
+    try:
+        index_names = {row[1] for row in conn.execute("PRAGMA index_list(feature)")}
+        assert "idx_feature_kind" in index_names
+        assert "idx_feature_kind_name_ascii" in index_names
     finally:
         conn.close()
 

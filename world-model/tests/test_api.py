@@ -15,6 +15,7 @@ import json
 import sqlite3
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
@@ -155,6 +156,57 @@ def test_find_place_by_name_missing_text_returns_400(
 ) -> None:
     status, _body = _get(running_server, "/find_place_by_name")
     assert status == 400
+
+
+def test_find_place_by_name_normal_kinds_still_works(
+    running_server: WorldModelAPIServer,
+) -> None:
+    status, body = _get(
+        running_server, "/find_place_by_name?text=Jablah&kinds=named_place,airfield"
+    )
+    assert status == 200
+    assert isinstance(body, list)
+    assert body[0]["name"] == "Jablah"
+
+
+def test_find_place_by_name_kinds_whitespace_and_duplicates_cleaned(
+    running_server: WorldModelAPIServer,
+) -> None:
+    status, body = _get(
+        running_server,
+        "/find_place_by_name?text=Jablah&kinds="
+        + urllib.parse.quote(" named_place , named_place ,named_place"),
+    )
+    assert status == 200
+    assert isinstance(body, list)
+    assert body[0]["name"] == "Jablah"
+
+
+def test_find_place_by_name_empty_token_flood_handled_without_exception(
+    running_server: WorldModelAPIServer,
+) -> None:
+    """`plans/wm-m11-stage3/security-review.md`'s re-check: ~33,000 empty
+    comma-separated `kinds` tokens must not raise an uncaught
+    `sqlite3.OperationalError` -- cleaning drops every empty token, leaving
+    the empty list, which is treated as "no kinds given"."""
+    status, body = _get(
+        running_server, "/find_place_by_name?text=Jablah&kinds=" + "," * 33_000
+    )
+    assert status == 200
+    assert isinstance(body, list)
+    assert body[0]["name"] == "Jablah"
+
+
+def test_find_place_by_name_too_many_distinct_kinds_returns_400(
+    running_server: WorldModelAPIServer,
+) -> None:
+    many_kinds = ",".join(f"kind{i}" for i in range(50))
+    status, body = _get(
+        running_server, f"/find_place_by_name?text=Jablah&kinds={many_kinds}"
+    )
+    assert status == 400
+    assert isinstance(body, dict)
+    assert "kinds" in body["error"]
 
 
 def test_line_of_sight_happy_path(running_server: WorldModelAPIServer) -> None:

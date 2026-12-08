@@ -91,7 +91,7 @@ order:
 
 Ahead:
 
-- [[WM-M11]] — Provenance out of the LOS primitive, and the fixes that must ride the forced rebuild — **RESCOPED 2026-10-16 and 2026-12-03**: Stages 1 (LOS provenance), 2 (stored vertical error) and 4 (build time) rejected, Stages 3 and 5 stand, queued after `BL-B150`
+- [[WM-M11]] — Provenance out of the LOS primitive, and the fixes that must ride the forced rebuild — **RESCOPED 2026-10-16 and 2026-12-03**: Stages 1 (LOS provenance), 2 (stored vertical error) and 4 (build time) rejected, Stages 3 and 5 stand, queued after `BL-B150`; Stage 3 done 2026-12-08 (`feature/wm-m11-stage3`), Stage 5 not started — milestone stays open
 
 ## Backlog (open, unscheduled)
 
@@ -116,6 +116,7 @@ renumbered, `[x]` items included (root `CLAUDE.md`, "Backlog Management").
 - [[WM-B14]] — A region-row-less store slips past body-layer's startup guard
 - [[WM-B15]] — Multi-theatre support — Afghanistan, Caucasus, Kola
 - [[WM-B16]] — Incremental per-layer pipeline builds
+- [[WM-B17]] — `describe_position`'s road lookup is ~80 % of its cost (filed 2026-12-08 from WM-M11 Stage 3's benchmark)
 
 `WM-B15` and `WM-B16` were minted by the 2026-10-09 conversion. Both were prose bullets in this
 section with no checkbox and no ID, and both are distinct outstanding actions rather than

@@ -789,7 +789,9 @@ def find_place(enrichment: EnrichmentContext, text: str) -> list[ToolResult]:
     Deliberately naive substring matching, same caveat as `find_place_by_
     name`'s own docstring: "the LZ" or "the ridge to the west" will not
     resolve here, only names literally close to a stored feature's `name`
-    field."""
+    field. `text` shorter than 3 letters once trimmed/folded returns `[]`,
+    same minimum-length floor as `find_place_by_name` -- see its
+    `_MIN_QUERY_LEN` comment for why."""
     matches = find_place_by_name(enrichment.conn, text)
     return [_place_result(match) for match in matches]
 

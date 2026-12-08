@@ -2,7 +2,33 @@
 
 - [ ] **WM-M11 — RESCOPED 2026-10-16 and 2026-12-03: Stages 1 (the LOS primitive's provenance), 2
   (the stored vertical error) and 4 (build time) are REJECTED; Stages 3 and 5 stand. Filed 2026-10-05,
-  not started.** #status/open · **queued after `[[BL-B150]]`, ahead of `[[BL-B144]]`** (user, 2026-12-03)
+  Stage 3 done 2026-12-08 (`feature/wm-m11-stage3`), Stage 5 not started.** #status/open · **queued after `[[BL-B150]]`, ahead of `[[BL-B144]]`** (user, 2026-12-03)
+
+  **Stage 3 done 2026-12-08.** Both standing items shipped: `idx_feature_kind` + `feature.name_ascii`
+  (`SCHEMA_VERSION` 3 → 4) and `find_place_by_name`'s SQL-side `instr()` prefilter with
+  accent-/case-insensitive folding (`text_fold.fold_name`, U1). Item 2 (the resident cache) was
+  added then dropped mid-implementation (U3) once measured stale — see the dated note in the Stage
+  3 entry below. A 3-character query-length minimum and a `kinds=` cap (`_MAX_KIND_FILTERS = 12`)
+  were added during the security pass, both closed. Measured on `syria-full.sqlite`
+  (`research/2026-12-07-wm-m11-stage3-benchmark.md`): `find_place_by_name` ~600× faster (1.2 s →
+  2–5 ms on realistic needles); `describe_position` only marginally faster (~50 ms → ~48 ms at the
+  theatre centre) because the dominant cost turned out to be the road lookup, not the rare-kind
+  scan the milestone was filed against — filed as `[[WM-B17]]`, out of this stage's scope. The
+  `SCHEMA_VERSION` bump requires the rebuild the user already accepted (2026-12-03) and orphans
+  any existing `<region>-probe.sqlite` (U2, accepted: "orphan them, it's fine") — **`#needs-flight`:
+  the user runs the rebuild on the Windows/DCS box and a fresh probe-data mission before this is
+  live on `main`.** DoD (full suite, both touched subprojects): world-model 630 passed/3 skipped;
+  body-layer 3,506 passed/4 xfailed, plus 2 pre-existing failures and 15 pre-existing collection
+  errors, all from a missing `lupa` package in this dev venv, unrelated to this diff — see
+  `dod-check.md`.
+  **Milestone-completion question**: Stage 3's completion does not change Stage 5's scope or
+  invalidate anything Stage 5 relies on — Stage 5's four items (the `.routes` plausibility
+  fallback, `check_schema_version`'s one caller, the read-write API socket, `--srtm-grid-spacing-m`
+  validation) are independent of the query layer and untouched here. The one thing it does change:
+  `[[WM-B8]]` (the fixture-scale elevation grid this milestone's own note said "should not land
+  before Stage 3 is decided") is moot — it was separately REJECTED 2026-10-16, so nothing was
+  waiting on this. `[[WM-B9]]` (`find_place_by_name` scans ~49k rows) is the backlog entry Stage 3
+  item 3 fixes; closed below.
 
   **User direction, 2026-10-16:** *"WM-* could cleanup and reject the LOS items."* Taken at its
   word for the LOS half and **deliberately not wider**, because this milestone is only
@@ -110,6 +136,38 @@
      101× cheaper**, with a 91 ms one-time load. This is on body-layer's per-poll path via
      `CalloutScheduler.tick`, so it compounds with [[BL-11]] Stage 3 — measure after both, not after
      either.
+  3. **`find_place_by_name` decodes ~49.5k rows to answer one name search** (added 2026-12-07 from
+     the mission-interpreter session, by user direction; **user picked option 1**). Measured on
+     `syria-full.sqlite` via HTTP `GET /find_place_by_name`: **0.74–0.97 s per call**; MI-7 had run
+     ~350 calls per mission (~286 s) before it narrowed to trigger-zone names, and each call is still
+     slow. Cause: `query/search.py:92` calls `all_features(conn, PLACE_KINDS)`, which loads and
+     decodes every settlement/named_place/navaid/airfield row, `geom_json` (settlement outlines)
+     included, then substring-matches in Python. Syria: settlement 26,182 (3,817 named),
+     named_place 23,177, navaid 151, airfield 35, of ~360k rows total.
+     - **Option 1 (chosen): filter in SQL before decoding** — `WHERE kind IN (…) AND name IS NOT NULL
+       AND name LIKE '%' || ? || '%' ESCAPE '\'`, escaping `%`/`_`/`\` in the user text; keep the
+       Python `.lower()` check on returned rows for exactness. Same result shape and order
+       (exact-match first, confidence 1.0 vs substring 0.6, then by name). **No schema change, no
+       rebuild** — unlike items 1–2, this one is not rebuild-gated. Expected ~0.8 s → tens of ms;
+       **measure before/after on `syria-full.sqlite`**.
+     - **Caveat to check when building:** SQLite `LIKE` folds case for ASCII only, while Python
+       `.lower()` folds Unicode. A name whose case differs from the query only in a non-ASCII letter
+       would be dropped by the prefilter. Check whether any stored names are non-ASCII before relying
+       on `LIKE` alone; if they are, prefilter on something case-neutral and leave case to Python.
+     - **Not now:** option 2, an index on `(kind, name)` (rides the same rebuild as item 1, or a
+       `CREATE INDEX` per store) — only if option 1 is still slow. Option 3, FTS5 trigram — not
+       needed at this size.
+
+     **DROPPED 2026-12-08 (U3).** Measured on a syria-v4 migrated copy
+     (`research/2026-12-07-wm-m11-stage3-benchmark.md`): `ridge`/`valley` have held ~235k rows each
+     since WM-M10, well above the 2,000-row resident-cache gate, so only `airfield`/`runway` would
+     ever go resident in practice — saving ~3.6 ms of ~50 ms per `describe_position`, not the 101×/
+     0.296 ms figure above, which was sized against the pre-WM-M10 86-feature count. User direction:
+     drop it (the implementer's own recommendation). `use_resident_cache`, `_resident_cache`,
+     `_resident_cache_key`, `_resident_features`, `_RESIDENT_CACHE_MAX_FEATURES` and the
+     `describe.py` wiring were removed; item 1 (`idx_feature_kind`) and item 3
+     (`find_place_by_name`) stand unchanged. The ~40 ms road-network cost this measurement surfaced
+     is filed as [[WM-B17]].
   3. **`find_place_by_name` decodes ~49.5k rows to answer one name search** (added 2026-12-07 from
      the mission-interpreter session, by user direction; **user picked option 1**). Measured on
      `syria-full.sqlite` via HTTP `GET /find_place_by_name`: **0.74–0.97 s per call**; MI-7 had run
