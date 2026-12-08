@@ -13,6 +13,7 @@ docstring)."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from typing import Any
 
@@ -89,7 +90,19 @@ def channels_for_frequency(
         name = cockpit_radio_name(unit_type, str(radio_id))
         for channel_id in _sorted_keys(channels):
             freq = channels[channel_id]
-            is_number = isinstance(freq, (int, float)) and not isinstance(freq, bool)
+            # "Sane values, always" (root `CLAUDE.md`): `freq` is raw
+            # `.miz`-file content crossing the process boundary --
+            # `isinstance` alone lets a NaN/Infinity through (neither
+            # ever raises in `float()` and `NaN == NaN` is always
+            # `False`, so a NaN would just never match here, but a
+            # `math.isfinite` guard says so explicitly rather than by
+            # accident, matching this module tree's sibling float-parses
+            # (`briefing_facts._finite_or_none`, `miz.reader._finite_float`).
+            is_number = (
+                isinstance(freq, (int, float))
+                and not isinstance(freq, bool)
+                and math.isfinite(freq)
+            )
             if is_number and freq == frequency_mhz:
                 found.append((name, shifted_channel(channel_id, name)))
     return found

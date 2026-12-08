@@ -219,19 +219,23 @@ footer { text-align: center; color: var(--dim); font-size: 0.78rem; padding: 2re
 <div class="wrap">
   <div class="hero">
     <div class="hero-inner">
-      <div class="eyebrow">MI-8 &middot; Acceptance Card</div>
+      <div class="eyebrow">MI-8 &middot; Acceptance Card (updated 2026-12-08)</div>
       <h1>The Pilot's Brief, on the LAN</h1>
       <div class="sub">A condensed, relevance-filtered brief beside the mission's own briefing
-        images -- replacing the old brief that came out padded with world news and missing the
-        actual task.</div>
+        images. This update folds in nine fixes from the first real flight test: mission name
+        (not a hash), correct ATGM/rocket round counts, "Allied operations" with roles carried
+        over from comms, a tidied friendly-ground list, split Comms/Navigation cards, "Navaids",
+        and two-column radio presets.</div>
       <div class="video-game-note">Petrobrain is a hobby add-on for the DCS World flight-simulation
         video game. Everything below concerns simulated game systems; nothing here controls real
         hardware.</div>
       <div class="branch">
         <div class="label">Branch to test</div>
-        <div><code>main</code> &mdash; MI-8 merged, tip <code>047089a1</code>; the
-          <code>fix/miz-read-guards</code> zip-read-cap fix (MI-B2/MI-B5/MI-B6) also merges to
-          <code>main</code> on this DoD pass, tip <code>918c835d</code>.</div>
+        <div><code>main</code> &mdash; MI-8 and the zip-read-cap fix are already there. The
+          2026-12-08 brief-page fix pass (DoD PASSED on tip <code>15a96d0e</code>,
+          <code>feature/mi-brief-page-fixes</code>) is held un-merged at the user's own request
+          (they are testing flight law in the root checkout) &mdash; fly this card
+          <strong>once that branch lands on <code>main</code></strong>, not before.</div>
       </div>
     </div>
   </div>
@@ -245,9 +249,13 @@ footer { text-align: center; color: var(--dim); font-size: 0.78rem; padding: 2re
       <span class="unverified">UNVERIFIED -- live service needs your Mac's Ollama daemon</span>
     </div>
     <p style="color:var(--dim); font-size:0.88rem; margin-top:0.8rem;">Verified from this agent's
-      side instead: <code style="font-family:var(--mono)">python -m service --help</code> runs
-      clean from the subproject's own venv; ruff/mypy/the full test suite all pass (both for MI-8
-      and, now, for the zip-read-cap fix). The live page itself could not be run here.</p>
+      side instead: <code style="font-family:var(--mono)">PYTHONPATH=src .venv/bin/python -m
+      service --help</code> runs clean from the subproject's own venv (note the
+      <code style="font-family:var(--mono)">PYTHONPATH=src</code> &mdash; the run-script sets it,
+      a bare module invocation does not); ruff/mypy/the full test suite all pass. The real stored
+      mission's page JSON was also rendered directly against the current code (read-only, no
+      server) and matches the fix pass's own figures exactly. The live page itself &mdash; a real
+      mission start, a browser, a fresh live-Ollama MI-4 run &mdash; could not be run here.</p>
     <p style="margin-top:0.8rem;">Open once a mission has started:</p>
     <div class="url-line">http://$MISSION_INTERPRETER_IP:7802/</div>
     <p style="color:var(--dim); font-size:0.85rem;">($MISSION_INTERPRETER_IP is in your own
@@ -263,50 +271,70 @@ footer { text-align: center; color: var(--dim); font-size: 0.78rem; padding: 2re
     <h2>Known, filed, non-blocking</h2>
     <div class="filed fixed"><code>[[MI-B2]]</code>/<code>[[MI-B5]]</code>/<code>[[MI-B6]]</code>
       -- the unguarded `.miz` zip-member decompression gap this card used to flag as filed-but-open
-      is now <strong>fixed on <code>main</code></strong> (<code>fix/miz-read-guards</code>, DoD
-      PASSED 2026-12-08). Nothing to test differently -- a normal mission start and check 8 below
+      is <strong>fixed on <code>main</code></strong> (<code>fix/miz-read-guards</code>, DoD PASSED
+      2026-12-08). Nothing to test differently -- a normal mission start and check 8 below
       (briefing images show) already exercise the fixed path, now through a capped read instead of
       an unguarded one. Still <code>#needs-flight</code>: no live sortie has run the capped path
-      yet, so flying this card also clears that tag.</div>
-    <div class="filed">Comms/NDB numbers are checked only for being <em>present</em> in the source
-      text, not for being tied to the <em>right</em> fact -- a frequency equal to some unrelated
-      number in the briefing (a time, a tail number) could in principle pass. Not expected to
-      matter on real missions seen so far.</div>
+      yet.</div>
+    <div class="filed fixed">Own-flight pairing ("Mi-24P x2" when there's a wingman) only folds the
+      lead into the Flight line when the <code>.miz</code> itself carries a <code>Follow</code>/
+      <code>Escort</code> order between the two groups. On <em>this</em> CSAR mission (220/218)
+      there is no such order -- "wingman to 218" is the briefing text's own wording, not a
+      structural fact -- so the Flight line correctly stays <code>Mi-24P x1</code> and 218 stays in
+      the Allied operations table. <strong>User's own call (choice C, 2026-12-08):</strong> leave
+      this to editing the mission's own route in the Mission Editor, not a code fix. Expected
+      behaviour, not a defect, if you see it on this mission.</div>
+    <div class="filed">Comms/Navaids numbers are checked only for being <em>present</em> in the
+      source text, not for being tied to the <em>right</em> fact -- a frequency equal to some
+      unrelated number in the briefing (a time, a tail number) could in principle pass. Not
+      expected to matter on real missions seen so far.</div>
   </section>
 
   <section>
     <h2>Bring back</h2>
     <div class="bringback"><span class="n">1</span><span class="q">Does the condensed brief
       actually read faster/better in the cockpit than the old padded one?</span></div>
-    <div class="bringback"><span class="n">2</span><span class="q">Comms/NDBs prose from the real
-      model -- does it stay faithful to the source text even where the numbers check out?</span></div>
+    <div class="bringback"><span class="n">2</span><span class="q">Comms/Navaids prose from the real
+      model -- does it stay faithful to the source text even where the numbers check out, and does
+      it now actually stop repeating the radio name/channel after the prompt tweak?</span></div>
+    <div class="bringback"><span class="n">3</span><span class="q">Does the mission's own name show
+      in the title now (not "Mission" / not a hash)? It will on a <em>fresh</em> MI-4 run; a mission
+      read before this fix was built will still show "Mission" until re-run.</span></div>
+    <div class="bringback"><span class="n">4</span><span class="q">Allied operations table: are the
+      callsign/type/count columns noticeably narrower, and is the count column centered? Do the
+      roles shown for Su-25/Su-27/Mi-24P flights read right ("friendly air cover", "prior-strike
+      pair", etc.)?</span></div>
     <div class="surprise">Anything on the page that reads wrong, missing, or surprising is worth
       more than anything on this list.</div>
   </section>
 
   <div class="pass">
     <div class="eyebrow">Pass criteria</div>
-    All ten checks above produce the expected result, and nothing on the page reads as
-    hallucinated, omniscient (an enemy position, count, or name appearing), or otherwise beyond
-    what the mission file or Petrovich could actually know.
+    All checks above produce the expected result, and nothing on the page reads as hallucinated,
+    omniscient (an enemy position, count, or name appearing), or otherwise beyond what the mission
+    file or Petrovich could actually know.
   </div>
 
-  <footer>mi-brief-prose + miz-read-guards &middot; checkbox state is local to this browser only</footer>
+  <footer>mi-brief-prose + miz-read-guards + 2026-12-08 brief-page fixes &middot; checkbox state is
+    local to this browser only</footer>
 </div>
 
 <script>
 (function () {
   "use strict";
   var CHECKS = [
-    { b: "Section order", t: "Mission, Flight, Loadout, Threat, Allied flights, Comms, Navigation plan, NDBs, Weather, Take off and departure, Radio presets &mdash; in that order." },
-    { b: "Only task-relevant story", t: "No world news, no padding prose. CSAR test case: “Su-24M (tail 83) crew ejected near Kepir at 10:24, over enemy territory. Find and pick them up, return, land on the helipad you took off from.”" },
-    { b: "Allied flights list is short", t: "Stored data keeps every known own-side flight; the page shows only the ones relevant to your route. Do the ones shown make sense as “worth knowing about”?" },
-    { b: "Friendly ground units on your route", t: "Named by their raw DCS unit type (e.g. BTR-82A), not a made-up label." },
-    { b: "Comms and NDBs are their own blocks", t: "Pulled from the briefing text, frequencies matching the file. Nothing invented should ever appear &mdash; every number is checked against the source text first." },
+    { b: "Section order", t: "Mission, Flight, Loadout, Threat, Allied operations, Comms, Navigation plan, Navaids, Weather, Take off and departure, Radio presets &mdash; in that order, Comms and Navigation plan now in their own separate cards (not one shared frame)." },
+    { b: "Mission title shows the mission's own name", t: "Not the literal word “Mission” and never the storage hash. (A mission read before this fix was built still shows “Mission” until re-run &mdash; see Bring back #3.)" },
+    { b: "Only task-relevant story, short weapon names", t: "No world news, no padding prose; weapon names are short (not the full DCS CLSID string), in both the page's loadout and the console printout." },
+    { b: "Loadout totals are the real round count",t: "ATGM pods (Shturm/Ataka) count as 2 missiles per hardpoint &mdash; e.g. 4 pylons of “2 x 9M114 Shturm” reads as “4 x 9M114 Shturm”, not “2 x”. Rocket pods (S-8KOM etc.) multiply straight by pylon count &mdash; a pod on each of 2 pylons reads as the full combined round count (e.g. “40 x S-8KOM” for two 20-round pods)." },
+    { b: "Allied operations table is narrow and the count column is centered", t: "Callsign/type/count columns take noticeably less width than before. A flight named in the comms text (e.g. a CAS or escort pair) shows its “what they do” role in the table, not a bare editor task label &mdash; and not listed a second time as a separate comms line." },
+    { b: "Friendly ground: one heading, sorted, no IDs", t: "A single “Friendly ground:” heading with plain lines underneath (not one repeated per row), ordered to follow your route (by waypoint), and no group name/ID in quotes &mdash; just type, “beside WP<n>”, and the MGRS grid." },
+    { b: "Comms section has no duplicate radio/channel wording", t: "A line like the Skala FARP contact names its frequency once and the radio/channel fact appears once (as a short tag), not twice in the same line." },
     { b: "Navigation table", t: "True courses, distance, ETA, and MGRS as the last column." },
     { b: "Threat line reads as categories", t: "“light AAA,” “infantry,” “armor” &mdash; never an exact vehicle name or a count. MANPADS-carrying infantry reads distinctly from plain infantry." },
-    { b: "Briefing images show", t: "English-language versions only (if the mission has any), no image analysis or caption beyond the filename. Now served through the capped zip-member read (MI-B6 fix)." },
-    { b: "Weapon names are short", t: "Not the full DCS CLSID string, in both the page's loadout and the console printout." },
+    { b: "Navaids section (renamed from NDBs)", t: "Same data as before, just the new heading; empty if the mission's briefing text names none." },
+    { b: "Radio presets: two side-by-side tables", t: "R-863 on the left, R-828 on the right, each with a channel-number column and a frequency column &mdash; not one shared/unshifted table." },
+    { b: "Briefing images show", t: "English-language versions only (if the mission has any), no image analysis or caption beyond the filename. Served through the capped zip-member read (MI-B6 fix)." },
     { b: "Current mission stays current", t: "Reloading the page or restarting MI shows the same current mission, not a stale one from an earlier flight." }
   ];
 
@@ -322,7 +350,7 @@ footer { text-align: center; color: var(--dim); font-size: 0.78rem; padding: 2re
   });
 
   try {
-    var KEY = "mi8-brief-prose-card";
+    var KEY = "mi8-brief-fixes-card-2026-12-08";
     var saved = JSON.parse(localStorage.getItem(KEY) || "{}");
     document.querySelectorAll('input[type=checkbox][data-k]').forEach(function (box) {
       if (saved[box.dataset.k]) {
