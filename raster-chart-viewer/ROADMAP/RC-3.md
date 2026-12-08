@@ -111,6 +111,19 @@
      (`plans/rc3-chart-measuring/compass-rose-spec.md`), in an order not yet set.
   All tools can be out on the glass together.
 
+  **Amended 2026-12-08: the "glass" model abandoned, tools move to the chart.** Two live checks
+  of the ruler (`docs/acceptance/2026-12-08-rc3-ruler-feedback.md`,
+  `docs/acceptance/2026-12-08-rc3-tools-on-map-feedback.md`) found the screen-anchored "glass over
+  the map" UX did not work: *"The glass over map and tool on glass concept has to be abandoned."*
+  Tools now live in chart (image) coordinates, exactly like an RC-2 marker stroke, and move/scale
+  with pan and zoom instead of staying screen-fixed. This also brought several further decisions
+  forward that were originally left to later stages: the ruler is a fixed 200 km instrument
+  (tick every 20 km, nothing more, for now); several instances of a tool can be out at once, added
+  by its toolbar button and removed by dragging onto it or a "Clear tools" button; tools and
+  drawings both survive a reload; the drawing layer gains real support for several layers,
+  selected one at a time; and a right-click selects the hand (pan) tool. Full account and the
+  superseded decisions: `plans/rc3-chart-measuring/plan.md` (U20–U25, C5–C11).
+
   ## Open questions for plan time
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined
