@@ -1,9 +1,12 @@
 # RC-2 — Chart tools, stage 1: freehand marker drawing on the 32m chart
 
-- [~] **RC-2 — A transparent drawing layer over the chart: freehand drawing with a red, blue or
+- [x] **RC-2 — A transparent drawing layer over the chart: freehand drawing with a red, blue or
   black marker the user picks, and a button that clears the drawing. 32m tier only.**
-  #status/in-progress #needs-flight
-  **DoD PASSED and merged to `main` 2026-12-08 as `de8a6134`** (`feature/rc2-chart-drawing`); stays `[~]` until the user's live browser/tablet check. **Branch to test: `main`.** Plan: `plans/rc2-chart-drawing/plan.md`.
+  #status/done
+  **Accepted and closed 2026-12-08 by the user:** *"RC-2 PASS"*. They tested at
+  `070c6dd4` (`fix/rc2-multitouch-dot`), which carries both fixes from the first
+  live check (see below). That clears `#needs-flight`.
+  **DoD PASSED and merged to `main` 2026-12-08 as `de8a6134`** (`feature/rc2-chart-drawing`); the live check's two fixes followed on `fix/rc2-multitouch-dot`. Plan: `plans/rc2-chart-drawing/plan.md`.
   Filed 2026-12-08 by user direction. Stage 1 of two; measuring is [[RC-3]]. Supporting the 64m
   tier is [[RC-B2]], and the hand-held instrument feel is [[RC-B3]].
 
@@ -66,10 +69,18 @@
   filed as [[RC-B4]]). All subproject checks (ruff format/check, mypy --strict, pytest full suite
   — 55 passed; `node --check`; `node --test` — 23/23) run and passing.
 
-  **Live acceptance: PENDING (live), `#needs-flight`.** Branch to test after merge: **`main`**.
+  **First live check 2026-12-08, user:** *"two finger tap, for zoom and pan, also leaves a drawing
+  dot -> should not"* (`docs/acceptance/2026-12-08-rc2-drawing-feedback.md`). The first finger
+  started a stroke before the second landed. Fixed on `fix/rc2-multitouch-dot`: a gesture that ever
+  has two touches draws nothing.
+  Second report, same check: *"on tablet, drawing a long line *also pans the map* -> drawing must not
+  pan map"*. The cause was OpenSeadragon's touch flick, which runs on finger lift. Draw mode now turns
+  off flick, click-to-zoom and double-tap zoom for mouse, touch and pen.
+
+  **Live acceptance: PASSED 2026-12-08** (see the top of this entry). It was pending when written.
   Acceptance card: <https://claude.ai/artifact/5ef5wcx1h4dBqeReWLAGom> — draw in red/blue/black;
   Space-hold pan and two-finger touch pan/zoom (never drawing — the card's own prize item); mouse
   wheel zoom; a plain tap leaves a dot (implementer's own resolution of an open design question —
   flag if unwanted); undo and clear; survives a reload and a terrain switch-and-back in the same
   tab, gone in a new tab; tools disabled on 64m; marker width (first cut 16 chart px, "width TBD"
-  per the user). Kept `[~]`/in-progress with `#needs-flight` until a real flight clears it.
+  per the user). The width is still the 16 px first cut.

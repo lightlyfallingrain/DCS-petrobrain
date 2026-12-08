@@ -21,7 +21,7 @@ Plan: `plans/raster-chart-viewer/plan.md`. Facts: `raster-chart-viewer/research/
 
 - [[RC-1]] — Raster chart viewer: DCS RasterCharts as a pan/zoom map on the LAN (first cut, all
   installed terrains) — **DONE** 2026-11-16
-- [[RC-2]] — Chart tools, stage 1: freehand marker drawing on the 32m chart
+- [[RC-2]] — Chart tools, stage 1: freehand marker drawing on the 32m chart — **DONE** 2026-12-08
 - [[RC-3]] — Chart tools, stage 2: distance and bearing on the 32m chart
 
 ## Backlog

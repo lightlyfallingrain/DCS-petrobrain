@@ -87,6 +87,18 @@
     return true;
   }
 
+  // Remove one specific stroke (by identity) from the store -- used to drop a stroke that turned
+  // out to be the first finger of a two-finger pan/zoom gesture, not a drawing. Returns true when
+  // the stroke was found and removed.
+  function cancelStroke(store, stroke) {
+    var i = store.strokes.indexOf(stroke);
+    if (i < 0) {
+      return false;
+    }
+    store.strokes.splice(i, 1);
+    return true;
+  }
+
   // Removes the last stroke (committed or still in progress -- the caller is responsible for
   // dropping its own reference to an in-progress stroke afterwards). Returns the removed stroke,
   // or null if there was none.
@@ -165,6 +177,7 @@
     beginStroke: beginStroke,
     appendPoint: appendPoint,
     undoStroke: undoStroke,
+    cancelStroke: cancelStroke,
     clearStrokes: clearStrokes,
     screenLineWidth: screenLineWidth,
     serializeStrokes: serializeStrokes,
@@ -198,13 +211,49 @@
         terrainKey: null,
         store: createStore(),
         activeStroke: null,
-        lastScreenPoint: null
+        lastScreenPoint: null,
+        // Touch pointers currently down on the viewer, by pointerId, and whether the current
+        // gesture has ever had two or more of them. A gesture that has is a pan/zoom, never a
+        // drawing (user, 2026-12-08: "two finger tap, for zoom and pan, also leaves a drawing
+        // dot -> should not").
+        touchIds: {},
+        multiTouch: false
       };
 
       // Click-to-zoom must be off while a marker is selected (U2), else a tap both places a mark
       // and zooms in. Restored to whatever it was (OpenSeadragon's own default is true) on
       // leaving draw mode, rather than hard-coding true back.
-      var originalClickToZoom = viewer.gestureSettingsMouse.clickToZoom;
+      //
+      // Flick must be off too, for every pointer type: OpenSeadragon runs its flick (momentum pan)
+      // on canvas-drag-end, separately from the drag itself, so cancelling the drag does not stop
+      // it. Touch has it on by default, so a fast or long stroke on a tablet flung the map (user,
+      // 2026-12-08: "drawing a long line *also pans the map* -> drawing must not pan map").
+      // Pen gets the same treatment as mouse and touch, since a stylus draws too.
+      //
+      // Double-tap zoom as well: touch has it on by default, and it runs on its own
+      // canvas-double-click event, so two quick marks on a tablet would also zoom the view.
+      // Pinch still zooms in draw mode.
+      var DRAW_MODE_OFF = ["clickToZoom", "dblClickToZoom", "flickEnabled"];
+      var gestureSettingsSets = [
+        viewer.gestureSettingsMouse,
+        viewer.gestureSettingsTouch,
+        viewer.gestureSettingsPen
+      ];
+      var originalGestureSettings = gestureSettingsSets.map(function (settings) {
+        var saved = {};
+        DRAW_MODE_OFF.forEach(function (name) {
+          saved[name] = settings[name];
+        });
+        return saved;
+      });
+
+      function applyDrawModeGestures(drawing) {
+        gestureSettingsSets.forEach(function (settings, i) {
+          DRAW_MODE_OFF.forEach(function (name) {
+            settings[name] = drawing ? false : originalGestureSettings[i][name];
+          });
+        });
+      }
 
       function storageKey(terrainKey) {
         return "petrobrain-rc2-drawing:" + terrainKey;
@@ -327,7 +376,7 @@
 
       function setMode(mode) {
         state.mode = mode;
-        viewer.gestureSettingsMouse.clickToZoom = mode === "hand" ? originalClickToZoom : false;
+        applyDrawModeGestures(mode !== "hand");
         setButtonStates();
       }
 
@@ -359,8 +408,48 @@
         state.spaceHeld = false;
       }
 
+      // Native touch tracking, in the capture phase on the viewer's outer element, so it runs
+      // before OpenSeadragon's own handlers on its inner canvas. OpenSeadragon reports the first
+      // finger of a two-finger gesture as an ordinary one-contact press, so a stroke has already
+      // begun by the time the second finger lands; this is where it is taken back.
+      function touchCount() {
+        return Object.keys(state.touchIds).length;
+      }
+
+      function onTouchPointerDown(e) {
+        if (e.pointerType !== "touch") {
+          return;
+        }
+        if (e.isPrimary) {
+          // First finger of a new gesture: start the count afresh, so an up event that was
+          // never delivered cannot leave the count stuck high.
+          state.touchIds = {};
+          state.multiTouch = false;
+        }
+        state.touchIds[e.pointerId] = true;
+        if (touchCount() >= 2) {
+          state.multiTouch = true;
+          if (state.activeStroke) {
+            cancelStroke(state.store, state.activeStroke);
+            state.activeStroke = null;
+            state.lastScreenPoint = null;
+            redraw();
+          }
+        }
+      }
+
+      function onTouchPointerUp(e) {
+        if (e.pointerType !== "touch") {
+          return;
+        }
+        delete state.touchIds[e.pointerId];
+        if (touchCount() === 0) {
+          state.multiTouch = false;
+        }
+      }
+
       function onPress(e) {
-        if (!state.enabled || state.mode === "hand" || state.spaceHeld) {
+        if (!state.enabled || state.mode === "hand" || state.spaceHeld || state.multiTouch) {
           return;
         }
         var imagePoint = viewer.viewport.viewerElementToImageCoordinates(e.position);
@@ -374,8 +463,9 @@
       }
 
       function onDrag(e) {
-        if (!state.activeStroke || state.spaceHeld) {
-          // No stroke in progress, or Space was pressed mid-drag: let OpenSeadragon pan as usual.
+        if (!state.activeStroke || state.spaceHeld || state.multiTouch) {
+          // No stroke in progress, Space was pressed mid-drag, or this is (what is left of) a
+          // two-finger gesture: let OpenSeadragon pan as usual.
           return;
         }
         // Stop OpenSeadragon's own drag-to-pan while a stroke is being drawn (canvas-drag is the
@@ -471,6 +561,9 @@
       viewer.addHandler("update-viewport", redraw);
       viewer.addHandler("animation", redraw);
       viewer.addHandler("resize", redraw);
+      viewerElement.addEventListener("pointerdown", onTouchPointerDown, true);
+      viewerElement.addEventListener("pointerup", onTouchPointerUp, true);
+      viewerElement.addEventListener("pointercancel", onTouchPointerUp, true);
       window.addEventListener("keydown", onKeyDown);
       window.addEventListener("keyup", onKeyUp);
 
