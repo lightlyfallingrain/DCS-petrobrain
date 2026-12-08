@@ -150,3 +150,8 @@ before rechecking:
 **After amendment 12's finding (the right pedal ran out at 100 km/h, not the rotor line), the user, verbatim:**
 *"The root cause seems to be max climb at 100 km/h. Solution: speed 130-140 km/h. Then maybe neither protection
 law is needed."*
+
+Main loop proposed (1) the ground slow-down stops at 135 km/h, not 100 km/h (superseding U90/U91's 100), and
+(2) both protections of amendment 12 parked, not built; and asked: flying under 130 km/h on a commanded speed when
+the ground asks for a full climb, (a) speed up to about 135 km/h for the climb and back after, or (b) stay and climb
+what 100 km/h allows. The user, verbatim: *"proposal 1 and 2 accepted / option A"*.
