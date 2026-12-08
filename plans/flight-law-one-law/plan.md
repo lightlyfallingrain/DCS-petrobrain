@@ -956,6 +956,11 @@ degrees of its heading while the collective works over hills; the ball may sit a
 climb or a descent and comes back in level flight, within about half a minute (U96; 1.20 (8)). If you look at the map or an outside view and the
 cockpit readings stop, he should hold the nose as before (U94 asks what else he should do then).
 
+**What you will notice (amendment 11).** If the link between the Windows side and body-layer drops for about
+5 s while he has the controls, they come back to you **with no spoken warning**: the "You have controls!" line
+is body-layer's and cannot reach you over a dead link. You feel it as the controls going to wherever your own
+hands have them. The reason ("link lost") is in the Windows trace and in the status once the link returns (1.21).
+
 ### Decisions Requiring User Input
 
 **Amendment 10 answered 2026-12-07 (user, verbatim):** *"U94 - map for a moment, mostly in cockpit. I did see

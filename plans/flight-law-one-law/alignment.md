@@ -1536,3 +1536,47 @@ uncapped protective branch): D10-8 touches neither a protective branch nor any c
   (the ball-per-degree function is known only within about a factor of two at 150 km/h, which changes how fast
   the trim learns but not where it ends, per (8b)'s own toy table) is a flight-test item for card 9, not a
   decision for you now.
+
+## Plan check — 2026-12-08 (amendment 11)
+
+**No goal check covers this amendment** — it is a direct build of the user's own sentence (2026-12-08:
+*"Additional hand back rule: if connection to body layer is lost (for more than ~5 s), hand back
+immediately"*), captured straight into 1.21 without a goal-aligner pass. The expectation checked here is
+the sentence itself plus the player expectations already on file for hand-back (OL17; U71/U73's "four
+attitude hand-backs," 2.3).
+
+**Verdict:** ALIGNED, one documentation gap.
+
+| expectation | stage | status |
+|---|---|---|
+| E1 (the rule itself): link to body-layer silent for ~5 s → hand back immediately | 1.21, D11-1 | met — `t - fc_arm_last_t > link_lost_handback_s` (default 5.0 s, bounds 2.0–30.0 s, a settable `fc_limits` value) triggers `release_take` with reason `"link_lost"`, for either law, while a take is active |
+| E2: a take that never saw a lease counts as lost, not as "fine" | D11-1 | met — `fc_arm_last_t` nil counts as lost |
+| E3: does not fire on a paused mission | D11-1 | met — model time, the same clock `arm_lease_s` already uses |
+| E4: stays distinct from the four attitude hand-backs (U71/U73), doesn't dilute or replace them | D11-1, its own text | met — explicitly scoped as "not part of the four attitude hand-backs; it is the take's own precondition (the lease) held for the whole take instead of only at its start" |
+| E5: the pilot learns the hand-back happened, even with the link down | D11-1 bullets | met, with an honest limit — the spoken "You have controls!" line cannot be heard over a dead link; the release reason is still recorded in the Windows trace and the status once the link returns. The plan says this plainly rather than claiming the callout works |
+| E6: the pilot is told, in the plan's own pilot-facing section, that this new behaviour exists | Part 1 ("What you will notice" / "What you must do") | **missing** — the changelog row (pre-Part-1 table) names "new 1.21" as the row's destination, not "Part 1," and grep for "Amendment 11" / "link" in Part 1's prose (lines 304–470ish) finds nothing added. A pilot reading only Part 1 — the section this project treats as the contract for what changes in the cockpit — would not learn that a silent, unannounced hand-back can now happen mid-flight whenever the LAN link drops for 5 s |
+
+### Findings
+
+1. **The rule's own behaviour is sound and correctly scoped; its disclosure to the pilot is not.** Lens: the
+   pilot would see.
+   - In the sim: on a dropped link during a take, control reverts to the player after ~5 s with no voice
+     cue (the cue is lost with the link) and no on-screen note — only a trace entry the pilot can read
+     later. This is a real, user-visible behaviour change (root `CLAUDE.md` "Sane values, always" and
+     "Talking to the user" both treat "what changes in the cockpit" as something the pilot must be told,
+     not something to discover mid-flight).
+   - Grounded in: every other amendment in this plan carries a "Where" of "Part 1" when it changes what the
+     pilot notices (e.g. amendment 2a's diagram approvals, row "Diagrams approved … | Part 1; appendix
+     note |", line 82). Amendment 11's row names only "new 1.21" — the technical section — breaking that
+     pattern.
+   - Suggests: add one line to Part 1 ("What you will notice" or a new bullet): if the link to the Windows
+     side drops for about 5 s during a take, control comes back to you with no spoken warning; check the
+     connection. This is a documentation gap, not a behaviour gap — it does not block flying, since the
+     mechanism itself is correct and the only consequence of skipping it is that the pilot's first encounter
+     with this rule is live rather than read beforehand.
+
+### Questions for the user
+
+- Should Part 1 get the one-line disclosure above before this ships, or is it acceptable that the pilot
+  learns about the link-lost hand-back from the trace/status after the fact (as D11-1's own text already
+  plans for)? Either answer is consistent with the rule as built; this only changes when the pilot finds out.
