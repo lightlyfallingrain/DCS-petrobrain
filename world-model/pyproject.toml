@@ -82,4 +82,5 @@ known-first-party = [
     "terrain",
     "api",
     "progress",
+    "text_fold",
 ]

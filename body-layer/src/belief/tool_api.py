@@ -183,7 +183,8 @@ TOOL_SET: list[ToolSpec] = [
             "Look up a named place in the world model by text (settlement, "
             "named place, airfield, or navaid). Matching is a plain "
             "substring match, not fuzzy -- a name like 'the LZ' or 'the "
-            "ridge to the west' will not resolve."
+            "ridge to the west' will not resolve. A query under 3 letters "
+            "(after trimming whitespace) matches nothing."
         ),
         fn=tools.find_place,
     ),
