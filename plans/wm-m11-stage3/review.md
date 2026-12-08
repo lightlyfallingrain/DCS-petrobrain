@@ -50,3 +50,14 @@ ruff/mypy clean; body-layer ruff/mypy clean (102 files), `test_tools.py` + `test
 Optional: the bind-limit margin was measured on the dev machines, not the Windows DCS box where
 body-layer runs world-model in-process. Python 3.11+ makes a pre-3.32 SQLite implausible, so this is
 a reasoned closure, not a measured one.
+
+## Review of `07632519` (kinds= validation, security fix 2), 2026-12-08
+
+**Verdict: APPROVED.** Both handlers go through `_find_place_by_name_response` → `_parse_kinds`.
+An empty-token flood behaves like a missing param; more than 12 distinct kinds gets a 400. The 12 was
+checked against every kind the writers can produce. Mutation: reverting `_parse_kinds` turns the
+flood and >12 tests red. Checks: ruff and mypy clean; world-model 630 passed, 3 skipped.
+
+Optional: `test_find_place_by_name_kinds_whitespace_and_duplicates_cleaned` passes even with
+cleaning reverted, because its last token already equals `named_place`. Give every token
+whitespace to make it bite.
