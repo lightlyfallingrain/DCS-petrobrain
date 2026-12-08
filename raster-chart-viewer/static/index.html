@@ -43,16 +43,27 @@
     border-color: #5b7fb0;
   }
   #status { font-size: 13px; color: #999; margin-left: auto; }
-  #viewer {
+  /* The shared positioning frame for the OpenSeadragon viewer, the RC-2 drawing overlay and the
+     RC-3 ruler -- a common ancestor the ruler's own gesture arbitration needs (ruler.js's own
+     comment on this). #viewer, #draw-overlay and #ruler are all absolutely positioned to fill
+     this, so their screen position is unchanged from before this element existed. */
+  #chart-area {
     position: absolute;
     top: 44px;
     left: 0;
     right: 0;
     bottom: 0;
   }
+  #viewer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+  }
   #draw-overlay {
     position: absolute;
-    top: 44px;
+    top: 0;
     left: 0;
     right: 0;
     bottom: 0;
@@ -85,13 +96,18 @@
   <span>Tier</span>
   <div id="tier-buttons"></div>
   <div id="draw-toolbar" class="draw-toolbar"></div>
+  <div id="ruler-toolbar" class="draw-toolbar"></div>
   <span id="status"></span>
 </div>
-<div id="viewer"></div>
-<canvas id="draw-overlay"></canvas>
+<div id="chart-area">
+  <div id="viewer"></div>
+  <canvas id="draw-overlay"></canvas>
+</div>
 
 <script src="openseadragon/openseadragon.min.js"></script>
 <script src="drawing.js"></script>
+<script src="glass-tools.js"></script>
+<script src="ruler.js"></script>
 <script>
 "use strict";
 
@@ -125,6 +141,25 @@ var drawingController = PetrobrainDrawing.createController({
   viewerElement: document.getElementById("viewer"),
   toolbarContainer: document.getElementById("draw-toolbar"),
   canvas: document.getElementById("draw-overlay")
+});
+
+// RC-3: the shared "glass tool" manager (static/glass-tools.js) -- one instance for the whole
+// page, owning the gesture arbitration across every glass tool registered with it (plan U17:
+// "all of these tools can be on the glass at the same time"; only the ruler is built so far).
+var glassTools = PetrobrainGlassTools.createManager({
+  viewer: viewer,
+  chartAreaElement: document.getElementById("chart-area")
+});
+
+// RC-3 stage 1: the measuring ruler, screen-fixed over the chart. ruler.js owns the ruler's own
+// DOM element, its toolbar button and its 32m-tier lifecycle, registering itself with the shared
+// manager above for the handling (move/wheel/twist/momentum); this page only tells it what
+// opened, the same onTierOpened convention as drawingController above.
+var rulerController = PetrobrainRuler.createController({
+  viewer: viewer,
+  manager: glassTools,
+  chartAreaElement: document.getElementById("chart-area"),
+  toolbarContainer: document.getElementById("ruler-toolbar")
 });
 
 // The tier currently open: {terrain, tier, info}. Used to carry the view
@@ -226,6 +261,7 @@ function openTier(terrain, tier, keepView) {
       current = {terrain: terrain, tier: tier, info: info};
       viewer.open(buildTileSource(terrain, tier, info));
       drawingController.onTierOpened(terrain, tier);
+      rulerController.onTierOpened(terrain, tier);
       setStatus(terrain + " / " + tier);
     })
     .catch(function (err) {

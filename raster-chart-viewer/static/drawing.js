@@ -558,8 +558,12 @@
       viewer.addHandler("canvas-press", onPress);
       viewer.addHandler("canvas-drag", onDrag);
       viewer.addHandler("canvas-release", onRelease);
+      // update-viewport fires on every draw tick, and OpenSeadragon raises "animation"
+      // immediately after it on the same tick whenever that tick is animating (confirmed against
+      // the vendored source, RC-B4) -- so update-viewport alone already covers every frame
+      // "animation" would have, and registering both doubled the redraw cost of every pan/zoom
+      // frame for no visible benefit.
       viewer.addHandler("update-viewport", redraw);
-      viewer.addHandler("animation", redraw);
       viewer.addHandler("resize", redraw);
       viewerElement.addEventListener("pointerdown", onTouchPointerDown, true);
       viewerElement.addEventListener("pointerup", onTouchPointerUp, true);

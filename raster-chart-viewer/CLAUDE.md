@@ -98,11 +98,15 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   one-time manual browser check (consistent with this project's js-light posture), done here as a
   real-server smoke test (every endpoint the page calls, served end-to-end) plus a `node --check`
   syntax check on the inline script, not a full browser render.
-- **`static/drawing.js` (RC-2) is the one exception**: its DOM/OpenSeadragon wiring is still
-  manual-only, but the pure core underneath it (stroke list, undo/clear, point thinning,
-  screen-width maths, JSON serialize/parse) has no DOM and is unit-tested with Node's built-in
-  `node --test` against `tests/js/drawing.test.mjs` -- see Commands above for the exact
-  invocation. No new dependency: Node is already used for `node --check`.
+- **`static/drawing.js` (RC-2), `static/glass-tools.js` and `static/ruler.js` (RC-3) are the
+  exception**: their DOM/OpenSeadragon (or, for the glass tools, DOM/pointer/wheel) wiring is
+  still manual-only, but the pure core underneath each (drawing: stroke list, undo/clear, point
+  thinning, screen-width maths, JSON serialize/parse; glass-tools: angle normalisation, wraparound
+  angle delta, twist angle, wheel rotation/momentum maths, viewport clamping -- shared by every
+  glass tool; ruler: its own km tick list and rotated-rectangle bounding shape) has no DOM and is
+  unit-tested with Node's built-in `node --test` against `tests/js/drawing.test.mjs`,
+  `tests/js/glass-tools.test.mjs` and `tests/js/ruler.test.mjs` -- see Commands above for the
+  exact invocation. No new dependency: Node is already used for `node --check`.
 
 ## Structure
 
@@ -116,10 +120,16 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
 - `static/` -- `index.html` (the OpenSeadragon viewer page: terrain/tier pickers, a custom
   plain-object `TileSource` against this server's own endpoints), `drawing.js` (RC-2: freehand
   marker drawing over the 32m tier -- a DOM-free core plus the OpenSeadragon/DOM wiring on top,
-  see its own module docstring) and `openseadragon/` (vendored release, see Tech stack above).
+  see its own module docstring), `glass-tools.js` (RC-3: the handling shared by every "glass
+  tool" -- glass anchoring, drag-to-move, wheel rotation with acceleration/momentum, two-finger
+  twist, and the press-priority arbitration across a *list* of registered tools, plan U17 -- a
+  real DOM element per tool, sibling to `#viewer`, not routed through OpenSeadragon's own events),
+  `ruler.js` (RC-3 stage 1: the ruler -- the first glass tool, supplying its own element, km-tick
+  engraving and rotated-rectangle bounding shape on top of `glass-tools.js`'s handling; see both
+  modules' own docstrings) and `openseadragon/` (vendored release, see Tech stack above).
 - `tests/` -- one test module per `src/` module, plus `tests/fixtures/` (synthetic DDS + fake
   terrain tree builders, never real DCS data); `tests/js/` -- Node's own test runner against
-  `drawing.js`'s pure core (see Commands/Testing above).
+  `drawing.js`'s, `glass-tools.js`'s and `ruler.js`'s pure cores (see Commands/Testing above).
 - `research/` -- dated findings from DCS RasterCharts investigation (root `CLAUDE.md`'s
   "investigator" section). `2026-11-16-rastercharts-all-terrains-recon.md` is the authority on file
   layout, naming, the sheet mosaic, and timing.
