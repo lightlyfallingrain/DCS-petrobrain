@@ -137,3 +137,89 @@ named (Springfield/`fce7d919...`, Convoy Hunt/`a8a565e0...`, CSAR/`37362d9f...`)
 through `build_pilot_brief_json` directly against the stored `understanding.json`, not assumed from
 `implementation.md`'s own figures alone; format/lint/type/test commands run myself from inside the
 mission-interpreter subproject, matching the implementer's reported counts exactly.
+
+---
+
+## Re-review (commit `10db91ec..683a3162`, 2026-12-09, DCS World video game add-on)
+
+Scope: `683a3162` on `feature/mi-brief-comms-format`, the fix commit for this review's two required
+fixes, `mission-interpreter/` only (fast-forwarded this worktree from `56e23d56` to `683a3162` —
+HEAD was a strict ancestor, tree clean, no merge needed).
+
+**(1) Wingtip-only `(pylons )` suffix — fixed correctly.** `loadout_display_items`
+(`weapon_short_names.py`) now checks `places_numbers` for emptiness before building the
+`"(label places)"` suffix, falling back to the no-suffix path already used for an unmapped pylon.
+Verified directly, beyond the implementer's own new test (`stations=[1]`, `[6]`, `[1, 6]`, all
+`<CLEAN>`): a **mixed** loadout (`['<CLEAN>', 'S-8OFP2']` on stations `[1, 2]`) still prints the
+mapped item's own pylon number (`'S-8OFP2 (pylon 1)'`) while the wingtip-only item prints bare
+(`'<CLEAN>'`) — the guard is scoped to the one item whose own mapped set is empty, not a
+blanket suppression. The docstring's superseded "presumed never to occupy a wingtip" sentence was
+correctly rewritten, not just the code.
+
+**(2) Sole-candidate "call sign" landing in purpose — fixed correctly.** `_split_comms_line`
+(`pilot_brief_page.py`) now pulls `_COMMS_CALLSIGN_SEGMENT_RE`-shaped candidates into
+`extra_name_parts` **before** the sole-candidate/multi-candidate branch runs, so a callsign segment
+is never eligible to become the purpose regardless of count — matching the round's own "classify by
+content, not position" principle, as the fix commit's comment states. Traced by hand beyond the new
+test: a synthetic 3-candidate line (callsign + an unlabeled note + a `"for "`-prefixed segment) still
+picks the `"for "` candidate as purpose and folds *both* the callsign and the unlabeled note into
+the name, in order — the existing multi-candidate logic is unchanged for non-callsign candidates, it
+just now runs on the filtered list. A callsign-only candidate with no frequency match still
+correctly returns `None` (no regression to the "no frequency → None" contract).
+
+**No regression in the comms splitter or loadout code elsewhere.** Replayed both named stored
+readings directly through `build_pilot_brief_json`/`loadout_display_items` (read-only, not reading
+`implementation.md`'s figures on trust):
+
+- CSAR (`37362d9f...`): Volga line now `{'name': 'Middle Zone Controller (up to 75 km from
+  airbase) (call sign Volga)', 'radio_channel': 'R-863 ch0, ch9', 'purpose': '', 'frequency':
+  '119.700 MHz'}` — purpose empty, callsign in the name, not in "What for". The other two comms
+  lines (pre-existing fallback cases, unrelated to this fix) are byte-identical to before. Loadout:
+  `'8 x 9M120 Ataka (stations 1, 2, 3, 4, 5, 6, 7, 8)'`, `'40 x S-8OFP2 (pylons 2, 3)'` — unchanged,
+  matches the docstring's own worked example (an ATGM loadout, never touched by the wingtip-only
+  guard since ATGM items don't go through `_mi24_numbering`'s non-ATGM branch).
+- Springfield (`fce7d919...`): Rayak-Control line unchanged (`'Rayak-Control (call sign Almakfir)'`,
+  `purpose: 'Rayak control contact'`) — the round-4 multi-candidate case still works after this
+  commit's refactor. Loadout unchanged: `'4 x 9M114 Shturm (stations 1, 2, 3, 4)'`, `'64 x S-5KO
+  (pylons 1, 4)'`.
+
+Both outputs match `implementation.md`'s own reported replay exactly.
+
+**The new `ask_questions=False` test (`test_no_questions_flag_actually_skips_console_run`) is
+sound.** It exercises the real `interpret()` branch over the committed synthetic `.miz` fixture (not
+a fake `interpret`), replacing only the two network seams (`WorldModelClient`, `OllamaClient`) with
+local fakes; `PlayerIntentConsole.run` is monkeypatched on the class to raise `AssertionError` if
+called at all, so a regression that calls it anyway fails loud rather than passing by omission.
+`implementation.md` records that the implementer demonstrated the red (flipped `if ask_questions:`
+to `if True:`, confirmed the test fails for exactly that reason, restored and checksummed the file)
+— this is the "Show the red" discipline this role's checklist asks for on an absence-asserting test,
+done by the implementer and stated, not merely claimed.
+
+**Checks, run myself from inside `mission-interpreter/`** (`.venv` symlinked from the main
+checkout for the run, removed before this commit, same convention as the round-4 review):
+- `ruff format --check src tests`: pass (77 files)
+- `ruff check src tests`: pass
+- `mypy src` (strict): pass, 48 source files, no issues
+- `pytest tests -q`: 379 passed, 5 skipped
+- `.claude/scripts/fast-tests.sh mission-interpreter`: 234 passed, 3 skipped
+
+All match `implementation.md`'s own reported figures (379/5 full; 231+3 new = 234/3 fast).
+
+### Re-review Verdict
+APPROVED
+
+Both required fixes are correct, narrowly scoped, and verified against the real missions that
+exposed them — not just the synthetic test cases. No regression found in either the comms splitter
+or the loadout formatter by direct mutation beyond the implementer's own tests. The optional
+`ask_questions=False` test was also added and is a real (non-tautological) test of the branch it
+targets. Checks pass and match reported figures. Ready for Security (once, before DoD, per the
+batch cadence — this re-review is the Reviewer side of the Security/Performance-Reviewer re-entry
+loop for a required fix, root `CLAUDE.md`/`AGENTS.md`).
+
+### Re-review Confidence
+Full read — the fix commit's diff read in full against both required-fix descriptions; both fixes
+probed directly by mutation beyond the implementer's own new tests (mixed loadout, synthetic
+3-candidate comms line, callsign-only-no-frequency case); both named stored missions (CSAR
+`37362d9f...`, Springfield `fce7d919...`) replayed read-only through `build_pilot_brief_json`
+directly, not assumed from `implementation.md`; format/lint/type/test commands run myself inside
+the subproject, matching the implementer's reported counts exactly.
