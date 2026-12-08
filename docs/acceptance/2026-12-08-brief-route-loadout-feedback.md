@@ -1,0 +1,43 @@
+# 2026-12-08 — brief feedback: route place names, loadout counts (Ka-50 "Convoy Hunt")
+
+DCS World video game add-on. Captured before any fix (capture-then-explore). Mission:
+`win-mac-sync/from-windows/mission-files/ka50/Convoy Hunt.miz`, run through
+`run-scripts/test-mission-interpreter.sh` from the root at `a57324b9`.
+
+## Console brief as printed
+
+```
+Route:
+  WP0 -> 70°, 5.8 km -> Ozurgeti
+  Ozurgeti -> 163°, 8.8 km -> WP2
+  WP2 -> 232°, 11.7 km -> Kobuleti
+  Kobuleti -> 340°, 12.4 km -> WP4
+  WP4 -> 70°, 5.8 km -> WP5
+...
+  Loadout:
+    - APU-6 - 6 x 9M127 Vikhr - ATGM, LOSBR, Tandem HEAT/Frag (pylons 1, 4)
+    - 40 x S-8OFP2 (pylons 2, 3)
+    - <CLEAN> (pylons 5, 6)
+```
+
+## User's words (verbatim)
+
+1. Route: *"this route seems weird, does it really have those location names in between?"*
+2. Loadout: *"`APU-6 - 6 x 9M127 Vikhr - ATGM, LOSBR, Tandem HEAT/Frag` -> '6 x 9M127 Vikhr'. And I
+   think here too it's 6 per pylon and since there's these on two pylons it's 12."*
+   *"-> Rule take the amount of missiles/rockets/rounds per module and multiply it by how many
+   modules are carried. This get's us the Mi-24 ATGM and rocket counts as well."*
+
+## What the files say (checked, main loop)
+
+- The `.miz` names none of those places. Editor names of the own route: WP0 airfield start
+  (Kobuleti, airdromeId 24), WP1 "Nav Point 2", WP2 "Attack Point", WP3 "Egress Point",
+  WP4 "Nav Point 5", WP5 "Landing" (Kobuleti).
+- The labels are code-made: `schema.briefing_facts._place_name` → world-model
+  `describe_position`'s `nearest_settlement` (OSM polygon). WP1 got "Ozurgeti" (OSM `town`,
+  22.6 km², 108 m away) though the real town of Ozurgeti is ~20 km east-south-east; WP3 got
+  "Kobuleti" (`town`, 39 km², 1.7 km) 13 km south of the airfield. WP0/WP5, sitting on Kobuleti
+  airfield (`nearest_airfield` 242 m), got no name at all.
+- Loadout: `total_round_count` halves the pylon count for any ATGM it reads as "paired" (the
+  Mi-24P Shturm/Ataka rack), so the Ka-50's two APU-6 (pylons 1, 4) came out as 6, not 12; the
+  short-name table has no entry for the Ka-50's Vikhr launcher, so its long DCS name printed.
