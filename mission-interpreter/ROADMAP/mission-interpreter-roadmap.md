@@ -56,15 +56,15 @@ sibling follows.
 
 - [[MI-B1]] — `TriggerZone.hidden` is parsed and never consulted by the author-only filter —
   needs an investigator pass before any code change
-- [[MI-B2]] — a malformed `.miz` escapes as `RecursionError`/`TypeError` rather than `MizParseError`
+- [[MI-B2]] — **done 2026-12-08 (9f61b9b8)** — a malformed `.miz` escapes as `RecursionError`/`TypeError` rather than `MizParseError`
 - [[MI-B3]] — world enrichment is one serialized HTTP call per item, and the real item count has
   never been measured
 - [[MI-B4]] — Raster chart viewer — **moved 2026-11-16 to [[RC-1]]**, in the new
   `raster-chart-viewer/ROADMAP/` (its own subproject now; ID retired here)
-- [[MI-B5]] — filed 2026-12-05, BL-15 Stage 2 security deep analysis: no decompression-bomb guard
+- [[MI-B5]] — **done 2026-12-08 (9f61b9b8)** — filed 2026-12-05, BL-15 Stage 2 security deep analysis: no decompression-bomb guard
   on `.miz` zip-member reads (`archive.read(member)` with no uncompressed-size cap), now reachable
   from a live network pipeline (collector + MI's `PUT /missions/{key}`), not just an offline CLI
-- [[MI-B6]] — filed 2026-12-08, mi-brief-prose security deep analysis: same zip-bomb gap as
+- [[MI-B6]] — **done 2026-12-08 (9f61b9b8)** — filed 2026-12-08, mi-brief-prose security deep analysis: same zip-bomb gap as
   `[[MI-B5]]` plus the same narrow-exception-catch gap as `[[MI-B2]]`, both at the new
   `GET /brief/<key>/images/<n>.png` site, repeatable via GET with no new upload needed
 

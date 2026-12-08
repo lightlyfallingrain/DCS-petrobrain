@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 from pathlib import Path
 
 from player_intent.main import (
@@ -35,6 +36,23 @@ logger = logging.getLogger(__name__)
 #: near version control"), never committed and never read by any other
 #: subproject directly (the HTTP seam is the only way in).
 DEFAULT_READINGS_DIR = Path("~/dcs-petrobrain-mission-readings").expanduser()
+
+
+#: Set by `run-scripts/petrobrain.env` (sourced by run-mission-interpreter.sh);
+#: the LAN address to print for a browser on another machine.
+_LAN_IP_ENV = "MISSION_INTERPRETER_IP"
+
+
+def brief_page_urls(host: str, port: int, lan_ip: str | None) -> list[str]:
+    """The pilot brief page's address(es) to print at startup: the bound
+    host itself, or for a wildcard bind `localhost` plus the LAN address
+    from `petrobrain.env` when one is set."""
+    if host not in ("0.0.0.0", "::", ""):
+        return [f"http://{host}:{port}/"]
+    urls = [f"http://localhost:{port}/"]
+    if lan_ip:
+        urls.append(f"http://{lan_ip}:{port}/")
+    return urls
 
 
 def main() -> None:
@@ -102,6 +120,8 @@ def main() -> None:
     logger.info(
         "mission-interpreter service ready (readings_dir=%s)", args.readings_dir
     )
+    for url in brief_page_urls(args.host, server.port, os.environ.get(_LAN_IP_ENV)):
+        print(f"Pilot brief page: {url}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

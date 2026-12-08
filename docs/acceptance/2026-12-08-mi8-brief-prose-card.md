@@ -51,9 +51,12 @@ in your own `run-scripts/petrobrain.env`, not repeated here).
 
 ## Known, filed, non-blocking (for your awareness, not yours to test)
 
-- [[MI-B6]] — the briefing-image route has the same unguarded-decompression gap as two other known
-  sites ([[MI-B2]], [[MI-B5]]); security judged it low-severity and non-blocking for a single-user
-  LAN tool, filed for a later pass.
+- [[MI-B2]]/[[MI-B5]]/[[MI-B6]] — the unguarded `.miz` zip-member decompression gap this card
+  originally flagged as filed-but-open is now **fixed on `main`** (`fix/miz-read-guards`, DoD
+  PASSED 2026-12-08). Nothing to test differently — a normal mission start and this card's own
+  item 8 (briefing images show) already exercise the fixed path; they just now go through a capped
+  read instead of an unguarded one. Still `#needs-flight`: no live sortie has run the capped path
+  yet, so flying this card's mission start also clears that tag.
 - Comms/NDBs numbers are checked against the source text only for being *present*, not for being
   tied to the *right* fact — a frequency that happens to also be some unrelated number in the
   briefing (a time, a tail number) could in principle pass. Not expected to matter on real

@@ -123,6 +123,21 @@ _DESCRIBE_POSITION_PATH = "/describe_position"
 _FIND_PLACE_BY_NAME_PATH = "/find_place_by_name"
 _LINE_OF_SIGHT_PATH = "/line_of_sight"
 
+#: Upper bound on the number of distinct kind names `/find_place_by_name`'s
+#: `kinds=` query param may carry -- `plans/wm-m11-stage3/security-
+#: review.md`'s re-check (required fix 2): an unvalidated `kinds=` let
+#: ~33,000 comma-separated tokens each bind one SQL variable in
+#: `store.reader.feature_name_ascii_matches`'s `kind IN (?,...)`, raising
+#: an uncaught `sqlite3.OperationalError`. Counted from every `kind=`
+#: literal the store writer can actually produce: `build/ingest_osm.py`
+#: (`named_place`, `water`, `coastline`, `settlement`, `landcover`),
+#: `build/ingest_beacons.py` (`navaid`, `airfield`, `runway`),
+#: `build/ingest_roadnet.py` (`road`), `roadnet/junctions.py`
+#: (`junction`), `terrain/features.py` (`ridge`, `valley`) -- 12 distinct
+#: kinds, so no legitimate caller ever needs more than this many in one
+#: request.
+_MAX_KIND_FILTERS = 12
+
 
 def _parse_query(path: str) -> tuple[str, dict[str, str]]:
     """Splits a request path into `(route, params)`, taking only the first
@@ -184,6 +199,42 @@ def _describe_position_response(
     return 200, asdict(result)
 
 
+def _parse_kinds(params: dict[str, str]) -> list[str] | None:
+    """Parses `kinds=` into the `list[str] | None` `find_place_by_name`
+    expects, or raises `ValueError` (caller turns this into a `400`) --
+    mirrors `_require_float`'s raise/caller-catches shape. Each
+    comma-separated token is stripped, empty tokens are dropped, and
+    duplicates are removed (order preserved): a caller-side flood of empty
+    tokens (`plans/wm-m11-stage3/security-review.md`'s re-check) then
+    cleans to the empty list, which is treated exactly like a missing
+    `kinds` param -- `find_place_by_name`'s own default (`query.search.
+    PLACE_KINDS`) applies, same as if `kinds` had never been sent.
+    Otherwise, more than `_MAX_KIND_FILTERS` distinct kinds is rejected
+    before `store.reader.feature_name_ascii_matches` ever binds one SQL
+    variable per element."""
+    kinds_param = params.get("kinds")
+    if kinds_param is None:
+        return None
+
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for token in kinds_param.split(","):
+        stripped = token.strip()
+        if not stripped or stripped in seen:
+            continue
+        seen.add(stripped)
+        cleaned.append(stripped)
+
+    if not cleaned:
+        return None
+    if len(cleaned) > _MAX_KIND_FILTERS:
+        raise ValueError(
+            f"query param 'kinds' names {len(cleaned)} distinct kinds, "
+            f"more than the {_MAX_KIND_FILTERS} the store can ever produce"
+        )
+    return cleaned
+
+
 def _find_place_by_name_response(
     conn: sqlite3.Connection, params: dict[str, str]
 ) -> tuple[int, Any]:
@@ -195,8 +246,10 @@ def _find_place_by_name_response(
     if text is None:
         return 400, {"error": "missing required query param 'text'"}
 
-    kinds_param = params.get("kinds")
-    kinds = kinds_param.split(",") if kinds_param is not None else None
+    try:
+        kinds = _parse_kinds(params)
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
 
     matches = find_place_by_name(conn, text, kinds)
     return 200, [asdict(match) for match in matches]

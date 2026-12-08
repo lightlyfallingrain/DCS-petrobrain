@@ -62,6 +62,14 @@ logger = logging.getLogger(__name__)
 #: `CLAUDE.md`).
 MAX_MISSION_FILE_SIZE_BYTES = 100 * 1024 * 1024
 
+#: Decompressed-size cap for one of the three hashed zip members
+#: (`_HASH_MEMBERS`, below) -- [[MI-B5]]. Mirrors `mission-interpreter/
+#: src/miz/reader.py`'s own `MAX_LUA_MEMBER_BYTES` (module independence,
+#: no shared import): measured 2026-12-08 across five real sample
+#: missions, largest `mission` entry 2.52 MB (`plans/miz-read-guards/
+#: implementation.md` has the numbers) -- this cap gives ~12x headroom.
+MAX_MIZ_MEMBER_BYTES = 32 * 1024 * 1024  # 32 MB
+
 #: Fixed order, mirrors `miz.mission_key._HASH_MEMBERS` exactly -- see
 #: module docstring on why this is a parallel implementation, not an
 #: import.
@@ -77,9 +85,20 @@ class MissionFileError(ValueError):
     every other failure mode into `MissionFileResult.error`."""
 
 
+class MizMemberTooLargeError(zipfile.BadZipFile):
+    """Raised by `_read_capped_zip_member` when a hashed member's
+    declared or actual decompressed size exceeds `MAX_MIZ_MEMBER_BYTES`.
+    Subclasses `zipfile.BadZipFile` deliberately -- [[MI-B5]] -- so an
+    oversized member is one more shape of "this zip's content can't be
+    trusted" and needs no new entry in `_DECOMPRESSION_ERRORS` for
+    `_mission_key_from_bytes_safe`'s existing never-raises fallback to
+    already cover it."""
+
+
 #: Every exception `mission_key_from_bytes` can raise on a malformed,
-#: exotic, or protected zip -- not just `zipfile.BadZipFile` (open/list
-#: time), but also what `archive.read(member)` itself can raise once it
+#: exotic, oversized, or protected zip -- not just `zipfile.BadZipFile`
+#: (open/list time, or `MizMemberTooLargeError`, its own subclass), but
+#: also what `archive.open(member).read(...)` itself can raise once it
 #: actually decompresses an entry: `NotImplementedError` (unsupported
 #: compression method), `RuntimeError` (password-protected, no password
 #: given), `EOFError` (truncated member), `zlib.error` (corrupt deflate
@@ -97,20 +116,55 @@ _DECOMPRESSION_ERRORS: tuple[type[Exception], ...] = (
 )
 
 
+def _read_capped_zip_member(archive: zipfile.ZipFile, name: str, cap: int) -> bytes:
+    """Read zip member `name`, raising `MizMemberTooLargeError` if its
+    declared or actual decompressed size exceeds `cap` bytes.
+
+    Checking `ZipInfo.file_size` before reading is not by itself enough
+    to bound memory: a crafted header can *understate* a member's real
+    size, and `ZipFile.read(name)` (an unbounded read) decompresses
+    through to the real end of the stream regardless of what the header
+    claims -- confirmed live, mirrors `mission-interpreter/src/miz/
+    reader.py`'s `read_capped_zip_member` (module independence, no
+    shared import) and its docstring's "ZipExtFile" finding
+    (`plans/miz-read-guards/implementation.md`). Reading through
+    `ZipFile.open(name)` capped to `cap + 1` bytes bounds memory to
+    roughly `cap` regardless of a lying header, since the underlying
+    zlib decompressor is given `max_length=cap + 1` on every call; the
+    upfront `file_size` check is kept only as a cheap fast path for the
+    common, honest case."""
+    info = archive.getinfo(name)
+    if info.file_size > cap:
+        raise MizMemberTooLargeError(
+            f"zip member {name!r} declares {info.file_size} bytes, over the "
+            f"{cap}-byte cap"
+        )
+    with archive.open(name) as handle:
+        data = handle.read(cap + 1)
+    if len(data) > cap:
+        raise MizMemberTooLargeError(
+            f"zip member {name!r} is over the {cap}-byte cap (read exceeded it)"
+        )
+    return data
+
+
 def mission_key_from_bytes(data: bytes) -> str:
     """64-character lowercase hex SHA-256 over the uncompressed bytes of
     `_HASH_MEMBERS`, in that fixed order, any entry missing from the
     archive simply skipped. Raises `zipfile.BadZipFile` if `data` is not a
-    valid zip at all, or any of `_DECOMPRESSION_ERRORS`'s other members if
-    `data` opens as a zip but a hashed member can't actually be
-    decompressed -- callers that need a safe path use
+    valid zip at all, or any of `_DECOMPRESSION_ERRORS`'s other members
+    (including `MizMemberTooLargeError`, its own subclass) if `data` opens
+    as a zip but a hashed member can't actually be decompressed, or is
+    over `MAX_MIZ_MEMBER_BYTES` -- callers that need a safe path use
     `_mission_key_from_bytes_safe` instead."""
     digest = hashlib.sha256()
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         names = set(archive.namelist())
         for member in _HASH_MEMBERS:
             if member in names:
-                digest.update(archive.read(member))
+                digest.update(
+                    _read_capped_zip_member(archive, member, MAX_MIZ_MEMBER_BYTES)
+                )
     return digest.hexdigest()
 
 

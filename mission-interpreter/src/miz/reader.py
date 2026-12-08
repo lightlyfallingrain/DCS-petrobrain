@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import math
 import zipfile
+import zlib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -69,12 +70,105 @@ _BRIEFING_IMAGE_FIELDS: tuple[tuple[str, str], ...] = (
 _COALITION_SIDES = ("blue", "red", "neutrals")
 _UNIT_CATEGORIES = ("helicopter", "plane", "vehicle", "ship", "static")
 
+#: Decompressed-size cap for the three Lua-table zip members (`mission`,
+#: `l10n/DEFAULT/dictionary`, `l10n/DEFAULT/mapResource`) and the
+#: zip-root `theatre` file. [[MI-B5]]. Measured 2026-12-08 across five
+#: real sample missions (`mission-interpreter/research/samples/` and
+#: `win-mac-sync/from-windows/mission-files/`, both gitignored --
+#: `plans/miz-read-guards/implementation.md` has the numbers): the
+#: largest `mission` entry measured was 2.52 MB (`M06.miz`); this cap
+#: gives ~12x headroom over that for a much bigger mission.
+MAX_LUA_MEMBER_BYTES = 32 * 1024 * 1024  # 32 MB
+
+#: Decompressed-size cap for one briefing-image zip member
+#: (`l10n/DEFAULT/<picture file>`, [[MI-B6]]'s own site in
+#: `service/server.py`). Measured max ~5.0 MB (`MES-PL-M6-1-1.png`,
+#: `M06.miz`) across the same sample set -- briefing images run several
+#: times larger than any Lua entry, so this is its own, wider cap
+#: rather than reusing `MAX_LUA_MEMBER_BYTES`.
+MAX_IMAGE_MEMBER_BYTES = 64 * 1024 * 1024  # 64 MB
+
+#: Every exception that can escape `ZipFile.open(name).read(...)` once it
+#: actually decompresses a member's content -- not just `zipfile.
+#: BadZipFile` (open/list time, or a CRC mismatch surfacing once a capped
+#: read stops short of a lying declared size, see `read_capped_zip_
+#: member`'s own docstring): `zlib.error` (corrupted deflate stream),
+#: `NotImplementedError` (unsupported compression method), `RuntimeError`
+#: (an encrypted entry with no password set), `EOFError` (a truncated
+#: member). Mirrors `aircraft-layer/src/collector/mission_file.py`'s own
+#: `_DECOMPRESSION_ERRORS` (module independence -- no shared import, root
+#: `CLAUDE.md`).
+_DECOMPRESSION_ERRORS: tuple[type[Exception], ...] = (
+    zipfile.BadZipFile,
+    NotImplementedError,
+    RuntimeError,
+    EOFError,
+    zlib.error,
+)
+
 
 class MizParseError(RuntimeError):
-    """Raised when a `.miz` file is missing an expected zip member or the
-    Lua parse itself fails -- distinct from an individually-optional field
-    being absent inside `mission`, which is tolerated (see module
-    docstring)."""
+    """Raised when a `.miz` file is missing an expected zip member, a
+    member exceeds its size cap, a member fails to decompress at all, or
+    the Lua parse/tree-build itself fails -- distinct from an
+    individually-optional field being absent inside `mission`, which is
+    tolerated (see module docstring)."""
+
+
+def read_capped_zip_member(archive: zipfile.ZipFile, name: str, cap: int) -> bytes:
+    """Read zip member `name` from `archive`, raising `MizParseError` if
+    it is missing, its declared or actual decompressed size exceeds
+    `cap` bytes, or it cannot be decompressed at all (`_DECOMPRESSION_
+    ERRORS`).
+
+    **Checking `ZipInfo.file_size` before reading is necessary but not
+    sufficient.** A crafted header can *understate* a member's real size,
+    and `ZipFile.read(name)` -- an unbounded read (`n=-1`) -- ignores
+    that declared size once decompression starts: confirmed live
+    (`plans/miz-read-guards/implementation.md`'s "ZipExtFile" finding,
+    MI-B2/B5/B6 debug pass) by patching a real zip's declared
+    uncompressed-size field down to a few bytes while its actual payload
+    stayed hundreds of megabytes -- `archive.read(name)` still
+    decompressed the real, full payload into memory (peak RSS tracked
+    the real size, not the declared one) before raising `BadZipFile` on
+    the resulting CRC mismatch. So a pre-read size check alone can be
+    bypassed by a lying header.
+
+    This reads through `ZipFile.open(name)` instead, capped to `cap + 1`
+    bytes: the underlying zlib decompressor is given `max_length=cap + 1`
+    on every call, which bounds memory to roughly `cap` bytes regardless
+    of what the header claims -- confirmed live the same way (peak RSS
+    stayed near the cap against the same lying-header payload). The
+    upfront `file_size` check stays as a cheap fast path for the common,
+    honest case (rejects before opening the member at all), but the
+    capped read is what actually enforces the bound."""
+    try:
+        info = archive.getinfo(name)
+    except KeyError as exc:
+        raise MizParseError(f"'.miz' archive is missing member {name!r}") from exc
+    if info.file_size > cap:
+        raise MizParseError(
+            f"zip member {name!r} declares {info.file_size} bytes, over the "
+            f"{cap}-byte cap"
+        )
+    try:
+        with archive.open(name) as handle:
+            data = handle.read(cap + 1)
+    except _DECOMPRESSION_ERRORS as exc:
+        raise MizParseError(f"could not decompress zip member {name!r}: {exc}") from exc
+    if len(data) > cap:
+        raise MizParseError(
+            f"zip member {name!r} is over the {cap}-byte cap (read exceeded it)"
+        )
+    return data
+
+
+def _read_capped_text_member(archive: zipfile.ZipFile, name: str, cap: int) -> str:
+    data = read_capped_zip_member(archive, name, cap)
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise MizParseError(f"zip member {name!r} is not valid UTF-8: {exc}") from exc
 
 
 def read_miz(path: str | Path) -> RawMission:
@@ -85,11 +179,11 @@ def read_miz(path: str | Path) -> RawMission:
 
     try:
         mission_root = loads(mission_lua)
-    except SyntaxError as exc:
+    except (SyntaxError, RecursionError) as exc:
         raise MizParseError(f"failed to parse the 'mission' Lua table: {exc}") from exc
     try:
         dictionary_root = loads(dictionary_lua)
-    except SyntaxError as exc:
+    except (SyntaxError, RecursionError) as exc:
         raise MizParseError(
             f"failed to parse the 'l10n/DEFAULT/dictionary' Lua table: {exc}"
         ) from exc
@@ -104,7 +198,7 @@ def read_miz(path: str | Path) -> RawMission:
     if map_resource_lua is not None:
         try:
             map_resource_root = loads(map_resource_lua)
-        except SyntaxError as exc:
+        except (SyntaxError, RecursionError) as exc:
             raise MizParseError(
                 f"failed to parse the 'l10n/DEFAULT/mapResource' Lua table: {exc}"
             ) from exc
@@ -116,10 +210,17 @@ def read_miz(path: str | Path) -> RawMission:
                 if isinstance(value, str)
             }
 
-    mission_tree = resolve_dict_keys(mission_root["mission"], dictionary)
-    return _build_raw_mission(
-        theatre_text, mission_tree, kneeboard_images, map_resource
-    )
+    try:
+        mission_tree = resolve_dict_keys(mission_root["mission"], dictionary)
+        return _build_raw_mission(
+            theatre_text, mission_tree, kneeboard_images, map_resource
+        )
+    except TypeError as exc:
+        # `_as_ordered_list`'s `sorted(value.keys())` raises `TypeError`
+        # on a Lua table with mixed `str`/`int` keys -- [[MI-B2]] Finding
+        # 3. Caught here, around the whole tree-build walk, rather than
+        # at every individual `_as_ordered_list` call site.
+        raise MizParseError(f"malformed mission table: {exc}") from exc
 
 
 def _read_zip_members(
@@ -132,10 +233,16 @@ def _read_zip_members(
                 raise MizParseError(
                     f"'.miz' archive is missing required member {required!r}"
                 )
-        mission_lua = archive.read(_MISSION_MEMBER).decode("utf-8")
-        dictionary_lua = archive.read(_DICTIONARY_MEMBER).decode("utf-8")
+        mission_lua = _read_capped_text_member(
+            archive, _MISSION_MEMBER, MAX_LUA_MEMBER_BYTES
+        )
+        dictionary_lua = _read_capped_text_member(
+            archive, _DICTIONARY_MEMBER, MAX_LUA_MEMBER_BYTES
+        )
         theatre_text = (
-            archive.read(_THEATRE_MEMBER).decode("utf-8").strip()
+            _read_capped_text_member(
+                archive, _THEATRE_MEMBER, MAX_LUA_MEMBER_BYTES
+            ).strip()
             if _THEATRE_MEMBER in names
             else ""
         )
@@ -147,7 +254,9 @@ def _read_zip_members(
             )
         )
         map_resource_lua = (
-            archive.read(_MAP_RESOURCE_MEMBER).decode("utf-8")
+            _read_capped_text_member(
+                archive, _MAP_RESOURCE_MEMBER, MAX_LUA_MEMBER_BYTES
+            )
             if _MAP_RESOURCE_MEMBER in names
             else None
         )

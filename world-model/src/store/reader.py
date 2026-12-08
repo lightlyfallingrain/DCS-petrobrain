@@ -210,6 +210,61 @@ def features_in_bbox(
     return [_row_to_feature(row) for row in conn.execute(query, params)]
 
 
+def feature_name_ascii_matches(
+    conn: sqlite3.Connection, kinds: list[str], needle_ascii: str
+) -> list[tuple[int, str]]:
+    """Return `(feature.id, feature.name_ascii)` for every feature of one
+    of `kinds` whose `name_ascii` contains `needle_ascii` as a literal
+    substring -- `query.search.find_place_by_name`'s SQL prefilter
+    (WM-M11 Stage 3). The `name_ascii` is returned alongside each id so a
+    caller can tell an exact match from a substring one straight from this
+    result, with no second Python-side fold of the feature's real `name`.
+
+    Answered entirely from `idx_feature_kind_name_ascii`'s own leaf pages
+    (the index already *is* `(kind, name_ascii, rowid)`), so SQLite never
+    touches the base `feature` table for a non-match -- no `json.loads` of
+    any row that doesn't match. `instr()`, not `LIKE`: literal substring
+    search with no wildcard syntax, so a query or a stored name containing
+    a literal `%`/`_`/`\\` matches literally, with no caller-side escaping
+    anywhere (`LIKE` would need exactly those three characters escaped).
+
+    Both `needle_ascii` and the stored `name_ascii` must already be in the
+    same folded space (`text_fold.fold_name`) -- this function does no
+    folding itself, it only compares two already-folded strings."""
+    if not kinds:
+        return []
+    kind_placeholders = ",".join("?" for _ in kinds)
+    rows = conn.execute(
+        "SELECT id, name_ascii FROM feature "
+        f"WHERE kind IN ({kind_placeholders}) AND name_ascii IS NOT NULL "
+        "AND instr(name_ascii, ?) > 0",
+        (*kinds, needle_ascii),
+    ).fetchall()
+    return [(int(row[0]), str(row[1])) for row in rows]
+
+
+def features_by_ids(conn: sqlite3.Connection, ids: list[int]) -> list[StoredFeature]:
+    """Return full `StoredFeature` rows for exactly `ids` (no particular
+    order) -- factored out of `features_in_bbox`'s existing fetch-by-id SQL
+    shape (same column list, same `WHERE id IN (...)`), reused by
+    `find_place_by_name`'s small match-set fetch. Deliberately not wired
+    back into `features_in_bbox` itself -- that function has its own
+    correctness-critical R*Tree-vs-brute-force test and a separate,
+    unresolved bind-parameter-count risk at large candidate counts; see
+    `plans/wm-m11-stage3/plan.md`'s "Design: find_place_by_name query
+    shape"."""
+    if not ids:
+        return []
+    placeholders = ",".join("?" for _ in ids)
+    query = (
+        "SELECT id, kind, geom_type, geom_json, name, subtype, tags_json, "
+        "source_id, source_ref, provenance_json, confidence_json, "
+        "position_uncertainty_m FROM feature WHERE id IN "
+        f"({placeholders})"
+    )
+    return [_row_to_feature(row) for row in conn.execute(query, ids)]
+
+
 def _inner_rings(feature: StoredFeature) -> list[list[Point]]:
     """`feature.tags["inner_rings"]` (osm-landcover-optimization), if
     present, as `list[list[Point]]` -- stored as plain JSON `[x, z]` pairs
@@ -323,8 +378,7 @@ def nearest_feature(
     `provenance_geometry`, if given, restricts candidates to features whose
     `provenance["geometry"]` equals it -- e.g. `query/describe.py` uses this
     to answer `nearest_road` restricted to DCS-only candidates, since
-    `kind == "road"` features can in principle carry other provenance values.
-    """
+    `kind == "road"` features can in principle carry other provenance values."""
     radii = [r for r in _EXPANDING_RADII_M if r <= max_radius_m]
     if not radii or radii[-1] < max_radius_m:
         radii.append(max_radius_m)

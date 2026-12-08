@@ -53,3 +53,5 @@ is now a pointer and holds no insights; writing to it puts the bullet where noth
 - [[lua-sandboxing-with-lupa]] — Lua Sandboxing with lupa (BL-17)
 - [[feedback-control-law-design]] — Feedback control law design (BL-16 mode 1)
 - [[wire-protocol-validation]] — Wire protocol validation
+- [[untrusted-zip-member-reads]] — Untrusted zip-member reads
+- [[text-matching-and-unicode-folding]] — Text Matching & Unicode Folding

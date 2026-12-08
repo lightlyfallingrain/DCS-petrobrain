@@ -71,6 +71,7 @@ from types import TracebackType
 from typing import Any, Self
 from urllib.parse import urlparse
 
+from miz.reader import MAX_IMAGE_MEMBER_BYTES, MizParseError, read_capped_zip_member
 from runtime.route_read import RouteRead, read_briefing_images, read_route
 from schema.pilot_brief_page import build_pilot_brief_json
 from service.runs import BAD_MISSION_FILE_EXCEPTIONS, RunManager
@@ -275,10 +276,23 @@ def _make_handler(
                 return
             miz_path = store.miz_path(key)
             member = f"l10n/DEFAULT/{images[index]}"
+            # [[MI-B6]]: a crafted/corrupted briefing-image entry must not
+            # decompress unbounded (`read_capped_zip_member`'s own
+            # docstring has the live-confirmed finding on why checking
+            # `ZipInfo.file_size` alone is not enough) nor escape as a raw
+            # traceback -- `read_capped_zip_member` folds every
+            # decompression-time failure and an oversized entry into
+            # `MizParseError`, so this widened `except` now only needs to
+            # add that one type to the original `FileNotFoundError`/
+            # `zipfile.BadZipFile` (the whole `.miz` itself missing or not
+            # a valid zip at all, raised by the `ZipFile(...)` call below,
+            # before any member is touched).
             try:
                 with zipfile.ZipFile(miz_path) as archive:
-                    data = archive.read(member)
-            except (FileNotFoundError, KeyError, zipfile.BadZipFile) as exc:
+                    data = read_capped_zip_member(
+                        archive, member, MAX_IMAGE_MEMBER_BYTES
+                    )
+            except (FileNotFoundError, zipfile.BadZipFile, MizParseError) as exc:
                 self._respond_json(
                     404, {"error": f"could not read image {index} for {key!r}: {exc}"}
                 )

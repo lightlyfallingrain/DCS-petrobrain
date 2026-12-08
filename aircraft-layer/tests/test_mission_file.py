@@ -21,7 +21,9 @@ from pathlib import Path
 import pytest
 
 from collector.mission_file import (
+    _DECOMPRESSION_ERRORS,
     MAX_MISSION_FILE_SIZE_BYTES,
+    MAX_MIZ_MEMBER_BYTES,
     MissionFileResult,
     compute_mission_file_result,
     mission_key_from_bytes,
@@ -316,6 +318,73 @@ def test_mission_key_from_bytes_missing_dictionary_member_still_hashes(
 def test_mission_key_from_bytes_bad_zip_raises() -> None:
     with pytest.raises(zipfile.BadZipFile):
         mission_key_from_bytes(b"not a zip")
+
+
+# -- [[MI-B5]]: per-entry decompressed-size cap --
+
+
+def test_mission_key_from_bytes_rejects_honestly_oversized_member(
+    tmp_path: Path,
+) -> None:
+    """The cheap fast path: an honestly-declared `mission` entry over
+    `MAX_MIZ_MEMBER_BYTES` is rejected via `MizMemberTooLargeError`
+    (a `zipfile.BadZipFile` subclass, so `mission_key_from_bytes`'s own
+    docstring -- "raises `zipfile.BadZipFile` ... or any of
+    `_DECOMPRESSION_ERRORS`'s other members" -- already covers it)
+    before anything is decompressed."""
+    path = _write_miz(
+        tmp_path / "oversized.miz",
+        mission_lua="x" * (MAX_MIZ_MEMBER_BYTES + 1),
+    )
+
+    with pytest.raises(zipfile.BadZipFile):
+        mission_key_from_bytes(path.read_bytes())
+
+
+def test_mission_key_from_bytes_bounds_memory_against_a_lying_header(
+    tmp_path: Path,
+) -> None:
+    """The live-confirmed finding this whole fix rests on
+    (`plans/miz-read-guards/implementation.md`'s "ZipExtFile" section,
+    mirrored from `mission-interpreter/src/miz/reader.py`'s own test of
+    the same mechanism): a member whose *declared* `file_size` is small
+    (passes the fast-path check) but whose real decompressed content is
+    much larger must still be rejected by the capped
+    `ZipFile.open(...).read(cap + 1)` read, not fully decompressed into
+    memory first the way an unbounded `archive.read(name)` would."""
+    payload = b"A" * (2 * 1024 * 1024)  # 2 MB -- enough to prove the point
+    # without slowing the suite; the live measurement used 200-500 MB.
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("mission", payload)
+        archive.writestr("l10n/DEFAULT/dictionary", _DICTIONARY_LUA)
+    data = bytearray(buffer.getvalue())
+
+    lfh_off = data.index(b"PK\x03\x04")
+    uncomp_off = lfh_off + 4 + 2 + 2 + 2 + 2 + 2 + 4 + 4
+    data[uncomp_off : uncomp_off + 4] = (100).to_bytes(4, "little")  # lie: 100 bytes
+    cdh_off = data.index(b"PK\x01\x02")
+    cd_uncomp_off = cdh_off + 4 + 2 + 2 + 2 + 2 + 2 + 2 + 4 + 4
+    data[cd_uncomp_off : cd_uncomp_off + 4] = (100).to_bytes(4, "little")
+
+    with zipfile.ZipFile(io.BytesIO(bytes(data))) as archive:
+        assert archive.getinfo("mission").file_size == 100  # the lie
+
+    with pytest.raises(zipfile.BadZipFile):
+        mission_key_from_bytes(bytes(data))
+
+
+def test_mission_key_from_bytes_unsupported_compression_method_raises(
+    tmp_path: Path,
+) -> None:
+    """Same decompression-time failure `_write_miz_with_unreadable_
+    mission_entry` already exercises for `compute_mission_file_result`,
+    asserted directly against `mission_key_from_bytes`: it must raise
+    (one of `_DECOMPRESSION_ERRORS`), never hang or silently truncate."""
+    path = _write_miz_with_unreadable_mission_entry(tmp_path / "temp.miz")
+
+    with pytest.raises(_DECOMPRESSION_ERRORS):
+        mission_key_from_bytes(path.read_bytes())
 
 
 # -- `compute_mission_file_result` --

@@ -5,7 +5,10 @@ transaction as the `feature` row insert, by explicit SQL rather than a
 database trigger -- one place to read this logic, one place to debug it.
 Bbox bounds come from `geometry.bbox_of`, the same module `store/reader.py`
 uses for its own geometry math, so build-time and query-time bboxes can
-never silently disagree.
+never silently disagree. It also computes `feature.name_ascii` from
+`feature.name` via `text_fold.fold_name` (WM-M11 Stage 3) -- derived,
+100% deterministic from `name`, so it lives here rather than as a new
+`StoredFeature` field every producer would need to set.
 """
 
 import json
@@ -13,6 +16,7 @@ import sqlite3
 from pathlib import Path
 
 from geometry import bbox_of
+from text_fold import fold_name
 
 from .models import ElevationGrid, Region, Source, StoredFeature, SurfaceGrid
 from .schema import create_schema
@@ -98,17 +102,19 @@ def insert_features(conn: sqlite3.Connection, features: list[StoredFeature]) -> 
                 f"{len(feature.geometry)} point(s) -- {feature.geom_type} "
                 "requires two or more"
             )
+        name_ascii = fold_name(feature.name) if feature.name is not None else None
         cursor = conn.execute(
             "INSERT INTO feature "
-            "(kind, geom_type, geom_json, name, subtype, tags_json, "
+            "(kind, geom_type, geom_json, name, name_ascii, subtype, tags_json, "
             " source_id, source_ref, provenance_json, confidence_json, "
             " position_uncertainty_m) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 feature.kind,
                 feature.geom_type,
                 json.dumps([list(p) for p in feature.geometry]),
                 feature.name,
+                name_ascii,
                 feature.subtype,
                 json.dumps(feature.tags),
                 feature.source_id,
