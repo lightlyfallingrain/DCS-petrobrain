@@ -1036,6 +1036,18 @@ option A is built as designed and card 10 row 2 is flown once; ground steeper th
 bound is the player's (with U93). The purpose of amendment 12a, in the user's words: to avoid the rotor RPM drop
 (the 100 km/h corner), not to clear steeper ground. (Main-loop note.)
 
+**Plan check of 12a, two concerns settled by the main loop from the user's words (2026-12-08):**
+- *U95/U97 narrowed below 135 km/h.* "Whatever climb the aircraft can deliver" (U95) assumed the collective's
+  first-rank lines bound it in time; card 9c showed they did not at 100 km/h (the pedal ran out first). So,
+  from the user's *"The root cause seems to be max climb at 100 km/h"* and *"The goal here is to avoid the rotor RPM
+  drop"*: the routine height plan's climb for ground has no performance top **at 135 km/h and above**; under it,
+  D12-11 opens it with speed. U95/U97 stand above 135 km/h. The floor's own protective need (D9-5) is unchanged.
+- *The protective need can still reach the collective's top under 135 km/h* (D9-5 is not bounded by D12-11). The
+  user parked the protections (*"maybe neither protection law is needed"*). **Card 10 row 2 decides**: if the nose
+  leaves its heading by more than 5° with the pedal on its stop there, D12-1 (the pedal line) is taken up as the
+  next amendment, not "a later card". Stage 7's `left_yaw` is for slow flight and hover and is not counted on here.
+(Main-loop note.)
+
 **Amendment 10 answered 2026-12-07 (user, verbatim):** *"U94 - map for a moment, mostly in cockpit. I did see
 significant nose swings sitting in cockpit at pilots seat, just observing. / U95 - I'd allow whatever climb the
 aircraft can deliver. other values ok as first values. / U96 - A / U97 - yes. Terrain avoidance is allowed to use
