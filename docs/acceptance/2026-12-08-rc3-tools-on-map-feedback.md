@@ -78,3 +78,16 @@ gives, so a misread is possible on some mice; to check live.
 > *"let's set a default ruler for now: length 10 km, minor tick every 500m, major tick every 1 km"*
 
 Plan U26, replacing U21's 200 km / 20 km.
+
+## Tools config file (2026-12-09)
+
+> *"we need a config file for the tools*
+> *\* rulers:*
+> *   \* lenght*
+> *   \* major tick interval*
+> *   \* minor tick interval*
+> *   \* just pick the first configured ruler until support for many exist*
+> *\* no others yet"*
+
+Reading: a JSON file the user edits, listing rulers (length, major and minor tick intervals, in
+km); the viewer uses the first entry. Only rulers for now.
