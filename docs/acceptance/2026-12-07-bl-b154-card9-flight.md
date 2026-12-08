@@ -142,3 +142,5 @@ before rechecking:
   engine out -> out of scope."*
 - Giving the collective back: *"this must be gradual. Since the used value caused RPM drop, raise gradually to
   find sustainable collective value."*
+- On the "too high" mark: *"clear that value once the current climb ends. RPM drop is speed and engine state
+  dependent, so one value would be incorrect later."*
