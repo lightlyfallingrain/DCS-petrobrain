@@ -2007,6 +2007,14 @@ the track's ask read from the height goal instead of the ground under him (`inp.
 instead of the commanded one: (bz), (bx), (cd) and the trace test stay green — no test pins that choice; the take
 starts at the commanded speed, so it differs only while the speed flown is above the goal.
 
+**Review fix (2026-12-08, `review-stage1-amendment12a.md`):** (by)
+`test_by_the_ask_is_read_at_the_commanded_speed_not_the_speed_flown` pins it: commanded 100 km/h on a 110 m rise
+400 m ahead, flown at 100, 115, 130 and 160 km/h, the ask (8.87 m/s), lift (0.44) and goal flown (115.2 km/h) are
+the same at every speed flown; read at 130 km/h the same ground asks 12.1 m/s, lift 1, 135 km/h. Mutation run (law
+`v_goal = g.v`, `99c293bd…` → `a2b68308…` → `99c293bd…` by `shasum`): red at 115 km/h flown (ask 10.45, lift 1,
+135 km/h). Only the speed flown above the commanded one is pinned: below it, D12-10's `min(1, commanded / ias)` reads
+the speed flown by the plan's own formula. Plan 1.22 (11)'s re-pin list now names (bk).
+
 ### Built differently from the plan, with the reason
 
 - **(bz) on a 38 % flank, not 33 %.** The plan's own stop: "the collective within 0.05 of its top for 5 s or more

@@ -5815,6 +5815,53 @@ end
     assert _nums(out) == [0.0, 0.0, pytest.approx(0.5), 1.0, 1.0, 1.0]
 
 
+def test_by_the_ask_is_read_at_the_commanded_speed_not_the_speed_flown() -> None:
+    """(by), D12-10: the climb the ground asks is read at the commanded speed, never the speed
+    flown, so the lift cannot feed itself (plan 1.22 (8): "Because the speed he flies does not
+    enter, the lift cannot feed itself ... and cannot hunt"). Commanded 100 km/h on a 110 m rise
+    400 m ahead, flown at 100, 115, 130 and 160 km/h (the aircraft faster than commanded): the
+    ask, the lift and the speed goal flown are the same at every speed flown, and the lift is
+    partial (about 0.44, a speed goal flown near 115 km/h). Read at 130 km/h instead, the same
+    ground asks more and lifts fully (135 km/h), so a law that read the speed flown is red here."""
+    out = _run(
+        """
+local RISE = { { -50.0, 100.0, 0.0 }, { 400.0, 210.0, 0.0 }, { 2000.0, 210.0, 0.0 } }
+local function m(kmh)
+    return measured_at({ ias_mps = kmh / 3.6, v_t_mps = kmh / 3.6, v_g = kmh / 3.6,
+        terrain = RISE })
+end
+local function step(ias_kmh, cmd_kmh)
+    local st = take(m(ias_kmh), P)
+    st.speed_goal_mps = cmd_kmh / 3.6
+    local nx = L.update(st, 0.038, m(ias_kmh), LIMITS, P)
+    return nx.dbg_lift_w, nx.dbg_lift, nx.speed_goal_flown_mps * 3.6
+end
+for _, ias in ipairs({ 100, 115, 130, 160 }) do
+    local w, l, f = step(ias, 100)
+    io.write(show(w), " ", show(l), " ", show(f), " ")
+end
+local w130, l130, f130 = step(130, 130)
+local w100 = step(100, 100)
+local lifted = L.speed_lift(100 / 3.6, w100, CFG.best_climb_kmh / 3.6, CFG.lift_span_mps,
+    P.routine_climb_rate_mps)
+print(show(w130), show(l130), show(f130), show(lifted * 3.6))
+"""
+    )
+    rows = _nums(out[0:12])
+    ask, lift, flown = rows[0:3]
+    for i in range(3, 12, 3):
+        assert rows[i : i + 3] == [
+            pytest.approx(ask, abs=1e-9),
+            pytest.approx(lift, abs=1e-9),
+            pytest.approx(flown, abs=1e-9),
+        ], (i, out)
+    assert 0.2 < lift < 0.8, out
+    assert flown == pytest.approx(_nums(out[15:16])[0], abs=1e-9), out
+    w130, l130, f130 = _nums(out[12:15])
+    assert w130 > ask + 2.0, out
+    assert l130 == 1.0 and f130 == pytest.approx(135.0), out
+
+
 # (bz) The corner on the toy. The plan's 33 % flank does not show it on the toy, whose climb does
 # not fall with speed: with both switches 0 the collective is within 0.05 of its top for 0.53 s
 # under 110 km/h (plan: 5 s or more, or the toy is not showing the corner). 38 % shows it (7.7 s);

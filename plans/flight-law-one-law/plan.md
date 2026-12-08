@@ -5570,6 +5570,8 @@ Tests, new:
   (a speed that went under 135 km/h before); nothing is re-pinned silently.
 
 Re-pinned by name: (bb) and (bg) (their "100 km/h" reads 135 km/h, marked in place).
+*Added 2026-12-08 (review of the build): (bk) too — its 45 % flank, climbed at 100 km/h on the toy, is lost at
+135 km/h (U102 makes that ground the player's); re-pinned `flown_min` 135, `implementation-stage1.md` "What moved".*
 
 Build order: (a) D12-8 and D12-9 with (bx); `bench/ground_line.py` (`toy` and `store 180 120 105`) and the
 toy's steep cases re-run at 135 km/h, the new table written under 1.19 (5) as "as answered a third time", and
