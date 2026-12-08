@@ -40,3 +40,7 @@ merged (b581250c). Captured verbatim. Video game add-on (DCS World).
 - `Special Forces Group Commander, Tiger Forces (Almakfir) - R-828 ch3 - for convoy support (28 MHz)`
 - No preset for the frequency: `<name> - <what for> (<frequency>)`.
 - Friendly ground: a table `| what | where | MGRS |`, e.g. `| Kub 1S91 str group | beside WP0 | 37S CV 30023 56716 |`.
+
+## Follow-up, same day: Comms as a table too
+
+> format comms list into table as well

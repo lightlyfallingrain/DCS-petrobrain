@@ -49,8 +49,13 @@ from schema.threat_line import build_threat_line
 #: number ("channel 9") or a callsign/waypoint token ("38th", "WP2")
 #: from ever matching as if it were a frequency -- those are never
 #: followed by "MHz", so the lookahead alone is the guard, not the
-#: presence of a decimal point.
-_FREQUENCY_RE = re.compile(r"\b\d+(?:\.\d+)?(?=\s?MHz\b)", re.IGNORECASE)
+#: presence of a decimal point. This still carries the required fix,
+#: `plans/mi-brief-prose/plan.md`'s review-stages4-6.md: "channel
+#: numbers on the page come from code, not the model" -- the frequency
+#: is matched here only to look a channel up against the mission
+#: file's own presets (`_resolved_channels`/`_split_comms_line`), never
+#: to let the model's own prose claim the channel number.
+_FREQUENCY_RE = re.compile(r"\b\d+(?:\.\d+)?(?=\s*MHz\b)", re.IGNORECASE)
 
 #: The model's own band word, dropped from a cleanly-split comms line
 #: once a radio is shown in its place (2026-12-08 brief-comms feedback,
@@ -174,18 +179,24 @@ def _string_list(raw: Any) -> list[str]:
 def _comms_item(
     line: str, presets: Mapping[str, Any] | None, unit_type: str | None
 ) -> dict[str, Any]:
-    """One `narrative.comms` line, formatted for the page. The model's
-    own "<radio> radio, ch <n>" wording is stripped first, same as the
-    fallback path always did, so a line like the real CSAR mission's own
-    "... 127.5 MHz, R-863 radio, ch 0 - FARP contact." cleanly splits
-    too (review follow-up, 2026-12-08: stripping only *after* trying the
-    split left that line stuck on the fallback path, since the model's
-    own wording broke the frequency segment's clean "<number> MHz"
-    shape). Tries the clean "<name> - <radio> <channel(s)> - <what for>
-    (<frequency>)" rebuild on the stripped line next (`_split_comms_line`,
-    brief-comms feedback item 2 -- "the R-863/828 channel is more
-    important than frequency"); a line that still cannot be split that
-    way falls back to `_comms_item_fallback` so the text is never lost."""
+    """One `narrative.comms` line, as a `{"name", "radio_channel",
+    "purpose", "frequency"}` row for the Comms table (2026-12-08
+    brief-comms feedback round 3: "format comms list into table as
+    well ... put the split pieces into the page JSON as fields rather
+    than re-parsing text in the browser"). The model's own "<radio>
+    radio, ch <n>" wording is stripped first, same as the fallback path
+    always did, so a line like the real CSAR mission's own "... 127.5
+    MHz, R-863 radio, ch 0 - FARP contact." cleanly splits too (review
+    follow-up, 2026-12-08: stripping only *after* trying the split left
+    that line stuck on the fallback path, since the model's own wording
+    broke the frequency segment's clean "<number> MHz" shape). Tries
+    the clean "<name> | <radio> <channel(s)> | <what for> | <frequency>"
+    rebuild on the stripped line next (`_split_comms_line`, brief-comms
+    feedback item 2 -- "the R-863/828 channel is more important than
+    frequency"); a line that still cannot be split that way falls back
+    to `_comms_item_fallback`, which puts the whole line in the row's
+    own `name` field (per the task's own "(or sits in the name
+    column)") rather than losing text or mis-splitting it."""
     channels = _resolved_channels(line, presets, unit_type)
     stripped = _MODEL_RADIO_CHANNEL_RE.sub("", line) if channels else line
     split = _split_comms_line(stripped, presets, unit_type)
@@ -213,10 +224,12 @@ def _resolved_channels(
 def _split_comms_line(
     line: str, presets: Mapping[str, Any] | None, unit_type: str | None
 ) -> dict[str, Any] | None:
-    """Rebuilds `line` as "<name> - <radio> <channel(s)> - <what for>
-    (<frequency>)" (or, with no preset match, "<name> - <what for>
-    (<frequency>)") when it cleanly splits into exactly those parts on
-    `" - "` -- `None` otherwise, so the caller can fall back rather than
+    """Splits `line` into the Comms table's own `{"name",
+    "radio_channel", "purpose", "frequency"}` row -- `radio_channel`
+    empty when nothing in `presets` resolves (2026-12-08 brief-comms
+    feedback round 3: "radio/channel column empty when no preset
+    matches") -- when it cleanly splits into exactly those parts on
+    `" - "`; `None` otherwise, so the caller can fall back rather than
     guess. Code facts (the radio/channel) win over the model's own band
     word, which is dropped once a radio is shown (`_BAND_WORDS`)."""
     segments = line.split(" - ")
@@ -239,39 +252,37 @@ def _split_comms_line(
         presets, unit_type, float(freq_text)
     ):
         grouped.setdefault(radio_name, []).append(channel)
+    radio_channel = ", ".join(
+        f"{radio_name} " + ", ".join(f"ch{channel}" for channel in channels)
+        for radio_name, channels in grouped.items()
+    )
 
-    if grouped:
-        radio_part = ", ".join(
-            f"{radio_name} " + ", ".join(f"ch{channel}" for channel in channels)
-            for radio_name, channels in grouped.items()
-        )
-        text = f"{name} - {radio_part} - {purpose} ({freq_text} MHz)"
-    else:
-        text = f"{name} - {purpose} ({freq_text} MHz)"
-    # Radio/channel is embedded in `text` itself here, unlike
-    # `_comms_item_fallback`'s own separate tag -- nothing left for the
-    # client to add alongside it.
-    return {"text": text, "radio_channels": []}
+    return {
+        "name": name,
+        "radio_channel": radio_channel,
+        "purpose": purpose,
+        "frequency": f"{freq_text} MHz",
+    }
 
 
 def _comms_item_fallback(line: str, channels: list[str]) -> dict[str, Any]:
     """One `narrative.comms` line that `_split_comms_line` could not
     cleanly rebuild even after `_comms_item`'s own pre-split strip
     (already verbatim-number checked by `synth.synthesize` -- see that
-    module's docstring), plus `radio_channels`: the cockpit radio
-    name(s)/channel(s) `_resolved_channels` gave for any frequency named
-    in the line. The channel number is always code's, never the model's
-    own prose claim about it ("file over prose" -- explore notes,
-    2026-12-07; required fix, `plans/mi-brief-prose/plan.md`'s
-    review-stages4-6.md).
-
-    When a channel is resolved, the model's own "<radio> radio, ch <n>"
-    wording for that same fact is stripped from `text` (review
-    follow-up, 2026-12-08) -- it would otherwise appear twice, once in
-    the model's prose and once in the code-appended tag the client
-    renders alongside it."""
+    module's docstring). The whole line -- with the model's own "<radio>
+    radio, ch <n>" wording stripped and a resolved "[<radio> ch<n>]" tag
+    appended when a channel was found, same as this project's prior
+    display -- sits in the row's own `name` field, per 2026-12-08
+    brief-comms feedback round 3's own "(or sits in the name column)":
+    the `radio_channel`/`purpose`/`frequency` columns are left empty
+    rather than guessed at from text that didn't cleanly split. The
+    channel number is always code's, never the model's own prose claim
+    about it ("file over prose" -- explore notes, 2026-12-07; required
+    fix, `plans/mi-brief-prose/plan.md`'s review-stages4-6.md)."""
     text = _MODEL_RADIO_CHANNEL_RE.sub("", line) if channels else line
-    return {"text": text, "radio_channels": channels}
+    if channels:
+        text += " [" + ", ".join(channels) + "]"
+    return {"name": text, "radio_channel": "", "purpose": "", "frequency": ""}
 
 
 def _role_text(line: str) -> str:

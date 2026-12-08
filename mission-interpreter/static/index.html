@@ -142,21 +142,31 @@ function renderList(items, emptyText) {
 }
 
 function renderComms(items, emptyText) {
-  // Each item is {text, radio_channels}. radio_channels is the
-  // resolved-from-the-file radio/channel, appended here as a tag only
-  // when `text` doesn't already carry it inline -- a cleanly-split line
-  // embeds "<radio> <channel>" into its own text and reports no
-  // separate radio_channels (`schema.pilot_brief_page._split_comms_line`);
-  // an unsplittable line still gets the tag appended here, as before.
+  // Each item is {name, radio_channel, purpose, frequency} -- already
+  // split server-side (`schema.pilot_brief_page._split_comms_line`),
+  // never re-parsed here (2026-12-08 brief-comms feedback round 3:
+  // "put the split pieces into the page JSON as fields rather than
+  // re-parsing text in the browser"). A line that didn't cleanly split
+  // puts its whole text in `name` and leaves the other three columns
+  // empty (`_comms_item_fallback`) -- nothing is lost, it just has no
+  // structured pieces to show.
   if (!items || !items.length) { return emptyNote(emptyText); }
-  var node = el("div", { class: "mono" });
+  var table = el("table");
+  table.appendChild(el("tr", {}, [
+    el("th", { text: "Name" }),
+    el("th", { text: "Radio / channel" }),
+    el("th", { text: "What for" }),
+    el("th", { text: "Frequency" }),
+  ]));
   items.forEach(function (item) {
-    var text = item.text;
-    var channels = item.radio_channels || [];
-    if (channels.length) { text += " [" + channels.join(", ") + "]"; }
-    node.appendChild(el("div", { text: text }));
+    table.appendChild(el("tr", {}, [
+      el("td", { text: item.name || "—" }),
+      el("td", { text: item.radio_channel || "—" }),
+      el("td", { text: item.purpose || "—" }),
+      el("td", { text: item.frequency || "—" }),
+    ]));
   });
-  return node;
+  return table;
 }
 
 function renderAlliedOperations(operations, ground) {

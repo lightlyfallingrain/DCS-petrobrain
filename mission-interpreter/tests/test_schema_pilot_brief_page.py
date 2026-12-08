@@ -275,7 +275,12 @@ def test_comms_and_navaids_come_from_narrative() -> None:
     page = build_pilot_brief_json(understanding)
 
     assert page["comms"] == [
-        {"text": "Volga, 119.700 MHz, zone control", "radio_channels": []}
+        {
+            "name": "Volga, 119.700 MHz, zone control",
+            "radio_channel": "",
+            "purpose": "",
+            "frequency": "",
+        }
     ]
     assert page["navaids"] == ["Al Hanadi, 414 kHz"]
 
@@ -316,8 +321,12 @@ def test_comms_channel_resolved_from_ownship_radio_presets() -> None:
 
     assert page["comms"] == [
         {
-            "text": "Volga, 119.700 MHz, zone control, CHANNEL 9",
-            "radio_channels": ["R-863 ch0", "R-863 ch9"],
+            "name": (
+                "Volga, 119.700 MHz, zone control, CHANNEL 9 [R-863 ch0, R-863 ch9]"
+            ),
+            "radio_channel": "",
+            "purpose": "",
+            "frequency": "",
         }
     ]
 
@@ -360,11 +369,10 @@ def test_comms_strips_models_own_radio_channel_wording_before_splitting() -> Non
 
     assert page["comms"] == [
         {
-            "text": (
-                "FARP ACHIGVARA (callsign 'Skala') - R-863 ch0 - FARP contact "
-                "(127.5 MHz)"
-            ),
-            "radio_channels": [],
+            "name": "FARP ACHIGVARA (callsign 'Skala')",
+            "radio_channel": "R-863 ch0",
+            "purpose": "FARP contact",
+            "frequency": "127.5 MHz",
         }
     ]
 
@@ -396,11 +404,13 @@ def test_comms_keeps_models_wording_when_no_channel_resolves() -> None:
 
     assert page["comms"] == [
         {
-            "text": (
+            "name": (
                 "FARP ACHIGVARA (callsign 'Skala') - 127.5 MHz, R-863 radio, "
                 "ch 0 - FARP contact."
             ),
-            "radio_channels": [],
+            "radio_channel": "",
+            "purpose": "",
+            "frequency": "",
         }
     ]
 
@@ -428,7 +438,12 @@ def test_comms_channel_not_resolved_when_frequency_matches_no_preset() -> None:
     page = build_pilot_brief_json(understanding)
 
     assert page["comms"] == [
-        {"text": "Volga, 119.700 MHz, zone control", "radio_channels": []}
+        {
+            "name": "Volga, 119.700 MHz, zone control",
+            "radio_channel": "",
+            "purpose": "",
+            "frequency": "",
+        }
     ]
 
 
@@ -461,8 +476,10 @@ def test_comms_reads_whole_number_frequency_without_a_decimal_point() -> None:
 
     assert page["comms"] == [
         {
-            "text": "Sarukh-Control - R-863 ch5, ch18 - control frequency (124 MHz)",
-            "radio_channels": [],
+            "name": "Sarukh-Control",
+            "radio_channel": "R-863 ch5, ch18",
+            "purpose": "control frequency",
+            "frequency": "124 MHz",
         }
     ]
     # Had a whole-number frequency a line only, this line would
@@ -530,11 +547,10 @@ def test_comms_line_builder_rebuilds_name_radio_channel_purpose_frequency() -> N
 
     assert page["comms"] == [
         {
-            "text": (
-                "Special Forces Group Commander, Tiger Forces (Almakfir) - "
-                "R-828 ch3 - for convoy support (28 MHz)"
-            ),
-            "radio_channels": [],
+            "name": "Special Forces Group Commander, Tiger Forces (Almakfir)",
+            "radio_channel": "R-828 ch3",
+            "purpose": "for convoy support",
+            "frequency": "28 MHz",
         }
     ]
 
@@ -564,9 +580,7 @@ def test_comms_line_builder_lists_several_channels_for_one_frequency() -> None:
 
     page = build_pilot_brief_json(understanding)
 
-    assert page["comms"][0]["text"] == (
-        "Sarukh-Control - R-863 ch5, ch18 - control frequency (124 MHz)"
-    )
+    assert page["comms"][0]["radio_channel"] == "R-863 ch5, ch18"
 
 
 def test_comms_line_builder_drops_radio_segment_with_no_preset_match() -> None:
@@ -595,10 +609,10 @@ def test_comms_line_builder_drops_radio_segment_with_no_preset_match() -> None:
 
     assert page["comms"] == [
         {
-            "text": (
-                "Abu ad-Duhur Ground (Sarukh) - for ground coordination (124.550 MHz)"
-            ),
-            "radio_channels": [],
+            "name": "Abu ad-Duhur Ground (Sarukh)",
+            "radio_channel": "",
+            "purpose": "for ground coordination",
+            "frequency": "124.550 MHz",
         }
     ]
 
@@ -633,8 +647,51 @@ def test_comms_line_builder_falls_back_when_not_cleanly_splittable() -> None:
 
     assert page["comms"] == [
         {
-            "text": "Ops Desk - 127.5 MHz and 128.0 MHz as backup - standby.",
-            "radio_channels": ["R-863 ch0"],
+            "name": (
+                "Ops Desk - 127.5 MHz and 128.0 MHz as backup - standby. [R-863 ch0]"
+            ),
+            "radio_channel": "",
+            "purpose": "",
+            "frequency": "",
+        }
+    ]
+
+
+def test_comms_data_shape_matches_the_table_columns() -> None:
+    """2026-12-08 brief-comms feedback round 3 ("format comms list into
+    table as well"): each `comms` item is exactly the four fields
+    `static/index.html`'s Comms table reads -- `name`, `radio_channel`,
+    `purpose`, `frequency` -- built server-side, never re-parsed from a
+    single `text` string in the browser. Matches the task's own worked
+    example: `| Sarukh-Control | R-863 ch5, ch18 | control frequency |
+    124 MHz |`."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {"1": {"channels": {6: 124, 19: 124}}},
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": ["Sarukh-Control - 124 MHz - VHF - control frequency."],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"] == [
+        {
+            "name": "Sarukh-Control",
+            "radio_channel": "R-863 ch5, ch18",
+            "purpose": "control frequency",
+            "frequency": "124 MHz",
         }
     ]
 

@@ -249,3 +249,102 @@ FARP ACHIGVARA (callsign 'Skala') - R-863 ch0 - FARP contact (127.5 MHz)
 The `f4b70aea...` mission's six comms lines, re-checked, are unaffected
 by this follow-up (none of them carry the model's own radio/channel
 wording to begin with).
+
+## Round 3 (same branch): Comms as a table, reviewer fixes
+
+User, verbatim, appended to `docs/acceptance/2026-12-08-brief-comms-feedback.md`:
+"format comms list into table as well". Plus two items from
+`plans/mi-brief-comms-format/review.md` (verdict APPROVED WITH MINOR
+FIXES on `b280452f`): the required fix (a dropped citation) and one
+optional refinement (`\s?` -> `\s*`).
+
+### Comms table
+
+`comms` items changed shape from `{"text", "radio_channels"}` to
+`{"name", "radio_channel", "purpose", "frequency"}` -- one field per
+table column, built entirely server-side so `static/index.html` never
+re-parses text in the browser (the task's own words).
+
+- `schema/pilot_brief_page.py`: `_split_comms_line` now returns the
+  four fields directly instead of a formatted `text` string --
+  `radio_channel` is `""` when `channels_for_frequency` resolves
+  nothing (task: "radio/channel column empty when no preset matches"),
+  otherwise the same `"R-863 ch5, ch18"`-style grouping as before.
+  `_comms_item_fallback` puts the whole line -- model wording stripped
+  and a resolved `"[<radio> ch<n>]"` tag appended, matching this
+  project's prior display -- into the row's own `name` field, leaving
+  `radio_channel`/`purpose`/`frequency` empty (task: "an unsplittable
+  fallback line spans the row (or sits in the name column)" -- took
+  the "sits in the name column" option as the simpler of the two named
+  alternatives).
+- `static/index.html`: `renderComms` now builds a `<table>` (Name /
+  Radio / channel / What for / Frequency) from those four fields
+  directly, using the same bare `<table>` element and `"—"` for an
+  empty cell that `renderAlliedOperations`'s own table already uses --
+  no new styling. No client-side string-building left in this
+  function at all.
+
+### Reviewer fixes
+
+- **Required fix**: restored the dropped citation on `_FREQUENCY_RE`'s
+  own comment -- `plans/mi-brief-prose/plan.md`'s review-stages4-6.md,
+  "channel numbers on the page come from code, not the model" -- with a
+  line explaining the guarantee still holds for the new regex (the
+  frequency is only ever looked up against the file's own presets,
+  never taken from the model's prose as a channel number).
+- **Optional, cheap**: `_FREQUENCY_RE`'s `(?=\s?MHz\b)` lookahead
+  changed to `(?=\s*MHz\b)`, closing the double-space-before-"MHz" gap
+  the review named (no evidence it occurs in the data, but free to
+  close).
+
+### Tests
+
+New: `test_comms_data_shape_matches_the_table_columns` (the task's own
+worked example, `Sarukh-Control` / `R-863 ch5, ch18` / `control
+frequency` / `124 MHz`, as the four fields). Updated (shape change,
+not behaviour): `test_comms_and_navaids_come_from_narrative`,
+`test_comms_channel_resolved_from_ownship_radio_presets`,
+`test_comms_strips_models_own_radio_channel_wording_before_splitting`,
+`test_comms_keeps_models_wording_when_no_channel_resolves`,
+`test_comms_channel_not_resolved_when_frequency_matches_no_preset`,
+`test_comms_reads_whole_number_frequency_without_a_decimal_point`,
+`test_comms_line_builder_rebuilds_name_radio_channel_purpose_frequency`,
+`test_comms_line_builder_lists_several_channels_for_one_frequency`,
+`test_comms_line_builder_drops_radio_segment_with_no_preset_match`,
+`test_comms_line_builder_falls_back_when_not_cleanly_splittable`.
+
+### Checks (same commands, from inside `mission-interpreter`, `.venv`
+symlinked for the run and removed before committing)
+
+- `ruff format --check src tests`: pass.
+- `ruff check src tests`: pass.
+- `mypy src` (strict): pass, 48 source files, clean.
+- `pytest tests -q`: 354 passed, 5 skipped (one new test over the
+  previous round's 353).
+- `.claude/scripts/fast-tests.sh mission-interpreter`: 38 passed.
+- `node --check` on the extracted inline `<script>`: clean.
+- All 29 tests in `test_schema_pilot_brief_page.py` confirmed passing
+  by name in unfiltered `-v` output.
+
+### Re-rendered Comms as table rows (both stored missions, read-only,
+`python3 -I`, no re-run)
+
+`f4b70aea...` (Syria, this test):
+
+| name | radio / channel | what for | frequency |
+|---|---|---|---|
+| Abu ad-Duhur Ground (Sarukh) | R-863 ch4 | for ground coordination | 124.550 MHz |
+| Sarukh-Control | R-863 ch5, ch18 | control frequency | 124 MHz |
+| Combat Control Officer (Asadun) | R-863 ch0, ch9 | combat control | 133 MHz |
+| Special Forces Group Commander, Tiger Forces (Almakfir) | R-828 ch3 | for convoy support | 28 MHz |
+| Syrian Army Observation Post at Assad Military Academy (38th) | R-828 ch8 | observation post contact | 55.5 MHz |
+| Wingman (AI) | R-863 ch0, ch9 | wingman control via radio menu | 133 MHz |
+
+`97f5efc0...` (Caucasus, previous test):
+
+| name | radio / channel | what for | frequency |
+|---|---|---|---|
+| FARP ACHIGVARA (callsign 'Skala') | R-863 ch0 | FARP contact | 127.5 MHz |
+
+Every row in both missions splits cleanly in this round -- no fallback
+row currently occurs in either stored mission's real comms text.
