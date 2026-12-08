@@ -1,8 +1,34 @@
 # WM-M11 — Provenance out of the LOS primitive
 
-- [~] **WM-M11 — RESCOPED 2026-10-16 and 2026-12-03: Stages 1 (the LOS primitive's provenance), 2
+- [ ] **WM-M11 — RESCOPED 2026-10-16 and 2026-12-03: Stages 1 (the LOS primitive's provenance), 2
   (the stored vertical error) and 4 (build time) are REJECTED; Stages 3 and 5 stand. Filed 2026-10-05,
-  Stage 3 in progress 2026-12-07 (`feature/wm-m11-stage3`).** #status/in-progress · **queued after `[[BL-B150]]`, ahead of `[[BL-B144]]`** (user, 2026-12-03)
+  Stage 3 done 2026-12-08 (`feature/wm-m11-stage3`), Stage 5 not started.** #status/open · **queued after `[[BL-B150]]`, ahead of `[[BL-B144]]`** (user, 2026-12-03)
+
+  **Stage 3 done 2026-12-08.** Both standing items shipped: `idx_feature_kind` + `feature.name_ascii`
+  (`SCHEMA_VERSION` 3 → 4) and `find_place_by_name`'s SQL-side `instr()` prefilter with
+  accent-/case-insensitive folding (`text_fold.fold_name`, U1). Item 2 (the resident cache) was
+  added then dropped mid-implementation (U3) once measured stale — see the dated note in the Stage
+  3 entry below. A 3-character query-length minimum and a `kinds=` cap (`_MAX_KIND_FILTERS = 12`)
+  were added during the security pass, both closed. Measured on `syria-full.sqlite`
+  (`research/2026-12-07-wm-m11-stage3-benchmark.md`): `find_place_by_name` ~600× faster (1.2 s →
+  2–5 ms on realistic needles); `describe_position` only marginally faster (~50 ms → ~48 ms at the
+  theatre centre) because the dominant cost turned out to be the road lookup, not the rare-kind
+  scan the milestone was filed against — filed as `[[WM-B17]]`, out of this stage's scope. The
+  `SCHEMA_VERSION` bump requires the rebuild the user already accepted (2026-12-03) and orphans
+  any existing `<region>-probe.sqlite` (U2, accepted: "orphan them, it's fine") — **`#needs-flight`:
+  the user runs the rebuild on the Windows/DCS box and a fresh probe-data mission before this is
+  live on `main`.** DoD (full suite, both touched subprojects): world-model 630 passed/3 skipped;
+  body-layer 3,506 passed/4 xfailed, plus 2 pre-existing failures and 15 pre-existing collection
+  errors, all from a missing `lupa` package in this dev venv, unrelated to this diff — see
+  `dod-check.md`.
+  **Milestone-completion question**: Stage 3's completion does not change Stage 5's scope or
+  invalidate anything Stage 5 relies on — Stage 5's four items (the `.routes` plausibility
+  fallback, `check_schema_version`'s one caller, the read-write API socket, `--srtm-grid-spacing-m`
+  validation) are independent of the query layer and untouched here. The one thing it does change:
+  `[[WM-B8]]` (the fixture-scale elevation grid this milestone's own note said "should not land
+  before Stage 3 is decided") is moot — it was separately REJECTED 2026-10-16, so nothing was
+  waiting on this. `[[WM-B9]]` (`find_place_by_name` scans ~49k rows) is the backlog entry Stage 3
+  item 3 fixes; closed below.
 
   **User direction, 2026-10-16:** *"WM-* could cleanup and reject the LOS items."* Taken at its
   word for the LOS half and **deliberately not wider**, because this milestone is only
