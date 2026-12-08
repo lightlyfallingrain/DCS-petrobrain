@@ -98,6 +98,16 @@ RC-1 and RC-2. The user's decisions below are the behaviour spec.
   would be drawn inside it with canvas or SVG. The implementer picks between this and the
   shared overlay canvas, and says why.
 
+## All tools on the glass together — user, 2026-12-08
+
+> *"All of these tool can be "on the glass" at the same time."*
+
+- **U17 — The ruler, the harppi and the compass rose can all be out at once,** one of each (U6).
+  The ruler stage must not assume it is the only tool. Hit-testing, the press-priority contract
+  and gesture handling should all work against a list of tools.
+- **Overlap, a first cut:** the tool last touched comes to the top and gets the press. The
+  order is not stored, because a reload puts every tool away.
+
 ## Scale — the one number that matters
 
 `CHART_M_PER_PX = 32` for the 32m tier: measured 32.000 ± 0.3% on average, from the research
