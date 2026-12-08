@@ -317,7 +317,12 @@ creating/deleting the flag file.
 -- `debug_api.lua` (`one_law__routine_climb_rate_mps` settable, 4 to 15 m/s;
 -- the key being accepted confirms the export). No wire field changes; same
 -- reason.
-local EXPORT_SCRIPT_VERSION = "2026-12-07e"
+--
+-- `"2026-12-08a"` (BL-B154 amendment 11, plan 1.21, D11-1): `flight_control.lua`
+-- (a take with no `flight_lease` for `link_lost_handback_s`, 5 s, hands back,
+-- reason `link_lost`; the new `limits` key is optional and body-layer does not
+-- send it). No wire field changes; same reason.
+local EXPORT_SCRIPT_VERSION = "2026-12-08a"
 
 local MOD_DIR = lfs.writedir() .. "Scripts\\Petrobrain\\"
 

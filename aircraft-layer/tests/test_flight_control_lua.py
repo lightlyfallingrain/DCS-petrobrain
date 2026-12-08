@@ -652,8 +652,20 @@ def _run(
         # what lets `LoGetSelfData`'s own `Position` mock (`_PREAMBLE`)
         # advance by real elapsed sim time.
         + "local _real_run_flight_control = flight_control.run_flight_control\n"
+        # D11-1 (BL-B154 amendment 11): a take with no lease for
+        # `link_lost_handback_s` hands back. Scenarios here model a
+        # connected body-layer, so while a take is active a bare lease
+        # (no `limits`, no `terrain`: neither is touched) arrives before
+        # every frame, as the real poll would. Only while active, so the
+        # arm/unpark lease tests see exactly the leases they send. A test
+        # of the link itself sets `harness_link_up = false`.
+        + "harness_link_up = true\n"
         + "flight_control.run_flight_control = function(t)\n"
         + "    _mock_t = t\n"
+        + "    if harness_link_up and flight_control.mode_info().mode == 'active' then\n"
+        + "        flight_control.handle_flight_lease_command("
+        + '\'{"op":"flight_lease","epoch":1}\', t)\n'
+        + "    end\n"
         + "    return _real_run_flight_control(t)\n"
         + "end\n"
         + driver

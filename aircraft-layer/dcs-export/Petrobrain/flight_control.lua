@@ -255,6 +255,11 @@ local fc_limits = {
     max_ias_kmh = 280.0,
     on_ground_agl_threshold_m = 10.0,
     arm_lease_s = 3.0,
+    -- BL-B154 amendment 11 (D11-1, user 2026-12-08: "if connection to body
+    -- layer is lost (for more than ~5 s), hand back immediately"): a take
+    -- with no lease for this long hands back. Body-layer does not send it,
+    -- so this default is the value in flight.
+    link_lost_handback_s = 5.0,
     -- M2 additions (plan: "Behaviour constants -- where each lives" --
     -- body-layer `tuning.py`, sent in every message's `limits`). Startup
     -- defaults only, deliberately conservative/narrow until body-layer's
@@ -313,6 +318,7 @@ local FC_LIMIT_BOUNDS = {
     -- user override there would be silently rejected whole-message at
     -- this layer instead of applied.
     arm_lease_s = { lo = 0.0, hi = 10.0 },
+    link_lost_handback_s = { lo = 2.0, hi = 30.0 },
     -- No `max_bank_deg` entry any more (mode-1 batch, F-M1: "remove the
     -- 30 degree limit") -- removed from the wire entirely, not
     -- widened, so a stale sender's value finds nothing here to accept.
@@ -6410,6 +6416,14 @@ local function run_flight_control(t)
     end
 
     if fc_mode == "active" then
+        -- D11-1 (plan 1.21): the lease is the take's precondition for the
+        -- whole take, either law. Lost, the Mac can neither change a goal
+        -- nor send a hand-back, so the rule lives here. Model time: a
+        -- paused mission does not age it.
+        if fc_arm_last_t == nil or (t - fc_arm_last_t) > fc_limits.link_lost_handback_s then
+            release_take("link_lost")
+            return
+        end
         run_active_frame(t, dt, false, estimator_due_this_frame)
         return
     end

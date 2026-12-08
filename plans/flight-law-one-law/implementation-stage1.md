@@ -1865,3 +1865,71 @@ nine new tests). `.claude/scripts/fast-tests.sh aircraft-layer`: **2163 passed, 
 files). With `slip_pedals` 0 and `ground_ahead` 0 the (bd) digest is the law before amendment 9, re-run. body-layer
 and world-model not touched. `aircraft-layer/.venv` was a temporary symlink to the main checkout's, never staged,
 removed after the last commit.
+
+## Amendment 11 build (D11-1: the link to body-layer lost hands back)
+
+### Implementation Summary
+
+- `aircraft-layer/dcs-export/Petrobrain/flight_control.lua`: `fc_limits.link_lost_handback_s = 5.0` beside
+  `arm_lease_s`, bounds `{ lo = 2.0, hi = 30.0 }` in `FC_LIMIT_BOUNDS`. In `run_flight_control`'s `fc_mode ==
+  "active"` branch, before `run_active_frame`: `fc_arm_last_t == nil or (t - fc_arm_last_t) >
+  link_lost_handback_s` → `release_take("link_lost")` and return. The branch is shared by both laws, so one check
+  covers both; model time `t`, as `arm_lease_s` uses. Strictly greater: a lease exactly 5 s old still flies.
+- Export `2026-12-07e` → `2026-12-08a` (`Export.lua`, `src/collector/server.py`, `aircraft-layer/CLAUDE.md`, which
+  also gains an "Amendment 11" line).
+
+### Decisions
+
+- **Body-layer does not send the key.** `apply_limits_bounds_checked` reads only the keys present in the message
+  and keeps an omitted key's previous value, so the new Lua key cannot reject body-layer's lease (body-layer's
+  `flight_control_limits()` sends a fixed set without it). The Lua default 5.0 is therefore the value flown; the
+  bounds act only on a sender that includes it. Sending it would need a `tuning.real` in body-layer whose `lo`/`hi`
+  must equal the Lua bounds (the `arm_lease_s` coupling); not done, minimal change. Behaviour-affecting: if the
+  user wants it tunable from `tuning.toml`, that is the step.
+- **"The bound is clamped" is a whole-lease rejection, not a clamp.** That is the existing `AC-B14` posture of
+  every `limits` key; a lease with 1.0 or 31.0 is rejected whole, refreshing neither the value nor the clock.
+- **Only `fc_mode == "active"` is checked**, not `taking` (capture not yet resolved; nothing is flown) and not
+  `armed` (mode 2 flies through ED's wheel; the plan scopes D11-1 to a take). The take frame itself
+  (`just_took`, from `taking` or an unpark) is not checked; a voice take with no lease is handed back on its next
+  frame. An unpark take already requires a fresh lease.
+- **`link_lost` is not added to `flight_desired.lua`'s `derive_cause` pass-through**, so `fd_mode_cause` reads
+  `release`, which body-layer keeps silent (`_SILENT_OFF_CAUSES`). Reason: the only moment body-layer could
+  speak it is when the link returns, by which time the pilot has been flying for 5 s or more; a late "You have
+  controls!" would be stale. `fc_release_reason` carries `link_lost` on the status line regardless. Nothing
+  validates that field against a closed set: `schema/flight_control.py` and body-layer's
+  `lua_release_reason` take any string. If the user wants it spoken on return, that is a one-word addition to
+  `HANDBACK_REASONS`.
+
+### Test harness change (existing tests, no assertion changed)
+
+The check broke 97 existing tests (58 in `test_flight_control_law_review_2026_12_01.py`, 29 in
+`test_flight_control_lua.py`, 9 in `test_flight_control_one_law_seam.py`, 1 in `test_flight_step_aid_lua.py`): their
+scenarios take without ever sending a lease, or fly past 5 s on one lease. All four files run through
+`test_flight_control_lua._run`, whose `run_flight_control` wrapper now sends a bare lease
+(`{"op":"flight_lease","epoch":1}`, no `limits`, no `terrain`, so neither is touched) before every frame **while
+`mode_info().mode == "active"`**, modelling a connected body-layer. Only while active, so the arm/unpark lease
+tests (`test_refused_with_a_stale_lease` and others) see exactly the leases they send. A global `harness_link_up`
+(default `true`) turns it off. Digests are unchanged (`test_todays_law_writes_bit_for_bit_with_the_flag_absent`
+passes against the recorded `_RULES_DIGEST`).
+
+### Tests Added (`aircraft-layer/tests/test_flight_control_link_lost_lua.py`, `harness_link_up = false`)
+
+- `test_a_refreshed_lease_stays_active_past_five_seconds` — leased every frame to 10 s: active, both laws
+  (`fc_law_kind` `rules` / `one`, the seam's fake one law).
+- `test_a_stopped_lease_hands_back_after_five_seconds_and_not_before` — lease last at 1.0 s: active at 6.0 s,
+  off at 6.05 s with `link_lost`, `fc_law_kind` cleared; both laws.
+- `test_the_hand_back_stops_writing` — no axis write after the hand-back.
+- `test_a_take_with_no_lease_ever_seen_hands_back` — both laws.
+- `test_an_in_bounds_value_is_applied` — 10 s sent: active at 10.95 s, off at 11.05 s.
+- `test_an_out_of_bounds_value_rejects_the_whole_lease` — 1.0 and 31.0: active at 4.95 s (1 s not applied), off at
+  5.05 s (31 s not applied, clock not refreshed).
+
+Counterfactual run: with the check replaced by `if false then` the last five fail and the first passes (it
+asserts presence, not absence); file restored by checksum (`9a4ec851…` before and after).
+
+### Checks
+
+aircraft-layer: `ruff format --check src tests tools` pass; `ruff check src tests tools` pass; `mypy src` pass (32
+files); `luac5.1 -p` on every `dcs-export/*.lua` and `dcs-export/Petrobrain/*.lua` pass. `.claude/scripts/fast-tests.sh
+aircraft-layer`: **2176 passed, 16 xfailed**; the whole suite (`slow` included): **2468 passed, 17 xfailed**.
+body-layer not touched. No comment pruned.
