@@ -56,8 +56,8 @@
   - **No north correction.** The tool does not compute or apply grid convergence or true or
     magnetic north. The "North" bullets above and below are background only, not work. Bearings are
     read against chart-up. A rotatable protractor or compass rose lets the user line it up with the
-    printed grid lines by hand, the way it is done on paper. This reading needs confirming at plan
-    time.
+    printed grid lines by hand, the way it is done on paper. **Confirmed by the user 2026-12-08:**
+    *"yes"*.
 
   **The calibration reference — user, 2026-12-08:** *"the chart tiles have MGRS lines (light blue)
   in them. That is a usefull tool for calibration."* MGRS is the UTM grid with lettered squares, so
