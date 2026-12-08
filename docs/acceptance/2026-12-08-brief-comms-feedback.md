@@ -55,3 +55,22 @@ Cause visible in the stored reading: one comms line has an extra segment and was
 whole line landed in the NAME cell and set the column width:
 `Rayak-Control - call sign Almakfir - 124.500 MHz - for Rayak control contact (R-863 Channel 6).`
 The other four lines (`<name> - <freq> MHz - for <purpose> (R-863 Channel N).`) split fine.
+
+User, same evening, on that row: *"long row text `Rayak-Control - call sign Almakfir - 124.500 MHz -
+for Rayak control contact (R-863 Channel 6). [R-863 ch6]`"* — the fallback also states the radio
+channel twice (the model's wording plus the code's bracket).
+
+Editor pylon numbering (user): *"Mission editor pylon numbering for Mi-24 is from left to right
+1,2,3,4,5,6. 1 and 6 the outer pylons. Confusingly this is, again, different than the Mi-24
+numbering."* (Settles the open left/right question in `2026-12-08-brief-route-loadout-feedback.md`.)
+
+Navigation plan (user, screenshot of WP | FROM | TO | CRS | DIST | MGRS with rows 1–3):
+
+> *"nav plan*
+> *\* must include WP 0*
+> *\* since there's column WP, we don't need WP<N> in the From column*
+> *\* We don't need To column either, since that is the next waypoint on next line"*
+
+Main-loop reading: one row per waypoint, WP0 to last — WP | name (place, if any) | CRS | DIST |
+MGRS; CRS/DIST are the leg **from** that waypoint to the next (last row blank), MGRS is that
+waypoint's own.
