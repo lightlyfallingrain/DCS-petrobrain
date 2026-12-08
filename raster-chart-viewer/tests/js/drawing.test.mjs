@@ -88,6 +88,22 @@ test("undoStroke on an empty store returns null rather than throwing", () => {
   assert.equal(Drawing.undoStroke(store), null);
 });
 
+test("cancelStroke removes that stroke only, leaving earlier strokes (two-finger gesture)", () => {
+  const store = Drawing.createStore();
+  const kept = Drawing.beginStroke(store, "red", [0, 0]);
+  const firstFinger = Drawing.beginStroke(store, "blue", [1, 1]);
+  assert.equal(Drawing.cancelStroke(store, firstFinger), true);
+  assert.deepEqual(store.strokes, [kept]);
+});
+
+test("cancelStroke of a stroke not in the store is a no-op returning false", () => {
+  const store = Drawing.createStore();
+  Drawing.beginStroke(store, "red", [0, 0]);
+  assert.equal(Drawing.cancelStroke(store, { color: "red", points: [[0, 0]] }), false);
+  assert.equal(Drawing.cancelStroke(store, null), false);
+  assert.equal(store.strokes.length, 1);
+});
+
 test("clearStrokes empties the store", () => {
   const store = Drawing.createStore();
   Drawing.beginStroke(store, "red", [0, 0]);

@@ -66,6 +66,11 @@
   filed as [[RC-B4]]). All subproject checks (ruff format/check, mypy --strict, pytest full suite
   — 55 passed; `node --check`; `node --test` — 23/23) run and passing.
 
+  **First live check 2026-12-08, user:** *"two finger tap, for zoom and pan, also leaves a drawing
+  dot -> should not"* (`docs/acceptance/2026-12-08-rc2-drawing-feedback.md`). The first finger
+  started a stroke before the second landed. Fixed on `fix/rc2-multitouch-dot`: a gesture that ever
+  has two touches draws nothing.
+
   **Live acceptance: PENDING (live), `#needs-flight`.** Branch to test after merge: **`main`**.
   Acceptance card: <https://claude.ai/artifact/5ef5wcx1h4dBqeReWLAGom> — draw in red/blue/black;
   Space-hold pan and two-finger touch pan/zoom (never drawing — the card's own prize item); mouse
