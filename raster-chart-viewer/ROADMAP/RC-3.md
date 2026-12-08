@@ -1,0 +1,58 @@
+# RC-3 — Chart tools, stage 2: distance and bearing on the 32m chart
+
+- [ ] **RC-3 — Measuring tools on the chart: distance and bearing. 32m tier only. They are modelled
+  as hand-held instruments that the user drags and rotates, the shape the user's guideline sets,
+  with plain visuals for now.** #status/open
+  Filed 2026-12-08 by user direction. Stage 2 of two; drawing is [[RC-2]], which this follows. The
+  user's words are quoted in full on [[RC-2]]. The guideline that shapes this entry:
+
+  > *"Mi-24 is a pre-computer are aircraft. I'd like to bring that hand-held tools feel, like
+  > simulated physical ruler, harppi, 360 degree compass rose. User could drag them around and
+  > rotate. Silent Hunter III has that feel and I like it, I'm going for something similar. First,
+  > though, get tools forwing, UI finesse is later."*
+
+  **How the guideline is applied:** the instrument model comes **now**. A ruler, a protractor
+  (*harppi*) and a compass rose are chart-anchored objects the user can place, drag and rotate.
+  The *look* comes later under [[RC-B3]]: textures, engraved scales, physical handling. That way
+  the later work is a reskin rather than a rebuild, because a measure-by-click-two-points tool
+  could not be reshaped into a draggable ruler. This reading needs confirming before planning.
+
+  **Why (inferred):** the pilot's planning question is "how far, and which way." Examples are
+  distance and heading to the target area, or how far a threat ring reaches. A pre-computer crew
+  answered it with a ruler and a protractor on a paper chart.
+
+  ## The fact this depends on: the chart's scale and orientation
+
+  Distance needs metres per chart pixel, and bearing needs to know which way is north on the
+  chart. **Neither has been measured.** What is known:
+
+  - **Scale: an inference, not a measurement.** The 32m tier is a 4 × 4 mosaic of 8192 px sheets,
+    so 32,768 px across. The 64m tier covers the same ground in 2 × 2 sheets, so 16,384 px across
+    (`raster-chart-viewer/research/2026-11-16-rastercharts-all-terrains-recon.md`). That fits a
+    prefix that means **metres per base-level pixel**. Both tiers then come to about 1,049 km
+    across. It must be checked against something printed on the chart before a distance is shown
+    to the user. The chart's own UTM grid lines are the obvious ruler: their spacing is a known
+    distance.
+  - **North: unknown.** The scans carry a UTM grid, so "chart up" is roughly grid north. It
+    differs from true north by the grid convergence, which grows away from the zone's central
+    meridian. Magnetic variation is a separate offset again. Which north a bearing is read
+    against is a plan-time question. A real crew reads the protractor against the printed grid or
+    meridian, so the tool may need nothing more than that.
+  - Georeferencing to DCS x/z (`world-model/src/raster/registration.py`) is **not** needed to
+    measure. It covers Syria 64m only and is provisional.
+
+  ## Scope
+
+  - **Distance:** between two points on the chart, in km. Nautical miles too, if the user wants
+    them; the Mi-24 instruments are metric.
+  - **Bearing:** from one point to another, in degrees, against the north settled above.
+  - **32m tier only.** Supporting 64m is [[RC-B2]].
+
+  ## Open questions for plan time
+
+  1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined
+     tool? Which one answers "how far and which way" fastest?
+  2. Which north do bearings use: chart up, grid north, or true north? Magnetic is out unless
+     asked.
+  3. Can one 32m scale constant serve every terrain, or does each need its own check? Syria,
+     Afghanistan and Kola all have 32m tiers, and Caucasus has a 0.5M folder holding 32m tiles.
