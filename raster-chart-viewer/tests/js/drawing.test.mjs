@@ -1,7 +1,8 @@
 // RC-2: unit tests for drawing.js's pure core (no DOM). Video game add-on context -- this tests a
 // browser drawing layer over DCS World's own RasterCharts, nothing here touches real hardware.
 //
-// Run with: node --test raster-chart-viewer/tests/js/
+// Run with: node --test raster-chart-viewer/tests/js/*.test.mjs
+// (the bare directory form fails to discover .mjs files on Node 22 here)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import Drawing from "../../static/drawing.js";
