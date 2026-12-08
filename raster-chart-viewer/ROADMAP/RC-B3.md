@@ -1,7 +1,7 @@
 # RC-B3 — Hand-held instrument feel for the chart tools
 
 - [>] **RC-B3 — Give the [[RC-2]] drawing and [[RC-3]] measuring tools the look and handling of
-  physical instruments: a simulated ruler, protractor (*harppi*) and 360° compass rose that are
+  physical instruments: a simulated ruler, dividers (*harppi*) and 360° compass rose that are
   dragged and rotated on the chart, in the spirit of Silent Hunter III's chart tools.**
   #status/deferred
   Filed 2026-12-08 by user direction. Deferred by the user's own ordering: *"First, though, get

@@ -1,0 +1,125 @@
+# RC-3 stage 1 — The ruler: plan
+
+Video game add-on context: the raster chart viewer shows DCS World's own RasterCharts. This is a
+browser measuring tool over a game map.
+
+Branch: `feature/rc3-chart-measuring`. Roadmap entry: `raster-chart-viewer/ROADMAP/RC-3.md`.
+Scale facts: `raster-chart-viewer/research/2026-12-08-chart-scale-mgrs.md`. Rough sketch:
+https://claude.ai/artifact/Gx9cjqte9QEb6XWbMBQM1R (tool 1).
+
+**Alignment roles skipped:** no Petrovich behaviour depends on this, which is the same reasoning as
+RC-1 and RC-2. The user's decisions below are the behaviour spec.
+
+## User decisions (2026-12-08)
+
+- **U1 — 32m tier only.** As RC-2. On any other tier the ruler is hidden and its button disabled.
+- **U2 — Scale correct is the requirement; north is out of scope.** *"Getting the *scale*
+  correct is important."* No north, convergence or bearing is computed.
+- **U3 — The ruler first.** Dividers and the compass rose are later stages of RC-3.
+- **U4 — km only.**
+- **U5 — No on-screen readout.** *"No on screen read out."* The user reads the distance off the
+  ruler's engraved km scale, as on paper. The ruler shows no number for the span between two
+  points.
+- **U6 — One ruler. No stored position.** *"One of each tool. Reset at reload."* The ruler is
+  either out on the chart or put away. A reload puts it away.
+- **U7 — The instrument model now, the look later.** The ruler is placed, dragged and rotated; the
+  polish is [[RC-B3]]. User: *"First, though, get tools forwing, UI finesse is later."*
+
+## Chosen first cuts (not asked; flag at acceptance)
+
+- **C1 — The ruler is fixed to the chart, like the RC-2 marker.** It keeps its ground length
+  whatever the zoom, so it looks longer when zoomed in, like a real ruler on paper. At high zoom
+  only part of it is on screen. The user pans to see the rest, or zooms out to rotate it.
+- **C2 — Length 100 km** (`RULER_LENGTH_KM = 100`, i.e. 3,125 chart px), matching the 100 km
+  MGRS squares. Width about 6 km. Both are named constants, tuned by eye.
+- **C3 — Engraving along one edge:** a tick every 1 km, longer at 5 km, longest at 10 km, with
+  labels 0, 10, 20 … 100 and "km" at the end. **Level of detail:** a tick class is not drawn when
+  its screen spacing falls below about 4 px, and labels are dropped when they would collide. So
+  zoomed far out the ruler shows only the 10 km marks.
+- **C4 — Body semi-transparent,** so the chart shows through, as with a clear plastic plotter.
+  It is drawn above the marker strokes.
+
+## Scale — the one number that matters
+
+`CHART_M_PER_PX = 32` for the 32m tier: measured 32.000 ± 0.3% on average, from the research
+note. The note's one open caveat is that individual spans ranged 31.0–32.6. That is why
+acceptance includes the user checking the ruler against ≥100 km of printed grid in several
+corners of the chart (RC-3 entry). The constant takes its value from the tier's own label, and
+the research note says why that is right for 32m. It does not reuse world-model's
+`registration.py`, which is a different tier and a different job.
+
+**Sane values:** the ruler's position, angle and length are finite. Angles are normalised. A
+tick-spacing calculation never divides by a zero zoom, and a hidden or degenerate state draws
+nothing rather than NaN.
+
+## Interaction
+
+```mermaid
+flowchart TD
+  P[canvas-press on the chart] --> H{ruler out and pointer on it?}
+  H -->|on an end handle| R[rotate about the other end]
+  H -->|on the body| M[move the ruler, keeping its angle]
+  H -->|no| D[RC-2 drawing or OpenSeadragon pan, as today]
+  R & M --> X[cancel OpenSeadragon's pan, flick and click-zoom for this gesture]
+  T[second touch lands] --> C[abandon the ruler drag; OpenSeadragon pinch takes over]
+```
+
+- **A "Ruler" button** toggles it out or away. Coming out, it is placed horizontally across the
+  centre of the current view.
+- **The ruler wins the press.** If a press lands on the ruler, it is grabbed whatever the
+  drawing mode, and no stroke starts. Off the ruler, everything works exactly as RC-2 left it.
+- **Body drag moves it. End-handle drag rotates it about the opposite end.** That is the
+  natural paper motion: pin the 0 on a mark, swing the scale to the other mark. The handles are
+  visible marks at each end, with a hit area at least ~44 screen px on touch.
+- **What RC-2's live check taught, applied from the start:**
+  - Cancel OpenSeadragon's pan on `canvas-drag`, its flick on `canvas-drag-end`, and its
+    click-to-zoom on `canvas-click` for a ruler gesture. Flick runs on drag-end, separately from
+    the drag, and on touch it is on by default.
+  - A second touch abandons the ruler gesture, using the same native capture-phase touch
+    tracking RC-2 added.
+  - Two fingers on the ruler pinch-zoom the chart; they do not grab the ruler.
+- **Space-hold** pans, as in RC-2, even over the ruler.
+
+## Shape of the code
+
+- **Do not fork the RC-2 plumbing** (root `CLAUDE.md`, "Do not reinvent the wheel"). The overlay
+  canvas, the redraw on viewport events, the 32m-tier gating, the touch tracking and the
+  gesture-setting handling already exist in `drawing.js`. The implementer either
+  - lifts the shared parts into one small module that both tools use, or
+  - adds the ruler as a second tool inside the same controller.
+  Whichever is the smaller change. The ruler's own geometry is a DOM-free pure core, unit-tested
+  with `node --test` like RC-2's:
+  - its chart-pixel endpoints from its position, angle and length;
+  - hit-testing a chart point against the body and the handles;
+  - the rotation and move maths;
+  - the tick list for a given zoom, including level of detail.
+- **The press-priority contract** between the ruler and the drawing is explicit. One handler
+  decides, and the other is told. It must not depend on whatever order the handlers happen to be
+  registered in.
+- **RC-B4** (double redraw per frame) gets fixed here if the shared redraw is touched anyway. The
+  ruler adds drawing work every frame, so one redraw per frame now matters more.
+
+## Stages
+
+One stage: the ruler.
+
+- Checks: ruff/mypy/pytest (no Python change expected), `node --check` and `node --test`.
+- Acceptance (user, desktop and tablet; `#needs-flight` once merged):
+  - Get the ruler out and put it away.
+  - Move it and rotate it by either end, with the mouse and with one finger. A ruler drag never
+    pans or flings the map. Two fingers still pinch and pan.
+  - Read 100 km against the printed MGRS grid in at least three corners of the Syria 32m chart.
+    It should agree to within about 1% (about 1 km over 100 km).
+  - Check the engraving is readable at a few zoom levels.
+  - The ruler is gone after a reload, and gone on 64m.
+  - Drawing still works around it.
+
+## Out of scope
+
+- Dividers and the compass rose: later stages of RC-3.
+- Any numeric readout (U5).
+- North and bearings in this stage.
+- 64m ([[RC-B2]]).
+- Look and feel ([[RC-B3]]).
+- Drawing a straight line along the ruler's edge. It would be a natural next step, but it was
+  not asked for; offer it at acceptance.

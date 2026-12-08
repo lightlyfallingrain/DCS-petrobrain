@@ -1,8 +1,8 @@
 # RC-3 — Chart tools, stage 2: distance and bearing on the 32m chart
 
-- [ ] **RC-3 — Measuring tools on the chart: distance and bearing. 32m tier only. They are modelled
+- [~] **RC-3 — Measuring tools on the chart: distance and bearing. 32m tier only. They are modelled
   as hand-held instruments that the user drags and rotates, the shape the user's guideline sets,
-  with plain visuals for now.** #status/open
+  with plain visuals for now.** #status/in-progress
   Filed 2026-12-08 by user direction. Stage 2 of two; drawing is [[RC-2]], which this follows. The
   user's words are quoted in full on [[RC-2]]. The guideline that shapes this entry:
 
@@ -11,7 +11,7 @@
   > rotate. Silent Hunter III has that feel and I like it, I'm going for something similar. First,
   > though, get tools forwing, UI finesse is later."*
 
-  **How the guideline is applied:** the instrument model comes **now**. A ruler, a protractor
+  **How the guideline is applied:** the instrument model comes **now**. A ruler, dividers
   (*harppi*) and a compass rose are chart-anchored objects the user can place, drag and rotate.
   The *look* comes later under [[RC-B3]]: textures, engraved scales, physical handling. That way
   the later work is a reskin rather than a rebuild, because a measure-by-click-two-points tool
@@ -19,7 +19,7 @@
 
   **Why (inferred):** the pilot's planning question is "how far, and which way." Examples are
   distance and heading to the target area, or how far a threat ring reaches. A pre-computer crew
-  answered it with a ruler and a protractor on a paper chart.
+  answered it with a ruler, dividers and a protractor on a paper chart.
 
   ## The fact this depends on: the chart's scale and orientation
 
@@ -55,7 +55,7 @@
     of the mosaic, not only one.
   - **No north correction.** The tool does not compute or apply grid convergence or true or
     magnetic north. The "North" bullets above and below are background only, not work. Bearings are
-    read against chart-up. A rotatable protractor or compass rose lets the user line it up with the
+    read against chart-up. A rotatable compass rose lets the user line it up with the
     printed grid lines by hand, the way it is done on paper. **Confirmed by the user 2026-12-08:**
     *"yes"*.
 
@@ -72,6 +72,29 @@
     rather than assumed.
   - It can be measured on the tiles themselves, as a first plan step, before any distance is
     shown to the user.
+
+  **Correction, 2026-12-08:** *harppi* is Finnish for a pair of **dividers**, not a protractor.
+  The earlier text on this entry and [[RC-B3]] said protractor, and is corrected.
+
+  **Scale measured, 2026-12-08** (`raster-chart-viewer/research/2026-12-08-chart-scale-mgrs.md`).
+  The Syria 32m tier is **32.000 m/px**. Seven long-span measurements of the teal MGRS grid came
+  within 0.3% of 32 on average. The individual spans ranged 31.0–32.6 m/px; the investigator
+  attributes that to the measuring method, but it is unproven. The grid is a uniform 10 km line
+  network, not 100 km lines with 10 km ticks. A 100 km boundary shows only by the change of square
+  letters. **Acceptance therefore includes the user checking the ruler against ≥100 km of printed
+  grid in several parts of the chart.** If it reads more than about 1% off anywhere, per-area
+  calibration becomes a follow-up item.
+
+  **Decisions — user, 2026-12-08** (answers to the questions below):
+  *"Ruler first. Km only. No on screen read out. One of each tool. Reset at reload."*
+  - **The ruler is built first.** Dividers and the compass rose follow, as later stages of this
+    entry. Their order is not set yet.
+  - **km only.**
+  - **No on-screen readout.** The distance is read off the ruler's own engraved km scale, as on
+    paper.
+  - **One of each tool.** No tool position is stored: a reload puts the tools away.
+  - Sketch of the three tools (throwaway): https://claude.ai/artifact/Gx9cjqte9QEb6XWbMBQM1R.
+  - Plan: `plans/rc3-chart-measuring/plan.md`. Branch: `feature/rc3-chart-measuring`.
 
   ## Open questions for plan time
 
