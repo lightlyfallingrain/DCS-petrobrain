@@ -136,27 +136,6 @@
      101× cheaper**, with a 91 ms one-time load. This is on body-layer's per-poll path via
      `CalloutScheduler.tick`, so it compounds with [[BL-11]] Stage 3 — measure after both, not after
      either.
-  3. **`find_place_by_name` decodes ~49.5k rows to answer one name search** (added 2026-12-07 from
-     the mission-interpreter session, by user direction; **user picked option 1**). Measured on
-     `syria-full.sqlite` via HTTP `GET /find_place_by_name`: **0.74–0.97 s per call**; MI-7 had run
-     ~350 calls per mission (~286 s) before it narrowed to trigger-zone names, and each call is still
-     slow. Cause: `query/search.py:92` calls `all_features(conn, PLACE_KINDS)`, which loads and
-     decodes every settlement/named_place/navaid/airfield row, `geom_json` (settlement outlines)
-     included, then substring-matches in Python. Syria: settlement 26,182 (3,817 named),
-     named_place 23,177, navaid 151, airfield 35, of ~360k rows total.
-     - **Option 1 (chosen): filter in SQL before decoding** — `WHERE kind IN (…) AND name IS NOT NULL
-       AND name LIKE '%' || ? || '%' ESCAPE '\'`, escaping `%`/`_`/`\` in the user text; keep the
-       Python `.lower()` check on returned rows for exactness. Same result shape and order
-       (exact-match first, confidence 1.0 vs substring 0.6, then by name). **No schema change, no
-       rebuild** — unlike items 1–2, this one is not rebuild-gated. Expected ~0.8 s → tens of ms;
-       **measure before/after on `syria-full.sqlite`**.
-     - **Caveat to check when building:** SQLite `LIKE` folds case for ASCII only, while Python
-       `.lower()` folds Unicode. A name whose case differs from the query only in a non-ASCII letter
-       would be dropped by the prefilter. Check whether any stored names are non-ASCII before relying
-       on `LIKE` alone; if they are, prefilter on something case-neutral and leave case to Python.
-     - **Not now:** option 2, an index on `(kind, name)` (rides the same rebuild as item 1, or a
-       `CREATE INDEX` per store) — only if option 1 is still slow. Option 3, FTS5 trigram — not
-       needed at this size.
 
      **DROPPED 2026-12-08 (U3).** Measured on a syria-v4 migrated copy
      (`research/2026-12-07-wm-m11-stage3-benchmark.md`): `ridge`/`valley` have held ~235k rows each
