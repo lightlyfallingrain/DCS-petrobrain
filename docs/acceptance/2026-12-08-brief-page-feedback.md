@@ -78,4 +78,10 @@ Captured verbatim; the user's words are the specification. Video game add-on (DC
 
    So a matched line's role goes into its table row, not dropped. Matching by callsign, falling back
    to a unique type + count (the text's "255" is the editor's "111"); unmatched lines stay under the table.
+   **Assumption 2 does not hold for this mission** (implementer, checked in the `.miz`): 218 and 220
+   are separate groups ~50 m apart with no Follow/Escort order; "wingman to 218" exists only in the
+   briefing text. Options put to the user: A same-type groups starting together, B take the pairing
+   from the briefing text, C wait for pilot editing of the plan. **User chose C** (2026-12-08). The
+   Follow/Escort fold stays (fires when a mission does carry the order); no co-location or text-derived
+   pairing is added.
 4. Comms lines: code adds radio and channel once; the model's text no longer repeats them.
