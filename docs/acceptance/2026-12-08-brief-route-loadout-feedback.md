@@ -87,3 +87,27 @@ pylons 1, 2, 5, 6 is **4 missiles** (2 launchers, 4 pylons). The original halvin
 Mi-24P ATGM launcher (one DCS pylon per missile tube, two per launcher). The bug is only that it
 was applied to the Ka-50's Vikhr pod, where pylon = hardpoint: 6 × 2 = **12**. Rocket pods: one
 pod per pylon, 20 each.
+
+## Hardpoints, pylons, stations (user, 2026-12-08, late) — supersedes both sections above on counts
+
+The user sent two guide pages (mission-editor loadout table; cockpit missile-station selector) and
+the guide's text: *"Weapon Station (Pylon) numbering is different from the Missile Station
+numbering … Missile stations are numbered from 1 to 8. The numbering order from left to right is
+1 - 2 - 5 - 6 - 7 - 8 - 3 - 4 … Weapon pylons/racks are numbered from 1 to 4 … Missiles are not
+allowed on the innermost stations. Only missiles are allowed on the outermost stations."* — and:
+*"I checked the terminology, I did not know it either"*.
+
+Findings: the `.miz`/editor "pylon" 1–6 is a **hardpoint**; each ATGM hardpoint carries one
+launcher of 2. Editor presets: "2xB8V20+**8**xATGM" = ATGMs on 1, 2, 5, 6; "2xB8V20+**4**xATGM" = on
+1, 6. So **count = per-launcher count × hardpoints, no halving, any aircraft**: CSAR (1, 2, 5, 6)
+= 8; "Springfield" (1, 6) = 4; Ka-50 Vikhr (1, 4) = 12.
+
+Numbering on the brief, user's words:
+
+> *"left: racks 1,2 and missile stations 1,2,5,6*
+> *right: racks 3,4 and missile stations 7,8,3,4*
+>
+> *Use "pylon" for racks and "station" for missile station as terms.*
+>
+> *Note: this is *mi-24 specific*. No other helicopter (that I know of) has this double numbering.
+> Gate this on the player aircraft being Mi-24."*
