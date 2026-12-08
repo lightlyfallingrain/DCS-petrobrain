@@ -47,3 +47,23 @@ clamp on the other leg. The photo is not committed, because it is a third-party 
 2. **Touch:** with no wheel on a tablet, how is the separation set? A two-finger pinch on the
    harppi is the obvious analogue to the ruler's twist.
 3. **Marker colour:** set on the harppi itself, or taken from the RC-2 colour swatches?
+
+## Answers — user, 2026-12-08
+
+> *"1 - km setting*
+> *Needle fixed on glass for now, needs testing.*
+> *2 - one finger holding sharp and and the other marker end -> movement sets spread*
+> *3 - from toolbar"*
+
+- **H1 — The km setting holds through zoom.** The arms open or close on screen as the scale
+  changes, so the drawn radius is the same ground distance at any zoom.
+- **H2 — The needle stays on the glass for now** when the chart pans or zooms, the same as the
+  ruler. The user flags this as **needing testing**; staying on the chart may turn out to be
+  better. Keep the choice in one place so it can be switched.
+- **H3 — Touch spread:** one finger holds the needle end and another the marker end, and moving
+  them sets the spread. This is the physical way to open a compass.
+- **H4 — The marker colour comes from the RC-2 toolbar's selected colour.**
+
+Not yet settled, for the stage's plan: how the harppi comes out and is put away (presumably a
+toolbar button, like the ruler); its on-screen size; the km range the wheel covers, and its step
+and acceleration; and what happens to the spread at the extremes of zoom.
