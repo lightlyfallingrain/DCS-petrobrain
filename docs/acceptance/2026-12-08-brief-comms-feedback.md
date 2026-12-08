@@ -44,3 +44,14 @@ merged (b581250c). Captured verbatim. Video game add-on (DCS World).
 ## Follow-up, same day: Comms as a table too
 
 > format comms list into table as well
+
+## Follow-up, 2026-12-08 late — "Springfield" Lebanon mission (Mi-24P), LAN page screenshot
+
+User: *"long names cause tables to overflow"* — screenshot: the Comms table's NAME column is wide
+enough that the Radio/channel, What for and Frequency columns run past the card's right edge; the
+Navigation plan's MGRS column also reaches the card edge.
+
+Cause visible in the stored reading: one comms line has an extra segment and was not split, so the
+whole line landed in the NAME cell and set the column width:
+`Rayak-Control - call sign Almakfir - 124.500 MHz - for Rayak control contact (R-863 Channel 6).`
+The other four lines (`<name> - <freq> MHz - for <purpose> (R-863 Channel N).`) split fine.
