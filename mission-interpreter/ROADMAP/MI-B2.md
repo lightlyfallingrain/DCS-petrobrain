@@ -1,8 +1,8 @@
 # MI-B2 — A malformed `.miz` escapes as `RecursionError`/`TypeError` instead of `MizParseError`
 
-- [ ] **MI-B2 — `miz/reader.py:70-79` catches only `SyntaxError`, so two reachable malformed-input
+- [x] **MI-B2 — `miz/reader.py:70-79` catches only `SyntaxError`, so two reachable malformed-input
   shapes crash with an unhandled exception instead of this subproject's own parse error.**
-  #status/open Filed 2026-10-16 from the whole-subproject security survey
+  #status/done Filed 2026-10-16 from the whole-subproject security survey
   (`mission-interpreter/research/2026-10-16-security-audit.md`, Findings 2 and 3, bundled because
   they share one fix site).
 
@@ -35,3 +35,14 @@
   `BAD_MISSION_FILE_EXCEPTIONS` (still missing both). Not a process-killer (`ThreadingHTTPServer`
   isolates the one bad request to its own thread) — the request just gets no clean `400` instead
   of a stack trace to stderr. Still low severity, now worth doing rather than merely noted.
+
+  **Fixed on `fix/miz-read-guards`** (bundled with [[MI-B5]]/[[MI-B6]], one fix site): `read_miz`
+  now catches `RecursionError` alongside `SyntaxError` at every `loads(...)` call, and wraps the
+  `resolve_dict_keys`/`_build_raw_mission` walk in a `TypeError` catch -- both re-raise as
+  `MizParseError`, so `BAD_MISSION_FILE_EXCEPTIONS` needed no change. `plans/miz-read-guards/
+  implementation.md` has the detail. Merged to `main` 2026-12-08, DoD PASSED
+  (`plans/miz-read-guards/dod-check.md`); covered by
+  `test_deeply_nested_mission_table_raises_miz_parse_error` and
+  `test_mixed_key_table_raises_miz_parse_error`. No live-flight dependency for this entry on its
+  own (an offline parser path), but a normal mission start on Windows exercises it incidentally --
+  tagged `#needs-flight` on the batch entry, [[MI-B5]].

@@ -12,6 +12,7 @@ from __future__ import annotations
 import http.client
 import io
 import json
+import struct
 import threading
 import time
 import urllib.error
@@ -418,6 +419,34 @@ def test_put_bad_mission_file_is_400_not_a_crash(
     assert not store.has_route(key)
 
 
+def test_put_oversized_mission_member_is_400_bad_mission_file(
+    running_server: tuple[str, ReadingStore, RunManager],
+) -> None:
+    """[[MI-B5]]: a `mission` zip member over `miz.reader.
+    MAX_LUA_MEMBER_BYTES` must classify the same way every other
+    malformed mission file does on this route -- `400 bad mission
+    file`, via `read_route`'s `read_miz` call raising `MizParseError` --
+    never a crash, never a stored route. Written `ZIP_DEFLATED` so the
+    oversized *decompressed* content stays a small upload (a single
+    repeated character compresses to almost nothing), well under
+    `MAX_MIZ_BODY_BYTES`."""
+    from miz.reader import MAX_LUA_MEMBER_BYTES
+
+    base_url, store, _ = running_server
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("mission", "x" * (MAX_LUA_MEMBER_BYTES + 1))
+        archive.writestr("l10n/DEFAULT/dictionary", "dictionary = {}")
+    oversized = buffer.getvalue()
+    key = "f" * 64
+
+    status, body = _put(base_url, f"/missions/{key}", oversized)
+
+    assert status == 400
+    assert "bad mission file" in body["error"]
+    assert not store.has_route(key)
+
+
 _NON_FINITE_ROUTE_POINT_MISSION_LUA = """
 mission =
 {
@@ -617,6 +646,98 @@ def test_brief_image_unknown_key_is_404(
     base_url, _, _ = running_server
     status, _body = _get(base_url, f"/brief/{'a' * 64}/images/0.png")
     assert status == 404
+
+
+def _rebuild_miz_with_image_member(source: Path, dest: Path, image_data: bytes) -> None:
+    """Copy every member of `source` to `dest`, replacing the briefing
+    image member (`l10n/DEFAULT/<BRIEFING_IMAGE_FILENAME>`) with
+    `image_data`, compressed so an oversized replacement still uploads
+    as a small body."""
+    image_member = f"l10n/DEFAULT/{BRIEFING_IMAGE_FILENAME}"
+    with zipfile.ZipFile(source) as archive:
+        members = {
+            name: archive.read(name)
+            for name in archive.namelist()
+            if name != image_member
+        }
+    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+        archive.writestr(image_member, image_data)
+
+
+def test_brief_image_oversized_member_is_404_not_a_crash(
+    running_server: tuple[str, ReadingStore, RunManager], tmp_path: Path
+) -> None:
+    """[[MI-B6]]: an oversized briefing-image zip member (over
+    `miz.reader.MAX_IMAGE_MEMBER_BYTES`) must `404` like a missing
+    image -- never decompress unbounded, never escape as a raw
+    exception."""
+    from miz.reader import MAX_IMAGE_MEMBER_BYTES
+
+    original = write_synthetic_miz(
+        tmp_path / "with_images.miz", include_briefing_images=True
+    )
+    rebuilt = tmp_path / "oversized_image.miz"
+    _rebuild_miz_with_image_member(
+        original, rebuilt, b"\x89" * (MAX_IMAGE_MEMBER_BYTES + 1)
+    )
+    miz_bytes = rebuilt.read_bytes()
+    with io.BytesIO(miz_bytes) as buffer:
+        key = mission_key(buffer)
+
+    base_url, store, _ = running_server
+    _put(base_url, f"/missions/{key}", miz_bytes)
+    store.save_images(key, (BRIEFING_IMAGE_FILENAME,))
+
+    status, body = _get(base_url, f"/brief/{key}/images/0.png")
+    assert status == 404
+    assert "could not read image" in body["error"]
+
+
+def test_brief_image_unsupported_compression_method_is_404_not_a_crash(
+    running_server: tuple[str, ReadingStore, RunManager], tmp_path: Path
+) -> None:
+    """[[MI-B6]]: a briefing-image entry whose compression-method byte is
+    patched to an unsupported value opens and lists cleanly, and only
+    raises `NotImplementedError` once `ZipFile.open(...).read(...)`
+    actually tries to decompress it -- the widened `except` in
+    `_handle_get_brief_image` must turn that into a `404`, never a raw
+    exception reaching the request handler."""
+    miz_path = write_synthetic_miz(
+        tmp_path / "with_images.miz", include_briefing_images=True
+    )
+    miz_bytes = bytearray(miz_path.read_bytes())
+    image_member = f"l10n/DEFAULT/{BRIEFING_IMAGE_FILENAME}".encode()
+    lfh_off = 0
+    while True:
+        lfh_off = miz_bytes.index(b"PK\x03\x04", lfh_off)
+        name_len = struct.unpack_from("<H", miz_bytes, lfh_off + 26)[0]
+        name = bytes(miz_bytes[lfh_off + 30 : lfh_off + 30 + name_len])
+        if name == image_member:
+            miz_bytes[lfh_off + 8 : lfh_off + 10] = (99).to_bytes(2, "little")
+            break
+        lfh_off += 4
+    cdh_off = 0
+    while True:
+        cdh_off = miz_bytes.index(b"PK\x01\x02", cdh_off)
+        name_len = struct.unpack_from("<H", miz_bytes, cdh_off + 28)[0]
+        name = bytes(miz_bytes[cdh_off + 46 : cdh_off + 46 + name_len])
+        if name == image_member:
+            miz_bytes[cdh_off + 10 : cdh_off + 12] = (99).to_bytes(2, "little")
+            break
+        cdh_off += 4
+    miz_bytes = bytes(miz_bytes)
+    with io.BytesIO(miz_bytes) as buffer:
+        key = mission_key(buffer)
+
+    base_url, store, _ = running_server
+    _put(base_url, f"/missions/{key}", miz_bytes)
+    store.save_images(key, (BRIEFING_IMAGE_FILENAME,))
+
+    status, body = _get(base_url, f"/brief/{key}/images/0.png")
+    assert status == 404
+    assert "could not read image" in body["error"]
 
 
 def test_static_index_html_is_served_at_root(
