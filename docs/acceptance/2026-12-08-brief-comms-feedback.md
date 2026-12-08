@@ -1,0 +1,42 @@
+# 2026-12-08 — brief page, second test: comms and friendly ground
+
+Mission key `f4b70aea…` (Syria, Abu ad-Duhur). Brief page after `feature/mi-brief-page-fixes`
+merged (b581250c). Captured verbatim. Video game add-on (DCS World).
+
+## User's observations, verbatim
+
+> ```
+> Comms
+> Abu ad-Duhur Ground (Sarukh) - 124.550 MHz - VHF - for ground coordination. [R-863 ch4]
+> ```
+> In Mi-24/8 the R-863/828 channel is more important than frequency -> "<name> - <radio> <channel> - <what for>  (<frequency>)"
+>
+> ```
+> Friendly ground:
+> Kub 1S91 str group beside WP0, 37S CV 30023 56716
+> T-55 group beside WP0, 37S CV 29293 56073
+> ```
+> - good content by format in table: | <what> | where | <mgrs> |
+>
+> ```
+> Sarukh-Control - 124 MHz - VHF - control frequency.
+> Combat Control Officer (Asadun) - 133 MHz - VHF - combat control.
+> Special Forces Group Commander, Tiger Forces (Almakfir) - 28 MHz - FM - for convoy support.
+> Wingman (AI) - 133 MHz - VHF - wingman control via radio menu.
+> ```
+> - these are good, but R-8** and channel instead of frequency, if available
+
+## What the stored data shows (main loop)
+
+- The presets do hold these frequencies: R-863 file channels 6 and 19 = 124 MHz (cockpit ch5, ch18),
+  1 and 10 = 133 MHz (ch0, ch9); R-828 file channel 4 = 28 MHz (ch3), 9 = 55.5 MHz (ch8).
+- They got no channel because `pilot_brief_page._FREQUENCY_RE` is `\d+\.\d+`: a whole-number
+  frequency written as "124 MHz" is never read. Only "124.550" matched.
+- The model's band word ("VHF", "FM") is redundant once the radio is named.
+
+## Target shape (from the user's format)
+
+- `Sarukh-Control - R-863 ch5, ch18 - control frequency (124 MHz)`
+- `Special Forces Group Commander, Tiger Forces (Almakfir) - R-828 ch3 - for convoy support (28 MHz)`
+- No preset for the frequency: `<name> - <what for> (<frequency>)`.
+- Friendly ground: a table `| what | where | MGRS |`, e.g. `| Kub 1S91 str group | beside WP0 | 37S CV 30023 56716 |`.
