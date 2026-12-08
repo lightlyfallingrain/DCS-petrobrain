@@ -92,7 +92,7 @@ clamping, persistence, the "one of each" rule — is re-derived below.
 
 ## Chosen first cuts (architect, 2026-12-08) — not asked; flag at acceptance
 
-- **C5 — Ruler width: 150 chart px (≈4.8 km ground width).** About 2.4% of the 200 km length —
+- ~~superseded by U26: width is now 48 chart px (~1.5 km) for the 10 km ruler~~ **C5 — Ruler width: 150 chart px (≈4.8 km ground width).** About 2.4% of the 200 km length —
   thin relative to its length, matching a real ruler's proportions; tuned by eye, retune freely.
   Replaces the screen-fixed `RULER_WIDTH_PX = 56`.
 - ~~superseded 2026-12-08 by the user: "The yellow 'drag here' cirles stay fixed size on screen -> must scale with zoom, they are part of the ruler." The floor is removed; handles are chart-px only.~~ **C6 — End-handle minimum on-screen size: a 14 px screen-px floor on the hit radius (and the
