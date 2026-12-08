@@ -15,7 +15,7 @@
   (*harppi*) and a compass rose are chart-anchored objects the user can place, drag and rotate.
   The *look* comes later under [[RC-B3]]: textures, engraved scales, physical handling. That way
   the later work is a reskin rather than a rebuild, because a measure-by-click-two-points tool
-  could not be reshaped into a draggable ruler. This reading needs confirming before planning.
+  could not be reshaped into a draggable ruler. **Confirmed by the user 2026-12-08:** *"correct"*.
 
   **Why (inferred):** the pilot's planning question is "how far, and which way." Examples are
   distance and heading to the target area, or how far a threat ring reaches. A pre-computer crew
