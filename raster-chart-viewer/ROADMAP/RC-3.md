@@ -48,6 +48,17 @@
   - **Bearing:** from one point to another, in degrees, against the north settled above.
   - **32m tier only.** Supporting 64m is [[RC-B2]].
 
+  **Scope set — user, 2026-12-08:** *"note that north alignment can differ in different secions of
+  the map. Alignning to notrh is out of scope. Getting the *scale* correct is important."*
+  - **Scale is the requirement.** Distances must be right, so the metres-per-pixel calibration
+    against the MGRS lines is the core of this milestone. It must also be checked in several parts
+    of the mosaic, not only one.
+  - **No north correction.** The tool does not compute or apply grid convergence or true or
+    magnetic north. The "North" bullets above and below are background only, not work. Bearings are
+    read against chart-up. A rotatable protractor or compass rose lets the user line it up with the
+    printed grid lines by hand, the way it is done on paper. This reading needs confirming at plan
+    time.
+
   **The calibration reference — user, 2026-12-08:** *"the chart tiles have MGRS lines (light blue)
   in them. That is a usefull tool for calibration."* MGRS is the UTM grid with lettered squares, so
   the light-blue lines are a printed metric ruler.
@@ -64,7 +75,6 @@
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined
      tool? Which one answers "how far and which way" fastest?
-  2. Which north do bearings use: chart up, grid north, or true north? Magnetic is out unless
-     asked.
+  2. ~~Which north do bearings use?~~ Settled 2026-12-08: aligning to north is out of scope (above).
   3. Can one 32m scale constant serve every terrain, or does each need its own check? Syria,
      Afghanistan and Kola all have 32m tiers, and Caucasus has a 0.5M folder holding 32m tiles.
