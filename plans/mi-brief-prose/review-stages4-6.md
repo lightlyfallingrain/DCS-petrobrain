@@ -245,3 +245,110 @@ full. Ran ruff format/check, `mypy --strict`, `fast-tests.sh` for both `mission-
 `body-layer`, and `node --check` on the page's script, all from a symlinked `.venv` (removed before
 finishing). Independently verified the `ZSU-57-2`/`profile_for` claim against `body-layer/src/
 perception/object_model.py` directly rather than trusting the implementation log's own framing.
+
+## Re-review (22f1edd2)
+
+Required-fix commit for this pass's one Optional Refinement, upgraded to required by the main
+loop (reason given in the dispatch: the user's "file over prose. Files are what DCS reads for
+layout and everything else." plus alignment E5, "every number is read from the file by code or
+copied verbatim from the author's text, never produced by the model"). Context unchanged: Petrobrain
+is a hobby add-on for the DCS World flight-simulation video game; nothing here concerns real
+hardware.
+
+Worktree started at `a4b98dab` (this review's own prior tip, a strict ancestor of the expected
+`22f1edd2`); `git merge --ff-only 22f1edd2` on a clean tree, no conflict. Diff reviewed: `git diff
+0b58dfb1..22f1edd2` (9 files, 561/39).
+
+**What changed, against the three things the dispatch asked to check:**
+
+1. **Verbatim check on `comms`/`ndbs`, in code, not bypassable by format.** `synth/synthesize.py`
+   now runs every parsed `comms`/`ndbs` line's numbers (`_NUMBER_RE = r"\d+(?:\.\d+)?"`) against
+   the float-set of every number in the exact `messages[1]["content"]` text sent to Ollama
+   (`_numbers_in`); any line with a number not in that set is dropped with a `logger.warning`, never
+   "corrected." Checked the bypass angle named in the dispatch by hand: a comma decimal
+   (`"119,700"`) tokenizes as two separate numbers, `119` and `700`, neither of which equals `119.7`
+   by float comparison, so it is rejected (over-strict, not a bypass); a differently-written same
+   value (`"119.70"`) parses to the same float and is correctly accepted; a bare trailing unit
+   (`"119.700MHz"`) still token-matches `119.700` since the regex only requires digits/`.`/digits,
+   stopping at the `M`; a range (`"118-120 MHz"`) tokenizes as `118` and `120` separately, each
+   checked independently — fails closed (dropped) rather than bypassing. No format tried gets an
+   invented number accepted. This matches the dispatch's own concrete ask and is tested by mutation,
+   not just read: `test_comms_line_with_invented_number_is_dropped`,
+   `test_ndbs_line_with_invented_number_is_dropped`,
+   `test_only_the_invented_comms_line_is_dropped_others_survive` (one bad line among good ones drops
+   only itself — the real mutation case, not a trivial all-or-nothing check), plus the untouched
+   `test_comms_line_with_no_number_always_survives` for the no-numbers-to-verify path. One residual,
+   not a required fix: the check proves a number is *present somewhere* in the source text, not that
+   it is tied to the right fact — an invented frequency that happens to equal some unrelated number
+   elsewhere in the source (a time, a tail number) would pass. This is the literal scope of what the
+   prior review's Optional Refinement asked for ("extract numeric/frequency-shaped tokens from each
+   line, confirm each appears in the source text") and of alignment E5's own derivation, not a new
+   gap introduced here — flagging it for the record in case a future mission exposes it, same
+   footing as the already-accepted MI-7 U3 posture this mechanism extends.
+
+2. **Channels shown are code's, never the model's.** `schema/pilot_brief_page.py::_comms` only
+   extracts decimal-shaped tokens (`_FREQUENCY_RE = r"\d+\.\d+"`, deliberately decimal-only so a
+   bare "channel 9" is never read as a frequency) from the already-verified line and resolves them
+   against `facts["radio_presets"]`/`facts["ownship_unit_type"]` via `channels_for_frequency` — the
+   model's own prose channel claim is never read for this purpose anywhere in the diff (confirmed by
+   grep: the function never inspects the line for the literal word "channel" or a bare integer).
+   `test_comms_channel_resolved_from_ownship_radio_presets` proves this directly: the fixture's
+   comms line deliberately claims "CHANNEL 9" in prose while the file resolves to `["R-863 ch0",
+   "R-863 ch9"]` — both real file matches, the prose claim is simply along for the ride as display
+   text, unused for resolution.
+
+3. **Table moved, not forked; layering kept.** `service/briefing_text.py`'s own
+   `_COCKPIT_RADIOS`/`_ZERO_BASED_RADIOS`/`_shifted` are gone (confirmed by the diff, not inferred);
+   both `briefing_text.py` and the new `schema/pilot_brief_page.py` import the one copy from the new
+   `miz/radio_presets.py`. `miz` does not import `schema` or `service` (checked `radio_presets.py`'s
+   own imports: `collections.abc`, `typing` only), and `schema/pilot_brief_page.py` does not import
+   `service` (checked its import block: `filter.type_prior`, `miz.radio_presets`,
+   `miz.weapon_short_names`, `schema.threat_line` — no `service`), so the project's "`schema` must
+   not import `service`" direction holds. `test_r863_and_r828_presets_use_cockpit_numbering_from_
+   zero` (existing, unmodified) still passes against the moved table, so the console path's output
+   is unchanged — a real move, not a rewrite with a different result wearing the old test's name.
+
+**Judgment on showing both `ch0` and `ch9` rather than a tie-break rule**: right call. The mission
+file gives no signal for which of the two file-channel matches (1 and 10) the author's "CHANNEL 9"
+prose meant — channel 1 could be an incidental default every mission's radio starts on, not a
+deliberate second preset. Alignment E5's "worth one line in the plan, no question" already settled
+that file values go in the presets block and the author's comms line is never silently corrected;
+showing both resolved channels as an added annotation (not a correction to the displayed text)
+is consistent with that, and picking one over the other would be exactly the kind of invented
+certainty "sane values, always" rules out. `implementation.md` names this as an open question for a
+future tie-break rule once more real missions are seen, rather than quietly picking one — correct to
+leave open rather than resolve on one data point.
+
+**Checks, reproduced this pass** (`.venv` symlinked from the main checkout's `mission-interpreter/
+.venv`, removed before finishing; nothing committed):
+- `.claude/scripts/fast-tests.sh mission-interpreter` — 299 passed, 5 skipped. Matches
+  `implementation.md`'s own figure exactly.
+- `cd mission-interpreter && .venv/bin/ruff format --check src tests` — 76 files already formatted
+  (clean); `.venv/bin/ruff check src tests` — all checks passed.
+- `.venv/bin/mypy src` — clean, 48 source files.
+- `node --check` on the inline `<script>` extracted from `static/index.html` — clean.
+
+**Checklist, scoped to this commit** — module responsibility (one table, `miz`, not duplicated or
+forked: confirmed above), tests meaningful (mutation-style, not decorative: confirmed above),
+non-finite floats (`float(token)` in both `_NUMBER_RE`/`_FREQUENCY_RE` paths operates on regex-
+matched digit strings only, never a raw external float parse — no new unguarded parse point),
+tuning mechanism (N/A — `ZERO_BASED_RADIOS`/`COCKPIT_RADIOS` are a fixed per-radio vocabulary moved
+verbatim, not a new behaviour-affecting numeric threshold, same classification the prior review gave
+this table), pruned comments (the moved table's dated provenance comment — "user, 2026-12-07:
+'R-828 and R-863 behave the same...'" — survived the move into `radio_presets.py` verbatim, not
+dropped), new files staged (confirmed via the fast-forward's own file list), no debug code/TODOs
+(grepped the diff, none). No scope drift: the commit is exactly the three items the dispatch named,
+nothing more.
+
+### Verdict (re-review)
+
+**APPROVED.**
+
+### Review Confidence (re-review)
+
+Full read — the whole `git diff 0b58dfb1..22f1edd2`, `implementation.md`'s new "Required fix"
+section in full, the relevant `alignment.md`/`explore-notes.md` passages (E4, E5, the "who condenses
+comms/NDB" and "author's text vs file" assumption entries) cited by the dispatch. Reproduced every
+check named in the dispatch directly rather than trusting the implementer's report, and probed the
+verbatim-check's bypass surface by hand (comma decimal, trailing zero, trailing unit, range) rather
+than only reading the regex.
