@@ -137,6 +137,14 @@ class NavLeg:
     #: legend join already make), `None` when the world-model build in
     #: use doesn't carry the `mgrs` field.
     to_mgrs: str | None = None
+    #: The leg's own *origin* waypoint's MGRS, same lookup as `to_mgrs`
+    #: against the other end of the leg (2026-12-08 late follow-up: the
+    #: page's per-waypoint nav rows need each waypoint's own position,
+    #: not only where each leg ends -- `schema.pilot_brief_page._nav_table`
+    #: reads a waypoint's `from_mgrs` off the leg that starts there, and
+    #: the route's own last waypoint's `to_mgrs` off the leg that ends
+    #: there, since no leg starts at the last waypoint).
+    from_mgrs: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -590,6 +598,7 @@ def _build_nav_table(ownship_group: EnrichedGroup | None) -> tuple[NavLeg, ...]:
                 from_place_name=_route_point_name(points[index].world_ref),
                 to_place_name=_route_point_name(points[index + 1].world_ref),
                 to_mgrs=_mgrs_from_world_ref(points[index + 1].world_ref),
+                from_mgrs=_mgrs_from_world_ref(points[index].world_ref),
             )
         )
     return tuple(legs)

@@ -63,27 +63,51 @@ _FREQUENCY_RE = re.compile(r"\b\d+(?:\.\d+)?(?=\s*MHz\b)", re.IGNORECASE)
 #: shown").
 _BAND_WORDS: frozenset[str] = frozenset({"VHF", "UHF", "FM", "AM"})
 
-#: The frequency segment of a cleanly-split comms line (`_split_comms_line`'s
-#: own `" - "`-delimited second segment) -- anchored full-match, not a
-#: search, so a segment carrying extra text beyond "<number> MHz" (the
-#: older mission's own "127.5 MHz, R-863 radio, ch 0") is rejected and
-#: falls back to `_comms_item_fallback` rather than being parsed wrong.
+#: `_split_comms_line`'s own segment separator -- a hyphen or en dash,
+#: each surrounded by one space, same as every worked example (2026-12-08
+#: late follow-up: "Split on the ' - ' / ' – ' separators"). Segments are
+#: classified by content (see `_split_comms_line`), not by position, so
+#: an extra segment (the Springfield mission's own "call sign Almakfir")
+#: between the name and the frequency no longer breaks the split.
+_COMMS_SEGMENT_SEP_RE = re.compile(" [-–] ")
+
+#: A comms-line segment that is exactly "<number> MHz" -- anchored
+#: full-match, not a search, so a segment carrying extra text beyond
+#: that (the older mission's own "127.5 MHz, R-863 radio, ch 0") is
+#: rejected and falls back to `_comms_item_fallback` rather than being
+#: parsed wrong.
 _COMMS_FREQ_SEGMENT_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*MHz\s*$", re.IGNORECASE)
 
-#: The model's own "<radio name> radio, ch <n>" wording, written right
-#: beside a frequency the model was given (review follow-up, 2026-12-08:
-#: the Skala comms line showed "R-863 radio, ch 0" from the model's own
-#: text *and* the code-appended "[R-863 ch0]" tag -- the same fact
-#: twice). Stripped from the line, together with a leading comma/space,
-#: only when code actually resolved a channel for that line's own
-#: frequency ("file over prose": the model's wording is removed because
-#: code's own fact replaces it, never because the model's wording looks
-#: wrong on its own). Radio names come from `miz.radio_presets.
-#: ZERO_BASED_RADIOS` -- the closed set of radios this project models --
-#: rather than a second hand list.
+#: A purpose segment's own leading "for " -- stripped only when there
+#: was more than one candidate segment and this one was picked out from
+#: among them *because* it started with "for " (2026-12-08 late
+#: follow-up: "Rayak-Control - call sign Almakfir - 124.500 MHz - for
+#: Rayak control contact (R-863 Channel 6)." -> purpose "Rayak control
+#: contact", not "for Rayak control contact"). When there is only one
+#: candidate segment, it is used verbatim regardless of how it starts
+#: (e.g. "for convoy support" keeps its own "for" -- the real mission's
+#: own single-candidate lines read oddly without it under the "What
+#: for" column, but that was never in question here, so left as-is).
+_COMMS_PURPOSE_FOR_RE = re.compile(r"^for\s+", re.IGNORECASE)
+
+#: The model's own radio/channel wording, written right beside a
+#: frequency the model was given -- two forms seen in real missions so
+#: far: "R-863 radio, ch 0" (review follow-up, 2026-12-08: the Skala
+#: comms line showed this from the model's own text *and* the code-
+#: appended "[R-863 ch0]" tag -- the same fact twice) and "(R-863
+#: Channel 6)" (2026-12-08 late follow-up, the Springfield mission's own
+#: Rayak-Control line). Stripped from the line, together with a leading
+#: comma/opening-paren, only when code actually resolved a channel for
+#: that line's own frequency ("file over prose": the model's wording is
+#: removed because code's own fact replaces it, never because the
+#: model's wording looks wrong on its own). Radio names come from
+#: `miz.radio_presets.ZERO_BASED_RADIOS` -- the closed set of radios
+#: this project models -- rather than a second hand list.
 _MODEL_RADIO_CHANNEL_RE = re.compile(
-    r",?\s*(?:" + "|".join(re.escape(name) for name in sorted(ZERO_BASED_RADIOS)) + r")"
-    r"\s+radio,?\s*ch\.?\s*\d+",
+    r"\(?,?\s*(?:"
+    + "|".join(re.escape(name) for name in sorted(ZERO_BASED_RADIOS))
+    + r")"
+    r"\s+(?:radio,?\s*ch\.?\s*|channel\s*)\d+\)?",
     re.IGNORECASE,
 )
 
@@ -183,13 +207,14 @@ def _comms_item(
     "purpose", "frequency"}` row for the Comms table (2026-12-08
     brief-comms feedback round 3: "format comms list into table as
     well ... put the split pieces into the page JSON as fields rather
-    than re-parsing text in the browser"). The model's own "<radio>
-    radio, ch <n>" wording is stripped first, same as the fallback path
-    always did, so a line like the real CSAR mission's own "... 127.5
-    MHz, R-863 radio, ch 0 - FARP contact." cleanly splits too (review
-    follow-up, 2026-12-08: stripping only *after* trying the split left
-    that line stuck on the fallback path, since the model's own wording
-    broke the frequency segment's clean "<number> MHz" shape). Tries
+    than re-parsing text in the browser"). The model's own radio/channel
+    wording (either form `_MODEL_RADIO_CHANNEL_RE` matches) is stripped
+    first, same as the fallback path always did, so a line like the real
+    CSAR mission's own "... 127.5 MHz, R-863 radio, ch 0 - FARP contact."
+    cleanly splits too (review follow-up, 2026-12-08: stripping only
+    *after* trying the split left that line stuck on the fallback path,
+    since the model's own wording broke the frequency segment's clean
+    "<number> MHz" shape). Tries
     the clean "<name> | <radio> <channel(s)> | <what for> | <frequency>"
     rebuild on the stripped line next (`_split_comms_line`, brief-comms
     feedback item 2 -- "the R-863/828 channel is more important than
@@ -229,23 +254,67 @@ def _split_comms_line(
     empty when nothing in `presets` resolves (2026-12-08 brief-comms
     feedback round 3: "radio/channel column empty when no preset
     matches") -- when it cleanly splits into exactly those parts on
-    `" - "`; `None` otherwise, so the caller can fall back rather than
-    guess. Code facts (the radio/channel) win over the model's own band
-    word, which is dropped once a radio is shown (`_BAND_WORDS`)."""
-    segments = line.split(" - ")
+    `_COMMS_SEGMENT_SEP_RE`; `None` otherwise, so the caller can fall
+    back rather than guess. Code facts (the radio/channel) win over the
+    model's own band word, which is dropped once a radio is shown
+    (`_BAND_WORDS`).
+
+    Segments are classified by content, not position (2026-12-08 late
+    follow-up: the Springfield mission's own "Rayak-Control - call sign
+    Almakfir - 124.500 MHz - for Rayak control contact (R-863 Channel
+    6)." puts the frequency third, not second, because of the extra
+    "call sign" segment between name and frequency). The first segment
+    is always the name; among the rest, the one that fully matches
+    `_COMMS_FREQ_SEGMENT_RE` is the frequency, a bare band word is
+    dropped, and whatever is left are "purpose candidates". With one
+    candidate, it is the purpose, used verbatim. With more than one, the
+    candidate starting "for " is the purpose (`_COMMS_PURPOSE_FOR_RE`
+    strips that prefix -- the "What for" column already says "for");
+    every other candidate is folded into the name, in parentheses, in
+    the order it appeared (the Rayak line's own "call sign Almakfir").
+    No frequency, or no purpose candidate at all, returns `None`."""
+    segments = [segment.strip() for segment in _COMMS_SEGMENT_SEP_RE.split(line)]
     if len(segments) < 3:
         return None
-    name = segments[0].strip()
-    freq_match = _COMMS_FREQ_SEGMENT_RE.match(segments[1])
-    if not name or freq_match is None:
+    name = segments[0]
+    if not name:
         return None
-    freq_text = freq_match.group(1)
-    remaining = segments[2:]
-    if remaining[0].strip().upper() in _BAND_WORDS:
-        remaining = remaining[1:]
-    purpose = " - ".join(remaining).strip().rstrip(".").strip()
+
+    freq_text: str | None = None
+    candidates: list[str] = []
+    for segment in segments[1:]:
+        if freq_text is None:
+            freq_match = _COMMS_FREQ_SEGMENT_RE.match(segment)
+            if freq_match is not None:
+                freq_text = freq_match.group(1)
+                continue
+        if segment.upper() in _BAND_WORDS:
+            continue
+        candidates.append(segment)
+    if freq_text is None or not candidates:
+        return None
+
+    extra_name_parts: list[str] = []
+    if len(candidates) == 1:
+        purpose_text = candidates[0]
+    else:
+        chosen: str | None = None
+        for candidate in candidates:
+            for_match = _COMMS_PURPOSE_FOR_RE.match(candidate)
+            if chosen is None and for_match is not None:
+                chosen = candidate[for_match.end() :]
+            else:
+                extra_name_parts.append(candidate)
+        # No candidate starts with "for " -- not seen in any real
+        # mission's comms text so far; the last one is taken as the
+        # purpose rather than guessing further.
+        purpose_text = chosen if chosen is not None else extra_name_parts.pop()
+
+    purpose = purpose_text.strip().rstrip(".").strip()
     if not purpose:
         return None
+    if extra_name_parts:
+        name = name + " (" + ", ".join(extra_name_parts) + ")"
 
     grouped: dict[str, list[str]] = {}
     for radio_name, channel in channels_for_frequency(
@@ -540,24 +609,50 @@ def _friendly_ground(raw: Any) -> list[dict[str, Any]]:
 
 
 def _nav_table(raw: Any) -> list[dict[str, Any]]:
+    """One row per waypoint, WP0 through the route's own last waypoint
+    (2026-12-08 late follow-up: "must include WP 0 ... since there's
+    column WP, we don't need WP<N> in the From column. We don't need To
+    column either, since that is the next waypoint on next line"). `raw`
+    is `BriefingFacts.nav_table`'s own per-leg shape (`from_index`/
+    `to_index`/`from_place_name`/.../`to_mgrs`/`from_mgrs`) -- unchanged,
+    `service.briefing_text`'s console route lines still read it that
+    way; this is the one place that re-keys it by waypoint instead.
+
+    `place_name` is the leg's own `from_place_name`/`to_place_name` --
+    never a `"WP<n>"` string (`NavLeg`'s own docstring: that field is
+    always a place to *append* to the `WP<n>` label `static/index.html`
+    builds, never a replacement for it). `true_bearing_deg`/`distance_m`
+    are that waypoint's own leg *to* the next waypoint, `None` on the
+    route's last row, which has no such leg. `mgrs` is the waypoint's
+    *own* position: every waypoint but the last takes its `from_mgrs`
+    (the leg that starts there); the last takes the final leg's own
+    `to_mgrs`, since no leg starts at the route's last waypoint."""
     if not isinstance(raw, Sequence):
         return []
-    legs: list[dict[str, Any]] = []
-    for leg in raw:
-        if not isinstance(leg, Mapping):
-            continue
-        legs.append(
-            {
-                "from_index": leg.get("from_index"),
-                "to_index": leg.get("to_index"),
-                "from_place_name": leg.get("from_place_name"),
-                "to_place_name": leg.get("to_place_name"),
-                "true_bearing_deg": leg.get("true_bearing_deg"),
-                "distance_m": leg.get("distance_m"),
-                "to_mgrs": leg.get("to_mgrs"),
-            }
-        )
-    return legs
+    legs = [leg for leg in raw if isinstance(leg, Mapping)]
+    if not legs:
+        return []
+    rows: list[dict[str, Any]] = [
+        {
+            "index": leg.get("from_index"),
+            "place_name": leg.get("from_place_name"),
+            "true_bearing_deg": leg.get("true_bearing_deg"),
+            "distance_m": leg.get("distance_m"),
+            "mgrs": leg.get("from_mgrs"),
+        }
+        for leg in legs
+    ]
+    last_leg = legs[-1]
+    rows.append(
+        {
+            "index": last_leg.get("to_index"),
+            "place_name": last_leg.get("to_place_name"),
+            "true_bearing_deg": None,
+            "distance_m": None,
+            "mgrs": last_leg.get("to_mgrs"),
+        }
+    )
+    return rows
 
 
 def _departure(facts: Mapping[str, Any]) -> dict[str, Any]:

@@ -38,10 +38,24 @@
   }
   .mono { font-family: var(--mono); font-size: 13.5px; }
   .line { margin: 0; }
-  table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 13px; }
-  th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+  /* Tables never overflow the card (2026-12-08 late follow-up: "long
+     names cause tables to overflow" -- a comms line that didn't split,
+     and the nav plan's MGRS column, both forced their table past the
+     card's right edge). `table-layout: fixed` bounds every column to
+     the card's own width instead of growing with its longest cell;
+     `overflow-wrap`/`word-break` on text cells let long content wrap
+     inside that bound rather than overflow it. Numeric/code columns
+     (`.n`, and `table.narrow`'s own `.col-narrow`) stay narrow and
+     un-wrapped, same convention as the narrow-table trick already used
+     for Allied operations. One rule set for every table on the page --
+     comms, friendly ground, allied operations, nav plan, radio presets. */
+  table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 13px; table-layout: fixed; }
+  th, td {
+    text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--rule);
+    overflow-wrap: anywhere; word-break: break-word;
+  }
   th { font-family: var(--sans); font-weight: 600; font-size: 11.5px; color: var(--muted); text-transform: uppercase; }
-  td.n { text-align: right; }
+  th.n, td.n { text-align: right; white-space: nowrap; width: 1%; }
   td.c, th.c { text-align: center; }
   table.narrow th.col-narrow, table.narrow td.col-narrow { width: 1%; white-space: nowrap; }
   .note { color: var(--muted); font-size: 13px; }
@@ -97,14 +111,6 @@ function emptyNote(text) {
 function fmt(value, digits) {
   if (typeof value !== "number" || !isFinite(value)) { return "—"; }
   return value.toFixed(digits === undefined ? 0 : digits);
-}
-
-// Always "WP<index>" (2026-12-08 brief-route-loadout feedback, "always
-// WP<N>"), with the qualifying place name appended -- never a
-// replacement for the index.
-function waypointLabel(index, placeName) {
-  var label = "WP" + index;
-  return placeName ? label + " " + placeName : label;
 }
 
 function renderFlight(flight) {
@@ -164,14 +170,14 @@ function renderComms(items, emptyText) {
     el("th", { text: "Name" }),
     el("th", { text: "Radio / channel" }),
     el("th", { text: "What for" }),
-    el("th", { text: "Frequency" }),
+    el("th", { class: "n", text: "Frequency" }),
   ]));
   items.forEach(function (item) {
     table.appendChild(el("tr", {}, [
       el("td", { text: item.name || "—" }),
       el("td", { text: item.radio_channel || "—" }),
       el("td", { text: item.purpose || "—" }),
-      el("td", { text: item.frequency || "—" }),
+      el("td", { class: "n", text: item.frequency || "—" }),
     ]));
   });
   return table;
@@ -235,21 +241,29 @@ function renderAlliedOperations(operations, ground) {
   return wrap;
 }
 
-function renderNavTable(legs) {
-  if (!legs || !legs.length) { return emptyNote("no navigation plan"); }
+function renderNavTable(rows) {
+  // One row per waypoint, WP0 through the route's last (2026-12-08 late
+  // follow-up: "must include WP 0 ... we don't need WP<N> in the From
+  // column ... We don't need To column either, since that is the next
+  // waypoint on next line"). `rows` is already built this way server-side
+  // (`schema.pilot_brief_page._nav_table`) -- CRS/DIST are the leg from
+  // this waypoint to the next (blank on the last row), MGRS is this
+  // waypoint's own position.
+  if (!rows || !rows.length) { return emptyNote("no navigation plan"); }
   var table = el("table");
   table.appendChild(el("tr", {}, [
-    el("th", { text: "WP" }), el("th", { text: "From" }), el("th", { text: "To" }),
-    el("th", { text: "Crs °T" }), el("th", { text: "Dist km" }), el("th", { text: "MGRS" }),
+    el("th", { class: "n", text: "WP" }), el("th", { text: "Place" }),
+    el("th", { class: "n", text: "Crs °T" }), el("th", { class: "n", text: "Dist km" }),
+    el("th", { text: "MGRS" }),
   ]));
-  legs.forEach(function (leg) {
+  rows.forEach(function (row) {
     table.appendChild(el("tr", {}, [
-      el("td", { text: String(leg.to_index) }),
-      el("td", { text: waypointLabel(leg.from_index, leg.from_place_name) }),
-      el("td", { text: waypointLabel(leg.to_index, leg.to_place_name) }),
-      el("td", { class: "n", text: fmt(leg.true_bearing_deg) }),
-      el("td", { class: "n", text: fmt(leg.distance_m / 1000, 1) }),
-      el("td", { text: leg.to_mgrs || "—" }),
+      el("td", { class: "n", text: row.index != null ? String(row.index) : "—" }),
+      el("td", { text: row.place_name || "" }),
+      el("td", { class: "n", text: fmt(row.true_bearing_deg) }),
+      el("td", { class: "n", text: typeof row.distance_m === "number" && isFinite(row.distance_m)
+        ? fmt(row.distance_m / 1000, 1) : "—" }),
+      el("td", { text: row.mgrs || "—" }),
     ]));
   });
   return table;

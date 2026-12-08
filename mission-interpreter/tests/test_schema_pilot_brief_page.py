@@ -687,6 +687,93 @@ def test_comms_line_builder_falls_back_when_not_cleanly_splittable() -> None:
     ]
 
 
+def test_comms_splits_a_line_with_an_extra_segment_before_the_frequency() -> None:
+    """2026-12-08 late follow-up, the "Springfield" mission's own real
+    line: an extra "call sign Almakfir" segment between the name and the
+    frequency used to break the split entirely (positional code assumed
+    the frequency was always the *second* segment), and the model's own
+    "(R-863 Channel 6)" wording was never stripped at all. Segments are
+    now classified by content, not position, and the extra segment is
+    folded into the name in parentheses -- exact worked example from the
+    task."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {"1": {"channels": {7: 124.5}}},
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    (
+                        "Rayak-Control - call sign Almakfir - 124.500 MHz - "
+                        "for Rayak control contact (R-863 Channel 6)."
+                    )
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"] == [
+        {
+            "name": "Rayak-Control (call sign Almakfir)",
+            "radio_channel": "R-863 ch6",
+            "purpose": "Rayak control contact",
+            "frequency": "124.500 MHz",
+        }
+    ]
+
+
+def test_comms_fallback_strips_model_channel_wording_leaving_one_channel() -> None:
+    """2026-12-08 late follow-up: "the fallback also states the radio
+    channel twice (the model's wording plus the code's bracket)" -- the
+    model's own "(R-863 Channel N)" wording (same as the splittable
+    Rayak line above, but here inside a segment that also carries a
+    second frequency, so the line still can't be cleanly split) must be
+    stripped before the code's own "[R-863 ch0]" tag is appended, so the
+    channel shows up exactly once."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {"1": {"channels": {1: 127.5}}},
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    (
+                        "Ops Desk - 127.5 MHz and 128.0 MHz as backup "
+                        "(R-863 Channel 0) - standby."
+                    )
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    name = page["comms"][0]["name"]
+    assert name.count("R-863") == 1
+    assert name.count("ch0") == 1
+    assert name == (
+        "Ops Desk - 127.5 MHz and 128.0 MHz as backup  - standby. [R-863 ch0]"
+    )
+
+
 def test_comms_data_shape_matches_the_table_columns() -> None:
     """2026-12-08 brief-comms feedback round 3 ("format comms list into
     table as well"): each `comms` item is exactly the four fields
@@ -760,7 +847,16 @@ def test_friendly_ground_data_shape_matches_the_table_columns() -> None:
     ]
 
 
-def test_nav_table_carries_mgrs_as_last_field() -> None:
+def test_nav_table_is_one_row_per_waypoint_wp0_through_the_last() -> None:
+    """2026-12-08 late follow-up: "must include WP 0 ... since there's
+    column WP, we don't need WP<N> in the From column. We don't need To
+    column either, since that is the next waypoint on next line" -- one
+    row per waypoint (WP0 through the route's own last waypoint, from
+    two legs), not one row per leg. CRS/DIST on a row are that
+    waypoint's own leg *to* the next; the last row has none, since no
+    leg starts there. MGRS is each waypoint's own position (`from_mgrs`
+    for every waypoint but the last, `to_mgrs` of the final leg for the
+    last)."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -773,8 +869,19 @@ def test_nav_table_carries_mgrs_as_last_field() -> None:
                         "to_place_name": None,
                         "true_bearing_deg": 15.0,
                         "distance_m": 28000.0,
+                        "from_mgrs": "37S BV 200 400",
                         "to_mgrs": "37S BV 305 498",
-                    }
+                    },
+                    {
+                        "from_index": 1,
+                        "to_index": 2,
+                        "from_place_name": None,
+                        "to_place_name": "Tiyas",
+                        "true_bearing_deg": 90.0,
+                        "distance_m": 12000.0,
+                        "from_mgrs": "37S BV 305 498",
+                        "to_mgrs": "37S BV 420 498",
+                    },
                 ],
             }
         ),
@@ -784,15 +891,33 @@ def test_nav_table_carries_mgrs_as_last_field() -> None:
 
     assert page["nav_table"] == [
         {
-            "from_index": 0,
-            "to_index": 1,
-            "from_place_name": "Khmeimim",
-            "to_place_name": None,
+            "index": 0,
+            "place_name": "Khmeimim",
             "true_bearing_deg": 15.0,
             "distance_m": 28000.0,
-            "to_mgrs": "37S BV 305 498",
-        }
+            "mgrs": "37S BV 200 400",
+        },
+        {
+            "index": 1,
+            "place_name": None,
+            "true_bearing_deg": 90.0,
+            "distance_m": 12000.0,
+            "mgrs": "37S BV 305 498",
+        },
+        {
+            "index": 2,
+            "place_name": "Tiyas",
+            "true_bearing_deg": None,
+            "distance_m": None,
+            "mgrs": "37S BV 420 498",
+        },
     ]
+    # No "WP<N>" text anywhere in a place name -- `static/index.html`
+    # builds that label itself from `index`, never from this field
+    # (`schema.briefing_facts.NavLeg`'s own docstring).
+    for row in page["nav_table"]:
+        if row["place_name"] is not None:
+            assert "WP" not in row["place_name"]
 
 
 def test_missing_briefing_facts_degrades_to_empty_sections_not_an_exception() -> None:

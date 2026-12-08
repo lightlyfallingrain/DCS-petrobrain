@@ -348,3 +348,237 @@ symlinked for the run and removed before committing)
 
 Every row in both missions splits cleanly in this round -- no fallback
 row currently occurs in either stored mission's real comms text.
+
+## Round 4 (same branch): third real-flight bug, tables overflowing, nav plan reshaped
+
+User, verbatim, appended to `docs/acceptance/2026-12-08-brief-comms-feedback.md`
+("Follow-up, 2026-12-08 late"), from a LAN screenshot of the "Springfield"
+Lebanon mission (Mi-24P), `understanding.json` at
+`fce7d9189fd43d94d589082fd5e61239ab1fbbd8dbdb60f7af4bd5d16af0ec15`:
+*"long names cause tables to overflow"*; the Rayak-Control comms line's
+extra "call sign Almakfir" segment broke the split entirely and landed
+the whole line (plus its own unstripped "(R-863 Channel 6)" wording) in
+the Name cell, widening the Comms table past the card; the Navigation
+plan's MGRS column did the same. Plus the nav plan's own reshaping
+(screenshot of WP/From/To/Crs/Dist/MGRS): "must include WP 0", drop the
+From and To columns since the WP column and one-row-per-waypoint already
+say that. (Mi-24 pylon numbering in the same follow-up belongs to
+`2026-12-08-brief-route-loadout-feedback.md`'s own open question, not
+this plan -- not touched here.)
+
+### Comms splitter: classify by content, not position
+
+- `schema/pilot_brief_page.py`: `_split_comms_line` no longer assumes
+  the frequency is segment index 1 -- it classifies every segment after
+  the name by content (`_COMMS_SEGMENT_SEP_RE`, now also splitting on an
+  en dash, not only a hyphen). A segment fully matching "<number> MHz"
+  is the frequency; a bare band word is dropped; everything else is a
+  "purpose candidate". One candidate is used verbatim as the purpose
+  (unchanged behaviour for every existing line, "for convoy support"
+  keeps its own "for"); more than one candidate picks the one starting
+  "for " as the purpose (`_COMMS_PURPOSE_FOR_RE` strips that prefix, so
+  "for Rayak control contact" becomes "Rayak control contact" -- the
+  "What for" column header already says "for") and folds every other
+  candidate into the name in parentheses, in order (the Rayak line's own
+  "call sign Almakfir"). No candidate at all, or no frequency found,
+  still returns `None` so the caller falls back, same as before.
+- `_MODEL_RADIO_CHANNEL_RE` widened to also match the model's "(R-863
+  Channel N)" wording (parens, the word "Channel"), not only the older
+  "R-863 radio, ch N" form -- this is what the task's item 2 ("fallback
+  ... strip the model's own radio/channel wording before appending the
+  code's channel") turned out to need: the Rayak line's own fallback
+  symptom (*"the fallback also states the radio channel twice"*) was a
+  stripping gap, not a second place code appends anything twice. Since
+  this strip runs both before `_split_comms_line` is tried and inside
+  `_comms_item_fallback`, the fix is shared by both paths with no new
+  call site.
+- Net effect: the real Rayak-Control line now splits cleanly into
+  `{"name": "Rayak-Control (call sign Almakfir)", "radio_channel":
+  "R-863 ch6", "purpose": "Rayak control contact", "frequency":
+  "124.500 MHz"}` -- the task's own exact worked example -- and never
+  reaches the fallback path at all for this mission's real text.
+
+### Tables never overflow the card
+
+- `static/index.html`: one CSS change, applied once (`table`/`th, td`
+  rules), covering every table on the page -- comms, friendly ground,
+  allied operations, nav plan, radio presets. `table-layout: fixed`
+  bounds every column to the table's own width; `overflow-wrap: anywhere`
+  / `word-break: break-word` on every `th`/`td` let long content wrap
+  inside that bound instead of forcing the table wider than the card.
+  The old blanket `white-space: nowrap` on every cell is gone -- that
+  was the actual cause (a cell that can never wrap has no way to shrink,
+  so with `table-layout: fixed` ignored it was an auto-layout table
+  whose minimum content width could exceed the card). `th.n`/`td.n`
+  (reusing the existing numeric-column convention, extended to also
+  cover `th`) stays `nowrap` and narrow (`width: 1%`) for genuinely
+  numeric/short columns that have a wide text column nearby to absorb
+  the rest of the row's width -- applied to the Nav plan's WP/Crs/Dist
+  and the Comms table's own Frequency column. **Deliberately not**
+  applied to the Radio presets tables' Ch/Freq columns: both of that
+  table's columns are narrow, so marking both `width: 1%` would starve
+  the whole table of the space `table-layout: fixed` needs to lay it out
+  (no wide text column there to take the slack) -- left at the
+  convention's default (even split, wraps if it ever needs to, which it
+  never will for a 3-digit channel number or a 6-digit frequency).
+- `waypointLabel()` (the `"WP<n> <place>"` builder) is now dead code --
+  its two call sites were both in the old `renderNavTable`, replaced
+  below -- and removed rather than left unused.
+
+### Navigation plan: one row per waypoint
+
+- `schema/briefing_facts.py`: `NavLeg` gained `from_mgrs` (same
+  `_mgrs_from_world_ref` lookup `to_mgrs` already makes, against the
+  leg's *origin* point instead of its destination) -- `to_mgrs` alone
+  only ever gave a waypoint's own position when it happened to be some
+  leg's destination, never its origin, so WP0 (which starts a leg but
+  ends none) had no own-position field to read at all.
+  `service/briefing_text.py`'s console route lines read `BriefingFacts.
+  nav_table` directly and untouched by this field -- confirmed by
+  reading that module, not assumed; it never reads `from_mgrs`/`to_mgrs`
+  at all, only `true_bearing_deg`/`distance_m`/the place-name fields.
+- `schema/pilot_brief_page.py`: `_nav_table` re-keys the leg list by
+  waypoint instead of by leg -- one row per waypoint, WP0 through the
+  route's own last waypoint, from `N` legs it builds `N + 1` rows. A
+  row's `place_name` is the leg's own `from_place_name` (its `to_
+  place_name` for the synthesized last row) -- never a `"WP<n>"` string
+  (`NavLeg`'s own docstring: that field is always a place to *append* to
+  the `WP<n>` label the page builds, never a replacement for it, so
+  reading it straight through carries the "never WP text" guarantee for
+  free rather than needing a new check). `true_bearing_deg`/`distance_m`
+  are that waypoint's own leg *to* the next, `None` on the last row
+  (synthesized, no such leg). `mgrs` is the waypoint's *own* position:
+  `from_mgrs` for every waypoint but the last, the final leg's `to_mgrs`
+  for the last (no leg starts there).
+- `static/index.html`: `renderNavTable` now takes that row list
+  directly -- columns `WP | Place | Crs °T | Dist km | MGRS`, dropping
+  `From`/`To` entirely (the task's own words: "since there's column WP,
+  we don't need WP<N> in the From column ... We don't need To column
+  either, since that is the next waypoint on next line"). `Place` is
+  `row.place_name || ""` -- blank, not "—", when there is none (a
+  waypoint with no place is a normal case, not a missing fact). Crs/Dist
+  check `typeof ... === "number"` before dividing `distance_m` by 1000,
+  rather than `fmt`'s own `null`-coerces-to-`0` JS footgun, so the last
+  row's blank columns render as "—", not "0.0".
+
+### Tests
+
+New, `test_schema_pilot_brief_page.py`:
+- `test_comms_splits_a_line_with_an_extra_segment_before_the_frequency`
+  -- the task's own exact Rayak-Control worked example.
+- `test_comms_fallback_strips_model_channel_wording_leaving_one_channel`
+  -- a line with the "(R-863 Channel N)" wording that still can't split
+  (a second frequency in the same segment), asserting the channel
+  appears exactly once in the fallback's own `name` text.
+- `test_nav_table_is_one_row_per_waypoint_wp0_through_the_last` --
+  replaces `test_nav_table_carries_mgrs_as_last_field` (shape change,
+  not an addition: the old per-leg shape no longer exists), covering
+  WP0's own row, the last row's blank Crs/Dist, each row's own `mgrs`,
+  and a loop asserting no row's `place_name` ever contains the text
+  "WP".
+
+Updated, `test_schema_briefing_facts.py`:
+- `test_nav_leg_carries_destination_mgrs` -- added a `from_mgrs`
+  assertion alongside the existing `to_mgrs` one (same fixture, same
+  fake client, no new fixture needed).
+
+Unmodified, confirmed still passing and still exercising what they were
+written for (checked by tracing the new algorithm through each by hand
+before running, not only after): `test_comms_line_builder_rebuilds_
+name_radio_channel_purpose_frequency`, `test_comms_line_builder_lists_
+several_channels_for_one_frequency`, `test_comms_line_builder_drops_
+radio_segment_with_no_preset_match`, `test_comms_line_builder_falls_
+back_when_not_cleanly_splittable`, `test_comms_strips_models_own_
+radio_channel_wording_before_splitting`, `test_comms_keeps_models_
+wording_when_no_channel_resolves`, `test_comms_channel_resolved_from_
+ownship_radio_presets`, `test_comms_data_shape_matches_the_table_
+columns`, `test_nav_table_true_bearings`, `test_nav_table_legs_carry_
+place_names_from_already_enriched_route`, `test_nav_table_and_friendly_
+ground_mgrs_make_no_extra_describe_position_call`. Per the Implementer
+role's test-impact check: grepped the test suite for every symbol this
+round touches (`_split_comms_line`, `_nav_table`, `NavLeg`,
+`from_mgrs`/`to_mgrs`) before starting; no test named by the task turned
+out to be missing, and no file outside the two above references any of
+these symbols.
+
+### Checks (mission-interpreter, from the worktree root; `.venv`
+symlinked to the main checkout's for the run, removed before committing)
+
+- `ruff format --check src tests`: pass (1 file needed reformatting
+  during dev -- a line-wrapped regex concatenation -- clean at the end).
+- `ruff check src tests`: pass.
+- `mypy src` (strict): pass, 48 source files, clean. One real finding
+  fixed along the way: `purpose_text: str | None` couldn't be narrowed
+  to `str` across the if/else that picks it, reporting a `union-attr`
+  on the later `.strip()` -- restructured so both branches assign a
+  plain `str` (an inner `chosen: str | None` carries the "nothing
+  started with for" case instead), rather than silencing the error.
+- `pytest tests -q`: 376 passed, 5 skipped (22 new/updated tests over
+  the previous round's 354; all confirmed passing **by name** in
+  unfiltered `-v` output, not via a `-k` filter).
+- `.claude/scripts/fast-tests.sh mission-interpreter`: 231 passed, 3
+  skipped.
+- `node --check` on the extracted inline `<script>`: clean.
+
+### Replayed against the real "Springfield" mission (read-only,
+`python3 -I`, `build_pilot_brief_json` run directly against the stored
+`understanding.json` at `fce7d9189fd43d94d589082fd5e61239ab1fbbd8dbdb60f7af4bd5d16af0ec15`
+("SEE YOU, BEIRUT", Lebanon), no server, no re-run)
+
+Comms:
+
+```
+Hajar-Ground - R-863 ch9 - for ground contact (122.350 MHz)
+Hajar-Control - R-863 ch8 - for control contact (122.400 MHz)
+Beirut Control - R-863 ch7 - for Beirut control contact (118.900 MHz)
+Rayak-Control (call sign Almakfir) - R-863 ch6 - Rayak control contact (124.500 MHz)
+Rayak-Ground - R-863 ch5 - for Rayak ground contact (124.550 MHz)
+```
+
+Every line in this mission's real comms text -- including the exact
+line the bug report quoted -- now splits cleanly; none reaches the
+fallback path. The Rayak-Control row matches the task's own worked
+example exactly.
+
+Navigation plan (`index | place_name | true_bearing_deg | distance_m | mgrs`):
+
+```
+0 | Wujah Al Hajar Air Base |  186.3° | 34018.1 m | None
+1 | None                    |  232.8° | 15076.3 m | None
+2 | None                    |   97.9° | 43740.1 m | None
+3 | Rayak Air Base          |  None   | None      | 36S YC 76959 49750
+```
+
+Four rows from three legs, WP0 through WP3, last row's bearing/distance
+blank as designed. `mgrs` is `None` for WP0-2: this stored reading
+predates `from_mgrs` (it was produced before this round's schema
+change, so those legs' JSON has no `from_mgrs` key at all) -- the same
+"world-model build in use doesn't carry the field" degrade `to_mgrs`
+already has, not a defect in this change. WP3's `mgrs` comes through
+because it reads the *old* `to_mgrs` field, which this stored reading
+does carry. A mission read freshly with this round's code would carry
+`from_mgrs` on every leg and show all four rows populated.
+
+### Notable Discoveries
+
+1. **"Four-segment lines unchanged" and the Rayak line's stripped "for"
+   turned out not to conflict, but only because of how the ambiguity
+   is resolved.** The acceptance doc's two worked examples disagree on
+   the surface ("for convoy support" keeps "for", "for Rayak control
+   contact" loses it) unless the rule is read as: a sole purpose
+   candidate is used verbatim (so a line with nothing else competing
+   for the slot keeps whatever it says, "for" included), and the "for "
+   marker is only a disambiguator -- consulted, and then stripped,
+   only when there's more than one candidate to choose from. Implemented
+   that reading and traced every existing test by hand against it before
+   running anything, since getting this backwards would have silently
+   changed the output of every single-segment-purpose line already in
+   production. Flagging the interpretation rather than letting it pass
+   as obvious.
+2. **The stored "Springfield" reading has no `from_mgrs` key on any nav
+   leg**, confirmed by `python3 -I` inspection of the raw JSON before
+   writing the replay section above -- expected, since it predates this
+   round's schema addition, but worth stating plainly rather than
+   leaving a reader of the replay output to wonder why three of four
+   rows show `mgrs: None` when the mission obviously has terrain data
+   for them.

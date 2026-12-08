@@ -1151,12 +1151,17 @@ def test_friendly_ground_relevant_near_route_not_relevant_far() -> None:
 
 def test_nav_leg_carries_destination_mgrs() -> None:
     """Plan Stage 6: `NavLeg.to_mgrs` is the leg's destination waypoint's
-    own MGRS, from `describe_position`."""
+    own MGRS, from `describe_position`. 2026-12-08 late follow-up:
+    `from_mgrs` is the same lookup against the leg's own *origin*
+    waypoint -- the page's per-waypoint nav rows
+    (`schema.pilot_brief_page._nav_table`) need each waypoint's own
+    position, not only where each leg ends."""
     facts = _build_facts(
         _rescue_angels_mission(), client=_FakeWorldModelClientWithMgrs()
     )
 
     assert facts.nav_table[0].to_mgrs == "MGRS(136185.90912865,64335.566100338)"
+    assert facts.nav_table[0].from_mgrs == "MGRS(103128.5859375,82819.5390625)"
 
 
 class _CountingWorldModelClient(_FakeWorldModelClientWithMgrs):
