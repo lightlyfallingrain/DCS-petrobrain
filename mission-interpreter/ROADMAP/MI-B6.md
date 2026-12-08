@@ -1,10 +1,10 @@
 # MI-B6 — `GET /brief/<key>/images/<n>.png` reads a zip member with no size cap and an incomplete exception catch
 
-- [ ] **MI-B6 — `service/server.py`'s `_handle_get_brief_image` calls `archive.read(member)` on a
+- [x] **MI-B6 — `service/server.py`'s `_handle_get_brief_image` calls `archive.read(member)` on a
   zip-member filename resolved from untrusted `.miz` content (`mission.pictureFileName<R|B|N>` ->
   `l10n/DEFAULT/mapResource`, read once at `PUT` time and stored in `images.json`), with no check
   of `ZipInfo.file_size` before decompressing, and a narrower exception catch than the entry
-  deserves.** #status/open Filed 2026-12-08 from the mi-brief-prose security deep analysis
+  deserves.** #status/done #needs-flight Filed 2026-12-08 from the mi-brief-prose security deep analysis
   (`plans/mi-brief-prose/security.md`), batch Stages 0-6 plus the comms fix.
 
   **Same gap as [[MI-B5]], a new site.** MI-B5 covers `archive.read(member)` for the `mission`/
@@ -54,4 +54,6 @@
   NotImplementedError, RuntimeError, zlib.error)", but it covers the same set: a missing member, an
   oversized member, and every decompression-time failure are all folded into `MizParseError` by
   the shared helper now, so the call site needs only one additional type, not five.
-  `plans/miz-read-guards/implementation.md` has the detail. Status stays open until merge.
+  `plans/miz-read-guards/implementation.md` has the detail. Merged to `main` 2026-12-08, DoD PASSED
+  (`plans/miz-read-guards/dod-check.md`). **`#needs-flight` kept**: see [[MI-B5]]'s own note -- one
+  normal mission start that loads a brief-page image clears both tags.
