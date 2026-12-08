@@ -146,3 +146,7 @@ before rechecking:
   dependent, so one value would be incorrect later."*
 - On when "the climb ends": *""climb ends" could be something like VSI <= +3 m/s (or some ohter value) when not
   in hover."*
+
+**After amendment 12's finding (the right pedal ran out at 100 km/h, not the rotor line), the user, verbatim:**
+*"The root cause seems to be max climb at 100 km/h. Solution: speed 130-140 km/h. Then maybe neither protection
+law is needed."*
