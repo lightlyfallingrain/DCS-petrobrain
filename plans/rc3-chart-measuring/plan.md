@@ -39,6 +39,34 @@ RC-1 and RC-2. The user's decisions below are the behaviour spec.
 - **C4 — Body semi-transparent,** so the chart shows through, as with a clear plastic plotter.
   It is drawn above the marker strokes.
 
+## User answers to the first cuts, and handling (2026-12-08) — supersede C1 and "Interaction" below
+
+> *"1 - fixed size on screen. Scale changes when zooming.*
+> *2 - let's start with that*
+> *3 - yes*
+> *4 - yes*
+>
+> *Moving it about: grab and drag any location of the ruler to move it, no rotation.*
+> *Rotating it: mouse wheel rotates 1 degree per wheel event. With acceleration so that it can be
+> rotated fast. A flip, will give it momentum to continue rotation. On touch, two finger twist
+> rotates.*
+>
+> *(We never rotate the map!)"*
+
+- **U8 — Fixed size on screen; the km scale changes with zoom.** This replaces C1. The engraving
+  is recomputed for the current zoom: ticks at a sensible 1-2-5 step in km, with labels to match.
+  It is read exactly as before, against the printed scale.
+- **U9 — Drag anywhere on the ruler moves it. Dragging never rotates it.** The end-handle rotation
+  in "Interaction" below is dropped.
+- **U10 — The mouse wheel over the ruler rotates it, 1° per wheel event.** Rotation accelerates
+  as wheel events come faster, and a fast flick carries on with momentum that decays. The wheel
+  away from the ruler still zooms the chart.
+- **U11 — On touch, a two-finger twist rotates the ruler.**
+- **U12 — The map itself is never rotated.** OpenSeadragon's own rotation stays off.
+- Open items, asked 2026-12-08: what the ruler is anchored to when the map pans or zooms; the
+  pivot of rotation; and its on-screen length, given that C2's "100 km" no longer applies once
+  the size is fixed on screen.
+
 ## Scale — the one number that matters
 
 `CHART_M_PER_PX = 32` for the 32m tier: measured 32.000 ± 0.3% on average, from the research
