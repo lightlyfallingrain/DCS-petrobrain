@@ -131,6 +131,21 @@ function renderList(items, emptyText) {
   return node;
 }
 
+function renderComms(items, emptyText) {
+  // Each item is {text, radio_channels}: radio_channels is always
+  // resolved by code from the mission file, never the model's own
+  // prose claim about which channel it is ("file over prose").
+  if (!items || !items.length) { return emptyNote(emptyText); }
+  var node = el("div", { class: "mono" });
+  items.forEach(function (item) {
+    var text = item.text;
+    var channels = item.radio_channels || [];
+    if (channels.length) { text += "  [" + channels.join(", ") + "]"; }
+    node.appendChild(el("div", { text: text }));
+  });
+  return node;
+}
+
 function renderAlliedFlights(flights, ground) {
   var wrap = el("div", { style: "display:grid;gap:10px" });
   if (flights && flights.length) {
@@ -274,7 +289,7 @@ function render(page) {
   left.appendChild(alliedCard);
 
   var commsNavCard = el("div", { class: "card" });
-  commsNavCard.appendChild(section("Comms", renderList(page.comms, "no comms plan in the text")));
+  commsNavCard.appendChild(section("Comms", renderComms(page.comms, "no comms plan in the text")));
   commsNavCard.appendChild(section("Navigation plan", renderNavTable(page.nav_table)));
   left.appendChild(commsNavCard);
 

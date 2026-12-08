@@ -146,6 +146,8 @@ def test_loadout_uses_short_weapon_names() -> None:
 
 
 def test_comms_and_ndbs_come_from_narrative() -> None:
+    """With no `radio_presets` on `briefing_facts`, `comms` items carry
+    no resolved channel -- nothing to resolve against."""
     understanding = {
         "briefing_facts": _tagged({"side": "red"}),
         "narrative": _tagged(
@@ -162,8 +164,79 @@ def test_comms_and_ndbs_come_from_narrative() -> None:
 
     page = build_pilot_brief_json(understanding)
 
-    assert page["comms"] == ["Volga, 119.700 MHz, zone control"]
+    assert page["comms"] == [
+        {"text": "Volga, 119.700 MHz, zone control", "radio_channels": []}
+    ]
     assert page["ndbs"] == ["Al Hanadi, 414 kHz"]
+
+
+def test_comms_channel_resolved_from_ownship_radio_presets() -> None:
+    """Required fix, `plans/mi-brief-prose/plan.md`'s review-stages4-6.md:
+    the channel shown comes from `BriefingFacts.radio_presets` (file),
+    never the model's own prose claim about which channel it is. The
+    real CSAR mission's own R-863 holds 119.7 MHz on both file channel 1
+    (cockpit ch0) and file channel 10 (cockpit ch9) -- nothing in the
+    file disambiguates which the author meant, so both are shown rather
+    than guessing (`miz.radio_presets.channels_for_frequency`'s own
+    docstring)."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {"1": {"channels": {1: 119.7, 10: 119.7, 11: 118.5}}},
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                # The author's own text, mirroring the real mission, says
+                # "CHANNEL 9" -- deliberately a *different* claim than
+                # what this test checks for, so the assertion below
+                # proves the channel came from the file, not this text.
+                "comms": ["Volga, 119.700 MHz, zone control, CHANNEL 9"],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"] == [
+        {
+            "text": "Volga, 119.700 MHz, zone control, CHANNEL 9",
+            "radio_channels": ["R-863 ch0", "R-863 ch9"],
+        }
+    ]
+
+
+def test_comms_channel_not_resolved_when_frequency_matches_no_preset() -> None:
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {"1": {"channels": {1: 30.0}}},
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": ["Volga, 119.700 MHz, zone control"],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"] == [
+        {"text": "Volga, 119.700 MHz, zone control", "radio_channels": []}
+    ]
 
 
 def test_nav_table_carries_mgrs_as_last_field() -> None:

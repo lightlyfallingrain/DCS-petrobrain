@@ -324,3 +324,122 @@ http://$MISSION_INTERPRETER_IP:7802/
   `DEFAULT_OP_CLASS`, silently dropping "self-propelled AAA" from the real mission's own threat
   line) — a pre-existing Stage 2 gap (that table's own documented risk class), not introduced here;
   worth a follow-up entry if the threat line's accuracy on this exact mission matters later.
+  **Correction (this pass, see below): the real result is `profile_for("ZSU-57-2") ==
+  OP_ARMORED`, not `OP_SPAAG` — the table's gap is real but silently produces armor, not nothing;
+  `review-stages4-6.md` traced this against `body-layer/src/perception/object_model.py` directly.**
+
+## Required fix (post-merge, `review-stages4-6.md`): comms/NDBs verbatim numbers + file-wins channels
+
+Upgraded from that review's one Optional Refinement to a required fix (main-loop decision, citing
+the user's "file over prose. Files are what DCS reads for layout and everything else." and
+alignment E5 "every number is read from the file by code or copied verbatim from the author's
+text, never produced by the model").
+
+### Files Changed
+
+- `mission-interpreter/src/synth/synthesize.py` — after parsing, every `comms`/`ndbs` line is
+  checked against the exact user-message text (`build_messages(...)`'s own `messages[1]["content"]`
+  — literally "the source briefing text the model was given," not a second reconstruction of it):
+  every number in the line (`_NUMBER_RE`, integer or decimal) must appear, by float value, in that
+  text's own numbers (`_numbers_in`). A line with no numbers always passes (nothing to verify). A
+  line failing the check is dropped with `logger.warning` naming the item — never "corrected" to a
+  guessed value. Normalises only by float equality (`"119.7"` == `"119.700"`), never a unit
+  conversion, per the task's own instruction.
+- `mission-interpreter/src/miz/radio_presets.py` (new) — the cockpit radio-numbering table
+  (`COCKPIT_RADIOS`/`ZERO_BASED_RADIOS`, moved verbatim with their dated provenance comments) plus
+  `cockpit_radio_name`/`shifted_channel` (the two small lookups) and `channels_for_frequency`
+  (every `(radio name, cockpit channel)` pair in `BriefingFacts.radio_presets` matching a given
+  frequency). Lives in `miz`, not `service` or `schema`, specifically so both
+  `service.briefing_text` and `schema.pilot_brief_page` can import the one table without crossing
+  this project's layering direction (`schema` must not import `service`).
+- `mission-interpreter/src/service/briefing_text.py` — `_COCKPIT_RADIOS`/`_ZERO_BASED_RADIOS`/
+  `_shifted` removed; `_radio_preset_lines` now calls `miz.radio_presets.cockpit_radio_name`/
+  `shifted_channel`. No behaviour change (confirmed by the existing
+  `test_r863_and_r828_presets_use_cockpit_numbering_from_zero` passing unmodified).
+- `mission-interpreter/src/schema/pilot_brief_page.py` — `comms` changed from `list[str]` to
+  `list[{"text": str, "radio_channels": list[str]}]`: `_comms` extracts every decimal-shaped token
+  from each (already verbatim-checked) line via `_FREQUENCY_RE` (`\d+\.\d+` — decimal-only, so a
+  bare "channel 9" in the prose is never mistaken for a frequency), resolves it against
+  `facts["radio_presets"]`/`facts["ownship_unit_type"]` via `channels_for_frequency`, and attaches
+  every matching `"<radio name> ch<n>"` label. The channel shown is always code's; any channel
+  number in the model's own prose is never read for this purpose. `ndbs` is unchanged (`list[str]`
+  — NDB kHz values aren't radio presets, nothing to resolve).
+- `mission-interpreter/static/index.html` — new `renderComms` (Comms section only; `ndbs` still
+  uses the existing `renderList`) renders `item.text` plus `[radio, ch]` labels when
+  `radio_channels` is non-empty. `node --check` on the extracted inline script: clean.
+
+### Deviation: comms item structure
+
+The task's own hint ("comms item = who + frequency string, channel resolved by code at page
+build") was taken at the **page-JSON boundary only** — `BriefingNarrative.comms` on the stored
+`MissionUnderstanding` stays `tuple[str, ...]` (the model's own prose line, now verbatim-checked),
+and `schema.pilot_brief_page`'s page dict is the one place a comms line becomes a `{text,
+radio_channels}` object. Reasoning: frequency extraction is regex-over-prose either way (the model
+cannot reliably split "who" from "frequency" across every real author's phrasing, and the plan's
+own worked examples are free sentences, not a fixed template), so structuring `BriefingNarrative`
+itself would not remove that regex step, only move it earlier and add a schema-version concern to
+a stored, synced-reading JSON shape for no benefit. The review's own suggested mechanism ("extract
+numeric/frequency-shaped tokens from each line") is exactly what both the verbatim check and the
+channel resolution do.
+
+### Deviation: show both matching channels, not one
+
+The real CSAR mission's own R-863 holds 119.7 MHz on both file channel 1 (cockpit ch0) and file
+channel 10 (cockpit ch9) — nothing in the mission file itself says which one the author's "CHANNEL
+9" prose meant; channel 1 could just as easily be an incidental default every mission's radio
+starts on. Picking one would be a guess this code has no evidence for ("sane values, always" —
+root `CLAUDE.md`), so `channels_for_frequency` returns every match and the page shows both
+(`"R-863 ch0", "R-863 ch9"`) rather than silently preferring the one that happens to agree with the
+worked example. Flagging this in case the user wants a tie-break rule added later (e.g. "prefer the
+higher channel number") once more real missions are seen — no evidence yet that one exists.
+
+### Tests Added
+
+- `mission-interpreter/tests/test_synth_synthesize.py` — `_COMMS_BRIEFING` (a new fixture carrying
+  the real CSAR mission's own worked numbers, distinct from `_BOTH_SIDES_BRIEFING` since other
+  tests check that fixture's exact text for presence/absence). `test_comms_and_ndbs_populate_when_
+  the_model_provides_them` (existing test, **retargeted** to `_COMMS_BRIEFING` — its previous
+  fixture never contained "119.700"/"414" at all, so it was passing only because no verification
+  existed yet; this is the plan-mandated behaviour change itself, not a silent rewrite).
+  `test_comms_line_with_invented_number_is_dropped` / `test_ndbs_line_with_invented_number_is_
+  dropped` — a frequency/kHz value absent from the source text is dropped. `test_comms_line_with_
+  no_number_always_survives` — a line with nothing to verify is never dropped. `test_only_the_
+  invented_comms_line_is_dropped_others_survive` — one bad line among several does not take the
+  rest down with it.
+- `mission-interpreter/tests/test_miz_radio_presets.py` (new) — `cockpit_radio_name`/
+  `shifted_channel`/`channels_for_frequency` tested directly once, including the real CSAR
+  double-match case and the "no presets"/"no match" degrade paths.
+- `mission-interpreter/tests/test_schema_pilot_brief_page.py` — `test_comms_and_ndbs_come_from_
+  narrative` (existing, **updated** to the new `{text, radio_channels}` shape — the plan-mandated
+  structural change). `test_comms_channel_resolved_from_ownship_radio_presets` — the worked CSAR
+  example end to end, including a comms line whose own prose deliberately claims a *different*
+  channel ("CHANNEL 9" as plain text, verified as the channel label too) than only one of the two
+  real matches, proving the resolved channels come from the file regardless.
+  `test_comms_channel_not_resolved_when_frequency_matches_no_preset` — no match degrades to `[]`,
+  not a guess.
+
+### Checks (this pass, from the worktree root, `.venv` symlinked and removed before finishing)
+
+- `cd mission-interpreter && .venv/bin/ruff format src tests` — 2 files reformatted (the new
+  `_comms` line-continuation and one test dict literal), 74 unchanged; `.venv/bin/ruff check src
+  tests` — clean.
+- `.venv/bin/mypy src` — clean, 48 source files (47 + the new `miz/radio_presets.py`).
+- `.claude/scripts/fast-tests.sh mission-interpreter` — 299 passed, 5 skipped (unchanged skip
+  count — the real-sample-mission guards).
+- Full suite, `.venv/bin/python3 -m pytest tests -q` — 310 passed, 5 skipped (11 new tests over the
+  prior pass's 299; confirmed by name in unfiltered output, not `-k`).
+- `node --check` on the extracted inline `<script>` from `mission-interpreter/static/index.html` —
+  clean, both before and after the `renderComms` addition.
+- `body-layer/` — not touched this pass; no re-run needed.
+
+### Notable Discoveries
+
+- `messages[1]["content"]` (the exact text `build_messages` sends to Ollama) is a strictly better
+  "source text" to verify against than a second reconstruction of the briefing/task prose would
+  be: it is *provably* what the model was given, including the established-facts preamble
+  (theatre/ownship/route-count lines), which costs nothing extra since those lines' own numbers are
+  unlikely to appear verbatim inside a `comms`/`ndbs` line anyway.
+- The frequency-vs-channel-number ambiguity (previous entry: `profile_for("ZSU-57-2")`) pattern
+  repeats here in a different shape — a value that is structurally present in the file does not
+  mean the file is unambiguous about *which* instance of it the author meant. Worth keeping in
+  mind for any future "resolve from file" mechanism: showing all matches beats guessing one.

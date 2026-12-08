@@ -23,12 +23,23 @@ directly rather than re-deciding."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from filter.type_prior import CoalitionTypePrior
+from miz.radio_presets import channels_for_frequency
 from miz.weapon_short_names import short_weapon_name
 from schema.threat_line import build_threat_line
+
+#: Decimal-only -- a radio frequency is always written with a decimal
+#: point in this project's data (`"119.700"`), while a bare channel
+#: number the model's prose may also mention (`"channel 9"`) is not, so
+#: this intentionally never matches a channel number as if it were a
+#: frequency (required fix, `plans/mi-brief-prose/plan.md`'s
+#: review-stages4-6.md: "channel numbers on the page come from code, not
+#: the model").
+_FREQUENCY_RE = re.compile(r"\d+\.\d+")
 
 
 def build_pilot_brief_json(understanding: Mapping[str, Any]) -> dict[str, Any]:
@@ -48,7 +59,11 @@ def build_pilot_brief_json(understanding: Mapping[str, Any]) -> dict[str, Any]:
         "threat": threat,
         "allied_flights": _allied_flights(facts.get("friendly_flights")),
         "friendly_ground": _friendly_ground(facts.get("friendly_ground")),
-        "comms": _string_list(narrative.get("comms") if narrative else None),
+        "comms": _comms(
+            narrative.get("comms") if narrative else None,
+            facts.get("radio_presets"),
+            facts.get("ownship_unit_type"),
+        ),
         "nav_table": _nav_table(facts.get("nav_table")),
         "ndbs": _string_list(narrative.get("ndbs") if narrative else None),
         "weather": facts.get("weather"),
@@ -77,6 +92,32 @@ def _string_list(raw: Any) -> list[str]:
     if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
         return []
     return [item for item in raw if isinstance(item, str)]
+
+
+def _comms(
+    raw: Any, radio_presets: Any, ownship_unit_type: Any
+) -> list[dict[str, Any]]:
+    """One item per `narrative.comms` line (already verbatim-number
+    checked by `synth.synthesize` -- see that module's docstring), plus
+    `radio_channels`: the cockpit radio name(s)/channel(s) the mission
+    file itself gives for any frequency named in the line. The channel
+    number is always code's, never the model's own prose claim about it
+    ("file over prose" -- explore notes, 2026-12-07; required fix,
+    `plans/mi-brief-prose/plan.md`'s review-stages4-6.md)."""
+    presets = radio_presets if isinstance(radio_presets, Mapping) else None
+    unit_type = ownship_unit_type if isinstance(ownship_unit_type, str) else None
+    items: list[dict[str, Any]] = []
+    for line in _string_list(raw):
+        channels: list[str] = []
+        for token in _FREQUENCY_RE.findall(line):
+            for name, channel in channels_for_frequency(
+                presets, unit_type, float(token)
+            ):
+                label = f"{name} ch{channel}"
+                if label not in channels:
+                    channels.append(label)
+        items.append({"text": line, "radio_channels": channels})
+    return items
 
 
 def _type_priors(raw: Any) -> tuple[CoalitionTypePrior, ...]:
