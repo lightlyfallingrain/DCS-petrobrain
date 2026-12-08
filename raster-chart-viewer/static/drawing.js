@@ -87,9 +87,6 @@
     return true;
   }
 
-  // Removes the last stroke (committed or still in progress -- the caller is responsible for
-  // dropping its own reference to an in-progress stroke afterwards). Returns the removed stroke,
-  // or null if there was none.
   // Remove one specific stroke (by identity) from the store -- used to drop a stroke that turned
   // out to be the first finger of a two-finger pan/zoom gesture, not a drawing. Returns true when
   // the stroke was found and removed.
@@ -102,6 +99,9 @@
     return true;
   }
 
+  // Removes the last stroke (committed or still in progress -- the caller is responsible for
+  // dropping its own reference to an in-progress stroke afterwards). Returns the removed stroke,
+  // or null if there was none.
   function undoStroke(store) {
     if (store.strokes.length === 0) {
       return null;
@@ -229,7 +229,11 @@
       // it. Touch has it on by default, so a fast or long stroke on a tablet flung the map (user,
       // 2026-12-08: "drawing a long line *also pans the map* -> drawing must not pan map").
       // Pen gets the same treatment as mouse and touch, since a stylus draws too.
-      var DRAW_MODE_OFF = ["clickToZoom", "flickEnabled"];
+      //
+      // Double-tap zoom as well: touch has it on by default, and it runs on its own
+      // canvas-double-click event, so two quick marks on a tablet would also zoom the view.
+      // Pinch still zooms in draw mode.
+      var DRAW_MODE_OFF = ["clickToZoom", "dblClickToZoom", "flickEnabled"];
       var gestureSettingsSets = [
         viewer.gestureSettingsMouse,
         viewer.gestureSettingsTouch,
