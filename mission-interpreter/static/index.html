@@ -42,7 +42,14 @@
   th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
   th { font-family: var(--sans); font-weight: 600; font-size: 11.5px; color: var(--muted); text-transform: uppercase; }
   td.n { text-align: right; }
+  td.c, th.c { text-align: center; }
+  table.narrow th.col-narrow, table.narrow td.col-narrow { width: 1%; white-space: nowrap; }
   .note { color: var(--muted); font-size: 13px; }
+  h3.subhead {
+    font-size: 11px; letter-spacing: .05em; text-transform: uppercase;
+    margin: 4px 0 0; color: var(--muted); font-weight: 600;
+  }
+  .radio-presets { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   .imgs { position: sticky; top: 16px; }
   figure { margin: 0 0 14px; display: grid; gap: 4px; }
   figure img { width: 100%; height: auto; border-radius: 4px; border: 1px solid var(--rule); display: block; }
@@ -101,6 +108,9 @@ function renderFlight(flight) {
   var start = [flight.start_date, flight.start_time].filter(Boolean).join(" ");
   if (start) { lines.push("Start: " + start); }
   if (flight.task) { lines.push("Task: " + flight.task); }
+  // The comms text's own "own flight" line, only when it says more than
+  // that (`schema.pilot_brief_page._split_comms`).
+  if (flight.note) { lines.push(flight.note); }
   var node = el("div", { class: "mono" });
   lines.forEach(function (line) { node.appendChild(el("div", { text: line })); });
   if (!lines.length) { return emptyNote("no flight data"); }
@@ -146,21 +156,25 @@ function renderComms(items, emptyText) {
   return node;
 }
 
-function renderAlliedFlights(flights, ground) {
+function renderAlliedOperations(operations, ground) {
+  var flights = (operations || {}).flights || [];
+  var notes = (operations || {}).notes || [];
   var wrap = el("div", { style: "display:grid;gap:10px" });
-  if (flights && flights.length) {
-    var table = el("table");
+  if (flights.length) {
+    var table = el("table", { class: "narrow" });
     table.appendChild(el("tr", {}, [
-      el("th", { text: "Callsign" }), el("th", { text: "Type" }),
-      el("th", { text: "Count" }), el("th", { text: "Mission" }),
+      el("th", { class: "col-narrow", text: "Callsign" }),
+      el("th", { class: "col-narrow", text: "Type" }),
+      el("th", { class: "col-narrow c", text: "Count" }),
+      el("th", { text: "Mission" }),
     ]));
     flights.forEach(function (f) {
       var missionText = f.mission_label || "";
       if (f.target_place_name) { missionText += " — target: " + f.target_place_name; }
       table.appendChild(el("tr", {}, [
-        el("td", { text: f.callsign || "—" }),
-        el("td", { text: f.type || "—" }),
-        el("td", { class: "n", text: f.count != null ? String(f.count) : "—" }),
+        el("td", { class: "col-narrow", text: f.callsign || "—" }),
+        el("td", { class: "col-narrow", text: f.type || "—" }),
+        el("td", { class: "col-narrow c", text: f.count != null ? String(f.count) : "—" }),
         el("td", { text: missionText || "—" }),
       ]));
     });
@@ -168,16 +182,25 @@ function renderAlliedFlights(flights, ground) {
   } else {
     wrap.appendChild(emptyNote("no relevant allied flights"));
   }
-  (ground || []).forEach(function (g) {
-    var wp = g.nearest_waypoint_index != null ? "WP" + g.nearest_waypoint_index : "route";
-    var mgrs = g.mgrs || "position unknown";
-    wrap.appendChild(el("div", { class: "note" },
-      [document.createTextNode(
-        "Friendly ground: " + (g.unit_type || "unit") + " group \"" + (g.name || "?") +
-        "\" beside " + wp + ", " + mgrs
-      )]
-    ));
+  // Text-named contacts the comms text mentions that matched no table
+  // row (airborne command, infantry/locality/outpost contacts, and the
+  // like) -- amendment, 2026-12-08: "lines without [a frequency] move
+  // to Allied operations as lines under the table."
+  notes.forEach(function (note) {
+    wrap.appendChild(el("p", { class: "note line", text: note }));
   });
+  if (ground && ground.length) {
+    wrap.appendChild(el("h3", { class: "subhead", text: "Friendly ground:" }));
+    var groundList = el("div", { class: "mono" });
+    ground.forEach(function (g) {
+      var wp = g.nearest_waypoint_index != null ? "WP" + g.nearest_waypoint_index : "route";
+      var mgrs = g.mgrs || "position unknown";
+      groundList.appendChild(el("div", { text:
+        (g.unit_type || "unit") + " group beside " + wp + ", " + mgrs
+      }));
+    });
+    wrap.appendChild(groundList);
+  }
   return wrap;
 }
 
@@ -230,18 +253,41 @@ function renderDeparture(departure) {
   return node;
 }
 
-function renderRadioPresets(presets) {
-  if (!presets || !Object.keys(presets).length) { return emptyNote("no radio presets"); }
-  var node = el("div", { class: "mono" });
-  Object.keys(presets).sort().forEach(function (radioId) {
-    var channels = (presets[radioId] || {}).channels || {};
-    var chKeys = Object.keys(channels).sort(function (a, b) { return Number(a) - Number(b); });
-    if (!chKeys.length) { return; }
-    var parts = chKeys.map(function (ch) { return "ch" + ch + " " + fmt(channels[ch], 3); });
-    node.appendChild(el("div", { text: "Radio " + radioId + ": " + parts.join(" · ") }));
+function renderRadioTable(name, entries) {
+  var card = el("div", { style: "display:grid;gap:4px;min-width:0" });
+  card.appendChild(el("h3", { class: "subhead", text: name }));
+  if (!entries || !entries.length) {
+    card.appendChild(emptyNote("no " + name + " presets"));
+    return card;
+  }
+  var sorted = entries.slice().sort(function (a, b) { return Number(a.channel) - Number(b.channel); });
+  var table = el("table");
+  table.appendChild(el("tr", {}, [
+    el("th", { text: "Ch" }), el("th", { text: "Freq MHz" }),
+  ]));
+  sorted.forEach(function (e) {
+    table.appendChild(el("tr", {}, [
+      el("td", { text: String(e.channel) }),
+      el("td", { text: fmt(e.frequency_mhz, 3) }),
+    ]));
   });
-  if (!node.children.length) { return emptyNote("no radio presets"); }
-  return node;
+  card.appendChild(table);
+  return card;
+}
+
+function renderRadioPresets(presets) {
+  // Two tables side by side, R-863 left, R-828 right, channel then
+  // frequency, channels numbered from 0 -- 2026-12-08 brief-page
+  // feedback, item 9. `presets` is already keyed by cockpit radio name
+  // and shifted to cockpit channel numbering
+  // (`schema.pilot_brief_page._radio_presets_cockpit`).
+  if (!presets || (!presets["R-863"] && !presets["R-828"])) {
+    return emptyNote("no radio presets");
+  }
+  var wrap = el("div", { class: "radio-presets" });
+  wrap.appendChild(renderRadioTable("R-863", presets["R-863"]));
+  wrap.appendChild(renderRadioTable("R-828", presets["R-828"]));
+  return wrap;
 }
 
 function renderImages(page) {
@@ -264,8 +310,9 @@ function renderImages(page) {
 }
 
 function render(page) {
-  document.getElementById("mission-key").textContent =
-    "Mission " + (page.key ? page.key.slice(0, 12) + "..." : "unknown");
+  // The mission's own name (`sortie`, falling back to the theatre),
+  // never the storage key hash -- 2026-12-08 brief-page feedback, item 1.
+  document.getElementById("mission-key").textContent = page.mission_name || "Mission";
 
   var left = document.getElementById("brief-left");
   left.innerHTML = "";
@@ -284,18 +331,23 @@ function render(page) {
 
   var alliedCard = el("div", { class: "card" });
   alliedCard.appendChild(section(
-    "Allied flights", renderAlliedFlights(page.allied_flights, page.friendly_ground)
+    "Allied operations", renderAlliedOperations(page.allied_operations, page.friendly_ground)
   ));
   left.appendChild(alliedCard);
 
-  var commsNavCard = el("div", { class: "card" });
-  commsNavCard.appendChild(section("Comms", renderComms(page.comms, "no comms plan in the text")));
-  commsNavCard.appendChild(section("Navigation plan", renderNavTable(page.nav_table)));
-  left.appendChild(commsNavCard);
+  // Comms and Navigation plan: separate frames (2026-12-08 brief-page
+  // feedback, item 6).
+  var commsCard = el("div", { class: "card" });
+  commsCard.appendChild(section("Comms", renderComms(page.comms, "no comms plan in the text")));
+  left.appendChild(commsCard);
 
-  var ndbsCard = el("div", { class: "card" });
-  ndbsCard.appendChild(section("NDBs", renderList(page.ndbs, "no NDBs named in the text")));
-  left.appendChild(ndbsCard);
+  var navCard = el("div", { class: "card" });
+  navCard.appendChild(section("Navigation plan", renderNavTable(page.nav_table)));
+  left.appendChild(navCard);
+
+  var navaidsCard = el("div", { class: "card" });
+  navaidsCard.appendChild(section("Navaids", renderList(page.navaids, "no navaids named in the text")));
+  left.appendChild(navaidsCard);
 
   var bottomCard = el("div", { class: "card" });
   bottomCard.appendChild(section("Weather", renderWeather(page.weather)));

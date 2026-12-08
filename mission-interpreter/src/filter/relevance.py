@@ -202,12 +202,19 @@ def _own_polyline(
     return tuple(points)
 
 
-def _named_in_order(
+def named_in_order(
     flight_waypoints: tuple[FriendlyWaypoint, ...],
     own_route: tuple[FriendlyWaypoint, ...],
     own_group_id: int,
     flight_group_id: int,
 ) -> bool:
+    """`True` iff `flight_waypoints`' own route carries a `Follow`/
+    `Escort` task naming `own_group_id`, or `own_route` carries one
+    naming `flight_group_id` -- either direction. Public (not `_`-
+    prefixed): `schema.briefing_facts` reuses this exact test to fold a
+    flight that orders *ownship* specifically into the Flight line
+    (2026-12-08 brief-page feedback, item 3) rather than re-walking the
+    route a second time."""
     for waypoint in flight_waypoints:
         for task in waypoint.tasks:
             if task.id in _ORDER_TASK_IDS and task.group_id == own_group_id:
@@ -310,7 +317,7 @@ def is_relevant_flight(
     known own-side flight, never ownship itself) is relevant enough to
     show the pilot -- see module docstring for the four tests and the
     documented deviation/discrepancies."""
-    if _named_in_order(flight_waypoints, own_route, own_group_id, flight_group_id):
+    if named_in_order(flight_waypoints, own_route, own_group_id, flight_group_id):
         return True
     if len(flight_waypoints) < 2:
         # See module docstring's "Deviation" note.

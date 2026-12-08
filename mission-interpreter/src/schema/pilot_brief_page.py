@@ -16,20 +16,29 @@ non-relevant ones, and only for this page (plan Invariants, alignment
 Finding 2, carried forward from Stage 3/4).
 
 Section order follows the explore notes' own accepted layout (mock 9,
-2026-12-08): Mission, Flight, Loadout, Threat, Allied flights, Comms,
-Navigation plan, NDBs, Weather, Take off and departure, Radio presets --
+2026-12-08), amended by the first real-flight feedback the same day
+(`docs/acceptance/2026-12-08-brief-page-feedback.md`): Mission, Flight,
+Loadout, Threat, Allied operations (renamed from "Allied flights",
+including Friendly ground), Comms, Navigation plan (own frame), Navaids
+(renamed from "NDBs"), Weather, Take off and departure, Radio presets --
 reflected in this dict's own key order, which `static/index.html` walks
 directly rather than re-deciding."""
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from filter.type_prior import CoalitionTypePrior
-from miz.radio_presets import channels_for_frequency
-from miz.weapon_short_names import short_weapon_name
+from miz.radio_presets import (
+    ZERO_BASED_RADIOS,
+    channels_for_frequency,
+    cockpit_radio_name,
+    shifted_channel,
+)
+from miz.weapon_short_names import loadout_display_items
 from schema.threat_line import build_threat_line
 
 #: Decimal-only -- a radio frequency is always written with a decimal
@@ -40,6 +49,49 @@ from schema.threat_line import build_threat_line
 #: review-stages4-6.md: "channel numbers on the page come from code, not
 #: the model").
 _FREQUENCY_RE = re.compile(r"\d+\.\d+")
+
+#: The model's own "<radio name> radio, ch <n>" wording, written right
+#: beside a frequency the model was given (review follow-up, 2026-12-08:
+#: the Skala comms line showed "R-863 radio, ch 0" from the model's own
+#: text *and* the code-appended "[R-863 ch0]" tag -- the same fact
+#: twice). Stripped from the line, together with a leading comma/space,
+#: only when code actually resolved a channel for that line's own
+#: frequency ("file over prose": the model's wording is removed because
+#: code's own fact replaces it, never because the model's wording looks
+#: wrong on its own). Radio names come from `miz.radio_presets.
+#: ZERO_BASED_RADIOS` -- the closed set of radios this project models --
+#: rather than a second hand list.
+_MODEL_RADIO_CHANNEL_RE = re.compile(
+    r",?\s*(?:" + "|".join(re.escape(name) for name in sorted(ZERO_BASED_RADIOS)) + r")"
+    r"\s+radio,?\s*ch\.?\s*\d+",
+    re.IGNORECASE,
+)
+
+#: A text-named contact's own "callsign <token>" mention (2026-12-08
+#: brief-page feedback, item 7's amendment: "match the text line to its
+#: table row ... callsign first"). The real CSAR mission's own comms
+#: text writes it both bare (`"callsign 803"`) and quoted
+#: (`"callsign 'Skala'"`); this module only ever matches the bare form
+#: against a `FriendlyFlight.callsign`, since a quoted callsign never
+#: belongs to a tracked flight (it is a person/FARP contact, handled by
+#: `_FREQUENCY_RE` or left as a note).
+_CALLSIGN_RE = re.compile(r"callsign\s+'?([\w-]+)'?", re.IGNORECASE)
+
+#: The player's own flight describing itself (e.g. "Second pair of
+#: Mi-24P (lead 218, player 220) - own flight.") -- belongs with the
+#: Flight line, not the Allied operations table (amendment, 2026-12-08:
+#: "drop it or attach its role to the Flight line if it says something
+#: more than 'own flight'").
+_OWN_FLIGHT_RE = re.compile(r"\bown flight\b", re.IGNORECASE)
+
+#: A count word in a text-named contact's own description -- the
+#: fallback match when no `callsign` token is given or it names no known
+#: row (the real mission's own "First pair of Mi-24P (callsign 255)"
+#: text names a callsign ("255") that matches no table row at all; the
+#: DCS editor's own callsign for that pair is "111" -- amendment's own
+#: words: "the text's callsign can differ from the editor's"). Used only
+#: to disambiguate when more than one unmatched row shares a type.
+_COUNT_WORDS: dict[str, int] = {"pair": 2, "pairs": 2, "single": 1, "lone": 1}
 
 
 def build_pilot_brief_json(understanding: Mapping[str, Any]) -> dict[str, Any]:
@@ -52,23 +104,33 @@ def build_pilot_brief_json(understanding: Mapping[str, Any]) -> dict[str, Any]:
         type_priors, own_side, narrative.get("threat") if narrative else None
     )
 
+    raw_flights = facts.get("friendly_flights")
+    comms_items, roles, allied_notes, own_flight_note = _split_comms(
+        narrative.get("comms") if narrative else None,
+        facts.get("radio_presets"),
+        facts.get("ownship_unit_type"),
+        raw_flights,
+    )
+
     return {
+        "mission_name": facts.get("mission_name"),
         "mission_summary": narrative.get("mission_summary") if narrative else None,
-        "flight": _flight(facts),
+        "flight": _flight(facts, own_flight_note),
         "loadout": _loadout(facts.get("loadout")),
         "threat": threat,
-        "allied_flights": _allied_flights(facts.get("friendly_flights")),
+        "allied_operations": {
+            "flights": _allied_flights(raw_flights, roles),
+            "notes": allied_notes,
+        },
         "friendly_ground": _friendly_ground(facts.get("friendly_ground")),
-        "comms": _comms(
-            narrative.get("comms") if narrative else None,
-            facts.get("radio_presets"),
-            facts.get("ownship_unit_type"),
-        ),
+        "comms": comms_items,
         "nav_table": _nav_table(facts.get("nav_table")),
-        "ndbs": _string_list(narrative.get("ndbs") if narrative else None),
+        "navaids": _string_list(narrative.get("ndbs") if narrative else None),
         "weather": facts.get("weather"),
         "departure": _departure(facts),
-        "radio_presets": facts.get("radio_presets"),
+        "radio_presets": _radio_presets_cockpit(
+            facts.get("radio_presets"), facts.get("ownship_unit_type")
+        ),
         # Filled in by `service.server`'s caller from the separately
         # stored `images.json` -- see module docstring.
         "images": [],
@@ -94,30 +156,141 @@ def _string_list(raw: Any) -> list[str]:
     return [item for item in raw if isinstance(item, str)]
 
 
-def _comms(
-    raw: Any, radio_presets: Any, ownship_unit_type: Any
-) -> list[dict[str, Any]]:
-    """One item per `narrative.comms` line (already verbatim-number
-    checked by `synth.synthesize` -- see that module's docstring), plus
+def _comms_item(
+    line: str, presets: Mapping[str, Any] | None, unit_type: str | None
+) -> dict[str, Any]:
+    """One `narrative.comms` line (already verbatim-number checked by
+    `synth.synthesize` -- see that module's docstring), plus
     `radio_channels`: the cockpit radio name(s)/channel(s) the mission
     file itself gives for any frequency named in the line. The channel
     number is always code's, never the model's own prose claim about it
     ("file over prose" -- explore notes, 2026-12-07; required fix,
-    `plans/mi-brief-prose/plan.md`'s review-stages4-6.md)."""
+    `plans/mi-brief-prose/plan.md`'s review-stages4-6.md).
+
+    When a channel is resolved, the model's own "<radio> radio, ch <n>"
+    wording for that same fact is stripped from `text` (review
+    follow-up, 2026-12-08) -- it would otherwise appear twice, once in
+    the model's prose and once in the code-appended tag the client
+    renders alongside it."""
+    channels: list[str] = []
+    for token in _FREQUENCY_RE.findall(line):
+        for name, channel in channels_for_frequency(presets, unit_type, float(token)):
+            label = f"{name} ch{channel}"
+            if label not in channels:
+                channels.append(label)
+    text = _MODEL_RADIO_CHANNEL_RE.sub("", line) if channels else line
+    return {"text": text, "radio_channels": channels}
+
+
+def _role_text(line: str) -> str:
+    """The "what they do" phrase of a text-named contact line -- the
+    text after its own first " - " (every worked example is `"<who/
+    where> - <role>."`), falling back to the whole line, stripped of a
+    trailing period, when there is no dash to split on."""
+    _, _, rest = line.partition(" - ")
+    text = rest if rest else line
+    return text.strip().rstrip(".")
+
+
+def _flight_candidate(
+    flight: Any, matched_ids: set[object]
+) -> tuple[str | None, str | None, int | None, object] | None:
+    """`None` for a flight that cannot receive a matched role: already
+    matched by an earlier line, or not `relevant` -- a role attached to
+    a row the page never shows would just lose the information, so a
+    line naming a non-relevant flight is left as a note instead (see
+    `_split_comms`)."""
+    if not isinstance(flight, Mapping) or not flight.get("relevant"):
+        return None
+    group_id = flight.get("group_id")
+    if group_id in matched_ids:
+        return None
+    return (
+        flight.get("callsign"),
+        flight.get("aircraft_type"),
+        flight.get("count"),
+        group_id,
+    )
+
+
+def _match_flight_line(
+    line: str, flights: Sequence[Any], matched_ids: set[object]
+) -> object | None:
+    """The `group_id` of the `FriendlyFlight` `line` describes, or
+    `None` if it names none -- callsign first (`_CALLSIGN_RE`), falling
+    back to an unambiguous type+count match among rows not already
+    matched by an earlier line. Never guesses when more than one
+    unmatched row shares a type (amendment, 2026-12-08: "if still
+    ambiguous, keep the line under the table rather than guessing")."""
+    candidates = [
+        c for c in (_flight_candidate(f, matched_ids) for f in flights) if c is not None
+    ]
+    callsign_token = _CALLSIGN_RE.search(line)
+    if callsign_token is not None:
+        token = callsign_token.group(1)
+        for callsign, _aircraft_type, _count, group_id in candidates:
+            if callsign is not None and str(callsign) == token:
+                return group_id
+
+    lowered = line.lower()
+    count_hint: int | None = None
+    for word, number in _COUNT_WORDS.items():
+        if re.search(rf"\b{word}\b", lowered):
+            count_hint = number
+            break
+    type_matches = [
+        group_id
+        for _callsign, aircraft_type, count, group_id in candidates
+        if isinstance(aircraft_type, str)
+        and aircraft_type.lower() in lowered
+        and (count_hint is None or count == count_hint)
+    ]
+    if len(type_matches) == 1:
+        return type_matches[0]
+    return None
+
+
+def _split_comms(
+    raw: Any,
+    radio_presets: Any,
+    ownship_unit_type: Any,
+    friendly_flights: Any,
+) -> tuple[list[dict[str, Any]], dict[object, str], list[str], str | None]:
+    """Splits `narrative.comms` into: the lines with a frequency (stay in
+    Comms, resolved against the file's own radio presets); the
+    text-named contacts matched to an Allied-operations table row (their
+    "what they do" phrase becomes that row's own `role`, keyed by
+    `group_id`); the ones matched to no row (returned as plain notes
+    under the Allied operations table); and the player's own "own
+    flight" self-description, if it says more than that (amendment,
+    2026-12-08, item 7/3)."""
     presets = radio_presets if isinstance(radio_presets, Mapping) else None
     unit_type = ownship_unit_type if isinstance(ownship_unit_type, str) else None
-    items: list[dict[str, Any]] = []
+    flights = friendly_flights if isinstance(friendly_flights, Sequence) else ()
+
+    comms_items: list[dict[str, Any]] = []
+    roles: dict[object, str] = {}
+    notes: list[str] = []
+    own_flight_note: str | None = None
+    matched_ids: set[object] = set()
+
     for line in _string_list(raw):
-        channels: list[str] = []
-        for token in _FREQUENCY_RE.findall(line):
-            for name, channel in channels_for_frequency(
-                presets, unit_type, float(token)
-            ):
-                label = f"{name} ch{channel}"
-                if label not in channels:
-                    channels.append(label)
-        items.append({"text": line, "radio_channels": channels})
-    return items
+        if _FREQUENCY_RE.search(line):
+            comms_items.append(_comms_item(line, presets, unit_type))
+            continue
+        if _OWN_FLIGHT_RE.search(line):
+            role = _role_text(line)
+            if role.strip().lower() != "own flight":
+                own_flight_note = role
+            continue
+        group_id = _match_flight_line(line, flights, matched_ids)
+        if group_id is not None:
+            matched_ids.add(group_id)
+            roles[group_id] = _role_text(line)
+            continue
+        notes.append(line)
+
+    return comms_items, roles, notes, own_flight_note
 
 
 def _type_priors(raw: Any) -> tuple[CoalitionTypePrior, ...]:
@@ -148,7 +321,7 @@ def _type_priors(raw: Any) -> tuple[CoalitionTypePrior, ...]:
     return tuple(priors)
 
 
-def _flight(facts: Mapping[str, Any]) -> dict[str, Any]:
+def _flight(facts: Mapping[str, Any], own_flight_note: str | None) -> dict[str, Any]:
     return {
         "aircraft": facts.get("flight"),
         "callsign": facts.get("own_callsign"),
@@ -156,6 +329,9 @@ def _flight(facts: Mapping[str, Any]) -> dict[str, Any]:
         "start_date": facts.get("start_date_iso"),
         "start_time": facts.get("start_time"),
         "task": facts.get("task"),
+        # The comms text's own "own flight" line, only when it says more
+        # than that (`_split_comms`) -- `None` otherwise.
+        "note": own_flight_note,
     }
 
 
@@ -163,84 +339,97 @@ def _loadout(loadout: Any) -> dict[str, Any] | None:
     if not isinstance(loadout, Mapping):
         return None
     pylons = loadout.get("pylons")
+    stations_raw = loadout.get("stations")
+    stations: Sequence[Any] = stations_raw if isinstance(stations_raw, Sequence) else ()
     return {
         "fuel_kg": loadout.get("fuel_kg"),
-        "items": _loadout_items(
-            pylons if isinstance(pylons, Sequence) else (), loadout
+        # `miz.weapon_short_names.loadout_display_items` -- the one
+        # shared formatter `service.briefing_text` also uses, totals the
+        # per-launcher count across every pylon carrying it rather than
+        # printing the launcher's own bare count (2026-12-08 brief-page
+        # feedback, item 2).
+        "items": loadout_display_items(
+            [str(clsid) for clsid in (pylons if isinstance(pylons, Sequence) else ())],
+            [
+                station
+                if isinstance(station, int) and not isinstance(station, bool)
+                else None
+                for station in stations
+            ],
         ),
     }
 
 
-def _loadout_items(pylons: Sequence[Any], loadout: Mapping[str, Any]) -> list[str]:
-    """One line per distinct weapon, by short display name
-    (`miz.weapon_short_names.short_weapon_name`), with the pylon numbers
-    it hangs on -- intentionally the same grouping logic as
-    `service.briefing_text._loadout_items` (not imported from there: a
-    `schema` module importing `service` would be the wrong direction
-    across this project's layering, `service` being the outer HTTP
-    layer). Kept local and this small rather than factored into a third
-    shared module for two call sites."""
-    stations_raw = loadout.get("stations")
-    stations: Sequence[Any] = stations_raw if isinstance(stations_raw, Sequence) else ()
-    order: list[str] = []
-    where: dict[str, list[str]] = {}
-    for index, clsid in enumerate(pylons):
-        name = short_weapon_name(str(clsid))
-        if name not in where:
-            order.append(name)
-            where[name] = []
-        station = stations[index] if index < len(stations) else None
-        if isinstance(station, int) and not isinstance(station, bool):
-            where[name].append(str(station))
-    items: list[str] = []
-    for name in order:
-        numbers = where[name]
-        if numbers:
-            label = "pylon" if len(numbers) == 1 else "pylons"
-            items.append(f"{name} ({label} {', '.join(numbers)})")
-        else:
-            items.append(name)
-    return items
-
-
-def _allied_flights(raw: Any) -> list[dict[str, Any]]:
+def _allied_flights(raw: Any, roles: Mapping[object, str]) -> list[dict[str, Any]]:
     """Only `relevant == True` flights -- see module docstring. Every
     known own-side flight (relevant or not) stays in `understanding.json`
-    untouched; this function is the drop."""
+    untouched; this function is the drop. `roles` (from `_split_comms`,
+    keyed by `group_id`) overrides a matched row's own editor task label
+    with the comms text's own "what they do" phrase, which is usually
+    far more informative than the bare editor task (e.g. "Nothing" vs.
+    "prior-strike pair") -- amendment, 2026-12-08: "the *what they do*
+    part is important, do bring that into the table"."""
     if not isinstance(raw, Sequence):
         return []
     flights: list[dict[str, Any]] = []
     for flight in raw:
         if not isinstance(flight, Mapping) or not flight.get("relevant"):
             continue
+        role = roles.get(flight.get("group_id"))
         flights.append(
             {
                 "callsign": flight.get("callsign"),
                 "type": flight.get("aircraft_type"),
                 "count": flight.get("count"),
-                "mission_label": flight.get("mission_label"),
+                "mission_label": role
+                if role is not None
+                else flight.get("mission_label"),
                 "target_place_name": flight.get("target_place_name"),
             }
         )
     return flights
 
 
+def _friendly_ground_sort_key(ground: Mapping[str, Any]) -> tuple[int, str]:
+    """Sorts by route progression (2026-12-08 brief-page feedback, item
+    5) -- the nearest own-route waypoint number, a group with none
+    (off-route or no route at all) sorted last; ties broken by name for
+    a deterministic order. `BriefingFacts.friendly_ground` carries no
+    along-route distance field (the page layer has no waypoint
+    coordinates to compute one from -- only `nav_table`'s bearings/
+    distances), so the waypoint number alone is this sort's "other
+    location param", per the feedback's own "(or other location
+    param)"."""
+    index = ground.get("nearest_waypoint_index")
+    name = ground.get("name")
+    return (
+        index if isinstance(index, int) else 2**31,
+        str(name) if isinstance(name, str) else "",
+    )
+
+
 def _friendly_ground(raw: Any) -> list[dict[str, Any]]:
+    """Only `relevant == True` groups, sorted by route progression. The
+    group's own editor name (the quoted `"B1"`/`"PAN"` id) is dropped
+    from the page -- amendment, 2026-12-08: "drop the 'ID's" / "drop the
+    quoted group name" -- it stays in the data (`BriefingFacts.
+    friendly_ground[].name`), just never reaches this page."""
     if not isinstance(raw, Sequence):
         return []
-    grounds: list[dict[str, Any]] = []
-    for ground in raw:
-        if not isinstance(ground, Mapping) or not ground.get("relevant"):
-            continue
-        grounds.append(
-            {
-                "name": ground.get("name"),
-                "unit_type": ground.get("unit_type"),
-                "nearest_waypoint_index": ground.get("nearest_waypoint_index"),
-                "mgrs": ground.get("mgrs"),
-            }
-        )
-    return grounds
+    grounds = [
+        ground
+        for ground in raw
+        if isinstance(ground, Mapping) and ground.get("relevant")
+    ]
+    grounds.sort(key=_friendly_ground_sort_key)
+    return [
+        {
+            "unit_type": ground.get("unit_type"),
+            "nearest_waypoint_index": ground.get("nearest_waypoint_index"),
+            "mgrs": ground.get("mgrs"),
+        }
+        for ground in grounds
+    ]
 
 
 def _nav_table(raw: Any) -> list[dict[str, Any]]:
@@ -269,3 +458,53 @@ def _departure(facts: Mapping[str, Any]) -> dict[str, Any]:
         "departure_field_name": facts.get("departure_field_name"),
         "bullseye_name": facts.get("bullseye_name"),
     }
+
+
+def _sorted_preset_keys(mapping: Mapping[Any, Any]) -> list[Any]:
+    try:
+        return sorted(mapping.keys(), key=int)
+    except (TypeError, ValueError):
+        return sorted(mapping.keys(), key=str)
+
+
+def _radio_presets_cockpit(
+    raw: Any, ownship_unit_type: Any
+) -> dict[str, list[dict[str, Any]]]:
+    """`BriefingFacts.radio_presets`'s raw file shape
+    (`{radio_id: {"channels": {channel: freq_mhz}}}`), reshaped into the
+    cockpit's own radio name and channel numbering (`miz.radio_presets`
+    -- the same table `service.briefing_text`'s console renderer and
+    this page's `comms` channel resolution both already use), keyed by
+    cockpit radio name (`"R-863"`/`"R-828"`) rather than the file's own
+    numeric radio id -- 2026-12-08 brief-page feedback, item 9: two
+    tables, channel then frequency, channels numbered from 0."""
+    if not isinstance(raw, Mapping):
+        return {}
+    unit_type = ownship_unit_type if isinstance(ownship_unit_type, str) else None
+    result: dict[str, list[dict[str, Any]]] = {}
+    for radio_id in _sorted_preset_keys(raw):
+        radio = raw[radio_id]
+        channels = radio.get("channels") if isinstance(radio, Mapping) else None
+        if not isinstance(channels, Mapping):
+            continue
+        name = cockpit_radio_name(unit_type, str(radio_id))
+        entries = result.setdefault(name, [])
+        for channel_id in _sorted_preset_keys(channels):
+            frequency = channels[channel_id]
+            # "Sane values, always" -- `frequency` is raw `.miz`-file
+            # content; `math.isfinite` rejects a NaN/Infinity the same
+            # way every other float parse in this module tree does
+            # (review follow-up, 2026-12-08).
+            if (
+                not isinstance(frequency, (int, float))
+                or isinstance(frequency, bool)
+                or not math.isfinite(frequency)
+            ):
+                continue
+            entries.append(
+                {
+                    "channel": shifted_channel(channel_id, name),
+                    "frequency_mhz": frequency,
+                }
+            )
+    return result

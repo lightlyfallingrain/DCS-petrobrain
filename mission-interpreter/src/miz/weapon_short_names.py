@@ -25,6 +25,7 @@ text is a silent degradation to the long name, not a crash (plan Risks)."""
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 from miz.weapon_names import weapon_name
 
@@ -81,6 +82,124 @@ _SHORT_NAME_OVERRIDES: dict[str, str] = {
     "GUV_VOG": "GUV-8700, AP-30 grenade launcher",
     "GUV_YakB_GSHP": "GUV-8700, 12.7 + 2 x 7.62 mm MG",
 }
+
+
+#: A short display name's own leading "<N> x " count -- used both to
+#: read the per-launcher count back out and to substitute a corrected
+#: total in (`total_round_count`/`loadout_display_items` below).
+_LEADING_COUNT_RE = re.compile(r"^(?P<count>\d+)\s*x\s+")
+
+#: A Shturm/Ataka ATGM pod name -- `"- ATGM,"` verbatim in the generated
+#: long name (`miz.weapon_names.WEAPON_NAMES`).
+_ATGM_MARKER_RE = re.compile(r"-\s*ATGM\b")
+
+#: The two missile families this pylon-pairing rule is scoped to (user,
+#: 2026-12-08, `docs/acceptance/2026-12-08-brief-page-feedback.md`:
+#: "that's actually 4 ATGM missiles, they come in pairs (both Shturm and
+#: Ataka)"). Every other ATGM/AGM/AAM pod in `WEAPON_NAMES` (Vikhr,
+#: HOT-3, TOW, Hellfire) belongs to a different aircraft and is not
+#: known to share the Mi-24P's pylon layout, so it is left untouched by
+#: `_is_paired_atgm` -- scoped by name, not a CLSID hand list, per the
+#: task's own "derive from data, not a per-CLSID hand list" instruction.
+_PAIRED_ATGM_FAMILIES: tuple[str, ...] = ("shturm", "ataka")
+
+
+def _is_paired_atgm(long_name: str) -> bool:
+    """`True` for a Shturm/Ataka ATGM pod's long name -- see the module-
+    level comment above for why only these two families."""
+    if not _ATGM_MARKER_RE.search(long_name):
+        return False
+    lowered = long_name.lower()
+    return any(family in lowered for family in _PAIRED_ATGM_FAMILIES)
+
+
+def total_round_count(clsid: str, pylon_count: int) -> int | None:
+    """The total missiles/rounds across every pylon carrying `clsid`,
+    given how many pylons carry it -- `None` when the short display name
+    carries no leading "N x" count at all (a fixed gun, e.g. `KORD_12_7`,
+    one per pylon, nothing to total).
+
+    **Shturm/Ataka (`_is_paired_atgm`) are halved first**: a physical
+    Mi-24P ATGM hardpoint occupies two DCS pylon numbers (user, 2026-12-
+    08 -- the real CSAR mission's own loadout: `{B919B0F4...}`, "2 x
+    9M114 Shturm", on pylons 1, 2, 5, 6 is 4 missiles total, not 8 --
+    `2 x (4 // 2) == 4`), so `pylon_count` is first halved to the number
+    of physical hardpoints. **Every other counted store** (rockets,
+    dispensers, bombs, a non-ATGM missile pod) is one launcher per pylon,
+    so its own "N x" count is simply multiplied by `pylon_count`
+    (confirmed: `{6A4B9E69...}`, "20 x S-8KOM", on pylons 3, 4 is
+    `20 * 2 == 40` rounds)."""
+    if pylon_count <= 0:
+        return None
+    name = short_weapon_name(clsid)
+    match = _LEADING_COUNT_RE.match(name)
+    if match is None:
+        return None
+    per_launcher = int(match["count"])
+    # Halving assumes the Mi-24P's own two-pylon-per-hardpoint ATGM rack
+    # (review, 2026-12-08) -- a multi-round Ataka/Shturm rack mounted as
+    # one launcher per pylon on a *different* airframe (e.g. a Tiger's
+    # `{CHAP_8x9M120_Ataka_V}`) would be wrongly halved. Safe today only
+    # because `loadout`'s one call site (`schema.briefing_facts.
+    # _build_loadout`) is reachable exclusively from ownship's own
+    # loadout, and this project's ownship is always a Mi-24P.
+    hardpoints = (
+        pylon_count // 2 if _is_paired_atgm(weapon_name(clsid)) else pylon_count
+    )
+    if hardpoints <= 0:
+        return None
+    return per_launcher * hardpoints
+
+
+def loadout_display_items(
+    pylons: Sequence[str], stations: Sequence[int | None]
+) -> list[str]:
+    """One line per distinct weapon carried on `pylons` (parallel to
+    `stations`, `None` where a station number isn't known): the short
+    name with its **total** round/missile count (`total_round_count`,
+    substituted for the short name's own per-launcher count -- the pylon
+    numbers printed are never changed, only the leading count), followed
+    by the pylon numbers it hangs on, in first-pylon order.
+
+    The one shared formatter for both the console brief
+    (`service.briefing_text._loadout_lines`) and the LAN page
+    (`schema.pilot_brief_page._loadout`) -- lives in `miz`, not `service`
+    or `schema`, so both can import it without crossing this project's
+    layering direction (same posture `miz.radio_presets` already
+    established)."""
+    order: list[str] = []
+    where: dict[str, list[int]] = {}
+    clsid_for: dict[str, str] = {}
+    for index, clsid in enumerate(pylons):
+        clsid_str = str(clsid)
+        name = short_weapon_name(clsid_str)
+        if name not in where:
+            order.append(name)
+            where[name] = []
+            clsid_for[name] = clsid_str
+        station = stations[index] if index < len(stations) else None
+        if isinstance(station, int) and not isinstance(station, bool):
+            where[name].append(station)
+    items: list[str] = []
+    for name in order:
+        numbers = where[name]
+        display_name = (
+            _with_total(name, clsid_for[name], len(numbers)) if numbers else name
+        )
+        if numbers:
+            label = "pylon" if len(numbers) == 1 else "pylons"
+            places = ", ".join(str(n) for n in numbers)
+            items.append(f"{display_name} ({label} {places})")
+        else:
+            items.append(display_name)
+    return items
+
+
+def _with_total(name: str, clsid: str, pylon_count: int) -> str:
+    total = total_round_count(clsid, pylon_count)
+    if total is None:
+        return name
+    return _LEADING_COUNT_RE.sub(f"{total} x ", name, count=1)
 
 
 def _trailing_smoke_colour(rest: str) -> str | None:

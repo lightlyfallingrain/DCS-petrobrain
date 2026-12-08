@@ -62,3 +62,23 @@ def test_channels_for_frequency_no_match_returns_empty() -> None:
 
 def test_channels_for_frequency_handles_missing_presets() -> None:
     assert channels_for_frequency(None, "Mi-24P", 119.7) == []
+
+
+def test_channels_for_frequency_rejects_non_finite_stored_frequency() -> None:
+    """ "Sane values, always" (root `CLAUDE.md`): a NaN/Infinity stored
+    in the mission file's own radio-preset table is excluded rather than
+    silently matching or crashing (review follow-up, 2026-12-08)."""
+    presets = {
+        "1": {
+            "channels": {
+                1: float("nan"),
+                2: float("inf"),
+                3: float("-inf"),
+                4: 119.7,
+            }
+        }
+    }
+
+    assert channels_for_frequency(presets, "Mi-24P", float("nan")) == []
+    assert channels_for_frequency(presets, "Mi-24P", float("inf")) == []
+    assert channels_for_frequency(presets, "Mi-24P", 119.7) == [("R-863", "3")]

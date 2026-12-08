@@ -337,6 +337,7 @@ def test_type_prior_briefing_facts_territory_pass_through_unmodified() -> None:
             side="red",
             flight="Mi-8MT x1",
             task="Transport",
+            mission_name="Rescue Angels",
             weather=None,
             departure_field_name="Taftanaz",
             bullseye_name="Reyhanli",
