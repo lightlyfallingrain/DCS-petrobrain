@@ -31,3 +31,14 @@ shows, described:
 
 This is a direction for the later UI pass (U7, "the look later"), not a change to the batch
 being built now. To explore with the user when the look is taken up.
+
+## Answers (2026-12-08)
+
+> *"keep blue, not green.*
+> *taking/returning - yes, drag from box  and back to box*
+> *the small overview map already exist, we have it."*
+
+- Pencil colours stay **red, blue and black**; green in the mock-up is not wanted.
+- A tool is **dragged out of the box** onto the chart and **dragged back into the box** to put it
+  away.
+- The minimap is the existing OpenSeadragon navigator, not new work.
