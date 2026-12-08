@@ -57,3 +57,14 @@ one per pylon, except the Mi-24P's paired ATGM rack (two pylon numbers per launc
 APU-6 is one launcher per pylon: 6 × 2 = 12.
 
 "A few hundred metres" is taken as **400 m** (main-loop first cut, a named constant).
+
+## Correction (user, 2026-12-08, with a screenshot of the Mi-24P's right wing)
+
+> *"let me explain with image. Here's [right] wing of the Mi-24 and it's hardpoints.*
+> *inboard rocket pod S-8 / middle pair of ATGM tubes / outboard pair of ATGM tubes / ATGM's come in
+> pairs"*
+
+So the earlier "2 launchers × 2 = 4" reading (and its "correct") is withdrawn: each DCS pylon number
+is one hardpoint (right wing: 4 inboard rocket pod, 5 middle ATGM pair, 6 outboard ATGM pair;
+mirrored 3/2/1 on the left). "2 x 9M114 Shturm" on pylons 1, 2, 5, 6 is 4 pair-launchers = **8
+missiles**. The rule is uniform with no special case: per-launcher count × pylons carrying it.
