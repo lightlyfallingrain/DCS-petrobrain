@@ -391,3 +391,213 @@ lookup to `findHit`'s geometric one, but the order of operations relative to `dr
 listener is unchanged. Still not a violation of any stated decision (U17/U18 only specify
 behaviour once a tool gesture is already in progress), so left as-is, consistent with the prior
 review's own scoping of it as optional.
+
+### Third pass: U20-U25/C5-C11 -- chart-anchored tools, 200 km fixed ruler, multiple instances,
+### persistence, drawing layers, right-click hand tool
+
+After the second live check (`docs/acceptance/2026-12-08-rc3-tools-on-map-feedback.md`), the user
+abandoned the "glass over the map" anchoring model entirely (*"no glass. Tools on the map and they
+stay fixed on the map"*) and asked for layers, multiple tool instances, a fixed 200 km ruler and
+persistence in the same message. The plan's amendment (U20-U25, C5-C11) re-derives every mechanism
+from that one change; this pass builds its current "Stages" batch (the one `plans/rc3-chart-
+measuring/plan.md` describes as "Stages" at the top of this file's own section marker, i.e. the
+whole six-item list under the 2026-12-08 second amendment).
+
+**Treating the plan's test-impact list as a hypothesis (per the Implementer's own process step),
+not a checklist**: the plan's "Stages" section names only `ruler.test.mjs` and
+`glass-tools.test.mjs`/`chart-tools.test.mjs` as needing rewriting. It does not name
+`tests/js/drawing.test.mjs` -- but U24 changes `drawing.js`'s own store shape from a flat
+`{strokes}` array to `{layers, activeLayerId}`, which every one of `drawing.test.mjs`'s existing
+assertions against `store.strokes` directly contradicts. This is the "missing entry is the
+dangerous one" case the process step warns about: the store-shape change is a direct,
+unavoidable consequence of U24, not a scope decision made here, so `drawing.test.mjs` was rewritten
+alongside the two the plan did name, and the existing 24 tests' *behavioural intent* (colour
+allow-list, non-finite rejection, undo/cancel/clear, screen-width maths, serialize/parse
+defensiveness) was preserved, re-expressed against the new store shape, plus new tests for the
+layer-management functions themselves and the migration path.
+
+**C8 (rename) done literally**: `glass-tools.js` -> `chart-tools.js` via `git mv` (history
+preserved), `PetrobrainGlassTools` -> `PetrobrainChartTools`, `glass-tools.test.mjs` ->
+`chart-tools.test.mjs` the same way. Every surviving comment was rewritten for the chart-anchored
+model -- no sentence describing "the glass" was left standing as if it still applied, per this
+project's own "prune the comment you are standing next to" rule, applied here as a wholesale
+rewrite rather than a touch-up, since the whole module's premise changed.
+
+**U20/C7 -- rendering moved from a DOM element per tool to one shared canvas.** The first two
+passes' `tool.element`/`applyTransform()`/`resizeRulerCanvas()` machinery is gone entirely: every
+tool instance now paints onto one shared `#tools-overlay` <canvas> (new DOM sibling of
+`#draw-overlay`, after it in document order so tools paint above every drawing layer, U24) via
+`chart-tools.js`'s own `redraw()`, which calls each instance's `draw(ctx, project)` -- `project`
+being the same `viewer.viewport.imageToViewerElementCoordinates` conversion `drawing.js` already
+uses for a stroke point. This follows directly from U20 (a tool's `center`/`angleDeg`/`lengthPx`
+are now chart px, exactly like a stroke) -- a DOM element with a CSS transform has nothing left to
+offer once the tool must track *zoom*, not just pan, since CSS cannot re-derive "how many screen px
+is one chart px right now" on its own.
+
+**Hit-testing moved from screen-space to chart-space, in one place.** `chart-tools.js`'s capture-
+phase `pointerdown`/`pointermove` handlers convert the raw pointer position to a chart (image)
+point once (`viewer.viewport.viewerElementToImageCoordinates`), before calling any tool's own
+`hitTest`/`handleDrag` -- so every tool's own geometry (`ruler.js`'s `hitTestRuler`,
+`rotateAboutHandle`) runs in the same chart-px frame as its stored `center`/`lengthPx`, never a
+screen-px one. The press-priority contract itself (capture phase on `#chart-area`, one decision
+point, independent of registration order) is unchanged in shape from the second pass -- only what
+gets compared against what changed.
+
+**C6, the handle-radius screen-px floor, now has two separate recomputations, each in its own
+units, read fresh on every call.** `ruler.js`'s `effectiveRadiusChartPx(nominalChartPx,
+floorScreenPx)` resolves the *hit* radius in chart px (`max(nominalChartPx, floorScreenPx /
+scale)`) for `hitTestRuler`, which operates in chart space; `draw()` resolves the *draw* radius
+directly in screen px (`max(nominalChartPx * scale, floorScreenPx)`) since drawing happens in
+screen space after projection. Both read `screenPxPerChartPx()` fresh on every call (never cached),
+per the plan's own Risk item about a mid-animation press/frame. Verified by hand at two extremes
+(zoomed far out: the floor dominates and the handle stays a constant screen size; zoomed in: the
+nominal chart-px size dominates and the handle grows with the body) before trusting it, not just by
+the unit tests passing.
+
+**U21 -- the adaptive tick engraving is gone, not adapted.** `pickMinorStepKm`, the old
+`buildTickList(pxPerKm, lengthPx)`, `STEP_LADDER`, `MIN_TICK_SPACING_PX`,
+`MIN_MINOR_TICK_TARGET_PX` and `MIN_LABEL_SPACING_PX` are all deleted, replaced by
+`buildTickList(lengthChartPx, tickStepChartPx)` -- a fixed list, one tick every
+`RULER_TICK_STEP_CHART_PX` (625 chart px = 20 km), no medium/major distinction and no labels at all
+("tick every 20 km, nothing more", read literally per the user's own "no further logic"). The
+ruler's own length is now `RULER_LENGTH_CHART_PX = 6,250` (200 km / 32 m per chart px).
+
+**U22 -- instances, not a singleton.** `chart-tools.js`'s registry is a plain array of instances
+(`tools`), each tagged with its own `kind`; `registerKind(kind, factory, dropTargetElement)`
+registers a tool *kind*'s instance factory once; `addInstance(kind)` places a new instance at the
+current view centre (`viewer.viewport.viewportToImageCoordinates(viewer.viewport.getCenter())`);
+`removeInstance(instance)` and `clearAll()` remove one or all. "Last touched comes to the top" is
+`moveToEnd(tools, tool)` (a small pure, tested helper) called on every grab, since array order
+doubles as both paint order (bottom to top) and hit-test search order (top to bottom) -- no
+separate z-index bookkeeping needed, generalising the first pass's DOM-append-order trick to a
+plain array.
+
+**Removing an instance by dragging it onto its own toolbar button** is `pointInRect` (pure, tested)
+checked at `pointerup`, against whichever element was passed as that kind's `dropTargetElement` to
+`registerKind` -- `ruler.js` passes its own "Ruler" button. Only a `"move"`-mode gesture (dragging
+the body) can trigger a removal this way; dragging an end handle (a `"rotate"`-mode gesture) never
+checks the drop target, since "drag a handle onto a button far away" is not the gesture U22
+describes and would be an easy way to rotate-then-accidentally-delete an instance.
+
+**U23/C9 -- persistence moved from each tool controller into `chart-tools.js` itself**, since the
+storage format (`petrobrain-rc3-tools:<terrainKey>`, a JSON array of `{kind, center, angleDeg,
+lengthPx}`) is generic across every kind, not ruler-specific. `parseTools` is defensive the same
+way `drawing.js`'s stroke parsing always has been: an unregistered `kind`, a missing/non-finite
+`center`/`angleDeg`, or malformed JSON drops that one entry (or the whole value) rather than
+throwing; `lengthPx` falls back to the factory's own default (so a future ruler-length change does
+not strand an older saved instance). The manager's own `onTerrainOpened(terrainKey)` is the single
+terrain-keyed load point, called once by the page regardless of how many tool kinds are registered
+-- `ruler.js`'s own `onTierOpened(terrainKey, tier)` keeps the same two-argument convention as
+`drawingController`'s for uniformity, but only uses `tier` (for `setKindEnabled`); `terrainKey` is
+unused there now, since the manager owns that lifecycle directly.
+
+**Tier-gating (U1) is now per-kind, not per-instance** (`chart-tools.js`'s `kindEnabled` map): an
+instance is never deleted by a tier switch, only skipped in `findHit`/`redraw` while its kind is
+disabled -- this is what makes the acceptance item "gone on 64m, reappears on switching back to
+32m on the same terrain" true without a second persistence path for "hidden" state.
+
+**U24 -- `drawing.js`'s store became `{layers: [{id, name, visible, strokes}], activeLayerId}`.**
+`beginStroke`/`undoStroke`/`clearStrokes`/`cancelStroke` all resolve `activeLayer(store)` first and
+act on it alone; `redraw()` iterates layers in order, skipping hidden ones entirely (not just
+dimming them). `addLayer`/`selectLayer`/`setLayerVisible`/`listLayers` are the new pure-core
+surface; the controller exposes guarded pass-throughs (`addLayer`, `selectLayer`,
+`setLayerVisible`, `getLayers`, `isEnabled`), each a no-op while the tool group itself is tier-
+disabled, matching every other action the controller already exposes that way. Layer ids are
+`"L<n>"`, minted by `nextLayerId` (never reused, even though this stage has no delete) -- the same
+"ids are never reused" convention this project already uses for its own backlog/milestone IDs,
+applied here at a much smaller scale.
+
+**Migration**: `parseStore` accepts either shape -- an old bare stroke array is wrapped into one
+`"Layer 1"` layer (the exact shape `createStore()` builds fresh), so a session recorded before this
+pass is never silently dropped; the new `{layers, activeLayerId}` object is parsed layer-by-layer
+with the same defensive posture `parseStrokeList` (factored out of the old `parseStrokes`, reused
+for both the legacy array and each new-format layer's own `strokes`) already had per-stroke. A
+store that ends up with zero valid layers (every layer entry malformed) falls back to a fresh
+`createStore()` rather than an empty layer list, so there is always at least one layer to draw on.
+
+**Index.html's own additions, kept deliberately small (C11):** a `#layers-toolbar` with one
+"+ Layer" button and a `renderLayers()` function that rebuilds the row list from
+`drawingController.getLayers()` after every layer action and after every `onTierOpened` --- no
+pub-sub, just rebuild-on-demand, matching this project's own `populateTiers` convention. A
+`#clear-tools-btn` (outside any per-kind toolbar, since "Clear tools" is explicitly cross-kind)
+calls `chartTools.clearAll()` directly.
+
+**U25 -- right-click selects the hand tool.** A bubble-phase (not capture-phase)
+`"contextmenu"` listener on `#chart-area` calls `e.preventDefault()` and
+`drawingController.selectHand()` (a new guarded method on the drawing controller). Investigated
+rather than assumed whether this needed to be capture-phase or needed `stopPropagation()`: read the
+vendored OpenSeadragon 4.1.1 source and confirmed its own `contextmenu` tracker never calls
+`preventDefault`/`stopPropagation` unless a `contextMenuHandler` option is configured (nobody here
+configures one) -- so a single bubble-phase listener is sufficient; recorded as agent memory
+(`reference_openseadragon_contextmenu_no_default_preventdefault.md`) since it is the one native
+event type this vendored build leaves entirely alone by default, unlike pointer/wheel events which
+do need the capture-phase ordering `[[reference_openseadragon_sibling_dom_overlay_isolation]]`
+already established. A right-click (`e.button !== 0` on a `"mouse"`-type pointer) is also now
+ignored at the very start of both `chart-tools.js`'s `onPointerDownCapture` and `drawing.js`'s
+`onPress`, so it never first grabs a tool or places a mark before the `contextmenu` event fires.
+
+**Dead code removed, not carried forward, per the plan's own "Shape of the code" instruction:**
+`clampCenter`, `reclampTool`, `boundingHalfExtent`, `rectHalfExtent` (no caller once clamping was
+gone -- checked, not assumed: `grep`'d for any remaining reference before deleting), the whole
+per-tool DOM element/`applyTransform`/`resizeRulerCanvas`/`canvasWidthPx`/`canvasHeightPx`/
+`bodyOffsetX`/`bodyOffsetY` machinery, `tool.out`/`setOut`/`updateButtonState` (no more single
+out-or-away toggle once instances replaced it).
+
+**Files Changed** (this pass; see earlier sections for the first two passes):
+- `raster-chart-viewer/static/chart-tools.js` (renamed from `glass-tools.js`, `git mv`, full
+  rewrite) -- the per-kind instance registry, chart-space gesture arbitration, the shared
+  `#tools-overlay` redraw loop, and terrain-keyed persistence (C9) generalised across every kind.
+  Pure core now `pointInRect`/`moveToEnd` only (angle normalisation and viewport-clamping moved
+  out/removed respectively).
+- `raster-chart-viewer/static/ruler.js` -- rewritten for chart coordinates, the fixed 20 km tick
+  list (U21), the chart-px/screen-px-floor handle radius (C6), and a `draw(ctx, project)` method
+  replacing the old per-instance canvas/DOM wiring; instance **factory**, not a singleton
+  `createController` closure holding one tool.
+- `raster-chart-viewer/static/drawing.js` -- the layer-aware store (U24), migration, a
+  `selectHand()` method (U25), and a non-primary-mouse-button guard in `onPress` (U25).
+- `raster-chart-viewer/static/index.html` -- `#tools-overlay` canvas, `#layers-toolbar`,
+  `#clear-tools-btn`, the `#chart-area` `"contextmenu"` listener, `renderLayers()`, and the
+  `chartTools`/`rulerController` construction updated for the new manager API (no more
+  `chartAreaElement` passed to `ruler.js`'s own `createController` -- it builds no DOM element of
+  its own any more).
+- `raster-chart-viewer/CLAUDE.md` -- Structure/Testing sections updated for the rename and the new
+  module responsibilities.
+- `.claude/agent-memory/implementer/reference_openseadragon_contextmenu_no_default_preventdefault.md`
+  (new).
+
+**Tests Added/Rewritten this pass:**
+- `tests/js/chart-tools.test.mjs` (renamed, rewritten) -- 8 tests against `pointInRect` (inside,
+  on-edge inclusive, outside, non-finite input) and `moveToEnd` (moves to end, already-last no-op,
+  not-found returns false, identity not value).
+- `tests/js/ruler.test.mjs` (rewritten) -- 23 tests: `normalizeAngleDeg` (kept, moved here from
+  `chart-tools.js`'s first two passes), the new fixed `buildTickList` (shipped constants, an
+  arbitrary length/step pair, degenerate input), `engravedEdgeLine` (unchanged, coordinate-
+  agnostic, same numeric cases as before), `hitTestRuler` (the explicit `handleRadius` parameter,
+  including a test that the same point hits or misses purely depending on the radius passed in --
+  demonstrating it is threaded through, not a disguised constant), `rotateAboutHandle` (unchanged).
+- `tests/js/drawing.test.mjs` (rewritten; not named in the plan's own test-impact list -- see the
+  "Treating the plan's test-impact list as a hypothesis" note above) -- 38 tests: every pre-
+  existing behavioural case re-expressed against the layer-aware store (via `Drawing.activeLayer`),
+  plus new tests for `addLayer`/`selectLayer`/`setLayerVisible`/`listLayers` and `parseStore`'s
+  migration/defensive-parse paths (legacy bare array, malformed layer entries, a stale
+  `activeLayerId`, an all-malformed fallback to a fresh store).
+
+**Checks, this pass** (`raster-chart-viewer/` only; no Python file changed):
+- `node --check` on `static/chart-tools.js`, `static/ruler.js`, `static/drawing.js`, and the
+  extracted inline script of `index.html`: pass.
+- `node --test tests/js/*.test.mjs`: pass, 69/69 (8 `chart-tools.test.mjs` + 38
+  `drawing.test.mjs` + 23 `ruler.test.mjs`, each counted by `grep -c '^test(' <file>`).
+- `ruff format --check src tests`, `ruff check src tests`, `mypy src`, `pytest tests -q`: all pass
+  (55 passed, unchanged) -- run anyway per the subproject's own verification rule, even though no
+  Python file changed this pass.
+- `.claude/scripts/fast-tests.sh raster-chart-viewer`: pass (smoke + 1 targeted file, 13 passed).
+
+**Notable discovery, process**: this subproject's worktree had no `.venv` at all (gitignored, not
+copied into a fresh worktree) -- a fresh one was created and used for the Python checks above
+before noticing existing agent memory (`feedback_worktree_no_venv.md`,
+`feedback_worktree_missing_venv.md`) recommends invoking the *main checkout's* venv binaries by
+absolute path instead, since it is cheaper and the two trees share the same pinned dependency
+versions by construction. The created venv was left in place (gitignored, confirmed via
+`git check-ignore`, and `rm -rf` is denied by this session's auto-mode policy) rather than removed;
+it does not appear in `git status` and was not staged. Flagging for whoever next works in this
+worktree, and as a reminder to search agent memory for "venv" before creating one, not after.

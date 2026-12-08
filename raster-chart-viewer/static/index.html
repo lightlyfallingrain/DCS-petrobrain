@@ -44,9 +44,11 @@
   }
   #status { font-size: 13px; color: #999; margin-left: auto; }
   /* The shared positioning frame for the OpenSeadragon viewer, the RC-2 drawing overlay and the
-     RC-3 ruler -- a common ancestor the ruler's own gesture arbitration needs (ruler.js's own
-     comment on this). #viewer, #draw-overlay and #ruler are all absolutely positioned to fill
-     this, so their screen position is unchanged from before this element existed. */
+     RC-3 tools overlay -- a common ancestor chart-tools.js's own gesture arbitration needs (its
+     own module comment on this). #viewer, #draw-overlay and #tools-overlay are all absolutely
+     positioned to fill this, so their screen position is unchanged from before this element
+     existed. Document order matters: #tools-overlay comes after #draw-overlay, so a chart tool
+     paints above every drawing layer (U24), regardless of which layer is selected or hidden. */
   #chart-area {
     position: absolute;
     top: 44px;
@@ -61,14 +63,15 @@
     right: 0;
     bottom: 0;
   }
-  #draw-overlay {
+  #draw-overlay, #tools-overlay {
     position: absolute;
     top: 0;
     left: 0;
     right: 0;
     bottom: 0;
-    /* Input goes through OpenSeadragon's own canvas-press/-drag/-release events on #viewer, not
-       a second event layer -- the overlay only ever paints, never intercepts a pointer. */
+    /* Input goes through OpenSeadragon's own canvas-press/-drag/-release events on #viewer, or
+       (for #tools-overlay) chart-tools.js's own capture-phase listeners on #chart-area -- neither
+       overlay canvas is itself ever a pointer-event target. */
     pointer-events: none;
   }
   .draw-toolbar { display: flex; gap: 4px; align-items: center; }
@@ -80,6 +83,7 @@
     cursor: pointer;
   }
   .draw-toolbar button:disabled { opacity: 0.4; cursor: default; }
+  .draw-toolbar.disabled { opacity: 0.6; }
   .draw-tool-btn { background: #1b1b1b; color: #e8e8e8; }
   .draw-tool-btn.active { background: #3d5a80; border-color: #5b7fb0; }
   .draw-swatch { width: 24px; height: 24px; padding: 0; border-radius: 50%; }
@@ -87,6 +91,20 @@
   .draw-swatch-blue { background: #1565c0; }
   .draw-swatch-black { background: #1a1a1a; }
   .draw-swatch.active { outline: 2px solid #ffffff; outline-offset: 2px; }
+  /* U24, C11: a minimal layer-list -- one row per layer, click to select, checkbox to show/hide.
+     No rename/delete/reorder this stage (not asked for; "UI/UX will be refined later"). */
+  .layer-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border: 1px solid #3a3a3a;
+    border-radius: 3px;
+    cursor: pointer;
+    font-size: 13px;
+    background: #1b1b1b;
+  }
+  .layer-row.active { background: #3d5a80; border-color: #5b7fb0; }
 </style>
 </head>
 <body>
@@ -96,17 +114,23 @@
   <span>Tier</span>
   <div id="tier-buttons"></div>
   <div id="draw-toolbar" class="draw-toolbar"></div>
+  <div id="layers-toolbar" class="draw-toolbar">
+    <button id="add-layer-btn" type="button" class="draw-tool-btn">+ Layer</button>
+    <div id="layer-rows" style="display: flex; gap: 4px;"></div>
+  </div>
   <div id="ruler-toolbar" class="draw-toolbar"></div>
+  <button id="clear-tools-btn" type="button" class="draw-tool-btn" title="Remove every tool instance">Clear tools</button>
   <span id="status"></span>
 </div>
 <div id="chart-area">
   <div id="viewer"></div>
   <canvas id="draw-overlay"></canvas>
+  <canvas id="tools-overlay"></canvas>
 </div>
 
 <script src="openseadragon/openseadragon.min.js"></script>
 <script src="drawing.js"></script>
-<script src="glass-tools.js"></script>
+<script src="chart-tools.js"></script>
 <script src="ruler.js"></script>
 <script>
 "use strict";
@@ -143,23 +167,75 @@ var drawingController = PetrobrainDrawing.createController({
   canvas: document.getElementById("draw-overlay")
 });
 
-// RC-3: the shared "glass tool" manager (static/glass-tools.js) -- one instance for the whole
-// page, owning the gesture arbitration across every glass tool registered with it (plan U17:
-// "all of these tools can be on the glass at the same time"; only the ruler is built so far).
-var glassTools = PetrobrainGlassTools.createManager({
+// RC-3: the shared chart-tool manager (static/chart-tools.js) -- one instance for the whole
+// page, owning the instance registry and gesture arbitration across every tool kind registered
+// with it (plan U17/U22: several tools, several instances of each, all at once; only the ruler is
+// built so far). Tools are chart-anchored (U20): this manager paints every instance onto
+// #tools-overlay via the viewport's own chart<->screen projection, the same mechanism
+// drawingController uses for RC-2 strokes -- not a per-tool DOM element.
+var chartTools = PetrobrainChartTools.createManager({
   viewer: viewer,
-  chartAreaElement: document.getElementById("chart-area")
+  chartAreaElement: document.getElementById("chart-area"),
+  canvas: document.getElementById("tools-overlay")
 });
 
-// RC-3 stage 1: the measuring ruler, screen-fixed over the chart. ruler.js owns the ruler's own
-// DOM element, its toolbar button and its 32m-tier lifecycle, registering itself with the shared
-// manager above for the handling (drag to move, drag an end handle to rotate -- U18/U19); this
+// RC-3: the measuring ruler. ruler.js owns the ruler's own shape (hit-testing, handle-dragging,
+// drawing) and its "Ruler" (add-instance) toolbar button, registering an instance factory with
+// the shared manager above for the handling (U18/U19: drag the body to move, drag an end handle
+// to rotate; U22: a press adds a new instance, a drag onto this same button removes one); this
 // page only tells it what opened, the same onTierOpened convention as drawingController above.
 var rulerController = PetrobrainRuler.createController({
   viewer: viewer,
-  manager: glassTools,
-  chartAreaElement: document.getElementById("chart-area"),
+  manager: chartTools,
   toolbarContainer: document.getElementById("ruler-toolbar")
+});
+
+document.getElementById("clear-tools-btn").addEventListener("click", function () {
+  chartTools.clearAll();
+});
+
+// U25: a right-click anywhere on the chart switches to the hand tool and suppresses the native
+// context menu, regardless of what was active or what is under the pointer (including a tool
+// instance -- chart-tools.js's own onPointerDownCapture already ignores a non-primary mouse
+// button, so a right-click never grabs a tool first).
+document.getElementById("chart-area").addEventListener("contextmenu", function (e) {
+  e.preventDefault();
+  drawingController.selectHand();
+});
+
+function renderLayers() {
+  var layers = drawingController.getLayers();
+  var enabled = drawingController.isEnabled();
+  var rowsEl = document.getElementById("layer-rows");
+  rowsEl.innerHTML = "";
+  layers.forEach(function (layer) {
+    var row = document.createElement("span");
+    row.className = "layer-row" + (layer.active ? " active" : "");
+    var checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = layer.visible;
+    checkbox.disabled = !enabled;
+    checkbox.addEventListener("click", function (e) {
+      e.stopPropagation();
+      drawingController.setLayerVisible(layer.id, checkbox.checked);
+    });
+    var label = document.createElement("span");
+    label.textContent = layer.name;
+    row.appendChild(checkbox);
+    row.appendChild(label);
+    row.addEventListener("click", function () {
+      drawingController.selectLayer(layer.id);
+      renderLayers();
+    });
+    rowsEl.appendChild(row);
+  });
+  document.getElementById("add-layer-btn").disabled = !enabled;
+  document.getElementById("layers-toolbar").classList.toggle("disabled", !enabled);
+}
+
+document.getElementById("add-layer-btn").addEventListener("click", function () {
+  drawingController.addLayer();
+  renderLayers();
 });
 
 // The tier currently open: {terrain, tier, info}. Used to carry the view
@@ -261,7 +337,9 @@ function openTier(terrain, tier, keepView) {
       current = {terrain: terrain, tier: tier, info: info};
       viewer.open(buildTileSource(terrain, tier, info));
       drawingController.onTierOpened(terrain, tier);
+      chartTools.onTerrainOpened(terrain);
       rulerController.onTierOpened(terrain, tier);
+      renderLayers();
       setStatus(terrain + " / " + tier);
     })
     .catch(function (err) {

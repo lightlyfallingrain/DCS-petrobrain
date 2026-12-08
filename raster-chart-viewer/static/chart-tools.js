@@ -1,0 +1,521 @@
+"use strict";
+
+// RC-3: shared mechanics for a "chart tool" -- a measuring instrument (the ruler now; the compass
+// rose and harppi later, per plan.md U17) that lies *on the chart*, in chart (image) coordinates,
+// exactly like an RC-2 marker stroke -- not on a screen-fixed "glass" (that metaphor was abandoned
+// 2026-12-08, U20: "no glass. Tools *on the map* and they stay fixed on the map."). Video game
+// add-on context -- this is a browser measuring-tool mechanism over DCS World's own RasterCharts,
+// nothing here touches real hardware.
+//
+// Renamed from glass-tools.js (C8): every comment and name here now describes the chart-anchored
+// model, not the abandoned glass one. See plans/rc3-chart-measuring/implementation.md for the
+// second-pass account of why.
+//
+// This module owns everything a chart tool's *handling* has in common, so a second tool is a new
+// instance of this shape with different hit/draw/geometry, not a copy of the handling:
+//   - a pure core (point-in-rect, z-order bookkeeping) with no DOM, exported for `node --test`;
+//   - a DOM/pointer/OpenSeadragon wiring layer, `createManager`, built only when a browser
+//     `document` exists.
+//
+// U22 ("multiple instances, added and removed by hand") made the registry a *list of instances*,
+// not one-of-each: `registerKind(kind, factory, dropTargetElement)` registers a tool *kind* (the
+// ruler now); `addInstance(kind)` / `removeInstance(instance)` / `clearAll()` manage instances of
+// any registered kind. Every instance's own shape -- hit-testing, handle-dragging, drawing -- is
+// supplied by that kind's own factory (see ruler.js), never assumed here.
+//
+// Rendering (C7): every tool instance paints onto one shared `#tools-overlay` canvas via the
+// viewport's own chart->screen projection (`viewer.viewport.imageToViewerElementCoordinates`),
+// the same mechanism drawing.js already uses for RC-2 strokes -- not a DOM element per tool with a
+// CSS transform (the first implementation pass's choice, valid only while a tool was screen-fixed
+// and never needed chart coordinates at all; U13, the premise for that choice, is gone).
+//
+// Hit-testing is done in *chart* coordinates: the raw pointer position is converted once
+// (`viewer.viewport.viewerElementToImageCoordinates`) before any tool's own `hitTest` ever sees it,
+// so a tool's hit/drag geometry is expressed in the same chart-px frame as its `center`/`lengthPx`.
+// Every tool's own screen footprint is otherwise irrelevant to hit-testing -- there is no DOM
+// element to test against at all (U18's "every tool's own hit-testing is pure script, never
+// `event.target`" carries over unchanged from the first pass; only the coordinate frame changed).
+//
+// There is no viewport-clamping any more: a chart-anchored tool going off-screen after a pan is
+// correct, exactly like an RC-2 stroke going off-screen -- the whole `clampCenter`/`reclampTool`
+// mechanism this module had in its first two passes existed only because a *screen*-anchored tool
+// had to stay inside the viewport, and is dead weight once the anchoring model flipped (U20).
+(function () {
+  "use strict";
+
+  function isFiniteNumber(value) {
+    return typeof value === "number" && isFinite(value);
+  }
+
+  // True when `point` ({x, y}) falls within `rect` (an object with `left`/`top`/`right`/`bottom`,
+  // e.g. a DOM `getBoundingClientRect()` result) -- used to test whether a dropped tool instance
+  // landed on its own toolbar button (U22: "dragging an instance onto its toolbar button removes
+  // it"). Non-finite input is sane-values-rejected to "not inside" rather than propagating NaN
+  // comparisons (which would otherwise always evaluate false anyway, but is made explicit here
+  // since this function's result gates a destructive action, removeInstance).
+  function pointInRect(point, rect) {
+    if (
+      !point ||
+      !isFiniteNumber(point.x) ||
+      !isFiniteNumber(point.y) ||
+      !rect ||
+      !isFiniteNumber(rect.left) ||
+      !isFiniteNumber(rect.top) ||
+      !isFiniteNumber(rect.right) ||
+      !isFiniteNumber(rect.bottom)
+    ) {
+      return false;
+    }
+    return point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom;
+  }
+
+  // Moves `item` (found by identity) to the end of `list`, in place -- "the tool last touched
+  // comes to the top" (U17/U22), where array order doubles as both paint order and hit-test
+  // priority (the manager below draws/searches the list in this same order). Returns whether
+  // `item` was found.
+  function moveToEnd(list, item) {
+    var i = list.indexOf(item);
+    if (i < 0) {
+      return false;
+    }
+    list.splice(i, 1);
+    list.push(item);
+    return true;
+  }
+
+  var core = {
+    pointInRect: pointInRect,
+    moveToEnd: moveToEnd
+  };
+
+  // DOM/OpenSeadragon wiring. Guarded so this file loads cleanly under `node --test` (no
+  // `document`/`window`) as well as in the browser -- only the pure functions above are reachable
+  // from Node.
+  if (typeof document !== "undefined" && typeof window !== "undefined") {
+    // Builds the one shared manager for every chart tool on the page. `options`:
+    //   viewer           -- the OpenSeadragon.Viewer instance.
+    //   chartAreaElement -- the common ancestor `#viewer` and every tool's rendering surface share;
+    //                       also where the manager's own capture-phase pointer listeners bind, so a
+    //                       press anywhere in the chart area is seen before OpenSeadragon's own
+    //                       trackers (bound to `#viewer`'s descendants) ever see it.
+    //   canvas           -- the `#tools-overlay` <canvas>, a DOM sibling of `#draw-overlay` and
+    //                       after it in document order (so it paints on top, U24: tools are always
+    //                       drawn above every drawing layer). `pointer-events: none`, like
+    //                       `#draw-overlay` -- painting only, never a hit-test target.
+    // Returns {registerKind, addInstance, removeInstance, clearAll, setKindEnabled,
+    // onTerrainOpened} -- see each function's own comment below.
+    core.createManager = function (options) {
+      var viewer = options.viewer;
+      var chartAreaElement = options.chartAreaElement;
+      var canvas = options.canvas;
+      var ctx = canvas.getContext("2d");
+
+      // Registered tool instances, in z-order (index 0 bottom, last top -- see moveToEnd above).
+      // Plan U17/U22: hit-testing, press priority and gesture routing all work over this list, not
+      // a single hardcoded tool or one-of-each-kind.
+      var tools = [];
+      // kind -> factory({center, angleDeg, lengthPx}) => instance. Set by registerKind.
+      var factories = {};
+      // kind -> the toolbar element a dragged instance of that kind is removed by dropping onto
+      // (U22). Set by registerKind; may be omitted.
+      var dropTargets = {};
+      // kind -> whether instances of that kind are currently interactive/drawn (U1-style tier
+      // gating, now per kind rather than per instance -- an instance is never deleted by a tier
+      // switch, only hidden, so it "reappears on switching back" per the plan's own acceptance
+      // item).
+      var kindEnabled = {};
+
+      // The terrain the currently-loaded instance list was loaded for -- persistence is
+      // terrain-keyed (C9), exactly like drawing.js's own strokes.
+      var currentTerrainKey = null;
+
+      // The one gesture in progress, or null. mode "move": the pointer drags `gesture.tool`'s
+      // whole body, keeping its angle -- "new chart-space center = pointer's chart position + the
+      // grab offset, recomputed each pointermove" (plan, Stage 1): `grabOffset` itself is fixed at
+      // grab time (a constant chart-space delta), but the pointer's *current* chart position is
+      // read fresh from the viewport on every move, never cached, since the viewport can still be
+      // mid-animation when a press lands (Risk: "OSD event interplay"). mode "rotate": the pointer
+      // drags one of the tool's own end handles (U19); `gesture.handleEnd` is whichever one, and
+      // the tool's own `handleDrag` supplies the new centre/angle, about the *other* end. A second
+      // pointer landing abandons the gesture outright (U18) rather than starting anything of its
+      // own.
+      var gesture = null;
+
+      function storageKey(terrainKey) {
+        return "petrobrain-rc3-tools:" + terrainKey;
+      }
+
+      function serializeTools() {
+        return JSON.stringify(
+          tools.map(function (tool) {
+            return {
+              kind: tool.kind,
+              center: { x: tool.center.x, y: tool.center.y },
+              angleDeg: tool.angleDeg,
+              lengthPx: tool.lengthPx
+            };
+          })
+        );
+      }
+
+      // Defensively parses a sessionStorage value back into a tool-instance list (C9): malformed
+      // JSON, the wrong shape, an unregistered kind, or a non-finite center/angle never throws --
+      // each bad entry is dropped, parsing continues with whatever is left (the same posture
+      // drawing.js's own parseStore has). Every float read from storage is finite-checked here,
+      // at the point it enters the process (root CLAUDE.md's standing rule).
+      function parseTools(json) {
+        var data;
+        try {
+          data = JSON.parse(json);
+        } catch (e) {
+          return [];
+        }
+        if (!Array.isArray(data)) {
+          return [];
+        }
+        var result = [];
+        for (var i = 0; i < data.length; i++) {
+          var entry = data[i];
+          if (!entry || typeof entry !== "object") {
+            continue;
+          }
+          var factory = factories[entry.kind];
+          if (!factory) {
+            continue;
+          }
+          if (
+            !entry.center ||
+            !isFiniteNumber(entry.center.x) ||
+            !isFiniteNumber(entry.center.y) ||
+            !isFiniteNumber(entry.angleDeg)
+          ) {
+            continue;
+          }
+          var lengthPx = isFiniteNumber(entry.lengthPx) ? entry.lengthPx : undefined;
+          var instance = factory({
+            center: { x: entry.center.x, y: entry.center.y },
+            angleDeg: entry.angleDeg,
+            lengthPx: lengthPx
+          });
+          instance.kind = entry.kind;
+          result.push(instance);
+        }
+        return result;
+      }
+
+      function save() {
+        if (!currentTerrainKey) {
+          return;
+        }
+        try {
+          window.sessionStorage.setItem(storageKey(currentTerrainKey), serializeTools());
+        } catch (e) {
+          // sessionStorage unavailable or full: instances stay in memory for this tab only, a
+          // quiet degradation of U23, not a thrown error -- matching drawing.js's own posture.
+        }
+      }
+
+      function load(terrainKey) {
+        var raw = null;
+        try {
+          raw = window.sessionStorage.getItem(storageKey(terrainKey));
+        } catch (e) {
+          raw = null;
+        }
+        tools = raw ? parseTools(raw) : [];
+      }
+
+      function resizeCanvas() {
+        var rect = chartAreaElement.getBoundingClientRect();
+        var dpr = window.devicePixelRatio || 1;
+        var widthPx = Math.max(1, Math.round(rect.width * dpr));
+        var heightPx = Math.max(1, Math.round(rect.height * dpr));
+        if (canvas.width !== widthPx) {
+          canvas.width = widthPx;
+        }
+        if (canvas.height !== heightPx) {
+          canvas.height = heightPx;
+        }
+        canvas.style.width = rect.width + "px";
+        canvas.style.height = rect.height + "px";
+        return dpr;
+      }
+
+      // Chart (image) point -> viewer-element (screen/CSS) point, the projection every tool's own
+      // `draw` uses to place itself -- the same conversion drawing.js's `toScreen` makes for a
+      // stroke point.
+      function project(chartPoint) {
+        var p = viewer.viewport.imageToViewerElementCoordinates(
+          new OpenSeadragon.Point(chartPoint.x, chartPoint.y)
+        );
+        return { x: p.x, y: p.y };
+      }
+
+      // Redraws every enabled tool instance onto the shared canvas, top of the z-order last (so a
+      // later instance in `tools` paints over an earlier one, matching hit-test priority below).
+      // Called on every OpenSeadragon `update-viewport`/`resize` tick and after any instance
+      // mutation (add/remove/clear/gesture) -- there is no cheaper "just move the DOM element"
+      // path any more (C7), since every tool now paints via the chart->screen projection, which
+      // changes with pan/zoom exactly like a stroke's own screen position does.
+      function redraw() {
+        var dpr = resizeCanvas();
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        if (!viewer.viewport) {
+          return;
+        }
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        tools.forEach(function (tool) {
+          if (!kindEnabled[tool.kind]) {
+            return;
+          }
+          tool.draw(ctx, project);
+        });
+        ctx.restore();
+      }
+
+      // Raw pointer event -> chart (image) point, in the same frame as every tool's own
+      // `center`/`hitTest`/`handleDrag`. Read fresh from the viewport on every call (never
+      // cached) -- see the `gesture` comment above on why that matters mid-animation. Returns
+      // null while the viewport is not yet open.
+      function localToChartPoint(e) {
+        if (!viewer.viewport) {
+          return null;
+        }
+        var rect = chartAreaElement.getBoundingClientRect();
+        var screenPoint = new OpenSeadragon.Point(e.clientX - rect.left, e.clientY - rect.top);
+        var img = viewer.viewport.viewerElementToImageCoordinates(screenPoint);
+        if (!isFiniteNumber(img.x) || !isFiniteNumber(img.y)) {
+          return null;
+        }
+        return { x: img.x, y: img.y };
+      }
+
+      // The chart-space point at the centre of the current view -- where `addInstance` places a
+      // new instance (plan: "centred on the current view"). `viewportToImageCoordinates` is the
+      // viewport-coordinate -> chart-px conversion; `getCenter()` is OpenSeadragon's own current
+      // viewport centre.
+      function viewCentreChartPoint() {
+        if (!viewer.viewport) {
+          return { x: 0, y: 0 };
+        }
+        var img = viewer.viewport.viewportToImageCoordinates(viewer.viewport.getCenter());
+        if (!isFiniteNumber(img.x) || !isFiniteNumber(img.y)) {
+          return { x: 0, y: 0 };
+        }
+        return { x: img.x, y: img.y };
+      }
+
+      // The top-most enabled tool whose own `hitTest` matches `chartPoint`, and the zone it
+      // matched (whatever shape its own `hitTest` returns, e.g. `{zone: "body"}` or `{zone:
+      // "handle", end}` for the ruler) -- or null. Searched top-most first (end of the array) so
+      // an overlapping instance that was last brought to front wins the press (U17/U22).
+      function findHit(chartPoint) {
+        for (var i = tools.length - 1; i >= 0; i--) {
+          var tool = tools[i];
+          if (!kindEnabled[tool.kind]) {
+            continue;
+          }
+          var zone = tool.hitTest(chartPoint);
+          if (zone) {
+            return { tool: tool, zone: zone };
+          }
+        }
+        return null;
+      }
+
+      // Native pointer handling, capture phase, on chartAreaElement -- the common ancestor of
+      // `#tools-overlay`, `#draw-overlay` and `#viewer` (the same "capture phase on an ancestor
+      // runs first, structurally" reasoning RC-2's multitouch fix verified against the vendored
+      // OpenSeadragon source). Every surface here is `pointer-events: none` except `#viewer`
+      // itself, so this is the only place a press is ever attributed to a tool at all.
+      function onPointerDownCapture(e) {
+        // U25: a non-primary mouse button (a right-click) never grabs or moves a tool -- it is
+        // left untouched so it still reaches `#chart-area`'s own `contextmenu` listener
+        // (index.html), which switches to the hand tool and suppresses the native menu. Touch and
+        // pen presses have no secondary-button concept and are unaffected.
+        if (e.pointerType === "mouse" && e.button !== 0) {
+          return;
+        }
+        if (gesture) {
+          // A second pointer landing while a gesture is already in progress abandons it (U18):
+          // it is not upgraded to anything, and this new pointerdown is left untouched so it can
+          // still reach OpenSeadragon's own trackers for a pinch or a pan.
+          if (e.pointerId !== gesture.pointerId) {
+            gesture = null;
+          }
+          return;
+        }
+        var chartPoint = localToChartPoint(e);
+        if (!chartPoint) {
+          return;
+        }
+        var hit = findHit(chartPoint);
+        if (!hit) {
+          return;
+        }
+        var tool = hit.tool;
+        moveToEnd(tools, tool);
+        if (hit.zone.zone === "handle") {
+          gesture = { tool: tool, mode: "rotate", pointerId: e.pointerId, handleEnd: hit.zone.end };
+        } else {
+          gesture = {
+            tool: tool,
+            mode: "move",
+            pointerId: e.pointerId,
+            grabOffset: { dx: tool.center.x - chartPoint.x, dy: tool.center.y - chartPoint.y }
+          };
+        }
+        redraw();
+        e.preventDefault();
+        e.stopPropagation();
+      }
+
+      function onPointerMoveCapture(e) {
+        var g = gesture;
+        if (!g || e.pointerId !== g.pointerId) {
+          return;
+        }
+        var chartPoint = localToChartPoint(e);
+        if (!chartPoint) {
+          return;
+        }
+        if (g.mode === "move") {
+          g.tool.center = { x: chartPoint.x + g.grabOffset.dx, y: chartPoint.y + g.grabOffset.dy };
+        } else {
+          // Rotate about the other end (U19). The tool's own `handleDrag` returns null for a
+          // degenerate drag (pointer exactly on the fixed end) -- sane values: keep the previous
+          // centre/angle rather than spin toward an undefined direction.
+          var result = g.tool.handleDrag(g.handleEnd, chartPoint);
+          if (result) {
+            g.tool.center = result.center;
+            g.tool.angleDeg = result.angleDeg;
+          }
+        }
+        redraw();
+        e.preventDefault();
+        e.stopPropagation();
+      }
+
+      function onPointerUpCapture(e) {
+        var g = gesture;
+        if (!g || e.pointerId !== g.pointerId) {
+          return;
+        }
+        gesture = null;
+        if (g.mode === "move") {
+          var dropEl = dropTargets[g.tool.kind];
+          if (dropEl && pointInRect({ x: e.clientX, y: e.clientY }, dropEl.getBoundingClientRect())) {
+            // U22: dragging an instance onto its own toolbar button removes it, instead of just
+            // ending the move where it was dropped.
+            removeInstance(g.tool);
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
+        }
+        save();
+        redraw();
+        e.preventDefault();
+        e.stopPropagation();
+      }
+
+      chartAreaElement.addEventListener("pointerdown", onPointerDownCapture, true);
+      chartAreaElement.addEventListener("pointermove", onPointerMoveCapture, true);
+      chartAreaElement.addEventListener("pointerup", onPointerUpCapture, true);
+      chartAreaElement.addEventListener("pointercancel", onPointerUpCapture, true);
+
+      viewer.addHandler("update-viewport", redraw);
+      viewer.addHandler("resize", redraw);
+
+      function registerKind(kind, factory, dropTargetElement) {
+        factories[kind] = factory;
+        dropTargets[kind] = dropTargetElement || null;
+        if (!(kind in kindEnabled)) {
+          kindEnabled[kind] = false;
+        }
+      }
+
+      // Adds a new instance of `kind` at the current view centre (U22: "each press of the
+      // 'Ruler' button adds a *new* instance... centred on the current view"). Returns the new
+      // instance, or null if `kind` is unregistered or not currently enabled (tier-gated).
+      function addInstance(kind) {
+        var factory = factories[kind];
+        if (!factory || !kindEnabled[kind]) {
+          return null;
+        }
+        var instance = factory({ center: viewCentreChartPoint(), angleDeg: 0 });
+        instance.kind = kind;
+        tools.push(instance);
+        save();
+        redraw();
+        return instance;
+      }
+
+      function removeInstance(tool) {
+        var i = tools.indexOf(tool);
+        if (i < 0) {
+          return false;
+        }
+        tools.splice(i, 1);
+        save();
+        redraw();
+        return true;
+      }
+
+      function clearAll() {
+        tools = [];
+        save();
+        redraw();
+      }
+
+      // Tier-gates every instance of `kind` at once (U1-style), without deleting any of them --
+      // "gone (not drawn, not grabbable) on 64m, reappears on switching back to 32m" (plan
+      // acceptance) only works if instances survive a tier switch in memory, hidden rather than
+      // removed.
+      function setKindEnabled(kind, enabled) {
+        kindEnabled[kind] = Boolean(enabled);
+        redraw();
+      }
+
+      // Loads this terrain's persisted instances (C9) the first time it is seen; a repeat call
+      // with the same terrainKey (e.g. a tier switch on the same terrain) is a no-op, matching
+      // drawing.js's own `onTierOpened` convention for when to reload from storage.
+      function onTerrainOpened(terrainKey) {
+        if (currentTerrainKey === terrainKey) {
+          return;
+        }
+        currentTerrainKey = terrainKey;
+        load(terrainKey);
+        redraw();
+      }
+
+      return {
+        // Registers a tool kind. `factory(initial)` -- `initial` is `{center: {x, y}, angleDeg,
+        // lengthPx}` (`lengthPx` may be `undefined`; the factory supplies its own default) --
+        // must return an instance supplying: `center` (mutable `{x, y}`, chart px), `angleDeg`
+        // (mutable, degrees), `lengthPx` (chart px, read back for persistence), `hitTest(point)`
+        // (chart-px point; returns null or a zone object, e.g. `{zone: "body"}` or `{zone:
+        // "handle", end}` for the ruler), `handleDrag(handleEnd, point)` (chart-px point; returns
+        // the new `{center, angleDeg}` for dragging that zone, or null for a degenerate drag --
+        // see ruler.js) and `draw(ctx, project)` (`project(chartPoint)` -> screen `{x, y}`; paints
+        // the instance onto the shared canvas, already scaled/cleared by the manager).
+        // `dropTargetElement`, if given, is the toolbar element a dragged instance of this kind is
+        // removed by dropping onto (U22).
+        registerKind: registerKind,
+        addInstance: addInstance,
+        removeInstance: removeInstance,
+        clearAll: clearAll,
+        setKindEnabled: setKindEnabled,
+        onTerrainOpened: onTerrainOpened
+      };
+    };
+  }
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = core;
+  }
+  if (typeof window !== "undefined") {
+    window.PetrobrainChartTools = core;
+  }
+})();

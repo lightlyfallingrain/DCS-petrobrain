@@ -1,8 +1,15 @@
-// RC-3 stage 1: unit tests for ruler.js's pure core (no DOM) -- the ruler's own tick engraving
-// and bounding shape. The mechanics it shares with every glass tool (angle normalisation, wheel
-// rotation/momentum, twist, clamping) are tested in glass-tools.test.mjs instead. Video game
-// add-on context -- this tests a browser measuring tool over DCS World's own RasterCharts,
+// RC-3: unit tests for ruler.js's pure core (no DOM) -- the ruler's own fixed tick engraving and
+// its two end handles' hit-testing/rotate-about-the-other-end geometry. The mechanics it shares
+// with every chart tool (point-in-rect, z-order) are tested in chart-tools.test.mjs instead. Video
+// game add-on context -- this tests a browser measuring tool over DCS World's own RasterCharts,
 // nothing here touches real hardware.
+//
+// U20/U21 rewrote this module's own engraving and coordinate frame: the adaptive 1-2-5-ladder/
+// level-of-detail tick system (pickMinorStepKm, the old buildTickList signature) and the
+// clamp-only rectHalfExtent are gone -- the ruler is now a fixed 200 km instrument, a tick every
+// 20 km, nothing more, with no viewport-clamp left to feed. hitTestRuler's handle radius is now an
+// explicit parameter (the caller resolves the current zoom's effective radius, C6), not a module
+// constant read from inside the function.
 //
 // Run with: node --test raster-chart-viewer/tests/js/*.test.mjs
 // (the bare directory form fails to discover .mjs files on Node 22 here)
@@ -10,88 +17,54 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import Ruler from "../../static/ruler.js";
 
-// -- pickMinorStepKm ------------------------------------------------------
+// -- normalizeAngleDeg ------------------------------------------------------
 
-test("pickMinorStepKm picks the smallest 1-2-5 ladder step clearing the target spacing", () => {
-  assert.equal(Ruler.pickMinorStepKm(10), 1);
-  assert.equal(Ruler.pickMinorStepKm(1), 10);
+test("normalizeAngleDeg keeps an angle already in [0, 360) unchanged", () => {
+  assert.equal(Ruler.normalizeAngleDeg(0), 0);
+  assert.equal(Ruler.normalizeAngleDeg(45), 45);
 });
 
-test("pickMinorStepKm falls back to 1 km for a non-finite or non-positive scale (sane values)", () => {
-  assert.equal(Ruler.pickMinorStepKm(NaN), 1);
-  assert.equal(Ruler.pickMinorStepKm(0), 1);
-  assert.equal(Ruler.pickMinorStepKm(-5), 1);
+test("normalizeAngleDeg wraps 360 and above down into [0, 360)", () => {
+  assert.equal(Ruler.normalizeAngleDeg(360), 0);
+  assert.equal(Ruler.normalizeAngleDeg(370), 10);
 });
 
-// -- buildTickList --------------------------------------------------------
-
-test("buildTickList lays out minor/medium/major ticks with zero at one end", () => {
-  // pxPerKm = 1.5 -> minor step 10 km (15 px), medium 50 km, major 100 km (150 px, exactly
-  // MIN_LABEL_SPACING_PX, so no label is skipped).
-  const data = Ruler.buildTickList(1.5, 300);
-  assert.equal(data.stepKm, 10);
-  assert.equal(data.mediumKm, 50);
-  assert.equal(data.majorKm, 100);
-  assert.equal(data.ticks.length, 21);
-  assert.deepEqual(data.ticks[0], { km: 0, offsetPx: 0, tickClass: "major", label: "0" });
-  const medium5 = data.ticks.find((t) => t.km === 50);
-  assert.deepEqual(medium5, { km: 50, offsetPx: 75, tickClass: "medium", label: null });
-  const major10 = data.ticks.find((t) => t.km === 100);
-  assert.deepEqual(major10, { km: 100, offsetPx: 150, tickClass: "major", label: "100" });
-  const last = data.ticks[data.ticks.length - 1];
-  assert.deepEqual(last, { km: 200, offsetPx: 300, tickClass: "major", label: "200 km" });
+test("normalizeAngleDeg wraps a negative angle up into [0, 360)", () => {
+  assert.equal(Ruler.normalizeAngleDeg(-10), 350);
+  assert.equal(Ruler.normalizeAngleDeg(-370), 350);
 });
 
-test("buildTickList drops colliding major labels, keeping the outermost one's unit suffix", () => {
-  // pxPerKm = 1 -> minor step 10 km (10 px), major 100 km (100 px) -- under
-  // MIN_LABEL_SPACING_PX (150), so every other major label is dropped.
-  const data = Ruler.buildTickList(1, 1000);
-  const majors = data.ticks.filter((t) => t.tickClass === "major");
-  assert.deepEqual(
-    majors.map((t) => t.label),
-    ["0", null, "200", null, "400", null, "600", null, "800", null, "1000 km"]
-  );
+test("normalizeAngleDeg rejects a non-finite angle to 0 (sane values)", () => {
+  assert.equal(Ruler.normalizeAngleDeg(NaN), 0);
+  assert.equal(Ruler.normalizeAngleDeg(Infinity), 0);
+  assert.equal(Ruler.normalizeAngleDeg(-Infinity), 0);
 });
 
-test("buildTickList returns no ticks for a non-finite or non-positive scale/length (sane values)", () => {
-  assert.deepEqual(Ruler.buildTickList(NaN, 100), { stepKm: null, mediumKm: null, majorKm: null, ticks: [] });
-  assert.deepEqual(Ruler.buildTickList(10, 0), { stepKm: null, mediumKm: null, majorKm: null, ticks: [] });
-  assert.deepEqual(Ruler.buildTickList(10, -5), { stepKm: null, mediumKm: null, majorKm: null, ticks: [] });
-  assert.deepEqual(Ruler.buildTickList(-1, 100), { stepKm: null, mediumKm: null, majorKm: null, ticks: [] });
+// -- buildTickList (U21: fixed step, nothing adaptive) -----------------------
+
+test("buildTickList lays out a tick every step, zero at one end, through the full length", () => {
+  // The shipped ruler: 6,250 chart px long (200 km at 32 m/px), a tick every 625 chart px (20 km).
+  const ticks = Ruler.buildTickList(Ruler.RULER_LENGTH_CHART_PX, Ruler.RULER_TICK_STEP_CHART_PX);
+  assert.equal(ticks.length, 11);
+  assert.deepEqual(ticks[0], { offsetPx: 0 });
+  assert.deepEqual(ticks[1], { offsetPx: 625 });
+  assert.deepEqual(ticks[ticks.length - 1], { offsetPx: 6250 });
 });
 
-test("buildTickList's chosen step always keeps every drawn tick class at or above MIN_TICK_SPACING_PX", () => {
-  // Regression guard for the structural relationship documented next to MIN_TICK_SPACING_PX in
-  // ruler.js: MIN_MINOR_TICK_TARGET_PX is >= it today, so this should hold across a wide zoom
-  // sweep even though the per-class drop branch itself is unreachable at today's constants.
-  [0.0001, 0.01, 1, 100, 100000].forEach((pxPerKm) => {
-    const data = Ruler.buildTickList(pxPerKm, 1000);
-    data.ticks.forEach((tick) => {
-      const spacingPx =
-        (tick.tickClass === "major" ? data.majorKm : tick.tickClass === "medium" ? data.mediumKm : data.stepKm) *
-        pxPerKm;
-      assert.ok(spacingPx >= Ruler.MIN_TICK_SPACING_PX, tick.tickClass + " spacing " + spacingPx + " at pxPerKm=" + pxPerKm);
-    });
-  });
+test("buildTickList works for an arbitrary length/step pair, not just the shipped constants", () => {
+  const ticks = Ruler.buildTickList(300, 100);
+  assert.deepEqual(ticks, [{ offsetPx: 0 }, { offsetPx: 100 }, { offsetPx: 200 }, { offsetPx: 300 }]);
 });
 
-// -- rectHalfExtent --------------------------------------------------------
-
-test("rectHalfExtent at 0 degrees is half the length and half the width", () => {
-  const result = Ruler.rectHalfExtent(100, 20, 0);
-  assert.deepEqual(result, { halfW: 50, halfH: 10 });
+test("buildTickList returns no ticks for a non-finite or non-positive length/step (sane values)", () => {
+  assert.deepEqual(Ruler.buildTickList(NaN, 100), []);
+  assert.deepEqual(Ruler.buildTickList(300, 0), []);
+  assert.deepEqual(Ruler.buildTickList(300, -5), []);
+  assert.deepEqual(Ruler.buildTickList(-1, 100), []);
+  assert.deepEqual(Ruler.buildTickList(300, Infinity), []);
 });
 
-test("rectHalfExtent at 90 degrees swaps length and width", () => {
-  const result = Ruler.rectHalfExtent(100, 20, 90);
-  assert.ok(Math.abs(result.halfW - 10) < 1e-9);
-  assert.ok(Math.abs(result.halfH - 50) < 1e-9);
-});
-
-test("rectHalfExtent falls back to a zero extent for non-finite input (sane values)", () => {
-  assert.deepEqual(Ruler.rectHalfExtent(NaN, 20, 0), { halfW: 0, halfH: 0 });
-  assert.deepEqual(Ruler.rectHalfExtent(100, 20, Infinity), { halfW: 0, halfH: 0 });
-});
+// -- engravedEdgeLine (coordinate-agnostic: unchanged by the chart-px switch, U20) -------------
 
 test("engravedEdgeLine: horizontal ruler's ticked edge runs along its top, 0 at the left", () => {
   const edge = Ruler.engravedEdgeLine({ x: 100, y: 50 }, 200, 20, 0);
@@ -110,64 +83,78 @@ test("engravedEdgeLine returns null for non-finite input (sane values)", () => {
   assert.equal(Ruler.engravedEdgeLine(null, 200, 20, 0), null);
 });
 
-// -- hitTestRuler (U19: the end handles, dragging-rotates-about-the-other-end) --------------
+// -- hitTestRuler (U19: the end handles, dragging-rotates-about-the-other-end; -----------------
+//    C6: handle radius is now an explicit parameter, not a module constant) --------------------
 
 // A horizontal ruler, center (100, 50), length 200, width 20: near/"0 km" end (handle 0) at
 // (0, 50), far end (handle 1) at (200, 50) -- matching engravedEdgeLine's own "zero"/"end" points
-// for the same shape (ignoring its half-width y offset).
+// for the same shape (ignoring its half-width y offset). handleRadius 14 throughout, matching the
+// screen-px figure the first two passes used as a module constant, now passed explicitly.
 
 test("hitTestRuler hits handle 0 exactly at the near end", () => {
-  assert.deepEqual(Ruler.hitTestRuler({ x: 0, y: 50 }, { x: 100, y: 50 }, 200, 20, 0), {
+  assert.deepEqual(Ruler.hitTestRuler({ x: 0, y: 50 }, { x: 100, y: 50 }, 200, 20, 0, 14), {
     zone: "handle",
     end: 0
   });
 });
 
 test("hitTestRuler hits handle 1 exactly at the far end", () => {
-  assert.deepEqual(Ruler.hitTestRuler({ x: 200, y: 50 }, { x: 100, y: 50 }, 200, 20, 0), {
+  assert.deepEqual(Ruler.hitTestRuler({ x: 200, y: 50 }, { x: 100, y: 50 }, 200, 20, 0, 14), {
     zone: "handle",
     end: 1
   });
 });
 
 test("hitTestRuler's handle hit area extends past the body rectangle (U19)", () => {
-  // width 20 means the body rectangle's half-height is 10; HANDLE_HIT_RADIUS_PX (14) is bigger,
-  // so a point outside the rectangle on the y axis, and also past the length-wise end, still
-  // hits the handle -- the point this plan item exists to guarantee.
+  // width 20 means the body rectangle's half-height is 10; handleRadius 14 is bigger, so a point
+  // outside the rectangle on the y axis, and also past the length-wise end, still hits the handle
+  // -- the point this plan item exists to guarantee.
   const point = { x: -4, y: 50 }; // 4px beyond the near end along the ruler's own axis
-  assert.deepEqual(Ruler.hitTestRuler(point, { x: 100, y: 50 }, 200, 20, 0), { zone: "handle", end: 0 });
+  assert.deepEqual(Ruler.hitTestRuler(point, { x: 100, y: 50 }, 200, 20, 0, 14), { zone: "handle", end: 0 });
+});
+
+test("hitTestRuler's handle radius is the caller's parameter, not a fixed constant (C6)", () => {
+  // The same point 4px beyond the near end misses with a smaller radius than the distance (4.03px
+  // from the handle centre -- (-4, 50) vs handle at (-100+100=... local (-100,0))), and hits with
+  // a larger one -- demonstrating the radius is actually threaded through, not read from a module
+  // constant regardless of what is passed.
+  const point = { x: -4, y: 50 };
+  assert.equal(Ruler.hitTestRuler(point, { x: 100, y: 50 }, 200, 20, 0, 1), null);
+  assert.deepEqual(Ruler.hitTestRuler(point, { x: 100, y: 50 }, 200, 20, 0, 14), { zone: "handle", end: 0 });
 });
 
 test("hitTestRuler hits the body between the handles, away from either", () => {
-  assert.deepEqual(Ruler.hitTestRuler({ x: 100, y: 50 }, { x: 100, y: 50 }, 200, 20, 0), { zone: "body" });
+  assert.deepEqual(Ruler.hitTestRuler({ x: 100, y: 50 }, { x: 100, y: 50 }, 200, 20, 0, 14), { zone: "body" });
 });
 
 test("hitTestRuler misses entirely off the ruler", () => {
-  assert.equal(Ruler.hitTestRuler({ x: 100, y: 500 }, { x: 100, y: 50 }, 200, 20, 0), null);
+  assert.equal(Ruler.hitTestRuler({ x: 100, y: 500 }, { x: 100, y: 50 }, 200, 20, 0, 14), null);
 });
 
 test("hitTestRuler works in the rotated frame (90 degrees)", () => {
   // Rotated 90 deg about its centre (100, 50): the near end moves to (100, -50), the far end to
   // (100, 150) -- same transform engravedEdgeLine's own rotated-90 test uses.
-  assert.deepEqual(Ruler.hitTestRuler({ x: 100, y: -50 }, { x: 100, y: 50 }, 200, 20, 90), {
+  assert.deepEqual(Ruler.hitTestRuler({ x: 100, y: -50 }, { x: 100, y: 50 }, 200, 20, 90, 14), {
     zone: "handle",
     end: 0
   });
-  assert.deepEqual(Ruler.hitTestRuler({ x: 100, y: 150 }, { x: 100, y: 50 }, 200, 20, 90), {
+  assert.deepEqual(Ruler.hitTestRuler({ x: 100, y: 150 }, { x: 100, y: 50 }, 200, 20, 90, 14), {
     zone: "handle",
     end: 1
   });
 });
 
 test("hitTestRuler returns null for non-finite input (sane values)", () => {
-  assert.equal(Ruler.hitTestRuler({ x: NaN, y: 0 }, { x: 100, y: 50 }, 200, 20, 0), null);
-  assert.equal(Ruler.hitTestRuler({ x: 0, y: 0 }, null, 200, 20, 0), null);
-  assert.equal(Ruler.hitTestRuler({ x: 0, y: 0 }, { x: 100, y: 50 }, NaN, 20, 0), null);
-  assert.equal(Ruler.hitTestRuler({ x: 0, y: 0 }, { x: 100, y: 50 }, 200, 0, 0), null);
-  assert.equal(Ruler.hitTestRuler({ x: 0, y: 0 }, { x: 100, y: 50 }, 200, 20, Infinity), null);
+  assert.equal(Ruler.hitTestRuler({ x: NaN, y: 0 }, { x: 100, y: 50 }, 200, 20, 0, 14), null);
+  assert.equal(Ruler.hitTestRuler({ x: 0, y: 0 }, null, 200, 20, 0, 14), null);
+  assert.equal(Ruler.hitTestRuler({ x: 0, y: 0 }, { x: 100, y: 50 }, NaN, 20, 0, 14), null);
+  assert.equal(Ruler.hitTestRuler({ x: 0, y: 0 }, { x: 100, y: 50 }, 200, 0, 0, 14), null);
+  assert.equal(Ruler.hitTestRuler({ x: 0, y: 0 }, { x: 100, y: 50 }, 200, 20, Infinity, 14), null);
+  assert.equal(Ruler.hitTestRuler({ x: 0, y: 0 }, { x: 100, y: 50 }, 200, 20, 0, NaN), null);
+  assert.equal(Ruler.hitTestRuler({ x: 0, y: 0 }, { x: 100, y: 50 }, 200, 20, 0, 0), null);
 });
 
-// -- rotateAboutHandle (U19) -----------------------------------------------------------------
+// -- rotateAboutHandle (U19) -- unchanged by the chart-px switch, coordinate-agnostic ----------
 
 test("rotateAboutHandle: dragging the far end (1) rotates about the fixed near end", () => {
   // Horizontal ruler, center (100, 50), length 200 -> near end (fixed) at (0, 50). Dragging the
