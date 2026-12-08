@@ -39,3 +39,19 @@ connection limited to 32,766 raises an uncaught `sqlite3.OperationalError`. This
 
 **Verdict: NEEDS FIXES.** Required fix 2: bound and validate `kinds` (both the single-theatre and
 multi-theatre handlers).
+
+### Re-check (2026-12-08, fix commit `07632519`)
+
+**Required fix 2 is closed.** `_parse_kinds` (`api/server.py`) strips the list, drops empty tokens
+and de-dupes. An empty result counts as a missing param, and more than `_MAX_KIND_FILTERS = 12`
+distinct kinds gets a `400` before any SQL variable is bound. Both handlers share
+`_find_place_by_name_response`. Reproduced at `SQLITE_LIMIT_VARIABLE_NUMBER = 32766`: pre-fix
+(`f1aa335c`) 33,000 kinds still raises; post-fix the same payload, the 33,000-comma payload and
+13 kinds all return `400`. 12 real kinds returns `200`. No other path to an uncaught
+`OperationalError` or 500 on this endpoint (repeated keys, `features_by_ids`, `fold_name` cost
+re-checked).
+
+### Verdict (batch `a5073874..07632519`): **PASS**
+
+Both required fixes closed. `WM-B10` (real Windows SQLite limit) stays open; it predates this branch
+and is out of scope.
