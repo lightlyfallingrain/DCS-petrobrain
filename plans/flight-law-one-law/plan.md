@@ -1030,6 +1030,12 @@ it on a climb the aircraft turned out not to hold (U102). That ground was alread
 
 ### Decisions Requiring User Input
 
+**Amendment 12a answered 2026-12-08 (user, verbatim):** *"U101 - keep option A, no need to compare / U102 - yes /
+The goal here is to avoid the rotor RPM drop. Very steep terrain avoidance remains Players responsibility."* So:
+option A is built as designed and card 10 row 2 is flown once; ground steeper than about 30 % at the 135 km/h
+bound is the player's (with U93). The purpose of amendment 12a, in the user's words: to avoid the rotor RPM drop
+(the 100 km/h corner), not to clear steeper ground. (Main-loop note.)
+
 **Amendment 10 answered 2026-12-07 (user, verbatim):** *"U94 - map for a moment, mostly in cockpit. I did see
 significant nose swings sitting in cockpit at pilots seat, just observing. / U95 - I'd allow whatever climb the
 aircraft can deliver. other values ok as first values. / U96 - A / U97 - yes. Terrain avoidance is allowed to use
@@ -5545,7 +5551,7 @@ API with its guard, the user in the cockpit, hand near the controls on rows 1 an
 |---|---|---|
 | 0 The commanded climb at 100 km/h | over the sea, heading 000, 100 km/h, "altitude 900" from 300 m at the routine 8 m/s, then back to 300 m | **the speed 97 to 103 km/h throughout**, `ol_lift` 0 on every step; the nose within 5° of its heading; no break-off. Printed: the pedal's largest value and the collective's (the first reading of the routine climb at 100 km/h) |
 | 1 The corner, on gentle ground (provoked) | leg S, heading 180°, commanded 100 km/h, "altitude 100", with `routine_climb_rate_mps` set to 4 m/s by hand so that ground of 15 % asks more than the routine at 100 km/h | the speed goal rises toward 135 km/h where `ol_lift_w` passes 4 m/s and **returns to 100 km/h after the ground stops asking**; the speed-up at 0.8 m/s² at most; the nose within 5°; never under 80 m. Printed: the vertical speed when the speed goal starts down. If `ol_lift` stays 0 on leg S (its ground does not ask 4 m/s at 100 km/h), the row is flown on leg E |
-| 2 The corner, real (hand on the controls) | leg E, heading 120°, commanded 100 km/h, "altitude 60", to the first ridge; flown twice: as built, and with `speed_lift` 0 (the climb still bounded by speed) | **the nose within 5° of its heading, no break-off, no sink before the crest**; the collective within 0.05 of its top under 125 km/h for no more than 3 s; the pedal written never above 0.90 for more than 1 s; never under 40 m. Printed for both runs: the lowest height, the slowest and fastest speed, the seconds the floor's need was bound (U101) |
+| 2 The corner, real (hand on the controls) | leg E, heading 120°, commanded 100 km/h, "altitude 60", to the first ridge; flown once, as built (*U101 answered 2026-12-08: "keep option A, no need to compare"; the `speed_lift` 0 run is dropped*) | **the nose within 5° of its heading, no break-off, no sink before the crest**; the collective within 0.05 of its top under 125 km/h for no more than 3 s; the pedal written never above 0.90 for more than 1 s; never under 40 m. Printed: the lowest height, the slowest and fastest speed, the seconds the floor's need was bound (U101) |
 | 3 A performance climb from 250 km/h to the bound | leg E, 250 km/h, "altitude 60", with `routine_climb_rate_mps` set to 4 m/s by hand so that the ground asks him to slow | **the speed never under 130 km/h** (the goal flown never under 135 km/h); the slowing at its performance pace; never under 40 m; 250 km/h back within 60 s of the ground levelling |
 | 4 Routine | 150 km/h level, "altitude 600" at the routine 8 m/s, a 90° turn | `ol_lift` 0 and `ol_open` 1 throughout; as card 9 |
 
