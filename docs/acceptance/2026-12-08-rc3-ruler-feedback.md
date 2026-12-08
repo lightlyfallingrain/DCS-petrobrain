@@ -35,6 +35,10 @@ Tested on `feature/rc3-chart-measuring` at `5ac06389`.
    *"A and B. I'll need to measure."* So the error is both a wrong factor and one that changes with
    zoom. The measurement is pending.
 
+   **Withdrawn, same day:** *"Correction, the zooming does work. I got confused by the visual not
+   being quite like I expected, but it does work. Visual to be worked on later."* No zoom defect;
+   the ruler's look is a later item (U7).
+
 ## Consequences for the later tools
 
 - **Compass rose:** with wheel and twist gone, it needs another way to rotate. Presumably a handle

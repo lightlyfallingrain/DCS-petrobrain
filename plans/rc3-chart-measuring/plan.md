@@ -58,10 +58,10 @@ RC-1 and RC-2. The user's decisions below are the behaviour spec.
   It is read exactly as before, against the printed scale.
 - **U9 — Drag anywhere on the ruler moves it. Dragging never rotates it.** The end-handle rotation
   in "Interaction" below is dropped.
-- **U10 — The mouse wheel over the ruler rotates it, 1° per wheel event.** Rotation accelerates
+- ~~superseded by U18/U19~~ **U10 — The mouse wheel over the ruler rotates it, 1° per wheel event.** Rotation accelerates
   as wheel events come faster, and a fast flick carries on with momentum that decays. The wheel
   away from the ruler still zooms the chart.
-- **U11 — On touch, a two-finger twist rotates the ruler.**
+- ~~superseded by U18/U19~~ **U11 — On touch, a two-finger twist rotates the ruler.**
 - **U12 — The map itself is never rotated.** OpenSeadragon's own rotation stays off.
 - **Answered 2026-12-08:** *"1 - the glass metaphor is correct / 2 - Center point / 3 - let's
   try 60% view width / With "Flip" I meant flick. Spin of mouse wheel only. Two finder twist is
@@ -70,12 +70,12 @@ RC-1 and RC-2. The user's decisions below are the behaviour spec.
     Panning and zooming move the chart underneath, and the ruler stays where it was put. Only
     its km engraving changes with zoom. So the ruler needs no chart coordinates. The scale is
     screen px per km = (screen px per image px at the current zoom) × 1000 / `CHART_M_PER_PX`.
-  - **U14 — It rotates about its centre point.**
+  - ~~superseded by U18/U19~~ **U14 — It rotates about its centre point.**
   - **U15 — Length is 60% of the viewer's width** (`RULER_VIEW_FRACTION = 0.6`, a first cut).
     Width is a fixed screen size, scaled to match a ~6 km look at the default opening zoom, or
     simply ~56 px; tune by eye. On a window resize, it is re-clamped so the ruler stays on
     screen.
-  - **U16 — Momentum is for the mouse wheel only.** A fast wheel spin keeps the ruler turning
+  - ~~superseded by U18/U19~~ **U16 — Momentum is for the mouse wheel only.** A fast wheel spin keeps the ruler turning
     after the last wheel event, slowing to a stop. A new wheel event or a press on the ruler
     stops it. The two-finger twist is direct, with no momentum.
 
@@ -97,6 +97,36 @@ RC-1 and RC-2. The user's decisions below are the behaviour spec.
   reaching OpenSeadragon, and its hit area would follow its rotation for free. The engraving
   would be drawn inside it with canvas or SVG. The implementer picks between this and the
   shared overlay canvas, and says why.
+
+### Rotation by end handles — user, 2026-12-08, after the first live test (supersedes U10, U11, U14, U16)
+
+> *"mouse wheel rotation was a bad idea. Remove that functionality all together. (and two finger
+> twist.) it's dropped for all the tools. instead have a yellow circle at each end of ruler -
+> dragging that rotates the ruler, anchor point is the other end. Moving the rules stays same,
+> except when dragging on the yellow spot, then the other end stays fixed."*
+
+Captured in `docs/acceptance/2026-12-08-rc3-ruler-feedback.md`. The zoom defect reported in the
+same message was withdrawn: *"the zooming does work. I got confused by the visual not being quite
+like I expected ... Visual to be worked on later."*
+
+- **U18 — No wheel rotation and no two-finger twist, for any tool.** U10, U11 and U16 are
+  reversed; the wheel acceleration and momentum go with them. The wheel over a tool zooms the
+  chart, exactly as it does anywhere else (it must not be swallowed by the tool). A two-finger
+  gesture that starts on a tool does whatever two fingers do on the chart (pan/zoom), or nothing;
+  it never rotates a tool.
+- **U19 — A yellow circle at each end of the ruler.** Dragging one rotates the ruler about the
+  **other** end, which stays fixed on the glass. The ruler's length does not change: the dragged
+  end follows the pointer's *direction* from the fixed end, not its distance. The circles are on
+  the ruler's long axis at each end, big enough to grab with a finger (first cut: ~28 px
+  diameter hit area, drawn a little smaller), and they are part of the ruler's hit area. U14
+  (centre pivot) no longer applies.
+- **U9 stands for the rest of the ruler:** a drag anywhere else moves it, never rotates it.
+- After an end-handle rotation the ruler is re-clamped to stay on screen, as after a move.
+- The ruler's `getEdgeLine()` (for the snap-to-edge stage) must stay correct after a handle
+  rotation.
+- **The compass rose and harppi specs inherit U18.** The rose needs a different way to rotate
+  (to ask when that stage is planned); the harppi's "wheel sets km" is not rotation and is
+  to be confirmed then.
 
 ## All tools on the glass together — user, 2026-12-08
 
