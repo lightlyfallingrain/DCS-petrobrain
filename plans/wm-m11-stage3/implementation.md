@@ -261,3 +261,63 @@ count, so a 3-character needle that is itself common (worst case above) still re
 margin rather than a hard bound on `features_by_ids`'s bind count. Chunking that function's id
 list (the security review's other suggested remedy) was not built — not asked for by the user
 direction driving this fix, and the measured margin is the reason it was not missed.
+
+### Security change request: `kinds=` vector (required fix 2)
+
+`plans/wm-m11-stage3/security-review.md`'s re-check found a second, independent vector:
+`_find_place_by_name_response` split `kinds=` on `","` with no validation, and every resulting
+element binds one SQL variable in `store/reader.py`'s `feature_name_ascii_matches`'s
+`kind IN (?,…)` — ~33,000 empty comma-separated tokens (fits one request line) raised an uncaught
+`sqlite3.OperationalError`, independent of and predating the `text`-vector fix above. Petrobrain
+is a DCS World video-game add-on; this is a query-string-parsing fix, not anything touching real
+hardware.
+
+**Existing pattern checked first**: `world-model/src/api/server.py` had no prior comma-list query
+param (grepped `split(","`); `aircraft-layer/src/api/debug_routes.py`'s `/debug/trace?fields=...`
+has the closest shape (`[f for f in raw_fields.split(",") if f]`, then a regex-validate-or-400),
+but it is a different subproject's module, not something to import across the HTTP boundary. In
+world-model itself, `_require_float`'s "raise `ValueError`, caller catches and turns it into `400`"
+shape is the established local convention (used by `_require_theatre` too) — the new helper
+follows that, not a new error-reporting shape.
+
+- `world-model/src/api/server.py` — new module constant `_MAX_KIND_FILTERS = 12`, counted from
+  every `kind=` literal the store writer can actually produce across `build/ingest_osm.py`
+  (`named_place`, `water`, `coastline`, `settlement`, `landcover`), `build/ingest_beacons.py`
+  (`navaid`, `airfield`, `runway`), `build/ingest_roadnet.py` (`road`), `roadnet/junctions.py`
+  (`junction`), `terrain/features.py` (`ridge`, `valley`) — 5 + 3 + 1 + 1 + 2 = 12 distinct kinds
+  (grepped `kind="` literals plus the `_classify_*` tuple returns in `ingest_osm.py`, which assign
+  through a `kind` variable rather than a literal at the `StoredFeature(...)` call site). No
+  legitimate caller ever needs more distinct kind names than the store can hold.
+  New helper `_parse_kinds(params)`: splits `kinds_param` on `","`, strips each token, drops empty
+  tokens, de-duplicates (keeps first-seen order via a `set` membership check), raises `ValueError`
+  if the cleaned list exceeds `_MAX_KIND_FILTERS`. An empty cleaned list (the all-empty-token flood,
+  or a `kinds=` with only commas/whitespace) returns `None` — the same value a missing `kinds` param
+  already produced, so `find_place_by_name`'s own `PLACE_KINDS` default applies unchanged; this
+  matches how a missing param already behaved, per the brief.
+  `_find_place_by_name_response` now calls `_parse_kinds` inside a `try`/`except ValueError`,
+  mirroring `_describe_position_response`'s existing `_require_float` try/except shape, and returns
+  `400` with the exception's message on overflow. Both the single-theatre and multi-theatre (`--world-
+  model-dir`) handlers route through this one function, so both are covered by this one change — no
+  handler-specific duplication needed. `find_place_by_name`'s in-process signature/behaviour
+  (`query/search.py`) was not touched, per the brief (body-layer's in-process caller is unaffected).
+- `world-model/tests/test_api.py` — four new tests against the real running server (same `_get`
+  helper as the rest of the file): `test_find_place_by_name_normal_kinds_still_works` (`kinds=
+  named_place,airfield` against the fixture's `named_place` feature, still matches — note: the
+  brief's own example string was `settlement,airfield`, which does not match this file's fixture
+  feature, so `named_place,airfield` was used instead to make the test meaningful against the
+  fixture that already exists here); `test_find_place_by_name_kinds_whitespace_and_duplicates_cleaned`
+  (`" named_place , named_place ,named_place"`, URL-encoded, still matches);
+  `test_find_place_by_name_empty_token_flood_handled_without_exception` (33,000 commas — the
+  security review's own reproduction — returns `200`, not a `500`/traceback);
+  `test_find_place_by_name_too_many_distinct_kinds_returns_400` (50 distinct synthetic kind names
+  -> `400`, error message names `'kinds'`).
+
+Checks (world-model/ only — this change touches no other subproject):
+- `ruff format --check src tests`: pass (123 files already formatted)
+- `ruff check src tests`: pass
+- `cd world-model && .venv/bin/mypy src`: pass, 74 source files
+- `pytest tests -q` (full suite): 630 passed, 3 skipped
+
+### Notable discoveries
+- The real kind vocabulary is 12, not the "~10" the security-review task description estimated —
+  worth knowing if a future ingest stage adds a 13th kind and this bound needs revisiting.
