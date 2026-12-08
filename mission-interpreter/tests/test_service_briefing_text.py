@@ -242,13 +242,35 @@ def test_loadout_prints_weapon_names_with_pylons_and_no_8000m_wind() -> None:
     assert "8000 m" not in text
     assert "meteo" not in text
     assert "    - at GRND 3 m/s, 300°" in text.splitlines()
-    # 2026-12-08 brief-page feedback, item 2: ATGM pylons come in pairs
-    # per physical hardpoint (3 pylons -> 1 hardpoint -> 2 missiles,
-    # unchanged from the launcher's own bare count here); rockets are
-    # one launcher per pylon (20 * 2 pylons == 40 rounds, not 20).
-    assert "    - 2 x 9M114 Shturm (pylons 1, 2, 5)" in text.splitlines()
+    # 2026-12-08 brief-route-loadout feedback, "Hardpoints, pylons,
+    # stations": no halving, for any aircraft -- 3 Shturm hardpoints is
+    # 2 * 3 == 6 missiles; rockets are one launcher per pylon
+    # (20 * 2 pylons == 40 rounds, not 20). No `ownship_unit_type` here,
+    # so pylon numbers print verbatim.
+    assert "    - 6 x 9M114 Shturm (pylons 1, 2, 5)" in text.splitlines()
     assert "    - 40 x S-8OFP2 (pylons 3, 4)" in text.splitlines()
     assert "    - {some-mod-store} (pylon 6)" in text.splitlines()
+
+
+def test_loadout_prints_mi24_missile_stations_when_ownship_is_mi24() -> None:
+    """2026-12-08 brief-route-loadout feedback, "Hardpoints, pylons,
+    stations": `ownship_unit_type` on `facts` gates the Mi-24-specific
+    renumbering -- the "Springfield" mission's own worked example."""
+    facts = {
+        "ownship_unit_type": "Mi-24P",
+        "loadout": {
+            "fuel_kg": 1300.0,
+            "pylons": [
+                "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}",
+                "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}",
+            ],
+            "stations": [1, 6],
+        },
+    }
+
+    text = render_pilot_briefing(facts, None)
+
+    assert "    - 4 x 9M114 Shturm (stations 1, 2, 3, 4)" in text.splitlines()
 
 
 def test_r863_and_r828_presets_use_cockpit_numbering_from_zero() -> None:

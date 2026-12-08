@@ -136,7 +136,7 @@ def build_pilot_brief_json(understanding: Mapping[str, Any]) -> dict[str, Any]:
         "mission_name": facts.get("mission_name"),
         "mission_summary": narrative.get("mission_summary") if narrative else None,
         "flight": _flight(facts, own_flight_note),
-        "loadout": _loadout(facts.get("loadout")),
+        "loadout": _loadout(facts.get("loadout"), facts.get("ownship_unit_type")),
         "threat": threat,
         "allied_operations": {
             "flights": _allied_flights(raw_flights, roles),
@@ -438,19 +438,22 @@ def _flight(facts: Mapping[str, Any], own_flight_note: str | None) -> dict[str, 
     }
 
 
-def _loadout(loadout: Any) -> dict[str, Any] | None:
+def _loadout(loadout: Any, ownship_unit_type: Any) -> dict[str, Any] | None:
     if not isinstance(loadout, Mapping):
         return None
     pylons = loadout.get("pylons")
     stations_raw = loadout.get("stations")
     stations: Sequence[Any] = stations_raw if isinstance(stations_raw, Sequence) else ()
+    unit_type = ownship_unit_type if isinstance(ownship_unit_type, str) else None
     return {
         "fuel_kg": loadout.get("fuel_kg"),
         # `miz.weapon_short_names.loadout_display_items` -- the one
         # shared formatter `service.briefing_text` also uses, totals the
         # per-launcher count across every pylon carrying it rather than
         # printing the launcher's own bare count (2026-12-08 brief-page
-        # feedback, item 2).
+        # feedback, item 2), and renders Mi-24 missile-station numbers
+        # for an ATGM launcher when `unit_type` is a Mi-24 ("Hardpoints,
+        # pylons, stations", same feedback doc).
         "items": loadout_display_items(
             [str(clsid) for clsid in (pylons if isinstance(pylons, Sequence) else ())],
             [
@@ -459,6 +462,7 @@ def _loadout(loadout: Any) -> dict[str, Any] | None:
                 else None
                 for station in stations
             ],
+            unit_type,
         ),
     }
 
