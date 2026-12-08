@@ -89,3 +89,67 @@ double-space variants, every `radio_channels` consumer grepped, all format/lint/
 run from inside the mission-interpreter subproject (not the repo root), both stored-mission
 renderings in `implementation.md` cross-checked against the acceptance doc's worked numbers. No
 `plan.md`/`U<n>` ledger applies to this item (flight-feedback fix pass, not an Architect plan).
+
+---
+
+### Re-review of 68c0b8f1
+
+Re-reviewed commit `68c0b8f1` (Round 3, on top of this review's own `c483447d`), against
+`docs/acceptance/2026-12-08-brief-comms-feedback.md`'s new line ("format comms list into table as
+well") and `plans/mi-brief-comms-format/implementation.md`'s "Round 3" log. First action confirmed
+HEAD (`56e23d56`) was a strict ancestor of `68c0b8f1` with a clean tree; fast-forwarded this
+worktree's branch rather than merging.
+
+**Required fix restored, and strengthened, not just relocated.** `_FREQUENCY_RE`'s comment now
+carries both the original citation (`plans/mi-brief-prose/plan.md`'s review-stages4-6.md, "channel
+numbers on the page come from code, not the model") verbatim, and a new sentence tying that
+guarantee explicitly to the now-widened regex: the frequency is only ever looked up against the
+mission file's own presets, never taken as a channel number from the model's prose. `grep -rn
+"channel numbers on the page come from code" src/` now finds it again. The optional refinement from
+Round 2 (`\s?` → `\s*` on the MHz lookahead) was also taken, as noted in the log.
+
+**JSON shape change has no orphaned consumer.** `comms` items moved from `{"text",
+"radio_channels"}` to `{"name", "radio_channel", "purpose", "frequency"}`. Grepped for
+`radio_channels` and for any other reader of brief/briefing JSON across `body-layer`,
+`aircraft-layer`, `world-model`, and for a `/brief` HTTP route anywhere in the repo — the only hits
+are this feature's own source/tests, an unrelated TSV column name, and an unrelated research note.
+`static/index.html`'s `renderComms` is the sole consumer and was updated in the same commit to read
+the four fields directly, with no client-side re-parsing left (matches the acceptance line's own
+"put the split pieces into the page JSON as fields rather than re-parsing text in the browser").
+
+**Fallback path loses no text.** `_comms_item_fallback` now puts the whole line — model wording
+stripped, resolved `"[<radio> ch<n>]"` tag appended exactly as the previous `text` field did — into
+the row's own `name` column, leaving `radio_channel`/`purpose`/`frequency` empty rather than guessed
+at. This is the "(or sits in the name column)" option the task named as acceptable, and the tests
+(`test_comms_line_builder_falls_back_when_not_cleanly_splittable`,
+`test_comms_keeps_models_wording_when_no_channel_resolves`) confirm the full text, including the
+appended tag, survives verbatim in `name`.
+
+**Table matches existing styling.** `renderComms`'s new `<table>` uses the same bare `el("table")` /
+`<th>`/`<td>` construction and `"—"` empty-cell convention as `renderAlliedOperations`'s own table
+elsewhere in `index.html` — no new CSS, no new rendering idiom introduced.
+
+**Checks**, run from inside `mission-interpreter/` (`.venv` symlinked in for the run, removed
+after): `ruff format --check src tests` clean, `ruff check src tests` clean, `mypy src` (strict)
+clean on 48 files, full `pytest tests -q` 354 passed / 5 skipped, `fast-tests.sh mission-interpreter`
+38 passed. All match `implementation.md`'s own figures.
+
+**Tests**: ten existing comms tests updated for the shape change (not behaviour — same inputs,
+same split/fallback outcomes, reshaped assertions), plus one new test
+(`test_comms_data_shape_matches_the_table_columns`) pinning the four-field shape against the task's
+own worked example (`Sarukh-Control` / `R-863 ch5, ch18` / `control frequency` / `124 MHz`).
+Meaningful, not decorative — each asserts the full row, not just presence.
+
+#### Verdict
+APPROVED
+
+No new required fixes or optional refinements from this round. Security was not run this round per
+instruction (runs once before merge, covering the whole branch).
+
+#### Review Confidence
+Full read — diff read in full (`pilot_brief_page.py`, `static/index.html`, test file), required fix
+confirmed restored and strengthened, JSON-shape-change blast radius grepped across every subproject
+and confirmed to have exactly one consumer (already updated), fallback text-preservation confirmed
+against two tests, table styling confirmed consistent with existing code, all format/lint/type/test
+commands run myself from inside the mission-interpreter subproject and cross-checked against
+`implementation.md`'s reported figures.
