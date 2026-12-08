@@ -3,7 +3,7 @@
 - [~] **RC-2 — A transparent drawing layer over the chart: freehand drawing with a red, blue or
   black marker the user picks, and a button that clears the drawing. 32m tier only.**
   #status/in-progress #needs-flight
-  **In progress on `feature/rc2-chart-drawing`** (2026-12-08); plan: `plans/rc2-chart-drawing/plan.md`.
+  **DoD PASSED and merged to `main` 2026-12-08 as `de8a6134`** (`feature/rc2-chart-drawing`); stays `[~]` until the user's live browser/tablet check. **Branch to test: `main`.** Plan: `plans/rc2-chart-drawing/plan.md`.
   Filed 2026-12-08 by user direction. Stage 1 of two; measuring is [[RC-3]]. Supporting the 64m
   tier is [[RC-B2]], and the hand-held instrument feel is [[RC-B3]].
 
