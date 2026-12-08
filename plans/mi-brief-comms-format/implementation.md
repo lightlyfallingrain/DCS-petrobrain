@@ -181,3 +181,71 @@ before) — stored readings render without a re-run, as required.
    test named in the task turned out to be missing, and no other test
    file references `_comms_item`/`_FREQUENCY_RE`/`_split_comms` outside
    this one.
+
+## Follow-up (same pass, same branch): strip model wording before the split
+
+The real CSAR mission's own Skala line still fell back
+(`"... - 127.5 MHz - FARP contact.  [R-863 ch0]"`): its frequency
+segment carried the model's own ", R-863 radio, ch 0" wording, so
+`_COMMS_FREQ_SEGMENT_RE`'s anchored `"<number> MHz"` match never fired
+and `_split_comms_line` always returned `None` for it, even though
+`_comms_item_fallback`'s own strip would have removed exactly that
+wording if it ran first.
+
+- `schema/pilot_brief_page.py`: new `_resolved_channels(line, presets,
+  unit_type)`, factored out of the old `_comms_item_fallback` body (the
+  `_FREQUENCY_RE` scan + `channels_for_frequency` loop), used by both
+  callers so they resolve the same set once. `_comms_item` now strips
+  `_MODEL_RADIO_CHANNEL_RE` from the line before calling
+  `_split_comms_line`, not only in the fallback -- the same strip the
+  fallback path already did, just moved earlier in the pipeline rather
+  than duplicated. `_comms_item_fallback`'s signature dropped `presets`/
+  `unit_type` in favour of the already-resolved `channels` list (no
+  behaviour change, just removes the now-duplicate resolution).
+- `static/index.html`: the double space in `renderComms`'s bracket tag
+  (`text += "  [" + ...`) was real (confirmed by reading the source,
+  not just the earlier report) and inconsistent with the only other
+  such append in this file (`missionText += " -- target: "`, one
+  space); changed to one space.
+
+### Tests
+
+- `test_comms_strips_models_own_radio_channel_wording_when_resolved`
+  renamed to `test_comms_strips_models_own_radio_channel_wording_
+  before_splitting` and its expectation updated: the Skala line now
+  rebuilds fully (`"FARP ACHIGVARA (callsign 'Skala') - R-863 ch0 - FARP
+  contact (127.5 MHz)"`, `radio_channels: []`) instead of landing on the
+  fallback path with only the model's wording removed.
+- `test_comms_line_builder_falls_back_when_not_cleanly_splittable`
+  (added in this pass, now invalidated by the fix above -- the Skala
+  line it used no longer demonstrates "unsplittable") now uses a
+  genuinely unsplittable line instead ("Ops Desk - 127.5 MHz and 128.0
+  MHz as backup - standby.", whose frequency segment carries more than
+  a clean "<number> MHz" for a reason the pre-split strip can't fix:
+  two frequencies in one segment, not model radio/channel wording),
+  confirming the fallback path is still reachable and still correct.
+
+### Checks (same commands, from inside `mission-interpreter`, `.venv`
+symlinked for the run and removed before committing)
+
+- `ruff format --check src tests`: pass.
+- `ruff check src tests`: pass.
+- `mypy src` (strict): pass, 48 source files, clean.
+- `pytest tests -q`: 353 passed, 5 skipped (same counts as the first
+  pass in this feature -- one test renamed/re-pointed, one test's
+  fixture replaced, no net count change).
+- `.claude/scripts/fast-tests.sh mission-interpreter`: 37 passed.
+- `node --check` on the extracted inline `<script>`: clean.
+- All 28 tests in `test_schema_pilot_brief_page.py` confirmed passing
+  by name in unfiltered `-v` output.
+
+### Re-rendered Skala line (real stored mission `97f5efc0...`, read-only,
+no re-run)
+
+```
+FARP ACHIGVARA (callsign 'Skala') - R-863 ch0 - FARP contact (127.5 MHz)
+```
+
+The `f4b70aea...` mission's six comms lines, re-checked, are unaffected
+by this follow-up (none of them carry the model's own radio/channel
+wording to begin with).

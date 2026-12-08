@@ -174,16 +174,40 @@ def _string_list(raw: Any) -> list[str]:
 def _comms_item(
     line: str, presets: Mapping[str, Any] | None, unit_type: str | None
 ) -> dict[str, Any]:
-    """One `narrative.comms` line, formatted for the page. Tries the
-    clean "<name> - <radio> <channel(s)> - <what for> (<frequency>)"
-    rebuild first (`_split_comms_line`, 2026-12-08 brief-comms feedback,
-    item 2 -- "the R-863/828 channel is more important than frequency");
-    a line that cannot be split that way falls back to
-    `_comms_item_fallback` so the text is never lost."""
-    split = _split_comms_line(line, presets, unit_type)
+    """One `narrative.comms` line, formatted for the page. The model's
+    own "<radio> radio, ch <n>" wording is stripped first, same as the
+    fallback path always did, so a line like the real CSAR mission's own
+    "... 127.5 MHz, R-863 radio, ch 0 - FARP contact." cleanly splits
+    too (review follow-up, 2026-12-08: stripping only *after* trying the
+    split left that line stuck on the fallback path, since the model's
+    own wording broke the frequency segment's clean "<number> MHz"
+    shape). Tries the clean "<name> - <radio> <channel(s)> - <what for>
+    (<frequency>)" rebuild on the stripped line next (`_split_comms_line`,
+    brief-comms feedback item 2 -- "the R-863/828 channel is more
+    important than frequency"); a line that still cannot be split that
+    way falls back to `_comms_item_fallback` so the text is never lost."""
+    channels = _resolved_channels(line, presets, unit_type)
+    stripped = _MODEL_RADIO_CHANNEL_RE.sub("", line) if channels else line
+    split = _split_comms_line(stripped, presets, unit_type)
     if split is not None:
         return split
-    return _comms_item_fallback(line, presets, unit_type)
+    return _comms_item_fallback(line, channels)
+
+
+def _resolved_channels(
+    line: str, presets: Mapping[str, Any] | None, unit_type: str | None
+) -> list[str]:
+    """Every `"<radio> ch<n>"` fact the mission file's own radio presets
+    give for any frequency `_FREQUENCY_RE` finds in `line` -- shared by
+    `_comms_item`'s pre-split strip and `_comms_item_fallback`, which
+    both need the same resolved set."""
+    channels: list[str] = []
+    for token in _FREQUENCY_RE.findall(line):
+        for name, channel in channels_for_frequency(presets, unit_type, float(token)):
+            label = f"{name} ch{channel}"
+            if label not in channels:
+                channels.append(label)
+    return channels
 
 
 def _split_comms_line(
@@ -230,29 +254,22 @@ def _split_comms_line(
     return {"text": text, "radio_channels": []}
 
 
-def _comms_item_fallback(
-    line: str, presets: Mapping[str, Any] | None, unit_type: str | None
-) -> dict[str, Any]:
+def _comms_item_fallback(line: str, channels: list[str]) -> dict[str, Any]:
     """One `narrative.comms` line that `_split_comms_line` could not
-    cleanly rebuild (already verbatim-number checked by `synth.
-    synthesize` -- see that module's docstring), plus `radio_channels`:
-    the cockpit radio name(s)/channel(s) the mission file itself gives
-    for any frequency named in the line. The channel number is always
-    code's, never the model's own prose claim about it ("file over
-    prose" -- explore notes, 2026-12-07; required fix, `plans/
-    mi-brief-prose/plan.md`'s review-stages4-6.md).
+    cleanly rebuild even after `_comms_item`'s own pre-split strip
+    (already verbatim-number checked by `synth.synthesize` -- see that
+    module's docstring), plus `radio_channels`: the cockpit radio
+    name(s)/channel(s) `_resolved_channels` gave for any frequency named
+    in the line. The channel number is always code's, never the model's
+    own prose claim about it ("file over prose" -- explore notes,
+    2026-12-07; required fix, `plans/mi-brief-prose/plan.md`'s
+    review-stages4-6.md).
 
     When a channel is resolved, the model's own "<radio> radio, ch <n>"
     wording for that same fact is stripped from `text` (review
     follow-up, 2026-12-08) -- it would otherwise appear twice, once in
     the model's prose and once in the code-appended tag the client
     renders alongside it."""
-    channels: list[str] = []
-    for token in _FREQUENCY_RE.findall(line):
-        for name, channel in channels_for_frequency(presets, unit_type, float(token)):
-            label = f"{name} ch{channel}"
-            if label not in channels:
-                channels.append(label)
     text = _MODEL_RADIO_CHANNEL_RE.sub("", line) if channels else line
     return {"text": text, "radio_channels": channels}
 

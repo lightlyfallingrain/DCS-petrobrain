@@ -322,13 +322,16 @@ def test_comms_channel_resolved_from_ownship_radio_presets() -> None:
     ]
 
 
-def test_comms_strips_models_own_radio_channel_wording_when_resolved() -> None:
-    """Review follow-up, 2026-12-08: the real CSAR mission's own Skala
-    line showed the radio/channel fact twice -- once in the model's own
-    "R-863 radio, ch 0" wording, once in the code-appended tag. When
-    code resolves a channel for the line's own frequency, the model's
-    wording for that same fact is stripped from `text`; the resolved
-    tag is still the one source of truth."""
+def test_comms_strips_models_own_radio_channel_wording_before_splitting() -> None:
+    """Second review follow-up, 2026-12-08: the real CSAR mission's own
+    Skala line showed the radio/channel fact twice -- once in the
+    model's own "R-863 radio, ch 0" wording, once in the code-appended
+    tag. That model wording also breaks the frequency segment's clean
+    "<number> MHz" shape, so stripping it must happen *before*
+    `_split_comms_line` is tried -- the line then rebuilds into the
+    target format just like a mission whose model never wrote that
+    wording in the first place, rather than getting stuck on the
+    fallback path with the old wording merely removed."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -357,8 +360,11 @@ def test_comms_strips_models_own_radio_channel_wording_when_resolved() -> None:
 
     assert page["comms"] == [
         {
-            "text": "FARP ACHIGVARA (callsign 'Skala') - 127.5 MHz - FARP contact.",
-            "radio_channels": ["R-863 ch0"],
+            "text": (
+                "FARP ACHIGVARA (callsign 'Skala') - R-863 ch0 - FARP contact "
+                "(127.5 MHz)"
+            ),
+            "radio_channels": [],
         }
     ]
 
@@ -599,9 +605,11 @@ def test_comms_line_builder_drops_radio_segment_with_no_preset_match() -> None:
 
 def test_comms_line_builder_falls_back_when_not_cleanly_splittable() -> None:
     """A line whose frequency segment carries more than just "<number>
-    MHz" (the older stored mission's own "127.5 MHz, R-863 radio, ch 0")
-    cannot be cleanly split into name/frequency/purpose -- shown as
-    before rather than losing text or mis-parsing it."""
+    MHz" (here, a second frequency mentioned in the same segment) still
+    cannot be cleanly split into name/frequency/purpose even after
+    `_comms_item`'s own pre-split strip, which only ever removes the
+    model's own "<radio> radio, ch <n>" wording -- shown as before
+    rather than losing text or mis-parsing it."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -616,12 +624,7 @@ def test_comms_line_builder_falls_back_when_not_cleanly_splittable() -> None:
                 "threat": "",
                 "support": [],
                 "friendly_operations": [],
-                "comms": [
-                    (
-                        "FARP ACHIGVARA (callsign 'Skala') - 127.5 MHz, R-863 "
-                        "radio, ch 0 - FARP contact."
-                    )
-                ],
+                "comms": ["Ops Desk - 127.5 MHz and 128.0 MHz as backup - standby."],
             }
         ),
     }
@@ -630,7 +633,7 @@ def test_comms_line_builder_falls_back_when_not_cleanly_splittable() -> None:
 
     assert page["comms"] == [
         {
-            "text": "FARP ACHIGVARA (callsign 'Skala') - 127.5 MHz - FARP contact.",
+            "text": "Ops Desk - 127.5 MHz and 128.0 MHz as backup - standby.",
             "radio_channels": ["R-863 ch0"],
         }
     ]
