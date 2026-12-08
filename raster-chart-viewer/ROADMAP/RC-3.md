@@ -103,6 +103,14 @@
   `plans/rc3-chart-measuring/harppi-spec.md`. It is a later stage, after the ruler, and it
   replaces the plain "dividers" in the sketch.
 
+  **Planned order of stages — user, 2026-12-08:**
+  1. The ruler.
+  2. *"when using marker to draw, snap to ruler edge when it's close. But the ruler first, this
+     after."*
+  3. Then the harppi (`plans/rc3-chart-measuring/harppi-spec.md`) and the compass rose
+     (`plans/rc3-chart-measuring/compass-rose-spec.md`), in an order not yet set.
+  All tools can be out on the glass together.
+
   ## Open questions for plan time
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined

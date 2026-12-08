@@ -190,5 +190,7 @@ One stage: the ruler.
 - North and bearings in this stage.
 - 64m ([[RC-B2]]).
 - Look and feel ([[RC-B3]]).
-- Drawing a straight line along the ruler's edge. It would be a natural next step, but it was
-  not asked for; offer it at acceptance.
+- **Snapping the marker to the ruler's edge:** requested by the user 2026-12-08 as the *next*
+  step after the ruler, not part of this stage. *"when using marker to draw, snap to ruler edge
+  when it's close. But the ruler first, this after."* The ruler's code should expose its edge
+  line so this needs nothing more from it.
