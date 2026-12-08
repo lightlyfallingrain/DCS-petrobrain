@@ -223,7 +223,33 @@
       // Click-to-zoom must be off while a marker is selected (U2), else a tap both places a mark
       // and zooms in. Restored to whatever it was (OpenSeadragon's own default is true) on
       // leaving draw mode, rather than hard-coding true back.
-      var originalClickToZoom = viewer.gestureSettingsMouse.clickToZoom;
+      //
+      // Flick must be off too, for every pointer type: OpenSeadragon runs its flick (momentum pan)
+      // on canvas-drag-end, separately from the drag itself, so cancelling the drag does not stop
+      // it. Touch has it on by default, so a fast or long stroke on a tablet flung the map (user,
+      // 2026-12-08: "drawing a long line *also pans the map* -> drawing must not pan map").
+      // Pen gets the same treatment as mouse and touch, since a stylus draws too.
+      var DRAW_MODE_OFF = ["clickToZoom", "flickEnabled"];
+      var gestureSettingsSets = [
+        viewer.gestureSettingsMouse,
+        viewer.gestureSettingsTouch,
+        viewer.gestureSettingsPen
+      ];
+      var originalGestureSettings = gestureSettingsSets.map(function (settings) {
+        var saved = {};
+        DRAW_MODE_OFF.forEach(function (name) {
+          saved[name] = settings[name];
+        });
+        return saved;
+      });
+
+      function applyDrawModeGestures(drawing) {
+        gestureSettingsSets.forEach(function (settings, i) {
+          DRAW_MODE_OFF.forEach(function (name) {
+            settings[name] = drawing ? false : originalGestureSettings[i][name];
+          });
+        });
+      }
 
       function storageKey(terrainKey) {
         return "petrobrain-rc2-drawing:" + terrainKey;
@@ -346,7 +372,7 @@
 
       function setMode(mode) {
         state.mode = mode;
-        viewer.gestureSettingsMouse.clickToZoom = mode === "hand" ? originalClickToZoom : false;
+        applyDrawModeGestures(mode !== "hand");
         setButtonStates();
       }
 

@@ -22,3 +22,23 @@ The behaviour wanted is unambiguous: **a gesture that ever has two or more touch
 nothing.** A one-finger tap still leaving a dot was not objected to, so it is unchanged.
 
 Fix: `fix/rc2-multitouch-dot`.
+
+## Second report, same session
+
+> *"on tablet, drawing a long line *also pans the map* -> drawing must not pan map"*
+
+### Reading
+
+Checked in the vendored OpenSeadragon 4.1.1. The drawing handler cancels `canvas-drag`, so the drag
+itself does not pan. OpenSeadragon's **flick** (momentum pan) runs separately, on
+`canvas-drag-end` when the finger lifts with enough speed (`flickMinSpeed` 120 px/s). It is on by
+default for **touch only** (`gestureSettingsTouch.flickEnabled: true`; mouse `false`), which is why
+the mouse looked fine in RC-2's own testing and the tablet did not, and why a long stroke is the one
+that triggers it.
+
+Fix, same branch: draw mode turns off `flickEnabled`, as well as `clickToZoom`, for mouse, touch and
+pen, and restores each one's own value on leaving draw mode. Pen `clickToZoom` was also on by
+default, which would have let a stylus tap zoom while drawing.
+
+Wanted, unambiguous: **in draw mode a one-finger or pen stroke never moves the map**, during the
+stroke or after the finger lifts.
