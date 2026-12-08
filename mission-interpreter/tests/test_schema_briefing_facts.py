@@ -531,6 +531,42 @@ def test_ownship_group_excluded_from_friendly_flights() -> None:
     assert "800" not in {f.callsign for f in facts.friendly_flights}
 
 
+def test_static_own_side_group_is_not_a_friendly_flight() -> None:
+    """Performance review, `plans/mi-brief-prose/performance.md`: a
+    `category == "static"` own-side group is scenery, not a flight (451
+    of 459 own-side candidates on the real CSAR mission were static) --
+    it must never surface as a `FriendlyFlight`. Already covered by
+    `_GROUND_CATEGORIES` for `vehicle`/`ship`; this is the third,
+    previously-unfiltered category."""
+    statue = Group(
+        group_id=90,
+        name="Statue",
+        category="static",
+        hidden=False,
+        hidden_on_planner=False,
+        hidden_on_mfd=False,
+        late_activation=False,
+        route=None,
+        units=(
+            Unit(
+                unit_id=90,
+                name="Statue",
+                type="houses1arm",
+                x=0.0,
+                y=0.0,
+                skill="",
+                raw={},
+            ),
+        ),
+        raw={},
+    )
+    raw = _with_extra_red_groups(_rescue_angels_mission(), statue)
+    facts = _build_facts(raw)
+
+    assert "Statue" not in {f.callsign for f in facts.friendly_flights}
+    assert all(f.group_id != 90 for f in facts.friendly_flights)
+
+
 def test_friendly_flights_carry_group_id() -> None:
     """`plans/mi-brief-prose/plan.md` Stage 3: `group_id` is the flight's
     own `Group.group_id`, needed by `filter.relevance`'s order test and
@@ -934,3 +970,85 @@ def test_nav_leg_carries_destination_mgrs() -> None:
     )
 
     assert facts.nav_table[0].to_mgrs == "MGRS(136185.90912865,64335.566100338)"
+
+
+class _CountingWorldModelClient(_FakeWorldModelClientWithMgrs):
+    """Counts `describe_position` calls -- performance review,
+    `plans/mi-brief-prose/performance.md`: `_mgrs_for` used to re-fetch a
+    coordinate MI-2's own enrichment pass had already resolved. Wraps
+    `_FakeWorldModelClientWithMgrs` so the `mgrs` field is still present,
+    the same shape the fix reads off the already-enriched `world_ref`."""
+
+    def __init__(self) -> None:
+        self.describe_position_calls = 0
+
+    def get_describe_position(self, x: float, z: float) -> dict[str, Any]:
+        self.describe_position_calls += 1
+        return super().get_describe_position(x, z)
+
+
+def test_nav_table_and_friendly_ground_mgrs_make_no_extra_describe_position_call() -> (
+    None
+):
+    """Stage 4's `to_mgrs`/`mgrs` fields read `mgrs` off the `WorldRef`
+    MI-2's own enrichment pass already built for that exact coordinate
+    (`world_enrich.enrich.enrich_mission`'s route-point and group-
+    representative-position walks) -- never a second `describe_position`
+    call for a coordinate already resolved. Counts calls across the
+    whole `_build_facts` pipeline (enrichment + `build_briefing_facts`),
+    so a regression anywhere in that path would show up here, not just
+    at the two sites the performance review named."""
+    pan = Group(
+        group_id=40,
+        name="PAN",
+        category="vehicle",
+        hidden=False,
+        hidden_on_planner=False,
+        hidden_on_mfd=False,
+        late_activation=False,
+        route=None,
+        units=(
+            Unit(
+                unit_id=40,
+                name="PAN",
+                type="BTR-82A",
+                x=103128.5859375,
+                y=82819.5390625,
+                skill="",
+                raw={},
+            ),
+        ),
+        raw={},
+    )
+    raw = _with_extra_red_groups(_rescue_angels_mission(), pan)
+    own_side = find_ownship_side(raw)
+    crew_available = filter_crew_available(raw, own_side)
+    client = _CountingWorldModelClient()
+    enriched = enrich_mission(crew_available, client)
+    calls_after_enrichment = client.describe_position_calls
+    assert calls_after_enrichment > 0  # the enrichment pass itself does call it
+
+    groups = [
+        group
+        for coalition in enriched.coalitions
+        for country in coalition.countries
+        for group in country.groups
+    ]
+    ownship_group = next(
+        g for g in groups if g.group.units and g.group.units[0].skill == "Player"
+    )
+    facts = build_briefing_facts(
+        raw, enriched, own_side, ownship_group, "Mi-8MT", client
+    )
+
+    # `to_mgrs`/`mgrs` are still populated (the fix reads real data, not
+    # a dropped field) ...
+    assert facts.nav_table[0].to_mgrs is not None
+    by_name = {g.name: g for g in facts.friendly_ground}
+    assert by_name["PAN"].mgrs is not None
+    # ... but `build_briefing_facts` itself made zero further
+    # `describe_position` calls for the nav leg / ground group whose
+    # position was already enriched (only `_bullseye_name`'s own,
+    # unrelated lookup may still run inside this call).
+    bullseye_calls = 1  # _rescue_angels_mission() sets a bullseye.
+    assert client.describe_position_calls == calls_after_enrichment + bullseye_calls

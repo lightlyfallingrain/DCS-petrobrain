@@ -293,7 +293,7 @@ def build_briefing_facts(
     task = ownship_group.group.task if ownship_group is not None else None
     departure_field_name = _departure_field_name(ownship_group)
     bullseye_name = _bullseye_name(raw, own_side, world_client)
-    nav_table = _build_nav_table(ownship_group, world_client)
+    nav_table = _build_nav_table(ownship_group)
     loadout = _build_loadout(ownship_group)
     radio_presets = _build_radio_presets(ownship_group)
     own_route = _build_waypoints(
@@ -302,9 +302,7 @@ def build_briefing_facts(
     friendly_flights = _build_friendly_flights(
         raw, enriched, own_side, ownship_group, own_route, world_client
     )
-    friendly_ground = _build_friendly_ground(
-        enriched, own_side, own_route, world_client
-    )
+    friendly_ground = _build_friendly_ground(enriched, own_side, own_route)
     own_callsign = _own_callsign(ownship_group)
 
     return BriefingFacts(
@@ -454,21 +452,24 @@ def _coalition_for_side(raw: RawMission, side: str) -> Coalition | None:
     return None
 
 
-def _mgrs_for(world_client: WorldModelClient, x: float, y: float) -> str | None:
-    """`describe_position`'s own `mgrs` field for `(x, y)` -- `None` when
-    either coordinate is non-finite (never a lookup on a malformed
-    value, "Sane values, always") or the world-model build in use
-    doesn't carry the field (same posture `player_intent.main._with_mgrs`
-    already established for the legend question)."""
-    if not (math.isfinite(x) and math.isfinite(y)):
+def _mgrs_from_world_ref(world_ref: WorldRef | None) -> str | None:
+    """`describe_position`'s own `mgrs` field, already resolved onto
+    `world_ref` by MI-2's enrichment pass for this exact coordinate --
+    never a fresh `describe_position` call here (the raw JSON on
+    `world_ref.position` already carries every field that call would
+    return, `mgrs` included; a second lookup for a coordinate MI-2 already
+    resolved was a real, measured redundant query -- performance review,
+    `plans/mi-brief-prose/performance.md`). `None` when there is no
+    `world_ref` or the world-model build in use doesn't carry the field
+    (same posture `player_intent.main._with_mgrs` already established for
+    the legend question)."""
+    if world_ref is None:
         return None
-    mgrs = world_client.get_describe_position(x, y).get("mgrs")
+    mgrs = world_ref.position.get("mgrs")
     return mgrs if isinstance(mgrs, str) and mgrs else None
 
 
-def _build_nav_table(
-    ownship_group: EnrichedGroup | None, world_client: WorldModelClient
-) -> tuple[NavLeg, ...]:
+def _build_nav_table(ownship_group: EnrichedGroup | None) -> tuple[NavLeg, ...]:
     if ownship_group is None or not ownship_group.route:
         return ()
     points = ownship_group.route
@@ -486,7 +487,7 @@ def _build_nav_table(
                 distance_m=math.hypot(dx, dy),
                 from_place_name=_place_name(points[index].world_ref),
                 to_place_name=_place_name(points[index + 1].world_ref),
-                to_mgrs=_mgrs_for(world_client, end.x, end.y),
+                to_mgrs=_mgrs_from_world_ref(points[index + 1].world_ref),
             )
         )
     return tuple(legs)
@@ -654,6 +655,14 @@ _TARGET_TASK_IDS: tuple[str, ...] = ("AttackGroup", "EngageTargets")
 #: groups a "Friendly ground" line is built for.
 _GROUND_CATEGORIES: frozenset[str] = frozenset({"vehicle", "ship"})
 
+#: Own-side categories that can fly a route and carry an order -- a
+#: "friendly flight" line is built only for these. Of `miz.reader.
+#: _UNIT_CATEGORIES`'s other three values, `"static"` is scenery, never a
+#: flight (performance review, `plans/mi-brief-prose/performance.md`: 451
+#: of 459 own-side candidates on the real CSAR mission were static), and
+#: `"vehicle"`/`"ship"` are already covered by `_GROUND_CATEGORIES`.
+_FLIGHT_CATEGORIES: frozenset[str] = frozenset({"helicopter", "plane"})
+
 
 def _target_group_id(waypoints: tuple[FriendlyWaypoint, ...]) -> int | None:
     for waypoint in waypoints:
@@ -744,6 +753,8 @@ def _build_friendly_flights(
                     continue
                 if not group.group.units:
                     continue
+                if group.group.category not in _FLIGHT_CATEGORIES:
+                    continue
                 members.append((group.group, _build_waypoints(group.route)))
 
     roots = _follow_leads(members)
@@ -809,7 +820,6 @@ def _build_friendly_ground(
     enriched: EnrichedMission,
     own_side: str | None,
     own_route: tuple[FriendlyWaypoint, ...],
-    world_client: WorldModelClient,
 ) -> tuple[FriendlyGround, ...]:
     if own_side is None:
         return ()
@@ -823,7 +833,7 @@ def _build_friendly_ground(
                 if raw_group.category not in _GROUND_CATEGORIES or not raw_group.units:
                     continue
                 unit = raw_group.units[0]
-                mgrs = _mgrs_for(world_client, unit.x, unit.y)
+                mgrs = _mgrs_from_world_ref(group.world_ref)
                 grounds.append(
                     FriendlyGround(
                         name=raw_group.name,

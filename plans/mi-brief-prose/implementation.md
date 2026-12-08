@@ -443,3 +443,102 @@ higher channel number") once more real missions are seen — no evidence yet tha
   repeats here in a different shape — a value that is structurally present in the file does not
   mean the file is unambiguous about *which* instance of it the author meant. Worth keeping in
   mind for any future "resolve from file" mechanism: showing all matches beats guessing one.
+
+## Performance change request, `plans/mi-brief-prose/performance.md` (NEEDS MITIGATION)
+
+Two items from the performance review's required fix + its one MONITOR item the main loop decided
+to act on now rather than carry forward.
+
+### 1. `_mgrs_for` redundant `describe_position` calls (required fix)
+
+`schema/briefing_facts.py`'s `_build_nav_table` and `_build_friendly_ground` each called a fresh
+`world_client.get_describe_position(x, y)` through a `_mgrs_for` helper, for a coordinate MI-2's
+own enrichment pass (`world_enrich/enrich.py`) had already resolved onto a `WorldRef` sitting in
+the caller's own loop — `points[index + 1].world_ref` (route points, `enrich.py`'s route-point
+walk) and `group.world_ref` (`EnrichedGroup`, built from the group's first unit, `enrich.py:104`,
+the exact same coordinate `_build_friendly_ground` reads `unit.x, unit.y` from). Both call sites
+genuinely needed `mgrs`, and the field is genuinely present on the already-enriched `WorldRef.
+position` JSON (confirmed: `WorldRef.position` is the raw `describe_position` JSON verbatim, per
+its own docstring) — so this was call 2, not "can't need it."
+
+Fix: replaced `_mgrs_for(world_client, x, y)` (deleted the lookup-performing helper entirely — it
+had exactly these two callers, confirmed by `grep`) with `_mgrs_from_world_ref(world_ref)`, which
+reads `world_ref.position.get("mgrs")` off the object already in hand, same `isinstance`/non-empty
+guard as before, no network call. `_build_nav_table` and `_build_friendly_ground` both dropped
+their now-unused `world_client` parameter; their two call sites in `build_briefing_facts` updated
+to match. `build_briefing_facts` itself keeps `world_client` — `_bullseye_name`,
+`_build_friendly_flights`/`_target_place_name` still need it for lookups that have no prior
+enrichment to read from.
+
+### 2. Static own-side groups counted as `FriendlyFlight` candidates (main-loop decision on the
+   MONITOR item)
+
+`_build_friendly_flights`'s membership loop had no category filter at all, so every own-side
+group with units — including DCS `category == "static"` scenery objects — became a `FriendlyFlight`
+candidate (measured: 451 of 459 candidates on the real CSAR mission). Added a
+`_FLIGHT_CATEGORIES = frozenset({"helicopter", "plane"})` constant (mirroring the existing
+`_GROUND_CATEGORIES` convention one screen above it) and one `continue` in the membership loop.
+
+Checked for downstream reliance before changing it, per the task's own instruction:
+`friendly_flights`/`FriendlyFlight` is referenced only inside `mission-interpreter` —
+`schema/understanding.py` (field declaration + comment), `schema/pilot_brief_page.py`,
+`schema/briefing_facts.py` itself, `filter/relevance.py` (the type, not a reader), and their own
+tests. `runtime/compile.py` (MI-6/MI-7's compaction, the thing BL-7/body-layer would eventually
+read) never reads `friendly_flights` — confirmed by `grep -n "FriendlyFlight\|friendly_flights"
+src/runtime/compile.py src/runtime/compact.py`, no hits; `tests/test_runtime_compile.py`'s one hit
+is a test fixture building an unrelated `BriefingFacts(friendly_flights=())` for a different field
+it's asserting on. `body-layer/` has zero references at all. Also checked MI-3's identification
+data (`filter/type_prior.py`, the module backing `CoalitionTypePrior`) — it walks `RawMission`
+directly, with its own "every group read regardless of hidden/lateActivation" rule, and has no
+import of or dependency on `briefing_facts.py`'s friendly-flights machinery at all. So nothing
+downstream relied on static objects appearing as flights; safe to exclude.
+
+### Verification against the real CSAR mission
+
+Zipped `win-mac-sync/from-windows/mission-files/mi-24-syria-csar/` into a scratch `.miz` (read-only
+source, nothing committed) and ran a small counting-client script (scratchpad only, not committed)
+through `read_miz` → `filter_crew_available` → `enrich_mission` → `build_briefing_facts`, swapping
+`briefing_facts.py` between the pre-fix (`git show HEAD:...`) and post-fix version and restoring
+by `shasum` after (`2f2458e782757ac4c1aa4650cd80b0db2b63de47`, confirmed unchanged post-swap):
+
+| quantity | before fix | after fix |
+|---|---|---|
+| extra `describe_position` calls inside `build_briefing_facts` (beyond MI-2 enrichment) | **7** (1 bullseye + 6 redundant: 1 nav leg + 5 friendly-ground groups) | **1** (bullseye only) |
+| `friendly_flights` count | **461** | **5** |
+| `friendly_ground` count (unaffected by either fix) | 5 | 5 |
+| `nav_table` legs (unaffected) | 1 | 1 |
+
+The 6-call drop matches the review's own traced count exactly (1 nav leg + 5 ground groups). The
+`friendly_flights` drop from 461 is larger than the review's bare "451 static of 459 candidates"
+figure because `_follow_leads` consolidation also folds some of the remaining 8 real
+helicopter/plane groups (5 + 3) into shared flights by `Follow` task — both counts are internally
+consistent (8 real candidates collapsing to 5 flights via existing grouping logic, unchanged by
+this fix) and the qualitative result — static scenery no longer floods `friendly_flights` — holds.
+
+### Checks (this pass)
+
+- `.venv/bin/ruff format src tests` / `.venv/bin/ruff check src tests` — clean, no reformatting
+  needed.
+- `.venv/bin/mypy src` — clean, 48 source files (unchanged count; no new files this pass).
+- `.claude/scripts/fast-tests.sh mission-interpreter` — 301 passed, 5 skipped (2 new tests over the
+  prior 299, confirmed by name in unfiltered `-v` output, not `-k`).
+- `body-layer/` — no source change this pass (performance review's own diff check already
+  confirmed this batch touched only a test-only pin there); not re-run.
+
+### Tests added
+
+- `test_nav_table_and_friendly_ground_mgrs_make_no_extra_describe_position_call` — a counting fake
+  `WorldModelClient` wrapping the existing `_FakeWorldModelClientWithMgrs`; proves
+  `build_briefing_facts` makes exactly one further `describe_position` call (the bullseye's own,
+  unrelated lookup) beyond what MI-2's enrichment pass already made, while `to_mgrs`/`mgrs` are
+  still populated — covers both call sites named in the performance review in one assertion over
+  the whole pipeline, not just the two named functions.
+- `test_static_own_side_group_is_not_a_friendly_flight` — an own-side `category == "static"` group
+  added on top of the Rescue Angels fixture; asserts it never appears in `facts.friendly_flights`
+  by callsign or `group_id`.
+
+### Deviations from the request
+
+None. `_mgrs_for` was deleted outright rather than left as dead code, per the performance review's
+own "worth checking for a third caller before removing it outright" — confirmed (by `grep`) there
+wasn't one.
