@@ -77,10 +77,10 @@
   pan map"*. The cause was OpenSeadragon's touch flick, which runs on finger lift. Draw mode now turns
   off flick, click-to-zoom and double-tap zoom for mouse, touch and pen.
 
-  **Live acceptance: PENDING (live), `#needs-flight`.** Branch to test after merge: **`main`**.
+  **Live acceptance: PASSED 2026-12-08** (see the top of this entry). It was pending when written.
   Acceptance card: <https://claude.ai/artifact/5ef5wcx1h4dBqeReWLAGom> — draw in red/blue/black;
   Space-hold pan and two-finger touch pan/zoom (never drawing — the card's own prize item); mouse
   wheel zoom; a plain tap leaves a dot (implementer's own resolution of an open design question —
   flag if unwanted); undo and clear; survives a reload and a terrain switch-and-back in the same
   tab, gone in a new tab; tools disabled on 64m; marker width (first cut 16 chart px, "width TBD"
-  per the user). Kept `[~]`/in-progress with `#needs-flight` until a real flight clears it.
+  per the user). The width is still the 16 px first cut.
