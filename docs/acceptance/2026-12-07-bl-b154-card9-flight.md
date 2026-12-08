@@ -78,3 +78,24 @@ mission to get to initial point."* Handed back; rows 4 to 6 on the restarted mis
 *"The mistake is `The rotor protection took collective away hard, down to about a third.` -> that is too
 aggressive collective lowering. I'd lower it by about 20% then recheck if RPM recovers. If not, another 20% down
 and recheck."*
+
+## Card 9d (2026-12-08, session `b154-card9d`): row 4 into the mountains
+
+Restarted mission; take, heading 180, then the user: *"fly east for mountains"*: heading 090, 150 km/h,
+"altitude 100" (row 4), t about 110 to 605 s. Then the user: *"turn SW for 5 and 6"*; row 5 begun (heading 225,
+250 km/h, "altitude 60") at t 613 s over ground at 1311 m, and the user: *"actually, I'll restart mission"*;
+handed back at t about 625 s. Rows 5 and 6 not flown here.
+
+**Row 4 (reading, main loop):** ground 65 m rising to about 1300 m. Height above ground 43 m to 318 m: under 90 m
+for 39 s, over 110 m for 382 s of 495 s. Nose within 4.0 deg of the heading throughout (over 4 deg for 0.5 s): the
+nose go criterion met. The ground speed bound came and went within seconds; the speed came down twice
+(152 -> 124 km/h at t 364-372 s, 149 -> 137 km/h at t 476-492 s) and otherwise stayed at 150 km/h.
+
+- **Lowest 43 m at t 232 s.** He followed a slope down at 7 to 8 m/s (100 m above ground), the valley floor turned
+  up (ground 293 -> 343 m in 10 s) while he was still sinking 5 m/s; the floor's need rose to 1.35 m/s² and the
+  collective came up from 0.60 to -0.04 over 8 s; then climbing 2.8 m/s at 44 m. A descent following falling
+  ground does not see the rise beyond the valley floor early enough at 150 km/h.
+- **High most of the time:** the ground line holds clearance above the highest ground ahead, so over broken
+  mountain ground he flies 120 m to 240 m above the ground under him. Whether that is the wanted style over
+  mountains is for the user.
+- The collective at its top once (t 383 s, rotor 89.6 %), climbing 8.7 m/s, no break-off at 140 km/h.
