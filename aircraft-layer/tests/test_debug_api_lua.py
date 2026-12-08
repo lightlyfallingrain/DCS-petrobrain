@@ -523,6 +523,55 @@ out(flight_profile.ACTIVE.one_law.climb_sane_max_mps)
     assert lines[13] in ("25", "25.0")
 
 
+def test_amendment_12as_switches_and_values_go_off_and_back_and_nothing_past_their_range(
+    tmp_path: Path,
+) -> None:
+    """BL-B154 amendment 12a (plan 1.22 D12-12, card 10): `one_law__speed_lift` and
+    `one_law__climb_by_speed` 0 are accepted, `best_climb_kmh` and `lift_span_mps` inside their
+    in-flight ranges (120 to 150 km/h, 0.5 to 4 m/s); each is refused outside its range and when
+    not finite; `speed_give_floor_kmh`, which left the one law's block, is not settable there."""
+    lines = _run(
+        tmp_path,
+        """
+flight_profile.ACTIVE.one_law = { speed_lift = 1, climb_by_speed = 1, best_climb_kmh = 135.0,
+    lift_span_mps = 2.0 }
+local function set(key, value)
+    M.handle_profile_command('{"op":"debug_profile","key":"one_law__' .. key .. '","value":'
+        .. value .. '}', 3.0)
+    acks()
+end
+set("speed_lift", "0")
+set("climb_by_speed", "0")
+set("best_climb_kmh", "140")
+set("lift_span_mps", "1")
+out(flight_profile.ACTIVE.one_law.speed_lift)
+out(flight_profile.ACTIVE.one_law.best_climb_kmh)
+set("speed_lift", "2")
+set("best_climb_kmh", "100")
+set("best_climb_kmh", "1e999")
+set("lift_span_mps", "4.5")
+set("speed_give_floor_kmh", "120")
+out(flight_profile.ACTIVE.one_law.best_climb_kmh)
+out(flight_profile.ACTIVE.one_law.lift_span_mps)
+""",
+        flag=True,
+    )
+    for i, key in enumerate(
+        ("speed_lift", "climb_by_speed", "best_climb_kmh", "lift_span_mps")
+    ):
+        assert f"profile set: one_law__{key}" in lines[i]
+    assert lines[4] in ("0", "0.0") and lines[5] in ("140", "140.0")
+    assert "one_law__speed_lift must be from 0 to 1" in lines[6]
+    assert "one_law__best_climb_kmh must be from 120 to 150" in lines[7]
+    assert "one_law__best_climb_kmh must be from 120 to 150" in lines[8]
+    assert "one_law__lift_span_mps must be from 0.5 to 4" in lines[9]
+    assert (
+        "one_law__speed_give_floor_kmh is not a settable one-law setting" in lines[10]
+    )
+    assert lines[11] in ("140", "140.0")
+    assert lines[12] in ("1", "1.0")
+
+
 def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
     """Each in-flight one-law key exists in the shipped profile as a number, and the shipped
     value sits inside the key's bounds (so `reset` returns to a value the aid would accept)."""
@@ -540,8 +589,10 @@ def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
     # `ground_rise_share`, `ground_rate_ahead_s`, `ground_need_lag_s`), and 6 of amendment 10 (1.20
     # (3): `ground_perf`, `perf_slow_accel_mps2`, `ground_slow_time_s`, `slip_pedals`,
     # `k_slip_pedal`, `k_slip_pedal_p`; the plan's `perf_climb_rate_mps` became the sane-values
-    # ceiling `climb_sane_max_mps` by U95 and is not settable, D10-6's two are parked by U94).
-    assert len(keys) == 30
+    # ceiling `climb_sane_max_mps` by U95 and is not settable, D10-6's two are parked by U94),
+    # and 4 of amendment 12a (1.22 D12-12: `speed_lift`, `climb_by_speed`, `best_climb_kmh`,
+    # `lift_span_mps`).
+    assert len(keys) == 34
     script = f"""
 local P = dofile({str(_PETROBRAIN_DIR / "flight_profile.lua")!r}).PROFILES["Mi-24P"].one_law
 for _, name in ipairs({{ {", ".join(repr(k[0]) for k in keys)} }}) do

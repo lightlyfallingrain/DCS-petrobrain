@@ -693,6 +693,44 @@ def test_the_performance_end_is_read_from_the_laws_own_trace() -> None:
     assert tool.performance_report([{"t": 0.0}, {"t": 0.5}]) == []
 
 
+def test_the_best_climb_speed_is_read_from_the_laws_own_trace() -> None:
+    """1.22 D12-12, card 10: rows every 0.5 s; the ground asks 4 m/s, then 11 m/s for 3 s with the
+    lift at 1; the open end from 0 to 1. One climb (vertical speed 6 m/s) from t 2 to t 5 s, the
+    collective at its top (ck_c -0.97) under 125 km/h from t 2 to t 3.5 s and at 130 km/h after,
+    the pedal at most 0.64 either way; the vertical speed under 3 m/s elsewhere. A trace without
+    the fields gives the climb only."""
+    rows: list[tool.Record] = []
+    for i in range(20):
+        t = 0.5 * i
+        lifted = 4 <= i < 10
+        climbing = 4 <= i <= 10
+        rows.append(
+            {
+                "t": t,
+                "ol_lift_w": 11.0 if lifted else 4.0,
+                "ol_lift": 1.0 if lifted else 0.0,
+                "ol_open": min(1.0, i / 10),
+                "v_u": 6.0 if climbing else 1.0,
+                "ck_c": -0.97 if climbing else -0.5,
+                "ias": 110.0 if i < 7 else 130.0,
+                "ck_y": -0.64 if i == 8 else 0.2,
+            }
+        )
+    climb = "climb t 2.0 to 5.0 s (110 to 130 km/h): collective within 0.05 of its top under 125"
+    assert tool.best_climb_report(rows) == [
+        (
+            "speed lift (D12-10): lift above 0 for 3.0 s, largest 1.00; the ground asked at most"
+            " 11.0 m/s at the commanded speed"
+        ),
+        "climb open end (D12-11): 0.00 to 1.00",
+        climb + " km/h for 1.5 s; pedal at most 0.64",
+    ]
+    bare = [{k: v for k, v in r.items() if not k.startswith("ol_")} for r in rows]
+    assert tool.best_climb_report(bare) == [
+        climb + " km/h for 1.5 s; pedal at most 0.64"
+    ]
+
+
 def _leg_rows(*, with_ground_field: bool) -> list[tool.Record]:
     """A recorded leg at 200 km/h (55.6 m/s), "altitude 100" held level at 200 m of sea-level
     height over flat ground at 100 m that rises 30 m between 3000 m and 3300 m (the 30 m rise of

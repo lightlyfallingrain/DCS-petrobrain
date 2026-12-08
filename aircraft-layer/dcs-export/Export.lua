@@ -322,7 +322,15 @@ creating/deleting the flag file.
 -- (a take with no `flight_lease` for `link_lost_handback_s`, 5 s, hands back,
 -- reason `link_lost`; the new `limits` key is optional and body-layer does not
 -- send it). No wire field changes; same reason.
-local EXPORT_SCRIPT_VERSION = "2026-12-08a"
+--
+-- `"2026-12-08b"` (BL-B154 amendment 12a, plan 1.22 D12-8 to D12-12):
+-- `flight_law_one.lua` (full climbs at the best-climb speed, three trace
+-- fields, `ol_lift` the one the card confirms the export by),
+-- `flight_profile.lua` (`one_law.best_climb_kmh` 135 in place of
+-- `one_law.speed_give_floor_kmh`, `lift_span_mps`, the switches `speed_lift`
+-- and `climb_by_speed`) and `debug_api.lua` (four more `one_law__NAME` keys).
+-- No wire field changes; same reason.
+local EXPORT_SCRIPT_VERSION = "2026-12-08b"
 
 local MOD_DIR = lfs.writedir() .. "Scripts\\Petrobrain\\"
 

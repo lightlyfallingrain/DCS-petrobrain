@@ -1613,17 +1613,31 @@ M.PROFILES["Mi-24P"] = {
         -- mean lateness of the lift. First cut. Range 0 to 2 s; 0 asks at the
         -- point's own time.
         ground_need_lag_s = 0.6,
-        -- The speed the ground may take the speed goal flown down to, km/h
-        -- (D9-6 as answered, U90 and U91, answered again 2026-12-07: "OK to
-        -- slow down to 100 km/h for terrain clearance. Below that lift is
-        -- increasingly used to maintain altitude and climb rate decreases."),
-        -- for the set height and the floor alike; a goal at or under it is
-        -- never slowed for ground. 100 is also `min_take_ias_kmh`, the lowest
-        -- speed goal the law flies, so no goal flown is ever under the take
-        -- speed. The one law's own copy: today's law keeps its own
-        -- `speed_give_floor_kmh` 100 and its 50 km/h delta. Range 100 to 280
-        -- km/h; 280 (`limits.max_ias_kmh`) never slows.
-        speed_give_floor_kmh = 100.0,
+        -- The best-climb speed, km/h (plan 1.22 D12-8, amendment 12a; the
+        -- user, 2026-12-08: "The root cause seems to be max climb at 100
+        -- km/h. Solution: speed 130-140 km/h."). The one value three things
+        -- read: the speed the ground may take the speed goal flown down to
+        -- (D9-6, D12-9: a goal at or under it is never slowed for ground),
+        -- the speed a slower goal is lifted to while the ground asks for a
+        -- climb (D12-10), and the speed from which the climb's performance
+        -- end is fully open (D12-11). Measured, card 9c ("altitude 900" from
+        -- 300 m, collective free): 100 km/h three break-offs with the right
+        -- pedal on its stop; 140 km/h 12.3 m/s at its peak, collective never
+        -- at its top, pedal 0.64 at most. Today's law keeps its own
+        -- `speed_give_floor_kmh` 100. Range 100 to 280 km/h (100 with both
+        -- switches below 0 is the law of 1.21); in flight 120 to 150.
+        best_climb_kmh = 135.0,
+        -- D12-10: the lift is full when the ground asks this much more than
+        -- `routine_climb_rate_mps` at the commanded speed, m/s (10 m/s at the
+        -- shipped 8). First cut; a smaller span lifts sooner. Range 0.5 to 4.
+        lift_span_mps = 2.0,
+        -- The switches of amendment 12a (D12-12): `speed_lift` (D12-10, a
+        -- goal under `best_climb_kmh` lifted toward it while the ground asks)
+        -- and `climb_by_speed` (D12-11, the climb's performance end opening
+        -- from 0 at `min_take_ias_kmh` to 1 at `best_climb_kmh`). 1 on, 0 off;
+        -- each alone is flyable.
+        speed_lift = 1,
+        climb_by_speed = 1,
 
         -- Ground that needs it is flown toward the performance end, a blend
         -- by its own driver, not a mode (plan 1.20 (3), D10-0 to D10-3;

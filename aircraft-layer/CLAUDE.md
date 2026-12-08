@@ -144,6 +144,18 @@ This is a **live-process/networked service, not an offline batch pipeline** — 
   reason is on the status line only: `derive_cause` reads it as `release`, so nothing is spoken when the link
   returns. The Lua test harness sends a bare lease before every active frame (`harness_link_up`). Export
   `2026-12-08a`.
+  **Amendment 12a** (plan 1.22 (8) to (13), D12-8 to D12-12; D12-1 to D12-7, the pedal and rotor protections,
+  are parked): full climbs are flown at one best-climb speed, `one_law.best_climb_kmh` 135, which replaces
+  `one_law.speed_give_floor_kmh` (today's law keeps its own top-level 100). D9-6 slows no goal under it (D12-9);
+  with `one_law.speed_lift` a goal under it is lifted toward it while the ground asks more than the routine climb
+  at the *commanded* speed (`speed_lift`: full at `lift_span_mps` 2 m/s over, D12-10; the ask is
+  `ground_climb` over the track from the ground under him for an AGL goal and over every point from the floor
+  line); with `one_law.climb_by_speed` D10-1's climb bound opens with speed, the routine end at
+  `min_take_ias_kmh` to the full end at `best_climb_kmh` (`climb_open`, D12-11). Both switches 0 with
+  `best_climb_kmh` 100 is the law of 1.21, digest-pinned. Trace `ol_lift_w`, `ol_lift`, `ol_open`; in-flight keys
+  `speed_lift`, `climb_by_speed`, `best_climb_kmh` (120 to 150), `lift_span_mps` (0.5 to 4). The replay tool prints
+  the three and, per climb over 3 m/s, the seconds with the collective near its top under 125 km/h and the
+  pedal's largest deflection. Export `2026-12-08b`.
 
 ## Commands
 

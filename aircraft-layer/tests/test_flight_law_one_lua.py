@@ -3863,7 +3863,10 @@ ROLL4 = function(x, z) return 4.0 * math.sin(2.0 * math.pi * x / 800.0) end
 -- the fastest wanted nose rate (deg/s), the speed plan's fastest speed-up (m/s^2), the height
 -- plan's lowest rate between `x_rise` and `x_top` (m/s; inf without them), the seconds the climb
 -- bound and the slowing pace stood above their routine ends and their largest values, and whether
--- any written command was not finite.
+-- any written command was not finite. Amendment 12a (1.22 (11)) adds: the fastest speed goal
+-- flown (km/h), the seconds the collective was within 0.05 of its top under 110 and under 125
+-- km/h, the last time the speed was more than 3 km/h off the commanded one, and the largest lift
+-- and climb the ground asked at the commanded speed (D12-10).
 function g9(plant, agl, dur, profile, x_top, x_rise)
     local left_min, th_lo, th_hi, spd_up = math.huge, math.huge, -math.huge, 0.0
     local rise_v_min, perf_h_s, perf_v_s, top_max, pace_max = math.huge, 0.0, 0.0, 0.0, 0.0
@@ -3875,6 +3878,7 @@ function g9(plant, agl, dur, profile, x_top, x_rise)
     local c_lo, c_hi, c0, t_c_up, t_g_up, t_top, t_slow = math.huge, -math.huge, nil, nil, nil, nil, nil
     local au, bound, au_jump = {}, {}, 0.0
     local c_lo20, c_hi20 = math.huge, -math.huge
+    local flown_max, ctop110_s, ctop125_s, t_away, lift_max, ask_max = 0.0, 0.0, 0.0, nil, 0.0, 0.0
     local g_start = plant.ground(0.0, 0.0)
     local goal_kmh = plant.v_kmh
     local line = math.min(LIMITS.floor_agl_m, agl) * (1.0 - P.floor_relief_deadband_frac)
@@ -3903,6 +3907,12 @@ function g9(plant, agl, dur, profile, x_top, x_rise)
         if t_g_up == nil and p.ground(p.x, p.z) > g_start + 0.5 then t_g_up = p.t end
         if x_top ~= nil and t_top == nil and p.x >= x_top then t_top = p.t end
         if p.V * 3.6 < goal_kmh - 1.0 then t_slow = p.t end
+        flown_max = math.max(flown_max, (st.speed_goal_flown_mps or 0.0) * 3.6)
+        if cmd.c >= 0.95 and p.V * 3.6 < 110.0 then ctop110_s = ctop110_s + p.law_dt end
+        if cmd.c >= 0.95 and p.V * 3.6 < 125.0 then ctop125_s = ctop125_s + p.law_dt end
+        if math.abs(p.V * 3.6 - goal_kmh) > 3.0 then t_away = p.t end
+        lift_max = math.max(lift_max, st.dbg_lift or 0.0)
+        ask_max = math.max(ask_max, st.dbg_lift_w or 0.0)
         if st.left ~= nil then left_min = math.min(left_min, st.left) end
         th_lo, th_hi = math.min(th_lo, p.theta), math.max(th_hi, p.theta)
         spd_up = math.max(spd_up, st.ref_spd.v)
@@ -3945,6 +3955,9 @@ function g9(plant, agl, dur, profile, x_top, x_rise)
         " th_hi=", show(th_hi), " thd_max=", show(r.max_theta_dot_star), " spd_up=", show(spd_up),
         " rise_v_min=", show(rise_v_min), " perf_h_s=", show(perf_h_s),
         " perf_v_s=", show(perf_v_s), " top_max=", show(top_max), " pace_max=", show(pace_max),
+        " flown_max=", show(flown_max), " ctop110_s=", show(ctop110_s),
+        " ctop125_s=", show(ctop125_s), " t_away=", show(t_away), " lift_max=", show(lift_max),
+        " ask_max=", show(ask_max),
         " bad=", tostring(bad), " handback=", tostring(r.handback), "\\n")
 end
 """
@@ -4333,15 +4346,18 @@ def test_ba_with_the_raise_at_half_pace_the_need_is_asked_earlier(ridge: int) ->
 # (bb) Steep ground: the speed the ground allows (D9-6 as answered, U90 and U91).
 
 
-def test_bb_a_15_percent_flank_is_climbed_by_slowing_no_further_than_100() -> None:
+def test_bb_a_15_percent_flank_is_climbed_by_slowing_no_further_than_135() -> None:
     """(bb), D9-6: a 15 % flank at 250 km/h, "altitude 50". Counterfactual: with the speed never
-    given (`speed_give_floor_kmh` 280, the goal) it goes under 20 m (bench: into the ground; toy
-    -125 m). On: never under 40 m (bench 46.6 m; toy 46.6 m), the speed goal flown never under
-    100 km/h (toy 183 km/h, the bound is not reached on this flank), and 250 km/h back within
-    60 s of the top (toy 21 s). The same with the toy lending height as it slows (toy 46.7 m)."""
+    given (`best_climb_kmh` 280 with `speed_lift` 0; amendment 12a, 1.22 (11): was
+    `speed_give_floor_kmh` 280) it goes under 20 m (bench: into the ground; toy -127 m). On: never
+    under 40 m (bench 46.6 m; toy 46.0 m), the speed goal flown never under 135 km/h
+    (`best_climb_kmh`; was 100 km/h before amendment 12a; toy 183 km/h, the bound is not reached
+    on this flank), and 250 km/h back within 60 s of the top (toy 21 s). The same with the toy
+    lending height as it slows (toy 46.7 m)."""
     off, on, lend = _ground9(
         """
-g9({ ground = FLANK15, v_kmh = 250, c = 0.3, h_m = 50 }, 50, 170, with_cfg({ speed_give_floor_kmh = 280 }))
+g9({ ground = FLANK15, v_kmh = 250, c = 0.3, h_m = 50 }, 50, 170,
+    with_cfg({ best_climb_kmh = 280, speed_lift = 0 }))
 g9({ ground = FLANK15, v_kmh = 250, c = 0.3, h_m = 50 }, 50, 200, P, 8000)
 g9({ ground = FLANK15, v_kmh = 250, c = 0.3, h_m = 50, lend = 1.0 }, 50, 200, P, 8000)
 """
@@ -4350,44 +4366,50 @@ g9({ ground = FLANK15, v_kmh = 250, c = 0.3, h_m = 50, lend = 1.0 }, 50, 200, P,
     for row in (on, lend):
         assert row["handback"] == "nil"
         assert _f(row, "lo") >= 40.0, row
-        assert _f(row, "flown_min") >= 100.0 - 1e-9, row
+        assert _f(row, "flown_min") >= 135.0 - 1e-9, row
         assert _f(row, "flown_min") < 240.0, row  # it did slow
         assert _f(row, "t_slow") - _f(row, "t_top") <= 60.0, row
 
 
-def test_bb_at_altitude_100_and_at_a_goal_of_100_the_bound_is_the_same() -> None:
-    """(bb), as answered: at "altitude 100" the speed goal flown on the 15 % flank never goes under
-    100 km/h either (bench 191.7 km/h, 89.2 m; toy 182 km/h, 90.1 m), and a goal of 100 km/h is
-    never slowed for ground at all."""
-    high, slow = _ground9(
+def test_bb_at_altitude_100_and_at_a_goal_of_135_the_bound_is_the_same() -> None:
+    """(bb), as answered a third time (amendment 12a, 1.22 (11): every 100 km/h here was 100 before
+    it): at "altitude 100" the speed goal flown on the 15 % flank never goes under 135 km/h either
+    (bench 191.7 km/h, 89.2 m; toy 182 km/h, 90.1 m), and a goal of 135 km/h is never slowed for
+    ground at all (nor one of 100 km/h, which this flank, 4.2 m/s at 100 km/h, never lifts)."""
+    high, slow, at135 = _ground9(
         """
 g9({ ground = FLANK15, v_kmh = 250, c = 0.3, h_m = 100 }, 100, 200, P, 8000)
 g9({ ground = FLANK15, v_kmh = 100, c = 0.0, h_m = 100 }, 100, 200, P, 8000)
+g9({ ground = FLANK15, v_kmh = 135, c = 0.0, h_m = 100 }, 100, 200, P, 8000)
 """
     )
-    assert high["handback"] == slow["handback"] == "nil"
-    assert _f(high, "flown_min") >= 100.0 - 1e-9, high
+    assert high["handback"] == slow["handback"] == at135["handback"] == "nil"
+    assert _f(high, "flown_min") >= 135.0 - 1e-9, high
     assert _f(high, "lo") >= 80.0, high
     assert _f(slow, "flown_min") == pytest.approx(100.0, abs=1e-9), slow
+    assert _f(slow, "flown_max") == pytest.approx(100.0, abs=1e-9), slow
+    assert _f(at135, "flown_min") == pytest.approx(135.0, abs=1e-9), at135
 
 
-def test_bb_ground_steeper_than_any_permitted_speed_climbs_takes_the_goal_to_100_exactly() -> (
+def test_bb_ground_steeper_than_any_permitted_speed_climbs_takes_the_goal_to_135_exactly() -> (
     None
 ):
-    """(bb), as answered 2026-12-07: a 20 % flank (1200 m over 6 km) at 250 km/h, "altitude 50",
-    asks for less than the bound at every speed, so the speed goal flown reaches the bound and
-    stops there: exactly 100 km/h, never under the take speed (100, `min_take_ias_kmh`); with the
-    bound at 140 it stops at 140 and with the speed never given it stays 250 (toy). Only the
-    goal flown is asserted: the toy cannot climb this ground at any speed (lowest height -300 m)."""
+    """(bb), as answered a third time (amendment 12a, 1.22 (11); was 100 km/h): a 20 % flank (1200
+    m over 6 km) at 250 km/h, "altitude 50", asks for less than the bound at every speed, so the
+    speed goal flown reaches the bound and stops there: exactly 135 km/h (`best_climb_kmh`), never
+    under the take speed (100, `min_take_ias_kmh`); with the bound at 140 it stops at 140 and with
+    the speed never given (280, `speed_lift` 0) it stays 250 (toy). Only the goal flown is
+    asserted: the toy cannot climb this ground at any speed."""
     low, mid, never = _ground9(
         """
 local STEEP = pw({ { 0, 0 }, { 2000, 0 }, { 8000, 1200 }, { 11000, 1200 } })
 g9({ ground = STEEP, v_kmh = 250, c = 0.3, h_m = 50 }, 50, 200, P, 8000)
-g9({ ground = STEEP, v_kmh = 250, c = 0.3, h_m = 50 }, 50, 200, with_cfg({ speed_give_floor_kmh = 140 }), 8000)
-g9({ ground = STEEP, v_kmh = 250, c = 0.3, h_m = 50 }, 50, 200, with_cfg({ speed_give_floor_kmh = 280 }), 8000)
+g9({ ground = STEEP, v_kmh = 250, c = 0.3, h_m = 50 }, 50, 200, with_cfg({ best_climb_kmh = 140 }), 8000)
+g9({ ground = STEEP, v_kmh = 250, c = 0.3, h_m = 50 }, 50, 200,
+    with_cfg({ best_climb_kmh = 280, speed_lift = 0 }), 8000)
 """
     )
-    assert _f(low, "flown_min") == pytest.approx(100.0, abs=1e-9), low
+    assert _f(low, "flown_min") == pytest.approx(135.0, abs=1e-9), low
     assert _f(mid, "flown_min") == pytest.approx(140.0, abs=1e-9), mid
     assert _f(never, "flown_min") == pytest.approx(250.0, abs=1e-9), never
 
@@ -4722,9 +4744,9 @@ def test_bf_the_pace_leaves_its_routine_end_only_while_ground_slows_the_goal_flo
 ):
     """(bf), D10-2, D10-1 in a step: on flat ground the slowing pace is the routine 0.8 m/s^2 and
     the climb bound the routine 8 m/s, nothing slowed; on ground climbing 700 m in 400 m the speed
-    goal flown comes down to 100 km/h, under the 200 km/h flown, so the pace goes to its
-    performance end (27.8 m/s over, 1.5) and the climb bound to the ceiling. With `ground_perf` 0
-    neither is computed (the law of 1.19)."""
+    goal flown comes down to 135 km/h (`best_climb_kmh`; 100 km/h before amendment 12a), under the
+    200 km/h flown, so the pace goes to its performance end (18.1 m/s over, 1.5) and the climb
+    bound to the ceiling. With `ground_perf` 0 neither is computed (the law of 1.19)."""
     out = _run(
         _BF_STEP
         + """
@@ -4734,8 +4756,8 @@ step(STEEP, with_cfg({ ground_perf = 0 }))
 """
     )
     assert out[0:4] == ["false", "0.800000000", "8.000000000", "200.000000000"]
-    assert out[4:8] == ["true", "1.500000000", "25.000000000", "100.000000000"]
-    assert out[8:12] == ["false", "nil", "nil", "100.000000000"]
+    assert out[4:8] == ["true", "1.500000000", "25.000000000", "135.000000000"]
+    assert out[8:12] == ["false", "nil", "nil", "135.000000000"]
 
 
 def test_bf_a_hill_sweeping_in_moves_the_climb_and_the_pace_without_an_edge() -> None:
@@ -4792,7 +4814,8 @@ def _bg() -> list[dict[str, str]]:
 def test_bg_card_8bs_ground_is_climbed_with_the_performance_end() -> None:
     """(bg), D10-1 to D10-3 on the ground card 8b flew (toy, sanity only). Counterfactual first,
     `ground_perf` 0: under 25 m (flown 13 m; toy 2.8 m), so the toy shows the fault. On: never
-    under 40 m (bench 48 m; toy 48.5 m), never slower than 100 km/h (toy 188 km/h), the
+    under 40 m (bench 48 m; toy 48.5 m), never slower than 135 km/h (amendment 12a, 1.22 (11):
+    was 100 km/h; toy 188 km/h) nor a speed goal flown under 135 km/h, the
     collective never faster than 0.4 /s, control left never under 0.4 (toy 0.69), the nose inside
     +-20 deg (toy -13.1 to +4.6) and never asked faster than 6 deg/s (toy 3.5), the wanted upward
     acceleration never changing by more than 2.2 m/s^2 in 1 s with no need bound (toy 1.39: the
@@ -4802,7 +4825,8 @@ def test_bg_card_8bs_ground_is_climbed_with_the_performance_end() -> None:
     assert off["handback"] == on["handback"] == "nil"
     assert _f(off, "lo") < 25.0, off
     assert _f(on, "lo") >= 40.0, on
-    assert _f(on, "vmin") >= 100.0, on
+    assert _f(on, "vmin") >= 135.0, on
+    assert _f(on, "flown_min") >= 135.0 - 1e-9, on
     assert _f(on, "c_rate") <= 0.4 + 1e-9, on
     assert _f(on, "left_min") >= 0.4, on
     assert -20.0 <= _f(on, "th_lo") and _f(on, "th_hi") <= 20.0, on
@@ -4987,16 +5011,18 @@ g9({ ground = F70, v_kmh = 150, c = 0.0, h_m = 50 }, 50, 160, P, 4000)
 
 
 def test_bk_ground_beyond_him_is_flown_as_u93_says() -> None:
-    """(bk), U93: a 45 % flank at 150 km/h, "altitude 50": the speed goal flown stops at 100 km/h
-    exactly, control left never under 0.4, nothing non-finite, nothing handed back. The toy, whose
-    climb does not fall with speed, still climbs a 45 % flank at 100 km/h (lowest 49.4 m), so a
-    70 % flank it cannot climb (19 m/s at 100 km/h) pins the rest: it goes under the floor and into
-    the ground (toy -305 m), flown as U93 says (the speed at 100 km/h, the climb bound at its
+    """(bk), U93 and U102: a 45 % flank at 150 km/h, "altitude 50": the speed goal flown stops at
+    135 km/h exactly (`best_climb_kmh`; 100 km/h before amendment 12a), control left never under
+    0.4, nothing non-finite, nothing handed back. Before amendment 12a the toy, whose climb does not
+    fall with speed, climbed the 45 % flank at 100 km/h (lowest 49.4 m); at 135 km/h it goes into
+    the ground (toy -209 m), which is U102 ("Very steep terrain avoidance remains Players
+    responsibility"). A 70 % flank (19 m/s at 100 km/h) pins the rest: under the floor and into
+    the ground (toy -305 m), flown as U93 says (the speed at the bound, the climb bound at its
     ceiling), not prevented and not handed back. The rotor RPM is in the next test."""
     f45, f70 = _ground9(_BK)
     for row in (f45, f70):
         assert row["handback"] == "nil", row
-        assert _f(row, "flown_min") == pytest.approx(100.0, abs=1e-9), row
+        assert _f(row, "flown_min") == pytest.approx(135.0, abs=1e-9), row
         assert _f(row, "left_min") >= 0.4, row
         assert row["bad"] == "false", row
     assert _f(f70, "lo") < 45.0, f70
@@ -5638,3 +5664,408 @@ def test_bo_ball_per_deg_k_0_is_the_law_as_built_bit_for_bit() -> None:
     assert _digest10a("with_cfg({ slip_pedals = 0 })") == _DIGEST10A_AS_BUILT_SLIP0
     assert _digest10a("P") != _DIGEST10A_AS_BUILT
     assert _digest9("with_cfg({ ball_per_deg_k = 0 })") == _DIGEST9_AMENDMENT10
+
+
+# ---------------------------------------------------------------------------------------------
+# Amendment 12a (plan 1.22 (8) to (13)): full climbs at the best-climb speed, one value
+# (`best_climb_kmh`, D12-8); D9-6 stops there (D12-9); a slower goal is lifted toward it while the
+# ground asks more than the routine climb at the commanded speed (`speed_lift`, D12-10); the
+# climb's performance end opens with speed (`climb_by_speed`, D12-11). D12-1 to D12-7 are parked.
+# ---------------------------------------------------------------------------------------------
+
+_BX_STEP = """
+local STEEP = { { -50.0, 100.0, 0.0 }, { 400.0, 800.0, 0.0 }, { 800.0, 1200.0, 0.0 } }
+local function m(kmh)
+    return measured_at({ ias_mps = kmh / 3.6, v_t_mps = kmh / 3.6, v_g = kmh / 3.6,
+        terrain = STEEP })
+end
+local function step(kmh, profile)
+    return L.update(take(m(kmh), profile), 0.038, m(kmh), LIMITS, profile)
+end
+"""
+
+
+def test_bx_one_value_moves_d9_6_the_lift_and_the_open_end_together() -> None:
+    """(bx), D12-8: with `best_climb_kmh` 135 D9-6 takes a 200 km/h goal on steep ground down to
+    135 km/h and no further; moved to 140 the same step stops at 140, the lift's top is 140 (a
+    100 km/h goal lifted fully) and the climb's performance end is open 35/40 at 135 km/h and fully
+    at 140."""
+    out = _run(
+        _BX_STEP
+        + """
+local P140 = with_cfg({ best_climb_kmh = 140 })
+print(show(step(200, P).speed_goal_flown_mps * 3.6),
+    show(step(200, P140).speed_goal_flown_mps * 3.6))
+local s100 = step(100, with_cfg({ best_climb_kmh = 140, climb_by_speed = 0 }))
+print(show(s100.speed_goal_flown_mps * 3.6), show(s100.dbg_lift))
+print(show(L.climb_open(135, CFG)), show(L.climb_open(135, P140.one_law)),
+    show(L.climb_open(140, P140.one_law)))
+"""
+    )
+    assert _nums(out[0:2]) == [pytest.approx(135.0), pytest.approx(140.0)]
+    assert _nums(out[2:4]) == [pytest.approx(140.0), 1.0]
+    assert _nums(out[4:7]) == [1.0, pytest.approx(35.0 / 40.0), 1.0]
+
+
+def test_bx_no_other_copy_of_the_best_climb_speed() -> None:
+    """(bx): the one law's block holds the best-climb speed once: no `speed_give_floor_kmh` (it left
+    the block; today's law keeps its own at the top level), no other `one_law` value equal to
+    135, and no 135 or `speed_give_floor_kmh` written in the law's source."""
+    out = _run(
+        """
+local n = 0
+for k, v in pairs(CFG) do
+    if v == CFG.best_climb_kmh and k ~= "best_climb_kmh" then n = n + 1 end
+end
+print(show(CFG.best_climb_kmh), tostring(CFG.speed_give_floor_kmh), n,
+    show(P.speed_give_floor_kmh))
+"""
+    )
+    assert out == ["135.000000000", "nil", "0", "100.000000000"]
+    source = _LAW_LUA.read_text(encoding="utf-8")
+    assert "speed_give_floor_kmh" not in source
+    assert "135" not in source
+
+
+def test_by_the_lift_is_a_function_of_the_ask_with_no_edge() -> None:
+    """(by), D12-10 alone: `M.speed_lift` at a commanded 100 km/h gives lift 0 at an ask of 8 m/s
+    and below, 1 at 10 m/s and above, and between them moves at most 0.01 / 2 per 0.01 m/s (no
+    edge); for a commanded 100, 120 and 135 km/h the floor is never above 135 km/h nor under the
+    commanded speed, and for 200 and 280 km/h it is 135 km/h exactly, which D9-6's result is never
+    under (so the larger of the two is D9-6's, (cc))."""
+    out = _run(
+        """
+local best = CFG.best_climb_kmh / 3.6
+local worst, prev = 0.0, nil
+local lo_bad, hi_bad = 0, 0
+for i = 0, 1600 do
+    local ask = i * 0.01
+    for _, kmh in ipairs({ 100, 120, 135, 200, 280 }) do
+        local c = kmh / 3.6
+        local f = L.speed_lift(c, ask, best, CFG.lift_span_mps, P.routine_climb_rate_mps)
+        if f < math.min(c, best) - 1e-12 then lo_bad = lo_bad + 1 end
+        if f > math.max(c, best) + 1e-12 then hi_bad = hi_bad + 1 end
+        if c > best and f ~= best then hi_bad = hi_bad + 1 end
+    end
+    local _, lift = L.speed_lift(100 / 3.6, ask, best, CFG.lift_span_mps, P.routine_climb_rate_mps)
+    if prev ~= nil then worst = math.max(worst, math.abs(lift - prev)) end
+    prev = lift
+end
+local function lift(ask)
+    local _, l = L.speed_lift(100 / 3.6, ask, best, 2.0, 8.0)
+    return l
+end
+print(show(lift(0)), show(lift(8)), show(lift(9)), show(lift(10)), show(lift(30)), show(worst),
+    lo_bad, hi_bad)
+"""
+    )
+    assert _nums(out[0:5]) == [0.0, 0.0, pytest.approx(0.5), 1.0, 1.0]
+    assert _nums(out[5:6])[0] <= 0.005 + 1e-9
+    assert out[6:8] == ["0", "0"]
+
+
+@pytest.mark.parametrize("bad", ["NAN", "math.huge", "-math.huge", "nil"])
+def test_by_a_non_finite_or_missing_input_lifts_nothing_and_opens_nothing(
+    bad: str,
+) -> None:
+    """(by): every non-finite or missing input to `M.speed_lift` gives lift 0 and the commanded
+    speed, as does a span that is not positive; `M.climb_open` with the speed or either bound
+    non-finite gives 0, the routine end (a bound at or under `min_take_ias_kmh` is the off form,
+    1)."""
+    out = _run(
+        f"""
+local X = {bad}
+local best, span, r, c = 135 / 3.6, 2.0, 8.0, 100 / 3.6
+local function set_cfg(key, value)
+    local cfg = with_cfg({{}}).one_law
+    cfg[key] = value
+    return cfg
+end
+local cases = {{
+    {{ 1, X }}, {{ 2, X }}, {{ 3, X }}, {{ 4, X }}, {{ 3, 0.0 }}, {{ 3, -1.0 }},
+}}
+for _, case in ipairs(cases) do
+    local a = {{ 20.0, best, span, r }}
+    a[case[1]] = case[2]
+    local f, l = L.speed_lift(c, a[1], a[2], a[3], a[4])
+    io.write(show(f), " ", show(l), " ")
+end
+print(show(L.climb_open(X, CFG)),
+    show(L.climb_open(120, set_cfg("best_climb_kmh", X))),
+    show(L.climb_open(120, set_cfg("min_take_ias_kmh", X))),
+    show(L.climb_open(120, with_cfg({{ best_climb_kmh = 100 }}).one_law)))
+"""
+    )
+    pairs = _nums(out[0:12])
+    for i in range(0, 12, 2):
+        assert pairs[i] == pytest.approx(100.0 / 3.6), (i, out)
+        assert pairs[i + 1] == 0.0, (i, out)
+    assert _nums(out[12:16]) == [0.0, 0.0, 0.0, 1.0]
+
+
+def test_by_the_open_end_is_0_at_100_and_1_at_135_and_above() -> None:
+    """(by), D12-11: `open` 0 at 100 km/h and below, 0.5 at 117.5, 1 at 135 km/h and above."""
+    out = _run(
+        """
+for _, kmh in ipairs({ 60, 100, 117.5, 135, 150, 280 }) do
+    io.write(show(L.climb_open(kmh, CFG)), " ")
+end
+"""
+    )
+    assert _nums(out) == [0.0, 0.0, pytest.approx(0.5), 1.0, 1.0, 1.0]
+
+
+# (bz) The corner on the toy. The plan's 33 % flank does not show it on the toy, whose climb does
+# not fall with speed: with both switches 0 the collective is within 0.05 of its top for 0.53 s
+# under 110 km/h (plan: 5 s or more, or the toy is not showing the corner). 38 % shows it (7.7 s);
+# implementation-stage1.md, amendment 12a.
+_F38 = "F38 = pw({ { 0, 0 }, { 3000, 0 }, { 4500, 570 }, { 9000, 570 } })\n"
+_BZ = (
+    _F38
+    + """
+g9({ ground = F38, v_kmh = 100, c = 0.0, h_m = 60 }, 60, 300,
+    with_cfg({ speed_lift = 0, climb_by_speed = 0 }), 4500)
+g9({ ground = F38, v_kmh = 100, c = 0.0, h_m = 60 }, 60, 300, P, 4500)
+"""
+)
+
+
+def test_bz_the_corner_is_flown_at_the_best_climb_speed() -> None:
+    """(bz), D12-10 and D12-11 on the toy: commanded 100 km/h, "altitude 60", a 38 % flank after
+    3 km of flat. Counterfactual first, both switches 0: the collective within 0.05 of its top for
+    5 s or more under 110 km/h (toy 7.7 s). On: the speed goal flown reaches 130 km/h or more
+    (toy 135), the collective within 0.05 of its top under 125 km/h for no more than 3 s in all
+    (toy 1.1 s), the speed plan never speeds up faster than 0.8 m/s^2 (toy 0.71), the speed back
+    at 100 km/h (+-3 km/h) within 40 s of the ground levelling (toy 12.3 s), never under 40 m (toy
+    59.5 m), nothing handed back."""
+    off, on = _ground9(_BZ)
+    assert _f(off, "ctop110_s") >= 5.0, off
+    assert off["handback"] == on["handback"] == "nil"
+    assert _f(on, "flown_max") >= 130.0, on
+    assert _f(on, "lift_max") == 1.0, on
+    assert _f(on, "ctop125_s") <= 3.0, on
+    assert _f(on, "spd_up") <= 0.8 + 1e-9, on
+    assert on["t_top"] != "nil" and on["t_away"] != "nil", on
+    assert _f(on, "t_away") - _f(on, "t_top") <= 40.0, on
+    assert _f(on, "t_away") < 299.0, on
+    assert _f(on, "lo") >= 40.0, on
+    assert on["bad"] == "false", on
+
+
+def test_ca_the_climb_bound_opens_with_speed() -> None:
+    """(ca), D12-11 alone (`speed_lift` 0) on ground climbing 700 m in 400 m: the plan's climb bound
+    is 8.0 m/s at 100 km/h, what the ground needs (here the 25 m/s ceiling) at 135 km/h and above,
+    and halfway between them at 117.5 km/h."""
+    out = _run(
+        _BX_STEP
+        + """
+local p = with_cfg({ speed_lift = 0 })
+for _, kmh in ipairs({ 100, 117.5, 135, 200 }) do
+    local st = step(kmh, p)
+    io.write(show(st.dbg_climb_top), " ", show(st.dbg_open), " ")
+end
+"""
+    )
+    vals = _nums(out)
+    assert vals[0:2] == [8.0, 0.0]
+    assert vals[2:4] == [pytest.approx(8.0 + 17.0 * 0.5), pytest.approx(0.5)]
+    assert vals[4:8] == [25.0, 1.0, 25.0, 1.0]
+
+
+_CA = """
+local function cmds(kmh, profile)
+    local out, opened = {}, 0
+    T.run_case(L, S, profile, { v_kmh = kmh, c = kmh >= 250 and 0.3 or 0.0, h_m = 60,
+        ground = FLANK15 }, function(st, p) st.alt_goal_m = 60.0; return st end, 200.0,
+        function(p, st, cmd)
+            out[#out + 1] = string.format("%.17g %.17g %.17g %.17g", cmd.s, cmd.l, cmd.c, cmd.d)
+            if st.dbg_open ~= nil then opened = opened + 1 end
+        end)
+    return table.concat(out, ";"), opened
+end
+for _, kmh in ipairs({ 150, 200, 250 }) do
+    local a, n = cmds(kmh, with_cfg({ speed_lift = 0 }))
+    local b = cmds(kmh, with_cfg({ speed_lift = 0, climb_by_speed = 0 }))
+    io.write(tostring(a == b), " ", n, " ")
+end
+"""
+
+
+def test_ca_at_150_200_and_250_the_switch_changes_nothing() -> None:
+    """(ca): on (bb)'s 15 % flank at "altitude 60" and a commanded 150, 200 and 250 km/h,
+    `climb_by_speed` on writes what it writes off, step for step (the speed flown never under 135
+    km/h there; toy slowest 194 km/h), and `open` was computed on most steps (so the identity is
+    not the code not running). Not on the (bz) ground, as the plan wrote it: there D9-6 brings 200
+    and 250 km/h to the 135 km/h bound, the speed flown dips 0.2 km/h under it (toy 134.8), `open`
+    is 0.995 and the bits differ (implementation-stage1.md, amendment 12a)."""
+    out = _run(_GROUND9 + _CA)
+    for i in range(3):
+        assert out[2 * i] == "true", out
+        assert int(out[2 * i + 1]) > 1000, out
+
+
+def test_ca_at_100_the_climb_bound_stays_near_the_routine() -> None:
+    """(ca) closed loop: `climb_by_speed` alone at a commanded 100 km/h on the (bz) ground holds the
+    plan's climb bound near the routine 8 m/s (toy: never above 9 m/s; with the switch off it
+    reaches the 25 m/s ceiling)."""
+    on, off = _ground9(
+        _F38
+        + """
+g9({ ground = F38, v_kmh = 100, c = 0.0, h_m = 60 }, 60, 300, with_cfg({ speed_lift = 0 }), 4500)
+g9({ ground = F38, v_kmh = 100, c = 0.0, h_m = 60 }, 60, 300,
+    with_cfg({ speed_lift = 0, climb_by_speed = 0 }), 4500)
+"""
+    )
+    assert _f(on, "top_max") <= 9.0, on
+    assert _f(off, "top_max") > 15.0, off
+
+
+_CB = """
+-- Flat ground with a grid relayed (the toy over the sea relays no points ahead).
+local FLAT = function(x, z) return 0.0 end
+local function climb(profile)
+    local flown_max, lift_max, seen = 0.0, 0.0, 0
+    T.run_case(L, S, profile, { v_kmh = 100, c = 0.0, h_m = 300.0, ground = FLAT },
+        function(st, p)
+        st.alt_goal_m = 900.0
+        return st
+    end, 120.0, function(p, st, cmd)
+        flown_max = math.max(flown_max, st.speed_goal_flown_mps * 3.6)
+        if st.dbg_lift ~= nil and (st.dbg_gpts or 0) > 0 then
+            seen = seen + 1
+            lift_max = math.max(lift_max, st.dbg_lift)
+        end
+    end)
+    io.write(show(flown_max), " ", show(lift_max), " ", seen, " ")
+end
+climb(P)
+local p12 = with_cfg({})
+p12.routine_climb_rate_mps = 12.0
+climb(p12)
+"""
+
+
+def test_cb_a_goal_is_not_terrain() -> None:
+    """(cb): 100 km/h, "altitude 900" from 300 m over flat ground with its grid at the routine 8
+    m/s and again at 12 m/s: the speed goal flown is 100 km/h on every step and the lift 0,
+    computed with points ahead on every step. (Counterfactual, run on a scratch copy of the law:
+    the track's climb read from the height goal instead of the ground under him lifts the goal.)"""
+    out = _run(_CB)
+    for i in (0, 3):
+        assert _nums(out[i : i + 2]) == [pytest.approx(100.0, abs=1e-9), 0.0], out
+        assert int(out[i + 2]) > 2000, out
+
+
+def test_cc_the_two_bounds_never_fight() -> None:
+    """(cc): commanded 100 to 280 km/h, the speed the ground allows 10 to 300 km/h and the lift 0
+    to 1, composed as `step_references` composes them (D9-6, then the larger of it and D12-10's
+    floor): the result is always between the commanded speed and 135 km/h; for a command at or
+    above 135 km/h it equals D9-6 alone; for one at or under it D9-6 changes nothing."""
+    out = _run(
+        """
+local best = CFG.best_climb_kmh / 3.6
+local outside, not_d96, d96_moved, n = 0, 0, 0, 0
+for c_kmh = 100, 280, 5 do
+    for a_kmh = 10, 300, 10 do
+        for k = 0, 10 do
+            local c, a = c_kmh / 3.6, a_kmh / 3.6
+            local d96 = L.speed_for_ground(c, a, best)
+            local ask = P.routine_climb_rate_mps + k / 10 * CFG.lift_span_mps
+            local floor = L.speed_lift(c, ask, best, CFG.lift_span_mps, P.routine_climb_rate_mps)
+            local flown = math.max(d96, floor)
+            n = n + 1
+            if flown < math.min(c, best) - 1e-9 or flown > math.max(c, best) + 1e-9 then
+                outside = outside + 1
+            end
+            if c >= best and flown ~= d96 then not_d96 = not_d96 + 1 end
+            if c <= best and d96 ~= c then d96_moved = d96_moved + 1 end
+        end
+    end
+end
+print(n, outside, not_d96, d96_moved)
+"""
+    )
+    assert int(out[0]) > 10000
+    assert out[1:] == ["0", "0", "0"]
+
+
+# (cd) The law of 1.21: both switches 0 and `best_climb_kmh` 100.
+
+_DIGEST12 = """
+-- A commanded 100 km/h at "altitude 60" into a 33 % flank, 250 km/h asked at step 2400; then
+-- 250 km/h at "altitude 50" into a 20 % flank, where D9-6 takes the goal to its bound.
+local function scenario12(profile)
+    local out = {}
+    local F33 = pw({ { 0, 0 }, { 3000, 0 }, { 4500, 495 }, { 9000, 495 } })
+    local F20 = pw({ { 0, 0 }, { 2000, 0 }, { 8000, 1200 }, { 11000, 1200 } })
+    local function rec(p, st, cmd)
+        if p.steps % 10 == 0 then
+            out[#out + 1] = string.format("%.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g", cmd.s,
+                cmd.l, cmd.c, cmd.d, st.ref_h.x, st.ref_h.v, st.ref_spd.x,
+                st.speed_goal_flown_mps or -1)
+        end
+    end
+    T.run_case(L, S, profile, { v_kmh = 100, c = 0.0, h_m = 60, ground = F33 },
+        function(st, p) st.alt_goal_m = 60.0; return st end, 90.0,
+        function(p, st, cmd)
+            if p.steps == 2400 then st.speed_goal_mps = 250.0 / 3.6 end
+            rec(p, st, cmd)
+        end)
+    T.run_case(L, S, profile, { v_kmh = 250, c = 0.3, h_m = 50, ground = F20 },
+        function(st, p) st.alt_goal_m = 50.0; return st end, 90.0, rec)
+    return table.concat(out, "\\n")
+end
+"""
+
+# The digest of `_DIGEST12`'s scenario on the law of 1.21 (this branch at 60869744, before
+# amendment 12a was built), recorded through this file's own `_run` (luajit, 2026-12-08).
+_DIGEST12_LAW_121 = "0227282ecc14112d987ee4719dfa8eb7f1c2dde8ef8d0550f9590155c8054676"
+_OFF12 = "with_cfg({ best_climb_kmh = 100, speed_lift = 0, climb_by_speed = 0 })"
+
+
+def _digest12(profile: str) -> str:
+    out = _run(_GROUND9 + _DIGEST12 + f"io.write(scenario12({profile}))")
+    return hashlib.sha256(" ".join(out).encode()).hexdigest()
+
+
+def test_cd_both_switches_0_and_the_bound_at_100_is_the_law_of_1_21_bit_for_bit() -> (
+    None
+):
+    """(cd): with both switches 0 and `best_climb_kmh` 100 the law writes what the law of 1.21
+    wrote, bit for bit, on a scenario where amendment 12a moves things (the shipped profile writes
+    something else); and on (bd)'s scenario the off form is amendment 10's digest, which the
+    shipped profile also writes (its 200 and 250 km/h are never brought under 135 km/h there)."""
+    assert _digest12(_OFF12) == _DIGEST12_LAW_121
+    assert _digest12("P") != _DIGEST12_LAW_121
+    assert _digest9(_OFF12) == _DIGEST9_AMENDMENT10
+    assert _digest9("P") == _DIGEST9_AMENDMENT10
+
+
+def test_the_trace_carries_the_lift_and_the_open_end() -> None:
+    """1.22 D12-12: the trace line ends with `ol_lift_w` (the climb the ground asks at the
+    commanded speed, m/s), `ol_lift` and `ol_open`. On steep ground at 100 km/h: the ask over 10
+    m/s, the lift 1, the open end 0. With both switches 0 all three read nil, and with no ground
+    line (`ground_ahead` 0) too."""
+    out = _run(
+        _BX_STEP
+        + """
+print(L.trace_fields(step(100, P)))
+print(L.trace_fields(step(100, with_cfg({ speed_lift = 0, climb_by_speed = 0 }))))
+print(L.trace_fields(step(100, with_cfg({ ground_ahead = 0 }))))
+"""
+    )
+    n = len(out) // 3
+    on, off, none = (
+        dict(t.split("=", 1) for t in out[i * n : (i + 1) * n]) for i in range(3)
+    )
+    assert [t.split("=", 1)[0] for t in out[n - 3 : n]] == [
+        "ol_lift_w",
+        "ol_lift",
+        "ol_open",
+    ]
+    assert float(on["ol_lift_w"]) > 10.0
+    assert float(on["ol_lift"]) == 1.0
+    assert float(on["ol_open"]) == 0.0
+    for row in (off, none):
+        for name in ("ol_lift_w", "ol_lift", "ol_open"):
+            assert row[name] == "nil", (name, row)

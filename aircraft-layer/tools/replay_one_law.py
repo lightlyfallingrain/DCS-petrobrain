@@ -29,6 +29,10 @@ JSON lines (`trace.jsonl`; rows with `"kind": "trace"` or no `kind` at all):
   long it is more than 1 deg off; per hold, the sideslip at rest's trim (`ol_beta_trim`);
 - **the performance end** (plan 1.20 (3), card 9 row 5): how long and how far the climb bound
   and the slowing pace for ground stood above their routine ends, and the sideslip pedal's range;
+- **the best-climb speed** (plan 1.22 D12-12, card 10): the ground's ask at the commanded speed,
+  the lift and the climb's open end (`ol_lift_w`, `ol_lift`, `ol_open`), and per climb (vertical
+  speed over 3 m/s) the seconds with the collective within 0.05 of its top under 125 km/h and the
+  pedal's largest deflection;
 - **movements by size** (`--movements`): each control's movements in the run definition of the
   architect's `stickpace.py`, to read beside the pilot's table in plan section 1.12;
 - **the ground** (`--ground`, plan 1.19 (5), test (be)): the recorded leg (the ground under the
@@ -1087,6 +1091,74 @@ def performance_report(session: Sequence[Record]) -> list[str]:
     return lines
 
 
+#: A climb, for `best_climb_report`: the vertical speed over this, m/s (the user's climb-end
+#: reading, 2026-12-08: "VSI <= +3 m/s"). The collective near its top: within this of +1 (up).
+#: The speed under which that counts, km/h (card 10 row 2's go).
+_CLIMB_VS_MPS = 3.0
+_C_TOP_WITHIN = 0.05
+_C_TOP_UNDER_KMH = 125.0
+
+
+def best_climb_report(session: Sequence[Record]) -> list[str]:
+    """Amendment 12a (plan 1.22 D12-12, card 10): how far the ground asked at the commanded speed
+    (`ol_lift_w`), the lift toward the best-climb speed (`ol_lift`) and the climb's open end
+    (`ol_open`); then, per climb (rows with the vertical speed over 3 m/s), the seconds with the
+    collective (`ck_c`, up = -ck_c) within 0.05 of its top under 125 km/h and the pedal's largest
+    deflection either way (`ck_y`). A trace flown before amendment 12a gives only the climbs."""
+    lines: list[str] = []
+    lifts = [(num(r, "t"), num(r, "ol_lift"), num(r, "ol_lift_w")) for r in session]
+    lifts_seen = [
+        (t, lift, w) for t, lift, w in lifts if t is not None and lift is not None
+    ]
+    if lifts_seen:
+        asks = [w for _, _, w in lifts_seen if w is not None]
+        lines.append(
+            f"speed lift (D12-10): lift above 0 for"
+            f" {_seconds_where(lifts_seen, lambda v: v > 0.0):.1f} s, largest"
+            f" {max(v for _, v, _ in lifts_seen):.2f}; the ground asked at most"
+            f" {_fmt(max(asks) if asks else None, '.1f')} m/s at the commanded speed"
+        )
+    opens = [o for r in session if (o := num(r, "ol_open")) is not None]
+    if opens:
+        lines.append(f"climb open end (D12-11): {min(opens):.2f} to {max(opens):.2f}")
+    climb: list[Record] = []
+    for r in [*session, {}]:
+        vs = num(r, "v_u")
+        if vs is not None and vs > _CLIMB_VS_MPS:
+            climb.append(r)
+            continue
+        if len(climb) >= 2:
+            lines.append(_climb_line(climb))
+        climb = []
+    return lines
+
+
+def _climb_line(climb: Sequence[Record]) -> str:
+    """One climb of `best_climb_report`."""
+    t0, t1 = num(climb[0], "t"), num(climb[-1], "t")
+    top_s = 0.0
+    for a, b in itertools.pairwise(climb):
+        ta, tb, c, ias = num(a, "t"), num(b, "t"), num(a, "ck_c"), _ias_kmh(a)
+        if (
+            ta is not None
+            and tb is not None
+            and c is not None
+            and ias is not None
+            and -c >= 1.0 - _C_TOP_WITHIN
+            and ias < _C_TOP_UNDER_KMH
+        ):
+            top_s += tb - ta
+    pedals = [abs(p) for r in climb if (p := num(r, "ck_y")) is not None]
+    speeds = [v for r in climb if (v := _ias_kmh(r)) is not None]
+    return (
+        f"climb t {_fmt(t0, '.1f')} to {_fmt(t1, '.1f')} s"
+        f" ({_fmt(min(speeds) if speeds else None, '.0f')} to"
+        f" {_fmt(max(speeds) if speeds else None, '.0f')} km/h):"
+        f" collective within {_C_TOP_WITHIN} of its top under {_C_TOP_UNDER_KMH:.0f} km/h"
+        f" for {top_s:.1f} s; pedal at most {_fmt(max(pedals) if pedals else None, '.2f')}"
+    )
+
+
 def _seconds_where(
     rows: Sequence[tuple[float | None, float | None, float | None]],
     test: Callable[[float], bool],
@@ -1734,6 +1806,7 @@ def report(
         lines.extend(change_report(session))
         lines.extend(rest_report(session))
         lines.extend(performance_report(session))
+        lines.extend(best_climb_report(session))
         if with_movements:
             for label, name in (
                 ("ck_p", "stick"),

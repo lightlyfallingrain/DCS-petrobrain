@@ -4398,6 +4398,31 @@ at 150 km/h (140 km/h: 17 m), and leg M at "altitude 50" reads 42 / 37 m at 150 
 than about 29 % (8 m/s at 100 km/h) is still ground he cannot out-climb: the 30 % stretches of leg M, and the 25 %
 flank at 250 km/h, which starts at the bound and ends 33 m lowest. U93 stays as it was.
 
+**As answered a third time (2026-12-08, amendment 12a, 1.22 D12-9): one 135 km/h lower bound.** The same bench
+re-run by the build with `GIVE_FLOOR_ANSWERED` 135 km/h (`bench/ground_line.py`, now its default;
+`BENCH_BOUND_KMH=100` re-runs the table above; `toy` and `store 180 120 105` over `syria-full.sqlite`). **This
+bench's aircraft climbs 8 m/s at every speed up to 200 km/h and models neither D12-10 nor D12-11**, so it shows
+only the steeper path a higher bound leaves him, not the extra climb card 9c measured at 140 km/h (12.3 m/s at
+its peak); `bench/floor_135.py` (10 m/s) is the kinder model. Rows that do not move read as the 100 km/h table;
+the rows that move:
+
+| Case | Lowest (100 → 135 km/h) | Time more than 10 % low | Slowest |
+|---|---|---|---|
+| 25 % flank, "altitude 50": 150 / 200 / 250 km/h | 46 / 46 / 33 m → **-34 / -58 / -31 m** | 68 / 89 / 86 s | 135 km/h |
+| 25 % flank, "altitude 100": 150 / 200 / 250 km/h | 92 / 92 / 42 m → **10 / -11 / -31 m** | 70 / 88 / 112 s | 135 km/h |
+| World model, heading 180 (leg S), "altitude 100", 150 km/h | 74.2 → 74.1 m | 16.8 s | 135 km/h |
+| World model, heading 120 (leg E), "altitude 100", 150 km/h | 47.8 → 47.1 m | 31.4 s | 135 km/h |
+| World model, heading 120 (leg E), "altitude 50", 150 km/h | 40.7 → **23.2 m** | 18.4 s | 135 km/h |
+| World model, heading 105 (leg M), "altitude 100", 150 / 200 km/h | 84 / 49 → 79 / **29 m** | 16 / 27 s | 135 km/h |
+| World model, heading 105 (leg M), "altitude 50", 150 / 200 km/h | 42 / 37 → **30 / 17 m** | 4.6 / 12 s | 135 km/h |
+
+**Under their go at 135 km/h, reported before card 10 (1.22 (11) step (a)), not re-pinned:** every row in bold.
+On this bench a 25 % flank (8 m/s at 135 km/h is 21 %) is lost at every speed, and the world model's legs E and M
+at "altitude 50" go under 40 m (23 m, 30 m, 17 m) and leg M at "altitude 100", 200 km/h, to 29 m. Card 10 flies
+leg E at a commanded 100 km/h in row 2, which D9-6 never slows, so that row is not one of these; its row 3 (leg
+E from 250 km/h) reads 38.9 m lowest at "altitude 50" on this bench at both bounds, the same as before the
+amendment (slowest 172 km/h, the bound not reached). (Build, 2026-12-08.)
+
 *What the 140 km/h answer moved (Superseded 2026-12-07 (U90, U91 answered again); read, not designed on):* on the 15 % flank the set height now holds (89 m where the
 50 km/h cap left 69 m). Ground steeper than about 20 % (8 m/s at 140 km/h is 20.6 %) is now ground he cannot
 out-climb: the 25 % flank ends in the ground at every speed where 100 km/h left 33 m to 46 m, and the world

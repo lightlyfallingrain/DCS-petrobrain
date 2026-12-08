@@ -374,6 +374,12 @@ local ONE_LAW_KEYS = {
     slip_pedals = { 0, 1 },
     k_slip_pedal = { 0.0, 0.03 },
     k_slip_pedal_p = { 0.0, 0.03 },
+    -- Amendment 12a (plan 1.22 D12-12): the two switches (0 off) and the
+    -- best-climb speed and the lift's span, each in its in-flight range.
+    speed_lift = { 0, 1 },
+    climb_by_speed = { 0, 1 },
+    best_climb_kmh = { 120.0, 150.0 },
+    lift_span_mps = { 0.5, 4.0 },
 }
 
 -- The one value the one law reads from the profile's own top level that a

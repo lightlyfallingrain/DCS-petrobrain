@@ -1933,3 +1933,137 @@ aircraft-layer: `ruff format --check src tests tools` pass; `ruff check src test
 files); `luac5.1 -p` on every `dcs-export/*.lua` and `dcs-export/Petrobrain/*.lua` pass. `.claude/scripts/fast-tests.sh
 aircraft-layer`: **2176 passed, 16 xfailed**; the whole suite (`slow` included): **2468 passed, 17 xfailed**.
 body-layer not touched. No comment pruned.
+
+## Amendment 12a build (full climbs at the best-climb speed, D12-8 to D12-12)
+
+Built on `feature/bl-b154-one-law` from `60869744` (2026-12-08), plan 1.22 (8) to (13) with U101 and U102 as
+answered ("keep option A, no need to compare"; "Very steep terrain avoidance remains Players responsibility").
+D12-1 to D12-7 (the pedal line and the rotor line's stepped take-back) are parked and not built. A DCS World video
+game add-on: the "aircraft" is the simulated Mi-24P.
+
+### Implementation Summary
+
+- **One value** (D12-8, D12-9): `one_law.best_climb_kmh` 135 replaces `one_law.speed_give_floor_kmh` (removed;
+  today's law keeps its own top-level `speed_give_floor_kmh` 100). D9-6 calls `M.speed_for_ground` with it.
+- **The lift** (D12-10, `one_law.speed_lift` 1): `M.speed_lift(commanded, ask, best, span, routine)` returns the
+  floor and the lift; `step_references` computes `ask` after D9-6 as the larger of `M.ground_climb`'s second
+  value over the track from the ground under him (AGL goal only) and over every point from `asl − f_eff × (1 −
+  floor_relief_deadband_frac)`, both at `v_g × min(1, commanded / ias)`, and flies `max(D9-6, floor)`.
+  `lift_span_mps` 2.0.
+- **The open end** (D12-11, `one_law.climb_by_speed` 1): `M.climb_open(ias_kmh, cfg)`; inside D10-1's branch the
+  climb bound is `routine + (climb − routine) × open`.
+- **Switches, keys, trace** (D12-12): `M.speed_lift_on`, `M.climb_by_speed_on`; `ONE_LAW_KEYS` gains
+  `speed_lift` {0, 1}, `climb_by_speed` {0, 1}, `best_climb_kmh` {120, 150}, `lift_span_mps` {0.5, 4}; trace
+  `ol_lift_w`, `ol_lift`, `ol_open` appended (cleared at the top of `step_references` with the other ground
+  fields). `replay_one_law.py`'s `best_climb_report`: the three fields, and per climb (vertical speed over 3 m/s)
+  the seconds with the collective within 0.05 of its top under 125 km/h and the pedal's largest |`ck_y`|.
+- **Version** `2026-12-08b` (`Export.lua`, `server.py`); `aircraft-layer/CLAUDE.md` amendment 12a paragraph.
+  **The card confirms the new export by `ol_lift` in the trace.**
+- **Bench** `bench/ground_line.py`: `GIVE_FLOOR_ANSWERED` 135 (env `BENCH_BOUND_KMH` re-runs 100); the table is in
+  plan 1.19 (5), "As answered a third time".
+
+### Proven bit for bit
+
+The test file recorded driver by driver before the build and after ([[feedback-bench-diff-by-recording-lua-driver-outputs]]).
+New test (cd) pins the law of 1.21 on a scenario that moves (`_DIGEST12`: 100 km/h into a 33 % flank with 250
+km/h asked on top, then 250 km/h into a 20 % flank): recorded on `60869744` as `0227282e…`; with both switches 0
+and `best_climb_kmh` 100 the build writes it exactly, and each switch alone at 100 does too (at 100 the floor is the
+commanded speed and `open` is 1, the off form). `_DIGEST9` (bd/bh/bo's scenario) is unchanged even with the
+shipped profile: its 200 to 250 km/h never go under 135.
+
+### What moved (shipped profile; the 1.21 reading → the 12a reading, and why)
+
+Recorded before the `g9` additions, so each line is a behavioural move, not a print change:
+
+| Test | Before → after | Why |
+|---|---|---|
+| (ba) 150 m ridge, 250 km/h (and its RPM and half-pace twins) | speed goal flown lowest 126.7 / 101.8 → 135 km/h | D9-6's bound |
+| (bb) 15 % flank counterfactual (`speed_give_floor_kmh` 280) | -122 m → 46.0 m | the key left the block, so the "never slow" counterfactual slowed; now `best_climb_kmh` 280 with `speed_lift` 0 (-127 m) |
+| (bb) 20 % flank | goal flown 100 → 135 km/h; lowest 42.1 → 40.4 m; 10 % low 9.2 → 16.8 s | the bound; re-pinned by name (the plan's list) |
+| (bf) the pace step | goal flown 100 → 135 km/h | the bound |
+| (bj) | goal flown in the off run 100 → 135 km/h | the bound (no assertion on it) |
+| **(bk) 45 % flank, 150 km/h** | **lowest 49.4 → -209 m**; goal flown 100 → 135 km/h; RPM 87.93 → 87.96 % (still xfail) | the bound: the toy climbed 45 % at 100 km/h (its climb does not fall with speed) and cannot at 135. U102 makes this ground the player's; re-pinned (`flown_min` 135), not in the plan's re-pin list |
+| (bp) commanded climb into the 15 % flank | slowest goal flown 120.0 → 135 km/h | the bound |
+| two trace tests | three fields appended | D12-12 |
+
+(bg) did not move (its slowest 188 km/h); re-pinned by name as the plan says: `vmin` and the goal flown ≥ 135.
+
+### Tests
+
+**New** (`test_flight_law_one_lua.py`, 16): (bx) two (one value moves D9-6, the lift's top and the open end; no
+other copy, no `135` or `speed_give_floor_kmh` in the law's source); (by) six (lift by ask with no edge and its
+bounds, four non-finite/missing parametrised, the open end); (bz) one; (ca) three (the open end in a step, identity
+at 150/200/250, closed loop at 100); (cb) one; (cc) one; (cd) one; the trace fields one. `test_debug_api_lua.py`:
+the four keys, and the key count 30 → 34. `test_replay_one_law_tool.py`: `best_climb_report`. `g9` prints six more
+keys (additive): `flown_max`, `ctop110_s`, `ctop125_s`, `t_away`, `lift_max`, `ask_max`.
+
+**Existing tests edited** (each by name, the minimum): (bb) ×3 (renamed `…_135…`; the counterfactual key; 100 →
+135; the "altitude 100" case gains a 135 km/h goal and asserts the 100 km/h goal is never lifted), (bf) pace, (bk)
+(100 → 135; docstring says the 45 % flank is now lost on the toy, U102), (bg) (`vmin` ≥ 135, goal flown ≥ 135).
+
+**Counterfactuals run on scratch copies of the law** (working file `99c293bd…` before and after by `shasum`):
+the track's ask read from the height goal instead of the ground under him (`inp.asl − nx.alt_goal_m`): (cb) red
+(goal flown 135, lift 1). `open` read 60 km/h low: (ca) step and (ca) identity red. The ask at the speed flown
+instead of the commanded one: (bz), (bx), (cd) and the trace test stay green — no test pins that choice; the take
+starts at the commanded speed, so it differs only while the speed flown is above the goal.
+
+### Built differently from the plan, with the reason
+
+- **(bz) on a 38 % flank, not 33 %.** The plan's own stop: "the collective within 0.05 of its top for 5 s or more
+  while under 110 km/h (or the toy is not showing the corner and the build stops)". At 33 % the counterfactual
+  gave 0.53 s: the toy's climb does not fall with speed and it has no pedal running out, so the corner card 9c
+  flew is not in it. 38 % shows it (7.7 s); 43 % is beyond the amendment (on: 33 m lowest). The plan allows a toy
+  change for a steeper flank; none was needed (the flank is in the test). Toy readings on: goal flown 135, the
+  collective near its top under 125 km/h 1.1 s, speed-up 0.71 m/s², back at 100 km/h 12.3 s after the crest, lowest
+  59.5 m.
+- **(ca)'s identity on (bb)'s 15 % flank, not the (bz) ground.** On the 38 % flank D9-6 takes 200 and 250 km/h
+  to the 135 km/h bound and the speed flown dips 0.2 km/h under it (toy 134.8), so `open` is 0.995 and the bits
+  differ. A real, tiny effect: the open end reads the speed flown, which can sit just under the bound D9-6 holds
+  the goal at.
+- **(cb) over flat ground with a grid**, not the sea: the toy over the sea relays no points ahead (`ol_gpts` 0), so
+  "lift 0" there held with the mutant too. Found by running the counterfactual.
+- **The ask for an AGL goal only on the track** (`w_track`), the floor's over every point always: the plan's "(a
+  height above ground set)" read as D9-6 reads its set-height line. A barometric goal gets only the floor's ask.
+- `M.speed_lift` takes `routine` as a fifth argument and returns `(floor, lift)` in m/s; `M.climb_open` takes the
+  speed in km/h and the `one_law` table.
+- The trace's `ol_lift` is 0 (not nil) with the switch on, a ground line and the speed missing; `ol_lift_w` is nil
+  then.
+
+### Benches (build order (a): reported before card 10, not re-pinned)
+
+`bench/ground_line.py` at 135 km/h: every row whose lowest falls under its go is in plan 1.19 (5)'s new table.
+**On that bench a 25 % flank is lost at every speed and "altitude"** (was 33 to 92 m), and the world model's leg
+E "altitude 50" 150 km/h (40.7 → 23.2 m), leg M "altitude 50" 150 / 200 km/h (42 / 37 → 30 / 17 m) and leg M
+"altitude 100" 200 km/h (49 → 29 m) go under 40 m. That bench's aircraft climbs 8 m/s at every speed up to 200
+km/h and models neither D12-10 nor D12-11; `bench/floor_135.py` (10 m/s, the plan's run) passes the 25 % flank.
+Card 10's rows: row 2 (leg E, commanded 100 km/h) is not slowed by D9-6; row 3's bench row (leg E, 250 km/h,
+"altitude 50") reads 38.9 m at both bounds. The toy's steep cases are the tests above ((bk) the one that falls).
+
+### Couplings (not guarded)
+
+- `best_climb_kmh` at or above `min_take_ias_kmh` (at or under, `open` is 1: the off form; the in-flight range
+  120 to 150 keeps it above).
+- `best_climb_kmh` at or under `limits.max_ias_kmh` 280 (above it a lifted goal would exceed the cap before the
+  speed goal's own clamp; the profile range stops at 280).
+- `lift_span_mps` against `routine_climb_rate_mps`: the lift is full at `routine + span`; raising the routine
+  climb in flight (card 10 rows 1 and 3 set it to 4 m/s) moves where the lift starts.
+
+### Constants (behaviour-affecting, outside body-layer: no loader)
+
+`one_law.best_climb_kmh` 135 km/h, `lift_span_mps` 2.0 m/s, `speed_lift` 1, `climb_by_speed` 1; each with range and
+source in the profile comment. Each would want the X-T26 mechanism.
+
+### Pruned
+
+None removed. Rewritten next to the changed code: `speed_for_ground`'s comment (the bound's name),
+`step_references`'s header, `trace_fields`'s header; the profile's `speed_give_floor_kmh` block replaced by
+`best_climb_kmh`'s (its quote of the 2026-12-07 answer is kept in the plan, where it is marked superseded).
+
+### Checks
+
+aircraft-layer: `ruff format --check src tests tools` pass; `ruff check src tests tools` pass; `mypy src` (strict)
+pass (32 files); `mypy --strict tools/replay_one_law.py` pass; `luac5.1 -p` on every `dcs-export` Lua file and the
+toy pass; the globals `flight_law_one.lua` reads are stdlib only (`ipairs math pairs string table tostring
+type`). `test_flight_law_one_lua.py`: **512 passed, 15 xfailed** (496 before). `.claude/scripts/fast-tests.sh
+aircraft-layer`: **2197 passed, 16 xfailed**. body-layer not touched. `aircraft-layer/.venv` was a temporary
+symlink to the main checkout's, never staged.

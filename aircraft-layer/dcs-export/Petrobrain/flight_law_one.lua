@@ -637,14 +637,64 @@ function M.speed_allowed(points, asl, v, clearance, lag, profile)
     return profile.routine_climb_rate_mps / gamma
 end
 
--- D9-6 as answered (U90, U91): the speed goal flown, never brought under
--- `floor_mps` by ground and never above the goal, so a goal at or under it
--- is not slowed. `allowed` false or nil leaves the goal as it is.
+-- D9-6 as answered (U90, U91; the bound is `best_climb_kmh`, 1.22 D12-9):
+-- the speed goal flown, never brought under `floor_mps` by ground and never
+-- above the goal, so a goal at or under it is not slowed. `allowed` false or
+-- nil leaves the goal as it is.
 function M.speed_for_ground(speed_goal, allowed, floor_mps)
     if type(allowed) ~= "number" or not finite(allowed) or not finite(floor_mps) then
         return speed_goal
     end
     return math.min(speed_goal, math.max(allowed, floor_mps))
+end
+
+-- The two switches of amendment 12a (1.22 D12-12): `one_law.speed_lift`
+-- (D12-10) and `one_law.climb_by_speed` (D12-11), 1 (or true) on; both 0
+-- with `best_climb_kmh` 100 is the law of 1.21.
+function M.speed_lift_on(cfg)
+    return cfg.speed_lift == 1 or cfg.speed_lift == true
+end
+
+function M.climb_by_speed_on(cfg)
+    return cfg.climb_by_speed == 1 or cfg.climb_by_speed == true
+end
+
+-- D12-10, the mirror of D9-6: the speed the ground lifts a slow goal to,
+-- m/s, and the lift (0 to 1). `ask` is the climb the ground needs at the
+-- commanded speed (m/s); the lift is its excess over `routine` over `span`,
+-- and the floor runs from the commanded speed (or `best_climb`, the lower)
+-- at no lift to `best_climb` at full lift, so it never lowers a goal and
+-- never lifts one past `best_climb`. Any non-finite input or a span that is
+-- not positive: lift 0 and the commanded speed.
+function M.speed_lift(commanded, ask, best_climb, span, routine)
+    if not (finite(commanded) and finite(ask) and finite(best_climb) and finite(span) and span > 0.0
+        and finite(routine))
+    then
+        return commanded, 0.0
+    end
+    local lift = clamp((ask - routine) / span, 0.0, 1.0)
+    local low = math.min(commanded, best_climb)
+    return low + (best_climb - low) * lift, lift
+end
+
+-- D12-11: how far the climb's performance end is open at this speed, 0 to
+-- 1: 0 at `min_take_ias_kmh`, 1 at `best_climb_kmh` and above (measured
+-- ends, card 9c: break-offs at 100 km/h with the collective at its top,
+-- none at 138 to 140 km/h; the line between them a first cut). 1 when
+-- `best_climb_kmh` is at or under `min_take_ias_kmh` (the off form); 0 (the
+-- routine end) for a speed or a bound that is not finite.
+function M.climb_open(ias_kmh, cfg)
+    local lo, hi = cfg.min_take_ias_kmh, cfg.best_climb_kmh
+    if not (finite(lo) and finite(hi)) then
+        return 0.0
+    end
+    if hi <= lo then
+        return 1.0
+    end
+    if not finite(ias_kmh) then
+        return 0.0
+    end
+    return clamp((ias_kmh - lo) / (hi - lo), 0.0, 1.0)
 end
 
 -- ---------------------------------------------------------------------
@@ -1674,8 +1724,12 @@ end
 -- rate points away from its goal (D9-7). With `ground_perf` (1.20): the
 -- plan's climb bound is the climb the ground needs (D10-1) and slowing for
 -- ground has its own pace (D10-2, `nx.ground_slowing`, which the slack
--- table reads in the same step, D10-3). Writes `nx`; returns the speed
--- goal flown and the three `wait` factors.
+-- table reads in the same step, D10-3). Amendment 12a (1.22): D9-6 stops at
+-- `best_climb_kmh` (D12-9), a goal under it is lifted toward it while the
+-- ground asks more than the routine climb at the commanded speed
+-- (`speed_lift`, D12-10), and the climb bound of D10-1 opens with speed
+-- (`climb_by_speed`, D12-11). Writes `nx`; returns the speed goal flown and
+-- the three `wait` factors.
 local function step_references(nx, inp, dt, limits, profile, g)
     local cfg = profile.one_law
     local g_s = schedule(inp.ias_kmh, profile)
@@ -1690,6 +1744,7 @@ local function step_references(nx, inp, dt, limits, profile, g)
     local perf = g.ok and M.ground_perf_on(cfg)
     nx.ground_slowing = false
     nx.dbg_slow_pace, nx.dbg_perf_v, nx.dbg_climb_top, nx.dbg_perf_h = nil, nil, nil, nil
+    nx.dbg_lift_w, nx.dbg_lift, nx.dbg_open = nil, nil, nil
     if g.ok then
         -- D9-6 as answered: the floor's line over every point, and for an AGL
         -- goal the set height's line over the track, the lower of the two.
@@ -1711,7 +1766,37 @@ local function step_references(nx, inp, dt, limits, profile, g)
         if type(allowed) == "number" then
             nx.dbg_v_allow = allowed
         end
-        speed_goal = M.speed_for_ground(speed_goal, allowed, cfg.speed_give_floor_kmh / 3.6)
+        speed_goal = M.speed_for_ground(speed_goal, allowed, cfg.best_climb_kmh / 3.6)
+        if M.speed_lift_on(cfg) then
+            -- D12-10: the climb the ground needs at the commanded speed (never
+            -- the speed flown, so the lift cannot feed itself), over the track
+            -- from the ground under him for an AGL goal and over every point
+            -- from the floor line; its excess over the routine climb lifts a
+            -- goal under `best_climb_kmh` toward it.
+            local ask = nil
+            local ias = inp.ias
+            if ias ~= nil and ias > 0.0 and finite(g.v) and g.v > 0.0 then
+                local v_goal = g.v * math.min(1.0, commanded / ias)
+                local _, w_floor = M.ground_climb(g.all,
+                    inp.asl - g.f_eff * (1.0 - profile.floor_relief_deadband_frac), v_goal, profile)
+                local w_track = 0.0
+                if nx.alt_goal_ref ~= "baro" and finite(nx.alt_goal_m) then
+                    local _, w = M.ground_climb(g.track, g.g0, v_goal, profile)
+                    w_track = w
+                end
+                if w_floor ~= nil and w_track ~= nil then
+                    ask = math.max(w_track, w_floor)
+                end
+            end
+            local lift = 0.0
+            if ask ~= nil then
+                local lifted
+                lifted, lift = M.speed_lift(commanded, ask, cfg.best_climb_kmh / 3.6, cfg.lift_span_mps,
+                    profile.routine_climb_rate_mps)
+                speed_goal = math.max(speed_goal, lifted)
+            end
+            nx.dbg_lift_w, nx.dbg_lift = ask, lift
+        end
     end
     nx.speed_goal_flown_mps = speed_goal
     local s_row = speed_row(profile, g_s)
@@ -1772,6 +1857,13 @@ local function step_references(nx, inp, dt, limits, profile, g)
             -- needs, here and in the bound on the line's rate; the sink
             -- side keeps its own.
             local climb, w_g = M.ground_climb(g.track, g.g0, g.v, profile)
+            if M.climb_by_speed_on(cfg) then
+                -- D12-11: the performance end opens with speed.
+                local open = M.climb_open(inp.ias_kmh, cfg)
+                local routine = profile.routine_climb_rate_mps
+                climb = routine + (climb - routine) * open
+                nx.dbg_open = open
+            end
             row = copy(row)
             row.v_hi = climb
             nx.dbg_climb_top, nx.dbg_perf_h = climb, w_g
@@ -2232,7 +2324,10 @@ end
 -- (m/s, m/s^2), each nil with `ground_perf` off or no ground line, and the
 -- sideslip pedal's position (law domain, + right; nil on the ball); the
 -- ball's offset in degrees while D10-8 learns from it (1.20 (8d); nil
--- otherwise).
+-- otherwise); amendment 12a (1.22 D12-12): the climb the ground asks at the
+-- commanded speed (m/s) and the lift (0 to 1), nil with `speed_lift` off or
+-- no ground line, and how far the climb's performance end is open (0 to 1),
+-- nil with `climb_by_speed` off or no ground climb.
 function M.trace_fields(state)
     local function n(v)
         return finite(v) and string.format("%.4f", v) or "nil"
@@ -2255,7 +2350,8 @@ function M.trace_fields(state)
         .. "ol_turn_ped=%s ol_phi_lead=%s ol_gap_h=%s ol_lift_ahead=%s ol_spd_trail=%s "
         .. "ol_beta_trim=%s ol_ground=%s ol_gline=%s ol_gdatum=%s ol_grate=%s ol_tf=%s "
         .. "ol_need_now=%s ol_need_ahead=%s ol_v_allow=%s ol_gpts=%s "
-        .. "ol_perf_h=%s ol_climb_top=%s ol_perf_v=%s ol_slow_pace=%s ol_slip_p=%s ol_ball_deg=%s",
+        .. "ol_perf_h=%s ol_climb_top=%s ol_perf_v=%s ol_slow_pace=%s ol_slip_p=%s ol_ball_deg=%s "
+        .. "ol_lift_w=%s ol_lift=%s ol_open=%s",
         n(state.left), n(state.left_p), n(state.left_r), n(state.pace),
         tostring(state.lim_reason), n(state.up_rate),
         n(lines.left), n(lines.rpm), n(lines.stall),
@@ -2274,7 +2370,8 @@ function M.trace_fields(state)
         tostring(state.tf_mode), n(state.dbg_need_now), n(state.dbg_need_ahead), n(state.dbg_v_allow),
         state.dbg_gpts ~= nil and tostring(state.dbg_gpts) or "nil",
         n(state.dbg_perf_h), n(state.dbg_climb_top), n(state.dbg_perf_v), n(state.dbg_slow_pace),
-        n(state.slip_p), n(state.dbg_ball_deg))
+        n(state.slip_p), n(state.dbg_ball_deg),
+        n(state.dbg_lift_w), n(state.dbg_lift), n(state.dbg_open))
 end
 
 return M

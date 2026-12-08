@@ -25,6 +25,7 @@ DCS's own terrain): the profile is read at run time and never written here.
 from __future__ import annotations
 
 import math
+import os
 import sys
 from typing import Callable
 
@@ -61,8 +62,10 @@ GIVE_FLOOR = 100.0 / 3.6  # speed_give_floor_kmh (today's law; superseded for th
 # terrain clearance. Below that lift is increasingly used to maintain altitude
 # and climb rate decreases."): the speed goal flown comes down no further than
 # 100 km/h for the set height and the floor alike; no delta cap. Was 140 km/h
-# (2026-12-06). `one_law.speed_give_floor_kmh`.
-GIVE_FLOOR_ANSWERED = 100.0 / 3.6
+# (2026-12-06). Answered a third time 2026-12-08 (amendment 12a, plan 1.22
+# D12-9): 135 km/h, `one_law.best_climb_kmh`. `BENCH_BOUND_KMH` in the
+# environment re-runs another bound (100 for the 2026-12-07 table).
+GIVE_FLOOR_ANSWERED = float(os.environ.get("BENCH_BOUND_KMH", "135")) / 3.6
 # New in 1.19, first cuts.
 RISE_SHARE = 0.5  # one_law.ground_rise_share
 NEED_LAG_S = 0.6  # one_law.ground_need_lag_s: half the 1.25 s a raise of 0.5 takes
