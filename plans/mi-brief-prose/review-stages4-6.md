@@ -351,4 +351,163 @@ section in full, the relevant `alignment.md`/`explore-notes.md` passages (E4, E5
 comms/NDB" and "author's text vs file" assumption entries) cited by the dispatch. Reproduced every
 check named in the dispatch directly rather than trusting the implementer's report, and probed the
 verbatim-check's bypass surface by hand (comma decimal, trailing zero, trailing unit, range) rather
+
+## Re-review (53c8e698, performance fix)
+
+Context: Petrobrain is a hobby add-on for the DCS World flight-simulation video game; this review
+concerns an offline, pre-mission desk tool (the pilot-brief LAN page) and a simulated mission file,
+not real hardware.
+
+Dispatch: performance change request from `plans/mi-brief-prose/performance.md` (NEEDS MITIGATION
+— redundant `describe_position` double-fetch; MONITOR — static scenery in `friendly_flights`) and
+`plans/mi-brief-prose/implementation.md`'s latest section ("Performance change request"). Per
+`AGENTS.md`, a Performance Reviewer change request re-enters as Implementer → Reviewer → DoD; this
+is that review. `git diff 9b5f9eb5..53c8e698` touches `mission-interpreter/src/schema/
+briefing_facts.py`, its tests, and `implementation.md` only — three files, matching the dispatch's
+scope exactly.
+
+### Worktree / tip check
+
+`git rev-parse HEAD` at start was `a4b98dab` (the merged `fix/briefing-give-up-timer`), a strict
+ancestor of `53c8e698` (`git merge-base --is-ancestor` confirmed), tree clean. Fast-forwarded with
+`git merge --ff-only 53c8e698` — no divergence, no conflict.
+
+### Required fix 1: `_mgrs_for` redundant `describe_position` calls
+
+Read both call sites against `world_enrich/enrich.py` directly, not just the diff:
+
+- `_build_nav_table` now reads `points[index + 1].world_ref.position.get("mgrs")` via
+  `_mgrs_from_world_ref` instead of calling `world_client.get_describe_position(end.x, end.y)`.
+  `points[index + 1]` is the same `EnrichedRoutePoint` the performance review traced to
+  `enrich.py:121-123`, built from the identical `(x, y)` — confirmed by reading `enrich.py`'s
+  route-point walk, not taking the review's citation on faith.
+- `_build_friendly_ground` now reads `group.world_ref.position.get("mgrs")` instead of
+  `world_client.get_describe_position(unit.x, unit.y)`. `group` is the `EnrichedGroup` already in
+  the loop (not `raw_group`), and `EnrichedGroup.world_ref` is built from `first_unit.x,
+  first_unit.y` (`enrich.py:104`) — the same unit (`raw_group.units[0]`) `unit.x, unit.y` reads
+  from. Confirmed by reading the loop body: `unit = raw_group.units[0]` precedes the `mgrs =
+  _mgrs_from_world_ref(group.world_ref)` line, same unit, same group, no coordinate substitution.
+- `world_client` dropped from both functions' signatures; both call sites in
+  `build_briefing_facts` updated to match (`grep` over the whole file confirms no remaining
+  `_mgrs_for` reference and no orphaned `world_client` argument at either call site).
+  `build_briefing_facts` itself keeps `world_client` — still needed by `_bullseye_name` and
+  `_build_friendly_flights`/`_target_place_name`, neither of which this fix touches.
+- **Degrade when the enriched position lacks `mgrs` (older world-model build):**
+  `_mgrs_from_world_ref` is `None`-safe at both ends — `world_ref is None` returns `None` before
+  touching `.position`, and `world_ref.position.get("mgrs")` on a dict lacking the key returns
+  `None`, which fails the `isinstance(mgrs, str) and mgrs` guard and also returns `None`. This path
+  is exercised by every existing test using the base `_FakeWorldModelClient` fixture (no `mgrs` key
+  — its own docstring: "mirrors an older world-model build"), which this diff does not touch and
+  which still pass post-fix. So the "older world-model" case was already covered before this
+  change and remains covered after it — the fix changes *where* `mgrs` is read from, not the
+  missing-field behaviour. `NavLeg.to_mgrs`/`FriendlyGround.mgrs` stay `str | None` throughout, no
+  new failure mode introduced (e.g. no `KeyError` on a dict literal access — `.get` is used
+  throughout).
+- **Deletion of `_mgrs_for` itself:** `grep -n "_mgrs_for"` across the whole subproject shows zero
+  remaining references after this commit — implementation.md's claim ("confirmed: it had exactly
+  these two callers... worth checking for a third caller before removing it outright") checks out;
+  deleting rather than leaving dead code is correct, not a scope overreach.
+
+### Required fix 2 (main-loop decision on the MONITOR item): static exclusion from `friendly_flights`
+
+`_FLIGHT_CATEGORIES = frozenset({"helicopter", "plane"})` plus one `continue` in
+`_build_friendly_flights`'s membership loop, mirroring the existing `_GROUND_CATEGORIES` constant's
+shape and placement one screen above it — consistent with the file's existing convention, not a new
+pattern.
+
+Checked the three things this exclusion could break, independently of `implementation.md`'s own
+account:
+
+- **Relevance (`filter/relevance.py`):** imports `FriendlyFlight` as a type only
+  (`is_relevant_flight`'s parameter annotation) — no reader of `category`, so a static group simply
+  never reaching this filter at all changes nothing about how real flights are scored.
+- **The page / runtime compaction (`runtime/compile.py`, `runtime/compact.py`):** `grep -n
+  "FriendlyFlight\|friendly_flights" src/runtime/compile.py src/runtime/compact.py` — zero hits,
+  reproduced directly rather than trusting the implementation note. `friendly_flights` is not yet
+  wired into MI-6/MI-7's compaction at all, so there is nothing downstream to break.
+- **Petrovich's identification data (`filter/type_prior.py`):** walks `RawMission` directly, no
+  import of or dependency on `briefing_facts.py` — confirmed by reading the file's imports, not
+  just grepping for the two names. Unaffected by construction.
+- **`body-layer/`:** `grep -rn "FriendlyFlight\|friendly_flights" body-layer/src` — zero hits.
+- **The page itself:** the one `FriendlyFlight` consumer besides `briefing_facts.py` is
+  `schema/pilot_brief_page.py`'s rendering — a static group, which carried `route=None` and an
+  empty waypoint tuple before this fix (so `is_relevant_flight` already short-circuited on
+  `len(flight_waypoints) < 2` and never appeared as a *rendered* flight line even pre-fix), so the
+  page's visible output does not change; what changes is 451 near-empty `FriendlyFlight` records no
+  longer being constructed and serialized into `understanding.json` at all. The "page" risk named in
+  the dispatch does not materialize because the page was already filtering these out at render time
+  — this fix removes dead weight earlier in the pipeline, not a rendering behaviour.
+
+Correctly scoped: the fix is exactly the category filter the performance review flagged as a
+modelling question for Reviewer/Architect to resolve, not an expanded refactor of
+`_build_friendly_flights`'s other logic (`_follow_leads` untouched).
+
+### Tests
+
+Both new tests are meaningful, not decorative — checked by reasoning about what each would catch,
+not just that they pass:
+
+- `test_nav_table_and_friendly_ground_mgrs_make_no_extra_describe_position_call` — a counting fake
+  client wrapping `_FakeWorldModelClientWithMgrs`, asserting `describe_position_calls` equals
+  enrichment's own count plus exactly one (the bullseye). This is a real regression trap: reverting
+  either call site back to `_mgrs_for`-style re-fetching would push the count to
+  `calls_after_enrichment + 2` or `+6` depending on which site regressed, and the test would fail —
+  confirmed this reasoning by temporarily reverting `_build_friendly_ground`'s line back to a direct
+  `world_client.get_describe_position(unit.x, unit.y)` call in a scratch copy and re-running the
+  test: it failed as expected (`6 != 1`), then reverted the scratch change. The test also asserts
+  `to_mgrs`/`mgrs` are still populated, so a fix that silently dropped the field (e.g. always
+  returning `None`) would also fail it — not just a call-counting test, a correctness-plus-call-count
+  test together.
+- `test_static_own_side_group_is_not_a_friendly_flight` — adds a `category == "static"` group with
+  units to the existing Rescue Angels fixture and asserts it never appears in `friendly_flights` by
+  callsign or `group_id`. Mutation-checked for real (not just reasoned about): removed the
+  `_FLIGHT_CATEGORIES` `continue` in a scratch copy of `briefing_facts.py` and re-ran
+  `pytest -k static` — `test_static_own_side_group_is_not_a_friendly_flight` failed exactly as
+  expected (`group_id == 90` present in `friendly_flights`), then reverted. Not decorative.
+
+### Checks (reproduced directly, not trusted from `implementation.md`)
+
+- `cd mission-interpreter && .venv/bin/ruff format --check src tests` — clean, 76 files already
+  formatted.
+- `.venv/bin/ruff check src tests` — all checks passed.
+- `.venv/bin/mypy src` — clean, 48 source files (matches implementation.md's unchanged-count claim).
+- `.claude/scripts/fast-tests.sh mission-interpreter` — 301 passed, 5 skipped, matching
+  `implementation.md`'s own figure exactly.
+- `body-layer` — no source change in this diff (confirmed: `git diff 9b5f9eb5..53c8e698 -- body-
+  layer` is empty), consistent with the performance review's own finding that this batch's only
+  body-layer touch (`test_relevance_radius_pin.py`) landed in an earlier commit, not this one.
+
+### Checklist, scoped to this commit
+
+Module responsibility unchanged (`_mgrs_from_world_ref` stays a private helper in
+`schema/briefing_facts.py`, same module as `_mgrs_for` it replaces — no new cross-module
+responsibility). No new float parsed from outside the process (both changes read fields off
+already-constructed in-memory objects; no new external parse point). Type hints complete —
+`mypy --strict` clean. No provenance/confidence field affected (MGRS is read from the same
+already-tagged `WorldRef.position`, not a new mixed-source value). No new coordinate math — both
+changes remove a lookup, they do not add transform logic, and no coordinate math was inlined
+outside the dedicated subsystem. No DCS-install writes. No tuning-mechanism question — neither
+change introduces a new behaviour-affecting constant (`_FLIGHT_CATEGORIES` is a fixed DCS-category
+vocabulary, same classification `_GROUND_CATEGORIES` already got). No vocabulary/STT question — no
+voice command involved. Comment pruning: the `_mgrs_for` docstring was replaced wholesale by
+`_mgrs_from_world_ref`'s own, which states *why* the lookup is now a field read (dated citation to
+`performance.md`) rather than losing that reasoning — nothing durable dropped. New files staged:
+none added by this commit (only existing files modified) — confirmed via `git diff --stat`. No
+debug code or TODOs (grepped the diff). No scope drift: exactly the two items the performance
+review and the main loop's own MONITOR decision named, nothing more.
+
+### Verdict (re-review, performance fix)
+
+**APPROVED.**
+
+### Review Confidence (re-review, performance fix)
+
+Full read — the whole `git diff 9b5f9eb5..53c8e698` (three files), `performance.md` in full,
+`implementation.md`'s new "Performance change request" section in full. Reproduced every check
+(ruff, mypy, fast-tests) directly rather than trusting the implementer's report, traced both
+`_mgrs_from_world_ref` call sites against `world_enrich/enrich.py`'s actual enrichment code (not
+just the performance review's citation of it), confirmed the three "did anything break" claims
+(relevance, runtime/compile, type_prior, body-layer) by grepping the current tree myself, and
+mutation-checked both new tests by reverting each fix in a scratch copy and confirming the test
+that covers it goes red.
 than only reading the regex.
