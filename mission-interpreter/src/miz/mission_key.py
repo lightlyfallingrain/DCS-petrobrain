@@ -47,6 +47,43 @@ _MAP_RESOURCE_MEMBER = "l10n/DEFAULT/mapResource"
 
 _HASH_MEMBERS = (_MISSION_MEMBER, _DICTIONARY_MEMBER, _MAP_RESOURCE_MEMBER)
 
+#: Decompressed-size cap for one of `_HASH_MEMBERS` -- [[MI-B5]], lowest
+#: priority site (this module has no runtime caller, see module
+#: docstring). Mirrors `miz.reader.MAX_LUA_MEMBER_BYTES` (same three Lua
+#: members, same measurement); no shared import across this module and
+#: `reader.py` on purpose -- this one is test-only scaffolding, not part
+#: of the read path a mission actually flows through.
+MAX_MIZ_MEMBER_BYTES = 32 * 1024 * 1024  # 32 MB
+
+
+def _read_capped(archive: zipfile.ZipFile, name: str, cap: int) -> bytes:
+    """Read zip member `name`, raising `zipfile.BadZipFile` if its
+    declared or actual decompressed size exceeds `cap` bytes.
+
+    A pre-read check against `ZipInfo.file_size` alone is not sufficient
+    -- a crafted header can understate a member's real size, and
+    `ZipFile.read(name)` (an unbounded read) decompresses through to the
+    real end of the stream regardless of what the header claims
+    (confirmed live, mirrors `reader.read_capped_zip_member`'s own
+    docstring and `plans/miz-read-guards/implementation.md`'s
+    "ZipExtFile" finding). Reading through `ZipFile.open(name)` capped to
+    `cap + 1` bytes bounds memory to roughly `cap` regardless of a lying
+    header, since the underlying zlib decompressor is given
+    `max_length=cap + 1` on every call."""
+    info = archive.getinfo(name)
+    if info.file_size > cap:
+        raise zipfile.BadZipFile(
+            f"zip member {name!r} declares {info.file_size} bytes, over the "
+            f"{cap}-byte cap"
+        )
+    with archive.open(name) as handle:
+        data = handle.read(cap + 1)
+    if len(data) > cap:
+        raise zipfile.BadZipFile(
+            f"zip member {name!r} is over the {cap}-byte cap (read exceeded it)"
+        )
+    return data
+
 
 def mission_key(miz_path: str | Path | IO[bytes]) -> str:
     """64-character lowercase hex SHA-256 over the uncompressed bytes of
@@ -64,5 +101,5 @@ def mission_key(miz_path: str | Path | IO[bytes]) -> str:
         for member in _HASH_MEMBERS:
             if member not in names:
                 continue
-            digest.update(archive.read(member))
+            digest.update(_read_capped(archive, member, MAX_MIZ_MEMBER_BYTES))
     return digest.hexdigest()
