@@ -73,4 +73,9 @@ Captured verbatim; the user's words are the specification. Video game add-on (DC
 1. Mission name = the mission's own `sortie` text (what DCS shows as the mission name); the file name if that is empty.
 2. Own-flight lead (218) joins the Flight line (x2) and leaves the Allied operations table — it is our flight, not an ally's.
 3. A text-named contact without a frequency moves to Allied operations, as a line under the table. When its callsign matches a table row, the table row already covers it and the line is dropped, so the same flight is not listed twice.
+   **Amended by the user, same day**, about the Su-25 / Su-27 / Mi-24P lines:
+   > the *what they do* part is important, do bring that into the table
+
+   So a matched line's role goes into its table row, not dropped. Matching by callsign, falling back
+   to a unique type + count (the text's "255" is the editor's "111"); unmatched lines stay under the table.
 4. Comms lines: code adds radio and channel once; the model's text no longer repeats them.
