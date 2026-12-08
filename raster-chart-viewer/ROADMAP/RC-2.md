@@ -2,7 +2,7 @@
 
 - [~] **RC-2 — A transparent drawing layer over the chart: freehand drawing with a red, blue or
   black marker the user picks, and a button that clears the drawing. 32m tier only.**
-  #status/in-progress
+  #status/in-progress #needs-flight
   **In progress on `feature/rc2-chart-drawing`** (2026-12-08); plan: `plans/rc2-chart-drawing/plan.md`.
   Filed 2026-12-08 by user direction. Stage 1 of two; measuring is [[RC-3]]. Supporting the 64m
   tier is [[RC-B2]], and the hand-held instrument feel is [[RC-B3]].
@@ -57,3 +57,19 @@
   3. **Keeping drawings:** *"session store only for now. To be coupled with Mission Interpreter
      mission briefings later and saved there."*
   4. **Undo:** undo the last stroke, plus clear-all; no eraser (*"argeed"*).
+
+  ## DoD (2026-12-08)
+
+  **PASSED** at tip `62cc2373fd0cefa5fcdb818f0db9fcfecae2153f` — full report:
+  `plans/rc2-chart-drawing/dod-check.md`. Reviewer APPROVED WITH MINOR FIXES (the one required
+  fix landed in `e85bc767`), Security APPROVED, Performance APPROVED — MONITOR (both findings
+  filed as [[RC-B4]]). All subproject checks (ruff format/check, mypy --strict, pytest full suite
+  — 55 passed; `node --check`; `node --test` — 23/23) run and passing.
+
+  **Live acceptance: PENDING (live), `#needs-flight`.** Branch to test after merge: **`main`**.
+  Acceptance card: <https://claude.ai/artifact/5ef5wcx1h4dBqeReWLAGom> — draw in red/blue/black;
+  Space-hold pan and two-finger touch pan/zoom (never drawing — the card's own prize item); mouse
+  wheel zoom; a plain tap leaves a dot (implementer's own resolution of an open design question —
+  flag if unwanted); undo and clear; survives a reload and a terrain switch-and-back in the same
+  tab, gone in a new tab; tools disabled on 64m; marker width (first cut 16 chart px, "width TBD"
+  per the user). Kept `[~]`/in-progress with `#needs-flight` until a real flight clears it.
