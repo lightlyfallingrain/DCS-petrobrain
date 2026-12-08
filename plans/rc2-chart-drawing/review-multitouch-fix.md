@@ -188,3 +188,72 @@ per-pointer-type defaults) was independently re-derived by grepping
 commit messages' account of it. All check suites (`node --check`, `node --test`, `ruff
 format --check`, `ruff check`, `mypy --strict`, `pytest`) run directly against this worktree, not
 assumed from a prior report.
+
+## Re-review — fix round `17ee2006`
+
+**First action:** `git rev-parse HEAD` at dispatch was `e39f5182` (one commit after the merge of
+`feature/rc2-chart-drawing`), a strict ancestor of the expected tip
+`17ee2006bb99f6bbe9c3b32f5bd5fa7f155eee29` with a clean tree, so `git merge --ff-only 17ee2006...`
+was run as instructed — fast-forward, no conflicts.
+
+**Round's own diff** (`git diff 7642978c..17ee2006`), confirmed to touch exactly two files:
+`raster-chart-viewer/static/drawing.js` (+12/-4) and `raster-chart-viewer/ROADMAP/RC-2.md` (+3).
+Nothing else changed — no python, no other static asset, no test file.
+
+### Required fix 1 — `undoStroke` comment — FIXED, correctly
+
+The block that read "Removes the last stroke (committed or still in progress...)" is back directly
+above `undoStroke` (current lines 99–103); `cancelStroke`'s own comment ("Remove one specific
+stroke (by identity)...") sits directly above `cancelStroke` (lines 89–91). Read the current file
+around both functions to confirm — no cross-attachment, no duplication, no comment left orphaned.
+
+### Required fix 2 — `dblClickToZoom` — FIXED, correctly
+
+`DRAW_MODE_OFF` is now `["clickToZoom", "dblClickToZoom", "flickEnabled"]`, applied through the
+pre-existing capture/restore sweep over `gestureSettingsMouse`/`Touch`/`Pen` — no new machinery, as
+the original fix note said none was needed. The accompanying comment correctly scopes the new entry
+to touch's double-tap-to-zoom default and correctly notes pinch is untouched.
+
+### Optional refinement from the first pass — also addressed
+
+The first review flagged (optional) that the roadmap entry recorded the first flight-feedback item
+but not the second. This round's `RC-2.md` addition records the second report ("on tablet, drawing
+a long line *also pans the map*") and the fix, in the same style as the first. Checked against the
+code: the prose ("Draw mode now turns off flick, click-to-zoom and double-tap zoom for mouse, touch
+and pen") matches `DRAW_MODE_OFF`'s three entries and the three gesture-settings sets exactly.
+
+### Observation, not a finding on this round
+
+`RC-2.md`'s top block says "**Accepted and closed 2026-12-08 by the user:** *'RC-2 PASS'*" with
+`#status/done`, while prose further down (unchanged by this round, carried from before
+`37f2477b`) still reads "**Live acceptance: PENDING (live), `#needs-flight`.**" That contradiction
+predates this fix round — it was already present at `7642978c` and is not part of this diff, so it
+is not a required fix here, but it is worth a cleanup pass on the entry (the PENDING/needs-flight
+paragraph and acceptance-card prose look like they belong to the pre-acceptance state and were not
+retired when `37f2477b` closed the item).
+
+### Checks run (this fix round, on the worktree now at `17ee2006`)
+
+- `node --check raster-chart-viewer/static/drawing.js` — OK.
+- `node --test raster-chart-viewer/tests/js/*.test.mjs` — 25/25 passed. (Count unchanged from the
+  first pass — this round added no new pure-core behaviour, and `drawing.js`'s DOM/OpenSeadragon
+  gesture wiring is the project's one declared exception to unit coverage, per
+  `raster-chart-viewer/CLAUDE.md` "Testing" — consistent with the first fix commit's own
+  `flickEnabled`/`clickToZoom` sweep also having no dedicated test.)
+
+No python file changed in this round, so ruff/mypy/pytest were not re-run; the first pass already
+confirmed that baseline clean at `070c6dd4` and nothing since has touched it.
+
+### Verdict
+
+**APPROVED.** Both required fixes from the first pass are correctly applied, exactly as specified,
+with no side effects outside the two touched files. The optional roadmap refinement was also taken.
+Ready for merge; `main` remains the branch named for the pending live acceptance check
+(`#needs-flight` on the acceptance-card prose, independent of the stale-looking "Accepted and
+closed" line noted above).
+
+### Review Confidence
+
+Full read of the round's diff, the resulting `drawing.js` in context, and `RC-2.md`'s changed and
+surrounding text. Both specified checks (`node --check`, `node --test`) run directly against this
+worktree at the merged tip.
