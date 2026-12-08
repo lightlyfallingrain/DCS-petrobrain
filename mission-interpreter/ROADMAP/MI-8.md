@@ -26,7 +26,7 @@
   — U1 (MANPADS keyword), U2 (bubble-radius literal, pinned), U3 (800 m altitude ceiling) built as
   recommended; U4 (fixed-target naming gap) accepted as a named, documented limitation, not built.
 
-  **Merge hash:** _filled in by the main loop at merge._
+  **Merge hash:** `e6a9ee2a` (2026-12-08).
 
   **Live acceptance: PENDING (live), carries `#needs-flight`.** Acceptance card:
   https://claude.ai/artifact/EBo7zEnVipKs6zrisrZWjW (source `docs/acceptance/
