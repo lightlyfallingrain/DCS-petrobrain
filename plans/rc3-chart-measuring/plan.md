@@ -63,9 +63,40 @@ RC-1 and RC-2. The user's decisions below are the behaviour spec.
   away from the ruler still zooms the chart.
 - **U11 — On touch, a two-finger twist rotates the ruler.**
 - **U12 — The map itself is never rotated.** OpenSeadragon's own rotation stays off.
-- Open items, asked 2026-12-08: what the ruler is anchored to when the map pans or zooms; the
-  pivot of rotation; and its on-screen length, given that C2's "100 km" no longer applies once
-  the size is fixed on screen.
+- **Answered 2026-12-08:** *"1 - the glass metaphor is correct / 2 - Center point / 3 - let's
+  try 60% view width / With "Flip" I meant flick. Spin of mouse wheel only. Two finder twist is
+  easy and precise"*
+  - **U13 — The ruler lies on the glass.** Its position, angle and length are in screen space.
+    Panning and zooming move the chart underneath, and the ruler stays where it was put. Only
+    its km engraving changes with zoom. So the ruler needs no chart coordinates. The scale is
+    screen px per km = (screen px per image px at the current zoom) × 1000 / `CHART_M_PER_PX`.
+  - **U14 — It rotates about its centre point.**
+  - **U15 — Length is 60% of the viewer's width** (`RULER_VIEW_FRACTION = 0.6`, a first cut).
+    Width is a fixed screen size, scaled to match a ~6 km look at the default opening zoom, or
+    simply ~56 px; tune by eye. On a window resize, it is re-clamped so the ruler stays on
+    screen.
+  - **U16 — Momentum is for the mouse wheel only.** A fast wheel spin keeps the ruler turning
+    after the last wheel event, slowing to a stop. A new wheel event or a press on the ruler
+    stops it. The two-finger twist is direct, with no momentum.
+
+### Handling, as it now stands (replaces "Interaction" below where they differ)
+
+- Ruler button: out or away. It comes out centred in the view, horizontal.
+- **Drag anywhere on the ruler moves it** (mouse, pen, one finger). The drag never pans, flings
+  or click-zooms the chart. Off the ruler, everything is as RC-2 left it.
+- **Wheel over the ruler rotates it** about its centre, ±1° per event with acceleration and
+  wheel-only momentum. The wheel over the chart still zooms.
+- **Two-finger twist rotates it** about its centre. The second finger may land anywhere while
+  the first holds the ruler; this is easier on a narrow ruler, so the implementer should check
+  it. While twisting, the chart neither pans nor zooms.
+- The map never rotates (U12).
+- **Implementation hint, not a requirement:** because the ruler is screen-fixed, a real DOM
+  element over the viewer may be simpler than routing through OpenSeadragon's events. That
+  would be an absolutely positioned element, rotated with a CSS transform, with
+  `touch-action: none`. It would catch its own pointer and wheel events natively, and stop them
+  reaching OpenSeadragon, and its hit area would follow its rotation for free. The engraving
+  would be drawn inside it with canvas or SVG. The implementer picks between this and the
+  shared overlay canvas, and says why.
 
 ## Scale — the one number that matters
 
