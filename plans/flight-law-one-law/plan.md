@@ -283,6 +283,7 @@ avoidance would fly performance"*. Design only; no law code is changed by this p
 | New tests (bf) to (bn); the toy's ground gets a recorded profile and a speed that lends height; the toy's nose rests at a sideslip that moves with the collective | 1.20 (5); section 6 | |
 | New: **U94** (readings that stand still), **U95** (the two performance values), **U96** (nose steady or ball centred in a climb), **U97** (the parked flight modes) | Decisions | |
 | Card 9: the nose at 150 km/h, card 8's rows 10 and 11 again, a climb at full collective by speed | 1.20 (6); section 7 | |
+| **The link to body-layer silent for more than 5 s hands back** (D11-1), for either law. With the link down he cannot be heard saying so | new 1.21 | the user: *"if connection to body layer is lost (for more than ~5 s), hand back immediately."* Card 8 flight 1 flew on unseen after Windows lost its network |
 
 Superseded text stays in place, marked **Superseded 2026-12-07 (amendment 10)**. The numbers in force are in 1.20.
 Kept from this pass: `bench/ground_perf.py` (the recorded ground of both flights, as built against D10-1 to
@@ -4910,6 +4911,37 @@ The repo's own pytest bench was run on a scratch copy pointed at the candidate, 
 **Not decided here, and no decision needed from the user:** U96 (a) stands and is what this delivers. If the
 ball off centre *in a climb* turns out to bother in the cockpit, U96 (b) is still "one function added to the
 sideslip at rest", and D10-8 would then learn that function's level-flight end with no change.
+
+**1.21 Amendment 11 (2026-12-08): the link to body-layer lost hands back** *(main loop, from the user's words;
+no design choice beyond the threshold's home)*
+
+The user, 2026-12-08: *"Additional hand back rule: if connection to body layer is lost (for more than ~5 s),
+hand back immediately."*
+
+**Why it needs code, not only the main loop.** Read in `flight_control.lua`: body-layer's `flight_lease`
+arrives every poll and refreshes `fc_arm_last_t`, but that freshness gates only the arm and the take
+(`arm_lease_s` 3.0 s). Once a take is active nothing reads it, so with the link gone he flies on with goals
+nobody can change and a hand-back nobody can send. Card 8 flight 1 is the case: the data stopped at t 1728.8 s
+with Windows' network lost, and he flew on, unseen, until the aircraft was lost. A hand-back sent from the Mac
+travels the same lost link, so the rule has to live on the Windows side.
+
+*D11-1. No lease for 5 s hands back.* While a take is active (either law), if `t - fc_arm_last_t` exceeds
+`link_lost_handback_s` (default **5.0 s**, the user's "~5 s"; bounds 2.0 to 30.0 s, a settable `fc_limits`
+value beside `arm_lease_s`), he hands back that frame through the existing `release_take`, with the release
+reason `"link_lost"`. A take with no lease ever seen (`fc_arm_last_t` nil) counts as lost. Model time, as
+`arm_lease_s` already uses: a paused mission does not age the lease.
+
+- The urgent line ("You have controls!") is body-layer's and cannot be heard with the link down; the release
+  reason is still set, so it is in the Windows trace and in the status once the link returns. Said here so
+  nobody expects to hear it.
+- Not part of the four attitude hand-backs (2.3, U71/U73); it is the take's own precondition (the lease) held
+  for the whole take instead of only at its start.
+- The main loop also hands back by command when the trace stops for more than 5 s on a debug flight; that is
+  the belt to this rule's braces, and it does nothing when the link is what failed.
+
+Tests: a take with the lease refreshed stays active past 5 s; the lease stopped at t hands back at t + 5 s
+plus one frame, not before, with `"link_lost"`; nil lease hands back; the bound is clamped; today's law and
+the one law both. Card: no flying needed; a flight that loses the link shows it.
 
 ### 2. What is not a rule any more
 
