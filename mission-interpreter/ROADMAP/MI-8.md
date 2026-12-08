@@ -44,3 +44,39 @@
   constraint for that future work to respect, not a reason to replan it now. No other MI milestone
   is open; mission-interpreter has no further planned stage beyond this one and MI-7's own
   `#needs-flight`.
+
+  **Follow-up, 2026-12-08 — brief-page fixes from the first real flight test.** The user's `#needs-
+  flight` flight above surfaced nine concrete issues, captured verbatim in
+  `docs/acceptance/2026-12-08-brief-page-feedback.md` before any fix was attempted (capture-then-
+  explore). Branch `feature/mi-brief-page-fixes`, `plans/mi-brief-page-fixes/implementation.md`.
+  Mission name from `.miz` `sortie` (never the storage hash); ATGM/rocket loadout totals corrected
+  (pylon-pair halving for Shturm/Ataka, derived from the generated name's own `"- ATGM,"` marker,
+  not a CLSID hand list); own-flight Follow/Escort fold built (does not fire on this mission's own
+  `.miz` — no structural order exists; **user chose C**, leave to pilot editing, not a code fix);
+  "Allied flights" renamed "Allied operations", text-named comms contacts matched into its table
+  by callsign/type+count with their "what they do" role carried over (user amendment, same day);
+  "Friendly ground" collapsed to one heading with sorted, ID-free lines; Comms and Navigation plan
+  split into separate cards; "NDBs" renamed "Navaids"; radio presets reshaped into side-by-side
+  R-863/R-828 channel/frequency tables. Follow-up commit (`37fc0956`) closed the Reviewer's three
+  Optional Refinements plus a user-flagged duplicate (Skala line stating its radio/channel fact
+  twice — stripped code-side, and the model's system prompt no longer writes it for fresh runs).
+
+  Reviewer APPROVED twice (`review.md`, `re-review.md`), no required fixes either time. Security
+  deep analysis APPROVED, no required fixes (every new string confirmed `textContent`-only, new
+  regexes checked for ReDoS, `math.isfinite` guards confirmed present). Performance pass skipped
+  (page-rendering only, no hot path). **DoD: PASSED** on tip `15a96d0e`
+  (`plans/mi-brief-page-fixes/dod-check.md`) — full `mission-interpreter` suite (346 passed, 5
+  skipped), ruff format/check, `mypy --strict` all clean.
+
+  **Live acceptance: still PENDING (live), `#needs-flight` carries forward.** This pass could not
+  re-fly the mission; it reproduced the real stored mission's page output directly against the
+  current code (read-only replay of `understanding.json`) and confirmed it matches the
+  implementation log's own figures exactly, but the condensed-layout readability, the prompt-tweak
+  half of the Skala duplicate-fact fix (needs a fresh live-Ollama MI-4 run), and a fresh render
+  with `mission_name` actually populated are all still unflown. Acceptance card updated in place:
+  `docs/acceptance/2026-12-08-mi8-brief-prose-card.md`/`.html`, artifact
+  https://claude.ai/artifact/EBo7zEnVipKs6zrisrZWjW, naming `main`.
+
+  **Merge hash:** filled in by the main loop at merge time — **hold requested by the user**: do
+  not merge this DoD pass to `main` without the user's go-ahead (they are testing flight law in
+  the root checkout).
