@@ -1,0 +1,13 @@
+# RC-B3 — Hand-held instrument feel for the chart tools
+
+- [>] **RC-B3 — Give the [[RC-2]] drawing and [[RC-3]] measuring tools the look and handling of
+  physical instruments: a simulated ruler, protractor (*harppi*) and 360° compass rose that are
+  dragged and rotated on the chart, in the spirit of Silent Hunter III's chart tools.**
+  #status/deferred
+  Filed 2026-12-08 by user direction. Deferred by the user's own ordering: *"First, though, get
+  tools forwing, UI finesse is later."* The full guideline is quoted on [[RC-2]].
+
+  RC-3 already builds the tools as draggable, rotatable objects. This entry is the finesse on top:
+  how they look (engraved scales, material, shadow) and how they handle (rotation handles, snapping,
+  how a ruler sits on a point). The marker strokes of RC-2 may get a grease-pencil look here too.
+  Silent Hunter III is a reference for the *feel* only. Its art is not copied.
