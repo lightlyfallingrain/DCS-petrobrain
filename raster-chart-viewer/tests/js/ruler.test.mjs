@@ -109,3 +109,97 @@ test("engravedEdgeLine returns null for non-finite input (sane values)", () => {
   assert.equal(Ruler.engravedEdgeLine({ x: 0, y: 0 }, 200, 20, Infinity), null);
   assert.equal(Ruler.engravedEdgeLine(null, 200, 20, 0), null);
 });
+
+// -- hitTestRuler (U19: the end handles, dragging-rotates-about-the-other-end) --------------
+
+// A horizontal ruler, center (100, 50), length 200, width 20: near/"0 km" end (handle 0) at
+// (0, 50), far end (handle 1) at (200, 50) -- matching engravedEdgeLine's own "zero"/"end" points
+// for the same shape (ignoring its half-width y offset).
+
+test("hitTestRuler hits handle 0 exactly at the near end", () => {
+  assert.deepEqual(Ruler.hitTestRuler({ x: 0, y: 50 }, { x: 100, y: 50 }, 200, 20, 0), {
+    zone: "handle",
+    end: 0
+  });
+});
+
+test("hitTestRuler hits handle 1 exactly at the far end", () => {
+  assert.deepEqual(Ruler.hitTestRuler({ x: 200, y: 50 }, { x: 100, y: 50 }, 200, 20, 0), {
+    zone: "handle",
+    end: 1
+  });
+});
+
+test("hitTestRuler's handle hit area extends past the body rectangle (U19)", () => {
+  // width 20 means the body rectangle's half-height is 10; HANDLE_HIT_RADIUS_PX (14) is bigger,
+  // so a point outside the rectangle on the y axis, and also past the length-wise end, still
+  // hits the handle -- the point this plan item exists to guarantee.
+  const point = { x: -4, y: 50 }; // 4px beyond the near end along the ruler's own axis
+  assert.deepEqual(Ruler.hitTestRuler(point, { x: 100, y: 50 }, 200, 20, 0), { zone: "handle", end: 0 });
+});
+
+test("hitTestRuler hits the body between the handles, away from either", () => {
+  assert.deepEqual(Ruler.hitTestRuler({ x: 100, y: 50 }, { x: 100, y: 50 }, 200, 20, 0), { zone: "body" });
+});
+
+test("hitTestRuler misses entirely off the ruler", () => {
+  assert.equal(Ruler.hitTestRuler({ x: 100, y: 500 }, { x: 100, y: 50 }, 200, 20, 0), null);
+});
+
+test("hitTestRuler works in the rotated frame (90 degrees)", () => {
+  // Rotated 90 deg about its centre (100, 50): the near end moves to (100, -50), the far end to
+  // (100, 150) -- same transform engravedEdgeLine's own rotated-90 test uses.
+  assert.deepEqual(Ruler.hitTestRuler({ x: 100, y: -50 }, { x: 100, y: 50 }, 200, 20, 90), {
+    zone: "handle",
+    end: 0
+  });
+  assert.deepEqual(Ruler.hitTestRuler({ x: 100, y: 150 }, { x: 100, y: 50 }, 200, 20, 90), {
+    zone: "handle",
+    end: 1
+  });
+});
+
+test("hitTestRuler returns null for non-finite input (sane values)", () => {
+  assert.equal(Ruler.hitTestRuler({ x: NaN, y: 0 }, { x: 100, y: 50 }, 200, 20, 0), null);
+  assert.equal(Ruler.hitTestRuler({ x: 0, y: 0 }, null, 200, 20, 0), null);
+  assert.equal(Ruler.hitTestRuler({ x: 0, y: 0 }, { x: 100, y: 50 }, NaN, 20, 0), null);
+  assert.equal(Ruler.hitTestRuler({ x: 0, y: 0 }, { x: 100, y: 50 }, 200, 0, 0), null);
+  assert.equal(Ruler.hitTestRuler({ x: 0, y: 0 }, { x: 100, y: 50 }, 200, 20, Infinity), null);
+});
+
+// -- rotateAboutHandle (U19) -----------------------------------------------------------------
+
+test("rotateAboutHandle: dragging the far end (1) rotates about the fixed near end", () => {
+  // Horizontal ruler, center (100, 50), length 200 -> near end (fixed) at (0, 50). Dragging the
+  // far end straight down from there swings the ruler to vertical, pivoting on the near end.
+  const result = Ruler.rotateAboutHandle(1, { x: 100, y: 50 }, 200, 0, { x: 0, y: 150 });
+  assert.deepEqual(result, { center: { x: 0, y: 150 }, angleDeg: 90 });
+});
+
+test("rotateAboutHandle: dragging the near end (0) rotates about the fixed far end", () => {
+  // Same ruler -> far end (fixed) at (200, 50). Dragging the near end straight down from there.
+  const result = Ruler.rotateAboutHandle(0, { x: 100, y: 50 }, 200, 0, { x: 200, y: 150 });
+  assert.deepEqual(result, { center: { x: 200, y: 150 }, angleDeg: 270 });
+});
+
+test("rotateAboutHandle keeps the length constant -- only direction, not distance, from the fixed end matters", () => {
+  // A pointer far beyond the ruler's own length, in the same direction, produces the same result
+  // as one exactly lengthPx away (U19: "the dragged end follows the pointer's direction... not
+  // its distance").
+  const near = Ruler.rotateAboutHandle(1, { x: 100, y: 50 }, 200, 0, { x: 0, y: 150 });
+  const far = Ruler.rotateAboutHandle(1, { x: 100, y: 50 }, 200, 0, { x: 0, y: 5000 });
+  assert.deepEqual(near, far);
+});
+
+test("rotateAboutHandle returns null when the pointer sits on the fixed end -- keep the previous angle (sane values)", () => {
+  // Dragging the far end (1), fixed end (near) is at (0, 50); the pointer landing exactly there
+  // has no defined direction.
+  assert.equal(Ruler.rotateAboutHandle(1, { x: 100, y: 50 }, 200, 0, { x: 0, y: 50 }), null);
+});
+
+test("rotateAboutHandle returns null for non-finite input (sane values)", () => {
+  assert.equal(Ruler.rotateAboutHandle(1, { x: 100, y: 50 }, NaN, 0, { x: 0, y: 150 }), null);
+  assert.equal(Ruler.rotateAboutHandle(1, { x: 100, y: 50 }, 200, 0, { x: NaN, y: 150 }), null);
+  assert.equal(Ruler.rotateAboutHandle(1, null, 200, 0, { x: 0, y: 150 }), null);
+  assert.equal(Ruler.rotateAboutHandle(1, { x: 100, y: 50 }, 200, Infinity, { x: 0, y: 150 }), null);
+});

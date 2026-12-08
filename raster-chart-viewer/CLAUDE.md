@@ -99,12 +99,12 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   real-server smoke test (every endpoint the page calls, served end-to-end) plus a `node --check`
   syntax check on the inline script, not a full browser render.
 - **`static/drawing.js` (RC-2), `static/glass-tools.js` and `static/ruler.js` (RC-3) are the
-  exception**: their DOM/OpenSeadragon (or, for the glass tools, DOM/pointer/wheel) wiring is
-  still manual-only, but the pure core underneath each (drawing: stroke list, undo/clear, point
-  thinning, screen-width maths, JSON serialize/parse; glass-tools: angle normalisation, wraparound
-  angle delta, twist angle, wheel rotation/momentum maths, viewport clamping -- shared by every
-  glass tool; ruler: its own km tick list and rotated-rectangle bounding shape) has no DOM and is
-  unit-tested with Node's built-in `node --test` against `tests/js/drawing.test.mjs`,
+  exception**: their DOM/OpenSeadragon (or, for the glass tools, DOM/pointer) wiring is still
+  manual-only, but the pure core underneath each (drawing: stroke list, undo/clear, point
+  thinning, screen-width maths, JSON serialize/parse; glass-tools: angle normalisation, viewport
+  clamping -- shared by every glass tool; ruler: its own km tick list, rotated-rectangle bounding
+  shape, and its two end handles' hit-testing and rotate-about-the-other-end geometry, U19) has no
+  DOM and is unit-tested with Node's built-in `node --test` against `tests/js/drawing.test.mjs`,
   `tests/js/glass-tools.test.mjs` and `tests/js/ruler.test.mjs` -- see Commands above for the
   exact invocation. No new dependency: Node is already used for `node --check`.
 
@@ -121,12 +121,16 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   plain-object `TileSource` against this server's own endpoints), `drawing.js` (RC-2: freehand
   marker drawing over the 32m tier -- a DOM-free core plus the OpenSeadragon/DOM wiring on top,
   see its own module docstring), `glass-tools.js` (RC-3: the handling shared by every "glass
-  tool" -- glass anchoring, drag-to-move, wheel rotation with acceleration/momentum, two-finger
-  twist, and the press-priority arbitration across a *list* of registered tools, plan U17 -- a
-  real DOM element per tool, sibling to `#viewer`, not routed through OpenSeadragon's own events),
-  `ruler.js` (RC-3 stage 1: the ruler -- the first glass tool, supplying its own element, km-tick
-  engraving and rotated-rectangle bounding shape on top of `glass-tools.js`'s handling; see both
-  modules' own docstrings) and `openseadragon/` (vendored release, see Tech stack above).
+  tool" -- glass anchoring, a generic move-or-rotate-by-handle gesture state machine, and the
+  press-priority arbitration across a *list* of registered tools (plan U17), all hit-tested in
+  pure script rather than via the DOM, so a tool's own element is `pointer-events: none` and never
+  intercepts a wheel or an un-grabbed pointer -- a real DOM element per tool, sibling to `#viewer`,
+  for rendering only, not routed through OpenSeadragon's own events. Wheel rotation and
+  two-finger twist were removed from every tool, U18, 2026-12-08), `ruler.js` (RC-3 stage 1: the
+  ruler -- the first glass tool, supplying its own element, km-tick engraving, rotated-rectangle
+  bounding shape and its two end handles (U19: dragging one rotates the ruler about the other,
+  which stays fixed) on top of `glass-tools.js`'s handling; see both modules' own docstrings) and
+  `openseadragon/` (vendored release, see Tech stack above).
 - `tests/` -- one test module per `src/` module, plus `tests/fixtures/` (synthetic DDS + fake
   terrain tree builders, never real DCS data); `tests/js/` -- Node's own test runner against
   `drawing.js`'s, `glass-tools.js`'s and `ruler.js`'s pure cores (see Commands/Testing above).

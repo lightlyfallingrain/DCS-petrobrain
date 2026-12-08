@@ -275,3 +275,119 @@ says so. `MIN_LABEL_SPACING_PX` (150) is deliberately set above the guaranteed m
   delegated to each tool's own element, but the next implementer should verify the clip actually
   constrains pointer hit-testing (not just paint) on the target browsers before assuming it for
   free the way the rotation case was confirmed here.
+
+### Second pass: U18/U19 -- wheel/twist rotation removed, end-handle rotation added
+
+After the first live check (`docs/acceptance/2026-12-08-rc3-ruler-feedback.md`), the user dropped
+wheel and two-finger-twist rotation for every tool and asked for a yellow circle at each end of
+the ruler instead: dragging one rotates the ruler about the *other* end, which stays fixed.
+
+**Removed from `glass-tools.js` entirely**, not disabled: `WHEEL_DEGREES_PER_EVENT`,
+`WHEEL_ACCEL_WINDOW_MS`, `WHEEL_ACCEL_MAX_MULTIPLIER`, `WHEEL_VELOCITY_MAX_DEG_PER_SEC`,
+`MOMENTUM_DECAY_PER_SEC`, `MOMENTUM_STOP_DEG_PER_SEC`, `nextWheelRotation`, `decayMomentumStep`,
+`twistAngleDeg`, `shortestAngleDeltaDeg` (the last had no remaining caller once `applyTwist` was
+removed), the per-tool wheel listener and momentum `requestAnimationFrame` loop, and the momentum
+fields `registerTool` used to add to each tool. Their tests are gone from
+`glass-tools.test.mjs` the same way, not left skipped.
+
+**Hit-testing changed from DOM-native (`event.target`) to pure script, for every zone, not just
+the new handles.** The first pass's own `findTool(element)` relied on the browser resolving a
+native pointer/wheel event onto whichever tool's DOM element visually sits there, which worked for
+the ruler's rotated-*rectangle* body (confirmed by testing) but left an open question, flagged in
+this file's own "Notable Discoveries" above, for a future *circular* hit area: whether a CSS
+clip (`border-radius`/`clip-path`) actually constrains hit-testing, not just paint, on the target
+browsers. Rather than resolve that open question for the handles only, `glass-tools.js`'s manager
+now does all tool hit-testing itself, in pure script, from the raw pointer position
+(`findHit(point)`, trying each registered tool's own `hitTest(point)` top-most first) --
+`ruler.js`'s `hitTestRuler` checks the two end-handle circles first (so a handle overlapping the
+body rectangle's corner wins), then the body rectangle. This removes the open question rather than
+extending it to a second shape, and it is also what makes U18's "the wheel over a tool zooms the
+chart... do not swallow it" hold structurally: every tool's own DOM element is now
+`pointer-events: none`, so a wheel (or any other) event's native target always resolves straight
+through to whatever is beneath -- `#viewer`'s own canvas -- never the tool, with no suppression
+code needed for it at all. (Before this pass, a wheel listener was bound directly to the tool's
+own element and consumed the event there; now there is no wheel handling anywhere in
+`glass-tools.js`.)
+
+**The gesture state machine simplified along with this**: `gesture` now has only one shape
+(`{tool, mode: "move"|"rotate", pointerId, ...}`), no `p1`/`p2`/twist branch. A second pointer
+landing while a gesture is active abandons it outright (`gesture = null`) and is deliberately left
+untouched -- not re-grabbed, not preventDefault'd -- so it can still reach OpenSeadragon's own
+trackers. **Known limitation, not fixed here, matching the plan's own "or nothing" wording for
+this case**: because the first finger's original `pointerdown` was already intercepted (consumed
+before OpenSeadragon ever saw it), OpenSeadragon has no record of that pointer, so the *second*
+finger lands as what OpenSeadragon treats as a fresh single-pointer press/pan, not a real two-finger
+pinch recovery. The plan says this fallback is "preferred", not a requirement to reproduce a seamless
+pinch, so this was not pursued further -- flagging it here for whoever next touches this gesture
+path.
+
+**Rotation re-clamps on every gesture end now, not only on resize** (`reclampTool`, called from
+`onPointerUpCapture` for both move and rotate, in addition to the existing resize handler) -- per
+the plan: "After an end-handle rotation the ruler is re-clamped to stay on screen, as after a
+move." This is a small behavioural broadening versus the first pass (which only re-clamped on
+resize); it was read as intentional given the plan's explicit "as after a move" phrasing, not just
+a new requirement for rotation alone.
+
+**`ruler.js`'s new pure geometry** (both exported, both unit-tested in `ruler.test.mjs`):
+- `hitTestRuler(point, center, lengthPx, widthPx, angleDeg)` -- rotates `point` into the ruler's
+  own local frame (`toLocalFrame`, a new small helper) and tests the two end-handle circles
+  (`HANDLE_HIT_RADIUS_PX`, 14px radius -- "~28 px diameter hit area", U19's own figure) before the
+  body rectangle, so a handle's hit area extending past the body rectangle (U19's explicit
+  requirement) is natural: the handle check does not care whether the point is inside the
+  rectangle at all.
+- `rotateAboutHandle(draggedEnd, center, lengthPx, angleDeg, pointerPoint)` -- the fixed end's
+  *current* screen position (`endPointScreen`, the inverse of `toLocalFrame`) plus the unit
+  direction from it to `pointerPoint` give the new centre (`fixedEnd + (lengthPx/2) * direction`)
+  directly, regardless of which end is fixed; the new angle is that direction's own angle when the
+  *far* end (handle 1) is being dragged, or that angle plus 180° when the *near* end (handle 0) is
+  dragged instead, since the ruler's angle convention is the near-to-far direction specifically.
+  Worked by hand for both cases and cross-checked against `endPointScreen` before trusting it (see
+  the test file's own comments). Returns `null` -- callers keep the previous centre/angle
+  unchanged -- when the pointer sits on the fixed end (no defined direction) or any input is
+  non-finite (sane values).
+
+**Visual handles share the ruler's existing canvas, not a second DOM element per handle.** The
+canvas is drawn `2 * HANDLE_DRAW_RADIUS_PX` (9px radius, drawn smaller than the 14px hit radius
+per U19's "drawn a little smaller") wider and taller than the ruler's own body
+(`lengthPx x RULER_WIDTH_PX`), symmetrically, so the canvas's own geometric centre still coincides
+with `tool.center` (the CSS rotation's origin) with no change to `applyTransform`'s shape --
+`canvasWidthPx()`/`canvasHeightPx()` replace the bare `lengthPx`/`RULER_WIDTH_PX` reads
+`resizeRulerCanvas` and `applyTransform` used before. This was simpler than a separate DOM element
+per handle (which this pass deliberately avoided, given hit-testing no longer uses the DOM at all
+-- a second element would have bought nothing). `boundingHalfExtent()` (feeding `clampCenter`) was
+widened to match, so the clamp keeps the drawn handles on screen, not just the body.
+
+**`getEdgeLine()` needed no change at all** to stay correct after a handle rotation, as the plan
+asked: it already reads only `center`/`lengthPx`/`angleDeg`/`RULER_WIDTH_PX`, exactly the fields
+`rotateAboutHandle` updates (and `lengthPx`, which rotation never touches) -- re-verified by
+tracing it, not assumed.
+
+**Files changed this pass**: `static/glass-tools.js` (rewritten: wheel/momentum/twist removed,
+hit-testing moved to pure script, gesture state machine simplified, re-clamp on gesture end
+added), `static/ruler.js` (end-handle geometry and drawing added, canvas sizing/`applyTransform`
+adjusted, `pointerEvents: "none"` set, dead `touchAction`/`cursor` styling removed since the
+element no longer receives native pointer events), `static/index.html` (one stale comment line
+updated), `raster-chart-viewer/CLAUDE.md` (Testing/Structure sections updated for the above),
+`tests/js/glass-tools.test.mjs` (wheel/momentum/twist tests removed, `normalizeAngleDeg`/
+`clampCenter` tests kept, 8 total -- counted by `grep -c '^test(' tests/js/glass-tools.test.mjs`),
+`tests/js/ruler.test.mjs` (12 new tests for `hitTestRuler` and `rotateAboutHandle` added to the
+12 already there -- counted the same way; `review.md`'s own "9" for this file's pre-existing count
+was already flagged there as a self-reported-count mismatch against the real file, not fixed by
+this pass).
+
+**Checks, this pass** (`raster-chart-viewer/` only; no Python touched):
+- `node --check` on `static/glass-tools.js`, `static/ruler.js`, `static/drawing.js`: pass.
+- `node --test tests/js/*.test.mjs`: pass, 57/57 (25 `drawing.test.mjs` + 8 `glass-tools.test.mjs`
+  + 24 `ruler.test.mjs`, each counted by `grep -c '^test(' <file>`).
+- `ruff format --check src tests`, `ruff check src tests`, `mypy src`, `pytest tests -q`: all
+  pass, unchanged (55 passed) -- run anyway per the subproject's own verification rule, even
+  though no Python file changed.
+
+**Not changed, flagged for the record**: the "Optional Refinement" review.md raised for the first
+pass (a second finger landing specifically on the *out* ruler while a draw stroke is already
+active elsewhere is grabbed by the tool gesture before `drawing.js`'s own second-touch-cancel
+listener sees it) still exists in the same shape -- the decision point moved from `findTool`'s DOM
+lookup to `findHit`'s geometric one, but the order of operations relative to `drawing.js`'s own
+listener is unchanged. Still not a violation of any stated decision (U17/U18 only specify
+behaviour once a tool gesture is already in progress), so left as-is, consistent with the prior
+review's own scoping of it as optional.

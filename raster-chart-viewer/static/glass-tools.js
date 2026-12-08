@@ -2,68 +2,49 @@
 
 // RC-3: shared mechanics for a "glass tool" -- a hand-held instrument (the ruler now; the compass
 // rose and harppi later, per plan.md U17) that lies on the glass over the chart, at a fixed screen
-// position/size, dragged and rotated by mouse, pen or touch, independent of panning/zooming the
-// chart underneath it. Video game add-on context -- this is a browser measuring-tool mechanism
-// over DCS World's own RasterCharts, nothing here touches real hardware.
+// position/size, dragged to move and rotated by its own end handles, independent of panning/
+// zooming the chart underneath it. Video game add-on context -- this is a browser measuring-tool
+// mechanism over DCS World's own RasterCharts, nothing here touches real hardware.
+//
+// U18 (user, 2026-12-08, after the first live test): "mouse wheel rotation was a bad idea...
+// (and two finger twist.) it's dropped for all the tools." The wheel over a tool now zooms the
+// chart exactly as it does anywhere else, and a two-finger gesture that starts on a tool falls
+// through to the chart's own pan/zoom rather than rotating anything -- this module no longer owns
+// any wheel or twist handling at all (see plans/rc3-chart-measuring/plan.md, "Rotation by end
+// handles"). Rotation is now a tool's own end-handle drag (U19; see ruler.js for the ruler's
+// shape).
 //
 // This module owns everything a glass tool's *handling* has in common, so a second tool is a new
-// instance of this shape with a different draw/hit shape, not a copy of the handling:
-//   - a pure core (angle normalisation, wraparound-safe angle delta, twist angle from two pointer
-//     positions, wheel rotation with acceleration, momentum decay, viewport clamping) with no DOM,
-//     exported for `node --test`;
-//   - a DOM/pointer/wheel wiring layer, `createManager`, built only when a browser `document`
-//     exists. It holds the list of registered tools (plan U17: "hit-testing, the press-priority
-//     contract and gesture handling should all work against a list of tools"), the single set of
-//     capture-phase pointer listeners that arbitrate between them, and the per-tool wheel/momentum
-//     loop. Each tool (see ruler.js) supplies only its own DOM element (which is also its own hit
-//     test -- see the module-level comment on findTool below) and shape-specific callbacks; the
-//     manager supplies and mutates each tool's generic mutable state (center, angle, momentum
-//     bookkeeping) itself.
+// instance of this shape with a different hit/draw shape, not a copy of the handling:
+//   - a pure core (angle normalisation, viewport clamping) with no DOM, exported for
+//     `node --test`;
+//   - a DOM/pointer wiring layer, `createManager`, built only when a browser `document` exists. It
+//     holds the list of registered tools (plan U17: "hit-testing, the press-priority contract and
+//     gesture handling should all work against a list of tools"), and the single set of
+//     capture-phase pointer listeners that arbitrate a move-or-rotate gesture across them. Each
+//     tool (see ruler.js) supplies its own DOM element (for rendering only), `hitTest(point)` and
+//     `handleDrag(handleIndex, point)`; the manager drives the generic move/rotate gesture state
+//     machine over those, never assuming a shape.
 //
-// A glass tool's own element is always a sibling of OpenSeadragon's `#viewer`, never a descendant
-// of it: see ruler.js's own module comment, and
-// .claude/agent-memory/implementer/reference_openseadragon_sibling_dom_overlay_isolation.md, for
-// why that is what lets a tool's own first pointer avoid OpenSeadragon's pan/zoom/flick/click-zoom
-// entirely, structurally, with no `gestureSettings*` suppression needed.
+// A glass tool's own DOM element is `pointer-events: none` and is never what a native pointer or
+// wheel event resolves to -- every hit test here is done in this module's own screen-coordinate
+// math, from the raw pointer position (via the capture-phase listener's own coordinates), never
+// from `event.target` or the browser's native hit-test. This is deliberate: RC-3 stage 1's own
+// review flagged that relying on the browser to hit-test a *rotated* body was confirmed only by
+// manual testing, with an open question for whether a future *clipped* (circular) element's
+// native hit-test would do the same (see
+// .claude/agent-memory/implementer/reference_openseadragon_sibling_dom_overlay_isolation.md).
+// Hit-testing end handles in pure script removes that question rather than extending it, and as a
+// side effect is what lets the wheel over a tool pass straight through, undisturbed, to
+// OpenSeadragon's own canvas (a DOM sibling of every tool's element): with every tool element
+// excluded from hit-testing, a wheel (or click) event's native target always resolves into
+// `#viewer`, never swallowed, with no `gestureSettings*` suppression needed the way `drawing.js`
+// needs for its own first touch.
 (function () {
   "use strict";
 
-  // Degrees a tool turns per wheel event with no acceleration (plan U10, user-specified
-  // 2026-12-08: "mouse wheel rotates 1 degree per wheel event"). Shared by every glass tool
-  // (compass-rose-spec.md: "similarly... the ruler's acceleration and wheel-only momentum").
-  var WHEEL_DEGREES_PER_EVENT = 1;
-
-  // Wheel events arriving closer together than this, in ms, count as "fast" and accelerate the
-  // rotation (U10: "with acceleration so that it can be rotated fast"). First cut, tuned by eye.
-  var WHEEL_ACCEL_WINDOW_MS = 150;
-
-  // Cap on how much a fast wheel spin accelerates one event's rotation -- a sane-values clamp so
-  // a burst of same-tick events can never produce an unbounded jump. First cut, tuned by eye.
-  var WHEEL_ACCEL_MAX_MULTIPLIER = 10;
-
-  // Clamp on the angular velocity derived from one wheel event, in degrees/second -- sane-values
-  // bound so a spurious near-zero dt (two events stamped the same tick) can never produce a
-  // runaway momentum spin. First cut, tuned by eye.
-  var WHEEL_VELOCITY_MAX_DEG_PER_SEC = 900;
-
-  // Fraction of angular velocity a momentum spin retains after one second of free decay (U16: "a
-  // flip[flick] will give it momentum to continue rotation"). First cut, tuned by eye -- small,
-  // so a fast spin runs on for under a couple of seconds, not longer.
-  var MOMENTUM_DECAY_PER_SEC = 0.2;
-
-  // Momentum stops once its velocity falls below this, in degrees/second, rather than crawling
-  // asymptotically forever. First cut, tuned by eye.
-  var MOMENTUM_STOP_DEG_PER_SEC = 3;
-
   function isFiniteNumber(value) {
     return typeof value === "number" && isFinite(value);
-  }
-
-  function clampNumber(value, lo, hi) {
-    if (!isFiniteNumber(value)) {
-      return 0;
-    }
-    return Math.min(hi, Math.max(lo, value));
   }
 
   // Angle in [0, 360). A non-finite input is sane-values-rejected to 0 rather than propagating
@@ -79,103 +60,15 @@
     return a;
   }
 
-  // Signed shortest angular delta from `fromDeg` to `toDeg`, in (-180, 180] -- wraparound-safe,
-  // so a twist crossing the 0/360 seam does not snap a tool the long way around.
-  function shortestAngleDeltaDeg(fromDeg, toDeg) {
-    if (!isFiniteNumber(fromDeg) || !isFiniteNumber(toDeg)) {
-      return 0;
-    }
-    var diff = (toDeg - fromDeg) % 360;
-    if (diff > 180) {
-      diff -= 360;
-    }
-    if (diff < -180) {
-      diff += 360;
-    }
-    return diff;
-  }
-
-  // The angle, in degrees [0, 360), of the vector from p1 to p2 -- used to measure a two-finger
-  // twist. Returns null for a non-finite or degenerate (coincident) pair, rather than an
-  // undefined atan2(0, 0).
-  function twistAngleDeg(p1, p2) {
-    if (
-      !p1 || !p2 ||
-      !isFiniteNumber(p1.x) || !isFiniteNumber(p1.y) ||
-      !isFiniteNumber(p2.x) || !isFiniteNumber(p2.y)
-    ) {
-      return null;
-    }
-    var dx = p2.x - p1.x;
-    var dy = p2.y - p1.y;
-    if (dx === 0 && dy === 0) {
-      return null;
-    }
-    return normalizeAngleDeg((Math.atan2(dy, dx) * 180) / Math.PI);
-  }
-
-  // One wheel event's worth of rotation (U10): `accelState` is `{lastEventMs}` or null/undefined
-  // for the first event. Returns the new angle, the accel state to keep for the next event, and
-  // the instantaneous angular velocity this event implies (degrees/second, clamped to a sane
-  // maximum), for the caller to hand to a momentum loop. A non-finite `deltaY`/`nowMs` or a zero
-  // `deltaY` is a no-op (sane values): the angle is returned unchanged (normalised) and no
-  // velocity is implied.
-  function nextWheelRotation(accelState, deltaY, nowMs, currentAngleDeg) {
-    var safeAngle = normalizeAngleDeg(currentAngleDeg);
-    var lastEventMs = accelState && isFiniteNumber(accelState.lastEventMs) ? accelState.lastEventMs : null;
-    if (!isFiniteNumber(deltaY) || !isFiniteNumber(nowMs) || deltaY === 0) {
-      return { angleDeg: safeAngle, lastEventMs: lastEventMs, velocityDegPerSec: 0 };
-    }
-    var dtMs = lastEventMs !== null ? nowMs - lastEventMs : null;
-    var multiplier = 1;
-    if (dtMs !== null && dtMs >= 0 && dtMs < WHEEL_ACCEL_WINDOW_MS) {
-      var speedFactor = 1 - dtMs / WHEEL_ACCEL_WINDOW_MS; // 0 (just under the window) .. 1 (back-to-back)
-      multiplier = 1 + speedFactor * (WHEEL_ACCEL_MAX_MULTIPLIER - 1);
-    }
-    var direction = deltaY > 0 ? 1 : -1;
-    var stepDeg = direction * WHEEL_DEGREES_PER_EVENT * multiplier;
-    var angleDeg = normalizeAngleDeg(safeAngle + stepDeg);
-    var velocityDegPerSec = 0;
-    if (dtMs !== null && dtMs > 0) {
-      velocityDegPerSec = clampNumber(
-        stepDeg / (dtMs / 1000),
-        -WHEEL_VELOCITY_MAX_DEG_PER_SEC,
-        WHEEL_VELOCITY_MAX_DEG_PER_SEC
-      );
-    }
-    return { angleDeg: angleDeg, lastEventMs: nowMs, velocityDegPerSec: velocityDegPerSec };
-  }
-
-  // One momentum-decay step over `dtMs` milliseconds: the angle to add this step, and the
-  // decayed velocity to carry into the next one. Velocity below MOMENTUM_STOP_DEG_PER_SEC is
-  // snapped to 0 so the loop can stop rather than crawl forever. Non-finite/negative input is a
-  // stopped momentum (sane values), not a NaN angle delta; a dt of exactly 0 (the first tick
-  // after starting, which stamps its own baseline) is a pass-through, not a stop, so a fresh
-  // momentum start is not killed on its own first frame.
-  function decayMomentumStep(velocityDegPerSec, dtMs) {
-    if (!isFiniteNumber(velocityDegPerSec) || !isFiniteNumber(dtMs) || dtMs < 0) {
-      return { angleDeltaDeg: 0, velocityDegPerSec: 0 };
-    }
-    if (dtMs === 0) {
-      return { angleDeltaDeg: 0, velocityDegPerSec: velocityDegPerSec };
-    }
-    var dtSec = dtMs / 1000;
-    var angleDeltaDeg = velocityDegPerSec * dtSec;
-    var decayed = velocityDegPerSec * Math.pow(MOMENTUM_DECAY_PER_SEC, dtSec);
-    if (Math.abs(decayed) < MOMENTUM_STOP_DEG_PER_SEC) {
-      decayed = 0;
-    }
-    return { angleDeltaDeg: angleDeltaDeg, velocityDegPerSec: decayed };
-  }
-
   // Clamps `center` so a tool's own bounding box -- `halfWidthPx`/`halfHeightPx` either side of
   // its centre, already resolved by the tool for its own shape and current angle (a rotated
-  // rectangle's AABB for the ruler; a constant radius for a disc tool) -- stays within a viewport
-  // `viewportWidthPx` x `viewportHeightPx` (plan U15: "re-clamped so the ruler stays on screen on
-  // a resize"). Deliberately shape-agnostic: it takes half-extents, not a length/width/angle, so
-  // it does not have to know what shape it is clamping. If the tool is bigger than the viewport
-  // on an axis, it is centred on that axis instead of clamped into an empty range. Non-finite
-  // input falls back to the viewport's own centre (sane values).
+  // rectangle's AABB for the ruler, including its handles; a constant radius for a disc tool) --
+  // stays within a viewport `viewportWidthPx` x `viewportHeightPx` (plan: "re-clamped so the
+  // ruler stays on screen" after a move, a handle rotation, or a resize). Deliberately
+  // shape-agnostic: it takes half-extents, not a length/width/angle, so it does not have to know
+  // what shape it is clamping. If the tool is bigger than the viewport on an axis, it is centred
+  // on that axis instead of clamped into an empty range. Non-finite input falls back to the
+  // viewport's own centre (sane values).
   function clampCenter(center, halfWidthPx, halfHeightPx, viewportWidthPx, viewportHeightPx) {
     var fallback = {
       x: isFiniteNumber(viewportWidthPx) ? viewportWidthPx / 2 : 0,
@@ -208,17 +101,7 @@
   }
 
   var core = {
-    WHEEL_DEGREES_PER_EVENT: WHEEL_DEGREES_PER_EVENT,
-    WHEEL_ACCEL_WINDOW_MS: WHEEL_ACCEL_WINDOW_MS,
-    WHEEL_ACCEL_MAX_MULTIPLIER: WHEEL_ACCEL_MAX_MULTIPLIER,
-    WHEEL_VELOCITY_MAX_DEG_PER_SEC: WHEEL_VELOCITY_MAX_DEG_PER_SEC,
-    MOMENTUM_DECAY_PER_SEC: MOMENTUM_DECAY_PER_SEC,
-    MOMENTUM_STOP_DEG_PER_SEC: MOMENTUM_STOP_DEG_PER_SEC,
     normalizeAngleDeg: normalizeAngleDeg,
-    shortestAngleDeltaDeg: shortestAngleDeltaDeg,
-    twistAngleDeg: twistAngleDeg,
-    nextWheelRotation: nextWheelRotation,
-    decayMomentumStep: decayMomentumStep,
     clampCenter: clampCenter
   };
 
@@ -229,44 +112,30 @@
     // Builds the one shared manager for every glass tool on the page. `options`:
     //   viewer           -- the OpenSeadragon.Viewer instance.
     //   chartAreaElement -- the element positioning every tool (and `#viewer`); also the common
-    //                       ancestor the manager's capture-phase listeners bind to, so a second
-    //                       pointer "landing anywhere" (a twist's second finger, possibly inside
-    //                       `#viewer` itself) is intercepted before OpenSeadragon's own trackers
-    //                       on `#viewer`'s descendants ever see it.
+    //                       ancestor the manager's capture-phase listeners bind to, so a press
+    //                       anywhere in the chart area is seen before OpenSeadragon's own
+    //                       trackers (bound to `#viewer`'s descendants) ever see it.
     // Returns `{registerTool}` -- see ruler.js for what a tool must supply.
     core.createManager = function (options) {
       var viewer = options.viewer;
       var chartAreaElement = options.chartAreaElement;
 
       // Registered tools, in z-order: index 0 is the bottom of the stack, the last one the top
-      // (DOM append order -- re-appending an already-attached element moves it to the end,
-      // which is how "bring to front" below is done). Plan U17: hit-testing, press priority and
-      // gesture routing all work over this list, not a single hardcoded tool.
+      // (DOM append order -- re-appending an already-attached element moves it to the end, which
+      // is also how "bring to front" below is done, and `findHit` below searches from the end so
+      // the top-most tool wins a hit). Plan U17: hit-testing, press priority and gesture routing
+      // all work over this list, not a single hardcoded tool.
       var tools = [];
 
-      // The one gesture in progress, or null. mode "move": pointer `p1` drags `gesture.tool`.
-      // mode "twist": a second pointer `p2` landed -- anywhere, not necessarily on the tool --
-      // and the pair's angle rotates it directly (no momentum). Ending either pointer ends the
-      // whole gesture (a deliberate simplification -- see implementation.md).
+      // The one gesture in progress, or null. mode "move": the pointer drags `gesture.tool`'s
+      // whole body, keeping its angle. mode "rotate": the pointer drags one of the tool's own end
+      // handles (U19); `gesture.handleEnd` is whichever one, and the tool's own `handleDrag`
+      // supplies the new centre/angle, about the *other* end, which stays fixed. A second pointer
+      // landing abandons the gesture outright (U18) rather than starting anything of its own.
       var gesture = null;
 
       function bringToFront(tool) {
         chartAreaElement.appendChild(tool.element);
-      }
-
-      // The tool whose own element is (or contains) `element` -- a glass tool's hit test is its
-      // own DOM element, styled by the tool itself to match its visual shape (a CSS rotation for
-      // the ruler's rectangle; a future disc tool would clip itself to a circle the same way).
-      // The browser's own native hit-testing has therefore already resolved z-order/overlap
-      // before this is ever called: `e.target` is already whichever registered tool's element is
-      // topmost at that point, if any.
-      function findTool(element) {
-        for (var i = 0; i < tools.length; i++) {
-          if (tools[i].element === element || tools[i].element.contains(element)) {
-            return tools[i];
-          }
-        }
-        return null;
       }
 
       function localPoint(e) {
@@ -274,150 +143,104 @@
         return { x: e.clientX - rect.left, y: e.clientY - rect.top };
       }
 
+      // The top-most grabbable tool whose own `hitTest` matches `point`, and the zone it matched
+      // (`{zone: "body"}` or `{zone: "handle", end}`) -- or null. Every glass tool's hit-testing
+      // is pure script against its own current center/angle/shape, never `event.target` or the
+      // browser's native hit-test (module comment above); this is what "hit-testing... works
+      // against a list of tools" (U17) means in this module, searched top-most first so an
+      // overlapping tool that was last brought to front wins the press.
+      function findHit(point) {
+        for (var i = tools.length - 1; i >= 0; i--) {
+          var tool = tools[i];
+          if (!tool.isGrabbable()) {
+            continue;
+          }
+          var zone = tool.hitTest(point);
+          if (zone) {
+            return { tool: tool, zone: zone };
+          }
+        }
+        return null;
+      }
+
+      // Re-clamps `tool`'s centre to stay on screen, exactly as the resize handler below already
+      // does -- called after a move or a handle-rotation gesture ends (plan: "After an end-handle
+      // rotation the ruler is re-clamped to stay on screen, as after a move").
+      function reclampTool(tool) {
+        var rect = chartAreaElement.getBoundingClientRect();
+        var half = tool.boundingHalfExtent();
+        tool.center = clampCenter(tool.center, half.halfW, half.halfH, rect.width, rect.height);
+        tool.applyTransform();
+      }
+
       // Native pointer handling, capture phase, on chartAreaElement -- the common ancestor of
       // every tool's element and of `#viewer`'s own descendants (the same "capture phase on an
       // ancestor runs first, structurally" reasoning RC-2's multitouch fix verified against the
-      // vendored OpenSeadragon source, applied one level higher). Doing it here, rather than on
-      // each tool's own element, is what lets a twist's second finger "land anywhere" (plan): the
-      // same listener sees a pointerdown whether its target is a tool or `#viewer`'s own canvas,
-      // and can grab a second one even when it never touched any tool at all.
+      // vendored OpenSeadragon source). Every tool element is `pointer-events: none` (module
+      // comment), so this is the *only* place a press is ever attributed to a tool at all.
       function onPointerDownCapture(e) {
-        var point = localPoint(e);
-        if (!gesture) {
-          var tool = findTool(e.target);
-          if (!tool || !tool.isGrabbable()) {
-            return;
+        if (gesture) {
+          // A second pointer landing while a gesture is already in progress abandons it (U18):
+          // it is not upgraded to anything, and this new pointerdown is left untouched so it can
+          // still reach OpenSeadragon's own trackers for a pinch or a pan.
+          if (e.pointerId !== gesture.pointerId) {
+            gesture = null;
           }
-          tool.cancelMomentum();
-          bringToFront(tool);
+          return;
+        }
+        var point = localPoint(e);
+        var hit = findHit(point);
+        if (!hit) {
+          return;
+        }
+        var tool = hit.tool;
+        bringToFront(tool);
+        if (hit.zone.zone === "handle") {
+          gesture = { tool: tool, mode: "rotate", pointerId: e.pointerId, handleEnd: hit.zone.end };
+        } else {
           gesture = {
             tool: tool,
             mode: "move",
-            p1: { id: e.pointerId, x: point.x, y: point.y },
-            p2: null,
+            pointerId: e.pointerId,
             moveOffset: { dx: tool.center.x - point.x, dy: tool.center.y - point.y }
           };
-          e.preventDefault();
-          e.stopPropagation();
-        } else if (gesture.mode === "move" && !gesture.p2 && e.pointerId !== gesture.p1.id) {
-          // Second finger, anywhere (U11): upgrade to a direct twist, no momentum.
-          gesture.p2 = { id: e.pointerId, x: point.x, y: point.y };
-          gesture.mode = "twist";
-          gesture.lastTwistAngle = core.twistAngleDeg(gesture.p1, gesture.p2);
-          e.preventDefault();
-          e.stopPropagation();
-        } else {
-          // A third pointer, or a repeat of one already tracked: not a gesture this feature
-          // defines, swallow it anyway so it cannot reach OpenSeadragon mid-tool-gesture.
-          e.preventDefault();
-          e.stopPropagation();
         }
-      }
-
-      function applyTwist(point, isP1) {
-        var g = gesture;
-        if (isP1) {
-          g.p1.x = point.x;
-          g.p1.y = point.y;
-        } else {
-          g.p2.x = point.x;
-          g.p2.y = point.y;
-        }
-        var angle = core.twistAngleDeg(g.p1, g.p2);
-        if (angle === null || g.lastTwistAngle === null) {
-          g.lastTwistAngle = angle;
-          return;
-        }
-        var delta = core.shortestAngleDeltaDeg(g.lastTwistAngle, angle);
-        g.tool.angleDeg = core.normalizeAngleDeg(g.tool.angleDeg + delta);
-        g.lastTwistAngle = angle;
-        g.tool.applyTransform();
+        e.preventDefault();
+        e.stopPropagation();
       }
 
       function onPointerMoveCapture(e) {
         var g = gesture;
-        if (!g) {
+        if (!g || e.pointerId !== g.pointerId) {
           return;
         }
         var point = localPoint(e);
-        if (e.pointerId === g.p1.id) {
-          if (g.mode === "move") {
-            g.tool.center = { x: point.x + g.moveOffset.dx, y: point.y + g.moveOffset.dy };
-            g.tool.applyTransform();
-          } else {
-            applyTwist(point, true);
+        if (g.mode === "move") {
+          g.tool.center = { x: point.x + g.moveOffset.dx, y: point.y + g.moveOffset.dy };
+        } else {
+          // Rotate about the other end (U19). The tool's own `handleDrag` returns null for a
+          // degenerate drag (pointer exactly on the fixed end) -- sane values: keep the previous
+          // centre/angle rather than spin toward an undefined direction.
+          var result = g.tool.handleDrag(g.handleEnd, point);
+          if (result) {
+            g.tool.center = result.center;
+            g.tool.angleDeg = result.angleDeg;
           }
-          e.preventDefault();
-          e.stopPropagation();
-        } else if (g.p2 && e.pointerId === g.p2.id) {
-          applyTwist(point, false);
-          e.preventDefault();
-          e.stopPropagation();
         }
+        g.tool.applyTransform();
+        e.preventDefault();
+        e.stopPropagation();
       }
 
       function onPointerUpCapture(e) {
         var g = gesture;
-        if (!g) {
+        if (!g || e.pointerId !== g.pointerId) {
           return;
         }
-        if (e.pointerId === g.p1.id || (g.p2 && e.pointerId === g.p2.id)) {
-          // Either finger lifting ends the whole gesture (move or twist) -- a deliberate
-          // simplification, not a dropped requirement: the plan only specifies behaviour while
-          // both fingers are down. See implementation.md.
-          gesture = null;
-          e.preventDefault();
-          e.stopPropagation();
-        }
-      }
-
-      function momentumTick(tool, nowMs) {
-        if (tool.momentumLastMs === null) {
-          tool.momentumLastMs = nowMs;
-        }
-        var dtMs = nowMs - tool.momentumLastMs;
-        tool.momentumLastMs = nowMs;
-        var step = core.decayMomentumStep(tool.momentumVelocityDegPerSec, dtMs);
-        tool.angleDeg = core.normalizeAngleDeg(tool.angleDeg + step.angleDeltaDeg);
-        tool.momentumVelocityDegPerSec = step.velocityDegPerSec;
-        tool.applyTransform();
-        if (tool.momentumVelocityDegPerSec === 0) {
-          tool.momentumRafId = null;
-          return;
-        }
-        tool.momentumRafId = window.requestAnimationFrame(function (nowMs2) {
-          momentumTick(tool, nowMs2);
-        });
-      }
-
-      function startMomentumIfAny(tool, velocityDegPerSec) {
-        tool.momentumVelocityDegPerSec = velocityDegPerSec;
-        if (tool.momentumRafId === null && velocityDegPerSec !== 0) {
-          // Starting fresh: the loop is not yet running, so there is no "last tick" to measure a
-          // real dt from -- momentumTick stamps its own baseline on its first call.
-          tool.momentumLastMs = null;
-          tool.momentumRafId = window.requestAnimationFrame(function (nowMs) {
-            momentumTick(tool, nowMs);
-          });
-        }
-        // Already running: just hand it the new velocity -- the loop's own dt bookkeeping is
-        // left alone, so the next real tick measures real elapsed time, not zero.
-      }
-
-      function onToolWheel(tool, e) {
-        if (!tool.isGrabbable()) {
-          return;
-        }
+        gesture = null;
+        reclampTool(g.tool);
         e.preventDefault();
         e.stopPropagation();
-        bringToFront(tool);
-        // A press on the tool already cancels momentum; a new wheel event does too (U16: "a new
-        // wheel event or a press stops it").
-        var result = core.nextWheelRotation(tool.wheelAccel, e.deltaY, performance.now(), tool.angleDeg);
-        tool.angleDeg = result.angleDeg;
-        tool.wheelAccel = { lastEventMs: result.lastEventMs };
-        tool.applyTransform();
-        startMomentumIfAny(tool, result.velocityDegPerSec);
       }
 
       chartAreaElement.addEventListener("pointerdown", onPointerDownCapture, true);
@@ -434,49 +257,31 @@
         });
       });
       viewer.addHandler("resize", function () {
-        var rect = chartAreaElement.getBoundingClientRect();
         tools.forEach(function (tool) {
           if (!tool.isOut()) {
             return;
           }
-          var half = tool.boundingHalfExtent();
-          tool.center = core.clampCenter(tool.center, half.halfW, half.halfH, rect.width, rect.height);
-          tool.applyTransform();
+          reclampTool(tool);
           tool.redrawFace();
         });
       });
 
       return {
         // Registers a glass tool. `tool` must supply: `element` (a DOM node, not yet attached --
-        // this appends it), `isGrabbable()` (true when a press on it should start a gesture),
-        // `isOut()` (true when it should be clamped/redrawn on viewport changes), `center`
-        // (mutable `{x, y}`), `angleDeg` (mutable, degrees), `applyTransform()` (reposition the
-        // element from `center`/`angleDeg`), `redrawFace()` (repaint the tool's own engraving) and
+        // this appends it; styled by the tool itself with `pointer-events: none`, see module
+        // comment), `isGrabbable()` (true when a press on it should start a gesture), `isOut()`
+        // (true when it should be clamped/redrawn on viewport changes), `center` (mutable
+        // `{x, y}`), `angleDeg` (mutable, degrees), `applyTransform()` (reposition the element
+        // from `center`/`angleDeg`), `redrawFace()` (repaint the tool's own engraving),
         // `boundingHalfExtent()` (returns `{halfW, halfH}` for clampCenter, in the tool's own
-        // shape and current angle). This call adds the generic momentum/wheel-accel bookkeeping
-        // and a `cancelMomentum()` method onto `tool` itself.
+        // shape and current angle, including anything -- like a handle -- that extends past its
+        // body), `hitTest(point)` (point in chartAreaElement screen px; returns null, `{zone:
+        // "body"}` or `{zone: "handle", end}`) and `handleDrag(handleEnd, point)` (returns the new
+        // `{center, angleDeg}` for a drag of that handle with the pointer at `point`, or null for
+        // a degenerate drag -- see ruler.js).
         registerTool: function (tool) {
-          tool.wheelAccel = null;
-          tool.momentumVelocityDegPerSec = 0;
-          tool.momentumRafId = null;
-          tool.momentumLastMs = null;
-          tool.cancelMomentum = function () {
-            if (tool.momentumRafId !== null) {
-              window.cancelAnimationFrame(tool.momentumRafId);
-              tool.momentumRafId = null;
-            }
-            tool.momentumVelocityDegPerSec = 0;
-            tool.momentumLastMs = null;
-          };
           tools.push(tool);
           chartAreaElement.appendChild(tool.element);
-          tool.element.addEventListener(
-            "wheel",
-            function (e) {
-              onToolWheel(tool, e);
-            },
-            { passive: false }
-          );
         }
       };
     };

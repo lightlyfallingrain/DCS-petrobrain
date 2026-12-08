@@ -153,8 +153,8 @@ var glassTools = PetrobrainGlassTools.createManager({
 
 // RC-3 stage 1: the measuring ruler, screen-fixed over the chart. ruler.js owns the ruler's own
 // DOM element, its toolbar button and its 32m-tier lifecycle, registering itself with the shared
-// manager above for the handling (move/wheel/twist/momentum); this page only tells it what
-// opened, the same onTierOpened convention as drawingController above.
+// manager above for the handling (drag to move, drag an end handle to rotate -- U18/U19); this
+// page only tells it what opened, the same onTierOpened convention as drawingController above.
 var rulerController = PetrobrainRuler.createController({
   viewer: viewer,
   manager: glassTools,

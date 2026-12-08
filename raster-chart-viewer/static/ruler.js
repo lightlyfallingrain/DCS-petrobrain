@@ -3,30 +3,33 @@
 // RC-3 stage 1: a measuring ruler over the chart. Video game add-on context -- this is a browser
 // measuring tool over DCS World's own RasterCharts, nothing here touches real hardware.
 //
-// The ruler is a glass tool (static/glass-tools.js owns the shared handling: glass anchoring,
-// drag-to-move, wheel rotation with acceleration and momentum, two-finger twist, and the
-// press-priority arbitration across every registered tool, plan U17). This module supplies only
-// what is specific to the ruler: its own DOM element (a <canvas>, which is also its own hit test
-// -- see glass-tools.js's module comment), its own pure engraving core (the km tick list) and its
-// own rotated-rectangle bounding shape for clamping, plus its toolbar button and 32m-tier
-// lifecycle (U1, U6). A second tool with a different draw/hit shape (the compass rose: a disc,
-// per compass-rose-spec.md) registers with the same manager the same way, reusing all of the
-// handling above unchanged.
+// The ruler is a glass tool (static/glass-tools.js owns the shared handling: glass anchoring, the
+// move/rotate gesture state machine, and the press-priority arbitration across every registered
+// tool, plan U17). This module supplies only what is specific to the ruler: its own DOM element
+// (for rendering only -- see glass-tools.js's module comment on why hit-testing never uses it),
+// its own pure engraving core (the km tick list), its own rotated-rectangle bounding shape for
+// clamping, and the geometry for its two end handles (U19) -- hit-testing them, and rotating the
+// ruler about whichever one is *not* being dragged -- plus its toolbar button and 32m-tier
+// lifecycle (U1, U6). A second tool with a different shape (the compass rose: a disc, per
+// compass-rose-spec.md) registers with the same manager the same way, reusing the handling above
+// unchanged.
 //
 // The ruler lies on the glass (plan U13): its position, angle and length are screen coordinates,
 // not chart coordinates. Panning/zooming the chart moves the chart under it; only its km
 // engraving is recomputed, from the current zoom. This is why its element is a real DOM node, a
-// *sibling* of the OpenSeadragon viewer element, not a descendant of it: native pointer/wheel
-// events whose target is the ruler never reach any listener OpenSeadragon attaches to its own
-// canvas/container (both descendants of #viewer), so a drag or a wheel spin on the ruler cannot
-// pan, flick, click-zoom or scroll-zoom the chart -- there is no event path between the two
-// subtrees to suppress. See plans/rc3-chart-measuring/implementation.md for why this was chosen
-// over routing through OpenSeadragon's own canvas-press/-drag/-wheel events, as drawing.js (RC-2)
-// does.
+// *sibling* of the OpenSeadragon viewer element, not a descendant of it, and why that element is
+// `pointer-events: none`: every pointer/wheel event whose on-screen position is over the ruler
+// still resolves its native target to whatever is beneath (OpenSeadragon's own canvas, inside
+// `#viewer`), so a wheel spin there zooms the chart exactly as it does anywhere else (U18), and a
+// drag or handle-rotation is recognised instead by glass-tools.js's own pure hit-testing against
+// this module's `hitTest`, called with the raw pointer position -- never by the browser resolving
+// a click onto the ruler's own element. See
+// plans/rc3-chart-measuring/implementation.md for why the DOM-sibling placement was chosen over
+// routing through OpenSeadragon's own canvas-press/-drag events, as drawing.js (RC-2) does.
 //
-// Same two-layer shape as drawing.js: a pure core (tick list) with no DOM, exported for
-// `node --test`; a DOM/glass-tools wiring layer on top, built only when a browser `document`
-// exists.
+// Same two-layer shape as drawing.js: a pure core (ticks, shape, handle geometry) with no DOM,
+// exported for `node --test`; a DOM/glass-tools wiring layer on top, built only when a browser
+// `document` exists.
 (function () {
   "use strict";
 
@@ -44,6 +47,15 @@
   // Ruler width in screen px, fixed regardless of zoom (U15). First cut, tuned by eye -- "about
   // 56 px or similar" (plan).
   var RULER_WIDTH_PX = 56;
+
+  // Radius, in screen px, of the hit area around each end handle (U19: "~28 px diameter hit
+  // area"). First cut, tuned by eye -- large enough to grab with a finger.
+  var HANDLE_HIT_RADIUS_PX = 14;
+
+  // Radius, in screen px, the yellow handle circle is actually drawn at -- smaller than the hit
+  // radius above, per U19 ("drawn a little smaller"), so the hit area is comfortably bigger than
+  // what is seen. First cut, tuned by eye.
+  var HANDLE_DRAW_RADIUS_PX = 9;
 
   // A tick class (minor/medium/major) is not drawn once its own screen spacing falls below this,
   // so the ruler never shows an unreadable comb of ticks when zoomed far out. First cut, tuned by
@@ -69,6 +81,21 @@
 
   function isFiniteNumber(value) {
     return typeof value === "number" && isFinite(value);
+  }
+
+  // Angle in [0, 360). A non-finite input is sane-values-rejected to 0, matching
+  // glass-tools.js's own normalizeAngleDeg -- duplicated rather than imported, following this
+  // project's own convention of each pure-core module staying self-contained (no cross-module
+  // `require` assumed in the browser; see isFiniteNumber above, duplicated the same way).
+  function normalizeAngleDeg(angle) {
+    if (!isFiniteNumber(angle)) {
+      return 0;
+    }
+    var a = angle % 360;
+    if (a < 0) {
+      a += 360;
+    }
+    return a;
   }
 
   // Smallest 1-2-5 x 10^n km step whose screen spacing at `pxPerKm` clears
@@ -146,12 +173,13 @@
     return { stepKm: stepKm, mediumKm: mediumKm, majorKm: majorKm, ticks: ticks };
   }
 
-  // The ruler's own bounding half-extents at `angleDeg`, for glass-tools.js's clampCenter -- the
   // The engraved (ticked) edge of the ruler as a screen-space segment, from the 0 km end to the
   // far end. The ticks are drawn along the face's local top edge (y = 0), 0 at the local left,
-  // and the face is rotated by `angleDeg` about its centre. Exposed for the next RC-3 stage,
-  // marker snapping to the ruler edge (plan.md, "Out of scope": "The ruler's code should expose
-  // its edge line"). Returns null for a non-finite input.
+  // and the face is rotated by `angleDeg` about its centre -- the same local frame `hitTestRuler`
+  // and `rotateAboutHandle` below use, so this stays correct after a handle rotation with no
+  // change of its own: center/lengthPx/angleDeg are exactly what a rotation updates. Exposed for
+  // the next RC-3 stage, marker snapping to the ruler edge (plan.md, "Out of scope": "The ruler's
+  // code should expose its edge line"). Returns null for a non-finite input.
   function engravedEdgeLine(center, lengthPx, widthPx, angleDeg) {
     if (
       !center || !isFiniteNumber(center.x) || !isFiniteNumber(center.y) ||
@@ -179,17 +207,116 @@
     return { halfW: halfW, halfH: halfH };
   }
 
+  // `point` (screen px, in the same frame as `center`) rotated into the ruler's own local,
+  // unrotated frame -- the origin is the ruler's centre, the local +x axis runs from the 0 km end
+  // to the far end. Returns null for any non-finite input.
+  function toLocalFrame(point, center, angleDeg) {
+    if (
+      !point || !isFiniteNumber(point.x) || !isFiniteNumber(point.y) ||
+      !center || !isFiniteNumber(center.x) || !isFiniteNumber(center.y) ||
+      !isFiniteNumber(angleDeg)
+    ) {
+      return null;
+    }
+    var rad = (-angleDeg * Math.PI) / 180;
+    var dx = point.x - center.x;
+    var dy = point.y - center.y;
+    var cos = Math.cos(rad);
+    var sin = Math.sin(rad);
+    return { x: dx * cos - dy * sin, y: dx * sin + dy * cos };
+  }
+
+  // Screen-space position of end `which` (0 = the near/"0 km" end, at local x = -lengthPx/2; 1 =
+  // the far end, at local x = +lengthPx/2) of a ruler at `center`/`angleDeg`. Returns null for
+  // non-finite input.
+  function endPointScreen(center, lengthPx, angleDeg, which) {
+    if (
+      !center || !isFiniteNumber(center.x) || !isFiniteNumber(center.y) ||
+      !isFiniteNumber(lengthPx) || !isFiniteNumber(angleDeg)
+    ) {
+      return null;
+    }
+    var rad = (angleDeg * Math.PI) / 180;
+    var sign = which === 0 ? -1 : 1;
+    var u = sign * (lengthPx / 2);
+    return { x: center.x + u * Math.cos(rad), y: center.y + u * Math.sin(rad) };
+  }
+
+  // Hit-tests `point` (screen px, chartAreaElement frame) against the ruler at `center`/
+  // `lengthPx`/`widthPx`/`angleDeg`: the two end-handle circles (U19, checked first so a handle
+  // overlapping the body rectangle's corner wins) take priority over the body rectangle. Returns
+  // `null` (no hit), `{zone: "handle", end: 0 | 1}` or `{zone: "body"}`. This is the "hit-testing
+  // the end circles in the rotated frame" plan asks for, and is the only place either shape is
+  // tested -- glass-tools.js never re-derives it from a DOM element (module comment there), which
+  // is also what lets a handle's hit area extend past the body rectangle with no DOM clipping
+  // trick needed.
+  function hitTestRuler(point, center, lengthPx, widthPx, angleDeg) {
+    var local = toLocalFrame(point, center, angleDeg);
+    if (!local || !isFiniteNumber(lengthPx) || lengthPx <= 0 || !isFiniteNumber(widthPx) || widthPx <= 0) {
+      return null;
+    }
+    var handleLocal = [{ x: -lengthPx / 2, y: 0 }, { x: lengthPx / 2, y: 0 }];
+    for (var end = 0; end < handleLocal.length; end++) {
+      var dx = local.x - handleLocal[end].x;
+      var dy = local.y - handleLocal[end].y;
+      if (Math.sqrt(dx * dx + dy * dy) <= HANDLE_HIT_RADIUS_PX) {
+        return { zone: "handle", end: end };
+      }
+    }
+    if (Math.abs(local.x) <= lengthPx / 2 && Math.abs(local.y) <= widthPx / 2) {
+      return { zone: "body" };
+    }
+    return null;
+  }
+
+  // The new `{center, angleDeg}` for dragging end handle `draggedEnd` (0 or 1) to `pointerPoint`,
+  // keeping the *other* end fixed on screen and the length unchanged (U19): the dragged end's new
+  // screen position is always exactly `lengthPx` from the fixed end, in the direction of
+  // `pointerPoint` from the fixed end -- the pointer's *direction*, not its distance, per the
+  // plan. Returns null (sane values: keep the previous centre/angle) when the pointer sits on top
+  // of the fixed end, or any input is non-finite -- a degenerate drag has no defined direction
+  // and must not spin the ruler toward an arbitrary one.
+  function rotateAboutHandle(draggedEnd, center, lengthPx, angleDeg, pointerPoint) {
+    if (!isFiniteNumber(lengthPx) || lengthPx <= 0) {
+      return null;
+    }
+    var fixedEnd = endPointScreen(center, lengthPx, angleDeg, draggedEnd === 0 ? 1 : 0);
+    if (!fixedEnd || !pointerPoint || !isFiniteNumber(pointerPoint.x) || !isFiniteNumber(pointerPoint.y)) {
+      return null;
+    }
+    var dx = pointerPoint.x - fixedEnd.x;
+    var dy = pointerPoint.y - fixedEnd.y;
+    var dist = Math.sqrt(dx * dx + dy * dy);
+    if (!isFiniteNumber(dist) || dist < 1e-6) {
+      return null;
+    }
+    var dirX = dx / dist;
+    var dirY = dy / dist;
+    var newCenter = { x: fixedEnd.x + (lengthPx / 2) * dirX, y: fixedEnd.y + (lengthPx / 2) * dirY };
+    var baseAngleDeg = (Math.atan2(dirY, dirX) * 180) / Math.PI;
+    // The ruler's angle is the direction from the near (0 km) end to the far end. Fixing the near
+    // end and dragging the far one: that direction *is* the pointer's direction from the fixed
+    // end. Fixing the far end and dragging the near one: the near-to-far direction is the
+    // opposite of the pointer's direction from the (far) fixed end -- hence the 180 deg flip.
+    var newAngleDeg = normalizeAngleDeg(baseAngleDeg + (draggedEnd === 0 ? 180 : 0));
+    return { center: newCenter, angleDeg: newAngleDeg };
+  }
+
   var core = {
     CHART_M_PER_PX: CHART_M_PER_PX,
     RULER_VIEW_FRACTION: RULER_VIEW_FRACTION,
     RULER_WIDTH_PX: RULER_WIDTH_PX,
+    HANDLE_HIT_RADIUS_PX: HANDLE_HIT_RADIUS_PX,
+    HANDLE_DRAW_RADIUS_PX: HANDLE_DRAW_RADIUS_PX,
     MIN_TICK_SPACING_PX: MIN_TICK_SPACING_PX,
     MIN_MINOR_TICK_TARGET_PX: MIN_MINOR_TICK_TARGET_PX,
     MIN_LABEL_SPACING_PX: MIN_LABEL_SPACING_PX,
     pickMinorStepKm: pickMinorStepKm,
     buildTickList: buildTickList,
     rectHalfExtent: rectHalfExtent,
-    engravedEdgeLine: engravedEdgeLine
+    engravedEdgeLine: engravedEdgeLine,
+    hitTestRuler: hitTestRuler,
+    rotateAboutHandle: rotateAboutHandle
   };
 
   // DOM/glass-tools wiring. Guarded so this file loads cleanly under `node --test` (no
@@ -218,16 +345,15 @@
       rulerEl.style.left = "0";
       rulerEl.style.top = "0";
       rulerEl.style.display = "none";
-      rulerEl.style.cursor = "move";
-      // Native pointer/wheel handling only, no browser touch gestures (scroll/pinch-zoom) racing
-      // it -- the implementation hint in plans/rc3-chart-measuring/plan.md.
-      rulerEl.style.touchAction = "none";
+      // Never the target a native pointer/wheel event resolves to -- glass-tools.js's own hit
+      // testing (pure script, against hitTestRuler below) is what recognises a press on the
+      // ruler; this element only ever paints. See glass-tools.js's and this module's own
+      // top-of-file comments for why.
+      rulerEl.style.pointerEvents = "none";
       var ctx = rulerEl.getContext("2d");
 
-      // The glass-tools manager mutates `center`/`angleDeg` directly during a drag/twist/wheel/
-      // momentum step, then calls `applyTransform`; it also adds `wheelAccel`,
-      // `momentumVelocityDegPerSec`, `momentumRafId`, `momentumLastMs` and `cancelMomentum()`
-      // onto this object when registered.
+      // The glass-tools manager mutates `center`/`angleDeg` directly during a move/rotate drag,
+      // then calls `applyTransform`.
       var tool = {
         element: rulerEl,
         enabled: false, // U1: tier === "32m"
@@ -242,31 +368,61 @@
           return tool.out;
         },
         boundingHalfExtent: function () {
-          return core.rectHalfExtent(tool.lengthPx, RULER_WIDTH_PX, tool.angleDeg);
+          // Includes the handle bulge at each end, since it is part of the ruler's own extent
+          // on screen (U19: "the circles are part of the ruler's hit area, including when they
+          // extend beyond the ruler body's rectangle").
+          return core.rectHalfExtent(
+            tool.lengthPx + 2 * HANDLE_DRAW_RADIUS_PX,
+            Math.max(RULER_WIDTH_PX, 2 * HANDLE_DRAW_RADIUS_PX),
+            tool.angleDeg
+          );
+        },
+        hitTest: function (point) {
+          return core.hitTestRuler(point, tool.center, tool.lengthPx, RULER_WIDTH_PX, tool.angleDeg);
+        },
+        handleDrag: function (handleEnd, point) {
+          return core.rotateAboutHandle(handleEnd, tool.center, tool.lengthPx, tool.angleDeg, point);
         },
         applyTransform: function () {
-          var left = tool.center.x - tool.lengthPx / 2;
-          var top = tool.center.y - RULER_WIDTH_PX / 2;
+          var left = tool.center.x - canvasWidthPx() / 2;
+          var top = tool.center.y - canvasHeightPx() / 2;
           rulerEl.style.transform = "translate(" + left + "px, " + top + "px) rotate(" + tool.angleDeg + "deg)";
         },
         redrawFace: redrawFace
       };
+
+      // The canvas is drawn larger than the ruler's own lengthPx x RULER_WIDTH_PX body, by
+      // HANDLE_DRAW_RADIUS_PX on every side, so the yellow handle circles have room to paint
+      // beyond the body rectangle without being clipped -- symmetric margins, so the canvas's own
+      // geometric centre still coincides with the ruler's `center` (the CSS rotation's origin).
+      function canvasWidthPx() {
+        return tool.lengthPx + 2 * HANDLE_DRAW_RADIUS_PX;
+      }
+      function canvasHeightPx() {
+        return Math.max(RULER_WIDTH_PX, 2 * HANDLE_DRAW_RADIUS_PX);
+      }
+      function bodyOffsetX() {
+        return HANDLE_DRAW_RADIUS_PX;
+      }
+      function bodyOffsetY() {
+        return (canvasHeightPx() - RULER_WIDTH_PX) / 2;
+      }
 
       // Only the ruler canvas's own size/dpr -- cheap, since the ruler is far smaller than the
       // viewport (RC-B4's mitigation this feature applies from the start: a dedicated small
       // surface, not the shared full-viewport overlay).
       function resizeRulerCanvas() {
         var dpr = window.devicePixelRatio || 1;
-        var widthPx = Math.max(1, Math.round(tool.lengthPx * dpr));
-        var heightPx = Math.max(1, Math.round(RULER_WIDTH_PX * dpr));
+        var widthPx = Math.max(1, Math.round(canvasWidthPx() * dpr));
+        var heightPx = Math.max(1, Math.round(canvasHeightPx() * dpr));
         if (rulerEl.width !== widthPx) {
           rulerEl.width = widthPx;
         }
         if (rulerEl.height !== heightPx) {
           rulerEl.height = heightPx;
         }
-        rulerEl.style.width = tool.lengthPx + "px";
-        rulerEl.style.height = RULER_WIDTH_PX + "px";
+        rulerEl.style.width = canvasWidthPx() + "px";
+        rulerEl.style.height = canvasHeightPx() + "px";
         return dpr;
       }
 
@@ -301,10 +457,25 @@
         }
       }
 
-      // Recomputes and repaints the ruler's own small canvas: body, border and km engraving.
-      // Depends only on zoom (via screenPxPerKm) and length, not on position/angle -- called from
-      // the manager's viewport-change dispatch and whenever the ruler is (re)shown, never from a
-      // move/rotate/wheel frame (those only reposition the element, via applyTransform).
+      // Draws one yellow end-handle circle at local body-relative `(cx, cy)` -- "cy" measured
+      // from the body rect's own top edge, matching drawTick's frame (ctx is already translated
+      // to the body's top-left by the caller). A little smaller than HANDLE_HIT_RADIUS_PX, which
+      // only hitTestRuler (pure script) ever uses -- see this module's own top comment.
+      function drawHandle(cx, cy) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, HANDLE_DRAW_RADIUS_PX, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(255, 221, 0, 0.9)";
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
+        ctx.stroke();
+      }
+
+      // Recomputes and repaints the ruler's own small canvas: body, border, km engraving and the
+      // two end handles. Depends only on zoom (via screenPxPerKm) and length, not on
+      // position/angle -- called from the manager's viewport-change dispatch and whenever the
+      // ruler is (re)shown, never from a move/rotate frame (those only reposition the element,
+      // via applyTransform).
       function redrawFace() {
         if (!tool.out || !tool.enabled || !viewer.viewport) {
           return;
@@ -312,7 +483,9 @@
         var dpr = resizeRulerCanvas();
         ctx.save();
         ctx.scale(dpr, dpr);
-        ctx.clearRect(0, 0, tool.lengthPx, RULER_WIDTH_PX);
+        ctx.clearRect(0, 0, canvasWidthPx(), canvasHeightPx());
+        ctx.save();
+        ctx.translate(bodyOffsetX(), bodyOffsetY());
         ctx.fillStyle = "rgba(255, 250, 225, 0.55)"; // semi-transparent plotter body (C4); look is RC-B3
         ctx.fillRect(0, 0, tool.lengthPx, RULER_WIDTH_PX);
         ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
@@ -329,6 +502,9 @@
             drawTick(tick);
           });
         }
+        drawHandle(0, RULER_WIDTH_PX / 2);
+        drawHandle(tool.lengthPx, RULER_WIDTH_PX / 2);
+        ctx.restore();
         ctx.restore();
       }
 
@@ -344,7 +520,6 @@
       // horizontal"), or away. Away is also the reset state for a terrain/tier switch and page
       // reload (U6, U1 -- no stored position).
       function setOut(out) {
-        tool.cancelMomentum();
         tool.out = out;
         if (out) {
           var rect = chartAreaElement.getBoundingClientRect();
@@ -388,7 +563,8 @@
           setOut(false);
         },
         // The engraved edge as a screen-space segment {zero, end} in chartAreaElement px, or
-        // null while the ruler is put away. For the marker-snapping stage; read-only.
+        // null while the ruler is put away. For the marker-snapping stage; read-only. Stays
+        // correct after a handle rotation (see engravedEdgeLine's own comment).
         getEdgeLine: function () {
           if (!tool.out || !tool.enabled) {
             return null;
