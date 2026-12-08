@@ -48,6 +48,18 @@
   - **Bearing:** from one point to another, in degrees, against the north settled above.
   - **32m tier only.** Supporting 64m is [[RC-B2]].
 
+  **The calibration reference — user, 2026-12-08:** *"the chart tiles have MGRS lines (light blue)
+  in them. That is a usefull tool for calibration."* MGRS is the UTM grid with lettered squares, so
+  the light-blue lines are a printed metric ruler.
+  - **Scale:** the pixel spacing between adjacent lines, divided into their known ground spacing
+    (to be read off the chart), gives metres per pixel. That settles the 32 m/px inference above.
+    Measuring across many lines averages out scan error, and doing it in several parts of the
+    mosaic shows whether the scale is uniform.
+  - **North:** the lines' tilt from chart-vertical is grid north relative to chart-up, measured
+    rather than assumed.
+  - It can be measured on the tiles themselves, as a first plan step, before any distance is
+    shown to the user.
+
   ## Open questions for plan time
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined
