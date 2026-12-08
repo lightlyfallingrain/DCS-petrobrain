@@ -47,7 +47,7 @@ clamping, persistence, the "one of each" rule — is re-derived below.
   one RC-2 already has. **Supersedes U13** (glass anchoring in screen space) and the "fixed size
   on screen" half of **U8** (the km-scale-changes-with-zoom half of U8 is moot: ticks are now a
   fixed physical marking on the ruler itself, see U21).
-- **U21 — The ruler is a fixed 200 km instrument, tick every 20 km, nothing more.** `RULER_LENGTH_KM
+- ~~superseded by U26~~ **U21 — The ruler is a fixed 200 km instrument, tick every 20 km, nothing more.** `RULER_LENGTH_KM
   = 200` → `lengthPx = 200,000 / CHART_M_PER_PX = 6,250` chart px. Ticks are drawn at fixed
   fractions of the ruler's own length (0, 20, 40 … 200 km) — not recomputed from the current zoom,
   because the ruler's markings are now physically fixed to the instrument, like a real ruler's
@@ -57,6 +57,10 @@ clamping, persistence, the "one of each" rule — is re-derived below.
   (100 km) **and C3** (the adaptive ladder/LOD engraving). Other ruler lengths are later work, per
   the user's own "we'll need different length rulers... Needs visual testing first" — this stage
   ships the 200 km instrument only.
+- **U26 — Default ruler: 10 km, minor tick every 500 m, major tick every 1 km** (user,
+  2026-12-09: *"let's set a default ruler for now: length 10 km, minor tick every 500m, major
+  tick every 1 km"*). Width 48 chart px (~1.5 km), handles sized from the width; first cuts.
+  A ruler saved before this change keeps its stored 200 km length.
 - **U22 — Multiple instances, added and removed by hand.** Each press of the "Ruler" toolbar
   button adds a *new* instance, horizontal, centred on the current view — it is no longer a
   single out/away toggle. Dragging an instance onto its toolbar button removes that instance. A

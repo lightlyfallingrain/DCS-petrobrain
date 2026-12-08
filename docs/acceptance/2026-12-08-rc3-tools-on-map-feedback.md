@@ -72,3 +72,9 @@ Reading: on a Mac touchpad, a two-finger scroll pans the chart in both axes; a p
 (the browser reports a pinch as a wheel event with `ctrlKey` set). A mouse wheel keeps zooming.
 Telling a touchpad scroll from a mouse wheel is a browser heuristic, not a flag the browser
 gives, so a misread is possible on some mice; to check live.
+
+## Default ruler (2026-12-09)
+
+> *"let's set a default ruler for now: length 10 km, minor tick every 500m, major tick every 1 km"*
+
+Plan U26, replacing U21's 200 km / 20 km.

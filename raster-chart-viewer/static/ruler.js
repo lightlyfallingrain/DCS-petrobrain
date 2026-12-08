@@ -6,7 +6,7 @@
 // The ruler is a chart tool (static/chart-tools.js owns the shared handling: the instance
 // registry, the move/rotate gesture state machine, and the press-priority arbitration across
 // every registered kind, plan U17/U22). This module supplies only what is specific to the ruler:
-// its own pure engraving core (the fixed 20 km tick list, U21), the geometry for its two end
+// its own pure engraving core (the fixed tick list: 10 km, minor 500 m, major 1 km, U26), the geometry for its two end
 // handles (U19 -- hit-testing them, and rotating the ruler about whichever one is *not* being
 // dragged), its own `draw`, and its toolbar button and 32m-tier lifecycle (U1). A second tool with
 // a different shape (the compass rose: a disc, per compass-rose-spec.md) registers with the same
@@ -22,7 +22,7 @@
 // (see that module's own comment for why -- unchanged in spirit from the first pass's "never
 // `event.target`" reasoning, only the coordinate frame changed).
 //
-// 200 km, a tick every 20 km, nothing more (U21): the adaptive 1-2-5-ladder/level-of-detail
+// A fixed engraving (U21, now U26's 10 km / 500 m / 1 km default): the adaptive 1-2-5-ladder/level-of-detail
 // engraving the first two passes had is gone entirely, since there is no longer a zoom-dependent
 // step to choose -- the ruler's markings are now a fixed physical feature of the instrument, like
 // a real ruler's printed centimetres, recomputed only from its own fixed length.
@@ -43,26 +43,25 @@
   // Chart px per km at the 32m tier, derived from the one scale constant above.
   var CHART_PX_PER_KM = 1000 / CHART_M_PER_PX;
 
-  // The ruler's fixed length (U21, user: "start with 200 km"). Other lengths are later work (plan,
-  // "Out of scope") -- this stage ships the 200 km instrument only.
-  var RULER_LENGTH_KM = 200;
+  // The default ruler (U26, user 2026-12-09: "let's set a default ruler for now: length 10 km,
+  // minor tick every 500m, major tick every 1 km"), replacing U21's 200 km / 20 km first cut.
+  // Other lengths are later work. The engraving is a fixed physical marking on the instrument,
+  // not recomputed from the current zoom; no labels.
+  var RULER_LENGTH_KM = 10;
+  var RULER_TICK_STEP_KM = 0.5; // minor tick
+  var RULER_MAJOR_EVERY = 2; // every 2nd minor tick (1 km) is a major tick
 
-  // One tick every 20 km, nothing more (U21, user's own words) -- no medium/major distinction, no
-  // labels, no adaptive level-of-detail: the engraving is a fixed physical marking on the
-  // instrument, not recomputed from the current zoom.
-  var RULER_TICK_STEP_KM = 20;
+  var RULER_LENGTH_CHART_PX = RULER_LENGTH_KM * CHART_PX_PER_KM; // 312.5
+  var RULER_TICK_STEP_CHART_PX = RULER_TICK_STEP_KM * CHART_PX_PER_KM; // 15.625
 
-  var RULER_LENGTH_CHART_PX = RULER_LENGTH_KM * CHART_PX_PER_KM; // 6,250
-  var RULER_TICK_STEP_CHART_PX = RULER_TICK_STEP_KM * CHART_PX_PER_KM; // 625
+  // Ruler width in chart px (C5): 48 chart px, about 1.5 km on the ground, 15% of the 10 km
+  // length. First cut, tuned by eye, retune freely.
+  var RULER_WIDTH_CHART_PX = 48;
 
-  // Ruler width in chart px (C5), replacing the first two passes' screen-fixed RULER_WIDTH_PX --
-  // about 2.4% of the 200 km length, thin relative to its length like a real ruler's proportions.
-  // First cut, tuned by eye, retune freely.
-  var RULER_WIDTH_CHART_PX = 150;
-
-  // Tick mark height in chart px, drawn as a fraction of the body width so it scales with the
-  // ruler like the body does. First cut, tuned by eye.
+  // Tick heights in chart px, fractions of the body width so they scale with the ruler.
+  // First cuts, tuned by eye.
   var TICK_HEIGHT_CHART_PX = RULER_WIDTH_CHART_PX / 5;
+  var MAJOR_TICK_HEIGHT_CHART_PX = RULER_WIDTH_CHART_PX / 2.5;
 
   // End-handle radii (U19's yellow circles), in chart px: a handle is part of the ruler and
   // scales with the chart exactly as the body does (user, 2026-12-08: "The yellow 'drag here'
@@ -70,8 +69,8 @@
   // this removed C6's screen-px floor). The draw radius is smaller than the hit radius (U19:
   // "drawn a little smaller"). First cuts, proportioned like the first pass's 14/9 px against a
   // 56 px-wide body; tuned by eye.
-  var HANDLE_HIT_RADIUS_CHART_PX = 40;
-  var HANDLE_DRAW_RADIUS_CHART_PX = 24;
+  var HANDLE_HIT_RADIUS_CHART_PX = RULER_WIDTH_CHART_PX / 4; // 12
+  var HANDLE_DRAW_RADIUS_CHART_PX = RULER_WIDTH_CHART_PX / 6; // 8
 
   function isFiniteNumber(value) {
     return typeof value === "number" && isFinite(value);
@@ -93,10 +92,11 @@
   }
 
   // The fixed tick list for a ruler `lengthChartPx` chart px long, one every `tickStepChartPx`
-  // chart px, starting at 0 (one end) -- no medium/major distinction, no labels, no
-  // level-of-detail (U21: "tick every 20 km, nothing more"). Degenerate input (non-finite/
-  // non-positive length or step) draws nothing rather than NaN (sane values).
-  function buildTickList(lengthChartPx, tickStepChartPx) {
+  // chart px, starting at 0 (one end); no labels, no level-of-detail. With `majorEvery` (a
+  // positive integer) each tick also carries `major: true` on every majorEvery-th tick counted
+  // from 0 (U26: minor every 500 m, major every 1 km). Degenerate input (non-finite/non-positive
+  // length or step) draws nothing rather than NaN (sane values).
+  function buildTickList(lengthChartPx, tickStepChartPx, majorEvery) {
     if (
       !isFiniteNumber(lengthChartPx) ||
       lengthChartPx <= 0 ||
@@ -112,7 +112,11 @@
       if (offsetPx > lengthChartPx + 1e-6) {
         break;
       }
-      ticks.push({ offsetPx: offsetPx });
+      if (isFiniteNumber(majorEvery) && majorEvery >= 1) {
+        ticks.push({ offsetPx: offsetPx, major: i % Math.round(majorEvery) === 0 });
+      } else {
+        ticks.push({ offsetPx: offsetPx });
+      }
     }
     return ticks;
   }
@@ -247,6 +251,7 @@
     RULER_TICK_STEP_KM: RULER_TICK_STEP_KM,
     RULER_LENGTH_CHART_PX: RULER_LENGTH_CHART_PX,
     RULER_TICK_STEP_CHART_PX: RULER_TICK_STEP_CHART_PX,
+    RULER_MAJOR_EVERY: RULER_MAJOR_EVERY,
     RULER_WIDTH_CHART_PX: RULER_WIDTH_CHART_PX,
     HANDLE_HIT_RADIUS_CHART_PX: HANDLE_HIT_RADIUS_CHART_PX,
     HANDLE_DRAW_RADIUS_CHART_PX: HANDLE_DRAW_RADIUS_CHART_PX,
@@ -346,12 +351,13 @@
             ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
             ctx.lineWidth = 1;
             ctx.strokeRect(0.5, 0.5, screenLengthPx - 1, screenWidthPx - 1);
-            var tickHeightPx = Math.max(TICK_HEIGHT_CHART_PX * scale, 4);
-            core.buildTickList(tool.lengthPx, RULER_TICK_STEP_CHART_PX).forEach(function (tick) {
+            var tickHeightPx = Math.max(TICK_HEIGHT_CHART_PX * scale, 3);
+            var majorTickHeightPx = Math.max(MAJOR_TICK_HEIGHT_CHART_PX * scale, 6);
+            core.buildTickList(tool.lengthPx, RULER_TICK_STEP_CHART_PX, RULER_MAJOR_EVERY).forEach(function (tick) {
               var x = tick.offsetPx * scale;
               ctx.beginPath();
               ctx.moveTo(x, 0);
-              ctx.lineTo(x, tickHeightPx);
+              ctx.lineTo(x, tick.major ? majorTickHeightPx : tickHeightPx);
               ctx.stroke();
             });
             drawHandle(ctx, 0, screenWidthPx / 2, handleDrawRadiusPx);

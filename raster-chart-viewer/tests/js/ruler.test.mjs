@@ -6,10 +6,9 @@
 //
 // U20/U21 rewrote this module's own engraving and coordinate frame: the adaptive 1-2-5-ladder/
 // level-of-detail tick system (pickMinorStepKm, the old buildTickList signature) and the
-// clamp-only rectHalfExtent are gone -- the ruler is now a fixed 200 km instrument, a tick every
-// 20 km, nothing more, with no viewport-clamp left to feed. hitTestRuler's handle radius is now an
-// explicit parameter (the caller resolves the current zoom's effective radius, C6), not a module
-// constant read from inside the function.
+// clamp-only rectHalfExtent are gone -- the ruler is now a fixed instrument (U26: 10 km, minor
+// tick every 500 m, major every 1 km), with no viewport-clamp left to feed. hitTestRuler's handle
+// radius is an explicit chart-px parameter, not a module constant read from inside the function.
 //
 // Run with: node --test raster-chart-viewer/tests/js/*.test.mjs
 // (the bare directory form fails to discover .mjs files on Node 22 here)
@@ -42,13 +41,21 @@ test("normalizeAngleDeg rejects a non-finite angle to 0 (sane values)", () => {
 
 // -- buildTickList (U21: fixed step, nothing adaptive) -----------------------
 
-test("buildTickList lays out a tick every step, zero at one end, through the full length", () => {
-  // The shipped ruler: 6,250 chart px long (200 km at 32 m/px), a tick every 625 chart px (20 km).
-  const ticks = Ruler.buildTickList(Ruler.RULER_LENGTH_CHART_PX, Ruler.RULER_TICK_STEP_CHART_PX);
-  assert.equal(ticks.length, 11);
-  assert.deepEqual(ticks[0], { offsetPx: 0 });
-  assert.deepEqual(ticks[1], { offsetPx: 625 });
-  assert.deepEqual(ticks[ticks.length - 1], { offsetPx: 6250 });
+test("the default ruler is 10 km, minor tick every 500 m, major every 1 km (U26)", () => {
+  // 32 m/px: 10 km = 312.5 chart px, 500 m = 15.625 chart px.
+  assert.equal(Ruler.RULER_LENGTH_CHART_PX, 312.5);
+  assert.equal(Ruler.RULER_TICK_STEP_CHART_PX, 15.625);
+  const ticks = Ruler.buildTickList(
+    Ruler.RULER_LENGTH_CHART_PX,
+    Ruler.RULER_TICK_STEP_CHART_PX,
+    Ruler.RULER_MAJOR_EVERY
+  );
+  assert.equal(ticks.length, 21);
+  assert.deepEqual(ticks[0], { offsetPx: 0, major: true });
+  assert.deepEqual(ticks[1], { offsetPx: 15.625, major: false });
+  assert.deepEqual(ticks[2], { offsetPx: 31.25, major: true });
+  assert.deepEqual(ticks[20], { offsetPx: 312.5, major: true });
+  assert.equal(ticks.filter((tk) => tk.major).length, 11);
 });
 
 test("buildTickList works for an arbitrary length/step pair, not just the shipped constants", () => {
