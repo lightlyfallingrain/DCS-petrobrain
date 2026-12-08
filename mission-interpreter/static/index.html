@@ -99,6 +99,14 @@ function fmt(value, digits) {
   return value.toFixed(digits === undefined ? 0 : digits);
 }
 
+// Always "WP<index>" (2026-12-08 brief-route-loadout feedback, "always
+// WP<N>"), with the qualifying place name appended -- never a
+// replacement for the index.
+function waypointLabel(index, placeName) {
+  var label = "WP" + index;
+  return placeName ? label + " " + placeName : label;
+}
+
 function renderFlight(flight) {
   var lines = [];
   if (flight.aircraft) {
@@ -237,8 +245,8 @@ function renderNavTable(legs) {
   legs.forEach(function (leg) {
     table.appendChild(el("tr", {}, [
       el("td", { text: String(leg.to_index) }),
-      el("td", { text: leg.from_place_name || "WP" + leg.from_index }),
-      el("td", { text: leg.to_place_name || "WP" + leg.to_index }),
+      el("td", { text: waypointLabel(leg.from_index, leg.from_place_name) }),
+      el("td", { text: waypointLabel(leg.to_index, leg.to_place_name) }),
       el("td", { class: "n", text: fmt(leg.true_bearing_deg) }),
       el("td", { class: "n", text: fmt(leg.distance_m / 1000, 1) }),
       el("td", { text: leg.to_mgrs || "—" }),

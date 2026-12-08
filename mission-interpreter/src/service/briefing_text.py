@@ -31,9 +31,11 @@ prose** (e.g. explore notes' "Taftanaz > 325 deg, 37 km > Ryehanli
 area... ELT on ARK-UD channel 4, Taftanaz") -- that sentence blends
 structured nav data with free-text operational detail (the ELT channel)
 that is not itself a `BriefingFacts` field anywhere in this pipeline.
-Each leg is rendered as `<place or WPn> -> <bearing>, <distance> ->
-<place or WPn+1>`, using `NavLeg.from_place_name`/`.to_place_name` when a
-waypoint resolved to a place, falling back to its index otherwise."""
+Each leg is rendered as `WP<n> -> <bearing>, <distance> -> WP<n+1>`, with
+`NavLeg.from_place_name`/`.to_place_name` appended to the `WP<n>` label
+when the waypoint qualifies (`schema.briefing_facts._route_point_name`)
+-- always `WP<n>`, 2026-12-08 brief-route-loadout feedback, never a
+place name standing in for it."""
 
 from __future__ import annotations
 
@@ -135,6 +137,16 @@ def _flight_line(facts: Mapping[str, Any]) -> str | None:
     return f"{flight} callsign {own_callsign}" if own_callsign else str(flight)
 
 
+def _waypoint_label(index: Any, place_name: Any) -> str:
+    """Always `WP<index>` (2026-12-08 brief-route-loadout feedback,
+    "always WP<N>"), with the qualifying place name appended -- never a
+    replacement for the index."""
+    label = f"WP{index}"
+    return (
+        f"{label} {place_name}" if isinstance(place_name, str) and place_name else label
+    )
+
+
 def _nav_table_lines(nav_table: Any) -> list[str]:
     if not isinstance(nav_table, Sequence):
         return []
@@ -142,8 +154,8 @@ def _nav_table_lines(nav_table: Any) -> list[str]:
     for leg in nav_table:
         if not isinstance(leg, Mapping):
             continue
-        from_label = leg.get("from_place_name") or f"WP{leg.get('from_index')}"
-        to_label = leg.get("to_place_name") or f"WP{leg.get('to_index')}"
+        from_label = _waypoint_label(leg.get("from_index"), leg.get("from_place_name"))
+        to_label = _waypoint_label(leg.get("to_index"), leg.get("to_place_name"))
         bearing = leg.get("true_bearing_deg")
         distance_m = leg.get("distance_m")
         if not isinstance(bearing, (int, float)) or not isinstance(

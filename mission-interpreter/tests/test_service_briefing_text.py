@@ -92,7 +92,10 @@ def test_rescue_angels_worked_example_sections_in_order() -> None:
     assert lines[0] == "Mission: CSAR, rescue ejected Su-24 pilots near Reyhanli."
     # "Flight:" is printed once, in the side/flight/task block (2026-12-07).
     assert lines[1] == "Route:"
-    assert "Taftanaz -> 326°, 37.9 km -> Reyhanli area" in lines[2]
+    # 2026-12-08 brief-route-loadout feedback: "always WP<N>", with the
+    # qualifying place name appended -- never a place name standing in
+    # for the waypoint index.
+    assert "WP0 Taftanaz -> 326°, 37.9 km -> WP1 Reyhanli area" in lines[2]
     assert lines.count("Flight: Mi-8MT x1 callsign 800") == 1
     assert "Support:" in lines
     assert "  - 2 x Mi-24 CAP, callsign 241 and 242" in lines

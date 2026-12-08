@@ -37,6 +37,17 @@ def test_atgm_missile_pod_drops_nato_name_and_guidance() -> None:
     assert short_weapon_name("{2x9M120_Ataka_V_with_adapter}") == "2 x 9M120 Ataka"
 
 
+def test_pod_prefixed_missile_pod_drops_the_pod_name_too() -> None:
+    """2026-12-08 brief-route-loadout feedback: the Ka-50's APU-6 Vikhr
+    launcher names its own pod before the count
+    (`"APU-6 - 6 x 9M127 Vikhr - ATGM, LOSBR, Tandem HEAT/Frag"`), the
+    one shape `_MISSILE_POD_RE` could not match before it was
+    generalised -- it used to fall through to the long name verbatim."""
+    assert (
+        short_weapon_name("{A6FD14D3-6D30-4C85-88A7-8D17BEE120E2}") == "6 x 9M127 Vikhr"
+    )
+
+
 def test_guv_pods_use_the_hand_curated_override() -> None:
     assert short_weapon_name("GUV_VOG") == "GUV-8700, AP-30 grenade launcher"
     assert short_weapon_name("GUV_YakB_GSHP") == "GUV-8700, 12.7 + 2 x 7.62 mm MG"
@@ -69,6 +80,23 @@ def test_total_round_count_does_not_halve_rocket_pods() -> None:
     40 rounds, matching the real CSAR mission's own `{6A4B9E69...}`
     ("20 x S-8KOM") on pylons 3, 4."""
     assert total_round_count("{6A4B9E69-64FE-439a-9163-3A87FB6A4D81}", 2) == 40
+
+
+def test_total_round_count_rocket_pods_scale_with_every_pylon() -> None:
+    """2026-12-08 brief-route-loadout feedback, user's own clarification:
+    "carrying 4 pods gives 80 rockets" -- a 20-round pod on all 4 pylons
+    is 80, not just the 2-pylon case."""
+    assert total_round_count("{6A4B9E69-64FE-439a-9163-3A87FB6A4D81}", 4) == 80
+
+
+def test_total_round_count_ka50_vikhr_is_not_halved() -> None:
+    """2026-12-08 brief-route-loadout feedback, user's own clarification:
+    the Ka-50 has no separate pylon concept (pylon == hardpoint), so the
+    APU-6 Vikhr pod on 2 pylons is `6 * 2 == 12`, not halved like the
+    Mi-24P's own paired ATGM rack. `_MI24P_PAIRED_ATGM_CLSIDS` is keyed
+    on specific CLSIDs for exactly this reason -- a generic "ATGM" name
+    match would have halved this too."""
+    assert total_round_count("{A6FD14D3-6D30-4C85-88A7-8D17BEE120E2}", 2) == 12
 
 
 def test_total_round_count_none_for_a_store_with_no_leading_count() -> None:
