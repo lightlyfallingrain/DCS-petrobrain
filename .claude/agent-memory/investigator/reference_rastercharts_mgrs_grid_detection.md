@@ -39,3 +39,32 @@ calibration-drawing feature: target *any* teal grid line, don't hunt for a bolde
 
 See also [[project_m2_rastercharts]] for the general RasterCharts recon (DDS format, tile math,
 the separate x/z↔DCS registration problem, which is unrelated to this pixel-scale measurement).
+
+**Update (2026-12-08, long-span follow-up): for spans over ~1000px, track tick-to-tick with a
+local prior, don't scan a fixed band or build a continuous trace.** Over a long strip the teal line
+**drifts** in the cross-axis (observed ~0.06 px drift per px of travel here — the printed UTM grid
+is tilted a few degrees against the pixel grid), so a single fixed detection band loses the line,
+and a continuous whole-strip histogram/trace still picks up false ticks from noisy terrain
+zones partway along (both tried and abandoned). **What worked**: start from one already-confirmed
+crossing, then step one interval at a time — predict the next crossing as `previous_position +
+last_measured_spacing`, re-track the line's cross-axis position at that predicted x/y in small
+increments (follows the drift instead of assuming a straight line), refine to a sub-pixel weighted
+centroid in a small (±20px) local window, and update the spacing estimate from what was just
+measured before taking the next step. Each step only ever disambiguates one small window using a
+strong prior, which is what made it robust where whole-strip approaches weren't. Print every
+step's position/spacing — an early-warning sign of latching onto the wrong feature is one step's
+jump being far larger than the rest of the run's (seen directly: one region's vertical run showed
+±50-100px steps vs. a few px everywhere else, and was flagged low-confidence rather than trusted).
+**Clamp every pixel index to the strip's actual width/height** — a prediction can legitimately land
+at or past the strip edge near an edge anchor, and an unclamped version throws `IndexError` there
+rather than terminating the run cleanly.
+
+**A run's endpoint approaching the mosaic's own outer edge can show a real-looking but spurious
+trend.** Two independent anchors near the Syria 32m mosaic's eastern edge (x→32768) both showed
+per-step spacing decreasing steadily as the run approached that edge, each giving a whole-span
+m/px far outside every other region's result (34.0 and 32.5 vs. 31.5–32.6 elsewhere). Unresolved
+whether this is a genuine print/scan artefact at the original paper sheet's physical edge or the
+tracker drifting onto a parallel border/frame feature as the true grid signal weakens — but either
+way, **a long-span run ending very close to a mosaic's hard edge needs a visual crop check before
+its number is trusted**, since this failure mode produces a plausible-looking monotonic trend
+rather than an obvious broken measurement.
