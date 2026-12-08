@@ -123,3 +123,15 @@ row 6 is falling ground at its close. Handed back at t about 320 s, recorder sto
 
 **Open from card 9:** the 100 km/h climb cycling against the rotor line (row 3) and the user's step-down idea
 for it, to be explored with the user; the 43 m dip after a valley floor (row 4) noted, not raised by the user.
+
+**The user's answers on the rotor-line step-down (2026-12-08), verbatim.** Asked: 20 % of what, and how long
+before rechecking:
+
+*"20% or collective travel.*
+*check:*
+*- 1 s: RPM no longer falling*
+*- 2 s: RPM stable or rising*
+*- 3 s: RPM rising*
+*if any of those checks fail, lower 20% more."*
+
+(Read as "20 % of collective travel".)
