@@ -99,6 +99,14 @@ DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 #: inkling-2-mini replaced qwen3:14b on 2026-12-04 (user: "MI is better off on inkling").
 DEFAULT_OLLAMA_MODEL = "inkling-2-mini:latest"
 
+#: Player questions are switched off until something consumes the answers
+#: (user, 2026-12-08: *"Temporarily disable the questions until a consumer
+#: is built."*). Today nothing downstream reads them: body-layer takes only
+#: route/phases/theatre, and the brief page reads the pre-answer narrative.
+#: The console, detection and legend join stay intact; flip this back (and
+#: build the consumer) per `mission-interpreter/ROADMAP/MI-B7.md`.
+ASK_PLAYER_QUESTIONS = False
+
 
 logger = logging.getLogger(__name__)
 
@@ -124,12 +132,17 @@ def interpret(
     ollama_url: str = DEFAULT_OLLAMA_URL,
     stop_event: threading.Event | None = None,
     on_question_count: Callable[[int], None] | None = None,
+    ask_questions: bool = ASK_PLAYER_QUESTIONS,
 ) -> MissionUnderstanding:
     """MI-1 through MI-5 over one `.miz`, end to end -- parse, filter
     author-only knowledge, enrich against world-model, build the
     mechanical `MissionUnderstanding`, synthesize the briefing narrative,
     then run `console` over whatever questions remain (including the
     legend question, Stage 6), and join the territory legend answers in.
+    **Questions are off by default** (`ASK_PLAYER_QUESTIONS`, MI-B7):
+    with `ask_questions=False` the console is never run, no answer is
+    recorded, territory keeps `legend=None`, and `on_question_count(0)`
+    is still called once.
     `stop_event`/`on_question_count` (the MI service's own seams, Stage 2)
     are forwarded to `console.run` unchanged; the CLI's own call passes
     neither, so only true EOF can end its console session early
@@ -190,13 +203,18 @@ def interpret(
     )
     territory_pending = extract_territory(raw, own_side)
 
-    with _stage("questions"):
-        understanding = console.run(
-            understanding,
-            stop_event,
-            on_question_count,
-            legend_candidates=legend_candidates,
-        )
+    if ask_questions:
+        with _stage("questions"):
+            understanding = console.run(
+                understanding,
+                stop_event,
+                on_question_count,
+                legend_candidates=legend_candidates,
+            )
+    elif on_question_count is not None:
+        # Same contract `console.run` keeps: always called, `0` when there
+        # is nothing to ask -- the service then reports "questions: none".
+        on_question_count(0)
 
     legend_answers = {
         answer.question_id[len(LEGEND_QUESTION_ID_PREFIX) :]: answer.parsed

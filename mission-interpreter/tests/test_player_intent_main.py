@@ -49,3 +49,15 @@ def test_emit_compact_writes_parseable_round_tripping_json(tmp_path: Path) -> No
     assert parsed["ownship"]["value"] == "Mi-24P (Hip-1)"
     assert parsed["narrative"]["value"] is None
     assert parsed["route"] == []
+
+
+def test_player_questions_are_off_by_default() -> None:
+    """MI-B7 (user, 2026-12-08): questions stay off until a consumer reads
+    the answers -- pins both the switch and `interpret`'s default to it."""
+    import inspect
+
+    from player_intent import main as mi_main
+
+    assert mi_main.ASK_PLAYER_QUESTIONS is False
+    default = inspect.signature(mi_main.interpret).parameters["ask_questions"].default
+    assert default is mi_main.ASK_PLAYER_QUESTIONS

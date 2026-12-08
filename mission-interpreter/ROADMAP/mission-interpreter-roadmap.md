@@ -67,6 +67,7 @@ sibling follows.
 - [[MI-B6]] — **done 2026-12-08 (9f61b9b8)** — filed 2026-12-08, mi-brief-prose security deep analysis: same zip-bomb gap as
   `[[MI-B5]]` plus the same narrow-exception-catch gap as `[[MI-B2]]`, both at the new
   `GET /brief/<key>/images/<n>.png` site, repeatable via GET with no new upload needed
+- [[MI-B7]] — filed 2026-12-08: player questions switched off (`ASK_PLAYER_QUESTIONS`) until something consumes the answers; re-enable with the consumer
 
 `MI-6` was the last planned Mission Interpreter stage per the parent plan's own stage list. The
 two sections below are orientation narrative rather than entries, and are kept here verbatim: the
