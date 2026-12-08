@@ -71,3 +71,10 @@ For the climb-by-speed function: best near 140 km/h (about 12 m/s), 7.3 m/s at 2
 
 Then: turned back south at 250 km/h, too far from land; the user: *"quite a distance from land. I'll restart
 mission to get to initial point."* Handed back; rows 4 to 6 on the restarted mission.
+
+**The user on the 100 km/h break-offs (2026-12-08, during card 9d), verbatim,** quoting the main loop's
+*"The rotor protection took collective away hard, down to about a third."*:
+
+*"The mistake is `The rotor protection took collective away hard, down to about a third.` -> that is too
+aggressive collective lowering. I'd lower it by about 20% then recheck if RPM recovers. If not, another 20% down
+and recheck."*
