@@ -1,8 +1,9 @@
 # RC-2 — Chart tools, stage 1: freehand marker drawing on the 32m chart
 
-- [ ] **RC-2 — A transparent drawing layer over the chart: freehand drawing with a red, blue or
+- [~] **RC-2 — A transparent drawing layer over the chart: freehand drawing with a red, blue or
   black marker the user picks, and a button that clears the drawing. 32m tier only.**
-  #status/open
+  #status/in-progress
+  **In progress on `feature/rc2-chart-drawing`** (2026-12-08); plan: `plans/rc2-chart-drawing/plan.md`.
   Filed 2026-12-08 by user direction. Stage 1 of two; measuring is [[RC-3]]. Supporting the 64m
   tier is [[RC-B2]], and the hand-held instrument feel is [[RC-B3]].
 
@@ -46,14 +47,13 @@
     disabled.
   - Function first; the drawn look and the controls get their polish under [[RC-B3]].
 
-  ## Open questions for plan time
+  ## Decisions — user, 2026-12-08 (answers to the questions that were open here)
 
-  1. **Drawing versus panning.** On a tablet a one-finger drag already pans the chart. One
-     possibility is a draw mode, entered by picking a marker. Another is a pen-only input.
-  2. **Line width.** A real marker has a fixed physical width, so it would look thicker when
-     zoomed in. A line that keeps the same width on screen would always look thin. Which feels
-     right?
-  3. **Does the drawing survive a page reload or a terrain switch?** It could be kept per terrain
-     in the browser's own storage, or in nothing at all. It is never kept on the server: the
-     service is LAN-only and holds no state today.
-  4. **Is an eraser or undo needed**, or is "clear all" enough for the first cut?
+  1. **Drawing versus panning:** picking a marker enters draw mode, and a hand button leaves it.
+     *"Press and hold space to pan, this is typical solution. On touch screen two fingers
+     pan/zoom."*
+  2. **Line width:** *"fixed witdth marker, width TBD"*. The width is fixed on the chart, like a
+     real marker. The value is chosen by eye.
+  3. **Keeping drawings:** *"session store only for now. To be coupled with Mission Interpreter
+     mission briefings later and saved there."*
+  4. **Undo:** undo the last stroke, plus clear-all; no eraser (*"argeed"*).
