@@ -306,6 +306,20 @@ which the ball would be centred, at no more than 0.5 °/s, and only while the ba
 learnt in a climb, a descent or a turn (D10-7's gate, unchanged). Tests (ap) and (aq) pass on the scratch
 candidate; new tests (bo); card 9 gains read-outs, no new flying. No new decision for the user.
 
+**Amendment 13, 2026-12-08** (architect pass at `a97bf591`; design only). Card 10 is flown and amendment 12a
+accepted (*"1 - stop here, let's say it's done. / 2 - note and go to stage 6"*). This is **Stage 6, 250 to
+280 km/h**. What the pass found, and where:
+
+| Finding or change | Where | What decides it |
+|---|---|---|
+| **The 280 km/h bound is already built, in one place, for every source of a speed goal**, a take at 290 km/h and the ground's speed lift included. The blade-stall line is built and does nothing inside the bound, as designed. Values above 250 km/h exist as the tables and functions carried on | new 1.23 (1) | read in `flight_law_one.lua` at `a97bf591`; bench: a take at 290 km/h is at 281 km/h after 5.7 s, the nose 4.6° up at most |
+| **The one law has never flown above 251 km/h.** All of Stage 6 is unflown | 1.23 (1) | cards 1 to 10 |
+| **A small build** (D13-1, D13-2): the take stores the bounded goal (today the state keeps 290 km/h while he flies 280 km/h), one function holds the bound, the trace prints the speed goal flown. And the tests the bound never had | 1.23 (3), (4) | no test sets a goal or takes above 280 km/h |
+| **A raise at 270 km/h is not Stage 0's raise at 275 km/h**: the stick goes in with the collective (flight 2's prevention), the nose is answered in under 0.2 s, the pace is bounded, nobody holds a control still. Bench: the nose moves 1.3°, control left 0.78 at its lowest | 1.23 (2) | flight 1: 47 °/s with the stick held; flight 2: within 0.9° with 0.33 of stick per 1.0 |
+| **On the bench the lowering runs the stick shorter than the raise**, more with speed: control left 0.66 at 250 km/h, 0.57 at 270 km/h, 0.53 at 280 km/h | 1.23 (2), (6) | bench; never read in flight |
+| Not built: the blade-stall line reading the speed ahead (nothing inside the bound reaches 295 km/h) | 1.23 (3); 1.15 (5) row 2 | bench: 280.9 km/h the highest |
+| New tests (ce) to (cj); `bench/stage6_toy.lua`; card 11; new **U103** (does he say the speed on a take above 280 km/h) | 1.23 (4), (5); Decisions | |
+
 ---
 
 ## Part 1: for the pilot
@@ -377,6 +391,15 @@ manoeuvre to the next: where the controls rest is simply where they are when not
   7 % of the time".)*
 
 ### What you must do
+
+**Amendment 13, 2026-12-08 (Stage 6), in place of the items below:**
+
+1. Answer **U103**.
+2. Then a small build (1.23 (3)), its review and the plan check, and **card 11** (1.23 (5)), branch
+   `feature/bl-b154-one-law`: `git checkout feature/bl-b154-one-law` in the root. Flown at 700 m over the sea.
+   On row 3 (the raise at 270 km/h) keep a hand near the collective: if the nose passes 15° up and is still
+   rising, take the controls and lower the collective first.
+3. Row 6 is yours to set up: fly level at 285 to 295 km/h for 3 s, then hand over.
 
 **Amendment 12a, 2026-12-08, in place of the items below:**
 
@@ -3087,7 +3110,7 @@ pass.
 | # | Place | Now or later | How, or why not now |
 |---|---|---|---|
 | 1 | Pace is set from control left measured now | later | no fault flown: control left was never under 0.84 on card 1. It comes with the first card that runs the stick short (Stage 3) |
-| 2 | The blade-stall line reads the present IAS | later | the line is at 335 km/h and the cap at 280 km/h; nothing reaches it. With Stage 5 (250 to 280 km/h): read the speed plan's value a few seconds ahead |
+| 2 | The blade-stall line reads the present IAS | later | the line is at 335 km/h and the cap at 280 km/h; nothing reaches it. With Stage 5 (250 to 280 km/h): read the speed plan's value a few seconds ahead. *1.23 (3), 2026-12-08: looked at with that stage (now Stage 6) and not built; it stays "later" until a card shows 295 km/h with the one law flying* |
 | 3 | Pedals in a turn move only on the ball | **now** | D5-1 |
 | 4 | The expected stick counts the collective from the cockpit reading, through a lag | later, with D5-6's bench | the nod of (3) may have a part of this in it; the bench that reproduces the nod shows whether it does. If so: count from the collective just written |
 | 5 | The floor's need is the present sink at the present height | later | Stage 4 (ground ahead) is this, already staged. **Amendment 9: converted, 1.19 D9-5 (the need from the floor line ahead)** |
@@ -5627,6 +5650,224 @@ never meets the performance end until it has its own yaw bound (D12-1's cell for
 that D9-6 still lacks (1.20 (4)) now has its low end fixed at 135 km/h, so it is needed only from 135 to
 280 km/h, where card 9c measured three points.
 
+**1.23 Stage 6 (2026-12-08): 250 to 280 km/h (amendment 13)**
+
+Architect pass on `feature/bl-b154-one-law` at `a97bf591`. Design and plan only; no law code is changed by this
+pass. Every number is **measured** (a flight record or `stage0-analysis.md`), **read** (in the code at
+`a97bf591`), **bench** (`bench/stage6_toy.lua`, the toy plant, sanity only, run in this pass on both growth
+settings of test (o4)), **reckoned**, **existing** or **first cut**.
+
+**(1) What is built, what is missing, what is unflown**
+
+*Built (read).*
+
+| Part of Stage 6 | Where | How it stands |
+|---|---|---|
+| The 280 km/h bound on the speed goal, from every source | `flight_law_one.lua` `step_references`, its first line: the stored goal is taken inside `min_take_ias_kmh` to `limits.max_ias_kmh` on every step, before anything reads it | One place, so no source goes round it: a spoken speed, "speed max", a take, the unpark seed, the break's speed goal, a goal written by the debug API. Body-layer bounds a spoken speed to 280 km/h as well (`clamp_speed`, `MAX_IAS_KMH`), and sends the limit on the wire |
+| The ground's speed lift (D12-10) inside the bound | the same function | It raises a goal toward `best_climb_kmh` and no further, and that value's own range ends at 280 km/h. D9-6 only lowers. So neither can pass the bound. Test (cc) sweeps the command to 280 km/h |
+| A take at 290 km/h | `init_at_take` seeds the speed plan at the speed flown and stores it as the goal; the next step's bound makes the goal flown 280 km/h | The excess goes through the speed plan's S-curve at the routine 0.8 m/s² (OL15: *"excess returns slowly and smoothly"*). **Bench:** from 290 km/h, 281 km/h after 5.7 s, nose 4.6° up at most, asked at 2.6 °/s at most, collective within 0.04 of where it was taken, height within 0.1 m, lowest speed 279.6 km/h; from 300 km/h, 9.1 s |
+| The blade-stall line (V44, amendment 2a) | `M.line_stall`: `clamp(0.02 × (315 − IAS), −0.4, +0.4)` /s, one of the three lines of the collective's bound | Full pace at 295 km/h and below, no raise at 315 km/h, the full 0.4 /s down from 335 km/h. Tested as a function (swept for no step). Inside the cap it does nothing by design |
+| Values above 250 km/h | `flight_profile.lua` | **Measured at 273 to 276 km/h:** the stick's effect (`k_v` 0.89), the stick with a raise (`rho_s` 0.37), the level angle of attack (−6.9°). Each is held at its 275 km/h value above. **Carried on, not measured above 250 km/h:** the pedal with a raise (0.45 per 1.0, held), the sideslip at rest (the fitted function: −0.77° at 270 km/h, −1.0° at 280 km/h), the ball per degree (V²), the lift lost to the vertical speed (the fitted line: 0.79 at 270 km/h, 0.83 at 280 km/h, bounded at 1.0), the turn's pedal (a straight line to 300 km/h) |
+| The bench at speed | tests (o4) P2, (o5), (o6): a 300 m climb from level at 275 km/h on the toy with the measured pitch-up | Pass at `a97bf591` (13 cases run in this pass) |
+
+*Missing (read).*
+
+1. **No test holds the bound.** Nothing in `test_flight_law_one_lua.py` sets a goal above 280 km/h or takes
+   above it. (cc) stops at 280 km/h. The bound works on the bench (below) and is one deleted line from gone.
+2. **The stored goal is not the goal flown after a take above 280 km/h.** The state keeps 290 km/h;
+   the goal flown is 280 km/h. `in_band_speed` and the status line read the stored one. At 290 km/h the 10 %
+   band hides it (**bench:** `in_band_speed` true); from 312 km/h up he would never read "in band". The
+   unpark seed is already bounded where it is built; the take is not.
+3. **The trace does not print the speed goal flown.** Card 10 read it off the speed plan. For this card
+   (a take at 290 km/h, the ground's lift at speed) the reader needs the value itself.
+4. **He says nothing when he slows a take to 280 km/h.** On an unpark he says the carried speed he will fly
+   when it differs (*"Speed two eight zero."*, U2 of `plans/flight-desired-state/plan.md`). On a take there is
+   no line. **U103.**
+5. **Today's law does not bound a take** (read: `law_init_at_take` stores the speed flown; only the unpark
+   seed is bounded). It is deleted in Stage 8 and is **not changed here**; the card is flown with the one law.
+
+*Unflown.* **The one law has never flown above 251 km/h** (cards 1 to 10; the highest hold is card 5's
+251 km/h). Everything in Stage 0 at 258 to 276 km/h was hand-held controls or today's law. So unflown, all of
+it: a hold at 260, 270 and 280 km/h; a raise and a lowering there; a turn there; the bound met by a command and
+by a take; every "carried on" value of the table above; the level collective, the climb left and the rotor RPM
+with the collective at its top at 270 km/h (at 250 km/h: 7.3 m/s, 89.5 %, card 9c).
+
+**(2) The raise at 270 km/h: what Stage 0 found, and what the one law does differently**
+
+**Measured, flight 1 (today's law's aircraft, the stick held by the tool):** a raise from 0.62 to 0.92 in under
+1 s at 275 km/h, level. Nose rate 2.5 °/s at 0.7 s, 5 °/s at 1.25 s, 10 °/s at 2.5 s, then doubling every
+0.72 s, 47 °/s and the nose at +67° as the hold ended; past about 20° of angle of attack the whole forward
+stick did not stop it; 210 m lost. **Measured, flight 2:** the same raise with 0.33 of forward stick per 1.0
+going in with it: the nose within 0.9° for 3.8 s at 273 km/h, the collective ending at 0.88.
+
+| | Stage 0, flight 1 | The one law |
+|---|---|---|
+| The stick during the raise | held still | forward 0.37 per 1.0 of raise, 0.25 s behind the collective (`rho_s`, `tau_c`), sized by the angle of attack (1.7a): flight 2's prevention, built in |
+| What answers the nose | nothing for 3 s | the pitch row reads the nose's acceleration and answers in 0.11 to 0.19 s (**measured** delay). The first 2 s of the divergence are slow (10 °/s only at 2.5 s), so it is met while 0.04 of stick per degree still holds it |
+| The raise's pace | 0.3 in under 1 s | at most 0.4 /s (0.75 s for the same 0.3), and slower as control left falls under 0.6 |
+| The backstop | none | the control-left line: no raise at 0.4 left, the collective comes down below it (1.8). Behind it the hand-back at a nose beyond ±30° (U71), which at this speed is late and is not the guard |
+| Who moved the collective | a written movement on top of the law | the law itself, for a commanded height. No held or written control movement is flown on this card |
+
+**Bench**, a commanded 100 m climb from level at 270 km/h: the collective goes 0.60 to its top at 0.40 /s and
+stays there (4.3 m/s on the toy), the nose moves 1.3° at most at 1.1 °/s, control left 0.78 at its lowest
+(harsher setting), speed 269.9 to 270.8 km/h. The same from 260 and 280 km/h: 0.82. **What the bench cannot
+say** is whether the real nose at 270 km/h with the collective at its top is the toy's; (o4)'s unstable term is
+flight 1's, and the regime flown clean so far is 250 km/h with the collective at its top for 98 s (card 9c).
+270 km/h is 20 km/h past it. Any climb at 250 km/h and above reaches the collective's top (**measured** at
+250 km/h; **bench** at 270 km/h even for 20 m), so the raise cannot be made small by asking for less height;
+the card steps the speed instead (250, 260, then 270 km/h).
+
+**The lowering is the row to watch, more than the raise (bench).** A commanded 100 m descent runs the stick
+shorter than the climb at every speed, and more with speed: control left 0.78 at 200 km/h, 0.66 at 250 km/h,
+0.62 at 260 km/h, 0.57 at 270 km/h, 0.53 at 280 km/h (the nose moves 6.7° at 270 km/h). Under 0.6 the
+control-left line already slows the collective. The descent at 250 km/h met its go on cards 3 and 4; nobody
+read control left there. Card 11 prints it at every speed and its go is the cards' standing 0.4.
+
+**(3) What is built (D13-1 to D13-3)**
+
+*What already governs this (step 3a).* `limits.max_ias_kmh` 280 km/h (body-layer's `MAX_IAS_KMH`, on the wire,
+bounds-checked 0 to 500 km/h where it is applied), `one_law.min_take_ias_kmh` 100 km/h,
+`one_law.speed_accel_cap_mps2` 0.8 m/s² (U80), `limits.speed_band_frac` 0.10, `limits.retreating_blade_stall_ias_kmh`
+335 km/h, `retreating_blade_stall_margin_kmh` 20 km/h, `one_law.k_stall` 0.02 /s per km/h, `c_pace` 0.4 /s,
+`beta_rest_v_hi_kmh` 320 km/h, `SPEED_STEP_KMH` 20 km/h. **No new constant is needed in the law.** D13-3 adds
+one in body-layer, and no existing constant governs it.
+
+*D13-1. One function bounds the speed goal, and the take stores what it gives.* A pure function
+`M.speed_goal_bounded(stored_mps, cfg, limits)`: the stored goal inside `min_take_ias_kmh` to
+`limits.max_ias_kmh`. Three readers and no other copy of the bound:
+
+- `step_references` (as today, every step: this is what makes the bound hold for a goal applied later and
+  for a limit changed in flight);
+- `init_at_take`: the goal stored is the bounded one. The speed plan still starts at the speed flown, so
+  nothing jumps and the excess leaves through the S-curve as it does now;
+- `in_band_speed`: measured against the bounded goal. It stays the commanded goal, not the goal flown for
+  ground (a speed slowed for a ridge is not "in band").
+
+**Missing or non-finite:** a non-finite stored goal or limit gives no goal; `step_references` then flies the
+speed plan's present value (no change asked) and `in_band_speed` keeps its last value. Neither is replaced by a
+number that reads as a speed. A limit under `min_take_ias_kmh` cannot arrive (body-layer's range starts at
+100 km/h); if it did, the limit wins. **Sane values:** the goal flown is never above the limit on any step,
+whatever wrote the stored one.
+
+*D13-2. The trace prints the speed goal flown:* `ol_goal_spd`, m/s, beside `ol_ref_spd`; nil before the
+first step. The replay tool passes it through.
+
+*D13-3 (only if U103 is answered yes). He says the speed he will hold when he takes above the bound.* In
+body-layer, `decide_carried_value_speech` (the existing U2 line, same wording, not urgent, once): on the edge
+into mode 1 by a take, with no speed commanded and the measured speed more than `TAKE_OVER_CAP_SAID_KMH` above
+`MAX_IAS_KMH`, he says *"Speed two eight zero."* `TAKE_OVER_CAP_SAID_KMH` **5 km/h** (**first cut**, declared
+through `tuning.py`, range 0 to 20 km/h: under it the difference is inside a hold's own wander and the line
+would be noise). A missing or non-finite measured speed: no line. Nothing in the law reads it.
+
+*Looked at and not built.*
+
+- **The blade-stall line reading the speed ahead** (1.15 (5), row 2: "with the 250 to 280 km/h stage"). Inside
+  the cap the line is at its full pace: it starts to slow a raise at 295 km/h, 15 km/h past the goal, and the
+  bench's largest speed is 280.9 km/h. At a take above 280 km/h the speed plan runs down, so a value read
+  ahead only frees the line sooner. It changes nothing that flies. It stays "later"; what takes it up is a
+  card showing 295 km/h with the one law flying (card 11 prints the highest speed and the line's lowest value).
+- **A slower collective for the first raise** (`c_pace` on the in-flight list). The same number paces the
+  protective lowering, and the collective reaches its top either way.
+- **A highest speed for a take.** A take at 320 km/h meets the blade-stall line lowering the collective while
+  the plan slows him. Not a card case; it is in the risks.
+- **Today's law's unbounded take** (5 above).
+
+**(4) Tests**
+
+- **(ce)** the bound from every source, one step each and then 60 s on the toy: a stored goal of 290 and
+  320 km/h; a take at 290 km/h; the unpark seed at 320 km/h; the break's speed goal with the limit set under it;
+  `speed_lift` on with a command of 100 km/h and `best_climb_kmh` at 280 km/h on ground that asks: the goal
+  flown is at or under 280 km/h on every step. With the limit lowered from 280 to 260 km/h in a hold at
+  280 km/h, the goal flown is 260 km/h on the next step and the speed plan gets there at 0.8 m/s², with no step
+  in the plan or in a control. **Counterfactual:** with the bound's line removed from `step_references` the
+  290 km/h case flies 290 km/h.
+- **(cf)** a take at 290 and at 300 km/h, level, both growth settings, and at 290 km/h with the collective at
+  0.90: the first written command is the captured one; the goal stored and flown is 280 km/h from the take;
+  281 km/h within 8 s and 11 s; never under 277 km/h; the nose asked at no more than 6 °/s; the collective at
+  no more than 0.4 /s; height within 5 m; `in_band_speed` true at the end; no hand-back. And a take at
+  320 km/h, the take only, no flying: the goal stored is 280 km/h (320 km/h today).
+- **(cg)** 260, 270 and 280 km/h on the toy, both growth settings: a hold of 60 s (nose within 0.2°); 100 m up
+  and 100 m down; a 90° turn at 270 km/h. Control left above 0.4 throughout (**bench:** 0.53 the lowest, the
+  descent at 280 km/h); the nose inside ±20°; the collective at no more than 0.4 /s; the speed within 2 km/h
+  of its goal; no hand-back. The lowest control left of each case is printed, not pinned.
+- **(ch)** the blade-stall line is silent inside the cap: in every case of (cf) and (cg) at or under 295 km/h
+  it reads +0.4 /s and is never the smallest line; at 300 km/h it reads 0.3 /s.
+- **(ci)** non-finite: a NaN and an infinite stored goal, and a NaN limit, one step each: the goal flown is the
+  speed plan's present value, every output finite, `in_band_speed` unchanged.
+- **(cj)** (with D13-3) the line is said once on a take at 290 km/h, not at 283 km/h, not on a take with a speed
+  commanded after it, not on an unpark (which keeps its own line), not with the measured speed missing.
+- The digest: with D13-1 and D13-2 in, every existing bench case reads as before (no case stores a goal above
+  280 km/h); a case that moves comes back with its numbers.
+
+Build order: D13-1 with (ce), (cf), (ci); (cg), (ch); D13-2 and the replay tool; D13-3 with (cj) if U103 says
+so. The Reviewer runs on it; plan-aligner checks 1.23 against OL15 and as a whole with amendment 12a (two
+bounds and a lift on one speed goal). Performance, security, DoD and the merge stay once for the whole one-law
+change (user, 2026-12-04).
+
+**(5) Card 11, and its go**
+
+Branch `feature/bl-b154-one-law`. The mission of cards 1 to 7: air start over the sea, calm, SAU off. **Flown
+at 700 m above the sea**, not 500 m (flight 1's raise at 275 km/h lost 210 m; flight 2 flew there; *"consider
+730 AGL ok"*). Flown by the main loop through the debug API, the user in the cockpit. Rows in this order; each
+row's printed readings are read before the next row starts.
+
+| Row | Flown | Go |
+|---|---|---|
+| 0 The known case | 250 km/h, level 30 s; "altitude 800", then "altitude 700" | as cards 3 and 4. It is here for its four readings (below), the numbers rows 1 and 3 are held against |
+| 1 260 km/h: a hold, then the raise | "speed 260", hold 30 s; "altitude 800", then "altitude 700" | the hold as row 2's. The raise: the nose never more than 2° from the nose asked; nose rate flown under 4 °/s; control left above 0.6 on the way up and above 0.4 on the way down. **Rows 2 and 3 are flown only if row 1 meets this** |
+| 2 **Hold 270** | "speed 270", **hold 60 s** | speed within 3 km/h, height within 10 m, heading within 2°, any wobble dies out, controls nearly still. Printed: the level collective, the rotor RPM, the angle of attack against the table (−6.4° at 270 km/h), the sideslip at rest against the function (−0.8°) and the trim learnt, the ball |
+| 3 **The raise at 270** (hand near the collective) | at 270 km/h: "altitude 800", hold 20 s, then "altitude 700" | **the nose never more than 2° from the nose asked** (by hand in flight 2: 0.9°); nose rate flown under 6 °/s; **control left above 0.4**; no hand-back; the speed not under 245 km/h and back at 270 km/h within 30 s of levelling; height reached and held within 10 %. Printed: the collective's highest value and the seconds at its top, the climb reached, the rotor's lowest (at its top the rotor line setting the collective is expected, as at 250 km/h) |
+| 4 A turn at 270 | 90° left, hold 45 s; 90° right, hold 45 s | as 1.15 (6): after the roll-out the nose at most 2° past the goal and inside 1° from 10 s after it; the bank no more than 3° past; height within 10 % |
+| 5 The bound | "speed max" from 270 km/h, hold 30 s; then "altitude 600" at 280 km/h, hold | the speed goal flown 280 km/h (`ol_goal_spd` 77.8 m/s), never above; **the speed never above 290 km/h**, the descent included; `ol_line_stall` +0.4 throughout. Printed: the highest speed, control left's lowest in the descent |
+| 6 **A take at 290** (the user flies) | the user takes the controls, flies level at 285 to 295 km/h (vertical speed within 2 m/s for 3 s, collective steady), then hands over | nothing jumps at the take; the speed goal flown is 280 km/h from the first step; 280 km/h within 15 s, slowing at no more than 0.8 m/s², not under 275 km/h after; the nose asked at no more than 6 °/s; height within 10 %; with U103 yes, *"Speed two eight zero."* once |
+
+The four readings, printed for every row: the nose's largest distance from the nose asked, the highest nose
+rate flown, control left's lowest, the collective's highest.
+
+**The guard.**
+
+- **Order is the guard.** 250, then 260, then 270 km/h, and no row is started on a row that missed its go.
+  The raise at 270 km/h comes after six other changes on the card, each read first.
+- **No held or written control movement** anywhere on this card (the skill's standing hazard: no stick-held
+  raise at 250 km/h or more). Every change is a spoken goal with the law on all four controls.
+- **The main loop's watch on rows 1, 3 and 5,** read from the trace while the row flies: the nose more than
+  5° above the nose asked, or a nose rate over 6 °/s for 0.5 s, or control left under 0.5 on a raise. On any
+  of them it commands the present height (the raise ends through the law, at the law's pace), the row is over
+  and the card stops there. **Reckoned** from flight 1's growth: 6 °/s is passed at about 1.5 s; 20 °/s comes
+  about 1.7 s after that.
+- **The user's hand.** If the nose passes 15° up and is still rising: take the controls and lower the
+  collective first, then the stick (flight 1: past about 20° of angle of attack the forward stick alone did
+  not stop it).
+- A row fails outright as on card 9 (a collective movement faster than 0.4 /s; control left under 0.4; a nose
+  rate asked beyond 6 °/s).
+
+**What the card can change in flight:** nothing new on the list. If row 1 shows the nose hunting at 270 km/h,
+`k_rate_pitch` and `w_pitch` are on it; if the ball sits out at rest, the trim learns it (D10-8) and the
+reading says how far the function is off.
+
+**(6) Risks, and the second-order effect**
+
+- **The toy is not the aircraft at 270 km/h.** The pass of (o4) and of this bench rests on flight 1's growth
+  and flight 2's prevention, one flight each. Card 11's order and watch are there because of it.
+- **The lowering runs the stick shorter than the raise** (bench: 0.57 at 270 km/h, 0.53 at 280 km/h). If row 1
+  or 3 reads control left under 0.5 on the way down, the descent at speed needs its own look before Stage 5's
+  breaks: the collective's pace down, or the routine descent's 8 m/s at speed, as a function of speed.
+- **The values carried on above 250 km/h** (pedal with a raise, sideslip at rest, lift lost to the vertical
+  speed) are read on rows 1 to 3 for the first time. A function that is off shows as a steady reading, not an
+  upset: the trim, the ball loop and the lift row's correction take up the rest.
+- **The climb left at 270 km/h is small** (bench 4.3 m/s; at 250 km/h 7.3 m/s flown). A 100 m climb holds the
+  collective at its top for about 20 s. That is the regime of 1.13 at 1 g; a turn started in it adds load, and
+  the card does not fly one.
+- **A take far above the bound** (315 km/h and up) meets the blade-stall line lowering the collective while
+  the plan raises the nose to slow. Not flown, not benched.
+- **The watch's three numbers are first cuts.** Too tight and a clean raise ends early (the row is flown
+  again); too loose and the user's hand is the guard.
+
+**Second-order effect.** Stage 5 (breaks, after Stage 7) enters 1.3 g with the collective near its top from
+200 km/h up; card 11's rows 1 and 3 are its first readings of the nose with the collective at its top above
+250 km/h, and row 4 its first turn there. Stage 8's removal of today's law also removes the one take that is
+not bounded. Stage 6a (the SAU, U78) reads the holds of rows 1 and 2: a swing at rest at 270 km/h is its trigger.
+
 ### 2. What is not a rule any more
 
 By the inventory's section 5 groups (114 rules; the break's own rules already left with the simple break).
@@ -5706,7 +5947,7 @@ says so** (section 6).
 | Engines spooling (V45) | **amendment 2a: withdrawn as a separate line in the new law** (U70: *"no special rule, let the rotor RPM law handle"*). Engine RPM enters the rotor RPM line as the engine factor (row above, 1.12). Today's law keeps its rule. *Superseded 2026-12-04 (amendment 2a), what follows:* **amendment 2:** unchanged, and no longer able to bind: its lowest value, 0.2 /s, is the collective's normal pace (U70). collective ceiling may rise at most 0.2 /s at 74 % to free at 93 % (**existing**) | Same |
 | Blade stall (V44) | **amendment 2a:** the same line bounded to −0.4 to +0.4 /s with `k_stall` 0.02 /s per km/h: the same three points, full pace at 295 km/h and below, no rise at 315 km/h, the full 0.4 /s down from 335 km/h, the limit speed. *Superseded 2026-12-04 (amendment 2a): amendment 2's −0.2 to +0.2 /s and 0.01 /s per km/h, which follow.* **amendment 2:** the same line bounded to −0.2 to +0.2 /s with `k_stall` 0.01 /s per km/h: normal pace at 295 km/h and below (as before), no rise at 315 km/h, coming down in proportion above, at the full 0.2 /s from 335 km/h, the limit speed. *Superseded 2026-12-04 (amendment 2), the bounds and slope that follow:* **amendment 1a:** collective ceiling rate `clamp( k_stall * (V_stall_line − IAS), −0.3, +0.8 )` per second, `V_stall_line` 315 km/h (**existing**: 335 less the 20 km/h margin), `k_stall` 0.04 /s per km/h (**first cut, not replayable**: no sortie has passed 257 km/h): free at 295 and below, no rise at 315, coming down in proportion above it. *Superseded 2026-12-04: "no rise of the ceiling within 20 km/h of the limit speed"* | Same. It lies above the 280 cap, so it acts only in an excursion |
 | Nose and bank limits (P16, H17) | **amendment 2:** nose −20° to +20°; wanted nose rate at most 6 °/s (U68, accepted 2026-12-04) changing by at most 8 °/s²; wanted bank rate at most 20 °/s changing by at most 25 °/s² (1.6, 1.11). bounds on `theta*`, `phi*`; rate bounds of U64 | The targets stop moving before the limit; `K_att` approaches it without overshoot by construction |
-| 280 | bound on the speed goal | A goal changes; the S-curve does the rest |
+| 280 | bound on the speed goal | A goal changes; the S-curve does the rest. **Amendment 13 (1.23):** built in `step_references` for every source; the take stores the bounded goal (D13-1) |
 | Control left | **amendment 2a:** bounded to −0.4 to +0.4 /s, `k_left` 2.0 /s (1.8, 1.12). *Superseded 2026-12-04 (amendment 2a): amendment 2's −0.2 to +0.2 /s and 1.0 /s.* **amendment 2:** bounded to −0.2 to +0.2 /s, `k_left` 1.0 /s (1.8). collective ceiling rate, pace and row weights, all continuous in the one quantity (1.8, amendment 1) | A ceiling that moves in proportion; no threshold to cross |
 
 **The collective ceiling is one thing (amendment 1a, 2026-12-04).** Each step the ceiling's rate is the smallest of
@@ -6198,7 +6439,7 @@ names `main` and the flag file. Cards 1 to 3 are flown above 300 m over flat gro
 | **3 Together** | Sharing and pace exercised | Vignette B (three commands 2 s apart); a reversal mid-climb; held 250 with "altitude 500" (speed may sag 25 km/h and returns); turn, climb and acceleration at full collective (amendment 2: reached gradually; the rotor RPM stays at or above 88 % and the raise eases before it gets there). **Amendment 3:** test (o4) is run again before this card with the values cards 1 and 2 tuned; the turn with a climb at full collective reads the highest collective, the pitch rate and control left. In a full-power climb at 200 to 250 km/h the rotor rests at 89.2 to 89.5 % (measured), so the rotor line setting the top of the collective there is expected, not a fault |
 | **4 Ground** | Ground ahead and radar altitude following as inputs. Amendment 2a: before the card, the recorded terrain profiles are replayed with the 0.4 /s pace and with the engine factor at 78.5 % engine RPM | Today's terrain rows: floor, look-ahead, the 10 % rule, early climb, "altitude 50", late ridge; then vignette A. Amendment 2a adds one row: a descent of 10 s or more with the collective low, toward rising ground, so that the climb the ground needs begins with the engines spooled down. **Amendment 9 (1.19):** the build is D9-1 to D9-7. *Superseded 2026-12-06 (amendment 9): "the recorded terrain profiles are replayed"*: no recorded profile with relief exists (1.19 (1)); toy profiles, the world model's ground on the card's legs and the card's own first leg take its place (1.19 (5)). The card is card 8, 1.19 (6): these rows laid on real ground off Polis, plus a height change near the floor |
 | **5 Breaks** | The break pace and 40° | Breaks at 150, 200, 250, left and right, in a row; a low break at 250. **Amendment 3:** this is the card that enters the regime of 1.13 on purpose (1.3 g with the collective near the top from 200 km/h up). It is flown in that order, slowest first, the ordinary breaks above 500 m AGL (first cut: flight 1's upsets lost 80 to 210 m) and the low break last, and each break reads: the highest collective, the pitch rate, control left, the bank's overshoot. A break in which control left goes under 0.4 ends the card |
-| **6 250 to 280** | The 280 bound everywhere | Hold 270; a take at 290; a raise at 270. **Amendment 3:** the raise at 270 km/h is the flown case of flight 2 (0.37 of forward stick per 1.0 going in with it); it reads the nose's largest movement, which with the stick held by hand at 0.33 per 1.0 was 0.9° in 3.8 s |
+| **6 250 to 280** | The 280 bound everywhere | Hold 270; a take at 290; a raise at 270. **Amendment 3:** the raise at 270 km/h is the flown case of flight 2 (0.37 of forward stick per 1.0 going in with it); it reads the nose's largest movement, which with the stick held by hand at 0.33 per 1.0 was 0.9° in 3.8 s. **Amendment 13 (1.23):** the bound is built; the build is D13-1 and D13-2 (and D13-3 with U103) and tests (ce) to (cj); the card is card 11, 1.23 (5): 250, 260, then 270 km/h, the raise at 270 km/h after six other changes, a take at 290 km/h last |
 | **6a SAU as stabiliser** (amendment 4; later, not built now) | Built only if a card still shows a swing at rest after 1.14's changes. Starts from the user's rule: a channel is on only while the law holds a reached, settled attitude; while it changes attitude on purpose the trimmer is held or the channel is off; H for a held heading only; a channel holds what it had at switch-on | Its own explore with the user and an investigator pass on the SAU first (1.14 (5), six open questions). No card is defined yet |
 | **7 Slow flight and hover** | The `λ` content, yaw row, pedal authority, vortex ring; `min_take_ias_kmh` removed | Needs its own reference flight below 50 km/h first. Today's hover rows. Then `[[BL-B144]]` on top |
 | **8 Removal** | Default flips, today's law and its tests deleted, the flag retired, the rule count redone | OL21 table re-flown row by row |
@@ -6295,6 +6536,12 @@ any stage. The Reviewer runs on it; plan-aligner checks 12a against the user's w
 whole with amendments 9 and 10 (two bounds on one speed goal, and the climb's two ends). Card 10 is 1.22 (12).
 The in-flight list gains `speed_lift`, `climb_by_speed`, `best_climb_kmh` and `lift_span_mps`.
 
+**Amendment 13, 2026-12-08: Stage 6 is a small build and card 11.** Card 10 closed amendment 12a. The build is
+1.23 (3): D13-1 with (ce), (cf), (ci); (cg), (ch); D13-2; D13-3 with (cj) only if U103 says so. The Reviewer
+runs on it; plan-aligner checks 1.23 against OL15 and as a whole with amendment 12a. Card 11 is 1.23 (5), with
+its guard. Stage 7 (slow flight and hover) follows, then Stage 5. Nothing is added to the in-flight list.
+Performance, security, DoD and the merge stay once for the whole one-law change (user, 2026-12-04).
+
 **Measured first, and what blocks on it**
 
 | Measurement | Blocks |
@@ -6318,6 +6565,14 @@ card has it); the slow-flight effect and the pedal's effect (Stage 7). Vibration
 not looked at separately; the step fits' remainders (R² 0.94 to 0.99 for the stick) leave little room for it.
 
 ### Affected Modules / Files
+
+**Amendment 13 (1.23):** `flight_law_one.lua` (new pure function `M.speed_goal_bounded`, read by
+`step_references`, `init_at_take` and the `in_band_speed` line; trace field `ol_goal_spd`),
+`tests/test_flight_law_one_lua.py` (tests (ce) to (ci)), `tools/replay_one_law.py` (the new field),
+`plans/flight-law-one-law/bench/stage6_toy.lua` (kept). With U103 yes: body-layer
+`src/belief/flight_authority.py` (`decide_carried_value_speech`, `TAKE_OVER_CAP_SAID_KMH` through `tuning.py`),
+`config/defaults.toml` (generated), its test (cj). **Not touched:** `flight_profile.lua` (no new value),
+`debug_api.lua`, today's law and its unbounded take, the wire.
 
 **Amendment 12a (1.22 (8) to (13)):** `flight_law_one.lua` (new pure functions `M.speed_lift` and
 `M.climb_open`; `step_references`: D9-6 reads `best_climb_kmh`, the floor of D12-10 after it, `open` on D10-1's
@@ -6685,6 +6940,18 @@ law. Construction sites grepped at `018961ca`: the one law's state is built in *
 `M.ground_line`, `M.need_ahead`, `M.speed_allowed` and the points turned to the track are functions of the
 present readings and store nothing.
 
+**Amendment 13 (1.23).** The speed goal is three values that must agree. Writers of the stored one, grepped
+at `a97bf591` (`speed_goal_mps`): the one law's `init_at_take`, and `law_apply_goal` in `flight_control.lua`
+(shared; a spoken goal and the break's speed goal arrive through it). The take's seed (the unpark's carried
+speed, already bounded where it is built, or a speed spoken with the take) enters `init_at_take`. No other site.
+
+| Field | Written by | Transition | Must hold true after |
+|---|---|---|---|
+| `speed_goal_mps` (stored) | internal at the take; external through `law_apply_goal` | a take above 280 km/h | D13-1: the bounded value, 280 km/h. A goal applied later may be stored above the bound (body-layer bounds what is spoken; the debug API need not); every reader goes through `M.speed_goal_bounded` |
+| `speed_goal_flown_mps` | internal | every step | never above `limits.max_ias_kmh`; the bounded stored goal, then D9-6 and D12-10, which cannot pass it |
+| `ref_spd` (the speed plan) | internal | a take above 280 km/h; the limit lowered in flight | starts at the speed flown and is never set to the goal: it reaches the bound by its own S-curve, so no control steps |
+| `in_band_speed` | internal | every step | measured against the bounded stored goal, not the stored one and not the goal flown for ground |
+
 **Amendment 10.** The trigger of step 6a fires for the stale state: it is written by the law, it moves together
 with what the solve, the pedals, the trim and the collective's bound read, and two values that act on the same
 paths are written from outside (the in-flight list). Construction sites grepped at `5c7dc821`: the one law's
@@ -6712,6 +6979,15 @@ row are functions of the present ground and speeds.
 
 
 ### Risks & Unknowns
+
+**Amendment 13, 2026-12-08 (Stage 6).** 1.23 (6) has the list. The two that matter most: the toy is not the
+aircraft at 270 km/h with the collective at its top (one flight measured the pitch-up there and one its
+prevention), which is why card 11 steps the speed and carries a watch; and on the bench the lowering, not the
+raise, runs the stick shortest at speed (control left 0.57 at 270 km/h), never read in flight.
+
+- **Card 10 row 2 dipped to 36 m above ground over a short bump** (ground up 34 m in 6 s) that the ground line
+  ahead did not show (`ol_gline` equal to the ground under him). **Noted by the user's decision, not worked**
+  (*"note and go to stage 6"*, `docs/acceptance/2026-12-08-bl-b154-card10-flight.md`).
 
 **Amendment 12a, 2026-12-08.** 1.22 (13) has the list. The two that matter most: the floor's need can still take
 the collective to its top under 135 km/h (D12-11 bounds the plan, not the protective need), which is the corner
@@ -7036,6 +7312,10 @@ bound at 135 km/h (U102).
 
 ### Second-order effect
 
+**Amendment 13:** card 11 gives Stage 5 (breaks) its first readings of the nose with the collective at its top
+above 250 km/h and of control left in a descent at speed; Stage 6a (the SAU) reads its holds at 260 and
+270 km/h (1.23 (6)).
+
 **Amendment 12a:** Stage 7 (slow flight and hover) inherits a law that leaves 100 km/h upward when ground asks
 and that never opens the climb's performance end under 100 km/h; and D9-6's missing climb-by-speed function now
 has its low end at 135 km/h (1.22 (13)).
@@ -7099,6 +7379,17 @@ to about 135 km/h for the climb and back after or (b) stays and climbs what 100 
   A; 1.22 (8) D12-10, D12-11).
 - **U100: not answered, parked with the rule it asks about.** It is asked again if the stepped rule is taken up.
 - **U90, U91: answered a third time, 135 km/h** (1.22 (8) D12-9).
+
+**Amendment 13, 2026-12-08 (open).** Already decided and not asked again: he never aims above 280 km/h, a
+take at 290 km/h included, and the excess returns slowly and smoothly (OL15); so the bound is on what he aims
+at, and card 11 lets the speed itself pass it by up to 10 km/h for a moment (a first cut, row 5).
+
+- **U103: When you hand over above 280 km/h, does he say the speed he will hold?** Today he says nothing: you
+  hand over at 290 km/h and the nose comes up about 5° for 6 s while he slows to 280 km/h. On an unpark he
+  already says *"Speed two eight zero."* when the carried speed is above the bound. recommend: yes, the same
+  line, once, when the take is more than 5 km/h above the bound (D13-3); why: a nose that rises with nothing
+  said reads as a fault, and the line and its place already exist. If no, D13-3 and test (cj) are not built and
+  nothing else changes.
 
 **Amendment 12a, 2026-12-08 (open).**
 
