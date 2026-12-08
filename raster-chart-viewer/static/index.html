@@ -132,6 +132,7 @@
 <script src="drawing.js"></script>
 <script src="chart-tools.js"></script>
 <script src="ruler.js"></script>
+<script src="wheel-pan.js"></script>
 <script>
 "use strict";
 
@@ -192,6 +193,15 @@ var rulerController = PetrobrainRuler.createController({
 
 document.getElementById("clear-tools-btn").addEventListener("click", function () {
   chartTools.clearAll();
+});
+
+// RC-3 feedback (2026-12-09): a Mac-touchpad two-finger scroll pans the chart instead of
+// zooming it; a touchpad pinch and an ordinary mouse wheel still zoom, unchanged.
+// wheel-pan.js owns the touchpad-vs-wheel heuristic and the capture-phase listener; this page
+// only gives it the viewer and the chart area, the same convention every RC-3 module above uses.
+PetrobrainWheelPan.attach({
+  viewer: viewer,
+  chartAreaElement: document.getElementById("chart-area")
 });
 
 // U25: a right-click anywhere on the chart switches to the hand tool and suppresses the native

@@ -601,3 +601,80 @@ versions by construction. The created venv was left in place (gitignored, confir
 `git check-ignore`, and `rm -rf` is denied by this session's auto-mode policy) rather than removed;
 it does not appear in `git status` and was not staged. Flagging for whoever next works in this
 worktree, and as a reminder to search agent memory for "venv" before creating one, not after.
+
+### Fourth pass: touchpad two-finger scroll pans instead of zooming (2026-12-09 feedback)
+
+Live feedback, `docs/acceptance/2026-12-08-rc3-tools-on-map-feedback.md` "Touchpad (2026-12-09)":
+*"two finger scroll gesture (mac touchpad) must pan the map, not zoom"*. Reading: a two-finger
+scroll pans in both axes following the fingers (no extra momentum beyond the OS's own inertial
+wheel events); a touchpad pinch (`ctrlKey` on the wheel event, every browser tested) and an
+ordinary mouse wheel keep zooming, unchanged.
+
+**New file, `static/wheel-pan.js`**, same two-layer shape as `drawing.js`/`chart-tools.js`/
+`ruler.js`: a pure, DOM-free classification core (`looksLikeTouchpadSample`,
+`classifyWheelSample`), `node --test`-covered; a thin `attach(options)` wiring layer, built only
+when `document`/`window` exist, binding one capture-phase `wheel` listener on `#chart-area`.
+
+**Why a capture-phase `wheel` listener, not OpenSeadragon's own `canvas-scroll` event**: read
+directly from the vendored source, OpenSeadragon 4.1.1's own wheel handling throttles at
+`minScrollDeltaTime` (default 50ms) -- a wheel event arriving sooner than that after the last
+*processed* one never even raises `canvas-scroll`; the delta is dropped outright, not merged into
+the next one. A touchpad's own wheel events commonly arrive faster than that, so panning off
+`canvas-scroll` would feel choppy. A capture-phase listener on `#chart-area` (the same ancestor,
+same reasoning, `chart-tools.js`'s own pointer listeners already use -- "capture phase on an
+ancestor runs first, structurally", verified against the vendored source during RC-3's multitouch
+fix) sees every raw event. Only the branch classified as pan calls `preventDefault`/
+`stopPropagation`; the zoom branch (mouse wheel, pinch) is left completely untouched and falls
+through to OpenSeadragon's own handling exactly as before -- "a mouse wheel still zooms, as now"
+and "a pinch still zooms" needed no code at all, only this new code's absence on that branch.
+Written up as a reusable finding:
+`.claude/agent-memory/implementer/reference_openseadragon_canvas_scroll_throttle_vs_capture_wheel.md`.
+
+**The heuristic** (`looksLikeTouchpadSample`, checked in this order, each a known failure case of
+the one before it):
+1. `deltaMode !== 0` (not `DOM_DELTA_PIXEL`) -- never touchpad. Some Linux/Firefox configurations
+   report a touchpad in `DOM_DELTA_LINE` too, which this misreads as a mouse wheel (no live
+   coverage for this; flagged for the live test).
+2. a non-zero horizontal delta -- always touchpad. A mouse with its own horizontal wheel, or a
+   Shift+wheel horizontal-scroll emulation, also lands here and pans rather than zooms -- treated
+   as acceptable ("follow the input axis"), not a misread.
+3. a fractional vertical delta -- always touchpad; a physical notch cannot produce one.
+4. an integer vertical delta with the legacy `wheelDeltaY` available (Chrome/Safari only) --
+   touchpad only when it is not an exact multiple of 120 (the "one notch" unit).
+5. an integer vertical delta with no `wheelDeltaY` (Firefox, always) -- read as mouse-wheel on
+   this sample alone. Known failure case: a dead-vertical touchpad scroll's very first sample, on
+   Firefox, before any horizontal or fractional component appears, can misclassify as a zoom tick
+   -- in practice a two-finger scroll is very rarely perfectly vertical from its first sample, and
+   the latch (below) catches every later sample in the same gesture regardless.
+
+`classifyWheelSample` adds the two stateful pieces: `ctrlKey` always zooms (a pinch) and never
+feeds the latch; otherwise a 250ms latch (`TOUCHPAD_LATCH_MS`, first cut, chosen to bridge a gap
+between same-gesture samples without reaching into a separate gesture) remembers "this was
+touchpad" so one ambiguous sample mid-gesture (case 5 above, recurring) inherits the gesture's own
+kind instead of splitting the pan.
+
+**Pan direction**: `viewport.deltaPointsFromPixels(new OpenSeadragon.Point(deltaX, deltaY))` then
+`viewport.panBy(delta, true)` (immediately) -- the same pixel->viewport conversion OpenSeadragon's
+own arrow-key panning uses (`pixelsPerArrowPress`), applied with no sign flip since a wheel
+event's deltaX/deltaY already matches a native scrollable element's scrollLeft/scrollTop delta
+convention, which is what "follows the fingers like a native scroll" means here.
+
+**Files changed this pass**: `static/wheel-pan.js` (new), `static/index.html` (script tag,
+`PetrobrainWheelPan.attach(...)` call), `tests/js/wheel-pan.test.mjs` (new, 15 tests).
+
+**Checks, this pass**:
+- `node --test tests/js/*.test.mjs`: pass, 84/84 (69 pre-existing + 15 new).
+- `node --check static/wheel-pan.js`, and the extracted inline script of `index.html`: pass.
+- `ruff format --check src tests`, `ruff check src tests`, `mypy src`, `pytest tests -q` (main
+  checkout's venv, by absolute path, per the memory noted in the previous pass -- no Python file
+  touched this pass): all pass, 55 passed, unchanged.
+- `.claude/scripts/fast-tests.sh raster-chart-viewer` could not run in this worktree (no
+  `.venv/bin/pytest` here, and none on `PATH`) -- the full Python suite above was run directly
+  instead, with no regression. No security or performance pass (per the task brief; this is a
+  self-contained client-side gesture fix with no new dependency or data path).
+
+**Known failure cases, carried into the heuristic's own comment too** (for the live test to
+watch for): a touchpad configured to report `DOM_DELTA_LINE` (uncommon, mostly Linux) reads as a
+mouse wheel; a genuine mouse wheel whose driver emits fractional or non-120-multiple
+`wheelDeltaY` steps (unusual, but exists on some gaming mice with "smooth scroll") reads as
+touchpad and pans instead of zooming.
