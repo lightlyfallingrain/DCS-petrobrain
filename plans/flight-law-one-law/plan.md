@@ -284,6 +284,8 @@ avoidance would fly performance"*. Design only; no law code is changed by this p
 | New: **U94** (readings that stand still), **U95** (the two performance values), **U96** (nose steady or ball centred in a climb), **U97** (the parked flight modes) | Decisions | |
 | Card 9: the nose at 150 km/h, card 8's rows 10 and 11 again, a climb at full collective by speed | 1.20 (6); section 7 | |
 | **The link to body-layer silent for more than 5 s hands back** (D11-1), for either law. With the link down he cannot be heard saying so | new 1.21 | the user: *"if connection to body layer is lost (for more than ~5 s), hand back immediately."* Card 8 flight 1 flew on unseen after Windows lost its network |
+| **Amendment 12: the pedals' remaining travel bounds the collective** (D12-1), and **the rotor line's take-back becomes a step of 20 % of travel with checks at 1, 2 and 3 s, a slow give-back that stops where the rotor holds 89 %, and a too-high mark that lives for the present climb** (D12-2 to D12-6) | new 1.22; 1.8 (`left_yaw`); 1.11, 1.12 (the rotor line) | measured, card 9c at 100 km/h: the rotor line took back 0, 9 % and 11 % of the travel in the three break-offs; the control-left line took 41 % to 45 %, after the pedal had been on its stop for 10 s with the rotor at 88 % and the nose had gone 47° to 57° off. The user: *"I'd lower it by about 20% then recheck if RPM recovers"*; *"raise gradually to find sustainable collective value"*; *"clear that value once the current climb ends"* |
+| New tests (bp) to (bw); the toy gets a pedal that can run out and a rotor that sags; `bench/rotor_steps.py`; card 10; new **U98** to **U100** | 1.22 (5), (6); Decisions | |
 
 Superseded text stays in place, marked **Superseded 2026-12-07 (amendment 10)**. The numbers in force are in 1.20.
 Kept from this pass: `bench/ground_perf.py` (the recorded ground of both flights, as built against D10-1 to
@@ -960,6 +962,8 @@ cockpit readings stop, he should hold the nose as before (U94 asks what else he 
 5 s while he has the controls, they come back to you **with no spoken warning**: the "You have controls!" line
 is body-layer's and cannot reach you over a dead link. You feel it as the controls going to wherever your own
 hands have them. The reason ("link lost") is in the Windows trace and in the status once the link returns (1.21).
+
+**What you will notice (amendment 12).** The three break-offs in the 100 km/h climb were not the rotor protection: the right pedal was on its stop, the nose went up to 57° off and he slid sideways, and the collective came down because the roll stick was running out (1.22 (1)). Now the collective stops rising when the right pedal is nearly used up and eases down if it reaches the stop, so at 100 km/h he climbs with the collective a little under its top, slower than 12 m/s, nose held. At 140 km/h and above nothing changes. Separately, when the rotor sags under 88 % he now does what you described: the collective comes down by 20 % of its travel in about a second, he watches the rotor for 3 s (1 s: no longer falling; 2 s: still not falling; 3 s: rising or recovered), takes another 20 % if a check fails, and then brings the collective back slowly (about 2 % of travel a second, slower near the value that made it sag) until the rotor settles at 89 %. That value is forgotten when the climb is over (3 m/s or less). A rotor that keeps falling whatever he lowers is an engine out, and that is not handled. In ordinary flight the rotor sits at 88.5 % to 89.6 % with the collective at its top and none of this happens.
 
 ### Decisions Requiring User Input
 
@@ -4948,6 +4952,289 @@ Tests: a take with the lease refreshed stays active past 5 s; the lease stopped 
 plus one frame, not before, with `"link_lost"`; nil lease hands back; the bound is clamped; today's law and
 the one law both. Card: no flying needed; a flight that loses the link shows it.
 
+**1.22 Amendment 12 (2026-12-08): the pedals at their stop bound the collective, and the rotor line's take-back becomes the user's stepped rule**
+
+Architect pass on `feature/bl-b154-one-law` at `0957c7c0`. Design only; no law code is changed by this pass.
+Numbers are marked **measured** (card 9c and 9d traces, read by `bench/rotor_steps.py`), **stand-in** (the same
+script's first-order rotor, closed loop), **existing**, **the user** or **first cut**. Collective positions are in
+the law's own sense, +1.0 the top (the trace's `out_collective` is the inverse); "travel" is the full 2.0.
+
+The user, 2026-12-08, on the 100 km/h break-offs of card 9c, quoting the main loop's *"The rotor protection took
+collective away hard, down to about a third."*: *"that is too aggressive collective lowering. I'd lower it by
+about 20% then recheck if RPM recovers. If not, another 20% down and recheck."*; then *"20% or collective travel.
+check: - 1 s: RPM no longer falling - 2 s: RPM stable or rising - 3 s: RPM rising. if any of those checks fail,
+lower 20% more."*; on the rotor still falling: *"if it keeps falling even with lowered collective we have an
+engine out -> out of scope."*; on giving it back: *"this must be gradual. Since the used value caused RPM drop,
+raise gradually to find sustainable collective value."*; on the too-high value: *"clear that value once the
+current climb ends. RPM drop is speed and engine state dependent, so one value would be incorrect later."*;
+*""climb ends" could be something like VSI <= +3 m/s (or some ohter value) when not in hover."*
+
+**(1) What the trace shows: the rotor line did not take the collective away. The pedals ran out, and the
+control-left line did**
+
+The sentence the user answered was wrong, and it was the main loop's reading, not the user's. Read from the
+trace (`ol_lim` names the line that bounds the collective at each step):
+
+| Break-off (100 km/h, climbing 10 to 12 m/s, collective at its top) | Taken back by the rotor line | Taken back by the control-left line | Lowest collective | Nose off heading | Sideslip | Bank | Sink |
+|---|---|---|---|---|---|---|---|
+| t 160 to 182 s | 0 (it allowed a raise of 0.155 /s throughout: rotor steady at 88.39 %) | 0.89 (45 % of travel) | +0.38 | 47° | 58° | 30° | 6.2 m/s |
+| t 186 to 203 s | 0.17 (9 %) | 0.82 (41 %) | +0.10 | 54° | 70° | 29° | 5.9 m/s |
+| t 205 to 225 s | 0.22 (11 %) | 0.86 (43 %) | +0.15 | 57° | 63° | 31° | 9.0 m/s |
+
+All **measured**. The rotor line never took more than 11 % of the travel; the rule the user gave takes 20 % a
+step. The deep take-back was the other line, and it was right to act: by then the aircraft was out of yaw
+control. The chain, first break-off:
+
+- **t 158.8 s:** the pedal written passes 0.90 as the collective reaches its top. Rotor 89.6 % and falling.
+- **t 161.6 s:** the pedal is on its stop (written 1.00; the cockpit shows 0.67, the largest it shows anywhere
+  on both flights). Rotor 88.7 %. It stays on the stop for 13 s. With the rotor at 88 % the tail rotor has less
+  to give, and at 100 km/h the fin carries little: the sideslip at rest was already 18°.
+- **t 165.6 s:** the nose is 5° left of its heading and going. Nothing bounds the collective for it: **control
+  left is measured on the stick and the roll stick only** (`control_left_all`: `min(left_pitch, left_roll)`).
+  1.8 designed `left = min(left_pitch, left_roll, left_yaw)` with the yaw part "near hover", Stage 7; it is not
+  built, and this is the first flight that needed it above hover.
+- **t 172.0 s:** the sideslip is 37°, the law banks to hold the track (the bank steers the nose plus the
+  sideslip, D4-2), the roll stick runs toward its stop, roll's control left falls under 0.4 and the control-left
+  line lowers the collective at up to 0.35 /s for 5 s. That is the 0.89.
+- **Why the nose rose and he sank:** he was sliding sideways (at t 199 s the ground speed was 140 km/h, 36 m/s of
+  it sideways, sideslip 70°), so the speed read 125 to 138 km/h against a goal of 100. The speed plan asked for
+  3 m/s² of slowing and the nose went 12° to 17° up. With the collective's ceiling coming down, lift was short
+  (`ol_n_av` 0.58 to 0.9), and the sharing gave up the whole climb (`ol_a_u` 0.0, `ol_share` 1.0) and kept the
+  slowing. A nose-up while flying sideways slows nothing. Both follow from the lost yaw; neither is a fault of
+  its own on this evidence.
+- **Why it cycled:** as the rotor came back (96 %) the pedals came off the stop, the nose swung back through its
+  heading at up to 23 °/s, and the collective went straight back to its top at 0.4 /s (t 210.9 to 214.0 s: from
+  +0.79 to the top in 3.1 s, the rotor line free at 88.6 % and rising). The rotor was back at 88.2 % 2.6 s later.
+- **The other speeds:** at 140, 200 and 250 km/h the pedal was never above 0.59, 0.64 and 0.59, the sideslip
+  never above 11°, and the rotor sat at 88.5 % to 89.6 % with the collective at its top without hunting (the
+  rotor line took 0, 0.16 and 0.05 in the whole climb). Card 9d, 138 km/h: pedal 0.81 at most, rotor 89.2 %.
+
+So this amendment has two parts. **D12-1 is what stops the break-offs. D12-2 to D12-6 are the user's rule**, on
+the line it was meant for; on card 9c it would have changed the second and third break-off only at their start
+and not their cause. The rule still earns its place for a reason the trace does show: today's line gives the
+collective straight back at the full pace, into the same sag.
+
+**(2) What already governs this (step 3a)**
+
+`k_rpm` 0.4 /s per %, `rpm_zero_pct` 88 %, `t_rpm_s` 1.0 s, the engine factor on the raise side
+(`eng_ref_pct`, `eng_span_pct`, `f_max`), `c_pace` 0.4 /s, `t_av_s` 1.0 s, `rpm_rate_window_s` 0.4 s,
+`rpm_rate_bound_pct_s` 5 %/s, `limits.rotor_rpm_floor_pct` 85 % (the generator trip), `k_left` 2.0 /s and
+`left_zero` 0.4, `pedal_rate_max` 0.8 /s, `handback_yaw_rate_deg_s` 40 °/s for 2 s (it did not fire: the nose
+turned at about 23 °/s at most). Today's law has its own `rotor_rpm_warning_pct` and ease rate; untouched. No
+existing constant holds a pedal bound on the collective, a step size, a check time or a give-back pace. D10-6
+(cockpit readings that stand still) is parked; (4) says what the hold does with a reading that does not move.
+
+**(3) The pedal line (D12-1)**
+
+*D12-1. The pedals' remaining travel is a line on the collective, like the three it has.* A raise needs right
+pedal (D10-4: 0.45 per 1.0); with no right pedal left a raise can only turn the nose.
+
+```
+pedal_left = 1 - pedal command, on the side a raise pushes it (right)      (1.0 = half the travel)
+line_ped   = clamp( k_ped * (pedal_left - ped_zero), -c_pace, +c_pace )
+```
+
+`ped_zero` **0.10**, `k_ped` **4.0 /s** (**first cuts**; ranges 0.05 to 0.2, 2 to 8): the collective is free
+with the pedal at 0.80 or less, may not rise with it at 0.90, and comes down at the full 0.4 /s with it on the
+stop. It is one more entry in `M.collective_rates`' lines; the smallest bounds the raise, `ol_lim` reads `ped`.
+It is the plan's own `left_yaw` in the only form the law at speed can compute (the pedals are not in the solve
+and have no cell at speed, 1.7); Stage 7 replaces it with the cell form when the hover law is built.
+
+- One-sided, and said why: with the left pedal on its stop a lower collective asks for more left pedal, so that
+  side gives no line.
+- "Lift available" reads it through the same ceiling as the other lines; nothing else in the law knows it.
+- The pedal command missing or non-finite: the line is 0 (no raise), as `line_left` does for a missing `left`.
+- **Measured, open loop:** on the first break-off the line asks the collective down from t 158.8 s, 6.8 s
+  before the nose was 5° off and 13.2 s before the control-left line spoke. On every other climb of cards 9c
+  and 9d it is at the full pace throughout (pedal 0.81 at most). What collective it settles at, at 100 km/h, is
+  **not known**: no fitted nose exists under 150 km/h. Card 10 row 1 measures it.
+- At 100 km/h he will therefore climb with the collective a little under its top and slower than card 9c's
+  12 m/s. That is the aircraft's climb at that speed with the nose held; 140 km/h stays the best-climb speed.
+
+**(4) The stepped hold (D12-2 to D12-6)**
+
+```mermaid
+stateDiagram-v2
+  [*] --> Free
+  Free --> Lowering: rotor 1 s ahead under 88 % and falling<br/>mark = collective now, hold = mark less 20 % of travel
+  Lowering --> Checking: collective has reached the hold (0.4 /s, about 1 s)
+  Checking --> Lowering: a check fails (1 s falling, 2 s falling,<br/>3 s neither rising nor back at 89 %)<br/>hold = hold less 20 %
+  Checking --> GivingBack: all three pass
+  GivingBack --> Lowering: sags again (under 88 % ahead and falling)<br/>mark = the lower of mark and collective now
+  GivingBack --> Free: hold back at the top,<br/>or the collective 0.05 under the hold for 2 s
+  note right of GivingBack: hold rises slowly while the rotor<br/>1 s ahead is above 89 %; slower near the mark<br/>the mark is forgotten when the climb ends<br/>(vertical speed 3 m/s or less for 2 s)
+```
+
+*D12-2. A sag orders a step, not a rate.* When the rotor RPM 1 s ahead (**existing** look-ahead) is under
+`rpm_zero_pct` 88 % and the RPM is falling, the law records the collective it has as the **mark** and sets a
+**hold**: a ceiling on the collective at the mark less `rpm_step` **0.4** (20 % of travel, **the user**; range
+0.2 to 0.6). The hold is one more line: `line_hold = clamp((hold − collective) / step time, −c_pace, +c_pace)`,
+so the collective goes to it at its own 0.4 /s (1 s for a step; *"gradual collective movements"*, U69, stands)
+and `ol_lim` reads `rpm_hold`. The rotor line's raise side (the slowing toward 88 % and the engine factor) is
+unchanged; its lowering side no longer moves the collective while `rpm_steps` is on. The trigger adds "and
+falling" to today's zero because the rotor was **measured** steady at 88.39 % for 10 s with the collective at
+its top: a level a hair over the line is not a sag.
+
+*D12-3. The three checks, on a clock that starts when the collective has arrived.* **Measured**: after a
+lowering begins the rotor stops falling in 1.3 to 1.6 s and rises after 1.6 to 1.7 s, with 8 % to 10 % of the
+travel taken; so a clock started at the order would fail the first check on a rotor that is answering. From
+arrival: at **1 s** and at **2 s** the RPM's rate must be at or above −`rpm_still_pct_s`; at **3 s** it must be
+above +`rpm_still_pct_s`, **or** the RPM must be back at `rpm_clear_pct` or more (a recovered rotor that has
+stopped rising has passed). `rpm_still_pct_s` **0.1 %/s** (**measured**: a steady rotor's rate stays inside
+0.07 %/s; a recovery runs at 0.5 to 2.3 %/s), `rpm_clear_pct` **89 %** (**existing**: where today's line is at
+its full pace). Any failed check lowers the hold by another `rpm_step` and the clock starts again on arrival.
+Both readings of the user's words are asked as **U100**.
+
+- A check is not judged while the RPM or its rate is missing (the existing `rpm_missing` path holds the
+  collective), nor when the RPM reads bit for bit what it read when the step was ordered although the collective
+  has moved by the step: a reading that stands still is not a reading (card 8), and without this a frozen
+  cockpit would walk the collective to its lower stop one step every 4 s. The hold stays where it is until the
+  reading moves.
+
+*D12-4. Where the steps stop, and the first rank.* The steps stop at the collective's lower travel stop, five
+steps from the top; there the hold stays and the checks stop. A rotor that keeps falling with the collective
+lowered is an engine out, and that is out of scope (**the user**): no engine-out path, no added hand-back, no
+spoken line. What stays is the sane-values bound on the rule's own patience: with the RPM at or under
+`limits.rotor_rpm_floor_pct` + 1 % (86 %, **existing** limit, **first-cut** margin) a pending check fails at
+once instead of waiting for its second. In its first second a step lowers as fast as today's line can (0.4 /s);
+after that the rule is slower than the line it replaces (0.4 per 2 s at its quickest), and this bound is what
+keeps that from costing the generator. Every value written stays inside the travel and the pace; the floor's
+need still ranks under the rotor (limits before protection).
+
+*D12-5. Giving it back: a slow raise that stops where the rotor holds.* After the third check the hold rises:
+
+```
+give = clamp( k_rpm * (RPM 1 s ahead - rpm_clear_pct), 0, rpm_give_per_s * near ) / engine factor
+near = clamp( (mark - hold) / rpm_step, rpm_give_near, 1 )            (1 when the mark is forgotten)
+```
+
+`rpm_give_per_s` **0.04 /s** (2 % of travel a second: **first cut**, range 0.01 to 0.1), `rpm_give_near`
+**0.25** (**first cut**). So one step comes back in about 24 s if the rotor allows all of it, the last tenth at
+0.01 /s; and the raise stops by itself where the rotor 1 s ahead reads 89 %, 1 % clear of the trigger. That
+collective is the sustainable one, found by the rotor's own reading, and it moves with speed and engine state
+because nothing of it is stored. Past the mark the raise continues at the near pace for as long as the rotor
+holds 89 %. A new sag while giving back (under 88 % ahead and falling) is a new step from where the collective
+is, and the mark becomes the lower of the two. The hold ends when it is back at the top, or when the collective
+has been 0.05 or more under it for 2 s (the law no longer wants what it bounds).
+
+*D12-6. The mark lives for the present climb.* The mark is forgotten when the vertical speed has been at or
+under `rpm_climb_end_vs_mps` **3.0 m/s** (**the user**, *"or some other value"*; range 1 to 5) for
+`rpm_climb_end_s` **2.0 s** (**first cut**: a step can itself dip the climb for a moment). Forgetting the mark
+changes only the give-back's pace near it; the hold, if one stands, keeps rising on the rotor's reading.
+*"When not in hover"*: the one law does not fly under 100 km/h (`min_take_ias_kmh`, U66), so the condition is
+always met today. When Stage 7 brings hover in, a vertical speed under 3 m/s is the normal state there and this
+reading would forget the mark at once; Stage 7 gives the hover its own reading (the hold's own end, D12-5) and
+this one applies above the hover blend only.
+
+*D12-7. Two switches.* `one_law.ped_line` (1) and `one_law.rpm_steps` (1); both 0 is the law of 1.21, digest
+pinned. Each alone is flyable. In-flight keys: `ped_line`, `k_ped`, `ped_zero`, `rpm_steps`, `rpm_step`,
+`rpm_give_per_s`, `rpm_climb_end_vs_mps`, each bounded in `ONE_LAW_KEYS`, a non-finite value refused there.
+Trace: `ol_line_ped`, `ol_rh_hold`, `ol_rh_mark`, `ol_rh_steps`, `ol_rh_chk` (checks passed), and `ol_lim`
+gains `ped` and `rpm_hold`.
+
+**How it sits with "one law, no per-case rules" and "functions over tables".** The pedal line and the give-back
+are functions of a reading. The step and its three timed checks are not: they are a small rule with a clock,
+the user's own technique, taken as given. It departs from the one-law shape in that one place and nowhere else,
+because it enters as a line on the collective, the same door as every protection (*"protections are inputs"*);
+the height plan, the sharing and the sticks do not know it exists.
+
+**Stand-in, closed loop** (a rotor holding 89 % at the top, 13 % per 1.0 of collective, following in 2 s; it
+knows nothing of speed or the engines, so read the order of events, not the sizes):
+
+| The rotor the engines can hold falls by | Steps | Lowest collective | Lowest rotor | After 60 s |
+|---|---|---|---|---|
+| 0.5 % (card 9c's steady 88.5 %) | 0 | +1.00 | 88.5 % | at the top, as flown |
+| 2 % | 1 | +0.60 | 88.6 % | +0.86 at 88.8 % (89 % is held at +0.85) |
+| 4 % | 1 | +0.60 | 88.2 % | +0.71 at 88.7 % (+0.69) |
+| 6 % | 2 (the third check failed: steady at 88.1 %) | +0.20 | 87.5 % | +0.56 at 88.7 % (+0.54) |
+
+The same script found two faults in the first draft of the rule, both corrected above: a sag "again" judged on
+level alone stepped a rotor that was rising, and a third check that asked only for "rising" stepped a rotor
+that had recovered and levelled.
+
+**(5) Affected files, tests**
+
+- `flight_law_one.lua`: `M.line_ped`; `M.rotor_hold` (one pure step function: state in, state and `line_hold`
+  out); `M.collective_rates` takes both; `init_at_take` seeds the hold's fields; the trace line.
+- `flight_profile.lua` (`one_law`: the constants above, each with its source); `debug_api.lua`
+  (`ONE_LAW_KEYS`); `tests/one_law_toy.lua` (two options, off by default: `tail`, the pedal a collective needs
+  growing as the rotor falls and with less speed, so the pedal can reach its stop; `rpm_sag`, the rotor the
+  engines hold, by collective); `tests/test_flight_law_one_lua.py`; `tools/replay_one_law.py` (per climb: the
+  pedal's largest value, seconds at 0.90 or more, the collective taken back by each line, steps and the hold);
+  `aircraft-layer/CLAUDE.md` (an amendment 12 paragraph).
+- Not touched: today's law, body-layer, the wire.
+
+Tests, new:
+
+- **(bp)** `line_ped`: full pace at pedal 0.80 and below, 0 at 0.90, −0.4 /s at 1.00; nothing from the left
+  pedal; a missing or non-finite pedal gives 0; smooth between (no edge in a sweep of 0.001).
+- **(bq)** the toy with `tail`, 100 km/h, "altitude 900" from 300 m at 12 m/s. Counterfactual first,
+  `ped_line` 0: the pedal reaches its stop and the nose leaves its heading by more than 20° (or the toy is not
+  showing the fault and the build stops). On: pedal never above 0.95, nose within 5°, sideslip off rest within
+  5°, control left never under 0.4, no sink during the climb, the collective never faster than 0.4 /s.
+- **(br)** the same climb at 140, 200 and 250 km/h with `ped_line` on gives the digest of `ped_line` off.
+- **(bs)** the hold's step function alone, on scripted RPM: a sag orders one step of exactly 0.4 reached in
+  1 s; the clock starts at arrival; each of the three checks failing alone orders one more step; a recovered
+  and level rotor passes the third; a steady 88.4 % with no fall orders nothing.
+- **(bt)** bounds: steps stop at the lower travel stop and nothing is written outside the travel or faster than
+  the pace; at 86 % a pending check fails at once; RPM or its rate missing judges nothing and the collective
+  holds; an RPM that reads bit for bit the same through a step judges nothing; a non-finite constant is refused.
+- **(bu)** the toy with `rpm_sag`: one step, then the give-back never faster than 0.04 /s, slower within one
+  step of the mark, settling where the rotor reads 89 % within 0.5 %; no second step in 60 s; the rotor never
+  under 86 %. With today's line (`rpm_steps` 0) the same case must return to the top and sag again (or the toy
+  is not showing what the rule is for).
+- **(bv)** the mark: forgotten after 2 s at 3 m/s or less, not after 1 s; kept through a climb of 5 m/s; the
+  hold outlives the mark; a take, a release and `rpm_steps` set to 0 in flight each leave no hold and no mark.
+- **(bw)** both switches 0: the digest of the law of 1.21, bit for bit. Tests (bf) to (bo) with both on: no
+  result moves (no case there has the pedal above 0.80 or the rotor under 88 %; if one does, it is reported,
+  not re-pinned).
+
+**(6) Card 10, and its go**
+
+Same mission and start as card 9 row 3 (over the sea, heading 000, 300 m, calm, SAU off), flown by the main
+loop through the debug API with its guard, the user in the cockpit. `feature/bl-b154-one-law`.
+
+| Row | Where and how | Go |
+|---|---|---|
+| 1 The 100 km/h climb again | 100 km/h, climb set to 12 m/s by hand, "altitude 900", then back to 300 m | **the nose within 5° of its heading, no break-off, no sink before the top**; pedal never on its stop for more than 1 s; control left never under 0.4. Printed: the collective he settles at, the climb rate, the rotor, seconds the pedal line bound |
+| 2 The same at 140 and 200 km/h | as card 9 row 3 | card 9c's times within 10 % (71 s and 74 s): the pedal line does not bind |
+| 3 The stepped hold, provoked (a measurement) | 200 km/h, "altitude 900"; at the top of the climb the main loop sets `rpm_zero_pct` to 90 for 30 s, so the steady 88.5 % to 89.6 % counts as a sag | one step of 20 % reached in 1 s; the three checks in the trace; the give-back no faster than 2 % of travel a second and stopping by itself; no second step. The user says whether it looks like his own hand |
+| 4 Routine | 150 km/h level, "altitude 600" at the routine 8 m/s, a 90° turn | nothing of this amendment in `ol_lim`; as card 9 |
+
+Row 3 needs `rpm_zero_pct` and `rpm_clear_pct` on the in-flight list for the card (bounded 86 to 92 %); the
+clear level moves with it (+1 %). A row fails outright as on card 9.
+
+**(7) Risks**
+
+- **The pedal line's numbers are first cuts with no nose model under 150 km/h behind them.** If it hunts or
+  settles too low on row 1, `k_ped` and `ped_zero` are in-flight values.
+- **Ground avoidance can bring him to 100 km/h with the performance climb** (U91, D10-1), which is this corner.
+  The pedal line is what protects it; until card 10 row 1 is flown, the mountain rows of card 9 are flown with
+  that in mind.
+- **When a line lowers the collective, the sharing gives up the climb and keeps a wanted slowing.** Here that
+  followed from the slide. If it shows with the nose held, it is its own item (1.4), not this one.
+- **The written pedal against the shown pedal** (1.00 written, 0.67 shown, both flights): the line reads the
+  written command against its own bound. If the reachable stop is ever learnt per aircraft (Y8, Y9), the line
+  reads that.
+- **Co-moving fields** (the hold's state is flat fields on the law state, written only by `M.rotor_hold`; the
+  only construction site is `init_at_take`, `update` carries them by `copy(state)`):
+
+| Field | Written by | Transition | Must hold true after |
+|---|---|---|---|
+| `rh_hold`, `rh_mark`, `rh_steps`, `rh_clock_s`, `rh_checks`, `rh_rpm0` | internal | take (`init_at_take`) | all nil or 0: no hold, no mark |
+| the same | internal | sag ordered | `rh_mark` = collective now; `rh_hold` = mark − step, not under −1; `rh_steps` 1; `rh_clock_s` nil (not arrived); `rh_checks` 0; `rh_rpm0` = RPM now |
+| `rh_clock_s` | internal | collective reaches the hold | 0, and it runs only while RPM and its rate are finite and the reading has moved from `rh_rpm0` |
+| `rh_checks` | internal | a check passes | +1; at 3 the hold may rise |
+| `rh_hold`, `rh_steps`, `rh_clock_s`, `rh_checks`, `rh_rpm0` | internal | a check fails, or a new sag while giving back | hold − step (not under −1), steps + 1, clock nil, checks 0, `rh_rpm0` renewed; on a new sag `rh_mark` = min(mark, collective now) |
+| `rh_mark`, `rh_climb_end_s` | internal | vertical speed ≤ 3 m/s for 2 s | `rh_mark` nil; `rh_hold` and the rest untouched |
+| all | internal | hold at the top, or collective 0.05 under it for 2 s | all nil or 0 together, as at take |
+| all | external (`rpm_steps` set to 0 in flight) | next step | all nil or 0 together; `line_hold` absent; the rotor line's lowering side moves the collective again |
+| all | internal | release, hand-back, reset | gone with `fc_law` (existing clears) |
+
+**Second-order effect.** D12-1 is the at-speed half of Stage 7's `left_yaw`; Stage 7 replaces it rather than
+adding beside it. The climb-by-speed function that D9-6 and the benches use gets a 100 km/h point from card 10
+row 1 that is lower than card 9c's 12 m/s.
+
 ### 2. What is not a rule any more
 
 By the inventory's section 5 groups (114 rules; the break's own rules already left with the simple break).
@@ -6375,6 +6662,32 @@ be"*) become values of the plans' limits on goals, which is where D6-1 left the 
 is a per-aircraft cell, so a second helicopter fills it in with the rest of its matrix.
 
 ### Decisions Requiring User Input
+
+**Amendment 12, 2026-12-08 (open).** Already decided by the user's words and built into 1.22, not asked again:
+the step is 20 % of the collective's travel and the checks are at 1 s, 2 s and 3 s; a rotor that keeps falling
+with the collective lowered is an engine out and out of scope; the give-back is gradual and finds the
+sustainable collective; the too-high value is cleared when the climb ends, read as a vertical speed of 3 m/s
+or less outside hover.
+
+- **U98: The break-offs were the pedals running out, not the rotor protection (1.22 (1)). The rotor line took
+  back 0, 9 % and 11 % of the travel; your rule takes 20 % a step. Build your rule as well as the pedal bound?**
+  - **(a) Both.** The pedal bound (D12-1) is what stops the break-offs. Your rule replaces the rotor line's
+    take-back: firmer than today on the way down, much slower and steadier on the way back.
+  - **(b) The pedal bound only**, the rotor line as it is.
+  - recommend: **(a)**; why: today's line handed the collective back to the top in 3 s and the rotor sagged
+    again 2.6 s later; your slow give-back is the part that fixes that. Its cost is a deeper first take (20 %
+    where the line took about 10 %). It will act rarely: the rotor sits at 88.5 % to 89.6 % with the collective
+    at its top at every speed flown.
+- **U99: At 100 km/h in a full climb the right pedal runs out. He now takes a little collective off to keep the
+  nose (D12-1). Is that what you would do, or would you let the speed rise toward 140 km/h instead?** recommend:
+  less collective, as designed; why: it keeps the speed you set and it is the first-rank choice (the nose stays
+  his). Letting the speed rise is the plan's parked hover strategy (P5, P6) and can be added to it in Stage 7.
+- **U100: Two readings of your checks. (1) The 1 s, 2 s, 3 s clock starts when the collective has arrived at
+  its lowered position (about 1 s after he starts lowering), because the rotor was measured to answer 1.3 to
+  1.7 s after a lowering begins. (2) At 3 s a rotor that is already back at 89 % or more passes even if it has
+  stopped rising. Both right?** recommend: yes; why: without (1) the first check fails on a rotor that is
+  answering, and without (2) a recovered, level rotor costs another 20 %.
+
 
 **Amendment 10, 2026-12-07 (open).** Already decided by the user's words and built into 1.20, not asked again:
 the climb asked grows with what the ground needs and slowing for ground gets its own pace (*"approved."*); the
