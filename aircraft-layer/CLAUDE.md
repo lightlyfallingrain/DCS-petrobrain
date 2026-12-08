@@ -140,7 +140,7 @@ This is a **live-process/networked service, not an offline batch pipeline** — 
   floor's line, D9-6 and D10-1's routine end all read (and today's law). Export `2026-12-07e`.
   **Amendment 11** (plan 1.21, D11-1): while a take is active (either law), no `flight_lease` for
   `limits.link_lost_handback_s` (5 s, 2 to 30; body-layer does not send it, so the Lua default stands) hands back
-  through `release_take`, reason `link_lost`; a take with no lease ever seen counts as lost; model time. The
+  through `release_take`, reason `link_lost`; a take with no lease ever seen counts as lost; model time (it runs on in a pause, as does the lease channel, so a pause does not hand back). The
   reason is on the status line only: `derive_cause` reads it as `release`, so nothing is spoken when the link
   returns. The Lua test harness sends a bare lease before every active frame (`harness_link_up`). Export
   `2026-12-08a`.

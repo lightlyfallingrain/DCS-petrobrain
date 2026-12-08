@@ -4934,7 +4934,7 @@ travels the same lost link, so the rule has to live on the Windows side.
 `link_lost_handback_s` (default **5.0 s**, the user's "~5 s"; bounds 2.0 to 30.0 s, a settable `fc_limits`
 value beside `arm_lease_s`), he hands back that frame through the existing `release_take`, with the release
 reason `"link_lost"`. A take with no lease ever seen (`fc_arm_last_t` nil) counts as lost. Model time, as
-`arm_lease_s` already uses: a paused mission does not age the lease.
+`arm_lease_s` already uses. Model time keeps running in a pause (measured, `plans/aircraft-layer/implementation.md`), and so does the lease channel, so both sides of the age move together and a pause does not hand back.
 
 - The urgent line ("You have controls!") is body-layer's and cannot be heard with the link down; the release
   reason is still set, so it is in the Windows trace and in the status once the link returns. Said here so

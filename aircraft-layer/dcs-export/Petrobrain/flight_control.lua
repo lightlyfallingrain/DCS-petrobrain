@@ -6418,8 +6418,9 @@ local function run_flight_control(t)
     if fc_mode == "active" then
         -- D11-1 (plan 1.21): the lease is the take's precondition for the
         -- whole take, either law. Lost, the Mac can neither change a goal
-        -- nor send a hand-back, so the rule lives here. Model time: a
-        -- paused mission does not age it.
+        -- nor send a hand-back, so the rule lives here. Model time keeps
+        -- running in a pause, and so does the lease channel, so a pause
+        -- does not age the lease.
         if fc_arm_last_t == nil or (t - fc_arm_last_t) > fc_limits.link_lost_handback_s then
             release_take("link_lost")
             return
