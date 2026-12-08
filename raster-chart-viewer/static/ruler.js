@@ -64,17 +64,14 @@
   // ruler like the body does. First cut, tuned by eye.
   var TICK_HEIGHT_CHART_PX = RULER_WIDTH_CHART_PX / 5;
 
-  // End-handle radii (U19's yellow circles), each a chart-px *nominal* size (so a handle looks
-  // proportionate to the ruler's own body at a normal viewing zoom, scaling with it) plus a
-  // screen-px *floor* (C6) that keeps it grabbable/visible when the 200 km ruler is a sliver on
-  // screen at a far-out zoom -- no ceiling, so a handle is allowed to look large when zoomed in,
-  // the same way the body does. The draw radius is smaller than the hit radius (U19: "drawn a
-  // little smaller"), and so is its own floor. Both nominal sizes are first cuts, tuned by eye,
-  // proportioned similarly to the first pass's screen-px figures (14/9 against a 56 px-wide body).
+  // End-handle radii (U19's yellow circles), in chart px: a handle is part of the ruler and
+  // scales with the chart exactly as the body does (user, 2026-12-08: "The yellow 'drag here'
+  // cirles stay fixed size on screen -> must scale with zoom, they are part of the ruler." --
+  // this removed C6's screen-px floor). The draw radius is smaller than the hit radius (U19:
+  // "drawn a little smaller"). First cuts, proportioned like the first pass's 14/9 px against a
+  // 56 px-wide body; tuned by eye.
   var HANDLE_HIT_RADIUS_CHART_PX = 40;
-  var HANDLE_HIT_RADIUS_FLOOR_PX = 14;
   var HANDLE_DRAW_RADIUS_CHART_PX = 24;
-  var HANDLE_DRAW_RADIUS_FLOOR_PX = 9;
 
   function isFiniteNumber(value) {
     return typeof value === "number" && isFinite(value);
@@ -183,10 +180,8 @@
   // Hit-tests `point` (same frame as `center` -- chart px) against the ruler at
   // `center`/`lengthPx`/`widthPx`/`angleDeg`: the two end-handle circles (U19, checked first so a
   // handle overlapping the body rectangle's corner wins) take priority over the body rectangle.
-  // `handleRadius` (same units as the other geometry) is supplied by the caller for the *current*
-  // zoom (C6) rather than read from a module constant, since the effective hit radius mixes a
-  // chart-px nominal size with a screen-px floor that only the caller (which knows the current
-  // chart<->screen scale) can resolve. Returns `null` (no hit), `{zone: "handle", end: 0 | 1}` or
+  // `handleRadius` (same units as the other geometry, chart px) is supplied by the caller, so
+  // other ruler lengths can size their handles later. Returns `null` (no hit), `{zone: "handle", end: 0 | 1}` or
   // `{zone: "body"}`.
   function hitTestRuler(point, center, lengthPx, widthPx, angleDeg, handleRadius) {
     var local = toLocalFrame(point, center, angleDeg);
@@ -254,9 +249,7 @@
     RULER_TICK_STEP_CHART_PX: RULER_TICK_STEP_CHART_PX,
     RULER_WIDTH_CHART_PX: RULER_WIDTH_CHART_PX,
     HANDLE_HIT_RADIUS_CHART_PX: HANDLE_HIT_RADIUS_CHART_PX,
-    HANDLE_HIT_RADIUS_FLOOR_PX: HANDLE_HIT_RADIUS_FLOOR_PX,
     HANDLE_DRAW_RADIUS_CHART_PX: HANDLE_DRAW_RADIUS_CHART_PX,
-    HANDLE_DRAW_RADIUS_FLOOR_PX: HANDLE_DRAW_RADIUS_FLOOR_PX,
     normalizeAngleDeg: normalizeAngleDeg,
     buildTickList: buildTickList,
     engravedEdgeLine: engravedEdgeLine,
@@ -298,19 +291,6 @@
         return Math.sqrt(dx * dx + dy * dy);
       }
 
-      // The effective hit radius (chart px) for either end handle at the current zoom (C6): the
-      // larger of the handle's own nominal chart-px size and its screen-px floor converted back
-      // into chart px (`floorPx / scale`) -- so the handle stays grabbable at a constant minimum
-      // screen size when the ruler is a sliver on screen at a far-out zoom, with no ceiling when
-      // zoomed in. Falls back to the nominal size alone on a degenerate scale (sane values).
-      function effectiveRadiusChartPx(nominalChartPx, floorScreenPx) {
-        var scale = screenPxPerChartPx();
-        if (!isFiniteNumber(scale) || scale <= 0) {
-          return nominalChartPx;
-        }
-        return Math.max(nominalChartPx, floorScreenPx / scale);
-      }
-
       function drawHandle(ctx, cx, cy, radiusPx) {
         ctx.beginPath();
         ctx.arc(cx, cy, radiusPx, 0, Math.PI * 2);
@@ -334,8 +314,7 @@
               ? initial.lengthPx
               : RULER_LENGTH_CHART_PX,
           hitTest: function (point) {
-            var radius = effectiveRadiusChartPx(HANDLE_HIT_RADIUS_CHART_PX, HANDLE_HIT_RADIUS_FLOOR_PX);
-            return core.hitTestRuler(point, tool.center, tool.lengthPx, RULER_WIDTH_CHART_PX, tool.angleDeg, radius);
+            return core.hitTestRuler(point, tool.center, tool.lengthPx, RULER_WIDTH_CHART_PX, tool.angleDeg, HANDLE_HIT_RADIUS_CHART_PX);
           },
           handleDrag: function (handleEnd, point) {
             return core.rotateAboutHandle(handleEnd, tool.center, tool.lengthPx, tool.angleDeg, point);
@@ -354,7 +333,7 @@
             var screenCenter = project(tool.center);
             var screenLengthPx = tool.lengthPx * scale;
             var screenWidthPx = RULER_WIDTH_CHART_PX * scale;
-            var handleDrawRadiusPx = Math.max(HANDLE_DRAW_RADIUS_CHART_PX * scale, HANDLE_DRAW_RADIUS_FLOOR_PX);
+            var handleDrawRadiusPx = HANDLE_DRAW_RADIUS_CHART_PX * scale;
             ctx.save();
             ctx.translate(screenCenter.x, screenCenter.y);
             // tool.angleDeg is a chart-space angle, used here directly as a screen-space rotation

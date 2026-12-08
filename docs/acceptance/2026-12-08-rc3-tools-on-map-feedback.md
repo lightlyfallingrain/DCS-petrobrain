@@ -55,3 +55,11 @@ the map; whether tools survive reload. The user:
 - The ruler's width on screen, and its engraving at different zooms.
 - Whether tools still reset at reload, or keep with the drawing in session storage.
 - Whether this changes the next stage, the marker snapping to the ruler edge.
+
+## Live test of the chart-anchored build (2026-12-08)
+
+> *"The yellow 'drag here' cirles stay fixed size on screen -> must scale with zoom, they are part
+> of the ruler."*
+
+C6's screen-px floor on the handle size is removed; the circles are sized in chart px and scale
+with the ruler.

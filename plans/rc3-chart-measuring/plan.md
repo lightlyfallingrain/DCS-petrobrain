@@ -83,7 +83,7 @@ clamping, persistence, the "one of each" rule — is re-derived below.
 - **C5 — Ruler width: 150 chart px (≈4.8 km ground width).** About 2.4% of the 200 km length —
   thin relative to its length, matching a real ruler's proportions; tuned by eye, retune freely.
   Replaces the screen-fixed `RULER_WIDTH_PX = 56`.
-- **C6 — End-handle minimum on-screen size: a 14 px screen-px floor on the hit radius (and the
+- ~~superseded 2026-12-08 by the user: "The yellow 'drag here' cirles stay fixed size on screen -> must scale with zoom, they are part of the ruler." The floor is removed; handles are chart-px only.~~ **C6 — End-handle minimum on-screen size: a 14 px screen-px floor on the hit radius (and the
   smaller drawn radius under it), regardless of zoom.** A handle's *nominal* size is a chart-px
   radius (so it looks proportionate to the ruler at a normal viewing zoom, scaling with it like
   the body does); at hit-test and draw time the effective screen radius is `max(nominalChartPx *
