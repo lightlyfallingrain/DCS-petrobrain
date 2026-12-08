@@ -135,3 +135,192 @@ and `test_schema_briefing_facts.py` `-v` runs during this session.
   ownship's own route) and a new `_parse_waypoint_tasks` reader over each route point's raw task
   list — plumbing Stage 4's own grouping work will also need, per the plan's own note that it
   should reuse this walk rather than re-parsing.
+
+---
+
+## MI-8 Stages 4–6 (this pass, 2026-12-08, `feature/mi-brief-prose`)
+
+Implements `plans/mi-brief-prose/plan.md` Implementation Plan items 4–6 on top of the already-
+reviewed (APPROVED) Stages 0–3. Worktree started a strict ancestor of the tip (`5d652688`),
+fast-forwarded cleanly — no conflict, no workaround needed.
+
+### Files Changed
+
+- `mission-interpreter/src/miz/tree.py` — `find_group_by_id(mission, group_id)`: scans every
+  coalition/country/category of the **unfiltered** `RawMission` (never `CrewAvailableMission`/
+  `EnrichedMission`) for one group by id — the one way to resolve an attack-task's target group
+  even when it is on a side `filter.crew_available` has already dropped entirely.
+- `mission-interpreter/src/filter/relevance.py` — `is_point_relevant_to_route(x, y, own_route)`:
+  the bare proximity-to-polyline test `_shares_destination`/`_operates_in_area` already compute
+  internally, exposed (not duplicated) for Stage 4's friendly-ground relevance test.
+- `mission-interpreter/src/schema/briefing_facts.py` (Stage 4) — `NavLeg.to_mgrs` (Stage 6, carried
+  here since `_build_nav_table` needed `world_client` anyway); `FriendlyFlight.mission_label`/
+  `target_place_name`; new `FriendlyGround` dataclass + `BriefingFacts.friendly_ground`;
+  `_build_friendly_flights` now folds a `Follow`-linked own-side group into the group it follows
+  (`_follow_leads`, one hop, cycle-guarded) before building `FriendlyFlight`s, and resolves each
+  flight's attack-task target's place name only when `find_group_by_id(raw, ...).category ==
+  "static"` (`_target_place_name`); new `_build_friendly_ground` (every own-side `vehicle`/`ship`
+  group `filter.crew_available` already keeps, `relevant` via `is_point_relevant_to_route`,
+  `nearest_waypoint_index` via a plain nearest-point scan).
+- `mission-interpreter/src/miz/weapon_short_names.py` (new, Stage 5) — `short_weapon_name`: a
+  documented regex parse over `miz.weapon_names.WEAPON_NAMES`'s long names (rocket pod, single-
+  round launcher, missile pod, cluster-dispenser shapes; a small GUV-pod override table). **Not
+  appended to `weapon_names.py` itself** — `tools/generate_weapon_names.py` overwrites that whole
+  file on regeneration (confirmed by reading its own `main()`), so anything added there would be
+  silently destroyed the next time someone regenerates the table. A one-line note was added to that
+  tool's own docstring pointing at this module, per the plan's own Risks section ("worth a note in
+  `generate_weapon_names.py`").
+- `mission-interpreter/src/service/briefing_text.py` — `_loadout_items` now calls
+  `short_weapon_name` instead of `weapon_name` (Stage 5) — the console printout's loadout lines are
+  now short names too, same renderer both paths (console + page) share.
+- `mission-interpreter/src/schema/briefing_narrative.py`, `src/synth/prompts.py`,
+  `src/synth/synthesize.py` — `BriefingNarrative.comms`/`.ndbs`, two more free-text sections, same
+  shape as `support`/`friendly_operations`, **optional** (default `()`, not in the JSON schema's
+  `required` list, parsed with a defaulting helper rather than raising on absence). See Deviations.
+- `mission-interpreter/src/schema/pilot_brief_page.py` (new, Stage 6) — `build_pilot_brief_json`:
+  the one function turning a stored `understanding.json` into the page's JSON — filters
+  `friendly_flights`/`friendly_ground` to `relevant == True` (the data keeps every known one),
+  reconstructs `CoalitionTypePrior` instances from the stored `type_prior` list to call
+  `schema.threat_line.build_threat_line`, a small local `_loadout_items` (duplicated rather than
+  imported from `service.briefing_text` — a `schema` module importing `service` would run against
+  this project's own layering, `service` being the outer HTTP layer).
+- `mission-interpreter/src/runtime/route_read.py` — `read_briefing_images(miz_path)`: the own
+  side's briefing-image filenames, reusing the exact same `find_ownship_side`/
+  `filter_crew_available` resolution `read_route` already does.
+- `mission-interpreter/src/service/store.py` — `images.json` (`save_images`/`load_images`), written
+  once per key at `PUT /missions/{key}` time, same posture as `route.json`; images are never added
+  to `BriefingFacts`/`understanding.json` (not FACT data the model touches).
+- `mission-interpreter/src/service/runs.py` — `RunManager.current_key()`, updated by
+  `announce_mission_start` — "always show the current active mission" (explore notes), in-memory,
+  lost on restart (same posture the rest of `RunManager`'s own in-flight state already accepts).
+- `mission-interpreter/src/service/server.py` — `GET /brief/current` (the current key's page JSON,
+  plus `key`/`images` filled in from `images.json`), `GET /brief/<key>/images/<n>.png` (streams the
+  `l10n/DEFAULT` zip member on demand, never re-parsing the whole `.miz`), static file serving for
+  `static/index.html` — mirrors `raster_chart_viewer/server.py`'s `_serve_static`/
+  `_guess_static_content_type` exactly (same traversal-safety check, same content-type table).
+  `DEFAULT_STATIC_DIR`/`--static-dir` added the same way `raster-chart-viewer`'s own `__main__.py`
+  resolves its default.
+- `mission-interpreter/static/index.html` (new) — the page: plain JS (`fetch('/brief/current')`),
+  no build step, no third-party framework; two-column (brief left, images right), the explore
+  notes' own accepted section order. Syntax-checked with `node --check` on the extracted inline
+  script.
+- `mission-interpreter/tests/fixtures/synthetic_mission.py` — `include_briefing_images=True` now
+  also writes the actual `l10n/DEFAULT/<filename>` zip member (a fake PNG byte string), not only the
+  `mapResource` mapping — needed to exercise `GET /brief/<key>/images/<n>.png` against a real zip
+  member; additive, no existing assertion checked for that member's absence.
+
+### Deviations from the plan (flagged, not silently resolved)
+
+1. **`comms`/`ndbs` have no producer anywhere in the plan's own Affected Modules list.** Stage 6's
+   own JSON sketch names `comms` and `ndbs ("from author text, own block")` as page fields, but
+   nothing in Stages 0–6 builds them — there is no structured `.miz` field for either (confirmed:
+   `grep -n "ndb\|comms" src/` before this pass returned nothing but a comment and a field name).
+   The explore notes are explicit that both belong, "from the author's text," which is squarely
+   MI-4's existing "model reformats already-given prose into fixed sections" job (`synth/prompts.py`/
+   `synth/synthesize.py`, already producing `mission_summary`/`threat`/`support`/
+   `friendly_operations` the same way) — extending that mechanism by two more optional sections was
+   the smallest fit, not a second mechanism. Made **optional** (not in the JSON schema's `required`
+   list, defaults to `()` on absence) specifically so this doesn't touch the live-Ollama-model
+   prompt contract's required shape or any existing stored reading/fixture. **Not confirmed live**
+   against the installed Ollama daemon (same caveat `ollama_client.py`'s own docstring already
+   carries for the rest of this prompt) — worth checking once a real mission is run through MI-4
+   with this build.
+2. **`FriendlyGround.unit_type`/"display name where the shared type table has one" (plan Stage 4,
+   E10) resolves to the raw `Unit.type` string, with no separate lookup table** — no such table
+   exists anywhere in this subproject (DCS type strings like `"BTR-82A"` already read as display
+   names), and building one for this alone would duplicate `filter.type_prior`'s own category table
+   for a case the real CSAR mission doesn't exercise differently. Flagged rather than guessed at;
+   matches the real mission's own worked example verbatim (`"PAN"` → `"BTR-82A"`).
+3. **The Follow-grouping fold (Stage 4) resolves relevance/target from the *lead* group's own route
+   only**, not a union of every folded group's waypoints — the plan's one worked example (732/733)
+   needs only this; a flight where the *follower* alone carries the attack/order task would be
+   missed. Not exercised by either sample mission; named rather than guessed at.
+4. **`_FOLLOW_TASK_ID` (Stage 4 fold) is narrower than `filter.relevance._ORDER_TASK_IDS`
+   (`Follow`/`Escort`)** — deliberately: an `Escort` order relates two genuinely separate flights
+   (the plan's own order-test wording), while only `Follow` on a known own-side group is the
+   "this is really the same flight" signal the plan's 21+252 worked example describes. Stated as a
+   design choice, not re-derived from the plan's prose (which doesn't name the distinction).
+
+### Verified against the real CSAR mission (this pass, not committed)
+
+Zipped `win-mac-sync/from-windows/mission-files/mi-24-syria-csar/` into a temporary `.miz` and ran
+the full Stage 4–6 pipeline against it directly (read-only, nothing from the mission committed):
+
+- `0MI-8MTV2-21`/`-252` (group 732) fold into one `FriendlyFlight`: `count=2`,
+  `mission_label="Transport"`, `relevant=True` — matches the explore notes' own worked example.
+- `SU-25-30`'s `AttackGroup` target (group 725, `category="vehicle"`) → `target_place_name is None`
+  (mobile) — matches E9/the plan's own worked expectation.
+- Friendly ground `"PAN"` (`BTR-82A`) → `relevant=True`, nearest waypoint 1; `"SAA"` (`BTR-80`) →
+  `relevant=False` — matches the explore notes' own worked example exactly.
+- Loadout: `{2x9M120_Ataka_V}`/`_with_adapter` → `"2 x 9M120 Ataka"`; `B_8V20A_OFP2` → `"20 x
+  S-8OFP2"` — matches the explore notes' confirmed short names verbatim.
+- `threat_line` → `"infantry with MANPADS; light AAA; armor; technicals"` (missing "self-propelled
+  AAA" for the real mission's `ZSU-57-2` — that unit-type string isn't in `filter.type_prior`'s own
+  hand-maintained table, a pre-existing Stage 2 gap, not introduced by this pass).
+- `nav_table[0].to_mgrs` resolved for the real WP0→WP1 leg.
+- The Su-33 CAP pair and the Su-25 pair's own `relevant` outcomes reproduce Stage 3's own already-
+  documented measured discrepancies with the plan's table (`relevance.py`'s module docstring) —
+  unchanged by this pass, not a new regression.
+
+### Tests Added
+
+- `mission-interpreter/tests/test_schema_briefing_facts.py` — `test_follow_linked_group_folds_
+  into_one_friendly_flight`, `test_attack_task_names_a_static_target_but_not_a_mobile_one`,
+  `test_friendly_ground_relevant_near_route_not_relevant_far`, `test_nav_leg_carries_destination_
+  mgrs` (plus a `_FakeWorldModelClientWithMgrs` double and a `_with_extra_red_groups` helper).
+- `mission-interpreter/tests/test_miz_weapon_short_names.py` (new) — every confirmed worked example
+  from the explore notes (rocket pod, smoke-colour rocket, dispenser, single-round launcher, ATGM
+  pod, GUV override) plus the documented verbatim-fallback behaviour.
+- `mission-interpreter/tests/test_service_briefing_text.py` — updated the one existing loadout test
+  to the new short-name output (plan-mandated behaviour change, flagged per the "existing tests
+  rewritten rather than extended" escalation rule — the plan itself is the explicit instruction).
+- `mission-interpreter/tests/test_synth_synthesize.py` — `test_comms_and_ndbs_populate_when_the_
+  model_provides_them`; `test_happy_path_populates_narrative` extended to assert the optional fields
+  default to `()`.
+- `mission-interpreter/tests/test_schema_pilot_brief_page.py` (new) — relevant-only filtering for
+  allied flights/friendly ground, threat-line reconstruction from stored `type_prior`, short-name
+  loadout, comms/ndbs passthrough, nav-table MGRS, and the no-`briefing_facts`-at-all degrade path.
+- `mission-interpreter/tests/test_service_server.py` — `/brief/current` before any mission (404),
+  before a reading exists (404), after a full run (200, page JSON); `/brief/<key>/images/<n>.png`
+  serving real PNG bytes, out-of-range index (404), unknown key (404); static `index.html` served
+  at `/`; path-traversal forbidden (403).
+
+### Checks
+
+**mission-interpreter/:**
+- `ruff format --check`: pass
+- `ruff check`: pass
+- `mypy src` (strict): pass, 47 source files
+- `pytest -q`: 296 passed, 5 skipped (skips are the pre-existing gitignored-real-sample-mission
+  guards, same as every prior pass in this worktree)
+- `.claude/scripts/fast-tests.sh mission-interpreter`: 285 passed, 5 skipped
+
+**body-layer/:** not touched this pass (Stage 3's `test_relevance_radius_pin.py` re-run clean,
+1 passed) — no new changes to commit there.
+
+All new tests confirmed passing **by name** in unfiltered `-v` output (not via `-k`), per the
+project's "a counterfactual is evidence only if you ran it" rule.
+
+### Run the MI service and open the page
+
+```sh
+bash run-scripts/run-mission-interpreter.sh
+```
+
+(binds `0.0.0.0:7802`; `MISSION_INTERPRETER_IP` in `run-scripts/petrobrain.env` is the Mac's own
+LAN address). From another machine on the LAN, once a mission has started and a full reading
+exists for it:
+
+```
+http://$MISSION_INTERPRETER_IP:7802/
+```
+
+### Notable Discoveries
+
+- The real CSAR mission's own measured geometry/data reproduces every one of this pass's own worked
+  expectations exactly (see "Verified against the real CSAR mission" above) — no new discrepancy
+  found beyond the two already documented in Stage 3's own implementation log/module docstring.
+- `filter.type_prior`'s hand-maintained category table is missing `"ZSU-57-2"` (falls to
+  `DEFAULT_OP_CLASS`, silently dropping "self-propelled AAA" from the real mission's own threat
+  line) — a pre-existing Stage 2 gap (that table's own documented risk class), not introduced here;
+  worth a follow-up entry if the threat line's accuracy on this exact mission matters later.
