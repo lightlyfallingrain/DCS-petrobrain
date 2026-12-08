@@ -40,7 +40,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from miz.weapon_names import weapon_name
+from miz.radio_presets import cockpit_radio_name, shifted_channel
+from miz.weapon_short_names import short_weapon_name
 
 #: `weather.wind[*].level` -> a short display label -- real, DCS-shipped
 #: keys (`schema.briefing_facts._WIND_LEVEL_ALTITUDES_M`), duplicated
@@ -238,15 +239,17 @@ def _loadout_lines(loadout: Any) -> list[str]:
 
 
 def _loadout_items(pylons: Sequence[Any], loadout: Mapping[str, Any]) -> list[str]:
-    """One line per distinct weapon, by display name (`miz.weapon_names`,
-    user 2026-12-07: "need proper weapon names"), with the pylon numbers
-    it hangs on, in first-pylon order."""
+    """One line per distinct weapon, by short display name
+    (`miz.weapon_short_names`, Stage 5: count + designation only, e.g.
+    "20 x S-8OFP2" -- supersedes the long `miz.weapon_names.weapon_name`
+    this used before Stage 5), with the pylon numbers it hangs on, in
+    first-pylon order."""
     stations_raw = loadout.get("stations")
     stations: Sequence[Any] = stations_raw if isinstance(stations_raw, Sequence) else ()
     order: list[str] = []
     where: dict[str, list[str]] = {}
     for index, clsid in enumerate(pylons):
-        name = weapon_name(str(clsid))
+        name = short_weapon_name(str(clsid))
         if name not in where:
             order.append(name)
             where[name] = []
@@ -271,32 +274,14 @@ def _sorted_channel_keys(channels: Mapping[str, Any]) -> list[str]:
         return sorted(channels.keys())
 
 
-#: Radios whose cockpit channel selector counts from 0 while the mission
-#: file lists presets from 1 (user, 2026-12-07: "R-828 and R-863 behave
-#: the same in all aircraft that have them", both from 0; a CSAR
-#: mission's author text gives "119.700 MHz CHANNEL 9" for the file's
-#: 10th R-863 preset).
-_ZERO_BASED_RADIOS: frozenset[str] = frozenset({"R-863", "R-828"})
-
-#: `(aircraft type, mission-file radio id)` -> that cockpit radio's name.
-#: Mi-24P: confirmed against two real Syria missions' preset frequencies
-#: (VHF on 1, FM 21.5-59.9 MHz on 2). Mi-8MT: same radio set, from DCS
-#: knowledge, not yet checked against a real mission file. Radios not
-#: listed print as "Radio <id>" with the file's own numbering.
-_COCKPIT_RADIOS: dict[tuple[str, str], str] = {
-    ("Mi-24P", "1"): "R-863",
-    ("Mi-24P", "2"): "R-828",
-    ("Mi-8MT", "1"): "R-863",
-    ("Mi-8MT", "2"): "R-828",
-}
-
-
 def _radio_preset_lines(radio_presets: Any, unit_type: str | None) -> list[str]:
     """Appended at the very end of the whole brief (decision #6, "take
     them, append to end of briefing") -- this is always this renderer's
     last-written content, since `Take off and departure` is itself the
-    template's last section. Channel numbers are the cockpit's own where
-    `_COCKPIT_RADIOS` knows the radio."""
+    template's last section. Channel numbers are the cockpit's own,
+    via `miz.radio_presets` (shared with `schema.pilot_brief_page`'s
+    comms channel resolution rather than a second copy of the same
+    table)."""
     if not isinstance(radio_presets, Mapping) or not radio_presets:
         return []
     lines: list[str] = ["Radio presets:"]
@@ -306,12 +291,9 @@ def _radio_preset_lines(radio_presets: Any, unit_type: str | None) -> list[str]:
         channels = radio.get("channels") if isinstance(radio, Mapping) else None
         if not isinstance(channels, Mapping) or not channels:
             continue
-        name = _COCKPIT_RADIOS.get(
-            (unit_type or "", str(radio_id)), f"Radio {radio_id}"
-        )
-        offset = -1 if name in _ZERO_BASED_RADIOS else 0
+        name = cockpit_radio_name(unit_type, str(radio_id))
         parts = [
-            f"ch{_shifted(ch, offset)}: {channels[ch]:.3f} MHz"
+            f"ch{shifted_channel(ch, name)}: {channels[ch]:.3f} MHz"
             for ch in _sorted_channel_keys(channels)
             if isinstance(channels[ch], (int, float))
         ]
@@ -319,13 +301,6 @@ def _radio_preset_lines(radio_presets: Any, unit_type: str | None) -> list[str]:
             lines.append(f"  {name}: {', '.join(parts)}")
             wrote_any = True
     return lines if wrote_any else []
-
-
-def _shifted(channel: Any, offset: int) -> str:
-    try:
-        return str(int(str(channel)) + offset)
-    except ValueError:
-        return str(channel)
 
 
 def render_briefing_report(

@@ -27,12 +27,28 @@ silently auto-pulling an absent model, see `ollama_client.py`) are
 deliberately **not** caught here -- both are environment problems the
 caller should see and handle explicitly, not something this stage
 silently degrades on.
+
+**`comms`/`ndbs` numbers are verified against the source text the model
+was given, not trusted as-is** (required fix, `plans/mi-brief-prose/
+plan.md`'s review-stages4-6.md, closing the gap that review flagged:
+"a wrong frequency on the page is worse than none" -- alignment E5).
+After parsing, every number (`_NUMBER_RE`) in each `comms`/`ndbs` line
+must appear, by float value, somewhere in the exact user-message text
+`build_messages` sent to Ollama -- a line carrying a number the model
+was not given is dropped, with a `logger.warning` naming the item,
+never "corrected" to a guessed value. Normalises only by float equality
+(`"119.7"` == `"119.700"`), never a unit conversion. This is in addition
+to, not instead of, the system prompt's own instruction never to invent
+a number (`prompts.py`'s `_SYSTEM_PROMPT`) -- the same "defense in
+depth beyond the schema constraint" posture as every other check in
+this module.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import logging
+import re
 from typing import Any
 
 from miz.tree import BriefingText
@@ -46,6 +62,11 @@ logger = logging.getLogger(__name__)
 
 _VALID_EPISTEMIC_STATUS = ("INFERENCE", "ASSUMPTION")
 _VALID_CONFIDENCE = ("low", "medium", "high")
+
+#: Matches any integer or decimal number -- used both to pull candidate
+#: frequencies/channel numbers/digits out of a `comms`/`ndbs` line and to
+#: build the set of numbers the source text actually contains.
+_NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
 
 
 def synthesize_mission_understanding(
@@ -66,7 +87,46 @@ def synthesize_mission_understanding(
         )
         return understanding
 
+    source_numbers = _numbers_in(messages[1]["content"])
+    narrative = dataclasses.replace(
+        narrative,
+        value=dataclasses.replace(
+            narrative.value,
+            comms=_verified_lines(
+                narrative.value.comms, source_numbers, field_name="comms"
+            ),
+            ndbs=_verified_lines(
+                narrative.value.ndbs, source_numbers, field_name="ndbs"
+            ),
+        ),
+    )
     return dataclasses.replace(understanding, narrative=narrative)
+
+
+def _numbers_in(text: str) -> set[float]:
+    return {float(token) for token in _NUMBER_RE.findall(text)}
+
+
+def _verified_lines(
+    lines: tuple[str, ...], source_numbers: set[float], *, field_name: str
+) -> tuple[str, ...]:
+    """Drops any `field_name` line carrying a number not in
+    `source_numbers` -- see this module's docstring. A line with no
+    numbers at all (e.g. a `comms` entry naming a contact but no
+    frequency) always passes, since there is nothing to verify."""
+    verified: list[str] = []
+    for line in lines:
+        numbers = (float(token) for token in _NUMBER_RE.findall(line))
+        if all(number in source_numbers for number in numbers):
+            verified.append(line)
+        else:
+            logger.warning(
+                "dropping %s item carrying a number not found in the "
+                "source briefing text: %r",
+                field_name,
+                line,
+            )
+    return tuple(verified)
 
 
 def _parse_response(response: dict[str, Any]) -> Tagged[BriefingNarrative]:
@@ -100,6 +160,8 @@ def _parse_narrative_value(raw: Any) -> BriefingNarrative:
         friendly_operations=_validated_string_list(
             raw.get("friendly_operations"), field_name="friendly_operations"
         ),
+        comms=_validated_optional_string_list(raw.get("comms"), field_name="comms"),
+        ndbs=_validated_optional_string_list(raw.get("ndbs"), field_name="ndbs"),
     )
 
 
@@ -109,6 +171,17 @@ def _validated_string_list(raw: Any, *, field_name: str) -> tuple[str, ...]:
             f"expected 'narrative.value.{field_name}' to be a list of strings"
         )
     return tuple(raw)
+
+
+def _validated_optional_string_list(raw: Any, *, field_name: str) -> tuple[str, ...]:
+    """`comms`/`ndbs` (plan Stage 6) are optional -- absent entirely
+    (`raw is None`, an older stored reading or a model that omits them)
+    degrades to `()` rather than raising, unlike `support`/
+    `friendly_operations`'s own required check (`schema.
+    briefing_narrative`'s own module docstring)."""
+    if raw is None:
+        return ()
+    return _validated_string_list(raw, field_name=field_name)
 
 
 def _validated_epistemic_status(raw: Any) -> EpistemicStatus:

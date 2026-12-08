@@ -109,6 +109,22 @@ _TYPE_TO_OP_CLASS: dict[str, str] = {
 }
 
 
+#: `plans/mi-brief-prose/plan.md` Stage 2, U1 (answered 2026-12-08:
+#: "add `has_manpads` as a small, separate boolean"). Case-insensitive
+#: substring match over `Unit.type` -- a second, narrower keyword layer
+#: on top of `_TYPE_TO_OP_CLASS`'s own `OP_INFANTRY` bucket (MANPAD teams
+#: are already infantry; this only flags *which* infantry carries one),
+#: not a new `op_class`. Same deliberately-incomplete-table risk class as
+#: `_TYPE_TO_OP_CLASS` itself -- an unmapped MANPAD type contributes
+#: nothing (see module Risks).
+_MANPAD_TYPE_KEYWORDS: tuple[str, ...] = ("stinger", "manpad")
+
+
+def _has_manpads(unit_type: str) -> bool:
+    lowered = unit_type.lower()
+    return any(keyword in lowered for keyword in _MANPAD_TYPE_KEYWORDS)
+
+
 @dataclass(frozen=True, slots=True)
 class CoalitionTypePrior:
     """One coalition side's coarse unit-type set. `categories` is a
@@ -119,10 +135,15 @@ class CoalitionTypePrior:
     `dataclasses.asdict()` -> `json.dumps` (`schema.tags.Tagged`'s own
     convention) and a `frozenset` is not JSON-serializable; sorted so
     the set-valued comparison this dataclass represents doesn't also
-    depend on insertion order."""
+    depend on insertion order.
+
+    `has_manpads` (Stage 2 above) is `True` iff any unit on this side
+    matches `_MANPAD_TYPE_KEYWORDS` -- same no-position/no-count posture,
+    read past every author-only marker the same way `categories` is."""
 
     side: str
     categories: tuple[str, ...]
+    has_manpads: bool = False
 
 
 def derive_type_priors(mission: RawMission) -> tuple[CoalitionTypePrior, ...]:
@@ -134,13 +155,18 @@ def derive_type_priors(mission: RawMission) -> tuple[CoalitionTypePrior, ...]:
     priors: list[CoalitionTypePrior] = []
     for coalition in mission.coalitions:
         categories: set[str] = set()
+        has_manpads = False
         for country in coalition.countries:
             for group in country.groups:
                 for unit in group.units:
                     categories.add(_op_class_for(unit.type))
+                    if _has_manpads(unit.type):
+                        has_manpads = True
         priors.append(
             CoalitionTypePrior(
-                side=coalition.side, categories=tuple(sorted(categories))
+                side=coalition.side,
+                categories=tuple(sorted(categories)),
+                has_manpads=has_manpads,
             )
         )
     return tuple(priors)

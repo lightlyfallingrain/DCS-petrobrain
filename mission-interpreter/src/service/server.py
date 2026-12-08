@@ -37,6 +37,21 @@ Routes:
   `404` only when nothing at all is known for `key` (never `PUT`); every
   other state (including `failed`/`cancelled`) is a `200` with `state`
   naming it.
+- `GET /brief/current` -- the most-recently-started mission key's pilot
+  brief page JSON (`schema.pilot_brief_page.build_pilot_brief_json`,
+  `plans/mi-brief-prose/plan.md` Stage 6; "current" = `RunManager.
+  current_key()`, in-memory, reset on service restart). `404` with a
+  clear reason if no mission has ever started this process, or no
+  reading exists yet for the current key.
+- `GET /brief/<key>/images/<n>.png` -- streams the `n`-th (0-indexed)
+  `l10n/DEFAULT` briefing-image file straight from the stored `.miz`'s
+  zip member, `Content-Type: image/png`. `404` for an unknown key or an
+  out-of-range `n`.
+- Anything else is served as a static file from `static_dir` (the pilot
+  brief page itself, `static/index.html`) -- mirrors `raster_chart_
+  viewer/server.py`'s own `_serve_static`/`_guess_static_content_type`
+  (same traversal-safety check, same content-type table), not a new
+  pattern (root `CLAUDE.md`, "Do not reinvent the wheel").
 
 **No `DELETE`, no listing route** -- nothing in the plan's Stage 2
 description calls for either, and this service has no multi-tenant
@@ -48,12 +63,16 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 from urllib.parse import urlparse
 
-from runtime.route_read import RouteRead, read_route
+from runtime.route_read import RouteRead, read_briefing_images, read_route
+from schema.pilot_brief_page import build_pilot_brief_json
 from service.runs import BAD_MISSION_FILE_EXCEPTIONS, RunManager
 from service.store import ReadingStore, is_valid_key
 
@@ -65,18 +84,41 @@ logger = logging.getLogger(__name__)
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 7802
 
+#: `mission-interpreter/static/`, sibling to `src/` and `tests/` -- same
+#: layout `raster_chart_viewer/src/raster_chart_viewer/__main__.py`'s own
+#: `_DEFAULT_STATIC_DIR` already established.
+DEFAULT_STATIC_DIR = Path(__file__).resolve().parent.parent.parent / "static"
+
 _HEALTH_PATH = "/health"
 _MISSIONS_PREFIX = "/missions/"
 _READINGS_PREFIX = "/readings/"
 _FULL_SUFFIX = "/full"
 _FINISH_SUFFIX = "/finish-without-answers"
 _CANCEL_SUFFIX = "/cancel"
+_BRIEF_CURRENT_PATH = "/brief/current"
+_BRIEF_IMAGE_RE = re.compile(r"^/brief/(?P<key>[^/]+)/images/(?P<index>\d+)\.png$")
 
 #: Caps `PUT /missions/{key}`'s request body -- collector and MI each
 #: declare their own literal (module independence, no shared tuning
 #: loader outside body-layer). 6x the one measured 16 MB real sample
 #: (plan's "Constants checked" section), a first cut, not a tuned ceiling.
 MAX_MIZ_BODY_BYTES = 100 * 1024 * 1024
+
+#: Same content-type table `raster_chart_viewer/server.py` already
+#: established for its own static page -- not a new pattern.
+_STATIC_CONTENT_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "application/javascript",
+    ".css": "text/css",
+    ".png": "image/png",
+    ".svg": "image/svg+xml",
+    ".txt": "text/plain; charset=utf-8",
+    ".json": "application/json",
+}
+
+
+def _guess_static_content_type(path: Path) -> str:
+    return _STATIC_CONTENT_TYPES.get(path.suffix.lower(), "application/octet-stream")
 
 
 def _key_from(path: str, prefix: str, suffix: str = "") -> str | None:
@@ -90,8 +132,10 @@ def _key_from(path: str, prefix: str, suffix: str = "") -> str | None:
 
 
 def _make_handler(
-    store: ReadingStore, manager: RunManager
+    store: ReadingStore, manager: RunManager, static_dir: Path
 ) -> type[BaseHTTPRequestHandler]:
+    resolved_static_dir = static_dir.resolve()
+
     class MissionInterpreterRequestHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             path = urlparse(self.path).path
@@ -102,7 +146,16 @@ def _make_handler(
             if key is not None:
                 self._handle_get_reading(key)
                 return
-            self._respond_json(404, {"error": f"not found: {path}"})
+            if path == _BRIEF_CURRENT_PATH:
+                self._handle_get_brief_current()
+                return
+            image_match = _BRIEF_IMAGE_RE.match(path)
+            if image_match is not None:
+                self._handle_get_brief_image(
+                    image_match["key"], int(image_match["index"])
+                )
+                return
+            self._serve_static(path)
 
         def do_PUT(self) -> None:
             path = urlparse(self.path).path
@@ -181,8 +234,78 @@ def _make_handler(
                 self._respond_json(400, {"error": f"bad mission file: {exc}"})
                 return
             store.save_route(key, result)
+            # Plan Stage 6: the own side's briefing-image filenames,
+            # read once here (a second, cheap `read_miz` pass) and stored
+            # in `images.json` -- never re-parsed by `GET /brief/...`.
+            store.save_images(key, read_briefing_images(store.miz_path(key)))
             self._respond_json(200, store.load_route(key))
             manager.announce_mission_start(key)
+
+        def _handle_get_brief_current(self) -> None:
+            key = manager.current_key()
+            if key is None:
+                self._respond_json(404, {"error": "no mission has started yet"})
+                return
+            understanding = store.load_understanding(key)
+            if understanding is None:
+                self._respond_json(
+                    404, {"error": f"no reading yet for current mission {key!r}"}
+                )
+                return
+            page = build_pilot_brief_json(understanding)
+            images = store.load_images(key)
+            # `key` itself (so the page can build each image's URL) is a
+            # service-level fact, not part of the stored `understanding.json`
+            # `build_pilot_brief_json` reads -- added here, not there.
+            page["key"] = key
+            page["images"] = [
+                {"index": index, "filename": name} for index, name in enumerate(images)
+            ]
+            self._respond_json(200, page)
+
+        def _handle_get_brief_image(self, key: str, index: int) -> None:
+            if not is_valid_key(key):
+                self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
+                return
+            images = store.load_images(key)
+            if index < 0 or index >= len(images):
+                self._respond_json(
+                    404, {"error": f"image index {index} out of range for {key!r}"}
+                )
+                return
+            miz_path = store.miz_path(key)
+            member = f"l10n/DEFAULT/{images[index]}"
+            try:
+                with zipfile.ZipFile(miz_path) as archive:
+                    data = archive.read(member)
+            except (FileNotFoundError, KeyError, zipfile.BadZipFile) as exc:
+                self._respond_json(
+                    404, {"error": f"could not read image {index} for {key!r}: {exc}"}
+                )
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _serve_static(self, path: str) -> None:
+            relative = "index.html" if path == "/" else path.lstrip("/")
+            candidate = (resolved_static_dir / relative).resolve()
+            try:
+                candidate.relative_to(resolved_static_dir)
+            except ValueError:
+                self._respond_json(403, {"error": "forbidden"})
+                return
+            if not candidate.is_file():
+                self._respond_json(404, {"error": f"not found: {path}"})
+                return
+            data = candidate.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", _guess_static_content_type(candidate))
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
 
         def _handle_post_full(self, key: str) -> None:
             if not is_valid_key(key):
@@ -261,11 +384,13 @@ class MissionInterpreterServer:
         manager: RunManager,
         host: str = DEFAULT_HOST,
         port: int = DEFAULT_PORT,
+        static_dir: Path = DEFAULT_STATIC_DIR,
     ) -> None:
         self._store = store
         self._manager = manager
         self._host = host
         self._port = port
+        self._static_dir = static_dir
         self._httpd: ThreadingHTTPServer | None = None
 
     def __enter__(self) -> Self:
@@ -288,7 +413,8 @@ class MissionInterpreterServer:
 
     def open(self) -> None:
         self._httpd = ThreadingHTTPServer(
-            (self._host, self._port), _make_handler(self._store, self._manager)
+            (self._host, self._port),
+            _make_handler(self._store, self._manager, self._static_dir),
         )
         logger.info(
             "mission-interpreter service listening on %s:%d", self._host, self.port

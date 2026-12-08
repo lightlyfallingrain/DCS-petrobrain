@@ -34,19 +34,32 @@ from dataclasses import dataclass
 
 from miz.tree import BriefingText, Coalition, Country, Group, RawMission, TriggerZone
 
+#: `RawMission.briefing_images`' side-letter keys, by coalition-side name
+#: -- `plans/mi-brief-prose/plan.md` Stage 1. The only place this mapping
+#: exists; `RawMission.briefing_images` itself is keyed by letter only
+#: (real `pictureFileName<R|B|N>` field names), never by side name.
+_SIDE_LETTERS: dict[str, str] = {"red": "R", "blue": "B", "neutrals": "N"}
+
 
 @dataclass(frozen=True, slots=True)
 class CrewAvailableMission:
     """The subset of a parsed mission a crew could plausibly know about
     before any model-based interpretation happens. Still deterministic,
     filtered output -- not yet a Mission Understanding (that schema is a
-    later stage, not built yet)."""
+    later stage, not built yet).
+
+    `briefing_images` (Stage 1) carries only `own_side`'s own entry from
+    `RawMission.briefing_images` -- own-side-only, the same posture every
+    other side-dependent field on this dataclass already has (unlike
+    `kneeboard_images`, which is a flat zip-path list with no side
+    attached in the file at all, so it stays unfiltered)."""
 
     theatre: str
     coalitions: tuple[Coalition, ...]
     trigger_zones: tuple[TriggerZone, ...]
     briefing: BriefingText
     kneeboard_images: tuple[str, ...]
+    briefing_images: tuple[str, ...] = ()
 
 
 def filter_crew_available(
@@ -68,12 +81,17 @@ def filter_crew_available(
     coalitions = tuple(
         _filter_coalition(coalition, own_side) for coalition in mission.coalitions
     )
+    side_letter = _SIDE_LETTERS.get(own_side) if own_side is not None else None
+    briefing_images = (
+        mission.briefing_images.get(side_letter, ()) if side_letter is not None else ()
+    )
     return CrewAvailableMission(
         theatre=mission.theatre,
         coalitions=coalitions,
         trigger_zones=mission.trigger_zones,
         briefing=mission.briefing,
         kneeboard_images=mission.kneeboard_images,
+        briefing_images=briefing_images,
     )
 
 

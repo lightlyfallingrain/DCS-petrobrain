@@ -187,6 +187,7 @@ def _raw_mission_with_route_point(x: float, y: float) -> RawMission:
         trigger_rules=(),
         briefing=BriefingText(None, None, None, None, None),
         kneeboard_images=(),
+        briefing_images={},
         trig_raw={},
         raw={},
     )

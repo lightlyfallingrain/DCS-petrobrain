@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fixtures.synthetic_mission import write_synthetic_miz
+from fixtures.synthetic_mission import BRIEFING_IMAGE_FILENAME, write_synthetic_miz
 
 from miz.mission_key import mission_key
 from service.runs import RunManager
@@ -513,3 +513,125 @@ def test_put_non_finite_route_point_is_400_bad_mission_file(
 
     get_status, _get_body = _get(base_url, f"/readings/{key}")
     assert get_status == 404
+
+
+# -- pilot brief page (`plans/mi-brief-prose/plan.md` Stage 6) ----------
+
+
+def test_brief_current_before_any_mission_is_404(
+    running_server: tuple[str, ReadingStore, RunManager],
+) -> None:
+    base_url, _, _ = running_server
+    status, body = _get(base_url, "/brief/current")
+    assert status == 404
+    assert "no mission has started" in body["error"]
+
+
+def test_brief_current_before_a_reading_exists_is_404(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    """A route-only `PUT` (no `POST .../full` yet) already sets `current_
+    key()` (`announce_mission_start`), but there is no reading yet --
+    `404`, not a crash on a missing `understanding.json`."""
+    base_url, _, _ = running_server
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+
+    status, body = _get(base_url, "/brief/current")
+    assert status == 404
+    assert "no reading yet" in body["error"]
+
+
+def test_brief_current_after_full_run_returns_the_page_json(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    base_url, _, _ = running_server
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    _post(base_url, f"/readings/{synthetic_key}/full")
+    _wait_for_terminal_state(base_url, synthetic_key)
+
+    status, body = _get(base_url, "/brief/current")
+
+    assert status == 200
+    assert body["key"] == synthetic_key
+    assert body["flight"]["side"] == "blue"
+    assert body["images"] == []
+
+
+def test_brief_current_lists_no_images_for_the_default_fixture(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    """The default synthetic fixture's own side (`"blue"`) has no
+    briefing images (only `"R"` carries one when `include_briefing_
+    images=True` -- `test_filter.test_briefing_images_scoped_to_own_
+    side` covers that own-side resolution directly); end to end, `PUT`
+    stores an empty `images.json` for it, not an error."""
+    base_url, _, _ = running_server
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    _post(base_url, f"/readings/{synthetic_key}/full")
+    _wait_for_terminal_state(base_url, synthetic_key)
+
+    status, body = _get(base_url, "/brief/current")
+    assert status == 200
+    assert body["images"] == []
+
+
+def test_brief_image_serves_png_bytes_and_404s_out_of_range(
+    running_server: tuple[str, ReadingStore, RunManager], tmp_path: Path
+) -> None:
+    """Exercises `GET /brief/{key}/images/{n}.png` directly against a
+    stored `images.json` + a `.miz` that actually carries the matching
+    `l10n/DEFAULT/<filename>` zip member -- independent of which side
+    `PUT`'s own ownship resolution would pick (covered separately)."""
+    from miz.mission_key import mission_key
+
+    miz_path = write_synthetic_miz(
+        tmp_path / "with_images.miz", include_briefing_images=True
+    )
+    miz_bytes = miz_path.read_bytes()
+    with io.BytesIO(miz_bytes) as buffer:
+        key = mission_key(buffer)
+
+    base_url, store, _ = running_server
+    _put(base_url, f"/missions/{key}", miz_bytes)
+    store.save_images(key, (BRIEFING_IMAGE_FILENAME,))
+
+    with urllib.request.urlopen(f"{base_url}/brief/{key}/images/0.png") as response:
+        assert response.status == 200
+        assert response.headers["Content-Type"] == "image/png"
+        assert response.read().startswith(b"\x89PNG")
+
+    image_status, image_body = _get(base_url, f"/brief/{key}/images/9.png")
+    assert image_status == 404
+    assert "out of range" in image_body["error"]
+
+
+def test_brief_image_unknown_key_is_404(
+    running_server: tuple[str, ReadingStore, RunManager],
+) -> None:
+    base_url, _, _ = running_server
+    status, _body = _get(base_url, f"/brief/{'a' * 64}/images/0.png")
+    assert status == 404
+
+
+def test_static_index_html_is_served_at_root(
+    running_server: tuple[str, ReadingStore, RunManager],
+) -> None:
+    base_url, _, _ = running_server
+    with urllib.request.urlopen(f"{base_url}/") as response:
+        assert response.status == 200
+        assert response.headers["Content-Type"].startswith("text/html")
+        assert b"Pilot brief" in response.read()
+
+
+def test_static_path_traversal_is_forbidden(
+    running_server: tuple[str, ReadingStore, RunManager],
+) -> None:
+    base_url, _, _ = running_server
+    status, _body = _get(base_url, "/../../etc/passwd")
+    assert status == 403

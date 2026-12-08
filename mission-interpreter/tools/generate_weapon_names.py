@@ -13,7 +13,14 @@ The pydcs files are read as text and never imported or executed.
 
     python3 tools/generate_weapon_names.py <unpacked-pydcs-dir> [version]
 
-writes `src/miz/weapon_names.py` beside this tool's subproject.
+writes `src/miz/weapon_names.py` beside this tool's subproject,
+**overwriting the whole file** (see `main`'s own `lines` list, which ends
+right after `weapon_name()`) -- `src/miz/weapon_short_names.py`'s
+`short_weapon_name` is a regex parse over the long names this generates,
+kept in a separate, never-regenerated module for exactly that reason. If
+a future pydcs release reshapes the long-name text (a different word
+order, a renamed descriptor), `short_weapon_name`'s regexes may need a
+matching update -- check its own tests after regenerating this file.
 """
 
 import re

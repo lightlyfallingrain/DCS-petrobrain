@@ -77,6 +77,18 @@ class _NoPlaceWorldModelClient(_FakeWorldModelClient):
         return {"x": x, "z": z, "nearest_settlement": None}
 
 
+class _FakeWorldModelClientWithMgrs(_FakeWorldModelClient):
+    """Plan Stage 6: `NavLeg.to_mgrs`/`FriendlyGround.mgrs` read
+    `describe_position`'s own `mgrs` field -- `_FakeWorldModelClient`
+    doesn't carry one (mirrors an older world-model build), so this
+    variant is used only by the tests that exercise that field."""
+
+    def get_describe_position(self, x: float, z: float) -> dict[str, Any]:
+        result = super().get_describe_position(x, z)
+        result["mgrs"] = f"MGRS({x},{z})"
+        return result
+
+
 def _route_point(
     x: float, y: float, alt: float, speed: float, point_type: str = "Turning Point"
 ) -> RoutePoint:
@@ -304,15 +316,17 @@ def _rescue_angels_mission() -> RawMission:
         trigger_rules=(),
         briefing=_EMPTY_BRIEFING,
         kneeboard_images=(),
+        briefing_images={},
         trig_raw={"start_time": 47400},
         raw={"start_time": 47400},
     )
 
 
-def _build_facts(raw: RawMission) -> Any:
+def _build_facts(raw: RawMission, client: Any = None) -> Any:
     own_side = find_ownship_side(raw)
     crew_available = filter_crew_available(raw, own_side)
-    client = _FakeWorldModelClient()
+    if client is None:
+        client = _FakeWorldModelClient()
     enriched = enrich_mission(crew_available, client)
 
     groups = [
@@ -517,6 +531,122 @@ def test_ownship_group_excluded_from_friendly_flights() -> None:
     assert "800" not in {f.callsign for f in facts.friendly_flights}
 
 
+def test_static_own_side_group_is_not_a_friendly_flight() -> None:
+    """Performance review, `plans/mi-brief-prose/performance.md`: a
+    `category == "static"` own-side group is scenery, not a flight (451
+    of 459 own-side candidates on the real CSAR mission were static) --
+    it must never surface as a `FriendlyFlight`. Already covered by
+    `_GROUND_CATEGORIES` for `vehicle`/`ship`; this is the third,
+    previously-unfiltered category."""
+    statue = Group(
+        group_id=90,
+        name="Statue",
+        category="static",
+        hidden=False,
+        hidden_on_planner=False,
+        hidden_on_mfd=False,
+        late_activation=False,
+        route=None,
+        units=(
+            Unit(
+                unit_id=90,
+                name="Statue",
+                type="houses1arm",
+                x=0.0,
+                y=0.0,
+                skill="",
+                raw={},
+            ),
+        ),
+        raw={},
+    )
+    raw = _with_extra_red_groups(_rescue_angels_mission(), statue)
+    facts = _build_facts(raw)
+
+    assert "Statue" not in {f.callsign for f in facts.friendly_flights}
+    assert all(f.group_id != 90 for f in facts.friendly_flights)
+
+
+def test_friendly_flights_carry_group_id() -> None:
+    """`plans/mi-brief-prose/plan.md` Stage 3: `group_id` is the flight's
+    own `Group.group_id`, needed by `filter.relevance`'s order test and
+    a later Follow-grouping stage."""
+    facts = _build_facts(_rescue_angels_mission())
+
+    by_callsign = {f.callsign: f for f in facts.friendly_flights}
+    assert by_callsign["241"].group_id == 2
+    assert by_callsign["242"].group_id == 3
+
+
+def test_friendly_flights_with_no_route_are_never_relevant() -> None:
+    """Every other-side flight in this fixture has `route=Route(points=
+    ())` -- `filter.relevance.is_relevant_flight`'s own single-waypoint
+    guard means none of them can be relevant, regardless of position."""
+    facts = _build_facts(_rescue_angels_mission())
+
+    assert all(not f.relevant for f in facts.friendly_flights)
+
+
+def test_friendly_flight_near_own_route_is_relevant() -> None:
+    """Stage 3's own wiring, end to end: a flight with a real waypoint
+    sitting on ownship's own route, at a low altitude, is relevant --
+    added on top of the base fixture rather than editing it."""
+    import dataclasses
+
+    raw = _rescue_angels_mission()
+    extra_flight = Group(
+        group_id=7,
+        name="Relevant Flight",
+        category="helicopter",
+        hidden=False,
+        hidden_on_planner=False,
+        hidden_on_mfd=False,
+        late_activation=False,
+        route=Route(
+            points=(
+                _route_point(0.0, 0.0, 500.0, 50.0),
+                # Sits exactly on ownship's own WP1 (see
+                # `_rescue_angels_mission`'s own route), at a low altitude.
+                _route_point(136185.90912865, 64335.566100338, 500.0, 50.0),
+            )
+        ),
+        units=(
+            Unit(
+                unit_id=8,
+                name="RelevantUnit",
+                type="Mi-8MT",
+                x=0.0,
+                y=0.0,
+                skill="Average",
+                raw={},
+                callsign=900,
+            ),
+        ),
+        raw={},
+        task="Transport",
+    )
+    country = raw.coalitions[0].countries[0]
+    raw = dataclasses.replace(
+        raw,
+        coalitions=(
+            dataclasses.replace(
+                raw.coalitions[0],
+                countries=(
+                    dataclasses.replace(
+                        country, groups=(*country.groups, extra_flight)
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    facts = _build_facts(raw)
+
+    by_callsign = {f.callsign: f for f in facts.friendly_flights}
+    assert by_callsign["900"].relevant is True
+    assert by_callsign["900"].group_id == 7
+
+
 def test_no_ownship_resolved_degrades_to_none_not_a_guess() -> None:
     """`own_side`/`ownship_group`/`ownship_unit_type` all `None` (the
     caller's own degrade path when `find_ownship` found 0/>=2 matches) --
@@ -569,3 +699,356 @@ def test_loadout_station_numbers_come_from_the_pylon_table_key() -> None:
         "X",
     )
     assert facts.loadout.stations == (1, 3, 6, 9)
+
+
+def _with_extra_red_groups(raw: RawMission, *extra: Group) -> RawMission:
+    """Appends `extra` own-side (`"red"`) groups to `raw`'s one country --
+    the same "add on top of the base fixture rather than editing it"
+    pattern `test_friendly_flight_near_own_route_is_relevant` already
+    uses."""
+    import dataclasses
+
+    country = raw.coalitions[0].countries[0]
+    return dataclasses.replace(
+        raw,
+        coalitions=(
+            dataclasses.replace(
+                raw.coalitions[0],
+                countries=(
+                    dataclasses.replace(country, groups=(*country.groups, *extra)),
+                ),
+            ),
+            *raw.coalitions[1:],
+        ),
+    )
+
+
+def test_follow_linked_group_folds_into_one_friendly_flight() -> None:
+    """Plan Stage 4: a `Follow` task on one group's route, naming
+    another own-side group, folds into one `FriendlyFlight` -- count
+    summed, `mission_label` from the lead group's own task (the CSAR
+    21+252 worked example, `plans/mi-brief-prose/explore-notes.md`)."""
+    lead = Group(
+        group_id=21,
+        name="21",
+        category="helicopter",
+        hidden=False,
+        hidden_on_planner=False,
+        hidden_on_mfd=False,
+        late_activation=False,
+        route=Route(points=(_route_point(500.0, 500.0, 400.0, 50.0),)),
+        units=(
+            Unit(
+                unit_id=21,
+                name="21",
+                type="Mi-8MT",
+                x=500.0,
+                y=500.0,
+                skill="Average",
+                raw={},
+                callsign=21,
+            ),
+        ),
+        raw={},
+        task="Transport",
+    )
+    follower_point = RoutePoint(
+        x=600.0,
+        y=600.0,
+        alt=400.0,
+        alt_type="BARO",
+        speed=50.0,
+        type="Turning Point",
+        action="Turning Point",
+        eta=0.0,
+        eta_locked=True,
+        raw={
+            "task": {
+                "params": {"tasks": {1: {"id": "Follow", "params": {"groupId": 21}}}}
+            }
+        },
+    )
+    follower = Group(
+        group_id=22,
+        name="22",
+        category="helicopter",
+        hidden=False,
+        hidden_on_planner=False,
+        hidden_on_mfd=False,
+        late_activation=False,
+        route=Route(points=(follower_point,)),
+        units=(
+            Unit(
+                unit_id=22,
+                name="22",
+                type="Mi-8MT",
+                x=600.0,
+                y=600.0,
+                skill="Average",
+                raw={},
+                callsign=22,
+            ),
+        ),
+        raw={},
+        task="Transport",
+    )
+
+    raw = _with_extra_red_groups(_rescue_angels_mission(), lead, follower)
+    facts = _build_facts(raw)
+
+    by_group_id = {f.group_id: f for f in facts.friendly_flights}
+    assert 22 not in by_group_id
+    merged = by_group_id[21]
+    assert merged.count == 2
+    assert merged.mission_label == "Transport"
+    assert merged.callsign == "21, 22"
+
+
+def test_attack_task_names_a_static_target_but_not_a_mobile_one() -> None:
+    """Plan Stage 4: `target_place_name` resolves only when the attack
+    task's target group's `category == "static"` -- never for a mobile
+    (e.g. `"vehicle"`) target (explore notes: "only if it is 'known
+    unit'... fixed targets... yes. Non-fixed targets... not built yet")."""
+
+    def _attacker(group_id: int, target_group_id: int) -> Group:
+        point = RoutePoint(
+            x=0.0,
+            y=0.0,
+            alt=1000.0,
+            alt_type="BARO",
+            speed=100.0,
+            type="Turning Point",
+            action="Turning Point",
+            eta=0.0,
+            eta_locked=True,
+            raw={
+                "task": {
+                    "params": {
+                        "tasks": {
+                            1: {
+                                "id": "AttackGroup",
+                                "params": {"groupId": target_group_id},
+                            }
+                        }
+                    }
+                }
+            },
+        )
+        return Group(
+            group_id=group_id,
+            name=f"Attacker{group_id}",
+            category="plane",
+            hidden=False,
+            hidden_on_planner=False,
+            hidden_on_mfd=False,
+            late_activation=False,
+            route=Route(points=(point,)),
+            units=(
+                Unit(
+                    unit_id=group_id,
+                    name=f"Attacker{group_id}",
+                    type="Su-25",
+                    x=0.0,
+                    y=0.0,
+                    skill="Average",
+                    raw={},
+                    callsign=group_id,
+                ),
+            ),
+            raw={},
+            task="CAS",
+        )
+
+    def _target(group_id: int, category: str) -> Group:
+        return Group(
+            group_id=group_id,
+            name=f"Target{group_id}",
+            category=category,
+            hidden=False,
+            hidden_on_planner=False,
+            hidden_on_mfd=False,
+            late_activation=False,
+            route=None,
+            units=(
+                Unit(
+                    unit_id=group_id,
+                    name=f"Target{group_id}",
+                    type="Building",
+                    x=1000.0,
+                    y=1000.0,
+                    skill="",
+                    raw={},
+                ),
+            ),
+            raw={},
+        )
+
+    raw = _rescue_angels_mission()
+    enemy_country = Country(
+        name="Enemy",
+        country_id=99,
+        groups=(_target(900, "static"), _target(901, "vehicle")),
+    )
+    enemy_coalition = Coalition(side="blue", countries=(enemy_country,))
+    raw = _with_extra_red_groups(raw, _attacker(30, 900), _attacker(31, 901))
+    import dataclasses
+
+    raw = dataclasses.replace(raw, coalitions=(*raw.coalitions, enemy_coalition))
+
+    facts = _build_facts(raw)
+
+    by_group_id = {f.group_id: f for f in facts.friendly_flights}
+    assert by_group_id[30].target_place_name == "Place(1000.0,1000.0)"
+    assert by_group_id[31].target_place_name is None
+
+
+def test_friendly_ground_relevant_near_route_not_relevant_far() -> None:
+    """Plan Stage 4, E10: an own-side `vehicle` group near the own
+    route is `relevant`, one far away is kept as data but not relevant
+    (CSAR's "PAN"/"SAA" worked example)."""
+    pan = Group(
+        group_id=40,
+        name="PAN",
+        category="vehicle",
+        hidden=False,
+        hidden_on_planner=False,
+        hidden_on_mfd=False,
+        late_activation=False,
+        route=None,
+        units=(
+            Unit(
+                unit_id=40,
+                name="PAN",
+                type="BTR-82A",
+                x=103128.5859375,
+                y=82819.5390625,
+                skill="",
+                raw={},
+            ),
+        ),
+        raw={},
+    )
+    saa = Group(
+        group_id=41,
+        name="SAA",
+        category="vehicle",
+        hidden=False,
+        hidden_on_planner=False,
+        hidden_on_mfd=False,
+        late_activation=False,
+        route=None,
+        units=(
+            Unit(
+                unit_id=41,
+                name="SAA",
+                type="BTR-80",
+                x=0.0,
+                y=0.0,
+                skill="",
+                raw={},
+            ),
+        ),
+        raw={},
+    )
+
+    raw = _with_extra_red_groups(_rescue_angels_mission(), pan, saa)
+    facts = _build_facts(raw, client=_FakeWorldModelClientWithMgrs())
+
+    by_name = {g.name: g for g in facts.friendly_ground}
+    assert by_name["PAN"].relevant is True
+    assert by_name["PAN"].unit_type == "BTR-82A"
+    assert by_name["PAN"].nearest_waypoint_index == 0
+    assert by_name["PAN"].mgrs == "MGRS(103128.5859375,82819.5390625)"
+    assert by_name["SAA"].relevant is False
+
+
+def test_nav_leg_carries_destination_mgrs() -> None:
+    """Plan Stage 6: `NavLeg.to_mgrs` is the leg's destination waypoint's
+    own MGRS, from `describe_position`."""
+    facts = _build_facts(
+        _rescue_angels_mission(), client=_FakeWorldModelClientWithMgrs()
+    )
+
+    assert facts.nav_table[0].to_mgrs == "MGRS(136185.90912865,64335.566100338)"
+
+
+class _CountingWorldModelClient(_FakeWorldModelClientWithMgrs):
+    """Counts `describe_position` calls -- performance review,
+    `plans/mi-brief-prose/performance.md`: `_mgrs_for` used to re-fetch a
+    coordinate MI-2's own enrichment pass had already resolved. Wraps
+    `_FakeWorldModelClientWithMgrs` so the `mgrs` field is still present,
+    the same shape the fix reads off the already-enriched `world_ref`."""
+
+    def __init__(self) -> None:
+        self.describe_position_calls = 0
+
+    def get_describe_position(self, x: float, z: float) -> dict[str, Any]:
+        self.describe_position_calls += 1
+        return super().get_describe_position(x, z)
+
+
+def test_nav_table_and_friendly_ground_mgrs_make_no_extra_describe_position_call() -> (
+    None
+):
+    """Stage 4's `to_mgrs`/`mgrs` fields read `mgrs` off the `WorldRef`
+    MI-2's own enrichment pass already built for that exact coordinate
+    (`world_enrich.enrich.enrich_mission`'s route-point and group-
+    representative-position walks) -- never a second `describe_position`
+    call for a coordinate already resolved. Counts calls across the
+    whole `_build_facts` pipeline (enrichment + `build_briefing_facts`),
+    so a regression anywhere in that path would show up here, not just
+    at the two sites the performance review named."""
+    pan = Group(
+        group_id=40,
+        name="PAN",
+        category="vehicle",
+        hidden=False,
+        hidden_on_planner=False,
+        hidden_on_mfd=False,
+        late_activation=False,
+        route=None,
+        units=(
+            Unit(
+                unit_id=40,
+                name="PAN",
+                type="BTR-82A",
+                x=103128.5859375,
+                y=82819.5390625,
+                skill="",
+                raw={},
+            ),
+        ),
+        raw={},
+    )
+    raw = _with_extra_red_groups(_rescue_angels_mission(), pan)
+    own_side = find_ownship_side(raw)
+    crew_available = filter_crew_available(raw, own_side)
+    client = _CountingWorldModelClient()
+    enriched = enrich_mission(crew_available, client)
+    calls_after_enrichment = client.describe_position_calls
+    assert calls_after_enrichment > 0  # the enrichment pass itself does call it
+
+    groups = [
+        group
+        for coalition in enriched.coalitions
+        for country in coalition.countries
+        for group in country.groups
+    ]
+    ownship_group = next(
+        g for g in groups if g.group.units and g.group.units[0].skill == "Player"
+    )
+    facts = build_briefing_facts(
+        raw, enriched, own_side, ownship_group, "Mi-8MT", client
+    )
+
+    # `to_mgrs`/`mgrs` are still populated (the fix reads real data, not
+    # a dropped field) ...
+    assert facts.nav_table[0].to_mgrs is not None
+    by_name = {g.name: g for g in facts.friendly_ground}
+    assert by_name["PAN"].mgrs is not None
+    # ... but `build_briefing_facts` itself made zero further
+    # `describe_position` calls for the nav leg / ground group whose
+    # position was already enriched (only `_bullseye_name`'s own,
+    # unrelated lookup may still run inside this call).
+    bullseye_calls = 1  # _rescue_angels_mission() sets a bullseye.
+    assert client.describe_position_calls == calls_after_enrichment + bullseye_calls

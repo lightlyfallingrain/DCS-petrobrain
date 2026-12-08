@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 from conftest import REAL_SAMPLE_MIZ_PATH
 from fixtures.synthetic_mission import (
+    BRIEFING_IMAGE_FILENAME,
     HIDDEN_GROUP_NAME,
     LATE_ACTIVATION_GROUP_NAME,
     MFD_HIDDEN_GROUP_NAME,
@@ -195,6 +196,7 @@ def test_visible_enemy_group_is_excluded_regardless_of_side() -> None:
         trigger_rules=(),
         briefing=_EMPTY_BRIEFING,
         kneeboard_images=(),
+        briefing_images={},
         trig_raw={},
         raw={},
     )
@@ -240,3 +242,23 @@ def test_real_sample_excludes_every_other_side_and_own_side_late_activation() ->
 
     assert crew_group_names.isdisjoint(other_side_names)
     assert crew_group_names.isdisjoint(own_side_late_activation_names)
+
+
+def test_briefing_images_scoped_to_own_side(tmp_path: Path) -> None:
+    """`plans/mi-brief-prose/plan.md` Stage 1: only `own_side`'s own
+    entry from `RawMission.briefing_images` survives onto
+    `CrewAvailableMission` -- the fixture's own briefing image is on the
+    red side ("R") only, blue's own entry ("B") is a confirmed-empty
+    array (see `test_reader.py`'s own coverage of that shape)."""
+    raw = read_miz(
+        write_synthetic_miz(tmp_path / "synthetic.miz", include_briefing_images=True)
+    )
+
+    red = filter_crew_available(raw, "red")
+    assert red.briefing_images == (BRIEFING_IMAGE_FILENAME,)
+
+    blue = filter_crew_available(raw, "blue")
+    assert blue.briefing_images == ()
+
+    no_own_side = filter_crew_available(raw, None)
+    assert no_own_side.briefing_images == ()

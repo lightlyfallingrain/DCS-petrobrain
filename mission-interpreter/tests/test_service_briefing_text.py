@@ -206,7 +206,13 @@ def test_answers_from_understanding_reads_stored_json_and_skips_junk() -> None:
 def test_loadout_prints_weapon_names_with_pylons_and_no_8000m_wind() -> None:
     """User, 2026-12-07: "need proper weapon names"; the 8000 m wind and
     the "meteo" word are gone. Pylons from the Syria mission flown that
-    day (stations 1..6)."""
+    day (stations 1..6).
+
+    **Plan `mi-brief-prose` Stage 5 (2026-12-08)** switched this
+    renderer from `miz.weapon_names.weapon_name` (the long name) to
+    `miz.weapon_short_names.short_weapon_name` (count + designation
+    only) -- this test's own expected strings are updated to match that
+    planned behaviour change, per the Implementer's report."""
     facts = {
         "weather": {
             "wind": [
@@ -233,14 +239,8 @@ def test_loadout_prints_weapon_names_with_pylons_and_no_8000m_wind() -> None:
     assert "8000 m" not in text
     assert "meteo" not in text
     assert "    - at GRND 3 m/s, 300°" in text.splitlines()
-    assert (
-        "    - 2 x 9M114 Shturm (AT-6 Spiral) - ATGM, SACLOS, HEAT (pylons 1, 2, 5)"
-        in text.splitlines()
-    )
-    assert (
-        "    - B-8V20A - 20 x UnGd Rkts, 80 mm S-8OFP2 MPP (pylons 3, 4)"
-        in text.splitlines()
-    )
+    assert "    - 2 x 9M114 Shturm (pylons 1, 2, 5)" in text.splitlines()
+    assert "    - 20 x S-8OFP2 (pylons 3, 4)" in text.splitlines()
     assert "    - {some-mod-store} (pylon 6)" in text.splitlines()
 
 

@@ -42,6 +42,7 @@ subproject, so the prefix stays reserved.
 - [[MI-5b]] — Player questions — web form
 - [[MI-6]] — Runtime compilation
 - [[MI-7]] — Mission reading from the briefing
+- [[MI-8]] — The pilot's brief as a LAN page
 
 ## Backlog
 
@@ -63,6 +64,9 @@ sibling follows.
 - [[MI-B5]] — filed 2026-12-05, BL-15 Stage 2 security deep analysis: no decompression-bomb guard
   on `.miz` zip-member reads (`archive.read(member)` with no uncompressed-size cap), now reachable
   from a live network pipeline (collector + MI's `PUT /missions/{key}`), not just an offline CLI
+- [[MI-B6]] — filed 2026-12-08, mi-brief-prose security deep analysis: same zip-bomb gap as
+  `[[MI-B5]]` plus the same narrow-exception-catch gap as `[[MI-B2]]`, both at the new
+  `GET /brief/<key>/images/<n>.png` site, repeatable via GET with no new upload needed
 
 `MI-6` was the last planned Mission Interpreter stage per the parent plan's own stage list. The
 two sections below are orientation narrative rather than entries, and are kept here verbatim: the

@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pilot brief</title>
+<style>
+  :root {
+    --bg: #e9edf0; --card: #f8fafb; --ink: #1b2329; --muted: #5b6770; --rule: #c9d1d7;
+    --accent: #2c5a9e;
+    --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: ui-monospace, "SF Mono", "Consolas", monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #12171b; --card: #1a2126; --ink: #e2e8ec; --muted: #94a1aa; --rule: #2e3940; --accent: #7fb0f0; }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: var(--sans); font-size: 15px; line-height: 1.5;
+  }
+  .wrap {
+    max-width: 1280px; margin: 0 auto; padding: 24px 16px 48px;
+    display: grid; gap: 20px;
+  }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+  @media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+  .card {
+    background: var(--card); border: 1px solid var(--rule); border-radius: 6px;
+    padding: 16px 18px; display: grid; gap: 16px; min-width: 0;
+  }
+  .sec { display: grid; gap: 6px; }
+  .sec h2 {
+    font-size: 12px; letter-spacing: .07em; text-transform: uppercase;
+    margin: 0; color: var(--muted); font-weight: 600;
+  }
+  .mono { font-family: var(--mono); font-size: 13.5px; }
+  .line { margin: 0; }
+  table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 13px; }
+  th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+  th { font-family: var(--sans); font-weight: 600; font-size: 11.5px; color: var(--muted); text-transform: uppercase; }
+  td.n { text-align: right; }
+  .note { color: var(--muted); font-size: 13px; }
+  .imgs { position: sticky; top: 16px; }
+  figure { margin: 0 0 14px; display: grid; gap: 4px; }
+  figure img { width: 100%; height: auto; border-radius: 4px; border: 1px solid var(--rule); display: block; }
+  figcaption { font-size: 12px; color: var(--muted); }
+  .empty { color: var(--muted); font-style: italic; }
+  #error { color: #b44; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Pilot brief</h1>
+    <p class="sub" id="mission-key">Loading...</p>
+  </header>
+  <div id="error"></div>
+  <div class="cols" id="brief" hidden>
+    <div style="display:grid;gap:20px;min-width:0" id="brief-left"></div>
+    <div class="card imgs" id="brief-images"></div>
+  </div>
+</div>
+<script>
+"use strict";
+
+function el(tag, attrs, children) {
+  var node = document.createElement(tag);
+  for (var key in (attrs || {})) {
+    if (key === "text") { node.textContent = attrs[key]; }
+    else { node.setAttribute(key, attrs[key]); }
+  }
+  (children || []).forEach(function (child) { node.appendChild(child); });
+  return node;
+}
+
+function section(title, bodyNode) {
+  var sec = el("div", { class: "sec" });
+  sec.appendChild(el("h2", { text: title }));
+  sec.appendChild(bodyNode);
+  return sec;
+}
+
+function emptyNote(text) {
+  return el("p", { class: "note empty", text: text });
+}
+
+function fmt(value, digits) {
+  if (typeof value !== "number" || !isFinite(value)) { return "—"; }
+  return value.toFixed(digits === undefined ? 0 : digits);
+}
+
+function renderFlight(flight) {
+  var lines = [];
+  if (flight.aircraft) {
+    lines.push(flight.aircraft + (flight.callsign ? " · callsign " + flight.callsign : ""));
+  }
+  if (flight.side) { lines.push("Side: " + flight.side); }
+  var start = [flight.start_date, flight.start_time].filter(Boolean).join(" ");
+  if (start) { lines.push("Start: " + start); }
+  if (flight.task) { lines.push("Task: " + flight.task); }
+  var node = el("div", { class: "mono" });
+  lines.forEach(function (line) { node.appendChild(el("div", { text: line })); });
+  if (!lines.length) { return emptyNote("no flight data"); }
+  return node;
+}
+
+function renderLoadout(loadout) {
+  if (!loadout) { return emptyNote("no loadout data"); }
+  var node = el("div", { class: "mono" });
+  if (typeof loadout.fuel_kg === "number") {
+    node.appendChild(el("div", { text: "Fuel " + fmt(loadout.fuel_kg) + " kg" }));
+  }
+  (loadout.items || []).forEach(function (item) {
+    node.appendChild(el("div", { text: item }));
+  });
+  if (!node.children.length) { return emptyNote("no loadout data"); }
+  return node;
+}
+
+function renderThreat(threat) {
+  return threat ? el("p", { class: "line", text: threat }) : emptyNote("no threat data");
+}
+
+function renderList(items, emptyText) {
+  if (!items || !items.length) { return emptyNote(emptyText); }
+  var node = el("div", { class: "mono" });
+  items.forEach(function (item) { node.appendChild(el("div", { text: item })); });
+  return node;
+}
+
+function renderComms(items, emptyText) {
+  // Each item is {text, radio_channels}: radio_channels is always
+  // resolved by code from the mission file, never the model's own
+  // prose claim about which channel it is ("file over prose").
+  if (!items || !items.length) { return emptyNote(emptyText); }
+  var node = el("div", { class: "mono" });
+  items.forEach(function (item) {
+    var text = item.text;
+    var channels = item.radio_channels || [];
+    if (channels.length) { text += "  [" + channels.join(", ") + "]"; }
+    node.appendChild(el("div", { text: text }));
+  });
+  return node;
+}
+
+function renderAlliedFlights(flights, ground) {
+  var wrap = el("div", { style: "display:grid;gap:10px" });
+  if (flights && flights.length) {
+    var table = el("table");
+    table.appendChild(el("tr", {}, [
+      el("th", { text: "Callsign" }), el("th", { text: "Type" }),
+      el("th", { text: "Count" }), el("th", { text: "Mission" }),
+    ]));
+    flights.forEach(function (f) {
+      var missionText = f.mission_label || "";
+      if (f.target_place_name) { missionText += " — target: " + f.target_place_name; }
+      table.appendChild(el("tr", {}, [
+        el("td", { text: f.callsign || "—" }),
+        el("td", { text: f.type || "—" }),
+        el("td", { class: "n", text: f.count != null ? String(f.count) : "—" }),
+        el("td", { text: missionText || "—" }),
+      ]));
+    });
+    wrap.appendChild(table);
+  } else {
+    wrap.appendChild(emptyNote("no relevant allied flights"));
+  }
+  (ground || []).forEach(function (g) {
+    var wp = g.nearest_waypoint_index != null ? "WP" + g.nearest_waypoint_index : "route";
+    var mgrs = g.mgrs || "position unknown";
+    wrap.appendChild(el("div", { class: "note" },
+      [document.createTextNode(
+        "Friendly ground: " + (g.unit_type || "unit") + " group \"" + (g.name || "?") +
+        "\" beside " + wp + ", " + mgrs
+      )]
+    ));
+  });
+  return wrap;
+}
+
+function renderNavTable(legs) {
+  if (!legs || !legs.length) { return emptyNote("no navigation plan"); }
+  var table = el("table");
+  table.appendChild(el("tr", {}, [
+    el("th", { text: "WP" }), el("th", { text: "From" }), el("th", { text: "To" }),
+    el("th", { text: "Crs °T" }), el("th", { text: "Dist km" }), el("th", { text: "MGRS" }),
+  ]));
+  legs.forEach(function (leg) {
+    table.appendChild(el("tr", {}, [
+      el("td", { text: String(leg.to_index) }),
+      el("td", { text: leg.from_place_name || "WP" + leg.from_index }),
+      el("td", { text: leg.to_place_name || "WP" + leg.to_index }),
+      el("td", { class: "n", text: fmt(leg.true_bearing_deg) }),
+      el("td", { class: "n", text: fmt(leg.distance_m / 1000, 1) }),
+      el("td", { text: leg.to_mgrs || "—" }),
+    ]));
+  });
+  return table;
+}
+
+function renderWeather(weather) {
+  if (!weather) { return emptyNote("no weather data"); }
+  var node = el("div", { class: "mono" });
+  node.appendChild(el("div", { text: "Temp " + fmt(weather.temperature_c, 0) + "°C" }));
+  node.appendChild(el("div", { text:
+    "QNH " + fmt(weather.qnh_hpa, 1) + " hPa / " + fmt(weather.qnh_mmhg, 0) + " mmHg / " +
+    fmt(weather.qnh_inhg, 2) + " inHg"
+  }));
+  node.appendChild(el("div", { text: "Cloud base " + fmt(weather.cloud_base_m, 0) + " m" }));
+  (weather.wind || []).forEach(function (w) {
+    node.appendChild(el("div", { text:
+      "Wind " + w.level + ": " + fmt(w.speed_mps, 0) + " m/s, " + fmt(w.from_bearing_deg, 0) + "°"
+    }));
+  });
+  node.appendChild(el("div", { text: "Turbulence " + fmt(weather.turbulence_mps, 1) + " m/s" }));
+  return node;
+}
+
+function renderDeparture(departure) {
+  if (!departure) { return emptyNote("no departure data"); }
+  var lines = [];
+  if (departure.departure_field_name) { lines.push("AB/FARP: " + departure.departure_field_name); }
+  if (departure.bullseye_name) { lines.push("Bullseye: " + departure.bullseye_name); }
+  if (!lines.length) { return emptyNote("no departure data"); }
+  var node = el("div", { class: "mono" });
+  lines.forEach(function (line) { node.appendChild(el("div", { text: line })); });
+  return node;
+}
+
+function renderRadioPresets(presets) {
+  if (!presets || !Object.keys(presets).length) { return emptyNote("no radio presets"); }
+  var node = el("div", { class: "mono" });
+  Object.keys(presets).sort().forEach(function (radioId) {
+    var channels = (presets[radioId] || {}).channels || {};
+    var chKeys = Object.keys(channels).sort(function (a, b) { return Number(a) - Number(b); });
+    if (!chKeys.length) { return; }
+    var parts = chKeys.map(function (ch) { return "ch" + ch + " " + fmt(channels[ch], 3); });
+    node.appendChild(el("div", { text: "Radio " + radioId + ": " + parts.join(" · ") }));
+  });
+  if (!node.children.length) { return emptyNote("no radio presets"); }
+  return node;
+}
+
+function renderImages(page) {
+  var container = document.getElementById("brief-images");
+  container.innerHTML = "";
+  var heading = el("h2", { text: "Briefing images" });
+  container.appendChild(heading);
+  var images = page.images || [];
+  if (!images.length) {
+    container.appendChild(emptyNote("no briefing images"));
+    return;
+  }
+  images.forEach(function (image) {
+    var src = "/brief/" + encodeURIComponent(page.key) + "/images/" + image.index + ".png";
+    var figure = el("figure");
+    figure.appendChild(el("img", { src: src, alt: image.filename, loading: "lazy" }));
+    figure.appendChild(el("figcaption", { text: image.filename }));
+    container.appendChild(figure);
+  });
+}
+
+function render(page) {
+  document.getElementById("mission-key").textContent =
+    "Mission " + (page.key ? page.key.slice(0, 12) + "..." : "unknown");
+
+  var left = document.getElementById("brief-left");
+  left.innerHTML = "";
+
+  var topCard = el("div", { class: "card" });
+  topCard.appendChild(section("Mission", page.mission_summary
+    ? el("p", { class: "line", text: page.mission_summary })
+    : emptyNote("no mission summary")));
+  topCard.appendChild(section("Flight", renderFlight(page.flight || {})));
+  topCard.appendChild(section("Loadout", renderLoadout(page.loadout)));
+  left.appendChild(topCard);
+
+  var threatCard = el("div", { class: "card" });
+  threatCard.appendChild(section("Threat", renderThreat(page.threat)));
+  left.appendChild(threatCard);
+
+  var alliedCard = el("div", { class: "card" });
+  alliedCard.appendChild(section(
+    "Allied flights", renderAlliedFlights(page.allied_flights, page.friendly_ground)
+  ));
+  left.appendChild(alliedCard);
+
+  var commsNavCard = el("div", { class: "card" });
+  commsNavCard.appendChild(section("Comms", renderComms(page.comms, "no comms plan in the text")));
+  commsNavCard.appendChild(section("Navigation plan", renderNavTable(page.nav_table)));
+  left.appendChild(commsNavCard);
+
+  var ndbsCard = el("div", { class: "card" });
+  ndbsCard.appendChild(section("NDBs", renderList(page.ndbs, "no NDBs named in the text")));
+  left.appendChild(ndbsCard);
+
+  var bottomCard = el("div", { class: "card" });
+  bottomCard.appendChild(section("Weather", renderWeather(page.weather)));
+  bottomCard.appendChild(section("Take off and departure", renderDeparture(page.departure)));
+  bottomCard.appendChild(section("Radio presets", renderRadioPresets(page.radio_presets)));
+  left.appendChild(bottomCard);
+
+  renderImages(page);
+
+  document.getElementById("brief").hidden = false;
+}
+
+function load() {
+  fetch("/brief/current")
+    .then(function (response) {
+      if (!response.ok) {
+        return response.json().then(function (body) {
+          throw new Error(body.error || ("HTTP " + response.status));
+        });
+      }
+      return response.json();
+    })
+    .then(render)
+    .catch(function (err) {
+      document.getElementById("mission-key").textContent = "No brief available";
+      document.getElementById("error").textContent = String(err.message || err);
+    });
+}
+
+load();
+</script>
+</body>
+</html>

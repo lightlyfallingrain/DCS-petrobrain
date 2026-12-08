@@ -112,6 +112,21 @@ def read_route(miz_path: str | Path) -> RouteRead:
     return RouteRead(route=tuple(points), start_kind=_classify_start(first_type))
 
 
+def read_briefing_images(miz_path: str | Path) -> tuple[str, ...]:
+    """The own side's briefing-image filenames (`plans/mi-brief-prose/
+    plan.md` Stage 6) -- re-parses `miz_path` independently of
+    `read_route` (a second, cheap `read_miz` call at `PUT /missions/
+    {key}` time only, never per `GET`; the result is stored once,
+    `service.store.ReadingStore.save_images`). Reuses the exact same
+    `find_ownship_side`/`filter_crew_available` resolution `read_route`
+    already does, not a second ownship-resolution path. `()` when no
+    ownship could be resolved or the side has no briefing images at
+    all -- never a guess."""
+    raw = read_miz(miz_path)
+    own_side = find_ownship_side(raw)
+    return filter_crew_available(raw, own_side).briefing_images
+
+
 def _all_groups(mission: CrewAvailableMission) -> list[Group]:
     return [
         group
