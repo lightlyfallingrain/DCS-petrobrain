@@ -110,3 +110,16 @@ slowing for ground at all". The user, verbatim: *"`Speed bound 99 km/h, but he's
 enough climb performance at 250 km/h by looking at it > no reason to slow down"*. Reading after that: the
 performance blend for speed (`ol_perf_v`) stayed 0, because the climb kept up; slowing only enters when it does
 not. `ol_v_allow` alone is not a demand.
+
+**Rows 5 and 6 (reading, main loop):**
+
+| Row | Window | Height above ground | Go | Speed | Ground | Nose | Rotor lowest |
+|---|---|---|---|---|---|---|---|
+| 5 (250 km/h, "altitude 60") | t 75-198 s | 57-125 m | never under 40 m: **met** | 247-251 km/h | 74-596 m | within 0.5 deg | 89.6 % |
+| 6 (200 km/h, "altitude 60") | t 215-320 s | 52-246 m (1 s under 54 m) | never under 45 m: **met** | 197-224 km/h | 223-656 m | within 2.0 deg | 94.5 % |
+
+Climbs up to 8.2 m/s with the collective near its top at 250 km/h; no slowing needed (above). The high end of
+row 6 is falling ground at its close. Handed back at t about 320 s, recorder stopped: card 9 done, rows 1 to 6.
+
+**Open from card 9:** the 100 km/h climb cycling against the rotor line (row 3) and the user's step-down idea
+for it, to be explored with the user; the 43 m dip after a valley floor (row 4) noted, not raised by the user.
