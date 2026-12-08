@@ -50,6 +50,32 @@
     right: 0;
     bottom: 0;
   }
+  #draw-overlay {
+    position: absolute;
+    top: 44px;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    /* Input goes through OpenSeadragon's own canvas-press/-drag/-release events on #viewer, not
+       a second event layer -- the overlay only ever paints, never intercepts a pointer. */
+    pointer-events: none;
+  }
+  .draw-toolbar { display: flex; gap: 4px; align-items: center; }
+  .draw-toolbar button {
+    font-size: 14px;
+    padding: 4px 10px;
+    border: 1px solid #3a3a3a;
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .draw-toolbar button:disabled { opacity: 0.4; cursor: default; }
+  .draw-tool-btn { background: #1b1b1b; color: #e8e8e8; }
+  .draw-tool-btn.active { background: #3d5a80; border-color: #5b7fb0; }
+  .draw-swatch { width: 24px; height: 24px; padding: 0; border-radius: 50%; }
+  .draw-swatch-red { background: #e53935; }
+  .draw-swatch-blue { background: #1565c0; }
+  .draw-swatch-black { background: #1a1a1a; }
+  .draw-swatch.active { outline: 2px solid #ffffff; outline-offset: 2px; }
 </style>
 </head>
 <body>
@@ -58,11 +84,14 @@
   <select id="terrain-select"></select>
   <span>Tier</span>
   <div id="tier-buttons"></div>
+  <div id="draw-toolbar" class="draw-toolbar"></div>
   <span id="status"></span>
 </div>
 <div id="viewer"></div>
+<canvas id="draw-overlay"></canvas>
 
 <script src="openseadragon/openseadragon.min.js"></script>
+<script src="drawing.js"></script>
 <script>
 "use strict";
 
@@ -87,6 +116,15 @@ var viewer = OpenSeadragon({
   // below it as a blurry placeholder: the coarsest levels are the ones
   // that cover the whole chart and are the slowest to compose.
   immediateRender: true
+});
+
+// RC-2: freehand marker drawing over the 32m tier. drawing.js owns draw mode, the toolbar, the
+// overlay canvas and sessionStorage persistence; this page only tells it what opened.
+var drawingController = PetrobrainDrawing.createController({
+  viewer: viewer,
+  viewerElement: document.getElementById("viewer"),
+  toolbarContainer: document.getElementById("draw-toolbar"),
+  canvas: document.getElementById("draw-overlay")
 });
 
 // The tier currently open: {terrain, tier, info}. Used to carry the view
@@ -187,6 +225,7 @@ function openTier(terrain, tier, keepView) {
       });
       current = {terrain: terrain, tier: tier, info: info};
       viewer.open(buildTileSource(terrain, tier, info));
+      drawingController.onTierOpened(terrain, tier);
       setStatus(terrain + " / " + tier);
     })
     .catch(function (err) {

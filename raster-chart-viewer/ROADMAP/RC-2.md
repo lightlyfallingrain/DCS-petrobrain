@@ -1,8 +1,9 @@
 # RC-2 — Chart tools, stage 1: freehand marker drawing on the 32m chart
 
-- [ ] **RC-2 — A transparent drawing layer over the chart: freehand drawing with a red, blue or
+- [~] **RC-2 — A transparent drawing layer over the chart: freehand drawing with a red, blue or
   black marker the user picks, and a button that clears the drawing. 32m tier only.**
-  #status/open
+  #status/in-progress #needs-flight
+  **In progress on `feature/rc2-chart-drawing`** (2026-12-08); plan: `plans/rc2-chart-drawing/plan.md`.
   Filed 2026-12-08 by user direction. Stage 1 of two; measuring is [[RC-3]]. Supporting the 64m
   tier is [[RC-B2]], and the hand-held instrument feel is [[RC-B3]].
 
@@ -46,14 +47,29 @@
     disabled.
   - Function first; the drawn look and the controls get their polish under [[RC-B3]].
 
-  ## Open questions for plan time
+  ## Decisions — user, 2026-12-08 (answers to the questions that were open here)
 
-  1. **Drawing versus panning.** On a tablet a one-finger drag already pans the chart. One
-     possibility is a draw mode, entered by picking a marker. Another is a pen-only input.
-  2. **Line width.** A real marker has a fixed physical width, so it would look thicker when
-     zoomed in. A line that keeps the same width on screen would always look thin. Which feels
-     right?
-  3. **Does the drawing survive a page reload or a terrain switch?** It could be kept per terrain
-     in the browser's own storage, or in nothing at all. It is never kept on the server: the
-     service is LAN-only and holds no state today.
-  4. **Is an eraser or undo needed**, or is "clear all" enough for the first cut?
+  1. **Drawing versus panning:** picking a marker enters draw mode, and a hand button leaves it.
+     *"Press and hold space to pan, this is typical solution. On touch screen two fingers
+     pan/zoom."*
+  2. **Line width:** *"fixed witdth marker, width TBD"*. The width is fixed on the chart, like a
+     real marker. The value is chosen by eye.
+  3. **Keeping drawings:** *"session store only for now. To be coupled with Mission Interpreter
+     mission briefings later and saved there."*
+  4. **Undo:** undo the last stroke, plus clear-all; no eraser (*"argeed"*).
+
+  ## DoD (2026-12-08)
+
+  **PASSED** at tip `62cc2373fd0cefa5fcdb818f0db9fcfecae2153f` — full report:
+  `plans/rc2-chart-drawing/dod-check.md`. Reviewer APPROVED WITH MINOR FIXES (the one required
+  fix landed in `e85bc767`), Security APPROVED, Performance APPROVED — MONITOR (both findings
+  filed as [[RC-B4]]). All subproject checks (ruff format/check, mypy --strict, pytest full suite
+  — 55 passed; `node --check`; `node --test` — 23/23) run and passing.
+
+  **Live acceptance: PENDING (live), `#needs-flight`.** Branch to test after merge: **`main`**.
+  Acceptance card: <https://claude.ai/artifact/5ef5wcx1h4dBqeReWLAGom> — draw in red/blue/black;
+  Space-hold pan and two-finger touch pan/zoom (never drawing — the card's own prize item); mouse
+  wheel zoom; a plain tap leaves a dot (implementer's own resolution of an open design question —
+  flag if unwanted); undo and clear; survives a reload and a terrain switch-and-back in the same
+  tab, gone in a new tab; tools disabled on 64m; marker width (first cut 16 chart px, "width TBD"
+  per the user). Kept `[~]`/in-progress with `#needs-flight` until a real flight clears it.

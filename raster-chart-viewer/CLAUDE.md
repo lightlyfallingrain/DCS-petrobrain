@@ -67,6 +67,12 @@ measured case this mirrors.
 
 Run a single test: `pytest raster-chart-viewer/tests/test_file.py::test_name -q`.
 
+`drawing.js`'s pure core (no DOM) has its own suite, run with Node's built-in test runner --
+`node --test raster-chart-viewer/tests/js/*.test.mjs` (a bare directory path has been observed to
+fail to discover the `.mjs` files on this Node version; the glob form works). No new dependency:
+`node --check` on `static/drawing.js` and on the page's inline script is the same syntax check
+already used for `index.html`.
+
 `raster-chart-viewer/.venv` is this subproject's own venv (module-independence rule, root
 `CLAUDE.md`) -- reinstall with:
 
@@ -92,6 +98,11 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   one-time manual browser check (consistent with this project's js-light posture), done here as a
   real-server smoke test (every endpoint the page calls, served end-to-end) plus a `node --check`
   syntax check on the inline script, not a full browser render.
+- **`static/drawing.js` (RC-2) is the one exception**: its DOM/OpenSeadragon wiring is still
+  manual-only, but the pure core underneath it (stroke list, undo/clear, point thinning,
+  screen-width maths, JSON serialize/parse) has no DOM and is unit-tested with Node's built-in
+  `node --test` against `tests/js/drawing.test.mjs` -- see Commands above for the exact
+  invocation. No new dependency: Node is already used for `node --check`.
 
 ## Structure
 
@@ -103,10 +114,12 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   `cache.py` (disk cache + tile composition), `server.py` (`RasterChartViewerServer`,
   `ThreadingHTTPServer`), `__main__.py` (CLI entry point).
 - `static/` -- `index.html` (the OpenSeadragon viewer page: terrain/tier pickers, a custom
-  plain-object `TileSource` against this server's own endpoints) and `openseadragon/` (vendored
-  release, see Tech stack above).
+  plain-object `TileSource` against this server's own endpoints), `drawing.js` (RC-2: freehand
+  marker drawing over the 32m tier -- a DOM-free core plus the OpenSeadragon/DOM wiring on top,
+  see its own module docstring) and `openseadragon/` (vendored release, see Tech stack above).
 - `tests/` -- one test module per `src/` module, plus `tests/fixtures/` (synthetic DDS + fake
-  terrain tree builders, never real DCS data).
+  terrain tree builders, never real DCS data); `tests/js/` -- Node's own test runner against
+  `drawing.js`'s pure core (see Commands/Testing above).
 - `research/` -- dated findings from DCS RasterCharts investigation (root `CLAUDE.md`'s
   "investigator" section). `2026-11-16-rastercharts-all-terrains-recon.md` is the authority on file
   layout, naming, the sheet mosaic, and timing.

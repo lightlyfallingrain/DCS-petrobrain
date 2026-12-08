@@ -30,3 +30,4 @@ Plan: `plans/raster-chart-viewer/plan.md`. Facts: `raster-chart-viewer/research/
   exception (Security deep analysis, 2026-11-16; low-risk, not a blocker)
 - [[RC-B2]] — Drawing and measuring tools on the 64m tier (deferred)
 - [[RC-B3]] — Hand-held instrument feel for the chart tools (deferred)
+- [[RC-B4]] — Drawing overlay redraw cost: double redraw per frame, no cache of finished strokes (monitor)
