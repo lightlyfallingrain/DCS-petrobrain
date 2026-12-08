@@ -5811,6 +5811,12 @@ names `main` and the flag file. Cards 1 to 3 are flown above 300 m over flat gro
 | **7 Slow flight and hover** | The `λ` content, yaw row, pedal authority, vortex ring; `min_take_ias_kmh` removed | Needs its own reference flight below 50 km/h first. Today's hover rows. Then `[[BL-B144]]` on top |
 | **8 Removal** | Default flips, today's law and its tests deleted, the flag retired, the rule count redone | OL21 table re-flown row by row |
 
+**2026-12-08, user (verbatim), on the stage order: *"take slow speed flight and hover before breaks. Breaks are
+a special case of a turn, leave them after normal flight regime (including hover) is done."*** So the build order
+after Stage 4 (and amendment 12) is: **6 (250 to 280), 7 (slow flight and hover), then 5 (breaks)**, then 6a if
+needed, then 8. 6 is placed before 7 by the main loop as the remaining "normal regime" stage; the user named only
+7 before 5. Stage numbers are kept, not renumbered. (Main-loop note.)
+
 **Amendment 4, 2026-12-05: Stage 1 continues, and its card changes.** The values flight was not card 1; it was
 a testing flight that found three values and two faults. Stage 1's build takes 1.14 (1) and (3), is reviewed
 again, and then flies its card with Stage 2's heading changes read as well (1.14 (4) has the go). Stage 2's own
