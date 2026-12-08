@@ -30,7 +30,7 @@ and twist rotation, glass anchoring) with different engraving, not a copy.
 ## Not yet settled, for this stage's plan
 
 - **Size on screen.** A first cut would be about 40% of the shorter view dimension.
-- **Whether a thin line from the centre to the pointer helps** read the bearing to a mark away
-  from the edge. Paper navigators lay a straight edge for this; the ruler could do that job.
-  Offer it, don't assume it.
+- ~~Whether a thin line from the centre to the pointer helps~~ **Settled 2026-12-08, no:** *"it
+  would, but that's digital tools. The player will have to draw a line."* To read a bearing to a
+  far mark, the player draws the line with the marker, as on paper.
 - **One of each tool** (U6) still holds, and a reload puts it away.
