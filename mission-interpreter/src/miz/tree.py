@@ -243,3 +243,22 @@ class RawMission:
     briefing_images: Mapping[str, tuple[str, ...]]
     trig_raw: Mapping[str, Any]
     raw: Mapping[str, Any]
+
+
+def find_group_by_id(mission: RawMission, group_id: int) -> Group | None:
+    """Scans every coalition/country/category of `mission` (the
+    unfiltered `RawMission`, never `CrewAvailableMission`/`EnrichedMission`
+    -- `plans/mi-brief-prose/plan.md` Stage 4) for the one group whose
+    `group_id` matches. A target an own-side flight's attack order names
+    may be on any side, including one `filter.crew_available` has already
+    dropped entirely, so this must read the unfiltered tree -- the one
+    caller (`schema.briefing_facts._target_place_name`) only ever reads
+    the returned group's `category`/unit position, and only when
+    `category == "static"` (a fixed site), never a moving/hidden group's
+    identity otherwise (plan Invariants: "no omniscience")."""
+    for coalition in mission.coalitions:
+        for country in coalition.countries:
+            for group in country.groups:
+                if group.group_id == group_id:
+                    return group
+    return None

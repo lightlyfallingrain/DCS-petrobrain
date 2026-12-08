@@ -282,6 +282,23 @@ def _low_and_in_area(
     return False
 
 
+def is_point_relevant_to_route(
+    x: float, y: float, own_route: tuple[FriendlyWaypoint, ...]
+) -> bool:
+    """Whether the point `(x, y)` (a friendly ground group's position,
+    `plans/mi-brief-prose/plan.md` Stage 4/E10) lies within
+    `PLAYER_BUBBLE_RADIUS_M` of any leg of `own_route` -- the same
+    proximity test `_shares_destination`/`_operates_in_area` already use
+    internally for a flight's own waypoints, exposed here rather than
+    duplicated (plan: "the same geometry helper Stage 3 uses")."""
+    point = _finite_point(x, y)
+    if point is None:
+        return False
+    polyline = _own_polyline(own_route)
+    distance = _point_to_polyline_distance(point, polyline)
+    return distance is not None and distance <= PLAYER_BUBBLE_RADIUS_M
+
+
 def is_relevant_flight(
     flight_waypoints: tuple[FriendlyWaypoint, ...],
     own_route: tuple[FriendlyWaypoint, ...],
