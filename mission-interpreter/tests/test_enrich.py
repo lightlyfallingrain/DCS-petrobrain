@@ -24,9 +24,9 @@ from typing import Any
 from fixtures.synthetic_mission import VISIBLE_GROUP_NAME, write_synthetic_miz
 
 from filter.crew_available import filter_crew_available
-from filter.threat_signals import ThreatSignal
 from miz.reader import read_miz
-from world_enrich.enrich import enrich_mission, enrich_threat_signals
+from schema.build import find_ownship_side
+from world_enrich.enrich import enrich_mission
 
 
 class FakeWorldModelClient:
@@ -51,7 +51,8 @@ class FakeWorldModelClient:
 
 def _crew_available(tmp_path: Path) -> Any:
     raw = read_miz(write_synthetic_miz(tmp_path / "synthetic.miz"))
-    return filter_crew_available(raw)
+    own_side = find_ownship_side(raw)
+    return filter_crew_available(raw, own_side)
 
 
 def test_route_waypoint_maps_y_to_z_not_x(tmp_path: Path) -> None:
@@ -127,13 +128,22 @@ def test_visible_group_representative_position_uses_first_unit(
     }
 
 
-def test_named_group_gets_name_matches(tmp_path: Path) -> None:
+def test_group_names_are_never_searched_as_places(tmp_path: Path) -> None:
+    """2026-12-07 (user decision): group names are callsigns/labels, and
+    one ~0.8 s name search per group cost a real mission ~5 minutes.
+    Groups get a position lookup only; trigger zones keep the search."""
     mission = _crew_available(tmp_path)
     client = FakeWorldModelClient()
 
-    enrich_mission(mission, client)
+    result = enrich_mission(mission, client)
 
-    assert VISIBLE_GROUP_NAME in client.find_place_by_name_calls
+    assert VISIBLE_GROUP_NAME not in client.find_place_by_name_calls
+    assert "Zone-Circle" in client.find_place_by_name_calls
+    groups = [g for side in result.coalitions for c in side.countries for g in c.groups]
+    assert groups
+    for group in groups:
+        if group.world_ref is not None:
+            assert group.world_ref.name_matches == ()
 
 
 def test_trigger_zone_circle_uses_own_x_y(tmp_path: Path) -> None:
@@ -192,59 +202,21 @@ def test_briefing_and_kneeboard_images_pass_through_unchanged(
 def test_call_count_is_bounded_and_deterministic(tmp_path: Path) -> None:
     """One `describe_position` call per route waypoint + one per group
     representative position + one per trigger zone; one
-    `find_place_by_name` call per non-empty named group/zone."""
+    `find_place_by_name` call per non-empty named trigger zone (groups
+    get none, 2026-12-07)."""
     mission = _crew_available(tmp_path)
     client = FakeWorldModelClient()
 
     enrich_mission(mission, client)
 
-    # Hidden groups are already dropped by filter_crew_available, so only
-    # the visible group remains: 1 representative position + 3 route
-    # waypoints (TakeOffGround/Turning Point/Land) = 4 calls, plus 2 trigger
-    # zones (circle + polygon) = 2 more calls.
-    assert len(client.describe_position_calls) == 6
-    # Named entities: the visible group + 2 trigger zones = 3 calls.
-    assert len(client.find_place_by_name_calls) == 3
-
-
-def test_enrich_threat_signals_resolves_each_to_a_world_ref() -> None:
-    signals = (
-        ThreatSignal(kind="armor", x=100.0, z=200.0),
-        ThreatSignal(kind="sam", x=5.0, z=6.0),
-    )
-    client = FakeWorldModelClient()
-
-    result = enrich_threat_signals(signals, client)
-
-    assert len(result) == 2
-    assert result[0].kind == "armor"
-    assert result[0].world_ref.position == {
-        "x": 100.0,
-        "z": 200.0,
-        "nearest_settlement": None,
-    }
-    assert result[1].kind == "sam"
-    assert result[1].world_ref.position == {
-        "x": 5.0,
-        "z": 6.0,
-        "nearest_settlement": None,
-    }
-    assert (100.0, 200.0) in client.describe_position_calls
-    assert (5.0, 6.0) in client.describe_position_calls
-
-
-def test_enrich_threat_signals_never_calls_find_place_by_name() -> None:
-    """A threat signal has no name to resolve -- see
-    `filter.threat_signals`'s docstring on never surfacing a group name."""
-    signals = (ThreatSignal(kind="armor", x=1.0, z=2.0),)
-    client = FakeWorldModelClient()
-
-    enrich_threat_signals(signals, client)
-
-    assert client.find_place_by_name_calls == []
-
-
-def test_enrich_threat_signals_of_empty_tuple_is_empty() -> None:
-    client = FakeWorldModelClient()
-
-    assert enrich_threat_signals((), client) == ()
+    # Stage 2 (`plans/mi-briefing-reading/plan.md`): the synthetic
+    # fixture's own-side (blue) hidden/hiddenOnPlanner/hiddenOnMFD groups
+    # are now crew-available too (not late_activation) -- see
+    # `filter.crew_available`. Visible group: 1 representative position +
+    # 3 route waypoints = 4 calls; the 3 other own-side groups (Hidden/
+    # Planner Hidden/MFD Hidden, none with a route) add 1 representative
+    # position each = 3 more; 2 trigger zones (circle + polygon) = 2 more.
+    # Total: 4 + 3 + 2 = 9.
+    assert len(client.describe_position_calls) == 9
+    # Name searches: the 2 trigger zones only -- groups get none.
+    assert len(client.find_place_by_name_calls) == 2

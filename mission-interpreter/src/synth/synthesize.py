@@ -1,7 +1,11 @@
 """`synthesize_mission_understanding`: MI-4's entry point -- calls the
 Ollama client with the prompt built by `prompts.py`, and parses the
-response into `purpose`/`task`/`known_threats` `Tagged` values on a new
-`MissionUnderstanding` (`plans/mi4-capable-model-synthesis/plan.md`).
+response into one `narrative` `Tagged` value on a new
+`MissionUnderstanding` (`plans/mi4-capable-model-synthesis/plan.md`,
+narrowed by `plans/mi-briefing-reading/plan.md` Stage 5 to produce
+`BriefingNarrative` instead of free `purpose`/`task` text).
+`known_threats` was removed by that plan's Stage 1 (the
+own-side-hidden-units-as-threats defect, E3).
 
 **Defense in depth beyond the JSON schema constraint**: `prompts.py`'s
 `RESPONSE_SCHEMA` already restricts `epistemic_status`/`confidence` to
@@ -14,14 +18,8 @@ silently accepted or upgraded.
 
 **Graceful degradation, not a hard failure**: on `OllamaOutputError` (bad
 or schema-violating model output), this returns `understanding`
-unchanged -- `purpose`/`task`/`known_threats` stay at MI-3's `None`/`()`
-defaults for this pass, rather than failing the whole synthesis run over
-one bad response. This is a real, stated tradeoff (see the plan's Risks
-section): a MI-4 run can end up indistinguishable from "MI-4 never ran"
-for whichever field failed, with only a log line as a signal. Whether that
-needs a more visible signal (or a retry-with-stricter-instruction path) is
-left to be revisited once a live run against the real sample mission shows
-how often it actually happens (plan stage 6/7).
+unchanged -- `narrative` stays at MI-3's `None` default for this pass,
+rather than failing the whole synthesis run over one bad response.
 
 `OllamaUnavailableError` (the daemon itself unreachable) and
 `OllamaModelNotPulledError` (the daemon's fail-closed guard against
@@ -29,70 +27,113 @@ silently auto-pulling an absent model, see `ollama_client.py`) are
 deliberately **not** caught here -- both are environment problems the
 caller should see and handle explicitly, not something this stage
 silently degrades on.
+
+**`comms`/`ndbs` numbers are verified against the source text the model
+was given, not trusted as-is** (required fix, `plans/mi-brief-prose/
+plan.md`'s review-stages4-6.md, closing the gap that review flagged:
+"a wrong frequency on the page is worse than none" -- alignment E5).
+After parsing, every number (`_NUMBER_RE`) in each `comms`/`ndbs` line
+must appear, by float value, somewhere in the exact user-message text
+`build_messages` sent to Ollama -- a line carrying a number the model
+was not given is dropped, with a `logger.warning` naming the item,
+never "corrected" to a guessed value. Normalises only by float equality
+(`"119.7"` == `"119.700"`), never a unit conversion. This is in addition
+to, not instead of, the system prompt's own instruction never to invent
+a number (`prompts.py`'s `_SYSTEM_PROMPT`) -- the same "defense in
+depth beyond the schema constraint" posture as every other check in
+this module.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import logging
+import re
 from typing import Any
 
 from miz.tree import BriefingText
+from schema.briefing_narrative import BriefingNarrative
 from schema.tags import Confidence, EpistemicStatus, Tagged
-from schema.understanding import MissionUnderstanding, Threat
+from schema.understanding import MissionUnderstanding
 from synth.ollama_client import OllamaClient, OllamaOutputError
 from synth.prompts import RESPONSE_SCHEMA, build_messages
-from world_enrich.schema import EnrichedThreatSignal
 
 logger = logging.getLogger(__name__)
 
 _VALID_EPISTEMIC_STATUS = ("INFERENCE", "ASSUMPTION")
 _VALID_CONFIDENCE = ("low", "medium", "high")
 
+#: Matches any integer or decimal number -- used both to pull candidate
+#: frequencies/channel numbers/digits out of a `comms`/`ndbs` line and to
+#: build the set of numbers the source text actually contains.
+_NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
+
 
 def synthesize_mission_understanding(
     understanding: MissionUnderstanding,
     briefing: BriefingText,
-    threat_signals: tuple[EnrichedThreatSignal, ...],
     client: OllamaClient,
+    own_side: str | None,
 ) -> MissionUnderstanding:
-    messages = build_messages(understanding, briefing, threat_signals)
+    messages = build_messages(understanding, briefing, own_side)
     try:
         response = client.chat_json(messages, RESPONSE_SCHEMA)
-        purpose, task, known_threats = _parse_response(response)
+        narrative = _parse_response(response)
     except OllamaOutputError:
         logger.warning(
-            "MI-4 synthesis produced unusable output; leaving purpose/task/"
-            "known_threats unpopulated for this pass",
+            "MI-4 synthesis produced unusable output; leaving narrative "
+            "unpopulated for this pass",
             exc_info=True,
         )
         return understanding
 
-    return dataclasses.replace(
-        understanding, purpose=purpose, task=task, known_threats=known_threats
+    source_numbers = _numbers_in(messages[1]["content"])
+    narrative = dataclasses.replace(
+        narrative,
+        value=dataclasses.replace(
+            narrative.value,
+            comms=_verified_lines(
+                narrative.value.comms, source_numbers, field_name="comms"
+            ),
+            ndbs=_verified_lines(
+                narrative.value.ndbs, source_numbers, field_name="ndbs"
+            ),
+        ),
     )
+    return dataclasses.replace(understanding, narrative=narrative)
 
 
-def _parse_response(
-    response: dict[str, Any],
-) -> tuple[Tagged[str], Tagged[str], tuple[Tagged[Threat], ...]]:
-    purpose = _parse_tagged_text(response.get("purpose"), field_name="purpose")
-    task = _parse_tagged_text(response.get("task"), field_name="task")
-
-    raw_threats = response.get("known_threats")
-    if not isinstance(raw_threats, list):
-        raise OllamaOutputError("expected 'known_threats' to be a list")
-    known_threats = tuple(_parse_tagged_threat(item) for item in raw_threats)
-
-    return purpose, task, known_threats
+def _numbers_in(text: str) -> set[float]:
+    return {float(token) for token in _NUMBER_RE.findall(text)}
 
 
-def _parse_tagged_text(raw: Any, *, field_name: str) -> Tagged[str]:
+def _verified_lines(
+    lines: tuple[str, ...], source_numbers: set[float], *, field_name: str
+) -> tuple[str, ...]:
+    """Drops any `field_name` line carrying a number not in
+    `source_numbers` -- see this module's docstring. A line with no
+    numbers at all (e.g. a `comms` entry naming a contact but no
+    frequency) always passes, since there is nothing to verify."""
+    verified: list[str] = []
+    for line in lines:
+        numbers = (float(token) for token in _NUMBER_RE.findall(line))
+        if all(number in source_numbers for number in numbers):
+            verified.append(line)
+        else:
+            logger.warning(
+                "dropping %s item carrying a number not found in the "
+                "source briefing text: %r",
+                field_name,
+                line,
+            )
+    return tuple(verified)
+
+
+def _parse_response(response: dict[str, Any]) -> Tagged[BriefingNarrative]:
+    raw = response.get("narrative")
     if not isinstance(raw, dict):
-        raise OllamaOutputError(f"expected '{field_name}' to be a JSON object")
-    value = raw.get("value")
-    if not isinstance(value, str):
-        raise OllamaOutputError(f"expected '{field_name}.value' to be a string")
+        raise OllamaOutputError("expected 'narrative' to be a JSON object")
+    value = _parse_narrative_value(raw.get("value"))
     return Tagged(
         value=value,
         epistemic_status=_validated_epistemic_status(raw.get("epistemic_status")),
@@ -101,24 +142,46 @@ def _parse_tagged_text(raw: Any, *, field_name: str) -> Tagged[str]:
     )
 
 
-def _parse_tagged_threat(raw: Any) -> Tagged[Threat]:
+def _parse_narrative_value(raw: Any) -> BriefingNarrative:
     if not isinstance(raw, dict):
+        raise OllamaOutputError("expected 'narrative.value' to be a JSON object")
+    mission_summary = raw.get("mission_summary")
+    threat = raw.get("threat")
+    if not isinstance(mission_summary, str):
         raise OllamaOutputError(
-            "expected each 'known_threats' entry to be a JSON object"
+            "expected 'narrative.value.mission_summary' to be a string"
         )
-    kind = raw.get("kind")
-    description = raw.get("description")
-    if not isinstance(kind, str) or not isinstance(description, str):
-        raise OllamaOutputError(
-            "expected each 'known_threats' entry to have string 'kind'/'description'"
-        )
-    threat = Threat(kind=kind, description=description, area_ref=None)
-    return Tagged(
-        value=threat,
-        epistemic_status=_validated_epistemic_status(raw.get("epistemic_status")),
-        basis=_validated_basis(raw.get("basis")),
-        confidence=_validated_confidence(raw.get("confidence")),
+    if not isinstance(threat, str):
+        raise OllamaOutputError("expected 'narrative.value.threat' to be a string")
+    return BriefingNarrative(
+        mission_summary=mission_summary,
+        threat=threat,
+        support=_validated_string_list(raw.get("support"), field_name="support"),
+        friendly_operations=_validated_string_list(
+            raw.get("friendly_operations"), field_name="friendly_operations"
+        ),
+        comms=_validated_optional_string_list(raw.get("comms"), field_name="comms"),
+        ndbs=_validated_optional_string_list(raw.get("ndbs"), field_name="ndbs"),
     )
+
+
+def _validated_string_list(raw: Any, *, field_name: str) -> tuple[str, ...]:
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        raise OllamaOutputError(
+            f"expected 'narrative.value.{field_name}' to be a list of strings"
+        )
+    return tuple(raw)
+
+
+def _validated_optional_string_list(raw: Any, *, field_name: str) -> tuple[str, ...]:
+    """`comms`/`ndbs` (plan Stage 6) are optional -- absent entirely
+    (`raw is None`, an older stored reading or a model that omits them)
+    degrades to `()` rather than raising, unlike `support`/
+    `friendly_operations`'s own required check (`schema.
+    briefing_narrative`'s own module docstring)."""
+    if raw is None:
+        return ()
+    return _validated_string_list(raw, field_name=field_name)
 
 
 def _validated_epistemic_status(raw: Any) -> EpistemicStatus:

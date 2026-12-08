@@ -24,7 +24,7 @@ from filter.crew_available import CrewAvailableMission, filter_crew_available
 from miz.reader import MizParseError, read_miz
 from miz.tree import Group
 from runtime.compact import CompactRoutePoint
-from schema.build import find_ownship
+from schema.build import find_ownship, find_ownship_side
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +75,8 @@ def read_route(miz_path: str | Path) -> RouteRead:
     the same way it does for a mission that fails to parse at all, so no
     plausible-looking value is ever stored or returned for that mission."""
     raw = read_miz(miz_path)
-    crew_available = filter_crew_available(raw)
+    own_side = find_ownship_side(raw)
+    crew_available = filter_crew_available(raw, own_side)
     groups = _all_groups(crew_available)
 
     match, match_count = find_ownship(groups)
@@ -109,6 +110,21 @@ def read_route(miz_path: str | Path) -> RouteRead:
         )
     first_type = match.group.route.points[0].type if match.group.route.points else ""
     return RouteRead(route=tuple(points), start_kind=_classify_start(first_type))
+
+
+def read_briefing_images(miz_path: str | Path) -> tuple[str, ...]:
+    """The own side's briefing-image filenames (`plans/mi-brief-prose/
+    plan.md` Stage 6) -- re-parses `miz_path` independently of
+    `read_route` (a second, cheap `read_miz` call at `PUT /missions/
+    {key}` time only, never per `GET`; the result is stored once,
+    `service.store.ReadingStore.save_images`). Reuses the exact same
+    `find_ownship_side`/`filter_crew_available` resolution `read_route`
+    already does, not a second ownship-resolution path. `()` when no
+    ownship could be resolved or the side has no briefing images at
+    all -- never a guess."""
+    raw = read_miz(miz_path)
+    own_side = find_ownship_side(raw)
+    return filter_crew_available(raw, own_side).briefing_images
 
 
 def _all_groups(mission: CrewAvailableMission) -> list[Group]:

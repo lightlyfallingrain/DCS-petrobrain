@@ -1,6 +1,14 @@
 """Tests for `runtime.compile.compile_current_mission` --
 `plans/mi6-runtime-compilation/plan.md`, Implementation Plan stage 3.
 
+`plans/mi-briefing-reading/plan.md` Stage 5 replaced the separate
+`purpose`/`task` reconciliation with one `narrative` reconciliation
+(`_reconcile_narrative`, mirroring the original mechanism exactly but
+collapsed to one question/one dataclass type). Stages 3/4/6 added
+`type_prior`/`briefing_facts`/`territory` passthrough -- see
+`plans/mi-briefing-reading/implementation.md`'s "Stages 5-7" section for
+why this was added here rather than left only on `MissionUnderstanding`.
+
 Mirrors `test_schema_understanding.py`'s pattern: build a
 `MissionUnderstanding` by hand (no `.miz`/HTTP pipeline needed at this
 layer), compile it, assert the compact shape -- including the
@@ -12,9 +20,13 @@ from __future__ import annotations
 
 import dataclasses
 
+from filter.type_prior import CoalitionTypePrior
 from miz.tree import RoutePoint
 from runtime.compile import compile_current_mission
+from schema.briefing_facts import BriefingFacts
+from schema.briefing_narrative import BriefingNarrative
 from schema.tags import Tagged
+from schema.territory import Territory
 from schema.understanding import (
     SCHEMA_VERSION,
     ImportantLocation,
@@ -22,7 +34,6 @@ from schema.understanding import (
     MissionUnderstanding,
     Ownship,
     PlayerAnswer,
-    Threat,
 )
 from world_enrich.schema import EnrichedRoutePoint, WorldRef
 
@@ -51,9 +62,7 @@ def _named_world_ref(name: str) -> WorldRef:
 def _base_understanding(
     *,
     ownship: Tagged[Ownship | None] | None = None,
-    purpose: Tagged[str] | None = None,
-    task: Tagged[str] | None = None,
-    known_threats: tuple[Tagged[Threat], ...] = (),
+    narrative: Tagged[BriefingNarrative] | None = None,
     player_intent: tuple[Tagged[PlayerAnswer], ...] = (),
     route: tuple[EnrichedRoutePoint, ...] = (),
     mission_phases: tuple[Tagged[MissionPhase], ...] = (),
@@ -74,9 +83,7 @@ def _base_understanding(
         route=Tagged(value=route, epistemic_status="FACT", basis=("miz:group.route",)),
         mission_phases=mission_phases,
         important_locations=important_locations,
-        purpose=purpose,
-        task=task,
-        known_threats=known_threats,
+        narrative=narrative,
         player_intent=player_intent,
     )
 
@@ -147,147 +154,107 @@ def test_ownship_reconciled_from_free_text_player_answer() -> None:
     assert compact.ownship.basis == ("player:console",)
 
 
-def test_purpose_filled_from_free_text_when_never_populated() -> None:
-    answer = _player_answer(True, "purpose", "free_text", "Escort the convoy")
-    understanding = _base_understanding(purpose=None, player_intent=(answer,))
+def test_narrative_filled_from_free_text_when_never_populated() -> None:
+    answer = _player_answer(True, "narrative", "free_text", "Escort the convoy")
+    understanding = _base_understanding(narrative=None, player_intent=(answer,))
 
     compact = compile_current_mission(understanding)
 
-    assert compact.purpose is not None
-    assert compact.purpose.value == "Escort the convoy"
-    assert compact.purpose.epistemic_status == "FACT"
-    assert compact.purpose.basis == ("player:console",)
+    assert compact.narrative is not None
+    assert compact.narrative.value is not None
+    assert compact.narrative.value.mission_summary == "Escort the convoy"
+    assert compact.narrative.epistemic_status == "FACT"
+    assert compact.narrative.basis == ("player:console",)
 
 
-def test_purpose_stays_none_when_never_populated_and_never_asked() -> None:
-    understanding = _base_understanding(purpose=None, player_intent=())
+def test_narrative_stays_none_when_never_populated_and_never_asked() -> None:
+    understanding = _base_understanding(narrative=None, player_intent=())
 
     compact = compile_current_mission(understanding)
 
-    assert compact.purpose.value is None
-    assert compact.purpose.epistemic_status == "UNKNOWN"
-    assert compact.purpose.basis == ()
+    assert compact.narrative.value is None
+    assert compact.narrative.epistemic_status == "UNKNOWN"
+    assert compact.narrative.basis == ()
 
 
-def test_task_confirmed_raises_confidence_without_upgrading_epistemic_status() -> None:
-    low_confidence_task = Tagged(
-        value="Suppress the SAM site",
+def test_narrative_confirmed_raises_confidence_without_upgrading_epistemic_status() -> (
+    None
+):
+    low_confidence_narrative = Tagged(
+        value=BriefingNarrative(
+            mission_summary="Suppress the SAM site",
+            threat="",
+            support=(),
+            friendly_operations=(),
+        ),
         epistemic_status="INFERENCE",
         basis=("model:qwen3",),
         confidence="low",
     )
-    answer = _player_answer(True, "task", "bool", True)
+    answer = _player_answer(True, "narrative", "bool", True)
     understanding = _base_understanding(
-        task=low_confidence_task, player_intent=(answer,)
+        narrative=low_confidence_narrative, player_intent=(answer,)
     )
 
     compact = compile_current_mission(understanding)
 
-    assert compact.task is not None
-    assert compact.task.value == "Suppress the SAM site"
+    assert compact.narrative is not None
+    assert compact.narrative.value is not None
+    assert compact.narrative.value.mission_summary == "Suppress the SAM site"
     # Epistemic status must NOT be upgraded to FACT -- player confirmation
-    # doesn't turn a model inference into ground truth. This is the test
-    # that would catch an accidental "upgrade" to a more-certain status.
-    assert compact.task.epistemic_status == "INFERENCE"
-    assert compact.task.confidence == "high"
-    assert compact.task.basis == ("model:qwen3", "player:console")
+    # doesn't turn a model inference into ground truth.
+    assert compact.narrative.epistemic_status == "INFERENCE"
+    assert compact.narrative.confidence == "high"
+    assert compact.narrative.basis == ("model:qwen3", "player:console")
 
 
-def test_purpose_rejected_clears_value_but_keeps_tagged_wrapper() -> None:
-    low_confidence_purpose = Tagged(
-        value="Recon the border",
+def test_narrative_rejected_clears_value_but_keeps_tagged_wrapper() -> None:
+    low_confidence_narrative = Tagged(
+        value=BriefingNarrative(
+            mission_summary="Recon the border",
+            threat="",
+            support=(),
+            friendly_operations=(),
+        ),
         epistemic_status="INFERENCE",
         basis=("model:qwen3",),
         confidence="low",
     )
-    answer = _player_answer(True, "purpose", "bool", False)
+    answer = _player_answer(True, "narrative", "bool", False)
     understanding = _base_understanding(
-        purpose=low_confidence_purpose, player_intent=(answer,)
+        narrative=low_confidence_narrative, player_intent=(answer,)
     )
 
     compact = compile_current_mission(understanding)
 
-    assert compact.purpose.value is None
+    assert compact.narrative.value is None
     # Rejection doesn't change epistemic_status, mirroring confirmation's
     # own "don't upgrade" rule -- it's distinguished from "never had a
     # guess" by non-empty `basis` instead.
-    assert compact.purpose.epistemic_status == "INFERENCE"
-    assert compact.purpose.basis == ("model:qwen3", "player:rejected")
-    assert compact.purpose.confidence is None
+    assert compact.narrative.epistemic_status == "INFERENCE"
+    assert compact.narrative.basis == ("model:qwen3", "player:rejected")
+    assert compact.narrative.confidence is None
 
 
-def test_purpose_untouched_when_no_matching_player_intent_entry() -> None:
-    high_confidence_purpose = Tagged(
-        value="Strike the airfield",
+def test_narrative_untouched_when_no_matching_player_intent_entry() -> None:
+    high_confidence_narrative = Tagged(
+        value=BriefingNarrative(
+            mission_summary="Strike the airfield",
+            threat="",
+            support=(),
+            friendly_operations=(),
+        ),
         epistemic_status="INFERENCE",
         basis=("model:qwen3",),
         confidence="high",
     )
     understanding = _base_understanding(
-        purpose=high_confidence_purpose, player_intent=()
+        narrative=high_confidence_narrative, player_intent=()
     )
 
     compact = compile_current_mission(understanding)
 
-    assert compact.purpose == high_confidence_purpose
-
-
-def test_threat_confirmed_kept_and_confidence_raised() -> None:
-    threat = Tagged(
-        value=Threat(kind="sam", description="near the ridge", area_ref=None),
-        epistemic_status="INFERENCE",
-        basis=("model:qwen3",),
-        confidence="low",
-    )
-    answer = _player_answer(True, "threat_0", "bool", True)
-    understanding = _base_understanding(
-        known_threats=(threat,), player_intent=(answer,)
-    )
-
-    compact = compile_current_mission(understanding)
-
-    assert len(compact.expected_threats) == 1
-    assert compact.expected_threats[0].value == "sam: near the ridge"
-    assert compact.expected_threats[0].confidence == "high"
-    assert compact.expected_threats[0].basis == ("model:qwen3", "player:console")
-    # The raw MissionUnderstanding.known_threats itself is untouched --
-    # compaction only trims the compact projection.
-    assert understanding.known_threats == (threat,)
-
-
-def test_threat_rejected_dropped_from_compact_but_not_from_raw() -> None:
-    threat = Tagged(
-        value=Threat(kind="armor", description="in the valley", area_ref=None),
-        epistemic_status="INFERENCE",
-        basis=("model:qwen3",),
-        confidence="low",
-    )
-    answer = _player_answer(True, "threat_0", "bool", False)
-    understanding = _base_understanding(
-        known_threats=(threat,), player_intent=(answer,)
-    )
-
-    compact = compile_current_mission(understanding)
-
-    assert compact.expected_threats == ()
-    assert understanding.known_threats == (threat,)
-
-
-def test_threat_untouched_when_no_matching_player_intent_entry() -> None:
-    threat = Tagged(
-        value=Threat(kind="unknown", description="somewhere", area_ref=None),
-        epistemic_status="INFERENCE",
-        basis=("model:qwen3",),
-        confidence=None,
-    )
-    understanding = _base_understanding(known_threats=(threat,), player_intent=())
-
-    compact = compile_current_mission(understanding)
-
-    assert len(compact.expected_threats) == 1
-    assert compact.expected_threats[0].value == "unknown: somewhere"
-    assert compact.expected_threats[0].confidence is None
-    assert compact.expected_threats[0].basis == ("model:qwen3",)
+    assert compact.narrative == high_confidence_narrative
 
 
 def test_route_extracts_xy_and_place_name() -> None:
@@ -347,3 +314,54 @@ def test_priorities_and_intended_plan_and_role_keying_are_absent() -> None:
         # `CompactLocation` has no role/relevance field at all.
         location_field_names = {f.name for f in dataclasses.fields(location.value)}
         assert location_field_names == {"id", "kind", "place_name"}
+
+
+def test_type_prior_briefing_facts_territory_pass_through_unmodified() -> None:
+    """`plans/mi-briefing-reading/plan.md`'s "How far Petrovich's data
+    travels" section: these three reach `RuntimeMissionUnderstanding`
+    exactly as `MissionUnderstanding` carried them -- no reconciliation,
+    nothing in `player_intent` answers them directly (territory's own
+    legend join already happened upstream, in `player_intent.main.
+    interpret`)."""
+    type_prior = (
+        Tagged(
+            value=CoalitionTypePrior(side="red", categories=("OP_ARMORED",)),
+            epistemic_status="FACT",
+            basis=("miz:coalition.country.*.group[*].units[*].type",),
+        ),
+    )
+    briefing_facts = Tagged(
+        value=BriefingFacts(
+            start_date_iso="2015-04-24",
+            start_time="13:10:00",
+            side="red",
+            flight="Mi-8MT x1",
+            task="Transport",
+            weather=None,
+            departure_field_name="Taftanaz",
+            bullseye_name="Reyhanli",
+            nav_table=(),
+            loadout=None,
+            radio_presets=None,
+            friendly_flights=(),
+        ),
+        epistemic_status="FACT",
+        basis=("miz:mission",),
+    )
+    territory = Tagged(
+        value=Territory(areas=(), lines=()),
+        epistemic_status="FACT",
+        basis=("miz:mission.drawings.layers",),
+    )
+    understanding = dataclasses.replace(
+        _base_understanding(),
+        type_prior=type_prior,
+        briefing_facts=briefing_facts,
+        territory=territory,
+    )
+
+    compact = compile_current_mission(understanding)
+
+    assert compact.type_prior == type_prior
+    assert compact.briefing_facts == briefing_facts
+    assert compact.territory == territory

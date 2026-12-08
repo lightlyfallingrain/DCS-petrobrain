@@ -1,0 +1,95 @@
+"""Cockpit radio numbering shared by the console brief renderer
+(`service.briefing_text`) and the LAN pilot-brief page
+(`schema.pilot_brief_page`) -- `plans/mi-brief-prose/plan.md`'s
+review-stages4-6.md required fix: the page's `comms` channel numbers
+must come from the mission file (`BriefingFacts.radio_presets`), not be
+trusted as the model's prose claims them ("file over prose" -- explore
+notes, 2026-12-07).
+
+Lives in `miz`, not `service` or `schema`, so both modules can import
+it without crossing this project's layering direction (`schema` must
+not import `service`, see `schema.pilot_brief_page`'s own module
+docstring)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+#: Radios whose cockpit channel selector counts from 0 while the mission
+#: file lists presets from 1 (user, 2026-12-07: "R-828 and R-863 behave
+#: the same in all aircraft that have them", both from 0; a CSAR
+#: mission's author text gives "119.700 MHz CHANNEL 9" for the file's
+#: 10th R-863 preset).
+ZERO_BASED_RADIOS: frozenset[str] = frozenset({"R-863", "R-828"})
+
+#: `(aircraft type, mission-file radio id)` -> that cockpit radio's name.
+#: Mi-24P: confirmed against two real Syria missions' preset frequencies
+#: (VHF on 1, FM 21.5-59.9 MHz on 2). Mi-8MT: same radio set, from DCS
+#: knowledge, not yet checked against a real mission file. Radios not
+#: listed print as "Radio <id>" with the file's own numbering.
+COCKPIT_RADIOS: dict[tuple[str, str], str] = {
+    ("Mi-24P", "1"): "R-863",
+    ("Mi-24P", "2"): "R-828",
+    ("Mi-8MT", "1"): "R-863",
+    ("Mi-8MT", "2"): "R-828",
+}
+
+
+def cockpit_radio_name(unit_type: str | None, radio_id: str) -> str:
+    """The cockpit's own name for `radio_id`, or `"Radio <id>"` with the
+    file's own numbering when `(unit_type, radio_id)` isn't known."""
+    return COCKPIT_RADIOS.get((unit_type or "", str(radio_id)), f"Radio {radio_id}")
+
+
+def shifted_channel(channel: Any, radio_name: str) -> str:
+    """`channel` (the mission file's own 1-based preset number) shifted
+    to the cockpit's own numbering for `radio_name` -- `-1` for
+    `ZERO_BASED_RADIOS`, unchanged otherwise. Falls back to `str(channel)`
+    unshifted when `channel` isn't an integer-shaped value."""
+    offset = -1 if radio_name in ZERO_BASED_RADIOS else 0
+    try:
+        return str(int(str(channel)) + offset)
+    except ValueError:
+        return str(channel)
+
+
+def _sorted_keys(mapping: Mapping[Any, Any]) -> list[Any]:
+    try:
+        return sorted(mapping.keys(), key=int)
+    except (TypeError, ValueError):
+        return sorted(mapping.keys(), key=str)
+
+
+def channels_for_frequency(
+    radio_presets: Mapping[str, Any] | None,
+    unit_type: str | None,
+    frequency_mhz: float,
+) -> list[tuple[str, str]]:
+    """Every `(cockpit radio name, cockpit channel number)` pair in
+    `radio_presets` (`BriefingFacts.radio_presets`'s own raw shape --
+    `{radio_id: {"channels": {channel: freq_mhz}}}`) whose stored
+    frequency equals `frequency_mhz`.
+
+    More than one pair can come back for the same frequency -- the real
+    CSAR mission's own R-863 holds 119.7 MHz on both file channel 1
+    (cockpit ch0) and file channel 10 (cockpit ch9). Nothing in the
+    mission file says which of the two the author's prose meant, and
+    picking one would be a guess this module has no evidence for
+    ("sane values, always" -- root `CLAUDE.md`), so every match is
+    returned and the caller shows all of them."""
+    if not isinstance(radio_presets, Mapping):
+        return []
+    found: list[tuple[str, str]] = []
+    for radio_id in _sorted_keys(radio_presets):
+        radio = radio_presets[radio_id]
+        channels = radio.get("channels") if isinstance(radio, Mapping) else None
+        if not isinstance(channels, Mapping):
+            continue
+        name = cockpit_radio_name(unit_type, str(radio_id))
+        for channel_id in _sorted_keys(channels):
+            freq = channels[channel_id]
+            is_number = isinstance(freq, (int, float)) and not isinstance(freq, bool)
+            if is_number and freq == frequency_mhz:
+                found.append((name, shifted_channel(channel_id, name)))
+    return found

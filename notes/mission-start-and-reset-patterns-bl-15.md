@@ -58,3 +58,30 @@
   code onto a new caller should re-ask every previously-declined finding on that code, not only
   review what the milestone itself added (`plans/bl15-mission-start/security-deep-analysis-stage2.md`,
   `[[MI-B2]]`, `[[MI-B5]]`).
+- **A stored-reading "is this done" check and its own "load it" check can silently diverge on what
+  "current" means, and only the first schema-version bump the mechanism ever survives proves it.**
+  MI-7's `ReadingStore.has_reading` was a bare `Path.exists()`, while `load_reading` (the method the
+  module's own docstring actually described the "not current" invariant for) correctly treated a
+  mismatched `schema_version` as absent. Every caller that gated on "is this already done"
+  (`RunManager.state_of`/`request_full`/`announce_mission_start`) used the first, unguarded method —
+  invisible through MI-7's own prior history, because nothing had ever bumped the schema version
+  before. The first real bump turned a pre-change stored reading into a permanent "done," silently
+  served forever with an empty body, with no re-run ever queued. Two lessons: (1) when a module
+  states an invariant ("a stale record is treated as absent"), grep every method that makes the
+  same existence-shaped decision, not just the one whose docstring states it; (2) a mechanism that
+  has never actually been exercised by the event it exists to handle (here: a schema bump) is
+  unverified by construction, however long it has sat in the codebase looking correct
+  (`plans/mi-briefing-reading/review-stages5-7.md`, Required Fix 1).
+- **A give-up/timeout clock's anchor event has to match what the clock is actually meant to
+  measure, and only a multi-sample test proves it does.** `BriefingState.resolving_since_wall` was
+  set once, at the moment the full MI run was first requested, and never restarted — so it measured
+  "time since the run was requested" (bounded by model run length, which can be minutes) when the
+  constant it was checked against (`MI_UNREACHABLE_GIVE_UP_S`, 30 s) was meant to bound "time since
+  the MI *service* last answered" (bounded by network/process health, not model speed). Found on a
+  live sortie, not by a role pass: every pre-fix unit test exercised only one short-lived
+  `status_result`, never a sequence of several spanning longer than the timeout, so the missing
+  restart was invisible at the test level — the fix (`_apply_status_result` restarts the clock on
+  every status answer while `state.phase == "running"`) needed a new test built specifically to
+  span past the old bound. For any give-up/timeout/staleness clock: name explicitly which
+  *recurring* event resets it (not just which event starts it), and write at least one test with
+  several samples spanning longer than the bound (`plans/briefing-give-up-timer/review.md`).

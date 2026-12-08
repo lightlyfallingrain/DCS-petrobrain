@@ -1,16 +1,22 @@
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import pytest
-from conftest import REAL_SAMPLE_MIZ_PATH
+from conftest import (
+    REAL_CSAR_MISSION_DIR,
+    REAL_SAMPLE_MIZ_PATH,
+    zip_real_csar_mission,
+)
 from fixtures.synthetic_mission import (
+    BRIEFING_IMAGE_FILENAME,
     KNEEBOARD_IMAGE_PATH,
     THEATRE_NAME,
     write_synthetic_miz,
 )
 
-from miz.reader import read_miz
+from miz.reader import _finite_float, _parse_coalition, _parse_group, read_miz
 
 
 def test_reads_synthetic_fixture(tmp_path: Path) -> None:
@@ -122,3 +128,108 @@ def test_reads_real_sample_mission() -> None:
 
     assert len(mission.trigger_rules) > 0
     assert any(rule.predicate == "triggerStart" for rule in mission.trigger_rules)
+
+
+def test_synthetic_fixture_with_no_map_resource_yields_empty_briefing_images(
+    tmp_path: Path,
+) -> None:
+    """`plans/mi-brief-prose/plan.md` Stage 1: a mission with no `l10n/
+    DEFAULT/mapResource` member (the default synthetic fixture, and real
+    missions that ship none at all) yields `()` for every side, not an
+    error."""
+    mission = read_miz(write_synthetic_miz(tmp_path / "synthetic.miz"))
+
+    assert mission.briefing_images == {"R": (), "B": (), "N": ()}
+
+
+def test_synthetic_fixture_with_map_resource_resolves_briefing_images(
+    tmp_path: Path,
+) -> None:
+    mission = read_miz(
+        write_synthetic_miz(tmp_path / "synthetic.miz", include_briefing_images=True)
+    )
+
+    assert mission.briefing_images["R"] == (BRIEFING_IMAGE_FILENAME,)
+    # Present as an empty array (not absent) -- confirmed real-bytes
+    # shape (research note) -- not merely "no key at all."
+    assert mission.briefing_images["B"] == ()
+
+
+@pytest.mark.skipif(
+    not REAL_CSAR_MISSION_DIR.exists(),
+    reason="real CSAR mission not present locally (gitignored, see conftest.py)",
+)
+def test_reads_real_csar_mission_briefing_images(tmp_path: Path) -> None:
+    """`mission-interpreter/research/2026-12-08-pilot-brief-real-bytes.md`:
+    5 red-side images in order, resolved through `l10n/DEFAULT/
+    mapResource`; both `B` and `N` present as empty arrays."""
+    mission = read_miz(zip_real_csar_mission(tmp_path))
+
+    assert mission.briefing_images["R"] == (
+        "6-1ENG.png",
+        "M6-1ENG.png",
+        "M6-2ENG.png",
+        "M6-3ENG.png",
+        "M6-4ENG.png",
+    )
+    assert mission.briefing_images["B"] == ()
+    assert mission.briefing_images["N"] == ()
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+def test_finite_float_rejects_non_finite(value: float) -> None:
+    """`_finite_float` is the boundary guard for every float parsed
+    directly from `.miz` content in this module (review required fix 2,
+    `plans/mi-briefing-reading/review-stages1-4.md`) -- a NaN/Inf source
+    value must degrade to `None`, the same "absent" outcome a missing
+    field already gets, never propagate."""
+    assert _finite_float(value) is None
+
+
+def test_finite_float_passes_through_a_normal_value() -> None:
+    assert _finite_float(12.5) == 12.5
+    assert _finite_float(0) == 0.0
+
+
+def test_finite_float_missing_value_is_none() -> None:
+    assert _finite_float(None) is None
+
+
+def test_parse_coalition_rejects_non_finite_bullseye() -> None:
+    """A non-finite `bullseye.x`/`.y` must not reach `Coalition.bullseye`
+    -- it degrades to `None`, same as a mission that never set a
+    bullseye at all, rather than carrying NaN/Inf onward to a world-model
+    call (`schema.briefing_facts._bullseye_name`)."""
+    node = {"bullseye": {"x": math.nan, "y": 100.0}, "country": {}}
+
+    coalition = _parse_coalition("blue", node)
+
+    assert coalition.bullseye is None
+
+
+def test_parse_coalition_keeps_finite_bullseye() -> None:
+    node = {"bullseye": {"x": 10.0, "y": 20.0}, "country": {}}
+
+    coalition = _parse_coalition("blue", node)
+
+    assert coalition.bullseye == (10.0, 20.0)
+
+
+def test_parse_group_rejects_non_finite_frequency() -> None:
+    """A non-finite `frequency` must not reach `Group.frequency` -- it
+    degrades to `None`, the same outcome as a group that never set a
+    frequency, rather than carrying NaN/Inf into
+    `BriefingFacts.friendly_flights[].frequency_mhz`."""
+    node = {"frequency": math.inf, "groupId": 1, "name": "G", "units": {}}
+
+    group = _parse_group(node, "plane")
+
+    assert group.frequency is None
+
+
+def test_parse_group_keeps_finite_frequency() -> None:
+    node = {"frequency": 127.5, "groupId": 1, "name": "G", "units": {}}
+
+    group = _parse_group(node, "plane")
+
+    assert group.frequency == 127.5

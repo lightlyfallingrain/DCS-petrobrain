@@ -3,6 +3,12 @@ per detector rule (`plans/mi5-player-questions/plan.md`, Implementation
 Plan stage 2), plus a no-questions case on a fully-resolved,
 high-confidence understanding.
 
+`plans/mi-briefing-reading/plan.md` Stage 5 replaced the separate
+`purpose`/`task` confidence questions with one `narrative` question;
+Stage 6 (U5) added the map-legend question, driven by `legend_candidates`
+(computed by the caller from the raw mission's drawings, not part of
+`MissionUnderstanding` itself -- see `schema.territory`).
+
 Builds `MissionUnderstanding` instances directly rather than through the
 full MI-1->MI-4 pipeline -- this stage is a pure function over the schema
 shape, so it doesn't need `.miz`/world-model/Ollama fidelity (mirrors
@@ -11,9 +17,11 @@ convention)."""
 
 from __future__ import annotations
 
-from player_intent.questions import detect_questions
+from player_intent.questions import colour_name, detect_questions
+from schema.briefing_narrative import BriefingNarrative
 from schema.tags import Tagged
-from schema.understanding import MissionUnderstanding, Ownship, Threat
+from schema.territory import LegendColourCandidate
+from schema.understanding import MissionUnderstanding, Ownship
 
 _RESOLVED_OWNSHIP: Tagged[Ownship | None] = Tagged(
     value=Ownship(aircraft="Mi-24P", flight="Visible Group", role=None),
@@ -60,127 +68,173 @@ def test_unresolved_ownship_produces_a_question() -> None:
     assert question.text == "Which aircraft is yours?"
 
 
-def test_low_confidence_purpose_produces_a_bool_question() -> None:
-    purpose = Tagged(
-        value="Interdict enemy armor column",
+def test_low_confidence_narrative_produces_a_bool_question() -> None:
+    narrative = Tagged(
+        value=BriefingNarrative(
+            mission_summary="Interdict enemy armor column",
+            threat="",
+            support=(),
+            friendly_operations=(),
+        ),
         epistemic_status="INFERENCE",
         basis=("synth:ollama",),
         confidence="low",
     )
-    understanding = _base_understanding(purpose=purpose)
+    understanding = _base_understanding(narrative=narrative)
 
     questions = detect_questions(understanding)
 
-    purpose_questions = [q for q in questions if q.id == "purpose"]
-    assert len(purpose_questions) == 1
-    question = purpose_questions[0]
+    narrative_questions = [q for q in questions if q.id == "narrative"]
+    assert len(narrative_questions) == 1
+    question = narrative_questions[0]
     assert question.kind == "bool"
     assert "Interdict enemy armor column" in question.text
 
 
-def test_low_confidence_task_produces_a_bool_question() -> None:
-    task = Tagged(
-        value="Escort the convoy",
-        epistemic_status="INFERENCE",
-        basis=("synth:ollama",),
-        confidence="low",
-    )
-    understanding = _base_understanding(task=task)
+def test_narrative_still_none_produces_a_free_text_question() -> None:
+    understanding = _base_understanding(narrative=None)
 
     questions = detect_questions(understanding)
 
-    task_questions = [q for q in questions if q.id == "task"]
-    assert len(task_questions) == 1
-    assert task_questions[0].kind == "bool"
+    narrative_questions = [q for q in questions if q.id == "narrative"]
+    assert len(narrative_questions) == 1
+    assert narrative_questions[0].kind == "free_text"
 
 
-def test_purpose_still_none_produces_a_free_text_question() -> None:
-    understanding = _base_understanding(purpose=None)
-
-    questions = detect_questions(understanding)
-
-    purpose_questions = [q for q in questions if q.id == "purpose"]
-    assert len(purpose_questions) == 1
-    assert purpose_questions[0].kind == "free_text"
-
-
-def test_task_still_none_produces_a_free_text_question() -> None:
-    understanding = _base_understanding(task=None)
-
-    questions = detect_questions(understanding)
-
-    task_questions = [q for q in questions if q.id == "task"]
-    assert len(task_questions) == 1
-    assert task_questions[0].kind == "free_text"
-
-
-def test_low_confidence_threat_produces_a_bool_question() -> None:
-    threats = (
-        Tagged(
-            value=Threat(
-                kind="armor", description="tanks near the FARP", area_ref=None
-            ),
-            epistemic_status="INFERENCE",
-            basis=("synth:ollama",),
-            confidence="low",
+def test_medium_or_high_confidence_narrative_produces_no_question() -> None:
+    narrative = Tagged(
+        value=BriefingNarrative(
+            mission_summary="Interdict enemy armor column",
+            threat="",
+            support=(),
+            friendly_operations=(),
         ),
-        Tagged(
-            value=Threat(kind="sam", description="SA-6 battery", area_ref=None),
-            epistemic_status="INFERENCE",
-            basis=("synth:ollama",),
-            confidence="high",
-        ),
-    )
-    understanding = _base_understanding(known_threats=threats)
-
-    questions = detect_questions(understanding)
-
-    threat_questions = [q for q in questions if q.id.startswith("threat_")]
-    assert len(threat_questions) == 1
-    assert threat_questions[0].id == "threat_0"
-    assert threat_questions[0].kind == "bool"
-    assert "tanks near the FARP" in threat_questions[0].text
-
-
-def test_medium_or_high_confidence_purpose_produces_no_question() -> None:
-    purpose = Tagged(
-        value="Interdict enemy armor column",
         epistemic_status="INFERENCE",
         basis=("synth:ollama",),
         confidence="high",
     )
-    understanding = _base_understanding(purpose=purpose)
+    understanding = _base_understanding(narrative=narrative)
 
     questions = detect_questions(understanding)
 
-    assert not any(q.id == "purpose" for q in questions)
+    assert not any(q.id == "narrative" for q in questions)
 
 
 def test_fully_resolved_high_confidence_understanding_produces_no_questions() -> None:
-    purpose = Tagged(
-        value="Interdict enemy armor column",
-        epistemic_status="INFERENCE",
-        basis=("synth:ollama",),
-        confidence="high",
-    )
-    task = Tagged(
-        value="Escort the convoy",
-        epistemic_status="INFERENCE",
-        basis=("synth:ollama",),
-        confidence="high",
-    )
-    threats = (
-        Tagged(
-            value=Threat(kind="sam", description="SA-6 battery", area_ref=None),
-            epistemic_status="INFERENCE",
-            basis=("synth:ollama",),
-            confidence="high",
+    narrative = Tagged(
+        value=BriefingNarrative(
+            mission_summary="Interdict enemy armor column",
+            threat="",
+            support=(),
+            friendly_operations=(),
         ),
+        epistemic_status="INFERENCE",
+        basis=("synth:ollama",),
+        confidence="high",
     )
-    understanding = _base_understanding(
-        purpose=purpose, task=task, known_threats=threats
-    )
+    understanding = _base_understanding(narrative=narrative)
 
     questions = detect_questions(understanding)
 
     assert questions == ()
+
+
+def test_no_legend_candidates_produces_no_legend_question() -> None:
+    understanding = _base_understanding()
+
+    questions = detect_questions(understanding, ())
+
+    assert not any(q.id.startswith("territory_legend:") for q in questions)
+
+
+def test_one_legend_question_per_distinct_colour_with_nearest_label() -> None:
+    candidates = (
+        LegendColourCandidate(fill_color="0xff000028", nearest_label="Outpost-347"),
+        LegendColourCandidate(fill_color="0x0080001e", nearest_label=None),
+    )
+    understanding = _base_understanding()
+
+    questions = detect_questions(understanding, candidates)
+
+    legend_questions = [q for q in questions if q.id.startswith("territory_legend:")]
+    assert len(legend_questions) == 2
+    by_id = {q.id: q for q in legend_questions}
+    first = by_id["territory_legend:0xff000028"]
+    assert first.kind == "free_text"
+    assert first.text == "What does the red shaded area near 'Outpost-347' mean?"
+    second = by_id["territory_legend:0x0080001e"]
+    assert second.text == "What does the green shaded area mean?"
+
+
+def test_legend_question_names_the_area_mgrs() -> None:
+    """User, 2026-12-07: a label alone does not say where the area is --
+    the question carries the area's own MGRS."""
+    candidates = (
+        LegendColourCandidate(
+            fill_color="0x00000032",
+            nearest_label="Military research base",
+            mgrs="37S CA 32269 07977",
+        ),
+        LegendColourCandidate(
+            fill_color="0xff000028", nearest_label=None, mgrs="37S CA 1 2"
+        ),
+    )
+
+    questions = detect_questions(_base_understanding(), candidates)
+
+    texts = [q.text for q in questions if q.id.startswith("territory_legend:")]
+    assert texts == [
+        (
+            "What does the grey shaded area near 'Military research base' "
+            "(37S CA 32269 07977) mean?"
+        ),
+        "What does the red shaded area at 37S CA 1 2 mean?",
+    ]
+
+
+def test_legend_colour_names_for_real_mission_colours() -> None:
+    """The fill colours of a real Syria mission (2026-12-07): plain
+    words, never the hex code the pilot cannot read."""
+    assert colour_name("0x00000032") == "grey"
+    assert colour_name("0x00800028") == "green"
+    assert colour_name("0xffff0028") == "yellow"
+    assert colour_name("0xff000028") == "red"
+    assert colour_name("0xff00000f") == "red"
+    assert colour_name("0x0000ff80") == "blue"
+    assert colour_name("0xffffff65") == "white"
+    assert colour_name("not-a-colour") == "not-a-colour"
+
+
+class _FakeWorld:
+    def __init__(self, response: dict[str, object]) -> None:
+        self.response = response
+        self.calls: list[tuple[float, float]] = []
+
+    def get_describe_position(self, x: float, z: float) -> dict[str, object]:
+        self.calls.append((x, z))
+        return self.response
+
+
+def test_with_mgrs_looks_up_the_area_anchor() -> None:
+    from player_intent.main import _with_mgrs
+
+    world = _FakeWorld({"mgrs": "37S CA 32269 07977"})
+    candidate = LegendColourCandidate(
+        fill_color="0x00000032", nearest_label=None, anchor=(100.0, 200.0)
+    )
+
+    result = _with_mgrs(candidate, world)  # type: ignore[arg-type]
+
+    assert world.calls == [(100.0, 200.0)]
+    assert result.mgrs == "37S CA 32269 07977"
+
+
+def test_with_mgrs_leaves_candidate_without_anchor_or_old_world_model() -> None:
+    from player_intent.main import _with_mgrs
+
+    no_anchor = LegendColourCandidate(fill_color="0x00000032", nearest_label=None)
+    assert _with_mgrs(no_anchor, _FakeWorld({})) is no_anchor  # type: ignore[arg-type]
+    old_world = LegendColourCandidate(
+        fill_color="0x00000032", nearest_label=None, anchor=(1.0, 2.0)
+    )
+    assert _with_mgrs(old_world, _FakeWorld({})).mgrs is None  # type: ignore[arg-type]

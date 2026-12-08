@@ -233,7 +233,23 @@ dictionary =
 """
 
 
-def write_synthetic_miz(path: Path, first_point_type: str = "TakeOffGround") -> Path:
+#: `plans/mi-brief-prose/plan.md` Stage 1 -- the `ResKey`/filename pair
+#: `include_briefing_images=True` adds, for the test exercising a
+#: non-empty `pictureFileNameR`/`mapResource` pair without depending on
+#: the gitignored real sample. Not added to `_MISSION_LUA`/the archive by
+#: default: `mission_key.mission_key` hashes `l10n/DEFAULT/mapResource`
+#: when present (`tests/test_miz_mission_key.py`'s own pinned hash is
+#: over the *default* `write_synthetic_miz()` output), so adding this
+#: member unconditionally would silently change that pinned value.
+BRIEFING_IMAGE_RES_KEY = "ResKey_ImageBriefing_1"
+BRIEFING_IMAGE_FILENAME = "briefing1.png"
+
+
+def write_synthetic_miz(
+    path: Path,
+    first_point_type: str = "TakeOffGround",
+    include_briefing_images: bool = False,
+) -> Path:
     """Write the synthetic fixture as a real `.miz` (zip) file at `path`
     and return it, so tests can pass it straight to `miz.reader.read_miz`.
 
@@ -241,11 +257,42 @@ def write_synthetic_miz(path: Path, first_point_type: str = "TakeOffGround") -> 
     plan-stage2.md`) overrides the ownship route's first waypoint `type` --
     the field `runtime.route_read._classify_start` reads to tell cold/hot/
     air starts apart (U2). Defaults to the original fixture's own
-    `"TakeOffGround"` so every existing call site is unaffected."""
+    `"TakeOffGround"` so every existing call site is unaffected.
+
+    `include_briefing_images` (Stage 1 above) adds a red-side
+    `pictureFileNameR` entry plus the matching `l10n/DEFAULT/mapResource`
+    zip member -- defaults to `False` so `test_miz_mission_key.py`'s
+    pinned hash (computed over the default output) is unaffected."""
     mission_lua = _MISSION_LUA.replace('"TakeOffGround"', f'"{first_point_type}"', 1)
+    if include_briefing_images:
+        mission_lua = mission_lua.replace(
+            '["weather"] = {},',
+            '["weather"] = {},\n    ["pictureFileNameR"] = { [1] = "'
+            + BRIEFING_IMAGE_RES_KEY
+            + '" },\n    ["pictureFileNameB"] = {},',
+            1,
+        )
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("mission", mission_lua)
         archive.writestr("l10n/DEFAULT/dictionary", _DICTIONARY_LUA)
         archive.writestr("theatre", THEATRE_NAME)
         archive.writestr(KNEEBOARD_IMAGE_PATH, b"\x89PNG\r\n\x1a\nfake-png-bytes")
+        if include_briefing_images:
+            archive.writestr(
+                "l10n/DEFAULT/mapResource",
+                'mapResource = { ["'
+                + BRIEFING_IMAGE_RES_KEY
+                + '"] = "'
+                + BRIEFING_IMAGE_FILENAME
+                + '" }',
+            )
+            # The resolved image file itself -- `plans/mi-brief-prose/
+            # plan.md` Stage 6's `GET /brief/{key}/images/{n}.png` opens
+            # this zip member on demand; a fake PNG byte string is
+            # enough (never decoded by this subproject, see `miz/
+            # reader.py`'s own docstring on kneeboard images).
+            archive.writestr(
+                f"l10n/DEFAULT/{BRIEFING_IMAGE_FILENAME}",
+                b"\x89PNG\r\n\x1a\nfake-briefing-png-bytes",
+            )
     return path

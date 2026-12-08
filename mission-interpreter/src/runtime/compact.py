@@ -32,7 +32,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from filter.type_prior import CoalitionTypePrior
+from schema.briefing_facts import BriefingFacts
+from schema.briefing_narrative import BriefingNarrative
 from schema.tags import Tagged
+from schema.territory import Territory
 from schema.understanding import MissionPhase
 
 
@@ -72,20 +76,34 @@ class RuntimeMissionUnderstanding:
     not needed until BL-7 actually consumes this and schema churn on this
     side needs independent tracking).
 
-    `purpose`/`task` are `Tagged[str | None]` -- always wrapped, like every
-    other field here -- rather than `Tagged[str] | None`, so that "MI-4
-    never had a guess" (`Tagged(None, "UNKNOWN", basis=())`) and "MI-4
-    guessed, the player said it's wrong" (`Tagged(None, epistemic_status,
+    `narrative` is `Tagged[BriefingNarrative | None]` -- always wrapped,
+    like every other field here -- rather than `Tagged[BriefingNarrative]
+    | None`, so that "the model never had a guess"
+    (`Tagged(None, "UNKNOWN", basis=())`) and "the model guessed, the
+    player said it's wrong" (`Tagged(None, epistemic_status,
     basis=(..., "player:rejected"))`) stay distinguishable instead of both
-    collapsing to a bare `None`. See `compile._reconcile_purpose_or_task`.
+    collapsing to a bare `None`. Replaces the original `purpose`/`task`
+    fields (`plans/mi-briefing-reading/plan.md` Stage 5). See
+    `compile._reconcile_narrative`.
+
+    `type_prior`/`briefing_facts`/`territory` (`plans/mi-briefing-reading/
+    plan.md` Stages 3/4/6) are carried straight through from the source
+    `MissionUnderstanding`, unmodified -- the one, documented way Stage
+    3/4's identification prior and printed-brief facts, and Stage 6's
+    labelled territory, reach body-layer at all (`compact_artifact`'s
+    opaque `belief.briefing.MissionReading` blob already carries whatever
+    this dataclass holds). Added here rather than left only on
+    `MissionUnderstanding`, closing a gap Stages 1-4 left open (see
+    `plans/mi-briefing-reading/implementation.md`'s "Stages 5-7" section).
     """
 
     schema_version: int
     theatre: Tagged[str]
     ownship: Tagged[str]
-    purpose: Tagged[str | None]
-    task: Tagged[str | None]
+    narrative: Tagged[BriefingNarrative | None]
     phases: tuple[Tagged[MissionPhase], ...] = field(default=())
     route: tuple[Tagged[CompactRoutePoint], ...] = field(default=())
     key_locations: tuple[Tagged[CompactLocation], ...] = field(default=())
-    expected_threats: tuple[Tagged[str], ...] = field(default=())
+    type_prior: tuple[Tagged[CoalitionTypePrior], ...] = field(default=())
+    briefing_facts: Tagged[BriefingFacts] | None = None
+    territory: Tagged[Territory] | None = None

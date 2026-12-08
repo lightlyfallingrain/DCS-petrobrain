@@ -32,15 +32,16 @@ import queue
 import sys
 import threading
 import zipfile
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, TextIO
+from typing import Any, Literal, TextIO
 
 from miz.reader import MizParseError
 from player_intent.console import PlayerIntentConsole
 from player_intent.main import DEFAULT_OLLAMA_URL, interpret
 from runtime.compile import compile_current_mission
-from service.briefing_text import answers_from_understanding, render_briefing
+from service.briefing_text import answers_from_understanding, render_briefing_report
 from service.store import QuestionsOutcome, ReadingStore
 from synth.ollama_client import (
     OllamaModelNotPulledError,
@@ -128,6 +129,12 @@ class RunManager:
         self._ollama_url = ollama_url
         self._records: dict[str, _RunRecord] = {}
         self._records_lock = threading.Lock()
+        # `plans/mi-brief-prose/plan.md` Stage 6, `GET /brief/current` --
+        # the most-recently-started mission key, in-memory, lost on a
+        # service restart (same posture `RunManager`'s own in-flight
+        # records already accept -- the plan's Risks section: "the pilot
+        # would see a 404 until the next PUT /missions/{key}").
+        self._current_key: str | None = None
         self._queue: queue.Queue[str] = queue.Queue()
         self._worker = threading.Thread(
             target=self._run_loop, daemon=True, name="mi-run-worker"
@@ -171,12 +178,23 @@ class RunManager:
             if existing is not None:
                 return existing.state
             self._records[key] = _RunRecord(key=key)
+        logger.info(
+            "MI run: key %s... queued (%d run(s) ahead)", key[:12], self._queue.qsize()
+        )
         self._queue.put(key)
         return "queued"
 
+    def current_key(self) -> str | None:
+        """The most-recently-started mission key (`GET /brief/current`,
+        plan Stage 6), or `None` if no mission has started this process."""
+        return self._current_key
+
     def announce_mission_start(self, key: str) -> None:
         """One line per `PUT /missions/{key}` -- every DCS mission start
-        body-layer hands over, reused or new, hot or cold."""
+        body-layer hands over, reused or new, hot or cold. Also the one
+        place `current_key()` is updated -- "always show the current
+        active mission" (explore notes, 2026-12-08)."""
+        self._current_key = key
         route = self._store.load_route(key) or {}
         start_kind = route.get("start_kind", "unknown")
         saved = (
@@ -191,15 +209,21 @@ class RunManager:
         out.flush()
 
     def _print_saved_reading(self, key: str) -> None:
-        reading = self._store.load_reading(key)
-        if reading is None:
+        # Reads the full, stored `understanding.json` (not the compact
+        # `reading.json`) -- Stage 7's fixed template needs `briefing_
+        # facts`/`narrative`, which only the full `MissionUnderstanding`
+        # carries structured (see `service.briefing_text`'s own module
+        # docstring on why this renderer works off plain JSON dicts).
+        understanding = self._store.load_understanding(key)
+        if understanding is None:
             return
         meta = self._store.load_meta(key) or {}
         out = self._output()
         out.write(
-            render_briefing(
-                reading,
-                answers_from_understanding(self._store.load_understanding(key)),
+            render_briefing_report(
+                _tagged_value(understanding.get("briefing_facts")) or {},
+                _tagged_value(understanding.get("narrative")),
+                answers_from_understanding(understanding),
                 title=(
                     f"using saved reading, key {key[:12]}... "
                     f"(questions: {meta.get('questions', 'unknown')})"
@@ -238,6 +262,7 @@ class RunManager:
 
         miz_path = self._store.miz_path(key)
         record.state = "running"
+        logger.info("MI run: key %s... started", key[:12])
         console = PlayerIntentConsole(
             input_=sys.stdin,
             output=self._output(),
@@ -287,9 +312,21 @@ class RunManager:
             questions=questions,
         )
         record.state = "done"
+        logger.info("MI run: key %s... done, reading saved", key[:12])
+        facts_dict = (
+            dataclasses.asdict(understanding.briefing_facts.value)
+            if understanding.briefing_facts is not None
+            else {}
+        )
+        narrative_dict = (
+            dataclasses.asdict(understanding.narrative.value)
+            if understanding.narrative is not None
+            else None
+        )
         console.output.write(
-            render_briefing(
-                dataclasses.asdict(compact),
+            render_briefing_report(
+                facts_dict,
+                narrative_dict,
                 [
                     (tagged.value.question_text, tagged.value.parsed)
                     for tagged in understanding.player_intent
@@ -308,6 +345,19 @@ class RunManager:
         # wrapper, since nothing else about `PlayerIntentConsole` needs
         # changing for this.
         console.output.write(f"--- {miz_path.name} (key {key[:12]}...) ---\n")
+
+
+def _tagged_value(tagged: Any) -> Mapping[str, Any] | None:
+    """Unwraps a stored `Tagged[...]`'s own JSON shape (`{"value": ...,
+    "epistemic_status": ..., ...}`) down to its `value` -- `None` if
+    `tagged` isn't a `Tagged`-shaped mapping, or its `value` isn't itself
+    a mapping (e.g. the field was never populated,
+    `Tagged(value=None, ...)`)."""
+    if isinstance(tagged, Mapping):
+        value = tagged.get("value")
+        if isinstance(value, Mapping):
+            return value
+    return None
 
 
 def _discard_typed_ahead() -> None:

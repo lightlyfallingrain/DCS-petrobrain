@@ -134,6 +134,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from coordinates import dcs_to_wgs84
+from coordinates.mgrs import wgs84_to_mgrs
 from geometry import bearing_deg as _bearing_deg
 from geometry import distance_point_point, signed_side_of_polyline
 from probe_store.reader import chunk_status as probe_chunk_status
@@ -373,6 +374,9 @@ class PositionDescription:
     z: float
     lat: float
     lon: float
+    #: MGRS grid reference, 1 m, as the DCS F10 map shows it
+    #: (`coordinates.mgrs`, 2026-12-07). `None` outside the UTM range.
+    mgrs: str | None
     elevation: ElevationInfo
     surface_type: SurfaceTypeInfo
     nearest_road: RoadInfo | None
@@ -789,6 +793,7 @@ def describe_position(
         z=z,
         lat=lat,
         lon=lon,
+        mgrs=_mgrs_or_none(lat, lon),
         elevation=elevation,
         surface_type=surface_type,
         nearest_road=nearest_road,
@@ -812,3 +817,10 @@ def describe_position(
 
 def _point_distance(x: float, z: float, feature: StoredFeature) -> float:
     return distance_point_point((x, z), feature.geometry[0])
+
+
+def _mgrs_or_none(lat: float, lon: float) -> str | None:
+    try:
+        return wgs84_to_mgrs(lat, lon)
+    except ValueError:
+        return None

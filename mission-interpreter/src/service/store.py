@@ -21,13 +21,22 @@ Nothing in this service (Stage 2's `GET /readings/{key}`) needs anything
 more than what it already wrote and can forward verbatim -- re-typing a
 `MissionUnderstanding`/`RuntimeMissionUnderstanding` back out of its own
 `dataclasses.asdict()` JSON would be a second, parallel deserializer this
-module has no reader that needs.
+module has no reader that needs. `service.briefing_text.render_pilot_
+briefing` (Stage 7, `plans/mi-briefing-reading/plan.md`) is one exception:
+it reads `understanding.json`'s `briefing_facts`/`narrative` keys back as
+plain dicts (still not reconstructed dataclasses) to print the reused-
+reading brief -- the rest of `understanding.json` stays opaque to every
+reader in this service, as before.
 
 **A stored reading whose own `schema_version` differs from this build's
 `schema.understanding.SCHEMA_VERSION` is not current** (plan Stage 1) --
 `load_reading` returns `None` for it, the same signal as "nothing stored
 at all"; the caller (Stage 2's service) treats that as "run again," never
-as a parse failure.
+as a parse failure. `has_reading` shares this guarantee (it is defined in
+terms of `load_reading`, review fix, `plans/mi-briefing-reading/
+review-stages5-7.md`) -- a bare `Path.exists()` check here would have let
+`RunManager.state_of`/`request_full` report a stale reading as "done"
+forever.
 
 **Key format is validated before it ever names a directory** -- every
 public method routes through `_key_dir`, which raises `ValueError` on
@@ -62,6 +71,12 @@ _ROUTE_FILE = "route.json"
 _READING_FILE = "reading.json"
 _UNDERSTANDING_FILE = "understanding.json"
 _META_FILE = "meta.json"
+#: `plans/mi-brief-prose/plan.md` Stage 6 -- the own side's briefing-
+#: image filenames (`runtime.route_read.read_briefing_images`), written
+#: once per key at `PUT /missions/{key}` time, same as `route.json`.
+#: Images are not FACT data the model touches, so they are never added
+#: to `BriefingFacts`/`understanding.json` -- this is their one home.
+_IMAGES_FILE = "images.json"
 
 QuestionsOutcome = Literal["answered", "skipped", "none"]
 
@@ -79,6 +94,11 @@ class ReadingStore:
 
     def __init__(self, root: Path) -> None:
         self._root = root
+        # Keys already warned about an old-schema reading. `load_reading`
+        # runs twice per status poll, so without this one stale reading
+        # flooded the console at 1 line/s and buried the run's own
+        # output (2026-12-07, live).
+        self._stale_warned: set[str] = set()
 
     def _key_dir(self, key: str) -> Path:
         if not is_valid_key(key):
@@ -89,7 +109,16 @@ class ReadingStore:
         return (self._key_dir(key) / _ROUTE_FILE).exists()
 
     def has_reading(self, key: str) -> bool:
-        return (self._key_dir(key) / _READING_FILE).exists()
+        """Whether a *current* reading is stored -- `load_reading(key) is
+        not None`, not a bare file-existence check, so a reading stored
+        under an older `schema.understanding.SCHEMA_VERSION` is treated as
+        absent here too, the same signal `load_reading` already gives its
+        own callers (module docstring). Every caller of this method
+        (`RunManager.state_of`/`request_full`/`announce_mission_start`)
+        decides "is this key already done" from it, so a version-unaware
+        check here would report a stale reading as done forever and never
+        queue a fresh run."""
+        return self.load_reading(key) is not None
 
     # -- .miz bytes ---------------------------------------------------
 
@@ -142,6 +171,21 @@ class ReadingStore:
         this module relies on for that."""
         return self._key_dir(key) / _MISSION_FILE
 
+    # -- briefing images (Stage 6 of `plans/mi-brief-prose/plan.md`) --
+
+    def save_images(self, key: str, images: tuple[str, ...]) -> None:
+        _atomic_write_json(self._key_dir(key) / _IMAGES_FILE, {"images": list(images)})
+
+    def load_images(self, key: str) -> tuple[str, ...]:
+        """`()` when nothing was ever saved for `key` (a key stored
+        before this field existed, or a mission with no briefing
+        images) -- never a missing-file error."""
+        data = _read_json(self._key_dir(key) / _IMAGES_FILE)
+        images = data.get("images") if data is not None else None
+        if not isinstance(images, list):
+            return ()
+        return tuple(name for name in images if isinstance(name, str))
+
     # -- route (Stage 1's model-free read) -----------------------------
 
     def save_route(self, key: str, route: RouteRead) -> None:
@@ -179,6 +223,9 @@ class ReadingStore:
         if data is None:
             return None
         if data.get("schema_version") != SCHEMA_VERSION:
+            if key in self._stale_warned:
+                return None
+            self._stale_warned.add(key)
             logger.warning(
                 "stored reading for key %s has schema_version %r, this build "
                 "is %d -- treating as not current",

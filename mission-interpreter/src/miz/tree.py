@@ -59,7 +59,14 @@ class Unit:
     (multiplayer slot, unverified against a real sample -- see that
     research note) is the player's own aircraft; every other observed value
     (`"Average"`, `"High"`, etc.) is an AI skill level, not a player marker.
-    """
+
+    `callsign` (`plans/mi-briefing-reading/plan.md` Stage 4, U3) has two
+    real shapes, both confirmed (`mission-interpreter/research/
+    2026-12-07-briefing-fields-real-bytes.md`, second pass): a bare
+    integer (e.g. `800`), or a `{1, 2, 3, name}` mapping whose `name` key
+    is the human-readable string actually shown in the DCS UI. `None` when
+    the key is absent entirely (not every unit has a callsign, e.g. ground
+    troops)."""
 
     unit_id: int
     name: str
@@ -68,6 +75,7 @@ class Unit:
     y: float
     skill: str
     raw: Mapping[str, Any]
+    callsign: int | Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +101,19 @@ class Group:
     route: Route | None
     units: tuple[Unit, ...]
     raw: Mapping[str, Any]
+    #: The Mission Editor's own group-level "Task" dropdown (e.g. `"CAS"`,
+    #: `"Transport"`) -- real-bytes-confirmed a plain string
+    #: (`mission-interpreter/research/
+    #: 2026-12-07-briefing-fields-real-bytes.md`). Distinct from a route
+    #: point's own nested `ComboTask`, which is not surfaced. `""` when
+    #: absent.
+    task: str = ""
+    #: The group's own single "primary" comms frequency (MHz) and AM/FM
+    #: modulation flag (`0`/`1`) -- real-bytes-confirmed present per-group,
+    #: independent of a unit's own `Radio` preset table. `None` when
+    #: either key is absent.
+    frequency: float | None = None
+    modulation: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,10 +126,18 @@ class Country:
 @dataclass(frozen=True, slots=True)
 class Coalition:
     """`side` is one of `"blue"`, `"red"`, `"neutrals"` -- the real
-    top-level keys under `mission.coalition`."""
+    top-level keys under `mission.coalition`.
+
+    `bullseye` (`plans/mi-briefing-reading/plan.md` Stage 4) is `{x, y}` in
+    DCS's native planar coordinates, real-bytes-confirmed present on every
+    side's `Coalition` node of both sample missions (`mission-interpreter/
+    research/2026-12-07-briefing-fields-real-bytes.md`, second pass). A
+    mission that never set a real bullseye reports `{0, 0}` here, not a
+    missing key -- `None` means the key itself was absent, not "unset"."""
 
     side: str
     countries: tuple[Country, ...]
+    bullseye: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,5 +235,30 @@ class RawMission:
     trigger_rules: tuple[TriggerRule, ...]
     briefing: BriefingText
     kneeboard_images: tuple[str, ...]
+    #: `plans/mi-brief-prose/plan.md` Stage 1 -- side-letter (`"R"`/`"B"`/
+    #: `"N"`) -> ordered, already-`mapResource`-resolved filenames (e.g.
+    #: `"6-1ENG.png"`), never the raw bytes themselves (opened on demand
+    #: by the server, Stage 6). `()` for a side with no briefing images
+    #: or a mission with no `l10n/DEFAULT/mapResource` member at all.
+    briefing_images: Mapping[str, tuple[str, ...]]
     trig_raw: Mapping[str, Any]
     raw: Mapping[str, Any]
+
+
+def find_group_by_id(mission: RawMission, group_id: int) -> Group | None:
+    """Scans every coalition/country/category of `mission` (the
+    unfiltered `RawMission`, never `CrewAvailableMission`/`EnrichedMission`
+    -- `plans/mi-brief-prose/plan.md` Stage 4) for the one group whose
+    `group_id` matches. A target an own-side flight's attack order names
+    may be on any side, including one `filter.crew_available` has already
+    dropped entirely, so this must read the unfiltered tree -- the one
+    caller (`schema.briefing_facts._target_place_name`) only ever reads
+    the returned group's `category`/unit position, and only when
+    `category == "static"` (a fixed site), never a moving/hidden group's
+    identity otherwise (plan Invariants: "no omniscience")."""
+    for coalition in mission.coalitions:
+        for country in coalition.countries:
+            for group in country.groups:
+                if group.group_id == group_id:
+                    return group
+    return None

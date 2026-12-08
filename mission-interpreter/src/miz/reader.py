@@ -20,6 +20,7 @@ doesn't crash the whole parse.
 
 from __future__ import annotations
 
+import math
 import zipfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -45,6 +46,21 @@ _MISSION_MEMBER = "mission"
 _DICTIONARY_MEMBER = "l10n/DEFAULT/dictionary"
 _THEATRE_MEMBER = "theatre"
 _KNEEBOARD_PREFIX = "KNEEBOARD/"
+#: `plans/mi-brief-prose/plan.md` Stage 1 -- a flat `ResKey -> filename`
+#: table, real-bytes-confirmed present (`mission-interpreter/research/
+#: 2026-12-08-pilot-brief-real-bytes.md`). Genuinely optional (not every
+#: mission ships briefing images) -- tolerated the same way `_THEATRE_
+#: MEMBER`'s absence already is, never a parse failure.
+_MAP_RESOURCE_MEMBER = "l10n/DEFAULT/mapResource"
+#: `mission.pictureFileName<R|B|N>` -- side-letter key -> the real,
+#: top-level field name on `mission` (confirmed present as an array,
+#: possibly empty, on every side; `pictureFileNameServer` is never read
+#: here -- server-only content has no side, per the plan).
+_BRIEFING_IMAGE_FIELDS: tuple[tuple[str, str], ...] = (
+    ("pictureFileNameR", "R"),
+    ("pictureFileNameB", "B"),
+    ("pictureFileNameN", "N"),
+)
 
 #: Real coalition sides + unit-category keys confirmed against the sample
 #: (`mission.coalition.<side>.country[N].<category>.group[]`). A category
@@ -63,8 +79,8 @@ class MizParseError(RuntimeError):
 
 def read_miz(path: str | Path) -> RawMission:
     """Read and parse a `.miz` file into a `RawMission`."""
-    mission_lua, dictionary_lua, theatre_text, kneeboard_images = _read_zip_members(
-        path
+    mission_lua, dictionary_lua, theatre_text, kneeboard_images, map_resource_lua = (
+        _read_zip_members(path)
     )
 
     try:
@@ -84,11 +100,31 @@ def read_miz(path: str | Path) -> RawMission:
         )
     dictionary: dict[str, str] = dictionary_root.get("dictionary", {})
 
+    map_resource: dict[str, str] = {}
+    if map_resource_lua is not None:
+        try:
+            map_resource_root = loads(map_resource_lua)
+        except SyntaxError as exc:
+            raise MizParseError(
+                f"failed to parse the 'l10n/DEFAULT/mapResource' Lua table: {exc}"
+            ) from exc
+        raw_map_resource = map_resource_root.get("mapResource", {})
+        if isinstance(raw_map_resource, dict):
+            map_resource = {
+                str(key): value
+                for key, value in raw_map_resource.items()
+                if isinstance(value, str)
+            }
+
     mission_tree = resolve_dict_keys(mission_root["mission"], dictionary)
-    return _build_raw_mission(theatre_text, mission_tree, kneeboard_images)
+    return _build_raw_mission(
+        theatre_text, mission_tree, kneeboard_images, map_resource
+    )
 
 
-def _read_zip_members(path: str | Path) -> tuple[str, str, str, tuple[str, ...]]:
+def _read_zip_members(
+    path: str | Path,
+) -> tuple[str, str, str, tuple[str, ...], str | None]:
     with zipfile.ZipFile(path) as archive:
         names = set(archive.namelist())
         for required in (_MISSION_MEMBER, _DICTIONARY_MEMBER):
@@ -110,11 +146,39 @@ def _read_zip_members(path: str | Path) -> tuple[str, str, str, tuple[str, ...]]
                 if name.startswith(_KNEEBOARD_PREFIX) and not name.endswith("/")
             )
         )
-    return mission_lua, dictionary_lua, theatre_text, kneeboard_images
+        map_resource_lua = (
+            archive.read(_MAP_RESOURCE_MEMBER).decode("utf-8")
+            if _MAP_RESOURCE_MEMBER in names
+            else None
+        )
+    return mission_lua, dictionary_lua, theatre_text, kneeboard_images, map_resource_lua
+
+
+def _resolve_briefing_images(
+    mission: Mapping[str, Any], map_resource: Mapping[str, str]
+) -> Mapping[str, tuple[str, ...]]:
+    """`mission.pictureFileName<R|B|N>` (each an ordered list of
+    `ResKey_ImageBriefing_*` strings, real-bytes-confirmed present as an
+    array even when empty) resolved through `map_resource` -- a `ResKey`
+    with no entry in `map_resource` (an absent/malformed map, or a key the
+    table doesn't carry) is dropped rather than guessed at, never raising
+    the whole parse."""
+    images: dict[str, tuple[str, ...]] = {}
+    for field, letter in _BRIEFING_IMAGE_FIELDS:
+        res_keys = _as_ordered_list(mission.get(field, {}))
+        images[letter] = tuple(
+            map_resource[key]
+            for key in res_keys
+            if isinstance(key, str) and key in map_resource
+        )
+    return images
 
 
 def _build_raw_mission(
-    theatre_text: str, mission: Mapping[str, Any], kneeboard_images: tuple[str, ...]
+    theatre_text: str,
+    mission: Mapping[str, Any],
+    kneeboard_images: tuple[str, ...],
+    map_resource: Mapping[str, str],
 ) -> RawMission:
     # `mission["theatre"]` (real bytes confirm this key exists inline too,
     # not just the zip-root `theatre` file) is preferred when present since
@@ -155,9 +219,26 @@ def _build_raw_mission(
         trigger_rules=trigger_rules,
         briefing=briefing,
         kneeboard_images=kneeboard_images,
+        briefing_images=_resolve_briefing_images(mission, map_resource),
         trig_raw=dict(mission.get("trig", {})),
         raw=mission,
     )
+
+
+def _finite_float(value: Any) -> float | None:
+    """`float(value)`, or `None` if `value` is missing or does not parse
+    to a finite number (NaN/Inf included -- `math.isfinite` is the check,
+    not `isinstance`, since `float("nan")` and `float("inf")` both parse
+    without raising). Mirrors `runtime/route_read.py`'s own
+    `math.isfinite` check for the same "a value parsed from the `.miz`
+    file crosses a boundary" reason (root `CLAUDE.md`, "Sane values,
+    always") -- here the caller's posture is "no guessed value" (the
+    plan's own Invariants section), so a non-finite source value degrades
+    to absent rather than raising/failing the whole parse."""
+    if value is None:
+        return None
+    parsed = float(value)
+    return parsed if math.isfinite(parsed) else None
 
 
 def _as_ordered_list(value: Any) -> list[Any]:
@@ -177,7 +258,18 @@ def _parse_coalition(side: str, node: Mapping[str, Any]) -> Coalition:
     countries = tuple(
         _parse_country(c) for c in _as_ordered_list(node.get("country", {}))
     )
-    return Coalition(side=side, countries=countries)
+    bullseye_node = node.get("bullseye")
+    bullseye = None
+    if (
+        isinstance(bullseye_node, dict)
+        and "x" in bullseye_node
+        and "y" in bullseye_node
+    ):
+        bullseye_x = _finite_float(bullseye_node["x"])
+        bullseye_y = _finite_float(bullseye_node["y"])
+        if bullseye_x is not None and bullseye_y is not None:
+            bullseye = (bullseye_x, bullseye_y)
+    return Coalition(side=side, countries=countries, bullseye=bullseye)
 
 
 def _parse_country(node: Mapping[str, Any]) -> Country:
@@ -199,6 +291,8 @@ def _parse_group(node: Mapping[str, Any], category: str) -> Group:
     route_node = node.get("route")
     route = _parse_route(route_node) if isinstance(route_node, dict) else None
     units = tuple(_parse_unit(u) for u in _as_ordered_list(node.get("units", {})))
+    frequency_raw = node.get("frequency")
+    modulation_raw = node.get("modulation")
     return Group(
         group_id=int(node.get("groupId", 0)),
         name=str(node.get("name", "")),
@@ -210,6 +304,9 @@ def _parse_group(node: Mapping[str, Any], category: str) -> Group:
         route=route,
         units=units,
         raw=node,
+        task=str(node.get("task", "")),
+        frequency=_finite_float(frequency_raw),
+        modulation=int(modulation_raw) if modulation_raw is not None else None,
     )
 
 
@@ -222,7 +319,21 @@ def _parse_unit(node: Mapping[str, Any]) -> Unit:
         y=float(node.get("y", 0.0)),
         skill=str(node.get("skill", "")),
         raw=node,
+        callsign=_parse_callsign(node.get("callsign")),
     )
+
+
+def _parse_callsign(raw: Any) -> int | Mapping[str, Any] | None:
+    # Two real shapes, confirmed -- see `miz.tree.Unit`'s docstring. `bool`
+    # is deliberately excluded even though it is an `int` subclass: no
+    # real `callsign` value is ever boolean.
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        return int(raw)
+    return None
 
 
 def _parse_route(node: Mapping[str, Any]) -> Route:

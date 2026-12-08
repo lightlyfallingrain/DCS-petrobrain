@@ -26,9 +26,9 @@ from fixtures.synthetic_mission import write_synthetic_miz
 from filter.crew_available import filter_crew_available
 from miz.reader import read_miz
 from miz.tree import BriefingText, Group, Unit
-from schema.build import build_mission_understanding
+from schema.build import build_mission_understanding, find_ownship_side
 from schema.tags import Tagged
-from schema.understanding import MissionUnderstanding, PlayerAnswer
+from schema.understanding import SCHEMA_VERSION, MissionUnderstanding, PlayerAnswer
 from world_enrich.enrich import enrich_mission
 from world_enrich.schema import (
     EnrichedCoalition,
@@ -54,7 +54,8 @@ class _FakeWorldModelClient:
 
 def _happy_path_enriched(tmp_path: Path) -> EnrichedMission:
     raw = read_miz(write_synthetic_miz(tmp_path / "synthetic.miz"))
-    crew_available = filter_crew_available(raw)
+    own_side = find_ownship_side(raw)
+    crew_available = filter_crew_available(raw, own_side)
     return enrich_mission(crew_available, _FakeWorldModelClient())
 
 
@@ -133,7 +134,7 @@ def test_happy_path_populates_expected_fields(tmp_path: Path) -> None:
 
     understanding = build_mission_understanding(enriched)
 
-    assert understanding.schema_version == 1
+    assert understanding.schema_version == SCHEMA_VERSION
     assert understanding.theatre.value == "TestTheatre"
     assert understanding.theatre.epistemic_status == "FACT"
 
@@ -154,14 +155,15 @@ def test_happy_path_populates_expected_fields(tmp_path: Path) -> None:
     for phase in understanding.mission_phases:
         assert phase.epistemic_status == "FACT"
 
+    # Only the two named trigger zones: group names are never searched as
+    # places (2026-12-07, user decision -- `world_enrich.enrich.
+    # _enrich_group`), so no group carries a name match any more.
     location_ids = {loc.value.id for loc in understanding.important_locations}
-    assert location_ids == {"Visible Group", "Zone-Circle", "Zone-Poly"}
+    assert location_ids == {"Zone-Circle", "Zone-Poly"}
     for location in understanding.important_locations:
         assert location.epistemic_status == "OBSERVATION"
 
-    assert understanding.purpose is None
-    assert understanding.task is None
-    assert understanding.known_threats == ()
+    assert understanding.narrative is None
     assert understanding.player_intent == ()
 
 
@@ -198,8 +200,9 @@ def test_two_player_units_resolves_ownship_and_route_to_unknown() -> None:
 def test_important_locations_only_from_named_matches_not_route_waypoints(
     tmp_path: Path,
 ) -> None:
-    """`important_locations` must come from `EnrichedGroup`/
-    `EnrichedTriggerZone` whose `world_ref.name_matches` is non-empty, never
+    """`important_locations` must come from `EnrichedTriggerZone`s whose
+    `world_ref.name_matches` is non-empty -- never a unit group (units are
+    mission data, not world data, user 2026-12-07), and never
     from route waypoints (the pipeline has no per-waypoint name resolution
     at all -- see the plan's scope-narrowing note)."""
     enriched = _happy_path_enriched(tmp_path)
@@ -207,10 +210,10 @@ def test_important_locations_only_from_named_matches_not_route_waypoints(
     understanding = build_mission_understanding(enriched)
 
     for location in understanding.important_locations:
-        assert location.value.kind in ("unit_group", "trigger_zone")
-    # Exactly the named group + 2 named trigger zones -- no waypoint-derived
-    # entries snuck in.
-    assert len(understanding.important_locations) == 3
+        assert location.value.kind == "trigger_zone"
+    # The 2 named trigger zones (groups are not name-searched since
+    # 2026-12-07) -- no waypoint-derived entries snuck in.
+    assert len(understanding.important_locations) == 2
 
 
 def test_no_tagged_value_is_ever_inference_or_assumption(tmp_path: Path) -> None:
@@ -233,7 +236,7 @@ def test_mission_understanding_round_trips_through_json(tmp_path: Path) -> None:
 
     payload = json.loads(json.dumps(asdict(understanding)))
 
-    assert payload["schema_version"] == 1
+    assert payload["schema_version"] == SCHEMA_VERSION
     assert payload["theatre"]["value"] == "TestTheatre"
     assert isinstance(payload["mission_phases"], list)
     assert isinstance(payload["important_locations"], list)
