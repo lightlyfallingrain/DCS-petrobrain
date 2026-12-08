@@ -225,18 +225,14 @@ def _departure_lines(facts: Mapping[str, Any]) -> list[str]:
     departure_field_name = facts.get("departure_field_name")
     if departure_field_name:
         lines.append(f"AB/FARP: {departure_field_name}")
-    lines.extend(_loadout_lines(facts.get("loadout")))
     unit_type = facts.get("ownship_unit_type")
-    lines.extend(
-        _radio_preset_lines(
-            facts.get("radio_presets"),
-            unit_type if isinstance(unit_type, str) else None,
-        )
-    )
+    unit_type = unit_type if isinstance(unit_type, str) else None
+    lines.extend(_loadout_lines(facts.get("loadout"), unit_type))
+    lines.extend(_radio_preset_lines(facts.get("radio_presets"), unit_type))
     return lines
 
 
-def _loadout_lines(loadout: Any) -> list[str]:
+def _loadout_lines(loadout: Any, ownship_unit_type: str | None) -> list[str]:
     if not isinstance(loadout, Mapping):
         return []
     lines: list[str] = []
@@ -246,17 +242,22 @@ def _loadout_lines(loadout: Any) -> list[str]:
     pylons = loadout.get("pylons")
     if isinstance(pylons, Sequence) and pylons:
         lines.append("Loadout:")
-        lines.extend(f"  - {item}" for item in _loadout_items(pylons, loadout))
+        lines.extend(
+            f"  - {item}" for item in _loadout_items(pylons, loadout, ownship_unit_type)
+        )
     return lines
 
 
-def _loadout_items(pylons: Sequence[Any], loadout: Mapping[str, Any]) -> list[str]:
+def _loadout_items(
+    pylons: Sequence[Any], loadout: Mapping[str, Any], ownship_unit_type: str | None
+) -> list[str]:
     """One line per distinct weapon, by short display name with its
     **total** round/missile count (`miz.weapon_short_names.
     loadout_display_items` -- the one shared formatter both this
     renderer and `schema.pilot_brief_page` use, 2026-12-08 brief-page
-    feedback item 2), with the pylon numbers it hangs on, in first-pylon
-    order."""
+    feedback item 2), with the pylon/station numbers it hangs on (Mi-24
+    numbering when `ownship_unit_type` is a Mi-24, 2026-12-08
+    brief-route-loadout feedback, "Hardpoints, pylons, stations")."""
     stations_raw = loadout.get("stations")
     stations: Sequence[Any] = stations_raw if isinstance(stations_raw, Sequence) else ()
     return loadout_display_items(
@@ -267,6 +268,7 @@ def _loadout_items(pylons: Sequence[Any], loadout: Mapping[str, Any]) -> list[st
             else None
             for station in stations
         ],
+        ownship_unit_type,
     )
 
 

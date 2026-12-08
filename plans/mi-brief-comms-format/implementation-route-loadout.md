@@ -116,3 +116,132 @@ is unnamed). Loadout: Vikhr 6 × 2 = 12 with the short name; S-8OFP2 20 × 2 = 4
 - No comments were pruned this pass — the touched blocks were either new or already cited their
   dates/sources correctly (the one stale comment, the "ownship is always a Mi-24P" line, was
   corrected rather than deleted since the surrounding reasoning is still otherwise accurate).
+
+## Follow-up: "Hardpoints, pylons, stations" (2026-12-08, supersedes the halving section above)
+
+Per the acceptance doc's final section, which supersedes every earlier count section above:
+**no halving, for any aircraft** — the `.miz`/editor "pylon" 1-6 is itself a hardpoint, so the
+total is simply the launcher's own per-launcher count × the number of hardpoints carrying it. A
+new, separate change: on a Mi-24 only, the brief renumbers an ATGM launcher's hardpoints to
+missile-station numbers and every other store's hardpoints to rack (pylon) numbers, per the
+user's own left/right table.
+
+### Files Changed
+- `mission-interpreter/src/miz/weapon_short_names.py`:
+  - `_MI24P_PAIRED_ATGM_CLSIDS` renamed `_MI24_ATGM_CLSIDS`, kept as a set but **no longer used for
+    counting** — `total_round_count` dropped the halving branch entirely
+    (`per_launcher * pylon_count`, unconditional, any CLSID, any aircraft). The set now exists only
+    so `loadout_display_items` can tell an ATGM launcher from any other store for display
+    purposes.
+  - Added `_is_mi24` (gates on `ownship_unit_type.startswith("Mi-24")`), `_MI24_EDITOR_TO_RACK`
+    (editor hardpoint → rack number, non-ATGM store) and `_MI24_EDITOR_TO_STATIONS` (editor
+    hardpoint → missile-station pair, ATGM only) — the mapping tables from the user's own
+    left/right table in the feedback doc.
+  - **Mid-task correction, handled live**: the first version of these two tables carried a comment
+    flagging "editor 1 = left wingtip" as an unverified assumption (no DCS install tree reachable
+    from this worktree to check it against, and a mission-editor screenshot the user mentioned
+    reads the opposite way on a front view). The coordinator relayed the user's explicit
+    confirmation mid-task — *"the mission editor numbers the Mi-24 pylons 1-6 from left to right,
+    with 1 and 6 the outer pylons"* (2026-12-08) — before this was committed, so the comments now
+    cite that confirmation directly rather than carrying a caveat. No code logic changed, only the
+    comment's epistemic status.
+  - `loadout_display_items` gained an `ownship_unit_type: str | None = None` parameter (default
+    keeps every existing caller's behaviour unchanged) and a new private helper `_mi24_numbering`
+    that, only when `_is_mi24` is true, maps an item's editor hardpoint numbers through
+    `_MI24_EDITOR_TO_STATIONS` (ATGM, unioned and sorted ascending across every hardpoint carrying
+    it) or `_MI24_EDITOR_TO_RACK` (everything else, including an empty `<CLEAN>` pylon — a wingtip
+    hardpoint has no rack number, so it silently drops out of that mapped set rather than erroring).
+    Every non-Mi-24 caller, and a Mi-24 caller that passes no `ownship_unit_type`, is byte-for-byte
+    unchanged: raw editor numbers, sorted.
+- `mission-interpreter/src/service/briefing_text.py`: `_departure_lines` now reads
+  `facts.get("ownship_unit_type")` once and threads it through `_loadout_lines` →
+  `_loadout_items` → `loadout_display_items` (previously it was read only for the radio-preset
+  lines further down). `_loadout_lines`/`_loadout_items` both gained the new parameter.
+- `mission-interpreter/src/schema/pilot_brief_page.py`: `_loadout` gained an `ownship_unit_type`
+  parameter, threaded from `build_pilot_brief_json`'s own `facts.get("ownship_unit_type")` (already
+  read at that call site for the comms split) into `loadout_display_items`.
+- Tests updated: the two existing tests that asserted the old Mi-24P halving
+  (`test_schema_pilot_brief_page.py::test_loadout_totals_atgm_pylon_pairs_and_rocket_pods`, renamed
+  `..._hardpoints_and_rocket_pods`; `test_service_briefing_text.py::
+  test_loadout_prints_weapon_names_with_pylons_and_no_8000m_wind`) now expect the un-halved totals
+  and their docstrings cite the superseding feedback section instead of the withdrawn halving
+  reading.
+
+### Tests Added
+- `test_miz_weapon_short_names.py`: `test_total_round_count_mi24p_atgm_no_halving_csar`/
+  `..._springfield` (the CSAR/"Springfield" worked examples, 8 and 4), `test_total_round_count_
+  ub32_and_b8v20_examples` (64, 40 — the doc's own generic examples), plus five
+  `loadout_display_items` tests: Mi-24 ATGM on CSAR's hardpoints (all 8 stations), Mi-24 ATGM on
+  the "Springfield" hardpoints (stations 1,2,3,4 — the exact string the spec itself gives as an
+  example), a Mi-24 non-ATGM rocket pod (rack numbering), a Mi-24 `<CLEAN>` wingtip pylon (drops to
+  one rack number), a non-Mi-24 aircraft (Ka-50 Vikhr, editor numbers unchanged — the spec's own
+  Convoy Hunt example), and the default (`ownship_unit_type` omitted) behaving like non-Mi-24.
+- `test_service_briefing_text.py::test_loadout_prints_mi24_missile_stations_when_ownship_is_mi24` —
+  the console renderer threads `ownship_unit_type` through, same "Springfield" example.
+- `test_schema_pilot_brief_page.py::test_loadout_prints_mi24_missile_stations_when_ownship_is_mi24`
+  — the LAN page's sibling test, identical loadout input, identical expected output string, proving
+  both renderers produce the same text (the spec's "console and page both use the same output").
+
+### Checks
+(mission-interpreter/ only — no other subproject touched)
+- `ruff format --check src tests`: pass (one file needed reformatting after the edits — fixed)
+- `ruff check src tests`: pass
+- `cd mission-interpreter && .venv/bin/mypy src`: pass (run via the main checkout's venv, CWD set
+  to this worktree's `mission-interpreter/`)
+- `pytest tests -q`: 374 passed, 5 skipped
+
+### Stored-reading replay (read-only, console renderer)
+
+Replayed three stored readings from `~/dcs-petrobrain-mission-readings/` through
+`render_pilot_briefing` directly against their own already-captured `briefing_facts` (no
+re-derivation needed here, unlike the route-point-name fix above — this change is display-only over
+data the readings already carry):
+
+**"Springfield" — found by loadout shape (Shturm on hardpoints 1, 6; UB-32 on 2, 5), confirmed by
+its own `own_callsign`: "Springfield11"** (reading directory
+`fce7d9189fd43d94d589082fd5e61239ab1fbbd8dbdb60f7af4bd5d16af0ec15`, mission "SEE YOU, BEIRUT"):
+
+```
+  Loadout:
+    - 4 x 9M114 Shturm (stations 1, 2, 3, 4)
+    - 64 x S-5KO (pylons 1, 4)
+```
+
+Matches the spec's own worked example for this exact loadout shape verbatim.
+
+**CSAR** (reading directory `37362d9f97addd7e26c7b4090d98d537188177e77396ff21dd83d00036dc67f1`,
+9M120 Ataka on all four ATGM hardpoints 1, 2, 5, 6):
+
+```
+  Loadout:
+    - 8 x 9M120 Ataka (stations 1, 2, 3, 4, 5, 6, 7, 8)
+    - 40 x S-8OFP2 (pylons 2, 3)
+```
+
+8 missiles (2 × 4 hardpoints, no halving) across every one of the 8 missile stations, as the
+mapping predicts when all four ATGM-capable hardpoints are loaded.
+
+**Convoy Hunt** (reading directory
+`a8a565e002c857afbd462e714607a38223d12b297d4117320f3b670df6a41c41`, Ka-50_3 ownship):
+
+```
+  Loadout:
+    - 12 x 9M127 Vikhr (pylons 1, 4)
+    - 40 x S-8OFP2 (pylons 2, 3)
+    - <CLEAN> (pylons 5, 6)
+```
+
+Unchanged from the editor's own numbers, as expected for a non-Mi-24 airframe.
+
+### Notable Discoveries
+- The editor-1-is-left-wingtip mapping was flagged as unverified during implementation (no DCS
+  install tree reachable from this worktree, and research notes in `aircraft-layer/research/`
+  cover a different, unrelated pylon-numbering question — the `SHSCHO-KNOB-PTR` cockpit knob, not
+  the mission editor). The user confirmed it directly mid-task before this was committed; see
+  "Mid-task correction" above.
+- `loadout_display_items` groups items by **short display name**, not CLSID — two different CLSIDs
+  that render to the same short name (e.g. `{B919B0F4...}` and `{2x9M114_with_adapter}`, both "2 x
+  9M114 Shturm") are merged into one line, using whichever CLSID happened to be seen last for
+  `total_round_count`'s per-launcher lookup. Pre-existing behaviour, unchanged by this pass, but
+  relevant to anyone debugging why a mixed-CLSID ATGM loadout (as several of the real readings
+  above have) still produces a single correct line.

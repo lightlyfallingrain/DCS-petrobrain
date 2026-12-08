@@ -218,12 +218,14 @@ def test_loadout_uses_short_weapon_names() -> None:
     }
 
 
-def test_loadout_totals_atgm_pylon_pairs_and_rocket_pods() -> None:
-    """2026-12-08 brief-page feedback, item 2, the real CSAR mission's
-    own loadout verbatim: `{B919B0F4...}` ("2 x 9M114 Shturm") on
-    pylons 1, 2, 5, 6 is 4 missiles total (paired per physical
-    hardpoint), not 8; `{6A4B9E69...}` ("20 x S-8KOM") on pylons 3, 4 is
-    40 rounds (one launcher per pylon). Pylon numbers are unchanged."""
+def test_loadout_totals_atgm_hardpoints_and_rocket_pods() -> None:
+    """2026-12-08 brief-route-loadout feedback, "Hardpoints, pylons,
+    stations" (the final word, no halving for any aircraft): the real
+    CSAR mission's own loadout, `{B919B0F4...}` ("2 x 9M114 Shturm") on
+    4 hardpoints (1, 2, 5, 6), is 8 missiles total; `{6A4B9E69...}`
+    ("20 x S-8KOM") on 2 pylons (3, 4) is 40 rounds. No
+    `ownship_unit_type` here, so pylon numbers print verbatim (the
+    Mi-24 renumbering case is tested in `test_miz_weapon_short_names.py`)."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -247,9 +249,37 @@ def test_loadout_totals_atgm_pylon_pairs_and_rocket_pods() -> None:
     page = build_pilot_brief_json(understanding)
 
     assert page["loadout"]["items"] == [
-        "4 x 9M114 Shturm (pylons 1, 2, 5, 6)",
+        "8 x 9M114 Shturm (pylons 1, 2, 5, 6)",
         "40 x S-8KOM (pylons 3, 4)",
     ]
+
+
+def test_loadout_prints_mi24_missile_stations_when_ownship_is_mi24() -> None:
+    """2026-12-08 brief-route-loadout feedback, "Hardpoints, pylons,
+    stations": the LAN page threads `ownship_unit_type` through to
+    `loadout_display_items` exactly like the console renderer does
+    (`test_service_briefing_text.py`'s sibling test) -- same
+    "Springfield" worked example."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "loadout": {
+                    "fuel_kg": 1300.0,
+                    "pylons": [
+                        "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}",
+                        "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}",
+                    ],
+                    "stations": [1, 6],
+                },
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["loadout"]["items"] == ["4 x 9M114 Shturm (stations 1, 2, 3, 4)"]
 
 
 def test_comms_and_navaids_come_from_narrative() -> None:
