@@ -144,3 +144,5 @@ before rechecking:
   find sustainable collective value."*
 - On the "too high" mark: *"clear that value once the current climb ends. RPM drop is speed and engine state
   dependent, so one value would be incorrect later."*
+- On when "the climb ends": *""climb ends" could be something like VSI <= +3 m/s (or some ohter value) when not
+  in hover."*
