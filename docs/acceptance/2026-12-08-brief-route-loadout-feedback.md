@@ -41,3 +41,19 @@ Route:
 - Loadout: `total_round_count` halves the pylon count for any ATGM it reads as "paired" (the
   Mi-24P Shturm/Ataka rack), so the Ka-50's two APU-6 (pylons 1, 4) came out as 6, not 12; the
   short-name table has no entry for the Ka-50's Vikhr launcher, so its long DCS name printed.
+
+## Decisions (user, 2026-12-08, verbatim)
+
+Waypoint names:
+
+> *"- always WP<N>*
+> *- append apt/settlement name if waypoint is inside it or within a few hundred metres"*
+
+Mi-24P count, on the main loop's reading *"DCS spreads one Mi-24P launcher over two pylon numbers,
+so that mission has 2 launchers × 2 = 4"*: *"correct"*.
+
+So the rule is per-launcher count × launchers carried, where a launcher is the physical module:
+one per pylon, except the Mi-24P's paired ATGM rack (two pylon numbers per launcher). The Ka-50's
+APU-6 is one launcher per pylon: 6 × 2 = 12.
+
+"A few hundred metres" is taken as **400 m** (main-loop first cut, a named constant).
