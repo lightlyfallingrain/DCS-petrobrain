@@ -1,0 +1,202 @@
+<title>CSAR Brief Mock</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Sans+Condensed:wght@600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a kneeboard card in one column; each line tagged by where it comes from; dropped material struck through in a side tray */
+:root {
+  --bg: #e9edf0; --card: #f8fafb; --ink: #1b2329; --muted: #5b6770; --rule: #c9d1d7;
+  --file: #1f6f5c; --text: #8a4b0f; --world: #2c5a9e; --drop: #9a3434; --q: #6b4fa0;
+  --sans: "IBM Plex Sans", system-ui, sans-serif;
+  --head: "IBM Plex Sans Condensed", "IBM Plex Sans", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #12171b; --card: #1a2126; --ink: #e2e8ec; --muted: #94a1aa; --rule: #2e3940;
+  --file: #5fc4a8; --text: #e2a35e; --world: #7fb0f0; --drop: #e07a7a; --q: #b99cf0; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #12171b; --card: #1a2126; --ink: #e2e8ec; --muted: #94a1aa; --rule: #2e3940;
+  --file: #5fc4a8; --text: #e2a35e; --world: #7fb0f0; --drop: #e07a7a; --q: #b99cf0; color-scheme: dark }
+body { background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 15px; line-height: 1.5; }
+.wrap { max-width: 1080px; margin: 0 auto; padding-block: 24px 48px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 20px; }
+header { display: grid; gap: 6px; }
+h1 { font-family: var(--head); font-size: 26px; margin: 0; text-wrap: balance; }
+.sub { color: var(--muted); margin: 0; max-width: 70ch; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--muted); }
+.legend span { display: inline-flex; gap: 6px; align-items: center; }
+.dot { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.cols { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 820px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+.card { background: var(--card); border: 1px solid var(--rule); border-radius: 6px; padding: 18px; display: grid; gap: 16px; min-width: 0; }
+.sec { display: grid; gap: 6px; }
+.sec h2 { font-family: var(--head); font-size: 13px; letter-spacing: .08em; text-transform: uppercase; margin: 0; color: var(--muted); }
+.line { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+.bar { width: 4px; align-self: stretch; border-radius: 2px; }
+.f .bar { background: var(--file); } .t .bar { background: var(--text); } .w .bar { background: var(--world); }
+.mono { font-family: var(--mono); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.note { color: var(--muted); font-size: 13px; }
+.tbl { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+th { font-family: var(--sans); font-weight: 600; font-size: 12px; color: var(--muted); }
+td.n { text-align: right; }
+tr.rel td:first-child { box-shadow: inset 3px 0 0 var(--world); }
+.chip { font-family: var(--mono); font-size: 11px; border: 1px solid currentColor; border-radius: 3px; padding: 0 4px; margin-left: 6px; }
+.chip.w { color: var(--world); } .chip.q { color: var(--q); }
+.tray h2 { color: var(--drop); }
+.tray .x { text-decoration: line-through; text-decoration-color: var(--drop); color: var(--muted); font-size: 14px; }
+.tray ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+.qs { display: grid; gap: 10px; }
+.qbox { border-left: 3px solid var(--q); padding: 2px 0 2px 10px; }
+.qbox b { color: var(--q); }
+.imgs { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 12px); max-height: calc(100vh - 24px); overflow-y: auto; }
+@media (max-width: 820px) { .imgs { position: static; max-height: none; } }
+figure { margin: 0; display: grid; gap: 4px; }
+figure img { width: 100%; height: auto; border-radius: 4px; border: 1px solid var(--rule); display: block; }
+figcaption { font-size: 12.5px; color: var(--muted); }
+.wrap { max-width: 1320px; }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>CSAR brief, mock 9</h1>
+    <p class="sub">Mission <span class="mono">mi-24-syria-csar</span>, 2015-11-24. What MI would print after this explore round. Left: the brief, with a colour bar for where each line comes from. Right: the briefing images from the mission file (l10n/DEFAULT only).</p>
+    <div class="legend">
+      <span><i class="dot" style="background:var(--file)"></i>mission file (code)</span>
+      <span><i class="dot" style="background:var(--text)"></i>author's text (model condenses)</span>
+      <span><i class="dot" style="background:var(--world)"></i>world-model / derived by code</span>
+    </div>
+  </header>
+
+  <div class="cols">
+    <div style="display:grid;gap:20px;min-width:0">
+    <div class="card">
+      <div class="sec">
+        <h2>Mission</h2>
+        <div class="line t"><i class="bar"></i><div>CSAR. Su-24M (tail 83) crew ejected near Kepir at 10:24, over enemy territory. Find and pick them up, return, land on the helipad you took off from.</div></div>
+        <div class="line t"><i class="bar"></i><div>Task: <b>CSAR</b> <span class="note">(text; editor setting says CAS)</span></div></div>
+      </div>
+
+      <div class="sec">
+        <h2>Flight</h2>
+        <div class="line f"><i class="bar"></i><div class="mono">Mi-24P x2 · callsign 53 · side red</div></div>
+        <div class="line f"><i class="bar"></i><div class="mono">Start 2015-11-24 10:34 · start-up 10:35 · takeoff 10:45 · ~60 min</div></div>
+        <div class="sec">
+        <h2>Loadout</h2>
+        <div class="mono">Fuel 1000 kg<br>2 x 9M120 Ataka (pylons 1, 2, 5, 6)<br>20 x S-8OFP2 (pylons 3, 4)</div>
+      </div>
+    </div>
+
+      <div class="sec">
+        <h2>Threat</h2>
+        <div class="line t"><i class="bar"></i><div>Terrorist groups; enemy-held areas marked on the map.</div></div>
+        <div class="line w"><i class="bar"></i><div>Intelligence: insurgent infantry with <b>MANPADS</b>; technicals with heavy MGs and <b>light AAA</b>; some armour.</div></div>
+      </div>
+
+      <div class="sec">
+        <h2>Allied flights</h2>
+        <div class="tbl"><table>
+          <tr><th>Callsign</th><th>Type</th><th>Mission</th><th>Where</th></tr>
+          <tr class="rel"><td>21, 252</td><td>Mi-8MTV2 ×2</td><td>Transport; lands at 37S BV 345 689, ~65 min</td><td>37S BV 345 689</td></tr>
+          <tr class="rel"><td>Enfield11</td><td>Wing Loong UAV</td><td>overwatch, orbits 6000 m over the SAR area</td><td>37S BV 298 521</td></tr>
+        </table></div>
+        <div class="line w"><i class="bar"></i><div>Friendly ground: BTR-82A group "PAN" beside WP1, 37S BV 314 505</div></div>
+        <div class="note">Only flights relevant to yours. "Mission" is read by code from each group's task and waypoint actions (follow, land, orbit); a group that follows another is shown as one flight with it.</div>
+      </div>
+
+      <div class="sec">
+        <h2>Comms</h2>
+        <div class="tbl"><table>
+          <tr><th>Who</th><th>Freq</th><th>Radio / ch</th></tr>
+          <tr><td>Volga (zone controller, to 75 km)</td><td>119.700</td><td>R-863 ch9</td></tr>
+          <tr><td>Wingman</td><td>119.700</td><td>R-863 ch9</td></tr>
+          <tr><td>Baikal ATC Khmeimim</td><td>118.500</td><td>R-863 ch10</td></tr>
+        </table></div>
+        <div class="note">Who and frequency from the text; channel from the file's presets by frequency ("file over prose"). 119.700 is on ch0 and ch9; the text's ch9 is shown.</div>
+        <div class="sec">
+        <h2>Navigation plan</h2>
+        <div class="tbl"><table>
+          <tr><th>WP</th><th>Point</th><th>Crs °T</th><th>Dist km</th><th>Alt m</th><th>km/h</th><th>ETA</th><th>MGRS</th></tr>
+          <tr><td>0</td><td>Khmeimim AB (takeoff)</td><td class="n">—</td><td class="n">—</td><td class="n">29</td><td class="n">160</td><td>10:34</td><td>36S YE 683 225</td></tr>
+          <tr><td>1</td><td>WP1, SAR area</td><td class="n">015</td><td class="n">28.0</td><td class="n">618</td><td class="n">160</td><td>10:45</td><td>37S BV 305 498</td></tr>
+          <tr><td></td><td colspan="2" class="note">total</td><td class="n">28.0</td><td colspan="4"></td></tr>
+        </table></div>
+        <div class="note">ETA from the file's own route times (the author's 10:45 is the takeoff time, so these ETAs are probably not meant literally).</div>
+      </div>
+
+    </div>
+
+      <div class="sec">
+        <h2>NDBs</h2>
+        <div class="tbl"><table>
+          <tr><th>Beacon</th><th>kHz</th></tr>
+          <tr><td>Al Hanadi</td><td>414</td></tr>
+          <tr><td>Khmeimim outer marker</td><td>703</td></tr>
+          <tr><td>Khmeimim middle marker</td><td>805</td></tr>
+          <tr><td>25th SF Division field base</td><td>723</td></tr>
+          <tr><td>FAC Zveroboy, Tishrin Lake</td><td>737</td></tr>
+          <tr><td>Syrian Army checkpoint</td><td>635</td></tr>
+        </table></div>
+      </div>
+
+      <div class="sec">
+        <h2>Weather</h2>
+        <div class="mono">Temp +22C<br>QNH 1015.92 hPa / 762 mmHg / 30.00 inHg<br>Cloud base 4200 m<br>Wind GRND 2 m/s, 225°<br>Wind 2000 m 4 m/s, 225°<br>Turbulence 0.3 m/s</div>
+      </div>
+      <div class="sec">
+        <h2>Take off and departure</h2>
+        <div class="mono">Group name 53<br>AB/FARP Khmeimim Air Base</div>
+      </div>
+      <div class="sec">
+        <h2>Radio presets</h2>
+        <div class="mono">R-863<br>&nbsp;ch0 119.700 · ch1 135.000 · ch2 136.000 · ch3 127.000 · ch4 125.000<br>&nbsp;ch5 121.000 · ch6 141.000 · ch7 128.000 · ch8 126.000 · ch9 119.700<br>&nbsp;ch10 118.500 · … ch19 137.000<br>R-828<br>&nbsp;ch0 21.500 · ch1 25.700 · … ch9 59.900</div>
+        
+      </div>
+    </div>
+
+      <div class="card tray">
+        <div class="sec">
+          <h2>Dropped</h2>
+          <ul>
+            <li class="x">Major Shilov's day off, the kimba, Syzran school memories</li>
+            <li class="x">Search-and-rescue readiness regulations (Readiness No. 2 …)</li>
+            <li class="x">Caspian Flotilla, 18 Caliber cruise missiles</li>
+            <li class="x">15 oil facilities and 525 tank trucks destroyed</li>
+            <li class="x">UK approval; Charles de Gaulle with 26 fighters</li>
+            <li class="x">"Mi-24P flight 0Mi-24" (editor group name)</li>
+            <li class="x">"Task: CAS" as the headline task</li>
+            <li class="x">Armament list from the text (the file's loadout wins)</li>
+            <li class="x">"You lead; wingman is AI, radio menu" (standard case)</li>
+            <li class="x">Map legend answers (Petrovich's data, not the brief)</li>
+            <li class="x">DCS's known-threats list, exact types and counts (not known to you)</li>
+            <li class="x">Su-25 target: a mobile group, not known to HQ yet</li>
+          </ul>
+          <div class="note">Your rule: full story stays in the DCS briefing window.</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="sec">
+          <h2>Still open</h2>
+          <div class="qs">
+            <div class="qbox"><b>Relevant allied flights</b> (settled): low or operating in your area, a shared destination, or an order linking them to your flight (either way). Not: same base alone, jets passing high.</div>
+            <div class="qbox"><b>Nav table.</b> Columns and order right? ETA as clock time, or drop it when the author's times are clearly not meant?</div>
+            <div class="qbox"><b>Order.</b> Order now: mission, flight, threat, allies, navigation plan, comms, NDBs, then weather, departure, presets.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card imgs">
+      <div class="sec">
+        <h2>Briefing images (l10n/DEFAULT)</h2>
+        <figure><a href="img/brief-1-6-1ENG.jpg" target="_blank" rel="noopener"><img src="img/brief-1-6-1ENG.jpg" alt="Briefing 1: title card, CSAR" loading="lazy"></a><figcaption>Briefing 1: title card, CSAR</figcaption></figure>
+        <figure><a href="img/brief-2-M6-1ENG.jpg" target="_blank" rel="noopener"><img src="img/brief-2-M6-1ENG.jpg" alt="Briefing 2: route DP → WP-1, 009°/27 (magnetic), ILS 109.10 MHz 179°" loading="lazy"></a><figcaption>Briefing 2: route DP → WP-1, 009°/27 (magnetic), ILS 109.10 MHz 179°</figcaption></figure>
+        <figure><a href="img/brief-3-M6-2ENG.jpg" target="_blank" rel="noopener"><img src="img/brief-3-M6-2ENG.jpg" alt="Briefing 3: SAR area box and the Su-24 crash site, territory colours" loading="lazy"></a><figcaption>Briefing 3: SAR area box and the Su-24 crash site, territory colours</figcaption></figure>
+        <figure><a href="img/brief-4-M6-3ENG.jpg" target="_blank" rel="noopener"><img src="img/brief-4-M6-3ENG.jpg" alt="Briefing 4: helicopter landing site at Khmeimim, spot 43" loading="lazy"></a><figcaption>Briefing 4: helicopter landing site at Khmeimim, spot 43</figcaption></figure>
+        <figure><a href="img/brief-5-M6-4ENG.jpg" target="_blank" rel="noopener"><img src="img/brief-5-M6-4ENG.jpg" alt="Briefing 5: racetrack approach, 100 km/h, 100 m, bank 15°" loading="lazy"></a><figcaption>Briefing 5: racetrack approach, 100 km/h, 100 m, bank 15°</figcaption></figure>
+      </div>
+    </div>
+  </div>
+</div>
