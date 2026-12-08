@@ -40,7 +40,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from miz.weapon_names import weapon_name
+from miz.weapon_short_names import short_weapon_name
 
 #: `weather.wind[*].level` -> a short display label -- real, DCS-shipped
 #: keys (`schema.briefing_facts._WIND_LEVEL_ALTITUDES_M`), duplicated
@@ -238,15 +238,17 @@ def _loadout_lines(loadout: Any) -> list[str]:
 
 
 def _loadout_items(pylons: Sequence[Any], loadout: Mapping[str, Any]) -> list[str]:
-    """One line per distinct weapon, by display name (`miz.weapon_names`,
-    user 2026-12-07: "need proper weapon names"), with the pylon numbers
-    it hangs on, in first-pylon order."""
+    """One line per distinct weapon, by short display name
+    (`miz.weapon_short_names`, Stage 5: count + designation only, e.g.
+    "20 x S-8OFP2" -- supersedes the long `miz.weapon_names.weapon_name`
+    this used before Stage 5), with the pylon numbers it hangs on, in
+    first-pylon order."""
     stations_raw = loadout.get("stations")
     stations: Sequence[Any] = stations_raw if isinstance(stations_raw, Sequence) else ()
     order: list[str] = []
     where: dict[str, list[str]] = {}
     for index, clsid in enumerate(pylons):
-        name = weapon_name(str(clsid))
+        name = short_weapon_name(str(clsid))
         if name not in where:
             order.append(name)
             where[name] = []
