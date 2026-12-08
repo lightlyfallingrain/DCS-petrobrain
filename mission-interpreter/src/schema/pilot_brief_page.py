@@ -26,12 +26,14 @@ directly rather than re-deciding."""
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from filter.type_prior import CoalitionTypePrior
 from miz.radio_presets import (
+    ZERO_BASED_RADIOS,
     channels_for_frequency,
     cockpit_radio_name,
     shifted_channel,
@@ -47,6 +49,23 @@ from schema.threat_line import build_threat_line
 #: review-stages4-6.md: "channel numbers on the page come from code, not
 #: the model").
 _FREQUENCY_RE = re.compile(r"\d+\.\d+")
+
+#: The model's own "<radio name> radio, ch <n>" wording, written right
+#: beside a frequency the model was given (review follow-up, 2026-12-08:
+#: the Skala comms line showed "R-863 radio, ch 0" from the model's own
+#: text *and* the code-appended "[R-863 ch0]" tag -- the same fact
+#: twice). Stripped from the line, together with a leading comma/space,
+#: only when code actually resolved a channel for that line's own
+#: frequency ("file over prose": the model's wording is removed because
+#: code's own fact replaces it, never because the model's wording looks
+#: wrong on its own). Radio names come from `miz.radio_presets.
+#: ZERO_BASED_RADIOS` -- the closed set of radios this project models --
+#: rather than a second hand list.
+_MODEL_RADIO_CHANNEL_RE = re.compile(
+    r",?\s*(?:" + "|".join(re.escape(name) for name in sorted(ZERO_BASED_RADIOS)) + r")"
+    r"\s+radio,?\s*ch\.?\s*\d+",
+    re.IGNORECASE,
+)
 
 #: A text-named contact's own "callsign <token>" mention (2026-12-08
 #: brief-page feedback, item 7's amendment: "match the text line to its
@@ -146,14 +165,21 @@ def _comms_item(
     file itself gives for any frequency named in the line. The channel
     number is always code's, never the model's own prose claim about it
     ("file over prose" -- explore notes, 2026-12-07; required fix,
-    `plans/mi-brief-prose/plan.md`'s review-stages4-6.md)."""
+    `plans/mi-brief-prose/plan.md`'s review-stages4-6.md).
+
+    When a channel is resolved, the model's own "<radio> radio, ch <n>"
+    wording for that same fact is stripped from `text` (review
+    follow-up, 2026-12-08) -- it would otherwise appear twice, once in
+    the model's prose and once in the code-appended tag the client
+    renders alongside it."""
     channels: list[str] = []
     for token in _FREQUENCY_RE.findall(line):
         for name, channel in channels_for_frequency(presets, unit_type, float(token)):
             label = f"{name} ch{channel}"
             if label not in channels:
                 channels.append(label)
-    return {"text": line, "radio_channels": channels}
+    text = _MODEL_RADIO_CHANNEL_RE.sub("", line) if channels else line
+    return {"text": text, "radio_channels": channels}
 
 
 def _role_text(line: str) -> str:
@@ -465,7 +491,15 @@ def _radio_presets_cockpit(
         entries = result.setdefault(name, [])
         for channel_id in _sorted_preset_keys(channels):
             frequency = channels[channel_id]
-            if not isinstance(frequency, (int, float)) or isinstance(frequency, bool):
+            # "Sane values, always" -- `frequency` is raw `.miz`-file
+            # content; `math.isfinite` rejects a NaN/Infinity the same
+            # way every other float parse in this module tree does
+            # (review follow-up, 2026-12-08).
+            if (
+                not isinstance(frequency, (int, float))
+                or isinstance(frequency, bool)
+                or not math.isfinite(frequency)
+            ):
                 continue
             entries.append(
                 {

@@ -263,3 +263,99 @@ stored `understanding.json` at request time, as before.
   disagree on callsigns for one pair (text "255" vs. editor "111") —
   already known from the Stage 4/MI-8 implementation log; this pass's
   type+count fallback is exactly what resolves it without a guess.
+
+## Follow-up (this pass, post-Reviewer, `plans/mi-brief-page-fixes/review.md`)
+
+Three small items from the review's Optional Refinements plus a user-flagged
+duplicate. Branch unchanged; base tip `e9926ce5`.
+
+### 1. Skala comms line showed the radio/channel fact twice
+
+Chose **both** of the two options the task offered, not one instead of the
+other: a code-side strip (works for stored readings produced before this
+change, which the project's "stored readings must still render" posture
+requires) **and** a minimal system-prompt tweak (so a fresh MI-4 run stops
+writing it in the first place).
+
+- `schema/pilot_brief_page.py`: new `_MODEL_RADIO_CHANNEL_RE` (built from
+  `miz.radio_presets.ZERO_BASED_RADIOS` — the project's own closed radio-name
+  set, not a second hand list), matching `", <radio> radio, ch <n>"` case-
+  insensitively. `_comms_item` applies it to `text` **only when `channels` is
+  non-empty** — i.e. only when code actually resolved a fact to replace the
+  model's wording with; a line whose frequency resolves no preset is left
+  untouched, since stripping it then would just delete information with
+  nothing to put in its place.
+- `synth/prompts.py`: `_SYSTEM_PROMPT`'s comms-section instruction now says
+  "name the frequency but never the radio name or channel number, which are
+  added separately" — the smallest edit that stops the model writing the
+  redundant fact, without touching the JSON schema, the required-fields list,
+  or any existing fixture/stored-reading shape (no prompt test exists in this
+  subproject to update).
+- Verified against the real Skala line directly (both as a unit test and by
+  re-rendering the stored `understanding.json`, below): `"... 127.5 MHz,
+  R-863 radio, ch 0 - FARP contact."` → `"... 127.5 MHz - FARP contact."`
+  `radio_channels: ["R-863 ch0"]` — single occurrence, code's own fact.
+  A line with no frequency match (`test_comms_keeps_models_wording_when_
+  no_channel_resolves`) is left byte-for-byte unchanged, proving the strip
+  only fires when there's a replacement fact in hand.
+
+### 2. One-line comment on `total_round_count`'s ownship-only assumption
+
+Added directly above the halving line in `miz/weapon_short_names.py`:
+names the Mi-24P-specific two-pylon-per-hardpoint assumption, the concrete
+counter-example (`{CHAP_8x9M120_Ataka_V}`, a different airframe's rack), and
+*why* it's safe today (the one call site, `_build_loadout`, is reachable only
+from ownship's own loadout, and ownship is always Mi-24P in this project) —
+the reviewer's own wording, not re-derived.
+
+### 3. `math.isfinite()` on the two radio-preset frequency reads
+
+- `miz/radio_presets.py::channels_for_frequency` — the `is_number` guard now
+  also requires `math.isfinite(freq)`, matching this module tree's sibling
+  float-parses (`schema.briefing_facts._finite_or_none`, `miz.reader.
+  _finite_float`, `filter.relevance._finite_point`).
+- `schema/pilot_brief_page.py::_radio_presets_cockpit` — same guard on
+  `frequency` before it's appended to the page's own radio-preset entries.
+- **Counterfactual actually run, not assumed** (per this project's own rule):
+  without the guard, `float("inf") == float("inf")` is `True` in Python, so a
+  stored `inf` frequency would wrongly match a query of `inf` in
+  `channels_for_frequency` — confirmed by evaluating it directly before
+  writing the fix. `_radio_presets_cockpit` has no comparison to mask the gap
+  at all: every numeric value, finite or not, was being appended verbatim
+  before this guard, confirmed the same way. Both counterfactuals are now
+  pinned by `test_channels_for_frequency_rejects_non_finite_stored_frequency`
+  and `test_radio_presets_rejects_non_finite_stored_frequency`.
+
+### Tests added (this pass)
+
+- `test_schema_pilot_brief_page.py`:
+  `test_comms_strips_models_own_radio_channel_wording_when_resolved`,
+  `test_comms_keeps_models_wording_when_no_channel_resolves`,
+  `test_radio_presets_rejects_non_finite_stored_frequency`.
+- `test_miz_radio_presets.py`:
+  `test_channels_for_frequency_rejects_non_finite_stored_frequency`.
+
+### Checks (this pass, from the worktree root, `.venv` symlinked and removed
+before each commit)
+
+- `ruff format src tests`: 2 reformatting passes during dev (final: clean).
+- `ruff check src tests`: 2 `ISC004` findings on the new test fixtures
+  (implicit string concatenation inside a list literal), fixed by
+  parenthesizing; final: all checks passed.
+- `mypy src` (strict): clean, 48 source files.
+- `pytest tests -q` (full suite): 343 passed, 5 skipped (4 new tests over
+  the prior pass's 339).
+- `.claude/scripts/fast-tests.sh mission-interpreter`: 197 passed, 2 skipped.
+- All new tests confirmed passing **by name** in unfiltered `-v` output
+  (not `-k`).
+
+### Re-rendered Comms line (real stored mission, read-only, no re-run)
+
+```json
+[
+  {
+    "text": "FARP ACHIGVARA (callsign 'Skala') - 127.5 MHz - FARP contact.",
+    "radio_channels": ["R-863 ch0"]
+  }
+]
+```

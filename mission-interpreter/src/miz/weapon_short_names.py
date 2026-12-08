@@ -136,6 +136,13 @@ def total_round_count(clsid: str, pylon_count: int) -> int | None:
     if match is None:
         return None
     per_launcher = int(match["count"])
+    # Halving assumes the Mi-24P's own two-pylon-per-hardpoint ATGM rack
+    # (review, 2026-12-08) -- a multi-round Ataka/Shturm rack mounted as
+    # one launcher per pylon on a *different* airframe (e.g. a Tiger's
+    # `{CHAP_8x9M120_Ataka_V}`) would be wrongly halved. Safe today only
+    # because `loadout`'s one call site (`schema.briefing_facts.
+    # _build_loadout`) is reachable exclusively from ownship's own
+    # loadout, and this project's ownship is always a Mi-24P.
     hardpoints = (
         pylon_count // 2 if _is_paired_atgm(weapon_name(clsid)) else pylon_count
     )

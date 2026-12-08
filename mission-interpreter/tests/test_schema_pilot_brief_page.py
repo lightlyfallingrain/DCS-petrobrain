@@ -322,6 +322,83 @@ def test_comms_channel_resolved_from_ownship_radio_presets() -> None:
     ]
 
 
+def test_comms_strips_models_own_radio_channel_wording_when_resolved() -> None:
+    """Review follow-up, 2026-12-08: the real CSAR mission's own Skala
+    line showed the radio/channel fact twice -- once in the model's own
+    "R-863 radio, ch 0" wording, once in the code-appended tag. When
+    code resolves a channel for the line's own frequency, the model's
+    wording for that same fact is stripped from `text`; the resolved
+    tag is still the one source of truth."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {"1": {"channels": {1: 127.5}}},
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    (
+                        "FARP ACHIGVARA (callsign 'Skala') - 127.5 MHz, R-863 "
+                        "radio, ch 0 - FARP contact."
+                    )
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"] == [
+        {
+            "text": "FARP ACHIGVARA (callsign 'Skala') - 127.5 MHz - FARP contact.",
+            "radio_channels": ["R-863 ch0"],
+        }
+    ]
+
+
+def test_comms_keeps_models_wording_when_no_channel_resolves() -> None:
+    """The model's own wording is only ever removed because code's fact
+    replaces it -- never because it "looks like" a radio/channel claim
+    on its own. No preset table here, so nothing resolves and the line
+    is untouched."""
+    understanding = {
+        "briefing_facts": _tagged({"side": "red", "ownship_unit_type": "Mi-24P"}),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    (
+                        "FARP ACHIGVARA (callsign 'Skala') - 127.5 MHz, R-863 "
+                        "radio, ch 0 - FARP contact."
+                    )
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"] == [
+        {
+            "text": (
+                "FARP ACHIGVARA (callsign 'Skala') - 127.5 MHz, R-863 radio, "
+                "ch 0 - FARP contact."
+            ),
+            "radio_channels": [],
+        }
+    ]
+
+
 def test_comms_channel_not_resolved_when_frequency_matches_no_preset() -> None:
     understanding = {
         "briefing_facts": _tagged(
@@ -423,6 +500,29 @@ def test_radio_presets_reshaped_to_cockpit_name_and_zero_based_channel() -> None
             {"channel": "1", "frequency_mhz": 119.7},
         ],
         "R-828": [{"channel": "0", "frequency_mhz": 31.5}],
+    }
+
+
+def test_radio_presets_rejects_non_finite_stored_frequency() -> None:
+    """ "Sane values, always" -- a NaN/Infinity stored in the mission
+    file's own radio-preset table never reaches the page (review
+    follow-up, 2026-12-08)."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {
+                    "1": {"channels": {1: float("nan"), 2: float("inf"), 3: 127.5}}
+                },
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["radio_presets"] == {
+        "R-863": [{"channel": "2", "frequency_mhz": 127.5}]
     }
 
 
