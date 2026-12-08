@@ -46,7 +46,7 @@
 
   Site: `mission-interpreter/src/service/server.py`'s `_handle_get_brief_image`.
 
-  **Fixed on `fix/miz-read-guards`.** `_handle_get_brief_image` now reuses `miz.reader.
+  **Fixed on `fix/miz-read-guards`, merged to main 9f61b9b8 (2026-12-08).** `_handle_get_brief_image` now reuses `miz.reader.
   read_capped_zip_member` (capped to `MAX_IMAGE_MEMBER_BYTES`, its own wider cap -- real briefing
   images run several MB, larger than any Lua entry) in place of `archive.read(member)`; the
   `except` tuple is now `(FileNotFoundError, zipfile.BadZipFile, MizParseError)` -- narrower in

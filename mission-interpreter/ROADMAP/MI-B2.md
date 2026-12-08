@@ -36,7 +36,7 @@
   isolates the one bad request to its own thread) — the request just gets no clean `400` instead
   of a stack trace to stderr. Still low severity, now worth doing rather than merely noted.
 
-  **Fixed on `fix/miz-read-guards`** (bundled with [[MI-B5]]/[[MI-B6]], one fix site): `read_miz`
+  **Fixed on `fix/miz-read-guards`, merged to main 9f61b9b8 (2026-12-08)** (bundled with [[MI-B5]]/[[MI-B6]], one fix site): `read_miz`
   now catches `RecursionError` alongside `SyntaxError` at every `loads(...)` call, and wraps the
   `resolve_dict_keys`/`_build_raw_mission` walk in a `TypeError` catch -- both re-raise as
   `MizParseError`, so `BAD_MISSION_FILE_EXCEPTIONS` needed no change. `plans/miz-read-guards/

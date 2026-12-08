@@ -33,7 +33,7 @@
   `mission-interpreter/src/miz/reader.py` (`_read_zip_members`); lowest priority at
   `mission-interpreter/src/miz/mission_key.py` (`mission_key` — test-only, no runtime caller).
 
-  **Fixed on `fix/miz-read-guards`.** All three sites now cap at a per-entry decompressed-size
+  **Fixed on `fix/miz-read-guards`, merged to main 9f61b9b8 (2026-12-08).** All three sites now cap at a per-entry decompressed-size
   limit (`MAX_LUA_MEMBER_BYTES`/`MAX_IMAGE_MEMBER_BYTES` in `miz/reader.py`,
   `MAX_MIZ_MEMBER_BYTES` in `collector/mission_file.py` and `miz/mission_key.py`) — **checking
   `ZipInfo.file_size` alone, as this entry's own "Fix" wording above proposed, turned out
