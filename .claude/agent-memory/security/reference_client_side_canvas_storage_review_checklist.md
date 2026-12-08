@@ -41,6 +41,15 @@ attacker. Don't spend review time modeling "what if the user's own browser data 
 single-user hobby tool unless the task brief names it explicitly (it did here, for RC-2 — still
 worth a one-line "informational, not a threat-model finding" note rather than silently skipping it).
 
+**A native `PointerEvent`-based gesture fix (`fix/rc2-multitouch-dot`, `drawing.js`
+`onTouchPointerDown`/`onTouchPointerUp`/`cancelStroke`, 2026-12-08) added no new review category.**
+`pointerId`/`isPrimary`/`pointerType` are browser-assigned values read by a capture-phase listener
+on the page's own element — not data that crosses the LAN or comes from storage/network, so they
+don't get the three checks above at all; the only thing worth confirming is that per-gesture state
+(a `touchIds` dict keyed by `pointerId`) is reset on every new primary press, so it can't grow
+across gestures. If a future `raster-chart-viewer` feature adds more native pointer/gesture
+wiring, that one check (state resets per gesture, not just appended to) is the whole of it.
+
 **One thing that is genuinely different between client-side `JSON.parse` and the Python-side
 boundary this project has been bitten by before** (`project_nan_infinity_int_conversion_at_lan_boundary.md`,
 `BL-B104`): JSON's text grammar has no `NaN`/`Infinity` literal, so `JSON.parse` on untrusted text
