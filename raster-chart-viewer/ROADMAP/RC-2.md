@@ -30,7 +30,7 @@
 
   "32km map" is read as the **32m tier**: the viewer's tier buttons are 32m and 64m, and there is
   no 32 km tier. "Others not in scope" is read as the 64m tier and any other tier, such as
-  Mariana's unscaled tiles. Both readings are to be confirmed at plan time.
+  Mariana's unscaled tiles. **Confirmed by the user 2026-12-08:** *"yes"*.
 
   **Why (inferred):** a grease pencil on the paper chart. The crew marks threats, routes and
   targets by hand, the way a pre-computer Mi-24 crew would. No Petrovich behaviour depends on it.
