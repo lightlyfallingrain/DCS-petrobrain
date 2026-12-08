@@ -57,3 +57,33 @@ one per pylon, except the Mi-24P's paired ATGM rack (two pylon numbers per launc
 APU-6 is one launcher per pylon: 6 × 2 = 12.
 
 "A few hundred metres" is taken as **400 m** (main-loop first cut, a named constant).
+
+## Correction (user, 2026-12-08, with a screenshot of the Mi-24P's right wing)
+
+> *"let me explain with image. Here's [right] wing of the Mi-24 and it's hardpoints.*
+> *inboard rocket pod S-8 / middle pair of ATGM tubes / outboard pair of ATGM tubes / ATGM's come in
+> pairs"*
+
+So the earlier "2 launchers × 2 = 4" reading (and its "correct") is withdrawn: each DCS pylon number
+is one hardpoint (right wing: 4 inboard rocket pod, 5 middle ATGM pair, 6 outboard ATGM pair;
+mirrored 3/2/1 on the left). "2 x 9M114 Shturm" on pylons 1, 2, 5, 6 is 4 pair-launchers = **8
+missiles**. The rule is uniform with no special case: per-launcher count × pylons carrying it.
+
+## Clarification (user, 2026-12-08) — supersedes the "Correction" section above
+
+> *"In Mi-24 ATGM pylons and helicpter *hardpoints* are different.*
+> *One ATGM launcer attaches to *one* hardpoint, but it has *two* missiles and maps to *two* pylons.*
+> *Therefore, ATGM loaded on outer hardpoint on both wings, is 2 missile tubes (=2 pylons) on either
+> side = 4 missiles (=4 pylons).*
+> *ATGMs on outer and middle hardpoints become 8 missiles and 8 pylons, though they take 4
+> hardpoints.*
+> *S8 rocket pod takes 1 hardpoint and has 20 rockets. Carrying one on both inner pylons gives 40
+> rockets. Carrying 4 pods gives 80 rockets.*
+> *For Ka-50, the Vikhr pod carries 6 missiles per hardpoint, but then Ka-50 has not separate pylon
+> concept like the Mi-24 does."*
+
+So: the "8 missiles" correction above is **withdrawn**; the CSAR mission's "2 x 9M114 Shturm" on
+pylons 1, 2, 5, 6 is **4 missiles** (2 launchers, 4 pylons). The original halving was right for the
+Mi-24P ATGM launcher (one DCS pylon per missile tube, two per launcher). The bug is only that it
+was applied to the Ka-50's Vikhr pod, where pylon = hardpoint: 6 × 2 = **12**. Rocket pods: one
+pod per pylon, 20 each.
