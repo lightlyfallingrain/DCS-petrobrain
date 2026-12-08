@@ -23,7 +23,32 @@ Live test of `feature/rc3-chart-measuring` at `a453bea3` (end-handle rotation). 
 5. **The drawing layer stays, and several layers are wanted.** What a "layer" is to the user is
    still to be settled (see open questions).
 
-## Open questions (to explore with the user)
+## Answers (2026-12-08)
+
+Asked: layers as a list you draw on, hide/show, Clear/Undo per layer; add by button press at view
+centre, remove by dragging onto the button plus a clear-tools button; 200 km ruler scaling with
+the map; whether tools survive reload. The user:
+
+> *"1 - yes, this is the use. All tools on top, not per layer. Drawing to top most active layer
+> only.*
+> *2 - approved, the UI/UX will be refined later, but this is the general principle*
+> *3 - we'll need different lenght rulers. Start with 200 km and tick every 20 km. no further
+> logic. Needs visual testing first.*
+> *4 - survive*
+>
+> *Mouse right click selects hand tool."*
+
+- **Layers:** a layer list in the toolbar; each layer can be hidden or shown; Clear and Undo act
+  on one layer. Tools are not on any layer; they are always drawn above all layers. Strokes go to
+  the **top-most active layer only** (reading: the selected layer; to confirm at test).
+- **Instances:** each tool-button press adds one at the view centre; drag one onto its button to
+  remove it; a clear-tools button removes all. General principle; the UI is refined later.
+- **Ruler:** 200 km, a tick every 20 km, nothing more. Rulers of other lengths come later. Its
+  look needs visual testing first.
+- **Reload:** tools survive, as the drawing does.
+- **Right mouse click selects the hand (pan) tool.**
+
+## Open questions (as first asked)
 
 - What a layer is, and what the player does with layers.
 - How an instance is added, and how one is removed.
