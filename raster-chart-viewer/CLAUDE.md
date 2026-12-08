@@ -102,8 +102,8 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   exception**: their DOM/OpenSeadragon (or, for the chart tools, DOM/pointer) wiring is still
   manual-only, but the pure core underneath each (drawing: layer/stroke list, undo/clear, point
   thinning, screen-width maths, JSON serialize/parse with pre-layers migration, U24; chart-tools:
-  point-in-rect and z-order bookkeeping -- shared by every chart tool; ruler: its own fixed 20 km
-  tick list, and its two end handles' hit-testing and rotate-about-the-other-end geometry, U19) has
+  point-in-rect and z-order bookkeeping -- shared by every chart tool; ruler: its tick list, the
+  tools-config.json ruler parse with its fallback (U27), and its two end handles' hit-testing and rotate-about-the-other-end geometry, U19) has
   no DOM and is unit-tested with Node's built-in `node --test` against `tests/js/drawing.test.mjs`,
   `tests/js/chart-tools.test.mjs` and `tests/js/ruler.test.mjs` -- see Commands above for the
   exact invocation. No new dependency: Node is already used for `node --check`.
@@ -131,8 +131,9 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   hit-tested in pure script against the chart-space pointer position (never the DOM); every
   instance paints onto one shared `#tools-overlay` canvas via the viewport's own chart->screen
   projection, the same mechanism `drawing.js` uses for a stroke -- not a per-tool DOM element).
-  `ruler.js` (RC-3: the ruler -- a chart tool, 200 km long with a tick every 20 km and nothing more
-  (U21, fixed, not adaptive), supplying its own hit-test/handle-drag/draw and its two end handles
+  `ruler.js` (RC-3: the ruler -- a chart tool whose length and major/minor tick intervals come from
+  the first ruler in the user-edited `static/tools-config.json` (U27; built-in 10 km / 1 km / 500 m
+  fallback, U26; fixed engraving, not adaptive), supplying its own hit-test/handle-drag/draw and its two end handles
   (U19: dragging one rotates the ruler about the other, which stays fixed) on top of
   `chart-tools.js`'s handling; see both modules' own docstrings) and `openseadragon/` (vendored
   release, see Tech stack above).

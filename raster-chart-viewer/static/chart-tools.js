@@ -507,7 +507,10 @@
         removeInstance: removeInstance,
         clearAll: clearAll,
         setKindEnabled: setKindEnabled,
-        onTerrainOpened: onTerrainOpened
+        onTerrainOpened: onTerrainOpened,
+        // Repaint every instance now, for a change the viewport does not signal (a tool kind's
+        // own appearance changing, e.g. ruler.js's tools-config.json arriving, U27).
+        redraw: redraw
       };
     };
   }

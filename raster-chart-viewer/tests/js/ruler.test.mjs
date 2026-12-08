@@ -41,21 +41,69 @@ test("normalizeAngleDeg rejects a non-finite angle to 0 (sane values)", () => {
 
 // -- buildTickList (U21: fixed step, nothing adaptive) -----------------------
 
-test("the default ruler is 10 km, minor tick every 500 m, major every 1 km (U26)", () => {
-  // 32 m/px: 10 km = 312.5 chart px, 500 m = 15.625 chart px.
-  assert.equal(Ruler.RULER_LENGTH_CHART_PX, 312.5);
-  assert.equal(Ruler.RULER_TICK_STEP_CHART_PX, 15.625);
-  const ticks = Ruler.buildTickList(
-    Ruler.RULER_LENGTH_CHART_PX,
-    Ruler.RULER_TICK_STEP_CHART_PX,
-    Ruler.RULER_MAJOR_EVERY
-  );
+test("the built-in ruler is 10 km, minor tick every 500 m, major every 1 km (U26)", () => {
+  // 32 m/px: 10 km = 312.5 chart px, 500 m = 15.625 chart px, 1 km = 31.25 chart px.
+  const s = Ruler.DEFAULT_RULER_SPEC;
+  assert.deepEqual(s, { lengthKm: 10, majorTickKm: 1, minorTickKm: 0.5 });
+  const k = Ruler.CHART_PX_PER_KM;
+  const ticks = Ruler.buildTickList(s.lengthKm * k, s.minorTickKm * k, s.majorTickKm * k);
   assert.equal(ticks.length, 21);
   assert.deepEqual(ticks[0], { offsetPx: 0, major: true });
   assert.deepEqual(ticks[1], { offsetPx: 15.625, major: false });
   assert.deepEqual(ticks[2], { offsetPx: 31.25, major: true });
   assert.deepEqual(ticks[20], { offsetPx: 312.5, major: true });
   assert.equal(ticks.filter((tk) => tk.major).length, 11);
+});
+
+test("buildTickList marks majors only where the major step coincides with a minor tick", () => {
+  // minor 2, major 3 over 12: ticks at 0,2,...,12; majors at 0, 6, 12.
+  const majors = Ruler.buildTickList(12, 2, 3).filter((tk) => tk.major).map((tk) => tk.offsetPx);
+  assert.deepEqual(majors, [0, 6, 12]);
+});
+
+test("buildTickList refuses more than RULER_MAX_TICKS ticks (sane values)", () => {
+  assert.deepEqual(Ruler.buildTickList(Ruler.RULER_MAX_TICKS + 10, 1), []);
+});
+
+// -- rulerSpecFromConfig (U27: tools-config.json, first ruler wins) ------------
+
+test("rulerSpecFromConfig takes the first configured ruler", () => {
+  const r = Ruler.rulerSpecFromConfig({
+    rulers: [
+      { name: "a", length_km: 20, major_tick_km: 5, minor_tick_km: 1 },
+      { name: "b", length_km: 50, major_tick_km: 10, minor_tick_km: 2 }
+    ]
+  });
+  assert.equal(r.error, null);
+  assert.deepEqual(r.spec, { lengthKm: 20, majorTickKm: 5, minorTickKm: 1 });
+});
+
+test("rulerSpecFromConfig falls back to the built-in ruler, with a reason, on bad input", () => {
+  const bad = [
+    null,
+    {},
+    { rulers: [] },
+    { rulers: ["x"] },
+    { rulers: [{ length_km: "10", major_tick_km: 1, minor_tick_km: 0.5 }] },
+    { rulers: [{ length_km: 10, major_tick_km: 1, minor_tick_km: 0.01 }] },
+    { rulers: [{ length_km: 10, major_tick_km: 0.2, minor_tick_km: 0.5 }] },
+    { rulers: [{ length_km: 0.5, major_tick_km: 1, minor_tick_km: 0.5 }] },
+    { rulers: [{ length_km: 5000, major_tick_km: 100, minor_tick_km: 10 }] },
+    { rulers: [{ length_km: 1000, major_tick_km: 1, minor_tick_km: 0.1 }] },
+    { rulers: [{ length_km: Infinity, major_tick_km: 1, minor_tick_km: 0.5 }] }
+  ];
+  for (const config of bad) {
+    const r = Ruler.rulerSpecFromConfig(config);
+    assert.equal(typeof r.error, "string", JSON.stringify(config));
+    assert.deepEqual(r.spec, Ruler.DEFAULT_RULER_SPEC);
+  }
+});
+
+test("the shipped tools-config.json parses to a valid first ruler", async () => {
+  const fs = await import("node:fs");
+  const url = new URL("../../static/tools-config.json", import.meta.url);
+  const r = Ruler.rulerSpecFromConfig(JSON.parse(fs.readFileSync(url, "utf8")));
+  assert.equal(r.error, null);
 });
 
 test("buildTickList works for an arbitrary length/step pair, not just the shipped constants", () => {

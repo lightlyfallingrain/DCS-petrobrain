@@ -43,16 +43,19 @@
   // Chart px per km at the 32m tier, derived from the one scale constant above.
   var CHART_PX_PER_KM = 1000 / CHART_M_PER_PX;
 
-  // The default ruler (U26, user 2026-12-09: "let's set a default ruler for now: length 10 km,
-  // minor tick every 500m, major tick every 1 km"), replacing U21's 200 km / 20 km first cut.
-  // Other lengths are later work. The engraving is a fixed physical marking on the instrument,
-  // not recomputed from the current zoom; no labels.
-  var RULER_LENGTH_KM = 10;
-  var RULER_TICK_STEP_KM = 0.5; // minor tick
-  var RULER_MAJOR_EVERY = 2; // every 2nd minor tick (1 km) is a major tick
+  // The built-in ruler (U26, user 2026-12-09: "let's set a default ruler for now: length 10 km,
+  // minor tick every 500m, major tick every 1 km"). The ruler actually used comes from the
+  // first entry of static/tools-config.json (U27); this is the fallback when that file is
+  // missing or its first ruler is invalid. The engraving is a fixed physical marking on the
+  // instrument, not recomputed from the current zoom; no labels.
+  var DEFAULT_RULER_SPEC = { lengthKm: 10, majorTickKm: 1, minorTickKm: 0.5 };
 
-  var RULER_LENGTH_CHART_PX = RULER_LENGTH_KM * CHART_PX_PER_KM; // 312.5
-  var RULER_TICK_STEP_CHART_PX = RULER_TICK_STEP_KM * CHART_PX_PER_KM; // 15.625
+  // Sane bounds for a configured ruler (sane values): the 32m tier spans well under 2,000 km, a
+  // minor tick under 50 m (1.6 chart px) cannot be seen, and a tick list is capped so a typo
+  // cannot ask for millions of ticks.
+  var RULER_MAX_LENGTH_KM = 2000;
+  var RULER_MIN_TICK_KM = 0.05;
+  var RULER_MAX_TICKS = 4000;
 
   // Ruler width in chart px (C5): 48 chart px, about 1.5 km on the ground, 15% of the 10 km
   // length. First cut, tuned by eye, retune freely.
@@ -92,11 +95,12 @@
   }
 
   // The fixed tick list for a ruler `lengthChartPx` chart px long, one every `tickStepChartPx`
-  // chart px, starting at 0 (one end); no labels, no level-of-detail. With `majorEvery` (a
-  // positive integer) each tick also carries `major: true` on every majorEvery-th tick counted
-  // from 0 (U26: minor every 500 m, major every 1 km). Degenerate input (non-finite/non-positive
-  // length or step) draws nothing rather than NaN (sane values).
-  function buildTickList(lengthChartPx, tickStepChartPx, majorEvery) {
+  // chart px, starting at 0 (one end); no labels, no level-of-detail. With `majorStepChartPx`
+  // each tick also carries `major: true` when it falls on a multiple of the major step (to within
+  // a thousandth of a minor step, so float steps such as 15.625 match). Degenerate input
+  // (non-finite/non-positive length or step, or more than RULER_MAX_TICKS) draws nothing rather
+  // than NaN (sane values).
+  function buildTickList(lengthChartPx, tickStepChartPx, majorStepChartPx) {
     if (
       !isFiniteNumber(lengthChartPx) ||
       lengthChartPx <= 0 ||
@@ -107,18 +111,60 @@
     }
     var ticks = [];
     var count = Math.floor(lengthChartPx / tickStepChartPx + 1e-9);
+    if (count > RULER_MAX_TICKS) {
+      return [];
+    }
+    var withMajor = isFiniteNumber(majorStepChartPx) && majorStepChartPx > 0;
     for (var i = 0; i <= count; i++) {
       var offsetPx = i * tickStepChartPx;
       if (offsetPx > lengthChartPx + 1e-6) {
         break;
       }
-      if (isFiniteNumber(majorEvery) && majorEvery >= 1) {
-        ticks.push({ offsetPx: offsetPx, major: i % Math.round(majorEvery) === 0 });
+      if (withMajor) {
+        var ratio = offsetPx / majorStepChartPx;
+        var major = Math.abs(ratio - Math.round(ratio)) * majorStepChartPx < tickStepChartPx * 1e-3;
+        ticks.push({ offsetPx: offsetPx, major: major });
       } else {
         ticks.push({ offsetPx: offsetPx });
       }
     }
     return ticks;
+  }
+
+  // The ruler spec to use from a parsed tools-config.json object (U27: "just pick the first
+  // configured ruler until support for many exist"). Returns `{spec, error}`: the first entry of
+  // `config.rulers` as `{lengthKm, majorTickKm, minorTickKm}` when it is valid, else
+  // DEFAULT_RULER_SPEC with `error` saying why, for the page to log. Valid means every value is a
+  // finite number, minor tick >= RULER_MIN_TICK_KM, minor <= major <= length <= RULER_MAX_LENGTH_KM,
+  // and at most RULER_MAX_TICKS minor ticks. A major step that is not a multiple of the minor step
+  // is allowed: the major ticks then fall only where the two coincide.
+  function rulerSpecFromConfig(config) {
+    function fallback(error) {
+      return { spec: DEFAULT_RULER_SPEC, error: error };
+    }
+    if (!config || typeof config !== "object" || !Array.isArray(config.rulers) || config.rulers.length === 0) {
+      return fallback("no rulers configured");
+    }
+    var r = config.rulers[0];
+    if (!r || typeof r !== "object") {
+      return fallback("first ruler is not an object");
+    }
+    var lengthKm = r.length_km;
+    var majorTickKm = r.major_tick_km;
+    var minorTickKm = r.minor_tick_km;
+    if (!isFiniteNumber(lengthKm) || !isFiniteNumber(majorTickKm) || !isFiniteNumber(minorTickKm)) {
+      return fallback("length_km, major_tick_km and minor_tick_km must all be numbers");
+    }
+    if (minorTickKm < RULER_MIN_TICK_KM) {
+      return fallback("minor_tick_km below " + RULER_MIN_TICK_KM);
+    }
+    if (!(minorTickKm <= majorTickKm && majorTickKm <= lengthKm && lengthKm <= RULER_MAX_LENGTH_KM)) {
+      return fallback("need minor_tick_km <= major_tick_km <= length_km <= " + RULER_MAX_LENGTH_KM);
+    }
+    if (lengthKm / minorTickKm > RULER_MAX_TICKS) {
+      return fallback("more than " + RULER_MAX_TICKS + " minor ticks");
+    }
+    return { spec: { lengthKm: lengthKm, majorTickKm: majorTickKm, minorTickKm: minorTickKm }, error: null };
   }
 
   // The engraved (ticked) edge of the ruler as a chart-space segment, from the 0 km end to the far
@@ -247,11 +293,10 @@
 
   var core = {
     CHART_M_PER_PX: CHART_M_PER_PX,
-    RULER_LENGTH_KM: RULER_LENGTH_KM,
-    RULER_TICK_STEP_KM: RULER_TICK_STEP_KM,
-    RULER_LENGTH_CHART_PX: RULER_LENGTH_CHART_PX,
-    RULER_TICK_STEP_CHART_PX: RULER_TICK_STEP_CHART_PX,
-    RULER_MAJOR_EVERY: RULER_MAJOR_EVERY,
+    CHART_PX_PER_KM: CHART_PX_PER_KM,
+    DEFAULT_RULER_SPEC: DEFAULT_RULER_SPEC,
+    RULER_MAX_TICKS: RULER_MAX_TICKS,
+    rulerSpecFromConfig: rulerSpecFromConfig,
     RULER_WIDTH_CHART_PX: RULER_WIDTH_CHART_PX,
     HANDLE_HIT_RADIUS_CHART_PX: HANDLE_HIT_RADIUS_CHART_PX,
     HANDLE_DRAW_RADIUS_CHART_PX: HANDLE_DRAW_RADIUS_CHART_PX,
@@ -283,6 +328,11 @@
 
       var enabled = false; // U1: tier === "32m"
 
+      // The ruler spec in use (U27), from tools-config.json once the page has loaded it via
+      // `setConfig`; the built-in default until then. A new ruler takes its length from it;
+      // every ruler takes its ticks from it.
+      var spec = DEFAULT_RULER_SPEC;
+
       // Screen px per one chart px at the current zoom, the same measurement drawing.js's own
       // computeScale makes (distance between two image points one chart px apart, once mapped to
       // the viewer element -- robust to rotation/flip, unlike reading a zoom level directly). Read
@@ -307,9 +357,8 @@
       }
 
       // Builds one ruler instance. `initial`: `{center: {x, y}, angleDeg, lengthPx}` (chart px/
-      // degrees) -- `lengthPx` is used only if finite and positive (future ruler lengths, per the
-      // plan's own "other lengths are later work"); this stage always falls back to the fixed
-      // RULER_LENGTH_CHART_PX (U21).
+      // degrees) -- a stored `lengthPx` (a ruler restored from session storage) is kept if finite
+      // and positive; a new ruler takes the configured length (U27).
       function factory(initial) {
         var tool = {
           center: { x: initial.center.x, y: initial.center.y },
@@ -317,7 +366,7 @@
           lengthPx:
             isFiniteNumber(initial.lengthPx) && initial.lengthPx > 0
               ? initial.lengthPx
-              : RULER_LENGTH_CHART_PX,
+              : spec.lengthKm * CHART_PX_PER_KM,
           hitTest: function (point) {
             return core.hitTestRuler(point, tool.center, tool.lengthPx, RULER_WIDTH_CHART_PX, tool.angleDeg, HANDLE_HIT_RADIUS_CHART_PX);
           },
@@ -353,7 +402,7 @@
             ctx.strokeRect(0.5, 0.5, screenLengthPx - 1, screenWidthPx - 1);
             var tickHeightPx = Math.max(TICK_HEIGHT_CHART_PX * scale, 3);
             var majorTickHeightPx = Math.max(MAJOR_TICK_HEIGHT_CHART_PX * scale, 6);
-            core.buildTickList(tool.lengthPx, RULER_TICK_STEP_CHART_PX, RULER_MAJOR_EVERY).forEach(function (tick) {
+            core.buildTickList(tool.lengthPx, spec.minorTickKm * CHART_PX_PER_KM, spec.majorTickKm * CHART_PX_PER_KM).forEach(function (tick) {
               var x = tick.offsetPx * scale;
               ctx.beginPath();
               ctx.moveTo(x, 0);
@@ -384,6 +433,17 @@
       manager.registerKind("ruler", factory, rulerButton);
 
       return {
+        // Apply a parsed tools-config.json object (U27). An invalid or missing first ruler keeps
+        // the built-in default; the reason is logged to the console. Rulers already on the chart
+        // keep their own length and take the new ticks.
+        setConfig: function (config) {
+          var result = core.rulerSpecFromConfig(config);
+          if (result.error) {
+            console.warn("tools-config.json: " + result.error + "; using the built-in 10 km ruler");
+          }
+          spec = result.spec;
+          manager.redraw();
+        },
         // Call on every terrain/tier open (U1), the same convention drawing.js's own
         // onTierOpened uses: enables/disables the "Ruler" button and every ruler instance
         // depending on whether `tier` is the 32m tier (instances are never deleted by this --

@@ -191,6 +191,23 @@ var rulerController = PetrobrainRuler.createController({
   toolbarContainer: document.getElementById("ruler-toolbar")
 });
 
+// RC-3 (U27): the tools are configured by static/tools-config.json, which the user edits; the
+// first ruler listed is the one the Ruler button adds. A missing or unreadable file leaves
+// ruler.js's built-in default in place.
+fetch("tools-config.json", { cache: "no-store" })
+  .then(function (resp) {
+    if (!resp.ok) {
+      throw new Error("HTTP " + resp.status);
+    }
+    return resp.json();
+  })
+  .then(function (config) {
+    rulerController.setConfig(config);
+  })
+  .catch(function (err) {
+    console.warn("tools-config.json not loaded (" + err.message + "); using the built-in 10 km ruler");
+  });
+
 document.getElementById("clear-tools-btn").addEventListener("click", function () {
   chartTools.clearAll();
 });

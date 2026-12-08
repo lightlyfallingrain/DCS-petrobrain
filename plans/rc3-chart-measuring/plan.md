@@ -61,6 +61,14 @@ clamping, persistence, the "one of each" rule — is re-derived below.
   2026-12-09: *"let's set a default ruler for now: length 10 km, minor tick every 500m, major
   tick every 1 km"*). Width 48 chart px (~1.5 km), handles sized from the width; first cuts.
   A ruler saved before this change keeps its stored 200 km length.
+- **U27 — A tools config file** (user, 2026-12-09: *"we need a config file for the tools /
+  rulers: lenght, major tick interval, minor tick interval / just pick the first configured ruler
+  until support for many exist / no others yet"*). `raster-chart-viewer/static/tools-config.json`,
+  `{"rulers": [{"name", "length_km", "major_tick_km", "minor_tick_km"}]}`; the first entry is used.
+  Fetched at page load (no cache); an invalid or missing first ruler falls back to U26's built-in
+  ruler with a console warning. Bounds: minor >= 50 m, minor <= major <= length <= 2,000 km,
+  at most 4,000 minor ticks. A new ruler takes the configured length; rulers already on the chart
+  keep theirs and take the configured ticks. Editing the file needs only a page reload.
 - **U22 — Multiple instances, added and removed by hand.** Each press of the "Ruler" toolbar
   button adds a *new* instance, horizontal, centred on the current view — it is no longer a
   single out/away toggle. Dragging an instance onto its toolbar button removes that instance. A
