@@ -1,0 +1,360 @@
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Pilot Brief Card</title>
+<style>
+/*
+  Design plan
+  Color: --bg (near-black cockpit ground), --panel (raised card), --fg (main text),
+         --dim (secondary text), --accent (amber instrument glow), --rail (record-this stripe, cyan)
+  Type: --display (Barlow Condensed, headings/eyebrows), --body (Source Sans 3, running text),
+        --mono (JetBrains Mono, commands/numbers)
+  Layout: single scrolling column of numbered test blocks, each do/expect/record, cockpit-dark
+          throughout (same family as prior sortie cards -- committing to one look, no toggle)
+*/
+:root {
+  --bg: #0b0e0a;
+  --panel: #151a14;
+  --panel-2: #1c231a;
+  --fg: #e8ecd8;
+  --dim: #8a9480;
+  --accent: #e8a33d;
+  --rail: #5fd4c8;
+  --bad: #e06a5a;
+  --display: "Barlow Condensed", sans-serif;
+  --body: "Source Sans 3", sans-serif;
+  --mono: "JetBrains Mono", monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--body);
+  font-size: 16px;
+  line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 0;
+}
+.wrap { max-width: 720px; margin: 0 auto; padding-bottom: 3rem; }
+
+.hero {
+  margin-top: calc(-1 * env(safe-area-inset-top, 0px));
+  padding-top: calc(env(safe-area-inset-top, 0px) + 2rem);
+  padding-bottom: 1.5rem;
+  background: linear-gradient(180deg, #121710 0%, var(--bg) 100%);
+  border-bottom: 1px solid #263021;
+}
+.hero-inner {
+  max-width: 720px;
+  margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.eyebrow {
+  font-family: var(--display);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-size: 0.8rem;
+  color: var(--accent);
+  font-weight: 600;
+}
+h1 {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: clamp(1.8rem, 6vw, 2.6rem);
+  margin: 0.3rem 0 0.6rem;
+  text-wrap: balance;
+  letter-spacing: 0.01em;
+}
+.sub { color: var(--dim); font-size: 0.98rem; max-width: 60ch; }
+.video-game-note {
+  margin-top: 0.9rem;
+  font-size: 0.82rem;
+  color: var(--dim);
+  border-left: 2px solid #334029;
+  padding-left: 0.7rem;
+}
+
+.branch {
+  margin-top: 1.1rem;
+  background: var(--panel);
+  border: 1px solid #2a3324;
+  border-radius: 10px;
+  padding: 0.9rem 1rem;
+}
+.branch .label { font-family: var(--display); color: var(--accent); font-size: 0.8rem; letter-spacing: 0.08em; text-transform: uppercase; }
+.branch code { font-family: var(--mono); color: var(--fg); }
+
+section { margin-top: 1.8rem; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+h2 {
+  font-family: var(--display);
+  font-size: 1.3rem;
+  letter-spacing: 0.02em;
+  margin: 0 0 0.8rem;
+  color: var(--fg);
+  border-bottom: 1px solid #263021;
+  padding-bottom: 0.4rem;
+}
+
+pre {
+  background: #0e120c;
+  border: 1px solid #263021;
+  border-radius: 8px;
+  padding: 0.8rem 1rem;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 0.88rem;
+  color: #c9d4b8;
+  margin: 0.6rem 0;
+}
+.copy-row { display: flex; gap: 0.5rem; align-items: center; margin-top: 0.4rem; }
+.copy-btn {
+  font-family: var(--display);
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: var(--panel-2);
+  color: var(--accent);
+  border: 1px solid #334029;
+  border-radius: 6px;
+  padding: 0.3rem 0.7rem;
+  cursor: pointer;
+}
+.copy-btn:active { transform: translateY(1px); }
+
+.url-line {
+  font-family: var(--mono);
+  font-size: 0.92rem;
+  color: var(--accent);
+  word-break: break-all;
+}
+
+.unverified {
+  display: inline-block;
+  font-family: var(--display);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--bad);
+  border: 1px solid #5a2f28;
+  background: #241514;
+  padding: 0.15rem 0.5rem;
+  border-radius: 5px;
+  margin-left: 0.4rem;
+}
+
+.check {
+  background: var(--panel);
+  border: 1px solid #2a3324;
+  border-radius: 10px;
+  padding: 0.9rem 1rem;
+  margin-bottom: 0.8rem;
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+}
+.check input[type="checkbox"] {
+  width: 1.15rem;
+  height: 1.15rem;
+  margin-top: 0.15rem;
+  accent-color: var(--rail);
+  flex-shrink: 0;
+}
+.check .num {
+  font-family: var(--display);
+  color: var(--dim);
+  font-size: 0.85rem;
+  min-width: 1.4rem;
+}
+.check .text { flex: 1; min-width: 0; }
+.check .text b { color: var(--fg); }
+.check.done { opacity: 0.55; }
+.check.done .text { text-decoration: line-through; text-decoration-color: #3a4634; }
+
+.filed {
+  background: var(--panel-2);
+  border-left: 3px solid var(--dim);
+  border-radius: 6px;
+  padding: 0.6rem 0.9rem;
+  margin-bottom: 0.6rem;
+  font-size: 0.92rem;
+  color: var(--dim);
+}
+.filed code { color: var(--fg); font-family: var(--mono); font-size: 0.85rem; }
+
+.bringback {
+  background: var(--panel);
+  border: 1px solid #2a3324;
+  border-left: 3px solid var(--rail);
+  border-radius: 8px;
+  padding: 0.9rem 1rem;
+  margin-bottom: 0.6rem;
+}
+.bringback .q { color: var(--fg); }
+.bringback .n { font-family: var(--display); color: var(--rail); font-size: 0.85rem; margin-right: 0.4rem; }
+.surprise {
+  margin-top: 0.8rem;
+  font-size: 0.92rem;
+  color: var(--accent);
+  font-style: italic;
+}
+
+.pass {
+  margin-top: 1.8rem;
+  padding: 1.1rem 1.1rem 1.3rem;
+  background: linear-gradient(180deg, var(--panel-2) 0%, var(--panel) 100%);
+  border: 1px solid #334029;
+  border-radius: 12px;
+  font-size: 0.95rem;
+}
+.pass .eyebrow { margin-bottom: 0.4rem; }
+footer { text-align: center; color: var(--dim); font-size: 0.78rem; padding: 2rem max(16px, env(safe-area-inset-left, 0px)) max(1.5rem, env(safe-area-inset-bottom, 0px)); }
+</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Source+Sans+3:wght@400;600&family=JetBrains+Mono:wght@400;500&display=swap">
+
+<div class="wrap">
+  <div class="hero">
+    <div class="hero-inner">
+      <div class="eyebrow">MI-8 &middot; Acceptance Card</div>
+      <h1>The Pilot's Brief, on the LAN</h1>
+      <div class="sub">A condensed, relevance-filtered brief beside the mission's own briefing
+        images -- replacing the old brief that came out padded with world news and missing the
+        actual task.</div>
+      <div class="video-game-note">Petrobrain is a hobby add-on for the DCS World flight-simulation
+        video game. Everything below concerns simulated game systems; nothing here controls real
+        hardware.</div>
+      <div class="branch">
+        <div class="label">Branch to test</div>
+        <div><code>main</code> &mdash; MI-8 merges on this DoD pass, tip <code>047089a1</code></div>
+      </div>
+    </div>
+  </div>
+
+  <section>
+    <h2>Restart</h2>
+    <p style="color:var(--dim); font-size:0.92rem; margin:0 0 0.6rem;">From <code style="font-family:var(--mono)">run-scripts/</code>:</p>
+    <pre id="cmd1">bash run-scripts/run-mission-interpreter.sh</pre>
+    <div class="copy-row">
+      <button class="copy-btn" data-copy="cmd1">Copy</button>
+      <span class="unverified">UNVERIFIED -- live service needs your Mac's Ollama daemon</span>
+    </div>
+    <p style="color:var(--dim); font-size:0.88rem; margin-top:0.8rem;">Verified from this agent's
+      side instead: <code style="font-family:var(--mono)">python -m service --help</code> runs
+      clean from the subproject's own venv; ruff/mypy/the full test suite all pass. The live page
+      itself could not be run here.</p>
+    <p style="margin-top:0.8rem;">Open once a mission has started:</p>
+    <div class="url-line">http://$MISSION_INTERPRETER_IP:7802/</div>
+    <p style="color:var(--dim); font-size:0.85rem;">($MISSION_INTERPRETER_IP is in your own
+      <code style="font-family:var(--mono)">run-scripts/petrobrain.env</code> -- not repeated here.)</p>
+  </section>
+
+  <section>
+    <h2>What to check</h2>
+    <div id="checks"></div>
+  </section>
+
+  <section>
+    <h2>Known, filed, non-blocking</h2>
+    <div class="filed"><code>[[MI-B6]]</code> -- the briefing-image route carries the same
+      unguarded-decompression gap as two other known sites (<code>[[MI-B2]]</code>,
+      <code>[[MI-B5]]</code>). Security judged it low-severity for a single-user LAN tool, filed
+      for a later pass. Not yours to fix -- shown so a slow image load doesn't read as new.</div>
+    <div class="filed">Comms/NDB numbers are checked only for being <em>present</em> in the source
+      text, not for being tied to the <em>right</em> fact -- a frequency equal to some unrelated
+      number in the briefing (a time, a tail number) could in principle pass. Not expected to
+      matter on real missions seen so far.</div>
+  </section>
+
+  <section>
+    <h2>Bring back</h2>
+    <div class="bringback"><span class="n">1</span><span class="q">Does the condensed brief
+      actually read faster/better in the cockpit than the old padded one?</span></div>
+    <div class="bringback"><span class="n">2</span><span class="q">Comms/NDBs prose from the real
+      model -- does it stay faithful to the source text even where the numbers check out?</span></div>
+    <div class="surprise">Anything on the page that reads wrong, missing, or surprising is worth
+      more than anything on this list.</div>
+  </section>
+
+  <div class="pass">
+    <div class="eyebrow">Pass criteria</div>
+    All ten checks above produce the expected result, and nothing on the page reads as
+    hallucinated, omniscient (an enemy position, count, or name appearing), or otherwise beyond
+    what the mission file or Petrovich could actually know.
+  </div>
+
+  <footer>mi-brief-prose &middot; DoD tip 047089a1 &middot; checkbox state is local to this browser only</footer>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var CHECKS = [
+    { b: "Section order", t: "Mission, Flight, Loadout, Threat, Allied flights, Comms, Navigation plan, NDBs, Weather, Take off and departure, Radio presets &mdash; in that order." },
+    { b: "Only task-relevant story", t: "No world news, no padding prose. CSAR test case: “Su-24M (tail 83) crew ejected near Kepir at 10:24, over enemy territory. Find and pick them up, return, land on the helipad you took off from.”" },
+    { b: "Allied flights list is short", t: "Stored data keeps every known own-side flight; the page shows only the ones relevant to your route. Do the ones shown make sense as “worth knowing about”?" },
+    { b: "Friendly ground units on your route", t: "Named by their raw DCS unit type (e.g. BTR-82A), not a made-up label." },
+    { b: "Comms and NDBs are their own blocks", t: "Pulled from the briefing text, frequencies matching the file. Nothing invented should ever appear &mdash; every number is checked against the source text first." },
+    { b: "Navigation table", t: "True courses, distance, ETA, and MGRS as the last column." },
+    { b: "Threat line reads as categories", t: "“light AAA,” “infantry,” “armor” &mdash; never an exact vehicle name or a count. MANPADS-carrying infantry reads distinctly from plain infantry." },
+    { b: "Briefing images show", t: "English-language versions only (if the mission has any), no image analysis or caption beyond the filename." },
+    { b: "Weapon names are short", t: "Not the full DCS CLSID string, in both the page's loadout and the console printout." },
+    { b: "Current mission stays current", t: "Reloading the page or restarting MI shows the same current mission, not a stale one from an earlier flight." }
+  ];
+
+  var host = document.getElementById("checks");
+  CHECKS.forEach(function (c, i) {
+    var div = document.createElement("div");
+    div.className = "check";
+    div.innerHTML =
+      '<input type="checkbox" data-k="c' + i + '" id="c' + i + '">' +
+      '<span class="num">' + (i + 1) + '</span>' +
+      '<label class="text" for="c' + i + '"><b>' + c.b + '.</b> ' + c.t + '</label>';
+    host.appendChild(div);
+  });
+
+  try {
+    var KEY = "mi8-brief-prose-card";
+    var saved = JSON.parse(localStorage.getItem(KEY) || "{}");
+    document.querySelectorAll('input[type=checkbox][data-k]').forEach(function (box) {
+      if (saved[box.dataset.k]) {
+        box.checked = true;
+        box.closest(".check").classList.add("done");
+      }
+      box.addEventListener("change", function () {
+        try {
+          var s = JSON.parse(localStorage.getItem(KEY) || "{}");
+          s[box.dataset.k] = box.checked;
+          localStorage.setItem(KEY, JSON.stringify(s));
+        } catch (e) {}
+        box.closest(".check").classList.toggle("done", box.checked);
+      });
+    });
+  } catch (e) {}
+
+  document.querySelectorAll(".copy-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var src = document.getElementById(btn.dataset.copy);
+      var text = src ? src.textContent : "";
+      var done = function () {
+        var old = btn.textContent;
+        btn.textContent = "Copied";
+        setTimeout(function () { btn.textContent = old; }, 1200);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(function () {
+          var range = document.createRange();
+          range.selectNode(src);
+          window.getSelection().removeAllRanges();
+          window.getSelection().addRange(range);
+        });
+      } else if (src) {
+        var range = document.createRange();
+        range.selectNode(src);
+        window.getSelection().removeAllRanges();
+        window.getSelection().addRange(range);
+      }
+    });
+  });
+})();
+</script>
