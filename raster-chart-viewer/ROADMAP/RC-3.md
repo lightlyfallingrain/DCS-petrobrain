@@ -96,6 +96,13 @@
   - Sketch of the three tools (throwaway): https://claude.ai/artifact/Gx9cjqte9QEb6XWbMBQM1R.
   - Plan: `plans/rc3-chart-measuring/plan.md`. Branch: `feature/rc3-chart-measuring`.
 
+  **The harppi, described by the user 2026-12-08:** a drawing compass that holds a red, blue or
+  black marker. The wheel sets the arm separation in km, read off a scale on the curved quadrant.
+  Dragging the needle places it. Dragging the top swings the tool around the needle. Dragging the
+  marker swings it and draws the arc. Verbatim, with open questions:
+  `plans/rc3-chart-measuring/harppi-spec.md`. It is a later stage, after the ruler, and it
+  replaces the plain "dividers" in the sketch.
+
   ## Open questions for plan time
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined
