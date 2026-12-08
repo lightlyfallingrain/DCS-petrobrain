@@ -1,9 +1,23 @@
 ---
 name: project_rc3_glass_tool_vs_drawing_multitouch_gap
-description: RC-3 ruler review -- a second finger landing on the out ruler while a draw stroke is active elsewhere bypasses drawing.js's RC-2 multitouch-cancel listener, because glass-tools.js's capture-phase listener on #chart-area consumes that pointerdown before it reaches #viewer. Not a stated-decision violation (unspecified scenario); flagged optional, worth a deliberate live-acceptance try.
+description: RC-3 ruler review -- a second finger landing on an out tool while a draw stroke is active elsewhere bypasses drawing.js's RC-2 multitouch-cancel listener, because the chart-tools manager's capture-phase listener on #chart-area consumes that pointerdown before it reaches #viewer. Not a stated-decision violation (unspecified scenario); flagged optional, worth a deliberate live-acceptance try. STILL LIVE after the glass->chart-anchored rewrite (review-3.md, third pass) -- the module was renamed glass-tools.js -> chart-tools.js but the gap's structural cause is unchanged.
 metadata:
   type: project
 ---
+
+**2026-12-08 update (third-pass review, `review-3.md`):** `glass-tools.js` was renamed
+`chart-tools.js` and fully rewritten for chart-anchored (not screen-anchored) tools as part of the
+same branch, after the user abandoned the "glass" metaphor. The gap described below is **still
+live, unchanged in shape**, in the new module: `chart-tools.js`'s capture-phase listeners still
+bind to `#chart-area` (one level above `#viewer`), so the same sequence (first finger drawing on
+the open chart, second finger landing on an out tool) still lets the tool's manager consume the
+second pointerdown before `drawing.js`'s own `#viewer`-bound second-touch-cancel listener ever
+sees it. Still not a violation of any stated decision (U18 covers a second finger landing while a
+tool is *already held*, not this case) -- carried forward as still worth a deliberate live-
+acceptance try, same wording as before. Read everything below with s/glass-tools.js/chart-tools.js/
+and s/the ruler/an out tool/ -- the original text is left as written at the time for the history,
+not because the file names are still current.
+
 
 RC-3 stage 1 (the ruler, `feature/rc3-chart-measuring`) layers a new sibling-DOM glass-tools
 manager (`static/glass-tools.js`) alongside RC-2's `drawing.js`, both ultimately living under a
