@@ -36,3 +36,38 @@ small case of it.
 
 Rows 4 to 7 not flown: the user chose to fix the finding first. The hand-back after the stop had no reply; the
 trace had stopped at t 2300 s (the mission ended).
+
+## Card 9b and 9c (2026-12-08): export `2026-12-08a`, row 3 again
+
+Code: `feature/bl-b154-one-law` at `26bf0c7b` (amendment 11, the link-lost hand-back, included).
+
+**Card 9b (session `b154-card9b`): void.** The Windows side ran an older export: `law routine_climb_rate_mps 12`
+was refused (*"profile refused: one_law__routine_climb_rate_mps is not a settable one-law setting"*), and a ground
+speed bound (`ol_v_allow`, 2 to 34 km/h) appeared through a commanded climb over the sea, the bug fixed in
+`2026-12-07e`. The branch had not been pushed. Handed back at 900 m, 100 km/h. The user: *"true. in future, when a
+branch is ready for a flight, push it. I keep forgetting that step. I pushed it now."*
+
+**Card 9c (session `b154-card9c`), row 3.** The climb key accepted (`8 -> 12`), so the new export. Over the sea,
+heading 000, from 300 m to 900 m with the collective's own lines the only bound, then back to 300 m; the climb
+cap 12 m/s for the row, `law reset` after.
+
+| Speed | To 900 m | Speed flown | Climb | `ol_v_allow` | Notes |
+|---|---|---|---|---|---|
+| 100 km/h | 116 s | 94-138 km/h | 12.0 m/s peak | absent | **three break-offs**, below |
+| 140 km/h | 71 s | 137-143 km/h | 12.3 peak, 9.4 mean | absent | collective -0.89 at most, rotor 92.5 % lowest |
+| 200 km/h | 74 s | 198-202 km/h | 10.8 peak, 8.9 mean | absent | rotor 88.5 % lowest |
+| 250 km/h | 98 s | 247-251 km/h | 7.3 steady | absent | collective at its top, rotor 89.5 % |
+
+**The climb-slows fix holds:** no ground bound in any commanded climb, speed within 3 km/h at 140 to 250 km/h.
+
+**Reading (main loop): at 100 km/h the climb cycles against the rotor line.** Three times (t about 172, 192 and
+216 s): collective at its top, climbing 12 m/s, rotor sags to 88 %; the rotor line takes the collective back to
+about -0.33; the nose rises to 12-17 deg, the speed to 125-138 km/h, and he sinks up to 5 m/s; then the climb
+starts again. About 16 s sinking in all. Not seen at 140 km/h or above. 12 m/s is the row's setting (routine is
+8 m/s), but the ground's slow-down bound is 100 km/h with the performance climb, so ground avoidance can reach it.
+Not yet analysed or fixed.
+
+For the climb-by-speed function: best near 140 km/h (about 12 m/s), 7.3 m/s at 250 km/h.
+
+Then: turned back south at 250 km/h, too far from land; the user: *"quite a distance from land. I'll restart
+mission to get to initial point."* Handed back; rows 4 to 6 on the restarted mission.
