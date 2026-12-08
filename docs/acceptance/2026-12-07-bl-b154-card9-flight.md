@@ -99,3 +99,14 @@ nose go criterion met. The ground speed bound came and went within seconds; the 
   mountain ground he flies 120 m to 240 m above the ground under him. Whether that is the wanted style over
   mountains is for the user.
 - The collective at its top once (t 383 s, rotor 89.6 %), climbing 8.7 m/s, no break-off at 140 km/h.
+
+## Card 9e (2026-12-08, session `b154-card9e`): rows 5 and 6, gentle hills south
+
+The user: *"Flight in mountains was acceptable."* and *"ready for 5 and 6, gentle hills south"*. Heading 180;
+row 5 (250 km/h, "altitude 60") t about 75 to 196 s, 59 m lowest; row 6 (200 km/h) from t about 200 s.
+
+The main loop read the speed allowed (`ol_v_allow` 72 to 161 km/h for 40 s) against 250 km/h flown as "not
+slowing for ground at all". The user, verbatim: *"`Speed bound 99 km/h, but he's still at 247 km/h.` -> there is
+enough climb performance at 250 km/h by looking at it > no reason to slow down"*. Reading after that: the
+performance blend for speed (`ol_perf_v`) stayed 0, because the climb kept up; slowing only enters when it does
+not. `ol_v_allow` alone is not a demand.
