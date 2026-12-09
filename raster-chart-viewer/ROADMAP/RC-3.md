@@ -403,6 +403,56 @@
   `rose.js` and the page's extracted inline script, `node --test tests/js/*.test.mjs` (206/206) —
   all green. No chart image or DCS-decoded data committed; tree clean.
 
+  ## Eraser stage — DONE 2026-12-09, merge pending
+
+  Built `plans/rc3-chart-measuring/eraser-spec.md` (E1-E6) exactly, on `feature/rc3-eraser`: an
+  `eraser` mode beside the pens in `drawing.js` (toolbar "Eraser", key `0`, configurable in
+  `tools-config.json`'s `keys`). An eraser stroke is stored in the active layer with its own
+  width (`eraser.width_km`, default 1 km, bounded 0.05-20 km; a stroke keeps the width it was made
+  with) and drawn with `destination-out` on a per-layer offscreen canvas, composed back onto the
+  overlay, so only that layer's lines clear (E1/E2). In eraser mode `isMarkerActive()`/
+  `selectedMarkerColor()` report no pen, so tool bodies grab as in hand mode and the harppi pen
+  does not draw; the eraser never snaps to a ruler edge (E3). A dashed black circle follows the
+  pointer, the eraser's width across at the current zoom, gone outside eraser mode or off the
+  chart (E5, user feedback). With a pen selected, Shift held erases instead of drawing
+  (`effectiveMode()`); the toolbar and outline track Shift; a stroke keeps the kind it started as;
+  Shift on a ruler body still turns the ruler (`chart-tools.js`'s snap-band carve-out now also
+  excludes Shift), and the harppi pen still draws with Shift, unchanged (H20) (E6, user feedback).
+
+  **Review, Performance and Security.** Reviewer: APPROVED, no required fixes
+  (`review-eraser.md`) — a light review per the user's own instruction (*"quick review, then
+  merge"*), scoped to correctness/invariants only. All four flagged risk areas (dpr/transform in
+  the compositing path, Shift state never getting stuck, an external harppi stroke never becoming
+  an eraser stroke, sane values on stored widths) traced by hand against the code and confirmed
+  with the test suite. Two optional refinements noted, neither acted on (a cosmetic
+  outline-vs-drag mismatch while Shift-dragging the harppi's own arm; a fourth independent copy of
+  `CHART_PX_PER_KM`, pre-existing pattern). **Performance and Security were skipped for this stage
+  on the user's own word** (*"skip perf and sec"*, `eraser-spec.md` "Approval") — recorded as the
+  user's decision, not a gap in the process.
+
+  **Live-acceptance results.** The user live-tested `feature/rc3-eraser` (E1-E6) directly and
+  approved it: *"approved. light review and merge"* (`eraser-spec.md` "Approval"). This is a full
+  live pass, not a pending one — no test card needed.
+
+  **Second-order effect on what follows:** none structural. The eraser needed no new
+  `chart-tools.js` contract — it lives entirely in `drawing.js`'s own mode/Shift handling, the one
+  change to `chart-tools.js` being the one-line snap-band Shift exclusion E6 itself requires.
+  **This completes the user's own named RC-3 sequence** (*"quick review, then merge. Next compass
+  rose. After that eraser."*, `harppi-spec.md` "Approval") — every tool the user asked for in that
+  sequence is built and live-tested. **RC-3 itself is not done**: three `#needs-flight` items
+  predating this stage remain untried in the browser — the ruler's MGRS-grid scale check (≥100 km
+  of printed grid), the 32m↔64m tier-gating reappear check, and touch-gesture Shift-drags on the
+  harppi's arms (H20/H21, TBD by user) — unrelated to and unchanged by the eraser. They batch for
+  one sortie on `main` once this merges.
+
+  **Checks run at DoD** (`plans/rc3-chart-measuring/dod-check-eraser.md`, tip `1c1d8f09`):
+  `ruff format --check`, `ruff check`, `mypy --strict` (main checkout's venv by absolute path, no
+  `.venv` in this worktree; no Python file touched this stage), `pytest` (55/55, unchanged; this
+  subproject has no `slow`-marked test so `fast-tests.sh --full` and the fast set are identical),
+  `node --check` on `drawing.js`, `chart-tools.js` and the page's extracted inline script,
+  `node --test tests/js/*.test.mjs` (213/213) — all green. No chart image or DCS-decoded data
+  committed; tree clean.
+
   ## Open questions for plan time
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined

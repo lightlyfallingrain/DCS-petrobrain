@@ -431,10 +431,10 @@ test("setSnappedEndpoint returns false for a malformed stroke/point (sane values
 
 // -- U33: pen colour keys from tools-config.json ----------------------------------------------
 
-test("colorKeysFromConfig: defaults 1/2/3 when keys is left out", () => {
+test("colorKeysFromConfig: defaults 1/2/3, eraser 0, when keys is left out", () => {
   const r = Drawing.colorKeysFromConfig({});
   assert.equal(r.error, null);
-  assert.deepEqual(r.map, { 1: "red", 2: "blue", 3: "black" });
+  assert.deepEqual(r.map, { 0: "eraser", 1: "red", 2: "blue", 3: "black" });
 });
 
 test("colorKeysFromConfig reads custom keys, letters case-insensitive, a colour may be left out", () => {
@@ -447,7 +447,7 @@ test("colorKeysFromConfig falls back to the defaults on a bad entry", () => {
   for (const keys of [{ green: "4" }, { red: "12" }, { red: " " }, { red: 1 }, { red: "a", blue: "A" }, [], "x"]) {
     const r = Drawing.colorKeysFromConfig({ keys });
     assert.ok(r.error, JSON.stringify(keys));
-    assert.deepEqual(r.map, { 1: "red", 2: "blue", 3: "black" });
+    assert.deepEqual(r.map, { 0: "eraser", 1: "red", 2: "blue", 3: "black" });
   }
 });
 
@@ -456,4 +456,78 @@ test("the shipped tools-config.json's keys are valid", async () => {
   const { parseCommentedJson } = (await import("../../static/config-comments.js")).default;
   const config = parseCommentedJson(fs.readFileSync(new URL("../../static/tools-config.json", import.meta.url), "utf8"));
   assert.equal(Drawing.colorKeysFromConfig(config).error, null);
+});
+
+// -- RC-3 eraser (eraser-spec.md E1-E4) --------------------------------------
+
+const K = Drawing.CHART_PX_PER_KM;
+
+test("eraserWidthFromConfig: default 1 km, a configured width, and fallback on a bad one", () => {
+  assert.deepEqual(Drawing.eraserWidthFromConfig({}), { widthPx: K, error: null });
+  assert.deepEqual(Drawing.eraserWidthFromConfig({ eraser: { width_km: 2 } }), { widthPx: 2 * K, error: null });
+  assert.deepEqual(Drawing.eraserWidthFromConfig({ eraser: {} }), { widthPx: K, error: null });
+  for (const eraser of [{ width_km: 0.01 }, { width_km: 21 }, { width_km: "1" }, { width_km: NaN }, [], "x", null]) {
+    const r = Drawing.eraserWidthFromConfig({ eraser });
+    assert.equal(r.widthPx, K, JSON.stringify(eraser));
+    assert.ok(r.error, JSON.stringify(eraser));
+  }
+});
+
+test("the eraser can have a key and is listed as a keyed mode", () => {
+  const r = Drawing.colorKeysFromConfig({ keys: { red: "1", eraser: "e" } });
+  assert.equal(r.error, null);
+  assert.deepEqual(r.map, { 1: "red", e: "eraser" });
+  assert.ok(Drawing.colorKeysFromConfig({ keys: { red: "0", eraser: "0" } }).error);
+});
+
+test("an eraser stroke goes into the active layer with its own width; undo removes it", () => {
+  const store = Drawing.createStore();
+  Drawing.beginStroke(store, "red", [0, 0]);
+  const e = Drawing.beginStroke(store, Drawing.ERASER, [1, 1], 2 * K);
+  assert.deepEqual(e, { color: "eraser", points: [[1, 1]], widthPx: 2 * K });
+  assert.equal(Drawing.activeLayer(store).strokes.length, 2);
+  Drawing.undoStroke(store);
+  assert.deepEqual(Drawing.activeLayer(store).strokes.map((s) => s.color), ["red"]);
+});
+
+test("an eraser stroke never lands in another layer", () => {
+  const store = Drawing.createStore();
+  Drawing.beginStroke(store, "red", [0, 0]);
+  const second = Drawing.addLayer(store, "Layer 2");
+  Drawing.selectLayer(store, second.id);
+  Drawing.beginStroke(store, Drawing.ERASER, [0, 0], K);
+  assert.deepEqual(store.layers[0].strokes.map((s) => s.color), ["red"]);
+  assert.deepEqual(store.layers[1].strokes.map((s) => s.color), ["eraser"]);
+});
+
+test("beginStroke refuses an eraser without a sane width; a pen stroke carries no width", () => {
+  const store = Drawing.createStore();
+  for (const w of [undefined, NaN, 0, 1, 1e6]) {
+    assert.equal(Drawing.beginStroke(store, Drawing.ERASER, [0, 0], w), null, String(w));
+  }
+  assert.equal(Drawing.beginStroke(store, "blue", [0, 0], 5 * K).widthPx, undefined);
+});
+
+test("eraser strokes round-trip through storage; an eraser with a bad width is dropped", () => {
+  const store = Drawing.createStore();
+  Drawing.beginStroke(store, "black", [0, 0]);
+  Drawing.beginStroke(store, Drawing.ERASER, [2, 2], 1.5 * K);
+  const back = Drawing.parseStore(Drawing.serializeStore(store));
+  assert.deepEqual(back.layers[0].strokes, [
+    { color: "black", points: [[0, 0]] },
+    { color: "eraser", points: [[2, 2]], widthPx: 1.5 * K }
+  ]);
+  const bad = JSON.stringify({ layers: [{ id: "L1", name: "L", strokes: [
+    { color: "eraser", points: [[0, 0]] },
+    { color: "eraser", points: [[0, 0]], widthPx: 1e9 },
+    { color: "eraser", points: [[0, 0]], widthPx: "40" }
+  ] }], activeLayerId: "L1" });
+  assert.deepEqual(Drawing.parseStore(bad).layers[0].strokes, []);
+});
+
+test("the shipped tools-config.json's eraser is valid", async () => {
+  const fs = await import("node:fs");
+  const { parseCommentedJson } = (await import("../../static/config-comments.js")).default;
+  const config = parseCommentedJson(fs.readFileSync(new URL("../../static/tools-config.json", import.meta.url), "utf8"));
+  assert.equal(Drawing.eraserWidthFromConfig(config).error, null);
 });

@@ -484,8 +484,11 @@
         // gesture started, no stopPropagation) so drawing.js's own onPress sees it instead. An end
         // handle still always rotates its tool, snap band or not -- not asked for otherwise, and
         // the handles are small enough that this is not expected to matter in practice.
+        // Eraser E6: with Shift held a pen erases instead, and Shift on a tool turns it -- so the
+        // carve-out does not apply.
         if (
           hit.zone.zone === "body" &&
+          !e.shiftKey &&
           options.isMarkerActive &&
           options.isMarkerActive() &&
           findNearestSnapEdge(chartPoint)

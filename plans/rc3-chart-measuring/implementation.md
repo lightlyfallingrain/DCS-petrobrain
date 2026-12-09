@@ -1102,3 +1102,32 @@ Built in the main loop on `feature/rc3-compass-rose` from `compass-rose-spec.md`
 - The radius rides in the shared persisted `lengthPx`; a restored radius outside 0.5-500 km is
   replaced by the configured one.
 - `tests/js/rose.test.mjs`; 206 Node tests in all.
+
+## Eraser stage (2026-12-09)
+
+Built in the main loop on `feature/rc3-eraser` from `eraser-spec.md` E1-E4.
+
+- `drawing.js`: an `eraser` mode beside the pens (toolbar "Eraser", key `0`, configurable in
+  `keys`). An eraser stroke is stored in the active layer with its own `widthPx` (from
+  `tools-config.json` `eraser.width_km`, default 1 km, bounded 0.05-20 km on parse and restore)
+  and drawn with `destination-out`. A layer holding eraser strokes is composed on its own
+  offscreen canvas and then copied onto the overlay, so the eraser clears only that layer; a
+  layer without one draws straight onto the overlay as before. Undo removes an eraser stroke
+  like any other, bringing back what it erased.
+- In eraser mode `isMarkerActive()` / `selectedMarkerColor()` report no pen, so tool bodies grab
+  as in hand mode and the harppi pen does not draw; the eraser never snaps to a ruler edge.
+- Checked in headless Chrome (a scratch page driving the real module): an eraser on the top
+  layer cut only that layer's line, the line below showed through the gap.
+- 213 Node tests.
+- **E5** (user feedback): in eraser mode a narrow black dashed circle, the eraser's width
+  across at the current zoom, follows the pointer over the chart (`pointermove` on the viewer
+  element); it goes when the pointer leaves the chart or another mode is picked. Checked in
+  headless Chrome: the circle matches the gap a rub leaves.
+- **E6** (user feedback): with a pen selected, Shift held makes the eraser act (`effectiveMode()`
+  in drawing.js; Shift read from keydown/keyup, from each pointer event, reset on window blur).
+  The toolbar shows Eraser active and the dashed outline shows while Shift is held; a stroke
+  keeps the kind it started as. `isMarkerActive()`/`selectedMarkerColor()` still follow the
+  selected pen, so the harppi pen draws with Shift as H20 says. chart-tools.js's snap-band
+  carve-out no longer applies with Shift, so Shift + press on a ruler body turns it. Checked in
+  headless Chrome: a Shift press erased (on the active layer only), the toolbar showed Eraser
+  while Shift was down and the pen again after it was released.
