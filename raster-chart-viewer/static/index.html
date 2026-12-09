@@ -460,6 +460,9 @@ function populateTiers(terrain) {
 
 terrainSelect.addEventListener("change", function () {
   populateTiers(terrainSelect.value);
+  // Give the keyboard back to the chart (pen keys, Space to pan, Cmd/Ctrl-Z): a focused
+  // <select> would otherwise eat key presses until something else is clicked (U33).
+  terrainSelect.blur();
 });
 
 fetchJson("terrains").then(function (data) {

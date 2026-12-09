@@ -696,8 +696,12 @@
         if (!element) {
           return false;
         }
+        // Text entry only. A <select> is not one: the page's terrain picker keeps focus after a
+        // choice (clicks on the chart do not take it), and counting it here silently disabled
+        // the pen keys and Space-to-pan for the rest of the session (U33, user 2026-12-09:
+        // "nothing happens on 1,2,3 keypress").
         var tag = element.tagName;
-        return tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || element.isContentEditable;
+        return tag === "INPUT" || tag === "TEXTAREA" || element.isContentEditable;
       }
 
       // The Undo button and Cmd-Z / Ctrl-Z (user, 2026-12-09: "Cmd-Z / Ctrl-Z act as undo"):
