@@ -166,6 +166,44 @@
     return { center: { x: state.center.x, y: state.center.y }, angleDeg: normalizeAngleDeg((rad * 180) / Math.PI) };
   }
 
+  // U38 (user, 2026-12-10: tool size "a certain (configurable) proportion of screen width ... .4
+  // for rose", set "At take-out"): a rose taken out of the box is this share of the view's width
+  // across (its diameter).
+  var DEFAULT_SCREEN_FRACTION = 0.4;
+  var SCREEN_FRACTION_MIN = 0.05;
+  var SCREEN_FRACTION_MAX = 1;
+
+  // `{fraction, error}` from the first configured rose's optional `screen_fraction`.
+  function screenFractionFromConfig(config) {
+    var r = config && typeof config === "object" && Array.isArray(config.roses) ? config.roses[0] : undefined;
+    if (!r || typeof r !== "object" || r.screen_fraction === undefined) {
+      return { fraction: DEFAULT_SCREEN_FRACTION, error: null };
+    }
+    var f = r.screen_fraction;
+    if (!isFiniteNumber(f) || f < SCREEN_FRACTION_MIN || f > SCREEN_FRACTION_MAX) {
+      return {
+        fraction: DEFAULT_SCREEN_FRACTION,
+        error: "roses[0].screen_fraction must be a number from " + SCREEN_FRACTION_MIN + " to " + SCREEN_FRACTION_MAX
+      };
+    }
+    return { fraction: f, error: null };
+  }
+
+  // U38: the radius for a rose taken out of a view `viewWidthChartPx` wide, held to the
+  // configurable bounds; null if the width is unusable.
+  function radiusForViewPx(viewWidthChartPx, fraction) {
+    if (!isFiniteNumber(viewWidthChartPx) || viewWidthChartPx <= 0 || !isFiniteNumber(fraction)) {
+      return null;
+    }
+    var r = (fraction * viewWidthChartPx) / 2;
+    return Math.min(Math.max(r, ROSE_RADIUS_MIN_KM * CHART_PX_PER_KM), ROSE_RADIUS_MAX_KM * CHART_PX_PER_KM);
+  }
+
+  // U38: the numbers' height for a rose of radius `radiusPx`, in the configured rose's proportion.
+  function labelSizePxForRadius(spec, radiusPx) {
+    return (spec.labelSizeKm / spec.radiusKm) * radiusPx;
+  }
+
   // A restored radius is kept only if it lies within the configurable bounds (sane values: a
   // tampered or stale session entry cannot draw a rose of a million km or a single pixel).
   function restoredRadiusPx(lengthPx, spec) {
@@ -183,6 +221,10 @@
     ROSE_TICKS: ROSE_TICKS,
     normalizeAngleDeg: normalizeAngleDeg,
     roseSpecFromConfig: roseSpecFromConfig,
+    DEFAULT_SCREEN_FRACTION: DEFAULT_SCREEN_FRACTION,
+    screenFractionFromConfig: screenFractionFromConfig,
+    radiusForViewPx: radiusForViewPx,
+    labelSizePxForRadius: labelSizePxForRadius,
     roseLabel: roseLabel,
     visibleTickKinds: visibleTickKinds,
     hitTestRose: hitTestRose,
@@ -219,12 +261,17 @@
         return Math.sqrt(dx * dx + dy * dy);
       }
 
+      var screenFraction = DEFAULT_SCREEN_FRACTION; // U38
+
       function factory(initial) {
         var tool = {
           center: { x: initial.center.x, y: initial.center.y },
           angleDeg: normalizeAngleDeg(isFiniteNumber(initial.angleDeg) ? initial.angleDeg : 0),
           // The radius, in the manager's shared persisted field.
-          lengthPx: restoredRadiusPx(initial.lengthPx, spec),
+          lengthPx:
+            isFiniteNumber(initial.lengthPx) || !isFiniteNumber(initial.viewWidthChartPx)
+              ? restoredRadiusPx(initial.lengthPx, spec)
+              : radiusForViewPx(initial.viewWidthChartPx, screenFraction) || spec.radiusKm * CHART_PX_PER_KM,
           hitTest: function (point) {
             return hitTestRose(point, tool.center, tool.lengthPx);
           },
@@ -246,7 +293,7 @@
               return;
             }
             var R = tool.lengthPx * scale;
-            var labelPx = spec.labelSizeKm * CHART_PX_PER_KM * scale;
+            var labelPx = labelSizePxForRadius(spec, tool.lengthPx) * scale; // U38: scales with the rose
             var majorLen = R * MAJOR_TICK_RADIUS_FRACTION;
             ctx.save();
             ctx.translate(c.x, c.y);
@@ -385,6 +432,11 @@
             console.warn("tools-config.json: " + result.error + "; using the built-in 10 km rose");
           }
           spec = result.spec;
+          var fraction = screenFractionFromConfig(config); // U38
+          if (fraction.error) {
+            console.warn("tools-config.json: " + fraction.error + "; using " + DEFAULT_SCREEN_FRACTION);
+          }
+          screenFraction = fraction.fraction;
           manager.redraw();
         },
         drawPreview: drawPreview,

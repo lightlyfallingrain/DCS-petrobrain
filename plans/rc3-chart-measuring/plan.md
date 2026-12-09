@@ -625,3 +625,17 @@ what RC-B3's look-and-feel pass starts from, but does not block it.
 - **U37 — The default ruler is 30 km long and 3 km wide** (ticks unchanged: 500 m / 1 km), both
   built in and in the shipped `tools-config.json`. The toolbox picture keeps the earlier 10 km x
   1.5 km look.
+
+- **U38 — Tools are sized to the view when taken out** (user, 2026-12-10: *"instead of fixed tool
+  sizes, dynamic sizes - tool size a certain (configurable) proportion of screen width. Set
+  itinial value as .6 for ruler and harppi, .4 for rose"*; asked *when*, the user chose **"At
+  take-out"**). A tool taken out of the toolbox is `screen_fraction` of the chart area's width:
+  the ruler's length, the harppi's maximum opening (so it reaches as far as the ruler), the rose's
+  diameter. It then stays chart-anchored (U20): zooming scales it, a harppi keeps its opening.
+  The configured tool is the template for proportions: width, number size, arm and bow scale with
+  the size; the long-tick step scales and is rounded to 1/2/2.5/5 x 10^n km, the short step
+  divides it as the template's does. Sane bounds as before (ruler 0.5-2000 km, harppi 1-500 km,
+  rose 0.5-500 km radius, tick caps, 50 m minimum step). Tools already on the chart keep their
+  size; the harppi's maximum opening is saved with it (`sizePx`). Resolves the deferred "Main use
+  range" question in `toolbox-spec.md`: at a 100 km view the ruler reads 0-60 km, at 300 km
+  0-180 km, both with readable numbers.

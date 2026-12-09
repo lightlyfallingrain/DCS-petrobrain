@@ -259,7 +259,10 @@
               kind: tool.kind,
               center: { x: tool.center.x, y: tool.center.y },
               angleDeg: tool.angleDeg,
-              lengthPx: tool.lengthPx
+              lengthPx: tool.lengthPx,
+              // U38: a kind whose size is not its lengthPx (the harppi's maximum spread) keeps it
+              // here.
+              sizePx: tool.sizePx
             };
           })
         );
@@ -299,10 +302,12 @@
             continue;
           }
           var lengthPx = isFiniteNumber(entry.lengthPx) ? entry.lengthPx : undefined;
+          var sizePx = isFiniteNumber(entry.sizePx) && entry.sizePx > 0 ? entry.sizePx : undefined;
           var instance = factory({
             center: { x: entry.center.x, y: entry.center.y },
             angleDeg: entry.angleDeg,
-            lengthPx: lengthPx
+            lengthPx: lengthPx,
+            sizePx: sizePx
           });
           instance.kind = entry.kind;
           result.push(instance);
@@ -396,6 +401,20 @@
           return null;
         }
         return { x: img.x, y: img.y };
+      }
+
+      // U38 (user, 2026-12-10: tool size "a certain (configurable) proportion of screen width",
+      // set "At take-out"): the chart-area's width in chart px at the current zoom, handed to a
+      // kind's factory when a tool is taken out so it can size itself; null if unknown.
+      function viewWidthChartPx() {
+        if (!viewer.viewport) {
+          return null;
+        }
+        var rect = chartAreaElement.getBoundingClientRect();
+        var a = viewer.viewport.viewerElementToImageCoordinates(new OpenSeadragon.Point(0, 0));
+        var b = viewer.viewport.viewerElementToImageCoordinates(new OpenSeadragon.Point(rect.width, 0));
+        var w = b.x - a.x;
+        return isFiniteNumber(w) && w > 0 ? w : null;
       }
 
       // The chart-space point at the centre of the current view -- where `addInstance` places a
@@ -685,7 +704,7 @@
         if (!chartPoint) {
           return;
         }
-        var instance = factories[kind]({ center: chartPoint, angleDeg: 0 });
+        var instance = factories[kind]({ center: chartPoint, angleDeg: 0, viewWidthChartPx: viewWidthChartPx() });
         instance.kind = kind;
         tools.push(instance);
         gesture = {
@@ -750,7 +769,7 @@
         if (!factory || !kindEnabled[kind]) {
           return null;
         }
-        var instance = factory({ center: viewCentreChartPoint(), angleDeg: 0 });
+        var instance = factory({ center: viewCentreChartPoint(), angleDeg: 0, viewWidthChartPx: viewWidthChartPx() });
         instance.kind = kind;
         tools.push(instance);
         save();

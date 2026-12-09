@@ -153,6 +153,86 @@
     return ticks;
   }
 
+  // U38 (user, 2026-12-10: "instead of fixed tool sizes, dynamic sizes - tool size a certain
+  // (configurable) proportion of screen width. Set itinial value as .6 for ruler and harppi, .4
+  // for rose"; asked when: "At take-out"): a ruler taken out of the box is `screen_fraction` of
+  // the view's width long; the configured ruler is the template its proportions come from.
+  var DEFAULT_SCREEN_FRACTION = 0.6;
+  var SCREEN_FRACTION_MIN = 0.05;
+  var SCREEN_FRACTION_MAX = 1;
+  var RULER_MIN_LENGTH_KM = 0.5;
+
+  // `{fraction, error}` from the first configured ruler's optional `screen_fraction`.
+  function screenFractionFromConfig(config) {
+    var r = config && typeof config === "object" && Array.isArray(config.rulers) ? config.rulers[0] : undefined;
+    if (!r || typeof r !== "object" || r.screen_fraction === undefined) {
+      return { fraction: DEFAULT_SCREEN_FRACTION, error: null };
+    }
+    var f = r.screen_fraction;
+    if (!isFiniteNumber(f) || f < SCREEN_FRACTION_MIN || f > SCREEN_FRACTION_MAX) {
+      return {
+        fraction: DEFAULT_SCREEN_FRACTION,
+        error: "rulers[0].screen_fraction must be a number from " + SCREEN_FRACTION_MIN + " to " + SCREEN_FRACTION_MAX
+      };
+    }
+    return { fraction: f, error: null };
+  }
+
+  // The nearest "nice" step (1, 2, 2.5 or 5 x a power of ten) to `km`, for tick spacing; null
+  // for a non-positive or non-finite input.
+  function niceStepKm(km) {
+    if (!isFiniteNumber(km) || km <= 0) {
+      return null;
+    }
+    var p = Math.pow(10, Math.floor(Math.log(km) / Math.LN10));
+    var best = null;
+    [1, 2, 2.5, 5, 10].forEach(function (m) {
+      var step = m * p;
+      if (best === null || Math.abs(Math.log(step / km)) < Math.abs(Math.log(best / km))) {
+        best = step;
+      }
+    });
+    return best;
+  }
+
+  // U38: the ruler spec for a ruler `lengthKm` long, shaped like `template` (the configured
+  // ruler): width and number size scale with the length; the long-tick step scales too and is
+  // rounded to a nice step, the short-tick step divides it about as the template's does (by 2,
+  // 4, 5 or 10), kept at least RULER_MIN_TICK_KM and within RULER_MAX_TICKS. The length is held
+  // to RULER_MIN_LENGTH_KM..RULER_MAX_LENGTH_KM. Null on bad input.
+  function scaledRulerSpec(template, lengthKm) {
+    if (!template || !isFiniteNumber(lengthKm) || lengthKm <= 0) {
+      return null;
+    }
+    var L = Math.min(Math.max(lengthKm, RULER_MIN_LENGTH_KM), RULER_MAX_LENGTH_KM);
+    var k = L / template.lengthKm;
+    var major = Math.max(niceStepKm(template.majorTickKm * k), RULER_MIN_TICK_KM);
+    var ratio = template.majorTickKm / template.minorTickKm;
+    var divisor = [2, 4, 5, 10].reduce(function (best, d) {
+      return Math.abs(Math.log(d / ratio)) < Math.abs(Math.log(best / ratio)) ? d : best;
+    }, 2);
+    if (divisor === 4 && Math.abs(major / Math.pow(10, Math.floor(Math.log(major) / Math.LN10)) - 2) > 1e-9) {
+      divisor = 5; // quarters only of a 2 x 10^n step, so the short ticks stay on round values
+    }
+    var minor = Math.max(major / divisor, RULER_MIN_TICK_KM);
+    while (L / minor > RULER_MAX_TICKS) {
+      minor *= 2;
+    }
+    if (major > L) {
+      major = L;
+    }
+    if (minor > major) {
+      minor = major;
+    }
+    return {
+      lengthKm: L,
+      majorTickKm: major,
+      minorTickKm: minor,
+      widthKm: Math.min(template.widthKm * k, L),
+      labelSizeKm: Math.min(Math.max(template.labelSizeKm * k, RULER_LABEL_SIZE_MIN_KM), RULER_LABEL_SIZE_MAX_KM)
+    };
+  }
+
   // The label for a tick `offsetChartPx` from the ruler's 0 end, in km: "0", "1", "2.5", "0.25".
   // Rounded to the metre so float steps (15.625 chart px) print cleanly; trailing zeros dropped.
   // A non-finite offset gives "" (sane values).
@@ -441,6 +521,10 @@
     CHART_M_PER_PX: CHART_M_PER_PX,
     CHART_PX_PER_KM: CHART_PX_PER_KM,
     DEFAULT_RULER_SPEC: DEFAULT_RULER_SPEC,
+    DEFAULT_SCREEN_FRACTION: DEFAULT_SCREEN_FRACTION,
+    screenFractionFromConfig: screenFractionFromConfig,
+    niceStepKm: niceStepKm,
+    scaledRulerSpec: scaledRulerSpec,
     RULER_MAX_TICKS: RULER_MAX_TICKS,
     rulerSpecFromConfig: rulerSpecFromConfig,
     tickLabelKm: tickLabelKm,
@@ -499,14 +583,39 @@
       // Builds one ruler instance. `initial`: `{center: {x, y}, angleDeg, lengthPx}` (chart px/
       // degrees) -- a stored `lengthPx` (a ruler restored from session storage) is kept if finite
       // and positive; a new ruler takes the configured length (U27).
+      // U38: the share of the view's width a ruler taken out of the box gets.
+      var screenFraction = DEFAULT_SCREEN_FRACTION;
+      // U38: each ruler is the configured one (`spec`, the template) scaled to its own length;
+      // cached per length and template.
+      var scaledCache = { template: null, lengthPx: null, spec: null };
+      function specForLength(lengthPx) {
+        if (scaledCache.template !== spec || scaledCache.lengthPx !== lengthPx) {
+          scaledCache = {
+            template: spec,
+            lengthPx: lengthPx,
+            spec: core.scaledRulerSpec(spec, lengthPx / CHART_PX_PER_KM) || spec
+          };
+        }
+        return scaledCache.spec;
+      }
+
       function factory(initial) {
+        var lengthPx;
+        if (isFiniteNumber(initial.lengthPx) && initial.lengthPx > 0) {
+          lengthPx = initial.lengthPx;
+        } else if (isFiniteNumber(initial.viewWidthChartPx) && initial.viewWidthChartPx > 0) {
+          lengthPx = screenFraction * initial.viewWidthChartPx; // U38: taken out of the box
+        } else {
+          lengthPx = spec.lengthKm * CHART_PX_PER_KM;
+        }
+        var scaled = core.scaledRulerSpec(spec, lengthPx / CHART_PX_PER_KM);
+        if (scaled) {
+          lengthPx = scaled.lengthKm * CHART_PX_PER_KM; // held to the sane range
+        }
         var tool = {
           center: { x: initial.center.x, y: initial.center.y },
           angleDeg: normalizeAngleDeg(initial.angleDeg),
-          lengthPx:
-            isFiniteNumber(initial.lengthPx) && initial.lengthPx > 0
-              ? initial.lengthPx
-              : spec.lengthKm * CHART_PX_PER_KM,
+          lengthPx: lengthPx,
           hitTest: function (point) {
             var dims = rulerDimensionsPx(spec);
             // U36 (user, 2026-12-09: "remove the yellow circles from ruler tool"): no end handles;
@@ -620,6 +729,23 @@
             ctx.restore();
           }
         };
+        // U38: every method of this ruler sees its own scaled spec as `spec` (the toolbox
+        // picture's instance sets `fixedSpec` instead), so the geometry code is unchanged.
+        Object.keys(tool).forEach(function (key) {
+          var fn = tool[key];
+          if (typeof fn !== "function") {
+            return;
+          }
+          tool[key] = function () {
+            var template = spec;
+            spec = tool.fixedSpec || specForLength(tool.lengthPx);
+            try {
+              return fn.apply(tool, arguments);
+            } finally {
+              spec = template;
+            }
+          };
+        });
         return tool;
       }
 
@@ -632,7 +758,7 @@
           return;
         }
         var liveSpec = spec;
-        spec = PREVIEW_RULER_SPEC; // the instance's draw reads `spec`; restored below
+        spec = PREVIEW_RULER_SPEC; // drawPreviewWithSpec reads `spec`; restored below
         try {
           drawPreviewWithSpec(canvas, w);
         } finally {
@@ -657,6 +783,7 @@
         c.setTransform(dpr, 0, 0, dpr, 0, 0);
         c.clearRect(0, 0, w, h);
         var inst = factory({ center: { x: 0, y: 0 }, angleDeg: 0, lengthPx: lengthPx });
+        inst.fixedSpec = PREVIEW_RULER_SPEC; // U38: the picture keeps its own look
         inst.draw(c, function (p) {
           return { x: w / 2 + p.x * scale, y: h / 2 + p.y * scale };
         }, scale);
@@ -692,6 +819,11 @@
             console.warn("tools-config.json: " + result.error + "; using the built-in 30 km ruler");
           }
           spec = result.spec;
+          var fraction = core.screenFractionFromConfig(config); // U38
+          if (fraction.error) {
+            console.warn("tools-config.json: " + fraction.error + "; using " + DEFAULT_SCREEN_FRACTION);
+          }
+          screenFraction = fraction.fraction;
           manager.redraw();
         },
         // Call on every terrain/tier open (U1), the same convention drawing.js's own

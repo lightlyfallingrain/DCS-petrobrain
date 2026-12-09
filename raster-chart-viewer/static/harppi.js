@@ -738,7 +738,90 @@
     };
   }
 
+  // U38 (user, 2026-12-10: tool size "a certain (configurable) proportion of screen width. Set
+  // itinial value as .6 for ruler and harppi", set "At take-out"): a harppi taken out of the box
+  // opens at most to this share of the view's width -- the same reach as the ruler.
+  var DEFAULT_SCREEN_FRACTION = 0.6;
+  var SCREEN_FRACTION_MIN = 0.05;
+  var SCREEN_FRACTION_MAX = 1;
+  var HARPPI_MIN_SPREAD_KM = 1;
+
+  // `{fraction, error}` from the first configured harppi's optional `screen_fraction`.
+  function screenFractionFromConfig(config) {
+    var r = config && typeof config === "object" && Array.isArray(config.harppis) ? config.harppis[0] : undefined;
+    if (!r || typeof r !== "object" || r.screen_fraction === undefined) {
+      return { fraction: DEFAULT_SCREEN_FRACTION, error: null };
+    }
+    var f = r.screen_fraction;
+    if (!isFiniteNumber(f) || f < SCREEN_FRACTION_MIN || f > SCREEN_FRACTION_MAX) {
+      return {
+        fraction: DEFAULT_SCREEN_FRACTION,
+        error: "harppis[0].screen_fraction must be a number from " + SCREEN_FRACTION_MIN + " to " + SCREEN_FRACTION_MAX
+      };
+    }
+    return { fraction: f, error: null };
+  }
+
+  // The nearest "nice" step (1, 2, 2.5 or 5 x a power of ten) to `km`; null for a non-positive or
+  // non-finite input. Same rule as ruler.js's niceStepKm (the modules load independently).
+  function niceStepKm(km) {
+    if (!isFiniteNumber(km) || km <= 0) {
+      return null;
+    }
+    var p = Math.pow(10, Math.floor(Math.log(km) / Math.LN10));
+    var best = null;
+    [1, 2, 2.5, 5, 10].forEach(function (m) {
+      var step = m * p;
+      if (best === null || Math.abs(Math.log(step / km)) < Math.abs(Math.log(best / km))) {
+        best = step;
+      }
+    });
+    return best;
+  }
+
+  // U38: the harppi spec for one opening at most `maxSpreadKm`, shaped like `template` (the
+  // configured harppi): arm, bow and number size scale with it; the numbered step scales and is
+  // rounded to a nice step, the short step divides it as the template's does (to the nearest of
+  // 2, 4, 5, 10); the snap step follows the short step. Held to HARPPI_MIN_SPREAD_KM ..
+  // HARPPI_MAX_SPREAD_KM_CAP and the tick cap. Null on bad input.
+  function scaledHarppiSpec(template, maxSpreadKm) {
+    if (!template || !isFiniteNumber(maxSpreadKm) || maxSpreadKm <= 0) {
+      return null;
+    }
+    var S = Math.min(Math.max(maxSpreadKm, HARPPI_MIN_SPREAD_KM), HARPPI_MAX_SPREAD_KM_CAP);
+    var k = S / template.maxSpreadKm;
+    var major = Math.max(niceStepKm(template.majorTickKm * k), HARPPI_MIN_STEP_KM);
+    var ratio = template.majorTickKm / template.minorTickKm;
+    var divisor = [2, 4, 5, 10].reduce(function (best, d) {
+      return Math.abs(Math.log(d / ratio)) < Math.abs(Math.log(best / ratio)) ? d : best;
+    }, 2);
+    var minor = Math.max(major / divisor, HARPPI_MIN_STEP_KM);
+    while (S / minor > HARPPI_MAX_TICKS) {
+      minor *= 2;
+    }
+    if (major > S) {
+      major = S;
+    }
+    if (minor > major) {
+      minor = major;
+    }
+    var arm = Math.min(template.armLengthKm * k, 500);
+    return {
+      maxSpreadKm: S,
+      spreadStepKm: minor,
+      minorTickKm: minor,
+      majorTickKm: major,
+      labelSizeKm: Math.min(Math.max(template.labelSizeKm * k, HARPPI_LABEL_SIZE_MIN_KM), HARPPI_LABEL_SIZE_MAX_KM),
+      armLengthKm: arm,
+      bowRadiusKm: Math.min(template.bowRadiusKm * k, arm)
+    };
+  }
+
   var core = {
+    DEFAULT_SCREEN_FRACTION: DEFAULT_SCREEN_FRACTION,
+    screenFractionFromConfig: screenFractionFromConfig,
+    niceStepKm: niceStepKm,
+    scaledHarppiSpec: scaledHarppiSpec,
     CHART_M_PER_PX: CHART_M_PER_PX,
     CHART_PX_PER_KM: CHART_PX_PER_KM,
     DEFAULT_HARPPI_SPEC: DEFAULT_HARPPI_SPEC,
@@ -940,7 +1023,45 @@
       // degrees) -- a stored `lengthPx` (a harppi restored from session storage) is kept if finite
       // and positive, clamped to what the live config's arm length can reach (clampSpreadPx); a
       // new harppi (no stored length) opens to half the configured maximum spread.
+      // U38: each harppi is the configured one (`spec`, the template) scaled to its own maximum
+      // spread, kept as `tool.sizePx`. While the harppi is built and whenever one of its methods
+      // runs, `spec` is that harppi's own spec, so the geometry code below is unchanged.
+      var screenFraction = DEFAULT_SCREEN_FRACTION;
       function factory(initial) {
+        var template = spec;
+        var own = template;
+        if (isFiniteNumber(initial.sizePx) && initial.sizePx > 0) {
+          own = core.scaledHarppiSpec(template, initial.sizePx / CHART_PX_PER_KM) || template;
+        } else if (!isFiniteNumber(initial.lengthPx) && isFiniteNumber(initial.viewWidthChartPx) && initial.viewWidthChartPx > 0) {
+          own = core.scaledHarppiSpec(template, (screenFraction * initial.viewWidthChartPx) / CHART_PX_PER_KM) || template;
+        }
+        var tool;
+        spec = own;
+        try {
+          tool = buildTool(initial);
+        } finally {
+          spec = template;
+        }
+        tool.sizePx = own.maxSpreadKm * CHART_PX_PER_KM;
+        Object.keys(tool).forEach(function (key) {
+          var fn = tool[key];
+          if (typeof fn !== "function") {
+            return;
+          }
+          tool[key] = function () {
+            var outer = spec;
+            spec = own;
+            try {
+              return fn.apply(tool, arguments);
+            } finally {
+              spec = outer;
+            }
+          };
+        });
+        return tool;
+      }
+
+      function buildTool(initial) {
         var markerDrawActive = false; // a pen stroke is open right now (H20: pen drags draw)
         // H25: this pen drag began with Shift held, so it rotates and scales like a Shift drag on
         // the pen arm and never draws; decided at the press, Shift later changes nothing.
@@ -1332,6 +1453,11 @@
             console.warn("tools-config.json: " + result.error + "; using the built-in 40 km harppi");
           }
           spec = result.spec;
+          var fraction = core.screenFractionFromConfig(config); // U38
+          if (fraction.error) {
+            console.warn("tools-config.json: " + fraction.error + "; using " + DEFAULT_SCREEN_FRACTION);
+          }
+          screenFraction = fraction.fraction;
           manager.redraw();
         },
         drawPreview: drawPreview,
