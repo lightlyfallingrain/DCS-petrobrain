@@ -1346,13 +1346,8 @@
         });
         (modeContainer || toolbarContainer).appendChild(eraserBtn); // T14
 
-        var undoBtn = document.createElement("button");
-        undoBtn.type = "button";
-        undoBtn.className = "draw-tool-btn";
-        undoBtn.textContent = "Undo";
-        undoBtn.title = "Undo last stroke";
-        undoBtn.addEventListener("click", undoLastStroke);
-        toolbarContainer.appendChild(undoBtn);
+        // T17 (user, 2026-12-09: "remove undo button, nothing replaces it"): Ctrl/Cmd+Z still
+        // undoes the last stroke.
 
         var clearBtn = document.createElement("button");
         clearBtn.type = "button";

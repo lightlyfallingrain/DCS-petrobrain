@@ -131,3 +131,9 @@ built yet; this stage is the box.
 - **T15 — Hand and Eraser are pictures, side by side between the pens and the ruler**: an open
   hand, and the pointer eraser (P2) lying flat. Clicking selects the mode; the selected one is
   highlighted like the selected pen; they dim off the 32m tier.
+
+## No Undo button — user, 2026-12-09
+
+> *"remove undo button, nothing replaces it"*
+
+- **T17 — The Undo button is gone.** Ctrl/Cmd+Z still undoes the last stroke on the active layer.

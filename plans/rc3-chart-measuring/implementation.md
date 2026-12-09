@@ -1211,3 +1211,4 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
 - **T16**: `pointerTool()` returns "hand" in hand mode; `drawPointerTool` draws `drawHandAt`
   (28 px, then 14 px on "make hand at cursor 50% smaller") at the hover point; `onHoverMove` now tracks the pointer in hand mode too. Headless
   check of the drawn hand and `cursor: none`.
+- **T17**: the Undo button is no longer built; `undoLastStroke` stays for Ctrl/Cmd+Z.
