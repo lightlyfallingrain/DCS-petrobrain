@@ -774,10 +774,39 @@
 
       // The rolled tube at `x` (CSS px) down the whole overlay, with the film's faint tint
       // trailing to its left.
+      // L15 (user, 2026-12-10: "the layer film. Add faint weathering effect. 70's soviet plastic
+      // feel."): the film is old acetate, faintly yellowed, and carries faint scratches and grime
+      // (wear.js) fixed to the chart, so they pan and zoom with the map like a real sheet on it.
+      // Each layer's sheet is turned and shifted by its own amount, so stacked sheets do not
+      // line up. Strength follows the film opacity (0 = none).
+      var FILM_RGB = "232, 226, 196";
+      var FILM_WEAR_TILE_KM = 25;
+      var FILM_WEAR_PER_OPACITY = 6;
+      function drawFilmWear(layer) {
+        var wear = typeof window !== "undefined" ? window.PetrobrainWear : null;
+        if (!wear || !(filmOpacity > 0) || !viewer.viewport) {
+          return;
+        }
+        var h = 0;
+        for (var i = 0; i < layer.id.length; i++) {
+          h = (h * 31 + layer.id.charCodeAt(i)) >>> 0;
+        }
+        var shiftChartPx = (h % 997) * 3;
+        var origin = viewer.viewport.imageToViewerElementCoordinates(new OpenSeadragon.Point(shiftChartPx, shiftChartPx * 0.7));
+        var scale = computeScale();
+        if (!isFiniteNumber(origin.x) || !isFiniteNumber(origin.y) || !isFiniteNumber(scale)) {
+          return;
+        }
+        ctx.beginPath();
+        ctx.rect(0, 0, canvas.width, canvas.height);
+        wear.fillPath(ctx, "plastic", origin.x, origin.y, ((h % 360) * Math.PI) / 180,
+          FILM_WEAR_TILE_KM * CHART_PX_PER_KM * scale, Math.min(1, filmOpacity * FILM_WEAR_PER_OPACITY));
+      }
+
       function drawRollEdge(x, heightPx) {
         var tint = ctx.createLinearGradient(x - ROLL_TINT_PX, 0, x, 0);
-        tint.addColorStop(0, "rgba(200, 225, 255, 0)");
-        tint.addColorStop(1, "rgba(200, 225, 255, 0.16)");
+        tint.addColorStop(0, "rgba(" + FILM_RGB + ", 0)");
+        tint.addColorStop(1, "rgba(" + FILM_RGB + ", 0.16)");
         ctx.fillStyle = tint;
         ctx.fillRect(Math.max(0, x - ROLL_TINT_PX), 0, Math.min(x, ROLL_TINT_PX), heightPx);
         var tube = ctx.createLinearGradient(x - ROLL_BAND_PX / 2, 0, x + ROLL_BAND_PX / 2, 0);
@@ -1225,8 +1254,9 @@
           }
           if (filmOpacity > 0) {
             // L10: the film itself, under the layer's lines (clipped to the roll, if rolling).
-            ctx.fillStyle = "rgba(200, 225, 255, " + filmOpacity + ")";
+            ctx.fillStyle = "rgba(" + FILM_RGB + ", " + filmOpacity + ")";
             ctx.fillRect(0, 0, viewW, viewH);
+            drawFilmWear(layer);
           }
           drawLayer(layer);
           if (coverage !== null) {

@@ -114,3 +114,13 @@ Lightweight map-tool workflow (user, 2026-12-09). DCS World video game add-on.
 
 - **L14** (user, 2026-12-10: *"use same font for top bar"*): the top bar (labels, terrain picker,
   tier buttons, status) uses the same typewriter font.
+
+## Weathered film — user, 2026-12-10
+
+> *"the layer film. Add faint weathering effect. 70's soviet plastic feel."*
+
+- **L15 — Each layer's film is old acetate:** its tint is now faintly yellowed (was pale blue), and
+  it carries faint scratches and grime (the tools' wear texture) fixed to the chart, so they pan
+  and zoom with the map like a real sheet. Each layer's sheet is turned and shifted by its own
+  amount, so stacked sheets do not line up. The wear's strength follows `layers.film_opacity`
+  (0 = no film, no wear).

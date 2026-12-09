@@ -1240,3 +1240,4 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
 - **T26**: a `pointerdown` on each `.pen-pick` calls `setMode(color)` (click handler kept).
 - **T27**: `pointerdown` on the eraser control calls `setMode(ERASER)`.
 - **T28**: `initialToolboxPosition` top = area height - box height - margin; test updated.
+- **L15**: `drawing.js` `FILM_RGB` (232,226,196) for the film and the roll tint; `drawFilmWear(layer)` fills the clipped view with the wear.js "plastic" pattern, anchored at a per-layer chart point and angle hashed from the layer id, tile 25 km, strength `filmOpacity` x 6. Headless screenshot checked.
