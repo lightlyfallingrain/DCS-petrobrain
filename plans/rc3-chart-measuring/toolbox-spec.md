@@ -116,3 +116,10 @@ built yet; this stage is the box.
   pen (P1), flat, tip to the left, the box's width. Clicking one selects that colour (as the
   swatch did); the selected one is highlighted; they dim off the 32m tier. The colour swatch
   buttons are gone. Keys 1/2/3 and Shift-to-erase are unchanged.
+
+## Hand and Eraser below the pens — user, 2026-12-09
+
+> *"eraser and hand between pens and ruler"*
+
+- **T14 — The Hand and Eraser buttons sit between the pens and the ruler picture.** Undo,
+  Clear, layers and Clear tools stay at the top.

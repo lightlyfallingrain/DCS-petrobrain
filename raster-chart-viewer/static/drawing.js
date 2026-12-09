@@ -559,6 +559,9 @@
       var viewerElement = options.viewerElement;
       var toolbarContainer = options.toolbarContainer;
       var penContainer = options.penContainer || null; // T13
+      // T14 (user, 2026-12-09: "eraser and hand between pens and ruler"): where the Hand and
+      // Eraser buttons go, if not the toolbar.
+      var modeContainer = options.modeContainer || null;
       var canvas = options.canvas;
       var ctx = canvas.getContext("2d");
 
@@ -973,7 +976,11 @@
             pen.classList.toggle("disabled", !state.enabled);
           });
         }
-        Array.prototype.forEach.call(toolbarContainer.children, function (btn) {
+        var buttons = Array.prototype.slice.call(toolbarContainer.children);
+        if (modeContainer) {
+          buttons = buttons.concat(Array.prototype.slice.call(modeContainer.children));
+        }
+        buttons.forEach(function (btn) {
           var isActive =
             (btn.dataset.color && btn.dataset.color === effectiveMode()) ||
             (btn.dataset.tool === "hand" && state.mode === "hand") ||
@@ -1259,7 +1266,7 @@
             setMode("hand");
           }
         });
-        toolbarContainer.appendChild(handBtn);
+        (modeContainer || toolbarContainer).appendChild(handBtn); // T14
 
         var eraserBtn = document.createElement("button");
         eraserBtn.type = "button";
@@ -1272,7 +1279,7 @@
             setMode(ERASER);
           }
         });
-        toolbarContainer.appendChild(eraserBtn);
+        (modeContainer || toolbarContainer).appendChild(eraserBtn); // T14
 
         var undoBtn = document.createElement("button");
         undoBtn.type = "button";

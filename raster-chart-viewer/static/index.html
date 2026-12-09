@@ -173,6 +173,7 @@
   </div>
   <button id="clear-tools-btn" type="button" class="draw-tool-btn" title="Remove every tool instance">Clear tools</button>
   <div id="pen-picks"></div>
+  <div id="mode-buttons" class="draw-toolbar"></div>
   <canvas id="ruler-preview" class="tool-preview"></canvas>
   <canvas id="harppi-preview" class="tool-preview"></canvas>
   <canvas id="rose-preview" class="tool-preview"></canvas>
@@ -264,6 +265,7 @@ drawingController = PetrobrainDrawing.createController({
   viewerElement: document.getElementById("viewer"),
   toolbarContainer: document.getElementById("draw-toolbar"),
   penContainer: document.getElementById("pen-picks"), // T13: pens in the toolbox, no swatches
+  modeContainer: document.getElementById("mode-buttons"), // T14: Hand and Eraser below the pens
   canvas: document.getElementById("draw-overlay"),
   // RC-3 next stage: the narrow interface to the nearest ticked edge (if any), so a marker stroke
   // can snap to it without drawing.js reaching into ruler.js's own geometry.

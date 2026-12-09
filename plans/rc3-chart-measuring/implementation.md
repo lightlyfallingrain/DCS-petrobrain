@@ -1203,3 +1203,5 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
   there instead of a swatch button (`drawPenAt` now takes a context, size and direction, shared
   with the pointer pen); `setButtonStates` marks the active/disabled pen; `drawPenPickers()` is
   called on toolbox layout. Headless screenshot checked.
+- **T14**: `drawing.js` takes an optional `modeContainer` for the Hand and Eraser buttons;
+  `setButtonStates` covers it too. `#mode-buttons` sits after `#pen-picks` in the toolbox.
