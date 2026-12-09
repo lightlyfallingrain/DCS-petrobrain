@@ -58,3 +58,22 @@ guard in `drawing.js` (`isFiniteNumber`/`isFinitePoint`) earns its keep from Ope
 edge cases and defensive-in-depth, not from `JSON.parse` permissiveness — don't assume the Python
 finding's exact mechanism transfers to a JS client parser; check what the parser you're actually
 looking at can produce.
+
+**RC-3 (ruler/measuring, `feature/rc3-chart-measuring`, reviewed 2026-12-09) held the checklist
+clean, plus one new source worth naming explicitly: a user-edited static JSON config file
+(`static/tools-config.json`), fetched client-side and never round-tripped to the server.**
+`chart-tools.js`'s `parseTools` (sessionStorage) and `ruler.js`'s `rulerSpecFromConfig`
+(tools-config.json) both build fresh objects field-by-field with finite-number checks on every
+numeric field — no spread/merge, same as RC-2. Nothing from either source ever reaches
+`innerHTML`; every rendered value (`layer.name`, a tick's km label) goes through `textContent` or
+`ctx.fillText`, and the config's own `name` field (e.g. `"10 km"`) is parsed but never read by
+`rulerSpecFromConfig` at all — it has no rendering path, so it couldn't inject anything even if it
+tried. The one thing that *is* new and worth the pattern: `ruler.js` bounds every config-derived
+quantity against named sane-value constants before it can reach a loop or canvas draw call
+(`RULER_MAX_LENGTH_KM`, `RULER_MIN_TICK_KM`, `RULER_MAX_TICKS`) — checked once at config-parse
+time (`rulerSpecFromConfig`) and again independently at tick-build time (`buildTickList`'s own
+`count > RULER_MAX_TICKS` check), so a malformed or absurd `tools-config.json` (e.g.
+`minor_tick_km: 0.0000001`) degrades to the built-in default rather than spinning a loop building
+millions of ticks. Same category as the threat model's "sane values" rule, just applied to a
+static-file config boundary rather than a wire boundary — worth checking for on any future feature
+that adds a user-edited config file read by client JS.
