@@ -181,6 +181,23 @@
     return true;
   }
 
+  // L4 (user, 2026-12-09: "remove layer checkbox - click on tab enables/disables. gray out
+  // inactive tabs." ... "top-most only. reordering will come next. Treat layer that is on top in
+  // tab order as active."): the layer drawn on is the top-most one that is switched on. Layers
+  // paint in array order, so the top-most is the *last* visible one (the page lists the tabs
+  // last-first). With every layer off there is none (activeLayerId null), and nothing is drawn.
+  // Returns the new active id.
+  function activateTopVisible(store) {
+    store.activeLayerId = null;
+    for (var i = store.layers.length - 1; i >= 0; i--) {
+      if (store.layers[i].visible) {
+        store.activeLayerId = store.layers[i].id;
+        break;
+      }
+    }
+    return store.activeLayerId;
+  }
+
   function setLayerVisible(store, layerId, visible) {
     for (var i = 0; i < store.layers.length; i++) {
       if (store.layers[i].id === layerId) {
@@ -542,6 +559,7 @@
     activeLayer: activeLayer,
     addLayer: addLayer,
     deleteLayer: deleteLayer,
+    activateTopVisible: activateTopVisible,
     selectLayer: selectLayer,
     setLayerVisible: setLayerVisible,
     listLayers: listLayers,
@@ -672,6 +690,7 @@
           raw = null;
         }
         state.store = raw ? parseStore(raw) : createStore();
+        activateTopVisible(state.store); // L4
       }
 
       function saveStrokes() {
@@ -1530,6 +1549,7 @@
             return null;
           }
           var layer = addLayer(state.store, name);
+          activateTopVisible(state.store); // L4: a new layer is on top, so it is the one drawn on
           saveStrokes();
           return layer;
         },
@@ -1550,6 +1570,7 @@
           }
           var changed = deleteLayer(state.store, layerId);
           if (changed) {
+            activateTopVisible(state.store); // L4
             saveStrokes();
             redraw();
           }
@@ -1559,8 +1580,12 @@
           if (!state.enabled) {
             return false;
           }
+          if (state.activeStroke) {
+            return false;
+          }
           var changed = setLayerVisible(state.store, layerId, visible);
           if (changed) {
+            activateTopVisible(state.store); // L4
             saveStrokes();
             redraw();
           }

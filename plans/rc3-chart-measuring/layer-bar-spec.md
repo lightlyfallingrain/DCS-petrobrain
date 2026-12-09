@@ -24,3 +24,14 @@ Lightweight map-tool workflow (user, 2026-12-09). DCS World video game add-on.
   confirmation. If it was the active layer, the one above it (else below) becomes active.
   Deleting the only layer leaves a fresh empty "Layer 1" (my assumption: there is always a layer
   to draw on).
+
+## Tab click switches a layer on/off — user, 2026-12-09
+
+> *"remove layer checkbox - click on tab enables/disables. gray out inactive tabs."*
+> Asked which layer lines go on: *"top-most only. reordering will come next. Treat layer that is
+> on top in tab order as active."*
+
+- **L4 — No checkbox. Clicking a tab switches that layer on or off** (shown/hidden); switched-off
+  tabs are grey. **Lines go on the top-most tab that is on** (blue); with every layer off,
+  nothing can be drawn. The top tab is the layer painted on top, so a new layer appears at the
+  top and is drawn on at once. Undo and Clear act on that same layer. Reordering is next.

@@ -554,3 +554,16 @@ test("deleteLayer on the only layer leaves a fresh empty Layer 1 (L3)", () => {
   assert.equal(store.layers[0].strokes.length, 0);
   assert.equal(store.activeLayerId, store.layers[0].id);
 });
+
+test("activateTopVisible: the last switched-on layer is drawn on; none when all are off (L4)", () => {
+  const store = Drawing.createStore();
+  const b = Drawing.addLayer(store, "B");
+  const c = Drawing.addLayer(store, "C");
+  assert.equal(Drawing.activateTopVisible(store), c.id);
+  Drawing.setLayerVisible(store, c.id, false);
+  assert.equal(Drawing.activateTopVisible(store), b.id);
+  Drawing.setLayerVisible(store, b.id, false);
+  Drawing.setLayerVisible(store, "L1", false);
+  assert.equal(Drawing.activateTopVisible(store), null);
+  assert.equal(Drawing.beginStroke(store, "red", { x: 1, y: 1 }), null);
+});

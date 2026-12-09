@@ -1221,3 +1221,4 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
   "+ Layer" became "+". `renderLayers` unchanged apart from the label class/title. Headless
   screenshot checked.
 - **L3**: core `deleteLayer(store, id)` (+2 tests); controller `deleteLayer` (refused mid-stroke); an inline-SVG bin button on each tab, red on hover.
+- **L4**: core `activateTopVisible(store)` (last visible layer in array order; +1 test), called by the controller on load, add, delete and show/hide (show/hide refused mid-stroke). The page lists tabs last-first, a tab click toggles visibility, `.layer-row.off` is grey; checkbox removed. Headless check of state and look.

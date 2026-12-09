@@ -145,8 +145,8 @@
   .draw-swatch-blue { background: #1565c0; }
   .draw-swatch-black { background: #1a1a1a; }
   .draw-swatch.active { outline: 2px solid #ffffff; outline-offset: 2px; }
-  /* U24, C11: a minimal layer-list -- one row per layer, click to select, checkbox to show/hide.
-     No rename/delete/reorder this stage (not asked for; "UI/UX will be refined later"). */
+  /* U24, C11, L1-L4: the layer tabs -- click to switch a layer on/off; the top-most one on is drawn on.
+     Delete is the bin on each tab (L3); reordering comes next (user). */
   /* L1/L2: the layer bar down the left edge, the top bar's colour, layers as vertical tabs. */
   #layers-toolbar {
     position: absolute;
@@ -183,7 +183,7 @@
     color: #cfcfcf;
   }
   .layer-row.active { background: #3d5a80; border-color: #5b7fb0; color: #fff; }
-  .layer-row input { margin: 0; }
+  .layer-row.off { background: #2c2c2c; color: #6a6a6a; border-color: #333; }
   .layer-row .layer-name { writing-mode: vertical-rl; white-space: nowrap; }
   .layer-delete {
     display: flex;
@@ -458,21 +458,16 @@ function renderLayers() {
   var enabled = drawingController.isEnabled();
   var rowsEl = document.getElementById("layer-rows");
   rowsEl.innerHTML = "";
-  layers.forEach(function (layer) {
+  // L4: the top tab is the top-most layer (painted last), so the list runs last-first. A click
+  // switches the layer on or off; switched-off tabs are grey; the blue one is drawn on.
+  layers.slice().reverse().forEach(function (layer) {
     var row = document.createElement("span");
-    row.className = "layer-row" + (layer.active ? " active" : "");
-    var checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.checked = layer.visible;
-    checkbox.disabled = !enabled;
-    checkbox.addEventListener("click", function (e) {
-      e.stopPropagation();
-      drawingController.setLayerVisible(layer.id, checkbox.checked);
-    });
+    row.className = "layer-row" + (layer.active ? " active" : "") + (layer.visible ? "" : " off");
     var label = document.createElement("span");
     label.className = "layer-name";
     label.textContent = layer.name;
-    row.title = layer.name + " -- click to draw on it; the box shows or hides it";
+    row.title = layer.name + (layer.visible ? " -- on; click to switch off" : " -- off; click to switch on") +
+      (layer.active ? " (lines go on this one: the top-most layer that is on)" : "");
     // L3: a small bin at the bottom of the tab deletes the layer.
     var bin = document.createElement("button");
     bin.type = "button";
@@ -488,11 +483,10 @@ function renderLayers() {
       drawingController.deleteLayer(layer.id);
       renderLayers();
     });
-    row.appendChild(checkbox);
     row.appendChild(label);
     row.appendChild(bin);
     row.addEventListener("click", function () {
-      drawingController.selectLayer(layer.id);
+      drawingController.setLayerVisible(layer.id, !layer.visible);
       renderLayers();
     });
     rowsEl.appendChild(row);
