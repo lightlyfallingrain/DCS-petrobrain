@@ -157,3 +157,12 @@ the shorter when they say the same, the fuller when one adds to the other, both 
 different. The model's notes about what it left out ("(name only; channel omitted)", "(purpose not
 stated in text)", "...not to be included)") are removed from every line; the prompt now asks for a
 fixed line shape and no such notes.
+
+Template placeholders, 2026-12-09 (user, after a fresh run of Mi-24 Outpost M12 with the round-9
+prompt): *"comms, what for `<middle zone controller>; follow commands` -> the '<' and '>' should not
+be there, otherwise ok"*; *"navaids, name `<name>` -> no '<' and '>' and should have real name (if
+available)"*. Cause: the round-9 prompt gave the line shape as a template with angle brackets, and
+the model copied it literally (NDB lines came back as `<name> - 723 kHz`). The prompt now describes
+the shape in words and says "never a placeholder"; checked against the local model on the same
+mission: `Syrian Air Force Base - Tiyas - 723 kHz`, `Palmyra (captured by ISIS) - 363 kHz`, matching
+M12's own briefing text. Code also removes angle brackets and drops a bare placeholder.

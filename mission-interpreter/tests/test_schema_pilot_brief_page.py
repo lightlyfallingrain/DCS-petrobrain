@@ -1518,3 +1518,44 @@ def test_call_sign_is_the_name_and_meta_notes_dropped() -> None:
     assert page["navaids"] == [
         {"name": "NDB Al Hanadi", "frequency": "414 kHz", "mgrs": None}
     ]
+
+
+def test_template_brackets_and_placeholders_removed() -> None:
+    """2026-12-09, user: "`<middle zone controller>; follow commands` ->
+    the '<' and '>' should not be there" and navaid name "`<name>` -> no
+    '<' and '>'". Lines from that reading; a placeholder-only name stays
+    empty rather than showing "name". A call sign written twice shows
+    once."""
+    understanding = {
+        "briefing_facts": _tagged({"side": "red"}),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    (
+                        "<middle zone controller> - call sign Sambo-1 - "
+                        "119.700 MHz - follow commands"
+                    ),
+                    (
+                        "Middle zone controller (call sign Sambo-1) - call sign "
+                        "Sambo-1 - 119.700 MHz - follow commands"
+                    ),
+                ],
+                "ndbs": ["<name> - 723 kHz", "Palmyra (captured by ISIS) - 363 kHz"],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert [(row["name"], row["purpose"]) for row in page["comms"]] == [
+        ("Sambo-1", "middle zone controller; follow commands"),
+        ("Sambo-1", "Middle zone controller; follow commands"),
+    ]
+    assert page["navaids"] == [
+        {"name": "", "frequency": "723 kHz", "mgrs": None},
+        {"name": "Palmyra (captured by ISIS)", "frequency": "363 kHz", "mgrs": None},
+    ]

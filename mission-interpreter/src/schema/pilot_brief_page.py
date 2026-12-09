@@ -132,6 +132,14 @@ _COMMS_PAREN_CALLSIGN_RE = re.compile(
     r"\s*\(\s*call\s*sign\s+([^()]+?)\s*\)", re.IGNORECASE
 )
 
+#: Template angle brackets around text -- "<middle zone controller>".
+_ANGLE_BRACKETS_RE = re.compile(r"<([^<>]+)>")
+
+#: A bare template placeholder the model copied instead of a real value.
+_PLACEHOLDER_RE = re.compile(
+    r"<\s*(?:name|who|frequency|what for|call sign)\s*>", re.IGNORECASE
+)
+
 #: A "purpose:" label the model put before the purpose text.
 _COMMS_PURPOSE_LABEL_RE = re.compile(r"^purpose\s*:\s*", re.IGNORECASE)
 
@@ -272,10 +280,19 @@ def _string_list(raw: Any) -> list[str]:
     if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
         return []
     return [
-        _MODEL_META_NOTE_RE.sub("", strip_epistemic_tag(item)).strip()
+        _unbracket(_MODEL_META_NOTE_RE.sub("", strip_epistemic_tag(item))).strip()
         for item in raw
         if isinstance(item, str)
     ]
+
+
+def _unbracket(line: str) -> str:
+    """`line` without template angle brackets the model copied from its
+    prompt (2026-12-09, user: "`<middle zone controller>; follow
+    commands` -> the '<' and '>' should not be there"). A bare
+    placeholder word ("<name>") carries no content and is dropped."""
+    line = _PLACEHOLDER_RE.sub("", line)
+    return _ANGLE_BRACKETS_RE.sub(r"\1", line)
 
 
 def _navaids(ndb_lines: list[str], from_comms: list[str]) -> list[dict[str, Any]]:
@@ -404,6 +421,9 @@ def _comms_name_side(text: str) -> tuple[str, list[str]] | None:
                 kept.append(piece)
         if kept:
             pieces.append(", ".join(kept))
+    # The model sometimes names the call sign twice: "Leader (call sign
+    # 63) - call sign 63" (2026-12-09 prompt check).
+    callsigns = list(dict.fromkeys(callsigns))
     if not pieces and not callsigns:
         return None
     if not pieces:
@@ -573,8 +593,6 @@ def _navaid_item(line: str) -> dict[str, Any]:
     match = matches[0]
     name = (text[: match.start()] + text[match.end() :]).replace("()", "")
     name = name.strip(" -–—:,")
-    if not name:
-        return {"name": text, "frequency": "", "mgrs": None}
     unit = "kHz" if match.group(2).lower() == "khz" else "MHz"
     return {"name": name, "frequency": f"{match.group(1)} {unit}", "mgrs": None}
 
