@@ -685,7 +685,7 @@
               var tickLenPx = Math.max(bowRadiusPx * TICK_LEN_BOW_FRACTION, 2);
               var majorTickLenPx = Math.max(bowRadiusPx * MAJOR_TICK_LEN_BOW_FRACTION, 4);
               var ticks = core.quadrantTickList(armPx, spec.maxSpreadKm * CHART_PX_PER_KM, spec.spreadStepKm * CHART_PX_PER_KM);
-              var labelHeightPx = bowRadiusPx * LABEL_HEIGHT_BOW_FRACTION;
+              var labelHeightPx = bowRadiusPx * LABEL_HEIGHT_BOW_FRACTION; // upper bound; see below
               // Screen spacing along the bow between neighbouring minor ticks, and between
               // neighbouring major ticks, at their tightest (the scale is non-linear in angle).
               var minorGapPx = Infinity;
@@ -703,8 +703,11 @@
                 }
               });
               var drawMinor = minorGapPx >= MIN_TICK_SPACING_SCREEN_PX;
-              // A label needs roughly two digits' width of bow between majors.
-              var drawLabels = labelHeightPx >= LABEL_MIN_SCREEN_PX && majorGapPx >= labelHeightPx * 1.6;
+              // The label size is capped by the room between neighbouring majors (about two
+              // digits' width), so the numbers shrink to fit instead of disappearing; below
+              // LABEL_MIN_SCREEN_PX they are unreadable and are not drawn.
+              labelHeightPx = Math.min(labelHeightPx, majorGapPx / 2);
+              var drawLabels = labelHeightPx >= LABEL_MIN_SCREEN_PX;
               if (drawLabels) {
                 ctx.font = labelHeightPx.toFixed(1) + "px sans-serif";
                 ctx.fillStyle = "rgba(40, 30, 10, 0.9)";
