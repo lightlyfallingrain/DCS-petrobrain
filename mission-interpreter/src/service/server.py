@@ -208,6 +208,7 @@ def _make_handler(
             if not is_valid_key(key):
                 self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
                 return
+            manager.clear_for_rebuild(key)
             data = self._read_body()
             if data is None:
                 return

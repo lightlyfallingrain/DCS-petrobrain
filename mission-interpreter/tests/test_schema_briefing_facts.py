@@ -29,9 +29,14 @@ from miz.tree import (
     RoutePoint,
     Unit,
 )
-from schema.briefing_facts import _build_weather, build_briefing_facts
+from schema.briefing_facts import (
+    _build_weather,
+    _route_point_name,
+    build_briefing_facts,
+)
 from schema.build import find_ownship_side
 from world_enrich.enrich import enrich_mission
+from world_enrich.schema import WorldRef
 
 _EMPTY_BRIEFING = BriefingText(
     description_text=None,
@@ -58,10 +63,19 @@ class _FakeWorldModelClient:
     """Canned, obviously fake data -- resolves every position to a
     nearby, name-bearing settlement, since `bullseye_name`'s resolution
     path (no name to search on, position-only) depends on
-    `describe_position` itself returning one."""
+    `describe_position` itself returning one. `distance_m` (2026-12-08
+    brief-route-loadout feedback) is well within
+    `_WAYPOINT_LABEL_RADIUS_M` so `_route_point_name`'s own qualification
+    test passes for the nav-table tests that reuse this fake -- `_place_
+    name` (every other caller) ignores `distance_m` entirely, so this
+    addition changes nothing for them."""
 
     def get_describe_position(self, x: float, z: float) -> dict[str, Any]:
-        return {"x": x, "z": z, "nearest_settlement": {"name": f"Place({x},{z})"}}
+        return {
+            "x": x,
+            "z": z,
+            "nearest_settlement": {"name": f"Place({x},{z})", "distance_m": 50.0},
+        }
 
     def get_find_place_by_name(
         self, text: str, kinds: list[str] | None = None
@@ -517,6 +531,77 @@ def test_nav_table_legs_carry_place_names_from_already_enriched_route() -> None:
     assert leg0.from_place_name is not None
     assert leg0.from_place_name.startswith("Place(")
     assert leg0.to_place_name is not None
+
+
+def _world_ref(position: dict[str, Any]) -> WorldRef:
+    return WorldRef(position=position, name_matches=())
+
+
+def test_route_point_name_inside_settlement_qualifies() -> None:
+    """2026-12-08 brief-route-loadout feedback: "inside it" always
+    qualifies -- `inside_settlement`'s own `distance_m` is forced to 0.0
+    by `describe_position` (`world-model/src/query/describe.py`)."""
+    name = _route_point_name(
+        _world_ref({"inside_settlement": {"name": "Ozurgeti", "distance_m": 0.0}})
+    )
+    assert name == "Ozurgeti"
+
+
+def test_route_point_name_within_400m_of_settlement_qualifies() -> None:
+    """The real Convoy Hunt mission's own WP1: 107.7 m from Ozurgeti."""
+    name = _route_point_name(
+        _world_ref({"nearest_settlement": {"name": "Ozurgeti", "distance_m": 107.67}})
+    )
+    assert name == "Ozurgeti"
+
+
+def test_route_point_name_beyond_400m_does_not_qualify() -> None:
+    """The real Convoy Hunt mission's own WP2: nearest settlement is
+    unnamed anyway, but even a named one 3.3 km away must not qualify."""
+    name = _route_point_name(
+        _world_ref({"nearest_settlement": {"name": "Kobuleti", "distance_m": 3332.3}})
+    )
+    assert name is None
+
+
+def test_route_point_name_airfield_preferred_over_settlement() -> None:
+    """ "When both an airfield and a settlement qualify, use the airfield
+    name" (`docs/acceptance/2026-12-08-brief-route-loadout-feedback.md`)
+    -- the real Convoy Hunt mission's own WP0/WP5: 241.7 m from
+    Kobuleti's airfield, 2.7 km from the nearest *named* settlement
+    (which wouldn't qualify anyway, but the airfield must win even when
+    both are within range)."""
+    name = _route_point_name(
+        _world_ref(
+            {
+                "nearest_airfield": {"name": "Kobuleti", "distance_m": 241.7},
+                "nearest_settlement": {"name": "Supsa", "distance_m": 300.0},
+            }
+        )
+    )
+    assert name == "Kobuleti"
+
+
+def test_route_point_name_runway_also_qualifies_by_airfield_name() -> None:
+    """`nearest_runway`'s own name field is `airfield_name`, not `name`
+    -- a distinct shape from `nearest_airfield`/`nearest_settlement`."""
+    name = _route_point_name(
+        _world_ref(
+            {"nearest_runway": {"airfield_name": "Kobuleti", "distance_m": 41.3}}
+        )
+    )
+    assert name == "Kobuleti"
+
+
+def test_route_point_name_nan_distance_never_qualifies() -> None:
+    """ "Sane values, always" (root `CLAUDE.md`) -- a non-finite distance
+    is rejected with `math.isfinite`, not treated as "close enough"."""
+    name = _route_point_name(
+        _world_ref(
+            {"nearest_settlement": {"name": "Ozurgeti", "distance_m": float("nan")}}
+        )
+    )
+    assert name is None
 
 
 def test_own_callsign_resolves_from_the_players_own_unit() -> None:
@@ -1066,12 +1151,17 @@ def test_friendly_ground_relevant_near_route_not_relevant_far() -> None:
 
 def test_nav_leg_carries_destination_mgrs() -> None:
     """Plan Stage 6: `NavLeg.to_mgrs` is the leg's destination waypoint's
-    own MGRS, from `describe_position`."""
+    own MGRS, from `describe_position`. 2026-12-08 late follow-up:
+    `from_mgrs` is the same lookup against the leg's own *origin*
+    waypoint -- the page's per-waypoint nav rows
+    (`schema.pilot_brief_page._nav_table`) need each waypoint's own
+    position, not only where each leg ends."""
     facts = _build_facts(
         _rescue_angels_mission(), client=_FakeWorldModelClientWithMgrs()
     )
 
     assert facts.nav_table[0].to_mgrs == "MGRS(136185.90912865,64335.566100338)"
+    assert facts.nav_table[0].from_mgrs == "MGRS(103128.5859375,82819.5390625)"
 
 
 class _CountingWorldModelClient(_FakeWorldModelClientWithMgrs):

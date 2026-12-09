@@ -85,11 +85,10 @@ def test_synthesize_against_real_sample_mission_and_live_model() -> None:
     ollama_client = OllamaClient(model=_MODEL)
 
     result = synthesize_mission_understanding(
-        understanding, raw.briefing, ollama_client
+        understanding, raw.briefing, ollama_client, own_side
     )
 
-    assert result.purpose is not None
-    assert result.purpose.value.strip() != ""
-    assert result.purpose.epistemic_status in ("INFERENCE", "ASSUMPTION")
-    assert result.task is not None
-    assert result.task.value.strip() != ""
+    # MI-7 Stage 5 replaced `purpose`/`task` with `narrative`.
+    assert result.narrative is not None
+    assert result.narrative.value.mission_summary.strip() != ""
+    assert result.narrative.epistemic_status in ("INFERENCE", "ASSUMPTION")

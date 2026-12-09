@@ -38,11 +38,30 @@
   }
   .mono { font-family: var(--mono); font-size: 13.5px; }
   .line { margin: 0; }
+  /* Tables never overflow the card (2026-12-08 late follow-up: "long
+     names cause tables to overflow" -- a comms line that didn't split,
+     and the nav plan's MGRS column, both forced their table past the
+     card's right edge). `overflow-wrap: anywhere` on data cells lowers
+     their minimum width, so the auto-layout table at `width: 100%`
+     wraps long content inside the card rather than overflow it; headers
+     wrap between words only. Not `table-layout: fixed`: that takes the
+     `width: 1%` below literally and the nowrap text spills over its
+     neighbours (2026-12-09, "columns overlap in nav plan"). Numeric/code columns
+     (`.n`, and `table.narrow`'s own `.col-narrow`) stay narrow and
+     un-wrapped, same convention as the narrow-table trick already used
+     for Allied operations. One rule set for every table on the page --
+     comms, friendly ground, allied operations, nav plan, radio presets. */
   table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 13px; }
-  th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
-  th { font-family: var(--sans); font-weight: 600; font-size: 11.5px; color: var(--muted); text-transform: uppercase; }
-  td.n { text-align: right; }
+  th, td {
+    text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--rule);
+    overflow-wrap: anywhere; word-break: break-word;
+  }
+  th { font-family: var(--sans); font-weight: 600; font-size: 11.5px; color: var(--muted); text-transform: uppercase; overflow-wrap: normal; word-break: normal; }
+  th.n, td.n { text-align: right; white-space: nowrap; width: 1%; }
   td.c, th.c { text-align: center; }
+  /* Radio on one line, channel(s) on the next (2026-12-09, user: "R-862\nch 2"
+     style, so two lines); the newline comes from the server. */
+  td.rc { white-space: pre-line; }
   table.narrow th.col-narrow, table.narrow td.col-narrow { width: 1%; white-space: nowrap; }
   .note { color: var(--muted); font-size: 13px; }
   h3.subhead {
@@ -134,26 +153,54 @@ function renderThreat(threat) {
   return threat ? el("p", { class: "line", text: threat }) : emptyNote("no threat data");
 }
 
-function renderList(items, emptyText) {
+function renderNavaids(items, emptyText) {
+  // Each item is {name, frequency, mgrs}, split server-side
+  // (`schema.pilot_brief_page._navaid_item`). 2026-12-09, user: "format
+  // navaids into table | name (wrapped) | frequency | MGRS |". MGRS is
+  // empty until theatre beacons are matched by frequency (MI-B8).
   if (!items || !items.length) { return emptyNote(emptyText); }
-  var node = el("div", { class: "mono" });
-  items.forEach(function (item) { node.appendChild(el("div", { text: item })); });
-  return node;
+  var table = el("table");
+  table.appendChild(el("tr", {}, [
+    el("th", { text: "Name" }),
+    el("th", { class: "n", text: "Frequency" }),
+    el("th", { class: "n", text: "MGRS" }),
+  ]));
+  items.forEach(function (item) {
+    table.appendChild(el("tr", {}, [
+      el("td", { text: item.name || "—" }),
+      el("td", { class: "n", text: item.frequency || "—" }),
+      el("td", { class: "n", text: item.mgrs || "—" }),
+    ]));
+  });
+  return table;
 }
 
 function renderComms(items, emptyText) {
-  // Each item is {text, radio_channels}: radio_channels is always
-  // resolved by code from the mission file, never the model's own
-  // prose claim about which channel it is ("file over prose").
+  // Each item is {name, radio_channel, purpose, frequency} -- already
+  // split server-side (`schema.pilot_brief_page._split_comms_line`),
+  // never re-parsed here (2026-12-08 brief-comms feedback round 3:
+  // "put the split pieces into the page JSON as fields rather than
+  // re-parsing text in the browser"). A line that didn't cleanly split
+  // puts its whole text in `name` and leaves the other three columns
+  // empty (`_comms_item_fallback`) -- nothing is lost, it just has no
+  // structured pieces to show.
   if (!items || !items.length) { return emptyNote(emptyText); }
-  var node = el("div", { class: "mono" });
+  var table = el("table");
+  table.appendChild(el("tr", {}, [
+    el("th", { text: "Name" }),
+    el("th", { text: "Radio / channel" }),
+    el("th", { text: "What for" }),
+    el("th", { class: "n", text: "Frequency" }),
+  ]));
   items.forEach(function (item) {
-    var text = item.text;
-    var channels = item.radio_channels || [];
-    if (channels.length) { text += "  [" + channels.join(", ") + "]"; }
-    node.appendChild(el("div", { text: text }));
+    table.appendChild(el("tr", {}, [
+      el("td", { text: item.name || "—" }),
+      el("td", { class: "rc", text: item.radio_channel || "—" }),
+      el("td", { text: item.purpose || "—" }),
+      el("td", { class: "n", text: item.frequency || "—" }),
+    ]));
   });
-  return node;
+  return table;
 }
 
 function renderAlliedOperations(operations, ground) {
@@ -190,35 +237,53 @@ function renderAlliedOperations(operations, ground) {
     wrap.appendChild(el("p", { class: "note line", text: note }));
   });
   if (ground && ground.length) {
+    // Table, not a line-per-group list -- 2026-12-08 brief-comms
+    // feedback, item 3 ("good content by format in table: | <what> |
+    // where | <mgrs> |"); sort (route progression) is already done by
+    // `schema.pilot_brief_page._friendly_ground`.
     wrap.appendChild(el("h3", { class: "subhead", text: "Friendly ground:" }));
-    var groundList = el("div", { class: "mono" });
+    var groundTable = el("table");
+    groundTable.appendChild(el("tr", {}, [
+      el("th", { text: "What" }),
+      el("th", { text: "Where" }),
+      el("th", { text: "MGRS" }),
+    ]));
     ground.forEach(function (g) {
       var wp = g.nearest_waypoint_index != null ? "WP" + g.nearest_waypoint_index : "route";
-      var mgrs = g.mgrs || "position unknown";
-      groundList.appendChild(el("div", { text:
-        (g.unit_type || "unit") + " group beside " + wp + ", " + mgrs
-      }));
+      groundTable.appendChild(el("tr", {}, [
+        el("td", { text: (g.unit_type || "unit") + " group" }),
+        el("td", { text: "beside " + wp }),
+        el("td", { text: g.mgrs || "position unknown" }),
+      ]));
     });
-    wrap.appendChild(groundList);
+    wrap.appendChild(groundTable);
   }
   return wrap;
 }
 
-function renderNavTable(legs) {
-  if (!legs || !legs.length) { return emptyNote("no navigation plan"); }
+function renderNavTable(rows) {
+  // One row per waypoint, WP0 through the route's last (2026-12-08 late
+  // follow-up: "must include WP 0 ... we don't need WP<N> in the From
+  // column ... We don't need To column either, since that is the next
+  // waypoint on next line"). `rows` is already built this way server-side
+  // (`schema.pilot_brief_page._nav_table`) -- CRS/DIST are the leg
+  // arriving at this waypoint (blank on WP0, the start; user 2026-12-09),
+  // MGRS is this waypoint's own position.
+  if (!rows || !rows.length) { return emptyNote("no navigation plan"); }
   var table = el("table");
   table.appendChild(el("tr", {}, [
-    el("th", { text: "WP" }), el("th", { text: "From" }), el("th", { text: "To" }),
-    el("th", { text: "Crs °T" }), el("th", { text: "Dist km" }), el("th", { text: "MGRS" }),
+    el("th", { class: "n", text: "WP" }), el("th", { text: "Place" }),
+    el("th", { class: "n", text: "Crs °T" }), el("th", { class: "n", text: "Dist km" }),
+    el("th", { text: "MGRS" }),
   ]));
-  legs.forEach(function (leg) {
+  rows.forEach(function (row) {
     table.appendChild(el("tr", {}, [
-      el("td", { text: String(leg.to_index) }),
-      el("td", { text: leg.from_place_name || "WP" + leg.from_index }),
-      el("td", { text: leg.to_place_name || "WP" + leg.to_index }),
-      el("td", { class: "n", text: fmt(leg.true_bearing_deg) }),
-      el("td", { class: "n", text: fmt(leg.distance_m / 1000, 1) }),
-      el("td", { text: leg.to_mgrs || "—" }),
+      el("td", { class: "n", text: row.index != null ? String(row.index) : "—" }),
+      el("td", { text: row.place_name || "" }),
+      el("td", { class: "n", text: fmt(row.true_bearing_deg) }),
+      el("td", { class: "n", text: typeof row.distance_m === "number" && isFinite(row.distance_m)
+        ? fmt(row.distance_m / 1000, 1) : "—" }),
+      el("td", { text: row.mgrs || "—" }),
     ]));
   });
   return table;
@@ -346,14 +411,18 @@ function render(page) {
   left.appendChild(navCard);
 
   var navaidsCard = el("div", { class: "card" });
-  navaidsCard.appendChild(section("Navaids", renderList(page.navaids, "no navaids named in the text")));
+  navaidsCard.appendChild(section("Navaids", renderNavaids(page.navaids, "no navaids named in the text")));
   left.appendChild(navaidsCard);
 
   var bottomCard = el("div", { class: "card" });
   bottomCard.appendChild(section("Weather", renderWeather(page.weather)));
   bottomCard.appendChild(section("Take off and departure", renderDeparture(page.departure)));
-  bottomCard.appendChild(section("Radio presets", renderRadioPresets(page.radio_presets)));
   left.appendChild(bottomCard);
+
+  // Own card (2026-12-09, user: "split radio presets into it's own frame").
+  var presetsCard = el("div", { class: "card" });
+  presetsCard.appendChild(section("Radio presets", renderRadioPresets(page.radio_presets)));
+  left.appendChild(presetsCard);
 
   renderImages(page);
 

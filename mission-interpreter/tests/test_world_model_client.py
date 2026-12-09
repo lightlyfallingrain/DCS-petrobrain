@@ -31,6 +31,9 @@ _DESCRIBE_POSITION_BODY = {
     "lon": 2.0,
     "nearest_settlement": None,
 }
+#: Every `/describe_position` query the fake server answered.
+_DESCRIBE_POSITION_HITS: list[str] = []
+
 _FIND_PLACE_BY_NAME_BODY = [
     {"name": "Jablah", "kind": "settlement", "feature_id": 1, "x": 10.0, "z": 20.0}
 ]
@@ -42,6 +45,7 @@ def _make_handler() -> type[BaseHTTPRequestHandler]:
             parsed = urlparse(self.path)
             params = {k: v[0] for k, v in parse_qs(parsed.query).items()}
             if parsed.path == "/describe_position":
+                _DESCRIBE_POSITION_HITS.append(parsed.query)
                 if params.get("theatre") != _THEATRE:
                     self._respond(400, {"error": "theatre mismatch"})
                     return
@@ -151,3 +155,21 @@ def test_get_find_place_by_name_raises_on_wrong_element_shape(server_url: str) -
 
     with pytest.raises(WorldModelClientError):
         client.get_find_place_by_name("badshape")
+
+
+def test_describe_position_repeat_is_answered_from_the_run_cache(
+    server_url: str,
+) -> None:
+    """2026-12-09: an exact repeat of a position is not sent again (half of
+    one real mission's 1369 lookups were repeats). Each answer is a copy,
+    so a caller changing its dict cannot change the next caller's."""
+    client = WorldModelClient(base_url=server_url, theatre=_THEATRE)
+    _DESCRIBE_POSITION_HITS.clear()
+
+    first = client.get_describe_position(10.0, 20.0)
+    first["nearest_settlement"] = "changed by a caller"
+    second = client.get_describe_position(10.0, 20.0)
+    client.get_describe_position(11.0, 20.0)
+
+    assert len(_DESCRIBE_POSITION_HITS) == 2
+    assert second == _DESCRIBE_POSITION_BODY

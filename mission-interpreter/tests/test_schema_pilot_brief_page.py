@@ -218,12 +218,14 @@ def test_loadout_uses_short_weapon_names() -> None:
     }
 
 
-def test_loadout_totals_atgm_pylon_pairs_and_rocket_pods() -> None:
-    """2026-12-08 brief-page feedback, item 2, the real CSAR mission's
-    own loadout verbatim: `{B919B0F4...}` ("2 x 9M114 Shturm") on
-    pylons 1, 2, 5, 6 is 4 missiles total (paired per physical
-    hardpoint), not 8; `{6A4B9E69...}` ("20 x S-8KOM") on pylons 3, 4 is
-    40 rounds (one launcher per pylon). Pylon numbers are unchanged."""
+def test_loadout_totals_atgm_hardpoints_and_rocket_pods() -> None:
+    """2026-12-08 brief-route-loadout feedback, "Hardpoints, pylons,
+    stations" (the final word, no halving for any aircraft): the real
+    CSAR mission's own loadout, `{B919B0F4...}` ("2 x 9M114 Shturm") on
+    4 hardpoints (1, 2, 5, 6), is 8 missiles total; `{6A4B9E69...}`
+    ("20 x S-8KOM") on 2 pylons (3, 4) is 40 rounds. No
+    `ownship_unit_type` here, so pylon numbers print verbatim (the
+    Mi-24 renumbering case is tested in `test_miz_weapon_short_names.py`)."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -247,9 +249,37 @@ def test_loadout_totals_atgm_pylon_pairs_and_rocket_pods() -> None:
     page = build_pilot_brief_json(understanding)
 
     assert page["loadout"]["items"] == [
-        "4 x 9M114 Shturm (pylons 1, 2, 5, 6)",
+        "8 x 9M114 Shturm (pylons 1, 2, 5, 6)",
         "40 x S-8KOM (pylons 3, 4)",
     ]
+
+
+def test_loadout_prints_mi24_missile_stations_when_ownship_is_mi24() -> None:
+    """2026-12-08 brief-route-loadout feedback, "Hardpoints, pylons,
+    stations": the LAN page threads `ownship_unit_type` through to
+    `loadout_display_items` exactly like the console renderer does
+    (`test_service_briefing_text.py`'s sibling test) -- same
+    "Springfield" worked example."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "loadout": {
+                    "fuel_kg": 1300.0,
+                    "pylons": [
+                        "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}",
+                        "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}",
+                    ],
+                    "stations": [1, 6],
+                },
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["loadout"]["items"] == ["4 x 9M114 Shturm (stations 1, 2, 3, 4)"]
 
 
 def test_comms_and_navaids_come_from_narrative() -> None:
@@ -275,9 +305,16 @@ def test_comms_and_navaids_come_from_narrative() -> None:
     page = build_pilot_brief_json(understanding)
 
     assert page["comms"] == [
-        {"text": "Volga, 119.700 MHz, zone control", "radio_channels": []}
+        {
+            "name": "Volga",
+            "radio_channel": "",
+            "purpose": "zone control",
+            "frequency": "119.700 MHz",
+        }
     ]
-    assert page["navaids"] == ["Al Hanadi, 414 kHz"]
+    assert page["navaids"] == [
+        {"name": "Al Hanadi", "frequency": "414 kHz", "mgrs": None}
+    ]
 
 
 def test_comms_channel_resolved_from_ownship_radio_presets() -> None:
@@ -316,19 +353,24 @@ def test_comms_channel_resolved_from_ownship_radio_presets() -> None:
 
     assert page["comms"] == [
         {
-            "text": "Volga, 119.700 MHz, zone control, CHANNEL 9",
-            "radio_channels": ["R-863 ch0", "R-863 ch9"],
+            "name": "Volga",
+            "radio_channel": "R-863\nch 0, 9",
+            "purpose": "zone control",
+            "frequency": "119.700 MHz",
         }
     ]
 
 
-def test_comms_strips_models_own_radio_channel_wording_when_resolved() -> None:
-    """Review follow-up, 2026-12-08: the real CSAR mission's own Skala
-    line showed the radio/channel fact twice -- once in the model's own
-    "R-863 radio, ch 0" wording, once in the code-appended tag. When
-    code resolves a channel for the line's own frequency, the model's
-    wording for that same fact is stripped from `text`; the resolved
-    tag is still the one source of truth."""
+def test_comms_strips_models_own_radio_channel_wording_before_splitting() -> None:
+    """Second review follow-up, 2026-12-08: the real CSAR mission's own
+    Skala line showed the radio/channel fact twice -- once in the
+    model's own "R-863 radio, ch 0" wording, once in the code-appended
+    tag. That model wording also breaks the frequency segment's clean
+    "<number> MHz" shape, so stripping it must happen *before*
+    `_split_comms_line` is tried -- the line then rebuilds into the
+    target format just like a mission whose model never wrote that
+    wording in the first place, rather than getting stuck on the
+    fallback path with the old wording merely removed."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -357,8 +399,10 @@ def test_comms_strips_models_own_radio_channel_wording_when_resolved() -> None:
 
     assert page["comms"] == [
         {
-            "text": "FARP ACHIGVARA (callsign 'Skala') - 127.5 MHz - FARP contact.",
-            "radio_channels": ["R-863 ch0"],
+            "name": "Skala",
+            "radio_channel": "R-863\nch 0",
+            "purpose": "FARP ACHIGVARA",
+            "frequency": "127.5 MHz",
         }
     ]
 
@@ -390,11 +434,10 @@ def test_comms_keeps_models_wording_when_no_channel_resolves() -> None:
 
     assert page["comms"] == [
         {
-            "text": (
-                "FARP ACHIGVARA (callsign 'Skala') - 127.5 MHz, R-863 radio, "
-                "ch 0 - FARP contact."
-            ),
-            "radio_channels": [],
+            "name": "Skala",
+            "radio_channel": "",
+            "purpose": "FARP ACHIGVARA; R-863 radio, ch 0 - FARP contact",
+            "frequency": "127.5 MHz",
         }
     ]
 
@@ -422,11 +465,439 @@ def test_comms_channel_not_resolved_when_frequency_matches_no_preset() -> None:
     page = build_pilot_brief_json(understanding)
 
     assert page["comms"] == [
-        {"text": "Volga, 119.700 MHz, zone control", "radio_channels": []}
+        {
+            "name": "Volga",
+            "radio_channel": "",
+            "purpose": "zone control",
+            "frequency": "119.700 MHz",
+        }
     ]
 
 
-def test_nav_table_carries_mgrs_as_last_field() -> None:
+def test_comms_reads_whole_number_frequency_without_a_decimal_point() -> None:
+    """2026-12-08 brief-comms feedback, root cause: `_FREQUENCY_RE` used
+    to require a decimal point, so "124 MHz" was never read (only
+    "124.550" matched) -- the real mission's own whole-number
+    frequencies ("124 MHz", "133 MHz", "28 MHz") must resolve a channel
+    the same way a decimal one does."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {"1": {"channels": {6: 124, 19: 124}}},
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": ["Sarukh-Control - 124 MHz - VHF - control frequency."],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"] == [
+        {
+            "name": "Sarukh-Control",
+            "radio_channel": "R-863\nch 5, 18",
+            "purpose": "control frequency",
+            "frequency": "124 MHz",
+        }
+    ]
+    # Had a whole-number frequency a line only, this line would
+    # otherwise have fallen through to the Allied-operations notes
+    # (`_match_flight_line`/`_split_comms`) -- it must land in Comms.
+    assert page["allied_operations"]["notes"] == []
+
+
+def test_frequency_regex_does_not_match_a_bare_integer_with_no_mhz_following() -> None:
+    """A callsign ("38th") or waypoint token ("WP2") is a bare integer
+    with no "MHz" after it -- `_FREQUENCY_RE`'s lookahead, not a decimal
+    point, is what keeps those from ever being read as a frequency."""
+    understanding = {
+        "briefing_facts": _tagged({"side": "red", "friendly_flights": []}),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    "Syrian Army Observation Post (38th) - near WP2 - no radio text here."
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"] == []
+    assert page["allied_operations"]["notes"] == [
+        "Syrian Army Observation Post (38th) - near WP2 - no radio text here."
+    ]
+
+
+def test_comms_line_builder_rebuilds_name_radio_channel_purpose_frequency() -> None:
+    """2026-12-08 brief-comms feedback, item 2's exact target shape:
+    "<name> - <radio> <channel> - <what for> (<frequency>)", the band
+    word ("FM") dropped once the radio is shown."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {"2": {"channels": {4: 28}}},
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    (
+                        "Special Forces Group Commander, Tiger Forces (Almakfir) - "
+                        "28 MHz - FM - for convoy support."
+                    )
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"] == [
+        {
+            "name": "Special Forces Group Commander, Tiger Forces (Almakfir)",
+            "radio_channel": "R-828\nch 3",
+            "purpose": "convoy support",
+            "frequency": "28 MHz",
+        }
+    ]
+
+
+def test_comms_line_builder_lists_several_channels_for_one_frequency() -> None:
+    """The real mission's own 124 MHz sits on two file channels (6 and
+    19, cockpit ch5/ch18) -- both are shown, comma-separated, after the
+    one radio name rather than picking one."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {"1": {"channels": {6: 124, 19: 124}}},
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": ["Sarukh-Control - 124 MHz - VHF - control frequency."],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"][0]["radio_channel"] == "R-863\nch 5, 18"
+
+
+def test_comms_line_builder_drops_radio_segment_with_no_preset_match() -> None:
+    """2026-12-08 brief-comms feedback: "no preset for the frequency:
+    <name> - <what for> (<frequency>)" -- the radio segment is left out
+    entirely rather than printed empty when nothing resolves."""
+    understanding = {
+        "briefing_facts": _tagged({"side": "red", "ownship_unit_type": "Mi-24P"}),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    (
+                        "Abu ad-Duhur Ground (Sarukh) - 124.550 MHz - VHF - "
+                        "for ground coordination."
+                    )
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"] == [
+        {
+            "name": "Abu ad-Duhur Ground (Sarukh)",
+            "radio_channel": "",
+            "purpose": "ground coordination",
+            "frequency": "124.550 MHz",
+        }
+    ]
+
+
+def test_comms_line_builder_falls_back_when_not_cleanly_splittable() -> None:
+    """A line whose frequency segment carries more than just "<number>
+    MHz" (here, a second frequency mentioned in the same segment) still
+    cannot be cleanly split into name/frequency/purpose even after
+    `_comms_item`'s own pre-split strip, which only ever removes the
+    model's own "<radio> radio, ch <n>" wording -- shown as before
+    rather than losing text or mis-parsing it."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {"1": {"channels": {1: 127.5}}},
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": ["Ops Desk - 127.5 MHz and 128.0 MHz as backup - standby."],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"] == [
+        {
+            "name": (
+                "Ops Desk - 127.5 MHz and 128.0 MHz as backup - standby. [R-863 ch0]"
+            ),
+            "radio_channel": "",
+            "purpose": "",
+            "frequency": "",
+        }
+    ]
+
+
+def test_comms_splits_a_line_with_an_extra_segment_before_the_frequency() -> None:
+    """2026-12-08 late follow-up, the "Springfield" mission's own real
+    line: an extra "call sign Almakfir" segment between the name and the
+    frequency used to break the split entirely (positional code assumed
+    the frequency was always the *second* segment), and the model's own
+    "(R-863 Channel 6)" wording was never stripped at all. Segments are
+    now classified by content, not position, and the extra segment is
+    folded into the name in parentheses -- exact worked example from the
+    task."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {"1": {"channels": {7: 124.5}}},
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    (
+                        "Rayak-Control - call sign Almakfir - 124.500 MHz - "
+                        "for Rayak control contact (R-863 Channel 6)."
+                    )
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"] == [
+        {
+            "name": "Almakfir",
+            "radio_channel": "R-863\nch 6",
+            "purpose": "Rayak-Control",
+            "frequency": "124.500 MHz",
+        }
+    ]
+
+
+def test_comms_sole_candidate_call_sign_folds_into_name_not_purpose() -> None:
+    """review-round4.md's required fix, the real CSAR reading's own
+    line: with only **one** candidate segment between name and
+    frequency, the old "sole candidate is the purpose, used verbatim"
+    rule took a "call sign <X>" segment as the purpose -- the "What
+    for" column showed a callsign. A callsign-shaped segment is never a
+    purpose, however many candidates there are; folded into the name
+    instead, leaving purpose empty (acceptable when the only candidate
+    was a callsign)."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {"1": {"channels": {10: 119.7}}},
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    (
+                        "Middle Zone Controller (up to 75 km from airbase) - "
+                        "call sign Volga - 119.700 MHz R-863 CHANNEL 9"
+                    )
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"] == [
+        {
+            "name": "Volga",
+            "radio_channel": "R-863\nch 9",
+            "purpose": "Middle Zone Controller (up to 75 km from airbase)",
+            "frequency": "119.700 MHz",
+        }
+    ]
+
+
+def test_comms_fallback_strips_model_channel_wording_leaving_one_channel() -> None:
+    """2026-12-08 late follow-up: "the fallback also states the radio
+    channel twice (the model's wording plus the code's bracket)" -- the
+    model's own "(R-863 Channel N)" wording (same as the splittable
+    Rayak line above, but here inside a segment that also carries a
+    second frequency, so the line still can't be cleanly split) must be
+    stripped before the code's own "[R-863 ch0]" tag is appended, so the
+    channel shows up exactly once."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {"1": {"channels": {1: 127.5}}},
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    (
+                        "Ops Desk - 127.5 MHz and 128.0 MHz as backup "
+                        "(R-863 Channel 0) - standby."
+                    )
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    name = page["comms"][0]["name"]
+    assert name.count("R-863") == 1
+    assert name.count("ch0") == 1
+    assert name == (
+        "Ops Desk - 127.5 MHz and 128.0 MHz as backup  - standby. [R-863 ch0]"
+    )
+
+
+def test_comms_data_shape_matches_the_table_columns() -> None:
+    """2026-12-08 brief-comms feedback round 3 ("format comms list into
+    table as well"): each `comms` item is exactly the four fields
+    `static/index.html`'s Comms table reads -- `name`, `radio_channel`,
+    `purpose`, `frequency` -- built server-side, never re-parsed from a
+    single `text` string in the browser. Matches the task's own worked
+    example: `| Sarukh-Control | R-863 ch5, ch18 | control frequency |
+    124 MHz |`."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {"1": {"channels": {6: 124, 19: 124}}},
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": ["Sarukh-Control - 124 MHz - VHF - control frequency."],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"] == [
+        {
+            "name": "Sarukh-Control",
+            "radio_channel": "R-863\nch 5, 18",
+            "purpose": "control frequency",
+            "frequency": "124 MHz",
+        }
+    ]
+
+
+def test_friendly_ground_data_shape_matches_the_table_columns() -> None:
+    """2026-12-08 brief-comms feedback, item 3: the page now renders
+    friendly ground as a `| what | where | MGRS |` table
+    (`static/index.html`'s `renderAlliedOperations`) built from exactly
+    these three fields -- `unit_type` ("what"), `nearest_waypoint_index`
+    ("where"), `mgrs` ("MGRS")."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "friendly_ground": [
+                    {
+                        "name": "B1",
+                        "unit_type": "Kub 1S91 str",
+                        "nearest_waypoint_index": 0,
+                        "mgrs": "37S CV 30023 56716",
+                        "relevant": True,
+                    }
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["friendly_ground"] == [
+        {
+            "unit_type": "Kub 1S91 str",
+            "nearest_waypoint_index": 0,
+            "mgrs": "37S CV 30023 56716",
+        }
+    ]
+
+
+def test_nav_table_is_one_row_per_waypoint_wp0_through_the_last() -> None:
+    """2026-12-08 late follow-up: "must include WP 0 ... since there's
+    column WP, we don't need WP<N> in the From column. We don't need To
+    column either, since that is the next waypoint on next line" -- one
+    row per waypoint (WP0 through the route's own last waypoint, from
+    two legs), not one row per leg. CRS/DIST on a row are the leg
+    arriving *at* that waypoint (2026-12-09, user: "each line has course
+    and distance to *that* waypoint ... WP0 will always have empty course
+    and distance"). MGRS is each waypoint's own position."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -439,8 +910,19 @@ def test_nav_table_carries_mgrs_as_last_field() -> None:
                         "to_place_name": None,
                         "true_bearing_deg": 15.0,
                         "distance_m": 28000.0,
+                        "from_mgrs": "37S BV 200 400",
                         "to_mgrs": "37S BV 305 498",
-                    }
+                    },
+                    {
+                        "from_index": 1,
+                        "to_index": 2,
+                        "from_place_name": None,
+                        "to_place_name": "Tiyas",
+                        "true_bearing_deg": 90.0,
+                        "distance_m": 12000.0,
+                        "from_mgrs": "37S BV 305 498",
+                        "to_mgrs": "37S BV 420 498",
+                    },
                 ],
             }
         ),
@@ -450,15 +932,33 @@ def test_nav_table_carries_mgrs_as_last_field() -> None:
 
     assert page["nav_table"] == [
         {
-            "from_index": 0,
-            "to_index": 1,
-            "from_place_name": "Khmeimim",
-            "to_place_name": None,
+            "index": 0,
+            "place_name": "Khmeimim",
+            "true_bearing_deg": None,
+            "distance_m": None,
+            "mgrs": "37S BV 200 400",
+        },
+        {
+            "index": 1,
+            "place_name": None,
             "true_bearing_deg": 15.0,
             "distance_m": 28000.0,
-            "to_mgrs": "37S BV 305 498",
-        }
+            "mgrs": "37S BV 305 498",
+        },
+        {
+            "index": 2,
+            "place_name": "Tiyas",
+            "true_bearing_deg": 90.0,
+            "distance_m": 12000.0,
+            "mgrs": "37S BV 420 498",
+        },
     ]
+    # No "WP<N>" text anywhere in a place name -- `static/index.html`
+    # builds that label itself from `index`, never from this field
+    # (`schema.briefing_facts.NavLeg`'s own docstring).
+    for row in page["nav_table"]:
+        if row["place_name"] is not None:
+            assert "WP" not in row["place_name"]
 
 
 def test_missing_briefing_facts_degrades_to_empty_sections_not_an_exception() -> None:
@@ -711,3 +1211,351 @@ def test_own_flight_comms_line_attaches_extra_role_to_flight_line() -> None:
     page = build_pilot_brief_json(understanding)
 
     assert page["flight"]["note"] == "own flight, second in strike sequence"
+
+
+def test_comms_purpose_after_colon_splits_and_drops_model_radio_remark() -> None:
+    """2026-12-09, user: "comms extraction bugged" on the Mi-24P Outpost
+    campaign's Khmeimim reading -- every line put the purpose after a
+    colon in the frequency segment, so none split. The model's own
+    "(R-863 channel not named here)" and the leading band word go once
+    code shows the channel. Lines are the real reading's own text."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {"1": {"channels": {11: 118.5, 10: 119.7}}},
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    (
+                        "VHF ATC Khmeimim Air Base - call sign Baikal - 118.500 MHz "
+                        "(R-863 channel not named here): air traffic control for "
+                        "the airbase."
+                    ),
+                    (
+                        "VHF Middle Zone Controller (up to 75 km from airbase) - "
+                        "call sign Volga - 119.700 MHz: middle-zone air traffic "
+                        "control."
+                    ),
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"] == [
+        {
+            "name": "Baikal",
+            "radio_channel": "R-863\nch 10",
+            "purpose": "ATC Khmeimim Air Base; air traffic control for the airbase",
+            "frequency": "118.500 MHz",
+        },
+        {
+            "name": "Volga",
+            "radio_channel": "R-863\nch 9",
+            "purpose": "Middle Zone Controller (up to 75 km from airbase); middle-zone air traffic control",
+            "frequency": "119.700 MHz",
+        },
+    ]
+
+
+def test_comms_band_word_kept_when_no_radio_resolves() -> None:
+    """No channel resolved -> the model's band word is the only radio
+    hint there is, so it stays in the name."""
+    understanding = {
+        "briefing_facts": _tagged({"side": "red"}),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": ["VHF Wingman - 115.700 MHz: wingman coordination."],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"] == [
+        {
+            "name": "VHF Wingman",
+            "radio_channel": "",
+            "purpose": "wingman coordination",
+            "frequency": "115.700 MHz",
+        }
+    ]
+
+
+def test_navaids_split_into_name_frequency_rows() -> None:
+    """2026-12-09, user: "format navaids into table | name (wrapped) |
+    frequency | MGRS |". Real lines from the Outpost reading; MGRS stays
+    empty until MI-B8. A line with no single frequency keeps its text."""
+    understanding = {
+        "briefing_facts": _tagged({"side": "red"}),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [],
+                "ndbs": [
+                    "NDB Al Hanadi - 414 kHz",
+                    "Middle marker of Khmeimim Air Base - 805 kHz",
+                    "NDB FAC Zveroboy in the Tishrin Lake area - 737 kHz",
+                    "NDB pair 414 kHz and 703 kHz",
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["navaids"] == [
+        {"name": "NDB Al Hanadi", "frequency": "414 kHz", "mgrs": None},
+        {
+            "name": "Middle marker of Khmeimim Air Base",
+            "frequency": "805 kHz",
+            "mgrs": None,
+        },
+        {
+            "name": "NDB FAC Zveroboy in the Tishrin Lake area",
+            "frequency": "737 kHz",
+            "mgrs": None,
+        },
+        {"name": "NDB pair 414 kHz and 703 kHz", "frequency": "", "mgrs": None},
+    ]
+
+
+def test_em_dash_separators_split_too() -> None:
+    """Review round 5: a later model generation writes " — " -- the
+    navaid name must not keep a dangling dash, and comms split the same."""
+    understanding = {
+        "briefing_facts": _tagged({"side": "red"}),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": ["Wingman — 115.700 MHz"],
+                "ndbs": ["NDB Al Hanadi — 414 kHz"],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["navaids"] == [
+        {"name": "NDB Al Hanadi", "frequency": "414 kHz", "mgrs": None}
+    ]
+    assert page["comms"] == [
+        {
+            "name": "Wingman",
+            "radio_channel": "",
+            "purpose": "",
+            "frequency": "115.700 MHz",
+        }
+    ]
+
+
+def test_comms_comma_and_em_dash_style_splits_on_the_frequency() -> None:
+    """2026-12-09, user: "radio channel change did not work" -- a fresh
+    model run of the Outpost mission wrote commas and an em dash. The
+    split is anchored on the line's one "<n> MHz", so punctuation does
+    not matter. Lines from the user's screenshot."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {"1": {"channels": {11: 118.5, 10: 119.7}}},
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    (
+                        "ATC Khmeimim Air Base, call sign Baikal, 118.500 MHz — "
+                        "for airbase ATC contact/control."
+                    ),
+                    (
+                        "VHF Middle Zone Controller (up to 75 km from airbase), "
+                        "call sign Volga, 119.700 MHz — middle-zone control."
+                    ),
+                    (
+                        "Shahab (Combat Control Officer, Army Headquarters), "
+                        "VHF 132.430 MHz, to follow commands."
+                    ),
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"] == [
+        {
+            "name": "Baikal",
+            "radio_channel": "R-863\nch 10",
+            "purpose": "ATC Khmeimim Air Base; airbase ATC contact/control",
+            "frequency": "118.500 MHz",
+        },
+        {
+            "name": "Volga",
+            "radio_channel": "R-863\nch 9",
+            "purpose": "Middle Zone Controller (up to 75 km from airbase)",
+            "frequency": "119.700 MHz",
+        },
+        {
+            "name": "Shahab (Combat Control Officer, Army Headquarters)",
+            "radio_channel": "",
+            "purpose": "to follow commands",
+            "frequency": "132.430 MHz",
+        },
+    ]
+
+
+def test_epistemic_tag_stripped_and_khz_comms_lines_become_navaids() -> None:
+    """2026-12-09, user, mission key 8180dad1d565: "These are in allied
+    operation section, though they belong to navaids" and "both navaids
+    and comms names start with INFERENCE". Lines from that reading."""
+    understanding = {
+        "briefing_facts": _tagged({"side": "red"}),
+        "narrative": _tagged(
+            {
+                "mission_summary": "INFERENCE: Cover the SOF landing.",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    "INFERENCE: Outer marker Aleppo - 365 kHz",
+                    "INFERENCE: NDB Al Safirah Military Base SAA - 723 kHz",
+                    "INFERENCE: VHF RP Kuweires Air Base (call sign Altair) - 118.500 MHz",
+                ],
+                "ndbs": ["INFERENCE: NDB Al Safirah Military Base SAA - 723 kHz"],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["mission_summary"] == "Cover the SOF landing."
+    assert page["allied_operations"]["notes"] == []
+    assert [(row["name"], row["purpose"]) for row in page["comms"]] == [
+        ("Altair", "RP Kuweires Air Base")
+    ]
+    assert page["navaids"] == [
+        {
+            "name": "NDB Al Safirah Military Base SAA",
+            "frequency": "723 kHz",
+            "mgrs": None,
+        },
+        {"name": "Outer marker Aleppo", "frequency": "365 kHz", "mgrs": None},
+    ]
+
+
+def test_call_sign_is_the_name_and_meta_notes_dropped() -> None:
+    """2026-12-09, user: name "Volga", what for "middle-zone controller up
+    to 75 km from the airbase"; name "Rubin", what for "ATC Kuznetsov
+    aircraft carrier". Lines from that reading, including the model's own
+    "(name only; channel omitted)" notes and "purpose:" label."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {"1": {"channels": {10: 119.7, 9: 115.7}}},
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    (
+                        "VHF MIDDLE ZONE CONTROLLER (up to 75 km from the airbase) - "
+                        "call sign Volga - 119.700 MHz (name only; channel omitted) "
+                        "- purpose: middle-zone controller up to 75 km from the airbase"
+                    ),
+                    (
+                        "VHF ATC Kuznetsov aircraft carrier - call sign Rubin - "
+                        "115.700 MHz (name only; channel omitted) - purpose: ATC for "
+                        "the Kuznetsov aircraft carrier"
+                    ),
+                ],
+                "ndbs": [
+                    (
+                        "NDB Al Hanadi - 414 kHz (name only; frequency value given, "
+                        "radio name/channel omitted)"
+                    )
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert [(row["name"], row["purpose"]) for row in page["comms"]] == [
+        ("Volga", "middle-zone controller up to 75 km from the airbase"),
+        ("Rubin", "ATC Kuznetsov aircraft carrier"),
+    ]
+    assert page["navaids"] == [
+        {"name": "NDB Al Hanadi", "frequency": "414 kHz", "mgrs": None}
+    ]
+
+
+def test_template_brackets_and_placeholders_removed() -> None:
+    """2026-12-09, user: "`<middle zone controller>; follow commands` ->
+    the '<' and '>' should not be there" and navaid name "`<name>` -> no
+    '<' and '>'". Lines from that reading; a placeholder-only name stays
+    empty rather than showing "name". A call sign written twice shows
+    once."""
+    understanding = {
+        "briefing_facts": _tagged({"side": "red"}),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    (
+                        "<middle zone controller> - call sign Sambo-1 - "
+                        "119.700 MHz - follow commands"
+                    ),
+                    (
+                        "Middle zone controller (call sign Sambo-1) - call sign "
+                        "Sambo-1 - 119.700 MHz - follow commands"
+                    ),
+                ],
+                "ndbs": ["<name> - 723 kHz", "Palmyra (captured by ISIS) - 363 kHz"],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert [(row["name"], row["purpose"]) for row in page["comms"]] == [
+        ("Sambo-1", "middle zone controller; follow commands"),
+        ("Sambo-1", "Middle zone controller; follow commands"),
+    ]
+    assert page["navaids"] == [
+        {"name": "", "frequency": "723 kHz", "mgrs": None},
+        {"name": "Palmyra (captured by ISIS)", "frequency": "363 kHz", "mgrs": None},
+    ]

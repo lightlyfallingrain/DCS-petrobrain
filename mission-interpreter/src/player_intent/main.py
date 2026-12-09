@@ -124,12 +124,18 @@ def interpret(
     ollama_url: str = DEFAULT_OLLAMA_URL,
     stop_event: threading.Event | None = None,
     on_question_count: Callable[[int], None] | None = None,
+    ask_questions: bool = True,
 ) -> MissionUnderstanding:
     """MI-1 through MI-5 over one `.miz`, end to end -- parse, filter
     author-only knowledge, enrich against world-model, build the
     mechanical `MissionUnderstanding`, synthesize the briefing narrative,
     then run `console` over whatever questions remain (including the
     legend question, Stage 6), and join the territory legend answers in.
+    **`ask_questions=False`** (the `--no-questions` flag on this CLI and on
+    the MI service, MI-B7 -- nothing consumes the answers yet): the console
+    is never run, no answer is
+    recorded, territory keeps `legend=None`, and `on_question_count(0)`
+    is still called once.
     `stop_event`/`on_question_count` (the MI service's own seams, Stage 2)
     are forwarded to `console.run` unchanged; the CLI's own call passes
     neither, so only true EOF can end its console session early
@@ -190,13 +196,18 @@ def interpret(
     )
     territory_pending = extract_territory(raw, own_side)
 
-    with _stage("questions"):
-        understanding = console.run(
-            understanding,
-            stop_event,
-            on_question_count,
-            legend_candidates=legend_candidates,
-        )
+    if ask_questions:
+        with _stage("questions"):
+            understanding = console.run(
+                understanding,
+                stop_event,
+                on_question_count,
+                legend_candidates=legend_candidates,
+            )
+    elif on_question_count is not None:
+        # Same contract `console.run` keeps: always called, `0` when there
+        # is nothing to ask -- the service then reports "questions: none".
+        on_question_count(0)
 
     legend_answers = {
         answer.question_id[len(LEGEND_QUESTION_ID_PREFIX) :]: answer.parsed
@@ -273,6 +284,7 @@ def main(argv: list[str] | None = None) -> None:
         ollama_model=args.ollama_model,
         ollama_url=args.ollama_url,
         console=console,
+        ask_questions=not args.no_questions,
     )
 
     json.dump(dataclasses.asdict(understanding), sys.stdout, indent=2)
@@ -318,6 +330,12 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         default=None,
         help="If given, also compile the runtime-facing "
         "RuntimeMissionUnderstanding and write it as JSON to this path.",
+    )
+    parser.add_argument(
+        "--no-questions",
+        action="store_true",
+        help="Do not ask the player questions (MI-B7: nothing consumes the "
+        "answers yet).",
     )
     return parser.parse_args(argv)
 

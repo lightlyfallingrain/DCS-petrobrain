@@ -90,6 +90,19 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--no-questions",
+        action="store_true",
+        help="do not ask the player questions (MI-B7: nothing consumes "
+        "the answers yet)",
+    )
+    parser.add_argument(
+        "--rebuild",
+        action="store_true",
+        help="rebuild each mission's understanding from scratch: the first "
+        "time a mission starts in this session, its stored reading is "
+        "deleted first",
+    )
+    parser.add_argument(
         "--debug",
         action="store_true",
         help="log every request at DEBUG level",
@@ -108,6 +121,8 @@ def main() -> None:
         world_model_url=args.world_model_url,
         ollama_model=args.ollama_model,
         ollama_url=args.ollama_url,
+        ask_questions=not args.no_questions,
+        rebuild=args.rebuild,
     )
     server = MissionInterpreterServer(
         store,
