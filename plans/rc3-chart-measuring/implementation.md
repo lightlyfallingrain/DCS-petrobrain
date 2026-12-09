@@ -1215,3 +1215,4 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
 - **T18**: `toolbox.js` `drawTrashBin(canvas)`; `#clear-tools-btn` is now a `canvas.trash-pick` after the rose picture, same click handler, redrawn with the other pictures. Headless screenshot checked.
 - **U37**: `DEFAULT_RULER_SPEC` 30 km / 3 km; shipped config the same; `drawPreview` draws with a fixed `PREVIEW_RULER_SPEC` (the old 10 km look) by swapping the controller `spec` around the draw. Tests updated.
 - **T19**: `WIDTH_PER_HEIGHT` 0.7 / 3; tests updated. Headless screenshot: everything fits at 1000 px tall.
+- **T20**: `#toolbox` border 12px #a5764b, dark outline moved to a box-shadow ring. CSS only.

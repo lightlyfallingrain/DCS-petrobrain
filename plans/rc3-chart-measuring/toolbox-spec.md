@@ -152,3 +152,11 @@ built yet; this stage is the box.
 > *"toolbox width *= .7"*
 
 - **T19 — The box is 0.7 x its earlier width: height x 0.7 / 3.** Supersedes T2's width.
+
+## A frame to hold it by — user, 2026-12-09
+
+> *"add wide margin to toolbox, lighter brown. dragging on it drags the tool box"*
+
+- **T20 — A 12 px lighter-brown frame around the box, inside its dark outline.** Pressing on the
+  frame drags the box (it is the box's own border, so T1's drag takes it). The contents are
+  inset by the frame.

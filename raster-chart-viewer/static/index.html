@@ -80,9 +80,11 @@
     position: fixed;
     box-sizing: border-box;
     background: #7a4e2a;
-    border: 2px solid #4e2f17;
-    border-radius: 14px;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+    /* T20 (user, 2026-12-09: "add wide margin to toolbox, lighter brown. dragging on it drags
+       the tool box"): a 12 px lighter frame; a press on it drags the box like any bare spot. */
+    border: 12px solid #a5764b;
+    border-radius: 16px;
+    box-shadow: 0 0 0 2px #4e2f17, 0 4px 14px rgba(0, 0, 0, 0.45);
     cursor: grab;
     touch-action: none;
     z-index: 10;
