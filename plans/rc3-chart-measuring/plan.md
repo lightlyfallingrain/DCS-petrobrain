@@ -117,11 +117,6 @@ clamping, persistence, the "one of each" rule — is re-derived below.
   field, so the keys -- and Space-to-pan and Cmd/Ctrl-Z -- were ignored for the session. Fixed
   both ways: the guard now means text entry only (INPUT/TEXTAREA/contentEditable), and the
   terrain picker blurs itself after a change.
-  Second live test: *"still nothing on key press"*. Console probe (Chrome): a capture-phase
-  `keydown` listener on window never fired, and after a click on the chart `document.hasFocus()`
-  was false -- the page never had keyboard focus. OpenSeadragon cancels the press's default
-  action, which is what normally focuses the page. Fix: a capture `pointerdown` on `#viewer`
-  (now `tabindex="-1"`, no focus outline) calls `window.focus()` and focuses the viewer element.
 - **U22 — Multiple instances, added and removed by hand.** Each press of the "Ruler" toolbar
   button adds a *new* instance, horizontal, centred on the current view — it is no longer a
   single out/away toggle. Dragging an instance onto its toolbar button removes that instance. A
