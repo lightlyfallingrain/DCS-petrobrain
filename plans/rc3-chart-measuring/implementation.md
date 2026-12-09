@@ -678,3 +678,77 @@ watch for): a touchpad configured to report `DOM_DELTA_LINE` (uncommon, mostly L
 mouse wheel; a genuine mouse wheel whose driver emits fractional or non-120-multiple
 `wheelDeltaY` steps (unusual, but exists on some gaming mice with "smooth scroll") reads as
 touchpad and pans instead of zooming.
+
+### Fifth pass: end circles rescaled, default ruler, tools config file, numbers at major ticks (2026-12-08/09 feedback) — written by the Reviewer from the commits, `implementation.md` not updated when these landed
+
+**Note on provenance:** the four commits below (`7a096c8a`, `cafea656`, `3d4b09d2` + `d189b675`,
+`452917fe`) were authored directly (Simon Götz, Claude Opus 5.5 co-author) and never touched this
+file — unlike the "Fourth pass" above (`c9d5a001`, same author, same day) which did. This section
+is backfilled at `review-4.md`'s request, from the commits and `docs/acceptance/2026-12-08-rc3-
+tools-on-map-feedback.md`, not from a contemporaneous implementer note. Chronologically these four
+interleave with the Fourth pass (wheel-pan): C6's removal (23:58) came first, then this pass's
+U26 (00:14), then wheel-pan's own implementation (00:21), then this pass's U27 (00:28-00:29), then
+this pass's number labels, hours later (11:25) — see `git log --format='%H %ad %s' f15592fa..452917fe`
+for the exact order.
+
+**C6 removed (`7a096c8a`):** live feedback, *"The yellow 'drag here' cirles stay fixed size on
+screen -> must scale with zoom, they are part of the ruler."* The end-handle radii's screen-px
+floor (`HANDLE_HIT_RADIUS_FLOOR_PX`/`HANDLE_DRAW_RADIUS_FLOOR_PX`, and the `effectiveRadiusChartPx`
+helper that mixed it with the chart-px nominal size) is deleted outright — `hitTestRuler`'s
+`handleRadius` parameter and the draw-time radius are now bare chart-px constants
+(`HANDLE_HIT_RADIUS_CHART_PX`/`HANDLE_DRAW_RADIUS_CHART_PX`), so a handle scales with the chart
+exactly as the body already does, with no floor at any zoom. Files: `static/ruler.js` only (no
+test changes this commit — the removed floor had no dedicated test to update).
+
+**U26, default ruler 10 km / 500 m minor / 1 km major (`cafea656`):** live feedback, *"let's set a
+default ruler for now: length 10 km, minor tick every 500m, major tick every 1 km"*, replacing
+U21's 200 km/20 km first cut. `RULER_LENGTH_KM`/`RULER_TICK_STEP_KM` become 10/0.5;
+`RULER_WIDTH_CHART_PX` drops from 150 to 48 chart px (kept proportionate to the new, much shorter
+length) and the handle radii are re-derived as fractions of it. `buildTickList` gains a third
+parameter (at this commit, `majorEvery`, an every-Nth-minor-tick count) so a tick can carry
+`major: true` for the new thicker major mark. Files: `static/ruler.js`,
+`tests/js/ruler.test.mjs` (the fixed-ruler test rewritten for the new constants and the
+`major` flag).
+
+**U27, tools config file (`3d4b09d2`, plan note `d189b675`):** live feedback, *"we need a config
+file for the tools / rulers: lenght, major tick interval, minor tick interval / just pick the
+first configured ruler until support for many exist / no others yet."* New
+`static/tools-config.json` (`{"rulers": [{"name", "length_km", "major_tick_km",
+"minor_tick_km"}]}`), fetched once at page load (`index.html`, no cache) and applied via a new
+`rulerController.setConfig(config)`. `ruler.js` gains `rulerSpecFromConfig(config)`: validates the
+first entry's three fields are finite numbers with `minorTickKm <= majorTickKm <= lengthKm <=
+RULER_MAX_LENGTH_KM (2000)`, `minorTickKm >= RULER_MIN_TICK_KM (0.05)`, and no more than
+`RULER_MAX_TICKS (4000)` minor ticks; an invalid or missing file falls back to
+`DEFAULT_RULER_SPEC` (U26's 10/1/0.5) with a console-logged reason. `buildTickList`'s third
+parameter is reworked from U26's index-counted `majorEvery` to an absolute `majorStepChartPx` (a
+tick is major when its offset is within 0.1% of a minor step of a multiple of the major step),
+since a configured major/minor pair need not divide evenly. A ruler already on the chart (session
+storage) keeps its own stored length and re-renders with whatever ticks the newly-loaded config
+specifies; a freshly-added instance takes the configured length. `chart-tools.js` gains one new
+exported method, `redraw()`, so the config's arrival (a change the viewport itself never signals)
+can still force a repaint. Files: `static/ruler.js`, `static/chart-tools.js`,
+`static/index.html`, `static/tools-config.json` (new), `raster-chart-viewer/CLAUDE.md`,
+`tests/js/ruler.test.mjs` (new tests for `rulerSpecFromConfig`, including one that parses the
+actual shipped `tools-config.json`).
+
+**Numbers at major ticks (`452917fe`):** live feedback, *"draw numbers at major ticks."* New pure
+function `tickLabelKm(offsetChartPx)`: km from the ruler's 0 end, rounded to the metre so float
+chart-px steps (e.g. 15.625) print cleanly, trailing zeros dropped via `String(Number)`. Drawn only
+at `major: true` ticks, in a chart-px font size (`LABEL_HEIGHT_CHART_PX`, a fraction of the ruler's
+width) that scales with the ruler like every other mark on it; skipped below
+`LABEL_MIN_SCREEN_PX` (6 px) on screen so it never degrades into unreadable dense scribble at a
+heavy zoom-out — the ticks themselves still draw at that point. The two end-handle circles are now
+drawn before the ticks/labels (previously after), purely so the "0"/far-end numbers that sit near
+them stay legible on top. Files: `static/ruler.js`, `tests/js/ruler.test.mjs` (new
+`tickLabelKm` tests).
+
+**Checks** (reconstructed by the Reviewer against `452917fe`, the state after all four commits):
+- `node --test tests/js/*.test.mjs`: 90/90 pass.
+- `ruff format --check src tests`, `ruff check src tests`, `mypy src` (strict), `pytest tests -q`:
+  all pass, 55 passed — no Python file touched across these four commits.
+- No new dependency, no server-side code change (`tools-config.json` is served by the existing
+  static-file path; `.json` was already a recognised content type).
+
+**Not done in this pass, flagged by `review-4.md`:** `raster-chart-viewer/CLAUDE.md`'s own
+Structure/Testing sections, updated for U27 in `3d4b09d2`, still never gained an entry for
+`static/wheel-pan.js` (added the same day, `c9d5a001`) — see `review-4.md`'s required fixes.

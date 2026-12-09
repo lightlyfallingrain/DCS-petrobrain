@@ -11,3 +11,7 @@
   how they look (engraved scales, material, shadow) and how they handle (rotation handles, snapping,
   how a ruler sits on a point). The marker strokes of RC-2 may get a grease-pencil look here too.
   Silent Hunter III is a reference for the *feel* only. Its art is not copied.
+
+  **Already shipped, direct user instruction, 2026-12-09 (`452917fe`):** km numbers at the
+  ruler's major ticks. This entry's remaining scope is the rest of the look-and-feel pass
+  (material, shadow, engraved texture) — don't re-plan the numbers themselves.

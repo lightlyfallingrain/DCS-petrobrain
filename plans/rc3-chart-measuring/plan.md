@@ -478,13 +478,12 @@ Acceptance (user, desktop and tablet; `#needs-flight` once merged):
   be read fresh, not cached from a previous frame. Likely fine (this is exactly what
   `drawing.js`'s own `onPress`/`onDrag` already do, unchanged), but worth a deliberate try during
   acceptance: grab a ruler the instant after a double-tap zoom animation starts.
-- **Hit-testing in chart coordinates under zoom, specifically the handle-radius floor (C6).**
-  Mixing units — body geometry natively in chart px (scales with zoom, correct), handle radius
-  with a screen-px floor (deliberately zoom-*independent* below a point) — is exactly the kind of
-  two-unit-system bug that is easy to get subtly wrong (e.g. forgetting to recompute
-  `screenPxPerChartPx` fresh for each hit-test call, or applying the floor to the wrong one of
-  hit-radius/draw-radius). Flag for the reviewer to re-derive by hand at two zoom extremes, the
-  way `review.md` already did for the scale arithmetic in the first pass.
+- ~~Hit-testing in chart coordinates under zoom, specifically the handle-radius floor (C6).~~
+  **Moot, 2026-12-08** (`7a096c8a`): C6's screen-px floor was removed per live feedback ("the
+  yellow 'drag here' circles... must scale with zoom, they are part of the ruler") — the
+  two-unit-system risk this bullet warned about no longer exists, since the handle radius is now a
+  bare chart-px constant like the rest of the ruler's geometry. See the "Chosen first cuts"
+  section's own strikethrough on C6 above.
 - **Rotation across the chart↔screen map.** `rotateAboutHandle`'s reuse (now computing a
   chart-space angle from a chart-space pointer point) is only valid because OpenSeadragon never
   rotates or flips the viewport (U12, already verified with no `setRotation` call in the current
@@ -519,8 +518,10 @@ what RC-B3's look-and-feel pass starts from, but does not block it.
 - Any numeric readout (U5) — unaffected by this amendment.
 - North and bearings in this stage.
 - 64m ([[RC-B2]]).
-- Look and feel, including whether the ruler's ticks get labels back ([[RC-B3]]; flagged by the
-  user as needing visual testing first).
+- ~~Look and feel, including whether the ruler's ticks get labels back~~ **Built 2026-12-09**
+  (`452917fe`): km numbers now draw at every major tick, direct user instruction ("draw numbers at
+  major ticks"), ahead of the rest of [[RC-B3]]'s look-and-feel pass (material, shadow, engraved
+  texture), which is still out of scope here.
 - Other ruler lengths (the user's own "we'll need different length rulers... Start with 200 km" —
   this stage ships 200 km only).
 - A visible drop-target affordance while dragging a tool onto its toolbar button, and any
