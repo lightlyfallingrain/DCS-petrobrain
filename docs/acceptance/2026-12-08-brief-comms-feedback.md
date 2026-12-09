@@ -106,3 +106,16 @@ Navaid positions (main loop): the six NDBs in this text are not in the `.miz` �
 triggers are empty; it loads them from the campaign (`ext_loader`, "Mi-24P Outpost"). User: *"those
 may be mission designer added beacons"*. Theatre beacons are in world-model (`beacons.lua`): the
 414 kHz "NDB Al Hanadi" matches Latakia's HOMER on 414 kHz.
+
+Nav plan and comms, 2026-12-09 later (user, after a `--rebuild` run of the Outpost mission):
+
+> *"nav plan now has the cource and distance to *next* waypoint on the waypoint line. Change so that
+> each line has course and distance to *that* waypoint. This means that WP0 will always have empty
+> course and distance since it is the starting point."*
+>
+> *"radio channel change did not work"* — screenshot: `ATC Khmeimim Air Base, call sign Baikal,
+> 118.500 MHz — for airbase ATC contact/control. [R-863 ch10]` whole in NAME.
+
+Main loop: the fresh model generation uses commas and an em dash instead of " - ". Each run picks
+different punctuation, so the split is anchored on the line's single "<n> MHz" instead of on
+separators: before it is the name (a "call sign X" piece folds into it), after it is the purpose.
