@@ -214,13 +214,11 @@
   `node --check` on every touched `.js` file and the page's extracted inline script, `node --test
   tests/js/*.test.mjs` (119/119) — all green. No chart image committed; tree clean.
 
-  **Live-acceptance correction.** The "ruler approved... then drawing a line with the ruler"
-  message quoted above is about the **ruler**, sent *before* this snap feature was built — an
-  instruction to build it next, not a report that it was tested. No evidence any of Reviewer,
-  Performance Reviewer, Security or DoD exercised the snap behaviour in a real browser; all four
-  passes are code-level. **Carried as `#needs-flight` below rather than a blocker** — a browser
-  session on the LAN, not a DCS sortie — with its own card:
-  https://claude.ai/artifact/VsdoWcRJXU3r1Mbj15rSxJ.
+  **Live acceptance: approved by the user, 2026-12-09.** The build at `4991226d` was handed to
+  the user with a five-item test list, and they replied *"approved"* (recorded in `snap-spec.md`,
+  "Live acceptance"). The DoD pass first reported this as pending because the approval had not
+  been written to a file when it ran; corrected by the main loop. The DoD test card
+  (https://claude.ai/artifact/VsdoWcRJXU3r1Mbj15rSxJ) is therefore not needed for the snap stage.
 
   ## Open questions for plan time
 

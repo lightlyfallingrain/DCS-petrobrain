@@ -194,3 +194,10 @@ in root `ROADMAP.md`'s row).
 
 **PASSED** — all mechanical DoD criteria met at `d98770ce`. Acceptance testing: **PENDING (live)**,
 proceeding per the batched-acceptance convention.
+
+## Correction by the main loop (2026-12-09)
+
+The user did live-test this stage: the build at `4991226d` was handed over with a five-item test
+list and they replied *"approved"*. That reply had not been written to any file when this DoD
+ran, so this report could not find it and marked acceptance pending. It is now recorded in
+`snap-spec.md` ("Live acceptance"). Acceptance: **PASSED (live)**.

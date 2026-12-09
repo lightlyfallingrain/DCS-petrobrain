@@ -1,3 +1,5 @@
+> **Not needed:** the user live-tested the snap stage and approved it before this card was written (*"approved"*, 2026-12-09; recorded in `plans/rc3-chart-measuring/snap-spec.md`). Kept for reference only.
+
 # RC-3 snap-to-ruler-edge — live acceptance
 
 Video game add-on context: `raster-chart-viewer` is a single-user LAN web page showing DCS
