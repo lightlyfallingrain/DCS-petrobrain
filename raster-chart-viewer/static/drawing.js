@@ -181,6 +181,26 @@
     return true;
   }
 
+  // L6 (user, 2026-12-09: "layers can be reordered by dragging on the tab. layer order defines
+  // drawing order, bottom layer first, then in order upwards"): moves `layerId` to array index
+  // `toIndex` (counted after taking it out, clamped). Array order is paint order, first = bottom.
+  // Returns whether the order changed.
+  function moveLayer(store, layerId, toIndex) {
+    var from = -1;
+    for (var i = 0; i < store.layers.length; i++) {
+      if (store.layers[i].id === layerId) {
+        from = i;
+      }
+    }
+    if (from < 0 || typeof toIndex !== "number" || !isFinite(toIndex)) {
+      return false;
+    }
+    var layer = store.layers.splice(from, 1)[0];
+    var to = Math.max(0, Math.min(store.layers.length, Math.round(toIndex)));
+    store.layers.splice(to, 0, layer);
+    return to !== from;
+  }
+
   // L4 (user, 2026-12-09: "remove layer checkbox - click on tab enables/disables. gray out
   // inactive tabs." ... "top-most only. reordering will come next. Treat layer that is on top in
   // tab order as active."): the layer drawn on is the top-most one that is switched on. Layers
@@ -560,6 +580,7 @@
     addLayer: addLayer,
     deleteLayer: deleteLayer,
     activateTopVisible: activateTopVisible,
+    moveLayer: moveLayer,
     selectLayer: selectLayer,
     setLayerVisible: setLayerVisible,
     listLayers: listLayers,
@@ -1547,6 +1568,19 @@
           var changed = selectLayer(state.store, layerId);
           if (changed) {
             saveStrokes();
+          }
+          return changed;
+        },
+        // L6: move a layer in the paint order (array index, first = bottom).
+        moveLayer: function (layerId, toIndex) {
+          if (!state.enabled || state.activeStroke) {
+            return false;
+          }
+          var changed = moveLayer(state.store, layerId, toIndex);
+          if (changed) {
+            activateTopVisible(state.store); // L4: the top-most on may have changed
+            saveStrokes();
+            redraw();
           }
           return changed;
         },

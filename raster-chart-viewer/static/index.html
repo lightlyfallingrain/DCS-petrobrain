@@ -184,6 +184,11 @@
     color: #cfcfcf;
   }
   .layer-row.active { background: #3d5a80; border-color: #5b7fb0; color: #fff; }
+  /* L6: reorder drag -- the dragged tab follows the pointer, a line marks where it lands. */
+  .layer-row { touch-action: none; user-select: none; }
+  .layer-row.dragging { opacity: 0.8; position: relative; z-index: 2; box-shadow: 0 2px 8px rgba(0,0,0,0.6); }
+  .layer-row.drop-before { box-shadow: 0 -4px 0 -1px #8fb3e8; }
+  .layer-row.drop-after { box-shadow: 0 4px 0 -1px #8fb3e8; }
   .layer-row.off { background: #2c2c2c; color: #6a6a6a; border-color: #333; }
   .layer-row .layer-name { writing-mode: vertical-rl; white-space: nowrap; }
   .layer-delete {
@@ -486,14 +491,84 @@ function renderLayers() {
     });
     row.appendChild(label);
     row.appendChild(bin);
+    row.dataset.layerId = layer.id;
     row.addEventListener("click", function () {
+      if (layerDragJustEnded) {
+        return; // L6: the release that ended a reorder drag is not a click
+      }
       drawingController.setLayerVisible(layer.id, !layer.visible);
       renderLayers();
+    });
+    row.addEventListener("pointerdown", function (e) {
+      if (e.button !== 0 || !enabled || e.target.closest(".layer-delete")) {
+        return;
+      }
+      startLayerDrag(row, layer.id, e);
     });
     rowsEl.appendChild(row);
   });
   document.getElementById("add-layer-btn").disabled = !enabled;
   document.getElementById("layers-toolbar").classList.toggle("disabled", !enabled);
+}
+
+// L6 (user, 2026-12-09: "layers can be reordered by dragging on the tab. layer order defines
+// drawing order, bottom layer first, then in order upwards"): drag a tab up or down the bar; a
+// line shows where it will go; dropping it there moves the layer in the paint order. A press that
+// moves less than LAYER_DRAG_START_PX is still a click (switch on/off).
+var LAYER_DRAG_START_PX = 5;
+var layerDragJustEnded = false;
+function startLayerDrag(row, layerId, e) {
+  var rowsEl = document.getElementById("layer-rows");
+  var startY = e.clientY;
+  var dragging = false;
+  var slot = null;
+  row.setPointerCapture(e.pointerId);
+  function others() {
+    return Array.prototype.filter.call(rowsEl.children, function (r) { return r !== row; });
+  }
+  function clearMarks() {
+    others().forEach(function (r) { r.classList.remove("drop-before", "drop-after"); });
+  }
+  function onMove(ev) {
+    var dy = ev.clientY - startY;
+    if (!dragging && Math.abs(dy) < LAYER_DRAG_START_PX) {
+      return;
+    }
+    dragging = true;
+    row.classList.add("dragging");
+    row.style.transform = "translateY(" + dy + "px)";
+    var rest = others();
+    slot = rest.filter(function (r) {
+      var b = r.getBoundingClientRect();
+      return b.top + b.height / 2 < ev.clientY;
+    }).length; // position among the other tabs, 0 = top
+    clearMarks();
+    if (slot < rest.length) {
+      rest[slot].classList.add("drop-before");
+    } else if (rest.length) {
+      rest[rest.length - 1].classList.add("drop-after");
+    }
+  }
+  function onUp() {
+    row.removeEventListener("pointermove", onMove);
+    row.removeEventListener("pointerup", onUp);
+    row.removeEventListener("pointercancel", onUp);
+    clearMarks();
+    row.classList.remove("dragging");
+    row.style.transform = "";
+    if (!dragging || slot === null) {
+      return;
+    }
+    // Tabs run top-first, the array bottom-first: slot p among the other n-1 tabs is array
+    // index (n-1) - p once the dragged layer is taken out.
+    drawingController.moveLayer(layerId, others().length - slot);
+    layerDragJustEnded = true;
+    setTimeout(function () { layerDragJustEnded = false; }, 0);
+    renderLayers();
+  }
+  row.addEventListener("pointermove", onMove);
+  row.addEventListener("pointerup", onUp);
+  row.addEventListener("pointercancel", onUp);
 }
 
 document.getElementById("add-layer-btn").addEventListener("click", function () {

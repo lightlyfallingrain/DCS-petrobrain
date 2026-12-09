@@ -41,3 +41,12 @@ Lightweight map-tool workflow (user, 2026-12-09). DCS World video game add-on.
 > *"remove clear button - deleting layer does it's function"*
 
 - **L5 — The Clear button is gone**; a layer's bin (L3) removes it with its lines.
+
+## Reordering — user, 2026-12-09
+
+> *"layers can be reordered by dragging on the tab. layer order defines drawing order, bottom
+> layer first, then in order upwards"*
+
+- **L6 — Drag a tab up or down the bar to reorder; a light line shows where it will land.** The
+  bottom tab is painted first, each tab above over it. A press that moves less than 5 px is
+  still a click (on/off). After a move, lines go on the top-most layer that is on (L4).

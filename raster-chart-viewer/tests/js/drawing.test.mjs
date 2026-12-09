@@ -567,3 +567,17 @@ test("activateTopVisible: the last switched-on layer is drawn on; none when all 
   assert.equal(Drawing.activateTopVisible(store), null);
   assert.equal(Drawing.beginStroke(store, "red", { x: 1, y: 1 }), null);
 });
+
+test("moveLayer reorders the paint order; the top-most visible layer is then drawn on (L6)", () => {
+  const store = Drawing.createStore();
+  Drawing.addLayer(store, "B");
+  Drawing.addLayer(store, "C");
+  assert.equal(Drawing.moveLayer(store, "L1", 2), true);
+  assert.deepEqual(store.layers.map((l) => l.name), ["B", "C", "Layer 1"]);
+  assert.equal(Drawing.activateTopVisible(store), "L1");
+  assert.equal(Drawing.moveLayer(store, "L1", 99), false); // clamped to where it already is
+  assert.equal(Drawing.moveLayer(store, "L1", -5), true);
+  assert.deepEqual(store.layers.map((l) => l.name), ["Layer 1", "B", "C"]);
+  assert.equal(Drawing.moveLayer(store, "nope", 0), false);
+  assert.equal(Drawing.moveLayer(store, "L1", NaN), false);
+});
