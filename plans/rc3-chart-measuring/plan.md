@@ -625,3 +625,44 @@ what RC-B3's look-and-feel pass starts from, but does not block it.
 - **U37 — The default ruler is 30 km long and 3 km wide** (ticks unchanged: 500 m / 1 km), both
   built in and in the shipped `tools-config.json`. The toolbox picture keeps the earlier 10 km x
   1.5 km look.
+
+- **U38 — Tools are sized to the view when taken out** (user, 2026-12-10: *"instead of fixed tool
+  sizes, dynamic sizes - tool size a certain (configurable) proportion of screen width. Set
+  itinial value as .6 for ruler and harppi, .4 for rose"*; asked *when*, the user chose **"At
+  take-out"**). A tool taken out of the toolbox is `screen_fraction` of the chart area's width:
+  the ruler's length, the harppi's maximum opening (so it reaches as far as the ruler), the rose's
+  diameter. It then stays chart-anchored (U20): zooming scales it, a harppi keeps its opening.
+  The configured tool is the template for proportions: width, number size, arm and bow scale with
+  the size; the long-tick step scales and is rounded to 1/2/2.5/5 x 10^n km, the short step
+  divides it as the template's does. Sane bounds as before (ruler 0.5-2000 km, harppi 1-500 km,
+  rose 0.5-500 km radius, tick caps, 50 m minimum step). Tools already on the chart keep their
+  size; the harppi's maximum opening is saved with it (`sizePx`). Resolves the deferred "Main use
+  range" question in `toolbox-spec.md`: at a 100 km view the ruler reads 0-60 km, at 300 km
+  0-180 km, both with readable numbers.
+
+- **U39 — A lighter harppi, same reach** (user, 2026-12-10: *"harppi needs to be visually
+  smaller, lighter. Still have the same reach, but narrower parts."*). Drawn arms about half as
+  wide (0.032 of the arm, was 0.06), shorter grip (0.15, was 0.22), and so a smaller hinge block;
+  bow ticks shortened (1/20 and 1/10 of the bow radius, were 1/12 and 1/6), bow numbers 0.6 km in
+  the template (was 0.9), so the metal scale band is slimmer. Grab areas of the arms, grip and
+  hinge are unchanged (they are no harder to pick up); the scale band's move-only area shrinks
+  with the band. Arm length and maximum opening unchanged.
+
+- **U40 — Harppi takes 0.4 of the view** (user, 2026-12-10: *"set default size to .4"*): the
+  harppi's default `screen_fraction` is 0.4 (its widest opening), like the rose; the ruler stays 0.6.
+
+- **U41 — Harppi scale arc: short ticks, one between, bigger numbers** (user, 2026-12-10:
+  *"tick length *=.3 - small ticks every .5 of large ticks - use freed space for larger
+  numbers"*). Ticks 0.3 x their U39 length (0.015 and 0.03 of the bow radius); the template's
+  short step is half its long step (2.5 / 5 km), and scaled harppis keep that ratio; numbers 1.0 km
+  in the template (were 0.6). Where the non-linear scale crowds them, numbers are drawn every
+  2nd / 4th / 8th long tick, the smallest step at which none run into each other (ticks all stay).
+
+- **U42 — The harppi's scale rides the needle arm** (user, 2026-12-10: *"harppi scale arg - fix 0
+  at the sharp arm - do not draw arc towards negative values"*). Like the arc riveted to one leg
+  of real dividers: 0 is on the needle arm, spread s is engraved at twice the apex half-angle from
+  it towards the pen arm, so the pen arm still points at the current reading; the arc and its
+  metal band run from 0 (a small pad for the 0 to sit on) to the maximum, nothing towards negative
+  values. The scale now turns with the needle arm as the harppi opens. Twice the old angular
+  spread, so the numbers have room again (all shown at a 100 km view). The band's move-only grab
+  area follows the same extent.

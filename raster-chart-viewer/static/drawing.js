@@ -707,6 +707,18 @@
       var modeContainer = options.modeContainer || null;
       var canvas = options.canvas;
       var ctx = canvas.getContext("2d");
+      // T29 (user, 2026-12-10: "draw cursor hand on top of harppi"): the pen, eraser or hand at
+      // the pointer is drawn on its own canvas above the tools' canvas when the page gives one,
+      // so no ruler, harppi or rose covers it.
+      var pointerCanvas = options.pointerCanvas || null;
+      var pointerCtx = pointerCanvas ? pointerCanvas.getContext("2d") : null;
+
+      function clearPointerCanvas() {
+        if (pointerCanvas) {
+          pointerCtx.setTransform(1, 0, 0, 1, 0, 0);
+          pointerCtx.clearRect(0, 0, pointerCanvas.width, pointerCanvas.height);
+        }
+      }
 
       // L9: layers rolling on or off: {layerId: {direction, start (ms), layer}}. `layer` is the
       // layer itself, so one that was just deleted can still roll off.
@@ -1233,9 +1245,34 @@
       function drawPointerTool(scale) {
         var which = pointerTool();
         viewerElement.style.cursor = which ? "none" : "";
+        var mainCtx = ctx;
+        if (pointerCanvas) {
+          if (pointerCanvas.width !== canvas.width) {
+            pointerCanvas.width = canvas.width;
+          }
+          if (pointerCanvas.height !== canvas.height) {
+            pointerCanvas.height = canvas.height;
+          }
+          pointerCanvas.style.width = canvas.style.width;
+          pointerCanvas.style.height = canvas.style.height;
+          clearPointerCanvas();
+          var dprNow = window.devicePixelRatio || 1;
+          pointerCtx.setTransform(dprNow, 0, 0, dprNow, 0, 0);
+        }
         if (!which) {
           return;
         }
+        if (pointerCanvas) {
+          ctx = pointerCtx; // T29: the drawing helpers below paint on `ctx`
+        }
+        try {
+          drawPointerAt(which, scale);
+        } finally {
+          ctx = mainCtx;
+        }
+      }
+
+      function drawPointerAt(which, scale) {
         var p = state.hoverPoint;
         ctx.save();
         ctx.globalCompositeOperation = "source-over";
@@ -1284,6 +1321,7 @@
         // returns before the "open" event -- see onTierOpened): nothing to draw this frame. A
         // later update-viewport/animation/resize call catches it up.
         if (!state.enabled || !viewer.viewport) {
+          clearPointerCanvas();
           viewerElement.style.cursor = ""; // tool cursor P3: no pen or eraser off the 32m tier
           return;
         }

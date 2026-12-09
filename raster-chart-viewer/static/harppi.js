@@ -92,9 +92,12 @@
   var DEFAULT_HARPPI_SPEC = {
     maxSpreadKm: 40,
     spreadStepKm: 0.5,
-    minorTickKm: 0.5,
+    // U41 (user, 2026-12-10: "small ticks every .5 of large ticks - use freed space for larger
+    // numbers"): one short tick halfway between long ones; numbers 1.0 km (were 0.6), taking the
+    // band width the shorter ticks gave up.
+    minorTickKm: 2.5,
     majorTickKm: 5,
-    labelSizeKm: 0.9,
+    labelSizeKm: 1.0,
     armLengthKm: 25,
     bowRadiusKm: 8.75
   };
@@ -144,9 +147,16 @@
   var PEN_CLAMP_AT = 0.68;
   var PEN_START_AT = 0.6;
   var GRIP_LENGTH_ARM_FRACTION = 0.22;
+  // U39 (user, 2026-12-10: "harppi needs to be visually smaller, lighter. Still have the same
+  // reach, but narrower parts."): the drawn bars, grip and hinge block are slimmer than the grab
+  // areas above (ARM_WIDTH / GRIP_LENGTH), which stay as they were so it is no harder to pick up.
+  var ARM_DRAW_WIDTH_ARM_FRACTION = 0.032;
+  var GRIP_DRAW_LENGTH_ARM_FRACTION = 0.15;
   // Shortened (user, 2026-12-09: "Shorten the ticks.") from 1/6 and 1/3 of the bow radius.
-  var TICK_LEN_BOW_FRACTION = 1 / 12;
-  var MAJOR_TICK_LEN_BOW_FRACTION = 1 / 6;
+  // U39 ("narrower parts"): shortened again, from 1/12 and 1/6, for a slimmer scale band.
+  // U41 (user, 2026-12-10: "tick length *=.3"): 0.3 x those.
+  var TICK_LEN_BOW_FRACTION = 0.3 / 20;
+  var MAJOR_TICK_LEN_BOW_FRACTION = 0.3 / 10;
   // Bow numbers (H10, user 2026-12-09: "the numbers are way too large"): their height is the
   // configured label_size_km, drawn outside the bow, not capped by the tick spacing, and
   // hidden below LABEL_MIN_SCREEN_PX. Minor ticks closer than MIN_TICK_SPACING_SCREEN_PX are not
@@ -335,21 +345,52 @@
     }
     return {
       inner: Math.max(bowRadiusPx * (1 - MAJOR_TICK_LEN_BOW_FRACTION - 0.03), 0),
-      outer: bowRadiusPx + labelSizePx * 1.8,
+      outer: bowRadiusPx + labelSizePx * 1.5, // U39: was 1.8
       padRad: Math.min(labelSizePx / bowRadiusPx, 0.3)
     };
   }
 
-  // H24: is `point` on the scale band of the harppi at center/angleDeg/armLengthPx? `bow`:
-  // {radiusPx, labelPx, maxSpreadPx}, chart px.
-  function onBowBand(point, hinge, angleDeg, armLengthPx, bow) {
+  // U42 (user, 2026-12-10: "harppi scale arc - fix 0 at the sharp arm - do not draw arc towards
+  // negative values"): the scale is fixed to the needle arm, like the arc riveted to one leg of
+  // real dividers. Spread s is engraved at 2 x apexHalfAngleRad(s) from the needle arm, towards
+  // the pen arm -- so the pen arm always points at the current reading -- and the arc runs from 0
+  // to the maximum only. `needleRad`: the hinge->needle direction; `dir` (+1/-1): which way
+  // round the pen arm lies from it. Both from the actual hinge/needle/marker points, in whatever
+  // frame they are given (chart or screen; the viewport never rotates or mirrors).
+  function isFinitePoint(p) {
+    return Boolean(p) && isFiniteNumber(p.x) && isFiniteNumber(p.y);
+  }
+
+  function bowFrame(hinge, needle, marker) {
+    if (!isFinitePoint(hinge) || !isFinitePoint(needle) || !isFinitePoint(marker)) {
+      return null;
+    }
+    var needleRad = Math.atan2(needle.y - hinge.y, needle.x - hinge.x);
+    var penRad = Math.atan2(marker.y - hinge.y, marker.x - hinge.x);
+    var d = Math.atan2(Math.sin(penRad - needleRad), Math.cos(penRad - needleRad));
+    return { needleRad: needleRad, dir: d < 0 ? -1 : 1 };
+  }
+
+  // The angle from the needle arm at which spread `spreadPx` is engraved (U42); null if out of reach.
+  function bowScaleAngleRad(spreadPx, armLengthPx) {
+    var half = apexHalfAngleRad(spreadPx, armLengthPx);
+    return half === null ? null : 2 * half;
+  }
+
+  // U42: the end padding of the band past 0 -- a little, so the 0 and its number sit on metal,
+  // but not a stretch of arc towards negative values.
+  var BOW_ZERO_PAD_FRACTION = 0.5;
+
+  // H24: is `point` on the scale band? `bow`: {radiusPx, labelPx, maxSpreadPx}, chart px. U42:
+  // the band runs from the needle arm (0) to the maximum, so it follows the arms.
+  function onBowBand(point, hinge, needle, marker, armLengthPx, bow) {
     if (!bow) {
       return false;
     }
     var band = bowBandExtent(bow.radiusPx, bow.labelPx);
-    var halfMax = apexHalfAngleRad(bow.maxSpreadPx, armLengthPx);
-    var bisector = bisectorAngleRad(angleDeg);
-    if (!band || halfMax === null || bisector === null) {
+    var spanMax = bowScaleAngleRad(bow.maxSpreadPx, armLengthPx);
+    var frame = bowFrame(hinge, needle, marker);
+    if (!band || spanMax === null || !frame) {
       return false;
     }
     var dx = point.x - hinge.x;
@@ -358,9 +399,9 @@
     if (r < band.inner || r > band.outer) {
       return false;
     }
-    var d = Math.atan2(dy, dx) - bisector;
+    var d = frame.dir * (Math.atan2(dy, dx) - frame.needleRad);
     d = Math.atan2(Math.sin(d), Math.cos(d)); // wrap to (-pi, pi]
-    return Math.abs(d) <= halfMax + band.padRad;
+    return d >= -band.padRad * BOW_ZERO_PAD_FRACTION && d <= spanMax + band.padRad;
   }
 
   // H20 hit test: which part of the harppi `point` is on, most specific first --
@@ -390,7 +431,7 @@
     ) {
       return { zone: "handle", part: "pivot" };
     }
-    if (onBowBand(point, parts.hinge, angleDeg, armLengthPx, bow)) {
+    if (onBowBand(point, parts.hinge, parts.needle, parts.marker, armLengthPx, bow)) {
       return { zone: "body", part: "band" };
     }
     if (distanceToSegment(point, parts.hinge, parts.needle) <= r) {
@@ -738,7 +779,91 @@
     };
   }
 
+  // U38 (user, 2026-12-10: tool size "a certain (configurable) proportion of screen width. Set
+  // itinial value as .6 for ruler and harppi", set "At take-out"): a harppi taken out of the box
+  // opens at most to this share of the view's width. 0.4 since U40 (user, 2026-12-10: "set
+  // default size to .4").
+  var DEFAULT_SCREEN_FRACTION = 0.4;
+  var SCREEN_FRACTION_MIN = 0.05;
+  var SCREEN_FRACTION_MAX = 1;
+  var HARPPI_MIN_SPREAD_KM = 1;
+
+  // `{fraction, error}` from the first configured harppi's optional `screen_fraction`.
+  function screenFractionFromConfig(config) {
+    var r = config && typeof config === "object" && Array.isArray(config.harppis) ? config.harppis[0] : undefined;
+    if (!r || typeof r !== "object" || r.screen_fraction === undefined) {
+      return { fraction: DEFAULT_SCREEN_FRACTION, error: null };
+    }
+    var f = r.screen_fraction;
+    if (!isFiniteNumber(f) || f < SCREEN_FRACTION_MIN || f > SCREEN_FRACTION_MAX) {
+      return {
+        fraction: DEFAULT_SCREEN_FRACTION,
+        error: "harppis[0].screen_fraction must be a number from " + SCREEN_FRACTION_MIN + " to " + SCREEN_FRACTION_MAX
+      };
+    }
+    return { fraction: f, error: null };
+  }
+
+  // The nearest "nice" step (1, 2, 2.5 or 5 x a power of ten) to `km`; null for a non-positive or
+  // non-finite input. Same rule as ruler.js's niceStepKm (the modules load independently).
+  function niceStepKm(km) {
+    if (!isFiniteNumber(km) || km <= 0) {
+      return null;
+    }
+    var p = Math.pow(10, Math.floor(Math.log(km) / Math.LN10));
+    var best = null;
+    [1, 2, 2.5, 5, 10].forEach(function (m) {
+      var step = m * p;
+      if (best === null || Math.abs(Math.log(step / km)) < Math.abs(Math.log(best / km))) {
+        best = step;
+      }
+    });
+    return best;
+  }
+
+  // U38: the harppi spec for one opening at most `maxSpreadKm`, shaped like `template` (the
+  // configured harppi): arm, bow and number size scale with it; the numbered step scales and is
+  // rounded to a nice step, the short step divides it as the template's does (to the nearest of
+  // 2, 4, 5, 10); the snap step follows the short step. Held to HARPPI_MIN_SPREAD_KM ..
+  // HARPPI_MAX_SPREAD_KM_CAP and the tick cap. Null on bad input.
+  function scaledHarppiSpec(template, maxSpreadKm) {
+    if (!template || !isFiniteNumber(maxSpreadKm) || maxSpreadKm <= 0) {
+      return null;
+    }
+    var S = Math.min(Math.max(maxSpreadKm, HARPPI_MIN_SPREAD_KM), HARPPI_MAX_SPREAD_KM_CAP);
+    var k = S / template.maxSpreadKm;
+    var major = Math.max(niceStepKm(template.majorTickKm * k), HARPPI_MIN_STEP_KM);
+    var ratio = template.majorTickKm / template.minorTickKm;
+    var divisor = [2, 4, 5, 10].reduce(function (best, d) {
+      return Math.abs(Math.log(d / ratio)) < Math.abs(Math.log(best / ratio)) ? d : best;
+    }, 2);
+    var minor = Math.max(major / divisor, HARPPI_MIN_STEP_KM);
+    while (S / minor > HARPPI_MAX_TICKS) {
+      minor *= 2;
+    }
+    if (major > S) {
+      major = S;
+    }
+    if (minor > major) {
+      minor = major;
+    }
+    var arm = Math.min(template.armLengthKm * k, 500);
+    return {
+      maxSpreadKm: S,
+      spreadStepKm: minor,
+      minorTickKm: minor,
+      majorTickKm: major,
+      labelSizeKm: Math.min(Math.max(template.labelSizeKm * k, HARPPI_LABEL_SIZE_MIN_KM), HARPPI_LABEL_SIZE_MAX_KM),
+      armLengthKm: arm,
+      bowRadiusKm: Math.min(template.bowRadiusKm * k, arm)
+    };
+  }
+
   var core = {
+    DEFAULT_SCREEN_FRACTION: DEFAULT_SCREEN_FRACTION,
+    screenFractionFromConfig: screenFractionFromConfig,
+    niceStepKm: niceStepKm,
+    scaledHarppiSpec: scaledHarppiSpec,
     CHART_M_PER_PX: CHART_M_PER_PX,
     CHART_PX_PER_KM: CHART_PX_PER_KM,
     DEFAULT_HARPPI_SPEC: DEFAULT_HARPPI_SPEC,
@@ -760,6 +885,9 @@
     distanceToSegment: distanceToSegment,
     hitTestHarppiParts: hitTestHarppiParts,
     bowBandExtent: bowBandExtent,
+    bowFrame: bowFrame,
+    bowScaleAngleRad: bowScaleAngleRad,
+    BOW_ZERO_PAD_FRACTION: BOW_ZERO_PAD_FRACTION,
     rotateScaleAbout: rotateScaleAbout,
     armSpotLocal: armSpotLocal,
     armSpotOf: armSpotOf,
@@ -876,7 +1004,7 @@
       // the marker colour) in a dark clamp with its tip at the marker, a dark hinge block, and a
       // black grip above the hinge. `armS` is the arm length in screen px.
       function drawCompassBody(ctx, needleS, markerS, hingeS, armS, markerColor) {
-        var w = armS * ARM_WIDTH_ARM_FRACTION;
+        var w = armS * ARM_DRAW_WIDTH_ARM_FRACTION; // U39: slimmer than the grab width
         var wTip = w * ARM_TIP_WIDTH_RATIO;
         var dark = "rgba(24, 24, 28, 0.95)";
 
@@ -887,7 +1015,7 @@
           var uy = hingeS.y - mid.y;
           var ul = Math.sqrt(ux * ux + uy * uy);
           if (ul > 1e-9) {
-            var gripLen = armS * GRIP_LENGTH_ARM_FRACTION;
+            var gripLen = armS * GRIP_DRAW_LENGTH_ARM_FRACTION;
             var gripEnd = { x: hingeS.x + (ux / ul) * gripLen, y: hingeS.y + (uy / ul) * gripLen };
             fillPolygon(ctx, core.taperedQuad(hingeS, gripEnd, w * 1.1, w * 0.7), dark, null);
           }
@@ -940,7 +1068,45 @@
       // degrees) -- a stored `lengthPx` (a harppi restored from session storage) is kept if finite
       // and positive, clamped to what the live config's arm length can reach (clampSpreadPx); a
       // new harppi (no stored length) opens to half the configured maximum spread.
+      // U38: each harppi is the configured one (`spec`, the template) scaled to its own maximum
+      // spread, kept as `tool.sizePx`. While the harppi is built and whenever one of its methods
+      // runs, `spec` is that harppi's own spec, so the geometry code below is unchanged.
+      var screenFraction = DEFAULT_SCREEN_FRACTION;
       function factory(initial) {
+        var template = spec;
+        var own = template;
+        if (isFiniteNumber(initial.sizePx) && initial.sizePx > 0) {
+          own = core.scaledHarppiSpec(template, initial.sizePx / CHART_PX_PER_KM) || template;
+        } else if (!isFiniteNumber(initial.lengthPx) && isFiniteNumber(initial.viewWidthChartPx) && initial.viewWidthChartPx > 0) {
+          own = core.scaledHarppiSpec(template, (screenFraction * initial.viewWidthChartPx) / CHART_PX_PER_KM) || template;
+        }
+        var tool;
+        spec = own;
+        try {
+          tool = buildTool(initial);
+        } finally {
+          spec = template;
+        }
+        tool.sizePx = own.maxSpreadKm * CHART_PX_PER_KM;
+        Object.keys(tool).forEach(function (key) {
+          var fn = tool[key];
+          if (typeof fn !== "function") {
+            return;
+          }
+          tool[key] = function () {
+            var outer = spec;
+            spec = own;
+            try {
+              return fn.apply(tool, arguments);
+            } finally {
+              spec = outer;
+            }
+          };
+        });
+        return tool;
+      }
+
+      function buildTool(initial) {
         var markerDrawActive = false; // a pen stroke is open right now (H20: pen drags draw)
         // H25: this pen drag began with Shift held, so it rotates and scales like a Shift drag on
         // the pen arm and never draws; decided at the press, Shift later changes nothing.
@@ -1131,8 +1297,13 @@
 
             // The bow: a fixed arc (the physical scale is always printed in full -- the arms'
             // *current* angle shows the reading against it, the bow itself never resizes).
-            var apexHalfMaxRad = core.apexHalfAngleRad(spec.maxSpreadKm * CHART_PX_PER_KM, armPx);
-            if (apexHalfMaxRad !== null) {
+            var spanMaxRad = core.bowScaleAngleRad(spec.maxSpreadKm * CHART_PX_PER_KM, armPx);
+            var frame = core.bowFrame(hingeS, needleS, markerS); // U42: the scale rides the needle arm
+            if (spanMaxRad !== null && frame) {
+              var dir = frame.dir;
+              var at = function (scaleRad) {
+                return frame.needleRad + dir * scaleRad;
+              };
               var bowRadiusPx = spec.bowRadiusKm * CHART_PX_PER_KM * scale;
               var tickLenPx = Math.max(bowRadiusPx * TICK_LEN_BOW_FRACTION, 2);
               var majorTickLenPx = Math.max(bowRadiusPx * MAJOR_TICK_LEN_BOW_FRACTION, 4);
@@ -1146,11 +1317,11 @@
               var bandInner = band.inner;
               var bandOuter = band.outer;
               var bandPadRad = band.padRad;
-              var a0 = bisectorRad - apexHalfMaxRad - bandPadRad;
-              var a1 = bisectorRad + apexHalfMaxRad + bandPadRad;
+              var a0 = at(-bandPadRad * core.BOW_ZERO_PAD_FRACTION);
+              var a1 = at(spanMaxRad + bandPadRad);
               ctx.beginPath();
-              ctx.arc(hingeS.x, hingeS.y, bandOuter, a0, a1);
-              ctx.arc(hingeS.x, hingeS.y, bandInner, a1, a0, true);
+              ctx.arc(hingeS.x, hingeS.y, bandOuter, a0, a1, dir < 0);
+              ctx.arc(hingeS.x, hingeS.y, bandInner, a1, a0, dir > 0);
               ctx.closePath();
               var metal = ctx.createRadialGradient(hingeS.x, hingeS.y, bandInner, hingeS.x, hingeS.y, bandOuter);
               metal.addColorStop(0, "rgba(128, 126, 118, 0.96)");
@@ -1165,7 +1336,7 @@
 
               ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
               ctx.beginPath();
-              ctx.arc(hingeS.x, hingeS.y, bowRadiusPx, bisectorRad - apexHalfMaxRad, bisectorRad + apexHalfMaxRad);
+              ctx.arc(hingeS.x, hingeS.y, bowRadiusPx, at(0), at(spanMaxRad), dir < 0);
               ctx.stroke();
 
               var ticks = core.quadrantTickList(
@@ -1184,7 +1355,7 @@
               // (the scale is non-linear in angle).
               var minorGapPx = Infinity;
               for (var t = 1; t < ticks.length; t++) {
-                minorGapPx = Math.min(minorGapPx, (ticks[t].angleRad - ticks[t - 1].angleRad) * bowRadiusPx);
+                minorGapPx = Math.min(minorGapPx, 2 * (ticks[t].angleRad - ticks[t - 1].angleRad) * bowRadiusPx);
               }
               var drawMinor = minorGapPx >= MIN_TICK_SPACING_SCREEN_PX;
               var drawLabels = labelHeightPx >= LABEL_MIN_SCREEN_PX;
@@ -1195,6 +1366,9 @@
                 ctx.textAlign = "center";
                 ctx.textBaseline = "middle";
               }
+              // U41: the larger numbers crowd where the scale is tight (near 0); collected here,
+              // then drawn every n-th (the smallest n with no two running into each other).
+              var labels = [];
               ticks.forEach(function (tick) {
                 if (!tick.major && !drawMinor) {
                   return;
@@ -1202,7 +1376,7 @@
                 // Ticks on the marker side only (user, 2026-12-09: "we do'nt need ticks on the
                 // negatice numbers, but keep the arc"); the bow arc itself stays full width.
                 [-1].forEach(function (sign) {
-                  var angle = bisectorRad + sign * tick.angleRad;
+                  var angle = at(2 * tick.angleRad); // U42: from the needle arm
                   var innerR = bowRadiusPx - (tick.major ? majorTickLenPx : tickLenPx);
                   var cosA = Math.cos(angle);
                   var sinA = Math.sin(angle);
@@ -1217,10 +1391,33 @@
                   // doubling every number.
                   if (tick.major && sign < 0 && drawLabels) {
                     var labelR = bowRadiusPx + labelHeightPx * 0.9;
-                    ctx.fillText(core.tickLabelKm(tick.spreadPx), hingeS.x + labelR * cosA, hingeS.y + labelR * sinA);
+                    var text = core.tickLabelKm(tick.spreadPx);
+                    var lx = hingeS.x + labelR * cosA;
+                    var ly = hingeS.y + labelR * sinA;
+                    labels.push({ text: text, x: lx, y: ly, halfW: ctx.measureText(text).width / 2 });
                   }
                 });
               });
+
+              if (labels.length) {
+                var every = 1;
+                var clashes = function (n) {
+                  for (var i = n; i < labels.length; i += n) {
+                    var a = labels[i - n];
+                    var b = labels[i];
+                    if (Math.hypot(b.x - a.x, b.y - a.y) < a.halfW + b.halfW + labelHeightPx * 0.3) {
+                      return true;
+                    }
+                  }
+                  return false;
+                };
+                while (every < labels.length && clashes(every)) {
+                  every = every === 1 ? 2 : every === 2 ? 4 : every * 2;
+                }
+                for (var li = 0; li < labels.length; li += every) {
+                  ctx.fillText(labels[li].text, labels[li].x, labels[li].y);
+                }
+              }
 
               // H18: the reading index -- a mark on the pen arm's centre line where it crosses
               // the bow (user, 2026-12-09: "a center mark on the pen arm for the arc so that value
@@ -1332,6 +1529,11 @@
             console.warn("tools-config.json: " + result.error + "; using the built-in 40 km harppi");
           }
           spec = result.spec;
+          var fraction = core.screenFractionFromConfig(config); // U38
+          if (fraction.error) {
+            console.warn("tools-config.json: " + fraction.error + "; using " + DEFAULT_SCREEN_FRACTION);
+          }
+          screenFraction = fraction.fraction;
           manager.redraw();
         },
         drawPreview: drawPreview,

@@ -63,7 +63,7 @@
     right: 0;
     bottom: 0;
   }
-  #draw-overlay, #tools-overlay {
+  #draw-overlay, #tools-overlay, #pointer-overlay {
     position: absolute;
     top: 0;
     left: 0;
@@ -105,6 +105,8 @@
   #toolbox.dragging { cursor: grabbing; }
   /* T6: during a tool drag chart-tools.js raises the tools canvas above the toolbox (z 10). */
   #tools-overlay.dragging { z-index: 11; }
+  /* T29: the pen/eraser/hand at the pointer, above the tools (and above a tool being dragged). */
+  #pointer-overlay { z-index: 12; }
   /* T4 (user: "move all tool buttons into tool box"): the tool groups stack down the box, each
      wrapping to its width; the box scrolls if they do not fit. */
   #toolbox {
@@ -273,6 +275,7 @@
   <div id="viewer"></div>
   <canvas id="draw-overlay"></canvas>
   <canvas id="tools-overlay"></canvas>
+  <canvas id="pointer-overlay"></canvas>
 </div>
 <div id="toolbox">
   <div id="draw-toolbar" class="draw-toolbar"></div>
@@ -373,6 +376,7 @@ drawingController = PetrobrainDrawing.createController({
   penContainer: document.getElementById("pen-picks"), // T13: pens in the toolbox, no swatches
   modeContainer: document.getElementById("mode-buttons"), // T14: Hand and Eraser below the pens
   canvas: document.getElementById("draw-overlay"),
+  pointerCanvas: document.getElementById("pointer-overlay"), // T29: pointer above the tools
   // RC-3 next stage: the narrow interface to the nearest ticked edge (if any), so a marker stroke
   // can snap to it without drawing.js reaching into ruler.js's own geometry.
   findNearestSnapEdge: chartTools.findNearestSnapEdge,

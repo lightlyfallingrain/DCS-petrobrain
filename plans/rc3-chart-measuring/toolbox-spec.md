@@ -231,3 +231,10 @@ past a ~120 km view, rose numbers (0.6 km) past ~160 km, harppi bow numbers (0.9
 range (ruler 100 km x 6 km, numbers every 5 km at 1.5 km; rose 40 km radius, numbers 2 km; harppi
 100 km, numbers 2 km), a readable-size floor for numbers, or both. **User: "later".** Open; the
 film scratches (L16) already target this range.
+
+**Resolved 2026-12-10 by U38** (`plan.md`): tools are sized to a share of the view when taken
+out, instead of fixed km sizes.
+
+- **T29** (user, 2026-12-10: *"draw cursor hand on top of harppi"*): the picture at the pointer
+  (hand, pen or eraser) is drawn on its own canvas, `#pointer-overlay`, above the tools' canvas
+  (and above a tool being dragged), so no ruler, harppi or rose hides it.

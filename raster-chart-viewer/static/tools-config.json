@@ -60,6 +60,16 @@
                              were rubbed with.
 
   ---------------------------------------------------------------------------------------------
+  TOOL SIZE (rulers, harppis, roses)
+  ---------------------------------------------------------------------------------------------
+    A tool taken out of the toolbox is sized to the map you are looking at: screen_fraction of
+    the map's width (ruler: its length; harppi: its widest opening; rose: its diameter). After
+    that it lies on the chart like a real tool and grows or shrinks as you zoom.
+    The km sizes below set the tool's proportions (width, number size, tick spacing relative to
+    its length); the ticks are rounded to tidy steps (1, 2, 2.5, 5 x 10^n km).
+    screen_fraction number   Optional. Ruler default 0.6, harppi and rose 0.4. From 0.05 to 1.
+
+  ---------------------------------------------------------------------------------------------
   RULERS
   ---------------------------------------------------------------------------------------------
     name            text     A label for you. Not shown anywhere yet.
@@ -94,7 +104,7 @@
                              Rule: at least minor_tick_km. A major step that is not a multiple
                              of the minor step is allowed; long ticks then fall only where the
                              two coincide.
-    label_size_km   number   Height of the numbers on the bow. Optional, default 0.9.
+    label_size_km   number   Height of the numbers on the bow. Optional, default 1.0.
                              From 0.05 to 20. Large sizes may overlap; that is your choice.
     arm_length_km   number   Length of each arm. Optional, default max_spread_km / 1.6.
                              Rule: at least 0.55 x max_spread_km (so the dividers can still
@@ -124,6 +134,7 @@
   "rulers": [
     {
       "name": "30 km",
+      "screen_fraction": 0.6,
       "length_km": 30,
       "major_tick_km": 1,
       "minor_tick_km": 0.5,
@@ -134,11 +145,12 @@
   "harppis": [
     {
       "name": "40 km",
+      "screen_fraction": 0.4,
       "max_spread_km": 40,
       "spread_step_km": 0.5,
-      "minor_tick_km": 0.5,
+      "minor_tick_km": 2.5,
       "major_tick_km": 5,
-      "label_size_km": 0.9,
+      "label_size_km": 1.0,
       "arm_length_km": 25,
       "bow_radius_km": 8.75
     }
@@ -146,6 +158,7 @@
   "roses": [
     {
       "name": "10 km",
+      "screen_fraction": 0.4,
       "radius_km": 10,
       "label_size_km": 0.6
     }

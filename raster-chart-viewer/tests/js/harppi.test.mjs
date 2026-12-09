@@ -220,7 +220,7 @@ test("tickLabelKm returns \"\" for non-finite input (sane values)", () => {
 test("harppiSpecFromConfig reads the first harppi when valid", () => {
   const result = Harppi.harppiSpecFromConfig({ harppis: [{ max_spread_km: 20, spread_step_km: 1 }] });
   assert.deepEqual(result, {
-    spec: { maxSpreadKm: 20, spreadStepKm: 1, minorTickKm: 1, majorTickKm: 10, labelSizeKm: 0.9, armLengthKm: 12.5, bowRadiusKm: 4.375 },
+    spec: { maxSpreadKm: 20, spreadStepKm: 1, minorTickKm: 1, majorTickKm: 10, labelSizeKm: 1.0, armLengthKm: 12.5, bowRadiusKm: 4.375 },
     error: null
   });
 });
@@ -275,13 +275,13 @@ test("harppiSpecFromConfig falls back once the tick count would exceed HARPPI_MA
   assert.match(result.error, /more than .* scale ticks/);
 });
 
-test("DEFAULT_HARPPI_SPEC is the first cut: 40 km max, 0.5 km step, 0.9 km numbers", () => {
+test("DEFAULT_HARPPI_SPEC is the first cut: 40 km max, 0.5 km step, 2.5 km short ticks, 1.0 km numbers (U41)", () => {
   assert.deepEqual(Harppi.DEFAULT_HARPPI_SPEC, {
     maxSpreadKm: 40,
     spreadStepKm: 0.5,
-    minorTickKm: 0.5,
+    minorTickKm: 2.5,
     majorTickKm: 5,
-    labelSizeKm: 0.9,
+    labelSizeKm: 1.0,
     armLengthKm: 25,
     bowRadiusKm: 8.75
   });
@@ -493,14 +493,26 @@ test("hitTestHarppiParts: the scale band answers as a move-only body part", () =
   // Just outside the band radially, still on the pen arm line: not the band.
   const ext = Harppi.bowBandExtent(bow.radiusPx, bow.labelPx);
   assert.notDeepEqual(hit(onBand(ext.outer + 5, halfMax)), { zone: "body", part: "band" });
+  // U42: the scale rides the needle arm -- 0 there, nothing past it towards negative values,
+  // and it reaches the maximum on the pen side.
+  const f = Harppi.bowFrame(parts.hinge, parts.needle, parts.marker);
+  const fromNeedle = (r, a) => ({ x: parts.hinge.x + r * Math.cos(f.needleRad + f.dir * a), y: parts.hinge.y + r * Math.sin(f.needleRad + f.dir * a) });
+  assert.deepEqual(hit(fromNeedle(bow.radiusPx, 0)), { zone: "body", part: "band" });
+  assert.notDeepEqual(hit(fromNeedle(bow.radiusPx, -0.4)), { zone: "body", part: "band" });
+  const spanMax = Harppi.bowScaleAngleRad(bow.maxSpreadPx, armPx);
+  assert.deepEqual(hit(fromNeedle(bow.radiusPx, spanMax * 0.98)), { zone: "body", part: "band" });
+  // The pen arm points at the current reading: 2 x the apex half-angle from the needle arm.
+  const penRad = Math.atan2(parts.marker.y - parts.hinge.y, parts.marker.x - parts.hinge.x);
+  const want = f.needleRad + f.dir * Harppi.bowScaleAngleRad(spreadPx, armPx);
+  assert.ok(Math.abs(Math.atan2(Math.sin(penRad - want), Math.cos(penRad - want))) < 1e-9);
   // Without bow info the band is not hit-tested (earlier callers).
   assert.equal(Harppi.hitTestHarppiParts(onBand(bow.radiusPx, 0), center, 0, spreadPx, armPx), null);
 });
 
 test("bowBandExtent covers the major ticks inside and the numbers outside; null for bad input", () => {
   const e = Harppi.bowBandExtent(100, 10);
-  assert.ok(e.inner < 100 - 100 / 6 && e.inner > 0);
-  assert.equal(e.outer, 118);
+  assert.ok(e.inner < 100 - 100 * 0.03 && e.inner > 0);
+  assert.equal(e.outer, 115);
   assert.equal(Harppi.bowBandExtent(0, 10), null);
   assert.equal(Harppi.bowBandExtent(100, NaN), null);
 });
