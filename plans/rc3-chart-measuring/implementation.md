@@ -1199,3 +1199,7 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
 - **T12**: the page passes `toolbarContainer: null` to the ruler/harppi/rose controllers, which
   now append their button only when given a container; the three toolbar divs are gone. The
   button element still exists (detached) as the kind's U22 drop target, harmlessly empty.
+- **T13**: `drawing.js` takes an optional `penContainer`: with it, each colour is a `canvas.pen-pick`
+  there instead of a swatch button (`drawPenAt` now takes a context, size and direction, shared
+  with the pointer pen); `setButtonStates` marks the active/disabled pen; `drawPenPickers()` is
+  called on toolbox layout. Headless screenshot checked.

@@ -139,7 +139,7 @@
         }
         // T4: the tool buttons and layer rows inside the box work as before; only the box itself
         // (its background and gaps) drags it.
-        if (e.target !== box && e.target.closest && e.target.closest("button, input, select, label, .layer-row, .tool-preview")) {
+        if (e.target !== box && e.target.closest && e.target.closest("button, input, select, label, .layer-row, .tool-preview, .pen-pick")) {
           return;
         }
         var rect = area.getBoundingClientRect();

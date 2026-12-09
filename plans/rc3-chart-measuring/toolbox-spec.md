@@ -107,3 +107,12 @@ built yet; this stage is the box.
 
 - **T12 — No Ruler, Harppi or Rose buttons.** A tool is taken out by pressing its picture
   (T10/T11) and put away by releasing it in the box (T5). Supersedes T7's button press.
+
+## Pens in the box — user, 2026-12-09
+
+> *"above ruler, 3 pens for the 3 colors. Remove the buttons."*
+
+- **T13 — Three pens (red, blue, black) lie in the box above the ruler**, drawn like the pointer
+  pen (P1), flat, tip to the left, the box's width. Clicking one selects that colour (as the
+  swatch did); the selected one is highlighted; they dim off the 32m tier. The colour swatch
+  buttons are gone. Keys 1/2/3 and Shift-to-erase are unchanged.

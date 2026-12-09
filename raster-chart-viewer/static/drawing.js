@@ -558,6 +558,7 @@
       var viewer = options.viewer;
       var viewerElement = options.viewerElement;
       var toolbarContainer = options.toolbarContainer;
+      var penContainer = options.penContainer || null; // T13
       var canvas = options.canvas;
       var ctx = canvas.getContext("2d");
 
@@ -753,15 +754,19 @@
       var ERASER_WIDTH_PX = 20;
       var OUTLINE = "rgba(30, 30, 30, 0.8)";
 
-      function along(tip, f, length) {
-        return { x: tip.x + POINTER_TOOL_DIR.x * f * length, y: tip.y + POINTER_TOOL_DIR.y * f * length };
+      // Shapes along a direction `dir` (a unit vector) from `tip`: the pointer tool leans
+      // POINTER_TOOL_DIR, the toolbox pens (T13) lie flat.
+      function along(tip, f, length, dir) {
+        dir = dir || POINTER_TOOL_DIR;
+        return { x: tip.x + dir.x * f * length, y: tip.y + dir.y * f * length };
       }
 
-      // A quad from a to b, `wa` wide at a and `wb` at b (harppi.js's taperedQuad, for this
-      // module's own fixed direction).
-      function quad(a, b, wa, wb) {
-        var nx = -POINTER_TOOL_DIR.y;
-        var ny = POINTER_TOOL_DIR.x;
+      // A quad from a to b, `wa` wide at a and `wb` at b (harppi.js's taperedQuad, for a known
+      // direction).
+      function quad(a, b, wa, wb, dir) {
+        dir = dir || POINTER_TOOL_DIR;
+        var nx = -dir.y;
+        var ny = dir.x;
         return [
           { x: a.x + (nx * wa) / 2, y: a.y + (ny * wa) / 2 },
           { x: b.x + (nx * wb) / 2, y: b.y + (ny * wb) / 2 },
@@ -770,33 +775,34 @@
         ];
       }
 
-      function fillQuad(pts, fill, stroke) {
-        ctx.beginPath();
-        ctx.moveTo(pts[0].x, pts[0].y);
+      function fillQuad(pts, fill, stroke, c) {
+        c = c || ctx;
+        c.beginPath();
+        c.moveTo(pts[0].x, pts[0].y);
         for (var i = 1; i < pts.length; i++) {
-          ctx.lineTo(pts[i].x, pts[i].y);
+          c.lineTo(pts[i].x, pts[i].y);
         }
-        ctx.closePath();
-        ctx.fillStyle = fill;
-        ctx.fill();
+        c.closePath();
+        c.fillStyle = fill;
+        c.fill();
         if (stroke) {
-          ctx.lineWidth = 1;
-          ctx.strokeStyle = stroke;
-          ctx.stroke();
+          c.lineWidth = 1;
+          c.strokeStyle = stroke;
+          c.stroke();
         }
       }
 
       // P1: the harppi's pen -- a body in the drawing colour, a wooden cone, a coloured tip --
-      // with a dark cap at the back.
-      function drawPenAt(tip, color) {
-        var L = PEN_LENGTH_PX;
-        var W = PEN_WIDTH_PX;
-        var coneStart = along(tip, 0.22, L);
-        var bodyEnd = along(tip, 0.9, L);
-        fillQuad(quad(coneStart, bodyEnd, W, W), color, OUTLINE);
-        fillQuad(quad(bodyEnd, along(tip, 1, L), W, W), "rgba(24, 24, 28, 0.95)", OUTLINE);
-        fillQuad(quad(tip, coneStart, 0, W), "rgba(230, 210, 170, 0.95)", OUTLINE);
-        fillQuad(quad(tip, along(tip, 0.09, L), 0, W * 0.4), color, null);
+      // with a dark cap at the back. `c`, `L`, `W` and `dir` default to the pointer pen's.
+      function drawPenAt(tip, color, c, L, W, dir) {
+        L = L || PEN_LENGTH_PX;
+        W = W || PEN_WIDTH_PX;
+        var coneStart = along(tip, 0.22, L, dir);
+        var bodyEnd = along(tip, 0.9, L, dir);
+        fillQuad(quad(coneStart, bodyEnd, W, W, dir), color, OUTLINE, c);
+        fillQuad(quad(bodyEnd, along(tip, 1, L, dir), W, W, dir), "rgba(24, 24, 28, 0.95)", OUTLINE, c);
+        fillQuad(quad(tip, coneStart, 0, W, dir), "rgba(230, 210, 170, 0.95)", OUTLINE, c);
+        fillQuad(quad(tip, along(tip, 0.09, L, dir), 0, W * 0.4, dir), color, null, c);
       }
 
       // P2: a rubber block, pink at the working end, in a blue sleeve.
@@ -935,7 +941,38 @@
         ctx.restore();
       }
 
+      // T13: the toolbox pens, lying flat, tip to the left, at their container's width.
+      var PEN_PICK_HEIGHT_PX = 20;
+      var PEN_PICK_WIDTH_PX = 12;
+      function drawPenPickers() {
+        if (!penContainer) {
+          return;
+        }
+        Array.prototype.forEach.call(penContainer.children, function (pen) {
+          var w = pen.clientWidth;
+          if (!(w > 0)) {
+            return;
+          }
+          var dpr = window.devicePixelRatio || 1;
+          var h = PEN_PICK_HEIGHT_PX;
+          pen.style.height = h + "px";
+          pen.width = Math.max(1, Math.round(w * dpr));
+          pen.height = Math.max(1, Math.round(h * dpr));
+          var c = pen.getContext("2d");
+          c.setTransform(dpr, 0, 0, dpr, 0, 0);
+          c.clearRect(0, 0, w, h);
+          var pad = 3;
+          drawPenAt({ x: pad, y: h / 2 }, pen.dataset.color, c, w - 2 * pad, PEN_PICK_WIDTH_PX, { x: 1, y: 0 });
+        });
+      }
+
       function setButtonStates() {
+        if (penContainer) {
+          Array.prototype.forEach.call(penContainer.children, function (pen) {
+            pen.classList.toggle("active", pen.dataset.color === effectiveMode());
+            pen.classList.toggle("disabled", !state.enabled);
+          });
+        }
         Array.prototype.forEach.call(toolbarContainer.children, function (btn) {
           var isActive =
             (btn.dataset.color && btn.dataset.color === effectiveMode()) ||
@@ -1176,7 +1213,28 @@
 
       function buildToolbar() {
         toolbarContainer.innerHTML = "";
+        // T13 (user, 2026-12-09: "above ruler, 3 pens for the 3 colors. Remove the buttons."):
+        // with a `penContainer`, each colour is a pen picture there (pressed to select it);
+        // without one, the earlier swatch buttons in the toolbar.
+        if (penContainer) {
+          penContainer.innerHTML = "";
+          ALLOWED_COLORS.forEach(function (color) {
+            var pen = document.createElement("canvas");
+            pen.className = "pen-pick";
+            pen.dataset.color = color;
+            pen.title = color + " pen";
+            pen.addEventListener("click", function () {
+              if (state.enabled) {
+                setMode(color);
+              }
+            });
+            penContainer.appendChild(pen);
+          });
+        }
         ALLOWED_COLORS.forEach(function (color) {
+          if (penContainer) {
+            return;
+          }
           var btn = document.createElement("button");
           btn.type = "button";
           btn.className = "draw-swatch draw-swatch-" + color;
@@ -1268,6 +1326,9 @@
       return {
         // U33: apply a parsed tools-config.json object (its optional `keys`). An invalid `keys`
         // keeps the defaults, with the reason in the console.
+        // T13: redraw the toolbox pens at their current width (the page calls this when the
+        // toolbox is laid out).
+        drawPenPickers: drawPenPickers,
         setConfig: function (config) {
           var result = colorKeysFromConfig(config);
           if (result.error) {
