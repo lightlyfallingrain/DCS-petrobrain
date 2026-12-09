@@ -313,7 +313,18 @@ test("tickLabelKm returns \"\" for non-finite input (sane values)", () => {
 
 test("harppiSpecFromConfig reads the first harppi when valid", () => {
   const result = Harppi.harppiSpecFromConfig({ harppis: [{ max_spread_km: 20, spread_step_km: 1 }] });
-  assert.deepEqual(result, { spec: { maxSpreadKm: 20, spreadStepKm: 1 }, error: null });
+  assert.deepEqual(result, { spec: { maxSpreadKm: 20, spreadStepKm: 1, labelSizeKm: 0.9 }, error: null });
+});
+
+test("harppiSpecFromConfig reads an optional label_size_km, and rejects a bad one", () => {
+  const ok = Harppi.harppiSpecFromConfig({ harppis: [{ max_spread_km: 20, spread_step_km: 1, label_size_km: 2 }] });
+  assert.equal(ok.error, null);
+  assert.equal(ok.spec.labelSizeKm, 2);
+  for (const bad of [0, -1, "2", 1000, NaN]) {
+    const r = Harppi.harppiSpecFromConfig({ harppis: [{ max_spread_km: 20, spread_step_km: 1, label_size_km: bad }] });
+    assert.equal(typeof r.error, "string");
+    assert.deepEqual(r.spec, Harppi.DEFAULT_HARPPI_SPEC);
+  }
 });
 
 test("harppiSpecFromConfig falls back to the built-in default with an error when harppis is missing/empty", () => {
@@ -355,6 +366,6 @@ test("harppiSpecFromConfig falls back once the tick count would exceed HARPPI_MA
   assert.match(result.error, /more than .* scale ticks/);
 });
 
-test("DEFAULT_HARPPI_SPEC is the task's own first cut: 40 km max, 0.5 km step", () => {
-  assert.deepEqual(Harppi.DEFAULT_HARPPI_SPEC, { maxSpreadKm: 40, spreadStepKm: 0.5 });
+test("DEFAULT_HARPPI_SPEC is the first cut: 40 km max, 0.5 km step, 0.9 km numbers", () => {
+  assert.deepEqual(Harppi.DEFAULT_HARPPI_SPEC, { maxSpreadKm: 40, spreadStepKm: 0.5, labelSizeKm: 0.9 });
 });

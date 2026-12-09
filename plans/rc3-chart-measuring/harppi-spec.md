@@ -111,3 +111,6 @@ marker side, and the minor ticks so dense they merge into a solid band.
 
 - **H11 — Ticks and numbers on the marker side of the bow only; the arc stays full width**
   (user, 2026-12-09: *"we do'nt need ticks on the negatice numbers, but keep the arc"*).
+- **H12 — The bow number size is configurable** (user, 2026-12-09: *"make the text (number) size
+  configurable"*): `label_size_km` in the first `harppis` entry, the text height on the map in km
+  (default 0.9). It still shrinks to fit between majors.

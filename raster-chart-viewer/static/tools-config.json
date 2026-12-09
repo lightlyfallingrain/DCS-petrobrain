@@ -11,7 +11,8 @@
     {
       "name": "40 km",
       "max_spread_km": 40,
-      "spread_step_km": 0.5
+      "spread_step_km": 0.5,
+      "label_size_km": 0.9
     }
   ]
 }

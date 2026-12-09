@@ -84,7 +84,13 @@
   // The built-in harppi (task brief first cuts: "max 40 km, step 0.5 km"). The harppi actually
   // used comes from the first entry of static/tools-config.json's new "harppis" list (H8); this
   // is the fallback when that file is missing or its first harppi is invalid.
-  var DEFAULT_HARPPI_SPEC = { maxSpreadKm: 40, spreadStepKm: 0.5 };
+  var DEFAULT_HARPPI_SPEC = { maxSpreadKm: 40, spreadStepKm: 0.5, labelSizeKm: 0.9 };
+
+  // Bow number height on the map, in km (user, 2026-12-09: "make the text (number) size
+  // configurable"): tools-config.json's optional `label_size_km`. The text scales with the map
+  // like the rest of the harppi. Bounds keep a typo sane.
+  var HARPPI_LABEL_SIZE_MIN_KM = 0.05;
+  var HARPPI_LABEL_SIZE_MAX_KM = 20;
 
   // Sane bounds for a configured harppi: a spread beyond a few hundred km stops being a usable
   // drawing-compass radius on a DCS theatre map (smaller than the ruler's own 2,000 km ceiling,
@@ -126,10 +132,10 @@
   var BOW_RADIUS_ARM_FRACTION = 0.35;
   var TICK_LEN_BOW_FRACTION = 1 / 6;
   var MAJOR_TICK_LEN_BOW_FRACTION = 1 / 3;
-  // Bow numbers (H10, user 2026-12-09: "the numbers are way too large"): a small fraction of the
-  // bow radius, drawn outside the bow, and dropped when neighbouring majors are too close on
-  // screen for them to fit. Minor ticks closer than MIN_TICK_SPACING_SCREEN_PX are not drawn.
-  var LABEL_HEIGHT_BOW_FRACTION = 1 / 10;
+  // Bow numbers (H10, user 2026-12-09: "the numbers are way too large"): their height is the
+  // configured label_size_km, drawn outside the bow, shrunk to fit between neighbouring majors and
+  // hidden below LABEL_MIN_SCREEN_PX. Minor ticks closer than MIN_TICK_SPACING_SCREEN_PX are not
+  // drawn.
   var MIN_TICK_SPACING_SCREEN_PX = 3;
   var LABEL_MIN_SCREEN_PX = 6;
 
@@ -462,7 +468,13 @@
     if (maxSpreadKm / spreadStepKm > HARPPI_MAX_TICKS) {
       return fallback("more than " + HARPPI_MAX_TICKS + " scale ticks");
     }
-    return { spec: { maxSpreadKm: maxSpreadKm, spreadStepKm: spreadStepKm }, error: null };
+    var labelSizeKm = h.label_size_km === undefined ? DEFAULT_HARPPI_SPEC.labelSizeKm : h.label_size_km;
+    if (!isFiniteNumber(labelSizeKm) || labelSizeKm < HARPPI_LABEL_SIZE_MIN_KM || labelSizeKm > HARPPI_LABEL_SIZE_MAX_KM) {
+      return fallback(
+        "label_size_km must be a number from " + HARPPI_LABEL_SIZE_MIN_KM + " to " + HARPPI_LABEL_SIZE_MAX_KM
+      );
+    }
+    return { spec: { maxSpreadKm: maxSpreadKm, spreadStepKm: spreadStepKm, labelSizeKm: labelSizeKm }, error: null };
   }
 
   var core = {
@@ -685,7 +697,7 @@
               var tickLenPx = Math.max(bowRadiusPx * TICK_LEN_BOW_FRACTION, 2);
               var majorTickLenPx = Math.max(bowRadiusPx * MAJOR_TICK_LEN_BOW_FRACTION, 4);
               var ticks = core.quadrantTickList(armPx, spec.maxSpreadKm * CHART_PX_PER_KM, spec.spreadStepKm * CHART_PX_PER_KM);
-              var labelHeightPx = bowRadiusPx * LABEL_HEIGHT_BOW_FRACTION; // upper bound; see below
+              var labelHeightPx = spec.labelSizeKm * CHART_PX_PER_KM * scale; // configured; capped below
               // Screen spacing along the bow between neighbouring minor ticks, and between
               // neighbouring major ticks, at their tightest (the scale is non-linear in angle).
               var minorGapPx = Infinity;
