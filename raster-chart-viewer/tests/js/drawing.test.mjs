@@ -428,3 +428,32 @@ test("setSnappedEndpoint returns false for a malformed stroke/point (sane values
   assert.equal(Drawing.setSnappedEndpoint(null, [0, 0]), false);
   assert.equal(Drawing.setSnappedEndpoint({ points: [] }, [NaN, 0]), false);
 });
+
+// -- U33: pen colour keys from tools-config.json ----------------------------------------------
+
+test("colorKeysFromConfig: defaults 1/2/3 when keys is left out", () => {
+  const r = Drawing.colorKeysFromConfig({});
+  assert.equal(r.error, null);
+  assert.deepEqual(r.map, { 1: "red", 2: "blue", 3: "black" });
+});
+
+test("colorKeysFromConfig reads custom keys, letters case-insensitive, a colour may be left out", () => {
+  const r = Drawing.colorKeysFromConfig({ keys: { red: "R", black: "k" } });
+  assert.equal(r.error, null);
+  assert.deepEqual(r.map, { r: "red", k: "black" });
+});
+
+test("colorKeysFromConfig falls back to the defaults on a bad entry", () => {
+  for (const keys of [{ green: "4" }, { red: "12" }, { red: " " }, { red: 1 }, { red: "a", blue: "A" }, [], "x"]) {
+    const r = Drawing.colorKeysFromConfig({ keys });
+    assert.ok(r.error, JSON.stringify(keys));
+    assert.deepEqual(r.map, { 1: "red", 2: "blue", 3: "black" });
+  }
+});
+
+test("the shipped tools-config.json's keys are valid", async () => {
+  const fs = await import("node:fs");
+  const { parseCommentedJson } = (await import("../../static/config-comments.js")).default;
+  const config = parseCommentedJson(fs.readFileSync(new URL("../../static/tools-config.json", import.meta.url), "utf8"));
+  assert.equal(Drawing.colorKeysFromConfig(config).error, null);
+});

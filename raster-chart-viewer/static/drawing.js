@@ -396,8 +396,58 @@
     return { layers: layers, activeLayerId: activeLayerId };
   }
 
+  // U33 (user, 2026-12-09: "keypress: '1' -> select red pen, '2' -> select blue pen, '3' ->
+  // select black pen -- into config file"): tools-config.json's optional `keys` object maps a pen
+  // colour to the one key that selects it. Left out, these defaults apply.
+  var DEFAULT_COLOR_KEYS = { red: "1", blue: "2", black: "3" };
+
+  // The key -> colour map to use from a parsed tools-config.json object. Returns {map, error}:
+  // `map` is keyed by the lower-cased key. Valid means `keys` is an object whose entries name only
+  // pen colours, each a single printable character other than Space (which pans), no two colours
+  // on the same key. A colour left out has no key. Invalid -> the defaults, with `error` saying
+  // why, for the page to log (the same fallback posture as the ruler and harppi specs).
+  function colorKeysFromConfig(config) {
+    function toMap(keys) {
+      var map = {};
+      Object.keys(keys).forEach(function (color) {
+        map[keys[color].toLowerCase()] = color;
+      });
+      return map;
+    }
+    function fallback(error) {
+      return { map: toMap(DEFAULT_COLOR_KEYS), error: error };
+    }
+    if (!config || typeof config !== "object" || config.keys === undefined) {
+      return { map: toMap(DEFAULT_COLOR_KEYS), error: null };
+    }
+    var keys = config.keys;
+    if (!keys || typeof keys !== "object" || Array.isArray(keys)) {
+      return fallback("keys must be an object");
+    }
+    var seen = {};
+    var names = Object.keys(keys);
+    for (var i = 0; i < names.length; i++) {
+      var color = names[i];
+      var key = keys[color];
+      if (ALLOWED_COLORS.indexOf(color) === -1) {
+        return fallback("keys: unknown pen colour '" + color + "' (use " + ALLOWED_COLORS.join(", ") + ")");
+      }
+      if (typeof key !== "string" || key.length !== 1 || key === " ") {
+        return fallback("keys." + color + " must be a single character other than space");
+      }
+      var lower = key.toLowerCase();
+      if (seen[lower]) {
+        return fallback("keys: '" + key + "' is given to both " + seen[lower] + " and " + color);
+      }
+      seen[lower] = color;
+    }
+    return { map: toMap(keys), error: null };
+  }
+
   var core = {
     ALLOWED_COLORS: ALLOWED_COLORS,
+    DEFAULT_COLOR_KEYS: DEFAULT_COLOR_KEYS,
+    colorKeysFromConfig: colorKeysFromConfig,
     MARKER_WIDTH_CHART_PX: MARKER_WIDTH_CHART_PX,
     MIN_SCREEN_WIDTH_PX: MIN_SCREEN_WIDTH_PX,
     POINT_THIN_SCREEN_PX: POINT_THIN_SCREEN_PX,
@@ -434,6 +484,8 @@
     //   toolbarContainer -- an empty element this populates with the colour/hand/undo/clear
     //                       buttons.
     //   canvas           -- the <canvas> overlay, already positioned over viewerElement by CSS.
+    //   onModeChange     -- optional `(mode) => void`, called whenever a colour or hand mode is
+    //                       selected (harppi H22: its pen shows the selected colour at once).
     //   findNearestSnapEdge -- optional: chart-tools.js's own `(chartPoint) => candidate | null`
     //                       (RC-3 next stage, snap-spec.md S2). Omitted entirely, every stroke is
     //                       freehand, exactly as before this stage.
@@ -632,14 +684,24 @@
         state.mode = mode;
         applyDrawModeGestures(mode !== "hand");
         setButtonStates();
+        // Harppi H22 (user, 2026-12-09: "when drawing color is selected from tool bar,
+        // immediately change harppi pen color to match"): tell the page, so tools that show the
+        // selected colour repaint now rather than on their next move.
+        if (typeof options.onModeChange === "function") {
+          options.onModeChange(mode);
+        }
       }
 
       function isTypingTarget(element) {
         if (!element) {
           return false;
         }
+        // Text entry only. A <select> is not one: the page's terrain picker keeps focus after a
+        // choice (clicks on the chart do not take it), and counting it here silently disabled
+        // the pen keys and Space-to-pan for the rest of the session (U33, user 2026-12-09:
+        // "nothing happens on 1,2,3 keypress").
         var tag = element.tagName;
-        return tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || element.isContentEditable;
+        return tag === "INPUT" || tag === "TEXTAREA" || element.isContentEditable;
       }
 
       // The Undo button and Cmd-Z / Ctrl-Z (user, 2026-12-09: "Cmd-Z / Ctrl-Z act as undo"):
@@ -654,7 +716,20 @@
         redraw();
       }
 
+      var colorKeyMap = colorKeysFromConfig(null).map; // U33; replaced by setConfig
+
       function onKeyDown(e) {
+        // U33: a configured key selects its pen colour, like the toolbar swatch. Not with a
+        // modifier held (Cmd/Ctrl/Alt shortcuts stay the browser's), not while typing, and not
+        // mid-stroke (the stroke keeps the colour it started with).
+        if (!e.metaKey && !e.ctrlKey && !e.altKey && typeof e.key === "string" && e.key.length === 1) {
+          var keyColor = colorKeyMap[e.key.toLowerCase()];
+          if (keyColor && state.enabled && !state.activeStroke && !isTypingTarget(document.activeElement)) {
+            setMode(keyColor);
+            e.preventDefault();
+            return;
+          }
+        }
         if (
           (e.key === "z" || e.key === "Z") &&
           (e.metaKey || e.ctrlKey) &&
@@ -889,6 +964,15 @@
       window.addEventListener("keyup", onKeyUp);
 
       return {
+        // U33: apply a parsed tools-config.json object (its optional `keys`). An invalid `keys`
+        // keeps the defaults, with the reason in the console.
+        setConfig: function (config) {
+          var result = colorKeysFromConfig(config);
+          if (result.error) {
+            console.warn("tools-config.json: " + result.error + "; using the default pen keys 1/2/3");
+          }
+          colorKeyMap = result.map;
+        },
         // Call on every terrain/tier open (U1): switches the sessionStorage bucket when the
         // terrain changed, and enables/disables the whole tool group depending on whether `tier`
         // is the 32m tier.

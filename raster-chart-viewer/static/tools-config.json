@@ -20,6 +20,19 @@
     Tools already on the map take the new settings on reload.
 
   ---------------------------------------------------------------------------------------------
+  KEYS (pen colour shortcuts)
+  ---------------------------------------------------------------------------------------------
+    "keys" maps a pen colour to the key that selects it, like clicking its toolbar swatch.
+    red / blue / black   text   One character, not space. Letters ignore case.
+                                Default: red "1", blue "2", black "3".
+    A colour left out has no key; leave out "keys" entirely for the defaults.
+    Rule: no two colours on the same key. Any bad entry -> the defaults are used.
+    Keys do nothing while Cmd/Ctrl/Alt is held, while typing in a text field, or while a
+    stroke is being drawn.
+    Browser keyboard extensions (e.g. Vimium) can take these keys before the page sees them:
+    add the viewer's address to the extension's exclusions.
+
+  ---------------------------------------------------------------------------------------------
   RULERS
   ---------------------------------------------------------------------------------------------
     name            text     A label for you. Not shown anywhere yet.
@@ -41,9 +54,10 @@
   ---------------------------------------------------------------------------------------------
     name            text     A label for you. Not shown anywhere yet.
     max_spread_km   number   Widest the dividers open. Required.          up to 500
-    spread_step_km  number   The step the spread snaps to when you open or close the
-                             dividers. At least 0.05, at most max_spread_km.
-                             Independent of the ticks: a 0.1 step with 1 km ticks is fine.
+    spread_step_km  number   The step the spread snaps to. NO EFFECT AT THE MOMENT: since the
+                             click redesign no gesture snaps the spread (Shift-drags on the
+                             arms are free). Still read and checked: at least 0.05, at most
+                             max_spread_km.
     minor_tick_km   number   Distance between short bow ticks. At least 0.05, at most
                              max_spread_km.
                              Rule: at most 4000 bow ticks (max_spread_km / minor_tick_km)
@@ -66,6 +80,7 @@
                              than arm_length_km.
 */
 {
+  "keys": { "red": "1", "blue": "2", "black": "3" },
   "rulers": [
     {
       "name": "10 km",

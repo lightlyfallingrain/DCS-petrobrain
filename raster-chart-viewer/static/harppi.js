@@ -36,20 +36,17 @@
 // the ruler's own length is -- "existing rulers keep their own length and take the new ticks"
 // (U27), applied here as "existing harppis keep their own spread and take the new arm length."
 //
-// Four hit zones, all circles (no rectangle body, unlike the ruler): the needle ("body", so
-// chart-tools.js's existing generic translate-the-whole-tool gesture handles it unchanged, H6);
-// the marker tip (swings the whole harppi about the needle, *and* draws an arc into drawing.js's
-// active stroke while held, H6's "drag from the marker... draws"); the pivot/"top" body around the
-// hinge (swings about the needle like the marker, but never draws, H6); and the small yellow
-// hinge circle (sets the spread with the needle and bearing both fixed, dragging it toward/away
-// from the needle-marker line, H5 -- the wheel-based "mouse wheel sets km" of the original ask is
-// gone, superseded by U18/H5). This needed two small, generic (not harppi-specific) extensions to
-// chart-tools.js's gesture dispatch -- see that module's own comment: a tool's `handleDrag(zone,
-// point)` now receives the whole hit-test zone object (so a kind can distinguish more than the
-// ruler's two named ends) and may also return `lengthPx` (so a drag can change spread, not only
-// position/bearing); and two new optional per-instance hooks, `handleDragStart`/`handleDragEnd`,
-// fire once at gesture start/end so the marker-tip drag can open/close its own stroke without any
-// *other* change to the manager's press-priority arbitration.
+// Hit zones are the drawn parts themselves (H20, no handle circles since H19), most specific
+// first (hitTestHarppiParts): the pen (swings about the needle and draws in the selected colour;
+// Shift changes nothing), the hinge block and grip (swing, no drawing), the metal scale band
+// ("body", moves only, Shift refused -- H24), the needle arm ("body": chart-tools.js's generic
+// move; with Shift the pen point stays fixed), and the pen arm (swings; with Shift the needle
+// stays fixed). Every drag is grab-relative. The Shift drags solve for the spread and bearing that
+// keep the grabbed arm spot under the cursor (solveArmSpotDrag, H21) -- the arms keep their
+// length, so a uniform scale would let that spot drift. chart-tools.js passes the handlers the
+// pressed zone, the live Shift state and the press point (handleDrag(zone, point, mods),
+// handleDragStart(zone, mods, point), shiftDragStart(point, zone)), and applies any `lengthPx` a
+// drag returns.
 //
 // Drawing while dragging the marker: the "narrow interface into drawing.js" the plan asked for
 // (not reaching into drawing.js's own stroke/layer internals) is three functions passed in by the
@@ -65,8 +62,8 @@
 // pointer landing... abandons" whatever gesture is in progress, deliberately, so a pinch/pan is
 // never mistaken for a tool drag), and giving one specific tool kind a genuine two-pointer
 // combined gesture would mean special-casing the shared manager's press-priority arbitration for
-// harppi alone. Not done here, per the task's own "otherwise say so and leave touch using the
-// hinge circle" -- touch sets the spread with the yellow hinge circle (H5), the same as the mouse.
+// harppi alone. Not done here. Touch versions of the Shift drags (H20/H21) are TBD by the user;
+// on touch the arms move and swing the harppi but cannot change its spread yet.
 //
 // Same two-layer shape as ruler.js: a pure core (geometry, config parsing) with no DOM, exported
 // for `node --test`; a chart-tools wiring layer on top, built only when a browser `document`
@@ -133,24 +130,23 @@
   // every 5 km). First cut, tuned by eye, matching the ruler's own major/minor ratio in spirit.
   var HARPPI_MAJOR_TICK_STEP_COUNT = 10;
 
-  // Hit/draw radii, chart px, as fractions of the *current* arm length (so they scale with
-  // whatever maxSpreadKm the harppi is configured for, the way the ruler's own handle radii are
-  // fractions of its fixed width). First cuts, tuned by eye like every other first-cut geometry
-  // constant in this module.
-  var NEEDLE_HIT_RADIUS_ARM_FRACTION = 1 / 15;
-  var NEEDLE_DRAW_RADIUS_ARM_FRACTION = 1 / 22;
-  var MARKER_HIT_RADIUS_ARM_FRACTION = 1 / 15;
-  var MARKER_DRAW_RADIUS_ARM_FRACTION = 1 / 22;
-  var HINGE_HIT_RADIUS_ARM_FRACTION = 1 / 12;
-  var HINGE_DRAW_RADIUS_ARM_FRACTION = 1 / 18;
-  // The broader "swing without drawing" zone around the hinge/pivot body, checked only once the
-  // small hinge circle itself has missed (hitTestHarppi's own priority order).
-  var PIVOT_HIT_RADIUS_ARM_FRACTION = 1 / 4;
   // The bow's own radius, drawn between the two arms near the hinge -- smaller than the arm
   // length, so it reads as a part fixed to the hinge end of the arms, not the arms themselves.
   var BOW_RADIUS_ARM_FRACTION = 0.35;
-  var TICK_LEN_BOW_FRACTION = 1 / 6;
-  var MAJOR_TICK_LEN_BOW_FRACTION = 1 / 3;
+  // H17 look (user, 2026-12-09, a photo of a metal school compass): all as fractions of the arm
+  // length, so the drawing scales with zoom. ARM_WIDTH: the flat bar's width at the hinge (it
+  // tapers to ARM_TIP_WIDTH_RATIO of that); NEEDLE_STEP_AT: where the needle arm steps down to the
+  // steel point; PEN_CLAMP_AT / PEN_START_AT: where the pen arm's clamp sits and the pen begins;
+  // GRIP_LENGTH: the black grip above the hinge (inside the pivot swing zone, 1/4 arm).
+  var ARM_WIDTH_ARM_FRACTION = 0.06;
+  var ARM_TIP_WIDTH_RATIO = 0.6;
+  var NEEDLE_STEP_AT = 0.9;
+  var PEN_CLAMP_AT = 0.68;
+  var PEN_START_AT = 0.6;
+  var GRIP_LENGTH_ARM_FRACTION = 0.22;
+  // Shortened (user, 2026-12-09: "Shorten the ticks.") from 1/6 and 1/3 of the bow radius.
+  var TICK_LEN_BOW_FRACTION = 1 / 12;
+  var MAJOR_TICK_LEN_BOW_FRACTION = 1 / 6;
   // Bow numbers (H10, user 2026-12-09: "the numbers are way too large"): their height is the
   // configured label_size_km, drawn outside the bow, not capped by the tick spacing, and
   // hidden below LABEL_MIN_SCREEN_PX. Minor ticks closer than MIN_TICK_SPACING_SCREEN_PX are not
@@ -294,79 +290,305 @@
     return Math.atan2(-side.y, -side.x);
   }
 
-  // The new bearing (degrees, [0, 360)) for swinging the harppi so its marker/pivot arm points at
-  // `point` from `center` (the needle) -- used for both the marker-end and the pivot/"top" drags
-  // (H6: both swing about the needle; only the marker drag also draws, decided one level up in
-  // the DOM wiring below). Returns null when `point` sits on top of `center` (no defined
-  // direction) or any input is non-finite -- sane values: keep the previous bearing rather than
-  // spin toward an arbitrary one.
-  function swingAngleDeg(center, point) {
+  // H20: the harppi's parts in the frame of `center` (chart px), for hit-testing -- the same
+  // proportions draw() paints with (ARM_WIDTH_ARM_FRACTION etc.): needle, marker (pen tip),
+  // hinge, the grip's far end, where the pen begins on the pen arm, and the arm width. Returns
+  // null for degenerate or non-finite input.
+  function harppiParts(center, angleDeg, spreadPx, armLengthPx) {
+    var marker = markerPoint(center, angleDeg, spreadPx);
+    var hinge = hingePoint(center, angleDeg, spreadPx, armLengthPx);
+    if (!marker || !hinge || !isFiniteNumber(armLengthPx) || armLengthPx <= 0) {
+      return null;
+    }
+    var side = hingeSideUnit(angleDeg);
+    if (!side) {
+      return null;
+    }
+    var gripLen = armLengthPx * GRIP_LENGTH_ARM_FRACTION;
+    return {
+      needle: { x: center.x, y: center.y },
+      marker: marker,
+      hinge: hinge,
+      gripEnd: { x: hinge.x + side.x * gripLen, y: hinge.y + side.y * gripLen },
+      penStart: pointAlong(hinge, marker, PEN_START_AT),
+      widthPx: armLengthPx * ARM_WIDTH_ARM_FRACTION
+    };
+  }
+
+  // Distance from `p` to the segment a-b (all finite points); a zero-length segment is a point.
+  function distanceToSegment(p, a, b) {
+    var dx = b.x - a.x;
+    var dy = b.y - a.y;
+    var len2 = dx * dx + dy * dy;
+    var t = len2 > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0;
+    var qx = a.x + t * dx - p.x;
+    var qy = a.y + t * dy - p.y;
+    return Math.sqrt(qx * qx + qy * qy);
+  }
+
+  // H24: the scale band's extent, chart px, for a bow of `bowRadiusPx` with numbers
+  // `labelSizePx` tall: the band covers the major ticks inside the arc and the numbers outside
+  // it, and runs `padRad` past both ends of the scale. draw() paints this same band (scaled).
+  function bowBandExtent(bowRadiusPx, labelSizePx) {
+    if (!isFiniteNumber(bowRadiusPx) || bowRadiusPx <= 0 || !isFiniteNumber(labelSizePx) || labelSizePx < 0) {
+      return null;
+    }
+    return {
+      inner: Math.max(bowRadiusPx * (1 - MAJOR_TICK_LEN_BOW_FRACTION - 0.03), 0),
+      outer: bowRadiusPx + labelSizePx * 1.8,
+      padRad: Math.min(labelSizePx / bowRadiusPx, 0.3)
+    };
+  }
+
+  // H24: is `point` on the scale band of the harppi at center/angleDeg/armLengthPx? `bow`:
+  // {radiusPx, labelPx, maxSpreadPx}, chart px.
+  function onBowBand(point, hinge, angleDeg, armLengthPx, bow) {
+    if (!bow) {
+      return false;
+    }
+    var band = bowBandExtent(bow.radiusPx, bow.labelPx);
+    var halfMax = apexHalfAngleRad(bow.maxSpreadPx, armLengthPx);
+    var bisector = bisectorAngleRad(angleDeg);
+    if (!band || halfMax === null || bisector === null) {
+      return false;
+    }
+    var dx = point.x - hinge.x;
+    var dy = point.y - hinge.y;
+    var r = Math.sqrt(dx * dx + dy * dy);
+    if (r < band.inner || r > band.outer) {
+      return false;
+    }
+    var d = Math.atan2(dy, dx) - bisector;
+    d = Math.atan2(Math.sin(d), Math.cos(d)); // wrap to (-pi, pi]
+    return Math.abs(d) <= halfMax + band.padRad;
+  }
+
+  // H20 hit test: which part of the harppi `point` is on, most specific first --
+  //   the pen (body, clamp and tip)            -> {zone: "handle", part: "marker"}  (draws)
+  //   the hinge block and grip                 -> {zone: "handle", part: "pivot"}   (swings)
+  //   the scale band (H24, when `bow` is given) -> {zone: "body", part: "band"}  (moves only)
+  //   the needle arm, bar and point            -> {zone: "body"}  (moves; Shift: about the pen)
+  //   the pen arm, hinge to pen                -> {zone: "handle", part: "penArm"} (swings;
+  //                                                Shift: rotate-and-scale about the needle)
+  // Each part is grabbable within half the arm width of its centre line. Returns null for no hit
+  // or non-finite input.
+  function hitTestHarppiParts(point, center, angleDeg, spreadPx, armLengthPx, bow) {
+    if (!point || !isFiniteNumber(point.x) || !isFiniteNumber(point.y)) {
+      return null;
+    }
+    var parts = harppiParts(center, angleDeg, spreadPx, armLengthPx);
+    if (!parts || !parts.penStart) {
+      return null;
+    }
+    var r = parts.widthPx / 2;
+    if (distanceToSegment(point, parts.penStart, parts.marker) <= r) {
+      return { zone: "handle", part: "marker" };
+    }
     if (
-      !center || !isFiniteNumber(center.x) || !isFiniteNumber(center.y) ||
-      !point || !isFiniteNumber(point.x) || !isFiniteNumber(point.y)
+      distanceToSegment(point, parts.hinge, parts.gripEnd) <= parts.widthPx * 0.55 ||
+      distanceToSegment(point, parts.hinge, parts.hinge) <= parts.widthPx * 1.2
+    ) {
+      return { zone: "handle", part: "pivot" };
+    }
+    if (onBowBand(point, parts.hinge, angleDeg, armLengthPx, bow)) {
+      return { zone: "body", part: "band" };
+    }
+    if (distanceToSegment(point, parts.hinge, parts.needle) <= r) {
+      return { zone: "body" };
+    }
+    if (distanceToSegment(point, parts.hinge, parts.penStart) <= r) {
+      return { zone: "handle", part: "penArm" };
+    }
+    return null;
+  }
+
+  // H20: the turn (and distance ratio) that carry `grab` to `point` about `pivot`. The plain
+  // swings use the turn; the Shift drags solve for the spread instead (solveArmSpotDrag, H21),
+  // because the arms keep their length and a uniform scale would let the grabbed spot drift.
+  // Returns {dAngleDeg, scale}, or null when either point sits on the pivot or input is
+  // non-finite (sane values: keep the last pose).
+  function rotateScaleAbout(pivot, grab, point) {
+    if (
+      !pivot || !grab || !point ||
+      !isFiniteNumber(pivot.x) || !isFiniteNumber(pivot.y) ||
+      !isFiniteNumber(grab.x) || !isFiniteNumber(grab.y) ||
+      !isFiniteNumber(point.x) || !isFiniteNumber(point.y)
     ) {
       return null;
     }
-    var dx = point.x - center.x;
-    var dy = point.y - center.y;
-    if (Math.sqrt(dx * dx + dy * dy) < 1e-6) {
+    var gx = grab.x - pivot.x;
+    var gy = grab.y - pivot.y;
+    var px = point.x - pivot.x;
+    var py = point.y - pivot.y;
+    var gl = Math.sqrt(gx * gx + gy * gy);
+    var pl = Math.sqrt(px * px + py * py);
+    if (gl < 1e-6 || pl < 1e-6) {
       return null;
     }
-    return normalizeAngleDeg((Math.atan2(dy, dx) * 180) / Math.PI);
+    var d = Math.atan2(py, px) - Math.atan2(gy, gx);
+    return { dAngleDeg: (d * 180) / Math.PI, scale: pl / gl };
   }
 
-  // H5/H9: dragging the yellow hinge circle sets the spread, needle and bearing both fixed, by
-  // the pointer's position *along* the needle-marker line (local x; user 2026-12-09: "swap how x
-  // and y axis drag work on the yellow circle"). The hinge always sits above the midpoint of
-  // needle and marker, so its along-line position is spread / 2: spread = 2 * local x, clamped to
-  // [0, 2 * armLengthPx] (the widest a fixed-arm compass can open). Movement across the line has
-  // no effect. Returns the raw, unsnapped spread in chart px, or null for degenerate/non-finite
-  // input -- the caller snaps it to the configured step and clamps it to the configured maximum.
-  function hingeDragSpreadPx(point, center, angleDeg, armLengthPx) {
+  // H21: a spot on one arm, in the harppi's own local frame (origin at the needle, +x toward the
+  // pen point, the hinge on the -y side), for a spread `spreadPx` and arm length `armPx`.
+  // `arm` is "pen" (hinge to pen point) or "needle" (hinge to needle); `f` is the fraction along
+  // that arm from the hinge, `l` the offset across it (along the arm's left normal). Returns null
+  // when the spread cannot be reached by arms that long.
+  function armSpotLocal(arm, f, l, spreadPx, armPx) {
+    var halfS = spreadPx / 2;
+    var h2 = armPx * armPx - halfS * halfS;
+    if (!(h2 >= 0)) {
+      return null;
+    }
+    var hinge = { x: halfS, y: -Math.sqrt(h2) };
+    var end = arm === "pen" ? { x: spreadPx, y: 0 } : { x: 0, y: 0 };
+    var ux = (end.x - hinge.x) / armPx;
+    var uy = (end.y - hinge.y) / armPx;
+    return { x: hinge.x + f * (end.x - hinge.x) - l * uy, y: hinge.y + f * (end.y - hinge.y) + l * ux };
+  }
+
+  // H21: where `point` sits on `arm` of the harppi at center/angleDeg/spreadPx -- {f, l} as
+  // armSpotLocal reads them. Returns null for degenerate or non-finite input.
+  function armSpotOf(arm, point, center, angleDeg, spreadPx, armPx) {
     var local = toLocalFrame(point, center, angleDeg);
-    if (!local || !isFiniteNumber(armLengthPx) || armLengthPx <= 0) {
+    var hingeL = armSpotLocal(arm, 0, 0, spreadPx, armPx);
+    var endL = armSpotLocal(arm, 1, 0, spreadPx, armPx);
+    if (!local || !hingeL || !endL) {
       return null;
     }
-    return Math.max(0, Math.min(2 * armLengthPx, 2 * local.x));
+    var ux = (endL.x - hingeL.x) / armPx;
+    var uy = (endL.y - hingeL.y) / armPx;
+    var dx = local.x - hingeL.x;
+    var dy = local.y - hingeL.y;
+    return { f: (dx * ux + dy * uy) / armPx, l: -dx * uy + dy * ux };
   }
 
-  // H15: Shift + drag on the pen end -- the pen end follows the pointer, the needle stays fixed.
-  // Bearing is needle-to-pointer; spread is the needle-to-pointer distance, unsnapped ("free
-  // adjustment", user 2026-12-09), clamped to [HARPPI_MIN_STEP_KM, maxSpreadKm]. Returns
-  // {angleDeg, lengthPx} or null for a pointer on the needle or non-finite input (sane values).
-  function freeMarkerDrag(center, point, maxSpreadKm) {
-    var angle = swingAngleDeg(center, point);
-    if (angle === null || !isFiniteNumber(maxSpreadKm) || maxSpreadKm <= 0) {
+  // H21: the spread and bearing that put the recorded arm spot `spot` ({arm, f, l}) under
+  // `pointer`, with `pivot` held fixed -- the needle (pivotIsNeedle) or the pen point. The spot's
+  // distance from the pivot depends only on the spread; it is matched by a coarse scan over
+  // [minSpreadPx, maxSpreadPx] refined by bisection, then the bearing turns the spot onto the
+  // pointer's direction. Out of reach, the spread stops at the nearest limit. Returns
+  // {angleDeg, spreadPx}, or null for degenerate or non-finite input (sane values).
+  function solveArmSpotDrag(spot, pivotIsNeedle, pivot, pointer, armPx, minSpreadPx, maxSpreadPx) {
+    if (
+      !spot || !pivot || !pointer ||
+      !isFiniteNumber(pivot.x) || !isFiniteNumber(pivot.y) ||
+      !isFiniteNumber(pointer.x) || !isFiniteNumber(pointer.y) ||
+      !isFiniteNumber(spot.f) || !isFiniteNumber(spot.l) ||
+      !isFiniteNumber(armPx) || armPx <= 0 ||
+      !isFiniteNumber(minSpreadPx) || !isFiniteNumber(maxSpreadPx) || !(maxSpreadPx > minSpreadPx)
+    ) {
       return null;
     }
-    var dx = point.x - center.x;
-    var dy = point.y - center.y;
-    var distPx = Math.sqrt(dx * dx + dy * dy);
-    var minPx = Math.min(HARPPI_MIN_STEP_KM, maxSpreadKm) * CHART_PX_PER_KM;
-    var maxPx = maxSpreadKm * CHART_PX_PER_KM;
-    return { angleDeg: angle, lengthPx: Math.max(minPx, Math.min(maxPx, distPx)) };
+    var hi = Math.min(maxSpreadPx, 2 * armPx);
+    var lo = Math.max(0, minSpreadPx);
+    // The spot relative to the pivot, in the harppi's local frame, for a spread.
+    function rel(s) {
+      var p = armSpotLocal(spot.arm, spot.f, spot.l, s, armPx);
+      if (!p) {
+        return null;
+      }
+      return pivotIsNeedle ? p : { x: p.x - s, y: p.y };
+    }
+    function err(s) {
+      var r = rel(s);
+      return r ? Math.sqrt(r.x * r.x + r.y * r.y) - target : NaN;
+    }
+    var dx = pointer.x - pivot.x;
+    var dy = pointer.y - pivot.y;
+    var target = Math.sqrt(dx * dx + dy * dy);
+    if (target < 1e-6) {
+      return null;
+    }
+    var N = 64;
+    var best = lo;
+    var bestErr = Infinity;
+    var bracket = null;
+    var prevS = lo;
+    var prevE = err(lo);
+    for (var i = 0; i <= N; i++) {
+      var sI = lo + ((hi - lo) * i) / N;
+      var eI = err(sI);
+      if (isFiniteNumber(eI) && Math.abs(eI) < bestErr) {
+        bestErr = Math.abs(eI);
+        best = sI;
+      }
+      if (i > 0 && isFiniteNumber(prevE) && isFiniteNumber(eI) && prevE * eI <= 0 && !bracket) {
+        bracket = [prevS, sI, prevE];
+      }
+      prevS = sI;
+      prevE = eI;
+    }
+    if (bracket) {
+      var a = bracket[0];
+      var b = bracket[1];
+      var ea = bracket[2];
+      for (var k = 0; k < 50; k++) {
+        var m = (a + b) / 2;
+        var em = err(m);
+        if (!isFiniteNumber(em)) {
+          break;
+        }
+        if (ea * em <= 0) {
+          b = m;
+        } else {
+          a = m;
+          ea = em;
+        }
+      }
+      best = (a + b) / 2;
+    }
+    var r = rel(best);
+    if (!r || Math.sqrt(r.x * r.x + r.y * r.y) < 1e-9) {
+      return null;
+    }
+    var angleRad = Math.atan2(dy, dx) - Math.atan2(r.y, r.x);
+    return { angleDeg: normalizeAngleDeg((angleRad * 180) / Math.PI), spreadPx: best };
   }
 
-  // H16: Shift + drag on the needle -- the pen end stays fixed, the needle goes to `needleTarget`.
-  // The bearing stays needle-to-pen; spread is their distance, unsnapped, clamped to
-  // [HARPPI_MIN_STEP_KM, maxSpreadKm] (when clamped the needle sits on the pen-to-target ray).
-  // Returns {center, angleDeg, lengthPx}, or null for a target on the pen or non-finite input.
-  function freeNeedleDrag(marker, needleTarget, maxSpreadKm) {
-    var awayDeg = swingAngleDeg(marker, needleTarget); // pen -> needle
-    if (awayDeg === null || !isFiniteNumber(maxSpreadKm) || maxSpreadKm <= 0) {
+  // Clamps a spread (chart px) to [HARPPI_MIN_STEP_KM, maxSpreadKm] -- the range the Shift
+  // rotate-and-scale drags may reach. Returns null for non-finite input.
+  function clampFreeSpreadPx(spreadPx, maxSpreadKm) {
+    if (!isFiniteNumber(spreadPx) || !isFiniteNumber(maxSpreadKm) || maxSpreadKm <= 0) {
       return null;
     }
-    var dx = needleTarget.x - marker.x;
-    var dy = needleTarget.y - marker.y;
-    var distPx = Math.sqrt(dx * dx + dy * dy);
     var minPx = Math.min(HARPPI_MIN_STEP_KM, maxSpreadKm) * CHART_PX_PER_KM;
-    var spreadPx = Math.max(minPx, Math.min(maxSpreadKm * CHART_PX_PER_KM, distPx));
-    var rad = (awayDeg * Math.PI) / 180;
-    return {
-      center: { x: marker.x + spreadPx * Math.cos(rad), y: marker.y + spreadPx * Math.sin(rad) },
-      angleDeg: normalizeAngleDeg(awayDeg + 180),
-      lengthPx: spreadPx
-    };
+    return Math.max(minPx, Math.min(maxSpreadKm * CHART_PX_PER_KM, spreadPx));
+  }
+
+  // H17 drawing helpers (screen px, pure). `pointAlong(a, b, t)`: the point a + t (b - a).
+  // `taperedQuad(a, b, widthA, widthB)`: the four corners of a flat bar from `a` to `b`, `widthA`
+  // wide at `a` and `widthB` at `b`, in order a-left, b-left, b-right, a-right. Both return null
+  // for non-finite input or a zero-length bar (sane values: draw nothing rather than NaN).
+  function pointAlong(a, b, t) {
+    if (!a || !b || !isFiniteNumber(a.x) || !isFiniteNumber(a.y) || !isFiniteNumber(b.x) ||
+        !isFiniteNumber(b.y) || !isFiniteNumber(t)) {
+      return null;
+    }
+    return { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) };
+  }
+
+  function taperedQuad(a, b, widthA, widthB) {
+    if (!a || !b || !isFiniteNumber(a.x) || !isFiniteNumber(a.y) || !isFiniteNumber(b.x) ||
+        !isFiniteNumber(b.y) || !isFiniteNumber(widthA) || !isFiniteNumber(widthB)) {
+      return null;
+    }
+    var dx = b.x - a.x;
+    var dy = b.y - a.y;
+    var len = Math.sqrt(dx * dx + dy * dy);
+    if (len < 1e-9) {
+      return null;
+    }
+    var nx = -dy / len;
+    var ny = dx / len;
+    var ha = widthA / 2;
+    var hb = widthB / 2;
+    return [
+      { x: a.x + nx * ha, y: a.y + ny * ha },
+      { x: b.x + nx * hb, y: b.y + ny * hb },
+      { x: b.x - nx * hb, y: b.y - ny * hb },
+      { x: a.x - nx * ha, y: a.y - ny * ha }
+    ];
   }
 
   // armLengthKm = maxSpreadKm / ARM_LENGTH_SPREAD_MARGIN (see that constant's own comment for the
@@ -376,22 +598,6 @@
       return null;
     }
     return maxSpreadKm / ARM_LENGTH_SPREAD_MARGIN;
-  }
-
-  // Rounds `spreadKm` to the nearest multiple of `stepKm` and clamps the result into
-  // [stepKm, maxSpreadKm] -- "spread snapping to the configured step" (H5), with a minimum of one
-  // step rather than zero (a zero-spread harppi has a degenerate, marker-on-needle triangle).
-  // Returns null for non-finite input or a non-positive step/max (sane values).
-  function snapSpreadKm(spreadKm, stepKm, maxSpreadKm) {
-    if (
-      !isFiniteNumber(spreadKm) ||
-      !isFiniteNumber(stepKm) || stepKm <= 0 ||
-      !isFiniteNumber(maxSpreadKm) || maxSpreadKm <= 0
-    ) {
-      return null;
-    }
-    var snapped = Math.round(spreadKm / stepKm) * stepKm;
-    return Math.max(stepKm, Math.min(maxSpreadKm, snapped));
   }
 
   // Clamps a stored spread (chart px) into what the *current* (live) arm length can reach, one
@@ -404,47 +610,6 @@
       return 0;
     }
     return Math.max(0, Math.min(spreadPx, maxSpreadKm * CHART_PX_PER_KM));
-  }
-
-  // Hit-tests `point` (chart px, same frame as `center`) against the harppi at
-  // `center`/`angleDeg`/`spreadPx`/`armLengthPx`: the small yellow hinge circle first (most
-  // specific), then the marker tip, then the needle ("body" -- chart-tools.js's existing generic
-  // move gesture handles this unchanged, H6), then the broader pivot/"top" zone around the hinge
-  // (checked last, since it is the widest and centred on the same point as the hinge circle --
-  // the hinge circle must win when the point is inside *both*). `radii`:
-  // {needleHitRadius, markerHitRadius, hingeHitRadius, pivotHitRadius}, each chart px. Returns
-  // null (no hit), {zone: "body"} (needle), or {zone: "handle", part: "marker" | "pivot" |
-  // "hinge"}.
-  function hitTestHarppi(point, center, angleDeg, spreadPx, armLengthPx, radii) {
-    if (!point || !isFiniteNumber(point.x) || !isFiniteNumber(point.y) || !radii) {
-      return null;
-    }
-    var marker = markerPoint(center, angleDeg, spreadPx);
-    var hinge = hingePoint(center, angleDeg, spreadPx, armLengthPx);
-    if (!marker || !hinge || !center || !isFiniteNumber(center.x) || !isFiniteNumber(center.y)) {
-      return null;
-    }
-    function within(p, r) {
-      if (!isFiniteNumber(r) || r <= 0) {
-        return false;
-      }
-      var dx = point.x - p.x;
-      var dy = point.y - p.y;
-      return Math.sqrt(dx * dx + dy * dy) <= r;
-    }
-    if (within(hinge, radii.hingeHitRadius)) {
-      return { zone: "handle", part: "hinge" };
-    }
-    if (within(marker, radii.markerHitRadius)) {
-      return { zone: "handle", part: "marker" };
-    }
-    if (within(center, radii.needleHitRadius)) {
-      return { zone: "body" };
-    }
-    if (within(hinge, radii.pivotHitRadius)) {
-      return { zone: "handle", part: "pivot" };
-    }
-    return null;
   }
 
   // The bow's engraved scale: one entry per round `tickStepPx` of spread from 0 to `maxSpreadPx`,
@@ -588,14 +753,19 @@
     spreadPxFromHingeHeight: spreadPxFromHingeHeight,
     hingePoint: hingePoint,
     bisectorAngleRad: bisectorAngleRad,
-    swingAngleDeg: swingAngleDeg,
-    hingeDragSpreadPx: hingeDragSpreadPx,
     armLengthKmFromMaxSpread: armLengthKmFromMaxSpread,
-    snapSpreadKm: snapSpreadKm,
     clampSpreadPx: clampSpreadPx,
-    hitTestHarppi: hitTestHarppi,
-    freeMarkerDrag: freeMarkerDrag,
-    freeNeedleDrag: freeNeedleDrag,
+    pointAlong: pointAlong,
+    harppiParts: harppiParts,
+    distanceToSegment: distanceToSegment,
+    hitTestHarppiParts: hitTestHarppiParts,
+    bowBandExtent: bowBandExtent,
+    rotateScaleAbout: rotateScaleAbout,
+    armSpotLocal: armSpotLocal,
+    armSpotOf: armSpotOf,
+    solveArmSpotDrag: solveArmSpotDrag,
+    clampFreeSpreadPx: clampFreeSpreadPx,
+    taperedQuad: taperedQuad,
     quadrantTickList: quadrantTickList,
     tickLabelKm: tickLabelKm,
     harppiSpecFromConfig: harppiSpecFromConfig
@@ -650,14 +820,94 @@
         return isFiniteNumber(armKm) ? armKm * CHART_PX_PER_KM : DEFAULT_ARM_LENGTH_PX_FALLBACK;
       }
 
-      function drawHandle(ctx, cx, cy, radiusPx) {
+      function fillPolygon(ctx, pts, fill, stroke) {
+        if (!pts) {
+          return;
+        }
         ctx.beginPath();
-        ctx.arc(cx, cy, radiusPx, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(255, 221, 0, 0.9)";
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (var i = 1; i < pts.length; i++) {
+          ctx.lineTo(pts[i].x, pts[i].y);
+        }
+        ctx.closePath();
+        ctx.fillStyle = fill;
         ctx.fill();
-        ctx.lineWidth = 1;
-        ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
-        ctx.stroke();
+        if (stroke) {
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = stroke;
+          ctx.stroke();
+        }
+      }
+
+      // A flat metal bar with a soft sheen across it (H17).
+      function fillMetalBar(ctx, quad) {
+        if (!quad) {
+          return;
+        }
+        var mid0 = core.pointAlong(quad[0], quad[3], 0.5);
+        var g = ctx.createLinearGradient(quad[0].x, quad[0].y, quad[3].x, quad[3].y);
+        g.addColorStop(0, "rgba(150, 152, 156, 0.95)");
+        g.addColorStop(0.45, "rgba(228, 229, 232, 0.95)");
+        g.addColorStop(1, "rgba(140, 142, 146, 0.95)");
+        fillPolygon(ctx, quad, mid0 ? g : "rgba(190, 192, 196, 0.95)", "rgba(60, 60, 64, 0.9)");
+      }
+
+      // H17: the compass itself, in screen px -- two flat tapered arms from the hinge, the
+      // needle arm stepping down to a steel point at the needle, the pen arm holding a pen (in
+      // the marker colour) in a dark clamp with its tip at the marker, a dark hinge block, and a
+      // black grip above the hinge. `armS` is the arm length in screen px.
+      function drawCompassBody(ctx, needleS, markerS, hingeS, armS, markerColor) {
+        var w = armS * ARM_WIDTH_ARM_FRACTION;
+        var wTip = w * ARM_TIP_WIDTH_RATIO;
+        var dark = "rgba(24, 24, 28, 0.95)";
+
+        // Grip: from the hinge, away from the needle-pen line's midpoint.
+        var mid = core.pointAlong(needleS, markerS, 0.5);
+        if (mid) {
+          var ux = hingeS.x - mid.x;
+          var uy = hingeS.y - mid.y;
+          var ul = Math.sqrt(ux * ux + uy * uy);
+          if (ul > 1e-9) {
+            var gripLen = armS * GRIP_LENGTH_ARM_FRACTION;
+            var gripEnd = { x: hingeS.x + (ux / ul) * gripLen, y: hingeS.y + (uy / ul) * gripLen };
+            fillPolygon(ctx, core.taperedQuad(hingeS, gripEnd, w * 1.1, w * 0.7), dark, null);
+          }
+        }
+
+        // Needle arm: bar to the step, then a narrow steel point to the needle.
+        var step = core.pointAlong(hingeS, needleS, NEEDLE_STEP_AT);
+        var wStep = w + (wTip - w) * NEEDLE_STEP_AT;
+        fillMetalBar(ctx, core.taperedQuad(hingeS, step, w, wStep));
+        fillPolygon(ctx, core.taperedQuad(step, needleS, wStep * 0.45, 0), "rgba(170, 172, 176, 0.95)", "rgba(60, 60, 64, 0.9)");
+
+        // Pen arm: bar to the clamp; the pen runs from PEN_START_AT to the marker, its body in
+        // the marker colour, a short cone to the tip; a dark clamp across it.
+        var clamp = core.pointAlong(hingeS, markerS, PEN_CLAMP_AT);
+        var penStart = core.pointAlong(hingeS, markerS, PEN_START_AT);
+        var coneStart = core.pointAlong(hingeS, markerS, 0.94);
+        var wClamp = w + (wTip - w) * PEN_CLAMP_AT;
+        fillMetalBar(ctx, core.taperedQuad(hingeS, clamp, w, wClamp));
+        var penW = wClamp * 0.75;
+        fillPolygon(ctx, core.taperedQuad(penStart, coneStart, penW, penW), markerColor, "rgba(30, 30, 30, 0.8)");
+        fillPolygon(ctx, core.taperedQuad(coneStart, markerS, penW, 0), "rgba(230, 210, 170, 0.95)", "rgba(30, 30, 30, 0.8)");
+        var lead = core.pointAlong(coneStart, markerS, 0.6);
+        fillPolygon(ctx, core.taperedQuad(lead, markerS, penW * 0.4, 0), markerColor, null);
+        var clampA = core.pointAlong(hingeS, markerS, PEN_CLAMP_AT - 0.04);
+        var clampB = core.pointAlong(hingeS, markerS, PEN_CLAMP_AT + 0.04);
+        fillPolygon(ctx, core.taperedQuad(clampA, clampB, wClamp * 1.5, wClamp * 1.5), dark, null);
+
+        // Hinge block: a dark square across both arms' roots, the yellow bolt drawn on top.
+        if (mid) {
+          var bx = hingeS.x - mid.x;
+          var by = hingeS.y - mid.y;
+          var bl = Math.sqrt(bx * bx + by * by);
+          if (bl > 1e-9) {
+            var half = w * 1.1;
+            var a = { x: hingeS.x + (bx / bl) * half, y: hingeS.y + (by / bl) * half };
+            var b = { x: hingeS.x - (bx / bl) * half, y: hingeS.y - (by / bl) * half };
+            fillPolygon(ctx, core.taperedQuad(a, b, half * 2.2, half * 2.2), dark, null);
+          }
+        }
       }
 
       // Builds one harppi instance. `initial`: `{center: {x, y}, angleDeg, lengthPx}` (chart px/
@@ -665,140 +915,152 @@
       // and positive, clamped to what the live config's arm length can reach (clampSpreadPx); a
       // new harppi (no stored length) opens to half the configured maximum spread.
       function factory(initial) {
-        var markerDrawActive = false; // a stroke is open right now, see handleDragStart below
-        // A marker colour was selected when this pen-end drag began: the pen draws whenever Shift
-        // is not held (H15). Kept apart from markerDrawActive so releasing Shift mid-drag starts a
-        // fresh stroke instead of leaving the pen lifted for the rest of the drag (review-harppi.md).
-        var markerDrawWanted = false;
+        var markerDrawActive = false; // a pen stroke is open right now (H20: pen drags draw)
+        // The grab reference of the current handle drag (H20: every drag is grab-relative, so
+        // pressing anywhere on a part causes no jump). `shift` records the mode the reference was
+        // taken in; a Shift press or release mid-drag (U31-style live switching) re-takes it.
+        var grabRef = null;
 
         var defaultSpreadPx = (spec.maxSpreadKm * CHART_PX_PER_KM) / 2;
         var storedSpreadPx = isFiniteNumber(initial.lengthPx) && initial.lengthPx > 0 ? initial.lengthPx : defaultSpreadPx;
+
+        function takeGrab(point, shift) {
+          var spreadPx = core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm);
+          var spot = core.armSpotOf("pen", point, tool.center, tool.angleDeg, spreadPx, currentArmLengthPx());
+          return {
+            point: { x: point.x, y: point.y },
+            angleDeg: tool.angleDeg,
+            spreadPx: spreadPx,
+            center: { x: tool.center.x, y: tool.center.y },
+            spot: spot ? { arm: "pen", f: spot.f, l: spot.l } : null,
+            shift: shift
+          };
+        }
+
+        // The Shift drags' spread range, chart px (H20/H21: unsnapped, 0.05 km .. max).
+        function freeSpreadRange() {
+          return {
+            lo: core.clampFreeSpreadPx(0, spec.maxSpreadKm),
+            hi: core.clampFreeSpreadPx(spec.maxSpreadKm * CHART_PX_PER_KM, spec.maxSpreadKm)
+          };
+        }
+
+        // Swing about the needle by the angle the pointer turned (about the needle) since the grab.
+        function swingFromGrab(ref, point) {
+          var t = core.rotateScaleAbout(ref.center, ref.point, point);
+          return t ? normalizeAngleDeg(ref.angleDeg + t.dAngleDeg) : null;
+        }
 
         var tool = {
           center: { x: initial.center.x, y: initial.center.y },
           angleDeg: normalizeAngleDeg(initial.angleDeg),
           lengthPx: core.clampSpreadPx(storedSpreadPx, spec.maxSpreadKm),
+          // H20: the parts themselves are the grab targets (see hitTestHarppiParts).
           hitTest: function (point) {
-            var armPx = currentArmLengthPx();
             var spreadPx = core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm);
-            var radii = {
-              needleHitRadius: armPx * NEEDLE_HIT_RADIUS_ARM_FRACTION,
-              markerHitRadius: armPx * MARKER_HIT_RADIUS_ARM_FRACTION,
-              hingeHitRadius: armPx * HINGE_HIT_RADIUS_ARM_FRACTION,
-              pivotHitRadius: armPx * PIVOT_HIT_RADIUS_ARM_FRACTION
-            };
-            return core.hitTestHarppi(point, tool.center, tool.angleDeg, spreadPx, armPx, radii);
+            return core.hitTestHarppiParts(point, tool.center, tool.angleDeg, spreadPx, currentArmLengthPx(), {
+              radiusPx: spec.bowRadiusKm * CHART_PX_PER_KM,
+              labelPx: spec.labelSizeKm * CHART_PX_PER_KM,
+              maxSpreadPx: spec.maxSpreadKm * CHART_PX_PER_KM
+            });
           },
-          // H5/H6: a marker or pivot drag swings about the needle (returns a new `angleDeg`,
-          // `center`/`lengthPx` unchanged); a hinge drag sets the spread with the needle and
-          // bearing both fixed (returns a new `lengthPx`, `center`/`angleDeg` unchanged) --
-          // chart-tools.js's own generalised gesture dispatch (that module's own comment) applies
-          // whichever of `center`/`angleDeg`/`lengthPx` the result actually carries. A marker drag
-          // also draws, as a side effect, not through the returned value (see
-          // handleDragStart/handleDragEnd below for where that stroke opens and closes).
+          // H20 handle drags (the needle arm is the "body" zone: chart-tools.js moves it, and
+          // calls shiftDragStart/shiftDrag below while Shift is held):
+          //   pen ("marker")   -- swings about the needle and draws; Shift changes nothing.
+          //   hinge/grip       -- swings about the needle, no drawing.
+          //   pen arm          -- swings about the needle; with Shift, rotate-and-scale about the
+          //                       needle so the grabbed spot follows the pointer.
           handleDrag: function (zone, point, mods) {
-            var spreadPx = core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm);
-            if (zone.part === "marker" && mods && mods.shiftKey) {
-              // H15: Shift + drag on the pen end sets bearing and spread together. The pen is
-              // lifted: an open stroke ends here, so no jump line joins it to the new radius.
-              if (markerDrawActive && typeof options.endStroke === "function") {
-                options.endStroke();
-              }
-              markerDrawActive = false;
-              var free = core.freeMarkerDrag(tool.center, point, spec.maxSpreadKm);
-              if (!free) {
-                return null;
-              }
-              return { center: tool.center, angleDeg: free.angleDeg, lengthPx: free.lengthPx };
+            var shift = Boolean(mods && mods.shiftKey) && zone.part === "penArm";
+            if (!grabRef || grabRef.shift !== shift) {
+              grabRef = takeGrab(point, shift);
+              return null;
             }
-            if (zone.part === "marker" || zone.part === "pivot") {
-              var angle = core.swingAngleDeg(tool.center, point);
-              if (angle === null) {
+            if (shift) {
+              // H21: the spot of the pen arm where Shift engaged stays under the cursor; the
+              // needle stays fixed.
+              var range = freeSpreadRange();
+              var solved = core.solveArmSpotDrag(grabRef.spot, true, grabRef.center, point, currentArmLengthPx(), range.lo, range.hi);
+              if (!solved) {
                 return null;
               }
-              if (zone.part === "marker" && markerDrawWanted) {
-                var newMarker = core.markerPoint(tool.center, angle, spreadPx);
-                if (newMarker) {
-                  if (!markerDrawActive && typeof options.beginStroke === "function") {
-                    // Shift was released mid-drag: put the pen down again where it now is.
-                    options.beginStroke([newMarker.x, newMarker.y]);
-                    markerDrawActive = true;
-                  } else if (markerDrawActive && typeof options.extendStroke === "function") {
-                    options.extendStroke([newMarker.x, newMarker.y]);
-                  }
-                }
-              }
-              return { center: tool.center, angleDeg: angle };
+              return { center: tool.center, angleDeg: solved.angleDeg, lengthPx: solved.spreadPx };
             }
-            if (zone.part === "hinge") {
-              var armPx = currentArmLengthPx();
-              var rawPx = core.hingeDragSpreadPx(point, tool.center, tool.angleDeg, armPx);
-              if (rawPx === null) {
-                return null;
-              }
-              var snappedKm = core.snapSpreadKm(rawPx / CHART_PX_PER_KM, spec.spreadStepKm, spec.maxSpreadKm);
-              if (snappedKm === null) {
-                return null;
-              }
-              return { center: tool.center, angleDeg: tool.angleDeg, lengthPx: snappedKm * CHART_PX_PER_KM };
+            var angle = swingFromGrab(grabRef, point);
+            if (angle === null) {
+              return null;
             }
-            return null;
+            if (zone.part === "marker" && markerDrawActive && typeof options.extendStroke === "function") {
+              var newMarker = core.markerPoint(tool.center, angle, core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm));
+              if (newMarker) {
+                options.extendStroke([newMarker.x, newMarker.y]);
+              }
+            }
+            return { center: tool.center, angleDeg: angle };
           },
-          // H16: Shift + drag on the needle (its "body" zone) keeps the pen end fixed;
-          // chart-tools.js calls these while Shift is held during a body drag, as for the ruler.
-          shiftDragStart: function (point) {
+          // H20: Shift + drag on the needle arm -- the pen point stays fixed, the grabbed spot
+          // follows the pointer (rotate-and-scale about the pen point). chart-tools.js calls these
+          // while Shift is held during a body drag, as for the ruler (U31).
+          shiftDragStart: function (point, zone) {
+            if (zone && zone.part === "band") {
+              return null; // H24: the scale band only moves the harppi, Shift or not
+            }
             var spreadPx = core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm);
             var marker = core.markerPoint(tool.center, tool.angleDeg, spreadPx);
-            if (!marker || !point) {
+            var spot = point ? core.armSpotOf("needle", point, tool.center, tool.angleDeg, spreadPx, currentArmLengthPx()) : null;
+            if (!marker || !spot || !(spreadPx > 0)) {
               return null;
             }
-            return { marker: marker, grab: { dx: tool.center.x - point.x, dy: tool.center.y - point.y } };
+            return { marker: marker, spot: { arm: "needle", f: spot.f, l: spot.l } };
           },
           shiftDrag: function (state, point) {
-            var target = { x: point.x + state.grab.dx, y: point.y + state.grab.dy };
-            var free = core.freeNeedleDrag(state.marker, target, spec.maxSpreadKm);
-            if (!free) {
+            // H21: the spot of the needle arm where Shift engaged stays under the cursor; the pen
+            // point stays fixed.
+            var range = freeSpreadRange();
+            var solved = core.solveArmSpotDrag(state.spot, false, state.marker, point, currentArmLengthPx(), range.lo, range.hi);
+            if (!solved) {
               return null;
             }
-            return free;
+            var spread = solved.spreadPx;
+            var angle = solved.angleDeg;
+            var rad = (angle * Math.PI) / 180;
+            // The needle sits `spread` behind the fixed pen point along the new bearing.
+            return {
+              center: { x: state.marker.x - spread * Math.cos(rad), y: state.marker.y - spread * Math.sin(rad) },
+              angleDeg: angle,
+              lengthPx: spread
+            };
           },
-          // Fires once, right as a handle-zone gesture begins (chart-tools.js's own
-          // onPointerDownCapture, after the gesture object is created). Only the marker-end drag
-          // does anything: it decides, once, whether this drag draws (a marker colour is
-          // selected) and opens the stroke at the marker's own current position if so -- "the
-          // narrow interface into drawing.js" the plan asked for.
-          handleDragStart: function (zone, mods) {
+          // Fires once as a handle drag begins (chart-tools.js passes the press point). Takes the
+          // grab reference, and for the pen opens a stroke at the pen point when a marker colour
+          // is selected (hand mode: the pen only swings).
+          handleDragStart: function (zone, mods, point) {
+            var shift = Boolean(mods && mods.shiftKey) && zone.part === "penArm";
+            grabRef = point ? takeGrab(point, shift) : null;
             if (zone.part !== "marker") {
               return;
             }
-            // H15: Shift held at the press lifts the pen for the whole drag.
-            markerDrawWanted = Boolean(options.isMarkerActive && options.isMarkerActive());
-            markerDrawActive = markerDrawWanted && !(mods && mods.shiftKey);
+            markerDrawActive = Boolean(options.isMarkerActive && options.isMarkerActive());
             if (markerDrawActive && typeof options.beginStroke === "function") {
-              var spreadPx = core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm);
-              var marker = core.markerPoint(tool.center, tool.angleDeg, spreadPx);
+              var marker = core.markerPoint(tool.center, tool.angleDeg, core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm));
               if (marker) {
                 options.beginStroke([marker.x, marker.y]);
               }
             }
           },
-          // Fires once, right as a handle-zone gesture ends (release, cancel, or abandoned by a
-          // second pointer landing -- chart-tools.js's own onPointerUpCapture/onPointerDownCapture).
+          // Fires once as a handle drag ends (release, cancel, or abandoned by a second pointer).
           handleDragEnd: function (zone) {
-            if (zone.part !== "marker") {
-              return;
-            }
-            if (markerDrawActive && typeof options.endStroke === "function") {
+            grabRef = null;
+            if (zone.part === "marker" && markerDrawActive && typeof options.endStroke === "function") {
               options.endStroke();
             }
             markerDrawActive = false;
-            markerDrawWanted = false;
           },
           // Paints the instance onto chart-tools.js's shared canvas: the two arms (needle-to-hinge,
           // marker-to-hinge), the fixed engraved bow between them with its km scale (the current
           // marker arm's own angle, by construction, points at the tick matching its reading --
-          // see quadrantTickList's own comment), the yellow hinge handle, the needle tip, and the
-          // marker tip in the selected toolbar colour (H4).
+          // see quadrantTickList's own comment), drawn as a real compass (H17) with the reading
+          // index on the pen arm (H18); no handle circles (H19).
           draw: function (ctx, project) {
             var scale = screenPxPerChartPx();
             if (!isFiniteNumber(scale) || scale <= 0) {
@@ -817,27 +1079,52 @@
             var hingeS = project(hinge);
 
             ctx.save();
+            // H17: the compass body first; the bow scale is drawn on top of the arms (user,
+            // 2026-12-09: "arc on top of the arms").
+            // Marker colour: the selected toolbar colour (H4); a neutral grey while no colour is
+            // selected (hand mode) -- there is nothing to "load" the pen with yet.
+            var markerColor = (options.selectedColor && options.selectedColor()) || "rgba(130, 130, 130, 0.9)";
+            drawCompassBody(ctx, needleS, markerS, hingeS, armPx * scale, markerColor);
             ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.moveTo(hingeS.x, hingeS.y);
-            ctx.lineTo(needleS.x, needleS.y);
-            ctx.moveTo(hingeS.x, hingeS.y);
-            ctx.lineTo(markerS.x, markerS.y);
-            ctx.stroke();
 
             // The bow: a fixed arc (the physical scale is always printed in full -- the arms'
             // *current* angle shows the reading against it, the bow itself never resizes).
             var apexHalfMaxRad = core.apexHalfAngleRad(spec.maxSpreadKm * CHART_PX_PER_KM, armPx);
             if (apexHalfMaxRad !== null) {
               var bowRadiusPx = spec.bowRadiusKm * CHART_PX_PER_KM * scale;
+              var tickLenPx = Math.max(bowRadiusPx * TICK_LEN_BOW_FRACTION, 2);
+              var majorTickLenPx = Math.max(bowRadiusPx * MAJOR_TICK_LEN_BOW_FRACTION, 4);
+              var bandLabelPx = spec.labelSizeKm * CHART_PX_PER_KM * scale;
+
+              // H23 (user, 2026-12-09: "make the km arc have a background, like it's a metallic arc
+              // with scale and number on it"): a brushed-metal band behind the arc, its ticks and
+              // its numbers, a little longer than the scale at both ends.
+              // Same extent the hit test grabs (bowBandExtent, H24), in screen px.
+              var band = core.bowBandExtent(bowRadiusPx, bandLabelPx) || { inner: bowRadiusPx, outer: bowRadiusPx + 4, padRad: 0 };
+              var bandInner = band.inner;
+              var bandOuter = band.outer;
+              var bandPadRad = band.padRad;
+              var a0 = bisectorRad - apexHalfMaxRad - bandPadRad;
+              var a1 = bisectorRad + apexHalfMaxRad + bandPadRad;
+              ctx.beginPath();
+              ctx.arc(hingeS.x, hingeS.y, bandOuter, a0, a1);
+              ctx.arc(hingeS.x, hingeS.y, bandInner, a1, a0, true);
+              ctx.closePath();
+              var metal = ctx.createRadialGradient(hingeS.x, hingeS.y, bandInner, hingeS.x, hingeS.y, bandOuter);
+              metal.addColorStop(0, "rgba(150, 152, 156, 0.95)");
+              metal.addColorStop(0.5, "rgba(226, 227, 230, 0.95)");
+              metal.addColorStop(1, "rgba(160, 162, 166, 0.95)");
+              ctx.fillStyle = metal;
+              ctx.fill();
               ctx.lineWidth = 1;
+              ctx.strokeStyle = "rgba(60, 60, 64, 0.9)";
+              ctx.stroke();
+
+              ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
               ctx.beginPath();
               ctx.arc(hingeS.x, hingeS.y, bowRadiusPx, bisectorRad - apexHalfMaxRad, bisectorRad + apexHalfMaxRad);
               ctx.stroke();
 
-              var tickLenPx = Math.max(bowRadiusPx * TICK_LEN_BOW_FRACTION, 2);
-              var majorTickLenPx = Math.max(bowRadiusPx * MAJOR_TICK_LEN_BOW_FRACTION, 4);
               var ticks = core.quadrantTickList(
                 armPx,
                 spec.maxSpreadKm * CHART_PX_PER_KM,
@@ -890,27 +1177,31 @@
                   }
                 });
               });
+
+              // H18: the reading index -- a mark on the pen arm's centre line where it crosses
+              // the bow (user, 2026-12-09: "a center mark on the pen arm for the arc so that value
+              // can be read precicely"). By construction the pen arm's axis points at the tick
+              // matching the current spread, so the mark sits exactly on the reading.
+              var penDx = markerS.x - hingeS.x;
+              var penDy = markerS.y - hingeS.y;
+              var penLen = Math.sqrt(penDx * penDx + penDy * penDy);
+              if (penLen > 1e-9) {
+                var ux = penDx / penLen;
+                var uy = penDy / penLen;
+                var r0 = bowRadiusPx - majorTickLenPx * 1.3;
+                var r1 = bowRadiusPx + Math.max(majorTickLenPx * 0.3, 2);
+                ctx.lineWidth = Math.max(1.5, Math.min(3, bowRadiusPx / 60));
+                ctx.strokeStyle = "rgba(200, 20, 20, 0.95)";
+                ctx.beginPath();
+                ctx.moveTo(hingeS.x + r0 * ux, hingeS.y + r0 * uy);
+                ctx.lineTo(hingeS.x + r1 * ux, hingeS.y + r1 * uy);
+                ctx.stroke();
+              }
             }
 
-            var needleDrawRadiusPx = armPx * NEEDLE_DRAW_RADIUS_ARM_FRACTION * scale;
-            var markerDrawRadiusPx = armPx * MARKER_DRAW_RADIUS_ARM_FRACTION * scale;
-            var hingeDrawRadiusPx = armPx * HINGE_DRAW_RADIUS_ARM_FRACTION * scale;
-
-            // Needle tip: a small dark dot, distinct from the marker's own coloured tip (H4).
-            ctx.beginPath();
-            ctx.arc(needleS.x, needleS.y, needleDrawRadiusPx, 0, Math.PI * 2);
-            ctx.fillStyle = "rgba(40, 30, 10, 0.9)";
-            ctx.fill();
-
-            // Marker tip: the selected toolbar colour (H4); a neutral grey while no colour is
-            // selected (hand mode) -- there is nothing to "load" the pencil with yet.
-            var markerColor = (options.selectedColor && options.selectedColor()) || "rgba(130, 130, 130, 0.9)";
-            ctx.beginPath();
-            ctx.arc(markerS.x, markerS.y, markerDrawRadiusPx, 0, Math.PI * 2);
-            ctx.fillStyle = markerColor;
-            ctx.fill();
-
-            drawHandle(ctx, hingeS.x, hingeS.y, hingeDrawRadiusPx);
+            // H19: no handle circles are drawn (user, 2026-12-09: "remove the yellow (and other)
+            // circles from harppi, I'll guide click redesign"). The hit zones are unchanged and
+            // invisible until that redesign.
             ctx.restore();
           }
         };

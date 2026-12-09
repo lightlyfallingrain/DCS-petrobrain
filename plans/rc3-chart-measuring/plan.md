@@ -106,6 +106,22 @@ clamping, persistence, the "one of each" rule — is re-derived below.
   the Undo button: removes the active layer's last stroke. Ignored while a stroke is being drawn
   and while typing in a text field. Tool moves are not undoable (the Undo button never covered
   them).
+- **U33 — Pen colour keys, in the config file** (user, 2026-12-09: *"keypress: '1' -> select
+  red pen, '2' -> select blue pen, '3' -> select black pen -- into config file"*).
+  `tools-config.json` `keys: {red, blue, black}`, each one character (not space, letters ignore
+  case), defaults 1/2/3; a bad entry falls back to the defaults with a console warning. A key
+  selects the pen like its swatch (and repaints the harppi pen, H22). Ignored with Cmd/Ctrl/Alt
+  held, in a text field, or mid-stroke.
+  Live test: *"nothing happens on 1,2,3 keypress"*. Cause: the terrain `<select>` keeps focus
+  after a choice (chart clicks do not take it), and the key guard counted a `<select>` as a text
+  field, so the keys -- and Space-to-pan and Cmd/Ctrl-Z -- were ignored for the session. Fixed
+  both ways: the guard now means text entry only (INPUT/TEXTAREA/contentEditable), and the
+  terrain picker blurs itself after a change.
+  Still nothing after that; the real cause was the **Vimium** browser extension, which takes
+  digit keys (repeat counts) before any page script sees them -- confirmed by the user: *"it was
+  vimium. works now that I added exclusions"*. A focus-on-chart-press change made on the way
+  (from a `document.hasFocus()` probe taken with DevTools focused) was reverted as unneeded. The
+  config file's KEYS section now says that keyboard extensions may need the viewer excluded.
 - **U22 — Multiple instances, added and removed by hand.** Each press of the "Ruler" toolbar
   button adds a *new* instance, horizontal, centred on the current view — it is no longer a
   single out/away toggle. Dragging an instance onto its toolbar button removes that instance. A

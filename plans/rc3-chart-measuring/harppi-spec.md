@@ -150,3 +150,84 @@ marker side, and the minor ticks so dense they merge into a solid band.
 
 Live-tested by the user on `feature/rc3-harppi` at c7024c6c (harppi H1–H16, ruler U28–U31, config
 documentation U29, Cmd-Z / Ctrl-Z undo U32). Touch gestures for H15/H16/U31 remain TBD.
+
+## Look of a real compass — user, 2026-12-09 (after merge)
+
+- **H17 — The harppi looks like a real drawing compass** (user, with a photo of a metal school
+  compass: black grip on top, black hinge block with a bolt, two flat metal arms, one ending in a
+  stepped steel needle point, the other carrying a pencil/pen in a knurled clamp):
+  > *"Harppi UX improvements. See image. Make it look kinda like that with arms that have width.
+  > One with pointy end the the other pen (put the pen in it)."*
+
+  Drawn, not imaged (the photo is not committed). Arms are tapered flat bars with width
+  (proportional to the arm length, so they scale with zoom like the rest of the tool); the needle
+  arm ends in a narrow steel point at the needle; the pen arm holds a pen in a dark clamp, pen
+  body and tip in the selected marker colour, its tip at the marker point. A dark hinge block
+  with the yellow hinge circle as its bolt, and a black grip above the hinge pointing away from
+  the needle-pen line. Hit zones and gestures unchanged (the grip sits inside the existing
+  pivot/"top" swing zone). The bow scale stays.
+- **H18 — Arc on top, and a reading index on the pen arm** (user, 2026-12-09: *"arc on top of the
+  arms and a center mark on the pen arm for the arc so that value can be read precicely"*). The
+  bow scale is drawn after the arms; a short red mark on the pen arm's centre line crosses the bow
+  where that arm's axis meets it -- by construction exactly at the tick for the current spread.
+- **H19 — No handle circles drawn** (user, 2026-12-09: *"remove the yellow (and other) circles from
+  harppi, I'll guide click redesign"*). The yellow hinge circle is no longer drawn (the needle and
+  marker dots already went with H17). Hit zones and gestures are unchanged -- and now invisible --
+  until the user-guided click redesign.
+
+## Click redesign — user, 2026-12-09
+
+- **H20 — Whole parts are the grab targets** (user, verbatim):
+  > *"click redesing:*
+  > *\* sharp arm \* drag moves the whole harppi (black circle behaviour extended to whole arm)
+  > \* while shift is pressed, pen point is fixed on map, free rotate and scale following mouse
+  > pointer*
+  > *\* pen arm: \* drag rotates harppi, sharp end fixed on map (pen circle behaviour extended to
+  > whole arm) \* while shift is pressed, sharp point is fixed on map, free rotate and scae
+  > following mouse pointer.*
+  > *\* pen part of harpi: \* click + drag = draw with selected color \* pen part color is selected
+  > drawing color \* no shift behaviour change"*
+
+  Built as (main loop's reading, stated to the user):
+  - **Needle arm** (the whole flat bar and its point): drag moves the harppi. With Shift, the pen
+    point stays fixed and the grabbed spot follows the pointer: rotation and spread change
+    together about the pen point (a rotate-and-scale about it), unsnapped.
+  - **Pen arm** (the metal bar from the hinge to the pen): drag swings the harppi about the
+    needle, without drawing. With Shift, the needle stays fixed and the grabbed spot follows the
+    pointer (rotate-and-scale about the needle), unsnapped.
+  - **Pen** (pen body, clamp and tip): drag swings about the needle and draws in the selected
+    colour (hand mode: swings only). Shift changes nothing here. Supersedes H15.
+  - All drags are grab-relative, so pressing anywhere on a part causes no jump.
+  - The hinge block and grip keep the swing-without-drawing (pivot) behaviour. The invisible
+    hinge spread circle (H9) is removed: Shift-drags now set the spread.
+  - Live Shift switching (U31) applies to both arms.
+- **H21 — With Shift, the grabbed spot of the arm stays under the cursor** (user, 2026-12-09:
+  *"when shift dragging, the point of the arm where shift was pressed should follow mouse
+  cursor"*). H20's first build applied a uniform rotate-and-scale about the fixed point, but the
+  arms keep their length, so the hinge (and every point on an arm) moves non-uniformly as the
+  spread changes and the grabbed spot drifted. Now the spot is recorded on the arm (fraction along
+  it from the hinge, offset across it) when Shift engages, and each move solves for the spread and
+  bearing that put that spot under the cursor. Where the cursor is out of reach (spread at 0.05 km
+  or max_spread_km) the spread stops at the limit and the bearing still follows.
+- **H22 — The pen takes the new colour at once** (user, 2026-12-09: *"when drawing color is
+  selected from tool bar, immediately change harppi pen color to match"*). Selecting a colour (or
+  hand mode, incl. by right-click) repaints the tools straight away (drawing.js `onModeChange`,
+  wired to `chartTools.redraw()` in index.html); before, the pen changed only on the next redraw.
+- **H23 — The scale is a metal band; shorter ticks** (user, 2026-12-09: *"make the km arc have a
+  background, like it's a metallic arc with scale and number on it. Shorten the ticks."*). A
+  brushed-metal annular band (radial gradient) behind the arc, its ticks and numbers, sized to
+  cover the major ticks inside and the numbers outside, slightly longer than the scale at both
+  ends; drawn over the arms. Ticks halved: minor 1/12, major 1/6 of the bow radius.
+- **H24 — The scale band is grabbable and only moves the harppi** (user, 2026-12-09: *"make the
+  band grabbable. It just moves the tool around when dragging, nothing else"*). The band is a hit
+  zone (`{zone: "body", part: "band"}`), checked after the pen and the hinge/grip and before the
+  arms (it is drawn over them). It moves the harppi; Shift does nothing on it: chart-tools.js now
+  passes the pressed zone to `shiftDragStart(point, zone)`, the harppi refuses for the band, and a
+  refused Shift drag simply keeps moving. Hit test and drawing share `bowBandExtent`.
+
+## Approval of the compass look and click redesign — user, 2026-12-09
+
+> *"quick review, then merge. Next compass rose. After that eraser."*
+
+Live-tested by the user on `feature/rc3-harppi-look` (H17–H24, U33). Next in RC-3: the compass
+rose (`compass-rose-spec.md`), then an eraser.
