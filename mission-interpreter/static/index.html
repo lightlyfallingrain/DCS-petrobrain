@@ -41,20 +41,22 @@
   /* Tables never overflow the card (2026-12-08 late follow-up: "long
      names cause tables to overflow" -- a comms line that didn't split,
      and the nav plan's MGRS column, both forced their table past the
-     card's right edge). `table-layout: fixed` bounds every column to
-     the card's own width instead of growing with its longest cell;
-     `overflow-wrap`/`word-break` on text cells let long content wrap
-     inside that bound rather than overflow it. Numeric/code columns
+     card's right edge). `overflow-wrap: anywhere` on data cells lowers
+     their minimum width, so the auto-layout table at `width: 100%`
+     wraps long content inside the card rather than overflow it; headers
+     wrap between words only. Not `table-layout: fixed`: that takes the
+     `width: 1%` below literally and the nowrap text spills over its
+     neighbours (2026-12-09, "columns overlap in nav plan"). Numeric/code columns
      (`.n`, and `table.narrow`'s own `.col-narrow`) stay narrow and
      un-wrapped, same convention as the narrow-table trick already used
      for Allied operations. One rule set for every table on the page --
      comms, friendly ground, allied operations, nav plan, radio presets. */
-  table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 13px; table-layout: fixed; }
+  table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 13px; }
   th, td {
     text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--rule);
     overflow-wrap: anywhere; word-break: break-word;
   }
-  th { font-family: var(--sans); font-weight: 600; font-size: 11.5px; color: var(--muted); text-transform: uppercase; }
+  th { font-family: var(--sans); font-weight: 600; font-size: 11.5px; color: var(--muted); text-transform: uppercase; overflow-wrap: normal; word-break: normal; }
   th.n, td.n { text-align: right; white-space: nowrap; width: 1%; }
   td.c, th.c { text-align: center; }
   table.narrow th.col-narrow, table.narrow td.col-narrow { width: 1%; white-space: nowrap; }

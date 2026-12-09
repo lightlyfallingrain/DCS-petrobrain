@@ -74,3 +74,12 @@ Navigation plan (user, screenshot of WP | FROM | TO | CRS | DIST | MGRS with row
 Main-loop reading: one row per waypoint, WP0 to last — WP | name (place, if any) | CRS | DIST |
 MGRS; CRS/DIST are the leg **from** that waypoint to the next (last row blank), MGRS is that
 waypoint's own.
+
+Navigation plan, 2026-12-09 (user, screenshot of the round-4 page, Kobuleti-area mission WP0
+Khertvisi → WP5 Batumi): *"columns overlap in nav plan"* — WP digits run into the place name, and
+CRS, DIST and MGRS print on top of each other.
+
+Cause: the round-4 overflow fix set `table-layout: fixed` on every table while the numeric columns
+keep `width: 1%; white-space: nowrap`. Under fixed layout `1%` is taken literally (a few pixels),
+and the un-wrappable text spills over the neighbouring cell. Fix: auto layout again; the existing
+`overflow-wrap: anywhere` on text cells is what keeps long names inside the card.
