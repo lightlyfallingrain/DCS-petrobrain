@@ -180,3 +180,7 @@ slide-in/out is planned.
   with vertical grain around a darker stained well, sunk in by an inner shadow, with a faint
   varnish sheen across it. Grain is drawn by an inline SVG noise filter in the CSS (no image
   files). First cut; decals or a lid line could follow.
+
+- **T23** (user, 2026-12-10: *"a bit stronger wood pattern, weathered"*): stronger, higher-contrast
+  grain; dark stain blotches and pale scratches over both frame and well; a faint worn-light
+  inner edge on the frame.
