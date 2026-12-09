@@ -41,6 +41,14 @@
                                   default 0.3. From 0.05 to 1 (1 = never off screen).
 
   ---------------------------------------------------------------------------------------------
+  LAYERS
+  ---------------------------------------------------------------------------------------------
+    Switching a layer on or off (or deleting it) rolls it onto / off the map like a sheet of
+    film, from the left edge.
+    roll_seconds    number   How long a roll takes. Optional, default 0.4. From 0 to 3;
+                             0 = no animation.
+
+  ---------------------------------------------------------------------------------------------
   ERASER
   ---------------------------------------------------------------------------------------------
     Rubs out lines on the active layer only, like a rubber; Undo brings them back.
@@ -109,6 +117,7 @@
   "keys": { "red": "1", "blue": "2", "black": "3", "eraser": "0" },
   "eraser": { "width_km": 5.12 },
   "toolbox": { "min_visible_fraction": 0.3 },
+  "layers": { "roll_seconds": 0.4 },
   "rulers": [
     {
       "name": "30 km",

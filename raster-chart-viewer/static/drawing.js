@@ -72,6 +72,36 @@
 
   // The eraser width (chart px) from a parsed tools-config.json object's optional `eraser`.
   // Returns {widthPx, error}; invalid -> the default with the reason (same posture as the tools).
+  // L9 (user, 2026-12-09: "an animation for layer on/off ... like a sheet of transparent film
+  // being rolled onto/off the map" -- "yes, do it, use recommendations"): how long a roll takes,
+  // from tools-config.json `layers.roll_seconds`. 0 switches the animation off. Returns
+  // {seconds, error}; invalid -> the default with the reason.
+  var DEFAULT_ROLL_SECONDS = 0.4;
+  var ROLL_SECONDS_MAX = 3;
+  function rollSecondsFromConfig(config) {
+    if (!config || typeof config !== "object" || config.layers === undefined) {
+      return { seconds: DEFAULT_ROLL_SECONDS, error: null };
+    }
+    var l = config.layers;
+    if (!l || typeof l !== "object" || Array.isArray(l)) {
+      return { seconds: DEFAULT_ROLL_SECONDS, error: "layers must be an object" };
+    }
+    var s = l.roll_seconds === undefined ? DEFAULT_ROLL_SECONDS : l.roll_seconds;
+    if (!isFiniteNumber(s) || s < 0 || s > ROLL_SECONDS_MAX) {
+      return { seconds: DEFAULT_ROLL_SECONDS, error: "layers.roll_seconds must be a number from 0 to " + ROLL_SECONDS_MAX };
+    }
+    return { seconds: s, error: null };
+  }
+
+  // L9: how far across the map (0..1, from the left) a layer's film covers, `t` seconds into a
+  // roll of `seconds`, rolling "on" (left to right) or "off" (back to the left). Eased in and
+  // out. A finished (or zero-length) roll gives 1 for on and 0 for off.
+  function rollCoverage(direction, t, seconds) {
+    var p = seconds > 0 && isFiniteNumber(t) ? Math.min(1, Math.max(0, t / seconds)) : 1;
+    var eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+    return direction === "on" ? eased : 1 - eased;
+  }
+
   function eraserWidthFromConfig(config) {
     var fallbackPx = DEFAULT_ERASER_WIDTH_KM * CHART_PX_PER_KM;
     if (!config || typeof config !== "object" || config.eraser === undefined) {
@@ -569,6 +599,9 @@
     ERASER: ERASER,
     CHART_PX_PER_KM: CHART_PX_PER_KM,
     eraserWidthFromConfig: eraserWidthFromConfig,
+    DEFAULT_ROLL_SECONDS: DEFAULT_ROLL_SECONDS,
+    rollSecondsFromConfig: rollSecondsFromConfig,
+    rollCoverage: rollCoverage,
     DEFAULT_COLOR_KEYS: DEFAULT_COLOR_KEYS,
     colorKeysFromConfig: colorKeysFromConfig,
     MARKER_WIDTH_CHART_PX: MARKER_WIDTH_CHART_PX,
@@ -631,6 +664,86 @@
       var modeContainer = options.modeContainer || null;
       var canvas = options.canvas;
       var ctx = canvas.getContext("2d");
+
+      // L9: layers rolling on or off: {layerId: {direction, start (ms), layer}}. `layer` is the
+      // layer itself, so one that was just deleted can still roll off.
+      var rolls = {};
+      var rollSeconds = DEFAULT_ROLL_SECONDS;
+      var rollFrame = null;
+      var ROLL_BAND_PX = 16; // the rolled tube's width on screen
+      var ROLL_TINT_PX = 90; // the faint film tint trailing the tube
+
+      function startRoll(layer, direction) {
+        if (!(rollSeconds > 0) || !layer) {
+          return;
+        }
+        var now = performance.now();
+        var prev = rolls[layer.id];
+        var start = now;
+        if (prev) {
+          // Reversing mid-roll: start from the coverage it has now, not from the end.
+          var c = rollCoverage(prev.direction, (now - prev.start) / 1000, rollSeconds);
+          var target = direction === "on" ? c : 1 - c;
+          start = now - findRollTime(target) * 1000;
+        }
+        rolls[layer.id] = { direction: direction, start: start, layer: layer };
+        scheduleRollFrame();
+      }
+
+      // The time into a roll at which an "on" roll covers `coverage` (inverse of the easing).
+      function findRollTime(coverage) {
+        var lo = 0;
+        var hi = rollSeconds;
+        for (var i = 0; i < 20; i++) {
+          var mid = (lo + hi) / 2;
+          if (rollCoverage("on", mid, rollSeconds) < coverage) {
+            lo = mid;
+          } else {
+            hi = mid;
+          }
+        }
+        return lo;
+      }
+
+      function scheduleRollFrame() {
+        if (rollFrame === null) {
+          rollFrame = window.requestAnimationFrame(function () {
+            rollFrame = null;
+            redraw();
+          });
+        }
+      }
+
+      // Current coverage of a rolling layer, or null when it is not rolling. Drops finished rolls.
+      function rollCoverageNow(layerId, now) {
+        var r = rolls[layerId];
+        if (!r) {
+          return null;
+        }
+        var t = (now - r.start) / 1000;
+        if (t >= rollSeconds) {
+          delete rolls[layerId];
+          return null;
+        }
+        return rollCoverage(r.direction, t, rollSeconds);
+      }
+
+      // The rolled tube at `x` (CSS px) down the whole overlay, with the film's faint tint
+      // trailing to its left.
+      function drawRollEdge(x, heightPx) {
+        var tint = ctx.createLinearGradient(x - ROLL_TINT_PX, 0, x, 0);
+        tint.addColorStop(0, "rgba(200, 225, 255, 0)");
+        tint.addColorStop(1, "rgba(200, 225, 255, 0.16)");
+        ctx.fillStyle = tint;
+        ctx.fillRect(Math.max(0, x - ROLL_TINT_PX), 0, Math.min(x, ROLL_TINT_PX), heightPx);
+        var tube = ctx.createLinearGradient(x - ROLL_BAND_PX / 2, 0, x + ROLL_BAND_PX / 2, 0);
+        tube.addColorStop(0, "rgba(40, 50, 60, 0.25)");
+        tube.addColorStop(0.3, "rgba(235, 245, 255, 0.55)");
+        tube.addColorStop(0.55, "rgba(255, 255, 255, 0.75)");
+        tube.addColorStop(1, "rgba(30, 40, 50, 0.45)");
+        ctx.fillStyle = tube;
+        ctx.fillRect(x - ROLL_BAND_PX / 2, 0, ROLL_BAND_PX, heightPx);
+      }
 
       var state = {
         enabled: false,
@@ -1007,10 +1120,44 @@
         // entirely, not just dimmed. A layer with no eraser stroke draws straight onto the
         // overlay as before; one with eraser strokes is composed on layerCanvas first, erasing
         // with "destination-out", then copied over (E1/E2).
-        state.store.layers.forEach(function (layer) {
-          if (!layer.visible) {
+        var now = performance.now();
+        var viewW = canvas.width / dpr;
+        var viewH = canvas.height / dpr;
+        var edges = [];
+        // L9: a layer in the store, plus any just-deleted layer still rolling off (on top).
+        var drawList = state.store.layers.slice();
+        Object.keys(rolls).forEach(function (id) {
+          if (drawList.indexOf(rolls[id].layer) < 0) {
+            drawList.push(rolls[id].layer);
+          }
+        });
+        drawList.forEach(function (layer) {
+          var coverage = rollCoverageNow(layer.id, now);
+          if (coverage === null && (!layer.visible || state.store.layers.indexOf(layer) < 0)) {
             return;
           }
+          if (coverage !== null) {
+            edges.push(coverage * viewW);
+            if (coverage <= 0) {
+              return;
+            }
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(0, 0, coverage * viewW, viewH);
+            ctx.clip();
+          }
+          drawLayer(layer);
+          if (coverage !== null) {
+            ctx.restore();
+          }
+        });
+        edges.forEach(function (x) {
+          drawRollEdge(x, viewH);
+        });
+        if (Object.keys(rolls).length) {
+          scheduleRollFrame();
+        }
+        function drawLayer(layer) {
           var hasEraser = layer.strokes.some(function (stroke) {
             return stroke.color === ERASER;
           });
@@ -1037,7 +1184,7 @@
           ctx.setTransform(1, 0, 0, 1, 0, 0);
           ctx.drawImage(layerCanvas, 0, 0);
           ctx.restore();
-        });
+        }
         drawPointerTool(scale);
         ctx.restore();
       }
@@ -1462,6 +1609,11 @@
             console.warn("tools-config.json: " + eraser.error + "; using the built-in 5 km eraser");
           }
           state.eraserWidthPx = eraser.widthPx;
+          var roll = rollSecondsFromConfig(config); // L9
+          if (roll.error) {
+            console.warn("tools-config.json: " + roll.error + "; using " + DEFAULT_ROLL_SECONDS + " s");
+          }
+          rollSeconds = roll.seconds;
         },
         // Call on every terrain/tier open (U1): switches the sessionStorage bucket when the
         // terrain changed, and enables/disables the whole tool group depending on whether `tier`
@@ -1589,8 +1741,15 @@
           if (!state.enabled || state.activeStroke) {
             return false;
           }
+          var doomed = null;
+          state.store.layers.forEach(function (l) {
+            if (l.id === layerId && (l.visible || rolls[l.id])) {
+              doomed = l;
+            }
+          });
           var changed = deleteLayer(state.store, layerId);
           if (changed) {
+            startRoll(doomed, "off"); // L9: a deleted layer rolls off too
             activateTopVisible(state.store); // L4
             saveStrokes();
             redraw();
@@ -1604,7 +1763,20 @@
           if (state.activeStroke) {
             return false;
           }
+          var before = null;
+          state.store.layers.forEach(function (l) {
+            if (l.id === layerId) {
+              before = l.visible;
+            }
+          });
           var changed = setLayerVisible(state.store, layerId, visible);
+          if (changed && before !== Boolean(visible)) {
+            state.store.layers.forEach(function (l) {
+              if (l.id === layerId) {
+                startRoll(l, visible ? "on" : "off"); // L9
+              }
+            });
+          }
           if (changed) {
             activateTopVisible(state.store); // L4
             saveStrokes();

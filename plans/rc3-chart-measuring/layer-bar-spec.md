@@ -62,3 +62,15 @@ Lightweight map-tool workflow (user, 2026-12-09). DCS World video game add-on.
 > *"active drawing layer highlight with border color, not fill"*
 
 - **L8 — The drawn-on tab keeps the normal dark fill and gets a bright blue 2 px border.**
+
+## Rolling the film on and off — user, 2026-12-09
+
+> *"would it be easy to create an animation for layer on/off? like a sheet of transparent film
+> being rolled onto/off the map?"* — then, on the recommendations offered: *"yes, do it, use
+> recommendations"*
+
+- **L9 — Switching a layer on rolls it onto the map from the left edge (the tab side); switching
+  it off, or deleting it, rolls it back off to the left.** A shaded tube marks the roll's edge,
+  with a faint film tint trailing it; a finished layer shows only its lines, as before. 0.4 s,
+  eased; `tools-config.json` `layers.roll_seconds` (0-3, 0 = no animation). Reversing mid-roll
+  continues from where the film is. The map keeps panning and zooming during a roll.

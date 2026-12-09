@@ -581,3 +581,31 @@ test("moveLayer reorders the paint order; the top-most visible layer is then dra
   assert.equal(Drawing.moveLayer(store, "nope", 0), false);
   assert.equal(Drawing.moveLayer(store, "L1", NaN), false);
 });
+
+test("rollSecondsFromConfig: default 0.4, 0 allowed, bad values fall back (L9)", () => {
+  assert.deepEqual(Drawing.rollSecondsFromConfig({}), { seconds: 0.4, error: null });
+  assert.deepEqual(Drawing.rollSecondsFromConfig({ layers: { roll_seconds: 0 } }), { seconds: 0, error: null });
+  for (const layers of [{ roll_seconds: -1 }, { roll_seconds: 5 }, { roll_seconds: "1" }, null, []]) {
+    const r = Drawing.rollSecondsFromConfig({ layers });
+    assert.equal(r.seconds, 0.4, JSON.stringify(layers));
+    assert.ok(r.error);
+  }
+});
+
+test("rollCoverage: on goes 0 -> 1, off 1 -> 0, eased, clamped, sane on bad input (L9)", () => {
+  assert.equal(Drawing.rollCoverage("on", 0, 0.4), 0);
+  assert.equal(Drawing.rollCoverage("on", 0.2, 0.4), 0.5);
+  assert.equal(Drawing.rollCoverage("on", 9, 0.4), 1);
+  assert.equal(Drawing.rollCoverage("off", 0, 0.4), 1);
+  assert.equal(Drawing.rollCoverage("off", 0.4, 0.4), 0);
+  assert.ok(Drawing.rollCoverage("on", 0.1, 0.4) < 0.25); // eased in
+  assert.equal(Drawing.rollCoverage("on", NaN, 0.4), 1);
+  assert.equal(Drawing.rollCoverage("off", 0.1, 0), 0);
+});
+
+test("the shipped tools-config.json's layers section is valid (L9)", async () => {
+  const fs = await import("node:fs");
+  const { parseCommentedJson } = (await import("../../static/config-comments.js")).default;
+  const config = parseCommentedJson(fs.readFileSync(new URL("../../static/tools-config.json", import.meta.url), "utf8"));
+  assert.deepEqual(Drawing.rollSecondsFromConfig(config), { seconds: 0.4, error: null });
+});
