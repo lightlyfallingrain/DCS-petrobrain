@@ -42,3 +42,18 @@ pixels. "Set the pixels back to transparent" is built as exactly that, in vector
 - **E5 — A dashed circle shows the eraser.** In eraser mode a narrow, black, dashed circle follows
   the pointer over the chart, its diameter the eraser's width at the current zoom (the area a rub
   there would clear). It is gone outside eraser mode and when the pointer leaves the chart.
+
+## Shift erases in pen mode — user, 2026-12-09
+
+> *"- make eraser size configurable*
+> *- in pen tool mode*
+>   *- while shift is pressed -> eraser tool is active"*
+
+- **E6 — Shift held with a pen selected = the eraser.** A press on the chart with Shift held rubs
+  out instead of drawing; the dashed outline (E5) shows while Shift is held, and the toolbar shows
+  Eraser as active until Shift is released, when the pen is back. A stroke keeps the kind it
+  started as. Unchanged: Shift on a tool still turns it (ruler U31, harppi H20/H21, rose R3) --
+  so in a ruler's snap band, Shift + press now turns the ruler instead of drawing along its edge;
+  and the harppi pen still draws with Shift (H20: "no shift behaviour change").
+- Size: already configurable, `tools-config.json` `eraser.width_km` (E4). Asked the user whether
+  they meant something else (e.g. changing it from the page).

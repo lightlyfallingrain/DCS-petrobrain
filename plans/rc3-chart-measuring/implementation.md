@@ -1123,3 +1123,11 @@ Built in the main loop on `feature/rc3-eraser` from `eraser-spec.md` E1-E4.
   across at the current zoom, follows the pointer over the chart (`pointermove` on the viewer
   element); it goes when the pointer leaves the chart or another mode is picked. Checked in
   headless Chrome: the circle matches the gap a rub leaves.
+- **E6** (user feedback): with a pen selected, Shift held makes the eraser act (`effectiveMode()`
+  in drawing.js; Shift read from keydown/keyup, from each pointer event, reset on window blur).
+  The toolbar shows Eraser active and the dashed outline shows while Shift is held; a stroke
+  keeps the kind it started as. `isMarkerActive()`/`selectedMarkerColor()` still follow the
+  selected pen, so the harppi pen draws with Shift as H20 says. chart-tools.js's snap-band
+  carve-out no longer applies with Shift, so Shift + press on a ruler body turns it. Checked in
+  headless Chrome: a Shift press erased (on the active layer only), the toolbar showed Eraser
+  while Shift was down and the pen again after it was released.

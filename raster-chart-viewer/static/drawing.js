@@ -568,6 +568,8 @@
         // E5: the pointer's position over the chart (CSS px, relative to viewerElement) for the
         // dashed eraser outline, or null when it is off the chart.
         hoverPoint: null,
+        // E6: Shift is held. With a pen selected, the eraser is what acts (effectiveMode).
+        shiftHeld: false,
         spaceHeld: false,
         terrainKey: null,
         store: createStore(),
@@ -716,9 +718,27 @@
       // dashed line"): in eraser mode, a dashed circle at the pointer, the eraser's width across.
       var ERASER_OUTLINE_LINE_PX = 1;
       var ERASER_OUTLINE_DASH_PX = [4, 3];
+
+      // E6 (user, 2026-12-09: "in pen tool mode, while shift is pressed -> eraser tool is
+      // active"): the mode a press on the chart acts in -- the eraser while Shift is held with a pen.
+      function effectiveMode() {
+        return isAllowedColor(state.mode) && state.shiftHeld ? ERASER : state.mode;
+      }
+
+      function setShiftHeld(held) {
+        if (state.shiftHeld === held) {
+          return;
+        }
+        state.shiftHeld = held;
+        if (isAllowedColor(state.mode)) {
+          setButtonStates();
+          redraw();
+        }
+      }
+
       function drawEraserOutline(scale) {
         var p = state.hoverPoint;
-        if (state.mode !== ERASER || !p || !isFiniteNumber(p.x) || !isFiniteNumber(p.y)) {
+        if (effectiveMode() !== ERASER || !p || !isFiniteNumber(p.x) || !isFiniteNumber(p.y)) {
           return;
         }
         var radius = screenLineWidth(scale, state.eraserWidthPx, MIN_SCREEN_WIDTH_PX) / 2;
@@ -734,12 +754,18 @@
       }
 
       function onHoverMove(e) {
-        if (state.mode !== ERASER && state.hoverPoint === null) {
+        if (state.mode === "hand") {
+          onHoverLeave();
           return;
         }
+        if (typeof e.shiftKey === "boolean") {
+          setShiftHeld(e.shiftKey); // catches a Shift pressed while the page had no focus
+        }
         var rect = viewerElement.getBoundingClientRect();
-        state.hoverPoint = state.mode === ERASER ? { x: e.clientX - rect.left, y: e.clientY - rect.top } : null;
-        redraw();
+        state.hoverPoint = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+        if (effectiveMode() === ERASER) {
+          redraw();
+        }
       }
 
       function onHoverLeave() {
@@ -804,9 +830,9 @@
       function setButtonStates() {
         Array.prototype.forEach.call(toolbarContainer.children, function (btn) {
           var isActive =
-            (btn.dataset.color && btn.dataset.color === state.mode) ||
+            (btn.dataset.color && btn.dataset.color === effectiveMode()) ||
             (btn.dataset.tool === "hand" && state.mode === "hand") ||
-            (btn.dataset.tool === ERASER && state.mode === ERASER);
+            (btn.dataset.tool === ERASER && effectiveMode() === ERASER);
           btn.classList.toggle("active", Boolean(isActive));
           btn.disabled = !state.enabled;
         });
@@ -815,10 +841,10 @@
 
       function setMode(mode) {
         state.mode = mode;
-        if (mode !== ERASER && state.hoverPoint !== null) {
-          state.hoverPoint = null; // E5: the outline goes with the eraser
-          redraw();
+        if (mode === "hand") {
+          state.hoverPoint = null;
         }
+        redraw(); // E5: the outline shows or goes with the eraser
         applyDrawModeGestures(mode !== "hand");
         setButtonStates();
         // Harppi H22 (user, 2026-12-09: "when drawing color is selected from tool bar,
@@ -856,6 +882,10 @@
       var colorKeyMap = colorKeysFromConfig(null).map; // U33; replaced by setConfig
 
       function onKeyDown(e) {
+        if (e.key === "Shift") {
+          setShiftHeld(true); // E6
+          return;
+        }
         // U33: a configured key selects its pen colour, like the toolbar swatch. Not with a
         // modifier held (Cmd/Ctrl/Alt shortcuts stay the browser's), not while typing, and not
         // mid-stroke (the stroke keeps the colour it started with).
@@ -895,6 +925,10 @@
       }
 
       function onKeyUp(e) {
+        if (e.key === "Shift") {
+          setShiftHeld(false);
+          return;
+        }
         if (e.code !== "Space" && e.key !== " ") {
           return;
         }
@@ -960,6 +994,10 @@
         if (isNonPrimaryMouseButton(e)) {
           return;
         }
+        if (e.originalEvent && typeof e.originalEvent.shiftKey === "boolean") {
+          setShiftHeld(e.originalEvent.shiftKey); // E6: Shift at the press decides the stroke
+        }
+        var mode = effectiveMode();
         var imagePoint = viewer.viewport.viewerElementToImageCoordinates(e.position);
         var point = [imagePoint.x, imagePoint.y];
         if (!isFinitePoint(point)) {
@@ -972,13 +1010,13 @@
         // candidate still qualifies and supplies the start point's own projection (S3).
         state.snap = { snapped: false };
         // The eraser never snaps (E3).
-        if (typeof options.findNearestSnapEdge === "function" && state.mode !== ERASER) {
+        if (typeof options.findNearestSnapEdge === "function" && mode !== ERASER) {
           var candidate = options.findNearestSnapEdge(imagePoint);
           var initial = advanceSnap(snapStateFromCandidate(candidate), point);
           state.snap = initial.state;
           point = initial.point;
         }
-        state.activeStroke = beginStroke(state.store, state.mode, point, state.eraserWidthPx);
+        state.activeStroke = beginStroke(state.store, mode, point, state.eraserWidthPx);
         state.lastScreenPoint = [e.position.x, e.position.y];
         redraw();
       }
@@ -1115,6 +1153,9 @@
       viewerElement.addEventListener("pointercancel", onTouchPointerUp, true);
       window.addEventListener("keydown", onKeyDown);
       window.addEventListener("keyup", onKeyUp);
+      window.addEventListener("blur", function () {
+        setShiftHeld(false); // a Shift released while the window had no focus is never seen
+      });
 
       return {
         // U33: apply a parsed tools-config.json object (its optional `keys`). An invalid `keys`
