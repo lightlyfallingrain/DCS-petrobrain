@@ -14,7 +14,9 @@ light"*).
 
 Background: the UI concept (`docs/acceptance/2026-12-08-rc3-ui-concept.md`) -- tools are dragged
 out of the box onto the chart and back; "toolbox slides in/out, sliver is always visible". Not
-built yet; this stage is the box.
+built yet; this stage is the box. **Superseded 2026-12-09** by the user: *"replaced by the toolbox
+that was just implemented"* -- T9's push-partly-off-screen box is the slide-out, so no separate
+slide-in/out is planned.
 
 ## Reading
 
