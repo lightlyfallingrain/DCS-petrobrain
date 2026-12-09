@@ -56,3 +56,9 @@ Lightweight map-tool workflow (user, 2026-12-09). DCS World video game add-on.
 > *"the layer add '+' button to top"*
 
 - **L7 — "+" sits at the top of the bar, above the tabs** — where a new layer appears.
+
+## Border, not fill — user, 2026-12-09
+
+> *"active drawing layer highlight with border color, not fill"*
+
+- **L8 — The drawn-on tab keeps the normal dark fill and gets a bright blue 2 px border.**

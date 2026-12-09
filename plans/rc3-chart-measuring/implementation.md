@@ -1225,3 +1225,4 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
 - **L5**: the Clear button is no longer built (`clearStrokes` stays in the core); the then-empty `#draw-toolbar` is hidden by `:empty`. Subproject CLAUDE.md layer line updated for L1-L5.
 - **L6**: core `moveLayer(store, id, toIndex)` (+1 test); controller `moveLayer` re-derives the active layer, saves and redraws; the page drags a tab with pointer capture, marks the drop slot, maps it to an array index ((n-1) - slot) and swallows the click that ends a drag. Headless drag check: top tab to bottom gives the expected order and draw layer.
 - **L7**: `#add-layer-btn` moved before `#layer-rows`. HTML order only.
+- **L8**: `.layer-row.active` CSS: border instead of background. Headless screenshot checked.

@@ -183,7 +183,9 @@
     background: #1b1b1b;
     color: #cfcfcf;
   }
-  .layer-row.active { background: #3d5a80; border-color: #5b7fb0; color: #fff; }
+  /* L8 (user, 2026-12-09: "active drawing layer highlight with border color, not fill"): the
+     drawn-on tab keeps the normal fill and gets a bright blue 2px border. */
+  .layer-row.active { border: 2px solid #6fa0e8; border-right: none; color: #fff; padding: 7px 0 9px; }
   /* L6: reorder drag -- the dragged tab follows the pointer, a line marks where it lands. */
   .layer-row { touch-action: none; user-select: none; }
   .layer-row.dragging { opacity: 0.8; position: relative; z-index: 2; box-shadow: 0 2px 8px rgba(0,0,0,0.6); }
