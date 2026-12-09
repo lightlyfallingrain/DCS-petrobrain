@@ -428,3 +428,47 @@ test("harppiParts returns null for degenerate input (sane values)", () => {
   assert.equal(Harppi.harppiParts({ x: 0, y: 0 }, 0, 100, 0), null);
   assert.equal(Harppi.harppiParts({ x: NaN, y: 0 }, 0, 100, 500), null);
 });
+
+// -- H21: with Shift, the grabbed arm spot stays under the cursor --------------------------------
+
+function spotWorld(arm, spot, pivotIsNeedle, pivot, sol, armPx) {
+  const p = Harppi.armSpotLocal(arm, spot.f, spot.l, sol.spreadPx, armPx);
+  const r = pivotIsNeedle ? p : { x: p.x - sol.spreadPx, y: p.y };
+  const a = (sol.angleDeg * Math.PI) / 180;
+  return { x: pivot.x + r.x * Math.cos(a) - r.y * Math.sin(a), y: pivot.y + r.x * Math.sin(a) + r.y * Math.cos(a) };
+}
+
+for (const arm of ["pen", "needle"]) {
+  test(`solveArmSpotDrag (${arm} arm): a reachable cursor gets the grabbed spot exactly`, () => {
+    const K = Harppi.CHART_PX_PER_KM;
+    const armPx = 25 * K;
+    const c = { x: 5000, y: 5000 };
+    const angle = 35;
+    const s0 = 20 * K;
+    const parts = Harppi.harppiParts(c, angle, s0, armPx);
+    const end = arm === "pen" ? parts.penStart : parts.needle;
+    const grab = Harppi.pointAlong(parts.hinge, end, 0.8);
+    const spot = { arm, ...Harppi.armSpotOf(arm, grab, c, angle, s0, armPx) };
+    const pivot = arm === "pen" ? c : Harppi.markerPoint(c, angle, s0);
+    // A cursor position the spot can reach: where it would be at spread 28 km, turned by 40 deg.
+    const wantS = 28 * K;
+    const p = Harppi.armSpotLocal(arm, spot.f, spot.l, wantS, armPx);
+    const r = arm === "pen" ? p : { x: p.x - wantS, y: p.y };
+    const a = ((angle + 40) * Math.PI) / 180;
+    const cursor = { x: pivot.x + r.x * Math.cos(a) - r.y * Math.sin(a), y: pivot.y + r.x * Math.sin(a) + r.y * Math.cos(a) };
+    const sol = Harppi.solveArmSpotDrag(spot, arm === "pen", pivot, cursor, armPx, 0.05 * K, 40 * K);
+    assert.ok(Math.abs(sol.spreadPx - wantS) < 1e-6 * K);
+    const w = spotWorld(arm, spot, arm === "pen", pivot, sol, armPx);
+    assert.ok(Math.hypot(w.x - cursor.x, w.y - cursor.y) < 1e-6);
+  });
+}
+
+test("solveArmSpotDrag: an unreachable cursor stops the spread at a limit and still turns toward it", () => {
+  const K = Harppi.CHART_PX_PER_KM;
+  const armPx = 25 * K;
+  const spot = { arm: "pen", f: 0.5, l: 0 };
+  const far = Harppi.solveArmSpotDrag(spot, true, { x: 0, y: 0 }, { x: 0, y: 1e6 }, armPx, 0.05 * K, 40 * K);
+  assert.ok(Math.abs(far.spreadPx - 40 * K) < 1e-6);
+  assert.equal(Harppi.solveArmSpotDrag(spot, true, { x: 0, y: 0 }, { x: 0, y: 0 }, armPx, 0.05 * K, 40 * K), null);
+  assert.equal(Harppi.solveArmSpotDrag(spot, true, { x: 0, y: 0 }, { x: NaN, y: 0 }, armPx, 0.05 * K, 40 * K), null);
+});

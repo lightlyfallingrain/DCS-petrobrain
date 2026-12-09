@@ -201,3 +201,11 @@ documentation U29, Cmd-Z / Ctrl-Z undo U32). Touch gestures for H15/H16/U31 rema
   - The hinge block and grip keep the swing-without-drawing (pivot) behaviour. The invisible
     hinge spread circle (H9) is removed: Shift-drags now set the spread.
   - Live Shift switching (U31) applies to both arms.
+- **H21 — With Shift, the grabbed spot of the arm stays under the cursor** (user, 2026-12-09:
+  *"when shift dragging, the point of the arm where shift was pressed should follow mouse
+  cursor"*). H20's first build applied a uniform rotate-and-scale about the fixed point, but the
+  arms keep their length, so the hinge (and every point on an arm) moves non-uniformly as the
+  spread changes and the grabbed spot drifted. Now the spot is recorded on the arm (fraction along
+  it from the hinge, offset across it) when Shift engages, and each move solves for the spread and
+  bearing that put that spot under the cursor. Where the cursor is out of reach (spread at 0.05 km
+  or max_spread_km) the spread stops at the limit and the bearing still follows.

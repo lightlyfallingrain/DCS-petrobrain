@@ -363,8 +363,9 @@
     return null;
   }
 
-  // H20: the turn and scale that carry `grab` to `point` about `pivot` -- so the grabbed spot
-  // follows the pointer when the whole harppi rotates and scales about the fixed point.
+  // H20: the turn (and distance ratio) that carry `grab` to `point` about `pivot`. The plain
+  // swings use the turn; the Shift drags solve for the spread instead (solveArmSpotDrag, H21),
+  // because the arms keep their length and a uniform scale would let the grabbed spot drift.
   // Returns {dAngleDeg, scale}, or null when either point sits on the pivot or input is
   // non-finite (sane values: keep the last pose).
   function rotateScaleAbout(pivot, grab, point) {
@@ -387,6 +388,123 @@
     }
     var d = Math.atan2(py, px) - Math.atan2(gy, gx);
     return { dAngleDeg: (d * 180) / Math.PI, scale: pl / gl };
+  }
+
+  // H21: a spot on one arm, in the harppi's own local frame (origin at the needle, +x toward the
+  // pen point, the hinge on the -y side), for a spread `spreadPx` and arm length `armPx`.
+  // `arm` is "pen" (hinge to pen point) or "needle" (hinge to needle); `f` is the fraction along
+  // that arm from the hinge, `l` the offset across it (along the arm's left normal). Returns null
+  // when the spread cannot be reached by arms that long.
+  function armSpotLocal(arm, f, l, spreadPx, armPx) {
+    var halfS = spreadPx / 2;
+    var h2 = armPx * armPx - halfS * halfS;
+    if (!(h2 >= 0)) {
+      return null;
+    }
+    var hinge = { x: halfS, y: -Math.sqrt(h2) };
+    var end = arm === "pen" ? { x: spreadPx, y: 0 } : { x: 0, y: 0 };
+    var ux = (end.x - hinge.x) / armPx;
+    var uy = (end.y - hinge.y) / armPx;
+    return { x: hinge.x + f * (end.x - hinge.x) - l * uy, y: hinge.y + f * (end.y - hinge.y) + l * ux };
+  }
+
+  // H21: where `point` sits on `arm` of the harppi at center/angleDeg/spreadPx -- {f, l} as
+  // armSpotLocal reads them. Returns null for degenerate or non-finite input.
+  function armSpotOf(arm, point, center, angleDeg, spreadPx, armPx) {
+    var local = toLocalFrame(point, center, angleDeg);
+    var hingeL = armSpotLocal(arm, 0, 0, spreadPx, armPx);
+    var endL = armSpotLocal(arm, 1, 0, spreadPx, armPx);
+    if (!local || !hingeL || !endL) {
+      return null;
+    }
+    var ux = (endL.x - hingeL.x) / armPx;
+    var uy = (endL.y - hingeL.y) / armPx;
+    var dx = local.x - hingeL.x;
+    var dy = local.y - hingeL.y;
+    return { f: (dx * ux + dy * uy) / armPx, l: -dx * uy + dy * ux };
+  }
+
+  // H21: the spread and bearing that put the recorded arm spot `spot` ({arm, f, l}) under
+  // `pointer`, with `pivot` held fixed -- the needle (pivotIsNeedle) or the pen point. The spot's
+  // distance from the pivot depends only on the spread; it is matched by a coarse scan over
+  // [minSpreadPx, maxSpreadPx] refined by bisection, then the bearing turns the spot onto the
+  // pointer's direction. Out of reach, the spread stops at the nearest limit. Returns
+  // {angleDeg, spreadPx}, or null for degenerate or non-finite input (sane values).
+  function solveArmSpotDrag(spot, pivotIsNeedle, pivot, pointer, armPx, minSpreadPx, maxSpreadPx) {
+    if (
+      !spot || !pivot || !pointer ||
+      !isFiniteNumber(pivot.x) || !isFiniteNumber(pivot.y) ||
+      !isFiniteNumber(pointer.x) || !isFiniteNumber(pointer.y) ||
+      !isFiniteNumber(spot.f) || !isFiniteNumber(spot.l) ||
+      !isFiniteNumber(armPx) || armPx <= 0 ||
+      !isFiniteNumber(minSpreadPx) || !isFiniteNumber(maxSpreadPx) || !(maxSpreadPx > minSpreadPx)
+    ) {
+      return null;
+    }
+    var hi = Math.min(maxSpreadPx, 2 * armPx);
+    var lo = Math.max(0, minSpreadPx);
+    // The spot relative to the pivot, in the harppi's local frame, for a spread.
+    function rel(s) {
+      var p = armSpotLocal(spot.arm, spot.f, spot.l, s, armPx);
+      if (!p) {
+        return null;
+      }
+      return pivotIsNeedle ? p : { x: p.x - s, y: p.y };
+    }
+    function err(s) {
+      var r = rel(s);
+      return r ? Math.sqrt(r.x * r.x + r.y * r.y) - target : NaN;
+    }
+    var dx = pointer.x - pivot.x;
+    var dy = pointer.y - pivot.y;
+    var target = Math.sqrt(dx * dx + dy * dy);
+    if (target < 1e-6) {
+      return null;
+    }
+    var N = 64;
+    var best = lo;
+    var bestErr = Infinity;
+    var bracket = null;
+    var prevS = lo;
+    var prevE = err(lo);
+    for (var i = 0; i <= N; i++) {
+      var sI = lo + ((hi - lo) * i) / N;
+      var eI = err(sI);
+      if (isFiniteNumber(eI) && Math.abs(eI) < bestErr) {
+        bestErr = Math.abs(eI);
+        best = sI;
+      }
+      if (i > 0 && isFiniteNumber(prevE) && isFiniteNumber(eI) && prevE * eI <= 0 && !bracket) {
+        bracket = [prevS, sI, prevE];
+      }
+      prevS = sI;
+      prevE = eI;
+    }
+    if (bracket) {
+      var a = bracket[0];
+      var b = bracket[1];
+      var ea = bracket[2];
+      for (var k = 0; k < 50; k++) {
+        var m = (a + b) / 2;
+        var em = err(m);
+        if (!isFiniteNumber(em)) {
+          break;
+        }
+        if (ea * em <= 0) {
+          b = m;
+        } else {
+          a = m;
+          ea = em;
+        }
+      }
+      best = (a + b) / 2;
+    }
+    var r = rel(best);
+    if (!r || Math.sqrt(r.x * r.x + r.y * r.y) < 1e-9) {
+      return null;
+    }
+    var angleRad = Math.atan2(dy, dx) - Math.atan2(r.y, r.x);
+    return { angleDeg: normalizeAngleDeg((angleRad * 180) / Math.PI), spreadPx: best };
   }
 
   // Clamps a spread (chart px) to [HARPPI_MIN_STEP_KM, maxSpreadKm] -- the range the Shift
@@ -603,6 +721,9 @@
     distanceToSegment: distanceToSegment,
     hitTestHarppiParts: hitTestHarppiParts,
     rotateScaleAbout: rotateScaleAbout,
+    armSpotLocal: armSpotLocal,
+    armSpotOf: armSpotOf,
+    solveArmSpotDrag: solveArmSpotDrag,
     clampFreeSpreadPx: clampFreeSpreadPx,
     taperedQuad: taperedQuad,
     quadrantTickList: quadrantTickList,
@@ -764,12 +885,23 @@
         var storedSpreadPx = isFiniteNumber(initial.lengthPx) && initial.lengthPx > 0 ? initial.lengthPx : defaultSpreadPx;
 
         function takeGrab(point, shift) {
+          var spreadPx = core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm);
+          var spot = core.armSpotOf("pen", point, tool.center, tool.angleDeg, spreadPx, currentArmLengthPx());
           return {
             point: { x: point.x, y: point.y },
             angleDeg: tool.angleDeg,
-            spreadPx: core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm),
+            spreadPx: spreadPx,
             center: { x: tool.center.x, y: tool.center.y },
+            spot: spot ? { arm: "pen", f: spot.f, l: spot.l } : null,
             shift: shift
+          };
+        }
+
+        // The Shift drags' spread range, chart px (H20/H21: unsnapped, 0.05 km .. max).
+        function freeSpreadRange() {
+          return {
+            lo: core.clampFreeSpreadPx(0, spec.maxSpreadKm),
+            hi: core.clampFreeSpreadPx(spec.maxSpreadKm * CHART_PX_PER_KM, spec.maxSpreadKm)
           };
         }
 
@@ -801,12 +933,14 @@
               return null;
             }
             if (shift) {
-              var t = core.rotateScaleAbout(grabRef.center, grabRef.point, point);
-              var spread = t ? core.clampFreeSpreadPx(grabRef.spreadPx * t.scale, spec.maxSpreadKm) : null;
-              if (spread === null) {
+              // H21: the spot of the pen arm where Shift engaged stays under the cursor; the
+              // needle stays fixed.
+              var range = freeSpreadRange();
+              var solved = core.solveArmSpotDrag(grabRef.spot, true, grabRef.center, point, currentArmLengthPx(), range.lo, range.hi);
+              if (!solved) {
                 return null;
               }
-              return { center: tool.center, angleDeg: normalizeAngleDeg(grabRef.angleDeg + t.dAngleDeg), lengthPx: spread };
+              return { center: tool.center, angleDeg: solved.angleDeg, lengthPx: solved.spreadPx };
             }
             var angle = swingFromGrab(grabRef, point);
             if (angle === null) {
@@ -826,18 +960,22 @@
           shiftDragStart: function (point) {
             var spreadPx = core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm);
             var marker = core.markerPoint(tool.center, tool.angleDeg, spreadPx);
-            if (!marker || !point || !(spreadPx > 0)) {
+            var spot = point ? core.armSpotOf("needle", point, tool.center, tool.angleDeg, spreadPx, currentArmLengthPx()) : null;
+            if (!marker || !spot || !(spreadPx > 0)) {
               return null;
             }
-            return { marker: marker, grab: { x: point.x, y: point.y }, angleDeg: tool.angleDeg, spreadPx: spreadPx };
+            return { marker: marker, spot: { arm: "needle", f: spot.f, l: spot.l } };
           },
           shiftDrag: function (state, point) {
-            var t = core.rotateScaleAbout(state.marker, state.grab, point);
-            var spread = t ? core.clampFreeSpreadPx(state.spreadPx * t.scale, spec.maxSpreadKm) : null;
-            if (spread === null) {
+            // H21: the spot of the needle arm where Shift engaged stays under the cursor; the pen
+            // point stays fixed.
+            var range = freeSpreadRange();
+            var solved = core.solveArmSpotDrag(state.spot, false, state.marker, point, currentArmLengthPx(), range.lo, range.hi);
+            if (!solved) {
               return null;
             }
-            var angle = normalizeAngleDeg(state.angleDeg + t.dAngleDeg);
+            var spread = solved.spreadPx;
+            var angle = solved.angleDeg;
             var rad = (angle * Math.PI) / 180;
             // The needle sits `spread` behind the fixed pen point along the new bearing.
             return {
