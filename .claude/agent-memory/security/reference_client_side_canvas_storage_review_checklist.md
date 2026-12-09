@@ -102,3 +102,33 @@ sane-values-checked at its origin (not re-trusted blindly on the other side) and
 function's own non-finite/degenerate-input return path is `null`/a safe default, not a silent NaN
 — that was true here by construction (`sane values` doc-commented at nearly every new function),
 so this stage cost no new finding, only confirmation.
+
+**RC-3's harppi stage (`feature/rc3-harppi`, `bba6596e..1ed3f9e1`, reviewed 2026-12-09) added two
+genuinely new source types and held the checklist clean on both.**
+
+1. **A hand-written comment stripper run on a static config file before `JSON.parse`**
+   (`config-comments.js`, `tools-config.json` now allows `/* */` and `//` comments so it can carry
+   its own field documentation, user ask: *"I'd need to see the rules and available config options
+   in the config file itself as a block comment documentation"*). The thing to check on any future
+   custom parser like this: does it use `indexOf`/manual index scanning (linear, no backtracking)
+   or a regex that could blow up on crafted input? This one is a single `O(n)` character scan with
+   one bounded `.replace` over an already-located slice — no ReDoS shape — and still routes through
+   plain `JSON.parse` afterward, so a crafted comment can at most produce a parse error, never
+   executable code. Also worth the one-line check: does it correctly leave comment-looking text
+   *inside quoted strings* alone? (It does, tracked via an `inString` flag, tested explicitly.)
+2. **A second generic field (`lengthPx`) now carrying a different, config-bounded quantity for a
+   second tool kind** (the harppi's "spread" reuses the ruler's existing `{center, angleDeg,
+   lengthPx}` sessionStorage triple, per that module's own documented convention of each tool
+   supplying its own meaning for the three generic fields). The restore path's guard is unchanged
+   (`isFiniteNumber(entry.lengthPx)` or `undefined`, no merge) — the thing that matters for *this*
+   pattern specifically is whether the value is **re-clamped against the live config at every use,
+   not just at restore time** (`harppi.js`'s `core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm)`,
+   called at all six read sites, not cached once). That's what makes a crafted-but-finite stored
+   value (or a config that later shrinks `max_spread_km`) harmless rather than merely "checked once
+   and then trusted." Check this specifically whenever a generic persisted field is reused for a
+   second, differently-bounded meaning.
+
+Also confirmed on this stage: a config object's only free-text field (`name`, on both `rulers` and
+`harppis`) has no rendering path at all in either module (grepped `fillText`/`textContent` across
+both) — worth re-checking with a grep, not assumed, on any future config field that looks like it
+might eventually get a label drawn from it.

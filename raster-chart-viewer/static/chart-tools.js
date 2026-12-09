@@ -1,11 +1,11 @@
 "use strict";
 
-// RC-3: shared mechanics for a "chart tool" -- a measuring instrument (the ruler now; the compass
-// rose and harppi later, per plan.md U17) that lies *on the chart*, in chart (image) coordinates,
-// exactly like an RC-2 marker stroke -- not on a screen-fixed "glass" (that metaphor was abandoned
-// 2026-12-08, U20: "no glass. Tools *on the map* and they stay fixed on the map."). Video game
-// add-on context -- this is a browser measuring-tool mechanism over DCS World's own RasterCharts,
-// nothing here touches real hardware.
+// RC-3: shared mechanics for a "chart tool" -- a measuring instrument (the ruler and the harppi
+// drawing compass now; the compass rose later, per plan.md U17) that lies *on the chart*, in chart
+// (image) coordinates, exactly like an RC-2 marker stroke -- not on a screen-fixed "glass" (that
+// metaphor was abandoned 2026-12-08, U20: "no glass. Tools *on the map* and they stay fixed on the
+// map."). Video game add-on context -- this is a browser measuring-tool mechanism over DCS
+// World's own RasterCharts, nothing here touches real hardware.
 //
 // Renamed from glass-tools.js (C8): every comment and name here now describes the chart-anchored
 // model, not the abandoned glass one. See plans/rc3-chart-measuring/implementation.md for the
@@ -223,11 +223,20 @@
       // grab offset, recomputed each pointermove" (plan, Stage 1): `grabOffset` itself is fixed at
       // grab time (a constant chart-space delta), but the pointer's *current* chart position is
       // read fresh from the viewport on every move, never cached, since the viewport can still be
-      // mid-animation when a press lands (Risk: "OSD event interplay"). mode "rotate": the pointer
-      // drags one of the tool's own end handles (U19); `gesture.handleEnd` is whichever one, and
-      // the tool's own `handleDrag` supplies the new centre/angle, about the *other* end. A second
-      // pointer landing abandons the gesture outright (U18) rather than starting anything of its
-      // own.
+      // mid-animation when a press lands (Risk: "OSD event interplay"). mode "handle": the pointer
+      // drags one of the tool's own named zones other than its body (the ruler's two end handles,
+      // U19; the harppi's marker/pivot/hinge zones, harppi.js); `gesture.zone` is the whole
+      // hit-test zone object (not just an end index, generalised for a tool with more than two
+      // named zones), and the tool's own `handleDrag(zone, point)` supplies the new
+      // `center`/`angleDeg`/`lengthPx` -- any of the three it returns is applied; the rest are left
+      // unchanged (ruler's rotateAboutHandle never returns a `lengthPx`, so this generalisation is
+      // a no-op for it). A tool may also define `handleDragStart(zone)`/`handleDragEnd(zone)`,
+      // fired once each as a "handle" gesture starts/ends, for a side effect the manager itself has
+      // no reason to know about (harppi.js's own marker-end stroke, opened/closed through its own
+      // narrow interface onto drawing.js, not through this generic dispatch). A second pointer
+      // landing abandons the gesture outright (U18, calling `handleDragEnd` first if the abandoned
+      // gesture was a "handle" one, so a tool is never left with something -- e.g. a stroke -- it
+      // opened but never got to close) rather than starting anything of its own.
       var gesture = null;
 
       function storageKey(terrainKey) {
@@ -448,8 +457,13 @@
         if (gesture) {
           // A second pointer landing while a gesture is already in progress abandons it (U18):
           // it is not upgraded to anything, and this new pointerdown is left untouched so it can
-          // still reach OpenSeadragon's own trackers for a pinch or a pan.
+          // still reach OpenSeadragon's own trackers for a pinch or a pan. A "handle" gesture gets
+          // its own handleDragEnd first, so a tool that opened something on handleDragStart (e.g.
+          // harppi.js's own marker-end stroke) is never left with it dangling.
           if (e.pointerId !== gesture.pointerId) {
+            if (gesture.mode === "handle" && typeof gesture.tool.handleDragEnd === "function") {
+              gesture.tool.handleDragEnd(gesture.zone);
+            }
             gesture = null;
           }
           return;
@@ -480,15 +494,18 @@
         }
         var tool = hit.tool;
         moveToEnd(tools, tool);
-        if (hit.zone.zone === "handle") {
-          gesture = { tool: tool, mode: "rotate", pointerId: e.pointerId, handleEnd: hit.zone.end };
-        } else {
+        if (hit.zone.zone === "body") {
           gesture = {
             tool: tool,
             mode: "move",
             pointerId: e.pointerId,
             grabOffset: { dx: tool.center.x - chartPoint.x, dy: tool.center.y - chartPoint.y }
           };
+        } else {
+          gesture = { tool: tool, mode: "handle", pointerId: e.pointerId, zone: hit.zone };
+          if (typeof tool.handleDragStart === "function") {
+            tool.handleDragStart(hit.zone, { shiftKey: Boolean(e.shiftKey) });
+          }
         }
         redraw();
         e.preventDefault();
@@ -504,16 +521,51 @@
         if (!chartPoint) {
           return;
         }
-        if (g.mode === "move") {
+        // Ruler U31: a body drag with Shift held rotates instead of moving, for a kind that
+        // defines `shiftDragStart(point)` (returns its own rotation state, or null) and
+        // `shiftDrag(state, point)` (returns `{center, angleDeg}`, optionally `lengthPx`, or null). Shift is read on every
+        // move, so it can be pressed or released mid-drag; leaving rotation re-grabs the tool
+        // where it now is, so the move resumes without a jump.
+        var canShiftDrag = typeof g.tool.shiftDragStart === "function" && typeof g.tool.shiftDrag === "function";
+        if (g.mode === "move" && e.shiftKey && canShiftDrag) {
+          if (!g.shiftState) {
+            g.shiftState = g.tool.shiftDragStart(chartPoint);
+          }
+          var turned = g.shiftState ? g.tool.shiftDrag(g.shiftState, chartPoint) : null;
+          if (turned) {
+            g.tool.center = turned.center;
+            g.tool.angleDeg = turned.angleDeg;
+            if (isFiniteNumber(turned.lengthPx)) {
+              g.tool.lengthPx = turned.lengthPx; // harppi H16: the spread changes too
+            }
+          }
+        } else if (g.mode === "move") {
+          if (g.shiftState) {
+            g.shiftState = null;
+            g.grabOffset = { dx: g.tool.center.x - chartPoint.x, dy: g.tool.center.y - chartPoint.y };
+          }
           g.tool.center = { x: chartPoint.x + g.grabOffset.dx, y: chartPoint.y + g.grabOffset.dy };
         } else {
-          // Rotate about the other end (U19). The tool's own `handleDrag` returns null for a
-          // degenerate drag (pointer exactly on the fixed end) -- sane values: keep the previous
-          // centre/angle rather than spin toward an undefined direction.
-          var result = g.tool.handleDrag(g.handleEnd, chartPoint);
+          // Drag one of the tool's own named zones other than its body (U19's two end handles;
+          // harppi.js's marker/pivot/hinge). The tool's own `handleDrag` returns null for a
+          // degenerate drag (e.g. the pointer exactly on the fixed end) -- sane values: keep the
+          // previous state rather than spin or resize toward an undefined direction. Any of
+          // `center`/`angleDeg`/`lengthPx` the result carries is applied; the rest are left as
+          // they were (so a kind whose handleDrag never changes `lengthPx`, e.g. the ruler, is
+          // unaffected by this field existing at all).
+          // The third argument carries the live modifier state (harppi H15: Shift + drag on the
+          // pen end sets spread and bearing together); a kind that does not read it ignores it.
+          var result = g.tool.handleDrag(g.zone, chartPoint, { shiftKey: Boolean(e.shiftKey) });
           if (result) {
-            g.tool.center = result.center;
-            g.tool.angleDeg = result.angleDeg;
+            if (result.center) {
+              g.tool.center = result.center;
+            }
+            if (isFiniteNumber(result.angleDeg)) {
+              g.tool.angleDeg = result.angleDeg;
+            }
+            if (isFiniteNumber(result.lengthPx)) {
+              g.tool.lengthPx = result.lengthPx;
+            }
           }
         }
         redraw();
@@ -527,6 +579,9 @@
           return;
         }
         gesture = null;
+        if (g.mode === "handle" && typeof g.tool.handleDragEnd === "function") {
+          g.tool.handleDragEnd(g.zone);
+        }
         if (g.mode === "move") {
           var dropEl = dropTargets[g.tool.kind];
           if (dropEl && pointInRect({ x: e.clientX, y: e.clientY }, dropEl.getBoundingClientRect())) {
@@ -619,13 +674,22 @@
         // lengthPx}` (`lengthPx` may be `undefined`; the factory supplies its own default) --
         // must return an instance supplying: `center` (mutable `{x, y}`, chart px), `angleDeg`
         // (mutable, degrees), `lengthPx` (chart px, read back for persistence), `hitTest(point)`
-        // (chart-px point; returns null or a zone object, e.g. `{zone: "body"}` or `{zone:
-        // "handle", end}` for the ruler), `handleDrag(handleEnd, point)` (chart-px point; returns
-        // the new `{center, angleDeg}` for dragging that zone, or null for a degenerate drag --
-        // see ruler.js) and `draw(ctx, project)` (`project(chartPoint)` -> screen `{x, y}`; paints
-        // the instance onto the shared canvas, already scaled/cleared by the manager).
-        // `dropTargetElement`, if given, is the toolbar element a dragged instance of this kind is
-        // removed by dropping onto (U22).
+        // (chart-px point; returns null, `{zone: "body"}` -- the manager's own generic
+        // move-the-whole-tool gesture, no further code needed from the kind -- or `{zone:
+        // "handle", ...}` with whatever extra fields the kind's own `handleDrag` reads, e.g.
+        // ruler.js's `end` or harppi.js's `part`), `handleDrag(zone, point, mods)` (the whole zone
+        // object `hitTest` returned, a chart-px point, and `mods` = `{shiftKey}` read live on every
+        // move, harppi H15; returns the new state for dragging that
+        // zone -- any of `{center, angleDeg, lengthPx}` it includes is applied, the rest left
+        // unchanged -- or null for a degenerate drag, see ruler.js/harppi.js), optionally
+        // `handleDragStart(zone, mods)`/`handleDragEnd(zone)` (fired once each as a "handle"
+        // gesture starts/ends, for a side effect the manager has no reason to know about --
+        // harppi.js's own marker-end stroke), optionally `shiftDragStart(point)`/
+        // `shiftDrag(state, point)` (a body drag with Shift held, ruler U31 / harppi H16: see
+        // onPointerMoveCapture), and `draw(ctx, project)` (`project(chartPoint)` -> screen
+        // `{x, y}`; paints the instance onto the shared canvas, already scaled/cleared by the
+        // manager). `dropTargetElement`, if given, is the toolbar element a dragged instance of
+        // this kind is removed by dropping onto (U22).
         registerKind: registerKind,
         addInstance: addInstance,
         removeInstance: removeInstance,

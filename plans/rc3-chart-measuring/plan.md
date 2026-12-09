@@ -69,6 +69,43 @@ clamping, persistence, the "one of each" rule — is re-derived below.
   ruler with a console warning. Bounds: minor >= 50 m, minor <= major <= length <= 2,000 km,
   at most 4,000 minor ticks. A new ruler takes the configured length; rulers already on the chart
   keep theirs and take the configured ticks. Editing the file needs only a page reload.
+- **U28 — Text and tool sizes are configurable** (user, 2026-12-09: *"make the text (number)
+  size configurable"*, then *"have it for rulers too. while doing that, also make the tool size
+  (=dimensions) configurable."*). Optional fields in `tools-config.json`, all in km on the map:
+  rulers `width_km` (default 1.5) and `label_size_km` (0.45); harppis `label_size_km` (0.9),
+  `arm_length_km` (default max_spread_km / 1.6) and `bow_radius_km` (default 0.35 x arm). Tick
+  heights and the yellow circles follow the width (ruler) or arm (harppi). A bad value falls back
+  to the built-in tool with a console warning. **The configured label size wins** (user,
+  2026-12-09: *"I don't see the label size setting having any effect"*): the harppi's earlier cap
+  at half the tightest major-tick gap (~0.44 km) undercut every configured size, so it was removed;
+  overlap at a large size is the config's choice.
+- **U29 — The config file documents itself** (user, 2026-12-09: *"I'd need to see the rules and
+  available config options in the config file itself as a block comment documentation"*).
+  `tools-config.json` opens with a block comment listing every field, its unit, default and rule,
+  and what a bad value does. The page strips `/* */` and `//` comments before parsing
+  (`static/config-comments.js`; markers inside strings are kept, an unterminated block is an
+  error). The file keeps its `.json` name, so an editor may flag the comments as JSON errors.
+- **U30 — The ruler pivots on the scale-side corner** (user, 2026-12-09: *"ruler rotate point is
+  both end \*corner\* at scale side. The exact point where the scale shows 0 or max number."*).
+  Dragging one end's yellow circle rotates the ruler about the *other* end's corner on the ticked
+  edge (the 0 or the max-number point), not about that end's centreline. The circles themselves
+  stay where they were; the dragged circle stays under the pointer.
+- **U31 — Shift + drag on the ruler body rotates it** (user, 2026-12-09):
+  > *"when dragging \*on the\* ruler -> normal move ruler; when dragging on the ruler with shift
+  > held -> fix \*the end furthest from mouse\* to the map position (the corner as just
+  > implemented) and rotate the ruler. rotation follows mouse while shift is held; shift can be
+  > pressed while already dragging (=moving) ruler -> rotate mode; shift can be released while
+  > dragging -> move ruler mode. touch screen: TBD"*
+
+  The pivot is the U30 scale-side corner of the end farther from the pointer, chosen when Shift
+  engages and kept for that rotation (so it cannot flip as the pointer crosses the middle). The
+  ruler keeps its angle relative to the grab point, so engaging Shift causes no jump; releasing it
+  continues the move from where the ruler now is. The yellow end circles keep U30's behaviour.
+  Touch: TBD (user).
+- **U32 — Cmd-Z / Ctrl-Z undo** (user, 2026-12-09: *"Cmd-Z / Ctrl-Z act as undo."*). Same as
+  the Undo button: removes the active layer's last stroke. Ignored while a stroke is being drawn
+  and while typing in a text field. Tool moves are not undoable (the Undo button never covered
+  them).
 - **U22 — Multiple instances, added and removed by hand.** Each press of the "Ruler" toolbar
   button adds a *new* instance, horizontal, centred on the current view — it is no longer a
   single out/away toggle. Dragging an instance onto its toolbar button removes that instance. A

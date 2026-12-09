@@ -888,3 +888,186 @@ duplicated geometry primitives plus the state machine and `setSnappedEndpoint`).
   worktree will hit the same thing.
 - No security or performance pass, per the task brief (client-side gesture/geometry addition, no
   new dependency or data path, mirroring the Fourth pass's own scoping reason).
+
+### Harppi stage: the drawing compass (`plans/rc3-chart-measuring/harppi-spec.md`)
+
+Built the harppi (H1, H3-H8; H2 is superseded by H7, the wheel is no longer used per H5/U18) as a
+new `static/harppi.js`, shaped like `ruler.js` (a pure, Node-tested core plus a DOM/chart-tools
+wiring layer), registered with the existing `chart-tools.js` manager -- its own toolbar button,
+several instances, add/remove-by-drag-onto-the-button, "Clear tools", sessionStorage persistence,
+all for free from that manager, exactly per plan.md's U17/U22/U23 (the "Second-order effect" the
+ruler stage's own plan called out: harppi needing no new structural work from chart-tools.js).
+
+**Storage: needle = `center`, bearing = `angleDeg`, spread = `lengthPx`.** The marker and the hinge
+are never stored -- both are derived every time from these three fields plus the arm length, the
+same way the ruler derives its own end points from `center`/`lengthPx`/`angleDeg`. This let the
+needle-drag (H6: "move the whole harppi") reuse chart-tools.js's existing generic "body" gesture
+completely unchanged -- no harppi-specific code was needed for it at all.
+
+**Arm length is derived, not configured or stored**: `armLengthKm = maxSpreadKm / 1.6`
+(`ARM_LENGTH_SPREAD_MARGIN`, harppi.js). A fixed-arm isoceles triangle (hinge at the apex, needle/
+marker at the base) can only reach a base strictly under `2 * armLengthKm`; the 1.6 margin keeps
+the configured maximum spread 25% inside that ceiling, so the hinge sits at about 0.375 of the
+spread above the needle-marker line even fully open, rather than flattening toward degenerate --
+derivation and the exact height left at max spread are in the constant's own comment. Read live
+from the current `tools-config.json`-derived spec on every hit-test/drag/draw call, not baked into
+an instance at construction, mirroring how the ruler's own tick list already updates live while its
+length stays fixed per-instance ("existing harppis keep their own spread and take the new arm
+length," by direct analogy to the ruler's own U27 precedent).
+
+**Four hit zones, needed chart-tools.js's gesture dispatch generalised (two small, generic
+changes, not harppi-specific):**
+- A tool's `handleDrag` now receives the *whole* hit-test zone object (`{zone: "handle", end: 0 |
+  1}` for the ruler; `{zone: "handle", part: "marker" | "pivot" | "hinge"}` for the harppi), not
+  just the ruler's own `end` index -- `ruler.js`'s `handleDrag` changed its one line accordingly
+  (`zone.end` in place of the bare parameter), the only edit that file needed.
+- `handleDrag`'s return value may now also carry `lengthPx`, applied by the manager alongside
+  `center`/`angleDeg` if present (the hinge-drag zone is the only one that uses this; the ruler's
+  own `rotateAboutHandle` never returns it, so this is a no-op for the ruler).
+- Two new optional per-instance hooks, `handleDragStart(zone)`/`handleDragEnd(zone)`, fire once
+  each as a "handle" gesture starts/ends (including when a second pointer landing abandons one,
+  U18) -- the harppi's own marker-end drag uses these to open/close its stroke; the ruler defines
+  neither, so it is unaffected.
+- The gesture mode the manager previously called `"rotate"` is now called `"handle"` (generic --
+  not every "handle" zone rotates; the hinge zone changes spread). Not reachable from `node --test`
+  either before or after (the manager's own gesture dispatch is DOM-gated, same as every other
+  per-instance method in `ruler.js`/`harppi.js`), so this rename needed no test changes.
+
+**The narrow interface into `drawing.js`** the plan asked for (not reaching into its stroke/layer
+internals): three new guarded pass-throughs on `drawingController`, `beginExternalStroke(point)`/
+`extendExternalStroke(point)`/`endExternalStroke()`, each a thin wrapper around the same
+`beginStroke`/`appendPoint` pure core a pointer-driven stroke uses, onto the *active* layer in the
+*currently selected* colour -- so Undo/Clear and persistence treat the harppi's arc exactly like
+any other stroke, per the task's own requirement. `extendExternalStroke` skips `appendPoint`'s
+point-thinning (passes `null` screen points, which that function's own comment already documents
+as the skip-thinning path) since the caller already paces one point per real pointer-move event.
+Also added `selectedMarkerColor()` (returns the selected colour, or `null` in hand mode) for the
+marker tip's own look (H4); `isMarkerActive()` already existed from the snap stage and is reused
+as-is for deciding whether a marker-end drag draws at all.
+
+**Hinge-drag-sets-spread mapping (H5), the one the spec asked to "state the mapping you choose":**
+dragging the yellow hinge circle reads the pointer's perpendicular distance from the
+needle-marker *line* (not the segment -- `toLocalFrame`'s own local `y`, negated to match the
+fixed side the hinge is always drawn on), clamps it into `[0, armLengthPx]` (sane values: past
+either extreme clamps to the nearest reachable spread rather than going imaginary), and maps that
+height back to a spread via the isoceles triangle's own inverse (`2 * sqrt(armLengthPx^2 -
+height^2)`) -- `hingeDragSpreadPx`. The caller then snaps the result to the configured step and
+clamps into `[spreadStepKm, maxSpreadKm]` (`snapSpreadKm`) -- a minimum of one step, not zero,
+since a zero-spread harppi is a degenerate (marker-on-needle) triangle. The bearing (`angleDeg`) is
+untouched by a hinge drag; only the spread changes, matching "sets the spread with the needle
+fixed."
+
+**The bow's engraved scale**: drawn as a *fixed* arc (the full configured range is always
+engraved, like a real compass's printed quadrant, not redrawn to the current opening), with tick
+marks at the angle `apexHalfAngleRad(tickSpreadKm, armLengthKm)` either side of the bisector
+direction -- so the *current* marker arm, whose own angle is exactly that same function of the
+*current* spread, naturally points at the tick matching its own reading, with no separate
+indicator needed. **Caught and fixed before committing** (this project's own "say what would make
+it false, then check" rule): the module comment first asserted the marker arm sits at
+`bisector + apexHalf`, assumed by symmetry rather than derived. Computing it directly (`node -e`
+against the real `hingePoint`/`markerPoint`/`bisectorAngleRad` functions, not by hand) showed the
+opposite -- **needle arm = bisector + apexHalf, marker arm = bisector - apexHalf**, for every
+bearing tested (0°, 37°, 90°, 181°, 300°, off-origin needle). The draw() code's "label only the
+marker side" condition was on the wrong sign (`sign > 0` instead of `sign < 0`) until this was
+checked; fixed, and the relationship is now a standing test
+(`"needle arm sits at bisector + apexHalf, marker arm at bisector - apexHalf, for several
+bearings"`) rather than a comment nobody re-derives.
+
+**H3 (two-finger touch: one finger on the needle, one on the marker, sets the spread) is not
+implemented**, per the task's own "otherwise say so and leave touch using the hinge circle":
+chart-tools.js's gesture model is single-pointer by construction (U18 -- a second pointer landing
+abandons whatever gesture is in progress, deliberately, so a pinch/pan is never mistaken for a
+tool drag), and a genuine two-pointer combined gesture for one specific tool kind would mean
+special-casing the shared manager's press-priority arbitration. Touch sets the spread with the
+yellow hinge circle (H5), the same as the mouse -- no touch-specific code was needed.
+
+**A pre-existing, unchanged latent interaction, now also reachable through the harppi**: the
+snap-stage's marker-vs-ruler-body priority carve-out (`chart-tools.js`'s `onPointerDownCapture`,
+"while a marker colour is selected and the point is within *any* enabled tool's own snap band, a
+body press is left untouched") checks `hit.zone.zone === "body"` without checking *which* tool was
+hit -- the harppi's needle zone is also `"body"` (reused deliberately, see above), so a needle that
+happens to sit within a *ruler's* snap band would, like a ruler's own body in the same spot already
+did before this stage, fall through to drawing.js instead of being grabbed. Not a regression (the
+same latent behaviour already existed for two overlapping rulers); flagging per the task's own
+"narrow interface... design it" ask, since it is the one place the harppi's reuse of the `"body"`
+zone name has a visible, if minor, consequence.
+
+**Config (H8)**: `static/tools-config.json` gained `"harppis": [{"name", "max_spread_km",
+"spread_step_km"}]`, validated by `harppiSpecFromConfig` with the same fallback-and-console-warn
+posture as `rulerSpecFromConfig`; shipped with the task's own first cut, `{"name": "40 km",
+"max_spread_km": 40, "spread_step_km": 0.5}`. The existing `rulers` entry is unchanged.
+
+**Files changed**: `static/harppi.js` (new -- the module itself), `static/chart-tools.js` (the
+gesture-dispatch generalisation above; no new exported pure function, only the DOM-gated
+manager's own dispatch logic, matching the convention that per-instance gesture handling is not
+separately unit-tested), `static/ruler.js` (`handleDrag`'s one-line signature change),
+`static/drawing.js` (`beginExternalStroke`/`extendExternalStroke`/`endExternalStroke`/
+`selectedMarkerColor`, each a thin guarded pass-through, no change to any existing method),
+`static/index.html` (the `#harppi-toolbar` div, the `<script src="harppi.js">` tag, constructing
+`harppiController` with its five narrow-interface options, wiring `setConfig`/`onTierOpened`
+alongside the ruler's own), `static/tools-config.json` (the new `harppis` entry),
+`raster-chart-viewer/CLAUDE.md` (Testing/Structure sections), `tests/js/harppi.test.mjs` (new, 51
+tests).
+
+**Tests, counted by `grep -c '^test(' <file>`:** `harppi.test.mjs` 51 (new),
+`chart-tools.test.mjs` 19, `ruler.test.mjs` 31, `drawing.test.mjs` 54, `wheel-pan.test.mjs` 15 (all
+four unchanged). Total 170.
+
+**Checks, this pass** (`raster-chart-viewer/` only; no Python file touched):
+- `node --check` on every `static/*.js` file and the extracted inline script of `index.html`:
+  pass.
+- `node --test tests/js/*.test.mjs`: pass, 170/170.
+- Three counterfactual probes run and restored by checksum (not by eye): swapping the hit-test
+  priority of the hinge circle and the broader pivot zone (the one real overlap in the design --
+  both are centred on the hinge point) failed exactly `hitTestHarppi hits the hinge circle (highest
+  priority)` (50 pass / 1 fail); reversing `hingeSideUnit`'s sign (the error this project's own
+  "say what would make it false" check actually caught, see above) failed six tests spanning the
+  geometry, the arm-angle relationship test, and two hit-test zone tests (45 pass / 6 fail); a
+  third probe (swapping the hinge/marker priority order) produced no failures, which on inspection
+  is correct rather than a test gap -- the hinge-to-marker distance is always exactly the arm
+  length by construction, and both zones' hit radii are small fractions of that same arm length, so
+  the two can never actually overlap at any configured spread, meaning their relative priority
+  order is unobservable and the swap is a no-op. `shasum static/harppi.js` matched its
+  pre-perturbation value after each restore.
+- `ruff format --check src tests`, `ruff check src tests`, `mypy src` (strict), `pytest tests -q`:
+  all pass, 55 passed, unchanged -- no Python file touched this pass (the main checkout's `.venv`
+  was used by absolute path, per `feedback_worktree_no_venv.md`; this worktree has none, as every
+  prior pass in this file already found).
+- No security or performance pass, per the task brief (client-side gesture/geometry addition, no
+  new dependency or data path, mirroring every prior pass's own scoping reason).
+
+**Not reachable from the live DCS instrument this stage, flagged for whoever tunes it live:** every
+first-cut geometry constant (the 1.6 arm-length margin, the four hit-radius fractions, the bow
+radius and tick-length fractions, the major-tick-every-10-steps count) is tuned by eye against the
+derived numbers alone, not against an actual rendered harppi on a moving/zooming chart -- the
+plan's own "look later"/"first cuts to tune live" framing already expects this, same as every
+first-cut constant the ruler stage shipped with.
+
+### Harppi stage, live-feedback passes (2026-12-09)
+
+After the first build (above), the user live-tested on `feature/rc3-harppi` and the following
+landed, one commit each, all recorded with the user's own words in `harppi-spec.md` (H9–H16) or
+`plan.md` (U28–U32); 203 Node tests at the end.
+
+- **H9** hinge circle sets the spread along the needle-marker line (x/y swapped per feedback).
+- **H10/H11** smaller bow numbers outside the bow; ticks and numbers on the marker side only, arc
+  kept full width; minor ticks hidden below 3 screen px.
+- **H12 + U28** `label_size_km` for harppi and ruler; ruler `width_km`, harppi `arm_length_km`
+  (>= 0.55 x max spread) and `bow_radius_km`, all km on the map, each validated with a
+  whole-tool fallback. The earlier cap of the bow numbers at half the major-tick gap was removed
+  (it undercut every configured size, so the setting had no visible effect).
+- **U29** `tools-config.json` documents its own fields in a block comment; new
+  `static/config-comments.js` strips comments before parsing.
+- **H13/H14** harppi `minor_tick_km` and `major_tick_km` (numbers on majors only), kept separate
+  from the snap step `spread_step_km`; either of step / minor may be left out and takes the other.
+- **H15** Shift + drag on the pen end: pen end follows the pointer, needle fixed, spread
+  unsnapped; the pen is lifted while Shift is held. Review fix: releasing Shift mid-drag puts the
+  pen down again (a fresh stroke) instead of leaving it lifted for the rest of the drag.
+- **H16** Shift + drag on the needle: pen end fixed, needle follows (grab offset kept).
+- **U30** a ruler end's yellow circle rotates about the other end's scale-side corner (0 / max).
+- **U31** Shift + drag on the ruler body rotates about the far end's scale corner; Shift is read
+  live, so it can be pressed or released mid-drag. Generic `shiftDragStart`/`shiftDrag` hooks in
+  `chart-tools.js`, reused by H16.
+- **U32** Cmd-Z / Ctrl-Z = the Undo button (not mid-stroke, not in text fields).
+
+Touch versions of H15/H16/U31 are TBD by the user.

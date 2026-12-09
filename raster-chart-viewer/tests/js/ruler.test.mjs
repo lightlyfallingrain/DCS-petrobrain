@@ -45,7 +45,7 @@ test("normalizeAngleDeg rejects a non-finite angle to 0 (sane values)", () => {
 test("the built-in ruler is 10 km, minor tick every 500 m, major every 1 km (U26)", () => {
   // 32 m/px: 10 km = 312.5 chart px, 500 m = 15.625 chart px, 1 km = 31.25 chart px.
   const s = Ruler.DEFAULT_RULER_SPEC;
-  assert.deepEqual(s, { lengthKm: 10, majorTickKm: 1, minorTickKm: 0.5 });
+  assert.deepEqual(s, { lengthKm: 10, majorTickKm: 1, minorTickKm: 0.5, widthKm: 1.5, labelSizeKm: 0.45 });
   const k = Ruler.CHART_PX_PER_KM;
   const ticks = Ruler.buildTickList(s.lengthKm * k, s.minorTickKm * k, s.majorTickKm * k);
   assert.equal(ticks.length, 21);
@@ -76,7 +76,41 @@ test("rulerSpecFromConfig takes the first configured ruler", () => {
     ]
   });
   assert.equal(r.error, null);
-  assert.deepEqual(r.spec, { lengthKm: 20, majorTickKm: 5, minorTickKm: 1 });
+  assert.deepEqual(r.spec, { lengthKm: 20, majorTickKm: 5, minorTickKm: 1, widthKm: 1.5, labelSizeKm: 0.45 });
+});
+
+test("rulerSpecFromConfig reads optional width_km and label_size_km, and rejects bad ones", () => {
+  const base = { length_km: 20, major_tick_km: 5, minor_tick_km: 1 };
+  const ok = Ruler.rulerSpecFromConfig({ rulers: [{ ...base, width_km: 3, label_size_km: 1 }] });
+  assert.equal(ok.error, null);
+  assert.equal(ok.spec.widthKm, 3);
+  assert.equal(ok.spec.labelSizeKm, 1);
+  const bad = [
+    { width_km: 0 },
+    { width_km: 25 }, // wider than the ruler is long
+    { width_km: "3" },
+    { label_size_km: 0 },
+    { label_size_km: 100 },
+    { label_size_km: NaN }
+  ];
+  for (const extra of bad) {
+    const r = Ruler.rulerSpecFromConfig({ rulers: [{ ...base, ...extra }] });
+    assert.equal(typeof r.error, "string", JSON.stringify(extra));
+    assert.deepEqual(r.spec, Ruler.DEFAULT_RULER_SPEC);
+  }
+});
+
+test("rulerDimensionsPx derives ticks and end circles from the width, numbers from label_size_km", () => {
+  // 32 m/px: 1.6 km = 50 chart px, 0.32 km = 10 chart px.
+  const d = Ruler.rulerDimensionsPx({ widthKm: 1.6, labelSizeKm: 0.32 });
+  assert.deepEqual(d, {
+    widthPx: 50,
+    tickHeightPx: 10,
+    majorTickHeightPx: 20,
+    labelHeightPx: 10,
+    handleHitRadiusPx: 12.5,
+    handleDrawRadiusPx: 50 / 6
+  });
 });
 
 test("rulerSpecFromConfig falls back to the built-in ruler, with a reason, on bad input", () => {
@@ -103,7 +137,8 @@ test("rulerSpecFromConfig falls back to the built-in ruler, with a reason, on ba
 test("the shipped tools-config.json parses to a valid first ruler", async () => {
   const fs = await import("node:fs");
   const url = new URL("../../static/tools-config.json", import.meta.url);
-  const r = Ruler.rulerSpecFromConfig(JSON.parse(fs.readFileSync(url, "utf8")));
+  const { parseCommentedJson } = (await import("../../static/config-comments.js")).default;
+  const r = Ruler.rulerSpecFromConfig(parseCommentedJson(fs.readFileSync(url, "utf8")));
   assert.equal(r.error, null);
 });
 
@@ -273,4 +308,84 @@ test("tickLabelKm prints km from the 0 end, clean for float chart-px steps", () 
   assert.equal(Ruler.tickLabelKm(2.5 * k), "2.5");
   assert.equal(Ruler.tickLabelKm(0.25 * k), "0.25");
   assert.equal(Ruler.tickLabelKm(NaN), "");
+});
+
+// -- U30: rotation about the other end's scale-side corner ----------------------------------------
+
+function near(a, b, eps = 1e-6) {
+  return Math.abs(a - b) < eps;
+}
+
+for (const angleDeg of [0, 37, -120]) {
+  for (const dragged of [0, 1]) {
+    test(`rotateAboutHandle with width: end ${dragged} dragged at ${angleDeg} deg keeps the other scale corner fixed`, () => {
+      const center = { x: 500, y: 300 };
+      const L = 200;
+      const W = 30;
+      const before = Ruler.engravedEdgeLine(center, L, W, angleDeg);
+      const fixedBefore = dragged === 0 ? before.end : before.zero;
+      const pointer = { x: 123, y: 456 };
+      const r = Ruler.rotateAboutHandle(dragged, center, L, angleDeg, pointer, W);
+      assert.ok(r);
+      const after = Ruler.engravedEdgeLine(r.center, L, W, r.angleDeg);
+      const fixedAfter = dragged === 0 ? after.end : after.zero;
+      assert.ok(near(fixedAfter.x, fixedBefore.x) && near(fixedAfter.y, fixedBefore.y));
+      // The dragged handle (end centreline point) lies on the pivot-to-pointer ray.
+      const rad = (r.angleDeg * Math.PI) / 180;
+      const u = (dragged === 0 ? -1 : 1) * (L / 2);
+      const handle = { x: r.center.x + u * Math.cos(rad), y: r.center.y + u * Math.sin(rad) };
+      const cross = (handle.x - fixedAfter.x) * (pointer.y - fixedAfter.y) - (handle.y - fixedAfter.y) * (pointer.x - fixedAfter.x);
+      const dot = (handle.x - fixedAfter.x) * (pointer.x - fixedAfter.x) + (handle.y - fixedAfter.y) * (pointer.y - fixedAfter.y);
+      assert.ok(Math.abs(cross) < 1e-6 * L * 1000 && dot > 0);
+    });
+  }
+}
+
+test("rotateAboutHandle with width: grabbing the handle where it is changes nothing", () => {
+  const center = { x: 100, y: 50 };
+  const r = Ruler.rotateAboutHandle(1, center, 200, 0, { x: 200, y: 50 }, 20);
+  assert.ok(near(r.center.x, 100) && near(r.center.y, 50) && near(r.angleDeg, 0));
+});
+
+test("rotateAboutHandle with width returns null on the pivot corner or for non-finite input", () => {
+  // far end dragged: pivot is the zero corner at (0, 40) for this ruler
+  assert.equal(Ruler.rotateAboutHandle(1, { x: 100, y: 50 }, 200, 0, { x: 0, y: 40 }, 20), null);
+  assert.equal(Ruler.rotateAboutHandle(1, { x: 100, y: 50 }, 200, 0, { x: NaN, y: 40 }, 20), null);
+});
+
+// -- U31: Shift + drag on the body rotates about the far end's scale corner -----------------------
+
+test("shiftRotateStart picks the corner of the end farther from the pointer", () => {
+  const c = { x: 100, y: 50 }; // L 200, W 20 -> zero corner (0, 40), end corner (200, 40)
+  const nearZero = Ruler.shiftRotateStart(c, 200, 20, 0, { x: 30, y: 50 });
+  assert.equal(nearZero.pivotEnd, 1);
+  assert.ok(near(nearZero.pivot.x, 200) && near(nearZero.pivot.y, 40));
+  const nearEnd = Ruler.shiftRotateStart(c, 200, 20, 0, { x: 170, y: 50 });
+  assert.equal(nearEnd.pivotEnd, 0);
+  assert.ok(near(nearEnd.pivot.x, 0) && near(nearEnd.pivot.y, 40));
+});
+
+test("shiftRotate: no jump at the grab point, pivot corner fixed while turning", () => {
+  for (const angleDeg of [0, 63, -150]) {
+    const c = { x: 400, y: 300 };
+    const L = 200;
+    const W = 20;
+    const grab = { x: c.x + 40 * Math.cos((angleDeg * Math.PI) / 180), y: c.y + 40 * Math.sin((angleDeg * Math.PI) / 180) };
+    const st = Ruler.shiftRotateStart(c, L, W, angleDeg, grab);
+    const same = Ruler.shiftRotate(st, grab);
+    assert.ok(near(same.center.x, c.x) && near(same.center.y, c.y));
+    assert.ok(near(((same.angleDeg - angleDeg + 540) % 360) - 180, 0));
+    const turned = Ruler.shiftRotate(st, { x: grab.x + 50, y: grab.y - 80 });
+    const edge = Ruler.engravedEdgeLine(turned.center, L, W, turned.angleDeg);
+    const pivotAfter = st.pivotEnd === 1 ? edge.end : edge.zero;
+    assert.ok(near(pivotAfter.x, st.pivot.x) && near(pivotAfter.y, st.pivot.y));
+  }
+});
+
+test("shiftRotate returns null on the pivot or for non-finite input (sane values)", () => {
+  const st = Ruler.shiftRotateStart({ x: 100, y: 50 }, 200, 20, 0, { x: 30, y: 50 });
+  assert.equal(Ruler.shiftRotate(st, { x: 200, y: 40 }), null);
+  assert.equal(Ruler.shiftRotate(st, { x: NaN, y: 40 }), null);
+  assert.equal(Ruler.shiftRotate(null, { x: 1, y: 1 }), null);
+  assert.equal(Ruler.shiftRotateStart({ x: 100, y: 50 }, NaN, 20, 0, { x: 30, y: 50 }), null);
 });

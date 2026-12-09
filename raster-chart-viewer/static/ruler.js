@@ -50,7 +50,13 @@
   // first entry of static/tools-config.json (U27); this is the fallback when that file is
   // missing or its first ruler is invalid. The engraving is a fixed physical marking on the
   // instrument, not recomputed from the current zoom; no labels.
-  var DEFAULT_RULER_SPEC = { lengthKm: 10, majorTickKm: 1, minorTickKm: 0.5 };
+  // widthKm and labelSizeKm (user, 2026-12-09: "have it [number size] for rulers too ... also make
+  // the tool size (=dimensions) configurable") are optional in the config; these are their
+  // defaults (1.5 km wide, 0.45 km numbers -- the previous fixed 48 chart px and 48/3.5 chart px).
+  var DEFAULT_RULER_SPEC = { lengthKm: 10, majorTickKm: 1, minorTickKm: 0.5, widthKm: 1.5, labelSizeKm: 0.45 };
+  var RULER_WIDTH_MIN_KM = 0.05;
+  var RULER_LABEL_SIZE_MIN_KM = 0.05;
+  var RULER_LABEL_SIZE_MAX_KM = 20;
 
   // Sane bounds for a configured ruler (sane values): the 32m tier spans well under 2,000 km, a
   // minor tick under 50 m (1.6 chart px) cannot be seen, and a tick list is capped so a typo
@@ -59,30 +65,24 @@
   var RULER_MIN_TICK_KM = 0.05;
   var RULER_MAX_TICKS = 4000;
 
-  // Ruler width in chart px (C5): 48 chart px, about 1.5 km on the ground, 15% of the 10 km
-  // length. First cut, tuned by eye, retune freely.
-  var RULER_WIDTH_CHART_PX = 48;
+  // The ruler's drawn dimensions in chart px, from a spec (widthKm, labelSizeKm configurable):
+  // tick heights and the yellow end circles (U19) are fractions of the width, so they scale with
+  // it and with the chart (user, 2026-12-08: the circles "must scale with zoom, they are part of
+  // the ruler"). Fractions are first cuts, tuned by eye.
+  function rulerDimensionsPx(spec) {
+    var widthPx = spec.widthKm * CHART_PX_PER_KM;
+    return {
+      widthPx: widthPx,
+      tickHeightPx: widthPx / 5,
+      majorTickHeightPx: widthPx / 2.5,
+      labelHeightPx: spec.labelSizeKm * CHART_PX_PER_KM,
+      handleHitRadiusPx: widthPx / 4,
+      handleDrawRadiusPx: widthPx / 6
+    };
+  }
 
-  // Tick heights in chart px, fractions of the body width so they scale with the ruler.
-  // First cuts, tuned by eye.
-  var TICK_HEIGHT_CHART_PX = RULER_WIDTH_CHART_PX / 5;
-  var MAJOR_TICK_HEIGHT_CHART_PX = RULER_WIDTH_CHART_PX / 2.5;
-
-  // Numbers at the major ticks (user, 2026-12-09: "draw numbers at major ticks"), in km from the
-  // 0 end. The text is part of the ruler and scales with it: its height is a chart-px size, a
-  // fraction of the body width (first cut, tuned by eye). Below LABEL_MIN_SCREEN_PX on screen it
-  // is unreadable and is not drawn; the ticks still are.
-  var LABEL_HEIGHT_CHART_PX = RULER_WIDTH_CHART_PX / 3.5;
+  // Numbers below this height on screen are unreadable and are not drawn; the ticks still are.
   var LABEL_MIN_SCREEN_PX = 6;
-
-  // End-handle radii (U19's yellow circles), in chart px: a handle is part of the ruler and
-  // scales with the chart exactly as the body does (user, 2026-12-08: "The yellow 'drag here'
-  // cirles stay fixed size on screen -> must scale with zoom, they are part of the ruler." --
-  // this removed C6's screen-px floor). The draw radius is smaller than the hit radius (U19:
-  // "drawn a little smaller"). First cuts, proportioned like the first pass's 14/9 px against a
-  // 56 px-wide body; tuned by eye.
-  var HANDLE_HIT_RADIUS_CHART_PX = RULER_WIDTH_CHART_PX / 4; // 12
-  var HANDLE_DRAW_RADIUS_CHART_PX = RULER_WIDTH_CHART_PX / 6; // 8
 
   // Marker-snap distances (RC-3 next stage, snap-spec.md S2/S4), as fractions of the ruler's own
   // width -- "within half the ruler width" to start snapping, "more than one ruler width away"
@@ -190,7 +190,26 @@
     if (lengthKm / minorTickKm > RULER_MAX_TICKS) {
       return fallback("more than " + RULER_MAX_TICKS + " minor ticks");
     }
-    return { spec: { lengthKm: lengthKm, majorTickKm: majorTickKm, minorTickKm: minorTickKm }, error: null };
+    var widthKm = r.width_km === undefined ? DEFAULT_RULER_SPEC.widthKm : r.width_km;
+    if (!isFiniteNumber(widthKm) || widthKm < RULER_WIDTH_MIN_KM || widthKm > lengthKm) {
+      return fallback("width_km must be a number from " + RULER_WIDTH_MIN_KM + " to length_km");
+    }
+    var labelSizeKm = r.label_size_km === undefined ? DEFAULT_RULER_SPEC.labelSizeKm : r.label_size_km;
+    if (!isFiniteNumber(labelSizeKm) || labelSizeKm < RULER_LABEL_SIZE_MIN_KM || labelSizeKm > RULER_LABEL_SIZE_MAX_KM) {
+      return fallback(
+        "label_size_km must be a number from " + RULER_LABEL_SIZE_MIN_KM + " to " + RULER_LABEL_SIZE_MAX_KM
+      );
+    }
+    return {
+      spec: {
+        lengthKm: lengthKm,
+        majorTickKm: majorTickKm,
+        minorTickKm: minorTickKm,
+        widthKm: widthKm,
+        labelSizeKm: labelSizeKm
+      },
+      error: null
+    };
   }
 
   // The engraved (ticked) edge of the ruler as a chart-space segment, from the 0 km end to the far
@@ -304,9 +323,20 @@
   // screen px). Returns null (sane values: keep the previous centre/angle) when the pointer sits
   // on top of the fixed end, or any input is non-finite -- a degenerate drag has no defined
   // direction and must not spin the ruler toward an arbitrary one.
-  function rotateAboutHandle(draggedEnd, center, lengthPx, angleDeg, pointerPoint) {
+  //
+  // U30 (user, 2026-12-09: "ruler rotate point is both end *corner* at scale side. The exact point
+  // where the scale shows 0 or max number."): given `widthPx`, the fixed point is the other end's
+  // corner on the ticked edge (engravedEdgeLine's `zero`/`end`), not the end's centreline point,
+  // and the dragged handle stays under the pointer. The handle sits at local (+-L/2, 0) and the
+  // pivot corner at (-+L/2, -W/2), so the corner-to-handle offset is (+-L, W/2) in the ruler's
+  // frame: the new angle turns that offset onto the corner-to-pointer direction. Without
+  // `widthPx` (or 0) this is the earlier centreline pivot.
+  function rotateAboutHandle(draggedEnd, center, lengthPx, angleDeg, pointerPoint, widthPx) {
     if (!isFiniteNumber(lengthPx) || lengthPx <= 0) {
       return null;
+    }
+    if (isFiniteNumber(widthPx) && widthPx > 0) {
+      return rotateAboutScaleCorner(draggedEnd, center, lengthPx, widthPx, angleDeg, pointerPoint);
     }
     var fixedEnd = endPointScreen(center, lengthPx, angleDeg, draggedEnd === 0 ? 1 : 0);
     if (!fixedEnd || !pointerPoint || !isFiniteNumber(pointerPoint.x) || !isFiniteNumber(pointerPoint.y)) {
@@ -330,6 +360,75 @@
     return { center: newCenter, angleDeg: newAngleDeg };
   }
 
+  function rotateAboutScaleCorner(draggedEnd, center, lengthPx, widthPx, angleDeg, pointerPoint) {
+    var edge = engravedEdgeLine(center, lengthPx, widthPx, angleDeg);
+    if (!edge || !pointerPoint || !isFiniteNumber(pointerPoint.x) || !isFiniteNumber(pointerPoint.y)) {
+      return null;
+    }
+    var pivot = draggedEnd === 0 ? edge.end : edge.zero;
+    var dx = pointerPoint.x - pivot.x;
+    var dy = pointerPoint.y - pivot.y;
+    var dist = Math.sqrt(dx * dx + dy * dy);
+    if (!isFiniteNumber(dist) || dist < 1e-6) {
+      return null;
+    }
+    var sign = draggedEnd === 0 ? -1 : 1;
+    // Corner-to-handle offset in the ruler's own frame, and corner-to-centre.
+    var offAngle = Math.atan2(widthPx / 2, sign * lengthPx);
+    var rad = Math.atan2(dy, dx) - offAngle;
+    var cu = sign * (lengthPx / 2);
+    var cv = widthPx / 2;
+    var cos = Math.cos(rad);
+    var sin = Math.sin(rad);
+    var newCenter = { x: pivot.x + cu * cos - cv * sin, y: pivot.y + cu * sin + cv * cos };
+    return { center: newCenter, angleDeg: normalizeAngleDeg((rad * 180) / Math.PI) };
+  }
+
+  // U31: Shift + drag on the body. `shiftRotateStart` fixes the scale-side corner (U30) of the end
+  // farther from `pointerPoint` and records the ruler's angle relative to the pivot-to-pointer
+  // direction, so the rotation starts without a jump. Returns null for degenerate input or a
+  // pointer on the pivot.
+  function shiftRotateStart(center, lengthPx, widthPx, angleDeg, pointerPoint) {
+    var edge = engravedEdgeLine(center, lengthPx, widthPx, angleDeg);
+    var local = toLocalFrame(pointerPoint, center, angleDeg);
+    if (!edge || !local || !(lengthPx > 0) || !(widthPx > 0)) {
+      return null;
+    }
+    // Pointer nearer the 0 end (local x < 0) -> the far end's corner is the pivot.
+    var pivotEnd = local.x < 0 ? 1 : 0;
+    var pivot = pivotEnd === 1 ? edge.end : edge.zero;
+    var dx = pointerPoint.x - pivot.x;
+    var dy = pointerPoint.y - pivot.y;
+    if (Math.sqrt(dx * dx + dy * dy) < 1e-6) {
+      return null;
+    }
+    var offsetRad = (angleDeg * Math.PI) / 180 - Math.atan2(dy, dx);
+    return { pivot: pivot, pivotEnd: pivotEnd, offsetRad: offsetRad, lengthPx: lengthPx, widthPx: widthPx };
+  }
+
+  // U31: the ruler's `{center, angleDeg}` for `pointerPoint`, rotating about `state.pivot`.
+  // Returns null for a pointer on the pivot or non-finite input (sane values: keep the last pose).
+  function shiftRotate(state, pointerPoint) {
+    if (!state || !pointerPoint || !isFiniteNumber(pointerPoint.x) || !isFiniteNumber(pointerPoint.y)) {
+      return null;
+    }
+    var dx = pointerPoint.x - state.pivot.x;
+    var dy = pointerPoint.y - state.pivot.y;
+    if (Math.sqrt(dx * dx + dy * dy) < 1e-6) {
+      return null;
+    }
+    var rad = Math.atan2(dy, dx) + state.offsetRad;
+    // Pivot corner to centre, in the ruler's own frame.
+    var cu = (state.pivotEnd === 1 ? -1 : 1) * (state.lengthPx / 2);
+    var cv = state.widthPx / 2;
+    var cos = Math.cos(rad);
+    var sin = Math.sin(rad);
+    return {
+      center: { x: state.pivot.x + cu * cos - cv * sin, y: state.pivot.y + cu * sin + cv * cos },
+      angleDeg: normalizeAngleDeg((rad * 180) / Math.PI)
+    };
+  }
+
   var core = {
     CHART_M_PER_PX: CHART_M_PER_PX,
     CHART_PX_PER_KM: CHART_PX_PER_KM,
@@ -337,9 +436,7 @@
     RULER_MAX_TICKS: RULER_MAX_TICKS,
     rulerSpecFromConfig: rulerSpecFromConfig,
     tickLabelKm: tickLabelKm,
-    RULER_WIDTH_CHART_PX: RULER_WIDTH_CHART_PX,
-    HANDLE_HIT_RADIUS_CHART_PX: HANDLE_HIT_RADIUS_CHART_PX,
-    HANDLE_DRAW_RADIUS_CHART_PX: HANDLE_DRAW_RADIUS_CHART_PX,
+    rulerDimensionsPx: rulerDimensionsPx,
     SNAP_DISTANCE_WIDTH_FRACTION: SNAP_DISTANCE_WIDTH_FRACTION,
     LEAVE_DISTANCE_WIDTH_FRACTION: LEAVE_DISTANCE_WIDTH_FRACTION,
     normalizeAngleDeg: normalizeAngleDeg,
@@ -347,7 +444,9 @@
     engravedEdgeLine: engravedEdgeLine,
     snapDistancesForWidth: snapDistancesForWidth,
     hitTestRuler: hitTestRuler,
-    rotateAboutHandle: rotateAboutHandle
+    rotateAboutHandle: rotateAboutHandle,
+    shiftRotateStart: shiftRotateStart,
+    shiftRotate: shiftRotate
   };
 
   // DOM/chart-tools wiring. Guarded so this file loads cleanly under `node --test` (no
@@ -411,10 +510,24 @@
               ? initial.lengthPx
               : spec.lengthKm * CHART_PX_PER_KM,
           hitTest: function (point) {
-            return core.hitTestRuler(point, tool.center, tool.lengthPx, RULER_WIDTH_CHART_PX, tool.angleDeg, HANDLE_HIT_RADIUS_CHART_PX);
+            var dims = rulerDimensionsPx(spec);
+            return core.hitTestRuler(point, tool.center, tool.lengthPx, dims.widthPx, tool.angleDeg, dims.handleHitRadiusPx);
           },
-          handleDrag: function (handleEnd, point) {
-            return core.rotateAboutHandle(handleEnd, tool.center, tool.lengthPx, tool.angleDeg, point);
+          // chart-tools.js's generalised dispatch (that module's own comment) passes the whole
+          // hit-test zone object, not just the end index -- `zone.end` is the only field this
+          // kind's own zones ever carry (hitTestRuler's `{zone: "handle", end: 0 | 1}`).
+          handleDrag: function (zone, point) {
+            var dims = rulerDimensionsPx(spec);
+            return core.rotateAboutHandle(zone.end, tool.center, tool.lengthPx, tool.angleDeg, point, dims.widthPx);
+          },
+          // U31: Shift + drag on the body rotates about the far end's scale corner (chart-tools.js
+          // calls these while Shift is held during a body drag).
+          shiftDragStart: function (point) {
+            var dims = rulerDimensionsPx(spec);
+            return core.shiftRotateStart(tool.center, tool.lengthPx, dims.widthPx, tool.angleDeg, point);
+          },
+          shiftDrag: function (state, point) {
+            return core.shiftRotate(state, point);
           },
           // RC-3 next stage (snap-spec.md S1/S2): the ticked edge a marker stroke may snap to, and
           // how close/far that counts, for chart-tools.js's own cross-instance "nearest edge wins"
@@ -422,8 +535,9 @@
           // reaching into this module's own geometry. Returns null when the ruler's own geometry
           // is degenerate (engravedEdgeLine/snapDistancesForWidth already sane-values-reject that).
           snapEdge: function () {
-            var edge = core.engravedEdgeLine(tool.center, tool.lengthPx, RULER_WIDTH_CHART_PX, tool.angleDeg);
-            var distances = snapDistancesForWidth(RULER_WIDTH_CHART_PX);
+            var widthPx = rulerDimensionsPx(spec).widthPx;
+            var edge = core.engravedEdgeLine(tool.center, tool.lengthPx, widthPx, tool.angleDeg);
+            var distances = snapDistancesForWidth(widthPx);
             if (!edge || !distances) {
               return null;
             }
@@ -442,8 +556,9 @@
             }
             var screenCenter = project(tool.center);
             var screenLengthPx = tool.lengthPx * scale;
-            var screenWidthPx = RULER_WIDTH_CHART_PX * scale;
-            var handleDrawRadiusPx = HANDLE_DRAW_RADIUS_CHART_PX * scale;
+            var dims = rulerDimensionsPx(spec);
+            var screenWidthPx = dims.widthPx * scale;
+            var handleDrawRadiusPx = dims.handleDrawRadiusPx * scale;
             ctx.save();
             ctx.translate(screenCenter.x, screenCenter.y);
             // tool.angleDeg is a chart-space angle, used here directly as a screen-space rotation
@@ -459,8 +574,8 @@
             // Handles first, so the 0 and end numbers, which sit over them, stay readable.
             drawHandle(ctx, 0, screenWidthPx / 2, handleDrawRadiusPx);
             drawHandle(ctx, screenLengthPx, screenWidthPx / 2, handleDrawRadiusPx);
-            var tickHeightPx = Math.max(TICK_HEIGHT_CHART_PX * scale, 3);
-            var majorTickHeightPx = Math.max(MAJOR_TICK_HEIGHT_CHART_PX * scale, 6);
+            var tickHeightPx = Math.max(dims.tickHeightPx * scale, 3);
+            var majorTickHeightPx = Math.max(dims.majorTickHeightPx * scale, 6);
             // Built once per draw, used for both the ticks and their numbers (performance review).
             var ticks = core.buildTickList(tool.lengthPx, spec.minorTickKm * CHART_PX_PER_KM, spec.majorTickKm * CHART_PX_PER_KM);
             ticks.forEach(function (tick) {
@@ -470,7 +585,7 @@
               ctx.lineTo(x, tick.major ? majorTickHeightPx : tickHeightPx);
               ctx.stroke();
             });
-            var labelHeightPx = LABEL_HEIGHT_CHART_PX * scale;
+            var labelHeightPx = dims.labelHeightPx * scale;
             if (labelHeightPx >= LABEL_MIN_SCREEN_PX) {
               ctx.fillStyle = "rgba(40, 30, 10, 0.9)";
               ctx.font = labelHeightPx.toFixed(1) + "px sans-serif";

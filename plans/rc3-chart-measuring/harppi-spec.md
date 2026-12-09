@@ -67,3 +67,86 @@ clamp on the other leg. The photo is not committed, because it is a third-party 
 Not yet settled, for the stage's plan: how the harppi comes out and is put away (presumably a
 toolbar button, like the ruler); its on-screen size; the km range the wheel covers, and its step
 and acceleration; and what happens to the spread at the extremes of zoom.
+
+## Re-settled after the ruler stage — user, 2026-12-09
+
+The ruler stage changed the ground rules: no wheel or twist rotation for any tool (U18), tools lie
+on the chart (U20), several instances (U22), tools persist (U23), a tools config file (U27), and
+yellow circles as drag handles (U19). Asked: set the spread with a yellow circle on the hinge
+(needle fixed), or keep the wheel; are the other drags still right with the harppi on the map;
+should it be in `tools-config.json`. The user:
+
+> *"1 - lets try the circle and test*
+> *2 - yes*
+> *3 - yes"*
+
+- **H5 — The spread is set by dragging a yellow circle on the hinge** (the pivot at the top),
+  with the needle fixed. To be tested live. This replaces the wheel (H-spec's *"Mouse wheel sets
+  km"*); the wheel over the harppi zooms the chart like anywhere else (U18).
+- **H6 — The other drags stand:** drag the needle to move the harppi (it stays where put); drag
+  the top to swing it around the needle without drawing; drag the marker end to swing it around
+  the needle and draw an arc while the button is held.
+- **H7 — The harppi lies on the chart (U20), superseding H2** ("needle on the glass"). The needle
+  stays on its chart point through pan and zoom; with H1 (km holds) the whole harppi scales with
+  the chart like the ruler.
+- **H8 — `tools-config.json` gets a `harppis` list; the first entry is used** (as U27 for rulers).
+  Fields to be fixed by the plan (e.g. maximum spread, the km step the spread snaps to).
+- Multiple instances, add/remove and persistence as for the ruler (U22, U23).
+
+## Live test of the first build — user, 2026-12-09
+
+> *"Harppi:*
+> *\* I like it*
+> *\* swap how x and y axis drag work on the yellow circle*
+> *\* the numbers are way too large , see image"*
+
+The screenshot showed the bow's km numbers drawn huge and piled on top of each other near the
+marker side, and the minor ticks so dense they merge into a solid band.
+
+- **H9 — The hinge circle sets the spread by its movement along the needle–marker line**
+  (the harppi's own x axis), not by its height above it: the hinge sits above the midpoint, so
+  spread = 2 × its along-line position. Moving it across the line does nothing.
+- **H10 — Bow numbers small, placed outside the bow, and only where they fit; minor ticks hidden
+  when closer than a few screen px.**
+
+- **H11 — Ticks and numbers on the marker side of the bow only; the arc stays full width**
+  (user, 2026-12-09: *"we do'nt need ticks on the negatice numbers, but keep the arc"*).
+- **H12 — The bow number size is configurable** (user, 2026-12-09: *"make the text (number) size
+  configurable"*): `label_size_km` in the first `harppis` entry, the text height on the map in km
+  (default 0.9). ~~It still shrinks to fit between majors.~~ Superseded by U28: the configured
+  size wins, with no cap from the tick spacing.
+- **H13 — Configurable minor and major bow ticks** (user, 2026-12-09: *"harppi need minor and major
+  ticks as well. numbers for major ticks only."*): `minor_tick_km` (required; the spread snaps to
+  it; the older `spread_step_km` is still read when it is missing) and `major_tick_km` (optional,
+  default 10 x minor, at least the minor), the same names as the ruler's. Numbers on majors only.
+  Minor ticks closer than 3 screen px are still hidden at low zoom.
+- **H14 — The snap step and the minor tick are separate** (user, 2026-12-09: *"minor tick is now
+  also step. Separate them."*). Supersedes H13's "the spread snaps to it": `spread_step_km` is the
+  snap step, `minor_tick_km` the short drawn tick; either may be left out and takes the other's
+  value. The tick-count cap applies to the minor ticks.
+- **H15 — Shift + drag on the pen end sets spread and bearing together** (user, 2026-12-09):
+  > *"adjusting lenght: shift + drag on \*pen end circle\* makes the pen end follow mouse pointer.
+  > pointy end fixed on map. Free adjustment of roation and length by moving mouse cursor while
+  > shift and mouse left button are pressed. touch sreen: TBD"*
+
+  The needle stays put; the pen end sits exactly under the pointer, so the spread is the
+  needle-to-pointer distance, not snapped to `spread_step_km` ("free adjustment"), clamped to
+  0.05 km .. `max_spread_km`. Shift is read on every move: releasing it mid-drag returns to the
+  plain swing. While Shift adjusts, the pen does not draw, and a stroke already open is ended so
+  no jump line is drawn. Touch: TBD (user).
+- **H16 — Shift + drag on the needle keeps the pen end fixed** (user, 2026-12-09):
+  > *"the sharp end: if dragged with shift pressed, keep pen end fixed and allow free rotation and
+  > adjustment. if shift not pressed, moves harppi around"*
+
+  The mirror of H15: the needle follows the pointer (keeping the grab offset, so engaging Shift
+  causes no jump), the pen end stays put, spread unsnapped and clamped to 0.05 km ..
+  `max_spread_km` (at the limit the needle stops on the pointer's bearing from the pen). Shift is
+  read live, as for the ruler (U31): releasing it mid-drag resumes the move from where the harppi
+  now is. Touch: TBD.
+
+## Approval — user, 2026-12-09
+
+> *"approved. review, merge."*
+
+Live-tested by the user on `feature/rc3-harppi` at c7024c6c (harppi H1–H16, ruler U28–U31, config
+documentation U29, Cmd-Z / Ctrl-Z undo U32). Touch gestures for H15/H16/U31 remain TBD.
