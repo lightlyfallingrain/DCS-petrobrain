@@ -107,7 +107,7 @@
   #toolbox .draw-tool-btn { width: 100%; }
   /* T8: pictures of the harppi and the rose at the bottom of the box, the buttons' width. */
   #toolbox .tool-preview { display: block; width: 100%; flex: none; }
-  #harppi-preview { margin-top: auto; }
+  #ruler-preview { margin-top: auto; }
   #toolbox .tool-preview { cursor: grab; touch-action: none; }
   #toolbox > button {
     font-size: 14px;
@@ -171,6 +171,7 @@
   <div id="harppi-toolbar" class="draw-toolbar"></div>
   <div id="rose-toolbar" class="draw-toolbar"></div>
   <button id="clear-tools-btn" type="button" class="draw-tool-btn" title="Remove every tool instance">Clear tools</button>
+  <canvas id="ruler-preview" class="tool-preview"></canvas>
   <canvas id="harppi-preview" class="tool-preview"></canvas>
   <canvas id="rose-preview" class="tool-preview"></canvas>
 </div>
@@ -323,13 +324,15 @@ var roseController = PetrobrainRose.createController({
 // T8: the harppi and rose pictures at the bottom of the box, redrawn whenever the box is laid
 // out, the config is loaded, or the pen colour changes.
 function drawToolPreviews() {
-  if (typeof harppiController === "undefined" || typeof roseController === "undefined") {
+  if (typeof rulerController === "undefined" || typeof harppiController === "undefined" || typeof roseController === "undefined") {
     return; // not built yet (a mode change during start-up)
   }
+  rulerController.drawPreview(document.getElementById("ruler-preview"));
   harppiController.drawPreview(document.getElementById("harppi-preview"));
   roseController.drawPreview(document.getElementById("rose-preview"));
 }
 // T10: pressing a picture takes that tool out, as its button does (T7).
+chartTools.addSpawnSource("ruler", document.getElementById("ruler-preview"));
 chartTools.addSpawnSource("harppi", document.getElementById("harppi-preview"));
 chartTools.addSpawnSource("rose", document.getElementById("rose-preview"));
 var toolbox = PetrobrainToolbox.createToolbox({

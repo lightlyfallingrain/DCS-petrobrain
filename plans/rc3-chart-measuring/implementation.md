@@ -1190,3 +1190,6 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
   element; the page registers both pictures; `toolbox.js` leaves `.tool-preview` presses alone.
   Headless check: a press on a picture and a release on the map leaves one tool at the release
   point.
+- **T11**: `ruler.js` controller `drawPreview(canvas)` (ruler `draw` takes `scaleOverride`); a
+  `#ruler-preview` canvas above the harppi's, registered as a spawn source. Headless screenshot
+  at 1600x1100.

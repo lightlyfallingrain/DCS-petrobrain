@@ -93,3 +93,10 @@ built yet; this stage is the box.
 - **T10 — A press on the harppi or rose picture takes that tool out, exactly as its button
   does (T7):** the tool appears centred on the pointer and moves with it; released in the box it
   is put away. The pictures no longer drag the box.
+
+## The ruler's picture — user, 2026-12-09
+
+> *"ruler as image as well, above harppi"*
+
+- **T11 — A picture of the ruler, lying flat, above the harppi's**, the buttons' width, drawn by
+  the ruler's own code; pressing it takes a ruler out (T10).

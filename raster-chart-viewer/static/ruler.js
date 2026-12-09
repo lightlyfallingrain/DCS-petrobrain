@@ -549,8 +549,9 @@
           // via the manager's own `project`, so the drawn geometry and the projection used to
           // place it can never disagree), then draw the body, fixed tick list and end handles in
           // screen px, all freshly scaled from chart-px geometry (C7).
-          draw: function (ctx, project) {
-            var scale = screenPxPerChartPx();
+          // `scaleOverride` (screen px per chart px) is for the toolbox picture (T11).
+          draw: function (ctx, project, scaleOverride) {
+            var scale = scaleOverride || screenPxPerChartPx();
             if (!isFiniteNumber(scale) || scale <= 0) {
               return;
             }
@@ -603,6 +604,35 @@
         return tool;
       }
 
+      // T11 (user, 2026-12-09: "ruler as image as well, above harppi"): the configured ruler,
+      // lying flat, drawn into `canvas` at its CSS width with the ruler's own draw code; the
+      // canvas height is set to fit (the end circles stick out half their size past each end).
+      function drawPreview(canvas) {
+        var w = canvas && canvas.clientWidth;
+        if (!(w > 0)) {
+          return;
+        }
+        var dims = rulerDimensionsPx(spec);
+        var lengthPx = spec.lengthKm * CHART_PX_PER_KM;
+        var pad = dims.handleDrawRadiusPx + 1;
+        var scale = w / (lengthPx + 2 * pad);
+        var h = Math.max(dims.widthPx, 2 * pad) * scale + 2;
+        if (!isFiniteNumber(scale) || !(h > 0)) {
+          return;
+        }
+        var dpr = window.devicePixelRatio || 1;
+        canvas.style.height = h + "px";
+        canvas.width = Math.max(1, Math.round(w * dpr));
+        canvas.height = Math.max(1, Math.round(h * dpr));
+        var c = canvas.getContext("2d");
+        c.setTransform(dpr, 0, 0, dpr, 0, 0);
+        c.clearRect(0, 0, w, h);
+        var inst = factory({ center: { x: 0, y: 0 }, angleDeg: 0, lengthPx: lengthPx });
+        inst.draw(c, function (p) {
+          return { x: w / 2 + p.x * scale, y: h / 2 + p.y * scale };
+        }, scale);
+      }
+
       var rulerButton = document.createElement("button");
       rulerButton.type = "button";
       rulerButton.className = "draw-tool-btn";
@@ -635,6 +665,7 @@
         // depending on whether `tier` is the 32m tier (instances are never deleted by this --
         // they are hidden, per the manager's own setKindEnabled, and "reappear" when the tier
         // switches back, per the plan's own acceptance item).
+        drawPreview: drawPreview,
         onTierOpened: function (terrainKey, tier) {
           enabled = tier === "32m";
           rulerButton.disabled = !enabled;
