@@ -161,25 +161,27 @@ test("swingAngleDeg returns null for non-finite input", () => {
   assert.equal(Harppi.swingAngleDeg({ x: 0, y: 0 }, { x: NaN, y: 0 }), null);
 });
 
-// -- hingeDragSpreadPx (H5: dragging the hinge circle sets the spread) ---------
+// -- hingeDragSpreadPx (H5/H9: the hinge circle's along-line position sets the spread) --
 
-test("hingeDragSpreadPx: a point exactly on the needle-marker line (height 0) gives the maximum reach", () => {
-  const spreadPx = Harppi.hingeDragSpreadPx({ x: 3, y: 0 }, { x: 0, y: 0 }, 0, 5);
-  assert.ok(Math.abs(spreadPx - 10) < 1e-9);
+test("hingeDragSpreadPx: spread is twice the pointer's position along the needle-marker line", () => {
+  // Needle at origin, bearing 0 (marker along +x), arm 5: a pointer at local x = 2 gives spread 4.
+  assert.ok(Math.abs(Harppi.hingeDragSpreadPx({ x: 2, y: -3 }, { x: 0, y: 0 }, 0, 5) - 4) < 1e-9);
 });
 
-test("hingeDragSpreadPx: a point at exactly the hinge's own resting height reproduces the current spread", () => {
-  // Needle at origin, angleDeg 0, armLengthPx 5, spread 8 -> hinge height 3 (per hingePoint's own
-  // test above). A drag point at local (anything, -3) should read back as spread 8.
-  const spreadPx = Harppi.hingeDragSpreadPx({ x: 2, y: -3 }, { x: 0, y: 0 }, 0, 5);
-  assert.ok(Math.abs(spreadPx - 8) < 1e-9);
+test("hingeDragSpreadPx ignores movement across the line (H9)", () => {
+  const a = Harppi.hingeDragSpreadPx({ x: 2, y: -1 }, { x: 0, y: 0 }, 0, 5);
+  const b = Harppi.hingeDragSpreadPx({ x: 2, y: -4.5 }, { x: 0, y: 0 }, 0, 5);
+  assert.ok(Math.abs(a - b) < 1e-9);
 });
 
-test("hingeDragSpreadPx clamps a drag past either extreme (sane values)", () => {
-  // Past the needle-marker line entirely (local y > 0): clamps to height 0, i.e. max spread.
-  assert.ok(Math.abs(Harppi.hingeDragSpreadPx({ x: 0, y: 5 }, { x: 0, y: 0 }, 0, 5) - 10) < 1e-9);
-  // Far above the needle (local y << 0): clamps to height = armLengthPx, i.e. spread 0.
-  assert.ok(Math.abs(Harppi.hingeDragSpreadPx({ x: 0, y: -999 }, { x: 0, y: 0 }, 0, 5) - 0) < 1e-9);
+test("hingeDragSpreadPx follows the bearing (rotated frame)", () => {
+  // Bearing 90: the marker lies along +y, so a pointer at (1, 3) is 3 along the line -> spread 6.
+  assert.ok(Math.abs(Harppi.hingeDragSpreadPx({ x: 1, y: 3 }, { x: 0, y: 0 }, 90, 5) - 6) < 1e-9);
+});
+
+test("hingeDragSpreadPx clamps to [0, 2 * arm] (sane values)", () => {
+  assert.equal(Harppi.hingeDragSpreadPx({ x: -4, y: 0 }, { x: 0, y: 0 }, 0, 5), 0);
+  assert.equal(Harppi.hingeDragSpreadPx({ x: 999, y: 0 }, { x: 0, y: 0 }, 0, 5), 10);
 });
 
 test("hingeDragSpreadPx returns null for non-finite/non-positive armLengthPx", () => {

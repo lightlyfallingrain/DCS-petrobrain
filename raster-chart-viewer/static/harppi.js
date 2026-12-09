@@ -126,7 +126,11 @@
   var BOW_RADIUS_ARM_FRACTION = 0.35;
   var TICK_LEN_BOW_FRACTION = 1 / 6;
   var MAJOR_TICK_LEN_BOW_FRACTION = 1 / 3;
-  var LABEL_HEIGHT_BOW_FRACTION = 0.5;
+  // Bow numbers (H10, user 2026-12-09: "the numbers are way too large"): a small fraction of the
+  // bow radius, drawn outside the bow, and dropped when neighbouring majors are too close on
+  // screen for them to fit. Minor ticks closer than MIN_TICK_SPACING_SCREEN_PX are not drawn.
+  var LABEL_HEIGHT_BOW_FRACTION = 1 / 10;
+  var MIN_TICK_SPACING_SCREEN_PX = 3;
   var LABEL_MIN_SCREEN_PX = 6;
 
   function isFiniteNumber(value) {
@@ -286,20 +290,19 @@
     return normalizeAngleDeg((Math.atan2(dy, dx) * 180) / Math.PI);
   }
 
-  // H5: dragging the yellow hinge circle sets the spread, needle and bearing both fixed, by
-  // reading how far `point` sits from the needle-marker line (toLocalFrame's own local y, negated
-  // to match hingeSideUnit's sign convention, clamped into [0, armLengthPx] -- past either end
-  // clamps to the nearest reachable spread) and mapping that height back to a spread via
-  // spreadPxFromHingeHeight. Returns the *raw*, unsnapped spread in chart px, or null for
-  // degenerate/non-finite input -- the caller (chart-tools.js's wiring, via snapSpreadKm) is
-  // responsible for snapping to the configured step.
+  // H5/H9: dragging the yellow hinge circle sets the spread, needle and bearing both fixed, by
+  // the pointer's position *along* the needle-marker line (local x; user 2026-12-09: "swap how x
+  // and y axis drag work on the yellow circle"). The hinge always sits above the midpoint of
+  // needle and marker, so its along-line position is spread / 2: spread = 2 * local x, clamped to
+  // [0, 2 * armLengthPx] (the widest a fixed-arm compass can open). Movement across the line has
+  // no effect. Returns the raw, unsnapped spread in chart px, or null for degenerate/non-finite
+  // input -- the caller snaps it to the configured step and clamps it to the configured maximum.
   function hingeDragSpreadPx(point, center, angleDeg, armLengthPx) {
     var local = toLocalFrame(point, center, angleDeg);
     if (!local || !isFiniteNumber(armLengthPx) || armLengthPx <= 0) {
       return null;
     }
-    var height = Math.max(0, Math.min(armLengthPx, -local.y));
-    return spreadPxFromHingeHeight(height, armLengthPx);
+    return Math.max(0, Math.min(2 * armLengthPx, 2 * local.x));
   }
 
   // armLengthKm = maxSpreadKm / ARM_LENGTH_SPREAD_MARGIN (see that constant's own comment for the
@@ -683,13 +686,35 @@
               var majorTickLenPx = Math.max(bowRadiusPx * MAJOR_TICK_LEN_BOW_FRACTION, 4);
               var ticks = core.quadrantTickList(armPx, spec.maxSpreadKm * CHART_PX_PER_KM, spec.spreadStepKm * CHART_PX_PER_KM);
               var labelHeightPx = bowRadiusPx * LABEL_HEIGHT_BOW_FRACTION;
-              if (labelHeightPx >= LABEL_MIN_SCREEN_PX) {
+              // Screen spacing along the bow between neighbouring minor ticks, and between
+              // neighbouring major ticks, at their tightest (the scale is non-linear in angle).
+              var minorGapPx = Infinity;
+              var majorGapPx = Infinity;
+              var lastMajorAngle = null;
+              for (var t = 1; t < ticks.length; t++) {
+                minorGapPx = Math.min(minorGapPx, (ticks[t].angleRad - ticks[t - 1].angleRad) * bowRadiusPx);
+              }
+              ticks.forEach(function (tick) {
+                if (tick.major) {
+                  if (lastMajorAngle !== null) {
+                    majorGapPx = Math.min(majorGapPx, (tick.angleRad - lastMajorAngle) * bowRadiusPx);
+                  }
+                  lastMajorAngle = tick.angleRad;
+                }
+              });
+              var drawMinor = minorGapPx >= MIN_TICK_SPACING_SCREEN_PX;
+              // A label needs roughly two digits' width of bow between majors.
+              var drawLabels = labelHeightPx >= LABEL_MIN_SCREEN_PX && majorGapPx >= labelHeightPx * 1.6;
+              if (drawLabels) {
                 ctx.font = labelHeightPx.toFixed(1) + "px sans-serif";
                 ctx.fillStyle = "rgba(40, 30, 10, 0.9)";
-                ctx.textAlign = "left";
+                ctx.textAlign = "center";
                 ctx.textBaseline = "middle";
               }
               ticks.forEach(function (tick) {
+                if (!tick.major && !drawMinor) {
+                  return;
+                }
                 [1, -1].forEach(function (sign) {
                   var angle = bisectorRad + sign * tick.angleRad;
                   var innerR = bowRadiusPx - (tick.major ? majorTickLenPx : tickLenPx);
@@ -704,8 +729,8 @@
                   // (verified against the actual geometry, not assumed: needle arm = bisector +
                   // apexHalf, marker arm = bisector - apexHalf, for every angleDeg) -- to avoid
                   // doubling every number.
-                  if (tick.major && sign < 0 && labelHeightPx >= LABEL_MIN_SCREEN_PX) {
-                    var labelR = bowRadiusPx + 2;
+                  if (tick.major && sign < 0 && drawLabels) {
+                    var labelR = bowRadiusPx + labelHeightPx * 0.9;
                     ctx.fillText(core.tickLabelKm(tick.spreadPx), hingeS.x + labelR * cosA, hingeS.y + labelR * sinA);
                   }
                 });
