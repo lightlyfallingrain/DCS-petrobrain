@@ -434,6 +434,8 @@
     //   toolbarContainer -- an empty element this populates with the colour/hand/undo/clear
     //                       buttons.
     //   canvas           -- the <canvas> overlay, already positioned over viewerElement by CSS.
+    //   onModeChange     -- optional `(mode) => void`, called whenever a colour or hand mode is
+    //                       selected (harppi H22: its pen shows the selected colour at once).
     //   findNearestSnapEdge -- optional: chart-tools.js's own `(chartPoint) => candidate | null`
     //                       (RC-3 next stage, snap-spec.md S2). Omitted entirely, every stroke is
     //                       freehand, exactly as before this stage.
@@ -632,6 +634,12 @@
         state.mode = mode;
         applyDrawModeGestures(mode !== "hand");
         setButtonStates();
+        // Harppi H22 (user, 2026-12-09: "when drawing color is selected from tool bar,
+        // immediately change harppi pen color to match"): tell the page, so tools that show the
+        // selected colour repaint now rather than on their next move.
+        if (typeof options.onModeChange === "function") {
+          options.onModeChange(mode);
+        }
       }
 
       function isTypingTarget(element) {

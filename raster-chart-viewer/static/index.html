@@ -197,7 +197,11 @@ drawingController = PetrobrainDrawing.createController({
   canvas: document.getElementById("draw-overlay"),
   // RC-3 next stage: the narrow interface to the nearest ticked edge (if any), so a marker stroke
   // can snap to it without drawing.js reaching into ruler.js's own geometry.
-  findNearestSnapEdge: chartTools.findNearestSnapEdge
+  findNearestSnapEdge: chartTools.findNearestSnapEdge,
+  // Harppi H22: the pen shows the selected colour, so repaint the tools when it changes.
+  onModeChange: function () {
+    chartTools.redraw();
+  }
 });
 
 // RC-3: the measuring ruler. ruler.js owns the ruler's own shape (hit-testing, handle-dragging,

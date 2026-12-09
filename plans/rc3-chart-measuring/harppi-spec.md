@@ -209,3 +209,7 @@ documentation U29, Cmd-Z / Ctrl-Z undo U32). Touch gestures for H15/H16/U31 rema
   it from the hinge, offset across it) when Shift engages, and each move solves for the spread and
   bearing that put that spot under the cursor. Where the cursor is out of reach (spread at 0.05 km
   or max_spread_km) the spread stops at the limit and the bearing still follows.
+- **H22 — The pen takes the new colour at once** (user, 2026-12-09: *"when drawing color is
+  selected from tool bar, immediately change harppi pen color to match"*). Selecting a colour (or
+  hand mode, incl. by right-click) repaints the tools straight away (drawing.js `onModeChange`,
+  wired to `chartTools.redraw()` in index.html); before, the pen changed only on the next redraw.
