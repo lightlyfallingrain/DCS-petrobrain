@@ -549,6 +549,28 @@
   **Second-order effect on what follows:** the deferred tool-size question is the one that
   matters for flying use; the look work does not change it.
 
+  ## Tool size stage — DONE 2026-12-10, merged to main as `af02a625`
+
+  Built on `feature/rc3-dynamic-tool-size` in the lightweight map-tool workflow. Specs:
+  `plan.md` U38-U42, `toolbox-spec.md` T29, `compass-rose-spec.md` R5.
+
+  - **Tools sized to the view at take-out** (U38/U40): ruler length 0.6, harppi widest opening
+    0.4, rose diameter 0.4 of the map width (`screen_fraction`); then chart-anchored as before.
+    Configured km sizes set proportions; ticks rounded to 1/2/2.5/5 x 10^n km. Resolves the
+    deferred 100-300 km main-use question: numbers readable across that range.
+  - **Harppi:** slimmer drawing, same reach and grab areas (U39); bow ticks shortened, one minor
+    between majors, larger numbers thinned evenly where crowded (U41); the scale rides the needle
+    arm from 0, no arc towards negative values (U42).
+  - **Pointer picture above the tools** (T29); **rose:** faint 10-degree lines from the centre (R5).
+
+  **Review, Performance, Security, DoD:** not run, by the user's lightweight-workflow direction;
+  merged on the user's word (*"merge"*). Checks: `node --test` 234/234 on the merged tree.
+
+  **Live:** headless renders at 100/300 km views and a stub pointer check; live use is
+  `#needs-flight` on `main`.
+
+  **Second-order effect on what follows:** none known; tool sizes no longer block in-flight use.
+
   ## Open questions for plan time
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined
