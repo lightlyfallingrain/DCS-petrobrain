@@ -28,11 +28,11 @@
   // RC-3 eraser (eraser-spec.md E1-E4): a mode beside the pens. An eraser stroke is stored in the
   // active layer like a pen stroke, with its own width, and drawn with "destination-out" so it
   // clears that layer's lines under it to transparent. Width in chart px, from
-  // tools-config.json `eraser.width_km` (E4 first cut: 1 km, twice the pen), bounded so a stored
+  // tools-config.json `eraser.width_km` (E7, user 2026-12-09: "default eraser size to 10*pen size" -- 5.12 km), bounded so a stored
   // or configured value stays sane.
   var ERASER = "eraser";
   var CHART_PX_PER_KM = 1000 / 32; // the 32m tier, ruler.js's measured CHART_M_PER_PX
-  var DEFAULT_ERASER_WIDTH_KM = 1;
+  var DEFAULT_ERASER_WIDTH_KM = 10 * (MARKER_WIDTH_CHART_PX / CHART_PX_PER_KM); // 160 chart px, 5.12 km
   var ERASER_WIDTH_MIN_KM = 0.05;
   var ERASER_WIDTH_MAX_KM = 20;
   var ERASER_WIDTH_MIN_PX = ERASER_WIDTH_MIN_KM * CHART_PX_PER_KM;
@@ -1273,7 +1273,7 @@
           colorKeyMap = result.map;
           var eraser = eraserWidthFromConfig(config); // E4
           if (eraser.error) {
-            console.warn("tools-config.json: " + eraser.error + "; using the built-in 1 km eraser");
+            console.warn("tools-config.json: " + eraser.error + "; using the built-in 5 km eraser");
           }
           state.eraserWidthPx = eraser.widthPx;
         },

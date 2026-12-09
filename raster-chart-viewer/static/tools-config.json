@@ -37,7 +37,7 @@
   ERASER
   ---------------------------------------------------------------------------------------------
     Rubs out lines on the active layer only, like a rubber; Undo brings them back.
-    width_km        number   Width of the eraser. Optional, default 1 (the pen is 0.5).
+    width_km        number   Width of the eraser. Optional, default 5.12 (10 x the pen, 0.512).
                              From 0.05 to 20. Lines already rubbed out keep the width they
                              were rubbed with.
 
@@ -101,7 +101,7 @@
 */
 {
   "keys": { "red": "1", "blue": "2", "black": "3", "eraser": "0" },
-  "eraser": { "width_km": 1 },
+  "eraser": { "width_km": 5.12 },
   "rulers": [
     {
       "name": "10 km",

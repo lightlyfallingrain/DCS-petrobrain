@@ -462,13 +462,13 @@ test("the shipped tools-config.json's keys are valid", async () => {
 
 const K = Drawing.CHART_PX_PER_KM;
 
-test("eraserWidthFromConfig: default 1 km, a configured width, and fallback on a bad one", () => {
-  assert.deepEqual(Drawing.eraserWidthFromConfig({}), { widthPx: K, error: null });
+test("eraserWidthFromConfig: default 10 pen widths, a configured width, and fallback on a bad one", () => {
+  assert.deepEqual(Drawing.eraserWidthFromConfig({}), { widthPx: 10 * Drawing.MARKER_WIDTH_CHART_PX, error: null });
   assert.deepEqual(Drawing.eraserWidthFromConfig({ eraser: { width_km: 2 } }), { widthPx: 2 * K, error: null });
-  assert.deepEqual(Drawing.eraserWidthFromConfig({ eraser: {} }), { widthPx: K, error: null });
+  assert.deepEqual(Drawing.eraserWidthFromConfig({ eraser: {} }), { widthPx: 10 * Drawing.MARKER_WIDTH_CHART_PX, error: null });
   for (const eraser of [{ width_km: 0.01 }, { width_km: 21 }, { width_km: "1" }, { width_km: NaN }, [], "x", null]) {
     const r = Drawing.eraserWidthFromConfig({ eraser });
-    assert.equal(r.widthPx, K, JSON.stringify(eraser));
+    assert.equal(r.widthPx, 10 * Drawing.MARKER_WIDTH_CHART_PX, JSON.stringify(eraser));
     assert.ok(r.error, JSON.stringify(eraser));
   }
 });
