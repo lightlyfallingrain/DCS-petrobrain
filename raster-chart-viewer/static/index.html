@@ -56,6 +56,9 @@
     right: 0;
     bottom: 0;
   }
+  #viewer:focus {
+    outline: none; /* focusable only to receive key presses (U33) */
+  }
   #viewer {
     position: absolute;
     top: 0;
@@ -124,7 +127,7 @@
   <span id="status"></span>
 </div>
 <div id="chart-area">
-  <div id="viewer"></div>
+  <div id="viewer" tabindex="-1"></div>
   <canvas id="draw-overlay"></canvas>
   <canvas id="tools-overlay"></canvas>
 </div>

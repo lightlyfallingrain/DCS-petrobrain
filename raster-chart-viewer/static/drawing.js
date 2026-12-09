@@ -957,6 +957,22 @@
       // frame for no visible benefit.
       viewer.addHandler("update-viewport", redraw);
       viewer.addHandler("resize", redraw);
+      // U33 (user, 2026-12-09: "still nothing on key press"; console: after a click on the chart,
+      // document.hasFocus() was false). OpenSeadragon cancels the press's default action, which
+      // is also what would normally give the page keyboard focus -- so keys went elsewhere. Take
+      // it explicitly on every press on the chart (the viewer element is tabindex="-1" for this).
+      viewerElement.addEventListener(
+        "pointerdown",
+        function () {
+          if (!document.hasFocus() && typeof window.focus === "function") {
+            window.focus();
+          }
+          if (document.activeElement !== viewerElement && typeof viewerElement.focus === "function") {
+            viewerElement.focus({ preventScroll: true });
+          }
+        },
+        true
+      );
       viewerElement.addEventListener("pointerdown", onTouchPointerDown, true);
       viewerElement.addEventListener("pointerup", onTouchPointerUp, true);
       viewerElement.addEventListener("pointercancel", onTouchPointerUp, true);
