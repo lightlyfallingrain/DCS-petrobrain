@@ -154,6 +154,33 @@
     return false;
   }
 
+  // L3 (user, 2026-12-09: "each layer tab gets a small trash can icon at bottom. Clicking on it
+  // deletes layer."): removes `layerId` and its lines. If it was the active layer, the one before
+  // it (else the one after) becomes active. Deleting the only layer leaves a fresh empty
+  // "Layer 1" in its place, so a store always has one layer. Returns whether a layer was removed.
+  // (nextLayerId may then hand out a deleted layer's id again; ids are internal, nothing outside
+  // the store refers to a deleted one.)
+  function deleteLayer(store, layerId) {
+    var index = -1;
+    for (var i = 0; i < store.layers.length; i++) {
+      if (store.layers[i].id === layerId) {
+        index = i;
+      }
+    }
+    if (index < 0) {
+      return false;
+    }
+    store.layers.splice(index, 1);
+    if (store.layers.length === 0) {
+      var fresh = makeLayer(nextLayerId(store), "Layer 1");
+      store.layers.push(fresh);
+      store.activeLayerId = fresh.id;
+    } else if (store.activeLayerId === layerId) {
+      store.activeLayerId = store.layers[Math.max(0, index - 1)].id;
+    }
+    return true;
+  }
+
   function setLayerVisible(store, layerId, visible) {
     for (var i = 0; i < store.layers.length; i++) {
       if (store.layers[i].id === layerId) {
@@ -514,6 +541,7 @@
     createStore: createStore,
     activeLayer: activeLayer,
     addLayer: addLayer,
+    deleteLayer: deleteLayer,
     selectLayer: selectLayer,
     setLayerVisible: setLayerVisible,
     listLayers: listLayers,
@@ -1512,6 +1540,18 @@
           var changed = selectLayer(state.store, layerId);
           if (changed) {
             saveStrokes();
+          }
+          return changed;
+        },
+        // L3: delete a layer and its lines.
+        deleteLayer: function (layerId) {
+          if (!state.enabled || state.activeStroke) {
+            return false;
+          }
+          var changed = deleteLayer(state.store, layerId);
+          if (changed) {
+            saveStrokes();
+            redraw();
           }
           return changed;
         },

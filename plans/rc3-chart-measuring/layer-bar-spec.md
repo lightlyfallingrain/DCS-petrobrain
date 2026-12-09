@@ -15,3 +15,12 @@ Lightweight map-tool workflow (user, 2026-12-09). DCS World video game add-on.
   checkbox at the top of each tab shows/hides it. "+" below the tabs adds a layer. The layer
   controls are gone from the toolbox. (Placement of the show/hide box and "+" are my assumption;
   the request named only the tabs.)
+
+## Deleting a layer — user, 2026-12-09
+
+> *"each layer tab gets a small trash can icon at bottom. Clicking on it deletes layer."*
+
+- **L3 — A small bin at the bottom of each tab deletes that layer and its lines**, no
+  confirmation. If it was the active layer, the one above it (else below) becomes active.
+  Deleting the only layer leaves a fresh empty "Layer 1" (my assumption: there is always a layer
+  to draw on).

@@ -531,3 +531,26 @@ test("the shipped tools-config.json's eraser is valid", async () => {
   const config = parseCommentedJson(fs.readFileSync(new URL("../../static/tools-config.json", import.meta.url), "utf8"));
   assert.equal(Drawing.eraserWidthFromConfig(config).error, null);
 });
+
+test("deleteLayer removes a layer and its lines; the one before becomes active (L3)", () => {
+  const store = Drawing.createStore();
+  const a = Drawing.addLayer(store, "A");
+  Drawing.beginStroke(store, "red", { x: 1, y: 1 });
+  const b = Drawing.addLayer(store, "B");
+  assert.equal(Drawing.deleteLayer(store, a.id), true);
+  assert.deepEqual(Drawing.listLayers(store).map((l) => l.name), ["Layer 1", "B"]);
+  assert.equal(store.activeLayerId, b.id); // deleting an inactive layer keeps the active one
+  assert.equal(Drawing.deleteLayer(store, b.id), true);
+  assert.equal(store.activeLayerId, "L1");
+  assert.equal(Drawing.deleteLayer(store, "nope"), false);
+});
+
+test("deleteLayer on the only layer leaves a fresh empty Layer 1 (L3)", () => {
+  const store = Drawing.createStore();
+  Drawing.beginStroke(store, "red", { x: 1, y: 1 });
+  assert.equal(Drawing.deleteLayer(store, "L1"), true);
+  assert.equal(store.layers.length, 1);
+  assert.equal(store.layers[0].name, "Layer 1");
+  assert.equal(store.layers[0].strokes.length, 0);
+  assert.equal(store.activeLayerId, store.layers[0].id);
+});

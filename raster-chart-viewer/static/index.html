@@ -185,6 +185,16 @@
   .layer-row.active { background: #3d5a80; border-color: #5b7fb0; color: #fff; }
   .layer-row input { margin: 0; }
   .layer-row .layer-name { writing-mode: vertical-rl; white-space: nowrap; }
+  .layer-delete {
+    display: flex;
+    padding: 2px;
+    margin-top: 2px;
+    background: none;
+    border: none;
+    color: #9a9a9a;
+    cursor: pointer;
+  }
+  .layer-delete:hover:not(:disabled) { color: #e06060; }
   #add-layer-btn {
     margin: 0 3px;
     padding: 2px 0;
@@ -463,8 +473,24 @@ function renderLayers() {
     label.className = "layer-name";
     label.textContent = layer.name;
     row.title = layer.name + " -- click to draw on it; the box shows or hides it";
+    // L3: a small bin at the bottom of the tab deletes the layer.
+    var bin = document.createElement("button");
+    bin.type = "button";
+    bin.className = "layer-delete";
+    bin.title = "Delete " + layer.name + " and its lines";
+    bin.disabled = !enabled;
+    bin.innerHTML = '<svg viewBox="0 0 12 14" width="12" height="14" aria-hidden="true">' +
+      '<rect x="1" y="2.5" width="10" height="1.6" rx="0.5" fill="currentColor"/>' +
+      '<rect x="4.5" y="0.8" width="3" height="1.6" rx="0.5" fill="currentColor"/>' +
+      '<path d="M2.2 5 H9.8 L9 13.2 H3 Z" fill="currentColor"/></svg>';
+    bin.addEventListener("click", function (e) {
+      e.stopPropagation();
+      drawingController.deleteLayer(layer.id);
+      renderLayers();
+    });
     row.appendChild(checkbox);
     row.appendChild(label);
+    row.appendChild(bin);
     row.addEventListener("click", function () {
       drawingController.selectLayer(layer.id);
       renderLayers();

@@ -1220,3 +1220,4 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
   `#chart-area` left 30px; `.layer-row` restyled as a vertical tab (`writing-mode: vertical-rl`);
   "+ Layer" became "+". `renderLayers` unchanged apart from the label class/title. Headless
   screenshot checked.
+- **L3**: core `deleteLayer(store, id)` (+2 tests); controller `deleteLayer` (refused mid-stroke); an inline-SVG bin button on each tab, red on hover.
