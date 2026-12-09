@@ -306,10 +306,10 @@ def test_comms_and_navaids_come_from_narrative() -> None:
 
     assert page["comms"] == [
         {
-            "name": "Volga, 119.700 MHz, zone control",
+            "name": "Volga",
             "radio_channel": "",
-            "purpose": "",
-            "frequency": "",
+            "purpose": "zone control",
+            "frequency": "119.700 MHz",
         }
     ]
     assert page["navaids"] == [
@@ -353,12 +353,10 @@ def test_comms_channel_resolved_from_ownship_radio_presets() -> None:
 
     assert page["comms"] == [
         {
-            "name": (
-                "Volga, 119.700 MHz, zone control, CHANNEL 9 [R-863 ch0, R-863 ch9]"
-            ),
-            "radio_channel": "",
-            "purpose": "",
-            "frequency": "",
+            "name": "Volga",
+            "radio_channel": "R-863 ch0, ch9",
+            "purpose": "zone control",
+            "frequency": "119.700 MHz",
         }
     ]
 
@@ -436,13 +434,10 @@ def test_comms_keeps_models_wording_when_no_channel_resolves() -> None:
 
     assert page["comms"] == [
         {
-            "name": (
-                "FARP ACHIGVARA (callsign 'Skala') - 127.5 MHz, R-863 radio, "
-                "ch 0 - FARP contact."
-            ),
+            "name": "FARP ACHIGVARA (callsign 'Skala')",
             "radio_channel": "",
-            "purpose": "",
-            "frequency": "",
+            "purpose": "R-863 radio, ch 0 - FARP contact",
+            "frequency": "127.5 MHz",
         }
     ]
 
@@ -471,10 +466,10 @@ def test_comms_channel_not_resolved_when_frequency_matches_no_preset() -> None:
 
     assert page["comms"] == [
         {
-            "name": "Volga, 119.700 MHz, zone control",
+            "name": "Volga",
             "radio_channel": "",
-            "purpose": "",
-            "frequency": "",
+            "purpose": "zone control",
+            "frequency": "119.700 MHz",
         }
     ]
 
@@ -899,11 +894,10 @@ def test_nav_table_is_one_row_per_waypoint_wp0_through_the_last() -> None:
     column WP, we don't need WP<N> in the From column. We don't need To
     column either, since that is the next waypoint on next line" -- one
     row per waypoint (WP0 through the route's own last waypoint, from
-    two legs), not one row per leg. CRS/DIST on a row are that
-    waypoint's own leg *to* the next; the last row has none, since no
-    leg starts there. MGRS is each waypoint's own position (`from_mgrs`
-    for every waypoint but the last, `to_mgrs` of the final leg for the
-    last)."""
+    two legs), not one row per leg. CRS/DIST on a row are the leg
+    arriving *at* that waypoint (2026-12-09, user: "each line has course
+    and distance to *that* waypoint ... WP0 will always have empty course
+    and distance"). MGRS is each waypoint's own position."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -940,22 +934,22 @@ def test_nav_table_is_one_row_per_waypoint_wp0_through_the_last() -> None:
         {
             "index": 0,
             "place_name": "Khmeimim",
-            "true_bearing_deg": 15.0,
-            "distance_m": 28000.0,
+            "true_bearing_deg": None,
+            "distance_m": None,
             "mgrs": "37S BV 200 400",
         },
         {
             "index": 1,
             "place_name": None,
-            "true_bearing_deg": 90.0,
-            "distance_m": 12000.0,
+            "true_bearing_deg": 15.0,
+            "distance_m": 28000.0,
             "mgrs": "37S BV 305 498",
         },
         {
             "index": 2,
             "place_name": "Tiyas",
-            "true_bearing_deg": None,
-            "distance_m": None,
+            "true_bearing_deg": 90.0,
+            "distance_m": 12000.0,
             "mgrs": "37S BV 420 498",
         },
     ]
@@ -1371,4 +1365,65 @@ def test_em_dash_separators_split_too() -> None:
             "purpose": "",
             "frequency": "115.700 MHz",
         }
+    ]
+
+
+def test_comms_comma_and_em_dash_style_splits_on_the_frequency() -> None:
+    """2026-12-09, user: "radio channel change did not work" -- a fresh
+    model run of the Outpost mission wrote commas and an em dash. The
+    split is anchored on the line's one "<n> MHz", so punctuation does
+    not matter. Lines from the user's screenshot."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {"1": {"channels": {11: 118.5, 10: 119.7}}},
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    (
+                        "ATC Khmeimim Air Base, call sign Baikal, 118.500 MHz — "
+                        "for airbase ATC contact/control."
+                    ),
+                    (
+                        "VHF Middle Zone Controller (up to 75 km from airbase), "
+                        "call sign Volga, 119.700 MHz — middle-zone control."
+                    ),
+                    (
+                        "Shahab (Combat Control Officer, Army Headquarters), "
+                        "VHF 132.430 MHz, to follow commands."
+                    ),
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"] == [
+        {
+            "name": "ATC Khmeimim Air Base (call sign Baikal)",
+            "radio_channel": "R-863 ch10",
+            "purpose": "airbase ATC contact/control",
+            "frequency": "118.500 MHz",
+        },
+        {
+            "name": "Middle Zone Controller (up to 75 km from airbase) (call sign Volga)",
+            "radio_channel": "R-863 ch9",
+            "purpose": "middle-zone control",
+            "frequency": "119.700 MHz",
+        },
+        {
+            "name": "Shahab (Combat Control Officer, Army Headquarters)",
+            "radio_channel": "",
+            "purpose": "to follow commands",
+            "frequency": "132.430 MHz",
+        },
     ]

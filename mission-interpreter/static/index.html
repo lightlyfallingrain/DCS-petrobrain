@@ -263,9 +263,9 @@ function renderNavTable(rows) {
   // follow-up: "must include WP 0 ... we don't need WP<N> in the From
   // column ... We don't need To column either, since that is the next
   // waypoint on next line"). `rows` is already built this way server-side
-  // (`schema.pilot_brief_page._nav_table`) -- CRS/DIST are the leg from
-  // this waypoint to the next (blank on the last row), MGRS is this
-  // waypoint's own position.
+  // (`schema.pilot_brief_page._nav_table`) -- CRS/DIST are the leg
+  // arriving at this waypoint (blank on WP0, the start; user 2026-12-09),
+  // MGRS is this waypoint's own position.
   if (!rows || !rows.length) { return emptyNote("no navigation plan"); }
   var table = el("table");
   table.appendChild(el("tr", {}, [
