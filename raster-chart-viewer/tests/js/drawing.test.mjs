@@ -582,12 +582,12 @@ test("moveLayer reorders the paint order; the top-most visible layer is then dra
   assert.equal(Drawing.moveLayer(store, "L1", NaN), false);
 });
 
-test("rollSecondsFromConfig: default 0.4, 0 allowed, bad values fall back (L9)", () => {
-  assert.deepEqual(Drawing.rollSecondsFromConfig({}), { seconds: 0.4, error: null });
+test("rollSecondsFromConfig: default 1.2, 0 allowed, bad values fall back (L9)", () => {
+  assert.deepEqual(Drawing.rollSecondsFromConfig({}), { seconds: 1.2, error: null });
   assert.deepEqual(Drawing.rollSecondsFromConfig({ layers: { roll_seconds: 0 } }), { seconds: 0, error: null });
   for (const layers of [{ roll_seconds: -1 }, { roll_seconds: 5 }, { roll_seconds: "1" }, null, []]) {
     const r = Drawing.rollSecondsFromConfig({ layers });
-    assert.equal(r.seconds, 0.4, JSON.stringify(layers));
+    assert.equal(r.seconds, 1.2, JSON.stringify(layers));
     assert.ok(r.error);
   }
 });
@@ -607,5 +607,5 @@ test("the shipped tools-config.json's layers section is valid (L9)", async () =>
   const fs = await import("node:fs");
   const { parseCommentedJson } = (await import("../../static/config-comments.js")).default;
   const config = parseCommentedJson(fs.readFileSync(new URL("../../static/tools-config.json", import.meta.url), "utf8"));
-  assert.deepEqual(Drawing.rollSecondsFromConfig(config), { seconds: 0.4, error: null });
+  assert.deepEqual(Drawing.rollSecondsFromConfig(config), { seconds: 1.2, error: null });
 });

@@ -74,3 +74,5 @@ Lightweight map-tool workflow (user, 2026-12-09). DCS World video game add-on.
   with a faint film tint trailing it; a finished layer shows only its lines, as before. 0.4 s,
   eased; `tools-config.json` `layers.roll_seconds` (0-3, 0 = no animation). Reversing mid-roll
   continues from where the film is. The map keeps panning and zooming during a roll.
+
+- **L9 follow-up** (user, 2026-12-09: *"roll time: 1.2 s"*): default roll 1.2 s.

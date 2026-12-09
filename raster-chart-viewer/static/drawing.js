@@ -76,7 +76,7 @@
   // being rolled onto/off the map" -- "yes, do it, use recommendations"): how long a roll takes,
   // from tools-config.json `layers.roll_seconds`. 0 switches the animation off. Returns
   // {seconds, error}; invalid -> the default with the reason.
-  var DEFAULT_ROLL_SECONDS = 0.4;
+  var DEFAULT_ROLL_SECONDS = 1.2; // user, 2026-12-09: "roll time: 1.2 s"
   var ROLL_SECONDS_MAX = 3;
   function rollSecondsFromConfig(config) {
     if (!config || typeof config !== "object" || config.layers === undefined) {
