@@ -111,3 +111,6 @@ Lightweight map-tool workflow (user, 2026-12-09). DCS World video game add-on.
   fonts: American Typewriter on a Mac, Courier New on Windows, slightly spaced. Applied to the
   layer names only (my reading of the request, which came mid layer-bar work). No web font
   (LAN only); a vendored typewriter font would look more 70s, if wanted.
+
+- **L14** (user, 2026-12-10: *"use same font for top bar"*): the top bar (labels, terrain picker,
+  tier buttons, status) uses the same typewriter font.

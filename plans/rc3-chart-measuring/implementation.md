@@ -1231,3 +1231,4 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
 - **L11**: core `renameLayer` (+1 test), controller `renameLayer`; page: click deferred by `LAYER_DBLCLICK_MS` (250), `dblclick` opens a fixed `#layer-rename` input (keydown not propagated, so pen keys do not fire). Headless check: click, click, dblclick, type, Enter leaves the layer renamed and still on.
 - **L12**: per-tab bin and its CSS removed; `#layer-trash` above `#add-layer-btn`; the L6 drag marks it `armed`/`hot` by pointer y against the bin, and a drop over it calls `deleteLayer` instead of `moveLayer`. Headless drag check: dropping the bottom tab on the bin deleted that layer only.
 - **L13**: CSS font stack on `.layer-name` and `#layer-rename`. Headless screenshot (Windows: Courier New).
+- **L14**: `#toolbar` and its select/buttons added to the L13 font rule.

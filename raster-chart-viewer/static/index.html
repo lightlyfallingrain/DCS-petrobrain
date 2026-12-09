@@ -195,7 +195,8 @@
   /* L13 (user, 2026-12-10: "font: 70's typewriter"): layer names in a typewriter face from the
      fonts already on the machine (no web font: LAN only) -- American Typewriter on a Mac,
      Courier New on Windows. */
-  .layer-row .layer-name, #layer-rename {
+  /* L14 (user, 2026-12-10: "use same font for top bar"): the top bar too, its pickers included. */
+  .layer-row .layer-name, #layer-rename, #toolbar, #toolbar select, #toolbar button {
     font-family: "American Typewriter", "Courier Prime", "Courier New", Courier, monospace;
     letter-spacing: 0.04em;
   }
