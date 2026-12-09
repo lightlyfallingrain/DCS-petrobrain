@@ -844,12 +844,31 @@
         if (!quad) {
           return;
         }
+        // T24 (user, 2026-12-10: "make the tools themselvel look 70's soviet and
+        // used/weathered"): old nickel-plated drafting-set steel -- duller, a little warm, with
+        // scratches and tarnish fixed to the arm.
         var mid0 = core.pointAlong(quad[0], quad[3], 0.5);
         var g = ctx.createLinearGradient(quad[0].x, quad[0].y, quad[3].x, quad[3].y);
-        g.addColorStop(0, "rgba(150, 152, 156, 0.95)");
-        g.addColorStop(0.45, "rgba(228, 229, 232, 0.95)");
-        g.addColorStop(1, "rgba(140, 142, 146, 0.95)");
-        fillPolygon(ctx, quad, mid0 ? g : "rgba(190, 192, 196, 0.95)", "rgba(60, 60, 64, 0.9)");
+        g.addColorStop(0, "rgba(128, 126, 118, 0.96)");
+        g.addColorStop(0.45, "rgba(206, 202, 190, 0.96)");
+        g.addColorStop(1, "rgba(118, 115, 106, 0.96)");
+        fillPolygon(ctx, quad, mid0 ? g : "rgba(170, 167, 158, 0.96)", "rgba(52, 50, 46, 0.9)");
+        wearMetal(ctx, quad[0], quad[1]);
+      }
+
+      // T24: tarnish and scratches on the current path, in a frame running from `a` to `b`.
+      function wearMetal(ctx, a, b) {
+        var wear = typeof window !== "undefined" ? window.PetrobrainWear : null;
+        if (!wear || !a || !b) {
+          return;
+        }
+        var dx = b.x - a.x;
+        var dy = b.y - a.y;
+        var len = Math.sqrt(dx * dx + dy * dy);
+        if (!(len > 0)) {
+          return;
+        }
+        wear.fillPath(ctx, "metal", a.x, a.y, Math.atan2(dy, dx), len * 0.9, 0.85);
       }
 
       // H17: the compass itself, in screen px -- two flat tapered arms from the hinge, the
@@ -878,7 +897,7 @@
         var step = core.pointAlong(hingeS, needleS, NEEDLE_STEP_AT);
         var wStep = w + (wTip - w) * NEEDLE_STEP_AT;
         fillMetalBar(ctx, core.taperedQuad(hingeS, step, w, wStep));
-        fillPolygon(ctx, core.taperedQuad(step, needleS, wStep * 0.45, 0), "rgba(170, 172, 176, 0.95)", "rgba(60, 60, 64, 0.9)");
+        fillPolygon(ctx, core.taperedQuad(step, needleS, wStep * 0.45, 0), "rgba(150, 147, 138, 0.96)", "rgba(52, 50, 46, 0.9)");
 
         // Pen arm: bar to the clamp; the pen runs from PEN_START_AT to the marker, its body in
         // the marker colour, a short cone to the tip; a dark clamp across it.
@@ -888,8 +907,15 @@
         var wClamp = w + (wTip - w) * PEN_CLAMP_AT;
         fillMetalBar(ctx, core.taperedQuad(hingeS, clamp, w, wClamp));
         var penW = wClamp * 0.75;
+        // T25: the same worn Soviet pencil as the pointer pen (drawing.js drawPenAt).
         fillPolygon(ctx, core.taperedQuad(penStart, coneStart, penW, penW), markerColor, "rgba(30, 30, 30, 0.8)");
-        fillPolygon(ctx, core.taperedQuad(coneStart, markerS, penW, 0), "rgba(230, 210, 170, 0.95)", "rgba(30, 30, 30, 0.8)");
+        fillPolygon(ctx, core.taperedQuad(penStart, coneStart, penW, penW), "rgba(120, 95, 55, 0.3)", null);
+        var wearP = typeof window !== "undefined" ? window.PetrobrainWear : null;
+        if (wearP) {
+          wearP.fillPath(ctx, "plastic", markerS.x, markerS.y, Math.atan2(hingeS.y - markerS.y, hingeS.x - markerS.x), armS * 0.5, 1);
+        }
+        fillPolygon(ctx, core.taperedQuad(penStart, coneStart, penW * 0.22, penW * 0.22), "rgba(255, 255, 255, 0.22)", null);
+        fillPolygon(ctx, core.taperedQuad(coneStart, markerS, penW, 0), "rgba(214, 186, 140, 0.97)", "rgba(30, 30, 30, 0.8)");
         var lead = core.pointAlong(coneStart, markerS, 0.6);
         fillPolygon(ctx, core.taperedQuad(lead, markerS, penW * 0.4, 0), markerColor, null);
         var clampA = core.pointAlong(hingeS, markerS, PEN_CLAMP_AT - 0.04);
@@ -1127,14 +1153,15 @@
               ctx.arc(hingeS.x, hingeS.y, bandInner, a1, a0, true);
               ctx.closePath();
               var metal = ctx.createRadialGradient(hingeS.x, hingeS.y, bandInner, hingeS.x, hingeS.y, bandOuter);
-              metal.addColorStop(0, "rgba(150, 152, 156, 0.95)");
-              metal.addColorStop(0.5, "rgba(226, 227, 230, 0.95)");
-              metal.addColorStop(1, "rgba(160, 162, 166, 0.95)");
+              metal.addColorStop(0, "rgba(128, 126, 118, 0.96)");
+              metal.addColorStop(0.5, "rgba(204, 200, 188, 0.96)");
+              metal.addColorStop(1, "rgba(136, 133, 124, 0.96)");
               ctx.fillStyle = metal;
               ctx.fill();
               ctx.lineWidth = 1;
-              ctx.strokeStyle = "rgba(60, 60, 64, 0.9)";
+              ctx.strokeStyle = "rgba(52, 50, 46, 0.9)";
               ctx.stroke();
+              wearMetal(ctx, hingeS, { x: hingeS.x + bandOuter, y: hingeS.y }); // T24
 
               ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
               ctx.beginPath();
@@ -1162,8 +1189,9 @@
               var drawMinor = minorGapPx >= MIN_TICK_SPACING_SCREEN_PX;
               var drawLabels = labelHeightPx >= LABEL_MIN_SCREEN_PX;
               if (drawLabels) {
-                ctx.font = labelHeightPx.toFixed(1) + "px sans-serif";
-                ctx.fillStyle = "rgba(40, 30, 10, 0.9)";
+                var wearFont = typeof window !== "undefined" ? window.PetrobrainWear : null;
+                ctx.font = wearFont ? wearFont.font(labelHeightPx) : labelHeightPx.toFixed(1) + "px sans-serif";
+                ctx.fillStyle = "rgba(28, 22, 12, 0.85)";
                 ctx.textAlign = "center";
                 ctx.textBaseline = "middle";
               }

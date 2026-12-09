@@ -87,6 +87,9 @@
 
   // Numbers below this height on screen are unreadable and are not drawn; the ticks still are.
   var LABEL_MIN_SCREEN_PX = 6;
+  // T24: one tile of the wear texture spans this much of the ruler (km), so the scratches keep
+  // their size on the object as the chart zooms.
+  var WEAR_TILE_KM = 6;
 
   // Marker-snap distances (RC-3 next stage, snap-spec.md S2/S4), as fractions of the ruler's own
   // width -- "within half the ruler width" to start snapping, "more than one ruler width away"
@@ -563,11 +566,25 @@
             // that ever changes, this needs its own correction, not just the project() above.
             ctx.rotate((tool.angleDeg * Math.PI) / 180);
             ctx.translate(-screenLengthPx / 2, -screenWidthPx / 2);
-            ctx.fillStyle = "rgba(255, 250, 225, 0.55)"; // semi-transparent plotter body (C4); look is RC-B3
-            ctx.fillRect(0, 0, screenLengthPx, screenWidthPx);
-            ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
+            // T24 (user, 2026-12-10: "make the tools themselvel look 70's soviet and
+            // used/weathered"): an aged, amber-yellowed celluloid ruler, still see-through (C4),
+            // scratched and grimy, with faded black ink and a GOST mark.
+            var wear = typeof window !== "undefined" ? window.PetrobrainWear : null;
+            ctx.beginPath();
+            ctx.rect(0, 0, screenLengthPx, screenWidthPx);
+            var body = ctx.createLinearGradient(0, 0, 0, screenWidthPx);
+            body.addColorStop(0, "rgba(240, 214, 140, 0.62)");
+            body.addColorStop(0.5, "rgba(228, 196, 112, 0.55)");
+            body.addColorStop(1, "rgba(206, 168, 84, 0.62)");
+            ctx.fillStyle = body;
+            ctx.fill();
+            if (wear) {
+              wear.fillPath(ctx, "plastic", 0, 0, 0, WEAR_TILE_KM * CHART_PX_PER_KM * scale, 0.9);
+            }
+            ctx.strokeStyle = "rgba(120, 88, 30, 0.9)";
             ctx.lineWidth = 1;
             ctx.strokeRect(0.5, 0.5, screenLengthPx - 1, screenWidthPx - 1);
+            ctx.strokeStyle = "rgba(25, 20, 12, 0.82)";
             var tickHeightPx = Math.max(dims.tickHeightPx * scale, 3);
             var majorTickHeightPx = Math.max(dims.majorTickHeightPx * scale, 6);
             // Built once per draw, used for both the ticks and their numbers (performance review).
@@ -581,8 +598,8 @@
             });
             var labelHeightPx = dims.labelHeightPx * scale;
             if (labelHeightPx >= LABEL_MIN_SCREEN_PX) {
-              ctx.fillStyle = "rgba(40, 30, 10, 0.9)";
-              ctx.font = labelHeightPx.toFixed(1) + "px sans-serif";
+              ctx.fillStyle = "rgba(25, 20, 12, 0.82)";
+              ctx.font = wear ? wear.font(labelHeightPx) : labelHeightPx.toFixed(1) + "px sans-serif";
               ctx.textAlign = "center";
               ctx.textBaseline = "top";
               ticks.forEach(function (tick) {
@@ -590,6 +607,15 @@
                   ctx.fillText(core.tickLabelKm(tick.offsetPx), tick.offsetPx * scale, majorTickHeightPx + labelHeightPx * 0.15);
                 }
               });
+              // T24: the maker's mark along the lower edge, half worn off.
+              var markPx = labelHeightPx * 0.75;
+              if (markPx >= LABEL_MIN_SCREEN_PX && screenWidthPx > majorTickHeightPx + labelHeightPx * 1.3 + markPx * 1.2) {
+                ctx.font = wear ? wear.font(markPx) : markPx.toFixed(1) + "px sans-serif";
+                ctx.textAlign = "right";
+                ctx.textBaseline = "bottom";
+                ctx.fillStyle = "rgba(25, 20, 12, 0.45)";
+                ctx.fillText("ГОСТ 17435-72   СССР", screenLengthPx - labelHeightPx, screenWidthPx - markPx * 0.35);
+              }
             }
             ctx.restore();
           }

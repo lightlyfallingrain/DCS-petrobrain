@@ -714,8 +714,7 @@
       var rollSeconds = DEFAULT_ROLL_SECONDS;
       var rollFrame = null;
       var filmOpacity = DEFAULT_FILM_OPACITY; // L10
-      var ROLL_BAND_PX = 16; // the rolled tube's width on screen
-      var ROLL_TINT_PX = 90; // the faint film tint trailing the tube
+      var SHEET_SHADOW_PX = 10; // L17: the soft shadow beyond a sliding sheet's edge
 
       function startRoll(layer, direction) {
         if (!(rollSeconds > 0) || !layer) {
@@ -774,19 +773,118 @@
 
       // The rolled tube at `x` (CSS px) down the whole overlay, with the film's faint tint
       // trailing to its left.
-      function drawRollEdge(x, heightPx) {
-        var tint = ctx.createLinearGradient(x - ROLL_TINT_PX, 0, x, 0);
-        tint.addColorStop(0, "rgba(200, 225, 255, 0)");
-        tint.addColorStop(1, "rgba(200, 225, 255, 0.16)");
-        ctx.fillStyle = tint;
-        ctx.fillRect(Math.max(0, x - ROLL_TINT_PX), 0, Math.min(x, ROLL_TINT_PX), heightPx);
-        var tube = ctx.createLinearGradient(x - ROLL_BAND_PX / 2, 0, x + ROLL_BAND_PX / 2, 0);
-        tube.addColorStop(0, "rgba(40, 50, 60, 0.25)");
-        tube.addColorStop(0.3, "rgba(235, 245, 255, 0.55)");
-        tube.addColorStop(0.55, "rgba(255, 255, 255, 0.75)");
-        tube.addColorStop(1, "rgba(30, 40, 50, 0.45)");
-        ctx.fillStyle = tube;
-        ctx.fillRect(x - ROLL_BAND_PX / 2, 0, ROLL_BAND_PX, heightPx);
+      // L15 (user, 2026-12-10: "the layer film. Add faint weathering effect. 70's soviet plastic
+      // feel."): the film is old acetate, faintly yellowed.
+      // L16 (user, 2026-12-10: "change the layer weathering effect. current causes moire, remove
+      // current. light random scrathes instead."): no repeating texture -- each layer's sheet
+      // has its own scattered light scratches, seeded from the layer id and placed in chart
+      // px, so they lie on the map and pan/zoom with it, drawn as thin hairlines (a fixed screen
+      // width) so nothing aliases into moire at any zoom.
+      var FILM_RGB = "232, 226, 196";
+      // Scratches come in size levels (lengths 2^L km). Each level is a grid of cells, each cell
+      // holding one scratch made from a hash of (layer, level, cell), so any part of the sheet
+      // can be drawn without storing anything. Only the levels whose scratches are near
+      // FILM_SCRATCH_SCREEN_PX long at the current zoom are drawn, faded in and out, so a view
+      // shows about the same number of similar-looking scratches at any zoom while each one
+      // stays fixed to the map.
+      var FILM_SCRATCH_LEVELS = [-4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+      var FILM_SCRATCH_SCREEN_PX = 90;
+      var FILM_SCRATCH_CELL_PER_LENGTH = 3;
+      var FILM_SCRATCH_ALPHA_PER_OPACITY = 6;
+      var FILM_SCRATCH_MAX_CELLS = 400; // per level per frame (sane values)
+
+      function hash32(a, b, c, d) {
+        var h = 2166136261;
+        [a, b, c, d].forEach(function (v) {
+          h = Math.imul(h ^ (v | 0), 16777619) >>> 0;
+          h = Math.imul(h ^ (h >>> 13), 2246822519) >>> 0;
+        });
+        return h;
+      }
+
+      function layerSeed(layerId) {
+        var h = 0;
+        for (var i = 0; i < layerId.length; i++) {
+          h = (Math.imul(h, 31) + layerId.charCodeAt(i)) >>> 0;
+        }
+        return h;
+      }
+
+      function drawFilmWear(layer) {
+        if (!(filmOpacity > 0) || !viewer.viewport) {
+          return;
+        }
+        var o = toScreen([0, 0]);
+        var k = computeScale(); // screen px per chart px; the viewport never rotates (U12)
+        if (!isFiniteNumber(o[0]) || !isFiniteNumber(o[1]) || !isFiniteNumber(k) || k <= 0) {
+          return;
+        }
+        var dpr = window.devicePixelRatio || 1;
+        var viewW = canvas.width / dpr;
+        var viewH = canvas.height / dpr;
+        var seed = layerSeed(layer.id);
+        var family = ((seed % 1000) / 1000) * Math.PI; // the way most scratches run on this sheet
+        var baseAlpha = Math.min(0.7, filmOpacity * FILM_SCRATCH_ALPHA_PER_OPACITY);
+        ctx.save();
+        ctx.lineWidth = 0.8;
+        ctx.lineCap = "round";
+        FILM_SCRATCH_LEVELS.forEach(function (level) {
+          var lenChart = Math.pow(2, level) * CHART_PX_PER_KM;
+          var lenScreen = lenChart * k;
+          var weight = 1 - Math.abs(Math.log(lenScreen / FILM_SCRATCH_SCREEN_PX) / Math.LN2) / 1.5;
+          if (!(weight > 0)) {
+            return;
+          }
+          var cell = lenChart * FILM_SCRATCH_CELL_PER_LENGTH;
+          // Visible cells, one cell of margin for scratches reaching in from outside.
+          var i0 = Math.floor(-o[0] / k / cell) - 1;
+          var i1 = Math.floor((viewW - o[0]) / k / cell) + 1;
+          var j0 = Math.floor(-o[1] / k / cell) - 1;
+          var j1 = Math.floor((viewH - o[1]) / k / cell) + 1;
+          if ((i1 - i0 + 1) * (j1 - j0 + 1) > FILM_SCRATCH_MAX_CELLS) {
+            return;
+          }
+          for (var i = i0; i <= i1; i++) {
+            for (var j = j0; j <= j1; j++) {
+              var h = hash32(seed, level + 100, i, j);
+              function rnd() {
+                h = (Math.imul(h, 1664525) + 1013904223) >>> 0;
+                return h / 4294967296;
+              }
+              var x = (i + rnd()) * cell;
+              var y = (j + rnd()) * cell;
+              var len = lenChart * (0.5 + rnd());
+              var ang = family + (rnd() < 0.7 ? (rnd() - 0.5) * 0.7 : (rnd() - 0.5) * Math.PI);
+              var bend = (rnd() - 0.5) * len * 0.15;
+              var ex = x + Math.cos(ang) * len;
+              var ey = y + Math.sin(ang) * len;
+              var mx = (x + ex) / 2 - Math.sin(ang) * bend;
+              var my = (y + ey) / 2 + Math.cos(ang) * bend;
+              var a = baseAlpha * weight * (0.4 + rnd() * 0.6);
+              ctx.strokeStyle = "rgba(255, 253, 242, " + a.toFixed(3) + ")";
+              ctx.beginPath();
+              ctx.moveTo(o[0] + x * k, o[1] + y * k);
+              ctx.quadraticCurveTo(o[0] + mx * k, o[1] + my * k, o[0] + ex * k, o[1] + ey * k);
+              ctx.stroke();
+            }
+          }
+        });
+        ctx.restore();
+      }
+
+      // L17: the leading edge of a sliding sheet at `x` -- a thin bright film edge and a soft
+      // shadow it casts on the map just beyond it.
+      var SHEET_TILT_MAX_DEG = 7; // L18: the turn when the sheet is all but off
+      var SHEET_TILT_EXPONENT = 2; // the turn grows late, "nearing off edge"
+      var SHEET_DROP_FRACTION = 0.06; // and the sheet drops this share of the view height
+      function drawSheetEdge(x, heightPx) {
+        var shadow = ctx.createLinearGradient(x, 0, x + SHEET_SHADOW_PX, 0);
+        shadow.addColorStop(0, "rgba(20, 15, 5, 0.22)");
+        shadow.addColorStop(1, "rgba(20, 15, 5, 0)");
+        ctx.fillStyle = shadow;
+        ctx.fillRect(x, 0, SHEET_SHADOW_PX, heightPx);
+        ctx.fillStyle = "rgba(255, 252, 235, 0.55)";
+        ctx.fillRect(x - 1, 0, 1.5, heightPx);
       }
 
       var state = {
@@ -1022,24 +1120,57 @@
 
       // P1: the harppi's pen -- a body in the drawing colour, a wooden cone, a coloured tip --
       // with a dark cap at the back. `c`, `L`, `W` and `dir` default to the pointer pen's.
+      // T25 (user, 2026-12-10: "pens, eraser, trashcan - them too, same stylishing"): a used
+      // Soviet hexagonal pencil -- lacquered body in the drawing colour with a facet highlight,
+      // chipped and scratched; a hand-sharpened wooden cone; the cut end a darker band.
       function drawPenAt(tip, color, c, L, W, dir) {
         L = L || PEN_LENGTH_PX;
         W = W || PEN_WIDTH_PX;
+        dir = dir || POINTER_TOOL_DIR;
         var coneStart = along(tip, 0.22, L, dir);
-        var bodyEnd = along(tip, 0.9, L, dir);
-        fillQuad(quad(coneStart, bodyEnd, W, W, dir), color, OUTLINE, c);
-        fillQuad(quad(bodyEnd, along(tip, 1, L, dir), W, W, dir), "rgba(24, 24, 28, 0.95)", OUTLINE, c);
-        fillQuad(quad(tip, coneStart, 0, W, dir), "rgba(230, 210, 170, 0.95)", OUTLINE, c);
+        var bodyEnd = along(tip, 0.93, L, dir);
+        var end = along(tip, 1, L, dir);
+        fillQuad(quad(coneStart, end, W, W, dir), color, OUTLINE, c);
+        fillQuad(quad(coneStart, end, W, W, dir), PENCIL_AGEING, null, c); // yellowed lacquer
+        wearOn(c, "plastic", coneStart, dir, L, 1);
+        // Facets: a light band along the middle, a shaded one along one edge.
+        var n = { x: -dir.y, y: dir.x };
+        function shifted(p, k) {
+          return { x: p.x + n.x * W * k, y: p.y + n.y * W * k };
+        }
+        fillQuad(quad(shifted(coneStart, -0.08), shifted(end, -0.08), W * 0.22, W * 0.22, dir), "rgba(255, 255, 255, 0.22)", null, c);
+        fillQuad(quad(shifted(coneStart, 0.36), shifted(end, 0.36), W * 0.26, W * 0.26, dir), "rgba(0, 0, 0, 0.18)", null, c);
+        fillQuad(quad(bodyEnd, end, W, W, dir), "rgba(20, 15, 10, 0.45)", null, c);
+        fillQuad(quad(tip, coneStart, 0, W, dir), "rgba(214, 186, 140, 0.97)", OUTLINE, c);
+        wearOn(c, "plastic", tip, dir, L, 0.7);
         fillQuad(quad(tip, along(tip, 0.09, L, dir), 0, W * 0.4, dir), color, null, c);
+      }
+
+      // T25: old lacquer, yellowed and dulled; laid over the pencil body only, never the line.
+      var PENCIL_AGEING = "rgba(120, 95, 55, 0.3)";
+
+      // T25: the shared wear (wear.js) on the current path, fixed to a frame at `origin` running
+      // along `dir`, one texture tile about `lengthPx` long.
+      function wearOn(c, kind, origin, dir, lengthPx, strength) {
+        var wear = typeof window !== "undefined" ? window.PetrobrainWear : null;
+        if (wear) {
+          wear.fillPath(c || ctx, kind, origin.x, origin.y, Math.atan2(dir.y, dir.x), lengthPx, strength);
+        }
       }
 
       // P2: a rubber block, pink at the working end, in a blue sleeve.
       function drawEraserAt(end, c, L, W, dir) {
         L = L || ERASER_LENGTH_PX;
         W = W || ERASER_WIDTH_PX;
+        dir = dir || POINTER_TOOL_DIR;
+        // T25: a well-used rubber -- greyed pink, grimy and darkest at the rubbing end -- in a
+        // faded, scuffed blue paper sleeve.
         var sleeve = along(end, 0.38, L, dir);
-        fillQuad(quad(end, sleeve, W, W, dir), "rgba(240, 160, 170, 0.97)", OUTLINE, c);
-        fillQuad(quad(sleeve, along(end, 1, L, dir), W, W, dir), "rgba(45, 95, 170, 0.97)", OUTLINE, c);
+        fillQuad(quad(end, sleeve, W, W, dir), "rgba(214, 150, 150, 0.97)", OUTLINE, c);
+        wearOn(c, "plastic", end, dir, L, 1);
+        fillQuad(quad(end, along(end, 0.12, L, dir), W, W, dir), "rgba(70, 50, 45, 0.28)", null, c);
+        fillQuad(quad(sleeve, along(end, 1, L, dir), W, W, dir), "rgba(62, 96, 140, 0.97)", OUTLINE, c);
+        wearOn(c, "plastic", sleeve, dir, L, 1);
       }
 
       // T15: an open hand (the pan tool's picture), `size` px tall, centred on (cx, cy).
@@ -1167,7 +1298,6 @@
         var now = performance.now();
         var viewW = canvas.width / dpr;
         var viewH = canvas.height / dpr;
-        var edges = [];
         // L9: a layer in the store, plus any just-deleted layer still rolling off (on top).
         var drawList = state.store.layers.slice();
         Object.keys(rolls).forEach(function (id) {
@@ -1180,28 +1310,43 @@
           if (coverage === null && (!layer.visible || state.store.layers.indexOf(layer) < 0)) {
             return;
           }
+          // L17 (user, 2026-12-10: "instead of rolling open/closed, can we have the (visible only)
+          // layer translated sideways as if pulled off/slid on as a whole sheet, not rolled"): a
+          // moving layer -- film, scratches and lines together -- is shifted left by the part of
+          // the view it has not yet covered, so the whole sheet slides in from / out to the left.
           if (coverage !== null) {
-            edges.push(coverage * viewW);
             if (coverage <= 0) {
               return;
             }
             ctx.save();
+            ctx.translate((coverage - 1) * viewW, 0);
+            // L18 (user, 2026-12-10: "nearing off edge, rotate layer a bit counterclockwise for
+            // effect of pulling it left and down"): as the sheet nears the left edge it turns
+            // counterclockwise about its centre and drops a little, like a sheet pulled off
+            // towards the lower left.
+            var pull = Math.pow(1 - coverage, SHEET_TILT_EXPONENT);
+            ctx.translate(viewW / 2, viewH / 2 + pull * SHEET_DROP_FRACTION * viewH);
+            ctx.rotate((-SHEET_TILT_MAX_DEG * pull * Math.PI) / 180);
+            ctx.translate(-viewW / 2, -viewH / 2);
+            ctx.save();
+            // "(visible only)": the sheet is the part of the layer the view shows, so nothing
+            // from beyond the view's right edge slides in behind it.
             ctx.beginPath();
-            ctx.rect(0, 0, coverage * viewW, viewH);
+            ctx.rect(0, 0, viewW, viewH);
             ctx.clip();
           }
           if (filmOpacity > 0) {
-            // L10: the film itself, under the layer's lines (clipped to the roll, if rolling).
-            ctx.fillStyle = "rgba(200, 225, 255, " + filmOpacity + ")";
+            // L10: the film itself, under the layer's lines (moving with the sheet, if sliding).
+            ctx.fillStyle = "rgba(" + FILM_RGB + ", " + filmOpacity + ")";
             ctx.fillRect(0, 0, viewW, viewH);
+            drawFilmWear(layer);
           }
           drawLayer(layer);
           if (coverage !== null) {
+            ctx.restore(); // the clip
+            drawSheetEdge(viewW, viewH); // the sheet's own right edge, turning with it
             ctx.restore();
           }
-        });
-        edges.forEach(function (x) {
-          drawRollEdge(x, viewH);
         });
         if (Object.keys(rolls).length) {
           scheduleRollFrame();
@@ -1229,10 +1374,9 @@
             drawStroke(layerCtx, eraser ? screenLineWidth(scale, stroke.widthPx, MIN_SCREEN_WIDTH_PX) : widthPx, stroke);
           });
           layerCtx.globalCompositeOperation = "source-over";
-          ctx.save();
-          ctx.setTransform(1, 0, 0, 1, 0, 0);
-          ctx.drawImage(layerCanvas, 0, 0);
-          ctx.restore();
+          // In the context's own transform (CSS px), so a sliding, turning sheet (L17/L18) takes
+          // this layer with it.
+          ctx.drawImage(layerCanvas, 0, 0, layerCanvas.width / dpr, layerCanvas.height / dpr);
         }
         drawPointerTool(scale);
         ctx.restore();
@@ -1554,6 +1698,15 @@
                 setMode(color);
               }
             });
+            // T26 (user, 2026-12-10: "pen can be clicked to active as is now. add: dragging pen
+            // from tool box activates it"): the press itself selects the pen, so a drag that
+            // starts on it and leaves the box arrives on the map with that pen in hand.
+            pen.addEventListener("pointerdown", function (e) {
+              if (state.enabled && (e.pointerType !== "mouse" || e.button === 0)) {
+                setMode(color);
+                e.preventDefault(); // no text/image drag-select starting on the picture
+              }
+            });
             penContainer.appendChild(pen);
           });
         }
@@ -1606,6 +1759,14 @@
         eraserBtn.addEventListener("click", function () {
           if (state.enabled) {
             setMode(ERASER);
+          }
+        });
+        // T27 (user, 2026-12-10: "eraser too"): as T26 for the pens, the press selects the
+        // eraser, so dragging it out of the box brings it onto the map.
+        eraserBtn.addEventListener("pointerdown", function (e) {
+          if (state.enabled && (e.pointerType !== "mouse" || e.button === 0)) {
+            setMode(ERASER);
+            e.preventDefault();
           }
         });
         (modeContainer || toolbarContainer).appendChild(eraserBtn); // T14
@@ -1765,6 +1926,9 @@
           }
           var layer = addLayer(state.store, name);
           activateTopVisible(state.store); // L4: a new layer is on top, so it is the one drawn on
+          // L19 (user, 2026-12-10: "creatign new layer: sheet on effect for new layer"): a new
+          // sheet slides on like any layer switched on.
+          startRoll(layer, "on");
           saveStrokes();
           return layer;
         },

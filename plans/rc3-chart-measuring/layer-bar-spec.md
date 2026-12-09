@@ -114,3 +114,45 @@ Lightweight map-tool workflow (user, 2026-12-09). DCS World video game add-on.
 
 - **L14** (user, 2026-12-10: *"use same font for top bar"*): the top bar (labels, terrain picker,
   tier buttons, status) uses the same typewriter font.
+
+## Weathered film — user, 2026-12-10
+
+> *"the layer film. Add faint weathering effect. 70's soviet plastic feel."*
+
+- **L15 — Each layer's film is old acetate:** its tint is now faintly yellowed (was pale blue), and
+  it carries faint scratches and grime (the tools' wear texture) fixed to the chart, so they pan
+  and zoom with the map like a real sheet. Each layer's sheet is turned and shifted by its own
+  amount, so stacked sheets do not line up. The wear's strength follows `layers.film_opacity`
+  (0 = no film, no wear).
+
+## Scratches instead of texture — user, 2026-12-10
+
+> *"change the layer weathering effect. current causes moire, remove current. light random
+> scrathes instead."*
+
+- **L16 — The film's repeating wear texture is gone (it caused moiré). Each layer's sheet has
+  light, random, thin scratches instead**, fixed to the map (they pan and zoom with it), drawn as
+  hairlines so nothing aliases. Scratches come in size levels, so at any zoom the view shows a
+  similar number of similar-length scratches, the levels fading in and out as you zoom. Each
+  layer's scratches are its own and run mostly one way. Strength still follows
+  `layers.film_opacity`. The yellowed tint (L15) stays.
+
+## Slide, not roll — user, 2026-12-10
+
+> *"layer on/off animation: instead of rolling open/closed, can we have the (visible only) layer
+> translated sideways as if pulled off/slid on as a whole sheet, not rolled"*
+
+- **L17 — Switching a layer on slides the whole visible sheet in from the left; switching it off
+  or deleting it pulls it out to the left.** Film tint, scratches and lines move together; only
+  what the view shows moves (nothing slides in from beyond the right edge). The sheet's leading
+  edge is a thin bright line casting a soft shadow on the map. The rolled tube is gone. Timing,
+  easing and mid-way reversal are as L9 (`layers.roll_seconds`, 1.2 s). Supersedes L9's roll.
+
+- **L18** (user, 2026-12-10: *"on/off effect, nearing off edge, rotate layer a bit
+  counterclockwise for effect of pulling it left and down"*): as a sliding sheet nears the left
+  edge it turns counterclockwise about its centre (up to 7 deg) and drops a little (up to 6% of
+  the view height), both growing late (square of the distance slid), so it reads as pulled off
+  towards the lower left; sliding on plays the same in reverse. The edge line and shadow turn
+  with the sheet.
+
+- **L19** (user, 2026-12-10: *"creatign new layer: sheet on effect for new layer"*): a new layer slides on as a sheet, like switching one on (L17/L18).

@@ -203,10 +203,13 @@
       var enabled = false; // 32m tier only, as the other tools
       var spec = DEFAULT_ROSE_SPEC;
 
-      var DISC_FILL = "rgba(255, 190, 210, 0.28)";
-      var RIM_STROKE = "rgba(180, 60, 100, 0.9)";
-      var INNER_RING_STROKE = "rgba(180, 60, 100, 0.35)";
-      var ENGRAVING = "rgba(90, 16, 48, 0.95)";
+      // T24 (user, 2026-12-10: "make the tools themselvel look 70's soviet and used/weathered"):
+      // an aged, amber-yellowed celluloid protractor disc, scratched and grimy, faded black ink.
+      var DISC_FILL = "rgba(232, 200, 120, 0.42)";
+      var RIM_STROKE = "rgba(130, 92, 32, 0.9)";
+      var INNER_RING_STROKE = "rgba(60, 45, 20, 0.35)";
+      var ENGRAVING = "rgba(28, 22, 12, 0.85)";
+      var WEAR_TILE_KM = 6; // one wear tile spans this much of the disc
 
       function screenPxPerChartPx() {
         var p0 = viewer.viewport.imageToViewerElementCoordinates(new OpenSeadragon.Point(0, 0));
@@ -257,6 +260,12 @@
             ctx.stroke();
             // The engraving turns with the disc: local -y is the rose's N.
             ctx.rotate((tool.angleDeg * Math.PI) / 180);
+            var wear = typeof window !== "undefined" ? window.PetrobrainWear : null;
+            if (wear) {
+              ctx.beginPath();
+              ctx.arc(0, 0, R - 1, 0, Math.PI * 2);
+              wear.fillPath(ctx, "plastic", 0, 0, 0, WEAR_TILE_KM * CHART_PX_PER_KM * scale, 0.9);
+            }
             var show = visibleTickKinds(R);
             ctx.strokeStyle = ENGRAVING;
             ROSE_TICKS.forEach(function (tick) {
@@ -286,7 +295,7 @@
               for (var d = 0; d < 360; d += 10) {
                 var cardinal = d % 90 === 0;
                 var size = cardinal ? labelPx * 1.4 : labelPx;
-                ctx.font = (cardinal ? "bold " : "") + size.toFixed(1) + "px sans-serif";
+                ctx.font = wear ? wear.font(size, cardinal) : (cardinal ? "bold " : "") + size.toFixed(1) + "px sans-serif";
                 var r = cardinal ? labelRadius - (size - labelPx) * 0.5 : labelRadius;
                 ctx.save();
                 ctx.rotate((d * Math.PI) / 180);

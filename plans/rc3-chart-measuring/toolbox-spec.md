@@ -162,3 +162,72 @@ slide-in/out is planned.
 - **T20 — A 12 px lighter-brown frame around the box, inside its dark outline.** Pressing on the
   frame drags the box (it is the box's own border, so T1's drag takes it). The contents are
   inset by the frame.
+
+## Height fits the contents — user, 2026-12-10
+
+> *"next, toolbox UI finesse - I like it's on screen width now. Make height suitable to fit the
+> tools but not have extra"*
+
+- **T21 — The box is as tall as its contents, no empty space**, capped at the map's height (it
+  scrolls beyond that). Width unchanged (T2/T19: a share of the map height). The bin picture now
+  scales with the box like the other pictures. Supersedes T2's fixed 60% height.
+
+## Wood — user, 2026-12-10
+
+> *"it's made of wood. Texture it to look like wooden tool box, a pencil case. 70's soviet"*
+
+- **T22 — The box looks like a varnished wooden pencil case:** an orange-amber lacquered frame
+  with vertical grain around a darker stained well, sunk in by an inner shadow, with a faint
+  varnish sheen across it. Grain is drawn by an inline SVG noise filter in the CSS (no image
+  files). First cut; decals or a lid line could follow.
+
+- **T23** (user, 2026-12-10: *"a bit stronger wood pattern, weathered"*): stronger, higher-contrast
+  grain; dark stain blotches and pale scratches over both frame and well; a faint worn-light
+  inner edge on the frame.
+
+## Worn Soviet drafting tools — user, 2026-12-10
+
+> *"make the tools themselvel look 70's soviet and used/weathered. both in toolbox and on map"*
+
+- **T24 — The ruler, harppi and rose look like a used 70s Soviet drafting kit, on the map and in
+  the toolbox** (same drawing code):
+  - ruler: aged amber-yellowed celluloid, still see-through, faded black ink, a half-worn
+    "ГОСТ 17435-72 СССР" mark along its lower edge (shown when there is room);
+  - rose: the same amber celluloid disc (a little less see-through than the pink one), faded ink;
+  - harppi: dull, slightly warm nickel-plated steel arms and bow;
+  - all three: scratches, scuffs, specks and faint stains fixed to the tool (they move and turn
+    with it and keep their size on it as the chart zooms, down to a floor), and numbers in a
+    narrow slanted drafting lettering.
+  Ticks and numbers stay drawn on top of the wear, so readings are unchanged. Pens, eraser, hand
+  and bin are not changed yet.
+
+- **T25** (user, 2026-12-10: *"pens, eraser, trashcan - them too, same stylishing"*): the same
+  worn 70s Soviet styling for
+  - pens (pointer pen, toolbox pens, the harppi's pen): hexagonal pencils, yellowed and dulled
+    lacquer in the drawing colour with a facet highlight, chips and scratches, a hand-sharpened
+    wooden cone, a darker cut end (the drawn line's colour is unchanged);
+  - eraser (pointer and toolbox): greyed, grimy rubber darkest at the rubbing end, in a faded,
+    scuffed blue paper sleeve;
+  - bin: a dented, chipped, faded-green painted-tin bin holding the amber ruler and rose and a
+    nickel harppi leg.
+  The hand is unchanged (not named).
+
+- **T26** (user, 2026-12-10: *"pen can be clicked to active as is now. add: dragging pen from tool
+  box activates it"*): pressing a toolbox pen selects it at once, so dragging it out of the box
+  brings that pen onto the map (the pointer pen follows); a click still works as before.
+
+- **T27** (user, 2026-12-10: *"eraser too"*): the same for the toolbox eraser -- pressing it selects it, so it can be dragged out onto the map.
+
+- **T28** (user, 2026-12-10: *"tool box default initial location bottom right corner, fully visible"*): the box starts in the bottom-right corner of the map, 8 px from both edges, wholly on screen. Supersedes T3's vertical centring.
+
+## Main use range — user, 2026-12-10 (deferred)
+
+> *"helicopter flight (the main use case) is usually in 100-300 km range -> that is about the map
+> area on screen I look at"*
+
+Measured against that (1600 px wide map): ruler numbers (0.45 km) drop below the 6 px draw floor
+past a ~120 km view, rose numbers (0.6 km) past ~160 km, harppi bow numbers (0.9 km) past
+~240 km; the 10 km rose is 50-160 px across. Options put to the user: resize the defaults for the
+range (ruler 100 km x 6 km, numbers every 5 km at 1.5 km; rose 40 km radius, numbers 2 km; harppi
+100 km, numbers 2 km), a readable-size floor for numbers, or both. **User: "later".** Open; the
+film scratches (L16) already target this range.

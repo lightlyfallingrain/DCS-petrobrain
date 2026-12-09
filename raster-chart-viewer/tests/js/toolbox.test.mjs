@@ -15,11 +15,11 @@ test("toolboxSize: 60% of the area's height, width 0.7 x a third of that (T2, T1
   assert.equal(Toolbox.toolboxSize(NaN), null);
 });
 
-test("initialToolboxPosition: at the right edge, vertically centred", () => {
+test("initialToolboxPosition: bottom-right corner, fully visible (T28)", () => {
   const size = Toolbox.toolboxSize(1000);
   const pos = Toolbox.initialToolboxPosition(size, 1600, 1000);
   assert.ok(Math.abs(pos.left - (1600 - 140 - Toolbox.EDGE_MARGIN_PX)) < 1e-9);
-  assert.equal(pos.top, 200);
+  assert.equal(pos.top, 1000 - 600 - Toolbox.EDGE_MARGIN_PX);
 });
 
 test("clampToolboxPosition: wholly inside vertically, at least 30% of the width visible horizontally", () => {

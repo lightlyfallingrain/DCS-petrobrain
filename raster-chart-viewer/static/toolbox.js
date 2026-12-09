@@ -80,13 +80,15 @@
     };
   }
 
-  // T3: the first position -- at the right edge, vertically centred.
+  // T3/T28: the first position -- the bottom-right corner, wholly on screen.
   function initialToolboxPosition(size, areaWidth, areaHeight) {
     if (!size) {
       return null;
     }
     return clampToolboxPosition(
-      { left: areaWidth - size.width - EDGE_MARGIN_PX, top: (areaHeight - size.height) / 2 },
+      // T28 (user, 2026-12-10: "tool box default initial location bottom right corner, fully
+      // visible"): in the bottom-right corner, a small gap from both edges.
+      { left: areaWidth - size.width - EDGE_MARGIN_PX, top: areaHeight - size.height - EDGE_MARGIN_PX },
       size,
       areaWidth,
       areaHeight
@@ -97,36 +99,47 @@
   // trash bin"): a bin with a ruler, the rose's rim and a harppi leg sticking out of it, drawn
   // into `canvas` at its CSS width, TRASH_HEIGHT_PX tall. Browser only.
   var TRASH_HEIGHT_PX = 52;
+  var TRASH_DESIGN_WIDTH_PX = 100;
   function drawTrashBin(canvas) {
     var w = canvas && canvas.clientWidth;
     if (!(w > 0)) {
       return;
     }
-    var h = TRASH_HEIGHT_PX;
+    // T21: drawn for a 100 px wide box and scaled with the box, like the other pictures.
+    var k = w / TRASH_DESIGN_WIDTH_PX;
+    var h = TRASH_HEIGHT_PX * k;
     var dpr = window.devicePixelRatio || 1;
     canvas.style.height = h + "px";
     canvas.width = Math.max(1, Math.round(w * dpr));
     canvas.height = Math.max(1, Math.round(h * dpr));
     var c = canvas.getContext("2d");
-    c.setTransform(dpr, 0, 0, dpr, 0, 0);
-    c.clearRect(0, 0, w, h);
+    c.setTransform(dpr * k, 0, 0, dpr * k, 0, 0);
+    c.clearRect(0, 0, TRASH_DESIGN_WIDTH_PX, TRASH_HEIGHT_PX);
+    w = TRASH_DESIGN_WIDTH_PX;
+    h = TRASH_HEIGHT_PX;
     var cx = w / 2;
     var top = 20;
     var binW = 40;
     c.lineWidth = 1;
     c.strokeStyle = "rgba(30, 30, 30, 0.85)";
+    // T25 (user, 2026-12-10: "pens, eraser, trashcan - them too, same stylishing"): a dented,
+    // chipped Soviet painted-tin bin in faded green, holding the worn drafting tools (amber
+    // celluloid ruler and rose, nickel harppi leg).
+    var wear = typeof window !== "undefined" ? window.PetrobrainWear : null;
     // Behind the bin's front: the tools.
     c.beginPath(); // the rose's rim
     c.arc(cx + 8, top + 4, 13, Math.PI, 2 * Math.PI);
-    c.fillStyle = "rgba(200, 130, 125, 0.95)";
+    c.fillStyle = "rgba(226, 192, 110, 0.95)";
     c.fill();
     c.stroke();
     c.save(); // the ruler, tilted
     c.translate(cx - 6, top - 2);
     c.rotate(-0.5);
-    c.fillStyle = "rgba(225, 200, 160, 0.97)";
-    c.fillRect(-4, -16, 8, 26);
-    c.strokeRect(-4, -16, 8, 26);
+    c.beginPath();
+    c.rect(-4, -16, 8, 26);
+    c.fillStyle = "rgba(236, 206, 128, 0.97)";
+    c.fill();
+    c.stroke();
     for (var k = -13; k < 8; k += 4) {
       c.beginPath();
       c.moveTo(-4, k);
@@ -137,24 +150,38 @@
     c.save(); // a harppi leg
     c.translate(cx + 14, top);
     c.rotate(0.45);
-    c.fillStyle = "rgba(205, 205, 210, 0.97)";
+    c.fillStyle = "rgba(190, 186, 174, 0.97)";
     c.fillRect(-2, -18, 4, 18);
     c.strokeRect(-2, -18, 4, 18);
     c.restore();
-    // The bin: a tapered body with ribs, and a lid.
-    c.fillStyle = "rgba(95, 100, 108, 0.98)";
+    // The bin: a tapered, slightly dented body with ribs, and a lid.
     c.beginPath();
     c.moveTo(cx - binW / 2, top);
     c.lineTo(cx + binW / 2, top);
     c.lineTo(cx + binW / 2 - 5, h - 2);
-    c.lineTo(cx - binW / 2 + 5, h - 2);
+    c.quadraticCurveTo(cx + 2, h - 3.5, cx - binW / 2 + 5, h - 2);
+    c.lineTo(cx - binW / 2 + 1.5, top + 14);
+    c.lineTo(cx - binW / 2 + 0.5, top + 18); // a dent
     c.closePath();
+    var paint = c.createLinearGradient(cx - binW / 2, 0, cx + binW / 2, 0);
+    paint.addColorStop(0, "rgba(78, 96, 72, 0.98)");
+    paint.addColorStop(0.45, "rgba(112, 132, 100, 0.98)");
+    paint.addColorStop(1, "rgba(66, 82, 60, 0.98)");
+    c.fillStyle = paint;
     c.fill();
+    if (wear) {
+      wear.fillPath(c, "metal", cx - binW / 2, top, 0, 60, 1);
+    }
     c.stroke();
-    c.fillStyle = "rgba(120, 126, 134, 0.98)";
-    c.fillRect(cx - binW / 2 - 3, top - 3, binW + 6, 4);
-    c.strokeRect(cx - binW / 2 - 3, top - 3, binW + 6, 4);
-    c.strokeStyle = "rgba(60, 62, 68, 0.9)";
+    c.beginPath();
+    c.rect(cx - binW / 2 - 3, top - 3, binW + 6, 4);
+    c.fillStyle = "rgba(96, 116, 86, 0.98)";
+    c.fill();
+    if (wear) {
+      wear.fillPath(c, "metal", cx - binW / 2, top - 3, 0, 60, 1);
+    }
+    c.stroke();
+    c.strokeStyle = "rgba(40, 50, 36, 0.9)";
     for (var r = -1; r <= 1; r++) {
       c.beginPath();
       c.moveTo(cx + r * 10, top + 5);
@@ -190,17 +217,24 @@
         if (!size) {
           return;
         }
-        pos = pos
-          ? clampToolboxPosition(pos, size, rect.width, rect.height, minVisibleFraction)
-          : initialToolboxPosition(size, rect.width, rect.height);
+        // T21 (user, 2026-12-10: "I like it's on screen width now. Make height suitable to fit the
+        // tools but not have extra"): the width stays T2/T19's share of the map height; the
+        // height is the contents' own, capped at the map height (the box scrolls past that).
+        // The pictures are redrawn first (their heights follow the width), then the box is
+        // measured and placed.
         box.style.width = size.width + "px";
-        box.style.height = size.height + "px";
-        box.style.left = rect.left + pos.left + "px";
-        box.style.top = rect.top + pos.top + "px";
+        box.style.height = "auto";
+        box.style.maxHeight = rect.height + "px";
         if (typeof options.onLayout === "function" && size.width !== lastWidth) {
           lastWidth = size.width;
           options.onLayout();
         }
+        var actual = { width: size.width, height: Math.min(box.offsetHeight || size.height, rect.height) };
+        pos = pos
+          ? clampToolboxPosition(pos, actual, rect.width, rect.height, minVisibleFraction)
+          : initialToolboxPosition(actual, rect.width, rect.height);
+        box.style.left = rect.left + pos.left + "px";
+        box.style.top = rect.top + pos.top + "px";
       }
       var lastWidth = null;
 
@@ -236,6 +270,17 @@
       box.addEventListener("pointerup", endDrag);
       box.addEventListener("pointercancel", endDrag);
       window.addEventListener("resize", layout);
+      // T21: a picture redrawn later (config load, pen colour) changes the box's height; keep it
+      // on screen.
+      if (typeof ResizeObserver === "function") {
+        var lastHeight = null;
+        new ResizeObserver(function () {
+          if (box.offsetHeight !== lastHeight) {
+            lastHeight = box.offsetHeight;
+            layout();
+          }
+        }).observe(box);
+      }
 
       layout();
       return {
