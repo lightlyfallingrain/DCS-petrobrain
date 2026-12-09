@@ -166,3 +166,7 @@ documentation U29, Cmd-Z / Ctrl-Z undo U32). Touch gestures for H15/H16/U31 rema
   with the yellow hinge circle as its bolt, and a black grip above the hinge pointing away from
   the needle-pen line. Hit zones and gestures unchanged (the grip sits inside the existing
   pivot/"top" swing zone). The bow scale stays.
+- **H18 — Arc on top, and a reading index on the pen arm** (user, 2026-12-09: *"arc on top of the
+  arms and a center mark on the pen arm for the arc so that value can be read precicely"*). The
+  bow scale is drawn after the arms; a short red mark on the pen arm's centre line crosses the bow
+  where that arm's axis meets it -- by construction exactly at the tick for the current spread.

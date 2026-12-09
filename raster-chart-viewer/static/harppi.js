@@ -953,6 +953,12 @@
             var hingeS = project(hinge);
 
             ctx.save();
+            // H17: the compass body first; the bow scale is drawn on top of the arms (user,
+            // 2026-12-09: "arc on top of the arms").
+            // Marker colour: the selected toolbar colour (H4); a neutral grey while no colour is
+            // selected (hand mode) -- there is nothing to "load" the pen with yet.
+            var markerColor = (options.selectedColor && options.selectedColor()) || "rgba(130, 130, 130, 0.9)";
+            drawCompassBody(ctx, needleS, markerS, hingeS, armPx * scale, markerColor);
             ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
 
             // The bow: a fixed arc (the physical scale is always printed in full -- the arms'
@@ -1019,13 +1025,29 @@
                   }
                 });
               });
+
+              // H18: the reading index -- a mark on the pen arm's centre line where it crosses
+              // the bow (user, 2026-12-09: "a center mark on the pen arm for the arc so that value
+              // can be read precicely"). By construction the pen arm's axis points at the tick
+              // matching the current spread, so the mark sits exactly on the reading.
+              var penDx = markerS.x - hingeS.x;
+              var penDy = markerS.y - hingeS.y;
+              var penLen = Math.sqrt(penDx * penDx + penDy * penDy);
+              if (penLen > 1e-9) {
+                var ux = penDx / penLen;
+                var uy = penDy / penLen;
+                var r0 = bowRadiusPx - majorTickLenPx * 1.3;
+                var r1 = bowRadiusPx + Math.max(majorTickLenPx * 0.3, 2);
+                ctx.lineWidth = Math.max(1.5, Math.min(3, bowRadiusPx / 60));
+                ctx.strokeStyle = "rgba(200, 20, 20, 0.95)";
+                ctx.beginPath();
+                ctx.moveTo(hingeS.x + r0 * ux, hingeS.y + r0 * uy);
+                ctx.lineTo(hingeS.x + r1 * ux, hingeS.y + r1 * uy);
+                ctx.stroke();
+              }
             }
 
             var hingeDrawRadiusPx = armPx * HINGE_DRAW_RADIUS_ARM_FRACTION * scale;
-            // Marker colour: the selected toolbar colour (H4); a neutral grey while no colour is
-            // selected (hand mode) -- there is nothing to "load" the pen with yet.
-            var markerColor = (options.selectedColor && options.selectedColor()) || "rgba(130, 130, 130, 0.9)";
-            drawCompassBody(ctx, needleS, markerS, hingeS, armPx * scale, markerColor);
             drawHandle(ctx, hingeS.x, hingeS.y, hingeDrawRadiusPx);
             ctx.restore();
           }
