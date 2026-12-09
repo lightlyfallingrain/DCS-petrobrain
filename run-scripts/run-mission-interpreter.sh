@@ -17,5 +17,6 @@ source ./petrobrain.env
 pushd ../mission-interpreter/
 PYTHONPATH=src .venv/bin/python -m service \
     --host 0.0.0.0 \
+    --no-questions \
     $@
 popd
