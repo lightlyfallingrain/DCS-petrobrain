@@ -88,3 +88,21 @@ Weapon name, 2026-12-09 (user): *"weapon name `9S846 Strelets - 2 x 9M39 Igla` -
 The long name has no trailing role tag (`- AAM`), so the missile-pod shape did not match. Same shape,
 same fix: the Apache's M299 Hellfire racks (`M299 - 4 x AGM-114K Hellfire`) and the Gazelle's ATAM
 Mistral (`ATAM - 2 x Mistral`).
+
+Navaids and comms, 2026-12-09 (user, Mi-24P Outpost campaign mission, Khmeimim):
+
+> *"format navaids into table | name (wrapped) | frequency | MGRS |"*
+>
+> *"comms extraction bugged in key 861952c3cc41, see image"* — the Comms table showed each whole line
+> in NAME with "—" in the other three columns, e.g. `VHF ATC Khmeimim Air Base - call sign Baikal -
+> 118.500 MHz (R-863 channel not named here): air traffic control for the airbase. [R-863 ch10]`.
+
+Cause (main loop): this model wording puts the purpose after a colon in the frequency segment
+(`118.500 MHz (...): purpose`), so no segment is a bare frequency and the splitter falls back. The
+model's own "(R-863 channel not named here)" and the leading band word "VHF" are noise once the code
+shows the radio/channel.
+
+Navaid positions (main loop): the six NDBs in this text are not in the `.miz` — the mission's
+triggers are empty; it loads them from the campaign (`ext_loader`, "Mi-24P Outpost"). User: *"those
+may be mission designer added beacons"*. Theatre beacons are in world-model (`beacons.lua`): the
+414 kHz "NDB Al Hanadi" matches Latakia's HOMER on 414 kHz.
