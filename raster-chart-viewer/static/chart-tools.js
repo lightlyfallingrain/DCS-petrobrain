@@ -521,7 +521,26 @@
         if (!chartPoint) {
           return;
         }
-        if (g.mode === "move") {
+        // Ruler U31: a body drag with Shift held rotates instead of moving, for a kind that
+        // defines `shiftDragStart(point)` (returns its own rotation state, or null) and
+        // `shiftDrag(state, point)` (returns `{center, angleDeg}` or null). Shift is read on every
+        // move, so it can be pressed or released mid-drag; leaving rotation re-grabs the tool
+        // where it now is, so the move resumes without a jump.
+        var canShiftDrag = typeof g.tool.shiftDragStart === "function" && typeof g.tool.shiftDrag === "function";
+        if (g.mode === "move" && e.shiftKey && canShiftDrag) {
+          if (!g.shiftState) {
+            g.shiftState = g.tool.shiftDragStart(chartPoint);
+          }
+          var turned = g.shiftState ? g.tool.shiftDrag(g.shiftState, chartPoint) : null;
+          if (turned) {
+            g.tool.center = turned.center;
+            g.tool.angleDeg = turned.angleDeg;
+          }
+        } else if (g.mode === "move") {
+          if (g.shiftState) {
+            g.shiftState = null;
+            g.grabOffset = { dx: g.tool.center.x - chartPoint.x, dy: g.tool.center.y - chartPoint.y };
+          }
           g.tool.center = { x: chartPoint.x + g.grabOffset.dx, y: chartPoint.y + g.grabOffset.dy };
         } else {
           // Drag one of the tool's own named zones other than its body (U19's two end handles;

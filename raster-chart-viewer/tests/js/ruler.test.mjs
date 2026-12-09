@@ -352,3 +352,40 @@ test("rotateAboutHandle with width returns null on the pivot corner or for non-f
   assert.equal(Ruler.rotateAboutHandle(1, { x: 100, y: 50 }, 200, 0, { x: 0, y: 40 }, 20), null);
   assert.equal(Ruler.rotateAboutHandle(1, { x: 100, y: 50 }, 200, 0, { x: NaN, y: 40 }, 20), null);
 });
+
+// -- U31: Shift + drag on the body rotates about the far end's scale corner -----------------------
+
+test("shiftRotateStart picks the corner of the end farther from the pointer", () => {
+  const c = { x: 100, y: 50 }; // L 200, W 20 -> zero corner (0, 40), end corner (200, 40)
+  const nearZero = Ruler.shiftRotateStart(c, 200, 20, 0, { x: 30, y: 50 });
+  assert.equal(nearZero.pivotEnd, 1);
+  assert.ok(near(nearZero.pivot.x, 200) && near(nearZero.pivot.y, 40));
+  const nearEnd = Ruler.shiftRotateStart(c, 200, 20, 0, { x: 170, y: 50 });
+  assert.equal(nearEnd.pivotEnd, 0);
+  assert.ok(near(nearEnd.pivot.x, 0) && near(nearEnd.pivot.y, 40));
+});
+
+test("shiftRotate: no jump at the grab point, pivot corner fixed while turning", () => {
+  for (const angleDeg of [0, 63, -150]) {
+    const c = { x: 400, y: 300 };
+    const L = 200;
+    const W = 20;
+    const grab = { x: c.x + 40 * Math.cos((angleDeg * Math.PI) / 180), y: c.y + 40 * Math.sin((angleDeg * Math.PI) / 180) };
+    const st = Ruler.shiftRotateStart(c, L, W, angleDeg, grab);
+    const same = Ruler.shiftRotate(st, grab);
+    assert.ok(near(same.center.x, c.x) && near(same.center.y, c.y));
+    assert.ok(near(((same.angleDeg - angleDeg + 540) % 360) - 180, 0));
+    const turned = Ruler.shiftRotate(st, { x: grab.x + 50, y: grab.y - 80 });
+    const edge = Ruler.engravedEdgeLine(turned.center, L, W, turned.angleDeg);
+    const pivotAfter = st.pivotEnd === 1 ? edge.end : edge.zero;
+    assert.ok(near(pivotAfter.x, st.pivot.x) && near(pivotAfter.y, st.pivot.y));
+  }
+});
+
+test("shiftRotate returns null on the pivot or for non-finite input (sane values)", () => {
+  const st = Ruler.shiftRotateStart({ x: 100, y: 50 }, 200, 20, 0, { x: 30, y: 50 });
+  assert.equal(Ruler.shiftRotate(st, { x: 200, y: 40 }), null);
+  assert.equal(Ruler.shiftRotate(st, { x: NaN, y: 40 }), null);
+  assert.equal(Ruler.shiftRotate(null, { x: 1, y: 1 }), null);
+  assert.equal(Ruler.shiftRotateStart({ x: 100, y: 50 }, NaN, 20, 0, { x: 30, y: 50 }), null);
+});

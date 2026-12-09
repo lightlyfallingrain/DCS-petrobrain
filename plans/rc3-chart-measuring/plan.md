@@ -90,6 +90,18 @@ clamping, persistence, the "one of each" rule — is re-derived below.
   Dragging one end's yellow circle rotates the ruler about the *other* end's corner on the ticked
   edge (the 0 or the max-number point), not about that end's centreline. The circles themselves
   stay where they were; the dragged circle stays under the pointer.
+- **U31 — Shift + drag on the ruler body rotates it** (user, 2026-12-09):
+  > *"when dragging \*on the\* ruler -> normal move ruler; when dragging on the ruler with shift
+  > held -> fix \*the end furthest from mouse\* to the map position (the corner as just
+  > implemented) and rotate the ruler. rotation follows mouse while shift is held; shift can be
+  > pressed while already dragging (=moving) ruler -> rotate mode; shift can be released while
+  > dragging -> move ruler mode. touch screen: TBD"*
+
+  The pivot is the U30 scale-side corner of the end farther from the pointer, chosen when Shift
+  engages and kept for that rotation (so it cannot flip as the pointer crosses the middle). The
+  ruler keeps its angle relative to the grab point, so engaging Shift causes no jump; releasing it
+  continues the move from where the ruler now is. The yellow end circles keep U30's behaviour.
+  Touch: TBD (user).
 - **U22 — Multiple instances, added and removed by hand.** Each press of the "Ruler" toolbar
   button adds a *new* instance, horizontal, centred on the current view — it is no longer a
   single out/away toggle. Dragging an instance onto its toolbar button removes that instance. A

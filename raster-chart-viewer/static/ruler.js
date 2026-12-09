@@ -384,6 +384,51 @@
     return { center: newCenter, angleDeg: normalizeAngleDeg((rad * 180) / Math.PI) };
   }
 
+  // U31: Shift + drag on the body. `shiftRotateStart` fixes the scale-side corner (U30) of the end
+  // farther from `pointerPoint` and records the ruler's angle relative to the pivot-to-pointer
+  // direction, so the rotation starts without a jump. Returns null for degenerate input or a
+  // pointer on the pivot.
+  function shiftRotateStart(center, lengthPx, widthPx, angleDeg, pointerPoint) {
+    var edge = engravedEdgeLine(center, lengthPx, widthPx, angleDeg);
+    var local = toLocalFrame(pointerPoint, center, angleDeg);
+    if (!edge || !local || !(lengthPx > 0) || !(widthPx > 0)) {
+      return null;
+    }
+    // Pointer nearer the 0 end (local x < 0) -> the far end's corner is the pivot.
+    var pivotEnd = local.x < 0 ? 1 : 0;
+    var pivot = pivotEnd === 1 ? edge.end : edge.zero;
+    var dx = pointerPoint.x - pivot.x;
+    var dy = pointerPoint.y - pivot.y;
+    if (Math.sqrt(dx * dx + dy * dy) < 1e-6) {
+      return null;
+    }
+    var offsetRad = (angleDeg * Math.PI) / 180 - Math.atan2(dy, dx);
+    return { pivot: pivot, pivotEnd: pivotEnd, offsetRad: offsetRad, lengthPx: lengthPx, widthPx: widthPx };
+  }
+
+  // U31: the ruler's `{center, angleDeg}` for `pointerPoint`, rotating about `state.pivot`.
+  // Returns null for a pointer on the pivot or non-finite input (sane values: keep the last pose).
+  function shiftRotate(state, pointerPoint) {
+    if (!state || !pointerPoint || !isFiniteNumber(pointerPoint.x) || !isFiniteNumber(pointerPoint.y)) {
+      return null;
+    }
+    var dx = pointerPoint.x - state.pivot.x;
+    var dy = pointerPoint.y - state.pivot.y;
+    if (Math.sqrt(dx * dx + dy * dy) < 1e-6) {
+      return null;
+    }
+    var rad = Math.atan2(dy, dx) + state.offsetRad;
+    // Pivot corner to centre, in the ruler's own frame.
+    var cu = (state.pivotEnd === 1 ? -1 : 1) * (state.lengthPx / 2);
+    var cv = state.widthPx / 2;
+    var cos = Math.cos(rad);
+    var sin = Math.sin(rad);
+    return {
+      center: { x: state.pivot.x + cu * cos - cv * sin, y: state.pivot.y + cu * sin + cv * cos },
+      angleDeg: normalizeAngleDeg((rad * 180) / Math.PI)
+    };
+  }
+
   var core = {
     CHART_M_PER_PX: CHART_M_PER_PX,
     CHART_PX_PER_KM: CHART_PX_PER_KM,
@@ -399,7 +444,9 @@
     engravedEdgeLine: engravedEdgeLine,
     snapDistancesForWidth: snapDistancesForWidth,
     hitTestRuler: hitTestRuler,
-    rotateAboutHandle: rotateAboutHandle
+    rotateAboutHandle: rotateAboutHandle,
+    shiftRotateStart: shiftRotateStart,
+    shiftRotate: shiftRotate
   };
 
   // DOM/chart-tools wiring. Guarded so this file loads cleanly under `node --test` (no
@@ -472,6 +519,15 @@
           handleDrag: function (zone, point) {
             var dims = rulerDimensionsPx(spec);
             return core.rotateAboutHandle(zone.end, tool.center, tool.lengthPx, tool.angleDeg, point, dims.widthPx);
+          },
+          // U31: Shift + drag on the body rotates about the far end's scale corner (chart-tools.js
+          // calls these while Shift is held during a body drag).
+          shiftDragStart: function (point) {
+            var dims = rulerDimensionsPx(spec);
+            return core.shiftRotateStart(tool.center, tool.lengthPx, dims.widthPx, tool.angleDeg, point);
+          },
+          shiftDrag: function (state, point) {
+            return core.shiftRotate(state, point);
           },
           // RC-3 next stage (snap-spec.md S1/S2): the ticked edge a marker stroke may snap to, and
           // how close/far that counts, for chart-tools.js's own cross-instance "nearest edge wins"
