@@ -531,3 +531,104 @@ test("the shipped tools-config.json's eraser is valid", async () => {
   const config = parseCommentedJson(fs.readFileSync(new URL("../../static/tools-config.json", import.meta.url), "utf8"));
   assert.equal(Drawing.eraserWidthFromConfig(config).error, null);
 });
+
+test("deleteLayer removes a layer and its lines; the one before becomes active (L3)", () => {
+  const store = Drawing.createStore();
+  const a = Drawing.addLayer(store, "A");
+  Drawing.beginStroke(store, "red", { x: 1, y: 1 });
+  const b = Drawing.addLayer(store, "B");
+  assert.equal(Drawing.deleteLayer(store, a.id), true);
+  assert.deepEqual(Drawing.listLayers(store).map((l) => l.name), ["Layer 1", "B"]);
+  assert.equal(store.activeLayerId, b.id); // deleting an inactive layer keeps the active one
+  assert.equal(Drawing.deleteLayer(store, b.id), true);
+  assert.equal(store.activeLayerId, "L1");
+  assert.equal(Drawing.deleteLayer(store, "nope"), false);
+});
+
+test("deleteLayer on the only layer leaves a fresh empty Layer 1 (L3)", () => {
+  const store = Drawing.createStore();
+  Drawing.beginStroke(store, "red", { x: 1, y: 1 });
+  assert.equal(Drawing.deleteLayer(store, "L1"), true);
+  assert.equal(store.layers.length, 1);
+  assert.equal(store.layers[0].name, "Layer 1");
+  assert.equal(store.layers[0].strokes.length, 0);
+  assert.equal(store.activeLayerId, store.layers[0].id);
+});
+
+test("activateTopVisible: the last switched-on layer is drawn on; none when all are off (L4)", () => {
+  const store = Drawing.createStore();
+  const b = Drawing.addLayer(store, "B");
+  const c = Drawing.addLayer(store, "C");
+  assert.equal(Drawing.activateTopVisible(store), c.id);
+  Drawing.setLayerVisible(store, c.id, false);
+  assert.equal(Drawing.activateTopVisible(store), b.id);
+  Drawing.setLayerVisible(store, b.id, false);
+  Drawing.setLayerVisible(store, "L1", false);
+  assert.equal(Drawing.activateTopVisible(store), null);
+  assert.equal(Drawing.beginStroke(store, "red", { x: 1, y: 1 }), null);
+});
+
+test("moveLayer reorders the paint order; the top-most visible layer is then drawn on (L6)", () => {
+  const store = Drawing.createStore();
+  Drawing.addLayer(store, "B");
+  Drawing.addLayer(store, "C");
+  assert.equal(Drawing.moveLayer(store, "L1", 2), true);
+  assert.deepEqual(store.layers.map((l) => l.name), ["B", "C", "Layer 1"]);
+  assert.equal(Drawing.activateTopVisible(store), "L1");
+  assert.equal(Drawing.moveLayer(store, "L1", 99), false); // clamped to where it already is
+  assert.equal(Drawing.moveLayer(store, "L1", -5), true);
+  assert.deepEqual(store.layers.map((l) => l.name), ["Layer 1", "B", "C"]);
+  assert.equal(Drawing.moveLayer(store, "nope", 0), false);
+  assert.equal(Drawing.moveLayer(store, "L1", NaN), false);
+});
+
+test("rollSecondsFromConfig: default 1.2, 0 allowed, bad values fall back (L9)", () => {
+  assert.deepEqual(Drawing.rollSecondsFromConfig({}), { seconds: 1.2, error: null });
+  assert.deepEqual(Drawing.rollSecondsFromConfig({ layers: { roll_seconds: 0 } }), { seconds: 0, error: null });
+  for (const layers of [{ roll_seconds: -1 }, { roll_seconds: 5 }, { roll_seconds: "1" }, null, []]) {
+    const r = Drawing.rollSecondsFromConfig({ layers });
+    assert.equal(r.seconds, 1.2, JSON.stringify(layers));
+    assert.ok(r.error);
+  }
+});
+
+test("rollCoverage: on goes 0 -> 1, off 1 -> 0, eased, clamped, sane on bad input (L9)", () => {
+  assert.equal(Drawing.rollCoverage("on", 0, 0.4), 0);
+  assert.equal(Drawing.rollCoverage("on", 0.2, 0.4), 0.5);
+  assert.equal(Drawing.rollCoverage("on", 9, 0.4), 1);
+  assert.equal(Drawing.rollCoverage("off", 0, 0.4), 1);
+  assert.equal(Drawing.rollCoverage("off", 0.4, 0.4), 0);
+  assert.ok(Drawing.rollCoverage("on", 0.1, 0.4) < 0.25); // eased in
+  assert.equal(Drawing.rollCoverage("on", NaN, 0.4), 1);
+  assert.equal(Drawing.rollCoverage("off", 0.1, 0), 0);
+});
+
+test("the shipped tools-config.json's layers section is valid (L9)", async () => {
+  const fs = await import("node:fs");
+  const { parseCommentedJson } = (await import("../../static/config-comments.js")).default;
+  const config = parseCommentedJson(fs.readFileSync(new URL("../../static/tools-config.json", import.meta.url), "utf8"));
+  assert.deepEqual(Drawing.rollSecondsFromConfig(config), { seconds: 1.2, error: null });
+});
+
+test("filmOpacityFromConfig: default 0.06, 0 allowed, bad values fall back (L10)", () => {
+  assert.deepEqual(Drawing.filmOpacityFromConfig({}), { opacity: 0.06, error: null });
+  assert.deepEqual(Drawing.filmOpacityFromConfig({ layers: { film_opacity: 0 } }), { opacity: 0, error: null });
+  for (const film_opacity of [-0.1, 0.9, "0.1", NaN]) {
+    const r = Drawing.filmOpacityFromConfig({ layers: { film_opacity } });
+    assert.equal(r.opacity, 0.06);
+    assert.ok(r.error);
+  }
+});
+
+test("renameLayer trims, caps the length, refuses empty names and unknown ids (L11)", () => {
+  const store = Drawing.createStore();
+  assert.equal(Drawing.renameLayer(store, "L1", "  Threat   rings "), true);
+  assert.equal(store.layers[0].name, "Threat rings");
+  assert.equal(Drawing.renameLayer(store, "L1", "Threat rings"), false);
+  assert.equal(Drawing.renameLayer(store, "L1", "   "), false);
+  assert.equal(store.layers[0].name, "Threat rings");
+  assert.equal(Drawing.renameLayer(store, "L1", "x".repeat(99)), true);
+  assert.equal(store.layers[0].name.length, Drawing.LAYER_NAME_MAX);
+  assert.equal(Drawing.renameLayer(store, "nope", "A"), false);
+  assert.equal(Drawing.renameLayer(store, "L1", null), false);
+});

@@ -1216,3 +1216,19 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
 - **U37**: `DEFAULT_RULER_SPEC` 30 km / 3 km; shipped config the same; `drawPreview` draws with a fixed `PREVIEW_RULER_SPEC` (the old 10 km look) by swapping the controller `spec` around the draw. Tests updated.
 - **T19**: `WIDTH_PER_HEIGHT` 0.7 / 3; tests updated. Headless screenshot: everything fits at 1000 px tall.
 - **T20**: `#toolbox` border 12px #a5764b, dark outline moved to a box-shadow ring. CSS only.
+- **L1/L2** (`layer-bar-spec.md`): `#layers-toolbar` moved out of the toolbox to a fixed left bar;
+  `#chart-area` left 30px; `.layer-row` restyled as a vertical tab (`writing-mode: vertical-rl`);
+  "+ Layer" became "+". `renderLayers` unchanged apart from the label class/title. Headless
+  screenshot checked.
+- **L3**: core `deleteLayer(store, id)` (+2 tests); controller `deleteLayer` (refused mid-stroke); an inline-SVG bin button on each tab, red on hover.
+- **L4**: core `activateTopVisible(store)` (last visible layer in array order; +1 test), called by the controller on load, add, delete and show/hide (show/hide refused mid-stroke). The page lists tabs last-first, a tab click toggles visibility, `.layer-row.off` is grey; checkbox removed. Headless check of state and look.
+- **L5**: the Clear button is no longer built (`clearStrokes` stays in the core); the then-empty `#draw-toolbar` is hidden by `:empty`. Subproject CLAUDE.md layer line updated for L1-L5.
+- **L6**: core `moveLayer(store, id, toIndex)` (+1 test); controller `moveLayer` re-derives the active layer, saves and redraws; the page drags a tab with pointer capture, marks the drop slot, maps it to an array index ((n-1) - slot) and swallows the click that ends a drag. Headless drag check: top tab to bottom gives the expected order and draw layer.
+- **L7**: `#add-layer-btn` moved before `#layer-rows`. HTML order only.
+- **L8**: `.layer-row.active` CSS: border instead of background. Headless screenshot checked.
+- **L9**: pure `rollSecondsFromConfig` and `rollCoverage` (+3 tests); the controller keeps `rolls` per layer (a deleted layer keeps rolling off from its own object), clips each rolling layer to its coverage in `redraw`, draws the tube/tint edges after the layers, and drives frames with requestAnimationFrame only while a roll runs. Headless mid-roll screenshot (clock frozen) checked.
+- **L10**: pure `filmOpacityFromConfig` (+1 test); `redraw` fills the (clipped) view with the film colour before each visible layer's lines; `setConfig` reads it and redraws. Headless screenshot checked.
+- **L11**: core `renameLayer` (+1 test), controller `renameLayer`; page: click deferred by `LAYER_DBLCLICK_MS` (250), `dblclick` opens a fixed `#layer-rename` input (keydown not propagated, so pen keys do not fire). Headless check: click, click, dblclick, type, Enter leaves the layer renamed and still on.
+- **L12**: per-tab bin and its CSS removed; `#layer-trash` above `#add-layer-btn`; the L6 drag marks it `armed`/`hot` by pointer y against the bin, and a drop over it calls `deleteLayer` instead of `moveLayer`. Headless drag check: dropping the bottom tab on the bin deleted that layer only.
+- **L13**: CSS font stack on `.layer-name` and `#layer-rename`. Headless screenshot (Windows: Courier New).
+- **L14**: `#toolbar` and its select/buttons added to the L13 font rule.
