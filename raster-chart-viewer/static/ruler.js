@@ -66,6 +66,13 @@
   var TICK_HEIGHT_CHART_PX = RULER_WIDTH_CHART_PX / 5;
   var MAJOR_TICK_HEIGHT_CHART_PX = RULER_WIDTH_CHART_PX / 2.5;
 
+  // Numbers at the major ticks (user, 2026-12-09: "draw numbers at major ticks"), in km from the
+  // 0 end. The text is part of the ruler and scales with it: its height is a chart-px size, a
+  // fraction of the body width (first cut, tuned by eye). Below LABEL_MIN_SCREEN_PX on screen it
+  // is unreadable and is not drawn; the ticks still are.
+  var LABEL_HEIGHT_CHART_PX = RULER_WIDTH_CHART_PX / 3.5;
+  var LABEL_MIN_SCREEN_PX = 6;
+
   // End-handle radii (U19's yellow circles), in chart px: a handle is part of the ruler and
   // scales with the chart exactly as the body does (user, 2026-12-08: "The yellow 'drag here'
   // cirles stay fixed size on screen -> must scale with zoom, they are part of the ruler." --
@@ -129,6 +136,17 @@
       }
     }
     return ticks;
+  }
+
+  // The label for a tick `offsetChartPx` from the ruler's 0 end, in km: "0", "1", "2.5", "0.25".
+  // Rounded to the metre so float steps (15.625 chart px) print cleanly; trailing zeros dropped.
+  // A non-finite offset gives "" (sane values).
+  function tickLabelKm(offsetChartPx) {
+    if (!isFiniteNumber(offsetChartPx)) {
+      return "";
+    }
+    var km = Math.round((offsetChartPx / CHART_PX_PER_KM) * 1000) / 1000;
+    return String(km === 0 ? 0 : km);
   }
 
   // The ruler spec to use from a parsed tools-config.json object (U27: "just pick the first
@@ -297,6 +315,7 @@
     DEFAULT_RULER_SPEC: DEFAULT_RULER_SPEC,
     RULER_MAX_TICKS: RULER_MAX_TICKS,
     rulerSpecFromConfig: rulerSpecFromConfig,
+    tickLabelKm: tickLabelKm,
     RULER_WIDTH_CHART_PX: RULER_WIDTH_CHART_PX,
     HANDLE_HIT_RADIUS_CHART_PX: HANDLE_HIT_RADIUS_CHART_PX,
     HANDLE_DRAW_RADIUS_CHART_PX: HANDLE_DRAW_RADIUS_CHART_PX,
@@ -400,6 +419,9 @@
             ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
             ctx.lineWidth = 1;
             ctx.strokeRect(0.5, 0.5, screenLengthPx - 1, screenWidthPx - 1);
+            // Handles first, so the 0 and end numbers, which sit over them, stay readable.
+            drawHandle(ctx, 0, screenWidthPx / 2, handleDrawRadiusPx);
+            drawHandle(ctx, screenLengthPx, screenWidthPx / 2, handleDrawRadiusPx);
             var tickHeightPx = Math.max(TICK_HEIGHT_CHART_PX * scale, 3);
             var majorTickHeightPx = Math.max(MAJOR_TICK_HEIGHT_CHART_PX * scale, 6);
             core.buildTickList(tool.lengthPx, spec.minorTickKm * CHART_PX_PER_KM, spec.majorTickKm * CHART_PX_PER_KM).forEach(function (tick) {
@@ -409,8 +431,18 @@
               ctx.lineTo(x, tick.major ? majorTickHeightPx : tickHeightPx);
               ctx.stroke();
             });
-            drawHandle(ctx, 0, screenWidthPx / 2, handleDrawRadiusPx);
-            drawHandle(ctx, screenLengthPx, screenWidthPx / 2, handleDrawRadiusPx);
+            var labelHeightPx = LABEL_HEIGHT_CHART_PX * scale;
+            if (labelHeightPx >= LABEL_MIN_SCREEN_PX) {
+              ctx.fillStyle = "rgba(40, 30, 10, 0.9)";
+              ctx.font = labelHeightPx.toFixed(1) + "px sans-serif";
+              ctx.textAlign = "center";
+              ctx.textBaseline = "top";
+              core.buildTickList(tool.lengthPx, spec.minorTickKm * CHART_PX_PER_KM, spec.majorTickKm * CHART_PX_PER_KM).forEach(function (tick) {
+                if (tick.major) {
+                  ctx.fillText(core.tickLabelKm(tick.offsetPx), tick.offsetPx * scale, majorTickHeightPx + labelHeightPx * 0.15);
+                }
+              });
+            }
             ctx.restore();
           }
         };

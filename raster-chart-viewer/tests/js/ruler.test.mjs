@@ -245,3 +245,15 @@ test("rotateAboutHandle returns null for non-finite input (sane values)", () => 
   assert.equal(Ruler.rotateAboutHandle(1, null, 200, 0, { x: 0, y: 150 }), null);
   assert.equal(Ruler.rotateAboutHandle(1, { x: 100, y: 50 }, 200, Infinity, { x: 0, y: 150 }), null);
 });
+
+// -- tickLabelKm (numbers at major ticks, user 2026-12-09) -------------------
+
+test("tickLabelKm prints km from the 0 end, clean for float chart-px steps", () => {
+  const k = Ruler.CHART_PX_PER_KM;
+  assert.equal(Ruler.tickLabelKm(0), "0");
+  assert.equal(Ruler.tickLabelKm(31.25), "1");
+  assert.equal(Ruler.tickLabelKm(10 * k), "10");
+  assert.equal(Ruler.tickLabelKm(2.5 * k), "2.5");
+  assert.equal(Ruler.tickLabelKm(0.25 * k), "0.25");
+  assert.equal(Ruler.tickLabelKm(NaN), "");
+});

@@ -91,3 +91,10 @@ Plan U26, replacing U21's 200 km / 20 km.
 
 Reading: a JSON file the user edits, listing rulers (length, major and minor tick intervals, in
 km); the viewer uses the first entry. Only rulers for now.
+
+## Numbers (2026-12-09)
+
+> *"draw numbers at major ticks"*
+
+km from the 0 end at each major tick, scaling with the ruler; not drawn when smaller than 6 px on
+screen.
