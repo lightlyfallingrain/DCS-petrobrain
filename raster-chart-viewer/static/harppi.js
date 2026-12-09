@@ -138,9 +138,7 @@
   // fractions of its fixed width). First cuts, tuned by eye like every other first-cut geometry
   // constant in this module.
   var NEEDLE_HIT_RADIUS_ARM_FRACTION = 1 / 15;
-  var NEEDLE_DRAW_RADIUS_ARM_FRACTION = 1 / 22;
   var MARKER_HIT_RADIUS_ARM_FRACTION = 1 / 15;
-  var MARKER_DRAW_RADIUS_ARM_FRACTION = 1 / 22;
   var HINGE_HIT_RADIUS_ARM_FRACTION = 1 / 12;
   var HINGE_DRAW_RADIUS_ARM_FRACTION = 1 / 18;
   // The broader "swing without drawing" zone around the hinge/pivot body, checked only once the
@@ -149,6 +147,17 @@
   // The bow's own radius, drawn between the two arms near the hinge -- smaller than the arm
   // length, so it reads as a part fixed to the hinge end of the arms, not the arms themselves.
   var BOW_RADIUS_ARM_FRACTION = 0.35;
+  // H17 look (user, 2026-12-09, a photo of a metal school compass): all as fractions of the arm
+  // length, so the drawing scales with zoom. ARM_WIDTH: the flat bar's width at the hinge (it
+  // tapers to ARM_TIP_WIDTH_RATIO of that); NEEDLE_STEP_AT: where the needle arm steps down to the
+  // steel point; PEN_CLAMP_AT / PEN_START_AT: where the pen arm's clamp sits and the pen begins;
+  // GRIP_LENGTH: the black grip above the hinge (inside the pivot swing zone, 1/4 arm).
+  var ARM_WIDTH_ARM_FRACTION = 0.06;
+  var ARM_TIP_WIDTH_RATIO = 0.6;
+  var NEEDLE_STEP_AT = 0.9;
+  var PEN_CLAMP_AT = 0.68;
+  var PEN_START_AT = 0.6;
+  var GRIP_LENGTH_ARM_FRACTION = 0.22;
   var TICK_LEN_BOW_FRACTION = 1 / 6;
   var MAJOR_TICK_LEN_BOW_FRACTION = 1 / 3;
   // Bow numbers (H10, user 2026-12-09: "the numbers are way too large"): their height is the
@@ -367,6 +376,41 @@
       angleDeg: normalizeAngleDeg(awayDeg + 180),
       lengthPx: spreadPx
     };
+  }
+
+  // H17 drawing helpers (screen px, pure). `pointAlong(a, b, t)`: the point a + t (b - a).
+  // `taperedQuad(a, b, widthA, widthB)`: the four corners of a flat bar from `a` to `b`, `widthA`
+  // wide at `a` and `widthB` at `b`, in order a-left, b-left, b-right, a-right. Both return null
+  // for non-finite input or a zero-length bar (sane values: draw nothing rather than NaN).
+  function pointAlong(a, b, t) {
+    if (!a || !b || !isFiniteNumber(a.x) || !isFiniteNumber(a.y) || !isFiniteNumber(b.x) ||
+        !isFiniteNumber(b.y) || !isFiniteNumber(t)) {
+      return null;
+    }
+    return { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) };
+  }
+
+  function taperedQuad(a, b, widthA, widthB) {
+    if (!a || !b || !isFiniteNumber(a.x) || !isFiniteNumber(a.y) || !isFiniteNumber(b.x) ||
+        !isFiniteNumber(b.y) || !isFiniteNumber(widthA) || !isFiniteNumber(widthB)) {
+      return null;
+    }
+    var dx = b.x - a.x;
+    var dy = b.y - a.y;
+    var len = Math.sqrt(dx * dx + dy * dy);
+    if (len < 1e-9) {
+      return null;
+    }
+    var nx = -dy / len;
+    var ny = dx / len;
+    var ha = widthA / 2;
+    var hb = widthB / 2;
+    return [
+      { x: a.x + nx * ha, y: a.y + ny * ha },
+      { x: b.x + nx * hb, y: b.y + ny * hb },
+      { x: b.x - nx * hb, y: b.y - ny * hb },
+      { x: a.x - nx * ha, y: a.y - ny * ha }
+    ];
   }
 
   // armLengthKm = maxSpreadKm / ARM_LENGTH_SPREAD_MARGIN (see that constant's own comment for the
@@ -596,6 +640,8 @@
     hitTestHarppi: hitTestHarppi,
     freeMarkerDrag: freeMarkerDrag,
     freeNeedleDrag: freeNeedleDrag,
+    pointAlong: pointAlong,
+    taperedQuad: taperedQuad,
     quadrantTickList: quadrantTickList,
     tickLabelKm: tickLabelKm,
     harppiSpecFromConfig: harppiSpecFromConfig
@@ -648,6 +694,96 @@
       function currentArmLengthPx() {
         var armKm = spec.armLengthKm;
         return isFiniteNumber(armKm) ? armKm * CHART_PX_PER_KM : DEFAULT_ARM_LENGTH_PX_FALLBACK;
+      }
+
+      function fillPolygon(ctx, pts, fill, stroke) {
+        if (!pts) {
+          return;
+        }
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (var i = 1; i < pts.length; i++) {
+          ctx.lineTo(pts[i].x, pts[i].y);
+        }
+        ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+        if (stroke) {
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = stroke;
+          ctx.stroke();
+        }
+      }
+
+      // A flat metal bar with a soft sheen across it (H17).
+      function fillMetalBar(ctx, quad) {
+        if (!quad) {
+          return;
+        }
+        var mid0 = core.pointAlong(quad[0], quad[3], 0.5);
+        var g = ctx.createLinearGradient(quad[0].x, quad[0].y, quad[3].x, quad[3].y);
+        g.addColorStop(0, "rgba(150, 152, 156, 0.95)");
+        g.addColorStop(0.45, "rgba(228, 229, 232, 0.95)");
+        g.addColorStop(1, "rgba(140, 142, 146, 0.95)");
+        fillPolygon(ctx, quad, mid0 ? g : "rgba(190, 192, 196, 0.95)", "rgba(60, 60, 64, 0.9)");
+      }
+
+      // H17: the compass itself, in screen px -- two flat tapered arms from the hinge, the
+      // needle arm stepping down to a steel point at the needle, the pen arm holding a pen (in
+      // the marker colour) in a dark clamp with its tip at the marker, a dark hinge block, and a
+      // black grip above the hinge. `armS` is the arm length in screen px.
+      function drawCompassBody(ctx, needleS, markerS, hingeS, armS, markerColor) {
+        var w = armS * ARM_WIDTH_ARM_FRACTION;
+        var wTip = w * ARM_TIP_WIDTH_RATIO;
+        var dark = "rgba(24, 24, 28, 0.95)";
+
+        // Grip: from the hinge, away from the needle-pen line's midpoint.
+        var mid = core.pointAlong(needleS, markerS, 0.5);
+        if (mid) {
+          var ux = hingeS.x - mid.x;
+          var uy = hingeS.y - mid.y;
+          var ul = Math.sqrt(ux * ux + uy * uy);
+          if (ul > 1e-9) {
+            var gripLen = armS * GRIP_LENGTH_ARM_FRACTION;
+            var gripEnd = { x: hingeS.x + (ux / ul) * gripLen, y: hingeS.y + (uy / ul) * gripLen };
+            fillPolygon(ctx, core.taperedQuad(hingeS, gripEnd, w * 1.1, w * 0.7), dark, null);
+          }
+        }
+
+        // Needle arm: bar to the step, then a narrow steel point to the needle.
+        var step = core.pointAlong(hingeS, needleS, NEEDLE_STEP_AT);
+        var wStep = w + (wTip - w) * NEEDLE_STEP_AT;
+        fillMetalBar(ctx, core.taperedQuad(hingeS, step, w, wStep));
+        fillPolygon(ctx, core.taperedQuad(step, needleS, wStep * 0.45, 0), "rgba(170, 172, 176, 0.95)", "rgba(60, 60, 64, 0.9)");
+
+        // Pen arm: bar to the clamp; the pen runs from PEN_START_AT to the marker, its body in
+        // the marker colour, a short cone to the tip; a dark clamp across it.
+        var clamp = core.pointAlong(hingeS, markerS, PEN_CLAMP_AT);
+        var penStart = core.pointAlong(hingeS, markerS, PEN_START_AT);
+        var coneStart = core.pointAlong(hingeS, markerS, 0.94);
+        var wClamp = w + (wTip - w) * PEN_CLAMP_AT;
+        fillMetalBar(ctx, core.taperedQuad(hingeS, clamp, w, wClamp));
+        var penW = wClamp * 0.75;
+        fillPolygon(ctx, core.taperedQuad(penStart, coneStart, penW, penW), markerColor, "rgba(30, 30, 30, 0.8)");
+        fillPolygon(ctx, core.taperedQuad(coneStart, markerS, penW, 0), "rgba(230, 210, 170, 0.95)", "rgba(30, 30, 30, 0.8)");
+        var lead = core.pointAlong(coneStart, markerS, 0.6);
+        fillPolygon(ctx, core.taperedQuad(lead, markerS, penW * 0.4, 0), markerColor, null);
+        var clampA = core.pointAlong(hingeS, markerS, PEN_CLAMP_AT - 0.04);
+        var clampB = core.pointAlong(hingeS, markerS, PEN_CLAMP_AT + 0.04);
+        fillPolygon(ctx, core.taperedQuad(clampA, clampB, wClamp * 1.5, wClamp * 1.5), dark, null);
+
+        // Hinge block: a dark square across both arms' roots, the yellow bolt drawn on top.
+        if (mid) {
+          var bx = hingeS.x - mid.x;
+          var by = hingeS.y - mid.y;
+          var bl = Math.sqrt(bx * bx + by * by);
+          if (bl > 1e-9) {
+            var half = w * 1.1;
+            var a = { x: hingeS.x + (bx / bl) * half, y: hingeS.y + (by / bl) * half };
+            var b = { x: hingeS.x - (bx / bl) * half, y: hingeS.y - (by / bl) * half };
+            fillPolygon(ctx, core.taperedQuad(a, b, half * 2.2, half * 2.2), dark, null);
+          }
+        }
       }
 
       function drawHandle(ctx, cx, cy, radiusPx) {
@@ -818,13 +954,6 @@
 
             ctx.save();
             ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.moveTo(hingeS.x, hingeS.y);
-            ctx.lineTo(needleS.x, needleS.y);
-            ctx.moveTo(hingeS.x, hingeS.y);
-            ctx.lineTo(markerS.x, markerS.y);
-            ctx.stroke();
 
             // The bow: a fixed arc (the physical scale is always printed in full -- the arms'
             // *current* angle shows the reading against it, the bow itself never resizes).
@@ -892,24 +1021,11 @@
               });
             }
 
-            var needleDrawRadiusPx = armPx * NEEDLE_DRAW_RADIUS_ARM_FRACTION * scale;
-            var markerDrawRadiusPx = armPx * MARKER_DRAW_RADIUS_ARM_FRACTION * scale;
             var hingeDrawRadiusPx = armPx * HINGE_DRAW_RADIUS_ARM_FRACTION * scale;
-
-            // Needle tip: a small dark dot, distinct from the marker's own coloured tip (H4).
-            ctx.beginPath();
-            ctx.arc(needleS.x, needleS.y, needleDrawRadiusPx, 0, Math.PI * 2);
-            ctx.fillStyle = "rgba(40, 30, 10, 0.9)";
-            ctx.fill();
-
-            // Marker tip: the selected toolbar colour (H4); a neutral grey while no colour is
-            // selected (hand mode) -- there is nothing to "load" the pencil with yet.
+            // Marker colour: the selected toolbar colour (H4); a neutral grey while no colour is
+            // selected (hand mode) -- there is nothing to "load" the pen with yet.
             var markerColor = (options.selectedColor && options.selectedColor()) || "rgba(130, 130, 130, 0.9)";
-            ctx.beginPath();
-            ctx.arc(markerS.x, markerS.y, markerDrawRadiusPx, 0, Math.PI * 2);
-            ctx.fillStyle = markerColor;
-            ctx.fill();
-
+            drawCompassBody(ctx, needleS, markerS, hingeS, armPx * scale, markerColor);
             drawHandle(ctx, hingeS.x, hingeS.y, hingeDrawRadiusPx);
             ctx.restore();
           }

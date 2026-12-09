@@ -502,3 +502,24 @@ test("freeNeedleDrag returns null on the pen or for non-finite input (sane value
   assert.equal(Harppi.freeNeedleDrag({ x: 5, y: 5 }, { x: 5, y: 5 }, 40), null);
   assert.equal(Harppi.freeNeedleDrag({ x: 5, y: 5 }, { x: NaN, y: 5 }, 40), null);
 });
+
+// -- H17: compass-look drawing helpers ----------------------------------------------------------
+
+test("pointAlong interpolates and rejects non-finite input", () => {
+  assert.deepEqual(Harppi.pointAlong({ x: 0, y: 0 }, { x: 10, y: 20 }, 0.25), { x: 2.5, y: 5 });
+  assert.equal(Harppi.pointAlong({ x: 0, y: 0 }, { x: NaN, y: 0 }, 0.5), null);
+  assert.equal(Harppi.pointAlong({ x: 0, y: 0 }, { x: 1, y: 0 }, Infinity), null);
+});
+
+test("taperedQuad: a horizontal bar has the given widths at each end", () => {
+  const q = Harppi.taperedQuad({ x: 0, y: 0 }, { x: 100, y: 0 }, 10, 4);
+  assert.equal(q.length, 4);
+  assert.ok(Math.abs(q[0].y - q[3].y) - 10 < 1e-9 && Math.abs(Math.abs(q[0].y - q[3].y) - 10) < 1e-9);
+  assert.ok(Math.abs(Math.abs(q[1].y - q[2].y) - 4) < 1e-9);
+  assert.ok(q.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y)));
+});
+
+test("taperedQuad returns null for a zero-length bar or non-finite input (sane values)", () => {
+  assert.equal(Harppi.taperedQuad({ x: 1, y: 1 }, { x: 1, y: 1 }, 5, 5), null);
+  assert.equal(Harppi.taperedQuad({ x: 0, y: 0 }, { x: 1, y: 0 }, NaN, 5), null);
+});

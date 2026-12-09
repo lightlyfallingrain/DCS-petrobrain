@@ -150,3 +150,19 @@ marker side, and the minor ticks so dense they merge into a solid band.
 
 Live-tested by the user on `feature/rc3-harppi` at c7024c6c (harppi H1–H16, ruler U28–U31, config
 documentation U29, Cmd-Z / Ctrl-Z undo U32). Touch gestures for H15/H16/U31 remain TBD.
+
+## Look of a real compass — user, 2026-12-09 (after merge)
+
+- **H17 — The harppi looks like a real drawing compass** (user, with a photo of a metal school
+  compass: black grip on top, black hinge block with a bolt, two flat metal arms, one ending in a
+  stepped steel needle point, the other carrying a pencil/pen in a knurled clamp):
+  > *"Harppi UX improvements. See image. Make it look kinda like that with arms that have width.
+  > One with pointy end the the other pen (put the pen in it)."*
+
+  Drawn, not imaged (the photo is not committed). Arms are tapered flat bars with width
+  (proportional to the arm length, so they scale with zoom like the rest of the tool); the needle
+  arm ends in a narrow steel point at the needle; the pen arm holds a pen in a dark clamp, pen
+  body and tip in the selected marker colour, its tip at the marker point. A dark hinge block
+  with the yellow hinge circle as its bolt, and a black grip above the hinge pointing away from
+  the needle-pen line. Hit zones and gestures unchanged (the grip sits inside the existing
+  pivot/"top" swing zone). The bow scale stays.
