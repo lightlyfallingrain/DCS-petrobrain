@@ -99,7 +99,7 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   real-server smoke test (every endpoint the page calls, served end-to-end) plus a `node --check`
   syntax check on the inline script, not a full browser render.
 - **`static/drawing.js` (RC-2), `static/chart-tools.js`, `static/ruler.js`, `static/harppi.js`,
-  `static/config-comments.js` and `static/wheel-pan.js` (RC-3) are the exception**: their DOM/OpenSeadragon (or, for the chart
+  `static/rose.js`, `static/config-comments.js` and `static/wheel-pan.js` (RC-3) are the exception**: their DOM/OpenSeadragon (or, for the chart
   tools, DOM/pointer; for wheel-pan, DOM/wheel-event) wiring is still manual-only, but the pure
   core underneath each (drawing: layer/stroke list, undo/clear, point thinning, screen-width maths,
   JSON serialize/parse with pre-layers migration (U24), the marker-snap-to-ruler-edge
@@ -116,11 +116,15 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   rotate-about-the-other-end geometry (U19), and its own snap/leave distances
   (`snapDistancesForWidth`, snap-spec.md); harppi: the needle/marker/hinge geometry (an isoceles
   triangle of fixed arm length, derived from the configured maximum spread, harppi-spec.md
-  H1/H5-H8), its four hit zones (needle/marker/pivot/hinge), the hinge-drag-sets-spread mapping,
-  and the engraved bow's km scale; wheel-pan: the touchpad-vs-mouse-wheel classification
+  H1/H5-H8), its part-based hit zones (H20: pen, hinge/grip, scale band, needle arm, pen arm),
+  the Shift-drag arm-spot solve (H21), and the engraved bow's km scale; rose: the
+  tools-config.json rose parse with its fallback, the fixed 1/5/10 deg engraving and labels, the
+  on-screen tick culling, hit-testing, Shift-drag rotation about the centre and the restored-radius
+  bound (compass-rose-spec.md R2-R5); wheel-pan: the touchpad-vs-mouse-wheel classification
   heuristic and its gesture latch, 2026-12-09 feedback) has no DOM and is unit-tested with Node's
   built-in `node --test` against `tests/js/drawing.test.mjs`, `tests/js/chart-tools.test.mjs`,
-  `tests/js/ruler.test.mjs`, `tests/js/harppi.test.mjs` and `tests/js/wheel-pan.test.mjs` -- see
+  `tests/js/ruler.test.mjs`, `tests/js/harppi.test.mjs`, `tests/js/rose.test.mjs` and
+  `tests/js/wheel-pan.test.mjs` -- see
   Commands above for the exact invocation. No new dependency: Node is already used for
   `node --check`.
 
@@ -179,13 +183,17 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   touch-sets-spread (H3) is not implemented), `wheel-pan.js` (RC-3, 2026-12-09 feedback: a Mac
   touchpad two-finger scroll pans the chart instead of zooming it, via a capture-phase `wheel`
   listener on `#chart-area`; a touchpad pinch, detected by `ctrlKey`, and an ordinary mouse wheel
-  are left untouched and keep zooming), `config-comments.js` (RC-3 U29: strips `/* */` and `//`
+  are left untouched and keep zooming), `rose.js` (RC-3: the compass rose -- a
+  chart tool whose radius rides in the shared `lengthPx` slot; the whole disc is the body, Shift-drag
+  turns it about its centre through chart-tools.js's `shiftDragStart`/`shiftDrag` hooks; radius and
+  number size from `tools-config.json`'s `roses` list, compass-rose-spec.md R2-R5),
+  `config-comments.js` (RC-3 U29: strips `/* */` and `//`
   comments from `tools-config.json`, which documents its own fields in a block comment, before
   `JSON.parse`; markers inside strings are kept, an unterminated block is an error) and
   `openseadragon/` (vendored release, see Tech stack above).
 - `tests/` -- one test module per `src/` module, plus `tests/fixtures/` (synthetic DDS + fake
   terrain tree builders, never real DCS data); `tests/js/` -- Node's own test runner against
-  `drawing.js`'s, `chart-tools.js`'s, `ruler.js`'s, `harppi.js`'s, `config-comments.js`'s and
+  `drawing.js`'s, `chart-tools.js`'s, `ruler.js`'s, `harppi.js`'s, `rose.js`'s, `config-comments.js`'s and
   `wheel-pan.js`'s pure cores
   (see Commands/Testing above).
 - `research/` -- dated findings from DCS RasterCharts investigation (root `CLAUDE.md`'s

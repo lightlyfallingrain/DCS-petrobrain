@@ -347,6 +347,62 @@
   **Next, by the user's own order:** the compass rose (`compass-rose-spec.md`), then a new
   eraser tool — not previously scoped, named here for the first time.
 
+  ## Compass rose stage — DONE (merge pending)
+
+  RC-3 is **still not** fully done — an eraser tool follows (user's own order). Built
+  `plans/rc3-chart-measuring/compass-rose-spec.md` (R2-R5) exactly, on `feature/rc3-compass-rose`:
+  a new `static/rose.js` — a tinted clear disc on the chart, radius from `tools-config.json`
+  `roses[0].radius_km` (default 10 km, 0.5-500 km bound) and number size from `label_size_km`,
+  reusing the ruler's chart-anchored/multi-instance/persistence shape. Degree engraving: 1° minor,
+  5° medium, 10° major ticks, numbers every 10° with N/E/S/W at the cardinals, a centre cross,
+  dropping out below a readable on-screen size (R4). The whole disc is one grab target — a plain
+  drag moves it, Shift-drag rotates it about its fixed centre following the pointer with no jump
+  at the press, reusing the ruler's `shiftDragStart`/`shiftDrag` hooks (R3). A pen still grabs the
+  disc rather than drawing through it, by design — the rose offers no snap edge, so the marker
+  pass-through carve-out in `chart-tools.js` never fires for it (R5). No on-screen bearing
+  readout: the user turns the rose until N lines up with a drawn line and reads the degree off the
+  rim, as on paper. Full account: `plans/rc3-chart-measuring/implementation.md` ("Compass rose
+  stage"), added as a review required fix (see below).
+
+  **Review, Performance and Security.** Reviewer: APPROVED WITH MINOR FIXES
+  (`review-compass-rose.md`) — R2-R5 traced by hand against the diff and confirmed exact; no code
+  defect. Two required fixes, both record-keeping: `implementation.md` had no "Rose stage" entry,
+  and `raster-chart-viewer/CLAUDE.md` didn't list `rose.js`/`rose.test.mjs` alongside the sibling
+  tool modules — both landed in `b90bcda9`, confirmed at DoD. One optional refinement (name the
+  `1000/32` literal as `CHART_PX_PER_KM`, matching `ruler.js`/`harppi.js`) also landed in
+  `b90bcda9`. This is the **third** time this exact documentation-currency gap has recurred on
+  this plan (ruler, then harppi, now the rose) — flagged in reviewer agent memory
+  (`project_rc3_rose_implementation_log_gap_third_recurrence.md`) as a structural pattern, not a
+  one-off miss; see the DoD report for the process signal this raises. Performance: APPROVED,
+  MONITOR (`performance-review-compass-rose.md`) — the rose's fixed 360-tick/36-label per-instance
+  draw is bounded and non-scalable (nothing in its config can grow the count), a narrower cost than
+  the ruler's/harppi's own accepted tick-list shape; no NOW items. Security: APPROVED, no findings
+  (`security-review-compass-rose.md`) — no server-side change; every parsed float and every
+  restored `sessionStorage` radius is finite/range-checked with a fallback, same posture as the
+  ruler/harppi.
+
+  **Live-acceptance results.** The user live-tested `feature/rc3-compass-rose` (R2-R5) and
+  approved it directly: *"review + merge"* (`compass-rose-spec.md`, "Approval"). No separate test
+  card was needed — this is a full live pass, not a pending one. The rotation re-settling (R1's
+  proposed yellow rim circle, then superseded by R3's plain Shift-drag before any of R1 was built)
+  and the drawing-through-the-disc question (R5, "keep as is") were both settled with the user
+  before or during the build, not left open.
+
+  **Second-order effect on what follows:** none structural. The eraser, RC-3's remaining stage,
+  needs no new chart-tools.js contract the rose didn't already use (plain drag + optional
+  Shift-drag, no handle zones) — it is likely to need a new interaction shape of its own (removing
+  ink rather than moving an instrument), which is a planning question for that stage, not a
+  carry-over from this one. The ruler's/harppi's outstanding `#needs-flight` items (MGRS-grid
+  scale check, tier-gating reappear check, harppi touch Shift-drags) are unrelated to the rose and
+  remain open, unchanged by this stage.
+
+  **Checks run at DoD** (`plans/rc3-chart-measuring/dod-check-compass-rose.md`, tip `b90bcda9`):
+  `ruff format --check`, `ruff check`, `mypy --strict` (all from inside `raster-chart-viewer/`, no
+  Python file touched this stage — checks run to confirm no regression), `pytest` (55/55, this
+  subproject has no `slow`-marked test so fast and full are identical), `node --check` on
+  `rose.js` and the page's extracted inline script, `node --test tests/js/*.test.mjs` (206/206) —
+  all green. No chart image or DCS-decoded data committed; tree clean.
+
   ## Open questions for plan time
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined

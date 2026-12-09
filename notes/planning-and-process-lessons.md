@@ -1,5 +1,20 @@
 # Planning & Process Lessons
 
+- **A plan whose own workflow is "ship a small user-approved change, commit, move to the next
+  one" structurally skips pausing to update that plan's own build log and module listing — three
+  occurrences in a row is a process signal, not three unrelated reviewer catches.**
+  `plans/rc3-chart-measuring/implementation.md` (and, once a stage added a new module,
+  `raster-chart-viewer/CLAUDE.md`'s Testing/Structure listing) went stale after the live-feedback
+  round on the ruler stage, then again on the harppi stage ("the backfill did not make the
+  pattern stop recurring on later batches"), then again on the rose stage — caught and backfilled
+  by Reviewer as a Required Fix each time, which fixes that one batch and not the next one. The
+  honest fix isn't a fourth required-fix line: it's either folding the doc update into the same
+  commit as the behaviour it describes, or a mechanical check scoped to the plan's own
+  `implementation.md`/`CLAUDE.md` pair. Worth watching for on any plan that follows this same
+  "approve live, commit immediately, move on" rhythm rather than a staged plan/review/implement
+  cycle (`plans/rc3-chart-measuring/review-compass-rose.md`, reviewer agent memory
+  `project_rc3_rose_implementation_log_gap_third_recurrence.md`).
+
 - **A trigger precondition phrased as "A was not seen this poll" (`A.last_seen_sim < now`) is nearly tautological, because any candidate a gate match is comparing against necessarily has an earlier timestamp than the percept now being matched — it is true of essentially every gate match by construction, not a narrowing condition at all.** BL-B111's plan wrote the expected-area-look trigger this way, intending "a remembered group he can't see right now"; wired literally it fired on all 18 gate matches of a contact tracked continuously through the gate at 1 s polls, breaking two pre-existing drift tests. The honest fix compared against a *window* instead of a point-in-time ordering — "not seen within one gaze dwell" (`now - last_seen_sim > FOCUS_DWELL_S`) — which is false for continuous tracking and true only once a real gap has elapsed. Lesson: any precondition of the shape "X's last update time is before Y's" is checking causality, not recency, and will read as a real filter while passing on every case; a time-based gate needs a duration threshold, not an ordering comparison (`plans/expected-area-look/plan.md`'s 2026-11-11 amendment, `implementation.md` Pass 1's "central finding").
 
 - **A "declared known state" that overrides a derived decay reading (e.g. forcibly rewinding a belief's own "last seen" timestamp to mark it newly lost) is a pattern worth naming on first use, because the next feature that needs the same thing will otherwise reinvent it with a different, undiscoverable shape.** BL-B111's `ContactStore.mark_lost_now` rewinds a contact's `last_seen_sim` so its certainty decay reads as freshly lost rather than gradually decaying from its true last sighting — correct for "A's expected place was checked and found empty, so he now believes it is gone," but a real, deliberate falsification of a derived field that a future reader could easily mistake for a bug. Flag this pattern explicitly (in `STRUCTURE.md` or a code comment at the write site) the first time a feature needs to force a decayed/derived value to a specific state rather than merely recording a new observation (`plans/expected-area-look/implementation.md`, "Notable Discoveries").

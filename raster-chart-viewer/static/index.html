@@ -120,6 +120,7 @@
   </div>
   <div id="ruler-toolbar" class="draw-toolbar"></div>
   <div id="harppi-toolbar" class="draw-toolbar"></div>
+  <div id="rose-toolbar" class="draw-toolbar"></div>
   <button id="clear-tools-btn" type="button" class="draw-tool-btn" title="Remove every tool instance">Clear tools</button>
   <span id="status"></span>
 </div>
@@ -135,6 +136,7 @@
 <script src="chart-tools.js"></script>
 <script src="ruler.js"></script>
 <script src="harppi.js"></script>
+<script src="rose.js"></script>
 <script src="wheel-pan.js"></script>
 <script>
 "use strict";
@@ -241,6 +243,14 @@ var harppiController = PetrobrainHarppi.createController({
   }
 });
 
+// RC-3: the compass rose (compass-rose-spec.md R2-R4). rose.js owns its shape and its "Rose"
+// button, the same convention as rulerController above: a drag moves it, Shift-drag turns it.
+var roseController = PetrobrainRose.createController({
+  viewer: viewer,
+  manager: chartTools,
+  toolbarContainer: document.getElementById("rose-toolbar")
+});
+
 // RC-3 (U27/H8): the tools are configured by static/tools-config.json, which the user edits; the
 // first ruler/harppi listed is the one each "add instance" button adds. A missing or unreadable
 // file leaves each module's own built-in default in place.
@@ -258,10 +268,11 @@ fetch("tools-config.json", { cache: "no-store" })
   .then(function (config) {
     rulerController.setConfig(config);
     harppiController.setConfig(config);
+    roseController.setConfig(config);
     drawingController.setConfig(config); // U33: pen colour keys
   })
   .catch(function (err) {
-    console.warn("tools-config.json not loaded (" + err.message + "); using the built-in 10 km ruler / 40 km harppi");
+    console.warn("tools-config.json not loaded (" + err.message + "); using the built-in 10 km ruler / 40 km harppi / 10 km rose");
   });
 
 document.getElementById("clear-tools-btn").addEventListener("click", function () {
@@ -423,6 +434,7 @@ function openTier(terrain, tier, keepView) {
       chartTools.onTerrainOpened(terrain);
       rulerController.onTierOpened(terrain, tier);
       harppiController.onTierOpened(terrain, tier);
+      roseController.onTierOpened(terrain, tier);
       renderLayers();
       setStatus(terrain + " / " + tier);
     })

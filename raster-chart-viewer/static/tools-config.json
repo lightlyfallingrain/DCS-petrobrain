@@ -1,5 +1,5 @@
 /*
-  TOOLS CONFIGURATION -- rulers and harppis on the chart viewer.
+  TOOLS CONFIGURATION -- rulers, harppis and compass roses on the chart viewer.
 
   Edit this file, then reload the page. No server restart is needed.
   Comments are allowed: blocks like this one, and // to the end of a line.
@@ -13,10 +13,10 @@
     If any value of a tool breaks a rule below, that whole tool falls back to its built-in
     default (the values shipped in this file). The reason is printed in the browser console
     (F12 -> Console), starting with "tools-config.json:".
-    A file that is not valid JSON (a missing comma, a stray bracket) falls back for BOTH tools.
+    A file that is not valid JSON (a missing comma, a stray bracket) falls back for EVERY tool.
 
   ONLY THE FIRST ENTRY IS USED
-    "rulers" and "harppis" are lists, but for now only the first entry of each is used.
+    "rulers", "harppis" and "roses" are lists, but for now only the first entry of each is used.
     Tools already on the map take the new settings on reload.
 
   ---------------------------------------------------------------------------------------------
@@ -74,10 +74,21 @@
                              Rule: at least 0.55 x max_spread_km (so the dividers can still
                              open fully), at most 500.
                              Example: max_spread_km 50 needs arm_length_km 27.5 or more.
-                             The yellow circles and grab areas scale with it.
+                             The arms' width and grab areas scale with it.
     bow_radius_km   number   Radius of the scale arc at the hinge. Optional,
                              default 0.35 x arm_length_km. Must be above 0 and no larger
                              than arm_length_km.
+
+  ---------------------------------------------------------------------------------------------
+  ROSES (compass rose)
+  ---------------------------------------------------------------------------------------------
+    Drag to move it; hold Shift while dragging to turn it about its centre.
+    Degrees are engraved every 1, 5 and 10; numbers every 10, N/E/S/W at the cardinals.
+    "roses" may be left out entirely: the built-in 10 km rose is used.
+    name            text     A label for you. Not shown anywhere yet.
+    radius_km       number   Radius of the disc. Optional, default 10. From 0.5 to 500.
+    label_size_km   number   Height of the numbers. Optional, default 0.6.
+                             From 0.05 up to radius_km / 6.
 */
 {
   "keys": { "red": "1", "blue": "2", "black": "3" },
@@ -101,6 +112,13 @@
       "label_size_km": 0.9,
       "arm_length_km": 25,
       "bow_radius_km": 8.75
+    }
+  ],
+  "roses": [
+    {
+      "name": "10 km",
+      "radius_km": 10,
+      "label_size_km": 0.6
     }
   ]
 }
