@@ -413,8 +413,11 @@
           hitTest: function (point) {
             return core.hitTestRuler(point, tool.center, tool.lengthPx, RULER_WIDTH_CHART_PX, tool.angleDeg, HANDLE_HIT_RADIUS_CHART_PX);
           },
-          handleDrag: function (handleEnd, point) {
-            return core.rotateAboutHandle(handleEnd, tool.center, tool.lengthPx, tool.angleDeg, point);
+          // chart-tools.js's generalised dispatch (that module's own comment) passes the whole
+          // hit-test zone object, not just the end index -- `zone.end` is the only field this
+          // kind's own zones ever carry (hitTestRuler's `{zone: "handle", end: 0 | 1}`).
+          handleDrag: function (zone, point) {
+            return core.rotateAboutHandle(zone.end, tool.center, tool.lengthPx, tool.angleDeg, point);
           },
           // RC-3 next stage (snap-spec.md S1/S2): the ticked edge a marker stroke may snap to, and
           // how close/far that counts, for chart-tools.js's own cross-instance "nearest edge wins"

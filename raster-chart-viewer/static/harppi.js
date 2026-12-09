@@ -1,0 +1,787 @@
+"use strict";
+
+// RC-3: the harppi, a drawing compass over the chart. Video game add-on context -- this is a
+// browser measuring/drawing tool over DCS World's own RasterCharts, nothing here touches real
+// hardware.
+//
+// The harppi is a chart tool (static/chart-tools.js owns the shared handling: the instance
+// registry, gesture state machine and press-priority arbitration, plan U17/U22). It lies on the
+// chart (U20), like the ruler, so its position/spread hold their ground size through pan and zoom
+// (H1); see plans/rc3-chart-measuring/harppi-spec.md for the full user-decision trail (H1, H3-H8;
+// H2 is superseded by H7, the wheel is no longer used per H5/U18).
+//
+// Geometry: a needle point (fixed on the chart while swinging), a marker point, and a hinge above
+// the needle-marker line -- an isoceles triangle with two equal arms (needle-to-hinge,
+// marker-to-hinge) of a *fixed* length, and the needle-marker distance (the "spread", read in km)
+// as the triangle's base. Persisted the same way a ruler is (chart-tools.js's generic
+// {center, angleDeg, lengthPx} triple): `center` is the needle (dragging it moves the whole
+// harppi, keeping spread and bearing, H6 -- exactly chart-tools.js's existing "body" gesture, no
+// new mechanism); `angleDeg` is the needle-to-marker bearing; `lengthPx` is the spread, in chart
+// px -- reusing the ruler's own storage slot for a different quantity, the same way every chart
+// tool supplies its own meaning for the three generic fields. The marker and hinge are never
+// stored -- both are derived from these three fields plus the arm length (see below), exactly as
+// the ruler derives its own end points from center/length/angle.
+//
+// Arm length is derived from the configured maximum spread, not stored: a fixed-length isoceles
+// triangle can only reach a base (spread) strictly less than twice its arm length, so
+// `armLengthKm = maxSpreadKm / ARM_LENGTH_SPREAD_MARGIN` (margin > 1) keeps the hinge a visible
+// height above the line even at the maximum configured spread, instead of letting the triangle
+// flatten toward degenerate as spread approaches its ceiling -- see ARM_LENGTH_SPREAD_MARGIN's own
+// comment for the exact margin and the height this leaves at max spread. Read live from the
+// current config on every hit-test/drag/draw (not baked into an instance at construction) so a
+// late-arriving tools-config.json (the fetch in index.html is async, same race the ruler's own
+// tick list already lives with) is picked up the same way the ruler's ticks already are, rather
+// than only ever reflecting whatever config happened to be in effect when this instance was last
+// constructed. Only the spread itself (`lengthPx`) is instance-owned and persisted, the same way
+// the ruler's own length is -- "existing rulers keep their own length and take the new ticks"
+// (U27), applied here as "existing harppis keep their own spread and take the new arm length."
+//
+// Four hit zones, all circles (no rectangle body, unlike the ruler): the needle ("body", so
+// chart-tools.js's existing generic translate-the-whole-tool gesture handles it unchanged, H6);
+// the marker tip (swings the whole harppi about the needle, *and* draws an arc into drawing.js's
+// active stroke while held, H6's "drag from the marker... draws"); the pivot/"top" body around the
+// hinge (swings about the needle like the marker, but never draws, H6); and the small yellow
+// hinge circle (sets the spread with the needle and bearing both fixed, dragging it toward/away
+// from the needle-marker line, H5 -- the wheel-based "mouse wheel sets km" of the original ask is
+// gone, superseded by U18/H5). This needed two small, generic (not harppi-specific) extensions to
+// chart-tools.js's gesture dispatch -- see that module's own comment: a tool's `handleDrag(zone,
+// point)` now receives the whole hit-test zone object (so a kind can distinguish more than the
+// ruler's two named ends) and may also return `lengthPx` (so a drag can change spread, not only
+// position/bearing); and two new optional per-instance hooks, `handleDragStart`/`handleDragEnd`,
+// fire once at gesture start/end so the marker-tip drag can open/close its own stroke without any
+// *other* change to the manager's press-priority arbitration.
+//
+// Drawing while dragging the marker: the "narrow interface into drawing.js" the plan asked for
+// (not reaching into drawing.js's own stroke/layer internals) is three functions passed in by the
+// page (createController's own `options.beginStroke`/`extendStroke`/`endStroke`), each a thin
+// pass-through to drawing.js's own `beginExternalStroke`/`extendExternalStroke`/`endExternalStroke`
+// -- see that module's own comment. A marker drag only draws while a marker colour is selected
+// (`options.isMarkerActive()`, the same query chart-tools.js's own snap-priority carve-out
+// already uses); in hand mode the marker end still swings the harppi, it just never opens a
+// stroke (the task's own "in hand mode a marker-end drag only swings").
+//
+// H3 (two-finger touch: one finger on the needle, one on the marker, sets the spread) is *not*
+// implemented: chart-tools.js's gesture model is single-pointer by construction (U18 -- "a second
+// pointer landing... abandons" whatever gesture is in progress, deliberately, so a pinch/pan is
+// never mistaken for a tool drag), and giving one specific tool kind a genuine two-pointer
+// combined gesture would mean special-casing the shared manager's press-priority arbitration for
+// harppi alone. Not done here, per the task's own "otherwise say so and leave touch using the
+// hinge circle" -- touch sets the spread with the yellow hinge circle (H5), the same as the mouse.
+//
+// Same two-layer shape as ruler.js: a pure core (geometry, config parsing) with no DOM, exported
+// for `node --test`; a chart-tools wiring layer on top, built only when a browser `document`
+// exists.
+(function () {
+  "use strict";
+
+  // Ground metres per chart pixel on the 32m tier -- the same measured constant ruler.js uses
+  // (raster-chart-viewer/research/2026-12-08-chart-scale-mgrs.md), duplicated rather than
+  // required cross-module, per this project's own "each pure-core module stays self-contained"
+  // convention (ruler.js's own normalizeAngleDeg comment).
+  var CHART_M_PER_PX = 32;
+  var CHART_PX_PER_KM = 1000 / CHART_M_PER_PX;
+
+  // The built-in harppi (task brief first cuts: "max 40 km, step 0.5 km"). The harppi actually
+  // used comes from the first entry of static/tools-config.json's new "harppis" list (H8); this
+  // is the fallback when that file is missing or its first harppi is invalid.
+  var DEFAULT_HARPPI_SPEC = { maxSpreadKm: 40, spreadStepKm: 0.5 };
+
+  // Sane bounds for a configured harppi: a spread beyond a few hundred km stops being a usable
+  // drawing-compass radius on a DCS theatre map (smaller than the ruler's own 2,000 km ceiling,
+  // since a compass's whole point is a local range ring, not a cross-map measurement); a step
+  // under 50 m cannot be dragged to meaningfully; the tick cap matches the ruler's own
+  // RULER_MAX_TICKS, guarding the same typo (a near-zero step asking for millions of scale ticks).
+  var HARPPI_MAX_SPREAD_KM_CAP = 500;
+  var HARPPI_MIN_STEP_KM = 0.05;
+  var HARPPI_MAX_TICKS = 4000;
+
+  // armLengthKm = maxSpreadKm / ARM_LENGTH_SPREAD_MARGIN. A fixed-arm isoceles triangle (two sides
+  // armLengthKm, base = spread) can only reach a base strictly under 2 * armLengthKm; with margin
+  // 1.6, 2 * armLengthKm = 1.25 * maxSpreadKm, so the configured maximum spread sits 25% inside
+  // that ceiling. At maxSpreadKm itself, the hinge then sits at height
+  // sqrt(armLengthKm^2 - (maxSpreadKm/2)^2) = maxSpreadKm * sqrt(0.390625 - 0.25) =~ 0.375 *
+  // maxSpreadKm above the needle-marker line -- a clearly visible, non-degenerate triangle even
+  // fully open. First cut, tuned for a reasonable-looking fully-open compass; retune freely.
+  var ARM_LENGTH_SPREAD_MARGIN = 1.6;
+
+  // Every tick major every this many minor steps (e.g. the default 0.5 km step -> a major tick
+  // every 5 km). First cut, tuned by eye, matching the ruler's own major/minor ratio in spirit.
+  var HARPPI_MAJOR_TICK_STEP_COUNT = 10;
+
+  // Hit/draw radii, chart px, as fractions of the *current* arm length (so they scale with
+  // whatever maxSpreadKm the harppi is configured for, the way the ruler's own handle radii are
+  // fractions of its fixed width). First cuts, tuned by eye like every other first-cut geometry
+  // constant in this module.
+  var NEEDLE_HIT_RADIUS_ARM_FRACTION = 1 / 15;
+  var NEEDLE_DRAW_RADIUS_ARM_FRACTION = 1 / 22;
+  var MARKER_HIT_RADIUS_ARM_FRACTION = 1 / 15;
+  var MARKER_DRAW_RADIUS_ARM_FRACTION = 1 / 22;
+  var HINGE_HIT_RADIUS_ARM_FRACTION = 1 / 12;
+  var HINGE_DRAW_RADIUS_ARM_FRACTION = 1 / 18;
+  // The broader "swing without drawing" zone around the hinge/pivot body, checked only once the
+  // small hinge circle itself has missed (hitTestHarppi's own priority order).
+  var PIVOT_HIT_RADIUS_ARM_FRACTION = 1 / 4;
+  // The bow's own radius, drawn between the two arms near the hinge -- smaller than the arm
+  // length, so it reads as a part fixed to the hinge end of the arms, not the arms themselves.
+  var BOW_RADIUS_ARM_FRACTION = 0.35;
+  var TICK_LEN_BOW_FRACTION = 1 / 6;
+  var MAJOR_TICK_LEN_BOW_FRACTION = 1 / 3;
+  var LABEL_HEIGHT_BOW_FRACTION = 0.5;
+  var LABEL_MIN_SCREEN_PX = 6;
+
+  function isFiniteNumber(value) {
+    return typeof value === "number" && isFinite(value);
+  }
+
+  // Angle in [0, 360). Duplicated from ruler.js's own (self-contained convention, see that
+  // module's own comment on why this is not a cross-module `require`).
+  function normalizeAngleDeg(angle) {
+    if (!isFiniteNumber(angle)) {
+      return 0;
+    }
+    var a = angle % 360;
+    if (a < 0) {
+      a += 360;
+    }
+    return a;
+  }
+
+  // `point` (chart px, same frame as `center`) rotated into a local frame centred on `center`
+  // with local +x along `angleDeg` -- duplicated from ruler.js's own toLocalFrame (self-contained
+  // convention). Used here to read the needle-marker line's own perpendicular coordinate (local
+  // y) for the hinge-drag-sets-spread mapping (H5) -- the needle-marker line is exactly local
+  // y = 0 in this frame, since both the needle (the origin) and the marker (at local (spreadPx,
+  // 0), see markerPoint below) lie on it by construction.
+  function toLocalFrame(point, center, angleDeg) {
+    if (
+      !point || !isFiniteNumber(point.x) || !isFiniteNumber(point.y) ||
+      !center || !isFiniteNumber(center.x) || !isFiniteNumber(center.y) ||
+      !isFiniteNumber(angleDeg)
+    ) {
+      return null;
+    }
+    var rad = (-angleDeg * Math.PI) / 180;
+    var dx = point.x - center.x;
+    var dy = point.y - center.y;
+    var cos = Math.cos(rad);
+    var sin = Math.sin(rad);
+    return { x: dx * cos - dy * sin, y: dx * sin + dy * cos };
+  }
+
+  // The marker point: `spreadPx` from `center` (the needle), along `angleDeg`. Returns null for
+  // non-finite/negative input (sane values).
+  function markerPoint(center, angleDeg, spreadPx) {
+    if (
+      !center || !isFiniteNumber(center.x) || !isFiniteNumber(center.y) ||
+      !isFiniteNumber(angleDeg) || !isFiniteNumber(spreadPx) || spreadPx < 0
+    ) {
+      return null;
+    }
+    var rad = (angleDeg * Math.PI) / 180;
+    return { x: center.x + spreadPx * Math.cos(rad), y: center.y + spreadPx * Math.sin(rad) };
+  }
+
+  // The fixed world-space direction the hinge sits offset in, from the needle-marker line's own
+  // midpoint, for a harppi oriented at `angleDeg` -- one consistent side, chosen arbitrarily and
+  // used everywhere else in this module (hingePoint, the hinge-drag mapping, the bow's bisector).
+  // In the harppi's own local frame (toLocalFrame above) this is local (0, -1); rotating that back
+  // by `angleDeg` gives (sin(angleDeg), -cos(angleDeg)). Returns null for non-finite input.
+  function hingeSideUnit(angleDeg) {
+    if (!isFiniteNumber(angleDeg)) {
+      return null;
+    }
+    var rad = (angleDeg * Math.PI) / 180;
+    return { x: Math.sin(rad), y: -Math.cos(rad) };
+  }
+
+  // The apex half-angle (radians) of the isoceles triangle (hinge at the apex, needle/marker at
+  // the base) for a given `spreadPx`/`armLengthPx`: asin(spreadPx / (2 * armLengthPx)), clamped
+  // into asin's own domain (a spread at or past the degenerate 2 * armLengthPx ceiling clamps to
+  // the flat right angle rather than producing NaN -- sane values). Returns null for non-finite or
+  // non-positive armLengthPx.
+  function apexHalfAngleRad(spreadPx, armLengthPx) {
+    if (!isFiniteNumber(spreadPx) || spreadPx < 0 || !isFiniteNumber(armLengthPx) || armLengthPx <= 0) {
+      return null;
+    }
+    var ratio = spreadPx / (2 * armLengthPx);
+    return Math.asin(Math.max(-1, Math.min(1, ratio)));
+  }
+
+  // The hinge's own height above the needle-marker line, for a given `spreadPx`/`armLengthPx`:
+  // sqrt(armLengthPx^2 - (spreadPx/2)^2) -- the isoceles triangle's own altitude from its apex.
+  // Returns null when `spreadPx` exceeds what this arm length can reach (the triangle inequality,
+  // 2 * armLengthPx) or any input is non-finite -- sane values, never NaN.
+  function hingeHeightPx(spreadPx, armLengthPx) {
+    if (!isFiniteNumber(spreadPx) || spreadPx < 0 || !isFiniteNumber(armLengthPx) || armLengthPx <= 0) {
+      return null;
+    }
+    var half = spreadPx / 2;
+    var inner = armLengthPx * armLengthPx - half * half;
+    if (inner < 0) {
+      return null;
+    }
+    return Math.sqrt(inner);
+  }
+
+  // The inverse of hingeHeightPx: the spread that would put the hinge at `heightPx` above the
+  // needle-marker line, for the given `armLengthPx` -- 2 * sqrt(armLengthPx^2 - heightPx^2),
+  // `heightPx` clamped into [0, armLengthPx] first (sane values: a drag past either extreme clamps
+  // to the nearest reachable spread rather than going imaginary). Returns null for non-finite or
+  // non-positive armLengthPx.
+  function spreadPxFromHingeHeight(heightPx, armLengthPx) {
+    if (!isFiniteNumber(heightPx) || !isFiniteNumber(armLengthPx) || armLengthPx <= 0) {
+      return null;
+    }
+    var h = Math.max(0, Math.min(armLengthPx, heightPx));
+    var inner = armLengthPx * armLengthPx - h * h;
+    return 2 * Math.sqrt(Math.max(0, inner));
+  }
+
+  // The hinge point itself, derived from the needle (`center`), the marker bearing (`angleDeg`)
+  // and the current `spreadPx`/`armLengthPx` -- the needle-marker midpoint, offset by the hinge's
+  // own height along the fixed hinge side (hingeSideUnit). Returns null for any degenerate or
+  // non-finite input (each already sane-values-checked by the functions it composes).
+  function hingePoint(center, angleDeg, spreadPx, armLengthPx) {
+    var marker = markerPoint(center, angleDeg, spreadPx);
+    var side = hingeSideUnit(angleDeg);
+    var height = hingeHeightPx(spreadPx, armLengthPx);
+    if (!marker || !side || height === null || !center || !isFiniteNumber(center.x) || !isFiniteNumber(center.y)) {
+      return null;
+    }
+    var midX = (center.x + marker.x) / 2;
+    var midY = (center.y + marker.y) / 2;
+    return { x: midX + height * side.x, y: midY + height * side.y };
+  }
+
+  // The bow's own bisector direction (radians, screen/chart-space angle -- the two frames agree,
+  // see draw()'s own comment on why) for a harppi oriented at `angleDeg`: the direction from the
+  // hinge back toward the needle-marker line's midpoint, i.e. the opposite of hingeSideUnit.
+  // Returns null for non-finite input.
+  function bisectorAngleRad(angleDeg) {
+    var side = hingeSideUnit(angleDeg);
+    if (!side) {
+      return null;
+    }
+    return Math.atan2(-side.y, -side.x);
+  }
+
+  // The new bearing (degrees, [0, 360)) for swinging the harppi so its marker/pivot arm points at
+  // `point` from `center` (the needle) -- used for both the marker-end and the pivot/"top" drags
+  // (H6: both swing about the needle; only the marker drag also draws, decided one level up in
+  // the DOM wiring below). Returns null when `point` sits on top of `center` (no defined
+  // direction) or any input is non-finite -- sane values: keep the previous bearing rather than
+  // spin toward an arbitrary one.
+  function swingAngleDeg(center, point) {
+    if (
+      !center || !isFiniteNumber(center.x) || !isFiniteNumber(center.y) ||
+      !point || !isFiniteNumber(point.x) || !isFiniteNumber(point.y)
+    ) {
+      return null;
+    }
+    var dx = point.x - center.x;
+    var dy = point.y - center.y;
+    if (Math.sqrt(dx * dx + dy * dy) < 1e-6) {
+      return null;
+    }
+    return normalizeAngleDeg((Math.atan2(dy, dx) * 180) / Math.PI);
+  }
+
+  // H5: dragging the yellow hinge circle sets the spread, needle and bearing both fixed, by
+  // reading how far `point` sits from the needle-marker line (toLocalFrame's own local y, negated
+  // to match hingeSideUnit's sign convention, clamped into [0, armLengthPx] -- past either end
+  // clamps to the nearest reachable spread) and mapping that height back to a spread via
+  // spreadPxFromHingeHeight. Returns the *raw*, unsnapped spread in chart px, or null for
+  // degenerate/non-finite input -- the caller (chart-tools.js's wiring, via snapSpreadKm) is
+  // responsible for snapping to the configured step.
+  function hingeDragSpreadPx(point, center, angleDeg, armLengthPx) {
+    var local = toLocalFrame(point, center, angleDeg);
+    if (!local || !isFiniteNumber(armLengthPx) || armLengthPx <= 0) {
+      return null;
+    }
+    var height = Math.max(0, Math.min(armLengthPx, -local.y));
+    return spreadPxFromHingeHeight(height, armLengthPx);
+  }
+
+  // armLengthKm = maxSpreadKm / ARM_LENGTH_SPREAD_MARGIN (see that constant's own comment for the
+  // derivation). Returns null for non-finite or non-positive maxSpreadKm.
+  function armLengthKmFromMaxSpread(maxSpreadKm) {
+    if (!isFiniteNumber(maxSpreadKm) || maxSpreadKm <= 0) {
+      return null;
+    }
+    return maxSpreadKm / ARM_LENGTH_SPREAD_MARGIN;
+  }
+
+  // Rounds `spreadKm` to the nearest multiple of `stepKm` and clamps the result into
+  // [stepKm, maxSpreadKm] -- "spread snapping to the configured step" (H5), with a minimum of one
+  // step rather than zero (a zero-spread harppi has a degenerate, marker-on-needle triangle).
+  // Returns null for non-finite input or a non-positive step/max (sane values).
+  function snapSpreadKm(spreadKm, stepKm, maxSpreadKm) {
+    if (
+      !isFiniteNumber(spreadKm) ||
+      !isFiniteNumber(stepKm) || stepKm <= 0 ||
+      !isFiniteNumber(maxSpreadKm) || maxSpreadKm <= 0
+    ) {
+      return null;
+    }
+    var snapped = Math.round(spreadKm / stepKm) * stepKm;
+    return Math.max(stepKm, Math.min(maxSpreadKm, snapped));
+  }
+
+  // Clamps a stored spread (chart px) into what the *current* (live) arm length can reach, one
+  // step short of the config's own maxSpreadKm ceiling -- used wherever a persisted or
+  // config-derived spread is read for geometry, so a harppi saved under one tools-config.json and
+  // reloaded under a smaller one degrades to the new ceiling instead of producing a degenerate (or
+  // NaN) triangle. Returns 0 for non-finite input (sane values).
+  function clampSpreadPx(spreadPx, maxSpreadKm) {
+    if (!isFiniteNumber(spreadPx) || !isFiniteNumber(maxSpreadKm) || maxSpreadKm <= 0) {
+      return 0;
+    }
+    return Math.max(0, Math.min(spreadPx, maxSpreadKm * CHART_PX_PER_KM));
+  }
+
+  // Hit-tests `point` (chart px, same frame as `center`) against the harppi at
+  // `center`/`angleDeg`/`spreadPx`/`armLengthPx`: the small yellow hinge circle first (most
+  // specific), then the marker tip, then the needle ("body" -- chart-tools.js's existing generic
+  // move gesture handles this unchanged, H6), then the broader pivot/"top" zone around the hinge
+  // (checked last, since it is the widest and centred on the same point as the hinge circle --
+  // the hinge circle must win when the point is inside *both*). `radii`:
+  // {needleHitRadius, markerHitRadius, hingeHitRadius, pivotHitRadius}, each chart px. Returns
+  // null (no hit), {zone: "body"} (needle), or {zone: "handle", part: "marker" | "pivot" |
+  // "hinge"}.
+  function hitTestHarppi(point, center, angleDeg, spreadPx, armLengthPx, radii) {
+    if (!point || !isFiniteNumber(point.x) || !isFiniteNumber(point.y) || !radii) {
+      return null;
+    }
+    var marker = markerPoint(center, angleDeg, spreadPx);
+    var hinge = hingePoint(center, angleDeg, spreadPx, armLengthPx);
+    if (!marker || !hinge || !center || !isFiniteNumber(center.x) || !isFiniteNumber(center.y)) {
+      return null;
+    }
+    function within(p, r) {
+      if (!isFiniteNumber(r) || r <= 0) {
+        return false;
+      }
+      var dx = point.x - p.x;
+      var dy = point.y - p.y;
+      return Math.sqrt(dx * dx + dy * dy) <= r;
+    }
+    if (within(hinge, radii.hingeHitRadius)) {
+      return { zone: "handle", part: "hinge" };
+    }
+    if (within(marker, radii.markerHitRadius)) {
+      return { zone: "handle", part: "marker" };
+    }
+    if (within(center, radii.needleHitRadius)) {
+      return { zone: "body" };
+    }
+    if (within(hinge, radii.pivotHitRadius)) {
+      return { zone: "handle", part: "pivot" };
+    }
+    return null;
+  }
+
+  // The bow's engraved scale: one entry per round `tickStepPx` of spread from 0 to `maxSpreadPx`,
+  // each carrying the apex half-angle (radians) a harppi of `armLengthPx` would have at that
+  // spread -- draw() places each tick at bisectorAngleRad +/- this angle, so the current marker
+  // arm (whose own angle is exactly apexHalfAngleRad(currentSpread, armLengthPx) from the
+  // bisector) always points at the tick matching its own reading, the same way a real compass's
+  // engraved bow shows the opening against a fixed scale. `major` every
+  // HARPPI_MAJOR_TICK_STEP_COUNT steps, by the same tolerance-based test ruler.js's own
+  // buildTickList uses (so a float step still lands exactly). Degenerate/non-finite input, or more
+  // than HARPPI_MAX_TICKS, returns [] rather than NaN (sane values).
+  function quadrantTickList(armLengthPx, maxSpreadPx, tickStepPx) {
+    if (
+      !isFiniteNumber(armLengthPx) || armLengthPx <= 0 ||
+      !isFiniteNumber(maxSpreadPx) || maxSpreadPx <= 0 ||
+      !isFiniteNumber(tickStepPx) || tickStepPx <= 0
+    ) {
+      return [];
+    }
+    var count = Math.floor(maxSpreadPx / tickStepPx + 1e-9);
+    if (count > HARPPI_MAX_TICKS) {
+      return [];
+    }
+    var majorStepPx = tickStepPx * HARPPI_MAJOR_TICK_STEP_COUNT;
+    var ticks = [];
+    for (var i = 0; i <= count; i++) {
+      var spreadPx = i * tickStepPx;
+      if (spreadPx > maxSpreadPx + 1e-6) {
+        break;
+      }
+      var angleRad = apexHalfAngleRad(spreadPx, armLengthPx);
+      if (angleRad === null) {
+        continue;
+      }
+      var ratio = spreadPx / majorStepPx;
+      var major = Math.abs(ratio - Math.round(ratio)) * majorStepPx < tickStepPx * 1e-3;
+      ticks.push({ spreadPx: spreadPx, angleRad: angleRad, major: major });
+    }
+    return ticks;
+  }
+
+  // The label for a tick at `spreadPx` from zero, in km -- duplicated from ruler.js's own
+  // tickLabelKm (self-contained convention). Rounded to the metre so a float step prints cleanly;
+  // a non-finite offset gives "" (sane values).
+  function tickLabelKm(spreadPx) {
+    if (!isFiniteNumber(spreadPx)) {
+      return "";
+    }
+    var km = Math.round((spreadPx / CHART_PX_PER_KM) * 1000) / 1000;
+    return String(km === 0 ? 0 : km);
+  }
+
+  // The harppi spec to use from a parsed tools-config.json object (H8: "first entry is used").
+  // Returns {spec, error}: config.harppis[0] as {maxSpreadKm, spreadStepKm} when valid, else
+  // DEFAULT_HARPPI_SPEC with `error` saying why, for the page to log -- the same shape and the
+  // same validation posture as ruler.js's own rulerSpecFromConfig.
+  function harppiSpecFromConfig(config) {
+    function fallback(error) {
+      return { spec: DEFAULT_HARPPI_SPEC, error: error };
+    }
+    if (!config || typeof config !== "object" || !Array.isArray(config.harppis) || config.harppis.length === 0) {
+      return fallback("no harppis configured");
+    }
+    var h = config.harppis[0];
+    if (!h || typeof h !== "object") {
+      return fallback("first harppi is not an object");
+    }
+    var maxSpreadKm = h.max_spread_km;
+    var spreadStepKm = h.spread_step_km;
+    if (!isFiniteNumber(maxSpreadKm) || !isFiniteNumber(spreadStepKm)) {
+      return fallback("max_spread_km and spread_step_km must both be numbers");
+    }
+    if (spreadStepKm < HARPPI_MIN_STEP_KM) {
+      return fallback("spread_step_km below " + HARPPI_MIN_STEP_KM);
+    }
+    if (!(spreadStepKm <= maxSpreadKm && maxSpreadKm <= HARPPI_MAX_SPREAD_KM_CAP)) {
+      return fallback("need spread_step_km <= max_spread_km <= " + HARPPI_MAX_SPREAD_KM_CAP);
+    }
+    if (maxSpreadKm / spreadStepKm > HARPPI_MAX_TICKS) {
+      return fallback("more than " + HARPPI_MAX_TICKS + " scale ticks");
+    }
+    return { spec: { maxSpreadKm: maxSpreadKm, spreadStepKm: spreadStepKm }, error: null };
+  }
+
+  var core = {
+    CHART_M_PER_PX: CHART_M_PER_PX,
+    CHART_PX_PER_KM: CHART_PX_PER_KM,
+    DEFAULT_HARPPI_SPEC: DEFAULT_HARPPI_SPEC,
+    HARPPI_MAX_TICKS: HARPPI_MAX_TICKS,
+    ARM_LENGTH_SPREAD_MARGIN: ARM_LENGTH_SPREAD_MARGIN,
+    normalizeAngleDeg: normalizeAngleDeg,
+    toLocalFrame: toLocalFrame,
+    markerPoint: markerPoint,
+    hingeSideUnit: hingeSideUnit,
+    apexHalfAngleRad: apexHalfAngleRad,
+    hingeHeightPx: hingeHeightPx,
+    spreadPxFromHingeHeight: spreadPxFromHingeHeight,
+    hingePoint: hingePoint,
+    bisectorAngleRad: bisectorAngleRad,
+    swingAngleDeg: swingAngleDeg,
+    hingeDragSpreadPx: hingeDragSpreadPx,
+    armLengthKmFromMaxSpread: armLengthKmFromMaxSpread,
+    snapSpreadKm: snapSpreadKm,
+    clampSpreadPx: clampSpreadPx,
+    hitTestHarppi: hitTestHarppi,
+    quadrantTickList: quadrantTickList,
+    tickLabelKm: tickLabelKm,
+    harppiSpecFromConfig: harppiSpecFromConfig
+  };
+
+  // DOM/chart-tools wiring. Guarded so this file loads cleanly under `node --test` (no
+  // `document`/`window`) as well as in the browser -- only the pure functions above are reachable
+  // from Node.
+  if (typeof document !== "undefined" && typeof window !== "undefined") {
+    // Wires the harppi onto an already-constructed OpenSeadragon viewer and chart-tools manager.
+    // `options`:
+    //   viewer           -- the OpenSeadragon.Viewer instance.
+    //   manager          -- the shared chart-tools manager (ChartTools.createManager).
+    //   toolbarContainer -- an empty element this populates with the "Harppi" (add instance)
+    //                       button.
+    //   isMarkerActive   -- `() => boolean`, true while drawing.js has a marker colour selected
+    //                       (not "hand" mode) -- read once at the start of a marker-end drag, to
+    //                       decide whether that drag draws (H6) or only swings (the task's own "in
+    //                       hand mode a marker-end drag only swings").
+    //   selectedColor    -- `() => string | null`, the currently selected marker colour (for the
+    //                       marker tip's own look, H4) or null in hand mode.
+    //   beginStroke/extendStroke/endStroke -- the narrow interface onto drawing.js's own
+    //                       beginExternalStroke/extendExternalStroke/endExternalStroke (that
+    //                       module's own comment), each taking/returning what those do.
+    // Returns a controller with `setConfig(config)` (H8) and `onTierOpened(terrainKey, tier)`
+    // (U1, the same convention every RC-3 module uses).
+    core.createController = function (options) {
+      var viewer = options.viewer;
+      var manager = options.manager;
+      var toolbarContainer = options.toolbarContainer;
+
+      var enabled = false; // U1: tier === "32m"
+      var spec = DEFAULT_HARPPI_SPEC;
+
+      // Same measurement ruler.js's own screenPxPerChartPx makes: distance between two chart
+      // points one chart px apart, once mapped to the viewer element -- robust to rotation/flip.
+      // Read fresh on every call, never cached (the viewport can be mid-animation when a press or
+      // a draw tick lands).
+      function screenPxPerChartPx() {
+        var p0 = viewer.viewport.imageToViewerElementCoordinates(new OpenSeadragon.Point(0, 0));
+        var p1 = viewer.viewport.imageToViewerElementCoordinates(new OpenSeadragon.Point(1, 0));
+        var dx = p1.x - p0.x;
+        var dy = p1.y - p0.y;
+        return Math.sqrt(dx * dx + dy * dy);
+      }
+
+      // The arm length (chart px) for the *current* config, read live rather than baked into an
+      // instance at construction (module comment above: "existing harppis keep their own spread
+      // and take the new arm length" -- the same posture ruler.js's own ticks already have).
+      function currentArmLengthPx() {
+        var armKm = core.armLengthKmFromMaxSpread(spec.maxSpreadKm);
+        return isFiniteNumber(armKm) ? armKm * CHART_PX_PER_KM : DEFAULT_ARM_LENGTH_PX_FALLBACK;
+      }
+
+      function drawHandle(ctx, cx, cy, radiusPx) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, radiusPx, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(255, 221, 0, 0.9)";
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
+        ctx.stroke();
+      }
+
+      // Builds one harppi instance. `initial`: `{center: {x, y}, angleDeg, lengthPx}` (chart px/
+      // degrees) -- a stored `lengthPx` (a harppi restored from session storage) is kept if finite
+      // and positive, clamped to what the live config's arm length can reach (clampSpreadPx); a
+      // new harppi (no stored length) opens to half the configured maximum spread.
+      function factory(initial) {
+        var markerDrawActive = false; // set once per marker-end drag, see handleDragStart below
+
+        var defaultSpreadPx = (spec.maxSpreadKm * CHART_PX_PER_KM) / 2;
+        var storedSpreadPx = isFiniteNumber(initial.lengthPx) && initial.lengthPx > 0 ? initial.lengthPx : defaultSpreadPx;
+
+        var tool = {
+          center: { x: initial.center.x, y: initial.center.y },
+          angleDeg: normalizeAngleDeg(initial.angleDeg),
+          lengthPx: core.clampSpreadPx(storedSpreadPx, spec.maxSpreadKm),
+          hitTest: function (point) {
+            var armPx = currentArmLengthPx();
+            var spreadPx = core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm);
+            var radii = {
+              needleHitRadius: armPx * NEEDLE_HIT_RADIUS_ARM_FRACTION,
+              markerHitRadius: armPx * MARKER_HIT_RADIUS_ARM_FRACTION,
+              hingeHitRadius: armPx * HINGE_HIT_RADIUS_ARM_FRACTION,
+              pivotHitRadius: armPx * PIVOT_HIT_RADIUS_ARM_FRACTION
+            };
+            return core.hitTestHarppi(point, tool.center, tool.angleDeg, spreadPx, armPx, radii);
+          },
+          // H5/H6: a marker or pivot drag swings about the needle (returns a new `angleDeg`,
+          // `center`/`lengthPx` unchanged); a hinge drag sets the spread with the needle and
+          // bearing both fixed (returns a new `lengthPx`, `center`/`angleDeg` unchanged) --
+          // chart-tools.js's own generalised gesture dispatch (that module's own comment) applies
+          // whichever of `center`/`angleDeg`/`lengthPx` the result actually carries. A marker drag
+          // also draws, as a side effect, not through the returned value (see
+          // handleDragStart/handleDragEnd below for where that stroke opens and closes).
+          handleDrag: function (zone, point) {
+            var spreadPx = core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm);
+            if (zone.part === "marker" || zone.part === "pivot") {
+              var angle = core.swingAngleDeg(tool.center, point);
+              if (angle === null) {
+                return null;
+              }
+              if (zone.part === "marker" && markerDrawActive && typeof options.extendStroke === "function") {
+                var newMarker = core.markerPoint(tool.center, angle, spreadPx);
+                if (newMarker) {
+                  options.extendStroke([newMarker.x, newMarker.y]);
+                }
+              }
+              return { center: tool.center, angleDeg: angle };
+            }
+            if (zone.part === "hinge") {
+              var armPx = currentArmLengthPx();
+              var rawPx = core.hingeDragSpreadPx(point, tool.center, tool.angleDeg, armPx);
+              if (rawPx === null) {
+                return null;
+              }
+              var snappedKm = core.snapSpreadKm(rawPx / CHART_PX_PER_KM, spec.spreadStepKm, spec.maxSpreadKm);
+              if (snappedKm === null) {
+                return null;
+              }
+              return { center: tool.center, angleDeg: tool.angleDeg, lengthPx: snappedKm * CHART_PX_PER_KM };
+            }
+            return null;
+          },
+          // Fires once, right as a handle-zone gesture begins (chart-tools.js's own
+          // onPointerDownCapture, after the gesture object is created). Only the marker-end drag
+          // does anything: it decides, once, whether this drag draws (a marker colour is
+          // selected) and opens the stroke at the marker's own current position if so -- "the
+          // narrow interface into drawing.js" the plan asked for.
+          handleDragStart: function (zone) {
+            if (zone.part !== "marker") {
+              return;
+            }
+            markerDrawActive = Boolean(options.isMarkerActive && options.isMarkerActive());
+            if (markerDrawActive && typeof options.beginStroke === "function") {
+              var spreadPx = core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm);
+              var marker = core.markerPoint(tool.center, tool.angleDeg, spreadPx);
+              if (marker) {
+                options.beginStroke([marker.x, marker.y]);
+              }
+            }
+          },
+          // Fires once, right as a handle-zone gesture ends (release, cancel, or abandoned by a
+          // second pointer landing -- chart-tools.js's own onPointerUpCapture/onPointerDownCapture).
+          handleDragEnd: function (zone) {
+            if (zone.part !== "marker") {
+              return;
+            }
+            if (markerDrawActive && typeof options.endStroke === "function") {
+              options.endStroke();
+            }
+            markerDrawActive = false;
+          },
+          // Paints the instance onto chart-tools.js's shared canvas: the two arms (needle-to-hinge,
+          // marker-to-hinge), the fixed engraved bow between them with its km scale (the current
+          // marker arm's own angle, by construction, points at the tick matching its reading --
+          // see quadrantTickList's own comment), the yellow hinge handle, the needle tip, and the
+          // marker tip in the selected toolbar colour (H4).
+          draw: function (ctx, project) {
+            var scale = screenPxPerChartPx();
+            if (!isFiniteNumber(scale) || scale <= 0) {
+              return;
+            }
+            var armPx = currentArmLengthPx();
+            var spreadPx = core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm);
+            var marker = core.markerPoint(tool.center, tool.angleDeg, spreadPx);
+            var hinge = core.hingePoint(tool.center, tool.angleDeg, spreadPx, armPx);
+            var bisectorRad = core.bisectorAngleRad(tool.angleDeg);
+            if (!marker || !hinge || bisectorRad === null) {
+              return;
+            }
+            var needleS = project(tool.center);
+            var markerS = project(marker);
+            var hingeS = project(hinge);
+
+            ctx.save();
+            ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(hingeS.x, hingeS.y);
+            ctx.lineTo(needleS.x, needleS.y);
+            ctx.moveTo(hingeS.x, hingeS.y);
+            ctx.lineTo(markerS.x, markerS.y);
+            ctx.stroke();
+
+            // The bow: a fixed arc (the physical scale is always printed in full -- the arms'
+            // *current* angle shows the reading against it, the bow itself never resizes).
+            var apexHalfMaxRad = core.apexHalfAngleRad(spec.maxSpreadKm * CHART_PX_PER_KM, armPx);
+            if (apexHalfMaxRad !== null) {
+              var bowRadiusPx = armPx * BOW_RADIUS_ARM_FRACTION * scale;
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.arc(hingeS.x, hingeS.y, bowRadiusPx, bisectorRad - apexHalfMaxRad, bisectorRad + apexHalfMaxRad);
+              ctx.stroke();
+
+              var tickLenPx = Math.max(bowRadiusPx * TICK_LEN_BOW_FRACTION, 2);
+              var majorTickLenPx = Math.max(bowRadiusPx * MAJOR_TICK_LEN_BOW_FRACTION, 4);
+              var ticks = core.quadrantTickList(armPx, spec.maxSpreadKm * CHART_PX_PER_KM, spec.spreadStepKm * CHART_PX_PER_KM);
+              var labelHeightPx = bowRadiusPx * LABEL_HEIGHT_BOW_FRACTION;
+              if (labelHeightPx >= LABEL_MIN_SCREEN_PX) {
+                ctx.font = labelHeightPx.toFixed(1) + "px sans-serif";
+                ctx.fillStyle = "rgba(40, 30, 10, 0.9)";
+                ctx.textAlign = "left";
+                ctx.textBaseline = "middle";
+              }
+              ticks.forEach(function (tick) {
+                [1, -1].forEach(function (sign) {
+                  var angle = bisectorRad + sign * tick.angleRad;
+                  var innerR = bowRadiusPx - (tick.major ? majorTickLenPx : tickLenPx);
+                  var cosA = Math.cos(angle);
+                  var sinA = Math.sin(angle);
+                  ctx.beginPath();
+                  ctx.moveTo(hingeS.x + innerR * cosA, hingeS.y + innerR * sinA);
+                  ctx.lineTo(hingeS.x + bowRadiusPx * cosA, hingeS.y + bowRadiusPx * sinA);
+                  ctx.stroke();
+                  // Labelled only on the marker side -- the marker arm sits at
+                  // bisectorRad - apexHalfAngleRad(currentSpread), i.e. the sign === -1 ticks
+                  // (verified against the actual geometry, not assumed: needle arm = bisector +
+                  // apexHalf, marker arm = bisector - apexHalf, for every angleDeg) -- to avoid
+                  // doubling every number.
+                  if (tick.major && sign < 0 && labelHeightPx >= LABEL_MIN_SCREEN_PX) {
+                    var labelR = bowRadiusPx + 2;
+                    ctx.fillText(core.tickLabelKm(tick.spreadPx), hingeS.x + labelR * cosA, hingeS.y + labelR * sinA);
+                  }
+                });
+              });
+            }
+
+            var needleDrawRadiusPx = armPx * NEEDLE_DRAW_RADIUS_ARM_FRACTION * scale;
+            var markerDrawRadiusPx = armPx * MARKER_DRAW_RADIUS_ARM_FRACTION * scale;
+            var hingeDrawRadiusPx = armPx * HINGE_DRAW_RADIUS_ARM_FRACTION * scale;
+
+            // Needle tip: a small dark dot, distinct from the marker's own coloured tip (H4).
+            ctx.beginPath();
+            ctx.arc(needleS.x, needleS.y, needleDrawRadiusPx, 0, Math.PI * 2);
+            ctx.fillStyle = "rgba(40, 30, 10, 0.9)";
+            ctx.fill();
+
+            // Marker tip: the selected toolbar colour (H4); a neutral grey while no colour is
+            // selected (hand mode) -- there is nothing to "load" the pencil with yet.
+            var markerColor = (options.selectedColor && options.selectedColor()) || "rgba(130, 130, 130, 0.9)";
+            ctx.beginPath();
+            ctx.arc(markerS.x, markerS.y, markerDrawRadiusPx, 0, Math.PI * 2);
+            ctx.fillStyle = markerColor;
+            ctx.fill();
+
+            drawHandle(ctx, hingeS.x, hingeS.y, hingeDrawRadiusPx);
+            ctx.restore();
+          }
+        };
+        return tool;
+      }
+
+      var DEFAULT_ARM_LENGTH_PX_FALLBACK =
+        (core.armLengthKmFromMaxSpread(DEFAULT_HARPPI_SPEC.maxSpreadKm) || 1) * CHART_PX_PER_KM;
+
+      var harppiButton = document.createElement("button");
+      harppiButton.type = "button";
+      harppiButton.className = "draw-tool-btn";
+      harppiButton.textContent = "Harppi";
+      harppiButton.title = "Add a drawing compass";
+      harppiButton.disabled = true;
+      harppiButton.addEventListener("click", function () {
+        if (enabled) {
+          manager.addInstance("harppi");
+        }
+      });
+      toolbarContainer.appendChild(harppiButton);
+
+      manager.registerKind("harppi", factory, harppiButton);
+
+      return {
+        // Apply a parsed tools-config.json object (H8). An invalid or missing first harppi keeps
+        // the built-in default; the reason is logged to the console, like ruler.js's own
+        // setConfig. Existing harppis keep their own spread and take the new arm length/scale
+        // (module comment above).
+        setConfig: function (config) {
+          var result = core.harppiSpecFromConfig(config);
+          if (result.error) {
+            console.warn("tools-config.json: " + result.error + "; using the built-in 40 km harppi");
+          }
+          spec = result.spec;
+          manager.redraw();
+        },
+        // Call on every terrain/tier open (U1), the same convention every RC-3 module uses.
+        onTierOpened: function (terrainKey, tier) {
+          enabled = tier === "32m";
+          harppiButton.disabled = !enabled;
+          manager.setKindEnabled("harppi", enabled);
+        }
+      };
+    };
+  }
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = core;
+  }
+  if (typeof window !== "undefined") {
+    window.PetrobrainHarppi = core;
+  }
+})();

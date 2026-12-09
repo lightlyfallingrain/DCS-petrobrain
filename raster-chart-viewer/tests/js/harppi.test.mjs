@@ -1,0 +1,358 @@
+// RC-3: unit tests for harppi.js's pure core (no DOM) -- the drawing compass's own geometry
+// (needle/marker/hinge derivation, the hinge-drag-sets-spread mapping, the four hit zones, the
+// bow's engraved scale) and its tools-config.json parsing. The mechanics it shares with every
+// chart tool (point-in-rect, z-order, gesture dispatch) live in chart-tools.js and are tested in
+// chart-tools.test.mjs instead; the DOM/chart-tools wiring (the per-instance factory closure,
+// like ruler.js's own) is not separately unit-tested, same convention as ruler.test.mjs. Video
+// game add-on context -- this tests a browser measuring/drawing tool over DCS World's own
+// RasterCharts, nothing here touches real hardware.
+//
+// Run with: node --test raster-chart-viewer/tests/js/*.test.mjs
+// (the bare directory form fails to discover .mjs files on Node 22 here)
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import Harppi from "../../static/harppi.js";
+
+// -- normalizeAngleDeg (duplicated from ruler.js's own; smoke only) ---------
+
+test("normalizeAngleDeg wraps into [0, 360) and rejects non-finite input to 0", () => {
+  assert.equal(Harppi.normalizeAngleDeg(370), 10);
+  assert.equal(Harppi.normalizeAngleDeg(-10), 350);
+  assert.equal(Harppi.normalizeAngleDeg(NaN), 0);
+});
+
+// -- markerPoint -------------------------------------------------------------
+
+test("markerPoint sits `spreadPx` from center along angleDeg", () => {
+  assert.deepEqual(Harppi.markerPoint({ x: 0, y: 0 }, 0, 8), { x: 8, y: 0 });
+  const m = Harppi.markerPoint({ x: 0, y: 0 }, 90, 8);
+  assert.ok(Math.abs(m.x) < 1e-9);
+  assert.ok(Math.abs(m.y - 8) < 1e-9);
+});
+
+test("markerPoint rejects non-finite or negative spread (sane values)", () => {
+  assert.equal(Harppi.markerPoint({ x: 0, y: 0 }, 0, NaN), null);
+  assert.equal(Harppi.markerPoint({ x: 0, y: 0 }, 0, -1), null);
+  assert.equal(Harppi.markerPoint(null, 0, 1), null);
+});
+
+// -- hingeSideUnit -------------------------------------------------------------
+
+test("hingeSideUnit at angleDeg 0 points in -y", () => {
+  const s = Harppi.hingeSideUnit(0);
+  assert.ok(Math.abs(s.x) < 1e-9);
+  assert.ok(Math.abs(s.y + 1) < 1e-9);
+});
+
+test("hingeSideUnit rejects non-finite input (sane values)", () => {
+  assert.equal(Harppi.hingeSideUnit(NaN), null);
+});
+
+// -- apexHalfAngleRad ---------------------------------------------------------
+
+test("apexHalfAngleRad: a 6-8-10 triangle (half-base 3, arm 5) gives asin(0.6)", () => {
+  const rad = Harppi.apexHalfAngleRad(6, 5);
+  assert.ok(Math.abs(rad - Math.asin(0.6)) < 1e-9);
+});
+
+test("apexHalfAngleRad clamps a spread at or past the degenerate ceiling instead of NaN", () => {
+  assert.ok(Math.abs(Harppi.apexHalfAngleRad(10, 5) - Math.PI / 2) < 1e-9);
+  assert.ok(Math.abs(Harppi.apexHalfAngleRad(100, 5) - Math.PI / 2) < 1e-9);
+});
+
+test("apexHalfAngleRad returns null for non-finite/non-positive armLengthPx", () => {
+  assert.equal(Harppi.apexHalfAngleRad(5, 0), null);
+  assert.equal(Harppi.apexHalfAngleRad(5, NaN), null);
+  assert.equal(Harppi.apexHalfAngleRad(NaN, 5), null);
+});
+
+// -- hingeHeightPx / spreadPxFromHingeHeight (inverse pair) -------------------
+
+test("hingeHeightPx: spread 8, arm 5 -> height 3 (6-8-10 triangle, halved)", () => {
+  assert.ok(Math.abs(Harppi.hingeHeightPx(8, 5) - 3) < 1e-9);
+});
+
+test("hingeHeightPx returns null once spread exceeds what the arm length can reach", () => {
+  assert.equal(Harppi.hingeHeightPx(10.001, 5), null);
+});
+
+test("hingeHeightPx returns null for non-finite/negative spread or non-positive arm (sane values)", () => {
+  assert.equal(Harppi.hingeHeightPx(-1, 5), null);
+  assert.equal(Harppi.hingeHeightPx(NaN, 5), null);
+  assert.equal(Harppi.hingeHeightPx(5, 0), null);
+});
+
+test("spreadPxFromHingeHeight is hingeHeightPx's inverse", () => {
+  assert.ok(Math.abs(Harppi.spreadPxFromHingeHeight(3, 5) - 8) < 1e-9);
+  assert.ok(Math.abs(Harppi.spreadPxFromHingeHeight(0, 5) - 10) < 1e-9);
+  assert.ok(Math.abs(Harppi.spreadPxFromHingeHeight(5, 5) - 0) < 1e-9);
+});
+
+test("spreadPxFromHingeHeight clamps an out-of-range height instead of going imaginary (sane values)", () => {
+  assert.ok(Math.abs(Harppi.spreadPxFromHingeHeight(-1, 5) - 10) < 1e-9); // clamped to height 0
+  assert.ok(Math.abs(Harppi.spreadPxFromHingeHeight(999, 5) - 0) < 1e-9); // clamped to height = arm
+});
+
+test("spreadPxFromHingeHeight returns null for non-finite/non-positive armLengthPx", () => {
+  assert.equal(Harppi.spreadPxFromHingeHeight(3, 0), null);
+  assert.equal(Harppi.spreadPxFromHingeHeight(NaN, 5), null);
+});
+
+// -- hingePoint ----------------------------------------------------------------
+
+test("hingePoint: a 6-8-10 triangle, needle at origin, angleDeg 0", () => {
+  // marker at (8, 0); hinge is the needle-marker midpoint (4, 0) offset by height 3 along
+  // hingeSideUnit(0) = (0, -1) -> (4, -3). Both arms then measure exactly 5 (the arm length).
+  const hinge = Harppi.hingePoint({ x: 0, y: 0 }, 0, 8, 5);
+  assert.ok(Math.abs(hinge.x - 4) < 1e-9);
+  assert.ok(Math.abs(hinge.y + 3) < 1e-9);
+  const needleArm = Math.hypot(hinge.x - 0, hinge.y - 0);
+  const markerArm = Math.hypot(hinge.x - 8, hinge.y - 0);
+  assert.ok(Math.abs(needleArm - 5) < 1e-9);
+  assert.ok(Math.abs(markerArm - 5) < 1e-9);
+});
+
+test("hingePoint returns null once spread exceeds what the arm length can reach", () => {
+  assert.equal(Harppi.hingePoint({ x: 0, y: 0 }, 0, 10.001, 5), null);
+});
+
+// -- bisectorAngleRad and the arm-angle relationship ---------------------------
+// (the general relationship this module's own draw() relies on to label only the marker side's
+// ticks -- verified by direct computation here, not assumed, per this project's own "say what
+// would make it false" rule)
+
+test("bisectorAngleRad at angleDeg 0 is 90 degrees (straight up from the hinge toward the baseline)", () => {
+  assert.ok(Math.abs(Harppi.bisectorAngleRad(0) - Math.PI / 2) < 1e-9);
+});
+
+test("needle arm sits at bisector + apexHalf, marker arm at bisector - apexHalf, for several bearings", () => {
+  [0, 37, 90, 181, 300].forEach((angleDeg) => {
+    const spreadPx = 8;
+    const armLengthPx = 5;
+    const center = { x: 1, y: -2 }; // an off-origin needle, so this is not an artifact of (0,0)
+    const marker = Harppi.markerPoint(center, angleDeg, spreadPx);
+    const hinge = Harppi.hingePoint(center, angleDeg, spreadPx, armLengthPx);
+    const bisector = Harppi.bisectorAngleRad(angleDeg);
+    const apexHalf = Harppi.apexHalfAngleRad(spreadPx, armLengthPx);
+    const needleArmAngle = Math.atan2(center.y - hinge.y, center.x - hinge.x);
+    const markerArmAngle = Math.atan2(marker.y - hinge.y, marker.x - hinge.x);
+    function normRad(a) {
+      var twoPi = Math.PI * 2;
+      return ((a % twoPi) + twoPi) % twoPi;
+    }
+    assert.ok(Math.abs(normRad(needleArmAngle) - normRad(bisector + apexHalf)) < 1e-9);
+    assert.ok(Math.abs(normRad(markerArmAngle) - normRad(bisector - apexHalf)) < 1e-9);
+  });
+});
+
+// -- swingAngleDeg --------------------------------------------------------------
+
+test("swingAngleDeg: the bearing from center toward point", () => {
+  assert.equal(Harppi.swingAngleDeg({ x: 0, y: 0 }, { x: 1, y: 0 }), 0);
+  assert.equal(Harppi.swingAngleDeg({ x: 0, y: 0 }, { x: 0, y: 1 }), 90);
+  assert.equal(Harppi.swingAngleDeg({ x: 0, y: 0 }, { x: -1, y: 0 }), 180);
+});
+
+test("swingAngleDeg returns null for a point on top of center (no defined direction, sane values)", () => {
+  assert.equal(Harppi.swingAngleDeg({ x: 5, y: 5 }, { x: 5, y: 5 }), null);
+});
+
+test("swingAngleDeg returns null for non-finite input", () => {
+  assert.equal(Harppi.swingAngleDeg({ x: 0, y: 0 }, { x: NaN, y: 0 }), null);
+});
+
+// -- hingeDragSpreadPx (H5: dragging the hinge circle sets the spread) ---------
+
+test("hingeDragSpreadPx: a point exactly on the needle-marker line (height 0) gives the maximum reach", () => {
+  const spreadPx = Harppi.hingeDragSpreadPx({ x: 3, y: 0 }, { x: 0, y: 0 }, 0, 5);
+  assert.ok(Math.abs(spreadPx - 10) < 1e-9);
+});
+
+test("hingeDragSpreadPx: a point at exactly the hinge's own resting height reproduces the current spread", () => {
+  // Needle at origin, angleDeg 0, armLengthPx 5, spread 8 -> hinge height 3 (per hingePoint's own
+  // test above). A drag point at local (anything, -3) should read back as spread 8.
+  const spreadPx = Harppi.hingeDragSpreadPx({ x: 2, y: -3 }, { x: 0, y: 0 }, 0, 5);
+  assert.ok(Math.abs(spreadPx - 8) < 1e-9);
+});
+
+test("hingeDragSpreadPx clamps a drag past either extreme (sane values)", () => {
+  // Past the needle-marker line entirely (local y > 0): clamps to height 0, i.e. max spread.
+  assert.ok(Math.abs(Harppi.hingeDragSpreadPx({ x: 0, y: 5 }, { x: 0, y: 0 }, 0, 5) - 10) < 1e-9);
+  // Far above the needle (local y << 0): clamps to height = armLengthPx, i.e. spread 0.
+  assert.ok(Math.abs(Harppi.hingeDragSpreadPx({ x: 0, y: -999 }, { x: 0, y: 0 }, 0, 5) - 0) < 1e-9);
+});
+
+test("hingeDragSpreadPx returns null for non-finite/non-positive armLengthPx", () => {
+  assert.equal(Harppi.hingeDragSpreadPx({ x: 1, y: 1 }, { x: 0, y: 0 }, 0, 0), null);
+});
+
+// -- armLengthKmFromMaxSpread --------------------------------------------------
+
+test("armLengthKmFromMaxSpread: the default harppi (40 km max) gives a 25 km arm", () => {
+  assert.ok(Math.abs(Harppi.armLengthKmFromMaxSpread(40) - 25) < 1e-9);
+});
+
+test("armLengthKmFromMaxSpread returns null for non-finite/non-positive input (sane values)", () => {
+  assert.equal(Harppi.armLengthKmFromMaxSpread(0), null);
+  assert.equal(Harppi.armLengthKmFromMaxSpread(NaN), null);
+});
+
+// -- snapSpreadKm ---------------------------------------------------------------
+
+test("snapSpreadKm rounds to the nearest step", () => {
+  assert.equal(Harppi.snapSpreadKm(5.3, 0.5, 40), 5.5);
+  assert.equal(Harppi.snapSpreadKm(5.2, 0.5, 40), 5);
+});
+
+test("snapSpreadKm clamps into [stepKm, maxSpreadKm]", () => {
+  assert.equal(Harppi.snapSpreadKm(-3, 0.5, 40), 0.5);
+  assert.equal(Harppi.snapSpreadKm(999, 0.5, 40), 40);
+});
+
+test("snapSpreadKm returns null for non-finite input or a non-positive step/max (sane values)", () => {
+  assert.equal(Harppi.snapSpreadKm(5, 0, 40), null);
+  assert.equal(Harppi.snapSpreadKm(NaN, 0.5, 40), null);
+  assert.equal(Harppi.snapSpreadKm(5, 0.5, 0), null);
+});
+
+// -- clampSpreadPx --------------------------------------------------------------
+
+test("clampSpreadPx clamps into [0, maxSpreadKm * CHART_PX_PER_KM]", () => {
+  const maxPx = 40 * Harppi.CHART_PX_PER_KM;
+  assert.equal(Harppi.clampSpreadPx(-5, 40), 0);
+  assert.equal(Harppi.clampSpreadPx(maxPx + 1000, 40), maxPx);
+  assert.equal(Harppi.clampSpreadPx(100, 40), 100);
+});
+
+test("clampSpreadPx returns 0 for non-finite spread or a non-positive max (sane values)", () => {
+  assert.equal(Harppi.clampSpreadPx(NaN, 40), 0);
+  assert.equal(Harppi.clampSpreadPx(100, 0), 0);
+});
+
+// -- hitTestHarppi: the four zones and their priority --------------------------
+
+const RADII = { needleHitRadius: 1, markerHitRadius: 1, hingeHitRadius: 1, pivotHitRadius: 4 };
+
+test("hitTestHarppi hits the hinge circle (highest priority)", () => {
+  // center (0,0), angleDeg 0, spread 8, arm 5 -> hinge at (4, -3) (per hingePoint's own test).
+  const hit = Harppi.hitTestHarppi({ x: 4, y: -3 }, { x: 0, y: 0 }, 0, 8, 5, RADII);
+  assert.deepEqual(hit, { zone: "handle", part: "hinge" });
+});
+
+test("hitTestHarppi hits the marker tip", () => {
+  const hit = Harppi.hitTestHarppi({ x: 8, y: 0 }, { x: 0, y: 0 }, 0, 8, 5, RADII);
+  assert.deepEqual(hit, { zone: "handle", part: "marker" });
+});
+
+test("hitTestHarppi hits the needle (body -- the manager's own generic move gesture)", () => {
+  const hit = Harppi.hitTestHarppi({ x: 0, y: 0 }, { x: 0, y: 0 }, 0, 8, 5, RADII);
+  assert.deepEqual(hit, { zone: "body" });
+});
+
+test("hitTestHarppi hits the broader pivot zone once outside the hinge circle but inside pivotHitRadius", () => {
+  // Hinge at (4, -3); pivotHitRadius 4, hingeHitRadius 1 -- a point 2 away from the hinge, clear
+  // of the needle (distance > needleHitRadius 1) and the marker (distance > markerHitRadius 1).
+  const hit = Harppi.hitTestHarppi({ x: 6, y: -3 }, { x: 0, y: 0 }, 0, 8, 5, RADII);
+  assert.deepEqual(hit, { zone: "handle", part: "pivot" });
+});
+
+test("hitTestHarppi misses entirely clear of every zone", () => {
+  const hit = Harppi.hitTestHarppi({ x: 100, y: 100 }, { x: 0, y: 0 }, 0, 8, 5, RADII);
+  assert.equal(hit, null);
+});
+
+test("hitTestHarppi returns null for non-finite point or missing radii (sane values)", () => {
+  assert.equal(Harppi.hitTestHarppi({ x: NaN, y: 0 }, { x: 0, y: 0 }, 0, 8, 5, RADII), null);
+  assert.equal(Harppi.hitTestHarppi({ x: 0, y: 0 }, { x: 0, y: 0 }, 0, 8, 5, null), null);
+});
+
+// -- quadrantTickList -----------------------------------------------------------
+
+test("quadrantTickList: default harppi (25 km arm, 40 km max, 0.5 km step) has 81 ticks, majors every 5 km", () => {
+  const armPx = 25 * Harppi.CHART_PX_PER_KM;
+  const maxPx = 40 * Harppi.CHART_PX_PER_KM;
+  const stepPx = 0.5 * Harppi.CHART_PX_PER_KM;
+  const ticks = Harppi.quadrantTickList(armPx, maxPx, stepPx);
+  assert.equal(ticks.length, 81);
+  assert.equal(ticks[0].major, true); // spread 0
+  assert.equal(ticks[0].angleRad, 0);
+  // Every 10th minor step (HARPPI_MAJOR_TICK_STEP_COUNT) is major -> 1, 11, 21, ... (1-indexed
+  // positions 0, 10, 20, ...): 9 majors across 81 entries (indices 0,10,...,80).
+  assert.equal(ticks.filter((t) => t.major).length, 9);
+  // angleRad increases monotonically with spread (a wider spread opens the apex further).
+  for (let i = 1; i < ticks.length; i++) {
+    assert.ok(ticks[i].angleRad > ticks[i - 1].angleRad);
+  }
+});
+
+test("quadrantTickList returns [] for non-finite/non-positive input (sane values)", () => {
+  assert.deepEqual(Harppi.quadrantTickList(0, 10, 1), []);
+  assert.deepEqual(Harppi.quadrantTickList(10, NaN, 1), []);
+  assert.deepEqual(Harppi.quadrantTickList(10, 10, 0), []);
+});
+
+test("quadrantTickList returns [] once the tick count would exceed HARPPI_MAX_TICKS", () => {
+  assert.deepEqual(Harppi.quadrantTickList(100, 100, 0.001), []);
+});
+
+// -- tickLabelKm ----------------------------------------------------------------
+
+test("tickLabelKm prints km from zero, clean for a float chart-px offset", () => {
+  assert.equal(Harppi.tickLabelKm(0), "0");
+  assert.equal(Harppi.tickLabelKm(5 * Harppi.CHART_PX_PER_KM), "5");
+  assert.equal(Harppi.tickLabelKm(2.5 * Harppi.CHART_PX_PER_KM), "2.5");
+});
+
+test("tickLabelKm returns \"\" for non-finite input (sane values)", () => {
+  assert.equal(Harppi.tickLabelKm(NaN), "");
+});
+
+// -- harppiSpecFromConfig --------------------------------------------------------
+
+test("harppiSpecFromConfig reads the first harppi when valid", () => {
+  const result = Harppi.harppiSpecFromConfig({ harppis: [{ max_spread_km: 20, spread_step_km: 1 }] });
+  assert.deepEqual(result, { spec: { maxSpreadKm: 20, spreadStepKm: 1 }, error: null });
+});
+
+test("harppiSpecFromConfig falls back to the built-in default with an error when harppis is missing/empty", () => {
+  assert.deepEqual(Harppi.harppiSpecFromConfig({}), { spec: Harppi.DEFAULT_HARPPI_SPEC, error: "no harppis configured" });
+  assert.deepEqual(Harppi.harppiSpecFromConfig(null), { spec: Harppi.DEFAULT_HARPPI_SPEC, error: "no harppis configured" });
+  assert.deepEqual(
+    Harppi.harppiSpecFromConfig({ harppis: [] }),
+    { spec: Harppi.DEFAULT_HARPPI_SPEC, error: "no harppis configured" }
+  );
+});
+
+test("harppiSpecFromConfig falls back when the first harppi is not an object", () => {
+  const result = Harppi.harppiSpecFromConfig({ harppis: [42] });
+  assert.equal(result.spec, Harppi.DEFAULT_HARPPI_SPEC);
+  assert.equal(result.error, "first harppi is not an object");
+});
+
+test("harppiSpecFromConfig falls back when either field is not a number", () => {
+  const result = Harppi.harppiSpecFromConfig({ harppis: [{ max_spread_km: "40", spread_step_km: 0.5 }] });
+  assert.equal(result.spec, Harppi.DEFAULT_HARPPI_SPEC);
+  assert.match(result.error, /must both be numbers/);
+});
+
+test("harppiSpecFromConfig falls back when spread_step_km is below the minimum", () => {
+  const result = Harppi.harppiSpecFromConfig({ harppis: [{ max_spread_km: 40, spread_step_km: 0.01 }] });
+  assert.equal(result.spec, Harppi.DEFAULT_HARPPI_SPEC);
+  assert.match(result.error, /below/);
+});
+
+test("harppiSpecFromConfig falls back when step > max, or max exceeds the cap", () => {
+  assert.match(Harppi.harppiSpecFromConfig({ harppis: [{ max_spread_km: 5, spread_step_km: 10 }] }).error, /need spread_step_km/);
+  assert.match(Harppi.harppiSpecFromConfig({ harppis: [{ max_spread_km: 9999, spread_step_km: 1 }] }).error, /need spread_step_km/);
+});
+
+test("harppiSpecFromConfig falls back once the tick count would exceed HARPPI_MAX_TICKS", () => {
+  // step at the minimum (0.05), max at the cap's own lower edge that still exceeds 4000 ticks:
+  // 201 / 0.05 = 4020.
+  const result = Harppi.harppiSpecFromConfig({ harppis: [{ max_spread_km: 201, spread_step_km: 0.05 }] });
+  assert.match(result.error, /more than .* scale ticks/);
+});
+
+test("DEFAULT_HARPPI_SPEC is the task's own first cut: 40 km max, 0.5 km step", () => {
+  assert.deepEqual(Harppi.DEFAULT_HARPPI_SPEC, { maxSpreadKm: 40, spreadStepKm: 0.5 });
+});

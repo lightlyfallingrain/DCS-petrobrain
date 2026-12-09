@@ -6,5 +6,12 @@
       "major_tick_km": 1,
       "minor_tick_km": 0.5
     }
+  ],
+  "harppis": [
+    {
+      "name": "40 km",
+      "max_spread_km": 40,
+      "spread_step_km": 0.5
+    }
   ]
 }

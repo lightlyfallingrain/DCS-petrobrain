@@ -119,6 +119,7 @@
     <div id="layer-rows" style="display: flex; gap: 4px;"></div>
   </div>
   <div id="ruler-toolbar" class="draw-toolbar"></div>
+  <div id="harppi-toolbar" class="draw-toolbar"></div>
   <button id="clear-tools-btn" type="button" class="draw-tool-btn" title="Remove every tool instance">Clear tools</button>
   <span id="status"></span>
 </div>
@@ -132,6 +133,7 @@
 <script src="drawing.js"></script>
 <script src="chart-tools.js"></script>
 <script src="ruler.js"></script>
+<script src="harppi.js"></script>
 <script src="wheel-pan.js"></script>
 <script>
 "use strict";
@@ -208,9 +210,35 @@ var rulerController = PetrobrainRuler.createController({
   toolbarContainer: document.getElementById("ruler-toolbar")
 });
 
-// RC-3 (U27): the tools are configured by static/tools-config.json, which the user edits; the
-// first ruler listed is the one the Ruler button adds. A missing or unreadable file leaves
-// ruler.js's built-in default in place.
+// RC-3: the harppi drawing compass. harppi.js owns its own shape (hit-testing, handle-dragging,
+// drawing) and its "Harppi" (add-instance) toolbar button, the same convention as rulerController
+// above; it additionally needs the narrow interface onto drawing.js's own stroke/colour state for
+// its marker-end drag (harppi.js's own module comment) -- built strictly after drawingController
+// above, so these can be plain references rather than another forward declaration.
+var harppiController = PetrobrainHarppi.createController({
+  viewer: viewer,
+  manager: chartTools,
+  toolbarContainer: document.getElementById("harppi-toolbar"),
+  isMarkerActive: function () {
+    return drawingController.isMarkerActive();
+  },
+  selectedColor: function () {
+    return drawingController.selectedMarkerColor();
+  },
+  beginStroke: function (point) {
+    return drawingController.beginExternalStroke(point);
+  },
+  extendStroke: function (point) {
+    return drawingController.extendExternalStroke(point);
+  },
+  endStroke: function () {
+    drawingController.endExternalStroke();
+  }
+});
+
+// RC-3 (U27/H8): the tools are configured by static/tools-config.json, which the user edits; the
+// first ruler/harppi listed is the one each "add instance" button adds. A missing or unreadable
+// file leaves each module's own built-in default in place.
 fetch("tools-config.json", { cache: "no-store" })
   .then(function (resp) {
     if (!resp.ok) {
@@ -220,9 +248,10 @@ fetch("tools-config.json", { cache: "no-store" })
   })
   .then(function (config) {
     rulerController.setConfig(config);
+    harppiController.setConfig(config);
   })
   .catch(function (err) {
-    console.warn("tools-config.json not loaded (" + err.message + "); using the built-in 10 km ruler");
+    console.warn("tools-config.json not loaded (" + err.message + "); using the built-in 10 km ruler / 40 km harppi");
   });
 
 document.getElementById("clear-tools-btn").addEventListener("click", function () {
@@ -383,6 +412,7 @@ function openTier(terrain, tier, keepView) {
       drawingController.onTierOpened(terrain, tier);
       chartTools.onTerrainOpened(terrain);
       rulerController.onTierOpened(terrain, tier);
+      harppiController.onTierOpened(terrain, tier);
       renderLayers();
       setStatus(terrain + " / " + tier);
     })

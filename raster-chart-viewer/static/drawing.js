@@ -438,8 +438,11 @@
     //                       (RC-3 next stage, snap-spec.md S2). Omitted entirely, every stroke is
     //                       freehand, exactly as before this stage.
     // Returns a controller with `onTierOpened(terrainKey, tier)`, for the caller to invoke on
-    // every terrain/tier switch, plus `isMarkerActive()` (chart-tools.js's own priority check,
-    // see that module's `onPointerDownCapture` comment).
+    // every terrain/tier switch, plus `isMarkerActive()`/`selectedMarkerColor()` (read-only
+    // queries used by chart-tools.js's own priority check and by harppi.js's own marker tip) and
+    // `beginExternalStroke`/`extendExternalStroke`/`endExternalStroke` (the harppi's narrow
+    // interface onto a stroke driven by its own marker-end drag rather than a raw pointer, see
+    // each one's own comment below).
     core.createController = function (options) {
       var viewer = options.viewer;
       var viewerElement = options.viewerElement;
@@ -900,11 +903,55 @@
         isMarkerActive: function () {
           return state.enabled && state.mode !== "hand";
         },
+        // The currently selected marker colour, or null in hand mode / while disabled -- the
+        // harppi's own narrow query (harppi.js's module comment) for drawing its marker tip in
+        // the selected toolbar colour (harppi-spec.md H4).
+        selectedMarkerColor: function () {
+          return state.enabled && state.mode !== "hand" ? state.mode : null;
+        },
         // Whether the whole draw/layers tool group is currently interactive (tier === 32m) -- for
         // the page's own layers-toolbar UI to disable its controls in step with the rest of the
         // draw toolbar.
         isEnabled: function () {
           return state.enabled;
+        },
+        // The narrow interface onto a stroke driven from outside drawing.js's own pointer
+        // handling -- the harppi's marker-end drag (harppi.js's own handleDragStart/handleDrag/
+        // handleDragEnd), which swings about the needle rather than following the pointer
+        // directly, so it cannot reuse onPress/onDrag/onRelease as-is. Each is a thin,
+        // guarded pass-through to the same pure core (beginStroke/appendPoint) a pointer-driven
+        // stroke uses, onto the *active* layer in the *currently selected* colour, so Undo/Clear
+        // and persistence treat the result exactly like any other stroke. A no-op (or false/null)
+        // while the tool group is disabled or in hand mode -- the caller (harppi.js) is expected
+        // to check `isMarkerActive()`/`selectedMarkerColor()` first, but these guard anyway (sane
+        // values: never start or extend a stroke with no colour to draw it in).
+        beginExternalStroke: function (point) {
+          if (!state.enabled || state.mode === "hand" || !isFinitePoint(point)) {
+            return null;
+          }
+          state.activeStroke = beginStroke(state.store, state.mode, point);
+          redraw();
+          return state.activeStroke;
+        },
+        // No point-thinning (appendPoint's `lastScreenPoint`/`newScreenPoint` omitted, which skips
+        // it, per that function's own comment) -- the caller already paces the points it sends to
+        // one per real pointer-move event, same as a pointer-driven stroke.
+        extendExternalStroke: function (point) {
+          if (!state.activeStroke || !isFinitePoint(point)) {
+            return false;
+          }
+          var appended = appendPoint(state.activeStroke, point, null, null, 0);
+          if (appended) {
+            redraw();
+          }
+          return appended;
+        },
+        endExternalStroke: function () {
+          if (state.activeStroke) {
+            state.activeStroke = null;
+            saveStrokes();
+            redraw();
+          }
         },
         // U24 layer actions, each a thin, guarded pass-through to the pure core above -- a no-op
         // while the tool group is disabled, matching every other action this controller exposes.
