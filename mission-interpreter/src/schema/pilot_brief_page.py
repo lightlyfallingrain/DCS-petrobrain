@@ -388,8 +388,11 @@ def _split_comms_line(
         presets, unit_type, float(freq_text)
     ):
         grouped.setdefault(radio_name, []).append(channel)
-    radio_channel = ", ".join(
-        f"{radio_name} " + ", ".join(f"ch{channel}" for channel in channels)
+    # Radio on one line, channel(s) on the next (2026-12-09, user: "easy
+    # to read when it's "R-862\nch 2" style, so two lines"); the page
+    # renders the newline (`white-space: pre-line`).
+    radio_channel = "\n".join(
+        f"{radio_name}\nch " + ", ".join(str(channel) for channel in channels)
         for radio_name, channels in grouped.items()
     )
 

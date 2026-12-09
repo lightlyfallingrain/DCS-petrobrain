@@ -354,7 +354,7 @@ def test_comms_channel_resolved_from_ownship_radio_presets() -> None:
     assert page["comms"] == [
         {
             "name": "Volga",
-            "radio_channel": "R-863 ch0, ch9",
+            "radio_channel": "R-863\nch 0, 9",
             "purpose": "zone control",
             "frequency": "119.700 MHz",
         }
@@ -400,7 +400,7 @@ def test_comms_strips_models_own_radio_channel_wording_before_splitting() -> Non
     assert page["comms"] == [
         {
             "name": "FARP ACHIGVARA (callsign 'Skala')",
-            "radio_channel": "R-863 ch0",
+            "radio_channel": "R-863\nch 0",
             "purpose": "FARP contact",
             "frequency": "127.5 MHz",
         }
@@ -504,7 +504,7 @@ def test_comms_reads_whole_number_frequency_without_a_decimal_point() -> None:
     assert page["comms"] == [
         {
             "name": "Sarukh-Control",
-            "radio_channel": "R-863 ch5, ch18",
+            "radio_channel": "R-863\nch 5, 18",
             "purpose": "control frequency",
             "frequency": "124 MHz",
         }
@@ -575,7 +575,7 @@ def test_comms_line_builder_rebuilds_name_radio_channel_purpose_frequency() -> N
     assert page["comms"] == [
         {
             "name": "Special Forces Group Commander, Tiger Forces (Almakfir)",
-            "radio_channel": "R-828 ch3",
+            "radio_channel": "R-828\nch 3",
             "purpose": "convoy support",
             "frequency": "28 MHz",
         }
@@ -607,7 +607,7 @@ def test_comms_line_builder_lists_several_channels_for_one_frequency() -> None:
 
     page = build_pilot_brief_json(understanding)
 
-    assert page["comms"][0]["radio_channel"] == "R-863 ch5, ch18"
+    assert page["comms"][0]["radio_channel"] == "R-863\nch 5, 18"
 
 
 def test_comms_line_builder_drops_radio_segment_with_no_preset_match() -> None:
@@ -722,7 +722,7 @@ def test_comms_splits_a_line_with_an_extra_segment_before_the_frequency() -> Non
     assert page["comms"] == [
         {
             "name": "Rayak-Control (call sign Almakfir)",
-            "radio_channel": "R-863 ch6",
+            "radio_channel": "R-863\nch 6",
             "purpose": "Rayak control contact",
             "frequency": "124.500 MHz",
         }
@@ -767,7 +767,7 @@ def test_comms_sole_candidate_call_sign_folds_into_name_not_purpose() -> None:
     assert page["comms"] == [
         {
             "name": "Middle Zone Controller (up to 75 km from airbase) (call sign Volga)",
-            "radio_channel": "R-863 ch9",
+            "radio_channel": "R-863\nch 9",
             "purpose": "",
             "frequency": "119.700 MHz",
         }
@@ -848,7 +848,7 @@ def test_comms_data_shape_matches_the_table_columns() -> None:
     assert page["comms"] == [
         {
             "name": "Sarukh-Control",
-            "radio_channel": "R-863 ch5, ch18",
+            "radio_channel": "R-863\nch 5, 18",
             "purpose": "control frequency",
             "frequency": "124 MHz",
         }
@@ -1254,13 +1254,13 @@ def test_comms_purpose_after_colon_splits_and_drops_model_radio_remark() -> None
     assert page["comms"] == [
         {
             "name": "ATC Khmeimim Air Base (call sign Baikal)",
-            "radio_channel": "R-863 ch10",
+            "radio_channel": "R-863\nch 10",
             "purpose": "air traffic control for the airbase",
             "frequency": "118.500 MHz",
         },
         {
             "name": "Middle Zone Controller (up to 75 km from airbase) (call sign Volga)",
-            "radio_channel": "R-863 ch9",
+            "radio_channel": "R-863\nch 9",
             "purpose": "middle-zone air traffic control",
             "frequency": "119.700 MHz",
         },
@@ -1410,13 +1410,13 @@ def test_comms_comma_and_em_dash_style_splits_on_the_frequency() -> None:
     assert page["comms"] == [
         {
             "name": "ATC Khmeimim Air Base (call sign Baikal)",
-            "radio_channel": "R-863 ch10",
+            "radio_channel": "R-863\nch 10",
             "purpose": "airbase ATC contact/control",
             "frequency": "118.500 MHz",
         },
         {
             "name": "Middle Zone Controller (up to 75 km from airbase) (call sign Volga)",
-            "radio_channel": "R-863 ch9",
+            "radio_channel": "R-863\nch 9",
             "purpose": "middle-zone control",
             "frequency": "119.700 MHz",
         },

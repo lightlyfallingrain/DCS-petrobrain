@@ -59,6 +59,9 @@
   th { font-family: var(--sans); font-weight: 600; font-size: 11.5px; color: var(--muted); text-transform: uppercase; overflow-wrap: normal; word-break: normal; }
   th.n, td.n { text-align: right; white-space: nowrap; width: 1%; }
   td.c, th.c { text-align: center; }
+  /* Radio on one line, channel(s) on the next (2026-12-09, user: "R-862\nch 2"
+     style, so two lines); the newline comes from the server. */
+  td.rc { white-space: pre-line; }
   table.narrow th.col-narrow, table.narrow td.col-narrow { width: 1%; white-space: nowrap; }
   .note { color: var(--muted); font-size: 13px; }
   h3.subhead {
@@ -192,7 +195,7 @@ function renderComms(items, emptyText) {
   items.forEach(function (item) {
     table.appendChild(el("tr", {}, [
       el("td", { text: item.name || "—" }),
-      el("td", { text: item.radio_channel || "—" }),
+      el("td", { class: "rc", text: item.radio_channel || "—" }),
       el("td", { text: item.purpose || "—" }),
       el("td", { class: "n", text: item.frequency || "—" }),
     ]));
@@ -414,8 +417,12 @@ function render(page) {
   var bottomCard = el("div", { class: "card" });
   bottomCard.appendChild(section("Weather", renderWeather(page.weather)));
   bottomCard.appendChild(section("Take off and departure", renderDeparture(page.departure)));
-  bottomCard.appendChild(section("Radio presets", renderRadioPresets(page.radio_presets)));
   left.appendChild(bottomCard);
+
+  // Own card (2026-12-09, user: "split radio presets into it's own frame").
+  var presetsCard = el("div", { class: "card" });
+  presetsCard.appendChild(section("Radio presets", renderRadioPresets(page.radio_presets)));
+  left.appendChild(presetsCard);
 
   renderImages(page);
 
