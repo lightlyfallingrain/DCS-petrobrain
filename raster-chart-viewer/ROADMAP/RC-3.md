@@ -220,7 +220,7 @@
   been written to a file when it ran; corrected by the main loop. The DoD test card
   (https://claude.ai/artifact/VsdoWcRJXU3r1Mbj15rSxJ) is therefore not needed for the snap stage.
 
-  ## Harppi stage — DONE 2026-12-09 (merge pending, DoD at `d8509ed4`)
+  ## Harppi stage — DONE 2026-12-09, merged to main as `da8e09b7` (`feature/rc3-harppi`, DoD at `ccf228bc`)
 
   RC-3 is **still not** fully done — the compass rose and toolbox UI follow. Built
   `plans/rc3-chart-measuring/harppi-spec.md` (H1-H16) and `plan.md`'s U28-U32 exactly: the
