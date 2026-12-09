@@ -549,6 +549,7 @@
   **Second-order effect on what follows:** the deferred tool-size question is the one that
   matters for flying use; the look work does not change it.
 
+  ## Open questions for plan time
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined
      tool? Which one answers "how far and which way" fastest?
