@@ -102,3 +102,12 @@ Lightweight map-tool workflow (user, 2026-12-09). DCS World video game add-on.
 - **L12 — No bin on the tabs. One bin sits at the top of the bar, above "+"; dragging a tab onto
   it deletes that layer** (it rolls off, L9). While a tab is dragged the bin is outlined, and it
   turns red when the drop would delete. Clicking the bin does nothing. Supersedes L3's per-tab bin.
+
+## Typewriter names — user, 2026-12-10
+
+> *"font: 70's typewriter"*
+
+- **L13 — Layer names (tabs and the rename box) in a typewriter face** from the machine's own
+  fonts: American Typewriter on a Mac, Courier New on Windows, slightly spaced. Applied to the
+  layer names only (my reading of the request, which came mid layer-bar work). No web font
+  (LAN only); a vendored typewriter font would look more 70s, if wanted.

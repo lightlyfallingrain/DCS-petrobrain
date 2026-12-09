@@ -192,7 +192,14 @@
   .layer-row.drop-before { box-shadow: 0 -4px 0 -1px #8fb3e8; }
   .layer-row.drop-after { box-shadow: 0 4px 0 -1px #8fb3e8; }
   .layer-row.off { background: #2c2c2c; color: #6a6a6a; border-color: #333; }
-  .layer-row .layer-name { writing-mode: vertical-rl; white-space: nowrap; }
+  /* L13 (user, 2026-12-10: "font: 70's typewriter"): layer names in a typewriter face from the
+     fonts already on the machine (no web font: LAN only) -- American Typewriter on a Mac,
+     Courier New on Windows. */
+  .layer-row .layer-name, #layer-rename {
+    font-family: "American Typewriter", "Courier Prime", "Courier New", Courier, monospace;
+    letter-spacing: 0.04em;
+  }
+  .layer-row .layer-name { writing-mode: vertical-rl; white-space: nowrap; font-size: 14px; }
   /* L12: the bin at the top of the bar; it lights up while a tab is dragged, red over it. */
   #layer-trash {
     display: flex;
