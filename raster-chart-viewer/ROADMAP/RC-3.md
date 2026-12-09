@@ -518,7 +518,37 @@
   (top-most on), so any future per-layer feature (colour, lock, opacity) has to fit that rule; and
   layer delete has no undo, which a later stage may want.
 
-  ## Open questions for plan time
+  ## Toolbox finesse stage — DONE 2026-12-10, merged to main as `9fefcf3f`
+
+  The user's *"toolbox UI finesse"*, built on `feature/rc3-toolbox-finesse` in the lightweight
+  map-tool workflow. Specs: `toolbox-spec.md` (T21-T28), `layer-bar-spec.md` (L15-L19).
+
+  - **Toolbox:** as tall as its contents, starting in the bottom-right corner; a weathered,
+    varnished wooden pencil case (frame and well, grain by inline SVG noise).
+  - **Tools:** ruler, harppi, rose, pencils, eraser and bin restyled as a used 70s Soviet
+    drafting kit, on the map and in the box — amber celluloid, worn nickel, lacquered pencils,
+    a tin bin; shared wear texture (`static/wear.js`) and slanted drafting lettering. Ticks and
+    numbers stay on top.
+  - **Pens and eraser** can be dragged out of the box (the press selects them).
+  - **Layer film:** yellowed acetate with light random scratches at every zoom (a repeating
+    texture caused moiré and was removed); switching on/off, adding or deleting slides the
+    visible sheet in from / out to the left, tilting counterclockwise and dipping as it is pulled
+    off.
+
+  **Review, Performance, Security, DoD:** not run, by the user's lightweight-workflow direction;
+  merged on the user's word (*"merge"*). Checks: `node --test` 228/228 on the merged tree, `node
+  --check` on the touched modules and the page script; no Python touched.
+
+  **Live:** checked headlessly per step (screenshots, frozen-clock animation frames); live use in
+  a real browser is `#needs-flight` on `main`.
+
+  **Deferred by the user ("later"):** fitting the tools to the 100-300 km main-use view — at that
+  zoom the ruler's, rose's and harppi's numbers fall below the draw floor and the 10 km rose is
+  small (`toolbox-spec.md`, "Main use range").
+
+  **Second-order effect on what follows:** the deferred tool-size question is the one that
+  matters for flying use; the look work does not change it.
+
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined
      tool? Which one answers "how far and which way" fastest?
