@@ -88,6 +88,25 @@
     z-index: 10;
   }
   #toolbox.dragging { cursor: grabbing; }
+  /* T4 (user: "move all tool buttons into tool box"): the tool groups stack down the box, each
+     wrapping to its width; the box scrolls if they do not fit. */
+  #toolbox {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px 8px;
+    overflow-y: auto;
+  }
+  #toolbox .draw-toolbar { flex-wrap: wrap; }
+  #toolbox #layers-toolbar, #toolbox #layer-rows { flex-direction: column; align-items: stretch; }
+  #toolbox .draw-toolbar button, #toolbox .layer-row { cursor: pointer; }
+  #toolbox .draw-tool-btn { width: 100%; }
+  #toolbox > button {
+    font-size: 14px;
+    padding: 4px 10px;
+    border: 1px solid #3a3a3a;
+    border-radius: 3px;
+  }
   .draw-toolbar { display: flex; gap: 4px; align-items: center; }
   .draw-toolbar button {
     font-size: 14px;
@@ -127,6 +146,14 @@
   <select id="terrain-select"></select>
   <span>Tier</span>
   <div id="tier-buttons"></div>
+  <span id="status"></span>
+</div>
+<div id="chart-area">
+  <div id="viewer"></div>
+  <canvas id="draw-overlay"></canvas>
+  <canvas id="tools-overlay"></canvas>
+</div>
+<div id="toolbox">
   <div id="draw-toolbar" class="draw-toolbar"></div>
   <div id="layers-toolbar" class="draw-toolbar">
     <button id="add-layer-btn" type="button" class="draw-tool-btn">+ Layer</button>
@@ -136,14 +163,7 @@
   <div id="harppi-toolbar" class="draw-toolbar"></div>
   <div id="rose-toolbar" class="draw-toolbar"></div>
   <button id="clear-tools-btn" type="button" class="draw-tool-btn" title="Remove every tool instance">Clear tools</button>
-  <span id="status"></span>
 </div>
-<div id="chart-area">
-  <div id="viewer"></div>
-  <canvas id="draw-overlay"></canvas>
-  <canvas id="tools-overlay"></canvas>
-</div>
-<div id="toolbox"></div>
 
 <script src="openseadragon/openseadragon.min.js"></script>
 <script src="config-comments.js"></script>

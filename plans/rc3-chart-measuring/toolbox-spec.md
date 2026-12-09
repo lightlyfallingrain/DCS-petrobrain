@@ -25,3 +25,14 @@ built yet; this stage is the box.
 - **T3 — Floating: dragging it moves it**, always kept wholly inside the map area; it starts at
   the right edge (8 px gap), vertically centred. A press on it never reaches the map or a tool
   under it. Its position is not remembered across a reload (not asked).
+
+## Buttons into the box — user, 2026-12-09
+
+> *"move all tool buttons into tool box. Leave terrain selection and tier in top bar"*
+
+- **T4 — Every tool button lives in the toolbox:** pen colours, Hand, Eraser, Undo, Clear, the
+  layers (+ Layer and the layer rows), Ruler, Harppi, Rose and Clear tools, stacked down the box
+  at its width (it scrolls if they do not fit). The top bar keeps Terrain, Tier and the status
+  text. A press on a button or layer row works as before; only the box's own background drags
+  it. Dragging a tool onto its button in the box still puts it away (U22): chart-tools.js now
+  captures the pointer for a tool drag, so the drag carries on over the box.

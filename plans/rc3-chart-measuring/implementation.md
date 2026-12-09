@@ -1160,3 +1160,8 @@ iterative and experimental and light. use a lightweight workflow for this."*).
 over the chart area: height 60% of it, width a third of that, initially at the right edge and
 vertically centred, draggable and clamped inside the area, re-laid on window resize.
 `tests/js/toolbox.test.mjs`. Checked with a headless-Chrome screenshot of the page.
+- **T4**: the tool-button containers moved from `#toolbar` into `#toolbox` (same ids, so no JS
+  change), stacked in a column, full-width buttons; `toolbox.js` starts a box drag only off the
+  controls; `chart-tools.js` calls `setPointerCapture` on `#chart-area` when a tool gesture
+  starts, so moves and the release keep arriving while the pointer is over the toolbox (which is
+  outside `#chart-area`). Headless-Chrome screenshot checked.

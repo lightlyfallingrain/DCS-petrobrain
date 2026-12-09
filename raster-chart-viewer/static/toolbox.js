@@ -97,6 +97,11 @@
         if (e.pointerType === "mouse" && e.button !== 0) {
           return;
         }
+        // T4: the tool buttons and layer rows inside the box work as before; only the box itself
+        // (its background and gaps) drags it.
+        if (e.target !== box && e.target.closest && e.target.closest("button, input, select, label, .layer-row")) {
+          return;
+        }
         var rect = area.getBoundingClientRect();
         drag = { pointerId: e.pointerId, dx: e.clientX - rect.left - pos.left, dy: e.clientY - rect.top - pos.top };
         box.setPointerCapture(e.pointerId);

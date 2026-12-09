@@ -521,6 +521,16 @@
             tool.handleDragStart(hit.zone, { shiftKey: Boolean(e.shiftKey) }, chartPoint);
           }
         }
+        // Toolbox (toolbox-spec.md T4): the toolbox floats over the chart outside this element,
+        // so without capture a tool dragged across it -- or dropped on its own button inside it
+        // (U22) -- would stop receiving moves and the release.
+        if (typeof chartAreaElement.setPointerCapture === "function") {
+          try {
+            chartAreaElement.setPointerCapture(e.pointerId);
+          } catch (err) {
+            // Not capturable (e.g. a synthetic event): the drag still works over the chart.
+          }
+        }
         redraw();
         e.preventDefault();
         e.stopPropagation();
