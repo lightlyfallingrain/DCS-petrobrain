@@ -136,3 +136,14 @@ Lightweight map-tool workflow (user, 2026-12-09). DCS World video game add-on.
   similar number of similar-length scratches, the levels fading in and out as you zoom. Each
   layer's scratches are its own and run mostly one way. Strength still follows
   `layers.film_opacity`. The yellowed tint (L15) stays.
+
+## Slide, not roll — user, 2026-12-10
+
+> *"layer on/off animation: instead of rolling open/closed, can we have the (visible only) layer
+> translated sideways as if pulled off/slid on as a whole sheet, not rolled"*
+
+- **L17 — Switching a layer on slides the whole visible sheet in from the left; switching it off
+  or deleting it pulls it out to the left.** Film tint, scratches and lines move together; only
+  what the view shows moves (nothing slides in from beyond the right edge). The sheet's leading
+  edge is a thin bright line casting a soft shadow on the map. The rolled tube is gone. Timing,
+  easing and mid-way reversal are as L9 (`layers.roll_seconds`, 1.2 s). Supersedes L9's roll.

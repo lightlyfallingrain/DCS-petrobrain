@@ -714,8 +714,7 @@
       var rollSeconds = DEFAULT_ROLL_SECONDS;
       var rollFrame = null;
       var filmOpacity = DEFAULT_FILM_OPACITY; // L10
-      var ROLL_BAND_PX = 16; // the rolled tube's width on screen
-      var ROLL_TINT_PX = 90; // the faint film tint trailing the tube
+      var SHEET_SHADOW_PX = 10; // L17: the soft shadow beyond a sliding sheet's edge
 
       function startRoll(layer, direction) {
         if (!(rollSeconds > 0) || !layer) {
@@ -873,19 +872,17 @@
         ctx.restore();
       }
 
-      function drawRollEdge(x, heightPx) {
-        var tint = ctx.createLinearGradient(x - ROLL_TINT_PX, 0, x, 0);
-        tint.addColorStop(0, "rgba(" + FILM_RGB + ", 0)");
-        tint.addColorStop(1, "rgba(" + FILM_RGB + ", 0.16)");
-        ctx.fillStyle = tint;
-        ctx.fillRect(Math.max(0, x - ROLL_TINT_PX), 0, Math.min(x, ROLL_TINT_PX), heightPx);
-        var tube = ctx.createLinearGradient(x - ROLL_BAND_PX / 2, 0, x + ROLL_BAND_PX / 2, 0);
-        tube.addColorStop(0, "rgba(40, 50, 60, 0.25)");
-        tube.addColorStop(0.3, "rgba(235, 245, 255, 0.55)");
-        tube.addColorStop(0.55, "rgba(255, 255, 255, 0.75)");
-        tube.addColorStop(1, "rgba(30, 40, 50, 0.45)");
-        ctx.fillStyle = tube;
-        ctx.fillRect(x - ROLL_BAND_PX / 2, 0, ROLL_BAND_PX, heightPx);
+      // L17: the leading edge of a sliding sheet at `x` -- a thin bright film edge and a soft
+      // shadow it casts on the map just beyond it.
+      var sheetShiftPx = 0; // the sheet being drawn now is shifted this far (CSS px)
+      function drawSheetEdge(x, heightPx) {
+        var shadow = ctx.createLinearGradient(x, 0, x + SHEET_SHADOW_PX, 0);
+        shadow.addColorStop(0, "rgba(20, 15, 5, 0.22)");
+        shadow.addColorStop(1, "rgba(20, 15, 5, 0)");
+        ctx.fillStyle = shadow;
+        ctx.fillRect(x, 0, SHEET_SHADOW_PX, heightPx);
+        ctx.fillStyle = "rgba(255, 252, 235, 0.55)";
+        ctx.fillRect(x - 1, 0, 1.5, heightPx);
       }
 
       var state = {
@@ -1312,18 +1309,27 @@
           if (coverage === null && (!layer.visible || state.store.layers.indexOf(layer) < 0)) {
             return;
           }
+          // L17 (user, 2026-12-10: "instead of rolling open/closed, can we have the (visible only)
+          // layer translated sideways as if pulled off/slid on as a whole sheet, not rolled"): a
+          // moving layer -- film, scratches and lines together -- is shifted left by the part of
+          // the view it has not yet covered, so the whole sheet slides in from / out to the left.
+          sheetShiftPx = 0;
           if (coverage !== null) {
             edges.push(coverage * viewW);
             if (coverage <= 0) {
               return;
             }
+            sheetShiftPx = (coverage - 1) * viewW;
             ctx.save();
+            ctx.translate(sheetShiftPx, 0);
+            // "(visible only)": the sheet is the part of the layer the view shows, so nothing
+            // from beyond the view's right edge slides in behind it.
             ctx.beginPath();
-            ctx.rect(0, 0, coverage * viewW, viewH);
+            ctx.rect(0, 0, viewW, viewH);
             ctx.clip();
           }
           if (filmOpacity > 0) {
-            // L10: the film itself, under the layer's lines (clipped to the roll, if rolling).
+            // L10: the film itself, under the layer's lines (moving with the sheet, if sliding).
             ctx.fillStyle = "rgba(" + FILM_RGB + ", " + filmOpacity + ")";
             ctx.fillRect(0, 0, viewW, viewH);
             drawFilmWear(layer);
@@ -1333,8 +1339,9 @@
             ctx.restore();
           }
         });
+        sheetShiftPx = 0;
         edges.forEach(function (x) {
-          drawRollEdge(x, viewH);
+          drawSheetEdge(x, viewH);
         });
         if (Object.keys(rolls).length) {
           scheduleRollFrame();
@@ -1364,7 +1371,7 @@
           layerCtx.globalCompositeOperation = "source-over";
           ctx.save();
           ctx.setTransform(1, 0, 0, 1, 0, 0);
-          ctx.drawImage(layerCanvas, 0, 0);
+          ctx.drawImage(layerCanvas, Math.round(sheetShiftPx * dpr), 0); // L17: with the sliding sheet
           ctx.restore();
         }
         drawPointerTool(scale);
