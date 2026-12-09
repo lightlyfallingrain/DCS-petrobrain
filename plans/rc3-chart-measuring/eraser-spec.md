@@ -64,3 +64,4 @@ pixels. "Set the pixels back to transparent" is built as exactly that, in vector
 
 Live-tested by the user on `feature/rc3-eraser` (E1-E6). The size question was left unanswered;
 the size stays configurable in `tools-config.json` (`eraser.width_km`) only.
+Performance and security passes skipped for this stage on the user's word: *"skip perf and sec"*.
