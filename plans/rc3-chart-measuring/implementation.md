@@ -1205,3 +1205,6 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
   called on toolbox layout. Headless screenshot checked.
 - **T14**: `drawing.js` takes an optional `modeContainer` for the Hand and Eraser buttons;
   `setButtonStates` covers it too. `#mode-buttons` sits after `#pen-picks` in the toolbox.
+- **T15**: with a `modeContainer`, `drawing.js` makes the Hand/Eraser controls `canvas.mode-pick`
+  and draws them in `drawPenPickers` (`drawEraserAt` now takes context/size/direction; new
+  `drawHandAt`). Headless screenshot checked.

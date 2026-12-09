@@ -123,3 +123,11 @@ built yet; this stage is the box.
 
 - **T14 — The Hand and Eraser buttons sit between the pens and the ruler picture.** Undo,
   Clear, layers and Clear tools stay at the top.
+
+## Hand and Eraser as pictures — user, 2026-12-09
+
+> *"replace hand and eraser buttons with images, as with the other tools"*
+
+- **T15 — Hand and Eraser are pictures, side by side between the pens and the ruler**: an open
+  hand, and the pointer eraser (P2) lying flat. Clicking selects the mode; the selected one is
+  highlighted like the selected pen; they dim off the 32m tier.

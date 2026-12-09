@@ -809,12 +809,37 @@
       }
 
       // P2: a rubber block, pink at the working end, in a blue sleeve.
-      function drawEraserAt(end) {
-        var L = ERASER_LENGTH_PX;
-        var W = ERASER_WIDTH_PX;
-        var sleeve = along(end, 0.38, L);
-        fillQuad(quad(end, sleeve, W, W), "rgba(240, 160, 170, 0.97)", OUTLINE);
-        fillQuad(quad(sleeve, along(end, 1, L), W, W), "rgba(45, 95, 170, 0.97)", OUTLINE);
+      function drawEraserAt(end, c, L, W, dir) {
+        L = L || ERASER_LENGTH_PX;
+        W = W || ERASER_WIDTH_PX;
+        var sleeve = along(end, 0.38, L, dir);
+        fillQuad(quad(end, sleeve, W, W, dir), "rgba(240, 160, 170, 0.97)", OUTLINE, c);
+        fillQuad(quad(sleeve, along(end, 1, L, dir), W, W, dir), "rgba(45, 95, 170, 0.97)", OUTLINE, c);
+      }
+
+      // T15: an open hand (the pan tool's picture), `size` px tall, centred on (cx, cy).
+      function drawHandAt(c, cx, cy, size) {
+        var u = size / 10;
+        var fill = "rgba(235, 205, 165, 0.97)";
+        function part(x, y, w, h, r, angle) {
+          c.save();
+          c.translate(cx + x * u, cy + y * u);
+          c.rotate(angle || 0);
+          c.beginPath();
+          c.roundRect(-w * u / 2, -h * u / 2, w * u, h * u, r * u);
+          c.fillStyle = fill;
+          c.fill();
+          c.lineWidth = 1;
+          c.strokeStyle = OUTLINE;
+          c.stroke();
+          c.restore();
+        }
+        part(-2.4, -2.2, 1.5, 4.6, 0.75);
+        part(-0.8, -2.9, 1.5, 5.2, 0.75);
+        part(0.8, -2.7, 1.5, 4.9, 0.75);
+        part(2.3, -1.9, 1.4, 4.0, 0.7);
+        part(-3.6, 1.2, 1.5, 3.8, 0.75, -0.7);
+        part(0, 2.0, 6.2, 5.2, 1.6);
       }
 
       // E5: the dashed circle the eraser clears.
@@ -967,7 +992,31 @@
           var pad = 3;
           drawPenAt({ x: pad, y: h / 2 }, pen.dataset.color, c, w - 2 * pad, PEN_PICK_WIDTH_PX, { x: 1, y: 0 });
         });
+        // T15: the Hand and Eraser pictures, side by side.
+        if (modeContainer) {
+          Array.prototype.forEach.call(modeContainer.children, function (pick) {
+            var w = pick.clientWidth;
+            if (!(w > 0) || pick.tagName !== "CANVAS") {
+              return;
+            }
+            var dpr = window.devicePixelRatio || 1;
+            var h = MODE_PICK_HEIGHT_PX;
+            pick.style.height = h + "px";
+            pick.width = Math.max(1, Math.round(w * dpr));
+            pick.height = Math.max(1, Math.round(h * dpr));
+            var c = pick.getContext("2d");
+            c.setTransform(dpr, 0, 0, dpr, 0, 0);
+            c.clearRect(0, 0, w, h);
+            if (pick.dataset.tool === "hand") {
+              drawHandAt(c, w / 2, h / 2, h - 6);
+            } else {
+              var len = Math.min(w - 12, 3 * (h - 6));
+              drawEraserAt({ x: (w - len) / 2, y: h / 2 }, c, len, h * 0.5, { x: 1, y: 0 });
+            }
+          });
+        }
       }
+      var MODE_PICK_HEIGHT_PX = 34;
 
       function setButtonStates() {
         if (penContainer) {
@@ -987,6 +1036,7 @@
             (btn.dataset.tool === ERASER && effectiveMode() === ERASER);
           btn.classList.toggle("active", Boolean(isActive));
           btn.disabled = !state.enabled;
+          btn.classList.toggle("disabled", !state.enabled); // T15 pictures
         });
         toolbarContainer.classList.toggle("disabled", !state.enabled);
       }
@@ -1255,11 +1305,17 @@
           toolbarContainer.appendChild(btn);
         });
 
-        var handBtn = document.createElement("button");
-        handBtn.type = "button";
-        handBtn.className = "draw-tool-btn";
+        // T15 (user, 2026-12-09: "replace hand and eraser buttons with images, as with the other
+        // tools"): with a `modeContainer`, Hand and Eraser are pictures (canvas.mode-pick) there.
+        var handBtn = document.createElement(modeContainer ? "canvas" : "button");
+        if (!modeContainer) {
+          handBtn.type = "button";
+        }
+        handBtn.className = modeContainer ? "mode-pick" : "draw-tool-btn";
         handBtn.dataset.tool = "hand";
-        handBtn.textContent = "Hand";
+        if (!modeContainer) {
+          handBtn.textContent = "Hand";
+        }
         handBtn.title = "Pan (leave draw mode)";
         handBtn.addEventListener("click", function () {
           if (state.enabled) {
@@ -1268,11 +1324,15 @@
         });
         (modeContainer || toolbarContainer).appendChild(handBtn); // T14
 
-        var eraserBtn = document.createElement("button");
-        eraserBtn.type = "button";
-        eraserBtn.className = "draw-tool-btn";
+        var eraserBtn = document.createElement(modeContainer ? "canvas" : "button");
+        if (!modeContainer) {
+          eraserBtn.type = "button";
+        }
+        eraserBtn.className = modeContainer ? "mode-pick" : "draw-tool-btn";
         eraserBtn.dataset.tool = ERASER;
-        eraserBtn.textContent = "Eraser";
+        if (!modeContainer) {
+          eraserBtn.textContent = "Eraser";
+        }
         eraserBtn.title = "Rub out lines on the active layer";
         eraserBtn.addEventListener("click", function () {
           if (state.enabled) {

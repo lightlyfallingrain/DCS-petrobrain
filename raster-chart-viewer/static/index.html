@@ -112,6 +112,11 @@
   #toolbox .pen-pick { display: block; width: 100%; cursor: pointer; border-radius: 4px; }
   #toolbox .pen-pick.active { background: rgba(255, 255, 255, 0.28); outline: 1px solid rgba(255, 255, 255, 0.7); }
   #toolbox .pen-pick.disabled { opacity: 0.4; cursor: default; }
+  /* T15: Hand and Eraser pictures, side by side below the pens. */
+  #mode-buttons { display: flex; gap: 4px; flex: none; }
+  #toolbox .mode-pick { display: block; flex: 1 1 0; min-width: 0; cursor: pointer; border-radius: 4px; }
+  #toolbox .mode-pick.active { background: rgba(255, 255, 255, 0.28); outline: 1px solid rgba(255, 255, 255, 0.7); }
+  #toolbox .mode-pick.disabled { opacity: 0.4; cursor: default; }
   #toolbox .tool-preview { cursor: grab; touch-action: none; }
   #toolbox > button {
     font-size: 14px;
@@ -173,7 +178,7 @@
   </div>
   <button id="clear-tools-btn" type="button" class="draw-tool-btn" title="Remove every tool instance">Clear tools</button>
   <div id="pen-picks"></div>
-  <div id="mode-buttons" class="draw-toolbar"></div>
+  <div id="mode-buttons"></div>
   <canvas id="ruler-preview" class="tool-preview"></canvas>
   <canvas id="harppi-preview" class="tool-preview"></canvas>
   <canvas id="rose-preview" class="tool-preview"></canvas>
