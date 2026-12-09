@@ -1340,3 +1340,35 @@ def test_navaids_split_into_name_frequency_rows() -> None:
         },
         {"name": "NDB pair 414 kHz and 703 kHz", "frequency": "", "mgrs": None},
     ]
+
+
+def test_em_dash_separators_split_too() -> None:
+    """Review round 5: a later model generation writes " — " -- the
+    navaid name must not keep a dangling dash, and comms split the same."""
+    understanding = {
+        "briefing_facts": _tagged({"side": "red"}),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": ["Wingman — 115.700 MHz"],
+                "ndbs": ["NDB Al Hanadi — 414 kHz"],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["navaids"] == [
+        {"name": "NDB Al Hanadi", "frequency": "414 kHz", "mgrs": None}
+    ]
+    assert page["comms"] == [
+        {
+            "name": "Wingman",
+            "radio_channel": "",
+            "purpose": "",
+            "frequency": "115.700 MHz",
+        }
+    ]

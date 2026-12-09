@@ -69,7 +69,9 @@ _BAND_WORDS: frozenset[str] = frozenset({"VHF", "UHF", "FM", "AM"})
 #: classified by content (see `_split_comms_line`), not by position, so
 #: an extra segment (the Springfield mission's own "call sign Almakfir")
 #: between the name and the frequency no longer breaks the split.
-_COMMS_SEGMENT_SEP_RE = re.compile(" [-–] ")
+#: Em dash too (2026-12-09 review round 5: a later model generation of
+#: the Outpost reading writes " — ").
+_COMMS_SEGMENT_SEP_RE = re.compile(" [-–—] ")
 
 #: A comms-line segment that is exactly "<number> MHz" -- anchored
 #: full-match, not a search, so a segment carrying extra text beyond
@@ -414,7 +416,7 @@ def _navaid_item(line: str) -> dict[str, Any]:
         return {"name": text, "frequency": "", "mgrs": None}
     match = matches[0]
     name = (text[: match.start()] + text[match.end() :]).replace("()", "")
-    name = name.strip(" -–:,")
+    name = name.strip(" -–—:,")
     if not name:
         return {"name": text, "frequency": "", "mgrs": None}
     unit = "kHz" if match.group(2).lower() == "khz" else "MHz"
