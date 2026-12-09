@@ -145,7 +145,7 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
 - `static/` -- `index.html` (the OpenSeadragon viewer page: terrain/tier pickers, a custom
   plain-object `TileSource` against this server's own endpoints), `drawing.js` (RC-2/RC-3: freehand
   marker drawing over the 32m tier, organised into layers (U24; since L1-L5 a left-edge bar of
-  vertical tabs: a click switches a layer on/off (it rolls on/off like film, L9/L10), lines go on
+  vertical tabs: a click switches a layer on/off (its film sheet slides on/off, tilting as it is pulled off, L10/L17/L18), lines go on
   the top-most one that is on, a drag reorders, a drag onto the bar's bin deletes, a double-click
   renames; Undo (Ctrl/Cmd+Z only) acts on that layer only; no Clear button; tools are never on a layer) -- a DOM-free core (now
   including the layer list and its sessionStorage format, with migration from the pre-layers bare
