@@ -483,8 +483,10 @@
   capture) are `#needs-flight` on `main` with the three items above.
 
   **Second-order effect on what follows:** the toolbox is now the home for any further tool: a new
-  kind needs a picture (`drawPreview`) and `chartTools.addSpawnSource`, not a button. Its own UI
-  concept (slide in/out with a sliver visible) is the user's stated next idea, not yet specified.
+  kind needs a picture (`drawPreview`) and `chartTools.addSpawnSource`, not a button. The UI
+  concept's sliding toolbox (*"slides in/out. sliver is always visible"*) is **superseded, not
+  pending** — user, 2026-12-09: *"replaced by the toolbox that was just implemented"* (the box
+  pushed partly off-screen with 30% always visible, T9).
 
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined
