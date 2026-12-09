@@ -119,3 +119,12 @@ Nav plan and comms, 2026-12-09 later (user, after a `--rebuild` run of the Outpo
 Main loop: the fresh model generation uses commas and an em dash instead of " - ". Each run picks
 different punctuation, so the split is anchored on the line's single "<n> MHz" instead of on
 separators: before it is the name (a "call sign X" piece folds into it), after it is the purpose.
+
+Comms channel, timing, presets, 2026-12-09 (user):
+
+> *"radio channel is actually easy to read when it's "R-862\nch 2" style, so two lines. do that."*
+>
+> *"`2026-12-09 11:37:41,423 INFO MI run: world-model lookups (route, places) done (56.1 s)` would
+> caching at MI end help?"*
+>
+> *"split radio presets into it's own frame"*
