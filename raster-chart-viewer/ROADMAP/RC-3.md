@@ -453,7 +453,39 @@
   `node --test tests/js/*.test.mjs` (213/213) — all green. No chart image or DCS-decoded data
   committed; tree clean.
 
-  ## Open questions for plan time
+  ## Tool cursor and toolbox stage — DONE 2026-12-09, merged to main as `acc76268`
+
+  Built on `feature/rc3-tool-cursor` in the lightweight map-tool workflow the user set (*"this map
+  tool work is very iterative and experimental and light. use a lightweight workflow for this."*):
+  main loop, node checks plus headless-Chrome screenshots per step, one commit per request, no
+  agent chain. Specs: `tool-cursor-spec.md` (P1-P4), `toolbox-spec.md` (T1-T20), `harppi-spec.md`
+  (H25), `plan.md` (U34-U37).
+
+  - **Pointer pictures:** a pen in the drawing colour, an eraser, or (T16) a small hand follow the
+    pointer; none over a tool in pen mode. Default eraser = 10 x pen width.
+  - **Harppi H25:** Shift held at the press on the pen part rotates/scales with no drawing.
+  - **Map:** no click-to-zoom; key `0` no longer fits the map.
+  - **Toolbox:** floating, draggable (by a 12 px light frame or any bare spot), 60% of the map
+    height, partly off-screen allowed with 30% always visible (configurable). It holds Clear and
+    layers at the top, then three pen pictures, Hand/Eraser pictures, and the ruler, harppi and
+    rose pictures; pressing a tool picture takes that tool out under the pointer, and dropping a
+    tool on the box puts it away. Clear tools is a bin picture at the bottom. No text buttons for
+    tools, pens, Hand, Eraser or Undo (Ctrl/Cmd+Z still undoes).
+  - **Ruler:** no yellow end circles and no end handles (U36; Shift-drag turns it); default 30 km x
+    3 km (U37), the toolbox picture keeping the 10 km look.
+
+  **Review, Performance, Security, DoD:** not run, by the user's lightweight-workflow direction;
+  merged on the user's word (*"merge"*). Checks: `node --test` 219/219 on the merged tree, `node
+  --check` on every touched module and the page script; no Python touched.
+
+  **Live:** built request by request against the user's own reloads, but most steps were checked
+  only headlessly — real-browser drags (toolbox frame, picture spawn, drop-to-remove with pointer
+  capture) are `#needs-flight` on `main` with the three items above.
+
+  **Second-order effect on what follows:** the toolbox is now the home for any further tool: a new
+  kind needs a picture (`drawPreview`) and `chartTools.addSpawnSource`, not a button. Its own UI
+  concept (slide in/out with a sliver visible) is the user's stated next idea, not yet specified.
+
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined
      tool? Which one answers "how far and which way" fastest?
