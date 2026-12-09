@@ -211,3 +211,7 @@ slide-in/out is planned.
   - bin: a dented, chipped, faded-green painted-tin bin holding the amber ruler and rose and a
     nickel harppi leg.
   The hand is unchanged (not named).
+
+- **T26** (user, 2026-12-10: *"pen can be clicked to active as is now. add: dragging pen from tool
+  box activates it"*): pressing a toolbox pen selects it at once, so dragging it out of the box
+  brings that pen onto the map (the pointer pen follows); a click still works as before.

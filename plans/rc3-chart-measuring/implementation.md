@@ -1237,3 +1237,4 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
 - **T23**: the two grain SVGs regenerated: 4-octave grain with wider colour range, a low-frequency noise mapped to dark alpha blotches composited over it, and 14 seeded pale scratch lines. Headless screenshot checked.
 - **T24**: new `static/wear.js` (`PetrobrainWear.fillPath` — a seeded, seamless 256 px scratch/stain tile as a pattern transformed into the tool frame; `font()`); ruler/rose/harppi `draw` restyled and call it between body fill and markings; harppi `fillMetalBar`/bow band via `wearMetal`. Headless screenshots of the tools at map size and in the box.
 - **T25**: `drawing.js` `drawPenAt`/`drawEraserAt` restyled with `wearOn` (wear.js) and an ageing overlay; harppi pen likewise; `toolbox.js` `drawTrashBin` repainted with wear. Headless screenshots checked.
+- **T26**: a `pointerdown` on each `.pen-pick` calls `setMode(color)` (click handler kept).

@@ -1587,6 +1587,15 @@
                 setMode(color);
               }
             });
+            // T26 (user, 2026-12-10: "pen can be clicked to active as is now. add: dragging pen
+            // from tool box activates it"): the press itself selects the pen, so a drag that
+            // starts on it and leaves the box arrives on the map with that pen in hand.
+            pen.addEventListener("pointerdown", function (e) {
+              if (state.enabled && (e.pointerType !== "mouse" || e.button === 0)) {
+                setMode(color);
+                e.preventDefault(); // no text/image drag-select starting on the picture
+              }
+            });
             penContainer.appendChild(pen);
           });
         }
