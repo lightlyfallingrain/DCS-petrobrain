@@ -403,7 +403,7 @@
   `rose.js` and the page's extracted inline script, `node --test tests/js/*.test.mjs` (206/206) —
   all green. No chart image or DCS-decoded data committed; tree clean.
 
-  ## Eraser stage — DONE 2026-12-09, merge pending
+  ## Eraser stage — DONE 2026-12-09, merged to main as `03202a64`
 
   Built `plans/rc3-chart-measuring/eraser-spec.md` (E1-E6) exactly, on `feature/rc3-eraser`: an
   `eraser` mode beside the pens in `drawing.js` (toolbar "Eraser", key `0`, configurable in
