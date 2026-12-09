@@ -147,8 +147,9 @@
   var PEN_CLAMP_AT = 0.68;
   var PEN_START_AT = 0.6;
   var GRIP_LENGTH_ARM_FRACTION = 0.22;
-  var TICK_LEN_BOW_FRACTION = 1 / 6;
-  var MAJOR_TICK_LEN_BOW_FRACTION = 1 / 3;
+  // Shortened (user, 2026-12-09: "Shorten the ticks.") from 1/6 and 1/3 of the bow radius.
+  var TICK_LEN_BOW_FRACTION = 1 / 12;
+  var MAJOR_TICK_LEN_BOW_FRACTION = 1 / 6;
   // Bow numbers (H10, user 2026-12-09: "the numbers are way too large"): their height is the
   // configured label_size_km, drawn outside the bow, not capped by the tick spacing, and
   // hidden below LABEL_MIN_SCREEN_PX. Minor ticks closer than MIN_TICK_SPACING_SCREEN_PX are not
@@ -1045,13 +1046,38 @@
             var apexHalfMaxRad = core.apexHalfAngleRad(spec.maxSpreadKm * CHART_PX_PER_KM, armPx);
             if (apexHalfMaxRad !== null) {
               var bowRadiusPx = spec.bowRadiusKm * CHART_PX_PER_KM * scale;
+              var tickLenPx = Math.max(bowRadiusPx * TICK_LEN_BOW_FRACTION, 2);
+              var majorTickLenPx = Math.max(bowRadiusPx * MAJOR_TICK_LEN_BOW_FRACTION, 4);
+              var bandLabelPx = spec.labelSizeKm * CHART_PX_PER_KM * scale;
+              var bandHasLabels = bandLabelPx >= LABEL_MIN_SCREEN_PX;
+
+              // H23 (user, 2026-12-09: "make the km arc have a background, like it's a metallic arc
+              // with scale and number on it"): a brushed-metal band behind the arc, its ticks and
+              // its numbers, a little longer than the scale at both ends.
+              var bandInner = Math.max(bowRadiusPx - majorTickLenPx - 3, 0);
+              var bandOuter = bowRadiusPx + (bandHasLabels ? bandLabelPx * 1.8 : 4);
+              var bandPadRad = Math.min((bandHasLabels ? bandLabelPx : 6) / Math.max(bowRadiusPx, 1), 0.3);
+              var a0 = bisectorRad - apexHalfMaxRad - bandPadRad;
+              var a1 = bisectorRad + apexHalfMaxRad + bandPadRad;
+              ctx.beginPath();
+              ctx.arc(hingeS.x, hingeS.y, bandOuter, a0, a1);
+              ctx.arc(hingeS.x, hingeS.y, bandInner, a1, a0, true);
+              ctx.closePath();
+              var metal = ctx.createRadialGradient(hingeS.x, hingeS.y, bandInner, hingeS.x, hingeS.y, bandOuter);
+              metal.addColorStop(0, "rgba(150, 152, 156, 0.95)");
+              metal.addColorStop(0.5, "rgba(226, 227, 230, 0.95)");
+              metal.addColorStop(1, "rgba(160, 162, 166, 0.95)");
+              ctx.fillStyle = metal;
+              ctx.fill();
               ctx.lineWidth = 1;
+              ctx.strokeStyle = "rgba(60, 60, 64, 0.9)";
+              ctx.stroke();
+
+              ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
               ctx.beginPath();
               ctx.arc(hingeS.x, hingeS.y, bowRadiusPx, bisectorRad - apexHalfMaxRad, bisectorRad + apexHalfMaxRad);
               ctx.stroke();
 
-              var tickLenPx = Math.max(bowRadiusPx * TICK_LEN_BOW_FRACTION, 2);
-              var majorTickLenPx = Math.max(bowRadiusPx * MAJOR_TICK_LEN_BOW_FRACTION, 4);
               var ticks = core.quadrantTickList(
                 armPx,
                 spec.maxSpreadKm * CHART_PX_PER_KM,

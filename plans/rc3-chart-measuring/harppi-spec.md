@@ -213,3 +213,8 @@ documentation U29, Cmd-Z / Ctrl-Z undo U32). Touch gestures for H15/H16/U31 rema
   selected from tool bar, immediately change harppi pen color to match"*). Selecting a colour (or
   hand mode, incl. by right-click) repaints the tools straight away (drawing.js `onModeChange`,
   wired to `chartTools.redraw()` in index.html); before, the pen changed only on the next redraw.
+- **H23 — The scale is a metal band; shorter ticks** (user, 2026-12-09: *"make the km arc have a
+  background, like it's a metallic arc with scale and number on it. Shorten the ticks."*). A
+  brushed-metal annular band (radial gradient) behind the arc, its ticks and numbers, sized to
+  cover the major ticks inside and the numbers outside, slightly longer than the scale at both
+  ends; drawn over the arms. Ticks halved: minor 1/12, major 1/6 of the bow radius.
