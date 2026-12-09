@@ -41,12 +41,14 @@
   ---------------------------------------------------------------------------------------------
     name            text     A label for you. Not shown anywhere yet.
     max_spread_km   number   Widest the dividers open. Required.          up to 500
-    minor_tick_km   number   Distance between short bow ticks. Required.  at least 0.05
-                             The spread snaps to it when you open or close the dividers.
-                             Rule: minor_tick_km <= max_spread_km
+    spread_step_km  number   The step the spread snaps to when you open or close the
+                             dividers. At least 0.05, at most max_spread_km.
+                             Independent of the ticks: a 0.1 step with 1 km ticks is fine.
+    minor_tick_km   number   Distance between short bow ticks. At least 0.05, at most
+                             max_spread_km.
                              Rule: at most 4000 bow ticks (max_spread_km / minor_tick_km)
-                             (The older name spread_step_km is still read if minor_tick_km
-                             is missing.)
+                             spread_step_km and minor_tick_km may each be left out; the one
+                             left out takes the other's value. At least one is required.
     major_tick_km   number   Distance between long bow ticks, the only ones with numbers.
                              Optional, default 10 x minor_tick_km.
                              Rule: at least minor_tick_km. A major step that is not a multiple
@@ -78,6 +80,7 @@
     {
       "name": "40 km",
       "max_spread_km": 40,
+      "spread_step_km": 0.5,
       "minor_tick_km": 0.5,
       "major_tick_km": 5,
       "label_size_km": 0.9,

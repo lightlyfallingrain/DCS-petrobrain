@@ -89,12 +89,13 @@
   // ARM_LENGTH_SPREAD_MARGIN and the bow radius BOW_RADIUS_ARM_FRACTION of the arm -- 25 km and
   // 8.75 km for the default 40 km harppi.
   // Minor and major ticks (user, 2026-12-09: "harppi need minor and major ticks as well. numbers
-  // for major ticks only"): spreadStepKm is the minor tick, and the spread snaps to it;
-  // majorTickKm is the numbered tick, optional in the config (default
-  // HARPPI_MAJOR_TICK_STEP_COUNT minor ticks).
+  // for major ticks only"), kept apart from the snap step (user, 2026-12-09: "minor tick is now
+  // also step. Separate them."): spreadStepKm is what the spread snaps to, minorTickKm the short
+  // drawn tick, majorTickKm the numbered tick (default HARPPI_MAJOR_TICK_STEP_COUNT minor ticks).
   var DEFAULT_HARPPI_SPEC = {
     maxSpreadKm: 40,
     spreadStepKm: 0.5,
+    minorTickKm: 0.5,
     majorTickKm: 5,
     labelSizeKm: 0.9,
     armLengthKm: 25,
@@ -478,22 +479,24 @@
       return fallback("first harppi is not an object");
     }
     var maxSpreadKm = h.max_spread_km;
-    // minor_tick_km, as the ruler names it; the older spread_step_km is still read when it is absent.
-    var spreadStepKm = h.minor_tick_km === undefined ? h.spread_step_km : h.minor_tick_km;
-    if (!isFiniteNumber(maxSpreadKm) || !isFiniteNumber(spreadStepKm)) {
-      return fallback("max_spread_km and minor_tick_km must both be numbers");
+    // The snap step and the minor tick are separate settings (H14); either may be left out and
+    // then takes the other's value, so at least one of them is needed.
+    var spreadStepKm = h.spread_step_km === undefined ? h.minor_tick_km : h.spread_step_km;
+    var minorTickKm = h.minor_tick_km === undefined ? h.spread_step_km : h.minor_tick_km;
+    if (!isFiniteNumber(maxSpreadKm) || !isFiniteNumber(spreadStepKm) || !isFiniteNumber(minorTickKm)) {
+      return fallback("max_spread_km, and spread_step_km or minor_tick_km, must be numbers");
     }
-    if (spreadStepKm < HARPPI_MIN_STEP_KM) {
-      return fallback("minor_tick_km below " + HARPPI_MIN_STEP_KM);
+    if (spreadStepKm < HARPPI_MIN_STEP_KM || minorTickKm < HARPPI_MIN_STEP_KM) {
+      return fallback("spread_step_km and minor_tick_km must each be at least " + HARPPI_MIN_STEP_KM);
     }
-    if (!(spreadStepKm <= maxSpreadKm && maxSpreadKm <= HARPPI_MAX_SPREAD_KM_CAP)) {
-      return fallback("need minor_tick_km <= max_spread_km <= " + HARPPI_MAX_SPREAD_KM_CAP);
+    if (!(spreadStepKm <= maxSpreadKm && minorTickKm <= maxSpreadKm && maxSpreadKm <= HARPPI_MAX_SPREAD_KM_CAP)) {
+      return fallback("need spread_step_km and minor_tick_km <= max_spread_km <= " + HARPPI_MAX_SPREAD_KM_CAP);
     }
-    if (maxSpreadKm / spreadStepKm > HARPPI_MAX_TICKS) {
+    if (maxSpreadKm / minorTickKm > HARPPI_MAX_TICKS) {
       return fallback("more than " + HARPPI_MAX_TICKS + " scale ticks");
     }
-    var majorTickKm = h.major_tick_km === undefined ? spreadStepKm * HARPPI_MAJOR_TICK_STEP_COUNT : h.major_tick_km;
-    if (!isFiniteNumber(majorTickKm) || majorTickKm < spreadStepKm) {
+    var majorTickKm = h.major_tick_km === undefined ? minorTickKm * HARPPI_MAJOR_TICK_STEP_COUNT : h.major_tick_km;
+    if (!isFiniteNumber(majorTickKm) || majorTickKm < minorTickKm) {
       return fallback("major_tick_km must be a number no smaller than minor_tick_km");
     }
     var labelSizeKm = h.label_size_km === undefined ? DEFAULT_HARPPI_SPEC.labelSizeKm : h.label_size_km;
@@ -521,6 +524,7 @@
       spec: {
         maxSpreadKm: maxSpreadKm,
         spreadStepKm: spreadStepKm,
+        minorTickKm: minorTickKm,
         majorTickKm: majorTickKm,
         labelSizeKm: labelSizeKm,
         armLengthKm: armLengthKm,
@@ -752,7 +756,7 @@
               var ticks = core.quadrantTickList(
                 armPx,
                 spec.maxSpreadKm * CHART_PX_PER_KM,
-                spec.spreadStepKm * CHART_PX_PER_KM,
+                spec.minorTickKm * CHART_PX_PER_KM,
                 spec.majorTickKm * CHART_PX_PER_KM
               );
               // The configured label_size_km wins (user, 2026-12-09: "I don't see the label size

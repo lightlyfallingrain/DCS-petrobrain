@@ -120,3 +120,7 @@ marker side, and the minor ticks so dense they merge into a solid band.
   it; the older `spread_step_km` is still read when it is missing) and `major_tick_km` (optional,
   default 10 x minor, at least the minor), the same names as the ruler's. Numbers on majors only.
   Minor ticks closer than 3 screen px are still hidden at low zoom.
+- **H14 — The snap step and the minor tick are separate** (user, 2026-12-09: *"minor tick is now
+  also step. Separate them."*). Supersedes H13's "the spread snaps to it": `spread_step_km` is the
+  snap step, `minor_tick_km` the short drawn tick; either may be left out and takes the other's
+  value. The tick-count cap applies to the minor ticks.
