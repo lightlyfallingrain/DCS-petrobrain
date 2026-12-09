@@ -718,7 +718,9 @@
                 if (!tick.major && !drawMinor) {
                   return;
                 }
-                [1, -1].forEach(function (sign) {
+                // Ticks on the marker side only (user, 2026-12-09: "we do'nt need ticks on the
+                // negatice numbers, but keep the arc"); the bow arc itself stays full width.
+                [-1].forEach(function (sign) {
                   var angle = bisectorRad + sign * tick.angleRad;
                   var innerR = bowRadiusPx - (tick.major ? majorTickLenPx : tickLenPx);
                   var cosA = Math.cos(angle);

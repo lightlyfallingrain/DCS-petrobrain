@@ -108,3 +108,6 @@ marker side, and the minor ticks so dense they merge into a solid band.
   spread = 2 × its along-line position. Moving it across the line does nothing.
 - **H10 — Bow numbers small, placed outside the bow, and only where they fit; minor ticks hidden
   when closer than a few screen px.**
+
+- **H11 — Ticks and numbers on the marker side of the bow only; the arc stays full width**
+  (user, 2026-12-09: *"we do'nt need ticks on the negatice numbers, but keep the arc"*).
