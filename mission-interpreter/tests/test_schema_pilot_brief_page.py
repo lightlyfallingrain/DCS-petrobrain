@@ -312,7 +312,9 @@ def test_comms_and_navaids_come_from_narrative() -> None:
             "frequency": "",
         }
     ]
-    assert page["navaids"] == ["Al Hanadi, 414 kHz"]
+    assert page["navaids"] == [
+        {"name": "Al Hanadi", "frequency": "414 kHz", "mgrs": None}
+    ]
 
 
 def test_comms_channel_resolved_from_ownship_radio_presets() -> None:
@@ -1215,3 +1217,126 @@ def test_own_flight_comms_line_attaches_extra_role_to_flight_line() -> None:
     page = build_pilot_brief_json(understanding)
 
     assert page["flight"]["note"] == "own flight, second in strike sequence"
+
+
+def test_comms_purpose_after_colon_splits_and_drops_model_radio_remark() -> None:
+    """2026-12-09, user: "comms extraction bugged" on the Mi-24P Outpost
+    campaign's Khmeimim reading -- every line put the purpose after a
+    colon in the frequency segment, so none split. The model's own
+    "(R-863 channel not named here)" and the leading band word go once
+    code shows the channel. Lines are the real reading's own text."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {"1": {"channels": {11: 118.5, 10: 119.7}}},
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    (
+                        "VHF ATC Khmeimim Air Base - call sign Baikal - 118.500 MHz "
+                        "(R-863 channel not named here): air traffic control for "
+                        "the airbase."
+                    ),
+                    (
+                        "VHF Middle Zone Controller (up to 75 km from airbase) - "
+                        "call sign Volga - 119.700 MHz: middle-zone air traffic "
+                        "control."
+                    ),
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"] == [
+        {
+            "name": "ATC Khmeimim Air Base (call sign Baikal)",
+            "radio_channel": "R-863 ch10",
+            "purpose": "air traffic control for the airbase",
+            "frequency": "118.500 MHz",
+        },
+        {
+            "name": "Middle Zone Controller (up to 75 km from airbase) (call sign Volga)",
+            "radio_channel": "R-863 ch9",
+            "purpose": "middle-zone air traffic control",
+            "frequency": "119.700 MHz",
+        },
+    ]
+
+
+def test_comms_band_word_kept_when_no_radio_resolves() -> None:
+    """No channel resolved -> the model's band word is the only radio
+    hint there is, so it stays in the name."""
+    understanding = {
+        "briefing_facts": _tagged({"side": "red"}),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": ["VHF Wingman - 115.700 MHz: wingman coordination."],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["comms"] == [
+        {
+            "name": "VHF Wingman",
+            "radio_channel": "",
+            "purpose": "wingman coordination",
+            "frequency": "115.700 MHz",
+        }
+    ]
+
+
+def test_navaids_split_into_name_frequency_rows() -> None:
+    """2026-12-09, user: "format navaids into table | name (wrapped) |
+    frequency | MGRS |". Real lines from the Outpost reading; MGRS stays
+    empty until MI-B8. A line with no single frequency keeps its text."""
+    understanding = {
+        "briefing_facts": _tagged({"side": "red"}),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [],
+                "ndbs": [
+                    "NDB Al Hanadi - 414 kHz",
+                    "Middle marker of Khmeimim Air Base - 805 kHz",
+                    "NDB FAC Zveroboy in the Tishrin Lake area - 737 kHz",
+                    "NDB pair 414 kHz and 703 kHz",
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["navaids"] == [
+        {"name": "NDB Al Hanadi", "frequency": "414 kHz", "mgrs": None},
+        {
+            "name": "Middle marker of Khmeimim Air Base",
+            "frequency": "805 kHz",
+            "mgrs": None,
+        },
+        {
+            "name": "NDB FAC Zveroboy in the Tishrin Lake area",
+            "frequency": "737 kHz",
+            "mgrs": None,
+        },
+        {"name": "NDB pair 414 kHz and 703 kHz", "frequency": "", "mgrs": None},
+    ]

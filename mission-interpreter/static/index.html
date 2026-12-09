@@ -150,11 +150,26 @@ function renderThreat(threat) {
   return threat ? el("p", { class: "line", text: threat }) : emptyNote("no threat data");
 }
 
-function renderList(items, emptyText) {
+function renderNavaids(items, emptyText) {
+  // Each item is {name, frequency, mgrs}, split server-side
+  // (`schema.pilot_brief_page._navaid_item`). 2026-12-09, user: "format
+  // navaids into table | name (wrapped) | frequency | MGRS |". MGRS is
+  // empty until theatre beacons are matched by frequency (MI-B8).
   if (!items || !items.length) { return emptyNote(emptyText); }
-  var node = el("div", { class: "mono" });
-  items.forEach(function (item) { node.appendChild(el("div", { text: item })); });
-  return node;
+  var table = el("table");
+  table.appendChild(el("tr", {}, [
+    el("th", { text: "Name" }),
+    el("th", { class: "n", text: "Frequency" }),
+    el("th", { class: "n", text: "MGRS" }),
+  ]));
+  items.forEach(function (item) {
+    table.appendChild(el("tr", {}, [
+      el("td", { text: item.name || "—" }),
+      el("td", { class: "n", text: item.frequency || "—" }),
+      el("td", { class: "n", text: item.mgrs || "—" }),
+    ]));
+  });
+  return table;
 }
 
 function renderComms(items, emptyText) {
@@ -393,7 +408,7 @@ function render(page) {
   left.appendChild(navCard);
 
   var navaidsCard = el("div", { class: "card" });
-  navaidsCard.appendChild(section("Navaids", renderList(page.navaids, "no navaids named in the text")));
+  navaidsCard.appendChild(section("Navaids", renderNavaids(page.navaids, "no navaids named in the text")));
   left.appendChild(navaidsCard);
 
   var bottomCard = el("div", { class: "card" });

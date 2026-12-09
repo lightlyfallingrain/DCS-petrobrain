@@ -68,6 +68,7 @@ sibling follows.
   `[[MI-B5]]` plus the same narrow-exception-catch gap as `[[MI-B2]]`, both at the new
   `GET /brief/<key>/images/<n>.png` site, repeatable via GET with no new upload needed
 - [[MI-B7]] — filed 2026-12-08: nothing consumes the player-question answers; `--no-questions` skips them until a consumer is built
+- [[MI-B8]] — filed 2026-12-09: Navaids table MGRS column empty; match theatre beacons by frequency (designer beacons stay blank)
 
 `MI-6` was the last planned Mission Interpreter stage per the parent plan's own stage list. The
 two sections below are orientation narrative rather than entries, and are kept here verbatim: the

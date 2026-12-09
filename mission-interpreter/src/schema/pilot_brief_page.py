@@ -98,6 +98,31 @@ _COMMS_CALLSIGN_SEGMENT_RE = re.compile(r"^call\s*sign\s+\S", re.IGNORECASE)
 #: (R-863 Channel 6)." -> purpose "Rayak control contact").
 _COMMS_PURPOSE_FOR_RE = re.compile(r"^for\s+", re.IGNORECASE)
 
+#: A frequency segment with the purpose after a colon -- "118.500 MHz:
+#: air traffic control for the airbase." (2026-12-09, the Mi-24P Outpost
+#: campaign's Khmeimim reading: every comms line had this shape, so none
+#: split and the whole line landed in NAME). Split into a frequency
+#: segment and a purpose segment before classification.
+_COMMS_FREQ_COLON_RE = re.compile(
+    r"^\s*(\d+(?:\.\d+)?\s*MHz)\s*:\s*(\S.*)$", re.IGNORECASE
+)
+
+#: The model's own parenthetical remark about a radio -- "(R-863 channel
+#: not named here)" (same reading). Stripped, like
+#: `_MODEL_RADIO_CHANNEL_RE`, only when code resolved a channel for the
+#: line: code's own fact then replaces whatever the model said about it.
+_MODEL_RADIO_PAREN_RE = re.compile(
+    r"\s*\(\s*(?:"
+    + "|".join(re.escape(name) for name in sorted(ZERO_BASED_RADIOS))
+    + r")\b[^)]*\)",
+    re.IGNORECASE,
+)
+
+#: A navaid line's own frequency -- "NDB Al Hanadi - 414 kHz"
+#: (2026-12-09, user: "format navaids into table | name (wrapped) |
+#: frequency | MGRS |").
+_NAVAID_FREQ_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(kHz|MHz)\b", re.IGNORECASE)
+
 #: The model's own radio/channel wording, written right beside a
 #: frequency the model was given -- two forms seen in real missions so
 #: far: "R-863 radio, ch 0" (review follow-up, 2026-12-08: the Skala
@@ -177,7 +202,10 @@ def build_pilot_brief_json(understanding: Mapping[str, Any]) -> dict[str, Any]:
         "friendly_ground": _friendly_ground(facts.get("friendly_ground")),
         "comms": comms_items,
         "nav_table": _nav_table(facts.get("nav_table")),
-        "navaids": _string_list(narrative.get("ndbs") if narrative else None),
+        "navaids": [
+            _navaid_item(line)
+            for line in _string_list(narrative.get("ndbs") if narrative else None)
+        ],
         "weather": facts.get("weather"),
         "departure": _departure(facts),
         "radio_presets": _radio_presets_cockpit(
@@ -231,7 +259,11 @@ def _comms_item(
     own `name` field (per the task's own "(or sits in the name
     column)") rather than losing text or mis-splitting it."""
     channels = _resolved_channels(line, presets, unit_type)
-    stripped = _MODEL_RADIO_CHANNEL_RE.sub("", line) if channels else line
+    stripped = (
+        _MODEL_RADIO_PAREN_RE.sub("", _MODEL_RADIO_CHANNEL_RE.sub("", line))
+        if channels
+        else line
+    )
     split = _split_comms_line(stripped, presets, unit_type)
     if split is not None:
         return split
@@ -286,9 +318,16 @@ def _split_comms_line(
     the order it appeared (the Rayak line's own "call sign Almakfir").
     If nothing remains once callsign segments are folded out, `purpose`
     is empty (acceptable when the only candidate was a callsign). No
-    frequency, or no candidate segment at all, returns `None`."""
-    segments = [segment.strip() for segment in _COMMS_SEGMENT_SEP_RE.split(line)]
-    if len(segments) < 3:
+    frequency returns `None`; a bare "<name> - <freq> MHz" line (2026-12-09,
+    the CSAR "Wingman - 119.700 MHz") splits with an empty purpose."""
+    segments: list[str] = []
+    for segment in _COMMS_SEGMENT_SEP_RE.split(line):
+        colon = _COMMS_FREQ_COLON_RE.match(segment)
+        if colon is not None:
+            segments.extend((colon.group(1), colon.group(2).strip()))
+        else:
+            segments.append(segment.strip())
+    if len(segments) < 2:
         return None
     name = segments[0]
     if not name:
@@ -305,7 +344,7 @@ def _split_comms_line(
         if segment.upper() in _BAND_WORDS:
             continue
         candidates.append(segment)
-    if freq_text is None or not candidates:
+    if freq_text is None:
         return None
 
     extra_name_parts: list[str] = []
@@ -335,8 +374,6 @@ def _split_comms_line(
 
     purpose = _COMMS_PURPOSE_FOR_RE.sub("", purpose_text.strip())
     purpose = purpose.rstrip(".").strip()
-    if not purpose and not extra_name_parts:
-        return None
     if extra_name_parts:
         name = name + " (" + ", ".join(extra_name_parts) + ")"
 
@@ -350,12 +387,38 @@ def _split_comms_line(
         for radio_name, channels in grouped.items()
     )
 
+    if radio_channel:
+        first, _, rest = name.partition(" ")
+        if rest and first.upper() in _BAND_WORDS:
+            name = rest
+
     return {
         "name": name,
         "radio_channel": radio_channel,
         "purpose": purpose,
         "frequency": f"{freq_text} MHz",
     }
+
+
+def _navaid_item(line: str) -> dict[str, Any]:
+    """One `narrative.ndbs` line as a `{"name", "frequency", "mgrs"}` row
+    (2026-12-09, user: "format navaids into table | name (wrapped) |
+    frequency | MGRS |"). The frequency is split out only when the line
+    names exactly one; otherwise the whole line stays in `name`. `mgrs`
+    is always `None` for now: designer-added beacons have no readable
+    position, and matching theatre beacons by frequency is MI-B8 (user
+    chose "Table now, MGRS later")."""
+    text = line.strip().rstrip(".").strip()
+    matches = list(_NAVAID_FREQ_RE.finditer(text))
+    if len(matches) != 1:
+        return {"name": text, "frequency": "", "mgrs": None}
+    match = matches[0]
+    name = (text[: match.start()] + text[match.end() :]).replace("()", "")
+    name = name.strip(" -–:,")
+    if not name:
+        return {"name": text, "frequency": "", "mgrs": None}
+    unit = "kHz" if match.group(2).lower() == "khz" else "MHz"
+    return {"name": name, "frequency": f"{match.group(1)} {unit}", "mgrs": None}
 
 
 def _comms_item_fallback(line: str, channels: list[str]) -> dict[str, Any]:
