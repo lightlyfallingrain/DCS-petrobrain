@@ -607,3 +607,12 @@ what RC-B3's look-and-feel pass starts from, but does not block it.
   view; `index.html` cancels that one key on `canvas-key` (0 selects the eraser, E3). Other
   OpenSeadragon keys unchanged. Checked in headless Chrome with the vendored viewer: zoom 4.00
   stays 4.00 after 0 (without the handler it went to 0.89), `clickToZoom` false for each device.
+
+### Ruler without end circles — user, 2026-12-09
+
+> *"remove the yellow circles from ruler tool"*
+
+- **U36 — No yellow end circles, and no end handles.** The circles were the U19/U30 rotate
+  handles; rather than leave invisible handles, a press on the ends now moves the ruler like
+  the rest of it. Turning is by Shift-drag (U31), as for the rose and harppi. Supersedes U19/U30
+  for the ruler's ends (their geometry code stays, unused).

@@ -60,8 +60,7 @@
                              A major step that is not a multiple of the minor step is allowed;
                              long ticks then fall only where the two coincide.
     width_km        number   Width of the ruler body. Optional, default 1.5.
-                             From 0.05 up to length_km. Tick heights and the yellow end
-                             circles scale with it.
+                             From 0.05 up to length_km. Tick heights scale with it.
     label_size_km   number   Height of the numbers at the long ticks. Optional, default 0.45.
                              From 0.05 to 20.
 

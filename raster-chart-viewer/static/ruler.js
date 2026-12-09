@@ -297,12 +297,13 @@
       !local ||
       !isFiniteNumber(lengthPx) || lengthPx <= 0 ||
       !isFiniteNumber(widthPx) || widthPx <= 0 ||
-      !isFiniteNumber(handleRadius) || handleRadius <= 0
+      !isFiniteNumber(handleRadius) || handleRadius < 0
     ) {
       return null;
     }
+    // `handleRadius` 0: no end handles, the whole ruler is body (U36: the yellow circles are gone).
     var handleLocal = [{ x: -lengthPx / 2, y: 0 }, { x: lengthPx / 2, y: 0 }];
-    for (var end = 0; end < handleLocal.length; end++) {
+    for (var end = 0; handleRadius > 0 && end < handleLocal.length; end++) {
       var dx = local.x - handleLocal[end].x;
       var dy = local.y - handleLocal[end].y;
       if (Math.sqrt(dx * dx + dy * dy) <= handleRadius) {
@@ -488,16 +489,6 @@
         return Math.sqrt(dx * dx + dy * dy);
       }
 
-      function drawHandle(ctx, cx, cy, radiusPx) {
-        ctx.beginPath();
-        ctx.arc(cx, cy, radiusPx, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(255, 221, 0, 0.9)";
-        ctx.fill();
-        ctx.lineWidth = 1;
-        ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
-        ctx.stroke();
-      }
-
       // Builds one ruler instance. `initial`: `{center: {x, y}, angleDeg, lengthPx}` (chart px/
       // degrees) -- a stored `lengthPx` (a ruler restored from session storage) is kept if finite
       // and positive; a new ruler takes the configured length (U27).
@@ -511,7 +502,9 @@
               : spec.lengthKm * CHART_PX_PER_KM,
           hitTest: function (point) {
             var dims = rulerDimensionsPx(spec);
-            return core.hitTestRuler(point, tool.center, tool.lengthPx, dims.widthPx, tool.angleDeg, dims.handleHitRadiusPx);
+            // U36 (user, 2026-12-09: "remove the yellow circles from ruler tool"): no end handles;
+            // a drag anywhere moves it, Shift-drag turns it (U31).
+            return core.hitTestRuler(point, tool.center, tool.lengthPx, dims.widthPx, tool.angleDeg, 0);
           },
           // chart-tools.js's generalised dispatch (that module's own comment) passes the whole
           // hit-test zone object, not just the end index -- `zone.end` is the only field this
@@ -559,7 +552,6 @@
             var screenLengthPx = tool.lengthPx * scale;
             var dims = rulerDimensionsPx(spec);
             var screenWidthPx = dims.widthPx * scale;
-            var handleDrawRadiusPx = dims.handleDrawRadiusPx * scale;
             ctx.save();
             ctx.translate(screenCenter.x, screenCenter.y);
             // tool.angleDeg is a chart-space angle, used here directly as a screen-space rotation
@@ -572,9 +564,6 @@
             ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
             ctx.lineWidth = 1;
             ctx.strokeRect(0.5, 0.5, screenLengthPx - 1, screenWidthPx - 1);
-            // Handles first, so the 0 and end numbers, which sit over them, stay readable.
-            drawHandle(ctx, 0, screenWidthPx / 2, handleDrawRadiusPx);
-            drawHandle(ctx, screenLengthPx, screenWidthPx / 2, handleDrawRadiusPx);
             var tickHeightPx = Math.max(dims.tickHeightPx * scale, 3);
             var majorTickHeightPx = Math.max(dims.majorTickHeightPx * scale, 6);
             // Built once per draw, used for both the ticks and their numbers (performance review).
@@ -614,7 +603,7 @@
         }
         var dims = rulerDimensionsPx(spec);
         var lengthPx = spec.lengthKm * CHART_PX_PER_KM;
-        var pad = dims.handleDrawRadiusPx + 1;
+        var pad = dims.labelHeightPx * 0.8 + 1; // room for the 0 and end numbers
         var scale = w / (lengthPx + 2 * pad);
         var h = Math.max(dims.widthPx, 2 * pad) * scale + 2;
         if (!isFiniteNumber(scale) || !(h > 0)) {

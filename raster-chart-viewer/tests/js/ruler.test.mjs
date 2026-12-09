@@ -389,3 +389,9 @@ test("shiftRotate returns null on the pivot or for non-finite input (sane values
   assert.equal(Ruler.shiftRotate(null, { x: 1, y: 1 }), null);
   assert.equal(Ruler.shiftRotateStart({ x: 100, y: 50 }, NaN, 20, 0, { x: 30, y: 50 }), null);
 });
+
+test("hitTestRuler with handle radius 0 (U36, no yellow circles): the ends are body", () => {
+  assert.deepEqual(Ruler.hitTestRuler({ x: 0, y: 50 }, { x: 100, y: 50 }, 200, 20, 0, 0), { zone: "body" });
+  assert.deepEqual(Ruler.hitTestRuler({ x: 200, y: 55 }, { x: 100, y: 50 }, 200, 20, 0, 0), { zone: "body" });
+  assert.equal(Ruler.hitTestRuler({ x: -3, y: 50 }, { x: 100, y: 50 }, 200, 20, 0, 0), null);
+});

@@ -1193,3 +1193,6 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
 - **T11**: `ruler.js` controller `drawPreview(canvas)` (ruler `draw` takes `scaleOverride`); a
   `#ruler-preview` canvas above the harppi's, registered as a spawn source. Headless screenshot
   at 1600x1100.
+- **U36**: `ruler.js` draws no end circles; the instance hit-tests with handle radius 0, which
+  `hitTestRuler` now accepts as "no handles" (test added). The toolbox picture pads for the 0 and
+  end numbers instead of the circles.
