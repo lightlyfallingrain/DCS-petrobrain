@@ -616,3 +616,12 @@ what RC-B3's look-and-feel pass starts from, but does not block it.
   handles; rather than leave invisible handles, a press on the ends now moves the ruler like
   the rest of it. Turning is by Shift-drag (U31), as for the rose and harppi. Supersedes U19/U30
   for the ruler's ends (their geometry code stays, unused).
+
+### Bigger default ruler — user, 2026-12-09
+
+> *"ruler: - keep the image in tool box as it is - set default ruler lenght to 30 km - set default
+> ruler width to 2 * it's current width"*
+
+- **U37 — The default ruler is 30 km long and 3 km wide** (ticks unchanged: 500 m / 1 km), both
+  built in and in the shipped `tools-config.json`. The toolbox picture keeps the earlier 10 km x
+  1.5 km look.

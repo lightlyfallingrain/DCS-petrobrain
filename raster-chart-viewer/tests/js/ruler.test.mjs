@@ -42,18 +42,18 @@ test("normalizeAngleDeg rejects a non-finite angle to 0 (sane values)", () => {
 
 // -- buildTickList (U21: fixed step, nothing adaptive) -----------------------
 
-test("the built-in ruler is 10 km, minor tick every 500 m, major every 1 km (U26)", () => {
-  // 32 m/px: 10 km = 312.5 chart px, 500 m = 15.625 chart px, 1 km = 31.25 chart px.
+test("the built-in ruler is 30 km, 3 km wide, minor tick every 500 m, major every 1 km (U26, U37)", () => {
+  // 32 m/px: 30 km = 937.5 chart px, 500 m = 15.625 chart px, 1 km = 31.25 chart px.
   const s = Ruler.DEFAULT_RULER_SPEC;
-  assert.deepEqual(s, { lengthKm: 10, majorTickKm: 1, minorTickKm: 0.5, widthKm: 1.5, labelSizeKm: 0.45 });
+  assert.deepEqual(s, { lengthKm: 30, majorTickKm: 1, minorTickKm: 0.5, widthKm: 3, labelSizeKm: 0.45 });
   const k = Ruler.CHART_PX_PER_KM;
   const ticks = Ruler.buildTickList(s.lengthKm * k, s.minorTickKm * k, s.majorTickKm * k);
-  assert.equal(ticks.length, 21);
+  assert.equal(ticks.length, 61);
   assert.deepEqual(ticks[0], { offsetPx: 0, major: true });
   assert.deepEqual(ticks[1], { offsetPx: 15.625, major: false });
   assert.deepEqual(ticks[2], { offsetPx: 31.25, major: true });
-  assert.deepEqual(ticks[20], { offsetPx: 312.5, major: true });
-  assert.equal(ticks.filter((tk) => tk.major).length, 11);
+  assert.deepEqual(ticks[60], { offsetPx: 937.5, major: true });
+  assert.equal(ticks.filter((tk) => tk.major).length, 31);
 });
 
 test("buildTickList marks majors only where the major step coincides with a minor tick", () => {
@@ -76,7 +76,7 @@ test("rulerSpecFromConfig takes the first configured ruler", () => {
     ]
   });
   assert.equal(r.error, null);
-  assert.deepEqual(r.spec, { lengthKm: 20, majorTickKm: 5, minorTickKm: 1, widthKm: 1.5, labelSizeKm: 0.45 });
+  assert.deepEqual(r.spec, { lengthKm: 20, majorTickKm: 5, minorTickKm: 1, widthKm: 3, labelSizeKm: 0.45 });
 });
 
 test("rulerSpecFromConfig reads optional width_km and label_size_km, and rejects bad ones", () => {

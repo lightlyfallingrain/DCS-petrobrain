@@ -53,7 +53,11 @@
   // widthKm and labelSizeKm (user, 2026-12-09: "have it [number size] for rulers too ... also make
   // the tool size (=dimensions) configurable") are optional in the config; these are their
   // defaults (1.5 km wide, 0.45 km numbers -- the previous fixed 48 chart px and 48/3.5 chart px).
-  var DEFAULT_RULER_SPEC = { lengthKm: 10, majorTickKm: 1, minorTickKm: 0.5, widthKm: 1.5, labelSizeKm: 0.45 };
+  // U37 (user, 2026-12-09: "set default ruler lenght to 30 km - set default ruler width to 2 *
+  // it's current width"): 30 km long, 3 km wide.
+  var DEFAULT_RULER_SPEC = { lengthKm: 30, majorTickKm: 1, minorTickKm: 0.5, widthKm: 3, labelSizeKm: 0.45 };
+  // U37: "keep the image in tool box as it is" -- the picture keeps the earlier 10 km ruler's look.
+  var PREVIEW_RULER_SPEC = { lengthKm: 10, majorTickKm: 1, minorTickKm: 0.5, widthKm: 1.5, labelSizeKm: 0.45 };
   var RULER_WIDTH_MIN_KM = 0.05;
   var RULER_LABEL_SIZE_MIN_KM = 0.05;
   var RULER_LABEL_SIZE_MAX_KM = 20;
@@ -601,6 +605,16 @@
         if (!(w > 0)) {
           return;
         }
+        var liveSpec = spec;
+        spec = PREVIEW_RULER_SPEC; // the instance's draw reads `spec`; restored below
+        try {
+          drawPreviewWithSpec(canvas, w);
+        } finally {
+          spec = liveSpec;
+        }
+      }
+
+      function drawPreviewWithSpec(canvas, w) {
         var dims = rulerDimensionsPx(spec);
         var lengthPx = spec.lengthKm * CHART_PX_PER_KM;
         var pad = dims.labelHeightPx * 0.8 + 1; // room for the 0 and end numbers
@@ -649,7 +663,7 @@
         setConfig: function (config) {
           var result = core.rulerSpecFromConfig(config);
           if (result.error) {
-            console.warn("tools-config.json: " + result.error + "; using the built-in 10 km ruler");
+            console.warn("tools-config.json: " + result.error + "; using the built-in 30 km ruler");
           }
           spec = result.spec;
           manager.redraw();

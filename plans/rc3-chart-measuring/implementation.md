@@ -1213,3 +1213,4 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
   check of the drawn hand and `cursor: none`.
 - **T17**: the Undo button is no longer built; `undoLastStroke` stays for Ctrl/Cmd+Z.
 - **T18**: `toolbox.js` `drawTrashBin(canvas)`; `#clear-tools-btn` is now a `canvas.trash-pick` after the rose picture, same click handler, redrawn with the other pictures. Headless screenshot checked.
+- **U37**: `DEFAULT_RULER_SPEC` 30 km / 3 km; shipped config the same; `drawPreview` draws with a fixed `PREVIEW_RULER_SPEC` (the old 10 km look) by swapping the controller `spec` around the draw. Tests updated.

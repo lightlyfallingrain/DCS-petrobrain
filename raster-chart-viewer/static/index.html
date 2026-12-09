@@ -379,7 +379,7 @@ fetch("tools-config.json", { cache: "no-store" })
     drawingController.setConfig(config); // U33: pen colour keys
   })
   .catch(function (err) {
-    console.warn("tools-config.json not loaded (" + err.message + "); using the built-in 10 km ruler / 40 km harppi / 10 km rose");
+    console.warn("tools-config.json not loaded (" + err.message + "); using the built-in 30 km ruler / 40 km harppi / 10 km rose");
   });
 
 document.getElementById("clear-tools-btn").addEventListener("click", function () {
