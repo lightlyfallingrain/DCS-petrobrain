@@ -162,3 +162,12 @@ slide-in/out is planned.
 - **T20 — A 12 px lighter-brown frame around the box, inside its dark outline.** Pressing on the
   frame drags the box (it is the box's own border, so T1's drag takes it). The contents are
   inset by the frame.
+
+## Height fits the contents — user, 2026-12-10
+
+> *"next, toolbox UI finesse - I like it's on screen width now. Make height suitable to fit the
+> tools but not have extra"*
+
+- **T21 — The box is as tall as its contents, no empty space**, capped at the map's height (it
+  scrolls beyond that). Width unchanged (T2/T19: a share of the map height). The bin picture now
+  scales with the box like the other pictures. Supersedes T2's fixed 60% height.

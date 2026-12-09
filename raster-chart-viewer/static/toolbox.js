@@ -97,19 +97,24 @@
   // trash bin"): a bin with a ruler, the rose's rim and a harppi leg sticking out of it, drawn
   // into `canvas` at its CSS width, TRASH_HEIGHT_PX tall. Browser only.
   var TRASH_HEIGHT_PX = 52;
+  var TRASH_DESIGN_WIDTH_PX = 100;
   function drawTrashBin(canvas) {
     var w = canvas && canvas.clientWidth;
     if (!(w > 0)) {
       return;
     }
-    var h = TRASH_HEIGHT_PX;
+    // T21: drawn for a 100 px wide box and scaled with the box, like the other pictures.
+    var k = w / TRASH_DESIGN_WIDTH_PX;
+    var h = TRASH_HEIGHT_PX * k;
     var dpr = window.devicePixelRatio || 1;
     canvas.style.height = h + "px";
     canvas.width = Math.max(1, Math.round(w * dpr));
     canvas.height = Math.max(1, Math.round(h * dpr));
     var c = canvas.getContext("2d");
-    c.setTransform(dpr, 0, 0, dpr, 0, 0);
-    c.clearRect(0, 0, w, h);
+    c.setTransform(dpr * k, 0, 0, dpr * k, 0, 0);
+    c.clearRect(0, 0, TRASH_DESIGN_WIDTH_PX, TRASH_HEIGHT_PX);
+    w = TRASH_DESIGN_WIDTH_PX;
+    h = TRASH_HEIGHT_PX;
     var cx = w / 2;
     var top = 20;
     var binW = 40;
@@ -190,17 +195,24 @@
         if (!size) {
           return;
         }
-        pos = pos
-          ? clampToolboxPosition(pos, size, rect.width, rect.height, minVisibleFraction)
-          : initialToolboxPosition(size, rect.width, rect.height);
+        // T21 (user, 2026-12-10: "I like it's on screen width now. Make height suitable to fit the
+        // tools but not have extra"): the width stays T2/T19's share of the map height; the
+        // height is the contents' own, capped at the map height (the box scrolls past that).
+        // The pictures are redrawn first (their heights follow the width), then the box is
+        // measured and placed.
         box.style.width = size.width + "px";
-        box.style.height = size.height + "px";
-        box.style.left = rect.left + pos.left + "px";
-        box.style.top = rect.top + pos.top + "px";
+        box.style.height = "auto";
+        box.style.maxHeight = rect.height + "px";
         if (typeof options.onLayout === "function" && size.width !== lastWidth) {
           lastWidth = size.width;
           options.onLayout();
         }
+        var actual = { width: size.width, height: Math.min(box.offsetHeight || size.height, rect.height) };
+        pos = pos
+          ? clampToolboxPosition(pos, actual, rect.width, rect.height, minVisibleFraction)
+          : initialToolboxPosition(actual, rect.width, rect.height);
+        box.style.left = rect.left + pos.left + "px";
+        box.style.top = rect.top + pos.top + "px";
       }
       var lastWidth = null;
 
@@ -236,6 +248,17 @@
       box.addEventListener("pointerup", endDrag);
       box.addEventListener("pointercancel", endDrag);
       window.addEventListener("resize", layout);
+      // T21: a picture redrawn later (config load, pen colour) changes the box's height; keep it
+      // on screen.
+      if (typeof ResizeObserver === "function") {
+        var lastHeight = null;
+        new ResizeObserver(function () {
+          if (box.offsetHeight !== lastHeight) {
+            lastHeight = box.offsetHeight;
+            layout();
+          }
+        }).observe(box);
+      }
 
       layout();
       return {

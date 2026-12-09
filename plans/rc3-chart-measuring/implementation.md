@@ -1232,3 +1232,4 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
 - **L12**: per-tab bin and its CSS removed; `#layer-trash` above `#add-layer-btn`; the L6 drag marks it `armed`/`hot` by pointer y against the bin, and a drop over it calls `deleteLayer` instead of `moveLayer`. Headless drag check: dropping the bottom tab on the bin deleted that layer only.
 - **L13**: CSS font stack on `.layer-name` and `#layer-rename`. Headless screenshot (Windows: Courier New).
 - **L14**: `#toolbar` and its select/buttons added to the L13 font rule.
+- **T21**: `layout()` sets the width, `height: auto` and `max-height` = area height, redraws the pictures (onLayout) and then measures the box to place/clamp it; a ResizeObserver re-runs layout when a later picture redraw changes the height. `drawTrashBin` scales from a 100 px design width. `#pen-picks` lost `margin-top: auto`. Headless screenshots at 1000 and 600 px tall.
