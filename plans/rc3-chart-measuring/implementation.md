@@ -1152,3 +1152,11 @@ iterative and experimental and light. use a lightweight workflow for this."*).
   pointer tool while it is open, so Shift never shows an eraser there. Checked with a Node drag
   harness: pen without Shift draws (Shift later ignored); with Shift at the press, no stroke,
   spread changes, needle fixed.
+
+## Toolbox, the box (2026-12-09, light workflow)
+
+`toolbox-spec.md` T1-T3: new `static/toolbox.js` (pure size/position core + DOM wiring), a
+`#toolbox` element outside `#chart-area` (fixed, brown, rounded, z above the overlays) placed
+over the chart area: height 60% of it, width a third of that, initially at the right edge and
+vertically centred, draggable and clamped inside the area, re-laid on window resize.
+`tests/js/toolbox.test.mjs`. Checked with a headless-Chrome screenshot of the page.

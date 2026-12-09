@@ -74,6 +74,20 @@
        overlay canvas is itself ever a pointer-event target. */
     pointer-events: none;
   }
+  /* RC-3 toolbox (toolbox-spec.md T1-T3): a brown, rounded box floating over the chart, sized
+     and placed by toolbox.js. Outside #chart-area, so a press on it never reaches the map. */
+  #toolbox {
+    position: fixed;
+    box-sizing: border-box;
+    background: #7a4e2a;
+    border: 2px solid #4e2f17;
+    border-radius: 14px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+    cursor: grab;
+    touch-action: none;
+    z-index: 10;
+  }
+  #toolbox.dragging { cursor: grabbing; }
   .draw-toolbar { display: flex; gap: 4px; align-items: center; }
   .draw-toolbar button {
     font-size: 14px;
@@ -129,6 +143,7 @@
   <canvas id="draw-overlay"></canvas>
   <canvas id="tools-overlay"></canvas>
 </div>
+<div id="toolbox"></div>
 
 <script src="openseadragon/openseadragon.min.js"></script>
 <script src="config-comments.js"></script>
@@ -137,6 +152,7 @@
 <script src="ruler.js"></script>
 <script src="harppi.js"></script>
 <script src="rose.js"></script>
+<script src="toolbox.js"></script>
 <script src="wheel-pan.js"></script>
 <script>
 "use strict";
@@ -267,6 +283,12 @@ var roseController = PetrobrainRose.createController({
   viewer: viewer,
   manager: chartTools,
   toolbarContainer: document.getElementById("rose-toolbar")
+});
+
+// RC-3: the toolbox (toolbox-spec.md T1-T3) -- the box only so far, floating over the chart.
+PetrobrainToolbox.createToolbox({
+  element: document.getElementById("toolbox"),
+  areaElement: document.getElementById("chart-area")
 });
 
 // RC-3 (U27/H8): the tools are configured by static/tools-config.json, which the user edits; the

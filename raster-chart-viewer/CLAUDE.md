@@ -99,7 +99,7 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   real-server smoke test (every endpoint the page calls, served end-to-end) plus a `node --check`
   syntax check on the inline script, not a full browser render.
 - **`static/drawing.js` (RC-2), `static/chart-tools.js`, `static/ruler.js`, `static/harppi.js`,
-  `static/rose.js`, `static/config-comments.js` and `static/wheel-pan.js` (RC-3) are the exception**: their DOM/OpenSeadragon (or, for the chart
+  `static/rose.js`, `static/toolbox.js`, `static/config-comments.js` and `static/wheel-pan.js` (RC-3) are the exception**: their DOM/OpenSeadragon (or, for the chart
   tools, DOM/pointer; for wheel-pan, DOM/wheel-event) wiring is still manual-only, but the pure
   core underneath each (drawing: layer/stroke list, undo/clear, point thinning, screen-width maths,
   eraser strokes (eraser-spec.md E1-E4: stored per layer with their own width, the
@@ -125,7 +125,7 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   bound (compass-rose-spec.md R2-R5); wheel-pan: the touchpad-vs-mouse-wheel classification
   heuristic and its gesture latch, 2026-12-09 feedback) has no DOM and is unit-tested with Node's
   built-in `node --test` against `tests/js/drawing.test.mjs`, `tests/js/chart-tools.test.mjs`,
-  `tests/js/ruler.test.mjs`, `tests/js/harppi.test.mjs`, `tests/js/rose.test.mjs` and
+  `tests/js/ruler.test.mjs`, `tests/js/harppi.test.mjs`, `tests/js/rose.test.mjs`, `tests/js/toolbox.test.mjs` and
   `tests/js/wheel-pan.test.mjs` -- see
   Commands above for the exact invocation. No new dependency: Node is already used for
   `node --check`.
@@ -195,7 +195,7 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   `openseadragon/` (vendored release, see Tech stack above).
 - `tests/` -- one test module per `src/` module, plus `tests/fixtures/` (synthetic DDS + fake
   terrain tree builders, never real DCS data); `tests/js/` -- Node's own test runner against
-  `drawing.js`'s, `chart-tools.js`'s, `ruler.js`'s, `harppi.js`'s, `rose.js`'s, `config-comments.js`'s and
+  `drawing.js`'s, `chart-tools.js`'s, `ruler.js`'s, `harppi.js`'s, `rose.js`'s, `toolbox.js`'s, `config-comments.js`'s and
   `wheel-pan.js`'s pure cores
   (see Commands/Testing above).
 - `research/` -- dated findings from DCS RasterCharts investigation (root `CLAUDE.md`'s
