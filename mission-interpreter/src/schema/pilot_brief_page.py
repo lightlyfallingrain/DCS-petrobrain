@@ -366,7 +366,8 @@ def _split_comms_line(
     run punctuates differently -- " - ", ": ", ", " and " — " have all
     been seen, and every separator-based split broke on the next run).
     Text before the frequency is the name side: split on top-level
-    separators (`_COMMS_NAME_SEP_RE`, outside parentheses), a bare band
+    separators (`_comms_name_side`: `_COMMS_DASH_SEP_RE`, then
+    `_COMMS_COMMA_SEP_RE`, outside parentheses), a bare band
     word dropped, the first piece the name and the rest -- e.g. "call
     sign Baikal" -- folded into it in parentheses. Text after the
     frequency is the purpose, leading separators and "for " stripped
