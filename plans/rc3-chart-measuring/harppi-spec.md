@@ -224,3 +224,10 @@ documentation U29, Cmd-Z / Ctrl-Z undo U32). Touch gestures for H15/H16/U31 rema
   arms (it is drawn over them). It moves the harppi; Shift does nothing on it: chart-tools.js now
   passes the pressed zone to `shiftDragStart(point, zone)`, the harppi refuses for the band, and a
   refused Shift drag simply keeps moving. Hit test and drawing share `bowBandExtent`.
+
+## Approval of the compass look and click redesign — user, 2026-12-09
+
+> *"quick review, then merge. Next compass rose. After that eraser."*
+
+Live-tested by the user on `feature/rc3-harppi-look` (H17–H24, U33). Next in RC-3: the compass
+rose (`compass-rose-spec.md`), then an eraser.
