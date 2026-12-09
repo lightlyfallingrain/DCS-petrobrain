@@ -450,3 +450,30 @@ test("harppiSpecFromConfig falls back when major_tick_km is below minor_tick_km 
     assert.match(r.error, /major_tick_km/);
   }
 });
+
+// -- H15: Shift + drag on the pen end ------------------------------------------------------------
+
+test("freeMarkerDrag: the pen end lands under the pointer, needle fixed, spread unsnapped", () => {
+  const K = Harppi.CHART_PX_PER_KM;
+  const center = { x: 1000, y: 1000 };
+  const point = { x: 1000 + 12.34 * K, y: 1000 };
+  const r = Harppi.freeMarkerDrag(center, point, 40);
+  assert.equal(r.angleDeg, 0);
+  assert.ok(Math.abs(r.lengthPx - 12.34 * K) < 1e-9);
+  const down = Harppi.freeMarkerDrag(center, { x: 1000, y: 1000 + 3 * K }, 40);
+  assert.equal(down.angleDeg, 90);
+  assert.ok(Math.abs(down.lengthPx - 3 * K) < 1e-9);
+});
+
+test("freeMarkerDrag clamps to max_spread_km and to the 0.05 km minimum", () => {
+  const K = Harppi.CHART_PX_PER_KM;
+  const center = { x: 0, y: 0 };
+  assert.equal(Harppi.freeMarkerDrag(center, { x: 100 * K, y: 0 }, 40).lengthPx, 40 * K);
+  assert.ok(Math.abs(Harppi.freeMarkerDrag(center, { x: 0.001 * K, y: 0 }, 40).lengthPx - 0.05 * K) < 1e-9);
+});
+
+test("freeMarkerDrag returns null on the needle or for non-finite input (sane values)", () => {
+  assert.equal(Harppi.freeMarkerDrag({ x: 5, y: 5 }, { x: 5, y: 5 }, 40), null);
+  assert.equal(Harppi.freeMarkerDrag({ x: 5, y: 5 }, { x: NaN, y: 5 }, 40), null);
+  assert.equal(Harppi.freeMarkerDrag({ x: 5, y: 5 }, { x: 9, y: 5 }, NaN), null);
+});

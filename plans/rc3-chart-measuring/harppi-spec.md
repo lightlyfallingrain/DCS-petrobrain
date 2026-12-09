@@ -124,3 +124,13 @@ marker side, and the minor ticks so dense they merge into a solid band.
   also step. Separate them."*). Supersedes H13's "the spread snaps to it": `spread_step_km` is the
   snap step, `minor_tick_km` the short drawn tick; either may be left out and takes the other's
   value. The tick-count cap applies to the minor ticks.
+- **H15 — Shift + drag on the pen end sets spread and bearing together** (user, 2026-12-09):
+  > *"adjusting lenght: shift + drag on \*pen end circle\* makes the pen end follow mouse pointer.
+  > pointy end fixed on map. Free adjustment of roation and length by moving mouse cursor while
+  > shift and mouse left button are pressed. touch sreen: TBD"*
+
+  The needle stays put; the pen end sits exactly under the pointer, so the spread is the
+  needle-to-pointer distance, not snapped to `spread_step_km` ("free adjustment"), clamped to
+  0.05 km .. `max_spread_km`. Shift is read on every move: releasing it mid-drag returns to the
+  plain swing. While Shift adjusts, the pen does not draw, and a stroke already open is ended so
+  no jump line is drawn. Touch: TBD (user).

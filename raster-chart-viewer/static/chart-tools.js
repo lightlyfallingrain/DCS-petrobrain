@@ -504,7 +504,7 @@
         } else {
           gesture = { tool: tool, mode: "handle", pointerId: e.pointerId, zone: hit.zone };
           if (typeof tool.handleDragStart === "function") {
-            tool.handleDragStart(hit.zone);
+            tool.handleDragStart(hit.zone, { shiftKey: Boolean(e.shiftKey) });
           }
         }
         redraw();
@@ -531,7 +531,9 @@
           // `center`/`angleDeg`/`lengthPx` the result carries is applied; the rest are left as
           // they were (so a kind whose handleDrag never changes `lengthPx`, e.g. the ruler, is
           // unaffected by this field existing at all).
-          var result = g.tool.handleDrag(g.zone, chartPoint);
+          // The third argument carries the live modifier state (harppi H15: Shift + drag on the
+          // pen end sets spread and bearing together); a kind that does not read it ignores it.
+          var result = g.tool.handleDrag(g.zone, chartPoint, { shiftKey: Boolean(e.shiftKey) });
           if (result) {
             if (result.center) {
               g.tool.center = result.center;

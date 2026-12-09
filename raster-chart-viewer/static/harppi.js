@@ -330,6 +330,23 @@
     return Math.max(0, Math.min(2 * armLengthPx, 2 * local.x));
   }
 
+  // H15: Shift + drag on the pen end -- the pen end follows the pointer, the needle stays fixed.
+  // Bearing is needle-to-pointer; spread is the needle-to-pointer distance, unsnapped ("free
+  // adjustment", user 2026-12-09), clamped to [HARPPI_MIN_STEP_KM, maxSpreadKm]. Returns
+  // {angleDeg, lengthPx} or null for a pointer on the needle or non-finite input (sane values).
+  function freeMarkerDrag(center, point, maxSpreadKm) {
+    var angle = swingAngleDeg(center, point);
+    if (angle === null || !isFiniteNumber(maxSpreadKm) || maxSpreadKm <= 0) {
+      return null;
+    }
+    var dx = point.x - center.x;
+    var dy = point.y - center.y;
+    var distPx = Math.sqrt(dx * dx + dy * dy);
+    var minPx = Math.min(HARPPI_MIN_STEP_KM, maxSpreadKm) * CHART_PX_PER_KM;
+    var maxPx = maxSpreadKm * CHART_PX_PER_KM;
+    return { angleDeg: angle, lengthPx: Math.max(minPx, Math.min(maxPx, distPx)) };
+  }
+
   // armLengthKm = maxSpreadKm / ARM_LENGTH_SPREAD_MARGIN (see that constant's own comment for the
   // derivation). Returns null for non-finite or non-positive maxSpreadKm.
   function armLengthKmFromMaxSpread(maxSpreadKm) {
@@ -555,6 +572,7 @@
     snapSpreadKm: snapSpreadKm,
     clampSpreadPx: clampSpreadPx,
     hitTestHarppi: hitTestHarppi,
+    freeMarkerDrag: freeMarkerDrag,
     quadrantTickList: quadrantTickList,
     tickLabelKm: tickLabelKm,
     harppiSpecFromConfig: harppiSpecFromConfig
@@ -651,8 +669,21 @@
           // whichever of `center`/`angleDeg`/`lengthPx` the result actually carries. A marker drag
           // also draws, as a side effect, not through the returned value (see
           // handleDragStart/handleDragEnd below for where that stroke opens and closes).
-          handleDrag: function (zone, point) {
+          handleDrag: function (zone, point, mods) {
             var spreadPx = core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm);
+            if (zone.part === "marker" && mods && mods.shiftKey) {
+              // H15: Shift + drag on the pen end sets bearing and spread together. The pen is
+              // lifted: an open stroke ends here, so no jump line joins it to the new radius.
+              if (markerDrawActive && typeof options.endStroke === "function") {
+                options.endStroke();
+              }
+              markerDrawActive = false;
+              var free = core.freeMarkerDrag(tool.center, point, spec.maxSpreadKm);
+              if (!free) {
+                return null;
+              }
+              return { center: tool.center, angleDeg: free.angleDeg, lengthPx: free.lengthPx };
+            }
             if (zone.part === "marker" || zone.part === "pivot") {
               var angle = core.swingAngleDeg(tool.center, point);
               if (angle === null) {
@@ -685,11 +716,12 @@
           // does anything: it decides, once, whether this drag draws (a marker colour is
           // selected) and opens the stroke at the marker's own current position if so -- "the
           // narrow interface into drawing.js" the plan asked for.
-          handleDragStart: function (zone) {
+          handleDragStart: function (zone, mods) {
             if (zone.part !== "marker") {
               return;
             }
-            markerDrawActive = Boolean(options.isMarkerActive && options.isMarkerActive());
+            // H15: Shift held at the press lifts the pen for the whole drag.
+            markerDrawActive = Boolean(options.isMarkerActive && options.isMarkerActive()) && !(mods && mods.shiftKey);
             if (markerDrawActive && typeof options.beginStroke === "function") {
               var spreadPx = core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm);
               var marker = core.markerPoint(tool.center, tool.angleDeg, spreadPx);
