@@ -171,3 +171,12 @@ slide-in/out is planned.
 - **T21 — The box is as tall as its contents, no empty space**, capped at the map's height (it
   scrolls beyond that). Width unchanged (T2/T19: a share of the map height). The bin picture now
   scales with the box like the other pictures. Supersedes T2's fixed 60% height.
+
+## Wood — user, 2026-12-10
+
+> *"it's made of wood. Texture it to look like wooden tool box, a pencil case. 70's soviet"*
+
+- **T22 — The box looks like a varnished wooden pencil case:** an orange-amber lacquered frame
+  with vertical grain around a darker stained well, sunk in by an inner shadow, with a faint
+  varnish sheen across it. Grain is drawn by an inline SVG noise filter in the CSS (no image
+  files). First cut; decals or a lid line could follow.

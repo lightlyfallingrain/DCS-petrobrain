@@ -79,12 +79,22 @@
   #toolbox {
     position: fixed;
     box-sizing: border-box;
-    background: #7a4e2a;
     /* T20 (user, 2026-12-09: "add wide margin to toolbox, lighter brown. dragging on it drags
-       the tool box"): a 12 px lighter frame; a press on it drags the box like any bare spot. */
-    border: 12px solid #a5764b;
+       the tool box"): a 12 px lighter frame; a press on it drags the box like any bare spot.
+       T22 (user, 2026-12-10: "it's made of wood. Texture it to look like wooden tool box, a
+       pencil case. 70's soviet"): an amber-varnished wooden frame around a darker stained
+       well, wood grain drawn by an inline SVG noise filter (no image files), a varnish sheen
+       across it and the well sunk in with an inner shadow. */
+    border: 12px solid transparent;
     border-radius: 16px;
-    box-shadow: 0 0 0 2px #4e2f17, 0 4px 14px rgba(0, 0, 0, 0.45);
+    background:
+      linear-gradient(100deg, rgba(255, 240, 210, 0.16), rgba(255, 240, 210, 0) 35%,
+        rgba(255, 240, 210, 0.07) 62%, rgba(255, 240, 210, 0) 80%) border-box,
+      url('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="240" height="480"%3E%3Cfilter id="f" x="0" y="0" width="100%25" height="100%25"%3E%3CfeTurbulence type="fractalNoise" baseFrequency="0.55 0.008" numOctaves="3" seed="3"/%3E%3CfeColorMatrix type="matrix" values="0.3 0 0 0 0.22  0.18 0 0 0 0.11  0.09 0 0 0 0.04  0 0 0 0 1"/%3E%3C/filter%3E%3Crect width="100%25" height="100%25" filter="url%28%23f%29"/%3E%3C/svg%3E') center / 240px 480px padding-box,
+      url('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="240" height="480"%3E%3Cfilter id="f" x="0" y="0" width="100%25" height="100%25"%3E%3CfeTurbulence type="fractalNoise" baseFrequency="0.55 0.008" numOctaves="3" seed="7"/%3E%3CfeColorMatrix type="matrix" values="0.40 0 0 0 0.40  0.24 0 0 0 0.16  0.10 0 0 0 0.03  0 0 0 0 1"/%3E%3C/filter%3E%3Crect width="100%25" height="100%25" filter="url%28%23f%29"/%3E%3C/svg%3E') center / 240px 480px border-box,
+      #8a5a2b;
+    box-shadow: 0 0 0 1.5px #3b2210, inset 0 0 0 1px rgba(40, 20, 5, 0.7),
+      inset 0 3px 8px rgba(0, 0, 0, 0.55), 0 5px 16px rgba(0, 0, 0, 0.5);
     cursor: grab;
     touch-action: none;
     z-index: 10;
