@@ -85,7 +85,7 @@ def test_synthesize_against_real_sample_mission_and_live_model() -> None:
     ollama_client = OllamaClient(model=_MODEL)
 
     result = synthesize_mission_understanding(
-        understanding, raw.briefing, ollama_client
+        understanding, raw.briefing, ollama_client, own_side
     )
 
     assert result.purpose is not None
