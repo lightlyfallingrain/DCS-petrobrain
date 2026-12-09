@@ -1183,3 +1183,6 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
   `scaleOverride`); two canvases at the bottom of `#toolbox`; `toolbox.js` calls `onLayout` when
   the box width changes; the page also redraws them on config load and pen change. Headless
   screenshots at 1200x700 and 1600x1000.
+- **T9**: `clampToolboxPosition` takes a minimum visible fraction (horizontal only);
+  `minVisibleFractionFromConfig` parses `toolbox.min_visible_fraction`; the toolbox controller's
+  `setConfig` applies it on config load. Tests for both.

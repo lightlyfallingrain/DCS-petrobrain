@@ -328,7 +328,7 @@ function drawToolPreviews() {
   harppiController.drawPreview(document.getElementById("harppi-preview"));
   roseController.drawPreview(document.getElementById("rose-preview"));
 }
-PetrobrainToolbox.createToolbox({
+var toolbox = PetrobrainToolbox.createToolbox({
   element: document.getElementById("toolbox"),
   areaElement: document.getElementById("chart-area"),
   onLayout: drawToolPreviews
@@ -352,6 +352,7 @@ fetch("tools-config.json", { cache: "no-store" })
     rulerController.setConfig(config);
     harppiController.setConfig(config);
     roseController.setConfig(config);
+    toolbox.setConfig(config); // T9
     drawToolPreviews();
     drawingController.setConfig(config); // U33: pen colour keys
   })

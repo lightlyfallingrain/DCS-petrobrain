@@ -75,3 +75,13 @@ built yet; this stage is the box.
   the selected colour). Redrawn when the box is resized, the config loads, or the pen colour
   changes. The box scrolls (thin scrollbar) when everything does not fit -- at a 700 px tall
   window the rose is below the fold. Pictures only so far: they do nothing when pressed.
+
+## Partly off screen — user, 2026-12-09
+
+> *"tool box can be pushed out of screen area in horizontal direction. 30% (configurable) of it's
+> width must always remain visible."*
+
+- **T9 — The box may be dragged partly off the left or right edge; at least 30% of its width
+  always stays on the map area.** Vertically it stays wholly inside, as before. The share is
+  `tools-config.json` `toolbox.min_visible_fraction` (0.05-1, default 0.3; documented there).
+  Supersedes T3's "always kept wholly inside" for the horizontal direction.

@@ -21,6 +21,12 @@
   var HEIGHT_FRACTION = 0.6; // T2: 60% of the chart area's height
   var WIDTH_PER_HEIGHT = 1 / 3; // T2: width = height / 3
   var EDGE_MARGIN_PX = 8; // T3: "initially at right edge", a small gap from it
+  // T9 (user, 2026-12-09: "tool box can be pushed out of screen area in horizontal direction.
+  // 30% (configurable) of it's width must always remain visible."): tools-config.json
+  // `toolbox.min_visible_fraction`, bounded so the box can never be lost or pinned.
+  var DEFAULT_MIN_VISIBLE_FRACTION = 0.3;
+  var MIN_VISIBLE_FRACTION_LO = 0.05;
+  var MIN_VISIBLE_FRACTION_HI = 1;
 
   function isFiniteNumber(value) {
     return typeof value === "number" && isFinite(value);
@@ -36,16 +42,40 @@
     return { width: height * WIDTH_PER_HEIGHT, height: height };
   }
 
+  // The visible-width fraction from a parsed tools-config.json object's optional `toolbox`.
+  // Returns {fraction, error}; invalid -> the default with the reason.
+  function minVisibleFractionFromConfig(config) {
+    if (!config || typeof config !== "object" || config.toolbox === undefined) {
+      return { fraction: DEFAULT_MIN_VISIBLE_FRACTION, error: null };
+    }
+    var t = config.toolbox;
+    if (!t || typeof t !== "object" || Array.isArray(t)) {
+      return { fraction: DEFAULT_MIN_VISIBLE_FRACTION, error: "toolbox must be an object" };
+    }
+    var f = t.min_visible_fraction === undefined ? DEFAULT_MIN_VISIBLE_FRACTION : t.min_visible_fraction;
+    if (!isFiniteNumber(f) || f < MIN_VISIBLE_FRACTION_LO || f > MIN_VISIBLE_FRACTION_HI) {
+      return {
+        fraction: DEFAULT_MIN_VISIBLE_FRACTION,
+        error: "toolbox.min_visible_fraction must be a number from " + MIN_VISIBLE_FRACTION_LO + " to " + MIN_VISIBLE_FRACTION_HI
+      };
+    }
+    return { fraction: f, error: null };
+  }
+
   // `pos` ({left, top}, px within the area) moved as little as needed to keep a box of `size`
-  // wholly inside an area `areaWidth` x `areaHeight`. A box wider than the area sits at its left.
-  function clampToolboxPosition(pos, size, areaWidth, areaHeight) {
+  // inside an area `areaWidth` x `areaHeight`: wholly inside vertically; horizontally at least
+  // `minVisibleFraction` of its width on screen (T9; default DEFAULT_MIN_VISIBLE_FRACTION).
+  function clampToolboxPosition(pos, size, areaWidth, areaHeight, minVisibleFraction) {
     if (!pos || !size || !isFiniteNumber(pos.left) || !isFiniteNumber(pos.top)) {
       return null;
     }
-    var maxLeft = Math.max(0, areaWidth - size.width);
+    var f = isFiniteNumber(minVisibleFraction) ? minVisibleFraction : DEFAULT_MIN_VISIBLE_FRACTION;
+    var visible = size.width * f;
+    var minLeft = visible - size.width;
+    var maxLeft = Math.max(minLeft, areaWidth - visible);
     var maxTop = Math.max(0, areaHeight - size.height);
     return {
-      left: Math.min(Math.max(pos.left, 0), maxLeft),
+      left: Math.min(Math.max(pos.left, minLeft), maxLeft),
       top: Math.min(Math.max(pos.top, 0), maxTop)
     };
   }
@@ -67,6 +97,8 @@
     HEIGHT_FRACTION: HEIGHT_FRACTION,
     WIDTH_PER_HEIGHT: WIDTH_PER_HEIGHT,
     EDGE_MARGIN_PX: EDGE_MARGIN_PX,
+    DEFAULT_MIN_VISIBLE_FRACTION: DEFAULT_MIN_VISIBLE_FRACTION,
+    minVisibleFractionFromConfig: minVisibleFractionFromConfig,
     toolboxSize: toolboxSize,
     clampToolboxPosition: clampToolboxPosition,
     initialToolboxPosition: initialToolboxPosition
@@ -79,6 +111,7 @@
       var area = options.areaElement;
       var pos = null; // {left, top} within the area, px
       var drag = null; // {pointerId, dx, dy}
+      var minVisibleFraction = DEFAULT_MIN_VISIBLE_FRACTION; // T9; replaced by setConfig
 
       function layout() {
         var rect = area.getBoundingClientRect();
@@ -86,7 +119,9 @@
         if (!size) {
           return;
         }
-        pos = pos ? clampToolboxPosition(pos, size, rect.width, rect.height) : initialToolboxPosition(size, rect.width, rect.height);
+        pos = pos
+          ? clampToolboxPosition(pos, size, rect.width, rect.height, minVisibleFraction)
+          : initialToolboxPosition(size, rect.width, rect.height);
         box.style.width = size.width + "px";
         box.style.height = size.height + "px";
         box.style.left = rect.left + pos.left + "px";
@@ -132,7 +167,18 @@
       window.addEventListener("resize", layout);
 
       layout();
-      return { layout: layout };
+      return {
+        layout: layout,
+        // T9: apply a parsed tools-config.json object's optional `toolbox`.
+        setConfig: function (config) {
+          var result = minVisibleFractionFromConfig(config);
+          if (result.error) {
+            console.warn("tools-config.json: " + result.error + "; using " + DEFAULT_MIN_VISIBLE_FRACTION);
+          }
+          minVisibleFraction = result.fraction;
+          layout();
+        }
+      };
     };
   }
 
