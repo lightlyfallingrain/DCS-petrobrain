@@ -1022,24 +1022,57 @@
 
       // P1: the harppi's pen -- a body in the drawing colour, a wooden cone, a coloured tip --
       // with a dark cap at the back. `c`, `L`, `W` and `dir` default to the pointer pen's.
+      // T25 (user, 2026-12-10: "pens, eraser, trashcan - them too, same stylishing"): a used
+      // Soviet hexagonal pencil -- lacquered body in the drawing colour with a facet highlight,
+      // chipped and scratched; a hand-sharpened wooden cone; the cut end a darker band.
       function drawPenAt(tip, color, c, L, W, dir) {
         L = L || PEN_LENGTH_PX;
         W = W || PEN_WIDTH_PX;
+        dir = dir || POINTER_TOOL_DIR;
         var coneStart = along(tip, 0.22, L, dir);
-        var bodyEnd = along(tip, 0.9, L, dir);
-        fillQuad(quad(coneStart, bodyEnd, W, W, dir), color, OUTLINE, c);
-        fillQuad(quad(bodyEnd, along(tip, 1, L, dir), W, W, dir), "rgba(24, 24, 28, 0.95)", OUTLINE, c);
-        fillQuad(quad(tip, coneStart, 0, W, dir), "rgba(230, 210, 170, 0.95)", OUTLINE, c);
+        var bodyEnd = along(tip, 0.93, L, dir);
+        var end = along(tip, 1, L, dir);
+        fillQuad(quad(coneStart, end, W, W, dir), color, OUTLINE, c);
+        fillQuad(quad(coneStart, end, W, W, dir), PENCIL_AGEING, null, c); // yellowed lacquer
+        wearOn(c, "plastic", coneStart, dir, L, 1);
+        // Facets: a light band along the middle, a shaded one along one edge.
+        var n = { x: -dir.y, y: dir.x };
+        function shifted(p, k) {
+          return { x: p.x + n.x * W * k, y: p.y + n.y * W * k };
+        }
+        fillQuad(quad(shifted(coneStart, -0.08), shifted(end, -0.08), W * 0.22, W * 0.22, dir), "rgba(255, 255, 255, 0.22)", null, c);
+        fillQuad(quad(shifted(coneStart, 0.36), shifted(end, 0.36), W * 0.26, W * 0.26, dir), "rgba(0, 0, 0, 0.18)", null, c);
+        fillQuad(quad(bodyEnd, end, W, W, dir), "rgba(20, 15, 10, 0.45)", null, c);
+        fillQuad(quad(tip, coneStart, 0, W, dir), "rgba(214, 186, 140, 0.97)", OUTLINE, c);
+        wearOn(c, "plastic", tip, dir, L, 0.7);
         fillQuad(quad(tip, along(tip, 0.09, L, dir), 0, W * 0.4, dir), color, null, c);
+      }
+
+      // T25: old lacquer, yellowed and dulled; laid over the pencil body only, never the line.
+      var PENCIL_AGEING = "rgba(120, 95, 55, 0.3)";
+
+      // T25: the shared wear (wear.js) on the current path, fixed to a frame at `origin` running
+      // along `dir`, one texture tile about `lengthPx` long.
+      function wearOn(c, kind, origin, dir, lengthPx, strength) {
+        var wear = typeof window !== "undefined" ? window.PetrobrainWear : null;
+        if (wear) {
+          wear.fillPath(c || ctx, kind, origin.x, origin.y, Math.atan2(dir.y, dir.x), lengthPx, strength);
+        }
       }
 
       // P2: a rubber block, pink at the working end, in a blue sleeve.
       function drawEraserAt(end, c, L, W, dir) {
         L = L || ERASER_LENGTH_PX;
         W = W || ERASER_WIDTH_PX;
+        dir = dir || POINTER_TOOL_DIR;
+        // T25: a well-used rubber -- greyed pink, grimy and darkest at the rubbing end -- in a
+        // faded, scuffed blue paper sleeve.
         var sleeve = along(end, 0.38, L, dir);
-        fillQuad(quad(end, sleeve, W, W, dir), "rgba(240, 160, 170, 0.97)", OUTLINE, c);
-        fillQuad(quad(sleeve, along(end, 1, L, dir), W, W, dir), "rgba(45, 95, 170, 0.97)", OUTLINE, c);
+        fillQuad(quad(end, sleeve, W, W, dir), "rgba(214, 150, 150, 0.97)", OUTLINE, c);
+        wearOn(c, "plastic", end, dir, L, 1);
+        fillQuad(quad(end, along(end, 0.12, L, dir), W, W, dir), "rgba(70, 50, 45, 0.28)", null, c);
+        fillQuad(quad(sleeve, along(end, 1, L, dir), W, W, dir), "rgba(62, 96, 140, 0.97)", OUTLINE, c);
+        wearOn(c, "plastic", sleeve, dir, L, 1);
       }
 
       // T15: an open hand (the pan tool's picture), `size` px tall, centred on (cx, cy).

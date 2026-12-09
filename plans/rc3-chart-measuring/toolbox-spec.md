@@ -200,3 +200,14 @@ slide-in/out is planned.
     narrow slanted drafting lettering.
   Ticks and numbers stay drawn on top of the wear, so readings are unchanged. Pens, eraser, hand
   and bin are not changed yet.
+
+- **T25** (user, 2026-12-10: *"pens, eraser, trashcan - them too, same stylishing"*): the same
+  worn 70s Soviet styling for
+  - pens (pointer pen, toolbox pens, the harppi's pen): hexagonal pencils, yellowed and dulled
+    lacquer in the drawing colour with a facet highlight, chips and scratches, a hand-sharpened
+    wooden cone, a darker cut end (the drawn line's colour is unchanged);
+  - eraser (pointer and toolbox): greyed, grimy rubber darkest at the rubbing end, in a faded,
+    scuffed blue paper sleeve;
+  - bin: a dented, chipped, faded-green painted-tin bin holding the amber ruler and rose and a
+    nickel harppi leg.
+  The hand is unchanged (not named).

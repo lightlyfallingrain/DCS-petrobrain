@@ -907,8 +907,15 @@
         var wClamp = w + (wTip - w) * PEN_CLAMP_AT;
         fillMetalBar(ctx, core.taperedQuad(hingeS, clamp, w, wClamp));
         var penW = wClamp * 0.75;
+        // T25: the same worn Soviet pencil as the pointer pen (drawing.js drawPenAt).
         fillPolygon(ctx, core.taperedQuad(penStart, coneStart, penW, penW), markerColor, "rgba(30, 30, 30, 0.8)");
-        fillPolygon(ctx, core.taperedQuad(coneStart, markerS, penW, 0), "rgba(230, 210, 170, 0.95)", "rgba(30, 30, 30, 0.8)");
+        fillPolygon(ctx, core.taperedQuad(penStart, coneStart, penW, penW), "rgba(120, 95, 55, 0.3)", null);
+        var wearP = typeof window !== "undefined" ? window.PetrobrainWear : null;
+        if (wearP) {
+          wearP.fillPath(ctx, "plastic", markerS.x, markerS.y, Math.atan2(hingeS.y - markerS.y, hingeS.x - markerS.x), armS * 0.5, 1);
+        }
+        fillPolygon(ctx, core.taperedQuad(penStart, coneStart, penW * 0.22, penW * 0.22), "rgba(255, 255, 255, 0.22)", null);
+        fillPolygon(ctx, core.taperedQuad(coneStart, markerS, penW, 0), "rgba(214, 186, 140, 0.97)", "rgba(30, 30, 30, 0.8)");
         var lead = core.pointAlong(coneStart, markerS, 0.6);
         fillPolygon(ctx, core.taperedQuad(lead, markerS, penW * 0.4, 0), markerColor, null);
         var clampA = core.pointAlong(hingeS, markerS, PEN_CLAMP_AT - 0.04);
