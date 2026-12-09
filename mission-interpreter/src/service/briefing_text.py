@@ -44,6 +44,7 @@ from typing import Any
 
 from miz.radio_presets import cockpit_radio_name, shifted_channel
 from miz.weapon_short_names import loadout_display_items
+from schema.tags import strip_epistemic_tag
 
 #: `weather.wind[*].level` -> a short display label -- real, DCS-shipped
 #: keys (`schema.briefing_facts._WIND_LEVEL_ALTITUDES_M`), duplicated
@@ -61,6 +62,12 @@ _WIND_LEVEL_LABELS: dict[str, str] = {
 _WIND_LEVELS_NOT_PRINTED: frozenset[str] = frozenset({"at8000"})
 
 
+def _untagged(value: object) -> object:
+    """Narrative text without a leading epistemic tag (review round 8:
+    the console showed "Mission: INFERENCE: ..."); non-strings as-is."""
+    return strip_epistemic_tag(value) if isinstance(value, str) else value
+
+
 def render_pilot_briefing(
     facts: Mapping[str, Any], narrative: Mapping[str, Any] | None
 ) -> str:
@@ -71,7 +78,7 @@ def render_pilot_briefing(
 
     mission_summary = narrative.get("mission_summary") if narrative else None
     if mission_summary:
-        lines.append(f"Mission: {mission_summary}")
+        lines.append(f"Mission: {_untagged(mission_summary)}")
 
     # "Flight:" is printed once, in the side/flight/task block below
     # (user, 2026-12-07).
@@ -85,16 +92,16 @@ def render_pilot_briefing(
     support = narrative.get("support") if narrative else None
     if support:
         lines.append("Support:")
-        lines.extend(f"  - {item}" for item in support)
+        lines.extend(f"  - {_untagged(item)}" for item in support)
 
     threat = narrative.get("threat") if narrative else None
     if threat:
-        lines.append(f"Threat: {threat}")
+        lines.append(f"Threat: {_untagged(threat)}")
 
     friendly_operations = narrative.get("friendly_operations") if narrative else None
     if friendly_operations:
         lines.append("Friendly operations:")
-        lines.extend(f"  - {item}" for item in friendly_operations)
+        lines.extend(f"  - {_untagged(item)}" for item in friendly_operations)
 
     bullseye_name = facts.get("bullseye_name")
     if bullseye_name:

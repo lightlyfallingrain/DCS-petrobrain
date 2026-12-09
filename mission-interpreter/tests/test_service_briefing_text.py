@@ -295,3 +295,22 @@ def test_r863_and_r828_presets_use_cockpit_numbering_from_zero() -> None:
     assert (
         "    Radio 1: ch1: 119.700 MHz, ch10: 119.700 MHz, ch11: 118.500 MHz" in other
     )
+
+
+def test_console_brief_strips_leading_epistemic_tag() -> None:
+    """Review round 8: the EVACUATION reading's console brief printed
+    "Mission: INFERENCE: ..." -- the same tag the LAN page strips."""
+    text = render_pilot_briefing(
+        {},
+        {
+            "mission_summary": "INFERENCE: Cover the SOF landing.",
+            "support": ["INFERENCE: Su-35S flight covers the landing group."],
+            "threat": "ASSUMPTION: MANPADS near the LZ.",
+            "friendly_operations": ["INFERENCE: Humanitarian operation begun."],
+        },
+    )
+
+    assert "INFERENCE" not in text
+    assert "ASSUMPTION" not in text
+    assert "Mission: Cover the SOF landing." in text
+    assert "Threat: MANPADS near the LZ." in text

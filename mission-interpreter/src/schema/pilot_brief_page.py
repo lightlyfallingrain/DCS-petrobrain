@@ -39,6 +39,7 @@ from miz.radio_presets import (
     shifted_channel,
 )
 from miz.weapon_short_names import loadout_display_items
+from schema.tags import strip_epistemic_tag
 from schema.threat_line import build_threat_line
 
 #: A frequency is a number immediately followed by "MHz" -- with or
@@ -113,13 +114,6 @@ _MODEL_RADIO_PAREN_RE = re.compile(
     re.IGNORECASE,
 )
 
-#: A leading epistemic tag the model copied into the text (values of
-#: `schema.tags.EpistemicStatus`), with its own separator.
-_EPISTEMIC_TAG_PREFIX_RE = re.compile(
-    r"^\s*\(?\s*(?:FACT|OBSERVATION|INFERENCE|ASSUMPTION|UNKNOWN)\s*\)?\s*"
-    r"(?:[:\-–—]\s*|\s+(?=\S))"
-)
-
 #: A kHz frequency -- a comms line naming one and no MHz is a navaid.
 _KHZ_RE = re.compile(r"\b\d+(?:\.\d+)?\s*kHz\b", re.IGNORECASE)
 
@@ -186,7 +180,7 @@ def build_pilot_brief_json(understanding: Mapping[str, Any]) -> dict[str, Any]:
     threat = build_threat_line(
         type_priors,
         own_side,
-        _strip_epistemic_tag(raw_threat) if isinstance(raw_threat, str) else raw_threat,
+        strip_epistemic_tag(raw_threat) if isinstance(raw_threat, str) else raw_threat,
     )
 
     raw_flights = facts.get("friendly_flights")
@@ -200,7 +194,7 @@ def build_pilot_brief_json(understanding: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "mission_name": facts.get("mission_name"),
         "mission_summary": (
-            _strip_epistemic_tag(summary)
+            strip_epistemic_tag(summary)
             if narrative
             and isinstance(summary := narrative.get("mission_summary"), str)
             else None
@@ -244,18 +238,10 @@ def _tagged_value(tagged: Any) -> Mapping[str, Any] | None:
 
 def _string_list(raw: Any) -> list[str]:
     """A narrative list's string items, each without a leading epistemic
-    tag (`_strip_epistemic_tag`)."""
+    tag (`schema.tags.strip_epistemic_tag`)."""
     if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
         return []
-    return [_strip_epistemic_tag(item) for item in raw if isinstance(item, str)]
-
-
-def _strip_epistemic_tag(line: str) -> str:
-    """`line` without a leading "INFERENCE: " / "FACT - " / "(ASSUMPTION)"
-    -- the model sometimes writes the tag it was asked to put in the
-    `epistemic_status` field into the text itself (2026-12-09, user:
-    "both navaids and comms names start with INFERENCE")."""
-    return _EPISTEMIC_TAG_PREFIX_RE.sub("", line, count=1)
+    return [strip_epistemic_tag(item) for item in raw if isinstance(item, str)]
 
 
 def _navaids(ndb_lines: list[str], from_comms: list[str]) -> list[dict[str, Any]]:
