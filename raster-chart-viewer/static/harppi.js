@@ -746,8 +746,9 @@
 
   // U38 (user, 2026-12-10: tool size "a certain (configurable) proportion of screen width. Set
   // itinial value as .6 for ruler and harppi", set "At take-out"): a harppi taken out of the box
-  // opens at most to this share of the view's width -- the same reach as the ruler.
-  var DEFAULT_SCREEN_FRACTION = 0.6;
+  // opens at most to this share of the view's width. 0.4 since U40 (user, 2026-12-10: "set
+  // default size to .4").
+  var DEFAULT_SCREEN_FRACTION = 0.4;
   var SCREEN_FRACTION_MIN = 0.05;
   var SCREEN_FRACTION_MAX = 1;
   var HARPPI_MIN_SPREAD_KM = 1;

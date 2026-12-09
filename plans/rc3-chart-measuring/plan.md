@@ -647,3 +647,6 @@ what RC-B3's look-and-feel pass starts from, but does not block it.
   the template (was 0.9), so the metal scale band is slimmer. Grab areas of the arms, grip and
   hinge are unchanged (they are no harder to pick up); the scale band's move-only area shrinks
   with the band. Arm length and maximum opening unchanged.
+
+- **U40 — Harppi takes 0.4 of the view** (user, 2026-12-10: *"set default size to .4"*): the
+  harppi's default `screen_fraction` is 0.4 (its widest opening), like the rose; the ruler stays 0.6.

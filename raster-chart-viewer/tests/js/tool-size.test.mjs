@@ -52,7 +52,7 @@ test("rose radius is half its share of the view", () => {
 
 test("screen_fraction: defaults and bad values", () => {
   assert.equal(ruler.screenFractionFromConfig({}).fraction, 0.6);
-  assert.equal(harppi.screenFractionFromConfig({}).fraction, 0.6);
+  assert.equal(harppi.screenFractionFromConfig({}).fraction, 0.4);
   assert.equal(rose.screenFractionFromConfig({}).fraction, 0.4);
   assert.equal(ruler.screenFractionFromConfig({ rulers: [{ screen_fraction: 0.5 }] }).fraction, 0.5);
   const bad = rose.screenFractionFromConfig({ roses: [{ screen_fraction: 3 }] });
