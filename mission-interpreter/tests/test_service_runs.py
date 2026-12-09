@@ -107,3 +107,44 @@ def test_run_forwards_no_questions_to_interpret(
         manager._run_one(_VALID_KEY)
         assert manager._records[_VALID_KEY].state == "failed"
     assert seen == [True, False]
+
+
+def _rebuild_manager(store: ReadingStore, *, rebuild: bool) -> RunManager:
+    return RunManager(
+        store,
+        world_model_url="http://127.0.0.1:1",
+        ollama_model="unused",
+        ollama_url="http://127.0.0.1:1",
+        console_output=io.StringIO(),
+        rebuild=rebuild,
+    )
+
+
+def test_rebuild_clears_the_stored_reading_once_per_key(tmp_path: Path) -> None:
+    """`--rebuild` (user, 2026-12-09): the first mission start of a key in
+    this process deletes everything stored for it; a later start of the
+    same key in the same process keeps what was rebuilt."""
+    store = _stale_reading_store(tmp_path)
+    manager = _rebuild_manager(store, rebuild=True)
+
+    manager.clear_for_rebuild(_VALID_KEY)
+    assert not (tmp_path / _VALID_KEY).exists()
+    assert manager.state_of(_VALID_KEY) is None
+
+    store.save_route(_VALID_KEY, RouteRead(route=(), start_kind="cold"))
+    manager.clear_for_rebuild(_VALID_KEY)
+    assert store.has_route(_VALID_KEY)
+
+
+def test_no_rebuild_keeps_the_stored_reading(tmp_path: Path) -> None:
+    store = _stale_reading_store(tmp_path)
+    manager = _rebuild_manager(store, rebuild=False)
+
+    manager.clear_for_rebuild(_VALID_KEY)
+    assert (tmp_path / _VALID_KEY / "reading.json").exists()
+
+
+def test_rebuild_on_unknown_key_is_harmless(tmp_path: Path) -> None:
+    manager = _rebuild_manager(ReadingStore(tmp_path), rebuild=True)
+    manager.clear_for_rebuild(_VALID_KEY)
+    assert not (tmp_path / _VALID_KEY).exists()

@@ -118,8 +118,17 @@ class RunManager:
         ollama_url: str = DEFAULT_OLLAMA_URL,
         console_output: TextIO | None = None,
         ask_questions: bool = True,
+        rebuild: bool = False,
     ) -> None:
         self._store = store
+        # `--rebuild` (user, 2026-12-09: "forces rebuilding the mission
+        # understanding, clears the old one first"): the first mission
+        # start of each key in this process wipes its stored reading.
+        # Once per key per process, so a restarted mission reuses the
+        # reading this process just built.
+        self._rebuild = rebuild
+        self._rebuilt: set[str] = set()
+        self._rebuild_lock = threading.Lock()
         # `--no-questions` (MI-B7, user 2026-12-08): skip the player
         # questions -- nothing downstream consumes the answers yet.
         self._ask_questions = ask_questions
@@ -187,6 +196,27 @@ class RunManager:
         )
         self._queue.put(key)
         return "queued"
+
+    def clear_for_rebuild(self, key: str) -> None:
+        """Called first thing on every `PUT /missions/{key}`. With
+        `--rebuild`, deletes the key's stored reading the first time this
+        process sees the key, so the PUT re-reads the route and the full
+        run builds a new understanding. No-op otherwise."""
+        if not self._rebuild:
+            return
+        with self._rebuild_lock:
+            if key in self._rebuilt:
+                return
+            self._rebuilt.add(key)
+            cleared = self._store.clear(key)
+        if cleared:
+            logger.info("MI --rebuild: cleared stored reading for key %s...", key[:12])
+            print(
+                f"--rebuild: old reading cleared for mission {key[:12]}..., "
+                "building a new one",
+                file=self._output(),
+                flush=True,
+            )
 
     def current_key(self) -> str | None:
         """The most-recently-started mission key (`GET /brief/current`,

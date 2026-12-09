@@ -43,7 +43,12 @@ def synthetic_key(synthetic_miz_bytes: bytes) -> str:
 
 
 def _running_server(
-    tmp_path: Path, world_model_url: str, ollama_model: str, ollama_url: str
+    tmp_path: Path,
+    world_model_url: str,
+    ollama_model: str,
+    ollama_url: str,
+    *,
+    rebuild: bool = False,
 ) -> Iterator[tuple[str, ReadingStore, RunManager]]:
     store = ReadingStore(tmp_path / "readings")
     manager = RunManager(
@@ -52,6 +57,7 @@ def _running_server(
         ollama_model=ollama_model,
         ollama_url=ollama_url,
         console_output=io.StringIO(),
+        rebuild=rebuild,
     )
     server = MissionInterpreterServer(store, manager, host="127.0.0.1", port=0)
     with server:
@@ -756,3 +762,39 @@ def test_static_path_traversal_is_forbidden(
     base_url, _, _ = running_server
     status, _body = _get(base_url, "/../../etc/passwd")
     assert status == 403
+
+
+def test_put_with_rebuild_clears_the_old_reading_once(
+    tmp_path: Path,
+    fake_world_model_server: str,
+    fake_ollama_server: str,
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    """`--rebuild` (user, 2026-12-09): the first `PUT` of a key in this
+    process deletes the old stored reading and re-reads the route; a
+    second `PUT` of the same key stays idempotent."""
+    old_dir = tmp_path / "readings" / synthetic_key
+    old_dir.mkdir(parents=True)
+    (old_dir / "understanding.json").write_text("{}")
+    (old_dir / "route.json").write_text('{"route": [], "start_kind": "hot"}')
+
+    servers = _running_server(
+        tmp_path,
+        fake_world_model_server,
+        "happy-model",
+        fake_ollama_server,
+        rebuild=True,
+    )
+    base_url, store, _ = next(servers)
+    try:
+        status, body = _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+        assert status == 200
+        assert body["start_kind"] == "cold"
+        assert not (old_dir / "understanding.json").exists()
+        first_mtime = store.miz_path(synthetic_key).stat().st_mtime_ns
+
+        _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+        assert store.miz_path(synthetic_key).stat().st_mtime_ns == first_mtime
+    finally:
+        servers.close()
