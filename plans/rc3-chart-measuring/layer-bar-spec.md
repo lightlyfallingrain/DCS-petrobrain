@@ -94,3 +94,11 @@ Lightweight map-tool workflow (user, 2026-12-09). DCS World video game add-on.
   clicking away keeps the new name, Escape cancels. Names are trimmed, at most 40 characters; an
   empty name keeps the old one. A single click now waits 0.25 s before switching the layer on/off,
   so a double-click does not also switch it off and on.
+
+## Delete by dragging to a bin — user, 2026-12-10
+
+> *"- remove trashcan from tabs - add trashcan icon above '+' - dragging tab to trashcan deletes it"*
+
+- **L12 — No bin on the tabs. One bin sits at the top of the bar, above "+"; dragging a tab onto
+  it deletes that layer** (it rolls off, L9). While a tab is dragged the bin is outlined, and it
+  turns red when the drop would delete. Clicking the bin does nothing. Supersedes L3's per-tab bin.

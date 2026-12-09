@@ -147,7 +147,7 @@
   .draw-swatch-black { background: #1a1a1a; }
   .draw-swatch.active { outline: 2px solid #ffffff; outline-offset: 2px; }
   /* U24, C11, L1-L4: the layer tabs -- click to switch a layer on/off; the top-most one on is drawn on.
-     Delete is the bin on each tab (L3); reordering comes next (user). */
+     Delete by dragging a tab onto the bin at the top of the bar (L12); drag also reorders (L6). */
   /* L1/L2: the layer bar down the left edge, the top bar's colour, layers as vertical tabs. */
   #layers-toolbar {
     position: absolute;
@@ -193,6 +193,18 @@
   .layer-row.drop-after { box-shadow: 0 4px 0 -1px #8fb3e8; }
   .layer-row.off { background: #2c2c2c; color: #6a6a6a; border-color: #333; }
   .layer-row .layer-name { writing-mode: vertical-rl; white-space: nowrap; }
+  /* L12: the bin at the top of the bar; it lights up while a tab is dragged, red over it. */
+  #layer-trash {
+    display: flex;
+    justify-content: center;
+    padding: 4px 0;
+    margin: 0 3px;
+    color: #8a8a8a;
+    border: 1px dashed transparent;
+    border-radius: 4px;
+  }
+  #layer-trash.armed { color: #d0d0d0; border-color: #666; }
+  #layer-trash.hot { color: #ff6b6b; border-color: #ff6b6b; background: rgba(255, 80, 80, 0.15); }
   /* L11: the rename box beside a tab. */
   #layer-rename {
     position: fixed;
@@ -205,16 +217,6 @@
     border: 1px solid #6fa0e8;
     border-radius: 4px;
   }
-  .layer-delete {
-    display: flex;
-    padding: 2px;
-    margin-top: 2px;
-    background: none;
-    border: none;
-    color: #9a9a9a;
-    cursor: pointer;
-  }
-  .layer-delete:hover:not(:disabled) { color: #e06060; }
   #add-layer-btn {
     margin: 0 3px;
     padding: 2px 0;
@@ -233,6 +235,9 @@
 <div id="layers-toolbar">
   <!-- L7 (user, 2026-12-09: "the layer add '+' button to top"): above the tabs, where a new
        layer appears. -->
+  <!-- L12 (user, 2026-12-10: "remove trashcan from tabs - add trashcan icon above '+' - dragging
+       tab to trashcan deletes it"). -->
+  <div id="layer-trash" title="Drag a layer tab here to delete it"><svg viewBox="0 0 12 14" width="14" height="16" aria-hidden="true"><rect x="1" y="2.5" width="10" height="1.6" rx="0.5" fill="currentColor"/><rect x="4.5" y="0.8" width="3" height="1.6" rx="0.5" fill="currentColor"/><path d="M2.2 5 H9.8 L9 13.2 H3 Z" fill="currentColor"/></svg></div>
   <button id="add-layer-btn" type="button" title="Add a layer">+</button>
   <div id="layer-rows"></div>
 </div>
@@ -489,25 +494,9 @@ function renderLayers() {
     label.className = "layer-name";
     label.textContent = layer.name;
     row.title = layer.name + (layer.visible ? " -- on; click to switch off" : " -- off; click to switch on") +
-      "; double-click to rename; drag to reorder" +
+      "; double-click to rename; drag to reorder, or onto the bin to delete" +
       (layer.active ? " (lines go on this one: the top-most layer that is on)" : "");
-    // L3: a small bin at the bottom of the tab deletes the layer.
-    var bin = document.createElement("button");
-    bin.type = "button";
-    bin.className = "layer-delete";
-    bin.title = "Delete " + layer.name + " and its lines";
-    bin.disabled = !enabled;
-    bin.innerHTML = '<svg viewBox="0 0 12 14" width="12" height="14" aria-hidden="true">' +
-      '<rect x="1" y="2.5" width="10" height="1.6" rx="0.5" fill="currentColor"/>' +
-      '<rect x="4.5" y="0.8" width="3" height="1.6" rx="0.5" fill="currentColor"/>' +
-      '<path d="M2.2 5 H9.8 L9 13.2 H3 Z" fill="currentColor"/></svg>';
-    bin.addEventListener("click", function (e) {
-      e.stopPropagation();
-      drawingController.deleteLayer(layer.id);
-      renderLayers();
-    });
     row.appendChild(label);
-    row.appendChild(bin);
     row.dataset.layerId = layer.id;
     // L11: a single click waits LAYER_DBLCLICK_MS to see whether it is half of a double-click
     // (rename), so a rename does not also switch the layer off and on again.
@@ -523,13 +512,13 @@ function renderLayers() {
     });
     row.addEventListener("dblclick", function (e) {
       clearTimeout(layerClickTimer);
-      if (!enabled || e.target.closest(".layer-delete")) {
+      if (!enabled) {
         return;
       }
       startLayerRename(row, layer);
     });
     row.addEventListener("pointerdown", function (e) {
-      if (e.button !== 0 || !enabled || e.target.closest(".layer-delete")) {
+      if (e.button !== 0 || !enabled) {
         return;
       }
       startLayerDrag(row, layer.id, e);
@@ -603,12 +592,19 @@ function startLayerDrag(row, layerId, e) {
   function clearMarks() {
     others().forEach(function (r) { r.classList.remove("drop-before", "drop-after"); });
   }
+  var trash = document.getElementById("layer-trash");
+  var overTrash = false;
   function onMove(ev) {
     var dy = ev.clientY - startY;
     if (!dragging && Math.abs(dy) < LAYER_DRAG_START_PX) {
       return;
     }
     dragging = true;
+    var tb = trash.getBoundingClientRect();
+    // L12: over the bin (its height, anywhere across the bar) the drop deletes instead.
+    overTrash = ev.clientY >= tb.top && ev.clientY <= tb.bottom;
+    trash.classList.add("armed");
+    trash.classList.toggle("hot", overTrash);
     row.classList.add("dragging");
     row.style.transform = "translateY(" + dy + "px)";
     var rest = others();
@@ -617,6 +613,9 @@ function startLayerDrag(row, layerId, e) {
       return b.top + b.height / 2 < ev.clientY;
     }).length; // position among the other tabs, 0 = top
     clearMarks();
+    if (overTrash) {
+      return; // no drop line while it would be deleted
+    }
     if (slot < rest.length) {
       rest[slot].classList.add("drop-before");
     } else if (rest.length) {
@@ -630,6 +629,14 @@ function startLayerDrag(row, layerId, e) {
     clearMarks();
     row.classList.remove("dragging");
     row.style.transform = "";
+    trash.classList.remove("armed", "hot");
+    if (dragging && overTrash) {
+      drawingController.deleteLayer(layerId); // L12 (rolls off, L9)
+      layerDragJustEnded = true;
+      setTimeout(function () { layerDragJustEnded = false; }, 0);
+      renderLayers();
+      return;
+    }
     if (!dragging || slot === null) {
       return;
     }
