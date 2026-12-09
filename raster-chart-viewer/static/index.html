@@ -116,6 +116,9 @@
   #mode-buttons { display: flex; gap: 4px; flex: none; }
   #toolbox .mode-pick { display: block; flex: 1 1 0; min-width: 0; cursor: pointer; border-radius: 4px; }
   #toolbox .mode-pick.active { background: rgba(255, 255, 255, 0.28); outline: 1px solid rgba(255, 255, 255, 0.7); }
+  /* T18: Clear tools, a picture of the tools in a bin, at the bottom of the box. */
+  #toolbox .trash-pick { display: block; width: 100%; flex: none; cursor: pointer; border-radius: 4px; margin-top: 6px; }
+  #toolbox .trash-pick:hover { background: rgba(255, 255, 255, 0.15); }
   #toolbox .mode-pick.disabled { opacity: 0.4; cursor: default; }
   #toolbox .tool-preview { cursor: grab; touch-action: none; }
   #toolbox > button {
@@ -176,12 +179,12 @@
     <button id="add-layer-btn" type="button" class="draw-tool-btn">+ Layer</button>
     <div id="layer-rows" style="display: flex; gap: 4px;"></div>
   </div>
-  <button id="clear-tools-btn" type="button" class="draw-tool-btn" title="Remove every tool instance">Clear tools</button>
   <div id="pen-picks"></div>
   <div id="mode-buttons"></div>
   <canvas id="ruler-preview" class="tool-preview"></canvas>
   <canvas id="harppi-preview" class="tool-preview"></canvas>
   <canvas id="rose-preview" class="tool-preview"></canvas>
+  <canvas id="clear-tools-btn" class="trash-pick" title="Clear tools: remove every ruler, harppi and rose from the map"></canvas>
 </div>
 
 <script src="openseadragon/openseadragon.min.js"></script>
@@ -341,6 +344,7 @@ function drawToolPreviews() {
   rulerController.drawPreview(document.getElementById("ruler-preview"));
   harppiController.drawPreview(document.getElementById("harppi-preview"));
   roseController.drawPreview(document.getElementById("rose-preview"));
+  PetrobrainToolbox.drawTrashBin(document.getElementById("clear-tools-btn")); // T18
 }
 // T10: pressing a picture takes that tool out, as its button does (T7).
 chartTools.addSpawnSource("ruler", document.getElementById("ruler-preview"));

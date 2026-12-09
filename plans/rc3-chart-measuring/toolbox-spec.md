@@ -137,3 +137,12 @@ built yet; this stage is the box.
 > *"remove undo button, nothing replaces it"*
 
 - **T17 — The Undo button is gone.** Ctrl/Cmd+Z still undoes the last stroke on the active layer.
+
+## Clear tools as a bin — user, 2026-12-09
+
+> *"clear tools: - swap button for a drawing - drawing: the tools in a trash bin - position at
+> bottom of tool box"*
+
+- **T18 — Clear tools is a picture of a bin with a ruler, the rose's rim and a harppi leg
+  sticking out, at the very bottom of the box.** Clicking it removes every tool from the map, as
+  the button did.

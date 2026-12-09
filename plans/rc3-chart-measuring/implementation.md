@@ -1212,3 +1212,4 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
   (28 px, then 14 px on "make hand at cursor 50% smaller") at the hover point; `onHoverMove` now tracks the pointer in hand mode too. Headless
   check of the drawn hand and `cursor: none`.
 - **T17**: the Undo button is no longer built; `undoLastStroke` stays for Ctrl/Cmd+Z.
+- **T18**: `toolbox.js` `drawTrashBin(canvas)`; `#clear-tools-btn` is now a `canvas.trash-pick` after the rose picture, same click handler, redrawn with the other pictures. Headless screenshot checked.

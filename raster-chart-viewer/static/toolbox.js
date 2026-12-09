@@ -93,7 +93,78 @@
     );
   }
 
+  // T18 (user, 2026-12-09: "clear tools: swap button for a drawing - drawing: the tools in a
+  // trash bin"): a bin with a ruler, the rose's rim and a harppi leg sticking out of it, drawn
+  // into `canvas` at its CSS width, TRASH_HEIGHT_PX tall. Browser only.
+  var TRASH_HEIGHT_PX = 52;
+  function drawTrashBin(canvas) {
+    var w = canvas && canvas.clientWidth;
+    if (!(w > 0)) {
+      return;
+    }
+    var h = TRASH_HEIGHT_PX;
+    var dpr = window.devicePixelRatio || 1;
+    canvas.style.height = h + "px";
+    canvas.width = Math.max(1, Math.round(w * dpr));
+    canvas.height = Math.max(1, Math.round(h * dpr));
+    var c = canvas.getContext("2d");
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, w, h);
+    var cx = w / 2;
+    var top = 20;
+    var binW = 40;
+    c.lineWidth = 1;
+    c.strokeStyle = "rgba(30, 30, 30, 0.85)";
+    // Behind the bin's front: the tools.
+    c.beginPath(); // the rose's rim
+    c.arc(cx + 8, top + 4, 13, Math.PI, 2 * Math.PI);
+    c.fillStyle = "rgba(200, 130, 125, 0.95)";
+    c.fill();
+    c.stroke();
+    c.save(); // the ruler, tilted
+    c.translate(cx - 6, top - 2);
+    c.rotate(-0.5);
+    c.fillStyle = "rgba(225, 200, 160, 0.97)";
+    c.fillRect(-4, -16, 8, 26);
+    c.strokeRect(-4, -16, 8, 26);
+    for (var k = -13; k < 8; k += 4) {
+      c.beginPath();
+      c.moveTo(-4, k);
+      c.lineTo(-1, k);
+      c.stroke();
+    }
+    c.restore();
+    c.save(); // a harppi leg
+    c.translate(cx + 14, top);
+    c.rotate(0.45);
+    c.fillStyle = "rgba(205, 205, 210, 0.97)";
+    c.fillRect(-2, -18, 4, 18);
+    c.strokeRect(-2, -18, 4, 18);
+    c.restore();
+    // The bin: a tapered body with ribs, and a lid.
+    c.fillStyle = "rgba(95, 100, 108, 0.98)";
+    c.beginPath();
+    c.moveTo(cx - binW / 2, top);
+    c.lineTo(cx + binW / 2, top);
+    c.lineTo(cx + binW / 2 - 5, h - 2);
+    c.lineTo(cx - binW / 2 + 5, h - 2);
+    c.closePath();
+    c.fill();
+    c.stroke();
+    c.fillStyle = "rgba(120, 126, 134, 0.98)";
+    c.fillRect(cx - binW / 2 - 3, top - 3, binW + 6, 4);
+    c.strokeRect(cx - binW / 2 - 3, top - 3, binW + 6, 4);
+    c.strokeStyle = "rgba(60, 62, 68, 0.9)";
+    for (var r = -1; r <= 1; r++) {
+      c.beginPath();
+      c.moveTo(cx + r * 10, top + 5);
+      c.lineTo(cx + r * 8, h - 6);
+      c.stroke();
+    }
+  }
+
   var core = {
+    drawTrashBin: drawTrashBin,
     HEIGHT_FRACTION: HEIGHT_FRACTION,
     WIDTH_PER_HEIGHT: WIDTH_PER_HEIGHT,
     EDGE_MARGIN_PX: EDGE_MARGIN_PX,
@@ -139,7 +210,7 @@
         }
         // T4: the tool buttons and layer rows inside the box work as before; only the box itself
         // (its background and gaps) drags it.
-        if (e.target !== box && e.target.closest && e.target.closest("button, input, select, label, .layer-row, .tool-preview, .pen-pick, .mode-pick")) {
+        if (e.target !== box && e.target.closest && e.target.closest("button, input, select, label, .layer-row, .tool-preview, .pen-pick, .mode-pick, .trash-pick")) {
           return;
         }
         var rect = area.getBoundingClientRect();
