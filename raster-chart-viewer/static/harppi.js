@@ -350,16 +350,47 @@
     };
   }
 
-  // H24: is `point` on the scale band of the harppi at center/angleDeg/armLengthPx? `bow`:
-  // {radiusPx, labelPx, maxSpreadPx}, chart px.
-  function onBowBand(point, hinge, angleDeg, armLengthPx, bow) {
+  // U42 (user, 2026-12-10: "harppi scale arc - fix 0 at the sharp arm - do not draw arc towards
+  // negative values"): the scale is fixed to the needle arm, like the arc riveted to one leg of
+  // real dividers. Spread s is engraved at 2 x apexHalfAngleRad(s) from the needle arm, towards
+  // the pen arm -- so the pen arm always points at the current reading -- and the arc runs from 0
+  // to the maximum only. `needleRad`: the hinge->needle direction; `dir` (+1/-1): which way
+  // round the pen arm lies from it. Both from the actual hinge/needle/marker points, in whatever
+  // frame they are given (chart or screen; the viewport never rotates or mirrors).
+  function isFinitePoint(p) {
+    return Boolean(p) && isFiniteNumber(p.x) && isFiniteNumber(p.y);
+  }
+
+  function bowFrame(hinge, needle, marker) {
+    if (!isFinitePoint(hinge) || !isFinitePoint(needle) || !isFinitePoint(marker)) {
+      return null;
+    }
+    var needleRad = Math.atan2(needle.y - hinge.y, needle.x - hinge.x);
+    var penRad = Math.atan2(marker.y - hinge.y, marker.x - hinge.x);
+    var d = Math.atan2(Math.sin(penRad - needleRad), Math.cos(penRad - needleRad));
+    return { needleRad: needleRad, dir: d < 0 ? -1 : 1 };
+  }
+
+  // The angle from the needle arm at which spread `spreadPx` is engraved (U42); null if out of reach.
+  function bowScaleAngleRad(spreadPx, armLengthPx) {
+    var half = apexHalfAngleRad(spreadPx, armLengthPx);
+    return half === null ? null : 2 * half;
+  }
+
+  // U42: the end padding of the band past 0 -- a little, so the 0 and its number sit on metal,
+  // but not a stretch of arc towards negative values.
+  var BOW_ZERO_PAD_FRACTION = 0.5;
+
+  // H24: is `point` on the scale band? `bow`: {radiusPx, labelPx, maxSpreadPx}, chart px. U42:
+  // the band runs from the needle arm (0) to the maximum, so it follows the arms.
+  function onBowBand(point, hinge, needle, marker, armLengthPx, bow) {
     if (!bow) {
       return false;
     }
     var band = bowBandExtent(bow.radiusPx, bow.labelPx);
-    var halfMax = apexHalfAngleRad(bow.maxSpreadPx, armLengthPx);
-    var bisector = bisectorAngleRad(angleDeg);
-    if (!band || halfMax === null || bisector === null) {
+    var spanMax = bowScaleAngleRad(bow.maxSpreadPx, armLengthPx);
+    var frame = bowFrame(hinge, needle, marker);
+    if (!band || spanMax === null || !frame) {
       return false;
     }
     var dx = point.x - hinge.x;
@@ -368,9 +399,9 @@
     if (r < band.inner || r > band.outer) {
       return false;
     }
-    var d = Math.atan2(dy, dx) - bisector;
+    var d = frame.dir * (Math.atan2(dy, dx) - frame.needleRad);
     d = Math.atan2(Math.sin(d), Math.cos(d)); // wrap to (-pi, pi]
-    return Math.abs(d) <= halfMax + band.padRad;
+    return d >= -band.padRad * BOW_ZERO_PAD_FRACTION && d <= spanMax + band.padRad;
   }
 
   // H20 hit test: which part of the harppi `point` is on, most specific first --
@@ -400,7 +431,7 @@
     ) {
       return { zone: "handle", part: "pivot" };
     }
-    if (onBowBand(point, parts.hinge, angleDeg, armLengthPx, bow)) {
+    if (onBowBand(point, parts.hinge, parts.needle, parts.marker, armLengthPx, bow)) {
       return { zone: "body", part: "band" };
     }
     if (distanceToSegment(point, parts.hinge, parts.needle) <= r) {
@@ -854,6 +885,9 @@
     distanceToSegment: distanceToSegment,
     hitTestHarppiParts: hitTestHarppiParts,
     bowBandExtent: bowBandExtent,
+    bowFrame: bowFrame,
+    bowScaleAngleRad: bowScaleAngleRad,
+    BOW_ZERO_PAD_FRACTION: BOW_ZERO_PAD_FRACTION,
     rotateScaleAbout: rotateScaleAbout,
     armSpotLocal: armSpotLocal,
     armSpotOf: armSpotOf,
@@ -1263,8 +1297,13 @@
 
             // The bow: a fixed arc (the physical scale is always printed in full -- the arms'
             // *current* angle shows the reading against it, the bow itself never resizes).
-            var apexHalfMaxRad = core.apexHalfAngleRad(spec.maxSpreadKm * CHART_PX_PER_KM, armPx);
-            if (apexHalfMaxRad !== null) {
+            var spanMaxRad = core.bowScaleAngleRad(spec.maxSpreadKm * CHART_PX_PER_KM, armPx);
+            var frame = core.bowFrame(hingeS, needleS, markerS); // U42: the scale rides the needle arm
+            if (spanMaxRad !== null && frame) {
+              var dir = frame.dir;
+              var at = function (scaleRad) {
+                return frame.needleRad + dir * scaleRad;
+              };
               var bowRadiusPx = spec.bowRadiusKm * CHART_PX_PER_KM * scale;
               var tickLenPx = Math.max(bowRadiusPx * TICK_LEN_BOW_FRACTION, 2);
               var majorTickLenPx = Math.max(bowRadiusPx * MAJOR_TICK_LEN_BOW_FRACTION, 4);
@@ -1278,11 +1317,11 @@
               var bandInner = band.inner;
               var bandOuter = band.outer;
               var bandPadRad = band.padRad;
-              var a0 = bisectorRad - apexHalfMaxRad - bandPadRad;
-              var a1 = bisectorRad + apexHalfMaxRad + bandPadRad;
+              var a0 = at(-bandPadRad * core.BOW_ZERO_PAD_FRACTION);
+              var a1 = at(spanMaxRad + bandPadRad);
               ctx.beginPath();
-              ctx.arc(hingeS.x, hingeS.y, bandOuter, a0, a1);
-              ctx.arc(hingeS.x, hingeS.y, bandInner, a1, a0, true);
+              ctx.arc(hingeS.x, hingeS.y, bandOuter, a0, a1, dir < 0);
+              ctx.arc(hingeS.x, hingeS.y, bandInner, a1, a0, dir > 0);
               ctx.closePath();
               var metal = ctx.createRadialGradient(hingeS.x, hingeS.y, bandInner, hingeS.x, hingeS.y, bandOuter);
               metal.addColorStop(0, "rgba(128, 126, 118, 0.96)");
@@ -1297,7 +1336,7 @@
 
               ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
               ctx.beginPath();
-              ctx.arc(hingeS.x, hingeS.y, bowRadiusPx, bisectorRad - apexHalfMaxRad, bisectorRad + apexHalfMaxRad);
+              ctx.arc(hingeS.x, hingeS.y, bowRadiusPx, at(0), at(spanMaxRad), dir < 0);
               ctx.stroke();
 
               var ticks = core.quadrantTickList(
@@ -1316,7 +1355,7 @@
               // (the scale is non-linear in angle).
               var minorGapPx = Infinity;
               for (var t = 1; t < ticks.length; t++) {
-                minorGapPx = Math.min(minorGapPx, (ticks[t].angleRad - ticks[t - 1].angleRad) * bowRadiusPx);
+                minorGapPx = Math.min(minorGapPx, 2 * (ticks[t].angleRad - ticks[t - 1].angleRad) * bowRadiusPx);
               }
               var drawMinor = minorGapPx >= MIN_TICK_SPACING_SCREEN_PX;
               var drawLabels = labelHeightPx >= LABEL_MIN_SCREEN_PX;
@@ -1337,7 +1376,7 @@
                 // Ticks on the marker side only (user, 2026-12-09: "we do'nt need ticks on the
                 // negatice numbers, but keep the arc"); the bow arc itself stays full width.
                 [-1].forEach(function (sign) {
-                  var angle = bisectorRad + sign * tick.angleRad;
+                  var angle = at(2 * tick.angleRad); // U42: from the needle arm
                   var innerR = bowRadiusPx - (tick.major ? majorTickLenPx : tickLenPx);
                   var cosA = Math.cos(angle);
                   var sinA = Math.sin(angle);

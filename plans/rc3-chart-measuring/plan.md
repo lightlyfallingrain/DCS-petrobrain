@@ -657,3 +657,12 @@ what RC-B3's look-and-feel pass starts from, but does not block it.
   short step is half its long step (2.5 / 5 km), and scaled harppis keep that ratio; numbers 1.0 km
   in the template (were 0.6). Where the non-linear scale crowds them, numbers are drawn every
   2nd / 4th / 8th long tick, the smallest step at which none run into each other (ticks all stay).
+
+- **U42 — The harppi's scale rides the needle arm** (user, 2026-12-10: *"harppi scale arg - fix 0
+  at the sharp arm - do not draw arc towards negative values"*). Like the arc riveted to one leg
+  of real dividers: 0 is on the needle arm, spread s is engraved at twice the apex half-angle from
+  it towards the pen arm, so the pen arm still points at the current reading; the arc and its
+  metal band run from 0 (a small pad for the 0 to sit on) to the maximum, nothing towards negative
+  values. The scale now turns with the needle arm as the harppi opens. Twice the old angular
+  spread, so the numbers have room again (all shown at a 100 km view). The band's move-only grab
+  area follows the same extent.

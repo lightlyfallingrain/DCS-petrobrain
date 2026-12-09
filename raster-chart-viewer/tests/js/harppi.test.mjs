@@ -493,6 +493,18 @@ test("hitTestHarppiParts: the scale band answers as a move-only body part", () =
   // Just outside the band radially, still on the pen arm line: not the band.
   const ext = Harppi.bowBandExtent(bow.radiusPx, bow.labelPx);
   assert.notDeepEqual(hit(onBand(ext.outer + 5, halfMax)), { zone: "body", part: "band" });
+  // U42: the scale rides the needle arm -- 0 there, nothing past it towards negative values,
+  // and it reaches the maximum on the pen side.
+  const f = Harppi.bowFrame(parts.hinge, parts.needle, parts.marker);
+  const fromNeedle = (r, a) => ({ x: parts.hinge.x + r * Math.cos(f.needleRad + f.dir * a), y: parts.hinge.y + r * Math.sin(f.needleRad + f.dir * a) });
+  assert.deepEqual(hit(fromNeedle(bow.radiusPx, 0)), { zone: "body", part: "band" });
+  assert.notDeepEqual(hit(fromNeedle(bow.radiusPx, -0.4)), { zone: "body", part: "band" });
+  const spanMax = Harppi.bowScaleAngleRad(bow.maxSpreadPx, armPx);
+  assert.deepEqual(hit(fromNeedle(bow.radiusPx, spanMax * 0.98)), { zone: "body", part: "band" });
+  // The pen arm points at the current reading: 2 x the apex half-angle from the needle arm.
+  const penRad = Math.atan2(parts.marker.y - parts.hinge.y, parts.marker.x - parts.hinge.x);
+  const want = f.needleRad + f.dir * Harppi.bowScaleAngleRad(spreadPx, armPx);
+  assert.ok(Math.abs(Math.atan2(Math.sin(penRad - want), Math.cos(penRad - want))) < 1e-9);
   // Without bow info the band is not hit-tested (earlier callers).
   assert.equal(Harppi.hitTestHarppiParts(onBand(bow.radiusPx, 0), center, 0, spreadPx, armPx), null);
 });
