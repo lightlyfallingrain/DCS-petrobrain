@@ -215,3 +215,5 @@ slide-in/out is planned.
 - **T26** (user, 2026-12-10: *"pen can be clicked to active as is now. add: dragging pen from tool
   box activates it"*): pressing a toolbox pen selects it at once, so dragging it out of the box
   brings that pen onto the map (the pointer pen follows); a click still works as before.
+
+- **T27** (user, 2026-12-10: *"eraser too"*): the same for the toolbox eraser -- pressing it selects it, so it can be dragged out onto the map.

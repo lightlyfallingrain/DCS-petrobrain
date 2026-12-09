@@ -1650,6 +1650,14 @@
             setMode(ERASER);
           }
         });
+        // T27 (user, 2026-12-10: "eraser too"): as T26 for the pens, the press selects the
+        // eraser, so dragging it out of the box brings it onto the map.
+        eraserBtn.addEventListener("pointerdown", function (e) {
+          if (state.enabled && (e.pointerType !== "mouse" || e.button === 0)) {
+            setMode(ERASER);
+            e.preventDefault();
+          }
+        });
         (modeContainer || toolbarContainer).appendChild(eraserBtn); // T14
 
         // T17 (user, 2026-12-09: "remove undo button, nothing replaces it"): Ctrl/Cmd+Z still
