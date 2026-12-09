@@ -25,7 +25,8 @@
 
   // Chart px per km on the 32m tier (ruler.js's CHART_M_PER_PX, measured against the MGRS grid).
   // The rose is 32m-tier only, like the other tools, because its radius is set in km.
-  var CHART_PX_PER_KM = 1000 / 32;
+  var CHART_M_PER_PX = 32;
+  var CHART_PX_PER_KM = 1000 / CHART_M_PER_PX;
 
   // Built-in rose (R2's first cut: 10 km radius). label_size_km is the height of the numbers.
   var DEFAULT_ROSE_SPEC = { radiusKm: 10, labelSizeKm: 0.6 };

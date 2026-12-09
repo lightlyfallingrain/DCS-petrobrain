@@ -1071,3 +1071,34 @@ landed, one commit each, all recorded with the user's own words in `harppi-spec.
 - **U32** Cmd-Z / Ctrl-Z = the Undo button (not mid-stroke, not in text fields).
 
 Touch versions of H15/H16/U31 are TBD by the user.
+
+## Harppi look and click redesign stage (2026-12-09)
+
+Built in the main loop from the user's live feedback on `feature/rc3-harppi-look`, recorded in
+`harppi-spec.md` (H17-H24) and `plan.md` (U33); merged as `b640b2fc`.
+
+- **H17** the harppi drawn as a real drawing compass: tapered arms with width, needle point, pen
+  in a clamp, hinge block and grip. **H18** the scale arc over the arms, a red reading index on
+  the pen arm. **H19** no handle circles.
+- **H20** every part is a grab target, all drags grab-relative: needle arm moves; pen arm swings
+  about the needle; pen draws in the selected colour. **H21** Shift-drags solve spread and bearing
+  so the grabbed arm spot stays under the cursor (`solveArmSpotDrag`).
+- **H22** the pen repaints when the drawing colour changes. **H23** the scale sits on a metal
+  band; ticks shortened. **H24** the band is grabbable and only moves (Shift refused).
+- **U33** pen colour keys 1/2/3 from `tools-config.json` `keys`; a focused `<select>` no longer
+  blocks keys. The live "keys do nothing" report was the Vimium extension (documented in the
+  config file).
+
+## Compass rose stage (2026-12-09)
+
+Built in the main loop on `feature/rc3-compass-rose` from `compass-rose-spec.md` R2-R5.
+
+- New `static/rose.js` (pure core + chart-tools wiring, ruler.js's shape): a tinted clear disc on
+  the chart, radius from `tools-config.json` `roses[0].radius_km` (default 10 km), number size
+  `label_size_km` (default 0.6 km, at most radius / 6). Ticks every 1/5/10 deg, numbers every
+  10 deg with N/E/S/W, centre cross; ticks and numbers drop out below a readable on-screen size.
+- The whole disc is the body (plain drag moves, R3/R5); Shift-drag rotates about the centre via
+  the existing `shiftDragStart`/`shiftDrag` hooks, no jump at the press.
+- The radius rides in the shared persisted `lengthPx`; a restored radius outside 0.5-500 km is
+  replaced by the configured one.
+- `tests/js/rose.test.mjs`; 206 Node tests in all.
