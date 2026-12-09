@@ -220,6 +220,58 @@
   been written to a file when it ran; corrected by the main loop. The DoD test card
   (https://claude.ai/artifact/VsdoWcRJXU3r1Mbj15rSxJ) is therefore not needed for the snap stage.
 
+  ## Harppi stage — DONE 2026-12-09 (merge pending, DoD at `d8509ed4`)
+
+  RC-3 is **still not** fully done — the compass rose and toolbox UI follow. Built
+  `plans/rc3-chart-measuring/harppi-spec.md` (H1-H16) and `plan.md`'s U28-U32 exactly: the
+  drawing compass (`harppi.js`) — needle/marker/pivot/hinge hit zones, chart-anchored and
+  multi-instance like the ruler, its spread set by dragging the yellow hinge circle along the
+  needle-marker axis (H9), an engraved bow with configurable minor/major ticks and km numbers on
+  majors only (H10-H14), two Shift-drag free-adjust modes (pen end free with the needle fixed,
+  H15; needle free with the pen end fixed, H16) — plus, on the ruler: pivoting an end's rotation
+  about the other end's scale-side corner (U30) and a Shift+drag-the-body rotation using the same
+  pivot, live-switchable mid-drag (U31). Also: configurable text/tool sizes for both tools (U28),
+  `tools-config.json` documenting its own fields in a block comment with a new comment-stripper
+  module (U29), and Cmd-Z/Ctrl-Z as the Undo button (U32). `chart-tools.js`'s gesture dispatch was
+  generalised to support this (`handleDrag` receives the whole hit-test zone and live modifier
+  state, may return `lengthPx`; new `handleDragStart`/`handleDragEnd` hooks), and `drawing.js`
+  gained a narrow external-stroke interface (`beginExternalStroke`/`extendExternalStroke`/
+  `endExternalStroke`) for the harppi's marker-driven arc. Full account:
+  `plans/rc3-chart-measuring/implementation.md` ("Harppi stage" entries).
+
+  **Review, Performance and Security.** Reviewer: APPROVED WITH MINOR FIXES
+  (`review-harppi.md`) — one real defect (releasing Shift mid pen-end drag did not resume
+  drawing, H15's "returns to the plain swing" sub-case) and one record-keeping gap
+  (`implementation.md` hadn't been extended past the first harppi commit); both fixed in
+  `1ed3f9e1`, plus two optional refinements. Performance: APPROVED, MONITOR
+  (`performance-review-harppi.md`) — the harppi's own per-frame tick-list rebuild is the one
+  named cost shape, real only at the validated upper edge of `tools-config.json`, same
+  proportionality call already made twice for the ruler's structurally identical list; no NOW
+  items. Security: APPROVED, no findings (`security-review-harppi.md`) — no server-side change,
+  every new parsed float finite/range-checked with a fallback, every new geometry function
+  degenerate-input-guarded before its trig call.
+
+  **Live-acceptance results.** The user live-tested and approved this stage on 2026-12-09,
+  recorded in `harppi-spec.md` ("Approval"): *"approved. review, merge."*, naming the tested
+  commit (`c7024c6c`, H1-H16/U28-U31/U29/U32) explicitly. **Not yet separately live-checked**
+  (code-level only, confirmed by Reviewer/DoD against the source): the one required fix itself
+  (`1ed3f9e1`, releasing Shift mid pen-end drag resumes drawing — has zero automated test
+  coverage of this exact transition either, same gap Reviewer's own agent-memory records), and
+  the still-TBD touch-gesture variants of H15/H16/U31. Carried forward as things to try next time
+  the user is in the browser on RC-3, batched with the compass rose and toolbox UI below — not a
+  blocker, per this project's batched-live-testing convention.
+
+  **Second-order effect on what follows:** the compass rose and toolbox UI, RC-3's remaining
+  work, are expected to reuse the same generalised `chart-tools.js` contract
+  (`handleDrag(zone, point, mods)`, `handleDragStart`/`handleDragEnd`) this stage built — the same
+  kind of structural reuse the ruler stage predicted for the harppi itself.
+
+  **Checks run at DoD** (`plans/rc3-chart-measuring/dod-check-harppi.md`, tip `d8509ed4`): `ruff
+  format --check`, `ruff check`, `mypy --strict` (all from inside `raster-chart-viewer/`, no
+  Python changed this stage), `pytest` (55/55), `node --check` on every touched `.js` file and the
+  page's inline script, `node --test tests/js/*.test.mjs` (203/203) — all green. No chart image or
+  DCS-decoded data committed; tree clean.
+
   ## Open questions for plan time
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined
