@@ -143,3 +143,10 @@ marker side, and the minor ticks so dense they merge into a solid band.
   `max_spread_km` (at the limit the needle stops on the pointer's bearing from the pen). Shift is
   read live, as for the ruler (U31): releasing it mid-drag resumes the move from where the harppi
   now is. Touch: TBD.
+
+## Approval — user, 2026-12-09
+
+> *"approved. review, merge."*
+
+Live-tested by the user on `feature/rc3-harppi` at c7024c6c (harppi H1–H16, ruler U28–U31, config
+documentation U29, Cmd-Z / Ctrl-Z undo U32). Touch gestures for H15/H16/U31 remain TBD.
