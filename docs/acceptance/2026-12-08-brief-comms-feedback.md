@@ -140,3 +140,20 @@ operations section — *"These are in allied operation section, though they belo
 sign Altair))`). Cause: that model run filed the beacons under `comms` and copied the epistemic tag
 it is asked to put in a field into every line's text. Code now strips a leading tag and moves
 kHz-only comms lines to Navaids (no duplicates).
+
+Call sign as the name, 2026-12-09 (user, "VISITING THE SAILORS" reading):
+
+> *"name `MIDDLE ZONE CONTROLLER (up to 75 km from the airbase) (call sign Volga)` and what for
+> `(name only; channel omitted) - purpose: middle-zone controller up to 75 km from the airbase` —
+> I'd have it name: "Volga" what for: "middle-zone controller up to 75 km from the airbase"*
+> *similarly, `ATC Kuznetsov aircraft carrier (call sign Rubin)` and `(name only; channel omitted) -
+> purpose: ATC for the Kuznetsov aircraft carrier` as name: Rubin what for: ATC Kuznetsov aircraft
+> carrier"*
+
+Main loop: the two examples take "what for" from different sources (Volga: the purpose; Rubin: the
+description); both say the same thing as the other source, and the user's pick is the shorter in
+both. Rule built: with a call sign, Name = call sign; What for = description and purpose merged —
+the shorter when they say the same, the fuller when one adds to the other, both ("; ") when
+different. The model's notes about what it left out ("(name only; channel omitted)", "(purpose not
+stated in text)", "...not to be included)") are removed from every line; the prompt now asks for a
+fixed line shape and no such notes.

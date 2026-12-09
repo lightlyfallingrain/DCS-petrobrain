@@ -399,9 +399,9 @@ def test_comms_strips_models_own_radio_channel_wording_before_splitting() -> Non
 
     assert page["comms"] == [
         {
-            "name": "FARP ACHIGVARA (callsign 'Skala')",
+            "name": "Skala",
             "radio_channel": "R-863\nch 0",
-            "purpose": "FARP contact",
+            "purpose": "FARP ACHIGVARA",
             "frequency": "127.5 MHz",
         }
     ]
@@ -434,9 +434,9 @@ def test_comms_keeps_models_wording_when_no_channel_resolves() -> None:
 
     assert page["comms"] == [
         {
-            "name": "FARP ACHIGVARA (callsign 'Skala')",
+            "name": "Skala",
             "radio_channel": "",
-            "purpose": "R-863 radio, ch 0 - FARP contact",
+            "purpose": "FARP ACHIGVARA; R-863 radio, ch 0 - FARP contact",
             "frequency": "127.5 MHz",
         }
     ]
@@ -721,9 +721,9 @@ def test_comms_splits_a_line_with_an_extra_segment_before_the_frequency() -> Non
 
     assert page["comms"] == [
         {
-            "name": "Rayak-Control (call sign Almakfir)",
+            "name": "Almakfir",
             "radio_channel": "R-863\nch 6",
-            "purpose": "Rayak control contact",
+            "purpose": "Rayak-Control",
             "frequency": "124.500 MHz",
         }
     ]
@@ -766,9 +766,9 @@ def test_comms_sole_candidate_call_sign_folds_into_name_not_purpose() -> None:
 
     assert page["comms"] == [
         {
-            "name": "Middle Zone Controller (up to 75 km from airbase) (call sign Volga)",
+            "name": "Volga",
             "radio_channel": "R-863\nch 9",
-            "purpose": "",
+            "purpose": "Middle Zone Controller (up to 75 km from airbase)",
             "frequency": "119.700 MHz",
         }
     ]
@@ -1253,15 +1253,15 @@ def test_comms_purpose_after_colon_splits_and_drops_model_radio_remark() -> None
 
     assert page["comms"] == [
         {
-            "name": "ATC Khmeimim Air Base (call sign Baikal)",
+            "name": "Baikal",
             "radio_channel": "R-863\nch 10",
-            "purpose": "air traffic control for the airbase",
+            "purpose": "ATC Khmeimim Air Base; air traffic control for the airbase",
             "frequency": "118.500 MHz",
         },
         {
-            "name": "Middle Zone Controller (up to 75 km from airbase) (call sign Volga)",
+            "name": "Volga",
             "radio_channel": "R-863\nch 9",
-            "purpose": "middle-zone air traffic control",
+            "purpose": "Middle Zone Controller (up to 75 km from airbase); middle-zone air traffic control",
             "frequency": "119.700 MHz",
         },
     ]
@@ -1409,15 +1409,15 @@ def test_comms_comma_and_em_dash_style_splits_on_the_frequency() -> None:
 
     assert page["comms"] == [
         {
-            "name": "ATC Khmeimim Air Base (call sign Baikal)",
+            "name": "Baikal",
             "radio_channel": "R-863\nch 10",
-            "purpose": "airbase ATC contact/control",
+            "purpose": "ATC Khmeimim Air Base; airbase ATC contact/control",
             "frequency": "118.500 MHz",
         },
         {
-            "name": "Middle Zone Controller (up to 75 km from airbase) (call sign Volga)",
+            "name": "Volga",
             "radio_channel": "R-863\nch 9",
-            "purpose": "middle-zone control",
+            "purpose": "Middle Zone Controller (up to 75 km from airbase)",
             "frequency": "119.700 MHz",
         },
         {
@@ -1455,8 +1455,8 @@ def test_epistemic_tag_stripped_and_khz_comms_lines_become_navaids() -> None:
 
     assert page["mission_summary"] == "Cover the SOF landing."
     assert page["allied_operations"]["notes"] == []
-    assert [row["name"] for row in page["comms"]] == [
-        "VHF RP Kuweires Air Base (call sign Altair)"
+    assert [(row["name"], row["purpose"]) for row in page["comms"]] == [
+        ("Altair", "RP Kuweires Air Base")
     ]
     assert page["navaids"] == [
         {
@@ -1465,4 +1465,56 @@ def test_epistemic_tag_stripped_and_khz_comms_lines_become_navaids() -> None:
             "mgrs": None,
         },
         {"name": "Outer marker Aleppo", "frequency": "365 kHz", "mgrs": None},
+    ]
+
+
+def test_call_sign_is_the_name_and_meta_notes_dropped() -> None:
+    """2026-12-09, user: name "Volga", what for "middle-zone controller up
+    to 75 km from the airbase"; name "Rubin", what for "ATC Kuznetsov
+    aircraft carrier". Lines from that reading, including the model's own
+    "(name only; channel omitted)" notes and "purpose:" label."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "side": "red",
+                "ownship_unit_type": "Mi-24P",
+                "radio_presets": {"1": {"channels": {10: 119.7, 9: 115.7}}},
+            }
+        ),
+        "narrative": _tagged(
+            {
+                "mission_summary": "",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    (
+                        "VHF MIDDLE ZONE CONTROLLER (up to 75 km from the airbase) - "
+                        "call sign Volga - 119.700 MHz (name only; channel omitted) "
+                        "- purpose: middle-zone controller up to 75 km from the airbase"
+                    ),
+                    (
+                        "VHF ATC Kuznetsov aircraft carrier - call sign Rubin - "
+                        "115.700 MHz (name only; channel omitted) - purpose: ATC for "
+                        "the Kuznetsov aircraft carrier"
+                    ),
+                ],
+                "ndbs": [
+                    (
+                        "NDB Al Hanadi - 414 kHz (name only; frequency value given, "
+                        "radio name/channel omitted)"
+                    )
+                ],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert [(row["name"], row["purpose"]) for row in page["comms"]] == [
+        ("Volga", "middle-zone controller up to 75 km from the airbase"),
+        ("Rubin", "ATC Kuznetsov aircraft carrier"),
+    ]
+    assert page["navaids"] == [
+        {"name": "NDB Al Hanadi", "frequency": "414 kHz", "mgrs": None}
     ]

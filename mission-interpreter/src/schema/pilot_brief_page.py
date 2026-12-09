@@ -114,6 +114,35 @@ _MODEL_RADIO_PAREN_RE = re.compile(
     re.IGNORECASE,
 )
 
+#: The model's own note about what it left out -- "(name only; channel
+#: omitted)", "(name only; frequency value given, radio name/channel
+#: omitted)" (2026-12-09 reading) -- never briefing content, so removed
+#: from every narrative line. Also "(purpose not stated in text)", "(R-863
+#: CHANNEL 16; radio name/channel number not to be included)" (same day,
+#: other readings).
+_MODEL_META_NOTE_RE = re.compile(
+    r"\s*\([^()]*\b(?:omitted|name only|not named|not given|excluded|not stated"
+    r"|not to be included|not included|no purpose stated)\b[^()]*\)",
+    re.IGNORECASE,
+)
+
+#: A "(call sign X)" the model wrote inside the name rather than as its
+#: own piece -- "VHF RP Kuweires Air Base (call sign Altair)".
+_COMMS_PAREN_CALLSIGN_RE = re.compile(
+    r"\s*\(\s*call\s*sign\s+([^()]+?)\s*\)", re.IGNORECASE
+)
+
+#: A "purpose:" label the model put before the purpose text.
+_COMMS_PURPOSE_LABEL_RE = re.compile(r"^purpose\s*:\s*", re.IGNORECASE)
+
+#: Words of a comms description/purpose, for `_what_for`'s comparison.
+_WORD_RE = re.compile(r"[a-z0-9]+")
+
+#: Words that do not change what a description/purpose says.
+_FILLER_WORDS: frozenset[str] = frozenset(
+    {"a", "an", "the", "for", "of", "to", "in", "at", "on", "and", "with", "contact"}
+)
+
 #: A kHz frequency -- a comms line naming one and no MHz is a navaid.
 _KHZ_RE = re.compile(r"\b\d+(?:\.\d+)?\s*kHz\b", re.IGNORECASE)
 
@@ -238,10 +267,15 @@ def _tagged_value(tagged: Any) -> Mapping[str, Any] | None:
 
 def _string_list(raw: Any) -> list[str]:
     """A narrative list's string items, each without a leading epistemic
-    tag (`schema.tags.strip_epistemic_tag`)."""
+    tag (`schema.tags.strip_epistemic_tag`) or the model's own notes about
+    what it left out (`_MODEL_META_NOTE_RE`)."""
     if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
         return []
-    return [strip_epistemic_tag(item) for item in raw if isinstance(item, str)]
+    return [
+        _MODEL_META_NOTE_RE.sub("", strip_epistemic_tag(item)).strip()
+        for item in raw
+        if isinstance(item, str)
+    ]
 
 
 def _navaids(ndb_lines: list[str], from_comms: list[str]) -> list[dict[str, Any]]:
@@ -342,30 +376,85 @@ def _is_junk_piece(piece: str, *, drop_radio_claims: bool) -> bool:
     )
 
 
-def _comms_name_side(text: str) -> str | None:
-    """The comms line's name, with every other name-side piece (a "call
-    sign X", anything after a dash) folded in, in parentheses, in order."""
+def _comms_name_side(text: str) -> tuple[str, list[str]] | None:
+    """The comms line's description and its call sign(s). The description
+    is the first name-side piece with every other non-call-sign piece
+    (anything after a dash) folded in, in parentheses, in order; a "call
+    sign X" piece is returned separately as "X" (2026-12-09, user: the
+    call sign is the contact's name)."""
     pieces: list[str] = []
+    callsigns: list[str] = []
     for start, end in _top_level_spans(text, _COMMS_DASH_SEP_RE):
         span_text = text[start:end]
         kept: list[str] = []
-        callsigns: list[str] = []
         for c_start, c_end in _top_level_spans(span_text, _COMMS_COMMA_SEP_RE):
             piece = span_text[c_start:c_end].strip()
             if not piece or piece.upper() in _BAND_WORDS:
                 continue
-            if _COMMS_CALLSIGN_PIECE_RE.match(piece):
-                callsigns.append(piece)
-            else:
+            callsign = _COMMS_CALLSIGN_PIECE_RE.match(piece)
+            if callsign:
+                callsigns.append(piece[callsign.end() - 1 :].strip())
+                continue
+            callsigns.extend(
+                match.group(1).strip("'\"")
+                for match in _COMMS_PAREN_CALLSIGN_RE.finditer(piece)
+            )
+            piece = _COMMS_PAREN_CALLSIGN_RE.sub("", piece).strip()
+            if piece:
                 kept.append(piece)
         if kept:
             pieces.append(", ".join(kept))
-        pieces.extend(callsigns)
-    if not pieces:
+    if not pieces and not callsigns:
         return None
+    if not pieces:
+        return "", callsigns
     if len(pieces) == 1:
-        return pieces[0]
-    return pieces[0] + " (" + ", ".join(pieces[1:]) + ")"
+        return pieces[0], callsigns
+    return pieces[0] + " (" + ", ".join(pieces[1:]) + ")", callsigns
+
+
+def _content_words(text: str) -> set[str]:
+    return {
+        word for word in _WORD_RE.findall(text.casefold()) if word not in _FILLER_WORDS
+    }
+
+
+def _what_for(description: str, purpose: str) -> str:
+    """ "What for" when the call sign took the name column (2026-12-09,
+    user: `Volga` -> "middle-zone controller up to 75 km from the
+    airbase", `Rubin` -> "ATC Kuznetsov aircraft carrier"). The model's
+    description and its purpose often say the same thing; then the
+    shorter one (both of the user's examples). One adding to the other:
+    the fuller one. Different: both, description first."""
+    if not purpose:
+        return description
+    if not description:
+        return purpose
+    described = _content_words(description)
+    purposed = _content_words(purpose)
+    purpose_covered = _covers(described, purposed)
+    description_covered = _covers(purposed, described)
+    if purpose_covered and description_covered:
+        return min(description, purpose, key=len)
+    if purpose_covered:
+        return description
+    if description_covered:
+        return purpose
+    return f"{description}; {purpose}"
+
+
+def _covers(big: set[str], small: set[str]) -> bool:
+    """Every word of `small` is in `big`, a shared 4+ letter stem
+    counting ("control" / "controller")."""
+    return all(
+        word in big
+        or any(
+            min(len(word), len(other)) >= 4
+            and (word.startswith(other) or other.startswith(word))
+            for other in big
+        )
+        for word in small
+    )
 
 
 def _comms_purpose_side(text: str, *, drop_radio_claims: bool) -> str:
@@ -379,6 +468,15 @@ def _comms_purpose_side(text: str, *, drop_radio_claims: bool) -> str:
     if not spans:
         return ""
     purpose = text[spans[0][0] : spans[-1][1]].strip()
+    purpose = _COMMS_PURPOSE_LABEL_RE.sub("", purpose)
+    if (
+        purpose.startswith("(")
+        and purpose.endswith(")")
+        and "(" not in purpose[1:-1]
+        and ")" not in purpose[1:-1]
+    ):
+        # The whole purpose in parentheses: "(wingman control/coordination)".
+        purpose = purpose[1:-1].strip()
     return _COMMS_PURPOSE_FOR_RE.sub("", purpose).rstrip(".").strip()
 
 
@@ -410,9 +508,10 @@ def _split_comms_line(
     freq_match = freq_matches[0]
     freq_text = freq_match.group(1)
 
-    name = _comms_name_side(line[: freq_match.start()])
-    if name is None:
+    name_side = _comms_name_side(line[: freq_match.start()])
+    if name_side is None:
         return None
+    description, callsigns = name_side
     grouped: dict[str, list[str]] = {}
     for radio_name, channel in channels_for_frequency(
         presets, unit_type, float(freq_text)
@@ -430,10 +529,21 @@ def _split_comms_line(
         line[freq_match.end() :], drop_radio_claims=bool(radio_channel)
     )
 
-    if radio_channel:
-        first, _, rest = name.partition(" ")
+    if callsigns:
+        # The call sign is the name; the description moves to "What for"
+        # (2026-12-09), its band word dropped -- the frequency column
+        # already says which band.
+        first, _, rest = description.partition(" ")
         if rest and first.upper() in _BAND_WORDS:
-            name = rest
+            description = rest
+        name = ", ".join(callsigns)
+        purpose = _what_for(description, purpose)
+    else:
+        name = description
+        if radio_channel:
+            first, _, rest = name.partition(" ")
+            if rest and first.upper() in _BAND_WORDS:
+                name = rest
 
     return {
         "name": name,
