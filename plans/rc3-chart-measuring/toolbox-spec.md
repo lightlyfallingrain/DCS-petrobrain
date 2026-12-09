@@ -1,0 +1,162 @@
+# RC-3 — the toolbox on screen: the user's description
+
+Video game add-on context: a toolbox panel over DCS World's RasterCharts in the raster chart
+viewer. Light workflow (user: *"this map tool work is very iterative and experimental and
+light"*).
+
+## The user's words, 2026-12-09
+
+> *"add tool box on screen*
+> *- brown rectangle, with rounded corners*
+> *- height 60% screen height*
+> *- width toolbox_height/3*
+> *- floating position, initially at right edge"*
+
+Background: the UI concept (`docs/acceptance/2026-12-08-rc3-ui-concept.md`) -- tools are dragged
+out of the box onto the chart and back; "toolbox slides in/out, sliver is always visible". Not
+built yet; this stage is the box.
+
+## Reading
+
+- **T1 — A brown box with rounded corners**, lying on the screen (not the chart: it does not pan
+  or zoom), above the map and its tools.
+- **T2 — Height 60% of the chart area's height** ("screen" read as the map area below the top
+  toolbar), **width a third of that**; re-sized when the window is.
+- **T3 — Floating: dragging it moves it**, always kept wholly inside the map area; it starts at
+  the right edge (8 px gap), vertically centred. A press on it never reaches the map or a tool
+  under it. Its position is not remembered across a reload (not asked).
+
+## Buttons into the box — user, 2026-12-09
+
+> *"move all tool buttons into tool box. Leave terrain selection and tier in top bar"*
+
+- **T4 — Every tool button lives in the toolbox:** pen colours, Hand, Eraser, Undo, Clear, the
+  layers (+ Layer and the layer rows), Ruler, Harppi, Rose and Clear tools, stacked down the box
+  at its width (it scrolls if they do not fit). The top bar keeps Terrain, Tier and the status
+  text. A press on a button or layer row works as before; only the box's own background drags
+  it. Dragging a tool onto its button in the box still puts it away (U22): chart-tools.js now
+  captures the pointer for a tool drag, so the drag carries on over the box.
+
+## Putting a tool away — user, 2026-12-09
+
+> *"dragging any tool into the toolbox (mouse release inside toolbox area) will remove that tool
+> from map, return it to toolbox"*
+
+- **T5 — A tool dragged (moved) and released anywhere inside the toolbox is put away:** removed
+  from the map. Applies to a move of any tool (ruler, harppi, rose); a release outside the box
+  just ends the move. The drop on the tool's own button (U22) still works, being inside the box.
+  "Return it to toolbox": nothing shows in the box yet; tools are still added with their buttons.
+
+## Tools over the box while dragging — user, 2026-12-09
+
+> *"when dragging draw the tools on top of toolbox"*
+
+- **T6 — While a tool is being dragged, the tools are drawn above the toolbox**, so the dragged
+  tool stays visible over it until it is released (and put away, T5). At rest the box is on top.
+
+## Taking a tool out — user, 2026-12-09
+
+> *"on mouse left button down event on a tool button, spawn that tool at mouse location and
+> activate state: dragging it with mouse. mouse left button up: if released within toolbox area,
+> returns tool to toolbox, otherwise stop move mode."*
+
+- **T7 — Press on a tool button (Ruler, Harppi, Rose): a new tool appears centred on the pointer
+  and moves with it** while the button is held. Released inside the toolbox it is put away (T5);
+  elsewhere it stays where it was dropped. The old click-to-add at the view centre is replaced
+  for the mouse (a keyboard Enter on the button still adds one at the view centre).
+
+## Pictures of the tools — user, 2026-12-09
+
+> *"At bottom of tool box, put image of rose and above it harppi. Fit to tool box width with same
+> margin as buttons have."*
+
+- **T8 — The harppi and, below it, the rose are drawn at the bottom of the box**, each the
+  buttons' width, with the tools' own drawing code (the harppi fully open and upright, its pen in
+  the selected colour). Redrawn when the box is resized, the config loads, or the pen colour
+  changes. The box scrolls (thin scrollbar) when everything does not fit -- at a 700 px tall
+  window the rose is below the fold. Pictures only so far: they do nothing when pressed.
+
+## Partly off screen — user, 2026-12-09
+
+> *"tool box can be pushed out of screen area in horizontal direction. 30% (configurable) of it's
+> width must always remain visible."*
+
+- **T9 — The box may be dragged partly off the left or right edge; at least 30% of its width
+  always stays on the map area.** Vertically it stays wholly inside, as before. The share is
+  `tools-config.json` `toolbox.min_visible_fraction` (0.05-1, default 0.3; documented there).
+  Supersedes T3's "always kept wholly inside" for the horizontal direction.
+
+## Taking a tool out by its picture — user, 2026-12-09
+
+> *"similar to how tool button behaves, drag from the image spawns the tool"*
+
+- **T10 — A press on the harppi or rose picture takes that tool out, exactly as its button
+  does (T7):** the tool appears centred on the pointer and moves with it; released in the box it
+  is put away. The pictures no longer drag the box.
+
+## The ruler's picture — user, 2026-12-09
+
+> *"ruler as image as well, above harppi"*
+
+- **T11 — A picture of the ruler, lying flat, above the harppi's**, the buttons' width, drawn by
+  the ruler's own code; pressing it takes a ruler out (T10).
+
+## Pictures replace the buttons — user, 2026-12-09
+
+> *"remove button for: ruler, harppi, rose. Keep images and their functionality"*
+
+- **T12 — No Ruler, Harppi or Rose buttons.** A tool is taken out by pressing its picture
+  (T10/T11) and put away by releasing it in the box (T5). Supersedes T7's button press.
+
+## Pens in the box — user, 2026-12-09
+
+> *"above ruler, 3 pens for the 3 colors. Remove the buttons."*
+
+- **T13 — Three pens (red, blue, black) lie in the box above the ruler**, drawn like the pointer
+  pen (P1), flat, tip to the left, the box's width. Clicking one selects that colour (as the
+  swatch did); the selected one is highlighted; they dim off the 32m tier. The colour swatch
+  buttons are gone. Keys 1/2/3 and Shift-to-erase are unchanged.
+
+## Hand and Eraser below the pens — user, 2026-12-09
+
+> *"eraser and hand between pens and ruler"*
+
+- **T14 — The Hand and Eraser buttons sit between the pens and the ruler picture.** Undo,
+  Clear, layers and Clear tools stay at the top.
+
+## Hand and Eraser as pictures — user, 2026-12-09
+
+> *"replace hand and eraser buttons with images, as with the other tools"*
+
+- **T15 — Hand and Eraser are pictures, side by side between the pens and the ruler**: an open
+  hand, and the pointer eraser (P2) lying flat. Clicking selects the mode; the selected one is
+  highlighted like the selected pen; they dim off the 32m tier.
+
+## No Undo button — user, 2026-12-09
+
+> *"remove undo button, nothing replaces it"*
+
+- **T17 — The Undo button is gone.** Ctrl/Cmd+Z still undoes the last stroke on the active layer.
+
+## Clear tools as a bin — user, 2026-12-09
+
+> *"clear tools: - swap button for a drawing - drawing: the tools in a trash bin - position at
+> bottom of tool box"*
+
+- **T18 — Clear tools is a picture of a bin with a ruler, the rose's rim and a harppi leg
+  sticking out, at the very bottom of the box.** Clicking it removes every tool from the map, as
+  the button did.
+
+## Narrower box — user, 2026-12-09
+
+> *"toolbox width *= .7"*
+
+- **T19 — The box is 0.7 x its earlier width: height x 0.7 / 3.** Supersedes T2's width.
+
+## A frame to hold it by — user, 2026-12-09
+
+> *"add wide margin to toolbox, lighter brown. dragging on it drags the tool box"*
+
+- **T20 — A 12 px lighter-brown frame around the box, inside its dark outline.** Pressing on the
+  frame drags the box (it is the box's own border, so T1's drag takes it). The contents are
+  inset by the frame.

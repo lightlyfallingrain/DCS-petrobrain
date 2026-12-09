@@ -916,6 +916,16 @@
       // new harppi (no stored length) opens to half the configured maximum spread.
       function factory(initial) {
         var markerDrawActive = false; // a pen stroke is open right now (H20: pen drags draw)
+        // H25: this pen drag began with Shift held, so it rotates and scales like a Shift drag on
+        // the pen arm and never draws; decided at the press, Shift later changes nothing.
+        var penShiftScale = false;
+        // Whether a handle drag on `zone` rotates and scales (H21/H25) rather than swings.
+        function shiftScaling(zone, mods) {
+          if (zone.part === "marker") {
+            return penShiftScale;
+          }
+          return Boolean(mods && mods.shiftKey) && zone.part === "penArm";
+        }
         // The grab reference of the current handle drag (H20: every drag is grab-relative, so
         // pressing anywhere on a part causes no jump). `shift` records the mode the reference was
         // taken in; a Shift press or release mid-drag (U31-style live switching) re-takes it.
@@ -966,12 +976,14 @@
           },
           // H20 handle drags (the needle arm is the "body" zone: chart-tools.js moves it, and
           // calls shiftDragStart/shiftDrag below while Shift is held):
-          //   pen ("marker")   -- swings about the needle and draws; Shift changes nothing.
+          //   pen ("marker")   -- swings about the needle and draws; Shift pressed during the
+          //                       drag changes nothing. Shift held at the press: rotate-and-scale
+          //                       as for the pen arm, no drawing (H25).
           //   hinge/grip       -- swings about the needle, no drawing.
           //   pen arm          -- swings about the needle; with Shift, rotate-and-scale about the
           //                       needle so the grabbed spot follows the pointer.
           handleDrag: function (zone, point, mods) {
-            var shift = Boolean(mods && mods.shiftKey) && zone.part === "penArm";
+            var shift = shiftScaling(zone, mods);
             if (!grabRef || grabRef.shift !== shift) {
               grabRef = takeGrab(point, shift);
               return null;
@@ -1035,9 +1047,10 @@
           // grab reference, and for the pen opens a stroke at the pen point when a marker colour
           // is selected (hand mode: the pen only swings).
           handleDragStart: function (zone, mods, point) {
-            var shift = Boolean(mods && mods.shiftKey) && zone.part === "penArm";
+            penShiftScale = zone.part === "marker" && Boolean(mods && mods.shiftKey);
+            var shift = shiftScaling(zone, mods);
             grabRef = point ? takeGrab(point, shift) : null;
-            if (zone.part !== "marker") {
+            if (zone.part !== "marker" || penShiftScale) {
               return;
             }
             markerDrawActive = Boolean(options.isMarkerActive && options.isMarkerActive());
@@ -1051,6 +1064,7 @@
           // Fires once as a handle drag ends (release, cancel, or abandoned by a second pointer).
           handleDragEnd: function (zone) {
             grabRef = null;
+            penShiftScale = false;
             if (zone.part === "marker" && markerDrawActive && typeof options.endStroke === "function") {
               options.endStroke();
             }
@@ -1061,8 +1075,10 @@
           // marker arm's own angle, by construction, points at the tick matching its reading --
           // see quadrantTickList's own comment), drawn as a real compass (H17) with the reading
           // index on the pen arm (H18); no handle circles (H19).
-          draw: function (ctx, project) {
-            var scale = screenPxPerChartPx();
+          // `scaleOverride` (screen px per chart px) is for the toolbox picture (T8), drawn at
+          // its own size rather than the map's zoom.
+          draw: function (ctx, project, scaleOverride) {
+            var scale = scaleOverride || screenPxPerChartPx();
             if (!isFiniteNumber(scale) || scale <= 0) {
               return;
             }
@@ -1211,6 +1227,52 @@
       var DEFAULT_ARM_LENGTH_PX_FALLBACK =
         (core.armLengthKmFromMaxSpread(DEFAULT_HARPPI_SPEC.maxSpreadKm) || 1) * CHART_PX_PER_KM;
 
+
+      // T8 (user, 2026-12-09: "At bottom of tool box, put image of rose and above it harppi. Fit
+      // to tool box width with same margin as buttons have."): draws this tool into `canvas` at
+      // the canvas's CSS width, with the tool's own draw code, and sets the canvas height to fit.
+      function sizePreview(canvas, widthPx, heightPx) {
+        var dpr = window.devicePixelRatio || 1;
+        canvas.style.height = heightPx + "px";
+        canvas.width = Math.max(1, Math.round(widthPx * dpr));
+        canvas.height = Math.max(1, Math.round(heightPx * dpr));
+        var c = canvas.getContext("2d");
+        c.setTransform(dpr, 0, 0, dpr, 0, 0);
+        c.clearRect(0, 0, widthPx, heightPx);
+        return c;
+      }
+
+      // Fully open (the configured maximum spread), standing upright: needle and pen at the
+      // bottom, hinge and grip above -- wider than tall, so it takes less of the box.
+      function drawPreview(canvas) {
+        var w = canvas && canvas.clientWidth;
+        if (!(w > 0)) {
+          return;
+        }
+        var spreadPx = spec.maxSpreadKm * CHART_PX_PER_KM;
+        var armPx = currentArmLengthPx();
+        var parts = core.harppiParts({ x: 0, y: 0 }, 0, spreadPx, armPx);
+        if (!parts) {
+          return;
+        }
+        var pts = [parts.needle, parts.marker, parts.hinge, parts.gripEnd];
+        var pad = parts.widthPx * 1.2;
+        var minX = Math.min.apply(null, pts.map(function (p) { return p.x; })) - pad;
+        var maxX = Math.max.apply(null, pts.map(function (p) { return p.x; })) + pad;
+        var minY = Math.min.apply(null, pts.map(function (p) { return p.y; })) - pad;
+        var maxY = Math.max.apply(null, pts.map(function (p) { return p.y; })) + pad;
+        var scale = w / (maxX - minX);
+        var h = (maxY - minY) * scale;
+        if (!isFiniteNumber(scale) || !isFiniteNumber(h) || h <= 0) {
+          return;
+        }
+        var inst = factory({ center: { x: 0, y: 0 }, angleDeg: 0, lengthPx: spreadPx });
+        var c = sizePreview(canvas, w, h);
+        inst.draw(c, function (p) {
+          return { x: (p.x - minX) * scale, y: (p.y - minY) * scale };
+        }, scale);
+      }
+
       var harppiButton = document.createElement("button");
       harppiButton.type = "button";
       harppiButton.className = "draw-tool-btn";
@@ -1222,7 +1284,12 @@
           manager.addInstance("harppi");
         }
       });
-      toolbarContainer.appendChild(harppiButton);
+      // T12 (user, 2026-12-09: "remove button for: ruler, harppi, rose. Keep images and their
+      // functionality"): the button is only shown when the page gives a toolbar for it; the
+      // toolbox picture (drawPreview + chart-tools addSpawnSource) takes tools out instead.
+      if (toolbarContainer) {
+        toolbarContainer.appendChild(harppiButton);
+      }
 
       manager.registerKind("harppi", factory, harppiButton);
 
@@ -1239,6 +1306,7 @@
           spec = result.spec;
           manager.redraw();
         },
+        drawPreview: drawPreview,
         // Call on every terrain/tier open (U1), the same convention every RC-3 module uses.
         onTierOpened: function (terrainKey, tier) {
           enabled = tier === "32m";

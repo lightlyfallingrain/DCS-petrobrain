@@ -595,3 +595,33 @@ what RC-B3's look-and-feel pass starts from, but does not block it.
   step after the ruler, not part of this stage. *"when using marker to draw, snap to ruler edge
   when it's close. But the ruler first, this after."* The ruler's code should expose its edge
   line so this needs nothing more from it.
+
+### Map zoom and pan — user, 2026-12-09
+
+> *"map zoom & pan - disable zoom on click - key '0' zoom map out to fit to window - inhibit"*
+
+- **U34 — No zoom on click, in any mode.** OpenSeadragon's `clickToZoom` is off for mouse, touch
+  and pen from the viewer's construction (drawing.js already turned it off while a pen is
+  selected; now hand mode too). Wheel, pinch and the zoom buttons still zoom.
+- **U35 — Key 0 never zooms out to fit.** OpenSeadragon's keyboard default sends 0 to the home
+  view; `index.html` cancels that one key on `canvas-key` (0 selects the eraser, E3). Other
+  OpenSeadragon keys unchanged. Checked in headless Chrome with the vendored viewer: zoom 4.00
+  stays 4.00 after 0 (without the handler it went to 0.89), `clickToZoom` false for each device.
+
+### Ruler without end circles — user, 2026-12-09
+
+> *"remove the yellow circles from ruler tool"*
+
+- **U36 — No yellow end circles, and no end handles.** The circles were the U19/U30 rotate
+  handles; rather than leave invisible handles, a press on the ends now moves the ruler like
+  the rest of it. Turning is by Shift-drag (U31), as for the rose and harppi. Supersedes U19/U30
+  for the ruler's ends (their geometry code stays, unused).
+
+### Bigger default ruler — user, 2026-12-09
+
+> *"ruler: - keep the image in tool box as it is - set default ruler lenght to 30 km - set default
+> ruler width to 2 * it's current width"*
+
+- **U37 — The default ruler is 30 km long and 3 km wide** (ticks unchanged: 500 m / 1 km), both
+  built in and in the shipped `tools-config.json`. The toolbox picture keeps the earlier 10 km x
+  1.5 km look.

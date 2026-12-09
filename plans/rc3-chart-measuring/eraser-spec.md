@@ -65,3 +65,10 @@ pixels. "Set the pixels back to transparent" is built as exactly that, in vector
 Live-tested by the user on `feature/rc3-eraser` (E1-E6). The size question was left unanswered;
 the size stays configurable in `tools-config.json` (`eraser.width_km`) only.
 Performance and security passes skipped for this stage on the user's word: *"skip perf and sec"*.
+
+## Default size — user, 2026-12-09
+
+> *"default eraser size to 10*pen size"*
+
+- **E7 — Default eraser width = 10 pen widths:** 160 chart px, 5.12 km (the pen is 16 chart px,
+  0.512 km). Supersedes E4's 1 km first cut; `tools-config.json` ships `width_km: 5.12`.

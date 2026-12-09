@@ -239,6 +239,15 @@
       // opened but never got to close) rather than starting anything of its own.
       var gesture = null;
 
+      // T6 (user, 2026-12-09: "when dragging draw the tools on top of toolbox"): while a tool
+      // gesture is in progress the tools canvas is raised above the toolbox (index.html's
+      // #tools-overlay.dragging), so the dragged tool stays visible over the box.
+      function setDragging(on) {
+        if (canvas && canvas.classList) {
+          canvas.classList.toggle("dragging", on);
+        }
+      }
+
       function storageKey(terrainKey) {
         return "petrobrain-rc3-tools:" + terrainKey;
       }
@@ -441,6 +450,35 @@
         return pickNearestEdge(chartPoint, candidates);
       }
 
+      // Whether a press on `hit` (findHit's result at `chartPoint`) grabs the tool, or is left for
+      // drawing.js.
+      function hitGrabs(hit, chartPoint, shiftKey) {
+        // snap-spec.md: the snap band overlaps the ruler body on the ticked-edge side, so a
+        // marker press there would otherwise be read as "move the ruler" (hit.zone.zone ===
+        // "body"). The user's own intent is that pressing near the ticked edge with a marker
+        // draws along it instead -- so while a marker is selected (not "hand" mode) and the point
+        // is within *any* enabled tool's own snap band, a body press is left untouched here (no
+        // gesture started, no stopPropagation) so drawing.js's own onPress sees it instead. An end
+        // handle still always rotates its tool, snap band or not -- not asked for otherwise, and
+        // the handles are small enough that this is not expected to matter in practice.
+        // Eraser E6: with Shift held a pen erases instead, and Shift on a tool turns it -- so the
+        // carve-out does not apply.
+        return !(
+          hit.zone.zone === "body" &&
+          !shiftKey &&
+          options.isMarkerActive &&
+          options.isMarkerActive() &&
+          findNearestSnapEdge(chartPoint)
+        );
+      }
+
+      // Tool cursor P4: whether a press at `chartPoint` (with `shiftKey`) would grab a tool --
+      // the same decision onPointerDownCapture makes -- so drawing.js hides its pen there.
+      function pressWouldGrab(chartPoint, shiftKey) {
+        var hit = findHit(chartPoint);
+        return Boolean(hit) && hitGrabs(hit, chartPoint, Boolean(shiftKey));
+      }
+
       // Native pointer handling, capture phase, on chartAreaElement -- the common ancestor of
       // `#tools-overlay`, `#draw-overlay` and `#viewer` (the same "capture phase on an ancestor
       // runs first, structurally" reasoning RC-2's multitouch fix verified against the vendored
@@ -465,6 +503,7 @@
               gesture.tool.handleDragEnd(gesture.zone);
             }
             gesture = null;
+            setDragging(false);
           }
           return;
         }
@@ -473,26 +512,7 @@
           return;
         }
         var hit = findHit(chartPoint);
-        if (!hit) {
-          return;
-        }
-        // snap-spec.md: the snap band overlaps the ruler body on the ticked-edge side, so a
-        // marker press there would otherwise be read as "move the ruler" (hit.zone.zone ===
-        // "body"). The user's own intent is that pressing near the ticked edge with a marker
-        // draws along it instead -- so while a marker is selected (not "hand" mode) and the point
-        // is within *any* enabled tool's own snap band, a body press is left untouched here (no
-        // gesture started, no stopPropagation) so drawing.js's own onPress sees it instead. An end
-        // handle still always rotates its tool, snap band or not -- not asked for otherwise, and
-        // the handles are small enough that this is not expected to matter in practice.
-        // Eraser E6: with Shift held a pen erases instead, and Shift on a tool turns it -- so the
-        // carve-out does not apply.
-        if (
-          hit.zone.zone === "body" &&
-          !e.shiftKey &&
-          options.isMarkerActive &&
-          options.isMarkerActive() &&
-          findNearestSnapEdge(chartPoint)
-        ) {
+        if (!hit || !hitGrabs(hit, chartPoint, e.shiftKey)) {
           return;
         }
         var tool = hit.tool;
@@ -509,6 +529,17 @@
           gesture = { tool: tool, mode: "handle", pointerId: e.pointerId, zone: hit.zone };
           if (typeof tool.handleDragStart === "function") {
             tool.handleDragStart(hit.zone, { shiftKey: Boolean(e.shiftKey) }, chartPoint);
+          }
+        }
+        setDragging(true);
+        // Toolbox (toolbox-spec.md T4): the toolbox floats over the chart outside this element,
+        // so without capture a tool dragged across it -- or dropped on its own button inside it
+        // (U22) -- would stop receiving moves and the release.
+        if (typeof chartAreaElement.setPointerCapture === "function") {
+          try {
+            chartAreaElement.setPointerCapture(e.pointerId);
+          } catch (err) {
+            // Not capturable (e.g. a synthetic event): the drag still works over the chart.
           }
         }
         redraw();
@@ -590,14 +621,32 @@
           return;
         }
         gesture = null;
+        setDragging(false);
+        // T7: a spawn's release normally lands off its button (captured), so no click follows;
+        // clear the flag a moment later so a later genuine click is not swallowed.
+        Object.keys(dropTargets).forEach(function (k) {
+          var el = dropTargets[k];
+          if (el && el.dataset && el.dataset.spawned) {
+            window.setTimeout(function () {
+              delete el.dataset.spawned;
+            }, 0);
+          }
+        });
         if (g.mode === "handle" && typeof g.tool.handleDragEnd === "function") {
           g.tool.handleDragEnd(g.zone);
         }
         if (g.mode === "move") {
+          var dropPoint = { x: e.clientX, y: e.clientY };
           var dropEl = dropTargets[g.tool.kind];
-          if (dropEl && pointInRect({ x: e.clientX, y: e.clientY }, dropEl.getBoundingClientRect())) {
-            // U22: dragging an instance onto its own toolbar button removes it, instead of just
-            // ending the move where it was dropped.
+          var box = options.toolboxElement;
+          if (
+            (box && pointInRect(dropPoint, box.getBoundingClientRect())) ||
+            (dropEl && pointInRect(dropPoint, dropEl.getBoundingClientRect()))
+          ) {
+            // T5 (user, 2026-12-09: "dragging any tool into the toolbox (mouse release inside
+            // toolbox area) will remove that tool from map, return it to toolbox"), and U22's
+            // drop onto the tool's own button: the instance is removed instead of the move just
+            // ending where it was dropped.
             removeInstance(g.tool);
             e.preventDefault();
             e.stopPropagation();
@@ -618,9 +667,76 @@
       viewer.addHandler("update-viewport", redraw);
       viewer.addHandler("resize", redraw);
 
+      // T7 (user, 2026-12-09: "on mouse left button down event on a tool button, spawn that tool
+      // at mouse location and activate state: dragging it with mouse. mouse left button up: if
+      // released within toolbox area, returns tool to toolbox, otherwise stop move mode."): a
+      // press on a kind's button creates an instance centred on the pointer and starts an
+      // ordinary move gesture on it, with the pointer captured to the chart area so the move and
+      // the release (onPointerUpCapture: T5 puts it away inside the toolbox) arrive there. The
+      // button's own click, which would add a second instance at the view centre, is swallowed.
+      function spawnAndDrag(kind, button, e) {
+        if (e.pointerType === "mouse" && e.button !== 0) {
+          return;
+        }
+        if (gesture || !factories[kind] || !kindEnabled[kind]) {
+          return;
+        }
+        var chartPoint = localToChartPoint(e);
+        if (!chartPoint) {
+          return;
+        }
+        var instance = factories[kind]({ center: chartPoint, angleDeg: 0 });
+        instance.kind = kind;
+        tools.push(instance);
+        gesture = {
+          tool: instance,
+          mode: "move",
+          pointerId: e.pointerId,
+          zone: { zone: "body" },
+          grabOffset: { dx: 0, dy: 0 }
+        };
+        button.dataset.spawned = "1";
+        setDragging(true);
+        try {
+          chartAreaElement.setPointerCapture(e.pointerId);
+        } catch (err) {
+          // Not capturable (a synthetic event): moves still arrive while over the chart.
+        }
+        redraw();
+        e.preventDefault();
+      }
+
+      // T10 (user, 2026-12-09: "similar to how tool button behaves, drag from the image spawns the
+      // tool"): any further element -- the toolbox's picture of a tool -- that spawns `kind` the
+      // same way on a press.
+      function addSpawnSource(kind, element) {
+        if (element && element.addEventListener) {
+          element.addEventListener("pointerdown", function (e) {
+            spawnAndDrag(kind, element, e);
+          });
+        }
+      }
+
       function registerKind(kind, factory, dropTargetElement) {
         factories[kind] = factory;
         dropTargets[kind] = dropTargetElement || null;
+        if (dropTargetElement && dropTargetElement.addEventListener) {
+          dropTargetElement.addEventListener("pointerdown", function (e) {
+            spawnAndDrag(kind, dropTargetElement, e);
+          });
+          // Capture phase on the target runs before the kind's own click listener.
+          dropTargetElement.addEventListener(
+            "click",
+            function (e) {
+              if (dropTargetElement.dataset.spawned) {
+                delete dropTargetElement.dataset.spawned;
+                e.stopImmediatePropagation();
+                e.preventDefault();
+              }
+            },
+            true
+          );
+        }
         if (!(kind in kindEnabled)) {
           kindEnabled[kind] = false;
         }
@@ -707,6 +823,8 @@
         clearAll: clearAll,
         setKindEnabled: setKindEnabled,
         onTerrainOpened: onTerrainOpened,
+        pressWouldGrab: pressWouldGrab,
+        addSpawnSource: addSpawnSource,
         // Repaint every instance now, for a change the viewport does not signal (a tool kind's
         // own appearance changing, e.g. ruler.js's tools-config.json arriving, U27).
         redraw: redraw,

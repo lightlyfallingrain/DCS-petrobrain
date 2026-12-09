@@ -74,6 +74,61 @@
        overlay canvas is itself ever a pointer-event target. */
     pointer-events: none;
   }
+  /* RC-3 toolbox (toolbox-spec.md T1-T3): a brown, rounded box floating over the chart, sized
+     and placed by toolbox.js. Outside #chart-area, so a press on it never reaches the map. */
+  #toolbox {
+    position: fixed;
+    box-sizing: border-box;
+    background: #7a4e2a;
+    /* T20 (user, 2026-12-09: "add wide margin to toolbox, lighter brown. dragging on it drags
+       the tool box"): a 12 px lighter frame; a press on it drags the box like any bare spot. */
+    border: 12px solid #a5764b;
+    border-radius: 16px;
+    box-shadow: 0 0 0 2px #4e2f17, 0 4px 14px rgba(0, 0, 0, 0.45);
+    cursor: grab;
+    touch-action: none;
+    z-index: 10;
+  }
+  #toolbox.dragging { cursor: grabbing; }
+  /* T6: during a tool drag chart-tools.js raises the tools canvas above the toolbox (z 10). */
+  #tools-overlay.dragging { z-index: 11; }
+  /* T4 (user: "move all tool buttons into tool box"): the tool groups stack down the box, each
+     wrapping to its width; the box scrolls if they do not fit. */
+  #toolbox {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px 8px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #4e2f17 transparent;
+  }
+  #toolbox .draw-toolbar { flex-wrap: wrap; }
+  #toolbox #layers-toolbar, #toolbox #layer-rows { flex-direction: column; align-items: stretch; }
+  #toolbox .draw-toolbar button, #toolbox .layer-row { cursor: pointer; }
+  #toolbox .draw-tool-btn { width: 100%; }
+  /* T8: pictures of the harppi and the rose at the bottom of the box, the buttons' width. */
+  #toolbox .tool-preview { display: block; width: 100%; flex: none; }
+  /* T13: the three pens above the ruler, selecting the drawing colour. */
+  #pen-picks { margin-top: auto; display: flex; flex-direction: column; gap: 4px; flex: none; }
+  #toolbox .pen-pick { display: block; width: 100%; cursor: pointer; border-radius: 4px; }
+  #toolbox .pen-pick.active { background: rgba(255, 255, 255, 0.28); outline: 1px solid rgba(255, 255, 255, 0.7); }
+  #toolbox .pen-pick.disabled { opacity: 0.4; cursor: default; }
+  /* T15: Hand and Eraser pictures, side by side below the pens. */
+  #mode-buttons { display: flex; gap: 4px; flex: none; }
+  #toolbox .mode-pick { display: block; flex: 1 1 0; min-width: 0; cursor: pointer; border-radius: 4px; }
+  #toolbox .mode-pick.active { background: rgba(255, 255, 255, 0.28); outline: 1px solid rgba(255, 255, 255, 0.7); }
+  /* T18: Clear tools, a picture of the tools in a bin, at the bottom of the box. */
+  #toolbox .trash-pick { display: block; width: 100%; flex: none; cursor: pointer; border-radius: 4px; margin-top: 6px; }
+  #toolbox .trash-pick:hover { background: rgba(255, 255, 255, 0.15); }
+  #toolbox .mode-pick.disabled { opacity: 0.4; cursor: default; }
+  #toolbox .tool-preview { cursor: grab; touch-action: none; }
+  #toolbox > button {
+    font-size: 14px;
+    padding: 4px 10px;
+    border: 1px solid #3a3a3a;
+    border-radius: 3px;
+  }
   .draw-toolbar { display: flex; gap: 4px; align-items: center; }
   .draw-toolbar button {
     font-size: 14px;
@@ -113,21 +168,25 @@
   <select id="terrain-select"></select>
   <span>Tier</span>
   <div id="tier-buttons"></div>
-  <div id="draw-toolbar" class="draw-toolbar"></div>
-  <div id="layers-toolbar" class="draw-toolbar">
-    <button id="add-layer-btn" type="button" class="draw-tool-btn">+ Layer</button>
-    <div id="layer-rows" style="display: flex; gap: 4px;"></div>
-  </div>
-  <div id="ruler-toolbar" class="draw-toolbar"></div>
-  <div id="harppi-toolbar" class="draw-toolbar"></div>
-  <div id="rose-toolbar" class="draw-toolbar"></div>
-  <button id="clear-tools-btn" type="button" class="draw-tool-btn" title="Remove every tool instance">Clear tools</button>
   <span id="status"></span>
 </div>
 <div id="chart-area">
   <div id="viewer"></div>
   <canvas id="draw-overlay"></canvas>
   <canvas id="tools-overlay"></canvas>
+</div>
+<div id="toolbox">
+  <div id="draw-toolbar" class="draw-toolbar"></div>
+  <div id="layers-toolbar" class="draw-toolbar">
+    <button id="add-layer-btn" type="button" class="draw-tool-btn">+ Layer</button>
+    <div id="layer-rows" style="display: flex; gap: 4px;"></div>
+  </div>
+  <div id="pen-picks"></div>
+  <div id="mode-buttons"></div>
+  <canvas id="ruler-preview" class="tool-preview"></canvas>
+  <canvas id="harppi-preview" class="tool-preview"></canvas>
+  <canvas id="rose-preview" class="tool-preview"></canvas>
+  <canvas id="clear-tools-btn" class="trash-pick" title="Clear tools: remove every ruler, harppi and rose from the map"></canvas>
 </div>
 
 <script src="openseadragon/openseadragon.min.js"></script>
@@ -137,6 +196,7 @@
 <script src="ruler.js"></script>
 <script src="harppi.js"></script>
 <script src="rose.js"></script>
+<script src="toolbox.js"></script>
 <script src="wheel-pan.js"></script>
 <script>
 "use strict";
@@ -161,7 +221,23 @@ var viewer = OpenSeadragon({
   // Load only the zoom level being looked at, not every coarser level
   // below it as a blurry placeholder: the coarsest levels are the ones
   // that cover the whole chart and are the slowest to compose.
-  immediateRender: true
+  immediateRender: true,
+  // User, 2026-12-09: "disable zoom on click". Off for every pointer type, in hand mode too
+  // (drawing.js already turned it off while a pen is selected); wheel, pinch and the buttons
+  // still zoom.
+  gestureSettingsMouse: { clickToZoom: false },
+  gestureSettingsTouch: { clickToZoom: false },
+  gestureSettingsPen: { clickToZoom: false }
+});
+
+// User, 2026-12-09: "key '0' zoom map out to fit to window - inhibit". OpenSeadragon's own
+// keyboard handling sends 0 to the home (fit) view; 0 selects the eraser here (E3), so that
+// default is cancelled. Its other keys are left alone.
+viewer.addHandler("canvas-key", function (e) {
+  var key = e.originalEvent && e.originalEvent.key;
+  if (key === "0") {
+    e.preventDefaultAction = true;
+  }
 });
 
 // RC-2: freehand marker drawing over the 32m tier. drawing.js owns draw mode, the toolbar, the
@@ -185,6 +261,8 @@ var chartTools = PetrobrainChartTools.createManager({
   viewer: viewer,
   chartAreaElement: document.getElementById("chart-area"),
   canvas: document.getElementById("tools-overlay"),
+  // T5: a tool dropped anywhere in the toolbox is put away.
+  toolboxElement: document.getElementById("toolbox"),
   // RC-3 next stage: resolves the one case where a marker press and a ruler-body-move press
   // compete for the same point (chart-tools.js's own onPointerDownCapture comment).
   isMarkerActive: function () {
@@ -196,13 +274,19 @@ drawingController = PetrobrainDrawing.createController({
   viewer: viewer,
   viewerElement: document.getElementById("viewer"),
   toolbarContainer: document.getElementById("draw-toolbar"),
+  penContainer: document.getElementById("pen-picks"), // T13: pens in the toolbox, no swatches
+  modeContainer: document.getElementById("mode-buttons"), // T14: Hand and Eraser below the pens
   canvas: document.getElementById("draw-overlay"),
   // RC-3 next stage: the narrow interface to the nearest ticked edge (if any), so a marker stroke
   // can snap to it without drawing.js reaching into ruler.js's own geometry.
   findNearestSnapEdge: chartTools.findNearestSnapEdge,
-  // Harppi H22: the pen shows the selected colour, so repaint the tools when it changes.
+  // Tool cursor P4: no pen or eraser at the pointer where a press would grab a tool.
+  pressWouldGrab: chartTools.pressWouldGrab,
+  // Harppi H22: the pen shows the selected colour, so repaint the tools when it changes; the
+  // toolbox's harppi picture too (T8).
   onModeChange: function () {
     chartTools.redraw();
+    drawToolPreviews();
   }
 });
 
@@ -214,7 +298,7 @@ drawingController = PetrobrainDrawing.createController({
 var rulerController = PetrobrainRuler.createController({
   viewer: viewer,
   manager: chartTools,
-  toolbarContainer: document.getElementById("ruler-toolbar")
+  toolbarContainer: null // T12: taken out by its toolbox picture, no button
 });
 
 // RC-3: the harppi drawing compass. harppi.js owns its own shape (hit-testing, handle-dragging,
@@ -225,7 +309,7 @@ var rulerController = PetrobrainRuler.createController({
 var harppiController = PetrobrainHarppi.createController({
   viewer: viewer,
   manager: chartTools,
-  toolbarContainer: document.getElementById("harppi-toolbar"),
+  toolbarContainer: null, // T12: taken out by its toolbox picture, no button
   isMarkerActive: function () {
     return drawingController.isMarkerActive();
   },
@@ -248,7 +332,30 @@ var harppiController = PetrobrainHarppi.createController({
 var roseController = PetrobrainRose.createController({
   viewer: viewer,
   manager: chartTools,
-  toolbarContainer: document.getElementById("rose-toolbar")
+  toolbarContainer: null // T12: taken out by its toolbox picture, no button
+});
+
+// RC-3: the toolbox (toolbox-spec.md T1-T3) -- the box only so far, floating over the chart.
+// T8: the harppi and rose pictures at the bottom of the box, redrawn whenever the box is laid
+// out, the config is loaded, or the pen colour changes.
+function drawToolPreviews() {
+  if (typeof rulerController === "undefined" || typeof harppiController === "undefined" || typeof roseController === "undefined") {
+    return; // not built yet (a mode change during start-up)
+  }
+  drawingController.drawPenPickers();
+  rulerController.drawPreview(document.getElementById("ruler-preview"));
+  harppiController.drawPreview(document.getElementById("harppi-preview"));
+  roseController.drawPreview(document.getElementById("rose-preview"));
+  PetrobrainToolbox.drawTrashBin(document.getElementById("clear-tools-btn")); // T18
+}
+// T10: pressing a picture takes that tool out, as its button does (T7).
+chartTools.addSpawnSource("ruler", document.getElementById("ruler-preview"));
+chartTools.addSpawnSource("harppi", document.getElementById("harppi-preview"));
+chartTools.addSpawnSource("rose", document.getElementById("rose-preview"));
+var toolbox = PetrobrainToolbox.createToolbox({
+  element: document.getElementById("toolbox"),
+  areaElement: document.getElementById("chart-area"),
+  onLayout: drawToolPreviews
 });
 
 // RC-3 (U27/H8): the tools are configured by static/tools-config.json, which the user edits; the
@@ -269,10 +376,12 @@ fetch("tools-config.json", { cache: "no-store" })
     rulerController.setConfig(config);
     harppiController.setConfig(config);
     roseController.setConfig(config);
+    toolbox.setConfig(config); // T9
+    drawToolPreviews();
     drawingController.setConfig(config); // U33: pen colour keys
   })
   .catch(function (err) {
-    console.warn("tools-config.json not loaded (" + err.message + "); using the built-in 10 km ruler / 40 km harppi / 10 km rose");
+    console.warn("tools-config.json not loaded (" + err.message + "); using the built-in 30 km ruler / 40 km harppi / 10 km rose");
   });
 
 document.getElementById("clear-tools-btn").addEventListener("click", function () {

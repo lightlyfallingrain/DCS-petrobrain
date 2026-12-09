@@ -34,10 +34,17 @@
     add the viewer's address to the extension's exclusions.
 
   ---------------------------------------------------------------------------------------------
+  TOOLBOX
+  ---------------------------------------------------------------------------------------------
+    The box can be pushed partly off the left or right edge of the map.
+    min_visible_fraction  number  Share of its width that always stays visible. Optional,
+                                  default 0.3. From 0.05 to 1 (1 = never off screen).
+
+  ---------------------------------------------------------------------------------------------
   ERASER
   ---------------------------------------------------------------------------------------------
     Rubs out lines on the active layer only, like a rubber; Undo brings them back.
-    width_km        number   Width of the eraser. Optional, default 1 (the pen is 0.5).
+    width_km        number   Width of the eraser. Optional, default 5.12 (10 x the pen, 0.512).
                              From 0.05 to 20. Lines already rubbed out keep the width they
                              were rubbed with.
 
@@ -52,9 +59,8 @@
                              Rule: at most 4000 minor ticks (length_km / minor_tick_km)
                              A major step that is not a multiple of the minor step is allowed;
                              long ticks then fall only where the two coincide.
-    width_km        number   Width of the ruler body. Optional, default 1.5.
-                             From 0.05 up to length_km. Tick heights and the yellow end
-                             circles scale with it.
+    width_km        number   Width of the ruler body. Optional, default 3.
+                             From 0.05 up to length_km. Tick heights scale with it.
     label_size_km   number   Height of the numbers at the long ticks. Optional, default 0.45.
                              From 0.05 to 20.
 
@@ -101,14 +107,15 @@
 */
 {
   "keys": { "red": "1", "blue": "2", "black": "3", "eraser": "0" },
-  "eraser": { "width_km": 1 },
+  "eraser": { "width_km": 5.12 },
+  "toolbox": { "min_visible_fraction": 0.3 },
   "rulers": [
     {
-      "name": "10 km",
-      "length_km": 10,
+      "name": "30 km",
+      "length_km": 30,
       "major_tick_km": 1,
       "minor_tick_km": 0.5,
-      "width_km": 1.5,
+      "width_km": 3,
       "label_size_km": 0.45
     }
   ],

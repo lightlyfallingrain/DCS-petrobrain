@@ -53,7 +53,11 @@
   // widthKm and labelSizeKm (user, 2026-12-09: "have it [number size] for rulers too ... also make
   // the tool size (=dimensions) configurable") are optional in the config; these are their
   // defaults (1.5 km wide, 0.45 km numbers -- the previous fixed 48 chart px and 48/3.5 chart px).
-  var DEFAULT_RULER_SPEC = { lengthKm: 10, majorTickKm: 1, minorTickKm: 0.5, widthKm: 1.5, labelSizeKm: 0.45 };
+  // U37 (user, 2026-12-09: "set default ruler lenght to 30 km - set default ruler width to 2 *
+  // it's current width"): 30 km long, 3 km wide.
+  var DEFAULT_RULER_SPEC = { lengthKm: 30, majorTickKm: 1, minorTickKm: 0.5, widthKm: 3, labelSizeKm: 0.45 };
+  // U37: "keep the image in tool box as it is" -- the picture keeps the earlier 10 km ruler's look.
+  var PREVIEW_RULER_SPEC = { lengthKm: 10, majorTickKm: 1, minorTickKm: 0.5, widthKm: 1.5, labelSizeKm: 0.45 };
   var RULER_WIDTH_MIN_KM = 0.05;
   var RULER_LABEL_SIZE_MIN_KM = 0.05;
   var RULER_LABEL_SIZE_MAX_KM = 20;
@@ -297,12 +301,13 @@
       !local ||
       !isFiniteNumber(lengthPx) || lengthPx <= 0 ||
       !isFiniteNumber(widthPx) || widthPx <= 0 ||
-      !isFiniteNumber(handleRadius) || handleRadius <= 0
+      !isFiniteNumber(handleRadius) || handleRadius < 0
     ) {
       return null;
     }
+    // `handleRadius` 0: no end handles, the whole ruler is body (U36: the yellow circles are gone).
     var handleLocal = [{ x: -lengthPx / 2, y: 0 }, { x: lengthPx / 2, y: 0 }];
-    for (var end = 0; end < handleLocal.length; end++) {
+    for (var end = 0; handleRadius > 0 && end < handleLocal.length; end++) {
       var dx = local.x - handleLocal[end].x;
       var dy = local.y - handleLocal[end].y;
       if (Math.sqrt(dx * dx + dy * dy) <= handleRadius) {
@@ -488,16 +493,6 @@
         return Math.sqrt(dx * dx + dy * dy);
       }
 
-      function drawHandle(ctx, cx, cy, radiusPx) {
-        ctx.beginPath();
-        ctx.arc(cx, cy, radiusPx, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(255, 221, 0, 0.9)";
-        ctx.fill();
-        ctx.lineWidth = 1;
-        ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
-        ctx.stroke();
-      }
-
       // Builds one ruler instance. `initial`: `{center: {x, y}, angleDeg, lengthPx}` (chart px/
       // degrees) -- a stored `lengthPx` (a ruler restored from session storage) is kept if finite
       // and positive; a new ruler takes the configured length (U27).
@@ -511,7 +506,9 @@
               : spec.lengthKm * CHART_PX_PER_KM,
           hitTest: function (point) {
             var dims = rulerDimensionsPx(spec);
-            return core.hitTestRuler(point, tool.center, tool.lengthPx, dims.widthPx, tool.angleDeg, dims.handleHitRadiusPx);
+            // U36 (user, 2026-12-09: "remove the yellow circles from ruler tool"): no end handles;
+            // a drag anywhere moves it, Shift-drag turns it (U31).
+            return core.hitTestRuler(point, tool.center, tool.lengthPx, dims.widthPx, tool.angleDeg, 0);
           },
           // chart-tools.js's generalised dispatch (that module's own comment) passes the whole
           // hit-test zone object, not just the end index -- `zone.end` is the only field this
@@ -549,8 +546,9 @@
           // via the manager's own `project`, so the drawn geometry and the projection used to
           // place it can never disagree), then draw the body, fixed tick list and end handles in
           // screen px, all freshly scaled from chart-px geometry (C7).
-          draw: function (ctx, project) {
-            var scale = screenPxPerChartPx();
+          // `scaleOverride` (screen px per chart px) is for the toolbox picture (T11).
+          draw: function (ctx, project, scaleOverride) {
+            var scale = scaleOverride || screenPxPerChartPx();
             if (!isFiniteNumber(scale) || scale <= 0) {
               return;
             }
@@ -558,7 +556,6 @@
             var screenLengthPx = tool.lengthPx * scale;
             var dims = rulerDimensionsPx(spec);
             var screenWidthPx = dims.widthPx * scale;
-            var handleDrawRadiusPx = dims.handleDrawRadiusPx * scale;
             ctx.save();
             ctx.translate(screenCenter.x, screenCenter.y);
             // tool.angleDeg is a chart-space angle, used here directly as a screen-space rotation
@@ -571,9 +568,6 @@
             ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
             ctx.lineWidth = 1;
             ctx.strokeRect(0.5, 0.5, screenLengthPx - 1, screenWidthPx - 1);
-            // Handles first, so the 0 and end numbers, which sit over them, stay readable.
-            drawHandle(ctx, 0, screenWidthPx / 2, handleDrawRadiusPx);
-            drawHandle(ctx, screenLengthPx, screenWidthPx / 2, handleDrawRadiusPx);
             var tickHeightPx = Math.max(dims.tickHeightPx * scale, 3);
             var majorTickHeightPx = Math.max(dims.majorTickHeightPx * scale, 6);
             // Built once per draw, used for both the ticks and their numbers (performance review).
@@ -603,6 +597,45 @@
         return tool;
       }
 
+      // T11 (user, 2026-12-09: "ruler as image as well, above harppi"): the configured ruler,
+      // lying flat, drawn into `canvas` at its CSS width with the ruler's own draw code; the
+      // canvas height is set to fit (the end circles stick out half their size past each end).
+      function drawPreview(canvas) {
+        var w = canvas && canvas.clientWidth;
+        if (!(w > 0)) {
+          return;
+        }
+        var liveSpec = spec;
+        spec = PREVIEW_RULER_SPEC; // the instance's draw reads `spec`; restored below
+        try {
+          drawPreviewWithSpec(canvas, w);
+        } finally {
+          spec = liveSpec;
+        }
+      }
+
+      function drawPreviewWithSpec(canvas, w) {
+        var dims = rulerDimensionsPx(spec);
+        var lengthPx = spec.lengthKm * CHART_PX_PER_KM;
+        var pad = dims.labelHeightPx * 0.8 + 1; // room for the 0 and end numbers
+        var scale = w / (lengthPx + 2 * pad);
+        var h = Math.max(dims.widthPx, 2 * pad) * scale + 2;
+        if (!isFiniteNumber(scale) || !(h > 0)) {
+          return;
+        }
+        var dpr = window.devicePixelRatio || 1;
+        canvas.style.height = h + "px";
+        canvas.width = Math.max(1, Math.round(w * dpr));
+        canvas.height = Math.max(1, Math.round(h * dpr));
+        var c = canvas.getContext("2d");
+        c.setTransform(dpr, 0, 0, dpr, 0, 0);
+        c.clearRect(0, 0, w, h);
+        var inst = factory({ center: { x: 0, y: 0 }, angleDeg: 0, lengthPx: lengthPx });
+        inst.draw(c, function (p) {
+          return { x: w / 2 + p.x * scale, y: h / 2 + p.y * scale };
+        }, scale);
+      }
+
       var rulerButton = document.createElement("button");
       rulerButton.type = "button";
       rulerButton.className = "draw-tool-btn";
@@ -614,7 +647,12 @@
           manager.addInstance("ruler");
         }
       });
-      toolbarContainer.appendChild(rulerButton);
+      // T12 (user, 2026-12-09: "remove button for: ruler, harppi, rose. Keep images and their
+      // functionality"): the button is only shown when the page gives a toolbar for it; the
+      // toolbox picture (drawPreview + chart-tools addSpawnSource) takes tools out instead.
+      if (toolbarContainer) {
+        toolbarContainer.appendChild(rulerButton);
+      }
 
       manager.registerKind("ruler", factory, rulerButton);
 
@@ -625,7 +663,7 @@
         setConfig: function (config) {
           var result = core.rulerSpecFromConfig(config);
           if (result.error) {
-            console.warn("tools-config.json: " + result.error + "; using the built-in 10 km ruler");
+            console.warn("tools-config.json: " + result.error + "; using the built-in 30 km ruler");
           }
           spec = result.spec;
           manager.redraw();
@@ -635,6 +673,7 @@
         // depending on whether `tier` is the 32m tier (instances are never deleted by this --
         // they are hidden, per the manager's own setKindEnabled, and "reappear" when the tier
         // switches back, per the plan's own acceptance item).
+        drawPreview: drawPreview,
         onTierOpened: function (terrainKey, tier) {
           enabled = tier === "32m";
           rulerButton.disabled = !enabled;

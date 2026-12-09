@@ -1131,3 +1131,88 @@ Built in the main loop on `feature/rc3-eraser` from `eraser-spec.md` E1-E4.
   carve-out no longer applies with Shift, so Shift + press on a ruler body turns it. Checked in
   headless Chrome: a Shift press erased (on the active layer only), the toolbar showed Eraser
   while Shift was down and the pen again after it was released.
+
+## Tool cursor (2026-12-09, light workflow)
+
+`tool-cursor-spec.md` P1-P4, built in the main loop (user: *"this map tool work is very
+iterative and experimental and light. use a lightweight workflow for this."*).
+
+- `drawing.js` draws the pointer tool on its overlay after the layers: the harppi's pen shape
+  (drawing colour body, wooden cone, coloured tip, dark cap) with its tip on the pointer, or a
+  pink-and-blue rubber block with the dashed size circle for the eraser (also for Shift with a
+  pen). Fixed screen size, leaning up-right. The system cursor is hidden while one shows.
+- Hidden in hand mode, off the 32m tier, off the chart, and where a press would grab a tool:
+  `chart-tools.js` exposes `pressWouldGrab(chartPoint, shiftKey)`, the same decision its press
+  handler makes (`hitGrabs`, now shared), wired through `index.html`. A stroke in progress keeps
+  its pen shown.
+- Checked in headless Chrome: pen, Shift-eraser, over a tool (nothing, normal cursor), hand.
+- **H25** (harppi, same branch): `handleDragStart` records whether Shift was held at a press on
+  the pen (`penShiftScale`); if so the drag uses the pen arm's Shift solve and opens no stroke,
+  for the whole drag. drawing.js marks a harppi-driven stroke (`externalStroke`) and draws no
+  pointer tool while it is open, so Shift never shows an eraser there. Checked with a Node drag
+  harness: pen without Shift draws (Shift later ignored); with Shift at the press, no stroke,
+  spread changes, needle fixed.
+
+## Toolbox, the box (2026-12-09, light workflow)
+
+`toolbox-spec.md` T1-T3: new `static/toolbox.js` (pure size/position core + DOM wiring), a
+`#toolbox` element outside `#chart-area` (fixed, brown, rounded, z above the overlays) placed
+over the chart area: height 60% of it, width a third of that, initially at the right edge and
+vertically centred, draggable and clamped inside the area, re-laid on window resize.
+`tests/js/toolbox.test.mjs`. Checked with a headless-Chrome screenshot of the page.
+- **T4**: the tool-button containers moved from `#toolbar` into `#toolbox` (same ids, so no JS
+  change), stacked in a column, full-width buttons; `toolbox.js` starts a box drag only off the
+  controls; `chart-tools.js` calls `setPointerCapture` on `#chart-area` when a tool gesture
+  starts, so moves and the release keep arriving while the pointer is over the toolbox (which is
+  outside `#chart-area`). Headless-Chrome screenshot checked.
+- **T5**: `chart-tools.js` takes an optional `toolboxElement`; a move released inside its rect
+  removes the instance (alongside U22's own-button drop). Checked in headless Chrome with the
+  real chart-tools and ruler over the vendored viewer: a ruler moved on the map stays, released
+  in the box is removed, released just beside the box stays.
+- **T6**: `chart-tools.js` toggles a `dragging` class on the tools canvas for the length of a
+  gesture (start, release, abandon); `#tools-overlay.dragging` has z-index 11, over the box's 10.
+  Headless-Chrome screenshot mid-drag: the ruler shows over the box.
+- **T7**: `chart-tools.js` `registerKind` puts a `pointerdown` on the kind's button that creates
+  an instance at the pointer's chart point and starts a move gesture (grab offset 0) with the
+  pointer captured to `#chart-area`; the release goes through the normal path (T5 put-away or
+  save). A capture-phase click listener on the button swallows the click that would otherwise
+  add a second instance. Checked in headless Chrome with the real ruler: spawn + drag lands at
+  the release point, a press + release in the box leaves nothing, a later real click still adds.
+- **T8**: `harppi.js` / `rose.js` controllers gain `drawPreview(canvas)`, drawing a non-managed
+  instance with the instance's own `draw` at a fitted scale (`draw` takes an optional
+  `scaleOverride`); two canvases at the bottom of `#toolbox`; `toolbox.js` calls `onLayout` when
+  the box width changes; the page also redraws them on config load and pen change. Headless
+  screenshots at 1200x700 and 1600x1000.
+- **T9**: `clampToolboxPosition` takes a minimum visible fraction (horizontal only);
+  `minVisibleFractionFromConfig` parses `toolbox.min_visible_fraction`; the toolbox controller's
+  `setConfig` applies it on config load. Tests for both.
+- **T10**: `chart-tools.js` `addSpawnSource(kind, element)` attaches T7's spawn-and-drag to any
+  element; the page registers both pictures; `toolbox.js` leaves `.tool-preview` presses alone.
+  Headless check: a press on a picture and a release on the map leaves one tool at the release
+  point.
+- **T11**: `ruler.js` controller `drawPreview(canvas)` (ruler `draw` takes `scaleOverride`); a
+  `#ruler-preview` canvas above the harppi's, registered as a spawn source. Headless screenshot
+  at 1600x1100.
+- **U36**: `ruler.js` draws no end circles; the instance hit-tests with handle radius 0, which
+  `hitTestRuler` now accepts as "no handles" (test added). The toolbox picture pads for the 0 and
+  end numbers instead of the circles.
+- **T12**: the page passes `toolbarContainer: null` to the ruler/harppi/rose controllers, which
+  now append their button only when given a container; the three toolbar divs are gone. The
+  button element still exists (detached) as the kind's U22 drop target, harmlessly empty.
+- **T13**: `drawing.js` takes an optional `penContainer`: with it, each colour is a `canvas.pen-pick`
+  there instead of a swatch button (`drawPenAt` now takes a context, size and direction, shared
+  with the pointer pen); `setButtonStates` marks the active/disabled pen; `drawPenPickers()` is
+  called on toolbox layout. Headless screenshot checked.
+- **T14**: `drawing.js` takes an optional `modeContainer` for the Hand and Eraser buttons;
+  `setButtonStates` covers it too. `#mode-buttons` sits after `#pen-picks` in the toolbox.
+- **T15**: with a `modeContainer`, `drawing.js` makes the Hand/Eraser controls `canvas.mode-pick`
+  and draws them in `drawPenPickers` (`drawEraserAt` now takes context/size/direction; new
+  `drawHandAt`). Headless screenshot checked.
+- **T16**: `pointerTool()` returns "hand" in hand mode; `drawPointerTool` draws `drawHandAt`
+  (28 px, then 14 px on "make hand at cursor 50% smaller") at the hover point; `onHoverMove` now tracks the pointer in hand mode too. Headless
+  check of the drawn hand and `cursor: none`.
+- **T17**: the Undo button is no longer built; `undoLastStroke` stays for Ctrl/Cmd+Z.
+- **T18**: `toolbox.js` `drawTrashBin(canvas)`; `#clear-tools-btn` is now a `canvas.trash-pick` after the rose picture, same click handler, redrawn with the other pictures. Headless screenshot checked.
+- **U37**: `DEFAULT_RULER_SPEC` 30 km / 3 km; shipped config the same; `drawPreview` draws with a fixed `PREVIEW_RULER_SPEC` (the old 10 km look) by swapping the controller `spec` around the draw. Tests updated.
+- **T19**: `WIDTH_PER_HEIGHT` 0.7 / 3; tests updated. Headless screenshot: everything fits at 1000 px tall.
+- **T20**: `#toolbox` border 12px #a5764b, dark outline moved to a box-shadow ring. CSS only.

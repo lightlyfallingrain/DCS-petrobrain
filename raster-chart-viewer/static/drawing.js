@@ -28,11 +28,11 @@
   // RC-3 eraser (eraser-spec.md E1-E4): a mode beside the pens. An eraser stroke is stored in the
   // active layer like a pen stroke, with its own width, and drawn with "destination-out" so it
   // clears that layer's lines under it to transparent. Width in chart px, from
-  // tools-config.json `eraser.width_km` (E4 first cut: 1 km, twice the pen), bounded so a stored
+  // tools-config.json `eraser.width_km` (E7, user 2026-12-09: "default eraser size to 10*pen size" -- 5.12 km), bounded so a stored
   // or configured value stays sane.
   var ERASER = "eraser";
   var CHART_PX_PER_KM = 1000 / 32; // the 32m tier, ruler.js's measured CHART_M_PER_PX
-  var DEFAULT_ERASER_WIDTH_KM = 1;
+  var DEFAULT_ERASER_WIDTH_KM = 10 * (MARKER_WIDTH_CHART_PX / CHART_PX_PER_KM); // 160 chart px, 5.12 km
   var ERASER_WIDTH_MIN_KM = 0.05;
   var ERASER_WIDTH_MAX_KM = 20;
   var ERASER_WIDTH_MIN_PX = ERASER_WIDTH_MIN_KM * CHART_PX_PER_KM;
@@ -558,6 +558,10 @@
       var viewer = options.viewer;
       var viewerElement = options.viewerElement;
       var toolbarContainer = options.toolbarContainer;
+      var penContainer = options.penContainer || null; // T13
+      // T14 (user, 2026-12-09: "eraser and hand between pens and ruler"): where the Hand and
+      // Eraser buttons go, if not the toolbar.
+      var modeContainer = options.modeContainer || null;
       var canvas = options.canvas;
       var ctx = canvas.getContext("2d");
 
@@ -570,6 +574,12 @@
         hoverPoint: null,
         // E6: Shift is held. With a pen selected, the eraser is what acts (effectiveMode).
         shiftHeld: false,
+        // Tool cursor P4: a press at the pointer would grab a ruler/harppi/rose, so neither the
+        // pen nor the eraser is shown there.
+        hoverOverTool: false,
+        // The open stroke is the harppi's (beginExternalStroke): the harppi shows its own pen, so
+        // no pointer tool is drawn, and Shift never turns it into the eraser (H25).
+        externalStroke: false,
         spaceHeld: false,
         terrainKey: null,
         store: createStore(),
@@ -736,14 +746,106 @@
         }
       }
 
-      function drawEraserOutline(scale) {
-        var p = state.hoverPoint;
-        if (effectiveMode() !== ERASER || !p || !isFiniteNumber(p.x) || !isFiniteNumber(p.y)) {
-          return;
+      // Tool cursor (tool-cursor-spec.md P1-P4, user 2026-12-09: "take the pen that the harppi
+      // -tool draws ... Tip of pen follows mouse cursor. Pen color = draw color. When eraser is
+      // active, visualize an eraser respectively."). Fixed screen size, leaning up-right like a
+      // pen in a right hand; the tip (or the eraser's working end) sits on the pointer.
+      var POINTER_TOOL_DIR = { x: Math.SQRT1_2, y: -Math.SQRT1_2 };
+      var PEN_LENGTH_PX = 64;
+      var PEN_WIDTH_PX = 10;
+      var ERASER_LENGTH_PX = 44;
+      var ERASER_WIDTH_PX = 20;
+      var OUTLINE = "rgba(30, 30, 30, 0.8)";
+
+      // Shapes along a direction `dir` (a unit vector) from `tip`: the pointer tool leans
+      // POINTER_TOOL_DIR, the toolbox pens (T13) lie flat.
+      function along(tip, f, length, dir) {
+        dir = dir || POINTER_TOOL_DIR;
+        return { x: tip.x + dir.x * f * length, y: tip.y + dir.y * f * length };
+      }
+
+      // A quad from a to b, `wa` wide at a and `wb` at b (harppi.js's taperedQuad, for a known
+      // direction).
+      function quad(a, b, wa, wb, dir) {
+        dir = dir || POINTER_TOOL_DIR;
+        var nx = -dir.y;
+        var ny = dir.x;
+        return [
+          { x: a.x + (nx * wa) / 2, y: a.y + (ny * wa) / 2 },
+          { x: b.x + (nx * wb) / 2, y: b.y + (ny * wb) / 2 },
+          { x: b.x - (nx * wb) / 2, y: b.y - (ny * wb) / 2 },
+          { x: a.x - (nx * wa) / 2, y: a.y - (ny * wa) / 2 }
+        ];
+      }
+
+      function fillQuad(pts, fill, stroke, c) {
+        c = c || ctx;
+        c.beginPath();
+        c.moveTo(pts[0].x, pts[0].y);
+        for (var i = 1; i < pts.length; i++) {
+          c.lineTo(pts[i].x, pts[i].y);
         }
+        c.closePath();
+        c.fillStyle = fill;
+        c.fill();
+        if (stroke) {
+          c.lineWidth = 1;
+          c.strokeStyle = stroke;
+          c.stroke();
+        }
+      }
+
+      // P1: the harppi's pen -- a body in the drawing colour, a wooden cone, a coloured tip --
+      // with a dark cap at the back. `c`, `L`, `W` and `dir` default to the pointer pen's.
+      function drawPenAt(tip, color, c, L, W, dir) {
+        L = L || PEN_LENGTH_PX;
+        W = W || PEN_WIDTH_PX;
+        var coneStart = along(tip, 0.22, L, dir);
+        var bodyEnd = along(tip, 0.9, L, dir);
+        fillQuad(quad(coneStart, bodyEnd, W, W, dir), color, OUTLINE, c);
+        fillQuad(quad(bodyEnd, along(tip, 1, L, dir), W, W, dir), "rgba(24, 24, 28, 0.95)", OUTLINE, c);
+        fillQuad(quad(tip, coneStart, 0, W, dir), "rgba(230, 210, 170, 0.95)", OUTLINE, c);
+        fillQuad(quad(tip, along(tip, 0.09, L, dir), 0, W * 0.4, dir), color, null, c);
+      }
+
+      // P2: a rubber block, pink at the working end, in a blue sleeve.
+      function drawEraserAt(end, c, L, W, dir) {
+        L = L || ERASER_LENGTH_PX;
+        W = W || ERASER_WIDTH_PX;
+        var sleeve = along(end, 0.38, L, dir);
+        fillQuad(quad(end, sleeve, W, W, dir), "rgba(240, 160, 170, 0.97)", OUTLINE, c);
+        fillQuad(quad(sleeve, along(end, 1, L, dir), W, W, dir), "rgba(45, 95, 170, 0.97)", OUTLINE, c);
+      }
+
+      // T15: an open hand (the pan tool's picture), `size` px tall, centred on (cx, cy).
+      function drawHandAt(c, cx, cy, size) {
+        var u = size / 10;
+        var fill = "rgba(235, 205, 165, 0.97)";
+        function part(x, y, w, h, r, angle) {
+          c.save();
+          c.translate(cx + x * u, cy + y * u);
+          c.rotate(angle || 0);
+          c.beginPath();
+          c.roundRect(-w * u / 2, -h * u / 2, w * u, h * u, r * u);
+          c.fillStyle = fill;
+          c.fill();
+          c.lineWidth = 1;
+          c.strokeStyle = OUTLINE;
+          c.stroke();
+          c.restore();
+        }
+        part(-2.4, -2.2, 1.5, 4.6, 0.75);
+        part(-0.8, -2.9, 1.5, 5.2, 0.75);
+        part(0.8, -2.7, 1.5, 4.9, 0.75);
+        part(2.3, -1.9, 1.4, 4.0, 0.7);
+        part(-3.6, 1.2, 1.5, 3.8, 0.75, -0.7);
+        part(0, 2.0, 6.2, 5.2, 1.6);
+      }
+
+      // E5: the dashed circle the eraser clears.
+      function drawEraserOutline(p, scale) {
         var radius = screenLineWidth(scale, state.eraserWidthPx, MIN_SCREEN_WIDTH_PX) / 2;
         ctx.save();
-        ctx.globalCompositeOperation = "source-over";
         ctx.setLineDash(ERASER_OUTLINE_DASH_PX);
         ctx.lineWidth = ERASER_OUTLINE_LINE_PX;
         ctx.strokeStyle = "#000";
@@ -753,19 +855,63 @@
         ctx.restore();
       }
 
-      function onHoverMove(e) {
+      // What the pointer shows now: "hand" (T16), "pen", "eraser" or null (P4 over a tool, off the
+      // chart). A stroke in progress keeps its tool shown even over a tool.
+      function pointerTool() {
+        var p = state.hoverPoint;
+        if (!state.enabled || !p || !isFiniteNumber(p.x) || !isFiniteNumber(p.y)) {
+          return null;
+        }
+        // T16 (user, 2026-12-09: "in hand mode, draw hand at cursor when on map"): over tools
+        // too, since in hand mode a press there grabs the tool.
         if (state.mode === "hand") {
-          onHoverLeave();
+          return "hand";
+        }
+        if ((state.externalStroke && state.activeStroke) || (state.hoverOverTool && !state.activeStroke)) {
+          return null;
+        }
+        var mode = effectiveMode();
+        return mode === ERASER ? "eraser" : isAllowedColor(mode) ? "pen" : null;
+      }
+
+      function drawPointerTool(scale) {
+        var which = pointerTool();
+        viewerElement.style.cursor = which ? "none" : "";
+        if (!which) {
           return;
         }
+        var p = state.hoverPoint;
+        ctx.save();
+        ctx.globalCompositeOperation = "source-over";
+        if (which === "hand") {
+          drawHandAt(ctx, p.x, p.y, HAND_POINTER_PX);
+        } else if (which === "eraser") {
+          drawEraserOutline(p, scale);
+          drawEraserAt(p);
+        } else {
+          drawPenAt(p, state.mode);
+        }
+        ctx.restore();
+      }
+
+      var HAND_POINTER_PX = 14; // T16: the hand pointer's height on screen (user: "50% smaller" than 28)
+
+      function onHoverMove(e) {
         if (typeof e.shiftKey === "boolean") {
           setShiftHeld(e.shiftKey); // catches a Shift pressed while the page had no focus
         }
         var rect = viewerElement.getBoundingClientRect();
         state.hoverPoint = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-        if (effectiveMode() === ERASER) {
-          redraw();
+        state.hoverOverTool = false;
+        if (typeof options.pressWouldGrab === "function" && viewer.viewport) {
+          var img = viewer.viewport.viewerElementToImageCoordinates(
+            new OpenSeadragon.Point(state.hoverPoint.x, state.hoverPoint.y)
+          );
+          if (isFiniteNumber(img.x) && isFiniteNumber(img.y)) {
+            state.hoverOverTool = options.pressWouldGrab({ x: img.x, y: img.y }, state.shiftHeld);
+          }
         }
+        redraw();
       }
 
       function onHoverLeave() {
@@ -782,6 +928,7 @@
         // returns before the "open" event -- see onTierOpened): nothing to draw this frame. A
         // later update-viewport/animation/resize call catches it up.
         if (!state.enabled || !viewer.viewport) {
+          viewerElement.style.cursor = ""; // tool cursor P3: no pen or eraser off the 32m tier
           return;
         }
         ctx.save();
@@ -823,18 +970,78 @@
           ctx.drawImage(layerCanvas, 0, 0);
           ctx.restore();
         });
-        drawEraserOutline(scale);
+        drawPointerTool(scale);
         ctx.restore();
       }
 
+      // T13: the toolbox pens, lying flat, tip to the left, at their container's width.
+      var PEN_PICK_HEIGHT_PX = 20;
+      var PEN_PICK_WIDTH_PX = 12;
+      function drawPenPickers() {
+        if (!penContainer) {
+          return;
+        }
+        Array.prototype.forEach.call(penContainer.children, function (pen) {
+          var w = pen.clientWidth;
+          if (!(w > 0)) {
+            return;
+          }
+          var dpr = window.devicePixelRatio || 1;
+          var h = PEN_PICK_HEIGHT_PX;
+          pen.style.height = h + "px";
+          pen.width = Math.max(1, Math.round(w * dpr));
+          pen.height = Math.max(1, Math.round(h * dpr));
+          var c = pen.getContext("2d");
+          c.setTransform(dpr, 0, 0, dpr, 0, 0);
+          c.clearRect(0, 0, w, h);
+          var pad = 3;
+          drawPenAt({ x: pad, y: h / 2 }, pen.dataset.color, c, w - 2 * pad, PEN_PICK_WIDTH_PX, { x: 1, y: 0 });
+        });
+        // T15: the Hand and Eraser pictures, side by side.
+        if (modeContainer) {
+          Array.prototype.forEach.call(modeContainer.children, function (pick) {
+            var w = pick.clientWidth;
+            if (!(w > 0) || pick.tagName !== "CANVAS") {
+              return;
+            }
+            var dpr = window.devicePixelRatio || 1;
+            var h = MODE_PICK_HEIGHT_PX;
+            pick.style.height = h + "px";
+            pick.width = Math.max(1, Math.round(w * dpr));
+            pick.height = Math.max(1, Math.round(h * dpr));
+            var c = pick.getContext("2d");
+            c.setTransform(dpr, 0, 0, dpr, 0, 0);
+            c.clearRect(0, 0, w, h);
+            if (pick.dataset.tool === "hand") {
+              drawHandAt(c, w / 2, h / 2, h - 6);
+            } else {
+              var len = Math.min(w - 12, 3 * (h - 6));
+              drawEraserAt({ x: (w - len) / 2, y: h / 2 }, c, len, h * 0.5, { x: 1, y: 0 });
+            }
+          });
+        }
+      }
+      var MODE_PICK_HEIGHT_PX = 34;
+
       function setButtonStates() {
-        Array.prototype.forEach.call(toolbarContainer.children, function (btn) {
+        if (penContainer) {
+          Array.prototype.forEach.call(penContainer.children, function (pen) {
+            pen.classList.toggle("active", pen.dataset.color === effectiveMode());
+            pen.classList.toggle("disabled", !state.enabled);
+          });
+        }
+        var buttons = Array.prototype.slice.call(toolbarContainer.children);
+        if (modeContainer) {
+          buttons = buttons.concat(Array.prototype.slice.call(modeContainer.children));
+        }
+        buttons.forEach(function (btn) {
           var isActive =
             (btn.dataset.color && btn.dataset.color === effectiveMode()) ||
             (btn.dataset.tool === "hand" && state.mode === "hand") ||
             (btn.dataset.tool === ERASER && effectiveMode() === ERASER);
           btn.classList.toggle("active", Boolean(isActive));
           btn.disabled = !state.enabled;
+          btn.classList.toggle("disabled", !state.enabled); // T15 pictures
         });
         toolbarContainer.classList.toggle("disabled", !state.enabled);
       }
@@ -1068,7 +1275,28 @@
 
       function buildToolbar() {
         toolbarContainer.innerHTML = "";
+        // T13 (user, 2026-12-09: "above ruler, 3 pens for the 3 colors. Remove the buttons."):
+        // with a `penContainer`, each colour is a pen picture there (pressed to select it);
+        // without one, the earlier swatch buttons in the toolbar.
+        if (penContainer) {
+          penContainer.innerHTML = "";
+          ALLOWED_COLORS.forEach(function (color) {
+            var pen = document.createElement("canvas");
+            pen.className = "pen-pick";
+            pen.dataset.color = color;
+            pen.title = color + " pen";
+            pen.addEventListener("click", function () {
+              if (state.enabled) {
+                setMode(color);
+              }
+            });
+            penContainer.appendChild(pen);
+          });
+        }
         ALLOWED_COLORS.forEach(function (color) {
+          if (penContainer) {
+            return;
+          }
           var btn = document.createElement("button");
           btn.type = "button";
           btn.className = "draw-swatch draw-swatch-" + color;
@@ -1082,39 +1310,44 @@
           toolbarContainer.appendChild(btn);
         });
 
-        var handBtn = document.createElement("button");
-        handBtn.type = "button";
-        handBtn.className = "draw-tool-btn";
+        // T15 (user, 2026-12-09: "replace hand and eraser buttons with images, as with the other
+        // tools"): with a `modeContainer`, Hand and Eraser are pictures (canvas.mode-pick) there.
+        var handBtn = document.createElement(modeContainer ? "canvas" : "button");
+        if (!modeContainer) {
+          handBtn.type = "button";
+        }
+        handBtn.className = modeContainer ? "mode-pick" : "draw-tool-btn";
         handBtn.dataset.tool = "hand";
-        handBtn.textContent = "Hand";
+        if (!modeContainer) {
+          handBtn.textContent = "Hand";
+        }
         handBtn.title = "Pan (leave draw mode)";
         handBtn.addEventListener("click", function () {
           if (state.enabled) {
             setMode("hand");
           }
         });
-        toolbarContainer.appendChild(handBtn);
+        (modeContainer || toolbarContainer).appendChild(handBtn); // T14
 
-        var eraserBtn = document.createElement("button");
-        eraserBtn.type = "button";
-        eraserBtn.className = "draw-tool-btn";
+        var eraserBtn = document.createElement(modeContainer ? "canvas" : "button");
+        if (!modeContainer) {
+          eraserBtn.type = "button";
+        }
+        eraserBtn.className = modeContainer ? "mode-pick" : "draw-tool-btn";
         eraserBtn.dataset.tool = ERASER;
-        eraserBtn.textContent = "Eraser";
+        if (!modeContainer) {
+          eraserBtn.textContent = "Eraser";
+        }
         eraserBtn.title = "Rub out lines on the active layer";
         eraserBtn.addEventListener("click", function () {
           if (state.enabled) {
             setMode(ERASER);
           }
         });
-        toolbarContainer.appendChild(eraserBtn);
+        (modeContainer || toolbarContainer).appendChild(eraserBtn); // T14
 
-        var undoBtn = document.createElement("button");
-        undoBtn.type = "button";
-        undoBtn.className = "draw-tool-btn";
-        undoBtn.textContent = "Undo";
-        undoBtn.title = "Undo last stroke";
-        undoBtn.addEventListener("click", undoLastStroke);
-        toolbarContainer.appendChild(undoBtn);
+        // T17 (user, 2026-12-09: "remove undo button, nothing replaces it"): Ctrl/Cmd+Z still
+        // undoes the last stroke.
 
         var clearBtn = document.createElement("button");
         clearBtn.type = "button";
@@ -1160,6 +1393,9 @@
       return {
         // U33: apply a parsed tools-config.json object (its optional `keys`). An invalid `keys`
         // keeps the defaults, with the reason in the console.
+        // T13: redraw the toolbox pens at their current width (the page calls this when the
+        // toolbox is laid out).
+        drawPenPickers: drawPenPickers,
         setConfig: function (config) {
           var result = colorKeysFromConfig(config);
           if (result.error) {
@@ -1168,7 +1404,7 @@
           colorKeyMap = result.map;
           var eraser = eraserWidthFromConfig(config); // E4
           if (eraser.error) {
-            console.warn("tools-config.json: " + eraser.error + "; using the built-in 1 km eraser");
+            console.warn("tools-config.json: " + eraser.error + "; using the built-in 5 km eraser");
           }
           state.eraserWidthPx = eraser.widthPx;
         },
@@ -1234,6 +1470,7 @@
             return null;
           }
           state.activeStroke = beginStroke(state.store, state.mode, point);
+          state.externalStroke = Boolean(state.activeStroke);
           redraw();
           return state.activeStroke;
         },
@@ -1251,6 +1488,7 @@
           return appended;
         },
         endExternalStroke: function () {
+          state.externalStroke = false;
           if (state.activeStroke) {
             state.activeStroke = null;
             saveStrokes();
