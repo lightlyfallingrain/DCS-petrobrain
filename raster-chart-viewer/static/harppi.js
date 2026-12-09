@@ -1075,8 +1075,10 @@
           // marker arm's own angle, by construction, points at the tick matching its reading --
           // see quadrantTickList's own comment), drawn as a real compass (H17) with the reading
           // index on the pen arm (H18); no handle circles (H19).
-          draw: function (ctx, project) {
-            var scale = screenPxPerChartPx();
+          // `scaleOverride` (screen px per chart px) is for the toolbox picture (T8), drawn at
+          // its own size rather than the map's zoom.
+          draw: function (ctx, project, scaleOverride) {
+            var scale = scaleOverride || screenPxPerChartPx();
             if (!isFiniteNumber(scale) || scale <= 0) {
               return;
             }
@@ -1225,6 +1227,52 @@
       var DEFAULT_ARM_LENGTH_PX_FALLBACK =
         (core.armLengthKmFromMaxSpread(DEFAULT_HARPPI_SPEC.maxSpreadKm) || 1) * CHART_PX_PER_KM;
 
+
+      // T8 (user, 2026-12-09: "At bottom of tool box, put image of rose and above it harppi. Fit
+      // to tool box width with same margin as buttons have."): draws this tool into `canvas` at
+      // the canvas's CSS width, with the tool's own draw code, and sets the canvas height to fit.
+      function sizePreview(canvas, widthPx, heightPx) {
+        var dpr = window.devicePixelRatio || 1;
+        canvas.style.height = heightPx + "px";
+        canvas.width = Math.max(1, Math.round(widthPx * dpr));
+        canvas.height = Math.max(1, Math.round(heightPx * dpr));
+        var c = canvas.getContext("2d");
+        c.setTransform(dpr, 0, 0, dpr, 0, 0);
+        c.clearRect(0, 0, widthPx, heightPx);
+        return c;
+      }
+
+      // Fully open (the configured maximum spread), standing upright: needle and pen at the
+      // bottom, hinge and grip above -- wider than tall, so it takes less of the box.
+      function drawPreview(canvas) {
+        var w = canvas && canvas.clientWidth;
+        if (!(w > 0)) {
+          return;
+        }
+        var spreadPx = spec.maxSpreadKm * CHART_PX_PER_KM;
+        var armPx = currentArmLengthPx();
+        var parts = core.harppiParts({ x: 0, y: 0 }, 0, spreadPx, armPx);
+        if (!parts) {
+          return;
+        }
+        var pts = [parts.needle, parts.marker, parts.hinge, parts.gripEnd];
+        var pad = parts.widthPx * 1.2;
+        var minX = Math.min.apply(null, pts.map(function (p) { return p.x; })) - pad;
+        var maxX = Math.max.apply(null, pts.map(function (p) { return p.x; })) + pad;
+        var minY = Math.min.apply(null, pts.map(function (p) { return p.y; })) - pad;
+        var maxY = Math.max.apply(null, pts.map(function (p) { return p.y; })) + pad;
+        var scale = w / (maxX - minX);
+        var h = (maxY - minY) * scale;
+        if (!isFiniteNumber(scale) || !isFiniteNumber(h) || h <= 0) {
+          return;
+        }
+        var inst = factory({ center: { x: 0, y: 0 }, angleDeg: 0, lengthPx: spreadPx });
+        var c = sizePreview(canvas, w, h);
+        inst.draw(c, function (p) {
+          return { x: (p.x - minX) * scale, y: (p.y - minY) * scale };
+        }, scale);
+      }
+
       var harppiButton = document.createElement("button");
       harppiButton.type = "button";
       harppiButton.className = "draw-tool-btn";
@@ -1253,6 +1301,7 @@
           spec = result.spec;
           manager.redraw();
         },
+        drawPreview: drawPreview,
         // Call on every terrain/tier open (U1), the same convention every RC-3 module uses.
         onTierOpened: function (terrainKey, tier) {
           enabled = tier === "32m";

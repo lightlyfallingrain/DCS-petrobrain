@@ -1178,3 +1178,8 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
   save). A capture-phase click listener on the button swallows the click that would otherwise
   add a second instance. Checked in headless Chrome with the real ruler: spawn + drag lands at
   the release point, a press + release in the box leaves nothing, a later real click still adds.
+- **T8**: `harppi.js` / `rose.js` controllers gain `drawPreview(canvas)`, drawing a non-managed
+  instance with the instance's own `draw` at a fitted scale (`draw` takes an optional
+  `scaleOverride`); two canvases at the bottom of `#toolbox`; `toolbox.js` calls `onLayout` when
+  the box width changes; the page also redraws them on config load and pen change. Headless
+  screenshots at 1200x700 and 1600x1000.

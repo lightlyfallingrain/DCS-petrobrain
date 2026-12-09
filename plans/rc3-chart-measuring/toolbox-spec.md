@@ -64,3 +64,14 @@ built yet; this stage is the box.
   and moves with it** while the button is held. Released inside the toolbox it is put away (T5);
   elsewhere it stays where it was dropped. The old click-to-add at the view centre is replaced
   for the mouse (a keyboard Enter on the button still adds one at the view centre).
+
+## Pictures of the tools — user, 2026-12-09
+
+> *"At bottom of tool box, put image of rose and above it harppi. Fit to tool box width with same
+> margin as buttons have."*
+
+- **T8 — The harppi and, below it, the rose are drawn at the bottom of the box**, each the
+  buttons' width, with the tools' own drawing code (the harppi fully open and upright, its pen in
+  the selected colour). Redrawn when the box is resized, the config loads, or the pen colour
+  changes. The box scrolls (thin scrollbar) when everything does not fit -- at a 700 px tall
+  window the rose is below the fold. Pictures only so far: they do nothing when pressed.

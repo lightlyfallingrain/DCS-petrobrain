@@ -231,8 +231,10 @@
           shiftDrag: function (state, point) {
             return shiftRotate(state, point);
           },
-          draw: function (ctx, project) {
-            var scale = screenPxPerChartPx();
+          // `scaleOverride` (screen px per chart px) is for the toolbox picture (T8), drawn at
+          // its own size rather than the map's zoom.
+          draw: function (ctx, project, scaleOverride) {
+            var scale = scaleOverride || screenPxPerChartPx();
             if (!isFiniteNumber(scale) || scale <= 0) {
               return;
             }
@@ -316,6 +318,35 @@
         return tool;
       }
 
+
+      // T8 (user, 2026-12-09: "At bottom of tool box, put image of rose and above it harppi. Fit
+      // to tool box width with same margin as buttons have."): draws this tool into `canvas` at
+      // the canvas's CSS width, with the tool's own draw code, and sets the canvas height to fit.
+      function sizePreview(canvas, widthPx, heightPx) {
+        var dpr = window.devicePixelRatio || 1;
+        canvas.style.height = heightPx + "px";
+        canvas.width = Math.max(1, Math.round(widthPx * dpr));
+        canvas.height = Math.max(1, Math.round(heightPx * dpr));
+        var c = canvas.getContext("2d");
+        c.setTransform(dpr, 0, 0, dpr, 0, 0);
+        c.clearRect(0, 0, widthPx, heightPx);
+        return c;
+      }
+
+      function drawPreview(canvas) {
+        var w = canvas && canvas.clientWidth;
+        if (!(w > 0)) {
+          return;
+        }
+        var R = spec.radiusKm * CHART_PX_PER_KM;
+        var inst = factory({ center: { x: 0, y: 0 }, angleDeg: 0, lengthPx: R });
+        var scale = (w - 4) / (2 * R); // 2 px for the rim's line on each side
+        var c = sizePreview(canvas, w, w);
+        inst.draw(c, function (p) {
+          return { x: w / 2 + p.x * scale, y: w / 2 + p.y * scale };
+        }, scale);
+      }
+
       var roseButton = document.createElement("button");
       roseButton.type = "button";
       roseButton.className = "draw-tool-btn";
@@ -342,6 +373,7 @@
           spec = result.spec;
           manager.redraw();
         },
+        drawPreview: drawPreview,
         onTierOpened: function (terrainKey, tier) {
           enabled = tier === "32m";
           roseButton.disabled = !enabled;

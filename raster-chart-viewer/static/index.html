@@ -98,11 +98,16 @@
     gap: 10px;
     padding: 10px 8px;
     overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #4e2f17 transparent;
   }
   #toolbox .draw-toolbar { flex-wrap: wrap; }
   #toolbox #layers-toolbar, #toolbox #layer-rows { flex-direction: column; align-items: stretch; }
   #toolbox .draw-toolbar button, #toolbox .layer-row { cursor: pointer; }
   #toolbox .draw-tool-btn { width: 100%; }
+  /* T8: pictures of the harppi and the rose at the bottom of the box, the buttons' width. */
+  #toolbox .tool-preview { display: block; width: 100%; flex: none; }
+  #harppi-preview { margin-top: auto; }
   #toolbox > button {
     font-size: 14px;
     padding: 4px 10px;
@@ -165,6 +170,8 @@
   <div id="harppi-toolbar" class="draw-toolbar"></div>
   <div id="rose-toolbar" class="draw-toolbar"></div>
   <button id="clear-tools-btn" type="button" class="draw-tool-btn" title="Remove every tool instance">Clear tools</button>
+  <canvas id="harppi-preview" class="tool-preview"></canvas>
+  <canvas id="rose-preview" class="tool-preview"></canvas>
 </div>
 
 <script src="openseadragon/openseadragon.min.js"></script>
@@ -258,9 +265,11 @@ drawingController = PetrobrainDrawing.createController({
   findNearestSnapEdge: chartTools.findNearestSnapEdge,
   // Tool cursor P4: no pen or eraser at the pointer where a press would grab a tool.
   pressWouldGrab: chartTools.pressWouldGrab,
-  // Harppi H22: the pen shows the selected colour, so repaint the tools when it changes.
+  // Harppi H22: the pen shows the selected colour, so repaint the tools when it changes; the
+  // toolbox's harppi picture too (T8).
   onModeChange: function () {
     chartTools.redraw();
+    drawToolPreviews();
   }
 });
 
@@ -310,9 +319,19 @@ var roseController = PetrobrainRose.createController({
 });
 
 // RC-3: the toolbox (toolbox-spec.md T1-T3) -- the box only so far, floating over the chart.
+// T8: the harppi and rose pictures at the bottom of the box, redrawn whenever the box is laid
+// out, the config is loaded, or the pen colour changes.
+function drawToolPreviews() {
+  if (typeof harppiController === "undefined" || typeof roseController === "undefined") {
+    return; // not built yet (a mode change during start-up)
+  }
+  harppiController.drawPreview(document.getElementById("harppi-preview"));
+  roseController.drawPreview(document.getElementById("rose-preview"));
+}
 PetrobrainToolbox.createToolbox({
   element: document.getElementById("toolbox"),
-  areaElement: document.getElementById("chart-area")
+  areaElement: document.getElementById("chart-area"),
+  onLayout: drawToolPreviews
 });
 
 // RC-3 (U27/H8): the tools are configured by static/tools-config.json, which the user edits; the
@@ -333,6 +352,7 @@ fetch("tools-config.json", { cache: "no-store" })
     rulerController.setConfig(config);
     harppiController.setConfig(config);
     roseController.setConfig(config);
+    drawToolPreviews();
     drawingController.setConfig(config); // U33: pen colour keys
   })
   .catch(function (err) {

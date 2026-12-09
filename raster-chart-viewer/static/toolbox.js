@@ -91,7 +91,12 @@
         box.style.height = size.height + "px";
         box.style.left = rect.left + pos.left + "px";
         box.style.top = rect.top + pos.top + "px";
+        if (typeof options.onLayout === "function" && size.width !== lastWidth) {
+          lastWidth = size.width;
+          options.onLayout();
+        }
       }
+      var lastWidth = null;
 
       box.addEventListener("pointerdown", function (e) {
         if (e.pointerType === "mouse" && e.button !== 0) {
