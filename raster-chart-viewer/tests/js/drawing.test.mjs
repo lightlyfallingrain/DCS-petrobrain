@@ -609,3 +609,13 @@ test("the shipped tools-config.json's layers section is valid (L9)", async () =>
   const config = parseCommentedJson(fs.readFileSync(new URL("../../static/tools-config.json", import.meta.url), "utf8"));
   assert.deepEqual(Drawing.rollSecondsFromConfig(config), { seconds: 1.2, error: null });
 });
+
+test("filmOpacityFromConfig: default 0.06, 0 allowed, bad values fall back (L10)", () => {
+  assert.deepEqual(Drawing.filmOpacityFromConfig({}), { opacity: 0.06, error: null });
+  assert.deepEqual(Drawing.filmOpacityFromConfig({ layers: { film_opacity: 0 } }), { opacity: 0, error: null });
+  for (const film_opacity of [-0.1, 0.9, "0.1", NaN]) {
+    const r = Drawing.filmOpacityFromConfig({ layers: { film_opacity } });
+    assert.equal(r.opacity, 0.06);
+    assert.ok(r.error);
+  }
+});

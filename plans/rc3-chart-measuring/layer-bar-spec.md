@@ -76,3 +76,12 @@ Lightweight map-tool workflow (user, 2026-12-09). DCS World video game add-on.
   continues from where the film is. The map keeps panning and zooming during a roll.
 
 - **L9 follow-up** (user, 2026-12-09: *"roll time: 1.2 s"*): default roll 1.2 s.
+
+## The film stays faintly visible — user, 2026-12-10
+
+> On *"If you want the sheet to stay faintly visible while the layer is on, that's a small
+> addition."*: *"do this"*
+
+- **L10 — Every layer that is on lays a faint pale-blue film tint over the whole map, under its
+  lines**; while rolling, only the rolled-out part. Tints add up, so more layers on gives a
+  slightly paler map. `layers.film_opacity` (default 0.06, 0-0.5, 0 = none).

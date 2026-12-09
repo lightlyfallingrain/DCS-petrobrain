@@ -93,6 +93,23 @@
     return { seconds: s, error: null };
   }
 
+  // L10 (user, 2026-12-09, on "If you want the sheet to stay faintly visible while the layer is
+  // on, that's a small addition": "do this"): each layer that is on lays a faint film tint over
+  // the map, under its lines. `layers.film_opacity` in tools-config.json; 0 = no tint.
+  var DEFAULT_FILM_OPACITY = 0.06;
+  var FILM_OPACITY_MAX = 0.5;
+  function filmOpacityFromConfig(config) {
+    var l = config && typeof config === "object" ? config.layers : undefined;
+    if (l === undefined || l === null || typeof l !== "object" || Array.isArray(l) || l.film_opacity === undefined) {
+      return { opacity: DEFAULT_FILM_OPACITY, error: null }; // a bad `layers` is reported by rollSecondsFromConfig
+    }
+    var o = l.film_opacity;
+    if (!isFiniteNumber(o) || o < 0 || o > FILM_OPACITY_MAX) {
+      return { opacity: DEFAULT_FILM_OPACITY, error: "layers.film_opacity must be a number from 0 to " + FILM_OPACITY_MAX };
+    }
+    return { opacity: o, error: null };
+  }
+
   // L9: how far across the map (0..1, from the left) a layer's film covers, `t` seconds into a
   // roll of `seconds`, rolling "on" (left to right) or "off" (back to the left). Eased in and
   // out. A finished (or zero-length) roll gives 1 for on and 0 for off.
@@ -602,6 +619,8 @@
     DEFAULT_ROLL_SECONDS: DEFAULT_ROLL_SECONDS,
     rollSecondsFromConfig: rollSecondsFromConfig,
     rollCoverage: rollCoverage,
+    DEFAULT_FILM_OPACITY: DEFAULT_FILM_OPACITY,
+    filmOpacityFromConfig: filmOpacityFromConfig,
     DEFAULT_COLOR_KEYS: DEFAULT_COLOR_KEYS,
     colorKeysFromConfig: colorKeysFromConfig,
     MARKER_WIDTH_CHART_PX: MARKER_WIDTH_CHART_PX,
@@ -670,6 +689,7 @@
       var rolls = {};
       var rollSeconds = DEFAULT_ROLL_SECONDS;
       var rollFrame = null;
+      var filmOpacity = DEFAULT_FILM_OPACITY; // L10
       var ROLL_BAND_PX = 16; // the rolled tube's width on screen
       var ROLL_TINT_PX = 90; // the faint film tint trailing the tube
 
@@ -1146,6 +1166,11 @@
             ctx.rect(0, 0, coverage * viewW, viewH);
             ctx.clip();
           }
+          if (filmOpacity > 0) {
+            // L10: the film itself, under the layer's lines (clipped to the roll, if rolling).
+            ctx.fillStyle = "rgba(200, 225, 255, " + filmOpacity + ")";
+            ctx.fillRect(0, 0, viewW, viewH);
+          }
           drawLayer(layer);
           if (coverage !== null) {
             ctx.restore();
@@ -1614,6 +1639,12 @@
             console.warn("tools-config.json: " + roll.error + "; using " + DEFAULT_ROLL_SECONDS + " s");
           }
           rollSeconds = roll.seconds;
+          var film = filmOpacityFromConfig(config); // L10
+          if (film.error) {
+            console.warn("tools-config.json: " + film.error + "; using " + DEFAULT_FILM_OPACITY);
+          }
+          filmOpacity = film.opacity;
+          redraw();
         },
         // Call on every terrain/tier open (U1): switches the sessionStorage bucket when the
         // terrain changed, and enables/disables the whole tool group depending on whether `tier`

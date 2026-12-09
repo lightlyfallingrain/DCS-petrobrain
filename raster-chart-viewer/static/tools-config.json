@@ -47,6 +47,9 @@
     film, from the left edge.
     roll_seconds    number   How long a roll takes. Optional, default 1.2. From 0 to 3;
                              0 = no animation.
+    film_opacity    number   How strongly each layer that is on tints the map, like a sheet
+                             of film. Optional, default 0.06. From 0 to 0.5; 0 = no tint.
+                             Tints add up: more layers on, slightly paler map.
 
   ---------------------------------------------------------------------------------------------
   ERASER
@@ -117,7 +120,7 @@
   "keys": { "red": "1", "blue": "2", "black": "3", "eraser": "0" },
   "eraser": { "width_km": 5.12 },
   "toolbox": { "min_visible_fraction": 0.3 },
-  "layers": { "roll_seconds": 1.2 },
+  "layers": { "roll_seconds": 1.2, "film_opacity": 0.06 },
   "rulers": [
     {
       "name": "30 km",

@@ -1227,3 +1227,4 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
 - **L7**: `#add-layer-btn` moved before `#layer-rows`. HTML order only.
 - **L8**: `.layer-row.active` CSS: border instead of background. Headless screenshot checked.
 - **L9**: pure `rollSecondsFromConfig` and `rollCoverage` (+3 tests); the controller keeps `rolls` per layer (a deleted layer keeps rolling off from its own object), clips each rolling layer to its coverage in `redraw`, draws the tube/tint edges after the layers, and drives frames with requestAnimationFrame only while a roll runs. Headless mid-roll screenshot (clock frozen) checked.
+- **L10**: pure `filmOpacityFromConfig` (+1 test); `redraw` fills the (clipped) view with the film colour before each visible layer's lines; `setConfig` reads it and redraws. Headless screenshot checked.
