@@ -329,15 +329,53 @@
     return Math.sqrt(qx * qx + qy * qy);
   }
 
+  // H24: the scale band's extent, chart px, for a bow of `bowRadiusPx` with numbers
+  // `labelSizePx` tall: the band covers the major ticks inside the arc and the numbers outside
+  // it, and runs `padRad` past both ends of the scale. draw() paints this same band (scaled).
+  function bowBandExtent(bowRadiusPx, labelSizePx) {
+    if (!isFiniteNumber(bowRadiusPx) || bowRadiusPx <= 0 || !isFiniteNumber(labelSizePx) || labelSizePx < 0) {
+      return null;
+    }
+    return {
+      inner: Math.max(bowRadiusPx * (1 - MAJOR_TICK_LEN_BOW_FRACTION - 0.03), 0),
+      outer: bowRadiusPx + labelSizePx * 1.8,
+      padRad: Math.min(labelSizePx / bowRadiusPx, 0.3)
+    };
+  }
+
+  // H24: is `point` on the scale band of the harppi at center/angleDeg/armLengthPx? `bow`:
+  // {radiusPx, labelPx, maxSpreadPx}, chart px.
+  function onBowBand(point, hinge, angleDeg, armLengthPx, bow) {
+    if (!bow) {
+      return false;
+    }
+    var band = bowBandExtent(bow.radiusPx, bow.labelPx);
+    var halfMax = apexHalfAngleRad(bow.maxSpreadPx, armLengthPx);
+    var bisector = bisectorAngleRad(angleDeg);
+    if (!band || halfMax === null || bisector === null) {
+      return false;
+    }
+    var dx = point.x - hinge.x;
+    var dy = point.y - hinge.y;
+    var r = Math.sqrt(dx * dx + dy * dy);
+    if (r < band.inner || r > band.outer) {
+      return false;
+    }
+    var d = Math.atan2(dy, dx) - bisector;
+    d = Math.atan2(Math.sin(d), Math.cos(d)); // wrap to (-pi, pi]
+    return Math.abs(d) <= halfMax + band.padRad;
+  }
+
   // H20 hit test: which part of the harppi `point` is on, most specific first --
   //   the pen (body, clamp and tip)            -> {zone: "handle", part: "marker"}  (draws)
   //   the hinge block and grip                 -> {zone: "handle", part: "pivot"}   (swings)
+  //   the scale band (H24, when `bow` is given) -> {zone: "body", part: "band"}  (moves only)
   //   the needle arm, bar and point            -> {zone: "body"}  (moves; Shift: about the pen)
   //   the pen arm, hinge to pen                -> {zone: "handle", part: "penArm"} (swings;
   //                                                Shift: rotate-and-scale about the needle)
   // Each part is grabbable within half the arm width of its centre line. Returns null for no hit
   // or non-finite input.
-  function hitTestHarppiParts(point, center, angleDeg, spreadPx, armLengthPx) {
+  function hitTestHarppiParts(point, center, angleDeg, spreadPx, armLengthPx, bow) {
     if (!point || !isFiniteNumber(point.x) || !isFiniteNumber(point.y)) {
       return null;
     }
@@ -354,6 +392,9 @@
       distanceToSegment(point, parts.hinge, parts.hinge) <= parts.widthPx * 1.2
     ) {
       return { zone: "handle", part: "pivot" };
+    }
+    if (onBowBand(point, parts.hinge, angleDeg, armLengthPx, bow)) {
+      return { zone: "body", part: "band" };
     }
     if (distanceToSegment(point, parts.hinge, parts.needle) <= r) {
       return { zone: "body" };
@@ -721,6 +762,7 @@
     harppiParts: harppiParts,
     distanceToSegment: distanceToSegment,
     hitTestHarppiParts: hitTestHarppiParts,
+    bowBandExtent: bowBandExtent,
     rotateScaleAbout: rotateScaleAbout,
     armSpotLocal: armSpotLocal,
     armSpotOf: armSpotOf,
@@ -919,7 +961,11 @@
           // H20: the parts themselves are the grab targets (see hitTestHarppiParts).
           hitTest: function (point) {
             var spreadPx = core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm);
-            return core.hitTestHarppiParts(point, tool.center, tool.angleDeg, spreadPx, currentArmLengthPx());
+            return core.hitTestHarppiParts(point, tool.center, tool.angleDeg, spreadPx, currentArmLengthPx(), {
+              radiusPx: spec.bowRadiusKm * CHART_PX_PER_KM,
+              labelPx: spec.labelSizeKm * CHART_PX_PER_KM,
+              maxSpreadPx: spec.maxSpreadKm * CHART_PX_PER_KM
+            });
           },
           // H20 handle drags (the needle arm is the "body" zone: chart-tools.js moves it, and
           // calls shiftDragStart/shiftDrag below while Shift is held):
@@ -958,7 +1004,10 @@
           // H20: Shift + drag on the needle arm -- the pen point stays fixed, the grabbed spot
           // follows the pointer (rotate-and-scale about the pen point). chart-tools.js calls these
           // while Shift is held during a body drag, as for the ruler (U31).
-          shiftDragStart: function (point) {
+          shiftDragStart: function (point, zone) {
+            if (zone && zone.part === "band") {
+              return null; // H24: the scale band only moves the harppi, Shift or not
+            }
             var spreadPx = core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm);
             var marker = core.markerPoint(tool.center, tool.angleDeg, spreadPx);
             var spot = point ? core.armSpotOf("needle", point, tool.center, tool.angleDeg, spreadPx, currentArmLengthPx()) : null;
@@ -1049,14 +1098,15 @@
               var tickLenPx = Math.max(bowRadiusPx * TICK_LEN_BOW_FRACTION, 2);
               var majorTickLenPx = Math.max(bowRadiusPx * MAJOR_TICK_LEN_BOW_FRACTION, 4);
               var bandLabelPx = spec.labelSizeKm * CHART_PX_PER_KM * scale;
-              var bandHasLabels = bandLabelPx >= LABEL_MIN_SCREEN_PX;
 
               // H23 (user, 2026-12-09: "make the km arc have a background, like it's a metallic arc
               // with scale and number on it"): a brushed-metal band behind the arc, its ticks and
               // its numbers, a little longer than the scale at both ends.
-              var bandInner = Math.max(bowRadiusPx - majorTickLenPx - 3, 0);
-              var bandOuter = bowRadiusPx + (bandHasLabels ? bandLabelPx * 1.8 : 4);
-              var bandPadRad = Math.min((bandHasLabels ? bandLabelPx : 6) / Math.max(bowRadiusPx, 1), 0.3);
+              // Same extent the hit test grabs (bowBandExtent, H24), in screen px.
+              var band = core.bowBandExtent(bowRadiusPx, bandLabelPx) || { inner: bowRadiusPx, outer: bowRadiusPx + 4, padRad: 0 };
+              var bandInner = band.inner;
+              var bandOuter = band.outer;
+              var bandPadRad = band.padRad;
               var a0 = bisectorRad - apexHalfMaxRad - bandPadRad;
               var a1 = bisectorRad + apexHalfMaxRad + bandPadRad;
               ctx.beginPath();

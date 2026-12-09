@@ -218,3 +218,9 @@ documentation U29, Cmd-Z / Ctrl-Z undo U32). Touch gestures for H15/H16/U31 rema
   brushed-metal annular band (radial gradient) behind the arc, its ticks and numbers, sized to
   cover the major ticks inside and the numbers outside, slightly longer than the scale at both
   ends; drawn over the arms. Ticks halved: minor 1/12, major 1/6 of the bow radius.
+- **H24 — The scale band is grabbable and only moves the harppi** (user, 2026-12-09: *"make the
+  band grabbable. It just moves the tool around when dragging, nothing else"*). The band is a hit
+  zone (`{zone: "body", part: "band"}`), checked after the pen and the hinge/grip and before the
+  arms (it is drawn over them). It moves the harppi; Shift does nothing on it: chart-tools.js now
+  passes the pressed zone to `shiftDragStart(point, zone)`, the harppi refuses for the band, and a
+  refused Shift drag simply keeps moving. Hit test and drawing share `bowBandExtent`.

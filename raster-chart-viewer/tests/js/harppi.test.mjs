@@ -472,3 +472,35 @@ test("solveArmSpotDrag: an unreachable cursor stops the spread at a limit and st
   assert.equal(Harppi.solveArmSpotDrag(spot, true, { x: 0, y: 0 }, { x: 0, y: 0 }, armPx, 0.05 * K, 40 * K), null);
   assert.equal(Harppi.solveArmSpotDrag(spot, true, { x: 0, y: 0 }, { x: NaN, y: 0 }, armPx, 0.05 * K, 40 * K), null);
 });
+
+// -- H24: the scale band is grabbable and only moves the harppi ---------------------------------
+
+test("hitTestHarppiParts: the scale band answers as a move-only body part", () => {
+  const K = Harppi.CHART_PX_PER_KM;
+  const center = { x: 5000, y: 5000 };
+  const armPx = 25 * K;
+  const spreadPx = 20 * K;
+  const bow = { radiusPx: 8.75 * K, labelPx: 0.9 * K, maxSpreadPx: 40 * K };
+  const parts = Harppi.harppiParts(center, 0, spreadPx, armPx);
+  const bis = Harppi.bisectorAngleRad(0);
+  const onBand = (r, dRad) => ({ x: parts.hinge.x + r * Math.cos(bis + dRad), y: parts.hinge.y + r * Math.sin(bis + dRad) });
+  const hit = (p) => Harppi.hitTestHarppiParts(p, center, 0, spreadPx, armPx, bow);
+  // On the arc, between the arms (no arm there): the band.
+  assert.deepEqual(hit(onBand(bow.radiusPx, 0)), { zone: "body", part: "band" });
+  // Over an arm, the band (drawn on top) wins.
+  const halfMax = Harppi.apexHalfAngleRad(spreadPx, armPx);
+  assert.deepEqual(hit(onBand(bow.radiusPx, halfMax)), { zone: "body", part: "band" });
+  // Just outside the band radially, still on the pen arm line: not the band.
+  const ext = Harppi.bowBandExtent(bow.radiusPx, bow.labelPx);
+  assert.notDeepEqual(hit(onBand(ext.outer + 5, halfMax)), { zone: "body", part: "band" });
+  // Without bow info the band is not hit-tested (earlier callers).
+  assert.equal(Harppi.hitTestHarppiParts(onBand(bow.radiusPx, 0), center, 0, spreadPx, armPx), null);
+});
+
+test("bowBandExtent covers the major ticks inside and the numbers outside; null for bad input", () => {
+  const e = Harppi.bowBandExtent(100, 10);
+  assert.ok(e.inner < 100 - 100 / 6 && e.inner > 0);
+  assert.equal(e.outer, 118);
+  assert.equal(Harppi.bowBandExtent(0, 10), null);
+  assert.equal(Harppi.bowBandExtent(100, NaN), null);
+});

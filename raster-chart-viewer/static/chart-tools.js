@@ -499,6 +499,7 @@
             tool: tool,
             mode: "move",
             pointerId: e.pointerId,
+            zone: hit.zone, // which body part was pressed (harppi H24: the band never Shift-drags)
             grabOffset: { dx: tool.center.x - chartPoint.x, dy: tool.center.y - chartPoint.y }
           };
         } else {
@@ -522,16 +523,23 @@
           return;
         }
         // Ruler U31: a body drag with Shift held rotates instead of moving, for a kind that
-        // defines `shiftDragStart(point)` (returns its own rotation state, or null) and
+        // defines `shiftDragStart(point, zone)` (returns its own rotation state, or null) and
         // `shiftDrag(state, point)` (returns `{center, angleDeg}`, optionally `lengthPx`, or null). Shift is read on every
         // move, so it can be pressed or released mid-drag; leaving rotation re-grabs the tool
         // where it now is, so the move resumes without a jump.
+        // `shiftDragStart(point, zone)` may refuse (null) -- harppi H24: its scale band only ever
+        // moves -- and the drag then simply keeps moving until Shift is released.
         var canShiftDrag = typeof g.tool.shiftDragStart === "function" && typeof g.tool.shiftDrag === "function";
-        if (g.mode === "move" && e.shiftKey && canShiftDrag) {
-          if (!g.shiftState) {
-            g.shiftState = g.tool.shiftDragStart(chartPoint);
-          }
-          var turned = g.shiftState ? g.tool.shiftDrag(g.shiftState, chartPoint) : null;
+        var wantShift = g.mode === "move" && e.shiftKey && canShiftDrag && g.shiftState !== false;
+        if (wantShift && !g.shiftState) {
+          g.shiftState = g.tool.shiftDragStart(chartPoint, g.zone) || false;
+          wantShift = g.shiftState !== false;
+        }
+        if (g.mode === "move" && !e.shiftKey && g.shiftState === false) {
+          g.shiftState = null; // refused for that Shift press only
+        }
+        if (wantShift) {
+          var turned = g.tool.shiftDrag(g.shiftState, chartPoint);
           if (turned) {
             g.tool.center = turned.center;
             g.tool.angleDeg = turned.angleDeg;
@@ -684,7 +692,7 @@
         // unchanged -- or null for a degenerate drag, see ruler.js/harppi.js), optionally
         // `handleDragStart(zone, mods, point)`/`handleDragEnd(zone)` (fired once each as a "handle"
         // gesture starts/ends, for a side effect the manager has no reason to know about --
-        // harppi.js's own marker-end stroke), optionally `shiftDragStart(point)`/
+        // harppi.js's own marker-end stroke), optionally `shiftDragStart(point, zone)`/
         // `shiftDrag(state, point)` (a body drag with Shift held, ruler U31 / harppi H16: see
         // onPointerMoveCapture), and `draw(ctx, project)` (`project(chartPoint)` -> screen
         // `{x, y}`; paints the instance onto the shared canvas, already scaled/cleared by the
