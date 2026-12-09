@@ -106,6 +106,12 @@ clamping, persistence, the "one of each" rule — is re-derived below.
   the Undo button: removes the active layer's last stroke. Ignored while a stroke is being drawn
   and while typing in a text field. Tool moves are not undoable (the Undo button never covered
   them).
+- **U33 — Pen colour keys, in the config file** (user, 2026-12-09: *"keypress: '1' -> select
+  red pen, '2' -> select blue pen, '3' -> select black pen -- into config file"*).
+  `tools-config.json` `keys: {red, blue, black}`, each one character (not space, letters ignore
+  case), defaults 1/2/3; a bad entry falls back to the defaults with a console warning. A key
+  selects the pen like its swatch (and repaints the harppi pen, H22). Ignored with Cmd/Ctrl/Alt
+  held, in a text field, or mid-stroke.
 - **U22 — Multiple instances, added and removed by hand.** Each press of the "Ruler" toolbar
   button adds a *new* instance, horizontal, centred on the current view — it is no longer a
   single out/away toggle. Dragging an instance onto its toolbar button removes that instance. A

@@ -20,6 +20,17 @@
     Tools already on the map take the new settings on reload.
 
   ---------------------------------------------------------------------------------------------
+  KEYS (pen colour shortcuts)
+  ---------------------------------------------------------------------------------------------
+    "keys" maps a pen colour to the key that selects it, like clicking its toolbar swatch.
+    red / blue / black   text   One character, not space. Letters ignore case.
+                                Default: red "1", blue "2", black "3".
+    A colour left out has no key; leave out "keys" entirely for the defaults.
+    Rule: no two colours on the same key. Any bad entry -> the defaults are used.
+    Keys do nothing while Cmd/Ctrl/Alt is held, while typing in a text field, or while a
+    stroke is being drawn.
+
+  ---------------------------------------------------------------------------------------------
   RULERS
   ---------------------------------------------------------------------------------------------
     name            text     A label for you. Not shown anywhere yet.
@@ -67,6 +78,7 @@
                              than arm_length_km.
 */
 {
+  "keys": { "red": "1", "blue": "2", "black": "3" },
   "rulers": [
     {
       "name": "10 km",

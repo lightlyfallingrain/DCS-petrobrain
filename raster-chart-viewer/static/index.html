@@ -258,6 +258,7 @@ fetch("tools-config.json", { cache: "no-store" })
   .then(function (config) {
     rulerController.setConfig(config);
     harppiController.setConfig(config);
+    drawingController.setConfig(config); // U33: pen colour keys
   })
   .catch(function (err) {
     console.warn("tools-config.json not loaded (" + err.message + "); using the built-in 10 km ruler / 40 km harppi");
