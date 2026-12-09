@@ -347,7 +347,7 @@
   **Next, by the user's own order:** the compass rose (`compass-rose-spec.md`), then a new
   eraser tool — not previously scoped, named here for the first time.
 
-  ## Compass rose stage — DONE (merge pending)
+  ## Compass rose stage — DONE 2026-12-09, merged to main as `4af82196`
 
   RC-3 is **still not** fully done — an eraser tool follows (user's own order). Built
   `plans/rc3-chart-measuring/compass-rose-spec.md` (R2-R5) exactly, on `feature/rc3-compass-rose`:
