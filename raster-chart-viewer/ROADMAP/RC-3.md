@@ -2,7 +2,7 @@
 
 - [~] **RC-3 — Measuring tools on the chart: distance and bearing. 32m tier only. They are modelled
   as hand-held instruments that the user drags and rotates, the shape the user's guideline sets,
-  with plain visuals for now.** #status/in-progress
+  with plain visuals for now.** #status/in-progress #needs-flight
   Filed 2026-12-08 by user direction. Stage 2 of two; drawing is [[RC-2]], which this follows. The
   user's words are quoted in full on [[RC-2]]. The guideline that shapes this entry:
 
@@ -123,6 +123,66 @@
   drawings both survive a reload; the drawing layer gains real support for several layers,
   selected one at a time; and a right-click selects the hand (pan) tool. Full account and the
   superseded decisions: `plans/rc3-chart-measuring/plan.md` (U20–U25, C5–C11).
+
+  ## Ruler stage — DONE 2026-12-09 (merge `fd37c99b`)
+
+  RC-3 is **not** fully done — the ruler is only the first of this milestone's tools (the harppi
+  and compass rose follow). Recorded here as a completed stage within the still-open milestone,
+  the same way other subprojects record a multi-stage milestone's own stage completion.
+
+  **What was built** (`plans/rc3-chart-measuring/plan.md`, `implementation.md`): a 10 km ruler
+  (minor tick every 500 m, major every 1 km, U26 — superseding the first 200 km/20 km cut, U21),
+  chart-anchored like an RC-2 marker stroke rather than screen-fixed (U20 — the "glass" model
+  below was abandoned), dragged by its body and rotated by an end handle about the other end
+  (U19), with km numbers drawn at its major ticks. Multiple ruler instances can be out at once,
+  added by the toolbar button and removed by dragging onto it or "Clear tools" (U22), and they
+  survive a page reload, terrain-keyed (U23). A ruler's length and tick spacing come from the
+  first entry of a user-edited `static/tools-config.json` (U27), falling back to the 10 km
+  default on anything invalid. `drawing.js` gained real multi-layer support — add/select/hide,
+  Undo/Clear scoped to the selected layer, a tool always drawn above every layer (U24). A
+  right-click anywhere on the chart selects the hand (pan) tool and suppresses the browser's
+  native context menu (U25). A Mac trackpad two-finger scroll now pans the chart instead of
+  zooming it (2026-12-09 feedback, `wheel-pan.js`), and `glass-tools.js` was renamed to
+  `chart-tools.js` once the glass metaphor was gone (C8).
+
+  **Key decision, mid-stage:** the stage shipped twice. The first build anchored the ruler to the
+  *screen* ("glass over the map") with wheel/twist rotation, per the plan's original U8–U17. Two
+  live checks (`docs/acceptance/2026-12-08-rc3-ruler-feedback.md`,
+  `docs/acceptance/2026-12-08-rc3-tools-on-map-feedback.md`) found that UX did not read as
+  intended — *"The glass over map and tool on glass concept has to be abandoned."* The user asked
+  for chart-anchored tools (so a ruler pans/zooms with the chart like a drawn stroke, U20),
+  end-handle rotation instead of wheel/twist (U18/U19), multiple instances, persistence, and real
+  drawing layers, all in the same message — the rewrite that is U20–U27/C5–C11 above. The plan's
+  own superseded-decision trail (`~~superseded by...~~`) is the full account; nothing from the
+  first build survives except the geometry helpers it already got right (`rotateAboutHandle`,
+  `engravedEdgeLine`, `normalizeAngleDeg`), which the rewrite reused rather than rebuilt.
+
+  **Live-acceptance results.** The user tested on 2026-12-08–09 across both builds and approved
+  the final ruler: *"ruler approved. perf, sec, merge. then drawing a line with the ruler."*
+  (`plans/rc3-chart-measuring/snap-spec.md`). Confirmed live: body-drag moves without panning/
+  flinging the map, end-handle rotation about the fixed other end (mouse and touch), pan/zoom
+  tracking, the 10 km default, the touchpad-pan fix, the config file, and the major-tick numbers.
+  **Not yet separately live-checked** (code-level only, confirmed by Reviewer/DoD against the
+  source): reading the ruler against ≥100 km of printed MGRS grid in several corners of the chart
+  (the scale-accuracy acceptance item `plan.md`'s "Stages" section itself asks for) and the
+  32m↔64m tier-gating/reappear check — carried as `#needs-flight` on this entry rather than a
+  blocker, per this project's live-acceptance-is-batched convention; the branch to fly for these
+  is `main`, after this merge.
+
+  **Second-order effect on what follows** (plan.md's own "Second-order effect" section):
+  chart-anchored multi-instance tools and the layer list are exactly what `compass-rose.js` and
+  `harppi.js` (the next two stages of this milestone) will need — the same coordinate frame, the
+  same `registerTool`/instance-factory contract, several instances, survive-reload. This stage
+  removes, rather than defers, the structural work those two stages would otherwise have had to
+  redo on top of a screen-anchored, singleton model. The next stage is **snap-to-ruler**
+  (`plans/rc3-chart-measuring/snap-spec.md`, already specified and answered by the user
+  2026-12-09, not yet built), then the harppi and compass rose in an order not yet set.
+
+  **Checks run at merge** (`plans/rc3-chart-measuring/dod-check.md`): `ruff format --check`,
+  `ruff check`, `mypy --strict`, `pytest` (55/55), `node --check` on every touched `.js` file and
+  the page's inline script, `node --test tests/js/*.test.mjs` (90/90) — all green at `fd37c99b`.
+  Performance review's one NOW item (the ruler building its tick list twice per draw) was fixed in
+  `fd37c99b` itself, confirmed by reading `ruler.js`'s `draw()`. Security: APPROVED, no findings.
 
   ## Open questions for plan time
 

@@ -1,6 +1,6 @@
 ---
 name: feedback_accepted_items_ledger_misses_non_canonical_heading_phrase
-description: accepted-items-ledger.sh found nothing for plans/rc2-chart-drawing because the plan's one and only decisions section is headed "## User decisions (2026-12-08)", never the canonical "Decisions Requiring User Input" string the script's awk anchors on -- fourth distinct shape of the same silent-miss category (see the three sibling memories below)
+description: accepted-items-ledger.sh misses non-canonical decisions headings ("User decisions (<date>)" etc, never "Decisions Requiring User Input") -- six occurrences now across rc2-chart-drawing and rc3-chart-measuring (the latter hit independently by Reviewer twice and DoD once on the same plan); settled process signal to fix the script or the heading convention, not just hand-ledger again
 metadata:
   type: feedback
 ---
@@ -33,17 +33,30 @@ from the ledger rather than a flagged gap:
    only decisions section, and the script's silent-pass branch for "no section found" has no
    stderr line at all, unlike its two neighbouring branches.
 
-**How to apply:** the mechanical floor this script gives is now demonstrated unreliable across
-four independent plans/features. Before trusting a clean `accepted-items-ledger.sh` run, grep the
-plan for `\*\*U[0-9]+` directly and confirm every hit sits under a heading the script's regex
-would actually match -- a plan whose decisions heading reads "User decisions (<date>)",
-"Decisions", or anything not containing the literal phrase "decisions requiring user input" needs
-every `U<n>` hand-checked against `implementation.md` regardless of what the script reports.
+**Fifth and sixth occurrences, same shape #4, same project area: `plans/rc3-chart-measuring/plan.md`
+(DoD pass on `feature/rc3-chart-measuring`, 2026-12-09, tip `fd37c99b`).** This plan has two
+decisions headings, `## User decisions (2026-12-08)` and `## 2026-12-08 (second amendment): tools
+on the map, not on a glass -- the glass metaphor abandoned`, neither containing the canonical
+phrase; `accepted-items-ledger.sh plans/rc3-chart-measuring` printed nothing, exactly as predicted.
+Independently hit and hand-ledgered by **both** Reviewer (`review-3.md`, `review-4.md`) and DoD on
+this same plan -- three independent hand-ledgers of the same ~25-item U/C list across one feature's
+review passes, not one. Verified by hand again here: every `U1`-`U27`/`C1`-`C11` item traced
+against the code and the three reviews' own verification, no gap found, same "no real gap" outcome
+as every prior occurrence.
 
-**Process signal, not just a one-off catch**: four occurrences across Reviewer and DoD is enough
-to stop treating this as "noticed and hand-checked each time" and worth either (a) fixing the
-script to match on structure (`**Answered` line + `**U<n>` items) rather than exact heading text,
-or (b) having Architect enforce the one canonical heading string project-wide so the ledger's
-anchor is never wrong. Recommend raising this at the next retro -- it is cheaper to fix once at
-the script or at Architect than to keep re-discovering it at Reviewer/DoD on every plan with its
-own heading wording.
+**How to apply:** the mechanical floor this script gives is now demonstrated unreliable across six
+independent occurrences on at least three distinct plans (RC-2's fix plan, RC-3's plan, twice).
+Before trusting a clean `accepted-items-ledger.sh` run, grep the plan for `\*\*U[0-9]+` directly
+and confirm every hit sits under a heading the script's regex would actually match -- a plan whose
+decisions heading reads "User decisions (<date>)", "Decisions", or anything not containing the
+literal phrase "decisions requiring user input" needs every `U<n>` hand-checked against
+`implementation.md`/the review history regardless of what the script reports.
+
+**Process signal, now stronger than "worth raising"**: six occurrences across Reviewer and DoD,
+including three independent hand-ledgers of one single plan's ~25-item list within one feature's
+own review cycle, is the cost of leaving this unfixed, measured directly -- every Reviewer/DoD pass
+on a plan with non-canonical headings re-derives the same list from scratch rather than reusing the
+prior pass's verification. Recommend treating this as settled rather than "worth raising at the
+next retro": (a) fix the script to match on structure (`**Answered` line + `**U<n>` items) rather
+than exact heading text, or (b) have Architect enforce the one canonical heading string
+project-wide. Either is cheaper than the sixth hand-ledger that already happened.
