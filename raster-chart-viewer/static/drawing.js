@@ -573,6 +573,9 @@
         // Tool cursor P4: a press at the pointer would grab a ruler/harppi/rose, so neither the
         // pen nor the eraser is shown there.
         hoverOverTool: false,
+        // The open stroke is the harppi's (beginExternalStroke): the harppi shows its own pen, so
+        // no pointer tool is drawn, and Shift never turns it into the eraser (H25).
+        externalStroke: false,
         spaceHeld: false,
         terrainKey: null,
         store: createStore(),
@@ -825,7 +828,7 @@
         if (!state.enabled || !p || !isFiniteNumber(p.x) || !isFiniteNumber(p.y)) {
           return null;
         }
-        if (state.hoverOverTool && !state.activeStroke) {
+        if ((state.externalStroke && state.activeStroke) || (state.hoverOverTool && !state.activeStroke)) {
           return null;
         }
         var mode = effectiveMode();
@@ -1339,6 +1342,7 @@
             return null;
           }
           state.activeStroke = beginStroke(state.store, state.mode, point);
+          state.externalStroke = Boolean(state.activeStroke);
           redraw();
           return state.activeStroke;
         },
@@ -1356,6 +1360,7 @@
           return appended;
         },
         endExternalStroke: function () {
+          state.externalStroke = false;
           if (state.activeStroke) {
             state.activeStroke = null;
             saveStrokes();

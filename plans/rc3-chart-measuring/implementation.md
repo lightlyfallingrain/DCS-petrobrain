@@ -1146,3 +1146,9 @@ iterative and experimental and light. use a lightweight workflow for this."*).
   handler makes (`hitGrabs`, now shared), wired through `index.html`. A stroke in progress keeps
   its pen shown.
 - Checked in headless Chrome: pen, Shift-eraser, over a tool (nothing, normal cursor), hand.
+- **H25** (harppi, same branch): `handleDragStart` records whether Shift was held at a press on
+  the pen (`penShiftScale`); if so the drag uses the pen arm's Shift solve and opens no stroke,
+  for the whole drag. drawing.js marks a harppi-driven stroke (`externalStroke`) and draws no
+  pointer tool while it is open, so Shift never shows an eraser there. Checked with a Node drag
+  harness: pen without Shift draws (Shift later ignored); with Shift at the press, no stroke,
+  spread changes, needle fixed.

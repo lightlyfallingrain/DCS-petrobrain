@@ -916,6 +916,16 @@
       // new harppi (no stored length) opens to half the configured maximum spread.
       function factory(initial) {
         var markerDrawActive = false; // a pen stroke is open right now (H20: pen drags draw)
+        // H25: this pen drag began with Shift held, so it rotates and scales like a Shift drag on
+        // the pen arm and never draws; decided at the press, Shift later changes nothing.
+        var penShiftScale = false;
+        // Whether a handle drag on `zone` rotates and scales (H21/H25) rather than swings.
+        function shiftScaling(zone, mods) {
+          if (zone.part === "marker") {
+            return penShiftScale;
+          }
+          return Boolean(mods && mods.shiftKey) && zone.part === "penArm";
+        }
         // The grab reference of the current handle drag (H20: every drag is grab-relative, so
         // pressing anywhere on a part causes no jump). `shift` records the mode the reference was
         // taken in; a Shift press or release mid-drag (U31-style live switching) re-takes it.
@@ -966,12 +976,14 @@
           },
           // H20 handle drags (the needle arm is the "body" zone: chart-tools.js moves it, and
           // calls shiftDragStart/shiftDrag below while Shift is held):
-          //   pen ("marker")   -- swings about the needle and draws; Shift changes nothing.
+          //   pen ("marker")   -- swings about the needle and draws; Shift pressed during the
+          //                       drag changes nothing. Shift held at the press: rotate-and-scale
+          //                       as for the pen arm, no drawing (H25).
           //   hinge/grip       -- swings about the needle, no drawing.
           //   pen arm          -- swings about the needle; with Shift, rotate-and-scale about the
           //                       needle so the grabbed spot follows the pointer.
           handleDrag: function (zone, point, mods) {
-            var shift = Boolean(mods && mods.shiftKey) && zone.part === "penArm";
+            var shift = shiftScaling(zone, mods);
             if (!grabRef || grabRef.shift !== shift) {
               grabRef = takeGrab(point, shift);
               return null;
@@ -1035,9 +1047,10 @@
           // grab reference, and for the pen opens a stroke at the pen point when a marker colour
           // is selected (hand mode: the pen only swings).
           handleDragStart: function (zone, mods, point) {
-            var shift = Boolean(mods && mods.shiftKey) && zone.part === "penArm";
+            penShiftScale = zone.part === "marker" && Boolean(mods && mods.shiftKey);
+            var shift = shiftScaling(zone, mods);
             grabRef = point ? takeGrab(point, shift) : null;
-            if (zone.part !== "marker") {
+            if (zone.part !== "marker" || penShiftScale) {
               return;
             }
             markerDrawActive = Boolean(options.isMarkerActive && options.isMarkerActive());
@@ -1051,6 +1064,7 @@
           // Fires once as a handle drag ends (release, cancel, or abandoned by a second pointer).
           handleDragEnd: function (zone) {
             grabRef = null;
+            penShiftScale = false;
             if (zone.part === "marker" && markerDrawActive && typeof options.endStroke === "function") {
               options.endStroke();
             }

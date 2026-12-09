@@ -231,3 +231,16 @@ documentation U29, Cmd-Z / Ctrl-Z undo U32). Touch gestures for H15/H16/U31 rema
 
 Live-tested by the user on `feature/rc3-harppi-look` (H17–H24, U33). Next in RC-3: the compass
 rose (`compass-rose-spec.md`), then an eraser.
+
+## Shift at the press on the pen — user, 2026-12-09
+
+> *"harppi - add: if shift is held when mouse drag starts on pen part -> no drawing, but the pen
+> hand rotate/scale beahviour. if shift is pressed while dragging harppi pen part -> no effect,
+> not eraser either"*
+
+- **H25 — Shift held at the press on the pen: rotate and scale, no drawing.** The drag behaves as
+  a Shift drag on the pen arm (H21: needle fixed, the grabbed spot follows the pointer) for its
+  whole length; Shift released mid-drag changes nothing. Without Shift at the press the pen draws
+  as before (H20), and Shift pressed mid-drag has no effect -- the drawing toolbar's Shift-eraser
+  (E6) does not apply to the harppi's stroke, and no pointer pen/eraser is drawn while the
+  harppi's stroke is open (tool cursor P4).
