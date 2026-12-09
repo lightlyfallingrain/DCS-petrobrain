@@ -523,7 +523,7 @@
         }
         // Ruler U31: a body drag with Shift held rotates instead of moving, for a kind that
         // defines `shiftDragStart(point)` (returns its own rotation state, or null) and
-        // `shiftDrag(state, point)` (returns `{center, angleDeg}` or null). Shift is read on every
+        // `shiftDrag(state, point)` (returns `{center, angleDeg}`, optionally `lengthPx`, or null). Shift is read on every
         // move, so it can be pressed or released mid-drag; leaving rotation re-grabs the tool
         // where it now is, so the move resumes without a jump.
         var canShiftDrag = typeof g.tool.shiftDragStart === "function" && typeof g.tool.shiftDrag === "function";
@@ -535,6 +535,9 @@
           if (turned) {
             g.tool.center = turned.center;
             g.tool.angleDeg = turned.angleDeg;
+            if (isFiniteNumber(turned.lengthPx)) {
+              g.tool.lengthPx = turned.lengthPx; // harppi H16: the spread changes too
+            }
           }
         } else if (g.mode === "move") {
           if (g.shiftState) {

@@ -347,6 +347,28 @@
     return { angleDeg: angle, lengthPx: Math.max(minPx, Math.min(maxPx, distPx)) };
   }
 
+  // H16: Shift + drag on the needle -- the pen end stays fixed, the needle goes to `needleTarget`.
+  // The bearing stays needle-to-pen; spread is their distance, unsnapped, clamped to
+  // [HARPPI_MIN_STEP_KM, maxSpreadKm] (when clamped the needle sits on the pen-to-target ray).
+  // Returns {center, angleDeg, lengthPx}, or null for a target on the pen or non-finite input.
+  function freeNeedleDrag(marker, needleTarget, maxSpreadKm) {
+    var awayDeg = swingAngleDeg(marker, needleTarget); // pen -> needle
+    if (awayDeg === null || !isFiniteNumber(maxSpreadKm) || maxSpreadKm <= 0) {
+      return null;
+    }
+    var dx = needleTarget.x - marker.x;
+    var dy = needleTarget.y - marker.y;
+    var distPx = Math.sqrt(dx * dx + dy * dy);
+    var minPx = Math.min(HARPPI_MIN_STEP_KM, maxSpreadKm) * CHART_PX_PER_KM;
+    var spreadPx = Math.max(minPx, Math.min(maxSpreadKm * CHART_PX_PER_KM, distPx));
+    var rad = (awayDeg * Math.PI) / 180;
+    return {
+      center: { x: marker.x + spreadPx * Math.cos(rad), y: marker.y + spreadPx * Math.sin(rad) },
+      angleDeg: normalizeAngleDeg(awayDeg + 180),
+      lengthPx: spreadPx
+    };
+  }
+
   // armLengthKm = maxSpreadKm / ARM_LENGTH_SPREAD_MARGIN (see that constant's own comment for the
   // derivation). Returns null for non-finite or non-positive maxSpreadKm.
   function armLengthKmFromMaxSpread(maxSpreadKm) {
@@ -573,6 +595,7 @@
     clampSpreadPx: clampSpreadPx,
     hitTestHarppi: hitTestHarppi,
     freeMarkerDrag: freeMarkerDrag,
+    freeNeedleDrag: freeNeedleDrag,
     quadrantTickList: quadrantTickList,
     tickLabelKm: tickLabelKm,
     harppiSpecFromConfig: harppiSpecFromConfig
@@ -710,6 +733,24 @@
               return { center: tool.center, angleDeg: tool.angleDeg, lengthPx: snappedKm * CHART_PX_PER_KM };
             }
             return null;
+          },
+          // H16: Shift + drag on the needle (its "body" zone) keeps the pen end fixed;
+          // chart-tools.js calls these while Shift is held during a body drag, as for the ruler.
+          shiftDragStart: function (point) {
+            var spreadPx = core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm);
+            var marker = core.markerPoint(tool.center, tool.angleDeg, spreadPx);
+            if (!marker || !point) {
+              return null;
+            }
+            return { marker: marker, grab: { dx: tool.center.x - point.x, dy: tool.center.y - point.y } };
+          },
+          shiftDrag: function (state, point) {
+            var target = { x: point.x + state.grab.dx, y: point.y + state.grab.dy };
+            var free = core.freeNeedleDrag(state.marker, target, spec.maxSpreadKm);
+            if (!free) {
+              return null;
+            }
+            return free;
           },
           // Fires once, right as a handle-zone gesture begins (chart-tools.js's own
           // onPointerDownCapture, after the gesture object is created). Only the marker-end drag

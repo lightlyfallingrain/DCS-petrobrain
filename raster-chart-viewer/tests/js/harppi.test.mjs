@@ -477,3 +477,28 @@ test("freeMarkerDrag returns null on the needle or for non-finite input (sane va
   assert.equal(Harppi.freeMarkerDrag({ x: 5, y: 5 }, { x: NaN, y: 5 }, 40), null);
   assert.equal(Harppi.freeMarkerDrag({ x: 5, y: 5 }, { x: 9, y: 5 }, NaN), null);
 });
+
+// -- H16: Shift + drag on the needle keeps the pen end fixed ----------------------------------
+
+test("freeNeedleDrag: needle goes to the target, pen end stays, spread unsnapped", () => {
+  const K = Harppi.CHART_PX_PER_KM;
+  const marker = { x: 1000, y: 1000 };
+  const r = Harppi.freeNeedleDrag(marker, { x: 1000 - 7.77 * K, y: 1000 }, 40);
+  assert.ok(Math.abs(r.center.x - (1000 - 7.77 * K)) < 1e-9 && Math.abs(r.center.y - 1000) < 1e-9);
+  assert.equal(r.angleDeg, 0); // needle -> pen points +x
+  assert.ok(Math.abs(r.lengthPx - 7.77 * K) < 1e-9);
+  const pen = Harppi.markerPoint(r.center, r.angleDeg, r.lengthPx);
+  assert.ok(Math.abs(pen.x - marker.x) < 1e-9 && Math.abs(pen.y - marker.y) < 1e-9);
+});
+
+test("freeNeedleDrag clamps to max_spread_km along the pen-to-target ray", () => {
+  const K = Harppi.CHART_PX_PER_KM;
+  const r = Harppi.freeNeedleDrag({ x: 0, y: 0 }, { x: 0, y: 100 * K }, 40);
+  assert.equal(r.lengthPx, 40 * K);
+  assert.ok(Math.abs(r.center.x) < 1e-9 && Math.abs(r.center.y - 40 * K) < 1e-9);
+});
+
+test("freeNeedleDrag returns null on the pen or for non-finite input (sane values)", () => {
+  assert.equal(Harppi.freeNeedleDrag({ x: 5, y: 5 }, { x: 5, y: 5 }, 40), null);
+  assert.equal(Harppi.freeNeedleDrag({ x: 5, y: 5 }, { x: NaN, y: 5 }, 40), null);
+});

@@ -134,3 +134,12 @@ marker side, and the minor ticks so dense they merge into a solid band.
   0.05 km .. `max_spread_km`. Shift is read on every move: releasing it mid-drag returns to the
   plain swing. While Shift adjusts, the pen does not draw, and a stroke already open is ended so
   no jump line is drawn. Touch: TBD (user).
+- **H16 — Shift + drag on the needle keeps the pen end fixed** (user, 2026-12-09):
+  > *"the sharp end: if dragged with shift pressed, keep pen end fixed and allow free rotation and
+  > adjustment. if shift not pressed, moves harppi around"*
+
+  The mirror of H15: the needle follows the pointer (keeping the grab offset, so engaging Shift
+  causes no jump), the pen end stays put, spread unsnapped and clamped to 0.05 km ..
+  `max_spread_km` (at the limit the needle stops on the pointer's bearing from the pen). Shift is
+  read live, as for the ruler (U31): releasing it mid-drag resumes the move from where the harppi
+  now is. Touch: TBD.
