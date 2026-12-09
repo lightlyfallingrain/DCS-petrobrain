@@ -622,6 +622,16 @@
         }
         gesture = null;
         setDragging(false);
+        // T7: a spawn's release normally lands off its button (captured), so no click follows;
+        // clear the flag a moment later so a later genuine click is not swallowed.
+        Object.keys(dropTargets).forEach(function (k) {
+          var el = dropTargets[k];
+          if (el && el.dataset && el.dataset.spawned) {
+            window.setTimeout(function () {
+              delete el.dataset.spawned;
+            }, 0);
+          }
+        });
         if (g.mode === "handle" && typeof g.tool.handleDragEnd === "function") {
           g.tool.handleDragEnd(g.zone);
         }
@@ -657,9 +667,65 @@
       viewer.addHandler("update-viewport", redraw);
       viewer.addHandler("resize", redraw);
 
+      // T7 (user, 2026-12-09: "on mouse left button down event on a tool button, spawn that tool
+      // at mouse location and activate state: dragging it with mouse. mouse left button up: if
+      // released within toolbox area, returns tool to toolbox, otherwise stop move mode."): a
+      // press on a kind's button creates an instance centred on the pointer and starts an
+      // ordinary move gesture on it, with the pointer captured to the chart area so the move and
+      // the release (onPointerUpCapture: T5 puts it away inside the toolbox) arrive there. The
+      // button's own click, which would add a second instance at the view centre, is swallowed.
+      function spawnAndDrag(kind, button, e) {
+        if (e.pointerType === "mouse" && e.button !== 0) {
+          return;
+        }
+        if (gesture || !factories[kind] || !kindEnabled[kind]) {
+          return;
+        }
+        var chartPoint = localToChartPoint(e);
+        if (!chartPoint) {
+          return;
+        }
+        var instance = factories[kind]({ center: chartPoint, angleDeg: 0 });
+        instance.kind = kind;
+        tools.push(instance);
+        gesture = {
+          tool: instance,
+          mode: "move",
+          pointerId: e.pointerId,
+          zone: { zone: "body" },
+          grabOffset: { dx: 0, dy: 0 }
+        };
+        button.dataset.spawned = "1";
+        setDragging(true);
+        try {
+          chartAreaElement.setPointerCapture(e.pointerId);
+        } catch (err) {
+          // Not capturable (a synthetic event): moves still arrive while over the chart.
+        }
+        redraw();
+        e.preventDefault();
+      }
+
       function registerKind(kind, factory, dropTargetElement) {
         factories[kind] = factory;
         dropTargets[kind] = dropTargetElement || null;
+        if (dropTargetElement && dropTargetElement.addEventListener) {
+          dropTargetElement.addEventListener("pointerdown", function (e) {
+            spawnAndDrag(kind, dropTargetElement, e);
+          });
+          // Capture phase on the target runs before the kind's own click listener.
+          dropTargetElement.addEventListener(
+            "click",
+            function (e) {
+              if (dropTargetElement.dataset.spawned) {
+                delete dropTargetElement.dataset.spawned;
+                e.stopImmediatePropagation();
+                e.preventDefault();
+              }
+            },
+            true
+          );
+        }
         if (!(kind in kindEnabled)) {
           kindEnabled[kind] = false;
         }

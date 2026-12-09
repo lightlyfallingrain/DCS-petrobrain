@@ -53,3 +53,14 @@ built yet; this stage is the box.
 
 - **T6 — While a tool is being dragged, the tools are drawn above the toolbox**, so the dragged
   tool stays visible over it until it is released (and put away, T5). At rest the box is on top.
+
+## Taking a tool out — user, 2026-12-09
+
+> *"on mouse left button down event on a tool button, spawn that tool at mouse location and
+> activate state: dragging it with mouse. mouse left button up: if released within toolbox area,
+> returns tool to toolbox, otherwise stop move mode."*
+
+- **T7 — Press on a tool button (Ruler, Harppi, Rose): a new tool appears centred on the pointer
+  and moves with it** while the button is held. Released inside the toolbox it is put away (T5);
+  elsewhere it stays where it was dropped. The old click-to-add at the view centre is replaced
+  for the mouse (a keyboard Enter on the button still adds one at the view centre).

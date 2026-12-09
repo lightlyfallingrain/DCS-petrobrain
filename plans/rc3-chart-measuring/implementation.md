@@ -1172,3 +1172,9 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
 - **T6**: `chart-tools.js` toggles a `dragging` class on the tools canvas for the length of a
   gesture (start, release, abandon); `#tools-overlay.dragging` has z-index 11, over the box's 10.
   Headless-Chrome screenshot mid-drag: the ruler shows over the box.
+- **T7**: `chart-tools.js` `registerKind` puts a `pointerdown` on the kind's button that creates
+  an instance at the pointer's chart point and starts a move gesture (grab offset 0) with the
+  pointer captured to `#chart-area`; the release goes through the normal path (T5 put-away or
+  save). A capture-phase click listener on the button swallows the click that would otherwise
+  add a second instance. Checked in headless Chrome with the real ruler: spawn + drag lands at
+  the release point, a press + release in the box leaves nothing, a later real click still adds.
