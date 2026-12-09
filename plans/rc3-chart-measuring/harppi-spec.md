@@ -170,3 +170,7 @@ documentation U29, Cmd-Z / Ctrl-Z undo U32). Touch gestures for H15/H16/U31 rema
   arms and a center mark on the pen arm for the arc so that value can be read precicely"*). The
   bow scale is drawn after the arms; a short red mark on the pen arm's centre line crosses the bow
   where that arm's axis meets it -- by construction exactly at the tick for the current spread.
+- **H19 — No handle circles drawn** (user, 2026-12-09: *"remove the yellow (and other) circles from
+  harppi, I'll guide click redesign"*). The yellow hinge circle is no longer drawn (the needle and
+  marker dots already went with H17). Hit zones and gestures are unchanged -- and now invisible --
+  until the user-guided click redesign.

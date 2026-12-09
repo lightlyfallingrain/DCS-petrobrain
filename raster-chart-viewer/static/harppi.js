@@ -140,7 +140,6 @@
   var NEEDLE_HIT_RADIUS_ARM_FRACTION = 1 / 15;
   var MARKER_HIT_RADIUS_ARM_FRACTION = 1 / 15;
   var HINGE_HIT_RADIUS_ARM_FRACTION = 1 / 12;
-  var HINGE_DRAW_RADIUS_ARM_FRACTION = 1 / 18;
   // The broader "swing without drawing" zone around the hinge/pivot body, checked only once the
   // small hinge circle itself has missed (hitTestHarppi's own priority order).
   var PIVOT_HIT_RADIUS_ARM_FRACTION = 1 / 4;
@@ -786,16 +785,6 @@
         }
       }
 
-      function drawHandle(ctx, cx, cy, radiusPx) {
-        ctx.beginPath();
-        ctx.arc(cx, cy, radiusPx, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(255, 221, 0, 0.9)";
-        ctx.fill();
-        ctx.lineWidth = 1;
-        ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
-        ctx.stroke();
-      }
-
       // Builds one harppi instance. `initial`: `{center: {x, y}, angleDeg, lengthPx}` (chart px/
       // degrees) -- a stored `lengthPx` (a harppi restored from session storage) is kept if finite
       // and positive, clamped to what the live config's arm length can reach (clampSpreadPx); a
@@ -1047,8 +1036,9 @@
               }
             }
 
-            var hingeDrawRadiusPx = armPx * HINGE_DRAW_RADIUS_ARM_FRACTION * scale;
-            drawHandle(ctx, hingeS.x, hingeS.y, hingeDrawRadiusPx);
+            // H19: no handle circles are drawn (user, 2026-12-09: "remove the yellow (and other)
+            // circles from harppi, I'll guide click redesign"). The hit zones are unchanged and
+            // invisible until that redesign.
             ctx.restore();
           }
         };
