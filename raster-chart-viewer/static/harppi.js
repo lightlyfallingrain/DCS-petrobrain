@@ -92,9 +92,12 @@
   var DEFAULT_HARPPI_SPEC = {
     maxSpreadKm: 40,
     spreadStepKm: 0.5,
-    minorTickKm: 0.5,
+    // U41 (user, 2026-12-10: "small ticks every .5 of large ticks - use freed space for larger
+    // numbers"): one short tick halfway between long ones; numbers 1.0 km (were 0.6), taking the
+    // band width the shorter ticks gave up.
+    minorTickKm: 2.5,
     majorTickKm: 5,
-    labelSizeKm: 0.6, // U39: was 0.9; smaller numbers make a slimmer scale band
+    labelSizeKm: 1.0,
     armLengthKm: 25,
     bowRadiusKm: 8.75
   };
@@ -151,8 +154,9 @@
   var GRIP_DRAW_LENGTH_ARM_FRACTION = 0.15;
   // Shortened (user, 2026-12-09: "Shorten the ticks.") from 1/6 and 1/3 of the bow radius.
   // U39 ("narrower parts"): shortened again, from 1/12 and 1/6, for a slimmer scale band.
-  var TICK_LEN_BOW_FRACTION = 1 / 20;
-  var MAJOR_TICK_LEN_BOW_FRACTION = 1 / 10;
+  // U41 (user, 2026-12-10: "tick length *=.3"): 0.3 x those.
+  var TICK_LEN_BOW_FRACTION = 0.3 / 20;
+  var MAJOR_TICK_LEN_BOW_FRACTION = 0.3 / 10;
   // Bow numbers (H10, user 2026-12-09: "the numbers are way too large"): their height is the
   // configured label_size_km, drawn outside the bow, not capped by the tick spacing, and
   // hidden below LABEL_MIN_SCREEN_PX. Minor ticks closer than MIN_TICK_SPACING_SCREEN_PX are not
@@ -1323,6 +1327,9 @@
                 ctx.textAlign = "center";
                 ctx.textBaseline = "middle";
               }
+              // U41: the larger numbers crowd where the scale is tight (near 0); collected here,
+              // then drawn every n-th (the smallest n with no two running into each other).
+              var labels = [];
               ticks.forEach(function (tick) {
                 if (!tick.major && !drawMinor) {
                   return;
@@ -1345,10 +1352,33 @@
                   // doubling every number.
                   if (tick.major && sign < 0 && drawLabels) {
                     var labelR = bowRadiusPx + labelHeightPx * 0.9;
-                    ctx.fillText(core.tickLabelKm(tick.spreadPx), hingeS.x + labelR * cosA, hingeS.y + labelR * sinA);
+                    var text = core.tickLabelKm(tick.spreadPx);
+                    var lx = hingeS.x + labelR * cosA;
+                    var ly = hingeS.y + labelR * sinA;
+                    labels.push({ text: text, x: lx, y: ly, halfW: ctx.measureText(text).width / 2 });
                   }
                 });
               });
+
+              if (labels.length) {
+                var every = 1;
+                var clashes = function (n) {
+                  for (var i = n; i < labels.length; i += n) {
+                    var a = labels[i - n];
+                    var b = labels[i];
+                    if (Math.hypot(b.x - a.x, b.y - a.y) < a.halfW + b.halfW + labelHeightPx * 0.3) {
+                      return true;
+                    }
+                  }
+                  return false;
+                };
+                while (every < labels.length && clashes(every)) {
+                  every = every === 1 ? 2 : every === 2 ? 4 : every * 2;
+                }
+                for (var li = 0; li < labels.length; li += every) {
+                  ctx.fillText(labels[li].text, labels[li].x, labels[li].y);
+                }
+              }
 
               // H18: the reading index -- a mark on the pen arm's centre line where it crosses
               // the bow (user, 2026-12-09: "a center mark on the pen arm for the arc so that value

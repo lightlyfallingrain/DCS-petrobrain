@@ -650,3 +650,10 @@ what RC-B3's look-and-feel pass starts from, but does not block it.
 
 - **U40 — Harppi takes 0.4 of the view** (user, 2026-12-10: *"set default size to .4"*): the
   harppi's default `screen_fraction` is 0.4 (its widest opening), like the rose; the ruler stays 0.6.
+
+- **U41 — Harppi scale arc: short ticks, one between, bigger numbers** (user, 2026-12-10:
+  *"tick length *=.3 - small ticks every .5 of large ticks - use freed space for larger
+  numbers"*). Ticks 0.3 x their U39 length (0.015 and 0.03 of the bow radius); the template's
+  short step is half its long step (2.5 / 5 km), and scaled harppis keep that ratio; numbers 1.0 km
+  in the template (were 0.6). Where the non-linear scale crowds them, numbers are drawn every
+  2nd / 4th / 8th long tick, the smallest step at which none run into each other (ticks all stay).

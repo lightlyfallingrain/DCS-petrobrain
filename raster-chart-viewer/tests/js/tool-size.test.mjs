@@ -37,7 +37,7 @@ test("a 120 km harppi from the 40 km template", () => {
   const s = harppi.scaledHarppiSpec(harppi.DEFAULT_HARPPI_SPEC, 120);
   assert.equal(s.maxSpreadKm, 120);
   assert.equal(s.majorTickKm, 20);
-  assert.equal(s.minorTickKm, 2);
+  assert.equal(s.minorTickKm, 10); // U41: half the long step
   assert.equal(s.armLengthKm, 75);
   assert.ok(s.armLengthKm >= 0.55 * s.maxSpreadKm);
   assert.ok(harppi.scaledHarppiSpec(harppi.DEFAULT_HARPPI_SPEC, 1e6).maxSpreadKm <= 500);

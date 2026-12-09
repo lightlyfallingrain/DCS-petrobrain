@@ -220,7 +220,7 @@ test("tickLabelKm returns \"\" for non-finite input (sane values)", () => {
 test("harppiSpecFromConfig reads the first harppi when valid", () => {
   const result = Harppi.harppiSpecFromConfig({ harppis: [{ max_spread_km: 20, spread_step_km: 1 }] });
   assert.deepEqual(result, {
-    spec: { maxSpreadKm: 20, spreadStepKm: 1, minorTickKm: 1, majorTickKm: 10, labelSizeKm: 0.6, armLengthKm: 12.5, bowRadiusKm: 4.375 },
+    spec: { maxSpreadKm: 20, spreadStepKm: 1, minorTickKm: 1, majorTickKm: 10, labelSizeKm: 1.0, armLengthKm: 12.5, bowRadiusKm: 4.375 },
     error: null
   });
 });
@@ -275,13 +275,13 @@ test("harppiSpecFromConfig falls back once the tick count would exceed HARPPI_MA
   assert.match(result.error, /more than .* scale ticks/);
 });
 
-test("DEFAULT_HARPPI_SPEC is the first cut: 40 km max, 0.5 km step, 0.6 km numbers (U39)", () => {
+test("DEFAULT_HARPPI_SPEC is the first cut: 40 km max, 0.5 km step, 2.5 km short ticks, 1.0 km numbers (U41)", () => {
   assert.deepEqual(Harppi.DEFAULT_HARPPI_SPEC, {
     maxSpreadKm: 40,
     spreadStepKm: 0.5,
-    minorTickKm: 0.5,
+    minorTickKm: 2.5,
     majorTickKm: 5,
-    labelSizeKm: 0.6,
+    labelSizeKm: 1.0,
     armLengthKm: 25,
     bowRadiusKm: 8.75
   });
@@ -499,7 +499,7 @@ test("hitTestHarppiParts: the scale band answers as a move-only body part", () =
 
 test("bowBandExtent covers the major ticks inside and the numbers outside; null for bad input", () => {
   const e = Harppi.bowBandExtent(100, 10);
-  assert.ok(e.inner < 100 - 100 / 10 && e.inner > 0);
+  assert.ok(e.inner < 100 - 100 * 0.03 && e.inner > 0);
   assert.equal(e.outer, 115);
   assert.equal(Harppi.bowBandExtent(0, 10), null);
   assert.equal(Harppi.bowBandExtent(100, NaN), null);
