@@ -154,3 +154,5 @@ Lightweight map-tool workflow (user, 2026-12-09). DCS World video game add-on.
   the view height), both growing late (square of the distance slid), so it reads as pulled off
   towards the lower left; sliding on plays the same in reverse. The edge line and shadow turn
   with the sheet.
+
+- **L19** (user, 2026-12-10: *"creatign new layer: sheet on effect for new layer"*): a new layer slides on as a sheet, like switching one on (L17/L18).

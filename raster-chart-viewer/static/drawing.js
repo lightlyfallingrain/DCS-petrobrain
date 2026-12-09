@@ -1926,6 +1926,9 @@
           }
           var layer = addLayer(state.store, name);
           activateTopVisible(state.store); // L4: a new layer is on top, so it is the one drawn on
+          // L19 (user, 2026-12-10: "creatign new layer: sheet on effect for new layer"): a new
+          // sheet slides on like any layer switched on.
+          startRoll(layer, "on");
           saveStrokes();
           return layer;
         },
