@@ -35,3 +35,9 @@ Lightweight map-tool workflow (user, 2026-12-09). DCS World video game add-on.
   tabs are grey. **Lines go on the top-most tab that is on** (blue); with every layer off,
   nothing can be drawn. The top tab is the layer painted on top, so a new layer appears at the
   top and is drawn on at once. Undo and Clear act on that same layer. Reordering is next.
+
+## No Clear button — user, 2026-12-09
+
+> *"remove clear button - deleting layer does it's function"*
+
+- **L5 — The Clear button is gone**; a layer's bin (L3) removes it with its lines.

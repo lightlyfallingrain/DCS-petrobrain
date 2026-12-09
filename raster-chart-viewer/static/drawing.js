@@ -1396,21 +1396,8 @@
         // T17 (user, 2026-12-09: "remove undo button, nothing replaces it"): Ctrl/Cmd+Z still
         // undoes the last stroke.
 
-        var clearBtn = document.createElement("button");
-        clearBtn.type = "button";
-        clearBtn.className = "draw-tool-btn";
-        clearBtn.textContent = "Clear";
-        clearBtn.title = "Clear all strokes";
-        clearBtn.addEventListener("click", function () {
-          if (!state.enabled) {
-            return;
-          }
-          clearStrokes(state.store);
-          state.activeStroke = null;
-          saveStrokes();
-          redraw();
-        });
-        toolbarContainer.appendChild(clearBtn);
+        // L5 (user, 2026-12-09: "remove clear button - deleting layer does it's function"): no
+        // Clear button; a layer's bin (L3) removes it with its lines.
       }
 
       buildToolbar();
