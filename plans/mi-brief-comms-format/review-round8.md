@@ -85,3 +85,68 @@ against the two real mission readings the feedback names
 Fix 1, which neither `ruff`/`mypy`/the full pytest suite (393 passed, 5 skipped) nor the diff
 alone would have caught. `ruff format --check`, `ruff check`, `mypy --strict` (`mypy src` from
 inside `mission-interpreter/`) all clean.
+
+### Re-review (commit a26f18c5)
+
+Scoped to the one commit named in the task, `a26f18c5` — "MI console brief: strip leading
+epistemic tag too (review round 8 fix)". HEAD was `56e23d56`, a strict ancestor of `a26f18c5`
+with a clean tree; fast-forwarded with `git merge --ff-only a26f18c5`.
+
+**Closes Required Fix 1.** `strip_epistemic_tag` (and `_EPISTEMIC_TAG_PREFIX_RE`) moved from
+`schema/pilot_brief_page.py` (private `_strip_epistemic_tag`) to `schema/tags.py`, next to
+`EpistemicStatus` — the natural shared home this review's own fix suggestion named.
+`pilot_brief_page.py`'s two call sites (`build_pilot_brief_json`'s threat/mission_summary,
+`_string_list`) now call the imported `strip_epistemic_tag`; `service/briefing_text.py` adds a
+local `_untagged(value)` wrapper (passes non-strings through unchanged) and applies it to
+`mission_summary`, each `support` item, `threat`, and each `friendly_operations` item in
+`render_pilot_briefing`. `comms`/`navaids`/`ndbs` are correctly left alone — the console path
+never renders them.
+
+No import cycle: `schema/tags.py` imports only `re`/`dataclasses`/`typing` (stdlib), so both
+`pilot_brief_page.py` and `briefing_text.py` importing from it is one-directional. Grepped both
+files' import blocks to confirm.
+
+Replayed the EVACUATION mission (`8180dad1d565…`) through `render_pilot_briefing` exactly as the
+first pass did, read-only, built from the worktree's own `src/` (the first attempt pointed at
+the shared checkout's `src/`, which is on a different commit — redone against the worktree before
+concluding anything). Console brief now reads:
+```
+Mission: Shilov's Mi-24P crew escorts and covers a SOF Mi-8 ...
+Support:
+  - Su-35S flight (call sign 46) is the cover element ...
+Threat: ISIS and other terrorist groups ...
+Friendly operations:
+  - Humanitarian operation begun January 15 (Russia).
+```
+No `INFERENCE`/`ASSUMPTION` (or any of the other three tag words) anywhere in the rendered text.
+The LAN brief page's own behaviour is unchanged — `pilot_brief_page.py`'s two call sites still
+call the same regex, now via the shared name, and `test_schema_pilot_brief_page.py` (823 lines,
+untouched by this commit) still passes.
+
+Added test (`test_console_brief_strips_leading_epistemic_tag`) exercises all four fields with
+`INFERENCE`/`ASSUMPTION` tags and asserts both tag words are absent from the rendered text —
+meaningful, not decorative; it is effectively a narrowed unit-test version of the EVACUATION
+replay above.
+
+Checks: `ruff format --check`, `ruff check` clean; `mypy src` (run from inside
+`mission-interpreter/`) clean, no issues in 48 source files. Full `pytest` (396 collected): 394
+passed, 2 skipped, 2 failed — both failures (`test_filter.py::test_real_sample_excludes_every_
+other_side_and_own_side_late_activation`, `test_synth_live_ollama.py::test_synthesize_against_
+real_sample_mission_and_live_model`) are `skipif`-guarded live/real-sample-dependent tests in
+modules this commit never touches (`filter.py`, `synth`/live-Ollama wiring), and the second fails
+on a pre-existing signature mismatch (`synthesize_mission_understanding() missing 1 required
+positional argument: 'own_side'`) unrelated to tags/briefing rendering — pre-existing
+environment/signature drift, not a regression from this fix. The targeted suite for the touched
+files (`test_service_briefing_text.py`, `test_schema_pilot_brief_page.py`, `test_schema_tags.py`)
+is 55/55 green.
+
+No scope drift: the commit touches exactly the four files the fix required, nothing in the
+loadout/navaid-split work from the earlier commits is re-opened.
+
+### Re-review Verdict
+APPROVED
+
+### Re-review Confidence
+Full read of the commit diff; live read-only replay of the EVACUATION mission through
+`render_pilot_briefing` (corrected after an initial misfire against the wrong checkout); grepped
+import blocks for a cycle; ran format/lint/type/targeted-tests plus the full suite.
