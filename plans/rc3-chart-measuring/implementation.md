@@ -1131,3 +1131,18 @@ Built in the main loop on `feature/rc3-eraser` from `eraser-spec.md` E1-E4.
   carve-out no longer applies with Shift, so Shift + press on a ruler body turns it. Checked in
   headless Chrome: a Shift press erased (on the active layer only), the toolbar showed Eraser
   while Shift was down and the pen again after it was released.
+
+## Tool cursor (2026-12-09, light workflow)
+
+`tool-cursor-spec.md` P1-P4, built in the main loop (user: *"this map tool work is very
+iterative and experimental and light. use a lightweight workflow for this."*).
+
+- `drawing.js` draws the pointer tool on its overlay after the layers: the harppi's pen shape
+  (drawing colour body, wooden cone, coloured tip, dark cap) with its tip on the pointer, or a
+  pink-and-blue rubber block with the dashed size circle for the eraser (also for Shift with a
+  pen). Fixed screen size, leaning up-right. The system cursor is hidden while one shows.
+- Hidden in hand mode, off the 32m tier, off the chart, and where a press would grab a tool:
+  `chart-tools.js` exposes `pressWouldGrab(chartPoint, shiftKey)`, the same decision its press
+  handler makes (`hitGrabs`, now shared), wired through `index.html`. A stroke in progress keeps
+  its pen shown.
+- Checked in headless Chrome: pen, Shift-eraser, over a tool (nothing, normal cursor), hand.

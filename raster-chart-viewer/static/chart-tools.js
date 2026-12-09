@@ -441,6 +441,35 @@
         return pickNearestEdge(chartPoint, candidates);
       }
 
+      // Whether a press on `hit` (findHit's result at `chartPoint`) grabs the tool, or is left for
+      // drawing.js.
+      function hitGrabs(hit, chartPoint, shiftKey) {
+        // snap-spec.md: the snap band overlaps the ruler body on the ticked-edge side, so a
+        // marker press there would otherwise be read as "move the ruler" (hit.zone.zone ===
+        // "body"). The user's own intent is that pressing near the ticked edge with a marker
+        // draws along it instead -- so while a marker is selected (not "hand" mode) and the point
+        // is within *any* enabled tool's own snap band, a body press is left untouched here (no
+        // gesture started, no stopPropagation) so drawing.js's own onPress sees it instead. An end
+        // handle still always rotates its tool, snap band or not -- not asked for otherwise, and
+        // the handles are small enough that this is not expected to matter in practice.
+        // Eraser E6: with Shift held a pen erases instead, and Shift on a tool turns it -- so the
+        // carve-out does not apply.
+        return !(
+          hit.zone.zone === "body" &&
+          !shiftKey &&
+          options.isMarkerActive &&
+          options.isMarkerActive() &&
+          findNearestSnapEdge(chartPoint)
+        );
+      }
+
+      // Tool cursor P4: whether a press at `chartPoint` (with `shiftKey`) would grab a tool --
+      // the same decision onPointerDownCapture makes -- so drawing.js hides its pen there.
+      function pressWouldGrab(chartPoint, shiftKey) {
+        var hit = findHit(chartPoint);
+        return Boolean(hit) && hitGrabs(hit, chartPoint, Boolean(shiftKey));
+      }
+
       // Native pointer handling, capture phase, on chartAreaElement -- the common ancestor of
       // `#tools-overlay`, `#draw-overlay` and `#viewer` (the same "capture phase on an ancestor
       // runs first, structurally" reasoning RC-2's multitouch fix verified against the vendored
@@ -473,26 +502,7 @@
           return;
         }
         var hit = findHit(chartPoint);
-        if (!hit) {
-          return;
-        }
-        // snap-spec.md: the snap band overlaps the ruler body on the ticked-edge side, so a
-        // marker press there would otherwise be read as "move the ruler" (hit.zone.zone ===
-        // "body"). The user's own intent is that pressing near the ticked edge with a marker
-        // draws along it instead -- so while a marker is selected (not "hand" mode) and the point
-        // is within *any* enabled tool's own snap band, a body press is left untouched here (no
-        // gesture started, no stopPropagation) so drawing.js's own onPress sees it instead. An end
-        // handle still always rotates its tool, snap band or not -- not asked for otherwise, and
-        // the handles are small enough that this is not expected to matter in practice.
-        // Eraser E6: with Shift held a pen erases instead, and Shift on a tool turns it -- so the
-        // carve-out does not apply.
-        if (
-          hit.zone.zone === "body" &&
-          !e.shiftKey &&
-          options.isMarkerActive &&
-          options.isMarkerActive() &&
-          findNearestSnapEdge(chartPoint)
-        ) {
+        if (!hit || !hitGrabs(hit, chartPoint, e.shiftKey)) {
           return;
         }
         var tool = hit.tool;
@@ -707,6 +717,7 @@
         clearAll: clearAll,
         setKindEnabled: setKindEnabled,
         onTerrainOpened: onTerrainOpened,
+        pressWouldGrab: pressWouldGrab,
         // Repaint every instance now, for a change the viewport does not signal (a tool kind's
         // own appearance changing, e.g. ruler.js's tools-config.json arriving, U27).
         redraw: redraw,

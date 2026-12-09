@@ -200,6 +200,8 @@ drawingController = PetrobrainDrawing.createController({
   // RC-3 next stage: the narrow interface to the nearest ticked edge (if any), so a marker stroke
   // can snap to it without drawing.js reaching into ruler.js's own geometry.
   findNearestSnapEdge: chartTools.findNearestSnapEdge,
+  // Tool cursor P4: no pen or eraser at the pointer where a press would grab a tool.
+  pressWouldGrab: chartTools.pressWouldGrab,
   // Harppi H22: the pen shows the selected colour, so repaint the tools when it changes.
   onModeChange: function () {
     chartTools.redraw();

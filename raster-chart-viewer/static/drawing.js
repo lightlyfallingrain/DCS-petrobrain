@@ -570,6 +570,9 @@
         hoverPoint: null,
         // E6: Shift is held. With a pen selected, the eraser is what acts (effectiveMode).
         shiftHeld: false,
+        // Tool cursor P4: a press at the pointer would grab a ruler/harppi/rose, so neither the
+        // pen nor the eraser is shown there.
+        hoverOverTool: false,
         spaceHeld: false,
         terrainKey: null,
         store: createStore(),
@@ -736,20 +739,114 @@
         }
       }
 
-      function drawEraserOutline(scale) {
-        var p = state.hoverPoint;
-        if (effectiveMode() !== ERASER || !p || !isFiniteNumber(p.x) || !isFiniteNumber(p.y)) {
-          return;
+      // Tool cursor (tool-cursor-spec.md P1-P4, user 2026-12-09: "take the pen that the harppi
+      // -tool draws ... Tip of pen follows mouse cursor. Pen color = draw color. When eraser is
+      // active, visualize an eraser respectively."). Fixed screen size, leaning up-right like a
+      // pen in a right hand; the tip (or the eraser's working end) sits on the pointer.
+      var POINTER_TOOL_DIR = { x: Math.SQRT1_2, y: -Math.SQRT1_2 };
+      var PEN_LENGTH_PX = 64;
+      var PEN_WIDTH_PX = 10;
+      var ERASER_LENGTH_PX = 44;
+      var ERASER_WIDTH_PX = 20;
+      var OUTLINE = "rgba(30, 30, 30, 0.8)";
+
+      function along(tip, f, length) {
+        return { x: tip.x + POINTER_TOOL_DIR.x * f * length, y: tip.y + POINTER_TOOL_DIR.y * f * length };
+      }
+
+      // A quad from a to b, `wa` wide at a and `wb` at b (harppi.js's taperedQuad, for this
+      // module's own fixed direction).
+      function quad(a, b, wa, wb) {
+        var nx = -POINTER_TOOL_DIR.y;
+        var ny = POINTER_TOOL_DIR.x;
+        return [
+          { x: a.x + (nx * wa) / 2, y: a.y + (ny * wa) / 2 },
+          { x: b.x + (nx * wb) / 2, y: b.y + (ny * wb) / 2 },
+          { x: b.x - (nx * wb) / 2, y: b.y - (ny * wb) / 2 },
+          { x: a.x - (nx * wa) / 2, y: a.y - (ny * wa) / 2 }
+        ];
+      }
+
+      function fillQuad(pts, fill, stroke) {
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (var i = 1; i < pts.length; i++) {
+          ctx.lineTo(pts[i].x, pts[i].y);
         }
+        ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+        if (stroke) {
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = stroke;
+          ctx.stroke();
+        }
+      }
+
+      // P1: the harppi's pen -- a body in the drawing colour, a wooden cone, a coloured tip --
+      // with a dark cap at the back.
+      function drawPenAt(tip, color) {
+        var L = PEN_LENGTH_PX;
+        var W = PEN_WIDTH_PX;
+        var coneStart = along(tip, 0.22, L);
+        var bodyEnd = along(tip, 0.9, L);
+        fillQuad(quad(coneStart, bodyEnd, W, W), color, OUTLINE);
+        fillQuad(quad(bodyEnd, along(tip, 1, L), W, W), "rgba(24, 24, 28, 0.95)", OUTLINE);
+        fillQuad(quad(tip, coneStart, 0, W), "rgba(230, 210, 170, 0.95)", OUTLINE);
+        fillQuad(quad(tip, along(tip, 0.09, L), 0, W * 0.4), color, null);
+      }
+
+      // P2: a rubber block, pink at the working end, in a blue sleeve.
+      function drawEraserAt(end) {
+        var L = ERASER_LENGTH_PX;
+        var W = ERASER_WIDTH_PX;
+        var sleeve = along(end, 0.38, L);
+        fillQuad(quad(end, sleeve, W, W), "rgba(240, 160, 170, 0.97)", OUTLINE);
+        fillQuad(quad(sleeve, along(end, 1, L), W, W), "rgba(45, 95, 170, 0.97)", OUTLINE);
+      }
+
+      // E5: the dashed circle the eraser clears.
+      function drawEraserOutline(p, scale) {
         var radius = screenLineWidth(scale, state.eraserWidthPx, MIN_SCREEN_WIDTH_PX) / 2;
         ctx.save();
-        ctx.globalCompositeOperation = "source-over";
         ctx.setLineDash(ERASER_OUTLINE_DASH_PX);
         ctx.lineWidth = ERASER_OUTLINE_LINE_PX;
         ctx.strokeStyle = "#000";
         ctx.beginPath();
         ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
         ctx.stroke();
+        ctx.restore();
+      }
+
+      // What the pointer shows now: "pen", "eraser" or null (P3 hand, P4 over a tool, off the
+      // chart). A stroke in progress keeps its tool shown even over a tool.
+      function pointerTool() {
+        var p = state.hoverPoint;
+        if (!state.enabled || !p || !isFiniteNumber(p.x) || !isFiniteNumber(p.y)) {
+          return null;
+        }
+        if (state.hoverOverTool && !state.activeStroke) {
+          return null;
+        }
+        var mode = effectiveMode();
+        return mode === ERASER ? "eraser" : isAllowedColor(mode) ? "pen" : null;
+      }
+
+      function drawPointerTool(scale) {
+        var which = pointerTool();
+        viewerElement.style.cursor = which ? "none" : "";
+        if (!which) {
+          return;
+        }
+        var p = state.hoverPoint;
+        ctx.save();
+        ctx.globalCompositeOperation = "source-over";
+        if (which === "eraser") {
+          drawEraserOutline(p, scale);
+          drawEraserAt(p);
+        } else {
+          drawPenAt(p, state.mode);
+        }
         ctx.restore();
       }
 
@@ -763,9 +860,16 @@
         }
         var rect = viewerElement.getBoundingClientRect();
         state.hoverPoint = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-        if (effectiveMode() === ERASER) {
-          redraw();
+        state.hoverOverTool = false;
+        if (typeof options.pressWouldGrab === "function" && viewer.viewport) {
+          var img = viewer.viewport.viewerElementToImageCoordinates(
+            new OpenSeadragon.Point(state.hoverPoint.x, state.hoverPoint.y)
+          );
+          if (isFiniteNumber(img.x) && isFiniteNumber(img.y)) {
+            state.hoverOverTool = options.pressWouldGrab({ x: img.x, y: img.y }, state.shiftHeld);
+          }
         }
+        redraw();
       }
 
       function onHoverLeave() {
@@ -782,6 +886,7 @@
         // returns before the "open" event -- see onTierOpened): nothing to draw this frame. A
         // later update-viewport/animation/resize call catches it up.
         if (!state.enabled || !viewer.viewport) {
+          viewerElement.style.cursor = ""; // tool cursor P3: no pen or eraser off the 32m tier
           return;
         }
         ctx.save();
@@ -823,7 +928,7 @@
           ctx.drawImage(layerCanvas, 0, 0);
           ctx.restore();
         });
-        drawEraserOutline(scale);
+        drawPointerTool(scale);
         ctx.restore();
       }
 
