@@ -52,7 +52,7 @@
   #chart-area {
     position: absolute;
     top: 44px;
-    left: 0;
+    left: 30px; /* L1: the layer bar's width */
     right: 0;
     bottom: 0;
   }
@@ -104,8 +104,7 @@
     scrollbar-color: #4e2f17 transparent;
   }
   #toolbox .draw-toolbar { flex-wrap: wrap; }
-  #toolbox #layers-toolbar, #toolbox #layer-rows { flex-direction: column; align-items: stretch; }
-  #toolbox .draw-toolbar button, #toolbox .layer-row { cursor: pointer; }
+  #toolbox .draw-toolbar button { cursor: pointer; }
   #toolbox .draw-tool-btn { width: 100%; }
   /* T8: pictures of the harppi and the rose at the bottom of the box, the buttons' width. */
   #toolbox .tool-preview { display: block; width: 100%; flex: none; }
@@ -148,21 +147,63 @@
   .draw-swatch.active { outline: 2px solid #ffffff; outline-offset: 2px; }
   /* U24, C11: a minimal layer-list -- one row per layer, click to select, checkbox to show/hide.
      No rename/delete/reorder this stage (not asked for; "UI/UX will be refined later"). */
+  /* L1/L2: the layer bar down the left edge, the top bar's colour, layers as vertical tabs. */
+  #layers-toolbar {
+    position: absolute;
+    top: 44px;
+    left: 0;
+    bottom: 0;
+    width: 30px;
+    box-sizing: border-box;
+    background: #262626;
+    border-right: 1px solid #3a3a3a;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    padding: 6px 0;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  #layers-toolbar.disabled { opacity: 0.5; }
+  #layer-rows { display: flex; flex-direction: column; gap: 4px; }
   .layer-row {
     display: flex;
+    flex-direction: column;
     align-items: center;
     gap: 4px;
-    padding: 3px 8px;
+    padding: 8px 0 10px;
+    margin-left: 3px;
     border: 1px solid #3a3a3a;
-    border-radius: 3px;
+    border-right: none;
+    border-radius: 6px 0 0 6px;
     cursor: pointer;
     font-size: 13px;
     background: #1b1b1b;
+    color: #cfcfcf;
   }
-  .layer-row.active { background: #3d5a80; border-color: #5b7fb0; }
+  .layer-row.active { background: #3d5a80; border-color: #5b7fb0; color: #fff; }
+  .layer-row input { margin: 0; }
+  .layer-row .layer-name { writing-mode: vertical-rl; white-space: nowrap; }
+  #add-layer-btn {
+    margin: 0 3px;
+    padding: 2px 0;
+    font-size: 16px;
+    background: #1b1b1b;
+    color: #e8e8e8;
+    border: 1px solid #3a3a3a;
+    border-radius: 4px;
+    cursor: pointer;
+  }
 </style>
 </head>
 <body>
+<!-- L1/L2 (user, 2026-12-09: "add narrow bar to left side of screen. same bg color as top bar.
+     put layers there, as verical tab labels."): one tab per layer, then "+" to add one. -->
+<div id="layers-toolbar">
+  <div id="layer-rows"></div>
+  <button id="add-layer-btn" type="button" title="Add a layer">+</button>
+</div>
 <div id="toolbar">
   <label for="terrain-select">Terrain</label>
   <select id="terrain-select"></select>
@@ -177,10 +218,6 @@
 </div>
 <div id="toolbox">
   <div id="draw-toolbar" class="draw-toolbar"></div>
-  <div id="layers-toolbar" class="draw-toolbar">
-    <button id="add-layer-btn" type="button" class="draw-tool-btn">+ Layer</button>
-    <div id="layer-rows" style="display: flex; gap: 4px;"></div>
-  </div>
   <div id="pen-picks"></div>
   <div id="mode-buttons"></div>
   <canvas id="ruler-preview" class="tool-preview"></canvas>
@@ -423,7 +460,9 @@ function renderLayers() {
       drawingController.setLayerVisible(layer.id, checkbox.checked);
     });
     var label = document.createElement("span");
+    label.className = "layer-name";
     label.textContent = layer.name;
+    row.title = layer.name + " -- click to draw on it; the box shows or hides it";
     row.appendChild(checkbox);
     row.appendChild(label);
     row.addEventListener("click", function () {
