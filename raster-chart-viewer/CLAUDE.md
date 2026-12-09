@@ -98,6 +98,9 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   one-time manual browser check (consistent with this project's js-light posture), done here as a
   real-server smoke test (every endpoint the page calls, served end-to-end) plus a `node --check`
   syntax check on the inline script, not a full browser render.
+- **`static/wear.js` (RC-3 T24)** -- the shared worn look of the ruler, harppi and rose (a seeded,
+  seamless scratch/stain texture fixed to each tool, and the slanted drafting font for their
+  numbers). Browser-only drawing with no pure core, so no node test; checked by screenshot.
 - **`static/drawing.js` (RC-2), `static/chart-tools.js`, `static/ruler.js`, `static/harppi.js`,
   `static/rose.js`, `static/toolbox.js`, `static/config-comments.js` and `static/wheel-pan.js` (RC-3) are the exception**: their DOM/OpenSeadragon (or, for the chart
   tools, DOM/pointer; for wheel-pan, DOM/wheel-event) wiring is still manual-only, but the pure

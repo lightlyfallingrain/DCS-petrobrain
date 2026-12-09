@@ -184,3 +184,19 @@ slide-in/out is planned.
 - **T23** (user, 2026-12-10: *"a bit stronger wood pattern, weathered"*): stronger, higher-contrast
   grain; dark stain blotches and pale scratches over both frame and well; a faint worn-light
   inner edge on the frame.
+
+## Worn Soviet drafting tools — user, 2026-12-10
+
+> *"make the tools themselvel look 70's soviet and used/weathered. both in toolbox and on map"*
+
+- **T24 — The ruler, harppi and rose look like a used 70s Soviet drafting kit, on the map and in
+  the toolbox** (same drawing code):
+  - ruler: aged amber-yellowed celluloid, still see-through, faded black ink, a half-worn
+    "ГОСТ 17435-72 СССР" mark along its lower edge (shown when there is room);
+  - rose: the same amber celluloid disc (a little less see-through than the pink one), faded ink;
+  - harppi: dull, slightly warm nickel-plated steel arms and bow;
+  - all three: scratches, scuffs, specks and faint stains fixed to the tool (they move and turn
+    with it and keep their size on it as the chart zooms, down to a floor), and numbers in a
+    narrow slanted drafting lettering.
+  Ticks and numbers stay drawn on top of the wear, so readings are unchanged. Pens, eraser, hand
+  and bin are not changed yet.
