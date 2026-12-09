@@ -57,3 +57,11 @@ Three questions put to the user with the mock (tinted clear disc, 1°/5°/10° t
   mid-drag. Supersedes R1's yellow rim circle (circles were dropped from the harppi, H19).
 - **R4 — The mock's look:** clear tinted plastic disc, dark engraving, 1° minor / 5° medium /
   10° major ticks, numbers every 10° (N/E/S/W at the cardinals), a centre cross.
+
+## Drawing through the disc — user, 2026-12-09
+
+Asked whether, with a pen selected, the clear middle should let the pen draw (only the rim
+grabbing), since as built a press anywhere on the disc grabs it. Answer: *"keep as is"*.
+
+- **R5 — The whole disc grabs, pen selected or not.** To read a bearing, draw the line first,
+  then lay the rose over it.
