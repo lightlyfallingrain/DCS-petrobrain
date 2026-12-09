@@ -496,12 +496,17 @@ def _split_comms_line(
     Text before the frequency is the name side: split on top-level
     separators (`_comms_name_side`: `_COMMS_DASH_SEP_RE`, then
     `_COMMS_COMMA_SEP_RE`, outside parentheses), a bare band
-    word dropped, the first piece the name and the rest -- e.g. "call
-    sign Baikal" -- folded into it in parentheses. Text after the
-    frequency is the purpose, leading separators and "for " stripped
-    (the column already says "What for"). Code facts (the radio/channel)
-    win over the model's own band word, dropped from the name's front
-    once a radio is shown (`_BAND_WORDS`)."""
+    word dropped; the first piece is the description, later pieces fold
+    into it in parentheses, and "call sign X" pieces (or "(call sign X)"
+    inside the name) are collected as call signs. Text after the
+    frequency is the purpose, leading separators, a "purpose:" label and
+    "for " stripped (the column already says "What for").
+
+    With a call sign, Name is the call sign and What for merges the
+    description and purpose (`_what_for`; 2026-12-09, user: "Volga" /
+    "Rubin"). Without one, Name is the description, its band word dropped
+    once a radio is shown (`_BAND_WORDS`; code facts win over the model's
+    own band word)."""
     freq_matches = list(_COMMS_FREQ_ANCHOR_RE.finditer(line))
     if len(freq_matches) != 1:
         return None
