@@ -239,6 +239,15 @@
       // opened but never got to close) rather than starting anything of its own.
       var gesture = null;
 
+      // T6 (user, 2026-12-09: "when dragging draw the tools on top of toolbox"): while a tool
+      // gesture is in progress the tools canvas is raised above the toolbox (index.html's
+      // #tools-overlay.dragging), so the dragged tool stays visible over the box.
+      function setDragging(on) {
+        if (canvas && canvas.classList) {
+          canvas.classList.toggle("dragging", on);
+        }
+      }
+
       function storageKey(terrainKey) {
         return "petrobrain-rc3-tools:" + terrainKey;
       }
@@ -494,6 +503,7 @@
               gesture.tool.handleDragEnd(gesture.zone);
             }
             gesture = null;
+            setDragging(false);
           }
           return;
         }
@@ -521,6 +531,7 @@
             tool.handleDragStart(hit.zone, { shiftKey: Boolean(e.shiftKey) }, chartPoint);
           }
         }
+        setDragging(true);
         // Toolbox (toolbox-spec.md T4): the toolbox floats over the chart outside this element,
         // so without capture a tool dragged across it -- or dropped on its own button inside it
         // (U22) -- would stop receiving moves and the release.
@@ -610,6 +621,7 @@
           return;
         }
         gesture = null;
+        setDragging(false);
         if (g.mode === "handle" && typeof g.tool.handleDragEnd === "function") {
           g.tool.handleDragEnd(g.zone);
         }

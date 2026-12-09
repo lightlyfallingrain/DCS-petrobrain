@@ -88,6 +88,8 @@
     z-index: 10;
   }
   #toolbox.dragging { cursor: grabbing; }
+  /* T6: during a tool drag chart-tools.js raises the tools canvas above the toolbox (z 10). */
+  #tools-overlay.dragging { z-index: 11; }
   /* T4 (user: "move all tool buttons into tool box"): the tool groups stack down the box, each
      wrapping to its width; the box scrolls if they do not fit. */
   #toolbox {

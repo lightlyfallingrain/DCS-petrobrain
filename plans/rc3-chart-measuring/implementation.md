@@ -1169,3 +1169,6 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
   removes the instance (alongside U22's own-button drop). Checked in headless Chrome with the
   real chart-tools and ruler over the vendored viewer: a ruler moved on the map stays, released
   in the box is removed, released just beside the box stays.
+- **T6**: `chart-tools.js` toggles a `dragging` class on the tools canvas for the length of a
+  gesture (start, release, abandon); `#tools-overlay.dragging` has z-index 11, over the box's 10.
+  Headless-Chrome screenshot mid-drag: the ruler shows over the box.

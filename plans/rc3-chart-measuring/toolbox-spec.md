@@ -46,3 +46,10 @@ built yet; this stage is the box.
   from the map. Applies to a move of any tool (ruler, harppi, rose); a release outside the box
   just ends the move. The drop on the tool's own button (U22) still works, being inside the box.
   "Return it to toolbox": nothing shows in the box yet; tools are still added with their buttons.
+
+## Tools over the box while dragging — user, 2026-12-09
+
+> *"when dragging draw the tools on top of toolbox"*
+
+- **T6 — While a tool is being dragged, the tools are drawn above the toolbox**, so the dragged
+  tool stays visible over it until it is released (and put away, T5). At rest the box is on top.
