@@ -237,6 +237,8 @@ var chartTools = PetrobrainChartTools.createManager({
   viewer: viewer,
   chartAreaElement: document.getElementById("chart-area"),
   canvas: document.getElementById("tools-overlay"),
+  // T5: a tool dropped anywhere in the toolbox is put away.
+  toolboxElement: document.getElementById("toolbox"),
   // RC-3 next stage: resolves the one case where a marker press and a ruler-body-move press
   // compete for the same point (chart-tools.js's own onPointerDownCapture comment).
   isMarkerActive: function () {

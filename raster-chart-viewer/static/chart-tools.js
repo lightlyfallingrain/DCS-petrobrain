@@ -614,10 +614,17 @@
           g.tool.handleDragEnd(g.zone);
         }
         if (g.mode === "move") {
+          var dropPoint = { x: e.clientX, y: e.clientY };
           var dropEl = dropTargets[g.tool.kind];
-          if (dropEl && pointInRect({ x: e.clientX, y: e.clientY }, dropEl.getBoundingClientRect())) {
-            // U22: dragging an instance onto its own toolbar button removes it, instead of just
-            // ending the move where it was dropped.
+          var box = options.toolboxElement;
+          if (
+            (box && pointInRect(dropPoint, box.getBoundingClientRect())) ||
+            (dropEl && pointInRect(dropPoint, dropEl.getBoundingClientRect()))
+          ) {
+            // T5 (user, 2026-12-09: "dragging any tool into the toolbox (mouse release inside
+            // toolbox area) will remove that tool from map, return it to toolbox"), and U22's
+            // drop onto the tool's own button: the instance is removed instead of the move just
+            // ending where it was dropped.
             removeInstance(g.tool);
             e.preventDefault();
             e.stopPropagation();

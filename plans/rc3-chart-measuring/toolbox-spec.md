@@ -36,3 +36,13 @@ built yet; this stage is the box.
   text. A press on a button or layer row works as before; only the box's own background drags
   it. Dragging a tool onto its button in the box still puts it away (U22): chart-tools.js now
   captures the pointer for a tool drag, so the drag carries on over the box.
+
+## Putting a tool away — user, 2026-12-09
+
+> *"dragging any tool into the toolbox (mouse release inside toolbox area) will remove that tool
+> from map, return it to toolbox"*
+
+- **T5 — A tool dragged (moved) and released anywhere inside the toolbox is put away:** removed
+  from the map. Applies to a move of any tool (ruler, harppi, rose); a release outside the box
+  just ends the move. The drop on the tool's own button (U22) still works, being inside the box.
+  "Return it to toolbox": nothing shows in the box yet; tools are still added with their buttons.

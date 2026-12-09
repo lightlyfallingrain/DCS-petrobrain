@@ -1165,3 +1165,7 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
   controls; `chart-tools.js` calls `setPointerCapture` on `#chart-area` when a tool gesture
   starts, so moves and the release keep arriving while the pointer is over the toolbox (which is
   outside `#chart-area`). Headless-Chrome screenshot checked.
+- **T5**: `chart-tools.js` takes an optional `toolboxElement`; a move released inside its rect
+  removes the instance (alongside U22's own-button drop). Checked in headless Chrome with the
+  real chart-tools and ruler over the vendored viewer: a ruler moved on the map stays, released
+  in the box is removed, released just beside the box stays.
