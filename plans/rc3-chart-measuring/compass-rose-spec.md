@@ -65,3 +65,9 @@ grabbing), since as built a press anywhere on the disc grabs it. Answer: *"keep 
 
 - **R5 — The whole disc grabs, pen selected or not.** To read a bearing, draw the line first,
   then lay the rose over it.
+
+## Approval — user, 2026-12-09
+
+> *"review + merge"*
+
+Live-tested by the user on `feature/rc3-compass-rose` (R2-R5). Next in RC-3: an eraser.
