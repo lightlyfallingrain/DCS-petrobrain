@@ -98,8 +98,8 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   one-time manual browser check (consistent with this project's js-light posture), done here as a
   real-server smoke test (every endpoint the page calls, served end-to-end) plus a `node --check`
   syntax check on the inline script, not a full browser render.
-- **`static/drawing.js` (RC-2), `static/chart-tools.js`, `static/ruler.js`, `static/harppi.js` and
-  `static/wheel-pan.js` (RC-3) are the exception**: their DOM/OpenSeadragon (or, for the chart
+- **`static/drawing.js` (RC-2), `static/chart-tools.js`, `static/ruler.js`, `static/harppi.js`,
+  `static/config-comments.js` and `static/wheel-pan.js` (RC-3) are the exception**: their DOM/OpenSeadragon (or, for the chart
   tools, DOM/pointer; for wheel-pan, DOM/wheel-event) wiring is still manual-only, but the pure
   core underneath each (drawing: layer/stroke list, undo/clear, point thinning, screen-width maths,
   JSON serialize/parse with pre-layers migration (U24), the marker-snap-to-ruler-edge
@@ -179,11 +179,14 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   touch-sets-spread (H3) is not implemented), `wheel-pan.js` (RC-3, 2026-12-09 feedback: a Mac
   touchpad two-finger scroll pans the chart instead of zooming it, via a capture-phase `wheel`
   listener on `#chart-area`; a touchpad pinch, detected by `ctrlKey`, and an ordinary mouse wheel
-  are left untouched and keep zooming) and `openseadragon/` (vendored release, see Tech stack
-  above).
+  are left untouched and keep zooming), `config-comments.js` (RC-3 U29: strips `/* */` and `//`
+  comments from `tools-config.json`, which documents its own fields in a block comment, before
+  `JSON.parse`; markers inside strings are kept, an unterminated block is an error) and
+  `openseadragon/` (vendored release, see Tech stack above).
 - `tests/` -- one test module per `src/` module, plus `tests/fixtures/` (synthetic DDS + fake
   terrain tree builders, never real DCS data); `tests/js/` -- Node's own test runner against
-  `drawing.js`'s, `chart-tools.js`'s, `ruler.js`'s, `harppi.js`'s and `wheel-pan.js`'s pure cores
+  `drawing.js`'s, `chart-tools.js`'s, `ruler.js`'s, `harppi.js`'s, `config-comments.js`'s and
+  `wheel-pan.js`'s pure cores
   (see Commands/Testing above).
 - `research/` -- dated findings from DCS RasterCharts investigation (root `CLAUDE.md`'s
   "investigator" section). `2026-11-16-rastercharts-all-terrains-recon.md` is the authority on file

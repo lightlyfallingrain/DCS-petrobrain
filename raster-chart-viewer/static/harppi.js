@@ -665,7 +665,11 @@
       // and positive, clamped to what the live config's arm length can reach (clampSpreadPx); a
       // new harppi (no stored length) opens to half the configured maximum spread.
       function factory(initial) {
-        var markerDrawActive = false; // set once per marker-end drag, see handleDragStart below
+        var markerDrawActive = false; // a stroke is open right now, see handleDragStart below
+        // A marker colour was selected when this pen-end drag began: the pen draws whenever Shift
+        // is not held (H15). Kept apart from markerDrawActive so releasing Shift mid-drag starts a
+        // fresh stroke instead of leaving the pen lifted for the rest of the drag (review-harppi.md).
+        var markerDrawWanted = false;
 
         var defaultSpreadPx = (spec.maxSpreadKm * CHART_PX_PER_KM) / 2;
         var storedSpreadPx = isFiniteNumber(initial.lengthPx) && initial.lengthPx > 0 ? initial.lengthPx : defaultSpreadPx;
@@ -712,10 +716,16 @@
               if (angle === null) {
                 return null;
               }
-              if (zone.part === "marker" && markerDrawActive && typeof options.extendStroke === "function") {
+              if (zone.part === "marker" && markerDrawWanted) {
                 var newMarker = core.markerPoint(tool.center, angle, spreadPx);
                 if (newMarker) {
-                  options.extendStroke([newMarker.x, newMarker.y]);
+                  if (!markerDrawActive && typeof options.beginStroke === "function") {
+                    // Shift was released mid-drag: put the pen down again where it now is.
+                    options.beginStroke([newMarker.x, newMarker.y]);
+                    markerDrawActive = true;
+                  } else if (markerDrawActive && typeof options.extendStroke === "function") {
+                    options.extendStroke([newMarker.x, newMarker.y]);
+                  }
                 }
               }
               return { center: tool.center, angleDeg: angle };
@@ -762,7 +772,8 @@
               return;
             }
             // H15: Shift held at the press lifts the pen for the whole drag.
-            markerDrawActive = Boolean(options.isMarkerActive && options.isMarkerActive()) && !(mods && mods.shiftKey);
+            markerDrawWanted = Boolean(options.isMarkerActive && options.isMarkerActive());
+            markerDrawActive = markerDrawWanted && !(mods && mods.shiftKey);
             if (markerDrawActive && typeof options.beginStroke === "function") {
               var spreadPx = core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm);
               var marker = core.markerPoint(tool.center, tool.angleDeg, spreadPx);
@@ -781,6 +792,7 @@
               options.endStroke();
             }
             markerDrawActive = false;
+            markerDrawWanted = false;
           },
           // Paints the instance onto chart-tools.js's shared canvas: the two arms (needle-to-hinge,
           // marker-to-hinge), the fixed engraved bow between them with its km scale (the current

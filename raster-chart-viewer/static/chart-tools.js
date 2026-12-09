@@ -677,13 +677,16 @@
         // (chart-px point; returns null, `{zone: "body"}` -- the manager's own generic
         // move-the-whole-tool gesture, no further code needed from the kind -- or `{zone:
         // "handle", ...}` with whatever extra fields the kind's own `handleDrag` reads, e.g.
-        // ruler.js's `end` or harppi.js's `part`), `handleDrag(zone, point)` (the whole zone
-        // object `hitTest` returned, and a chart-px point; returns the new state for dragging that
+        // ruler.js's `end` or harppi.js's `part`), `handleDrag(zone, point, mods)` (the whole zone
+        // object `hitTest` returned, a chart-px point, and `mods` = `{shiftKey}` read live on every
+        // move, harppi H15; returns the new state for dragging that
         // zone -- any of `{center, angleDeg, lengthPx}` it includes is applied, the rest left
         // unchanged -- or null for a degenerate drag, see ruler.js/harppi.js), optionally
-        // `handleDragStart(zone)`/`handleDragEnd(zone)` (fired once each as a "handle" gesture
-        // starts/ends, for a side effect the manager has no reason to know about -- harppi.js's
-        // own marker-end stroke), and `draw(ctx, project)` (`project(chartPoint)` -> screen
+        // `handleDragStart(zone, mods)`/`handleDragEnd(zone)` (fired once each as a "handle"
+        // gesture starts/ends, for a side effect the manager has no reason to know about --
+        // harppi.js's own marker-end stroke), optionally `shiftDragStart(point)`/
+        // `shiftDrag(state, point)` (a body drag with Shift held, ruler U31 / harppi H16: see
+        // onPointerMoveCapture), and `draw(ctx, project)` (`project(chartPoint)` -> screen
         // `{x, y}`; paints the instance onto the shared canvas, already scaled/cleared by the
         // manager). `dropTargetElement`, if given, is the toolbar element a dragged instance of
         // this kind is removed by dropping onto (U22).

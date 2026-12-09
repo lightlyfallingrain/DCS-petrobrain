@@ -1042,3 +1042,32 @@ radius and tick-length fractions, the major-tick-every-10-steps count) is tuned 
 derived numbers alone, not against an actual rendered harppi on a moving/zooming chart -- the
 plan's own "look later"/"first cuts to tune live" framing already expects this, same as every
 first-cut constant the ruler stage shipped with.
+
+### Harppi stage, live-feedback passes (2026-12-09)
+
+After the first build (above), the user live-tested on `feature/rc3-harppi` and the following
+landed, one commit each, all recorded with the user's own words in `harppi-spec.md` (H9–H16) or
+`plan.md` (U28–U32); 203 Node tests at the end.
+
+- **H9** hinge circle sets the spread along the needle-marker line (x/y swapped per feedback).
+- **H10/H11** smaller bow numbers outside the bow; ticks and numbers on the marker side only, arc
+  kept full width; minor ticks hidden below 3 screen px.
+- **H12 + U28** `label_size_km` for harppi and ruler; ruler `width_km`, harppi `arm_length_km`
+  (>= 0.55 x max spread) and `bow_radius_km`, all km on the map, each validated with a
+  whole-tool fallback. The earlier cap of the bow numbers at half the major-tick gap was removed
+  (it undercut every configured size, so the setting had no visible effect).
+- **U29** `tools-config.json` documents its own fields in a block comment; new
+  `static/config-comments.js` strips comments before parsing.
+- **H13/H14** harppi `minor_tick_km` and `major_tick_km` (numbers on majors only), kept separate
+  from the snap step `spread_step_km`; either of step / minor may be left out and takes the other.
+- **H15** Shift + drag on the pen end: pen end follows the pointer, needle fixed, spread
+  unsnapped; the pen is lifted while Shift is held. Review fix: releasing Shift mid-drag puts the
+  pen down again (a fresh stroke) instead of leaving it lifted for the rest of the drag.
+- **H16** Shift + drag on the needle: pen end fixed, needle follows (grab offset kept).
+- **U30** a ruler end's yellow circle rotates about the other end's scale-side corner (0 / max).
+- **U31** Shift + drag on the ruler body rotates about the far end's scale corner; Shift is read
+  live, so it can be pressed or released mid-drag. Generic `shiftDragStart`/`shiftDrag` hooks in
+  `chart-tools.js`, reused by H16.
+- **U32** Cmd-Z / Ctrl-Z = the Undo button (not mid-stroke, not in text fields).
+
+Touch versions of H15/H16/U31 are TBD by the user.
