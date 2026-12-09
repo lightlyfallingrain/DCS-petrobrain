@@ -25,6 +25,19 @@
   // 1:500k paper chart.
   var MARKER_WIDTH_CHART_PX = 16;
 
+  // RC-3 eraser (eraser-spec.md E1-E4): a mode beside the pens. An eraser stroke is stored in the
+  // active layer like a pen stroke, with its own width, and drawn with "destination-out" so it
+  // clears that layer's lines under it to transparent. Width in chart px, from
+  // tools-config.json `eraser.width_km` (E4 first cut: 1 km, twice the pen), bounded so a stored
+  // or configured value stays sane.
+  var ERASER = "eraser";
+  var CHART_PX_PER_KM = 1000 / 32; // the 32m tier, ruler.js's measured CHART_M_PER_PX
+  var DEFAULT_ERASER_WIDTH_KM = 1;
+  var ERASER_WIDTH_MIN_KM = 0.05;
+  var ERASER_WIDTH_MAX_KM = 20;
+  var ERASER_WIDTH_MIN_PX = ERASER_WIDTH_MIN_KM * CHART_PX_PER_KM;
+  var ERASER_WIDTH_MAX_PX = ERASER_WIDTH_MAX_KM * CHART_PX_PER_KM;
+
   // Floor on the on-screen stroke width in CSS px. Without it, a stroke zoomed far out would
   // render below one screen pixel and vanish entirely. First cut, chosen by eye.
   var MIN_SCREEN_WIDTH_PX = 1;
@@ -51,6 +64,31 @@
 
   function isAllowedColor(color) {
     return ALLOWED_COLORS.indexOf(color) !== -1;
+  }
+
+  function isSaneEraserWidth(widthPx) {
+    return isFiniteNumber(widthPx) && widthPx >= ERASER_WIDTH_MIN_PX && widthPx <= ERASER_WIDTH_MAX_PX;
+  }
+
+  // The eraser width (chart px) from a parsed tools-config.json object's optional `eraser`.
+  // Returns {widthPx, error}; invalid -> the default with the reason (same posture as the tools).
+  function eraserWidthFromConfig(config) {
+    var fallbackPx = DEFAULT_ERASER_WIDTH_KM * CHART_PX_PER_KM;
+    if (!config || typeof config !== "object" || config.eraser === undefined) {
+      return { widthPx: fallbackPx, error: null };
+    }
+    var e = config.eraser;
+    if (!e || typeof e !== "object" || Array.isArray(e)) {
+      return { widthPx: fallbackPx, error: "eraser must be an object" };
+    }
+    var km = e.width_km === undefined ? DEFAULT_ERASER_WIDTH_KM : e.width_km;
+    if (!isFiniteNumber(km) || km < ERASER_WIDTH_MIN_KM || km > ERASER_WIDTH_MAX_KM) {
+      return {
+        widthPx: fallbackPx,
+        error: "eraser.width_km must be a number from " + ERASER_WIDTH_MIN_KM + " to " + ERASER_WIDTH_MAX_KM
+      };
+    }
+    return { widthPx: km * CHART_PX_PER_KM, error: null };
   }
 
   // Default/first layer id. Layer ids are never reused or renumbered within a store (matching
@@ -141,13 +179,21 @@
 
   // Starts a new stroke with its first point and appends it to the *active* layer (U24). Returns
   // the stroke (so the caller can keep appending to it while the pointer is down), or null if
-  // there is no active layer, or the colour or point is not sane.
-  function beginStroke(store, color, point) {
+  // there is no active layer, or the colour or point is not sane. `color` may be ERASER, with
+  // `eraserWidthPx` (chart px) the width it keeps (E4); a pen stroke ignores it.
+  function beginStroke(store, color, point, eraserWidthPx) {
     var layer = activeLayer(store);
-    if (!layer || !isAllowedColor(color) || !isFinitePoint(point)) {
+    var isEraser = color === ERASER;
+    if (!layer || !(isAllowedColor(color) || isEraser) || !isFinitePoint(point)) {
+      return null;
+    }
+    if (isEraser && !isSaneEraserWidth(eraserWidthPx)) {
       return null;
     }
     var stroke = { color: color, points: [[point[0], point[1]]] };
+    if (isEraser) {
+      stroke.widthPx = eraserWidthPx;
+    }
     layer.strokes.push(stroke);
     return stroke;
   }
@@ -326,7 +372,11 @@
     var result = [];
     for (var i = 0; i < data.length; i++) {
       var stroke = data[i];
-      if (!stroke || typeof stroke !== "object" || !isAllowedColor(stroke.color)) {
+      if (!stroke || typeof stroke !== "object") {
+        continue;
+      }
+      var eraser = stroke.color === ERASER;
+      if (!(isAllowedColor(stroke.color) || (eraser && isSaneEraserWidth(stroke.widthPx)))) {
         continue;
       }
       if (!Array.isArray(stroke.points)) {
@@ -339,7 +389,11 @@
         }
       }
       if (points.length > 0) {
-        result.push({ color: stroke.color, points: points });
+        var parsed = { color: stroke.color, points: points };
+        if (eraser) {
+          parsed.widthPx = stroke.widthPx;
+        }
+        result.push(parsed);
       }
     }
     return result;
@@ -399,7 +453,9 @@
   // U33 (user, 2026-12-09: "keypress: '1' -> select red pen, '2' -> select blue pen, '3' ->
   // select black pen -- into config file"): tools-config.json's optional `keys` object maps a pen
   // colour to the one key that selects it. Left out, these defaults apply.
-  var DEFAULT_COLOR_KEYS = { red: "1", blue: "2", black: "3" };
+  // The eraser (E3, user: "key '0' for eraser") is configured the same way.
+  var DEFAULT_COLOR_KEYS = { red: "1", blue: "2", black: "3", eraser: "0" };
+  var KEYED_MODES = ALLOWED_COLORS.concat([ERASER]);
 
   // The key -> colour map to use from a parsed tools-config.json object. Returns {map, error}:
   // `map` is keyed by the lower-cased key. Valid means `keys` is an object whose entries name only
@@ -429,8 +485,8 @@
     for (var i = 0; i < names.length; i++) {
       var color = names[i];
       var key = keys[color];
-      if (ALLOWED_COLORS.indexOf(color) === -1) {
-        return fallback("keys: unknown pen colour '" + color + "' (use " + ALLOWED_COLORS.join(", ") + ")");
+      if (KEYED_MODES.indexOf(color) === -1) {
+        return fallback("keys: unknown pen '" + color + "' (use " + KEYED_MODES.join(", ") + ")");
       }
       if (typeof key !== "string" || key.length !== 1 || key === " ") {
         return fallback("keys." + color + " must be a single character other than space");
@@ -446,6 +502,9 @@
 
   var core = {
     ALLOWED_COLORS: ALLOWED_COLORS,
+    ERASER: ERASER,
+    CHART_PX_PER_KM: CHART_PX_PER_KM,
+    eraserWidthFromConfig: eraserWidthFromConfig,
     DEFAULT_COLOR_KEYS: DEFAULT_COLOR_KEYS,
     colorKeysFromConfig: colorKeysFromConfig,
     MARKER_WIDTH_CHART_PX: MARKER_WIDTH_CHART_PX,
@@ -504,7 +563,8 @@
 
       var state = {
         enabled: false,
-        mode: "hand", // "hand" | one of ALLOWED_COLORS
+        mode: "hand", // "hand" | one of ALLOWED_COLORS | ERASER
+        eraserWidthPx: DEFAULT_ERASER_WIDTH_KM * CHART_PX_PER_KM, // E4; replaced by setConfig
         spaceHeld: false,
         terrainKey: null,
         store: createStore(),
@@ -617,12 +677,17 @@
         return Math.sqrt(dx * dx + dy * dy);
       }
 
-      function drawStroke(widthPx, stroke) {
+      // A second canvas, the overlay's size, for composing a layer that holds eraser strokes on
+      // its own (E2): "destination-out" there clears only that layer's lines.
+      var layerCanvas = document.createElement("canvas");
+      var layerCtx = layerCanvas.getContext("2d");
+
+      function drawStroke(ctx, widthPx, stroke) {
         if (stroke.points.length === 0) {
           return;
         }
-        ctx.strokeStyle = stroke.color;
-        ctx.fillStyle = stroke.color;
+        ctx.strokeStyle = stroke.color === ERASER ? "#000" : stroke.color;
+        ctx.fillStyle = stroke.color === ERASER ? "#000" : stroke.color;
         ctx.lineWidth = widthPx;
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
@@ -655,16 +720,42 @@
         }
         ctx.save();
         ctx.scale(dpr, dpr);
-        var widthPx = screenLineWidth(computeScale(), MARKER_WIDTH_CHART_PX, MIN_SCREEN_WIDTH_PX);
+        var scale = computeScale();
+        var widthPx = screenLineWidth(scale, MARKER_WIDTH_CHART_PX, MIN_SCREEN_WIDTH_PX);
         // U24: every visible layer draws, in layer order; a hidden layer's strokes are skipped
-        // entirely, not just dimmed.
+        // entirely, not just dimmed. A layer with no eraser stroke draws straight onto the
+        // overlay as before; one with eraser strokes is composed on layerCanvas first, erasing
+        // with "destination-out", then copied over (E1/E2).
         state.store.layers.forEach(function (layer) {
           if (!layer.visible) {
             return;
           }
-          layer.strokes.forEach(function (stroke) {
-            drawStroke(widthPx, stroke);
+          var hasEraser = layer.strokes.some(function (stroke) {
+            return stroke.color === ERASER;
           });
+          if (!hasEraser) {
+            layer.strokes.forEach(function (stroke) {
+              drawStroke(ctx, widthPx, stroke);
+            });
+            return;
+          }
+          if (layerCanvas.width !== canvas.width || layerCanvas.height !== canvas.height) {
+            layerCanvas.width = canvas.width;
+            layerCanvas.height = canvas.height;
+          }
+          layerCtx.setTransform(1, 0, 0, 1, 0, 0);
+          layerCtx.clearRect(0, 0, layerCanvas.width, layerCanvas.height);
+          layerCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          layer.strokes.forEach(function (stroke) {
+            var eraser = stroke.color === ERASER;
+            layerCtx.globalCompositeOperation = eraser ? "destination-out" : "source-over";
+            drawStroke(layerCtx, eraser ? screenLineWidth(scale, stroke.widthPx, MIN_SCREEN_WIDTH_PX) : widthPx, stroke);
+          });
+          layerCtx.globalCompositeOperation = "source-over";
+          ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.drawImage(layerCanvas, 0, 0);
+          ctx.restore();
         });
         ctx.restore();
       }
@@ -673,7 +764,8 @@
         Array.prototype.forEach.call(toolbarContainer.children, function (btn) {
           var isActive =
             (btn.dataset.color && btn.dataset.color === state.mode) ||
-            (btn.dataset.tool === "hand" && state.mode === "hand");
+            (btn.dataset.tool === "hand" && state.mode === "hand") ||
+            (btn.dataset.tool === ERASER && state.mode === ERASER);
           btn.classList.toggle("active", Boolean(isActive));
           btn.disabled = !state.enabled;
         });
@@ -834,13 +926,14 @@
         // tool instance. advanceSnap, reused here for the very first point too, both confirms the
         // candidate still qualifies and supplies the start point's own projection (S3).
         state.snap = { snapped: false };
-        if (typeof options.findNearestSnapEdge === "function") {
+        // The eraser never snaps (E3).
+        if (typeof options.findNearestSnapEdge === "function" && state.mode !== ERASER) {
           var candidate = options.findNearestSnapEdge(imagePoint);
           var initial = advanceSnap(snapStateFromCandidate(candidate), point);
           state.snap = initial.state;
           point = initial.point;
         }
-        state.activeStroke = beginStroke(state.store, state.mode, point);
+        state.activeStroke = beginStroke(state.store, state.mode, point, state.eraserWidthPx);
         state.lastScreenPoint = [e.position.x, e.position.y];
         redraw();
       }
@@ -919,6 +1012,19 @@
         });
         toolbarContainer.appendChild(handBtn);
 
+        var eraserBtn = document.createElement("button");
+        eraserBtn.type = "button";
+        eraserBtn.className = "draw-tool-btn";
+        eraserBtn.dataset.tool = ERASER;
+        eraserBtn.textContent = "Eraser";
+        eraserBtn.title = "Rub out lines on the active layer";
+        eraserBtn.addEventListener("click", function () {
+          if (state.enabled) {
+            setMode(ERASER);
+          }
+        });
+        toolbarContainer.appendChild(eraserBtn);
+
         var undoBtn = document.createElement("button");
         undoBtn.type = "button";
         undoBtn.className = "draw-tool-btn";
@@ -969,9 +1075,14 @@
         setConfig: function (config) {
           var result = colorKeysFromConfig(config);
           if (result.error) {
-            console.warn("tools-config.json: " + result.error + "; using the default pen keys 1/2/3");
+            console.warn("tools-config.json: " + result.error + "; using the default keys 1/2/3, eraser 0");
           }
           colorKeyMap = result.map;
+          var eraser = eraserWidthFromConfig(config); // E4
+          if (eraser.error) {
+            console.warn("tools-config.json: " + eraser.error + "; using the built-in 1 km eraser");
+          }
+          state.eraserWidthPx = eraser.widthPx;
         },
         // Call on every terrain/tier open (U1): switches the sessionStorage bucket when the
         // terrain changed, and enables/disables the whole tool group depending on whether `tier`
@@ -1003,14 +1114,16 @@
         // mode) and the tool group is enabled -- chart-tools.js's own `onPointerDownCapture` reads
         // this to resolve the one case where a marker press and a ruler-body-move press compete
         // for the same point (see that module's comment).
+        // A pen colour only: in eraser mode tool bodies grab as in hand mode and the harppi pen
+        // does not draw (E3).
         isMarkerActive: function () {
-          return state.enabled && state.mode !== "hand";
+          return state.enabled && isAllowedColor(state.mode);
         },
         // The currently selected marker colour, or null in hand mode / while disabled -- the
         // harppi's own narrow query (harppi.js's module comment) for drawing its marker tip in
         // the selected toolbar colour (harppi-spec.md H4).
         selectedMarkerColor: function () {
-          return state.enabled && state.mode !== "hand" ? state.mode : null;
+          return state.enabled && isAllowedColor(state.mode) ? state.mode : null;
         },
         // Whether the whole draw/layers tool group is currently interactive (tier === 32m) -- for
         // the page's own layers-toolbar UI to disable its controls in step with the rest of the
@@ -1029,7 +1142,7 @@
         // to check `isMarkerActive()`/`selectedMarkerColor()` first, but these guard anyway (sane
         // values: never start or extend a stroke with no colour to draw it in).
         beginExternalStroke: function (point) {
-          if (!state.enabled || state.mode === "hand" || !isFinitePoint(point)) {
+          if (!state.enabled || !isAllowedColor(state.mode) || !isFinitePoint(point)) {
             return null;
           }
           state.activeStroke = beginStroke(state.store, state.mode, point);

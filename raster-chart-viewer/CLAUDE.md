@@ -102,6 +102,8 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   `static/rose.js`, `static/config-comments.js` and `static/wheel-pan.js` (RC-3) are the exception**: their DOM/OpenSeadragon (or, for the chart
   tools, DOM/pointer; for wheel-pan, DOM/wheel-event) wiring is still manual-only, but the pure
   core underneath each (drawing: layer/stroke list, undo/clear, point thinning, screen-width maths,
+  eraser strokes (eraser-spec.md E1-E4: stored per layer with their own width, the
+  `eraser.width_km` config parse, and the eraser's key),
   JSON serialize/parse with pre-layers migration (U24), the marker-snap-to-ruler-edge
   geometry/state machine (snap-spec.md: `projectPointOnSegment`, `distanceBetweenPoints`,
   `snapStateFromCandidate`, `advanceSnap`, `setSnappedEndpoint`), and the harppi's own narrow

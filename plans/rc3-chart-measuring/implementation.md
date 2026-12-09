@@ -1102,3 +1102,20 @@ Built in the main loop on `feature/rc3-compass-rose` from `compass-rose-spec.md`
 - The radius rides in the shared persisted `lengthPx`; a restored radius outside 0.5-500 km is
   replaced by the configured one.
 - `tests/js/rose.test.mjs`; 206 Node tests in all.
+
+## Eraser stage (2026-12-09)
+
+Built in the main loop on `feature/rc3-eraser` from `eraser-spec.md` E1-E4.
+
+- `drawing.js`: an `eraser` mode beside the pens (toolbar "Eraser", key `0`, configurable in
+  `keys`). An eraser stroke is stored in the active layer with its own `widthPx` (from
+  `tools-config.json` `eraser.width_km`, default 1 km, bounded 0.05-20 km on parse and restore)
+  and drawn with `destination-out`. A layer holding eraser strokes is composed on its own
+  offscreen canvas and then copied onto the overlay, so the eraser clears only that layer; a
+  layer without one draws straight onto the overlay as before. Undo removes an eraser stroke
+  like any other, bringing back what it erased.
+- In eraser mode `isMarkerActive()` / `selectedMarkerColor()` report no pen, so tool bodies grab
+  as in hand mode and the harppi pen does not draw; the eraser never snaps to a ruler edge.
+- Checked in headless Chrome (a scratch page driving the real module): an eraser on the top
+  layer cut only that layer's line, the line below showed through the gap.
+- 213 Node tests.
