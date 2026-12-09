@@ -309,3 +309,46 @@ test("tickLabelKm prints km from the 0 end, clean for float chart-px steps", () 
   assert.equal(Ruler.tickLabelKm(0.25 * k), "0.25");
   assert.equal(Ruler.tickLabelKm(NaN), "");
 });
+
+// -- U30: rotation about the other end's scale-side corner ----------------------------------------
+
+function near(a, b, eps = 1e-6) {
+  return Math.abs(a - b) < eps;
+}
+
+for (const angleDeg of [0, 37, -120]) {
+  for (const dragged of [0, 1]) {
+    test(`rotateAboutHandle with width: end ${dragged} dragged at ${angleDeg} deg keeps the other scale corner fixed`, () => {
+      const center = { x: 500, y: 300 };
+      const L = 200;
+      const W = 30;
+      const before = Ruler.engravedEdgeLine(center, L, W, angleDeg);
+      const fixedBefore = dragged === 0 ? before.end : before.zero;
+      const pointer = { x: 123, y: 456 };
+      const r = Ruler.rotateAboutHandle(dragged, center, L, angleDeg, pointer, W);
+      assert.ok(r);
+      const after = Ruler.engravedEdgeLine(r.center, L, W, r.angleDeg);
+      const fixedAfter = dragged === 0 ? after.end : after.zero;
+      assert.ok(near(fixedAfter.x, fixedBefore.x) && near(fixedAfter.y, fixedBefore.y));
+      // The dragged handle (end centreline point) lies on the pivot-to-pointer ray.
+      const rad = (r.angleDeg * Math.PI) / 180;
+      const u = (dragged === 0 ? -1 : 1) * (L / 2);
+      const handle = { x: r.center.x + u * Math.cos(rad), y: r.center.y + u * Math.sin(rad) };
+      const cross = (handle.x - fixedAfter.x) * (pointer.y - fixedAfter.y) - (handle.y - fixedAfter.y) * (pointer.x - fixedAfter.x);
+      const dot = (handle.x - fixedAfter.x) * (pointer.x - fixedAfter.x) + (handle.y - fixedAfter.y) * (pointer.y - fixedAfter.y);
+      assert.ok(Math.abs(cross) < 1e-6 * L * 1000 && dot > 0);
+    });
+  }
+}
+
+test("rotateAboutHandle with width: grabbing the handle where it is changes nothing", () => {
+  const center = { x: 100, y: 50 };
+  const r = Ruler.rotateAboutHandle(1, center, 200, 0, { x: 200, y: 50 }, 20);
+  assert.ok(near(r.center.x, 100) && near(r.center.y, 50) && near(r.angleDeg, 0));
+});
+
+test("rotateAboutHandle with width returns null on the pivot corner or for non-finite input", () => {
+  // far end dragged: pivot is the zero corner at (0, 40) for this ruler
+  assert.equal(Ruler.rotateAboutHandle(1, { x: 100, y: 50 }, 200, 0, { x: 0, y: 40 }, 20), null);
+  assert.equal(Ruler.rotateAboutHandle(1, { x: 100, y: 50 }, 200, 0, { x: NaN, y: 40 }, 20), null);
+});

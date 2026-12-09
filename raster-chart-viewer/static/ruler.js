@@ -323,9 +323,20 @@
   // screen px). Returns null (sane values: keep the previous centre/angle) when the pointer sits
   // on top of the fixed end, or any input is non-finite -- a degenerate drag has no defined
   // direction and must not spin the ruler toward an arbitrary one.
-  function rotateAboutHandle(draggedEnd, center, lengthPx, angleDeg, pointerPoint) {
+  //
+  // U30 (user, 2026-12-09: "ruler rotate point is both end *corner* at scale side. The exact point
+  // where the scale shows 0 or max number."): given `widthPx`, the fixed point is the other end's
+  // corner on the ticked edge (engravedEdgeLine's `zero`/`end`), not the end's centreline point,
+  // and the dragged handle stays under the pointer. The handle sits at local (+-L/2, 0) and the
+  // pivot corner at (-+L/2, -W/2), so the corner-to-handle offset is (+-L, W/2) in the ruler's
+  // frame: the new angle turns that offset onto the corner-to-pointer direction. Without
+  // `widthPx` (or 0) this is the earlier centreline pivot.
+  function rotateAboutHandle(draggedEnd, center, lengthPx, angleDeg, pointerPoint, widthPx) {
     if (!isFiniteNumber(lengthPx) || lengthPx <= 0) {
       return null;
+    }
+    if (isFiniteNumber(widthPx) && widthPx > 0) {
+      return rotateAboutScaleCorner(draggedEnd, center, lengthPx, widthPx, angleDeg, pointerPoint);
     }
     var fixedEnd = endPointScreen(center, lengthPx, angleDeg, draggedEnd === 0 ? 1 : 0);
     if (!fixedEnd || !pointerPoint || !isFiniteNumber(pointerPoint.x) || !isFiniteNumber(pointerPoint.y)) {
@@ -347,6 +358,30 @@
     // opposite of the pointer's direction from the (far) fixed end -- hence the 180 deg flip.
     var newAngleDeg = normalizeAngleDeg(baseAngleDeg + (draggedEnd === 0 ? 180 : 0));
     return { center: newCenter, angleDeg: newAngleDeg };
+  }
+
+  function rotateAboutScaleCorner(draggedEnd, center, lengthPx, widthPx, angleDeg, pointerPoint) {
+    var edge = engravedEdgeLine(center, lengthPx, widthPx, angleDeg);
+    if (!edge || !pointerPoint || !isFiniteNumber(pointerPoint.x) || !isFiniteNumber(pointerPoint.y)) {
+      return null;
+    }
+    var pivot = draggedEnd === 0 ? edge.end : edge.zero;
+    var dx = pointerPoint.x - pivot.x;
+    var dy = pointerPoint.y - pivot.y;
+    var dist = Math.sqrt(dx * dx + dy * dy);
+    if (!isFiniteNumber(dist) || dist < 1e-6) {
+      return null;
+    }
+    var sign = draggedEnd === 0 ? -1 : 1;
+    // Corner-to-handle offset in the ruler's own frame, and corner-to-centre.
+    var offAngle = Math.atan2(widthPx / 2, sign * lengthPx);
+    var rad = Math.atan2(dy, dx) - offAngle;
+    var cu = sign * (lengthPx / 2);
+    var cv = widthPx / 2;
+    var cos = Math.cos(rad);
+    var sin = Math.sin(rad);
+    var newCenter = { x: pivot.x + cu * cos - cv * sin, y: pivot.y + cu * sin + cv * cos };
+    return { center: newCenter, angleDeg: normalizeAngleDeg((rad * 180) / Math.PI) };
   }
 
   var core = {
@@ -435,7 +470,8 @@
           // hit-test zone object, not just the end index -- `zone.end` is the only field this
           // kind's own zones ever carry (hitTestRuler's `{zone: "handle", end: 0 | 1}`).
           handleDrag: function (zone, point) {
-            return core.rotateAboutHandle(zone.end, tool.center, tool.lengthPx, tool.angleDeg, point);
+            var dims = rulerDimensionsPx(spec);
+            return core.rotateAboutHandle(zone.end, tool.center, tool.lengthPx, tool.angleDeg, point, dims.widthPx);
           },
           // RC-3 next stage (snap-spec.md S1/S2): the ticked edge a marker stroke may snap to, and
           // how close/far that counts, for chart-tools.js's own cross-instance "nearest edge wins"

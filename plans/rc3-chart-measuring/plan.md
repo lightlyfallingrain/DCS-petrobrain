@@ -85,6 +85,11 @@ clamping, persistence, the "one of each" rule — is re-derived below.
   and what a bad value does. The page strips `/* */` and `//` comments before parsing
   (`static/config-comments.js`; markers inside strings are kept, an unterminated block is an
   error). The file keeps its `.json` name, so an editor may flag the comments as JSON errors.
+- **U30 — The ruler pivots on the scale-side corner** (user, 2026-12-09: *"ruler rotate point is
+  both end \*corner\* at scale side. The exact point where the scale shows 0 or max number."*).
+  Dragging one end's yellow circle rotates the ruler about the *other* end's corner on the ticked
+  edge (the 0 or the max-number point), not about that end's centreline. The circles themselves
+  stay where they were; the dragged circle stays under the pointer.
 - **U22 — Multiple instances, added and removed by hand.** Each press of the "Ruler" toolbar
   button adds a *new* instance, horizontal, centred on the current view — it is no longer a
   single out/away toggle. Dragging an instance onto its toolbar button removes that instance. A
