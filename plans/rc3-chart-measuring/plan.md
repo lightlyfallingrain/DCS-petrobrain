@@ -79,6 +79,12 @@ clamping, persistence, the "one of each" rule — is re-derived below.
   2026-12-09: *"I don't see the label size setting having any effect"*): the harppi's earlier cap
   at half the tightest major-tick gap (~0.44 km) undercut every configured size, so it was removed;
   overlap at a large size is the config's choice.
+- **U29 — The config file documents itself** (user, 2026-12-09: *"I'd need to see the rules and
+  available config options in the config file itself as a block comment documentation"*).
+  `tools-config.json` opens with a block comment listing every field, its unit, default and rule,
+  and what a bad value does. The page strips `/* */` and `//` comments before parsing
+  (`static/config-comments.js`; markers inside strings are kept, an unterminated block is an
+  error). The file keeps its `.json` name, so an editor may flag the comments as JSON errors.
 - **U22 — Multiple instances, added and removed by hand.** Each press of the "Ruler" toolbar
   button adds a *new* instance, horizontal, centred on the current view — it is no longer a
   single out/away toggle. Dragging an instance onto its toolbar button removes that instance. A

@@ -137,7 +137,8 @@ test("rulerSpecFromConfig falls back to the built-in ruler, with a reason, on ba
 test("the shipped tools-config.json parses to a valid first ruler", async () => {
   const fs = await import("node:fs");
   const url = new URL("../../static/tools-config.json", import.meta.url);
-  const r = Ruler.rulerSpecFromConfig(JSON.parse(fs.readFileSync(url, "utf8")));
+  const { parseCommentedJson } = (await import("../../static/config-comments.js")).default;
+  const r = Ruler.rulerSpecFromConfig(parseCommentedJson(fs.readFileSync(url, "utf8")));
   assert.equal(r.error, null);
 });
 

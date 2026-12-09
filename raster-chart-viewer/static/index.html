@@ -130,6 +130,7 @@
 </div>
 
 <script src="openseadragon/openseadragon.min.js"></script>
+<script src="config-comments.js"></script>
 <script src="drawing.js"></script>
 <script src="chart-tools.js"></script>
 <script src="ruler.js"></script>
@@ -244,7 +245,11 @@ fetch("tools-config.json", { cache: "no-store" })
     if (!resp.ok) {
       throw new Error("HTTP " + resp.status);
     }
-    return resp.json();
+    return resp.text();
+  })
+  .then(function (text) {
+    // The file documents itself in comments (U29); strip them before parsing.
+    return window.PetrobrainConfigComments.parseCommentedJson(text);
   })
   .then(function (config) {
     rulerController.setConfig(config);
