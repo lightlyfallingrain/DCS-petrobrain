@@ -132,3 +132,11 @@ Comms channel, timing, presets, 2026-12-09 (user):
 Loadout, 2026-12-09 (user, mission key 95d9fb2a1df8, Mi-24P): console showed `8 x 9M120F Ataka
 (pylons 1, 4)` — *"for ATGM (in Mi-24 *only*) list the missile stations, not pylons."* Cause: the
 9M120F (and 9M220O) Ataka launchers were missing from the Mi-24 missile-tube CLSID list.
+
+Navaids under Allied operations, tag in text, 2026-12-09 (user, mission key 8180dad1d565,
+"EVACUATION"): five `INFERENCE: Outer marker Aleppo - 365 kHz`-style lines showed in the Allied
+operations section — *"These are in allied operation section, though they belong to navaids"* — and
+*"both navaids and comms names start with INFERENCE"* (`INFERENCE (VHF RP Kuweires Air Base (call
+sign Altair))`). Cause: that model run filed the beacons under `comms` and copied the epistemic tag
+it is asked to put in a field into every line's text. Code now strips a leading tag and moves
+kHz-only comms lines to Navaids (no duplicates).

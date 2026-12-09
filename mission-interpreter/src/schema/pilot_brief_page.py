@@ -113,6 +113,16 @@ _MODEL_RADIO_PAREN_RE = re.compile(
     re.IGNORECASE,
 )
 
+#: A leading epistemic tag the model copied into the text (values of
+#: `schema.tags.EpistemicStatus`), with its own separator.
+_EPISTEMIC_TAG_PREFIX_RE = re.compile(
+    r"^\s*\(?\s*(?:FACT|OBSERVATION|INFERENCE|ASSUMPTION|UNKNOWN)\s*\)?\s*"
+    r"(?:[:\-–—]\s*|\s+(?=\S))"
+)
+
+#: A kHz frequency -- a comms line naming one and no MHz is a navaid.
+_KHZ_RE = re.compile(r"\b\d+(?:\.\d+)?\s*kHz\b", re.IGNORECASE)
+
 #: A navaid line's own frequency -- "NDB Al Hanadi - 414 kHz"
 #: (2026-12-09, user: "format navaids into table | name (wrapped) |
 #: frequency | MGRS |").
@@ -172,12 +182,15 @@ def build_pilot_brief_json(understanding: Mapping[str, Any]) -> dict[str, Any]:
     type_priors = _type_priors(understanding.get("type_prior"))
     own_side = facts.get("side")
 
+    raw_threat = narrative.get("threat") if narrative else None
     threat = build_threat_line(
-        type_priors, own_side, narrative.get("threat") if narrative else None
+        type_priors,
+        own_side,
+        _strip_epistemic_tag(raw_threat) if isinstance(raw_threat, str) else raw_threat,
     )
 
     raw_flights = facts.get("friendly_flights")
-    comms_items, roles, allied_notes, own_flight_note = _split_comms(
+    comms_items, roles, allied_notes, own_flight_note, navaid_lines = _split_comms(
         narrative.get("comms") if narrative else None,
         facts.get("radio_presets"),
         facts.get("ownship_unit_type"),
@@ -186,7 +199,12 @@ def build_pilot_brief_json(understanding: Mapping[str, Any]) -> dict[str, Any]:
 
     return {
         "mission_name": facts.get("mission_name"),
-        "mission_summary": narrative.get("mission_summary") if narrative else None,
+        "mission_summary": (
+            _strip_epistemic_tag(summary)
+            if narrative
+            and isinstance(summary := narrative.get("mission_summary"), str)
+            else None
+        ),
         "flight": _flight(facts, own_flight_note),
         "loadout": _loadout(facts.get("loadout"), facts.get("ownship_unit_type")),
         "threat": threat,
@@ -197,10 +215,9 @@ def build_pilot_brief_json(understanding: Mapping[str, Any]) -> dict[str, Any]:
         "friendly_ground": _friendly_ground(facts.get("friendly_ground")),
         "comms": comms_items,
         "nav_table": _nav_table(facts.get("nav_table")),
-        "navaids": [
-            _navaid_item(line)
-            for line in _string_list(narrative.get("ndbs") if narrative else None)
-        ],
+        "navaids": _navaids(
+            _string_list(narrative.get("ndbs") if narrative else None), navaid_lines
+        ),
         "weather": facts.get("weather"),
         "departure": _departure(facts),
         "radio_presets": _radio_presets_cockpit(
@@ -226,9 +243,36 @@ def _tagged_value(tagged: Any) -> Mapping[str, Any] | None:
 
 
 def _string_list(raw: Any) -> list[str]:
+    """A narrative list's string items, each without a leading epistemic
+    tag (`_strip_epistemic_tag`)."""
     if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
         return []
-    return [item for item in raw if isinstance(item, str)]
+    return [_strip_epistemic_tag(item) for item in raw if isinstance(item, str)]
+
+
+def _strip_epistemic_tag(line: str) -> str:
+    """`line` without a leading "INFERENCE: " / "FACT - " / "(ASSUMPTION)"
+    -- the model sometimes writes the tag it was asked to put in the
+    `epistemic_status` field into the text itself (2026-12-09, user:
+    "both navaids and comms names start with INFERENCE")."""
+    return _EPISTEMIC_TAG_PREFIX_RE.sub("", line, count=1)
+
+
+def _navaids(ndb_lines: list[str], from_comms: list[str]) -> list[dict[str, Any]]:
+    """Navaids rows: the narrative's own `ndbs`, then any kHz-only line
+    the model put under comms instead (2026-12-09, user: "These are in
+    allied operation section, though they belong to navaids"), skipping a
+    line already listed (same name and frequency)."""
+    rows: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for line in [*ndb_lines, *from_comms]:
+        row = _navaid_item(line)
+        key = (str(row["name"]).casefold(), str(row["frequency"]))
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append(row)
+    return rows
 
 
 def _comms_item(
@@ -527,7 +571,7 @@ def _split_comms(
     radio_presets: Any,
     ownship_unit_type: Any,
     friendly_flights: Any,
-) -> tuple[list[dict[str, Any]], dict[object, str], list[str], str | None]:
+) -> tuple[list[dict[str, Any]], dict[object, str], list[str], str | None, list[str]]:
     """Splits `narrative.comms` into: the lines with a frequency (stay in
     Comms, resolved against the file's own radio presets); the
     text-named contacts matched to an Allied-operations table row (their
@@ -535,7 +579,8 @@ def _split_comms(
     `group_id`); the ones matched to no row (returned as plain notes
     under the Allied operations table); and the player's own "own
     flight" self-description, if it says more than that (amendment,
-    2026-12-08, item 7/3)."""
+    2026-12-08, item 7/3); and kHz-only lines, which are navaids the
+    model filed under comms (2026-12-09)."""
     presets = radio_presets if isinstance(radio_presets, Mapping) else None
     unit_type = ownship_unit_type if isinstance(ownship_unit_type, str) else None
     flights = friendly_flights if isinstance(friendly_flights, Sequence) else ()
@@ -546,9 +591,13 @@ def _split_comms(
     own_flight_note: str | None = None
     matched_ids: set[object] = set()
 
+    navaid_lines: list[str] = []
     for line in _string_list(raw):
         if _FREQUENCY_RE.search(line):
             comms_items.append(_comms_item(line, presets, unit_type))
+            continue
+        if _KHZ_RE.search(line):
+            navaid_lines.append(line)
             continue
         if _OWN_FLIGHT_RE.search(line):
             role = _role_text(line)
@@ -562,7 +611,7 @@ def _split_comms(
             continue
         notes.append(line)
 
-    return comms_items, roles, notes, own_flight_note
+    return comms_items, roles, notes, own_flight_note, navaid_lines
 
 
 def _type_priors(raw: Any) -> tuple[CoalitionTypePrior, ...]:

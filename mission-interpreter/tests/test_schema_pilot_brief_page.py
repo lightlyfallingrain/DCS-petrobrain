@@ -1427,3 +1427,42 @@ def test_comms_comma_and_em_dash_style_splits_on_the_frequency() -> None:
             "frequency": "132.430 MHz",
         },
     ]
+
+
+def test_epistemic_tag_stripped_and_khz_comms_lines_become_navaids() -> None:
+    """2026-12-09, user, mission key 8180dad1d565: "These are in allied
+    operation section, though they belong to navaids" and "both navaids
+    and comms names start with INFERENCE". Lines from that reading."""
+    understanding = {
+        "briefing_facts": _tagged({"side": "red"}),
+        "narrative": _tagged(
+            {
+                "mission_summary": "INFERENCE: Cover the SOF landing.",
+                "threat": "",
+                "support": [],
+                "friendly_operations": [],
+                "comms": [
+                    "INFERENCE: Outer marker Aleppo - 365 kHz",
+                    "INFERENCE: NDB Al Safirah Military Base SAA - 723 kHz",
+                    "INFERENCE: VHF RP Kuweires Air Base (call sign Altair) - 118.500 MHz",
+                ],
+                "ndbs": ["INFERENCE: NDB Al Safirah Military Base SAA - 723 kHz"],
+            }
+        ),
+    }
+
+    page = build_pilot_brief_json(understanding)
+
+    assert page["mission_summary"] == "Cover the SOF landing."
+    assert page["allied_operations"]["notes"] == []
+    assert [row["name"] for row in page["comms"]] == [
+        "VHF RP Kuweires Air Base (call sign Altair)"
+    ]
+    assert page["navaids"] == [
+        {
+            "name": "NDB Al Safirah Military Base SAA",
+            "frequency": "723 kHz",
+            "mgrs": None,
+        },
+        {"name": "Outer marker Aleppo", "frequency": "365 kHz", "mgrs": None},
+    ]
