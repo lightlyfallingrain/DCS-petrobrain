@@ -314,7 +314,7 @@ test("tickLabelKm returns \"\" for non-finite input (sane values)", () => {
 test("harppiSpecFromConfig reads the first harppi when valid", () => {
   const result = Harppi.harppiSpecFromConfig({ harppis: [{ max_spread_km: 20, spread_step_km: 1 }] });
   assert.deepEqual(result, {
-    spec: { maxSpreadKm: 20, spreadStepKm: 1, labelSizeKm: 0.9, armLengthKm: 12.5, bowRadiusKm: 4.375 },
+    spec: { maxSpreadKm: 20, spreadStepKm: 1, majorTickKm: 10, labelSizeKm: 0.9, armLengthKm: 12.5, bowRadiusKm: 4.375 },
     error: null
   });
 });
@@ -358,8 +358,8 @@ test("harppiSpecFromConfig falls back when spread_step_km is below the minimum",
 });
 
 test("harppiSpecFromConfig falls back when step > max, or max exceeds the cap", () => {
-  assert.match(Harppi.harppiSpecFromConfig({ harppis: [{ max_spread_km: 5, spread_step_km: 10 }] }).error, /need spread_step_km/);
-  assert.match(Harppi.harppiSpecFromConfig({ harppis: [{ max_spread_km: 9999, spread_step_km: 1 }] }).error, /need spread_step_km/);
+  assert.match(Harppi.harppiSpecFromConfig({ harppis: [{ max_spread_km: 5, spread_step_km: 10 }] }).error, /need minor_tick_km/);
+  assert.match(Harppi.harppiSpecFromConfig({ harppis: [{ max_spread_km: 9999, spread_step_km: 1 }] }).error, /need minor_tick_km/);
 });
 
 test("harppiSpecFromConfig falls back once the tick count would exceed HARPPI_MAX_TICKS", () => {
@@ -373,6 +373,7 @@ test("DEFAULT_HARPPI_SPEC is the first cut: 40 km max, 0.5 km step, 0.9 km numbe
   assert.deepEqual(Harppi.DEFAULT_HARPPI_SPEC, {
     maxSpreadKm: 40,
     spreadStepKm: 0.5,
+    majorTickKm: 5,
     labelSizeKm: 0.9,
     armLengthKm: 25,
     bowRadiusKm: 8.75
@@ -399,5 +400,41 @@ test("harppiSpecFromConfig reads optional arm_length_km and bow_radius_km, and r
     const r = Harppi.harppiSpecFromConfig({ harppis: [{ ...base, ...extra }] });
     assert.equal(typeof r.error, "string", JSON.stringify(extra));
     assert.deepEqual(r.spec, Harppi.DEFAULT_HARPPI_SPEC);
+  }
+});
+
+// -- minor and major ticks (user, 2026-12-09: "harppi need minor and major ticks as well") -----
+
+test("quadrantTickList: a configured major step marks majors at its own multiples", () => {
+  const K = Harppi.CHART_PX_PER_KM;
+  const ticks = Harppi.quadrantTickList(25 * K, 40 * K, 0.5 * K, 2 * K);
+  assert.equal(ticks.length, 81);
+  // majors at 0, 2, 4, ... 40 km -> 21
+  assert.equal(ticks.filter((t) => t.major).length, 21);
+  assert.ok(ticks.filter((t) => t.major).every((t) => Math.abs((t.spreadPx / K) % 2) < 1e-6));
+  // a major step smaller than the minor step is not drawn (sane values)
+  assert.deepEqual(Harppi.quadrantTickList(25 * K, 40 * K, 0.5 * K, 0.25 * K), []);
+});
+
+test("harppiSpecFromConfig reads minor_tick_km and major_tick_km", () => {
+  const r = Harppi.harppiSpecFromConfig({ harppis: [{ max_spread_km: 40, minor_tick_km: 1, major_tick_km: 4 }] });
+  assert.equal(r.error, null);
+  assert.equal(r.spec.spreadStepKm, 1);
+  assert.equal(r.spec.majorTickKm, 4);
+});
+
+test("harppiSpecFromConfig: minor_tick_km wins over the older spread_step_km; major defaults to 10 minors", () => {
+  const r = Harppi.harppiSpecFromConfig({ harppis: [{ max_spread_km: 40, minor_tick_km: 0.25, spread_step_km: 2 }] });
+  assert.equal(r.spec.spreadStepKm, 0.25);
+  assert.equal(r.spec.majorTickKm, 2.5);
+  const legacy = Harppi.harppiSpecFromConfig({ harppis: [{ max_spread_km: 40, spread_step_km: 2 }] });
+  assert.equal(legacy.error, null);
+  assert.equal(legacy.spec.spreadStepKm, 2);
+});
+
+test("harppiSpecFromConfig falls back when major_tick_km is below minor_tick_km or not a number", () => {
+  for (const bad of [0.1, "5", NaN]) {
+    const r = Harppi.harppiSpecFromConfig({ harppis: [{ max_spread_km: 40, minor_tick_km: 0.5, major_tick_km: bad }] });
+    assert.match(r.error, /major_tick_km/);
   }
 });

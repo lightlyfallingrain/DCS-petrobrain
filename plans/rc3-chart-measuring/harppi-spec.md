@@ -113,4 +113,10 @@ marker side, and the minor ticks so dense they merge into a solid band.
   (user, 2026-12-09: *"we do'nt need ticks on the negatice numbers, but keep the arc"*).
 - **H12 — The bow number size is configurable** (user, 2026-12-09: *"make the text (number) size
   configurable"*): `label_size_km` in the first `harppis` entry, the text height on the map in km
-  (default 0.9). It still shrinks to fit between majors.
+  (default 0.9). ~~It still shrinks to fit between majors.~~ Superseded by U28: the configured
+  size wins, with no cap from the tick spacing.
+- **H13 — Configurable minor and major bow ticks** (user, 2026-12-09: *"harppi need minor and major
+  ticks as well. numbers for major ticks only."*): `minor_tick_km` (required; the spread snaps to
+  it; the older `spread_step_km` is still read when it is missing) and `major_tick_km` (optional,
+  default 10 x minor, at least the minor), the same names as the ruler's. Numbers on majors only.
+  Minor ticks closer than 3 screen px are still hidden at low zoom.

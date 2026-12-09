@@ -88,7 +88,18 @@
   // configurable") are optional in the config. Left out, the arm is maxSpreadKm /
   // ARM_LENGTH_SPREAD_MARGIN and the bow radius BOW_RADIUS_ARM_FRACTION of the arm -- 25 km and
   // 8.75 km for the default 40 km harppi.
-  var DEFAULT_HARPPI_SPEC = { maxSpreadKm: 40, spreadStepKm: 0.5, labelSizeKm: 0.9, armLengthKm: 25, bowRadiusKm: 8.75 };
+  // Minor and major ticks (user, 2026-12-09: "harppi need minor and major ticks as well. numbers
+  // for major ticks only"): spreadStepKm is the minor tick, and the spread snaps to it;
+  // majorTickKm is the numbered tick, optional in the config (default
+  // HARPPI_MAJOR_TICK_STEP_COUNT minor ticks).
+  var DEFAULT_HARPPI_SPEC = {
+    maxSpreadKm: 40,
+    spreadStepKm: 0.5,
+    majorTickKm: 5,
+    labelSizeKm: 0.9,
+    armLengthKm: 25,
+    bowRadiusKm: 8.75
+  };
   // A fixed-arm compass opens at most to 2 x arm; the arm must leave some margin above half the
   // maximum spread, or the hinge flattens onto the needle-marker line at full spread.
   var HARPPI_MIN_ARM_SPREAD_RATIO = 0.55;
@@ -401,11 +412,11 @@
   // spread -- draw() places each tick at bisectorAngleRad +/- this angle, so the current marker
   // arm (whose own angle is exactly apexHalfAngleRad(currentSpread, armLengthPx) from the
   // bisector) always points at the tick matching its own reading, the same way a real compass's
-  // engraved bow shows the opening against a fixed scale. `major` every
-  // HARPPI_MAJOR_TICK_STEP_COUNT steps, by the same tolerance-based test ruler.js's own
+  // engraved bow shows the opening against a fixed scale. `major` every `majorStepPx` of spread
+  // (optional; default HARPPI_MAJOR_TICK_STEP_COUNT steps), by the same tolerance-based test ruler.js's own
   // buildTickList uses (so a float step still lands exactly). Degenerate/non-finite input, or more
   // than HARPPI_MAX_TICKS, returns [] rather than NaN (sane values).
-  function quadrantTickList(armLengthPx, maxSpreadPx, tickStepPx) {
+  function quadrantTickList(armLengthPx, maxSpreadPx, tickStepPx, majorStepPx) {
     if (
       !isFiniteNumber(armLengthPx) || armLengthPx <= 0 ||
       !isFiniteNumber(maxSpreadPx) || maxSpreadPx <= 0 ||
@@ -417,7 +428,12 @@
     if (count > HARPPI_MAX_TICKS) {
       return [];
     }
-    var majorStepPx = tickStepPx * HARPPI_MAJOR_TICK_STEP_COUNT;
+    if (majorStepPx === undefined) {
+      majorStepPx = tickStepPx * HARPPI_MAJOR_TICK_STEP_COUNT;
+    }
+    if (!isFiniteNumber(majorStepPx) || majorStepPx < tickStepPx) {
+      return [];
+    }
     var ticks = [];
     for (var i = 0; i <= count; i++) {
       var spreadPx = i * tickStepPx;
@@ -462,18 +478,23 @@
       return fallback("first harppi is not an object");
     }
     var maxSpreadKm = h.max_spread_km;
-    var spreadStepKm = h.spread_step_km;
+    // minor_tick_km, as the ruler names it; the older spread_step_km is still read when it is absent.
+    var spreadStepKm = h.minor_tick_km === undefined ? h.spread_step_km : h.minor_tick_km;
     if (!isFiniteNumber(maxSpreadKm) || !isFiniteNumber(spreadStepKm)) {
-      return fallback("max_spread_km and spread_step_km must both be numbers");
+      return fallback("max_spread_km and minor_tick_km must both be numbers");
     }
     if (spreadStepKm < HARPPI_MIN_STEP_KM) {
-      return fallback("spread_step_km below " + HARPPI_MIN_STEP_KM);
+      return fallback("minor_tick_km below " + HARPPI_MIN_STEP_KM);
     }
     if (!(spreadStepKm <= maxSpreadKm && maxSpreadKm <= HARPPI_MAX_SPREAD_KM_CAP)) {
-      return fallback("need spread_step_km <= max_spread_km <= " + HARPPI_MAX_SPREAD_KM_CAP);
+      return fallback("need minor_tick_km <= max_spread_km <= " + HARPPI_MAX_SPREAD_KM_CAP);
     }
     if (maxSpreadKm / spreadStepKm > HARPPI_MAX_TICKS) {
       return fallback("more than " + HARPPI_MAX_TICKS + " scale ticks");
+    }
+    var majorTickKm = h.major_tick_km === undefined ? spreadStepKm * HARPPI_MAJOR_TICK_STEP_COUNT : h.major_tick_km;
+    if (!isFiniteNumber(majorTickKm) || majorTickKm < spreadStepKm) {
+      return fallback("major_tick_km must be a number no smaller than minor_tick_km");
     }
     var labelSizeKm = h.label_size_km === undefined ? DEFAULT_HARPPI_SPEC.labelSizeKm : h.label_size_km;
     if (!isFiniteNumber(labelSizeKm) || labelSizeKm < HARPPI_LABEL_SIZE_MIN_KM || labelSizeKm > HARPPI_LABEL_SIZE_MAX_KM) {
@@ -500,6 +521,7 @@
       spec: {
         maxSpreadKm: maxSpreadKm,
         spreadStepKm: spreadStepKm,
+        majorTickKm: majorTickKm,
         labelSizeKm: labelSizeKm,
         armLengthKm: armLengthKm,
         bowRadiusKm: bowRadiusKm
@@ -727,7 +749,12 @@
 
               var tickLenPx = Math.max(bowRadiusPx * TICK_LEN_BOW_FRACTION, 2);
               var majorTickLenPx = Math.max(bowRadiusPx * MAJOR_TICK_LEN_BOW_FRACTION, 4);
-              var ticks = core.quadrantTickList(armPx, spec.maxSpreadKm * CHART_PX_PER_KM, spec.spreadStepKm * CHART_PX_PER_KM);
+              var ticks = core.quadrantTickList(
+                armPx,
+                spec.maxSpreadKm * CHART_PX_PER_KM,
+                spec.spreadStepKm * CHART_PX_PER_KM,
+                spec.majorTickKm * CHART_PX_PER_KM
+              );
               // The configured label_size_km wins (user, 2026-12-09: "I don't see the label size
               // setting having any effect"): an earlier cap at half the tightest major gap
               // (~0.44 km for the default harppi) always undercut the configured size, so the
