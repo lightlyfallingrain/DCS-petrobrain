@@ -114,13 +114,21 @@ _LEADING_COUNT_RE = re.compile(r"^(?P<count>\d+)\s*x\s+")
 #: 7C25-455E-9A02-CEA51DB895E3}` is confirmed against a real Mi-24P
 #: mission's own loadout; the rest are pydcs's own Mi-24-specific
 #: variants/adapters for the same two missile families, not
-#: independently confirmed against real mission bytes.
+#: independently confirmed against real mission bytes. 2026-12-09
+#: (user: "for ATGM (in Mi-24 *only*) list the missile stations, not
+#: pylons", a mission carrying `{2x9M120F_Ataka_V}`): every twin launcher
+#: in `miz.weapon_names` that fills the Mi-24's missile tubes is listed,
+#: including the 9M120F and the anti-air 9M220O Ataka.
 _MI24_ATGM_CLSIDS: frozenset[str] = frozenset(
     {
         "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}",
         "{2x9M114_with_adapter}",
         "{2x9M120_Ataka_V}",
         "{2x9M120_Ataka_V_with_adapter}",
+        "{2x9M120F_Ataka_V}",
+        "{2x9M120F_Ataka_V_with_adapter}",
+        "{2x9M220_Ataka_V}",
+        "{2x9M220_Ataka_V_with_adapter}",
     }
 )
 

@@ -242,3 +242,28 @@ def test_loadout_display_items_defaults_to_non_mi24_rendering() -> None:
     assert loadout_display_items(pylons, stations) == [
         "4 x 9M114 Shturm (pylons 1, 2)",
     ]
+
+
+def test_mi24_ataka_9m120f_and_9m220_use_missile_stations() -> None:
+    """2026-12-09, user: "for ATGM (in Mi-24 *only*) list the missile
+    stations, not pylons" -- a real Mi-24P loadout with 9M120F Ataka on
+    editor hardpoints 1, 2, 5, 6 printed "(pylons 1, 4)". Every Ataka
+    twin launcher fills the missile tubes, so it gets station numbers."""
+    items = loadout_display_items(
+        (
+            "{2x9M120F_Ataka_V}",
+            "{2x9M120F_Ataka_V_with_adapter}",
+            "B_8V20A_OFP2",
+            "{2x9M120F_Ataka_V_with_adapter}",
+            "{2x9M120F_Ataka_V}",
+            "KORD_12_7_MI24_L",
+        ),
+        (1, 2, 4, 5, 6, 7),
+        ownship_unit_type="Mi-24P",
+    )
+    assert items[0] == "8 x 9M120F Ataka (stations 1, 2, 3, 4, 5, 6, 7, 8)"
+    assert any(item.startswith("20 x S-8OFP2 (pylon") for item in items)
+
+    for clsid in ("{2x9M220_Ataka_V}", "{2x9M220_Ataka_V_with_adapter}"):
+        (item,) = loadout_display_items((clsid,), (2,), ownship_unit_type="Mi-24P")
+        assert "(stations 5, 6)" in item

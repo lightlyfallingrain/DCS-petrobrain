@@ -128,3 +128,7 @@ Comms channel, timing, presets, 2026-12-09 (user):
 > caching at MI end help?"*
 >
 > *"split radio presets into it's own frame"*
+
+Loadout, 2026-12-09 (user, mission key 95d9fb2a1df8, Mi-24P): console showed `8 x 9M120F Ataka
+(pylons 1, 4)` — *"for ATGM (in Mi-24 *only*) list the missile stations, not pylons."* Cause: the
+9M120F (and 9M220O) Ataka launchers were missing from the Mi-24 missile-tube CLSID list.
