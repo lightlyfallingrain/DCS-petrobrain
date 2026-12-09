@@ -642,7 +642,34 @@
         return tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || element.isContentEditable;
       }
 
+      // The Undo button and Cmd-Z / Ctrl-Z (user, 2026-12-09: "Cmd-Z / Ctrl-Z act as undo"):
+      // removes the active layer's last stroke.
+      function undoLastStroke() {
+        if (!state.enabled) {
+          return;
+        }
+        undoStroke(state.store);
+        state.activeStroke = null;
+        saveStrokes();
+        redraw();
+      }
+
       function onKeyDown(e) {
+        if (
+          (e.key === "z" || e.key === "Z") &&
+          (e.metaKey || e.ctrlKey) &&
+          !e.shiftKey &&
+          !e.altKey &&
+          !isTypingTarget(document.activeElement)
+        ) {
+          // Not while a stroke is still being drawn: the press would otherwise drop the stroke
+          // under the pen and leave its pointer gesture dangling.
+          if (!state.activeStroke) {
+            undoLastStroke();
+          }
+          e.preventDefault();
+          return;
+        }
         if (e.code !== "Space" && e.key !== " ") {
           return;
         }
@@ -822,15 +849,7 @@
         undoBtn.className = "draw-tool-btn";
         undoBtn.textContent = "Undo";
         undoBtn.title = "Undo last stroke";
-        undoBtn.addEventListener("click", function () {
-          if (!state.enabled) {
-            return;
-          }
-          undoStroke(state.store);
-          state.activeStroke = null;
-          saveStrokes();
-          redraw();
-        });
+        undoBtn.addEventListener("click", undoLastStroke);
         toolbarContainer.appendChild(undoBtn);
 
         var clearBtn = document.createElement("button");

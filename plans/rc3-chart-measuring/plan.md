@@ -102,6 +102,10 @@ clamping, persistence, the "one of each" rule — is re-derived below.
   ruler keeps its angle relative to the grab point, so engaging Shift causes no jump; releasing it
   continues the move from where the ruler now is. The yellow end circles keep U30's behaviour.
   Touch: TBD (user).
+- **U32 — Cmd-Z / Ctrl-Z undo** (user, 2026-12-09: *"Cmd-Z / Ctrl-Z act as undo."*). Same as
+  the Undo button: removes the active layer's last stroke. Ignored while a stroke is being drawn
+  and while typing in a text field. Tool moves are not undoable (the Undo button never covered
+  them).
 - **U22 — Multiple instances, added and removed by hand.** Each press of the "Ruler" toolbar
   button adds a *new* instance, horizontal, centred on the current view — it is no longer a
   single out/away toggle. Dragging an instance onto its toolbar button removes that instance. A
