@@ -488,6 +488,37 @@
   pending** — user, 2026-12-09: *"replaced by the toolbox that was just implemented"* (the box
   pushed partly off-screen with 30% always visible, T9).
 
+  ## Layer bar stage — DONE 2026-12-10, merged to main as `c0951fb0`
+
+  The user's *"layer UX rework"*, built on `feature/rc3-layer-bar` in the lightweight map-tool
+  workflow (main loop, node checks plus headless-Chrome checks per step, one commit per request,
+  no agent chain). Spec: `plans/rc3-chart-measuring/layer-bar-spec.md` (L1-L14).
+
+  - **Bar:** layers leave the toolbox for a 30 px bar down the left edge, the top bar's colour,
+    one vertical tab per layer; the bin and "+" sit at its top.
+  - **On/off and the drawing layer:** a click switches a layer on/off (grey when off); lines go on
+    the top-most layer that is on (blue border); with all off nothing is drawn. The top tab is
+    painted last. Clear button gone.
+  - **Film:** switching on/off or deleting rolls the layer on/off from the left like a sheet of
+    film (1.2 s), and a layer that is on tints the map faintly (`layers.roll_seconds`,
+    `layers.film_opacity`).
+  - **Reorder, delete, rename:** drag a tab to reorder; drag it onto the bin to delete (no undo);
+    double-click to rename (a single click therefore waits 0.25 s).
+  - **Font:** layer names and the top bar in a typewriter face from the machine's own fonts.
+
+  **Review, Performance, Security, DoD:** not run, by the user's lightweight-workflow direction;
+  merged on the user's word (*"merge"*). Checks: `node --test` 228/228 on the merged tree, `node
+  --check` on the touched modules and the page script; no Python touched.
+
+  **Live:** checked headlessly (state after synthetic clicks/drags, screenshots, a frozen-clock
+  mid-roll frame); real-browser use of the tabs, the roll's feel and the film tint over the real
+  chart are `#needs-flight` on `main`.
+
+  **Second-order effect on what follows:** the drawing layer is no longer chosen, it is derived
+  (top-most on), so any future per-layer feature (colour, lock, opacity) has to fit that rule; and
+  layer delete has no undo, which a later stage may want.
+
+  ## Open questions for plan time
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined
      tool? Which one answers "how far and which way" fastest?
