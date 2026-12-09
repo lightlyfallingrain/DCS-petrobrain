@@ -80,13 +80,15 @@
     };
   }
 
-  // T3: the first position -- at the right edge, vertically centred.
+  // T3/T28: the first position -- the bottom-right corner, wholly on screen.
   function initialToolboxPosition(size, areaWidth, areaHeight) {
     if (!size) {
       return null;
     }
     return clampToolboxPosition(
-      { left: areaWidth - size.width - EDGE_MARGIN_PX, top: (areaHeight - size.height) / 2 },
+      // T28 (user, 2026-12-10: "tool box default initial location bottom right corner, fully
+      // visible"): in the bottom-right corner, a small gap from both edges.
+      { left: areaWidth - size.width - EDGE_MARGIN_PX, top: areaHeight - size.height - EDGE_MARGIN_PX },
       size,
       areaWidth,
       areaHeight

@@ -217,3 +217,5 @@ slide-in/out is planned.
   brings that pen onto the map (the pointer pen follows); a click still works as before.
 
 - **T27** (user, 2026-12-10: *"eraser too"*): the same for the toolbox eraser -- pressing it selects it, so it can be dragged out onto the map.
+
+- **T28** (user, 2026-12-10: *"tool box default initial location bottom right corner, fully visible"*): the box starts in the bottom-right corner of the map, 8 px from both edges, wholly on screen. Supersedes T3's vertical centring.

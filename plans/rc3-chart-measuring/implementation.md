@@ -1239,3 +1239,4 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
 - **T25**: `drawing.js` `drawPenAt`/`drawEraserAt` restyled with `wearOn` (wear.js) and an ageing overlay; harppi pen likewise; `toolbox.js` `drawTrashBin` repainted with wear. Headless screenshots checked.
 - **T26**: a `pointerdown` on each `.pen-pick` calls `setMode(color)` (click handler kept).
 - **T27**: `pointerdown` on the eraser control calls `setMode(ERASER)`.
+- **T28**: `initialToolboxPosition` top = area height - box height - margin; test updated.
