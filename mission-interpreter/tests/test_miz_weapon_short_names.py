@@ -6,6 +6,7 @@ documented fallback behaviour -- no invented expected values."""
 from __future__ import annotations
 
 from miz.weapon_short_names import (
+    _MISSILE_POD_RE,
     loadout_display_items,
     short_weapon_name,
     total_round_count,
@@ -46,6 +47,25 @@ def test_pod_prefixed_missile_pod_drops_the_pod_name_too() -> None:
     assert (
         short_weapon_name("{A6FD14D3-6D30-4C85-88A7-8D17BEE120E2}") == "6 x 9M127 Vikhr"
     )
+
+
+def test_pod_prefixed_missile_without_role_tag_drops_the_pod_name() -> None:
+    """2026-12-09, user: `"9S846 Strelets - 2 x 9M39 Igla"` -> `"2 x 9M39
+    Igla"`. The long name has no trailing `- AAM` tag; the same shape
+    covers the Apache's M299 Hellfire racks and the Gazelle's Mistral."""
+    assert short_weapon_name("{9S846_2xIGLA}") == "2 x 9M39 Igla"
+    assert short_weapon_name("{M299_4xAGM_114L}") == "4 x AGM-114L Hellfire"
+    assert short_weapon_name("{SA342_Mistral_L2}") == "2 x Mistral"
+
+
+def test_rocket_pod_and_dispenser_still_not_taken_as_missile_pods() -> None:
+    """The end-of-string alternative must not swallow shapes that continue
+    past the designation."""
+    assert (
+        _MISSILE_POD_RE.match("KMGU-2 - 96 x PTAB-2.5KO Dispenser (CBU) HEAT AP")
+        is None
+    )
+    assert _MISSILE_POD_RE.match("B-8V20A - 20 x UnGd Rkts, 80 mm S-8KOM") is None
 
 
 def test_guv_pods_use_the_hand_curated_override() -> None:

@@ -83,3 +83,8 @@ Cause: the round-4 overflow fix set `table-layout: fixed` on every table while t
 keep `width: 1%; white-space: nowrap`. Under fixed layout `1%` is taken literally (a few pixels),
 and the un-wrappable text spills over the neighbouring cell. Fix: auto layout again; the existing
 `overflow-wrap: anywhere` on text cells is what keeps long names inside the card.
+
+Weapon name, 2026-12-09 (user): *"weapon name `9S846 Strelets - 2 x 9M39 Igla` -> "`2 x 9M39 Igla`""*.
+The long name has no trailing role tag (`- AAM`), so the missile-pod shape did not match. Same shape,
+same fix: the Apache's M299 Hellfire racks (`M299 - 4 x AGM-114K Hellfire`) and the Gazelle's ATAM
+Mistral (`ATAM - 2 x Mistral`).

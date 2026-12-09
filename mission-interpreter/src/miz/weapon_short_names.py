@@ -57,9 +57,13 @@ _SINGLE_ROCKET_RE = re.compile(r"^\S.* - (?P<designation>[\w-]+) - \d+\s*mm UnGd
 #: other regex below also requires a different literal) covers both
 #: `{2x9M120_Ataka_V}` and siblings (no pod prefix) and the Vikhr pod
 #: (pod prefix present) with one rule, not a second hand-matched shape.
+#: The role tag may also be absent when the name ends right after the
+#: missile (2026-12-09, user: `"9S846 Strelets - 2 x 9M39 Igla"` ->
+#: `"2 x 9M39 Igla"`); the end-of-string anchor keeps rocket-pod and
+#: dispenser shapes, which continue past the designation, out.
 _MISSILE_POD_RE = re.compile(
     r"^(?:\S.* - )?(?P<count>\d+)\s*x\s+(?P<name>[\w.-]+(?:\s+\w+)?)\s*"
-    r"(?:\([^)]*\))?\s*-\s*(?:ATGM|AGM|AAM)\b"
+    r"(?:\([^)]*\))?\s*(?:-\s*(?:ATGM|AGM|AAM)\b|$)"
 )
 
 #: Cluster-dispenser shape (`KMGU-2`) -- unlike the rocket-pod shape,
