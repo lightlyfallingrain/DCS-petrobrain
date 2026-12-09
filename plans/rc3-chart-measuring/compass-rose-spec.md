@@ -71,3 +71,8 @@ grabbing), since as built a press anywhere on the disc grabs it. Answer: *"keep 
 > *"review + merge"*
 
 Live-tested by the user on `feature/rc3-compass-rose` (R2-R5). Next in RC-3: an eraser.
+
+- **R5** (user, 2026-12-10: *"draw faint lines from center point to each x*10 bearing"*): 36
+  faint hairlines (0.8 px, 22% ink) from the centre to the inner ring at every 10 deg, turning
+  with the disc; they start just past the centre cross so it stays clear, and run to the ticks
+  when the numbers are too small to draw.

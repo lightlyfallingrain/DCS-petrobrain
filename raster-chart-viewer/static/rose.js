@@ -249,6 +249,7 @@
       // an aged, amber-yellowed celluloid protractor disc, scratched and grimy, faded black ink.
       var DISC_FILL = "rgba(232, 200, 120, 0.42)";
       var RIM_STROKE = "rgba(130, 92, 32, 0.9)";
+      var SPOKE_STROKE = "rgba(28, 22, 12, 0.22)"; // R5: the faint 10-degree lines
       var INNER_RING_STROKE = "rgba(60, 45, 20, 0.35)";
       var ENGRAVING = "rgba(28, 22, 12, 0.85)";
       var WEAR_TILE_KM = 6; // one wear tile spans this much of the disc
@@ -352,6 +353,22 @@
             }
             // A faint inner ring inside the numbers, and the centre cross.
             var innerRing = labelRadius - labelPx * 1.1;
+            // R5 (user, 2026-12-10: "draw faint lines from center point to each x*10 bearing"):
+            // hairlines from the centre out to the inner ring (or to the ticks when the numbers
+            // are not drawn), starting just past the centre cross so the 36 lines do not blot it.
+            var spokeOuter = labelPx >= LABEL_MIN_SCREEN_PX && innerRing > 0 ? innerRing : R - majorLen;
+            var spokeInner = R * CENTRE_CROSS_RADIUS_FRACTION * 1.4;
+            if (spokeOuter > spokeInner) {
+              ctx.beginPath();
+              for (var s = 0; s < 360; s += 10) {
+                var sa = ((s - 90) * Math.PI) / 180;
+                ctx.moveTo(spokeInner * Math.cos(sa), spokeInner * Math.sin(sa));
+                ctx.lineTo(spokeOuter * Math.cos(sa), spokeOuter * Math.sin(sa));
+              }
+              ctx.lineWidth = 0.8;
+              ctx.strokeStyle = SPOKE_STROKE;
+              ctx.stroke();
+            }
             if (innerRing > 0) {
               ctx.beginPath();
               ctx.arc(0, 0, innerRing, 0, Math.PI * 2);
