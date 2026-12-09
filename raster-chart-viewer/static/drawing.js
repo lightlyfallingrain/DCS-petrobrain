@@ -855,12 +855,17 @@
         ctx.restore();
       }
 
-      // What the pointer shows now: "pen", "eraser" or null (P3 hand, P4 over a tool, off the
+      // What the pointer shows now: "hand" (T16), "pen", "eraser" or null (P4 over a tool, off the
       // chart). A stroke in progress keeps its tool shown even over a tool.
       function pointerTool() {
         var p = state.hoverPoint;
         if (!state.enabled || !p || !isFiniteNumber(p.x) || !isFiniteNumber(p.y)) {
           return null;
+        }
+        // T16 (user, 2026-12-09: "in hand mode, draw hand at cursor when on map"): over tools
+        // too, since in hand mode a press there grabs the tool.
+        if (state.mode === "hand") {
+          return "hand";
         }
         if ((state.externalStroke && state.activeStroke) || (state.hoverOverTool && !state.activeStroke)) {
           return null;
@@ -878,7 +883,9 @@
         var p = state.hoverPoint;
         ctx.save();
         ctx.globalCompositeOperation = "source-over";
-        if (which === "eraser") {
+        if (which === "hand") {
+          drawHandAt(ctx, p.x, p.y, HAND_POINTER_PX);
+        } else if (which === "eraser") {
           drawEraserOutline(p, scale);
           drawEraserAt(p);
         } else {
@@ -887,11 +894,9 @@
         ctx.restore();
       }
 
+      var HAND_POINTER_PX = 28; // T16: the hand pointer's height on screen
+
       function onHoverMove(e) {
-        if (state.mode === "hand") {
-          onHoverLeave();
-          return;
-        }
         if (typeof e.shiftKey === "boolean") {
           setShiftHeld(e.shiftKey); // catches a Shift pressed while the page had no focus
         }

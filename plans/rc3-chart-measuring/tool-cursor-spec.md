@@ -26,3 +26,11 @@ Captured 2026-12-09, after the eraser stage merged.
 - **P4 — Over a tool: neither.** Where a press would grab a ruler, harppi or rose (the same
   decision chart-tools.js makes on a press, including the ruler snap band where a pen draws), the
   pen or eraser is not shown and the normal cursor is back.
+
+## Hand at the cursor — user, 2026-12-09
+
+> *"in hand mode, draw hand at cursor when on map"*
+
+- **T16 — In hand mode the toolbox's hand picture is drawn centred on the pointer** while it is
+  over the map (over tools too, since a press there grabs them), replacing the system cursor.
+  Supersedes P3's "show neither" for hand mode.

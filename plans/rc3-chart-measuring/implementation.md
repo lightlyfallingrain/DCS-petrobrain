@@ -1208,3 +1208,6 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
 - **T15**: with a `modeContainer`, `drawing.js` makes the Hand/Eraser controls `canvas.mode-pick`
   and draws them in `drawPenPickers` (`drawEraserAt` now takes context/size/direction; new
   `drawHandAt`). Headless screenshot checked.
+- **T16**: `pointerTool()` returns "hand" in hand mode; `drawPointerTool` draws `drawHandAt`
+  (28 px) at the hover point; `onHoverMove` now tracks the pointer in hand mode too. Headless
+  check of the drawn hand and `cursor: none`.
