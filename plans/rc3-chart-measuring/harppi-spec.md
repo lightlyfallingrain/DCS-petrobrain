@@ -67,3 +67,28 @@ clamp on the other leg. The photo is not committed, because it is a third-party 
 Not yet settled, for the stage's plan: how the harppi comes out and is put away (presumably a
 toolbar button, like the ruler); its on-screen size; the km range the wheel covers, and its step
 and acceleration; and what happens to the spread at the extremes of zoom.
+
+## Re-settled after the ruler stage — user, 2026-12-09
+
+The ruler stage changed the ground rules: no wheel or twist rotation for any tool (U18), tools lie
+on the chart (U20), several instances (U22), tools persist (U23), a tools config file (U27), and
+yellow circles as drag handles (U19). Asked: set the spread with a yellow circle on the hinge
+(needle fixed), or keep the wheel; are the other drags still right with the harppi on the map;
+should it be in `tools-config.json`. The user:
+
+> *"1 - lets try the circle and test*
+> *2 - yes*
+> *3 - yes"*
+
+- **H5 — The spread is set by dragging a yellow circle on the hinge** (the pivot at the top),
+  with the needle fixed. To be tested live. This replaces the wheel (H-spec's *"Mouse wheel sets
+  km"*); the wheel over the harppi zooms the chart like anywhere else (U18).
+- **H6 — The other drags stand:** drag the needle to move the harppi (it stays where put); drag
+  the top to swing it around the needle without drawing; drag the marker end to swing it around
+  the needle and draw an arc while the button is held.
+- **H7 — The harppi lies on the chart (U20), superseding H2** ("needle on the glass"). The needle
+  stays on its chart point through pan and zoom; with H1 (km holds) the whole harppi scales with
+  the chart like the ruler.
+- **H8 — `tools-config.json` gets a `harppis` list; the first entry is used** (as U27 for rulers).
+  Fields to be fixed by the plan (e.g. maximum spread, the km step the spread snaps to).
+- Multiple instances, add/remove and persistence as for the ruler (U22, U23).

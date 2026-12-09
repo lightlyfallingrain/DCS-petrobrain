@@ -34,3 +34,12 @@ and twist rotation, glass anchoring) with different engraving, not a copy.
   would, but that's digital tools. The player will have to draw a line."* To read a bearing to a
   far mark, the player draws the line with the marker, as on paper.
 - **One of each tool** (U6) still holds, and a reload puts it away.
+
+## Rotation re-settled — user, 2026-12-09
+
+Wheel and twist rotation were dropped for every tool (U18). Proposed: a yellow circle on the rim,
+like the ruler's end circles. The user: *"yes"*.
+
+- **R1 — Dragging a yellow circle on the rim rotates the rose about its centre.** Dragging
+  anywhere else on it moves it. It lies on the chart (U20); several instances, persistence and
+  config as for the ruler.
