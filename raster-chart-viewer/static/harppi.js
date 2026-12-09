@@ -36,20 +36,17 @@
 // the ruler's own length is -- "existing rulers keep their own length and take the new ticks"
 // (U27), applied here as "existing harppis keep their own spread and take the new arm length."
 //
-// Four hit zones, all circles (no rectangle body, unlike the ruler): the needle ("body", so
-// chart-tools.js's existing generic translate-the-whole-tool gesture handles it unchanged, H6);
-// the marker tip (swings the whole harppi about the needle, *and* draws an arc into drawing.js's
-// active stroke while held, H6's "drag from the marker... draws"); the pivot/"top" body around the
-// hinge (swings about the needle like the marker, but never draws, H6); and the small yellow
-// hinge circle (sets the spread with the needle and bearing both fixed, dragging it toward/away
-// from the needle-marker line, H5 -- the wheel-based "mouse wheel sets km" of the original ask is
-// gone, superseded by U18/H5). This needed two small, generic (not harppi-specific) extensions to
-// chart-tools.js's gesture dispatch -- see that module's own comment: a tool's `handleDrag(zone,
-// point)` now receives the whole hit-test zone object (so a kind can distinguish more than the
-// ruler's two named ends) and may also return `lengthPx` (so a drag can change spread, not only
-// position/bearing); and two new optional per-instance hooks, `handleDragStart`/`handleDragEnd`,
-// fire once at gesture start/end so the marker-tip drag can open/close its own stroke without any
-// *other* change to the manager's press-priority arbitration.
+// Hit zones are the drawn parts themselves (H20, no handle circles since H19), most specific
+// first (hitTestHarppiParts): the pen (swings about the needle and draws in the selected colour;
+// Shift changes nothing), the hinge block and grip (swing, no drawing), the metal scale band
+// ("body", moves only, Shift refused -- H24), the needle arm ("body": chart-tools.js's generic
+// move; with Shift the pen point stays fixed), and the pen arm (swings; with Shift the needle
+// stays fixed). Every drag is grab-relative. The Shift drags solve for the spread and bearing that
+// keep the grabbed arm spot under the cursor (solveArmSpotDrag, H21) -- the arms keep their
+// length, so a uniform scale would let that spot drift. chart-tools.js passes the handlers the
+// pressed zone, the live Shift state and the press point (handleDrag(zone, point, mods),
+// handleDragStart(zone, mods, point), shiftDragStart(point, zone)), and applies any `lengthPx` a
+// drag returns.
 //
 // Drawing while dragging the marker: the "narrow interface into drawing.js" the plan asked for
 // (not reaching into drawing.js's own stroke/layer internals) is three functions passed in by the
@@ -65,8 +62,8 @@
 // pointer landing... abandons" whatever gesture is in progress, deliberately, so a pinch/pan is
 // never mistaken for a tool drag), and giving one specific tool kind a genuine two-pointer
 // combined gesture would mean special-casing the shared manager's press-priority arbitration for
-// harppi alone. Not done here, per the task's own "otherwise say so and leave touch using the
-// hinge circle" -- touch sets the spread with the yellow hinge circle (H5), the same as the mouse.
+// harppi alone. Not done here. Touch versions of the Shift drags (H20/H21) are TBD by the user;
+// on touch the arms move and swing the harppi but cannot change its spread yet.
 //
 // Same two-layer shape as ruler.js: a pure core (geometry, config parsing) with no DOM, exported
 // for `node --test`; a chart-tools wiring layer on top, built only when a browser `document`

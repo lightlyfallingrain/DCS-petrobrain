@@ -561,7 +561,7 @@
           // `center`/`angleDeg`/`lengthPx` the result carries is applied; the rest are left as
           // they were (so a kind whose handleDrag never changes `lengthPx`, e.g. the ruler, is
           // unaffected by this field existing at all).
-          // The third argument carries the live modifier state (harppi H15: Shift + drag on the
+          // The third argument carries the live modifier state (harppi H20/H21: Shift + drag on the
           // pen end sets spread and bearing together); a kind that does not read it ignores it.
           var result = g.tool.handleDrag(g.zone, chartPoint, { shiftKey: Boolean(e.shiftKey) });
           if (result) {
@@ -687,7 +687,7 @@
         // "handle", ...}` with whatever extra fields the kind's own `handleDrag` reads, e.g.
         // ruler.js's `end` or harppi.js's `part`), `handleDrag(zone, point, mods)` (the whole zone
         // object `hitTest` returned, a chart-px point, and `mods` = `{shiftKey}` read live on every
-        // move, harppi H15; returns the new state for dragging that
+        // move, harppi H20/H21; returns the new state for dragging that
         // zone -- any of `{center, angleDeg, lengthPx}` it includes is applied, the rest left
         // unchanged -- or null for a degenerate drag, see ruler.js/harppi.js), optionally
         // `handleDragStart(zone, mods, point)`/`handleDragEnd(zone)` (fired once each as a "handle"
