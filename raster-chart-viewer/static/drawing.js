@@ -874,7 +874,9 @@
 
       // L17: the leading edge of a sliding sheet at `x` -- a thin bright film edge and a soft
       // shadow it casts on the map just beyond it.
-      var sheetShiftPx = 0; // the sheet being drawn now is shifted this far (CSS px)
+      var SHEET_TILT_MAX_DEG = 7; // L18: the turn when the sheet is all but off
+      var SHEET_TILT_EXPONENT = 2; // the turn grows late, "nearing off edge"
+      var SHEET_DROP_FRACTION = 0.06; // and the sheet drops this share of the view height
       function drawSheetEdge(x, heightPx) {
         var shadow = ctx.createLinearGradient(x, 0, x + SHEET_SHADOW_PX, 0);
         shadow.addColorStop(0, "rgba(20, 15, 5, 0.22)");
@@ -1296,7 +1298,6 @@
         var now = performance.now();
         var viewW = canvas.width / dpr;
         var viewH = canvas.height / dpr;
-        var edges = [];
         // L9: a layer in the store, plus any just-deleted layer still rolling off (on top).
         var drawList = state.store.layers.slice();
         Object.keys(rolls).forEach(function (id) {
@@ -1313,15 +1314,21 @@
           // layer translated sideways as if pulled off/slid on as a whole sheet, not rolled"): a
           // moving layer -- film, scratches and lines together -- is shifted left by the part of
           // the view it has not yet covered, so the whole sheet slides in from / out to the left.
-          sheetShiftPx = 0;
           if (coverage !== null) {
-            edges.push(coverage * viewW);
             if (coverage <= 0) {
               return;
             }
-            sheetShiftPx = (coverage - 1) * viewW;
             ctx.save();
-            ctx.translate(sheetShiftPx, 0);
+            ctx.translate((coverage - 1) * viewW, 0);
+            // L18 (user, 2026-12-10: "nearing off edge, rotate layer a bit counterclockwise for
+            // effect of pulling it left and down"): as the sheet nears the left edge it turns
+            // counterclockwise about its centre and drops a little, like a sheet pulled off
+            // towards the lower left.
+            var pull = Math.pow(1 - coverage, SHEET_TILT_EXPONENT);
+            ctx.translate(viewW / 2, viewH / 2 + pull * SHEET_DROP_FRACTION * viewH);
+            ctx.rotate((-SHEET_TILT_MAX_DEG * pull * Math.PI) / 180);
+            ctx.translate(-viewW / 2, -viewH / 2);
+            ctx.save();
             // "(visible only)": the sheet is the part of the layer the view shows, so nothing
             // from beyond the view's right edge slides in behind it.
             ctx.beginPath();
@@ -1336,12 +1343,10 @@
           }
           drawLayer(layer);
           if (coverage !== null) {
+            ctx.restore(); // the clip
+            drawSheetEdge(viewW, viewH); // the sheet's own right edge, turning with it
             ctx.restore();
           }
-        });
-        sheetShiftPx = 0;
-        edges.forEach(function (x) {
-          drawSheetEdge(x, viewH);
         });
         if (Object.keys(rolls).length) {
           scheduleRollFrame();
@@ -1369,10 +1374,9 @@
             drawStroke(layerCtx, eraser ? screenLineWidth(scale, stroke.widthPx, MIN_SCREEN_WIDTH_PX) : widthPx, stroke);
           });
           layerCtx.globalCompositeOperation = "source-over";
-          ctx.save();
-          ctx.setTransform(1, 0, 0, 1, 0, 0);
-          ctx.drawImage(layerCanvas, Math.round(sheetShiftPx * dpr), 0); // L17: with the sliding sheet
-          ctx.restore();
+          // In the context's own transform (CSS px), so a sliding, turning sheet (L17/L18) takes
+          // this layer with it.
+          ctx.drawImage(layerCanvas, 0, 0, layerCanvas.width / dpr, layerCanvas.height / dpr);
         }
         drawPointerTool(scale);
         ctx.restore();

@@ -147,3 +147,10 @@ Lightweight map-tool workflow (user, 2026-12-09). DCS World video game add-on.
   what the view shows moves (nothing slides in from beyond the right edge). The sheet's leading
   edge is a thin bright line casting a soft shadow on the map. The rolled tube is gone. Timing,
   easing and mid-way reversal are as L9 (`layers.roll_seconds`, 1.2 s). Supersedes L9's roll.
+
+- **L18** (user, 2026-12-10: *"on/off effect, nearing off edge, rotate layer a bit
+  counterclockwise for effect of pulling it left and down"*): as a sliding sheet nears the left
+  edge it turns counterclockwise about its centre (up to 7 deg) and drops a little (up to 6% of
+  the view height), both growing late (square of the distance slid), so it reads as pulled off
+  towards the lower left; sliding on plays the same in reverse. The edge line and shadow turn
+  with the sheet.
