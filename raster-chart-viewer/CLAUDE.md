@@ -98,11 +98,18 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   one-time manual browser check (consistent with this project's js-light posture), done here as a
   real-server smoke test (every endpoint the page calls, served end-to-end) plus a `node --check`
   syntax check on the inline script, not a full browser render.
-- **`static/drawing.js` (RC-2) is the one exception**: its DOM/OpenSeadragon wiring is still
-  manual-only, but the pure core underneath it (stroke list, undo/clear, point thinning,
-  screen-width maths, JSON serialize/parse) has no DOM and is unit-tested with Node's built-in
-  `node --test` against `tests/js/drawing.test.mjs` -- see Commands above for the exact
-  invocation. No new dependency: Node is already used for `node --check`.
+- **`static/drawing.js` (RC-2), `static/chart-tools.js`, `static/ruler.js` and `static/wheel-pan.js`
+  (RC-3) are the exception**: their DOM/OpenSeadragon (or, for the chart tools, DOM/pointer; for
+  wheel-pan, DOM/wheel-event) wiring is still manual-only, but the pure core underneath each
+  (drawing: layer/stroke list, undo/clear, point thinning, screen-width maths, JSON serialize/parse
+  with pre-layers migration, U24; chart-tools: point-in-rect and z-order bookkeeping -- shared by
+  every chart tool; ruler: its tick list, the tools-config.json ruler parse with its fallback
+  (U27), and its two end handles' hit-testing and rotate-about-the-other-end geometry, U19;
+  wheel-pan: the touchpad-vs-mouse-wheel classification heuristic and its gesture latch, 2026-12-09
+  feedback) has no DOM and is unit-tested with Node's built-in `node --test` against
+  `tests/js/drawing.test.mjs`, `tests/js/chart-tools.test.mjs`, `tests/js/ruler.test.mjs` and
+  `tests/js/wheel-pan.test.mjs` -- see Commands above for the exact invocation. No new dependency:
+  Node is already used for `node --check`.
 
 ## Structure
 
@@ -114,12 +121,33 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   `cache.py` (disk cache + tile composition), `server.py` (`RasterChartViewerServer`,
   `ThreadingHTTPServer`), `__main__.py` (CLI entry point).
 - `static/` -- `index.html` (the OpenSeadragon viewer page: terrain/tier pickers, a custom
-  plain-object `TileSource` against this server's own endpoints), `drawing.js` (RC-2: freehand
-  marker drawing over the 32m tier -- a DOM-free core plus the OpenSeadragon/DOM wiring on top,
-  see its own module docstring) and `openseadragon/` (vendored release, see Tech stack above).
+  plain-object `TileSource` against this server's own endpoints), `drawing.js` (RC-2/RC-3: freehand
+  marker drawing over the 32m tier, organised into layers (U24: add/select/hide-show; Undo and
+  Clear act on the selected layer only; tools are never on a layer) -- a DOM-free core (now
+  including the layer list and its sessionStorage format, with migration from the pre-layers bare
+  stroke array) plus the OpenSeadragon/DOM wiring on top, see its own module docstring),
+  `chart-tools.js` (RC-3, renamed from `glass-tools.js` 2026-12-08 once the "glass" (screen-fixed)
+  anchoring model was abandoned for chart-anchored tools, U20: the handling shared by every chart
+  tool -- the per-kind instance registry (U22: several instances of a kind, added/removed by hand,
+  not one-of-each), a generic move-or-rotate-by-handle gesture state machine running in *chart*
+  coordinates, and the press-priority arbitration across every registered instance, all
+  hit-tested in pure script against the chart-space pointer position (never the DOM); every
+  instance paints onto one shared `#tools-overlay` canvas via the viewport's own chart->screen
+  projection, the same mechanism `drawing.js` uses for a stroke -- not a per-tool DOM element).
+  `ruler.js` (RC-3: the ruler -- a chart tool whose length and major/minor tick intervals come from
+  the first ruler in the user-edited `static/tools-config.json` (U27; built-in 10 km / 1 km / 500 m
+  fallback, U26; fixed engraving, not adaptive), supplying its own hit-test/handle-drag/draw (now
+  including km numbers at its major ticks, 2026-12-09 feedback) and its two end handles (U19:
+  dragging one rotates the ruler about the other, which stays fixed) on top of `chart-tools.js`'s
+  handling; see both modules' own docstrings), `wheel-pan.js` (RC-3, 2026-12-09 feedback: a Mac
+  touchpad two-finger scroll pans the chart instead of zooming it, via a capture-phase `wheel`
+  listener on `#chart-area`; a touchpad pinch, detected by `ctrlKey`, and an ordinary mouse wheel
+  are left untouched and keep zooming) and `openseadragon/` (vendored release, see Tech stack
+  above).
 - `tests/` -- one test module per `src/` module, plus `tests/fixtures/` (synthetic DDS + fake
   terrain tree builders, never real DCS data); `tests/js/` -- Node's own test runner against
-  `drawing.js`'s pure core (see Commands/Testing above).
+  `drawing.js`'s, `chart-tools.js`'s, `ruler.js`'s and `wheel-pan.js`'s pure cores (see
+  Commands/Testing above).
 - `research/` -- dated findings from DCS RasterCharts investigation (root `CLAUDE.md`'s
   "investigator" section). `2026-11-16-rastercharts-all-terrains-recon.md` is the authority on file
   layout, naming, the sheet mosaic, and timing.

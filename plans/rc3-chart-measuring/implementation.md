@@ -1,0 +1,754 @@
+### Implementation Summary
+
+RC-3 stage 1 (the measuring ruler) built as planned, then reshaped mid-task for U17 ("all tools
+on the glass together" — ruler, harppi, compass rose at once; see "Mid-task design input" below),
+without building the other two tools. Final shape: one new `static/glass-tools.js` (the handling
+shared by every glass tool), one new `static/ruler.js` (the ruler's own shape, built on
+`glass-tools.js`), `static/index.html` wired to both alongside the existing `drawingController`,
+two new test files. No change to the Python server or tile code. `drawing.js` got one line
+removed (RC-B4's double-redraw fix, taken since the shared redraw was touched anyway, per the
+plan).
+
+### Implementation choice: a real DOM element per tool, sibling of `#viewer`, not routed through OpenSeadragon events
+
+The plan asked for a choice between a real DOM element (absolutely positioned, CSS-rotated,
+`touch-action: none`) and routing the ruler through OpenSeadragon's own canvas events as
+`drawing.js` does, and to justify it.
+
+**Chosen: a real DOM `<canvas>` per tool, sibling of `#viewer` under a new shared wrapper
+`#chart-area`, not a descendant of it.** This follows directly from U13 ("the ruler lies on the
+glass" — its position/angle/length are screen coordinates, never chart coordinates): since a
+glass tool is never expressed in chart space, there is nothing OpenSeadragon's viewport math
+would ever need to do for it, and keeping it on its own DOM subtree turns "stop OpenSeadragon
+reacting" from a per-gesture suppression problem (what `drawing.js` has to do, because it draws
+through the *same* canvas OpenSeadragon pans/zooms) into a structural non-problem for a tool's own
+first pointer. Verified against the vendored `openseadragon.min.js` (4.1.1), not assumed:
+
+- OpenSeadragon's `MouseTracker` binds its real `pointerdown`/`wheel`/`click`/etc. listeners via a
+  generic `getElement(e).addEventListener(...)` to the *specific* element each tracker was
+  constructed with (`this.canvas`/`this.container`, both descendants of `#viewer`). A native event
+  whose `target` is a sibling subtree's element (a tool canvas, under `#chart-area` but not under
+  `#viewer`) is never dispatched to a listener bound to an unrelated element — no
+  `stopPropagation` needed, because there is no shared ancestor path between the two subtrees below
+  `#chart-area`.
+- Checked specifically for a `document`/`window`-level bypass of this isolation (the one way the
+  "different subtree" argument could be wrong): found exactly one real case,
+  `c.addEvent(window.top, i.upName, i.upHandler, !0)`, a legacy fallback for browsers without native
+  `setPointerCapture`, used to keep tracking a release outside the pressed element's bounds. Traced
+  its call site: it is armed only from inside the handler that processes a `pointerdown` that
+  already reached OpenSeadragon's own tracked element in the first place — never armed for a
+  pointer OpenSeadragon never saw press. Modern browsers use `element.setPointerCapture()` directly
+  instead, with no global listener at all. Either path is unreachable for a pointerdown that never
+  reaches OpenSeadragon's canvas/container.
+- `wheel`, `click` and `dblclick` are in the same `subscribeEvents` list, bound the same way — a
+  wheel event or click targeting a tool never reaches OpenSeadragon's subscribed handler either,
+  so no `gestureSettings*` sweep (the mechanism `drawing.js` needs for `clickToZoom`/`flickEnabled`/
+  `dblClickToZoom`) is needed for any glass tool's own interactions at all.
+- Full findings recorded as agent memory:
+  `.claude/agent-memory/implementer/reference_openseadragon_sibling_dom_overlay_isolation.md`.
+
+**The one case this does not cover structurally: a twist's second finger, which the plan requires
+to be allowed to land "anywhere" — including inside `#viewer` itself**, where it *would* reach
+OpenSeadragon's own tracked element (as an apparent new single-contact press) unless stopped. This
+needs the same technique RC-2's multitouch-cancel fix already established — native capture-phase
+pointer listeners on a common ancestor, running structurally before OpenSeadragon's own listener by
+DOM capture-phase ordering — just bound one level higher: on `#chart-area` (the new wrapper, common
+ancestor of every tool's element and of `#viewer`'s own descendants), not on `viewerElement`/
+`#viewer` itself (which is not an ancestor of a sibling overlay). `glass-tools.js`'s
+`onPointerDownCapture`/`onPointerMoveCapture`/`onPointerUpCapture` are that mechanism — see "Mid-task
+design input" below for why this now lives in a shared manager rather than in `ruler.js` itself.
+
+**Why not route through OpenSeadragon events, the alternative:** it would have meant reusing
+`canvas-press`/`-drag`/`-release` plus a `gestureSettings*` sweep exactly like `drawing.js`'s, for a
+widget that never needs chart coordinates and is never panned/zoomed with the chart (its whole
+point, per U13). That would also complicate hit-testing: OpenSeadragon's events give a chart-image
+point, not a rotated-rectangle screen hit test, so the ruler would have had to do its own hit-test
+math for "is this press on the ruler, and is it on the body or an edge." The DOM-element approach
+gets rotation-aware hit-testing for free from the browser (a CSS `rotate()` transform rotates the
+element's hit-test region along with its paint, confirmed by the resulting behaviour matching the
+visual rectangle in manual testing) and needed no coordinate transform code for a tool's position
+at all — only the engraving (tick list) needs the chart's zoom.
+
+### Mid-task design input: U17, "all tools on the glass together" — the code reshaped, not the ruler's behaviour
+
+Partway through this stage, `plans/rc3-chart-measuring/plan.md` gained U17 (the user, 2026-12-08):
+*"All of these tools can be 'on the glass' at the same time"* — one ruler, one harppi, one compass
+rose, all out at once (one of each, U6); *"the tool last touched comes to the top and gets the
+press"*; hit-testing, the press-priority contract and gesture handling should all work against a
+**list** of tools, not an assumption that the ruler is the only one. `compass-rose-spec.md`
+("similarly... the ruler's acceleration and wheel-only momentum") and `harppi-spec.md` (its own,
+different controls) describe the other two tools, read for context (per the task, not merged into
+this branch) but **not built here**.
+
+**What changed: the handling that was inside `ruler.js`'s `createController` moved out into a new
+`static/glass-tools.js`, a manager shared by every glass tool.** The ruler's own *behaviour* is
+unchanged — every acceptance item in the plan's "Stages" section still holds, and the test
+coverage for it is unchanged in substance, just relocated to match where the code now lives:
+
+- **One set of capture-phase pointer listeners on `#chart-area`**, not per-tool, decides which
+  tool (if any) a press belongs to and arbitrates a second-finger twist. It replaces `ruler.js`'s
+  own `onPointerDownCapture`/etc. with the same logic, generalised: `findTool(e.target)` looks up
+  whichever registered tool's element the browser's own hit-testing already resolved as the
+  target — the browser, not this code, decides z-order/overlap, because `e.target` is already
+  whichever tool is topmost at that point. "Hit-testing... works against a list of tools" (U17) is
+  satisfied by this lookup, not by any new geometry.
+- **"The tool last touched comes to the top"** is `bringToFront(tool)`: re-appending an
+  already-attached DOM node moves it to the end of its parent's children, which is also the top of
+  the paint order among `z-index: auto` siblings — so the next overlapping hit test naturally
+  favours it, with no manual z-index bookkeeping. Called on grab (pointerdown) and on the first
+  wheel event over a tool, both read as "touching" it.
+- **The one active gesture now carries which tool it belongs to** (`gesture.tool`), rather than
+  being implicit state inside a single tool's closure — `gesture.tool.center`/`angleDeg` are
+  mutated directly and `gesture.tool.applyTransform()` is called, exactly the same operations
+  `ruler.js` did on its own `tool` object before, just addressed through a reference instead of a
+  closure.
+- **Momentum and wheel-acceleration bookkeeping moved from `ruler.js`'s `state` onto generic fields
+  the manager adds to each registered tool** (`wheelAccel`, `momentumVelocityDegPerSec`,
+  `momentumRafId`, `momentumLastMs`, and a `cancelMomentum()` method) — unchanged mechanics, now
+  parameterised by `tool` instead of hardcoded to the one ruler, so a second tool gets its own
+  independent momentum for free.
+- **`clampCenter`'s signature changed from `(center, lengthPx, widthPx, angleDeg, viewportW,
+  viewportH)` to `(center, halfWidthPx, halfHeightPx, viewportW, viewportH)`** — deliberately
+  shape-agnostic. The old signature baked in a rotated-*rectangle* AABB formula, which is wrong
+  for a disc (a circle's bounding box is a constant `2 × radius` on both axes regardless of
+  rotation; a square-shaped rectangle's AABB is *not* constant with angle — it grows at 45°). The
+  rectangle formula moved to `ruler.js` itself as `rectHalfExtent(lengthPx, widthPx, angleDeg)`,
+  the ruler's own contribution to the shared, generic clamp — a future disc tool supplies its own
+  trivial `{halfW: radius, halfH: radius}` instead.
+- **This is the literal form of "a second tool is an instance with a different draw/hit shape, not
+  a copy" (orchestrator's instruction, from `compass-rose-spec.md`'s own wording):** the tool
+  interface a future `compass-rose.js` would need to satisfy is exactly what `ruler.js` already
+  satisfies — `element`, `isGrabbable()`, `isOut()`, mutable `center`/`angleDeg`, `applyTransform()`,
+  `redrawFace()`, `boundingHalfExtent()` — registered with the same `manager.registerTool(tool)`
+  call. Nothing about the manager assumes "rectangle" or "ruler" anywhere; it was checked by
+  re-reading `glass-tools.js` end to end for any such assumption before considering this done.
+- **Deliberately not generalised, because nothing asked for it yet:** no `discHalfExtent` helper,
+  no compass-rose/harppi code, no persistence of z-order (U6/U17 "order is not stored" already
+  matches not storing anything — array order is rebuilt fresh on page load since `tools` starts
+  empty).
+
+### Shape of the code — not forking RC-2's plumbing
+
+- **Not forked, reused as the same convention:** the `onTierOpened(terrainKey, tier)` method shape
+  (RC-2's own 32m-tier gating), the choice to register on the same OpenSeadragon viewport events
+  (`update-viewport`, `resize`, now dispatched once by the manager to every registered tool), and
+  the native-capture-phase-pointer-listener *pattern* RC-2's multitouch fix established (now
+  applied one ancestor level higher, at `#chart-area`, and shared across every tool rather than
+  bound per-tool). `index.html` calls `rulerController.onTierOpened(...)` right alongside
+  `drawingController.onTierOpened(...)`, in the same `.then()` callback.
+- **Not shared as the same code, deliberately, with the reason stated:** the glass-tools manager's
+  gesture bookkeeping is a separate mechanism from `drawing.js`'s `touchIds`/`multiTouch`, because
+  the two needs are genuinely different — RC-2 *cancels* a stroke the instant a second finger
+  lands; a glass tool *incorporates* a second finger as a twist input. Folding them into one state
+  machine would have coupled two behaviours that diverge at the one moment that matters.
+- **RC-B4 point 1 (double redraw per frame) fixed here**, since the shared redraw was touched
+  anyway while wiring the glass-tools manager's own `update-viewport` handler: `drawing.js`'s
+  `viewer.addHandler("animation", redraw)` registration was dropped, leaving only
+  `update-viewport` (which OpenSeadragon already raises on every tick `animation` would have, per
+  the performance review's own finding). `raster-chart-viewer/ROADMAP/RC-B4.md` updated. Point 2
+  (no cache of finished strokes) is untouched — out of this stage's scope, and each glass tool's
+  own small canvas is already the small-dedicated-surface mitigation the backlog entry describes,
+  just applied to a new kind of widget rather than to RC-2's existing one.
+- **The press-priority contract is explicit and does not depend on registration order**, per the
+  plan's requirement: `glass-tools.js`'s `onPointerDownCapture` is the single decision point for
+  every tool (ahead of anything OpenSeadragon or `drawing.js` sees for a tool-owned pointer), and
+  it is the *only* place that decides; nothing else second-guesses it.
+
+### Engraving: ticks, steps, and a deliberate gap between two "drop" thresholds
+
+`buildTickList(pxPerKm, lengthPx)` picks a minor step from the 1-2-5 × 10^n ladder so its screen
+spacing clears `MIN_MINOR_TICK_TARGET_PX` (10px, tuned by eye), then draws medium (5×) and major
+(10×) ticks at exact multiples of that step, labelling major ticks and skipping every Nth when
+`MIN_LABEL_SPACING_PX` (150px) would otherwise collide. A major label always exists at 0; the
+outermost *labelled* major tick carries the "km" unit once (e.g. "0, 100, 200 ... 1000 km"),
+matching the plan's "0, 10, 20 … 100 and 'km' at the end" generalised to a scale-dependent step.
+
+**Worth flagging:** the plan also asks to "drop any tick class whose spacing is under ~4 px"
+(`MIN_TICK_SPACING_PX`). Given `MIN_MINOR_TICK_TARGET_PX` (10) is already ≥ `MIN_TICK_SPACING_PX`
+(4), and medium/major are always 5×/10× the minor step, **the per-class drop check can never
+actually trigger at today's constants** — the minor-step selection already guarantees every class
+clears the floor before the drop check ever runs. This is correct behaviour (ticks are never shown
+unreadably dense), but it means the drop logic is a defensive floor decoupling the two constants
+for future retuning, not the day-to-day mechanism. `tests/js/ruler.test.mjs` tests this as an
+invariant (a sweep across pxPerKm values, asserting every drawn class clears the floor) rather than
+claiming to exercise an unreachable branch, and the code comment next to `MIN_TICK_SPACING_PX`
+says so. `MIN_LABEL_SPACING_PX` (150) is deliberately set above the guaranteed major spacing floor
+(100) specifically so the label-collision skip *is* reachable and is tested with a concrete case.
+
+### Other behaviour notes
+
+- **Moving vs. twisting is a single small state machine inside the manager** (`gesture`, mode
+  `"move"` or `"twist"`). **Deliberate simplification, not a plan requirement dropped:** either
+  finger lifting ends the whole gesture, rather than downgrading a twist back to a plain drag on
+  the remaining finger. The plan only specifies behaviour while both fingers are down; re-grabbing
+  after lifting one finger is cheap to add later if the user wants it on first flight.
+- **Momentum decay uses `requestAnimationFrame`**, reading `tool.momentumVelocityDegPerSec` fresh
+  each tick so a new wheel event arriving mid-decay can hand the loop a new velocity without
+  restarting it (avoids a one-frame "dt from scratch" dip). A fresh start's first tick stamps its
+  own baseline (`dtMs === 0` that frame), which `decayMomentumStep` treats as a pass-through rather
+  than a stop — an early version of this (treating `dtMs <= 0` uniformly as invalid) killed
+  momentum on its own first frame; caught before committing by tracing the state machine by hand,
+  not by the test suite, since the pure function's unit tests pass either way (noted here because a
+  future touch to this function should keep the `dtMs === 0` case distinct from a genuinely invalid
+  one).
+- **Wheel rotation and the twist share no state** — a wheel spin never starts a twist and a twist
+  never touches `wheelAccel`/momentum, matching U16 ("momentum is for the mouse wheel only").
+- Ruler width is a plain `RULER_WIDTH_PX = 56` screen px, per the plan's own figure; length is
+  `RULER_VIEW_FRACTION * chartAreaElement width` at the moment it is toggled out, and is not
+  recomputed on resize (only re-*clamped* in position, per U15's literal wording — "re-clamped so
+  the ruler stays on screen on a resize" says nothing about re-deriving the length).
+- Each glass tool's own canvas is its own small surface (the ruler's: lengthPx × 56px, not the
+  full viewport), so moving or rotating it only ever updates a CSS `transform` (cheap); the tick
+  engraving is repainted only on an actual viewport zoom change or when the tool is (re)shown,
+  never on a move/rotate frame.
+
+### Files Changed
+- `raster-chart-viewer/static/glass-tools.js` (new) — pure core (angle normalisation,
+  wraparound-safe angle delta, twist angle, wheel-rotation-with-acceleration, momentum-decay step,
+  shape-agnostic viewport clamping) plus the DOM/pointer/wheel manager (`createManager`): the
+  tool registry, the capture-phase gesture arbitration across every registered tool (U17), and the
+  per-tool wheel/momentum loop.
+- `raster-chart-viewer/static/ruler.js` (new) — the ruler's own pure core (1-2-5 tick-step/list,
+  rotated-rectangle bounding shape) plus a thin DOM wiring layer (`createController`) that builds
+  the ruler's element/engraving/toolbar button and registers it with a `glass-tools` manager; same
+  dual-export shape as `drawing.js`.
+- `raster-chart-viewer/static/drawing.js` — dropped the redundant `viewer.addHandler("animation",
+  redraw)` registration (RC-B4 point 1).
+- `raster-chart-viewer/static/index.html` — added `#chart-area` (new shared wrapper for `#viewer`
+  and `#draw-overlay`, repointing their CSS from `top: 44px` to `top: 0` relative to it) and
+  `#ruler-toolbar`; constructed the one `glassTools` manager and the `rulerController` on top of
+  it, and called `rulerController.onTierOpened` alongside `drawingController`'s.
+- `raster-chart-viewer/CLAUDE.md` — Structure and Testing sections updated for `glass-tools.js`,
+  `ruler.js` and their test files.
+- `raster-chart-viewer/ROADMAP/RC-B4.md` — point 1 marked fixed, with the branch that fixed it.
+- `.claude/agent-memory/implementer/reference_openseadragon_sibling_dom_overlay_isolation.md`
+  (new) — the sibling-subtree isolation finding, for the next glass tool (compass rose, harppi)
+  built the same way.
+
+### Tests Added
+- `raster-chart-viewer/tests/js/glass-tools.test.mjs`, 20 cases against the shared pure core (no
+  DOM): angle normalisation (wrap, negative, non-finite → 0); shortest angular delta across the
+  0/360 seam; twist angle from two points (cardinal directions, coincident-points → null,
+  non-finite → null); wheel rotation (first event, a zero-interval back-to-back event with max
+  acceleration and no divide-by-zero, outside-the-window with a clean velocity, negative
+  direction, zero-deltaY no-op, non-finite input, and the sane-values velocity clamp in both
+  directions); momentum decay (normal step, snap-to-stop, the `dtMs === 0` pass-through, and
+  non-finite/negative-dt rejection); shape-agnostic viewport clamping, now exercised with plain
+  half-extents (in-bounds, out-of-bounds, longer-than-viewport centring, non-finite fallback).
+- `raster-chart-viewer/tests/js/ruler.test.mjs`, 11 cases against the ruler's own pure core:
+  minor-step selection from the 1-2-5 ladder (including the non-finite/non-positive fallback);
+  tick list construction (general case with zero/medium/major/unit-suffix, the label-collision
+  skip case, degenerate-input empty result, and a spacing-floor invariant sweep); the rotated-
+  rectangle bounding shape (`rectHalfExtent`) at 0°/90° and its non-finite fallback.
+
+### Checks
+`raster-chart-viewer/` (only subproject touched):
+- `ruff format --check src tests`: pass (19 files already formatted; no Python changed)
+- `ruff check src tests`: pass
+- `mypy src`: pass (`Success: no issues found in 9 source files`)
+- `pytest tests -q`: pass, 55 passed (unchanged — no Python touched by this feature)
+- `node --check static/glass-tools.js`, `static/ruler.js`, `static/drawing.js`, and the extracted
+  inline script of `index.html`: pass
+- `node --test tests/js/*.test.mjs`: pass, 59/59 (25 pre-existing `drawing.test.mjs` + 20 new
+  `glass-tools.test.mjs` + 14 `ruler.test.mjs`)
+
+### Notable Discoveries
+- Covered above: the `window.top` pointerup fallback is armed only from inside OpenSeadragon's own
+  `pointerdown` handler, never for a pointer it never saw press — the key fact that makes the
+  sibling-DOM-element approach safe through release, not just through press. Recorded as agent
+  memory (see Files Changed).
+- `MIN_TICK_SPACING_PX`'s drop-under-4px branch is structurally unreachable at today's other
+  constants (see "Engraving" above) — flagging per the project's "state what would falsify a claim"
+  norm, since it would be easy for a future reader to assume the branch is load-bearing day-to-day
+  when it is currently a defensive floor only.
+- No deviation from the plan's behavioural requirements (U1, U6, U8-U17, "Handling, as it now
+  stands"). The deliberate simplifications — either-finger-lifting ends a twist gesture, and
+  length not re-derived on resize (only re-clamped) — are both scoped to behaviour the plan leaves
+  unspecified, not behaviour it specifies differently.
+- `compass-rose-spec.md` and `harppi-spec.md` (read from `fcfc1fd8875b0b5078985ab77ac91c3bdda6d8b1`,
+  not merged into this branch) were not built, per the orchestrator's explicit instruction, but
+  shaped the `glass-tools.js`/`ruler.js` split described above. One open question for whoever
+  plans the compass rose next: its hit area is a disc, which needs the tool's own DOM element
+  clipped to a circle (e.g. `border-radius: 50%` or `clip-path`) for the browser's native
+  hit-testing to match its visual shape the same way a CSS rotation already does for the ruler's
+  rectangle — `glass-tools.js`'s manager does not need to know this, since hit-testing is entirely
+  delegated to each tool's own element, but the next implementer should verify the clip actually
+  constrains pointer hit-testing (not just paint) on the target browsers before assuming it for
+  free the way the rotation case was confirmed here.
+
+### Second pass: U18/U19 -- wheel/twist rotation removed, end-handle rotation added
+
+After the first live check (`docs/acceptance/2026-12-08-rc3-ruler-feedback.md`), the user dropped
+wheel and two-finger-twist rotation for every tool and asked for a yellow circle at each end of
+the ruler instead: dragging one rotates the ruler about the *other* end, which stays fixed.
+
+**Removed from `glass-tools.js` entirely**, not disabled: `WHEEL_DEGREES_PER_EVENT`,
+`WHEEL_ACCEL_WINDOW_MS`, `WHEEL_ACCEL_MAX_MULTIPLIER`, `WHEEL_VELOCITY_MAX_DEG_PER_SEC`,
+`MOMENTUM_DECAY_PER_SEC`, `MOMENTUM_STOP_DEG_PER_SEC`, `nextWheelRotation`, `decayMomentumStep`,
+`twistAngleDeg`, `shortestAngleDeltaDeg` (the last had no remaining caller once `applyTwist` was
+removed), the per-tool wheel listener and momentum `requestAnimationFrame` loop, and the momentum
+fields `registerTool` used to add to each tool. Their tests are gone from
+`glass-tools.test.mjs` the same way, not left skipped.
+
+**Hit-testing changed from DOM-native (`event.target`) to pure script, for every zone, not just
+the new handles.** The first pass's own `findTool(element)` relied on the browser resolving a
+native pointer/wheel event onto whichever tool's DOM element visually sits there, which worked for
+the ruler's rotated-*rectangle* body (confirmed by testing) but left an open question, flagged in
+this file's own "Notable Discoveries" above, for a future *circular* hit area: whether a CSS
+clip (`border-radius`/`clip-path`) actually constrains hit-testing, not just paint, on the target
+browsers. Rather than resolve that open question for the handles only, `glass-tools.js`'s manager
+now does all tool hit-testing itself, in pure script, from the raw pointer position
+(`findHit(point)`, trying each registered tool's own `hitTest(point)` top-most first) --
+`ruler.js`'s `hitTestRuler` checks the two end-handle circles first (so a handle overlapping the
+body rectangle's corner wins), then the body rectangle. This removes the open question rather than
+extending it to a second shape, and it is also what makes U18's "the wheel over a tool zooms the
+chart... do not swallow it" hold structurally: every tool's own DOM element is now
+`pointer-events: none`, so a wheel (or any other) event's native target always resolves straight
+through to whatever is beneath -- `#viewer`'s own canvas -- never the tool, with no suppression
+code needed for it at all. (Before this pass, a wheel listener was bound directly to the tool's
+own element and consumed the event there; now there is no wheel handling anywhere in
+`glass-tools.js`.)
+
+**The gesture state machine simplified along with this**: `gesture` now has only one shape
+(`{tool, mode: "move"|"rotate", pointerId, ...}`), no `p1`/`p2`/twist branch. A second pointer
+landing while a gesture is active abandons it outright (`gesture = null`) and is deliberately left
+untouched -- not re-grabbed, not preventDefault'd -- so it can still reach OpenSeadragon's own
+trackers. **Known limitation, not fixed here, matching the plan's own "or nothing" wording for
+this case**: because the first finger's original `pointerdown` was already intercepted (consumed
+before OpenSeadragon ever saw it), OpenSeadragon has no record of that pointer, so the *second*
+finger lands as what OpenSeadragon treats as a fresh single-pointer press/pan, not a real two-finger
+pinch recovery. The plan says this fallback is "preferred", not a requirement to reproduce a seamless
+pinch, so this was not pursued further -- flagging it here for whoever next touches this gesture
+path.
+
+**Rotation re-clamps on every gesture end now, not only on resize** (`reclampTool`, called from
+`onPointerUpCapture` for both move and rotate, in addition to the existing resize handler) -- per
+the plan: "After an end-handle rotation the ruler is re-clamped to stay on screen, as after a
+move." This is a small behavioural broadening versus the first pass (which only re-clamped on
+resize); it was read as intentional given the plan's explicit "as after a move" phrasing, not just
+a new requirement for rotation alone.
+
+**`ruler.js`'s new pure geometry** (both exported, both unit-tested in `ruler.test.mjs`):
+- `hitTestRuler(point, center, lengthPx, widthPx, angleDeg)` -- rotates `point` into the ruler's
+  own local frame (`toLocalFrame`, a new small helper) and tests the two end-handle circles
+  (`HANDLE_HIT_RADIUS_PX`, 14px radius -- "~28 px diameter hit area", U19's own figure) before the
+  body rectangle, so a handle's hit area extending past the body rectangle (U19's explicit
+  requirement) is natural: the handle check does not care whether the point is inside the
+  rectangle at all.
+- `rotateAboutHandle(draggedEnd, center, lengthPx, angleDeg, pointerPoint)` -- the fixed end's
+  *current* screen position (`endPointScreen`, the inverse of `toLocalFrame`) plus the unit
+  direction from it to `pointerPoint` give the new centre (`fixedEnd + (lengthPx/2) * direction`)
+  directly, regardless of which end is fixed; the new angle is that direction's own angle when the
+  *far* end (handle 1) is being dragged, or that angle plus 180° when the *near* end (handle 0) is
+  dragged instead, since the ruler's angle convention is the near-to-far direction specifically.
+  Worked by hand for both cases and cross-checked against `endPointScreen` before trusting it (see
+  the test file's own comments). Returns `null` -- callers keep the previous centre/angle
+  unchanged -- when the pointer sits on the fixed end (no defined direction) or any input is
+  non-finite (sane values).
+
+**Visual handles share the ruler's existing canvas, not a second DOM element per handle.** The
+canvas is drawn `2 * HANDLE_DRAW_RADIUS_PX` (9px radius, drawn smaller than the 14px hit radius
+per U19's "drawn a little smaller") wider and taller than the ruler's own body
+(`lengthPx x RULER_WIDTH_PX`), symmetrically, so the canvas's own geometric centre still coincides
+with `tool.center` (the CSS rotation's origin) with no change to `applyTransform`'s shape --
+`canvasWidthPx()`/`canvasHeightPx()` replace the bare `lengthPx`/`RULER_WIDTH_PX` reads
+`resizeRulerCanvas` and `applyTransform` used before. This was simpler than a separate DOM element
+per handle (which this pass deliberately avoided, given hit-testing no longer uses the DOM at all
+-- a second element would have bought nothing). `boundingHalfExtent()` (feeding `clampCenter`) was
+widened to match, so the clamp keeps the drawn handles on screen, not just the body.
+
+**`getEdgeLine()` needed no change at all** to stay correct after a handle rotation, as the plan
+asked: it already reads only `center`/`lengthPx`/`angleDeg`/`RULER_WIDTH_PX`, exactly the fields
+`rotateAboutHandle` updates (and `lengthPx`, which rotation never touches) -- re-verified by
+tracing it, not assumed.
+
+**Files changed this pass**: `static/glass-tools.js` (rewritten: wheel/momentum/twist removed,
+hit-testing moved to pure script, gesture state machine simplified, re-clamp on gesture end
+added), `static/ruler.js` (end-handle geometry and drawing added, canvas sizing/`applyTransform`
+adjusted, `pointerEvents: "none"` set, dead `touchAction`/`cursor` styling removed since the
+element no longer receives native pointer events), `static/index.html` (one stale comment line
+updated), `raster-chart-viewer/CLAUDE.md` (Testing/Structure sections updated for the above),
+`tests/js/glass-tools.test.mjs` (wheel/momentum/twist tests removed, `normalizeAngleDeg`/
+`clampCenter` tests kept, 8 total -- counted by `grep -c '^test(' tests/js/glass-tools.test.mjs`),
+`tests/js/ruler.test.mjs` (12 new tests for `hitTestRuler` and `rotateAboutHandle` added to the
+12 already there -- counted the same way; `review.md`'s own "9" for this file's pre-existing count
+was already flagged there as a self-reported-count mismatch against the real file, not fixed by
+this pass).
+
+**Checks, this pass** (`raster-chart-viewer/` only; no Python touched):
+- `node --check` on `static/glass-tools.js`, `static/ruler.js`, `static/drawing.js`: pass.
+- `node --test tests/js/*.test.mjs`: pass, 57/57 (25 `drawing.test.mjs` + 8 `glass-tools.test.mjs`
+  + 24 `ruler.test.mjs`, each counted by `grep -c '^test(' <file>`).
+- `ruff format --check src tests`, `ruff check src tests`, `mypy src`, `pytest tests -q`: all
+  pass, unchanged (55 passed) -- run anyway per the subproject's own verification rule, even
+  though no Python file changed.
+
+**Not changed, flagged for the record**: the "Optional Refinement" review.md raised for the first
+pass (a second finger landing specifically on the *out* ruler while a draw stroke is already
+active elsewhere is grabbed by the tool gesture before `drawing.js`'s own second-touch-cancel
+listener sees it) still exists in the same shape -- the decision point moved from `findTool`'s DOM
+lookup to `findHit`'s geometric one, but the order of operations relative to `drawing.js`'s own
+listener is unchanged. Still not a violation of any stated decision (U17/U18 only specify
+behaviour once a tool gesture is already in progress), so left as-is, consistent with the prior
+review's own scoping of it as optional.
+
+### Third pass: U20-U25/C5-C11 -- chart-anchored tools, 200 km fixed ruler, multiple instances,
+### persistence, drawing layers, right-click hand tool
+
+After the second live check (`docs/acceptance/2026-12-08-rc3-tools-on-map-feedback.md`), the user
+abandoned the "glass over the map" anchoring model entirely (*"no glass. Tools on the map and they
+stay fixed on the map"*) and asked for layers, multiple tool instances, a fixed 200 km ruler and
+persistence in the same message. The plan's amendment (U20-U25, C5-C11) re-derives every mechanism
+from that one change; this pass builds its current "Stages" batch (the one `plans/rc3-chart-
+measuring/plan.md` describes as "Stages" at the top of this file's own section marker, i.e. the
+whole six-item list under the 2026-12-08 second amendment).
+
+**Treating the plan's test-impact list as a hypothesis (per the Implementer's own process step),
+not a checklist**: the plan's "Stages" section names only `ruler.test.mjs` and
+`glass-tools.test.mjs`/`chart-tools.test.mjs` as needing rewriting. It does not name
+`tests/js/drawing.test.mjs` -- but U24 changes `drawing.js`'s own store shape from a flat
+`{strokes}` array to `{layers, activeLayerId}`, which every one of `drawing.test.mjs`'s existing
+assertions against `store.strokes` directly contradicts. This is the "missing entry is the
+dangerous one" case the process step warns about: the store-shape change is a direct,
+unavoidable consequence of U24, not a scope decision made here, so `drawing.test.mjs` was rewritten
+alongside the two the plan did name, and the existing 24 tests' *behavioural intent* (colour
+allow-list, non-finite rejection, undo/cancel/clear, screen-width maths, serialize/parse
+defensiveness) was preserved, re-expressed against the new store shape, plus new tests for the
+layer-management functions themselves and the migration path.
+
+**C8 (rename) done literally**: `glass-tools.js` -> `chart-tools.js` via `git mv` (history
+preserved), `PetrobrainGlassTools` -> `PetrobrainChartTools`, `glass-tools.test.mjs` ->
+`chart-tools.test.mjs` the same way. Every surviving comment was rewritten for the chart-anchored
+model -- no sentence describing "the glass" was left standing as if it still applied, per this
+project's own "prune the comment you are standing next to" rule, applied here as a wholesale
+rewrite rather than a touch-up, since the whole module's premise changed.
+
+**U20/C7 -- rendering moved from a DOM element per tool to one shared canvas.** The first two
+passes' `tool.element`/`applyTransform()`/`resizeRulerCanvas()` machinery is gone entirely: every
+tool instance now paints onto one shared `#tools-overlay` <canvas> (new DOM sibling of
+`#draw-overlay`, after it in document order so tools paint above every drawing layer, U24) via
+`chart-tools.js`'s own `redraw()`, which calls each instance's `draw(ctx, project)` -- `project`
+being the same `viewer.viewport.imageToViewerElementCoordinates` conversion `drawing.js` already
+uses for a stroke point. This follows directly from U20 (a tool's `center`/`angleDeg`/`lengthPx`
+are now chart px, exactly like a stroke) -- a DOM element with a CSS transform has nothing left to
+offer once the tool must track *zoom*, not just pan, since CSS cannot re-derive "how many screen px
+is one chart px right now" on its own.
+
+**Hit-testing moved from screen-space to chart-space, in one place.** `chart-tools.js`'s capture-
+phase `pointerdown`/`pointermove` handlers convert the raw pointer position to a chart (image)
+point once (`viewer.viewport.viewerElementToImageCoordinates`), before calling any tool's own
+`hitTest`/`handleDrag` -- so every tool's own geometry (`ruler.js`'s `hitTestRuler`,
+`rotateAboutHandle`) runs in the same chart-px frame as its stored `center`/`lengthPx`, never a
+screen-px one. The press-priority contract itself (capture phase on `#chart-area`, one decision
+point, independent of registration order) is unchanged in shape from the second pass -- only what
+gets compared against what changed.
+
+**C6, the handle-radius screen-px floor, now has two separate recomputations, each in its own
+units, read fresh on every call.** `ruler.js`'s `effectiveRadiusChartPx(nominalChartPx,
+floorScreenPx)` resolves the *hit* radius in chart px (`max(nominalChartPx, floorScreenPx /
+scale)`) for `hitTestRuler`, which operates in chart space; `draw()` resolves the *draw* radius
+directly in screen px (`max(nominalChartPx * scale, floorScreenPx)`) since drawing happens in
+screen space after projection. Both read `screenPxPerChartPx()` fresh on every call (never cached),
+per the plan's own Risk item about a mid-animation press/frame. Verified by hand at two extremes
+(zoomed far out: the floor dominates and the handle stays a constant screen size; zoomed in: the
+nominal chart-px size dominates and the handle grows with the body) before trusting it, not just by
+the unit tests passing.
+
+**U21 -- the adaptive tick engraving is gone, not adapted.** `pickMinorStepKm`, the old
+`buildTickList(pxPerKm, lengthPx)`, `STEP_LADDER`, `MIN_TICK_SPACING_PX`,
+`MIN_MINOR_TICK_TARGET_PX` and `MIN_LABEL_SPACING_PX` are all deleted, replaced by
+`buildTickList(lengthChartPx, tickStepChartPx)` -- a fixed list, one tick every
+`RULER_TICK_STEP_CHART_PX` (625 chart px = 20 km), no medium/major distinction and no labels at all
+("tick every 20 km, nothing more", read literally per the user's own "no further logic"). The
+ruler's own length is now `RULER_LENGTH_CHART_PX = 6,250` (200 km / 32 m per chart px).
+
+**U22 -- instances, not a singleton.** `chart-tools.js`'s registry is a plain array of instances
+(`tools`), each tagged with its own `kind`; `registerKind(kind, factory, dropTargetElement)`
+registers a tool *kind*'s instance factory once; `addInstance(kind)` places a new instance at the
+current view centre (`viewer.viewport.viewportToImageCoordinates(viewer.viewport.getCenter())`);
+`removeInstance(instance)` and `clearAll()` remove one or all. "Last touched comes to the top" is
+`moveToEnd(tools, tool)` (a small pure, tested helper) called on every grab, since array order
+doubles as both paint order (bottom to top) and hit-test search order (top to bottom) -- no
+separate z-index bookkeeping needed, generalising the first pass's DOM-append-order trick to a
+plain array.
+
+**Removing an instance by dragging it onto its own toolbar button** is `pointInRect` (pure, tested)
+checked at `pointerup`, against whichever element was passed as that kind's `dropTargetElement` to
+`registerKind` -- `ruler.js` passes its own "Ruler" button. Only a `"move"`-mode gesture (dragging
+the body) can trigger a removal this way; dragging an end handle (a `"rotate"`-mode gesture) never
+checks the drop target, since "drag a handle onto a button far away" is not the gesture U22
+describes and would be an easy way to rotate-then-accidentally-delete an instance.
+
+**U23/C9 -- persistence moved from each tool controller into `chart-tools.js` itself**, since the
+storage format (`petrobrain-rc3-tools:<terrainKey>`, a JSON array of `{kind, center, angleDeg,
+lengthPx}`) is generic across every kind, not ruler-specific. `parseTools` is defensive the same
+way `drawing.js`'s stroke parsing always has been: an unregistered `kind`, a missing/non-finite
+`center`/`angleDeg`, or malformed JSON drops that one entry (or the whole value) rather than
+throwing; `lengthPx` falls back to the factory's own default (so a future ruler-length change does
+not strand an older saved instance). The manager's own `onTerrainOpened(terrainKey)` is the single
+terrain-keyed load point, called once by the page regardless of how many tool kinds are registered
+-- `ruler.js`'s own `onTierOpened(terrainKey, tier)` keeps the same two-argument convention as
+`drawingController`'s for uniformity, but only uses `tier` (for `setKindEnabled`); `terrainKey` is
+unused there now, since the manager owns that lifecycle directly.
+
+**Tier-gating (U1) is now per-kind, not per-instance** (`chart-tools.js`'s `kindEnabled` map): an
+instance is never deleted by a tier switch, only skipped in `findHit`/`redraw` while its kind is
+disabled -- this is what makes the acceptance item "gone on 64m, reappears on switching back to
+32m on the same terrain" true without a second persistence path for "hidden" state.
+
+**U24 -- `drawing.js`'s store became `{layers: [{id, name, visible, strokes}], activeLayerId}`.**
+`beginStroke`/`undoStroke`/`clearStrokes`/`cancelStroke` all resolve `activeLayer(store)` first and
+act on it alone; `redraw()` iterates layers in order, skipping hidden ones entirely (not just
+dimming them). `addLayer`/`selectLayer`/`setLayerVisible`/`listLayers` are the new pure-core
+surface; the controller exposes guarded pass-throughs (`addLayer`, `selectLayer`,
+`setLayerVisible`, `getLayers`, `isEnabled`), each a no-op while the tool group itself is tier-
+disabled, matching every other action the controller already exposes that way. Layer ids are
+`"L<n>"`, minted by `nextLayerId` (never reused, even though this stage has no delete) -- the same
+"ids are never reused" convention this project already uses for its own backlog/milestone IDs,
+applied here at a much smaller scale.
+
+**Migration**: `parseStore` accepts either shape -- an old bare stroke array is wrapped into one
+`"Layer 1"` layer (the exact shape `createStore()` builds fresh), so a session recorded before this
+pass is never silently dropped; the new `{layers, activeLayerId}` object is parsed layer-by-layer
+with the same defensive posture `parseStrokeList` (factored out of the old `parseStrokes`, reused
+for both the legacy array and each new-format layer's own `strokes`) already had per-stroke. A
+store that ends up with zero valid layers (every layer entry malformed) falls back to a fresh
+`createStore()` rather than an empty layer list, so there is always at least one layer to draw on.
+
+**Index.html's own additions, kept deliberately small (C11):** a `#layers-toolbar` with one
+"+ Layer" button and a `renderLayers()` function that rebuilds the row list from
+`drawingController.getLayers()` after every layer action and after every `onTierOpened` --- no
+pub-sub, just rebuild-on-demand, matching this project's own `populateTiers` convention. A
+`#clear-tools-btn` (outside any per-kind toolbar, since "Clear tools" is explicitly cross-kind)
+calls `chartTools.clearAll()` directly.
+
+**U25 -- right-click selects the hand tool.** A bubble-phase (not capture-phase)
+`"contextmenu"` listener on `#chart-area` calls `e.preventDefault()` and
+`drawingController.selectHand()` (a new guarded method on the drawing controller). Investigated
+rather than assumed whether this needed to be capture-phase or needed `stopPropagation()`: read the
+vendored OpenSeadragon 4.1.1 source and confirmed its own `contextmenu` tracker never calls
+`preventDefault`/`stopPropagation` unless a `contextMenuHandler` option is configured (nobody here
+configures one) -- so a single bubble-phase listener is sufficient; recorded as agent memory
+(`reference_openseadragon_contextmenu_no_default_preventdefault.md`) since it is the one native
+event type this vendored build leaves entirely alone by default, unlike pointer/wheel events which
+do need the capture-phase ordering `[[reference_openseadragon_sibling_dom_overlay_isolation]]`
+already established. A right-click (`e.button !== 0` on a `"mouse"`-type pointer) is also now
+ignored at the very start of both `chart-tools.js`'s `onPointerDownCapture` and `drawing.js`'s
+`onPress`, so it never first grabs a tool or places a mark before the `contextmenu` event fires.
+
+**Dead code removed, not carried forward, per the plan's own "Shape of the code" instruction:**
+`clampCenter`, `reclampTool`, `boundingHalfExtent`, `rectHalfExtent` (no caller once clamping was
+gone -- checked, not assumed: `grep`'d for any remaining reference before deleting), the whole
+per-tool DOM element/`applyTransform`/`resizeRulerCanvas`/`canvasWidthPx`/`canvasHeightPx`/
+`bodyOffsetX`/`bodyOffsetY` machinery, `tool.out`/`setOut`/`updateButtonState` (no more single
+out-or-away toggle once instances replaced it).
+
+**Files Changed** (this pass; see earlier sections for the first two passes):
+- `raster-chart-viewer/static/chart-tools.js` (renamed from `glass-tools.js`, `git mv`, full
+  rewrite) -- the per-kind instance registry, chart-space gesture arbitration, the shared
+  `#tools-overlay` redraw loop, and terrain-keyed persistence (C9) generalised across every kind.
+  Pure core now `pointInRect`/`moveToEnd` only (angle normalisation and viewport-clamping moved
+  out/removed respectively).
+- `raster-chart-viewer/static/ruler.js` -- rewritten for chart coordinates, the fixed 20 km tick
+  list (U21), the chart-px/screen-px-floor handle radius (C6), and a `draw(ctx, project)` method
+  replacing the old per-instance canvas/DOM wiring; instance **factory**, not a singleton
+  `createController` closure holding one tool.
+- `raster-chart-viewer/static/drawing.js` -- the layer-aware store (U24), migration, a
+  `selectHand()` method (U25), and a non-primary-mouse-button guard in `onPress` (U25).
+- `raster-chart-viewer/static/index.html` -- `#tools-overlay` canvas, `#layers-toolbar`,
+  `#clear-tools-btn`, the `#chart-area` `"contextmenu"` listener, `renderLayers()`, and the
+  `chartTools`/`rulerController` construction updated for the new manager API (no more
+  `chartAreaElement` passed to `ruler.js`'s own `createController` -- it builds no DOM element of
+  its own any more).
+- `raster-chart-viewer/CLAUDE.md` -- Structure/Testing sections updated for the rename and the new
+  module responsibilities.
+- `.claude/agent-memory/implementer/reference_openseadragon_contextmenu_no_default_preventdefault.md`
+  (new).
+
+**Tests Added/Rewritten this pass:**
+- `tests/js/chart-tools.test.mjs` (renamed, rewritten) -- 8 tests against `pointInRect` (inside,
+  on-edge inclusive, outside, non-finite input) and `moveToEnd` (moves to end, already-last no-op,
+  not-found returns false, identity not value).
+- `tests/js/ruler.test.mjs` (rewritten) -- 23 tests: `normalizeAngleDeg` (kept, moved here from
+  `chart-tools.js`'s first two passes), the new fixed `buildTickList` (shipped constants, an
+  arbitrary length/step pair, degenerate input), `engravedEdgeLine` (unchanged, coordinate-
+  agnostic, same numeric cases as before), `hitTestRuler` (the explicit `handleRadius` parameter,
+  including a test that the same point hits or misses purely depending on the radius passed in --
+  demonstrating it is threaded through, not a disguised constant), `rotateAboutHandle` (unchanged).
+- `tests/js/drawing.test.mjs` (rewritten; not named in the plan's own test-impact list -- see the
+  "Treating the plan's test-impact list as a hypothesis" note above) -- 38 tests: every pre-
+  existing behavioural case re-expressed against the layer-aware store (via `Drawing.activeLayer`),
+  plus new tests for `addLayer`/`selectLayer`/`setLayerVisible`/`listLayers` and `parseStore`'s
+  migration/defensive-parse paths (legacy bare array, malformed layer entries, a stale
+  `activeLayerId`, an all-malformed fallback to a fresh store).
+
+**Checks, this pass** (`raster-chart-viewer/` only; no Python file changed):
+- `node --check` on `static/chart-tools.js`, `static/ruler.js`, `static/drawing.js`, and the
+  extracted inline script of `index.html`: pass.
+- `node --test tests/js/*.test.mjs`: pass, 69/69 (8 `chart-tools.test.mjs` + 38
+  `drawing.test.mjs` + 23 `ruler.test.mjs`, each counted by `grep -c '^test(' <file>`).
+- `ruff format --check src tests`, `ruff check src tests`, `mypy src`, `pytest tests -q`: all pass
+  (55 passed, unchanged) -- run anyway per the subproject's own verification rule, even though no
+  Python file changed this pass.
+- `.claude/scripts/fast-tests.sh raster-chart-viewer`: pass (smoke + 1 targeted file, 13 passed).
+
+**Notable discovery, process**: this subproject's worktree had no `.venv` at all (gitignored, not
+copied into a fresh worktree) -- a fresh one was created and used for the Python checks above
+before noticing existing agent memory (`feedback_worktree_no_venv.md`,
+`feedback_worktree_missing_venv.md`) recommends invoking the *main checkout's* venv binaries by
+absolute path instead, since it is cheaper and the two trees share the same pinned dependency
+versions by construction. The created venv was left in place (gitignored, confirmed via
+`git check-ignore`, and `rm -rf` is denied by this session's auto-mode policy) rather than removed;
+it does not appear in `git status` and was not staged. Flagging for whoever next works in this
+worktree, and as a reminder to search agent memory for "venv" before creating one, not after.
+
+### Fourth pass: touchpad two-finger scroll pans instead of zooming (2026-12-09 feedback)
+
+Live feedback, `docs/acceptance/2026-12-08-rc3-tools-on-map-feedback.md` "Touchpad (2026-12-09)":
+*"two finger scroll gesture (mac touchpad) must pan the map, not zoom"*. Reading: a two-finger
+scroll pans in both axes following the fingers (no extra momentum beyond the OS's own inertial
+wheel events); a touchpad pinch (`ctrlKey` on the wheel event, every browser tested) and an
+ordinary mouse wheel keep zooming, unchanged.
+
+**New file, `static/wheel-pan.js`**, same two-layer shape as `drawing.js`/`chart-tools.js`/
+`ruler.js`: a pure, DOM-free classification core (`looksLikeTouchpadSample`,
+`classifyWheelSample`), `node --test`-covered; a thin `attach(options)` wiring layer, built only
+when `document`/`window` exist, binding one capture-phase `wheel` listener on `#chart-area`.
+
+**Why a capture-phase `wheel` listener, not OpenSeadragon's own `canvas-scroll` event**: read
+directly from the vendored source, OpenSeadragon 4.1.1's own wheel handling throttles at
+`minScrollDeltaTime` (default 50ms) -- a wheel event arriving sooner than that after the last
+*processed* one never even raises `canvas-scroll`; the delta is dropped outright, not merged into
+the next one. A touchpad's own wheel events commonly arrive faster than that, so panning off
+`canvas-scroll` would feel choppy. A capture-phase listener on `#chart-area` (the same ancestor,
+same reasoning, `chart-tools.js`'s own pointer listeners already use -- "capture phase on an
+ancestor runs first, structurally", verified against the vendored source during RC-3's multitouch
+fix) sees every raw event. Only the branch classified as pan calls `preventDefault`/
+`stopPropagation`; the zoom branch (mouse wheel, pinch) is left completely untouched and falls
+through to OpenSeadragon's own handling exactly as before -- "a mouse wheel still zooms, as now"
+and "a pinch still zooms" needed no code at all, only this new code's absence on that branch.
+Written up as a reusable finding:
+`.claude/agent-memory/implementer/reference_openseadragon_canvas_scroll_throttle_vs_capture_wheel.md`.
+
+**The heuristic** (`looksLikeTouchpadSample`, checked in this order, each a known failure case of
+the one before it):
+1. `deltaMode !== 0` (not `DOM_DELTA_PIXEL`) -- never touchpad. Some Linux/Firefox configurations
+   report a touchpad in `DOM_DELTA_LINE` too, which this misreads as a mouse wheel (no live
+   coverage for this; flagged for the live test).
+2. a non-zero horizontal delta -- always touchpad. A mouse with its own horizontal wheel, or a
+   Shift+wheel horizontal-scroll emulation, also lands here and pans rather than zooms -- treated
+   as acceptable ("follow the input axis"), not a misread.
+3. a fractional vertical delta -- always touchpad; a physical notch cannot produce one.
+4. an integer vertical delta with the legacy `wheelDeltaY` available (Chrome/Safari only) --
+   touchpad only when it is not an exact multiple of 120 (the "one notch" unit).
+5. an integer vertical delta with no `wheelDeltaY` (Firefox, always) -- read as mouse-wheel on
+   this sample alone. Known failure case: a dead-vertical touchpad scroll's very first sample, on
+   Firefox, before any horizontal or fractional component appears, can misclassify as a zoom tick
+   -- in practice a two-finger scroll is very rarely perfectly vertical from its first sample, and
+   the latch (below) catches every later sample in the same gesture regardless.
+
+`classifyWheelSample` adds the two stateful pieces: `ctrlKey` always zooms (a pinch) and never
+feeds the latch; otherwise a 250ms latch (`TOUCHPAD_LATCH_MS`, first cut, chosen to bridge a gap
+between same-gesture samples without reaching into a separate gesture) remembers "this was
+touchpad" so one ambiguous sample mid-gesture (case 5 above, recurring) inherits the gesture's own
+kind instead of splitting the pan.
+
+**Pan direction**: `viewport.deltaPointsFromPixels(new OpenSeadragon.Point(deltaX, deltaY))` then
+`viewport.panBy(delta, true)` (immediately) -- the same pixel->viewport conversion OpenSeadragon's
+own arrow-key panning uses (`pixelsPerArrowPress`), applied with no sign flip since a wheel
+event's deltaX/deltaY already matches a native scrollable element's scrollLeft/scrollTop delta
+convention, which is what "follows the fingers like a native scroll" means here.
+
+**Files changed this pass**: `static/wheel-pan.js` (new), `static/index.html` (script tag,
+`PetrobrainWheelPan.attach(...)` call), `tests/js/wheel-pan.test.mjs` (new, 15 tests).
+
+**Checks, this pass**:
+- `node --test tests/js/*.test.mjs`: pass, 84/84 (69 pre-existing + 15 new).
+- `node --check static/wheel-pan.js`, and the extracted inline script of `index.html`: pass.
+- `ruff format --check src tests`, `ruff check src tests`, `mypy src`, `pytest tests -q` (main
+  checkout's venv, by absolute path, per the memory noted in the previous pass -- no Python file
+  touched this pass): all pass, 55 passed, unchanged.
+- `.claude/scripts/fast-tests.sh raster-chart-viewer` could not run in this worktree (no
+  `.venv/bin/pytest` here, and none on `PATH`) -- the full Python suite above was run directly
+  instead, with no regression. No security or performance pass (per the task brief; this is a
+  self-contained client-side gesture fix with no new dependency or data path).
+
+**Known failure cases, carried into the heuristic's own comment too** (for the live test to
+watch for): a touchpad configured to report `DOM_DELTA_LINE` (uncommon, mostly Linux) reads as a
+mouse wheel; a genuine mouse wheel whose driver emits fractional or non-120-multiple
+`wheelDeltaY` steps (unusual, but exists on some gaming mice with "smooth scroll") reads as
+touchpad and pans instead of zooming.
+
+### Fifth pass: end circles rescaled, default ruler, tools config file, numbers at major ticks (2026-12-08/09 feedback) — written by the Reviewer from the commits, `implementation.md` not updated when these landed
+
+**Note on provenance:** the four commits below (`7a096c8a`, `cafea656`, `3d4b09d2` + `d189b675`,
+`452917fe`) were authored directly (Simon Götz, Claude Opus 5.5 co-author) and never touched this
+file — unlike the "Fourth pass" above (`c9d5a001`, same author, same day) which did. This section
+is backfilled at `review-4.md`'s request, from the commits and `docs/acceptance/2026-12-08-rc3-
+tools-on-map-feedback.md`, not from a contemporaneous implementer note. Chronologically these four
+interleave with the Fourth pass (wheel-pan): C6's removal (23:58) came first, then this pass's
+U26 (00:14), then wheel-pan's own implementation (00:21), then this pass's U27 (00:28-00:29), then
+this pass's number labels, hours later (11:25) — see `git log --format='%H %ad %s' f15592fa..452917fe`
+for the exact order.
+
+**C6 removed (`7a096c8a`):** live feedback, *"The yellow 'drag here' cirles stay fixed size on
+screen -> must scale with zoom, they are part of the ruler."* The end-handle radii's screen-px
+floor (`HANDLE_HIT_RADIUS_FLOOR_PX`/`HANDLE_DRAW_RADIUS_FLOOR_PX`, and the `effectiveRadiusChartPx`
+helper that mixed it with the chart-px nominal size) is deleted outright — `hitTestRuler`'s
+`handleRadius` parameter and the draw-time radius are now bare chart-px constants
+(`HANDLE_HIT_RADIUS_CHART_PX`/`HANDLE_DRAW_RADIUS_CHART_PX`), so a handle scales with the chart
+exactly as the body already does, with no floor at any zoom. Files: `static/ruler.js` only (no
+test changes this commit — the removed floor had no dedicated test to update).
+
+**U26, default ruler 10 km / 500 m minor / 1 km major (`cafea656`):** live feedback, *"let's set a
+default ruler for now: length 10 km, minor tick every 500m, major tick every 1 km"*, replacing
+U21's 200 km/20 km first cut. `RULER_LENGTH_KM`/`RULER_TICK_STEP_KM` become 10/0.5;
+`RULER_WIDTH_CHART_PX` drops from 150 to 48 chart px (kept proportionate to the new, much shorter
+length) and the handle radii are re-derived as fractions of it. `buildTickList` gains a third
+parameter (at this commit, `majorEvery`, an every-Nth-minor-tick count) so a tick can carry
+`major: true` for the new thicker major mark. Files: `static/ruler.js`,
+`tests/js/ruler.test.mjs` (the fixed-ruler test rewritten for the new constants and the
+`major` flag).
+
+**U27, tools config file (`3d4b09d2`, plan note `d189b675`):** live feedback, *"we need a config
+file for the tools / rulers: lenght, major tick interval, minor tick interval / just pick the
+first configured ruler until support for many exist / no others yet."* New
+`static/tools-config.json` (`{"rulers": [{"name", "length_km", "major_tick_km",
+"minor_tick_km"}]}`), fetched once at page load (`index.html`, no cache) and applied via a new
+`rulerController.setConfig(config)`. `ruler.js` gains `rulerSpecFromConfig(config)`: validates the
+first entry's three fields are finite numbers with `minorTickKm <= majorTickKm <= lengthKm <=
+RULER_MAX_LENGTH_KM (2000)`, `minorTickKm >= RULER_MIN_TICK_KM (0.05)`, and no more than
+`RULER_MAX_TICKS (4000)` minor ticks; an invalid or missing file falls back to
+`DEFAULT_RULER_SPEC` (U26's 10/1/0.5) with a console-logged reason. `buildTickList`'s third
+parameter is reworked from U26's index-counted `majorEvery` to an absolute `majorStepChartPx` (a
+tick is major when its offset is within 0.1% of a minor step of a multiple of the major step),
+since a configured major/minor pair need not divide evenly. A ruler already on the chart (session
+storage) keeps its own stored length and re-renders with whatever ticks the newly-loaded config
+specifies; a freshly-added instance takes the configured length. `chart-tools.js` gains one new
+exported method, `redraw()`, so the config's arrival (a change the viewport itself never signals)
+can still force a repaint. Files: `static/ruler.js`, `static/chart-tools.js`,
+`static/index.html`, `static/tools-config.json` (new), `raster-chart-viewer/CLAUDE.md`,
+`tests/js/ruler.test.mjs` (new tests for `rulerSpecFromConfig`, including one that parses the
+actual shipped `tools-config.json`).
+
+**Numbers at major ticks (`452917fe`):** live feedback, *"draw numbers at major ticks."* New pure
+function `tickLabelKm(offsetChartPx)`: km from the ruler's 0 end, rounded to the metre so float
+chart-px steps (e.g. 15.625) print cleanly, trailing zeros dropped via `String(Number)`. Drawn only
+at `major: true` ticks, in a chart-px font size (`LABEL_HEIGHT_CHART_PX`, a fraction of the ruler's
+width) that scales with the ruler like every other mark on it; skipped below
+`LABEL_MIN_SCREEN_PX` (6 px) on screen so it never degrades into unreadable dense scribble at a
+heavy zoom-out — the ticks themselves still draw at that point. The two end-handle circles are now
+drawn before the ticks/labels (previously after), purely so the "0"/far-end numbers that sit near
+them stay legible on top. Files: `static/ruler.js`, `tests/js/ruler.test.mjs` (new
+`tickLabelKm` tests).
+
+**Checks** (reconstructed by the Reviewer against `452917fe`, the state after all four commits):
+- `node --test tests/js/*.test.mjs`: 90/90 pass.
+- `ruff format --check src tests`, `ruff check src tests`, `mypy src` (strict), `pytest tests -q`:
+  all pass, 55 passed — no Python file touched across these four commits.
+- No new dependency, no server-side code change (`tools-config.json` is served by the existing
+  static-file path; `.json` was already a recognised content type).
+
+**Not done in this pass, flagged by `review-4.md`:** `raster-chart-viewer/CLAUDE.md`'s own
+Structure/Testing sections, updated for U27 in `3d4b09d2`, still never gained an entry for
+`static/wheel-pan.js` (added the same day, `c9d5a001`) — see `review-4.md`'s required fixes.

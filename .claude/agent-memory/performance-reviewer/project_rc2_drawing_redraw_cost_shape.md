@@ -1,9 +1,20 @@
 ---
 name: project_rc2_drawing_redraw_cost_shape
-description: raster-chart-viewer's drawing.js (RC-2) redraws every stroke's every point on every pan/zoom/draw frame with no committed-geometry caching, and OpenSeadragon's own "update-viewport"+"animation" events both fire on the same animating rAF tick, doubling that cost per frame — reviewed MONITOR, not NOW, pending live tablet acceptance testing.
+description: raster-chart-viewer's drawing.js (RC-2) redraws every stroke's every point on every pan/zoom/draw frame with no committed-geometry caching (still MONITOR, unfixed) — the separate double-fire bug (both "update-viewport" and "animation" registered, doubling cost per frame) was FIXED on RC-3 (RC-B4 point 1, tip 452917fe): only "update-viewport"/"resize" are registered now, in both drawing.js and the new chart-tools.js.
 metadata:
   type: project
 ---
+
+**Update 2026-12-09 (RC-3 performance review, `452917fe`): the double-fire part of this finding is
+fixed, the full-redraw part is not.** `drawing.js`'s `viewer.addHandler("animation", redraw)`
+registration was removed; only `update-viewport`/`resize` remain (tracked as `RC-B4` point 1,
+`plans/rc3-chart-measuring/implementation.md:144-148`). The new `chart-tools.js` (RC-3's tools
+overlay) was written correctly from the start — it only ever registered `update-viewport`/`resize`,
+never `animation`. **Do not re-flag the double-fire pattern in either file** unless a future diff
+reintroduces an `animation` handler alongside `update-viewport` for the same redraw function. The
+full-stroke-list/full-point-list redraw cost below is unchanged and still MONITOR, carried forward
+to `plans/rc3-chart-measuring/performance-review.md` (now also describing the analogous
+full-tool-list redraw in `chart-tools.js`, same shape, new file).
 
 `raster-chart-viewer/static/drawing.js` (RC-2, reviewed at `e85bc767`) wires its single `redraw()`
 to `canvas-press`, `canvas-drag`, `update-viewport`, `animation` and `resize` on the OpenSeadragon

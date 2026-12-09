@@ -1,0 +1,36 @@
+# RC-3 later stage — the compass rose: the user's description
+
+Video game add-on context: a bearing tool over DCS World's RasterCharts in the raster chart viewer.
+
+Captured 2026-12-08, before planning. This follows the ruler stage and is not built yet.
+
+## The user's words
+
+> *"Compass rose similarly, plastic see through tool that has the degree markings on the outer
+> edge.*
+> *Wheel / two finger twist rotates."*
+
+## Reading
+
+"Similarly" is read as **handled like the ruler** (`plan.md`, U8–U16):
+
+- It lies on the glass, at a fixed screen size. It carries degrees only, so zoom changes nothing
+  on it.
+- A drag anywhere on it moves it.
+- The wheel rotates it about its centre, with the ruler's acceleration and wheel-only momentum.
+  A two-finger twist also rotates it.
+- It is a clear plastic disc, with degree markings on the outer edge: 1° minor, 5° medium and
+  10° major ticks, and labels every 10° or 30°. N is marked.
+- **No on-screen readout** (U5). The user turns it until N lines up with a grid line, and reads
+  the bearing off the edge where the target lies. No north is computed (U2).
+
+The ruler's code should be shaped so this is a second instance of the same handling (move, wheel
+and twist rotation, glass anchoring) with different engraving, not a copy.
+
+## Not yet settled, for this stage's plan
+
+- **Size on screen.** A first cut would be about 40% of the shorter view dimension.
+- ~~Whether a thin line from the centre to the pointer helps~~ **Settled 2026-12-08, no:** *"it
+  would, but that's digital tools. The player will have to draw a line."* To read a bearing to a
+  far mark, the player draws the line with the marker, as on paper.
+- **One of each tool** (U6) still holds, and a reload puts it away.

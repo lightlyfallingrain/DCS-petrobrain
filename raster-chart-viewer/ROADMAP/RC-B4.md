@@ -5,9 +5,10 @@
   Filed 2026-12-08 from the RC-2 performance review (`plans/rc2-chart-drawing/performance-review.md`).
   Verdict there was APPROVED — MONITOR, so neither point is a required fix.
 
-  1. **Two redraws per frame.** OpenSeadragon 4.1.1 raises `update-viewport` and `animation` on
-     the same tick, and `drawing.js` redraws on both, so every pan or zoom frame paints twice.
-     The fix is one line: drop one of the two registrations.
+  1. **Two redraws per frame. Fixed 2026-12-08** in `feature/rc3-chart-measuring` (RC-3 stage 1),
+     touching the shared redraw anyway while wiring the ruler's own viewport handlers: the
+     `animation` registration was dropped, leaving only `update-viewport` (which already fires on
+     every tick `animation` would have).
   2. **No cache of finished strokes.** `redraw()` transforms and strokes every point of every
      stroke on each frame. The review's stress case, 200 strokes of 300 points each, may come
      close to a 16 ms frame on a mid-range tablet. This is estimated, not profiled. The mitigation

@@ -51,19 +51,102 @@
     return ALLOWED_COLORS.indexOf(color) !== -1;
   }
 
-  function createStore() {
-    return { strokes: [] };
+  // Default/first layer id. Layer ids are never reused or renumbered within a store (matching
+  // this project's own ID convention elsewhere); see nextLayerId below.
+  var FIRST_LAYER_ID = "L1";
+
+  function makeLayer(id, name) {
+    return { id: id, name: name, visible: true, strokes: [] };
   }
 
-  // Starts a new stroke with its first point and appends it to the store. Returns the stroke (so
-  // the caller can keep appending to it while the pointer is down), or null if the colour or
-  // point is not sane.
+  // U24: a store is a list of layers plus which one is active (new strokes, Undo and Clear all
+  // act on the active layer only -- "drawing to top most active layer only", user 2026-12-08). A
+  // fresh store always has exactly one layer, so beginStroke/undoStroke/clearStrokes never need to
+  // special-case "no layer yet".
+  function createStore() {
+    var layer = makeLayer(FIRST_LAYER_ID, "Layer 1");
+    return { layers: [layer], activeLayerId: layer.id };
+  }
+
+  function activeLayer(store) {
+    for (var i = 0; i < store.layers.length; i++) {
+      if (store.layers[i].id === store.activeLayerId) {
+        return store.layers[i];
+      }
+    }
+    return null;
+  }
+
+  // The next unused "L<n>" id in `store` -- ids are never reused within a store, even across a
+  // layer that no longer exists (this stage has no delete, but addLayer alone must still never
+  // collide if layers are added repeatedly).
+  function nextLayerId(store) {
+    var maxN = 0;
+    store.layers.forEach(function (layer) {
+      var m = /^L(\d+)$/.exec(layer.id);
+      if (m) {
+        maxN = Math.max(maxN, parseInt(m[1], 10));
+      }
+    });
+    return "L" + (maxN + 1);
+  }
+
+  // Adds a new layer, makes it the active one (so "add a layer" and "draw on it" is one action,
+  // not two), and returns it. `name` defaults to "Layer <n>" (n = how many layers exist after
+  // adding, so the first default layer and this one are never both "Layer 1").
+  function addLayer(store, name) {
+    var layer = makeLayer(nextLayerId(store), name || "Layer " + (store.layers.length + 1));
+    store.layers.push(layer);
+    store.activeLayerId = layer.id;
+    return layer;
+  }
+
+  // Makes `layerId` the active layer (new strokes, Undo and Clear all target it from then on).
+  // Returns whether `layerId` names a layer that exists -- a stale id (e.g. from a UI built before
+  // a layer was removed, if that is ever added) is a no-op, not a thrown error.
+  function selectLayer(store, layerId) {
+    for (var i = 0; i < store.layers.length; i++) {
+      if (store.layers[i].id === layerId) {
+        store.activeLayerId = layerId;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function setLayerVisible(store, layerId, visible) {
+    for (var i = 0; i < store.layers.length; i++) {
+      if (store.layers[i].id === layerId) {
+        store.layers[i].visible = Boolean(visible);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Read-only layer summaries for the toolbar UI (id/name/visible/whether it is the active one) --
+  // never the layers themselves, so a caller cannot mutate `strokes` by holding this.
+  function listLayers(store) {
+    return store.layers.map(function (layer) {
+      return {
+        id: layer.id,
+        name: layer.name,
+        visible: layer.visible,
+        active: layer.id === store.activeLayerId
+      };
+    });
+  }
+
+  // Starts a new stroke with its first point and appends it to the *active* layer (U24). Returns
+  // the stroke (so the caller can keep appending to it while the pointer is down), or null if
+  // there is no active layer, or the colour or point is not sane.
   function beginStroke(store, color, point) {
-    if (!isAllowedColor(color) || !isFinitePoint(point)) {
+    var layer = activeLayer(store);
+    if (!layer || !isAllowedColor(color) || !isFinitePoint(point)) {
       return null;
     }
     var stroke = { color: color, points: [[point[0], point[1]]] };
-    store.strokes.push(stroke);
+    layer.strokes.push(stroke);
     return stroke;
   }
 
@@ -87,30 +170,42 @@
     return true;
   }
 
-  // Remove one specific stroke (by identity) from the store -- used to drop a stroke that turned
-  // out to be the first finger of a two-finger pan/zoom gesture, not a drawing. Returns true when
-  // the stroke was found and removed.
+  // Remove one specific stroke (by identity) from the *active* layer -- used to drop a stroke that
+  // turned out to be the first finger of a two-finger pan/zoom gesture, not a drawing. A stroke
+  // always starts on the layer that was active at the time (beginStroke above), so this always
+  // looks in the right place even if the active layer changed mid-gesture. Returns true when the
+  // stroke was found and removed.
   function cancelStroke(store, stroke) {
-    var i = store.strokes.indexOf(stroke);
+    var layer = activeLayer(store);
+    if (!layer) {
+      return false;
+    }
+    var i = layer.strokes.indexOf(stroke);
     if (i < 0) {
       return false;
     }
-    store.strokes.splice(i, 1);
+    layer.strokes.splice(i, 1);
     return true;
   }
 
-  // Removes the last stroke (committed or still in progress -- the caller is responsible for
-  // dropping its own reference to an in-progress stroke afterwards). Returns the removed stroke,
-  // or null if there was none.
+  // Removes the last stroke on the *active* layer only (U24) -- committed or still in progress
+  // (the caller is responsible for dropping its own reference to an in-progress stroke
+  // afterwards). Returns the removed stroke, or null if there was none.
   function undoStroke(store) {
-    if (store.strokes.length === 0) {
+    var layer = activeLayer(store);
+    if (!layer || layer.strokes.length === 0) {
       return null;
     }
-    return store.strokes.pop();
+    return layer.strokes.pop();
   }
 
+  // Empties the *active* layer only (U24: "Undo and Clear act on the selected layer only, not on
+  // every layer") -- other layers, and the layer list itself, are untouched.
   function clearStrokes(store) {
-    store.strokes = [];
+    var layer = activeLayer(store);
+    if (layer) {
+      layer.strokes = [];
+    }
   }
 
   // Screen (CSS px) line width for a stroke, given `scale` (screen px per one chart/image px at
@@ -127,21 +222,11 @@
     return width < minScreenWidthPx ? minScreenWidthPx : width;
   }
 
-  function serializeStrokes(strokes) {
-    return JSON.stringify(strokes);
-  }
-
-  // Parses a sessionStorage value back into a stroke list, defensively: absent, malformed JSON,
-  // the wrong shape, an unknown colour, or a non-finite point never throws -- each bad stroke or
-  // point is dropped and parsing continues with whatever is left. A stroke left with zero points
-  // is dropped entirely.
-  function parseStrokes(json) {
-    var data;
-    try {
-      data = JSON.parse(json);
-    } catch (e) {
-      return [];
-    }
+  // Defensively parses a raw `stroke.points`-shaped value (used both for a layer's own strokes and
+  // for migrating a legacy bare-array value, below): an unknown colour or a non-finite point never
+  // throws -- each bad stroke or point is dropped and parsing continues with whatever is left. A
+  // stroke left with zero points is dropped entirely.
+  function parseStrokeList(data) {
     if (!Array.isArray(data)) {
       return [];
     }
@@ -167,6 +252,57 @@
     return result;
   }
 
+  function serializeStore(store) {
+    return JSON.stringify(store);
+  }
+
+  // Parses a sessionStorage value back into a store, defensively: absent, malformed JSON, the
+  // wrong shape, an unknown layer id, or a non-finite point never throws -- each bad layer/stroke/
+  // point is dropped and parsing continues with whatever is left; a value that ends up with no
+  // layers at all falls back to a fresh store (createStore), never an empty layer list.
+  //
+  // Migration: a value that parses as a bare array is the *pre-layers* format (one flat stroke
+  // list) -- it is wrapped into one default layer, "Layer 1", id L1, the same shape createStore
+  // would build fresh, so a session recorded before U24 is never silently dropped.
+  function parseStore(json) {
+    var data;
+    try {
+      data = JSON.parse(json);
+    } catch (e) {
+      return createStore();
+    }
+    if (Array.isArray(data)) {
+      var layer = makeLayer(FIRST_LAYER_ID, "Layer 1");
+      layer.strokes = parseStrokeList(data);
+      return { layers: [layer], activeLayerId: layer.id };
+    }
+    if (!data || typeof data !== "object" || !Array.isArray(data.layers)) {
+      return createStore();
+    }
+    var layers = [];
+    for (var i = 0; i < data.layers.length; i++) {
+      var raw = data.layers[i];
+      if (!raw || typeof raw !== "object" || typeof raw.id !== "string" || raw.id === "") {
+        continue;
+      }
+      layers.push({
+        id: raw.id,
+        name: typeof raw.name === "string" && raw.name !== "" ? raw.name : raw.id,
+        visible: raw.visible !== false,
+        strokes: parseStrokeList(raw.strokes)
+      });
+    }
+    if (layers.length === 0) {
+      return createStore();
+    }
+    var activeLayerId = layers.some(function (l) {
+      return l.id === data.activeLayerId;
+    })
+      ? data.activeLayerId
+      : layers[0].id;
+    return { layers: layers, activeLayerId: activeLayerId };
+  }
+
   var core = {
     ALLOWED_COLORS: ALLOWED_COLORS,
     MARKER_WIDTH_CHART_PX: MARKER_WIDTH_CHART_PX,
@@ -174,14 +310,19 @@
     POINT_THIN_SCREEN_PX: POINT_THIN_SCREEN_PX,
     isFinitePoint: isFinitePoint,
     createStore: createStore,
+    activeLayer: activeLayer,
+    addLayer: addLayer,
+    selectLayer: selectLayer,
+    setLayerVisible: setLayerVisible,
+    listLayers: listLayers,
     beginStroke: beginStroke,
     appendPoint: appendPoint,
     undoStroke: undoStroke,
     cancelStroke: cancelStroke,
     clearStrokes: clearStrokes,
     screenLineWidth: screenLineWidth,
-    serializeStrokes: serializeStrokes,
-    parseStrokes: parseStrokes
+    serializeStore: serializeStore,
+    parseStore: parseStore
   };
 
   // DOM/OpenSeadragon wiring. Guarded so this file loads cleanly under `node --test` (no
@@ -266,7 +407,7 @@
         } catch (e) {
           raw = null;
         }
-        state.store.strokes = raw ? parseStrokes(raw) : [];
+        state.store = raw ? parseStore(raw) : createStore();
       }
 
       function saveStrokes() {
@@ -274,10 +415,7 @@
           return;
         }
         try {
-          window.sessionStorage.setItem(
-            storageKey(state.terrainKey),
-            serializeStrokes(state.store.strokes)
-          );
+          window.sessionStorage.setItem(storageKey(state.terrainKey), serializeStore(state.store));
         } catch (e) {
           // sessionStorage unavailable (disabled) or full: strokes stay in memory for this tab
           // only, which is a quiet degradation of U4, not a thrown error.
@@ -357,8 +495,15 @@
         ctx.save();
         ctx.scale(dpr, dpr);
         var widthPx = screenLineWidth(computeScale(), MARKER_WIDTH_CHART_PX, MIN_SCREEN_WIDTH_PX);
-        state.store.strokes.forEach(function (stroke) {
-          drawStroke(widthPx, stroke);
+        // U24: every visible layer draws, in layer order; a hidden layer's strokes are skipped
+        // entirely, not just dimmed.
+        state.store.layers.forEach(function (layer) {
+          if (!layer.visible) {
+            return;
+          }
+          layer.strokes.forEach(function (stroke) {
+            drawStroke(widthPx, stroke);
+          });
         });
         ctx.restore();
       }
@@ -448,8 +593,22 @@
         }
       }
 
+      // U25: a right-click (or any non-primary mouse button) never places a mark -- it only ever
+      // switches to the hand tool (the page's own "contextmenu" listener, selectHand below). Touch
+      // and pen have no secondary-button concept and are unaffected.
+      function isNonPrimaryMouseButton(e) {
+        return (
+          e.originalEvent &&
+          typeof e.originalEvent.button === "number" &&
+          e.originalEvent.button !== 0
+        );
+      }
+
       function onPress(e) {
         if (!state.enabled || state.mode === "hand" || state.spaceHeld || state.multiTouch) {
+          return;
+        }
+        if (isNonPrimaryMouseButton(e)) {
           return;
         }
         var imagePoint = viewer.viewport.viewerElementToImageCoordinates(e.position);
@@ -558,8 +717,12 @@
       viewer.addHandler("canvas-press", onPress);
       viewer.addHandler("canvas-drag", onDrag);
       viewer.addHandler("canvas-release", onRelease);
+      // update-viewport fires on every draw tick, and OpenSeadragon raises "animation"
+      // immediately after it on the same tick whenever that tick is animating (confirmed against
+      // the vendored source, RC-B4) -- so update-viewport alone already covers every frame
+      // "animation" would have, and registering both doubled the redraw cost of every pan/zoom
+      // frame for no visible benefit.
       viewer.addHandler("update-viewport", redraw);
-      viewer.addHandler("animation", redraw);
       viewer.addHandler("resize", redraw);
       viewerElement.addEventListener("pointerdown", onTouchPointerDown, true);
       viewerElement.addEventListener("pointerup", onTouchPointerUp, true);
@@ -583,6 +746,57 @@
           }
           setButtonStates();
           redraw();
+        },
+        // U25: switches to the hand tool regardless of what was active or what is under the
+        // pointer -- called by the page's own "contextmenu" listener on a right-click anywhere on
+        // the chart. A no-op while the tool group itself is disabled (tier != 32m), where "hand" is
+        // already the mode (onTierOpened above).
+        selectHand: function () {
+          if (state.enabled) {
+            setMode("hand");
+          }
+        },
+        // Whether the whole draw/layers tool group is currently interactive (tier === 32m) -- for
+        // the page's own layers-toolbar UI to disable its controls in step with the rest of the
+        // draw toolbar.
+        isEnabled: function () {
+          return state.enabled;
+        },
+        // U24 layer actions, each a thin, guarded pass-through to the pure core above -- a no-op
+        // while the tool group is disabled, matching every other action this controller exposes.
+        addLayer: function (name) {
+          if (!state.enabled) {
+            return null;
+          }
+          var layer = addLayer(state.store, name);
+          saveStrokes();
+          return layer;
+        },
+        selectLayer: function (layerId) {
+          if (!state.enabled) {
+            return false;
+          }
+          var changed = selectLayer(state.store, layerId);
+          if (changed) {
+            saveStrokes();
+          }
+          return changed;
+        },
+        setLayerVisible: function (layerId, visible) {
+          if (!state.enabled) {
+            return false;
+          }
+          var changed = setLayerVisible(state.store, layerId, visible);
+          if (changed) {
+            saveStrokes();
+            redraw();
+          }
+          return changed;
+        },
+        // Read-only layer summaries ({id, name, visible, active}, in layer order) for the page's
+        // own layers-toolbar to render.
+        getLayers: function () {
+          return listLayers(state.store);
         }
       };
     };

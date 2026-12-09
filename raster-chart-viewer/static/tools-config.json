@@ -1,0 +1,10 @@
+{
+  "rulers": [
+    {
+      "name": "10 km",
+      "length_km": 10,
+      "major_tick_km": 1,
+      "minor_tick_km": 0.5
+    }
+  ]
+}
