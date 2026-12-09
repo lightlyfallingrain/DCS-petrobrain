@@ -706,6 +706,17 @@
         e.preventDefault();
       }
 
+      // T10 (user, 2026-12-09: "similar to how tool button behaves, drag from the image spawns the
+      // tool"): any further element -- the toolbox's picture of a tool -- that spawns `kind` the
+      // same way on a press.
+      function addSpawnSource(kind, element) {
+        if (element && element.addEventListener) {
+          element.addEventListener("pointerdown", function (e) {
+            spawnAndDrag(kind, element, e);
+          });
+        }
+      }
+
       function registerKind(kind, factory, dropTargetElement) {
         factories[kind] = factory;
         dropTargets[kind] = dropTargetElement || null;
@@ -813,6 +824,7 @@
         setKindEnabled: setKindEnabled,
         onTerrainOpened: onTerrainOpened,
         pressWouldGrab: pressWouldGrab,
+        addSpawnSource: addSpawnSource,
         // Repaint every instance now, for a change the viewport does not signal (a tool kind's
         // own appearance changing, e.g. ruler.js's tools-config.json arriving, U27).
         redraw: redraw,

@@ -85,3 +85,11 @@ built yet; this stage is the box.
   always stays on the map area.** Vertically it stays wholly inside, as before. The share is
   `tools-config.json` `toolbox.min_visible_fraction` (0.05-1, default 0.3; documented there).
   Supersedes T3's "always kept wholly inside" for the horizontal direction.
+
+## Taking a tool out by its picture — user, 2026-12-09
+
+> *"similar to how tool button behaves, drag from the image spawns the tool"*
+
+- **T10 — A press on the harppi or rose picture takes that tool out, exactly as its button
+  does (T7):** the tool appears centred on the pointer and moves with it; released in the box it
+  is put away. The pictures no longer drag the box.

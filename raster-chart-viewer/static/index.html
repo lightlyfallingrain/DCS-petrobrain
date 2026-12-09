@@ -108,6 +108,7 @@
   /* T8: pictures of the harppi and the rose at the bottom of the box, the buttons' width. */
   #toolbox .tool-preview { display: block; width: 100%; flex: none; }
   #harppi-preview { margin-top: auto; }
+  #toolbox .tool-preview { cursor: grab; touch-action: none; }
   #toolbox > button {
     font-size: 14px;
     padding: 4px 10px;
@@ -328,6 +329,9 @@ function drawToolPreviews() {
   harppiController.drawPreview(document.getElementById("harppi-preview"));
   roseController.drawPreview(document.getElementById("rose-preview"));
 }
+// T10: pressing a picture takes that tool out, as its button does (T7).
+chartTools.addSpawnSource("harppi", document.getElementById("harppi-preview"));
+chartTools.addSpawnSource("rose", document.getElementById("rose-preview"));
 var toolbox = PetrobrainToolbox.createToolbox({
   element: document.getElementById("toolbox"),
   areaElement: document.getElementById("chart-area"),

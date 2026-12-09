@@ -1186,3 +1186,7 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
 - **T9**: `clampToolboxPosition` takes a minimum visible fraction (horizontal only);
   `minVisibleFractionFromConfig` parses `toolbox.min_visible_fraction`; the toolbox controller's
   `setConfig` applies it on config load. Tests for both.
+- **T10**: `chart-tools.js` `addSpawnSource(kind, element)` attaches T7's spawn-and-drag to any
+  element; the page registers both pictures; `toolbox.js` leaves `.tool-preview` presses alone.
+  Headless check: a press on a picture and a release on the map leaves one tool at the release
+  point.
