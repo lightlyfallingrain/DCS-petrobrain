@@ -57,3 +57,10 @@ pixels. "Set the pixels back to transparent" is built as exactly that, in vector
   and the harppi pen still draws with Shift (H20: "no shift behaviour change").
 - Size: already configurable, `tools-config.json` `eraser.width_km` (E4). Asked the user whether
   they meant something else (e.g. changing it from the page).
+
+## Approval — user, 2026-12-09
+
+> *"approved. light review and merge"*
+
+Live-tested by the user on `feature/rc3-eraser` (E1-E6). The size question was left unanswered;
+the size stays configurable in `tools-config.json` (`eraser.width_km`) only.
