@@ -94,7 +94,7 @@
     spreadStepKm: 0.5,
     minorTickKm: 0.5,
     majorTickKm: 5,
-    labelSizeKm: 0.9,
+    labelSizeKm: 0.6, // U39: was 0.9; smaller numbers make a slimmer scale band
     armLengthKm: 25,
     bowRadiusKm: 8.75
   };
@@ -144,9 +144,15 @@
   var PEN_CLAMP_AT = 0.68;
   var PEN_START_AT = 0.6;
   var GRIP_LENGTH_ARM_FRACTION = 0.22;
+  // U39 (user, 2026-12-10: "harppi needs to be visually smaller, lighter. Still have the same
+  // reach, but narrower parts."): the drawn bars, grip and hinge block are slimmer than the grab
+  // areas above (ARM_WIDTH / GRIP_LENGTH), which stay as they were so it is no harder to pick up.
+  var ARM_DRAW_WIDTH_ARM_FRACTION = 0.032;
+  var GRIP_DRAW_LENGTH_ARM_FRACTION = 0.15;
   // Shortened (user, 2026-12-09: "Shorten the ticks.") from 1/6 and 1/3 of the bow radius.
-  var TICK_LEN_BOW_FRACTION = 1 / 12;
-  var MAJOR_TICK_LEN_BOW_FRACTION = 1 / 6;
+  // U39 ("narrower parts"): shortened again, from 1/12 and 1/6, for a slimmer scale band.
+  var TICK_LEN_BOW_FRACTION = 1 / 20;
+  var MAJOR_TICK_LEN_BOW_FRACTION = 1 / 10;
   // Bow numbers (H10, user 2026-12-09: "the numbers are way too large"): their height is the
   // configured label_size_km, drawn outside the bow, not capped by the tick spacing, and
   // hidden below LABEL_MIN_SCREEN_PX. Minor ticks closer than MIN_TICK_SPACING_SCREEN_PX are not
@@ -335,7 +341,7 @@
     }
     return {
       inner: Math.max(bowRadiusPx * (1 - MAJOR_TICK_LEN_BOW_FRACTION - 0.03), 0),
-      outer: bowRadiusPx + labelSizePx * 1.8,
+      outer: bowRadiusPx + labelSizePx * 1.5, // U39: was 1.8
       padRad: Math.min(labelSizePx / bowRadiusPx, 0.3)
     };
   }
@@ -959,7 +965,7 @@
       // the marker colour) in a dark clamp with its tip at the marker, a dark hinge block, and a
       // black grip above the hinge. `armS` is the arm length in screen px.
       function drawCompassBody(ctx, needleS, markerS, hingeS, armS, markerColor) {
-        var w = armS * ARM_WIDTH_ARM_FRACTION;
+        var w = armS * ARM_DRAW_WIDTH_ARM_FRACTION; // U39: slimmer than the grab width
         var wTip = w * ARM_TIP_WIDTH_RATIO;
         var dark = "rgba(24, 24, 28, 0.95)";
 
@@ -970,7 +976,7 @@
           var uy = hingeS.y - mid.y;
           var ul = Math.sqrt(ux * ux + uy * uy);
           if (ul > 1e-9) {
-            var gripLen = armS * GRIP_LENGTH_ARM_FRACTION;
+            var gripLen = armS * GRIP_DRAW_LENGTH_ARM_FRACTION;
             var gripEnd = { x: hingeS.x + (ux / ul) * gripLen, y: hingeS.y + (uy / ul) * gripLen };
             fillPolygon(ctx, core.taperedQuad(hingeS, gripEnd, w * 1.1, w * 0.7), dark, null);
           }

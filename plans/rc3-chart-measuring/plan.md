@@ -639,3 +639,11 @@ what RC-B3's look-and-feel pass starts from, but does not block it.
   size; the harppi's maximum opening is saved with it (`sizePx`). Resolves the deferred "Main use
   range" question in `toolbox-spec.md`: at a 100 km view the ruler reads 0-60 km, at 300 km
   0-180 km, both with readable numbers.
+
+- **U39 — A lighter harppi, same reach** (user, 2026-12-10: *"harppi needs to be visually
+  smaller, lighter. Still have the same reach, but narrower parts."*). Drawn arms about half as
+  wide (0.032 of the arm, was 0.06), shorter grip (0.15, was 0.22), and so a smaller hinge block;
+  bow ticks shortened (1/20 and 1/10 of the bow radius, were 1/12 and 1/6), bow numbers 0.6 km in
+  the template (was 0.9), so the metal scale band is slimmer. Grab areas of the arms, grip and
+  hinge are unchanged (they are no harder to pick up); the scale band's move-only area shrinks
+  with the band. Arm length and maximum opening unchanged.

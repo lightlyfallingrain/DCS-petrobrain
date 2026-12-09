@@ -104,7 +104,7 @@
                              Rule: at least minor_tick_km. A major step that is not a multiple
                              of the minor step is allowed; long ticks then fall only where the
                              two coincide.
-    label_size_km   number   Height of the numbers on the bow. Optional, default 0.9.
+    label_size_km   number   Height of the numbers on the bow. Optional, default 0.6.
                              From 0.05 to 20. Large sizes may overlap; that is your choice.
     arm_length_km   number   Length of each arm. Optional, default max_spread_km / 1.6.
                              Rule: at least 0.55 x max_spread_km (so the dividers can still
@@ -150,7 +150,7 @@
       "spread_step_km": 0.5,
       "minor_tick_km": 0.5,
       "major_tick_km": 5,
-      "label_size_km": 0.9,
+      "label_size_km": 0.6,
       "arm_length_km": 25,
       "bow_radius_km": 8.75
     }
