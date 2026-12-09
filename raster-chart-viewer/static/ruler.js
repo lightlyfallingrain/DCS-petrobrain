@@ -8,9 +8,11 @@
 // every registered kind, plan U17/U22). This module supplies only what is specific to the ruler:
 // its own pure engraving core (the fixed tick list: 10 km, minor 500 m, major 1 km, U26), the geometry for its two end
 // handles (U19 -- hit-testing them, and rotating the ruler about whichever one is *not* being
-// dragged), its own `draw`, and its toolbar button and 32m-tier lifecycle (U1). A second tool with
-// a different shape (the compass rose: a disc, per compass-rose-spec.md) registers with the same
-// manager the same way, reusing the handling above unchanged.
+// dragged), its own `draw`, its toolbar button and 32m-tier lifecycle (U1), and (RC-3 next stage,
+// snap-spec.md) a per-instance `snapEdge()` exposing its ticked edge and snap/leave distances for
+// chart-tools.js's own cross-instance "nearest edge wins" lookup. A second tool with a different
+// shape (the compass rose: a disc, per compass-rose-spec.md) registers with the same manager the
+// same way, reusing the handling above unchanged.
 //
 // The ruler lies *on the chart* (U20, 2026-12-08: "no glass. Tools on the map and they stay fixed
 // on the map"), superseding the first pass's glass-anchoring model: `center`/`angleDeg`/`lengthPx`
@@ -81,6 +83,12 @@
   // 56 px-wide body; tuned by eye.
   var HANDLE_HIT_RADIUS_CHART_PX = RULER_WIDTH_CHART_PX / 4; // 12
   var HANDLE_DRAW_RADIUS_CHART_PX = RULER_WIDTH_CHART_PX / 6; // 8
+
+  // Marker-snap distances (RC-3 next stage, snap-spec.md S2/S4), as fractions of the ruler's own
+  // width -- "within half the ruler width" to start snapping, "more than one ruler width away"
+  // to leave it. First cuts, to tune live.
+  var SNAP_DISTANCE_WIDTH_FRACTION = 0.5;
+  var LEAVE_DISTANCE_WIDTH_FRACTION = 1;
 
   function isFiniteNumber(value) {
     return typeof value === "number" && isFinite(value);
@@ -210,6 +218,19 @@
     return { zero: toScreen(-lengthPx / 2, -widthPx / 2), end: toScreen(lengthPx / 2, -widthPx / 2) };
   }
 
+  // The snap/leave distances (RC-3 next stage, S2/S4) for a ruler `widthChartPx` wide: snap within
+  // half the width, leave beyond one full width. Returns null for non-finite/non-positive input
+  // (sane values).
+  function snapDistancesForWidth(widthChartPx) {
+    if (!isFiniteNumber(widthChartPx) || widthChartPx <= 0) {
+      return null;
+    }
+    return {
+      snapDistancePx: widthChartPx * SNAP_DISTANCE_WIDTH_FRACTION,
+      leaveDistancePx: widthChartPx * LEAVE_DISTANCE_WIDTH_FRACTION
+    };
+  }
+
   // `point` (same frame as `center` -- chart px now) rotated into the ruler's own local, unrotated
   // frame -- the origin is the ruler's centre, the local +x axis runs from the 0 km end to the far
   // end. Returns null for any non-finite input.
@@ -319,9 +340,12 @@
     RULER_WIDTH_CHART_PX: RULER_WIDTH_CHART_PX,
     HANDLE_HIT_RADIUS_CHART_PX: HANDLE_HIT_RADIUS_CHART_PX,
     HANDLE_DRAW_RADIUS_CHART_PX: HANDLE_DRAW_RADIUS_CHART_PX,
+    SNAP_DISTANCE_WIDTH_FRACTION: SNAP_DISTANCE_WIDTH_FRACTION,
+    LEAVE_DISTANCE_WIDTH_FRACTION: LEAVE_DISTANCE_WIDTH_FRACTION,
     normalizeAngleDeg: normalizeAngleDeg,
     buildTickList: buildTickList,
     engravedEdgeLine: engravedEdgeLine,
+    snapDistancesForWidth: snapDistancesForWidth,
     hitTestRuler: hitTestRuler,
     rotateAboutHandle: rotateAboutHandle
   };
@@ -391,6 +415,19 @@
           },
           handleDrag: function (handleEnd, point) {
             return core.rotateAboutHandle(handleEnd, tool.center, tool.lengthPx, tool.angleDeg, point);
+          },
+          // RC-3 next stage (snap-spec.md S1/S2): the ticked edge a marker stroke may snap to, and
+          // how close/far that counts, for chart-tools.js's own cross-instance "nearest edge wins"
+          // lookup (findNearestSnapEdge) -- the narrow interface drawing.js uses instead of
+          // reaching into this module's own geometry. Returns null when the ruler's own geometry
+          // is degenerate (engravedEdgeLine/snapDistancesForWidth already sane-values-reject that).
+          snapEdge: function () {
+            var edge = core.engravedEdgeLine(tool.center, tool.lengthPx, RULER_WIDTH_CHART_PX, tool.angleDeg);
+            var distances = snapDistancesForWidth(RULER_WIDTH_CHART_PX);
+            if (!edge || !distances) {
+              return null;
+            }
+            return { edge: edge, snapDistancePx: distances.snapDistancePx, leaveDistancePx: distances.leaveDistancePx };
           },
           // Paints the instance onto chart-tools.js's shared canvas: project the chart-space
           // centre to screen, derive the current chart->screen scale from that same projection

@@ -40,6 +40,14 @@
 // correct, exactly like an RC-2 stroke going off-screen -- the whole `clampCenter`/`reclampTool`
 // mechanism this module had in its first two passes existed only because a *screen*-anchored tool
 // had to stay inside the viewport, and is dead weight once the anchoring model flipped (U20).
+//
+// RC-3 next stage (snap-spec.md): a marker stroke may snap to a tool's own ticked edge (the ruler
+// has one; a future tool need not). `findNearestSnapEdge` is the narrow interface drawing.js uses
+// for this -- it aggregates every enabled instance's own `snapEdge()` (if it has one) and picks
+// the nearest match (S2: "with several rulers, the nearest ticked edge wins"), so drawing.js never
+// reaches into a tool's own geometry. The same aggregation also governs the one case where a
+// marker press and a ruler-body-move press compete for the same point: see
+// `onPointerDownCapture`'s own comment below.
 (function () {
   "use strict";
 
@@ -83,9 +91,85 @@
     return true;
   }
 
+  // Projects `point` ({x, y}) onto the segment from `segZero` to `segEnd` (each {x, y}), clamped
+  // to the segment's own ends. `clamped` is true when the point's *unclamped* nearest position on
+  // the segment's line falls beyond one of the ends -- the marker-snap feature (drawing.js,
+  // snap-spec.md S2/S4) uses this to tell "between the ends" apart from "off either end", not just
+  // plain distance. Returns null for non-finite input or a zero-length segment (no defined
+  // direction; sane values).
+  function projectPointOnSegment(point, segZero, segEnd) {
+    if (
+      !point || !isFiniteNumber(point.x) || !isFiniteNumber(point.y) ||
+      !segZero || !isFiniteNumber(segZero.x) || !isFiniteNumber(segZero.y) ||
+      !segEnd || !isFiniteNumber(segEnd.x) || !isFiniteNumber(segEnd.y)
+    ) {
+      return null;
+    }
+    var dx = segEnd.x - segZero.x;
+    var dy = segEnd.y - segZero.y;
+    var lenSq = dx * dx + dy * dy;
+    if (!isFiniteNumber(lenSq) || lenSq < 1e-9) {
+      return null;
+    }
+    var t = ((point.x - segZero.x) * dx + (point.y - segZero.y) * dy) / lenSq;
+    var clampedT = Math.max(0, Math.min(1, t));
+    return { x: segZero.x + clampedT * dx, y: segZero.y + clampedT * dy, clamped: t < 0 || t > 1 };
+  }
+
+  // Euclidean distance from `point` ({x, y}) to its own clamped projection onto `edge` ({zero,
+  // end}, each {x, y}) -- the perpendicular distance to the edge's line when `point` falls between
+  // its ends, or the distance to the nearer end otherwise. Returns null for non-finite/degenerate
+  // input (sane values) rather than NaN.
+  function distanceToEdge(point, edge) {
+    if (!edge) {
+      return null;
+    }
+    var proj = projectPointOnSegment(point, edge.zero, edge.end);
+    if (!proj) {
+      return null;
+    }
+    var dx = point.x - proj.x;
+    var dy = point.y - proj.y;
+    var dist = Math.sqrt(dx * dx + dy * dy);
+    return isFiniteNumber(dist) ? dist : null;
+  }
+
+  // Among `candidates` ({edge, snapDistancePx, leaveDistancePx}, e.g. from a tool's own
+  // `snapEdge()` -- see ruler.js), the one whose edge is nearest to `point` ({x, y}), among those
+  // where `point` falls between the edge's own ends (snap-spec.md S2: "between the ruler's ends")
+  // and within its own `snapDistancePx` (S2: "within half the ruler width") -- or null when none
+  // qualify. "With several rulers, the nearest ticked edge wins" (S2) is this function's whole
+  // job; nothing here assumes "ruler" -- any future tool's own `snapEdge()` candidate competes the
+  // same way.
+  function pickNearestEdge(point, candidates) {
+    var best = null;
+    var bestDist = Infinity;
+    (candidates || []).forEach(function (candidate) {
+      if (!candidate || !candidate.edge || !isFiniteNumber(candidate.snapDistancePx)) {
+        return;
+      }
+      var proj = projectPointOnSegment(point, candidate.edge.zero, candidate.edge.end);
+      if (!proj || proj.clamped) {
+        return;
+      }
+      var dist = distanceToEdge(point, candidate.edge);
+      if (dist === null || dist > candidate.snapDistancePx) {
+        return;
+      }
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = candidate;
+      }
+    });
+    return best;
+  }
+
   var core = {
     pointInRect: pointInRect,
-    moveToEnd: moveToEnd
+    moveToEnd: moveToEnd,
+    projectPointOnSegment: projectPointOnSegment,
+    distanceToEdge: distanceToEdge,
+    pickNearestEdge: pickNearestEdge
   };
 
   // DOM/OpenSeadragon wiring. Guarded so this file loads cleanly under `node --test` (no
@@ -102,8 +186,13 @@
     //                       after it in document order (so it paints on top, U24: tools are always
     //                       drawn above every drawing layer). `pointer-events: none`, like
     //                       `#draw-overlay` -- painting only, never a hit-test target.
+    //   isMarkerActive   -- optional: `() => boolean`, true while drawing.js has a marker colour
+    //                       selected (not "hand" mode). Used only to resolve the one case where a
+    //                       marker press and a ruler-body-move press compete for the same point
+    //                       (see onPointerDownCapture below); omitted entirely, a body press always
+    //                       moves the tool, as before this stage.
     // Returns {registerKind, addInstance, removeInstance, clearAll, setKindEnabled,
-    // onTerrainOpened} -- see each function's own comment below.
+    // onTerrainOpened, findNearestSnapEdge, redraw} -- see each function's own comment below.
     core.createManager = function (options) {
       var viewer = options.viewer;
       var chartAreaElement = options.chartAreaElement;
@@ -324,6 +413,25 @@
         return null;
       }
 
+      // The nearest ticked edge (or any future chart tool's own edge) within its own snap
+      // distance of `chartPoint`, among every enabled instance that offers one -- the narrow
+      // interface drawing.js uses to decide whether a new stroke snaps, without reaching into
+      // ruler.js's own geometry (snap-spec.md S2). Returns null, or {edge, snapDistancePx,
+      // leaveDistancePx} (the same shape the winning instance's own snapEdge() returned).
+      function findNearestSnapEdge(chartPoint) {
+        var candidates = [];
+        tools.forEach(function (tool) {
+          if (!kindEnabled[tool.kind] || typeof tool.snapEdge !== "function") {
+            return;
+          }
+          var candidate = tool.snapEdge();
+          if (candidate) {
+            candidates.push(candidate);
+          }
+        });
+        return pickNearestEdge(chartPoint, candidates);
+      }
+
       // Native pointer handling, capture phase, on chartAreaElement -- the common ancestor of
       // `#tools-overlay`, `#draw-overlay` and `#viewer` (the same "capture phase on an ancestor
       // runs first, structurally" reasoning RC-2's multitouch fix verified against the vendored
@@ -352,6 +460,22 @@
         }
         var hit = findHit(chartPoint);
         if (!hit) {
+          return;
+        }
+        // snap-spec.md: the snap band overlaps the ruler body on the ticked-edge side, so a
+        // marker press there would otherwise be read as "move the ruler" (hit.zone.zone ===
+        // "body"). The user's own intent is that pressing near the ticked edge with a marker
+        // draws along it instead -- so while a marker is selected (not "hand" mode) and the point
+        // is within *any* enabled tool's own snap band, a body press is left untouched here (no
+        // gesture started, no stopPropagation) so drawing.js's own onPress sees it instead. An end
+        // handle still always rotates its tool, snap band or not -- not asked for otherwise, and
+        // the handles are small enough that this is not expected to matter in practice.
+        if (
+          hit.zone.zone === "body" &&
+          options.isMarkerActive &&
+          options.isMarkerActive() &&
+          findNearestSnapEdge(chartPoint)
+        ) {
           return;
         }
         var tool = hit.tool;
@@ -510,7 +634,10 @@
         onTerrainOpened: onTerrainOpened,
         // Repaint every instance now, for a change the viewport does not signal (a tool kind's
         // own appearance changing, e.g. ruler.js's tools-config.json arriving, U27).
-        redraw: redraw
+        redraw: redraw,
+        // RC-3 next stage (snap-spec.md S2): the narrow interface drawing.js uses to find the
+        // nearest ticked edge (if any) to snap a new stroke to.
+        findNearestSnapEdge: findNearestSnapEdge
       };
     };
   }

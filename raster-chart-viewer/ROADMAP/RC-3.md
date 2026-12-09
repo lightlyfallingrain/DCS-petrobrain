@@ -184,6 +184,42 @@
   Performance review's one NOW item (the ruler building its tick list twice per draw) was fixed in
   `fd37c99b` itself, confirmed by reading `ruler.js`'s `draw()`. Security: APPROVED, no findings.
 
+  ## Snap-to-ruler-edge stage — DONE 2026-12-09 (merge pending, DoD at `d98770ce`)
+
+  RC-3 is **still not** fully done — the harppi and compass rose follow. Built
+  `plans/rc3-chart-measuring/snap-spec.md` (S1-S5, the user's six answers) exactly: a marker
+  stroke that starts within half a ruler's width of its **ticked** edge (not the plain edge),
+  between the ruler's ends, draws as the straight segment along that edge from the start point's
+  projection to the current point's (`projectPointOnSegment`/`advanceSnap`/`setSnappedEndpoint`,
+  `drawing.js`); leaves to freehand once the pointer is more than one ruler width from the edge or
+  its projection passes either end, and never re-snaps within the same stroke; the nearest ticked
+  edge wins among several rulers (`findNearestSnapEdge`/`pickNearestEdge`, `chart-tools.js`);
+  mouse, pen and one finger behave alike (pointer-type-agnostic by construction). A body press
+  near a tool's own snap band is left for drawing.js rather than moving the ruler, while a marker
+  colour is selected — outside the snap band, or in hand mode, a body press still drags the ruler
+  as before. Full account: `plans/rc3-chart-measuring/implementation.md` ("Snap stage" section).
+
+  **Reviewer, Performance Reviewer and Security all APPROVED, no required fixes** —
+  `plans/rc3-chart-measuring/{review-snap.md,performance-review-snap.md,security-review-snap.md}`.
+  Reviewer's read was full, with two load-bearing guards (the past-either-end exclusion, in both
+  `chart-tools.js` and `drawing.js`) verified by mutation, not just by reading the tests.
+  Performance: APPROVED — MONITOR, no NOW items (the new pointerdown lookup is O(tool-count), the
+  new per-move work is O(1), neither adds a new allocation class or redraw). Security: APPROVED,
+  no findings — no server-side change, every new numeric function finite/degeneracy-guarded before
+  any division.
+
+  **Checks run at DoD** (`plans/rc3-chart-measuring/dod-check-snap.md`, tip `d98770ce`): `ruff
+  format --check`, `ruff check`, `mypy --strict` (all from inside `raster-chart-viewer/`), `pytest`
+  (55/55 — this subproject has no `slow`-marked test, so the full and fast suites are identical),
+  `node --check` on every touched `.js` file and the page's extracted inline script, `node --test
+  tests/js/*.test.mjs` (119/119) — all green. No chart image committed; tree clean.
+
+  **Live acceptance: approved by the user, 2026-12-09.** The build at `4991226d` was handed to
+  the user with a five-item test list, and they replied *"approved"* (recorded in `snap-spec.md`,
+  "Live acceptance"). The DoD pass first reported this as pending because the approval had not
+  been written to a file when it ran; corrected by the main loop. The DoD test card
+  (https://claude.ai/artifact/VsdoWcRJXU3r1Mbj15rSxJ) is therefore not needed for the snap stage.
+
   ## Open questions for plan time
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined

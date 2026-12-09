@@ -3,9 +3,11 @@
 // RC-2: freehand marker drawing over the 32m chart tier. Video game add-on context -- this is a
 // browser drawing layer over DCS World's own RasterCharts, nothing here touches real hardware.
 //
-// Two layers in one file (plans/rc2-chart-drawing/plan.md):
+// Two layers in one file (plans/rc2-chart-drawing/plan.md; RC-3 next stage, snap-spec.md, adds
+// marker-snap-to-ruler-edge without changing this split):
 //   - a pure core (stroke list, undo/clear, point thinning, screen-width maths, JSON
-//     serialize/parse) with no DOM, exported for `node --test`;
+//     serialize/parse, and the marker-snap geometry/state machine) with no DOM, exported for
+//     `node --test`;
 //   - a DOM/OpenSeadragon wiring layer on top, built only when a browser `document` exists.
 // No build step: `var`, no arrow functions/template literals, plain `module.exports` /
 // `window` global -- matching index.html's own inline script style.
@@ -170,6 +172,97 @@
     return true;
   }
 
+  // RC-3 next stage (snap-spec.md): projects `point` ([x, y]) onto the segment from `segZero` to
+  // `segEnd` (each {x, y}, the shape chart-tools.js's own `findNearestSnapEdge` hands back), clamped
+  // to the segment's own ends. `clamped` is true when the point's *unclamped* nearest position on
+  // the segment's line falls beyond one of the ends -- used to tell "between the ends" (S2) apart
+  // from "off either end" (S4). Duplicated from chart-tools.js's own `projectPointOnSegment` rather
+  // than required cross-module (each pure-core module in this project stays self-contained in the
+  // browser -- see ruler.js's own `normalizeAngleDeg` comment for the same convention); the one
+  // difference is this module's `[x, y]` point convention vs. chart-tools.js's `{x, y}`. Returns
+  // null for non-finite input or a zero-length segment (sane values).
+  function projectPointOnSegment(point, segZero, segEnd) {
+    if (
+      !isFinitePoint(point) ||
+      !segZero || !isFiniteNumber(segZero.x) || !isFiniteNumber(segZero.y) ||
+      !segEnd || !isFiniteNumber(segEnd.x) || !isFiniteNumber(segEnd.y)
+    ) {
+      return null;
+    }
+    var dx = segEnd.x - segZero.x;
+    var dy = segEnd.y - segZero.y;
+    var lenSq = dx * dx + dy * dy;
+    if (!isFiniteNumber(lenSq) || lenSq < 1e-9) {
+      return null;
+    }
+    var t = ((point[0] - segZero.x) * dx + (point[1] - segZero.y) * dy) / lenSq;
+    var clampedT = Math.max(0, Math.min(1, t));
+    return { point: [segZero.x + clampedT * dx, segZero.y + clampedT * dy], clamped: t < 0 || t > 1 };
+  }
+
+  // Euclidean distance between two `[x, y]` points. Returns null for non-finite input/result
+  // (sane values) rather than NaN.
+  function distanceBetweenPoints(a, b) {
+    if (!isFinitePoint(a) || !isFinitePoint(b)) {
+      return null;
+    }
+    var dx = a[0] - b[0];
+    var dy = a[1] - b[1];
+    var dist = Math.sqrt(dx * dx + dy * dy);
+    return isFiniteNumber(dist) ? dist : null;
+  }
+
+  // RC-3 next stage: the initial snap state for a new stroke, from the {edge, leaveDistancePx}
+  // candidate chart-tools.js's `findNearestSnapEdge` returned (or null, no nearby edge). Returns
+  // {snapped: false} for a missing/malformed candidate (sane values) -- the stroke then starts
+  // freehand, exactly as before this stage.
+  function snapStateFromCandidate(candidate) {
+    if (!candidate || !candidate.edge || !isFiniteNumber(candidate.leaveDistancePx)) {
+      return { snapped: false };
+    }
+    return { snapped: true, edge: candidate.edge, leaveDistancePx: candidate.leaveDistancePx };
+  }
+
+  // The marker-snap state machine for one stroke (snap-spec.md S2-S4): "snapped" while the stroke
+  // follows a ruler's ticked edge, "freehand" once it leaves -- and it never re-snaps within the
+  // same stroke (S4: "It does not snap again... first cut, to confirm live" -- an already-freehand
+  // state is a pass-through, never transitions back). `point` is the raw pointer position ([x, y],
+  // chart px); returns {state, point} -- the point to actually record is the edge projection while
+  // still snapped, or the raw point once freehand (S4: "the stroke continues freehand from that
+  // point, joined to the snapped segment").
+  function advanceSnap(state, point) {
+    if (!state || !state.snapped || !isFinitePoint(point)) {
+      return { state: { snapped: false }, point: point };
+    }
+    var proj = projectPointOnSegment(point, state.edge.zero, state.edge.end);
+    if (!proj || proj.clamped) {
+      return { state: { snapped: false }, point: point };
+    }
+    var dist = distanceBetweenPoints(point, proj.point);
+    if (dist === null || dist > state.leaveDistancePx) {
+      return { state: { snapped: false }, point: point };
+    }
+    return { state: state, point: proj.point };
+  }
+
+  // While a stroke is snapped to an edge (S3), the stroke is always exactly the straight segment
+  // from the start point's projection to the current point's projection: the first move after the
+  // press appends the second point, every later move while still snapped replaces it (the stroke
+  // never grows past two points while snapped) -- so the rendered line always matches "from the
+  // start point's projection to the current point's projection" instead of accumulating a
+  // freehand-style polyline. Returns false for a malformed stroke/point (sane values).
+  function setSnappedEndpoint(stroke, point) {
+    if (!stroke || !isFinitePoint(point)) {
+      return false;
+    }
+    if (stroke.points.length < 2) {
+      stroke.points.push([point[0], point[1]]);
+    } else {
+      stroke.points[1] = [point[0], point[1]];
+    }
+    return true;
+  }
+
   // Remove one specific stroke (by identity) from the *active* layer -- used to drop a stroke that
   // turned out to be the first finger of a two-finger pan/zoom gesture, not a drawing. A stroke
   // always starts on the layer that was active at the time (beginStroke above), so this always
@@ -322,7 +415,12 @@
     clearStrokes: clearStrokes,
     screenLineWidth: screenLineWidth,
     serializeStore: serializeStore,
-    parseStore: parseStore
+    parseStore: parseStore,
+    projectPointOnSegment: projectPointOnSegment,
+    distanceBetweenPoints: distanceBetweenPoints,
+    snapStateFromCandidate: snapStateFromCandidate,
+    advanceSnap: advanceSnap,
+    setSnappedEndpoint: setSnappedEndpoint
   };
 
   // DOM/OpenSeadragon wiring. Guarded so this file loads cleanly under `node --test` (no
@@ -336,8 +434,12 @@
     //   toolbarContainer -- an empty element this populates with the colour/hand/undo/clear
     //                       buttons.
     //   canvas           -- the <canvas> overlay, already positioned over viewerElement by CSS.
-    // Returns a controller with one method, `onTierOpened(terrainKey, tier)`, for the caller to
-    // invoke on every terrain/tier switch.
+    //   findNearestSnapEdge -- optional: chart-tools.js's own `(chartPoint) => candidate | null`
+    //                       (RC-3 next stage, snap-spec.md S2). Omitted entirely, every stroke is
+    //                       freehand, exactly as before this stage.
+    // Returns a controller with `onTierOpened(terrainKey, tier)`, for the caller to invoke on
+    // every terrain/tier switch, plus `isMarkerActive()` (chart-tools.js's own priority check,
+    // see that module's `onPointerDownCapture` comment).
     core.createController = function (options) {
       var viewer = options.viewer;
       var viewerElement = options.viewerElement;
@@ -353,6 +455,10 @@
         store: createStore(),
         activeStroke: null,
         lastScreenPoint: null,
+        // RC-3 next stage (snap-spec.md): the current stroke's own snap state ({snapped: false}
+        // when not snapping, or {snapped: true, edge, leaveDistancePx} -- see advanceSnap above).
+        // Reset on every press and whenever the active stroke is dropped.
+        snap: { snapped: false },
         // Touch pointers currently down on the viewer, by pointerId, and whether the current
         // gesture has ever had two or more of them. A gesture that has is a pan/zoom, never a
         // drawing (user, 2026-12-08: "two finger tap, for zoom and pan, also leaves a drawing
@@ -578,6 +684,7 @@
             cancelStroke(state.store, state.activeStroke);
             state.activeStroke = null;
             state.lastScreenPoint = null;
+            state.snap = { snapped: false };
             redraw();
           }
         }
@@ -616,6 +723,18 @@
         if (!isFinitePoint(point)) {
           return;
         }
+        // RC-3 next stage (snap-spec.md S2): a marker press within half a ticked edge's width,
+        // between its ends, starts the stroke snapped to that edge instead of at the raw point --
+        // chart-tools.js's findNearestSnapEdge already resolved "nearest edge wins" across every
+        // tool instance. advanceSnap, reused here for the very first point too, both confirms the
+        // candidate still qualifies and supplies the start point's own projection (S3).
+        state.snap = { snapped: false };
+        if (typeof options.findNearestSnapEdge === "function") {
+          var candidate = options.findNearestSnapEdge(imagePoint);
+          var initial = advanceSnap(snapStateFromCandidate(candidate), point);
+          state.snap = initial.state;
+          point = initial.point;
+        }
         state.activeStroke = beginStroke(state.store, state.mode, point);
         state.lastScreenPoint = [e.position.x, e.position.y];
         redraw();
@@ -634,6 +753,22 @@
         var imagePoint = viewer.viewport.viewerElementToImageCoordinates(e.position);
         var point = [imagePoint.x, imagePoint.y];
         var newScreen = [e.position.x, e.position.y];
+        // RC-3 next stage (snap-spec.md S3/S4): while still snapped, the stroke is always exactly
+        // the straight segment from the start projection to the current one (setSnappedEndpoint
+        // replaces, never grows past two points) -- no point-thinning, since there is no polyline
+        // to thin. advanceSnap's own "snapped -> freehand, never back" transition, including the
+        // one move that leaves, is also handled through this same call (the point it hands back on
+        // that move is the raw pointer position, joining the freehand continuation to the snapped
+        // segment, S4); once freehand, state.snap.snapped is false and every later move falls
+        // through to the plain appendPoint path below, unchanged from before this stage.
+        if (state.snap.snapped) {
+          var advanced = advanceSnap(state.snap, point);
+          state.snap = advanced.state;
+          setSnappedEndpoint(state.activeStroke, advanced.point);
+          state.lastScreenPoint = newScreen;
+          redraw();
+          return;
+        }
         if (appendPoint(state.activeStroke, point, state.lastScreenPoint, newScreen, POINT_THIN_SCREEN_PX)) {
           state.lastScreenPoint = newScreen;
           redraw();
@@ -644,6 +779,7 @@
         if (state.activeStroke) {
           state.activeStroke = null;
           state.lastScreenPoint = null;
+          state.snap = { snapped: false };
           saveStrokes();
           redraw();
         }
@@ -742,6 +878,7 @@
           state.enabled = tier === "32m";
           if (!state.enabled) {
             state.activeStroke = null;
+            state.snap = { snapped: false };
             setMode("hand");
           }
           setButtonStates();
@@ -755,6 +892,13 @@
           if (state.enabled) {
             setMode("hand");
           }
+        },
+        // RC-3 next stage (snap-spec.md): true while a marker colour is selected (not "hand"
+        // mode) and the tool group is enabled -- chart-tools.js's own `onPointerDownCapture` reads
+        // this to resolve the one case where a marker press and a ruler-body-move press compete
+        // for the same point (see that module's comment).
+        isMarkerActive: function () {
+          return state.enabled && state.mode !== "hand";
         },
         // Whether the whole draw/layers tool group is currently interactive (tier === 32m) -- for
         // the page's own layers-toolbar UI to disable its controls in step with the rest of the

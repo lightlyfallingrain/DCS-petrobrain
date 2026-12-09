@@ -12,6 +12,9 @@
 // plans/rc3-chart-measuring/implementation.md, since it is a direct, unavoidable consequence of
 // the store-shape change U24 requires, not a scope decision made here.
 //
+// RC-3 next stage (snap-spec.md) added the marker-snap-to-ruler-edge pure core (geometry +
+// snapped-to-freehand state machine) at the bottom of this file -- see that section's own comment.
+//
 // Run with: node --test raster-chart-viewer/tests/js/*.test.mjs
 // (the bare directory form fails to discover .mjs files on Node 22 here)
 import { test } from "node:test";
@@ -319,4 +322,109 @@ test("parseStore defaults a missing/non-string name to the layer's own id, and a
   const parsed = Drawing.parseStore(JSON.stringify(data));
   assert.equal(parsed.layers[0].name, "L1");
   assert.equal(parsed.layers[0].visible, true);
+});
+
+// -- RC-3 next stage (snap-spec.md): marker-snap-to-ruler-edge pure core ----
+// Duplicated geometry (projectPointOnSegment/distanceBetweenPoints) from chart-tools.js's own --
+// see chart-tools.test.mjs for the cross-instance "nearest edge wins" tests (pickNearestEdge),
+// which live there since only chart-tools.js has the instance list to aggregate over.
+
+test("projectPointOnSegment is not clamped for a point between the ends", () => {
+  const result = Drawing.projectPointOnSegment([50, 10], { x: 0, y: 0 }, { x: 100, y: 0 });
+  assert.deepEqual(result, { point: [50, 0], clamped: false });
+});
+
+test("projectPointOnSegment clamps a point beyond either end, flagging it", () => {
+  const seg = [{ x: 0, y: 0 }, { x: 100, y: 0 }];
+  assert.deepEqual(Drawing.projectPointOnSegment([150, 10], seg[0], seg[1]), { point: [100, 0], clamped: true });
+  assert.deepEqual(Drawing.projectPointOnSegment([-20, 5], seg[0], seg[1]), { point: [0, 0], clamped: true });
+});
+
+test("projectPointOnSegment returns null for non-finite input or a zero-length segment (sane values)", () => {
+  assert.equal(Drawing.projectPointOnSegment([NaN, 0], { x: 0, y: 0 }, { x: 100, y: 0 }), null);
+  assert.equal(Drawing.projectPointOnSegment([0, 0], null, { x: 100, y: 0 }), null);
+  assert.equal(Drawing.projectPointOnSegment([0, 0], { x: 5, y: 5 }, { x: 5, y: 5 }), null);
+});
+
+test("distanceBetweenPoints is the ordinary Euclidean distance", () => {
+  assert.equal(Drawing.distanceBetweenPoints([0, 0], [3, 4]), 5);
+});
+
+test("distanceBetweenPoints returns null for non-finite input (sane values)", () => {
+  assert.equal(Drawing.distanceBetweenPoints([NaN, 0], [3, 4]), null);
+  assert.equal(Drawing.distanceBetweenPoints(null, [3, 4]), null);
+});
+
+test("snapStateFromCandidate builds a snapped state from a well-formed candidate", () => {
+  const edge = { zero: { x: 0, y: 0 }, end: { x: 100, y: 0 } };
+  const state = Drawing.snapStateFromCandidate({ edge: edge, snapDistancePx: 10, leaveDistancePx: 20 });
+  assert.deepEqual(state, { snapped: true, edge: edge, leaveDistancePx: 20 });
+});
+
+test("snapStateFromCandidate rejects a missing/malformed candidate to not-snapped (sane values)", () => {
+  assert.deepEqual(Drawing.snapStateFromCandidate(null), { snapped: false });
+  assert.deepEqual(Drawing.snapStateFromCandidate({ edge: null, leaveDistancePx: 20 }), { snapped: false });
+  assert.deepEqual(
+    Drawing.snapStateFromCandidate({ edge: { zero: { x: 0, y: 0 }, end: { x: 1, y: 0 } }, leaveDistancePx: NaN }),
+    { snapped: false }
+  );
+});
+
+test("advanceSnap passes a not-snapped state through unchanged, at the raw point (never re-snaps, S4)", () => {
+  const result = Drawing.advanceSnap({ snapped: false }, [7, 9]);
+  assert.deepEqual(result, { state: { snapped: false }, point: [7, 9] });
+});
+
+test("advanceSnap stays snapped and returns the edge projection while within the leave distance and between the ends", () => {
+  const edge = { zero: { x: 0, y: 0 }, end: { x: 100, y: 0 } };
+  const state = { snapped: true, edge: edge, leaveDistancePx: 24 };
+  const result = Drawing.advanceSnap(state, [50, 10]);
+  assert.deepEqual(result, { state: state, point: [50, 0] });
+});
+
+test("advanceSnap leaves (freehand, at the raw point) once farther than leaveDistancePx from the edge", () => {
+  const edge = { zero: { x: 0, y: 0 }, end: { x: 100, y: 0 } };
+  const state = { snapped: true, edge: edge, leaveDistancePx: 24 };
+  const result = Drawing.advanceSnap(state, [50, 30]);
+  assert.deepEqual(result, { state: { snapped: false }, point: [50, 30] });
+});
+
+test("advanceSnap leaves (freehand) once its projection passes either end, even if still close", () => {
+  const edge = { zero: { x: 0, y: 0 }, end: { x: 100, y: 0 } };
+  const state = { snapped: true, edge: edge, leaveDistancePx: 100 };
+  const result = Drawing.advanceSnap(state, [150, 1]);
+  assert.deepEqual(result, { state: { snapped: false }, point: [150, 1] });
+});
+
+test("advanceSnap never re-snaps once freehand, even back at a point that would otherwise qualify (S4)", () => {
+  // The caller is responsible for calling advanceSnap again with the resulting {snapped: false}
+  // state on the next move -- confirming here that doing so stays freehand rather than
+  // re-evaluating the (now-discarded) edge.
+  const result = Drawing.advanceSnap({ snapped: false }, [50, 0]);
+  assert.deepEqual(result, { state: { snapped: false }, point: [50, 0] });
+});
+
+test("advanceSnap returns not-snapped for a non-finite point (sane values)", () => {
+  const edge = { zero: { x: 0, y: 0 }, end: { x: 100, y: 0 } };
+  const state = { snapped: true, edge: edge, leaveDistancePx: 24 };
+  const result = Drawing.advanceSnap(state, [NaN, 10]);
+  assert.deepEqual(result, { state: { snapped: false }, point: [NaN, 10] });
+});
+
+test("setSnappedEndpoint appends a second point the first time, keeping the start point", () => {
+  const stroke = { color: "red", points: [[0, 0]] };
+  const changed = Drawing.setSnappedEndpoint(stroke, [50, 0]);
+  assert.equal(changed, true);
+  assert.deepEqual(stroke.points, [[0, 0], [50, 0]]);
+});
+
+test("setSnappedEndpoint replaces the second point on later calls, never growing past two (S3)", () => {
+  const stroke = { color: "red", points: [[0, 0], [30, 0]] };
+  Drawing.setSnappedEndpoint(stroke, [80, 0]);
+  assert.deepEqual(stroke.points, [[0, 0], [80, 0]]);
+});
+
+test("setSnappedEndpoint returns false for a malformed stroke/point (sane values)", () => {
+  assert.equal(Drawing.setSnappedEndpoint(null, [0, 0]), false);
+  assert.equal(Drawing.setSnappedEndpoint({ points: [] }, [NaN, 0]), false);
 });

@@ -752,3 +752,139 @@ them stay legible on top. Files: `static/ruler.js`, `tests/js/ruler.test.mjs` (n
 **Not done in this pass, flagged by `review-4.md`:** `raster-chart-viewer/CLAUDE.md`'s own
 Structure/Testing sections, updated for U27 in `3d4b09d2`, still never gained an entry for
 `static/wheel-pan.js` (added the same day, `c9d5a001`) — see `review-4.md`'s required fixes.
+
+### Snap stage: marker-snap-to-ruler-edge (`plans/rc3-chart-measuring/snap-spec.md`)
+
+Built `snap-spec.md` (S1-S5) exactly: a marker stroke that starts within half the ruler's width of
+its ticked edge, between the ends, is drawn as the straight segment along that edge from the start
+point's projection to the current point's projection (S3); it leaves to freehand once the pointer
+is more than one ruler width from the edge or its projection passes either end, and never re-snaps
+within the same stroke (S4); nearest ticked edge wins among several rulers (S2); mouse, pen and one
+finger alike (S5, unaffected -- the new logic is pointer-type-agnostic, same as the existing press
+handling).
+
+**The four pure-function primitives the plan asked for, split by who owns the aggregation they
+feed, not bundled into one new module:**
+
+- **`chart-tools.js`** (new: `projectPointOnSegment`, `distanceToEdge`, `pickNearestEdge`,
+  `{x, y}`-point convention) owns "pick the nearest edge among several rulers" (S2) because it
+  already owns the only thing that can aggregate across tool *instances* -- the private `tools`
+  array `findHit` already walks the same way. `findNearestSnapEdge(chartPoint)` (new manager
+  method) calls each enabled instance's own `snapEdge()` (if it has one) and reduces the resulting
+  candidate list through `pickNearestEdge`. This is the "narrow interface" the plan asked for:
+  drawing.js never sees a ruler's `center`/`angleDeg`/`lengthPx`, only `{edge, snapDistancePx,
+  leaveDistancePx}`.
+- **`drawing.js`** (new: `projectPointOnSegment`, `distanceBetweenPoints`, `snapStateFromCandidate`,
+  `advanceSnap`, `setSnappedEndpoint`, `[x, y]`-point convention) owns the snap **state machine**
+  (S2-S4: snapped -> freehand, never back) because it owns the stroke's own lifecycle. `advanceSnap`
+  is reused for the very first point too (not a separate "begin" function): calling it with the
+  freshly-built `{snapped: true, edge, leaveDistancePx}` state and the raw press point both
+  re-confirms the candidate still qualifies and produces the start point's own projection (S3) in
+  one call, since `pickNearestEdge` already guaranteed "between the ends and within
+  `snapDistancePx`" and `snapDistancePx <= leaveDistancePx` always (ruler.js's own invariant, see
+  below) -- so that first call can never itself trigger a leave.
+- **`projectPointOnSegment`/the perpendicular-or-nearest-end distance it feeds are duplicated
+  between the two modules, not shared via a cross-module `require`** -- the same convention
+  `ruler.js`'s own `normalizeAngleDeg` comment already states ("each pure-core module stays
+  self-contained... no cross-module `require` assumed in the browser"), applied here to a second
+  small geometry primitive. The two copies differ only in point representation
+  (chart-tools.js: `{x, y}`; drawing.js: `[x, y]`, matching each module's own pre-existing
+  convention for a stroke/tool point) -- confirmed by reading both call sites, not assumed.
+
+**The ruler-body-vs-marker-snap priority conflict** (plan's own explicit "decide and state how
+this interacts" ask): the snap band overlaps the ruler body on the ticked-edge side, and
+`chart-tools.js`'s `onPointerDownCapture` is the single decision point that would otherwise read a
+body press as "move the ruler" before drawing.js ever sees the event (capture phase on
+`#chart-area`, ahead of OpenSeadragon's own `canvas-press`). **Decision: while a marker colour is
+selected (not "hand" mode) and the point is within *any* enabled tool's own snap band, a body
+press is left untouched** (no gesture started, no `stopPropagation`) so it falls through to
+drawing.js's own `onPress` -- exactly the same fall-through path a press that misses every tool
+already took before this stage. Outside the snap band, or in hand mode, a body press still moves
+the ruler, unchanged. This needed a new cross-module query in the other direction:
+`drawingController.isMarkerActive()` (true while `state.enabled && state.mode !== "hand"`), wired
+into `chartTools`'s own `createManager({..., isMarkerActive: ...})` option. **Not extended to the
+end-handle zone**: dragging a handle still always rotates its tool, snap band or not -- not asked
+for otherwise, and the handles are small enough (12 chart px hit radius against a 24 chart px snap
+band) that this was judged unlikely to matter in practice; flagging here rather than silently
+deciding it.
+
+**The circular construction dependency this created, and how it was resolved without reordering
+anything else:** `chartTools` needs `drawingController.isMarkerActive` and `drawingController`
+needs `chartTools.findNearestSnapEdge` -- but `index.html` had always constructed
+`drawingController` first. Resolved with a forward declaration (`var drawingController;` before
+`chartTools` is built, assigned after) rather than restructuring either controller's own
+construction order relative to `rulerController`'s: the closure passed to `chartTools` as
+`isMarkerActive` reads `drawingController` by reference, and since the whole page script runs
+synchronously to completion before any real pointer event can fire, the forward reference is
+always resolved by the time it is actually called.
+
+**Why `setSnappedEndpoint` replaces rather than appends while snapped (S3's literal wording):**
+"the straight segment along the edge from the start point's projection to the current point's
+projection" is a single two-point line recomputed on every move, not an accumulating polyline --
+so the stroke's `points` array stays at exactly 2 ([start projection, current projection]) for as
+long as the stroke is snapped, with no point-thinning (there is nothing to thin: the second point
+is replaced, not added). The one move that triggers leaving calls `setSnappedEndpoint` one last
+time with the **raw** pointer position (not a projection) -- this is what "joined to the snapped
+segment" (S4) means concretely: the freehand continuation's first point is exactly where the
+snapped segment's own second point ends up, with no gap or jump, and every later move falls through
+to the pre-existing `appendPoint`/point-thinning path unchanged.
+
+**Snap/leave distances are the two named, first-cut constants the plan asked for**
+(`SNAP_DISTANCE_WIDTH_FRACTION = 0.5`, `LEAVE_DISTANCE_WIDTH_FRACTION = 1`, `ruler.js`), each a
+fraction of the ruler's own `RULER_WIDTH_CHART_PX` rather than a bare literal, via
+`snapDistancesForWidth(widthChartPx)` -- a pure function, tested directly (`snapEdge()` itself, the
+thin closure combining this with `engravedEdgeLine`, lives in the DOM-gated factory alongside
+`hitTest`/`handleDrag`/`draw`, which are likewise not separately unit-tested; same convention as
+every other per-instance method in this file). **Cross-field invariant, not enforced in code,
+flagged per the project's own "say so even if you do not guard it" rule for coupled tuning
+constants:** `snapDistancePx <= leaveDistancePx` must hold for `advanceSnap`'s reuse-for-the-first-
+point trick above to be correct (a candidate that passed `pickNearestEdge`'s own `<=
+snapDistancePx` check must not immediately read as "beyond `leaveDistancePx`"); true today because
+both are derived from the same `RULER_WIDTH_CHART_PX` with fractions `0.5 <= 1`, but would silently
+break `advanceSnap`'s very first call if either fraction were ever retuned independently without
+preserving the ordering.
+
+**Not reachable from the live DCS instrument this stage, flagged for whoever tunes it live:** the
+handle-vs-snap-band interaction above, and whether "more than one ruler width away" (a fixed
+multiple of the ruler's own current width, which itself scales with the chart and is independent
+of zoom) feels right once actually drawn on a moving/zooming chart -- the plan's own "first cuts to
+tune live" framing already expects this.
+
+**Files changed this pass**: `static/chart-tools.js` (the three new pure geometry functions,
+`findNearestSnapEdge`, the body-press carve-out in `onPointerDownCapture`, the `isMarkerActive`
+option), `static/ruler.js` (`SNAP_DISTANCE_WIDTH_FRACTION`/`LEAVE_DISTANCE_WIDTH_FRACTION`,
+`snapDistancesForWidth`, the per-instance `snapEdge()`), `static/drawing.js` (the five new pure
+functions, `state.snap` lifecycle wiring through `onPress`/`onDrag`/`onRelease`/
+`onTouchPointerDown`/`onTierOpened`, the `isMarkerActive()` controller method, the
+`findNearestSnapEdge` option), `static/index.html` (the forward-declared `drawingController` and
+the two new cross-module options), `raster-chart-viewer/CLAUDE.md` (Structure/Testing sections),
+`tests/js/chart-tools.test.mjs` (+11: `projectPointOnSegment`, `distanceToEdge`, `pickNearestEdge`),
+`tests/js/ruler.test.mjs` (+6: `snapDistancesForWidth`), `tests/js/drawing.test.mjs` (+15: the
+duplicated geometry primitives plus the state machine and `setSnappedEndpoint`).
+
+**Tests, counted by `grep -c '^test(' <file>`:** `chart-tools.test.mjs` 19, `ruler.test.mjs` 31,
+`drawing.test.mjs` 54, `wheel-pan.test.mjs` unchanged at 15. Total 119.
+
+**Checks, this pass** (`raster-chart-viewer/` only; no Python file touched):
+- `node --check` on every `static/*.js` file and the extracted inline script of `index.html`: pass.
+- `node --test tests/js/*.test.mjs`: pass, 119/119.
+- Two counterfactual probes run and restored by checksum (not by eye), per this project's own "a
+  counterfactual is evidence only if you ran it" norm: removing `pickNearestEdge`'s own
+  `proj.clamped` exclusion failed exactly `pickNearestEdge excludes a candidate whose projection
+  falls past either end...` (18 pass / 1 fail) with every other test unaffected; removing
+  `advanceSnap`'s equivalent check failed exactly `advanceSnap leaves (freehand) once its
+  projection passes either end...` (53 pass / 1 fail). Both files' `shasum` matched their
+  pre-perturbation value after restoring.
+- `ruff format --check src tests`, `ruff check src tests`, `mypy src`, `pytest tests -q`: all pass,
+  55 passed, unchanged -- no Python file touched this pass (the main checkout's `.venv` was used by
+  absolute path, per `feedback_worktree_no_venv.md`/`feedback_worktree_missing_venv.md`; this
+  worktree has none, as the Third pass above already found).
+- `.claude/scripts/fast-tests.sh raster-chart-viewer` could not run in this worktree for the same
+  reason the Fourth pass already hit (no `.venv/bin/pytest` here); its own fallback to `command -v
+  pytest` additionally mis-resolves to a doubled path (`"$ROOT/$PYTEST"` when `$PYTEST` is already
+  absolute) when `PATH` is pre-populated with the main checkout's venv -- confirmed by running the
+  equivalent `pytest --collect-only` directly, which collects all 55 tests cleanly. Not fixed here
+  (a script bug, out of this feature's scope); flagging since the next implementer in a fresh
+  worktree will hit the same thing.
+- No security or performance pass, per the task brief (client-side gesture/geometry addition, no
+  new dependency or data path, mirroring the Fourth pass's own scoping reason).

@@ -34,3 +34,9 @@ line with the ruler."*
 
 First cuts to tune live: the snap distance (half width), the leave distance (one width), and
 re-snapping within a stroke.
+
+## Live acceptance (2026-12-09)
+
+Built on `feature/rc3-ruler-snap` at `4991226d` and handed to the user with a five-item test list
+(snap from inside and outside the ruler, leave the edge mid-stroke, draw past the end, press the
+unticked half to move the ruler, touch). The user, after testing: *"approved"*.

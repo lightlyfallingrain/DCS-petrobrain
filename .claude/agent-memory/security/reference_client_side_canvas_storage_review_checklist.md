@@ -77,3 +77,28 @@ time (`rulerSpecFromConfig`) and again independently at tick-build time (`buildT
 millions of ticks. Same category as the threat model's "sane values" rule, just applied to a
 static-file config boundary rather than a wire boundary — worth checking for on any future feature
 that adds a user-edited config file read by client JS.
+
+**RC-3's marker-snap-to-ruler-edge stage (`feature/rc3-ruler-snap`, 4991226d, reviewed 2026-12-09)
+introduced a new *cross-module in-page* interface (`chart-tools.js`'s `findNearestSnapEdge` called
+from `drawing.js`, and `drawing.js`'s `isMarkerActive()` called from `chart-tools.js`, wired
+through `index.html`'s forward-declared `var drawingController`) and held the checklist clean —
+worth recording as a pattern, since it's the first feature in this subproject where two browser
+modules call into each other's closures rather than each reading only its own storage/config/DOM
+input.** Nothing here crosses the LAN or touches storage differently from before: both sides pass
+plain `{x, y}`/`[x, y]` numbers and `{edge, snapDistancePx, leaveDistancePx}` objects built
+field-by-field from the *same* already-checked geometry (ruler center/length/angle, themselves
+checked at their own creation site), never a spread/merge of anything freshly parsed. Every new
+function on the hot path (`projectPointOnSegment`, `distanceToEdge`/`distanceBetweenPoints`,
+`pickNearestEdge`, `advanceSnap`, `setSnappedEndpoint`) returns `null`/`{snapped: false}` on
+non-finite or degenerate input (zero-length segment, `lenSq < 1e-9`) rather than letting a NaN
+propagate — the project's "sane values, always" rule (root `CLAUDE.md`), applied correctly to a
+client-side geometry/state-machine, not just to a wire boundary or a config file. The one loop this
+stage adds (`pickNearestEdge`'s `candidates.forEach`) is bounded by the number of live tool
+instances, which is local, user-created, UI-gated state (RC-2/RC-3's existing "unbounded
+instance/stroke count is self-inflicted client-only state, not a threat-model fit" reasoning,
+restated above, applies unchanged). **Pattern for the next feature that adds a second
+cross-module call**: check that every value crossing the new interface is already
+sane-values-checked at its origin (not re-trusted blindly on the other side) and that the new
+function's own non-finite/degenerate-input return path is `null`/a safe default, not a silent NaN
+— that was true here by construction (`sane values` doc-commented at nearly every new function),
+so this stage cost no new finding, only confirmation.
