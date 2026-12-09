@@ -775,32 +775,102 @@
       // The rolled tube at `x` (CSS px) down the whole overlay, with the film's faint tint
       // trailing to its left.
       // L15 (user, 2026-12-10: "the layer film. Add faint weathering effect. 70's soviet plastic
-      // feel."): the film is old acetate, faintly yellowed, and carries faint scratches and grime
-      // (wear.js) fixed to the chart, so they pan and zoom with the map like a real sheet on it.
-      // Each layer's sheet is turned and shifted by its own amount, so stacked sheets do not
-      // line up. Strength follows the film opacity (0 = none).
+      // feel."): the film is old acetate, faintly yellowed.
+      // L16 (user, 2026-12-10: "change the layer weathering effect. current causes moire, remove
+      // current. light random scrathes instead."): no repeating texture -- each layer's sheet
+      // has its own scattered light scratches, seeded from the layer id and placed in chart
+      // px, so they lie on the map and pan/zoom with it, drawn as thin hairlines (a fixed screen
+      // width) so nothing aliases into moire at any zoom.
       var FILM_RGB = "232, 226, 196";
-      var FILM_WEAR_TILE_KM = 25;
-      var FILM_WEAR_PER_OPACITY = 6;
-      function drawFilmWear(layer) {
-        var wear = typeof window !== "undefined" ? window.PetrobrainWear : null;
-        if (!wear || !(filmOpacity > 0) || !viewer.viewport) {
-          return;
-        }
+      // Scratches come in size levels (lengths 2^L km). Each level is a grid of cells, each cell
+      // holding one scratch made from a hash of (layer, level, cell), so any part of the sheet
+      // can be drawn without storing anything. Only the levels whose scratches are near
+      // FILM_SCRATCH_SCREEN_PX long at the current zoom are drawn, faded in and out, so a view
+      // shows about the same number of similar-looking scratches at any zoom while each one
+      // stays fixed to the map.
+      var FILM_SCRATCH_LEVELS = [-4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+      var FILM_SCRATCH_SCREEN_PX = 90;
+      var FILM_SCRATCH_CELL_PER_LENGTH = 3;
+      var FILM_SCRATCH_ALPHA_PER_OPACITY = 6;
+      var FILM_SCRATCH_MAX_CELLS = 400; // per level per frame (sane values)
+
+      function hash32(a, b, c, d) {
+        var h = 2166136261;
+        [a, b, c, d].forEach(function (v) {
+          h = Math.imul(h ^ (v | 0), 16777619) >>> 0;
+          h = Math.imul(h ^ (h >>> 13), 2246822519) >>> 0;
+        });
+        return h;
+      }
+
+      function layerSeed(layerId) {
         var h = 0;
-        for (var i = 0; i < layer.id.length; i++) {
-          h = (h * 31 + layer.id.charCodeAt(i)) >>> 0;
+        for (var i = 0; i < layerId.length; i++) {
+          h = (Math.imul(h, 31) + layerId.charCodeAt(i)) >>> 0;
         }
-        var shiftChartPx = (h % 997) * 3;
-        var origin = viewer.viewport.imageToViewerElementCoordinates(new OpenSeadragon.Point(shiftChartPx, shiftChartPx * 0.7));
-        var scale = computeScale();
-        if (!isFiniteNumber(origin.x) || !isFiniteNumber(origin.y) || !isFiniteNumber(scale)) {
+        return h;
+      }
+
+      function drawFilmWear(layer) {
+        if (!(filmOpacity > 0) || !viewer.viewport) {
           return;
         }
-        ctx.beginPath();
-        ctx.rect(0, 0, canvas.width, canvas.height);
-        wear.fillPath(ctx, "plastic", origin.x, origin.y, ((h % 360) * Math.PI) / 180,
-          FILM_WEAR_TILE_KM * CHART_PX_PER_KM * scale, Math.min(1, filmOpacity * FILM_WEAR_PER_OPACITY));
+        var o = toScreen([0, 0]);
+        var k = computeScale(); // screen px per chart px; the viewport never rotates (U12)
+        if (!isFiniteNumber(o[0]) || !isFiniteNumber(o[1]) || !isFiniteNumber(k) || k <= 0) {
+          return;
+        }
+        var dpr = window.devicePixelRatio || 1;
+        var viewW = canvas.width / dpr;
+        var viewH = canvas.height / dpr;
+        var seed = layerSeed(layer.id);
+        var family = ((seed % 1000) / 1000) * Math.PI; // the way most scratches run on this sheet
+        var baseAlpha = Math.min(0.7, filmOpacity * FILM_SCRATCH_ALPHA_PER_OPACITY);
+        ctx.save();
+        ctx.lineWidth = 0.8;
+        ctx.lineCap = "round";
+        FILM_SCRATCH_LEVELS.forEach(function (level) {
+          var lenChart = Math.pow(2, level) * CHART_PX_PER_KM;
+          var lenScreen = lenChart * k;
+          var weight = 1 - Math.abs(Math.log(lenScreen / FILM_SCRATCH_SCREEN_PX) / Math.LN2) / 1.5;
+          if (!(weight > 0)) {
+            return;
+          }
+          var cell = lenChart * FILM_SCRATCH_CELL_PER_LENGTH;
+          // Visible cells, one cell of margin for scratches reaching in from outside.
+          var i0 = Math.floor(-o[0] / k / cell) - 1;
+          var i1 = Math.floor((viewW - o[0]) / k / cell) + 1;
+          var j0 = Math.floor(-o[1] / k / cell) - 1;
+          var j1 = Math.floor((viewH - o[1]) / k / cell) + 1;
+          if ((i1 - i0 + 1) * (j1 - j0 + 1) > FILM_SCRATCH_MAX_CELLS) {
+            return;
+          }
+          for (var i = i0; i <= i1; i++) {
+            for (var j = j0; j <= j1; j++) {
+              var h = hash32(seed, level + 100, i, j);
+              function rnd() {
+                h = (Math.imul(h, 1664525) + 1013904223) >>> 0;
+                return h / 4294967296;
+              }
+              var x = (i + rnd()) * cell;
+              var y = (j + rnd()) * cell;
+              var len = lenChart * (0.5 + rnd());
+              var ang = family + (rnd() < 0.7 ? (rnd() - 0.5) * 0.7 : (rnd() - 0.5) * Math.PI);
+              var bend = (rnd() - 0.5) * len * 0.15;
+              var ex = x + Math.cos(ang) * len;
+              var ey = y + Math.sin(ang) * len;
+              var mx = (x + ex) / 2 - Math.sin(ang) * bend;
+              var my = (y + ey) / 2 + Math.cos(ang) * bend;
+              var a = baseAlpha * weight * (0.4 + rnd() * 0.6);
+              ctx.strokeStyle = "rgba(255, 253, 242, " + a.toFixed(3) + ")";
+              ctx.beginPath();
+              ctx.moveTo(o[0] + x * k, o[1] + y * k);
+              ctx.quadraticCurveTo(o[0] + mx * k, o[1] + my * k, o[0] + ex * k, o[1] + ey * k);
+              ctx.stroke();
+            }
+          }
+        });
+        ctx.restore();
       }
 
       function drawRollEdge(x, heightPx) {

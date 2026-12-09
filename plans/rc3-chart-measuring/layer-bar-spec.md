@@ -124,3 +124,15 @@ Lightweight map-tool workflow (user, 2026-12-09). DCS World video game add-on.
   and zoom with the map like a real sheet. Each layer's sheet is turned and shifted by its own
   amount, so stacked sheets do not line up. The wear's strength follows `layers.film_opacity`
   (0 = no film, no wear).
+
+## Scratches instead of texture — user, 2026-12-10
+
+> *"change the layer weathering effect. current causes moire, remove current. light random
+> scrathes instead."*
+
+- **L16 — The film's repeating wear texture is gone (it caused moiré). Each layer's sheet has
+  light, random, thin scratches instead**, fixed to the map (they pan and zoom with it), drawn as
+  hairlines so nothing aliases. Scratches come in size levels, so at any zoom the view shows a
+  similar number of similar-length scratches, the levels fading in and out as you zoom. Each
+  layer's scratches are its own and run mostly one way. Strength still follows
+  `layers.film_opacity`. The yellowed tint (L15) stays.

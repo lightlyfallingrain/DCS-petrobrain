@@ -1241,3 +1241,4 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
 - **T27**: `pointerdown` on the eraser control calls `setMode(ERASER)`.
 - **T28**: `initialToolboxPosition` top = area height - box height - margin; test updated.
 - **L15**: `drawing.js` `FILM_RGB` (232,226,196) for the film and the roll tint; `drawFilmWear(layer)` fills the clipped view with the wear.js "plastic" pattern, anchored at a per-layer chart point and angle hashed from the layer id, tile 25 km, strength `filmOpacity` x 6. Headless screenshot checked.
+- **L16**: `drawFilmWear` rewritten: levels of scratch length 2^L km (L -4..9), each a grid of cells of 3 lengths with one hashed scratch per (layer, level, cell); only levels near 90 screen px long are drawn, weighted by log distance; cell count capped per level; one linear projection per frame. No wear.js pattern on the film any more. Headless screenshots at three zooms.
