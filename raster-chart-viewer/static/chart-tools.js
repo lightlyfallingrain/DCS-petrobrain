@@ -504,7 +504,7 @@
         } else {
           gesture = { tool: tool, mode: "handle", pointerId: e.pointerId, zone: hit.zone };
           if (typeof tool.handleDragStart === "function") {
-            tool.handleDragStart(hit.zone, { shiftKey: Boolean(e.shiftKey) });
+            tool.handleDragStart(hit.zone, { shiftKey: Boolean(e.shiftKey) }, chartPoint);
           }
         }
         redraw();
@@ -682,7 +682,7 @@
         // move, harppi H15; returns the new state for dragging that
         // zone -- any of `{center, angleDeg, lengthPx}` it includes is applied, the rest left
         // unchanged -- or null for a degenerate drag, see ruler.js/harppi.js), optionally
-        // `handleDragStart(zone, mods)`/`handleDragEnd(zone)` (fired once each as a "handle"
+        // `handleDragStart(zone, mods, point)`/`handleDragEnd(zone)` (fired once each as a "handle"
         // gesture starts/ends, for a side effect the manager has no reason to know about --
         // harppi.js's own marker-end stroke), optionally `shiftDragStart(point)`/
         // `shiftDrag(state, point)` (a body drag with Shift held, ruler U31 / harppi H16: see

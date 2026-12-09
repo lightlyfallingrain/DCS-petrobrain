@@ -145,49 +145,6 @@ test("needle arm sits at bisector + apexHalf, marker arm at bisector - apexHalf,
   });
 });
 
-// -- swingAngleDeg --------------------------------------------------------------
-
-test("swingAngleDeg: the bearing from center toward point", () => {
-  assert.equal(Harppi.swingAngleDeg({ x: 0, y: 0 }, { x: 1, y: 0 }), 0);
-  assert.equal(Harppi.swingAngleDeg({ x: 0, y: 0 }, { x: 0, y: 1 }), 90);
-  assert.equal(Harppi.swingAngleDeg({ x: 0, y: 0 }, { x: -1, y: 0 }), 180);
-});
-
-test("swingAngleDeg returns null for a point on top of center (no defined direction, sane values)", () => {
-  assert.equal(Harppi.swingAngleDeg({ x: 5, y: 5 }, { x: 5, y: 5 }), null);
-});
-
-test("swingAngleDeg returns null for non-finite input", () => {
-  assert.equal(Harppi.swingAngleDeg({ x: 0, y: 0 }, { x: NaN, y: 0 }), null);
-});
-
-// -- hingeDragSpreadPx (H5/H9: the hinge circle's along-line position sets the spread) --
-
-test("hingeDragSpreadPx: spread is twice the pointer's position along the needle-marker line", () => {
-  // Needle at origin, bearing 0 (marker along +x), arm 5: a pointer at local x = 2 gives spread 4.
-  assert.ok(Math.abs(Harppi.hingeDragSpreadPx({ x: 2, y: -3 }, { x: 0, y: 0 }, 0, 5) - 4) < 1e-9);
-});
-
-test("hingeDragSpreadPx ignores movement across the line (H9)", () => {
-  const a = Harppi.hingeDragSpreadPx({ x: 2, y: -1 }, { x: 0, y: 0 }, 0, 5);
-  const b = Harppi.hingeDragSpreadPx({ x: 2, y: -4.5 }, { x: 0, y: 0 }, 0, 5);
-  assert.ok(Math.abs(a - b) < 1e-9);
-});
-
-test("hingeDragSpreadPx follows the bearing (rotated frame)", () => {
-  // Bearing 90: the marker lies along +y, so a pointer at (1, 3) is 3 along the line -> spread 6.
-  assert.ok(Math.abs(Harppi.hingeDragSpreadPx({ x: 1, y: 3 }, { x: 0, y: 0 }, 90, 5) - 6) < 1e-9);
-});
-
-test("hingeDragSpreadPx clamps to [0, 2 * arm] (sane values)", () => {
-  assert.equal(Harppi.hingeDragSpreadPx({ x: -4, y: 0 }, { x: 0, y: 0 }, 0, 5), 0);
-  assert.equal(Harppi.hingeDragSpreadPx({ x: 999, y: 0 }, { x: 0, y: 0 }, 0, 5), 10);
-});
-
-test("hingeDragSpreadPx returns null for non-finite/non-positive armLengthPx", () => {
-  assert.equal(Harppi.hingeDragSpreadPx({ x: 1, y: 1 }, { x: 0, y: 0 }, 0, 0), null);
-});
-
 // -- armLengthKmFromMaxSpread --------------------------------------------------
 
 test("armLengthKmFromMaxSpread: the default harppi (40 km max) gives a 25 km arm", () => {
@@ -197,24 +154,6 @@ test("armLengthKmFromMaxSpread: the default harppi (40 km max) gives a 25 km arm
 test("armLengthKmFromMaxSpread returns null for non-finite/non-positive input (sane values)", () => {
   assert.equal(Harppi.armLengthKmFromMaxSpread(0), null);
   assert.equal(Harppi.armLengthKmFromMaxSpread(NaN), null);
-});
-
-// -- snapSpreadKm ---------------------------------------------------------------
-
-test("snapSpreadKm rounds to the nearest step", () => {
-  assert.equal(Harppi.snapSpreadKm(5.3, 0.5, 40), 5.5);
-  assert.equal(Harppi.snapSpreadKm(5.2, 0.5, 40), 5);
-});
-
-test("snapSpreadKm clamps into [stepKm, maxSpreadKm]", () => {
-  assert.equal(Harppi.snapSpreadKm(-3, 0.5, 40), 0.5);
-  assert.equal(Harppi.snapSpreadKm(999, 0.5, 40), 40);
-});
-
-test("snapSpreadKm returns null for non-finite input or a non-positive step/max (sane values)", () => {
-  assert.equal(Harppi.snapSpreadKm(5, 0, 40), null);
-  assert.equal(Harppi.snapSpreadKm(NaN, 0.5, 40), null);
-  assert.equal(Harppi.snapSpreadKm(5, 0.5, 0), null);
 });
 
 // -- clampSpreadPx --------------------------------------------------------------
@@ -234,39 +173,6 @@ test("clampSpreadPx returns 0 for non-finite spread or a non-positive max (sane 
 // -- hitTestHarppi: the four zones and their priority --------------------------
 
 const RADII = { needleHitRadius: 1, markerHitRadius: 1, hingeHitRadius: 1, pivotHitRadius: 4 };
-
-test("hitTestHarppi hits the hinge circle (highest priority)", () => {
-  // center (0,0), angleDeg 0, spread 8, arm 5 -> hinge at (4, -3) (per hingePoint's own test).
-  const hit = Harppi.hitTestHarppi({ x: 4, y: -3 }, { x: 0, y: 0 }, 0, 8, 5, RADII);
-  assert.deepEqual(hit, { zone: "handle", part: "hinge" });
-});
-
-test("hitTestHarppi hits the marker tip", () => {
-  const hit = Harppi.hitTestHarppi({ x: 8, y: 0 }, { x: 0, y: 0 }, 0, 8, 5, RADII);
-  assert.deepEqual(hit, { zone: "handle", part: "marker" });
-});
-
-test("hitTestHarppi hits the needle (body -- the manager's own generic move gesture)", () => {
-  const hit = Harppi.hitTestHarppi({ x: 0, y: 0 }, { x: 0, y: 0 }, 0, 8, 5, RADII);
-  assert.deepEqual(hit, { zone: "body" });
-});
-
-test("hitTestHarppi hits the broader pivot zone once outside the hinge circle but inside pivotHitRadius", () => {
-  // Hinge at (4, -3); pivotHitRadius 4, hingeHitRadius 1 -- a point 2 away from the hinge, clear
-  // of the needle (distance > needleHitRadius 1) and the marker (distance > markerHitRadius 1).
-  const hit = Harppi.hitTestHarppi({ x: 6, y: -3 }, { x: 0, y: 0 }, 0, 8, 5, RADII);
-  assert.deepEqual(hit, { zone: "handle", part: "pivot" });
-});
-
-test("hitTestHarppi misses entirely clear of every zone", () => {
-  const hit = Harppi.hitTestHarppi({ x: 100, y: 100 }, { x: 0, y: 0 }, 0, 8, 5, RADII);
-  assert.equal(hit, null);
-});
-
-test("hitTestHarppi returns null for non-finite point or missing radii (sane values)", () => {
-  assert.equal(Harppi.hitTestHarppi({ x: NaN, y: 0 }, { x: 0, y: 0 }, 0, 8, 5, RADII), null);
-  assert.equal(Harppi.hitTestHarppi({ x: 0, y: 0 }, { x: 0, y: 0 }, 0, 8, 5, null), null);
-});
 
 // -- quadrantTickList -----------------------------------------------------------
 
@@ -451,58 +357,6 @@ test("harppiSpecFromConfig falls back when major_tick_km is below minor_tick_km 
   }
 });
 
-// -- H15: Shift + drag on the pen end ------------------------------------------------------------
-
-test("freeMarkerDrag: the pen end lands under the pointer, needle fixed, spread unsnapped", () => {
-  const K = Harppi.CHART_PX_PER_KM;
-  const center = { x: 1000, y: 1000 };
-  const point = { x: 1000 + 12.34 * K, y: 1000 };
-  const r = Harppi.freeMarkerDrag(center, point, 40);
-  assert.equal(r.angleDeg, 0);
-  assert.ok(Math.abs(r.lengthPx - 12.34 * K) < 1e-9);
-  const down = Harppi.freeMarkerDrag(center, { x: 1000, y: 1000 + 3 * K }, 40);
-  assert.equal(down.angleDeg, 90);
-  assert.ok(Math.abs(down.lengthPx - 3 * K) < 1e-9);
-});
-
-test("freeMarkerDrag clamps to max_spread_km and to the 0.05 km minimum", () => {
-  const K = Harppi.CHART_PX_PER_KM;
-  const center = { x: 0, y: 0 };
-  assert.equal(Harppi.freeMarkerDrag(center, { x: 100 * K, y: 0 }, 40).lengthPx, 40 * K);
-  assert.ok(Math.abs(Harppi.freeMarkerDrag(center, { x: 0.001 * K, y: 0 }, 40).lengthPx - 0.05 * K) < 1e-9);
-});
-
-test("freeMarkerDrag returns null on the needle or for non-finite input (sane values)", () => {
-  assert.equal(Harppi.freeMarkerDrag({ x: 5, y: 5 }, { x: 5, y: 5 }, 40), null);
-  assert.equal(Harppi.freeMarkerDrag({ x: 5, y: 5 }, { x: NaN, y: 5 }, 40), null);
-  assert.equal(Harppi.freeMarkerDrag({ x: 5, y: 5 }, { x: 9, y: 5 }, NaN), null);
-});
-
-// -- H16: Shift + drag on the needle keeps the pen end fixed ----------------------------------
-
-test("freeNeedleDrag: needle goes to the target, pen end stays, spread unsnapped", () => {
-  const K = Harppi.CHART_PX_PER_KM;
-  const marker = { x: 1000, y: 1000 };
-  const r = Harppi.freeNeedleDrag(marker, { x: 1000 - 7.77 * K, y: 1000 }, 40);
-  assert.ok(Math.abs(r.center.x - (1000 - 7.77 * K)) < 1e-9 && Math.abs(r.center.y - 1000) < 1e-9);
-  assert.equal(r.angleDeg, 0); // needle -> pen points +x
-  assert.ok(Math.abs(r.lengthPx - 7.77 * K) < 1e-9);
-  const pen = Harppi.markerPoint(r.center, r.angleDeg, r.lengthPx);
-  assert.ok(Math.abs(pen.x - marker.x) < 1e-9 && Math.abs(pen.y - marker.y) < 1e-9);
-});
-
-test("freeNeedleDrag clamps to max_spread_km along the pen-to-target ray", () => {
-  const K = Harppi.CHART_PX_PER_KM;
-  const r = Harppi.freeNeedleDrag({ x: 0, y: 0 }, { x: 0, y: 100 * K }, 40);
-  assert.equal(r.lengthPx, 40 * K);
-  assert.ok(Math.abs(r.center.x) < 1e-9 && Math.abs(r.center.y - 40 * K) < 1e-9);
-});
-
-test("freeNeedleDrag returns null on the pen or for non-finite input (sane values)", () => {
-  assert.equal(Harppi.freeNeedleDrag({ x: 5, y: 5 }, { x: 5, y: 5 }, 40), null);
-  assert.equal(Harppi.freeNeedleDrag({ x: 5, y: 5 }, { x: NaN, y: 5 }, 40), null);
-});
-
 // -- H17: compass-look drawing helpers ----------------------------------------------------------
 
 test("pointAlong interpolates and rejects non-finite input", () => {
@@ -522,4 +376,55 @@ test("taperedQuad: a horizontal bar has the given widths at each end", () => {
 test("taperedQuad returns null for a zero-length bar or non-finite input (sane values)", () => {
   assert.equal(Harppi.taperedQuad({ x: 1, y: 1 }, { x: 1, y: 1 }, 5, 5), null);
   assert.equal(Harppi.taperedQuad({ x: 0, y: 0 }, { x: 1, y: 0 }, NaN, 5), null);
+});
+
+// -- H20: click redesign -- parts as grab targets, grab-relative rotate-and-scale ---------------
+
+function partsFixture() {
+  const K = Harppi.CHART_PX_PER_KM;
+  const center = { x: 5000, y: 5000 };
+  const armPx = 25 * K;
+  const spreadPx = 20 * K;
+  const parts = Harppi.harppiParts(center, 0, spreadPx, armPx);
+  return { center, armPx, spreadPx, parts };
+}
+
+test("hitTestHarppiParts: each part answers with its own zone", () => {
+  const { center, armPx, spreadPx, parts } = partsFixture();
+  const hit = (p) => Harppi.hitTestHarppiParts(p, center, 0, spreadPx, armPx);
+  // pen: just short of the pen tip, on the pen arm's line
+  assert.deepEqual(hit(Harppi.pointAlong(parts.hinge, parts.marker, 0.9)), { zone: "handle", part: "marker" });
+  // hinge block and grip
+  assert.deepEqual(hit(parts.hinge), { zone: "handle", part: "pivot" });
+  assert.deepEqual(hit(Harppi.pointAlong(parts.hinge, parts.gripEnd, 0.8)), { zone: "handle", part: "pivot" });
+  // needle arm, mid-way and at the point
+  assert.deepEqual(hit(Harppi.pointAlong(parts.hinge, parts.needle, 0.5)), { zone: "body" });
+  assert.deepEqual(hit(parts.needle), { zone: "body" });
+  // pen arm, mid-way between hinge and pen
+  assert.deepEqual(hit(Harppi.pointAlong(parts.hinge, parts.marker, 0.35)), { zone: "handle", part: "penArm" });
+  // clear of everything
+  assert.equal(hit({ x: center.x, y: center.y + 10 * armPx }), null);
+  assert.equal(hit({ x: NaN, y: 0 }), null);
+});
+
+test("rotateScaleAbout: the grabbed spot follows the pointer about the pivot", () => {
+  const t = Harppi.rotateScaleAbout({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 0, y: 20 });
+  assert.ok(Math.abs(t.dAngleDeg - 90) < 1e-9);
+  assert.ok(Math.abs(t.scale - 2) < 1e-9);
+  assert.equal(Harppi.rotateScaleAbout({ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 1, y: 1 }), null);
+  assert.equal(Harppi.rotateScaleAbout({ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 0 }), null);
+  assert.equal(Harppi.rotateScaleAbout({ x: 0, y: 0 }, { x: 1, y: 0 }, { x: NaN, y: 0 }), null);
+});
+
+test("clampFreeSpreadPx keeps the Shift drags within 0.05 km .. max_spread_km", () => {
+  const K = Harppi.CHART_PX_PER_KM;
+  assert.equal(Harppi.clampFreeSpreadPx(100 * K, 40), 40 * K);
+  assert.ok(Math.abs(Harppi.clampFreeSpreadPx(0, 40) - 0.05 * K) < 1e-9);
+  assert.equal(Harppi.clampFreeSpreadPx(12 * K, 40), 12 * K);
+  assert.equal(Harppi.clampFreeSpreadPx(NaN, 40), null);
+});
+
+test("harppiParts returns null for degenerate input (sane values)", () => {
+  assert.equal(Harppi.harppiParts({ x: 0, y: 0 }, 0, 100, 0), null);
+  assert.equal(Harppi.harppiParts({ x: NaN, y: 0 }, 0, 100, 500), null);
 });

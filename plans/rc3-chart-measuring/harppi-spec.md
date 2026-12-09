@@ -174,3 +174,30 @@ documentation U29, Cmd-Z / Ctrl-Z undo U32). Touch gestures for H15/H16/U31 rema
   harppi, I'll guide click redesign"*). The yellow hinge circle is no longer drawn (the needle and
   marker dots already went with H17). Hit zones and gestures are unchanged -- and now invisible --
   until the user-guided click redesign.
+
+## Click redesign — user, 2026-12-09
+
+- **H20 — Whole parts are the grab targets** (user, verbatim):
+  > *"click redesing:*
+  > *\* sharp arm \* drag moves the whole harppi (black circle behaviour extended to whole arm)
+  > \* while shift is pressed, pen point is fixed on map, free rotate and scale following mouse
+  > pointer*
+  > *\* pen arm: \* drag rotates harppi, sharp end fixed on map (pen circle behaviour extended to
+  > whole arm) \* while shift is pressed, sharp point is fixed on map, free rotate and scae
+  > following mouse pointer.*
+  > *\* pen part of harpi: \* click + drag = draw with selected color \* pen part color is selected
+  > drawing color \* no shift behaviour change"*
+
+  Built as (main loop's reading, stated to the user):
+  - **Needle arm** (the whole flat bar and its point): drag moves the harppi. With Shift, the pen
+    point stays fixed and the grabbed spot follows the pointer: rotation and spread change
+    together about the pen point (a rotate-and-scale about it), unsnapped.
+  - **Pen arm** (the metal bar from the hinge to the pen): drag swings the harppi about the
+    needle, without drawing. With Shift, the needle stays fixed and the grabbed spot follows the
+    pointer (rotate-and-scale about the needle), unsnapped.
+  - **Pen** (pen body, clamp and tip): drag swings about the needle and draws in the selected
+    colour (hand mode: swings only). Shift changes nothing here. Supersedes H15.
+  - All drags are grab-relative, so pressing anywhere on a part causes no jump.
+  - The hinge block and grip keep the swing-without-drawing (pivot) behaviour. The invisible
+    hinge spread circle (H9) is removed: Shift-drags now set the spread.
+  - Live Shift switching (U31) applies to both arms.
