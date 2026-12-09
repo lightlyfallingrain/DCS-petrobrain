@@ -43,3 +43,17 @@ like the ruler's end circles. The user: *"yes"*.
 - **R1 — Dragging a yellow circle on the rim rotates the rose about its centre.** Dragging
   anywhere else on it moves it. It lies on the chart (U20); several instances, persistence and
   config as for the ruler.
+
+## Settled before build — user, 2026-12-09
+
+Three questions put to the user with the mock (tinted clear disc, 1°/5°/10° ticks, numbers every
+10°, N/E/S/W, centre cross). Answers: *"1 - yes 2 - yes 3 - mock-up look"*.
+
+- **R2 — On the chart, sized in km.** Like every tool since U20 the rose lies on the chart and
+  scales with zoom; its radius comes from `tools-config.json` (`radius_km`, first cut 10 km).
+  Supersedes "fixed screen size" and "40% of the shorter view dimension" above.
+- **R3 — Rotation as the ruler's (U31), no circle.** A plain drag anywhere on it moves it;
+  Shift-drag rotates it about its centre, following the mouse; Shift may be pressed or released
+  mid-drag. Supersedes R1's yellow rim circle (circles were dropped from the harppi, H19).
+- **R4 — The mock's look:** clear tinted plastic disc, dark engraving, 1° minor / 5° medium /
+  10° major ticks, numbers every 10° (N/E/S/W at the cardinals), a centre cross.
