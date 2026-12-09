@@ -77,9 +77,7 @@
   `docs/acceptance/2026-12-08-mi8-brief-prose-card.md`/`.html`, artifact
   https://claude.ai/artifact/EBo7zEnVipKs6zrisrZWjW, naming `main`.
 
-  **Merge hash:** filled in by the main loop at merge time — **hold requested by the user**: do
-  not merge this DoD pass to `main` without the user's go-ahead (they are testing flight law in
-  the root checkout).
+  **Merge hash:** `b581250c` (2026-12-08).
 
   **Follow-up, 2026-12-08→2026-12-09 — comms/route/loadout format, ten review rounds.** Two more
   real-flight feedback captures, before any fix (capture-then-explore):
@@ -129,4 +127,4 @@
   far along for this gate. Batches with MI-8's own still-open `#needs-flight` items; one sortie on
   `main` can clear several at once. See "Acceptance Boundary" in `dod-check.md`.
 
-  **Merge hash:** filled in by the main loop at merge time.
+  **Merge hash:** `d26e6baa` (2026-12-09).
