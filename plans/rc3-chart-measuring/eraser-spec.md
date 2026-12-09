@@ -33,3 +33,12 @@ pixels. "Set the pixels back to transparent" is built as exactly that, in vector
   does not draw and tool bodies grab as in hand mode; the eraser never snaps to a ruler edge.
 - **E4 — Size, first cut.** 1 km wide on the map (the pen is 0.5 km), set in `tools-config.json`
   `eraser.width_km`. Each eraser stroke keeps the width it was made with.
+
+## Showing the eraser's size — user, 2026-12-09
+
+> *"to show eraser size, draw black narrow circle outline for the affected area, make it dashed
+> line"*
+
+- **E5 — A dashed circle shows the eraser.** In eraser mode a narrow, black, dashed circle follows
+  the pointer over the chart, its diameter the eraser's width at the current zoom (the area a rub
+  there would clear). It is gone outside eraser mode and when the pointer leaves the chart.

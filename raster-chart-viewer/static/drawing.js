@@ -565,6 +565,9 @@
         enabled: false,
         mode: "hand", // "hand" | one of ALLOWED_COLORS | ERASER
         eraserWidthPx: DEFAULT_ERASER_WIDTH_KM * CHART_PX_PER_KM, // E4; replaced by setConfig
+        // E5: the pointer's position over the chart (CSS px, relative to viewerElement) for the
+        // dashed eraser outline, or null when it is off the chart.
+        hoverPoint: null,
         spaceHeld: false,
         terrainKey: null,
         store: createStore(),
@@ -709,6 +712,43 @@
         ctx.stroke();
       }
 
+      // E5 (user, 2026-12-09: "draw black narrow circle outline for the affected area, make it
+      // dashed line"): in eraser mode, a dashed circle at the pointer, the eraser's width across.
+      var ERASER_OUTLINE_LINE_PX = 1;
+      var ERASER_OUTLINE_DASH_PX = [4, 3];
+      function drawEraserOutline(scale) {
+        var p = state.hoverPoint;
+        if (state.mode !== ERASER || !p || !isFiniteNumber(p.x) || !isFiniteNumber(p.y)) {
+          return;
+        }
+        var radius = screenLineWidth(scale, state.eraserWidthPx, MIN_SCREEN_WIDTH_PX) / 2;
+        ctx.save();
+        ctx.globalCompositeOperation = "source-over";
+        ctx.setLineDash(ERASER_OUTLINE_DASH_PX);
+        ctx.lineWidth = ERASER_OUTLINE_LINE_PX;
+        ctx.strokeStyle = "#000";
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function onHoverMove(e) {
+        if (state.mode !== ERASER && state.hoverPoint === null) {
+          return;
+        }
+        var rect = viewerElement.getBoundingClientRect();
+        state.hoverPoint = state.mode === ERASER ? { x: e.clientX - rect.left, y: e.clientY - rect.top } : null;
+        redraw();
+      }
+
+      function onHoverLeave() {
+        if (state.hoverPoint !== null) {
+          state.hoverPoint = null;
+          redraw();
+        }
+      }
+
       function redraw() {
         var dpr = resizeCanvas();
         ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -757,6 +797,7 @@
           ctx.drawImage(layerCanvas, 0, 0);
           ctx.restore();
         });
+        drawEraserOutline(scale);
         ctx.restore();
       }
 
@@ -774,6 +815,10 @@
 
       function setMode(mode) {
         state.mode = mode;
+        if (mode !== ERASER && state.hoverPoint !== null) {
+          state.hoverPoint = null; // E5: the outline goes with the eraser
+          redraw();
+        }
         applyDrawModeGestures(mode !== "hand");
         setButtonStates();
         // Harppi H22 (user, 2026-12-09: "when drawing color is selected from tool bar,
@@ -1064,6 +1109,8 @@
       viewer.addHandler("update-viewport", redraw);
       viewer.addHandler("resize", redraw);
       viewerElement.addEventListener("pointerdown", onTouchPointerDown, true);
+      viewerElement.addEventListener("pointermove", onHoverMove, true);
+      viewerElement.addEventListener("pointerleave", onHoverLeave, true);
       viewerElement.addEventListener("pointerup", onTouchPointerUp, true);
       viewerElement.addEventListener("pointercancel", onTouchPointerUp, true);
       window.addEventListener("keydown", onKeyDown);

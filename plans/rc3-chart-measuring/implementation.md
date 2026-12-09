@@ -1119,3 +1119,7 @@ Built in the main loop on `feature/rc3-eraser` from `eraser-spec.md` E1-E4.
 - Checked in headless Chrome (a scratch page driving the real module): an eraser on the top
   layer cut only that layer's line, the line below showed through the gap.
 - 213 Node tests.
+- **E5** (user feedback): in eraser mode a narrow black dashed circle, the eraser's width
+  across at the current zoom, follows the pointer over the chart (`pointermove` on the viewer
+  element); it goes when the pointer leaves the chart or another mode is picked. Checked in
+  headless Chrome: the circle matches the gap a rub leaves.
