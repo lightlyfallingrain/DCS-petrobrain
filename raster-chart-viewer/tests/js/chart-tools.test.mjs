@@ -75,3 +75,80 @@ test("moveToEnd moves only the first identity match, by reference not value", ()
   ChartTools.moveToEnd(list, first);
   assert.deepEqual(list, [second, "c", first]);
 });
+
+// -- projectPointOnSegment, distanceToEdge, pickNearestEdge -----------------
+// (RC-3 next stage, snap-spec.md: marker-snap-to-ruler-edge. chart-tools.js's own job is
+// aggregating across every tool instance's edge and picking the nearest one -- drawing.js's own
+// ongoing per-stroke state machine duplicates these two geometry primitives, see drawing.test.mjs.)
+
+test("projectPointOnSegment clamps a point beyond the segment's end, flagging it", () => {
+  const seg = { zero: { x: 0, y: 0 }, end: { x: 100, y: 0 } };
+  const result = ChartTools.projectPointOnSegment({ x: 150, y: 10 }, seg.zero, seg.end);
+  assert.deepEqual(result, { x: 100, y: 0, clamped: true });
+});
+
+test("projectPointOnSegment clamps a point before the segment's start, flagging it", () => {
+  const seg = { zero: { x: 0, y: 0 }, end: { x: 100, y: 0 } };
+  const result = ChartTools.projectPointOnSegment({ x: -20, y: 5 }, seg.zero, seg.end);
+  assert.deepEqual(result, { x: 0, y: 0, clamped: true });
+});
+
+test("projectPointOnSegment is not clamped for a point between the ends", () => {
+  const seg = { zero: { x: 0, y: 0 }, end: { x: 100, y: 0 } };
+  const result = ChartTools.projectPointOnSegment({ x: 50, y: 10 }, seg.zero, seg.end);
+  assert.deepEqual(result, { x: 50, y: 0, clamped: false });
+});
+
+test("projectPointOnSegment returns null for non-finite input or a zero-length segment (sane values)", () => {
+  assert.equal(ChartTools.projectPointOnSegment({ x: NaN, y: 0 }, { x: 0, y: 0 }, { x: 100, y: 0 }), null);
+  assert.equal(ChartTools.projectPointOnSegment({ x: 0, y: 0 }, null, { x: 100, y: 0 }), null);
+  assert.equal(ChartTools.projectPointOnSegment({ x: 0, y: 0 }, { x: 5, y: 5 }, { x: 5, y: 5 }), null);
+});
+
+test("distanceToEdge is the perpendicular distance when the point falls between the ends", () => {
+  const edge = { zero: { x: 0, y: 0 }, end: { x: 100, y: 0 } };
+  assert.equal(ChartTools.distanceToEdge({ x: 50, y: 10 }, edge), 10);
+});
+
+test("distanceToEdge is the distance to the nearer end once beyond it", () => {
+  const edge = { zero: { x: 0, y: 0 }, end: { x: 100, y: 0 } };
+  // Beyond the "end" (100, 0): nearest clamped point is (100, 0), so distance is to that point,
+  // not the perpendicular distance to the infinite line.
+  assert.equal(ChartTools.distanceToEdge({ x: 150, y: 0 }, edge), 50);
+});
+
+test("distanceToEdge returns null for a missing edge or non-finite input (sane values)", () => {
+  assert.equal(ChartTools.distanceToEdge({ x: 0, y: 0 }, null), null);
+  assert.equal(ChartTools.distanceToEdge({ x: NaN, y: 0 }, { zero: { x: 0, y: 0 }, end: { x: 100, y: 0 } }), null);
+});
+
+test("pickNearestEdge picks the closer of two qualifying candidates (S2: nearest wins)", () => {
+  const near = { edge: { zero: { x: 0, y: 0 }, end: { x: 100, y: 0 } }, snapDistancePx: 10 };
+  const far = { edge: { zero: { x: 0, y: 20 }, end: { x: 100, y: 20 } }, snapDistancePx: 10 };
+  const result = ChartTools.pickNearestEdge({ x: 50, y: 5 }, [far, near]);
+  assert.equal(result, near);
+});
+
+test("pickNearestEdge excludes a candidate whose projection falls past either end, even if numerically closer", () => {
+  // (150, 1): its clamped projection onto offEnd (ending at x=140) is only ~10.05 px away -- the
+  // numerically nearest candidate -- but that projection clamps past the segment's own end (t >
+  // 1), so it is not "between the ruler's ends" (S2) and must not win, leaving onEnds (whose own
+  // projection, t = 150/200 = 0.75, is in range) as the only qualifying candidate despite being
+  // farther away (29 px, perpendicular).
+  const offEnd = { edge: { zero: { x: 0, y: 0 }, end: { x: 140, y: 0 } }, snapDistancePx: 50 };
+  const onEnds = { edge: { zero: { x: 0, y: 30 }, end: { x: 200, y: 30 } }, snapDistancePx: 50 };
+  const result = ChartTools.pickNearestEdge({ x: 150, y: 1 }, [offEnd, onEnds]);
+  assert.equal(result, onEnds);
+});
+
+test("pickNearestEdge excludes a candidate farther than its own snapDistancePx", () => {
+  const tooFar = { edge: { zero: { x: 0, y: 0 }, end: { x: 100, y: 0 } }, snapDistancePx: 2 };
+  const result = ChartTools.pickNearestEdge({ x: 50, y: 10 }, [tooFar]);
+  assert.equal(result, null);
+});
+
+test("pickNearestEdge returns null for an empty or all-malformed candidate list (sane values)", () => {
+  assert.equal(ChartTools.pickNearestEdge({ x: 0, y: 0 }, []), null);
+  assert.equal(ChartTools.pickNearestEdge({ x: 0, y: 0 }, [null, { edge: null, snapDistancePx: 10 }]), null);
+  assert.equal(ChartTools.pickNearestEdge({ x: 0, y: 0 }, undefined), null);
+});

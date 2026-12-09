@@ -1,8 +1,9 @@
-// RC-3: unit tests for ruler.js's pure core (no DOM) -- the ruler's own fixed tick engraving and
-// its two end handles' hit-testing/rotate-about-the-other-end geometry. The mechanics it shares
-// with every chart tool (point-in-rect, z-order) are tested in chart-tools.test.mjs instead. Video
-// game add-on context -- this tests a browser measuring tool over DCS World's own RasterCharts,
-// nothing here touches real hardware.
+// RC-3: unit tests for ruler.js's pure core (no DOM) -- the ruler's own fixed tick engraving, its
+// two end handles' hit-testing/rotate-about-the-other-end geometry, and (RC-3 next stage,
+// snap-spec.md) its own snap/leave distances. The mechanics it shares with every chart tool
+// (point-in-rect, z-order, and the marker-snap projection/distance/nearest-edge geometry) are
+// tested in chart-tools.test.mjs instead. Video game add-on context -- this tests a browser
+// measuring tool over DCS World's own RasterCharts, nothing here touches real hardware.
 //
 // U20/U21 rewrote this module's own engraving and coordinate frame: the adaptive 1-2-5-ladder/
 // level-of-detail tick system (pickMinorStepKm, the old buildTickList signature) and the
@@ -244,6 +245,22 @@ test("rotateAboutHandle returns null for non-finite input (sane values)", () => 
   assert.equal(Ruler.rotateAboutHandle(1, { x: 100, y: 50 }, 200, 0, { x: NaN, y: 150 }), null);
   assert.equal(Ruler.rotateAboutHandle(1, null, 200, 0, { x: 0, y: 150 }), null);
   assert.equal(Ruler.rotateAboutHandle(1, { x: 100, y: 50 }, 200, Infinity, { x: 0, y: 150 }), null);
+});
+
+// -- snapDistancesForWidth (RC-3 next stage, snap-spec.md S2/S4) ------------
+// (snapEdge() itself -- the per-instance method combining this with engravedEdgeLine -- lives in
+// the DOM-gated factory closure, same as hitTest/handleDrag/draw, and is not separately reachable
+// from Node; see chart-tools.test.mjs for the cross-instance pickNearestEdge logic it feeds.)
+
+test("snapDistancesForWidth: snap at half the width, leave at one full width", () => {
+  assert.deepEqual(Ruler.snapDistancesForWidth(48), { snapDistancePx: 24, leaveDistancePx: 48 });
+});
+
+test("snapDistancesForWidth returns null for non-finite/non-positive input (sane values)", () => {
+  assert.equal(Ruler.snapDistancesForWidth(NaN), null);
+  assert.equal(Ruler.snapDistancesForWidth(0), null);
+  assert.equal(Ruler.snapDistancesForWidth(-5), null);
+  assert.equal(Ruler.snapDistancesForWidth(Infinity), null);
 });
 
 // -- tickLabelKm (numbers at major ticks, user 2026-12-09) -------------------

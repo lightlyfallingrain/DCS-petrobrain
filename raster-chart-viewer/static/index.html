@@ -161,12 +161,14 @@ var viewer = OpenSeadragon({
 
 // RC-2: freehand marker drawing over the 32m tier. drawing.js owns draw mode, the toolbar, the
 // overlay canvas and sessionStorage persistence; this page only tells it what opened.
-var drawingController = PetrobrainDrawing.createController({
-  viewer: viewer,
-  viewerElement: document.getElementById("viewer"),
-  toolbarContainer: document.getElementById("draw-toolbar"),
-  canvas: document.getElementById("draw-overlay")
-});
+//
+// Forward-declared (RC-3 next stage, snap-spec.md) so chartTools's own isMarkerActive closure
+// below can reference it: chartTools and drawingController each need a narrow query onto the
+// other (chartTools needs to know whether a marker is selected; drawingController needs
+// chartTools's own findNearestSnapEdge), and this script runs synchronously to completion before
+// either is actually called from a real pointer event, so the forward reference is always
+// resolved by the time it matters.
+var drawingController;
 
 // RC-3: the shared chart-tool manager (static/chart-tools.js) -- one instance for the whole
 // page, owning the instance registry and gesture arbitration across every tool kind registered
@@ -177,7 +179,22 @@ var drawingController = PetrobrainDrawing.createController({
 var chartTools = PetrobrainChartTools.createManager({
   viewer: viewer,
   chartAreaElement: document.getElementById("chart-area"),
-  canvas: document.getElementById("tools-overlay")
+  canvas: document.getElementById("tools-overlay"),
+  // RC-3 next stage: resolves the one case where a marker press and a ruler-body-move press
+  // compete for the same point (chart-tools.js's own onPointerDownCapture comment).
+  isMarkerActive: function () {
+    return Boolean(drawingController) && drawingController.isMarkerActive();
+  }
+});
+
+drawingController = PetrobrainDrawing.createController({
+  viewer: viewer,
+  viewerElement: document.getElementById("viewer"),
+  toolbarContainer: document.getElementById("draw-toolbar"),
+  canvas: document.getElementById("draw-overlay"),
+  // RC-3 next stage: the narrow interface to the nearest ticked edge (if any), so a marker stroke
+  // can snap to it without drawing.js reaching into ruler.js's own geometry.
+  findNearestSnapEdge: chartTools.findNearestSnapEdge
 });
 
 // RC-3: the measuring ruler. ruler.js owns the ruler's own shape (hit-testing, handle-dragging,

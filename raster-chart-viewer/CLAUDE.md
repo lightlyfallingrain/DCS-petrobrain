@@ -102,14 +102,19 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   (RC-3) are the exception**: their DOM/OpenSeadragon (or, for the chart tools, DOM/pointer; for
   wheel-pan, DOM/wheel-event) wiring is still manual-only, but the pure core underneath each
   (drawing: layer/stroke list, undo/clear, point thinning, screen-width maths, JSON serialize/parse
-  with pre-layers migration, U24; chart-tools: point-in-rect and z-order bookkeeping -- shared by
-  every chart tool; ruler: its tick list, the tools-config.json ruler parse with its fallback
-  (U27), and its two end handles' hit-testing and rotate-about-the-other-end geometry, U19;
-  wheel-pan: the touchpad-vs-mouse-wheel classification heuristic and its gesture latch, 2026-12-09
-  feedback) has no DOM and is unit-tested with Node's built-in `node --test` against
-  `tests/js/drawing.test.mjs`, `tests/js/chart-tools.test.mjs`, `tests/js/ruler.test.mjs` and
-  `tests/js/wheel-pan.test.mjs` -- see Commands above for the exact invocation. No new dependency:
-  Node is already used for `node --check`.
+  with pre-layers migration (U24), and the marker-snap-to-ruler-edge geometry/state machine
+  (snap-spec.md: `projectPointOnSegment`, `distanceBetweenPoints`, `snapStateFromCandidate`,
+  `advanceSnap`, `setSnappedEndpoint`); chart-tools: point-in-rect and z-order bookkeeping shared by
+  every chart tool, plus the same marker-snap geometry's cross-instance aggregation
+  (`projectPointOnSegment`, `distanceToEdge`, `pickNearestEdge` -- duplicated from drawing.js's own,
+  each pure-core module staying self-contained rather than cross-requiring in the browser); ruler:
+  its tick list, the tools-config.json ruler parse with its fallback (U27), its two end handles'
+  hit-testing and rotate-about-the-other-end geometry (U19), and its own snap/leave distances
+  (`snapDistancesForWidth`, snap-spec.md); wheel-pan: the touchpad-vs-mouse-wheel classification
+  heuristic and its gesture latch, 2026-12-09 feedback) has no DOM and is unit-tested with Node's
+  built-in `node --test` against `tests/js/drawing.test.mjs`, `tests/js/chart-tools.test.mjs`,
+  `tests/js/ruler.test.mjs` and `tests/js/wheel-pan.test.mjs` -- see Commands above for the exact
+  invocation. No new dependency: Node is already used for `node --check`.
 
 ## Structure
 
@@ -125,7 +130,8 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   marker drawing over the 32m tier, organised into layers (U24: add/select/hide-show; Undo and
   Clear act on the selected layer only; tools are never on a layer) -- a DOM-free core (now
   including the layer list and its sessionStorage format, with migration from the pre-layers bare
-  stroke array) plus the OpenSeadragon/DOM wiring on top, see its own module docstring),
+  stroke array, and the RC-3 next-stage marker-snap-to-ruler-edge geometry/state machine,
+  snap-spec.md) plus the OpenSeadragon/DOM wiring on top, see its own module docstring),
   `chart-tools.js` (RC-3, renamed from `glass-tools.js` 2026-12-08 once the "glass" (screen-fixed)
   anchoring model was abandoned for chart-anchored tools, U20: the handling shared by every chart
   tool -- the per-kind instance registry (U22: several instances of a kind, added/removed by hand,
@@ -133,17 +139,23 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   coordinates, and the press-priority arbitration across every registered instance, all
   hit-tested in pure script against the chart-space pointer position (never the DOM); every
   instance paints onto one shared `#tools-overlay` canvas via the viewport's own chart->screen
-  projection, the same mechanism `drawing.js` uses for a stroke -- not a per-tool DOM element).
+  projection, the same mechanism `drawing.js` uses for a stroke -- not a per-tool DOM element; RC-3
+  next stage, snap-spec.md: also aggregates every instance's own `snapEdge()` into
+  `findNearestSnapEdge`, drawing.js's narrow interface onto "is there a nearby ticked edge", and
+  resolves the one priority conflict between a marker press and a ruler-body-move press over the
+  same point, see `onPointerDownCapture`'s own comment).
   `ruler.js` (RC-3: the ruler -- a chart tool whose length and major/minor tick intervals come from
   the first ruler in the user-edited `static/tools-config.json` (U27; built-in 10 km / 1 km / 500 m
   fallback, U26; fixed engraving, not adaptive), supplying its own hit-test/handle-drag/draw (now
-  including km numbers at its major ticks, 2026-12-09 feedback) and its two end handles (U19:
-  dragging one rotates the ruler about the other, which stays fixed) on top of `chart-tools.js`'s
-  handling; see both modules' own docstrings), `wheel-pan.js` (RC-3, 2026-12-09 feedback: a Mac
-  touchpad two-finger scroll pans the chart instead of zooming it, via a capture-phase `wheel`
-  listener on `#chart-area`; a touchpad pinch, detected by `ctrlKey`, and an ordinary mouse wheel
-  are left untouched and keep zooming) and `openseadragon/` (vendored release, see Tech stack
-  above).
+  including km numbers at its major ticks, 2026-12-09 feedback), its two end handles (U19:
+  dragging one rotates the ruler about the other, which stays fixed), and (RC-3 next stage,
+  snap-spec.md) its own `snapEdge()` -- the ticked edge (`engravedEdgeLine`) plus snap/leave
+  distances (half the ruler's width to start snapping, one full width to leave,
+  `snapDistancesForWidth`) -- on top of `chart-tools.js`'s handling; see both modules' own
+  docstrings), `wheel-pan.js` (RC-3, 2026-12-09 feedback: a Mac touchpad two-finger scroll pans the
+  chart instead of zooming it, via a capture-phase `wheel` listener on `#chart-area`; a touchpad
+  pinch, detected by `ctrlKey`, and an ordinary mouse wheel are left untouched and keep zooming)
+  and `openseadragon/` (vendored release, see Tech stack above).
 - `tests/` -- one test module per `src/` module, plus `tests/fixtures/` (synthetic DDS + fake
   terrain tree builders, never real DCS data); `tests/js/` -- Node's own test runner against
   `drawing.js`'s, `chart-tools.js`'s, `ruler.js`'s and `wheel-pan.js`'s pure cores (see
