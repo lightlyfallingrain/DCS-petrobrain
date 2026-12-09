@@ -184,7 +184,7 @@
   Performance review's one NOW item (the ruler building its tick list twice per draw) was fixed in
   `fd37c99b` itself, confirmed by reading `ruler.js`'s `draw()`. Security: APPROVED, no findings.
 
-  ## Snap-to-ruler-edge stage — DONE 2026-12-09 (merge pending, DoD at `d98770ce`)
+  ## Snap-to-ruler-edge stage — DONE 2026-12-09, merged to main as `bba6596e`
 
   RC-3 is **still not** fully done — the harppi and compass rose follow. Built
   `plans/rc3-chart-measuring/snap-spec.md` (S1-S5, the user's six answers) exactly: a marker
@@ -272,7 +272,7 @@
   page's inline script, `node --test tests/js/*.test.mjs` (203/203) — all green. No chart image or
   DCS-decoded data committed; tree clean.
 
-  ## Harppi look and click redesign stage — DONE (merge pending)
+  ## Harppi look and click redesign stage — DONE 2026-12-09, merged to main as `b640b2fc`
 
   RC-3 is **still not** fully done — the compass rose and an eraser follow (user's own order,
   below). Built `plans/rc3-chart-measuring/harppi-spec.md` H17-H24 and `plan.md`'s U33 exactly,
