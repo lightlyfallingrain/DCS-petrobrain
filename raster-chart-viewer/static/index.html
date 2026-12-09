@@ -167,9 +167,6 @@
     <button id="add-layer-btn" type="button" class="draw-tool-btn">+ Layer</button>
     <div id="layer-rows" style="display: flex; gap: 4px;"></div>
   </div>
-  <div id="ruler-toolbar" class="draw-toolbar"></div>
-  <div id="harppi-toolbar" class="draw-toolbar"></div>
-  <div id="rose-toolbar" class="draw-toolbar"></div>
   <button id="clear-tools-btn" type="button" class="draw-tool-btn" title="Remove every tool instance">Clear tools</button>
   <canvas id="ruler-preview" class="tool-preview"></canvas>
   <canvas id="harppi-preview" class="tool-preview"></canvas>
@@ -283,7 +280,7 @@ drawingController = PetrobrainDrawing.createController({
 var rulerController = PetrobrainRuler.createController({
   viewer: viewer,
   manager: chartTools,
-  toolbarContainer: document.getElementById("ruler-toolbar")
+  toolbarContainer: null // T12: taken out by its toolbox picture, no button
 });
 
 // RC-3: the harppi drawing compass. harppi.js owns its own shape (hit-testing, handle-dragging,
@@ -294,7 +291,7 @@ var rulerController = PetrobrainRuler.createController({
 var harppiController = PetrobrainHarppi.createController({
   viewer: viewer,
   manager: chartTools,
-  toolbarContainer: document.getElementById("harppi-toolbar"),
+  toolbarContainer: null, // T12: taken out by its toolbox picture, no button
   isMarkerActive: function () {
     return drawingController.isMarkerActive();
   },
@@ -317,7 +314,7 @@ var harppiController = PetrobrainHarppi.createController({
 var roseController = PetrobrainRose.createController({
   viewer: viewer,
   manager: chartTools,
-  toolbarContainer: document.getElementById("rose-toolbar")
+  toolbarContainer: null // T12: taken out by its toolbox picture, no button
 });
 
 // RC-3: the toolbox (toolbox-spec.md T1-T3) -- the box only so far, floating over the chart.

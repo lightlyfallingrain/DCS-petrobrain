@@ -1196,3 +1196,6 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
 - **U36**: `ruler.js` draws no end circles; the instance hit-tests with handle radius 0, which
   `hitTestRuler` now accepts as "no handles" (test added). The toolbox picture pads for the 0 and
   end numbers instead of the circles.
+- **T12**: the page passes `toolbarContainer: null` to the ruler/harppi/rose controllers, which
+  now append their button only when given a container; the three toolbar divs are gone. The
+  button element still exists (detached) as the kind's U22 drop target, harmlessly empty.

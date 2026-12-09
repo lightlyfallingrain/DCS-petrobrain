@@ -633,7 +633,12 @@
           manager.addInstance("ruler");
         }
       });
-      toolbarContainer.appendChild(rulerButton);
+      // T12 (user, 2026-12-09: "remove button for: ruler, harppi, rose. Keep images and their
+      // functionality"): the button is only shown when the page gives a toolbar for it; the
+      // toolbox picture (drawPreview + chart-tools addSpawnSource) takes tools out instead.
+      if (toolbarContainer) {
+        toolbarContainer.appendChild(rulerButton);
+      }
 
       manager.registerKind("ruler", factory, rulerButton);
 

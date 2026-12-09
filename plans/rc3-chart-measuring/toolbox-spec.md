@@ -100,3 +100,10 @@ built yet; this stage is the box.
 
 - **T11 — A picture of the ruler, lying flat, above the harppi's**, the buttons' width, drawn by
   the ruler's own code; pressing it takes a ruler out (T10).
+
+## Pictures replace the buttons — user, 2026-12-09
+
+> *"remove button for: ruler, harppi, rose. Keep images and their functionality"*
+
+- **T12 — No Ruler, Harppi or Rose buttons.** A tool is taken out by pressing its picture
+  (T10/T11) and put away by releasing it in the box (T5). Supersedes T7's button press.
