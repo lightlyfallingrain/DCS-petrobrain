@@ -313,7 +313,10 @@ test("tickLabelKm returns \"\" for non-finite input (sane values)", () => {
 
 test("harppiSpecFromConfig reads the first harppi when valid", () => {
   const result = Harppi.harppiSpecFromConfig({ harppis: [{ max_spread_km: 20, spread_step_km: 1 }] });
-  assert.deepEqual(result, { spec: { maxSpreadKm: 20, spreadStepKm: 1, labelSizeKm: 0.9 }, error: null });
+  assert.deepEqual(result, {
+    spec: { maxSpreadKm: 20, spreadStepKm: 1, labelSizeKm: 0.9, armLengthKm: 12.5, bowRadiusKm: 4.375 },
+    error: null
+  });
 });
 
 test("harppiSpecFromConfig reads an optional label_size_km, and rejects a bad one", () => {
@@ -367,5 +370,34 @@ test("harppiSpecFromConfig falls back once the tick count would exceed HARPPI_MA
 });
 
 test("DEFAULT_HARPPI_SPEC is the first cut: 40 km max, 0.5 km step, 0.9 km numbers", () => {
-  assert.deepEqual(Harppi.DEFAULT_HARPPI_SPEC, { maxSpreadKm: 40, spreadStepKm: 0.5, labelSizeKm: 0.9 });
+  assert.deepEqual(Harppi.DEFAULT_HARPPI_SPEC, {
+    maxSpreadKm: 40,
+    spreadStepKm: 0.5,
+    labelSizeKm: 0.9,
+    armLengthKm: 25,
+    bowRadiusKm: 8.75
+  });
+});
+
+test("harppiSpecFromConfig reads optional arm_length_km and bow_radius_km, and rejects bad ones", () => {
+  const base = { max_spread_km: 20, spread_step_km: 1 };
+  const ok = Harppi.harppiSpecFromConfig({ harppis: [{ ...base, arm_length_km: 30, bow_radius_km: 6 }] });
+  assert.equal(ok.error, null);
+  assert.equal(ok.spec.armLengthKm, 30);
+  assert.equal(ok.spec.bowRadiusKm, 6);
+  // Left out, the bow follows a configured arm (0.35 of it).
+  const armOnly = Harppi.harppiSpecFromConfig({ harppis: [{ ...base, arm_length_km: 20 }] });
+  assert.ok(Math.abs(armOnly.spec.bowRadiusKm - 7) < 1e-9);
+  const bad = [
+    { arm_length_km: 10 }, // a 10 km arm cannot comfortably open to 20 km
+    { arm_length_km: 0 },
+    { arm_length_km: "20" },
+    { bow_radius_km: 0 },
+    { arm_length_km: 20, bow_radius_km: 25 } // bow larger than the arm
+  ];
+  for (const extra of bad) {
+    const r = Harppi.harppiSpecFromConfig({ harppis: [{ ...base, ...extra }] });
+    assert.equal(typeof r.error, "string", JSON.stringify(extra));
+    assert.deepEqual(r.spec, Harppi.DEFAULT_HARPPI_SPEC);
+  }
 });

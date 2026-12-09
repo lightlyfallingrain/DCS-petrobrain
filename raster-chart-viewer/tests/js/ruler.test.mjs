@@ -45,7 +45,7 @@ test("normalizeAngleDeg rejects a non-finite angle to 0 (sane values)", () => {
 test("the built-in ruler is 10 km, minor tick every 500 m, major every 1 km (U26)", () => {
   // 32 m/px: 10 km = 312.5 chart px, 500 m = 15.625 chart px, 1 km = 31.25 chart px.
   const s = Ruler.DEFAULT_RULER_SPEC;
-  assert.deepEqual(s, { lengthKm: 10, majorTickKm: 1, minorTickKm: 0.5 });
+  assert.deepEqual(s, { lengthKm: 10, majorTickKm: 1, minorTickKm: 0.5, widthKm: 1.5, labelSizeKm: 0.45 });
   const k = Ruler.CHART_PX_PER_KM;
   const ticks = Ruler.buildTickList(s.lengthKm * k, s.minorTickKm * k, s.majorTickKm * k);
   assert.equal(ticks.length, 21);
@@ -76,7 +76,41 @@ test("rulerSpecFromConfig takes the first configured ruler", () => {
     ]
   });
   assert.equal(r.error, null);
-  assert.deepEqual(r.spec, { lengthKm: 20, majorTickKm: 5, minorTickKm: 1 });
+  assert.deepEqual(r.spec, { lengthKm: 20, majorTickKm: 5, minorTickKm: 1, widthKm: 1.5, labelSizeKm: 0.45 });
+});
+
+test("rulerSpecFromConfig reads optional width_km and label_size_km, and rejects bad ones", () => {
+  const base = { length_km: 20, major_tick_km: 5, minor_tick_km: 1 };
+  const ok = Ruler.rulerSpecFromConfig({ rulers: [{ ...base, width_km: 3, label_size_km: 1 }] });
+  assert.equal(ok.error, null);
+  assert.equal(ok.spec.widthKm, 3);
+  assert.equal(ok.spec.labelSizeKm, 1);
+  const bad = [
+    { width_km: 0 },
+    { width_km: 25 }, // wider than the ruler is long
+    { width_km: "3" },
+    { label_size_km: 0 },
+    { label_size_km: 100 },
+    { label_size_km: NaN }
+  ];
+  for (const extra of bad) {
+    const r = Ruler.rulerSpecFromConfig({ rulers: [{ ...base, ...extra }] });
+    assert.equal(typeof r.error, "string", JSON.stringify(extra));
+    assert.deepEqual(r.spec, Ruler.DEFAULT_RULER_SPEC);
+  }
+});
+
+test("rulerDimensionsPx derives ticks and end circles from the width, numbers from label_size_km", () => {
+  // 32 m/px: 1.6 km = 50 chart px, 0.32 km = 10 chart px.
+  const d = Ruler.rulerDimensionsPx({ widthKm: 1.6, labelSizeKm: 0.32 });
+  assert.deepEqual(d, {
+    widthPx: 50,
+    tickHeightPx: 10,
+    majorTickHeightPx: 20,
+    labelHeightPx: 10,
+    handleHitRadiusPx: 12.5,
+    handleDrawRadiusPx: 50 / 6
+  });
 });
 
 test("rulerSpecFromConfig falls back to the built-in ruler, with a reason, on bad input", () => {

@@ -4,7 +4,9 @@
       "name": "10 km",
       "length_km": 10,
       "major_tick_km": 1,
-      "minor_tick_km": 0.5
+      "minor_tick_km": 0.5,
+      "width_km": 1.5,
+      "label_size_km": 0.45
     }
   ],
   "harppis": [
@@ -12,7 +14,9 @@
       "name": "40 km",
       "max_spread_km": 40,
       "spread_step_km": 0.5,
-      "label_size_km": 0.9
+      "label_size_km": 0.9,
+      "arm_length_km": 25,
+      "bow_radius_km": 8.75
     }
   ]
 }

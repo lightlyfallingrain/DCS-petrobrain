@@ -84,7 +84,14 @@
   // The built-in harppi (task brief first cuts: "max 40 km, step 0.5 km"). The harppi actually
   // used comes from the first entry of static/tools-config.json's new "harppis" list (H8); this
   // is the fallback when that file is missing or its first harppi is invalid.
-  var DEFAULT_HARPPI_SPEC = { maxSpreadKm: 40, spreadStepKm: 0.5, labelSizeKm: 0.9 };
+  // armLengthKm and bowRadiusKm (user, 2026-12-09: "make the tool size (=dimensions)
+  // configurable") are optional in the config. Left out, the arm is maxSpreadKm /
+  // ARM_LENGTH_SPREAD_MARGIN and the bow radius BOW_RADIUS_ARM_FRACTION of the arm -- 25 km and
+  // 8.75 km for the default 40 km harppi.
+  var DEFAULT_HARPPI_SPEC = { maxSpreadKm: 40, spreadStepKm: 0.5, labelSizeKm: 0.9, armLengthKm: 25, bowRadiusKm: 8.75 };
+  // A fixed-arm compass opens at most to 2 x arm; the arm must leave some margin above half the
+  // maximum spread, or the hinge flattens onto the needle-marker line at full spread.
+  var HARPPI_MIN_ARM_SPREAD_RATIO = 0.55;
 
   // Bow number height on the map, in km (user, 2026-12-09: "make the text (number) size
   // configurable"): tools-config.json's optional `label_size_km`. The text scales with the map
@@ -474,7 +481,31 @@
         "label_size_km must be a number from " + HARPPI_LABEL_SIZE_MIN_KM + " to " + HARPPI_LABEL_SIZE_MAX_KM
       );
     }
-    return { spec: { maxSpreadKm: maxSpreadKm, spreadStepKm: spreadStepKm, labelSizeKm: labelSizeKm }, error: null };
+    var armLengthKm = h.arm_length_km === undefined ? maxSpreadKm / ARM_LENGTH_SPREAD_MARGIN : h.arm_length_km;
+    if (
+      !isFiniteNumber(armLengthKm) ||
+      armLengthKm < maxSpreadKm * HARPPI_MIN_ARM_SPREAD_RATIO ||
+      armLengthKm > HARPPI_MAX_SPREAD_KM_CAP
+    ) {
+      return fallback(
+        "arm_length_km must be a number from " + HARPPI_MIN_ARM_SPREAD_RATIO + " x max_spread_km to " +
+          HARPPI_MAX_SPREAD_KM_CAP
+      );
+    }
+    var bowRadiusKm = h.bow_radius_km === undefined ? armLengthKm * BOW_RADIUS_ARM_FRACTION : h.bow_radius_km;
+    if (!isFiniteNumber(bowRadiusKm) || bowRadiusKm <= 0 || bowRadiusKm > armLengthKm) {
+      return fallback("bow_radius_km must be a positive number no larger than the arm length");
+    }
+    return {
+      spec: {
+        maxSpreadKm: maxSpreadKm,
+        spreadStepKm: spreadStepKm,
+        labelSizeKm: labelSizeKm,
+        armLengthKm: armLengthKm,
+        bowRadiusKm: bowRadiusKm
+      },
+      error: null
+    };
   }
 
   var core = {
@@ -548,7 +579,7 @@
       // instance at construction (module comment above: "existing harppis keep their own spread
       // and take the new arm length" -- the same posture ruler.js's own ticks already have).
       function currentArmLengthPx() {
-        var armKm = core.armLengthKmFromMaxSpread(spec.maxSpreadKm);
+        var armKm = spec.armLengthKm;
         return isFiniteNumber(armKm) ? armKm * CHART_PX_PER_KM : DEFAULT_ARM_LENGTH_PX_FALLBACK;
       }
 
@@ -688,7 +719,7 @@
             // *current* angle shows the reading against it, the bow itself never resizes).
             var apexHalfMaxRad = core.apexHalfAngleRad(spec.maxSpreadKm * CHART_PX_PER_KM, armPx);
             if (apexHalfMaxRad !== null) {
-              var bowRadiusPx = armPx * BOW_RADIUS_ARM_FRACTION * scale;
+              var bowRadiusPx = spec.bowRadiusKm * CHART_PX_PER_KM * scale;
               ctx.lineWidth = 1;
               ctx.beginPath();
               ctx.arc(hingeS.x, hingeS.y, bowRadiusPx, bisectorRad - apexHalfMaxRad, bisectorRad + apexHalfMaxRad);

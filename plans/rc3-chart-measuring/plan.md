@@ -69,6 +69,13 @@ clamping, persistence, the "one of each" rule — is re-derived below.
   ruler with a console warning. Bounds: minor >= 50 m, minor <= major <= length <= 2,000 km,
   at most 4,000 minor ticks. A new ruler takes the configured length; rulers already on the chart
   keep theirs and take the configured ticks. Editing the file needs only a page reload.
+- **U28 — Text and tool sizes are configurable** (user, 2026-12-09: *"make the text (number)
+  size configurable"*, then *"have it for rulers too. while doing that, also make the tool size
+  (=dimensions) configurable."*). Optional fields in `tools-config.json`, all in km on the map:
+  rulers `width_km` (default 1.5) and `label_size_km` (0.45); harppis `label_size_km` (0.9),
+  `arm_length_km` (default max_spread_km / 1.6) and `bow_radius_km` (default 0.35 x arm). Tick
+  heights and the yellow circles follow the width (ruler) or arm (harppi). A bad value falls back
+  to the built-in tool with a console warning.
 - **U22 — Multiple instances, added and removed by hand.** Each press of the "Ruler" toolbar
   button adds a *new* instance, horizontal, centred on the current view — it is no longer a
   single out/away toggle. Dragging an instance onto its toolbar button removes that instance. A
