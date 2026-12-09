@@ -85,3 +85,12 @@ Lightweight map-tool workflow (user, 2026-12-09). DCS World video game add-on.
 - **L10 — Every layer that is on lays a faint pale-blue film tint over the whole map, under its
   lines**; while rolling, only the rolled-out part. Tints add up, so more layers on gives a
   slightly paler map. `layers.film_opacity` (default 0.06, 0-0.5, 0 = none).
+
+## Rename — user, 2026-12-10
+
+> *"double clip on layer name -> rename"*
+
+- **L11 — Double-clicking a tab opens a text box beside it with the layer's name**; Enter or
+  clicking away keeps the new name, Escape cancels. Names are trimmed, at most 40 characters; an
+  empty name keeps the old one. A single click now waits 0.25 s before switching the layer on/off,
+  so a double-click does not also switch it off and on.

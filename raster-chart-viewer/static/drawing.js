@@ -228,6 +228,28 @@
     return true;
   }
 
+  // L11 (user, 2026-12-10: "double clip on layer name -> rename"): sets a layer's name, trimmed
+  // and cut to LAYER_NAME_MAX characters. An empty name is refused (the layer keeps its own).
+  // Returns whether the name changed.
+  var LAYER_NAME_MAX = 40;
+  function renameLayer(store, layerId, name) {
+    if (typeof name !== "string") {
+      return false;
+    }
+    var clean = name.replace(/\s+/g, " ").trim().slice(0, LAYER_NAME_MAX);
+    if (!clean) {
+      return false;
+    }
+    for (var i = 0; i < store.layers.length; i++) {
+      if (store.layers[i].id === layerId) {
+        var changed = store.layers[i].name !== clean;
+        store.layers[i].name = clean;
+        return changed;
+      }
+    }
+    return false;
+  }
+
   // L6 (user, 2026-12-09: "layers can be reordered by dragging on the tab. layer order defines
   // drawing order, bottom layer first, then in order upwards"): moves `layerId` to array index
   // `toIndex` (counted after taking it out, clamped). Array order is paint order, first = bottom.
@@ -633,6 +655,8 @@
     deleteLayer: deleteLayer,
     activateTopVisible: activateTopVisible,
     moveLayer: moveLayer,
+    renameLayer: renameLayer,
+    LAYER_NAME_MAX: LAYER_NAME_MAX,
     selectLayer: selectLayer,
     setLayerVisible: setLayerVisible,
     listLayers: listLayers,
@@ -1749,6 +1773,17 @@
             return false;
           }
           var changed = selectLayer(state.store, layerId);
+          if (changed) {
+            saveStrokes();
+          }
+          return changed;
+        },
+        // L11: rename a layer.
+        renameLayer: function (layerId, name) {
+          if (!state.enabled) {
+            return false;
+          }
+          var changed = renameLayer(state.store, layerId, name);
           if (changed) {
             saveStrokes();
           }

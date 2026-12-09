@@ -619,3 +619,16 @@ test("filmOpacityFromConfig: default 0.06, 0 allowed, bad values fall back (L10)
     assert.ok(r.error);
   }
 });
+
+test("renameLayer trims, caps the length, refuses empty names and unknown ids (L11)", () => {
+  const store = Drawing.createStore();
+  assert.equal(Drawing.renameLayer(store, "L1", "  Threat   rings "), true);
+  assert.equal(store.layers[0].name, "Threat rings");
+  assert.equal(Drawing.renameLayer(store, "L1", "Threat rings"), false);
+  assert.equal(Drawing.renameLayer(store, "L1", "   "), false);
+  assert.equal(store.layers[0].name, "Threat rings");
+  assert.equal(Drawing.renameLayer(store, "L1", "x".repeat(99)), true);
+  assert.equal(store.layers[0].name.length, Drawing.LAYER_NAME_MAX);
+  assert.equal(Drawing.renameLayer(store, "nope", "A"), false);
+  assert.equal(Drawing.renameLayer(store, "L1", null), false);
+});

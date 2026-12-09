@@ -193,6 +193,18 @@
   .layer-row.drop-after { box-shadow: 0 4px 0 -1px #8fb3e8; }
   .layer-row.off { background: #2c2c2c; color: #6a6a6a; border-color: #333; }
   .layer-row .layer-name { writing-mode: vertical-rl; white-space: nowrap; }
+  /* L11: the rename box beside a tab. */
+  #layer-rename {
+    position: fixed;
+    z-index: 20;
+    width: 180px;
+    font-size: 14px;
+    padding: 4px 6px;
+    background: #1b1b1b;
+    color: #e8e8e8;
+    border: 1px solid #6fa0e8;
+    border-radius: 4px;
+  }
   .layer-delete {
     display: flex;
     padding: 2px;
@@ -477,6 +489,7 @@ function renderLayers() {
     label.className = "layer-name";
     label.textContent = layer.name;
     row.title = layer.name + (layer.visible ? " -- on; click to switch off" : " -- off; click to switch on") +
+      "; double-click to rename; drag to reorder" +
       (layer.active ? " (lines go on this one: the top-most layer that is on)" : "");
     // L3: a small bin at the bottom of the tab deletes the layer.
     var bin = document.createElement("button");
@@ -496,12 +509,24 @@ function renderLayers() {
     row.appendChild(label);
     row.appendChild(bin);
     row.dataset.layerId = layer.id;
+    // L11: a single click waits LAYER_DBLCLICK_MS to see whether it is half of a double-click
+    // (rename), so a rename does not also switch the layer off and on again.
     row.addEventListener("click", function () {
       if (layerDragJustEnded) {
         return; // L6: the release that ended a reorder drag is not a click
       }
-      drawingController.setLayerVisible(layer.id, !layer.visible);
-      renderLayers();
+      clearTimeout(layerClickTimer);
+      layerClickTimer = setTimeout(function () {
+        drawingController.setLayerVisible(layer.id, !layer.visible);
+        renderLayers();
+      }, LAYER_DBLCLICK_MS);
+    });
+    row.addEventListener("dblclick", function (e) {
+      clearTimeout(layerClickTimer);
+      if (!enabled || e.target.closest(".layer-delete")) {
+        return;
+      }
+      startLayerRename(row, layer);
     });
     row.addEventListener("pointerdown", function (e) {
       if (e.button !== 0 || !enabled || e.target.closest(".layer-delete")) {
@@ -513,6 +538,51 @@ function renderLayers() {
   });
   document.getElementById("add-layer-btn").disabled = !enabled;
   document.getElementById("layers-toolbar").classList.toggle("disabled", !enabled);
+}
+
+// L11 (user, 2026-12-10: "double clip on layer name -> rename"): a text box pops out to the
+// right of the tab, holding the name. Enter or clicking away keeps the new name; Escape cancels.
+var LAYER_DBLCLICK_MS = 250;
+var layerClickTimer = null;
+function startLayerRename(row, layer) {
+  var old = document.getElementById("layer-rename");
+  if (old) {
+    old.remove();
+  }
+  var b = row.getBoundingClientRect();
+  var input = document.createElement("input");
+  input.id = "layer-rename";
+  input.type = "text";
+  input.value = layer.name;
+  input.maxLength = PetrobrainDrawing.LAYER_NAME_MAX;
+  input.style.left = b.right + 4 + "px";
+  input.style.top = b.top + "px";
+  var done = false;
+  function finish(keep) {
+    if (done) {
+      return;
+    }
+    done = true;
+    if (keep) {
+      drawingController.renameLayer(layer.id, input.value);
+    }
+    input.remove();
+    renderLayers();
+  }
+  input.addEventListener("keydown", function (e) {
+    e.stopPropagation(); // not a pen/eraser key while typing
+    if (e.key === "Enter") {
+      finish(true);
+    } else if (e.key === "Escape") {
+      finish(false);
+    }
+  });
+  input.addEventListener("blur", function () {
+    finish(true);
+  });
+  document.body.appendChild(input);
+  input.focus();
+  input.select();
 }
 
 // L6 (user, 2026-12-09: "layers can be reordered by dragging on the tab. layer order defines
