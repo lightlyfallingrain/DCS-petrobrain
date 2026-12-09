@@ -75,7 +75,10 @@ clamping, persistence, the "one of each" rule — is re-derived below.
   rulers `width_km` (default 1.5) and `label_size_km` (0.45); harppis `label_size_km` (0.9),
   `arm_length_km` (default max_spread_km / 1.6) and `bow_radius_km` (default 0.35 x arm). Tick
   heights and the yellow circles follow the width (ruler) or arm (harppi). A bad value falls back
-  to the built-in tool with a console warning.
+  to the built-in tool with a console warning. **The configured label size wins** (user,
+  2026-12-09: *"I don't see the label size setting having any effect"*): the harppi's earlier cap
+  at half the tightest major-tick gap (~0.44 km) undercut every configured size, so it was removed;
+  overlap at a large size is the config's choice.
 - **U22 — Multiple instances, added and removed by hand.** Each press of the "Ruler" toolbar
   button adds a *new* instance, horizontal, centred on the current view — it is no longer a
   single out/away toggle. Dragging an instance onto its toolbar button removes that instance. A

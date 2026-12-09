@@ -140,7 +140,7 @@
   var TICK_LEN_BOW_FRACTION = 1 / 6;
   var MAJOR_TICK_LEN_BOW_FRACTION = 1 / 3;
   // Bow numbers (H10, user 2026-12-09: "the numbers are way too large"): their height is the
-  // configured label_size_km, drawn outside the bow, shrunk to fit between neighbouring majors and
+  // configured label_size_km, drawn outside the bow, not capped by the tick spacing, and
   // hidden below LABEL_MIN_SCREEN_PX. Minor ticks closer than MIN_TICK_SPACING_SCREEN_PX are not
   // drawn.
   var MIN_TICK_SPACING_SCREEN_PX = 3;
@@ -728,28 +728,19 @@
               var tickLenPx = Math.max(bowRadiusPx * TICK_LEN_BOW_FRACTION, 2);
               var majorTickLenPx = Math.max(bowRadiusPx * MAJOR_TICK_LEN_BOW_FRACTION, 4);
               var ticks = core.quadrantTickList(armPx, spec.maxSpreadKm * CHART_PX_PER_KM, spec.spreadStepKm * CHART_PX_PER_KM);
-              var labelHeightPx = spec.labelSizeKm * CHART_PX_PER_KM * scale; // configured; capped below
-              // Screen spacing along the bow between neighbouring minor ticks, and between
-              // neighbouring major ticks, at their tightest (the scale is non-linear in angle).
+              // The configured label_size_km wins (user, 2026-12-09: "I don't see the label size
+              // setting having any effect"): an earlier cap at half the tightest major gap
+              // (~0.44 km for the default harppi) always undercut the configured size, so the
+              // setting did nothing. Overlap at a large size is the config's call now; below
+              // LABEL_MIN_SCREEN_PX the numbers are unreadable and are not drawn.
+              var labelHeightPx = spec.labelSizeKm * CHART_PX_PER_KM * scale;
+              // Screen spacing along the bow between neighbouring minor ticks at their tightest
+              // (the scale is non-linear in angle).
               var minorGapPx = Infinity;
-              var majorGapPx = Infinity;
-              var lastMajorAngle = null;
               for (var t = 1; t < ticks.length; t++) {
                 minorGapPx = Math.min(minorGapPx, (ticks[t].angleRad - ticks[t - 1].angleRad) * bowRadiusPx);
               }
-              ticks.forEach(function (tick) {
-                if (tick.major) {
-                  if (lastMajorAngle !== null) {
-                    majorGapPx = Math.min(majorGapPx, (tick.angleRad - lastMajorAngle) * bowRadiusPx);
-                  }
-                  lastMajorAngle = tick.angleRad;
-                }
-              });
               var drawMinor = minorGapPx >= MIN_TICK_SPACING_SCREEN_PX;
-              // The label size is capped by the room between neighbouring majors (about two
-              // digits' width), so the numbers shrink to fit instead of disappearing; below
-              // LABEL_MIN_SCREEN_PX they are unreadable and are not drawn.
-              labelHeightPx = Math.min(labelHeightPx, majorGapPx / 2);
               var drawLabels = labelHeightPx >= LABEL_MIN_SCREEN_PX;
               if (drawLabels) {
                 ctx.font = labelHeightPx.toFixed(1) + "px sans-serif";
