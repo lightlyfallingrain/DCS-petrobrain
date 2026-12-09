@@ -161,7 +161,23 @@ var viewer = OpenSeadragon({
   // Load only the zoom level being looked at, not every coarser level
   // below it as a blurry placeholder: the coarsest levels are the ones
   // that cover the whole chart and are the slowest to compose.
-  immediateRender: true
+  immediateRender: true,
+  // User, 2026-12-09: "disable zoom on click". Off for every pointer type, in hand mode too
+  // (drawing.js already turned it off while a pen is selected); wheel, pinch and the buttons
+  // still zoom.
+  gestureSettingsMouse: { clickToZoom: false },
+  gestureSettingsTouch: { clickToZoom: false },
+  gestureSettingsPen: { clickToZoom: false }
+});
+
+// User, 2026-12-09: "key '0' zoom map out to fit to window - inhibit". OpenSeadragon's own
+// keyboard handling sends 0 to the home (fit) view; 0 selects the eraser here (E3), so that
+// default is cancelled. Its other keys are left alone.
+viewer.addHandler("canvas-key", function (e) {
+  var key = e.originalEvent && e.originalEvent.key;
+  if (key === "0") {
+    e.preventDefaultAction = true;
+  }
 });
 
 // RC-2: freehand marker drawing over the 32m tier. drawing.js owns draw mode, the toolbar, the
