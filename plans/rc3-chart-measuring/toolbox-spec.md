@@ -146,3 +146,9 @@ built yet; this stage is the box.
 - **T18 — Clear tools is a picture of a bin with a ruler, the rose's rim and a harppi leg
   sticking out, at the very bottom of the box.** Clicking it removes every tool from the map, as
   the button did.
+
+## Narrower box — user, 2026-12-09
+
+> *"toolbox width *= .7"*
+
+- **T19 — The box is 0.7 x its earlier width: height x 0.7 / 3.** Supersedes T2's width.

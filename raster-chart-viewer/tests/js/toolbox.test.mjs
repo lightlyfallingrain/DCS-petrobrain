@@ -7,15 +7,19 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import Toolbox from "../../static/toolbox.js";
 
-test("toolboxSize: 60% of the area's height, width a third of that", () => {
-  assert.deepEqual(Toolbox.toolboxSize(1000), { width: 200, height: 600 });
+test("toolboxSize: 60% of the area's height, width 0.7 x a third of that (T2, T19)", () => {
+  const s = Toolbox.toolboxSize(1000);
+  assert.equal(s.height, 600);
+  assert.ok(Math.abs(s.width - 140) < 1e-9, String(s.width));
   assert.equal(Toolbox.toolboxSize(0), null);
   assert.equal(Toolbox.toolboxSize(NaN), null);
 });
 
 test("initialToolboxPosition: at the right edge, vertically centred", () => {
   const size = Toolbox.toolboxSize(1000);
-  assert.deepEqual(Toolbox.initialToolboxPosition(size, 1600, 1000), { left: 1600 - 200 - Toolbox.EDGE_MARGIN_PX, top: 200 });
+  const pos = Toolbox.initialToolboxPosition(size, 1600, 1000);
+  assert.ok(Math.abs(pos.left - (1600 - 140 - Toolbox.EDGE_MARGIN_PX)) < 1e-9);
+  assert.equal(pos.top, 200);
 });
 
 test("clampToolboxPosition: wholly inside vertically, at least 30% of the width visible horizontally", () => {

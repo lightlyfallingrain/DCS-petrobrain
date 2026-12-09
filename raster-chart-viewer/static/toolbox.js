@@ -19,7 +19,7 @@
   "use strict";
 
   var HEIGHT_FRACTION = 0.6; // T2: 60% of the chart area's height
-  var WIDTH_PER_HEIGHT = 1 / 3; // T2: width = height / 3
+  var WIDTH_PER_HEIGHT = 0.7 / 3; // T2: width = height / 3; T19 (user, 2026-12-09: "toolbox width *= .7")
   var EDGE_MARGIN_PX = 8; // T3: "initially at right edge", a small gap from it
   // T9 (user, 2026-12-09: "tool box can be pushed out of screen area in horizontal direction.
   // 30% (configurable) of it's width must always remain visible."): tools-config.json
