@@ -478,9 +478,9 @@
   merged on the user's word (*"merge"*). Checks: `node --test` 219/219 on the merged tree, `node
   --check` on every touched module and the page script; no Python touched.
 
-  **Live:** built request by request against the user's own reloads, but most steps were checked
-  only headlessly — real-browser drags (toolbox frame, picture spawn, drop-to-remove with pointer
-  capture) are `#needs-flight` on `main` with the three items above.
+  **Live:** built request by request against the user's own reloads. **Live-accepted 2026-12-10**
+  in a real browser — user: *"all of this has been tried on real browser and accepted"* (toolbox
+  frame drag, picture spawn, drop-to-remove included).
 
   **Second-order effect on what follows:** the toolbox is now the home for any further tool: a new
   kind needs a picture (`drawPreview`) and `chartTools.addSpawnSource`, not a button. The UI
@@ -510,9 +510,9 @@
   merged on the user's word (*"merge"*). Checks: `node --test` 228/228 on the merged tree, `node
   --check` on the touched modules and the page script; no Python touched.
 
-  **Live:** checked headlessly (state after synthetic clicks/drags, screenshots, a frozen-clock
-  mid-roll frame); real-browser use of the tabs, the roll's feel and the film tint over the real
-  chart are `#needs-flight` on `main`.
+  **Live:** checked headlessly per step, then **live-accepted 2026-12-10** in a real browser —
+  user: *"all of this has been tried on real browser and accepted"* (tabs, roll, film tint over
+  the real chart).
 
   **Second-order effect on what follows:** the drawing layer is no longer chosen, it is derived
   (top-most on), so any future per-layer feature (colour, lock, opacity) has to fit that rule; and
