@@ -219,3 +219,15 @@ slide-in/out is planned.
 - **T27** (user, 2026-12-10: *"eraser too"*): the same for the toolbox eraser -- pressing it selects it, so it can be dragged out onto the map.
 
 - **T28** (user, 2026-12-10: *"tool box default initial location bottom right corner, fully visible"*): the box starts in the bottom-right corner of the map, 8 px from both edges, wholly on screen. Supersedes T3's vertical centring.
+
+## Main use range — user, 2026-12-10 (deferred)
+
+> *"helicopter flight (the main use case) is usually in 100-300 km range -> that is about the map
+> area on screen I look at"*
+
+Measured against that (1600 px wide map): ruler numbers (0.45 km) drop below the 6 px draw floor
+past a ~120 km view, rose numbers (0.6 km) past ~160 km, harppi bow numbers (0.9 km) past
+~240 km; the 10 km rose is 50-160 px across. Options put to the user: resize the defaults for the
+range (ruler 100 km x 6 km, numbers every 5 km at 1.5 km; rose 40 km radius, numbers 2 km; harppi
+100 km, numbers 2 km), a readable-size floor for numbers, or both. **User: "later".** Open; the
+film scratches (L16) already target this range.
