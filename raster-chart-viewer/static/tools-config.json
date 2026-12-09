@@ -29,6 +29,8 @@
     Rule: no two colours on the same key. Any bad entry -> the defaults are used.
     Keys do nothing while Cmd/Ctrl/Alt is held, while typing in a text field, or while a
     stroke is being drawn.
+    Browser keyboard extensions (e.g. Vimium) can take these keys before the page sees them:
+    add the viewer's address to the extension's exclusions.
 
   ---------------------------------------------------------------------------------------------
   RULERS
