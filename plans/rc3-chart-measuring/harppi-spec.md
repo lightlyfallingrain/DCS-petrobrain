@@ -92,3 +92,19 @@ should it be in `tools-config.json`. The user:
 - **H8 — `tools-config.json` gets a `harppis` list; the first entry is used** (as U27 for rulers).
   Fields to be fixed by the plan (e.g. maximum spread, the km step the spread snaps to).
 - Multiple instances, add/remove and persistence as for the ruler (U22, U23).
+
+## Live test of the first build — user, 2026-12-09
+
+> *"Harppi:*
+> *\* I like it*
+> *\* swap how x and y axis drag work on the yellow circle*
+> *\* the numbers are way too large , see image"*
+
+The screenshot showed the bow's km numbers drawn huge and piled on top of each other near the
+marker side, and the minor ticks so dense they merge into a solid band.
+
+- **H9 — The hinge circle sets the spread by its movement along the needle–marker line**
+  (the harppi's own x axis), not by its height above it: the hinge sits above the midpoint, so
+  spread = 2 × its along-line position. Moving it across the line does nothing.
+- **H10 — Bow numbers small, placed outside the bow, and only where they fit; minor ticks hidden
+  when closer than a few screen px.**
