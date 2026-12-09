@@ -50,3 +50,9 @@ Lightweight map-tool workflow (user, 2026-12-09). DCS World video game add-on.
 - **L6 — Drag a tab up or down the bar to reorder; a light line shows where it will land.** The
   bottom tab is painted first, each tab above over it. A press that moves less than 5 px is
   still a click (on/off). After a move, lines go on the top-most layer that is on (L4).
+
+## "+" on top — user, 2026-12-09
+
+> *"the layer add '+' button to top"*
+
+- **L7 — "+" sits at the top of the bar, above the tabs** — where a new layer appears.
