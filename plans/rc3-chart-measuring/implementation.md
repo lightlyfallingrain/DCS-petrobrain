@@ -1209,5 +1209,5 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
   and draws them in `drawPenPickers` (`drawEraserAt` now takes context/size/direction; new
   `drawHandAt`). Headless screenshot checked.
 - **T16**: `pointerTool()` returns "hand" in hand mode; `drawPointerTool` draws `drawHandAt`
-  (28 px) at the hover point; `onHoverMove` now tracks the pointer in hand mode too. Headless
+  (28 px, then 14 px on "make hand at cursor 50% smaller") at the hover point; `onHoverMove` now tracks the pointer in hand mode too. Headless
   check of the drawn hand and `cursor: none`.

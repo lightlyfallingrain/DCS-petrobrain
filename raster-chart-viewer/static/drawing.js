@@ -894,7 +894,7 @@
         ctx.restore();
       }
 
-      var HAND_POINTER_PX = 28; // T16: the hand pointer's height on screen
+      var HAND_POINTER_PX = 14; // T16: the hand pointer's height on screen (user: "50% smaller" than 28)
 
       function onHoverMove(e) {
         if (typeof e.shiftKey === "boolean") {
