@@ -272,6 +272,81 @@
   page's inline script, `node --test tests/js/*.test.mjs` (203/203) — all green. No chart image or
   DCS-decoded data committed; tree clean.
 
+  ## Harppi look and click redesign stage — DONE (merge pending)
+
+  RC-3 is **still not** fully done — the compass rose and an eraser follow (user's own order,
+  below). Built `plans/rc3-chart-measuring/harppi-spec.md` H17-H24 and `plan.md`'s U33 exactly,
+  on `feature/rc3-harppi-look`: the harppi is now drawn like a real drawing compass (tapered flat
+  arms with width, a steel needle point, a pen in a dark clamp, a hinge block and grip, H17), the
+  engraved bow drawn over the arms with a red reading-index mark on the pen arm's centre line
+  (H18), and every handle circle removed (H19). The click model was then rebuilt from scratch at
+  the user's direction (H20): the needle arm, pen arm, pen, hinge/grip and the new metal scale
+  band (H23/H24) are each a whole-part grab target, every drag grab-relative so pressing anywhere
+  on a part causes no jump; a Shift-drag on an arm solves for the spread and bearing that keep the
+  exact grabbed spot under the cursor rather than a uniform scale about a fixed point (H21,
+  `solveArmSpotDrag`, coarse-scan + bisection); the pen repaints in the newly selected colour
+  immediately instead of on the next redraw (H22); the scale band is grabbable and move-only,
+  refusing Shift (H24). Also U33: pen colour keys 1/2/3 (configurable, case-insensitive, one
+  non-space character, validated with a console-warned fallback) — live debugging found two
+  unrelated causes for "nothing happens on keypress" (the terrain `<select>` counted as a text
+  field and ate the keys; the Vimium browser extension was intercepting digit keys before the
+  page saw them) — fixed the first, worked around the second by the user adding a Vimium
+  exclusion, and a focus-on-press change tried along the way was reverted as unneeded once the
+  real cause was found. H20's click redesign supersedes H15/H16 — the old free-adjust Shift
+  drags, their hit-test function, and the hinge-circle spread drag are all removed
+  (`hitTestHarppi`, `hingeDragSpreadPx`, `snapSpreadKm`, `freeMarkerDrag`, `freeNeedleDrag`,
+  `swingAngleDeg`; grep-confirmed no remaining callers). Full account:
+  `plans/rc3-chart-measuring/harppi-spec.md` ("Click redesign").
+
+  **Review, Performance and Security.** Reviewer: APPROVED, no required fixes
+  (`review-harppi-look.md`) — a full read of `harppi.js` (all 1261 lines) plus the diffs of
+  `chart-tools.js`, `drawing.js`, `index.html`, `tools-config.json` and both test files, with the
+  gesture-dispatch state machine and `solveArmSpotDrag` traced by hand against the H21 tests, not
+  just read; one optional refinement (the module's own top-of-file overview still described the
+  pre-H20 four-circle design) landed as a follow-up commit (`51a5f200`) before this DoD pass.
+  Performance: APPROVED — MONITOR, no NOW items (`performance-review-harppi-look.md`) — the new
+  compass-body draw and `solveArmSpotDrag`'s bounded 64-sample-scan-plus-50-bisection solve are
+  both O(1) per instance/per move, proportionate to this project's stated scale (single user, a
+  handful of instances, one active drag at a time), the same call already made three times for
+  this tool kind. Security: APPROVED, no findings (`security-review-harppi-look.md`) — no
+  server-side change; the new `keys` config surface is validated the same way as every prior
+  `tools-config.json` field, with `keyColor` only ever a vetted `ALLOWED_COLORS` value reaching
+  `setMode`.
+
+  **Live-acceptance results.** The user live-tested `feature/rc3-harppi-look` and approved it,
+  recorded in `harppi-spec.md` ("Approval of the compass look and click redesign"): *"quick
+  review, then merge. Next compass rose. After that eraser."* — a live test of H17-H24 and U33
+  together (the pen-colour-key debugging above happened live, in the browser, not at code review
+  time). **This resolves, by removing the code it was about, the one item the prior harppi stage
+  carried as `#needs-flight`**: the post-approval Shift-release fix (`1ed3f9e1`) and the
+  touch-gesture question both concerned H15/H16, which no longer exist (superseded by H20/H21
+  above) — not fixed-and-flown, but moot. The equivalent new question carries forward instead:
+  **touch versions of the H20/H21 Shift-drags are still TBD by the user** (`harppi.js`'s own
+  module comment states this directly: on touch, the arms move and swing the harppi but cannot
+  change its spread yet). The ruler's two unrelated outstanding items — the MGRS-grid scale check
+  across ≥100 km of printed grid, and the 32m↔64m tier-gating reappear check — remain untried in
+  the browser, unchanged by this stage. All three (ruler scale/tier-gating, harppi touch Shift
+  -drag) are `#needs-flight` on this entry, batched for whichever sortie covers RC-3 next — not a
+  blocker, per this project's batched-live-testing convention; the branch to fly is `main`, after
+  this merge.
+
+  **Second-order effect on what follows:** none structural — the compass rose and eraser were
+  already expected to reuse `chart-tools.js`'s generalised `handleDrag(zone, point, mods)`
+  contract, which this stage did not change. The one thing the compass rose should carry forward
+  is the whole-part/grab-relative click model this stage just proved out (H20/H21), rather than
+  reinventing a handle-circle design for the rose.
+
+  **Checks run at DoD** (`plans/rc3-chart-measuring/dod-check-harppi-look.md`, tip `51a5f200`):
+  `ruff format --check`, `ruff check`, `mypy --strict` (all from inside `raster-chart-viewer/`, no
+  Python file touched this stage — checks run to confirm no regression), `pytest` (55/55, this
+  subproject has no `slow`-marked test so fast and full are identical), `node --check` on every
+  touched `.js` file and the page's extracted inline script, `node --test tests/js/*.test.mjs`
+  (196/196) — all green. No chart image or DCS-decoded data committed (the user's own reference
+  photo of a school compass was never committed, confirmed); tree clean.
+
+  **Next, by the user's own order:** the compass rose (`compass-rose-spec.md`), then a new
+  eraser tool — not previously scoped, named here for the first time.
+
   ## Open questions for plan time
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined

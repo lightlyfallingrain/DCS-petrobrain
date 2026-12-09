@@ -55,3 +55,4 @@ is now a pointer and holds no insights; writing to it puts the bullet where noth
 - [[wire-protocol-validation]] — Wire protocol validation
 - [[untrusted-zip-member-reads]] — Untrusted zip-member reads
 - [[text-matching-and-unicode-folding]] — Text Matching & Unicode Folding
+- [[browser-input-quirks]] — Browser input quirks
