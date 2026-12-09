@@ -424,7 +424,9 @@
             drawHandle(ctx, screenLengthPx, screenWidthPx / 2, handleDrawRadiusPx);
             var tickHeightPx = Math.max(TICK_HEIGHT_CHART_PX * scale, 3);
             var majorTickHeightPx = Math.max(MAJOR_TICK_HEIGHT_CHART_PX * scale, 6);
-            core.buildTickList(tool.lengthPx, spec.minorTickKm * CHART_PX_PER_KM, spec.majorTickKm * CHART_PX_PER_KM).forEach(function (tick) {
+            // Built once per draw, used for both the ticks and their numbers (performance review).
+            var ticks = core.buildTickList(tool.lengthPx, spec.minorTickKm * CHART_PX_PER_KM, spec.majorTickKm * CHART_PX_PER_KM);
+            ticks.forEach(function (tick) {
               var x = tick.offsetPx * scale;
               ctx.beginPath();
               ctx.moveTo(x, 0);
@@ -437,7 +439,7 @@
               ctx.font = labelHeightPx.toFixed(1) + "px sans-serif";
               ctx.textAlign = "center";
               ctx.textBaseline = "top";
-              core.buildTickList(tool.lengthPx, spec.minorTickKm * CHART_PX_PER_KM, spec.majorTickKm * CHART_PX_PER_KM).forEach(function (tick) {
+              ticks.forEach(function (tick) {
                 if (tick.major) {
                   ctx.fillText(core.tickLabelKm(tick.offsetPx), tick.offsetPx * scale, majorTickHeightPx + labelHeightPx * 0.15);
                 }
