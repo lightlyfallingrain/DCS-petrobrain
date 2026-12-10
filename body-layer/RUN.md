@@ -13,9 +13,9 @@ For the design see `CLAUDE.md`; for milestone status see `todo/todo.md`.
 
 ## 1. One-time setup
 
-Body layer imports world-model's `query`/`coordinates` packages in-process,
-which pulls in `pyproj`. That is why it needs a real venv rather than stdlib
-Python.
+Body layer imports world-model's `query` package and the shared `dcs_coords`
+library in-process, which pulls in `pyproj`. That is why it needs a real venv
+rather than stdlib Python.
 
 **macOS (zsh)**
 
@@ -47,7 +47,7 @@ running `audio-adapter` instance (see `audio-adapter/CLAUDE.md`).
 
 ```zsh
 cd body-layer
-PYTHONPATH=src:../world-model/src .venv/bin/python -m body \
+PYTHONPATH=src:../world-model/src:../dcs-coords/src .venv/bin/python -m body \
   --aircraft-layer-url http://192.168.1.50:7791 \
   --audio-adapter-url http://127.0.0.1:7795 \
   --world-model-dir ../world-model/data
@@ -57,7 +57,7 @@ PYTHONPATH=src:../world-model/src .venv/bin/python -m body \
 
 ```bat
 cd body-layer
-set PYTHONPATH=src;..\world-model\src
+set PYTHONPATH=src;..\world-model\src;..\dcs-coords\src
 .venv\Scripts\python -m body ^
   --aircraft-layer-url http://192.168.1.50:7791 ^
   --audio-adapter-url http://127.0.0.1:7795 ^
@@ -70,8 +70,9 @@ Two things that will bite:
   `ModuleNotFoundError: No module named 'pyproj'` once it reaches the
   world-model import chain. Either use the `.venv/bin/python` prefix or
   `source .venv/bin/activate` first (`.venv\Scripts\activate.bat` on Windows).
-- **`PYTHONPATH` needs both entries.** Neither `src` directory is an installed
-  package, and the world-model seam is a direct import.
+- **`PYTHONPATH` needs all three entries.** None of the three `src`
+  directories is an installed package, and the world-model and dcs-coords
+  seams are both direct imports.
 
 ### Arguments
 
@@ -194,7 +195,7 @@ pytest body-layer\tests
 ```
 
 `mypy` must be run **from `body-layer/`** if you hit path resolution problems —
-its `mypy_path` includes `../world-model/src` relative to that directory.
+its `mypy_path` includes `../world-model/src` and `../dcs-coords/src` relative to that directory.
 
 ## 5. Offline replay
 

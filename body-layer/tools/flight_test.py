@@ -10,7 +10,7 @@ afterwards, `climb N` stacking relative goals to 1900 m, a start with the
 collective nearly on its stop, no guard while a manoeuvre ran, run times noted
 by hand and a recorder started ad hoc.
 
-    PYTHONPATH=src:../world-model/src .venv/bin/python tools/flight_test.py <cmd>
+    PYTHONPATH=src:../world-model/src:../dcs-coords/src .venv/bin/python tools/flight_test.py <cmd>
 
 Session and recording (run `record` in the background first; it saves
 everything to the repo root's `docs/acceptance/logs-<date>/<session>/`):

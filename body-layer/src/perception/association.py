@@ -59,7 +59,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
-from coordinates import wgs84_to_dcs
+from dcs_coords import wgs84_to_dcs
 from perception.domain import surface_domain
 from perception.geometry import GeoPosition, bearing_deg, range_m
 from perception.motion import Vec3

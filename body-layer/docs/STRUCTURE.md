@@ -1156,7 +1156,7 @@ The entries are in the order they were written, which is roughly perception → 
   docstring names `belief.attack_run` as its one sanctioned reader outside `Contact`'s pulled-on
   fields, and this module has no standing exception); `SeenHow.range_m` stays `None` — a real fact
   genuinely unavailable from this channel, not fabricated. `_build_entry_position` is Decision 8:
-  `lat`/`lon` come from `coordinates.dcs_to_wgs84` on the *believed* `x`/`z`, never DCS ground
+  `lat`/`lon` come from `dcs_coords.dcs_to_wgs84` on the *believed* `x`/`z`, never DCS ground
   truth, and are `None` for an unregistered theatre — the `ValueError` `dcs_to_wgs84` raises for
   that case is caught here and must never propagate past a memory write into the poll loop.
   Holds the four tuning constants: `GROUP_ENTRY_CONFIDENCE_FLOOR` (a new key — searched for an

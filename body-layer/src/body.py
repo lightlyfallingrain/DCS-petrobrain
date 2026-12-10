@@ -263,8 +263,8 @@ from belief.terrain_ahead import TerrainGrid, build_terrain_relay, compose_terra
 from belief.tool_api import BRAIN_TOOLS_BY_NAME, ToolContext, ToolObservation
 from belief_truth_log import BeliefTruthLogWriter
 from connection_reporter import ConnectionReporter
-from coordinates import dcs_to_wgs84
-from coordinates.projections import THEATRE_PROJECTIONS
+from dcs_coords import dcs_to_wgs84
+from dcs_coords.projections import THEATRE_PROJECTIONS
 from debug_api import DEFAULT_PORT as DEBUG_API_DEFAULT_PORT
 from debug_api import DebugStateServer, SaidLog
 from detection_trace_writer import DetectionTraceWriter
@@ -4001,7 +4001,7 @@ def _maybe_switch_theatre(
     if event_theatre not in THEATRE_PROJECTIONS:
         logger.error(
             "mission theatre %r is not a known theatre -- no entry in "
-            "coordinates.projections.THEATRE_PROJECTIONS; refusing player "
+            "dcs_coords.projections.THEATRE_PROJECTIONS; refusing player "
             "commands until the next mission (re)start",
             event_theatre,
         )

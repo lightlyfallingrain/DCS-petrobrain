@@ -7,7 +7,7 @@ hand, and per the plan's requirement that `association.py` be testable
 against fixtures with no live aircraft-layer connection. `WorldObjectCandidate`
 instances are built directly with DCS-native x/z (bypassing
 `WorldObjectCandidate.from_dict`'s lat/lon conversion, which is a thin,
-separately-verifiable wrapper around world-model's `coordinates.wgs84_to_dcs`)
+separately-verifiable wrapper around the shared `dcs_coords.wgs84_to_dcs`)
 so these tests exercise `associate()`'s pure decision logic in isolation.
 """
 
