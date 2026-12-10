@@ -666,3 +666,22 @@ what RC-B3's look-and-feel pass starts from, but does not block it.
   values. The scale now turns with the needle arm as the harppi opens. Twice the old angular
   spread, so the numbers have room again (all shown at a 100 km view). The band's move-only grab
   area follows the same extent.
+
+- **U43 — The harppi drawn from the user's pictures** (user, 2026-12-10: *"texture files for harppi
+  in textures/harppi/ left_arm, right_arm, head, arc, pen_red, pen_blue, pen_black. left_arm,
+  right_arm and head have a white round dot for alignment. That dot is the connection/rotation
+  point, align the images by that. I will later remove the white dot, so save the coordinate. the
+  goal is to assemble the parts to look like the attached image. The arc does not have the scale,
+  that has to be drawn. Replace the CSS parts with these textures. Harppi functionality stays
+  same, only visual representation changes."*). Assembly, bottom to top: pen (selected colour; a
+  grey-filtered pen when none), pen arm, needle arm, the arc with the km scale drawn on it, the
+  head. The dots sit on the hinge; arms run dot -> tip onto hinge -> needle / hinge -> marker (pen
+  arm + pen fitted together, the pen's top 20 px inside the collar). The arc's own centre sits on
+  the hinge; its picture is bent (48 wedges) so the scale's 0 is just past the rivet at the needle
+  arm and its maximum just short of the far rivet -- the picture's rivets are ~102 deg apart, the
+  default scale spans ~106 deg. Scale line near the arc's inner edge, ticks outward, bold numbers
+  beyond them, top towards the hinge, thinned evenly when crowded (U41); the red reading mark
+  (H18). Numbers are capped to fit the arc. Geometry, grabs and readings unchanged; the arc's grab
+  band now follows the picture's edges. Measured alignment points are `HARPPI_TEXTURES` in
+  harppi.js (dots: left arm (79, 53), right arm (68, 48), head (90, 320)). Vector harppi drawn
+  until the pictures load, or if one fails.

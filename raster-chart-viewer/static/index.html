@@ -409,6 +409,9 @@ var rulerController = PetrobrainRuler.createController({
 var harppiController = PetrobrainHarppi.createController({
   viewer: viewer,
   manager: chartTools,
+  onTexturesLoaded: function () {
+    drawToolPreviews(); // U43: the box's picture once the harppi's textures have loaded
+  },
   toolbarContainer: null, // T12: taken out by its toolbox picture, no button
   isMarkerActive: function () {
     return drawingController.isMarkerActive();

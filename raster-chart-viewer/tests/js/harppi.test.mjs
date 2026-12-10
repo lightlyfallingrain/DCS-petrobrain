@@ -509,10 +509,17 @@ test("hitTestHarppiParts: the scale band answers as a move-only body part", () =
   assert.equal(Harppi.hitTestHarppiParts(onBand(bow.radiusPx, 0), center, 0, spreadPx, armPx), null);
 });
 
-test("bowBandExtent covers the major ticks inside and the numbers outside; null for bad input", () => {
+test("bowBandExtent is the textured arc's inner and outer edge, scaled to the scale line (U43); null for bad input", () => {
+  const a = Harppi.HARPPI_TEXTURES.arc;
   const e = Harppi.bowBandExtent(100, 10);
-  assert.ok(e.inner < 100 - 100 * 0.03 && e.inner > 0);
-  assert.equal(e.outer, 115);
+  assert.ok(Math.abs(e.inner - (100 * a.innerR) / a.lineR) < 1e-9 && e.inner < 100);
+  assert.ok(Math.abs(e.outer - (100 * a.outerR) / a.lineR) < 1e-9 && e.outer > 100);
   assert.equal(Harppi.bowBandExtent(0, 10), null);
-  assert.equal(Harppi.bowBandExtent(100, NaN), null);
+});
+
+test("arcEndPadsRad: the arc picture's ends scale with the span it is bent to (U43)", () => {
+  const p1 = Harppi.arcEndPadsRad(1);
+  const p2 = Harppi.arcEndPadsRad(2);
+  assert.ok(p1.start > 0 && p1.end > 0);
+  assert.ok(Math.abs(p2.start - 2 * p1.start) < 1e-12 && Math.abs(p2.end - 2 * p1.end) < 1e-12);
 });

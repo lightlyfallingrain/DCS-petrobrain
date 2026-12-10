@@ -105,7 +105,8 @@
                              of the minor step is allowed; long ticks then fall only where the
                              two coincide.
     label_size_km   number   Height of the numbers on the bow. Optional, default 1.0.
-                             From 0.05 to 20. Large sizes may overlap; that is your choice.
+                             From 0.05 to 20. Never larger than the metal arc they are
+                             engraved on allows.
     arm_length_km   number   Length of each arm. Optional, default max_spread_km / 1.6.
                              Rule: at least 0.55 x max_spread_km (so the dividers can still
                              open fully), at most 500.

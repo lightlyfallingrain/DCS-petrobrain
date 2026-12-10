@@ -336,17 +336,67 @@
     return Math.sqrt(qx * qx + qy * qy);
   }
 
-  // H24: the scale band's extent, chart px, for a bow of `bowRadiusPx` with numbers
-  // `labelSizePx` tall: the band covers the major ticks inside the arc and the numbers outside
-  // it, and runs `padRad` past both ends of the scale. draw() paints this same band (scaled).
+  // U43 (user, 2026-12-10: texture files for the harppi in static/textures/harppi/ -- "left_arm,
+  // right_arm, head, arc, pen_red, pen_blue, pen_black. left_arm, right_arm and head have a white
+  // round dot for alignment. That dot is the connection/rotation point, align the images by that.
+  // I will later remove the white dot, so save the coordinate."). The geometry of each picture,
+  // in its own pixels, measured from the files as delivered (the dots' centroids; tips and ends
+  // from the alpha mask; the arc's centre from a circle fitted to the band's midline):
+  var HARPPI_TEXTURES = {
+    leftArm: { file: "left_arm.png", dot: { x: 79, y: 53 }, tip: { x: 75.5, y: 1752 } }, // needle arm
+    rightArm: { file: "right_arm.png", dot: { x: 68, y: 48 }, end: { x: 74, y: 857 } }, // pen arm, collar at `end`
+    head: { file: "head.png", dot: { x: 90, y: 320 }, top: { x: 92, y: 2 } },
+    // Pens: top centre and tip; the top sits PEN_IN_COLLAR px up inside the pen arm's collar.
+    pens: {
+      red: { file: "pen_red.png", top: { x: 61.5, y: 0 }, tip: { x: 66, y: 887 } },
+      blue: { file: "pen_blue.png", top: { x: 63, y: 0 }, tip: { x: 65.5, y: 886 } },
+      black: { file: "pen_black.png", top: { x: 64, y: 0 }, tip: { x: 68, y: 885 } }
+    },
+    penInCollar: 20,
+    // The arc: centre, and angles about it (degrees, image y down). The scale's 0 is just past
+    // the rivet at the long end (rivet at 85.8 deg), its maximum just short of the other rivet
+    // (-16.1 deg); the metal runs from -19.7 to 89.5 deg. The scale line runs near the inner
+    // edge (inner ~502, outer ~620 px from the centre), ticks outward, numbers beyond them.
+    arc: {
+      file: "arc.png",
+      centre: { x: -5.7, y: 204.3 },
+      zeroDeg: 82.3,
+      maxDeg: -12.6,
+      endZeroDeg: 89.5,
+      endMaxDeg: -19.7,
+      lineR: 530,
+      innerR: 502,
+      outerR: 620,
+      minorTickR: 541,
+      majorTickR: 552,
+      labelR: 586,
+      labelH: 46
+    }
+  };
+
+  // H24: the scale band's extent, chart px, for a bow of `bowRadiusPx` (the scale line's radius):
+  // U43: the textured arc's own inner and outer edge, scaled with it. `padRad` is kept for the
+  // vector fallback drawn until the pictures have loaded. `labelSizePx` is no longer used.
   function bowBandExtent(bowRadiusPx, labelSizePx) {
-    if (!isFiniteNumber(bowRadiusPx) || bowRadiusPx <= 0 || !isFiniteNumber(labelSizePx) || labelSizePx < 0) {
+    if (!isFiniteNumber(bowRadiusPx) || bowRadiusPx <= 0) {
       return null;
     }
+    var a = HARPPI_TEXTURES.arc;
     return {
-      inner: Math.max(bowRadiusPx * (1 - MAJOR_TICK_LEN_BOW_FRACTION - 0.03), 0),
-      outer: bowRadiusPx + labelSizePx * 1.5, // U39: was 1.8
-      padRad: Math.min(labelSizePx / bowRadiusPx, 0.3)
+      inner: (bowRadiusPx * a.innerR) / a.lineR,
+      outer: (bowRadiusPx * a.outerR) / a.lineR,
+      padRad: isFiniteNumber(labelSizePx) && labelSizePx > 0 ? Math.min(labelSizePx / bowRadiusPx, 0.3) : 0.05
+    };
+  }
+
+  // U43: the textured arc's metal past both ends of the scale, as scale angles (radians), for a
+  // scale spanning `spanMaxRad`: the picture is bent to fit, so its ends scale with it.
+  function arcEndPadsRad(spanMaxRad) {
+    var a = HARPPI_TEXTURES.arc;
+    var f = spanMaxRad / (((a.zeroDeg - a.maxDeg) * Math.PI) / 180);
+    return {
+      start: (((a.endZeroDeg - a.zeroDeg) * Math.PI) / 180) * f,
+      end: (((a.maxDeg - a.endMaxDeg) * Math.PI) / 180) * f
     };
   }
 
@@ -401,7 +451,8 @@
     }
     var d = frame.dir * (Math.atan2(dy, dx) - frame.needleRad);
     d = Math.atan2(Math.sin(d), Math.cos(d)); // wrap to (-pi, pi]
-    return d >= -band.padRad * BOW_ZERO_PAD_FRACTION && d <= spanMax + band.padRad;
+    var pads = arcEndPadsRad(spanMax); // U43: the textured arc's own ends
+    return d >= -pads.start && d <= spanMax + pads.end;
   }
 
   // H20 hit test: which part of the harppi `point` is on, most specific first --
@@ -886,6 +937,8 @@
     hitTestHarppiParts: hitTestHarppiParts,
     bowBandExtent: bowBandExtent,
     bowFrame: bowFrame,
+    HARPPI_TEXTURES: HARPPI_TEXTURES,
+    arcEndPadsRad: arcEndPadsRad,
     bowScaleAngleRad: bowScaleAngleRad,
     BOW_ZERO_PAD_FRACTION: BOW_ZERO_PAD_FRACTION,
     rotateScaleAbout: rotateScaleAbout,
@@ -1072,6 +1125,272 @@
       // spread, kept as `tool.sizePx`. While the harppi is built and whenever one of its methods
       // runs, `spec` is that harppi's own spec, so the geometry code below is unchanged.
       var screenFraction = DEFAULT_SCREEN_FRACTION;
+
+      // U43: the harppi's pictures, loaded once from static/textures/harppi/. Until all have
+      // loaded (or if one fails) the harppi is drawn as before, in vector shapes.
+      var textures = { ready: false, failed: false, img: {} };
+      (function loadTextures() {
+        if (typeof Image === "undefined") {
+          return;
+        }
+        var T = HARPPI_TEXTURES;
+        var files = {
+          leftArm: T.leftArm.file,
+          rightArm: T.rightArm.file,
+          head: T.head.file,
+          arc: T.arc.file,
+          red: T.pens.red.file,
+          blue: T.pens.blue.file,
+          black: T.pens.black.file
+        };
+        var pending = Object.keys(files).length;
+        Object.keys(files).forEach(function (key) {
+          var img = new Image();
+          img.onload = function () {
+            pending -= 1;
+            if (pending === 0 && !textures.failed) {
+              textures.ready = true;
+              manager.redraw();
+              if (typeof options.onTexturesLoaded === "function") {
+                options.onTexturesLoaded(); // the toolbox picture
+              }
+            }
+          };
+          img.onerror = function () {
+            textures.failed = true;
+            console.warn("harppi: texture " + files[key] + " did not load; drawing the plain harppi");
+          };
+          img.src = "textures/harppi/" + files[key];
+          textures.img[key] = img;
+        });
+      })();
+
+      // Draws `img` so that its points `a` and `b` (picture px) land on screen points `aS` and
+      // `bS`: one rotation and one uniform scale. `mirror` flips it across that line.
+      function placeImage(ctx, img, a, b, aS, bS, mirror) {
+        var lenImg = Math.hypot(b.x - a.x, b.y - a.y);
+        var lenS = Math.hypot(bS.x - aS.x, bS.y - aS.y);
+        if (!(lenImg > 0) || !(lenS > 0)) {
+          return;
+        }
+        var rot = Math.atan2(bS.y - aS.y, bS.x - aS.x);
+        var rotImg = Math.atan2(b.y - a.y, b.x - a.x);
+        var k = lenS / lenImg;
+        ctx.save();
+        ctx.translate(aS.x, aS.y);
+        ctx.rotate(rot);
+        ctx.scale(k, mirror ? -k : k);
+        ctx.rotate(-rotImg);
+        ctx.drawImage(img, -a.x, -a.y);
+        ctx.restore();
+      }
+
+      // U43: the harppi assembled from its pictures, like the reference photo: pen, pen arm,
+      // needle arm, the arc riveted to the needle arm with the km scale drawn on it, the head on
+      // top. Geometry (hinge, needle, marker; the scale's angles) is exactly the vector harppi's,
+      // so every grab, drag and reading behaves as before; only the look changes.
+      function drawTexturedHarppi(ctx, hingeS, needleS, markerS, armPx, scale, colorName) {
+        var T = HARPPI_TEXTURES;
+        var img = textures.img;
+        var needleLen = Math.hypot(needleS.x - hingeS.x, needleS.y - hingeS.y);
+        var penLen = Math.hypot(markerS.x - hingeS.x, markerS.y - hingeS.y);
+        if (!(needleLen > 0) || !(penLen > 0)) {
+          return;
+        }
+        // Pen arm + pen: the arm's dot..collar end, then the pen from inside the collar to its
+        // tip, fitted together onto hinge..marker.
+        var pen = T.pens[colorName] || T.pens.red;
+        var penImg = img[colorName] || img.red;
+        var armImgLen = Math.hypot(T.rightArm.end.x - T.rightArm.dot.x, T.rightArm.end.y - T.rightArm.dot.y);
+        var penImgLen = Math.hypot(pen.tip.x - pen.top.x, pen.tip.y - pen.top.y);
+        var chainLen = armImgLen + penImgLen - T.penInCollar;
+        var ux = (markerS.x - hingeS.x) / penLen;
+        var uy = (markerS.y - hingeS.y) / penLen;
+        var collarS = { x: hingeS.x + ux * penLen * (armImgLen / chainLen), y: hingeS.y + uy * penLen * (armImgLen / chainLen) };
+        var penTopS = {
+          x: collarS.x - ux * penLen * (T.penInCollar / chainLen),
+          y: collarS.y - uy * penLen * (T.penInCollar / chainLen)
+        };
+        ctx.save();
+        if (!colorName) {
+          ctx.filter = "grayscale(1) brightness(1.15)"; // no colour selected: an unloaded, grey pen
+        }
+        placeImage(ctx, penImg, pen.top, pen.tip, penTopS, markerS, false);
+        ctx.restore();
+        placeImage(ctx, img.rightArm, T.rightArm.dot, T.rightArm.end, hingeS, collarS, false);
+        placeImage(ctx, img.leftArm, T.leftArm.dot, T.leftArm.tip, hingeS, needleS, false);
+
+        // The arc and its scale.
+        var spanMaxRad = core.bowScaleAngleRad(spec.maxSpreadKm * CHART_PX_PER_KM, armPx);
+        var frame = core.bowFrame(hingeS, needleS, markerS);
+        var bowRadiusPx = spec.bowRadiusKm * CHART_PX_PER_KM * scale;
+        if (spanMaxRad !== null && spanMaxRad > 0 && frame && bowRadiusPx > 0) {
+          drawTexturedArc(ctx, hingeS, frame, spanMaxRad, bowRadiusPx);
+          drawArcScale(ctx, hingeS, frame, armPx, bowRadiusPx, scale, markerS);
+        }
+
+        // The head, its dot on the hinge, pointing away from the tips.
+        var mid = { x: (needleS.x + markerS.x) / 2, y: (needleS.y + markerS.y) / 2 };
+        var gx = hingeS.x - mid.x;
+        var gy = hingeS.y - mid.y;
+        var gl = Math.hypot(gx, gy);
+        if (gl > 1e-9) {
+          var kArm = needleLen / Math.hypot(T.leftArm.tip.x - T.leftArm.dot.x, T.leftArm.tip.y - T.leftArm.dot.y);
+          var headImgLen = Math.hypot(T.head.top.x - T.head.dot.x, T.head.top.y - T.head.dot.y);
+          var headTopS = { x: hingeS.x + (gx / gl) * headImgLen * kArm, y: hingeS.y + (gy / gl) * headImgLen * kArm };
+          placeImage(ctx, img.head, T.head.dot, T.head.top, hingeS, headTopS, false);
+        }
+      }
+
+      // The arc picture, bent to the scale's span: drawn in thin wedges, each turned so that the
+      // picture's angle maps linearly onto the scale (0 at the needle arm, the maximum where the
+      // pen arm points when fully open). The picture's own centre sits on the hinge.
+      var ARC_SLICES = 48;
+      function drawTexturedArc(ctx, hingeS, frame, spanMaxRad, bowRadiusPx) {
+        var a = HARPPI_TEXTURES.arc;
+        var arcImg = textures.img.arc;
+        var deg = Math.PI / 180;
+        var t0 = a.zeroDeg * deg;
+        var t1 = a.maxDeg * deg;
+        var sOf = function (t) {
+          return ((t - t0) / (t1 - t0)) * spanMaxRad;
+        };
+        var thetaOf = function (t) {
+          return frame.needleRad + frame.dir * sOf(t);
+        };
+        // dtheta/dt's sign: a reversed mapping means the picture is mirrored.
+        var mirror = (frame.dir * spanMaxRad) / (t1 - t0) < 0;
+        var k = bowRadiusPx / a.lineR;
+        var rBig = a.outerR * k * 1.1;
+        var tLo = a.endMaxDeg * deg;
+        var tHi = a.endZeroDeg * deg;
+        var dt = (tHi - tLo) / ARC_SLICES;
+        var overlap = 0.15 * deg;
+        for (var i = 0; i < ARC_SLICES; i++) {
+          var ta = tLo + i * dt;
+          var tb = ta + dt;
+          var tc = (ta + tb) / 2;
+          var tha = thetaOf(ta);
+          var thb = thetaOf(tb);
+          var lo = Math.min(tha, thb) - overlap;
+          var hi = Math.max(tha, thb) + overlap;
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(hingeS.x, hingeS.y);
+          ctx.arc(hingeS.x, hingeS.y, rBig, lo, hi);
+          ctx.closePath();
+          ctx.clip();
+          ctx.translate(hingeS.x, hingeS.y);
+          ctx.rotate(thetaOf(tc));
+          ctx.scale(k, mirror ? -k : k);
+          ctx.rotate(-tc);
+          ctx.drawImage(arcImg, -a.centre.x, -a.centre.y);
+          ctx.restore();
+        }
+      }
+
+      // The km scale engraved on the arc: a line near its inner edge, ticks outward (long at the
+      // numbered step, short halfway), numbers beyond them, upright when read from the hinge;
+      // crowded numbers thinned evenly (U41). The red reading mark on the pen arm (H18).
+      function drawArcScale(ctx, hingeS, frame, armPx, bowRadiusPx, scale, markerS) {
+        var a = HARPPI_TEXTURES.arc;
+        var k = bowRadiusPx / a.lineR;
+        var at = function (sRad) {
+          return frame.needleRad + frame.dir * sRad;
+        };
+        var spanMaxRad = core.bowScaleAngleRad(spec.maxSpreadKm * CHART_PX_PER_KM, armPx);
+        var ink = "rgba(20, 16, 10, 0.92)";
+        ctx.save();
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = Math.max(0.8, Math.min(2, bowRadiusPx / 220));
+        ctx.beginPath();
+        ctx.arc(hingeS.x, hingeS.y, bowRadiusPx, at(0), at(spanMaxRad), frame.dir < 0);
+        ctx.stroke();
+        var ticks = core.quadrantTickList(
+          armPx,
+          spec.maxSpreadKm * CHART_PX_PER_KM,
+          spec.minorTickKm * CHART_PX_PER_KM,
+          spec.majorTickKm * CHART_PX_PER_KM
+        );
+        var minorGapPx = Infinity;
+        for (var t = 1; t < ticks.length; t++) {
+          minorGapPx = Math.min(minorGapPx, 2 * (ticks[t].angleRad - ticks[t - 1].angleRad) * bowRadiusPx);
+        }
+        var drawMinor = minorGapPx >= MIN_TICK_SPACING_SCREEN_PX;
+        var labelPx = Math.min(spec.labelSizeKm * CHART_PX_PER_KM * scale, a.labelH * k);
+        var drawLabels = labelPx >= LABEL_MIN_SCREEN_PX;
+        var labels = [];
+        if (drawLabels) {
+          var wearFont = typeof window !== "undefined" ? window.PetrobrainWear : null;
+          ctx.font = wearFont ? wearFont.font(labelPx, true) : "bold " + labelPx.toFixed(1) + "px sans-serif";
+        }
+        ticks.forEach(function (tick) {
+          if (!tick.major && !drawMinor) {
+            return;
+          }
+          var ang = at(2 * tick.angleRad);
+          var cosA = Math.cos(ang);
+          var sinA = Math.sin(ang);
+          var r1 = (tick.major ? a.majorTickR : a.minorTickR) * k;
+          ctx.lineWidth = Math.max(0.8, Math.min(tick.major ? 2 : 1.4, bowRadiusPx / (tick.major ? 180 : 260)));
+          ctx.beginPath();
+          ctx.moveTo(hingeS.x + bowRadiusPx * cosA, hingeS.y + bowRadiusPx * sinA);
+          ctx.lineTo(hingeS.x + r1 * cosA, hingeS.y + r1 * sinA);
+          ctx.stroke();
+          if (tick.major && drawLabels) {
+            var text = core.tickLabelKm(tick.spreadPx);
+            labels.push({
+              text: text,
+              ang: ang,
+              x: hingeS.x + a.labelR * k * cosA,
+              y: hingeS.y + a.labelR * k * sinA,
+              halfW: ctx.measureText(text).width / 2
+            });
+          }
+        });
+        if (labels.length) {
+          var every = 1;
+          var clashes = function (n) {
+            for (var i = n; i < labels.length; i += n) {
+              var p = labels[i - n];
+              var q = labels[i];
+              if (Math.hypot(q.x - p.x, q.y - p.y) < p.halfW + q.halfW + labelPx * 0.3) {
+                return true;
+              }
+            }
+            return false;
+          };
+          while (every < labels.length && clashes(every)) {
+            every = every === 1 ? 2 : every === 2 ? 4 : every * 2;
+          }
+          ctx.fillStyle = ink;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          for (var li = 0; li < labels.length; li += every) {
+            var L = labels[li];
+            ctx.save();
+            ctx.translate(L.x, L.y);
+            ctx.rotate(L.ang - Math.PI / 2); // the number's top towards the hinge
+            ctx.fillText(L.text, 0, 0);
+            ctx.restore();
+          }
+        }
+        // H18: the reading mark, on the pen arm's line across the scale.
+        var dx = markerS.x - hingeS.x;
+        var dy = markerS.y - hingeS.y;
+        var len = Math.hypot(dx, dy);
+        if (len > 1e-9) {
+          var r0 = bowRadiusPx - (a.majorTickR - a.lineR) * k * 0.6;
+          var rEnd = a.majorTickR * k;
+          ctx.lineWidth = Math.max(1.5, Math.min(3, bowRadiusPx / 70));
+          ctx.strokeStyle = "rgba(200, 20, 20, 0.95)";
+          ctx.beginPath();
+          ctx.moveTo(hingeS.x + (r0 * dx) / len, hingeS.y + (r0 * dy) / len);
+          ctx.lineTo(hingeS.x + (rEnd * dx) / len, hingeS.y + (rEnd * dy) / len);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
       function factory(initial) {
         var template = spec;
         var own = template;
@@ -1286,6 +1605,12 @@
             var markerS = project(marker);
             var hingeS = project(hinge);
 
+            if (textures.ready) {
+              // U43: the pictures; the vector drawing below is the fallback until they load.
+              drawTexturedHarppi(ctx, hingeS, needleS, markerS, armPx, scale, options.selectedColor && options.selectedColor());
+              return;
+            }
+
             ctx.save();
             // H17: the compass body first; the bow scale is drawn on top of the arms (user,
             // 2026-12-09: "arc on top of the arms").
@@ -1481,6 +1806,18 @@
           return;
         }
         var pts = [parts.needle, parts.marker, parts.hinge, parts.gripEnd];
+        // U43: the textured arc reaches further out than the arms; its outer edge counts too.
+        var frame = core.bowFrame(parts.hinge, parts.needle, parts.marker);
+        var span = core.bowScaleAngleRad(spreadPx, armPx);
+        var band = core.bowBandExtent(spec.bowRadiusKm * CHART_PX_PER_KM, 0);
+        if (frame && span !== null && band) {
+          var pads = core.arcEndPadsRad(span);
+          for (var i = 0; i <= 12; i++) {
+            var sRad = -pads.start + ((span + pads.start + pads.end) * i) / 12;
+            var ang = frame.needleRad + frame.dir * sRad;
+            pts.push({ x: parts.hinge.x + band.outer * Math.cos(ang), y: parts.hinge.y + band.outer * Math.sin(ang) });
+          }
+        }
         var pad = parts.widthPx * 1.2;
         var minX = Math.min.apply(null, pts.map(function (p) { return p.x; })) - pad;
         var maxX = Math.max.apply(null, pts.map(function (p) { return p.x; })) + pad;
