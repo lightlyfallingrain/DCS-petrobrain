@@ -101,11 +101,13 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
 - **`static/wear.js` (RC-3 T24)** -- the shared worn look of the ruler, harppi and rose (a seeded,
   seamless scratch/stain texture fixed to each tool, and the slanted drafting font for their
   numbers). Browser-only drawing with no pure core, so no node test; checked by screenshot.
-- **`static/textures/` (RC-3 U43)** -- the user's own picture files for the tools (so far
-  `textures/harppi/`: arms, head, arc, three pens), loaded by the tool module at run time from the
-  viewer's own server. Each picture's alignment points are constants in the module
-  (`HARPPI_TEXTURES` in harppi.js), measured from the files; a replaced picture with different
-  framing needs them re-measured. Never DCS-derived images.
+- **`static/textures/` (RC-3 U43/U44)** -- the user's own picture files: `harppi/` (arms, head,
+  arc, three pens -- the pens also draw the toolbox's pen pictures), `ruler/ruler.png`, and
+  `toolbox/tool_box.png` (cropped to its opaque area; a CSS 9-slice border image). Loaded at run
+  time from the viewer's own server. Each picture's alignment points are constants in its module
+  (`HARPPI_TEXTURES` in harppi.js, `RULER_TEXTURE` in ruler.js; the toolbox's slice sizes in
+  index.html), measured from the files; a replaced picture with different framing needs them
+  re-measured. Never DCS-derived images.
 - **`static/drawing.js` (RC-2), `static/chart-tools.js`, `static/ruler.js`, `static/harppi.js`,
   `static/rose.js`, `static/toolbox.js`, `static/config-comments.js` and `static/wheel-pan.js` (RC-3) are the exception**: their DOM/OpenSeadragon (or, for the chart
   tools, DOM/pointer; for wheel-pan, DOM/wheel-event) wiring is still manual-only, but the pure

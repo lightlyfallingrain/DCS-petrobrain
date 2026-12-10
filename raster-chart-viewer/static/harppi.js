@@ -345,7 +345,9 @@
   var HARPPI_TEXTURES = {
     leftArm: { file: "left_arm.png", dot: { x: 79, y: 53 }, tip: { x: 75.5, y: 1752 } }, // needle arm
     rightArm: { file: "right_arm.png", dot: { x: 68, y: 48 }, end: { x: 74, y: 857 } }, // pen arm, collar at `end`
-    head: { file: "head.png", dot: { x: 90, y: 320 }, top: { x: 92, y: 2 } },
+    // U44: head.png is now the user's head_no_dot.png -- the same picture without the dot,
+    // re-saved ~1% larger (opaque 178x406+1+2 -> 180x409+1+0); the dot mapped across by that.
+    head: { file: "head.png", dot: { x: 91, y: 320 }, top: { x: 93, y: 0 } },
     // Pens: top centre and tip; the top sits PEN_IN_COLLAR px up inside the pen arm's collar.
     pens: {
       red: { file: "pen_red.png", top: { x: 61.5, y: 0 }, tip: { x: 66, y: 887 } },

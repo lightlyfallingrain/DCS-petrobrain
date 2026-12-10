@@ -685,3 +685,26 @@ what RC-B3's look-and-feel pass starts from, but does not block it.
   band now follows the picture's edges. Measured alignment points are `HARPPI_TEXTURES` in
   harppi.js (dots: left arm (79, 53), right arm (68, 48), head (90, 320)). Vector harppi drawn
   until the pictures load, or if one fails.
+
+- **U44 — Ruler, toolbox and toolbox pens from the user's pictures; head without its dot** (user,
+  2026-12-10: *"head_no_dot.png -> replaces head.png ... tool_box.PNG -> replaces the current tool
+  box. Resize (stretch if needed) to fit current tool box dimensions. Replace CSS toolbox with this
+  image. ruler.PNG texture for the ruler, without scale. replace ruler CSS with this image.
+  ruler_ref.PNG is reference image for what it should look like. use the harppi pen images for the
+  pens in the toolbox. Resize for toolbox as necessary, keep harppi pens current dimensions. All of
+  this following the same principle as harppi. Visual change only."*).
+  - **Head:** the dot-less picture is the old one re-saved ~1% larger; the dot mapped to (91, 320).
+  - **Ruler:** the steel picture in three pieces -- the hole end and the far end at the picture's
+    own proportions *past* the measuring length, the middle stretched over it (the picture is ~7:1,
+    the ruler 10:1) -- so 0 and the scale sit exactly where they did. The km scale like the
+    reference: ticks down from the engraved top edge, bold condensed numbers (up to 0.15 of the
+    width), "KM" on the far end. The reference's lower scale is left out: it is a 1:100 000 map
+    scale at a different spacing, wrong for these charts. The ends are grabbable (the hit length
+    grows by the longer end, both ways); snapping and readings unchanged. The ruler is now
+    **opaque steel** -- the see-through celluloid (C4) is gone with the picture; the map under
+    it is hidden.
+  - **Toolbox:** the picture (cropped to its opaque 504 x 1383) as a CSS 9-slice border image,
+    110 px corner slices, stretched to the box; the frame (drag margin) and drawn rim follow the
+    box width (42/504 and 110/504 of it). Wood SVG, sheen and inset shadows removed.
+  - **Toolbox pens:** the harppi's pen pictures, lying tip-left, as thick as fit.
+  - Vector drawings stay as the fallback until each picture loads.

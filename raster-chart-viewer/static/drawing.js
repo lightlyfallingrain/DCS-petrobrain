@@ -1423,6 +1423,34 @@
       // T13: the toolbox pens, lying flat, tip to the left, at their container's width.
       var PEN_PICK_HEIGHT_PX = 20;
       var PEN_PICK_WIDTH_PX = 12;
+      // U44 (user, 2026-12-10: "use the harppi pen images for the pens in the toolbox. Resize for
+      // toolbox as necessary"): the toolbox pens are the harppi's pen pictures, lying tip-left;
+      // the drawn pencil until they load (or if one fails).
+      var PEN_PICTURES = { red: "textures/harppi/pen_red.png", blue: "textures/harppi/pen_blue.png", black: "textures/harppi/pen_black.png" };
+      var penPictures = {};
+      if (typeof Image !== "undefined") {
+        Object.keys(PEN_PICTURES).forEach(function (color) {
+          var img = new Image();
+          img.onload = function () {
+            penPictures[color] = img;
+            drawPenPickers();
+          };
+          img.src = PEN_PICTURES[color];
+        });
+      }
+
+      // The pen picture lying across `w` x `h`, tip at the left; its body as thick as fits.
+      function drawPenPicture(c, img, w, h, pad) {
+        var len = w - 2 * pad;
+        var thick = Math.min(h - 2, (len * img.width) / img.height);
+        var drawLen = (thick * img.height) / img.width;
+        c.save();
+        c.translate(pad + (len - drawLen) / 2, h / 2);
+        c.rotate(Math.PI / 2); // the picture's tip (bottom) to the left
+        c.drawImage(img, -thick / 2, -drawLen, thick, drawLen);
+        c.restore();
+      }
+
       function drawPenPickers() {
         if (!penContainer) {
           return;
@@ -1441,6 +1469,10 @@
           c.setTransform(dpr, 0, 0, dpr, 0, 0);
           c.clearRect(0, 0, w, h);
           var pad = 3;
+          if (penPictures[pen.dataset.color]) {
+            drawPenPicture(c, penPictures[pen.dataset.color], w, h, pad); // U44
+            return;
+          }
           drawPenAt({ x: pad, y: h / 2 }, pen.dataset.color, c, w - 2 * pad, PEN_PICK_WIDTH_PX, { x: 1, y: 0 });
         });
         // T15: the Hand and Eraser pictures, side by side.
