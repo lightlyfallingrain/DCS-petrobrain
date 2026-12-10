@@ -15,8 +15,10 @@ from raster_chart_viewer.chartfit_solve import (
     PerSheetModel,
     ResidualReport,
     apply_affine,
+    bearing_deg,
     compute_residuals,
     fit_affine,
+    fit_local_grid_square,
     fit_per_sheet,
     gate_verdict,
     invert_affine,
@@ -339,4 +341,122 @@ def test_control_point_rejects_non_positive_uncertainty() -> None:
             px_source="by_eye",
             role="acceptance",
             uncertainty_m=0.0,
+        )
+
+
+# --------------------------------------------------------------------------
+# bearing_deg / fit_local_grid_square (Stage 2 U8: the grid-square-local
+# fit, gate run 2).
+# --------------------------------------------------------------------------
+
+_LOCAL_AFFINE = AffineParams(
+    a=0.0, b=1.0 / 32.0, c=1000.0, d=-1.0 / 32.0, e=0.0, f=2000.0
+)
+
+
+def _grid_square_corners(
+    affine: AffineParams, x0: float, z0: float, size: float = 10_000.0
+) -> list[ControlPoint]:
+    """The 4 corners of one printed 10km UTM square, in (x0, z0) to
+    (x0 - size, z0 + size) -- an arbitrary but fixed orientation, since
+    `fit_local_grid_square` does not care which corner is which."""
+    xz_samples = [
+        (x0, z0),
+        (x0, z0 + size),
+        (x0 - size, z0),
+        (x0 - size, z0 + size),
+    ]
+    return _synthetic_points(affine, xz_samples, kind="utm", role="fit")
+
+
+def test_bearing_deg_cardinal_directions() -> None:
+    assert math.isclose(bearing_deg(1.0, 0.0), 0.0, abs_tol=1e-9)
+    assert math.isclose(bearing_deg(0.0, 1.0), 90.0, abs_tol=1e-9)
+    assert math.isclose(bearing_deg(-1.0, 0.0), 180.0, abs_tol=1e-9)
+    assert math.isclose(bearing_deg(0.0, -1.0), 270.0, abs_tol=1e-9)
+
+
+def test_bearing_deg_zero_vector_is_zero_not_a_raise() -> None:
+    assert bearing_deg(0.0, 0.0) == 0.0
+
+
+def test_fit_local_grid_square_zero_residual_when_feature_matches_actual() -> None:
+    corners = _grid_square_corners(_LOCAL_AFFINE, x0=5000.0, z0=7000.0)
+    feature_px = apply_affine(_LOCAL_AFFINE, 0.0, 12000.0)  # the square's centre
+    result = fit_local_grid_square(
+        corners, feature_px, actual_xz=(0.0, 12000.0), metres_per_px=32.0
+    )
+    assert math.isclose(result.predicted_xz[0], 0.0, abs_tol=1e-6)
+    assert math.isclose(result.predicted_xz[1], 12000.0, abs_tol=1e-6)
+    assert math.isclose(result.residual_m, 0.0, abs_tol=1e-6)
+    # The 4 corners exactly satisfy one affine (no measurement noise), so
+    # the local fit's own residual at them is exactly zero too.
+    assert math.isclose(result.corner_residuals.overall.median_m, 0.0, abs_tol=1e-6)
+    assert result.corner_residuals.overall.n == 4
+
+
+def test_fit_local_grid_square_residual_vector_and_bearing_north() -> None:
+    corners = _grid_square_corners(_LOCAL_AFFINE, x0=5000.0, z0=7000.0)
+    feature_px = apply_affine(_LOCAL_AFFINE, 0.0, 12000.0)
+    # The feature's printed position maps to x=0; the DCS-side ground
+    # truth sits 100m south of that, so the predicted point is 100m
+    # north of actual -- bearing 0 (north).
+    result = fit_local_grid_square(
+        corners, feature_px, actual_xz=(-100.0, 12000.0), metres_per_px=32.0
+    )
+    assert math.isclose(result.residual_dx_m, 100.0, abs_tol=1e-6)
+    assert math.isclose(result.residual_dz_m, 0.0, abs_tol=1e-4)
+    assert math.isclose(result.residual_m, 100.0, abs_tol=1e-6)
+    # Near-exact north: floating-point noise in residual_dz_m (on the
+    # order of 1e-11) can push the bearing to just under 360 instead of
+    # just over 0 -- compare the wrapped angular distance, not the raw
+    # value.
+    angular_distance = min(
+        result.residual_bearing_deg, 360.0 - result.residual_bearing_deg
+    )
+    assert math.isclose(angular_distance, 0.0, abs_tol=1e-6)
+
+
+def test_fit_local_grid_square_residual_bearing_east() -> None:
+    corners = _grid_square_corners(_LOCAL_AFFINE, x0=5000.0, z0=7000.0)
+    feature_px = apply_affine(_LOCAL_AFFINE, 0.0, 12000.0)
+    result = fit_local_grid_square(
+        corners, feature_px, actual_xz=(0.0, 11900.0), metres_per_px=32.0
+    )
+    assert math.isclose(result.residual_dz_m, 100.0, abs_tol=1e-6)
+    assert math.isclose(result.residual_bearing_deg, 90.0, abs_tol=1e-6)
+
+
+def test_fit_local_grid_square_corner_residual_reflects_a_perturbed_corner() -> None:
+    corners = _grid_square_corners(_LOCAL_AFFINE, x0=5000.0, z0=7000.0)
+    # Nudge one corner's own measured px off the affine it would
+    # otherwise exactly satisfy -- standing in for a real sub-pixel
+    # centroid that did not land exactly on the true crossing.
+    bad = corners[0]
+    perturbed = [
+        ControlPoint(
+            id=bad.id,
+            kind=bad.kind,
+            px=(bad.px[0] + 3.0, bad.px[1] - 2.0),
+            xz=bad.xz,
+            xz_source=bad.xz_source,
+            px_source=bad.px_source,
+            role=bad.role,
+            uncertainty_m=bad.uncertainty_m,
+        ),
+        *corners[1:],
+    ]
+    feature_px = apply_affine(_LOCAL_AFFINE, 0.0, 12000.0)
+    result = fit_local_grid_square(
+        perturbed, feature_px, actual_xz=(0.0, 12000.0), metres_per_px=32.0
+    )
+    assert result.corner_residuals.overall.median_m > 0.0
+    assert result.corner_residuals.overall.n == 4
+
+
+def test_fit_local_grid_square_requires_at_least_three_corners() -> None:
+    corners = _grid_square_corners(_LOCAL_AFFINE, x0=5000.0, z0=7000.0)[:2]
+    with pytest.raises(ValueError, match="at least 3"):
+        fit_local_grid_square(
+            corners, (0.0, 0.0), actual_xz=(0.0, 0.0), metres_per_px=32.0
         )

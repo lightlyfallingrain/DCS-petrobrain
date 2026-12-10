@@ -26,15 +26,27 @@ Subcommands, in the order an operator runs them (plan Stage 2b/2c):
   `fit`-role point with both `xz` and `px` set, report both candidates'
   held-out residuals (stratified by sheet, `chartfit_solve.
   stratified_holdout_split`), and write the solved model.
-- `accept`: the Stage 2c gate -- residuals of a solved model against
-  DCS-feature control points (`kind="navaid"` etc.) with their own
-  picked `px`, the verdict (`chartfit_solve.gate_verdict`), and an SVG of
-  the residual vectors over the chart's outline (never the chart image
-  itself).
+- `accept`: the Stage 2c gate (gate run 1 method) -- residuals of a solved
+  *global/per-sheet* model against DCS-feature control points (`kind=
+  "navaid"` etc.) with their own picked `px`, the verdict (`chartfit_solve.
+  gate_verdict`), and an SVG of the residual vectors over the chart's
+  outline (never the chart image itself).
+- `local-gate`: the Stage 2c gate, **U8 grid-square method** (gate run 2,
+  2026-12-10, after gate run 1 found the global/per-sheet affine itself
+  could not approximate Syria's true projection over a 1000km mosaic).
+  For each navaid point (already carrying its own measured chart `px`),
+  finds the printed 10km UTM square containing it from the navaid's own
+  exact DCS position (`containing_utm_square` -- no label-reading needed,
+  UTM squares sit on round 10,000m boundaries), refines that square's 4
+  corners against the real decoded tiles (the same teal-grid centroid
+  refinement `refine` uses), fits one *local* affine from just those 4
+  corners (`chartfit_solve.fit_local_grid_square`), and reports the
+  navaid's own residual against that local fit -- curvature over the
+  whole mosaic cannot leak into an affine spanning only 10km.
 
 No `write` subcommand here (plan: `write` is Stage 2e, out of scope for a
-run that stops at the gate) -- `solve`'s and `accept`'s own output files
-are intermediate, not `fits/syria-32m.json`.
+run that stops at the gate) -- `solve`'s, `accept`'s and `local-gate`'s own
+output files are intermediate, not `fits/syria-32m.json`.
 
 Every points file this tool reads or writes is the same JSON record
 shape (`Point`/`point_to_dict`/`point_from_dict` below), so an operator
@@ -57,8 +69,12 @@ _RC_ROOT = _TOOLS_DIR.parent
 sys.path.insert(0, str(_RC_ROOT / "src"))
 sys.path.insert(0, str(_RC_ROOT.parent / "dcs-coords" / "src"))
 
-from dcs_coords import wgs84_to_dcs
-from dcs_coords.mgrs import utm_to_wgs84
+from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
+
+# `_utm_zone` is mgrs.py's own "natural zone for this lat/lon" rule (module
+# docstring there); `local-gate` needs it to pick the navaid's own zone
+# before calling the same module's forced-zone `wgs84_to_utm`/`utm_to_wgs84`.
+from dcs_coords.mgrs import _utm_zone, utm_to_wgs84, wgs84_to_utm
 from PIL import Image, ImageDraw
 
 from raster_chart_viewer import chartfit_solve
@@ -69,6 +85,7 @@ from raster_chart_viewer.chartfit_solve import (
     apply_affine,
     compute_residuals,
     fit_affine,
+    fit_local_grid_square,
     fit_per_sheet,
     gate_verdict,
     stratified_holdout_split,
@@ -752,6 +769,296 @@ def render_residual_svg(
 
 
 # --------------------------------------------------------------------------
+# `local-gate`: Stage 2c, U8 grid-square method (gate run 2).
+# --------------------------------------------------------------------------
+
+#: One printed 10km UTM square's 4 corners, labelled by offset from its
+#: south-west one -- the labels are arbitrary bookkeeping only;
+#: `fit_local_grid_square` does not care which corner is which, only that
+#: all 4 come from the same square.
+_CORNER_OFFSETS: tuple[tuple[str, int, int], ...] = (
+    ("sw", 0, 0),
+    ("se", 1, 0),
+    ("nw", 0, 1),
+    ("ne", 1, 1),
+)
+
+
+def containing_utm_square(
+    easting: float, northing: float, size_m: float = 10_000.0
+) -> dict[str, tuple[float, float]]:
+    """The printed `size_m`-wide UTM square containing `(easting,
+    northing)`, as its 4 corners' own exact `(easting, northing)`. UTM
+    squares sit on round `size_m` boundaries by definition, so which
+    square a point falls in needs no printed label -- only the point's
+    own (DCS-exact) position, which U8 gets from the navaid's `beacons.
+    lua` entry, never from where the chart prints the symbol (the
+    question being tested, not an input to it)."""
+    e0 = (easting // size_m) * size_m
+    n0 = (northing // size_m) * size_m
+    return {
+        name: (e0 + de * size_m, n0 + dn * size_m) for name, de, dn in _CORNER_OFFSETS
+    }
+
+
+def cmd_local_gate(
+    navaids_in: Path,
+    rough_affine_in: Path,
+    dcs_install: Path,
+    terrain: str,
+    tier_label: str,
+    half_window: int,
+    corner_uncertainty_m: float,
+    metres_per_px: float,
+    median_threshold_m: float,
+    max_threshold_m: float,
+    min_points: int,
+    min_sheets: int,
+    report_out: Path,
+    svg_out: Path | None,
+) -> dict[str, Any]:
+    """Stage 2c gate, U8 grid-square method: for each `navaids_in` point
+    (already carrying its own measured chart `px` -- picking that is a
+    separate, by-eye step, same as every other kind here), find its
+    containing 10km UTM square (`containing_utm_square`), refine that
+    square's 4 corners against the real decoded tiles (teal classifier,
+    same method `refine` uses for `kind="utm"` points), fit one local
+    affine from them (`chartfit_solve.fit_local_grid_square`), and report
+    the navaid's own residual against it. `rough_affine_in` is only a
+    *locator* -- it seeds each corner's search window, so its own
+    (possibly large) error does not enter the gate's own numbers, as long
+    as it is accurate enough to land `refine_centroid`'s search window on
+    the true grid line rather than a neighbouring one. Raises `ValueError`
+    naming the navaid if a corner's teal line cannot be found, or if a
+    navaid has no measured `px` yet -- never silently skipped."""
+    navaids = load_points(navaids_in)
+    rough_affine = _affine_from_dict(json.loads(rough_affine_in.read_text()))
+    source = open_chart_source(dcs_install, terrain, tier_label)
+
+    results: list[dict[str, Any]] = []
+    try:
+        for navaid in navaids:
+            if navaid.px is None:
+                raise ValueError(f"{navaid.id!r} has no measured px -- cannot gate it")
+            lat, lon = dcs_to_wgs84(terrain, navaid.xz[0], navaid.xz[1])
+            zone = _utm_zone(lat, lon)
+            north = lat >= 0.0
+            easting, northing = wgs84_to_utm(lat, lon, zone=zone)
+            corners_utm = containing_utm_square(easting, northing)
+
+            corner_points: list[ControlPoint] = []
+            for name, (corner_easting, corner_northing) in corners_utm.items():
+                corner_lat, corner_lon = utm_to_wgs84(
+                    zone, north, corner_easting, corner_northing
+                )
+                corner_xz = wgs84_to_dcs(terrain, corner_lat, corner_lon)
+                # Predict each corner *relative to the navaid's own
+                # measured px*, through only the rough affine's linear
+                # (scale/rotation) part -- never its absolute translation.
+                # Gate run 1 found the global affine's error grows with
+                # distance from its anchor (real tmerc curvature/meridian
+                # convergence compounding over the ~1000km mosaic, not a
+                # scale error -- stage2-gate-report.md); a corner is
+                # always within 10km of its own navaid, so anchoring on
+                # the navaid's own px cancels that drift, while the
+                # affine's linear part stays reliable at any range.
+                dx = corner_xz[0] - navaid.xz[0]
+                dz = corner_xz[1] - navaid.xz[1]
+                predicted_px = (
+                    navaid.px[0] + rough_affine.a * dx + rough_affine.b * dz,
+                    navaid.px[1] + rough_affine.d * dx + rough_affine.e * dz,
+                )
+                window = half_window + 20
+                col0 = max(0, int(predicted_px[0] - window))
+                row0 = max(0, int(predicted_px[1] - window))
+                col1 = int(predicted_px[0] + window)
+                row1 = int(predicted_px[1] + window)
+                image, origin_col, origin_row = decode_window(
+                    source, col0, row0, col1, row1
+                )
+                refined = refine_centroid(
+                    image,
+                    origin_col,
+                    origin_row,
+                    predicted_px,
+                    half_window,
+                    is_teal_grid,
+                )
+                if refined is None:
+                    raise ValueError(
+                        f"{navaid.id!r}: no teal grid line found near predicted "
+                        f"corner {name!r} ({predicted_px!r}) -- the rough affine's "
+                        "own error may exceed this corner's search window"
+                    )
+                corner_points.append(
+                    ControlPoint(
+                        id=f"{navaid.id}_corner_{name}",
+                        kind="utm",
+                        px=(refined[0], refined[1]),
+                        xz=corner_xz,
+                        xz_source="utm_forced_zone",
+                        px_source="auto_centroid",
+                        role="fit",
+                        uncertainty_m=corner_uncertainty_m,
+                    )
+                )
+
+            fit = fit_local_grid_square(
+                corner_points, navaid.px, navaid.xz, metres_per_px
+            )
+            results.append(
+                {
+                    "id": navaid.id,
+                    "label": navaid.label,
+                    "sheet": chartfit_solve.sheet_id_for_px(navaid.px),
+                    "navaid_px": list(navaid.px),
+                    "corner_residuals_m": {
+                        pr.point_id: pr.residual_m
+                        for pr in fit.corner_residuals.per_point
+                    },
+                    "corner_residual_median_m": fit.corner_residuals.overall.median_m,
+                    "corner_residual_max_m": fit.corner_residuals.overall.max_m,
+                    "predicted_xz": list(fit.predicted_xz),
+                    "actual_xz": list(fit.actual_xz),
+                    "residual_dx_m": fit.residual_dx_m,
+                    "residual_dz_m": fit.residual_dz_m,
+                    "residual_m": fit.residual_m,
+                    "residual_bearing_deg": fit.residual_bearing_deg,
+                }
+            )
+    finally:
+        source.reader.close()
+
+    # Reuse `gate_verdict` (U6) against a `ResidualReport` built from this
+    # run's own numbers -- it only reads `report.overall` and each
+    # `PointResidual`'s `sheet`, never `predicted_px`/`actual_px`, so a
+    # placeholder pair there is harmless (this report's own residual is in
+    # x/z metres, not a chart-px pair, so those fields have no meaningful
+    # value to carry here).
+    per_point = [
+        chartfit_solve.PointResidual(
+            point_id=r["id"],
+            kind="navaid",
+            sheet=r["sheet"],
+            predicted_px=(0.0, 0.0),
+            actual_px=(0.0, 0.0),
+            residual_m=r["residual_m"],
+        )
+        for r in results
+    ]
+    report = chartfit_solve.ResidualReport(
+        per_point=per_point,
+        overall=chartfit_solve.ResidualStats.from_values(
+            [r["residual_m"] for r in results]
+        ),
+        by_sheet={},
+        by_kind={},
+    )
+    verdict = gate_verdict(
+        report,
+        median_threshold_m=median_threshold_m,
+        max_threshold_m=max_threshold_m,
+        min_points=min_points,
+        min_sheets=min_sheets,
+    )
+
+    output = {
+        "verdict": {
+            "passed": verdict.passed,
+            "reason": verdict.reason,
+            "median_m": verdict.median_m,
+            "max_m": verdict.max_m,
+            "n_points": verdict.n_points,
+            "n_sheets": verdict.n_sheets,
+        },
+        "per_navaid": results,
+    }
+    report_out.write_text(json.dumps(output, indent=2))
+    if svg_out is not None:
+        svg_out.write_text(render_local_gate_svg(results, verdict))
+    return output
+
+
+def render_local_gate_svg(
+    results: list[dict[str, Any]], verdict: chartfit_solve.GateVerdict
+) -> str:
+    """An SVG of each navaid's residual vector over the chart's outline --
+    outline and sheet grid only, never chart imagery (root `CLAUDE.md`).
+    Direction comes from `residual_bearing_deg` under this project's chart
+    px axes (+z/east is +col/right, +x/north is -row/up -- the same
+    convention every `apply_affine` caller here already uses); magnitude
+    from `residual_m`. Neither is to the mosaic's own scale -- both are
+    exaggerated so a ~30-150m residual is visible on a 400px canvas, same
+    convention as `render_residual_svg`."""
+    mosaic_px = 32768
+    scale = 400.0 / mosaic_px
+    canvas = 400
+    vector_scale = 40.0
+
+    parts: list[str] = [
+        (
+            f'<svg xmlns="http://www.w3.org/2000/svg" '
+            f'viewBox="0 0 {canvas + 40} {canvas + 90}" '
+            f'font-family="monospace" font-size="10">'
+        ),
+        (
+            f'<rect x="20" y="20" width="{canvas}" height="{canvas}" '
+            'fill="none" stroke="black" stroke-width="2"/>'
+        ),
+    ]
+    for i in range(1, 4):
+        pos = 20 + canvas * i / 4
+        parts.append(
+            f'<line x1="{pos:.1f}" y1="20" x2="{pos:.1f}" y2="{20 + canvas}" '
+            'stroke="lightgray" stroke-width="1"/>'
+        )
+        parts.append(
+            f'<line x1="20" y1="{pos:.1f}" x2="{20 + canvas}" y2="{pos:.1f}" '
+            'stroke="lightgray" stroke-width="1"/>'
+        )
+
+    for r in results:
+        px_x = 20 + r["navaid_px"][0] * scale
+        px_y = 20 + r["navaid_px"][1] * scale
+        bearing_rad = math.radians(r["residual_bearing_deg"])
+        d_col = math.sin(bearing_rad)
+        d_row = -math.cos(bearing_rad)
+        arrow_len = min(vector_scale, r["residual_m"] / 5.0 + 4.0)
+        ex = px_x + d_col * arrow_len
+        ey = px_y + d_row * arrow_len
+        colour = (
+            "green"
+            if r["residual_m"] <= 100.0
+            else "orange"
+            if r["residual_m"] <= 200.0
+            else "red"
+        )
+        parts.append(
+            f'<circle cx="{px_x:.1f}" cy="{px_y:.1f}" r="2.5" fill="{colour}"/>'
+        )
+        parts.append(
+            f'<line x1="{px_x:.1f}" y1="{px_y:.1f}" x2="{ex:.1f}" y2="{ey:.1f}" '
+            f'stroke="{colour}" stroke-width="1.5" marker-end="url(#arrow)"/>'
+        )
+
+    verdict_colour = "green" if verdict.passed else "red"
+    parts.append(
+        '<defs><marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" '
+        'orient="auto"><path d="M0,0 L6,3 L0,6 Z"/></marker></defs>'
+    )
+    parts.append(
+        f'<text x="20" y="{canvas + 40}">median={verdict.median_m:.1f}m '
+        f"max={verdict.max_m:.1f}m n={verdict.n_points} sheets={verdict.n_sheets}</text>"
+    )
+    parts.append(
+        f'<text x="20" y="{canvas + 56}" fill="{verdict_colour}">'
+        f"{'PASS' if verdict.passed else 'FAIL'}: {verdict.reason}</text>"
+    )
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+# --------------------------------------------------------------------------
 # CLI.
 # --------------------------------------------------------------------------
 
@@ -816,6 +1123,22 @@ def _build_parser() -> argparse.ArgumentParser:
     accept.add_argument("--report-out", type=Path, required=True)
     accept.add_argument("--svg-out", type=Path, default=None)
 
+    local_gate = sub.add_parser("local-gate")
+    local_gate.add_argument("--navaids", type=Path, required=True)
+    local_gate.add_argument("--rough-affine", type=Path, required=True)
+    local_gate.add_argument("--dcs-install", type=Path, required=True)
+    local_gate.add_argument("--terrain", default="Syria")
+    local_gate.add_argument("--tier", default="32m")
+    local_gate.add_argument("--half-window", type=int, default=40)
+    local_gate.add_argument("--corner-uncertainty-m", type=float, default=64.0)
+    local_gate.add_argument("--metres-per-px", type=float, default=32.0)
+    local_gate.add_argument("--median-threshold-m", type=float, default=100.0)
+    local_gate.add_argument("--max-threshold-m", type=float, default=200.0)
+    local_gate.add_argument("--min-points", type=int, default=12)
+    local_gate.add_argument("--min-sheets", type=int, default=4)
+    local_gate.add_argument("--report-out", type=Path, required=True)
+    local_gate.add_argument("--svg-out", type=Path, default=None)
+
     return parser
 
 
@@ -873,6 +1196,24 @@ def main(argv: list[str] | None = None) -> None:
         result = cmd_accept(
             args.solved,
             args.features,
+            args.metres_per_px,
+            args.median_threshold_m,
+            args.max_threshold_m,
+            args.min_points,
+            args.min_sheets,
+            args.report_out,
+            args.svg_out,
+        )
+        print(json.dumps(result["verdict"], indent=2))
+    elif args.command == "local-gate":
+        result = cmd_local_gate(
+            args.navaids,
+            args.rough_affine,
+            args.dcs_install,
+            args.terrain,
+            args.tier,
+            args.half_window,
+            args.corner_uncertainty_m,
             args.metres_per_px,
             args.median_threshold_m,
             args.max_threshold_m,

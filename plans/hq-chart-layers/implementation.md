@@ -476,3 +476,115 @@ matches the sqlite's own `runway` feature count exactly; 8732 matches its `junct
 Saved `.claude/agent-memory/implementer/feedback_color_threshold_reuse_needs_visual_check.md` and
 `.claude/agent-memory/implementer/project_hq_chart_layers_single_affine_insufficient.md`, both
 staged with the rest of this commit.
+
+### Implementation Summary — Stage 2c gate, run 2 (U8 grid-square method, 2026-12-10)
+
+Task: re-measure the Stage 2c gate per U7 (navaids only) and U8 (one local affine per navaid, fit
+from its own printed 10km UTM square's 4 corners, instead of run 1's single global/per-sheet
+affine). Full account, including the per-navaid table and the diagnosis of why this run is
+**inconclusive rather than a second FAIL**: `plans/hq-chart-layers/stage2-gate-report-run2.md` +
+`.svg`.
+
+### Files Changed
+
+- `raster-chart-viewer/src/raster_chart_viewer/chartfit_solve.py` — added `bearing_deg` (compass
+  bearing of a `(dx, dz)` vector in this project's `x`=north/`z`=east convention, `0.0` for the
+  zero vector rather than raising) and `fit_local_grid_square`/`LocalGridFit` (U8's math: fit one
+  affine from a square's 4 corners, report that affine's own corner residual, map a feature pixel
+  through the inverse, return the residual vector against a known DCS x/z). Composes the existing
+  `fit_affine`/`compute_residuals`/`invert_affine`/`apply_affine` rather than duplicating any of
+  their math.
+- `raster-chart-viewer/tests/test_chartfit_solve.py` — 8 new synthetic tests for the above (bearing
+  cardinal directions, the zero-vector case, zero-residual-when-matching, a known offset's
+  magnitude/bearing on each axis, a perturbed-corner sanity check, the `>=3` corner requirement).
+- `raster-chart-viewer/tools/fit_chart.py` — new `local-gate` subcommand: `containing_utm_square`
+  (a navaid's printed 10km UTM square's 4 corners, from the navaid's own exact DCS position, never
+  from where the chart prints the symbol), `cmd_local_gate` (refines each corner via the existing
+  `refine_centroid`/`is_teal_grid`, fits the local affine, reuses `chartfit_solve.gate_verdict` for
+  U6 against a `ResidualReport` built from this run's own numbers — see "A local decision" below
+  for why that reuse is legitimate), and `render_local_gate_svg` (a dedicated renderer; residual
+  direction comes from `residual_bearing_deg` under this project's established chart-px axis
+  convention, not reused from `render_residual_svg`, which expects predicted/actual **pixel** pairs
+  this report's data does not carry).
+- `plans/hq-chart-layers/stage2-gate-report-run2.md` + `.svg` — the run's report.
+
+### A local, reversible decision not fully spelled out by the plan
+
+**Reusing `gate_verdict`/`ResidualReport`/`PointResidual` for a report whose residual is in x/z
+metres, not a chart-pixel pair.** `gate_verdict` only reads `report.overall` (a `ResidualStats`,
+built fresh from this run's own `residual_m` values) and each `PointResidual.sheet`; it never reads
+`predicted_px`/`actual_px`. Those two fields are set to `(0.0, 0.0)` placeholders in `local-gate`'s
+`PointResidual`s — harmless, since nothing downstream of `gate_verdict` reads them, and a forced fit
+into their original "model output px vs. measured px" semantics would have been a worse fit for this
+command's actual data than an honest placeholder. Flagged here rather than left silent, per the
+"state what would falsify X" standard — the falsifying check (`gate_verdict`'s own source) was run
+before writing this, not assumed.
+
+### Tests Added
+
+- `test_bearing_deg_cardinal_directions`, `test_bearing_deg_zero_vector_is_zero_not_a_raise`
+- `test_fit_local_grid_square_zero_residual_when_feature_matches_actual`
+- `test_fit_local_grid_square_residual_vector_and_bearing_north`
+- `test_fit_local_grid_square_residual_bearing_east`
+- `test_fit_local_grid_square_corner_residual_reflects_a_perturbed_corner`
+- `test_fit_local_grid_square_requires_at_least_three_corners`
+
+No new tests for `fit_chart.py`'s `local-gate`/`containing_utm_square` — consistent with this file's
+own existing convention (`tools/` is checked but not separately unit-tested, see this plan's Stage
+2b/2c section above and `raster-chart-viewer/CLAUDE.md`'s own note on `tools/send_test_sheet.py`);
+its logic was instead exercised directly against the real installed DCS terrain (below), which is a
+stronger check for exactly the failure mode this run found (a real-data measurement problem, not
+something a synthetic fixture would reproduce).
+
+### Live smoke-test cross-checks (real DCS data, not committed)
+
+Ran `local-gate` against the real installed
+`/mnt/f/Games/DCS World/Mods/terrains/Syria/RasterCharts/rasterCharts.zip` for 13 by-eye-picked
+navaids (12 survived to a number; TURAIF dropped — no teal corner found within a 150px window).
+**The run's own numbers are not trustworthy** — every surviving navaid's own corner residual came
+out 300-2150 m, two orders of magnitude over the "tens of metres" the method's own sanity check
+implies for a correctly-identified square. Diagnosed directly (not assumed): a 1800x1800px crop
+around GAZIANTEP's confirmed disc anchor shows one strong horizontal teal band (~29% width coverage)
+and no vertical band above ~5% coverage anywhere in the same crop — the automated locator has
+nothing reliable to find in that axis there, and silently falls back to averaging in noise. Full
+diagnosis and the resulting "inconclusive, not FAIL" verdict: `stage2-gate-report-run2.md`.
+
+### Checks
+
+- `raster-chart-viewer`: `ruff format --check` pass (`src`, `tests`, `tools`, run separately — a
+  combined multi-path invocation was refused by this worktree's command-complexity guard), `ruff
+  check` pass, `cd raster-chart-viewer && .venv/bin/mypy src` and `.venv/bin/mypy tools/fit_chart.py`
+  both "Success: no issues found", `.claude/scripts/fast-tests.sh raster-chart-viewer` — 133 passed;
+  `test_chartfit_solve.py` also run by name, unfiltered, `-v` — 27 passed (confirming the 8 new
+  tests individually, not just via `-k`).
+- No other subproject touched.
+
+### Notable Discoveries
+
+- **The printed teal UTM grid can be reliably absent in one axis over an area wider than a single
+  corner's search window** — a more severe version of gate run 1's already-documented "DXT5
+  compression erasing thin lines at specific spots": run 1 found scattered holes; this run found
+  one axis (vertical, near Gaziantep) effectively unusable across a 1800px-wide crop, confirmed by
+  direct pixel-density measurement, not inference.
+- **A local affine's own corner residual is close to a free, built-in check for "did the locator
+  find the right corners"** — every mis-located-corner case in this run showed a corner residual
+  hundreds to thousands of times larger than a correctly-identified square's own least-squares fit
+  should produce. Worth keeping regardless of which corner-locating method comes next.
+- **Seeding a corner's search window from a rough global affine's raw (absolute) prediction is not
+  viable even for a 10km-local search** — the crude 7-point affine's own residual at its own fit
+  points is already 310-2340 m (measured directly). Re-seeding relative to the navaid's own already-
+  measured px, through only the affine's linear (scale/rotation) part, fixed the very first failure
+  encountered (ALEPPO) and got 11 of 13 navaids within a 150px window — useful for a future attempt,
+  separate from this run's actual blocker.
+- **Many Syria chart navaid symbols are printed on or immediately against their airfield's own
+  disc**, not as a separately isolable circle — true for 8 of the 13 navaids measured this session
+  (Latakia, Konya, Diyarbakir, Beirut/Khaldeh, Damascus, BenGurion, Ramat David, Rosh-Pina), only
+  partially overlapping gate run 1's own note on this. Flagged per-navaid in the gate report as a
+  confidence caveat on the *symbol* pixel, separate from this run's *corner*-location problem.
+
+### Memory
+
+Saved `.claude/agent-memory/implementer/project_hq_chart_layers_teal_grid_corner_unreliable.md`
+(what the Gaziantep investigation found, and why "tens of metres" corner residual is the tell) and
+`.claude/agent-memory/implementer/feedback_rough_affine_seed_relative_not_absolute.md` (the
+anchoring fix), both staged with the rest of this commit.

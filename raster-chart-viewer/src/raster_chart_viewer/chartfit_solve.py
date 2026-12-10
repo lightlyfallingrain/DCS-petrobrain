@@ -24,6 +24,7 @@ chicken-and-egg problem -- the pixel already says which sheet it is in.
 
 from __future__ import annotations
 
+import math
 import random
 import statistics
 from collections.abc import Sequence
@@ -424,4 +425,73 @@ def gate_verdict(
         max_m=report.overall.max_m,
         n_points=report.overall.n,
         n_sheets=n_sheets,
+    )
+
+
+def bearing_deg(dx: float, dz: float) -> float:
+    """Compass bearing of the vector `(dx, dz)` -- `dx` is the DCS
+    x-axis (north) component, `dz` the z-axis (east) component, the same
+    convention `xz`/`dcs_coords` already use (`+proj=tmerc +axis=neu`).
+    0 deg = north, 90 deg = east, wrapped to `[0, 360)`. `(0, 0)` is
+    defined as `0.0` rather than raising -- a zero residual has no
+    direction, and a caller summarising many residuals should not need
+    to special-case it."""
+    return math.degrees(math.atan2(dz, dx)) % 360.0
+
+
+@dataclass(frozen=True, slots=True)
+class LocalGridFit:
+    """One U8 grid-square-local fit: an affine built from exactly one
+    printed 10km UTM square's 4 corner crossings, plus one feature's own
+    residual against it. `corner_residuals` is the fit's self-consistency
+    at those same 4 points (there are too few to hold any out) -- real,
+    expected to be small (tens of metres, plan U8) if the square's
+    crossings were measured cleanly, and a warning sign if not.
+    `predicted_xz` is the feature's chart pixel mapped through the
+    *inverse* of the local affine; `residual_*` compares that against
+    the feature's own DCS-side ground truth (e.g. a `beacons.lua` entry)
+    -- never the other way around, since the fit's input is the chart's
+    printed grid, not the feature."""
+
+    affine: AffineParams
+    corner_residuals: ResidualReport
+    predicted_xz: tuple[float, float]
+    actual_xz: tuple[float, float]
+    residual_dx_m: float
+    residual_dz_m: float
+    residual_m: float
+    residual_bearing_deg: float
+
+
+def fit_local_grid_square(
+    corners: Sequence[ControlPoint],
+    feature_px: tuple[float, float],
+    actual_xz: tuple[float, float],
+    metres_per_px: float,
+) -> LocalGridFit:
+    """Stage 2 U8: fit one affine from `corners` (a printed grid square's
+    4 crossings, each carrying its own measured chart px and its exact
+    DCS x/z from the printed UTM via `dcs_coords`), report that affine's
+    own residual at those same corners, then map `feature_px` through
+    its inverse to a predicted x/z and compare against `actual_xz`.
+
+    `corners` needs at least 3 non-collinear points (`fit_affine`'s own
+    requirement, surfaced here under the caller's feature); the intended
+    call always passes the square's 4 corners -- a caller measuring
+    fewer should say so rather than silently proceeding on 3."""
+    affine = fit_affine(corners)
+    corner_residuals = compute_residuals(affine, corners, metres_per_px)
+    inverse = invert_affine(affine)
+    predicted_xz = apply_affine(inverse, feature_px[0], feature_px[1])
+    dx_m = predicted_xz[0] - actual_xz[0]
+    dz_m = predicted_xz[1] - actual_xz[1]
+    return LocalGridFit(
+        affine=affine,
+        corner_residuals=corner_residuals,
+        predicted_xz=predicted_xz,
+        actual_xz=actual_xz,
+        residual_dx_m=dx_m,
+        residual_dz_m=dz_m,
+        residual_m=(dx_m**2 + dz_m**2) ** 0.5,
+        residual_bearing_deg=bearing_deg(dx_m, dz_m),
     )
