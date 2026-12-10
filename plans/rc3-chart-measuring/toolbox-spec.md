@@ -285,3 +285,8 @@ out, instead of fixed km sizes.
 - **U54** (user, 2026-12-11: *"the weathering and wear and tear effect in it moves when zooming
   -> remove the wear and tear effect"*): the grid's frame has no wear pattern, plain celluloid.
   (The rose and other tools keep theirs; not asked.)
+
+- **U55** (user, 2026-12-11: *"add tick marks to the scale at the edges. long tick every 5 km,
+  short every 1 km. No grid lines for them."*): black ticks from the square's edge out into the
+  frame on all four sides, 1.5 km at every 5 km, 0.7 km at every 1 km, none at the 10 km lines;
+  hidden when 1 km is under 3 screen px.

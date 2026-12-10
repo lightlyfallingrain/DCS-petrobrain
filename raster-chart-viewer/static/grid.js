@@ -31,6 +31,12 @@
   // square, carrying the labels; the frame is what grabs.
   var FRAME_KM = 5;
   var FRAME_PX = FRAME_KM * CHART_PX_PER_KM;
+  // U55: edge ticks into the frame, this long (km on the chart); a first cut sized to stay clear
+  // of the labels centred in the frame (FRAME_KM / 2 +- LABEL_SIZE_KM / 2 = 1.25 km from the edge
+  // at the nearest, and labels sit only at the 10 km lines anyway).
+  var TICK_LONG_KM = 1.5;
+  var TICK_SHORT_KM = 0.7;
+  var TICK_MIN_SCREEN_PX = 3;
   // U52 (user, 2026-12-10: "map-fixed font size for grid labels, km-scale. 2.5 km initially"):
   // the numbers are this tall on the chart, so they scale with the map like the printed grid's.
   // Left out when that is under LABEL_MIN_SCREEN_PX on screen (ruler.js/rose.js use the same 6).
@@ -255,6 +261,32 @@
             ctx.stroke();
             ctx.lineWidth = 2;
             ctx.strokeRect(0, 0, S, S);
+            // U55 (user, 2026-12-11: "add tick marks to the scale at the edges. long tick every 5 km,
+            // short every 1 km. No grid lines for them."): ticks from the square's edge out into the
+            // frame on all four sides; none at the 10 km lines (those carry a line and a label).
+            // Left out when 1 km is under TICK_MIN_SCREEN_PX on screen.
+            var kmPx = CHART_PX_PER_KM * scale;
+            if (kmPx >= TICK_MIN_SCREEN_PX) {
+              ctx.strokeStyle = INK;
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              for (var k = 1; k < GRID_SIDE_KM; k++) {
+                if (k % GRID_STEP_KM === 0) {
+                  continue;
+                }
+                var len = (k % 5 === 0 ? TICK_LONG_KM : TICK_SHORT_KM) * kmPx;
+                var t = k * kmPx;
+                ctx.moveTo(t, 0);
+                ctx.lineTo(t, -len);
+                ctx.moveTo(t, S);
+                ctx.lineTo(t, S + len);
+                ctx.moveTo(0, t);
+                ctx.lineTo(-len, t);
+                ctx.moveTo(S, t);
+                ctx.lineTo(S + len, t);
+              }
+              ctx.stroke();
+            }
             // U52 (user, 2026-12-10: "line labels (numbers) on all sides"): eastings in the frame's
             // north and south bands, northings in its west and east bands, LABEL_SIZE_KM tall on
             // the chart, in the rose's ink and lettering (U53).
