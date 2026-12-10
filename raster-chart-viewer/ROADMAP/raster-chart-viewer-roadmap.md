@@ -23,6 +23,8 @@ Plan: `plans/raster-chart-viewer/plan.md`. Facts: `raster-chart-viewer/research/
   installed terrains) — **DONE** 2026-11-16
 - [[RC-2]] — Chart tools, stage 1: freehand marker drawing on the 32m chart — **DONE** 2026-12-08
 - [[RC-3]] — Chart tools, stage 2: distance and bearing on the 32m chart
+- [[RC-4]] — HQ chart layers: a drawing API for sheets HQ lays on the 32m chart (Syria fit,
+  shared `dcs-coords` library)
 
 ## Backlog
 
@@ -31,3 +33,6 @@ Plan: `plans/raster-chart-viewer/plan.md`. Facts: `raster-chart-viewer/research/
 - [[RC-B2]] — Drawing and measuring tools on the 64m tier (deferred)
 - [[RC-B3]] — Hand-held instrument feel for the chart tools (deferred)
 - [[RC-B4]] — Drawing overlay redraw cost: double redraw per frame, no cache of finished strokes (monitor)
+- [[RC-B5]] — Chart fit for Caucasus (HQ chart layers; deferred)
+- [[RC-B6]] — Chart fit for Afghanistan (HQ chart layers; deferred)
+- [[RC-B7]] — Chart fit for Kola (HQ chart layers; deferred)
