@@ -608,6 +608,13 @@
 
   **Second-order effect on what follows:** none expected.
 
+  ## Map buttons removed — DONE 2026-12-10, merged to main as `6e36ed1b`
+
+  `feature/rc3-no-osd-buttons`, lightweight workflow. U49 (`toolbox-spec.md`): OpenSeadragon's
+  zoom/home/full-page buttons off (*"remove these buttons from the map top-left corner"*); wheel,
+  pinch and drag unchanged. Checks: `node --test` 236/236; headless page render shows no buttons.
+  **Live:** `#needs-flight` on `main`.
+
   ## Open questions for plan time
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined
