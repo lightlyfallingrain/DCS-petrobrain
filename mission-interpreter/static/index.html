@@ -385,7 +385,16 @@ var navEditMode = false;
 // or `null` before anything has ever been edited this run ("Clean" in
 // the plan's own state diagram).
 var navEditState = null;
-var navRecomputeTimer = null;
+// Text typed into a Place/MGRS field but not yet committed (no blur or
+// Enter yet), keyed "<rowIndex>:<field>". A re-render triggered by some
+// other row's recompute shows this text rather than the committed value,
+// so half-typed input is never wiped (user, 2026-12-10: check and
+// recompute "when input field loses focus, or enter is pressed").
+var navPendingInput = {};
+// True while `renderNavCard` swaps the table: some browsers fire `blur`
+// on a focused input as it is removed, which must not count as the pilot
+// leaving the field (it would recompute half-typed text).
+var navRendering = false;
 // Monotonically increasing request sequence number, plus the highest
 // sequence number whose response has actually been applied to
 // `navEditState.recomputed` -- a structural edit (insert/delete) fires
@@ -460,13 +469,7 @@ function runNavRecompute(page) {
   });
 }
 
-function scheduleNavRecompute(page) {
-  if (navRecomputeTimer) { window.clearTimeout(navRecomputeTimer); }
-  navRecomputeTimer = window.setTimeout(function () { runNavRecompute(page); }, 400);
-}
-
 function runNavRecomputeNow(page) {
-  if (navRecomputeTimer) { window.clearTimeout(navRecomputeTimer); navRecomputeTimer = null; }
   runNavRecompute(page);
 }
 
@@ -481,20 +484,60 @@ function onNavEditToggle(page) {
   renderNavCard(page);
 }
 
-function onNavFieldInput(page, rowIndex, field, value) {
-  navEditState.rows[rowIndex][field] = value ? value : null;
-  navEditState.rows[rowIndex].edited = true;
-  // Debounced -- not on every keystroke (plan: "~400 ms, or on blur/
-  // structural edit"); the field itself keeps focus until this fires.
-  scheduleNavRecompute(page);
+function onNavFieldInput(rowIndex, field, value) {
+  // Keystrokes only remember the text -- no check, no recompute (a
+  // per-keystroke recompute re-rendered the table mid-typing: "could not
+  // read MGRS" on every partial grid, and the field lost focus).
+  navPendingInput[rowIndex + ":" + field] = value;
+}
+
+function onNavFieldCommit(page, rowIndex, field, value) {
+  // Blur or Enter: validate and recompute, only if the text changed.
+  if (navRendering) { return; }
+  delete navPendingInput[rowIndex + ":" + field];
+  var row = navEditState.rows[rowIndex];
+  if (!row) { return; }
+  var next = value ? value : null;
+  if (next === row[field]) { return; }
+  row[field] = next;
+  row.edited = true;
+  runNavRecomputeNow(page);
+}
+
+function navFieldInput(page, rowIndex, field, committedValue) {
+  var key = rowIndex + ":" + field;
+  var shown = Object.prototype.hasOwnProperty.call(navPendingInput, key)
+    ? navPendingInput[key] : (committedValue || "");
+  var input = el("input", {
+    type: "text", value: shown,
+    "data-nav-row": String(rowIndex), "data-nav-field": field
+  });
+  input.addEventListener("input", function () {
+    onNavFieldInput(rowIndex, field, input.value);
+  });
+  input.addEventListener("blur", function () {
+    onNavFieldCommit(page, rowIndex, field, input.value);
+  });
+  input.addEventListener("keydown", function (event) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      onNavFieldCommit(page, rowIndex, field, input.value);
+    }
+  });
+  return input;
 }
 
 function onNavRowDelete(page, rowIndex) {
+  // Pending text is keyed by row index, which a delete/insert shifts.
+  // The trash/'+' click has already blurred (and so committed) any
+  // field being typed in, so nothing real is dropped here.
+  navPendingInput = {};
   navEditState.rows.splice(rowIndex, 1);
   runNavRecomputeNow(page);
 }
 
 function onNavRowInsert(page, position) {
+  navPendingInput = {};
   navEditState.rows.splice(position, 0, { place_name: null, mgrs: null, edited: true });
   runNavRecomputeNow(page);
 }
@@ -544,28 +587,16 @@ function renderNavTableEditable(page, recomputedRows, rowsState) {
       tr.appendChild(el("td", { class: "c" }));
     } else {
       var placeTd = el("td", {});
-      var placeInput = el("input", {
-        type: "text",
-        value: (rowsState[rowIndex] && rowsState[rowIndex].place_name) || ""
-      });
-      placeInput.addEventListener("input", function () {
-        onNavFieldInput(page, rowIndex, "place_name", placeInput.value);
-      });
-      placeTd.appendChild(placeInput);
+      placeTd.appendChild(navFieldInput(
+        page, rowIndex, "place_name", rowsState[rowIndex] && rowsState[rowIndex].place_name));
       tr.appendChild(placeTd);
 
       tr.appendChild(el("td", { class: "n", text: fmt(row.true_bearing_deg) }));
       tr.appendChild(el("td", { class: "n", text: navDistanceCell(row) }));
 
       var mgrsTd = el("td", {});
-      var mgrsInput = el("input", {
-        type: "text",
-        value: (rowsState[rowIndex] && rowsState[rowIndex].mgrs) || ""
-      });
-      mgrsInput.addEventListener("input", function () {
-        onNavFieldInput(page, rowIndex, "mgrs", mgrsInput.value);
-      });
-      mgrsTd.appendChild(mgrsInput);
+      mgrsTd.appendChild(navFieldInput(
+        page, rowIndex, "mgrs", rowsState[rowIndex] && rowsState[rowIndex].mgrs));
       tr.appendChild(mgrsTd);
 
       var trashTd = el("td", { class: "c" });
@@ -593,7 +624,16 @@ function renderNavCard(page) {
   var toggleBtn = document.getElementById("nav-edit-toggle");
   toggleBtn.textContent = navEditMode ? "Done" : "Edit";
 
-  container.innerHTML = "";
+  // A recompute response re-renders the table; keep the cursor in
+  // whichever Place/MGRS field had it (Enter keeps focus; a blur moved it).
+  var active = document.activeElement;
+  var focusRow = active && active.getAttribute ? active.getAttribute("data-nav-row") : null;
+  var focusField = focusRow !== null ? active.getAttribute("data-nav-field") : null;
+  var selStart = focusRow !== null ? active.selectionStart : null;
+  var selEnd = focusRow !== null ? active.selectionEnd : null;
+
+  navRendering = true;
+  try { container.innerHTML = ""; } finally { navRendering = false; }
   var rows = navEditState ? navEditState.recomputed : page.nav_table;
   if (!rows || !rows.length) {
     container.appendChild(emptyNote("no navigation plan"));
@@ -601,6 +641,14 @@ function renderNavCard(page) {
   }
   if (navEditMode) {
     container.appendChild(renderNavTableEditable(page, rows, navEditState.rows));
+    if (focusRow !== null) {
+      var again = container.querySelector(
+        'input[data-nav-row="' + focusRow + '"][data-nav-field="' + focusField + '"]');
+      if (again) {
+        again.focus();
+        if (selStart !== null) { again.setSelectionRange(selStart, selEnd); }
+      }
+    }
   } else {
     container.appendChild(renderNavTable(rows, navEditState ? navEditState.rows : null));
   }
