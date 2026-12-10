@@ -6,13 +6,20 @@
 <title>Pilot brief</title>
 <style>
   :root {
-    --bg: #e9edf0; --card: #f8fafb; --ink: #1b2329; --muted: #5b6770; --rule: #c9d1d7;
-    --accent: #2c5a9e;
+    /* Palette from the Petrobrain Milestones page: cockpit teal on
+       instrument paper, neutrals biased green (experiment, 2026-12-10). */
+    --bg: #EDEFEC; --card: #FFFFFF; --ink: #48574F; --muted: #6E7D74; --rule: #D3D9D1;
+    --accent: #1F6F63; --highlight: #A9741B; --red: #A93B30; --red-soft: #F3DAD6;
+    --shadow: 0 1px 2px rgba(19,32,29,.06), 0 6px 20px rgba(19,32,29,.05);
     --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
     --mono: ui-monospace, "SF Mono", "Consolas", monospace;
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #12171b; --card: #1a2126; --ink: #e2e8ec; --muted: #94a1aa; --rule: #2e3940; --accent: #7fb0f0; }
+    :root {
+      --bg: #0D1412; --card: #141D1A; --ink: #A3B2AA; --muted: #7B8D84; --rule: #2A3833;
+      --accent: #57B7A5; --highlight: #D9A440; --red: #DB6A5C; --red-soft: #351915;
+      --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.3);
+    }
   }
   * { box-sizing: border-box; }
   body {
@@ -29,12 +36,12 @@
   @media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } }
   .card {
     background: var(--card); border: 1px solid var(--rule); border-radius: 6px;
-    padding: 16px 18px; display: grid; gap: 16px; min-width: 0;
+    padding: 16px 18px; display: grid; gap: 16px; min-width: 0; box-shadow: var(--shadow);
   }
   .sec { display: grid; gap: 6px; }
   .sec h2 {
     font-size: 12px; letter-spacing: .07em; text-transform: uppercase;
-    margin: 0; color: var(--muted); font-weight: 600;
+    margin: 0; color: var(--accent); font-weight: 600;
   }
   .mono { font-family: var(--mono); font-size: 13.5px; }
   .line { margin: 0; }
@@ -66,7 +73,7 @@
   .note { color: var(--muted); font-size: 13px; }
   h3.subhead {
     font-size: 11px; letter-spacing: .05em; text-transform: uppercase;
-    margin: 4px 0 0; color: var(--muted); font-weight: 600;
+    margin: 4px 0 0; color: var(--accent); font-weight: 600;
   }
   .radio-presets { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   .imgs { position: sticky; top: 16px; }
@@ -74,12 +81,12 @@
   figure img { width: 100%; height: auto; border-radius: 4px; border: 1px solid var(--rule); display: block; }
   figcaption { font-size: 12px; color: var(--muted); }
   .empty { color: var(--muted); font-style: italic; }
-  #error { color: #b44; }
+  #error { color: var(--red); }
   /* Nav-plan edit mode (`plans/mi-brief-nav-edit/plan.md`). */
   .sec-header { display: flex; justify-content: space-between; align-items: baseline; }
   button.nav-btn {
     font-family: var(--sans); font-size: 12px; font-weight: 600;
-    background: var(--card); color: var(--muted); border: 1px solid var(--muted);
+    background: var(--card); color: var(--accent); border: 1px solid var(--accent);
     border-radius: 4px; padding: 3px 10px; cursor: pointer;
   }
   table.nav-table input {
@@ -90,12 +97,12 @@
   /* A row the pilot typed or inserted -- subtly marked, never loud
      (goal-check answer 5): a left accent only, same cell colours
      otherwise. */
-  tr.nav-row-edited td:first-child { border-left: 3px solid var(--accent); }
+  tr.nav-row-edited td:first-child { border-left: 3px solid var(--highlight); }
   /* A row whose MGRS was refused -- distinct from an ordinary blank
      cell (plan amendment, alignment.md Finding 1 / E6): "a dash alone
      does not say refused, only not computed." */
-  tr.nav-row-error td { background: rgba(180, 68, 68, 0.12); }
-  tr.nav-row-error-detail td { color: #b44; font-size: 12px; font-family: var(--sans); border-bottom: 1px solid var(--rule); }
+  tr.nav-row-error td { background: var(--red-soft); }
+  tr.nav-row-error-detail td { color: var(--red); font-size: 12px; font-family: var(--sans); border-bottom: 1px solid var(--rule); }
   tr.nav-row-separator td { padding: 0; border-bottom: none; text-align: left; }
   /* Plain edit mode for the other sections (MI-9 follow-up, 2026-12-10:
      "simple text box ... no checks, no logic" / "same kind of table row
@@ -107,8 +114,8 @@
   }
   table.edit-table textarea { resize: vertical; }
   textarea.edit-text { resize: vertical; padding: 4px 6px; }
-  .edited-text { white-space: pre-wrap; border-left: 3px solid var(--accent); padding-left: 8px; margin: 0; }
-  .edited-block { border-left: 3px solid var(--accent); padding-left: 8px; display: grid; gap: 10px; }
+  .edited-text { white-space: pre-wrap; border-left: 3px solid var(--highlight); padding-left: 8px; margin: 0; }
+  .edited-block { border-left: 3px solid var(--highlight); padding-left: 8px; display: grid; gap: 10px; }
   button.nav-insert-btn {
     font-family: var(--sans); font-size: 11px; line-height: 1; color: var(--muted);
     background: transparent; border: 1px dashed var(--rule); border-radius: 3px;
