@@ -14,7 +14,7 @@ approved / U3 - approved / diagrams ok").
 ## Stage 1 — the edit itself, stateless/lookup-only
 
 - [x] **Stage 1 — MGRS inverse, `/mgrs_to_position`, `nav-recompute`, edit-mode UI.**
-  #status/done · #needs-flight · merged `<merge-sha-to-fill-in-at-merge>`
+  #status/done · #needs-flight · merged `7c4f2f48` (2026-12-10)
 
   DoD-passed 2026-12-10 against tip `b19e06f0` (fast-forwarded cleanly from this worktree's
   `main`-tip base). Built:
