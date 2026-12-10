@@ -163,3 +163,61 @@ the product.
 5. Waypoint numbers: does the start point show as "0", as in the Mission Editor and F10 map?
 6. Colour convention for HQ sheets as more arrive: own and friendly in red with enemy in blue (the
    Soviet chart habit), or the NATO way round? The first caller's choice sets it.
+
+## Plan check — 2026-12-10
+
+**Verdict:** CONCERNS
+
+Every open assumption the goal check named is settled, and settled the way that serves the why —
+including round 3's direct override of E6 (new sheet per send, not a replace), which the plan
+carries consistently through its diagrams, stage text, test list and the co-moving-fields table
+(no stray "on top" survives outside the superseded-recommendation box; U2 "to bottom" is applied
+in both diagrams, the Stage 4 test list and the co-moving-fields table). One gap below keeps this
+from ALIGNED.
+
+| expectation | stage | status |
+|---|---|---|
+| E1 | Stage 2 (2c gate, >=12 DCS features over >=4 sheets, edges included, U6) + Stage 5 (flight check) | met |
+| E2 | Stage 3 API (generic polyline/circle/text, caller's content) | met — the actual route content is MI's to send, scoped out and tracked as [[MI-B9]], which names this split itself |
+| E3 | Stage 3 (draft invisible to GET) + Stage 4 (`mergeSheets` adds a whole published sheet, slides on) | met |
+| E4 | Stage 3 (disk-persisted `SheetStore`) + Stage 4 (poll by any tab/device, independent of send-time viewer state) | met |
+| E5 | Stage 4 (arrived sheet is `{id, name, visible, strokes, hq}` — an ordinary layer; bin synced server-side) | met |
+| E6 | superseded by the user (round 3: new sheet each send, player deletes the old one) — the plan builds the override, not the original E6 | met, superseded |
+| E7 | Stage 3/4 (nothing is ever overwritten; U4 cross-device bin stops delivery only) for the normal case | met, with a gap — see Finding 1 |
+| E8 | Stage 3 (every failure path is a 4xx, nothing stored/drawn on a bad batch) for the viewer's half | deferred → [[MI-B9]] ("A refusal from the viewer is shown on the briefing page and never ignored (E8)") |
+| E9 | the caller's numbers, unchanged in transit (API never relabels) | deferred → [[MI-B9]] ("The numbers on the chart are the briefing page's numbers (goal check E9)") |
+| E10 | already built, not reopened by this plan | deferred → [[MI-1.5]] (done; [[MI-B9]] cites it: "Only crew-available content is sent (E10, [[MI-1.5]])") |
+
+### Findings
+
+1. **The published-sheet cap has no stated overflow behaviour, and either filling breaks an
+   expectation this plan otherwise holds.** — lens: Sane values / the non-obvious case
+   - Assumption: "Published (not binned) per terrain: at most 50" (Bounds table) is enforced
+     somehow once a terrain's un-binned sheet count reaches it, the same way the draft cap is
+     (429 `too many drafts`).
+   - In the sim: nothing in Stage 3's route table, test list, or the sheet-lifecycle diagram says
+     what happens at the 50th published-and-unbinned sheet for a terrain. Round 3's own model is
+     "new sheet each send, player deletes the old one" — nothing is meant to disappear except by
+     the player's own bin. If the cap is enforced by silently evicting the oldest published sheet,
+     that is HQ removing a sheet the player never binned, which breaks E7 ("never silently lost")
+     and the round-3 model it rests on. If instead a new `POST .../sheets` is rejected once the cap
+     is hit, with no error path listed for it, that is a send that fails with nothing surfacing to
+     the caller — the same shape E8 exists to prevent, just at creation instead of at marks.
+   - The pilot would see either an HQ sheet he never binned vanish from the stack, or a "send"
+     from the briefing page that silently does nothing once 50 old route sheets have piled up
+     because he has not been binning them (the normal case the plan expects, since round 3 puts
+     deletion on him, not on an automatic replace).
+   - Grounded in: plan.md Bounds table (`Published (not binned) per terrain | at most 50`) against
+     the sheet-lifecycle `stateDiagram-v2` and the Stage 3 route/test list, neither of which
+     mentions this transition; `alignment.md`'s own E7 wording ("never silently lost").
+   - Suggests: the plan states which way the cap resolves — most consistently with the user's own
+     model, a 429 on `POST .../sheets` once the cap is hit, surfaced to the caller the same way as
+     `terrain_not_fitted`, never a silent evict of a sheet the player did not bin.
+
+### Questions for the user
+
+- None beyond the six goal-check questions above, which the plan still carries as open for U1/U2
+  confirmation-in-practice (U1's "coherent vs irregular offset" branch; U2 already answered). The
+  published-cap gap (Finding 1) is a plan completeness issue, not a question only you can answer —
+  recommend: reject the create with a 429 once the cap is hit, surfaced to the caller like
+  `terrain_not_fitted`, and never auto-evict an unbinned sheet.
