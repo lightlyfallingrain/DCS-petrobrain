@@ -1,0 +1,888 @@
+#!/usr/bin/env python3
+"""Operator CLI for a chart <-> DCS x/z fit (plan `plans/hq-chart-layers/
+plan.md` Stage 2). Not part of the runtime service -- `chartfit_solve.py`
+(pure Python, no DCS/image dependency) holds the math this tool drives;
+this file adds the DCS install (`raster_chart_viewer.discovery`/`mosaic`/
+`ddsmip`, read-only) and `dcs_coords` (lat/lon/UTM -> DCS x/z) on top.
+
+Subcommands, in the order an operator runs them (plan Stage 2b/2c):
+
+- `seed`: a handful of hand-picked graticule/UTM crossings (already
+  carrying both `xz` and a measured `px`) -> one coarse global affine.
+- `predict`: every whole-degree graticule crossing and 10km UTM crossing
+  (forced zone) in a lat/lon box, through the current affine, to chart
+  px -- for an operator to go look at.
+- `crops`: PNG crops around a list of points' `px` (or `predicted_px` if
+  `px` is not yet set), with a crosshair at the centre, to a scratch
+  directory -- **never committed** (root `CLAUDE.md`: chart imagery is
+  Eagle Dynamics', never kept). For by-eye picking and spot checks.
+- `refine`: automatic local centroid refinement of each `predicted_px`
+  against the real decoded tiles, for a graticule (black) or UTM (teal)
+  crossing -- a convenience default; a crop should still be read before
+  trusting a refined point for `solve`/`accept`.
+  Every one of a set of points with the same intended `role` that this
+  file read the reply for
+- `solve`: fit the global affine and the per-sheet model from every
+  `fit`-role point with both `xz` and `px` set, report both candidates'
+  held-out residuals (stratified by sheet, `chartfit_solve.
+  stratified_holdout_split`), and write the solved model.
+- `accept`: the Stage 2c gate -- residuals of a solved model against
+  DCS-feature control points (`kind="navaid"` etc.) with their own
+  picked `px`, the verdict (`chartfit_solve.gate_verdict`), and an SVG of
+  the residual vectors over the chart's outline (never the chart image
+  itself).
+
+No `write` subcommand here (plan: `write` is Stage 2e, out of scope for a
+run that stops at the gate) -- `solve`'s and `accept`'s own output files
+are intermediate, not `fits/syria-32m.json`.
+
+Every points file this tool reads or writes is the same JSON record
+shape (`Point`/`point_to_dict`/`point_from_dict` below), so an operator
+can hand-edit one between steps (e.g. after reading a crop) without
+reshaping anything.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, Literal, cast
+
+_TOOLS_DIR = Path(__file__).resolve().parent
+_RC_ROOT = _TOOLS_DIR.parent
+sys.path.insert(0, str(_RC_ROOT / "src"))
+sys.path.insert(0, str(_RC_ROOT.parent / "dcs-coords" / "src"))
+
+from dcs_coords import wgs84_to_dcs
+from dcs_coords.mgrs import utm_to_wgs84
+from PIL import Image, ImageDraw
+
+from raster_chart_viewer import chartfit_solve
+from raster_chart_viewer.chartfit_solve import (
+    AffineParams,
+    ControlPoint,
+    PerSheetModel,
+    apply_affine,
+    compute_residuals,
+    fit_affine,
+    fit_per_sheet,
+    gate_verdict,
+    stratified_holdout_split,
+)
+from raster_chart_viewer.ddsmip import decode_mip
+from raster_chart_viewer.discovery import (
+    BatchZipReader,
+    TileLocation,
+    batch_tile_reader,
+    discover_terrains,
+)
+from raster_chart_viewer.mosaic import TILE_SIZE_PX, MosaicGrid
+
+Kind = Literal[
+    "graticule", "utm", "navaid", "runway_end", "runway_axis", "road_junction"
+]
+PxSource = Literal["auto_centroid", "by_eye"]
+Role = Literal["fit", "holdout", "acceptance"]
+Status = Literal["predicted", "refined", "rejected", "confirmed"]
+
+
+@dataclass(frozen=True, slots=True)
+class Point:
+    """One working record. `xz` is known analytically for `graticule`/
+    `utm` (the printed grid, converted through the confirmed tmerc/UTM)
+    and read directly from DCS data for every other kind -- never
+    measured. `px`/`px_source`/`uncertainty_m` are `None` until a
+    `predict`/`refine`/by-eye step fills them."""
+
+    id: str
+    kind: Kind
+    label: str
+    xz: tuple[float, float]
+    xz_source: str
+    role: Role
+    status: Status
+    predicted_px: tuple[float, float] | None = None
+    px: tuple[float, float] | None = None
+    px_source: PxSource | None = None
+    uncertainty_m: float | None = None
+
+    def to_control_point(self) -> ControlPoint:
+        if self.px is None or self.uncertainty_m is None or self.px_source is None:
+            raise ValueError(
+                f"point {self.id!r} has no measured px/uncertainty_m/px_source yet "
+                "-- cannot use it in a fit or an acceptance check"
+            )
+        return ControlPoint(
+            id=self.id,
+            kind=self.kind,
+            px=self.px,
+            xz=self.xz,
+            xz_source=self.xz_source,
+            px_source=self.px_source,
+            role=self.role,
+            uncertainty_m=self.uncertainty_m,
+        )
+
+
+def point_to_dict(p: Point) -> dict[str, Any]:
+    return {
+        "id": p.id,
+        "kind": p.kind,
+        "label": p.label,
+        "xz": list(p.xz),
+        "xz_source": p.xz_source,
+        "role": p.role,
+        "status": p.status,
+        "predicted_px": list(p.predicted_px) if p.predicted_px is not None else None,
+        "px": list(p.px) if p.px is not None else None,
+        "px_source": p.px_source,
+        "uncertainty_m": p.uncertainty_m,
+    }
+
+
+def point_from_dict(d: dict[str, Any]) -> Point:
+    return Point(
+        id=d["id"],
+        kind=d["kind"],
+        label=d["label"],
+        xz=(d["xz"][0], d["xz"][1]),
+        xz_source=d["xz_source"],
+        role=d["role"],
+        status=d["status"],
+        predicted_px=tuple(d["predicted_px"]) if d.get("predicted_px") else None,
+        px=tuple(d["px"]) if d.get("px") else None,
+        px_source=d.get("px_source"),
+        uncertainty_m=d.get("uncertainty_m"),
+    )
+
+
+def load_points(path: Path) -> list[Point]:
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    return [point_from_dict(d) for d in raw]
+
+
+def save_points(path: Path, points: list[Point]) -> None:
+    path.write_text(
+        json.dumps([point_to_dict(p) for p in points], indent=2), encoding="utf-8"
+    )
+
+
+# --------------------------------------------------------------------------
+# xz helpers for the printed grid -- the only place lat/lon/UTM enters this
+# tool (plan: "There is no lat/lon at runtime").
+# --------------------------------------------------------------------------
+
+
+def xz_for_graticule(theatre: str, lat: float, lon: float) -> tuple[float, float]:
+    return wgs84_to_dcs(theatre, lat, lon)
+
+
+def xz_for_utm(
+    theatre: str, zone: int, north: bool, easting: float, northing: float
+) -> tuple[float, float]:
+    lat, lon = utm_to_wgs84(zone, north, easting, northing)
+    return wgs84_to_dcs(theatre, lat, lon)
+
+
+def generate_graticule_crossings(
+    lat_min: float, lat_max: float, lon_min: float, lon_max: float, step_deg: float
+) -> list[tuple[float, float]]:
+    """Every whole-`step_deg` lat/lon crossing inside the box, inclusive."""
+    lats = _degree_range(lat_min, lat_max, step_deg)
+    lons = _degree_range(lon_min, lon_max, step_deg)
+    return [(lat, lon) for lat in lats for lon in lons]
+
+
+def _degree_range(lo: float, hi: float, step: float) -> list[float]:
+    start = math.ceil(lo / step) * step
+    values = []
+    v = start
+    while v <= hi + 1e-9:
+        values.append(round(v, 6))
+        v += step
+    return values
+
+
+def generate_utm_crossings(
+    zone: int,
+    north: bool,
+    easting_min: float,
+    easting_max: float,
+    northing_min: float,
+    northing_max: float,
+    step_m: float = 10_000.0,
+) -> list[tuple[float, float]]:
+    """Every `step_m` UTM easting/northing crossing inside the box, for
+    one forced `zone` (a chart near a zone boundary prints more than one
+    zone's grid -- the caller runs this once per zone it wants)."""
+    eastings = _grid_range(easting_min, easting_max, step_m)
+    northings = _grid_range(northing_min, northing_max, step_m)
+    return [(e, n) for e in eastings for n in northings]
+
+
+def _grid_range(lo: float, hi: float, step: float) -> list[float]:
+    start = math.ceil(lo / step) * step
+    values = []
+    v = start
+    while v <= hi + 1e-6:
+        values.append(v)
+        v += step
+    return values
+
+
+# --------------------------------------------------------------------------
+# Tile access (read-only against the installed DCS tree).
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class ChartSource:
+    grid: MosaicGrid
+    tiles: dict[Any, TileLocation]
+    reader: BatchZipReader
+
+
+def open_chart_source(dcs_install: Path, terrain: str, tier_label: str) -> ChartSource:
+    terrains = discover_terrains(dcs_install)
+    if terrain not in terrains:
+        raise ValueError(f"terrain {terrain!r} not found under {dcs_install}")
+    tiles = terrains[terrain].tiles_for_label(tier_label)
+    if tiles is None:
+        raise ValueError(f"terrain {terrain!r} has no {tier_label!r} tier")
+    grid = MosaicGrid(tiles.keys())
+    return ChartSource(grid=grid, tiles=tiles, reader=batch_tile_reader())
+
+
+def decode_window(
+    source: ChartSource, col_min: int, row_min: int, col_max: int, row_max: int
+) -> tuple[Image.Image, int, int]:
+    """Decode every tile touching the global pixel window
+    `[col_min, col_max) x [row_min, row_max)`, returning the stitched
+    image plus the global pixel coordinate of its top-left corner."""
+    tile_col_min, tile_row_min = col_min // TILE_SIZE_PX, row_min // TILE_SIZE_PX
+    tile_col_max = (col_max - 1) // TILE_SIZE_PX
+    tile_row_max = (row_max - 1) // TILE_SIZE_PX
+    width = (tile_col_max - tile_col_min + 1) * TILE_SIZE_PX
+    height = (tile_row_max - tile_row_min + 1) * TILE_SIZE_PX
+    canvas = Image.new("RGB", (width, height), (40, 40, 40))
+    for tile_row in range(tile_row_min, tile_row_max + 1):
+        for tile_col in range(tile_col_min, tile_col_max + 1):
+            key = source.grid.key_at(tile_col, tile_row)
+            if key is None:
+                continue
+            loc = source.tiles[key]
+            data = source.reader(loc)
+            tile_img = decode_mip(data, 0).convert("RGB")
+            canvas.paste(
+                tile_img,
+                (
+                    (tile_col - tile_col_min) * TILE_SIZE_PX,
+                    (tile_row - tile_row_min) * TILE_SIZE_PX,
+                ),
+            )
+    origin_col = tile_col_min * TILE_SIZE_PX
+    origin_row = tile_row_min * TILE_SIZE_PX
+    crop_box = (
+        col_min - origin_col,
+        row_min - origin_row,
+        col_max - origin_col,
+        row_max - origin_row,
+    )
+    cropped = canvas.crop(crop_box)
+    return cropped, col_min, row_min
+
+
+# --------------------------------------------------------------------------
+# Pixel classifiers, from the measured chart-ink colours (research notes
+# `2026-12-08-chart-scale-mgrs.md` for teal, extended here for black ink).
+# --------------------------------------------------------------------------
+
+
+def is_teal_grid(r: int, g: int, b: int) -> bool:
+    return (
+        (g - r > 20) and (b - r > 10) and (g > 70) and (abs(g - b) < 45) and (r < 160)
+    )
+
+
+def is_dark_ink(r: int, g: int, b: int) -> bool:
+    return r < 90 and g < 90 and b < 90
+
+
+def refine_centroid(
+    image: Image.Image,
+    origin_col: int,
+    origin_row: int,
+    guess_px: tuple[float, float],
+    half_window: int,
+    classifier: Any,
+    min_matches: int = 20,
+) -> tuple[float, float, int] | None:
+    """Weighted centroid of matching pixels within `half_window` of
+    `guess_px` (global coordinates). Returns `None` if fewer than
+    `min_matches` pixels match -- a caller treats that as "no clean
+    crossing found here", never as a silently-accepted guess."""
+    gx, gy = guess_px[0] - origin_col, guess_px[1] - origin_row
+    x0 = max(0, int(gx - half_window))
+    y0 = max(0, int(gy - half_window))
+    x1 = min(image.width, int(gx + half_window))
+    y1 = min(image.height, int(gy + half_window))
+    if x1 <= x0 or y1 <= y0:
+        return None
+    region = image.crop((x0, y0, x1, y1))
+    pixels = region.load()
+    assert pixels is not None
+    total = 0
+    sx = 0.0
+    sy = 0.0
+    for y in range(region.height):
+        for x in range(region.width):
+            r, g, b = cast("tuple[int, int, int]", pixels[x, y])
+            if classifier(r, g, b):
+                total += 1
+                sx += x
+                sy += y
+    if total < min_matches:
+        return None
+    centroid_x = x0 + sx / total
+    centroid_y = y0 + sy / total
+    return centroid_x + origin_col, centroid_y + origin_row, total
+
+
+# --------------------------------------------------------------------------
+# Subcommands.
+# --------------------------------------------------------------------------
+
+
+def cmd_seed(points_in: Path, affine_out: Path) -> AffineParams:
+    """Fit one coarse global affine from a handful of hand-picked
+    points, each already carrying `xz` and a measured `px`."""
+    points = load_points(points_in)
+    control_points = [p.to_control_point() for p in points]
+    affine = fit_affine(control_points)
+    affine_out.write_text(json.dumps(_affine_to_dict(affine), indent=2))
+    return affine
+
+
+def _affine_to_dict(a: AffineParams) -> dict[str, float]:
+    return {"a": a.a, "b": a.b, "c": a.c, "d": a.d, "e": a.e, "f": a.f}
+
+
+def _affine_from_dict(d: dict[str, float]) -> AffineParams:
+    return AffineParams(a=d["a"], b=d["b"], c=d["c"], d=d["d"], e=d["e"], f=d["f"])
+
+
+def cmd_predict(
+    affine_in: Path,
+    theatre: str,
+    lat_min: float,
+    lat_max: float,
+    lon_min: float,
+    lon_max: float,
+    graticule_step_deg: float,
+    utm_zones: list[tuple[int, bool]],
+    utm_step_m: float,
+    utm_easting_bounds: tuple[float, float],
+    utm_northing_bounds: tuple[float, float],
+    out_path: Path,
+) -> list[Point]:
+    """Every whole-degree graticule crossing and every `utm_step_m` UTM
+    crossing (per forced zone in `utm_zones`) in the box, through the
+    current affine, to a predicted chart px."""
+    affine = _affine_from_dict(json.loads(affine_in.read_text()))
+    points: list[Point] = []
+
+    for lat, lon in generate_graticule_crossings(
+        lat_min, lat_max, lon_min, lon_max, graticule_step_deg
+    ):
+        xz = xz_for_graticule(theatre, lat, lon)
+        predicted_px = apply_affine(affine, xz[0], xz[1])
+        points.append(
+            Point(
+                id=f"grat_{lat:.1f}_{lon:.1f}",
+                kind="graticule",
+                label=f"lat={lat:.1f} lon={lon:.1f}",
+                xz=xz,
+                xz_source="tmerc_from_printed_latlon",
+                role="fit",
+                status="predicted",
+                predicted_px=predicted_px,
+            )
+        )
+
+    for zone, north in utm_zones:
+        for easting, northing in generate_utm_crossings(
+            zone,
+            north,
+            utm_easting_bounds[0],
+            utm_easting_bounds[1],
+            utm_northing_bounds[0],
+            utm_northing_bounds[1],
+            utm_step_m,
+        ):
+            xz = xz_for_utm(theatre, zone, north, easting, northing)
+            predicted_px = apply_affine(affine, xz[0], xz[1])
+            points.append(
+                Point(
+                    id=f"utm_{zone}{'N' if north else 'S'}_{easting:.0f}_{northing:.0f}",
+                    kind="utm",
+                    label=f"zone={zone} E={easting:.0f} N={northing:.0f}",
+                    xz=xz,
+                    xz_source="utm_forced_zone",
+                    role="fit",
+                    status="predicted",
+                    predicted_px=predicted_px,
+                )
+            )
+
+    save_points(out_path, points)
+    return points
+
+
+def cmd_refine(
+    points_in: Path,
+    dcs_install: Path,
+    terrain: str,
+    tier_label: str,
+    half_window: int,
+    centroid_uncertainty_m: float,
+    metres_per_px: float,
+    out_path: Path,
+) -> list[Point]:
+    """Automatic local-centroid refinement of every `predicted`-status
+    point against the real decoded tiles. `graticule` points use the
+    black-ink classifier, `utm` points the teal classifier; any other
+    kind is passed through unchanged (its px comes from a feature
+    export + by-eye pick, not this classifier pair)."""
+    points = load_points(points_in)
+    source = open_chart_source(dcs_install, terrain, tier_label)
+    refined: list[Point] = []
+    try:
+        for p in points:
+            if p.status != "predicted" or p.predicted_px is None:
+                refined.append(p)
+                continue
+            if p.kind not in ("graticule", "utm"):
+                refined.append(p)
+                continue
+            classifier = is_dark_ink if p.kind == "graticule" else is_teal_grid
+            window_px = half_window + 20
+            col0 = max(0, int(p.predicted_px[0] - window_px))
+            row0 = max(0, int(p.predicted_px[1] - window_px))
+            col1 = int(p.predicted_px[0] + window_px)
+            row1 = int(p.predicted_px[1] + window_px)
+            image, origin_col, origin_row = decode_window(
+                source, col0, row0, col1, row1
+            )
+            result = refine_centroid(
+                image, origin_col, origin_row, p.predicted_px, half_window, classifier
+            )
+            if result is None:
+                refined.append(replace(p, status="rejected"))
+                continue
+            refined_px = (result[0], result[1])
+            refined.append(
+                replace(
+                    p,
+                    px=refined_px,
+                    px_source="auto_centroid",
+                    uncertainty_m=centroid_uncertainty_m,
+                    status="refined",
+                )
+            )
+    finally:
+        source.reader.close()
+    save_points(out_path, refined)
+    return refined
+
+
+def cmd_crops(
+    points_in: Path,
+    dcs_install: Path,
+    terrain: str,
+    tier_label: str,
+    out_dir: Path,
+    half_window: int,
+) -> list[Path]:
+    """PNG crops centred on each point's `px` (or `predicted_px` if `px`
+    is unset), with a crosshair marked -- for by-eye picking/spot
+    checks. **Scratch only; never committed** (module docstring)."""
+    points = load_points(points_in)
+    source = open_chart_source(dcs_install, terrain, tier_label)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    try:
+        for p in points:
+            centre = p.px if p.px is not None else p.predicted_px
+            if centre is None:
+                continue
+            col0 = max(0, int(centre[0] - half_window))
+            row0 = max(0, int(centre[1] - half_window))
+            col1 = int(centre[0] + half_window)
+            row1 = int(centre[1] + half_window)
+            image, origin_col, origin_row = decode_window(
+                source, col0, row0, col1, row1
+            )
+            draw = ImageDraw.Draw(image)
+            cx, cy = centre[0] - origin_col, centre[1] - origin_row
+            draw.line((cx - 15, cy, cx + 15, cy), fill=(255, 0, 255), width=2)
+            draw.line((cx, cy - 15, cx, cy + 15), fill=(255, 0, 255), width=2)
+            out_path = out_dir / f"{p.id}.png"
+            image.save(out_path)
+            written.append(out_path)
+    finally:
+        source.reader.close()
+    return written
+
+
+def cmd_solve(
+    points_in: Path,
+    metres_per_px: float,
+    holdout_fraction: float,
+    seed: int,
+    out_path: Path,
+) -> dict[str, Any]:
+    """Fit the global affine and the per-sheet model from every
+    `fit`-role point with a measured `px`, report both candidates'
+    held-out residuals (never a pass/fail here -- that is `accept`'s
+    job), and write the chosen model (lower held-out median) plus both
+    reports."""
+    points = load_points(points_in)
+    usable = [
+        p.to_control_point()
+        for p in points
+        if p.role == "fit" and p.status in ("refined", "confirmed") and p.px is not None
+    ]
+    train, holdout = stratified_holdout_split(
+        usable, holdout_fraction=holdout_fraction, seed=seed
+    )
+
+    global_model = fit_affine(train)
+    global_report = compute_residuals(global_model, holdout, metres_per_px)
+
+    per_sheet_model = fit_per_sheet(train)
+    per_sheet_report = compute_residuals(per_sheet_model, holdout, metres_per_px)
+
+    chosen_is_per_sheet = (
+        per_sheet_report.overall.median_m < global_report.overall.median_m
+    )
+
+    result = {
+        "n_train": len(train),
+        "n_holdout": len(holdout),
+        "global_affine": _affine_to_dict(global_model),
+        "global_holdout_median_m": global_report.overall.median_m,
+        "global_holdout_max_m": global_report.overall.max_m,
+        "global_holdout_by_sheet": {
+            k: {"n": v.n, "median_m": v.median_m, "max_m": v.max_m}
+            for k, v in global_report.by_sheet.items()
+        },
+        "per_sheet_fallback": _affine_to_dict(per_sheet_model.fallback),
+        "per_sheet_pieces": {
+            k: _affine_to_dict(v) for k, v in per_sheet_model.pieces.items()
+        },
+        "per_sheet_holdout_median_m": per_sheet_report.overall.median_m,
+        "per_sheet_holdout_max_m": per_sheet_report.overall.max_m,
+        "per_sheet_holdout_by_sheet": {
+            k: {"n": v.n, "median_m": v.median_m, "max_m": v.max_m}
+            for k, v in per_sheet_report.by_sheet.items()
+        },
+        "chosen": "per_sheet" if chosen_is_per_sheet else "global",
+    }
+    out_path.write_text(json.dumps(result, indent=2))
+    return result
+
+
+def _model_from_solve_result(result: dict[str, Any]) -> chartfit_solve.FitModel:
+    if result["chosen"] == "per_sheet":
+        return PerSheetModel(
+            fallback=_affine_from_dict(result["per_sheet_fallback"]),
+            pieces={
+                k: _affine_from_dict(v) for k, v in result["per_sheet_pieces"].items()
+            },
+        )
+    return _affine_from_dict(result["global_affine"])
+
+
+def cmd_accept(
+    solved_in: Path,
+    features_in: Path,
+    metres_per_px: float,
+    median_threshold_m: float,
+    max_threshold_m: float,
+    min_points: int,
+    min_sheets: int,
+    report_out: Path,
+    svg_out: Path | None,
+) -> dict[str, Any]:
+    """Stage 2c gate: residuals of the solved model against DCS-feature
+    control points with their own measured `px`, the verdict, and
+    (optionally) an SVG of the residual vectors."""
+    solved = json.loads(solved_in.read_text())
+    model = _model_from_solve_result(solved)
+    feature_points = load_points(features_in)
+    control_points = [p.to_control_point() for p in feature_points if p.px is not None]
+
+    report = compute_residuals(model, control_points, metres_per_px)
+    verdict = gate_verdict(
+        report,
+        median_threshold_m=median_threshold_m,
+        max_threshold_m=max_threshold_m,
+        min_points=min_points,
+        min_sheets=min_sheets,
+    )
+
+    result = {
+        "verdict": {
+            "passed": verdict.passed,
+            "reason": verdict.reason,
+            "median_m": verdict.median_m,
+            "max_m": verdict.max_m,
+            "n_points": verdict.n_points,
+            "n_sheets": verdict.n_sheets,
+        },
+        "per_point": [
+            {
+                "id": pr.point_id,
+                "kind": pr.kind,
+                "sheet": pr.sheet,
+                "predicted_px": list(pr.predicted_px),
+                "actual_px": list(pr.actual_px),
+                "residual_m": pr.residual_m,
+            }
+            for pr in report.per_point
+        ],
+        "overall": {
+            "n": report.overall.n,
+            "median_m": report.overall.median_m,
+            "p90_m": report.overall.p90_m,
+            "max_m": report.overall.max_m,
+        },
+        "by_sheet": {
+            k: {"n": v.n, "median_m": v.median_m, "p90_m": v.p90_m, "max_m": v.max_m}
+            for k, v in report.by_sheet.items()
+        },
+    }
+    report_out.write_text(json.dumps(result, indent=2))
+    if svg_out is not None:
+        svg_out.write_text(render_residual_svg(report, verdict))
+    return result
+
+
+def render_residual_svg(
+    report: chartfit_solve.ResidualReport, verdict: chartfit_solve.GateVerdict
+) -> str:
+    """An SVG of the residual vectors over the chart's outline -- the
+    outline and sheet grid only, never chart imagery (root `CLAUDE.md`:
+    chart pictures are Eagle Dynamics', and nothing decoded from them is
+    ever committed). Mosaic coordinates are divided by `SCALE` so the
+    32768px mosaic fits a readable canvas."""
+    mosaic_px = 32768
+    scale = 400.0 / mosaic_px
+    canvas = 400
+    vector_scale = 40.0  # px of SVG per metre of residual, exaggerated to be visible
+
+    parts: list[str] = [
+        (
+            f'<svg xmlns="http://www.w3.org/2000/svg" '
+            f'viewBox="0 0 {canvas + 40} {canvas + 90}" '
+            f'font-family="monospace" font-size="10">'
+        ),
+        (
+            f'<rect x="20" y="20" width="{canvas}" height="{canvas}" '
+            'fill="none" stroke="black" stroke-width="2"/>'
+        ),
+    ]
+    for i in range(1, 4):
+        pos = 20 + canvas * i / 4
+        parts.append(
+            f'<line x1="{pos:.1f}" y1="20" x2="{pos:.1f}" y2="{20 + canvas}" '
+            'stroke="lightgray" stroke-width="1"/>'
+        )
+        parts.append(
+            f'<line x1="20" y1="{pos:.1f}" x2="{20 + canvas}" y2="{pos:.1f}" '
+            'stroke="lightgray" stroke-width="1"/>'
+        )
+
+    for pr in report.per_point:
+        ax, ay = pr.actual_px
+        px_x = 20 + ax * scale
+        px_y = 20 + ay * scale
+        dx_m = pr.predicted_px[0] - pr.actual_px[0]
+        dy_m = pr.predicted_px[1] - pr.actual_px[1]
+        # Exaggerated arrow direction (not to the mosaic scale) so a
+        # ~30-150m residual is visible on a 400px canvas.
+        norm = max(1e-9, (dx_m**2 + dy_m**2) ** 0.5)
+        arrow_len = min(vector_scale, pr.residual_m / 5.0 + 4.0)
+        ex = px_x + (dx_m / norm) * arrow_len
+        ey = px_y + (dy_m / norm) * arrow_len
+        colour = (
+            "green"
+            if pr.residual_m <= 100.0
+            else "orange"
+            if pr.residual_m <= 200.0
+            else "red"
+        )
+        parts.append(
+            f'<circle cx="{px_x:.1f}" cy="{px_y:.1f}" r="2.5" fill="{colour}"/>'
+        )
+        parts.append(
+            f'<line x1="{px_x:.1f}" y1="{px_y:.1f}" x2="{ex:.1f}" y2="{ey:.1f}" '
+            f'stroke="{colour}" stroke-width="1.5" marker-end="url(#arrow)"/>'
+        )
+
+    verdict_colour = "green" if verdict.passed else "red"
+    parts.append(
+        '<defs><marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" '
+        'orient="auto"><path d="M0,0 L6,3 L0,6 Z"/></marker></defs>'
+    )
+    parts.append(
+        f'<text x="20" y="{canvas + 40}">median={verdict.median_m:.1f}m '
+        f"max={verdict.max_m:.1f}m n={verdict.n_points} sheets={verdict.n_sheets}</text>"
+    )
+    parts.append(
+        f'<text x="20" y="{canvas + 56}" fill="{verdict_colour}">'
+        f"{'PASS' if verdict.passed else 'FAIL'}: {verdict.reason}</text>"
+    )
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+# --------------------------------------------------------------------------
+# CLI.
+# --------------------------------------------------------------------------
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    seed = sub.add_parser("seed")
+    seed.add_argument("--points", type=Path, required=True)
+    seed.add_argument("--out", type=Path, required=True)
+
+    predict = sub.add_parser("predict")
+    predict.add_argument("--affine", type=Path, required=True)
+    predict.add_argument("--theatre", default="Syria")
+    predict.add_argument("--lat-min", type=float, required=True)
+    predict.add_argument("--lat-max", type=float, required=True)
+    predict.add_argument("--lon-min", type=float, required=True)
+    predict.add_argument("--lon-max", type=float, required=True)
+    predict.add_argument("--graticule-step-deg", type=float, default=1.0)
+    predict.add_argument("--utm-zone", type=int, action="append", required=True)
+    predict.add_argument("--utm-step-m", type=float, default=10_000.0)
+    predict.add_argument("--utm-easting-min", type=float, required=True)
+    predict.add_argument("--utm-easting-max", type=float, required=True)
+    predict.add_argument("--utm-northing-min", type=float, required=True)
+    predict.add_argument("--utm-northing-max", type=float, required=True)
+    predict.add_argument("--out", type=Path, required=True)
+
+    refine = sub.add_parser("refine")
+    refine.add_argument("--points", type=Path, required=True)
+    refine.add_argument("--dcs-install", type=Path, required=True)
+    refine.add_argument("--terrain", default="Syria")
+    refine.add_argument("--tier", default="32m")
+    refine.add_argument("--half-window", type=int, default=40)
+    refine.add_argument("--centroid-uncertainty-m", type=float, default=64.0)
+    refine.add_argument("--metres-per-px", type=float, default=32.0)
+    refine.add_argument("--out", type=Path, required=True)
+
+    crops = sub.add_parser("crops")
+    crops.add_argument("--points", type=Path, required=True)
+    crops.add_argument("--dcs-install", type=Path, required=True)
+    crops.add_argument("--terrain", default="Syria")
+    crops.add_argument("--tier", default="32m")
+    crops.add_argument("--out-dir", type=Path, required=True)
+    crops.add_argument("--half-window", type=int, default=150)
+
+    solve = sub.add_parser("solve")
+    solve.add_argument("--points", type=Path, required=True)
+    solve.add_argument("--metres-per-px", type=float, default=32.0)
+    solve.add_argument("--holdout-fraction", type=float, default=0.2)
+    solve.add_argument("--seed", type=int, default=42)
+    solve.add_argument("--out", type=Path, required=True)
+
+    accept = sub.add_parser("accept")
+    accept.add_argument("--solved", type=Path, required=True)
+    accept.add_argument("--features", type=Path, required=True)
+    accept.add_argument("--metres-per-px", type=float, default=32.0)
+    accept.add_argument("--median-threshold-m", type=float, default=100.0)
+    accept.add_argument("--max-threshold-m", type=float, default=200.0)
+    accept.add_argument("--min-points", type=int, default=12)
+    accept.add_argument("--min-sheets", type=int, default=4)
+    accept.add_argument("--report-out", type=Path, required=True)
+    accept.add_argument("--svg-out", type=Path, default=None)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = _build_parser().parse_args(argv)
+    if args.command == "seed":
+        affine = cmd_seed(args.points, args.out)
+        print(json.dumps(_affine_to_dict(affine), indent=2))
+    elif args.command == "predict":
+        points = cmd_predict(
+            args.affine,
+            args.theatre,
+            args.lat_min,
+            args.lat_max,
+            args.lon_min,
+            args.lon_max,
+            args.graticule_step_deg,
+            [(z, True) for z in args.utm_zone],
+            args.utm_step_m,
+            (args.utm_easting_min, args.utm_easting_max),
+            (args.utm_northing_min, args.utm_northing_max),
+            args.out,
+        )
+        print(f"{len(points)} predicted points -> {args.out}")
+    elif args.command == "refine":
+        points = cmd_refine(
+            args.points,
+            args.dcs_install,
+            args.terrain,
+            args.tier,
+            args.half_window,
+            args.centroid_uncertainty_m,
+            args.metres_per_px,
+            args.out,
+        )
+        n_refined = sum(1 for p in points if p.status == "refined")
+        n_rejected = sum(1 for p in points if p.status == "rejected")
+        print(f"refined {n_refined}, rejected {n_rejected} -> {args.out}")
+    elif args.command == "crops":
+        written = cmd_crops(
+            args.points,
+            args.dcs_install,
+            args.terrain,
+            args.tier,
+            args.out_dir,
+            args.half_window,
+        )
+        print(f"wrote {len(written)} crops -> {args.out_dir}")
+    elif args.command == "solve":
+        result = cmd_solve(
+            args.points, args.metres_per_px, args.holdout_fraction, args.seed, args.out
+        )
+        print(json.dumps(result, indent=2))
+    elif args.command == "accept":
+        result = cmd_accept(
+            args.solved,
+            args.features,
+            args.metres_per_px,
+            args.median_threshold_m,
+            args.max_threshold_m,
+            args.min_points,
+            args.min_sheets,
+            args.report_out,
+            args.svg_out,
+        )
+        print(json.dumps(result["verdict"], indent=2))
+
+
+if __name__ == "__main__":
+    main()

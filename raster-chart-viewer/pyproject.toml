@@ -7,10 +7,24 @@ dependencies = [
     "pillow>=9.1",
 ]
 
+# `fit`: the offline chart-fit tool only (`tools/fit_chart.py`), which needs
+# `dcs_coords` (lat/lon/UTM -> DCS x/z) for the printed graticule/grid --
+# the runtime service never imports this group (`plans/hq-chart-layers/
+# plan.md` Stage 2, "The runtime viewer does not import the shared
+# library"). `pyproj>=3.6` mirrors `dcs-coords/pyproject.toml`'s own pin
+# (the "transitive-but-explicit" rule `body-layer/pyproject.toml` already
+# states for its world-model seam).
+[project.optional-dependencies]
+fit = ["pyproj>=3.6"]
+
 [tool.mypy]
 python_version = "3.11"
 strict = true
-mypy_path = "src:tests"
+# `tools` and `../dcs-coords/src` are for `tools/fit_chart.py` only -- same
+# relative-path pattern as world-model/body-layer's own `dcs_coords` seam
+# (root `CLAUDE.md` "Subprojects"); the runtime package under `src/` never
+# imports either.
+mypy_path = "src:tests:tools:../dcs-coords/src"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

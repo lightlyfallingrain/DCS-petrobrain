@@ -367,3 +367,112 @@ own subprojects; used the main checkout's venv by absolute path, same borrowing 
   `.claude/scripts/fast-tests.sh raster-chart-viewer` fails cleanly at the smoke step (no venv in
   this fresh worktree, same documented gap) — ran the full subproject suite manually instead,
   which exceeds fast-tests' own scope.
+
+### Implementation Summary — Stage 2b/2c (2026-12-10)
+
+Built and ran the Stage 2 grid-fit (2b) and DCS-feature gate (2c) per the plan; **stopped at the
+gate as instructed, did not attempt 2d or the `write` subcommand (2e).** Full numbers, the
+coherent/irregular read, and the SVG are in `plans/hq-chart-layers/stage2-gate-report.md` — **gate
+verdict: FAIL**, median 5061.5 m against a 100 m bar (the 9-point disc-only primary set), ~50x over.
+The decomposition in that report (not just the total) is the citable evidence: 9 primary points
+across 5 sheets, 3 supplementary navaid-circle points kept separate because their residual vectors
+point a different way within the same sheet, and a per-sheet coherence table showing one sheet
+(Incirlik/Adana, `1_1`) already shows the plan's own "irregular" signature over just ~13 km.
+
+### Files Changed
+
+- `raster-chart-viewer/src/raster_chart_viewer/chartfit_solve.py` — **new.** Pure-Python (no
+  numpy/pyproj) chart-fit math: `ControlPoint`/`AffineParams`/`PerSheetModel` dataclasses,
+  `fit_affine`/`fit_per_sheet` (weighted least squares via Gaussian elimination, sheet pieces keyed
+  in pixel space so sheet assignment never depends on the model it would help fit),
+  `stratified_holdout_split` (holds out a fraction of *each sheet's own* points, not the pool as a
+  whole), `compute_residuals`/`ResidualReport`, and `gate_verdict` (U6: median <= 100 m and every
+  point <= 200 m, over >= 12 points on >= 4 sheets — each check its own named `reason`, never a
+  bare bool).
+- `raster-chart-viewer/tests/test_chartfit_solve.py` — **new**, 20 tests, synthetic point sets
+  only. Known-affine recovery to 1e-6, per-sheet piece recovery/fallback, the holdout split's
+  sheet-stratification guarantee, residual/gate-verdict boundary cases.
+- `raster-chart-viewer/tools/fit_chart.py` — **new.** Operator CLI:
+  `seed`/`predict`/`crops`/`refine`/`solve`/`accept` (no `write` — Stage 2e, out of scope). Uniform
+  JSON `Point` record schema shared with `export_chart_control_features.py`'s output, so DCS
+  features load straight into `accept` with no adapter. `render_residual_svg` draws an abstract
+  outline + sheet grid + residual vectors — never embeds chart imagery.
+- `raster-chart-viewer/pyproject.toml` — added optional `fit` dependency group (`pyproj>=3.6`, used
+  only by `fit_chart.py`'s graticule/UTM helpers, never by the runtime service); extended
+  `mypy_path` to `src:tests:tools:../dcs-coords/src` so `tools/` can resolve both
+  `raster_chart_viewer` and `dcs_coords`.
+- `world-model/tools/export_chart_control_features.py` — **new.** Reads `beacons.lua` via the
+  existing `dcs_data.beacons.parse_beacons_lua` and reuses `build.ingest_beacons._RUNWAY_SYSTEMS`'s
+  same-`airfield_group` ILS/PRMG localizer-glideslope pairing (does not re-derive it). Emits
+  `navaid` (one per beacon), `runway_axis` (loc+gs antenna pairs, two points per paired runway) and
+  `road_junction` (reads the already-stored `kind="junction"` features via `store.reader
+  .all_features`, no recomputation) records in the same `Point` schema `fit_chart.py` uses.
+  `export_runway_ends` raises `NotImplementedError` with an explanation — Stage 2a found
+  `getRunways()`'s field layout unconfirmed (no live-mission run), and this tool never guesses at
+  an unconfirmed field layout. `--beacons` is a required path argument (checked existing tools'
+  convention first; an earlier draft hardcoded the DCS install path, which doesn't match any other
+  world-model tool).
+- `plans/hq-chart-layers/stage2-gate-report.md`, `stage2-gate-report.svg` — **new.** The required
+  gate deliverable: numbers per feature, coherent/irregular read, SVG (abstract, not chart
+  imagery).
+
+**Not committed, per the plan**: `fits/syria-32m.points.json` (Stage 2e only) and every chart
+crop/control-point JSON used to reach the verdict above — all scratch, outside the repo
+(`/tmp/.../scratchpad/chartfit/`).
+
+### Tests Added
+
+- `test_chartfit_solve.py`'s 20 tests (listed above) — the only tests this stage adds.
+  `export_chart_control_features.py` and `fit_chart.py` are `tools/`, which this subproject's own
+  convention (confirmed against `world-model/CLAUDE.md`'s "Structure" and the absence of a test for
+  any other `world-model/tools/*.py` script) does not cover with pytest; their correctness evidence
+  is the live smoke-test cross-checks below, not a test file.
+
+### Live smoke-test cross-checks (real DCS data, not committed)
+
+`export_chart_control_features.py --theatre Syria` against the real installed `beacons.lua` and the
+existing `syria-full.sqlite` (outside the repo) wrote 8937 records:
+`{'navaid': 151, 'runway_axis': 54, 'road_junction': 8732}`. All three independently cross-check
+against already-known ground truth: 151 matches `EXPECTED_BEACON_COUNT["Syria"]`; 54 = 2 x 27
+matches the sqlite's own `runway` feature count exactly; 8732 matches its `junction` count exactly.
+
+### Checks
+
+- `raster-chart-viewer`: `ruff format --check` pass, `ruff check` pass, `cd raster-chart-viewer &&
+  .venv/bin/mypy src` and `.venv/bin/mypy tests/test_chartfit_solve.py` and
+  `.venv/bin/mypy tools/fit_chart.py` all "Success: no issues found", `.venv/bin/python -m pytest
+  tests/test_chartfit_solve.py -q` — 20 passed.
+- `world-model`: `ruff format --check` pass, `ruff check` pass, `cd world-model &&
+  /home/sg/Code/DCS-petrobrain/world-model/.venv/bin/python -m mypy
+  tools/export_chart_control_features.py` (borrowed the main checkout's venv — this worktree's
+  `world-model/` has no `.venv` of its own) — "Success: no issues found in 1 source file".
+
+### Notable Discoveries
+
+- **A reused Stage 2a scratch helper's color classifier produced a false-positive control point.**
+  `find_blobs.py`'s "ALEPPO_navaid" search box matched a teal aqueduct line, not the navaid circle
+  (both pass a loose "dark, blue-leaning" threshold) — caught only because the resulting gate
+  residual (17.1 km) was a visible outlier even against this session's already-large error floor.
+  Worth a standing caution for anyone reusing a prior session's color-threshold search box: verify
+  by eye before trusting the centroid, same discipline as a fresh pick.
+- **A single global 6-parameter affine cannot meet a ~100 m bar across a ~1000 km-wide mosaic of a
+  real `tmerc` projection** — confirmed three independent ways in this run: the model's own
+  held-out grid point (~3000 m), the 9-point DCS-feature gate (2-9 km per sheet), and a direct
+  geometric check between two same-latitude graticule points 88 km apart (row/latitude disagreement
+  of 3.3 km in a direction consistent with real meridian convergence, not picking noise). This is
+  the plan's own anticipated outcome (U1's "not reachable without a dense warp"), not a defect in
+  this implementation.
+- **DXT5 compression can erase a thin 1px graticule line at specific pixel locations** (zero
+  `is_dark_ink` matches directly along a visually obvious line at Diyarbakir) — the by-eye fallback
+  the plan already anticipates for this case.
+- **A "combined" chart navaid symbol (e.g. "VOR DME-NDB ALEPPO") does not obviously correspond to
+  one DCS beacon entry** — Aleppo's AIRPORT_HOMER and VOR_DME beacons are ~1.4 km apart in DCS, yet
+  the printed circle measures ~12.7 km from the disc once converted through this fit. Not resolved
+  this session; flagged in the gate report rather than guessed at, same posture as the
+  already-flagged Damascus International ARP/beacon mismatch.
+
+### Memory
+
+Saved `.claude/agent-memory/implementer/feedback_color_threshold_reuse_needs_visual_check.md` and
+`.claude/agent-memory/implementer/project_hq_chart_layers_single_affine_insufficient.md`, both
+staged with the rest of this commit.
