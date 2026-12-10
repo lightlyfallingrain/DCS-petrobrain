@@ -621,6 +621,16 @@ loop proposed measuring each check feature against the printed UTM 10 km grid sq
   square (its crossings' UTM -> lat/lon -> DCS x/z via `dcs_coords`, forced zone). The full fit
   (2e) becomes the same method over the whole chart if the gate passes.
 
+**Gate run 2 (`stage2-gate-report-run2.md`) INCONCLUSIVE; main-loop check of Aleppo:** the teal
+UTM/MGRS grid on the 32m chart is printed as **100 km lines only** (crossing labelled with the four
+100 km square IDs, e.g. BA/CA/BV/CV), with the 10 km positions as **short ticks along those
+lines** -- there are no 10 km squares to take corners from, which is why run 2's corners were off
+by 1-2 km. (`2026-12-08-chart-scale-mgrs.md`'s "full 10 km line network" does not hold here.)
+U8 is applied as: the "grid square" is the printed **100 km square** containing the navaid; its
+control points are the 100 km crossings and the 10 km ticks along its edge lines (plus black
+graticule crossings/minute ticks inside it where clear); a low-order polynomial fit per square,
+validated on held-out ticks before any navaid is compared.
+
 ### Decisions Requiring User Input
 
 - **U1: If DCS features sit visibly off their printed counterparts, where does a circle go?**
