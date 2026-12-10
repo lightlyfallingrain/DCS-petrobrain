@@ -274,3 +274,10 @@ out, instead of fixed km sizes.
   rotate. Inner lines are not grabbable so that they do not interfere with drawing."*): labels on
   all four sides, 2.5 km tall on the chart (hidden under 6 screen px); only the four edges grab
   the overlay, the inner lines never do.
+
+- **U53** (user, 2026-12-11: *"style the grid tool like the rose tool. Give it edges outside the
+  grid square that can be used for dragging and rotating."*): a 5 km celluloid frame round the
+  square in the rose's aged amber with its wear and rim; the labels sit in the frame in the
+  rose's ink and lettering; the square inside has only a faint tint and the grid lines stay black.
+  The frame (and the square's edge line) is what grabs -- drag moves, Shift-/right-drag turns about
+  the opposite square corner (U51); inside the square never grabs (U52).

@@ -24,8 +24,13 @@
   var GRID_SIDE_KM = 100;
   var GRID_STEP_KM = 10;
   var GRID_SIDE_PX = GRID_SIDE_KM * CHART_PX_PER_KM;
-  // A press this close to a line (screen px) grabs the overlay.
+  // A press this close to the frame (screen px) grabs the overlay.
   var GRAB_SCREEN_PX = 6;
+  // U53 (user, 2026-12-11: "style the grid tool like the rose tool. Give it edges outside the grid
+  // square that can be used for dragging and rotating."): a celluloid frame this wide round the
+  // square, carrying the labels; the frame is what grabs.
+  var FRAME_KM = 5;
+  var FRAME_PX = FRAME_KM * CHART_PX_PER_KM;
   // U52 (user, 2026-12-10: "map-fixed font size for grid labels, km-scale. 2.5 km initially"):
   // the numbers are this tall on the chart, so they scale with the map like the printed grid's.
   // Left out when that is under LABEL_MIN_SCREEN_PX on screen (ruler.js/rose.js use the same 6).
@@ -64,22 +69,21 @@
     return { x: rx + GRID_SIDE_PX / 2, y: GRID_SIDE_PX / 2 - ry };
   }
 
-  // U52 (user, 2026-12-10: "only outer lines (square edges) drag and rotate. Inner lines are not
-  // grabbable so that they do not interfere with drawing."): a press grabs the overlay only within
-  // `grabChartPx` of one of its four edges. Null otherwise, so the map underneath, the inner lines
-  // included, stays free for panning and drawing.
+  // U52/U53: a press grabs the overlay only on its frame -- the band FRAME_PX wide outside the
+  // square, its edge line included -- give or take `grabChartPx`. Null inside the square, so the
+  // map underneath, the inner lines included, stays free for panning and drawing.
   function hitTestGrid(point, center, angleDeg, grabChartPx) {
     if (!isFinitePoint(point) || !isFinitePoint(center) || !isFiniteNumber(angleDeg) || !(grabChartPx > 0)) {
       return null;
     }
     var p = toLocal(point, center, angleDeg);
-    if (p.x < -grabChartPx || p.x > GRID_SIDE_PX + grabChartPx || p.y < -grabChartPx || p.y > GRID_SIDE_PX + grabChartPx) {
+    var out = FRAME_PX + grabChartPx;
+    if (p.x < -out || p.x > GRID_SIDE_PX + out || p.y < -out || p.y > GRID_SIDE_PX + out) {
       return null;
     }
-    function nearEdge(v) {
-      return Math.abs(v) <= grabChartPx || Math.abs(v - GRID_SIDE_PX) <= grabChartPx;
-    }
-    return nearEdge(p.x) || nearEdge(p.y) ? { zone: "body" } : null;
+    var inside =
+      p.x > grabChartPx && p.x < GRID_SIDE_PX - grabChartPx && p.y > grabChartPx && p.y < GRID_SIDE_PX - grabChartPx;
+    return inside ? null : { zone: "body" };
   }
 
   // The overlay's four corners in chart px (NW, NE, SE, SW) for its centre and clockwise angle.
@@ -157,6 +161,7 @@
     GRID_SIDE_KM: GRID_SIDE_KM,
     GRID_STEP_KM: GRID_STEP_KM,
     GRID_SIDE_PX: GRID_SIDE_PX,
+    FRAME_PX: FRAME_PX,
     gridLabel: gridLabel,
     toLocal: toLocal,
     gridCorners: gridCorners,
@@ -173,7 +178,13 @@
       var viewer = options.viewer;
       var manager = options.manager;
       var enabled = false; // 32m tier only, like the other tools: its size is set in km
-      var INK = "rgba(0, 0, 0, 0.9)";
+      var INK = "rgba(0, 0, 0, 0.9)"; // the grid lines stay black (U50)
+      // U53: the rose's aged amber celluloid (rose.js T24) for the frame, a faint tint inside.
+      var FRAME_FILL = "rgba(232, 200, 120, 0.42)";
+      var SQUARE_FILL = "rgba(232, 200, 120, 0.08)";
+      var RIM_STROKE = "rgba(130, 92, 32, 0.9)";
+      var ENGRAVING = "rgba(28, 22, 12, 0.85)";
+      var WEAR_TILE_KM = 6;
 
       function screenPxPerChartPx() {
         var p0 = viewer.viewport.imageToViewerElementCoordinates(new OpenSeadragon.Point(0, 0));
@@ -218,6 +229,22 @@
             ctx.translate(c.x, c.y);
             ctx.rotate((tool.angleDeg * Math.PI) / 180);
             ctx.translate(-S / 2, -S / 2); // local origin: the north-west corner, y down
+            // U53: the frame -- an amber celluloid band round the square, worn like the rose.
+            var F = FRAME_PX * scale;
+            ctx.beginPath();
+            ctx.rect(-F, -F, S + 2 * F, S + 2 * F);
+            ctx.rect(S, 0, -S, S); // the square, wound the other way: a hole
+            ctx.fillStyle = FRAME_FILL;
+            ctx.fill("nonzero");
+            var wear = typeof window !== "undefined" ? window.PetrobrainWear : null;
+            if (wear) {
+              wear.fillPath(ctx, "plastic", 0, 0, 0, WEAR_TILE_KM * CHART_PX_PER_KM * scale, 0.9);
+            }
+            ctx.fillStyle = SQUARE_FILL;
+            ctx.fillRect(0, 0, S, S);
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = RIM_STROKE;
+            ctx.strokeRect(-F, -F, S + 2 * F, S + 2 * F);
             ctx.strokeStyle = INK;
             ctx.beginPath();
             for (var i = 0; i <= n; i++) {
@@ -230,27 +257,22 @@
             ctx.stroke();
             ctx.lineWidth = 2;
             ctx.strokeRect(0, 0, S, S);
-            // U52 (user, 2026-12-10: "line labels (numbers) on all sides"): eastings above the north
-            // edge and under the south edge, northings left of the west edge and right of the east
-            // edge, LABEL_SIZE_KM tall on the chart.
+            // U52 (user, 2026-12-10: "line labels (numbers) on all sides"): eastings in the frame's
+            // north and south bands, northings in its west and east bands, LABEL_SIZE_KM tall on
+            // the chart, in the rose's ink and lettering (U53).
             var labelPx = LABEL_SIZE_KM * CHART_PX_PER_KM * scale;
             if (labelPx >= LABEL_MIN_SCREEN_PX && !scaleOverride) {
-              var gap = labelPx * 0.25;
-              ctx.fillStyle = INK;
-              ctx.font = "bold " + labelPx.toFixed(1) + "px sans-serif";
+              ctx.fillStyle = ENGRAVING;
+              ctx.font = wear ? wear.font(labelPx, true) : "bold " + labelPx.toFixed(1) + "px sans-serif";
               ctx.textAlign = "center";
-              for (var e = 0; e <= n; e++) {
-                ctx.textBaseline = "top";
-                ctx.fillText(gridLabel(e), e * step, S + gap);
-                ctx.textBaseline = "bottom";
-                ctx.fillText(gridLabel(e), e * step, -gap);
-              }
               ctx.textBaseline = "middle";
+              for (var e = 0; e <= n; e++) {
+                ctx.fillText(gridLabel(e), e * step, S + F / 2);
+                ctx.fillText(gridLabel(e), e * step, -F / 2);
+              }
               for (var m = 0; m <= n; m++) {
-                ctx.textAlign = "right";
-                ctx.fillText(gridLabel(m), -gap, S - m * step);
-                ctx.textAlign = "left";
-                ctx.fillText(gridLabel(m), S + gap, S - m * step);
+                ctx.fillText(gridLabel(m), -F / 2, S - m * step);
+                ctx.fillText(gridLabel(m), S + F / 2, S - m * step);
               }
             }
             ctx.restore();
@@ -265,7 +287,7 @@
         if (!(w > 0)) {
           return;
         }
-        var side = Math.round(w * 0.6);
+        var side = Math.round(w * 0.55);
         var dpr = window.devicePixelRatio || 1;
         canvas.style.height = side + 8 + "px";
         canvas.width = Math.max(1, Math.round(w * dpr));
@@ -274,9 +296,7 @@
         c.setTransform(dpr, 0, 0, dpr, 0, 0);
         c.clearRect(0, 0, w, side + 8);
         var inst = factory({ center: { x: 0, y: 0 }, angleDeg: 0 });
-        var scale = side / GRID_SIDE_PX;
-        c.fillStyle = "rgba(250, 245, 230, 0.85)";
-        c.fillRect((w - side) / 2, 4, side, side);
+        var scale = side / (GRID_SIDE_PX + 2 * FRAME_PX);
         inst.draw(c, function () {
           return { x: w / 2, y: 4 + side / 2 };
         }, scale);
