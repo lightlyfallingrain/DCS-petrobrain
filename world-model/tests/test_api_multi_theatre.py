@@ -23,6 +23,8 @@ from pathlib import Path
 import pytest
 
 from api.server import WorldModelAPIServer
+from coordinates import dcs_to_wgs84
+from coordinates.mgrs import wgs84_to_mgrs
 from store.models import Region, StoredFeature
 from store.writer import insert_features, insert_region, open_for_build
 
@@ -228,6 +230,24 @@ def test_sqlite_uri_injection_theatre_is_rejected(
 
     assert status == 400
     assert "THEATRE_PROJECTIONS" in body["error"]
+
+
+def test_mgrs_to_position_requires_theatre_and_swaps_store(
+    running_server: WorldModelAPIServer,
+) -> None:
+    lat, lon = dcs_to_wgs84(_SYRIA, 100.0, 200.0)
+    mgrs = urllib.parse.quote(wgs84_to_mgrs(lat, lon))
+
+    status, body = _get(running_server, f"/mgrs_to_position?mgrs={mgrs}")
+    assert status == 400
+    assert "theatre" in body["error"]
+
+    status, body = _get(
+        running_server, f"/mgrs_to_position?mgrs={mgrs}&theatre={_SYRIA}"
+    )
+    assert status == 200
+    assert abs(body["x"] - 100.0) < 2.0
+    assert abs(body["z"] - 200.0) < 2.0
 
 
 def test_connection_is_cached_not_reopened_per_request(
