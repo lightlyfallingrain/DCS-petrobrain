@@ -386,6 +386,21 @@ var navEditMode = false;
 // the plan's own state diagram).
 var navEditState = null;
 var navRecomputeTimer = null;
+// Monotonically increasing request sequence number, plus the highest
+// sequence number whose response has actually been applied to
+// `navEditState.recomputed` -- a structural edit (insert/delete) fires
+// `/nav-recompute` immediately with no debounce, so two rapid edits can
+// have their responses arrive out of order; the later-starting,
+// earlier-arriving response must not be overwritten by the
+// earlier-starting, later-arriving one (performance review, "Debounce
+// interval and request pile-up").
+var navRecomputeSeq = 0;
+var navRecomputeLatestApplied = 0;
+// The in-flight request's own controller, if any -- aborted when a new
+// one is issued (belt-and-braces alongside the sequence-number guard
+// above, not a substitute for it: an aborted fetch's `catch` still runs
+// and must not surface as a page error).
+var navRecomputeAbortController = null;
 
 function navFreshEditState(page) {
   return {
@@ -407,10 +422,16 @@ function runNavRecompute(page) {
   var body = navEditState.rows.map(function (row) {
     return { place_name: row.place_name, mgrs: row.mgrs };
   });
+  navRecomputeSeq += 1;
+  var seq = navRecomputeSeq;
+  if (navRecomputeAbortController) { navRecomputeAbortController.abort(); }
+  var controller = (typeof AbortController !== "undefined") ? new AbortController() : null;
+  navRecomputeAbortController = controller;
   fetch("/missions/" + encodeURIComponent(page.key) + "/nav-recompute", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    signal: controller ? controller.signal : undefined
   }).then(function (response) {
     if (!response.ok) {
       return response.json().then(function (errBody) {
@@ -419,10 +440,18 @@ function runNavRecompute(page) {
     }
     return response.json();
   }).then(function (recomputed) {
+    // Drop a response older than the latest one already applied -- see
+    // `navRecomputeLatestApplied`'s own comment above.
+    if (seq < navRecomputeLatestApplied) { return; }
+    navRecomputeLatestApplied = seq;
     navEditState.recomputed = recomputed;
     saveNavEditState(page, navEditState);
     renderNavCard(page);
   }).catch(function (err) {
+    // An abort of a superseded request is expected, not a failure --
+    // the sequence-number guard above already has the real "which
+    // response wins" answer.
+    if (err && err.name === "AbortError") { return; }
     // The previous table stays displayed -- surfaced as a page error,
     // never a silent no-op (the pilot typed something and nothing
     // visibly happened would be worse than a visible failure).
