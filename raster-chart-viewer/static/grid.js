@@ -184,7 +184,6 @@
       var SQUARE_FILL = "rgba(232, 200, 120, 0.08)";
       var RIM_STROKE = "rgba(130, 92, 32, 0.9)";
       var ENGRAVING = "rgba(28, 22, 12, 0.85)";
-      var WEAR_TILE_KM = 6;
 
       function screenPxPerChartPx() {
         var p0 = viewer.viewport.imageToViewerElementCoordinates(new OpenSeadragon.Point(0, 0));
@@ -229,17 +228,16 @@
             ctx.translate(c.x, c.y);
             ctx.rotate((tool.angleDeg * Math.PI) / 180);
             ctx.translate(-S / 2, -S / 2); // local origin: the north-west corner, y down
-            // U53: the frame -- an amber celluloid band round the square, worn like the rose.
+            // U53: the frame -- an amber celluloid band round the square, as the rose.
             var F = FRAME_PX * scale;
             ctx.beginPath();
             ctx.rect(-F, -F, S + 2 * F, S + 2 * F);
             ctx.rect(S, 0, -S, S); // the square, wound the other way: a hole
             ctx.fillStyle = FRAME_FILL;
             ctx.fill("nonzero");
-            var wear = typeof window !== "undefined" ? window.PetrobrainWear : null;
-            if (wear) {
-              wear.fillPath(ctx, "plastic", 0, 0, 0, WEAR_TILE_KM * CHART_PX_PER_KM * scale, 0.9);
-            }
+            // U54 (user, 2026-12-11: "the weathering and wear and tear effect in it moves when
+            // zooming -> remove the wear and tear effect"): plain celluloid, no wear pattern.
+            var wear = typeof window !== "undefined" ? window.PetrobrainWear : null; // lettering only
             ctx.fillStyle = SQUARE_FILL;
             ctx.fillRect(0, 0, S, S);
             ctx.lineWidth = 2;

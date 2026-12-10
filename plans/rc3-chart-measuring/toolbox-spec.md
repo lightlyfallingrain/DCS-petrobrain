@@ -281,3 +281,7 @@ out, instead of fixed km sizes.
   rose's ink and lettering; the square inside has only a faint tint and the grid lines stay black.
   The frame (and the square's edge line) is what grabs -- drag moves, Shift-/right-drag turns about
   the opposite square corner (U51); inside the square never grabs (U52).
+
+- **U54** (user, 2026-12-11: *"the weathering and wear and tear effect in it moves when zooming
+  -> remove the wear and tear effect"*): the grid's frame has no wear pattern, plain celluloid.
+  (The rose and other tools keep theirs; not asked.)
