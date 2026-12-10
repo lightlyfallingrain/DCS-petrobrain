@@ -89,6 +89,7 @@
     background: var(--card); color: var(--accent); border: 1px solid var(--accent);
     border-radius: 4px; padding: 3px 10px; cursor: pointer;
   }
+  table.nav-table input.nav-num { width: 5em; text-align: right; }
   table.nav-table input {
     font-family: var(--mono); font-size: 13px; width: 100%;
     background: var(--bg); color: var(--ink); border: 1px solid var(--rule);
@@ -578,7 +579,10 @@ var navRecomputeAbortController = null;
 function navFreshEditState(page) {
   return {
     rows: page.nav_table.slice(1).map(function (row) {
-      return { place_name: row.place_name || null, mgrs: row.mgrs || null, edited: false };
+      return {
+        place_name: row.place_name || null, mgrs: row.mgrs || null, edited: false,
+        defined_by: "mgrs", course_deg: null, distance_km: null
+      };
     }),
     recomputed: page.nav_table.map(function (row) {
       return {
@@ -593,7 +597,12 @@ function navFreshEditState(page) {
 function runNavRecompute(page) {
   if (!navEditState) { return; }
   var body = navEditState.rows.map(function (row) {
-    return { place_name: row.place_name, mgrs: row.mgrs };
+    return {
+      place_name: row.place_name, mgrs: row.mgrs,
+      defined_by: row.defined_by === "leg" ? "leg" : "mgrs",
+      course_deg: row.course_deg != null ? row.course_deg : null,
+      distance_km: row.distance_km != null ? row.distance_km : null
+    };
   });
   navRecomputeSeq += 1;
   var seq = navRecomputeSeq;
@@ -618,6 +627,12 @@ function runNavRecompute(page) {
     if (seq < navRecomputeLatestApplied) { return; }
     navRecomputeLatestApplied = seq;
     navEditState.recomputed = recomputed;
+    // A row placed by course/distance shows (and keeps) the MGRS that
+    // was worked out for it, so switching it back to MGRS starts there.
+    navEditState.rows.forEach(function (row, i) {
+      var rec = recomputed[i + 1];
+      if (row.defined_by === "leg" && rec && !rec.error && rec.mgrs) { row.mgrs = rec.mgrs; }
+    });
     saveNavEditState(page, navEditState);
     renderNavCard(page);
   }).catch(function (err) {
@@ -665,7 +680,72 @@ function onNavFieldCommit(page, rowIndex, field, value) {
   if (next === row[field]) { return; }
   row[field] = next;
   row.edited = true;
+  // Typing a position makes this row MGRS-defined again.
+  if (field === "mgrs") { row.defined_by = "mgrs"; }
   runNavRecomputeNow(page);
+}
+
+// Course/distance editing (2026-12-11, user: "set course and distance
+// (edit the fields) -> MGRS calculated"). Editing either makes the row
+// leg-defined: placed from the waypoint before it, so it moves when that
+// one moves (an MGRS-defined row stays put). The field not typed keeps
+// its current value, at full precision, so editing only the course
+// keeps the distance exactly.
+function navNumText(value, maxDigits) {
+  if (typeof value !== "number" || !isFinite(value)) { return ""; }
+  return String(Number(value.toFixed(maxDigits)));
+}
+
+function navLegShownText(rowIndex, field) {
+  var row = navEditState.rows[rowIndex];
+  var rec = navEditState.recomputed[rowIndex + 1] || {};
+  if (row && row.defined_by === "leg") {
+    return field === "course_deg" ? navNumText(row.course_deg, 1) : navNumText(row.distance_km, 2);
+  }
+  if (field === "course_deg") { return navNumText(rec.true_bearing_deg, 0); }
+  return typeof rec.distance_m === "number" ? navNumText(rec.distance_m / 1000, 1) : "";
+}
+
+function onNavLegCommit(page, rowIndex, field, text) {
+  if (navRendering) { return; }
+  delete navPendingInput[rowIndex + ":" + field];
+  var row = navEditState.rows[rowIndex];
+  if (!row) { return; }
+  if (text.trim() === navLegShownText(rowIndex, field)) { return; }
+  var rec = navEditState.recomputed[rowIndex + 1] || {};
+  if (row.defined_by !== "leg") {
+    row.course_deg = typeof rec.true_bearing_deg === "number" ? rec.true_bearing_deg : null;
+    row.distance_km = typeof rec.distance_m === "number" ? rec.distance_m / 1000 : null;
+    row.defined_by = "leg";
+  }
+  var cleaned = text.trim().replace(",", ".");
+  var number = cleaned === "" ? NaN : Number(cleaned);
+  row[field] = isFinite(number) ? number : null;
+  row.edited = true;
+  runNavRecomputeNow(page);
+}
+
+function navLegInput(page, rowIndex, field) {
+  var key = rowIndex + ":" + field;
+  var shown = Object.prototype.hasOwnProperty.call(navPendingInput, key)
+    ? navPendingInput[key] : navLegShownText(rowIndex, field);
+  var input = el("input", {
+    type: "text", inputmode: "decimal", value: shown, class: "nav-num",
+    "data-nav-row": String(rowIndex), "data-nav-field": field
+  });
+  input.addEventListener("input", function () {
+    onNavFieldInput(rowIndex, field, input.value);
+  });
+  input.addEventListener("blur", function () {
+    onNavLegCommit(page, rowIndex, field, input.value);
+  });
+  input.addEventListener("keydown", function (event) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      onNavLegCommit(page, rowIndex, field, input.value);
+    }
+  });
+  return input;
 }
 
 function navFieldInput(page, rowIndex, field, committedValue) {
@@ -702,7 +782,10 @@ function onNavRowDelete(page, rowIndex) {
 
 function onNavRowInsert(page, position) {
   navPendingInput = {};
-  navEditState.rows.splice(position, 0, { place_name: null, mgrs: null, edited: true });
+  navEditState.rows.splice(position, 0, {
+    place_name: null, mgrs: null, edited: true,
+    defined_by: "mgrs", course_deg: null, distance_km: null
+  });
   runNavRecomputeNow(page);
 }
 
@@ -755,8 +838,12 @@ function renderNavTableEditable(page, recomputedRows, rowsState) {
         page, rowIndex, "place_name", rowsState[rowIndex] && rowsState[rowIndex].place_name));
       tr.appendChild(placeTd);
 
-      tr.appendChild(el("td", { class: "n", text: fmt(row.true_bearing_deg) }));
-      tr.appendChild(el("td", { class: "n", text: navDistanceCell(row) }));
+      var courseTd = el("td", { class: "n" });
+      courseTd.appendChild(navLegInput(page, rowIndex, "course_deg"));
+      tr.appendChild(courseTd);
+      var distTd = el("td", { class: "n" });
+      distTd.appendChild(navLegInput(page, rowIndex, "distance_km"));
+      tr.appendChild(distTd);
 
       var mgrsTd = el("td", {});
       mgrsTd.appendChild(navFieldInput(

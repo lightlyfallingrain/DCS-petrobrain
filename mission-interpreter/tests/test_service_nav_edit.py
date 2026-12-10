@@ -25,11 +25,16 @@ _MGRS_TO_POSITION: dict[str, dict[str, float] | None] = {
     "37S BV 10000 10000": {"x": 100.0, "z": 200.0},
     "37S BV 99999 99999": None,  # the deliberately "out of theatre" row
     "37S BV 10000 20000": {"x": 500.0, "z": 600.0},
+    "37S BV 10000 00000": {"x": 100.0, "z": 0.0},
 }
 
 #: `(x, z)` query values -> `/describe_position` response body.
 _DESCRIBE_POSITION: dict[tuple[float, float], dict[str, object]] = {
     (0.0, 0.0): {"mgrs": "37S BV 00000 00000"},
+    # Leg-defined rows: 0.1 km on 000° from WP0; 0.1 km on 090° from WP0
+    # lands on a point world-model then refuses as outside the region.
+    (100.0, 0.0): {"mgrs": "37S BV 10000 00000"},
+    (0.0, 100.0): {"mgrs": "37S BV 99999 99999"},
     (100.0, 200.0): {
         "mgrs": "37S BV 10000 10000",
         "nearest_settlement": {"name": "Jablah", "distance_m": 50.0},
@@ -192,3 +197,61 @@ def test_no_position_typed_is_its_own_error(world_client: WorldModelClient) -> N
     rows = recompute_nav_table(waypoints, _WP0, world_client, _WP0_MGRS)
     assert rows[1].error is not None
     assert rows[1].place_name == "Somewhere"
+
+
+def _leg(course: float | None, distance_km: float | None) -> NavEditWaypoint:
+    return NavEditWaypoint(
+        place_name="Leg",
+        mgrs=None,
+        defined_by="leg",
+        course_deg=course,
+        distance_km=distance_km,
+    )
+
+
+def test_leg_defined_row_gets_its_mgrs_from_course_and_distance(
+    world_client: WorldModelClient,
+) -> None:
+    """2026-12-11, user: "set course and distance (edit the fields) ->
+    MGRS calculated"."""
+    rows = recompute_nav_table([_leg(0.0, 0.1)], _WP0, world_client, _WP0_MGRS)
+
+    assert rows[1].error is None
+    assert rows[1].mgrs == "37S BV 10000 00000"
+    assert rows[1].true_bearing_deg == pytest.approx(0.0)
+    assert rows[1].distance_m == pytest.approx(100.0)
+
+
+def test_leg_defined_row_refused_outside_the_region(
+    world_client: WorldModelClient,
+) -> None:
+    rows = recompute_nav_table([_leg(90.0, 0.1)], _WP0, world_client, _WP0_MGRS)
+    assert rows[1].mgrs is None
+    assert rows[1].error is not None
+    assert "outside" in rows[1].error
+
+
+@pytest.mark.parametrize(
+    ("course", "distance_km"),
+    [(None, 1.0), (10.0, None), (-1.0, 1.0), (361.0, 1.0), (10.0, 0.0), (10.0, 5000.0)],
+)
+def test_leg_defined_row_with_insane_values_is_refused(
+    world_client: WorldModelClient, course: float | None, distance_km: float | None
+) -> None:
+    rows = recompute_nav_table(
+        [_leg(course, distance_km)], _WP0, world_client, _WP0_MGRS
+    )
+    assert rows[1].mgrs is None
+    assert rows[1].error is not None
+
+
+def test_leg_defined_row_after_a_failed_row_fails(
+    world_client: WorldModelClient,
+) -> None:
+    waypoints = [
+        NavEditWaypoint(place_name="Bad", mgrs="not an mgrs string"),
+        _leg(0.0, 0.1),
+    ]
+    rows = recompute_nav_table(waypoints, _WP0, world_client, _WP0_MGRS)
+    assert rows[2].mgrs is None
+    assert rows[2].error == "previous waypoint has no position to measure from"
