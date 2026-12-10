@@ -158,6 +158,7 @@
 <div class="shell">
 <nav class="tabrail" role="tablist" aria-orientation="vertical" aria-label="Pages">
   <button role="tab" id="tab-briefing" aria-controls="panel-briefing" aria-selected="true" tabindex="0">Briefing</button>
+  <button role="tab" id="tab-map" aria-controls="panel-map" aria-selected="false" tabindex="-1">Map</button>
 </nav>
 <main>
 <section class="wrap" role="tabpanel" id="panel-briefing" aria-labelledby="tab-briefing">
@@ -170,6 +171,14 @@
     <div style="display:grid;gap:20px;min-width:0" id="brief-left"></div>
     <div class="card imgs" id="brief-images"></div>
   </div>
+</section>
+<!-- Map tab (2026-12-10, user: "Add another tab, "Map""). Empty until
+     its content is decided. -->
+<section class="wrap" role="tabpanel" id="panel-map" aria-labelledby="tab-map" hidden>
+  <header>
+    <h1>Map</h1>
+  </header>
+  <p class="empty">No map yet.</p>
 </section>
 </main>
 </div>
