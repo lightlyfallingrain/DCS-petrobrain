@@ -212,6 +212,9 @@ scratch.
 
 ### Decisions Requiring User Input
 
+**Settled 2026-12-10 (user, verbatim, after the diagram review artifact):** *"U1 - approved / U2 -
+approved / U3 - approved / diagrams ok"*. All three are built as recommended below.
+
 - **U1: Edit persistence — `localStorage` keyed by `(mission_key, run_id)`, not server-side
   storage, and not mission-key-alone.** Recommend: as designed above. Why: alignment.md's
   Finding 1 — keying by mission key alone means re-running MI on an unchanged `.miz` brings old
