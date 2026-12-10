@@ -9,7 +9,7 @@ expected SRTM delta for every point is exactly `height_m - tile_value`,
 independent of bilinear interpolation position -- this keeps the expected
 numbers hand-verifiable without needing a real `.hgt` tile). The tile's
 `sw_lat`/`sw_lon`/`span_deg` cover the real lat/lon envelope of the test
-grid's DCS points (computed via `coordinates.dcs_to_wgs84("Syria", ...)`, a
+grid's DCS points (computed via `dcs_coords.dcs_to_wgs84("Syria", ...)`, a
 real transform -- only the tile's *sample values* are synthetic).
 """
 

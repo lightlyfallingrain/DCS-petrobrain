@@ -18,7 +18,7 @@ PostGIS, SpatiaLite, GeoPackage, FlatGeobuf/GeoParquet):
   mis-endianed; a WKB emitter can live in a future exporter if a GeoPackage
   writer is ever wanted.
 - **DCS x/z metres is the one stored geometry.** lat/lon is always derived
-  on read (via `coordinates.dcs_to_wgs84`), never stored as a second
+  on read (via `dcs_coords.dcs_to_wgs84`), never stored as a second
   geometry that could drift out of sync with the DCS-authoritative one.
 
 The database is always rebuildable from `data/raw/` (`build/pipeline.py`)

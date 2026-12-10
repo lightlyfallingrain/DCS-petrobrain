@@ -14,11 +14,12 @@ from pathlib import Path
 
 _WORLD_MODEL_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_WORLD_MODEL_ROOT / "src"))
+sys.path.insert(0, str(_WORLD_MODEL_ROOT.parent / "dcs-coords" / "src"))
 sys.path.insert(0, str(_WORLD_MODEL_ROOT / "tests"))
 
 from control_points import CONTROL_POINTS, haversine_distance_m
 
-from coordinates import dcs_to_wgs84
+from dcs_coords import dcs_to_wgs84
 
 
 def main() -> None:

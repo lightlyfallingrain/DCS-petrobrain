@@ -6,7 +6,7 @@ source ./petrobrain.env
 # launcher/services.py's _MAC table) -- the single-theatre --db/--theatre
 # mode has no run script of its own; use it by hand if you ever need it.
 pushd ../world-model/
-PYTHONPATH=src .venv/bin/python -m api \
+PYTHONPATH=src:../dcs-coords/src .venv/bin/python -m api \
     --world-model-dir ~/dcs-petrobrain-world-models/ \
     $@
 popd

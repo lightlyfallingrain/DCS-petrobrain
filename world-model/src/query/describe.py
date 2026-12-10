@@ -12,7 +12,7 @@ Four rules define what "position understanding" means at this stage (see
 4. No natural language. Structured data only.
 
 Input is always DCS-native `(x, z)`; lat/lon callers go through
-`coordinates.wgs84_to_dcs` before calling this function.
+`dcs_coords.wgs84_to_dcs` before calling this function.
 
 **M5 Stage 3 status**: `nearest_road` (the DCS-sourced roadnet layer) has
 been wired in since Stage 2 -- it answers from `.routes`-derived `road`
@@ -133,8 +133,8 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from coordinates import dcs_to_wgs84
-from coordinates.mgrs import wgs84_to_mgrs
+from dcs_coords import dcs_to_wgs84
+from dcs_coords.mgrs import wgs84_to_mgrs
 from geometry import bearing_deg as _bearing_deg
 from geometry import distance_point_point, signed_side_of_polyline
 from probe_store.reader import chunk_status as probe_chunk_status
@@ -375,7 +375,7 @@ class PositionDescription:
     lat: float
     lon: float
     #: MGRS grid reference, 1 m, as the DCS F10 map shows it
-    #: (`coordinates.mgrs`, 2026-12-07). `None` outside the UTM range.
+    #: (`dcs_coords.mgrs`, 2026-12-07). `None` outside the UTM range.
     mgrs: str | None
     elevation: ElevationInfo
     surface_type: SurfaceTypeInfo
