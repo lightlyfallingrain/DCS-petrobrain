@@ -453,9 +453,9 @@ no auth, the same posture as aircraft-layer and body-layer POSTs.
 
 | Method, path | Body | Success | Errors |
 |---|---|---|---|
-| `POST /api/v1/terrains/<t>/sheets` | `{"name": str}` | 201 `{sheet_id, state, fit}` | 404 unknown terrain; 409 `terrain_not_fitted`; 400 name; 429 too many drafts |
+| `POST /api/v1/terrains/<t>/sheets` | `{"name": str}` | 201 `{sheet_id, state, fit}` | 404 unknown terrain; 409 `terrain_not_fitted`; 400 name; 429 `too_many_drafts`; 429 `too_many_sheets` (published cap reached) |
 | `POST /api/v1/sheets/<id>/marks` | `{"marks": [mark…]}` | 200 `{marks_total}` | 404; 409 not a draft; 422 `{mark_index, reason}` |
-| `POST /api/v1/sheets/<id>/publish` | — | 200 | 404; 409 not a draft or no marks |
+| `POST /api/v1/sheets/<id>/publish` | — | 200 | 404; 409 not a draft or no marks; 429 `too_many_sheets` |
 | `DELETE /api/v1/sheets/<id>` | — | 204 (draft only) | 404; 409 published |
 | `GET /api/v1/terrains/<t>/sheets?since=<rev>` | — | 200 `{revision}` or `{revision, sheets:[{id, name, marks_px}]}` | 404 |
 | `POST /api/v1/sheets/<id>/bin` | — | 200 (idempotent) | 404 |
@@ -483,7 +483,7 @@ caller can pass a narrower one.
 | `size_m` | 50–10,000 |
 | Colour | `red`/`blue`/`black`, `ALLOWED_COLORS` mirrored in Python |
 | Drafts per terrain | at most 10, a draft expires after 1 h |
-| Published (not binned) per terrain | at most 50 |
+| Published (not binned) per terrain | at most 50; at the cap, create and publish answer 429 `too_many_sheets` (the player bins old sheets to make room). **Never an auto-evict** of an unbinned sheet (E7; plan check Finding 1) |
 | Tombstones kept | at most 500 |
 
 Every number is checked with `math.isfinite` at parse time; NaN and Infinity take the same 400
