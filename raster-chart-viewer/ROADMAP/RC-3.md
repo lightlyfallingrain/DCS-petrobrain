@@ -539,8 +539,7 @@
   merged on the user's word (*"merge"*). Checks: `node --test` 228/228 on the merged tree, `node
   --check` on the touched modules and the page script; no Python touched.
 
-  **Live:** checked headlessly per step (screenshots, frozen-clock animation frames); live use in
-  a real browser is `#needs-flight` on `main`.
+  **Live:** checked headlessly per step (screenshots, frozen-clock animation frames). **Live-accepted 2026-12-10** in a real browser (user: *"user test on browser PASS"*, after the textured tools stage merged; read as covering every RC-3 stage on `main` since the previous acceptance).
 
   **Deferred by the user ("later"):** fitting the tools to the 100-300 km main-use view — at that
   zoom the ruler's, rose's and harppi's numbers fall below the draw floor and the 10 km rose is
@@ -566,8 +565,7 @@
   **Review, Performance, Security, DoD:** not run, by the user's lightweight-workflow direction;
   merged on the user's word (*"merge"*). Checks: `node --test` 234/234 on the merged tree.
 
-  **Live:** headless renders at 100/300 km views and a stub pointer check; live use is
-  `#needs-flight` on `main`.
+  **Live:** headless renders at 100/300 km views and a stub pointer check. **Live-accepted 2026-12-10** in a real browser (user: *"user test on browser PASS"*, after the textured tools stage merged; read as covering every RC-3 stage on `main` since the previous acceptance).
 
   **Second-order effect on what follows:** none known; tool sizes no longer block in-flight use.
 
@@ -588,7 +586,7 @@
   **Review, Performance, Security, DoD:** not run, by the user's lightweight-workflow direction;
   merged on the user's word (*"merge"*). Checks: `node --test` 236/236 on the merged tree.
 
-  **Live:** headless renders only; live use is `#needs-flight` on `main`.
+  **Live:** headless renders. **Live-accepted 2026-12-10** in a real browser (user: *"user test on browser PASS"*, after the textured tools stage merged; read as covering every RC-3 stage on `main` since the previous acceptance).
 
   **Second-order effect on what follows:** an opaque ruler hides the chart under it -- if that
   gets in the way in flight, a translucency setting is the cheap fix.
