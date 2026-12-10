@@ -192,14 +192,25 @@
 // panel, hide the others; Up/Down/Home/End move between tabs.
 (function initTabs() {
   var tabs = Array.prototype.slice.call(document.querySelectorAll('.tabrail [role="tab"]'));
+  // Scroll position per tab (2026-12-10, user: "remember scroll position
+  // on Briefing tab so switching back to it it's in the same position").
+  // The window scrolls, not the panel, so save it on leaving a tab and
+  // restore it on returning.
+  var scrollOf = {};
   function select(tab) {
+    var current = tabs.filter(function (t) {
+      return t.getAttribute("aria-selected") === "true";
+    })[0];
+    if (current === tab) { tab.focus(); return; }
+    if (current) scrollOf[current.id] = window.scrollY;
     tabs.forEach(function (t) {
       var on = t === tab;
       t.setAttribute("aria-selected", on ? "true" : "false");
       t.tabIndex = on ? 0 : -1;
       document.getElementById(t.getAttribute("aria-controls")).hidden = !on;
     });
-    tab.focus();
+    tab.focus({ preventScroll: true });
+    window.scrollTo(0, scrollOf[tab.id] || 0);
     if (tab.id === "tab-map") loadMap();
   }
   var mapLoaded = false;
