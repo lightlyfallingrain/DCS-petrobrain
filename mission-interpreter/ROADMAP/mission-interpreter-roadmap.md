@@ -43,6 +43,7 @@ subproject, so the prefix stays reserved.
 - [[MI-6]] — Runtime compilation
 - [[MI-7]] — Mission reading from the briefing
 - [[MI-8]] — The pilot's brief as a LAN page
+- [[MI-9]] — Editing the brief's Navigation plan
 
 ## Backlog
 
