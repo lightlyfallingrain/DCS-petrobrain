@@ -27,7 +27,7 @@ from __future__ import annotations
 import math
 import random
 import statistics
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -747,4 +747,509 @@ def fit_navaid_against_square(
         residual_dz_m=dz_m,
         residual_m=(dx_m**2 + dz_m**2) ** 0.5,
         residual_bearing_deg=bearing_deg(dx_m, dz_m),
+    )
+
+
+# --------------------------------------------------------------------------
+# Chart projection model (U9, gate run 4): chart px -> affine -> projected
+# metres -> map projection inverse -> lat/lon, fitted once to many printed
+# graticule/UTM line samples. Pure Python like the rest of this module:
+# WGS84 ellipsoidal LCC (one standard parallel) and transverse Mercator
+# (Snyder's series, also used for UTM), checked against pyproj by
+# `test_chartfit_solve.py` when pyproj is installed (the `fit` group).
+# --------------------------------------------------------------------------
+
+WGS84_A_M = 6378137.0
+_WGS84_F = 1.0 / 298.257223563
+_E2 = _WGS84_F * (2.0 - _WGS84_F)
+_E = math.sqrt(_E2)
+_EP2 = _E2 / (1.0 - _E2)
+#: Metres per degree of latitude on a sphere of WGS84's mean radius --
+#: only to express a lat/lon *residual* in ground metres, never to place
+#: anything.
+_METRES_PER_DEGREE = 6371008.8 * math.pi / 180.0
+UTM_K0 = 0.9996
+UTM_FALSE_EASTING_M = 500_000.0
+
+ProjectionKind = Literal["lcc", "tmerc"]
+
+
+def _lcc_t(phi: float) -> float:
+    s = _E * math.sin(phi)
+    ratio: float = ((1.0 - s) / (1.0 + s)) ** (_E / 2.0)
+    return math.tan(math.pi / 4.0 - phi / 2.0) / ratio
+
+
+def _lcc_constants(lat1_deg: float) -> tuple[float, float, float]:
+    phi1 = math.radians(lat1_deg)
+    n = math.sin(phi1)
+    m1 = math.cos(phi1) / math.sqrt(1.0 - _E2 * math.sin(phi1) ** 2)
+    big_f = m1 / (n * _lcc_t(phi1) ** n)
+    rho0 = WGS84_A_M * big_f * _lcc_t(phi1) ** n
+    return n, big_f, rho0
+
+
+def lcc_forward(
+    lat1_deg: float, lon0_deg: float, lat_deg: float, lon_deg: float
+) -> tuple[float, float]:
+    """WGS84 Lambert conformal conic, one standard parallel `lat1_deg`
+    (also the origin latitude), scale 1 on it. Returns (x, y) metres."""
+    n, big_f, rho0 = _lcc_constants(lat1_deg)
+    rho = WGS84_A_M * big_f * _lcc_t(math.radians(lat_deg)) ** n
+    theta = n * math.radians(lon_deg - lon0_deg)
+    return rho * math.sin(theta), rho0 - rho * math.cos(theta)
+
+
+def lcc_inverse(
+    lat1_deg: float, lon0_deg: float, x: float, y: float
+) -> tuple[float, float]:
+    """Inverse of `lcc_forward`: (lat, lon) degrees. Northern-hemisphere
+    cone only (`lat1_deg > 0`), which is every DCS theatre with a chart."""
+    n, big_f, rho0 = _lcc_constants(lat1_deg)
+    rho = math.hypot(x, rho0 - y)
+    theta = math.atan2(x, rho0 - y)
+    t = (rho / (WGS84_A_M * big_f)) ** (1.0 / n)
+    phi = math.pi / 2.0 - 2.0 * math.atan(t)
+    for _ in range(20):
+        s = _E * math.sin(phi)
+        nxt = math.pi / 2.0 - 2.0 * math.atan(t * ((1.0 - s) / (1.0 + s)) ** (_E / 2.0))
+        done = abs(nxt - phi) < 1e-13
+        phi = nxt
+        if done:
+            break
+    return math.degrees(phi), lon0_deg + math.degrees(theta / n)
+
+
+def _meridian_arc_m(phi: float) -> float:
+    e2, e4, e6 = _E2, _E2 * _E2, _E2**3
+    return WGS84_A_M * (
+        (1 - e2 / 4 - 3 * e4 / 64 - 5 * e6 / 256) * phi
+        - (3 * e2 / 8 + 3 * e4 / 32 + 45 * e6 / 1024) * math.sin(2 * phi)
+        + (15 * e4 / 256 + 45 * e6 / 1024) * math.sin(4 * phi)
+        - (35 * e6 / 3072) * math.sin(6 * phi)
+    )
+
+
+def tm_forward(
+    lon0_deg: float, k0: float, lat_deg: float, lon_deg: float
+) -> tuple[float, float]:
+    """WGS84 transverse Mercator (Snyder's series), origin on the equator,
+    no false easting/northing. Within 3.5 deg of `lon0_deg` it agrees with
+    pyproj to ~1 mm, at 6.5 deg to ~0.1 m (measured, see the test)."""
+    phi = math.radians(lat_deg)
+    sp, cp = math.sin(phi), math.cos(phi)
+    tn = math.tan(phi)
+    nu = WGS84_A_M / math.sqrt(1 - _E2 * sp * sp)
+    t2 = tn * tn
+    c = _EP2 * cp * cp
+    a = math.radians(lon_deg - lon0_deg) * cp
+    x = (
+        k0
+        * nu
+        * (
+            a
+            + (1 - t2 + c) * a**3 / 6
+            + (5 - 18 * t2 + t2 * t2 + 72 * c - 58 * _EP2) * a**5 / 120
+        )
+    )
+    y = k0 * (
+        _meridian_arc_m(phi)
+        + nu
+        * tn
+        * (
+            a * a / 2
+            + (5 - t2 + 9 * c + 4 * c * c) * a**4 / 24
+            + (61 - 58 * t2 + t2 * t2 + 600 * c - 330 * _EP2) * a**6 / 720
+        )
+    )
+    return x, y
+
+
+def tm_inverse(lon0_deg: float, k0: float, x: float, y: float) -> tuple[float, float]:
+    """Inverse of `tm_forward`: (lat, lon) degrees."""
+    e2 = _E2
+    mu = (y / k0) / (WGS84_A_M * (1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2**3 / 256))
+    e1 = (1 - math.sqrt(1 - e2)) / (1 + math.sqrt(1 - e2))
+    phi1 = (
+        mu
+        + (3 * e1 / 2 - 27 * e1**3 / 32) * math.sin(2 * mu)
+        + (21 * e1 * e1 / 16 - 55 * e1**4 / 32) * math.sin(4 * mu)
+        + (151 * e1**3 / 96) * math.sin(6 * mu)
+        + (1097 * e1**4 / 512) * math.sin(8 * mu)
+    )
+    s1, c1 = math.sin(phi1), math.cos(phi1)
+    t1 = math.tan(phi1) ** 2
+    cc = _EP2 * c1 * c1
+    nu1 = WGS84_A_M / math.sqrt(1 - e2 * s1 * s1)
+    r1 = WGS84_A_M * (1 - e2) / (1 - e2 * s1 * s1) ** 1.5
+    d = x / (nu1 * k0)
+    phi = phi1 - (nu1 * math.tan(phi1) / r1) * (
+        d * d / 2
+        - (5 + 3 * t1 + 10 * cc - 4 * cc * cc - 9 * _EP2) * d**4 / 24
+        + (61 + 90 * t1 + 298 * cc + 45 * t1 * t1 - 252 * _EP2 - 3 * cc * cc)
+        * d**6
+        / 720
+    )
+    lam = (
+        d
+        - (1 + 2 * t1 + cc) * d**3 / 6
+        + (5 - 2 * cc + 28 * t1 - 3 * cc * cc + 8 * _EP2 + 24 * t1 * t1) * d**5 / 120
+    ) / c1
+    return math.degrees(phi), lon0_deg + math.degrees(lam)
+
+
+def utm_central_meridian_deg(zone: int) -> float:
+    return zone * 6.0 - 183.0
+
+
+def wgs84_to_utm_north(
+    zone: int, lat_deg: float, lon_deg: float
+) -> tuple[float, float]:
+    """Forced-zone UTM (northern hemisphere) easting/northing, from the
+    same TM series -- so a printed UTM line can be a fit residual without
+    pyproj (a chart near a zone edge prints both zones' grids)."""
+    x, y = tm_forward(utm_central_meridian_deg(zone), UTM_K0, lat_deg, lon_deg)
+    return x + UTM_FALSE_EASTING_M, y
+
+
+#: The fixed meridian an LCC model's cone is centred on. Rotating the
+#: cone about its apex is a rigid motion the affine absorbs, so for LCC
+#: only the cone constant (the standard parallel) is a shape parameter;
+#: any value inside the chart works here.
+LCC_LON0_DEG = 36.0
+#: The fixed origin latitude of a TM model: changing it only translates
+#: the projected plane, which the affine absorbs.
+TM_LAT0_DEG = 0.0
+#: Chart px are centred on this before the affine, in units of 1000 px,
+#: to keep the normal equations well conditioned (Syria 32m: 32768 px).
+PROJECTION_PX_CENTRE = 16384.0
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectionModel:
+    """Inverse-direction chart model: `projected = M @ ((px - centre) /
+    1000) + t`, then the map projection's inverse gives lat/lon.
+
+    `shape` is the projection's one parameter the affine cannot absorb:
+    the standard parallel for `lcc` (cone constant), the central meridian
+    for `tmerc`. Scale, rotation, shear and offset of the printed/scanned
+    sheet live in `m11..m22, tx, ty`."""
+
+    kind: ProjectionKind
+    shape: float
+    m11: float
+    m12: float
+    m21: float
+    m22: float
+    tx: float
+    ty: float
+
+    def params(self) -> list[float]:
+        return [self.shape, self.m11, self.m12, self.m21, self.m22, self.tx, self.ty]
+
+    @staticmethod
+    def from_params(kind: ProjectionKind, p: Sequence[float]) -> ProjectionModel:
+        return ProjectionModel(kind, p[0], p[1], p[2], p[3], p[4], p[5], p[6])
+
+    def projected(self, col: float, row: float) -> tuple[float, float]:
+        u = (col - PROJECTION_PX_CENTRE) / 1000.0
+        v = (row - PROJECTION_PX_CENTRE) / 1000.0
+        return (
+            self.m11 * u + self.m12 * v + self.tx,
+            self.m21 * u + self.m22 * v + self.ty,
+        )
+
+    def px_to_latlon(self, col: float, row: float) -> tuple[float, float]:
+        x, y = self.projected(col, row)
+        if self.kind == "lcc":
+            return lcc_inverse(self.shape, LCC_LON0_DEG, x, y)
+        lat, lon = tm_inverse(
+            self.shape, 1.0, x, y + _meridian_arc_m(math.radians(TM_LAT0_DEG))
+        )
+        return lat, lon
+
+    def latlon_to_px(self, lat_deg: float, lon_deg: float) -> tuple[float, float]:
+        if self.kind == "lcc":
+            x, y = lcc_forward(self.shape, LCC_LON0_DEG, lat_deg, lon_deg)
+        else:
+            x, y = tm_forward(self.shape, 1.0, lat_deg, lon_deg)
+            y -= _meridian_arc_m(math.radians(TM_LAT0_DEG))
+        det = self.m11 * self.m22 - self.m12 * self.m21
+        dx, dy = x - self.tx, y - self.ty
+        u = (self.m22 * dx - self.m12 * dy) / det
+        v = (-self.m21 * dx + self.m11 * dy) / det
+        return u * 1000.0 + PROJECTION_PX_CENTRE, v * 1000.0 + PROJECTION_PX_CENTRE
+
+
+ChartControlKind = Literal[
+    "point", "meridian", "parallel", "utm_easting", "utm_northing"
+]
+
+
+@dataclass(frozen=True, slots=True)
+class ChartControl:
+    """One measured printed-grid sample. `point`: a crossing, `value` =
+    lat, `value2` = lon (2-D residual). `meridian`/`parallel`: a sample on
+    the printed line of longitude/latitude `value` (1-D residual, across
+    the line). `utm_easting`/`utm_northing`: a sample on the printed UTM
+    line `value` metres in forced zone `zone`. `group` names the printed
+    line or region the sample belongs to, for hold-out by group."""
+
+    px: tuple[float, float]
+    kind: ChartControlKind
+    value: float
+    value2: float = 0.0
+    zone: int = 0
+    group: str = ""
+
+    def __post_init__(self) -> None:
+        for v in (*self.px, self.value, self.value2):
+            if not math.isfinite(v):
+                raise ValueError(f"non-finite value in chart control {self!r}")
+
+
+def control_residual_m(model: ProjectionModel, ctrl: ChartControl) -> list[float]:
+    """Ground-metre residual(s) of `ctrl` under `model`: the model's lat/lon
+    at the measured px minus what the printed line says. One value for a
+    line sample (across the line), two (north, east) for a `point`."""
+    lat, lon = model.px_to_latlon(ctrl.px[0], ctrl.px[1])
+    coslat = math.cos(math.radians(lat))
+    if ctrl.kind == "point":
+        return [
+            (lat - ctrl.value) * _METRES_PER_DEGREE,
+            (lon - ctrl.value2) * _METRES_PER_DEGREE * coslat,
+        ]
+    if ctrl.kind == "meridian":
+        return [(lon - ctrl.value) * _METRES_PER_DEGREE * coslat]
+    if ctrl.kind == "parallel":
+        return [(lat - ctrl.value) * _METRES_PER_DEGREE]
+    easting, northing = wgs84_to_utm_north(ctrl.zone, lat, lon)
+    if ctrl.kind == "utm_easting":
+        return [easting - ctrl.value]
+    return [northing - ctrl.value]
+
+
+def control_error_m(model: ProjectionModel, ctrl: ChartControl) -> float:
+    """Magnitude of `control_residual_m` (2-D distance for a point)."""
+    return math.sqrt(sum(r * r for r in control_residual_m(model, ctrl)))
+
+
+def initial_projection_model(
+    kind: ProjectionKind,
+    shape: float,
+    points: Sequence[tuple[tuple[float, float], float, float]],
+) -> ProjectionModel:
+    """Linear least-squares affine for a fixed `shape` from >= 3 points
+    `(px, lat, lon)` -- a seed for `fit_projection_model`."""
+    rows: list[list[float]] = []
+    xs: list[float] = []
+    ys: list[float] = []
+    for (col, row), lat, lon in points:
+        if kind == "lcc":
+            x, y = lcc_forward(shape, LCC_LON0_DEG, lat, lon)
+        else:
+            x, y = tm_forward(shape, 1.0, lat, lon)
+            y -= _meridian_arc_m(math.radians(TM_LAT0_DEG))
+        rows.append(
+            [
+                (col - PROJECTION_PX_CENTRE) / 1000.0,
+                (row - PROJECTION_PX_CENTRE) / 1000.0,
+                1.0,
+            ]
+        )
+        xs.append(x)
+        ys.append(y)
+    ones = [1.0] * len(rows)
+    ex = _weighted_least_squares(rows, xs, ones)
+    ny = _weighted_least_squares(rows, ys, ones)
+    return ProjectionModel(kind, shape, ex[0], ex[1], ny[0], ny[1], ex[2], ny[2])
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectionFit:
+    model: ProjectionModel
+    kept: tuple[bool, ...]
+    #: `(index into controls, error_m)` of every control rejected as an
+    #: outlier, so a report can say how many and why.
+    rejected: tuple[tuple[int, float], ...]
+    robust_sigma_m: float
+    iterations: int
+
+
+#: Huber threshold in robust sigmas: residuals beyond it are down-weighted
+#: (linearly), not dropped.
+HUBER_K = 1.5
+#: Finite-difference steps per parameter (shape deg; affine linear part
+#: in metres per 1000 px; translation metres).
+_FD_STEPS = (1e-4, 1e-3, 1e-3, 1e-3, 1e-3, 1.0, 1.0)
+#: Largest shape change accepted in one Gauss-Newton step (deg): shape is
+#: nearly collinear with the affine, and an unclamped step can leave the
+#: projection's valid domain on a small or one-sided control set.
+_MAX_SHAPE_STEP_DEG = 1.0
+
+
+def _robust_sigma(values: Sequence[float]) -> float:
+    if not values:
+        return 0.0
+    med = statistics.median(values)
+    return 1.4826 * statistics.median([abs(v - med) for v in values]) + 1e-6
+
+
+def _residual_vector(
+    model: ProjectionModel, controls: Sequence[ChartControl]
+) -> tuple[list[float], list[int]]:
+    rows: list[float] = []
+    owner: list[int] = []
+    for i, ctrl in enumerate(controls):
+        for r in control_residual_m(model, ctrl):
+            rows.append(r)
+            owner.append(i)
+    return rows, owner
+
+
+def _gauss_newton(
+    model: ProjectionModel,
+    controls: Sequence[ChartControl],
+    fit_shape: bool,
+    iterations: int,
+) -> tuple[ProjectionModel, float, int]:
+    p = model.params()
+    sigma = 0.0
+    used = 0
+    for used in range(1, iterations + 1):
+        current = ProjectionModel.from_params(model.kind, p)
+        r, _ = _residual_vector(current, controls)
+        sigma = _robust_sigma(r)
+        w = [1.0 if abs(v) <= HUBER_K * sigma else HUBER_K * sigma / abs(v) for v in r]
+        active = range(0 if fit_shape else 1, len(p))
+        cols: dict[int, list[float]] = {}
+        for j in active:
+            q = list(p)
+            q[j] += _FD_STEPS[j]
+            rj, _ = _residual_vector(
+                ProjectionModel.from_params(model.kind, q), controls
+            )
+            cols[j] = [(a - b) / _FD_STEPS[j] for a, b in zip(rj, r, strict=True)]
+        idx = list(active)
+        n = len(idx)
+        h = [[0.0] * n for _ in range(n)]
+        g = [0.0] * n
+        for k in range(len(r)):
+            wk = w[k]
+            jk = [cols[j][k] for j in idx]
+            for a in range(n):
+                g[a] += wk * jk[a] * r[k]
+                for b in range(a, n):
+                    h[a][b] += wk * jk[a] * jk[b]
+        for a in range(n):
+            for b in range(a):
+                h[a][b] = h[b][a]
+            h[a][a] *= 1.0 + 1e-10
+            h[a][a] += 1e-12
+        step = _solve_linear_system(h, [-v for v in g])
+        moved = 0.0
+        for a, j in enumerate(idx):
+            s = step[a]
+            if j == 0:
+                s = max(-_MAX_SHAPE_STEP_DEG, min(_MAX_SHAPE_STEP_DEG, s))
+            p[j] += s
+            moved = max(moved, abs(s) / _FD_STEPS[j])
+        if moved < 1e-2:
+            break
+    return ProjectionModel.from_params(model.kind, p), sigma, used
+
+
+def fit_projection_model(
+    controls: Sequence[ChartControl],
+    initial: ProjectionModel,
+    *,
+    fit_shape: bool = True,
+    iterations: int = 40,
+    reject_sigma: float = 4.0,
+    max_rejection_rounds: int = 4,
+) -> ProjectionFit:
+    """Robust fit: Huber-weighted Gauss-Newton (numeric Jacobian), then
+    every control whose error exceeds `reject_sigma` robust sigmas is
+    dropped and the fit repeated, until the rejected set is stable.
+    Raises `ValueError` if fewer controls than parameters remain."""
+    n_params = 7 if fit_shape else 6
+    kept = [True] * len(controls)
+    model = initial
+    sigma = 0.0
+    used = 0
+    for _ in range(max_rejection_rounds):
+        subset = [c for c, k in zip(controls, kept, strict=True) if k]
+        if len(subset) < n_params:
+            raise ValueError(f"need at least {n_params} controls, got {len(subset)}")
+        model, sigma, used = _gauss_newton(model, subset, fit_shape, iterations)
+        errors = [control_error_m(model, c) for c in controls]
+        kept_errors = [e for e, k in zip(errors, kept, strict=True) if k]
+        scale = 1.4826 * statistics.median(kept_errors) + 1e-6
+        new_kept = [e <= reject_sigma * scale for e in errors]
+        if new_kept == kept:
+            break
+        kept = new_kept
+    errors = [control_error_m(model, c) for c in controls]
+    rejected = tuple(
+        (i, e) for i, (e, k) in enumerate(zip(errors, kept, strict=True)) if not k
+    )
+    return ProjectionFit(
+        model=model,
+        kept=tuple(kept),
+        rejected=rejected,
+        robust_sigma_m=sigma,
+        iterations=used,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class GroupHoldout:
+    group: str
+    n: int
+    stats: ResidualStats
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectionHoldoutReport:
+    """Every control's error when its whole group was left out of the fit
+    (`overall`), and per group. A group is a spatial unit -- a printed
+    line, or a region of the chart -- so the number says how the model
+    does where it has seen nothing, not how well it memorised a point."""
+
+    overall: ResidualStats
+    per_group: tuple[GroupHoldout, ...]
+
+
+def holdout_by_group(
+    controls: Sequence[ChartControl],
+    initial: ProjectionModel,
+    group_of: Callable[[ChartControl], str],
+    *,
+    fit_shape: bool = True,
+    iterations: int = 20,
+    min_group_size: int = 1,
+) -> ProjectionHoldoutReport:
+    """Leave-one-group-out: for every group, fit on all other controls
+    (starting from `initial`) and measure that group's errors."""
+    groups: dict[str, list[int]] = {}
+    for i, c in enumerate(controls):
+        groups.setdefault(group_of(c), []).append(i)
+    all_errors: list[float] = []
+    per_group: list[GroupHoldout] = []
+    for name in sorted(groups):
+        held = groups[name]
+        if len(held) < min_group_size:
+            continue
+        held_set = set(held)
+        train = [c for i, c in enumerate(controls) if i not in held_set]
+        fit = fit_projection_model(
+            train, initial, fit_shape=fit_shape, iterations=iterations
+        )
+        errors = [control_error_m(fit.model, controls[i]) for i in held]
+        all_errors.extend(errors)
+        per_group.append(
+            GroupHoldout(name, len(errors), ResidualStats.from_values(errors))
+        )
+    return ProjectionHoldoutReport(
+        overall=ResidualStats.from_values(all_errors), per_group=tuple(per_group)
     )
