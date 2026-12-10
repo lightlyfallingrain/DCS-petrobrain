@@ -666,3 +666,50 @@ what RC-B3's look-and-feel pass starts from, but does not block it.
   values. The scale now turns with the needle arm as the harppi opens. Twice the old angular
   spread, so the numbers have room again (all shown at a 100 km view). The band's move-only grab
   area follows the same extent.
+
+- **U43 — The harppi drawn from the user's pictures** (user, 2026-12-10: *"texture files for harppi
+  in textures/harppi/ left_arm, right_arm, head, arc, pen_red, pen_blue, pen_black. left_arm,
+  right_arm and head have a white round dot for alignment. That dot is the connection/rotation
+  point, align the images by that. I will later remove the white dot, so save the coordinate. the
+  goal is to assemble the parts to look like the attached image. The arc does not have the scale,
+  that has to be drawn. Replace the CSS parts with these textures. Harppi functionality stays
+  same, only visual representation changes."*). Assembly, bottom to top: pen (selected colour; a
+  grey-filtered pen when none), pen arm, needle arm, the arc with the km scale drawn on it, the
+  head. The dots sit on the hinge; arms run dot -> tip onto hinge -> needle / hinge -> marker (pen
+  arm + pen fitted together, the pen's top 20 px inside the collar). The arc's own centre sits on
+  the hinge; its picture is bent (48 wedges) so the scale's 0 is just past the rivet at the needle
+  arm and its maximum just short of the far rivet -- the picture's rivets are ~102 deg apart, the
+  default scale spans ~106 deg. Scale line near the arc's inner edge, ticks outward, bold numbers
+  beyond them, top towards the hinge, thinned evenly when crowded (U41); the red reading mark
+  (H18). Numbers are capped to fit the arc. Geometry, grabs and readings unchanged; the arc's grab
+  band now follows the picture's edges. Measured alignment points are `HARPPI_TEXTURES` in
+  harppi.js (dots: left arm (79, 53), right arm (68, 48), head (90, 320)). Vector harppi drawn
+  until the pictures load, or if one fails.
+
+- **U44 — Ruler, toolbox and toolbox pens from the user's pictures; head without its dot** (user,
+  2026-12-10: *"head_no_dot.png -> replaces head.png ... tool_box.PNG -> replaces the current tool
+  box. Resize (stretch if needed) to fit current tool box dimensions. Replace CSS toolbox with this
+  image. ruler.PNG texture for the ruler, without scale. replace ruler CSS with this image.
+  ruler_ref.PNG is reference image for what it should look like. use the harppi pen images for the
+  pens in the toolbox. Resize for toolbox as necessary, keep harppi pens current dimensions. All of
+  this following the same principle as harppi. Visual change only."*).
+  - **Head:** the dot-less picture is the old one re-saved ~1% larger; the dot mapped to (91, 320).
+  - **Ruler:** the steel picture in three pieces -- the hole end and the far end at the picture's
+    own proportions *past* the measuring length, the middle stretched over it (the picture is ~7:1,
+    the ruler 10:1) -- so 0 and the scale sit exactly where they did. The km scale like the
+    reference: ticks down from the engraved top edge, bold condensed numbers (up to 0.15 of the
+    width), "KM" on the far end. The reference's lower scale is left out: it is a 1:100 000 map
+    scale at a different spacing, wrong for these charts. The ends are grabbable (the hit length
+    grows by the longer end, both ways); snapping and readings unchanged. The ruler is now
+    **opaque steel** -- the see-through celluloid (C4) is gone with the picture; the map under
+    it is hidden.
+  - **Toolbox:** the picture (cropped to its opaque 504 x 1383) as a CSS 9-slice border image,
+    110 px corner slices, stretched to the box; the frame (drag margin) and drawn rim follow the
+    box width (42/504 and 110/504 of it). Wood SVG, sheen and inset shadows removed.
+  - **Toolbox pens:** the harppi's pen pictures, lying tip-left, as thick as fit.
+  - Vector drawings stay as the fallback until each picture loads.
+
+- **U45 — The pen at the pointer is the pen picture** (user, 2026-12-10: *"'The pen and eraser
+  drawn at the pointer are still the old ones' -> use the textures"*): `drawPenAt` draws the
+  harppi's pen picture of the selected colour, tip on the pointer, same length (64 px) and slant
+  as before. The eraser keeps its drawn look: there is no eraser picture yet.

@@ -238,3 +238,9 @@ out, instead of fixed km sizes.
 - **T29** (user, 2026-12-10: *"draw cursor hand on top of harppi"*): the picture at the pointer
   (hand, pen or eraser) is drawn on its own canvas, `#pointer-overlay`, above the tools' canvas
   (and above a tool being dragged), so no ruler, harppi or rose hides it.
+
+- **U46** (user, 2026-12-10: *"four directional arrow icon is often used to indicate pan tool.
+  Change the hand to that, tool box and map."*): the pan tool's picture -- in the toolbox and at
+  the pointer -- is a four-way arrow, cream with a dark outline (reads on any chart and on the
+  wood). At the pointer it is 20 px across (was the 14 px hand): the arrow's thin shafts do not
+  read at 14.

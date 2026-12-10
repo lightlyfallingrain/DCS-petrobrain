@@ -1139,6 +1139,20 @@
         L = L || PEN_LENGTH_PX;
         W = W || PEN_WIDTH_PX;
         dir = dir || POINTER_TOOL_DIR;
+        // U45 (user, 2026-12-10: the pen at the pointer -> "use the textures"): the harppi's pen
+        // picture of that colour, tip on `tip`, running `L` along `dir`; the drawn pencil until it
+        // has loaded.
+        var picture = penPictures[color];
+        if (picture && picture.width > 0) {
+          var g = c || ctx;
+          var thick = (L * picture.width) / picture.height;
+          g.save();
+          g.translate(tip.x, tip.y);
+          g.rotate(Math.atan2(dir.y, dir.x) + Math.PI / 2); // the picture's top along `dir`
+          g.drawImage(picture, -thick / 2, -L, thick, L);
+          g.restore();
+          return;
+        }
         var coneStart = along(tip, 0.22, L, dir);
         var bodyEnd = along(tip, 0.93, L, dir);
         var end = along(tip, 1, L, dir);
@@ -1185,29 +1199,51 @@
         wearOn(c, "plastic", sleeve, dir, L, 1);
       }
 
-      // T15: an open hand (the pan tool's picture), `size` px tall, centred on (cx, cy).
+      // T15: the pan tool's picture, `size` px across, centred on (cx, cy). U46 (user, 2026-12-10:
+      // "four directional arrow icon is often used to indicate pan tool. Change the hand to that,
+      // tool box and map."): a four-way arrow, cream with a dark outline so it reads on any chart
+      // colour and on the box's wood.
       function drawHandAt(c, cx, cy, size) {
-        var u = size / 10;
-        var fill = "rgba(235, 205, 165, 0.97)";
-        function part(x, y, w, h, r, angle) {
-          c.save();
-          c.translate(cx + x * u, cy + y * u);
-          c.rotate(angle || 0);
-          c.beginPath();
-          c.roundRect(-w * u / 2, -h * u / 2, w * u, h * u, r * u);
-          c.fillStyle = fill;
-          c.fill();
-          c.lineWidth = 1;
-          c.strokeStyle = OUTLINE;
-          c.stroke();
-          c.restore();
+        var h = size / 2; // centre to arrow tip
+        var head = size * 0.2; // arrowhead length
+        var headHalf = size * 0.15; // arrowhead half-width
+        var shaft = size * 0.06; // shaft half-width
+        var pts = [];
+        // One arm (pointing up, -y), then the same turned by 90 deg three times.
+        var arm = [
+          [-shaft, -shaft],
+          [-shaft, -(h - head)],
+          [-headHalf, -(h - head)],
+          [0, -h],
+          [headHalf, -(h - head)],
+          [shaft, -(h - head)],
+          [shaft, -shaft]
+        ];
+        for (var q = 0; q < 4; q++) {
+          var a = (q * Math.PI) / 2;
+          var cos = Math.cos(a);
+          var sin = Math.sin(a);
+          arm.forEach(function (p) {
+            pts.push([cx + p[0] * cos - p[1] * sin, cy + p[0] * sin + p[1] * cos]);
+          });
         }
-        part(-2.4, -2.2, 1.5, 4.6, 0.75);
-        part(-0.8, -2.9, 1.5, 5.2, 0.75);
-        part(0.8, -2.7, 1.5, 4.9, 0.75);
-        part(2.3, -1.9, 1.4, 4.0, 0.7);
-        part(-3.6, 1.2, 1.5, 3.8, 0.75, -0.7);
-        part(0, 2.0, 6.2, 5.2, 1.6);
+        c.save();
+        c.beginPath();
+        pts.forEach(function (p, k) {
+          if (k === 0) {
+            c.moveTo(p[0], p[1]);
+          } else {
+            c.lineTo(p[0], p[1]);
+          }
+        });
+        c.closePath();
+        c.lineJoin = "miter";
+        c.lineWidth = Math.max(1, size / 18);
+        c.strokeStyle = "rgba(25, 18, 10, 0.95)";
+        c.stroke();
+        c.fillStyle = "rgba(240, 226, 196, 0.98)";
+        c.fill();
+        c.restore();
       }
 
       // E5: the dashed circle the eraser clears.
@@ -1287,7 +1323,9 @@
         ctx.restore();
       }
 
-      var HAND_POINTER_PX = 14; // T16: the hand pointer's height on screen (user: "50% smaller" than 28)
+      // T16: the hand pointer's height on screen (user: "50% smaller" than 28). U46: 20 for the
+      // four-way arrow, whose thin shafts do not read at 14.
+      var HAND_POINTER_PX = 20;
 
       function onHoverMove(e) {
         if (typeof e.shiftKey === "boolean") {
@@ -1423,6 +1461,35 @@
       // T13: the toolbox pens, lying flat, tip to the left, at their container's width.
       var PEN_PICK_HEIGHT_PX = 20;
       var PEN_PICK_WIDTH_PX = 12;
+      // U44 (user, 2026-12-10: "use the harppi pen images for the pens in the toolbox. Resize for
+      // toolbox as necessary"): the toolbox pens are the harppi's pen pictures, lying tip-left;
+      // the drawn pencil until they load (or if one fails).
+      var PEN_PICTURES = { red: "textures/harppi/pen_red.png", blue: "textures/harppi/pen_blue.png", black: "textures/harppi/pen_black.png" };
+      var penPictures = {};
+      if (typeof Image !== "undefined") {
+        Object.keys(PEN_PICTURES).forEach(function (color) {
+          var img = new Image();
+          img.onload = function () {
+            penPictures[color] = img;
+            drawPenPickers();
+            redraw(); // U45: the pen at the pointer too
+          };
+          img.src = PEN_PICTURES[color];
+        });
+      }
+
+      // The pen picture lying across `w` x `h`, tip at the left; its body as thick as fits.
+      function drawPenPicture(c, img, w, h, pad) {
+        var len = w - 2 * pad;
+        var thick = Math.min(h - 2, (len * img.width) / img.height);
+        var drawLen = (thick * img.height) / img.width;
+        c.save();
+        c.translate(pad + (len - drawLen) / 2, h / 2);
+        c.rotate(Math.PI / 2); // the picture's tip (bottom) to the left
+        c.drawImage(img, -thick / 2, -drawLen, thick, drawLen);
+        c.restore();
+      }
+
       function drawPenPickers() {
         if (!penContainer) {
           return;
@@ -1441,6 +1508,10 @@
           c.setTransform(dpr, 0, 0, dpr, 0, 0);
           c.clearRect(0, 0, w, h);
           var pad = 3;
+          if (penPictures[pen.dataset.color]) {
+            drawPenPicture(c, penPictures[pen.dataset.color], w, h, pad); // U44
+            return;
+          }
           drawPenAt({ x: pad, y: h / 2 }, pen.dataset.color, c, w - 2 * pad, PEN_PICK_WIDTH_PX, { x: 1, y: 0 });
         });
         // T15: the Hand and Eraser pictures, side by side.

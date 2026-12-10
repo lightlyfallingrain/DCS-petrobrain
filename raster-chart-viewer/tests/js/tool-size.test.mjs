@@ -59,3 +59,10 @@ test("screen_fraction: defaults and bad values", () => {
   assert.equal(bad.fraction, 0.4);
   assert.ok(bad.error);
 });
+
+test("rulerCapFractions: the ruler picture's ends past the measuring length (U44)", () => {
+  const c = ruler.rulerCapFractions();
+  const t = ruler.RULER_TEXTURE;
+  assert.ok(Math.abs(c.start - (t.zeroX - t.left) / (t.bottom - t.top)) < 1e-12);
+  assert.ok(c.start > 0.4 && c.start < 0.8 && c.end > 0.3 && c.end < 0.7);
+});

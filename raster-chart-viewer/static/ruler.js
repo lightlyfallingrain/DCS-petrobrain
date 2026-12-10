@@ -517,7 +517,42 @@
     };
   }
 
+  // U44 (user, 2026-12-10: "ruler.PNG texture for the ruler, without scale. replace ruler CSS
+  // with this image. ruler_ref.PNG is reference image for what it should look like."): the steel
+  // ruler picture's geometry, in its own pixels (static/textures/ruler/ruler.png, 2172 x 724,
+  // measured against ruler_ref.png): the body's outer edge, where the reference's 0 and 50 sit,
+  // and its tick and number rows. The ruler's measuring length maps onto zeroX..endX (the
+  // middle, stretched); the hole end and the far end are drawn past it at the picture's own
+  // proportions, so 0 stays exactly where it was on the chart.
+  var RULER_TEXTURE = {
+    file: "textures/ruler/ruler.png",
+    left: 20,
+    right: 2152,
+    top: 217,
+    bottom: 519,
+    zeroX: 201,
+    endX: 2003,
+    tickTop: 225,
+    minorTickBottom: 258,
+    majorTickBottom: 276,
+    labelTop: 285,
+    // The reference's numbers are 33 px; ours may be up to 46 -- the lower scale of the reference
+    // (a 1:100 000 map scale, wrong for these charts) is left out, so the face has the room.
+    labelH: 46,
+    tickW: 3.5
+  };
+
+  // U44: how far the picture's ends reach past the measuring length, as fractions of the ruler's
+  // width (the hole end, the far end).
+  function rulerCapFractions() {
+    var t = RULER_TEXTURE;
+    var h = t.bottom - t.top;
+    return { start: (t.zeroX - t.left) / h, end: (t.right - t.endX) / h };
+  }
+
   var core = {
+    RULER_TEXTURE: RULER_TEXTURE,
+    rulerCapFractions: rulerCapFractions,
     CHART_M_PER_PX: CHART_M_PER_PX,
     CHART_PX_PER_KM: CHART_PX_PER_KM,
     DEFAULT_RULER_SPEC: DEFAULT_RULER_SPEC,
@@ -585,6 +620,68 @@
       // and positive; a new ruler takes the configured length (U27).
       // U38: the share of the view's width a ruler taken out of the box gets.
       var screenFraction = DEFAULT_SCREEN_FRACTION;
+
+      // U44: the ruler picture; the vector ruler is drawn until it loads (or if it fails).
+      var texture = { ready: false, img: null };
+      if (typeof Image !== "undefined") {
+        texture.img = new Image();
+        texture.img.onload = function () {
+          texture.ready = true;
+          manager.redraw();
+          if (typeof options.onTexturesLoaded === "function") {
+            options.onTexturesLoaded(); // the toolbox picture
+          }
+        };
+        texture.img.onerror = function () {
+          console.warn("ruler: texture " + RULER_TEXTURE.file + " did not load; drawing the plain ruler");
+        };
+        texture.img.src = RULER_TEXTURE.file;
+      }
+
+      // U44: the textured ruler in its own frame (origin at the 0 end of the engraved top edge,
+      // x along the ruler), `lengthS` x `widthS` screen px: the picture in three pieces, then the
+      // km scale like the reference -- ticks down from the top edge, bold numbers below, "KM"
+      // on the far end.
+      function drawTexturedRuler(ctx, lengthS, widthS, ticks, scale) {
+        var t = RULER_TEXTURE;
+        var img = texture.img;
+        var h = t.bottom - t.top;
+        var kv = widthS / h;
+        var capL = (t.zeroX - t.left) * kv;
+        var capR = (t.right - t.endX) * kv;
+        var seam = 0.5; // overlap, so no hairline shows between the pieces
+        ctx.drawImage(img, t.left, t.top, t.zeroX - t.left, h, -capL, 0, capL + seam, widthS);
+        ctx.drawImage(img, t.zeroX, t.top, t.endX - t.zeroX, h, 0, 0, lengthS + seam, widthS);
+        ctx.drawImage(img, t.endX, t.top, t.right - t.endX, h, lengthS, 0, capR, widthS);
+        var ink = "rgba(14, 11, 8, 0.9)";
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = Math.max(0.8, t.tickW * kv);
+        var y0 = (t.tickTop - t.top) * kv;
+        var yMinor = Math.max((t.minorTickBottom - t.top) * kv, y0 + 3);
+        var yMajor = Math.max((t.majorTickBottom - t.top) * kv, y0 + 6);
+        ticks.forEach(function (tick) {
+          var x = tick.offsetPx * scale;
+          ctx.beginPath();
+          ctx.moveTo(x, y0);
+          ctx.lineTo(x, tick.major ? yMajor : yMinor);
+          ctx.stroke();
+        });
+        var labelPx = Math.min(spec.labelSizeKm * CHART_PX_PER_KM * scale, t.labelH * kv);
+        if (labelPx >= LABEL_MIN_SCREEN_PX) {
+          ctx.fillStyle = ink;
+          ctx.font = "bold " + labelPx.toFixed(1) + "px 'Arial Narrow', 'Roboto Condensed', 'DejaVu Sans Condensed', sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "top";
+          var yLabel = (t.labelTop - t.top) * kv;
+          ticks.forEach(function (tick) {
+            if (tick.major) {
+              ctx.fillText(core.tickLabelKm(tick.offsetPx), tick.offsetPx * scale, yLabel);
+            }
+          });
+          ctx.textAlign = "left";
+          ctx.fillText("KM", lengthS + labelPx * 0.9, yLabel);
+        }
+      }
       // U38: each ruler is the configured one (`spec`, the template) scaled to its own length;
       // cached per length and template.
       var scaledCache = { template: null, lengthPx: null, spec: null };
@@ -620,7 +717,11 @@
             var dims = rulerDimensionsPx(spec);
             // U36 (user, 2026-12-09: "remove the yellow circles from ruler tool"): no end handles;
             // a drag anywhere moves it, Shift-drag turns it (U31).
-            return core.hitTestRuler(point, tool.center, tool.lengthPx, dims.widthPx, tool.angleDeg, 0);
+            // U44: the picture's ends past the measuring length are part of the ruler you can
+            // grab too (the longer of the two, both ways: the ruler stays centred on its length).
+            var caps = core.rulerCapFractions();
+            var reach = texture.ready ? 2 * Math.max(caps.start, caps.end) * dims.widthPx : 0;
+            return core.hitTestRuler(point, tool.center, tool.lengthPx + reach, dims.widthPx, tool.angleDeg, 0);
           },
           // chart-tools.js's generalised dispatch (that module's own comment) passes the whole
           // hit-test zone object, not just the end index -- `zone.end` is the only field this
@@ -675,6 +776,17 @@
             // that ever changes, this needs its own correction, not just the project() above.
             ctx.rotate((tool.angleDeg * Math.PI) / 180);
             ctx.translate(-screenLengthPx / 2, -screenWidthPx / 2);
+            if (texture.ready) {
+              drawTexturedRuler(
+                ctx,
+                screenLengthPx,
+                screenWidthPx,
+                core.buildTickList(tool.lengthPx, spec.minorTickKm * CHART_PX_PER_KM, spec.majorTickKm * CHART_PX_PER_KM),
+                scale
+              );
+              ctx.restore();
+              return;
+            }
             // T24 (user, 2026-12-10: "make the tools themselvel look 70's soviet and
             // used/weathered"): an aged, amber-yellowed celluloid ruler, still see-through (C4),
             // scratched and grimy, with faded black ink and a GOST mark.
@@ -770,6 +882,9 @@
         var dims = rulerDimensionsPx(spec);
         var lengthPx = spec.lengthKm * CHART_PX_PER_KM;
         var pad = dims.labelHeightPx * 0.8 + 1; // room for the 0 and end numbers
+        // U44: and for the picture's ends past the measuring length.
+        var caps = core.rulerCapFractions();
+        pad = Math.max(pad, Math.max(caps.start, caps.end) * dims.widthPx + 1);
         var scale = w / (lengthPx + 2 * pad);
         var h = Math.max(dims.widthPx, 2 * pad) * scale + 2;
         if (!isFiniteNumber(scale) || !(h > 0)) {
