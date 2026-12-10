@@ -228,8 +228,15 @@ def build_pilot_brief_json(understanding: Mapping[str, Any]) -> dict[str, Any]:
         raw_flights,
     )
 
+    theatre = understanding.get("theatre")
+    theatre_value = theatre.get("value") if isinstance(theatre, Mapping) else None
+
     return {
         "mission_name": facts.get("mission_name"),
+        # The DCS terrain the mission is on (`mission.theatre`), for the
+        # Map tab's chart viewer `?terrain=` (2026-12-11, user: "set
+        # mission terrain").
+        "theatre": theatre_value if isinstance(theatre_value, str) else None,
         "mission_summary": (
             strip_epistemic_tag(summary)
             if narrative

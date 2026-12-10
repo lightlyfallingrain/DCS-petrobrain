@@ -152,6 +152,13 @@ def test_mission_name_comes_from_briefing_facts() -> None:
     assert page["mission_name"] == "Counteraction"
 
 
+def test_theatre_passed_through_for_the_map_tab() -> None:
+    """2026-12-11: the Map tab opens the chart viewer on the mission's
+    own terrain (`?terrain=`), so the page carries `mission.theatre`."""
+    assert build_pilot_brief_json({"theatre": _tagged("Syria")})["theatre"] == "Syria"
+    assert build_pilot_brief_json({})["theatre"] is None
+
+
 def test_threat_line_built_from_type_prior_falls_back_to_narrative() -> None:
     understanding = {
         "briefing_facts": _tagged({"side": "red"}),

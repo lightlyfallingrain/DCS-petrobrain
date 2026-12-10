@@ -234,16 +234,18 @@
     if (mapLoaded) return;
     mapLoaded = true;
     var note = document.getElementById("map-note");
-    fetch("/page-config")
-      .then(function (r) { return r.json(); })
-      .then(function (cfg) {
+    var config = fetch("/page-config").then(function (r) { return r.json(); });
+    Promise.all([config, briefLoaded])
+      .then(function (results) {
+        var cfg = results[0];
+        var page = results[1];
         if (!cfg.chart_viewer_url) {
           note.textContent = "Chart viewer not configured: set CHART_VIEWER_IP in "
             + "run-scripts/petrobrain.env and restart the MI service.";
           return;
         }
         var frame = document.createElement("iframe");
-        frame.src = cfg.chart_viewer_url;
+        frame.src = chartViewerSrc(cfg.chart_viewer_url, page && page.theatre);
         frame.title = "Raster chart viewer";
         note.replaceWith(frame);
       })
@@ -1229,8 +1231,25 @@ function render(page) {
   document.getElementById("brief").hidden = false;
 }
 
+// The embedded chart viewer opens on the mission's own terrain at the
+// 32m tier, toolbar hidden (2026-12-11, user: "set mission terrain, 32m
+// scale and hide the toolbar"; the viewer's ?terrain/&tier/&toolbar
+// parameters, RC-3 U56). No theatre -> the viewer's own default terrain;
+// an unknown name falls back there too (the viewer's rule).
+function chartViewerSrc(baseUrl, theatre) {
+  var url = new URL(baseUrl, window.location.href);
+  if (theatre) { url.searchParams.set("terrain", theatre); }
+  url.searchParams.set("tier", "32m");
+  url.searchParams.set("toolbar", "0");
+  return url.toString();
+}
+
+// Settles with the brief page JSON, or null when none loaded -- the Map
+// tab waits on it for the mission's terrain.
+var briefLoaded = null;
+
 function load() {
-  fetch("/brief/current")
+  briefLoaded = fetch("/brief/current")
     .then(function (response) {
       if (!response.ok) {
         return response.json().then(function (body) {
@@ -1239,7 +1258,7 @@ function load() {
       }
       return response.json();
     })
-    .then(render)
+    .then(function (page) { render(page); return page; })
     .catch(function (err) {
       document.getElementById("mission-key").textContent = "No brief available";
       document.getElementById("error").textContent = String(err.message || err);
