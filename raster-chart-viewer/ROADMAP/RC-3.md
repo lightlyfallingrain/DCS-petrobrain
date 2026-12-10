@@ -571,6 +571,28 @@
 
   **Second-order effect on what follows:** none known; tool sizes no longer block in-flight use.
 
+  ## Textured tools stage — DONE 2026-12-10, merged to main as `2b8461eb`
+
+  Built on `feature/rc3-harppi-textures` in the lightweight map-tool workflow. Specs: `plan.md`
+  U43-U45, `toolbox-spec.md` U46.
+
+  - **Harppi** assembled from the user's pictures (arms, head, arc, pens; `static/textures/harppi/`),
+    aligned on the measured dot points (kept as constants, the dots since removed from the head);
+    the arc bent to the scale's span, the km scale drawn on it (U43).
+  - **Ruler** from the steel picture, km scale drawn like the reference (its 1:100 000 lower scale
+    left out); ends past the measuring length, grabbable; now opaque, the C4 see-through look gone
+    (U44). **Toolbox** from the user's picture as a 9-slice border image (U44).
+  - **Pens** in the toolbox and at the pointer are the pen pictures (U44, U45); the **pan tool**
+    is a four-way arrow, box and pointer (U46). Eraser keeps its drawn look (no picture yet).
+
+  **Review, Performance, Security, DoD:** not run, by the user's lightweight-workflow direction;
+  merged on the user's word (*"merge"*). Checks: `node --test` 236/236 on the merged tree.
+
+  **Live:** headless renders only; live use is `#needs-flight` on `main`.
+
+  **Second-order effect on what follows:** an opaque ruler hides the chart under it -- if that
+  gets in the way in flight, a translucency setting is the cheap fix.
+
   ## Open questions for plan time
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined
