@@ -176,7 +176,9 @@ stateDiagram-v2
 3. **`nav_edit.recompute_nav_table` + `POST /missions/{key}/nav-recompute`**: unit tests over a
    synthetic route — a clean edit, a bad-row-doesn't-cascade case, a blank-Place lookup, an
    out-of-theatre refusal. `RunManager.current_run_seq()` + `run_id` on `GET /brief/current`.
-4. **Static page**: edit-mode rendering, local edit-state array, debounced recompute call,
+4. **Static page** (*main-loop amendment 2026-12-10, from the plan check's Finding 1, E6*: a row
+   whose `error` is set renders that error text on the row and a distinct field state, so a
+   refused MGRS never looks like a row merely not yet recomputed): edit-mode rendering, local edit-state array, debounced recompute call,
    trash/`+`/toggle wiring, `localStorage` load/save keyed by `key:run_id`. No server test covers
    this — manual/live check against a real mission (see Risks).
 5. **Validate correctness**: a live flight check against a real mission — insert a waypoint,
