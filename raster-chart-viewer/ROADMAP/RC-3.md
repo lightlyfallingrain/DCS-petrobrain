@@ -625,7 +625,7 @@
   are narrower than 100 km and the grids meet at ~2-3° -- the overlay is a full square, read it
   only up to the zone line.
 
-  ## Grid overlay frame, labels and ticks — DONE 2026-12-11, merged to main as `1e2fa72c`
+  ## Grid overlay frame, labels and ticks — DONE 2026-12-11, merged to main as `a324dd11`
 
   `feature/rc3-grid-labels`, lightweight workflow. `toolbox-spec.md` U52-U55: labels on all four
   sides, 2.5 km tall on the map; a 5 km amber celluloid frame (no wear pattern) carries them and
