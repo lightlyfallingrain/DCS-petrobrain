@@ -224,7 +224,7 @@ switched off on 64m anyway ([[RC-B2]]). It is left to RC-B2.
     otherwise.
 - `raster-chart-viewer/static/hq-sheets.js` — new.
   - A pure core: `mergeSheets(store, serverList) -> {added: [layerIds]}`, which adds each
-    published sheet whose id is not in `hqSeen`, on top and visible, and records it in `hqSeen`;
+    published sheet whose id is not in `hqSeen`, at the **bottom** of the stack and visible (U2), and records it in `hqSeen`;
     plus parsing of the server's JSON.
   - The DOM wiring: poll `GET …/sheets?since=<rev>` for the current terrain only, while the tier
     is `32m`; defer the merge while a stroke is in progress; start the L9 slide-on for each added
@@ -318,7 +318,7 @@ sequenceDiagram
     P->>S: GET /api/v1/terrains/Syria/sheets?since=rev
     S-->>P: {revision} unchanged, or {revision, sheets:[published, chart px]}
   end
-  P->>P: mergeSheets: new id, not in hqSeen -> new layer on top, visible, slides on
+  P->>P: mergeSheets: new id, not in hqSeen -> new layer at the BOTTOM (U2), visible, slides on
   Note over P: from here, an ordinary layer: toggle, slide, reorder, draw, erase, rename
   P->>S: POST /api/v1/sheets/{id}/bin  (when the player bins it)
   S-->>P: 200; never delivered again to any tab or device
@@ -432,7 +432,7 @@ wait for the real fit. Suggested batches: **[1]**, then **[3, 4]** built back to
    - `send_test_sheet.py`.
 4. **Stage 4 — page.**
    - `drawing.js` HQ marks and text, then `hq-sheets.js`, then `index.html`.
-   - Node tests: `mergeSheets` (new on top, visible and active; seen not re-added; binned absent);
+   - Node tests: `mergeSheets` (new at the bottom, visible, not made active (U2); seen not re-added; binned absent);
      `parseStore` round-trips `hq` and `hqSeen` and drops bad marks; the eraser is in `strokes`
      after the marks; Undo leaves the marks.
    - Manual browser check: send with the test script; the sheet slides on in an open tab, is
@@ -515,7 +515,7 @@ load-from-disk.
 | `Sheet.state` (server) | caller | create | `draft`; absent from every `GET` |
 | `Sheet.state` | caller | publish | `published`; `revision` incremented and persisted before the 200 |
 | `Sheet.state` | page | bin | `binned`; never in a later `GET`; `revision` incremented |
-| `layer.hq` (page) | `mergeSheets` | arrival | the layer exists on top, visible, `hq.sheetId` set; `activateTopVisible` re-run |
+| `layer.hq` (page) | `mergeSheets` | arrival | the layer exists at the bottom (U2), visible, `hq.sheetId` set; the active (pen) layer unchanged unless there was none |
 | `store.hqSeen` (page) | `mergeSheets` | arrival | contains `sheetId` **in the same save** as the new layer |
 | `layer.hq` | `parseStore` | reload | `hq` and its marks carried through; a layer whose `hq` fails to parse keeps its strokes and loses only the bad marks |
 | `store.hqSeen` | page bin | bin | still contains `sheetId` (never removed), so a failed bin POST cannot resurrect it in this tab |
@@ -585,6 +585,23 @@ load-from-disk.
   `project_mi8_mgrs_double_fetch.md`). The API is the delivery path for every later HQ sheet
   (friendly flights, enemy positions), so its mark vocabulary is the long-lived part. The fit
   file format sets the pattern for Caucasus, Afghanistan and Kola ([[RC-B5]]–[[RC-B7]]).
+
+### User decisions (2026-12-10, on the design review page)
+
+The user's answers to U1-U6, verbatim, then *"approved, go ahead"*:
+
+- **U1 — "which ever is easier to implement".** Read: the grid fit alone (2b) is built; the
+  feature-anchored correction (2d) is built **only if the 2c gate fails with a coherent offset**,
+  since then it is the easier way to pass U6 (DCS features join the same least-squares solve).
+  An irregular offset still stops and goes to the user.
+- **U2 — "to bottom".** An arriving HQ sheet goes to the **bottom** of the layer stack, visible,
+  sliding on; it does not become the pen's layer (the player's pen stays on his own top sheet).
+  Supersedes the recommendation below and every "on top" in this plan.
+- **U3 — "yes"**: sizes in ground metres only.
+- **U4 — "yes"**: binning stops delivery only; other open tabs keep their copy and ink.
+- **U5 — "yes"**: `dcs-coords/`, package `dcs_coords`, no `ROADMAP/` of its own.
+- **U6 — "approved"**: median <= 100 m, every check point <= 200 m, >= 12 DCS features on >= 4
+  sheets, edges included.
 
 ### Decisions Requiring User Input
 
