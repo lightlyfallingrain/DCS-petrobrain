@@ -9,21 +9,31 @@ import math
 import pytest
 
 from raster_chart_viewer.chartfit_solve import (
+    SQUARE_HOLDOUT_SANE_MEDIAN_M,
     AffineParams,
     ControlPoint,
     GateVerdict,
     PerSheetModel,
+    PolyModel,
     ResidualReport,
     apply_affine,
+    apply_polynomial,
     bearing_deg,
     compute_residuals,
     fit_affine,
     fit_local_grid_square,
+    fit_navaid_against_square,
     fit_per_sheet,
+    fit_polynomial_px_to_xz,
+    fit_polynomial_xz_to_px,
+    fit_square_with_holdout,
     gate_verdict,
+    holdout_every_kth,
     invert_affine,
     model_px_to_xz,
     model_xz_to_px,
+    poly_basis,
+    poly_forward_residual_m,
     sheet_id_for_px,
     stratified_holdout_split,
 )
@@ -460,3 +470,204 @@ def test_fit_local_grid_square_requires_at_least_three_corners() -> None:
         fit_local_grid_square(
             corners, (0.0, 0.0), actual_xz=(0.0, 0.0), metres_per_px=32.0
         )
+
+
+# --------------------------------------------------------------------------
+# `poly_basis`/`PolyModel`/`fit_polynomial_*`/`fit_square_with_holdout` (Stage
+# 2c, U8 gate run 3: the printed grid is 100km squares with 10km ticks along
+# their edges, not a 10km-square network -- stage2-gate-report-run2.md).
+# --------------------------------------------------------------------------
+
+
+def _synthetic_poly_points(
+    model: PolyModel,
+    xz_samples: list[tuple[float, float]],
+    kind: str = "utm",
+    uncertainty_m: float = 10.0,
+    role: str = "fit",
+) -> list[ControlPoint]:
+    points = []
+    for i, (x, z) in enumerate(xz_samples):
+        px = apply_polynomial(model, x, z)
+        points.append(
+            ControlPoint(
+                id=f"q{i}",
+                kind=kind,  # type: ignore[arg-type]
+                px=px,
+                xz=(x, z),
+                xz_source="utm_forced_zone",
+                px_source="auto_centroid",
+                role=role,  # type: ignore[arg-type]
+                uncertainty_m=uncertainty_m,
+            )
+        )
+    return points
+
+
+def _square_corners_and_ticks(
+    model: PolyModel,
+    x0: float,
+    z0: float,
+    size: float = 100_000.0,
+    step: float = 10_000.0,
+) -> tuple[list[ControlPoint], list[ControlPoint]]:
+    """The 4 corners of one printed `size`-wide square plus the interior
+    `step`-spaced ticks along all 4 of its edges, both satisfying
+    `model` exactly -- the gate run 3 layout (a 100km square, 10km
+    ticks), parametrised so the quadratic-escalation test below can
+    reuse it unchanged."""
+    corners_xz = [(x0, z0), (x0 + size, z0), (x0, z0 + size), (x0 + size, z0 + size)]
+    corners = _synthetic_poly_points(model, corners_xz)
+    tick_xz: list[tuple[float, float]] = []
+    n_ticks = int(size / step) - 1
+    for fixed, axis in ((z0, "z"), (z0 + size, "z"), (x0, "x"), (x0 + size, "x")):
+        for k in range(1, n_ticks + 1):
+            v = x0 + k * step if axis == "z" else z0 + k * step
+            tick_xz.append((v, fixed) if axis == "z" else (fixed, v))
+    ticks = _synthetic_poly_points(model, tick_xz)
+    return corners, ticks
+
+
+_AFFINE_SQUARE_MODEL = PolyModel(
+    degree=1, coeffs_a=(1000.0, 0.03, 0.001), coeffs_b=(2000.0, -0.001, 0.03)
+)
+
+
+def test_poly_basis_degree1_is_the_affine_basis() -> None:
+    assert poly_basis(2.0, 3.0, 1) == [1.0, 2.0, 3.0]
+
+
+def test_poly_basis_degree2_is_the_full_quadratic_basis() -> None:
+    assert poly_basis(2.0, 3.0, 2) == [1.0, 2.0, 3.0, 4.0, 6.0, 9.0]
+
+
+def test_poly_basis_rejects_unsupported_degree() -> None:
+    with pytest.raises(ValueError, match="unsupported polynomial degree"):
+        poly_basis(1.0, 1.0, 3)
+
+
+def test_fit_polynomial_xz_to_px_recovers_known_affine() -> None:
+    xz_samples = [(0.0, 0.0), (10_000.0, 0.0), (0.0, 10_000.0), (5_000.0, 8_000.0)]
+    points = _synthetic_poly_points(_AFFINE_SQUARE_MODEL, xz_samples)
+    fitted = fit_polynomial_xz_to_px(points, degree=1)
+    for x, z in xz_samples:
+        want = apply_polynomial(_AFFINE_SQUARE_MODEL, x, z)
+        got = apply_polynomial(fitted, x, z)
+        assert math.isclose(got[0], want[0], abs_tol=1e-6)
+        assert math.isclose(got[1], want[1], abs_tol=1e-6)
+
+
+def test_fit_polynomial_px_to_xz_is_the_inverse_direction_not_an_analytic_invert() -> (
+    None
+):
+    xz_samples = [(0.0, 0.0), (10_000.0, 0.0), (0.0, 10_000.0), (5_000.0, 8_000.0)]
+    points = _synthetic_poly_points(_AFFINE_SQUARE_MODEL, xz_samples)
+    inverse = fit_polynomial_px_to_xz(points, degree=1)
+    for x, z in xz_samples:
+        px = apply_polynomial(_AFFINE_SQUARE_MODEL, x, z)
+        got_xz = apply_polynomial(inverse, px[0], px[1])
+        assert math.isclose(got_xz[0], x, abs_tol=1e-6)
+        assert math.isclose(got_xz[1], z, abs_tol=1e-6)
+
+
+def test_fit_polynomial_degree2_recovers_a_real_quadratic_term() -> None:
+    quad = PolyModel(
+        degree=2,
+        coeffs_a=(1000.0, 0.03, 0.001, 2e-8, 0.0, 0.0),
+        coeffs_b=(2000.0, -0.001, 0.03, 0.0, 0.0, 0.0),
+    )
+    xz_samples = [
+        (0.0, 0.0),
+        (100_000.0, 0.0),
+        (0.0, 100_000.0),
+        (100_000.0, 100_000.0),
+        (50_000.0, 20_000.0),
+        (30_000.0, 70_000.0),
+    ]
+    points = _synthetic_poly_points(quad, xz_samples)
+    fitted_affine = fit_polynomial_xz_to_px(points, degree=1)
+    fitted_quad = fit_polynomial_xz_to_px(points, degree=2)
+    # An affine cannot represent the quadratic term (`coeffs_a[3] != 0`),
+    # so it leaves real residual at the same points it was fit from --
+    # the quadratic fit, with the right degree available, does not.
+    affine_residual = poly_forward_residual_m(fitted_affine, points[4], 1.0)
+    quad_residual = poly_forward_residual_m(fitted_quad, points[4], 1.0)
+    assert affine_residual > 10.0
+    assert quad_residual < 1e-3
+
+
+def test_poly_forward_residual_m_zero_for_exact_fit() -> None:
+    points = _synthetic_poly_points(_AFFINE_SQUARE_MODEL, [(1234.0, 5678.0)])
+    assert poly_forward_residual_m(_AFFINE_SQUARE_MODEL, points[0], 32.0) == 0.0
+
+
+def test_holdout_every_kth_splits_by_fixed_index_not_randomly() -> None:
+    ticks = _synthetic_poly_points(
+        _AFFINE_SQUARE_MODEL, [(float(i), float(i)) for i in range(9)]
+    )
+    train, holdout = holdout_every_kth(ticks, k=3)
+    assert [t.id for t in holdout] == ["q0", "q3", "q6"]
+    assert [t.id for t in train] == ["q1", "q2", "q4", "q5", "q7", "q8"]
+
+
+def test_holdout_every_kth_rejects_k_below_2() -> None:
+    ticks = _synthetic_poly_points(_AFFINE_SQUARE_MODEL, [(0.0, 0.0), (1.0, 1.0)])
+    with pytest.raises(ValueError, match="k must be >= 2"):
+        holdout_every_kth(ticks, k=1)
+
+
+def test_fit_square_with_holdout_affine_sane_for_a_true_affine_square() -> None:
+    corners, ticks = _square_corners_and_ticks(
+        _AFFINE_SQUARE_MODEL, x0=300_000.0, z0=4_000_000.0
+    )
+    result = fit_square_with_holdout(
+        corners, ticks, metres_per_px=32.0, holdout_every=3
+    )
+    assert result.chosen.degree == 1
+    assert result.chosen.sane
+    assert result.chosen.holdout_median_m < 1e-3
+    assert len(result.attempts) == 1
+
+
+def test_fit_square_with_holdout_escalates_to_degree2_when_affine_is_not_sane() -> None:
+    quad = PolyModel(
+        degree=2,
+        coeffs_a=(1000.0, 0.03, 0.001, 2e-8, 0.0, 0.0),
+        coeffs_b=(2000.0, -0.001, 0.03, 0.0, 0.0, 0.0),
+    )
+    corners, ticks = _square_corners_and_ticks(quad, x0=300_000.0, z0=4_000_000.0)
+    result = fit_square_with_holdout(
+        corners, ticks, metres_per_px=32.0, holdout_every=3
+    )
+    assert len(result.attempts) == 2
+    assert result.attempts[0].degree == 1
+    assert not result.attempts[0].sane
+    assert result.attempts[0].holdout_median_m > SQUARE_HOLDOUT_SANE_MEDIAN_M
+    assert result.chosen.degree == 2
+    assert result.chosen.sane
+    assert result.chosen.holdout_median_m < 1.0
+
+
+def test_fit_square_with_holdout_rejects_empty_ticks() -> None:
+    corners, _ = _square_corners_and_ticks(
+        _AFFINE_SQUARE_MODEL, x0=300_000.0, z0=4_000_000.0
+    )
+    with pytest.raises(ValueError, match="no ticks given"):
+        fit_square_with_holdout(corners, [], metres_per_px=32.0)
+
+
+def test_fit_navaid_against_square_residual_matches_known_offset() -> None:
+    corners, ticks = _square_corners_and_ticks(
+        _AFFINE_SQUARE_MODEL, x0=300_000.0, z0=4_000_000.0
+    )
+    result = fit_square_with_holdout(
+        corners, ticks, metres_per_px=32.0, holdout_every=3
+    )
+    navaid_xz = (340_000.0, 4_050_000.0)
+    navaid_px = apply_polynomial(_AFFINE_SQUARE_MODEL, navaid_xz[0], navaid_xz[1])
+    # The navaid's true DCS position sits 100m south of where the chart's
+    # own fit puts its printed symbol.
+    actual_xz = (navaid_xz[0] - 100.0, navaid_xz[1])
+    fit = fit_navaid_against_square(result, navaid_px, actual_xz)
+    assert math.isclose(fit.residual_dx_m, 100.0, abs_tol=1e-4)
+    assert math.isclose(fit.residual_m, 100.0, abs_tol=1e-4)

@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 490" font-family="monospace" font-size="10">
+<rect x="20" y="20" width="400" height="400" fill="none" stroke="black" stroke-width="2"/>
+<line x1="120.0" y1="20" x2="120.0" y2="420" stroke="lightgray" stroke-width="1"/>
+<line x1="20" y1="120.0" x2="420" y2="120.0" stroke="lightgray" stroke-width="1"/>
+<line x1="220.0" y1="20" x2="220.0" y2="420" stroke="lightgray" stroke-width="1"/>
+<line x1="20" y1="220.0" x2="420" y2="220.0" stroke="lightgray" stroke-width="1"/>
+<line x1="320.0" y1="20" x2="320.0" y2="420" stroke="lightgray" stroke-width="1"/>
+<line x1="20" y1="320.0" x2="420" y2="320.0" stroke="lightgray" stroke-width="1"/>
+<circle cx="251.3" cy="174.0" r="2.5" fill="red"/>
+<line x1="251.3" y1="174.0" x2="211.5" y2="177.5" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="289.6" cy="173.9" r="2.5" fill="red"/>
+<line x1="289.6" y1="173.9" x2="265.5" y2="205.8" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="251.2" cy="135.7" r="2.5" fill="red"/>
+<line x1="251.2" y1="135.7" x2="291.0" y2="139.9" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="289.5" cy="135.4" r="2.5" fill="red"/>
+<line x1="289.5" y1="135.4" x2="259.6" y2="162.0" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="251.4" cy="170.5" r="2.5" fill="red"/>
+<line x1="251.4" y1="170.5" x2="214.1" y2="156.0" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="251.4" cy="166.6" r="2.5" fill="red"/>
+<line x1="251.4" y1="166.6" x2="211.5" y2="168.3" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="251.5" cy="162.7" r="2.5" fill="red"/>
+<line x1="251.5" y1="162.7" x2="219.1" y2="186.3" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="251.3" cy="159.0" r="2.5" fill="orange"/>
+<line x1="251.3" y1="159.0" x2="246.4" y2="197.4" stroke="orange" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="251.5" cy="155.1" r="2.5" fill="red"/>
+<line x1="251.5" y1="155.1" x2="229.0" y2="188.2" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="251.4" cy="151.3" r="2.5" fill="red"/>
+<line x1="251.4" y1="151.3" x2="254.0" y2="191.2" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="251.5" cy="147.7" r="2.5" fill="red"/>
+<line x1="251.5" y1="147.7" x2="237.3" y2="110.3" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="251.3" cy="143.7" r="2.5" fill="red"/>
+<line x1="251.3" y1="143.7" x2="285.8" y2="123.5" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="251.3" cy="139.8" r="2.5" fill="red"/>
+<line x1="251.3" y1="139.8" x2="259.6" y2="100.7" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="289.5" cy="170.5" r="2.5" fill="red"/>
+<line x1="289.5" y1="170.5" x2="300.8" y2="132.1" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="289.6" cy="166.6" r="2.5" fill="green"/>
+<line x1="289.6" y1="166.6" x2="311.4" y2="171.3" stroke="green" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="289.5" cy="162.8" r="2.5" fill="red"/>
+<line x1="289.5" y1="162.8" x2="328.6" y2="171.4" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="289.5" cy="159.0" r="2.5" fill="red"/>
+<line x1="289.5" y1="159.0" x2="327.4" y2="171.8" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="289.5" cy="155.2" r="2.5" fill="red"/>
+<line x1="289.5" y1="155.2" x2="328.2" y2="165.3" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="289.5" cy="151.3" r="2.5" fill="red"/>
+<line x1="289.5" y1="151.3" x2="329.5" y2="151.8" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="289.5" cy="147.5" r="2.5" fill="red"/>
+<line x1="289.5" y1="147.5" x2="317.5" y2="118.9" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="289.5" cy="143.6" r="2.5" fill="orange"/>
+<line x1="289.5" y1="143.6" x2="285.9" y2="110.1" stroke="orange" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="289.4" cy="139.9" r="2.5" fill="red"/>
+<line x1="289.4" y1="139.9" x2="292.5" y2="100.0" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="253.2" cy="174.0" r="2.5" fill="red"/>
+<line x1="253.2" y1="174.0" x2="293.2" y2="173.9" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="259.2" cy="173.9" r="2.5" fill="red"/>
+<line x1="259.2" y1="173.9" x2="219.4" y2="178.2" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="262.9" cy="173.9" r="2.5" fill="red"/>
+<line x1="262.9" y1="173.9" x2="222.9" y2="175.1" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="266.7" cy="174.1" r="2.5" fill="red"/>
+<line x1="266.7" y1="174.1" x2="242.8" y2="142.0" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="270.4" cy="174.0" r="2.5" fill="red"/>
+<line x1="270.4" y1="174.0" x2="259.1" y2="135.7" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="274.3" cy="174.0" r="2.5" fill="orange"/>
+<line x1="274.3" y1="174.0" x2="254.7" y2="141.0" stroke="orange" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="278.1" cy="173.9" r="2.5" fill="orange"/>
+<line x1="278.1" y1="173.9" x2="249.4" y2="201.7" stroke="orange" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="282.0" cy="174.0" r="2.5" fill="orange"/>
+<line x1="282.0" y1="174.0" x2="247.1" y2="177.5" stroke="orange" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="285.8" cy="173.9" r="2.5" fill="red"/>
+<line x1="285.8" y1="173.9" x2="260.1" y2="204.5" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="259.1" cy="135.7" r="2.5" fill="red"/>
+<line x1="259.1" y1="135.7" x2="221.2" y2="122.8" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="270.3" cy="135.6" r="2.5" fill="red"/>
+<line x1="270.3" y1="135.6" x2="309.1" y2="125.7" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="274.2" cy="135.3" r="2.5" fill="red"/>
+<line x1="274.2" y1="135.3" x2="289.2" y2="172.4" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="281.9" cy="135.5" r="2.5" fill="orange"/>
+<line x1="281.9" y1="135.5" x2="260.3" y2="151.6" stroke="orange" stroke-width="1.5" marker-end="url(#arrow)"/>
+<circle cx="285.8" cy="135.5" r="2.5" fill="red"/>
+<line x1="285.8" y1="135.5" x2="249.3" y2="151.6" stroke="red" stroke-width="1.5" marker-end="url(#arrow)"/>
+<defs><marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z"/></marker></defs>
+<text x="20" y="440">median=356.5m max=4593.3m n=36 sheets=1</text>
+<text x="20" y="456" fill="red">FAIL: square not sane -- diagnostic only, not a passing gate result</text>
+</svg>

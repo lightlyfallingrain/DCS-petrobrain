@@ -150,12 +150,16 @@ def _weighted_least_squares(
     basis_rows: Sequence[Sequence[float]],
     targets: Sequence[float],
     weights: Sequence[float],
-) -> tuple[float, float, float]:
-    """Weighted least squares for `target ~= a*basis[0] + b*basis[1] +
-    c*basis[2]` via the normal equations `(X^T W X) theta = X^T W y`.
-    `basis_rows` is `[[x, z, 1.0], ...]`. Raises `ValueError` if fewer
-    than 3 points or the system is singular (collinear points)."""
-    n_params = 3
+) -> list[float]:
+    """Weighted least squares for `target ~= theta . basis_row` via the
+    normal equations `(X^T W X) theta = X^T W y`. `n_params` is read off
+    `basis_rows[0]`'s own length -- `fit_affine`'s `[x, z, 1.0]` (3
+    terms) and `fit_polynomial_*`'s degree-2 `poly_basis` (6 terms)
+    share this solver rather than each hand-rolling it (U8 100km-square
+    gate run 3). Raises `ValueError` if fewer points than parameters,
+    or the system is singular (collinear points, or too few distinct
+    points for the requested degree)."""
+    n_params = len(basis_rows[0]) if basis_rows else 0
     if len(basis_rows) < n_params:
         raise ValueError(f"need at least {n_params} points, got {len(basis_rows)}")
     xtw_x = [[0.0] * n_params for _ in range(n_params)]
@@ -165,8 +169,7 @@ def _weighted_least_squares(
             xtw_y[i] += weight * row[i] * target
             for j in range(n_params):
                 xtw_x[i][j] += weight * row[i] * row[j]
-    solved = _solve_linear_system(xtw_x, xtw_y)
-    return solved[0], solved[1], solved[2]
+    return _solve_linear_system(xtw_x, xtw_y)
 
 
 def fit_affine(points: Sequence[ControlPoint]) -> AffineParams:
@@ -488,6 +491,256 @@ def fit_local_grid_square(
     return LocalGridFit(
         affine=affine,
         corner_residuals=corner_residuals,
+        predicted_xz=predicted_xz,
+        actual_xz=actual_xz,
+        residual_dx_m=dx_m,
+        residual_dz_m=dz_m,
+        residual_m=(dx_m**2 + dz_m**2) ** 0.5,
+        residual_bearing_deg=bearing_deg(dx_m, dz_m),
+    )
+
+
+# --------------------------------------------------------------------------
+# U8, gate run 3: the printed grid is 100km squares with 10km ticks along
+# their edges, not a 10km-square network (`fit_local_grid_square` above was
+# built for the latter, which gate run 2 found does not exist on this
+# chart -- stage2-gate-report-run2.md). A 100km square is wide enough that
+# one affine may not track the projection's own curvature across it, so
+# this fits an affine first and only escalates to a full quadratic if the
+# affine's own held-out residual does not look like "tens of metres" (plan,
+# Stage 2c run 3) -- and validates that *before* any navaid in the square
+# is trusted, via a genuine out-of-sample split (hold out every k-th tick),
+# never the training residual `fit_local_grid_square`'s corner check reports.
+# --------------------------------------------------------------------------
+
+
+def poly_basis(u: float, v: float, degree: int) -> list[float]:
+    """Monomial basis for a bivariate polynomial: degree 1 is the
+    affine's own `[1, u, v]` (3 terms); degree 2 adds the full
+    quadratic cross-terms, `[1, u, v, u*u, u*v, v*v]` (6 terms). Raises
+    `ValueError` for any other degree -- there is no plan call for a
+    higher order, and `_weighted_least_squares` would silently accept
+    one without this guard."""
+    if degree == 1:
+        return [1.0, u, v]
+    if degree == 2:
+        return [1.0, u, v, u * u, u * v, v * v]
+    raise ValueError(f"unsupported polynomial degree {degree!r} (only 1 or 2)")
+
+
+@dataclass(frozen=True, slots=True)
+class PolyModel:
+    """One bivariate polynomial map, `(u, v) -> (a, b)`, as the two
+    independently-fit coefficient vectors over `poly_basis(u, v,
+    degree)`. `fit_polynomial_xz_to_px`/`fit_polynomial_px_to_xz` each
+    produce one of these -- the inverse is fit directly from the same
+    control points with the roles of input/output swapped, never
+    obtained by analytically inverting the forward map, because a
+    quadratic 2D map has no closed-form inverse in general."""
+
+    degree: int
+    coeffs_a: tuple[float, ...]
+    coeffs_b: tuple[float, ...]
+
+
+def apply_polynomial(model: PolyModel, u: float, v: float) -> tuple[float, float]:
+    basis = poly_basis(u, v, model.degree)
+    a = sum(c * t for c, t in zip(model.coeffs_a, basis, strict=True))
+    b = sum(c * t for c, t in zip(model.coeffs_b, basis, strict=True))
+    return a, b
+
+
+def fit_polynomial_xz_to_px(
+    points: Sequence[ControlPoint], degree: int = 1
+) -> PolyModel:
+    """Fit `(x, z) -> chart_px` by weighted least squares at the given
+    `degree`. Raises `ValueError` if there are fewer points than the
+    degree's own parameter count (`poly_basis`'s length), surfaced by
+    `_weighted_least_squares`."""
+    basis_rows = [poly_basis(p.xz[0], p.xz[1], degree) for p in points]
+    weights = [p.fit_weight for p in points]
+    coeffs_col = _weighted_least_squares(basis_rows, [p.px[0] for p in points], weights)
+    coeffs_row = _weighted_least_squares(basis_rows, [p.px[1] for p in points], weights)
+    return PolyModel(
+        degree=degree, coeffs_a=tuple(coeffs_col), coeffs_b=tuple(coeffs_row)
+    )
+
+
+def fit_polynomial_px_to_xz(
+    points: Sequence[ControlPoint], degree: int = 1
+) -> PolyModel:
+    """Fit `chart_px -> (x, z)` by weighted least squares -- the
+    inverse direction's own fit, not `fit_polynomial_xz_to_px` inverted
+    (module note above)."""
+    basis_rows = [poly_basis(p.px[0], p.px[1], degree) for p in points]
+    weights = [p.fit_weight for p in points]
+    coeffs_x = _weighted_least_squares(basis_rows, [p.xz[0] for p in points], weights)
+    coeffs_z = _weighted_least_squares(basis_rows, [p.xz[1] for p in points], weights)
+    return PolyModel(degree=degree, coeffs_a=tuple(coeffs_x), coeffs_b=tuple(coeffs_z))
+
+
+def poly_forward_residual_m(
+    model: PolyModel, point: ControlPoint, metres_per_px: float
+) -> float:
+    """`model`'s predicted chart px for `point`'s own `xz`, minus its
+    actually-measured `px`, in ground metres -- the same convention as
+    `compute_residuals`, but against a `PolyModel` rather than a
+    `FitModel`, since a degree-2 `PolyModel` cannot be inverted to
+    reuse that function's dispatch."""
+    predicted = apply_polynomial(model, point.xz[0], point.xz[1])
+    dx_px = predicted[0] - point.px[0]
+    dy_px = predicted[1] - point.px[1]
+    # `float(...)`: `x ** 0.5` types as `Any` in typeshed (a negative `x`
+    # is a legal `complex` result at runtime), which `no-any-return`
+    # flags on a direct `return` -- unlike the same expression elsewhere
+    # in this module, assigned straight into an already-`float`-annotated
+    # dataclass field (e.g. `compute_residuals`), where the same `Any`
+    # is silently compatible and the check never fires.
+    return float(((dx_px**2 + dy_px**2) ** 0.5) * metres_per_px)
+
+
+def holdout_every_kth(
+    ticks: Sequence[ControlPoint], k: int
+) -> tuple[list[ControlPoint], list[ControlPoint]]:
+    """Split `ticks` into `(train, holdout)` by holding out every
+    `k`-th one (index 0, k, 2k, ...) -- the plan's own validation method
+    ("hold out every k-th tick"), not a random split: a fixed, visibly
+    reproducible choice of which ticks are never seen by the fit.
+    Raises `ValueError` if `k < 2`, which would hold out everything."""
+    if k < 2:
+        raise ValueError(f"k must be >= 2 (holding out every tick), got {k!r}")
+    train = [t for i, t in enumerate(ticks) if i % k != 0]
+    holdout = [t for i, t in enumerate(ticks) if i % k == 0]
+    return train, holdout
+
+
+#: The plan's own bar for a correctly-identified 100km square's held-out
+#: residual: "tens of metres" (plan, Stage 2c run 3) -- well under U6's
+#: 100m median gate bar, since this is the fit's own self-consistency
+#: check, not yet the DCS-vs-chart comparison U6 judges.
+SQUARE_HOLDOUT_SANE_MEDIAN_M = 100.0
+
+
+@dataclass(frozen=True, slots=True)
+class SquareFitAttempt:
+    degree: int
+    holdout_residuals_m: tuple[float, ...]
+    holdout_median_m: float
+    holdout_max_m: float
+    n_train: int
+    n_holdout: int
+
+    @property
+    def sane(self) -> bool:
+        return self.holdout_median_m <= SQUARE_HOLDOUT_SANE_MEDIAN_M
+
+
+@dataclass(frozen=True, slots=True)
+class SquareFitResult:
+    """The chosen fit for one 100km square plus every degree this run
+    tried, so a reader can see *why* degree 2 was reached (or wasn't)
+    rather than only the final choice. `chosen` is the lowest degree
+    whose held-out median looked sane, or the last degree tried if
+    none did -- a caller still decides whether to trust it
+    (`chosen.sane`), this function never silently reports a bad fit as
+    good."""
+
+    forward: PolyModel
+    inverse: PolyModel
+    chosen: SquareFitAttempt
+    attempts: tuple[SquareFitAttempt, ...]
+
+
+def fit_square_with_holdout(
+    corners: Sequence[ControlPoint],
+    ticks: Sequence[ControlPoint],
+    metres_per_px: float,
+    holdout_every: int = 3,
+    max_degree: int = 2,
+) -> SquareFitResult:
+    """U8 100km-square gate run 3: fit chart px <-> DCS x/z from one
+    printed 100km square's own 4 corners plus the ticks along its
+    edges, holding out every `holdout_every`-th tick (never a corner --
+    there are only 4, and losing one would leave the square itself
+    under-anchored) for a genuine out-of-sample residual, which must
+    look like "tens of metres" before any navaid inside the square is
+    compared (plan). Tries an affine (degree 1) first; escalates to a
+    full quadratic (degree 2) only if the affine's held-out median does
+    not clear `SQUARE_HOLDOUT_SANE_MEDIAN_M` and there are enough
+    points for it -- never escalates a fit that already passed.
+    Raises `ValueError` if `ticks` is empty (nothing to hold out and
+    validate against) or if even degree 1 has too few training points."""
+    if not ticks:
+        raise ValueError("no ticks given -- nothing to hold out and validate")
+    train_ticks, holdout_ticks = holdout_every_kth(list(ticks), holdout_every)
+    train = list(corners) + train_ticks
+
+    attempts: list[SquareFitAttempt] = []
+    chosen: SquareFitAttempt | None = None
+    forward_chosen: PolyModel | None = None
+    inverse_chosen: PolyModel | None = None
+    for degree in range(1, max_degree + 1):
+        min_points = len(poly_basis(0.0, 0.0, degree))
+        if len(train) < min_points:
+            if attempts:
+                break
+            raise ValueError(
+                f"only {len(train)} training points, need at least {min_points} "
+                f"for degree {degree}"
+            )
+        forward = fit_polynomial_xz_to_px(train, degree)
+        inverse = fit_polynomial_px_to_xz(train, degree)
+        residuals = tuple(
+            poly_forward_residual_m(forward, t, metres_per_px) for t in holdout_ticks
+        )
+        attempt = SquareFitAttempt(
+            degree=degree,
+            holdout_residuals_m=residuals,
+            holdout_median_m=statistics.median(residuals),
+            holdout_max_m=max(residuals),
+            n_train=len(train),
+            n_holdout=len(holdout_ticks),
+        )
+        attempts.append(attempt)
+        chosen, forward_chosen, inverse_chosen = attempt, forward, inverse
+        if attempt.sane:
+            break
+    assert chosen is not None  # the loop above always sets this or raises
+    assert forward_chosen is not None
+    assert inverse_chosen is not None
+    return SquareFitResult(
+        forward=forward_chosen,
+        inverse=inverse_chosen,
+        chosen=chosen,
+        attempts=tuple(attempts),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class SquareNavaidFit:
+    """One navaid's residual against a validated `SquareFitResult` --
+    its chart px mapped through the inverse model to a predicted x/z,
+    compared against its exact DCS-side position (a `beacons.lua`
+    entry). Mirrors `LocalGridFit`'s shape for the 10km method, so a
+    report can treat either the same way."""
+
+    predicted_xz: tuple[float, float]
+    actual_xz: tuple[float, float]
+    residual_dx_m: float
+    residual_dz_m: float
+    residual_m: float
+    residual_bearing_deg: float
+
+
+def fit_navaid_against_square(
+    square: SquareFitResult,
+    feature_px: tuple[float, float],
+    actual_xz: tuple[float, float],
+) -> SquareNavaidFit:
+    predicted_xz = apply_polynomial(square.inverse, feature_px[0], feature_px[1])
+    dx_m = predicted_xz[0] - actual_xz[0]
+    dz_m = predicted_xz[1] - actual_xz[1]
+    return SquareNavaidFit(
         predicted_xz=predicted_xz,
         actual_xz=actual_xz,
         residual_dx_m=dx_m,
