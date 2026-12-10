@@ -150,3 +150,71 @@ route, five waypoints." He restarts the mission after an engine-start mistake, w
    shows (4/6/8-digit, zone omitted)?
 7. ETA: you kept it "especially when player editing is built", but the table has no ETA now. Is it
    part of this work, or later?
+
+## Plan check — 2026-12-10
+
+**Verdict:** CONCERNS (one gap worth closing before Implementer; everything else traces cleanly).
+
+Verified against the actual code, not just the plan's own "Already on file" claims:
+`_build_nav_table`'s planar `atan2`/`hypot` leg math and `_route_point_name`/`_mgrs_from_world_ref`
+exist exactly as cited (`mission-interpreter/src/schema/briefing_facts.py:482,565,582`);
+`wgs84_to_mgrs` exists in `world-model/src/coordinates/mgrs.py` with no inverse (the gap the plan
+fills is real); `RunManager.announce_mission_start` fires on every `PUT /missions/{key}`
+(`mission-interpreter/src/service/runs.py:226`), confirming `run_id` is the only way to tell "same
+file, new run" apart; `feature_layer_bbox` exists in `world-model/src/store/reader.py:132`;
+`_nav_table`/`renderNavTable` key rows by waypoint index exactly as described.
+
+| expectation | stage | status |
+|---|---|---|
+| E1 (edit Place/MGRS, delete, insert, WP renumber) | Stage 1 static page + nav-recompute | met — "sends the whole current array ... shifts every later index" is the renumbering, done by resending the full array rather than patching one row |
+| E2 (both touching legs update; delete joins neighbours) | Stage 1 nav-recompute | met — explicit design note ties this to sending the whole array, not just the touched row |
+| E3 (Edit→Done with no change, no drift) | Stage 1 static page + `_leg_bearing_distance_m` factor-out | met, strongly — built structurally: nav-recompute is never called if nothing changed, and the factored formula is shared with the read-only table, not reimplemented |
+| E4 (typed Place stays; blank Place looked up, else blank) | Stage 1 `recompute_nav_table` | met — reuses `_route_point_name` verbatim for the lookup, typed text is never touched |
+| E5 (survives refresh; new MI run resets) | Stage 1 `localStorage` keyed `(mission_key, run_id)`, U1 | met — resolves alignment.md Finding 1 as recommended and user-approved |
+| E6 (bad/out-of-theatre MGRS refused, never produces course/distance or enters the plan) | Stage 1 `complete_mgrs` + `recompute_nav_table` error path | met at the data layer, gap at the UI layer — see Finding 1 |
+| E7 (edited/added rows distinguishable) | Stage 1 static page, `edited` flag | met |
+| E8 (ack once per Send) | deferred → Stage 2 outline ("Acknowledgement text") | deferred correctly — the target entry names the expectation and the ack-text decision (config file, not hard-coded) |
+| E9 (Petrovich's waypoints exactly the page's) | deferred → Stage 2 outline ("Send") | deferred correctly — names `MissionReading.route` as the home and leaves the two transport shapes as an explicit open question, not a silent pick |
+| E10 (named event for a future rule) | deferred → Stage 2 outline ("Named event") | deferred correctly — names the event and its non-consumer today |
+| E11 (Send never starts navigation/steering) | deferred → Stage 2 outline ("Named event": "nothing behavioural beyond the log + the spoken ack") | deferred, and the one line present already affirms it rather than staying silent |
+
+### Open assumptions check
+
+All five of alignment.md's open assumptions are either settled this stage or explicitly carried
+forward, the way the goal check asked:
+
+- **Edit storage/key** — settled by U1, resolves Finding 1 as the user approved.
+- **DCS restart vs. sent route** — correctly left alone: the user's own goal-check answer 2 was
+  "ignore for now, ask again when send is implemented," and Stage 2's outline lists it again
+  verbatim ("Mission-restart reconciliation") rather than quietly deciding it.
+- **What "his knowledge of the waypoints" is** — Stage 2 outline names `MissionReading.route` as
+  the home and states the write-path is unresolved; not decided here, which is correct for an
+  outline-only stage.
+- **Mission-phase anchors after insert/delete** — carried forward verbatim in the Stage 2 outline
+  ("low-urgency, but real").
+- **MGRS forms accepted** — settled by goal-check answer 6 / U3: three forms, 5+5-digit, context
+  fallback to the previous row, short-form errors are the pilot's own responsibility.
+
+### Findings
+
+1. **A refused row's error has nowhere to show** — lens: the pilot would see
+   - **Assumption:** `recompute_nav_table` attaches `error: str` to a failed row, and the two
+     legs touching it render "—", same as any other empty value.
+   - **In the sim:** the pilot types a 4-digit MGRS or one that resolves outside the theatre. The
+     row's course/distance go to "—" — exactly what an unedited blank row, or a row still waiting
+     on its debounce, also shows.
+   - **The pilot would see:** a dash, not a refusal. E6 asks for "visibly refused," which a blank
+     cell does not deliver — nothing distinguishes "rejected, fix it" from "not computed yet."
+   - **Grounded in:** `plan.md`'s "Static page" bullet list, which specifies the debounce, the
+     `edited` marker and the re-render of course/distance/MGRS, but never mentions rendering the
+     `error` field the server already sends per row.
+   - **Suggests:** the Implementer render `row.error` on the row itself (text under the field, or
+     a border state distinct from the `edited` accent) — the data already exists server-side;
+     only the static-page spec is missing it. Cheap to add at Stage 1 implementation, expensive to
+     notice only live.
+
+### Questions for the user
+
+None beyond alignment.md's own open items (7, still unanswered: ETA column timing) — Finding 1 is
+a plan-completeness gap for the Implementer to close, not a decision only the user can make.
+
