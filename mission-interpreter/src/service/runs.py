@@ -32,7 +32,7 @@ import queue
 import sys
 import threading
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, TextIO
@@ -148,11 +148,38 @@ class RunManager:
         # records already accept -- the plan's Risks section: "the pilot
         # would see a 404 until the next PUT /missions/{key}").
         self._current_key: str | None = None
+        # `plans/mi-brief-nav-edit/plan.md`, Decision U1 -- bumped on
+        # every `PUT /missions/{key}` (same event as `_current_key`
+        # above, same lock), so the page's own `localStorage` edit
+        # entries can be keyed by `(mission_key, run_id)`: a re-run of
+        # the *same* `.miz` still clears the pilot's page edits (the
+        # user's own "New run of MI - no" answer), even though the
+        # mission key itself is unchanged.
+        self._run_seq = 0
+        # WP0's resolved MGRS string, cached per mission key
+        # (`plans/mi-brief-nav-edit/performance-review.md`, finding 1):
+        # WP0 is immutable for the life of a run, so `/nav-recompute`
+        # resolving it fresh on every call was a wholly wasted
+        # ~140-500 ms `describe_position` round trip per request. Popped
+        # on the key's own next `announce_mission_start` (a new `PUT` --
+        # a new run, per Decision U1 above -- even of the same mission
+        # key), same invalidation event as `_run_seq`/`_current_key`.
+        self._wp0_mgrs_cache: dict[str, str | None] = {}
         self._queue: queue.Queue[str] = queue.Queue()
         self._worker = threading.Thread(
             target=self._run_loop, daemon=True, name="mi-run-worker"
         )
         self._worker.start()
+
+    @property
+    def world_model_url(self) -> str:
+        """This process's own bound world-model base URL -- `service.
+        server`'s `POST /missions/{key}/nav-recompute` handler builds its
+        own `WorldModelClient` per request from this (the mission's own
+        theatre varies per key; the world-model base URL does not), so
+        it reuses this manager's existing constructor arg rather than a
+        second copy threaded through `MissionInterpreterServer`."""
+        return self._world_model_url
 
     def state_of(self, key: str) -> RunState | None:
         """The key's lifecycle, combining the store (ground truth for
@@ -223,12 +250,43 @@ class RunManager:
         plan Stage 6), or `None` if no mission has started this process."""
         return self._current_key
 
+    def current_run_seq(self) -> int:
+        """The current key's own run counter (`plans/mi-brief-nav-edit/
+        plan.md`, Decision U1) -- `0` before any `PUT /missions/{key}`
+        has ever been seen, incremented on every call to
+        `announce_mission_start` thereafter (same lock as
+        `_records_lock`, since both are touched from the HTTP handler
+        thread)."""
+        with self._records_lock:
+            return self._run_seq
+
+    def wp0_mgrs(self, key: str, resolver: Callable[[], str | None]) -> str | None:
+        """The key's WP0 MGRS string, resolved once per key and reused
+        across every `/nav-recompute` call until the key's next `PUT`
+        (see `_wp0_mgrs_cache`'s own docstring above). `resolver` is
+        called -- and may raise -- outside the lock, since it makes a
+        blocking world-model HTTP call; two near-simultaneous cache
+        misses for the same key may both call it once (idempotent,
+        acceptable given how rarely two edits race on a fresh key)."""
+        with self._records_lock:
+            if key in self._wp0_mgrs_cache:
+                return self._wp0_mgrs_cache[key]
+        value = resolver()
+        with self._records_lock:
+            self._wp0_mgrs_cache[key] = value
+        return value
+
     def announce_mission_start(self, key: str) -> None:
         """One line per `PUT /missions/{key}` -- every DCS mission start
         body-layer hands over, reused or new, hot or cold. Also the one
-        place `current_key()` is updated -- "always show the current
-        active mission" (explore notes, 2026-12-08)."""
+        place `current_key()`/`current_run_seq()` are updated -- "always
+        show the current active mission" (explore notes, 2026-12-08),
+        and "a new MI run of the same file also wipes the edits"
+        (goal-check answer 1 / Decision U1)."""
         self._current_key = key
+        with self._records_lock:
+            self._run_seq += 1
+            self._wp0_mgrs_cache.pop(key, None)
         route = self._store.load_route(key) or {}
         start_kind = route.get("start_kind", "unknown")
         saved = (

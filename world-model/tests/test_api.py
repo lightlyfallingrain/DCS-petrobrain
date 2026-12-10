@@ -23,6 +23,8 @@ from pathlib import Path
 import pytest
 
 from api.server import WorldModelAPIServer
+from coordinates import dcs_to_wgs84
+from coordinates.mgrs import wgs84_to_mgrs
 from store.models import Region, StoredFeature
 from store.writer import insert_features, insert_region, open_for_build
 
@@ -237,6 +239,70 @@ def test_line_of_sight_theatre_mismatch_returns_400(
         "/line_of_sight?ox=0&oz=0&oalt=1000&tx=100&tz=100&talt=1000&theatre=WrongTheatre",
     )
     assert status == 400
+
+
+def test_mgrs_to_position_happy_path(running_server: WorldModelAPIServer) -> None:
+    # The fixture's own feature sits at (41934.892, 5685.076) -- round
+    # through its own MGRS string and expect the same DCS position back
+    # (within a metre, the same tolerance `test_mgrs.py`'s own round-trip
+    # test checks).
+    lat, lon = dcs_to_wgs84(_THEATRE, 41934.892, 5685.076)
+    mgrs = wgs84_to_mgrs(lat, lon)
+    status, body = _get(
+        running_server,
+        f"/mgrs_to_position?mgrs={urllib.parse.quote(mgrs)}&theatre={_THEATRE}",
+    )
+    assert status == 200
+    assert isinstance(body, dict)
+    assert abs(body["x"] - 41934.892) < 2.0
+    assert abs(body["z"] - 5685.076) < 2.0
+
+
+def test_mgrs_to_position_malformed_mgrs_returns_400(
+    running_server: WorldModelAPIServer,
+) -> None:
+    status, body = _get(
+        running_server, f"/mgrs_to_position?mgrs=not-mgrs&theatre={_THEATRE}"
+    )
+    assert status == 400
+    assert isinstance(body, dict)
+    assert "error" in body
+
+
+def test_mgrs_to_position_missing_mgrs_returns_400(
+    running_server: WorldModelAPIServer,
+) -> None:
+    status, _body = _get(running_server, f"/mgrs_to_position?theatre={_THEATRE}")
+    assert status == 400
+
+
+def test_mgrs_to_position_theatre_mismatch_returns_400(
+    running_server: WorldModelAPIServer,
+) -> None:
+    lat, lon = dcs_to_wgs84(_THEATRE, 41934.892, 5685.076)
+    mgrs = wgs84_to_mgrs(lat, lon)
+    status, _body = _get(
+        running_server,
+        f"/mgrs_to_position?mgrs={urllib.parse.quote(mgrs)}&theatre=WrongTheatre",
+    )
+    assert status == 400
+
+
+def test_mgrs_to_position_outside_theatre_returns_400(
+    running_server: WorldModelAPIServer,
+) -> None:
+    # A point far outside the fixture's single-feature bbox plus its
+    # 20 km margin -- a wrong 100 km square typed by mistake, still
+    # inside the same UTM zone (Decision U2's own worked example).
+    lat, lon = dcs_to_wgs84(_THEATRE, 41934.892, 5685.076)
+    far_mgrs = wgs84_to_mgrs(lat + 2.0, lon + 2.0)
+    status, body = _get(
+        running_server,
+        f"/mgrs_to_position?mgrs={urllib.parse.quote(far_mgrs)}&theatre={_THEATRE}",
+    )
+    assert status == 400
+    assert isinstance(body, dict)
+    assert "outside" in body["error"]
 
 
 def test_unknown_path_returns_404(running_server: WorldModelAPIServer) -> None:
