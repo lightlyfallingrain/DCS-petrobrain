@@ -603,6 +603,24 @@ The user's answers to U1-U6, verbatim, then *"approved, go ahead"*:
 - **U6 — "approved"**: median <= 100 m, every check point <= 200 m, >= 12 DCS features on >= 4
   sheets, edges included.
 
+### Gate run 1 and the re-measurement (2026-12-10)
+
+Gate run 1 (`stage2-gate-report.md`) FAILED at median 5 km, but on a 7-point global affine whose
+own held-out grid point missed by 3 km -- the fit, not the DCS-vs-chart question, failed. Main
+loop proposed measuring each check feature against the printed UTM 10 km grid square it sits in
+(local fit from the square's printed crossings). User, verbatim:
+
+> *"ignore the airfield positions, since they are not relieable. earlier finding was that navaid
+> position was (much more) reliable, use them. Ok for grid-square method."*
+
+- **U7 — check features are navaids only** (VOR, NDB, TACAN, DME symbols as printed), matched to
+  their `beacons.lua` entries. Airfield discs / ARPs / ILS-pair runway midpoints are not used for
+  the gate. The U6 bar (median <= 100 m, every point <= 200 m, >= 12 features on >= 4 sheets)
+  applies to navaids.
+- **U8 — grid-square method**: chart px -> DCS x/z by a local fit inside the printed 10 km UTM
+  square (its crossings' UTM -> lat/lon -> DCS x/z via `dcs_coords`, forced zone). The full fit
+  (2e) becomes the same method over the whole chart if the gate passes.
+
 ### Decisions Requiring User Input
 
 - **U1: If DCS features sit visibly off their printed counterparts, where does a circle go?**
