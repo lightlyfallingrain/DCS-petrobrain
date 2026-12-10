@@ -62,3 +62,29 @@ Read as:
   **Dependency, noted by the main loop:** user-written rules are `[[BL-17]]` (parked 2026-11-18) /
   `[[BL-B95]]` (deferred). Stage 2 can fire a named event now; writing a rule against it waits for
   that mechanism.
+
+## Goal-check answers (user, 2026-12-10, verbatim)
+
+Questions from `alignment.md`; the main loop's recommendations in brackets.
+
+> *"1 - Recommend: a new MI run of the same file also wipes the edits. -> yes
+> 2 - c) ignore for now, ask again when send is implemented
+> 3 - "Commander, updated breifing received" - in rule file so I can easily change it later.
+> 4 - yes
+> 5 - as recommended
+> 6 - "37S BV 51234 33456", "BV 51234 33456", "51234 33456" -> errors caused by using short format
+>     are user's responsibility
+> 7 - later"*
+
+1. **A new MI run of the same `.miz` wipes the edits** — keying on the mission key alone is wrong.
+2. **DCS mission restart vs. sent route** (Petrovich re-reads the `.miz` route, page still shows
+   edits): *ignore for now; ask again when Send is built* (stage 2).
+3. **Acknowledgement text:** *"Commander, updated briefing received"*, held in a rule/config file the
+   user can edit, not hard-coded.
+4. **'+' after the last row:** yes. (Still no '+' above WP0.)
+5. **Edited/added rows are marked**, subtly (recommended: a small marker).
+6. **MGRS forms accepted:** full `37S BV 51234 33456`; zone omitted `BV 51234 33456`; zone and
+   100 km square omitted `51234 33456` — omitted parts taken from context (recommended: the
+   previous row). A wrong result from a short form is the user's responsibility. Only 5+5-digit
+   precision was named.
+7. **ETA column:** later, not this work.
