@@ -244,3 +244,8 @@ out, instead of fixed km sizes.
   the pointer -- is a four-way arrow, cream with a dark outline (reads on any chart and on the
   wood). At the pointer it is 20 px across (was the 14 px hand): the arrow's thin shafts do not
   read at 14.
+
+- **U49** (user, 2026-12-10: *"can you remove these buttons from the map top-left corner? I
+  believe the map component itself adds them."*): OpenSeadragon's zoom-in / zoom-out / home /
+  full-page buttons are off (`showNavigationControl: false`). Wheel, pinch and drag still zoom
+  and pan; the navigator stays.

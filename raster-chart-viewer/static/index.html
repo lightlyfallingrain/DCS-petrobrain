@@ -314,6 +314,9 @@ var viewer = OpenSeadragon({
   id: "viewer",
   prefixUrl: "openseadragon/images/",
   showNavigator: true,
+  // U49 (user, 2026-12-10: "remove these buttons from the map top-left corner"): no zoom /
+  // home / full-page buttons; wheel, pinch and drag still zoom and pan.
+  showNavigationControl: false,
   visibilityRatio: 1.0,
   constrainDuringPan: true,
   // Load only the zoom level being looked at, not every coarser level
@@ -321,8 +324,8 @@ var viewer = OpenSeadragon({
   // that cover the whole chart and are the slowest to compose.
   immediateRender: true,
   // User, 2026-12-09: "disable zoom on click". Off for every pointer type, in hand mode too
-  // (drawing.js already turned it off while a pen is selected); wheel, pinch and the buttons
-  // still zoom.
+  // (drawing.js already turned it off while a pen is selected); wheel and pinch still zoom
+  // (the zoom buttons are gone, U49).
   gestureSettingsMouse: { clickToZoom: false },
   gestureSettingsTouch: { clickToZoom: false },
   gestureSettingsPen: { clickToZoom: false }
