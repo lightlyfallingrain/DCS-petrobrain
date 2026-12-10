@@ -591,6 +591,23 @@
   **Second-order effect on what follows:** an opaque ruler hides the chart under it -- if that
   gets in the way in flight, a translucency setting is the cheap fix.
 
+  ## Mouse buttons stage — DONE 2026-12-10, merged to main as `558917a3`
+
+  Built on `feature/rc3-right-drag` in the lightweight map-tool workflow. Spec: `plan.md` U47-U48.
+
+  - **Right button = Shift + left** (U47, U48): on a tool, a Shift press/drag (ruler and rose turn,
+    harppi pen arm/tip turn and scale); on the map with a pen, the eraser (click or drag).
+  - **Middle click selects the hand** (U48), replacing U25's right-click; the browser's context
+    menu and middle-button autoscroll are suppressed on the chart.
+
+  **Review, Performance, Security, DoD:** not run, by the user's lightweight-workflow direction;
+  merged on the user's word (*"merge"*). Checks: `node --test` 236/236 on the merged tree.
+
+  **Live:** headless stub (right-click and right-drag store eraser strokes); tools and middle
+  click `#needs-flight` on `main`.
+
+  **Second-order effect on what follows:** none expected.
+
   ## Open questions for plan time
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined
