@@ -121,10 +121,46 @@
     background: transparent; border: 1px dashed var(--rule); border-radius: 3px;
     padding: 0 6px; cursor: pointer; margin: 2px 0;
   }
+  /* Vertical tab panel on the page's left edge (2026-12-10, user: "Add
+     vertical tab panel to left edge of brief page. Briefing page will be
+     one tab "Briefing". Multiple simultanous briefing files are not
+     supported."). So a tab is a page *kind*, never one per briefing file;
+     the one brief shown is always /brief/current. Adding a tab later is
+     one <button role="tab"> plus one <section role="tabpanel">. */
+  .shell { display: flex; align-items: stretch; min-height: 100vh; }
+  .tabrail {
+    flex: 0 0 auto; position: sticky; top: 0; align-self: flex-start;
+    height: 100vh; display: flex; flex-direction: column; gap: 2px;
+    padding: 16px 0; background: var(--card); border-right: 1px solid var(--rule);
+  }
+  .tabrail button[role="tab"] {
+    writing-mode: vertical-rl; transform: rotate(180deg);
+    font-family: var(--sans); font-size: 12px; font-weight: 600;
+    letter-spacing: .07em; text-transform: uppercase;
+    background: transparent; color: var(--muted); border: none;
+    border-right: 3px solid transparent; /* left edge after the rotation */
+    padding: 14px 9px; cursor: pointer;
+  }
+  .tabrail button[role="tab"]:hover { color: var(--ink); }
+  .tabrail button[role="tab"][aria-selected="true"] {
+    color: var(--accent); border-right-color: var(--accent);
+  }
+  .tabrail button[role="tab"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .shell > main { flex: 1 1 auto; min-width: 0; }
+  /* A class's display (`.wrap`, `.cols` are grids) would otherwise beat
+     the [hidden] attribute -- e.g. the empty images card showed beside
+     "No brief available". */
+  [hidden] { display: none !important; }
+  @media print { .tabrail { display: none; } }
 </style>
 </head>
 <body>
-<div class="wrap">
+<div class="shell">
+<nav class="tabrail" role="tablist" aria-orientation="vertical" aria-label="Pages">
+  <button role="tab" id="tab-briefing" aria-controls="panel-briefing" aria-selected="true" tabindex="0">Briefing</button>
+</nav>
+<main>
+<section class="wrap" role="tabpanel" id="panel-briefing" aria-labelledby="tab-briefing">
   <header>
     <h1>Pilot brief</h1>
     <p class="sub" id="mission-key">Loading...</p>
@@ -134,9 +170,37 @@
     <div style="display:grid;gap:20px;min-width:0" id="brief-left"></div>
     <div class="card imgs" id="brief-images"></div>
   </div>
+</section>
+</main>
 </div>
 <script>
 "use strict";
+
+// Tab switching for the left-edge tab panel: show the selected tab's
+// panel, hide the others; Up/Down/Home/End move between tabs.
+(function initTabs() {
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.tabrail [role="tab"]'));
+  function select(tab) {
+    tabs.forEach(function (t) {
+      var on = t === tab;
+      t.setAttribute("aria-selected", on ? "true" : "false");
+      t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.getAttribute("aria-controls")).hidden = !on;
+    });
+    tab.focus();
+  }
+  tabs.forEach(function (tab, i) {
+    tab.addEventListener("click", function () { select(tab); });
+    tab.addEventListener("keydown", function (e) {
+      var j = null;
+      if (e.key === "ArrowDown") j = (i + 1) % tabs.length;
+      else if (e.key === "ArrowUp") j = (i - 1 + tabs.length) % tabs.length;
+      else if (e.key === "Home") j = 0;
+      else if (e.key === "End") j = tabs.length - 1;
+      if (j !== null) { e.preventDefault(); select(tabs[j]); }
+    });
+  });
+})();
 
 function el(tag, attrs, children) {
   var node = document.createElement(tag);
