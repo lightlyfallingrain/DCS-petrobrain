@@ -249,3 +249,22 @@ out, instead of fixed km sizes.
   believe the map component itself adds them."*): OpenSeadragon's zoom-in / zoom-out / home /
   full-page buttons are off (`showNavigationControl: false`). Wheel, pinch and drag still zoom
   and pan; the navigator stays.
+
+- **U50 — MGRS grid overlay** (user, 2026-12-10: *"Add one map tool: MGRS grid overlay -- 100 km
+  x 100 km rectangle with horizontal and vertical grid line every 10 km. lines are labeled. --
+  black lines -- no UI finesse yet -- keeps it 100 km x 100 km size *always* -- can be rotated.
+  function: I align it with one MGRS grid, this overlay helps me see where a value reading *is*
+  on the map."*; then *"extend toolbox to fit this. put this below rose"*).
+  - `grid.js`, kind `grid`: a square of 100 km (3125 chart px at the 32m tier) with black lines
+    every 10 km, labelled `00`..`90` and `00` again at the far edge (the first two digits of a
+    5-digit MGRS easting/northing), eastings under the south edge, northings left of the west
+    edge; labels turn with it and are left out when a 10 km cell is under 22 screen px.
+  - Grabbed only within 6 screen px of a line, so the map between lines still pans and draws.
+    Drag moves; Shift-drag or right-drag (U47) turns it about its centre. Its size is fixed and
+    any persisted size is ignored. 32m tier only, like the other tools.
+  - Toolbox: a picture of the grid below the rose; the box grows to fit (T21).
+
+- **U51** (user, 2026-12-10: *"grid overlay rotation: rotation point - opposite corner"*): the
+  grid overlay turns about the corner **farthest from where it was grabbed** (press near NE, it
+  turns about SW), so the corner lined up on an MGRS crossing stays put. Replaces U50's
+  centre rotation.
