@@ -5,5 +5,13 @@
   Filed 2026-12-10 from `plans/hq-chart-layers/plan.md`. It is last in the user's order.
 
   It uses the same tool and the same gate as Syria. Kola's tmerc is still `provisional`, so do the
-  live `coord.LOtoLL` check first. Kola sits in the UTM Norway/Svalbard exception zones, so
-  `dcs_coords`' forced-zone UTM is what lets the fit tool read its printed grid.
+  live `coord.LOtoLL` check first. *Corrected 2026-12-10:* Kola (about 64-72°N) is most likely
+  **outside** the UTM Norway (56-64°N) and Svalbard (72-84°N) exception zones, so the ordinary
+  6° zones apply; confirm against the chart's printed zone labels.
+
+  **UTM zone boundaries (user, 2026-12-10, *"Have the alignment work take this into account"*).**
+  MGRS 100 km squares are cut at every UTM zone edge (every 6° of longitude), and the two zones'
+  grids meet at a few degrees' angle there. The fit must read each side's printed grid in its own
+  zone (forced-zone UTM), never assume a 100 km square width or one grid direction across the
+  edge, and keep at least one gate navaid away from it per zone. Zone edge(s) on this map: **24°E, 30°E and 36°E**
+  (zones 34-37) -- the most of any map, so this terrain needs the per-zone handling most.

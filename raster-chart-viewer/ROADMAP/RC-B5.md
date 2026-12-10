@@ -14,3 +14,11 @@
   - Its tmerc parameters are still `provisional`, fitted from beacons and never live-checked
     (`dcs_coords.projections`). Do the live `coord.LOtoLL` check first, as was done for
     Afghanistan.
+
+  **UTM zone boundaries (user, 2026-12-10, *"Have the alignment work take this into account"*).**
+  MGRS 100 km squares are cut at every UTM zone edge (every 6° of longitude), and the two zones'
+  grids meet at a few degrees' angle there. The fit must read each side's printed grid in its own
+  zone (forced-zone UTM), never assume a 100 km square width or one grid direction across the
+  edge, and keep at least one gate navaid away from it per zone. Zone edge(s) on this map: **42°E** (zones 37/38, around
+  western Georgia); the map's extent is approximate, so confirm with the chart's own printed zone
+  labels.

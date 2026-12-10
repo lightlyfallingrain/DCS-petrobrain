@@ -631,6 +631,15 @@ control points are the 100 km crossings and the 10 km ticks along its edge lines
 graticule crossings/minute ticks inside it where clear); a low-order polynomial fit per square,
 validated on held-out ticks before any navaid is compared.
 
+**UTM zone boundaries (2026-12-10).** The user noticed on the Syria chart that MGRS `Y*` and `B*`
+squares are not 100 km wide: they are cut at the zone 36/37 edge, 36°E (zone 36 ends at
+E≈783 km at 32°N .. 765 km at 37.5°N; zone 37 starts at E≈217 .. 235 km), and the two grids meet
+at ~2-3°. User: *"Have the alignment work take this into account."* So every fit (Syria and the
+later [[RC-B5]]-[[RC-B7]]) reads each side's printed grid in its own zone (forced-zone UTM), never
+assumes a 100 km square or one grid direction across a zone edge, and keeps at least one gate
+navaid away from the edge in each zone. Zone edges: Syria 36°E (maybe 42°E at the far east),
+Caucasus 42°E, Afghanistan 66°E, Kola 24°E / 30°E / 36°E.
+
 ### Decisions Requiring User Input
 
 - **U1: If DCS features sit visibly off their printed counterparts, where does a circle go?**

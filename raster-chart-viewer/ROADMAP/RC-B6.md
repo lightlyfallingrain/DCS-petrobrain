@@ -7,4 +7,13 @@
 
   It uses the same tool and the same gate as Syria. Afghanistan's tmerc is `confirmed` against a
   live probe (`world-model/research/2026-10-05-afghanistan-projection-live-check.md`). That probe
-  also lists 26 airbases, which give the DCS-feature check its points.
+  also lists 26 airbases, but airfield positions are **not** used for the gate (user U7,
+  2026-12-10: *"ignore the airfield positions, since they are not relieable ... navaid position
+  was (much more) reliable, use them"*): the check points are navaids from `beacons.lua`.
+
+  **UTM zone boundaries (user, 2026-12-10, *"Have the alignment work take this into account"*).**
+  MGRS 100 km squares are cut at every UTM zone edge (every 6° of longitude), and the two zones'
+  grids meet at a few degrees' angle there. The fit must read each side's printed grid in its own
+  zone (forced-zone UTM), never assume a 100 km square width or one grid direction across the
+  edge, and keep at least one gate navaid away from it per zone. Zone edge(s) on this map: **66°E** (zones 41/42, through the
+  middle of the map).
