@@ -632,6 +632,13 @@
   is the only part that grabs, so drawing over the square is free; edge ticks every 1 km, long
   every 5 km. Checks: `node --test` 243/243; headless renders. **Live:** `#needs-flight` on `main`.
 
+  ## Chart and top bar from the URL — DONE 2026-12-11, merged to main as `251daa1b`
+
+  `feature/rc3-url-params`, lightweight workflow. `toolbox-spec.md` U56: `?terrain=<name>&tier=<tier>`
+  opens that chart (case-insensitive, unknown names fall back to the default); `?toolbar=0` hides
+  the top bar. Checks: `node --test` 243/243, `test_server.py` 13/13, headless page loads against a
+  live server (Syria 64m without the bar, Kola). **Live:** `#needs-flight` on `main`.
+
   ## Open questions for plan time
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined
