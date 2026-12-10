@@ -150,6 +150,20 @@
   .map-panel { height: 100vh; display: flex; }
   .map-panel iframe { flex: 1 1 auto; border: 0; width: 100%; height: 100%; }
   .map-panel .empty { margin: 24px 16px; }
+  /* Floating Navigation plan over the map (2026-12-10, user: "While Map
+     tab is open, show Navigation Plan as a floating section on top of the
+     Map tab content. User can drag it wherever they like."). The very
+     same card node moves between the Briefing tab and here, so both show
+     one table on one set of data. Dragged by its header. */
+  .nav-float {
+    position: fixed; z-index: 10; width: min(560px, calc(100vw - 72px));
+    max-height: 85vh; overflow: auto; border-radius: 6px;
+    box-shadow: 0 4px 12px rgba(0,0,0,.18), 0 12px 32px rgba(0,0,0,.18);
+  }
+  .nav-float .sec-header { cursor: move; user-select: none; touch-action: none; }
+  .nav-float .sec-header button { cursor: pointer; }
+  body.nav-dragging iframe { pointer-events: none; }
+  body.nav-dragging { user-select: none; }
   /* A class's display (`.wrap`, `.cols` are grids) would otherwise beat
      the [hidden] attribute -- e.g. the empty images card showed beside
      "No brief available". */
@@ -182,6 +196,7 @@
      first time the tab opens, then kept, so pan/zoom survive tab switches. -->
 <section class="map-panel" role="tabpanel" id="panel-map" aria-labelledby="tab-map" hidden>
   <p class="empty" id="map-note">Loading...</p>
+  <div class="nav-float" id="nav-float"></div>
 </section>
 </main>
 </div>
@@ -211,6 +226,7 @@
     });
     tab.focus({ preventScroll: true });
     window.scrollTo(0, scrollOf[tab.id] || 0);
+    placeNavCard();
     if (tab.id === "tab-map") loadMap();
   }
   var mapLoaded = false;
@@ -1178,8 +1194,14 @@ function render(page) {
   navSec.appendChild(navHeader);
   navSec.appendChild(el("div", { id: "nav-table-container" }));
   navCard.appendChild(navSec);
-  left.appendChild(navCard);
+  navCard.id = "nav-card";
+  // `display: contents` slot: keeps the card's place in the Briefing
+  // column while it is away floating over the map.
+  var navSlot = el("div", { id: "nav-card-slot", style: "display:contents" });
+  navSlot.appendChild(navCard);
+  left.appendChild(navSlot);
   renderNavCard(page);
+  placeNavCard();
 
   var navaidsCard = el("div", { class: "card" });
   navaidsCard.appendChild(tableSection(page, "navaids", "Navaids", [{
@@ -1223,6 +1245,78 @@ function load() {
       document.getElementById("error").textContent = String(err.message || err);
     });
 }
+
+// -- Floating Navigation plan (Map tab) --------------------------------
+
+var NAV_FLOAT_POS_KEY = "mi-brief-nav-float-pos";
+
+// Put the Navigation plan card where the open tab wants it: floating
+// over the map on the Map tab, back in its Briefing slot otherwise.
+function placeNavCard() {
+  var card = document.getElementById("nav-card");
+  if (!card) { return; }
+  var float = document.getElementById("nav-float");
+  var mapOpen = !document.getElementById("panel-map").hidden;
+  var home = mapOpen ? float : document.getElementById("nav-card-slot");
+  if (card.parentNode !== home) { home.appendChild(card); }
+  if (mapOpen) { setNavFloatPos(loadNavFloatPos()); }
+}
+
+function loadNavFloatPos() {
+  try {
+    var pos = JSON.parse(localStorage.getItem(NAV_FLOAT_POS_KEY) || "null");
+    if (pos && typeof pos.left === "number" && typeof pos.top === "number") { return pos; }
+  } catch (e) { /* fall through to the default */ }
+  var float = document.getElementById("nav-float");
+  return { left: window.innerWidth - float.offsetWidth - 16, top: 16 };
+}
+
+// Clamped so the header (the drag handle) can never leave the window.
+function setNavFloatPos(pos) {
+  var float = document.getElementById("nav-float");
+  var maxLeft = Math.max(0, window.innerWidth - float.offsetWidth);
+  var maxTop = Math.max(0, window.innerHeight - 40);
+  var left = Math.min(Math.max(0, pos.left), maxLeft);
+  var top = Math.min(Math.max(0, pos.top), maxTop);
+  float.style.left = left + "px";
+  float.style.top = top + "px";
+  return { left: left, top: top };
+}
+
+(function initNavFloatDrag() {
+  var float = document.getElementById("nav-float");
+  var drag = null;
+  float.addEventListener("pointerdown", function (e) {
+    if (e.button !== 0) { return; }
+    var target = e.target;
+    if (!target.closest(".sec-header") || target.closest("button, input, textarea")) { return; }
+    var rect = float.getBoundingClientRect();
+    drag = { dx: e.clientX - rect.left, dy: e.clientY - rect.top, id: e.pointerId };
+    float.setPointerCapture(e.pointerId);
+    document.body.classList.add("nav-dragging");
+    e.preventDefault();
+  });
+  float.addEventListener("pointermove", function (e) {
+    if (!drag || e.pointerId !== drag.id) { return; }
+    setNavFloatPos({ left: e.clientX - drag.dx, top: e.clientY - drag.dy });
+  });
+  function endDrag(e) {
+    if (!drag || e.pointerId !== drag.id) { return; }
+    drag = null;
+    document.body.classList.remove("nav-dragging");
+    var rect = float.getBoundingClientRect();
+    try {
+      localStorage.setItem(NAV_FLOAT_POS_KEY, JSON.stringify({ left: rect.left, top: rect.top }));
+    } catch (err) { /* position just is not remembered */ }
+  }
+  float.addEventListener("pointerup", endDrag);
+  float.addEventListener("pointercancel", endDrag);
+  window.addEventListener("resize", function () {
+    if (!document.getElementById("panel-map").hidden && document.getElementById("nav-card")) {
+      setNavFloatPos({ left: float.offsetLeft, top: float.offsetTop });
+    }
+  });
+})();
 
 load();
 </script>
