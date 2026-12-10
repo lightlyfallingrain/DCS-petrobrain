@@ -516,9 +516,29 @@ PetrobrainWheelPan.attach({
 // context menu, regardless of what was active or what is under the pointer (including a tool
 // instance -- chart-tools.js's own onPointerDownCapture already ignores a non-primary mouse
 // button, so a right-click never grabs a tool first).
+// U47 (user, 2026-12-10: right-button drag "same behaviour as shift+left button drag"; a
+// right-click: "keep as is for now"): only a right-*click* switches to the hand -- a right-button
+// drag (turning a tool, erasing) keeps the tool in hand. A drag is the button moving more than
+// RIGHT_CLICK_SLOP_PX between press and the menu event (Windows sends it on release).
+var RIGHT_CLICK_SLOP_PX = 4;
+var rightPress = null;
+window.addEventListener("pointerdown", function (e) {
+  if (e.pointerType === "mouse" && e.button === 2) {
+    rightPress = { x: e.clientX, y: e.clientY, moved: false };
+  }
+}, true);
+window.addEventListener("pointermove", function (e) {
+  if (rightPress && Math.hypot(e.clientX - rightPress.x, e.clientY - rightPress.y) > RIGHT_CLICK_SLOP_PX) {
+    rightPress.moved = true;
+  }
+}, true);
 document.getElementById("chart-area").addEventListener("contextmenu", function (e) {
   e.preventDefault();
-  drawingController.selectHand();
+  var dragged = rightPress && rightPress.moved;
+  rightPress = null;
+  if (!dragged) {
+    drawingController.selectHand();
+  }
 });
 
 function renderLayers() {

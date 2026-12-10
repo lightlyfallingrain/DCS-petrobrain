@@ -713,3 +713,13 @@ what RC-B3's look-and-feel pass starts from, but does not block it.
   drawn at the pointer are still the old ones' -> use the textures"*): `drawPenAt` draws the
   harppi's pen picture of the selected colour, tip on the pointer, same length (64 px) and slant
   as before. The eraser keeps its drawn look: there is no eraser picture yet.
+
+- **U47 — Right-button drag = Shift + left-button drag** (user, 2026-12-10: *"on mouse right
+  button drag - same behaviour as shift+left button drag"*; explored: right-click *"keep as is for
+  now"*, on the map with a pen *"eraser, yes"*, *"tools mainly, but eraser is nice to have"*).
+  - On a tool: grabs it as Shift + left would, Shift held for the whole drag -- ruler and rose turn,
+    harppi pen arm / pen tip turn and scale, other harppi parts as a plain drag (H24 band moves).
+  - On the map with a pen selected: rubs out (as E6's Shift), the eraser shown at the pointer.
+  - A right-*click* (moved <= 4 px) still switches to the hand (U25); a right-*drag* does not, so the
+    pen stays in hand after turning a tool or erasing. Middle button unchanged; hand mode: a
+    right-drag on the map does nothing new.
