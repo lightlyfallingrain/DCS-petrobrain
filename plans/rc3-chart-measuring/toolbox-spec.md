@@ -268,3 +268,25 @@ out, instead of fixed km sizes.
   grid overlay turns about the corner **farthest from where it was grabbed** (press near NE, it
   turns about SW), so the corner lined up on an MGRS crossing stays put. Replaces U50's
   centre rotation.
+
+- **U52** (user, 2026-12-10: *"MGRS grid: line labels (numbers) on all sides; map-fixed font
+  size for grid labels, km-scale. 2.5 km initially; only outer lines (square edges) drag and
+  rotate. Inner lines are not grabbable so that they do not interfere with drawing."*): labels on
+  all four sides, 2.5 km tall on the chart (hidden under 6 screen px); only the four edges grab
+  the overlay, the inner lines never do.
+
+- **U53** (user, 2026-12-11: *"style the grid tool like the rose tool. Give it edges outside the
+  grid square that can be used for dragging and rotating."*): a 5 km celluloid frame round the
+  square in the rose's aged amber with its wear and rim; the labels sit in the frame in the
+  rose's ink and lettering; the square inside has only a faint tint and the grid lines stay black.
+  The frame (and the square's edge line) is what grabs -- drag moves, Shift-/right-drag turns about
+  the opposite square corner (U51); inside the square never grabs (U52).
+
+- **U54** (user, 2026-12-11: *"the weathering and wear and tear effect in it moves when zooming
+  -> remove the wear and tear effect"*): the grid's frame has no wear pattern, plain celluloid.
+  (The rose and other tools keep theirs; not asked.)
+
+- **U55** (user, 2026-12-11: *"add tick marks to the scale at the edges. long tick every 5 km,
+  short every 1 km. No grid lines for them."*): black ticks from the square's edge out into the
+  frame on all four sides, 1.5 km at every 5 km, 0.7 km at every 1 km, none at the 10 km lines;
+  hidden when 1 km is under 3 screen px.
