@@ -290,3 +290,9 @@ out, instead of fixed km sizes.
   short every 1 km. No grid lines for them."*): black ticks from the square's edge out into the
   frame on all four sides, 1.5 km at every 5 km, 0.7 km at every 1 km, none at the 10 km lines;
   hidden when 1 km is under 3 screen px.
+
+- **U56** (user, 2026-12-11: *"map terrain to diplay and tier can be given as url param. add url
+  param to hide top toolbar."*): `?terrain=<name>&tier=<tier>` opens that chart (case-insensitive;
+  unknown names fall back to the default with a console warning; the terrain menu follows);
+  `?toolbar=0` (also false/no/off/hide) hides the top bar and moves the chart and layer bar up.
+  E.g. `/?terrain=Syria&tier=32m&toolbar=0`.

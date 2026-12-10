@@ -49,6 +49,10 @@
      positioned to fill this, so their screen position is unchanged from before this element
      existed. Document order matters: #tools-overlay comes after #draw-overlay, so a chart tool
      paints above every drawing layer (U24), regardless of which layer is selected or hidden. */
+  /* U56 (user, 2026-12-11: "add url param to hide top toolbar"): ?toolbar=0 drops the bar and
+     the chart and layer bar move up into its place. */
+  body.no-toolbar #toolbar { display: none; }
+  body.no-toolbar #chart-area, body.no-toolbar #layers-toolbar { top: 0; }
   #chart-area {
     position: absolute;
     top: 44px;
@@ -305,6 +309,34 @@ var terrainSelect = document.getElementById("terrain-select");
 var tierButtons = document.getElementById("tier-buttons");
 // The tier a terrain opens on, when it has it (labels are "<scale>m").
 var DEFAULT_TIER = "32m";
+
+// U56 (user, 2026-12-11: "map terrain to diplay and tier can be given as url param. add url param
+// to hide top toolbar."): ?terrain=Syria&tier=32m opens that chart (terrain matched without
+// regard to case; an unknown name falls back to the default, with a console warning);
+// ?toolbar=0 (or false/no/off/hide) hides the top bar. A link like
+// http://<host>:<port>/?terrain=Syria&tier=32m&toolbar=0 opens straight onto the chart.
+var URL_PARAMS = new URLSearchParams(window.location.search);
+var URL_TERRAIN = URL_PARAMS.get("terrain");
+var URL_TIER = URL_PARAMS.get("tier");
+(function () {
+  var t = (URL_PARAMS.get("toolbar") || "").toLowerCase();
+  if (["0", "false", "no", "off", "hide", "hidden"].indexOf(t) >= 0) {
+    document.body.classList.add("no-toolbar");
+  }
+})();
+
+function matchName(wanted, names) {
+  if (!wanted) {
+    return null;
+  }
+  var w = wanted.toLowerCase();
+  for (var i = 0; i < names.length; i++) {
+    if (names[i].toLowerCase() === w) {
+      return names[i];
+    }
+  }
+  return null;
+}
 var statusEl = document.getElementById("status");
 
 // Width of the first view of a terrain, as a fraction of the chart's
@@ -850,7 +882,7 @@ function openTier(terrain, tier, keepView) {
     });
 }
 
-function populateTiers(terrain) {
+function populateTiers(terrain, wantedTier) {
   fetchJson("terrains/" + encodeURIComponent(terrain) + "/tiers").then(function (data) {
     tierButtons.innerHTML = "";
     data.tiers.forEach(function (tier) {
@@ -870,7 +902,11 @@ function populateTiers(terrain) {
     // "set default scale to use to 32 m"), else the first tier listed.
     if (data.tiers.length > 0) {
       var initial = data.tiers.indexOf(DEFAULT_TIER) >= 0 ? DEFAULT_TIER : data.tiers[0];
-      openTier(terrain, initial, false);
+      var fromUrl = matchName(wantedTier, data.tiers); // U56
+      if (wantedTier && !fromUrl) {
+        console.warn("tier '" + wantedTier + "' not found for " + terrain + "; opening " + initial);
+      }
+      openTier(terrain, fromUrl || initial, false);
     }
   }).catch(function (err) {
     setStatus("error: " + err.message);
@@ -893,7 +929,13 @@ fetchJson("terrains").then(function (data) {
     terrainSelect.appendChild(option);
   });
   if (data.terrains.length > 0) {
-    populateTiers(data.terrains[0]);
+    var fromUrl = matchName(URL_TERRAIN, data.terrains); // U56
+    if (URL_TERRAIN && !fromUrl) {
+      console.warn("terrain '" + URL_TERRAIN + "' not found; opening " + data.terrains[0]);
+    }
+    var first = fromUrl || data.terrains[0];
+    terrainSelect.value = first;
+    populateTiers(first, URL_TIER);
   } else {
     setStatus("no terrains discovered");
   }
