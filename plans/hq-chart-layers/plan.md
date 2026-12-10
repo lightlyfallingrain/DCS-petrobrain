@@ -640,6 +640,18 @@ assumes a 100 km square or one grid direction across a zone edge, and keeps at l
 navaid away from the edge in each zone. Zone edges: Syria 36°E (maybe 42°E at the far east),
 Caucasus 42°E, Afghanistan 66°E, Kola 24°E / 30°E / 36°E.
 
+**Gate run 3 (`stage2-gate-report-run3.md`) INCONCLUSIVE:** the one 100 km square built (Gaziantep,
+zone 37 "C" column) failed its own held-out tick check (median 410 m, max 5.5 km): automated
+picks carry ~10-15 px errors, and a fit per small patch from a few points passes them straight
+through. Main loop proposed fitting the **chart's own projection** globally instead.
+**U9 (user, 2026-12-10: "good idea, do it"):** model the 32m chart as a map projection (first
+hypothesis: Lambert conformal conic, the usual for these aeronautical series; to be confirmed or
+rejected by residuals) plus a small affine for print/scan placement, fitted once to hundreds of
+graticule crossings and 10 km grid ticks over the whole mosaic so that picking noise averages
+out; robust fitting rejects bad picks. Chart px -> projection -> lat/lon -> DCS x/z
+(`dcs_coords`, exact). The 2c gate (U6, U7 navaids) then runs against this model. Fallback, if
+the model cannot reach a sane held-out residual: a user click-calibration mode in the viewer.
+
 ### Decisions Requiring User Input
 
 - **U1: If DCS features sit visibly off their printed counterparts, where does a circle go?**
