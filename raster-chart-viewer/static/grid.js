@@ -15,7 +15,7 @@
 // the next square's 00). Eastings run along the bottom edge left to right, northings up the left
 // edge, as on the chart. A press within a few screen px of a line grabs it -- the map stays free
 // for panning and drawing between the lines. A drag moves it, Shift-drag (or a right-button
-// drag, U47) turns it about its centre, the same rotation as the rose. Its size never changes.
+// drag, U47) turns it about the corner opposite the press (U51). Its size never changes.
 (function () {
   "use strict";
 
@@ -80,32 +80,72 @@
     return nearLine(p.x) || nearLine(p.y) ? { zone: "body" } : null;
   }
 
-  // Shift-drag turns about the centre, starting without a jump (as rose.js's shiftRotateStart).
+  // The overlay's four corners in chart px (NW, NE, SE, SW) for its centre and clockwise angle.
+  function gridCorners(center, angleDeg) {
+    var a = (angleDeg * Math.PI) / 180;
+    var cos = Math.cos(a);
+    var sin = Math.sin(a);
+    var h = GRID_SIDE_PX / 2;
+    return [
+      [-h, -h],
+      [h, -h],
+      [h, h],
+      [-h, h]
+    ].map(function (v) {
+      return { x: center.x + v[0] * cos - v[1] * sin, y: center.y + v[0] * sin + v[1] * cos };
+    });
+  }
+
+  // U51 (user, 2026-12-10: "grid overlay rotation: rotation point - opposite corner"): Shift-drag
+  // turns the overlay about the corner farthest from where it was grabbed, so the corner the
+  // player lined up stays put while the far side swings. The start records that pivot, the
+  // centre's offset from it, and the angle relative to the pivot-to-pointer direction, so the
+  // turn starts without a jump. Null for a press on the pivot or non-finite input.
   function shiftRotateStart(center, angleDeg, pointerPoint) {
     if (!isFinitePoint(center) || !isFinitePoint(pointerPoint) || !isFiniteNumber(angleDeg)) {
       return null;
     }
-    var dx = pointerPoint.x - center.x;
-    var dy = pointerPoint.y - center.y;
+    var corners = gridCorners(center, angleDeg);
+    var pivot = corners[0];
+    var best = -1;
+    corners.forEach(function (c) {
+      var d = (c.x - pointerPoint.x) * (c.x - pointerPoint.x) + (c.y - pointerPoint.y) * (c.y - pointerPoint.y);
+      if (d > best) {
+        best = d;
+        pivot = c;
+      }
+    });
+    var dx = pointerPoint.x - pivot.x;
+    var dy = pointerPoint.y - pivot.y;
     if (Math.sqrt(dx * dx + dy * dy) < ROTATE_MIN_RADIUS_PX) {
       return null;
     }
-    return { center: { x: center.x, y: center.y }, offsetRad: (angleDeg * Math.PI) / 180 - Math.atan2(dy, dx) };
+    return {
+      pivot: pivot,
+      centerOffset: { x: center.x - pivot.x, y: center.y - pivot.y },
+      startAngleDeg: angleDeg,
+      startPointerRad: Math.atan2(dy, dx)
+    };
   }
 
+  // The overlay's `{center, angleDeg, lengthPx}` for `pointerPoint`: turned about the recorded
+  // pivot corner by the pointer's turn about it. Null for a pointer on the pivot or bad input.
   function shiftRotate(state, pointerPoint) {
     if (!state || !isFinitePoint(pointerPoint)) {
       return null;
     }
-    var dx = pointerPoint.x - state.center.x;
-    var dy = pointerPoint.y - state.center.y;
+    var dx = pointerPoint.x - state.pivot.x;
+    var dy = pointerPoint.y - state.pivot.y;
     if (Math.sqrt(dx * dx + dy * dy) < ROTATE_MIN_RADIUS_PX) {
       return null;
     }
-    var rad = Math.atan2(dy, dx) + state.offsetRad;
+    var turn = Math.atan2(dy, dx) - state.startPointerRad;
+    var cos = Math.cos(turn);
+    var sin = Math.sin(turn);
+    var o = state.centerOffset;
     return {
-      center: { x: state.center.x, y: state.center.y },
-      angleDeg: normalizeAngleDeg((rad * 180) / Math.PI),
+      center: { x: state.pivot.x + o.x * cos - o.y * sin, y: state.pivot.y + o.x * sin + o.y * cos },
+      angleDeg: normalizeAngleDeg(state.startAngleDeg + (turn * 180) / Math.PI),
       lengthPx: GRID_SIDE_PX // the size never changes
     };
   }
@@ -117,6 +157,7 @@
     GRID_SIDE_PX: GRID_SIDE_PX,
     gridLabel: gridLabel,
     toLocal: toLocal,
+    gridCorners: gridCorners,
     hitTestGrid: hitTestGrid,
     shiftRotateStart: shiftRotateStart,
     shiftRotate: shiftRotate,

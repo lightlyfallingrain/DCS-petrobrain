@@ -263,3 +263,8 @@ out, instead of fixed km sizes.
     Drag moves; Shift-drag or right-drag (U47) turns it about its centre. Its size is fixed and
     any persisted size is ignored. 32m tier only, like the other tools.
   - Toolbox: a picture of the grid below the rose; the box grows to fit (T21).
+
+- **U51** (user, 2026-12-10: *"grid overlay rotation: rotation point - opposite corner"*): the
+  grid overlay turns about the corner **farthest from where it was grabbed** (press near NE, it
+  turns about SW), so the corner lined up on an MGRS crossing stays put. Replaces U50's
+  centre rotation.

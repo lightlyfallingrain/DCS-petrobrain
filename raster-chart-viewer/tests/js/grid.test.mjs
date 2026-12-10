@@ -67,14 +67,27 @@ test("non-finite input never grabs", () => {
   assert.equal(Grid.hitTestGrid({ x: 0, y: 0 }, C, 0, 0), null);
 });
 
-test("Shift-drag turns about the centre without a jump, and keeps 100 km", () => {
-  const start = Grid.shiftRotateStart(C, 20, { x: C.x + 100, y: C.y });
-  const same = Grid.shiftRotate(start, { x: C.x + 100, y: C.y });
-  near(same.angleDeg, 20, 1e-9);
-  const turned = Grid.shiftRotate(start, { x: C.x, y: C.y + 100 });
-  near(turned.angleDeg, 110, 1e-9);
-  assert.deepEqual(turned.center, C);
-  near(turned.lengthPx, Grid.GRID_SIDE_PX);
-  assert.equal(Grid.shiftRotate(start, C), null);
-  assert.equal(Grid.shiftRotateStart(C, 0, C), null);
+test("Shift-drag turns about the corner opposite the press, keeping 100 km (U51)", () => {
+  const [nw, ne, se, sw] = Grid.gridCorners(C, 0);
+  near(nw.x, C.x - HALF); near(nw.y, C.y - HALF);
+  near(se.x, C.x + HALF); near(se.y, C.y + HALF);
+  // Pressed near the NE corner: the SW corner is the pivot.
+  const press = { x: ne.x - 10, y: ne.y + 10 };
+  const start = Grid.shiftRotateStart(C, 0, press);
+  near(start.pivot.x, sw.x); near(start.pivot.y, sw.y);
+  // No movement: no jump.
+  const same = Grid.shiftRotate(start, press);
+  near(same.angleDeg, 0, 1e-9); near(same.center.x, C.x, 1e-6); near(same.center.y, C.y, 1e-6);
+  // Swing the pointer 30 deg clockwise about the pivot.
+  const r = Math.hypot(press.x - sw.x, press.y - sw.y);
+  const a0 = Math.atan2(press.y - sw.y, press.x - sw.x) + Math.PI / 6;
+  const t = Grid.shiftRotate(start, { x: sw.x + r * Math.cos(a0), y: sw.y + r * Math.sin(a0) });
+  near(t.angleDeg, 30, 1e-9);
+  near(t.lengthPx, Grid.GRID_SIDE_PX);
+  // The pivot corner has not moved: the new SW corner is where the old one was.
+  const after = Grid.gridCorners(t.center, t.angleDeg)[3];
+  near(after.x, sw.x, 1e-6); near(after.y, sw.y, 1e-6);
+  // A press on the pivot itself has no direction; non-finite input is refused.
+  assert.equal(Grid.shiftRotate(start, sw), null);
+  assert.equal(Grid.shiftRotateStart(C, 0, { x: NaN, y: 0 }), null);
 });
