@@ -60,6 +60,13 @@ def _make_handler() -> type[BaseHTTPRequestHandler]:
                     self._respond(400, {"error": "theatre mismatch"})
                     return
                 self._respond(200, {"clear": True})
+            elif parsed.path == "/mgrs_to_position":
+                if params.get("mgrs") == "bad shape":
+                    self._respond(200, {"x": float("nan"), "z": 20.0})
+                elif params.get("mgrs") == "unparseable":
+                    self._respond(400, {"error": "could not parse MGRS"})
+                else:
+                    self._respond(200, {"x": 123.5, "z": 456.75})
             elif parsed.path == "/not-json":
                 payload = b"not json"
                 self.send_response(200)
@@ -155,6 +162,28 @@ def test_get_find_place_by_name_raises_on_wrong_element_shape(server_url: str) -
 
     with pytest.raises(WorldModelClientError):
         client.get_find_place_by_name("badshape")
+
+
+def test_get_mgrs_to_position_returns_parsed_tuple(server_url: str) -> None:
+    client = WorldModelClient(base_url=server_url, theatre=_THEATRE)
+
+    result = client.get_mgrs_to_position("37S BV 51234 33456")
+
+    assert result == (123.5, 456.75)
+
+
+def test_get_mgrs_to_position_raises_on_non_finite_body(server_url: str) -> None:
+    client = WorldModelClient(base_url=server_url, theatre=_THEATRE)
+
+    with pytest.raises(WorldModelClientError):
+        client.get_mgrs_to_position("bad shape")
+
+
+def test_get_mgrs_to_position_raises_on_400(server_url: str) -> None:
+    client = WorldModelClient(base_url=server_url, theatre=_THEATRE)
+
+    with pytest.raises(WorldModelClientError):
+        client.get_mgrs_to_position("unparseable")
 
 
 def test_describe_position_repeat_is_answered_from_the_run_cache(

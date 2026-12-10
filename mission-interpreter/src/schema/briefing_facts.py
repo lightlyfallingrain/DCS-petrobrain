@@ -579,6 +579,23 @@ def _mgrs_from_world_ref(world_ref: WorldRef | None) -> str | None:
     return mgrs if isinstance(mgrs, str) and mgrs else None
 
 
+def _leg_bearing_distance_m(
+    start_x: float, start_y: float, end_x: float, end_y: float
+) -> tuple[float, float]:
+    """`(true_bearing_deg, distance_m)` for the leg `(start_x, start_y)`
+    -> `(end_x, end_y)` -- the planar `atan2`/`hypot` math every nav leg
+    in this pipeline uses (DCS coordinates are already a flat projection,
+    no geodesy needed). Factored out of `_build_nav_table` (`plans/
+    mi-brief-nav-edit/plan.md`, Implementation Plan step 2) so the pilot
+    page's edit-mode recompute endpoint (`service.nav_edit.
+    recompute_nav_table`) calls this exact function too, rather than a
+    second, independently-maintained copy of the formula -- "lookup-only,
+    nothing drifts" only holds if both callers share one implementation."""
+    dx = end_x - start_x
+    dy = end_y - start_y
+    return math.degrees(math.atan2(dy, dx)) % 360.0, math.hypot(dx, dy)
+
+
 def _build_nav_table(ownship_group: EnrichedGroup | None) -> tuple[NavLeg, ...]:
     if ownship_group is None or not ownship_group.route:
         return ()
@@ -587,14 +604,15 @@ def _build_nav_table(ownship_group: EnrichedGroup | None) -> tuple[NavLeg, ...]:
     for index in range(len(points) - 1):
         start = points[index].point
         end = points[index + 1].point
-        dx = end.x - start.x
-        dy = end.y - start.y
+        true_bearing_deg, distance_m = _leg_bearing_distance_m(
+            start.x, start.y, end.x, end.y
+        )
         legs.append(
             NavLeg(
                 from_index=index,
                 to_index=index + 1,
-                true_bearing_deg=math.degrees(math.atan2(dy, dx)) % 360.0,
-                distance_m=math.hypot(dx, dy),
+                true_bearing_deg=true_bearing_deg,
+                distance_m=distance_m,
                 from_place_name=_route_point_name(points[index].world_ref),
                 to_place_name=_route_point_name(points[index + 1].world_ref),
                 to_mgrs=_mgrs_from_world_ref(points[index + 1].world_ref),

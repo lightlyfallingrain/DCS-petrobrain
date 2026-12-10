@@ -31,6 +31,7 @@ from miz.tree import (
 )
 from schema.briefing_facts import (
     _build_weather,
+    _leg_bearing_distance_m,
     _route_point_name,
     build_briefing_facts,
 )
@@ -518,6 +519,48 @@ def test_nav_table_true_bearings() -> None:
     # Never reconciled against the author's own prose heading (325 deg) --
     # see module docstring; just confirm the formula is stable/plausible.
     assert 0.0 <= leg0.true_bearing_deg < 360.0
+
+
+def test_nav_table_uses_the_factored_leg_formula_byte_identical() -> None:
+    """`plans/mi-brief-nav-edit/plan.md` Implementation Plan step 2:
+    `_build_nav_table` must call `_leg_bearing_distance_m` rather than
+    reimplementing the math, so the recompute endpoint shares the exact
+    same formula -- confirmed here by recomputing leg0 independently from
+    the same mission's own route points and checking the two agree
+    exactly, not just "close"."""
+    raw = _rescue_angels_mission()
+    own_side = find_ownship_side(raw)
+    crew_available = filter_crew_available(raw, own_side)
+    client = _FakeWorldModelClient()
+    enriched = enrich_mission(crew_available, client)
+    groups = [
+        group
+        for coalition in enriched.coalitions
+        for country in coalition.countries
+        for group in country.groups
+    ]
+    ownship_group = next(
+        g for g in groups if g.group.units and g.group.units[0].skill == "Player"
+    )
+    facts = build_briefing_facts(
+        raw, enriched, own_side, ownship_group, "Mi-8MT", client
+    )
+    start, end = ownship_group.route[0].point, ownship_group.route[1].point
+    expected_bearing, expected_distance = _leg_bearing_distance_m(
+        start.x, start.y, end.x, end.y
+    )
+
+    leg0 = facts.nav_table[0]
+    assert leg0.true_bearing_deg == expected_bearing
+    assert leg0.distance_m == expected_distance
+
+
+def test_leg_bearing_distance_m_known_case() -> None:
+    # Due east, 3-4-5 triangle: a plain sanity check on the extracted
+    # formula itself, independent of any mission fixture.
+    bearing, distance = _leg_bearing_distance_m(0.0, 0.0, 3.0, 4.0)
+    assert round(bearing, 3) == round(math.degrees(math.atan2(4.0, 3.0)), 3)
+    assert distance == 5.0
 
 
 def test_nav_table_legs_carry_place_names_from_already_enriched_route() -> None:
