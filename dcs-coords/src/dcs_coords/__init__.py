@@ -1,16 +1,24 @@
 """Coordinate transform subsystem.
 
-This is the single place DCS x/z <-> WGS84 lat/lon coordinate math lives in the
-World Model Builder pipeline — per the project invariant, coordinate math must
-never be scattered inline elsewhere. All theatre-specific behavior is confined to
-the `projections.THEATRE_PROJECTIONS` registry; the transform functions below are
-theatre-agnostic.
+This is the single place DCS x/z <-> WGS84 lat/lon coordinate math lives
+for every Petrobrain subproject -- per the project invariant, coordinate
+math must never be scattered inline elsewhere. All theatre-specific
+behavior is confined to the `projections.THEATRE_PROJECTIONS` registry; the
+transform functions below are theatre-agnostic.
+
+Moved verbatim from `world-model/src/coordinates/` to this standalone
+library (`plans/hq-chart-layers/plan.md` Stage 1, U5) so that
+`raster-chart-viewer`'s offline chart-fit tool can use the same transforms
+and theatre registry without importing world-model -- a deliberate,
+user-directed departure from per-subproject independence, narrow in scope
+(pure coordinate math, no state, no I/O). `body-layer`/`world-model` import
+it in-process by relative path (see this package's own README/CLAUDE.md);
+the numpy-dependent array helper lives in `arrays.py` so this module's own
+dependency stays `pyproj` alone.
 """
 
 from functools import cache
 
-import numpy as np
-import numpy.typing as npt
 from pyproj import CRS, Transformer
 
 from .projections import THEATRE_PROJECTIONS
@@ -24,7 +32,7 @@ def _theatre_crs(theatre: str) -> CRS:
     except KeyError:
         raise ValueError(
             f"Unknown theatre {theatre!r}; no projection registered in "
-            "coordinates.projections.THEATRE_PROJECTIONS"
+            "dcs_coords.projections.THEATRE_PROJECTIONS"
         ) from None
     return CRS.from_proj4(params.to_proj4())
 
@@ -63,24 +71,3 @@ def wgs84_to_dcs(theatre: str, lat: float, lon: float) -> tuple[float, float]:
     """
     x, z = _wgs84_to_dcs_transformer(theatre).transform(lat, lon)
     return x, z
-
-
-def dcs_to_wgs84_array(
-    theatre: str, x: npt.NDArray[np.float64], z: npt.NDArray[np.float64]
-) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
-    """Vectorised counterpart to `dcs_to_wgs84` -- `x`/`z` are numpy arrays
-    of equal shape (DCS-native theatre-local), returns `(lat, lon)` arrays
-    of that same shape.
-
-    Exists so a whole lattice's worth of points converts in one call
-    rather than a per-point Python loop (`landform-geomorphons` plan,
-    design decision 1: `pyproj.Transformer.transform` accepts array input
-    natively -- confirmed, not assumed). This is the one place coordinate
-    math is allowed to operate on arrays rather than scalars; it still
-    goes through the same cached per-theatre `Transformer` as the scalar
-    form, so behavior (and the registered-theatre check) is identical.
-
-    Raises ValueError if `theatre` has no registered projection.
-    """
-    lat, lon = _dcs_to_wgs84_transformer(theatre).transform(x, z)
-    return np.asarray(lat, dtype=np.float64), np.asarray(lon, dtype=np.float64)
