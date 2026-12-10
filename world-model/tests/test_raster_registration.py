@@ -5,7 +5,7 @@ Kahramanmaras, Hama, Erzincan) -- see
 `world-model/research/2026-09-03-m2-rastercharts-recon.md` sessions 7-8 for
 the by-eye pixel reads and residuals these tolerances are derived from. Each
 point's real-world (lat, lon) is run through the already-validated
-`coordinates.wgs84_to_dcs`, so the DCS-native coordinate fed into the raster
+`dcs_coords.wgs84_to_dcs`, so the DCS-native coordinate fed into the raster
 registration is never hardcoded/circular -- mirrors `test_coordinates.py`'s
 pattern.
 
@@ -36,7 +36,7 @@ documented ~9% residual from session 7.
 
 import pytest
 
-from coordinates import wgs84_to_dcs
+from dcs_coords import wgs84_to_dcs
 from raster import TileId, dcs_to_pixel, parse_tile_filename, pixel_to_dcs
 from raster.registration import dcs_to_tile_pixel, get_registration
 

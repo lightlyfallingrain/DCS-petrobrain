@@ -43,11 +43,13 @@ from pathlib import Path
 
 _WORLD_MODEL_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_WORLD_MODEL_ROOT / "src"))
+sys.path.insert(0, str(_WORLD_MODEL_ROOT.parent / "dcs-coords" / "src"))
 
 import numpy as np
 from PIL import Image, ImageDraw
 
-from coordinates import dcs_to_wgs84, dcs_to_wgs84_array
+from dcs_coords import dcs_to_wgs84
+from dcs_coords.arrays import dcs_to_wgs84_array
 from elevation.dem import SrtmTile
 from terrain.features import (
     DEFAULT_DECIMATION_TOLERANCE_FRACTION,

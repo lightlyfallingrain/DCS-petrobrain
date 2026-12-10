@@ -38,7 +38,7 @@ this module.
 import logging
 from dataclasses import dataclass
 
-from coordinates import dcs_to_wgs84
+from dcs_coords import dcs_to_wgs84
 from elevation.dem import SrtmTile, select_tile
 from progress import ThrottledProgress
 from store.models import ElevationGrid

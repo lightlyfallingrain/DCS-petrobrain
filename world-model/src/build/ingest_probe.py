@@ -22,7 +22,7 @@ checklist ("SRTM delta as metadata stats only (not stored samples)"). This
 module never creates SRTM-sourced `grid`/`grid_sample` rows; it only folds
 summary statistics (mean/median/stddev/min/max delta, points compared vs.
 skipped) into `ElevationGrid.stats`, reusing `elevation.dem.SrtmTile` (M4)
-for the external comparison and `coordinates.dcs_to_wgs84` for the point
+for the external comparison and `dcs_coords.dcs_to_wgs84` for the point
 transform. A point is skipped from the SRTM comparison (counted, not
 silently dropped) if it falls outside the supplied tile's coverage or lands
 on a data-void sample -- both raise `ValueError` from `SrtmTile.height_at`.
@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from coordinates import dcs_to_wgs84
+from dcs_coords import dcs_to_wgs84
 from elevation.dcs_grid import DcsTerrainSample, parse_terrain_probe_output
 from elevation.dem import SrtmTile
 from probe_store.schema import PROBE_SPACING_M

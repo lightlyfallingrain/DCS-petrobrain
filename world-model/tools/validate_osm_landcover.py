@@ -52,6 +52,7 @@ from typing import Any
 
 _WORLD_MODEL_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_WORLD_MODEL_ROOT / "src"))
+sys.path.insert(0, str(_WORLD_MODEL_ROOT.parent / "dcs-coords" / "src"))
 
 from build.pipeline import BuildReport, build_region
 from build.region import REGIONS, RegionDefinition
@@ -233,7 +234,7 @@ def _print_report(report: dict[str, Any]) -> None:
 def _run_control_points(
     latakia_conn: sqlite3.Connection, lake_assad_conn: sqlite3.Connection
 ) -> dict[str, Any]:
-    from coordinates import wgs84_to_dcs
+    from dcs_coords import wgs84_to_dcs
 
     results: dict[str, Any] = {}
 

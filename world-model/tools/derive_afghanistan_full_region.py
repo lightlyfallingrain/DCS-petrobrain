@@ -15,7 +15,7 @@ and the investigator found towns.lua the safer lower-bound source (see
 `world-model/research/2026-10-04-multi-theatre-afghanistan-caucasus-recon.md`
 Q1: beacons alone gave x span 1,023.9 km / z span 1,249.1 km, inflated
 relative to the towns.lua bound). `towns.lua` only carries lat/lon, so
-each entry is projected to DCS x/z via `coordinates.wgs84_to_dcs`, using
+each entry is projected to DCS x/z via `dcs_coords.wgs84_to_dcs`, using
 the now-registered (provisional) `THEATRE_PROJECTIONS["Afghanistan"]`.
 `beacons.lua` entries already carry native DCS x/z (`position`'s x/z
 fields, mid-value is elevation -- see `dcs_data.beacons` module
@@ -31,8 +31,9 @@ from pathlib import Path
 
 _WORLD_MODEL_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_WORLD_MODEL_ROOT / "src"))
+sys.path.insert(0, str(_WORLD_MODEL_ROOT.parent / "dcs-coords" / "src"))
 
-from coordinates import wgs84_to_dcs
+from dcs_coords import wgs84_to_dcs
 from dcs_data.beacons import parse_beacons_lua
 from dcs_data.towns import parse_towns_lua
 
