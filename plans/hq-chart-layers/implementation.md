@@ -175,3 +175,162 @@ Saved `.claude/agent-memory/implementer/feedback_fast_tests_sh_broken_shebang_ws
 environment limitation above) and
 `.claude/agent-memory/implementer/project_dcs_coords_split_removes_bodylayer_numpy_dep.md` (the
 numpy finding), both staged with the rest of this commit.
+
+---
+
+### Implementation Summary — Stage 3+4
+
+Stages 3 and 4 of `plans/hq-chart-layers/plan.md`: the server-side sheet store and REST API
+(Stage 3), and the page-side HQ marks/pickup/bin (Stage 4). Stage 2 (the real Syria 32m fit) is out
+of scope and not built — every test here uses a synthetic `ChartFit`, and the server answers
+`409 terrain_not_fitted` when no fit file exists for a terrain/tier, per the plan.
+
+### Files Changed
+
+**Stage 3 (server), committed separately as `9180eb1a`** — see that commit for its own file list
+(`chartfit.py`, `sheets.py` new; `server.py`, `__main__.py`, `.gitignore` modified;
+`test_chartfit.py`, `test_sheets.py` new; `test_server.py` extended). Not repeated here.
+
+**Stage 4 (page) and the stand-in tool, this entry:**
+
+- `raster-chart-viewer/tools/send_test_sheet.py` — new. Mission-Interpreter stand-in, stdlib
+  `urllib.request` only. `--route POINTS.json`: numbered `WP0..WPn` circle+text marks plus one
+  polyline, from a JSON list of `[x, y]`. `--fit-check`: one circle+label per `role=="acceptance"`
+  record in `fits/<terrain>-<tier>.points.json` — refuses cleanly with no traceback while that file
+  does not exist (Stage 2 has not written one yet), rather than crashing. Not covered by this
+  subproject's own canonical `ruff`/`mypy` invocation (`CLAUDE.md` "Commands" names `src`/`tests`
+  only, and `world-model/tools/` is explicitly excluded from *its* canonical commands the same
+  way) — checked anyway (`ruff format`/`check`, `mypy --strict`, a live smoke test against a real
+  server instance on a throwaway port) as a matter of course, not because required.
+- `raster-chart-viewer/static/drawing.js` — a layer gains `hq: null | {sheetId, marks}`
+  (`makeLayer`'s third, optional parameter); `createStore`/`parseStore` gain a store-level
+  `hqSeen: []`. New pure functions `parseOneHqMark`/`parseHqMarks`/`parseHqField`, exported, used
+  by `parseStore` to re-validate a layer's `hq` on a sessionStorage round-trip with the same
+  defensive posture (colour allow-list, finite numbers/points, bounds) `parseStrokeList` already
+  has for ordinary strokes. `drawLayer`'s new `drawHqMarks(targetCtx, layer)` paints a layer's
+  `hq.marks` *before* its `strokes`, in **both** branches (plain and eraser-composited) — so an
+  eraser stroke (destination-out) erases HQ ink like any ink, and Undo/Clear (strokes only) never
+  touch it. `listLayers` gained `hqSheetId` (the sheet id, or `null`) so the page's bin handler can
+  tell an HQ layer apart without reaching into the store. Three new, narrow `createController`
+  methods for `hq-sheets.js`'s own merge to go through rather than touching the store
+  directly: `hqMergeTarget()` (the live store, or `null` while disabled), `finishHqMerge(ids)`
+  (starts the L9 slide-on roll for each, then persists and redraws once), `hasActiveStroke()` (so
+  a merge can defer while mid-draw).
+- `raster-chart-viewer/static/hq-sheets.js` — new. Pure core: `parseServerSheets`/`mergeSheets`,
+  with its own duplicated copy of the mark-validation rules (see its module comment for why —
+  matches `chart-tools.js`'s existing precedent of duplicating `drawing.js`'s small pure helpers
+  rather than requiring cross-module in the browser, so each file's `node --test` suite stays
+  independent). `mergeSheets(store, serverSheets)` inserts each not-yet-seen sheet as a new layer
+  at **index 0** (U2: the bottom of L6's paint order), visible, recorded in `hqSeen`, never made
+  active. DOM wiring: `createController({drawingController, baseUrl})` polls
+  `GET /api/v1/terrains/<terrain>/sheets?since=<rev>` every 5 s while the open tier is `32m`,
+  deferring a merge (never advancing `since`) while `drawingController.hasActiveStroke()`.
+- `raster-chart-viewer/static/index.html` — loads `hq-sheets.js`; builds
+  `hqSheetsController = PetrobrainHqSheets.createController({drawingController})`; calls its
+  `onTierOpened` alongside every other controller's in `openTier`. `startLayerDrag` gained a
+  `hqSheetId` parameter (threaded from `layer.hqSheetId`); the drag-to-trash `onUp` handler fires
+  `POST /api/v1/sheets/<id>/bin` (fire-and-forget) when the binned layer had one.
+- `raster-chart-viewer/tests/js/hq-sheets.test.mjs` — new, 13 tests.
+- `raster-chart-viewer/tests/js/drawing.test.mjs` — 9 new tests (see below); one existing test
+  (`listLayers` summary shape) updated for the new `hqSheetId` field, a direct consequence of that
+  field's own requirement (same precedent this file's own module comment already documents for the
+  U24 store-shape rewrite) — no other existing test needed changing.
+- `raster-chart-viewer/CLAUDE.md` — new "API" section (an index into the plan's own contract
+  table, not a restatement); "What this is" now names the runtime/tool import-boundary explicitly;
+  Structure gained `sheets.py`/`chartfit.py`/`hq-sheets.js`/`tools/`; Testing gained the synthetic-
+  `ChartFit` note and the real-beacon pin.
+
+### A real bug found and fixed by the round-trip test itself
+
+`parseOneHqMark` (both copies) first stored a mark's size fields renamed to camelCase
+(`radiusPx`/`widthPx`/`sizePx`), but `serializeStore` is a plain `JSON.stringify(store)` with no
+matching rename on the way out, and the *same* `parseOneHqMark` is what re-parses a sessionStorage
+value on reload — which only ever looks for the server's own snake_case field names
+(`radius_px`/`width_px`/`size_px`). Reloading the page would have silently dropped every HQ mark's
+size, since the stored JSON's keys never matched what the parser was looking for. Caught by
+`test("parseStore round-trips a layer's hq ...")` going red for the right reason (0 marks instead
+of 1) on the first run — fixed by dropping the rename entirely and keeping the wire's own
+snake_case names end to end in both `drawing.js` and `hq-sheets.js`. The server's own
+`sheets.py::StoredMark.to_wire()` already emits snake_case, so no Python change was needed; this
+was purely a JS-internal mismatch between two halves of the same module that happened to agree by
+accident until a full round-trip was actually tested.
+
+### Design choices not fully spelled out by the plan
+
+- **`listLayers` gained a field (`hqSheetId`) the plan did not name.** The plan's bin requirement
+  ("the layer bar's bin action must call `POST .../sheets/<id>/bin` when the binned layer has
+  `hq`") needs some way for `index.html` to know that without reaching into the store (which
+  `listLayers`'s own existing comment explicitly forbids — "never the layers themselves, so a
+  caller cannot mutate strokes by holding this"). Extending the read-only summary was the smallest
+  change that respects that existing invariant.
+- **The store-mutation door is three narrow methods, not one.** `mergeSheets`'s own signature
+  (`(store, serverList)`) is the plan's; to keep it a pure function with no reach into
+  `drawing.js`'s private `state`/`redraw`/`saveStrokes`/`startRoll`, `hq-sheets.js`'s DOM wiring
+  calls `hqMergeTarget()` to get the store, runs the pure merge itself, then `finishHqMerge(ids)`
+  to persist/redraw/roll — rather than one `mergeHqSheets(serverSheets)` method on
+  `drawingController` that would have had to reach back into `hq-sheets.js` to find the pure
+  function (a reverse, load-order-sensitive dependency the other direction).
+- **Poll interval (5000 ms) is a plain literal, not tuned.** This subproject has no tuning
+  mechanism (root `CLAUDE.md` "Behaviour-affecting constants" — the loader is body-layer-only);
+  noted in `hq-sheets.js`'s own comment as a first cut, by eye, since an HQ sheet reaching a
+  cockpit is not time-critical the way a pointer gesture is.
+
+### Tests Added
+
+- `tests/js/hq-sheets.test.mjs` (13): `parseServerSheets` drops a sheet with no id, keeps a
+  sheet's good marks while dropping only its bad ones, never throws on non-array input, parses all
+  three mark kinds, drops a NaN/Infinity mark field; `mergeSheets` inserts at index 0/visible/not
+  active (U2), carries marks and an empty strokes list, never re-adds an already-seen sheet id
+  (U4), mints collision-free ids across repeated merges, handles several sheets in one batch,
+  tolerates a store with no `hqSeen` yet, never throws on a malformed store/serverSheets, and a
+  sheet with zero valid marks still gets a (empty) layer.
+- `tests/js/drawing.test.mjs` (9 new, 1 updated): `createStore` starts with `hqSeen: []`;
+  `makeLayer` defaults `hq` to `null` and keeps an explicit one; `parseStore` round-trips `hq`/
+  `hqSeen` through `serializeStore` (the test that caught the bug above); drops a malformed `hq`
+  (no `sheetId`) to `null` while keeping the layer's strokes; drops only the bad marks within an
+  otherwise-valid `hq`; the legacy bare-array migration also produces `hqSeen: []`; `listLayers`
+  reports `hqSheetId` for an HQ layer and `null` for an ordinary one (updated); `undoStroke`/
+  `clearStrokes` never touch a layer's `hq.marks`; an eraser stroke on an HQ layer lands in
+  `strokes`, never touching `hq.marks` (the pure-core half of "the eraser is in strokes after the
+  marks" — the actual canvas paint-order is `drawLayer`'s DOM-gated half, confirmed by reading the
+  code and by the manual browser check below, consistent with this subproject's existing
+  convention of not unit-testing canvas draw order, `CLAUDE.md` "Testing").
+
+### Checks
+
+**raster-chart-viewer/** (no `.venv` in this fresh worktree — gitignored, as Stage 1 found for its
+own subprojects; used the main checkout's venv by absolute path, same borrowing pattern):
+- `ruff format --check src tests tools`: pass (one file auto-formatted during development, clean
+  on the final run)
+- `ruff check src tests tools`: pass (one `F401` unused import and one `no-any-return` fixed in
+  `send_test_sheet.py` during development)
+- `mypy --strict src` (run from inside the subproject): pass, 11 source files
+- `mypy --strict tools` (not canonical, checked anyway): pass, 1 source file
+- `pytest tests -q`: pass, 133 passed (unchanged from Stage 3 — no Python files touched this
+  round)
+- `node --test tests/js/*.test.mjs`: pass, **258 passed** (236 baseline + 13 new + 9 new,
+  1 existing test updated for the new field)
+- `node --check` on `drawing.js`, `hq-sheets.js`, and `index.html`'s extracted inline script: pass
+- `.claude/scripts/fast-tests.sh raster-chart-viewer`: fails cleanly at the smoke step (`no pytest
+  for raster-chart-viewer (expected raster-chart-viewer/.venv/bin/pytest)`) — no venv exists in
+  this fresh worktree; ran the equivalent checks manually above, the same workaround Stage 1 used
+  (`[[fast-tests-sh-broken-shebang-wsl]]` — a related but distinct failure mode: that memory is
+  about a *borrowed* venv's shebang not resolving, this is about no venv existing at all).
+- Live smoke test: started a real `RasterChartViewerServer` instance (synthetic fit, throwaway
+  port) and ran `send_test_sheet.py --route` against it end to end (draft -> 7 marks added ->
+  published) and `--fit-check` against a terrain with no points file yet (clean refusal, exit 1,
+  no traceback) — both as expected.
+
+### Notable Discoveries
+
+- See "A real bug found and fixed by the round-trip test itself" above — the most significant
+  finding this round.
+- `tools/` is explicitly outside every subproject's own canonical check commands (confirmed by
+  reading both this subproject's and `world-model/CLAUDE.md`'s "Commands"/"Structure" sections,
+  not assumed): a one-off desk script, not part of the pipeline. Checked `send_test_sheet.py`
+  anyway as good practice; flagging the convention here so a future check of a `tools/` script in
+  any subproject does not get treated as a required-and-failing gate.
+- One process note worth keeping for next time: the port this subproject's `CLAUDE.md`
+  documents (7801) was already bound by the user's own live viewer instance while this smoke test
+  ran — found via `ss -ltnp` before assuming a leftover test process, left it running untouched,
+  and used a throwaway port (17801) for the smoke test instead.

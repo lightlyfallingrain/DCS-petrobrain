@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""Stand-in for the Mission Interpreter (plan Stage 3/5, [[RC-4]]): sends
+one HQ sheet to a running raster chart viewer through its REST API.
+
+DCS World video game add-on -- this posts drawing instructions (circles,
+a polyline, text labels) to a browser-based chart viewer over the LAN;
+nothing here touches real hardware or any live DCS process.
+
+Two modes:
+
+  --route POINTS.json
+      Numbered waypoint circles (WP 0, WP 1, ...) joined by one
+      polyline, from a JSON list of `[x, y]` pairs -- the API's DCS
+      map/`.miz` convention (x north, y east, metres; plan "Axis
+      naming", U0: "the start point is WP 0").
+
+  --fit-check
+      One circle and text label per `"acceptance"`-role control point
+      in the fit's own points file (default `fits/<terrain
+      lower>-<tier>.points.json`, sibling to this tool's own
+      `raster-chart-viewer/fits/`), so the user can judge the fit's
+      quality by eye against the chart underneath it (Stage 5's desk
+      check: "lays every acceptance feature on the chart"). **Refuses
+      cleanly, no traceback**, if that file does not exist -- Stage 2
+      (the real fit-building tool) has not written one yet; this mode
+      is specified now so Stage 5 does not need a second script.
+
+Every mode: create a draft, add every mark as one batch, publish.
+`urllib.request` only (stdlib) -- this is a throwaway test/ops script,
+not pipeline code, so it does not pull in `dcs_coords` or any other
+in-repo dependency.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+#: `raster-chart-viewer/fits/`, sibling to this script's own `tools/`
+#: directory -- the committed, numbers-only fit files (Stage 2).
+_DEFAULT_FITS_DIR = Path(__file__).resolve().parent.parent / "fits"
+
+DEFAULT_BASE_URL = "http://127.0.0.1:7801"
+
+#: Waypoint circle radius/width and the fit-check feature circle's own,
+#: in ground metres -- first cuts, chosen so a circle is clearly visible
+#: on the 32m chart without hiding the feature it marks. Not behaviour-
+#: affecting (nothing Petrovich does depends on this throwaway tool), so
+#: a plain constant rather than the tuning mechanism.
+WAYPOINT_RADIUS_M = 300.0
+FIT_CHECK_RADIUS_M = 150.0
+LABEL_SIZE_M = 300.0
+
+
+def _post(base_url: str, path: str, body: dict[str, Any]) -> dict[str, Any]:
+    data = json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(
+        f"{base_url}{path}",
+        data=data,
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req) as resp:
+            raw = resp.read()
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as exc:
+        raw = exc.read()
+        detail = json.loads(raw) if raw else {}
+        raise SystemExit(f"{path}: HTTP {exc.code}: {detail}") from exc
+
+
+def _create_draft(base_url: str, terrain: str, name: str) -> dict[str, Any]:
+    return _post(base_url, f"/api/v1/terrains/{terrain}/sheets", {"name": name})
+
+
+def _add_marks(
+    base_url: str, sheet_id: str, marks: list[dict[str, Any]]
+) -> dict[str, Any]:
+    return _post(base_url, f"/api/v1/sheets/{sheet_id}/marks", {"marks": marks})
+
+
+def _publish(base_url: str, sheet_id: str) -> dict[str, Any]:
+    return _post(base_url, f"/api/v1/sheets/{sheet_id}/publish", {})
+
+
+def _send_sheet(
+    base_url: str, terrain: str, name: str, marks: list[dict[str, Any]]
+) -> str:
+    created = _create_draft(base_url, terrain, name)
+    sheet_id = str(created["sheet_id"])
+    print(f"draft {sheet_id} (fit confidence: {created['fit']['confidence']})")
+    _add_marks(base_url, sheet_id, marks)
+    print(f"added {len(marks)} marks")
+    _publish(base_url, sheet_id)
+    print(f"published {sheet_id} on {terrain}")
+    return sheet_id
+
+
+def _route_marks(points: list[list[float]], color: str) -> list[dict[str, Any]]:
+    """Numbered waypoint circles (WP 0 at `points[0]`, per U0) joined by
+    one polyline through every point in order."""
+    marks: list[dict[str, Any]] = []
+    for i, point in enumerate(points):
+        marks.append(
+            {
+                "kind": "circle",
+                "at": point,
+                "radius_m": WAYPOINT_RADIUS_M,
+                "color": color,
+            }
+        )
+        marks.append(
+            {
+                "kind": "text",
+                "at": point,
+                "text": f"WP{i}",
+                "size_m": LABEL_SIZE_M,
+                "color": color,
+            }
+        )
+    if len(points) >= 2:
+        marks.append({"kind": "polyline", "points": points, "color": color})
+    return marks
+
+
+def _load_route(path: Path) -> list[list[float]]:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise SystemExit(f"--route: cannot read {path}: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"--route: {path} is not valid JSON: {exc}") from exc
+    if not isinstance(raw, list) or not all(
+        isinstance(p, list) and len(p) == 2 for p in raw
+    ):
+        raise SystemExit(f"--route: {path} must be a JSON list of [x, y] pairs")
+    return [[float(p[0]), float(p[1])] for p in raw]
+
+
+def _fit_check_marks(points_path: Path, color: str) -> list[dict[str, Any]]:
+    """One circle and text label per `role == "acceptance"` control
+    point, from the fit's own points file (plan Stage 2's committed
+    `fits/<terrain>-<tier>.points.json`). Each record's `dcs_x`/`dcs_z`
+    goes through the API's own `[x, y]` convention (`y` is the DCS
+    `z`) -- the same mapping `sheets.py`'s `api_point_to_xz` applies on
+    the server, so a feature placed through this tool and a feature
+    placed by the Mission Interpreter later take the exact same path."""
+    if not points_path.is_file():
+        raise SystemExit(
+            f"--fit-check: no points file at {points_path} -- Stage 2 (the fit-"
+            "building tool) has not written one yet. Run with --route instead, "
+            "or pass --points once a real fit exists."
+        )
+    try:
+        raw = json.loads(points_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise SystemExit(
+            f"--fit-check: {points_path} is not valid JSON: {exc}"
+        ) from exc
+    if not isinstance(raw, list):
+        raise SystemExit(f"--fit-check: {points_path} must be a JSON list of records")
+
+    marks: list[dict[str, Any]] = []
+    for record in raw:
+        if not isinstance(record, dict) or record.get("role") != "acceptance":
+            continue
+        try:
+            x = float(record["dcs_x"])
+            z = float(record["dcs_z"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise SystemExit(
+                f"--fit-check: {points_path}: record {record.get('id', '?')!r} "
+                f"is missing a finite dcs_x/dcs_z: {exc}"
+            ) from exc
+        label = str(record.get("id", "?"))
+        marks.append(
+            {
+                "kind": "circle",
+                "at": [x, z],
+                "radius_m": FIT_CHECK_RADIUS_M,
+                "color": color,
+            }
+        )
+        marks.append(
+            {
+                "kind": "text",
+                "at": [x, z],
+                "text": label,
+                "size_m": LABEL_SIZE_M,
+                "color": color,
+            }
+        )
+    if not marks:
+        raise SystemExit(
+            f"--fit-check: {points_path} has no role=='acceptance' records"
+        )
+    return marks
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument(
+        "--route",
+        type=Path,
+        metavar="POINTS.json",
+        help="JSON list of [x, y] waypoints.",
+    )
+    mode.add_argument(
+        "--fit-check", action="store_true", help="Send every acceptance control point."
+    )
+    parser.add_argument(
+        "--base-url", default=DEFAULT_BASE_URL, help="Viewer server base URL."
+    )
+    parser.add_argument("--terrain", default="Syria", help="Terrain name.")
+    parser.add_argument(
+        "--tier",
+        default="32m",
+        help="Tier label, used only to default --points' filename.",
+    )
+    parser.add_argument(
+        "--name", default=None, help="Sheet name (default depends on mode)."
+    )
+    parser.add_argument("--color", default="red", choices=("red", "blue", "black"))
+    parser.add_argument(
+        "--points",
+        type=Path,
+        default=None,
+        help="Control points file for --fit-check (default: fits/<terrain>-<tier>.points.json).",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
+
+    if args.route is not None:
+        points = _load_route(args.route)
+        marks = _route_marks(points, args.color)
+        name = args.name or f"Route ({len(points)} WP)"
+    else:
+        points_path = args.points or (
+            _DEFAULT_FITS_DIR / f"{args.terrain.lower()}-{args.tier}.points.json"
+        )
+        marks = _fit_check_marks(points_path, args.color)
+        name = args.name or "Fit check"
+
+    _send_sheet(args.base_url, args.terrain, name, marks)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

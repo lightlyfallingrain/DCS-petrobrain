@@ -16,8 +16,17 @@ for run instructions, including the Stage 7 Windows live check.
 A standalone LAN service, independent of every other Petrobrain subproject, that serves an
 installed DCS World terrain's `RasterCharts` as a standard pan/zoom tiled map in a browser. **No
 Petrovich behaviour depends on this** -- it is a crew reference tool (the paper chart on a tablet),
-not a perception/belief/decision feature. It imports nothing from any other subproject and nothing
-else in the repo depends on its output.
+not a perception/belief/decision feature. **The runtime (`server.py`, `sheets.py`, `chartfit.py`,
+`__main__.py`) imports nothing from any other subproject**, and nothing else in the repo depends on
+its output. The one planned exception is the offline fit-building tool (plan Stage 2, [[RC-4]], not
+yet built), which imports `dcs_coords` to decode tiles and convert control points -- a one-off
+desk-run script, not something the running server ever loads.
+
+HQ chart layers (plan Stage 3/4, [[RC-4]]): the (future) Mission Interpreter can lay a transparent
+sheet -- route lines, circles, text -- onto the open terrain's 32 m chart via a small REST API
+(`sheets.py`/`server.py`), which the page (`hq-sheets.js`) polls and renders as an ordinary,
+bottom-of-the-stack drawing layer. `tools/send_test_sheet.py` stands in for the Mission Interpreter
+until it exists. See "API" below.
 
 Tiles are made on demand from the installed DCS terrain's zip(s) -- no bulk extraction, and nothing
 here ever writes into the DCS install. See `research/2026-11-16-rastercharts-all-terrains-recon.md`
@@ -93,7 +102,16 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
 - **Never commit chart images or anything decoded from real DCS files.** They belong to Eagle
   Dynamics. Every test fixture is synthetic.
 - `tests/test_server.py` spins up a real `RasterChartViewerServer` on an OS-assigned port in a
-  background thread, mirroring `aircraft-layer/tests/test_api.py`'s own pattern.
+  background thread, mirroring `aircraft-layer/tests/test_api.py`'s own pattern; also covers the
+  full HQ-sheet lifecycle end to end (create/marks/publish/poll/bin, atomic batches, NaN/Infinity
+  rejection, an oversized body, persistence across a restart).
+- **HQ chart layers (plan Stage 3, [[RC-4]])**: `tests/test_chartfit.py` and `tests/test_sheets.py`
+  use a **synthetic `ChartFit`** (an identity-scale piece over a plain box) -- the real Syria 32m
+  fit file (plan Stage 2) does not exist yet, so a server with no fit for a terrain/tier must
+  answer `409 terrain_not_fitted` rather than guess; `test_server.py`'s `hq_server` fixture writes
+  its own synthetic `fits/syria-32m.json` the same way. `api_point_to_xz`'s axis-renaming (`.miz`
+  `y` -> DCS `z`) is pinned against a real, already-in-repo beacon
+  (`world-model/src/dcs_data/beacons.py`'s own module docstring example), not an invented one.
 - The viewer page (`static/index.html`) has no automated UI test -- Stage 5's own acceptance is a
   one-time manual browser check (consistent with this project's js-light posture), done here as a
   real-server smoke test (every endpoint the page calls, served end-to-end) plus a `node --check`
@@ -133,10 +151,17 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   tools-config.json rose parse with its fallback, the fixed 1/5/10 deg engraving and labels, the
   on-screen tick culling, hit-testing, Shift-drag rotation about the centre and the restored-radius
   bound (compass-rose-spec.md R2-R5); wheel-pan: the touchpad-vs-mouse-wheel classification
-  heuristic and its gesture latch, 2026-12-09 feedback) has no DOM and is unit-tested with Node's
-  built-in `node --test` against `tests/js/drawing.test.mjs`, `tests/js/chart-tools.test.mjs`,
-  `tests/js/ruler.test.mjs`, `tests/js/harppi.test.mjs`, `tests/js/rose.test.mjs`, `tests/js/toolbox.test.mjs` and
-  `tests/js/wheel-pan.test.mjs` -- see
+  heuristic and its gesture latch, 2026-12-09 feedback; **`static/hq-sheets.js` (RC-4, plan Stage
+  4)**: `parseServerSheets`/`mergeSheets` -- validates the server's `GET .../sheets` JSON with its
+  own duplicated copy of drawing.js's mark rules (same self-contained-module reasoning as
+  chart-tools.js's geometry duplication: this file's tests stay independent of drawing.js's), and
+  merges a newly-published sheet into the store at the **bottom** of the layer stack, visible,
+  never the active layer (U2); the poll loop and the actual store mutation (through
+  drawingController's own `hqMergeTarget`/`finishHqMerge`/`hasActiveStroke`) are DOM-gated and
+  untested here, same convention as every other controller method) has no DOM and is unit-tested
+  with Node's built-in `node --test` against `tests/js/drawing.test.mjs`, `tests/js/chart-tools.test.mjs`,
+  `tests/js/ruler.test.mjs`, `tests/js/harppi.test.mjs`, `tests/js/rose.test.mjs`, `tests/js/toolbox.test.mjs`,
+  `tests/js/wheel-pan.test.mjs` and `tests/js/hq-sheets.test.mjs` -- see
   Commands above for the exact invocation. No new dependency: Node is already used for
   `node --check`.
 
@@ -148,7 +173,16 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   never zip/folder names), `mosaic.py` (sheet/level -> tile-grid coordinate math, pinned against the
   research note's Syria 32m convention), `ddsmip.py` (mip byte-offset formula + decode),
   `cache.py` (disk cache + tile composition), `server.py` (`RasterChartViewerServer`,
-  `ThreadingHTTPServer`), `__main__.py` (CLI entry point).
+  `ThreadingHTTPServer`, the `/api/v1/...` HQ-sheet routes, see "API" below), `sheets.py` (RC-4,
+  plan Stage 3: `SheetStore` -- one per terrain, lock-guarded, persisted as
+  `<state-dir>/hq-sheets-<terrain>.json` via atomic `os.replace`; mark validation/conversion
+  through `ChartFit`; the draft/published/binned lifecycle, the per-terrain revision counter, and
+  the never-auto-evict published-sheet cap, see its own module docstring), `chartfit.py` (RC-4,
+  plan Stage 3: `ChartFit`/`AffinePiece` -- the runtime chart<->DCS x/z mapping `sheets.py` and
+  `send_test_sheet.py --fit-check` both read; `load_fit(path)` raises on a malformed file, but
+  `load_fits_dir` catches that per file and only logs and skips it, so one bad fit file never
+  takes the whole server down), `__main__.py`
+  (CLI entry point, `--fits-dir`/`--state-dir`).
 - `static/` -- `index.html` (the OpenSeadragon viewer page: terrain/tier pickers, a custom
   plain-object `TileSource` against this server's own endpoints), `drawing.js` (RC-2/RC-3: freehand
   marker drawing over the 32m tier, organised into layers (U24; since L1-L5 a left-edge bar of
@@ -203,13 +237,49 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   number size from `tools-config.json`'s `roses` list, compass-rose-spec.md R2-R5),
   `config-comments.js` (RC-3 U29: strips `/* */` and `//`
   comments from `tools-config.json`, which documents its own fields in a block comment, before
-  `JSON.parse`; markers inside strings are kept, an unterminated block is an error) and
+  `JSON.parse`; markers inside strings are kept, an unterminated block is an error),
+  `hq-sheets.js` (RC-4, plan Stage 4: polls `GET /api/v1/terrains/<terrain>/sheets?since=<rev>`
+  for the open terrain while its tier is `32m`, and merges a newly-published sheet into
+  `drawing.js`'s store as a new bottom-of-stack layer, U2 -- see its own module docstring for why
+  the mark-parsing rules are duplicated from `drawing.js` rather than required cross-module, and
+  for the store-mutation narrow door it goes through) and
   `openseadragon/` (vendored release, see Tech stack above).
+- `tools/send_test_sheet.py` (RC-4, plan Stage 3/4) -- stdlib-only (`urllib.request`), the
+  Mission Interpreter's stand-in until it exists: `--route` sends a numbered waypoint
+  circle/label/polyline sheet from a JSON list of `[x, y]` points; `--fit-check` lays one circle
+  and label per acceptance feature from the (not yet built, Stage 2) `fits/<terrain>-<tier>.
+  points.json`, refusing cleanly with no traceback while that file does not exist. Like
+  `world-model/tools/` and the other subprojects' `tools/`, this is a one-off desk script, not
+  part of the canonical `ruff`/`mypy` invocation in Commands above -- checked anyway as a matter
+  of course, not because the subproject's own convention requires it.
 - `tests/` -- one test module per `src/` module, plus `tests/fixtures/` (synthetic DDS + fake
   terrain tree builders, never real DCS data); `tests/js/` -- Node's own test runner against
-  `drawing.js`'s, `chart-tools.js`'s, `ruler.js`'s, `harppi.js`'s, `rose.js`'s, `toolbox.js`'s, `config-comments.js`'s and
-  `wheel-pan.js`'s pure cores
+  `drawing.js`'s, `chart-tools.js`'s, `ruler.js`'s, `harppi.js`'s, `rose.js`'s, `toolbox.js`'s, `config-comments.js`'s,
+  `wheel-pan.js`'s and `hq-sheets.js`'s pure cores
   (see Commands/Testing above).
 - `research/` -- dated findings from DCS RasterCharts investigation (root `CLAUDE.md`'s
   "investigator" section). `2026-11-16-rastercharts-all-terrains-recon.md` is the authority on file
   layout, naming, the sheet mosaic, and timing.
+
+## API
+
+HQ chart layers (plan Stage 3/4, [[RC-4]]). Full contract (status codes, bounds, provenance
+fields) is `plans/hq-chart-layers/plan.md`'s own "Server API" / "Bounds" sections -- this is an
+index, not a restatement:
+
+- `POST /api/v1/terrains/<terrain>/sheets` -- create a draft (`404` unknown terrain, `409
+  terrain_not_fitted` with no fit file for that terrain's `32m` tier, `429 too_many_sheets` at the
+  draft or published cap).
+- `POST /api/v1/sheets/<id>/marks` -- add marks to a draft, atomically (one bad mark stores none,
+  `422` with the failing `mark_index` and `reason`).
+- `POST /api/v1/sheets/<id>/publish` -- `409 no_marks` with none added yet.
+- `GET /api/v1/terrains/<terrain>/sheets?since=<rev>` -- `{"revision": n}` only when unchanged;
+  otherwise every published sheet with `marks_px` (chart px, ready to draw) and the fit's own
+  `confidence`. Never includes a draft.
+- `POST /api/v1/sheets/<id>/bin` -- idempotent; stops further delivery (U4) but never retracts a
+  sheet already merged into an open tab.
+- `DELETE /api/v1/sheets/<id>` -- a draft only (`409` once published).
+
+Every route rejects NaN/Infinity in its JSON body as `400` (root `CLAUDE.md`'s "every float that
+crosses a boundary" rule) and drains an over-cap body before answering, so the client sees the
+clean error rather than a connection reset.

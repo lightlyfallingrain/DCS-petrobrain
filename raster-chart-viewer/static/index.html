@@ -296,6 +296,7 @@
 <script src="rose.js"></script>
 <script src="toolbox.js"></script>
 <script src="wheel-pan.js"></script>
+<script src="hq-sheets.js"></script>
 <script>
 "use strict";
 
@@ -387,6 +388,14 @@ drawingController = PetrobrainDrawing.createController({
     chartTools.redraw();
     drawToolPreviews();
   }
+});
+
+// HQ chart layers (plan Stage 4, [[RC-4]]): polls the server for sheets published by the
+// (future) Mission Interpreter and merges them into drawingController's own store through its
+// narrow door (hqMergeTarget/finishHqMerge/hasActiveStroke); this page only tells it what
+// opened, the same onTierOpened convention as every other controller here.
+var hqSheetsController = PetrobrainHqSheets.createController({
+  drawingController: drawingController
 });
 
 // RC-3: the measuring ruler. ruler.js owns the ruler's own shape (hit-testing, handle-dragging,
@@ -591,7 +600,7 @@ function renderLayers() {
       if (e.button !== 0 || !enabled) {
         return;
       }
-      startLayerDrag(row, layer.id, e);
+      startLayerDrag(row, layer.id, layer.hqSheetId, e);
     });
     rowsEl.appendChild(row);
   });
@@ -650,7 +659,7 @@ function startLayerRename(row, layer) {
 // moves less than LAYER_DRAG_START_PX is still a click (switch on/off).
 var LAYER_DRAG_START_PX = 5;
 var layerDragJustEnded = false;
-function startLayerDrag(row, layerId, e) {
+function startLayerDrag(row, layerId, hqSheetId, e) {
   var rowsEl = document.getElementById("layer-rows");
   var startY = e.clientY;
   var dragging = false;
@@ -702,6 +711,13 @@ function startLayerDrag(row, layerId, e) {
     trash.classList.remove("armed", "hot");
     if (dragging && overTrash) {
       drawingController.deleteLayer(layerId); // L12 (rolls off, L9)
+      // HQ chart layers (plan Stage 4, U4): binning an HQ layer tells the server too, so the
+      // sheet stops being delivered to every other tab/terrain-open. Fire-and-forget --
+      // `hqSeen` already stops it reappearing in *this* tab regardless of whether this request
+      // lands, and a transient failure here is not worth surfacing to the player.
+      if (hqSheetId) {
+        fetch("/api/v1/sheets/" + encodeURIComponent(hqSheetId) + "/bin", { method: "POST" }).catch(function () {});
+      }
       layerDragJustEnded = true;
       setTimeout(function () { layerDragJustEnded = false; }, 0);
       renderLayers();
@@ -830,6 +846,7 @@ function openTier(terrain, tier, keepView) {
       rulerController.onTierOpened(terrain, tier);
       harppiController.onTierOpened(terrain, tier);
       roseController.onTierOpened(terrain, tier);
+      hqSheetsController.onTierOpened(terrain, tier);
       renderLayers();
       setStatus(terrain + " / " + tier);
     })
