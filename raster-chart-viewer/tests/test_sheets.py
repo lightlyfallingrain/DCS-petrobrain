@@ -8,6 +8,7 @@ import pytest
 
 from raster_chart_viewer.chartfit import AffinePiece, ChartFit
 from raster_chart_viewer.sheets import (
+    DEFAULT_WIDTH_M,
     DRAFT_TTL_S,
     DRAFTS_PER_TERRAIN_MAX,
     MARKS_PER_SHEET_MAX,
@@ -474,6 +475,96 @@ def test_persistence_across_restart(tmp_path: Path) -> None:
     assert reloaded.revision == rev
     listing = reloaded.list_since(0)
     assert [s["id"] for s in listing["sheets"]] == [sheet_id]
+
+
+# --- reload-time recompute/fallback (Required Fix 1, review-stage3-4.md) ---
+#
+# `_mark_from_disk` re-derives px from the stored x/z under *this run's*
+# fit, falling back to the originally-stored px only when the point is
+# off-chart under the newly-loaded fit (module docstring). Every other
+# reload test in this file (including `test_persistence_across_restart`
+# above) reloads under the *same* fit object, so the recompute always
+# trivially succeeds and the fallback branch is never exercised. These
+# two cases cover both halves of that branch.
+
+
+def _fit_with_piece(piece: AffinePiece, fit_id: str = "refit") -> ChartFit:
+    return ChartFit(
+        terrain="Syria",
+        tier="32m",
+        fit_id=fit_id,
+        pieces=(piece,),
+        source="synthetic, for tests",
+        confidence="provisional",
+        dcs_version="2.9.32",
+        accept_median_m=42.0,
+        accept_max_m=95.0,
+    )
+
+
+def test_reload_off_chart_under_new_fit_falls_back_to_stored_px(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path)
+    sheet_id = _publish_one(store)  # circle at (100.0, 200.0), the only
+    # point this sheet has -- under `_fit()`'s identity-scale piece its
+    # stored px is (100.0, 200.0), radius_px 500.0, width_px
+    # `DEFAULT_WIDTH_M`.
+
+    # A piece whose valid region does not cover (100.0, 200.0) at all --
+    # the mark is off-chart under this fit, so `_mark_from_disk` must
+    # fall back to the px stored on disk rather than drop the mark.
+    excluding_piece = AffinePiece(
+        x_min=1_000.0,
+        x_max=2_000.0,
+        z_min=1_000.0,
+        z_max=2_000.0,
+        a=1.0,
+        b=0.0,
+        c=0.0,
+        d=0.0,
+        e=1.0,
+        f=0.0,
+    )
+    reloaded = SheetStore(
+        "Syria", _fit_with_piece(excluding_piece), tmp_path / "hq-sheets-Syria.json"
+    )
+    listing = reloaded.list_since(0)
+    marks = listing["sheets"][0]["marks_px"]
+    assert [s["id"] for s in listing["sheets"]] == [sheet_id]
+    assert marks[0]["at"] == [100.0, 200.0]
+    assert marks[0]["radius_px"] == 500.0
+    assert marks[0]["width_px"] == DEFAULT_WIDTH_M
+
+
+def test_reload_on_chart_under_new_fit_recomputes_px(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    sheet_id = _publish_one(store)  # circle at (100.0, 200.0)
+
+    # A piece that still covers (100.0, 200.0) but at double the scale --
+    # the point is on-chart, so `_mark_from_disk` must recompute from the
+    # stored x/z rather than keep the stale px from the original fit.
+    doubled_piece = AffinePiece(
+        x_min=-100_000.0,
+        x_max=100_000.0,
+        z_min=-100_000.0,
+        z_max=100_000.0,
+        a=2.0,
+        b=0.0,
+        c=0.0,
+        d=0.0,
+        e=2.0,
+        f=0.0,
+    )
+    reloaded = SheetStore(
+        "Syria", _fit_with_piece(doubled_piece), tmp_path / "hq-sheets-Syria.json"
+    )
+    listing = reloaded.list_since(0)
+    marks = listing["sheets"][0]["marks_px"]
+    assert [s["id"] for s in listing["sheets"]] == [sheet_id]
+    assert marks[0]["at"] == [200.0, 400.0]
+    assert marks[0]["radius_px"] == 1000.0
+    assert marks[0]["width_px"] == DEFAULT_WIDTH_M * 2.0
 
 
 def test_has_sheet(tmp_path: Path) -> None:

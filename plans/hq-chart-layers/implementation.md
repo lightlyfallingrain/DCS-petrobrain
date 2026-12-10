@@ -334,3 +334,36 @@ own subprojects; used the main checkout's venv by absolute path, same borrowing 
   documents (7801) was already bound by the user's own live viewer instance while this smoke test
   ran — found via `ss -ltnp` before assuming a leftover test process, left it running untouched,
   and used a throwaway port (17801) for the smoke test instead.
+
+### Required Fix 1 (`review-stage3-4.md`) — reload-time recompute/fallback test coverage
+
+- `tests/test_sheets.py` — added `_fit_with_piece` (a `ChartFit` factory parameterised on one
+  `AffinePiece`, for building a second fit distinct from `_fit()`'s identity-scale one) and two
+  tests exercising `_mark_from_disk`'s `recompute_point`/`recompute_size` branch (sheets.py lines
+  ~689-802), which every prior reload test (`test_persistence_across_restart` included) reloaded
+  under the *same* fit object and so never exercised:
+  - `test_reload_off_chart_under_new_fit_falls_back_to_stored_px` — publishes a circle at DCS
+    (100.0, 200.0) under the identity fit, then reloads the same state file under a fit whose
+    single piece's valid region (x/z in [1000, 2000]) excludes that point. Asserts the sheet
+    survives and its mark's `at`/`radius_px`/`width_px` are exactly the originally-stored values
+    (`[100.0, 200.0]`, `500.0`, `DEFAULT_WIDTH_M`) — the fallback branch, not a dropped mark.
+  - `test_reload_on_chart_under_new_fit_recomputes_px` — same published sheet, reloaded under a
+    fit whose piece still covers (100.0, 200.0) but at double the scale (`a=e=2.0`). Asserts `at`
+    is recomputed to `[200.0, 400.0]` (not the stale `[100.0, 200.0]`), `radius_px` to `1000.0`,
+    and `width_px` to `DEFAULT_WIDTH_M * 2.0` — the recompute branch.
+  - Counterfactual run (per `[[reproduce-thread-safety-claims]]`-style verification, not just
+    reading the code): temporarily made `recompute_point` always return the fallback px,
+    unconditionally (skipping `self._fit.xz_to_px` entirely). The recompute test went red for the
+    expected reason (`[100.0, 200.0] != [200.0, 400.0]`); the fallback test still passed, as
+    expected since it asserts the fallback value anyway. Restored the file and confirmed the
+    `shasum` of `src/raster_chart_viewer/sheets.py` matched before and after
+    (`60bfd1bb6b16db3fb112316f99c708b7a0ff6c3a`).
+  - No production code changed — the review's own hand-verification (and this counterfactual)
+    confirmed the logic is already correct; this closes the coverage gap only, as the review
+    asked.
+- Checks (same borrowed-venv pattern as above, no `.venv` in this fresh worktree): `ruff format
+  --check src tests tools` pass, `ruff check src tests tools` pass, `mypy --strict src` (from
+  inside the subproject) pass (11 files), `pytest tests -q` **135 passed** (133 baseline + 2 new).
+  `.claude/scripts/fast-tests.sh raster-chart-viewer` fails cleanly at the smoke step (no venv in
+  this fresh worktree, same documented gap) — ran the full subproject suite manually instead,
+  which exceeds fast-tests' own scope.
