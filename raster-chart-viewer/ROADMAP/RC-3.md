@@ -615,6 +615,16 @@
   pinch and drag unchanged. Checks: `node --test` 236/236; headless page render shows no buttons.
   **Live:** `#needs-flight` on `main`.
 
+  ## MGRS grid overlay — DONE 2026-12-10, merged to main as `de7bdc13`
+
+  `feature/rc3-mgrs-overlay`, lightweight workflow. `toolbox-spec.md` U50, U51: a 100 km square
+  with black 10 km lines labelled 00..90 (`grid.js`), always 100 km, grabbed only on its lines,
+  dragged to move, Shift-/right-drag turns it about the corner opposite the press; its picture
+  sits below the rose. Checks: `node --test` 243/243; headless renders of the grid and toolbox.
+  **Live:** `#needs-flight` on `main`. Note from use: MGRS squares at a UTM zone edge (Syria 36°E)
+  are narrower than 100 km and the grids meet at ~2-3° -- the overlay is a full square, read it
+  only up to the zone line.
+
   ## Open questions for plan time
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined
