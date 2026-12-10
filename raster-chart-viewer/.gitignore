@@ -9,3 +9,8 @@ __pycache__/
 # The tile/mip disk cache (cache.py) -- never committed, machine-local,
 # can be rebuilt from the installed DCS terrains at any time.
 cache/
+
+# HQ chart layers' sheet persistence (sheets.py, plan Stage 3) --
+# machine-local scratch/operational state, never committed.
+state/
+
