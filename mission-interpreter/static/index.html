@@ -75,6 +75,33 @@
   figcaption { font-size: 12px; color: var(--muted); }
   .empty { color: var(--muted); font-style: italic; }
   #error { color: #b44; }
+  /* Nav-plan edit mode (`plans/mi-brief-nav-edit/plan.md`). */
+  .sec-header { display: flex; justify-content: space-between; align-items: baseline; }
+  button.nav-btn {
+    font-family: var(--sans); font-size: 12px; font-weight: 600;
+    background: var(--card); color: var(--accent); border: 1px solid var(--accent);
+    border-radius: 4px; padding: 3px 10px; cursor: pointer;
+  }
+  table.nav-table input {
+    font-family: var(--mono); font-size: 13px; width: 100%;
+    background: var(--bg); color: var(--ink); border: 1px solid var(--rule);
+    border-radius: 3px; padding: 2px 4px;
+  }
+  /* A row the pilot typed or inserted -- subtly marked, never loud
+     (goal-check answer 5): a left accent only, same cell colours
+     otherwise. */
+  tr.nav-row-edited td:first-child { border-left: 3px solid var(--accent); }
+  /* A row whose MGRS was refused -- distinct from an ordinary blank
+     cell (plan amendment, alignment.md Finding 1 / E6): "a dash alone
+     does not say refused, only not computed." */
+  tr.nav-row-error td { background: rgba(180, 68, 68, 0.12); }
+  tr.nav-row-error-detail td { color: #b44; font-size: 12px; font-family: var(--sans); border-bottom: 1px solid var(--rule); }
+  tr.nav-row-separator td { padding: 0; border-bottom: none; text-align: center; }
+  button.nav-insert-btn {
+    font-family: var(--sans); font-size: 11px; line-height: 1; color: var(--muted);
+    background: transparent; border: 1px dashed var(--rule); border-radius: 3px;
+    padding: 0 6px; cursor: pointer; margin: 2px 0;
+  }
 </style>
 </head>
 <body>
@@ -261,14 +288,37 @@ function renderAlliedOperations(operations, ground) {
   return wrap;
 }
 
-function renderNavTable(rows) {
+function navDistanceCell(row) {
+  return typeof row.distance_m === "number" && isFinite(row.distance_m)
+    ? fmt(row.distance_m / 1000, 1) : "—";
+}
+
+function navErrorDetailRow(row, colspan) {
+  // A refused row's own `error` text, on its own line right under the
+  // row -- distinct from the ordinary "—" an unedited/not-yet-computed
+  // cell already shows (plan amendment, alignment.md Finding 1 / E6:
+  // "a dash alone does not say refused, only not computed").
+  if (!row.error) { return null; }
+  var tr = el("tr", { class: "nav-row-error-detail" });
+  tr.appendChild(el("td", { colspan: String(colspan), text: row.error }));
+  return tr;
+}
+
+function renderNavTable(rows, editRows) {
   // One row per waypoint, WP0 through the route's last (2026-12-08 late
   // follow-up: "must include WP 0 ... we don't need WP<N> in the From
   // column ... We don't need To column either, since that is the next
-  // waypoint on next line"). `rows` is already built this way server-side
-  // (`schema.pilot_brief_page._nav_table`) -- CRS/DIST are the leg
-  // arriving at this waypoint (blank on WP0, the start; user 2026-12-09),
-  // MGRS is this waypoint's own position.
+  // waypoint on next line"). `rows` is either the server-sent, as-read
+  // `nav_table` (`schema.pilot_brief_page._nav_table`) or, once the
+  // pilot has edited something, `navEditState.recomputed` -- same shape
+  // either way, plus `error` (`service.nav_edit.NavEditRow`). CRS/DIST
+  // are the leg arriving at this waypoint (blank on WP0, the start;
+  // user 2026-12-09), MGRS is this waypoint's own position.
+  //
+  // `editRows` is `navEditState.rows` (the editable per-waypoint array,
+  // one entry per non-WP0 row) when an edit exists, for the `edited`
+  // marker -- `null` in the read-only "Clean" state (nothing has ever
+  // been edited this run), where no row is ever marked.
   if (!rows || !rows.length) { return emptyNote("no navigation plan"); }
   var table = el("table");
   table.appendChild(el("tr", {}, [
@@ -276,17 +326,255 @@ function renderNavTable(rows) {
     el("th", { class: "n", text: "Crs °T" }), el("th", { class: "n", text: "Dist km" }),
     el("th", { text: "MGRS" }),
   ]));
-  rows.forEach(function (row) {
-    table.appendChild(el("tr", {}, [
-      el("td", { class: "n", text: row.index != null ? String(row.index) : "—" }),
-      el("td", { text: row.place_name || "" }),
-      el("td", { class: "n", text: fmt(row.true_bearing_deg) }),
-      el("td", { class: "n", text: typeof row.distance_m === "number" && isFinite(row.distance_m)
-        ? fmt(row.distance_m / 1000, 1) : "—" }),
-      el("td", { text: row.mgrs || "—" }),
-    ]));
+  rows.forEach(function (row, position) {
+    var editState = editRows && position > 0 ? editRows[position - 1] : null;
+    var tr = el("tr", {});
+    var classes = [];
+    if (editState && editState.edited) { classes.push("nav-row-edited"); }
+    if (row.error) { classes.push("nav-row-error"); }
+    if (classes.length) { tr.setAttribute("class", classes.join(" ")); }
+    tr.appendChild(el("td", { class: "n", text: row.index != null ? String(row.index) : "—" }));
+    tr.appendChild(el("td", { text: row.place_name || "" }));
+    tr.appendChild(el("td", { class: "n", text: fmt(row.true_bearing_deg) }));
+    tr.appendChild(el("td", { class: "n", text: navDistanceCell(row) }));
+    tr.appendChild(el("td", { text: row.mgrs || "—" }));
+    table.appendChild(tr);
+    var errorRow = navErrorDetailRow(row, 5);
+    if (errorRow) { table.appendChild(errorRow); }
   });
   return table;
+}
+
+// `localStorage` key for one mission run's edit state (Decision U1):
+// keyed by `(mission_key, run_id)`, not the key alone -- a new MI run
+// of the *same* `.miz` bumps `run_id` and orphans the old entry, even
+// though the mission key itself didn't change.
+function navStorageKey(page) {
+  return "nav-edit:" + page.key + ":" + page.run_id;
+}
+
+function loadNavEditState(page) {
+  try {
+    var raw = window.localStorage.getItem(navStorageKey(page));
+    if (!raw) { return null; }
+    var parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.rows) || !Array.isArray(parsed.recomputed)) {
+      return null;
+    }
+    return parsed;
+  } catch (e) {
+    // Private-browsing/blocked-storage: treat exactly like "nothing
+    // stored" (per-viewer convenience, never load-bearing state).
+    return null;
+  }
+}
+
+function saveNavEditState(page, state) {
+  try {
+    window.localStorage.setItem(navStorageKey(page), JSON.stringify(state));
+  } catch (e) {
+    // Same posture as loadNavEditState -- a failed save just means the
+    // edit won't survive a refresh, it must not break editing itself.
+  }
+}
+
+// Edit-mode toggle (per page load; a browser refresh re-derives it from
+// `loadNavEditState`, never persisted on its own).
+var navEditMode = false;
+// `{rows: [{place_name, mgrs, edited}, ...], recomputed: [NavEditRow, ...]}`
+// or `null` before anything has ever been edited this run ("Clean" in
+// the plan's own state diagram).
+var navEditState = null;
+var navRecomputeTimer = null;
+
+function navFreshEditState(page) {
+  return {
+    rows: page.nav_table.slice(1).map(function (row) {
+      return { place_name: row.place_name || null, mgrs: row.mgrs || null, edited: false };
+    }),
+    recomputed: page.nav_table.map(function (row) {
+      return {
+        index: row.index, place_name: row.place_name,
+        true_bearing_deg: row.true_bearing_deg, distance_m: row.distance_m,
+        mgrs: row.mgrs, error: null
+      };
+    })
+  };
+}
+
+function runNavRecompute(page) {
+  if (!navEditState) { return; }
+  var body = navEditState.rows.map(function (row) {
+    return { place_name: row.place_name, mgrs: row.mgrs };
+  });
+  fetch("/missions/" + encodeURIComponent(page.key) + "/nav-recompute", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  }).then(function (response) {
+    if (!response.ok) {
+      return response.json().then(function (errBody) {
+        throw new Error(errBody.error || ("HTTP " + response.status));
+      });
+    }
+    return response.json();
+  }).then(function (recomputed) {
+    navEditState.recomputed = recomputed;
+    saveNavEditState(page, navEditState);
+    renderNavCard(page);
+  }).catch(function (err) {
+    // The previous table stays displayed -- surfaced as a page error,
+    // never a silent no-op (the pilot typed something and nothing
+    // visibly happened would be worse than a visible failure).
+    document.getElementById("error").textContent =
+      "nav plan recompute failed: " + String(err.message || err);
+  });
+}
+
+function scheduleNavRecompute(page) {
+  if (navRecomputeTimer) { window.clearTimeout(navRecomputeTimer); }
+  navRecomputeTimer = window.setTimeout(function () { runNavRecompute(page); }, 400);
+}
+
+function runNavRecomputeNow(page) {
+  if (navRecomputeTimer) { window.clearTimeout(navRecomputeTimer); navRecomputeTimer = null; }
+  runNavRecompute(page);
+}
+
+function onNavEditToggle(page) {
+  if (!navEditMode) {
+    navEditMode = true;
+    if (!navEditState) { navEditState = navFreshEditState(page); }
+  } else {
+    navEditMode = false;
+    if (navEditState) { saveNavEditState(page, navEditState); }
+  }
+  renderNavCard(page);
+}
+
+function onNavFieldInput(page, rowIndex, field, value) {
+  navEditState.rows[rowIndex][field] = value ? value : null;
+  navEditState.rows[rowIndex].edited = true;
+  // Debounced -- not on every keystroke (plan: "~400 ms, or on blur/
+  // structural edit"); the field itself keeps focus until this fires.
+  scheduleNavRecompute(page);
+}
+
+function onNavRowDelete(page, rowIndex) {
+  navEditState.rows.splice(rowIndex, 1);
+  runNavRecomputeNow(page);
+}
+
+function onNavRowInsert(page, position) {
+  navEditState.rows.splice(position, 0, { place_name: null, mgrs: null, edited: true });
+  runNavRecomputeNow(page);
+}
+
+function navInsertSeparatorRow(page, position) {
+  // The thin line between every pair of rows, and after the last row --
+  // never above WP0 (user: "No '+' above either"). `position` is the
+  // index this inserts at in `navEditState.rows` (the non-WP0 array).
+  var tr = el("tr", { class: "nav-row-separator" });
+  var td = el("td", { colspan: "6" });
+  var btn = el("button", { type: "button", class: "nav-insert-btn", text: "+" });
+  btn.addEventListener("click", function () { onNavRowInsert(page, position); });
+  td.appendChild(btn);
+  tr.appendChild(td);
+  return tr;
+}
+
+function renderNavTableEditable(page, recomputedRows, rowsState) {
+  var table = el("table", { class: "nav-table" });
+  table.appendChild(el("tr", {}, [
+    el("th", { class: "n", text: "WP" }), el("th", { text: "Place" }),
+    el("th", { class: "n", text: "Crs °T" }), el("th", { class: "n", text: "Dist km" }),
+    el("th", { text: "MGRS" }), el("th", { class: "c", text: "" }),
+  ]));
+
+  recomputedRows.forEach(function (row, position) {
+    var isWp0 = position === 0;
+    var rowIndex = position - 1; // valid only when !isWp0
+    var tr = el("tr", {});
+    var classes = [];
+    if (!isWp0 && rowsState[rowIndex] && rowsState[rowIndex].edited) {
+      classes.push("nav-row-edited");
+    }
+    if (row.error) { classes.push("nav-row-error"); }
+    if (classes.length) { tr.setAttribute("class", classes.join(" ")); }
+
+    tr.appendChild(el("td", { class: "n", text: row.index != null ? String(row.index) : "—" }));
+
+    if (isWp0) {
+      // WP0 is fixed -- DCS sets the starting location, never editable,
+      // never deletable (user: "no, that would require changing the
+      // .miz file. out of scope").
+      tr.appendChild(el("td", { text: row.place_name || "" }));
+      tr.appendChild(el("td", { class: "n", text: "—" }));
+      tr.appendChild(el("td", { class: "n", text: "—" }));
+      tr.appendChild(el("td", { text: row.mgrs || "—" }));
+      tr.appendChild(el("td", { class: "c" }));
+    } else {
+      var placeTd = el("td", {});
+      var placeInput = el("input", {
+        type: "text",
+        value: (rowsState[rowIndex] && rowsState[rowIndex].place_name) || ""
+      });
+      placeInput.addEventListener("input", function () {
+        onNavFieldInput(page, rowIndex, "place_name", placeInput.value);
+      });
+      placeTd.appendChild(placeInput);
+      tr.appendChild(placeTd);
+
+      tr.appendChild(el("td", { class: "n", text: fmt(row.true_bearing_deg) }));
+      tr.appendChild(el("td", { class: "n", text: navDistanceCell(row) }));
+
+      var mgrsTd = el("td", {});
+      var mgrsInput = el("input", {
+        type: "text",
+        value: (rowsState[rowIndex] && rowsState[rowIndex].mgrs) || ""
+      });
+      mgrsInput.addEventListener("input", function () {
+        onNavFieldInput(page, rowIndex, "mgrs", mgrsInput.value);
+      });
+      mgrsTd.appendChild(mgrsInput);
+      tr.appendChild(mgrsTd);
+
+      var trashTd = el("td", { class: "c" });
+      var trashBtn = el("button", { type: "button", class: "nav-btn", text: "🗑" });
+      trashBtn.addEventListener("click", function () { onNavRowDelete(page, rowIndex); });
+      trashTd.appendChild(trashBtn);
+      tr.appendChild(trashTd);
+    }
+
+    table.appendChild(tr);
+    var errorRow = navErrorDetailRow(row, 6);
+    if (errorRow) { table.appendChild(errorRow); }
+
+    // The separator/"+" after this row -- after WP0 inserts at position
+    // 0 of `rowsState`; after row N inserts at position N (one leg past
+    // it, including after the very last row).
+    table.appendChild(navInsertSeparatorRow(page, isWp0 ? 0 : rowIndex + 1));
+  });
+
+  return table;
+}
+
+function renderNavCard(page) {
+  var container = document.getElementById("nav-table-container");
+  var toggleBtn = document.getElementById("nav-edit-toggle");
+  toggleBtn.textContent = navEditMode ? "Done" : "Edit";
+
+  container.innerHTML = "";
+  var rows = navEditState ? navEditState.recomputed : page.nav_table;
+  if (!rows || !rows.length) {
+    container.appendChild(emptyNote("no navigation plan"));
+    return;
+  }
+  if (navEditMode) {
+    container.appendChild(renderNavTableEditable(page, rows, navEditState.rows));
+  } else {
+    container.appendChild(renderNavTable(rows, navEditState ? navEditState.rows : null));
+  }
 }
 
 function renderWeather(weather) {
@@ -406,9 +694,23 @@ function render(page) {
   commsCard.appendChild(section("Comms", renderComms(page.comms, "no comms plan in the text")));
   left.appendChild(commsCard);
 
+  // Edit mode (`plans/mi-brief-nav-edit/plan.md`): the toggle sits
+  // top-right of this card only, not global -- custom header instead of
+  // the plain `section()` helper every other card uses.
+  navEditMode = false;
+  navEditState = loadNavEditState(page);
   var navCard = el("div", { class: "card" });
-  navCard.appendChild(section("Navigation plan", renderNavTable(page.nav_table)));
+  var navSec = el("div", { class: "sec" });
+  var navHeader = el("div", { class: "sec-header" });
+  navHeader.appendChild(el("h2", { text: "Navigation plan" }));
+  var navToggleBtn = el("button", { type: "button", id: "nav-edit-toggle", class: "nav-btn", text: "Edit" });
+  navToggleBtn.addEventListener("click", function () { onNavEditToggle(page); });
+  navHeader.appendChild(navToggleBtn);
+  navSec.appendChild(navHeader);
+  navSec.appendChild(el("div", { id: "nav-table-container" }));
+  navCard.appendChild(navSec);
   left.appendChild(navCard);
+  renderNavCard(page);
 
   var navaidsCard = el("div", { class: "card" });
   navaidsCard.appendChild(section("Navaids", renderNavaids(page.navaids, "no navaids named in the text")));
