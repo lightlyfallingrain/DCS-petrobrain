@@ -134,3 +134,64 @@ DCS World video game add-on (Mi-24P), single-player; nothing here touches real h
   value-correctness cases.
 - The plan's own Implementation Plan step 4 amendment (render `error` distinctly) was followed; no
   further UI gaps were found beyond what the plan check already flagged.
+
+### Fix round (2026-12-10)
+
+Addressed the three required findings from `performance-review.md` and `security-review.md`.
+
+**Files Changed**
+- `mission-interpreter/src/service/nav_edit.py` — `recompute_nav_table` now takes WP0's
+  already-resolved MGRS string as a parameter instead of re-deriving it via `_mgrs_for` on every
+  call; `_mgrs_for` renamed `resolve_wp0_mgrs` and made public (the caller needs it to build the
+  cache-filling resolver).
+- `mission-interpreter/src/service/runs.py` — `RunManager` gained `_wp0_mgrs_cache` (a
+  `dict[str, str | None]`, same lock as `_records_lock`) and `wp0_mgrs(key, resolver)`, which
+  resolves once per key and reuses the value until that key's next `announce_mission_start` (a new
+  `PUT`, i.e. a new run per Decision U1) pops the entry.
+- `mission-interpreter/src/service/server.py` — `_handle_post_nav_recompute` now resolves WP0's
+  MGRS through `manager.wp0_mgrs(...)` instead of letting `recompute_nav_table` re-derive it; added
+  `_MAX_NAV_EDIT_WAYPOINTS = 500` and a length check in `_parse_nav_edit_waypoints` that rejects an
+  oversized array with `400` before any row is walked ([[MI-B9]]).
+- `mission-interpreter/static/index.html` — `runNavRecompute` tags each request with a
+  monotonically increasing `navRecomputeSeq`, drops a response whose sequence number is older than
+  `navRecomputeLatestApplied`, and aborts the previous in-flight request via `AbortController` as a
+  belt-and-braces addition (performance review item 4). `textContent`-only rendering unchanged;
+  `node --check` passes on the extracted script.
+- `mission-interpreter/tests/conftest.py` — the fake world-model server's `/describe_position`
+  branch now counts requests (`_WorldModelHandler.describe_position_count`, reset per
+  `fake_world_model_server` fixture use) so a test can assert a cached value is not re-resolved,
+  without a second hand-rolled double.
+- `mission-interpreter/tests/test_service_nav_edit.py` — updated every `recompute_nav_table` call
+  site for the new required `wp0_mgrs` parameter (`_WP0_MGRS` constant, matching the fixture's own
+  `describe_position` answer for WP0's coordinates).
+- `mission-interpreter/tests/test_service_runs.py`, `mission-interpreter/tests/
+  test_service_server.py` — new tests (below).
+- `mission-interpreter/ROADMAP/MI-B9.md`, `mission-interpreter/ROADMAP/
+  mission-interpreter-roadmap.md` — marked `[[MI-B9]]` done, sha `9bd82562`.
+
+**Tests Added**
+- `test_wp0_mgrs_resolves_once_then_reuses_the_cached_value` — a second `RunManager.wp0_mgrs` call
+  for the same key does not call the resolver again.
+- `test_wp0_mgrs_re_resolves_after_a_new_run_of_the_same_key` — `announce_mission_start` for the
+  same key invalidates the cached value.
+- `test_wp0_mgrs_cache_is_per_key` — two different keys never share a cached value.
+- `test_nav_recompute_second_call_does_not_re_resolve_wp0` — end to end over the real HTTP server:
+  a second `/nav-recompute` for the same key makes no additional `/describe_position` call; a new
+  `PUT` of the same key does.
+- `test_nav_recompute_rejects_an_oversized_waypoint_array` — a waypoint array above
+  `_MAX_NAV_EDIT_WAYPOINTS` gets `400` before any per-row world-model call runs.
+
+**Checks**
+- `ruff format --check mission-interpreter/src mission-interpreter/tests`: pass
+- `ruff check mission-interpreter/src mission-interpreter/tests`: pass
+- `cd mission-interpreter && .venv/bin/mypy src`: pass (51 source files, no issues)
+- `.claude/scripts/fast-tests.sh mission-interpreter`: 296 passed, 3 skipped
+
+**Notable Discoveries**
+- No subproject `.venv` existed in this worktree (fresh checkout) — created
+  `mission-interpreter/.venv` per the subproject's own `CLAUDE.md` reinstall recipe before any
+  check could run.
+- Perf item 4's fix needed no change to the server side — the sequence-number guard and
+  `AbortController` are entirely client-side state in `static/index.html`; the server's own
+  stateless, per-call shape (no server-side session for an in-flight request) was already
+  compatible with an arbitrary client-side cancellation.

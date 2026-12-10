@@ -1,7 +1,8 @@
 # MI-B9 — nav-recompute has no cap on waypoint-array length, only on byte size
 
-- [ ] **MI-B9 — `POST /missions/{key}/nav-recompute` should reject a JSON waypoint array above a
-  sane row count, not rely solely on the shared 100 MB body cap.** #status/open · filed 2026-12-10
+- [x] **MI-B9 — `POST /missions/{key}/nav-recompute` should reject a JSON waypoint array above a
+  sane row count, not rely solely on the shared 100 MB body cap.** #status/done · filed 2026-12-10,
+  fixed 2026-12-10 (`9bd82562672e63a373e30027e59e61e0d399f9eb`)
   (DCS World video game add-on)
 
   Security deep analysis, `feature/mi-brief-nav-edit` (`plans/mi-brief-nav-edit/security-review.md`,
@@ -30,3 +31,9 @@
   **Done when** `_parse_nav_edit_waypoints` rejects a waypoint array above a stated row-count
   constant with `400`, before any per-row world-model call is made, with a test exercising the
   rejection.
+
+  **Fixed** (`9bd82562672e63a373e30027e59e61e0d399f9eb`): `service.server._MAX_NAV_EDIT_WAYPOINTS`
+  (500 — well above any real route) rejects an oversized array with `400` in
+  `_parse_nav_edit_waypoints`, before `recompute_nav_table` is ever called.
+  `test_nav_recompute_rejects_an_oversized_waypoint_array`
+  (`mission-interpreter/tests/test_service_server.py`) exercises the rejection end to end.
