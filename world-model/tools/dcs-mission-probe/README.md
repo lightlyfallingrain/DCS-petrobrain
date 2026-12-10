@@ -79,3 +79,11 @@ See each script's header comment for exact trigger wiring and known caveats
   scripts directly rather than by retrofitting `elevation_probe.lua`
   (out of scope, a completed M4 milestone that already ran successfully
   at its smaller 100-point scale).
+- `runway_probe.lua` — RC-4 (hq-chart-layers) Stage 2a: dumps
+  `Airbase.getRunways()` output (course/Name/length/width/position, plus
+  every key actually present, in case the real table differs from Hoggit's
+  documented fields) for every `world.getAirbases()` entry. Confirms or
+  refutes, against a live 2.9.32 mission, the Hoggit-documented field names
+  this investigation could only pin down from Scripts/GeneratedTasks' real
+  (but opaque) call sites and the Hoggit wiki (forum-claim-unverified until
+  this runs). See `raster-chart-viewer/research/2026-12-10-chart-fit-recon.md`.
