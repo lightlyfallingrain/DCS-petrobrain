@@ -13,8 +13,8 @@
 // A transparent square, 100 km a side at the 32m tier's measured scale, with black lines every
 // 10 km labelled 00..90 (the first two digits of a 5-digit MGRS easting/northing; the far edge is
 // the next square's 00). Eastings run along the bottom edge left to right, northings up the left
-// edge, as on the chart. A press within a few screen px of a line grabs it -- the map stays free
-// for panning and drawing between the lines. A drag moves it, Shift-drag (or a right-button
+// edge, as on the chart (U52: on all four sides, 2.5 km tall on the chart). A press within a few
+// screen px of an edge grabs it (U52); the inner lines never do, so drawing over them works. A drag moves it, Shift-drag (or a right-button
 // drag, U47) turns it about the corner opposite the press (U51). Its size never changes.
 (function () {
   "use strict";
@@ -26,9 +26,11 @@
   var GRID_SIDE_PX = GRID_SIDE_KM * CHART_PX_PER_KM;
   // A press this close to a line (screen px) grabs the overlay.
   var GRAB_SCREEN_PX = 6;
-  // Labels: this tall on screen, and left out when a 10 km cell is too small to hold them.
-  var LABEL_SCREEN_PX = 12;
-  var LABEL_MIN_CELL_SCREEN_PX = 22;
+  // U52 (user, 2026-12-10: "map-fixed font size for grid labels, km-scale. 2.5 km initially"):
+  // the numbers are this tall on the chart, so they scale with the map like the printed grid's.
+  // Left out when that is under LABEL_MIN_SCREEN_PX on screen (ruler.js/rose.js use the same 6).
+  var LABEL_SIZE_KM = 2.5;
+  var LABEL_MIN_SCREEN_PX = 6;
   var ROTATE_MIN_RADIUS_PX = 1e-6;
 
   function isFiniteNumber(value) {
@@ -62,22 +64,22 @@
     return { x: rx + GRID_SIDE_PX / 2, y: GRID_SIDE_PX / 2 - ry };
   }
 
-  // A press grabs the overlay only within `grabChartPx` of one of its 22 lines (inside the
-  // square, or just past its frame). Null otherwise, so the map underneath stays usable.
+  // U52 (user, 2026-12-10: "only outer lines (square edges) drag and rotate. Inner lines are not
+  // grabbable so that they do not interfere with drawing."): a press grabs the overlay only within
+  // `grabChartPx` of one of its four edges. Null otherwise, so the map underneath, the inner lines
+  // included, stays free for panning and drawing.
   function hitTestGrid(point, center, angleDeg, grabChartPx) {
     if (!isFinitePoint(point) || !isFinitePoint(center) || !isFiniteNumber(angleDeg) || !(grabChartPx > 0)) {
       return null;
     }
     var p = toLocal(point, center, angleDeg);
-    var step = GRID_STEP_KM * CHART_PX_PER_KM;
     if (p.x < -grabChartPx || p.x > GRID_SIDE_PX + grabChartPx || p.y < -grabChartPx || p.y > GRID_SIDE_PX + grabChartPx) {
       return null;
     }
-    function nearLine(v) {
-      var k = Math.round(v / step);
-      return k >= 0 && k * step <= GRID_SIDE_PX + 1e-6 && Math.abs(v - k * step) <= grabChartPx;
+    function nearEdge(v) {
+      return Math.abs(v) <= grabChartPx || Math.abs(v - GRID_SIDE_PX) <= grabChartPx;
     }
-    return nearLine(p.x) || nearLine(p.y) ? { zone: "body" } : null;
+    return nearEdge(p.x) || nearEdge(p.y) ? { zone: "body" } : null;
   }
 
   // The overlay's four corners in chart px (NW, NE, SE, SW) for its centre and clockwise angle.
@@ -228,20 +230,27 @@
             ctx.stroke();
             ctx.lineWidth = 2;
             ctx.strokeRect(0, 0, S, S);
-            if (step >= LABEL_MIN_CELL_SCREEN_PX && !scaleOverride) {
+            // U52 (user, 2026-12-10: "line labels (numbers) on all sides"): eastings above the north
+            // edge and under the south edge, northings left of the west edge and right of the east
+            // edge, LABEL_SIZE_KM tall on the chart.
+            var labelPx = LABEL_SIZE_KM * CHART_PX_PER_KM * scale;
+            if (labelPx >= LABEL_MIN_SCREEN_PX && !scaleOverride) {
+              var gap = labelPx * 0.25;
               ctx.fillStyle = INK;
-              ctx.font = "bold " + LABEL_SCREEN_PX + "px sans-serif";
-              // Eastings under the south edge, left to right.
+              ctx.font = "bold " + labelPx.toFixed(1) + "px sans-serif";
               ctx.textAlign = "center";
-              ctx.textBaseline = "top";
               for (var e = 0; e <= n; e++) {
-                ctx.fillText(gridLabel(e), e * step, S + 3);
+                ctx.textBaseline = "top";
+                ctx.fillText(gridLabel(e), e * step, S + gap);
+                ctx.textBaseline = "bottom";
+                ctx.fillText(gridLabel(e), e * step, -gap);
               }
-              // Northings left of the west edge, upwards from the south.
-              ctx.textAlign = "right";
               ctx.textBaseline = "middle";
               for (var m = 0; m <= n; m++) {
-                ctx.fillText(gridLabel(m), -4, S - m * step);
+                ctx.textAlign = "right";
+                ctx.fillText(gridLabel(m), -gap, S - m * step);
+                ctx.textAlign = "left";
+                ctx.fillText(gridLabel(m), S + gap, S - m * step);
               }
             }
             ctx.restore();

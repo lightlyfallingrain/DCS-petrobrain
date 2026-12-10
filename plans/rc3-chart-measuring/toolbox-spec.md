@@ -268,3 +268,9 @@ out, instead of fixed km sizes.
   grid overlay turns about the corner **farthest from where it was grabbed** (press near NE, it
   turns about SW), so the corner lined up on an MGRS crossing stays put. Replaces U50's
   centre rotation.
+
+- **U52** (user, 2026-12-10: *"MGRS grid: line labels (numbers) on all sides; map-fixed font
+  size for grid labels, km-scale. 2.5 km initially; only outer lines (square edges) drag and
+  rotate. Inner lines are not grabbable so that they do not interfere with drawing."*): labels on
+  all four sides, 2.5 km tall on the chart (hidden under 6 screen px); only the four edges grab
+  the overlay, the inner lines never do.
