@@ -106,6 +106,21 @@ def _post(base_url: str, path: str) -> tuple[int, Any]:
         return exc.code, json.loads(exc.read())
 
 
+def _post_json(base_url: str, path: str, body: Any) -> tuple[int, Any]:
+    data = json.dumps(body).encode("utf-8")
+    request = urllib.request.Request(
+        f"{base_url}{path}",
+        data=data,
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request) as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read())
+
+
 def _wait_for_terminal_state(
     base_url: str, key: str, *, timeout_s: float = 10.0
 ) -> dict[str, Any]:
@@ -594,6 +609,109 @@ def test_brief_current_after_full_run_returns_the_page_json(
     assert body["key"] == synthetic_key
     assert body["flight"]["side"] == "blue"
     assert body["images"] == []
+
+
+def test_brief_current_run_id_bumps_on_every_put_of_the_same_key(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    """`plans/mi-brief-nav-edit/plan.md`, Decision U1 -- `run_id` is the
+    signal the page's own `localStorage` keys on, so a re-`PUT` of the
+    *same* key (reused or new, hot or cold) must bump it even though the
+    mission key itself doesn't change."""
+    base_url, _, _ = running_server
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    _post(base_url, f"/readings/{synthetic_key}/full")
+    _wait_for_terminal_state(base_url, synthetic_key)
+
+    status, first = _get(base_url, "/brief/current")
+    assert status == 200
+    first_run_id = first["run_id"]
+    assert isinstance(first_run_id, int)
+
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+
+    status, second = _get(base_url, "/brief/current")
+    assert status == 200
+    assert second["run_id"] == first_run_id + 1
+
+
+def test_nav_recompute_before_any_route_is_404(
+    running_server: tuple[str, ReadingStore, RunManager], synthetic_key: str
+) -> None:
+    base_url, _, _ = running_server
+    status, body = _post_json(base_url, f"/missions/{synthetic_key}/nav-recompute", [])
+    assert status == 404
+    assert "no stored route" in body["error"]
+
+
+def test_nav_recompute_before_full_run_is_404(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    """A route-only `PUT` has no theatre known yet -- `understanding.json`
+    (the full run's own result) is what tags `theatre`, see `plans/
+    mi-brief-nav-edit/plan.md`'s "Mission-interpreter plumbing" section."""
+    base_url, _, _ = running_server
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+
+    status, body = _post_json(base_url, f"/missions/{synthetic_key}/nav-recompute", [])
+    assert status == 404
+    assert "no theatre known" in body["error"]
+
+
+def test_nav_recompute_invalid_key_format_is_400(
+    running_server: tuple[str, ReadingStore, RunManager],
+) -> None:
+    base_url, _, _ = running_server
+    status, _ = _post_json(base_url, "/missions/not-hex/nav-recompute", [])
+    assert status == 400
+
+
+def test_nav_recompute_after_full_run_returns_rows(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    base_url, _, _ = running_server
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    _post(base_url, f"/readings/{synthetic_key}/full")
+    _wait_for_terminal_state(base_url, synthetic_key)
+
+    status, rows = _post_json(
+        base_url,
+        f"/missions/{synthetic_key}/nav-recompute",
+        [{"place_name": "Custom", "mgrs": "37S BV 10000 10000"}],
+    )
+
+    assert status == 200
+    assert isinstance(rows, list)
+    assert rows[0]["index"] == 0
+    assert rows[1]["index"] == 1
+    assert rows[1]["place_name"] == "Custom"
+    assert rows[1]["mgrs"] == "37S BV 10000 10000"
+    assert rows[1]["error"] is None
+    assert isinstance(rows[1]["true_bearing_deg"], (int, float))
+    assert isinstance(rows[1]["distance_m"], (int, float))
+
+
+def test_nav_recompute_rejects_non_list_body(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    base_url, _, _ = running_server
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    _post(base_url, f"/readings/{synthetic_key}/full")
+    _wait_for_terminal_state(base_url, synthetic_key)
+
+    status, body = _post_json(
+        base_url, f"/missions/{synthetic_key}/nav-recompute", {"not": "a list"}
+    )
+    assert status == 400
+    assert "error" in body
 
 
 def test_brief_current_lists_no_images_for_the_default_fixture(

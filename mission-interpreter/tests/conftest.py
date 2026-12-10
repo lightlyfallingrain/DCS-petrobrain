@@ -126,6 +126,11 @@ class _WorldModelHandler(BaseHTTPRequestHandler):
             _respond_json(self, 200, [])
         elif self.path.startswith("/line_of_sight"):
             _respond_json(self, 200, {"clear": True})
+        elif self.path.startswith("/mgrs_to_position"):
+            # `plans/mi-brief-nav-edit/plan.md` -- a fixed, shape-valid
+            # answer; tests that need the actual numbers back use the
+            # dedicated `test_service_nav_edit.py` double instead.
+            _respond_json(self, 200, {"x": 1000.0, "z": 2000.0})
         else:
             _respond_json(self, 404, {"error": "not found"})
 

@@ -148,11 +148,29 @@ class RunManager:
         # records already accept -- the plan's Risks section: "the pilot
         # would see a 404 until the next PUT /missions/{key}").
         self._current_key: str | None = None
+        # `plans/mi-brief-nav-edit/plan.md`, Decision U1 -- bumped on
+        # every `PUT /missions/{key}` (same event as `_current_key`
+        # above, same lock), so the page's own `localStorage` edit
+        # entries can be keyed by `(mission_key, run_id)`: a re-run of
+        # the *same* `.miz` still clears the pilot's page edits (the
+        # user's own "New run of MI - no" answer), even though the
+        # mission key itself is unchanged.
+        self._run_seq = 0
         self._queue: queue.Queue[str] = queue.Queue()
         self._worker = threading.Thread(
             target=self._run_loop, daemon=True, name="mi-run-worker"
         )
         self._worker.start()
+
+    @property
+    def world_model_url(self) -> str:
+        """This process's own bound world-model base URL -- `service.
+        server`'s `POST /missions/{key}/nav-recompute` handler builds its
+        own `WorldModelClient` per request from this (the mission's own
+        theatre varies per key; the world-model base URL does not), so
+        it reuses this manager's existing constructor arg rather than a
+        second copy threaded through `MissionInterpreterServer`."""
+        return self._world_model_url
 
     def state_of(self, key: str) -> RunState | None:
         """The key's lifecycle, combining the store (ground truth for
@@ -223,12 +241,26 @@ class RunManager:
         plan Stage 6), or `None` if no mission has started this process."""
         return self._current_key
 
+    def current_run_seq(self) -> int:
+        """The current key's own run counter (`plans/mi-brief-nav-edit/
+        plan.md`, Decision U1) -- `0` before any `PUT /missions/{key}`
+        has ever been seen, incremented on every call to
+        `announce_mission_start` thereafter (same lock as
+        `_records_lock`, since both are touched from the HTTP handler
+        thread)."""
+        with self._records_lock:
+            return self._run_seq
+
     def announce_mission_start(self, key: str) -> None:
         """One line per `PUT /missions/{key}` -- every DCS mission start
         body-layer hands over, reused or new, hot or cold. Also the one
-        place `current_key()` is updated -- "always show the current
-        active mission" (explore notes, 2026-12-08)."""
+        place `current_key()`/`current_run_seq()` are updated -- "always
+        show the current active mission" (explore notes, 2026-12-08),
+        and "a new MI run of the same file also wipes the edits"
+        (goal-check answer 1 / Decision U1)."""
         self._current_key = key
+        with self._records_lock:
+            self._run_seq += 1
         route = self._store.load_route(key) or {}
         start_kind = route.get("start_kind", "unknown")
         saved = (

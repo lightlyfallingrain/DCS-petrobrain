@@ -31,9 +31,9 @@ from miz.tree import (
 )
 from schema.briefing_facts import (
     _build_weather,
-    _leg_bearing_distance_m,
     _route_point_name,
     build_briefing_facts,
+    leg_bearing_distance_m,
 )
 from schema.build import find_ownship_side
 from world_enrich.enrich import enrich_mission
@@ -523,7 +523,7 @@ def test_nav_table_true_bearings() -> None:
 
 def test_nav_table_uses_the_factored_leg_formula_byte_identical() -> None:
     """`plans/mi-brief-nav-edit/plan.md` Implementation Plan step 2:
-    `_build_nav_table` must call `_leg_bearing_distance_m` rather than
+    `_build_nav_table` must call `leg_bearing_distance_m` rather than
     reimplementing the math, so the recompute endpoint shares the exact
     same formula -- confirmed here by recomputing leg0 independently from
     the same mission's own route points and checking the two agree
@@ -546,7 +546,7 @@ def test_nav_table_uses_the_factored_leg_formula_byte_identical() -> None:
         raw, enriched, own_side, ownship_group, "Mi-8MT", client
     )
     start, end = ownship_group.route[0].point, ownship_group.route[1].point
-    expected_bearing, expected_distance = _leg_bearing_distance_m(
+    expected_bearing, expected_distance = leg_bearing_distance_m(
         start.x, start.y, end.x, end.y
     )
 
@@ -558,7 +558,7 @@ def test_nav_table_uses_the_factored_leg_formula_byte_identical() -> None:
 def test_leg_bearing_distance_m_known_case() -> None:
     # Due east, 3-4-5 triangle: a plain sanity check on the extracted
     # formula itself, independent of any mission fixture.
-    bearing, distance = _leg_bearing_distance_m(0.0, 0.0, 3.0, 4.0)
+    bearing, distance = leg_bearing_distance_m(0.0, 0.0, 3.0, 4.0)
     assert round(bearing, 3) == round(math.degrees(math.atan2(4.0, 3.0)), 3)
     assert distance == 5.0
 

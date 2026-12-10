@@ -579,7 +579,7 @@ def _mgrs_from_world_ref(world_ref: WorldRef | None) -> str | None:
     return mgrs if isinstance(mgrs, str) and mgrs else None
 
 
-def _leg_bearing_distance_m(
+def leg_bearing_distance_m(
     start_x: float, start_y: float, end_x: float, end_y: float
 ) -> tuple[float, float]:
     """`(true_bearing_deg, distance_m)` for the leg `(start_x, start_y)`
@@ -604,7 +604,7 @@ def _build_nav_table(ownship_group: EnrichedGroup | None) -> tuple[NavLeg, ...]:
     for index in range(len(points) - 1):
         start = points[index].point
         end = points[index + 1].point
-        true_bearing_deg, distance_m = _leg_bearing_distance_m(
+        true_bearing_deg, distance_m = leg_bearing_distance_m(
             start.x, start.y, end.x, end.y
         )
         legs.append(
