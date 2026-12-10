@@ -147,6 +147,9 @@
   }
   .tabrail button[role="tab"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .shell > main { flex: 1 1 auto; min-width: 0; }
+  .map-panel { height: 100vh; display: flex; }
+  .map-panel iframe { flex: 1 1 auto; border: 0; width: 100%; height: 100%; }
+  .map-panel .empty { margin: 24px 16px; }
   /* A class's display (`.wrap`, `.cols` are grids) would otherwise beat
      the [hidden] attribute -- e.g. the empty images card showed beside
      "No brief available". */
@@ -172,13 +175,13 @@
     <div class="card imgs" id="brief-images"></div>
   </div>
 </section>
-<!-- Map tab (2026-12-10, user: "Add another tab, "Map""). Empty until
-     its content is decided. -->
-<section class="wrap" role="tabpanel" id="panel-map" aria-labelledby="tab-map" hidden>
-  <header>
-    <h1>Map</h1>
-  </header>
-  <p class="empty">No map yet.</p>
+<!-- Map tab (2026-12-10, user: "Add another tab, "Map"" / "embed the
+     raster chart viewer. IP from petrobrain config file."). The viewer's
+     URL comes from GET /page-config (MI's --chart-viewer-url, which
+     run-mission-interpreter.sh builds from petrobrain.env); loaded the
+     first time the tab opens, then kept, so pan/zoom survive tab switches. -->
+<section class="map-panel" role="tabpanel" id="panel-map" aria-labelledby="tab-map" hidden>
+  <p class="empty" id="map-note">Loading...</p>
 </section>
 </main>
 </div>
@@ -197,6 +200,30 @@
       document.getElementById(t.getAttribute("aria-controls")).hidden = !on;
     });
     tab.focus();
+    if (tab.id === "tab-map") loadMap();
+  }
+  var mapLoaded = false;
+  function loadMap() {
+    if (mapLoaded) return;
+    mapLoaded = true;
+    var note = document.getElementById("map-note");
+    fetch("/page-config")
+      .then(function (r) { return r.json(); })
+      .then(function (cfg) {
+        if (!cfg.chart_viewer_url) {
+          note.textContent = "Chart viewer not configured: set CHART_VIEWER_IP in "
+            + "run-scripts/petrobrain.env and restart the MI service.";
+          return;
+        }
+        var frame = document.createElement("iframe");
+        frame.src = cfg.chart_viewer_url;
+        frame.title = "Raster chart viewer";
+        note.replaceWith(frame);
+      })
+      .catch(function (err) {
+        mapLoaded = false;
+        note.textContent = "Could not read page config: " + String(err.message || err);
+      });
   }
   tabs.forEach(function (tab, i) {
     tab.addEventListener("click", function () { select(tab); });

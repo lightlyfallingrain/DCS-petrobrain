@@ -43,6 +43,10 @@ Routes:
   current_key()`, in-memory, reset on service restart). `404` with a
   clear reason if no mission has ever started this process, or no
   reading exists yet for the current key.
+- `GET /page-config` -- `{"chart_viewer_url": str | None}`, the
+  raster chart viewer the brief page's Map tab embeds
+  (`--chart-viewer-url`; 2026-12-10, user: "embed the raster chart
+  viewer. IP from petrobrain config file."). `None` when not given.
 - `GET /brief/<key>/images/<n>.png` -- streams the `n`-th (0-indexed)
   `l10n/DEFAULT` briefing-image file straight from the stored `.miz`'s
   zip member, `Content-Type: image/png`. `404` for an unknown key or an
@@ -102,6 +106,7 @@ _FINISH_SUFFIX = "/finish-without-answers"
 _CANCEL_SUFFIX = "/cancel"
 _NAV_RECOMPUTE_SUFFIX = "/nav-recompute"
 _BRIEF_CURRENT_PATH = "/brief/current"
+_PAGE_CONFIG_PATH = "/page-config"
 _BRIEF_IMAGE_RE = re.compile(r"^/brief/(?P<key>[^/]+)/images/(?P<index>\d+)\.png$")
 
 #: Caps `PUT /missions/{key}`'s request body -- collector and MI each
@@ -198,7 +203,10 @@ def _parse_nav_edit_waypoints(data: Any) -> list[NavEditWaypoint]:
 
 
 def _make_handler(
-    store: ReadingStore, manager: RunManager, static_dir: Path
+    store: ReadingStore,
+    manager: RunManager,
+    static_dir: Path,
+    chart_viewer_url: str | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     resolved_static_dir = static_dir.resolve()
 
@@ -214,6 +222,9 @@ def _make_handler(
                 return
             if path == _BRIEF_CURRENT_PATH:
                 self._handle_get_brief_current()
+                return
+            if path == _PAGE_CONFIG_PATH:
+                self._respond_json(200, {"chart_viewer_url": chart_viewer_url})
                 return
             image_match = _BRIEF_IMAGE_RE.match(path)
             if image_match is not None:
@@ -538,8 +549,10 @@ class MissionInterpreterServer:
         host: str = DEFAULT_HOST,
         port: int = DEFAULT_PORT,
         static_dir: Path = DEFAULT_STATIC_DIR,
+        chart_viewer_url: str | None = None,
     ) -> None:
         self._store = store
+        self._chart_viewer_url = chart_viewer_url
         self._manager = manager
         self._host = host
         self._port = port
@@ -567,7 +580,12 @@ class MissionInterpreterServer:
     def open(self) -> None:
         self._httpd = ThreadingHTTPServer(
             (self._host, self._port),
-            _make_handler(self._store, self._manager, self._static_dir),
+            _make_handler(
+                self._store,
+                self._manager,
+                self._static_dir,
+                self._chart_viewer_url,
+            ),
         )
         logger.info(
             "mission-interpreter service listening on %s:%d", self._host, self.port
