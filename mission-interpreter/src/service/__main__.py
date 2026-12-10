@@ -90,6 +90,12 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--chart-viewer-url",
+        default=None,
+        help="raster chart viewer base URL the brief page's Map tab embeds, "
+        "e.g. http://<ip>:7801/ (default: none, the Map tab says so)",
+    )
+    parser.add_argument(
         "--no-questions",
         action="store_true",
         help="do not ask the player questions (MI-B7: nothing consumes "
@@ -130,6 +136,7 @@ def main() -> None:
         host=args.host,
         port=args.port,
         static_dir=args.static_dir,
+        chart_viewer_url=args.chart_viewer_url,
     )
     server.open()
     logger.info(

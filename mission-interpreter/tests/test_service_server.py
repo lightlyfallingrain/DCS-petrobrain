@@ -145,6 +145,39 @@ def test_health(running_server: tuple[str, ReadingStore, RunManager]) -> None:
     assert body == {"ok": True}
 
 
+def test_page_config_without_chart_viewer(
+    running_server: tuple[str, ReadingStore, RunManager],
+) -> None:
+    base_url, _, _ = running_server
+    status, body = _get(base_url, "/page-config")
+    assert status == 200
+    assert body == {"chart_viewer_url": None}
+
+
+def test_page_config_names_chart_viewer(tmp_path: Path) -> None:
+    store = ReadingStore(tmp_path / "readings")
+    manager = RunManager(
+        store,
+        world_model_url="http://127.0.0.1:1",
+        ollama_model="m",
+        ollama_url="http://127.0.0.1:1",
+        console_output=io.StringIO(),
+    )
+    server = MissionInterpreterServer(
+        store,
+        manager,
+        host="127.0.0.1",
+        port=0,
+        chart_viewer_url="http://10.0.0.2:7801/",
+    )
+    with server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        status, body = _get(f"http://127.0.0.1:{server.port}", "/page-config")
+    assert status == 200
+    assert body == {"chart_viewer_url": "http://10.0.0.2:7801/"}
+
+
 def test_get_unknown_key_is_404(
     running_server: tuple[str, ReadingStore, RunManager],
 ) -> None:
