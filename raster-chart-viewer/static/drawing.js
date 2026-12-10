@@ -908,6 +908,7 @@
         hoverPoint: null,
         // E6: Shift is held. With a pen selected, the eraser is what acts (effectiveMode).
         shiftHeld: false,
+        rightErase: null, // U47: the pointerId of a right-button eraser drag in progress
         // Tool cursor P4: a press at the pointer would grab a ruler/harppi/rose, so neither the
         // pen nor the eraser is shown there.
         hoverOverTool: false,
@@ -1067,7 +1068,7 @@
       // E6 (user, 2026-12-09: "in pen tool mode, while shift is pressed -> eraser tool is
       // active"): the mode a press on the chart acts in -- the eraser while Shift is held with a pen.
       function effectiveMode() {
-        return isAllowedColor(state.mode) && state.shiftHeld ? ERASER : state.mode;
+        return isAllowedColor(state.mode) && (state.shiftHeld || state.rightErase) ? ERASER : state.mode;
       }
 
       function setShiftHeld(held) {
@@ -1700,9 +1701,9 @@
         }
       }
 
-      // U25: a right-click (or any non-primary mouse button) never places a mark -- it only ever
-      // switches to the hand tool (the page's own "contextmenu" listener, selectHand below). Touch
-      // and pen have no secondary-button concept and are unaffected.
+      // U25: a non-primary mouse button never places a mark through OpenSeadragon's press events.
+      // U47/U48: the right button erases through its own pointer events (onRightDown below); the
+      // middle-button click switches to the hand (index.html). Touch and pen are unaffected.
       function isNonPrimaryMouseButton(e) {
         return (
           e.originalEvent &&
@@ -1778,6 +1779,52 @@
           state.lastScreenPoint = newScreen;
           redraw();
         }
+      }
+
+      // U47 (user, 2026-12-10: right-button drag "same behaviour as shift+left button drag";
+      // on the map with a pen: "eraser, yes"): OpenSeadragon starts no drag for a non-primary
+      // button, so the right button's own pointer events drive the same stroke code as onPress /
+      // onDrag / onRelease, as an eraser stroke. A press on a tool never gets here
+      // (chart-tools.js takes it first, as a Shift drag of the tool).
+      function viewerPosition(e) {
+        var rect = viewerElement.getBoundingClientRect();
+        return new OpenSeadragon.Point(e.clientX - rect.left, e.clientY - rect.top);
+      }
+
+      function onRightDown(e) {
+        if (e.pointerType !== "mouse" || e.button !== 2) {
+          return;
+        }
+        if (!state.enabled || !isAllowedColor(state.mode) || state.activeStroke || state.spaceHeld || state.multiTouch) {
+          return;
+        }
+        state.rightErase = e.pointerId;
+        onPress({ position: viewerPosition(e), originalEvent: { button: 0, shiftKey: e.shiftKey } });
+        if (!state.activeStroke) {
+          state.rightErase = null;
+          return;
+        }
+        try {
+          viewerElement.setPointerCapture(e.pointerId);
+        } catch (err) {
+          // Not capturable (a synthetic event): moves still arrive while over the chart.
+        }
+        e.preventDefault();
+      }
+
+      function onRightMove(e) {
+        if (state.rightErase === null || e.pointerId !== state.rightErase) {
+          return;
+        }
+        onDrag({ position: viewerPosition(e), originalEvent: e });
+      }
+
+      function onRightUp(e) {
+        if (state.rightErase === null || e.pointerId !== state.rightErase) {
+          return;
+        }
+        state.rightErase = null;
+        onRelease();
       }
 
       function onRelease() {
@@ -1902,6 +1949,11 @@
       viewer.addHandler("resize", redraw);
       viewerElement.addEventListener("pointerdown", onTouchPointerDown, true);
       viewerElement.addEventListener("pointermove", onHoverMove, true);
+      // U47: capture phase, so OpenSeadragon's own handlers inside cannot hide them.
+      viewerElement.addEventListener("pointerdown", onRightDown, true);
+      viewerElement.addEventListener("pointermove", onRightMove, true);
+      viewerElement.addEventListener("pointerup", onRightUp, true);
+      viewerElement.addEventListener("pointercancel", onRightUp, true);
       viewerElement.addEventListener("pointerleave", onHoverLeave, true);
       viewerElement.addEventListener("pointerup", onTouchPointerUp, true);
       viewerElement.addEventListener("pointercancel", onTouchPointerUp, true);

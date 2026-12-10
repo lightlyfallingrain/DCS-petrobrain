@@ -504,11 +504,13 @@
       // OpenSeadragon source). Every surface here is `pointer-events: none` except `#viewer`
       // itself, so this is the only place a press is ever attributed to a tool at all.
       function onPointerDownCapture(e) {
-        // U25: a non-primary mouse button (a right-click) never grabs or moves a tool -- it is
-        // left untouched so it still reaches `#chart-area`'s own `contextmenu` listener
-        // (index.html), which switches to the hand tool and suppresses the native menu. Touch and
-        // pen presses have no secondary-button concept and are unaffected.
-        if (e.pointerType === "mouse" && e.button !== 0) {
+        // U47 (user, 2026-12-10: "on mouse right button drag - same behaviour as shift+left button
+        // drag", "tools mainly"): the right button on a tool grabs it as a Shift + left press
+        // would, Shift held for the whole press. U48: a plain right-click too (the hand moved to
+        // the middle button). The middle button never grabs a tool: its click reaches index.html,
+        // which switches to the hand.
+        var rightShift = e.pointerType === "mouse" && e.button === 2;
+        if (e.pointerType === "mouse" && e.button !== 0 && !rightShift) {
           return;
         }
         if (gesture) {
@@ -531,7 +533,8 @@
           return;
         }
         var hit = findHit(chartPoint);
-        if (!hit || !hitGrabs(hit, chartPoint, e.shiftKey)) {
+        var shiftAtPress = Boolean(e.shiftKey) || rightShift;
+        if (!hit || !hitGrabs(hit, chartPoint, shiftAtPress)) {
           return;
         }
         var tool = hit.tool;
@@ -542,12 +545,13 @@
             mode: "move",
             pointerId: e.pointerId,
             zone: hit.zone, // which body part was pressed (harppi H24: the band never Shift-drags)
-            grabOffset: { dx: tool.center.x - chartPoint.x, dy: tool.center.y - chartPoint.y }
+            grabOffset: { dx: tool.center.x - chartPoint.x, dy: tool.center.y - chartPoint.y },
+            forceShift: rightShift // U47
           };
         } else {
-          gesture = { tool: tool, mode: "handle", pointerId: e.pointerId, zone: hit.zone };
+          gesture = { tool: tool, mode: "handle", pointerId: e.pointerId, zone: hit.zone, forceShift: rightShift };
           if (typeof tool.handleDragStart === "function") {
-            tool.handleDragStart(hit.zone, { shiftKey: Boolean(e.shiftKey) }, chartPoint);
+            tool.handleDragStart(hit.zone, { shiftKey: shiftAtPress }, chartPoint);
           }
         }
         setDragging(true);
@@ -583,12 +587,13 @@
         // `shiftDragStart(point, zone)` may refuse (null) -- harppi H24: its scale band only ever
         // moves -- and the drag then simply keeps moving until Shift is released.
         var canShiftDrag = typeof g.tool.shiftDragStart === "function" && typeof g.tool.shiftDrag === "function";
-        var wantShift = g.mode === "move" && e.shiftKey && canShiftDrag && g.shiftState !== false;
+        var shiftNow = Boolean(e.shiftKey) || Boolean(g.forceShift); // U47: a right-button drag is a Shift drag
+        var wantShift = g.mode === "move" && shiftNow && canShiftDrag && g.shiftState !== false;
         if (wantShift && !g.shiftState) {
           g.shiftState = g.tool.shiftDragStart(chartPoint, g.zone) || false;
           wantShift = g.shiftState !== false;
         }
-        if (g.mode === "move" && !e.shiftKey && g.shiftState === false) {
+        if (g.mode === "move" && !shiftNow && g.shiftState === false) {
           g.shiftState = null; // refused for that Shift press only
         }
         if (wantShift) {
@@ -616,7 +621,7 @@
           // unaffected by this field existing at all).
           // The third argument carries the live modifier state (harppi H20/H21: Shift + drag on the
           // pen end sets spread and bearing together); a kind that does not read it ignores it.
-          var result = g.tool.handleDrag(g.zone, chartPoint, { shiftKey: Boolean(e.shiftKey) });
+          var result = g.tool.handleDrag(g.zone, chartPoint, { shiftKey: shiftNow });
           if (result) {
             if (result.center) {
               g.tool.center = result.center;
