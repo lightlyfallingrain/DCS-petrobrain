@@ -51,7 +51,7 @@ aggregate rate alone.
 Usage (from `body-layer/`, same interpreter/`PYTHONPATH` requirement as
 every other tool here -- the world-model seam pulls in `pyproj`):
 
-    PYTHONPATH=src:../world-model/src .venv/bin/python \\
+    PYTHONPATH=src:../world-model/src:../dcs-coords/src .venv/bin/python \\
         tools/measure_same_group_fold.py [--n 300] [--smoke] [--out PATH]
 
 `--smoke` drops every cell's `n` to 20 (a few seconds, not several

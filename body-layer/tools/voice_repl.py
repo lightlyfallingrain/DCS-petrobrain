@@ -19,7 +19,7 @@ as `body.py` -- `belief.tasks` reaches `perception.geometry`, which
 imports the world-model seam, which pulls in `pyproj`. What it does *not* need
 is a running aircraft layer, a world-model database, or a theatre:
 
-    PYTHONPATH=src:../world-model/src .venv/bin/python tools/voice_repl.py
+    PYTHONPATH=src:../world-model/src:../dcs-coords/src .venv/bin/python tools/voice_repl.py
 
 Type `!voice` with no arguments for the usage line, or `help`. The contact
 store starts empty, so commands that need a contact (`watch_nearest`) will

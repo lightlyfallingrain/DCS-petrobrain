@@ -46,7 +46,8 @@ from typing import Any
 _BODY_LAYER_ROOT = Path(__file__).resolve().parent.parent
 _SRC_DIR = _BODY_LAYER_ROOT / "src"
 _WORLD_MODEL_SRC_DIR = _BODY_LAYER_ROOT.parent / "world-model" / "src"
-for _path in (_SRC_DIR, _WORLD_MODEL_SRC_DIR):
+_DCS_COORDS_SRC_DIR = _BODY_LAYER_ROOT.parent / "dcs-coords" / "src"
+for _path in (_SRC_DIR, _WORLD_MODEL_SRC_DIR, _DCS_COORDS_SRC_DIR):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 

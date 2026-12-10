@@ -5,20 +5,31 @@ description = "Body layer: Petrovich's belief state, perception ingestion, and t
 requires-python = ">=3.11"
 dependencies = [
     # Transitive only: body-layer never calls pyproj directly, but its
-    # in-process import of world-model's `query`/`coordinates` packages
-    # (the body <-> world-model seam, see plans/body-layer/plan.md section 1
-    # "Seams") pulls it in. Kept explicit here rather than relying on
-    # world-model's own pyproject, since body-layer has its own venv
-    # (mirrors aircraft-layer's independent-subproject pattern).
+    # in-process import of the shared `dcs_coords` library (moved out of
+    # world-model's `src/coordinates/` into its own `dcs-coords/` package,
+    # `plans/hq-chart-layers/plan.md` Stage 1) and of world-model's own
+    # `query`/`store` packages (the body <-> world-model seam, see
+    # plans/body-layer/plan.md section 1 "Seams") pulls it in. Kept
+    # explicit here rather than relying on either library's own pyproject,
+    # since body-layer has its own venv (mirrors aircraft-layer's
+    # independent-subproject pattern).
     "pyproj>=3.6",
-    # Same transitive-but-explicit rule, added 2026-10-02: world-model's
-    # `coordinates` package gained `dcs_to_wgs84_array` (numpy) with the
-    # geomorphons landform work (`WM-B6`), and body-layer's
-    # `perception.association` imports `coordinates`. Without this a fresh
-    # body-layer venv imports world-model and dies on `import numpy` --
-    # caught here rather than in flight. The upper pin mirrors
-    # world-model's own: numpy 2.5's bundled stubs use PEP 695 syntax that
-    # mypy rejects under `python_version = "3.11"`.
+    # Added 2026-10-02 because the then-single `coordinates` module
+    # imported numpy unconditionally (for `dcs_to_wgs84_array`, the
+    # geomorphons landform work's array transform, `WM-B6`) -- any import
+    # of that module, even just for the scalar `dcs_to_wgs84`, pulled
+    # numpy in. `plans/hq-chart-layers/plan.md` Stage 1 split the
+    # numpy-dependent array helper out into its own `dcs_coords.arrays`
+    # module precisely so scalar-only consumers would not need numpy, and
+    # measurement (an isolated pyproj-only venv importing `dcs_coords`,
+    # `query.describe`, `store.reader`, `query.line_of_sight`) confirms
+    # body-layer's actual import graph no longer touches numpy anywhere,
+    # directly or transitively. Left declared, not removed -- Stage 1 is a
+    # refactor with no behaviour change, and dependency removal is a
+    # separate decision; flagged in that stage's implementation notes for
+    # a follow-up pass. The upper pin mirrors world-model's own: numpy
+    # 2.5's bundled stubs use PEP 695 syntax that mypy rejects under
+    # `python_version = "3.11"`.
     "numpy>=1.26,<2.5",
     # BL-17 (plans/speech-rules/plan.md): the one direct, non-transitive dependency this
     # subproject declares. Rule files (config/rules/*.lua) run inside a lupa-hosted Lua 5.4
@@ -34,11 +45,11 @@ dependencies = [
 [tool.mypy]
 python_version = "3.11"
 strict = true
-mypy_path = "src:tests:../world-model/src"
+mypy_path = "src:tests:../world-model/src:../dcs-coords/src"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src", "../world-model/src"]
+pythonpath = ["src", "../world-model/src", "../dcs-coords/src"]
 # `slow`: scenario mock flights and statistical sweeps -- seconds to tens of seconds each. The fast
 # set (`.claude/scripts/fast-tests.sh`, the commit gate) skips them with `-m "not slow"`; the full
 # suite (Definition of Done) runs them. User direction 2026-11-16.
@@ -51,15 +62,16 @@ markers = ["slow: long-running scenario/sweep test; run by the full suite (DoD),
 # the repo root vs. cwd body-layer/ changes whether these local packages are
 # classified as first-party or third-party, flipping I001 findings depending
 # on invocation cwd. Declaring them explicitly makes the classification
-# invocation-cwd-independent. Includes world-model's own first-party
-# packages that body-layer imports in-process across the seam.
+# invocation-cwd-independent. Includes world-model's (and dcs-coords')
+# own first-party packages that body-layer imports in-process across the
+# seam.
 known-first-party = [
     "belief",
     "perception",
     "aircraft_client",
     "replay",
     "body",
-    "coordinates",
+    "dcs_coords",
     "geometry",
     "query",
     "store",

@@ -120,7 +120,7 @@ def test_mark_here_registered_theatre_populates_lat_lon() -> None:
     """Decision 8's first claim, on `marks.py`'s own `_mark_position` --
     every other test in this file passes `theatre=None` (the default),
     which skips the `if theatre is not None:` branch entirely."""
-    from coordinates import dcs_to_wgs84
+    from dcs_coords import dcs_to_wgs84
 
     memory = MissionMemory()
     entry = mark_here(memory, _ownship(x=1000.0, z=500.0), now_sim=0.0, theatre="Syria")

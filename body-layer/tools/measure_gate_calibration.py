@@ -70,7 +70,7 @@ This is a measurement tool, not a test (same posture as `measure_same_
 group_fold.py`: no committed fence depends on it, and it changes no
 production code of its own). Run from `body-layer/`:
 
-    PYTHONPATH=src:../world-model/src .venv/bin/python \\
+    PYTHONPATH=src:../world-model/src:../dcs-coords/src .venv/bin/python \\
         tools/measure_gate_calibration.py [--n 2000] [--smoke]
 """
 
