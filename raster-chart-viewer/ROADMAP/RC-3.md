@@ -603,8 +603,8 @@
   **Review, Performance, Security, DoD:** not run, by the user's lightweight-workflow direction;
   merged on the user's word (*"merge"*). Checks: `node --test` 236/236 on the merged tree.
 
-  **Live:** headless stub (right-click and right-drag store eraser strokes); tools and middle
-  click `#needs-flight` on `main`.
+  **Live:** headless stub (right-click and right-drag store eraser strokes). **Live-accepted
+  2026-12-10** in a real browser (user: *"tested in browser and PASS."*).
 
   **Second-order effect on what follows:** none expected.
 
