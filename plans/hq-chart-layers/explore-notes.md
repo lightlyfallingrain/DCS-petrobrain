@@ -67,7 +67,18 @@ is a 32m-tier chart-pixel <-> DCS x/z fit; the old `world-model/src/raster/regis
 - Trigger: a "send" on MI's briefing page, which does not exist yet — so the MI side of the call
   can be built only once that page exists; the viewer API and the chart fit do not wait for it.
 
-## Still open (for goal-aligner / architect, not asked yet)
+## Answers, round 3 (goal-aligner's questions, `alignment.md`)
+
+1. Second send: *"no replace. New sheet, new drawings. User can delete the old one."*
+2. Where sheets live: *"server and keep binned sheet in bin."*
+3. Accuracy check: *"back when building world model, runways and radio beacon locations were used
+   for syncing. Read notes from that. Plan how to achieve alignment."*
+4. Tap-a-point for MGRS / lat-lon: *"no, drop."*
+5. Start point numbered 0: *"yes"*.
+6. Colours: *"up to REST API caller, they choose color. At map viewer end, we only provide support
+   for drawing. Content can be anything."*
+
+## Still open (superseded in part by round 3)
 
 - Where pushed layers live: the viewer's drawing is in browser `sessionStorage`; a server-side
   store and a page pickup (poll/SSE) are needed. Behaviour when the page is not open, or reloaded.
