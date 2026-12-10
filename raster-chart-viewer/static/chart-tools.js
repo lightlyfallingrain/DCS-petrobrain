@@ -504,12 +504,11 @@
       // OpenSeadragon source). Every surface here is `pointer-events: none` except `#viewer`
       // itself, so this is the only place a press is ever attributed to a tool at all.
       function onPointerDownCapture(e) {
-        // U25: a non-primary mouse button never grabs a tool -- it still reaches `#chart-area`'s
-        // own `contextmenu` listener (index.html), which switches to the hand tool. U47 (user,
-        // 2026-12-10: "on mouse right button drag - same behaviour as shift+left button drag",
-        // "tools mainly"): except the right button on a tool, which grabs it as a Shift +
-        // left press would, Shift held for the whole drag. A plain right-click there still
-        // switches to the hand (index.html tells a click from a drag). Middle button: untouched.
+        // U47 (user, 2026-12-10: "on mouse right button drag - same behaviour as shift+left button
+        // drag", "tools mainly"): the right button on a tool grabs it as a Shift + left press
+        // would, Shift held for the whole press. U48: a plain right-click too (the hand moved to
+        // the middle button). The middle button never grabs a tool: its click reaches index.html,
+        // which switches to the hand.
         var rightShift = e.pointerType === "mouse" && e.button === 2;
         if (e.pointerType === "mouse" && e.button !== 0 && !rightShift) {
           return;

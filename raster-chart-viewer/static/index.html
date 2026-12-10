@@ -512,33 +512,42 @@ PetrobrainWheelPan.attach({
   chartAreaElement: document.getElementById("chart-area")
 });
 
-// U25: a right-click anywhere on the chart switches to the hand tool and suppresses the native
-// context menu, regardless of what was active or what is under the pointer (including a tool
-// instance -- chart-tools.js's own onPointerDownCapture already ignores a non-primary mouse
-// button, so a right-click never grabs a tool first).
-// U47 (user, 2026-12-10: right-button drag "same behaviour as shift+left button drag"; a
-// right-click: "keep as is for now"): only a right-*click* switches to the hand -- a right-button
-// drag (turning a tool, erasing) keeps the tool in hand. A drag is the button moving more than
-// RIGHT_CLICK_SLOP_PX between press and the menu event (Windows sends it on release).
-var RIGHT_CLICK_SLOP_PX = 4;
-var rightPress = null;
-window.addEventListener("pointerdown", function (e) {
-  if (e.pointerType === "mouse" && e.button === 2) {
-    rightPress = { x: e.clientX, y: e.clientY, moved: false };
+// U25 (a right-click switched to the hand), moved to the middle button by U48 (user,
+// 2026-12-10: "lets make it middle (=button 3) click. Then plain right click can erase on map
+// and act on tool"): a middle-button *click* anywhere on the chart switches to the hand tool; the
+// right button is a Shift + left press (U47/U48, chart-tools.js and drawing.js), so its native
+// menu is always suppressed. A click is the middle button moving <= MIDDLE_CLICK_SLOP_PX between
+// press and release; its press is also kept from starting the browser's autoscroll.
+var MIDDLE_CLICK_SLOP_PX = 4;
+var middlePress = null;
+var chartAreaEl = document.getElementById("chart-area");
+chartAreaEl.addEventListener("pointerdown", function (e) {
+  if (e.pointerType === "mouse" && e.button === 1) {
+    middlePress = { x: e.clientX, y: e.clientY, moved: false };
+    e.preventDefault(); // no autoscroll
   }
 }, true);
 window.addEventListener("pointermove", function (e) {
-  if (rightPress && Math.hypot(e.clientX - rightPress.x, e.clientY - rightPress.y) > RIGHT_CLICK_SLOP_PX) {
-    rightPress.moved = true;
+  if (middlePress && Math.hypot(e.clientX - middlePress.x, e.clientY - middlePress.y) > MIDDLE_CLICK_SLOP_PX) {
+    middlePress.moved = true;
   }
 }, true);
-document.getElementById("chart-area").addEventListener("contextmenu", function (e) {
-  e.preventDefault();
-  var dragged = rightPress && rightPress.moved;
-  rightPress = null;
-  if (!dragged) {
-    drawingController.selectHand();
+window.addEventListener("pointerup", function (e) {
+  if (e.pointerType === "mouse" && e.button === 1 && middlePress) {
+    var clicked = !middlePress.moved;
+    middlePress = null;
+    if (clicked) {
+      drawingController.selectHand();
+    }
   }
+}, true);
+chartAreaEl.addEventListener("mousedown", function (e) {
+  if (e.button === 1) {
+    e.preventDefault(); // Chrome starts autoscroll on mousedown, not pointerdown
+  }
+}, true);
+chartAreaEl.addEventListener("contextmenu", function (e) {
+  e.preventDefault();
 });
 
 function renderLayers() {

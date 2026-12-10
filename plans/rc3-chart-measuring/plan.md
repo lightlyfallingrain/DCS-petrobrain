@@ -723,3 +723,11 @@ what RC-B3's look-and-feel pass starts from, but does not block it.
   - A right-*click* (moved <= 4 px) still switches to the hand (U25); a right-*drag* does not, so the
     pen stays in hand after turning a tool or erasing. Middle button unchanged; hand mode: a
     right-drag on the map does nothing new.
+
+- **U48 — The hand moves to the middle button; the right button is always Shift** (user,
+  2026-12-10: *"'A plain right-click still switches to the hand tool.' -> lets make it middle
+  (=button 3) click. Then plain right click can erase on map and act on tool"*). Supersedes U25's
+  right-click and U47's click/drag split: a middle-button click (moved <= 4 px) anywhere on the
+  chart selects the hand (its autoscroll suppressed); any right-button press -- click or drag --
+  is a Shift + left press: on a tool, a Shift press; on the map with a pen, the eraser. The
+  native context menu stays suppressed on the chart.

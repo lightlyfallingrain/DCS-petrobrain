@@ -1701,9 +1701,9 @@
         }
       }
 
-      // U25: a right-click (or any non-primary mouse button) never places a mark -- it only ever
-      // switches to the hand tool (the page's own "contextmenu" listener, selectHand below). Touch
-      // and pen have no secondary-button concept and are unaffected.
+      // U25: a non-primary mouse button never places a mark through OpenSeadragon's press events.
+      // U47/U48: the right button erases through its own pointer events (onRightDown below); the
+      // middle-button click switches to the hand (index.html). Touch and pen are unaffected.
       function isNonPrimaryMouseButton(e) {
         return (
           e.originalEvent &&
