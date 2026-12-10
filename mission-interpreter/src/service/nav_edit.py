@@ -81,15 +81,24 @@ def recompute_nav_table(
     waypoints: Sequence[NavEditWaypoint],
     wp0: Mapping[str, Any],
     world_client: WorldModelClient,
+    wp0_mgrs: str | None,
 ) -> list[NavEditRow]:
     """`wp0` is the stored route's own first point -- `store.load_route(
     key)["route"][0]`'s own dict shape (`x`/`y`/`place_name`), read-only;
-    see the module docstring for why it is never itself editable."""
+    see the module docstring for why it is never itself editable.
+
+    `wp0_mgrs` is WP0's own already-resolved MGRS string (or `None`),
+    computed by the caller via `resolve_wp0_mgrs` -- WP0 cannot change
+    for the life of a `(mission_key, run_id)`, so re-deriving it via a
+    fresh `describe_position` call on every recompute was a wholly
+    wasted ~140-500 ms round trip on every edit
+    (`plans/mi-brief-nav-edit/performance-review.md`, finding 1); the
+    caller (`service.server`) caches this once per key on `RunManager`
+    instead of this function re-resolving it each time."""
     wp0_x = float(wp0["x"])
     wp0_y = float(wp0["y"])
     wp0_raw_place_name = wp0.get("place_name")
     wp0_place_name = wp0_raw_place_name if isinstance(wp0_raw_place_name, str) else None
-    wp0_mgrs = _mgrs_for(world_client, wp0_x, wp0_y)
 
     rows: list[NavEditRow] = [
         NavEditRow(
@@ -179,7 +188,7 @@ def _resolve_waypoint(
     return _Resolved(x, y, full_mgrs, place_name, None)
 
 
-def _mgrs_for(world_client: WorldModelClient, x: float, y: float) -> str | None:
+def resolve_wp0_mgrs(world_client: WorldModelClient, x: float, y: float) -> str | None:
     """`WP0`'s own MGRS string, for display and as the shorthand-
     completion context for row 1 -- resolved the same way `schema.
     briefing_facts._mgrs_from_world_ref` reads it (`describe_position`'s

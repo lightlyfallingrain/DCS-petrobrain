@@ -27,7 +27,11 @@ from fixtures.synthetic_mission import BRIEFING_IMAGE_FILENAME, write_synthetic_
 
 from miz.mission_key import mission_key
 from service.runs import RunManager
-from service.server import MAX_MIZ_BODY_BYTES, MissionInterpreterServer
+from service.server import (
+    _MAX_NAV_EDIT_WAYPOINTS,
+    MAX_MIZ_BODY_BYTES,
+    MissionInterpreterServer,
+)
 from service.store import ReadingStore
 
 
@@ -712,6 +716,58 @@ def test_nav_recompute_rejects_non_list_body(
     )
     assert status == 400
     assert "error" in body
+
+
+def test_nav_recompute_rejects_an_oversized_waypoint_array(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    """[[MI-B9]]: a waypoint array above `_MAX_NAV_EDIT_WAYPOINTS` is
+    rejected with `400` before `recompute_nav_table` ever makes a
+    per-row world-model call."""
+    base_url, _, _ = running_server
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    _post(base_url, f"/readings/{synthetic_key}/full")
+    _wait_for_terminal_state(base_url, synthetic_key)
+
+    oversized = [{"place_name": None, "mgrs": None}] * (_MAX_NAV_EDIT_WAYPOINTS + 1)
+    status, body = _post_json(
+        base_url, f"/missions/{synthetic_key}/nav-recompute", oversized
+    )
+    assert status == 400
+    assert "error" in body
+
+
+def test_nav_recompute_second_call_does_not_re_resolve_wp0(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    """Performance review finding 1: WP0's MGRS is immutable for the
+    life of a run -- a second `/nav-recompute` for the same key must not
+    cost a second `describe_position` round trip for it. A new `PUT` of
+    the same key (a new run, Decision U1) must re-resolve."""
+    from conftest import _WorldModelHandler
+
+    base_url, _, _ = running_server
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    _post(base_url, f"/readings/{synthetic_key}/full")
+    _wait_for_terminal_state(base_url, synthetic_key)
+
+    status, _ = _post_json(base_url, f"/missions/{synthetic_key}/nav-recompute", [])
+    assert status == 200
+    count_after_first = _WorldModelHandler.describe_position_count
+    assert count_after_first > 0
+
+    status, _ = _post_json(base_url, f"/missions/{synthetic_key}/nav-recompute", [])
+    assert status == 200
+    assert _WorldModelHandler.describe_position_count == count_after_first
+
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    status, _ = _post_json(base_url, f"/missions/{synthetic_key}/nav-recompute", [])
+    assert status == 200
+    assert _WorldModelHandler.describe_position_count > count_after_first
 
 
 def test_brief_current_lists_no_images_for_the_default_fixture(

@@ -90,6 +90,11 @@ def world_client() -> Iterator[WorldModelClient]:
 
 
 _WP0 = {"index": 0, "x": 0.0, "y": 0.0, "place_name": "Home Base"}
+#: WP0's own resolved MGRS -- the real caller (`service.server`) now
+#: resolves this once (`resolve_wp0_mgrs`) and threads it in, rather
+#: than `recompute_nav_table` re-deriving it on every call (see that
+#: function's own docstring); matches `_DESCRIBE_POSITION[(0.0, 0.0)]`.
+_WP0_MGRS = "37S BV 00000 00000"
 
 
 def test_clean_edit_computes_leg_and_blank_place_lookup(
@@ -97,7 +102,7 @@ def test_clean_edit_computes_leg_and_blank_place_lookup(
 ) -> None:
     waypoints = [NavEditWaypoint(place_name=None, mgrs="37S BV 10000 10000")]
 
-    rows = recompute_nav_table(waypoints, _WP0, world_client)
+    rows = recompute_nav_table(waypoints, _WP0, world_client, _WP0_MGRS)
 
     assert len(rows) == 2
     assert rows[0].index == 0
@@ -120,7 +125,7 @@ def test_edit_to_done_with_nothing_typed_is_the_callers_job(
     # E3 holds structurally in the browser (no waypoints array means no
     # call at all) -- here, an empty array still recomputes to "just
     # WP0", which is the expected shape for that structural guarantee.
-    rows = recompute_nav_table([], _WP0, world_client)
+    rows = recompute_nav_table([], _WP0, world_client, _WP0_MGRS)
     assert len(rows) == 1
     assert rows[0].true_bearing_deg is None
     assert rows[0].distance_m is None
@@ -133,7 +138,7 @@ def test_bad_row_does_not_cascade_to_later_rows(world_client: WorldModelClient) 
         NavEditWaypoint(place_name="Named", mgrs="10000 20000"),  # digits-only
     ]
 
-    rows = recompute_nav_table(waypoints, _WP0, world_client)
+    rows = recompute_nav_table(waypoints, _WP0, world_client, _WP0_MGRS)
 
     assert len(rows) == 4
     row1, row2, row3 = rows[1], rows[2], rows[3]
@@ -166,7 +171,7 @@ def test_typed_place_name_is_never_overwritten_by_a_lookup(
 ) -> None:
     waypoints = [NavEditWaypoint(place_name="My Own Name", mgrs="37S BV 10000 10000")]
 
-    rows = recompute_nav_table(waypoints, _WP0, world_client)
+    rows = recompute_nav_table(waypoints, _WP0, world_client, _WP0_MGRS)
 
     assert rows[1].place_name == "My Own Name"
 
@@ -176,7 +181,7 @@ def test_unparseable_mgrs_shorthand_is_refused_before_any_lookup(
 ) -> None:
     waypoints = [NavEditWaypoint(place_name=None, mgrs="not an mgrs string")]
 
-    rows = recompute_nav_table(waypoints, _WP0, world_client)
+    rows = recompute_nav_table(waypoints, _WP0, world_client, _WP0_MGRS)
 
     assert rows[1].error is not None
     assert rows[1].mgrs is None
@@ -184,6 +189,6 @@ def test_unparseable_mgrs_shorthand_is_refused_before_any_lookup(
 
 def test_no_position_typed_is_its_own_error(world_client: WorldModelClient) -> None:
     waypoints = [NavEditWaypoint(place_name="Somewhere", mgrs=None)]
-    rows = recompute_nav_table(waypoints, _WP0, world_client)
+    rows = recompute_nav_table(waypoints, _WP0, world_client, _WP0_MGRS)
     assert rows[1].error is not None
     assert rows[1].place_name == "Somewhere"

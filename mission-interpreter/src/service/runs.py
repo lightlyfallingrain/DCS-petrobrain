@@ -32,7 +32,7 @@ import queue
 import sys
 import threading
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, TextIO
@@ -156,6 +156,15 @@ class RunManager:
         # user's own "New run of MI - no" answer), even though the
         # mission key itself is unchanged.
         self._run_seq = 0
+        # WP0's resolved MGRS string, cached per mission key
+        # (`plans/mi-brief-nav-edit/performance-review.md`, finding 1):
+        # WP0 is immutable for the life of a run, so `/nav-recompute`
+        # resolving it fresh on every call was a wholly wasted
+        # ~140-500 ms `describe_position` round trip per request. Popped
+        # on the key's own next `announce_mission_start` (a new `PUT` --
+        # a new run, per Decision U1 above -- even of the same mission
+        # key), same invalidation event as `_run_seq`/`_current_key`.
+        self._wp0_mgrs_cache: dict[str, str | None] = {}
         self._queue: queue.Queue[str] = queue.Queue()
         self._worker = threading.Thread(
             target=self._run_loop, daemon=True, name="mi-run-worker"
@@ -251,6 +260,22 @@ class RunManager:
         with self._records_lock:
             return self._run_seq
 
+    def wp0_mgrs(self, key: str, resolver: Callable[[], str | None]) -> str | None:
+        """The key's WP0 MGRS string, resolved once per key and reused
+        across every `/nav-recompute` call until the key's next `PUT`
+        (see `_wp0_mgrs_cache`'s own docstring above). `resolver` is
+        called -- and may raise -- outside the lock, since it makes a
+        blocking world-model HTTP call; two near-simultaneous cache
+        misses for the same key may both call it once (idempotent,
+        acceptable given how rarely two edits race on a fresh key)."""
+        with self._records_lock:
+            if key in self._wp0_mgrs_cache:
+                return self._wp0_mgrs_cache[key]
+        value = resolver()
+        with self._records_lock:
+            self._wp0_mgrs_cache[key] = value
+        return value
+
     def announce_mission_start(self, key: str) -> None:
         """One line per `PUT /missions/{key}` -- every DCS mission start
         body-layer hands over, reused or new, hot or cold. Also the one
@@ -261,6 +286,7 @@ class RunManager:
         self._current_key = key
         with self._records_lock:
             self._run_seq += 1
+            self._wp0_mgrs_cache.pop(key, None)
         route = self._store.load_route(key) or {}
         start_kind = route.get("start_kind", "unknown")
         saved = (

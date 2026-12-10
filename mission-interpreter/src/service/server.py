@@ -76,7 +76,7 @@ from urllib.parse import urlparse
 from miz.reader import MAX_IMAGE_MEMBER_BYTES, MizParseError, read_capped_zip_member
 from runtime.route_read import RouteRead, read_briefing_images, read_route
 from schema.pilot_brief_page import build_pilot_brief_json
-from service.nav_edit import NavEditWaypoint, recompute_nav_table
+from service.nav_edit import NavEditWaypoint, recompute_nav_table, resolve_wp0_mgrs
 from service.runs import BAD_MISSION_FILE_EXCEPTIONS, RunManager
 from service.store import ReadingStore, is_valid_key
 from world_enrich.world_model_client import WorldModelClient, WorldModelClientError
@@ -114,6 +114,19 @@ _BRIEF_IMAGE_RE = re.compile(r"^/brief/(?P<key>[^/]+)/images/(?P<index>\d+)\.png
 #: most), so reusing this existing cap needs no second, independently-
 #: sized constant.
 MAX_MIZ_BODY_BYTES = 100 * 1024 * 1024
+
+#: Caps the number of waypoint entries `POST /missions/{key}/
+#: nav-recompute` will walk -- a protocol bound, not a behaviour
+#: constant (the real pilot-brief UI never sends more than a few dozen
+#: rows; this is well above any real route). `MAX_MIZ_BODY_BYTES` above
+#: caps request *bytes*, but a minimal waypoint object is small enough
+#: that the byte cap alone still permits roughly a million-plus entries,
+#: and `recompute_nav_table` makes one synchronous world-model HTTP call
+#: per non-blank-`mgrs` row against world-model's single-threaded server
+#: -- an oversized array would wedge every other caller's query for the
+#: duration ([[MI-B9]], security deep analysis). Same shape as
+#: world-model's own `_MAX_KIND_FILTERS` guard.
+_MAX_NAV_EDIT_WAYPOINTS = 500
 
 #: Same content-type table `raster_chart_viewer/server.py` already
 #: established for its own static page -- not a new pattern.
@@ -164,6 +177,11 @@ def _parse_nav_edit_waypoints(data: Any) -> list[NavEditWaypoint]:
     if not isinstance(data, list):
         raise ValueError(  # noqa: TRY004
             "request body must be a JSON array of waypoints"
+        )
+    if len(data) > _MAX_NAV_EDIT_WAYPOINTS:
+        raise ValueError(
+            f"waypoint array has {len(data)} entries, more than the "
+            f"{_MAX_NAV_EDIT_WAYPOINTS} a real route can ever need"
         )
     waypoints: list[NavEditWaypoint] = []
     for index, item in enumerate(data):
@@ -455,7 +473,13 @@ def _make_handler(
                 base_url=manager.world_model_url, theatre=theatre
             )
             try:
-                rows = recompute_nav_table(waypoints, wp0, world_client)
+                wp0_mgrs = manager.wp0_mgrs(
+                    key,
+                    lambda: resolve_wp0_mgrs(
+                        world_client, float(wp0["x"]), float(wp0["y"])
+                    ),
+                )
+                rows = recompute_nav_table(waypoints, wp0, world_client, wp0_mgrs)
             except WorldModelClientError as exc:
                 self._respond_json(503, {"error": f"world-model unreachable: {exc}"})
                 return
