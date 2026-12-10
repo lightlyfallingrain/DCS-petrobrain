@@ -1139,6 +1139,20 @@
         L = L || PEN_LENGTH_PX;
         W = W || PEN_WIDTH_PX;
         dir = dir || POINTER_TOOL_DIR;
+        // U45 (user, 2026-12-10: the pen at the pointer -> "use the textures"): the harppi's pen
+        // picture of that colour, tip on `tip`, running `L` along `dir`; the drawn pencil until it
+        // has loaded.
+        var picture = penPictures[color];
+        if (picture && picture.width > 0) {
+          var g = c || ctx;
+          var thick = (L * picture.width) / picture.height;
+          g.save();
+          g.translate(tip.x, tip.y);
+          g.rotate(Math.atan2(dir.y, dir.x) + Math.PI / 2); // the picture's top along `dir`
+          g.drawImage(picture, -thick / 2, -L, thick, L);
+          g.restore();
+          return;
+        }
         var coneStart = along(tip, 0.22, L, dir);
         var bodyEnd = along(tip, 0.93, L, dir);
         var end = along(tip, 1, L, dir);
@@ -1434,6 +1448,7 @@
           img.onload = function () {
             penPictures[color] = img;
             drawPenPickers();
+            redraw(); // U45: the pen at the pointer too
           };
           img.src = PEN_PICTURES[color];
         });

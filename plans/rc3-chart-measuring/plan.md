@@ -708,3 +708,8 @@ what RC-B3's look-and-feel pass starts from, but does not block it.
     box width (42/504 and 110/504 of it). Wood SVG, sheen and inset shadows removed.
   - **Toolbox pens:** the harppi's pen pictures, lying tip-left, as thick as fit.
   - Vector drawings stay as the fallback until each picture loads.
+
+- **U45 — The pen at the pointer is the pen picture** (user, 2026-12-10: *"'The pen and eraser
+  drawn at the pointer are still the old ones' -> use the textures"*): `drawPenAt` draws the
+  harppi's pen picture of the selected colour, tip on the pointer, same length (64 px) and slant
+  as before. The eraser keeps its drawn look: there is no eraser picture yet.
