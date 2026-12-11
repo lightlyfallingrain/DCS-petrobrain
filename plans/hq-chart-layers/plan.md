@@ -652,6 +652,15 @@ out; robust fitting rejects bad picks. Chart px -> projection -> lat/lon -> DCS 
 (`dcs_coords`, exact). The 2c gate (U6, U7 navaids) then runs against this model. Fallback, if
 the model cannot reach a sane held-out residual: a user click-calibration mode in the viewer.
 
+**Gate run 4 (`stage2-gate-run4-progress.md`): U9 fails.** The 32m mosaic is stitched from
+separately placed paper sheets (~2° of latitude; seams on graticule lines, jogs up to 46 px
+≈ 1.5 km); one projection + one affine reaches only 286 m held-out median (TM, best). Line
+localisation itself is precise (per-band fits 18-37 m); the failure is the sheet structure.
+**U10 (user, 2026-12-11: "option 2"):** the click-calibration fallback -- the user clicks the
+control points in the viewer. Consequence found while scoping it: the fit has to be **per paper
+sheet**, so clicks scale with sheets (a few per sheet), not 15-20 for the whole map as first
+estimated. Shape of the mode still to settle with the user.
+
 ### Decisions Requiring User Input
 
 - **U1: If DCS features sit visibly off their printed counterparts, where does a circle go?**
