@@ -402,20 +402,27 @@
     return found;
   }
 
-  // The nearest navaid-gate ring to `screenPoint` among `ringCandidates` (`{ring, screenPx}`),
-  // within `HIT_RADIUS_SCREEN_PX` -- or null. Deliberately its own, much smaller test than
-  // `hitTest` (no segments, no cycling, no flagging): Navaid-gate mode's own tap handling never
+  // The navaid-gate ring a tap at `screenPoint` answers, or null. `ringCandidates`:
+  // `{ring, screenPx, screenRadius, answered}`. A tap anywhere inside a ring counts (user,
+  // 2026-12-12: a tap on the printed symbol away from the hidden centre must register). Where
+  // rings overlap, an unanswered ring wins over an answered one, then the ring whose centre is
+  // nearest relative to its own radius -- so tapping a second symbol inside an overlap answers
+  // the other ring rather than re-answering the first. Navaid-gate mode's own tap handling never
   // falls through to the Calibrate seam/crossing logic (`decideNavaidTap` below).
   function hitTestNavaidGate(screenPoint, ringCandidates) {
     var best = null;
-    var bestDist = HIT_RADIUS_SCREEN_PX;
+    var bestKey = null;
     (ringCandidates || []).forEach(function (candidate) {
-      if (!isFinitePoint(candidate.screenPx)) {
+      if (!isFinitePoint(candidate.screenPx) || !(candidate.screenRadius > 0)) {
         return;
       }
       var d = Math.hypot(screenPoint[0] - candidate.screenPx[0], screenPoint[1] - candidate.screenPx[1]);
-      if (d <= bestDist) {
-        bestDist = d;
+      if (d > candidate.screenRadius) {
+        return;
+      }
+      var key = [candidate.answered ? 1 : 0, d / candidate.screenRadius];
+      if (bestKey === null || key[0] < bestKey[0] || (key[0] === bestKey[0] && key[1] < bestKey[1])) {
+        bestKey = key;
         best = candidate;
       }
     });
@@ -1153,7 +1160,14 @@
         // answers a navaid ring.
         if (state.navaidGate) {
           var ringCandidates = state.data.navaidGate.map(function (ring) {
-            return { ring: ring, screenPx: toScreen(ring.ringPx) };
+            var centre = toScreen(ring.ringPx);
+            var edge = toScreen([ring.ringPx[0], ring.ringPx[1] + ring.radiusPx]);
+            return {
+              ring: ring,
+              screenPx: centre,
+              screenRadius: Math.hypot(edge[0] - centre[0], edge[1] - centre[1]),
+              answered: Boolean(navaidClickFor(state.data.clicks, ring.id))
+            };
           });
           var ringHit = hitTestNavaidGate(screenPoint, ringCandidates);
           var navaidDecision = decideNavaidTap(moved, ringHit, chartPx);

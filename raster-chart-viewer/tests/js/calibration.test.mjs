@@ -501,14 +501,21 @@ test("navaidClickFor: the latest click naming this id wins, a different id is ig
   assert.equal(Calibration.navaidClickFor(clicks, "NAT"), null);
 });
 
-test("hitTestNavaidGate picks the nearest ring within the hit radius, or null past it", function () {
-  var candidates = [
-    { ring: { id: "ADA" }, screenPx: [100, 100] },
-    { ring: { id: "KTN" }, screenPx: [110, 100] }
-  ];
-  var hit = Calibration.hitTestNavaidGate([108, 100], candidates);
-  assert.equal(hit.ring.id, "KTN");
-  assert.equal(Calibration.hitTestNavaidGate([500, 500], candidates), null);
+test("hitTestNavaidGate: a tap anywhere inside a ring answers it, not only near its centre", function () {
+  var candidates = [{ ring: { id: "ADA" }, screenPx: [100, 100], screenRadius: 200, answered: false }];
+  assert.equal(Calibration.hitTestNavaidGate([250, 100], candidates).ring.id, "ADA");
+  assert.equal(Calibration.hitTestNavaidGate([301, 100], candidates), null);
+});
+
+test("hitTestNavaidGate: in an overlap the nearer centre wins, and an unanswered ring beats an answered one", function () {
+  var a = { ring: { id: "ADN" }, screenPx: [100, 100], screenRadius: 100, answered: false };
+  var b = { ring: { id: "ADA" }, screenPx: [180, 100], screenRadius: 100, answered: false };
+  assert.equal(Calibration.hitTestNavaidGate([130, 100], [a, b]).ring.id, "ADN");
+  assert.equal(Calibration.hitTestNavaidGate([160, 100], [a, b]).ring.id, "ADA");
+  a.answered = true;
+  assert.equal(Calibration.hitTestNavaidGate([130, 100], [a, b]).ring.id, "ADA");
+  // Outside the unanswered ring, the answered one is still re-answerable.
+  assert.equal(Calibration.hitTestNavaidGate([20, 100], [a, b]).ring.id, "ADN");
 });
 
 test("decideNavaidTap: a tap on a ring answers it at the raw tap point, never the ring centre", function () {
