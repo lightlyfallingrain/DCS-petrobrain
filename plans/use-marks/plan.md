@@ -33,7 +33,7 @@ enough to proceed without asking first, since every open question was already cl
 flowchart TD
     subgraph Scan mark command
         A["scan mark N [radius D]"] --> B{mark N exists?}
-        B -- no --> B1["say again, no mark N"]
+        B -- no --> B1["unable, no mark N"]
         B -- yes --> C{reachable now?<br/>sight cone / naked eye / bubble / terrain}
         C -- neither reaches --> C1["unable, beyond range"]
         C -- eye only --> D2[naked-eye circle search]
@@ -66,7 +66,7 @@ flowchart TD
     A["fly to mark N"] --> B{has controls?}
     B -- no --> B1["unable, not flying"]
     B -- yes --> C{mark N exists?}
-    C -- no --> C1["say again, no mark N"]
+    C -- no --> C1["unable, no mark N"]
     C -- yes --> D["turning to mark N, heading XYZ"
     one readback]
     D --> E[MarkFlightGoal: standing state,<br/>mode-agnostic]
@@ -361,3 +361,20 @@ control).
   `CrewConsole`'s own state) — a merge conflict there is expected, not a design collision; neither
   branch should need to change the other's law-facing code, only avoid colliding on line ranges
   inside the same file.
+
+### Amendment 1 (user design review, 2026-12-11)
+
+The diagrams were published for review with the main loop's one correction and four suggestions
+(page: throwaway artifact). User, verbatim: *"approved"*. So:
+
+- **Missing mark → "unable, no mark N"**, not "say again" (the command was understood and cannot
+  be done; BL-19's convention, `[[project-say-again-vs-unable]]`). Both diagrams now say so; every
+  stage and test that renders the missing-mark reply follows.
+- **U1 answered:** `MARK_SCAN_MAX_RADIUS_M` = 10 km (matches `PLAYER_BUBBLE_RADIUS_M`); a larger
+  spoken radius is a grammar non-match → "say again".
+- **U2 answered:** no per-mark "stop watching mark N" in this pass; "cancel watch" ends every
+  mark watch.
+- **U3 answered:** expected-area checks take the shared 6-point terrain-probe budget first; a mark
+  scan that gets too few probes reports "partly hidden" rather than waiting.
+- **Fly-to-mark readback:** "Turning to mark N, heading HHH" (digits spoken as elsewhere), once,
+  at the start.
