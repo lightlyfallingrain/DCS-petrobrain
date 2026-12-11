@@ -48,6 +48,7 @@ listing never names one tier, so it is not a touch point.
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import re
@@ -58,6 +59,12 @@ from typing import Any, Self
 from urllib.parse import parse_qs, urlparse
 
 from raster_chart_viewer.cache import TileCache, compose_view_tile
+from raster_chart_viewer.calibration import (
+    RESULTS_BODY_MAX_BYTES,
+    CalibrationError,
+    CalibrationStore,
+    chart_fingerprint,
+)
 from raster_chart_viewer.chartfit import ChartFit, load_fits_dir
 from raster_chart_viewer.discovery import TerrainIndex, tier_label
 from raster_chart_viewer.mosaic import TILE_SIZE_PX, MosaicGrid
@@ -98,6 +105,15 @@ _API_SHEET_MARKS_RE = re.compile(r"^/api/v1/sheets/(?P<id>[^/]+)/marks$")
 _API_SHEET_PUBLISH_RE = re.compile(r"^/api/v1/sheets/(?P<id>[^/]+)/publish$")
 _API_SHEET_BIN_RE = re.compile(r"^/api/v1/sheets/(?P<id>[^/]+)/bin$")
 _API_SHEET_RE = re.compile(r"^/api/v1/sheets/(?P<id>[^/]+)$")
+
+#: Paper-sheet calibration (plan "Stage 2, revised (U10/U11)", Stage 2.2):
+#: `calibration.CalibrationStore`, one per (terrain, tier).
+_API_CALIBRATION_RE = re.compile(
+    r"^/api/v1/calibration/(?P<terrain>[^/]+)/(?P<tier>[^/]+)$"
+)
+_API_CALIBRATION_RESULTS_RE = re.compile(
+    r"^/api/v1/calibration/(?P<terrain>[^/]+)/(?P<tier>[^/]+)/results$"
+)
 
 #: Ceiling up to which an over-`BODY_MAX_BYTES` request body is still
 #: drained (read and discarded) before answering 400 -- see
@@ -154,6 +170,28 @@ def _build_sheet_stores(
     return stores
 
 
+def _build_calibration_stores(
+    terrains: dict[str, TerrainIndex],
+    grids: dict[tuple[str, str], MosaicGrid],
+    state_dir: Path,
+) -> dict[tuple[str, str], CalibrationStore]:
+    """One `CalibrationStore` per (terrain, tier). Cheap: the chart
+    fingerprint is computed on a store's first request, not here."""
+    stores: dict[tuple[str, str], CalibrationStore] = {}
+    for name, index in terrains.items():
+        for scale, tiles in index.tiers.items():
+            label = tier_label(scale)
+            grid = grids[(name, label)]
+            stores[(name, label)] = CalibrationStore(
+                name,
+                label,
+                (grid.tiles_wide * TILE_SIZE_PX, grid.tiles_tall * TILE_SIZE_PX),
+                functools.partial(chart_fingerprint, tiles),
+                state_dir,
+            )
+    return stores
+
+
 def _reject_json_constants(token: str) -> None:
     """Python's `json` module accepts the non-standard `NaN`/`Infinity`/
     `-Infinity` tokens by default, parsing them to `float('nan')`/`inf`
@@ -172,6 +210,7 @@ def _make_handler(
     static_dir: Path,
     warmup: WarmupScheduler | None,
     sheet_stores: dict[str, SheetStore],
+    calibration_stores: dict[tuple[str, str], CalibrationStore],
 ) -> type[BaseHTTPRequestHandler]:
     resolved_static_dir = static_dir.resolve()
 
@@ -206,7 +245,68 @@ def _make_handler(
                 )
                 return
 
+            calibration_match = _API_CALIBRATION_RE.match(path)
+            if calibration_match is not None:
+                self._handle_get_calibration(
+                    calibration_match.group("terrain"),
+                    calibration_match.group("tier"),
+                    urlparse(self.path).query,
+                )
+                return
+
             self._serve_static(path)
+
+        def do_PUT(self) -> None:
+            path = urlparse(self.path).path
+
+            results_match = _API_CALIBRATION_RESULTS_RE.match(path)
+            if results_match is not None:
+                self._handle_put_results(
+                    results_match.group("terrain"), results_match.group("tier")
+                )
+                return
+
+            self._respond_json(404, {"error": f"not found: {path}"})
+
+        def _calibration_store(
+            self, terrain: str, tier: str
+        ) -> CalibrationStore | None:
+            """The store for (terrain, tier), or `None` after sending 404
+            (an unknown terrain/tier, or a server with no `state_dir`)."""
+            store = calibration_stores.get((terrain, tier))
+            if store is None:
+                self._respond_json(
+                    404, {"error": f"no calibration for {terrain!r}/{tier!r}"}
+                )
+            return store
+
+        def _handle_get_calibration(self, terrain: str, tier: str, query: str) -> None:
+            store = self._calibration_store(terrain, tier)
+            if store is None:
+                return
+            since_values = parse_qs(query).get("since")
+            since: int | None = None
+            if since_values:
+                try:
+                    since = int(since_values[0])
+                except ValueError:
+                    since = None
+            try:
+                self._respond_json(200, store.get(since))
+            except CalibrationError as exc:
+                self._respond_json(exc.status, exc.body())
+
+        def _handle_put_results(self, terrain: str, tier: str) -> None:
+            store = self._calibration_store(terrain, tier)
+            if store is None:
+                return
+            body = self._read_json_body(RESULTS_BODY_MAX_BYTES)
+            if body is None:
+                return
+            try:
+                self._respond_json(200, store.put_results(body))
+            except CalibrationError as exc:
+                self._respond_json(exc.status, exc.body())
 
         def do_POST(self) -> None:
             path = urlparse(self.path).path
@@ -335,7 +435,7 @@ def _make_handler(
                     return store
             return None
 
-        def _read_json_body(self) -> Any:
+        def _read_json_body(self, max_bytes: int = BODY_MAX_BYTES) -> Any:
             """Reads and parses the request body, applying the same
             bounds every HQ route needs: a `Content-Length` that is
             missing, not an integer, or over `BODY_MAX_BYTES` is 400
@@ -360,13 +460,13 @@ def _make_handler(
                 length = int(length_header) if length_header is not None else -1
             except ValueError:
                 length = -1
-            if length < 0 or length > BODY_MAX_BYTES:
+            if length < 0 or length > max_bytes:
                 if 0 <= length <= _BODY_DRAIN_MAX_BYTES:
                     self.rfile.read(length)
                 else:
                     self.close_connection = True
                 self._respond_json(
-                    400, {"error": f"Content-Length must be 0 to {BODY_MAX_BYTES}"}
+                    400, {"error": f"Content-Length must be 0 to {max_bytes}"}
                 )
                 return None
             raw_body = self.rfile.read(length) if length > 0 else b""
@@ -553,6 +653,12 @@ class RasterChartViewerServer:
             if state_dir is not None
             else {}
         )
+        # Paper-sheet calibration needs only somewhere to persist, not a fit.
+        self._calibration_stores = (
+            _build_calibration_stores(terrains, self._grids, state_dir)
+            if state_dir is not None
+            else {}
+        )
         self._httpd: ThreadingHTTPServer | None = None
 
     def __enter__(self) -> Self:
@@ -585,6 +691,7 @@ class RasterChartViewerServer:
                 self._static_dir,
                 self._warmup,
                 self._sheet_stores,
+                self._calibration_stores,
             ),
         )
         logger.info("raster chart viewer listening on %s:%d", self._host, self.port)

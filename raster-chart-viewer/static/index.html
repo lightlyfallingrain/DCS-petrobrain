@@ -43,6 +43,18 @@
     border-color: #5b7fb0;
   }
   #status { font-size: 13px; color: #999; margin-left: auto; }
+  .toolbar-toggle {
+    background: #2a2a2a;
+    color: #e8e8e8;
+    border: 1px solid #3a3a3a;
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .toolbar-toggle.active { background: #3d5a80; border-color: #5b7fb0; }
+  .toolbar-toggle:disabled { opacity: 0.4; cursor: default; }
+  #calib-status { font-size: 13px; color: #c9c; }
+  /* Display only: input reaches the viewer and the drawing overlays as before. */
+  #calib-overlay { position: absolute; top: 0; left: 0; right: 0; bottom: 0; pointer-events: none; }
   /* The shared positioning frame for the OpenSeadragon viewer, the RC-2 drawing overlay and the
      RC-3 tools overlay -- a common ancestor chart-tools.js's own gesture arbitration needs (its
      own module comment on this). #viewer, #draw-overlay and #tools-overlay are all absolutely
@@ -268,10 +280,15 @@
   <select id="terrain-select"></select>
   <span>Tier</span>
   <div id="tier-buttons"></div>
+  <button id="calib-btn" class="toolbar-toggle" type="button" title="Show the measured paper sheets of the 32 m chart">Calibrate</button>
+  <button id="calib-lines-btn" class="toolbar-toggle" type="button" title="Also show every whole-degree line, not only sheet borders">lines</button>
+  <span id="calib-status"></span>
   <span id="status"></span>
 </div>
 <div id="chart-area">
   <div id="viewer"></div>
+  <!-- RC-4 Stage 2.2: the paper-sheet calibration overlay, read-only, under the drawing. -->
+  <canvas id="calib-overlay"></canvas>
   <canvas id="draw-overlay"></canvas>
   <canvas id="tools-overlay"></canvas>
   <canvas id="pointer-overlay"></canvas>
@@ -297,6 +314,7 @@
 <script src="toolbox.js"></script>
 <script src="wheel-pan.js"></script>
 <script src="hq-sheets.js"></script>
+<script src="calibration.js"></script>
 <script>
 "use strict";
 
@@ -396,6 +414,20 @@ drawingController = PetrobrainDrawing.createController({
 // opened, the same onTierOpened convention as every other controller here.
 var hqSheetsController = PetrobrainHqSheets.createController({
   drawingController: drawingController
+});
+
+// RC-4 Stage 2.2: the paper-sheet calibration overlay (calibration.js), read-only. `?calibrate=1`
+// opens with it on, for a screenshot; `&lines=1` also shows the non-seam degree lines.
+var pageParams = new URLSearchParams(window.location.search);
+var calibrationController = PetrobrainCalibration.createController({
+  viewer: viewer,
+  canvas: document.getElementById("calib-overlay"),
+  viewerElement: document.getElementById("viewer"),
+  toggleButton: document.getElementById("calib-btn"),
+  linesButton: document.getElementById("calib-lines-btn"),
+  statusElement: document.getElementById("calib-status"),
+  initiallyOn: pageParams.get("calibrate") === "1",
+  initiallyLines: pageParams.get("lines") === "1"
 });
 
 // RC-3: the measuring ruler. ruler.js owns the ruler's own shape (hit-testing, handle-dragging,
@@ -847,6 +879,7 @@ function openTier(terrain, tier, keepView) {
       harppiController.onTierOpened(terrain, tier);
       roseController.onTierOpened(terrain, tier);
       hqSheetsController.onTierOpened(terrain, tier);
+      calibrationController.onTierOpened(terrain, tier);
       renderLayers();
       setStatus(terrain + " / " + tier);
     })
@@ -898,7 +931,11 @@ fetchJson("terrains").then(function (data) {
     terrainSelect.appendChild(option);
   });
   if (data.terrains.length > 0) {
-    populateTiers(data.terrains[0]);
+    // `?terrain=<name>` opens that terrain instead of the first one listed.
+    var wanted = pageParams.get("terrain");
+    var first = data.terrains.indexOf(wanted) >= 0 ? wanted : data.terrains[0];
+    terrainSelect.value = first;
+    populateTiers(first);
   } else {
     setStatus("no terrains discovered");
   }

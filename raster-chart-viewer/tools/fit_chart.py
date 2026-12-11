@@ -57,10 +57,15 @@ reshaping anything.
 from __future__ import annotations
 
 import argparse
+import datetime
+import hashlib
 import json
 import math
 import statistics
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -70,6 +75,7 @@ _RC_ROOT = _TOOLS_DIR.parent
 sys.path.insert(0, str(_RC_ROOT / "src"))
 sys.path.insert(0, str(_RC_ROOT.parent / "dcs-coords" / "src"))
 
+import chartlines
 from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
 
 # `_utm_zone` is mgrs.py's own "natural zone for this lat/lon" rule (module
@@ -79,6 +85,7 @@ from dcs_coords.mgrs import _utm_zone, utm_to_wgs84, wgs84_to_utm
 from PIL import Image, ImageDraw
 
 from raster_chart_viewer import chartfit_solve
+from raster_chart_viewer.calibration import chart_fingerprint
 from raster_chart_viewer.chartfit_solve import (
     AffineParams,
     ControlPoint,
@@ -1554,6 +1561,161 @@ def cmd_grid100_gate(
 # --------------------------------------------------------------------------
 
 
+# --------------------------------------------------------------------------
+# calibrate (plan "Stage 2, revised (U10/U11)", Stage 2.1/2.2): the paper
+# sheet map, measured from the chart and pushed to the viewer server.
+# --------------------------------------------------------------------------
+
+#: The tool's on-disk survey cache, beside the tile cache (`cache/`,
+#: gitignored): DCS-derived, never committed.
+_DEFAULT_CALIBRATION_CACHE = _RC_ROOT / "cache" / "calibration"
+_DEFAULT_STATE_DIR = _RC_ROOT / "state"
+
+
+def _http_json(method: str, url: str, body: Any = None) -> tuple[int, Any]:
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    request = urllib.request.Request(
+        url, data=data, method=method, headers={"Content-Type": "application/json"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as resp:
+            return resp.status, json.loads(resp.read() or b"null")
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read() or b"null")
+
+
+def load_or_survey(
+    source: ChartSource,
+    seed_path: Path,
+    fingerprint: str,
+    cache_dir: Path,
+    terrain: str,
+    tier: str,
+) -> chartlines.Survey:
+    """The cached survey for this chart, seed and survey version, or a new
+    one (minutes: every graticule edge, read from the zip)."""
+    seed_bytes = seed_path.read_bytes()
+    seed = chartlines.parse_seed(json.loads(seed_bytes))
+    seed_hash = hashlib.sha256(seed_bytes).hexdigest()[:12]
+    cache_path = (
+        cache_dir
+        / f"survey-{terrain}-{tier}-{fingerprint[:16]}-{seed_hash}-v{chartlines.SURVEY_VERSION}.json"
+    )
+    if cache_path.is_file():
+        print(f"survey: cached {cache_path}")
+        return chartlines.survey_from_json(json.loads(cache_path.read_text("utf-8")))
+    pixels = chartlines.ChartPixelSource(source.grid, source.tiles, source.reader)
+    survey = chartlines.survey_graticule(pixels, seed, log=print)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_path.write_text(json.dumps(chartlines.survey_to_json(survey)), "utf-8")
+    print(f"survey: written {cache_path}")
+    return survey
+
+
+def calibration_report(survey: chartlines.Survey, results: dict[str, Any]) -> str:
+    """Plain-text summary: the jog grid, edge states and the paper sheets."""
+    lines: list[str] = []
+    (lat0, lat1), (lon0, lon1) = survey.lat_range, survey.lon_range
+    for attr, title in (
+        ("meridian_px", "meridian jog at each crossing (col south - col north), px"),
+        ("parallel_px", "parallel jog at each crossing (row east - row west), px"),
+    ):
+        lines.append(title)
+        lines.append(
+            "lat\\lon " + "".join(f"{lon:6d}" for lon in range(lon0, lon1 + 1))
+        )
+        for lat in range(lat1, lat0 - 1, -1):
+            row = []
+            for lon in range(lon0, lon1 + 1):
+                jog = survey.jogs.get((lat, lon))
+                value = None if jog is None else getattr(jog, attr)
+                row.append("     ." if value is None else f"{value:6.1f}")
+            lines.append(f"{lat:7d} " + "".join(row))
+        lines.append("")
+    segments = cast("list[dict[str, Any]]", results["segments"])
+    counts: dict[str, int] = {}
+    for seg in segments:
+        counts[seg["state"]] = counts.get(seg["state"], 0) + 1
+    lines.append(f"edges: {len(segments)} {dict(sorted(counts.items()))}")
+    lines.append(
+        "seams: " + ", ".join(s["id"] for s in segments if s["state"] == "seam")
+    )
+    lines.append(
+        "unsure: " + ", ".join(s["id"] for s in segments if s["state"] == "unsure")
+    )
+    sheets = cast("list[dict[str, Any]]", results["sheets"])
+    lines.append(f"paper sheets: {len(sheets)}")
+    for sheet in sheets:
+        cells = sheet["cells"]
+        lat_lo = min(c[0] for c in cells)
+        lat_hi = max(c[0] for c in cells) + 1
+        lon_lo = min(c[1] for c in cells)
+        lon_hi = max(c[1] for c in cells) + 1
+        flags = ("" if sheet["rectangular"] else " irregular") + (
+            " unsure" if sheet["unsure"] else ""
+        )
+        lines.append(
+            f"  {sheet['id']}: {lat_lo}-{lat_hi}N {lon_lo}-{lon_hi}E, "
+            f"{len(cells)} cells{flags}"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def cmd_calibrate_once(
+    dcs_install: Path,
+    terrain: str,
+    tier: str,
+    seed_path: Path,
+    cache_dir: Path,
+    server: str | None,
+    report_out: Path | None,
+) -> dict[str, Any]:
+    """Survey (or load the cached survey), build the sheet map and, with
+    `server`, `PUT` it as the calibration results. Overrides and anchor
+    clicks are Stage 2.3/2.4; the results carry the server's current click
+    revision so a later click marks them out of date."""
+    source = open_chart_source(dcs_install, terrain, tier)
+    fingerprint = chart_fingerprint(source.tiles)
+    survey = load_or_survey(source, seed_path, fingerprint, cache_dir, terrain, tier)
+    base = (
+        None
+        if server is None
+        else server.rstrip("/")
+        + (
+            f"/api/v1/calibration/{urllib.parse.quote(terrain)}/{urllib.parse.quote(tier)}"
+        )
+    )
+    clicks_revision = 0
+    if base is not None:
+        status, body = _http_json("GET", base)
+        if status != 200 or not isinstance(body, dict):
+            raise SystemExit(f"GET {base}: HTTP {status} {body!r}")
+        if body.get("chart_fingerprint") != fingerprint:
+            raise SystemExit(
+                "the server reads a different chart than this tool "
+                f"({body.get('chart_fingerprint')} vs {fingerprint})"
+            )
+        clicks_revision = int(body["clicks_revision"])
+    results = chartlines.build_results(
+        survey,
+        {},
+        chart_fingerprint=fingerprint,
+        clicks_revision=clicks_revision,
+        generated_at=datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+    )
+    report = calibration_report(survey, results)
+    print(report)
+    if report_out is not None:
+        report_out.write_text(report, "utf-8")
+    if base is not None:
+        size = len(json.dumps(results).encode("utf-8"))
+        status, body = _http_json("PUT", base + "/results", results)
+        print(f"PUT {base}/results ({size} bytes): HTTP {status} {body}")
+        if status != 200:
+            raise SystemExit(1)
+    return results
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1650,6 +1812,29 @@ def _build_parser() -> argparse.ArgumentParser:
     grid100_gate.add_argument("--min-sheets", type=int, default=4)
     grid100_gate.add_argument("--report-out", type=Path, required=True)
     grid100_gate.add_argument("--svg-out", type=Path, default=None)
+
+    calibrate = sub.add_parser("calibrate")
+    calibrate.add_argument(
+        "--once",
+        action="store_true",
+        required=True,
+        help="Survey, build the sheet map and push it once (--watch is Stage 2.3).",
+    )
+    calibrate.add_argument("--dcs-install", type=Path, required=True)
+    calibrate.add_argument("--terrain", default="Syria")
+    calibrate.add_argument("--tier", default="32m")
+    calibrate.add_argument(
+        "--seed",
+        type=Path,
+        default=None,
+        help="Seed crossings; default <state-dir>/calibration-<terrain>-<tier>.seed.json.",
+    )
+    calibrate.add_argument("--state-dir", type=Path, default=_DEFAULT_STATE_DIR)
+    calibrate.add_argument("--cache-dir", type=Path, default=_DEFAULT_CALIBRATION_CACHE)
+    calibrate.add_argument(
+        "--server", default=None, help="Viewer base URL, e.g. http://127.0.0.1:7801"
+    )
+    calibrate.add_argument("--report-out", type=Path, default=None)
 
     return parser
 
@@ -1758,6 +1943,19 @@ def main(argv: list[str] | None = None) -> None:
             args.svg_out,
         )
         print(json.dumps(result["verdict"], indent=2))
+    elif args.command == "calibrate":
+        seed = args.seed or (
+            args.state_dir / f"calibration-{args.terrain}-{args.tier}.seed.json"
+        )
+        cmd_calibrate_once(
+            args.dcs_install,
+            args.terrain,
+            args.tier,
+            seed,
+            args.cache_dir,
+            args.server,
+            args.report_out,
+        )
 
 
 if __name__ == "__main__":
