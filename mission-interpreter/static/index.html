@@ -81,7 +81,21 @@
   figure img { width: 100%; height: auto; border-radius: 4px; border: 1px solid var(--rule); display: block; }
   figcaption { font-size: 12px; color: var(--muted); }
   .empty { color: var(--muted); font-style: italic; }
-  #error { color: var(--red); }
+  /* Errors: a floating banner across the top, visible on every tab,
+     closed with its x (2026-12-11, user: "make them a floating banner
+     at top of page, so they are always visible. With 'x' on right edge
+     to close it"). A new error replaces the text and shows it again. */
+  #error {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 20;
+    display: flex; align-items: flex-start; gap: 12px;
+    padding: 8px 12px 8px 16px; background: var(--red-soft); color: var(--red);
+    border-bottom: 1px solid var(--red); box-shadow: var(--shadow);
+  }
+  #error-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  #error-close {
+    flex: 0 0 auto; background: transparent; border: none; color: var(--red);
+    font-size: 18px; line-height: 1; padding: 0 4px; cursor: pointer;
+  }
   /* Nav-plan edit mode (`plans/mi-brief-nav-edit/plan.md`). */
   .sec-header { display: flex; justify-content: space-between; align-items: baseline; }
   button.nav-btn {
@@ -173,6 +187,10 @@
 </style>
 </head>
 <body>
+<div id="error" role="alert" hidden>
+  <span id="error-text"></span>
+  <button type="button" id="error-close" aria-label="Close">×</button>
+</div>
 <div class="shell">
 <nav class="tabrail" role="tablist" aria-orientation="vertical" aria-label="Pages">
   <button role="tab" id="tab-briefing" aria-controls="panel-briefing" aria-selected="true" tabindex="0">Briefing</button>
@@ -184,7 +202,6 @@
     <h1>Pilot brief</h1>
     <p class="sub" id="mission-key">Loading...</p>
   </header>
-  <div id="error"></div>
   <div class="cols" id="brief" hidden>
     <div style="display:grid;gap:20px;min-width:0" id="brief-left"></div>
     <div class="card imgs" id="brief-images"></div>
@@ -203,6 +220,14 @@
 </div>
 <script>
 "use strict";
+
+function showError(message) {
+  document.getElementById("error-text").textContent = message;
+  document.getElementById("error").hidden = false;
+}
+document.getElementById("error-close").addEventListener("click", function () {
+  document.getElementById("error").hidden = true;
+});
 
 // Tab switching for the left-edge tab panel: show the selected tab's
 // panel, hide the others; Up/Down/Home/End move between tabs.
@@ -643,8 +668,8 @@ function runNavRecompute(page) {
     // The previous table stays displayed -- surfaced as a page error,
     // never a silent no-op (the pilot typed something and nothing
     // visibly happened would be worse than a visible failure).
-    document.getElementById("error").textContent =
-      "nav plan recompute failed: " + String(err.message || err);
+    showError(
+      "nav plan recompute failed: " + String(err.message || err));
   });
 }
 
@@ -1348,7 +1373,7 @@ function load() {
     .then(function (page) { render(page); return page; })
     .catch(function (err) {
       document.getElementById("mission-key").textContent = "No brief available";
-      document.getElementById("error").textContent = String(err.message || err);
+      showError(String(err.message || err));
     });
 }
 
