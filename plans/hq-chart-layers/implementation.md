@@ -588,3 +588,85 @@ Saved `.claude/agent-memory/implementer/project_hq_chart_layers_teal_grid_corner
 (what the Gaziantep investigation found, and why "tens of metres" corner residual is the tell) and
 `.claude/agent-memory/implementer/feedback_rough_affine_seed_relative_not_absolute.md` (the
 anchoring fix), both staged with the rest of this commit.
+
+---
+
+### Implementation Summary — Stage 2 revised (U10/U11), Stages 2.1 and 2.2 (2026-12-11)
+
+Built the graticule localiser and the paper-sheet map (2.1), then the calibration routes, the
+read-only overlay and `fit_chart.py calibrate --once` (2.2). Ran it for real against Syria 32m;
+results are in the scratch state dir, never committed. Stopped before 2.3 as briefed.
+
+### Files Changed
+- `raster-chart-viewer/tools/chartlines.py` (new) — Pillow-only localiser (black/teal score
+  strips, FWHM/coverage/dominance checks), two-pass survey from the seed, the per-crossing jog
+  measured on a 60 px segment beside the crossing, the 1′ tick localiser, `build_results`.
+- `raster-chart-viewer/src/raster_chart_viewer/paper_sheets.py` (new) — `GridEdge` keys, the
+  three seam signs, `classify_edge`, union-find `assemble_sheets`, `sheet_boundary` outlines.
+- `raster-chart-viewer/src/raster_chart_viewer/calibration.py` (new) — results schema 1 and its
+  validator, `chart_fingerprint`, `CalibrationStore` (atomic replace, 409 `stale`).
+- `raster-chart-viewer/src/raster_chart_viewer/server.py` — `GET /api/v1/calibration/<t>/<tier>`
+  (`?since=`), `PUT .../results`; `_read_json_body` takes a cap.
+- `raster-chart-viewer/static/calibration.js` (new), `static/index.html` — overlay canvas,
+  "Calibrate" and "lines" toggles, `?terrain=`, `?calibrate=1`, `&lines=1`.
+- `raster-chart-viewer/tools/fit_chart.py` — `calibrate --once` subcommand; survey cached in
+  `cache/calibration/` keyed by chart fingerprint, seed hash and `SURVEY_VERSION`.
+- `raster-chart-viewer/pyproject.toml` — pytest `pythonpath` gains `tools`.
+
+### Tests Added
+- `tests/test_chartlines.py` — line position ≤ 0.5 px (5 vertical, 3 horizontal offsets);
+  injected meridian jogs 4.5/6/−9/15 px and a −7 px parallel jog found within 1 px; continuous
+  lines show < 1 px; doubled vs single line; side colours on one and two papers; seed nan/inf
+  and shape refusals; `build_results` validates, and an override closes a sheet.
+- `tests/test_paper_sheets.py` — signs (incl. nan jogs), classification table, assembly
+  (closed / unclosed seam, unsure edge, L-shape, NW numbering), outlines, `edge_between`.
+- `tests/test_projection_fit.py` — `fit_projection_model` recovers TM lon0 (±0.05°) and LCC
+  lat1 (±0.2°) through 1.5 px noise and 5% outliers, all outliers rejected, ≤ 1% clean ones;
+  `holdout_by_group`; non-finite `ChartControl`; pyproj cross-check (skips in the project venv,
+  which has no pyproj — run by hand in the scratch venv: passes).
+- `tests/test_calibration.py` — schema, nan/inf in px/jogs/residual, px outside the mosaic,
+  ids/states, caps, store round trip + persistence + no temp file, `since`, both 409s,
+  results withheld on a changed chart, invalid file ignored, 503 on unreadable zip, fingerprint
+  changes with contents; routes: GET/PUT/GET, 409, `NaN`/`Infinity`/`-Infinity` → 400,
+  400 with `path`, body over cap, unknown tier.
+- `tests/js/calibration.test.mjs` — parse (drops bad items one by one), unchanged poll,
+  chart changed, updating, styles, projection.
+
+### Checks
+- raster-chart-viewer: ruff format --check pass; ruff check pass; mypy --strict src pass (also
+  `tools/chartlines.py` and the new tests); pytest 259 passed, 1 skipped; node --test 267 pass.
+- `mypy tools/fit_chart.py` reports pyproj missing (via `dcs_coords`) — the project venv has no
+  pyproj; not introduced here.
+
+### Decisions not spelled out by the plan
+- **Pillow only, no numpy** (U13 allowed numpy): every profile is a Pillow affine strip plus a
+  BOX column mean; ~23 s per pass over 3257 segments.
+- **Tint sign compares the across-line difference along the edge** (median difference vs its
+  spread), not each side's own variation: terrain tints change along an edge on both sides alike.
+- **Results body cap 2 MiB, not the plan's "same as /api/v1" 256 KiB.** Measured 119,222 bytes
+  for the 2-sheet map; outlines repeat their border traces, so a ~20-sheet map can pass 256 KiB.
+- The seed lives in the gitignored state dir (`calibration-<terrain>-<tier>.seed.json`), 7
+  crossings from the stage-2 gate report.
+
+### Notable Discoveries
+- **Run 4's jog table is not reproduced, and it is run 4 that is wrong.** By-eye 4× crops agree
+  with this localiser at 9 of 9 crossings checked (e.g. 36N/34E: eye ≈ −65, now −61.3, run 4
+  −22; 36N/41E: eye ≈ −47, now −49.5, run 4 +46), and run 4's own by-eye Aleppo reading (−15)
+  matches now (−14.9) better than its table (−20). Most likely cause: run 4's piecewise predictor
+  put its own steps into the offsets.
+- **Seams seen:** 36N strongly (33–41E, jogs −9…−61, tint step 64–96); 32E meridian 32–36N
+  (tint ~98); 32N in parts; 39E is a doubled neatline (two lines ~8 px apart).
+- **Only 2 paper sheets assemble** (P01 112 cells irregular/unsure, P02 12 cells unsure): 21
+  edges seam, 9 unsure, 194 not_seam. Many real borders show no sign on some edges (e.g. the
+  32E border north of 36N, the 39E line where both papers share a tone), so a seam line does not
+  close and the sheets join round its open end. This is what 2.3's taps are for; thresholds were
+  not tuned to force a count.
+- **1′ ticks exist** (≈ 46.7 px per minute of longitude along 36N, ≈ 58 px per minute of
+  latitude); `localise_ticks` is written but has no test and has not been run over the real survey.
+- **Headless Chrome screenshots misplace any canvas overlay** by half the capture resize (page
+  laid out 1352×760, captured 1370×856 → (9, 48) px), because OSD re-centres after JS last ran.
+  Traces are on the printed lines in chart px (checked by crop, and served tiles match the
+  reader at levels 3 and 5 exactly); in the live page the lines sit on the chart's own.
+
+### Comments pruned
+None — new files, and the touched existing blocks carried no stale comment.
