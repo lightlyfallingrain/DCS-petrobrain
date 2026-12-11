@@ -24,6 +24,7 @@ from rule_patterns import (
     generate_samples,
     match_pattern,
     match_pattern_with_ratio,
+    match_rule_with_ratio,
     parse_pattern,
     rule_anchor_words,
     rule_words,
@@ -344,9 +345,138 @@ class TestGenerateSamples:
         assert generate_samples(rule) == ["mark here", "mark this position"]
 
 
+class TestMatchRuleWithRatio:
+    """D22/D24 -- `match_rule_with_ratio` tries every pattern of a rule
+    and returns the best-scoring one. Required Fix 1
+    (`plans/speech-rules/review-multi-pattern.md`): the plan's own
+    Stage 2/3 test-impact list named this behaviour and it did not land
+    in the first implementation pass."""
+
+    def test_picks_the_higher_ratio_pattern_regardless_of_declaration_order(
+        self,
+    ) -> None:
+        """Pattern 0 ("mark hear") only fuzzy-matches the utterance --
+        "hear"/"here" scores 0.75 (measured,
+        `difflib.SequenceMatcher(None, "hear", "here").ratio()`), mean
+        0.875 with the exact "mark". Pattern 1 ("mark here") matches
+        exactly (1.0). The higher-ratio pattern wins even though it is
+        declared second -- this is not just "the last one iterated
+        wins", confirmed by the declaration-order tie-break tests
+        below, which use the same two-pattern shape and get the
+        opposite answer when the ratios are equal."""
+        rule = CompiledRule(
+            id="mark_here",
+            patterns=(
+                CompiledPattern("mark hear", parse_pattern("mark hear")),
+                CompiledPattern("mark here", parse_pattern("mark here")),
+            ),
+        )
+        result = match_rule_with_ratio(rule, _words("mark here"))
+        assert result is not None
+        _, ratio, _ = result
+        assert ratio == 1.0
+
+    def test_an_exact_tie_between_two_patterns_breaks_by_declaration_order(
+        self,
+    ) -> None:
+        """Both patterns resolve "mark here" at ratio 1.0 -- the
+        earlier-declared pattern's own slots win (the word-set pattern,
+        declared first, fills `verb`), not the later plain-literal
+        pattern's (which fills nothing)."""
+        rule = CompiledRule(
+            id="mark_here",
+            patterns=(
+                CompiledPattern(
+                    "<verb:mark|note> here", parse_pattern("<verb:mark|note> here")
+                ),
+                CompiledPattern("mark here", parse_pattern("mark here")),
+            ),
+        )
+        result = match_rule_with_ratio(rule, _words("mark here"))
+        assert result is not None
+        slots, ratio, _ = result
+        assert ratio == 1.0
+        assert slots == {"verb": "mark"}
+
+    def test_declaration_order_tie_break_is_not_an_iteration_accident(
+        self,
+    ) -> None:
+        """The same two patterns as the test above, declared in the
+        opposite order -- the winner flips too (now the plain-literal
+        pattern, declared first, fills nothing), proving the previous
+        test's outcome came from declaration order and not from some
+        other property of the word-set pattern (e.g. "later pattern
+        always wins", which the previous test alone could not rule
+        out)."""
+        rule = CompiledRule(
+            id="mark_here",
+            patterns=(
+                CompiledPattern("mark here", parse_pattern("mark here")),
+                CompiledPattern(
+                    "<verb:mark|note> here", parse_pattern("<verb:mark|note> here")
+                ),
+            ),
+        )
+        result = match_rule_with_ratio(rule, _words("mark here"))
+        assert result is not None
+        slots, ratio, _ = result
+        assert ratio == 1.0
+        assert slots == {}
+
+
 class TestCompileRules:
     def _no_legacy_hit(self, text: str) -> LegacyProbeResult:
         return LegacyProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
+
+    def test_a_rules_own_several_patterns_never_collide_with_each_other(
+        self,
+    ) -> None:
+        """D23 -- the rule x rule collision pass never compares a rule
+        against itself. A real proof, not a vacuous pass: both of this
+        rule's own patterns are the identical literal wording, which --
+        if the pass ever offered one `CompiledRule` against itself --
+        would score an exact tie (`own_ratio == other_ratio == 1.0`,
+        `_is_genuine_collision`'s own criterion) and disable it. No
+        other rule is present, so the only way this could be rejected
+        here is a bug comparing the rule to itself."""
+        accepted, rejected = compile_rules(
+            [("mark_here", ("mark here", "mark here"))],
+            legacy_probe=self._no_legacy_hit,
+            free_speech_guard=(),
+        )
+        assert [r.id for r in accepted] == ["mark_here"]
+        assert rejected == []
+
+    def test_a_bad_pattern_at_index_1_rejects_the_whole_rule_naming_that_index(
+        self,
+    ) -> None:
+        accepted, rejected = compile_rules(
+            [("mark_here", ("mark here", "scan <deg:bearing>"))],
+            legacy_probe=self._no_legacy_hit,
+            free_speech_guard=(),
+        )
+        assert accepted == []
+        assert len(rejected) == 1
+        assert rejected[0].id == "mark_here"
+        assert "pattern 1" in rejected[0].reason
+
+    def test_one_of_several_patterns_colliding_with_another_rule_disables_both(
+        self,
+    ) -> None:
+        """D23's other half -- a genuine collision between *one* of a
+        multi-pattern rule's own patterns and a different rule's only
+        pattern still disables both, exactly as D9/U10 already requires
+        between two single-pattern rules."""
+        accepted, rejected = compile_rules(
+            [
+                ("mark_here", ("mark here", "scan left")),
+                ("scan_left_other", ("scan left",)),
+            ],
+            legacy_probe=self._no_legacy_hit,
+            free_speech_guard=(),
+        )
+        assert accepted == []
+        assert {r.id for r in rejected} == {"mark_here", "scan_left_other"}
 
     def test_a_valid_rule_is_accepted(self) -> None:
         accepted, rejected = compile_rules(

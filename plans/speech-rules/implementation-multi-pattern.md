@@ -98,3 +98,54 @@ the `mark_here`-style README example.
 - Tests: audio-adapter full suite 575 passed, 2 skipped; body-layer full suite collects cleanly
   (smoke), targeted rule-matching selection 183 passed; `tools/check_rules.py` (standalone +
   against a real audio-adapter subprocess) reports 0 problems on all 3 shipped rule files.
+
+### Review-fix round (`plans/speech-rules/review-multi-pattern.md`, 2026-12-11)
+
+**Required Fix 1** — the plan's own named D22/D23 proofs for `match_rule_with_ratio`/
+`compile_rules`'s self-comparison exclusion did not exist. Added to
+`audio-adapter/tests/test_rule_patterns.py`: a `TestMatchRuleWithRatio` class (highest-ratio
+pattern wins regardless of declaration order; an exact tie breaks by declaration order, proven
+both ways by swapping which pattern is declared first so the result cannot be "the later pattern
+always wins" in disguise) and three `TestCompileRules` additions — a rule with two *identical*
+patterns accepted with no other rule present (a real proof D23 holds: two identical patterns
+would score an exact-tie collision if the pass ever compared the rule to itself), a bad pattern
+at index 1 rejecting the whole rule with "pattern 1" named, and a multi-pattern rule where only
+one of its patterns collides with a different rule's only pattern, disabling both.
+
+**Required Fix 2** — `audio-adapter/tools/phrase_bench.py`'s documented dump command and
+`compile_rules` call both still assumed the pre-D25 `(id, pattern: str)` shape. Fixed: the dump
+command now calls `rs.ids_and_pattern_lists()`, and the `compile_rules` call wraps each rule's
+JSON pattern list with `tuple(r[1])` instead of passing `r[1]` bare. Confirmed by `py_compile`
+and `--help` (no whisper binary/corpus available here to run it end to end, same limitation the
+review itself noted).
+
+**Required Fix 3** — `test_flight_rules_matching.py`'s `_FLIGHT_RULE_PATTERNS` fixture had
+drifted from the real `config/rules/flight.lua`: `level_flight`'s entry was the plain literal
+`"level flight"` (real: the word-set `"level <form:flight|off>"`) and `level_off`'s was
+`"level off"` (real: `"stop turn"`). Fixed by hand-copying the real strings, rather than making
+the fixture read the Lua file directly — this module's own docstring already documents the
+hand-sync convention (matching `test_command_matcher_rules.py`'s `_TURN_RULE`), and parsing
+`flight.lua` reliably from `audio-adapter` without `lupa` (a body-layer-only dependency, module
+independence) would mean writing a second, fragile Lua-pattern extractor just for this, for a net
+decrease in how obviously-correct the fixture is. **Correcting it surfaced the real collision
+U25's Stage 5 proof already found**: once `level_flight`'s fixture entry is the real word-set, the
+real collision shows up inside this module too, not only in the standalone `check_rules.py` run.
+`TestPlainPhrases.test_level_off` now asserts "stop turn" → `level_off` (not "level off", which no
+longer matches it at all); `TestLevelFlight` gained
+`test_level_off_phrasing_resolves_to_level_flight_not_level_off`, asserting "level off" resolves
+to `level_flight` with `slots == {"form": "off"}` — the fixture now shows the true collision
+truthfully instead of hiding it.
+
+**Optional (signature-drift note)**: `match_rule_with_ratio`'s shipped return type is the 3-tuple
+`match_pattern_with_ratio` already returns (`tuple[dict[str, object], float, bool] | None`), not
+the 4-tuple with a trailing `int` the plan's own Stage 2 text wrote
+(`tuple[..., int] | None`). Deliberate simplification, not a dropped field — nothing in any of
+D21-D25's decisions reads a 4th element, and `_rule_patterns.py`'s own docstring on the function
+already documents the real 3-tuple shape.
+
+**Checks after the fix** (both subprojects, worktree lacked `.venv` — symlinked to the main
+checkout's real venvs, each still the subproject's own pinned interpreter): `ruff format --check`
+pass, `ruff check` pass, `mypy --strict src` pass (both, 0 errors); audio-adapter full suite 582
+passed/2 skipped; body-layer full suite 3074 passed/4 xfailed; `fast-tests.sh` for both pass;
+`tools/check_rules.py` standalone and `--adapter-python` against the real audio-adapter venv both
+report `ok: 3 rule file(s) checked`; `phrase_bench.py` compiles and `--help` runs cleanly.
