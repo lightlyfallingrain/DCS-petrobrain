@@ -107,6 +107,15 @@
      gray"); darkens on hover so it still reads as a button. */
   button.nav-btn:hover { color: var(--ink); border-color: var(--muted); }
   .sec-buttons { display: flex; gap: 6px; }
+  /* MGRS | Snail switch at the top of the Navigation plan (2026-12-11). */
+  .coord-switch { display: inline-flex; border: 1px solid var(--rule); border-radius: 4px; overflow: hidden; }
+  .coord-switch button {
+    font-family: var(--sans); font-size: 11px; font-weight: 600; letter-spacing: .04em;
+    background: var(--card); color: var(--muted); border: none; padding: 3px 9px; cursor: pointer;
+  }
+  .coord-switch button + button { border-left: 1px solid var(--rule); }
+  .coord-switch button[aria-pressed="true"] { background: var(--bg); color: var(--ink); }
+  .sec-header .sec-title { display: flex; align-items: baseline; gap: 10px; }
   table.nav-table input.nav-num { width: 5em; text-align: right; }
   table.nav-table input {
     font-family: var(--mono); font-size: 13px; width: 100%;
@@ -518,7 +527,7 @@ function renderNavTable(rows, editRows) {
   table.appendChild(el("tr", {}, [
     el("th", { class: "n", text: "WP" }), el("th", { text: "Place" }),
     el("th", { class: "n", text: "Crs °T" }), el("th", { class: "n", text: "Dist km" }),
-    el("th", { text: "MGRS" }),
+    el("th", { text: navCoordLabel() }),
   ]));
   rows.forEach(function (row, position) {
     var editState = editRows && position > 0 ? editRows[position - 1] : null;
@@ -531,7 +540,7 @@ function renderNavTable(rows, editRows) {
     tr.appendChild(el("td", { text: row.place_name || "" }));
     tr.appendChild(el("td", { class: "n", text: fmt(row.true_bearing_deg) }));
     tr.appendChild(el("td", { class: "n", text: navDistanceCell(row) }));
-    tr.appendChild(el("td", { text: row.mgrs || "—" }));
+    tr.appendChild(el("td", { text: navCoordText(row) || "—" }));
     table.appendChild(tr);
     var errorRow = navErrorDetailRow(row, 5);
     if (errorRow) { table.appendChild(errorRow); }
@@ -610,14 +619,14 @@ function navFreshEditState(page) {
     rows: page.nav_table.slice(1).map(function (row) {
       return {
         place_name: row.place_name || null, mgrs: row.mgrs || null, edited: false,
-        defined_by: "mgrs", course_deg: null, distance_km: null
+        defined_by: "mgrs", course_deg: null, distance_km: null, snail: row.snail || null
       };
     }),
     recomputed: page.nav_table.map(function (row) {
       return {
         index: row.index, place_name: row.place_name,
         true_bearing_deg: row.true_bearing_deg, distance_m: row.distance_m,
-        mgrs: row.mgrs, error: null
+        mgrs: row.mgrs, snail: row.snail || null, error: null
       };
     })
   };
@@ -628,7 +637,8 @@ function runNavRecompute(page) {
   var body = navEditState.rows.map(function (row) {
     return {
       place_name: row.place_name, mgrs: row.mgrs,
-      defined_by: row.defined_by === "leg" ? "leg" : "mgrs",
+      defined_by: (row.defined_by === "leg" || row.defined_by === "snail") ? row.defined_by : "mgrs",
+      snail: row.snail || null,
       course_deg: row.course_deg != null ? row.course_deg : null,
       distance_km: row.distance_km != null ? row.distance_km : null
     };
@@ -660,7 +670,9 @@ function runNavRecompute(page) {
     // was worked out for it, so switching it back to MGRS starts there.
     navEditState.rows.forEach(function (row, i) {
       var rec = recomputed[i + 1];
-      if (row.defined_by === "leg" && rec && !rec.error && rec.mgrs) { row.mgrs = rec.mgrs; }
+      if (!rec || rec.error) { return; }
+      if (row.defined_by !== "mgrs" && rec.mgrs) { row.mgrs = rec.mgrs; }
+      if (row.defined_by !== "snail" && rec.snail) { row.snail = rec.snail; }
     });
     saveNavEditState(page, navEditState);
     renderNavCard(page);
@@ -712,6 +724,54 @@ function onNavFieldInput(rowIndex, field, value) {
   navPendingInput[rowIndex + ":" + field] = value;
 }
 
+// MGRS | Snail display/input switch (2026-12-11, user: "The toggle
+// switch is for selecting display/input between MGRS/snail" / "show short
+// form"; "display one, not both"). Remembered in this browser.
+var NAV_COORD_KEY = "mi-brief-nav-coord";
+var navCoordMode = (function () {
+  try { return window.localStorage.getItem(NAV_COORD_KEY) === "snail" ? "snail" : "mgrs"; }
+  catch (e) { return "mgrs"; }
+})();
+
+function navCoordLabel() { return navCoordMode === "snail" ? "Snail" : "MGRS"; }
+
+// "37S CU 5-8-2" -> "CU 5-8-2" (the zone is the same for the whole plan).
+function navSnailShort(ref) {
+  if (!ref) { return ""; }
+  var parts = ref.split(" ");
+  return parts.length === 3 ? parts[1] + " " + parts[2] : ref;
+}
+
+function navCoordText(row) {
+  return navCoordMode === "snail" ? navSnailShort(row.snail) : (row.mgrs || "");
+}
+
+function navCoordInputText(rowState) {
+  return navCoordMode === "snail" ? navSnailShort(rowState.snail) : rowState.mgrs;
+}
+
+function navCoordSwitch(page) {
+  var wrap = el("span", { class: "coord-switch", role: "group", "aria-label": "Position format" });
+  [["mgrs", "MGRS"], ["snail", "Snail"]].forEach(function (option) {
+    var btn = el("button", {
+      type: "button", text: option[1],
+      "aria-pressed": navCoordMode === option[0] ? "true" : "false"
+    });
+    btn.addEventListener("click", function () {
+      if (navCoordMode === option[0]) { return; }
+      navCoordMode = option[0];
+      try { window.localStorage.setItem(NAV_COORD_KEY, navCoordMode); } catch (e) { /* not kept */ }
+      wrap.querySelectorAll("button").forEach(function (b, i) {
+        b.setAttribute("aria-pressed", ["mgrs", "snail"][i] === navCoordMode ? "true" : "false");
+      });
+      navPendingInput = {};
+      renderNavCard(page);
+    });
+    wrap.appendChild(btn);
+  });
+  return wrap;
+}
+
 function onNavFieldCommit(page, rowIndex, field, value) {
   // Blur or Enter: validate and recompute, only if the text changed.
   if (navRendering) { return; }
@@ -719,11 +779,12 @@ function onNavFieldCommit(page, rowIndex, field, value) {
   var row = navEditState.rows[rowIndex];
   if (!row) { return; }
   var next = value ? value : null;
-  if (next === row[field]) { return; }
+  var current = field === "snail" ? (navSnailShort(row.snail) || null) : row[field];
+  if (next === current) { return; }
   row[field] = next;
   row.edited = true;
-  // Typing a position makes this row MGRS-defined again.
-  if (field === "mgrs") { row.defined_by = "mgrs"; }
+  // Typing a position makes this row defined by what was typed.
+  if (field === "mgrs" || field === "snail") { row.defined_by = field; }
   runNavRecomputeNow(page);
 }
 
@@ -849,7 +910,7 @@ function renderNavTableEditable(page, recomputedRows, rowsState) {
   table.appendChild(el("tr", {}, [
     el("th", { class: "n", text: "WP" }), el("th", { text: "Place" }),
     el("th", { class: "n", text: "Crs °T" }), el("th", { class: "n", text: "Dist km" }),
-    el("th", { text: "MGRS" }), el("th", { class: "c", text: "" }),
+    el("th", { text: navCoordLabel() }), el("th", { class: "c", text: "" }),
   ]));
 
   recomputedRows.forEach(function (row, position) {
@@ -872,7 +933,7 @@ function renderNavTableEditable(page, recomputedRows, rowsState) {
       tr.appendChild(el("td", { text: row.place_name || "" }));
       tr.appendChild(el("td", { class: "n", text: "—" }));
       tr.appendChild(el("td", { class: "n", text: "—" }));
-      tr.appendChild(el("td", { text: row.mgrs || "—" }));
+      tr.appendChild(el("td", { text: navCoordText(row) || "—" }));
       tr.appendChild(el("td", { class: "c" }));
     } else {
       var placeTd = el("td", {});
@@ -889,7 +950,8 @@ function renderNavTableEditable(page, recomputedRows, rowsState) {
 
       var mgrsTd = el("td", {});
       mgrsTd.appendChild(navFieldInput(
-        page, rowIndex, "mgrs", rowsState[rowIndex] && rowsState[rowIndex].mgrs));
+        page, rowIndex, navCoordMode,
+        rowsState[rowIndex] && navCoordInputText(rowsState[rowIndex])));
       tr.appendChild(mgrsTd);
 
       var trashTd = el("td", { class: "c" });
@@ -1349,7 +1411,10 @@ function render(page) {
   var navCard = el("div", { class: "card" });
   var navSec = el("div", { class: "sec" });
   var navHeader = el("div", { class: "sec-header" });
-  navHeader.appendChild(el("h2", { text: "Navigation plan" }));
+  var navTitle = el("span", { class: "sec-title" });
+  navTitle.appendChild(el("h2", { text: "Navigation plan" }));
+  navTitle.appendChild(navCoordSwitch(page));
+  navHeader.appendChild(navTitle);
   var navToggleBtn = el("button", { type: "button", id: "nav-edit-toggle", class: "nav-btn", text: "Edit" });
   navToggleBtn.addEventListener("click", function () { onNavEditToggle(page); });
   var navButtons = el("span", { class: "sec-buttons" });

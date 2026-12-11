@@ -192,6 +192,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B152]] — Mode 1: take-time reads and raw-rate magnitude, finite-but-implausible values that can still reach a stick (BL-16 follow-up, after merge)
 - [[BL-B153]] — "Launch": Petrovich presses the operator's launch button; a testing aid that became a required command (done, flown)
 - [[BL-B154]] — Mode 1: one flight law from the required changes, instead of a stack of rules (paused 2026-12-04; Stage 0 built on its branch, waits for a flight)
+- [[BL-B155]] — Say a location aloud as a snail reference (Petrovich and the player, voice recognition), later stage
 
 **Brain-layer backlog items moved out of this index on 2026-10-17** (user direction: *"Put brain
 milestone and backlog items under brain layer in folder. Same logic as other layers."*). `BR-B1`,
