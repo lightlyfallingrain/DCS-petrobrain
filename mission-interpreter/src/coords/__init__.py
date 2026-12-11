@@ -20,10 +20,13 @@ from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
 from dcs_coords.mgrs import mgrs_to_wgs84, wgs84_to_mgrs
 from dcs_coords.snail import dcs_to_snail, mgrs_to_snail, snail_to_dcs
 
-#: Snail depth MI shows (user, 2026-12-11: "depth to get to 100m precision
-#: is ok"): depth 6 is a 137 m cell, its centre at most 69 m from any point
-#: in it; depth 5 (412 m) would not meet 100 m.
-SNAIL_DEPTH = 6
+#: Snail depth MI shows (user, 2026-12-11: "snail values, show with depth
+#: up to 4. Allow more precise input and representation internally, but 4
+#: is about the max level that I can reference an map"): depth 4 is a
+#: 1.23 km cell. Positions stay DCS x/z internally; a typed reference may be
+#: deeper and places the waypoint at its own depth -- only display stops at
+#: 4 (`static/index.html` cuts a deeper typed reference to 4 for display).
+SNAIL_DEPTH = 4
 
 
 def position_to_mgrs(theatre: str | None, x: float, z: float) -> str | None:
@@ -41,7 +44,7 @@ def position_to_mgrs(theatre: str | None, x: float, z: float) -> str | None:
 
 
 def position_to_snail(theatre: str | None, x: float, z: float) -> str | None:
-    """Full snail reference (`"37S CU 5-8-2-9-1-4"`, `SNAIL_DEPTH` levels)
+    """Full snail reference (`"37S CU 5-8-2-9"`, `SNAIL_DEPTH` levels)
     for DCS `(x, z)`, or `None` exactly when `position_to_mgrs` would be."""
     if not theatre:
         return None

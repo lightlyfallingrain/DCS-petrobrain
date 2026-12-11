@@ -106,7 +106,7 @@ approved / U3 - approved / diagrams ok").
   __init__.py`'s `position_to_snail`/`mgrs_text_to_snail`, `nav_edit/snail_input.py`'s short/full-
   form parser (same context-from-previous-row rule `mgrs_input.complete_mgrs` already uses), a
   third `defined_by: "snail"` kind in `service/nav_edit.py`/`server.py` (a snail-typed row keeps
-  its typed depth, never re-deepened to the fixed `SNAIL_DEPTH = 6`), and `static/index.html`'s
+  its typed depth, never re-deepened to the fixed `SNAIL_DEPTH`; display depth cut to 4 on 2026-12-11, user: "4 is about the max level that I can reference an map"), and `static/index.html`'s
   **MGRS | Snail** toggle — `localStorage`-remembered, always showing the short form, one column
   at a time.
 
