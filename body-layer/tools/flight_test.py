@@ -66,13 +66,19 @@ STICK = ("pitch", "roll", "pedals")
 GUARD_PITCH_DEG = 30.0
 GUARD_BANK_DEG = 60.0
 GUARD_SINK_MPS = 15.0
-#: Hover guards (BL-B154 Stage 7, card 12; testing aid): under
-#: `GUARD_SLOW_KMH` of ground speed the sink limit is `GUARD_SLOW_SINK_MPS`
-#: (vortex ring is not sought); a yaw rate over `GUARD_YAW_DEG_S` for
-#: `GUARD_YAW_S`, or the pedal on its learnt stop (`pedal_binding`) for
-#: `GUARD_PEDAL_S`, also ends the manoeuvre. First cuts, plan 1.25 (7).
-GUARD_SLOW_KMH = 50.0
-GUARD_SLOW_SINK_MPS = 5.0
+#: Hover guards (BL-B154 Stage 7, card 12; testing aid). The sink guard
+#: follows the old law's own sink limit by speed (user, 2026-12-11: "the
+#: old law had a gradual change ... use the same approach"): 8 m/s at
+#: 80 km/h and up, linear to 4 m/s at 50 km/h, 4 m/s to 25 km/h, linear to
+#: 2 m/s at 0 (`flight_control.lua` `law_routine_sink_cap` and the VRS
+#: block, `vrs_*` limits), plus `GUARD_SINK_MARGIN_MPS` (the old law's own
+#: sink-wall excess, 10 - 8 m/s); from 80 km/h it ramps to
+#: `GUARD_SINK_MPS` at `GUARD_SINK_FULL_KMH`. A yaw rate over
+#: `GUARD_YAW_DEG_S` for `GUARD_YAW_S`, or the pedal on its learnt stop
+#: (`pedal_binding`) for `GUARD_PEDAL_S`, also ends the manoeuvre. First
+#: cuts, plan 1.25 (7).
+GUARD_SINK_MARGIN_MPS = 2.0
+GUARD_SINK_FULL_KMH = 120.0
 GUARD_YAW_DEG_S = 30.0
 GUARD_YAW_S = 1.0
 GUARD_PEDAL_S = 3.0
@@ -430,6 +436,24 @@ def settle(
     raise Aborted(f"not settled in {timeout:.0f} s: {why}")
 
 
+def guard_sink_mps(speed_kmh: float) -> float:
+    """The sink the guard allows at `speed_kmh` (IAS, or ground speed when
+    IAS is missing): the old law's sink limit by speed plus the margin,
+    ramping to `GUARD_SINK_MPS` at speed. Continuous, no step."""
+    v = max(0.0, speed_kmh)
+    if v >= 80.0:
+        f = min(1.0, (v - 80.0) / (GUARD_SINK_FULL_KMH - 80.0))
+        lim = 8.0 + GUARD_SINK_MARGIN_MPS
+        return lim + f * (GUARD_SINK_MPS - lim)
+    if v >= 50.0:
+        law = 4.0 + (v - 50.0) / 30.0 * 4.0
+    elif v >= 25.0:
+        law = 4.0
+    else:
+        law = 2.0 + v / 25.0 * 2.0
+    return law + GUARD_SINK_MARGIN_MPS
+
+
 class Guard:
     """Polls the trace while a manoeuvre runs; on a limit, hands every hold
     back to the law and records why."""
@@ -461,8 +485,11 @@ class Guard:
                 r = latest()
                 why = None
                 now = time.time()
-                slow = (r.get("vg") or 1e9) * 3.6 < GUARD_SLOW_KMH
-                sink = GUARD_SLOW_SINK_MPS if slow else GUARD_SINK_MPS
+                ias = r.get("ias")
+                speed = (
+                    ias if isinstance(ias, (int, float)) else (r.get("vg") or 1e9) * 3.6
+                )
+                sink = guard_sink_mps(speed)
                 yaw = abs(r.get("psidot") or 0.0) > GUARD_YAW_DEG_S
                 yaw_since = (yaw_since or now) if yaw else None
                 pedal_since = (pedal_since or now) if r.get("pedal_binding") else None
