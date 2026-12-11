@@ -805,6 +805,19 @@ class ConsolePerceptionRunner:
         default_factory=lambda: deque(maxlen=ATTITUDE_HISTORY_LEN)
     )
 
+    #: `plans/set-mark/plan.md` Stage 3 -- recent `(t_wall, x, z)` ownship
+    #: samples, oldest first, appended once per poll alongside the
+    #: existing ownship sample (same shape as `_terrain_sent`'s own ring).
+    #: `mark.here()`'s closure (Stage 5) looks up the sample at or before
+    #: a transcript's own PTT-release wall timestamp through
+    #: `ownship_at_or_before` below, rather than reading this runner's
+    #: live sample, so a mark taken during real recognition latency lands
+    #: where the pilot actually was when he let go of the button, not
+    #: where the aircraft has since moved to.
+    ownship_history: deque[tuple[float, float, float]] = field(
+        default_factory=lambda: deque(maxlen=OWNSHIP_HISTORY_DEPTH)
+    )
+
     #: What this poll resolved to look through, kept visible for the same
     #: reason `scan_plan` is: a poll loop showing the pilot where Petrovich
     #: is looking should be able to say *through what* without recomputing
@@ -1191,6 +1204,11 @@ class ConsolePerceptionRunner:
         # the naked-eye source a frozen Gaze before it polls (`_active_
         # gaze`'s own docstring) -- a no-op for every other source, and
         # when no scan command is pending.
+        # `plans/set-mark/plan.md` Stage 3 -- the PTT-release ring buffer's
+        # own append, wall-clock time (not `ownship.t_sim`) since the
+        # lookup key this ring is built for (a transcript's own PTT-
+        # release timestamp) is wall-clock too.
+        self.ownship_history.append((time.time(), ownship.x, ownship.z))
         self.attitude_history.append(
             (
                 ownship.t_sim,
@@ -3470,7 +3488,45 @@ def _build_sources(
 #: minute ago cannot still forbid a look.
 ATTITUDE_HISTORY_LEN = 3
 
+#: How many `ownship_history` samples the PTT-release mark lookup keeps.
+#: `plans/set-mark/plan.md` Stage 3 -- sized from `_DEFAULT_POLL_INTERVAL_S`
+#: below (1.0 s): 10 samples is 10 s of history at the default poll rate,
+#: comfortably covering a few seconds of poll-rate samples plus a real
+#: recognition-plus-match round trip (whisper's `small.en`, the settled
+#: model, plus the rule-match pass) before the oldest sample would ever
+#: be evicted.
+OWNSHIP_HISTORY_DEPTH: int = tuning.whole(
+    "body.OWNSHIP_HISTORY_DEPTH", 10, lo=3, hi=60, status="agreed-guess"
+)
+
 _DEFAULT_POLL_INTERVAL_S = 1.0
+
+
+def ownship_at_or_before(
+    history: deque[tuple[float, float, float]], t_wall: float
+) -> tuple[float, float] | None:
+    """`plans/set-mark/plan.md` Stage 3 -- the newest `(x, z)` in
+    `history` (a `ConsolePerceptionRunner.ownship_history` ring, `(t_wall,
+    x, z)` triples oldest first) sampled at or before `t_wall`, or the
+    *oldest* sample if every sample is newer than it (a transcript whose
+    PTT-release timestamp predates this process's own history, e.g. right
+    after a mission restart cleared it) -- never fails outright for a
+    short history, matching the forgiving posture other decay/staleness
+    logic in this codebase already takes. `None` only when `history` is
+    empty (no ownship sample has ever been taken)."""
+    if not history:
+        return None
+    best: tuple[float, float] | None = None
+    for sample_t_wall, x, z in history:
+        if sample_t_wall <= t_wall:
+            best = (x, z)
+        else:
+            break
+    if best is not None:
+        return best
+    # Every sample is newer than `t_wall` -- fall back to the oldest.
+    _, x, z = history[0]
+    return (x, z)
 
 
 def _wait_for_next_tick(
@@ -5470,6 +5526,11 @@ def _poll_transcripts(
         slots_raw = item.get("slots")
         correlation_id_raw = item.get("correlation_id")
         addressed_raw = item.get("addressed", False)
+        # `plans/set-mark/plan.md` Stage 3 -- the eleventh field,
+        # additive: an older `audio-adapter` (or a clip posted with no
+        # release timestamp) is simply absent, same `None`-allowed
+        # posture as `correlation_id` above.
+        ptt_release_wall_raw = item.get("t_ptt_release_wall")
         if not isinstance(transcript, str):
             continue
         if not isinstance(confidence, (int, float)) or isinstance(confidence, bool):
@@ -5486,6 +5547,35 @@ def _poll_transcripts(
             continue
         if not isinstance(addressed_raw, bool):
             continue
+        if ptt_release_wall_raw is not None and (
+            not isinstance(ptt_release_wall_raw, (int, float))
+            or isinstance(ptt_release_wall_raw, bool)
+            or not math.isfinite(ptt_release_wall_raw)
+        ):
+            continue
+        # User direction, 2026-12-11 (BL-19 Stage 3/R1): *"use 'close
+        # enough'. Timestamp of the transmission, etc. If it's a few
+        # seconds off, that's ok."* The exact PTT-release timestamp
+        # (`t_ptt_release_wall`) is used when the capture process
+        # supplied one; otherwise this falls back to `t_wall` --
+        # recognition-receipt time, the closest thing to "the
+        # transmission" every real transcript always carries -- rather
+        # than skipping the ring-buffer lookup entirely. A few seconds'
+        # difference between release and recognition-receipt is the
+        # accepted error this direction names, not a defect.
+        t_wall_raw = item.get("t_wall")
+        t_wall_fallback = (
+            float(t_wall_raw)
+            if isinstance(t_wall_raw, (int, float))
+            and not isinstance(t_wall_raw, bool)
+            and math.isfinite(t_wall_raw)
+            else None
+        )
+        ptt_release_wall = (
+            float(ptt_release_wall_raw)
+            if ptt_release_wall_raw is not None
+            else t_wall_fallback
+        )
         slots: dict[str, int | str] | None = None
         if slots_raw is not None:
             # `plans/speech-rules/security-stage3-4.md` Required Fix 1 --
@@ -5518,6 +5608,7 @@ def _poll_transcripts(
             slots=slots,
             correlation_id=correlation_id_raw,
             addressed=addressed_raw,
+            ptt_release_wall=ptt_release_wall,
         )
     return rules_version
 

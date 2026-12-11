@@ -420,6 +420,21 @@ main loop's own recommendation (accepted), see D7 (REVISED) above.
 (D6's finding is a finding, not an open question. D7's Kola-duplicate ambiguity, R3, remains an
 accepted v1 limitation, not blocking this plan.)
 
+- **U28 (user direction, 2026-12-11, verbatim, settling Stage 3/R1):** *"use 'close enough'.
+  Timestamp of the transmission, etc. If it's a few seconds off, that's ok."* Given mid-Stage-3,
+  after confirming `t_ptt_release_wall` reaches `POST /transcribe` but was never carried onto
+  `TranscriptEvent`/`GET /transcripts/poll` at all (R1's own scoped-before-starting question).
+  Answered: thread it through anyway (now that it exists, it is the most accurate signal
+  available), but **do not treat its absence as a reason to fall back straight to the live
+  sample** — pick the nearest available timestamp in order: the capture side's own
+  `t_ptt_release_wall` when the clip carried one; otherwise `t_wall` (recognition-receipt time,
+  "the timestamp of the transmission" in the user's own words, since every real transcript always
+  carries it); only for a non-voice `handle_command` caller (REPL, brain `Mention`, F10-era/
+  confirm-band affirm) does `mark.here()` fall back to the live sample at command-handling time —
+  the third link in the same chain, not a special case. Implemented in `body._poll_transcripts`
+  (the fallback computation) and `CrewConsole.ptt_release_wall`'s own field docstring (the chain,
+  spelled out for the next reader).
+
 ### Amendment 1 (user review, 2026-12-11)
 
 The user reviewed this plan and gave three pieces of direction, applied above in place (Stage 1,

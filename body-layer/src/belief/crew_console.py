@@ -1601,6 +1601,34 @@ class CrewConsole:
     #: continues rather than being lowered and immediately re-pointed at
     #: the same target.
     last_command_target_contact_id: str | None = None
+    #: `plans/set-mark/plan.md` Stage 3 -- the dispatching transcript's own
+    #: "close enough" release-adjacent wall-clock timestamp, set at the
+    #: top of every `handle_command` call (voice-originated calls carry a
+    #: real value; every other caller -- F10-era/typed console,
+    #: confirm-band affirm, the brain's planted `Mention` -- leaves it
+    #: `None`). **U28 (user direction, 2026-12-11, verbatim): "use 'close
+    #: enough'. Timestamp of the transmission, etc. If it's a few seconds
+    #: off, that's ok."** `body._poll_transcripts` (this field's one real
+    #: producer) therefore fills it from the capture side's own
+    #: `t_ptt_release_wall` when the clip carried one, falling back to
+    #: `t_wall` (recognition-receipt time, the closest thing to "the
+    #: transmission" every real transcript always carries) otherwise --
+    #: never the exact PTT-release instant alone, by the user's own
+    #: answer to R1. `mark.here()`'s closure (`body.py`) is the one
+    #: reader: a real value means look up `ownship_at_or_before` in the
+    #: ring buffer rather than the live sample, so a mark lands close to
+    #: where the pilot was when he spoke, not necessarily where the
+    #: aircraft has since moved to during recognition latency; `None`
+    #: (every non-voice caller) falls back further still, to the live
+    #: sample at command-handling time -- the third link in the same
+    #: fallback chain the user's answer names. A plain field rather than
+    #: a `handle_command` parameter threaded all the way into the Lua
+    #: action call because `mark.here()` takes no Lua-visible arguments
+    #: at all (the grammar has nothing to carry it in) -- the closure
+    #: built in `body.py` reads this console field live instead, the same
+    #: way it already reads `runner.theatre` live rather than capturing
+    #: it at construction time.
+    ptt_release_wall: float | None = None
     #: `engage`/`disengage`'s one-shot signal to `body.py`'s poll loop
     #: (`plans/attack-run/plan.md` Decision 2, Stage 5's wiring) --
     #: `AttackRunState` itself lives on `logger.ConsolePerceptionRunner`
@@ -3721,6 +3749,7 @@ class CrewConsole:
         now_sim: float,
         slots: dict[str, int | str] | None = None,
         correlation_id: str | None = None,
+        ptt_release_wall: float | None = None,
     ) -> list[str]:
         """Dispatches one player-issued command token -- originally F10
         radio-menu selections only (`plans/f10-crew-commands/plan.md`),
@@ -3764,6 +3793,11 @@ class CrewConsole:
             return refusal
         self._note_player_command()
         self._reset_one_shot_command_state()
+        # `plans/set-mark/plan.md` Stage 3 -- set on every dispatch (not
+        # only a mark command's), so a stale value from an earlier voice
+        # command can never leak into this one; `mark.here()`'s closure is
+        # the one reader (`ptt_release_wall`'s own field docstring).
+        self.ptt_release_wall = ptt_release_wall
         if token == "silence":
             # Checked *before* the general `self.silenced = False` reset
             # below, and dispatched before it -- `_handle_silence` is the
@@ -7412,6 +7446,7 @@ class CrewConsole:
         slots: dict[str, int | str] | None = None,
         correlation_id: str | None = None,
         addressed: bool = False,
+        ptt_release_wall: float | None = None,
     ) -> list[str]:
         """`plans/inbound-speech/plan.md` Stage 2's voice-command entry
         point -- a sibling of `handle_line`/`handle_command`, per the
@@ -7465,7 +7500,18 @@ class CrewConsole:
         unchanged -- `command_matcher.match_transcript` already forces
         `verb_anchored=False`/`token=None` whenever it is `True`, so this
         transcript always reaches `_act_on_voice_decision`'s
-        `"fallthrough"` branch, which is the only place this flag matters."""
+        `"fallthrough"` branch, which is the only place this flag matters.
+
+        `ptt_release_wall` (`plans/set-mark/plan.md` Stage 3, R1) is the
+        capture side's own PTT-release wall-clock timestamp, if the
+        recognised clip carried one (`TranscriptEvent.t_ptt_release_wall`)
+        -- threaded only to the `"act"` disposition's own `handle_command`
+        call (`_act_on_voice_decision`); every other path (observ-on's own
+        confirm-flow shortcut, a committed confirm-band affirm) leaves it
+        `None`, since neither currently needs it (U26: `mark_target` keeps
+        today's selected-target rule; `mark_here`/`mark_target` are
+        category `"always"` and dispatch on the `"act"` path, not
+        confirm)."""
         # `BL-15` Stage 3: checked before any of the confirm-band/
         # late-answer/classify logic below -- while refused, a pending
         # confirmation (if any) is left exactly as it was rather than
@@ -7582,6 +7628,7 @@ class CrewConsole:
             slots,
             correlation_id=correlation_id,
             addressed=addressed,
+            ptt_release_wall=ptt_release_wall,
         )
 
     def _log_transcript(self, **row: object) -> None:
@@ -7604,6 +7651,7 @@ class CrewConsole:
         slots: dict[str, int | str] | None = None,
         correlation_id: str | None = None,
         addressed: bool = False,
+        ptt_release_wall: float | None = None,
     ) -> list[str]:
         if decision.disposition == "fallthrough":
             # `handle_line` re-strips/re-checks the `!`-prefixed harness
@@ -7623,7 +7671,11 @@ class CrewConsole:
         if decision.disposition == "act":
             assert decision.token is not None
             return self.handle_command(
-                decision.token, now_sim, slots=slots, correlation_id=correlation_id
+                decision.token,
+                now_sim,
+                slots=slots,
+                correlation_id=correlation_id,
+                ptt_release_wall=ptt_release_wall,
             )
         if decision.disposition == "confirm":
             assert decision.token is not None

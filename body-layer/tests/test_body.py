@@ -3036,6 +3036,9 @@ class _RecordingCrewConsole:
         #: `calls` so every existing assertion on that tuple (transcript/
         #: token/slots only) keeps working unchanged.
         self.correlation_ids: list[str | None] = []
+        #: `plans/set-mark/plan.md` Stage 3/U28 -- the resolved
+        #: `ptt_release_wall` for every call, in order.
+        self.ptt_release_walls: list[float | None] = []
         #: BL-B96 Stage 4: `_poll_transcripts` reads this field on both its
         #: success and failure paths -- `None` is the true-no-op fallback
         #: every test not exercising the reporter itself expects.
@@ -3053,9 +3056,11 @@ class _RecordingCrewConsole:
         slots: dict[str, int | str] | None = None,
         correlation_id: str | None = None,
         addressed: bool = False,
+        ptt_release_wall: float | None = None,
     ) -> list[str]:
         self.calls.append((transcript, token, slots))
         self.correlation_ids.append(correlation_id)
+        self.ptt_release_walls.append(ptt_release_wall)
         return []
 
 
@@ -3106,6 +3111,71 @@ def test_poll_transcripts_threads_correlation_id_into_handle_transcript() -> Non
     )
     _poll_transcripts(client, console, now_sim=0.0)  # type: ignore[arg-type]
     assert console.correlation_ids == ["corr-abc123"]
+
+
+def test_poll_transcripts_uses_the_real_ptt_release_wall_when_carried() -> None:
+    """`plans/set-mark/plan.md` U28 -- the capture side's own
+    `t_ptt_release_wall` wins when the clip carried one."""
+    console = _RecordingCrewConsole()
+    client = FakeSpeechInputClient(
+        transcripts=[
+            {
+                "transcript": "mark here",
+                "confidence": 0.9,
+                "token": "mark_here",
+                "match_ratio": 1.0,
+                "verb_anchored": True,
+                "ambiguous": False,
+                "t_wall": 100.0,
+                "t_ptt_release_wall": 97.5,
+            }
+        ]
+    )
+    _poll_transcripts(client, console, now_sim=0.0)  # type: ignore[arg-type]
+    assert console.ptt_release_walls == [97.5]
+
+
+def test_poll_transcripts_falls_back_to_t_wall_when_no_release_timestamp() -> None:
+    """U28's "close enough" chain: no `t_ptt_release_wall` (an older
+    capture process, or a direct `curl`) falls back to `t_wall`
+    (recognition-receipt time), never straight to `None`/the live
+    sample, for a real transcript."""
+    console = _RecordingCrewConsole()
+    client = FakeSpeechInputClient(
+        transcripts=[
+            {
+                "transcript": "mark here",
+                "confidence": 0.9,
+                "token": "mark_here",
+                "match_ratio": 1.0,
+                "verb_anchored": True,
+                "ambiguous": False,
+                "t_wall": 100.0,
+            }
+        ]
+    )
+    _poll_transcripts(client, console, now_sim=0.0)  # type: ignore[arg-type]
+    assert console.ptt_release_walls == [100.0]
+
+
+def test_poll_transcripts_skips_items_with_a_non_finite_release_timestamp() -> None:
+    console = _RecordingCrewConsole()
+    client = FakeSpeechInputClient(
+        transcripts=[
+            {
+                "transcript": "mark here",
+                "confidence": 0.9,
+                "token": "mark_here",
+                "match_ratio": 1.0,
+                "verb_anchored": True,
+                "ambiguous": False,
+                "t_wall": 100.0,
+                "t_ptt_release_wall": math.nan,
+            }
+        ]
+    )
+    _poll_transcripts(client, console, now_sim=0.0)  # type: ignore[arg-type]
+    assert console.calls == []
 
 
 def test_poll_transcripts_skips_items_with_a_non_string_correlation_id() -> None:
