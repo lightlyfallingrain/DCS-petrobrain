@@ -336,6 +336,20 @@ well. Use that as reference."*). What the pass found, and where:
 | **The hover-command questions of 2026-11-29, read off today's law:** mode 1 has no hover words at all; four questions have no answer there and stay with `[[BL-B144]]` | 1.25 (5) | read: `rules/actions.py:310` |
 | New tests (ck) to (cw); the toy gets a ground speed, a tail and a pedal stop; card 12 revised as a comparison of the two laws; new **U104** to **U106** | 1.25 (6), (7), (11); Decisions | |
 
+**Amendment 15, 2026-12-11** (architect pass at `9e751bcd`; design only, a fix amendment). Card 12 part B
+missed row B1 at 40 km/h: he sank 220 m at 2.1 to 2.6 m/s with the collective still
+(`docs/acceptance/2026-12-11-bl-b154-card12-flight.md`, `diagnosis-card12.md`). What the pass found, and where:
+
+| Finding or change | Where | What decides it |
+|---|---|---|
+| **The learnt right pedal stop is empty until the pedal has once been pinned, and the one law read "empty" as "pedal on its stop".** The seam now gives the stops-off seed (0.678), as today's law does for itself; a stop the law still cannot read means "no pedal content", for the line, the trigger and the hover turn alike | new 1.26 (2) D15-1 | read: `flight_control.lua:5893`, `:1772`; trace: `ol_ped_left` empty on 9975 of 9975 rows |
+| **A pedal "no raise" never stands alone.** With the line refusing a raise and the sink past its bound by speed, the height under its 10 % band and sinking, or the floor binding, the speed-up for control fires within 0.2 s (the nose clause keeps 1.0 s) | 1.26 (2) D15-2; Diagram 18 | the user's answers 3 and 4; "Sane values, always" |
+| **The raise is not released for height or sink.** For the floor it is a question: **U107** | 1.26 (2) D15-3; Decisions | the user's ranking; their words of 2026-11-28 |
+| **Any speed-up keeps its forward share while the pedal line is the limit**, the player's included | 1.26 (2) D15-4 | trace: `ol_slack_f` 1.0 and `ol_a_f` 0 under "speed 100" |
+| **The speed plan and the heading plan do not wait while their own rate points away from the goal** (the height plan's release, D9-7) | 1.26 (2) D15-5 | trace: `ol_ref_spd` 8.35 m/s for 11 s under a goal of 27.8 m/s |
+| **The heading stood 4° to 4.5° left of its goal at 60 and 40 km/h because two pedal integrators balanced each other**: the sideslip at rest stayed at its 80 km/h value (18.8°) while the drift hold took the real sideslip to 2.4°. One function, `λ × sideslip at rest`, read by the steered heading, the pedals and the drift hold | 1.26 (2) D15-6 | trace: the balance closes to three digits at both speeds |
+| New tests (cx) to (dd); the toy can fly with no learnt stop; card 12 gains read-outs, rows unchanged; new **U107**, **U108** | 1.26 (4), (5), (8) | |
+
 ---
 
 ## Part 1: for the pilot
@@ -407,6 +421,13 @@ manoeuvre to the next: where the controls rest is simply where they are when not
   7 % of the time".)*
 
 ### What you must do
+
+**Amendment 15, 2026-12-11 (the fix after card 12's first flight), before item 2 below:**
+
+1. Answer **U107** (at the floor with the pedal on its stop: may the collective rise at all?) and **U108**
+   (between 25 and 80 km/h, may he move a little sideways of the nose, as he does at 80 to 100 km/h?). The
+   build does not wait for either: U107 is one value, and U108 is judged on the card (1.26 (8)).
+2. Then card 12 again from the start, unchanged rows, part A first: 1.26 (5).
 
 **Amendment 14, 2026-12-11 (Stage 7), in place of the items below:**
 
@@ -1082,6 +1103,8 @@ They are in 1.25 (2), "Design Overview (diagrams)": the speed regimes and what �
 near hover; the right pedal running out; the adjustable pedal stops at take and hand-back.
 
 ### Decisions Requiring User Input
+
+**Amendment 15, 2026-12-11 (open): U107 and U108**, written out in 1.26 (8) and in Part 2's Decisions.
 
 **Amendment 14 answered 2026-12-11 (user, verbatim):** *"U104 - keep 60 / U105 - yes, but keep the descend rate
 within limit / U106 - ok"*. So: after a speed-up for control he holds 60 km/h until the player gives a speed
@@ -6454,7 +6477,8 @@ pedal left; about 0.18 of collective above the hover value closes the line (0.06
 `hold` is how far the height is above the bottom of its 10 % band, 0 to 1 (U105): the line may bring the
 collective **down** only while the height is inside the band. `ol_lim` reads `ped`; trace `ol_line_ped`,
 `ol_ped_left`. **Missing pedal position or stop:** the line is 0 under 60 km/h (no raise), as `line_left`
-does for a missing `left`. One-sided: with the left pedal on its stop a lower collective asks more left pedal,
+does for a missing `left`. *(Decision REVISED 2026-12-11, amendment 15, 1.26 (2) D15-1: the seam gives the
+seed, and a stop still missing means no pedal line at all.)* One-sided: with the left pedal on its stop a lower collective asks more left pedal,
 so that side gives no line. At 100 km/h and up D12-1 stays parked as the user decided (2026-12-08); this line
 is silent there by its fade.
 
@@ -6471,7 +6495,9 @@ over 2.0 m/s" then checks a built bound.
 `yaw_out_s` **1.0 s** (first cut, range 0.5 to 2 s) without a break: pedal left at or under 0.05 **and** one
 of (a) the nose more than `yaw_out_heading_deg` **5°** (first cut; the same 5° card 10 used) left of the
 heading plan and still moving away, (b) the height under its 10 % band and sinking, (c) the floor asking for
-lift (`a_need` above 0) with the pedal line refusing a raise. A commanded hover turn that is only slow (the
+lift (`a_need` above 0) with the pedal line refusing a raise. *(Decision REVISED 2026-12-11, amendment 15,
+1.26 (2) D15-2: clauses (b) and (c) and a new clause (d), the sink past its bound, fire after 0.2 s.)* A
+commanded hover turn that is only slow (the
 30 % rate) is not a trigger. **One action:** the stored speed goal becomes `max(goal, 60 km/h)`, once. The
 heading goal and the height goal are not touched. "Straight ahead" needs no rule: speed is the forward
 ground speed, so he accelerates along the nose, and the nose returns to the player's heading as the pedal
@@ -6763,6 +6789,357 @@ density are ignored; B8 (b) reads a low hover as flown), the collective and peda
   asked (a lower stop for a hover descent, which spot "hold" keeps, combining moves, park during a move).**
   recommend: yes; why: today's law, your reference, has none of them, and "speed 0" already holds zero ground
   speed (your answer 1).
+
+**1.26 Amendment 15 (2026-12-11): what card 12's first flight found, and the fix**
+
+DCS World video game add-on; the simulated Mi-24P. Architect pass on `feature/bl-b154-one-law` at `9e751bcd`.
+Design only; no code is changed and nothing was run. A fix amendment: 1.25 stands except where a line below
+says REVISED. Inputs: `diagnosis-card12.md` (root cause, file:line at `35112bf6`; the law files are unchanged
+since), `docs/acceptance/2026-12-11-bl-b154-card12-flight.md`, the trace
+`docs/acceptance/logs-2026-12-11/b154-card12a/trace.jsonl` (read for D15-6), and the user's answers of
+2026-12-11. Numbers are **measured** (the trace), **read** (the code), **reckoned** (by hand, not benched),
+**existing** or **first cut**. Code lines are `flight_law_one.lua` unless a file is named.
+
+**(1) What happened, in one paragraph**
+
+The learnt right pedal stop is empty until the pedal has once been pinned. The seam handed that empty value
+to the one law, which read it two opposite ways: the pedal line as "no pedal left" (no raise of the
+collective under 60 km/h) and the speed-up trigger as "pedal is fine" (never fires). So from 60 km/h down the
+collective could not rise, nothing spoke, a player's "speed 100" was shared away to nothing, and the speed
+plan, stopped while going down, could not turn round. He sank from 508 m to 286 m at 2.1 to 2.6 m/s. The real
+pedal had 0.49 to 0.61 of its travel left (**measured**, law domain). Nothing in the aircraft was short.
+
+**(2) What is built (D15-1 to D15-7)**
+
+*What already governs this (step 3a; grep of `Petrobrain/` at `9e751bcd`).* `pedal_ceiling_seed_positive`
+0.678 and `_negative` −0.678, `pedal_ceiling_margin` 0.05, `pedal_ceiling_tau_s` 5 s,
+`pedal_recovery_speed_kmh` 60 km/h, `one_law.k_ped` 4.0 /s, `ped_fade_to_kmh` 80 km/h, `ped_sink_fade_mps`
+0.5 m/s, `yaw_out_s` 1.0 s, `yaw_out_heading_deg` 5°, `yaw_up_accel_mps2` 1.7 m/s², `lead_speed_mps`
+3.0 m/s, `lead_heading_deg` 5°, `lead_wait_from` 0.8, `k_heading_track` 0.3 /s, `k_yaw_rate_i` 0.03 /s per
+°/s, `k_slip_pedal` 0.012 /s per °, `k_slip_pedal_p` 0.015 per °, `k_drift_hold` 0.3 /s, `drift_bank_max_deg`
+5°, `beta_max_deg` 20°, `beta_rest_rate_deg_s` 0.5 °/s, the sink bound by speed (`height_row`: 2 m/s at
+0 km/h, 3 m/s at 25 km/h, 4 m/s at 50 km/h, 8 m/s from 80 km/h up; today's law holds 4 m/s from 50 down to
+25 km/h and reaches 2 m/s at 0 km/h, so the one law's is the tighter between and is kept), the hand-back
+under 40 km/h sinking over 6 m/s. **Each is reused.** New: `yaw_out_fast_s`, `ped_margin_floor`,
+`slip_rest_blend` (D15-7); no existing constant governs any of the three.
+
+*D15-1. The stop is seeded at the seam, and "missing" has one meaning.*
+
+- **The seam.** `flight_control.lua:5893`, `:5894`: `measured.pedal_ceiling_positive` and `_negative` take
+  `fc_pedal_ceiling.positive or profile.pedal_ceiling_seed_positive` (and the negative pair), the expression
+  `pedal_ceiling_gate` already uses (`:5684`). The comment at `:5890` becomes true. Today's law already seeds
+  itself (`:1772` to `:1779`), so its output does not change (the bit-for-bit seam tests prove it). The trace's
+  `p_ceil+` keeps reading the learner and stays empty until a stop is learnt: "learnt or not" stays visible.
+- **In the law, one reader.** A new pure function `M.pedal_stop(measured, profile)` returns the measured stop
+  when finite, else the profile's seed when finite, else nil. The take (`:1731`), each step (`:2503`) and the
+  output's own bound (`:2599`, which already falls back to the seed) all read it. So the law holds the seed
+  with or without the seam.
+- **One meaning of missing.** If the stop is still nil (no finite measured value **and** no finite seed) or
+  the pedal position is not finite, `ped_left` is nil and that means **"no pedal content"** for every reader:
+  the pedal line is absent (not an entry in the collective's lines, so no bound), the trigger's pedal
+  condition is false, the hover turn is not slowed (as built), `ol_ped_left` prints empty. The yaw hand-back
+  (40 °/s for 2 s) and the output's travel bound stay. Why this meaning and not "pedal on its stop": a need
+  must be real, and an unknown stop is not a pedal on its stop. A NaN or infinite stop takes the same path as
+  an absent one, at `M.pedal_stop`.
+
+***Decision REVISED 2026-12-11 (amendment 15), of D14-7:*** *"Missing pedal position or stop: the line is 0
+under 60 km/h (no raise), as `line_left` does for a missing `left`."* What forced it: card 12. A missing
+control-left reading is a fault in an aircraft limit; a missing learnt stop was the normal state of every
+flight that had not pinned the pedal. `line_left` keeps its rule.
+
+*D15-2. A pedal "no raise" never stands alone (the user: "If unable to maintain, speed up for control").*
+The trigger of D14-8 keeps its precondition (IAS under 60 km/h, the stored speed goal under 60 km/h, pedal
+left at or under 0.05) and its action. Its clauses become four, on one clock with two thresholds:
+
+| Clause | True when | Fires after |
+|---|---|---|
+| (a) the nose | more than 5° left of the heading plan and still going (as built) | `yaw_out_s` 1.0 s (as built) |
+| (b) the height | under the bottom of its 10 % band and sinking (as built) | `yaw_out_fast_s` **0.2 s** |
+| (c) the floor | the floor's or the ground's need binds (as built) | 0.2 s |
+| (d) the sink, **new** | the vertical speed is past the sink bound by speed (`−w > sink_max(V)`, the height plan's own bound) | 0.2 s |
+
+`yaw_out_fast_s` 0.2 s is a **first cut** (range 0 to 1.0 s): "at once", less a flicker of one or two
+samples (the law steps about 27 times a second, **measured**). The clock counts while any clause holds and
+fires at the smallest threshold among the clauses that hold; non-finite `yaw_out_fast_s` reads as
+`yaw_out_s`. Clause (d) reads the sink itself, not the sink the collective is heading for: the pedal line's
+own lowering stops at the bound by `sink_room` (D14-7) and must not set the trigger off by itself. A missing
+vertical speed or height makes its clause false, as built.
+
+***Decision REVISED 2026-12-11 (amendment 15), of D14-8:*** *"for `yaw_out_s` 1.0 s ... without a break ...
+one of (a) ... (b) ... (c)"*. Clauses (b), (c) and the new (d) fire after 0.2 s. What forced it: in card 12's
+state clause (b) was true for 70 s with no other way out, and "Sane values, always" ranks a real pedal limit
+first, so the answer to a "no raise" that costs height is the speed-up, at once.
+
+**What this does not close (said plainly).** The trigger needs the stored goal under 60 km/h. At a goal of
+exactly 60 km/h (the speed he holds after a speed-up, U104) with the pedal still on its stop, the line is
+still shut (its fade starts at 60 km/h) and nothing more fires. In the two readings on file the pedal has
+0.44 (hand-flown, 50 to 70 km/h) and 0.61 (card 12, 60 km/h) of travel left there, against the 0.05 where
+the line shuts, so this state is far from anything flown. It is carried as a risk with a read-out on B6, not
+built.
+
+*D15-3. Is the raise released as well?* By rank (root `CLAUDE.md`): the pedal on its stop is
+controllability, first; the floor is a protective need, second; the height band and the plan's sink bound
+are the routine profile, third.
+
+- **Height under its band, or the sink past its bound: no release.** The speed-up fires (D15-2) and the
+  raise comes back as the pedal gets room, through the line as built (`k_ped × (pedal left − 0.05)`) and its
+  fade from 60 to 80 km/h. No rule releases it. Speed is also the cure for the sink itself: the hand-flown
+  collective is +0.50 in the hover and +0.25 at 50 to 70 km/h (**measured**, 1.24). The user's answers 3 and
+  4 and their rule for a vortex ring (*"the only way out is lowering collective and accelerating"*) say the
+  same. **Consequence:** with a real pedal-out the sink may pass its bound for some seconds while the speed
+  builds. U105's *"keep the descend rate within limit"* is kept for what the law does on purpose (the line's
+  lowering); it is not a promise the law can keep with no collective to raise. The hand-back under 40 km/h
+  sinking over 6 m/s stays behind it.
+- **The floor: the rank says no release, and the cost is the floor.** The speed-up takes about 12 s to
+  60 km/h (**reckoned**, D14-8), and at a floor of 30 to 50 m a sink of 2 m/s uses 24 m in that time. The
+  user's words of 2026-11-28 (*"if there's no altitude to spare, then speeding up is the only option"*) were
+  about lowering the collective against speeding up, not about refusing a raise the floor needs; their
+  floor rule allows a brief dip of 10 %. The two rules meet here and only the user can rank them: **U107**.
+- **Built so the answer is one value.** While the floor's or the ground's need binds, the pedal line reads
+  `k_ped × (pedal left − ped_margin_floor)` in place of `− 0.05`. `ped_margin_floor` **0.0** is the
+  recommended answer: the floor may spend the pedal's last 0.05, never more, which is about 0.13 of
+  collective (0.05 ÷ 0.37 of pedal per 1.0 of collective) and about 0.7 m/s² of lift (**reckoned** from
+  2.2 m/s² per 0.4 of collective); the pedal is never asked past its stop, so the first rank holds. 0.05 is
+  "no release" (the line as built). A non-finite value reads 0.05. The line's rate bound moves by 0.2 /s when
+  the need starts to bind; that is a bound on a rate, not a step in the collective.
+
+*D15-4. Any speed-up keeps its forward share while the pedal line is the limit.* In `slack_targets`
+(`:961` to `:963`) the condition `nx.pedal_binding and a_f > 0` becomes `(nx.pedal_binding or nx.lim_reason
+== "ped") and a_f > 0`; `lim_reason` is this step's, already computed before the call (`:2267`). So a speed
+the player commands is not shared away when the collective cannot rise for the pedal, whoever asked. A
+slowing (`a_f < 0`) still gives: slowing costs pedal and collective, and the plan waits as designed. Under
+80 km/h more speed gives lift and pedal room, so keeping the forward share serves the height too.
+
+*D15-5. A plan does not wait while its own rate points away from its goal.* The height plan's release
+(D9-7, `:2146` to `:2148`) for the other two, with `slow` on (so `slow` 0 stays bit for bit):
+
+- speed: `if nx.ref_spd.v * e_spd < 0 then wait.spd = 1 end`, before `advance_reference` (`:2040`);
+- heading: `if nx.ref_hdg.v * (e + goal_rate) < 0 then wait.hdg = 1 end` (`:2167`). **Checked: the heading
+  plan has the same defect** (the same `ahead_of` and the same clock; a reversed heading goal or a reversed
+  turn while it waits 5° ahead keeps the old sign for good).
+- The height plan keeps its `g.on` condition (the ground switch's off state must stay as built).
+
+With the clock back at 1 the plan slows its old rate and turns round inside its own bounds, so nothing
+steps. This is in force at every speed: a "speed 250" reversed to "speed 150" while the plan waits has the
+same defect today.
+
+*D15-6. The heading offset at 60 and 40 km/h: diagnosed, and fixed.* **Measured** (the trace, 12 s
+samples):
+
+| | 100 km/h | 80 km/h | 60 km/h | 40 km/h |
+|---|---|---|---|---|
+| λ | 1.0 | 0.96 | 0.62 | 0.28 |
+| Nose's heading against a goal of 0° | 359.98° | 359.7° to 360.0° | 355.5° | 356.0° |
+| Steered heading `ol_psi_s` | 359.97° | 359.7° | 353.7° | 351.4° |
+| Exported sideslip | 16.4° | 18.8° | 15.8° | 2.4° |
+| Sideslip at rest the law holds (`ol_beta_rest`) | 16.4° | 18.8° | 18.8° | 18.8° |
+| Sideways ground speed | 8.0 m/s | 7.3 m/s | 4.6 m/s | 0.56 m/s |
+| Wanted yaw rate `ol_yaw_star` | 0.0 °/s | 0.1 °/s | 1.9 °/s | 2.6 °/s |
+| Yaw rate flown | 0.0 °/s | 0.0 °/s | 0.0 °/s | 0.0 °/s |
+
+**Cause.** The sideslip at rest is learnt only at λ = 1 (D14-5) and so stands at its 80 km/h value, 18.8°,
+all the way down. Under 80 km/h the drift hold takes over the bank and takes the sideways ground speed, and
+with it the real sideslip, toward zero. Three readers then disagree about what "at rest" is:
+
+- the steered heading is the nose plus `λ × (sideslip − 18.8°)`, so it reads 4.6° left of the nose at
+  40 km/h, and the heading correction asks +2.6 °/s for good;
+- the pedals' forward part still pushes the sideslip toward 18.8°: left pedal at
+  `λ × k_slip_pedal × 16.3°`;
+- the pedals' hover part pushes right at `(1 − λ) × k_yaw_rate_i × 2.6 °/s`.
+
+Two integrators with opposite asks stop where the asks cancel, not where either is satisfied. **The numbers
+close:** at 40 km/h 0.283 × 0.012 × 16.3 = 0.0554 /s against 0.717 × 0.03 × 2.58 = 0.0555 /s; at 60 km/h
+0.62 × 0.012 × 2.95 = 0.0219 /s against 0.38 × 0.03 × 1.89 = 0.0215 /s. So the pedal stands still with the
+nose 4° to 4.5° left, and `ol_yaw_star` is never flown. Not the pedal stop (the hover turn is not slowed by
+a missing pedal left), and not a starved hover term.
+
+**Fix: one sideslip at rest for every reader, as a function of λ.**
+
+```
+beta_use = clamp(λ × beta_rest, −beta_max_deg, +beta_max_deg)     (λ = 1: beta_rest as today; λ = 0: 0°)
+steered heading = nose + λ × (sideslip − beta_use)                (D14-5's weight kept)
+pedals' sideslip term reads (sideslip − beta_use)                 (`M.slip_off`, both gains)
+drift hold asks −k_drift_hold × (sideways ground speed − forward ground speed × tan(beta_use))
+```
+
+At rest all three are then satisfied together at every speed: the nose on the heading, the sideslip at
+`beta_use`, no pedal ask and no bank ask. **Reckoned** from this flight's 18.8°: 11.6° and 3.4 m/s sideways
+at 60 km/h, 5.3° and 1.0 m/s at 40 km/h, 0° and 0 m/s at 25 km/h and under (OL10's zero drift at hover is
+unchanged). It joins what he flies at 80 km/h without a step. The drift hold's ask keeps its bound
+(`drift_bank_max_deg`). **Missing or non-finite:** `beta_rest` or λ not finite gives `beta_use` 0° (and λ
+missing already reads 1.0, D14-2); the forward ground speed missing gives a drift goal of 0 m/s. Behind
+`slip_rest_blend` (1 on; 0 is the law as built, for the bench diff and as an in-flight key). Trace:
+`ol_beta_use` (°).
+
+*Weighed and not taken.* Letting the trim learn under 80 km/h: it moves at 0.5 °/s at most and the rest
+value changes by 16° between 80 and 40 km/h, so it would trail by half a minute at every rest. Giving the
+sideslip content a weight that reaches 0 sooner (the risk line in 1.25 (9)): with zero drift the nose then
+rests `λ × beta_rest` off the heading inside the band, which is worse than today. Moving along the nose
+everywhere under 80 km/h: that needs the 80 to 100 km/h content changed too (**U108**).
+
+**A finding in passing, for the user.** At 80 to 100 km/h he flies with the nose on the heading, wings
+level, and moves 16° to 19° right of the nose (7 to 8 m/s sideways). That is what the ball rule of D10-8
+learnt on this flight (trim +9.3° at 100 km/h, +11.7° at 80 km/h on a function value of 7.1°), and it was
+flown on cards 9c and 10 down to 100 km/h. D15-6 inherits that value. Whether the Hind really rests there
+is part of U108.
+
+*D15-7. Constants, keys, trace.* New in `flight_profile.lua` under `one_law`: `yaw_out_fast_s` 0.2 s (0 to
+1.0); `ped_margin_floor` 0.0 (0 to 0.05); `slip_rest_blend` 1. All three are in-flight keys (testing aid),
+with the ranges above. Trace: `ol_beta_use`; `ol_ped_left` now a number on every row of an ordinary flight.
+The replay tool passes the new field through.
+
+**Diagram 18: the pedal line and its exits (replaces the question box of Diagram 16).**
+
+```mermaid
+flowchart TD
+    S{"Right pedal stop known? (learnt, else the 0.678 seed)"}
+    S -->|"no: not readable at all"| N0["No pedal content: no line, no trigger. Yaw hand-back stays."]
+    S -->|yes| L{"Under 60 km/h and pedal left 0.05 or less?"}
+    L -->|no| F["Line open in proportion to pedal left; gone by 80 km/h"]
+    L -->|yes| Z["No raise of the collective"]
+    Z --> Q{"Is it costing something?"}
+    Q -->|"nothing getting away"| K["Stays. A commanded climb waits. Nothing said."]
+    Q -->|"nose over 5 deg left and going, 1.0 s"| U
+    Q -->|"height under its band and sinking, 0.2 s"| U
+    Q -->|"sink past its bound by speed, 0.2 s"| U
+    Q -->|"floor binds, 0.2 s"| FL["Line reads the pedal's last 0.05 (U107)"]
+    FL --> U["Speed goal 60 km/h, said aloud. Forward share kept. Raise returns as the pedal gets room."]
+    U --> HB["Behind it: hand-back at yaw 40 deg/s for 2 s, or under 40 km/h sinking over 6 m/s"]
+```
+
+**(3) Co-moving fields**
+
+No new state field, so no new construction site: `M.pedal_stop` and `beta_use` are computed each step and
+stored only as trace values. The rows of 1.25 (4) that change:
+
+| Field | Written by | Transition | Must hold true after |
+|---|---|---|---|
+| `yaw_out` clock | internal | a fast clause (b, c, d) holds for 0.2 s; or only the nose clause for 1.0 s | fires once, clock zero; a clause dropping out does not reset the clock while another still holds |
+| `yaw_out` clock | internal | every clause false; a new speed goal; take | zero (unchanged) |
+| `pedal_binding` | internal | fires | true in that step; the forward share kept from that step (unchanged), and also kept whenever `lim_reason` is `ped` with `pedal_binding` false (D15-4) |
+| `ped_left` | internal, each step and at the take | the learnt stop arrives (first pin) | moves from seed-based to learnt-based through the learner's own 5 s filter; `ped_stop_test` still applies on top; a take still clears `ped_stop_test` |
+| law `speed_goal_mps`, `desired.ias_kmh`, body-layer's mirror | as 1.25 (4) | fires on (b), (c) or (d) | exactly as for (a): `max(goal, 60 km/h)` once, the same frame, said once |
+
+The Implementer greps `yaw_out`, `pedal_binding` and `ped_left` again before building (`grep -n` over
+`Petrobrain/*.lua`) and adds any writer this table missed.
+
+**(4) Tests**
+
+The toy gains one option: `learnt = false` hands the law no stop at all (the plant keeps its real stop at
+0.678); the default is as now. It stays a sanity model.
+
+- **(cx) the seam** (`test_flight_control_one_law_seam.py`): through `flight_control.lua`'s real path, the
+  stop never learnt, the one law at 40 km/h: `ol_ped_left` is the seed less the pedal, `ol_lim` is not
+  `ped`, `p_ceil+` is still empty. The existing bit-for-bit tests show today's law unchanged by the seed.
+- **(cy) the ladder with no learnt stop** (toy, `learnt = false` for the whole run): 150, 100, 80, 60, 40,
+  0 km/h, 20 s each: height inside 10 % and speed within 3 km/h at every rest. **Counterfactual:** on
+  `9e751bcd` it leaves the band from 60 km/h down; the base-against-build difference is recorded.
+- **(cz) the no-exit property.** With the pedal known on its stop and the line at or under 0, for each of:
+  height under its band and sinking; sink past its bound; the floor binding: within 0.2 s plus two steps
+  the speed-up has fired. Swept over IAS 0 to 59 km/h and goals 0 to 59 km/h: no run stays longer than that
+  with the line shut, a clause true and nothing fired. With the floor binding and `ped_margin_floor` 0.0 the
+  collective also rises while pedal left is above 0; with 0.05 it does not. Not fired: each clause for
+  0.1 s; the line's own lowering holding the sink at its bound.
+- **(da) the player's speed-up with the line shut:** at 40 km/h, the pedal read on its stop
+  (`ped_stop_test`), height in its band: "speed 100": `ol_slack_f` goes to 0, the nose is asked down within
+  2 s, the speed rises. **Counterfactual:** without D15-4 the forward acceleration asked is 0.
+- **(db) a reversed goal while a plan waits:** the speed plan stopped 3 m/s ahead going down, the goal set
+  above: the plan's rate points at the new goal within 1 s. The same for heading (5° ahead turning right,
+  the goal set left; and a turn reversed). With `slow` 0: as built.
+- **(dc) (ct) changed:** the learnt stop missing or NaN for one step and for 2 s: the run is the same as
+  with it present (the seed equals the toy's stop). New case, the seed taken out of the profile as well, 12 s
+  in a hover: `ol_ped_left` empty, no line (`ol_lim` never `ped`), nothing fires, every command finite,
+  height inside 10 %. *Superseded: (ct)'s "the speed-up does not fire" as the whole assertion for a missing
+  stop.*
+- **(dd) the sideslip at rest:** `beta_use` is `λ × beta_rest`, bounded, 0° for a non-finite input. The
+  rest state is a fixed point: with the sideslip at `beta_use`, the sideways ground speed at its goal, the
+  nose on the heading and no rates, at 0, 25, 40, 60, 80 and 100 km/h: wanted yaw rate 0 °/s, pedal movement
+  0, sideways acceleration asked 0. **Counterfactual** (`slip_rest_blend` 0, this flight's 40 km/h state:
+  sideslip 2.4°, `beta_rest` 18.8°): wanted yaw rate 2.6 °/s with the nose 4° off. If the toy has a
+  sideslip at rest, (cy) also asserts heading within 2° at every rest; if it has none, the Implementer says
+  so and the flown proof is B1.
+- **(cl) the digest:** `slow` 0 stays bit for bit. With `slow` 1, a case at or above 80 km/h that changes
+  (only D15-5 can change one) is listed with its difference, not hidden.
+
+Build order: D15-1 with (cx), (cy), (dc); D15-2 and D15-3 with (cz); D15-4 with (da); D15-5 with (db);
+D15-6 with (dd); D15-7. Each closed loop is run on the toy before its assertions are written (implementer
+memory, slow-flight traps). The Reviewer runs on the batch; plan-aligner checks 1.26 against the answers of
+2026-12-11 and as a whole with 1.25.
+
+**(5) Card 12 (revised by amendment 15; rows as in 1.25 (7))**
+
+Flown again from the start. **Part A first, whole, without the flag file**: it is still the old-law
+reference, and the first flight flew none of it. Before the take the main loop reads the trace's `law` and
+stops if it is not the one the part needs (the first flight read `one` where part A was planned).
+
+| Row | Change |
+|---|---|
+| A1 | printed also: sideways ground speed and the nose against the heading goal at every rest (the old law's yardstick for U108) |
+| B0 | unchanged; the switch (arg 270) is read by the main loop from the trace if it is there, else by the user |
+| B1 | go unchanged. Read-outs added: `ol_ped_left` is a number on every row (expected about 0.61 at 60 km/h and 0.49 at 40 km/h), `ol_lim` is not `ped` at any rest, `p_ceil+`, `ol_beta_use`, sideways ground speed; the collective moves at every rest. Heading within 2° is the proof of D15-6 |
+| B4 | added: "speed 40" then, 5 s later, "speed 100" (a reversed goal): the speed plan turns round within 1 s |
+| B6 | go unchanged (the line's lowering holds the sink at 2.0 m/s, so clause (d) stays quiet; the trigger fires on the band's bottom, now within 0.2 s). Read-out added: pedal left at 60 km/h after the speed-up (D15-2's open corner) |
+| B2, B3, B5, B7, B8 | unchanged |
+
+Guards unchanged. A row that misses its go still ends the card.
+
+**(6) Affected modules and files**
+
+- `aircraft-layer/dcs-export/Petrobrain/flight_control.lua`: `:5893`, `:5894` (the seed) and the comment at
+  `:5890`. **Today's law and the learner are not changed.**
+- `aircraft-layer/dcs-export/Petrobrain/flight_law_one.lua`: new `M.pedal_stop`, `M.beta_rest_used`;
+  `M.line_ped` (absent for a nil pedal left; the floor's margin), `step_wanted` (the line's floor input),
+  `slack_targets`, `step_references` (two releases), `step_yaw_out` (clause (d), two thresholds),
+  `step_steered`, `step_pedal_pre`, `M.drift_hold`'s call, the trace. The locals budget is counted
+  (`[[BL-B151]]`).
+- `flight_profile.lua` (three constants), `debug_api.lua` (three keys, testing aid).
+- `aircraft-layer/tests/one_law_toy.lua`, `test_flight_law_one_lua.py`,
+  `test_flight_control_one_law_seam.py`, `tools/replay_one_law.py`.
+- **Not touched:** body-layer (the line said and its gate are as built), the wire, the sequences.
+
+**(7) Risks, unknowns, second-order effect**
+
+- **D15-6 is reckoned from one flight and not benched.** The balance of the two integrators is measured;
+  that the blended rest value removes it is reasoning. (dd) proves the fixed point, B1 the flight. If B1
+  still shows an offset, `slip_rest_blend` 0 gives the old behaviour back in flight for comparison.
+- **In wind the sideslip (through the air) and the drift (over the ground) differ by the wind**, so the
+  three readers cannot all be satisfied and a smaller offset returns. Weather is ignored by the user's word;
+  named so it is not a surprise.
+- **`beta_rest` at 80 km/h is whatever the ball rule learnt** (18.8° here). If that value is wrong, D15-6
+  is consistent around a wrong number (U108).
+- **A goal of 60 km/h or more with the pedal still on its stop has no exit** (D15-2). Far from anything
+  flown; B6 prints pedal left at 60 km/h.
+- **Between a real pin and the learner following it (5 s)** the line reads the seed. With the stops on
+  (0.566) and never learnt, pedal left reads 0.11 too much. The stops are off while he flies (D14-10), and
+  B0 reads the switch.
+- **With a real pedal-out the sink can pass its bound while the speed builds** (D15-3). The hand-back at
+  6 m/s under 40 km/h is behind it.
+- **0.2 s may be short enough to fire on a gust or a sample.** It is a first cut and an in-flight key.
+- **D15-5 changes plans at every speed.** Any existing bench case that changes is listed in (cl).
+- **Second-order.** Stage 5 (breaks): a break reversed mid-turn can no longer leave the heading plan
+  waiting. Stage 8: the seam's seed is shared code and stays when today's law goes. `[[BL-B144]]`: "move
+  up" bounded by the pedal line now has its exits defined, and a translate will read the same drift goal.
+  No open plan elsewhere assumes the behaviour changed here (1.25 is the only reader).
+
+**(8) Decisions for the user (amendment 15)**
+
+- **U107: At the floor, sinking, with the right pedal on its stop: may the collective rise at all while he
+  speeds up?** Your ranking puts control (the pedal) above the floor, and your words of 2026-11-28 say
+  speeding up is the only option with no altitude to spare. But the speed-up takes about 12 s, and at a
+  floor of 30 to 50 m a sink of 2 m/s uses 24 m of it. recommend: **yes, by the pedal's last 0.05 only**
+  (`ped_margin_floor` 0.0: about 0.13 of collective, about 0.7 m/s² of lift), never past the stop; why: the
+  pedal is still never asked beyond its stop, and the floor gets something during those 12 s. The other
+  ways: no raise at all (0.05: he may go under the floor until the speed gives lift), or a free raise at the
+  floor (not recommended: left yaw can run away, your words). The build does not wait: it is one value.
+- **U108: Between 25 and 80 km/h with the nose on your heading, may he move a little sideways of the nose?**
+  At 80 to 100 km/h he already flies nose on the heading, wings level, moving 16° to 19° right of the nose
+  (7 to 8 m/s sideways); D15-6 fades that to nothing at 25 km/h (about 3.4 m/s at 60 km/h, 1 m/s at
+  40 km/h). recommend: **yes for now**, and judge it on card 12 against part A, which prints what the old
+  law did; why: it is the smallest change that puts the nose on your heading at every rest, and it joins
+  80 km/h without a step. The other way: he moves along the nose at slow speeds, holding a little bank
+  against the drift. That also changes what he does at 80 to 100 km/h (flown on cards 9c and 10), so it
+  would be its own amendment. And tell us: with the ball centred at 80 to 100 km/h, does the Hind really
+  fly that far off its nose?
 
 ### 2. What is not a rule any more
 
@@ -7462,6 +7839,10 @@ not looked at separately; the step fits' remainders (R² 0.94 to 0.99 for the st
 
 ### Affected Modules / Files
 
+**Amendment 15 (1.26):** listed in 1.26 (6): `flight_control.lua` (the seam's seed, two lines; today's law
+unchanged), `flight_law_one.lua`, `flight_profile.lua`, `debug_api.lua`, the toy, the one-law tests and the
+seam test, `tools/replay_one_law.py`. **Not touched:** body-layer, the wire, the pedal-stop learner.
+
 **Amendment 14 (1.25):** listed in 1.25 (8): `flight_law_one.lua`, `flight_profile.lua`, `flight_control.lua`
 (the speed goal's mirror only; today's law unchanged), `debug_api.lua`, the toy and the one-law tests,
 `tools/replay_one_law.py`, body-layer `flight_authority.py` and `tools/flight_test.py`. **Not touched:** the
@@ -7676,6 +8057,9 @@ replay tool and test (be); (h) `bench/ground_line.py store` run once more for th
 reading before the card. Then the Reviewer, then the plan check (per amendment and whole plan), then card 8.
 
 ### Co-moving Fields
+
+**Amendment 15 (1.26 (3)):** no new state field. The rows of 1.25 (4) that change (the `yaw_out` clock's two
+thresholds, `pedal_binding`'s reach into the lift share) are in 1.26 (3).
 
 **Amendment 14 (1.25 (4)):** the speed-up for control is the one place the law changes a goal the player set;
 its table (the law's speed goal, `desired.ias_kmh`, body-layer's mirror, `pedal_binding`, the stops' switch) is
@@ -8303,6 +8687,17 @@ while he flies and on at hand-back; no SAU unless a card shows it is needed; wea
   "Unable, not ready." and come with `[[BL-B144]]`, where the four questions today's law cannot answer are
   asked.** recommend: yes; why: today's law, your reference, has none of them, and "speed 0" already holds
   zero ground speed. (1.25 (5).)
+
+**Amendment 15, 2026-12-11 (open).** Full text in 1.26 (8).
+
+- **U107: At the floor, sinking, with the right pedal on its stop: may the collective rise at all while he
+  speeds up?** recommend: **yes, by the pedal's last 0.05 only** (about 0.13 of collective), never past the
+  stop; why: the speed-up needs about 12 s and the floor is the ground's margin, while the pedal is never
+  asked beyond its stop. (1.26 (2) D15-3.)
+- **U108: Between 25 and 80 km/h with the nose on your heading, may he move a little sideways of the nose
+  (about 1 m/s at 40 km/h, 3.4 m/s at 60 km/h), as he already does at 80 to 100 km/h (7 to 8 m/s)?**
+  recommend: yes for now, and judge it against part A of card 12; why: it is the smallest change that puts the
+  nose on the heading, and it joins what he flies at 80 km/h without a step. (1.26 (2) D15-6.)
 
 **Amendment 13, 2026-12-08 (open).** Already decided and not asked again: he never aims above 280 km/h, a
 take at 290 km/h included, and the excess returns slowly and smoothly (OL15); so the bound is on what he aims
