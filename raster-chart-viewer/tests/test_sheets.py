@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from raster_chart_viewer import sheets as sheets_module
 from raster_chart_viewer.chartfit import AffinePiece, ChartFit
 from raster_chart_viewer.sheets import (
     DEFAULT_WIDTH_M,
@@ -296,6 +297,98 @@ def test_add_marks_rejects_non_list(tmp_path: Path) -> None:
     with pytest.raises(SheetError) as exc:
         store.add_marks(sheet.id, "not a list")
     assert exc.value.status == 422
+
+
+# --- Stage 2.5 (U20): a polyline gains a split point at a fit-piece seam --
+
+
+def _two_piece_fit() -> ChartFit:
+    """Two identity-affine pieces sharing the seam `x = 50` -- px equals
+    DCS x/z numerically on both sides, so a test can assert the exact
+    inserted split point without doing any projection arithmetic of its
+    own."""
+    identity = {"a": 1.0, "b": 0.0, "c": 0.0, "d": 0.0, "e": 1.0, "f": 0.0}
+    west = AffinePiece(x_min=0.0, x_max=50.0, z_min=-1000.0, z_max=1000.0, **identity)
+    east = AffinePiece(x_min=50.0, x_max=100.0, z_min=-1000.0, z_max=1000.0, **identity)
+    return ChartFit(
+        terrain="Syria",
+        tier="32m",
+        fit_id="two-piece",
+        pieces=(west, east),
+        source="synthetic, for tests",
+        confidence="provisional",
+        dcs_version="2.9.32",
+        accept_median_m=42.0,
+        accept_max_m=95.0,
+    )
+
+
+def test_add_marks_polyline_gains_a_split_point_at_a_piece_seam(tmp_path: Path) -> None:
+    store = SheetStore("Syria", _two_piece_fit(), tmp_path / "hq-sheets-seam.json")
+    sheet = store.create_draft("Route")
+    store.add_marks(
+        sheet.id,
+        [{"kind": "polyline", "color": "blue", "points": [[10.0, 0.0], [90.0, 0.0]]}],
+    )
+    store.publish(sheet.id)
+    marks = store.list_since(0)["sheets"][0]["marks_px"]
+    points = marks[0]["points"]
+    assert len(points) == 3
+    assert [p[0] for p in points] == pytest.approx([10.0, 50.0, 90.0], abs=1e-3)
+    assert [p[1] for p in points] == pytest.approx([0.0, 0.0, 0.0], abs=1e-3)
+
+
+def test_add_marks_polyline_within_one_piece_gains_no_split_point(
+    tmp_path: Path,
+) -> None:
+    store = SheetStore("Syria", _two_piece_fit(), tmp_path / "hq-sheets-noseam.json")
+    sheet = store.create_draft("Route")
+    store.add_marks(
+        sheet.id,
+        [{"kind": "polyline", "color": "blue", "points": [[10.0, 0.0], [20.0, 0.0]]}],
+    )
+    store.publish(sheet.id)
+    marks = store.list_since(0)["sheets"][0]["marks_px"]
+    assert [tuple(p) for p in marks[0]["points"]] == pytest.approx(
+        [(10.0, 0.0), (20.0, 0.0)]
+    )
+
+
+def test_add_marks_polyline_too_many_points_after_seam_splitting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A lowered cap (3) that only the *split* points can push past --
+    # the two raw points alone stay within it, so this isolates the
+    # seam-splitting overflow guard (`sheets.py`'s own addition) from
+    # the pre-existing raw-point-count check above it.
+    monkeypatch.setattr(sheets_module, "POLYLINE_POINTS_MAX", 3)
+    identity = {"a": 1.0, "b": 0.0, "c": 0.0, "d": 0.0, "e": 1.0, "f": 0.0}
+    pieces = tuple(
+        AffinePiece(
+            x_min=float(i), x_max=float(i + 1), z_min=-1000.0, z_max=1000.0, **identity
+        )
+        for i in range(5)
+    )
+    fit = ChartFit(
+        terrain="Syria",
+        tier="32m",
+        fit_id="many-pieces",
+        pieces=pieces,
+        source="synthetic, for tests",
+        confidence="provisional",
+        dcs_version="2.9.32",
+        accept_median_m=42.0,
+        accept_max_m=95.0,
+    )
+    store = SheetStore("Syria", fit, tmp_path / "hq-sheets-overflow.json")
+    sheet = store.create_draft("Route")
+    with pytest.raises(SheetError) as exc:
+        store.add_marks(
+            sheet.id,
+            [{"kind": "polyline", "color": "blue", "points": [[0.5, 0.0], [4.5, 0.0]]}],
+        )
+    assert exc.value.status == 422
+    assert "after seam-splitting" in exc.value.extra["reason"]
 
 
 # --- publish -------------------------------------------------------------

@@ -5,14 +5,20 @@ video game add-on's chart calibration, nothing real-world."""
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
+from typing import Any
 
 import pytest
 
+from raster_chart_viewer.chartfit import parse_fit
 from raster_chart_viewer.chartfit_solve import (
     ChartControl,
     ProjectionModel,
+    ResidualStats,
 )
 from raster_chart_viewer.paper_sheets import (
+    Cell,
+    CellFitResult,
     CellModel,
     EdgeCurve,
     EdgeState,
@@ -20,6 +26,7 @@ from raster_chart_viewer.paper_sheets import (
     LineKind,
     SeamSigns,
     Side,
+    SkippedCell,
     TintStep,
     _attribute_anchor_clicks,
     _cell_corners,
@@ -28,6 +35,7 @@ from raster_chart_viewer.paper_sheets import (
     _requested_click_for_cell,
     _rough_chord,
     assemble_sheets,
+    build_runtime_pieces,
     cell_edges,
     classify_edge,
     doubled_sign,
@@ -872,3 +880,159 @@ def test_cell_corners_falls_back_to_the_one_available_sides_own_endpoint() -> No
     corners = _cell_corners((40, 40), curves)
     assert corners[(0, 0)] == south.a_px
     assert corners[(0, 0)] != west.b_px
+
+
+# --- build_runtime_pieces (Stage 2.5, U20) --------------------------------
+
+
+def _flat_cell_model(
+    cell: Cell, origin_px: tuple[float, float], scale_u: float, scale_v: float
+) -> CellModel:
+    """A cell whose Coons patch is exactly planar (every side's own
+    `bow` is 0): `px = origin + scale_u*u + scale_v*v` for `u`/`v` in
+    `[0, 1]`. A degree-1 `build_runtime_pieces` fit should reproduce
+    this one to float precision, which is what isolates "the fit
+    converges" from "the fit happens to be within the 5 m bar" in the
+    tests below."""
+    sw = origin_px
+    se = (origin_px[0] + scale_u, origin_px[1])
+    nw = (origin_px[0], origin_px[1] + scale_v)
+    ne = (origin_px[0] + scale_u, origin_px[1] + scale_v)
+    south = EdgeCurve(sw, se, 0.0, 5)
+    north = EdgeCurve(nw, ne, 0.0, 5)
+    west = EdgeCurve(nw, sw, 0.0, 5)
+    east = EdgeCurve(ne, se, 0.0, 5)
+    return CellModel(cell, south, east, north, west)
+
+
+def _xz(lat: float, lon: float) -> tuple[float, float]:
+    """A synthetic, injected `latlon_to_xz` stand-in -- `build_runtime_
+    pieces` never imports `dcs_coords` itself (plan, "Affected
+    Modules"), so a test never needs a real projection either."""
+    return lon * 100_000.0, lat * 100_000.0
+
+
+def _cell_result(
+    cell: Cell, model: CellModel | None, verdict: str = "good", n_sides: int = 4
+) -> CellFitResult:
+    return CellFitResult(
+        cell=cell,
+        model=model,
+        n_sides=n_sides,
+        held_out=ResidualStats(4, 1.0, 1.0, 1.0),
+        check_errors=(),
+        verdict=verdict,  # type: ignore[arg-type]
+        reason="test",
+        requested_click=None,
+    )
+
+
+def _minimal_fit_doc(
+    pieces: Sequence[dict[str, Any]],
+) -> dict[str, object]:
+    return {
+        "terrain": "Syria",
+        "tier": "32m",
+        "fit_id": "test-fit",
+        "source": "test",
+        "confidence": "provisional",
+        "dcs_version": "2.9.32",
+        "accept_median_m": 100.0,
+        "accept_max_m": 200.0,
+        "pieces": list(pieces),
+    }
+
+
+def test_build_runtime_pieces_flat_cell_has_near_zero_approximation_error() -> None:
+    model = _flat_cell_model((35, 36), (100.0, 200.0), 1000.0, -800.0)
+    results = {(35, 36): _cell_result((35, 36), model)}
+    pieces, skipped = build_runtime_pieces(results, _xz, metres_per_px=50.0)
+    assert skipped == ()
+    assert len(pieces) == 1
+    piece = pieces[0]
+    assert piece["kind"] == "poly"
+    assert piece["cell"] == [35, 36]
+    assert piece["flagged"] is False
+    assert piece["approx_error_m"] < 0.01  # exactly planar: degree 1 is exact
+
+    fit = parse_fit(_minimal_fit_doc(pieces))
+    # A point off the 7x7 dense-sample grid -- proves the fit
+    # generalises across the cell, not just interpolating its own
+    # training points.
+    lat, lon = 35.37, 36.62
+    got = fit.xz_to_px(*_xz(lat, lon))
+    assert got is not None
+    assert got == pytest.approx(model.predict_px(lat, lon), abs=0.5)
+
+
+def test_build_runtime_pieces_region_is_the_cells_own_four_corners_in_order() -> None:
+    model = _flat_cell_model((35, 36), (100.0, 200.0), 1000.0, -800.0)
+    results = {(35, 36): _cell_result((35, 36), model)}
+    pieces, _skipped = build_runtime_pieces(results, _xz, metres_per_px=50.0)
+    assert pieces[0]["region"] == [
+        list(_xz(35, 36)),
+        list(_xz(35, 37)),
+        list(_xz(36, 37)),
+        list(_xz(36, 36)),
+    ]
+
+
+def test_build_runtime_pieces_borrows_a_neighbours_model_when_cell_has_none() -> None:
+    model = _flat_cell_model((35, 36), (100.0, 200.0), 1000.0, -800.0)
+    results = {
+        (35, 36): _cell_result((35, 36), model),
+        (35, 37): _cell_result((35, 37), None, verdict="needs_click", n_sides=1),
+    }
+    pieces, skipped = build_runtime_pieces(results, _xz, metres_per_px=50.0)
+    assert skipped == ()
+    by_cell = {tuple(p["cell"]): p for p in pieces}
+    assert set(by_cell) == {(35, 36), (35, 37)}
+    borrowed = by_cell[(35, 37)]
+    assert borrowed["flagged"] is True
+    assert "borrowed from cell (35, 36)" in borrowed["note"]
+
+
+def test_build_runtime_pieces_skips_a_cell_with_no_model_and_no_borrowable_neighbour() -> (
+    None
+):
+    results = {(35, 36): _cell_result((35, 36), None, verdict="needs_click", n_sides=1)}
+    pieces, skipped = build_runtime_pieces(results, _xz, metres_per_px=50.0)
+    assert pieces == ()
+    assert skipped == (SkippedCell((35, 36), "no_model"),)
+
+
+def test_build_runtime_pieces_uses_a_cells_own_model_even_when_verdict_is_not_good() -> (
+    None
+):
+    model = _flat_cell_model((35, 36), (100.0, 200.0), 1000.0, -800.0)
+    results = {(35, 36): _cell_result((35, 36), model, verdict="needs_click")}
+    pieces, skipped = build_runtime_pieces(results, _xz, metres_per_px=50.0)
+    assert skipped == ()
+    assert len(pieces) == 1
+    assert pieces[0]["flagged"] is True
+    assert "verdict needs_click" in pieces[0]["note"]
+
+
+def test_build_runtime_pieces_rejects_non_positive_metres_per_px() -> None:
+    with pytest.raises(ValueError):
+        build_runtime_pieces({}, _xz, metres_per_px=0.0)
+
+
+def test_build_runtime_pieces_adjacent_cells_share_one_seam_through_chartfit() -> None:
+    # Two cells tiled edge to edge in chart px, matching their shared
+    # lon=37 seam in DCS x/z too -- feeding real `build_runtime_pieces`
+    # output through `chartfit.parse_fit` is what a hand-built
+    # `PolyPiece` fixture (`test_chartfit.py`) cannot exercise: whether
+    # this function's own region/degree bookkeeping, not just
+    # `ChartFit`'s ordering, keeps a boundary point resolvable.
+    model_a = _flat_cell_model((35, 36), (100.0, 200.0), 1000.0, -800.0)
+    model_b = _flat_cell_model((35, 37), (1100.0, 200.0), 1000.0, -800.0)
+    results = {
+        (35, 36): _cell_result((35, 36), model_a),
+        (35, 37): _cell_result((35, 37), model_b),
+    }
+    pieces, skipped = build_runtime_pieces(results, _xz, metres_per_px=50.0)
+    assert skipped == ()
+    fit = parse_fit(_minimal_fit_doc(pieces))
+    got = fit.xz_to_px(*_xz(35.5, 37.0))  # exactly on the shared seam
+    assert got is not None

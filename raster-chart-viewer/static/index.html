@@ -284,6 +284,7 @@
   <button id="calib-lines-btn" class="toolbar-toggle" type="button" title="Also show every whole-degree line, not only sheet borders">lines</button>
   <button id="calib-undo-btn" class="toolbar-toggle" type="button" title="Undo the last calibration tap made on this page">Undo</button>
   <button id="calib-reset-dots-btn" class="toolbar-toggle" type="button" title="Delete every placed crossing (anchor click); seam toggles are kept">Reset dots</button>
+  <button id="calib-navaid-gate-btn" class="toolbar-toggle" type="button" title="Stage 2.5: tap each navaid's printed symbol inside its search ring">Navaid gate</button>
   <span id="calib-status"></span>
   <span id="status"></span>
 </div>
@@ -432,10 +433,12 @@ var calibrationController = PetrobrainCalibration.createController({
   linesButton: document.getElementById("calib-lines-btn"),
   undoButton: document.getElementById("calib-undo-btn"),
   resetDotsButton: document.getElementById("calib-reset-dots-btn"),
+  navaidGateButton: document.getElementById("calib-navaid-gate-btn"),
   statusElement: document.getElementById("calib-status"),
   drawingController: drawingController,
   initiallyOn: pageParams.get("calibrate") === "1",
-  initiallyLines: pageParams.get("lines") === "1"
+  initiallyLines: pageParams.get("lines") === "1",
+  initiallyNavaidGate: pageParams.get("navaid_gate") === "1"
 });
 
 // RC-3: the measuring ruler. ruler.js owns the ruler's own shape (hit-testing, handle-dragging,

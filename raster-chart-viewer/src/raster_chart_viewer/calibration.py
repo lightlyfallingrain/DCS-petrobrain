@@ -38,12 +38,15 @@ the same shape as `SheetStore`'s list.
 
 **Clicks.** A click is one of `CLICK_KINDS`: `seam_toggle` (an edge key
 and the new override, or `None` to clear it back to automatic --
-`paper_sheets.overrides_from_clicks` is the consumer) or a labelled
-crossing tap (`seed`/`anchor`/`check`/`navaid`: a whole-degree lat/lon
-label, prefilled by the page from the nearest predicted crossing, plus
-the raw px actually tapped). `add_click` never fits anything -- a
-crossing click's *position* is corrected by whatever later reads it
-(the per-sheet fit, Stage 2.4), not by this store.
+`paper_sheets.overrides_from_clicks` is the consumer), a labelled
+crossing tap (`seed`/`anchor`/`check`: a whole-degree lat/lon label,
+prefilled by the page from the nearest predicted crossing, plus the raw
+px actually tapped), or a Stage 2.5 `navaid` tap (identified by
+`navaid_id` instead -- a navaid is almost never *on* a whole-degree
+crossing). `add_click` never fits anything -- a crossing click's
+*position* is corrected by whatever later reads it (the per-sheet fit,
+Stage 2.4; a navaid tap, by `fit_chart.py navaid-gate`), not by this
+store.
 """
 
 from __future__ import annotations
@@ -102,6 +105,18 @@ CURVE_CORNER_MARGIN_PX = 4096.0
 #: stored number, not the good/bad threshold itself (`paper_sheets.py`
 #: owns that).
 HELD_OUT_M_MAX = RESIDUAL_M_MAX
+#: Stage 2.5 (U15): headroom over the plan's own bar (12 navaids on 4+
+#: sheets) -- `beacons.lua`'s own gate-candidate types (`tools.
+#: navaid_beacons.GATE_CANDIDATE_TYPES`) number 72 for Syria, measured
+#: 2026-12-12, comfortably short of this cap.
+NAVAID_GATE_MAX = 150
+#: A ring's own radius in chart px -- the plan's 3 km search ring,
+#: converted once by the tool that pushes it (`fit_chart.py navaid-
+#: gate`), never recomputed here (this store does no projection maths).
+#: 2000 px covers a 3 km ring even at an unusually fine px/m scale; a
+#: ring this large on a real chart would itself be a sign something
+#: upstream is wrong, so this is a sanity cap, not a design target.
+NAVAID_RING_RADIUS_PX_MAX = 2000.0
 
 #: Request body cap for `PUT .../results`. Larger than the HQ-sheet routes'
 #: `sheets.BODY_MAX_BYTES` (256 KiB): Syria 32m's first real document
@@ -120,14 +135,18 @@ REQUEST_KINDS = ("seed", "anchor", "check")
 CELL_SIDES = ("south", "east", "north", "west")
 
 #: What the user can tap (plan "What the user clicks, and why each click
-#: is worth it", and the API table's `POST .../clicks` body). `navaid`
-#: is Stage 2.5's gate click -- accepted here at the schema level
-#: already (same shape as the other crossing kinds) so that stage adds
-#: no new store code, but nothing in Stage 2.3 sends or reads one yet.
+#: is worth it", and the API table's `POST .../clicks` body).
 CLICK_KINDS = ("seed", "anchor", "check", "seam_toggle", "navaid")
-#: ... of those, the ones that label a lat/lon crossing rather than an
-#: edge.
-_CROSSING_CLICK_KINDS = ("seed", "anchor", "check", "navaid")
+#: ... of those, the ones that label a whole-degree graticule crossing
+#: (`lat`/`lon` integers) rather than an edge.
+_CROSSING_CLICK_KINDS = ("seed", "anchor", "check")
+#: Stage 2.5's gate click (U15): a navaid is almost never *on* a
+#: whole-degree crossing, so it is identified by `navaid_id` (the gate
+#: set's own id, e.g. `"ADA"`) rather than `lat`/`lon` -- the only field
+#: `navaid-gate` (`fit_chart.py`) needs to match a tap back to which
+#: ring it answered. `_CROSSING_CLICK_KINDS`' shape does not fit it.
+NAVAID_ID_MAX = 40
+_NAVAID_ID_RE = re.compile(rf"^[A-Za-z0-9_.-]{{1,{NAVAID_ID_MAX}}}$")
 
 #: `POST .../clicks` 429s at this many stored clicks (plan API table) --
 #: never a silent evict of an earlier one (`sheets.py`'s own E7
@@ -474,6 +493,31 @@ def parse_results(raw: Any, size: tuple[int, int]) -> dict[str, Any]:
                 "label": _text(r.get("label"), p + ".label", LABEL_MAX),
             }
         )
+    navaid_gate = []
+    seen_navaid_ids: set[str] = set()
+    for i, raw_ring in enumerate(
+        _list(doc.get("navaid_gate", []), "$.navaid_gate", 0, NAVAID_GATE_MAX)
+    ):
+        p = f"$.navaid_gate[{i}]"
+        ring = _obj(raw_ring, p)
+        ring_id = ring.get("id")
+        if not isinstance(ring_id, str) or not _NAVAID_ID_RE.match(ring_id):
+            raise _bad(p + ".id", f"not a string of 1 to {NAVAID_ID_MAX} id characters")
+        if ring_id in seen_navaid_ids:
+            raise _bad(p + ".id", "duplicate")
+        seen_navaid_ids.add(ring_id)
+        navaid_gate.append(
+            {
+                "id": ring_id,
+                "ring_px": pts.px(ring.get("ring_px"), p + ".ring_px"),
+                "radius_px": _finite(
+                    ring.get("radius_px"),
+                    p + ".radius_px",
+                    1.0,
+                    NAVAID_RING_RADIUS_PX_MAX,
+                ),
+            }
+        )
     return {
         "schema": RESULTS_SCHEMA,
         "chart_fingerprint": fingerprint,
@@ -490,6 +534,7 @@ def parse_results(raw: Any, size: tuple[int, int]) -> dict[str, Any]:
         "cells": cells_out,
         "crossings": crossings,
         "requested_clicks": requests,
+        "navaid_gate": navaid_gate,
     }
 
 
@@ -523,6 +568,15 @@ def parse_click_request(raw: Any, size: tuple[int, int]) -> dict[str, Any]:
         out["override"] = _choice(
             doc.get("override"), "$.override", OVERRIDES, True, _CLICK
         )
+    elif kind == "navaid":
+        navaid_id = doc.get("navaid_id")
+        if not isinstance(navaid_id, str) or not _NAVAID_ID_RE.match(navaid_id):
+            raise _bad(
+                "$.navaid_id",
+                f"not a string of 1 to {NAVAID_ID_MAX} id characters",
+                _CLICK,
+            )
+        out["navaid_id"] = navaid_id
     else:
         assert kind in _CROSSING_CLICK_KINDS
         out["lat"] = _whole(doc.get("lat"), "$.lat", -90, 90, _CLICK)

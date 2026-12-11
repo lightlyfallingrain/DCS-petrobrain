@@ -23,10 +23,11 @@ from __future__ import annotations
 
 import math
 import statistics
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from raster_chart_viewer.chartfit import poly_piece_basis
 from raster_chart_viewer.chartfit_solve import (
     ChartControl,
     ProjectionModel,
@@ -1614,3 +1615,307 @@ def fit_cells(
             cell, model, n_sides, held_out, check_errors, verdict, reason, requested
         )
     return results
+
+
+# --------------------------------------------------------------------------
+# Runtime fit (Stage 2.5, U20): one `chartfit.PolyPiece` per 1x1 cell, built
+# from `fit_cells`'s own per-cell `CellModel` (plan, "Runtime fit format",
+# adapted from a per-sheet `AffinePiece` to a per-cell piece the same way
+# Stage 2.4b adapted the fit itself -- see this section's own module
+# comment above). A plain affine cannot approximate a Coons patch's own
+# bow term to the plan's 5 m bar (the bow is tens of px, `EdgeCurve`'s own
+# docstring), so `build_runtime_pieces` instead densely samples each
+# cell's `CellModel.predict_px` (exact, by construction -- it is the
+# already-fit correction field, not a further approximation) against the
+# DCS x/z the injected `latlon_to_xz` callback gives each sample's own
+# lat/lon, and fits a pair of independently-fit bivariate polynomials
+# (`chartfit.poly_piece_basis`), escalating degree only until the
+# measured max error (over the *same* dense, deterministic samples --
+# there is no noise to overfit, so this is a direct measurement of the
+# approximation, not a held-out estimate) clears the bar.
+# --------------------------------------------------------------------------
+
+#: `build_runtime_pieces`'s own dense sample grid, per cell axis
+#: (`samples_per_axis**2` points per cell). 7 gives 49 points, at least
+#: 4x `poly_piece_basis`'s own term count at the highest degree tried
+#: (10, at degree 3) -- a cell's own fit is never underdetermined even
+#: at the richest basis this reaches for.
+RUNTIME_PIECE_SAMPLES_PER_AXIS = 7
+#: Stage 2.5's own bar (plan, "Runtime fit format"): "refuses to write a
+#: piece whose error is above 5 m" -- generalised from a whole sheet to
+#: one cell, since a cell is now the fitted unit (module comment above).
+RUNTIME_PIECE_MAX_ERROR_M = 5.0
+#: Degrees tried, lowest first -- plan: "A quadratic piece is added only
+#: if a measured piece exceeds 5 m," extended one step further than the
+#: plan's own per-sheet design anticipated, since a Coons patch's bow
+#: term is not representable by a plain quadratic either in general
+#: (`chartfit.PolyPiece`'s own docstring has the reasoning).
+RUNTIME_PIECE_DEGREES: tuple[int, ...] = (1, 2, 3)
+
+
+@dataclass(frozen=True, slots=True)
+class SkippedCell:
+    """One cell `build_runtime_pieces` could not write a piece for, and
+    why -- either no model anywhere nearby to borrow (`reason` says
+    `"no_model"`), or every degree tried still exceeded
+    `RUNTIME_PIECE_MAX_ERROR_M` (`reason` names the final error): the
+    plan's own "refuses to write a piece whose error is above 5 m,"
+    reported rather than silently dropped, so `fit_chart.py`'s own
+    `build-fit` command can tell the operator which cells are missing
+    from the runtime fit and why."""
+
+    cell: Cell
+    reason: str
+
+
+#: `(d_lat, d_lon)` of a cell's own 4 immediate neighbours, in the fixed
+#: order `build_runtime_pieces` tries them when its own cell has no
+#: model to build a piece from -- deterministic, so a re-run without any
+#: new clicks always borrows the same neighbour.
+_NEIGHBOUR_OFFSETS: tuple[Corner, ...] = ((1, 0), (-1, 0), (0, 1), (0, -1))
+
+
+def _dense_cell_samples(
+    cell: Cell,
+    model: CellModel,
+    latlon_to_xz: Callable[[float, float], tuple[float, float]],
+    samples_per_axis: int,
+) -> list[tuple[float, float, float, float]]:
+    """A `samples_per_axis x samples_per_axis` grid of `(x, z, px, py)`
+    across `cell`'s own 1x1 degree lat/lon box, inclusive of every
+    corner. `px`/`py` is `model.predict_px` at that exact lat/lon --
+    when `model` is a *borrowed* neighbour's (`build_runtime_pieces`),
+    this evaluates that neighbour's own Coons patch extrapolated past
+    its own cell, which is the documented, flagged approximation this
+    makes, not a bug. `x`/`z` is the injected `latlon_to_xz` -- the one
+    place this otherwise-pure function reaches outside itself, same
+    pattern as `base_model` elsewhere in this module."""
+    lat0, lon0 = cell
+    out: list[tuple[float, float, float, float]] = []
+    for i in range(samples_per_axis):
+        v = i / (samples_per_axis - 1)
+        for j in range(samples_per_axis):
+            u = j / (samples_per_axis - 1)
+            lat, lon = lat0 + v, lon0 + u
+            x, z = latlon_to_xz(lat, lon)
+            px, py = model.predict_px(lat, lon)
+            out.append((x, z, px, py))
+    return out
+
+
+def _fit_basis(
+    rows: Sequence[Sequence[float]], ys: Sequence[float]
+) -> tuple[float, ...]:
+    """Ordinary least squares, `y ~ sum(c_k * rows[row][k])`, against an
+    arbitrary precomputed basis -- the same Gauss-elimination normal-
+    equation solve as `_poly1d_fit` above, generalised to take its rows
+    already built (`chartfit.poly_piece_basis`'s own output) rather than
+    a plain power series; kept separate from `_poly1d_fit` rather than
+    merged into it, so Stage 2.4b's already-tested one-variable solver is
+    not touched for an unrelated need. Raises `ValueError` if the normal-
+    equation system is singular."""
+    n = len(rows[0])
+    xtx = [[0.0] * n for _ in range(n)]
+    xty = [0.0] * n
+    for row, y in zip(rows, ys, strict=True):
+        for i in range(n):
+            xty[i] += row[i] * y
+            for j in range(n):
+                xtx[i][j] += row[i] * row[j]
+    aug = [xtx[i] + [xty[i]] for i in range(n)]
+    for col in range(n):
+        pivot = max(range(col, n), key=lambda r: abs(aug[r][col]))
+        if abs(aug[pivot][col]) < 1e-9:
+            raise ValueError("singular runtime-piece basis fit")
+        aug[col], aug[pivot] = aug[pivot], aug[col]
+        factor = aug[col][col]
+        aug[col] = [v / factor for v in aug[col]]
+        for r in range(n):
+            if r == col:
+                continue
+            f = aug[r][col]
+            if f != 0.0:
+                aug[r] = [v - f * aug[col][i] for i, v in enumerate(aug[r])]
+    return tuple(aug[r][n] for r in range(n))
+
+
+def _fit_poly_with_escalation(
+    inputs: Sequence[tuple[float, float]],
+    outputs: Sequence[tuple[float, float]],
+    degrees: Sequence[int],
+    max_error: float,
+) -> tuple[int, tuple[float, ...], tuple[float, ...], float]:
+    """Fits `inputs -> outputs[*][0]` and `inputs -> outputs[*][1]`
+    independently (two separate OLS solves -- never one inverted, same
+    convention as `chartfit_solve.PolyModel`) at the lowest `degrees`
+    entry whose max residual, measured directly against `outputs` (a
+    deterministic function densely sampled, not held-out data -- module
+    comment above), clears `max_error`; the last degree tried otherwise,
+    so a caller can still see (and reject) a fit that never got there."""
+    degree = degrees[-1]
+    coeffs_a: tuple[float, ...] = ()
+    coeffs_b: tuple[float, ...] = ()
+    max_err = math.inf
+    for candidate_degree in degrees:
+        rows = [poly_piece_basis(u, v, candidate_degree) for u, v in inputs]
+        try:
+            candidate_a = _fit_basis(rows, [o[0] for o in outputs])
+            candidate_b = _fit_basis(rows, [o[1] for o in outputs])
+        except ValueError:
+            continue
+        errors = [
+            math.hypot(
+                sum(c * t for c, t in zip(candidate_a, row, strict=True)) - out[0],
+                sum(c * t for c, t in zip(candidate_b, row, strict=True)) - out[1],
+            )
+            for row, out in zip(rows, outputs, strict=True)
+        ]
+        degree, coeffs_a, coeffs_b, max_err = (
+            candidate_degree,
+            candidate_a,
+            candidate_b,
+            max(errors),
+        )
+        if max_err <= max_error:
+            break
+    return degree, coeffs_a, coeffs_b, max_err
+
+
+def build_runtime_pieces(
+    cell_results: Mapping[Cell, CellFitResult],
+    latlon_to_xz: Callable[[float, float], tuple[float, float]],
+    metres_per_px: float,
+    samples_per_axis: int = RUNTIME_PIECE_SAMPLES_PER_AXIS,
+) -> tuple[tuple[dict[str, Any], ...], tuple[SkippedCell, ...]]:
+    """The runtime fit `chartfit.py` consumes, built from Stage 2.4b's
+    per-cell results: one JSON-ready `chartfit.PolyPiece` document (plain
+    dicts, never a `chartfit` dataclass -- this module stays decoupled
+    from the runtime store, same reasoning as `overrides_from_clicks`'s
+    own docstring) per cell that has a model to build one from, plus the
+    cells that could not get one and why (`SkippedCell`).
+
+    A cell with its own model (`CellFitResult.model is not None`, i.e.
+    at least `MIN_USABLE_SIDES`) uses it regardless of `verdict` --
+    `good`, `needs_click` *and* `bad` all get a piece, since all three
+    have at least 3 measured sides to build a Coons patch from; only a
+    verdict other than `good` is noted in the piece's own `"note"` field
+    so a consumer can flag it. A cell with no model of its own borrows
+    its nearest neighbour's (`_NEIGHBOUR_OFFSETS`' fixed order), flagged
+    the same way with `"borrowed from cell ..."`; a cell with neither is
+    `SkippedCell("no_model")` -- left out of the runtime fit entirely,
+    same as the plan's own "a sheet with no data is left out of the fit,
+    so an HQ mark there is refused as off-chart, never guessed," applied
+    per cell.
+
+    `latlon_to_xz` is the one place this otherwise pyproj-free module
+    reaches outside itself (plan, "Affected Modules": "the projection
+    callback injected so the module stays pyproj-free") -- the real
+    caller (`fit_chart.py`) passes `dcs_coords.wgs84_to_dcs` bound to the
+    terrain; tests pass a synthetic affine/curved stand-in."""
+    if metres_per_px <= 0.0:
+        raise ValueError(f"metres_per_px must be positive, got {metres_per_px!r}")
+    pieces: list[dict[str, Any]] = []
+    skipped: list[SkippedCell] = []
+    for cell in sorted(cell_results):
+        result = cell_results[cell]
+        model = result.model
+        borrowed_from: Cell | None = None
+        if model is None:
+            for d_lat, d_lon in _NEIGHBOUR_OFFSETS:
+                neighbour = (cell[0] + d_lat, cell[1] + d_lon)
+                neighbour_result = cell_results.get(neighbour)
+                if neighbour_result is not None and neighbour_result.model is not None:
+                    model = neighbour_result.model
+                    borrowed_from = neighbour
+                    break
+        if model is None:
+            skipped.append(SkippedCell(cell, "no_model"))
+            continue
+
+        samples = _dense_cell_samples(cell, model, latlon_to_xz, samples_per_axis)
+        xz_inputs = [(s[0], s[1]) for s in samples]
+        px_outputs = [(s[2], s[3]) for s in samples]
+
+        fwd_cx = statistics.fmean(p[0] for p in xz_inputs)
+        fwd_cz = statistics.fmean(p[1] for p in xz_inputs)
+        fwd_scale = max(
+            max(abs(p[0] - fwd_cx) for p in xz_inputs),
+            max(abs(p[1] - fwd_cz) for p in xz_inputs),
+            1.0,
+        )
+        norm_xz = [
+            ((x - fwd_cx) / fwd_scale, (z - fwd_cz) / fwd_scale) for x, z in xz_inputs
+        ]
+        degree, coeffs_px, coeffs_py, max_err_px = _fit_poly_with_escalation(
+            norm_xz,
+            px_outputs,
+            RUNTIME_PIECE_DEGREES,
+            RUNTIME_PIECE_MAX_ERROR_M / metres_per_px,
+        )
+        approx_error_m = max_err_px * metres_per_px
+        if approx_error_m > RUNTIME_PIECE_MAX_ERROR_M:
+            skipped.append(
+                SkippedCell(cell, f"forward approximation error {approx_error_m:.1f} m")
+            )
+            continue
+
+        inv_cx = statistics.fmean(p[0] for p in px_outputs)
+        inv_cz = statistics.fmean(p[1] for p in px_outputs)
+        inv_scale = max(
+            max(abs(p[0] - inv_cx) for p in px_outputs),
+            max(abs(p[1] - inv_cz) for p in px_outputs),
+            1.0,
+        )
+        norm_px = [
+            ((px - inv_cx) / inv_scale, (py - inv_cz) / inv_scale)
+            for px, py in px_outputs
+        ]
+        inv_degree, coeffs_x, coeffs_z, max_err_inv_m = _fit_poly_with_escalation(
+            norm_px, xz_inputs, RUNTIME_PIECE_DEGREES, RUNTIME_PIECE_MAX_ERROR_M
+        )
+        if max_err_inv_m > RUNTIME_PIECE_MAX_ERROR_M:
+            skipped.append(
+                SkippedCell(cell, f"inverse approximation error {max_err_inv_m:.1f} m")
+            )
+            continue
+
+        lat0, lon0 = cell
+        region = [
+            latlon_to_xz(lat0, lon0),
+            latlon_to_xz(lat0, lon0 + 1),
+            latlon_to_xz(lat0 + 1, lon0 + 1),
+            latlon_to_xz(lat0 + 1, lon0),
+        ]
+        xs = [p[0] for p in region]
+        zs = [p[1] for p in region]
+        flagged = borrowed_from is not None or result.verdict != "good"
+        note = f"verdict {result.verdict}"
+        if borrowed_from is not None:
+            note = f"borrowed from cell {borrowed_from}, {note}"
+        pieces.append(
+            {
+                "kind": "poly",
+                "x_min": min(xs),
+                "x_max": max(xs),
+                "z_min": min(zs),
+                "z_max": max(zs),
+                "region": [list(p) for p in region],
+                "fwd_cx": fwd_cx,
+                "fwd_cz": fwd_cz,
+                "fwd_scale": fwd_scale,
+                "degree": degree,
+                "coeffs_px": list(coeffs_px),
+                "coeffs_py": list(coeffs_py),
+                "inv_cx": inv_cx,
+                "inv_cz": inv_cz,
+                "inv_scale": inv_scale,
+                "inv_degree": inv_degree,
+                "coeffs_x": list(coeffs_x),
+                "coeffs_z": list(coeffs_z),
+                "approx_error_m": approx_error_m,
+                "cell": list(cell),
+                "flagged": flagged,
+                "note": note,
+            }
+        )
+    return tuple(pieces), tuple(skipped)

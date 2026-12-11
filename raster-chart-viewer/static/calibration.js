@@ -85,11 +85,23 @@
   var REQUESTED_RING_DASH = [4, 3];
   var REQUESTED_LABEL_OFFSET_PX = REQUESTED_RING_RADIUS_PX + 6;
 
-  // Click kinds that label a lat/lon crossing rather than an edge (calibration.py's own
-  // `_CROSSING_CLICK_KINDS`) -- what "a dot that has an anchor click on record" (crossing-dot
-  // rework point 4) looks for among the stored clicks.
-  var CROSSING_CLICK_KINDS = ["seed", "anchor", "check", "navaid"];
+  // Click kinds that label a whole-degree lat/lon crossing rather than an edge
+  // (calibration.py's own `_CROSSING_CLICK_KINDS`) -- what "a dot that has an anchor click on
+  // record" (crossing-dot rework point 4) looks for among the stored clicks. `navaid` (Stage
+  // 2.5, U20 adaptation) is deliberately *not* one of these: a navaid is almost never exactly on
+  // a whole-degree crossing, so it is identified by `navaid_id`, parsed separately below.
+  var CROSSING_CLICK_KINDS = ["seed", "anchor", "check"];
   var ALL_CLICK_KINDS = ["seed", "anchor", "check", "seam_toggle", "navaid"];
+
+  // Stage 2.5 (U15): the navaid gate's own search ring -- dashed until answered, filled once a
+  // `navaid` click names this ring's own id. Distinct colours from the crossing-dot/seam palette
+  // above so the gate reads as its own thing, not another kind of crossing.
+  var NAVAID_RING_COLOR = "rgba(0, 170, 255, 0.9)";
+  var NAVAID_RING_ANSWERED_COLOR = "rgba(20, 190, 110, 0.95)";
+  var NAVAID_RING_DASH = [6, 4];
+  var NAVAID_TAP_MARKER_COLOR = "rgba(0, 220, 220, 0.95)";
+  var NAVAID_TAP_MARKER_RADIUS_PX = 5;
+  var NAVAID_LABEL_OFFSET_PX = 10;
 
   // Stage 2.3: a press that moves more than this many screen px before release is a drag (still
   // pans), not a tap -- same slop convention as the page's own middle-click detection
@@ -258,6 +270,21 @@
     return byLatLon;
   }
 
+  // One Stage 2.5 (U15) navaid-gate search ring from `results.navaid_gate` -- `fit_chart.py
+  // navaid-gate`'s own push, built from the current best-available fit. `ringPx`/`radiusPx` are
+  // the ring the page draws; the page never draws (or lets a caller read) the navaid's own
+  // predicted point itself (plan, "the page shows a 3 km search ring ... never the predicted
+  // point"), so this is the *only* position this record carries.
+  function parseNavaidRing(raw) {
+    if (!raw || typeof raw !== "object" || typeof raw.id !== "string" || raw.id === "") {
+      return null;
+    }
+    if (!isFinitePoint(raw.ring_px) || !isFiniteNumber(raw.radius_px) || raw.radius_px <= 0) {
+      return null;
+    }
+    return { id: raw.id, ringPx: [raw.ring_px[0], raw.ring_px[1]], radiusPx: raw.radius_px };
+  }
+
   // One stored click from `body.clicks` -- the store's own validated record (`calibration.py`'s
   // `parse_click_request` already ran server-side), parsed defensively anyway since it crossed a
   // boundary. `lat`/`lon` are only present (and only trusted) on a crossing-labelling kind; a
@@ -277,6 +304,11 @@
       }
       click.lat = raw.lat;
       click.lon = raw.lon;
+    } else if (raw.kind === "navaid") {
+      if (typeof raw.navaid_id !== "string" || raw.navaid_id === "") {
+        return null;
+      }
+      click.navaidId = raw.navaid_id;
     }
     return click;
   }
@@ -300,6 +332,7 @@
       cells: [],
       crossings: [],
       requestedClicks: [],
+      navaidGate: [],
       // The store serves `clicks` unconditionally whenever anything changed (`CalibrationStore.
       // get`), independent of whether `results` itself is null -- so these are parsed before the
       // `results`-only early return below, never nested inside it.
@@ -348,7 +381,57 @@
         out.requestedClicks.push(request);
       }
     });
+    (Array.isArray(results.navaid_gate) ? results.navaid_gate : []).forEach(function (raw) {
+      var ring = parseNavaidRing(raw);
+      if (ring) {
+        out.navaidGate.push(ring);
+      }
+    });
     return out;
+  }
+
+  // The most recent `navaid` click naming `id`, or null -- same "latest wins" convention as
+  // `crossingClickFor`.
+  function navaidClickFor(clicks, id) {
+    var found = null;
+    (clicks || []).forEach(function (click) {
+      if (click && click.kind === "navaid" && click.navaidId === id) {
+        found = click;
+      }
+    });
+    return found;
+  }
+
+  // The nearest navaid-gate ring to `screenPoint` among `ringCandidates` (`{ring, screenPx}`),
+  // within `HIT_RADIUS_SCREEN_PX` -- or null. Deliberately its own, much smaller test than
+  // `hitTest` (no segments, no cycling, no flagging): Navaid-gate mode's own tap handling never
+  // falls through to the Calibrate seam/crossing logic (`decideNavaidTap` below).
+  function hitTestNavaidGate(screenPoint, ringCandidates) {
+    var best = null;
+    var bestDist = HIT_RADIUS_SCREEN_PX;
+    (ringCandidates || []).forEach(function (candidate) {
+      if (!isFinitePoint(candidate.screenPx)) {
+        return;
+      }
+      var d = Math.hypot(screenPoint[0] - candidate.screenPx[0], screenPoint[1] - candidate.screenPx[1]);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = candidate;
+      }
+    });
+    return best;
+  }
+
+  // Navaid-gate mode's own tap decision (plan, U15): "the user taps the printed symbol" -- `px`
+  // is the *raw* tap location (`chartPx`), never `hit.ring.ringPx` (the search ring's own
+  // centre), so the residual `navaid-gate`'s report computes is against where the user actually
+  // tapped, not a value this page already knew. A drag (`moved`) or a tap that hit no ring
+  // decides nothing.
+  function decideNavaidTap(moved, hit, chartPx) {
+    if (moved || !hit) {
+      return null;
+    }
+    return { action: "navaid", id: hit.ring.id, px: chartPx };
   }
 
   // Results built from fewer clicks than the server holds: the page says "updating..." until the
@@ -596,7 +679,11 @@
     parseRequestedClick: parseRequestedClick,
     parseCell: parseCell,
     cellQuad: cellQuad,
-    crossingLookup: crossingLookup
+    crossingLookup: crossingLookup,
+    parseNavaidRing: parseNavaidRing,
+    navaidClickFor: navaidClickFor,
+    hitTestNavaidGate: hitTestNavaidGate,
+    decideNavaidTap: decideNavaidTap
   };
 
   if (typeof document !== "undefined" && typeof window !== "undefined") {
@@ -623,6 +710,9 @@
         tier: null,
         on: options.initiallyOn === true,
         lines: options.initiallyLines === true,
+        // Stage 2.5 (U15): while on (and Calibrate is also on), a tap answers the nearest
+        // navaid-gate ring instead of a seam/crossing -- `handleTap` checks this first.
+        navaidGate: options.initiallyNavaidGate === true,
         since: null,
         data: null,
         timer: null,
@@ -797,6 +887,52 @@
           ctx.fillStyle = REQUESTED_RING_COLOR;
           ctx.fillText(request.label, p[0], p[1] - REQUESTED_LABEL_OFFSET_PX);
         });
+        // Stage 2.5 (U15): the navaid gate's own search rings, drawn only in Navaid-gate mode --
+        // never the predicted point itself (plan), only the ring and, once answered, the user's
+        // own tap. An answered ring fills solid and draws a cross at the *tapped* point, the same
+        // "corrected dot" shape the crossing dots above use, so a glance tells the two states
+        // apart the same way.
+        if (state.navaidGate) {
+          state.data.navaidGate.forEach(function (ring) {
+            var p = toScreen(ring.ringPx);
+            // `radiusPx` is chart px (ground-derived, like a mark's own `radius_px` elsewhere in
+            // this project); projecting a second point `radiusPx` chart-px east of centre and
+            // measuring the screen distance to it is what makes the drawn ring scale with the
+            // current zoom, the same way every traced line above already does point by point.
+            var edge = toScreen([ring.ringPx[0], ring.ringPx[1] + ring.radiusPx]);
+            var screenRadius = Math.hypot(edge[0] - p[0], edge[1] - p[1]);
+            var answer = navaidClickFor(state.data.clicks, ring.id);
+            ctx.beginPath();
+            ctx.arc(p[0], p[1], screenRadius, 0, Math.PI * 2);
+            if (answer) {
+              ctx.fillStyle = "rgba(20, 190, 110, 0.12)";
+              ctx.fill();
+              ctx.strokeStyle = NAVAID_RING_ANSWERED_COLOR;
+            } else {
+              ctx.setLineDash(NAVAID_RING_DASH);
+              ctx.strokeStyle = NAVAID_RING_COLOR;
+            }
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.setLineDash([]);
+            if (answer) {
+              var tapP = toScreen(answer.px);
+              ctx.beginPath();
+              ctx.moveTo(tapP[0] - NAVAID_TAP_MARKER_RADIUS_PX, tapP[1] - NAVAID_TAP_MARKER_RADIUS_PX);
+              ctx.lineTo(tapP[0] + NAVAID_TAP_MARKER_RADIUS_PX, tapP[1] + NAVAID_TAP_MARKER_RADIUS_PX);
+              ctx.moveTo(tapP[0] + NAVAID_TAP_MARKER_RADIUS_PX, tapP[1] - NAVAID_TAP_MARKER_RADIUS_PX);
+              ctx.lineTo(tapP[0] - NAVAID_TAP_MARKER_RADIUS_PX, tapP[1] + NAVAID_TAP_MARKER_RADIUS_PX);
+              ctx.strokeStyle = NAVAID_TAP_MARKER_COLOR;
+              ctx.lineWidth = 2;
+              ctx.stroke();
+            }
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
+            ctx.strokeText(ring.id, p[0], p[1] - screenRadius - NAVAID_LABEL_OFFSET_PX);
+            ctx.fillStyle = answer ? NAVAID_RING_ANSWERED_COLOR : NAVAID_RING_COLOR;
+            ctx.fillText(ring.id, p[0], p[1] - screenRadius - NAVAID_LABEL_OFFSET_PX);
+          });
+        }
         ctx.restore();
       }
 
@@ -812,6 +948,12 @@
         }
         if (isUpdating(state.data)) {
           return "calibration: updating...";
+        }
+        if (state.navaidGate) {
+          var answered = state.data.navaidGate.filter(function (ring) {
+            return navaidClickFor(state.data.clicks, ring.id) !== null;
+          }).length;
+          return "navaid gate: " + answered + " / " + state.data.navaidGate.length + " answered";
         }
         return "calibration: " + state.data.sheets.length + " paper sheets";
       }
@@ -877,6 +1019,11 @@
         if (options.resetDotsButton) {
           var anchorCount = state.data ? anchorClickIds(state.data.clicks).length : 0;
           options.resetDotsButton.disabled = !available() || !state.on || anchorCount === 0;
+        }
+        if (options.navaidGateButton) {
+          options.navaidGateButton.classList.toggle("active", state.navaidGate);
+          var hasRings = state.data ? state.data.navaidGate.length > 0 : false;
+          options.navaidGateButton.disabled = !available() || !state.on || !hasRings;
         }
       }
 
@@ -1001,6 +1148,20 @@
         if (!isFinitePoint(chartPx)) {
           return;
         }
+        // Stage 2.5 (U15): Navaid-gate mode's own tap handling, checked first and exclusively --
+        // it never falls through to the seam/crossing logic below, and nothing below ever
+        // answers a navaid ring.
+        if (state.navaidGate) {
+          var ringCandidates = state.data.navaidGate.map(function (ring) {
+            return { ring: ring, screenPx: toScreen(ring.ringPx) };
+          });
+          var ringHit = hitTestNavaidGate(screenPoint, ringCandidates);
+          var navaidDecision = decideNavaidTap(moved, ringHit, chartPx);
+          if (navaidDecision) {
+            sendClick({ kind: "navaid", navaid_id: navaidDecision.id, px: navaidDecision.px });
+          }
+          return;
+        }
         var hit = hitTarget(screenPoint);
         var decision = decideTap(moved, state.flagged, hit, chartPx);
         if (!decision) {
@@ -1088,6 +1249,13 @@
       }
       if (options.resetDotsButton) {
         options.resetDotsButton.addEventListener("click", resetDots);
+      }
+      if (options.navaidGateButton) {
+        options.navaidGateButton.addEventListener("click", function () {
+          state.navaidGate = !state.navaidGate;
+          renderButtons();
+          redraw();
+        });
       }
       viewer.addHandler("canvas-press", onCalibPress);
       viewer.addHandler("canvas-drag", onCalibDrag);

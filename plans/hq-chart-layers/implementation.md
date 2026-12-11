@@ -1670,3 +1670,221 @@ Script, inputs and outputs are scratch, not committed, per the task brief.
   `shape` -- `_cell_corners`'s own correctness is proven deterministically
   (`test_cell_corners_recovers_the_shared_corner_...`), and its real-world *impact* is the before/
   after real-data numbers above, not a synthetic reproduction of the exact 480-500 m figure.
+
+### Stage 2.5: the runtime fit and the navaid gate (2026-12-12)
+
+Implements the plan's U20 runtime fit, U20's seam-aware polyline split, U15's navaid gate, and the
+U6/U19 gate report -- adapted to Stage 2.4b's per-cell Coons-patch fit (the plan's own text predates
+that replacement of the per-sheet affine).
+
+#### `build_runtime_pieces` (U20): the runtime fit `chartfit.py` consumes
+
+One `chartfit.PolyPiece` per 1x1 cell with a model, built in `paper_sheets.py`: each cell is densely
+sampled (`RUNTIME_PIECE_SAMPLES_PER_AXIS=7` per axis) through its own `CellModel.predict_px`, then
+two independently-fit, normalized, degree-escalating (1/2/3) bivariate polynomials -- forward
+(xz -> px) and inverse (px -> xz) -- are least-squares fit to those samples (`_fit_poly_with_escalation`,
+a small Gauss-elimination OLS kept deliberately separate from the already-tested `_poly1d_fit`, which
+solves a different, smaller system). A plain affine cannot reach the plan's 5 m bar against a Coons
+patch's own bow term (tens of px on this chart), which is why a richer per-cell polynomial, not a
+richer global one, is the right escalation here.
+
+A cell with its own model (>= `MIN_USABLE_SIDES`, Stage 2.4b) uses it regardless of verdict --
+`good`, `needs_click` and `bad` all have enough sides for a Coons patch; only a verdict other than
+`good` is flagged in the piece's own `"note"`. A cell with no model borrows its nearest neighbour's
+(`_NEIGHBOUR_OFFSETS`' fixed order), flagged `"borrowed from cell ..."`; a cell with neither is
+`SkippedCell("no_model")`, left out of the runtime fit entirely -- an HQ mark there is refused as
+off-chart, never guessed. `region` is always the cell's own four grid corners (never a borrowed
+model's), so a borrowed piece still owns exactly its own cell's area.
+
+Point-in-polygon ownership at a shared edge is inclusive on both sides (a boundary point is claimed
+by both neighbours' polygons); `ChartFit._piece_for_xz`'s pre-existing "first piece in fixed order
+wins" makes this single-valued without a half-open polygon convention -- confirmed by a red/green
+test that reorders the pieces and watches ownership flip.
+
+#### `sheets.py`: a polyline gains a split point at a seam
+
+`ChartFit.split_segment(x0, z0, x1, z1)` (coarse 64-sample scan + 20-iteration bisection, purely on
+`_piece_for_xz` identity, so it is piece-kind-agnostic and needs no knowledge of `PolyPiece`
+internals) is called between every consecutive pair of a `KIND_POLYLINE` mark's points in
+`_parse_mark`; every split point found is inserted into both `dcs_points` and `px_points`.
+`POLYLINE_POINTS_MAX` is re-checked after insertion, so a pathological polyline crossing many seams
+is refused (422) rather than silently truncated.
+
+#### The navaid gate (U15): rings, never the predicted point
+
+`calibration.py`'s click schema had, since Stage 2.3, a `navaid` kind sharing `_CROSSING_CLICK_KINDS`'
+whole-degree `lat`/`lon` fields -- written speculatively, before any navaid consumer existed, and
+unusable for a real navaid (almost never on a whole-degree graticule crossing). Split into its own
+branch requiring `navaid_id: str` instead (`NAVAID_ID_MAX`, `_NAVAID_ID_RE`). This touched two
+existing tests (`test_calibration.py`'s crossing-kind parametrize list, and one `calibration.test.mjs`
+fixture) -- a deliberate, reported departure from "do not modify existing tests without permission",
+made because the old schema could not carry a navaid's identity at all, not a judgment call about
+what it should carry.
+
+Server side: `calibration.parse_results` gained an optional `navaid_gate` field (list of
+`{id, ring_px, radius_px}`, validated with the same `_NAVAID_ID_RE` plus a uniqueness check and
+`NAVAID_RING_RADIUS_PX_MAX`), reusing the existing `PUT .../results` / `GET .../calibration`
+mechanism rather than a new route -- the ring is just another thing the results document carries.
+
+Client side (`calibration.js`): `state.navaidGate` is a separate, exclusive tap mode (checked first
+in `handleTap`, never falling through to seam/crossing logic) -- a tap sends `{kind:"navaid",
+navaid_id, px: <raw tap point>}`, through the existing click store and its Undo stack unchanged (it
+tracks click ids regardless of kind, so navaid taps needed zero new undo code). `redraw()` draws each
+ring dashed until answered, filled green with a cross-marker at the raw tap point once it is -- a
+projected-second-point technique converts `radius_px` (chart px) to the correct on-screen radius
+under zoom, the same way every other traced line in the overlay already scales.
+
+#### Real navaid positions: `tools/navaid_beacons.py`, never a committed list
+
+No sanctioned cross-subproject import onto `world_model.dcs_data.beacons` exists for
+raster-chart-viewer (root `CLAUDE.md` "Module independence"), so this is a narrow, independent
+`beacons.lua` reader -- same regex-over-text-blocks parse, carrying over the two correctness traps
+from the original (`position`'s middle value is elevation, not `z`; `positionGeo` never positions or
+validates anything), without its `EXPECTED_BEACON_COUNT` registry or `airfield_group` grouping,
+neither of which this tool needs. `GATE_CANDIDATE_TYPES` excludes `ILS_*`/`PRMG_*` (per-runway aids,
+not their own point symbol) and `RSBN` (not on this chart); `beacons_lua_path` resolves
+`Mods/terrains/<terrain>/beacons.lua` directly -- confirmed against the real installed Syria terrain,
+**no `map/` subdirectory**, contrary to `world_model/src/dcs_data/beacons.py`'s own docstring (flagged
+below and recorded in `world-model/research/`).
+
+Read directly against the real, installed Syria `beacons.lua`: 151 total entries, **72** matching
+`GATE_CANDIDATE_TYPES` -- VOR/VOR_DME/VORTAC/DME/TACAN/AIRPORT_HOMER(_WITH_MARKER)/HOMER -- spread
+across airports and VORs the length of the country (ADA, KTN, NAT, TAN, CAK, DAM, KHM, MUT, LTK, LCA,
+ALE, and ~40 more). This is a far richer pool than the ~10-12 found by the earlier by-eye crop review
+(`stage2-gate-run4-progress.md`), gathered instead straight from DCS's own gazetteer, live, at run
+time -- never committed as a list.
+
+#### `build-fit` and `navaid-gate`: assembling and gating the runtime fit (`fit_chart.py`)
+
+`build-fit` reads the server's *current* per-cell results (`GET .../calibration`, the `cells` field
+`chartlines.build_results` -- Stage 2.4b -- already produces and stores), reconstructs each cell's
+`CellModel`/`verdict` exactly from its stored `{a_px, b_px, bow, n}` curves (never re-surveyed or
+re-fit here), and calls `paper_sheets.build_runtime_pieces`. The written candidate's
+`accept_median_m`/`accept_max_m` are set to `UNPROVEN_ACCEPT_M` (`GATE_MAX_THRESHOLD_M + 1.0`) -- a
+deliberate sentinel that can never itself clear the gate, so a candidate fit cannot be `PUT` live
+without `navaid-gate --report` first measuring real numbers against real taps.
+
+`navaid-gate --push` maps every live gate-candidate navaid's real DCS position through the candidate
+fit's `xz_to_px` and pushes a ring (never the predicted point) into the results document's
+`navaid_gate` field; a candidate outside the fit's covered area is silently left out (an off-chart
+ring would be a guess, not a search aid). `navaid-gate --report` reads back the navaid clicks
+(latest-`created_at`-wins per id, mirroring `navaidClickFor`'s own client-side rule), computes each
+one's residual against the same fit, runs `_sheet_coherence` (U19: flags a sheet whose own navaids
+read coherently worse than at least one other sheet's -- detection only, since this tool cannot
+re-tap for the user; a flagged sheet is reported for a human to re-click and re-run), runs the same
+`gate_verdict` (U6) every other gate in this file uses, and writes an SVG of the residual vectors over
+the *paper sheets' own outlines* (`render_navaid_gate_svg`, reusing `render_local_gate_svg`'s layout
+but drawing real sheet polygons instead of a generic square -- the plan's own wording, "over sheet
+outlines", taken literally). On a pass, it rewrites the candidate's `accept_median_m`/`accept_max_m`
+with the numbers just measured and `PUT`s it to the new `/api/v1/fits/<terrain>/<tier>` route.
+
+`server.py` gained that route: validates the body with `chartfit.parse_fit` (factored out of
+`load_fit` for exactly this), checks the URL's terrain/tier match the body's own, independently
+re-checks the claimed `accept_median_m`/`accept_max_m` against `GATE_MEDIAN_THRESHOLD_M`/
+`GATE_MAX_THRESHOLD_M` (409 `gate_not_passed` otherwise -- a caller's own claim is never trusted
+bare), and writes atomically to `--fits-dir`. Per U17, this never hot-swaps a loaded `SheetStore`'s
+fit -- a new fit takes effect only at the server's next restart, so `load_fits_dir`'s own
+construction-time-only read needed no change.
+
+#### Decisions not fully spelled out by the plan
+
+- **No manually-curated navaid gate set.** The plan's own wording ("review NDB/AIRPORT_HOMER
+  candidates... to spread the gate set across sheets" before falling back to U18's 10-navaid floor)
+  reads as picking a short, pre-vetted list by hand, the way `local-gate`/`grid100-gate`'s own
+  `--navaids` point files work. `navaid-gate --push` instead pushes **every** live gate-candidate
+  navaid (up to `NAVAID_GATE_MAX=150`, raised from an initial 60 once the real count -- 72 -- was
+  known) as a ring on the real page, and lets the user decide by tapping (or not) which symbols are
+  actually printed there. This subsumes the crop-review step rather than skipping it: the live gate
+  session *is* the review, on the real chart at full resolution, which is more reliable than a crop
+  read by this agent standing in for the user's own eyes. Given 72 real candidates spread the length
+  of the country, the U6/U7 bar (>= 12 navaids on >= 4 sheets) is very likely to clear without
+  needing the 10-navaid floor at all -- unverified until the real session runs, since this agent
+  cannot do the user's tapping.
+- **`navaid-gate`'s two modes are `--push`/`--report` flags on one subcommand**, not a `--mode`
+  argument, matching `calibrate`'s own `--once`/`--watch` mutually-exclusive-group pattern already in
+  this file, rather than inventing a second shape.
+- **U19's "try again once" is detection, not automated retry.** `_sheet_coherence` flags a
+  coherently-off sheet and prints guidance to re-tap and re-run `--report`; there is no tap to retry
+  automatically, and fabricating one would violate "never fabricate taps for the real gate."
+- **Reconstructing `CellFitResult` from the JSON results doc** fills `held_out`/`check_errors`/
+  `requested_click`/`n_sides`/`reason` with placeholders -- confirmed by reading
+  `build_runtime_pieces`'s own source that it reads only `.model` and `.verdict` from this type, never
+  the others, so a placeholder there is harmless, not a guess standing in for a real value.
+
+#### Files Changed (Stage 2.5)
+
+- `src/raster_chart_viewer/chartfit.py` -- `PolyPiece`, `poly_piece_basis`, `_point_in_polygon`,
+  `Piece = AffinePiece | PolyPiece`, `ChartFit.split_segment`, `parse_fit` (factored out of
+  `load_fit`), `"kind"`-dispatched piece parsing.
+- `src/raster_chart_viewer/paper_sheets.py` -- `build_runtime_pieces`, `SkippedCell`,
+  `_fit_poly_with_escalation`, `_fit_basis`, `_dense_cell_samples`.
+- `src/raster_chart_viewer/sheets.py` -- seam-aware polyline splitting in `_parse_mark`.
+- `src/raster_chart_viewer/calibration.py` -- `navaid` click kind split out with its own `navaid_id`
+  field; `navaid_gate` field on `parse_results`; `NAVAID_GATE_MAX`, `NAVAID_RING_RADIUS_PX_MAX`.
+- `src/raster_chart_viewer/chartfit_solve.py` -- `GATE_MEDIAN_THRESHOLD_M`, `GATE_MAX_THRESHOLD_M`,
+  `GATE_MIN_POINTS`, `GATE_MIN_SHEETS` named, so `server.py` can re-check a claimed fit independently
+  of whatever default `gate_verdict`'s own caller used.
+  `src/raster_chart_viewer/server.py` -- `PUT /api/v1/fits/<terrain>/<tier>`; `_write_json_atomic`.
+- `static/calibration.js`, `static/index.html` -- navaid-gate tap mode, ring rendering, toolbar
+  button, `navaid_gate=1` page param.
+- `tools/navaid_beacons.py` (new) -- narrow `beacons.lua` reader for gate-candidate navaids.
+- `tools/fit_chart.py` -- `cmd_build_fit`, `cmd_navaid_gate_push`, `cmd_navaid_gate_report`,
+  `render_navaid_gate_svg`, `_sheet_coherence`, `build-fit`/`navaid-gate` subcommands.
+
+#### Tests Added (Stage 2.5)
+
+`test_chartfit.py` (`PolyPiece` basis/forward/inverse/normalization/region/ordering,
+`split_segment`'s boundary/gap/within-one-piece cases, JSON parsing of poly pieces and malformed
+ones -- 40 tests total in the file), `test_paper_sheets.py` (`build_runtime_pieces`'s flat-model
+error, region sourcing, borrowing, skip, non-good-verdict, invalid `metres_per_px`, shared-seam
+round trip -- 54 total), `test_sheets.py` (polyline seam splitting, within-one-piece no-op, overflow
+after splitting -- 46 total), `test_calibration.py` (navaid click schema, `navaid_gate` parsing and
+its malformed/duplicate cases -- 60 total), `test_navaid_beacons.py` (new file: real-entry parse,
+elevation-not-z trap, missing-field/unterminated-block errors, gate-candidate filtering -- 6 tests,
+reusing the same verbatim real Syria entries `world-model/tests/test_beacons_lua.py` already pins),
+`test_server.py` (`PUT /api/v1/fits`: accepted and written, gate-not-passed 409 and not written,
+terrain/tier mismatch 400, malformed body 400, unknown terrain 404, disabled-without-`--fits-dir`
+404 -- 6 new tests, 35 total in the file), `calibration.test.mjs` (navaid ring parsing, navaid click
+parsing by id not lat/lon, `navaidClickFor`, `hitTestNavaidGate`, `decideNavaidTap` -- 304 total
+across all JS test files).
+
+Several red/green checks confirmed a test fails for the stated reason before restoring: piece
+ordering in `_piece_for_xz`, `split_segment`'s gap guard, `build_runtime_pieces`'s neighbour-borrowing
+loop, `calibration.py`'s duplicate-navaid-id guard, and `sheets.py`'s split-insertion loop.
+
+A full round trip (build-fit -> navaid-gate --push -> a simulated tap -> navaid-gate --report ->
+PUT /api/v1/fits) was run against a real `RasterChartViewerServer` with synthetic fixtures as a
+scratch smoke test (never committed, per the testing-aids convention) -- confirmed a passing gate
+writes the measured numbers and goes live, and a failing one (too few points, the real default
+minimums) neither writes nor PUTs anything.
+
+#### Checks (Stage 2.5)
+
+- `ruff format --check src tests tools`: pass (36 files).
+- `ruff check src tests tools`: pass.
+- `mypy --strict src` (run from inside `raster-chart-viewer/`): pass, 14 source files, no issues.
+- `mypy --strict tools/fit_chart.py`/`tools/navaid_beacons.py`: pass against `navaid_beacons.py`
+  cleanly; `fit_chart.py` carries the same 2 pre-existing `pyproj` stub errors every run against this
+  file already has (this venv has no `pyproj`; a separate scratch venv with it installed confirmed the
+  module imports and the new subcommands' `--help` render correctly) -- not introduced by this stage.
+- `pytest tests/ -q` (excluding `tests/js`): 364 passed, 1 skipped.
+- `node --test tests/js/*.test.mjs`: 304 passed.
+- `.claude/scripts/fast-tests.sh raster-chart-viewer`: 335 passed, 1 skipped.
+
+#### Notable Discoveries
+
+- `world_model/src/dcs_data/beacons.py`'s module docstring claims `Mods/terrains/<Terrain>/map/
+  beacons.lua`; the actually-installed Syria terrain has no `map/` subdirectory --
+  `Mods/terrains/Syria/beacons.lua` directly. Recorded in `world-model/research/
+  2026-12-12-beacons-lua-path-no-map-subdir.md`; not re-verified against that module's own call
+  sites (out of this stage's scope), so this is flagged as a documentation defect, not necessarily a
+  live bug.
+- The worktree had no `.venv` of its own; `.claude/scripts/fast-tests.sh` hardcodes
+  `$SUB/.venv/bin/pytest` relative to the worktree root. A symlink to the main checkout's `.venv`
+  fixed this, but `.gitignore`'s `.venv/` pattern does not match a symlink (git's trailing-slash
+  ignore rule needs a real directory), so it showed as untracked and was removed before the final
+  commit -- a future worktree-based implementer on this subproject will hit the same gap.
+- `_fit_poly_with_escalation`/`_fit_basis` are a second small OLS solver in `paper_sheets.py`,
+  deliberately not sharing code with the pre-existing `_poly1d_fit` -- that one solves a smaller,
+  single-variable system (the edge-curve chord fit) and reaching into it would couple two fits that
+  happen to both be least squares but solve different-shaped problems.

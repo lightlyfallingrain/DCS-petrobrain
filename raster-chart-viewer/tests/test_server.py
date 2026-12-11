@@ -611,3 +611,105 @@ def test_persistence_across_server_restart(tmp_path: Path) -> None:
     finally:
         server2.close()
         thread2.join(timeout=5)
+
+
+# --- the runtime fit itself (Stage 2.5, U20): `PUT /api/v1/fits/<t>/<tier>` --
+
+
+def _fit_body(**overrides: Any) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "terrain": "Syria",
+        "tier": "32m",
+        "fit_id": "candidate-fit",
+        "source": "navaid-gate, for tests",
+        "confidence": "provisional",
+        "dcs_version": "2.9.32",
+        "accept_median_m": 42.0,
+        "accept_max_m": 95.0,
+        "pieces": [
+            {
+                "x_min": -100_000.0,
+                "x_max": 100_000.0,
+                "z_min": -100_000.0,
+                "z_max": 100_000.0,
+                "a": 1.0,
+                "b": 0.0,
+                "c": 0.0,
+                "d": 0.0,
+                "e": 1.0,
+                "f": 0.0,
+            }
+        ],
+    }
+    body.update(overrides)
+    return body
+
+
+def test_put_fit_accepted_and_written_to_fits_dir(
+    hq_server: RasterChartViewerServer, tmp_path: Path
+) -> None:
+    status, body = _request(
+        hq_server, "PUT", "/api/v1/fits/Syria/32m", body=_fit_body()
+    )
+    assert status == 200
+    assert body["fit_id"] == "candidate-fit"
+    written = json.loads((tmp_path / "fits" / "Syria-32m.json").read_text())
+    assert written["fit_id"] == "candidate-fit"
+
+
+def test_put_fit_gate_not_passed_is_409_and_not_written(
+    hq_server: RasterChartViewerServer, tmp_path: Path
+) -> None:
+    # `_write_syria_32m_fit`'s own fixture fit (fit_id "test-fit") lives
+    # at `syria-32m.json` (lowercase, its own naming) and must stay
+    # untouched; a refused PUT must also leave no new `Syria-32m.json`
+    # (this route's own naming for a write it would have made).
+    status, body = _request(
+        hq_server,
+        "PUT",
+        "/api/v1/fits/Syria/32m",
+        body=_fit_body(accept_median_m=250.0),
+    )
+    assert status == 409
+    assert body["error"] == "gate_not_passed"
+    assert not (tmp_path / "fits" / "Syria-32m.json").exists()
+    written = json.loads((tmp_path / "fits" / "syria-32m.json").read_text())
+    assert written["fit_id"] == "test-fit"
+
+
+def test_put_fit_terrain_tier_mismatch_is_400(
+    hq_server: RasterChartViewerServer,
+) -> None:
+    status, body = _request(
+        hq_server, "PUT", "/api/v1/fits/Syria/16m", body=_fit_body()
+    )
+    assert status == 400
+    assert body["error"] == "terrain_tier_mismatch"
+
+
+def test_put_fit_malformed_body_is_400(hq_server: RasterChartViewerServer) -> None:
+    status, body = _request(
+        hq_server, "PUT", "/api/v1/fits/Syria/32m", body=_fit_body(pieces=[])
+    )
+    assert status == 400
+    assert body["error"] == "invalid_fit"
+
+
+def test_put_fit_unknown_terrain_is_404(hq_server: RasterChartViewerServer) -> None:
+    status, _body = _request(
+        hq_server,
+        "PUT",
+        "/api/v1/fits/Narnia/32m",
+        body=_fit_body(terrain="Narnia", tier="32m"),
+    )
+    assert status == 404
+
+
+def test_put_fit_disabled_when_server_has_no_fits_dir(
+    running_server: RasterChartViewerServer,
+) -> None:
+    status, body = _request(
+        running_server, "PUT", "/api/v1/fits/Syria/32m", body=_fit_body()
+    )
+    assert status == 404
+    assert body["error"] == "fits_not_enabled"

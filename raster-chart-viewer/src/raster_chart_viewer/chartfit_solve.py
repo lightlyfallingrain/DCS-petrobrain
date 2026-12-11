@@ -357,6 +357,21 @@ def compute_residuals(
     )
 
 
+#: U6's own gate bar (plan, "U6: The acceptance bar for '~100 m'"):
+#: median at most 100 m, every point at most 200 m, over at least 12
+#: points on at least 4 sheets. Named here (not just `gate_verdict`'s
+#: own defaults) so `server.py`'s `PUT .../fits` route can re-check a
+#: fit's embedded `accept_median_m`/`accept_max_m` against the same
+#: numbers the tool judged it by, independently -- the server never
+#: trusts a caller's own claim that its gate passed (root `CLAUDE.md`,
+#: "code owns truth"), the same reasoning `paper_sheets._anchor_control`
+#: already applies to a click crossing the tool's own HTTP boundary.
+GATE_MEDIAN_THRESHOLD_M = 100.0
+GATE_MAX_THRESHOLD_M = 200.0
+GATE_MIN_POINTS = 12
+GATE_MIN_SHEETS = 4
+
+
 @dataclass(frozen=True, slots=True)
 class GateVerdict:
     passed: bool
@@ -369,10 +384,10 @@ class GateVerdict:
 
 def gate_verdict(
     report: ResidualReport,
-    median_threshold_m: float = 100.0,
-    max_threshold_m: float = 200.0,
-    min_points: int = 12,
-    min_sheets: int = 4,
+    median_threshold_m: float = GATE_MEDIAN_THRESHOLD_M,
+    max_threshold_m: float = GATE_MAX_THRESHOLD_M,
+    min_points: int = GATE_MIN_POINTS,
+    min_sheets: int = GATE_MIN_SHEETS,
 ) -> GateVerdict:
     """U6: median at most `median_threshold_m` and every point at most
     `max_threshold_m`, over at least `min_points` points on at least

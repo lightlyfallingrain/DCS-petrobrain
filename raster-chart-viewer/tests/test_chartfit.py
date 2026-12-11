@@ -9,8 +9,10 @@ import pytest
 from raster_chart_viewer.chartfit import (
     AffinePiece,
     ChartFit,
+    PolyPiece,
     load_fit,
     load_fits_dir,
+    poly_piece_basis,
 )
 
 # A simple similarity transform: px = 2*x + 1000, py = -2*z + 2000 (no
@@ -152,6 +154,251 @@ def test_multiple_pieces_each_own_region() -> None:
     )  # second piece
 
 
+# --- poly_piece_basis / PolyPiece (Stage 2.5, U20) -----------------------
+
+
+def test_poly_piece_basis_ascends_by_total_degree_then_i() -> None:
+    # Pinned down explicitly since later tests in this file hand-derive
+    # PolyPiece coefficients against this exact order (documented there).
+    assert poly_piece_basis(2.0, 3.0, 0) == (1.0,)
+    assert poly_piece_basis(2.0, 3.0, 1) == pytest.approx((1.0, 3.0, 2.0))  # 1, v, u
+    assert poly_piece_basis(2.0, 3.0, 2) == pytest.approx(
+        (1.0, 3.0, 2.0, 9.0, 6.0, 4.0)
+    )  # 1, v, u, v^2, uv, u^2
+
+
+def _exact_affine_poly_piece(piece: AffinePiece) -> PolyPiece:
+    """A degree-1 `PolyPiece` reproducing `piece`'s own affine exactly,
+    forward and inverse -- isolates `PolyPiece.forward`/`inverse_xz`'s
+    own normalize-then-dot arithmetic from `paper_sheets.
+    build_runtime_pieces`'s least-squares fitting, which is tested on
+    its own terms in `test_paper_sheets.py`. Coefficients are hand-
+    derived from `poly_piece_basis`'s pinned `(1, v, u)` order at
+    degree 1 (the test above) and `AffinePiece.inverse_xz`'s own
+    formula -- not copied from `build_runtime_pieces`, so this gives an
+    independent cross-check of what that function must produce."""
+    det = piece.determinant()
+    inv_a = piece.e / det
+    inv_b = -piece.b / det
+    inv_c = (-piece.e * piece.c + piece.b * piece.f) / det
+    inv_d = -piece.d / det
+    inv_e = piece.a / det
+    inv_f = (piece.d * piece.c - piece.a * piece.f) / det
+    region = (
+        (piece.x_min, piece.z_min),
+        (piece.x_max, piece.z_min),
+        (piece.x_max, piece.z_max),
+        (piece.x_min, piece.z_max),
+    )
+    return PolyPiece(
+        x_min=piece.x_min,
+        x_max=piece.x_max,
+        z_min=piece.z_min,
+        z_max=piece.z_max,
+        region=region,
+        fwd_cx=0.0,
+        fwd_cz=0.0,
+        fwd_scale=1.0,
+        degree=1,
+        coeffs_px=(piece.c, piece.b, piece.a),
+        coeffs_py=(piece.f, piece.e, piece.d),
+        inv_cx=0.0,
+        inv_cz=0.0,
+        inv_scale=1.0,
+        inv_degree=1,
+        coeffs_x=(inv_c, inv_b, inv_a),
+        coeffs_z=(inv_f, inv_e, inv_d),
+        approx_error_m=0.0,
+    )
+
+
+def test_poly_piece_forward_matches_the_affine_it_reproduces() -> None:
+    piece = _exact_affine_poly_piece(_PIECE)
+    assert piece.forward(100.0, 200.0) == pytest.approx(_PIECE.forward(100.0, 200.0))
+
+
+def test_poly_piece_round_trips_px_to_xz_through_chartfit() -> None:
+    piece = _exact_affine_poly_piece(_PIECE)
+    fit = _fit(pieces=(piece,))
+    px = fit.xz_to_px(3456.0, 7890.0)
+    assert px is not None
+    assert fit.px_to_xz(*px) == pytest.approx((3456.0, 7890.0))
+
+
+def test_poly_piece_forward_uses_its_own_normalization_not_the_inverses() -> None:
+    # fwd_* and inv_* are deliberately different here (999 vs 10/20/5) so
+    # a bug that mixed up which centre/scale/degree belongs to which
+    # direction would show up as a wrong number, not an accident of
+    # symmetry.
+    piece = PolyPiece(
+        x_min=-1000.0,
+        x_max=1000.0,
+        z_min=-1000.0,
+        z_max=1000.0,
+        region=(
+            (-1000.0, -1000.0),
+            (1000.0, -1000.0),
+            (1000.0, 1000.0),
+            (-1000.0, 1000.0),
+        ),
+        fwd_cx=10.0,
+        fwd_cz=20.0,
+        fwd_scale=5.0,
+        degree=1,
+        coeffs_px=(1.0, 2.0, 3.0),
+        coeffs_py=(4.0, 5.0, 6.0),
+        inv_cx=999.0,
+        inv_cz=999.0,
+        inv_scale=999.0,
+        inv_degree=1,
+        coeffs_x=(0.0, 0.0, 0.0),
+        coeffs_z=(0.0, 0.0, 0.0),
+        approx_error_m=0.0,
+    )
+    u, v = (30.0 - 10.0) / 5.0, (50.0 - 20.0) / 5.0
+    basis = poly_piece_basis(u, v, 1)
+    expected_px = 1.0 * basis[0] + 2.0 * basis[1] + 3.0 * basis[2]
+    expected_py = 4.0 * basis[0] + 5.0 * basis[1] + 6.0 * basis[2]
+    assert piece.forward(30.0, 50.0) == pytest.approx((expected_px, expected_py))
+
+
+def test_poly_piece_inverse_uses_its_own_normalization_not_the_forwards() -> None:
+    piece = PolyPiece(
+        x_min=-1000.0,
+        x_max=1000.0,
+        z_min=-1000.0,
+        z_max=1000.0,
+        region=(
+            (-1000.0, -1000.0),
+            (1000.0, -1000.0),
+            (1000.0, 1000.0),
+            (-1000.0, 1000.0),
+        ),
+        fwd_cx=999.0,
+        fwd_cz=999.0,
+        fwd_scale=999.0,
+        degree=1,
+        coeffs_px=(0.0, 0.0, 0.0),
+        coeffs_py=(0.0, 0.0, 0.0),
+        inv_cx=10.0,
+        inv_cz=20.0,
+        inv_scale=5.0,
+        inv_degree=1,
+        coeffs_x=(1.0, 2.0, 3.0),
+        coeffs_z=(4.0, 5.0, 6.0),
+        approx_error_m=0.0,
+    )
+    u, v = (30.0 - 10.0) / 5.0, (50.0 - 20.0) / 5.0
+    basis = poly_piece_basis(u, v, 1)
+    expected_x = 1.0 * basis[0] + 2.0 * basis[1] + 3.0 * basis[2]
+    expected_z = 4.0 * basis[0] + 5.0 * basis[1] + 6.0 * basis[2]
+    assert piece.inverse_xz(30.0, 50.0) == pytest.approx((expected_x, expected_z))
+
+
+def test_poly_piece_contains_xz_is_region_inclusive_of_its_own_boundary() -> None:
+    piece = PolyPiece(
+        x_min=0.0,
+        x_max=10.0,
+        z_min=0.0,
+        z_max=10.0,
+        region=((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)),
+        fwd_cx=0.0,
+        fwd_cz=0.0,
+        fwd_scale=1.0,
+        degree=1,
+        coeffs_px=(0.0, 0.0, 0.0),
+        coeffs_py=(0.0, 0.0, 0.0),
+        inv_cx=0.0,
+        inv_cz=0.0,
+        inv_scale=1.0,
+        inv_degree=1,
+        coeffs_x=(0.0, 0.0, 0.0),
+        coeffs_z=(0.0, 0.0, 0.0),
+        approx_error_m=0.0,
+    )
+    assert piece.contains_xz(5.0, 5.0) is True
+    assert piece.contains_xz(0.0, 5.0) is True  # on the boundary
+    assert piece.contains_xz(10.0, 10.0) is True  # a corner
+    assert piece.contains_xz(-1.0, 5.0) is False
+    assert piece.contains_xz(5.0, 20.0) is False  # outside even the bbox pre-check
+
+
+def _square_poly_piece(x_min: float, x_max: float, const_px: float) -> PolyPiece:
+    """A trivial degree-1 `PolyPiece` over `[x_min, x_max] x [0, 10]`
+    that always forwards to `(const_px, 0.0)` -- only its *region*
+    matters for the shared-edge/split-segment tests below, not its
+    (unused) numeric output."""
+    return PolyPiece(
+        x_min=x_min,
+        x_max=x_max,
+        z_min=0.0,
+        z_max=10.0,
+        region=((x_min, 0.0), (x_max, 0.0), (x_max, 10.0), (x_min, 10.0)),
+        fwd_cx=0.0,
+        fwd_cz=0.0,
+        fwd_scale=1.0,
+        degree=1,
+        coeffs_px=(const_px, 0.0, 0.0),
+        coeffs_py=(0.0, 0.0, 0.0),
+        inv_cx=0.0,
+        inv_cz=0.0,
+        inv_scale=1.0,
+        inv_degree=1,
+        coeffs_x=(0.0, 0.0, 0.0),
+        coeffs_z=(0.0, 0.0, 0.0),
+        approx_error_m=0.0,
+    )
+
+
+def test_chartfit_shared_edge_resolves_to_the_first_piece_in_order() -> None:
+    left = _square_poly_piece(0.0, 10.0, 100.0)
+    right = _square_poly_piece(10.0, 20.0, 200.0)
+    # Both pieces' own (inclusive) polygon test claims x=10 -- proving
+    # the plan's "a point on a seam maps to exactly one piece" rests on
+    # `ChartFit`'s fixed piece order, not on either polygon being
+    # secretly half-open.
+    assert left.contains_xz(10.0, 5.0) is True
+    assert right.contains_xz(10.0, 5.0) is True
+    fit = _fit(pieces=(left, right))
+    assert fit.xz_to_px(10.0, 5.0) == pytest.approx((100.0, 0.0))
+    fit_reordered = _fit(pieces=(right, left))
+    assert fit_reordered.xz_to_px(10.0, 5.0) == pytest.approx((200.0, 0.0))
+
+
+# --- ChartFit.split_segment ------------------------------------------------
+
+
+def test_split_segment_inserts_the_boundary_crossing_between_two_pieces() -> None:
+    left = _square_poly_piece(0.0, 10.0, 100.0)
+    right = _square_poly_piece(10.0, 20.0, 200.0)
+    fit = _fit(pieces=(left, right))
+    splits = fit.split_segment(5.0, 5.0, 15.0, 5.0)
+    assert len(splits) == 3
+    assert splits[0] == pytest.approx((5.0, 5.0))
+    assert splits[1] == pytest.approx((10.0, 5.0), abs=1e-4)
+    assert splits[2] == pytest.approx((15.0, 5.0))
+
+
+def test_split_segment_is_endpoints_only_when_both_ends_share_one_piece() -> None:
+    left = _square_poly_piece(0.0, 10.0, 100.0)
+    right = _square_poly_piece(10.0, 20.0, 200.0)
+    fit = _fit(pieces=(left, right))
+    splits = fit.split_segment(2.0, 2.0, 8.0, 8.0)
+    assert splits == pytest.approx([(2.0, 2.0), (8.0, 8.0)])
+
+
+def test_split_segment_inserts_nothing_across_a_true_gap() -> None:
+    # A gap between x=8 and x=12 that no piece covers -- the docstring's
+    # own promise is that a transition touching `None` inserts nothing,
+    # since there is no fit on either side of that transition to bend
+    # the line against.
+    left = _square_poly_piece(0.0, 8.0, 100.0)
+    right = _square_poly_piece(12.0, 20.0, 200.0)
+    fit = _fit(pieces=(left, right))
+    splits = fit.split_segment(5.0, 5.0, 18.0, 5.0)
+    assert splits == pytest.approx([(5.0, 5.0), (18.0, 5.0)])
+
+
 # --- load_fit ------------------------------------------------------------
 
 
@@ -218,6 +465,127 @@ def test_load_fit_rejects_missing_field(tmp_path: Path) -> None:
 def test_load_fit_missing_file_raises_oserror(tmp_path: Path) -> None:
     with pytest.raises(OSError):
         load_fit(tmp_path / "does-not-exist.json")
+
+
+# --- load_fit: "kind": "poly" pieces (Stage 2.5, U20) ---------------------
+
+
+def _poly_piece_json(**overrides: object) -> dict[str, object]:
+    body: dict[str, object] = {
+        "kind": "poly",
+        "x_min": 0.0,
+        "x_max": 10_000.0,
+        "z_min": 0.0,
+        "z_max": 10_000.0,
+        "region": [[0.0, 0.0], [10_000.0, 0.0], [10_000.0, 10_000.0], [0.0, 10_000.0]],
+        "fwd_cx": 0.0,
+        "fwd_cz": 0.0,
+        "fwd_scale": 1.0,
+        "degree": 1,
+        # The same affine as `_PIECE` (px = 2x + 1000, py = -2z + 2000),
+        # hand-derived from `poly_piece_basis`'s pinned `(1, v, u)`
+        # order the same way `_exact_affine_poly_piece` above is.
+        "coeffs_px": [1000.0, 0.0, 2.0],
+        "coeffs_py": [2000.0, -2.0, 0.0],
+        "inv_cx": 0.0,
+        "inv_cz": 0.0,
+        "inv_scale": 1.0,
+        "inv_degree": 1,
+        "coeffs_x": [-500.0, 0.0, 0.5],
+        "coeffs_z": [1000.0, -0.5, 0.0],
+        "approx_error_m": 0.0,
+    }
+    body.update(overrides)
+    return body
+
+
+def test_load_fit_parses_a_poly_piece(tmp_path: Path) -> None:
+    path = tmp_path / "poly.json"
+    path.write_text(json.dumps(_fit_json(pieces=[_poly_piece_json()])))
+    fit = load_fit(path)
+    assert fit.xz_to_px(100.0, 200.0) == pytest.approx((1200.0, 1600.0))
+    px = fit.xz_to_px(3456.0, 7890.0)
+    assert px is not None
+    assert fit.px_to_xz(*px) == pytest.approx((3456.0, 7890.0))
+
+
+def test_load_fit_accepts_a_mix_of_affine_and_poly_pieces(tmp_path: Path) -> None:
+    affine = dict(_fit_json()["pieces"][0])  # type: ignore[index]
+    poly = _poly_piece_json(
+        x_min=10_000.0,
+        x_max=20_000.0,
+        region=[
+            [10_000.0, 0.0],
+            [20_000.0, 0.0],
+            [20_000.0, 10_000.0],
+            [10_000.0, 10_000.0],
+        ],
+    )
+    path = tmp_path / "mixed.json"
+    path.write_text(json.dumps(_fit_json(pieces=[affine, poly])))
+    fit = load_fit(path)
+    assert fit.xz_to_px(100.0, 100.0) == pytest.approx((1200.0, 1800.0))  # affine piece
+    assert fit.xz_to_px(15_000.0, 100.0) == pytest.approx(
+        (31_000.0, 1800.0)
+    )  # poly piece
+
+
+def test_load_fit_rejects_unknown_piece_kind(tmp_path: Path) -> None:
+    path = tmp_path / "badkind.json"
+    path.write_text(json.dumps(_fit_json(pieces=[_poly_piece_json(kind="bogus")])))
+    with pytest.raises(ValueError):
+        load_fit(path)
+
+
+def test_load_fit_rejects_poly_piece_coeff_count_mismatched_with_degree(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "wrongcoeffs.json"
+    # degree 1 needs 3 coefficients (poly_piece_basis's own length); 2 is wrong.
+    path.write_text(
+        json.dumps(_fit_json(pieces=[_poly_piece_json(coeffs_px=[1000.0, 2.0])]))
+    )
+    with pytest.raises(ValueError):
+        load_fit(path)
+
+
+def test_load_fit_rejects_poly_piece_non_finite_coeff(tmp_path: Path) -> None:
+    path = tmp_path / "nonfinitecoeff.json"
+    body = _fit_json(pieces=[_poly_piece_json()])
+    body["pieces"][0]["coeffs_py"][1] = float("nan")  # type: ignore[index]
+    path.write_text(json.dumps(body, allow_nan=True))
+    with pytest.raises(ValueError):
+        load_fit(path)
+
+
+@pytest.mark.parametrize("bad_degree", [0, 7])
+def test_load_fit_rejects_poly_piece_degree_out_of_range(
+    tmp_path: Path, bad_degree: int
+) -> None:
+    path = tmp_path / "baddegree.json"
+    path.write_text(json.dumps(_fit_json(pieces=[_poly_piece_json(degree=bad_degree)])))
+    with pytest.raises(ValueError):
+        load_fit(path)
+
+
+def test_load_fit_rejects_poly_piece_region_with_fewer_than_three_points(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "badregion.json"
+    path.write_text(
+        json.dumps(
+            _fit_json(pieces=[_poly_piece_json(region=[[0.0, 0.0], [10_000.0, 0.0]])])
+        )
+    )
+    with pytest.raises(ValueError):
+        load_fit(path)
+
+
+def test_load_fit_rejects_poly_piece_non_positive_scale(tmp_path: Path) -> None:
+    path = tmp_path / "badscale.json"
+    path.write_text(json.dumps(_fit_json(pieces=[_poly_piece_json(fwd_scale=0.0)])))
+    with pytest.raises(ValueError):
+        load_fit(path)
 
 
 # --- load_fits_dir --------------------------------------------------------

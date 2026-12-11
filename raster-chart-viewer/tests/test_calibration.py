@@ -90,6 +90,47 @@ def test_parse_results_accepts_a_valid_document() -> None:
     parsed = parse_results(_doc(), SIZE)
     assert parsed["segments"][0]["jogs_px"] == [12.5, None]
     assert parsed["sheets"][0]["id"] == "P01"
+    assert parsed["navaid_gate"] == []  # absent in the doc -- defaults, not refused
+
+
+# --- Stage 2.5 (U15): navaid_gate rings -----------------------------------
+
+
+def _ring(**overrides: Any) -> dict[str, Any]:
+    ring: dict[str, Any] = {"id": "ADA", "ring_px": [200.0, 300.0], "radius_px": 95.0}
+    ring.update(overrides)
+    return ring
+
+
+def test_parse_results_accepts_navaid_gate_rings() -> None:
+    parsed = parse_results(_doc(navaid_gate=[_ring(), _ring(id="KTN")]), SIZE)
+    assert [r["id"] for r in parsed["navaid_gate"]] == ["ADA", "KTN"]
+    assert parsed["navaid_gate"][0]["ring_px"] == [200.0, 300.0]
+    assert parsed["navaid_gate"][0]["radius_px"] == 95.0
+
+
+def test_parse_results_refuses_navaid_gate_duplicate_id() -> None:
+    path = _bad_path(_doc(navaid_gate=[_ring(), _ring()]))
+    assert path == "$.navaid_gate[1].id"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"id": ""},
+        {"id": "has a space"},
+        {"radius_px": 0.0},
+        {"radius_px": -1.0},
+        {"radius_px": float("nan")},
+        {"radius_px": cal.NAVAID_RING_RADIUS_PX_MAX + 1.0},
+    ],
+)
+def test_parse_results_refuses_a_malformed_navaid_gate_ring(
+    overrides: dict[str, Any],
+) -> None:
+    with pytest.raises(CalibrationError) as info:
+        parse_results(_doc(navaid_gate=[_ring(**overrides)]), SIZE)
+    assert info.value.status == 400
 
 
 def _bad_path(raw: Any) -> str:
@@ -235,6 +276,16 @@ def _anchor(**overrides: Any) -> dict[str, Any]:
     return doc
 
 
+def _navaid(**overrides: Any) -> dict[str, Any]:
+    doc: dict[str, Any] = {
+        "kind": "navaid",
+        "navaid_id": "ADA",
+        "px": [100.0, 100.0],
+    }
+    doc.update(overrides)
+    return doc
+
+
 def _bad_click_path(raw: Any) -> tuple[str, str]:
     with pytest.raises(CalibrationError) as info:
         parse_click_request(raw, SIZE)
@@ -271,9 +322,29 @@ def test_parse_click_request_accepts_a_labelled_crossing() -> None:
     }
 
 
-@pytest.mark.parametrize("kind", ["seed", "check", "navaid"])
+@pytest.mark.parametrize("kind", ["seed", "check"])
 def test_parse_click_request_accepts_every_crossing_kind(kind: str) -> None:
     assert parse_click_request(_anchor(kind=kind), SIZE)["kind"] == kind
+
+
+def test_parse_click_request_accepts_a_navaid_click() -> None:
+    # Stage 2.5 (U20 adaptation, not fully spelled out by the plan): a
+    # navaid is almost never *on* a whole-degree crossing, so it is
+    # identified by `navaid_id`, not `lat`/`lon` -- unlike the other
+    # crossing kinds (`_CROSSING_CLICK_KINDS`), which really are exactly
+    # a graticule intersection.
+    parsed = parse_click_request(_navaid(), SIZE)
+    assert parsed == {
+        "kind": "navaid",
+        "px": [100.0, 100.0],
+        "navaid_id": "ADA",
+        "uncertainty_m": None,
+    }
+
+
+def test_parse_click_request_refuses_a_navaid_click_without_navaid_id() -> None:
+    assert _bad_click_path(_navaid(navaid_id=None))[0] == "$.navaid_id"
+    assert _bad_click_path(_navaid(navaid_id=""))[0] == "$.navaid_id"
 
 
 def test_parse_click_request_refuses_an_unknown_kind() -> None:

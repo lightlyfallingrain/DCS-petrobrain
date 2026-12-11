@@ -52,6 +52,23 @@ documented on `calibration.py`'s own module docstring:
   201 with its new `id`;
 - `DELETE .../clicks/<id>` -- undo.
 
+**The runtime fit itself (Stage 2.5, U20)** -- `PUT /api/v1/fits/<terrain>/
+<tier>`: `fit_chart.py build-fit`'s/`navaid-gate`'s own document
+(`chartfit.parse_fit`'s shape), re-validated here rather than trusted
+from the caller (this module stays independently defensive about a
+value that crossed its own HTTP boundary, same convention as `sheets.
+py`'s `_anchor_control`): malformed/non-finite -> 400 `invalid_fit`; a
+body naming a different terrain/tier than the URL -> 400
+`terrain_tier_mismatch`; a claimed `accept_median_m`/`accept_max_m`
+that does not itself clear `chartfit_solve.GATE_MEDIAN_THRESHOLD_M`/
+`GATE_MAX_THRESHOLD_M` -> 409 `gate_not_passed` (this is the one gate
+check the server itself can re-run; it has no access to the taps behind
+a caller's claimed point/sheet counts, so those stay the gate tool's
+own responsibility). On success: atomic write to `--fits-dir`, 200. Per
+U17, a new fit takes effect only at the **next server restart** -- this
+route never hot-swaps a loaded `SheetStore`'s fit. 404 `fits_not_enabled`
+if the server was started with no `--fits-dir`.
+
 An optional `warmup.WarmupScheduler` is touched from the tier-info and
 tile handlers -- the two requests that name a specific `(terrain, tier)`
 (plan, "started the first time that terrain/tier is actually touched (its
@@ -64,6 +81,7 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import os
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -78,7 +96,11 @@ from raster_chart_viewer.calibration import (
     CalibrationStore,
     chart_fingerprint,
 )
-from raster_chart_viewer.chartfit import ChartFit, load_fits_dir
+from raster_chart_viewer.chartfit import ChartFit, load_fits_dir, parse_fit
+from raster_chart_viewer.chartfit_solve import (
+    GATE_MAX_THRESHOLD_M,
+    GATE_MEDIAN_THRESHOLD_M,
+)
 from raster_chart_viewer.discovery import TerrainIndex, tier_label
 from raster_chart_viewer.mosaic import TILE_SIZE_PX, MosaicGrid
 from raster_chart_viewer.sheets import BODY_MAX_BYTES, SheetError, SheetStore
@@ -133,6 +155,16 @@ _API_CALIBRATION_CLICKS_RE = re.compile(
 _API_CALIBRATION_CLICK_RE = re.compile(
     r"^/api/v1/calibration/(?P<terrain>[^/]+)/(?P<tier>[^/]+)/clicks/(?P<id>[^/]+)$"
 )
+
+#: The runtime fit itself (Stage 2.5, U20): `PUT .../fits/<terrain>/<tier>`.
+_API_FITS_RE = re.compile(r"^/api/v1/fits/(?P<terrain>[^/]+)/(?P<tier>[^/]+)$")
+
+#: A fit document's own body cap -- same order of magnitude reasoning as
+#: `calibration.RESULTS_BODY_MAX_BYTES`: Syria 32m's per-cell `PolyPiece`
+#: pieces (one per 1x1 cell, each a handful of small coefficient lists)
+#: stay well under 1 MiB even at a few hundred cells, so this leaves
+#: the same headroom that constant does.
+FIT_BODY_MAX_BYTES = 2 * 1024 * 1024
 
 #: Ceiling up to which an over-`BODY_MAX_BYTES` request body is still
 #: drained (read and discarded) before answering 400 -- see
@@ -211,6 +243,17 @@ def _build_calibration_stores(
     return stores
 
 
+def _write_json_atomic(path: Path, payload: Any) -> None:
+    """Same pattern as `calibration.py`'s/`sheets.py`'s own
+    `_write_json_atomic` (tmp file + `os.replace`) -- a third copy here
+    rather than importing either: both are module-private, and this is
+    the only write this module itself does."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def _reject_json_constants(token: str) -> None:
     """Python's `json` module accepts the non-standard `NaN`/`Infinity`/
     `-Infinity` tokens by default, parsing them to `float('nan')`/`inf`
@@ -230,6 +273,7 @@ def _make_handler(
     warmup: WarmupScheduler | None,
     sheet_stores: dict[str, SheetStore],
     calibration_stores: dict[tuple[str, str], CalibrationStore],
+    fits_dir: Path | None,
 ) -> type[BaseHTTPRequestHandler]:
     resolved_static_dir = static_dir.resolve()
 
@@ -285,7 +329,67 @@ def _make_handler(
                 )
                 return
 
+            fits_match = _API_FITS_RE.match(path)
+            if fits_match is not None:
+                self._handle_put_fit(
+                    fits_match.group("terrain"), fits_match.group("tier")
+                )
+                return
+
             self._respond_json(404, {"error": f"not found: {path}"})
+
+        def _handle_put_fit(self, terrain: str, tier: str) -> None:
+            if fits_dir is None:
+                self._respond_json(404, {"error": "fits_not_enabled"})
+                return
+            if terrain not in terrains:
+                self._respond_json(404, {"error": f"unknown terrain: {terrain}"})
+                return
+            body = self._read_json_body(FIT_BODY_MAX_BYTES)
+            if body is None:
+                return
+            try:
+                fit = parse_fit(body)
+            except ValueError as exc:
+                self._respond_json(400, {"error": "invalid_fit", "reason": str(exc)})
+                return
+            if fit.terrain != terrain or fit.tier != tier:
+                self._respond_json(
+                    400,
+                    {
+                        "error": "terrain_tier_mismatch",
+                        "reason": (
+                            f"body names {fit.terrain!r}/{fit.tier!r}, "
+                            f"URL names {terrain!r}/{tier!r}"
+                        ),
+                    },
+                )
+                return
+            # The one gate check this server can re-run on its own: the
+            # fit's *claimed* median/max never trusted bare (module
+            # docstring). The point/sheet-count minimums stay the gate
+            # tool's job -- this route never sees the taps behind them.
+            if (
+                fit.accept_median_m > GATE_MEDIAN_THRESHOLD_M
+                or fit.accept_max_m > GATE_MAX_THRESHOLD_M
+            ):
+                self._respond_json(
+                    409,
+                    {
+                        "error": "gate_not_passed",
+                        "reason": (
+                            f"accept_median_m={fit.accept_median_m:.1f} "
+                            f"accept_max_m={fit.accept_max_m:.1f} "
+                            f"vs bar {GATE_MEDIAN_THRESHOLD_M:.0f}/"
+                            f"{GATE_MAX_THRESHOLD_M:.0f} m"
+                        ),
+                    },
+                )
+                return
+            _write_json_atomic(fits_dir / f"{terrain}-{tier}.json", body)
+            self._respond_json(
+                200, {"fit_id": fit.fit_id, "confidence": fit.confidence}
+            )
 
         def _calibration_store(
             self, terrain: str, tier: str
@@ -709,6 +813,7 @@ class RasterChartViewerServer:
         self._host = host
         self._port = port
         self._warmup = warmup
+        self._fits_dir = fits_dir
         fits = load_fits_dir(fits_dir) if fits_dir is not None else {}
         self._sheet_stores = (
             _build_sheet_stores(terrains, fits, state_dir)
@@ -754,6 +859,7 @@ class RasterChartViewerServer:
                 self._warmup,
                 self._sheet_stores,
                 self._calibration_stores,
+                self._fits_dir,
             ),
         )
         logger.info("raster chart viewer listening on %s:%d", self._host, self.port)

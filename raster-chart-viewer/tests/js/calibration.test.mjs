@@ -349,7 +349,9 @@ test("parseResults keeps a well-formed click of every kind, drops a malformed on
         click({ id: "b", kind: "seam_toggle", lat: undefined, lon: undefined }),
         click({ id: "c", kind: "seed" }),
         click({ id: "d", kind: "check" }),
-        click({ id: "e", kind: "navaid" }),
+        // Stage 2.5 (U20 adaptation): a navaid click is identified by `navaid_id`, not
+        // `lat`/`lon` -- it is almost never exactly on a whole-degree crossing.
+        click({ id: "e", kind: "navaid", lat: undefined, lon: undefined, navaid_id: "ADA" }),
         click({ id: "f", kind: "anchor", px: [NaN, 1] }), // non-finite px
         click({ id: "g", kind: "anchor", lat: 36.5 }), // fractional lat on a crossing kind
         { id: "h", kind: "bogus", px: [1, 2] }, // unknown kind
@@ -444,4 +446,79 @@ test("anchorClickIds: only the anchor clicks, seam toggles and other kinds left 
     click({ id: "d", kind: "anchor" })
   ];
   assert.deepEqual(Calibration.anchorClickIds(clicks), ["a", "d"]);
+});
+
+// --- Stage 2.5 (U15): the navaid gate --------------------------------------------------------
+
+function navaidClick(overrides) {
+  return Object.assign({ id: "n1", kind: "navaid", navaid_id: "ADA", px: [500, 600] }, overrides || {});
+}
+
+test("parseNavaidRing accepts a well-formed ring, rejects a non-finite or non-positive radius", function () {
+  var ring = Calibration.parseNavaidRing({ id: "ADA", ring_px: [10, 20], radius_px: 90 });
+  assert.deepEqual(ring, { id: "ADA", ringPx: [10, 20], radiusPx: 90 });
+  assert.equal(Calibration.parseNavaidRing({ id: "ADA", ring_px: [10, 20], radius_px: 0 }), null);
+  assert.equal(Calibration.parseNavaidRing({ id: "ADA", ring_px: [10, 20], radius_px: NaN }), null);
+  assert.equal(Calibration.parseNavaidRing({ id: "", ring_px: [10, 20], radius_px: 90 }), null);
+  assert.equal(Calibration.parseNavaidRing({ id: "ADA", ring_px: [10, NaN], radius_px: 90 }), null);
+});
+
+test("parseResults parses navaid_gate rings, dropping a malformed one", function () {
+  var parsed = Calibration.parseResults(
+    body({
+      based_on_clicks_revision: 1,
+      navaid_gate: [
+        { id: "ADA", ring_px: [10, 20], radius_px: 90 },
+        { id: "bad", ring_px: [10, 20], radius_px: -1 }
+      ]
+    })
+  );
+  assert.equal(parsed.navaidGate.length, 1);
+  assert.equal(parsed.navaidGate[0].id, "ADA");
+});
+
+test("parseResults parses a navaid click by navaid_id, not lat/lon", function () {
+  var parsed = Calibration.parseResults(body(null, { clicks: [navaidClick()] }));
+  assert.equal(parsed.clicks.length, 1);
+  assert.equal(parsed.clicks[0].navaidId, "ADA");
+  assert.equal(parsed.clicks[0].lat, undefined);
+});
+
+test("parseResults drops a navaid click with no navaid_id", function () {
+  var parsed = Calibration.parseResults(body(null, { clicks: [navaidClick({ navaid_id: undefined })] }));
+  assert.equal(parsed.clicks.length, 0);
+});
+
+test("navaidClickFor: the latest click naming this id wins, a different id is ignored", function () {
+  // navaidClickFor reads already-parsed clicks (parseClick's own `navaidId`, camelCase),
+  // not the raw wire shape `navaidClick()` builds for parseResults above.
+  var clicks = [
+    { id: "n1", kind: "navaid", navaidId: "ADA", px: [1, 1] },
+    { id: "n2", kind: "navaid", navaidId: "KTN", px: [2, 2] },
+    { id: "n3", kind: "navaid", navaidId: "ADA", px: [3, 3] }
+  ];
+  assert.deepEqual(Calibration.navaidClickFor(clicks, "ADA"), clicks[2]);
+  assert.equal(Calibration.navaidClickFor(clicks, "NAT"), null);
+});
+
+test("hitTestNavaidGate picks the nearest ring within the hit radius, or null past it", function () {
+  var candidates = [
+    { ring: { id: "ADA" }, screenPx: [100, 100] },
+    { ring: { id: "KTN" }, screenPx: [110, 100] }
+  ];
+  var hit = Calibration.hitTestNavaidGate([108, 100], candidates);
+  assert.equal(hit.ring.id, "KTN");
+  assert.equal(Calibration.hitTestNavaidGate([500, 500], candidates), null);
+});
+
+test("decideNavaidTap: a tap on a ring answers it at the raw tap point, never the ring centre", function () {
+  var hit = { ring: { id: "ADA" }, screenPx: [100, 100] };
+  var decision = Calibration.decideNavaidTap(false, hit, [250, 260]);
+  assert.deepEqual(decision, { action: "navaid", id: "ADA", px: [250, 260] });
+});
+
+test("decideNavaidTap: a drag or a miss decides nothing", function () {
+  var hit = { ring: { id: "ADA" }, screenPx: [100, 100] };
+  assert.equal(Calibration.decideNavaidTap(true, hit, [250, 260]), null);
+  assert.equal(Calibration.decideNavaidTap(false, null, [250, 260]), null);
 });

@@ -44,9 +44,32 @@ Subcommands, in the order an operator runs them (plan Stage 2b/2c):
   navaid's own residual against that local fit -- curvature over the
   whole mosaic cannot leak into an affine spanning only 10km.
 
-No `write` subcommand here (plan: `write` is Stage 2e, out of scope for a
-run that stops at the gate) -- `solve`'s, `accept`'s and `local-gate`'s own
-output files are intermediate, not `fits/syria-32m.json`.
+- `build-fit`: Stage 2.5, U20 -- assembles the runtime fit `chartfit.py`
+  itself consumes from the server's current per-cell results
+  (`paper_sheets.build_runtime_pieces`, one `chartfit.PolyPiece` per 1x1
+  cell). Writes a local candidate file whose `accept_median_m`/
+  `accept_max_m` can never themselves clear the gate bar -- only
+  `navaid-gate --report` rewrites those two, on an actual passing
+  run against real taps.
+- `navaid-gate`: Stage 2.5, U15/U19 -- `--push` reads every
+  gate-candidate navaid live from the installed `beacons.lua`
+  (`navaid_beacons.py`, never committed as a static list) and pushes a
+  3km search ring for each, centred on its real DCS position mapped
+  through `--fit`'s candidate, into the results document's
+  `navaid_gate` field (never the predicted point itself, so a tap
+  confirms the *chart's own printed symbol*, not the fit's own guess).
+  `--report` reads back the navaid taps, computes each one's
+  residual against `--fit`, flags a paper sheet whose own navaids read
+  coherently worse than the others (U19 -- re-tap that sheet and re-run
+  rather than averaging it away), runs the same `gate_verdict` (U6) the
+  other gates do, and writes an SVG of the residual vectors over the
+  *paper sheets' own outlines* (never the chart image). On a pass, `PUT
+  .../fits/<terrain>/<tier>` with the now-measured accept numbers.
+
+The candidate file `build-fit`/`navaid-gate` write and read between them
+is intermediate, same status as `solve`'s/`accept`'s/`local-gate`'s own
+output files, until a passing `navaid-gate --report` actually `PUT`s
+it live.
 
 Every points file this tool reads or writes is the same JSON record
 shape (`Point`/`point_to_dict`/`point_from_dict` below), so an operator
@@ -78,6 +101,7 @@ sys.path.insert(0, str(_RC_ROOT / "src"))
 sys.path.insert(0, str(_RC_ROOT.parent / "dcs-coords" / "src"))
 
 import chartlines
+import navaid_beacons
 from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
 
 # `_utm_zone` is mgrs.py's own "natural zone for this lat/lon" rule (module
@@ -88,6 +112,7 @@ from PIL import Image, ImageDraw
 
 from raster_chart_viewer import chartfit_solve, paper_sheets
 from raster_chart_viewer.calibration import chart_fingerprint
+from raster_chart_viewer.chartfit import load_fit
 from raster_chart_viewer.chartfit_solve import (
     AffineParams,
     ControlPoint,
@@ -1854,6 +1879,443 @@ def cmd_calibrate_watch(
     )
 
 
+# --------------------------------------------------------------------------
+# build-fit / navaid-gate (Stage 2.5, U15/U19/U20): assembling the runtime
+# fit itself, and the live gate that decides whether it may go live.
+# --------------------------------------------------------------------------
+
+#: `build-fit`'s own candidate never clears the gate on its claimed
+#: numbers alone -- `server.py`'s `PUT .../fits` route re-checks
+#: `accept_median_m`/`accept_max_m` against `chartfit_solve.
+#: GATE_MEDIAN_THRESHOLD_M`/`GATE_MAX_THRESHOLD_M` independently of
+#: whatever a caller claims (module docstring there), so writing
+#: anything *past* that bar here is a deliberate sentinel, not a real
+#: measurement: a candidate is "unproven" until `navaid-gate --report`
+#: has run an actual gate against real taps and overwritten both
+#: numbers with what it measured.
+UNPROVEN_ACCEPT_M = chartfit_solve.GATE_MAX_THRESHOLD_M + 1.0
+
+#: U15: the plan's own figure for the navaid gate's search ring.
+NAVAID_GATE_RING_RADIUS_M = 3000.0
+
+
+def _calibration_base(server: str, terrain: str, tier: str) -> str:
+    return (
+        server.rstrip("/")
+        + f"/api/v1/calibration/{urllib.parse.quote(terrain)}/{urllib.parse.quote(tier)}"
+    )
+
+
+def cmd_build_fit(
+    terrain: str,
+    tier: str,
+    server: str,
+    metres_per_px: float,
+    dcs_version: str,
+    fit_id: str,
+    out_path: Path,
+) -> dict[str, Any]:
+    """Assembles the runtime fit `chartfit.py` itself consumes (Stage
+    2.5, U20) from the server's *current* per-cell results -- the same
+    `cells` field `chartlines.build_results` (Stage 2.4b) already
+    produces and `PUT .../results` already stores, round-tripped back
+    through the identical `{a_px, b_px, bow, n}` shape `_curve_json`
+    writes (`chartlines.py`) -- never re-surveyed or re-fit here. Each
+    cell's own `CellModel`/`verdict` is reconstructed exactly as
+    reported; `paper_sheets.build_runtime_pieces` then does the actual
+    per-cell polynomial fit in pixel space. Writes the candidate fit
+    document to `out_path`, with `accept_median_m`/`accept_max_m` set
+    to `UNPROVEN_ACCEPT_M` (module comment above) -- this file is never
+    itself gate-passing; `navaid-gate --report` is what proves a
+    number and writes it here."""
+    base = _calibration_base(server, terrain, tier)
+    status, body = _http_json("GET", base)
+    if status != 200 or not isinstance(body, dict):
+        raise SystemExit(f"GET {base}: HTTP {status} {body!r}")
+    results = body.get("results")
+    if not isinstance(results, dict) or not isinstance(results.get("cells"), list):
+        raise SystemExit(f"{base}: no calibration results yet -- run `calibrate` first")
+
+    cell_results: dict[paper_sheets.Cell, paper_sheets.CellFitResult] = {}
+    for raw_cell in results["cells"]:
+        cell: paper_sheets.Cell = (int(raw_cell["cell"][0]), int(raw_cell["cell"][1]))
+        model_raw = raw_cell.get("model")
+        model: paper_sheets.CellModel | None = None
+        if model_raw is not None:
+            sides = {
+                side: model_raw.get(side) for side in ("south", "east", "north", "west")
+            }
+            if all(s is not None for s in sides.values()):
+                model = paper_sheets.CellModel(
+                    cell=cell,
+                    south=paper_sheets.EdgeCurve(
+                        a_px=(sides["south"]["a_px"][0], sides["south"]["a_px"][1]),
+                        b_px=(sides["south"]["b_px"][0], sides["south"]["b_px"][1]),
+                        bow=sides["south"]["bow"],
+                        n_samples=sides["south"]["n"],
+                    ),
+                    east=paper_sheets.EdgeCurve(
+                        a_px=(sides["east"]["a_px"][0], sides["east"]["a_px"][1]),
+                        b_px=(sides["east"]["b_px"][0], sides["east"]["b_px"][1]),
+                        bow=sides["east"]["bow"],
+                        n_samples=sides["east"]["n"],
+                    ),
+                    north=paper_sheets.EdgeCurve(
+                        a_px=(sides["north"]["a_px"][0], sides["north"]["a_px"][1]),
+                        b_px=(sides["north"]["b_px"][0], sides["north"]["b_px"][1]),
+                        bow=sides["north"]["bow"],
+                        n_samples=sides["north"]["n"],
+                    ),
+                    west=paper_sheets.EdgeCurve(
+                        a_px=(sides["west"]["a_px"][0], sides["west"]["a_px"][1]),
+                        b_px=(sides["west"]["b_px"][0], sides["west"]["b_px"][1]),
+                        bow=sides["west"]["bow"],
+                        n_samples=sides["west"]["n"],
+                    ),
+                )
+        cell_results[cell] = paper_sheets.CellFitResult(
+            cell=cell,
+            model=model,
+            n_sides=int(raw_cell.get("n_sides", 0)),
+            held_out=chartfit_solve.ResidualStats.from_values([]),
+            check_errors=(),
+            verdict=raw_cell.get("verdict") or "no_data",
+            reason=str(raw_cell.get("reason") or ""),
+            requested_click=None,
+        )
+
+    def latlon_to_xz(lat: float, lon: float) -> tuple[float, float]:
+        return wgs84_to_dcs(terrain, lat, lon)
+
+    pieces, skipped = paper_sheets.build_runtime_pieces(
+        cell_results, latlon_to_xz, metres_per_px
+    )
+    fit_doc = {
+        "terrain": terrain,
+        "tier": tier,
+        "fit_id": fit_id,
+        "source": "fit_chart.py build-fit",
+        "confidence": "provisional",
+        "dcs_version": dcs_version,
+        "accept_median_m": UNPROVEN_ACCEPT_M,
+        "accept_max_m": UNPROVEN_ACCEPT_M,
+        "pieces": list(pieces),
+    }
+    out_path.write_text(json.dumps(fit_doc, indent=2))
+    n_good = sum(1 for r in cell_results.values() if r.verdict == "good")
+    print(
+        f"build-fit: {len(cell_results)} cells, {n_good} good, "
+        f"{len(pieces)} runtime pieces written, {len(skipped)} skipped -> {out_path}"
+    )
+    for s in skipped:
+        print(f"  skipped cell {s.cell}: {s.reason}")
+    return fit_doc
+
+
+def cmd_navaid_gate_push(
+    dcs_install: Path,
+    terrain: str,
+    tier: str,
+    fit_path: Path,
+    server: str,
+    ring_radius_m: float,
+    metres_per_px: float,
+) -> dict[str, Any]:
+    """U15: for every gate-candidate navaid read live from the
+    installed `beacons.lua` (`navaid_beacons.py` -- never a committed
+    list), maps its real DCS position through `fit_path`'s candidate
+    fit and pushes a search ring centred there, in chart px, into the
+    results document's `navaid_gate` field -- never the predicted point
+    itself (root `CLAUDE.md`'s no-omniscience posture applied to this
+    tool: the ring says roughly where to look, the user's own tap says
+    what is actually printed there). A navaid the fit does not cover
+    (`xz_to_px` returns `None`) is silently left out -- an off-chart
+    candidate is not a ring to push, never a guess."""
+    fit = load_fit(fit_path)
+    beacons_path = navaid_beacons.beacons_lua_path(dcs_install, terrain)
+    candidates = navaid_beacons.gate_candidates(
+        navaid_beacons.parse_beacons_lua(beacons_path)
+    )
+    radius_px = ring_radius_m / metres_per_px
+    rings: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for beacon in candidates:
+        if beacon.callsign in seen_ids:
+            continue
+        centre = fit.xz_to_px(beacon.x, beacon.z)
+        if centre is None:
+            continue
+        seen_ids.add(beacon.callsign)
+        rings.append(
+            {
+                "id": beacon.callsign,
+                "ring_px": [round(centre[0], 1), round(centre[1], 1)],
+                "radius_px": round(radius_px, 1),
+            }
+        )
+
+    base = _calibration_base(server, terrain, tier)
+    status, body = _http_json("GET", base)
+    if status != 200 or not isinstance(body, dict):
+        raise SystemExit(f"GET {base}: HTTP {status} {body!r}")
+    results = body.get("results")
+    if not isinstance(results, dict):
+        raise SystemExit(f"{base}: no calibration results yet -- run `calibrate` first")
+    results = {**results, "navaid_gate": rings}
+    put_status, put_body = _http_json("PUT", base + "/results", results)
+    print(
+        f"navaid-gate push: {len(rings)} rings ({len(candidates)} candidates, "
+        f"{len(candidates) - len(rings)} off-chart) -> HTTP {put_status} {put_body}"
+    )
+    if put_status != 200:
+        raise SystemExit(1)
+    return {"n_rings": len(rings), "n_candidates": len(candidates)}
+
+
+def render_navaid_gate_svg(
+    results: list[dict[str, Any]],
+    verdict: chartfit_solve.GateVerdict,
+    sheets: list[dict[str, Any]],
+) -> str:
+    """Like `render_local_gate_svg`, but over the *paper sheets' own
+    outlines* (plan: "an SVG of residual vectors over sheet outlines"),
+    not a generic mosaic-sized square -- each `sheets[]` entry's
+    `outline` (`chartlines.build_results`'s own loops, chart px) drawn
+    as a closed polygon. Never the chart image itself (root
+    `CLAUDE.md`)."""
+    mosaic_px = 32768
+    scale = 400.0 / mosaic_px
+    canvas = 400
+    vector_scale = 40.0
+
+    parts: list[str] = [
+        (
+            f'<svg xmlns="http://www.w3.org/2000/svg" '
+            f'viewBox="0 0 {canvas + 40} {canvas + 90}" '
+            f'font-family="monospace" font-size="10">'
+        ),
+    ]
+    for sheet in sheets:
+        for loop in sheet.get("outline", []):
+            if len(loop) < 2:
+                continue
+            points = " ".join(
+                f"{20 + p[0] * scale:.1f},{20 + p[1] * scale:.1f}" for p in loop
+            )
+            parts.append(
+                f'<polygon points="{points}" fill="none" '
+                'stroke="black" stroke-width="1"/>'
+            )
+
+    for r in results:
+        px_x = 20 + r["navaid_px"][0] * scale
+        px_y = 20 + r["navaid_px"][1] * scale
+        bearing_rad = math.radians(r["residual_bearing_deg"])
+        d_col = math.sin(bearing_rad)
+        d_row = -math.cos(bearing_rad)
+        arrow_len = min(vector_scale, r["residual_m"] / 5.0 + 4.0)
+        ex = px_x + d_col * arrow_len
+        ey = px_y + d_row * arrow_len
+        colour = (
+            "green"
+            if r["residual_m"] <= chartfit_solve.GATE_MEDIAN_THRESHOLD_M
+            else "orange"
+            if r["residual_m"] <= chartfit_solve.GATE_MAX_THRESHOLD_M
+            else "red"
+        )
+        parts.append(
+            f'<circle cx="{px_x:.1f}" cy="{px_y:.1f}" r="2.5" fill="{colour}"/>'
+        )
+        parts.append(
+            f'<line x1="{px_x:.1f}" y1="{px_y:.1f}" x2="{ex:.1f}" y2="{ey:.1f}" '
+            f'stroke="{colour}" stroke-width="1.5" marker-end="url(#arrow)"/>'
+        )
+
+    verdict_colour = "green" if verdict.passed else "red"
+    parts.append(
+        '<defs><marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" '
+        'orient="auto"><path d="M0,0 L6,3 L0,6 Z"/></marker></defs>'
+    )
+    parts.append(
+        f'<text x="20" y="{canvas + 40}">median={verdict.median_m:.1f}m '
+        f"max={verdict.max_m:.1f}m n={verdict.n_points} sheets={verdict.n_sheets}</text>"
+    )
+    parts.append(
+        f'<text x="20" y="{canvas + 56}" fill="{verdict_colour}">'
+        f"{'PASS' if verdict.passed else 'FAIL'}: {verdict.reason}</text>"
+    )
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+def _sheet_coherence(
+    per_point: list[chartfit_solve.PointResidual], median_threshold_m: float
+) -> dict[str, dict[str, Any]]:
+    """U19: a sheet whose own navaids read coherently worse than at
+    least one other sheet's -- the signal the plan describes ("one
+    paper sheet's navaids are coherently off while others pass") is
+    this sheet individually failing the median bar while some other
+    sheet, with its own points, individually clears it. Detection only:
+    this tool cannot re-tap for the user, so a flagged sheet is
+    reported for a human to re-click and re-run, never auto-retried."""
+    by_sheet: dict[str, list[float]] = {}
+    for pr in per_point:
+        by_sheet.setdefault(pr.sheet, []).append(pr.residual_m)
+    stats = {
+        sheet: chartfit_solve.ResidualStats.from_values(values)
+        for sheet, values in by_sheet.items()
+    }
+    any_clears = any(s.median_m <= median_threshold_m for s in stats.values())
+    return {
+        sheet: {
+            "n": s.n,
+            "median_m": s.median_m,
+            "max_m": s.max_m,
+            "flagged": any_clears and s.median_m > median_threshold_m,
+        }
+        for sheet, s in stats.items()
+    }
+
+
+def cmd_navaid_gate_report(
+    dcs_install: Path,
+    terrain: str,
+    tier: str,
+    fit_path: Path,
+    server: str,
+    metres_per_px: float,
+    median_threshold_m: float,
+    max_threshold_m: float,
+    min_points: int,
+    min_sheets: int,
+    report_out: Path,
+    svg_out: Path | None,
+) -> dict[str, Any]:
+    """U6/U19: reads back every navaid click (`navaidClickFor`'s own
+    latest-wins rule, server-side: the click store's own `created_at`),
+    computes each one's residual against `fit_path`'s candidate fit,
+    the per-sheet coherence check (`_sheet_coherence`), and the same
+    `gate_verdict` every gate uses. On a pass, rewrites `fit_path`'s own
+    `accept_median_m`/`accept_max_m` with the numbers just measured and
+    `PUT`s it to `/api/v1/fits/<terrain>/<tier>` -- the one place a
+    candidate fit can actually go live."""
+    fit = load_fit(fit_path)
+    beacons_path = navaid_beacons.beacons_lua_path(dcs_install, terrain)
+    candidates = navaid_beacons.gate_candidates(
+        navaid_beacons.parse_beacons_lua(beacons_path)
+    )
+    by_callsign = {b.callsign: b for b in candidates}
+
+    base = _calibration_base(server, terrain, tier)
+    status, body = _http_json("GET", base)
+    if status != 200 or not isinstance(body, dict):
+        raise SystemExit(f"GET {base}: HTTP {status} {body!r}")
+    clicks = [c for c in body.get("clicks", []) if c.get("kind") == "navaid"]
+    latest: dict[str, dict[str, Any]] = {}
+    for click in sorted(clicks, key=lambda c: c.get("created_at", 0.0)):
+        latest[click["navaid_id"]] = click
+
+    results: list[dict[str, Any]] = []
+    per_point: list[chartfit_solve.PointResidual] = []
+    for navaid_id, click in latest.items():
+        beacon = by_callsign.get(navaid_id)
+        if beacon is None:
+            continue
+        predicted_px = fit.xz_to_px(beacon.x, beacon.z)
+        if predicted_px is None:
+            continue
+        tapped_px = (float(click["px"][0]), float(click["px"][1]))
+        dx = predicted_px[0] - tapped_px[0]
+        dy = predicted_px[1] - tapped_px[1]
+        residual_m = math.hypot(dx, dy) * metres_per_px
+        sheet = chartfit_solve.sheet_id_for_px(tapped_px)
+        bearing_deg = math.degrees(math.atan2(dx, -dy)) % 360.0
+        results.append(
+            {
+                "id": navaid_id,
+                "sheet": sheet,
+                "navaid_px": list(tapped_px),
+                "predicted_px": list(predicted_px),
+                "residual_m": residual_m,
+                "residual_bearing_deg": bearing_deg,
+            }
+        )
+        per_point.append(
+            chartfit_solve.PointResidual(
+                point_id=navaid_id,
+                kind="navaid",
+                sheet=sheet,
+                predicted_px=predicted_px,
+                actual_px=tapped_px,
+                residual_m=residual_m,
+            )
+        )
+
+    coherence = _sheet_coherence(per_point, median_threshold_m)
+    by_sheet_stats = {
+        sheet: chartfit_solve.ResidualStats.from_values(
+            [r["residual_m"] for r in results if r["sheet"] == sheet]
+        )
+        for sheet in {r["sheet"] for r in results}
+    }
+    overall = chartfit_solve.ResidualStats.from_values(
+        [r["residual_m"] for r in results]
+    )
+    report = chartfit_solve.ResidualReport(
+        per_point=per_point,
+        overall=overall,
+        by_sheet=by_sheet_stats,
+        by_kind={"navaid": overall},
+    )
+    verdict = gate_verdict(
+        report,
+        median_threshold_m=median_threshold_m,
+        max_threshold_m=max_threshold_m,
+        min_points=min_points,
+        min_sheets=min_sheets,
+    )
+
+    output = {
+        "verdict": {
+            "passed": verdict.passed,
+            "reason": verdict.reason,
+            "median_m": verdict.median_m,
+            "max_m": verdict.max_m,
+            "n_points": verdict.n_points,
+            "n_sheets": verdict.n_sheets,
+        },
+        "sheet_coherence": coherence,
+        "per_navaid": results,
+    }
+    report_out.write_text(json.dumps(output, indent=2))
+    for sheet, c in coherence.items():
+        if c["flagged"]:
+            print(
+                f"navaid-gate report: sheet {sheet} reads coherently worse "
+                f"(median {c['median_m']:.1f}m over {c['n']} navaids) while "
+                "other sheets clear the bar -- re-tap its rings and re-run"
+            )
+    if svg_out is not None:
+        sheets_raw = body.get("results", {}).get("sheets", [])
+        svg_out.write_text(render_navaid_gate_svg(results, verdict, sheets_raw))
+    if verdict.passed:
+        fit_raw = json.loads(fit_path.read_text(encoding="utf-8"))
+        fit_raw["accept_median_m"] = verdict.median_m
+        fit_raw["accept_max_m"] = verdict.max_m
+        fit_path.write_text(json.dumps(fit_raw, indent=2))
+        fits_base = (
+            server.rstrip("/")
+            + f"/api/v1/fits/{urllib.parse.quote(terrain)}/{urllib.parse.quote(tier)}"
+        )
+        put_status, put_body = _http_json("PUT", fits_base, fit_raw)
+        print(
+            f"navaid-gate report: PASS -> PUT {fits_base}: HTTP {put_status} {put_body}"
+        )
+        if put_status != 200:
+            raise SystemExit(1)
+    return output
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1983,6 +2445,46 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     calibrate.add_argument("--report-out", type=Path, default=None)
     calibrate.add_argument("--metres-per-px", type=float, default=32.0)
+
+    build_fit = sub.add_parser("build-fit")
+    build_fit.add_argument("--terrain", default="Syria")
+    build_fit.add_argument("--tier", default="32m")
+    build_fit.add_argument("--server", required=True)
+    build_fit.add_argument("--metres-per-px", type=float, default=32.0)
+    build_fit.add_argument("--dcs-version", required=True)
+    build_fit.add_argument("--fit-id", required=True)
+    build_fit.add_argument("--out", type=Path, required=True)
+
+    navaid_gate = sub.add_parser("navaid-gate")
+    navaid_gate_mode = navaid_gate.add_mutually_exclusive_group(required=True)
+    navaid_gate_mode.add_argument(
+        "--push",
+        action="store_true",
+        help="Push a 3km search ring for every gate-candidate navaid (U15).",
+    )
+    navaid_gate_mode.add_argument(
+        "--report",
+        action="store_true",
+        help=(
+            "Read back navaid taps, report the gate verdict (U6/U19), and "
+            "PUT the fit live on a pass."
+        ),
+    )
+    navaid_gate.add_argument("--dcs-install", type=Path, required=True)
+    navaid_gate.add_argument("--terrain", default="Syria")
+    navaid_gate.add_argument("--tier", default="32m")
+    navaid_gate.add_argument("--fit", type=Path, required=True)
+    navaid_gate.add_argument("--server", required=True)
+    navaid_gate.add_argument("--metres-per-px", type=float, default=32.0)
+    navaid_gate.add_argument(
+        "--ring-radius-m", type=float, default=NAVAID_GATE_RING_RADIUS_M
+    )
+    navaid_gate.add_argument("--median-threshold-m", type=float, default=100.0)
+    navaid_gate.add_argument("--max-threshold-m", type=float, default=200.0)
+    navaid_gate.add_argument("--min-points", type=int, default=12)
+    navaid_gate.add_argument("--min-sheets", type=int, default=4)
+    navaid_gate.add_argument("--report-out", type=Path, default=None)
+    navaid_gate.add_argument("--svg-out", type=Path, default=None)
 
     return parser
 
@@ -2119,6 +2621,45 @@ def main(argv: list[str] | None = None) -> None:
                 args.report_out,
                 args.metres_per_px,
             )
+    elif args.command == "build-fit":
+        cmd_build_fit(
+            args.terrain,
+            args.tier,
+            args.server,
+            args.metres_per_px,
+            args.dcs_version,
+            args.fit_id,
+            args.out,
+        )
+    elif args.command == "navaid-gate":
+        if args.push:
+            cmd_navaid_gate_push(
+                args.dcs_install,
+                args.terrain,
+                args.tier,
+                args.fit,
+                args.server,
+                args.ring_radius_m,
+                args.metres_per_px,
+            )
+        else:
+            if args.report_out is None:
+                raise SystemExit("--report needs --report-out")
+            result = cmd_navaid_gate_report(
+                args.dcs_install,
+                args.terrain,
+                args.tier,
+                args.fit,
+                args.server,
+                args.metres_per_px,
+                args.median_threshold_m,
+                args.max_threshold_m,
+                args.min_points,
+                args.min_sheets,
+                args.report_out,
+                args.svg_out,
+            )
+            print(json.dumps(result["verdict"], indent=2))
 
 
 if __name__ == "__main__":

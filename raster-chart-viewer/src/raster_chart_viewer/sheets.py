@@ -382,8 +382,32 @@ def _parse_mark(raw: Any, fit: ChartFit) -> StoredMark:
                     reason="every polyline point must be [x, y] of finite numbers",
                 )
             dcs_x, dcs_z = api_point_to_xz(*finite)
+            if dcs_points:
+                # A straight DCS x/z segment crossing a fit-piece seam
+                # (plan, "Runtime fit format": "the one change that
+                # reaches outside the fit") gains the crossing point, in
+                # both the stored x/z and the drawn px, so the route
+                # bends at the seam exactly where the paper itself does
+                # instead of drawing one straight px line through two
+                # pieces' own, generally different, maps. `[1:-1]`: the
+                # segment's own two endpoints are added by the normal
+                # per-point flow below, on this iteration and the last.
+                prev_x, prev_z = dcs_points[-1]
+                for split_x, split_z in fit.split_segment(prev_x, prev_z, dcs_x, dcs_z)[
+                    1:-1
+                ]:
+                    dcs_points.append((split_x, split_z))
+                    px_points.append(_convert_point(split_x, split_z, fit))
             dcs_points.append((dcs_x, dcs_z))
             px_points.append(_convert_point(dcs_x, dcs_z, fit))
+            if len(dcs_points) > POLYLINE_POINTS_MAX:
+                raise SheetError(
+                    422,
+                    "invalid_mark",
+                    reason=(
+                        f"more than {POLYLINE_POINTS_MAX} points after seam-splitting"
+                    ),
+                )
         width_px = _convert_size(
             dcs_points[0][0], dcs_points[0][1], width_m, fit, "width_m"
         )
