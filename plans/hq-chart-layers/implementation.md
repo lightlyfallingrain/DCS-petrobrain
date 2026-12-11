@@ -900,3 +900,24 @@ a seam segment under the tap is indistinguishable from empty space. The unflagge
 None. The two comment blocks directly touched by this change (the module header's interaction
 summary, and the `undoStack`/`onTierOpened` provenance notes) were about code this change itself
 replaced, so they were rewritten rather than pruned; nothing else nearby needed revisiting.
+
+### User border report (2026-12-11)
+
+The user read paper borders off the chart, using the viewer's MGRS overlay (zone 36):
+
+> *TF left edge about 10 north to VF ~10 km E, ~7km N · VF +10kmE +~5kmN to VF +~95kmE +~10kmN ·
+> VF +~95kmE +~10kmN to VE +~85kmN +~95kmE · all of 32deg E line · 36deg N line east of 33E ·
+> all of 39E · all of 32N · There's section missing in TA, UA northern section, but that is sea.
+> Ingore.*
+
+- **Degree-line borders:** entered as `seam` overrides, one per edge, for every edge on 32E, 39E
+  and 32N, and on 36N east of 33E. That is 33 clicks, posted by the main loop on the user's word.
+  m39:39 (39-40N) stays `not_seam`: it is the user's earlier explicit setting and contradicts
+  "all of 39E", so it is asked.
+- **Off-grid border** (not on any degree line, so the edge model cannot hold it): about 36.19-36.24N
+  from the chart's west edge to 32.94E, then south along 32.94E to the 36N line. Converted to
+  lat/lon in `<state-dir>/calibration-Syria-32m.user-borders.json` (gitignored). It matches the
+  step in the overview: the sea sheets reach about 36.2N, and land sheets start there.
+  **Stage 2.4 must accept seams that are not on the graticule**: the per-sheet ownership needs
+  this polyline as a sheet edge.
+- The gap in TA/UA (about 32.4N, 29.8-31.9E) is a missing section, open sea. Ignore it.
