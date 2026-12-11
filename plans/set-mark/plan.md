@@ -81,7 +81,7 @@ flowchart TD
     F1 --> G1["ActionContext.mark_ops.here()\nlooks up ownship @ PTT-release\n(ring buffer, Stage 3)"]
     F2 --> G2["ActionContext.mark_ops.target()\nresolves selected attack-run target"]
     F3 --> G3["ActionContext.mark_ops.from_mark()\nmark N's x,z -> UTM -> offset -> x,z\n(grid north, Stage 4)"]
-    F4 --> G4["ActionContext.mark_ops.snail()\nownship's own UTM zone/band\n+ letters/digits -> x,z\n(Stage 4)"]
+    F4 --> G4["ActionContext.mark_ops.snail()\ntry every theatre zone/band\n+ letters/digits -> x,z\nkeep in-bounds, nearest wins\n(Stage 4, D7 revised)"]
     G1 & G2 & G3 & G4 --> H["mission_memory.marks\n_mark_position(x, z, y=None, ...)\nMissionMemory.append(kind='mark')"]
     H -->|ok| I["say: 'mark N'"]
     H -->|origin mark/waypoint unknown| J1["unable, no mark N /\nunable, no waypoints yet"]
@@ -131,21 +131,29 @@ flowchart TD
 
   This is why Stage 4's snail resolution deliberately does **not** try to be theatre-wide for every
   theatre — see D7.
-- **D7 — a spoken snail reference's zone/band is resolved from *ownship's current position*, not
-  enumerated across the theatre.** The player names no zone or band ("Charlie Uniform 5 dash 1 dash
-  6"); the simplest correct reading is "the grid the pilot is currently looking at," which is the
-  UTM zone/band covering wherever the aircraft actually is right now. The resulting `(x, z)` is
-  then checked against the loaded theatre's own built-region bounds (reusing the same
-  `load_only_region` mismatch-guard mechanism `_maybe_switch_theatre` already has) — inside bounds,
-  accept; outside, `"unable, not on this map"`.
-  **Known, accepted limitation** (not built): if ownship and the named square sit in different UTM
-  zones of the *same* theatre (only possible in practice for Afghanistan's 3-zone span or Kola's
-  7-zone span), this resolves to the wrong point or fails with "not on this map" even though the
-  square is real. Flagged as a risk, not solved here — full multi-zone disambiguation would need to
-  try every zone the theatre's `(zone, band)` pairs cover and reject on more than one in-bounds
-  match (Kola's own D6 finding says that rejection path is reachable, not hypothetical). Worth a
-  follow-up entry once BL-19 flies in Kola or the player reports a snail mark landing in the wrong
-  place.
+- **D7 (REVISED, user design review 2026-12-11) — a spoken snail reference is resolved by trying
+  every `(zone, band)` the loaded theatre covers, not just ownship's own.** Original design (below,
+  struck) resolved the zone/band from ownship's current position alone. Superseded because the
+  Caucasus 37/38 boundary runs at 42°E, between Kobuleti and Kutaisi — a pilot sitting at Kobuleti
+  (zone 37) naming a square that is actually in zone 38 near Kutaisi would have resolved to the
+  wrong point or been wrongly refused, and this is an ordinary single-theatre case, not an edge
+  case confined to Afghanistan/Kola. New rule: for each `(zone, band)` pair the loaded theatre's
+  `THEATRE_PROJECTIONS` entry covers, build the full snail reference string with that zone/band and
+  resolve it to `(x, z)`; keep only the candidates whose resulting point lands inside the loaded
+  theatre's own built-region bounds (same `load_only_region`-derived bounds check as before); if
+  none are in bounds, `"unable, not on this map"`; if exactly one is, use it; if more than one is
+  (D6's own finding says this is only reachable on Kola), use the one nearest ownship's current
+  position. This replaces the ownship-only lookup everywhere it was going to be used — Stage 4's
+  `resolve_snail`, its tests, R3, and the Design Overview diagram are updated below to match.
+
+  ~~Original (struck, superseded by the above): a spoken snail reference's zone/band is resolved
+  from *ownship's current position*, not enumerated across the theatre. The player names no zone
+  or band ("Charlie Uniform 5 dash 1 dash 6"); the simplest correct reading is "the grid the pilot
+  is currently looking at," which is the UTM zone/band covering wherever the aircraft actually is
+  right now. Known, accepted limitation (not built): if ownship and the named square sit in
+  different UTM zones of the same theatre (only possible in practice for Afghanistan's 3-zone span
+  or Kola's 7-zone span), this resolves to the wrong point or fails with "not on this map" even
+  though the square is real.~~
 - **D8 — snail depth is bounded 1–4 in the command grammar**, even though `dcs_coords.snail`
   itself accepts up to 10. The explore notes and alignment's own "Mark precision" discussion only
   ever talk about depth 1–4; a 5th digit is a grammar non-match (→ "say again"), not a silent
@@ -171,18 +179,31 @@ owns its own index-minting invariant (store.py's existing Co-moving Fields table
 ### Implementation Plan
 
 **Stage 1 (audio-adapter) — two new slot types.**
-- `src/rule_patterns.py`: add `distance` (digit run — digit-by-digit, composed word, or a decimal
-  via "." or spoken "point" — immediately followed by the literal unit word `"km"` or `"m"`;
-  returns an `int` number of metres, rounded) and `snail_digits` (1–4 digits, each 1–9, joined by
-  the literal word `"dash"`; returns the dash-joined `str`, e.g. `"5-1-6"`; a `"0"` digit, a 5th
-  digit, or a missing dash between digits is a non-match, not an error). Both added to
-  `SLOT_TYPES`. A max-distance bound is a `tuning.*` constant (`MARK_MAX_DISTANCE_M`, Stage 1's own
-  addition — see "Existing constants checked"), enforced by the slot's own `consume` rejecting a
-  value above it as a non-match (treated the same as any other out-of-range slot value today).
-- `body-layer/config/rules/README.md`: document both new slot types in the "Slot types" table.
-- Tests: `audio-adapter/tests/test_rule_patterns.py` — `distance` (digit-by-digit "1 5 km" = 1500,
-  "3.5 km" = 3500, "three point five km", bare "m" vs "km", above-bound rejection), `snail_digits`
-  (depth 1/2/3/4 accepted, depth 5 and digit "0" both non-matches, missing "dash" non-match).
+- `src/rule_patterns.py`: add `distance` (a digit run where **spoken digits concatenate
+  positionally into one integer** — "1 5" is the two digits "1" then "5" read as "15", not summed
+  and not read as a decimal; "one five" the same, via the existing composed-word digit path; a
+  decimal is formed **only** by the literal "." or the spoken word "point" — "3.5" / "three point
+  five" is 3.5, distinct from "1 5" = 15 — followed by the literal unit word, one of
+  `kilometer(s)`/`kilometre(s)`/`km` for kilometres or `meter(s)`/`metre(s)`/`m` for metres, so
+  whatever Whisper emits (full word or the shortened "km"/"m") matches; `"k"` and `"klicks"` are
+  **not** accepted unit words — a non-match → "say again", not a silent guess at the unit, since
+  neither form appears anywhere in the explore notes or alignment and a wrong unit on a real
+  distance is worse than asking again; returns an `int` number of metres, rounded) and
+  `snail_digits` (1–4 digits, each 1–9, joined by the literal word "dash"; returns the dash-joined
+  `str`, e.g. `"5-1-6"`; a `"0"` digit, a 5th digit, or a missing dash between digits is a
+  non-match, not an error). Both added to `SLOT_TYPES`. A max-distance bound is a `tuning.*`
+  constant (`MARK_MAX_DISTANCE_M`, Stage 1's own addition — see "Existing constants checked"),
+  enforced by the slot's own `consume` rejecting a value above it as a non-match (treated the same
+  as any other out-of-range slot value today).
+- `body-layer/config/rules/README.md`: document both new slot types in the "Slot types" table,
+  stating the concatenation rule for digit-by-digit distance explicitly (it is the one slot in this
+  grammar where "the digits spoken" is not "the digits summed").
+- Tests: `audio-adapter/tests/test_rule_patterns.py` — `distance` (digit-by-digit "1 5 km" = 15000
+  (fifteen kilometres, **not** 1500/1.5 km — concatenation, not decimal), "one five kilometers" =
+  15000, "3.5 km" = 3500, "three point five km" = 3500, each accepted unit spelling
+  (kilometre/kilometres/km, metre/metres/m) at least once, `"15 klicks"`/`"15 k"` as non-matches,
+  above-bound rejection), `snail_digits` (depth 1/2/3/4 accepted, depth 5 and digit "0" both
+  non-matches, missing "dash" non-match).
 
 **Stage 2 (body-layer) — `mark` action namespace.**
 - `src/rules/actions.py`: new `MarkActionOps` protocol/dataclass of closures (`here`, `target`,
@@ -249,8 +270,10 @@ owns its own index-minting invariant (store.py's existing Co-moving Fields table
     bearing/distance offset in UTM metres → `utm_to_wgs84` → `wgs84_to_dcs`. `None` if the result
     falls outside the theatre's built-region bounds.
   - `resolve_snail(theatre, letter1, letter2, digits, ownship_x, ownship_z) -> tuple[float, float]
-    | None` — ownship's own zone/band (D7), build the full snail reference string, `snail_to_dcs`,
-    bounds-check the same way.
+    | None` — per D7 (revised): for every `(zone, band)` pair `THEATRE_PROJECTIONS[theatre]`
+    covers, build the full snail reference string for that zone/band, `snail_to_dcs`, bounds-check
+    each candidate against the theatre's built-region; zero in-bounds candidates → `None`; one →
+    return it; more than one → return the candidate nearest `(ownship_x, ownship_z)`.
   - Both reuse whatever helper Stage 7's bounds check below settles on (one helper, not two
     hand-rolled bbox comparisons).
 - **Built-region bounds check**: a small helper, `mission_memory.mark_geometry.point_in_built_
@@ -262,11 +285,12 @@ owns its own index-minting invariant (store.py's existing Co-moving Fields table
   bearing/distance, and the expected destination computed independently (e.g. by hand against a
   real MGRS/UTM reference, not by re-running this code's own output); same for `resolve_snail`
   against a known snail reference's already-published centre point. Plus: an off-map offset
-  returns `None`; a Kola-shaped synthetic theatre (or a direct unit test against
-  `_utm_zone`/column-group arithmetic, not a real Kola fixture) demonstrating the D7 known
-  limitation is at least *detectable* (does not silently mis-resolve without any signal) —
-  acceptable to land this stage with the limitation merely documented and tested as "returns None
-  or the wrong point, by design, not a crash," rather than fixed.
+  returns `None`; a **Caucasus cross-zone case** — a snail square whose two-letter/digit reference
+  resolves inside zone 38 (Kutaisi side) while ownship sits in zone 37 (Kobuleti side), asserting
+  `resolve_snail` still finds the correct in-bounds candidate even though it is not ownship's own
+  zone; and a **Kola duplicate case** — a synthetic or real Kola fixture (or a direct unit test
+  against the `(zone, band)` enumeration plus D6's own column-group collision) where two candidate
+  zones both land in bounds, asserting the nearer-to-ownship one wins.
 
 **Stage 5 (body-layer + audio-adapter) — the Lua rules, legacy-path removal.**
 - `body-layer/config/rules/marks.lua` (new file):
@@ -358,10 +382,13 @@ owns its own index-minting invariant (store.py's existing Co-moving Fields table
   `check_rules.py` run; if it is slow, the fallback is a dedicated `SlotType` (e.g. `phonetic_
   letter`) using the same fuzzy-plus-near-tie machinery `WordSetElement` already has (the module's
   own E12 note names this as the sanctioned extension point) rather than a 26-way inline word-set.
-- **R3 (D7's own limitation)** — a snail mark named for a square outside ownship's current UTM
-  zone, in a theatre wide enough to span zones (Afghanistan, Kola), either lands at the wrong point
-  or is wrongly refused as "not on this map." Accepted for v1, not silent — flag to the user once
-  BL-19 is flown in either theatre.
+- **R3 (shrunk by D7's revision)** — the only remaining gap is a genuine ambiguity: two different
+  zone/band candidates for the same spoken letters+digits both land inside the theatre's built
+  region and are roughly equidistant from ownship, so "nearest wins" picks one arbitrarily close to
+  the wrong one. D6 found this reachable only on Kola (zones 32/38 collide in both column-group and
+  row-letter parity); not reachable on Syria, Afghanistan or Caucasus, where at most one candidate
+  is ever in bounds. Accepted for v1 on Kola specifically — flag to the user if BL-19 is flown
+  there and a snail mark lands somewhere unexpected.
 - **R4** — `distance`'s decimal grammar ("three point five", "3.5") is new parsing territory for
   this grammar (every existing numeric slot is pure digits). Get this reviewed carefully for
   ambiguity against ordinary speech containing "point" in a non-numeric sense — run the
@@ -376,17 +403,52 @@ owns its own index-minting invariant (store.py's existing Co-moving Fields table
 
 ### Decisions Requiring User Input
 
+**Answered 2026-12-11 (user, verbatim): "otherwise as recommended"** — U26 and U27 both resolved
+to their recommendations below; D7's zone-resolution question was separately resolved by the
+main loop's own recommendation (accepted), see D7 (REVISED) above.
+
 - **U26: Should `mark_target`'s selected-target resolution keep exactly today's rule ("the
   currently selected attack-run target", via the same helper `_handle_mark_target` already
-  uses), with no new pronoun/referent handling?** Recommend: yes — nothing in the explore notes or
+  uses), with no new pronoun/referent handling?** Answered: yes — nothing in the explore notes or
   alignment asks for anything else, and `[[BL-B102]]`'s referent slot ("mark it"/"mark that")
   already covers the pronoun case separately.
-- **U27: `MARK_MAX_DISTANCE_M` (Stage 1's new tunable) — what ceiling?** Recommend: the theatre's
-  own largest reported extent (~770 km for Syria) rounded up, e.g. 1,000,000 m, since the real
-  backstop is the off-map bounds check (D7/Stage 4) and this constant exists only to keep a
-  misheard huge digit run from doing unbounded arithmetic before that check runs, not to express a
-  real distance limit.
+- **U27: `MARK_MAX_DISTANCE_M` (Stage 1's new tunable) — what ceiling?** Answered: 1,000,000 m —
+  the real backstop is the off-map bounds check (D7/Stage 4) and this constant exists only to keep
+  a misheard huge digit run from doing unbounded arithmetic before that check runs, not to express
+  a real distance limit. A distance above this ceiling is a grammar non-match (→ "say again").
 
-(D6's finding and D7's limitation are findings, not open questions — recommend proceeding with the
-single-zone design now and treating multi-zone snail resolution as a follow-up backlog item once a
-real Kola/Afghanistan sortie needs it, rather than blocking this plan on it.)
+(D6's finding is a finding, not an open question. D7's Kola-duplicate ambiguity, R3, remains an
+accepted v1 limitation, not blocking this plan.)
+
+### Amendment 1 (user review, 2026-12-11)
+
+The user reviewed this plan and gave three pieces of direction, applied above in place (Stage 1,
+D7, Stage 4, the Mermaid diagram, R3, U26, U27). Recorded verbatim:
+
+1. **Distance semantics.** *"`"Set mark from mark 3 bearing 045, 1 5 km"` -> "1 5 kilometers" is
+   15 km, not 1.5 km. "1 point 5 kilometers" or "1.5 kilometers" is 1.5 km. Whisper/matcher may
+   shorten "kilometer(s)" to "km"."* — digit-by-digit digits concatenate into one number ("1 5 km"
+   = 15,000 m); only "point"/"." makes a decimal. Applied to Stage 1's slot description and its
+   test list (Stage 1 above), which previously read "1 5 km" as 1500 (wrong on both counts: wrong
+   by the user's correction, and inconsistent with the slot's own stated digit-by-digit behaviour).
+   The unit word accepts kilometer/kilometers/kilometre/kilometres/km and meter/meters/metre/metres/m;
+   "k"/"klicks" are explicitly excluded (non-match → say again), since neither is attested anywhere
+   in the explore notes or alignment. The alignment note's own "Player should use '1 5 km'" line
+   (`alignment.md`, Answers section) was checked and does not misstate a numeric value — no edit
+   needed there.
+2. **Snail zone resolution.** Main loop's recommendation, accepted by the user ("otherwise as
+   recommended"): the Caucasus 37/38 boundary at 42°E runs between Kobuleti and Kutaisi, so
+   "ownship's own zone" (the plan's original D7) fails for a pilot at Kobuleti naming a square near
+   Kutaisi. New rule: try the two-letter square in every `(zone, band)` the loaded theatre covers;
+   keep the candidates whose cell centre lands inside this theatre's built region; none →
+   "unable, not on this map"; one → it; several (only possible on Kola, per D6) → the one nearest
+   ownship. D7 revised in place above (original struck, not deleted, per `docs/PROCESS.md`
+   "Superseding a decision"); Stage 4's `resolve_snail`, its tests (Caucasus cross-zone case, Kola
+   duplicate case), the Design Overview Mermaid's G4 node, and R3 all updated to match — R3 shrinks
+   to the genuine Kola-only ambiguity rather than every multi-zone theatre.
+3. **U26 answered**: keep `mark_target`'s existing target rule (as recommended). **U27 answered**:
+   `MARK_MAX_DISTANCE_M` = 1,000,000 m (as recommended); above it → "say again" (grammar
+   non-match, not "unable" — the distance slot simply fails to match, same posture as any other
+   out-of-range slot value).
+
+Every other decision in this plan is unchanged by this review.
