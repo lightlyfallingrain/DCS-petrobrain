@@ -44,8 +44,12 @@ So:
   they are. After the overflight: "TBD and later".
 - **Separate commands**; flying to a mark and scanning it can both be running.
 
-## Open
+## Q-R answered (user, 2026-12-11, verbatim)
 
-- **Q-R** — "beyond range": beyond what? Candidates: the optic's useful range (naked eye vs
-  9K113), a fixed tunable distance, or "outside the area he could ever see from here" (behind
-  the aircraft too?). Ask in the goal-check questions.
+> *""beyond range" -> beyond 9K113 range or limits, beyond player bubble, hidden by terrain"*
+
+So "unable, beyond range" covers three cases: the mark area is beyond the 9K113's range or
+outside its limits (gimbal/field — e.g. behind); it is beyond the player bubble; or it is hidden
+by terrain. Note for the planner: terrain visibility must come from DCS's own line of sight (the
+aircraft-layer LOS channel), not world-model LOS, which is testing-only (2026-10-05 direction,
+`[[BL-11]]` Stage 4).
