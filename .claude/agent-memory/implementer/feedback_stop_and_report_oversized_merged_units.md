@@ -56,10 +56,21 @@ bounding lines instead of one affine. Same stop-and-report instruction, same out
 grain: 0/124 cells `good`, held-out median 481 m (p90 939 m, max 2640 m) — worse than the sheet
 fit it replaced. This time the "check the units first" move does not apply (a 1° cell is already
 the smallest unit the measured graticule lines bound) — six of the ten worst cells had all four
-sides measured (`n_sides=4`, no synthesis), so "not enough data" is ruled out too. What is left
-unresolved, flagged for whoever picks this up: whether the ruled-surface *held-out check itself*
-is too strict a model of the real warp (a cell's true distortion may not be close to a ruled
-surface between its own edges, even if the full four-edge Coons patch predicts the interior fine),
-or whether edge-sample noise/outliers are being amplified by holding one side out. Look at a few of
-the worst cells' actual traces before concluding either way — this stage's implementation pass
-did not.
+sides measured (`n_sides=4`, no synthesis), so "not enough data" is ruled out too.
+
+**Resolved, same branch, next session: it was neither of those.** Main loop supplied an
+independent control measurement — worst-sample deviation from each segment's own straight chord,
+in pixel space, computed directly from the real survey's traces — and it showed the paper itself
+bows at most ~8.6 px after a single bow term. That contradicted the 481 m finding outright, which
+is what made it a defect to chase rather than a property to report. The actual cause: the fit's
+"offset field" (`measured_px - base_model.latlon_to_px(lat, lon)`, which the per-cell curve was
+actually being fit to) carried up to ~41 px of curvature *even within one edge's own fit* — far
+more than the 481 m could plausibly come from the paper — because the flat affine-on-tmerc base
+model diverges from the chart's own (apparently Lambert-conic) projection away from the base
+model's fitted central meridian, and most cells sat well off it. See
+`feedback_validate_derived_fields_against_direct_measurement` for the generalised lesson, and
+`plans/hq-chart-layers/implementation.md`'s "Stage 2.4b correction" section for the full
+measurement, cause, and the pixel-space redesign (median dropped to 23.0 m on the same real
+data). The "look at the worst cells' actual traces" suggestion below is exactly what the control
+measurement did, and it is what found the cause — a general technique worth repeating before
+accepting a derived-field finding at face value, not specific to this feature.
