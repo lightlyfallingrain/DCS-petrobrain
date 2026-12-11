@@ -450,6 +450,15 @@ def _make_handler(
                     slots=match.slots,
                     correlation_id=correlation_id,
                     addressed=match.addressed,
+                    # `plans/set-mark/plan.md` Stage 3 -- already parsed
+                    # above for the latency log; now also carried onto
+                    # the row itself (`TranscriptEvent.t_ptt_release_wall`'s
+                    # own docstring on why).
+                    t_ptt_release_wall=(
+                        float(t_ptt_release_wall)
+                        if t_ptt_release_wall is not None
+                        else None
+                    ),
                 )
             )
             _log_latency(
@@ -537,21 +546,24 @@ def _make_handler(
             self._respond_json(200, {"ok": True})
 
         def _handle_put_rules(self) -> None:
-            """`PUT /rules` (`{"version": str, "rules": [{"id", "pattern",
+            """`PUT /rules` (`{"version": str, "rules": [{"id", "patterns",
             "category"}, ...]}`, `[[BL-17]]` D1/D2; `category` added
-            D16/Stage 3b) -- parses and runs the collision check
-            (`rule_patterns.compile_rules`, D9) over the full set
-            body-layer currently has loaded, then swaps `rule_state`'s
-            `rules`/`version`/`anchor_words` in via `RuleRegistry.swap`
-            (D8, widened by D15 to also recompute `anchor_words` here,
-            once, rather than per transcript). Answers `{"version", "accepted":
+            D16/Stage 3b; `pattern` -> `patterns` D21/D25, multi-pattern
+            stage, deliberately not kept backward-compatible -- both ends
+            of this wire are reloaded together on every push) -- parses
+            and runs the collision check (`rule_patterns.compile_rules`,
+            D9) over the full set body-layer currently has loaded, then
+            swaps `rule_state`'s `rules`/`version`/`anchor_words` in via
+            `RuleRegistry.swap` (D8, widened by D15 to also recompute
+            `anchor_words` here, once, rather than per transcript).
+            Answers `{"version", "accepted":
             [ids], "rejected": [{"id", "reason"}]}` -- `version` is always
             the value the caller sent, even when every rule in the push
             was rejected, so body-layer can tell "the adapter is current
             with this push" from "the adapter never got the push at all"
             (a differing/absent header on the next `/transcripts/poll`).
 
-            `category` is validated the same way `id`/`pattern` already
+            `category` is validated the same way `id`/`patterns` already
             are (a missing or non-string value is the same 400 shape) but
             plays no part in `compile_rules`'s own matching/collision
             logic -- it is attached to each accepted `CompiledRule` by
@@ -581,7 +593,7 @@ def _make_handler(
                 self._respond_json(400, {"error": "'rules' must be a list"})
                 return
 
-            raw_pairs: list[tuple[str, str]] = []
+            raw_pairs: list[tuple[str, tuple[str, ...]]] = []
             categories: dict[str, str] = {}
             for entry in rules_raw:
                 if not isinstance(entry, dict):
@@ -590,13 +602,17 @@ def _make_handler(
                     )
                     return
                 rule_id = entry.get("id")
-                pattern = entry.get("pattern")
+                patterns_raw = entry.get("patterns")
                 category = entry.get("category")
+                patterns_valid = (
+                    isinstance(patterns_raw, list)
+                    and bool(patterns_raw)
+                    and all(isinstance(p, str) and p for p in patterns_raw)
+                )
                 if (
                     not isinstance(rule_id, str)
                     or not rule_id
-                    or not isinstance(pattern, str)
-                    or not pattern
+                    or not patterns_valid
                     or not isinstance(category, str)
                     or not category
                 ):
@@ -605,12 +621,14 @@ def _make_handler(
                         {
                             "error": (
                                 "each rule needs a non-empty string 'id', "
-                                "'pattern' and 'category'"
+                                "a non-empty list of non-empty string "
+                                "'patterns', and a 'category'"
                             )
                         },
                     )
                     return
-                raw_pairs.append((rule_id, pattern))
+                assert isinstance(patterns_raw, list)  # patterns_valid narrowed it
+                raw_pairs.append((rule_id, tuple(patterns_raw)))
                 categories[rule_id] = category
 
             accepted, rejected = compile_rules(

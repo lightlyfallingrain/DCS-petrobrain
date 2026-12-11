@@ -544,6 +544,21 @@ _UNABLE_TEMPLATES: dict[str, str] = {
     # crew_console`), which is the *proactive* one-shot line spoken when
     # a cold-start briefing attempt itself fails.
     "NO_BRIEFING_YET": "Unable, no briefing yet.",
+    # `plans/set-mark/plan.md` D9 -- `mark.target()` with nothing
+    # currently selected (same case `_handle_mark_target`'s own "no
+    # target selected" line used to cover directly). Heard and
+    # understood, not doable -- the "unable" half of the project's "say
+    # again" vs "unable" distinction.
+    "NO_SUCH_CONTACT": "Unable, no target selected.",
+    # D7/D9 -- an offset mark (`mark.from_mark`) that computes a point
+    # outside the loaded theatre's built region, and a snail reference
+    # with no in-bounds `(zone, band)` candidate, both collapse onto this
+    # one wording (alignment Q&A answer 3 already bundled the two cases).
+    "OFF_MAP": "Unable, not on this map.",
+    "NOT_ON_MAP": "Unable, not on this map.",
+    # D10 -- "from waypoint N" parses but always answers this, deferred to
+    # `[[BL-B143]]`.
+    "NO_WAYPOINTS": "Unable, no waypoints yet.",
 }
 
 

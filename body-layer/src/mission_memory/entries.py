@@ -47,7 +47,12 @@ Direction = Literal["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
 
 AttackOutcome = Literal["destroyed", "survived", "unknown"]
 
-MarkAnchor = Literal["ownship", "target"]
+#: `"offset"`/`"snail"` (`plans/set-mark/plan.md` Stage 4) -- the two new
+#: mark kinds beside the original `"ownship"`/`"target"`. A pure data
+#: widening, not a shape change: `MarkPayload` itself is unchanged, so no
+#: `SCHEMA_VERSION` bump is needed (unlike `[[BL-B112]]`'s `immobile`
+#: field, which added a new key).
+MarkAnchor = Literal["ownship", "target", "offset", "snail"]
 
 
 @dataclass(frozen=True, slots=True)

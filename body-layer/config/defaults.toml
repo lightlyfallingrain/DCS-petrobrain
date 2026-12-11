@@ -541,6 +541,11 @@ COMMAND_RESET_RESEND_INTERVAL_S = 2.0
 # source: body.py:MISSION_START_RESOLVE_FALLBACK_S
 MISSION_START_RESOLVE_FALLBACK_S = 30.0
 
+# How many `ownship_history` samples the PTT-release mark lookup keeps.
+# status: agreed-guess | range: 3.0 .. 60.0
+# source: body.py:OWNSHIP_HISTORY_DEPTH
+OWNSHIP_HISTORY_DEPTH = 10
+
 [mission_memory.admission]
 # How long, in seconds, a `fired_on` entry for one shooter suppresses a second entry from the same shooter -- the user's own "~2 min" (explore notes, Decision 5), stated there as a tunable.
 # status: judgement | range: 10.0 .. 900.0

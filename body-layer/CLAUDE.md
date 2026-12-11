@@ -175,11 +175,18 @@ one rate-limited `WARNING` on overflow, same shape as `aircraft-layer`'s `AudioP
 so a producer bug cannot grow it without limit, but ordinary callout traffic never comes close.
 **Every positional readback is deferred, not
 just spoken immediately, when `CalloutScheduler.busy_until_sim` is modeled busy** — `select_target`,
-`mark_target`, `step`, `follow`, `watch_nearest`/`watch_nearest_air_defence`, and the whole `report`
-family: the command's own immediate, unconditional side effects (resolving a target, registering a
-task) are unchanged, only the readback's *speaking* waits, and is re-rendered against current
-belief at the later tick it is actually spoken (`CrewConsole._speak_or_defer`/
+~~`mark_target`~~, `step`, `follow`, `watch_nearest`/`watch_nearest_air_defence`, and the whole
+`report` family: the command's own immediate, unconditional side effects (resolving a target,
+registering a task) are unchanged, only the readback's *speaking* waits, and is re-rendered against
+current belief at the later tick it is actually spoken (`CrewConsole._speak_or_defer`/
 `drain_pending_positional_replies`, polled once per poll alongside `drain_events`/`drain_brain`).
+**`mark_target` superseded 2026-12-11** (`[[BL-19]]`, `plans/set-mark/review.md` Required Fix 2):
+it now dispatches through the Lua-rule engine (`config/rules/marks.lua`), which has no equivalent
+to `_speak_or_defer`. Its readback is spoken in queue order instead, not deferred — accepted by
+the main loop, kept from overlapping only by `SpeechWorker`'s own FIFO (`src/belief/
+speech_worker.py`), not by this mechanism. Pinned by
+`test_mark_rule_dispatch_is_not_deferred_by_the_busy_channel`; see `plans/set-mark/
+implementation.md`'s "Known gaps".
 Reduce `--latency-log` (audio-adapter, both its capture and server processes) together with
 `--speech-log`/`--belief-truth-log` with `tools/join_voice_latency.py` for the joined per-utterance
 timeline — see that script's own module docstring for how to read one.

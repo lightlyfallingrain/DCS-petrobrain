@@ -180,6 +180,12 @@ when.speech("hold_altitude",
   end)
 
 -- "Level off" -- stops a turn and holds the current heading.
+-- Stays at this single pattern ([[BL-17]] multi-pattern stage, U25,
+-- 2026-12-11): a trial second pattern, "level off", collided exactly
+-- with the existing `level_flight` rule's own "level <form:flight|off>"
+-- word-set, which already accepts that wording for a different command
+-- -- recorded in `plans/speech-rules/plan-multi-pattern.md`'s own U25
+-- entry, not guessed again.
 when.speech("level_off",
     "stop turn",
     "flight_control_heading",

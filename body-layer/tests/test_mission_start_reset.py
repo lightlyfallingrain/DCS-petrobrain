@@ -237,8 +237,6 @@ _CREW_CONSOLE_PRESERVE = {
     "brain_client",
     "output",
     "aircraft_client",
-    "mark_here_fn",
-    "mark_target_fn",
     "transcript_log",
     "speech_client",
     "speech_log_sink",

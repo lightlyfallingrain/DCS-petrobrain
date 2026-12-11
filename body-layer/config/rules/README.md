@@ -47,12 +47,27 @@ when.speech("turn_heading_relative", "turn <direction:left|right> [<degrees:angl
   end)
 ```
 
-`when.speech(id, pattern, category, handler)`:
+`when.speech(id, pattern | patterns, category, handler)`:
 
 - `id` — the command token. Shown in `--speech-log`, the command-map, and (once ported) BR-2's
   brain allowlist.
-- `pattern` — the grammar below. One pattern per rule; two rules that could both match the same
-  wording are both disabled at load/push time (see "Failures" below).
+- `pattern` / `patterns` — the grammar below, as either a single string or a Lua array of
+  strings, so one rule can list several near-synonymous phrasings for the same command and
+  handler:
+
+  ```lua
+  when.speech("mark_here",
+    { "mark here", "mark this position", "remember this location", "mark current position" },
+    "always",
+    function(s) ... end)
+  ```
+
+  The highest-scoring pattern wins when more than one of a rule's own patterns matches the same
+  utterance; a tie between two of a rule's own patterns breaks by declaration order and is never
+  flagged ambiguous (it is the same command either way). Two *different* rules that could both
+  match the same wording are still both disabled at load/push time (see "Failures" below) — one
+  rule's own patterns never disable each other, since the collision check only ever compares two
+  distinct rules.
 - `category` — **required**, one of the names in "Categories" below. Decides, before this
   handler ever runs, whether the rule may execute at all (e.g. "unable, not flying" when
   Petrovich has no controls). A missing or unrecognised category is a bad `when.speech` call —
@@ -104,10 +119,12 @@ precondition, so an action extracted from a ported handler should not re-check i
 | type | spoken | value | notes |
 |---|---|---|---|
 | `angle` | 1–3 digits, digit-by-digit, or a composed number word ("two zero", "20", "thirty") | int 1–359 | no anchor word of its own |
-| `heading` | the word "heading" + exactly 3 digits | int 0–359 (360 normalises to 0) | world compass degrees; no ×5 checksum; no compass-word form |
+| `heading` | exactly 3 digits — no anchor word of its own, the pattern supplies its own literal ("heading"/"bearing") | int 0–359 (360 normalises to 0) | world compass degrees; no ×5 checksum; no compass-word form; **takes only its first three digits and leaves the rest** when a digit slot (e.g. `distance`) immediately follows with no separator word — splits a merged numeral word mid-character if the three digits end inside one ("bearing 01515 km" leaves "15" for `distance`) |
 | `oclock` | 1–12 + "o'clock" | int hour | |
 | `quantity` | a digit run (1–4 digits) or a composed number word/phrase ("three two zero", "three hundred twenty") | int | no range check of its own — the using rule applies whatever range makes sense; paired forms ("three fifteen") do not parse as one number |
 | `speed_target` | `quantity`'s own grammar, or the literal word "max" | `{kind="number", value=N}` or `{kind="max"}` (a Lua table) | a union slot — the rule's own handler branches on `s.<name>.kind` |
+| `distance` | a digit run (digit-by-digit, concatenated — "1 5" is 15, not 1+5) or a composed number word, optionally followed by a decimal fraction (the spoken word "point", or a literal "." between two digits — both read as "point", "3.5" and "three point five" are the same 3.5), then a required unit word (`kilometer(s)`/`kilometre(s)`/`km` or `meter(s)`/`metre(s)`/`m`) | int metres | **this is the one slot in this grammar where "the digits spoken" is not "the digits summed"**; "k"/"klicks" are not accepted unit words (non-match, not a guessed unit); capped at `MARK_MAX_DISTANCE_M`; a literal "." is read as a decimal only when it sits between exactly one digit run on each side — a dotted multi-digit chain like "1.8.0" (the pre-existing way a bearing's three digits are sometimes written back) is left alone and still concatenates, not misread as a decimal (`vocabulary.normalize_for_match`'s own comment) |
+| `snail_digits` | 1–4 digits, each 1–9 (not 0), joined by the literal word "dash" ("five dash one dash six") | str, dash-joined ("5-1-6") | a missing dash or a 5th digit is simply where the slot stops consuming — the pattern's own full-consumption rule turns the remainder into a non-match |
 
 `bearing` is **not built yet** — the bearing/heading rename is paused (see
 `body-layer/ROADMAP/BL-17.md`); do not write a rule that assumes it exists.
@@ -175,6 +192,13 @@ Rules cannot catch the failure themselves.
 | `flight.take_controls(says)` | string | "you have controls" — refuses `unable("ON_GROUND"\|"ATTACK_RUN_ENGAGED")`; while flying through the AI overlay, a silent no-op (`r.acted == false`); otherwise takes the raw axes at any airspeed (BL-16 lift-vector law, Stage LV-1: no `"TOO_SLOW"` any more), and `says` is spoken once the aircraft layer confirms the take, not when this call returns |
 | `flight.release_controls()` | — | "i have controls" — while flying through the AI overlay, `unable("AI_OVERLAY")` (U9: not remembered — the player gets the stick back by unparking, then saying it again); while flying on the axes, hands back at once (`r.acted == true`); otherwise a silent no-op (`r.acted == false`, the player already has the controls) |
 | `effector.write(name, value, says)` | `name`/`value`: strings, checked against the loaded aircraft's own effector registry; `says` optional, free-text (silently capped at the same length `say()` enforces) | queues a cockpit switch write; **says nothing when it returns** — returning only means the write was accepted, not that it happened yet (it may take several polls). If `says` was given, that text is spoken once the write actually lands, through the same path a sequence file's own `petrovich-says` cell uses. No shipped rule calls this yet — it exists so a later rule group can write effectors without a second mechanism. A second `effector.write` naming the same effector while the first is still pending is a no-op if it names the *same* value (the pilot repeating themselves), or **replaces** the pending request if it names a *different* one — latest wins, nothing lost. |
+| `mark.here()` | — | marks ownship's `(x, z)` — the PTT-release-adjacent sample when available, else the live one (`plans/set-mark/plan.md` Stage 3's "close enough" chain); `r.index` is the new mark's number |
+| `mark.target()` | — | marks the currently selected attack-run target's believed `(x, z)`; `unable("NO_SUCH_CONTACT")` if nothing is selected |
+| `mark.target_referent(descriptor, clock)` | `descriptor`: string, optional; `clock`: int 1..12, optional | "mark it"/"mark that" (`[[BL-B102]]`'s referent form, reached via `s.referent` even though the pattern's own literal words never match it) — resolves the mentioned contact instead of the selected target; `unable("NO_REFERENT")` on no match |
+| `mark.exists(index)` | int, 1..9999 | `r.found`: whether `index` names a real mark — always `ok=true`, so the rule can speak a dynamic "unable, no mark N" itself |
+| `mark.from_mark(origin_index, bearing_deg, distance_m)` | ints — `origin_index` 1..9999, `bearing_deg` 0..359, `distance_m` 0..100000000 (the real ceiling is the audio-adapter grammar's own `MARK_MAX_DISTANCE_M`) | marks the point `distance_m` along `bearing_deg` (grid north of the origin mark's own UTM zone, D4) from mark `origin_index`; `unable("OFF_MAP")` if the result falls outside the loaded theatre |
+| `mark.from_waypoint(origin_index)` | int, 1..9999 | always `unable("NO_WAYPOINTS")` — deferred to `[[BL-B143]]` (D10) |
+| `mark.snail(letter1, letter2, digits)` | `letter1`/`letter2`: strings (phonetic-alphabet words); `digits`: string, dash-joined | marks the named snail cell's centre, tried across every UTM zone the loaded theatre spans (D7 REVISED); `unable("NOT_ON_MAP")` if no candidate is in bounds |
 
 An action that works returns a table with whatever fields its row above names (e.g.
 `r.altitude_m`) for the handler's readback. `effector.write`'s own failure reason is always
