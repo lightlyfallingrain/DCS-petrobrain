@@ -1,8 +1,9 @@
 """The paper-sheet calibration store and its routes (plan "Stage 2,
-revised (U10/U11)", Stage 2.2): `GET /api/v1/calibration/<terrain>/<tier>`
-and `PUT .../results`. Schema, non-finite numbers, caps, atomic persist and
-the stale-revision refusals. Synthetic charts only -- a DCS World video
-game add-on, nothing real-world."""
+revised (U10/U11)", Stage 2.2/2.3): `GET /api/v1/calibration/<terrain>/<tier>`,
+`PUT .../results`, `POST`/`DELETE .../clicks`. Schema, non-finite numbers,
+caps, atomic persist, the stale-revision refusals and the click/undo
+revision bumps. Synthetic charts only -- a DCS World video game add-on,
+nothing real-world."""
 
 from __future__ import annotations
 
@@ -26,10 +27,12 @@ from raster_chart_viewer.calibration import (
     CalibrationError,
     CalibrationStore,
     chart_fingerprint,
+    parse_click_request,
     parse_results,
 )
 from raster_chart_viewer.discovery import discover_terrains
 from raster_chart_viewer.server import RasterChartViewerServer
+from raster_chart_viewer.sheets import BODY_MAX_BYTES
 
 SIZE = (8192, 8192)
 FP = "a" * 64
@@ -166,6 +169,158 @@ def test_parse_results_caps_trace_length_and_segment_count(
     second["id"] = "m38:35"
     doc["segments"].append(second)
     assert _bad_path(doc) == "$.segments"
+
+
+# --- parse_click_request (plan "Stage 2.3: clicks") ----------------------------
+
+
+def _seam_toggle(**overrides: Any) -> dict[str, Any]:
+    doc: dict[str, Any] = {
+        "kind": "seam_toggle",
+        "edge": "m37:35",
+        "override": "seam",
+        "px": [100.0, 100.0],
+    }
+    doc.update(overrides)
+    return doc
+
+
+def _anchor(**overrides: Any) -> dict[str, Any]:
+    doc: dict[str, Any] = {
+        "kind": "anchor",
+        "lat": 36,
+        "lon": 37,
+        "px": [100.0, 100.0],
+    }
+    doc.update(overrides)
+    return doc
+
+
+def _bad_click_path(raw: Any) -> tuple[str, str]:
+    with pytest.raises(CalibrationError) as info:
+        parse_click_request(raw, SIZE)
+    assert info.value.status == 400
+    assert info.value.error == "invalid_click"
+    return str(info.value.extra.get("path")), str(info.value.extra.get("reason"))
+
+
+def test_parse_click_request_accepts_a_seam_toggle() -> None:
+    parsed = parse_click_request(_seam_toggle(), SIZE)
+    assert parsed == {
+        "kind": "seam_toggle",
+        "px": [100.0, 100.0],
+        "edge": "m37:35",
+        "override": "seam",
+        "uncertainty_m": None,
+    }
+
+
+def test_parse_click_request_accepts_a_null_override_and_an_uncertainty() -> None:
+    parsed = parse_click_request(_seam_toggle(override=None, uncertainty_m=48.0), SIZE)
+    assert parsed["override"] is None
+    assert parsed["uncertainty_m"] == 48.0
+
+
+def test_parse_click_request_accepts_a_labelled_crossing() -> None:
+    parsed = parse_click_request(_anchor(), SIZE)
+    assert parsed == {
+        "kind": "anchor",
+        "px": [100.0, 100.0],
+        "lat": 36,
+        "lon": 37,
+        "uncertainty_m": None,
+    }
+
+
+@pytest.mark.parametrize("kind", ["seed", "check", "navaid"])
+def test_parse_click_request_accepts_every_crossing_kind(kind: str) -> None:
+    assert parse_click_request(_anchor(kind=kind), SIZE)["kind"] == kind
+
+
+def test_parse_click_request_refuses_an_unknown_kind() -> None:
+    assert _bad_click_path(_anchor(kind="maybe"))[0] == "$.kind"
+
+
+def test_parse_click_request_refuses_a_bad_edge_key() -> None:
+    assert _bad_click_path(_seam_toggle(edge="not-an-edge"))[0] == "$.edge"
+
+
+def test_parse_click_request_refuses_an_override_not_in_the_allowed_set() -> None:
+    assert _bad_click_path(_seam_toggle(override="maybe"))[0] == "$.override"
+
+
+def test_parse_click_request_refuses_a_fractional_or_out_of_range_lat_lon() -> None:
+    assert _bad_click_path(_anchor(lat=36.5))[0] == "$.lat"
+    assert _bad_click_path(_anchor(lon=200))[0] == "$.lon"
+
+
+def test_parse_click_request_refuses_px_outside_the_mosaic() -> None:
+    assert _bad_click_path(_anchor(px=[SIZE[0] + 1.0, 10.0]))[0] == "$.px[0]"
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_parse_click_request_refuses_non_finite_numbers(bad: float) -> None:
+    assert _bad_click_path(_anchor(px=[bad, 10.0]))[0] == "$.px[0]"
+    assert _bad_click_path(_seam_toggle(uncertainty_m=bad))[0] == "$.uncertainty_m"
+
+
+def test_parse_click_request_refuses_a_non_object_body() -> None:
+    path, _ = _bad_click_path([])
+    assert path == "$"
+
+
+# --- the store: clicks (plan "Stage 2.3: clicks") -------------------------------
+
+
+def test_store_add_click_assigns_an_id_and_bumps_the_clicks_revision(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path)
+    result = store.add_click(_seam_toggle())
+    assert result["clicks_revision"] == 1
+    assert isinstance(result["id"], str) and result["id"]
+    body = store.get(None)
+    assert body["clicks_revision"] == 1
+    assert body["clicks"][0]["id"] == result["id"]
+    assert body["clicks"][0]["kind"] == "seam_toggle"
+    assert isinstance(body["clicks"][0]["created_at"], float)
+
+
+def test_store_add_click_persists_across_a_new_store(tmp_path: Path) -> None:
+    _store(tmp_path).add_click(_seam_toggle())
+    again = _store(tmp_path)
+    assert again.get(None)["clicks_revision"] == 1
+    assert len(again.get(None)["clicks"]) == 1
+
+
+def test_store_delete_click_bumps_the_revision_and_removes_it(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    added = store.add_click(_seam_toggle())
+    assert store.delete_click(added["id"]) == {"clicks_revision": 2}
+    body = store.get(None)
+    assert body["clicks_revision"] == 2
+    assert body["clicks"] == []
+
+
+def test_store_delete_click_unknown_id_is_404(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    with pytest.raises(CalibrationError) as info:
+        store.delete_click("does-not-exist")
+    assert (info.value.status, info.value.error) == (404, "unknown_click")
+    # A failed delete never bumps the revision -- nothing changed.
+    assert store.get(None)["clicks_revision"] == 0
+
+
+def test_store_add_click_429_at_the_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cal, "CLICKS_MAX", 2)
+    store = _store(tmp_path)
+    store.add_click(_seam_toggle())
+    store.add_click(_seam_toggle())
+    with pytest.raises(CalibrationError) as info:
+        store.add_click(_seam_toggle())
+    assert (info.value.status, info.value.error) == (429, "too_many_clicks")
 
 
 # --- the store ------------------------------------------------------------------
@@ -367,6 +522,89 @@ def test_route_put_body_over_cap_is_400(calib_server: RasterChartViewerServer) -
     assert status == 400
 
 
+def _many_segments_doc(n: int, **overrides: Any) -> dict[str, Any]:
+    base = _doc()["segments"][0]
+    segments = []
+    for i in range(n):
+        seg = copy.deepcopy(base)
+        seg["id"] = f"m{(i % 90) + 1}:{(i // 90) + 1}"
+        segments.append(seg)
+    return _doc(segments=segments, sheets=[], crossings=[], **overrides)
+
+
+def test_route_put_body_between_sheets_cap_and_results_cap_succeeds(
+    calib_server: RasterChartViewerServer,
+) -> None:
+    """Regression for the 2 MiB cap being *reachable*, not only bounded
+    above (reviewer, Stage 2.1/2.2 review, Optional Refinements): a body
+    over `sheets.BODY_MAX_BYTES` (256 KiB) -- the cap every other route
+    on this server still uses -- but under `RESULTS_BODY_MAX_BYTES`
+    succeeds here, which it would not if this route were still silently
+    capped at the smaller, shared value."""
+    _status, body = _call(calib_server, "GET", URL)
+    doc = _many_segments_doc(1200, chart_fingerprint=body["chart_fingerprint"])
+    raw = json.dumps(doc).encode("utf-8")
+    assert BODY_MAX_BYTES < len(raw) < cal.RESULTS_BODY_MAX_BYTES
+    status, put_body = _call(calib_server, "PUT", URL + "/results", raw)
+    assert status == 200
+    assert put_body["results_revision"] == 1
+
+
 def test_route_unknown_tier_is_404(calib_server: RasterChartViewerServer) -> None:
     assert _call(calib_server, "GET", "/api/v1/calibration/Syria/64m")[0] == 404
     assert _call(calib_server, "GET", "/api/v1/calibration/Nowhere/32m")[0] == 404
+
+
+# --- the click routes (plan "Stage 2.3: clicks") --------------------------------
+
+
+def test_route_post_click_then_delete_bumps_revision_each_time(
+    calib_server: RasterChartViewerServer,
+) -> None:
+    status, body = _call(calib_server, "GET", URL)
+    assert (status, body["revision"]) == (200, 0)
+    status, posted = _call(
+        calib_server, "POST", URL + "/clicks", json.dumps(_seam_toggle()).encode()
+    )
+    assert status == 201
+    assert posted["clicks_revision"] == 1
+    click_id = posted["id"]
+    status, body = _call(calib_server, "GET", URL)
+    assert body["revision"] == 1
+    assert body["clicks"][0]["id"] == click_id
+    status, deleted = _call(calib_server, "DELETE", URL + "/clicks/" + click_id)
+    assert status == 200
+    assert deleted["clicks_revision"] == 2
+    status, body = _call(calib_server, "GET", URL)
+    assert body["revision"] == 2
+    assert body["clicks"] == []
+
+
+def test_route_post_click_invalid_body_is_400(
+    calib_server: RasterChartViewerServer,
+) -> None:
+    status, body = _call(
+        calib_server, "POST", URL + "/clicks", json.dumps({"kind": "maybe"}).encode()
+    )
+    assert status == 400
+    assert body["error"] == "invalid_click"
+
+
+def test_route_delete_unknown_click_is_404(
+    calib_server: RasterChartViewerServer,
+) -> None:
+    status, body = _call(calib_server, "DELETE", URL + "/clicks/does-not-exist")
+    assert status == 404
+    assert body["error"] == "unknown_click"
+
+
+def test_route_clicks_unknown_tier_is_404(
+    calib_server: RasterChartViewerServer,
+) -> None:
+    status, _ = _call(
+        calib_server,
+        "POST",
+        "/api/v1/calibration/Nowhere/32m/clicks",
+        json.dumps(_seam_toggle()).encode(),
+    )
+    assert status == 404

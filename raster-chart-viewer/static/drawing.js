@@ -2176,6 +2176,14 @@
         selectedMarkerColor: function () {
           return state.enabled && isAllowedColor(state.mode) ? state.mode : null;
         },
+        // RC-4 Stage 2.3: true only in "hand" mode (not a pen, not the eraser) while the tool
+        // group is enabled -- calibration.js's own narrow query, so its tap capture never
+        // competes with a pen stroke or the eraser for the same press (onPress above already
+        // bails out of its own handling in hand mode; this is the other module's mirror of that
+        // same condition, read rather than duplicated as a raw `state.mode === "hand"` check).
+        isHandMode: function () {
+          return state.enabled && state.mode === "hand";
+        },
         // Whether the whole draw/layers tool group is currently interactive (tier === 32m) -- for
         // the page's own layers-toolbar UI to disable its controls in step with the rest of the
         // draw toolbar.

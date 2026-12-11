@@ -63,9 +63,11 @@ import json
 import math
 import statistics
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -84,7 +86,7 @@ from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
 from dcs_coords.mgrs import _utm_zone, utm_to_wgs84, wgs84_to_utm
 from PIL import Image, ImageDraw
 
-from raster_chart_viewer import chartfit_solve
+from raster_chart_viewer import chartfit_solve, paper_sheets
 from raster_chart_viewer.calibration import chart_fingerprint
 from raster_chart_viewer.chartfit_solve import (
     AffineParams,
@@ -1671,9 +1673,10 @@ def cmd_calibrate_once(
     report_out: Path | None,
 ) -> dict[str, Any]:
     """Survey (or load the cached survey), build the sheet map and, with
-    `server`, `PUT` it as the calibration results. Overrides and anchor
-    clicks are Stage 2.3/2.4; the results carry the server's current click
-    revision so a later click marks them out of date."""
+    `server`, `PUT` it as the calibration results -- a one-shot run, so it
+    never applies any stored seam-toggle override (`cmd_calibrate_watch`,
+    below, does); the results carry the server's current click revision
+    so a later click marks them out of date."""
     source = open_chart_source(dcs_install, terrain, tier)
     fingerprint = chart_fingerprint(source.tiles)
     survey = load_or_survey(source, seed_path, fingerprint, cache_dir, terrain, tier)
@@ -1714,6 +1717,112 @@ def cmd_calibrate_once(
         if status != 200:
             raise SystemExit(1)
     return results
+
+
+#: `calibrate --watch` polls the server's click revision this often
+#: (plan "Where code runs": "it polls the click revision every 2 s").
+WATCH_POLL_S = 2.0
+
+
+def _calibrate_watch_loop(
+    survey: chartlines.Survey,
+    fingerprint: str,
+    base: str,
+    report_out: Path | None,
+    *,
+    http_json: Callable[[str, str, Any], tuple[int, Any]],
+    sleep: Callable[[float], None],
+    max_iterations: int | None,
+) -> None:
+    """The polling body of `cmd_calibrate_watch`, split out so a test can
+    drive it with a fake `http_json` and no real clock (`sleep`) or
+    server -- `survey` is already loaded (minutes, the first pass only;
+    see `cmd_calibrate_watch`), so every iteration here is cheap: a
+    `GET`, the seam overrides from whichever `seam_toggle` clicks came
+    back (`paper_sheets.overrides_from_clicks`), `chartlines.
+    build_results` and a `PUT` -- no re-localisation, which is why a
+    click is answered in a few seconds rather than the minutes the first
+    pass takes. Crossing clicks (seed/anchor/check/navaid) are already
+    stored by the server for Stage 2.4's per-sheet fit to read; this
+    loop does not act on them itself. Stops after `max_iterations`
+    (`None` loops until interrupted, e.g. Ctrl+C) or the first response
+    naming a different chart than `fingerprint`."""
+    last_clicks_revision: int | None = None
+    iterations = 0
+    while max_iterations is None or iterations < max_iterations:
+        iterations += 1
+        status, body = http_json("GET", base, None)
+        if status != 200 or not isinstance(body, dict):
+            print(f"GET {base}: HTTP {status} {body!r}")
+            sleep(WATCH_POLL_S)
+            continue
+        if body.get("chart_fingerprint") != fingerprint:
+            print(
+                "the server reads a different chart than this tool "
+                f"({body.get('chart_fingerprint')} vs {fingerprint}); stopping"
+            )
+            return
+        clicks_revision = body.get("clicks_revision")
+        if not isinstance(clicks_revision, int) or isinstance(clicks_revision, bool):
+            sleep(WATCH_POLL_S)
+            continue
+        if clicks_revision == last_clicks_revision:
+            sleep(WATCH_POLL_S)
+            continue
+        clicks = body.get("clicks")
+        clicks_list = clicks if isinstance(clicks, list) else []
+        overrides = paper_sheets.overrides_from_clicks(
+            c for c in clicks_list if isinstance(c, dict)
+        )
+        results = chartlines.build_results(
+            survey,
+            overrides,
+            chart_fingerprint=fingerprint,
+            clicks_revision=clicks_revision,
+            generated_at=datetime.datetime.now(datetime.UTC).isoformat(
+                timespec="seconds"
+            ),
+        )
+        report = calibration_report(survey, results)
+        print(report)
+        if report_out is not None:
+            report_out.write_text(report, "utf-8")
+        put_status, put_body = http_json("PUT", base + "/results", results)
+        print(f"PUT {base}/results: HTTP {put_status} {put_body}")
+        last_clicks_revision = clicks_revision
+        sleep(WATCH_POLL_S)
+
+
+def cmd_calibrate_watch(
+    dcs_install: Path,
+    terrain: str,
+    tier: str,
+    seed_path: Path,
+    cache_dir: Path,
+    server: str,
+    report_out: Path | None,
+) -> None:
+    """Survey once (or load the cache) and then poll `server` forever,
+    re-assembling the sheet map with the user's seam-toggle overrides on
+    every click-revision change (`_calibrate_watch_loop`, which this is
+    a thin, real-clock/real-HTTP wrapper around). Interrupt with
+    Ctrl+C."""
+    source = open_chart_source(dcs_install, terrain, tier)
+    fingerprint = chart_fingerprint(source.tiles)
+    survey = load_or_survey(source, seed_path, fingerprint, cache_dir, terrain, tier)
+    base = (
+        server.rstrip("/")
+        + f"/api/v1/calibration/{urllib.parse.quote(terrain)}/{urllib.parse.quote(tier)}"
+    )
+    _calibrate_watch_loop(
+        survey,
+        fingerprint,
+        base,
+        report_out,
+        http_json=_http_json,
+        sleep=time.sleep,
+        max_iterations=None,
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -1814,11 +1923,20 @@ def _build_parser() -> argparse.ArgumentParser:
     grid100_gate.add_argument("--svg-out", type=Path, default=None)
 
     calibrate = sub.add_parser("calibrate")
-    calibrate.add_argument(
+    calibrate_mode = calibrate.add_mutually_exclusive_group(required=True)
+    calibrate_mode.add_argument(
         "--once",
         action="store_true",
-        required=True,
-        help="Survey, build the sheet map and push it once (--watch is Stage 2.3).",
+        help="Survey, build the sheet map and push it once.",
+    )
+    calibrate_mode.add_argument(
+        "--watch",
+        action="store_true",
+        help=(
+            "Survey once, then poll --server's click revision every "
+            f"{WATCH_POLL_S:g} s and re-push the sheet map with the user's "
+            "seam-toggle overrides on every change (Stage 2.3). Requires --server."
+        ),
     )
     calibrate.add_argument("--dcs-install", type=Path, required=True)
     calibrate.add_argument("--terrain", default="Syria")
@@ -1947,15 +2065,28 @@ def main(argv: list[str] | None = None) -> None:
         seed = args.seed or (
             args.state_dir / f"calibration-{args.terrain}-{args.tier}.seed.json"
         )
-        cmd_calibrate_once(
-            args.dcs_install,
-            args.terrain,
-            args.tier,
-            seed,
-            args.cache_dir,
-            args.server,
-            args.report_out,
-        )
+        if args.watch:
+            if not args.server:
+                raise SystemExit("--watch needs --server")
+            cmd_calibrate_watch(
+                args.dcs_install,
+                args.terrain,
+                args.tier,
+                seed,
+                args.cache_dir,
+                args.server,
+                args.report_out,
+            )
+        else:
+            cmd_calibrate_once(
+                args.dcs_install,
+                args.terrain,
+                args.tier,
+                seed,
+                args.cache_dir,
+                args.server,
+                args.report_out,
+            )
 
 
 if __name__ == "__main__":

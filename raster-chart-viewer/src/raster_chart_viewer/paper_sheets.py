@@ -25,7 +25,7 @@ import math
 import statistics
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 LineKind = Literal["meridian", "parallel"]
 EdgeState = Literal["seam", "not_seam", "unsure", "no_data"]
@@ -221,6 +221,41 @@ def classify_edge(signs: SeamSigns, has_data: bool) -> EdgeState:
 def effective_state(auto: EdgeState, override: Override | None) -> EdgeState:
     """The user's override, when there is one, always beats automation."""
     return auto if override is None else override
+
+
+def overrides_from_clicks(
+    clicks: Iterable[Mapping[str, Any]],
+) -> dict[str, Override]:
+    """The seam overrides `chartlines.build_results` takes, from the
+    stored `seam_toggle` clicks (plan "Stage 2.3: clicks") in the order
+    they were made: the latest click for an edge wins, and
+    `override: null` clears it back to automatic -- the edge is then
+    absent from the returned dict, so `effective_state` falls through to
+    `auto` for it, exactly as if it had never been clicked.
+
+    Takes plain mappings (the server's own JSON shape, as `calibrate
+    --watch` receives it over HTTP) rather than a `calibration.py` type,
+    so this pure, offline-half module stays decoupled from the runtime
+    store (plan "Where code runs": `paper_sheets.py` is pure and never
+    imports the server side). A click of any other kind, or missing an
+    `edge`/`override` field, is ignored rather than raised on -- the
+    server already validated what it stored (`calibration.
+    parse_click_request`); a malformed entry here would only come from a
+    hand-edited state file, and is better skipped than fatal to a watch
+    loop."""
+    overrides: dict[str, Override] = {}
+    for click in clicks:
+        if click.get("kind") != "seam_toggle":
+            continue
+        edge = click.get("edge")
+        if not isinstance(edge, str):
+            continue
+        override = click.get("override")
+        if override == "seam" or override == "not_seam":
+            overrides[edge] = override
+        else:
+            overrides.pop(edge, None)
+    return overrides
 
 
 # --------------------------------------------------------------------------

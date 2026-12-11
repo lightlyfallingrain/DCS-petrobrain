@@ -20,6 +20,7 @@ from raster_chart_viewer.paper_sheets import (
     edge_between,
     effective_state,
     jog_sign,
+    overrides_from_clicks,
     sheet_boundary,
     tint_sign,
     tint_step,
@@ -207,3 +208,46 @@ def test_edge_between_reports_drawing_direction() -> None:
     assert edge.key == "p36:37" and forward
     with pytest.raises(ValueError):
         edge_between((36, 37), (35, 38))
+
+
+# --- overrides_from_clicks (plan "Stage 2.3: clicks") --------------------------
+
+
+def _toggle(edge: str, override: str | None) -> dict[str, object]:
+    return {"kind": "seam_toggle", "edge": edge, "override": override, "px": [1.0, 1.0]}
+
+
+def test_overrides_from_clicks_takes_the_latest_per_edge() -> None:
+    clicks = [
+        _toggle("m37:35", "seam"),
+        _toggle("m37:35", "not_seam"),
+        _toggle("p36:37", "seam"),
+    ]
+    assert overrides_from_clicks(clicks) == {"m37:35": "not_seam", "p36:37": "seam"}
+
+
+def test_overrides_from_clicks_null_override_clears_it() -> None:
+    clicks = [_toggle("m37:35", "seam"), _toggle("m37:35", None)]
+    assert overrides_from_clicks(clicks) == {}
+
+
+def test_overrides_from_clicks_ignores_other_click_kinds_and_bad_entries() -> None:
+    clicks: list[dict[str, object]] = [
+        {"kind": "anchor", "lat": 36, "lon": 37, "px": [1.0, 1.0]},
+        {"kind": "seam_toggle", "edge": 7, "override": "seam", "px": [1.0, 1.0]},
+        _toggle("m37:35", "seam"),
+    ]
+    assert overrides_from_clicks(clicks) == {"m37:35": "seam"}
+
+
+def test_overrides_from_clicks_beats_automation_on_every_repeated_call() -> None:
+    """The guarantee `calibrate --watch` relies on, stated directly: an
+    override, once derived from the stored clicks, outweighs whatever
+    `classify_edge` would have said -- and stays doing so no matter how
+    many times the derivation is repeated (every poll, in the real
+    tool)."""
+    clicks = [_toggle("m37:35", "not_seam")]
+    automated: EdgeState = "seam"  # what classify_edge would have said alone
+    for _ in range(3):  # three simulated watch iterations
+        overrides = overrides_from_clicks(clicks)
+        assert effective_state(automated, overrides.get("m37:35")) == "not_seam"

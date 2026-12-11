@@ -8,6 +8,7 @@ drawn images only."""
 from __future__ import annotations
 
 import math
+from typing import cast
 
 import chartlines as cl
 import pytest
@@ -271,6 +272,47 @@ def _synthetic_survey(img: Image.Image) -> cl.Survey:
     )
 
 
+# --- the on-disk survey cache ---------------------------------------------
+
+
+def test_survey_json_round_trips() -> None:
+    survey = _synthetic_survey(_graticule())
+    again = cl.survey_from_json(cl.survey_to_json(survey))
+    assert again.size == survey.size
+    assert again.lat_range == survey.lat_range
+    assert {k: len(v) for k, v in again.edges.items()} == {
+        k: len(v) for k, v in survey.edges.items()
+    }
+    assert again.model.params() == survey.model.params()
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+def test_survey_from_json_refuses_a_non_finite_px(bad: float) -> None:
+    """Reviewer optional refinement (Stage 2.1/2.2 review): every other
+    parse boundary in this module already rejects non-finite values at
+    the parse (`parse_seed`, `calibration.parse_results`); this is the
+    cache's own, matching those."""
+    survey = _synthetic_survey(_graticule())
+    raw = cl.survey_to_json(survey)
+    edges = cast("dict[str, list[dict[str, object]]]", raw["edges"])
+    first_key = next(iter(edges))
+    edges[first_key][0]["p0"] = [bad, 1.0]
+    with pytest.raises(ValueError, match="non-finite"):
+        cl.survey_from_json(raw)
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+def test_survey_from_json_refuses_a_non_finite_profile_field(bad: float) -> None:
+    survey = _synthetic_survey(_graticule())
+    raw = cl.survey_to_json(survey)
+    edges = cast("dict[str, list[dict[str, object]]]", raw["edges"])
+    first_key = next(iter(edges))
+    profile = cast("list[object]", edges[first_key][0]["profile"])
+    profile[1] = bad  # contrast
+    with pytest.raises(ValueError, match="non-finite"):
+        cl.survey_from_json(raw)
+
+
 def test_build_results_is_a_valid_results_document() -> None:
     survey = _synthetic_survey(_graticule())
     doc = cl.build_results(
@@ -304,3 +346,27 @@ def test_build_results_applies_an_override() -> None:
     assert by_id["p36:35"]["override"] == "seam"
     # The 36N parallel now closes across both columns: north and south sheets.
     assert len(parsed["sheets"]) == 2
+
+
+def test_build_results_override_beats_automation_on_every_repeated_call() -> None:
+    """The exact guarantee `calibrate --watch` relies on (plan "Stage
+    2.3: clicks"): the automation alone calls every edge here
+    `not_seam` (continuous lines, one paper -- `test_build_results_is_a_
+    valid_results_document` confirms this), yet an override forcing
+    `p36:35` to `seam` wins every one of several repeated calls with the
+    same survey and overrides, simulating several `--watch` poll
+    iterations over an unchanged click set."""
+    survey = _synthetic_survey(_graticule())
+    overrides = {"p36:35": "seam"}
+    for iteration in range(3):
+        doc = cl.build_results(
+            survey,
+            overrides,
+            chart_fingerprint="f" * 64,
+            clicks_revision=iteration,
+            generated_at="2026-12-11T10:00:00+00:00",
+        )
+        parsed = parse_results(doc, (SIZE, SIZE))
+        by_id = {s["id"]: s for s in parsed["segments"]}
+        assert by_id["p36:35"]["state"] == "seam", f"iteration {iteration}"
+        assert by_id["p36:35"]["auto"] != "seam", f"iteration {iteration}"

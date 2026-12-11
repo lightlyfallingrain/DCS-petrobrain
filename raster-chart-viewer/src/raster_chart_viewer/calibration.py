@@ -1,5 +1,5 @@
 """Paper-sheet calibration store (plan `plans/hq-chart-layers/plan.md`,
-"Stage 2, revised (U10/U11)", Stage 2.2).
+"Stage 2, revised (U10/U11)", Stage 2.2/2.3).
 
 Video game add-on context: this stores the sheet map of DCS World's
 in-game RasterCharts picture; nothing here touches real hardware.
@@ -9,9 +9,11 @@ the server's `--state-dir` (gitignored, never committed, U12), each with
 one writer and each replaced atomically (`os.replace`, `SheetStore`'s
 pattern):
 
-- `calibration-<terrain>-<tier>.clicks.json` -- the user's clicks, written
-  by the page through the server (the click routes are Stage 2.3; until
-  then the file is only read);
+- `calibration-<terrain>-<tier>.clicks.json` -- the user's clicks
+  (`POST`/`DELETE .../clicks`, Stage 2.3): a seam toggle or a labelled
+  crossing tap, each stamped with its own `id` and `created_at` at
+  accept time (never taken from the caller -- provenance, code owns
+  truth), written by the page through the server;
 - `calibration-<terrain>-<tier>.results.json` -- the sheet map, written by
   the offline tool (`tools/fit_chart.py calibrate`) through
   `PUT .../results`.
@@ -28,10 +30,20 @@ the fingerprint they were measured on; after a DCS update changes the
 chart, `PUT` refuses them (409 `stale`) and `GET` withholds stored ones
 with `chart_changed: true`.
 
-**Revisions.** `clicks_revision` rises on every click change (Stage 2.3),
-`results_revision` on every accepted `PUT`. `revision` is their sum, so it
-rises whenever either does; `GET ?since=<revision>` answers with the
-numbers only when nothing changed, the same shape as `SheetStore`'s list.
+**Revisions.** `clicks_revision` rises on every accepted click or undo
+(`add_click`/`delete_click`), `results_revision` on every accepted `PUT`.
+`revision` is their sum, so it rises whenever either does; `GET
+?since=<revision>` answers with the numbers only when nothing changed,
+the same shape as `SheetStore`'s list.
+
+**Clicks.** A click is one of `CLICK_KINDS`: `seam_toggle` (an edge key
+and the new override, or `None` to clear it back to automatic --
+`paper_sheets.overrides_from_clicks` is the consumer) or a labelled
+crossing tap (`seed`/`anchor`/`check`/`navaid`: a whole-degree lat/lon
+label, prefilled by the page from the nearest predicted crossing, plus
+the raw px actually tapped). `add_click` never fits anything -- a
+crossing click's *position* is corrected by whatever later reads it
+(the per-sheet fit, Stage 2.4), not by this store.
 """
 
 from __future__ import annotations
@@ -42,6 +54,8 @@ import math
 import os
 import re
 import threading
+import time
+import uuid
 import zipfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -83,6 +97,25 @@ EDGE_STATES = ("seam", "not_seam", "unsure", "no_data")
 OVERRIDES = ("seam", "not_seam")
 VERDICTS = ("good", "needs_click", "bad", "no_data")
 REQUEST_KINDS = ("seed", "anchor", "check")
+
+#: What the user can tap (plan "What the user clicks, and why each click
+#: is worth it", and the API table's `POST .../clicks` body). `navaid`
+#: is Stage 2.5's gate click -- accepted here at the schema level
+#: already (same shape as the other crossing kinds) so that stage adds
+#: no new store code, but nothing in Stage 2.3 sends or reads one yet.
+CLICK_KINDS = ("seed", "anchor", "check", "seam_toggle", "navaid")
+#: ... of those, the ones that label a lat/lon crossing rather than an
+#: edge.
+_CROSSING_CLICK_KINDS = ("seed", "anchor", "check", "navaid")
+
+#: `POST .../clicks` 429s at this many stored clicks (plan API table) --
+#: never a silent evict of an earlier one (`sheets.py`'s own E7
+#: precedent: a click is never lost without the caller being told).
+CLICKS_MAX = 500
+#: A crossing click's own uncertainty, finite only (plan "weight from
+#: +/-1.5 px" is this field's eventual consumer, Stage 2.4's fit, not
+#: this store).
+CLICK_UNCERTAINTY_M_MAX = 100_000.0
 
 _EDGE_KEY_RE = re.compile(r"^[mp]-?\d{1,3}:-?\d{1,3}$")
 _SHEET_ID_RE = re.compile(r"^P\d{2,3}$")
@@ -128,27 +161,31 @@ def chart_fingerprint(tiles: Mapping[TileKey, TileLocation]) -> str:
 # --------------------------------------------------------------------------
 
 
-def _bad(path: str, reason: str) -> CalibrationError:
-    return CalibrationError(400, "invalid_results", path=path, reason=reason)
+def _bad(path: str, reason: str, error: str = "invalid_results") -> CalibrationError:
+    return CalibrationError(400, error, path=path, reason=reason)
 
 
-def _finite(value: Any, path: str, lo: float, hi: float) -> float:
+def _finite(
+    value: Any, path: str, lo: float, hi: float, error: str = "invalid_results"
+) -> float:
     if (
         not isinstance(value, (int, float))
         or isinstance(value, bool)
         or not math.isfinite(float(value))
     ):
-        raise _bad(path, "not a finite number")
+        raise _bad(path, "not a finite number", error)
     if not lo <= float(value) <= hi:
-        raise _bad(path, f"outside [{lo}, {hi}]")
+        raise _bad(path, f"outside [{lo}, {hi}]", error)
     return float(value)
 
 
-def _whole(value: Any, path: str, lo: int, hi: int) -> int:
+def _whole(
+    value: Any, path: str, lo: int, hi: int, error: str = "invalid_results"
+) -> int:
     if not isinstance(value, int) or isinstance(value, bool):
-        raise _bad(path, "not an integer")
+        raise _bad(path, "not an integer", error)
     if not lo <= value <= hi:
-        raise _bad(path, f"outside [{lo}, {hi}]")
+        raise _bad(path, f"outside [{lo}, {hi}]", error)
     return value
 
 
@@ -160,49 +197,62 @@ def _text(value: Any, path: str, limit: int) -> str:
     return value
 
 
-def _choice(value: Any, path: str, allowed: tuple[str, ...], nullable: bool) -> Any:
+def _choice(
+    value: Any,
+    path: str,
+    allowed: tuple[str, ...],
+    nullable: bool,
+    error: str = "invalid_results",
+) -> Any:
     if value is None and nullable:
         return None
     if value not in allowed:
-        raise _bad(path, f"not one of {allowed}")
+        raise _bad(path, f"not one of {allowed}", error)
     return value
 
 
-def _flag(value: Any, path: str, nullable: bool) -> bool | None:
+def _flag(
+    value: Any, path: str, nullable: bool, error: str = "invalid_results"
+) -> bool | None:
     if value is None and nullable:
         return None
     if not isinstance(value, bool):
-        raise _bad(path, "not a boolean")
+        raise _bad(path, "not a boolean", error)
     return value
 
 
-def _list(value: Any, path: str, lo: int, hi: int) -> list[Any]:
+def _list(
+    value: Any, path: str, lo: int, hi: int, error: str = "invalid_results"
+) -> list[Any]:
     if not isinstance(value, list):
-        raise _bad(path, "not a list")
+        raise _bad(path, "not a list", error)
     if not lo <= len(value) <= hi:
-        raise _bad(path, f"length outside [{lo}, {hi}]")
+        raise _bad(path, f"length outside [{lo}, {hi}]", error)
     return value
 
 
-def _obj(value: Any, path: str) -> dict[str, Any]:
+def _obj(value: Any, path: str, error: str = "invalid_results") -> dict[str, Any]:
     if not isinstance(value, dict):
-        raise _bad(path, "not an object")
+        raise _bad(path, "not an object", error)
     return value
 
 
 class _PxCounter:
-    def __init__(self, size: tuple[int, int]) -> None:
+    def __init__(self, size: tuple[int, int], error: str = "invalid_results") -> None:
         self.size = size
         self.count = 0
+        self.error = error
 
     def px(self, value: Any, path: str) -> list[float]:
-        pair = _list(value, path, 2, 2)
+        pair = _list(value, path, 2, 2, self.error)
         self.count += 1
         if self.count > POINTS_TOTAL_MAX:
-            raise _bad(path, f"more than {POINTS_TOTAL_MAX} points in the document")
+            raise _bad(
+                path, f"more than {POINTS_TOTAL_MAX} points in the document", self.error
+            )
         return [
-            _finite(pair[0], path + "[0]", 0.0, float(self.size[0])),
-            _finite(pair[1], path + "[1]", 0.0, float(self.size[1])),
+            _finite(pair[0], path + "[0]", 0.0, float(self.size[0]), self.error),
+            _finite(pair[1], path + "[1]", 0.0, float(self.size[1]), self.error),
         ]
 
 
@@ -363,6 +413,51 @@ def parse_results(raw: Any, size: tuple[int, int]) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------
+# Click validation.
+# --------------------------------------------------------------------------
+
+
+#: Every path below passes this, so a click's own errors read
+#: `invalid_click`, never the results-document's `invalid_results`.
+_CLICK = "invalid_click"
+
+
+def parse_click_request(raw: Any, size: tuple[int, int]) -> dict[str, Any]:
+    """Validate a `POST .../clicks` body against the mosaic's px `size`.
+    `CalibrationError` 400 `invalid_click` (with `path`/`reason`) for
+    anything wrong; otherwise the fields to store. `id`/`created_at` are
+    not here -- the store stamps them at accept time, never from the
+    caller (provenance: code owns truth, `sheets.py`'s own convention)."""
+    doc = _obj(raw, "$", _CLICK)
+    kind = doc.get("kind")
+    if kind not in CLICK_KINDS:
+        raise _bad("$.kind", f"not one of {CLICK_KINDS}", _CLICK)
+    px = _PxCounter(size, _CLICK).px(doc.get("px"), "$.px")
+    out: dict[str, Any] = {"kind": kind, "px": px}
+    if kind == "seam_toggle":
+        edge = doc.get("edge")
+        if not isinstance(edge, str) or not _EDGE_KEY_RE.match(edge):
+            raise _bad("$.edge", "not an edge key like 'm37:35'", _CLICK)
+        out["edge"] = edge
+        out["override"] = _choice(
+            doc.get("override"), "$.override", OVERRIDES, True, _CLICK
+        )
+    else:
+        assert kind in _CROSSING_CLICK_KINDS
+        out["lat"] = _whole(doc.get("lat"), "$.lat", -90, 90, _CLICK)
+        out["lon"] = _whole(doc.get("lon"), "$.lon", -180, 180, _CLICK)
+    uncertainty = doc.get("uncertainty_m")
+    out["uncertainty_m"] = (
+        None
+        if uncertainty is None
+        else _finite(
+            uncertainty, "$.uncertainty_m", 0.0, CLICK_UNCERTAINTY_M_MAX, _CLICK
+        )
+    )
+    return out
+
+
+# --------------------------------------------------------------------------
 # The store.
 # --------------------------------------------------------------------------
 
@@ -504,3 +599,35 @@ class CalibrationStore:
                 "results_revision": new_revision,
                 "revision": self._clicks_revision + new_revision,
             }
+
+    def _persist_clicks(self) -> None:
+        _write_json_atomic(
+            self._clicks_path,
+            {"revision": self._clicks_revision, "clicks": self._clicks},
+        )
+
+    def add_click(self, raw: Any) -> dict[str, Any]:
+        """Validate and append one click (`POST .../clicks`). 429
+        `too_many_clicks` at `CLICKS_MAX` -- never a silent evict of an
+        earlier one (`sheets.py`'s own E7 precedent)."""
+        fields = parse_click_request(raw, self._size)
+        with self._lock:
+            if len(self._clicks) >= CLICKS_MAX:
+                raise CalibrationError(429, "too_many_clicks")
+            click = {"id": str(uuid.uuid4()), "created_at": time.time(), **fields}
+            self._clicks_revision += 1
+            self._clicks = [*self._clicks, click]
+            self._persist_clicks()
+            return {"id": click["id"], "clicks_revision": self._clicks_revision}
+
+    def delete_click(self, click_id: str) -> dict[str, Any]:
+        """Undo one click (`DELETE .../clicks/<id>`). 404 `unknown_click`
+        for an id this store never held, or already deleted."""
+        with self._lock:
+            kept = [c for c in self._clicks if c.get("id") != click_id]
+            if len(kept) == len(self._clicks):
+                raise CalibrationError(404, "unknown_click")
+            self._clicks_revision += 1
+            self._clicks = kept
+            self._persist_clicks()
+            return {"clicks_revision": self._clicks_revision}

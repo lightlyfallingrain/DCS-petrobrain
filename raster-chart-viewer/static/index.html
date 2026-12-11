@@ -282,6 +282,7 @@
   <div id="tier-buttons"></div>
   <button id="calib-btn" class="toolbar-toggle" type="button" title="Show the measured paper sheets of the 32 m chart">Calibrate</button>
   <button id="calib-lines-btn" class="toolbar-toggle" type="button" title="Also show every whole-degree line, not only sheet borders">lines</button>
+  <button id="calib-undo-btn" class="toolbar-toggle" type="button" title="Undo the last calibration tap made on this page">Undo</button>
   <span id="calib-status"></span>
   <span id="status"></span>
 </div>
@@ -416,8 +417,11 @@ var hqSheetsController = PetrobrainHqSheets.createController({
   drawingController: drawingController
 });
 
-// RC-4 Stage 2.2: the paper-sheet calibration overlay (calibration.js), read-only. `?calibrate=1`
-// opens with it on, for a screenshot; `&lines=1` also shows the non-seam degree lines.
+// RC-4 Stage 2.2/2.3: the paper-sheet calibration overlay (calibration.js). `?calibrate=1` opens
+// with it on, for a screenshot; `&lines=1` also shows the non-seam degree lines. Stage 2.3's taps
+// (seam toggle, labelled crossing, undo) need drawingController's own `isHandMode()` -- it is
+// already built above (`drawingController = PetrobrainDrawing.createController(...)`), so this
+// can simply be handed to it, the same `drawingController` reference hqSheetsController takes.
 var pageParams = new URLSearchParams(window.location.search);
 var calibrationController = PetrobrainCalibration.createController({
   viewer: viewer,
@@ -425,7 +429,9 @@ var calibrationController = PetrobrainCalibration.createController({
   viewerElement: document.getElementById("viewer"),
   toggleButton: document.getElementById("calib-btn"),
   linesButton: document.getElementById("calib-lines-btn"),
+  undoButton: document.getElementById("calib-undo-btn"),
   statusElement: document.getElementById("calib-status"),
+  drawingController: drawingController,
   initiallyOn: pageParams.get("calibrate") === "1",
   initiallyLines: pageParams.get("lines") === "1"
 });

@@ -39,6 +39,19 @@ out, LAN-only, no auth (the same posture as aircraft-layer and
 body-layer). A terrain with no fit for `32m` answers every HQ route with
 409 `terrain_not_fitted` -- never a guess at where a mark belongs.
 
+**Paper-sheet calibration (plan "Stage 2, revised (U10/U11)", Stage
+2.2/2.3)** -- `calibration.CalibrationStore`, one per (terrain, tier),
+documented on `calibration.py`'s own module docstring:
+
+- `GET /api/v1/calibration/<terrain>/<tier>` -- the stored clicks and
+  the tool's latest results, or just the revisions when `?since=` names
+  the current one;
+- `PUT .../results` -- the offline tool's sheet map (`do_PUT`, the only
+  route on this page that is);
+- `POST .../clicks` -- one tap (a seam toggle or a labelled crossing),
+  201 with its new `id`;
+- `DELETE .../clicks/<id>` -- undo.
+
 An optional `warmup.WarmupScheduler` is touched from the tier-info and
 tile handlers -- the two requests that name a specific `(terrain, tier)`
 (plan, "started the first time that terrain/tier is actually touched (its
@@ -106,13 +119,19 @@ _API_SHEET_PUBLISH_RE = re.compile(r"^/api/v1/sheets/(?P<id>[^/]+)/publish$")
 _API_SHEET_BIN_RE = re.compile(r"^/api/v1/sheets/(?P<id>[^/]+)/bin$")
 _API_SHEET_RE = re.compile(r"^/api/v1/sheets/(?P<id>[^/]+)$")
 
-#: Paper-sheet calibration (plan "Stage 2, revised (U10/U11)", Stage 2.2):
-#: `calibration.CalibrationStore`, one per (terrain, tier).
+#: Paper-sheet calibration (plan "Stage 2, revised (U10/U11)", Stage
+#: 2.2/2.3): `calibration.CalibrationStore`, one per (terrain, tier).
 _API_CALIBRATION_RE = re.compile(
     r"^/api/v1/calibration/(?P<terrain>[^/]+)/(?P<tier>[^/]+)$"
 )
 _API_CALIBRATION_RESULTS_RE = re.compile(
     r"^/api/v1/calibration/(?P<terrain>[^/]+)/(?P<tier>[^/]+)/results$"
+)
+_API_CALIBRATION_CLICKS_RE = re.compile(
+    r"^/api/v1/calibration/(?P<terrain>[^/]+)/(?P<tier>[^/]+)/clicks$"
+)
+_API_CALIBRATION_CLICK_RE = re.compile(
+    r"^/api/v1/calibration/(?P<terrain>[^/]+)/(?P<tier>[^/]+)/clicks/(?P<id>[^/]+)$"
 )
 
 #: Ceiling up to which an over-`BODY_MAX_BYTES` request body is still
@@ -308,6 +327,31 @@ def _make_handler(
             except CalibrationError as exc:
                 self._respond_json(exc.status, exc.body())
 
+        def _handle_post_click(self, terrain: str, tier: str) -> None:
+            store = self._calibration_store(terrain, tier)
+            if store is None:
+                return
+            body = self._read_json_body()
+            if body is None:
+                return
+            try:
+                result = store.add_click(body)
+            except CalibrationError as exc:
+                self._respond_json(exc.status, exc.body())
+                return
+            self._respond_json(201, result)
+
+        def _handle_delete_click(self, terrain: str, tier: str, click_id: str) -> None:
+            store = self._calibration_store(terrain, tier)
+            if store is None:
+                return
+            try:
+                result = store.delete_click(click_id)
+            except CalibrationError as exc:
+                self._respond_json(exc.status, exc.body())
+                return
+            self._respond_json(200, result)
+
         def do_POST(self) -> None:
             path = urlparse(self.path).path
 
@@ -331,6 +375,13 @@ def _make_handler(
                 self._handle_bin(bin_match.group("id"))
                 return
 
+            clicks_match = _API_CALIBRATION_CLICKS_RE.match(path)
+            if clicks_match is not None:
+                self._handle_post_click(
+                    clicks_match.group("terrain"), clicks_match.group("tier")
+                )
+                return
+
             self._respond_json(404, {"error": f"not found: {path}"})
 
         def do_DELETE(self) -> None:
@@ -339,6 +390,15 @@ def _make_handler(
             sheet_match = _API_SHEET_RE.match(path)
             if sheet_match is not None:
                 self._handle_delete_sheet(sheet_match.group("id"))
+                return
+
+            click_match = _API_CALIBRATION_CLICK_RE.match(path)
+            if click_match is not None:
+                self._handle_delete_click(
+                    click_match.group("terrain"),
+                    click_match.group("tier"),
+                    click_match.group("id"),
+                )
                 return
 
             self._respond_json(404, {"error": f"not found: {path}"})

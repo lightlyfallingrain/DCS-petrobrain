@@ -41,7 +41,7 @@ from array import array
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol, cast
 
 from PIL import Image, ImageChops
 
@@ -1079,10 +1079,24 @@ def _px_json(p: Px | None) -> list[float] | None:
     return None if p is None else [p[0], p[1]]
 
 
+def _finite_float(v: object) -> float:
+    """`float(v)`, refusing `NaN`/`Infinity`/`-Infinity` -- the tool's own
+    on-disk survey cache (keyed by content hash, read only by the
+    process that wrote it) is otherwise outside the untrusted-input
+    boundary root `CLAUDE.md`'s "every float that crosses a boundary"
+    rule names, but a corrupted or hand-edited cache file should still
+    fail loudly here rather than carrying a non-finite value into the
+    seam/jog arithmetic downstream (`edge_evidence`, `jog_sign`)."""
+    value = float(cast(Any, v))
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite value in survey cache: {v!r}")
+    return value
+
+
 def _px_load(v: object) -> Px:
     if not isinstance(v, list) or len(v) != 2:
         raise ValueError(f"bad px {v!r}")
-    return float(v[0]), float(v[1])
+    return _finite_float(v[0]), _finite_float(v[1])
 
 
 def survey_to_json(survey: Survey) -> dict[str, object]:
@@ -1135,7 +1149,9 @@ def survey_from_json(raw: dict[str, object]) -> Survey:
     kind = model_raw["kind"]
     if kind not in ("lcc", "tmerc"):
         raise ValueError(f"bad model kind {kind!r}")
-    model = ProjectionModel.from_params(kind, [float(v) for v in model_raw["params"]])
+    model = ProjectionModel.from_params(
+        kind, [_finite_float(v) for v in model_raw["params"]]
+    )
     edges: dict[str, list[SegmentSample]] = {}
     edges_raw = raw["edges"]
     assert isinstance(edges_raw, dict)
@@ -1147,13 +1163,13 @@ def survey_from_json(raw: dict[str, object]) -> Survey:
                 "profile"
             ]
             profile = Profile(
-                offset=float(offset),
-                contrast=float(contrast),
-                fwhm=float(fwhm),
-                coverage=float(coverage),
-                second_offset=None if s_off is None else float(s_off),
-                second_ratio=float(s_ratio),
-                second_coverage=float(s_cov),
+                offset=_finite_float(offset),
+                contrast=_finite_float(contrast),
+                fwhm=_finite_float(fwhm),
+                coverage=_finite_float(coverage),
+                second_offset=None if s_off is None else _finite_float(s_off),
+                second_ratio=_finite_float(s_ratio),
+                second_coverage=_finite_float(s_cov),
                 accepted=reason == "",
                 reason=str(reason),
             )
@@ -1163,14 +1179,14 @@ def survey_from_json(raw: dict[str, object]) -> Survey:
                 if sides_raw is None
                 else (
                     (
-                        float(sides_raw[0][0]),
-                        float(sides_raw[0][1]),
-                        float(sides_raw[0][2]),
+                        _finite_float(sides_raw[0][0]),
+                        _finite_float(sides_raw[0][1]),
+                        _finite_float(sides_raw[0][2]),
                     ),
                     (
-                        float(sides_raw[1][0]),
-                        float(sides_raw[1][1]),
-                        float(sides_raw[1][2]),
+                        _finite_float(sides_raw[1][0]),
+                        _finite_float(sides_raw[1][1]),
+                        _finite_float(sides_raw[1][2]),
                     ),
                 )
             )
@@ -1178,8 +1194,8 @@ def survey_from_json(raw: dict[str, object]) -> Survey:
                 SegmentSample(
                     edge,
                     int(d["index"]),
-                    float(d["t"][0]),
-                    float(d["t"][1]),
+                    _finite_float(d["t"][0]),
+                    _finite_float(d["t"][1]),
                     _px_load(d["p0"]),
                     _px_load(d["p1"]),
                     profile,
@@ -1203,8 +1219,8 @@ def survey_from_json(raw: dict[str, object]) -> Survey:
         (int(j[0]), int(j[1])): CrossingJog(
             int(j[0]),
             int(j[1]),
-            None if j[2] is None else float(j[2]),
-            None if j[3] is None else float(j[3]),
+            None if j[2] is None else _finite_float(j[2]),
+            None if j[3] is None else _finite_float(j[3]),
             int(j[4]),
         )
         for j in jogs_raw

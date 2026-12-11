@@ -670,3 +670,134 @@ results are in the scratch state dir, never committed. Stopped before 2.3 as bri
 
 ### Comments pruned
 None — new files, and the touched existing blocks carried no stale comment.
+
+### Implementation Summary — Stage 2.3: clicks (2026-12-11)
+
+Built `POST`/`DELETE` on the clicks store, tap capture in Hand mode while Calibrate is on, seam
+toggles (auto → seam → not_seam → auto), labelled crossing clicks, Undo, and
+`fit_chart.py calibrate --watch` (polls the clicks revision every 2 s and re-runs
+`build_results` with the derived overrides — never a resurvey, which the plan's own latency
+budget rules out for a single click).
+
+**User look #1 feedback (2026-12-11), verbatim:** *"solid magenta lines sit on chart lines.
+dashed sit near, but are a bit off."* The measured (solid) seams are correct; the long-dashed
+"unsure" seams are drawn at `chartlines.edge_evidence`'s *predicted* position (an edge with
+doubled sign evidence but zero accepted samples never gets a measured trace — confirmed by
+reading `edge_evidence`/`edge_trace`), which is why they sit visibly off. Fixing the prediction
+is explicitly out of this stage's scope; the fix here is to make the dashed edges a correctly
+captured, labelled, provenanced tap target so Stage 2.4's per-sheet fit can use the resulting
+clicks. Concretely: `hitTest` only ever targets a currently-drawn segment (`segmentStyle(...)
+.visible`), so the thick magenta/dashed lines are the dominant tap targets by construction; new
+amber crossing-marker dots make every predicted graticule crossing tappable, which nothing in
+2.1/2.2 was. Both toggling a seam and clicking a crossing record the raw tap point in chart px
+plus (for a crossing) the nearest predicted crossing's own lat/lon label — Stage 2.3's job is
+only to capture this correctly, not to correct the drawn position itself.
+
+### Files Changed
+- `raster-chart-viewer/src/raster_chart_viewer/paper_sheets.py` — `overrides_from_clicks`:
+  derives `{edge: Override}` from a sequence of stored `seam_toggle` clicks, latest wins per
+  edge, `override: null` clears it back to automatic. Takes plain mappings rather than a
+  `calibration.py` type, keeping this offline-reusable module decoupled from the runtime store.
+- `raster-chart-viewer/src/raster_chart_viewer/calibration.py` — `CLICK_KINDS`, `CLICKS_MAX`
+  (429 past it), `CLICK_UNCERTAINTY_M_MAX`; `parse_click_request` (seam_toggle needs `edge` +
+  `override`; seed/anchor/check/navaid need whole-degree `lat`/`lon`); `CalibrationStore.
+  add_click`/`delete_click` (server-stamped `id`/`created_at`, never trusted from the caller;
+  `clicks_revision` bump + atomic persist on both). Threaded an `error: str` parameter through
+  the existing `_bad`/`_finite`/`_whole`/`_choice`/`_flag`/`_list`/`_obj`/`_PxCounter` validators
+  instead of writing a parallel `*_click` wrapper set (tried the wrapper form first, reverted —
+  noted below).
+- `raster-chart-viewer/src/raster_chart_viewer/server.py` — `POST .../clicks`,
+  `DELETE .../clicks/<id>`; module docstring now documents the calibration routes (reviewer's
+  optional suggestion, Stage 2.1/2.2 review).
+- `raster-chart-viewer/tools/chartlines.py` — `_finite_float` (reviewer's optional suggestion):
+  every number loaded from the on-disk survey cache (`_px_load`, `survey_from_json`'s model
+  params, `Profile` fields, `sides`, `SegmentSample.t0/t1`, `jogs`) now rejects `NaN`/`Infinity`
+  at the parse, per root `CLAUDE.md`'s "every float that crosses a boundary" rule.
+- `raster-chart-viewer/tools/fit_chart.py` — `cmd_calibrate_watch` / `_calibrate_watch_loop`
+  (`WATCH_POLL_S = 2.0`); the loop body takes `http_json`/`sleep`/`max_iterations` as injected
+  parameters (mirrors `CalibrationStore`'s own `fingerprint: Callable` injection) so it is
+  testable in principle, though no test exercises it directly here (see Notable Discoveries).
+  `--once`/`--watch` are now a required mutually-exclusive group on the `calibrate` subparser.
+- `raster-chart-viewer/static/drawing.js` — `isHandMode()`: a narrow read accessor
+  (`state.enabled && state.mode === "hand"`) for calibration.js to query, rather than it reaching
+  into `state.mode` directly.
+- `raster-chart-viewer/static/calibration.js` — pure core: `parseCrossing`, crossings in
+  `parseResults`, `distanceToSegment`/`distanceToPolyline`, `isTap`, `hitTest`, `nextOverride`.
+  DOM wiring: crossing-marker drawing in `redraw`; `onCalibPress`/`onCalibDrag`/`onCalibRelease`
+  on the same `canvas-press`/`-drag`/`-release` events `drawing.js` already listens to (never a
+  raw DOM listener, never `e.preventDefaultAction` — a drag still pans, a press a tool already
+  claimed never reaches here); `handleTap`, `sendClick`, `undo`; `state.undoStack` cleared on a
+  terrain/tier switch.
+- `raster-chart-viewer/static/index.html` — `drawingController` passed into
+  `PetrobrainCalibration.createController`; an "Undo" button (`#calib-undo-btn`).
+
+### Tests Added
+- `tests/test_paper_sheets.py` — `overrides_from_clicks`: latest-per-edge, null clears, ignores
+  other click kinds/malformed entries, and a direct repeated-call check that the override beats
+  `effective_state`'s own automated verdict every time.
+- `tests/test_chartlines.py` — `survey_to_json`/`survey_from_json` round trip (no prior test
+  covered this at all); non-finite px and non-finite profile field both refused at the cache
+  parse; `build_results` override beats automation across 3 simulated `--watch` iterations with
+  an unchanged click set.
+- `tests/test_calibration.py` — `parse_click_request`: accepts seam_toggle and every crossing
+  kind, refuses unknown kind/bad edge key/bad override/fractional or out-of-range lat-lon/px
+  outside the mosaic/non-finite numbers/a non-object body. Store: `add_click` stamps id +
+  bumps revision + persists across a new store instance; `delete_click` bumps revision and
+  404s on an unknown id without bumping; 429 at `CLICKS_MAX`. Routes: POST→GET→DELETE→GET
+  revision sequence; 400 on an invalid click body; 404 on an unknown click id and on an unknown
+  terrain/tier. Reviewer's optional suggestion: a 1200-segment results body between
+  `sheets.BODY_MAX_BYTES` (256 KiB) and `RESULTS_BODY_MAX_BYTES` (2 MiB) now succeeds (200),
+  not only the over-cap case.
+- `tests/js/calibration.test.mjs` — crossings kept/dropped in `parseResults` (fractional
+  lat/lon, non-finite px); `isTap` at and past the slop; `nextOverride`'s 3-state cycle;
+  `hitTest` nearest-visible-segment, never-targets-a-hidden-segment, null past the hit radius,
+  crossing-wins-a-tie, and nearer-of-the-two when not tied.
+
+### Checks
+- raster-chart-viewer: `ruff format --check .` pass (53 files); `ruff check .` pass;
+  `mypy --strict src` pass (14 files; also `tools/chartlines.py` clean and
+  `tools/fit_chart.py` unchanged from its pre-existing 2-error pyproj-missing baseline);
+  `pytest tests -q` 296 passed, 1 skipped (pre-existing: `test_projection_fit.py`'s pyproj
+  cross-check, same reason `fit_chart.py` can't be imported here); `node --test tests/js/*.test.
+  mjs` 276 passed; `node --check` on `calibration.js`, `drawing.js` and the extracted inline
+  `<script>` block of `index.html`.
+- `fast-tests.sh raster-chart-viewer` could not run directly: this worktree has no
+  `raster-chart-viewer/.venv` (a pre-existing constraint of this agent run, not introduced here)
+  and the script falls back to a global `pytest` that also does not exist. Ran the equivalent by
+  hand instead: `pytest --collect-only -q tests` (297 collected, confirming every module still
+  imports cleanly) plus the full `pytest tests -q` above — there are no `slow`-marked tests
+  anywhere in this subproject, so "fast" and "full" are the same set here.
+
+### Decisions not spelled out by the plan
+- **Every crossing tap defaults to `kind: "anchor"`** — no UI selector for `seed`/`check`/
+  `navaid` in this stage. `parse_click_request` accepts all four crossing kinds (tested
+  individually), so adding a selector later is additive, not a schema change.
+- **`--watch` never resurveys.** The plan states a click must be answered "in a few seconds";
+  `survey_graticule` takes the multi-minute first pass. So `--watch` only re-derives overrides
+  from the stored clicks via the existing `overrides_from_clicks` + `build_results(survey,
+  overrides, ...)` path on the one survey it loaded at startup — never re-running the localiser.
+- Threaded an `error: str = "invalid_results"` parameter through the existing low-level
+  validators (`_bad`/`_finite`/`_whole`/`_choice`/`_flag`/`_list`/`_obj`/`_PxCounter`) rather
+  than keep the `_choice_click`/`_whole_click`/`_finite_click` wrapper functions first written —
+  the wrappers caught `CalibrationError` and re-raised with a different `error` field, which
+  worked but duplicated every validator's call shape for one field. No behaviour difference.
+
+### Notable Discoveries
+- **`fit_chart.py` is not importable in any venv available to this task.** `pyproj` is not
+  installed in the main checkout's `.venv` (the one this agent borrowed for every check,
+  per task instructions) nor in any other venv reachable from this worktree — confirmed via
+  direct import attempts (`ModuleNotFoundError: No module named 'pyproj'`), and this matches
+  the pre-existing repo state: zero references to `fit_chart` anywhere under `tests/` before
+  this change, and `test_projection_fit.py`'s own pyproj cross-check already skips for the same
+  reason. `_calibrate_watch_loop`'s dependency-injection shape makes it testable once a pyproj
+  venv exists; until then, the "override beats automation on every re-run" guarantee is proved
+  at the `paper_sheets`/`chartlines` level instead (tests above), which needs no pyproj.
+- `overrides_from_clicks` and `CalibrationStore` deliberately do not share a click type: the
+  store's clicks are plain JSON dicts (already validated by `parse_click_request`), and
+  `paper_sheets.py` stays an offline-reusable module with no dependency on the runtime store's
+  types — it takes `Iterable[Mapping[str, Any]]`.
+
+### Comments pruned
+None — every comment edited in this stage described code this stage's own change touched
+directly (the calibration.py module docstring's clicks/revisions paragraphs, the server.py
+calibration-routes paragraph), and none of it was stale before the edit; nothing was cut.
