@@ -5,7 +5,8 @@ Subproject instructions for `dcs_coords`. Augments the root `CLAUDE.md`.
 ## What this is
 
 The single place DCS x/z <-> WGS84 lat/lon/MGRS/UTM coordinate math lives, shared in-process by
-`world-model`, `body-layer` and `raster-chart-viewer`'s offline chart-fit tool
+`world-model`, `body-layer`, `mission-interpreter` (all its MGRS <-> DCS position conversion,
+2026-12-11) and `raster-chart-viewer`'s offline chart-fit tool
 (`plans/hq-chart-layers/plan.md` Stage 1, U5). Moved verbatim out of `world-model/src/coordinates/`
 once a second subproject (`raster-chart-viewer`) needed the same theatre projection registry and
 MGRS/UTM math without importing world-model wholesale.

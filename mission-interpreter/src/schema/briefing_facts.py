@@ -30,6 +30,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from coords import position_to_mgrs
 from filter.relevance import (
     is_point_relevant_to_route,
     is_relevant_flight,
@@ -325,7 +326,7 @@ def build_briefing_facts(
     task = ownship_group.group.task if ownship_group is not None else None
     departure_field_name = _departure_field_name(ownship_group)
     bullseye_name = _bullseye_name(raw, own_side, world_client)
-    nav_table = _build_nav_table(ownship_group)
+    nav_table = _build_nav_table(ownship_group, enriched.theatre)
     loadout = _build_loadout(ownship_group)
     radio_presets = _build_radio_presets(ownship_group)
     own_route = _build_waypoints(
@@ -562,23 +563,6 @@ def _coalition_for_side(raw: RawMission, side: str) -> Coalition | None:
     return None
 
 
-def _mgrs_from_world_ref(world_ref: WorldRef | None) -> str | None:
-    """`describe_position`'s own `mgrs` field, already resolved onto
-    `world_ref` by MI-2's enrichment pass for this exact coordinate --
-    never a fresh `describe_position` call here (the raw JSON on
-    `world_ref.position` already carries every field that call would
-    return, `mgrs` included; a second lookup for a coordinate MI-2 already
-    resolved was a real, measured redundant query -- performance review,
-    `plans/mi-brief-prose/performance.md`). `None` when there is no
-    `world_ref` or the world-model build in use doesn't carry the field
-    (same posture `player_intent.main._with_mgrs` already established for
-    the legend question)."""
-    if world_ref is None:
-        return None
-    mgrs = world_ref.position.get("mgrs")
-    return mgrs if isinstance(mgrs, str) and mgrs else None
-
-
 def leg_bearing_distance_m(
     start_x: float, start_y: float, end_x: float, end_y: float
 ) -> tuple[float, float]:
@@ -596,7 +580,9 @@ def leg_bearing_distance_m(
     return math.degrees(math.atan2(dy, dx)) % 360.0, math.hypot(dx, dy)
 
 
-def _build_nav_table(ownship_group: EnrichedGroup | None) -> tuple[NavLeg, ...]:
+def _build_nav_table(
+    ownship_group: EnrichedGroup | None, theatre: str | None
+) -> tuple[NavLeg, ...]:
     if ownship_group is None or not ownship_group.route:
         return ()
     points = ownship_group.route
@@ -615,8 +601,10 @@ def _build_nav_table(ownship_group: EnrichedGroup | None) -> tuple[NavLeg, ...]:
                 distance_m=distance_m,
                 from_place_name=_route_point_name(points[index].world_ref),
                 to_place_name=_route_point_name(points[index + 1].world_ref),
-                to_mgrs=_mgrs_from_world_ref(points[index + 1].world_ref),
-                from_mgrs=_mgrs_from_world_ref(points[index].world_ref),
+                # MGRS converted in-process (`coords`), not read off the
+                # world-model's `describe_position` answer (user, 2026-12-11).
+                to_mgrs=position_to_mgrs(theatre, end.x, end.y),
+                from_mgrs=position_to_mgrs(theatre, start.x, start.y),
             )
         )
     return tuple(legs)
@@ -978,7 +966,7 @@ def _build_friendly_ground(
                 if raw_group.category not in _GROUND_CATEGORIES or not raw_group.units:
                     continue
                 unit = raw_group.units[0]
-                mgrs = _mgrs_from_world_ref(group.world_ref)
+                mgrs = position_to_mgrs(enriched.theatre, unit.x, unit.y)
                 grounds.append(
                     FriendlyGround(
                         name=raw_group.name,

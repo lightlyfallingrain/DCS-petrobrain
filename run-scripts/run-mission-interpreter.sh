@@ -23,7 +23,7 @@ if [ -n "$CHART_VIEWER_IP" ]; then
     CHART_VIEWER_ARGS=(--chart-viewer-url "http://$CHART_VIEWER_IP:7801/")
 fi
 pushd ../mission-interpreter/
-PYTHONPATH=src .venv/bin/python -m service \
+PYTHONPATH=src:../dcs-coords/src .venv/bin/python -m service \
     --host 0.0.0.0 \
     --no-questions \
     "${CHART_VIEWER_ARGS[@]}" \

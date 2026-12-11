@@ -62,6 +62,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from coords import position_to_mgrs
 from filter.crew_available import filter_crew_available
 from filter.type_prior import derive_type_priors
 from miz.reader import read_miz
@@ -236,15 +237,15 @@ def interpret(
 def _with_mgrs(
     candidate: LegendColourCandidate, world_client: WorldModelClient
 ) -> LegendColourCandidate:
-    """The legend question's location: the area's own MGRS, from the
-    world-model (the one place coordinate math lives). Left `None` when the
-    area has no readable outline or the world-model is an older build
-    without the `mgrs` field -- the question then names the label only."""
+    """The legend question's location: the area's own MGRS, converted
+    in-process by the shared `dcs_coords` library (`coords`), not asked of
+    world-model (user, 2026-12-11). `world_client` supplies only the
+    theatre. Left `None` when the area has no readable outline or the
+    point has no MGRS -- the question then names the label only."""
     if candidate.anchor is None:
         return candidate
-    position = world_client.get_describe_position(*candidate.anchor)
-    mgrs = position.get("mgrs")
-    if not isinstance(mgrs, str) or not mgrs:
+    mgrs = position_to_mgrs(world_client.theatre, *candidate.anchor)
+    if mgrs is None:
         return candidate
     return dataclasses.replace(candidate, mgrs=mgrs)
 

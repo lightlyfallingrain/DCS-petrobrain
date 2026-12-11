@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import copy
 import json
-import math
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -123,35 +122,6 @@ class WorldModelClient:
                     f"object, got {type(match).__name__}"
                 )
         return result
-
-    def get_mgrs_to_position(self, mgrs: str) -> tuple[float, float]:
-        """`GET /mgrs_to_position?mgrs=<mgrs>&theatre=<theatre>` -> `(x,
-        z)` in DCS-native coordinates (`plans/mi-brief-nav-edit/plan.md`)
-        -- the inverse of `/describe_position`'s own `mgrs` field. `mgrs`
-        must already be a full, resolved MGRS string (`nav_edit.
-        mgrs_input.complete_mgrs` is the caller-side step that produces
-        one from pilot shorthand); a parse failure or a position outside
-        the built region is a real caller error here, same posture as
-        every other method on this client -- never a degraded `None`."""
-        query = urllib.parse.urlencode({"mgrs": mgrs, "theatre": self.theatre})
-        result = self._get_json(f"/mgrs_to_position?{query}")
-        if not isinstance(result, dict):
-            raise WorldModelClientError(
-                f"expected a JSON object from /mgrs_to_position, got "
-                f"{type(result).__name__}"
-            )
-        x = result.get("x")
-        z = result.get("z")
-        if (
-            not isinstance(x, (int, float))
-            or not isinstance(z, (int, float))
-            or not (math.isfinite(x) and math.isfinite(z))
-        ):
-            raise WorldModelClientError(
-                f"expected {{'x': finite number, 'z': finite number}} from "
-                f"/mgrs_to_position, got {result!r}"
-            )
-        return float(x), float(z)
 
     def get_line_of_sight_clear(
         self,
