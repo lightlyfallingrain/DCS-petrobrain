@@ -282,3 +282,174 @@ call the plan misaligned.
    "mark 5 partly hidden, nothing seen," the same wording as half-hidden, never "unable, beyond
    range." Is that the behaviour you want for a fully-hidden mark, or should "unable, beyond
    range" still apply when nothing in the circle can be seen?
+
+## Plan check — Amendment 2 — 2026-12-11
+
+**Verdict:** CONCERNS. Both of the prior plan check's questions are answered and the plan amended
+accordingly; the terrain-pre-check answer (Q2) closes Finding 2 cleanly. The closing-line answer
+(Q1) is carried further than the question that produced it, and one of the two changes was not
+backfilled into the sections that would otherwise show it. Only the rows this amendment touches
+are re-checked below; every other E<n> row from the first plan check stands as it was.
+
+| expectation | stage | status |
+|---|---|---|
+| E2 — "unable, beyond range" at once, carries on | Amendment 2 (D2 widened: terrain checked before the scan starts; "unable, beyond range" when none of the circle is visible) | met — resolves the prior check's Finding 2 |
+| E4 — "clear" only for ground he could actually see; what he says when it ends | Amendment 2 ("Mark N scan complete, keeping an eye on it" whenever he reported something this scan; "mark N clear" / "mark N partly hidden, nothing seen" otherwise) | met, narrowed — see Finding 1 |
+
+### Findings
+
+1. **The closing-line answer covers more than the question it answered.** Lens: bounded knowledge
+   / the pilot would see.
+   - Question 1 asked specifically about the case where a contact was found **and** the rest of
+     the circle turned out fully visible: should he still say "mark 5 clear"? The user's answer —
+     "Mark N scan complete, keeping an eye on it" — settles exactly that case.
+   - The plan applies it more broadly: "Closing line after a scan in which he reported something"
+     — any outcome, including a contact found with the *rest* of the circle only partly visible.
+     Before this amendment, that case would have said "mark N partly hidden, nothing seen" after
+     the contact report; now it says the same "scan complete, keeping an eye on it" as the fully-
+     visible case, and the pilot is never told whether the unseen ground stayed unseen.
+   - This is the honesty distinction E4 itself establishes ("'Clear' is only said of ground he
+     could actually see") and the prior check's own Finding 2 turned on — collapsing it into one
+     wording whenever a contact happens to be found is a real narrowing of what the pilot is told,
+     not just a wording cleanup. The revisit branch (D7) is untouched by this — it never speaks
+     clear/partly-hidden wording either way, so this is specific to the first-scan closing line.
+   - Not large enough to call the plan misaligned — "keeping an eye on it" is true and the watch
+     does continue regardless — but it was not asked, and it is a real information loss relative
+     to what the plan already promised itself.
+
+2. **D2 widened, but only in the Amendment — the Decisions and Affected-modules sections still
+   read as before.** Lens: verify state, not the account of it.
+   - D2's own text (lines 149-160) describes `mark_look.reach()` as eye-range/cockpit-mask vs.
+     sight-envelope/bubble/cone, in that order — no terrain check. "Affected modules" (`belief/
+     mark_look.py`) still describes the reach check (D2) and the probe-point plan (D4) as the only
+     two things that module owns; nothing names a pre-scan terrain-visibility pass.
+   - Grepped the Stage 3 and Stage 4 test checklists: neither names a "fully hidden by terrain
+     before the scan starts → unable, beyond range" case. Stage 3 has
+     `test_mark_scan_beyond_range_neither_reach` (geometry only); Stage 4's tests are all about the
+     in-scan probe tri-state, not a pre-check.
+   - The behaviour itself is correctly decided and consistent with U3's budget priority (the
+     Amendment 2 paragraph says so explicitly: "Within U3's budget… never refuse on missing
+     probes"). The gap is purely that it exists in one paragraph at the bottom of the plan and
+     nowhere the Implementer would otherwise look for it — the same shape as this project's
+     recorded failure of an answered decision not being backfilled into every section that assumed
+     the old behaviour.
+
+### Questions for the user
+
+1. When a contact is found and the rest of the circle turns out only partly visible (not fully
+   clear), should "Mark N scan complete, keeping an eye on it" still be the whole of it, or should
+   the partly-hidden fact be added to that line?
+
+## Whole-plan check — 2026-12-11
+
+**Verdict:** ALIGNED on how the amendments interact with each other and with D2/D4/U3 — neither
+amendment reopens or contradicts an earlier one, and Amendment 2's terrain widening is a direct fix
+for a gap the first plan check itself raised. The plan's overall verdict stays CONCERNS, carried
+from the per-amendment check above (Findings 1-2), not from any amendment-interaction problem.
+
+Decisions/mechanisms touched by amendments, in order: U1 (radius ceiling, 10 km), U2 (no per-mark
+stop), U3 (expected-area checks get the shared probe budget first), the missing-mark wording and
+fly-to-mark readback (Amendment 1); the closing-line wording and D2's terrain widening (Amendment
+2).
+
+| amendment | earlier decision/mechanism it touches | meaning changed in flight? | finding |
+|---|---|---|---|
+| Amendment 1 — U1 = 10 km | D2/E2's reach check, the radius ceiling named in "Affected modules" (D11) | No — the ceiling matches `PLAYER_BUBBLE_RADIUS_M`, which already bounds what "reach" can mean; it closes an open number, it does not open a new path | none |
+| Amendment 1 — U3 = expected-area checks first | R1's probe-budget priority, D4's tri-state | No — this *is* R1's own recommendation, now confirmed rather than reversed | none |
+| Amendment 1 — missing-mark wording, fly-to-mark readback | E2, diagrams, D8's readback line | No — wording only, no state or priority changed | none |
+| Amendment 2 — closing line | D4's clear/partly-hidden wording, E4's honesty condition; D7's revisit branch is untouched by it | Partial — merges the clear/partly-hidden distinction into one wording whenever a contact is reported this scan; leaves the revisit branch exactly as D7 specified | Finding 1 above |
+| Amendment 2 — D2 widened (terrain pre-check) | D2's `reach()`, R1/U3's probe-budget priority, the first plan check's Finding 2 | Yes, deliberately — "reach" now means geometry **and** terrain visibility together, which is what the Settled section always said ("unable, beyond range" covers range/limits, the bubble, and terrain-hidden as three co-equal causes). This closes the earlier plan check's Finding 2 rather than opening a new gap, and it explicitly defers to U3's existing priority order instead of claiming its own budget | consistent with U3, but not backfilled into D2's own text or the test checklists — Finding 2 above |
+
+Checking the touched concepts against their own names: "reach" (D2) is the one concept either
+amendment changes the meaning of, and the change brings it *closer* to what "unable, beyond range"
+was always defined to mean (Settled section), not further from it — the opposite of the BL-16
+shape this check exists to catch. "watch_mark" (D5-D7) and `mark_flight_goal` (D8, Co-moving
+Fields) are untouched by both amendments.
+
+Root `CLAUDE.md` "Sane values, always" does not apply here in the way it did for BL-16: neither
+amendment touches a protective aircraft-control branch, a cap, or a priority between aircraft
+limits and a routine goal — both amendments are about scan wording and a terrain-visibility check
+on a perception task, not flight control. D8's heading-hold re-issue discipline (deadband, not
+every poll) is unchanged by either amendment.
+
+## Plan check — Amendment 3 — 2026-12-12
+
+Read from `feature/bl20-use-marks` tip (not this worktree's branch — not merged here; this check
+is against that content only, read with `git show feature/bl20-use-marks:plans/use-marks/plan.md`).
+
+**Verdict:** CONCERNS. Amendment 3 replaces the "nothing found" closing lines and sharpens, rather
+than resolves, Finding 1 above.
+
+Amendment 3, user verbatim: *"when nothing found: 'Mark N scan complete, no contancts, keeping an
+eye on it'"*. So the full set of closing lines is now:
+
+- something reported this scan: **"Mark N scan complete, keeping an eye on it."** (unchanged from
+  Amendment 2)
+- nothing found, circle fully visible: **"Mark N scan complete, no contacts, keeping an eye on
+  it."** (replaces "mark N clear")
+- nothing found, circle partly hidden: **open** — main-loop interim reading, explicitly flagged as
+  provisional: "Mark N scan complete, partly hidden, no contacts, keeping an eye on it."
+
+### Findings
+
+1. **Finding 1 (prior check) is sharpened, not resolved: the honesty distinction now exists on one
+   branch of E4 and not the other.** Lens: the pilot would see.
+   - Amendment 3 gives the "nothing found" branch exactly the distinction E4 asks for: fully-
+     visible and partly-hidden get different wording ("no contacts, keeping an eye on it" vs. the
+     interim "partly hidden, no contacts, keeping an eye on it").
+   - The "something reported" branch still has no such distinction — "Mark N scan complete,
+     keeping an eye on it" is said whether the rest of the circle was fully seen or only partly
+     seen, exactly as Finding 1 flagged before this amendment. Amendment 3 had the chance to close
+     that gap (it touches the same closing-line vocabulary) and did not.
+   - This is now an internal inconsistency the plan can point to in its own wording: two outcomes
+     that differ only in "was a contact also found" get different honesty treatment for the
+     identical underlying fact (part of the circle was never seen). A pilot who hears "partly
+     hidden, no contacts, keeping an eye on it" on one scan and "keeping an eye on it" (no
+     visibility caveat) on another, differing only by whether a contact happened to be there,
+     would reasonably read the second as fully seen — which the plan itself does not claim is
+     true.
+   - Still not large enough to call the plan misaligned on its own — the found-contact line is
+     true as far as it goes, and the watch continuing is the operative fact for the pilot's next
+     move either way — but worth the same one line from the user this finding already asked for,
+     now with Amendment 3's own wording as the natural template: "Mark N scan complete, partly
+     hidden, keeping an eye on it" (dropping "no contacts" since one was found) as the parallel
+     case.
+   - Finding 2 (D2's own Decision text and the Stage 3/4 test checklists not backfilled with the
+     terrain pre-check) is untouched by Amendment 3 and stands as before.
+
+2. **The one open branch is correctly flagged open, not assumed.** Lens: verify state, not the
+   account of it.
+   - Amendment 3 states the partly-hidden/nothing-found wording as the main loop's own interim
+     reading, explicitly labelled "open… until the user says otherwise," rather than silently
+     filling it in as settled. This is the right way to carry an unanswered case forward and is
+     not a finding against the plan — noted so the open item is not lost the way a `deferred` row
+     with no named target has been before: it is tracked here, by name, and should be asked
+     alongside Finding 1's question below rather than separately.
+
+### Questions for the user
+
+1. (Carried from the Amendment 2 check, sharpened by Amendment 3.) When a contact is found and the
+   rest of the circle turns out only partly visible, should the closing line stay "Mark N scan
+   complete, keeping an eye on it," or should it say so — e.g. "Mark N scan complete, partly
+   hidden, keeping an eye on it" — matching the distinction Amendment 3 just gave the no-contact
+   case?
+2. (Amendment 3's own open item.) Is "Mark N scan complete, partly hidden, no contacts, keeping an
+   eye on it" the line you want for nothing found with part of the circle hidden, or something
+   else?
+
+## Whole-plan check — Amendment 3 — 2026-12-12
+
+**Verdict:** ALIGNED on interaction — Amendment 3 only edits closing-line wording already scoped
+by Amendment 2 (the "something reported" vs. "nothing found" split) and touches no other
+decision, cap, or priority. It does not reopen D2's widened reach check, R1/U3's probe-budget
+order, D5-D7's watch/revisit mechanism, or D8's fly-to-mark goal. The plan's overall verdict stays
+CONCERNS, carried from Findings 1 (now sharpened) and 2 above — not from any new amendment
+interaction.
+
+| amendment | earlier decision/mechanism it touches | meaning changed in flight? | finding |
+|---|---|---|---|
+| Amendment 3 — nothing-found wording split (full vs. partly hidden) | Amendment 2's closing-line vocabulary, D4's tri-state, E4's honesty condition | Yes, for the no-contact branch only — adds the honesty distinction E4 asks for, which Amendment 2 had merged away; does not touch the contact-found branch, D5-D7's watch/revisit, D8, or R1/U3 | Finding 1 above (asymmetry between the two branches) |
+
+"Reach" (D2) and "watch_mark" (D5-D7) are unchanged by Amendment 3. No protective aircraft-control
+branch, cap, or priority is touched, so root `CLAUDE.md` "Sane values, always" does not apply to
+this amendment either.
