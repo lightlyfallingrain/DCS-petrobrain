@@ -913,7 +913,7 @@ The user read paper borders off the chart, using the viewer's MGRS overlay (zone
 - **Degree-line borders:** entered as `seam` overrides, one per edge, for every edge on 32E, 39E
   and 32N, and on 36N east of 33E. That is 33 clicks, posted by the main loop on the user's word.
   m39:39 (39-40N) stays `not_seam`: it is the user's earlier explicit setting and contradicts
-  "all of 39E", so it is asked.
+  "all of 39E". The user then confirmed it is a seam too ("yes"), and it is set.
 - **Off-grid border** (not on any degree line, so the edge model cannot hold it): about 36.19-36.24N
   from the chart's west edge to 32.94E, then south along 32.94E to the 36N line. Converted to
   lat/lon in `<state-dir>/calibration-Syria-32m.user-borders.json` (gitignored). It matches the
