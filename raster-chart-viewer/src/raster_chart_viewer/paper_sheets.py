@@ -25,16 +25,12 @@ import math
 import statistics
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from raster_chart_viewer.chartfit_solve import (
     ChartControl,
-    ProjectionFit,
     ProjectionModel,
     ResidualStats,
-    control_error_m,
-    fit_projection_model,
-    holdout_by_group,
 )
 
 LineKind = Literal["meridian", "parallel"]
@@ -268,6 +264,41 @@ def overrides_from_clicks(
     return overrides
 
 
+#: The near-Cyprus off-grid border (U20; coordinator instruction,
+#: 2026-12-11): the real border runs about 0.2 deg north of the 36N
+#: graticule line here, so these four segments are forced to `seam`
+#: for PAPER-SHEET BOOKKEEPING ONLY (`bookkeeping_states`) -- the
+#: overlay's outlines and labels then split P01/P02 north/south of 36N
+#: to match the real tint blocks. The per-cell fit (`fit_cells`) must
+#: *not* treat these as a two-sided seam: both adjacent cells read the
+#: one printed line as ordinary, shared data (`FIT_EXEMPT_SEAM_EDGES`,
+#: same four keys, opposite effect).
+OFF_GRID_BORDER_EDGES: tuple[str, ...] = ("p36:29", "p36:30", "p36:31", "p36:32")
+#: Alias at the per-cell fit's own call site, read-alike with the
+#: bookkeeping constant above but deliberately not the same name --
+#: the two call sites force opposite verdicts from the same four keys,
+#: and a single shared name would read as "the same decision twice".
+FIT_EXEMPT_SEAM_EDGES: frozenset[str] = frozenset(OFF_GRID_BORDER_EDGES)
+
+
+def bookkeeping_states(
+    auto: Mapping[str, EdgeState], overrides: Mapping[str, Override]
+) -> dict[str, EdgeState]:
+    """`auto`'s states with `OFF_GRID_BORDER_EDGES` forced to `seam` as
+    a baseline, for paper-sheet *assembly* only -- so the overlay's
+    sheet outlines and labels split there even though nothing in the
+    jog/tint/doubled signs necessarily does. The user's own
+    `overrides` (a seam toggle) still beats the forced baseline, same
+    as any other edge (`effective_state`): this is a default, not a
+    floor."""
+    return {
+        key: effective_state(
+            "seam" if key in OFF_GRID_BORDER_EDGES else state, overrides.get(key)
+        )
+        for key, state in auto.items()
+    }
+
+
 # --------------------------------------------------------------------------
 # Assembly.
 # --------------------------------------------------------------------------
@@ -406,213 +437,82 @@ def edge_between(a: Corner, b: Corner) -> tuple[GridEdge, bool]:
 
 
 # --------------------------------------------------------------------------
-# Per-sheet fit, ownership, held-out checks and verdicts (Stage 2.4).
+# Per-cell fit, ownership, held-out checks and verdicts (Stage 2.4b, U20).
+#
+# U20 (plan, "fit per 1 deg cell, not per sheet"): one affine per paper
+# sheet held out at 110-230 m even with the sheets correctly assembled
+# (`implementation.md`, "Main-loop experiment after Stage 2.4") -- the
+# paper is warped *within* a sheet. This section replaces the per-sheet
+# affine with a per-cell correction field (a Coons/transfinite patch of
+# `measured_px - base_projection_px`, built from the cell's own four
+# bounding lines) and keeps paper sheets as seam bookkeeping only: they
+# say which side of a jogged line a cell uses (`resolve_cell_seam_ownership`
+# below works directly on cells, not sheets, which is also why Stage
+# 2.4's per-sheet ownership comparison -- too coarse on an 8 deg x 7 deg
+# merged sheet to discriminate at all, the real-run finding above --
+# does not recur here: the comparison unit is now a single 1x1 cell).
 # --------------------------------------------------------------------------
 
 Verdict = Literal["good", "needs_click", "bad", "no_data"]
+Side = Literal["south", "east", "north", "west"]
+SIDES: tuple[Side, ...] = ("south", "east", "north", "west")
+#: Each side's own two *perpendicular* sides (never the opposite one) --
+#: the pair a Coons patch's ruled-surface estimate of that side is built
+#: from (plan, "Check": "predict each side from the other three ... by a
+#: ruled surface between the opposite sides").
+_PERPENDICULAR: dict[Side, tuple[Side, Side]] = {
+    "south": ("west", "east"),
+    "north": ("west", "east"),
+    "west": ("south", "north"),
+    "east": ("south", "north"),
+}
+#: Which of a cell's two grid corners (as `(d_lat, d_lon)` offsets from
+#: its own south-west corner) each side's two ends are.
+_CORNERS_FOR_SIDE: dict[Side, tuple[Corner, Corner]] = {
+    "south": ((0, 0), (0, 1)),
+    "north": ((1, 0), (1, 1)),
+    "west": ((0, 0), (1, 0)),
+    "east": ((0, 1), (1, 1)),
+}
 
-#: 1-D scan range/step for the shared TM shape (plan, "The model": "found
-#: by a 1-D scan over the shape ... every sheet's affine is fitted
-#: independently ... and the robust total residual is summed"). Centred
-#: on whatever shape the caller's seed model already carries (the
-#: survey's own globally-refit predictor), so this module names no
-#: chart-specific meridian itself.
-SHAPE_SCAN_RANGE_DEG = 1.0
-SHAPE_SCAN_STEP_DEG = 0.1
-
-#: A seam's samples go to whichever neighbour sheet explains them within
-#: this many robust sigmas of that sheet's own fit (plan, "Seam
-#: ownership, automated first": "within 2 robust sigmas").
+#: A seam's samples go to whichever neighbour cell explains them within
+#: this many robust sigmas of that cell's own fit (plan, "Seam
+#: ownership, automated first": "within 2 robust sigmas") -- unchanged
+#: from Stage 2.4, just compared cell-by-cell now rather than
+#: sheet-by-sheet.
 OWNERSHIP_SIGMA_K = 2.0
-#: Floor under a sheet's own robust sigma for that check, so a sheet
-#: whose own fit is already near-perfect (sigma near zero) does not fail
-#: every seam sample on a technicality.
+#: Floor under a cell's own robust sigma for that check, so a cell whose
+#: own fit is already near-perfect (sigma near zero) does not fail every
+#: seam sample on a technicality.
 OWNERSHIP_SIGMA_FLOOR_M = 10.0
 
-#: A sheet needs at least this many scalar residuals before a 6-parameter
-#: affine (shape fixed) is even attempted -- `_weighted_least_squares`'s
-#: own floor, restated here since `fit_projection_model` counts controls,
-#: not residuals, and a `point` control (an anchor click) contributes
-#: two residuals where a `meridian`/`parallel` sample contributes one.
-MIN_CONTROLS_FOR_SHEET_FIT = 6
+#: A cell's "other 3 edges" candidate needs at least this many of its
+#: own `(dx, dy)` offsets before its median/sigma is trusted for
+#: ownership comparison at all.
+MIN_CONTROLS_FOR_OWNERSHIP_FIT = 6
 
-#: U14, first cut (plan, "The model"): leave-one-line-out median/max for
-#: a "good" verdict, and the largest tolerated rejected fraction.
-GOOD_HOLDOUT_MEDIAN_M = 40.0
-GOOD_HOLDOUT_MAX_M = 100.0
-GOOD_MAX_REJECTED_FRACTION = 0.2
+#: An edge's own offset-curve fit is linear once it has at least this
+#: many samples (plan, "a low-order polynomial per edge"); fewer than
+#: this and the curve is a flat constant (one sample).
+EDGE_CURVE_LINEAR_MIN_SAMPLES = 2
+#: ... and promoted to quadratic once it has at least this many, so a
+#: short or sparse edge is never over-fit to its own noise.
+EDGE_CURVE_QUADRATIC_MIN_SAMPLES = 8
 
+#: A cell needs at least this many of its own four sides built from real
+#: (not ruled-surface-synthesised) data before any model is attempted at
+#: all (plan, "Missing sides": "fewer than 3 usable sides" -> verdict
+#: `needs_click`).
+MIN_USABLE_SIDES = 3
 
-def group_key(ctrl: ChartControl) -> str:
-    """Which printed line, or clicked crossing, `ctrl` belongs to, for
-    leave-one-line-out (plan, Stage 2.4 checks: "a neatline counts as a
-    line"). Every sample on the same whole-degree meridian or parallel
-    is the same line regardless of which 1-degree `GridEdge` segment
-    (`lo`) it was measured on -- unlike `ctrl.group`, which is the edge
-    key and so would split one printed line into several groups inside
-    a sheet taller or wider than one degree. A crossing click's own
-    `.group` (`"click:<id>"`, `_anchor_control`) is left as its own
-    singleton group: with `holdout_by_group`'s `min_group_size=2` that
-    means a click is never the one thing held out, matching the plan's
-    "lines", never clicks."""
-    if ctrl.kind in ("meridian", "parallel"):
-        return f"{ctrl.kind}:{ctrl.value:g}"
-    return ctrl.group or f"{ctrl.kind}:{ctrl.value:g}:{ctrl.value2:g}"
-
-
-def _sheet_edges(sheet: PaperSheet, all_cells: set[Cell]) -> tuple[set[str], set[str]]:
-    """`sheet`'s own edges, split into `owned` (the far cell is this
-    sheet's own, or has no data anywhere -- the mosaic's own edge, or an
-    interior line -- never an ownership question) and `contested` (the
-    far cell belongs to a *different* sheet in `all_cells`). Only a
-    `contested` edge can be `seam`/`unsure`: `assemble_sheets` already
-    joined every `not_seam`/`no_data` edge between two different cells
-    into one sheet, so an edge surviving as a boundary between two
-    *different* sheets is a real seam question -- the rare case of a
-    `seam`/`unsure` edge whose both cells end up in the *same* sheet by
-    another path (`PaperSheet.unsure`'s own case) counts as `owned`
-    here: there is no other sheet to give it to either way."""
-    members = set(sheet.cells)
-    owned: set[str] = set()
-    contested: set[str] = set()
-    for c in sheet.cells:
-        for e in cell_edges(c):
-            a, b = e.cells()
-            other = b if a == c else a
-            if other in members or other not in all_cells:
-                owned.add(e.key)
-            else:
-                contested.add(e.key)
-    return owned, contested
-
-
-def _seed_from(base_model: ProjectionModel, shape: float) -> ProjectionModel:
-    return ProjectionModel(
-        base_model.kind,
-        shape,
-        base_model.m11,
-        base_model.m12,
-        base_model.m21,
-        base_model.m22,
-        base_model.tx,
-        base_model.ty,
-    )
-
-
-def _fit_with_extra(
-    base: Sequence[ChartControl],
-    extra: Sequence[ChartControl],
-    seed: ProjectionModel,
-) -> ProjectionFit | None:
-    combined = [*base, *extra]
-    if len(combined) < MIN_CONTROLS_FOR_SHEET_FIT:
-        return None
-    try:
-        return fit_projection_model(combined, seed, fit_shape=False, iterations=20)
-    except ValueError:
-        return None
-
-
-def _resolve_one_seam(
-    samples: Sequence[ChartControl],
-    base_by_sheet: Mapping[str, Sequence[ChartControl]],
-    seed: ProjectionModel,
-) -> str | None:
-    """`samples` (one seam edge's accepted line samples) go to whichever
-    sheet's own fit -- its interior controls plus `samples` -- explains
-    them within `OWNERSHIP_SIGMA_K` robust sigmas of that fit's own
-    scale (floored at `OWNERSHIP_SIGMA_FLOOR_M`). A tie (both sheets
-    explain them, or neither does) is left unresolved: the plan's
-    "needs a click"."""
-    ok: list[str] = []
-    for sheet_id, base in base_by_sheet.items():
-        fit = _fit_with_extra(base, samples, seed)
-        if fit is None:
-            continue
-        errors = [control_error_m(fit.model, c) for c in samples]
-        threshold = OWNERSHIP_SIGMA_K * max(fit.robust_sigma_m, OWNERSHIP_SIGMA_FLOOR_M)
-        if statistics.median(errors) <= threshold:
-            ok.append(sheet_id)
-    if len(ok) == 1:
-        return ok[0]
-    return None
-
-
-def resolve_ownership(
-    sheets: Sequence[PaperSheet],
-    states: Mapping[str, EdgeState],
-    controls_by_edge: Mapping[str, Sequence[ChartControl]],
-    interior_controls: Mapping[str, Sequence[ChartControl]],
-    seed: ProjectionModel,
-) -> dict[str, str | None]:
-    """The owning sheet id for every `seam`/`unsure` edge with at least
-    one accepted sample -- or `None` when unresolved. An edge touching
-    only one sheet (the mosaic's own outer edge, or both its cells
-    already in the same sheet) is never ambiguous and costs no fit."""
-    sheet_of_cell: dict[Cell, str] = {c: s.id for s in sheets for c in s.cells}
-    owner: dict[str, str | None] = {}
-    for key, state in states.items():
-        if state not in ("seam", "unsure"):
-            continue
-        samples = controls_by_edge.get(key, [])
-        if not samples:
-            continue
-        edge = GridEdge.from_key(key)
-        a, b = edge.cells()
-        sa, sb = sheet_of_cell.get(a), sheet_of_cell.get(b)
-        if sa is None or sb is None or sa == sb:
-            owner[key] = sa if sa is not None else sb
-            continue
-        owner[key] = _resolve_one_seam(
-            samples,
-            {
-                sa: interior_controls.get(sa, []),
-                sb: interior_controls.get(sb, []),
-            },
-            seed,
-        )
-    return owner
-
-
-def scan_shared_shape(
-    sheet_controls: Mapping[str, Sequence[ChartControl]],
-    base_model: ProjectionModel,
-    *,
-    scan_range_deg: float = SHAPE_SCAN_RANGE_DEG,
-    scan_step_deg: float = SHAPE_SCAN_STEP_DEG,
-) -> float:
-    """The shared projection shape: the candidate in
-    `base_model.shape +/- scan_range_deg` (step `scan_step_deg`) whose
-    independent per-sheet fits have the lowest summed robust sigma
-    (`fit_projection_model`'s own Huber scale estimate, one per sheet
-    with enough controls to fit at all -- a sheet with too few says
-    nothing about the shape either way). Falls back to `base_model.shape`
-    unchanged if no candidate fits any sheet."""
-    n_steps = max(1, round(scan_range_deg / max(scan_step_deg, 1e-9)))
-    candidates = [
-        base_model.shape + i * scan_step_deg for i in range(-n_steps, n_steps + 1)
-    ]
-    best_shape = base_model.shape
-    best_total = math.inf
-    for shape in candidates:
-        seed = _seed_from(base_model, shape)
-        total = 0.0
-        any_fit = False
-        for controls in sheet_controls.values():
-            if len(controls) < MIN_CONTROLS_FOR_SHEET_FIT:
-                continue
-            try:
-                fit = fit_projection_model(
-                    controls, seed, fit_shape=False, iterations=20
-                )
-            except ValueError:
-                continue
-            total += fit.robust_sigma_m
-            any_fit = True
-        if any_fit and total < best_total:
-            best_total = total
-            best_shape = shape
-    return best_shape
+#: U20's own first cut of the "Check" bar (plan): the held-out-side
+#: median/max for a "good" verdict. Half of the U6/U7 navaid gate's own
+#: 100 m/200 m bar, same reasoning as Stage 2.4's U14 -- it leaves room
+#: for picking the navaid symbol itself and any DCS-vs-chart offset.
+CELL_GOOD_HELDOUT_MEDIAN_M = 50.0
+CELL_GOOD_HELDOUT_MAX_M = 150.0
+#: "bad: above 3x that" (plan) -- applied to each bound independently.
+CELL_BAD_FACTOR = 3.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -633,172 +533,14 @@ def _format_click_label(lat: int, lon: int) -> str:
     return f"click {abs(lat)}{lat_dir} {abs(lon)}{lon_dir}"
 
 
-def _requested_click_for(
-    sheet: PaperSheet, unresolved_edges: Sequence[str]
-) -> RequestedClick:
-    """ "the interior crossing nearest the sheet centre, otherwise a
-    corner on its own side of a seam" (plan, "Held-out validation, per
-    sheet"). A sheet at least 2 degrees on each side has a true interior
-    crossing at its centre; otherwise the nearest unresolved seam's own
-    end-point stands in, and failing that (no seam at all -- just too
-    few controls) the sheet's own south-west corner."""
-    lat0, lon0, lat1, lon1 = sheet.bounds
-    if lat1 - lat0 >= 2 and lon1 - lon0 >= 2:
-        lat, lon = (lat0 + lat1) // 2, (lon0 + lon1) // 2
-        return RequestedClick("anchor", lat, lon, _format_click_label(lat, lon))
-    if unresolved_edges:
-        edge = GridEdge.from_key(min(unresolved_edges))
-        (lat_a, lon_a), _ = edge.ends()
-        lat, lon = round(lat_a), round(lon_a)
-        return RequestedClick("anchor", lat, lon, _format_click_label(lat, lon))
-    return RequestedClick("anchor", lat0, lon0, _format_click_label(lat0, lon0))
-
-
-def _verdict_for(
-    holdout: ResidualStats, rejected_fraction: float, check_errors: Sequence[float]
-) -> tuple[Verdict, str]:
-    if holdout.n == 0:
-        # No line to spare for leave-one-out (e.g. a sheet owning a
-        # single short neatline): judge on the fit's own rejection rate.
-        if rejected_fraction > GOOD_MAX_REJECTED_FRACTION:
-            return (
-                "bad",
-                (
-                    f"{rejected_fraction:.0%} of controls rejected, "
-                    "no held-out line to check"
-                ),
-            )
-        return "good", "fit converged; too few lines to hold one out"
-    if (
-        holdout.median_m <= GOOD_HOLDOUT_MEDIAN_M
-        and holdout.max_m <= GOOD_HOLDOUT_MAX_M
-        and rejected_fraction <= GOOD_MAX_REJECTED_FRACTION
-        and (not check_errors or max(check_errors) <= GOOD_HOLDOUT_MAX_M)
-    ):
-        return "good", "held-out median/max and rejection rate within U14's bar"
-    return (
-        "bad",
-        (
-            f"held-out median {holdout.median_m:.1f} m / max {holdout.max_m:.1f} m, "
-            f"{rejected_fraction:.0%} rejected"
-        ),
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class SheetFitResult:
-    """One sheet's Stage 2.4 outcome. `model` is `None` exactly when
-    `verdict` is `no_data` or `needs_click` -- there is nothing to build
-    a runtime piece from yet. `holdout` is leave-one-line-out over the
-    sheet's own printed lines (`group_key`); `check_errors` are the
-    user's optional, never-fitted check clicks under the final fit, in
-    ground metres."""
-
-    sheet_id: str
-    model: ProjectionModel | None
-    n_fit_controls: int
-    n_rejected: int
-    holdout: ResidualStats
-    check_errors: tuple[float, ...]
-    verdict: Verdict
-    reason: str
-    requested_click: RequestedClick | None
-
-
-def _fit_one_sheet(
-    sheet: PaperSheet,
-    fit_controls: Sequence[ChartControl],
-    check_controls: Sequence[ChartControl],
-    unresolved_edges: Sequence[str],
-    base_model: ProjectionModel,
-    shape: float,
-) -> SheetFitResult:
-    empty = ResidualStats.from_values([])
-    if not fit_controls:
-        return SheetFitResult(
-            sheet.id,
-            None,
-            0,
-            0,
-            empty,
-            (),
-            "no_data",
-            "no graticule samples or anchor clicks on this sheet",
-            None,
-        )
-    if unresolved_edges or len(fit_controls) < MIN_CONTROLS_FOR_SHEET_FIT:
-        reason = (
-            f"seam ownership unresolved on {len(unresolved_edges)} edge(s)"
-            if unresolved_edges
-            else (
-                f"only {len(fit_controls)} controls, need at least "
-                f"{MIN_CONTROLS_FOR_SHEET_FIT}"
-            )
-        )
-        return SheetFitResult(
-            sheet.id,
-            None,
-            len(fit_controls),
-            0,
-            empty,
-            (),
-            "needs_click",
-            reason,
-            _requested_click_for(sheet, unresolved_edges),
-        )
-    seed = _seed_from(base_model, shape)
-    try:
-        fit = fit_projection_model(fit_controls, seed, fit_shape=False, iterations=40)
-    except ValueError as exc:
-        return SheetFitResult(
-            sheet.id,
-            None,
-            len(fit_controls),
-            0,
-            empty,
-            (),
-            "needs_click",
-            str(exc),
-            _requested_click_for(sheet, unresolved_edges),
-        )
-    rejected_fraction = len(fit.rejected) / len(fit_controls)
-    try:
-        # Leaving out a whole line can itself drop below
-        # `MIN_CONTROLS_FOR_SHEET_FIT` on a sparse sheet (few lines, or
-        # one line plus a single anchor) -- `fit_projection_model` then
-        # raises inside `holdout_by_group`. Treated the same as "too few
-        # lines to hold one out", never a crash.
-        overall_holdout = holdout_by_group(
-            fit_controls,
-            seed,
-            group_key,
-            fit_shape=False,
-            iterations=20,
-            min_group_size=2,
-        ).overall
-    except ValueError:
-        overall_holdout = empty
-    check_errors = tuple(control_error_m(fit.model, c) for c in check_controls)
-    verdict, reason = _verdict_for(overall_holdout, rejected_fraction, check_errors)
-    if verdict == "bad":
-        by_edge_rejected: dict[str, int] = {}
-        for ctrl, kept in zip(fit_controls, fit.kept, strict=True):
-            if not kept:
-                by_edge_rejected[ctrl.group] = by_edge_rejected.get(ctrl.group, 0) + 1
-        if by_edge_rejected:
-            worst = max(by_edge_rejected, key=lambda k: by_edge_rejected[k])
-            reason += f"; most rejected samples on {worst} ({by_edge_rejected[worst]})"
-    return SheetFitResult(
-        sheet.id,
-        fit.model,
-        len(fit_controls),
-        len(fit.rejected),
-        overall_holdout,
-        check_errors,
-        verdict,
-        reason,
-        None,
-    )
+def _requested_click_for_cell(cell: Cell, missing: Sequence[Side]) -> RequestedClick:
+    """A corner of `cell` worth clicking: next to its first missing
+    side, or the cell's own south-west corner when nothing is missing
+    (plan, "Missing sides": "uses an anchor click on its corners")."""
+    lat0, lon0 = cell
+    d_lat, d_lon = _CORNERS_FOR_SIDE[missing[0]][0] if missing else (0, 0)
+    lat, lon = lat0 + d_lat, lon0 + d_lon
+    return RequestedClick("anchor", lat, lon, _format_click_label(lat, lon))
 
 
 def _anchor_control(click: Mapping[str, Any]) -> ChartControl | None:
@@ -835,36 +577,486 @@ def _anchor_control(click: Mapping[str, Any]) -> ChartControl | None:
         return None
 
 
+def _offset_stats(
+    offsets: Sequence[tuple[float, float]],
+) -> tuple[float, float, float]:
+    """Median `(dx, dy)` px offset and robust sigma (px, 1.4826*MAD) of
+    a set of offsets from the base projection."""
+    mdx = statistics.median(o[0] for o in offsets)
+    mdy = statistics.median(o[1] for o in offsets)
+    dev = [math.hypot(o[0] - mdx, o[1] - mdy) for o in offsets]
+    sigma_px = 1.4826 * statistics.median(dev) + 1e-6
+    return mdx, mdy, sigma_px
+
+
+def _offset_of(
+    ctrl: ChartControl, base_model: ProjectionModel
+) -> tuple[float, float] | None:
+    """An anchor click's own `(dx, dy)` offset from the base projection
+    -- `ctrl.value`/`value2` are already its exact lat/lon, so (unlike
+    `_edge_sample`) no edge is needed to know the target position."""
+    if ctrl.kind != "point":
+        return None
+    base_px = base_model.latlon_to_px(ctrl.value, ctrl.value2)
+    return ctrl.px[0] - base_px[0], ctrl.px[1] - base_px[1]
+
+
+def _resolve_one_seam(
+    sample_offsets: Sequence[tuple[float, float]],
+    base_offsets_by_id: Mapping[str, Sequence[tuple[float, float]]],
+    metres_per_px: float,
+) -> str | None:
+    """`sample_offsets` (one seam edge's own accepted-line offsets from
+    the base projection) go to whichever candidate's own offsets
+    explain them within `OWNERSHIP_SIGMA_K` robust sigmas of that
+    candidate's own scale (floored at `OWNERSHIP_SIGMA_FLOOR_M`),
+    compared directly in the offset field -- `EdgeCurve`'s own domain,
+    not a refit projection model. A refit was tried first and rejected:
+    a cell's own three non-seam edges are always two lines in one
+    direction and one in the other, which cannot identify a general
+    6-parameter affine uniquely (two solutions residual-free on the
+    training lines but hundreds of metres apart on the ground); Gauss-
+    Newton then locked onto whichever residual-free solution happened
+    to sit near the shared seed, independent of which candidate was
+    actually right. Caught by `test_fit_cells_seam_cell_uses_own_side`
+    reading unresolved before this was fixed. A tie (both candidates
+    explain the samples, or neither does) is left unresolved: the
+    plan's "needs a click". Generic over what a candidate *is* --
+    Stage 2.4 called this with one candidate per paper sheet,
+    `resolve_cell_seam_ownership` below with one per cell."""
+    ok: list[str] = []
+    for candidate_id, offsets in base_offsets_by_id.items():
+        if len(offsets) < MIN_CONTROLS_FOR_OWNERSHIP_FIT:
+            continue
+        mdx, mdy, sigma_px = _offset_stats(offsets)
+        errors_m = [
+            metres_per_px * math.hypot(dx - mdx, dy - mdy) for dx, dy in sample_offsets
+        ]
+        threshold = OWNERSHIP_SIGMA_K * max(
+            metres_per_px * sigma_px, OWNERSHIP_SIGMA_FLOOR_M
+        )
+        if statistics.median(errors_m) <= threshold:
+            ok.append(candidate_id)
+    if len(ok) == 1:
+        return ok[0]
+    return None
+
+
+def _cell_key(cell: Cell) -> str:
+    return f"{cell[0]}_{cell[1]}"
+
+
+def resolve_cell_seam_ownership(
+    all_cells: set[Cell],
+    states: Mapping[str, EdgeState],
+    controls_by_edge: Mapping[str, Sequence[ChartControl]],
+    anchor_by_cell: Mapping[Cell, Sequence[ChartControl]],
+    base_model: ProjectionModel,
+    metres_per_px: float,
+) -> dict[str, Cell | None]:
+    """The owning cell for every `seam`/`unsure` edge (`FIT_EXEMPT_SEAM_EDGES`
+    excluded -- U20's off-grid border is never a two-sided seam for the
+    fit) with at least one accepted sample, between two cells that both
+    have data -- or `None` when unresolved. Each candidate's own base is
+    its *other* three edges' own measured samples plus its anchor
+    clicks, which is what fixes Stage 2.4's real-run failure: a whole
+    paper sheet's interior was too sloppy a model to discriminate
+    (`implementation.md`); a single cell's other three edges are not."""
+    owner: dict[str, Cell | None] = {}
+    seen: set[str] = set()
+    for cell in all_cells:
+        for edge in cell_edges(cell):
+            key = edge.key
+            if key in seen or key in FIT_EXEMPT_SEAM_EDGES:
+                continue
+            if states.get(key, "no_data") not in ("seam", "unsure"):
+                continue
+            samples = controls_by_edge.get(key, [])
+            if not samples:
+                continue
+            a, b = edge.cells()
+            if a not in all_cells or b not in all_cells:
+                continue
+            seen.add(key)
+            sample_offsets = [
+                (s[1], s[2])
+                for c in samples
+                if (s := _edge_sample(edge, c, base_model)) is not None
+            ]
+            if not sample_offsets:
+                owner[key] = None
+                continue
+            base_offsets_by_id: dict[str, list[tuple[float, float]]] = {}
+            for c in (a, b):
+                own: list[tuple[float, float]] = []
+                for other_edge in cell_edges(c):
+                    if other_edge.key == key:
+                        continue
+                    for ctrl in controls_by_edge.get(other_edge.key, []):
+                        s = _edge_sample(other_edge, ctrl, base_model)
+                        if s is not None:
+                            own.append((s[1], s[2]))
+                for ctrl in anchor_by_cell.get(c, []):
+                    o = _offset_of(ctrl, base_model)
+                    if o is not None:
+                        own.append(o)
+                base_offsets_by_id[_cell_key(c)] = own
+            resolved = _resolve_one_seam(
+                sample_offsets, base_offsets_by_id, metres_per_px
+            )
+            owner[key] = (
+                None if resolved is None else (a if resolved == _cell_key(a) else b)
+            )
+    return owner
+
+
+def _fraction_along(edge: GridEdge, lat: float, lon: float) -> float:
+    """`lat`/`lon`'s own fraction along `edge` (`0.0` at `edge.ends()`'s
+    first end, `1.0` at its second), unclamped."""
+    (lat0, lon0), (lat1, lon1) = edge.ends()
+    if edge.kind == "meridian":
+        span = lat1 - lat0
+        return 0.0 if span == 0.0 else (lat - lat0) / span
+    span = lon1 - lon0
+    return 0.0 if span == 0.0 else (lon - lon0) / span
+
+
+def _edge_sample(
+    edge: GridEdge, ctrl: ChartControl, base_model: ProjectionModel
+) -> tuple[float, float, float] | None:
+    """`ctrl`'s own `(t, dx, dy)` sample for `edge`'s offset curve:
+    `measured_px - base_model.latlon_to_px(true lat/lon)` at `ctrl`'s
+    own position along the edge; `None` if `ctrl` is not a sample of
+    this edge at all.
+
+    `meridian`/`parallel`: `ctrl.group` already names the exact
+    `GridEdge` it was measured on (`chartlines._controls`/
+    `_secondary_controls`); `t` comes from the base projection's own
+    inverse at the measured px, close enough to order/parameterise the
+    sample -- the across-line error being modelled is tens of px
+    against a ~90 km edge.
+
+    `point` (an anchor/check click, always at a whole-degree crossing,
+    `_anchor_control`): `ctrl.value`/`value2` are the crossing's *exact*
+    lat/lon, so this only matches when that crossing is one of `edge`'s
+    own two ends, and `t` is then exactly `0.0` or `1.0`."""
+    if ctrl.kind in ("meridian", "parallel"):
+        if ctrl.group != edge.key:
+            return None
+        lat, lon = base_model.px_to_latlon(*ctrl.px)
+        t = min(1.0, max(0.0, _fraction_along(edge, lat, lon)))
+        target_lat, target_lon = edge.latlon_at(t)
+    elif ctrl.kind == "point":
+        (lat0, lon0), (lat1, lon1) = edge.ends()
+        if (ctrl.value, ctrl.value2) not in ((lat0, lon0), (lat1, lon1)):
+            return None
+        target_lat, target_lon = ctrl.value, ctrl.value2
+    else:
+        return None
+    base_px = base_model.latlon_to_px(target_lat, target_lon)
+    t_final = _fraction_along(edge, target_lat, target_lon)
+    return t_final, ctrl.px[0] - base_px[0], ctrl.px[1] - base_px[1]
+
+
 @dataclass(frozen=True, slots=True)
-class SheetFitSet:
-    shape: float
-    by_id: dict[str, SheetFitResult]
+class EdgeCurve:
+    """A low-order polynomial fit of the offset field `measured_px -
+    base_projection_px` along one `GridEdge`, in the edge's own
+    parameter `t` (`0` at `GridEdge.ends()`'s first end). A Coons patch
+    built from four of these is exact at the cell's boundary (plan,
+    "Cell model"). `n_samples` is `0` for a curve synthesised by
+    `_predict_side`'s ruled surface rather than fit from real data --
+    the distinction a report needs to tell "measured" from "borrowed"."""
+
+    degree: int
+    coeffs_dx: tuple[float, ...]
+    coeffs_dy: tuple[float, ...]
+    n_samples: int
+
+    def offset_at(self, t: float) -> tuple[float, float]:
+        basis = [t**k for k in range(self.degree + 1)]
+        dx = sum(c * b for c, b in zip(self.coeffs_dx, basis, strict=True))
+        dy = sum(c * b for c, b in zip(self.coeffs_dy, basis, strict=True))
+        return dx, dy
 
 
-def fit_sheets(
-    sheets: Sequence[PaperSheet],
+def _poly1d_fit(
+    ts: Sequence[float], ys: Sequence[float], degree: int
+) -> tuple[float, ...]:
+    """Ordinary least squares, `y ~ sum(c_k * t**k)`: small and
+    self-contained (at most 3 unknowns, `EDGE_CURVE_QUADRATIC_MIN_SAMPLES`'s
+    own degree 2) -- this is the offset field's own curve-smoothing
+    concern, not the projection maths `chartfit_solve.
+    _weighted_least_squares` solves, so that module's (deliberately
+    module-private) solver is not reached into. Raises `ValueError` if
+    the normal-equation system is singular (e.g. every sample at the
+    same `t`)."""
+    n = degree + 1
+    rows = [[t**k for k in range(n)] for t in ts]
+    xtx = [[0.0] * n for _ in range(n)]
+    xty = [0.0] * n
+    for row, y in zip(rows, ys, strict=True):
+        for i in range(n):
+            xty[i] += row[i] * y
+            for j in range(n):
+                xtx[i][j] += row[i] * row[j]
+    aug = [xtx[i] + [xty[i]] for i in range(n)]
+    for col in range(n):
+        pivot = max(range(col, n), key=lambda r: abs(aug[r][col]))
+        if abs(aug[pivot][col]) < 1e-9:
+            raise ValueError("singular edge-curve fit")
+        aug[col], aug[pivot] = aug[pivot], aug[col]
+        factor = aug[col][col]
+        aug[col] = [v / factor for v in aug[col]]
+        for r in range(n):
+            if r == col:
+                continue
+            f = aug[r][col]
+            if f != 0.0:
+                aug[r] = [v - f * aug[col][i] for i, v in enumerate(aug[r])]
+    return tuple(aug[r][n] for r in range(n))
+
+
+def fit_edge_curve(samples: Sequence[tuple[float, float, float]]) -> EdgeCurve | None:
+    """`samples`: `(t, dx, dy)` triples (`_edge_sample`). `None` with
+    none at all -- a genuinely missing side. Degree 0 (constant) with
+    exactly one sample; degree 1 from `EDGE_CURVE_LINEAR_MIN_SAMPLES`;
+    degree 2 from `EDGE_CURVE_QUADRATIC_MIN_SAMPLES`."""
+    if not samples:
+        return None
+    ts = [s[0] for s in samples]
+    dxs = [s[1] for s in samples]
+    dys = [s[2] for s in samples]
+    if len(samples) >= EDGE_CURVE_QUADRATIC_MIN_SAMPLES:
+        degree = 2
+    elif len(samples) >= EDGE_CURVE_LINEAR_MIN_SAMPLES:
+        degree = 1
+    else:
+        degree = 0
+    try:
+        coeffs_dx = _poly1d_fit(ts, dxs, degree)
+        coeffs_dy = _poly1d_fit(ts, dys, degree)
+    except ValueError:
+        # Collinear/duplicate `t`s at the attempted degree (e.g. every
+        # sample fell at the same crossing) -- the mean offset is
+        # always solvable with >= 1 sample.
+        coeffs_dx = (statistics.mean(dxs),)
+        coeffs_dy = (statistics.mean(dys),)
+        degree = 0
+    return EdgeCurve(degree, coeffs_dx, coeffs_dy, len(samples))
+
+
+def _ruled_surface_curve(
+    at_u0: tuple[float, float], at_u1: tuple[float, float]
+) -> EdgeCurve:
+    """A degree-1 stand-in curve, `(1-t)*at_u0 + t*at_u1` (plan,
+    "Check": "a ruled surface between the opposite sides") -- used both
+    to synthesise a genuinely missing side so the Coons patch still has
+    all four, and, with a held-out side's own corners substituted for
+    `at_u0`/`at_u1`, to predict that side for the held-out check."""
+    return EdgeCurve(
+        1,
+        (at_u0[0], at_u1[0] - at_u0[0]),
+        (at_u0[1], at_u1[1] - at_u0[1]),
+        0,
+    )
+
+
+#: For each side, which two perpendicular sides its ruled-surface
+#: estimate comes from -- the first at the predicted side's own `t=0`
+#: end, the second at its own `t=1` end -- and at which of *their* own
+#: parameters. `south`/`north` (`parallel`, `t` = `u`, west to east)
+#: read west/east the same way round; `west`/`east` (`meridian`, `t` =
+#: `1 - v`, since `GridEdge.ends()` runs north -> south) must read
+#: `north` first and `south` second, the opposite order, or the
+#: predicted curve's own `t=0`/`t=1` land on the wrong corner -- a
+#: shared formula/order for all four sides got this wrong twice
+#: (silently -- no type error or crash): once in the `t` values
+#: (caught by manual re-derivation before any test ran), and once more
+#: in this argument order, caught only by
+#: `test_predict_side_reads_each_perpendiculars_own_t_correctly`
+#: actually failing after the first fix.
+_RULED_SURFACE_PARAMS: dict[Side, tuple[Side, float, Side, float]] = {
+    "south": ("west", 1.0, "east", 1.0),
+    "north": ("west", 0.0, "east", 0.0),
+    "west": ("north", 0.0, "south", 0.0),
+    "east": ("north", 1.0, "south", 1.0),
+}
+
+
+def _predict_side(side: Side, curves: Mapping[Side, EdgeCurve]) -> EdgeCurve:
+    """`side`'s ruled-surface estimate from its own two *perpendicular*
+    sides in `curves` (both must be present -- the caller checks)."""
+    perp_a, t_a, perp_b, t_b = _RULED_SURFACE_PARAMS[side]
+    return _ruled_surface_curve(
+        curves[perp_a].offset_at(t_a), curves[perp_b].offset_at(t_b)
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class CellModel:
+    """The per-cell correction field: `measured_px(lat, lon) =
+    base_model.latlon_to_px(lat, lon) + offset_at(u, v)`, `u`/`v` the
+    cell-local fraction in `[0, 1]` (`u` = longitude fraction, `v` =
+    latitude fraction, `(0, 0)` at the cell's own south-west corner).
+    `offset_at` is the Coons/transfinite patch of the four boundary
+    curves (plan, "Cell model")."""
+
+    cell: Cell
+    south: EdgeCurve
+    east: EdgeCurve
+    north: EdgeCurve
+    west: EdgeCurve
+
+    def offset_at(self, u: float, v: float) -> tuple[float, float]:
+        c0x, c0y = self.south.offset_at(u)
+        c1x, c1y = self.north.offset_at(u)
+        d0x, d0y = self.west.offset_at(1.0 - v)
+        d1x, d1y = self.east.offset_at(1.0 - v)
+        c00x, c00y = self.south.offset_at(0.0)
+        c10x, c10y = self.south.offset_at(1.0)
+        c01x, c01y = self.north.offset_at(0.0)
+        c11x, c11y = self.north.offset_at(1.0)
+        bx = (1 - u) * (1 - v) * c00x + u * (1 - v) * c10x
+        bx += (1 - u) * v * c01x + u * v * c11x
+        by = (1 - u) * (1 - v) * c00y + u * (1 - v) * c10y
+        by += (1 - u) * v * c01y + u * v * c11y
+        return (
+            (1 - v) * c0x + v * c1x + (1 - u) * d0x + u * d1x - bx,
+            (1 - v) * c0y + v * c1y + (1 - u) * d0y + u * d1y - by,
+        )
+
+    def predict_px(
+        self, base_model: ProjectionModel, lat: float, lon: float
+    ) -> tuple[float, float]:
+        lat0, lon0 = self.cell
+        u, v = lon - lon0, lat - lat0
+        base_px = base_model.latlon_to_px(lat, lon)
+        dx, dy = self.offset_at(u, v)
+        return base_px[0] + dx, base_px[1] + dy
+
+
+def _control_error_px(
+    model: CellModel, base_model: ProjectionModel, ctrl: ChartControl
+) -> float:
+    predicted = model.predict_px(base_model, ctrl.value, ctrl.value2)
+    return math.hypot(predicted[0] - ctrl.px[0], predicted[1] - ctrl.px[1])
+
+
+def _verdict_for_cell(
+    held_out: ResidualStats, check_errors: Sequence[float]
+) -> tuple[Verdict, str]:
+    good = (
+        held_out.median_m <= CELL_GOOD_HELDOUT_MEDIAN_M
+        and held_out.max_m <= CELL_GOOD_HELDOUT_MAX_M
+        and (not check_errors or max(check_errors) <= CELL_GOOD_HELDOUT_MAX_M)
+    )
+    detail = f"held-out median {held_out.median_m:.1f} m / max {held_out.max_m:.1f} m"
+    if good:
+        return "good", f"{detail}, within U20's first-cut bar"
+    bad = (
+        held_out.median_m > CELL_BAD_FACTOR * CELL_GOOD_HELDOUT_MEDIAN_M
+        or held_out.max_m > CELL_BAD_FACTOR * CELL_GOOD_HELDOUT_MAX_M
+    )
+    if bad:
+        return "bad", f"{detail}, exceeds {CELL_BAD_FACTOR:g}x the good bar"
+    return "needs_click", f"{detail}, between good and bad"
+
+
+@dataclass(frozen=True, slots=True)
+class CellFitResult:
+    """One 1x1 cell's Stage 2.4b outcome. `model` is `None` exactly when
+    `verdict` is `no_data` or `needs_click` for having fewer than
+    `MIN_USABLE_SIDES` real sides -- there is nothing to build a Coons
+    patch from yet. `held_out` is the ruled-surface check (plan,
+    "Check": predicting each side from the other three); `check_errors`
+    are the user's optional, never-fitted check clicks against the
+    final model, in ground metres."""
+
+    cell: Cell
+    model: CellModel | None
+    n_sides: int
+    held_out: ResidualStats
+    check_errors: tuple[float, ...]
+    verdict: Verdict
+    reason: str
+    requested_click: RequestedClick | None
+
+
+def _cell_samples(
+    cell: Cell,
+    states: Mapping[str, EdgeState],
+    controls_by_edge: Mapping[str, Sequence[ChartControl]],
+    secondary_by_edge: Mapping[str, Sequence[ChartControl]],
+    anchor_controls: Sequence[ChartControl],
+    owner: Mapping[str, Cell | None],
+    base_model: ProjectionModel,
+) -> dict[Side, list[tuple[float, float, float]]]:
+    """`cell`'s own `(t, dx, dy)` samples for each of its four sides
+    (plan, "Seams": "each cell uses its own sheet's side of the line").
+    A non-seam edge (`FIT_EXEMPT_SEAM_EDGES` included) is shared data --
+    both neighbour cells read the identical measured samples, so they
+    agree there automatically. On a seam edge, the owning cell (per
+    `resolve_cell_seam_ownership`) uses the measured ("primary") samples
+    as normal; the other cell, and either cell when ownership did not
+    resolve, uses "the measured jog" -- the doubled line's own measured
+    samples (`secondary_by_edge`, wherever a segment showed one) --
+    falling through to a genuinely missing side if there is none."""
+    south, east, north, west = cell_edges(cell)
+    edges: dict[Side, GridEdge] = {
+        "south": south,
+        "east": east,
+        "north": north,
+        "west": west,
+    }
+    out: dict[Side, list[tuple[float, float, float]]] = {}
+    for side, edge in edges.items():
+        is_seam = edge.key not in FIT_EXEMPT_SEAM_EDGES and states.get(
+            edge.key, "no_data"
+        ) in ("seam", "unsure")
+        use_secondary = is_seam and owner.get(edge.key) != cell
+        source = secondary_by_edge if use_secondary else controls_by_edge
+        samples = [
+            s
+            for c in (*source.get(edge.key, ()), *anchor_controls)
+            if (s := _edge_sample(edge, c, base_model)) is not None
+        ]
+        out[side] = samples
+    return out
+
+
+def fit_cells(
+    cells: Iterable[Cell],
     states: Mapping[str, EdgeState],
     controls: Sequence[ChartControl],
+    secondary_controls: Sequence[ChartControl],
     crossing_clicks: Iterable[Mapping[str, Any]],
     base_model: ProjectionModel,
-) -> SheetFitSet:
-    """Stage 2.4: the shape scan, seam ownership, the per-sheet affine on
-    the shared shape, held-out checks and the verdict, for every sheet in
-    `sheets` (plan, "The model" / "The sheet map").
+    metres_per_px: float,
+) -> dict[Cell, CellFitResult]:
+    """Stage 2.4b / U20: the per-cell Coons-patch correction field, seam
+    ownership, held-out checks and the verdict, for every cell in
+    `cells` (plan, "Cell model" / "Seams" / "Missing sides" / "Check").
 
-    `controls` is every accepted graticule sample (`chartlines._controls`'
-    shape: `.group` is the `GridEdge` key it was measured on). An
-    `anchor` click contributes to the fit of every sheet whose bounds
-    contain its lat/lon (on a shared corner, that is both neighbours --
-    exactly how it "settles seam ownership as a side effect", plan);
-    `check` is held out only, never fitted; every other click kind is
-    ignored here."""
-    by_edge: dict[str, list[ChartControl]] = {}
+    `controls` is every accepted graticule sample
+    (`chartlines._controls`'s shape: `.group` is the `GridEdge` key it
+    was measured on); `secondary_controls` is the hidden neighbour's own
+    doubled-line samples (`chartlines._secondary_controls`), same
+    shape. An `anchor` click contributes to every cell whose bounds
+    contain its lat/lon (on a shared corner, that is up to four
+    neighbours); `check` is held out only, never fitted; every other
+    click kind is ignored here."""
+    cell_list = list(cells)
+    all_cells = set(cell_list)
+    controls_by_edge: dict[str, list[ChartControl]] = {}
     for c in controls:
-        by_edge.setdefault(c.group, []).append(c)
+        controls_by_edge.setdefault(c.group, []).append(c)
+    secondary_by_edge: dict[str, list[ChartControl]] = {}
+    for c in secondary_controls:
+        secondary_by_edge.setdefault(c.group, []).append(c)
 
-    anchor_by_sheet: dict[str, list[ChartControl]] = {s.id: [] for s in sheets}
-    check_by_sheet: dict[str, list[ChartControl]] = {s.id: [] for s in sheets}
+    anchor_by_cell: dict[Cell, list[ChartControl]] = {c: [] for c in cell_list}
+    check_by_cell: dict[Cell, list[ChartControl]] = {c: [] for c in cell_list}
     for click in crossing_clicks:
         kind = click.get("kind")
         if kind not in ("anchor", "check"):
@@ -873,51 +1065,91 @@ def fit_sheets(
         if ctrl is None:
             continue
         lat, lon = int(ctrl.value), int(ctrl.value2)
-        target = anchor_by_sheet if kind == "anchor" else check_by_sheet
-        for sheet in sheets:
-            lat0, lon0, lat1, lon1 = sheet.bounds
-            if lat0 <= lat <= lat1 and lon0 <= lon <= lon1:
-                target[sheet.id].append(ctrl)
+        target = anchor_by_cell if kind == "anchor" else check_by_cell
+        for cell in cell_list:
+            if cell[0] <= lat <= cell[0] + 1 and cell[1] <= lon <= cell[1] + 1:
+                target[cell].append(ctrl)
 
-    all_cells: set[Cell] = {c for s in sheets for c in s.cells}
-    edges_by_sheet = {s.id: _sheet_edges(s, all_cells) for s in sheets}
-    owned_edges = {sid: e[0] for sid, e in edges_by_sheet.items()}
-    contested_edges = {sid: e[1] for sid, e in edges_by_sheet.items()}
-    interior_controls: dict[str, list[ChartControl]] = {
-        s.id: [c for key in owned_edges[s.id] for c in by_edge.get(key, [])]
-        + anchor_by_sheet[s.id]
-        for s in sheets
-    }
+    owner = resolve_cell_seam_ownership(
+        all_cells, states, controls_by_edge, anchor_by_cell, base_model, metres_per_px
+    )
 
-    owner = resolve_ownership(sheets, states, by_edge, interior_controls, base_model)
-
-    final_controls: dict[str, list[ChartControl]] = {
-        s.id: list(interior_controls[s.id]) for s in sheets
-    }
-    unresolved: dict[str, list[str]] = {s.id: [] for s in sheets}
-    for s in sheets:
-        for key in sorted(contested_edges[s.id]):
-            if states.get(key, "no_data") not in ("seam", "unsure"):
-                continue
-            samples = by_edge.get(key, [])
-            if not samples:
-                continue
-            assigned = owner.get(key)
-            if assigned == s.id:
-                final_controls[s.id].extend(samples)
-            elif assigned is None:
-                unresolved[s.id].append(key)
-
-    shape = scan_shared_shape(final_controls, base_model)
-    results = {
-        s.id: _fit_one_sheet(
-            s,
-            final_controls[s.id],
-            check_by_sheet[s.id],
-            unresolved[s.id],
+    results: dict[Cell, CellFitResult] = {}
+    for cell in cell_list:
+        samples = _cell_samples(
+            cell,
+            states,
+            controls_by_edge,
+            secondary_by_edge,
+            anchor_by_cell.get(cell, []),
+            owner,
             base_model,
-            shape,
         )
-        for s in sheets
-    }
-    return SheetFitSet(shape=shape, by_id=results)
+        curves: dict[Side, EdgeCurve | None] = {
+            side: fit_edge_curve(samples[side]) for side in SIDES
+        }
+        n_sides = sum(1 for c in curves.values() if c is not None)
+        empty = ResidualStats.from_values([])
+        if n_sides == 0:
+            results[cell] = CellFitResult(
+                cell,
+                None,
+                0,
+                empty,
+                (),
+                "no_data",
+                "no graticule samples or anchor clicks on this cell",
+                None,
+            )
+            continue
+        if n_sides < MIN_USABLE_SIDES:
+            missing = [s for s in SIDES if curves[s] is None]
+            results[cell] = CellFitResult(
+                cell,
+                None,
+                n_sides,
+                empty,
+                (),
+                "needs_click",
+                f"only {n_sides} usable side(s) of 4, need at least {MIN_USABLE_SIDES}",
+                _requested_click_for_cell(cell, missing),
+            )
+            continue
+        held_errors_px: list[float] = []
+        for side in SIDES:
+            perp = _PERPENDICULAR[side]
+            if curves[side] is None or any(curves[p] is None for p in perp):
+                continue
+            predicted = _predict_side(side, cast("dict[Side, EdgeCurve]", curves))
+            for t, dx, dy in samples[side]:
+                pdx, pdy = predicted.offset_at(t)
+                held_errors_px.append(math.hypot(dx - pdx, dy - pdy))
+        held_out = ResidualStats.from_values(
+            [e * metres_per_px for e in held_errors_px]
+        )
+        full_curves = dict(curves)
+        for side in SIDES:
+            if full_curves[side] is None:
+                full_curves[side] = _predict_side(
+                    side, cast("dict[Side, EdgeCurve]", curves)
+                )
+        model = CellModel(
+            cell,
+            cast("EdgeCurve", full_curves["south"]),
+            cast("EdgeCurve", full_curves["east"]),
+            cast("EdgeCurve", full_curves["north"]),
+            cast("EdgeCurve", full_curves["west"]),
+        )
+        check_errors = tuple(
+            _control_error_px(model, base_model, c) * metres_per_px
+            for c in check_by_cell.get(cell, [])
+        )
+        verdict, reason = _verdict_for_cell(held_out, check_errors)
+        requested = None
+        if verdict != "good":
+            missing = [s for s in SIDES if curves[s] is None]
+            requested = _requested_click_for_cell(cell, missing)
+        results[cell] = CellFitResult(
+            cell, model, n_sides, held_out, check_errors, verdict, reason, requested
+        )
+    return results

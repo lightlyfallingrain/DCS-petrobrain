@@ -1616,8 +1616,9 @@ def load_or_survey(
 
 def calibration_report(survey: chartlines.Survey, results: dict[str, Any]) -> str:
     """Plain-text summary: the jog grid, edge states, the paper sheets
-    and, once Stage 2.4 has run, each sheet's verdict/residual and every
-    requested click."""
+    (seam bookkeeping only, U20 -- no verdict of their own) and each
+    cell's Stage 2.4b verdict/held-out error and every requested
+    click."""
     lines: list[str] = []
     (lat0, lat1), (lon0, lon1) = survey.lat_range, survey.lon_range
     for attr, title in (
@@ -1658,23 +1659,31 @@ def calibration_report(survey: chartlines.Survey, results: dict[str, Any]) -> st
         flags = ("" if sheet["rectangular"] else " irregular") + (
             " unsure" if sheet["unsure"] else ""
         )
-        verdict = sheet.get("verdict")
-        residual = sheet.get("residual_m")
-        verdict_str = (
-            ""
-            if verdict is None
-            else f" [{verdict}"
-            + (f" {residual:.0f}m]" if residual is not None else "]")
-        )
         lines.append(
             f"  {sheet['id']}: {lat_lo}-{lat_hi}N {lon_lo}-{lon_hi}E, "
-            f"{len(cells)} cells{flags}{verdict_str}"
+            f"{len(cells)} cells{flags}"
+        )
+    cells_out = cast("list[dict[str, Any]]", results.get("cells", []))
+    verdict_counts: dict[str, int] = {}
+    for c in cells_out:
+        verdict_counts[c["verdict"]] = verdict_counts.get(c["verdict"], 0) + 1
+    lines.append(f"cells: {len(cells_out)} {dict(sorted(verdict_counts.items()))}")
+    for c in cells_out:
+        lat, lon = c["cell"]
+        held = (
+            ""
+            if c["held_out_median_m"] is None
+            else f", held-out {c['held_out_median_m']:.0f}/{c['held_out_max_m']:.0f}m"
+        )
+        lines.append(
+            f"  ({lat},{lon}) sheet={c['sheet']}: {c['verdict']} "
+            f"n_sides={c['n_sides']}{held} -- {c['reason']}"
         )
     requests = cast("list[dict[str, Any]]", results.get("requested_clicks", []))
     if requests:
         lines.append(f"requested clicks: {len(requests)}")
         for r in requests:
-            lines.append(f"  {r['sheet']}: {r['label']}")
+            lines.append(f"  cell {tuple(r['cell'])}: {r['label']}")
     return "\n".join(lines) + "\n"
 
 
@@ -1686,6 +1695,7 @@ def cmd_calibrate_once(
     cache_dir: Path,
     server: str | None,
     report_out: Path | None,
+    metres_per_px: float,
 ) -> dict[str, Any]:
     """Survey (or load the cached survey), build the sheet map and, with
     `server`, `PUT` it as the calibration results -- a one-shot run, so it
@@ -1720,6 +1730,7 @@ def cmd_calibrate_once(
         chart_fingerprint=fingerprint,
         clicks_revision=clicks_revision,
         generated_at=datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+        metres_per_px=metres_per_px,
     )
     report = calibration_report(survey, results)
     print(report)
@@ -1744,6 +1755,7 @@ def _calibrate_watch_loop(
     fingerprint: str,
     base: str,
     report_out: Path | None,
+    metres_per_px: float,
     *,
     http_json: Callable[[str, str, Any], tuple[int, Any]],
     sleep: Callable[[float], None],
@@ -1755,8 +1767,8 @@ def _calibrate_watch_loop(
     see `cmd_calibrate_watch`), so every iteration here is cheap: a
     `GET`, the seam overrides from whichever `seam_toggle` clicks came
     back (`paper_sheets.overrides_from_clicks`), `chartlines.
-    build_results` (which also re-derives Stage 2.4's per-sheet fit from
-    the same clicks -- `paper_sheets.fit_sheets`, no re-survey) and a
+    build_results` (which also re-derives Stage 2.4b's per-cell fit from
+    the same clicks -- `paper_sheets.fit_cells`, no re-survey) and a
     `PUT` -- no re-localisation, which is why a click is answered in a
     few seconds rather than the minutes the first pass takes. Stops
     after `max_iterations` (`None` loops until interrupted, e.g. Ctrl+C)
@@ -1796,6 +1808,7 @@ def _calibrate_watch_loop(
             generated_at=datetime.datetime.now(datetime.UTC).isoformat(
                 timespec="seconds"
             ),
+            metres_per_px=metres_per_px,
         )
         report = calibration_report(survey, results)
         print(report)
@@ -1815,6 +1828,7 @@ def cmd_calibrate_watch(
     cache_dir: Path,
     server: str,
     report_out: Path | None,
+    metres_per_px: float,
 ) -> None:
     """Survey once (or load the cache) and then poll `server` forever,
     re-assembling the sheet map with the user's seam-toggle overrides on
@@ -1833,6 +1847,7 @@ def cmd_calibrate_watch(
         fingerprint,
         base,
         report_out,
+        metres_per_px,
         http_json=_http_json,
         sleep=time.sleep,
         max_iterations=None,
@@ -1967,6 +1982,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--server", default=None, help="Viewer base URL, e.g. http://127.0.0.1:7801"
     )
     calibrate.add_argument("--report-out", type=Path, default=None)
+    calibrate.add_argument("--metres-per-px", type=float, default=32.0)
 
     return parser
 
@@ -2090,6 +2106,7 @@ def main(argv: list[str] | None = None) -> None:
                 args.cache_dir,
                 args.server,
                 args.report_out,
+                args.metres_per_px,
             )
         else:
             cmd_calibrate_once(
@@ -2100,6 +2117,7 @@ def main(argv: list[str] | None = None) -> None:
                 args.cache_dir,
                 args.server,
                 args.report_out,
+                args.metres_per_px,
             )
 
 

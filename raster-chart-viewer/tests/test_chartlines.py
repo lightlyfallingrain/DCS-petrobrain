@@ -321,6 +321,7 @@ def test_build_results_is_a_valid_results_document() -> None:
         chart_fingerprint="f" * 64,
         clicks_revision=3,
         generated_at="2026-12-11T10:00:00+00:00",
+        metres_per_px=32.0,
     )
     parsed = parse_results(doc, (SIZE, SIZE))
     assert parsed["based_on_clicks_revision"] == 3
@@ -339,6 +340,7 @@ def test_build_results_applies_an_override() -> None:
         chart_fingerprint="f" * 64,
         clicks_revision=0,
         generated_at="2026-12-11T10:00:00+00:00",
+        metres_per_px=32.0,
     )
     parsed = parse_results(doc, (SIZE, SIZE))
     by_id = {s["id"]: s for s in parsed["segments"]}
@@ -365,6 +367,7 @@ def test_build_results_override_beats_automation_on_every_repeated_call() -> Non
             chart_fingerprint="f" * 64,
             clicks_revision=iteration,
             generated_at="2026-12-11T10:00:00+00:00",
+            metres_per_px=32.0,
         )
         parsed = parse_results(doc, (SIZE, SIZE))
         by_id = {s["id"]: s for s in parsed["segments"]}

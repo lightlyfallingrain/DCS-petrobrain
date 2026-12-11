@@ -180,11 +180,16 @@
     return { lat: raw.lat, lon: raw.lon, px: [raw.px[0], raw.px[1]] };
   }
 
-  // One Stage 2.4 requested click from `results.requested_clicks` -- a crossing the per-sheet fit
-  // wants the user to click next, on top of the predicted crossing already drawn at the same px.
-  // `label` is ready to show as-is (`paper_sheets.RequestedClick`, e.g. "click 35N 37E").
+  // One Stage 2.4b (U20) requested click from `results.requested_clicks` -- a crossing the
+  // per-cell fit wants the user to click next, on top of the predicted crossing already drawn at
+  // the same px. `cell` is `[lat, lon]`, the cell's own south-west corner (`chartlines.
+  // build_results`'s own key, replacing Stage 2.4's per-sheet `sheet` id). `label` is ready to
+  // show as-is (`paper_sheets.RequestedClick`, e.g. "click 35N 37E").
   function parseRequestedClick(raw) {
-    if (!raw || typeof raw !== "object" || !isFinitePoint(raw.px) || typeof raw.sheet !== "string") {
+    if (!raw || typeof raw !== "object" || !isFinitePoint(raw.px)) {
+      return null;
+    }
+    if (!Array.isArray(raw.cell) || raw.cell.length !== 2 || raw.cell[0] % 1 !== 0 || raw.cell[1] % 1 !== 0) {
       return null;
     }
     if (REQUEST_KINDS.indexOf(raw.kind) === -1 || typeof raw.label !== "string") {
@@ -193,7 +198,63 @@
     if (typeof raw.lat !== "number" || raw.lat % 1 !== 0 || typeof raw.lon !== "number" || raw.lon % 1 !== 0) {
       return null;
     }
-    return { kind: raw.kind, lat: raw.lat, lon: raw.lon, px: [raw.px[0], raw.px[1]], sheet: raw.sheet, label: raw.label };
+    return {
+      kind: raw.kind,
+      lat: raw.lat,
+      lon: raw.lon,
+      px: [raw.px[0], raw.px[1]],
+      cell: [raw.cell[0], raw.cell[1]],
+      label: raw.label
+    };
+  }
+
+  // One Stage 2.4b (U20) cell fit from `results.cells` -- verdict and held-out error for one 1x1
+  // degree cell, keyed by its south-west corner `[lat, lon]`. Only what the overlay draws (`cell`,
+  // `verdict`) and what the status line reports (`heldOutMedianM`) are kept; the curve
+  // coefficients in `model` are the fit's own internals, never read client-side.
+  function parseCell(raw) {
+    if (!raw || typeof raw !== "object") {
+      return null;
+    }
+    if (!Array.isArray(raw.cell) || raw.cell.length !== 2 || raw.cell[0] % 1 !== 0 || raw.cell[1] % 1 !== 0) {
+      return null;
+    }
+    if (VERDICTS.indexOf(raw.verdict) === -1) {
+      return null;
+    }
+    var heldOutMedianM = isFiniteNumber(raw.held_out_median_m) && raw.held_out_median_m >= 0 ? raw.held_out_median_m : null;
+    return {
+      cell: [raw.cell[0], raw.cell[1]],
+      verdict: raw.verdict,
+      heldOutMedianM: heldOutMedianM
+    };
+  }
+
+  // The four chart-px corners of `cell` (`[lat, lon]`, its south-west corner), looked up from
+  // `results.crossings` (every surveyed cell's own four corners, already keyed the same way by
+  // `chartlines.build_results`) -- not recomputed from the projection, which stays out of this
+  // module (plan, "The store holds no... projection maths"). `null` if any corner is missing (a
+  // cell at the edge of what was surveyed).
+  function cellQuad(cell, crossingByLatLon) {
+    var lat = cell[0];
+    var lon = cell[1];
+    var sw = crossingByLatLon[lat + "," + lon];
+    var se = crossingByLatLon[lat + "," + (lon + 1)];
+    var ne = crossingByLatLon[(lat + 1) + "," + (lon + 1)];
+    var nw = crossingByLatLon[(lat + 1) + "," + lon];
+    if (!sw || !se || !ne || !nw) {
+      return null;
+    }
+    return [sw, se, ne, nw];
+  }
+
+  // `results.crossings` (already parsed) -> `{"lat,lon": px}`, `cellQuad`'s own lookup.
+  function crossingLookup(crossings) {
+    var byLatLon = {};
+    (crossings || []).forEach(function (crossing) {
+      byLatLon[crossing.lat + "," + crossing.lon] = crossing.px;
+    });
+    return byLatLon;
   }
 
   // One stored click from `body.clicks` -- the store's own validated record (`calibration.py`'s
@@ -235,6 +296,7 @@
       basedOnClicksRevision: null,
       segments: [],
       sheets: [],
+      cells: [],
       crossings: [],
       requestedClicks: [],
       // The store serves `clicks` unconditionally whenever anything changed (`CalibrationStore.
@@ -265,6 +327,12 @@
       var sheet = parseSheet(raw);
       if (sheet) {
         out.sheets.push(sheet);
+      }
+    });
+    (Array.isArray(results.cells) ? results.cells : []).forEach(function (raw) {
+      var cell = parseCell(raw);
+      if (cell) {
+        out.cells.push(cell);
       }
     });
     (Array.isArray(results.crossings) ? results.crossings : []).forEach(function (raw) {
@@ -522,7 +590,10 @@
     crossingVisual: crossingVisual,
     decideTap: decideTap,
     anchorClickIds: anchorClickIds,
-    parseRequestedClick: parseRequestedClick
+    parseRequestedClick: parseRequestedClick,
+    parseCell: parseCell,
+    cellQuad: cellQuad,
+    crossingLookup: crossingLookup
   };
 
   if (typeof document !== "undefined" && typeof window !== "undefined") {
@@ -621,6 +692,25 @@
             ctx.fillStyle = style.fill;
             ctx.fill("evenodd");
           }
+        });
+        // Stage 2.4b (U20): a paper sheet carries no fit of its own any more (`sheetStyle`'s fill
+        // above is always null) -- the verdict tint moves to each 1x1 cell, one quad per cell
+        // looked up from the same `crossings` the predicted-crossing dots below already use.
+        var crossingByLatLon = crossingLookup(state.data.crossings);
+        state.data.cells.forEach(function (cell) {
+          var fill = VERDICT_FILLS[cell.verdict];
+          if (!fill) {
+            return;
+          }
+          var quad = cellQuad(cell.cell, crossingByLatLon);
+          if (!quad) {
+            return;
+          }
+          ctx.beginPath();
+          tracePath(projectPath(quad, toScreen));
+          ctx.closePath();
+          ctx.fillStyle = fill;
+          ctx.fill();
         });
         ctx.lineCap = "round";
         state.data.segments.forEach(function (seg) {

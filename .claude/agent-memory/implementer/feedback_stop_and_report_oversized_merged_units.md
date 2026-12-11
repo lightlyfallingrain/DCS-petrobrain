@@ -1,6 +1,6 @@
 ---
 name: feedback_stop_and_report_oversized_merged_units
-description: When a per-unit fit stage comes back uniformly failing, check whether an earlier assembly/clustering stage produced oversized merged units before tuning the fit stage's own thresholds
+description: When a per-unit fit stage comes back uniformly failing, check whether an earlier assembly/clustering stage produced oversized merged units before tuning the fit stage's own thresholds; even the finest unit (one cell) can still fail for a different reason (hq-chart-layers Stage 2.4b)
 type: feedback
 ---
 
@@ -49,3 +49,17 @@ holds only in part:
 - check the units first;
 - then re-test the fit on corrected units before naming the upstream stage as the whole cause.
 "Correct on synthetic data" proves the logic, not that the model matches the real paper.
+
+**Stage 2.4b continuation (U20): the finer unit still failed.** The follow-up design shrank the
+unit from a paper sheet to a single 1x1 degree cell, fit with a Coons patch anchored on all four
+bounding lines instead of one affine. Same stop-and-report instruction, same outcome at a finer
+grain: 0/124 cells `good`, held-out median 481 m (p90 939 m, max 2640 m) — worse than the sheet
+fit it replaced. This time the "check the units first" move does not apply (a 1° cell is already
+the smallest unit the measured graticule lines bound) — six of the ten worst cells had all four
+sides measured (`n_sides=4`, no synthesis), so "not enough data" is ruled out too. What is left
+unresolved, flagged for whoever picks this up: whether the ruled-surface *held-out check itself*
+is too strict a model of the real warp (a cell's true distortion may not be close to a ruled
+surface between its own edges, even if the full four-edge Coons patch predicts the interior fine),
+or whether edge-sample noise/outliers are being amplified by holding one side out. Look at a few of
+the worst cells' actual traces before concluding either way — this stage's implementation pass
+did not.

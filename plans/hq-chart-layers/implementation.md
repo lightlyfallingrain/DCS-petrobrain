@@ -1172,3 +1172,163 @@ Candidate (for the user's decision): a per-cell warp anchored on the measured 1�
 is bounded by measured traces, so the error left inside a cell is only the paper distortion
 between lines about 90 km apart. Each cell takes its own side of a seam, from the jogs already
 measured.
+
+### Stage 2.4b (U20): per-cell Coons-patch fit replaces the per-sheet affine
+
+Per `plan.md`'s U20 section: one affine per paper sheet held out at 110-230 m even with the sheets
+correctly assembled, because the paper is warped *within* a sheet, not just across seams. Replaced
+with a fit per 1x1 degree cell: each cell's correction field (measured px minus the base TM
+projection's px) is a Coons/transfinite patch over a low-order polynomial curve along each of its
+four bounding lines (`paper_sheets.EdgeCurve`, `CellModel`). A paper sheet (`PaperSheet`) is now
+seam bookkeeping only — it carries an outline and a label, never a fit (`sheet.verdict`/
+`residual_m` are always `None` in the results document).
+
+The near-Cyprus off-grid border (36N, 29-33E) is still not modelled as a real line; `P01`/`P02`
+split north/south of it there too (10 sheets total, matching the "Main-loop experiment" tint
+blocks above), via a small explicit list of **bookkeeping-only** seam keys
+(`OFF_GRID_BORDER_EDGES` / `FIT_EXEMPT_SEAM_EDGES`, `paper_sheets.py`): `bookkeeping_states()`
+forces those four `p36:29..p36:32` edges to `seam` for sheet assembly and the overlay, while
+`fit_cells` reads the *unforced* state and treats the same four edges as ordinary shared data —
+the two deliberately disagree there, and `chartlines.build_results` computes both from one shared
+`auto`/`overrides` pair so they cannot drift apart silently.
+
+**Check (plan's "honest error estimate")**: for each cell, each side is predicted from the other
+three via a ruled surface between the two corners the perpendicular sides supply at that side's
+own parameter (`_predict_side`, `_RULED_SURFACE_PARAMS`), and compared against that side's own
+measured samples. `good` needs held-out median <= 50 m and max <= 150 m
+(`CELL_GOOD_HELDOUT_MEDIAN_M`/`_MAX_M`); `bad` is 3x either bar; otherwise `needs_click`. A cell
+missing a bounding edge borrows a neighbour's shared `GridEdge` automatically (same `controls_by_edge`
+key) or an anchor click at its corners; fewer than 3 usable sides is `needs_click`.
+
+**Seam ownership redesign.** The Stage 2.4 seam-ownership mechanism (a full 6-parameter
+Gauss-Newton affine refit per candidate, `fit_projection_model`) does not generalise to a single
+cell: a cell's 3 non-seam edges are always 2 lines in one direction plus 1 in the other, and that
+is not enough to pin down a general affine from line-distance residuals alone — fitting 15
+perfectly-consistent synthetic points (zero true residual) converged to `tx=25754` against a true
+`tx=0`, a null-space in the fit, not a convergence failure. Replaced with a much cheaper offset-space
+comparison that reuses the same `(dx, dy)` offset machinery the Coons patch itself already needs:
+each candidate's own offsets give a median/sigma (`_offset_stats`), and a contested seam's samples
+are compared against that median in ground metres, threshold
+`OWNERSHIP_SIGMA_K * max(metres_per_px * sigma_px, OWNERSHIP_SIGMA_FLOOR_M)`
+(`resolve_cell_seam_ownership`, now takes `metres_per_px`). `fit_projection_model`/`ProjectionFit`/
+`control_error_m` are no longer imported by `paper_sheets.py`.
+
+**`_RULED_SURFACE_PARAMS` had two bugs, found by two different tests.** The first (wrong `t`
+values for west/east) predated this session. The second — found here — is that even with correct
+`t` values, the *argument order* passed to `_ruled_surface_curve` must differ for west/east vs.
+south/north: `GridEdge.ends()` runs north-to-south for a meridian edge, so west/east's own `t`
+runs opposite to `v`, while south/north's `t` runs the same direction as `u`. No end-to-end
+`fit_cells` scenario test caught this (degree-0 curves ignore `t` entirely, so the existing
+missing-side/seam tests are insensitive to it) — only a new test that calls `_predict_side`
+directly, `test_predict_side_reads_each_perpendiculars_own_t_correctly`, confirmed red under both
+the broken and the half-fixed table and green only after both fixes.
+
+**Results schema**: `calibration.py`'s `parse_results` gained a `"cells"` field (per-cell verdict,
+`n_sides`, held-out median/max, `reason`, and the four `EdgeCurve`s when a model exists) and
+`requested_clicks` moved from sheet-keyed (`"sheet": "P07"`) to cell-keyed (`"cell": [lat, lon]`);
+the old `sheet_ref not in sheet_ids` cross-check was dropped rather than reproduced for cells (a
+request's cell is a plain validated pair, no cross-reference against `"cells"`, by design — a
+request can legitimately name a cell with `needs_click` before that cell's own entry exists in the
+same document on the very first poll after a click). `static/calibration.js` gained `parseCell`,
+`cellQuad`/`crossingLookup` (a cell's four corners, looked up from `results.crossings` rather than
+recomputed from the projection, which stays out of this module) and a verdict-tinted quad per cell
+in `redraw()`, reusing `VERDICT_FILLS`; `parseRequestedClick` now reads `cell` instead of `sheet`.
+Sheet tinting in `sheetStyle` needed no change — it was already null-safe, and `sheet.verdict` is
+now always `None`.
+
+**Real-data run — stop-and-report finding.** Ran the per-cell fit against the real Syria 32 m
+chart's cached survey (2740 accepted samples, 224 edges) and the 53 real clicks on record (47 seam
+toggles, 6 anchors; 0 `check` clicks), via a scratch script
+(`/tmp/.../scratchpad/agent-run/run_stage24b.py`, not committed). Result, over all 124 surveyed
+cells:
+
+| verdict | count |
+|---|---|
+| `good` | **0** |
+| `bad` | 95 |
+| `needs_click` | 29 |
+
+Held-out-side error, the 96 cells where a check could run: **median of medians 481 m, p90 of
+medians 939 m, max of maxes 2640 m** — roughly 10x the 50 m `good` bar, and worse than Stage 2.4's
+per-sheet affine (110-230 m). The worst cells are not the ones missing data: six of the ten worst
+(e.g. `(31, 33)`, `(31, 36)`, both held out >1000 m) have `n_sides=4`, every side measured, no
+synthesis. That rules out "not enough data" as the explanation for those — the ruled-surface
+prediction itself, or the samples it is checked against, disagree with the Coons patch by far more
+than the plan's bar allows, on real data, even where the model has everything it asked for.
+
+Per the task brief's explicit instruction ("If per-cell check is far above 100 m, stop and report
+with numbers"), **no further tuning was attempted** — this is a design-level finding for the
+Architect/user, not an implementation defect to patch (every synthetic test in
+`test_paper_sheets.py` passes, including the ones purpose-built to prove each mechanism above can
+fail). One thing not yet separated: whether the 481 m median reflects paper distortion the
+ruled-surface *check itself* cannot represent (a cell's true warp is not close to a ruled surface
+between its own edges, even though the Coons patch built from all four edges might still predict
+the interior well), or whether it reflects noise/outliers in the underlying edge samples that a
+held-out check amplifies. Distinguishing those needs looking at a handful of the worst cells'
+actual traces, which this implementation pass did not do.
+
+### Files Changed (Stage 2.4b)
+
+- `src/raster_chart_viewer/paper_sheets.py` — `PaperSheet` reduced to seam bookkeeping; new
+  `Cell`/`GridEdge`/`EdgeCurve`/`CellModel`/`CellFitResult`/`fit_cells` per-cell fit; seam
+  ownership rewritten to the offset-space comparison above (`_offset_stats`, `_offset_of`,
+  `resolve_cell_seam_ownership` now takes `metres_per_px`); `_RULED_SURFACE_PARAMS` argument-order
+  fix; `OFF_GRID_BORDER_EDGES`/`FIT_EXEMPT_SEAM_EDGES`/`bookkeeping_states()` for the off-grid
+  border; `_fit_with_extra`, the old `ProjectionFit`-based `_resolve_one_seam`, `fit_sheets` and
+  `resolve_ownership` deleted.
+- `tools/chartlines.py` — `build_results` takes `metres_per_px`, calls `fit_cells`, and emits
+  `"cells"` plus cell-keyed `requested_clicks`; `_secondary_controls` for doubled-line samples.
+- `tools/fit_chart.py` — `cmd_calibrate_watch`/`cmd_calibrate_once` thread `metres_per_px` through
+  to `build_results`; `calibration_report` prints the per-cell verdict table and per-cell lines
+  instead of per-sheet ones.
+- `src/raster_chart_viewer/calibration.py` — `parse_results` validates the new `"cells"` field
+  (`_curve` helper for one `EdgeCurve`) and cell-keyed `requested_clicks`; the old
+  sheet-cross-check on a requested click's `sheet` was removed, not replaced.
+- `static/calibration.js` — `parseCell`, `cellQuad`, `crossingLookup`; a verdict-tinted quad per
+  cell in `redraw()`; `parseRequestedClick` reads `cell` instead of `sheet`.
+- `tests/test_paper_sheets.py`, `tests/test_calibration.py`, `tests/test_chartlines.py`,
+  `tests/js/calibration.test.mjs` — updated/added, see Tests Added below.
+
+### Tests Added (Stage 2.4b)
+
+- `test_coons_patch_recovers_a_bilinear_warp_in_the_interior_to_lt_1px` — the Coons patch is exact
+  for a bilinear-in-(u,v) offset field.
+- `test_predict_side_reads_each_perpendiculars_own_t_correctly` — directly exercises
+  `_predict_side`; the test that actually caught the `_RULED_SURFACE_PARAMS` argument-order bug
+  (confirmed red under the broken and half-fixed tables, green only after the full fix).
+- `test_fit_cells_exactly_three_sides_synthesises_the_fourth_by_ruled_surface` — closes a coverage
+  gap: the existing missing-side test fixes *both* missing sides via anchors and never exercises
+  the genuine ruled-surface-synthesis branch in `fit_cells` (a real `None` curve filled by
+  `_predict_side`); this test leaves one side with no anchor and checks `n_samples == 0` (the
+  synthesized-curve marker) with `verdict == "good"`.
+- `test_fit_cells_seam_cell_uses_own_side` — rewritten with cell coordinates near the TM
+  projection's own central meridian (`shape=36`); the original `(60, 60)/(60, 61)` choice picked
+  up hundreds of px of `_edge_sample` round-trip distortion unrelated to ownership, which is why
+  the interior-recovery assertion is relative ("closer to its own truth than the neighbour's"),
+  not an absolute px bound.
+- `test_parse_results_requested_click_names_a_cell` (replaces
+  `test_parse_results_requested_click_must_name_a_sheet`) — a requested click is keyed by cell,
+  with no cross-check against `"cells"`, by design.
+- JS: `parseCell`/`cellQuad`/`crossingLookup` coverage, and `parseRequestedClick`'s fixture/refusal
+  tests updated from `sheet` to `cell`.
+
+### Checks (Stage 2.4b)
+
+- `ruff format --check .`: pass
+- `ruff check .`: pass
+- `mypy --strict src`: pass (14 source files)
+- `mypy --strict tests`: pass for every touched test file; 4 pre-existing failures in
+  `test_warmup.py`/`test_discovery.py`/`test_ddsmip.py`/`test_cache.py` are untouched baseline
+  (zipfile-overload and an unrelated `misc` error), not from this change.
+- `pytest -q`: 301 passed, 1 skipped (pre-existing skip)
+- `node --test tests/js/*.test.mjs`: 296 passed
+
+### Notable Discoveries (Stage 2.4b)
+
+- `ProjectionModel.shape` for a `tmerc` model is the central meridian **longitude**, not latitude —
+  `_edge_sample`'s `px_to_latlon`-based `t`-recovery is only approximate and degrades to hundreds
+  of px far from it, which is why every new synthetic test in this stage uses cell coordinates
+  near `shape=36` rather than the Stage 2.4-era `60-71` range.
+- The real-data stop-and-report finding above is the main result of this stage: the per-cell fit,
+  as specified, does not reach `good` on any of the 124 surveyed cells against the real chart, and
+  several fully-measured (`n_sides=4`) cells hold out at over 1 km.

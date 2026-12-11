@@ -57,18 +57,20 @@ from raster_chart_viewer.discovery import ReadTileBytes, TileLocation
 from raster_chart_viewer.mosaic import TILE_SIZE_PX, MosaicGrid
 from raster_chart_viewer.paper_sheets import (
     Cell,
+    EdgeCurve,
     EdgeState,
     GridEdge,
     Override,
     SeamSigns,
     TintStep,
     assemble_sheets,
+    bookkeeping_states,
     cell_edges,
     classify_edge,
     doubled_sign,
     edge_between,
     effective_state,
-    fit_sheets,
+    fit_cells,
     jog_sign,
     sheet_boundary,
     tint_sign,
@@ -1040,6 +1042,33 @@ def _controls(edges: dict[str, list[SegmentSample]]) -> list[ChartControl]:
     ]
 
 
+def _secondary_controls(edges: dict[str, list[SegmentSample]]) -> list[ChartControl]:
+    """The hidden neighbour sheet's own neatline, wherever a segment's
+    profile shows two comparable, continuous lines (`profile.doubled`):
+    the per-cell fit's "measured jog" for whichever side of a seam the
+    dominant, `_controls`-measured line does not belong to
+    (`paper_sheets.fit_cells`)."""
+    out: list[ChartControl] = []
+    for key, samples in edges.items():
+        for s in samples:
+            if not s.profile.accepted or not s.profile.doubled:
+                continue
+            assert s.profile.second_offset is not None  # `.doubled` implies this
+            nx, ny = s.normal
+            mx = s.p0[0] + (s.p1[0] - s.p0[0]) * 0.5
+            my = s.p0[1] + (s.p1[1] - s.p0[1]) * 0.5
+            px = (
+                mx + s.profile.second_offset * nx,
+                my + s.profile.second_offset * ny,
+            )
+            out.append(
+                ChartControl(
+                    px=px, kind=s.edge.kind, value=float(s.edge.value), group=key
+                )
+            )
+    return out
+
+
 def survey_graticule(
     source: PixelSource,
     seed: Sequence[SeedCrossing],
@@ -1367,6 +1396,17 @@ def data_cells(survey: Survey) -> set[Cell]:
     return cells
 
 
+def _curve_json(curve: EdgeCurve | None) -> dict[str, object] | None:
+    if curve is None:
+        return None
+    return {
+        "degree": curve.degree,
+        "coeffs_dx": [round(c, 4) for c in curve.coeffs_dx],
+        "coeffs_dy": [round(c, 4) for c in curve.coeffs_dy],
+        "n": curve.n_samples,
+    }
+
+
 def build_results(
     survey: Survey,
     overrides: dict[str, Override],
@@ -1375,21 +1415,31 @@ def build_results(
     chart_fingerprint: str,
     clicks_revision: int,
     generated_at: str,
+    metres_per_px: float,
 ) -> dict[str, object]:
     """The calibration results document `PUT .../results` takes
     (`raster_chart_viewer.calibration.parse_results` validates it): every
     edge touching the graticule's cells with its trace, its automated and
-    effective state and its signs; the paper sheets with their outlines,
-    Stage 2.4's per-sheet fit (`paper_sheets.fit_sheets`), verdict and
-    residual; the predicted crossings; and every requested click. `clicks`
-    is the store's own click records (any kind -- only `anchor`/`check`
-    feed the fit; defaults to none, so a caller with no clicks yet, or an
-    older one that never passed any, still gets a valid document)."""
+    effective state and its signs; the paper sheets (seam bookkeeping
+    only, U20 -- their outline/label, no fit of their own) plus the
+    Stage 2.4b per-cell fit (`paper_sheets.fit_cells`), verdict and Coons
+    model per cell; the predicted crossings; and every requested click.
+    `clicks` is the store's own click records (any kind -- only
+    `anchor`/`check` feed the fit; defaults to none, so a caller with no
+    clicks yet, or an older one that never passed any, still gets a
+    valid document)."""
     cells = data_cells(survey)
     keys = sorted({e.key for c in cells for e in cell_edges(c)})
     evidence = {k: edge_evidence(survey, GridEdge.from_key(k)) for k in keys}
     auto = {k: ev.state() for k, ev in evidence.items()}
-    states = {k: effective_state(auto[k], overrides.get(k)) for k in keys}
+    # `states`: the overlay's own display/sheet-assembly states, with
+    # U20's off-grid border forced to `seam` so P01/P02 split north/south
+    # of 36N (`bookkeeping_states`). `fit_states` is the *unforced*
+    # states the per-cell fit reads -- `paper_sheets.FIT_EXEMPT_SEAM_EDGES`
+    # (the same four keys) makes `fit_cells` treat that line as ordinary,
+    # shared data regardless, so the two deliberately disagree there.
+    states = bookkeeping_states(auto, overrides)
+    fit_states = {k: effective_state(auto[k], overrides.get(k)) for k in keys}
     traces = {k: edge_trace(survey, GridEdge.from_key(k)) for k in keys}
     segments: list[dict[str, object]] = []
     for k in keys:
@@ -1416,11 +1466,17 @@ def build_results(
             }
         )
     sheet_list = assemble_sheets(cells, states)
-    fit_set = fit_sheets(
-        sheet_list, states, _controls(survey.edges), clicks, survey.model
+    sheet_of_cell: dict[Cell, str] = {c: s.id for s in sheet_list for c in s.cells}
+    cell_fits = fit_cells(
+        cells,
+        fit_states,
+        _controls(survey.edges),
+        _secondary_controls(survey.edges),
+        clicks,
+        survey.model,
+        metres_per_px,
     )
     sheets_out: list[dict[str, object]] = []
-    requests: list[dict[str, object]] = []
     for sheet in sheet_list:
         loops: list[list[list[float]]] = []
         for loop in sheet_boundary(sheet.cells):
@@ -1444,7 +1500,6 @@ def build_results(
             key=lambda c: (c[0] + 0.5 - centre[0]) ** 2 + (c[1] + 0.5 - centre[1]) ** 2,
         )
         label = survey.model.latlon_to_px(anchor_cell[0] + 0.5, anchor_cell[1] + 0.5)
-        fit = fit_set.by_id[sheet.id]
         sheets_out.append(
             {
                 "id": sheet.id,
@@ -1453,10 +1508,40 @@ def build_results(
                 "label_px": _round_px(_clamp(survey.size, label)),
                 "rectangular": sheet.rectangular,
                 "unsure": sheet.unsure,
+                # Seam bookkeeping only, U20: a paper sheet carries no
+                # fit of its own any more -- see `cells` for the verdict.
+                "verdict": None,
+                "residual_m": None,
+            }
+        )
+    cells_out: list[dict[str, object]] = []
+    requests: list[dict[str, object]] = []
+    for cell in sorted(cells):
+        fit = cell_fits.get(cell)
+        if fit is None:
+            continue
+        model = fit.model
+        cells_out.append(
+            {
+                "cell": [cell[0], cell[1]],
+                "sheet": sheet_of_cell.get(cell),
                 "verdict": fit.verdict,
-                "residual_m": (
-                    round(fit.holdout.median_m, 1) if fit.holdout.n > 0 else None
+                "n_sides": fit.n_sides,
+                "held_out_median_m": (
+                    round(fit.held_out.median_m, 1) if fit.held_out.n > 0 else None
                 ),
+                "held_out_max_m": (
+                    round(fit.held_out.max_m, 1) if fit.held_out.n > 0 else None
+                ),
+                "reason": fit.reason,
+                "model": None
+                if model is None
+                else {
+                    "south": _curve_json(model.south),
+                    "east": _curve_json(model.east),
+                    "north": _curve_json(model.north),
+                    "west": _curve_json(model.west),
+                },
             }
         )
         if fit.requested_click is not None:
@@ -1469,7 +1554,7 @@ def build_results(
                         "lat": rc.lat,
                         "lon": rc.lon,
                         "px": _round_px(_clamp(survey.size, click_px)),
-                        "sheet": sheet.id,
+                        "cell": [cell[0], cell[1]],
                         "label": rc.label,
                     }
                 )
@@ -1489,6 +1574,7 @@ def build_results(
         "source": "fit_chart.py calibrate",
         "segments": segments,
         "sheets": sheets_out,
+        "cells": cells_out,
         "crossings": crossings,
         "requested_clicks": requests,
     }

@@ -170,7 +170,7 @@ test("parseResults drops a crossing with a fractional lat/lon or a non-finite px
 // --- Stage 2.4: requested clicks ---------------------------------------------------------
 
 function requestedClick(overrides) {
-  var base = { kind: "anchor", lat: 35, lon: 37, px: [200, 300], sheet: "P07", label: "click 35N 37E" };
+  var base = { kind: "anchor", lat: 35, lon: 37, px: [200, 300], cell: [35, 37], label: "click 35N 37E" };
   return Object.assign(base, overrides || {});
 }
 
@@ -178,9 +178,10 @@ test("parseRequestedClick accepts a well-formed request", function () {
   assert.deepEqual(Calibration.parseRequestedClick(requestedClick()), requestedClick());
 });
 
-test("parseRequestedClick refuses an unknown kind, a bad sheet, a fractional lat/lon, a non-finite px, or a missing label", function () {
+test("parseRequestedClick refuses an unknown kind, a bad cell, a fractional lat/lon, a non-finite px, or a missing label", function () {
   assert.equal(Calibration.parseRequestedClick(requestedClick({ kind: "navaid" })), null);
-  assert.equal(Calibration.parseRequestedClick(requestedClick({ sheet: 7 })), null);
+  assert.equal(Calibration.parseRequestedClick(requestedClick({ cell: [35] })), null);
+  assert.equal(Calibration.parseRequestedClick(requestedClick({ cell: [35.5, 37] })), null);
   assert.equal(Calibration.parseRequestedClick(requestedClick({ lat: 35.5 })), null);
   assert.equal(Calibration.parseRequestedClick(requestedClick({ px: [NaN, 300] })), null);
   assert.equal(Calibration.parseRequestedClick(requestedClick({ label: null })), null);
@@ -194,11 +195,80 @@ test("parseResults keeps a valid requested click and drops a malformed one, leav
       based_on_clicks_revision: 1,
       segments: [],
       sheets: [],
-      requested_clicks: [requestedClick(), requestedClick({ sheet: null })]
+      requested_clicks: [requestedClick(), requestedClick({ cell: null })]
     })
   );
   assert.equal(parsed.requestedClicks.length, 1);
   assert.deepEqual(parsed.requestedClicks[0], requestedClick());
+});
+
+// --- Stage 2.4b (U20): cell verdicts and the cell-quad lookup ---------------------------------
+
+// The raw server shape (`chartlines.build_results`'s own field names).
+function rawCellFit(overrides) {
+  return Object.assign({ cell: [35, 37], verdict: "good", held_out_median_m: 12.5 }, overrides || {});
+}
+
+test("parseCell accepts a well-formed cell fit, with or without a held-out error", function () {
+  assert.deepEqual(Calibration.parseCell(rawCellFit()), { cell: [35, 37], verdict: "good", heldOutMedianM: 12.5 });
+  assert.deepEqual(
+    Calibration.parseCell({ cell: [35, 37], verdict: "needs_click" }),
+    { cell: [35, 37], verdict: "needs_click", heldOutMedianM: null }
+  );
+});
+
+test("parseCell refuses a bad cell, an unknown verdict, or a negative held-out error", function () {
+  assert.equal(Calibration.parseCell({ cell: [35], verdict: "good" }), null);
+  assert.equal(Calibration.parseCell({ cell: [35.5, 37], verdict: "good" }), null);
+  assert.equal(Calibration.parseCell({ cell: [35, 37], verdict: "maybe" }), null);
+  assert.deepEqual(Calibration.parseCell({ cell: [35, 37], verdict: "good", held_out_median_m: -1 }), {
+    cell: [35, 37],
+    verdict: "good",
+    heldOutMedianM: null
+  });
+  assert.equal(Calibration.parseCell(null), null);
+});
+
+test("parseResults keeps a valid cell fit and drops a malformed one, leaving the rest", function () {
+  var parsed = Calibration.parseResults(
+    body({
+      based_on_clicks_revision: 1,
+      segments: [],
+      sheets: [],
+      cells: [
+        { cell: [35, 37], verdict: "good" },
+        { cell: [35, 38], verdict: "bogus" }
+      ]
+    })
+  );
+  assert.equal(parsed.cells.length, 1);
+  assert.deepEqual(parsed.cells[0].cell, [35, 37]);
+});
+
+test("cellQuad looks up a cell's four corners from the crossing list, in south-west/east/north-east/north-west order", function () {
+  var crossings = [
+    { lat: 35, lon: 37, px: [0, 10] },
+    { lat: 35, lon: 38, px: [10, 10] },
+    { lat: 36, lon: 38, px: [10, 0] },
+    { lat: 36, lon: 37, px: [0, 0] }
+  ];
+  var quad = Calibration.cellQuad([35, 37], Calibration.crossingLookup(crossings));
+  assert.deepEqual(quad, [
+    [0, 10],
+    [10, 10],
+    [10, 0],
+    [0, 0]
+  ]);
+});
+
+test("cellQuad is null when any of the cell's four corners was not surveyed", function () {
+  var crossings = [
+    { lat: 35, lon: 37, px: [0, 10] },
+    { lat: 35, lon: 38, px: [10, 10] },
+    { lat: 36, lon: 38, px: [10, 0] }
+    // (36, 37), the cell's own north-west corner, is missing.
+  ];
+  assert.equal(Calibration.cellQuad([35, 37], Calibration.crossingLookup(crossings)), null);
 });
 
 test("parseResults defaults requestedClicks to an empty list when the field is absent", function () {

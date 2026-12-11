@@ -71,6 +71,7 @@ def _doc(**overrides: Any) -> dict[str, Any]:
                 "residual_m": None,
             }
         ],
+        "cells": [],
         "crossings": [{"lat": 36, "lon": 37, "px": [100.0, 100.0]}],
         "requested_clicks": [],
     }
@@ -141,20 +142,27 @@ def test_parse_results_refuses_bad_ids_and_states() -> None:
     assert _bad_path(doc) == "$.sheets[0].id"
 
 
-def test_parse_results_requested_click_must_name_a_sheet() -> None:
+def test_parse_results_requested_click_names_a_cell() -> None:
+    """Stage 2.4b (U20): a requested click is keyed by cell, not by
+    paper sheet -- a cell outside the document's own whole-degree
+    range is still accepted (no cross-validation against `cells`, by
+    design: `implementation.md`), but a malformed one is refused."""
     doc = _doc(
         requested_clicks=[
             {
-                "kind": "crossing",
+                "kind": "anchor",
                 "lat": 36,
                 "lon": 37,
                 "px": [10.0, 10.0],
-                "sheet": "P02",
+                "cell": [35, 36],
                 "label": "36N 37E",
             }
         ]
     )
-    assert _bad_path(doc) == "$.requested_clicks[0].sheet"
+    parsed = parse_results(doc, SIZE)
+    assert parsed["requested_clicks"][0]["cell"] == [35, 36]
+    doc["requested_clicks"][0]["cell"] = [35]
+    assert _bad_path(doc) == "$.requested_clicks[0].cell"
 
 
 def test_parse_results_caps_trace_length_and_segment_count(

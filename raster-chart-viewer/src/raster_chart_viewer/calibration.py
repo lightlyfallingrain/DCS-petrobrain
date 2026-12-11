@@ -78,13 +78,28 @@ OUTLINE_LOOPS_MAX = 8
 OUTLINE_POINTS_MAX = 5000
 CROSSINGS_MAX = 4000
 REQUESTED_CLICKS_MAX = 200
+#: Stage 2.4b (U20): one entry per 1x1 cell, so roughly the same order
+#: as `SHEET_CELLS_MAX * SHEETS_MAX` but far short of it in practice.
+CELLS_MAX = 4000
+#: `EdgeCurve.degree` (`paper_sheets.py`): a flat constant, linear or
+#: (above `EDGE_CURVE_QUADRATIC_MIN_SAMPLES`) quadratic.
+CURVE_DEGREE_MAX = 2
 #: Every px pair in the document, counted together.
 POINTS_TOTAL_MAX = 150_000
 TEXT_MAX = 100
+#: A cell's `reason` string is a short sentence, not a label.
+REASON_MAX = 200
 LABEL_MAX = 60
 RESIDUAL_M_MAX = 1_000_000.0
 JOG_PX_MAX = 10_000.0
 TINT_STEP_MAX = 1000.0
+#: An `EdgeCurve` coefficient is an offset in px, the same scale as a
+#: jog (`JOG_PX_MAX`).
+CURVE_COEFF_PX_MAX = JOG_PX_MAX
+#: U20's own first-cut "Check" bar is 50/150 m; this is a cap on the
+#: stored number, not the good/bad threshold itself (`paper_sheets.py`
+#: owns that).
+HELD_OUT_M_MAX = RESIDUAL_M_MAX
 
 #: Request body cap for `PUT .../results`. Larger than the HQ-sheet routes'
 #: `sheets.BODY_MAX_BYTES` (256 KiB): Syria 32m's first real document
@@ -97,6 +112,10 @@ EDGE_STATES = ("seam", "not_seam", "unsure", "no_data")
 OVERRIDES = ("seam", "not_seam")
 VERDICTS = ("good", "needs_click", "bad", "no_data")
 REQUEST_KINDS = ("seed", "anchor", "check")
+#: `paper_sheets.SIDES`' own order, restated here rather than imported --
+#: this module stays independent of the fit's own internals (plan,
+#: "The store holds no... projection maths").
+CELL_SIDES = ("south", "east", "north", "west")
 
 #: What the user can tap (plan "What the user clicks, and why each click
 #: is worth it", and the API table's `POST .../clicks` body). `navaid`
@@ -256,6 +275,33 @@ class _PxCounter:
         ]
 
 
+def _curve(raw: Any, path: str) -> dict[str, Any]:
+    """One `EdgeCurve` (`paper_sheets.py`): a degree-`n` polynomial, so
+    exactly `degree + 1` coefficients each for `dx`/`dy`."""
+    c = _obj(raw, path)
+    degree = _whole(c.get("degree"), path + ".degree", 0, CURVE_DEGREE_MAX)
+    coeffs_dx = _list(c.get("coeffs_dx"), path + ".coeffs_dx", degree + 1, degree + 1)
+    coeffs_dy = _list(c.get("coeffs_dy"), path + ".coeffs_dy", degree + 1, degree + 1)
+    return {
+        "degree": degree,
+        "coeffs_dx": [
+            _finite(
+                v, f"{path}.coeffs_dx[{i}]", -CURVE_COEFF_PX_MAX, CURVE_COEFF_PX_MAX
+            )
+            for i, v in enumerate(coeffs_dx)
+        ],
+        "coeffs_dy": [
+            _finite(
+                v, f"{path}.coeffs_dy[{i}]", -CURVE_COEFF_PX_MAX, CURVE_COEFF_PX_MAX
+            )
+            for i, v in enumerate(coeffs_dy)
+        ],
+        # `0` marks a side synthesised by the ruled surface rather than
+        # measured (`EdgeCurve.n_samples`).
+        "n": _whole(c.get("n"), path + ".n", 0, 2**31 - 1),
+    }
+
+
 def parse_results(raw: Any, size: tuple[int, int]) -> dict[str, Any]:
     """Validate a results document against the mosaic's px `size` and
     return it re-built from the parsed values. `CalibrationError` 400
@@ -360,6 +406,44 @@ def parse_results(raw: Any, size: tuple[int, int]) -> dict[str, Any]:
                 else _finite(residual, p + ".residual_m", 0.0, RESIDUAL_M_MAX),
             }
         )
+    cells_out: list[dict[str, Any]] = []
+    for i, raw_cell_fit in enumerate(_list(doc.get("cells"), "$.cells", 0, CELLS_MAX)):
+        p = f"$.cells[{i}]"
+        cf = _obj(raw_cell_fit, p)
+        raw_cell = _list(cf.get("cell"), p + ".cell", 2, 2)
+        sheet_ref = cf.get("sheet")
+        held_median = cf.get("held_out_median_m")
+        held_max = cf.get("held_out_max_m")
+        model_raw = cf.get("model")
+        model = None
+        if model_raw is not None:
+            m = _obj(model_raw, p + ".model")
+            model = {
+                side: _curve(m.get(side), f"{p}.model.{side}") for side in CELL_SIDES
+            }
+        cells_out.append(
+            {
+                "cell": [
+                    _whole(raw_cell[0], p + ".cell[0]", -90, 89),
+                    _whole(raw_cell[1], p + ".cell[1]", -180, 179),
+                ],
+                "sheet": None
+                if sheet_ref is None
+                else _text(sheet_ref, p + ".sheet", TEXT_MAX),
+                "verdict": _choice(cf.get("verdict"), p + ".verdict", VERDICTS, False),
+                "n_sides": _whole(cf.get("n_sides"), p + ".n_sides", 0, 4),
+                "held_out_median_m": None
+                if held_median is None
+                else _finite(
+                    held_median, p + ".held_out_median_m", 0.0, HELD_OUT_M_MAX
+                ),
+                "held_out_max_m": None
+                if held_max is None
+                else _finite(held_max, p + ".held_out_max_m", 0.0, HELD_OUT_M_MAX),
+                "reason": _text(cf.get("reason"), p + ".reason", REASON_MAX),
+                "model": model,
+            }
+        )
     crossings = []
     for i, raw_x in enumerate(
         _list(doc.get("crossings"), "$.crossings", 0, CROSSINGS_MAX)
@@ -381,16 +465,17 @@ def parse_results(raw: Any, size: tuple[int, int]) -> dict[str, Any]:
     ):
         p = f"$.requested_clicks[{i}]"
         r = _obj(raw_r, p)
-        sheet_ref = r.get("sheet")
-        if sheet_ref not in sheet_ids:
-            raise _bad(p + ".sheet", "names no sheet in this document")
+        raw_cell = _list(r.get("cell"), p + ".cell", 2, 2)
         requests.append(
             {
                 "kind": _choice(r.get("kind"), p + ".kind", REQUEST_KINDS, False),
                 "lat": _whole(r.get("lat"), p + ".lat", -90, 90),
                 "lon": _whole(r.get("lon"), p + ".lon", -180, 180),
                 "px": pts.px(r.get("px"), p + ".px"),
-                "sheet": sheet_ref,
+                "cell": [
+                    _whole(raw_cell[0], p + ".cell[0]", -90, 89),
+                    _whole(raw_cell[1], p + ".cell[1]", -180, 179),
+                ],
                 "label": _text(r.get("label"), p + ".label", LABEL_MAX),
             }
         )
@@ -407,6 +492,7 @@ def parse_results(raw: Any, size: tuple[int, int]) -> dict[str, Any]:
         "source": _text(doc.get("source"), "$.source", TEXT_MAX),
         "segments": segments,
         "sheets": sheets,
+        "cells": cells_out,
         "crossings": crossings,
         "requested_clicks": requests,
     }

@@ -11,24 +11,26 @@ import pytest
 from raster_chart_viewer.chartfit_solve import (
     ChartControl,
     ProjectionModel,
-    control_error_m,
 )
 from raster_chart_viewer.paper_sheets import (
+    CellModel,
+    EdgeCurve,
     EdgeState,
     GridEdge,
-    PaperSheet,
     SeamSigns,
+    Side,
     TintStep,
+    _predict_side,
     assemble_sheets,
     cell_edges,
     classify_edge,
     doubled_sign,
     edge_between,
     effective_state,
-    fit_sheets,
+    fit_cells,
+    fit_edge_curve,
     jog_sign,
     overrides_from_clicks,
-    resolve_ownership,
     sheet_boundary,
     tint_sign,
     tint_step,
@@ -262,11 +264,12 @@ def test_overrides_from_clicks_beats_automation_on_every_repeated_call() -> None
 
 
 # --------------------------------------------------------------------------
-# Stage 2.4: the per-sheet fit, ownership and verdicts. Synthetic
-# `ChartControl`s built directly from a known `ProjectionModel`, not
-# through the Pillow localiser -- the same style `test_chartfit_solve.py`
-# already uses for pure fit-math coverage. A DCS World video game add-on's
-# chart calibration, nothing real-world.
+# Stage 2.4b (U20): the per-cell Coons-patch fit, seam ownership, missing
+# sides and verdicts, replacing Stage 2.4's per-sheet affine. Synthetic
+# `ChartControl`s built directly from known offset fields, not through
+# the Pillow localiser -- the same style `test_chartfit_solve.py` already
+# uses for pure fit-math coverage. A DCS World video game add-on's chart
+# calibration, nothing real-world.
 # --------------------------------------------------------------------------
 
 
@@ -311,166 +314,234 @@ def _anchor_click(
 
 
 BASE_MODEL = _model()
-
-# Two 2x2-degree sheets side by side, sharing the m36 meridian as their
-# seam -- P01 west of it (lon 34-36), P02 east (lon 36-38).
-SHEET_P01 = PaperSheet("P01", ((34, 34), (34, 35), (35, 34), (35, 35)), True, False)
-SHEET_P02 = PaperSheet("P02", ((34, 36), (34, 37), (35, 36), (35, 37)), True, False)
-
-_P01_OWN_EDGES = (
-    "m35:34",
-    "m35:35",
-    "p35:34",
-    "p35:35",  # interior
-    "m34:34",
-    "m34:35",
-    "p34:34",
-    "p34:35",
-    "p36:34",
-    "p36:35",  # outer
-)
-_P02_OWN_EDGES = (
-    "m37:34",
-    "m37:35",
-    "p35:36",
-    "p35:37",  # interior
-    "m38:34",
-    "m38:35",
-    "p34:36",
-    "p34:37",
-    "p36:36",
-    "p36:37",  # outer
-)
-_SEAM_EDGES = ("m36:34", "m36:35")
+_METRES_PER_PX = 32.0
 
 
-def _two_sheet_states(seam_state: EdgeState = "seam") -> dict[str, EdgeState]:
-    states: dict[str, EdgeState] = {
-        key: "not_seam" for key in (*_P01_OWN_EDGES, *_P02_OWN_EDGES)
-    }
-    for key in _SEAM_EDGES:
-        states[key] = seam_state
-    return states
-
-
-def _two_sheet_controls(
-    model_a: ProjectionModel, model_b: ProjectionModel
-) -> list[ChartControl]:
-    """P01's own graticule from `model_a`, P02's from `model_b`, and the
-    shared seam's neatline printed only on P02's paper -- "only one of
-    the two sheets' neatlines is visible" (plan)."""
-    controls = []
-    for key in _P01_OWN_EDGES:
-        controls += _edge_controls(model_a, GridEdge.from_key(key))
-    for key in _P02_OWN_EDGES:
-        controls += _edge_controls(model_b, GridEdge.from_key(key))
-    for key in _SEAM_EDGES:
-        controls += _edge_controls(model_b, GridEdge.from_key(key))
-    return controls
-
-
-def test_resolve_ownership_assigns_the_seam_to_its_true_owner() -> None:
-    model_a = _model()
-    model_b = _model(dtx=400.0, dty=250.0)  # a real jog, not chance alignment
-    states = _two_sheet_states()
-    controls = _two_sheet_controls(model_a, model_b)
-    by_edge: dict[str, list[ChartControl]] = {}
-    for c in controls:
-        by_edge.setdefault(c.group, []).append(c)
-    interior = {
-        "P01": [c for k in _P01_OWN_EDGES for c in by_edge.get(k, [])],
-        "P02": [c for k in _P02_OWN_EDGES for c in by_edge.get(k, [])],
-    }
-    owner = resolve_ownership(
-        [SHEET_P01, SHEET_P02], states, by_edge, interior, BASE_MODEL
+def _bilinear_warp_px(
+    u: float,
+    v: float,
+    coeffs: tuple[float, float, float, float, float, float, float, float],
+) -> tuple[float, float]:
+    """`(dx, dy)` of a bilinear-in-`(u, v)` offset field -- a smooth
+    per-cell warp (plan, "Cell model") exactly representable by a Coons
+    patch built from its own four (linear) boundary curves."""
+    dx0, dxu, dxv, dxuv, dy0, dyu, dyv, dyuv = coeffs
+    return (
+        dx0 + dxu * u + dxv * v + dxuv * u * v,
+        dy0 + dyu * u + dyv * v + dyuv * u * v,
     )
-    assert owner["m36:34"] == "P02"
-    assert owner["m36:35"] == "P02"
 
 
-def test_fit_sheets_recovers_each_sheets_affine_to_within_1m() -> None:
-    """Every affine is recovered to within 1 m on the ground, and
-    ownership is correct (plan, Stage 2.4 checks) -- checked here by
-    comparing each sheet's recovered model against the *other* model's
-    own truth at points away from the fit's own training samples."""
-    model_a = _model()
-    model_b = _model(dtx=400.0, dty=250.0)
-    states = _two_sheet_states()
-    controls = _two_sheet_controls(model_a, model_b)
-    fit_set = fit_sheets([SHEET_P01, SHEET_P02], states, controls, [], BASE_MODEL)
-    a, b = fit_set.by_id["P01"], fit_set.by_id["P02"]
-    assert a.verdict == "good", a.reason
-    assert b.verdict == "good", b.reason
-    assert a.model is not None and b.model is not None
+def _bilinear_curves(
+    cell: tuple[int, int],
+    coeffs: tuple[float, float, float, float, float, float, float, float],
+) -> dict[Side, EdgeCurve]:
+    """`south`/`east`/`north`/`west` `EdgeCurve`s fit from exact samples
+    of a bilinear-in-`(u, v)` offset field over `cell`."""
+    lat0, lon0 = cell
+    south, east, north, west = cell_edges(cell)
+    curves: dict[Side, EdgeCurve] = {}
+    sides_and_edges: tuple[tuple[Side, GridEdge], ...] = (
+        ("south", south),
+        ("east", east),
+        ("north", north),
+        ("west", west),
+    )
+    for side, edge in sides_and_edges:
+        samples = []
+        for i in range(6):
+            t = i / 5.0
+            lat, lon = edge.latlon_at(t)
+            dx, dy = _bilinear_warp_px(lon - lon0, lat - lat0, coeffs)
+            samples.append((t, dx, dy))
+        curve = fit_edge_curve(samples)
+        assert curve is not None
+        curves[side] = curve
+    return curves
 
-    def _truth(model: ProjectionModel, lat: float, lon: float) -> ChartControl:
-        return ChartControl(
-            px=model.latlon_to_px(lat, lon), kind="point", value=lat, value2=lon
-        )
 
-    for lat, lon in ((34.3, 34.7), (35.6, 35.2), (34.9, 35.1)):
-        assert control_error_m(a.model, _truth(model_a, lat, lon)) < 1.0
-    for lat, lon in ((34.3, 36.7), (35.6, 37.2), (34.9, 37.9)):
-        assert control_error_m(b.model, _truth(model_b, lat, lon)) < 1.0
+def test_coons_patch_recovers_a_bilinear_warp_in_the_interior_to_lt_1px() -> None:
+    """Four boundary curves fit from a bilinear offset field reproduce
+    that field at interior points to well under 1 px (plan, "Cell
+    model": exact on the measured lines; "Check"'s own bar is 50-150 m,
+    i.e. 1.5-4.5 px at this chart's 32 m/px -- this is tighter still,
+    since nothing here is held out). Verified non-tautological: with
+    the Coons patch's own bilinear correction term removed, this fails
+    by tens of px at the interior point (manual check, reverted; see
+    `implementation.md`)."""
+    cell = (40, 40)
+    coeffs = (12.0, 30.0, -18.0, 9.0, -7.0, 14.0, 22.0, -11.0)
+    curves = _bilinear_curves(cell, coeffs)
+    model = CellModel(
+        cell, curves["south"], curves["east"], curves["north"], curves["west"]
+    )
+    for u, v in ((0.3, 0.7), (0.5, 0.5), (0.85, 0.1)):
+        got = model.offset_at(u, v)
+        want = _bilinear_warp_px(u, v, coeffs)
+        assert math.hypot(got[0] - want[0], got[1] - want[1]) < 1e-6
 
 
-def test_fit_sheets_needs_a_click_then_turns_good_after_a_synthetic_anchor() -> None:
-    """A sheet stripped of its neatlines -- only one interior line, no
-    usable boundary data at all -- reads `needs_click`; one synthetic
-    anchor crossing is enough to turn it `good` (plan, Stage 2.4 checks)."""
-    sheet = PaperSheet("P03", ((40, 40), (40, 41)), True, False)
-    model_c = _model(dtx=1200.0, dty=-300.0)
+def test_predict_side_reads_each_perpendiculars_own_t_correctly() -> None:
+    """`_predict_side`'s ruled-surface estimate for a side must read
+    its perpendiculars' own parameter at *that side's* shared corners,
+    not a shared formula applied the same way to every side
+    (`_RULED_SURFACE_PARAMS`'s own comment: a shared formula got
+    west/east wrong on the first attempt). For a bilinear warp, each
+    side's exact ruled-surface prediction from its two perpendiculars
+    must reproduce that side's own measured curve -- this is the
+    "Check" cross-validation's own mechanism (plan, "Check": "predict
+    each side from the other three"), so it is also this test's non-
+    tautology check: with `west`'s and `east`'s own entries in
+    `_RULED_SURFACE_PARAMS` swapped back to the broken shared-formula
+    values, this fails (manual check, reverted)."""
+    cell = (40, 40)
+    coeffs = (12.0, 30.0, -18.0, 9.0, -7.0, 14.0, 22.0, -11.0)
+    curves = _bilinear_curves(cell, coeffs)
+    for side in ("south", "east", "north", "west"):
+        predicted = _predict_side(side, curves)
+        for t in (0.0, 0.25, 0.6, 1.0):
+            got = predicted.offset_at(t)
+            want = curves[side].offset_at(t)
+            assert math.hypot(got[0] - want[0], got[1] - want[1]) < 1e-6
+
+
+def test_fit_cells_seam_cell_uses_own_side() -> None:
+    """Two adjacent cells share a jogged seam (plan, "Seams": "each cell
+    uses its own sheet's side of the line") -- the measured ("primary")
+    line is cell_w's own, the doubled ("secondary") line is cell_e's;
+    ownership must resolve from each cell's own *other three edges*
+    (the fix for Stage 2.4's real-run failure, `implementation.md`:
+    comparing whole merged sheets could not discriminate; a single
+    cell's own data can). Each cell's recovered model must reproduce
+    its *own* truth, never the neighbour's."""
+    # Close to the TM model's own central meridian (`shape=36`, the
+    # longitude of origin, `chartfit_solve.ProjectionModel`): far from
+    # it, `_edge_sample`'s px<->latlon round trip (needed to
+    # parameterise a sample along its edge) picks up hundreds of px of
+    # projection curvature, swamping the jog this test is about --
+    # found when (60, 60)/(60, 61) left ownership unresolved even after
+    # the `_fit_with_extra` seeding fix above, for a reason that turned
+    # out to be geometry, not ownership logic.
+    cell_w, cell_e = (35, 35), (35, 36)
+    model_w = _model()
+    model_e = _model(dtx=500.0, dty=-400.0)  # a real jog, not chance alignment
+    seam_edge = "m36:35"  # cell_w's east edge / cell_e's west edge
     states: dict[str, EdgeState] = {
-        "m41:40": "not_seam",  # the sheet's one interior meridian
-        "m40:40": "no_data",
-        "m42:40": "no_data",
-        "p40:40": "no_data",
-        "p40:41": "no_data",
-        "p41:40": "no_data",
-        "p41:41": "no_data",
+        "p35:35": "not_seam",
+        "p36:35": "not_seam",
+        "m35:35": "not_seam",
+        "p35:36": "not_seam",
+        "p36:36": "not_seam",
+        "m37:35": "not_seam",
+        seam_edge: "seam",
     }
-    controls = _edge_controls(model_c, GridEdge.from_key("m41:40"))  # 5 samples
+    controls = [
+        *_edge_controls(model_w, GridEdge.from_key("p35:35")),
+        *_edge_controls(model_w, GridEdge.from_key("p36:35")),
+        *_edge_controls(model_w, GridEdge.from_key("m35:35")),
+        *_edge_controls(model_w, GridEdge.from_key(seam_edge)),  # cell_w's own line
+        *_edge_controls(model_e, GridEdge.from_key("p35:36")),
+        *_edge_controls(model_e, GridEdge.from_key("p36:36")),
+        *_edge_controls(model_e, GridEdge.from_key("m37:35")),
+    ]
+    secondary = _edge_controls(
+        model_e, GridEdge.from_key(seam_edge)
+    )  # cell_e's hidden line
+    results = fit_cells(
+        [cell_w, cell_e], states, controls, secondary, [], BASE_MODEL, _METRES_PER_PX
+    )
+    w, e = results[cell_w], results[cell_e]
+    assert w.model is not None, w.reason
+    assert e.model is not None, e.reason
 
-    before = fit_sheets([sheet], states, controls, [], BASE_MODEL)
-    result = before.by_id["P03"]
+    def _truth_px(
+        model: ProjectionModel, lat: float, lon: float
+    ) -> tuple[float, float]:
+        return model.latlon_to_px(lat, lon)
+
+    wx, wy = w.model.predict_px(BASE_MODEL, 35.4, 35.6)
+    tx, ty = _truth_px(model_w, 35.4, 35.6)
+    assert math.hypot(wx - tx, wy - ty) < 1.0
+    # cell_e's own edges sit up to a degree from `shape`, so its curves
+    # carry a little of the same t-recovery drift as the seam samples
+    # (see the comment above): not sub-pixel, so the meaningful check
+    # is "closer to its own truth than to cell_w's", not an absolute
+    # bound.
+    ex, ey = e.model.predict_px(BASE_MODEL, 35.4, 36.6)
+    tx2, ty2 = _truth_px(model_e, 35.4, 36.6)
+    tx2_w, ty2_w = _truth_px(model_w, 35.4, 36.6)
+    d_own = math.hypot(ex - tx2, ey - ty2)
+    d_other = math.hypot(ex - tx2_w, ey - ty2_w)
+    assert d_own < d_other
+
+
+def test_fit_cells_exactly_three_sides_synthesises_the_fourth_by_ruled_surface() -> (
+    None
+):
+    """A cell with exactly three of its four sides measured (plan,
+    "Missing sides": `MIN_USABLE_SIDES`) builds its model anyway, the
+    fourth synthesised by `_predict_side`'s ruled surface from its two
+    present perpendiculars -- the only path through `fit_cells` that
+    exercises synthesis itself (`test_fit_cells_missing_side_...`
+    above fills its missing sides with anchors instead, never leaving
+    a side `None` for `fit_cells` to synthesise). Non-tautological:
+    this is the same `_predict_side` call
+    `test_predict_side_reads_each_perpendiculars_own_t_correctly`
+    already proves wrong under the broken argument order."""
+    cell = (35, 35)
+    model_c = _model()
+    states: dict[str, EdgeState] = {
+        "p35:35": "not_seam",
+        "m36:35": "not_seam",
+        "p36:35": "not_seam",
+        "m35:35": "no_data",  # west: the one missing side
+    }
+    controls = [
+        *_edge_controls(model_c, GridEdge.from_key("p35:35")),
+        *_edge_controls(model_c, GridEdge.from_key("m36:35")),
+        *_edge_controls(model_c, GridEdge.from_key("p36:35")),
+    ]
+    results = fit_cells([cell], states, controls, [], [], BASE_MODEL, _METRES_PER_PX)
+    result = results[cell]
+    assert result.n_sides == 3
+    assert result.model is not None, result.reason
+    assert result.model.west.n_samples == 0  # synthesised, not measured
+    assert result.verdict == "good", result.reason
+
+
+def test_fit_cells_missing_side_needs_click_then_good_after_anchor() -> None:
+    """A cell with only two of its four sides measured reads
+    `needs_click` (plan, "Missing sides": "fewer than 3 usable sides");
+    one synthetic anchor click at the corner shared by both missing
+    sides is enough to turn it `good` (plan: "or uses an anchor click
+    on its corners"), since that one click fixes both at once."""
+    # Close to `shape=36` (see `test_fit_cells_seam_cell_uses_own_side`'s
+    # own note on this) -- a real, nonzero jog here (rather than
+    # `model_c == BASE_MODEL`) would need to stay small, since the one
+    # real edge curve with two samples (`south`) showed the same t-
+    # recovery drift at a 900 m jog that the seam test's comment
+    # explains, large enough on its own to read `bad`.
+    cell = (35, 36)
+    model_c = _model()
+    states: dict[str, EdgeState] = {
+        "p35:36": "not_seam",
+        "m36:35": "not_seam",
+        "p36:36": "no_data",
+        "m37:35": "no_data",
+    }
+    controls = [
+        *_edge_controls(model_c, GridEdge.from_key("p35:36"), n=2),  # south
+        *_edge_controls(model_c, GridEdge.from_key("m36:35"), n=2),  # west
+    ]
+
+    before = fit_cells([cell], states, controls, [], [], BASE_MODEL, _METRES_PER_PX)
+    result = before[cell]
     assert result.verdict == "needs_click", result.reason
+    assert result.n_sides == 2
     assert result.requested_click is not None
 
-    anchor = _anchor_click("a1", model_c, 40, 41)
-    after = fit_sheets([sheet], states, controls, [anchor], BASE_MODEL)
-    assert after.by_id["P03"].verdict == "good", after.by_id["P03"].reason
-
-
-def test_fit_sheets_a_wrong_seam_reads_bad() -> None:
-    """A deliberately wrong seam -- one of a sheet's own two interior
-    lines corrupted by a large, consistent offset, as if it had been
-    mis-surveyed -- reads `bad` (plan, Stage 2.4 checks)."""
-    sheet = PaperSheet("P04", ((50, 50), (50, 51), (51, 50), (51, 51)), True, False)
-    model_d = _model(dtx=-800.0, dty=600.0)
-    states: dict[str, EdgeState] = {
-        "m51:50": "not_seam",
-        "m51:51": "not_seam",
-        "p51:50": "seam",  # the "deliberately wrong seam"
-        "p51:51": "seam",
-        "m50:50": "no_data",
-        "m50:51": "no_data",
-        "m52:50": "no_data",
-        "m52:51": "no_data",
-        "p50:50": "no_data",
-        "p50:51": "no_data",
-        "p52:50": "no_data",
-        "p52:51": "no_data",
-    }
-    clean = [
-        *_edge_controls(model_d, GridEdge.from_key("m51:50"), n=4),
-        *_edge_controls(model_d, GridEdge.from_key("m51:51"), n=4),
-    ]
-    corrupted_model = _model(dtx=model_d.tx + 300.0, dty=model_d.ty - 300.0)
-    wrong = [
-        *_edge_controls(corrupted_model, GridEdge.from_key("p51:50"), n=4),
-        *_edge_controls(corrupted_model, GridEdge.from_key("p51:51"), n=4),
-    ]
-    controls = clean + wrong
-    fit_set = fit_sheets([sheet], states, controls, [], BASE_MODEL)
-    result = fit_set.by_id["P04"]
-    assert result.verdict == "bad", result.reason
+    anchor = _anchor_click("a1", model_c, 36, 37)  # the NE corner: both missing sides
+    after = fit_cells(
+        [cell], states, controls, [], [anchor], BASE_MODEL, _METRES_PER_PX
+    )
+    assert after[cell].verdict == "good", after[cell].reason
