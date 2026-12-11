@@ -37,6 +37,8 @@
   var TICK_LONG_KM = 1.5;
   var TICK_SHORT_KM = 0.7;
   var TICK_MIN_SCREEN_PX = 3;
+  // U57: the snail variant's divisions per side -- 3 major (thick) x 3 sub (thin).
+  var SNAIL_DIVISIONS = 9;
   // U52 (user, 2026-12-10: "map-fixed font size for grid labels, km-scale. 2.5 km initially"):
   // the numbers are this tall on the chart, so they scale with the map like the printed grid's.
   // Left out when that is under LABEL_MIN_SCREEN_PX on screen (ruler.js/rose.js use the same 6).
@@ -168,6 +170,7 @@
     GRID_STEP_KM: GRID_STEP_KM,
     GRID_SIDE_PX: GRID_SIDE_PX,
     FRAME_PX: FRAME_PX,
+    SNAIL_DIVISIONS: SNAIL_DIVISIONS,
     gridLabel: gridLabel,
     toLocal: toLocal,
     gridCorners: gridCorners,
@@ -180,11 +183,23 @@
   if (typeof document !== "undefined" && typeof window !== "undefined") {
     // Wires the overlay onto the viewer and the chart-tools manager, as rose.js does:
     // `options` = {viewer, manager}. Returns {drawPreview(canvas), onTierOpened(terrain, tier)}.
+    // U57 (user, 2026-12-11: "add another grid overlay tool: take the MGRS grid tool, copy and modify
+    // to fix the soviet snail grid system ... use MGRS squares as the basis, split them into 9 major
+    // squares, split each major square into 9 sub-squares ... thick guidelines divide section into 3
+    // parts, thin guidelines divide into 9 parts ... no labels"): `options.variant === "snail"`
+    // makes the same 100 km tool (frame, grab, turn; no edge ticks, U58) with thick lines at thirds and
+    // thin lines at ninths, unlabelled, as kind "snail". Built as a variant, not a copy, so the
+    // two cannot drift apart.
     core.createController = function (options) {
       var viewer = options.viewer;
       var manager = options.manager;
+      var snail = options.variant === "snail";
+      var kind = snail ? "snail" : "grid";
       var enabled = false; // 32m tier only, like the other tools: its size is set in km
       var INK = "rgba(0, 0, 0, 0.9)"; // the grid lines stay black (U50)
+      // U59 (user, 2026-12-11, on the snail grid: "make the guidelines red so they stand out"):
+      // the snail's inner lines, thick and thin, in red; its square edge stays black.
+      var SNAIL_INK = "rgba(205, 20, 20, 0.95)";
       // U53: the rose's aged amber celluloid (rose.js T24) for the frame, a faint tint inside.
       var FRAME_FILL = "rgba(232, 200, 120, 0.42)";
       var SQUARE_FILL = "rgba(232, 200, 120, 0.08)";
@@ -228,8 +243,8 @@
             }
             tool.lengthPx = GRID_SIDE_PX;
             var S = GRID_SIDE_PX * scale; // the side on screen
-            var step = S / (GRID_SIDE_KM / GRID_STEP_KM);
-            var n = GRID_SIDE_KM / GRID_STEP_KM;
+            var n = snail ? SNAIL_DIVISIONS : GRID_SIDE_KM / GRID_STEP_KM;
+            var step = S / n;
             ctx.save();
             ctx.translate(c.x, c.y);
             ctx.rotate((tool.angleDeg * Math.PI) / 180);
@@ -249,9 +264,12 @@
             ctx.lineWidth = 2;
             ctx.strokeStyle = RIM_STROKE;
             ctx.strokeRect(-F, -F, S + 2 * F, S + 2 * F);
-            ctx.strokeStyle = INK;
+            ctx.strokeStyle = snail ? SNAIL_INK : INK;
             ctx.beginPath();
             for (var i = 0; i <= n; i++) {
+              if (snail && i % 3 === 0) {
+                continue; // the thirds are drawn thick below
+              }
               ctx.moveTo(i * step, 0);
               ctx.lineTo(i * step, S);
               ctx.moveTo(0, i * step);
@@ -259,6 +277,18 @@
             }
             ctx.lineWidth = 1;
             ctx.stroke();
+            if (snail) {
+              ctx.beginPath();
+              for (var j = 1; j < 3; j++) {
+                ctx.moveTo((j * S) / 3, 0);
+                ctx.lineTo((j * S) / 3, S);
+                ctx.moveTo(0, (j * S) / 3);
+                ctx.lineTo(S, (j * S) / 3);
+              }
+              ctx.lineWidth = 2.5;
+              ctx.stroke();
+              ctx.strokeStyle = INK; // the square's edge, below, stays black
+            }
             ctx.lineWidth = 2;
             ctx.strokeRect(0, 0, S, S);
             // U55 (user, 2026-12-11: "add tick marks to the scale at the edges. long tick every 5 km,
@@ -266,12 +296,13 @@
             // frame on all four sides; none at the 10 km lines (those carry a line and a label).
             // Left out when 1 km is under TICK_MIN_SCREEN_PX on screen.
             var kmPx = CHART_PX_PER_KM * scale;
-            if (kmPx >= TICK_MIN_SCREEN_PX) {
+            // U58 (user, 2026-12-11, on the snail grid: "no tick marks at the edges").
+            if (!snail && kmPx >= TICK_MIN_SCREEN_PX) {
               ctx.strokeStyle = INK;
               ctx.lineWidth = 1;
               ctx.beginPath();
               for (var k = 1; k < GRID_SIDE_KM; k++) {
-                if (k % GRID_STEP_KM === 0) {
+                if (!snail && k % GRID_STEP_KM === 0) {
                   continue;
                 }
                 var len = (k % 5 === 0 ? TICK_LONG_KM : TICK_SHORT_KM) * kmPx;
@@ -291,7 +322,7 @@
             // north and south bands, northings in its west and east bands, LABEL_SIZE_KM tall on
             // the chart, in the rose's ink and lettering (U53).
             var labelPx = LABEL_SIZE_KM * CHART_PX_PER_KM * scale;
-            if (labelPx >= LABEL_MIN_SCREEN_PX && !scaleOverride) {
+            if (!snail && labelPx >= LABEL_MIN_SCREEN_PX && !scaleOverride) {
               ctx.fillStyle = ENGRAVING;
               ctx.font = wear ? wear.font(labelPx, true) : "bold " + labelPx.toFixed(1) + "px sans-serif";
               ctx.textAlign = "center";
@@ -332,13 +363,13 @@
         }, scale);
       }
 
-      manager.registerKind("grid", factory, null);
+      manager.registerKind(kind, factory, null);
 
       return {
         drawPreview: drawPreview,
         onTierOpened: function (terrainKey, tier) {
           enabled = tier === "32m";
-          manager.setKindEnabled("grid", enabled);
+          manager.setKindEnabled(kind, enabled);
         }
       };
     };
