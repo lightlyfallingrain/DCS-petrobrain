@@ -8,9 +8,15 @@ import math
 
 import pytest
 
+from raster_chart_viewer.chartfit_solve import (
+    ChartControl,
+    ProjectionModel,
+    control_error_m,
+)
 from raster_chart_viewer.paper_sheets import (
     EdgeState,
     GridEdge,
+    PaperSheet,
     SeamSigns,
     TintStep,
     assemble_sheets,
@@ -19,8 +25,10 @@ from raster_chart_viewer.paper_sheets import (
     doubled_sign,
     edge_between,
     effective_state,
+    fit_sheets,
     jog_sign,
     overrides_from_clicks,
+    resolve_ownership,
     sheet_boundary,
     tint_sign,
     tint_step,
@@ -251,3 +259,218 @@ def test_overrides_from_clicks_beats_automation_on_every_repeated_call() -> None
     for _ in range(3):  # three simulated watch iterations
         overrides = overrides_from_clicks(clicks)
         assert effective_state(automated, overrides.get("m37:35")) == "not_seam"
+
+
+# --------------------------------------------------------------------------
+# Stage 2.4: the per-sheet fit, ownership and verdicts. Synthetic
+# `ChartControl`s built directly from a known `ProjectionModel`, not
+# through the Pillow localiser -- the same style `test_chartfit_solve.py`
+# already uses for pure fit-math coverage. A DCS World video game add-on's
+# chart calibration, nothing real-world.
+# --------------------------------------------------------------------------
+
+
+def _model(dtx: float = 0.0, dty: float = 0.0, shape: float = 36.0) -> ProjectionModel:
+    return ProjectionModel(
+        "tmerc", shape, m11=3000.0, m12=0.0, m21=0.0, m22=-3000.0, tx=dtx, ty=dty
+    )
+
+
+def _edge_controls(
+    model: ProjectionModel, edge: GridEdge, n: int = 5
+) -> list[ChartControl]:
+    """`n` samples along `edge`'s own printed line, at the px `model`
+    places them at -- the same `(px, kind, value, group=edge.key)` shape
+    `chartlines._controls` builds from a real survey."""
+    out = []
+    for i in range(n):
+        t = i / (n - 1) if n > 1 else 0.5
+        lat, lon = edge.latlon_at(t)
+        out.append(
+            ChartControl(
+                px=model.latlon_to_px(lat, lon),
+                kind=edge.kind,
+                value=float(edge.value),
+                group=edge.key,
+            )
+        )
+    return out
+
+
+def _anchor_click(
+    click_id: str, model: ProjectionModel, lat: int, lon: int
+) -> dict[str, object]:
+    col, row = model.latlon_to_px(float(lat), float(lon))
+    return {
+        "id": click_id,
+        "kind": "anchor",
+        "lat": lat,
+        "lon": lon,
+        "px": [col, row],
+    }
+
+
+BASE_MODEL = _model()
+
+# Two 2x2-degree sheets side by side, sharing the m36 meridian as their
+# seam -- P01 west of it (lon 34-36), P02 east (lon 36-38).
+SHEET_P01 = PaperSheet("P01", ((34, 34), (34, 35), (35, 34), (35, 35)), True, False)
+SHEET_P02 = PaperSheet("P02", ((34, 36), (34, 37), (35, 36), (35, 37)), True, False)
+
+_P01_OWN_EDGES = (
+    "m35:34",
+    "m35:35",
+    "p35:34",
+    "p35:35",  # interior
+    "m34:34",
+    "m34:35",
+    "p34:34",
+    "p34:35",
+    "p36:34",
+    "p36:35",  # outer
+)
+_P02_OWN_EDGES = (
+    "m37:34",
+    "m37:35",
+    "p35:36",
+    "p35:37",  # interior
+    "m38:34",
+    "m38:35",
+    "p34:36",
+    "p34:37",
+    "p36:36",
+    "p36:37",  # outer
+)
+_SEAM_EDGES = ("m36:34", "m36:35")
+
+
+def _two_sheet_states(seam_state: EdgeState = "seam") -> dict[str, EdgeState]:
+    states: dict[str, EdgeState] = {
+        key: "not_seam" for key in (*_P01_OWN_EDGES, *_P02_OWN_EDGES)
+    }
+    for key in _SEAM_EDGES:
+        states[key] = seam_state
+    return states
+
+
+def _two_sheet_controls(
+    model_a: ProjectionModel, model_b: ProjectionModel
+) -> list[ChartControl]:
+    """P01's own graticule from `model_a`, P02's from `model_b`, and the
+    shared seam's neatline printed only on P02's paper -- "only one of
+    the two sheets' neatlines is visible" (plan)."""
+    controls = []
+    for key in _P01_OWN_EDGES:
+        controls += _edge_controls(model_a, GridEdge.from_key(key))
+    for key in _P02_OWN_EDGES:
+        controls += _edge_controls(model_b, GridEdge.from_key(key))
+    for key in _SEAM_EDGES:
+        controls += _edge_controls(model_b, GridEdge.from_key(key))
+    return controls
+
+
+def test_resolve_ownership_assigns_the_seam_to_its_true_owner() -> None:
+    model_a = _model()
+    model_b = _model(dtx=400.0, dty=250.0)  # a real jog, not chance alignment
+    states = _two_sheet_states()
+    controls = _two_sheet_controls(model_a, model_b)
+    by_edge: dict[str, list[ChartControl]] = {}
+    for c in controls:
+        by_edge.setdefault(c.group, []).append(c)
+    interior = {
+        "P01": [c for k in _P01_OWN_EDGES for c in by_edge.get(k, [])],
+        "P02": [c for k in _P02_OWN_EDGES for c in by_edge.get(k, [])],
+    }
+    owner = resolve_ownership(
+        [SHEET_P01, SHEET_P02], states, by_edge, interior, BASE_MODEL
+    )
+    assert owner["m36:34"] == "P02"
+    assert owner["m36:35"] == "P02"
+
+
+def test_fit_sheets_recovers_each_sheets_affine_to_within_1m() -> None:
+    """Every affine is recovered to within 1 m on the ground, and
+    ownership is correct (plan, Stage 2.4 checks) -- checked here by
+    comparing each sheet's recovered model against the *other* model's
+    own truth at points away from the fit's own training samples."""
+    model_a = _model()
+    model_b = _model(dtx=400.0, dty=250.0)
+    states = _two_sheet_states()
+    controls = _two_sheet_controls(model_a, model_b)
+    fit_set = fit_sheets([SHEET_P01, SHEET_P02], states, controls, [], BASE_MODEL)
+    a, b = fit_set.by_id["P01"], fit_set.by_id["P02"]
+    assert a.verdict == "good", a.reason
+    assert b.verdict == "good", b.reason
+    assert a.model is not None and b.model is not None
+
+    def _truth(model: ProjectionModel, lat: float, lon: float) -> ChartControl:
+        return ChartControl(
+            px=model.latlon_to_px(lat, lon), kind="point", value=lat, value2=lon
+        )
+
+    for lat, lon in ((34.3, 34.7), (35.6, 35.2), (34.9, 35.1)):
+        assert control_error_m(a.model, _truth(model_a, lat, lon)) < 1.0
+    for lat, lon in ((34.3, 36.7), (35.6, 37.2), (34.9, 37.9)):
+        assert control_error_m(b.model, _truth(model_b, lat, lon)) < 1.0
+
+
+def test_fit_sheets_needs_a_click_then_turns_good_after_a_synthetic_anchor() -> None:
+    """A sheet stripped of its neatlines -- only one interior line, no
+    usable boundary data at all -- reads `needs_click`; one synthetic
+    anchor crossing is enough to turn it `good` (plan, Stage 2.4 checks)."""
+    sheet = PaperSheet("P03", ((40, 40), (40, 41)), True, False)
+    model_c = _model(dtx=1200.0, dty=-300.0)
+    states: dict[str, EdgeState] = {
+        "m41:40": "not_seam",  # the sheet's one interior meridian
+        "m40:40": "no_data",
+        "m42:40": "no_data",
+        "p40:40": "no_data",
+        "p40:41": "no_data",
+        "p41:40": "no_data",
+        "p41:41": "no_data",
+    }
+    controls = _edge_controls(model_c, GridEdge.from_key("m41:40"))  # 5 samples
+
+    before = fit_sheets([sheet], states, controls, [], BASE_MODEL)
+    result = before.by_id["P03"]
+    assert result.verdict == "needs_click", result.reason
+    assert result.requested_click is not None
+
+    anchor = _anchor_click("a1", model_c, 40, 41)
+    after = fit_sheets([sheet], states, controls, [anchor], BASE_MODEL)
+    assert after.by_id["P03"].verdict == "good", after.by_id["P03"].reason
+
+
+def test_fit_sheets_a_wrong_seam_reads_bad() -> None:
+    """A deliberately wrong seam -- one of a sheet's own two interior
+    lines corrupted by a large, consistent offset, as if it had been
+    mis-surveyed -- reads `bad` (plan, Stage 2.4 checks)."""
+    sheet = PaperSheet("P04", ((50, 50), (50, 51), (51, 50), (51, 51)), True, False)
+    model_d = _model(dtx=-800.0, dty=600.0)
+    states: dict[str, EdgeState] = {
+        "m51:50": "not_seam",
+        "m51:51": "not_seam",
+        "p51:50": "seam",  # the "deliberately wrong seam"
+        "p51:51": "seam",
+        "m50:50": "no_data",
+        "m50:51": "no_data",
+        "m52:50": "no_data",
+        "m52:51": "no_data",
+        "p50:50": "no_data",
+        "p50:51": "no_data",
+        "p52:50": "no_data",
+        "p52:51": "no_data",
+    }
+    clean = [
+        *_edge_controls(model_d, GridEdge.from_key("m51:50"), n=4),
+        *_edge_controls(model_d, GridEdge.from_key("m51:51"), n=4),
+    ]
+    corrupted_model = _model(dtx=model_d.tx + 300.0, dty=model_d.ty - 300.0)
+    wrong = [
+        *_edge_controls(corrupted_model, GridEdge.from_key("p51:50"), n=4),
+        *_edge_controls(corrupted_model, GridEdge.from_key("p51:51"), n=4),
+    ]
+    controls = clean + wrong
+    fit_set = fit_sheets([sheet], states, controls, [], BASE_MODEL)
+    result = fit_set.by_id["P04"]
+    assert result.verdict == "bad", result.reason

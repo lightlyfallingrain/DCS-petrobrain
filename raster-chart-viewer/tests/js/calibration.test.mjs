@@ -167,6 +167,45 @@ test("parseResults drops a crossing with a fractional lat/lon or a non-finite px
   assert.equal(parsed.crossings.length, 1);
 });
 
+// --- Stage 2.4: requested clicks ---------------------------------------------------------
+
+function requestedClick(overrides) {
+  var base = { kind: "anchor", lat: 35, lon: 37, px: [200, 300], sheet: "P07", label: "click 35N 37E" };
+  return Object.assign(base, overrides || {});
+}
+
+test("parseRequestedClick accepts a well-formed request", function () {
+  assert.deepEqual(Calibration.parseRequestedClick(requestedClick()), requestedClick());
+});
+
+test("parseRequestedClick refuses an unknown kind, a bad sheet, a fractional lat/lon, a non-finite px, or a missing label", function () {
+  assert.equal(Calibration.parseRequestedClick(requestedClick({ kind: "navaid" })), null);
+  assert.equal(Calibration.parseRequestedClick(requestedClick({ sheet: 7 })), null);
+  assert.equal(Calibration.parseRequestedClick(requestedClick({ lat: 35.5 })), null);
+  assert.equal(Calibration.parseRequestedClick(requestedClick({ px: [NaN, 300] })), null);
+  assert.equal(Calibration.parseRequestedClick(requestedClick({ label: null })), null);
+  assert.equal(Calibration.parseRequestedClick(null), null);
+  assert.equal(Calibration.parseRequestedClick("x"), null);
+});
+
+test("parseResults keeps a valid requested click and drops a malformed one, leaving the rest", function () {
+  var parsed = Calibration.parseResults(
+    body({
+      based_on_clicks_revision: 1,
+      segments: [],
+      sheets: [],
+      requested_clicks: [requestedClick(), requestedClick({ sheet: null })]
+    })
+  );
+  assert.equal(parsed.requestedClicks.length, 1);
+  assert.deepEqual(parsed.requestedClicks[0], requestedClick());
+});
+
+test("parseResults defaults requestedClicks to an empty list when the field is absent", function () {
+  var parsed = Calibration.parseResults(body({ based_on_clicks_revision: 1, segments: [], sheets: [] }));
+  assert.deepEqual(parsed.requestedClicks, []);
+});
+
 // --- Stage 2.3: tap vs drag, and nearest-target hit-testing ---------------------------------
 
 test("isTap: within the slop is a tap, past it is a drag", function () {

@@ -43,6 +43,7 @@
 
   var EDGE_STATES = ["seam", "not_seam", "unsure", "no_data"];
   var VERDICTS = ["good", "needs_click", "bad", "no_data"];
+  var REQUEST_KINDS = ["seed", "anchor", "check"];
 
   // Magenta for a seam (plan, "Drawn on the chart"); grey for the other degree edges.
   var SEAM_COLOR = "rgba(230, 0, 200, 0.9)";
@@ -74,6 +75,14 @@
   var PLACED_MARKER_COLOR = "rgba(0, 220, 220, 0.95)";
   var PLACED_CONNECTOR_COLOR = "rgba(0, 220, 220, 0.55)";
   var PLACED_MARKER_RADIUS_PX = CROSSING_MARKER_RADIUS_PX + 1;
+
+  // Stage 2.4: a requested click's own ring, on top of whatever the crossing dot underneath is
+  // already drawing -- a distinct colour from the flagged/corrected states above, so "the fit
+  // wants this one clicked" reads apart from "you flagged this one yourself".
+  var REQUESTED_RING_COLOR = "rgba(0, 120, 255, 0.95)";
+  var REQUESTED_RING_RADIUS_PX = CROSSING_MARKER_RADIUS_PX + 6;
+  var REQUESTED_RING_DASH = [4, 3];
+  var REQUESTED_LABEL_OFFSET_PX = REQUESTED_RING_RADIUS_PX + 6;
 
   // Click kinds that label a lat/lon crossing rather than an edge (calibration.py's own
   // `_CROSSING_CLICK_KINDS`) -- what "a dot that has an anchor click on record" (crossing-dot
@@ -171,6 +180,22 @@
     return { lat: raw.lat, lon: raw.lon, px: [raw.px[0], raw.px[1]] };
   }
 
+  // One Stage 2.4 requested click from `results.requested_clicks` -- a crossing the per-sheet fit
+  // wants the user to click next, on top of the predicted crossing already drawn at the same px.
+  // `label` is ready to show as-is (`paper_sheets.RequestedClick`, e.g. "click 35N 37E").
+  function parseRequestedClick(raw) {
+    if (!raw || typeof raw !== "object" || !isFinitePoint(raw.px) || typeof raw.sheet !== "string") {
+      return null;
+    }
+    if (REQUEST_KINDS.indexOf(raw.kind) === -1 || typeof raw.label !== "string") {
+      return null;
+    }
+    if (typeof raw.lat !== "number" || raw.lat % 1 !== 0 || typeof raw.lon !== "number" || raw.lon % 1 !== 0) {
+      return null;
+    }
+    return { kind: raw.kind, lat: raw.lat, lon: raw.lon, px: [raw.px[0], raw.px[1]], sheet: raw.sheet, label: raw.label };
+  }
+
   // One stored click from `body.clicks` -- the store's own validated record (`calibration.py`'s
   // `parse_click_request` already ran server-side), parsed defensively anyway since it crossed a
   // boundary. `lat`/`lon` are only present (and only trusted) on a crossing-labelling kind; a
@@ -211,6 +236,7 @@
       segments: [],
       sheets: [],
       crossings: [],
+      requestedClicks: [],
       // The store serves `clicks` unconditionally whenever anything changed (`CalibrationStore.
       // get`), independent of whether `results` itself is null -- so these are parsed before the
       // `results`-only early return below, never nested inside it.
@@ -245,6 +271,12 @@
       var crossing = parseCrossing(raw);
       if (crossing) {
         out.crossings.push(crossing);
+      }
+    });
+    (Array.isArray(results.requested_clicks) ? results.requested_clicks : []).forEach(function (raw) {
+      var request = parseRequestedClick(raw);
+      if (request) {
+        out.requestedClicks.push(request);
       }
     });
     return out;
@@ -489,7 +521,8 @@
     crossingClickFor: crossingClickFor,
     crossingVisual: crossingVisual,
     decideTap: decideTap,
-    anchorClickIds: anchorClickIds
+    anchorClickIds: anchorClickIds,
+    parseRequestedClick: parseRequestedClick
   };
 
   if (typeof document !== "undefined" && typeof window !== "undefined") {
@@ -652,6 +685,24 @@
           ctx.strokeText(label, p[0], p[1]);
           ctx.fillStyle = "rgb(150, 0, 130)";
           ctx.fillText(label, p[0], p[1]);
+        });
+        // Stage 2.4: a dashed ring on every requested click, plus its own label -- on top of
+        // whatever the crossing dot at the same px is already drawing (plan, "The sheet map":
+        // "each requested click is a target ring, labelled").
+        state.data.requestedClicks.forEach(function (request) {
+          var p = toScreen(request.px);
+          ctx.beginPath();
+          ctx.arc(p[0], p[1], REQUESTED_RING_RADIUS_PX, 0, Math.PI * 2);
+          ctx.strokeStyle = REQUESTED_RING_COLOR;
+          ctx.lineWidth = 2;
+          ctx.setLineDash(REQUESTED_RING_DASH);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
+          ctx.strokeText(request.label, p[0], p[1] - REQUESTED_LABEL_OFFSET_PX);
+          ctx.fillStyle = REQUESTED_RING_COLOR;
+          ctx.fillText(request.label, p[0], p[1] - REQUESTED_LABEL_OFFSET_PX);
         });
         ctx.restore();
       }

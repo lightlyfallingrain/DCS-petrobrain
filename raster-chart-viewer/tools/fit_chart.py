@@ -1615,7 +1615,9 @@ def load_or_survey(
 
 
 def calibration_report(survey: chartlines.Survey, results: dict[str, Any]) -> str:
-    """Plain-text summary: the jog grid, edge states and the paper sheets."""
+    """Plain-text summary: the jog grid, edge states, the paper sheets
+    and, once Stage 2.4 has run, each sheet's verdict/residual and every
+    requested click."""
     lines: list[str] = []
     (lat0, lat1), (lon0, lon1) = survey.lat_range, survey.lon_range
     for attr, title in (
@@ -1656,10 +1658,23 @@ def calibration_report(survey: chartlines.Survey, results: dict[str, Any]) -> st
         flags = ("" if sheet["rectangular"] else " irregular") + (
             " unsure" if sheet["unsure"] else ""
         )
+        verdict = sheet.get("verdict")
+        residual = sheet.get("residual_m")
+        verdict_str = (
+            ""
+            if verdict is None
+            else f" [{verdict}"
+            + (f" {residual:.0f}m]" if residual is not None else "]")
+        )
         lines.append(
             f"  {sheet['id']}: {lat_lo}-{lat_hi}N {lon_lo}-{lon_hi}E, "
-            f"{len(cells)} cells{flags}"
+            f"{len(cells)} cells{flags}{verdict_str}"
         )
+    requests = cast("list[dict[str, Any]]", results.get("requested_clicks", []))
+    if requests:
+        lines.append(f"requested clicks: {len(requests)}")
+        for r in requests:
+            lines.append(f"  {r['sheet']}: {r['label']}")
     return "\n".join(lines) + "\n"
 
 
@@ -1740,13 +1755,12 @@ def _calibrate_watch_loop(
     see `cmd_calibrate_watch`), so every iteration here is cheap: a
     `GET`, the seam overrides from whichever `seam_toggle` clicks came
     back (`paper_sheets.overrides_from_clicks`), `chartlines.
-    build_results` and a `PUT` -- no re-localisation, which is why a
-    click is answered in a few seconds rather than the minutes the first
-    pass takes. Crossing clicks (seed/anchor/check/navaid) are already
-    stored by the server for Stage 2.4's per-sheet fit to read; this
-    loop does not act on them itself. Stops after `max_iterations`
-    (`None` loops until interrupted, e.g. Ctrl+C) or the first response
-    naming a different chart than `fingerprint`."""
+    build_results` (which also re-derives Stage 2.4's per-sheet fit from
+    the same clicks -- `paper_sheets.fit_sheets`, no re-survey) and a
+    `PUT` -- no re-localisation, which is why a click is answered in a
+    few seconds rather than the minutes the first pass takes. Stops
+    after `max_iterations` (`None` loops until interrupted, e.g. Ctrl+C)
+    or the first response naming a different chart than `fingerprint`."""
     last_clicks_revision: int | None = None
     iterations = 0
     while max_iterations is None or iterations < max_iterations:
@@ -1771,12 +1785,12 @@ def _calibrate_watch_loop(
             continue
         clicks = body.get("clicks")
         clicks_list = clicks if isinstance(clicks, list) else []
-        overrides = paper_sheets.overrides_from_clicks(
-            c for c in clicks_list if isinstance(c, dict)
-        )
+        clicks_dicts = [c for c in clicks_list if isinstance(c, dict)]
+        overrides = paper_sheets.overrides_from_clicks(clicks_dicts)
         results = chartlines.build_results(
             survey,
             overrides,
+            clicks_dicts,
             chart_fingerprint=fingerprint,
             clicks_revision=clicks_revision,
             generated_at=datetime.datetime.now(datetime.UTC).isoformat(

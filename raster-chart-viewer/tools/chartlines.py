@@ -39,7 +39,7 @@ import math
 import statistics
 from array import array
 from collections import OrderedDict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, cast
 
@@ -68,6 +68,7 @@ from raster_chart_viewer.paper_sheets import (
     doubled_sign,
     edge_between,
     effective_state,
+    fit_sheets,
     jog_sign,
     sheet_boundary,
     tint_sign,
@@ -1369,6 +1370,7 @@ def data_cells(survey: Survey) -> set[Cell]:
 def build_results(
     survey: Survey,
     overrides: dict[str, Override],
+    clicks: Sequence[Mapping[str, Any]] = (),
     *,
     chart_fingerprint: str,
     clicks_revision: int,
@@ -1377,9 +1379,12 @@ def build_results(
     """The calibration results document `PUT .../results` takes
     (`raster_chart_viewer.calibration.parse_results` validates it): every
     edge touching the graticule's cells with its trace, its automated and
-    effective state and its signs; the paper sheets with their outlines;
-    the predicted crossings. Verdicts and requested clicks are Stage 2.4's
-    and stay empty here."""
+    effective state and its signs; the paper sheets with their outlines,
+    Stage 2.4's per-sheet fit (`paper_sheets.fit_sheets`), verdict and
+    residual; the predicted crossings; and every requested click. `clicks`
+    is the store's own click records (any kind -- only `anchor`/`check`
+    feed the fit; defaults to none, so a caller with no clicks yet, or an
+    older one that never passed any, still gets a valid document)."""
     cells = data_cells(survey)
     keys = sorted({e.key for c in cells for e in cell_edges(c)})
     evidence = {k: edge_evidence(survey, GridEdge.from_key(k)) for k in keys}
@@ -1410,8 +1415,13 @@ def build_results(
                 "tint_step": None if ev.tint is None else round(ev.tint.step, 1),
             }
         )
+    sheet_list = assemble_sheets(cells, states)
+    fit_set = fit_sheets(
+        sheet_list, states, _controls(survey.edges), clicks, survey.model
+    )
     sheets_out: list[dict[str, object]] = []
-    for sheet in assemble_sheets(cells, states):
+    requests: list[dict[str, object]] = []
+    for sheet in sheet_list:
         loops: list[list[list[float]]] = []
         for loop in sheet_boundary(sheet.cells):
             ring: list[Px] = []
@@ -1434,6 +1444,7 @@ def build_results(
             key=lambda c: (c[0] + 0.5 - centre[0]) ** 2 + (c[1] + 0.5 - centre[1]) ** 2,
         )
         label = survey.model.latlon_to_px(anchor_cell[0] + 0.5, anchor_cell[1] + 0.5)
+        fit = fit_set.by_id[sheet.id]
         sheets_out.append(
             {
                 "id": sheet.id,
@@ -1442,10 +1453,26 @@ def build_results(
                 "label_px": _round_px(_clamp(survey.size, label)),
                 "rectangular": sheet.rectangular,
                 "unsure": sheet.unsure,
-                "verdict": None,
-                "residual_m": None,
+                "verdict": fit.verdict,
+                "residual_m": (
+                    round(fit.holdout.median_m, 1) if fit.holdout.n > 0 else None
+                ),
             }
         )
+        if fit.requested_click is not None:
+            rc = fit.requested_click
+            click_px = survey.model.latlon_to_px(float(rc.lat), float(rc.lon))
+            if _inside_size(survey.size, click_px):
+                requests.append(
+                    {
+                        "kind": rc.kind,
+                        "lat": rc.lat,
+                        "lon": rc.lon,
+                        "px": _round_px(_clamp(survey.size, click_px)),
+                        "sheet": sheet.id,
+                        "label": rc.label,
+                    }
+                )
     corners = sorted(
         {(c[0] + dl, c[1] + dn) for c in cells for dl in (0, 1) for dn in (0, 1)}
     )
@@ -1463,5 +1490,5 @@ def build_results(
         "segments": segments,
         "sheets": sheets_out,
         "crossings": crossings,
-        "requested_clicks": [],
+        "requested_clicks": requests,
     }

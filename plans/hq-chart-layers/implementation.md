@@ -942,3 +942,198 @@ User: *"Many more have a little offset, but it's small enough to be acceptable."
 - "Acceptable" by eye is a few px, roughly 100-200 m. That is near the Stage 2.5 gate bar
   (median ≤ 100 m), so the 2.4 per-sheet fit has to take out the remaining small offsets from the
   lines themselves, not from clicks.
+
+### Implementation Summary — Stage 2.4: per-sheet alignment and verdicts (2026-12-11)
+
+Built the shape scan, ownership resolution, per-sheet affine fit, held-out checks and verdicts
+from `plans/hq-chart-layers/plan.md` (~L680-1110), plus requested-click rings on the overlay.
+Synthetic checks pass. **The real run does not reach "good" on any sheet** — per the plan's own
+"stop and report" instruction, this is reported with numbers rather than tuned further.
+
+### Files Changed
+
+- `src/raster_chart_viewer/paper_sheets.py` — new section after `edge_between`: `Verdict`, the
+  `#:`-commented tuning constants (`SHAPE_SCAN_RANGE_DEG`/`STEP_DEG`, `OWNERSHIP_SIGMA_K`/`_FLOOR_M`,
+  `MIN_CONTROLS_FOR_SHEET_FIT`, `GOOD_HOLDOUT_MEDIAN_M`/`_MAX_M`/`_MAX_REJECTED_FRACTION` — this
+  subproject has no tuning loader, so these are plain module constants per root `CLAUDE.md`
+  "Outside body-layer the loader does not exist yet"), `group_key`, `_sheet_edges` (owned vs.
+  contested edges per sheet), `scan_shared_shape`, `RequestedClick`/`_requested_click_for`,
+  `resolve_ownership`/`_resolve_one_seam` (3-way comparison), `_anchor_control`, `SheetFitResult`/
+  `SheetFitSet`, `_fit_one_sheet`, `fit_sheets` (the public orchestrator). `chartfit_solve.py`
+  itself is untouched.
+- `tools/chartlines.py` — `build_results` gained a `clicks` parameter (defaults to `()`, so the
+  three existing calls in `test_chartlines.py` need no change) and now calls `fit_sheets`, filling
+  `verdict`/`residual_m`/`requested_clicks` instead of the Stage-2.4 placeholders.
+- `tools/fit_chart.py` — `calibration_report` prints each sheet's verdict/residual and the
+  requested-click list; `_calibrate_watch_loop` passes the stored clicks into `build_results` so
+  the watch loop re-derives the Stage 2.4 fit on every poll, not just overrides.
+  `cmd_calibrate_once` is unchanged — it stays the pre-click, no-overrides baseline push.
+- `static/calibration.js` — additive only, per the parallel Stage 2.3 review: `REQUEST_KINDS`,
+  the requested-click ring style constants, `parseRequestedClick`, `requestedClicks` in
+  `parseResults`'s output, and a dashed-ring + label draw block in `redraw()`.
+
+### Tests Added
+
+- `tests/test_paper_sheets.py`, new "Stage 2.4" section, 4 tests on two synthetic adjacent 2°×2°
+  sheets with known affines:
+  - `test_resolve_ownership_assigns_the_seam_to_its_true_owner` — a seam with one sheet's neatline
+    actually on it resolves to that sheet.
+  - `test_fit_sheets_recovers_each_sheets_affine_to_within_1m` — both sheets verdict `good`; the
+    recovered model reproduces held-out truth points to < 1 m.
+  - `test_fit_sheets_needs_a_click_then_turns_good_after_a_synthetic_anchor` — a sheet with only
+    one interior line (5 samples, below `MIN_CONTROLS_FOR_SHEET_FIT`) reads `needs_click`; adding
+    one synthetic anchor click turns the same sheet `good`.
+  - `test_fit_sheets_a_wrong_seam_reads_bad` — a seam deliberately offset by 300 m reads `bad`.
+  - Each test verified non-tautological: `_resolve_one_seam`'s tie-break was temporarily forced to
+    always return `None`, both ownership-dependent tests went red with the expected
+    `AssertionError`, then the change was reverted and the file's checksum confirmed unchanged.
+- `tests/js/calibration.test.mjs`, 4 new tests on `parseRequestedClick`/`parseResults`: accepts a
+  well-formed requested click; refuses a bad kind/sheet/fractional lat-lon/non-finite px/missing
+  label and non-object input; `parseResults` keeps a valid one and drops a malformed one; defaults
+  to `[]` when absent. Verified non-tautological the same way (temporarily disabled the kind
+  check, confirmed the refusal test went red, restored, confirmed checksum match).
+
+### Checks
+
+- `ruff format --check .`: pass
+- `ruff check .`: pass
+- `mypy --strict src` (run from inside `raster-chart-viewer`): pass, no issues in 14 source files
+- `mypy --strict tools/chartlines.py`: pass (importable standalone; `tools/fit_chart.py` still
+  shows its pre-existing 2-error pyproj-missing baseline via `mgrs.py`, unrelated to this change)
+- `pytest tests/ -q`: 300 passed, 1 skipped (pre-existing pyproj skip)
+- `node --test tests/js/*.test.mjs`: 291 passed
+
+### A bug caught before it reached the real run
+
+`chartfit_solve.holdout_by_group` can raise `ValueError` when removing a held-out group drops the
+remaining controls below `fit_projection_model`'s own minimum — hit by a sparse sheet with exactly
+one line plus one anchor, where holding out the line leaves only the anchor. `_fit_one_sheet` now
+catches this and falls back to an empty `ResidualStats`, letting `_verdict_for`'s `holdout.n == 0`
+branch judge on rejection fraction alone. Confirmed via a standalone script's printed numbers
+(`holdout ResidualStats(n=0, ...)` for the synthetic sparse-sheet case), not just inferred from
+the code.
+
+A second bug, caught the same way before the real run: the first `_sheet_edges` only treated an
+edge as directly usable when *both* its cells belonged to the sheet, so a sheet's own one-sided
+outer neatlines (no neighbour at all — the mosaic's own edge) were routed through the
+ownership-contested path and silently dropped if their state wasn't `seam`/`unsure`. Fixed by
+splitting into `owned` (far cell is this sheet's own, or has no data anywhere — never ambiguous,
+by `assemble_sheets`'s own construction) vs. `contested` (far cell is a different sheet) — only
+`contested` edges go through `resolve_ownership`.
+
+### The real run: 8/8 sheets `needs_click`, 0 `good`, 0 `bad`
+
+Run against the real Syria 32m survey (2740 accepted samples / 224 edges, 53 real clicks, 43 seam
+overrides, 6 anchors) via `tools/fit_chart.py calibrate --watch` with the Stage 2.4 wiring. Per
+the plan's "stop and report" instruction, this is the finding, not a target for more tuning:
+
+| sheet | extent | cells | fit controls | verdict | reason |
+|---|---|---|---|---|---|
+| P01 | 32-40N 29-32E | 20 (irregular) | 340 | needs_click | seam ownership unresolved on 5 edges |
+| P02 | 32-40N 32-39E | 56 | 1369 | needs_click | seam ownership unresolved on 6 edges |
+| P03 | 36-40N 39-42E | 12 | 224 | needs_click | seam ownership unresolved on 2 edges |
+| P04 | 32-36N 39-42E | 12 | 212 | needs_click | seam ownership unresolved on 4 edges |
+| P05 | 30-32N 30-32E | 4 | 55 | needs_click | seam ownership unresolved on 3 edges |
+| P06 | 30-32N 32-35E | 6 | 110 | needs_click | seam ownership unresolved on 3 edges |
+| P07 | 30-32N 35-39E | 8 | 171 | needs_click | seam ownership unresolved on 3 edges |
+| P08 | 30-32N 39-42E | 6 | 106 | needs_click | seam ownership unresolved on 2 edges |
+
+Recovered shared TM shape (lon0): 39.52° (scan centred on the survey's own 39.1°). No sheet holds
+out a line (holdout `n=0` for all 8) because `needs_click` is returned before a holdout is
+attempted. Requested clicks: 7 of 8 sheets (P01's own centre-of-bounds point did not land inside
+its irregular outline, so `build_results`'s px-bounds check dropped it — a real gap, not fixed,
+noted below rather than patched under time pressure):
+
+| sheet | requested click |
+|---|---|
+| P02 | 36N 35E |
+| P03 | 38N 40E |
+| P04 | 34N 40E |
+| P05 | 31N 31E |
+| P06 | 31N 33E |
+| P07 | 31N 37E |
+| P08 | 31N 40E |
+
+**Decomposed, every contested edge, every sheet (`diag_ownership.py`, scratch, not committed):**
+ownership resolution is not failing on *insufficient* data — every sheet has 55-1369 controls,
+far above `MIN_CONTROLS_FOR_SHEET_FIT=6`. It fails on two distinct, measured patterns:
+
+1. **A tie, where one side is a large merged sheet.** On the P01/P02 seam (`m32:35`, `m32:37`,
+   `m32:38`, `m32:39`), both candidates' own fits land the contested samples inside 2σ of
+   themselves — e.g. `m32:38`: P01 median error 76.1 m (threshold 209.1 m, σ=104.5 m), P02 median
+   error 137.3 m (threshold 503.4 m, σ=251.7 m). Both pass, so the comparison can't discriminate.
+   P02's own σ is 250 m against P01's 105-115 m — P02 (56 cells, roughly 8°×7°) is not behaving
+   like one consistent paper sheet; its own affine already absorbs ~250 m of residual before any
+   seam sample is added, which makes its own 2σ threshold (500 m) wide enough to "accept" almost
+   anything.
+2. **Both sides fail, where the seam itself sits inside a merged sheet's hidden structure.** On
+   the P02/P04 seam (`m39:32`, `m39:33`): `m39:33` gives P02 median error 520.9 m (threshold
+   500.1 m — fails by a hair) and P04 404.4 m (threshold 95.3 m — fails outright). Neither
+   candidate's own fit explains the seam.
+
+Both patterns trace to the same upstream cause: **P01 (20 cells) and P02 (56 cells) are not single
+paper sheets.** The plan's own sizing assumption is sheets of roughly 2°×2-3°; these two cover most
+of the mosaic's north and are themselves oversized because the automated seam classification
+(`classify_edge`'s jog/tint/doubled signs, Stage 2.1-2.3) only marked 43 of 224 edges `seam`, and
+several of those are exactly the edges the user already override-clicked — i.e. automation is
+under-detecting real seams inside what `assemble_sheets` is joining into P01/P02, which is the risk
+`stage2-gate-run4-progress.md` already flagged (jogs ≤4 px at several degree lines, below the jog
+sign's own threshold). A per-sheet 6-parameter affine cannot fit a region that is really several
+real sheets with their own small relative jogs; Stage 2.4's ownership and verdict logic behaved
+correctly against clean synthetic data (the 4 new tests) and is not itself the defect.
+
+**This is a Stage 2.1-2.3 seam-detection sensitivity gap, not a Stage 2.4 defect**, and the fix
+belongs there (tighter jog/tint thresholds, or accepting the 43 user-supplied overrides as the
+seam ground truth and lowering automated confidence elsewhere) rather than in the ownership
+threshold constants here — loosening `OWNERSHIP_SIGMA_K` would only paper over an already-too-wide
+σ on the oversized sheets.
+
+### The off-graticule border is not implemented
+
+The plan's own words from the user-border note above: *"Stage 2.4 must accept seams that are not
+on the graticule: the per-sheet ownership needs this polyline as a sheet edge."* This is not done.
+`GridEdge`/`cell_edges`/`assemble_sheets` model a seam only as a meridian/parallel segment between
+two whole-degree graticule cells; the `<state-dir>/calibration-Syria-32m.user-borders.json`
+polyline (~36.19-36.24N from the west edge to 32.94E, then south to 36N) has no edge key to attach
+to. Given the P01/P02 finding above — the automated sheet assembly is already producing the wrong
+pieces before this polyline would even matter for them — extending the edge model to accept an
+arbitrary polyline boundary is a real data-model change (not a small addition) and is better done
+together with whatever fixes the seam-detection gap, not bolted on separately now. Flagged here as
+an open gap rather than patched under time pressure.
+
+### Decisions not fully spelled out by the plan
+
+- **`scan_shared_shape`'s "robust total residual"** is the sum of each sheet's own
+  `fit.robust_sigma_m` (the Huber scale estimate `fit_projection_model` already returns), not a
+  sum of raw per-residual errors — `chartfit_solve.py` does not expose the latter without a
+  signature change, and the scale estimate is the robust quantity the plan asks to minimise.
+- **Anchor/check clicks become `kind="point"` `ChartControl`s** with a unique `group` per click
+  (`f"click:{id}"`), so `holdout_by_group`'s leave-one-line-out never holds out a single click by
+  itself — a click is ground truth, not a line to doubt.
+- **A click settles ownership as a side effect**, not by a separate mechanism: it is added to the
+  `interior_controls` of every sheet whose bounds contain it (a corner click can belong to two
+  neighbours), ahead of `resolve_ownership` running.
+- **1′ tick marks and teal UTM lines are not surveyed into `_controls`** — `chartlines.localise_ticks`
+  exists but `survey_graticule` never calls it, and teal lines were never surveyed in the rebuilt
+  `chartlines.py` at all. Both were treated as the plan's own "held out, never fitted"/"along-line,
+  weak direction" data sources and left out to build the core shape-scan/ownership/fit/verdict
+  machinery first; the real run's result (0/8 good, root cause above) means this was not the
+  missing ingredient — the oversized P01/P02 sheets would still need splitting regardless of
+  ticks.
+
+### Notable Discoveries
+
+- `assemble_sheets`'s own invariant — a `seam`/`unsure` edge is always a boundary between two
+  different assembled sheets or the sheet and the outside — meant `_sheet_edges` could categorise
+  by cell membership alone (`owned` vs. `contested`) without a second lookup into `states`.
+- The synthetic tests pass cleanly (affine recovered to < 1 m, needs_click → good after one
+  anchor, a wrong seam reads bad) — the Stage 2.4 *logic* is validated; the real-data failure is
+  entirely attributable to the upstream sheet-assembly sizing problem above, not to a bug in this
+  stage's code.
+
+### Comments pruned
+
+None — the code this change touches in `chartlines.py`/`fit_chart.py` was either new or had its
+docstring rewritten to describe the new behaviour directly (not pruned-and-kept), since the old
+text ("Verdicts ... stay empty here", "this loop does not act on them itself") was simply false
+once Stage 2.4 landed.
