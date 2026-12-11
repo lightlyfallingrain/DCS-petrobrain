@@ -197,6 +197,9 @@
       var kind = snail ? "snail" : "grid";
       var enabled = false; // 32m tier only, like the other tools: its size is set in km
       var INK = "rgba(0, 0, 0, 0.9)"; // the grid lines stay black (U50)
+      // U59 (user, 2026-12-11, on the snail grid: "make the guidelines red so they stand out"):
+      // the snail's inner lines, thick and thin, in red; its square edge stays black.
+      var SNAIL_INK = "rgba(205, 20, 20, 0.95)";
       // U53: the rose's aged amber celluloid (rose.js T24) for the frame, a faint tint inside.
       var FRAME_FILL = "rgba(232, 200, 120, 0.42)";
       var SQUARE_FILL = "rgba(232, 200, 120, 0.08)";
@@ -261,7 +264,7 @@
             ctx.lineWidth = 2;
             ctx.strokeStyle = RIM_STROKE;
             ctx.strokeRect(-F, -F, S + 2 * F, S + 2 * F);
-            ctx.strokeStyle = INK;
+            ctx.strokeStyle = snail ? SNAIL_INK : INK;
             ctx.beginPath();
             for (var i = 0; i <= n; i++) {
               if (snail && i % 3 === 0) {
@@ -284,6 +287,7 @@
               }
               ctx.lineWidth = 2.5;
               ctx.stroke();
+              ctx.strokeStyle = INK; // the square's edge, below, stays black
             }
             ctx.lineWidth = 2;
             ctx.strokeRect(0, 0, S, S);

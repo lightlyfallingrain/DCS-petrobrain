@@ -309,3 +309,6 @@ out, instead of fixed km sizes.
 
 - **U58** (user, 2026-12-11, on the snail grid: *"no tick marks at the edges"*): the snail grid
   has no edge ticks; the MGRS grid keeps its own (U55).
+
+- **U59** (user, 2026-12-11: *"make the guidelines red so they stand out"*): the snail grid's
+  inner lines, thick and thin, are red; the square's edge stays black.
