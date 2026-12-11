@@ -139,6 +139,7 @@ Ahead:
 - [[BL-19]] — Set Mark: marks relative to known points, said and read back aloud (split out of
   BL-17 2026-12-11; done for the three forms scoped — legacy fix, from-mark/waypoint
   bearing/distance, snail — `#needs-flight`; map-feature form and Petrovich-speaks-snail unbuilt)
+- [[BL-20]] — Use marks: scan around a mark (then keep it watched), fly to a mark (in progress, `feature/bl20-use-marks`)
 
 ## Backlog (body-layer)
 
