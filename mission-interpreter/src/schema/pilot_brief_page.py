@@ -31,6 +31,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from coords import mgrs_text_to_snail
 from filter.type_prior import CoalitionTypePrior
 from miz.radio_presets import (
     ZERO_BASED_RADIOS,
@@ -915,6 +916,7 @@ def _nav_table(raw: Any) -> list[dict[str, Any]]:
             "true_bearing_deg": None,
             "distance_m": None,
             "mgrs": first_leg.get("from_mgrs"),
+            "snail": _snail_of(first_leg.get("from_mgrs")),
         }
     ]
     rows.extend(
@@ -924,10 +926,18 @@ def _nav_table(raw: Any) -> list[dict[str, Any]]:
             "true_bearing_deg": leg.get("true_bearing_deg"),
             "distance_m": leg.get("distance_m"),
             "mgrs": leg.get("to_mgrs"),
+            "snail": _snail_of(leg.get("to_mgrs")),
         }
         for leg in legs
     )
     return rows
+
+
+def _snail_of(mgrs: Any) -> str | None:
+    """The waypoint's snail reference (user, 2026-12-11), for the page's
+    MGRS/snail toggle -- from the stored MGRS, so readings stored before
+    snail existed show it too; same position to within the MGRS's 1 m."""
+    return mgrs_text_to_snail(mgrs) if isinstance(mgrs, str) else None
 
 
 def _departure(facts: Mapping[str, Any]) -> dict[str, Any]:

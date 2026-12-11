@@ -42,8 +42,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from coords import mgrs_to_position, position_to_mgrs
+from coords import (
+    mgrs_to_position,
+    position_to_mgrs,
+    position_to_snail,
+    snail_to_position,
+)
 from nav_edit.mgrs_input import complete_mgrs
+from nav_edit.snail_input import complete_snail
 from schema.briefing_facts import _route_point_name, leg_bearing_distance_m
 from world_enrich.schema import WorldRef
 from world_enrich.world_model_client import WorldModelClient
@@ -61,6 +67,9 @@ class NavEditWaypoint:
     defined_by: str = "mgrs"
     course_deg: float | None = None
     distance_km: float | None = None
+    #: Typed snail reference, when `defined_by == "snail"` (user,
+    #: 2026-12-11): `"CU 5-8-2"` or `"37S CU 5-8-2"`, any depth.
+    snail: str | None = None
 
 
 #: Longest leg a pilot can type, km -- a first cut, sized to the largest
@@ -85,6 +94,9 @@ class NavEditRow:
     distance_m: float | None
     mgrs: str | None
     error: str | None
+    #: The position as a snail reference (`coords.SNAIL_DEPTH` levels, or
+    #: as typed for a snail-defined row); `None` exactly when `mgrs` is.
+    snail: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +109,7 @@ class _Resolved:
     mgrs: str | None
     place_name: str | None
     error: str | None
+    snail: str | None = None
 
 
 def recompute_nav_table(
@@ -128,6 +141,7 @@ def recompute_nav_table(
             distance_m=None,
             mgrs=wp0_mgrs,
             error=None,
+            snail=position_to_snail(world_client.theatre, wp0_x, wp0_y),
         )
     ]
 
@@ -141,6 +155,8 @@ def recompute_nav_table(
     for position_index, waypoint in enumerate(waypoints, start=1):
         if waypoint.defined_by == "leg":
             resolved = _resolve_leg_waypoint(waypoint, prev_xy, world_client)
+        elif waypoint.defined_by == "snail":
+            resolved = _resolve_snail_waypoint(waypoint, context_mgrs, world_client)
         else:
             resolved = _resolve_waypoint(waypoint, context_mgrs, world_client)
         if resolved.error is not None or resolved.x is None or resolved.y is None:
@@ -172,6 +188,8 @@ def recompute_nav_table(
                 distance_m=distance_m,
                 mgrs=resolved.mgrs,
                 error=None,
+                snail=resolved.snail
+                or position_to_snail(world_client.theatre, resolved.x, resolved.y),
             )
         )
         context_mgrs = resolved.mgrs
@@ -211,6 +229,39 @@ def _resolve_waypoint(
         place_name = _lookup_place_name(world_client, x, y)
 
     return _Resolved(x, y, full_mgrs, place_name, None)
+
+
+def _resolve_snail_waypoint(
+    waypoint: NavEditWaypoint,
+    context_mgrs: str | None,
+    world_client: WorldModelClient,
+) -> _Resolved:
+    """A row typed as a snail reference: placed at its cell's centre, MGRS
+    worked out there, and the reference kept as typed (completed to the
+    full zone form) so the pilot sees his own depth, not a deeper one."""
+    raw = waypoint.snail
+    if raw is None or not raw.strip():
+        return _Resolved(None, None, None, waypoint.place_name, "no position entered")
+    full = complete_snail(raw, context_mgrs)
+    if full is None:
+        return _Resolved(
+            None, None, None, waypoint.place_name, f"could not read snail {raw!r}"
+        )
+    try:
+        x, y = snail_to_position(world_client.theatre, full)
+    except ValueError as exc:
+        return _Resolved(
+            None, None, None, waypoint.place_name, f"could not place snail: {exc}"
+        )
+    mgrs = position_to_mgrs(world_client.theatre, x, y)
+    if mgrs is None:
+        return _Resolved(
+            None, None, None, waypoint.place_name, "position has no MGRS grid square"
+        )
+    place_name = waypoint.place_name
+    if place_name is None or not place_name.strip():
+        place_name = _lookup_place_name(world_client, x, y)
+    return _Resolved(x, y, mgrs, place_name, None, snail=full)
 
 
 def _resolve_leg_waypoint(

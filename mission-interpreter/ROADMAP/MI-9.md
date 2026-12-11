@@ -92,6 +92,47 @@ approved / U3 - approved / diagrams ok").
   (below) was already written with Stage 1's edit-state shape in mind rather than discovering it
   only now.
 
+### Follow-up — the MGRS | Snail switch (DoD, 2026-12-11)
+
+- [x] **A second coordinate format, Soviet "snail" grid references, alongside MGRS on the
+  Navigation plan.** #status/done · #needs-flight · `feature/mi-snail-grid`, merged `468196e9`
+  (2026-12-11). User-directed MI-9 follow-up, no `plan.md` — reviewed and security-analysed
+  against the user's own words directly (`plans/mi-snail-grid/review.md`,
+  `plans/mi-snail-grid/security.md`), done on the light path since it is a small, additive display/
+  input switch on an already-shipped edit surface, not a new milestone.
+
+  Built on the new `dcs_coords.snail` library (`dcs-coords/src/dcs_coords/snail.py`, see that
+  subproject's `CLAUDE.md` for the 3×3 clockwise-spiral layout): `mission-interpreter/src/coords/
+  __init__.py`'s `position_to_snail`/`mgrs_text_to_snail`, `nav_edit/snail_input.py`'s short/full-
+  form parser (same context-from-previous-row rule `mgrs_input.complete_mgrs` already uses), a
+  third `defined_by: "snail"` kind in `service/nav_edit.py`/`server.py` (a snail-typed row keeps
+  its typed depth, never re-deepened to the fixed `SNAIL_DEPTH = 6`), and `static/index.html`'s
+  **MGRS | Snail** toggle — `localStorage`-remembered, always showing the short form, one column
+  at a time.
+
+  **Inspect-and-adapt:** no, this doesn't change what Stage 2 should be or invalidate a Stage 2
+  assumption — it is a display/input format on the same already-resolved waypoint position Stage 1
+  built, not a new data path; Stage 2's "send to Petrovich" outline is about the resolved position
+  (always still available as DCS x/z and MGRS internally), not which text format the pilot typed or
+  reads. It does feed `[[BL-17]]`'s Set Mark stage directly (`body-layer/ROADMAP/BL-17.md`'s
+  2026-12-11 note, `[[BL-B155]]`): the snail reference is now the location form Petrovich is meant
+  to speak aloud once marks exist, so Set Mark's own plan should read `snail.py`'s layout rather
+  than re-deriving one.
+
+  **DoD checks** (full suite, both touched subprojects — `dcs-coords`, `mission-interpreter` —
+  this worktree's tip `468196e9`): `dcs-coords` `ruff format --check`/`ruff check` (world-model's
+  venv) — clean; `cd dcs-coords && mypy src` (world-model's venv, strict) — 5 files clean;
+  `pytest dcs-coords/tests -q` — 51 passed. `mission-interpreter` `ruff format --check`/
+  `ruff check`/`mypy --strict` (own venv) — clean, 53 files; `pytest tests -q -n auto` (no `slow`-
+  marked tests exist in this subproject, so the full run and the fast run are the same set) — 461
+  passed, 5 skipped. No TODOs/debug output introduced; no `plan.md` so no `U<n>` ledger to account
+  for (review.md's own note).
+
+  **Acceptance boundary:** every check above exercises the server-side math and the parser/
+  resolver, not the browser. **`#needs-flight`** — folded into the existing Stage 1 card rather than
+  a new one (card: `docs/acceptance/2026-12-10-mi9-nav-edit-card.md`, published
+  https://claude.ai/artifact/MdtyaFM8Br6928ja38AuLe, branch `main`, new Test Cases 12–14).
+
 ## Stage 2 — Send to Petrovich (outline only, not built)
 
 - [ ] **Stage 2 — send the edited, resolved waypoint list somewhere body-layer can read it, and
