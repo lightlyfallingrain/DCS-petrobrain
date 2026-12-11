@@ -249,3 +249,25 @@ is a grammar/matching/wire change with no runtime crew-state of its own.
   set uses either of those two words as its own first literal), and reversible: if the load-time
   collision check rejects it, `flight.lua` reverts to its current single pattern with no cost
   beyond a recorded finding.
+
+  **Answered 2026-12-11 (coordinator, verbatim): "Add 'level off' (Recommended)": add "level off"
+  as a second pattern to the `level_off` rule in `body-layer/config/rules/flight.lua`, and write
+  the README docs as the plan says. Run `tools/check_rules.py` and record the real outcome. If
+  the collision check rejects it, keep `flight.lua` at a single pattern and record which rule it
+  collided with, as the plan says.**
+
+  **Outcome: rejected, as this entry's own risk assessment did not anticipate.** The low-
+  collision-risk reasoning above checked `level_off`'s own first literal ("stop"/"level") against
+  every *other* rule's first literal, but missed that `level_flight`'s pattern is
+  `"level <form:flight|off>"` (`config/rules/flight.lua`) — a word-set, not a plain literal, whose
+  own second alternative *is* the literal word "off." `level_off`'s trial second pattern, "level
+  off," therefore matches `level_flight`'s own pattern at ratio `1.0` (literal "level" exact, the
+  word-set resolving "off" exactly) — an exact tie with `level_off`'s own clean sample, which
+  `_is_genuine_collision` correctly calls a genuine collision (U10's "two rules claiming the same
+  wording"), not a near-miss. `tools/check_rules.py --adapter-python <audio-adapter venv>`
+  reported both `level_flight` and `level_off` rejected with "collides with another rule, an
+  existing command, or free speech." `flight.lua` is reverted to `level_off`'s original single
+  pattern ("stop turn"), with the finding recorded as a comment on that rule. The mechanism itself
+  ships proven regardless, by Stage 2/3's own unit tests (`test_rule_patterns.py`'s multi-pattern
+  cases) and the `mark_here`-style example in the README — this was one example's own fate, not a
+  defect in the collision check.
