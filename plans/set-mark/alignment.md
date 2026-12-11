@@ -176,3 +176,42 @@ So:
 - **North: grid, for every mark bearing, including a future bearing from ownship.** The user's
   F10 note: cockpit instruments show true heading; the F10 map shows true and/or magnetic as the
   player chooses. Grid for now regardless. A bearing from ownship is "I might" — not requested.
+
+## Plan check — 2026-12-11
+
+**Verdict:** ALIGNED
+
+One amendment on file since the plan was written — below the "two or more amendments" threshold
+for a whole-plan check, so only the per-amendment trace below.
+
+| expectation | stage | status |
+|---|---|---|
+| E1 | Stage 3 (ring buffer + `ownship_at_or_before`) and D1/Stage 4 (`y=None` for every mark) | met — PTT-release ownship sample (Stage 3), no altitude at all for any mark kind (D1), matching the user's "x,z, not z[y]. No altitude" answer, which supersedes the goal check's original "on the ground" (terrain elevation) wording |
+| E2 | D4, Stage 4 `offset_from_mark` | met — origin mark's own natural UTM zone, grid north, bearing/distance offset then back to DCS coords |
+| E3 | D7 (REVISED by Amendment 1), Stage 4 `resolve_snail` | met — cell centre, tries every `(zone, band)` the loaded theatre covers rather than only ownship's own zone, keeping in-bounds candidates and the nearest on a tie (Kola only, per D6) |
+| E4 | D2 | met — one readback, `"mark N"`, no echo of numbers/square/landmark, for all five mark forms |
+| E5 | D9 (dynamic `"unable, no mark N"` via `mark.exists` + handler `say()`), fixed-wording `unable()` reasons (`OFF_MAP`/`NOT_ON_MAP`/`NO_WAYPOINTS`), Stage 1 grammar non-match → "say again" for `0` digit, 5th snail digit, missing dash, over-ceiling distance | met — the not-understood/can't-do split is preserved end to end; "unable, not on this map" deliberately covers both the unknown-square and off-map-point cases, matching the alignment Q&A's own question 3, which already bundled them |
+| E6 | Co-moving Fields section — all five forms route through `MissionMemory.append`'s existing index-minting invariant, unchanged | met — not restated as new plan content, but the mechanism that gives it is named and left untouched, which is sufficient |
+| E7 | D2, D3, Stage 5 (`mark_here`/`mark_target` ported to the same `"mark N"` readback) | met |
+| E8 | D1 — every mark kind collapses to the same `(x, z, y=None)` shape before it reaches `MissionMemory.append` | met |
+
+### Findings
+
+None. The plan's own Amendment 1 record (distance digit-concatenation, D7's zone-enumeration
+revision, U26/U27) is each traced to the exact expectation or settled answer it serves, and no
+stage reintroduces a form the goal check or its answers closed off (no terrain-elevation height
+for any mark, no echoed numbers, no "unable" for a garbled number).
+
+One borderline point, already a settled user decision rather than a finding: U27 makes an
+over-ceiling `distance_m` a grammar non-match → "say again", even though the pilot's sentence was
+otherwise fully understood. This sits slightly against E5's "not understood → say again,
+understood-but-impossible → unable" framing read literally, but the user accepted it as
+recommended (U27) with the ceiling itself described as a backstop against unbounded arithmetic,
+not a real distance limit — so it is the user's own call on a case the goal check did not itself
+examine, not a plan deviation from an answered expectation.
+
+### Questions for the user
+
+None beyond what the goal check already carries forward (the Kola duplicate-zone case, R3; the
+F10-ruler-north question, Finding 4) — neither blocks this plan, both are already named and
+accepted as v1 limitations.
