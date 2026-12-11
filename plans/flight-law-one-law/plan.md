@@ -5873,6 +5873,251 @@ reading says how far the function is off.
 250 km/h, and row 4 its first turn there. Stage 8's removal of today's law also removes the one take that is
 not bounded. Stage 6a (the SAU, U78) reads the holds of rows 1 and 2: a swing at rest at 270 km/h is its trigger.
 
+**1.24 Stage 7 groundwork (amendment 14 draft), 2026-12-11: slow flight and hover**
+
+DCS World video game add-on; the simulated Mi-24P. **This is not the stage design.** It prepares the explore
+with the user and the first flight (card 12). Nothing here is built, no number here is in force, and the
+questions in (3) are not yet `U<n>` decisions: they become numbered decisions when amendment 14 proper is written
+after the explore. Sources are named so each line can be checked; "user" means verbatim words on file.
+
+**(1) What is already known or decided**
+
+*The bands as they stand today (all existing; nothing new).*
+
+| Speed | Who flies it with the flag present | What "speed" and "heading" mean | Source |
+|---|---|---|---|
+| 100 km/h IAS and up | the one law | IAS; bank steers; pedals follow the collective, the ball and the turn, not solved on yaw | `one_law.min_take_ias_kmh` 100 km/h (`flight_profile.lua:1171`), U66, A4 |
+| 80 to 100 km/h | today's law, forward form (λ = 1) | as above | `lambda_forward_kmh` 80 km/h (`flight_profile.lua:661`) |
+| 25 to 80 km/h ground speed | today's law, blended | blend of IAS and ground speed, of bank and pedal for heading | LV-3 section A; U12: full ground-speed vector |
+| under 25 km/h ground speed | today's law, hover form (λ = 0) | ground speed; pedal turns the nose; bank only against drift | `lambda_hover_kmh` 25 km/h; user 2026-11-19: hover is *"speed (length of speed vector) is less than 25 km/h"* |
+
+The one law's stored speed goal is bounded below at 100 km/h (D13-1, `flight_law_one.lua:651` to `:657`) and its
+climb-by-speed ramp runs from 0 at 100 km/h to 1 at 135 km/h (`:694` to `:700`). Removing `min_take_ias_kmh`
+(the stage table's words) therefore re-homes both, not one constant.
+
+*Forward references to Stage 7 in this plan (each is a promise Stage 7 has to keep or withdraw).*
+
+| What Stage 7 owes | Where |
+|---|---|
+| The yaw row is solved near hover like the other rows, on yaw rate toward the heading, blended by the existing λ (25 to 80 km/h) | 1.7 "Pedals" |
+| `left = min(left_pitch, left_roll, left_yaw)`: the yaw part is not built; `control_left_all` is the two sticks only | 1.8; 1.22 (t 165.6 s) |
+| The pedal-stop line of amendment 12 (`ped_zero` 0.10, `k_ped` 4.0 /s) is replaced by the cell form | 1.22 |
+| Parked D12-1 (pedal exhaustion at 100 to 135 km/h): plan-aligner asked whether Stage 7's `left_yaw` covers the at-speed case or it needs its own card | `alignment.md` (amendment 12a questions) |
+| The sideslip at rest: flat at 7.08° below 150 km/h today; near hover the exported sideslip is only the direction of a small speed (it reads +28° at 50 km/h). How the steered heading hands over to the nose's heading | 1.17 D7-1, 1.18, 1.0 |
+| The pedal's effect and the collective's torque measured properly (written steps gave about twice the hand-flown table at 150 and 250 km/h: pedal 42 to 58 °/s², torque −15 to −23 °/s² per 1.0) | 1.13; section 7 "Measured first" |
+| The rotor-line mark's "when not in hover" reading (under 3 m/s for 2 s) would forget the mark at once in a hover; the hover gets its own reading | 1.22 D12-5 |
+| "No height: speed up" (P5, P6) kept as a strategy: a change of the speed goal when `left_yaw` is out and there is no height. Re-explored in Stage 7 | section 2; section 4 row "Left yaw at hover" |
+| Y11, the hover pedal band (±0.3, only during a commanded heading change), is re-examined | section 2 |
+| P12, H13, Y1, Y4 (what speed and heading mean near hover) stay as the λ blend; row 18 of section 8 says Stage 7 re-examines the blend | sections 2, 8 |
+| Vortex ring stays "a table of sink bound by speed" (already in the one law: `flight_law_one.lua:1311` to `:1322`) | section 2 |
+| The "Unable" line for a speed under 100 km/h is removed again | Affected files |
+
+*The user's words on file (verbatim; file:line).*
+
+- Hover state and commands, `plans/flight-control/explore-notes.md:947` to `:966`: *"consider flight state as
+  hover when speed (length of speed vector) is less than 25 km/h"*; translate 10 km/h; *"move up/down is not a
+  2 m step in altitude, it is constant climb/descent at desired vertical speed, until "hold" command"* (2 m/s);
+  *"Q1 - ground speed Q2 - "speed 0" ... Q4 - fixed spot, heading and altitude ... In hover, heading change is
+  possible command and must be done with pedals to induce yaw. Bank in hover is not the way to change heading.
+  The slower the flight, the more gentle inputs need to be."*
+- Asymmetric yaw, `explore-notes.md:224` to `:226`: *"the hind yaws much easier to left. At hover and slow flight
+  a lot of right rudder is needed. That means there's not much right rudder left for additional right yaw."*
+- Pedal at its stop, `docs/acceptance/2026-11-28-sortie-feedback.md:100` to `:106`: *"2 - ease collective. That
+  causes slight descent -> if there's no altitude to spare, then speeding up is the only option. left yaw can get
+  out of control fast and then there's no more right pedal to do anything about it. 3 - we can turn stops off if
+  it helps"*.
+- Climbing in a hover, `body-layer/ROADMAP/BL-B144.md` (2026-11-29): *"Increase collective/climb slowly in
+  hover. If there's enough pedal authority available, we can climb. Maybe not as fast as we'd like, but within
+  limits of how much pedal authority is available."* (This was once built on every upward demand and cost the
+  height hold: `2026-11-29-sortie-feedback.md:241`. The words are about climbing.)
+- Air density, `aircraft-layer/research/2026-11-28-mi24p-hand-flown-trim-and-transitions.md:121`: *"For hover,
+  ambient air temperature and altitude play a big role. At colder air and lower altitude, there is more control
+  and right pedal is more effective. Higher up and/or hot air, the opposite."*
+- Leaving the hover, `2026-11-30-sortie-feedback.md:290`: *"Acceleration from hover - this is case where
+  collective is raised and therefore more torque is created. Full right pedal is often needed and must be
+  available to Petrovich."*
+- His own hover, `2026-11-30-sortie-feedback.md:262`: *"I normally fly with SAU on. Especially my hover is wobbly
+  without SAU."* And `:280`: *"my hover data could be valueble information for what control inputs are needed to
+  maintain hover, as well as how I fly the hover heading turns."*
+- Speeds, `2026-11-30-sortie-feedback.md:370`: *"speeds (except hover) are IAS, not TAS or ground speed."*
+  And `:131`: *"80 km/h is not hover speed, not vortex ring territory yet either."*
+- Scope, `2026-11-30-sortie-feedback.md:264` with the correction below it: approaches and landings are not
+  Petrovich's (*"need not"*). 100 to 200 km/h is *"when intentionally flying slower to observe what is ahead"*.
+- What runs away, `2026-12-03-sortie-feedback.md:215` and `:219`: *"At low speed full collective and sinking is
+  VRS and the only way out is lowering collective and accelerating. Intention here is to design Petrobrain so
+  that we do not end up in VRS and recovery from it is out of scope."*; *"at hover, (left) yaw can easily run
+  away and must be arrested before it does. At hover pitch and bank are stable."* And `:246`: *"Hover may need
+  extra attention, we need it too."* And `:376`: *"in abnormal attitude, VRS, hand back control immediately and
+  say it aloud"*.
+- Flown results with today's law: `2026-11-24-sortie-feedback.md:255`, *"Around 50 km/h developed left yaw,
+  which quickly got out of control. Not enough right pedal."*; `2026-11-29-sortie-feedback.md:179`, *"slow speed
+  (<60km/h)descend - FAIL, descended way past vertical speed limit and entered vortex ring state"*;
+  `2026-11-30-sortie-feedback.md:71`, *"Hover - FAIL. slowing to 30 km/h causes descend. When slowing down right
+  pedal is added too slowly -> left yaw for a while. Pedal response seems way too slow in slow flight."*; then
+  `:311` (sortie 11), *"Breaks, turns, hover, slow speed descend - PASS."*
+- Stage order, 2026-12-08 (section 7): *"take slow speed flight and hover before breaks."*
+
+*Alignment (`plans/flight-law-one-law/alignment.md`).* OL10: at rest near hover means **zero drift**, not zero
+bank (Finding 5: hover and a sideways translate need bank; *"Do not bank to turn to heading"*). OL11: slow flight
+is gentler at either pace (*"move calmly"*, a 45° hover turn within 10 s). Finding 4: slow flight last, because
+it passes today and *"its scarce control is the pedal rather than the stick, so "direction" must include where the
+nose points sideways"*. Open assumptions: one gentleness scale from hover to 150 km/h would not serve; the order
+in slow flight (pedal, speed, collective) is answered as above. A4's side question, *"Is slow flight to you the
+same flying with smaller movements, or another way of flying?"*, has no answer on file.
+
+*`[[BL-B144]]` and its goal check (`plans/flight-lift-vector/alignment.md`, "Goal check, 2026-11-29, mode 1
+hover commands", CONCERNS).* The why: he holds the Hind still over a spot the player chose and moves it in small
+steps on the player's word (unmask, shoot and guide, mask). Expectations E1 to E13 are on file. **Eight
+questions are still unanswered**; only question 1 is answered early (climb slower, never leave the spot). The
+user's own 9K113 hovers were at 500 to 580 m AGL; a low hover behind a ridge is the other use. `[[BL-16]]` also
+carries an unbuilt item: low and slow with the rotor RPM drooping, accelerate out of it (U17).
+
+*What today's law does below 80 km/h (all existing constants; step 3a's grep).*
+
+| Thing | Value | Where |
+|---|---|---|
+| λ blend | 25 to 80 km/h ground speed | `flight_profile.lua:660`, `:661` |
+| Hover heading | 0.7 rad/s shaper, at most 8 °/s (`hover_yaw_rate_max_deg_s`) | `:683`, `:684` |
+| Yaw damper at every speed | `k_yaw_damp` 0.03, at most 0.25 of pedal; hover yaw-rate integral 0.03 /s | `:668` to `:677` |
+| Drift hold | `k_drift_hold` 0.3 m/s² per 1 m/s sideways (about 1.7° of bank) | `:689` |
+| Hover pedal band (Y11) | ±0.3 during a commanded heading change, widening to no bound at 80 km/h | `:699`, `:700` |
+| Gentleness | goal jerk 0.5 m/s³ at hover to 5 m/s³ at 80 km/h; gain schedule 0.3 at rest to 1.0 at 150 km/h | `:707`, `:708`, `:147`, `:148` |
+| Pedal at its stop | ease the collective; within 5 m of the floor, speed up to 60 km/h (`pedal_recovery_speed_kmh`, user: *"60 for now"*) | `:1105`, `:1111` |
+| Vortex ring | sink at most 4 m/s under 50 km/h IAS, tapering to 2 m/s under 25 km/h | `flight_control.lua:292` to `:298` |
+| Hand-back | under 40 km/h IAS and sinking over 6 m/s; yaw over 40 °/s for 2 s (one law) | `flight_profile.lua:1591` to `:1594` |
+| Spoken | "Unable to maintain hover.", silent above 25 km/h ground speed | `body-layer/src/belief/flight_authority.py:329` |
+
+No existing constant governs: a spot hold, a translate, a continuous move up or down, a lower stop for a
+commanded descent, a yaw cell, a pedal-left measure, or an in-ground-effect term.
+
+*Measured already (so card 12 does not fly it again from nothing).* The user's hand-flown hover of 2026-11-28
+(`aircraft-layer/research/2026-11-28-mi24p-hand-flown-trim-and-transitions.md`; about 925 m ASL, temperature
+unknown, ground speed, one sortie): collective +0.50 at hover, +0.42 at 30 to 50 km/h, +0.25 at 50 to 70 km/h,
+about 0 at 70 to 90 km/h; right pedal −0.56 at hover, −0.36 at 30 to 50 km/h, −0.24 at 50 to 70 km/h, about 0 by
+70 to 90 km/h; nose +2° to +3.5° at hover; the right pedal's cap −0.569 with the adjustable stops on and at
+least −0.676 with them off, so **0.01 to 0.04 of right pedal is left in the hover with the stops on**. Slowing
+to a hover took 20 to 50 s with the nose at a median +5° to +8°; leaving it took 8 to 14 s to 80 km/h with the
+nose at −9° to −10° and the pedal on its stop. Sortie 10's hover block (`2026-11-30-pilot-reference-
+technique.md`, section 4) gives levels only, not gains (SAU off, *"wobbly"*). So "no flight under 50 km/h has
+been measured" means: **no written steps, no effect of any control, no steady readings at stated air density,
+and nothing with the debug-flight tool.** The levels exist.
+
+*Agent memory (grep and `memory-search.py`, every role).* The λ mock trap: a test harness without `Position`
+reads as hover everywhere (implementer). IAS against ground speed: a number mirrored from a sibling constant
+may carry the other speed (reviewer). A wobbly hand-flown reference sizes levels and directions, not gains
+(architect; the user's own rule). The pedal stops are device 19, SPUU-52 (investigator). A take-back blamed on
+the rotor line was the pedals on their stop: read `ol_lim` and `out_pedals` (architect, card 9c). LV-3's
+diagram was not redrawn after the user's correction (plan-aligner): amendment 14's diagrams are redrawn, not
+patched.
+
+**(2) What is not known: card 12, the reference flight (draft)**
+
+*How it is flown.* `body-layer/tools/flight_test.py`, recorder first, over flat ground or the sea, calm air,
+SAU off for the tool's rows (as on every one-law card). **Today's law flies underneath** (a take under 100 km/h
+uses it even with the flag, U66), so the card measures the aircraft, not the one law. The tool flies `goal`,
+`steps` and `move`; the user flies what the tool cannot (low height, sideways slides, his own transition).
+Tool rows at 500 m AGL (the user's own hover height for a shot, and the height the tool's data is trusted at).
+Row 0 is written down before anything moves, because of the user's words on air density.
+
+| Row | Flown by | What is flown | What is read | What the reading decides |
+|---|---|---|---|---|
+| 0 Conditions | user says, trace | Outside air temperature, mission height ASL, fuel and stores, wind, adjustable stops on or off | as said | Every number below holds for these conditions only. Whether the card is flown twice (stops on, stops off) |
+| 1 Rest ladder | tool, `goal --speed` | Level at 500 m AGL, one heading: 100, 80, 60, 50, 40, 25 km/h, then 0. 30 s at rest each | Collective, pedal and pedal left to the stop, nose, bank, exported sideslip, rotor RPM, ground-speed components | The expected pedal and collective as functions of speed below 150 km/h (today: flat 7.08° and the pilot's ratios at 50 and 100 km/h). The speed where the sideslip stops meaning a direction. The speed where pedal left falls under 0.2: where `left_yaw` starts to matter, and where the blend should sit |
+| 2 Written steps | tool, `steps --size 0.05` | At 0, 25, 50 and 100 km/h: ±0.05 on stick, roll stick, pedals, collective, 1 s each, 4 s rest | First effect of each control on pitch, roll and yaw acceleration and on lift; the delay; the collective's torque on yaw | The yaw row's cells (pedal authority, torque) and whether "about twice the table" holds at hover. The hover cells for the stick. Whether one fitted function of speed joins these to the 150 and 250 km/h cells |
+| 3 Collective at hover | tool, `move collective` | At 0 km/h: +0.05 and +0.10, ramps of 0.5 s, 2 s and 5 s, held 5 s; then the same lowered | Yaw rate before the pedal answers; pedal needed per 0.1 of collective; pedal left at the top; climb or sink reached; rotor RPM lowest | The cell form of the pedal-stop line. How fast "move up" can be at this air density (is 2 m/s inside the pedal?). The collective's pace near hover |
+| 4 Pedal at hover | tool, `move pedals`; then `goal --hdg` | ±0.05 and ±0.10 held 3 s; then heading 45° right, back, 45° left, back | Yaw rate reached per pedal (the nose's own damping); left against right; pedal used in an 8 °/s turn; height and spot kept through the turn | The yaw generator's rate, acceleration and jerk. Whether 8 °/s to the right is inside the pedal. Y11's ±0.3 band: kept, resized or gone |
+| 5 Slides | **user** | From a hover at 500 m AGL: slide right, left, back at about 10 km/h, 10 s each, nose held | Bank per sideways speed; pedal change; what the exported sideslip and the ground-speed components read; collective change | What replaces the sideslip near hover. The drift hold's size (0.3 m/s² per 1 m/s today). `[[BL-B144]]`'s translate |
+| 6 In and out | tool, then **user** | Tool: speed 150 to 0, hold 30 s, 0 to 150 km/h, at today's law's pace. User: the same once as he flies it, SAU as he likes | Pedal and collective peaks, rotor RPM lowest, nose angles, height kept (±10 % of AGL), time taken, the speed where the pedal starts working | The handover band between the at-speed content and the hover content. The pedal for leaving the hover. Whether parked D12-1 (100 to 135 km/h) is covered by the same cell |
+| 7 Low hover | **user** | A steady hover at about 10 m AGL and at about 40 m AGL, 20 s each | Collective and pedal at rest at each height | Whether ground effect is in the game's model at all, and whether the hover's expected collective and pedal left need a height term (it matters for a hover behind a ridge) |
+| 8 Slow descent (only on the user's word, last, from 800 m AGL) | tool, `goal --agl` | At 0 and at 30 km/h: sink 1, 2, 3 m/s held 10 s each. Not past today's caps unless the user says so | Collective needed per sink; whether the sink grows at a held collective; vibration in the lift reading | Whether the 2 m/s and 4 m/s caps have margin or are tighter than needed. The onset itself is **not** sought: the user's rule is to stay out, and recovery is out of scope |
+
+*Guards.* The tool's own: nose beyond ±30°, bank beyond 60°, under 300 m AGL; a manoeuvre starts only settled,
+at or above 400 m AGL, collective with room both ways. **Three things in the tool do not fit a hover card and
+need a testing-aid change first (light path, main loop):** its sink guard is 15 m/s, which near hover is far
+inside a vortex ring (wanted: about 5 m/s under 50 km/h, first cut); it has no yaw-rate guard, and left yaw is
+what runs away at hover (wanted: about 30 °/s for 1 s, first cut); and nothing ends a raise when the pedal sits
+on its stop (wanted: pedal within 0.03 of the stop for 3 s ends row 3, first cut). The speed guard already
+switches itself off when a manoeuvre starts under 100 km/h (`flight_test.py:429`). With the stops on, a
++0.05 right-pedal step from 0.01 to 0.04 of pedal left cannot be flown: rows 2 and 4 either step left only or
+are flown with the stops off (question 8). A row that today's law cannot hold (it failed a hover on
+2026-11-30 before it passed) is flown by the user by hand, and the card says so.
+
+*What card 12 cannot give.* A second air density (one mission, one temperature): the margin to the pedal stop
+is read at one point, and the design has to say what it assumes elsewhere. Wind: calm air only, as every
+card so far.
+
+**(3) Open questions for the user (for the explore; about the aircraft and the cockpit)**
+
+1. **You are in the front seat on the sight and he is hovering. What are you watching that tells you the hover
+   is good, and what movement would make you take the controls?** *Changes:* what the hover protects first
+   (spot, heading or height), and how tight each is held.
+2. **When you ask for a hover at 30 m behind a ridge, and at 500 m for a shot: is the height you mean above the
+   ground under you, or the altitude you had? How much may it wander before it bothers you?** *Changes:* the
+   height reference near hover, and whether ±10 % of AGL (3 m at 30 m) is the right tolerance low down.
+3. **In wind, hovering: where does the nose go, and what do you give up when the pedals cannot hold it where
+   you wanted: the heading, the spot, or the height?** *Changes:* the order when right pedal runs out with
+   nothing asked of him (today: ease the collective, then speed up to 60 km/h; `[[BL-B144]]`'s question 8).
+4. **How do you slow from 200 km/h to a hover: where does it start, what do the nose and the collective do,
+   how long does it take, and at what speed does it begin to feel like a different way of flying?**
+   *Changes:* whether slow flight is the same law with smaller movements or has its own content, where the
+   handover sits (25 to 80 km/h today), and the pace of the slowing.
+5. **And leaving the hover: what do you do with nose, collective and pedals, what do you accept on the way
+   (height lost, the nose swinging left), and when is it over?** *Changes:* the departure's pace and what may
+   give during it; whether full right pedal there is a limit he flies against or a state he must not sit in.
+6. **When do you fly between 30 and 100 km/h on purpose, for how long and how high, and what should he hold
+   there?** *Changes:* whether that band needs holding quality of its own or is only passed through, and which
+   speeds card 12 rests at.
+7. **Descending slowly or straight down from a hover: what rule do you fly, what tells you in the cockpit that
+   a vortex ring is starting, and would you rather he keeps a sink number or keeps some forward speed?**
+   *Changes:* vortex ring as a limit (a sink bound by speed, as now) or as a strategy (he adds speed, or
+   refuses a vertical descent and says so), and whether card 12 flies row 8 at all.
+8. **The nose starts going left with full right pedal. What do you do first, and does it change with height?
+   Do you fly with the adjustable stops on, and should he?** *Changes:* where `left_yaw` ranks and what it
+   moves, the "no height: speed up" strategy, and whether card 12 is flown stops on, off or both.
+9. **You hover with the SAU on. Should he?** *Changes:* whether the SAU question (Stage 6a) comes back for the
+   hover alone, and whether card 12's hand-flown rows are SAU on.
+10. **What weather and loads do your missions have, and should he tell you before slowing down that a hover
+    will not hold today?** *Changes:* whether he checks the margin before entering a hover or finds it on the
+    way in, and what conditions card 12 is flown in.
+11. **The hover words ("hold", "move left", "move up", "move down", a heading at hover): the eight questions of
+    2026-11-29 are still open** (`plans/flight-lift-vector/alignment.md`, "Questions for the user" under the
+    hover-commands goal check: the pedal against "move up", how low "move down" goes, whether "speed 0" pins the
+    spot, which spot "hold" holds and how close, combining moves, park and unpark during a move, hover words
+    above 25 km/h, a held low hover with the pedal on its stop). **Asked in the same conversation, since the
+    hover he flies and the words that move it are one picture to the pilot.** *Changes:* whether Stage 7
+    builds the spot hold and the vertical rate as goals from the start, or `[[BL-B144]]` adds them after.
+
+**(4) Stage 6a: what the evidence says**
+
+The plan builds 6a only if a card still shows a swing at rest. Card 11's two holds, read from its trace
+(`docs/acceptance/logs-2026-12-11/b154-card11/trace.jsonl`, first time base; a reading, 2026-12-11):
+
+| Hold | Heading | Bank | Roll rate | Nose | Stick, roll stick (spread) |
+|---|---|---|---|---|---|
+| 250 km/h, t 438 to 498 s | 314.99° to 315.01° | 0.45° to 0.50° | within ±0.04 °/s | −4.62° to −4.57° | 0.001, 0.000 |
+| 270 km/h, t 641 to 701 s | 314.65° to 315.18° | 0.09° to 1.39° | −0.55 to +0.42 °/s | −6.63° to −6.08° | 0.002, 0.002 |
+
+The swing that named the stage (1.14) was heading ±2° to ±4°, bank ±5° to ±8°, period 15.3 s at 250 km/h.
+Neither hold shows it; the 270 km/h spread is a settling drift, not a cycle. After row 4's turns the nose was
+within 0.2° and 0.5° of the goal 10 s after the roll-out. **So the trigger is not met at 250 to 280 km/h, and
+6a is not built on this evidence.** Only card 11's holds were read for this note; the holds of cards 5 to 10
+(150 to 250 km/h) were accepted on their own cards. The question does not close for the hover: the user hovers
+with the SAU on, and Stage 7's first hover holds are where a swing at rest would next show (question 9). 6a
+stays conditional, with that as its next trigger.
+
+**Risks and unknowns of this groundwork.** Today's law may not hold every rest of row 1 at 500 m AGL out of
+ground effect (pedal left 0.01 to 0.04 with the stops on): rows then fall to the user's hands and give levels,
+not effects. Whether `steps` and `move` behave under today's law below 80 km/h is untried (the step aid says
+whichever law flies; no flight has done it). Whether the exported IAS is usable under about 40 km/h is not
+known; the card reads ground speed in calm air. Removing `min_take_ias_kmh` touches D13-1 and the climb-by-
+speed ramp. Stage 7 is this role's step 6a shape (take, hover state, translate, move, hold: co-moving fields,
+some written by the pilot's word): amendment 14 proper needs the Co-moving Fields table, built by grep.
+
+**Second-order effect.** Card 12's yaw cells also answer the parked D12-1 at 100 to 135 km/h and replace the
+pedal-stop line of amendment 12; its rest ladder gives Stage 8 the numbers to judge today's hover rows against
+when the old law goes; and answers 1, 2 and 11 decide whether `[[BL-B144]]` is a separate build or part of
+Stage 7.
+
 ### 2. What is not a rule any more
 
 By the inventory's section 5 groups (114 rules; the break's own rules already left with the simple break).
