@@ -80,6 +80,18 @@ class TranscriptEvent:
     #: older body-layer reading this row treats an absent key as `False`
     #: (`body._poll_transcripts`'s own `item.get("addressed", False)`).
     addressed: bool = False
+    #: `plans/set-mark/plan.md` Stage 3 -- the capture side's own
+    #: `t_ptt_release_wall` (`server.py`'s already-parsed body field,
+    #: `plans/voice-latency-instrumentation/plan.md`), now carried onto
+    #: this row too. Before this it was used only for the `--latency-log`
+    #: and never reached `GET /transcripts/poll` at all -- a mark command
+    #: needs the real PTT-release wall-clock time to look up ownship's
+    #: position *at that moment* (`body.ownship_at_or_before`), not the
+    #: recognition-receipt time `t_wall` above already carries. `None`
+    #: for a clip posted with no release timestamp (an older capture
+    #: process, or a direct `curl`) -- the caller then falls back to a
+    #: `now_sim`-derived wall time, same posture as `correlation_id`.
+    t_ptt_release_wall: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -93,6 +105,7 @@ class TranscriptEvent:
             "slots": self.slots,
             "correlation_id": self.correlation_id,
             "addressed": self.addressed,
+            "t_ptt_release_wall": self.t_ptt_release_wall,
         }
 
 

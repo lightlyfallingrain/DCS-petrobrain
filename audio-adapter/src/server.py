@@ -450,6 +450,15 @@ def _make_handler(
                     slots=match.slots,
                     correlation_id=correlation_id,
                     addressed=match.addressed,
+                    # `plans/set-mark/plan.md` Stage 3 -- already parsed
+                    # above for the latency log; now also carried onto
+                    # the row itself (`TranscriptEvent.t_ptt_release_wall`'s
+                    # own docstring on why).
+                    t_ptt_release_wall=(
+                        float(t_ptt_release_wall)
+                        if t_ptt_release_wall is not None
+                        else None
+                    ),
                 )
             )
             _log_latency(

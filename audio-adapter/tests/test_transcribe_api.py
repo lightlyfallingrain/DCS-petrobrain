@@ -157,6 +157,7 @@ def test_transcribe_then_poll_round_trips_a_matched_command(
     assert event["slots"] is None
     assert event["correlation_id"] is None
     assert event["addressed"] is False
+    assert event["t_ptt_release_wall"] is None
     # Never audio-shaped fields.
     assert set(event) == {
         "transcript",
@@ -169,6 +170,7 @@ def test_transcribe_then_poll_round_trips_a_matched_command(
         "slots",
         "correlation_id",
         "addressed",
+        "t_ptt_release_wall",
     }
 
 
@@ -441,6 +443,24 @@ def test_transcribe_t_ptt_release_wall_is_accepted(
     )
     assert status == 200
     assert engine.requested_wav == [b"FAKE-CLIP-BYTES"]
+
+
+def test_transcribe_t_ptt_release_wall_reaches_the_poll_row(
+    running_server_with_stt: tuple[TTSAdapterServer, _FakeSTTEngine],
+) -> None:
+    """`plans/set-mark/plan.md` Stage 3/R1 -- before this, `t_ptt_
+    release_wall` reached this endpoint (parsed above for the latency
+    log) but never reached `GET /transcripts/poll` at all."""
+    server, _engine = running_server_with_stt
+    _post(
+        server,
+        "/transcribe",
+        {"wav_b64": _wav_b64(), "t_ptt_release_wall": 1234.5},
+    )
+    status, body = _get(server, "/transcripts/poll")
+    assert status == 200
+    assert isinstance(body, list)
+    assert body[0]["t_ptt_release_wall"] == 1234.5
 
 
 # -- --latency-log (plans/voice-latency-instrumentation/plan.md) ----------

@@ -1,5 +1,6 @@
 # Memory Index
 
+- [BL-19 readback deferral regression disclosed](project_bl19_readback_deferral_regression_disclosed.md) — self-disclosed, test-pinned departure from a named CLAUDE.md convention still needs a direct user question, not a pass-through on "main loop recommended accepting."
 - [BL-B104 clean trace](project_bl_b104_clean_trace.md) — plan aligned cleanly because explore-notes pre-answered every open assumption before Architect wrote it.
 - [BL-B104 Stage 8 amendment](project_bl_b104_stage8_amendment.md) — growth-rate rule traced cleanly; review's Required Fix bar can quietly relax the user's own plural wording.
 - [BL-16 late requirement and recommendation drift](project_bl16_late_requirement_and_recommendation_drift.md) — grep-verify a coordinator-flagged absence against the plan's own Decisions; check Architect recommendations against earlier settled points, not just the goal check.
@@ -43,3 +44,4 @@
 - [MI-7 U5 geometry resolves findings, legend:None fork](project_mi7_u5_geometry_resolves_findings_legend_none_fork.md) — territory-geometry amendment fixed both prior findings cleanly; surfaced a new undecided fork in E7's own wording (no legend → no area, or → unlabelled area); whole-plan check on a non-control-surface plan still worth running, just comes back clean.
 - [MI-8 ground units dropped despite approved mock](project_mi8_ground_units_dropped_despite_approved_mock.md) — "already produces the data" prior-work claim covered most E<n> but not one; grep the plan for each expectation's own concrete nouns, not just its ID.
 - [mi-brief-nav-edit: error field unrendered](project_mi_brief_nav_edit_error_field_unrendered.md) — server builds per-row `error` correctly but the UI bullet list never renders it; check each render bullet against the E<n> it's cited for, not just that the feature area is present.
+- [BL-19 Set Mark clean trace](project_bl19_set_mark_clean_trace.md) — traced cleanly; a user decision trading off against a cited project convention (say-again vs unable) is not a finding if the user saw and accepted that exact tension.

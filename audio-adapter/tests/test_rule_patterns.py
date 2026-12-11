@@ -196,6 +196,78 @@ class TestHeadingSlotWithPatternAnchor:
         assert match_pattern(elements, _words("heading three one five")) is None
 
 
+class TestHeadingSlotTruncatesBeforeAnAdjacentDigitSlot:
+    """`plans/set-mark/plan.md` Amendment 2, user direction 2026-12-11:
+    "there's already code that expects heading to be three digits ...
+    use that" -- `_consume_heading` takes only its own first three
+    digit tokens and stops, rather than `_consume_digit_run`'s ordinary
+    greedy-then-reject shape, so a `distance` slot immediately
+    following with no separator word gets the rest instead of the
+    whole match failing outright."""
+
+    _PATTERN = "bearing <bearing_deg:heading> <distance:distance>"
+
+    def test_digit_by_digit_bearing_then_distance(self) -> None:
+        elements = parse_pattern(self._PATTERN)
+        assert match_pattern(elements, _words("bearing 0 1 5 1 5 km")) == {
+            "bearing_deg": 15,
+            "distance": 15000,
+        }
+
+    def test_two_merged_numeral_words_bearing_then_distance(self) -> None:
+        elements = parse_pattern(self._PATTERN)
+        assert match_pattern(elements, _words("bearing 015 15 km")) == {
+            "bearing_deg": 15,
+            "distance": 15000,
+        }
+
+    def test_one_fully_merged_numeral_word_bearing_then_distance(self) -> None:
+        elements = parse_pattern(self._PATTERN)
+        assert match_pattern(elements, _words("bearing 01515 km")) == {
+            "bearing_deg": 15,
+            "distance": 15000,
+        }
+
+    def test_decimal_distance_right_after_the_truncated_heading(self) -> None:
+        elements = parse_pattern(self._PATTERN)
+        assert match_pattern(elements, _words("bearing 015 1.5 km")) == {
+            "bearing_deg": 15,
+            "distance": 1500,
+        }
+
+    def test_heading_anchor_word_truncates_the_same_way(self) -> None:
+        """ "heading" (not just "bearing") works too, and needs no help
+        from `vocabulary.normalize_for_match` -- only "bearing" triggers
+        that function's own digit-explosion (deliberately not widened,
+        see its own comment), so this exercises `_consume_heading`'s
+        character-level split directly against two un-exploded merged
+        numeral words ("015", "15")."""
+        elements = parse_pattern("heading <bearing_deg:heading> <distance:distance>")
+        assert match_pattern(elements, _words("heading 015 15 km")) == {
+            "bearing_deg": 15,
+            "distance": 15000,
+        }
+
+    def test_heading_anchor_with_a_mid_word_split(self) -> None:
+        """The one case that needs the character-level splice itself
+        (rather than landing on a lucky word boundary): "01515" as a
+        single merged word, where the three heading digits end inside
+        it and the trailing "15" must be spliced back in for the
+        `distance` slot."""
+        elements = parse_pattern("heading <bearing_deg:heading> <distance:distance>")
+        assert match_pattern(elements, _words("heading 01515 km")) == {
+            "bearing_deg": 15,
+            "distance": 15000,
+        }
+
+    def test_a_short_heading_run_still_fails_to_match(self) -> None:
+        """Fewer than three digits before the unit word is still a
+        non-match (`heading`'s own exact-three-digit rule, unrelaxed by
+        truncation): "say again", not a guess."""
+        elements = parse_pattern(self._PATTERN)
+        assert match_pattern(elements, _words("bearing 1 5 km")) is None
+
+
 class TestDigitWordHomophones:
     """`[[BL-17]]`/`[[BL-B129]]` D3 -- a numeric slot's own digit run
     fuzzy-resolves a small, deterministic set of homophones
@@ -1008,6 +1080,121 @@ class TestAngleNumberWords:
         assert match_pattern(heading_elements, _words("heading thirty")) is None
         oclock_elements = parse_pattern("<hour:oclock>")
         assert match_pattern(oclock_elements, _words("thirty o'clock")) is None
+
+
+class TestDistanceSlot:
+    """`plans/set-mark/plan.md` Stage 1, Amendment 1 -- digit-by-digit
+    concatenation by default, "point" for a decimal, a required unit
+    word, and the `MARK_MAX_DISTANCE_M` ceiling (U27)."""
+
+    def _parse(self, text: str) -> dict[str, object] | None:
+        elements = parse_pattern("<d:distance>")
+        return match_pattern(elements, _words(text))
+
+    @pytest.mark.parametrize(
+        ("text", "metres"),
+        [
+            ("1 5 km", 15000),
+            ("one five kilometers", 15000),
+            ("15 km", 15000),
+            ("3 point 5 km", 3500),
+            ("three point five km", 3500),
+            ("200 m", 200),
+            ("two zero zero meters", 200),
+        ],
+    )
+    def test_accepted_forms(self, text: str, metres: int) -> None:
+        assert self._parse(text) == {"d": metres}
+
+    @pytest.mark.parametrize(
+        "unit_word",
+        ["kilometer", "kilometers", "kilometre", "kilometres", "km"],
+    )
+    def test_every_km_unit_spelling_is_accepted(self, unit_word: str) -> None:
+        assert self._parse(f"1 {unit_word}") == {"d": 1000}
+
+    @pytest.mark.parametrize("unit_word", ["meter", "meters", "metre", "metres", "m"])
+    def test_every_m_unit_spelling_is_accepted(self, unit_word: str) -> None:
+        assert self._parse(f"1 {unit_word}") == {"d": 1}
+
+    def test_digit_by_digit_is_concatenation_not_a_decimal(self) -> None:
+        """Amendment 1's own corrected example: "1 5 km" is 15 km (digit
+        concatenation), never 1.5 km."""
+        assert self._parse("1 5 km") == {"d": 15000}
+        assert self._parse("1 5 km") != {"d": 1500}
+
+    @pytest.mark.parametrize("text", ["15 klicks", "15 k"])
+    def test_disallowed_unit_words_do_not_match(self, text: str) -> None:
+        assert self._parse(text) is None
+
+    def test_above_the_ceiling_does_not_match(self) -> None:
+        # 999999 km = 999,999,000 m, above MARK_MAX_DISTANCE_M (1,000,000)
+        # -- 6 digits, so this exercises the ceiling check itself, not
+        # `_consume_digit_run`'s own 1-6 digit-count bound.
+        assert self._parse("999999 km") is None
+
+    def test_no_unit_word_does_not_match(self) -> None:
+        assert self._parse("fifteen") is None
+
+    def test_a_literal_decimal_point_is_now_recognised(self) -> None:
+        """`vocabulary.normalize_for_match` rewrites a genuine
+        `digits.digits` run to the word "point" before this slot ever
+        sees the words (`plans/set-mark/plan.md` Amendment 2) -- a
+        transcript literally containing "3.5" now reads as the decimal
+        3.5, no longer the digit-by-digit concatenation "35" a former
+        version of this test pinned as a known gap."""
+        assert self._parse("3.5 km") == {"d": 3500}
+
+    def test_a_dotted_bearing_chain_is_not_mistaken_for_a_decimal(self) -> None:
+        """The pre-existing "1.8.0"-for-"one eight zero" bearing
+        convention (`vocabulary.normalize_for_match`'s own docstring)
+        must survive Amendment 2's new decimal handling -- a chain with
+        a dot on both sides of its middle digit is not a `digits.digits`
+        decimal and is left for the ordinary punctuation strip, same as
+        before. Not a `distance`-slot case in practice (no unit word
+        follows), but pins the normalization boundary directly."""
+        assert self._parse("1.8.0 km") == {"d": 180000}
+
+
+class TestSnailDigitsSlot:
+    """`plans/set-mark/plan.md` Stage 1, D8 -- 1-4 digits, each 1-9,
+    joined by the literal word "dash"."""
+
+    def _parse(self, text: str) -> dict[str, object] | None:
+        elements = parse_pattern("<digits:snail_digits>")
+        return match_pattern(elements, _words(text))
+
+    @pytest.mark.parametrize(
+        ("text", "value"),
+        [
+            ("five", "5"),
+            ("five dash one", "5-1"),
+            ("five dash one dash six", "5-1-6"),
+            ("five dash one dash six dash two", "5-1-6-2"),
+        ],
+    )
+    def test_depth_one_through_four_are_accepted(self, text: str, value: str) -> None:
+        assert self._parse(text) == {"digits": value}
+
+    def test_a_fifth_digit_is_not_consumed(self) -> None:
+        """The slot stops at 4 digits; the unconsumed 5th leaves the
+        whole (single-slot) pattern short of full consumption -- "say
+        again", not a 5-digit value."""
+        assert self._parse("five dash one dash six dash two dash one") is None
+
+    def test_a_zero_digit_does_not_match(self) -> None:
+        assert self._parse("zero") is None
+        # The slot stops at "five" (its own digit run), leaving "dash
+        # zero" unconsumed by this single-slot pattern -- full-consumption
+        # matching fails the whole pattern, same as a missing dash below.
+        assert self._parse("five dash zero") is None
+
+    def test_a_missing_dash_leaves_the_second_digit_unconsumed(self) -> None:
+        """No "dash" between two digits -- the slot stops after the
+        first digit, leaving "one" unconsumed by this (single-slot)
+        pattern, so the whole match fails rather than silently reading
+        "five one" as "5-1"."""
+        assert self._parse("five one") is None
 
 
 class TestRuleWordsNeverCarriesComposedNumberWords:

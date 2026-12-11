@@ -47,6 +47,35 @@ if TYPE_CHECKING:
 MAX_SAY_LEN: Final[int] = 500
 
 
+@dataclass(frozen=True)
+class MarkActionOps:
+    """`plans/set-mark/plan.md` Stage 2 -- the closures `MARK_ACTIONS`
+    call, built once in `body.py` over the live `MissionMemory`/
+    `ConsolePerceptionRunner` (same "closure built in `body.py`, held on
+    `ActionContext`" shape `request_effector_write` already uses, for the
+    same import-direction reason -- see `ActionContext.mark_ops`'s own
+    field docstring).
+
+    Each closure's own `dict[str, object]` return already has the
+    `{"ok": ..., ...}` shape `rules.engine`'s action wrapper expects --
+    built that way by the `body.py` closure itself, not reshaped here."""
+
+    here: Callable[[], dict[str, object]]
+    target: Callable[[], dict[str, object]]
+    #: `plans/set-mark/plan.md` Stage 5 -- "mark it"/"mark that"
+    #: (`[[BL-B102]]`'s referent form, injected onto this same token by
+    #: `audio-adapter`'s `command_matcher._parse_mark_slots` independently
+    #: of whether the Lua pattern's own literal words matched -- see
+    #: `config/rules/marks.lua`'s own `mark_target` handler, which
+    #: branches on `s.referent`). `descriptor`/`clock` mirror `_resolve_
+    #: referent_target`'s own optional qualifiers.
+    target_referent: Callable[[str | None, int | None], dict[str, object]]
+    exists: Callable[[int], dict[str, object]]
+    from_mark: Callable[[int, int, int], dict[str, object]]
+    from_waypoint: Callable[[int], dict[str, object]]
+    snail: Callable[[str, str, str], dict[str, object]]
+
+
 @dataclass
 class ActionContext:
     """Binds the action registry to one live `CrewConsole` -- the single
@@ -74,6 +103,16 @@ class ActionContext:
     request_effector_write: (
         Callable[[str, str, str | None], dict[str, object]] | None
     ) = None
+    #: `plans/set-mark/plan.md` Stage 2 -- the real mission-memory write
+    #: (and the belief-package reads `mark.target`/`mark.from_mark` need)
+    #: must stay on the `belief`/`mission_memory` side of Decision 1's
+    #: import-direction wall, not inside `rules/` -- same reasoning as
+    #: `request_effector_write` above. Built once in `body.py`, the same
+    #: place that closure is built. `None` for a bare `ActionContext`
+    #: built with no live `MissionMemory`/runner to close over (e.g.
+    #: `--print-rules`'s own standalone load) -- every `mark.*` action
+    #: degrades to `"NOT_READY"` rather than crashing in that case.
+    mark_ops: MarkActionOps | None = None
 
 
 @dataclass(frozen=True)
@@ -623,9 +662,143 @@ EFFECTOR_ACTIONS: tuple[Action, ...] = (
     ),
 )
 
+
+def _mark_here(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    if ctx.mark_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.here()
+
+
+def _mark_target(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    if ctx.mark_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.target()
+
+
+def _mark_target_referent(
+    ctx: ActionContext, args: dict[str, object]
+) -> dict[str, object]:
+    """`mark.target_referent(descriptor, clock)` -- "mark it"/"mark
+    that" (`[[BL-B102]]`), kept a distinct resolution from `mark.
+    target()`'s attack-run-target rule (U26) rather than collapsed into
+    it; see `MarkActionOps.target_referent`'s own docstring for how the
+    Lua handler reaches this at all despite its pattern's literal words
+    never matching "mark it"."""
+    descriptor = args["descriptor"]
+    clock = args["clock"]
+    assert descriptor is None or isinstance(descriptor, str)
+    assert clock is None or isinstance(clock, int)
+    if ctx.mark_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.target_referent(descriptor, clock)
+
+
+def _mark_exists(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`mark.exists(index) -> {"ok": true, "found": bool}` -- D9's plain
+    query, always `ok=true` regardless of whether `index` names a real
+    mark, so the Lua handler can speak the dynamic "unable, no mark N"
+    itself (`unable(reason)` only ever renders fixed, reason-keyed
+    wording -- it cannot carry a number)."""
+    if ctx.mark_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.exists(_int_arg(args, "index"))
+
+
+def _mark_from_mark(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    if ctx.mark_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.from_mark(
+        _int_arg(args, "origin_index"),
+        _int_arg(args, "bearing_deg"),
+        _int_arg(args, "distance_m"),
+    )
+
+
+def _mark_from_waypoint(
+    ctx: ActionContext, args: dict[str, object]
+) -> dict[str, object]:
+    """D10 -- always `{"ok": false, "reason": "NO_WAYPOINTS"}` until
+    `[[BL-B143]]`; `ctx.mark_ops` is still consulted (rather than
+    hardcoding the stub here) so a later `[[BL-B143]]` build only has to
+    change the `body.py` closure, not this wrapper."""
+    if ctx.mark_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.from_waypoint(_int_arg(args, "origin_index"))
+
+
+def _mark_snail(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    letter1 = args["letter1"]
+    letter2 = args["letter2"]
+    digits = args["digits"]
+    assert isinstance(letter1, str)
+    assert isinstance(letter2, str)
+    assert isinstance(digits, str)
+    if ctx.mark_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.snail(letter1, letter2, digits)
+
+
+#: `mark.*` (`plans/set-mark/plan.md` Stage 2) -- the pilot-pinned,
+#: numbered crew reference point ("mark N" / "unable, <why>"). Every
+#: action delegates to `ActionContext.mark_ops`'s closures (built in
+#: `body.py` over the live `MissionMemory`); `origin_index`/`bearing_deg`'s
+#: own bounds here are generous for the grammar that feeds them (D5's
+#: "never domain-tight" posture, this module's own `FLIGHT_ACTIONS`
+#: comment). `distance_m`'s bound of 1,000,000 m below is a second
+#: literal, not an import of the audio-adapter grammar's own
+#: `MARK_MAX_DISTANCE_M` (U27, `rule_patterns.py`) -- audio-adapter and
+#: body-layer are separate subprojects with no sanctioned in-process
+#: import between them (root `CLAUDE.md` "Subprojects" names only the
+#: body-layer<->world-model and `dcs_coords` exceptions), so this is a
+#: deliberately kept-in-sync duplicate of U27's own number, filed
+#: `[[BL-B156]]`. The off-map bounds check inside `mark.from_mark`'s own
+#: closure, and `mark_geometry.offset_from_mark`'s own `math.isfinite`
+#: guards, are the actual backstop (R5) regardless of this ceiling.
+MARK_ACTIONS: tuple[Action, ...] = (
+    Action(name="here", params=(), invoke=_mark_here),
+    Action(name="target", params=(), invoke=_mark_target),
+    Action(
+        name="target_referent",
+        params=(
+            ActionParam(name="descriptor", kind="str", optional=True),
+            ActionParam(name="clock", lo=1, hi=12, optional=True),
+        ),
+        invoke=_mark_target_referent,
+    ),
+    Action(
+        name="exists",
+        params=(ActionParam(name="index", lo=1, hi=9999),),
+        invoke=_mark_exists,
+    ),
+    Action(
+        name="from_mark",
+        params=(
+            ActionParam(name="origin_index", lo=1, hi=9999),
+            ActionParam(name="bearing_deg", lo=0, hi=359),
+            ActionParam(name="distance_m", lo=0, hi=1_000_000),
+        ),
+        invoke=_mark_from_mark,
+    ),
+    Action(
+        name="from_waypoint",
+        params=(ActionParam(name="origin_index", lo=1, hi=9999),),
+        invoke=_mark_from_waypoint,
+    ),
+    Action(
+        name="snail",
+        params=(
+            ActionParam(name="letter1", kind="str"),
+            ActionParam(name="letter2", kind="str"),
+            ActionParam(name="digits", kind="str"),
+        ),
+        invoke=_mark_snail,
+    ),
+)
+
 #: namespace name -> the actions it exposes. `engine.py` builds one Lua
 #: table per entry and makes it a global visible to every rule file.
 ACTION_NAMESPACES: dict[str, tuple[Action, ...]] = {
     "flight": FLIGHT_ACTIONS,
     "effector": EFFECTOR_ACTIONS,
+    "mark": MARK_ACTIONS,
 }

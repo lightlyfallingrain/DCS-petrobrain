@@ -101,6 +101,7 @@ import difflib
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Final
 
 from vocabulary import _WORD_DIGITS, _WORD_REPAIR_FLOOR, SEPARATION_MIN
 
@@ -426,6 +427,118 @@ def _consume_speed_target(words: list[str], idx: int) -> tuple[object, int] | No
     return {"kind": "number", "value": value}, next_idx
 
 
+#: Unit words `distance` accepts (`plans/set-mark/plan.md` Stage 1) --
+#: whatever Whisper emits, full word or shortened. "k"/"klicks" are
+#: deliberately excluded (a non-match, "say again"): the plan's own
+#: Amendment 1 names only these forms, and a wrong unit silently guessed
+#: on a real distance is worse than asking again.
+_KM_UNIT_WORDS = frozenset({"kilometer", "kilometers", "kilometre", "kilometres", "km"})
+_M_UNIT_WORDS = frozenset({"meter", "meters", "metre", "metres", "m"})
+
+#: Behaviour-affecting (BL-19's own mark-offset distance): caps a single
+#: `distance` slot value so a misheard huge digit run cannot carry
+#: unbounded arithmetic into the mark-offset geometry before that code's
+#: own off-map bounds check runs (`plans/set-mark/plan.md` U27 -- the real
+#: backstop is that bounds check, not this ceiling, which exists only to
+#: bound the arithmetic ahead of it). Declared as an ordinary module
+#: constant, not through a `tuning.*` declaration: that loader exists only
+#: in `body-layer` today (root `CLAUDE.md`, "Behaviour-affecting
+#: constants"), and `audio-adapter` must stand alone -- flagged in the
+#: implementer's own report as wanting the mechanism if this subproject
+#: ever grows one.
+MARK_MAX_DISTANCE_M: Final[int] = 1_000_000
+
+
+def _consume_distance(words: list[str], idx: int) -> tuple[object, int] | None:
+    """`distance` (`plans/set-mark/plan.md` Stage 1, Amendment 1):
+    **spoken digits concatenate positionally into one integer** -- "1 5
+    kilometers" is "1" then "5" read as "15", not 1.5 and not 1+5 --
+    reusing `_consume_digit_run`'s own concatenation rule exactly as every
+    other numeral slot does. A decimal is formed **only** by the literal
+    word "point" ("three point five kilometers" = 3.5) immediately
+    followed by a second digit run for the fractional part -- never by
+    concatenation alone. Always followed by a unit word
+    (`_KM_UNIT_WORDS`/`_M_UNIT_WORDS`). Returns an `int` number of metres,
+    rounded, or `None` (a non-match, "say again") on no digits at all, a
+    "point" with nothing after it, a missing/unknown unit word, or a
+    value above `MARK_MAX_DISTANCE_M`.
+
+    **The literal "." form now reaches here too** (`plans/set-mark/
+    plan.md` Amendment 2, user direction 2026-12-11, fixing this
+    module's own earlier gap): `vocabulary.normalize_for_match` rewrites
+    a genuine `digits.digits` run to the word "point" before the rest of
+    its punctuation strip ever runs, so a transcript literally containing
+    "3.5" arrives here as "3 point 5", not the single merged word "35"
+    it used to. The function itself needed no change for this -- it
+    already read "point" as its only decimal marker; only the caller's
+    normalization changed."""
+    int_result = _consume_digit_run(words, idx, 1, 6)
+    if int_result is None:
+        return None
+    int_digits, i = int_result
+    frac_digits: str | None = None
+    if i < len(words) and words[i] == "point":
+        frac_result = _consume_digit_run(words, i + 1, 1, 3)
+        if frac_result is None:
+            return None
+        frac_digits, i = frac_result
+    if i >= len(words):
+        return None
+    unit = words[i]
+    if unit in _KM_UNIT_WORDS:
+        multiplier = 1000.0
+    elif unit in _M_UNIT_WORDS:
+        multiplier = 1.0
+    else:
+        return None
+    i += 1
+    value = float(int_digits)
+    if frac_digits is not None:
+        value += float(f"0.{frac_digits}")
+    distance_m = round(value * multiplier)
+    if distance_m > MARK_MAX_DISTANCE_M:
+        return None
+    return int(distance_m), i
+
+
+def _consume_snail_digits(words: list[str], idx: int) -> tuple[object, int] | None:
+    """`snail_digits` (`plans/set-mark/plan.md` Stage 1, D8): 1-4 digits,
+    each 1-9 ("0" is not a snail digit), joined by the literal word
+    "dash" between each pair -- "five dash one dash six" -> `"5-1-6"`.
+    Greedy: stops after 4 digits, or at the first digit with no following
+    "dash", or at a 0/non-digit word. A missing dash between two digits,
+    or a 5th digit, is **not** flagged here as an error -- it is simply
+    where this slot stops consuming, and the pattern's own full-
+    consumption match is what turns the unconsumed remainder into
+    "say again" (D8), with no special-casing needed in this function."""
+
+    def _digit_at(i: int) -> str | None:
+        if i >= len(words):
+            return None
+        word = words[i]
+        digit_char: str | None = None
+        if word in _WORD_DIGITS:
+            digit_char = _WORD_DIGITS[word]
+        elif word.isdigit() and len(word) == 1:
+            digit_char = word
+        if digit_char is None or digit_char == "0":
+            return None
+        return digit_char
+
+    first = _digit_at(idx)
+    if first is None:
+        return None
+    digits = [first]
+    i = idx + 1
+    while len(digits) < 4 and i + 1 < len(words) and words[i] == "dash":
+        nxt = _digit_at(i + 1)
+        if nxt is None:
+            break
+        digits.append(nxt)
+        i += 2
+    return "-".join(digits), i
+
+
 def _consume_heading(words: list[str], idx: int) -> tuple[object, int] | None:
     """Exactly 3 digits, 0-360 inclusive (360 normalises to 0), no
     checksum -- user direction, 2026-11-17 (module docstring). **Pure
@@ -435,15 +548,73 @@ def _consume_heading(words: list[str], idx: int) -> tuple[object, int] | None:
     <heading_deg:heading>"`), not consumed here -- this function used
     to also require the literal word "heading" at `idx`, which meant
     the real shipped rule needed it twice ("turn heading heading three
-    one five") to ever match at all."""
-    result = _consume_digit_run(words, idx, 3, 3)
-    if result is None:
+    one five") to ever match at all.
+
+    **Takes only its own first three digits, never more**
+    (`plans/set-mark/plan.md` Amendment 2, user direction 2026-12-11:
+    *"there's already code that expects heading to be three digits ...
+    use that"*) -- unlike `_consume_digit_run`'s own ordinary greedy-
+    then-bounds-check shape (used by `angle`/`quantity`/`distance`'s own
+    integer part), this stops as soon as it has three, so a bearing
+    immediately followed by a `distance` slot with no separator word
+    ("bearing 015 15 km", "bearing 01515 km") leaves the trailing
+    digits for that slot rather than folding them into one over-long
+    run and failing outright.
+
+    **Splits mid-word when the three digits end inside a longer numeral
+    token** ("01515" as one word, or "015"+"15" as two) -- a tried
+    alternative that relied on `vocabulary.normalize_for_match` first
+    exploding every digit after the anchor word into its own
+    single-character token was reverted (see that function's own
+    comment): widening the explosion to "heading" changed the word
+    *count* the legacy phrase-fuzzy matcher scores, and made a bare
+    "heading 315" (no verb) wrongly resolve to `scan_bearing_deg`. This
+    function instead gathers the whole contiguous digit run itself
+    (mirroring `_consume_digit_run`'s own walk, including the
+    `_DIGIT_WORD_HOMOPHONES` fuzz), gives back only the words its first
+    three *characters* fully cover, and -- if the third character falls
+    inside a word with digits left over -- splices that word's
+    remaining digit characters back into `words` as their own
+    single-character tokens, positioned exactly where the next element
+    (typically a `distance` slot) will look for them. A run shorter
+    than three characters before a non-digit word (or the end of the
+    utterance) is still a non-match, exactly as `_consume_digit_run`'s
+    own `min_digits` bound would reject it."""
+    contributions: list[tuple[int, str]] = []
+    i = idx
+    while i < len(words):
+        word = words[i]
+        if word in _WORD_DIGITS:
+            contributions.append((i, _WORD_DIGITS[word]))
+        elif word in _DIGIT_WORD_HOMOPHONES:
+            contributions.append((i, _WORD_DIGITS[_DIGIT_WORD_HOMOPHONES[word]]))
+        elif word.isdigit():
+            contributions.append((i, word))
+        else:
+            break
+        i += 1
+    total_digits = "".join(chars for _, chars in contributions)
+    if len(total_digits) < 3:
         return None
-    digit_str, next_idx = result
-    value = int(digit_str)
+    value = int(total_digits[:3])
     if value > 360:
         return None
-    return (0 if value == 360 else value), next_idx
+    value = 0 if value == 360 else value
+    consumed_chars = 0
+    next_idx = idx
+    for word_idx, chars in contributions:
+        if consumed_chars + len(chars) <= 3:
+            consumed_chars += len(chars)
+            next_idx = word_idx + 1
+            if consumed_chars == 3:
+                break
+        else:
+            needed = 3 - consumed_chars
+            leftover = list(chars[needed:])
+            words[word_idx + 1 : word_idx + 1] = leftover
+            next_idx = word_idx + 1
+            break
+    return value, next_idx
 
 
 #: 1-12, for `oclock` -- deliberately a small table of its own rather than
@@ -518,6 +689,10 @@ SLOT_TYPES: dict[str, SlotType] = {
     "quantity": SlotType("quantity", _consume_quantity, lambda: "two zero zero"),
     "speed_target": SlotType(
         "speed_target", _consume_speed_target, lambda: "two zero zero"
+    ),
+    "distance": SlotType("distance", _consume_distance, lambda: "one five km"),
+    "snail_digits": SlotType(
+        "snail_digits", _consume_snail_digits, lambda: "five dash one dash six"
     ),
 }
 
@@ -742,12 +917,25 @@ def match_pattern_with_ratio(
     whose whole pattern is `<degrees:angle>`). `ambiguous` is `True` only
     when some `WordSetElement` position resolved to a near-tie; the
     caller (`command_matcher._match_rules`) folds this into the same
-    `MatchResult.ambiguous` a cross-rule near-tie already sets."""
-    result = _match_elements(elements, words, 0)
+    `MatchResult.ambiguous` a cross-rule near-tie already sets.
+
+    **Matches against a private copy of `words`, never the caller's own
+    list** (`plans/set-mark/plan.md` Amendment 2): `_consume_heading`
+    can splice a leftover digit back into its own word list mid-match
+    (see its own docstring), and both `match_rule_with_ratio` (several
+    patterns, one rule) and `command_matcher._match_rules` (every rule,
+    one transcript) call this function repeatedly against the *same*
+    `words` list object -- a mutation surviving past the attempt that
+    made it would corrupt every later attempt against that list. Copying
+    once here, rather than inside `_consume_heading` itself, keeps the
+    one-shot-splice trick local to that function without needing every
+    other `SlotType.consume` to know about it."""
+    local_words = list(words)
+    result = _match_elements(elements, local_words, 0)
     if result is None:
         return None
     slots, end, word_ratios, ambiguous = result
-    if end != len(words):
+    if end != len(local_words):
         return None
     ratio = sum(word_ratios) / len(word_ratios) if word_ratios else 1.0
     return slots, ratio, ambiguous

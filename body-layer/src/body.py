@@ -283,6 +283,7 @@ from mission_memory import query as mission_memory_query
 from mission_memory.admission import FiredOnTracker, LostContactTracker
 from mission_memory.entries import MarkPayload
 from mission_memory.log import MissionMemoryLogWriter
+from mission_memory.mark_geometry import offset_from_mark, resolve_snail
 from mission_memory.store import MissionMemory
 from mission_reading_client import MissionInterpreterClient
 from perception.association import PLAYER_BUBBLE_RADIUS_M, SightCone
@@ -339,7 +340,7 @@ from pov_view import (
     pov_ground_truth_markers_from_trace,
 )
 from pov_view import render_frame as render_pov_frame
-from rules.actions import ACTION_NAMESPACES, ActionContext
+from rules.actions import ACTION_NAMESPACES, ActionContext, MarkActionOps
 from rules.engine import RuleSet, run_rule
 from rules.loader import DEFAULT_RULES_DIR
 from rules.sandbox import RuleSandbox
@@ -805,6 +806,19 @@ class ConsolePerceptionRunner:
         default_factory=lambda: deque(maxlen=ATTITUDE_HISTORY_LEN)
     )
 
+    #: `plans/set-mark/plan.md` Stage 3 -- recent `(t_wall, x, z)` ownship
+    #: samples, oldest first, appended once per poll alongside the
+    #: existing ownship sample (same shape as `_terrain_sent`'s own ring).
+    #: `mark.here()`'s closure (Stage 5) looks up the sample at or before
+    #: a transcript's own PTT-release wall timestamp through
+    #: `ownship_at_or_before` below, rather than reading this runner's
+    #: live sample, so a mark taken during real recognition latency lands
+    #: where the pilot actually was when he let go of the button, not
+    #: where the aircraft has since moved to.
+    ownship_history: deque[tuple[float, float, float]] = field(
+        default_factory=lambda: deque(maxlen=OWNSHIP_HISTORY_DEPTH)
+    )
+
     #: What this poll resolved to look through, kept visible for the same
     #: reason `scan_plan` is: a poll loop showing the pilot where Petrovich
     #: is looking should be able to say *through what* without recomputing
@@ -1191,6 +1205,11 @@ class ConsolePerceptionRunner:
         # the naked-eye source a frozen Gaze before it polls (`_active_
         # gaze`'s own docstring) -- a no-op for every other source, and
         # when no scan command is pending.
+        # `plans/set-mark/plan.md` Stage 3 -- the PTT-release ring buffer's
+        # own append, wall-clock time (not `ownship.t_sim`) since the
+        # lookup key this ring is built for (a transcript's own PTT-
+        # release timestamp) is wall-clock too.
+        self.ownship_history.append((time.time(), ownship.x, ownship.z))
         self.attitude_history.append(
             (
                 ownship.t_sim,
@@ -3470,7 +3489,45 @@ def _build_sources(
 #: minute ago cannot still forbid a look.
 ATTITUDE_HISTORY_LEN = 3
 
+#: How many `ownship_history` samples the PTT-release mark lookup keeps.
+#: `plans/set-mark/plan.md` Stage 3 -- sized from `_DEFAULT_POLL_INTERVAL_S`
+#: below (1.0 s): 10 samples is 10 s of history at the default poll rate,
+#: comfortably covering a few seconds of poll-rate samples plus a real
+#: recognition-plus-match round trip (whisper's `small.en`, the settled
+#: model, plus the rule-match pass) before the oldest sample would ever
+#: be evicted.
+OWNSHIP_HISTORY_DEPTH: int = tuning.whole(
+    "body.OWNSHIP_HISTORY_DEPTH", 10, lo=3, hi=60, status="agreed-guess"
+)
+
 _DEFAULT_POLL_INTERVAL_S = 1.0
+
+
+def ownship_at_or_before(
+    history: deque[tuple[float, float, float]], t_wall: float
+) -> tuple[float, float] | None:
+    """`plans/set-mark/plan.md` Stage 3 -- the newest `(x, z)` in
+    `history` (a `ConsolePerceptionRunner.ownship_history` ring, `(t_wall,
+    x, z)` triples oldest first) sampled at or before `t_wall`, or the
+    *oldest* sample if every sample is newer than it (a transcript whose
+    PTT-release timestamp predates this process's own history, e.g. right
+    after a mission restart cleared it) -- never fails outright for a
+    short history, matching the forgiving posture other decay/staleness
+    logic in this codebase already takes. `None` only when `history` is
+    empty (no ownship sample has ever been taken)."""
+    if not history:
+        return None
+    best: tuple[float, float] | None = None
+    for sample_t_wall, x, z in history:
+        if sample_t_wall <= t_wall:
+            best = (x, z)
+        else:
+            break
+    if best is not None:
+        return best
+    # Every sample is newer than `t_wall` -- fall back to the oldest.
+    _, x, z = history[0]
+    return (x, z)
 
 
 def _wait_for_next_tick(
@@ -5223,66 +5280,226 @@ def _reroll_run_logs(
     return trace_writer, belief_truth_writer, slew_trace_writer
 
 
-def _mark_here_fn(
-    memory: MissionMemory, runner: ConsolePerceptionRunner
-) -> Callable[[float], str]:
-    """Builds `CrewConsole.mark_here_fn` -- the one closure `_handle_
-    mark_here` calls, over the live `MissionMemory` this poll thread
-    writes observed entries into (BL-8 Stage 3, Decision 6). Reads
-    `runner.enrichment` live rather than capturing it, the same reason
-    `_speech_log_sink` does: it is rebuilt by `run_once` and a captured
-    reference would go stale the first time that happens.
+#: `plans/set-mark/plan.md` Stage 5 -- NATO phonetic alphabet word ->
+#: letter, for `mark.snail`'s own `letter1`/`letter2` (the Lua grammar's
+#: `<letter1:alpha|bravo|...|zulu>` word-set slot returns the matched
+#: *word*, never a letter -- this table is the one place that mapping
+#: happens; `mission_memory.mark_geometry.resolve_snail` itself knows
+#: nothing about phonetic spelling, see its own docstring).
+_PHONETIC_ALPHABET: dict[str, str] = {
+    "alpha": "A",
+    "bravo": "B",
+    "charlie": "C",
+    "delta": "D",
+    "echo": "E",
+    "foxtrot": "F",
+    "golf": "G",
+    "hotel": "H",
+    "india": "I",
+    "juliett": "J",
+    "kilo": "K",
+    "lima": "L",
+    "mike": "M",
+    "november": "N",
+    "oscar": "O",
+    "papa": "P",
+    "quebec": "Q",
+    "romeo": "R",
+    "sierra": "S",
+    "tango": "T",
+    "uniform": "U",
+    "victor": "V",
+    "whiskey": "W",
+    "xray": "X",
+    "yankee": "Y",
+    "zulu": "Z",
+}
 
-    **Reads `runner.theatre` live too, as of `BL-15` Stage 3** -- it used
-    to be a plain `theatre: str` parameter bound once at construction,
-    which went stale the moment a mission-start event switched the live
-    theatre (`_maybe_switch_theatre`), silently marking under the
-    *previous* theatre's coordinate projection. Same fix, same reasoning,
-    as `enrichment` above; `runner.theatre` is never `None` once any poll
-    has run (`run_once`'s own guard), which this method's caller
-    (`_handle_mark_here`, reached only once belief exists) already implies."""
 
-    def mark_here(now_sim: float) -> str:
-        if runner.enrichment is None:
-            return "no world-model connection configured"
-        assert runner.theatre is not None
+def _mark_now_sim(runner: ConsolePerceptionRunner) -> float:
+    """The `now_sim` every `mark.*` closure below writes its entry
+    under -- `runner.last_t_sim`, read live, same posture
+    `_request_effector_write` already has for the identical problem
+    (`main()`'s own docstring on that closure): these actions run on the
+    REPL/brain/voice-dispatch thread, not the poll thread, and have no
+    `now_sim` of their own passed down through the Lua call (`mark.
+    here()` and friends take no Lua-visible arguments that could carry
+    it). `0.0` before the first successful poll -- the same defensive
+    fallback `_request_effector_write`'s own `last_t_sim is None` guard
+    exists for, just folded into a shared value here since every mark
+    closure needs it."""
+    return runner.last_t_sim if runner.last_t_sim is not None else 0.0
+
+
+def _mark_ops_fn(
+    memory: MissionMemory, runner: ConsolePerceptionRunner, console: CrewConsole
+) -> MarkActionOps:
+    """Builds `ActionContext.mark_ops` (`plans/set-mark/plan.md` Stage 5)
+    -- the six closures `rules.actions.MARK_ACTIONS` calls, over the live
+    `MissionMemory`/`ConsolePerceptionRunner` this poll thread owns, the
+    same "read live, never capture" posture `_mark_here_fn`'s own BL-8
+    Stage 3 closures always had (`runner.enrichment`/`runner.theatre` can
+    change under a mission restart/theatre switch; this console's own
+    `ptt_release_wall` changes every dispatch)."""
+
+    def here() -> dict[str, object]:
+        if runner.enrichment is None or runner.theatre is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        release_wall = console.ptt_release_wall
+        sample = (
+            ownship_at_or_before(runner.ownship_history, release_wall)
+            if release_wall is not None
+            else None
+        )
+        if sample is not None:
+            x, z = sample
+        else:
+            x, z = runner.enrichment.ownship.x, runner.enrichment.ownship.z
         entry = marks.mark_here(
             memory,
-            runner.enrichment.ownship,
-            now_sim,
+            x,
+            z,
+            _mark_now_sim(runner),
             theatre=runner.theatre,
             phase=None,
             enrichment=runner.enrichment,
         )
         assert isinstance(entry.payload, MarkPayload)
-        return f"mark {entry.payload.index} set"
+        return {"ok": True, "index": entry.payload.index}
 
-    return mark_here
-
-
-def _mark_target_fn(
-    memory: MissionMemory, runner: ConsolePerceptionRunner
-) -> Callable[[str, float], str]:
-    """`_mark_here_fn`'s own twin for `CrewConsole.mark_target_fn`,
-    including its `BL-15` Stage 3 live-`runner.theatre` read."""
-
-    def mark_target(contact_id: str, now_sim: float) -> str:
-        assert runner.theatre is not None
+    def _write_target(contact_id: str) -> dict[str, object]:
+        if runner.theatre is None:
+            return {"ok": False, "reason": "NOT_READY"}
         entry = marks.mark_target(
             memory,
             runner.store,
             contact_id,
-            now_sim,
+            _mark_now_sim(runner),
             theatre=runner.theatre,
             phase=None,
             enrichment=runner.enrichment,
         )
         if entry is None:
-            return f"no such contact: {contact_id}"
+            return {"ok": False, "reason": "NO_SUCH_CONTACT"}
         assert isinstance(entry.payload, MarkPayload)
-        return f"mark {entry.payload.index} set on {contact_id}"
+        return {"ok": True, "index": entry.payload.index}
 
-    return mark_target
+    def target() -> dict[str, object]:
+        contact_id = console.mark_target_contact_id()
+        if contact_id is None:
+            return {"ok": False, "reason": "NO_SUCH_CONTACT"}
+        return _write_target(contact_id)
+
+    def target_referent(descriptor: str | None, clock: int | None) -> dict[str, object]:
+        contact_id = console.mark_referent_target_id(
+            _mark_now_sim(runner), descriptor, clock
+        )
+        if contact_id is None:
+            return {"ok": False, "reason": "NO_REFERENT"}
+        return _write_target(contact_id)
+
+    def exists(index: int) -> dict[str, object]:
+        found = False
+        for entry in reversed(memory.entries):
+            if entry.kind == "mark":
+                assert isinstance(entry.payload, MarkPayload)
+                if entry.payload.index == index:
+                    found = True
+                    break
+        return {"ok": True, "found": found}
+
+    def _origin_position(origin_index: int) -> tuple[float, float] | None:
+        for entry in reversed(memory.entries):
+            if entry.kind == "mark":
+                assert isinstance(entry.payload, MarkPayload)
+                if entry.payload.index == origin_index and entry.pos is not None:
+                    return entry.pos.x, entry.pos.z
+        return None
+
+    def from_mark(
+        origin_index: int, bearing_deg: int, distance_m: int
+    ) -> dict[str, object]:
+        origin = _origin_position(origin_index)
+        if origin is None or runner.world_model_conn is None or runner.theatre is None:
+            return {"ok": False, "reason": "OFF_MAP"}
+        region = load_only_region(runner.world_model_conn)
+        if region is None:
+            return {"ok": False, "reason": "OFF_MAP"}
+        origin_x, origin_z = origin
+        result = offset_from_mark(
+            origin_x,
+            origin_z,
+            float(bearing_deg),
+            float(distance_m),
+            runner.theatre,
+            region,
+        )
+        if result is None:
+            return {"ok": False, "reason": "OFF_MAP"}
+        x, z = result
+        entry = marks.mark_offset(
+            memory,
+            x,
+            z,
+            _mark_now_sim(runner),
+            theatre=runner.theatre,
+            phase=None,
+            enrichment=runner.enrichment,
+        )
+        assert isinstance(entry.payload, MarkPayload)
+        return {"ok": True, "index": entry.payload.index}
+
+    def from_waypoint(origin_index: int) -> dict[str, object]:
+        # D10 -- deferred to `[[BL-B143]]`; always this one reason.
+        return {"ok": False, "reason": "NO_WAYPOINTS"}
+
+    def snail(letter1_word: str, letter2_word: str, digits: str) -> dict[str, object]:
+        letter1 = _PHONETIC_ALPHABET.get(letter1_word)
+        letter2 = _PHONETIC_ALPHABET.get(letter2_word)
+        if (
+            letter1 is None
+            or letter2 is None
+            or runner.enrichment is None
+            or runner.world_model_conn is None
+            or runner.theatre is None
+        ):
+            return {"ok": False, "reason": "NOT_ON_MAP"}
+        region = load_only_region(runner.world_model_conn)
+        if region is None:
+            return {"ok": False, "reason": "NOT_ON_MAP"}
+        result = resolve_snail(
+            runner.theatre,
+            letter1,
+            letter2,
+            digits,
+            runner.enrichment.ownship.x,
+            runner.enrichment.ownship.z,
+            region,
+        )
+        if result is None:
+            return {"ok": False, "reason": "NOT_ON_MAP"}
+        x, z = result
+        entry = marks.mark_snail(
+            memory,
+            x,
+            z,
+            _mark_now_sim(runner),
+            theatre=runner.theatre,
+            phase=None,
+            enrichment=runner.enrichment,
+        )
+        assert isinstance(entry.payload, MarkPayload)
+        return {"ok": True, "index": entry.payload.index}
+
+    return MarkActionOps(
+        here=here,
+        target=target,
+        target_referent=target_referent,
+        exists=exists,
+        from_mark=from_mark,
+        from_waypoint=from_waypoint,
+        snail=snail,
+    )
 
 
 def _run_brain_tool_fn(
@@ -5470,6 +5687,11 @@ def _poll_transcripts(
         slots_raw = item.get("slots")
         correlation_id_raw = item.get("correlation_id")
         addressed_raw = item.get("addressed", False)
+        # `plans/set-mark/plan.md` Stage 3 -- the eleventh field,
+        # additive: an older `audio-adapter` (or a clip posted with no
+        # release timestamp) is simply absent, same `None`-allowed
+        # posture as `correlation_id` above.
+        ptt_release_wall_raw = item.get("t_ptt_release_wall")
         if not isinstance(transcript, str):
             continue
         if not isinstance(confidence, (int, float)) or isinstance(confidence, bool):
@@ -5486,6 +5708,35 @@ def _poll_transcripts(
             continue
         if not isinstance(addressed_raw, bool):
             continue
+        if ptt_release_wall_raw is not None and (
+            not isinstance(ptt_release_wall_raw, (int, float))
+            or isinstance(ptt_release_wall_raw, bool)
+            or not math.isfinite(ptt_release_wall_raw)
+        ):
+            continue
+        # User direction, 2026-12-11 (BL-19 Stage 3/R1): *"use 'close
+        # enough'. Timestamp of the transmission, etc. If it's a few
+        # seconds off, that's ok."* The exact PTT-release timestamp
+        # (`t_ptt_release_wall`) is used when the capture process
+        # supplied one; otherwise this falls back to `t_wall` --
+        # recognition-receipt time, the closest thing to "the
+        # transmission" every real transcript always carries -- rather
+        # than skipping the ring-buffer lookup entirely. A few seconds'
+        # difference between release and recognition-receipt is the
+        # accepted error this direction names, not a defect.
+        t_wall_raw = item.get("t_wall")
+        t_wall_fallback = (
+            float(t_wall_raw)
+            if isinstance(t_wall_raw, (int, float))
+            and not isinstance(t_wall_raw, bool)
+            and math.isfinite(t_wall_raw)
+            else None
+        )
+        ptt_release_wall = (
+            float(ptt_release_wall_raw)
+            if ptt_release_wall_raw is not None
+            else t_wall_fallback
+        )
         slots: dict[str, int | str] | None = None
         if slots_raw is not None:
             # `plans/speech-rules/security-stage3-4.md` Required Fix 1 --
@@ -5518,6 +5769,7 @@ def _poll_transcripts(
             slots=slots,
             correlation_id=correlation_id_raw,
             addressed=addressed_raw,
+            ptt_release_wall=ptt_release_wall,
         )
     return rules_version
 
@@ -5960,17 +6212,25 @@ def _run_crew_text_poll_loop(
     mission_memory = MissionMemory()
     if mission_memory_path is not None:
         mission_memory.set_sink(MissionMemoryLogWriter(mission_memory_path).write)
-    # BL-8 Stage 3: `mark_here`/`mark_target` reach `crew_console` on the
-    # REPL/brain thread, not this poll thread -- both must write into the
-    # same `MissionMemory` instance this poll thread builds, so the
-    # closures over it are handed to `crew_console` here rather than each
-    # side building its own. `belief/crew_console.py` never imports
-    # `mission_memory` itself (Decision 1) -- these closures are the
-    # entire seam. `phase=None` inside both: `CrewConsole` has no
-    # `MissionPhaseTracker` of its own to resolve a current phase from,
-    # unlike the poll loop's own observed-entry writes just below.
-    crew_console.mark_here_fn = _mark_here_fn(mission_memory, runner)
-    crew_console.mark_target_fn = _mark_target_fn(mission_memory, runner)
+    # `plans/set-mark/plan.md` Stage 5 -- the commanded-mark path's own
+    # `mark.*` actions reach `crew_console`/`rule_runtime.ctx` on the
+    # REPL/brain/voice-dispatch thread, not this poll thread -- both must
+    # write into the same `MissionMemory` instance this poll thread
+    # builds, so `ActionContext.mark_ops` is set here, once this
+    # function's own `mission_memory`/`runner`/`crew_console` all exist,
+    # rather than at `main()`'s own earlier `ActionContext` construction
+    # time (which runs before this function, and therefore before this
+    # `mission_memory` exists at all) -- the exact "assign the field
+    # late, read it live" shape BL-8 Stage 3's own `mark_here_fn`/
+    # `mark_target_fn` fields used before `[[BL-19]]` ported them onto
+    # Lua rules + actions. `belief/crew_console.py` never imports
+    # `mission_memory` itself (Decision 1) -- `_mark_ops_fn`'s six
+    # closures are the entire seam. `rule_runtime is None` only in a test
+    # harness that never wires rules at all -- a true no-op then, same
+    # posture every other `rule_runtime`-gated line in this function
+    # already has.
+    if rule_runtime is not None:
+        rule_runtime.ctx.mark_ops = _mark_ops_fn(mission_memory, runner, crew_console)
     # `plans/brain-tool-calls/plan.md` D2 -- same seam, same reason: the
     # brain's tool loop reaches `crew_console` on the REPL/brain thread,
     # and `belief.tool_api.ToolContext` needs a live `MissionMemory` for

@@ -136,7 +136,9 @@ Ahead:
   corpus recorded and benched, 3c deferred (no gain); Stages 1a/10 (bearing/heading rename)
   rejected; Stages 5-9 left)
 - [[BL-18]] — Gate the Mi-24P specifics, so other helicopters can be supported later
-- [[BL-19]] — Set Mark: marks relative to known points, said and read back aloud (split out of BL-17 2026-12-11)
+- [[BL-19]] — Set Mark: marks relative to known points, said and read back aloud (split out of
+  BL-17 2026-12-11; done for the three forms scoped — legacy fix, from-mark/waypoint
+  bearing/distance, snail — `#needs-flight`; map-feature form and Petrovich-speaks-snail unbuilt)
 
 ## Backlog (body-layer)
 

@@ -704,9 +704,29 @@ def test_brain_command_mark_target_matches_phrasebook_dispatch() -> None:
     both shapes, not 2 of 30 by accident."""
     marks: list[tuple[str, float]] = []
 
-    def _mark_target_fn(contact_id: str, now_sim: float) -> str:
-        marks.append((contact_id, now_sim))
-        return f"mark N set on {contact_id}"
+    def _rule_runner(
+        console: CrewConsole,
+    ) -> object:
+        # `plans/set-mark/plan.md` Stage 5 -- `mark_target` is now a Lua
+        # rule id, dispatched through `enabled_rule_ids`/`rule_runner`
+        # (`turn_heading_relative`'s own precedent), not a
+        # `mark_target_fn` closure. The real referent resolution this
+        # test's own subject is (`console.mark_referent_target_id`,
+        # wrapping `_resolve_referent_target`) is unchanged by the port
+        # -- faking only the rule-dispatch layer, mirroring `test_crew_
+        # console_rules.py`'s own fakes, keeps this test about the
+        # thing it actually checks.
+        def rule_runner(
+            token: str, slots: dict[str, int | str] | None
+        ) -> tuple[list[str], bool]:
+            assert token == "mark_target"
+            assert slots == {"referent": True}
+            resolved_id = console.mark_referent_target_id(1.0, None, None)
+            assert resolved_id is not None
+            marks.append((resolved_id, 1.0))
+            return ([f"mark N set on {resolved_id}"], False)
+
+        return rule_runner
 
     # Phrasebook path: seed the referent directly (the voice "mark it"
     # shape) and dispatch through `handle_command`.
@@ -715,8 +735,9 @@ def test_brain_command_mark_target_matches_phrasebook_dispatch() -> None:
     phrasebook_console = CrewConsole(
         store=phrasebook_store,
         brain_client=_ScriptedBrainClient(),
-        mark_target_fn=_mark_target_fn,
     )
+    phrasebook_console.rule_runner = _rule_runner(phrasebook_console)  # type: ignore[assignment]
+    phrasebook_console.set_enabled_rule_ids(frozenset({"mark_target"}))
     phrasebook_console._referent_memory.record(
         [Mention(kind="contact", id=contact_id, t_sim=0.0)], 0.0
     )
@@ -734,9 +755,9 @@ def test_brain_command_mark_target_matches_phrasebook_dispatch() -> None:
             "find_contact": ToolObservation(summary="x", handles=(contact_id,))
         }
     )
-    brain_console = CrewConsole(
-        store=brain_store, brain_client=brain_client, mark_target_fn=_mark_target_fn
-    )
+    brain_console = CrewConsole(store=brain_store, brain_client=brain_client)
+    brain_console.rule_runner = _rule_runner(brain_console)  # type: ignore[assignment]
+    brain_console.set_enabled_rule_ids(frozenset({"mark_target"}))
     brain_console.run_brain_tool = tool_runner
     utterance_id = _start_turn(brain_console, brain_client)
     brain_client.queue(
