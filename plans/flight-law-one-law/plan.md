@@ -320,6 +320,22 @@ accepted (*"1 - stop here, let's say it's done. / 2 - note and go to stage 6"*).
 | Not built: the blade-stall line reading the speed ahead (nothing inside the bound reaches 295 km/h) | 1.23 (3); 1.15 (5) row 2 | bench: 280.9 km/h the highest |
 | New tests (ce) to (cj); `bench/stage6_toy.lua`; card 11; new **U103** (does he say the speed on a take above 280 km/h) | 1.23 (4), (5); Decisions | |
 
+**Amendment 14, 2026-12-11** (architect pass at `7ca423f4`; design only). **Stage 7, slow flight and hover**,
+from the explore answers of 2026-12-11 (*"The older law (on 'main' branch) did hover and slow speed behaviour
+well. Use that as reference."*). What the pass found, and where:
+
+| Finding or change | Where | What decides it |
+|---|---|---|
+| **The one law flies slow flight and hover with today's law's content, each piece behind the same λ (25 to 80 km/h of forward ground speed).** No second law, no blend of two laws' outputs, no hover mode | new 1.25 (1); Diagrams 14, 15 | the user's direction; read in `flight_control.lua` and `flight_law_one.lua` at `7ca423f4` |
+| **The yaw row and `left_yaw` promised for Stage 7 are not built** (Decision REVISED): today's hover yaw loop is carried as pedal movements. A yaw row only if card 12 shows the loop too slow | 1.25 (1); 1.7, 1.8 | no pedal effect measured under 150 km/h; today's loop passed in flight |
+| **`min_take_ias_kmh` meant three things.** The speed goal's lower bound becomes 0 km/h; the climb-by-speed ramp keeps 100 to 135 km/h under its own name; the take seam keeps the constant until card 12 part B has its go | 1.25 (3) D14-1 | read: `flight_control.lua:5961`, `flight_law_one.lua:656`, `:699` |
+| **Right pedal left becomes a line on the collective's raise under 60 km/h, fading out by 80 km/h** (the parked D12-1, for slow flight only) | 1.25 (3) D14-7 | today's law grades a hover climb by pedal left; hover pedal left is 0.118 with the stops off (measured) |
+| **Pedal out: the speed goal becomes 60 km/h, straight ahead, said aloud.** Today's law cannot do this in a commanded hover (its speed-up never passes the commanded speed) | 1.25 (3) D14-8; Diagram 16 | the user's answers 3, 4, a, b |
+| **The adjustable pedal stops are already switched off at every take and on at every hand-back** by body-layer's sequences. One test and one card row are added | 1.25 (3) D14-10; Diagram 17 | read: `controls-to-petrovich.md:22`, `controls-to-player.md:19` |
+| **As built, the heading plan's jerk at rest would be 195 °/s³** (a division by a speed floored at 1 m/s). Closed by the blend | 1.25 (3) D14-5 | read: `heading_row` |
+| **The hover-command questions of 2026-11-29, read off today's law:** mode 1 has no hover words at all; four questions have no answer there and stay with `[[BL-B144]]` | 1.25 (5) | read: `rules/actions.py:310` |
+| New tests (ck) to (cw); the toy gets a ground speed, a tail and a pedal stop; card 12 revised as a comparison of the two laws; new **U104** to **U106** | 1.25 (6), (7), (11); Decisions | |
+
 ---
 
 ## Part 1: for the pilot
@@ -391,6 +407,15 @@ manoeuvre to the next: where the controls rest is simply where they are when not
   7 % of the time".)*
 
 ### What you must do
+
+**Amendment 14, 2026-12-11 (Stage 7), in place of the items below:**
+
+1. Look at **Diagrams 14 to 17** (1.25 (2)) and answer **U104**, **U105** and **U106**.
+2. Then the build (1.25 (3)), its review and the plan check, and **card 12** (1.25 (7)), branch
+   `feature/bl-b154-one-law`: `git checkout feature/bl-b154-one-law` in the root. Two mission starts: part A
+   without the flag file (today's law, the reference), part B with it.
+3. Row B8 is yours: judge his hover from the front seat, a hover at about 30 m radar height, and one
+   barometric height. Keep a hand near the controls on row B6.
 
 **Amendment 13, 2026-12-08 (Stage 6), in place of the items below:**
 
@@ -1051,7 +1076,14 @@ it on a climb the aircraft turned out not to hold (U102). That ground was alread
 
 **What you will notice (amendment 12).** *Parked 2026-12-08 (amendment 12a): the first two sentences stand as the finding; nothing from "Now the collective stops rising" onward is built.* The three break-offs in the 100 km/h climb were not the rotor protection: the right pedal was on its stop, the nose went up to 57° off and he slid sideways, and the collective came down because the roll stick was running out (1.22 (1)). Now the collective stops rising when the right pedal is nearly used up and eases down if it reaches the stop, so at 100 km/h he climbs with the collective a little under its top, slower than 12 m/s, nose held. At 140 km/h and above nothing changes. Separately, when the rotor sags under 88 % he now does what you described: the collective comes down by 20 % of its travel in about a second, he watches the rotor for 3 s (1 s: no longer falling; 2 s: still not falling; 3 s: rising or recovered), takes another 20 % if a check fails, and then brings the collective back slowly (about 2 % of travel a second, slower near the value that made it sag) until the rotor settles at 89 %. That value is forgotten when the climb is over (3 m/s or less). A rotor that keeps falling whatever he lowers is an engine out, and that is not handled. In ordinary flight the rotor sits at 88.5 % to 89.6 % with the collective at its top and none of this happens.
 
+### Diagrams 14 to 17: slow flight and hover (amendment 14)
+
+They are in 1.25 (2), "Design Overview (diagrams)": the speed regimes and what λ hands over; who owns what
+near hover; the right pedal running out; the adjustable pedal stops at take and hand-back.
+
 ### Decisions Requiring User Input
+
+**Amendment 14 (2026-12-11): U104, U105 and U106 are open; 1.25 (11) and Part 2's list have them.**
 
 **U103 answered 2026-12-11 (user, verbatim):** *"U103 - yes"*. So D13-3 and test (cj) are built: on a take more
 than 5 km/h above the 280 km/h bound he says *"Speed two eight zero."* once.
@@ -1746,7 +1778,9 @@ length wanted for a tilted lift vector is the `n*` of 1.4, so the collective mov
 section 6). So the pedal movement at speed is: the expected movement with the collective (1.7a; "the balance movement from the collective column" before amendment 1), plus a slow
 movement toward a centred ball, plus damping of yaw the bank does not explain. That is today's pedal content
 written as movements. Near hover (Stage 7) the yaw row is solved like the others, on yaw rate toward the heading
-reference, blended by the existing `λ` (25 to 80 km/h).
+reference, blended by the existing `λ` (25 to 80 km/h). *Decision REVISED 2026-12-11 (amendment 14, 1.25 (1)): the yaw
+row is not built in Stage 7; today's hover yaw loop is carried as pedal movements at weight (1 − λ). The
+sentence stays as written.*
 
 **Amendment 5, 2026-12-05 (1.15).** The pedal movement at speed gains a fourth part, **the pedal that goes with
 the turn the bank is about to give** (D5-1; today's `k_turn_coord_pedal` at its measured size), and the expected
@@ -1801,6 +1835,10 @@ in danger"*: how fast it is going wrong against how much control is left to stop
 
 **Amendment 1, 2026-12-04: one continuous dial, no thresholds and no separate guard.** With
 `left = min(left_pitch, left_roll, left_yaw)`:
+
+*Decision REVISED 2026-12-11 (amendment 14, 1.25 (1), D14-7): `left_yaw` is not built in Stage 7 (no yaw cell
+exists); under 60 km/h the pedals' remaining travel bounds the collective through its own line. The line
+above stays as written.*
 
 ```
 collective ceiling rate = clamp( k_left * (left - left_zero),  -0.8, +0.8 )  per second
@@ -6151,6 +6189,564 @@ Remaining questions (descent, SAU, weather; the open hover-command questions of 
   "Move up" with little right pedal and a held low hover at the pedal stop: speed up straight ahead to 60 km/h
   (a, 3, 4).)
 
+**1.25 Stage 7 (2026-12-11): slow flight and hover (amendment 14)**
+
+DCS World video game add-on; the simulated Mi-24P. Architect pass on `feature/bl-b154-one-law` at `7ca423f4`.
+Design and plan only; no code is changed by this pass and nothing was run. Every number is **measured** (a
+flight record or a research note), **read** (in the code at `7ca423f4`, with file:line), **reckoned** (by hand
+in this pass, not benched), **existing** or **first cut**. The specification is the block "Explore answers,
+2026-12-11" above; 1.24 is the groundwork. Where the two disagree with something older in this plan, the
+answers win and the older text is marked below.
+
+**(1) The decision: the one law flies slow flight and hover with today's law's content, read behind the same λ**
+
+The user: *"The older law (on 'main' branch) did hover and slow speed behaviour well. Use that as reference."*
+So Stage 7 does not design a hover. It carries today's law's slow-flight content into the one law, each piece
+in the one law's own form (a goal, a plan's bound, a movement, or an input), blended by the λ today's law
+already computes. Nothing is switched: every blend is a function of speed, 0 at 25 km/h and 1 at 80 km/h of
+forward ground speed (**read:** `flight_control.lua:655` to `:668`, fed with `est.v_g_f` at `:5303`).
+
+Three ways were weighed.
+
+| Way | What it is | Verdict |
+|---|---|---|
+| A. Keep two laws, today's law under 100 km/h | the seam as it is, for good | **No.** The law is chosen at the take and never swapped in the air, so "speed 0" from 150 km/h is flown by the one law anyway. Stage 8 could not delete today's law. Not one law |
+| B. Blend the two laws' control outputs by λ | both run, outputs mixed | **No.** Two sets of integrators and references on one aircraft; each sees the other's movement as a disturbance. Stage 8 could not delete today's law |
+| **C. One law, today's slow-flight content behind λ** | below | **Recommended, and what this section plans** |
+
+*Inherited as it is (the number, the function and the meaning; only the home changes).*
+
+| What | Today's law (read) | In the one law |
+|---|---|---|
+| λ itself, 25 to 80 km/h of forward ground speed; a missing ground speed reads 1.0 (the forward form), never a hover | `flight_control.lua:655`, `:5303`; `flight_profile.lua:660`, `:661` | read from the shared estimator (`measured.lambda`); the estimator is shared code and stays after Stage 8 |
+| "Speed" near hover is forward ground speed: `v_m = λ × IAS + (1 − λ) × forward ground speed`. "Speed 0" is stopped over the ground along the nose | `:2865`, `:1236`; `M.get_take_speed_kmh` `:6733` | the speed plan and its correction use `v_m` |
+| No sideways drift: sideways acceleration asked = `λ × (the turn's) + (1 − λ) × (−0.3 m/s² per 1 m/s of sideways ground speed)`, about 1.7° of bank per 1 m/s | `:3105`; `k_drift_hold` 0.3 | the same sum, as the sideways part of the wanted acceleration (1.3); the bank it needs comes out of `M.direction` as at speed. OL10: at rest near hover means zero drift, not zero bank |
+| Who turns the nose: the bank at speed, the pedals at hover. Expected yaw rate = `λ × (what the bank gives) + (1 − λ) × (the heading plan's rate)` | `:2936`, `:3648` | the same sum; the heading plan's rate reaches the pedals at weight `(1 − λ)` and the bank at weight λ |
+| A hover turn is calm: at most 8 °/s, and slower as right pedal runs short, never under 30 % of it (2.4 °/s) | `:1979` to `:1984`; `hover_yaw_rate_max_deg_s` 8, `pedal_turn_rate_floor_frac` 0.3 | the heading plan's top rate near hover, as a function of pedal left (D14-5) |
+| The hover pedal: a movement of 0.03 /s per 1 °/s of yaw-rate error, plus damping of yaw nothing explains (0.03 per °/s, at most 0.25) | `:3656` to `:3661` (`k_yaw_rate_i` 0.03); `k_yaw_damp` 0.03, `yaw_damp_max` 0.25 | the same two, written as pedal movements, at weight `(1 − λ)` (D14-6). The one law's pedals are already "today's pedal content written as movements" (1.7) |
+| A take at hover holds the heading, not a bank, however much bank there is | `:1197` to `:1203` | the same rule in `init_at_take` |
+| Gentler when slower: the gain schedule 0.3 at rest to 1.0 at 150 km/h | `flight_profile.lua:147`, `:148` | already in every row of the one law (`schedule`, `flight_law_one.lua:428`) |
+| Sink bound by speed: 8 m/s routine from 80 km/h up, 4 m/s at 50 km/h, 2 m/s at rest | `flight_control.lua:292` to `:298`, `law_routine_rate_band` `:1622` | already in the one law's height row (`flight_law_one.lua:1311` to `:1322`). **Nothing to build** |
+| Speed in band at "speed 0": the band is never under 1 m/s | `speed_band_min_mps` 1.0, `flight_profile.lua:693` | `step_bands` uses it |
+| A commanded height under 50 m AGL lowers the floor to that height | `flight_control.lua:2012` to `:2014` | already so (`flight_law_one.lua:781` to `:787`) |
+| "Unable to maintain hover.", once, under 25 km/h ground speed | `flight_authority.py:287` to `:330` | the same line and gate, fed by the one law's own flag (D14-8) |
+| The adjustable pedal stops off while he flies, on at hand-back | body-layer sequences, (5) below | **already built; nothing new in the law** |
+
+*Re-expressed (today's law has it as a rule or a second loop; the one law gets it as an input or a bound).*
+
+| What | Today's law | In the one law | Why not as it is |
+|---|---|---|---|
+| A climb near hover limited by right pedal left | a graded cut of the climb under 60 km/h, and an "ease" of 0.5 m/s² down when the pedal is near its stop with height to spare (`:1803` to `:1829`, `:2277` to `:2291`) | **one more line on the collective's raise**, beside control left, rotor RPM and blade stall: the pedal line (D14-7). This is the parked D12-1 taken up for slow flight only | protections are inputs; a second vertical demand that overrides the first is the rule shape amendment 12a parked |
+| Pedal out: speed up | two triggers pushing the speed reference to at most 60 km/h, **never above the commanded speed** (`:2747` to `:2772`: `min(speed_goal, 60 km/h)`), so in a commanded hover it does nothing | **a change of the speed goal** to 60 km/h, said aloud (D14-8) | the user's answers 3, 4, a and b are newer than the code: *"If unable to maintain, speed up for control"*, *"straight ahead, 60 km/h should be enough"*, *"no special case"*. Today's law cannot do that in a hover |
+| The hover turn's second-order shaper (0.7 rad/s) | `:1971` | the heading plan's generator with hover bounds (D14-5) | the one law has one generator for every goal (1.2); the result asked is the same: 45° inside 10 s, no overshoot |
+| Goal jerk 0.5 m/s³ at hover to 5 m/s³ at 80 km/h | `:3015` | the speed plan's own bounds times the gain schedule (0.3 m/s³ at rest, **reckoned**) | already gentler than today's |
+
+*Not carried.*
+
+- **The hover pedal band (Y11, ±0.3 during a commanded heading change;** `flight_control.lua:3871` to `:3881`**).**
+  It bounded an integrator. The one law moves the pedals at no more than 0.8 /s and the turn's rate already
+  falls with pedal left. Card 12 prints the pedal used in the 45° turns; if a turn uses more than 0.3 it comes
+  back as a bound on the plan's rate, not on the pedal.
+- **"Hold the nose while slowing" as its own band (100 to 130 km/h,** `:3640` to `:3651`**).** The one law
+  has flown 100 to 135 km/h with the pedals on the sideslip (cards 9c, 10). It stays so down to 80 km/h.
+- **Today's law's own speed cap of 1.4 m/s².** See D14-3: the old value is used under 80 km/h only.
+
+***Decision REVISED 2026-12-11 (amendment 14), of 1.7 "Pedals" and 1.8:*** *"Near hover (Stage 7) the yaw row is
+solved like the others"* and *"`left = min(left_pitch, left_roll, left_yaw)`"* are **not built in this stage**.
+What forced it: the user's direction to use today's hover as the reference, and that no pedal effect has ever
+been measured under 150 km/h (at 150 and 250 km/h the written steps gave about twice the hand-flown table, and
+at speed a yaw row moved the pedals five to eight times more than the pilot). Today's yaw loop passed in flight
+(sortie 11). Card 12 measures the pedal's effect and the collective's torque at 0, 50 and 100 km/h; a yaw row
+is taken up only if card 12 shows the inherited loop too slow (the 2026-11-30 complaint: *"right pedal is added
+too slowly"*). The original sentences stay where they are, with this pointer.
+
+**(2) Design Overview (diagrams)**
+
+*Diagram 14: the speed regimes, and what λ hands over.* Speeds are km/h; under 80 km/h "speed" is forward
+ground speed.
+
+```mermaid
+flowchart LR
+    subgraph H["0 to 25 km/h: hover content (lambda = 0)"]
+        H1["speed = forward ground speed"]
+        H2["pedals turn the nose, at most 8 deg/s"]
+        H3["bank only against sideways drift"]
+        H4["sink at most 2 to 3 m/s"]
+    end
+    subgraph B["25 to 80 km/h: both, mixed by lambda"]
+        B1["each value = lambda x forward + (1 - lambda) x hover"]
+        B2["pedal line bounds a raise, fading out 60 to 80 km/h"]
+        B3["sink bound 3 to 8 m/s by speed"]
+    end
+    subgraph F["80 km/h and up: forward content (lambda = 1), as flown on cards 1 to 11"]
+        F1["speed = IAS"]
+        F2["bank turns, pedals on sideslip"]
+        F3["100 to 135 km/h: climb's performance end opens"]
+        F4["135 km/h: ground's speed lift ends here"]
+        F5["280 km/h: top of the speed goal"]
+    end
+    H -->|"speed up: about 40 s to 80 km/h"| B --> F
+    F -->|"slow down: same plan, same bounds"| B --> H
+```
+
+*Diagram 15: who owns what near hover.* One law, one set of plans; λ only chooses the content.
+
+```mermaid
+flowchart TD
+    G["Goals from the player: speed, heading, height (radar by default, barometric if said)"]
+    E["Estimator (shared): IAS, forward and sideways ground speed, lambda, yaw rate, pedal stops learnt"]
+    P["Three plans, S-curved: speed in v_m, heading, height"]
+    W["Wanted acceleration: forward, sideways (turn x lambda + drift hold x (1 - lambda)), up"]
+    A["Wanted attitude: nose and bank"]
+    S["Solve: stick, roll stick, collective (as at speed)"]
+    Y["Pedal movement: forward content x lambda + hover yaw loop x (1 - lambda) + with the collective"]
+    L["Collective's lines: control left, rotor RPM, blade stall, and the pedal line"]
+    X["Speed-up for control: changes the speed goal to 60 km/h, says so"]
+    G --> P
+    E --> P
+    P --> W --> A --> S
+    P -->|"heading plan's rate x (1 - lambda)"| Y
+    A -->|"bank's turn x lambda"| Y
+    E -->|"pedal left"| L
+    L -->|"bounds the raise"| S
+    S -->|"collective moved"| Y
+    L -->|"pedal on its stop and something getting away, 1 s"| X
+    X --> G
+```
+
+*Diagram 16: the right pedal runs out.* One strategy, no special case (answers 3, 4, a, b).
+
+```mermaid
+flowchart TD
+    N["Slow flight or hover, under 60 km/h. Right pedal has room."]
+    C["Pedal left under 0.15: the pedal line slows any raise of the collective"]
+    Z["Pedal left 0.05 or less: no raise at all"]
+    Q{"For 1 s: is something he must hold getting away? Nose more than 5 deg left of its heading and still going; or height under its 10 percent band and sinking; or the floor asking for lift"}
+    K["Stays: holds what the pedal allows. A commanded climb is slower or waits. Nothing said."]
+    U["Speed goal becomes 60 km/h, straight ahead along the nose. Heading goal and height goal unchanged. Says: Unable to maintain hover. Speed six zero."]
+    R["About 12 s later: 60 km/h. Pedal has room again, nose returns to the player's heading, height returns to its goal."]
+    D["He holds 60 km/h until the player says a speed (U104)"]
+    HB["Yaw beyond 40 deg/s for 2 s at any point: hand-back, urgent line (U73, existing)"]
+    N --> C --> Z --> Q
+    Q -->|no| K --> N
+    Q -->|yes| U --> R --> D
+    U -.-> HB
+```
+
+*Diagram 17: the adjustable pedal stops, at take and hand-back.* **Already built** (read, (5)); the diagram is
+what exists, plus the one gap D14-10 tests.
+
+```mermaid
+sequenceDiagram
+    participant P as Player
+    participant L as Flight law in DCS (Lua)
+    participant B as Body-layer
+    participant S as Stops switch (SPUU-52 power)
+    Note over S: ON, the player flies with them
+    P->>B: "you have controls"
+    B->>L: take
+    L-->>B: mode becomes m1
+    B->>S: OFF (sequence controls-to-petrovich)
+    Note over L,S: right pedal reaches about 0.68 instead of 0.57. The law learns the real stop.
+    P->>B: "I have controls" (or any forced hand-back)
+    L-->>B: mode becomes off
+    B->>S: ON (sequence controls-to-player, any cause)
+    Note over P,S: the player has his stops back
+    Note over L,B: gap to test: link lost over 5 s. The law hands back alone, body-layer learns it only when the link returns.
+```
+
+**(3) What is built (D14-1 to D14-12)**
+
+*What already governs this (step 3a; grep of `aircraft-layer/dcs-export/Petrobrain/` and
+`body-layer/config/defaults.toml` at `7ca423f4`).* `lambda_hover_kmh` 25, `lambda_forward_kmh` 80,
+`hover_yaw_rate_max_deg_s` 8, `hover_omega_heading` 0.7, `k_yaw_rate_i` 0.03, `k_yaw_damp` 0.03,
+`yaw_damp_max` 0.25, `yaw_damp_v_floor_mps` 5, `k_drift_hold` 0.3, `speed_band_min_mps` 1.0,
+`pedal_ceiling_seed_positive` 0.678, `pedal_ceiling_margin` 0.05, `pedal_ceiling_tau_s` 5,
+`pedal_no_height_margin_m` 5, `pedal_recovery_speed_kmh` 60, `pedal_turn_rate_floor_frac` 0.3,
+`pedal_truly_pinned_margin_frac` 0.02, `pedal_ceiling_ease_accel_mps2` 0.5, `schedule_gain_min` 0.3,
+`schedule_full_speed_kmh` 150, `speed_accel_cap_mps2` 1.4 (today's law) and `one_law.speed_accel_cap_mps2` 0.8,
+`routine_descent_full_ias_kmh` 80, `vrs_ias_threshold_kmh` 50, `vrs_max_descent_mps` 4,
+`vrs_tight_max_descent_mps` 2, the hand-back's `handback_vrs_ias_kmh` 40 with 6 m/s and `handback_yaw_rate_deg_s`
+40 for 2.0 s, `one_law.min_take_ias_kmh` 100, `one_law.best_climb_kmh` 135, `takeover_level_bank_deg` 5,
+body-layer `PEDAL_BINDING_SPEECH_MAX_KMH` 25, `MAX_IAS_KMH` 280, `FLOOR_AGL_M` 50. **Each is reused where
+named below.** New constants are listed in D14-11; for each, no existing constant governs it.
+
+*D14-1. `min_take_ias_kmh` stops meaning three things.* **Read:** it is the take seam
+(`flight_control.lua:5961`, `:5962`), the lower bound of the speed goal (`flight_law_one.lua:656` to `:662`)
+and the foot of the climb-by-speed ramp (`:699` to `:711`).
+
+- The speed goal's lower bound becomes **0 km/h** (`M.speed_goal_bounded`: 0 to `limits.max_ias_kmh`).
+  Body-layer already bounds a spoken speed to 0 to 280 km/h (`clamp_speed`). *Superseded 2026-12-11
+  (amendment 14): D13-1's lower bound of 100 km/h, and U66's "a speed under 100 km/h is flown as 100 km/h".*
+- The climb-by-speed ramp keeps its numbers under its own name: `one_law.climb_open_lo_kmh` **100 km/h**
+  (**measured**, card 9c: break-offs at 100 km/h with the collective at its top) to `best_climb_kmh` 135 km/h.
+  Under 100 km/h the climb's performance end is shut (the routine 8 m/s), as now at 100 km/h. Nothing about
+  the ramp changes in flight.
+- The ground's speed lift (D12-10) and the ground slow-down's foot (D9-6) keep `best_climb_kmh` 135 km/h. So a
+  commanded 60 km/h into ground that asks for a full climb is lifted toward 135 km/h as a commanded 100 km/h is
+  today, and a commanded hover in front of rising ground the routine climb cannot follow is lifted too. That
+  is the user's *"no special case (also behind a ridge)"* read for ground: it is said in the risks.
+- `min_take_ias_kmh` is left with one reader, the take seam. **It stays 100 km/h until card 12 part B has its
+  go, then becomes 0** (one changed value, its own commit), and the name is deleted with the seam in Stage 8.
+  It is added to the in-flight keys (testing aid) so part B can be flown before the default moves.
+  *Superseded 2026-12-11: the stage table's "`min_take_ias_kmh` removed" in Stage 7.*
+
+*D14-2. λ and the ground speeds enter the one law.* `read_inputs` gains `lam` (`measured.lambda`), `v_g_f`
+and `v_g_r` (forward and sideways ground speed, m/s). **Missing or non-finite:** λ reads 1.0 and the hover
+content is off (today's rule: never a hover that only looks plausible); with λ under 1 and `v_g_f` missing,
+`v_m` falls back to IAS, as today's law does (`:2865`); with `v_g_r` missing the drift hold asks nothing.
+Every use of λ is bounded 0 to 1 where it is read.
+
+*D14-3. Speed.* The speed plan, its correction and `in_band_speed` use `v_m`. The plan's bound on
+acceleration is `(1.4 − 0.6 × λ) m/s²` times the gain schedule: today's law's 1.4 m/s² at hover
+(the user: *"acceleration, use older model as reference"*), the one law's 0.8 m/s² (U80) from 80 km/h up.
+**Reckoned:** 0.42 m/s² at rest, 0.54 m/s² at 80 km/h; **0 to 80 km/h in about 40 s**, 80 km/h to a stop the
+same (today's law: about 34 s; the one law unchanged would take about 60 s; the user by hand: 8 to 14 s out,
+20 to 50 s in, **measured**). Card 12 reads the real times of both laws. The band's floor is
+`speed_band_min_mps`. Above 80 km/h nothing changes (digest).
+
+*D14-4. Sideways.* The sideways acceleration asked is the sum in (1). The drift hold's ask is bounded to what
+5° of bank gives (0.86 m/s², **first cut**: three times what 1 m/s of drift asks), so a bad ground speed
+cannot ask a large bank near the ground. The bank limit near hover is otherwise the ordinary one.
+
+*D14-5. Heading.* Four things read λ.
+
+- **The heading plan's bounds** (`heading_row`). Top rate: `λ × (the bank limit's turn rate) + (1 − λ) × 8 °/s
+  × clamp(pedal left ÷ 0.15, 0.3, 1)`. Acceleration: `λ × (as now) + (1 − λ) × 4 °/s²`; jerk:
+  `λ × (as now) + (1 − λ) × 8 °/s³` (**first cuts**, new: `hover_yaw_accel_deg_s2`, `hover_yaw_jerk_deg_s3`).
+  **Reckoned:** 45° in about 8.6 s (2 s up, 3.6 s at 8 °/s, 2 s down, 0.5 s of rounding at each end), inside OL11's 10 s.
+  **A fault this closes:** as built, the turn's jerk is `3.4 m/s³ ÷ speed` with the speed floored at 1 m/s,
+  which at rest is 195 °/s³, and the top rate is the bank's turn rate at 1 m/s. Neither is a sane value at
+  hover; both are multiplied by λ here and so are zero there.
+- **The wanted yaw rate** and the expected one: the sums in (1). The heading correction at hover is on the
+  nose's own heading against the plan (`k_psi`, existing).
+- **The steered heading.** The sideslip's offset (1.14 D4-2) is multiplied by λ: at hover the steered heading
+  is the nose's heading. The sideslip's trim learns only at λ = 1. The pedals' sideslip term (D10-5) and the
+  turn's pedal (D5-1) are multiplied by λ with the rest of the forward pedal content.
+- **The take** at λ = 0 holds the heading, not a bank (today's rule).
+
+*D14-6. Pedals.* `pedal movement = λ × (the forward movements, as built) + (1 − λ) × (0.03 /s per °/s × (wanted
+yaw rate − yaw rate)) + damping + the movement with the collective`. The damping (`M.yaw_damping`) compares
+the yaw rate with the expected one of (1) in place of the bank's alone. The movement with the collective
+(`rho_d`) is unchanged; its table's lowest point is 50 km/h (0.37 per 1.0) and is held below. Bounded by the
+pedal's pace (0.8 /s) and the learnt stops, as now. **Missing yaw rate:** the hover part is 0 for the step;
+if λ is under 1 and it stays missing, the pedal axis is "missing" and the existing output hold hands back.
+
+*D14-7. The pedal line: right pedal left bounds the collective's raise.* The parked D12-1, in the form today's
+law grades a climb by, for slow flight only.
+
+```
+pedal_left = (learnt right stop − right pedal now) ÷ 1.0          (of the full travel; 0.118 in the measured hover, stops off)
+line_ped   = clamp( k_ped × (pedal_left − 0.05), −c_pace × hold, +c_pace )
+fade       = clamp( (IAS − 60) ÷ 20, 0, 1 )                        (0 at 60 km/h, 1 at 80 km/h)
+line used  = line_ped + fade × (c_pace − line_ped)                 (at 80 km/h and up: full pace, no line)
+```
+
+`k_ped` **4.0 /s** (D12-1's first cut; range 2 to 8); 0.05 is `pedal_ceiling_margin` (existing); 60 km/h is
+`pedal_recovery_speed_kmh` (existing; U42: *"slow speed only suffices"*); 80 km/h a first cut (λ's upper
+end). **Reckoned:** in the measured hover the collective may rise at 0.27 /s; it may not rise with 0.05 of
+pedal left; about 0.18 of collective above the hover value closes the line (0.068 of pedal at 0.37 per 1.0).
+`hold` is how far the height is above the bottom of its 10 % band, 0 to 1 (U105): the line may bring the
+collective **down** only while the height is inside the band. `ol_lim` reads `ped`; trace `ol_line_ped`,
+`ol_ped_left`. **Missing pedal position or stop:** the line is 0 under 60 km/h (no raise), as `line_left`
+does for a missing `left`. One-sided: with the left pedal on its stop a lower collective asks more left pedal,
+so that side gives no line. At 100 km/h and up D12-1 stays parked as the user decided (2026-12-08); this line
+is silent there by its fade.
+
+*D14-8. Speed up for control (answers 3, 4, a, b; U104).* **One trigger:** under 60 km/h IAS, for
+`yaw_out_s` **1.0 s** (first cut, range 0.5 to 2 s) without a break: pedal left at or under 0.05 **and** one
+of (a) the nose more than `yaw_out_heading_deg` **5°** (first cut; the same 5° card 10 used) left of the
+heading plan and still moving away, (b) the height under its 10 % band and sinking, (c) the floor asking for
+lift (`a_need` above 0) with the pedal line refusing a raise. A commanded hover turn that is only slow (the
+30 % rate) is not a trigger. **One action:** the stored speed goal becomes `max(goal, 60 km/h)`, once. The
+heading goal and the height goal are not touched. "Straight ahead" needs no rule: speed is the forward
+ground speed, so he accelerates along the nose, and the nose returns to the player's heading as the pedal
+gets room. For this one change the speed plan's bound is `yaw_up_accel_mps2` **1.7 m/s²** (**measured:** the
+user's own departures, nose 9° to 10° down, 8 to 14 s to 80 km/h; g × tan 10°), not scheduled down:
+controllability ranks above the routine profile. **Reckoned:** 60 km/h in about 12 s, the nose asked down
+about 10° at no more than 6 °/s. The floor, the ground line and the collective's other lines stay in force
+throughout. The law sets `pedal_binding` for the status (the field exists in the state, `flight_law_one.lua:1480`,
+never set today), and body-layer says the line: under 25 km/h ground speed *"Unable to maintain hover. Speed six
+zero."*, above it *"Unable. Speed six zero."* (the existing gate and the existing carried-value line, not
+urgent, once per event). The stored goal is the goal he flies and reads back; nothing hides a second speed.
+**Missing:** a missing heading, height or pedal reading makes its own clause false, never true.
+
+*D14-9. Hover stability (answer 1) and the SAU (*"only if needed, try to get to it without"*).* Nothing is
+built for the SAU. Pitch and bank at hover are flown by the same solve as at speed; whether its cells hold
+under 50 km/h is card 12's first question (the stick's speed table starts at 50 km/h and is held below).
+A swing at rest in card 12's hover hold is Stage 6a's trigger, as 1.24 (4) says.
+
+*D14-10. The adjustable pedal stops.* **Read: built, and nothing in the law changes.**
+`body-layer/config/sequences/mi-24p/controls-to-petrovich.md:22` switches `p_spuu_power` off when the mode
+becomes `m1` by any path (`flight_authority.py:360` to `:383`, fired at `body.py:6456`);
+`controls-to-player.md:19` switches it on when the mode becomes `off` from any mode in which he had the
+controls, **for any cause** (`flight_authority.py:339` to `:357`, `body.py:6442`); `seat-pilot.md:10` switches
+it on when the player returns to the pilot seat. **Measured** (probe 2026-11-28): the right pedal's reach
+goes from 0.566 to 0.678. The law's stop seed is the stops-off value (`flight_profile.lua:1074`) and the
+output stage learns the real one. What D14 adds: a test that the switch goes on after a hand-back the law made
+alone with the link down (the mode's edge must still be seen when the link returns), a card row that reads
+the switch (arg 270) and the pedal's reach at the take and after the hand-back, and the fix if the test
+fails (fire the sequence on the first good sample that shows `off` after a sample that had the controls).
+Park (mode 1 to mode 2) leaves the stops off, as today: he still has the controls.
+
+*D14-11. Constants and in-flight keys.* New in `flight_profile.lua` under `one_law` (no tuning loader in
+aircraft-layer; each with source and range, as the block's other values): `climb_open_lo_kmh` 100 (80 to
+135); `hover_yaw_accel_deg_s2` 4 (2 to 8); `hover_yaw_jerk_deg_s3` 8 (4 to 16); `drift_bank_max_deg` 5 (3 to
+10); `k_ped` 4.0 /s (2 to 8); `ped_fade_to_kmh` 80 (70 to 100); `yaw_out_s` 1.0 s (0.5 to 2); `yaw_out_heading_deg`
+5° (3 to 10); `yaw_up_accel_mps2` 1.7 (1.0 to 2.5); `slow` (1 on; 0 is the law of 1.23 with the speed goal
+bounded at 100 km/h again, bit for bit, the pattern of `ground_ahead`). In-flight keys (testing aid, light
+path): `min_take_ias_kmh` (0 or 100), `k_ped`, `ped_fade_to_kmh`, `yaw_out_s`, `yaw_out_heading_deg`,
+`yaw_up_accel_mps2`, `hover_yaw_accel_deg_s2`, `k_yaw_rate_i`, `k_drift_hold`, and **`ped_stop_test`**
+(testing aid only: the law reads the right stop this much nearer than learnt, 0 to 0.15, so card 12 can
+provoke D14-7 and D14-8 with real pedal still in hand; never set outside a card). Body-layer: no new tunable
+(the 25 km/h gate exists).
+
+*D14-12. Trace.* `ol_lam`, `ol_vm` (m/s), `ol_ped_left`, `ol_line_ped`, `ol_yaw_star` (wanted yaw rate, °/s),
+`ol_yaw_out` (seconds of the trigger's clock), `ol_drift` (the drift hold's ask, m/s²). The replay tool
+passes them through.
+
+*Looked at and not built.*
+
+- **A solved yaw row and `left_yaw`** ((1), Decision REVISED).
+- **A spot hold, a translate, a continuous move up or down** (`[[BL-B144]]`; (6) below, U106).
+- **Anything for ground effect, air density or wind** (the user: *"ingore"*). The pedal line reads the learnt
+  stop and the pedal's own position, so it follows whatever the day gives without a model of it.
+- **A vortex-ring strategy.** The sink bound by speed is built; descending near hover is rare (answer 7);
+  the hand-back under 40 km/h and sinking over 6 m/s stays (U71).
+- **Hover as a mode or state.** There is none: no field says "in hover". λ is a number read each step.
+
+**(4) Co-moving fields**
+
+Stage 7 adds one place where the law changes a goal the player set (D14-8). Built from the writers of the
+speed goal (`grep -n 'speed_goal_mps *=' Petrobrain/*.lua`: `flight_control.lua:1097` goal apply, `:1238` to
+`:1334` today's take; `flight_law_one.lua:1469` the one law's take) and of `desired.ias_kmh`
+(`flight_desired.lua:221`, `:308` to `:312`, `:354`, `:551`). **The Implementer greps both again before
+building, and every `fc_law = ` site (`flight_control.lua:5422`, `:5966`, `:6016`, `:6111`), and adds any
+site this table missed.**
+
+| Field | Written by | Transition | Must hold true after |
+|---|---|---|---|
+| law `speed_goal_mps` | external (a spoken speed, via `law_apply_goal`); internal (take; **new: speed-up for control**) | speed-up for control fires | `max(old goal, 60 km/h)`, written once; the speed plan is not rebuilt, only its goal moves |
+| `desired.ias_kmh` (`flight_desired.lua`) | external (goal), internal (take, reseed) | speed-up for control fires | the same value in the same frame, so the status, the readback and an unpark carry 60 km/h, not the old goal |
+| body-layer's mirrored speed goal (`FlightAuthorityState`) | mirror of the status line | next poll | reads 60 km/h; the carried-value line is said once from this edge |
+| `pedal_binding` (law state, status `fc_pedal_binding`) | internal | fires; then speed at 60 km/h in band, or any new speed goal, or hand-back | true from the step it fires; false again on the first of those three; body-layer speaks on the rising edge only |
+| `yaw_out` clock | internal | the trigger's condition breaks; a new speed goal; take | zero |
+| law `speed_goal_mps` | external | the player says a speed during the speed-up | the player's speed, bounded 0 to 280 km/h; the 1.7 m/s² bound ends with it; if the trigger is still met after 1.0 s it fires again and says so again |
+| `fc_law_kind` | internal, at take | take under 100 km/h with the flag | `one` once `min_take_ias_kmh` is 0; `rules` before. Never changes while a law state exists (unchanged rule) |
+| `p_spuu_power` (cockpit switch) | body-layer sequence | mode becomes `m1`; mode becomes `off` (any cause, the link-lost return included) | off; on |
+| `heading_goal_deg`, `alt_goal_m`, `alt_goal_ref` | external | speed-up for control fires | unchanged |
+
+**(5) The hover-command questions of 2026-11-29, answered from today's law**
+
+(`plans/flight-lift-vector/alignment.md`, "Goal check — 2026-11-29 — mode 1 hover commands", "Questions for the
+user".) In mode 1 today's law has **no hover words at all**: "move left/right/forward/back", "hold" and "move
+up/down" all answer *"Unable, not ready."* at any speed (`body-layer/src/rules/actions.py:310` to `:319`,
+bound at `:533` to `:565`). So the code answers most of the eight by "it is not there".
+
+| # | Question | Answer from today's law (read) | Stage 7 |
+|---|---|---|---|
+| 1 | "Move up" with little right pedal | no "move up". A commanded climb ("altitude …") near hover is graded by pedal left (`flight_control.lua:1803` to `:1829`). Answered early by the user: climb slower | the pedal line (D14-7). If the climb cannot be flown and the height or nose is getting away: speed up (answers 3, 4) |
+| 2 | How low may "move down" go | no "move down". A commanded height is flown to any height at or above 0 m AGL, and one under 50 m lowers the floor to itself (`:2012` to `:2014`; `clamp_altitude` rejects only a negative height) | the same, with the sink bound by speed. **A lower stop for a hover descent: today's law has no answer** |
+| 3 | Does "speed 0" pin the spot | no. He holds zero forward and sideways ground speed (`:2865`, `:3105`); a position is never stored. The user accepted the slow drift for that stage (LV-3 Q4) | the same: answer 1, *"Ground speed 0 or whatever user set goals require"* |
+| 4 | Which spot "hold" keeps, how close | no "hold", no spot. **No answer** | not built |
+| 5 | Combining moves | no moves. Speed, heading and height goals run side by side, each on its own plan (the one law's ordinary sharing) | the same. **For moves: no answer** |
+| 6 | Park or unpark during a move | no moves. Park and unpark change the mode, never who flies (Decision 24); an unpark seeds the one law's goals from mode 2's | the same. **For moves: no answer** |
+| 7 | Hover words above 25 km/h | *"Unable, not ready."* at every speed | unchanged |
+| 8 | Held low hover, pedal on its stop, no height | today: nothing in a commanded hover (the speed-up is bounded by the commanded speed, `:2747`), and "Unable to maintain hover." | answered by the user, 2026-12-11: speed up straight ahead to 60 km/h, no special case (D14-8) |
+
+So questions 2 (a lower stop), 4, 5 and 6 are about words mode 1 does not have. They stay with `[[BL-B144]]`
+and are asked when it is planned (U106).
+
+**(6) Tests**
+
+On `aircraft-layer/tests/one_law_toy.lua`, which gains: a ground speed apart from IAS (so λ is driven; note
+the implementer memory: a harness without `Position` reads as hover everywhere), a tail that loses its
+effect under 60 km/h, a pedal with a stop that can run out, and the collective's torque. The toy stays a
+sanity model (user, 2026-11-30).
+
+- **(ck)** the bound: a stored goal of 0, 40 and 99 km/h is flown as stored; a negative, NaN or infinite goal
+  as in (ci); `climb_open` reads 0 under 100 km/h and its old values from 100 to 135 km/h. **Counterfactual:**
+  with the lower bound back at 100 km/h the 40 km/h case flies 100 km/h.
+- **(cl)** the digest: with `slow` 0 every existing bench case is bit for bit as before; with `slow` 1 every
+  case that stays at or above 80 km/h of ground speed is bit for bit as before (λ = 1 throughout).
+- **(cm)** 150 km/h to "speed 0" and back to 150 km/h, level at 500 m: no step in any control or plan through
+  25 and 80 km/h either way; height within 10 %; the nose asked at no more than 6 °/s; heading within 2°;
+  ground speed under 1 m/s within 60 s of the command; the times printed, not pinned.
+- **(cn)** a hover hold of 60 s with a steady side wind of 5 m/s in the toy: sideways ground speed under
+  0.5 m/s, bank steady and under 5°, heading within 2°, height within 10 %, controls nearly still.
+- **(co)** hover turns: 45° right, back, 45° left, back: within 2° inside 10 s each, no overshoot past 2°,
+  no bank asked beyond what the drift hold asks, height within 10 %. With `ped_stop_test` leaving 0.06 of
+  pedal: the right turn's rate is 30 % to 40 % of 8 °/s and the turn still ends.
+- **(cp)** λ sweep: at each of 0, 10, 25, 40, 60, 80, 100 km/h one step from rest: every output finite, the
+  heading plan's top rate under 30 °/s and its jerk under 20 °/s³ at 0 km/h (**counterfactual:** unblended
+  they are 195 °/s³ and the bank's rate at 1 m/s); the steered heading equals the nose's at 0 km/h.
+- **(cq)** the pedal line: 0.27 /s at 0.118 left, 0 at 0.05, negative on the stop only while the height is
+  inside its band; full pace at 80 km/h whatever the pedal; 0 for a missing pedal under 60 km/h; swept for
+  no step.
+- **(cr)** a commanded 100 m climb in the hover with the pedal stop near: the collective rises until the line
+  closes and no further, the nose stays within 5°, the climb is slower and still ends; no speed-up, nothing said.
+- **(cs)** speed-up for control, each clause alone: the nose taken 6° left with the pedal on its stop for
+  1.0 s; the height under its band and sinking; the floor asking with the line shut. Each: the goal becomes
+  60 km/h once, `pedal_binding` true in that step, heading and height goals unchanged, 60 km/h within 15 s,
+  the nose asked down at no more than 6 °/s, never under the floor line. Not fired: the same for 0.8 s; a slow
+  right turn; a goal already at 80 km/h; IAS at 70 km/h. A new speed goal during it wins.
+- **(ct)** missing signals: λ, each ground speed, the yaw rate, the pedal position and the learnt stop, each
+  missing or NaN for one step and for 2 s: no output non-finite, no trigger fires on a missing value, λ
+  missing flies the forward content.
+- **(cu)** the take: at 0 km/h in a 10° bank the heading is held and no bank; at 0 and at 60 km/h nothing
+  jumps; `fc_law_kind` is `one` with `min_take_ias_kmh` 0 and `rules` with 100 (`test_flight_control_one_law_seam.py`).
+- **(cv)** body-layer: the line is said once on the rising edge with the new speed; the wording by ground
+  speed; nothing on the falling edge; a missing ground speed says nothing.
+- **(cw)** the stops (`body-layer`): mode `m1` → `off` seen across a gap of failed polls still fires
+  `controls-to-player` once; `m2` → `m1` fires `controls-to-petrovich`; `m1` → `m2` fires neither.
+
+Build order: D14-1 with (ck), (cl); D14-2 to D14-6 with (cm) to (cp), (ct), (cu); D14-7 with (cq), (cr);
+D14-8 with (cs), (cv); D14-10 with (cw); D14-11, D14-12; then the replay tool. `min_take_ias_kmh` to 0 is the
+last commit, after card 12 part B. The Reviewer runs on each; plan-aligner checks 1.25 against OL10, OL11
+and the answers, and as a whole with amendments 12a and 13 (three things now move one speed goal: the 280 km/h
+bound, the ground's lift to 135 km/h, the speed-up to 60 km/h). Performance, security, DoD and the merge stay
+once for the whole one-law change (user, 2026-12-04).
+
+**(7) Card 12 (revised; replaces the draft in 1.24 (2))**
+
+Branch `feature/bl-b154-one-law`: `git checkout feature/bl-b154-one-law` in the root. Air start, flat ground
+or the sea, calm, SAU off. Flown by the main loop through the debug API (`body-layer/tools/flight_test.py`),
+the user in the cockpit; the user's rows are marked. Tool rows at **500 m AGL**. Today's law already flies
+this, so the card **compares**: part A is today's law, part B the one law on the same rows, and B's go is
+"no worse than A on every printed number, and inside the stated bound". Weather rows are dropped (the user:
+*"ingore"*).
+
+*Part A, the reference (today's law: mission started **without** the flag file).*
+
+| Row | Flown | Printed (these are part B's yardstick) |
+|---|---|---|
+| A0 | take at 150 km/h; read the stops switch (arg 270) before the take, 5 s after it, and 5 s after a hand-back; take again | switch on, off, on; the right pedal's reach each time |
+| A1 Rest ladder | "speed 100", 80, 60, 40, 25, then "speed 0"; 20 s at rest each, 60 s at 0 | at each rest: collective, pedal, **pedal left**, nose, bank, the exported sideslip, IAS against ground speed, rotor RPM; in the 60 s hover: the spread of heading, height, nose, bank and ground speed, any swing and its period |
+| A2 Hover turns | heading 45° right, back, 45° left, back | time to within 2°, overshoot, top yaw rate, most pedal used, height and drift during the turn |
+| A3 Written steps (`steps --size 0.05`) | at 0, 50 and 100 km/h: ±0.05 on stick, roll stick, collective; pedals **left and right** (stops are off) | each control's first effect and delay; the collective's torque on yaw; the pedal's effect. These size the one law's cells under 100 km/h and say whether a yaw row is worth building later |
+| A4 A climb in the hover | at 0 km/h: "altitude 600", then "altitude 500" | the collective's top, pedal left's lowest, the climb and sink reached, the nose's largest swing |
+| A5 Out and in | "speed 150" from the hover; hold 20 s; "speed 0" | seconds to 80 and to 150 km/h; seconds to a stop; pedal and collective peaks; rotor RPM lowest; height kept; the nose's angles |
+
+*Part B, the one law (mission started **with** the flag file; in-flight key `min_take_ias_kmh 0` first).*
+
+| Row | Flown | Go |
+|---|---|---|
+| B0 | as A0, and a take at 0 km/h after a hand-back in the hover | nothing jumps at either take; the switch off 5 s after each take and on 5 s after each hand-back |
+| B1 Rest ladder | as A1, entered from 150 km/h | at each rest: speed within 3 km/h (ground speed under 1 m/s at 0), height within 10 % of AGL, heading within 2°, controls nearly still. **The hover, 60 s: heading within 2°, bank and nose steady within 1°, height within 10 %, ground speed under 1 m/s, no swing that keeps its size** (answer 1). No step in a control through 80 and 25 km/h |
+| B2 Hover turns | as A2 | each within 2° inside 10 s, no more than 2° past, no bank beyond the drift hold's, height within 10 %; pedal used printed against Y11's 0.3 |
+| B3 A climb in the hover | as A4 | the nose within 5° of its heading throughout; `ol_lim` reads `ped` if the pedal comes within 0.15 of its stop; no speed-up; height reached and held within 10 % |
+| B4 Out and in | as A5 | height within 10 %; heading within 5° on the way out and 2° at rest; pedal never on its stop for more than 1 s; times no more than 1.3 times part A's (**first cut**) |
+| B5 The pedal line, provoked | hover; `ped_stop_test 0.08` (0.04 of pedal left); "altitude 550" | the collective does not rise past the line; the nose within 5°; nothing said. Then `ped_stop_test 0` |
+| B6 Speed-up for control, provoked (hand near the controls; written for U105 as recommended) | hover at 500 m AGL; `ped_stop_test 0.12` (the pedal reads on its stop); nothing commanded | the pedal line brings the collective down, sink never over 2.5 m/s; as the height reaches the bottom of its band (450 m) the trigger fires, before 440 m: *"Unable to maintain hover. Speed six zero."*, the speed goal 60 km/h; 60 km/h within 15 s of the line; the nose asked down no more than 12° at no more than 6 °/s; height back inside 10 % within 30 s; real pedal never on its real stop. Then `ped_stop_test 0`, "speed 0". If U105 is answered "never lower", nothing fires at this height (he holds and a climb waits): the row then checks only that, and the speed-up is proven on the bench, test (cs) |
+| B7 Slow descent (only on the user's word; from 800 m AGL) | at 0 and at 30 km/h: "altitude 700" | sink never over 2.5 m/s at 0 km/h and 3.5 m/s at 30 km/h (the bound by speed plus 0.5 m/s); no growth of the sink at a held collective |
+| B8 **The user's rows** | (a) front seat, he hovers 60 s at 500 m AGL: is it good? (b) a hover at about 30 m radar height over flat ground, 30 s, then "heading" 45° either way; (c) "altitude 300 barometric" from the hover | the user's own judgement, in his words, written to `docs/acceptance/`; (b) height within 3 m; (c) the readback names barometric and the height is flown on it |
+
+Printed for every row of both parts: pedal left's lowest, the largest yaw rate, the largest sink, control
+left's lowest, `ol_lam`.
+
+*Guards.* The tool's own (nose beyond ±30°, bank beyond 60°, under 300 m AGL; a manoeuvre starts only
+settled, at or above 400 m AGL). **Tool additions, a testing aid (light path, main loop), needed before the
+card:** (1) the sink guard under 50 km/h becomes 5 m/s (15 m/s today, `flight_test.py:68`); (2) a yaw-rate
+guard, 30 °/s for 1 s; (3) the pedal within 0.03 of its learnt stop for 3 s ends rows A4, B3 and B5;
+(4) `ped_stop_test` and `min_take_ias_kmh` in the in-flight keys; (5) the rows above print pedal left.
+The law's own hand-backs stay behind them (yaw 40 °/s for 2 s; under 40 km/h sinking over 6 m/s). Order is
+a guard: part A whole before part B; in B, a row that misses its go ends the card. B6 is last of the tool's
+rows. Row B8 (b) is the only row under 300 m AGL and is the user's to call off.
+
+*What card 12 no longer flies (against the 1.24 draft):* the conditions and weather row, the user's
+sideways slides (they sized a translate: `[[BL-B144]]`), the two-height ground-effect row (weather and
+density are ignored; B8 (b) reads a low hover as flown), the collective and pedal ramps as their own rows
+(A3 and A4 give what the inherited loop needs).
+
+**(8) Affected modules and files**
+
+- `aircraft-layer/dcs-export/Petrobrain/flight_law_one.lua`: `read_inputs` (λ, ground speeds);
+  `M.speed_goal_bounded` (lower bound 0); `M.climb_open` (its own foot); `heading_row`, `speed_row`,
+  `step_steered`, `step_references`, `step_wanted`, `step_pedal_pre`, `M.yaw_damping`, `step_bands`,
+  `init_at_take` (the blends of D14-3 to D14-6); new pure functions `M.pedal_left`, `M.line_ped` (an entry in
+  `M.collective_rates`), `M.yaw_out` (the trigger) and `M.drift_hold`; the trace fields. Each function stays
+  under the file's local budget (section 5); the Implementer counts.
+- `aircraft-layer/dcs-export/Petrobrain/flight_profile.lua`: the constants of D14-11; `min_take_ias_kmh` 0
+  in the last commit.
+- `aircraft-layer/dcs-export/Petrobrain/flight_control.lua`: the status's `fc_pedal_binding` already reads
+  either law's state (`:6167`, `:6597`); the speed goal's mirror into `flight_desired` when the law changes it
+  (the path is found by the Implementer's grep; if none exists it is one call beside the hand-back's).
+  **Today's law is not changed.**
+- `aircraft-layer/dcs-export/Petrobrain/flight_desired.lua`: only if the mirror needs a setter.
+- `aircraft-layer/dcs-export/Petrobrain/debug_api.lua`: the in-flight keys (testing aid).
+- `aircraft-layer/tests/one_law_toy.lua`, `test_flight_law_one_lua.py` ((ck) to (cu)),
+  `test_flight_control_one_law_seam.py`, `tools/replay_one_law.py`.
+- `body-layer/src/belief/flight_authority.py`: the wording by ground speed and the carried speed with it
+  (`decide_pedal_binding_speech`, `decide_carried_value_speech`); tests (cv), (cw). If (cw) fails:
+  `body.py`'s edge check.
+- `body-layer/tools/flight_test.py`: the guard additions (testing aid).
+- **Not touched:** the wire and the schema (no new field: `fc_pedal_binding` and the speed goal exist),
+  `body-layer/config/sequences/` (the stops are built), `body-layer/config/rules/flight.lua` and
+  `rules/actions.py` (the hover words stay "not ready"), world-model, the estimator's λ.
+
+**(9) Risks and unknowns**
+
+- **The stick's and the lift's cells are unmeasured under 50 km/h.** The solve has flown from 100 km/h up.
+  If card 12 part A3 shows the cells off by more than the 0.7 to 1.5 window, part B waits for the fitted
+  values; that is a one-value change per cell, as functions of speed.
+- **The exported sideslip between 25 and 80 km/h** read +28° at 50 km/h once. It enters at weight λ, bounded
+  to `beta_max_deg`. If A1 shows it meaningless under some speed, the sideslip content gets its own weight
+  that reaches 0 there (one more function of speed). Named now so it is not a surprise.
+- **The exported IAS near zero** is not known to be good. `v_m` uses it at weight λ only, and the sink
+  bound, the gain schedule and the pedal line's fade read it. A1 prints IAS against ground speed.
+- **The inherited yaw loop was once too slow** (2026-11-30) and then passed. In the one law the pedal also
+  moves with the collective in the same step, which today's law had to add. If B1 or B4 shows the nose going
+  left while slowing, `k_yaw_rate_i` is an in-flight key, and the yaw row is the designed next step.
+- **The speed-up changes a goal the player set.** It is said aloud and is the goal he then holds (U104). If
+  it fires when the player did not expect it, the answer is the trigger's three numbers, all first cuts.
+- **A hover in front of rising ground** can be lifted toward 135 km/h by the ground's speed lift (D14-1), on
+  top of the speed-up to 60 km/h. Both raise the same goal; the larger wins. Plan-aligner's whole-plan check
+  reads this.
+- **Three first cuts decide the pedal line** (`k_ped`, the 0.05, the fade to 80 km/h). B3 and B5 read them.
+- **`ped_stop_test` is a way to make the law believe something false.** It is a testing aid, bounded 0 to
+  0.15, reset by a take, and never in a profile.
+- **The toy has no real tail.** (cr) and (cs) show the logic, not the aircraft. B5 and B6 are the flown proof.
+- **The stops with the link down:** until (cw) is written it is not known whether the switch goes back on.
+- **`[[BL-B151]]` (locals budget):** `M.update` gains inputs; the Implementer counts before and after.
+
+**(10) Second-order effects**
+
+- **Stage 5 (breaks)** is next. A break entered slow now has defined content under 80 km/h: the heading
+  plan's top rate blends toward 8 °/s as λ falls, as today's law's break does (`flight_control.lua:1945`).
+  The pedal line is silent from 80 km/h up, so a break at 150 km/h and above is untouched; a break at
+  100 km/h still has no pedal bound (D12-1 parked there). Card 12's A3 gives Stage 5 the pedal's effect at
+  100 km/h for the first time.
+- **Stage 8 (removal)** can now delete today's law: nothing under 100 km/h needs it. What must **stay** in
+  `flight_control.lua` as shared code, because the one law reads it: the estimator's λ (`law_lambda`), the
+  pedal-stop learner, `M.get_take_speed_kmh`, the goal apply, the status's `fc_pedal_binding`. What goes with
+  the law: the hover shaper, the pedal ease, both speed-up triggers, Y11's band, the yaw-hold band, and
+  `min_take_ias_kmh` with the seam. OL21's table is re-flown against card 12 part A's numbers for the hover
+  rows, so part A is Stage 8's reference too.
+- **`[[BL-B144]]`** (hover words) builds on this: a spot hold is a position goal feeding the forward and
+  sideways acceleration already blended here, and "move up" is a height rate goal bounded by the pedal line.
+- **Stage 6a (SAU)**: B1's 60 s hover is its next trigger; no swing, no 6a.
+- **Parked D12-1 at 100 to 135 km/h** is not answered by this stage (no yaw cell is built). Card 12's A3 at
+  100 km/h is the measurement it was waiting for.
+
+**(11) Decisions for the user (amendment 14)**
+
+- **U104: After he has sped up to 60 km/h because the pedals could not hold the nose, what does he do?**
+  recommend: **he keeps 60 km/h on your heading and says it once** (*"Unable to maintain hover. Speed six
+  zero."*), until you give a speed; why: going back to the hover by himself meets the same pedal stop and
+  he would cycle between the two, and a speed he flies that is not the speed he reads back is a hidden goal.
+  The other way: he tries the hover again when the pedal has room.
+- **U105: With the right pedal on its stop in a hover and height in hand, may he lower the collective a
+  little while he speeds up?** Today's law eases the collective first and speeds up only with no height
+  (your words of 2026-11-28: *"ease collective. That causes slight descent"*); your answer of 2026-12-11 says
+  only *"speed up for control"*. recommend: **both at once, the lowering only inside the 10 % height band**;
+  why: lowering the collective takes torque off within a second, the speed-up needs about 12 s, and the 10 %
+  band is your normal altitude rule. The other way: never lower, speed up only.
+- **U106: Stage 7 ships without "hold", "move left/right/forward/back" and "move up/down" in mode 1; they stay
+  "Unable, not ready." and come with `[[BL-B144]]`, where the four questions today's law cannot answer are
+  asked (a lower stop for a hover descent, which spot "hold" keeps, combining moves, park during a move).**
+  recommend: yes; why: today's law, your reference, has none of them, and "speed 0" already holds zero ground
+  speed (your answer 1).
+
 ### 2. What is not a rule any more
 
 By the inventory's section 5 groups (114 rules; the break's own rules already left with the simple break).
@@ -6724,7 +7320,7 @@ names `main` and the flag file. Cards 1 to 3 are flown above 300 m over flat gro
 | **5 Breaks** | The break pace and 40° | Breaks at 150, 200, 250, left and right, in a row; a low break at 250. **Amendment 3:** this is the card that enters the regime of 1.13 on purpose (1.3 g with the collective near the top from 200 km/h up). It is flown in that order, slowest first, the ordinary breaks above 500 m AGL (first cut: flight 1's upsets lost 80 to 210 m) and the low break last, and each break reads: the highest collective, the pitch rate, control left, the bank's overshoot. A break in which control left goes under 0.4 ends the card |
 | **6 250 to 280** | The 280 bound everywhere | Hold 270; a take at 290; a raise at 270. **Amendment 3:** the raise at 270 km/h is the flown case of flight 2 (0.37 of forward stick per 1.0 going in with it); it reads the nose's largest movement, which with the stick held by hand at 0.33 per 1.0 was 0.9° in 3.8 s. **Amendment 13 (1.23):** the bound is built; the build is D13-1 and D13-2 (and D13-3 with U103) and tests (ce) to (cj); the card is card 11, 1.23 (5): 250, 260, then 270 km/h, the raise at 270 km/h after six other changes, a take at 290 km/h last |
 | **6a SAU as stabiliser** (amendment 4; later, not built now) | Built only if a card still shows a swing at rest after 1.14's changes. Starts from the user's rule: a channel is on only while the law holds a reached, settled attitude; while it changes attitude on purpose the trimmer is held or the channel is off; H for a held heading only; a channel holds what it had at switch-on | Its own explore with the user and an investigator pass on the SAU first (1.14 (5), six open questions). No card is defined yet |
-| **7 Slow flight and hover** | The `λ` content, yaw row, pedal authority, vortex ring; `min_take_ias_kmh` removed | Needs its own reference flight below 50 km/h first. Today's hover rows. Then `[[BL-B144]]` on top |
+| **7 Slow flight and hover** | The `λ` content, yaw row, pedal authority, vortex ring; `min_take_ias_kmh` removed. **Amendment 14 (1.25):** today's law's slow-flight content behind λ; the yaw row is not built (Decision REVISED); the pedal line and the speed-up for control; `min_take_ias_kmh` kept for the take seam until card 12 part B, deleted in Stage 8. Build D14-1 to D14-12, tests (ck) to (cw) | Needs its own reference flight below 50 km/h first. Today's hover rows. Then `[[BL-B144]]` on top. **Amendment 14:** card 12, 1.25 (7): part A today's law as the reference, part B the one law on the same rows |
 | **8 Removal** | Default flips, today's law and its tests deleted, the flag retired, the rule count redone | OL21 table re-flown row by row |
 
 **2026-12-08, user (verbatim), on the stage order: *"take slow speed flight and hover before breaks. Breaks are
@@ -6848,6 +7444,11 @@ card has it); the slow-flight effect and the pedal's effect (Stage 7). Vibration
 not looked at separately; the step fits' remainders (R² 0.94 to 0.99 for the stick) leave little room for it.
 
 ### Affected Modules / Files
+
+**Amendment 14 (1.25):** listed in 1.25 (8): `flight_law_one.lua`, `flight_profile.lua`, `flight_control.lua`
+(the speed goal's mirror only; today's law unchanged), `debug_api.lua`, the toy and the one-law tests,
+`tools/replay_one_law.py`, body-layer `flight_authority.py` and `tools/flight_test.py`. **Not touched:** the
+wire, the stops' sequences, the hover words.
 
 **Amendment 13 (1.23):** `flight_law_one.lua` (new pure function `M.speed_goal_bounded`, read by
 `step_references`, `init_at_take` and the `in_band_speed` line; trace field `ol_goal_spd`),
@@ -7058,6 +7659,10 @@ replay tool and test (be); (h) `bench/ground_line.py store` run once more for th
 reading before the card. Then the Reviewer, then the plan check (per amendment and whole plan), then card 8.
 
 ### Co-moving Fields
+
+**Amendment 14 (1.25 (4)):** the speed-up for control is the one place the law changes a goal the player set;
+its table (the law's speed goal, `desired.ias_kmh`, body-layer's mirror, `pedal_binding`, the stops' switch) is
+in 1.25 (4), built from the writers of the speed goal.
 
 Built from the construction sites of the law state (`grep -n 'fc_law = '`: take 5791, goal apply 5280 and 5835,
 update 5928, and the clears at 5481, 5662, 6066, 6093, 6396) and of `fc_mode`.
@@ -7662,6 +8267,25 @@ to about 135 km/h for the climb and back after or (b) stays and climbs what 100 
   A; 1.22 (8) D12-10, D12-11).
 - **U100: not answered, parked with the rule it asks about.** It is asked again if the stepped rule is taken up.
 - **U90, U91: answered a third time, 135 km/h** (1.22 (8) D12-9).
+
+**Amendment 14, 2026-12-11 (open).** Already decided and not asked again: today's law is the reference for
+slow flight and hover; height is radar by default and barometric when said; the nose to the player's heading,
+and when the pedals cannot hold it he speeds up straight ahead to 60 km/h with no special case; the stops off
+while he flies and on at hand-back; no SAU unless a card shows it is needed; weather ignored.
+
+- **U104: After he has sped up to 60 km/h because the pedals could not hold the nose, what does he do?**
+  recommend: he keeps 60 km/h on your heading and says it once (*"Unable to maintain hover. Speed six zero."*),
+  until you give a speed; why: going back to the hover by himself meets the same pedal stop and he would cycle,
+  and a speed he flies that is not the speed he reads back is a hidden goal. The other way: he tries the hover
+  again when the pedal has room. (1.25 (3) D14-8.)
+- **U105: With the right pedal on its stop in a hover and height in hand, may he lower the collective a little
+  while he speeds up?** recommend: both at once, the lowering only inside the 10 % height band; why: lowering
+  the collective takes torque off within a second, the speed-up needs about 12 s, and the 10 % band is your
+  normal altitude rule. The other way: never lower, speed up only. (1.25 (3) D14-7.)
+- **U106: Stage 7 ships without "hold", "move left/right/forward/back" and "move up/down" in mode 1; they stay
+  "Unable, not ready." and come with `[[BL-B144]]`, where the four questions today's law cannot answer are
+  asked.** recommend: yes; why: today's law, your reference, has none of them, and "speed 0" already holds
+  zero ground speed. (1.25 (5).)
 
 **Amendment 13, 2026-12-08 (open).** Already decided and not asked again: he never aims above 280 km/h, a
 take at 290 km/h included, and the excess returns slowly and smoothly (OL15); so the bound is on what he aims
