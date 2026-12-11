@@ -921,3 +921,24 @@ The user read paper borders off the chart, using the viewer's MGRS overlay (zone
   **Stage 2.4 must accept seams that are not on the graticule**: the per-sheet ownership needs
   this polyline as a sheet edge.
 - The gap in TA/UA (about 32.4N, 29.8-31.9E) is a missing section, open sea. Ignore it.
+
+### Crossing corrections, user session #2 (2026-12-11)
+
+Six dots were flagged and placed. Offsets of the placement from the prediction, in px of the 32m tier:
+
+| crossing | dx | dy | m |
+|---|---|---|---|
+| 32N 33E | -5 | +52 | 1661 |
+| 32N 34E | -13 | +84 | 2728 |
+| 32N 37E | +4 | +41 | 1325 |
+| 31N 37E | -38 | +16 | 1328 |
+| 36N 31E | -42 | -2 | 1338 |
+| 35N 36E | +16 | -19 | 780 |
+
+User: *"Many more have a little offset, but it's small enough to be acceptable."*
+
+- The 32N crossings all sit 40-85 px south of the prediction. So along that seam the prediction
+  belongs to the wrong sheet, which is what a per-sheet fit is for.
+- "Acceptable" by eye is a few px, roughly 100-200 m. That is near the Stage 2.5 gate bar
+  (median ≤ 100 m), so the 2.4 per-sheet fit has to take out the remaining small offsets from the
+  lines themselves, not from clicks.
