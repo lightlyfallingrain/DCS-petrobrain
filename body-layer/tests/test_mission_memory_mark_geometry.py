@@ -217,6 +217,108 @@ def test_resolve_snail_afghanistan_cross_band_case_north_to_south() -> None:
     assert result == (expected_x, expected_z)
 
 
+def test_resolve_snail_syria_cross_band_case_south_to_north() -> None:
+    """Fix-round review (`plans/set-mark/review.md`, Syria cross-band gap):
+    Syria genuinely spans the same two MGRS bands as Afghanistan (R,
+    24-32N; S, 32-40N), split around 32 degrees N (lat 31.194762-
+    37.999037). Ownship sits south of the boundary (band R) naming a
+    square north of it (band S) -- `resolve_snail` must still find it.
+
+    The two latitudes are deliberately near Syria's own registered
+    extremes (not Afghanistan's closer-together 30/34): a ~6.6-degree
+    separation is what actually makes `mgrs_to_wgs84`'s own northing-
+    cycle-selection heuristic (`dcs_coords/mgrs.py`, `mgrs_to_wgs84`)
+    pick the wrong 2,000 km cycle once ownship's own real band is tried
+    alone -- confirmed directly: dropping "Syria" from
+    `_THEATRE_MGRS_BANDS` makes this assertion fail (resolves ~2,000 km
+    off, matching the wrong cycle), restored and re-run clean afterward.
+    Afghanistan's own existing fixture gap (30/34, only ~445 km apart)
+    is too close together to trigger that heuristic's failure mode at
+    all -- confirmed by the same removal experiment -- so it is not
+    copied here."""
+    ownship_lat, ownship_lon = 31.3, 36.5  # band R
+    ownship_x, ownship_z = wgs84_to_dcs("Syria", ownship_lat, ownship_lon)
+
+    target_lat, target_lon = 37.9, 36.5  # band S
+    target_x, target_z = wgs84_to_dcs("Syria", target_lat, target_lon)
+
+    from dcs_coords.snail import dcs_to_snail, snail_to_dcs
+
+    ref = dcs_to_snail("Syria", target_x, target_z, depth=3)
+    zone_band, square, digits = ref.split()
+    assert zone_band.endswith("S"), "fixture must land in band S"
+    letter1, letter2 = square[0], square[1]
+    expected_x, expected_z = snail_to_dcs("Syria", ref)
+
+    region = _huge_region(
+        "Syria", (ownship_x + target_x) / 2, (ownship_z + target_z) / 2
+    )
+    result = resolve_snail(
+        "Syria", letter1, letter2, digits, ownship_x, ownship_z, region
+    )
+
+    assert result == (expected_x, expected_z)
+
+
+def test_resolve_snail_syria_cross_band_case_north_to_south() -> None:
+    """The reverse direction of the case above: ownship sits north of the
+    32-degree-N boundary (band S) naming a square south of it (band R).
+
+    Band S's own cycle-approximation latitude (36 degrees N, the band's
+    own midpoint) sits close enough to any point still inside Syria's
+    real southern extent that pairing it with a close-by southern target
+    would not actually break `mgrs_to_wgs84`'s northing-cycle heuristic
+    in this direction -- confirmed by direct computation. The target here
+    (24.5N) sits far enough past Syria's own real southern edge to put
+    enough latitude between it and that 36-degree midpoint to make the
+    heuristic resolve a whole wrong 2,000 km cycle once the table entry
+    is removed (`theatre="Syria"` only selects the projection fit used,
+    which is valid well outside the theatre's real built extent; the
+    test's own region already stands in for any real bounds check).
+
+    That same wide separation puts the wrong-cycle candidate exactly one
+    2,000 km MGRS row-letter cycle away from the real one -- close enough
+    to ownship, at this pairing, that the *other* disambiguation rule
+    (nearest-candidate-to-ownship, D6's Kola case) would wrongly prefer
+    it over the real target even with the table entry present, the same
+    way two genuinely-reachable Kola candidates are told apart. So this
+    fixture uses a region sized tightly around the real target instead
+    of ownship's own huge 2,000 km-radius region above -- excluding the
+    2,000 km-distant wrong-cycle candidate by bounds rather than relying
+    on proximity to pick it out, confirmed directly: dropping "Syria"
+    from `_THEATRE_MGRS_BANDS` then makes this resolve to `None` (no
+    in-bounds candidate at all) instead of the real target, restored and
+    re-run clean afterward."""
+    ownship_lat, ownship_lon = 37.9, 36.5  # band S
+    ownship_x, ownship_z = wgs84_to_dcs("Syria", ownship_lat, ownship_lon)
+
+    target_lat, target_lon = 24.5, 36.5  # band R
+    target_x, target_z = wgs84_to_dcs("Syria", target_lat, target_lon)
+
+    from dcs_coords.snail import dcs_to_snail, snail_to_dcs
+
+    ref = dcs_to_snail("Syria", target_x, target_z, depth=3)
+    zone_band, square, digits = ref.split()
+    assert zone_band.endswith("R"), "fixture must land in band R"
+    letter1, letter2 = square[0], square[1]
+    expected_x, expected_z = snail_to_dcs("Syria", ref)
+
+    region = Region(
+        name="tight",
+        theatre="Syria",
+        centre_x=target_x,
+        centre_z=target_z,
+        half_extent_x_m=100_000.0,
+        half_extent_z_m=100_000.0,
+        built_at="2026-12-11",
+    )
+    result = resolve_snail(
+        "Syria", letter1, letter2, digits, ownship_x, ownship_z, region
+    )
+
+    assert result == (expected_x, expected_z)
+
+
 def test_resolve_snail_kola_duplicate_zone_case_nearest_ownship_wins() -> None:
     """D6's own finding: Kola's zones 32/38 share both the column-group
     and row-letter parity, so the same letters+digits can be a genuine

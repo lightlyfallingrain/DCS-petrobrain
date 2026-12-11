@@ -276,3 +276,52 @@ Three Required Fixes, all applied as stated.
 length), `ruff check`/`mypy src` clean (103 source files), `fast-tests.sh body-layer` 3394
 passed / 4 xfailed, `tools/check_rules.py` `ok: 4 rule file(s) checked`. audio-adapter untouched
 this round — no re-run needed.
+
+### Review-fix round 2 (`plans/set-mark/review.md`'s fix-round review, 2026-12-11): Syria
+cross-band test gap
+
+One required fix: `test_mission_memory_mark_geometry.py` had no cross-band test for Syria — only
+Afghanistan got one, from the first review — even though `_THEATRE_MGRS_BANDS` already carries
+`"Syria": ("R", "S")` and Syria's own R/S crossing at 32°N was independently confirmed above.
+Dropping `"Syria"` from that table would not have failed a single test.
+
+Added `test_resolve_snail_syria_cross_band_case_south_to_north`/`_north_to_south`, built the same
+way as the Afghanistan pair — independent control values via `dcs_to_snail`/`snail_to_dcs`, never
+round-tripping `resolve_snail` itself — but **not with the same latitude pairing**, for a reason
+worth recording rather than copying blindly:
+
+- Afghanistan's own fixture (30°N/34°N, ~445 km apart) does not actually kill the mutation either
+  — checked directly by popping `"Afghanistan"` from the table and re-running those two tests
+  unchanged: both still pass. At that separation, `mgrs_to_wgs84`'s own northing-cycle-selection
+  heuristic (the ±1-cycle search around the wrong band's approximate latitude,
+  `dcs_coords/mgrs.py`) still lands on the correct 2,000 km cycle by luck, because ownship's own
+  real band is already tried unconditionally (`resolve_snail`'s `{ownship_band} | ...` union) and
+  the gap is well inside that heuristic's one-cycle tolerance. This is a real, pre-existing gap in
+  the already-reviewed-and-approved Afghanistan tests, not something this round's brief asked for
+  — noted here rather than fixed quietly, since widening it is a separate, user-approved decision.
+- The south-to-north Syria fixture instead uses latitudes near Syria's own real extremes
+  (31.3°N/37.9°N, ~733 km apart) — wide enough that the cycle heuristic picks the wrong cycle once
+  the table entry is gone (confirmed directly: removing `"Syria"` makes the test's assertion fail
+  with a result ~2,000 km off, not `None`), while still resolving correctly, unambiguously, with
+  the entry present.
+- The north-to-south direction cannot use the same close pairing for a second, different reason:
+  at wide enough separation to break the cycle heuristic, the *other* disambiguation rule
+  (nearest-candidate-to-ownship, the Kola mechanism) starts preferring the wrong, 2,000-km-distant
+  cycle's candidate over the real one — confirmed by direct computation — so a huge,
+  ownship-centred region (the pattern every other fixture in this file uses) would fail even with
+  the table entry present. That test instead uses a region sized tightly around the real target
+  (100 km half-extent) rather than ownship's own huge one, which excludes the wrong-cycle
+  candidate by bounds instead of relying on proximity, and resolves to `None` (not a wrong value)
+  once the table entry is removed.
+
+Checked, then restored: edited `_THEATRE_MGRS_BANDS` in `mark_geometry.py` to drop `"Syria"`, ran
+the two new tests (`-k syria`) and confirmed both fail — south-to-north on a wrong value,
+north-to-south on `None` — then restored the file and confirmed the restored file's `shasum`
+matches the pre-edit one exactly before re-running the full suite green.
+
+**Checks (this round).** `ruff format --check`/`ruff check` clean on the touched test file (and on
+`body-layer/` as a whole, aside from two pre-existing, unrelated `research/*.md` code-block
+reformats this round did not touch); `cd body-layer && .venv/bin/mypy src` clean, 103 source
+files; `.claude/scripts/fast-tests.sh body-layer` 3396 passed / 4 xfailed (two more passes than
+the prior round's 3394, matching the two new tests). No source-code change ships this round — only
+the two new tests.
