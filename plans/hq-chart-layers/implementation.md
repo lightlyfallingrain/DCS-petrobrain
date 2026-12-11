@@ -1921,7 +1921,7 @@ The user put RC-4 on hold after U21. State at the hold:
   updated or added; ruff and mypy clean.
 - **Not done:** re-run `navaid-gate --report` on the 19 taps. Against the new bar they should
   pass (663/1735 m, 8 sheets), unless the shift check flags a sheet. A pass `PUT`s the fit live.
-- **The live data lives in the scratchpad**, and a reboot can clear it:
+- **The live data is copied to `/home/sg/Code/rc4-calibration-hold-2026-12-12/`** (outside the repo; `state/` and `gate/`, from the scratchpad, which a reboot can clear):
   `/tmp/claude-1000/s/762382018130/scratchpad/state` (clicks, including the 19 navaid taps, plus
   the per-cell results), `.../gate/candidate.json` and `.../gate/report.json`. If it is gone, the
   user's graticule clicks and navaid taps must be redone.
