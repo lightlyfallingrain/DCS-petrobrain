@@ -6351,7 +6351,7 @@ sequenceDiagram
     P->>B: "I have controls" (or any forced hand-back)
     L-->>B: mode becomes off
     B->>S: ON (sequence controls-to-player, any cause)
-    Note over P,S: the player has his stops back
+    Note over P,S: the player has their stops back
     Note over L,B: gap to test: link lost over 5 s. The law hands back alone, body-layer learns it only when the link returns.
 ```
 
