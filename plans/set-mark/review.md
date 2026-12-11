@@ -161,3 +161,92 @@ ran every check named in the brief (ruff/mypy/pytest in both subprojects, `check
 standalone, the accepted-items ledger) rather than trusting the implementer's own report numbers —
 they matched. The Afghanistan band finding was verified by direct computation against this repo's
 own `dcs_coords.mgrs.wgs84_to_mgrs`, not assumed.
+
+---
+
+## Fix-round review (`1a754ccc`, diff `fff2a9f7..1a754ccc`)
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
+game; marks are in-game map positions spoken to a simulated Mi-24P crew member, nothing here
+touches real hardware.
+
+Checked all three Required Fixes against the actual diff (`body-layer/CLAUDE.md`,
+`body-layer/src/mission_memory/mark_geometry.py`,
+`body-layer/tests/test_mission_memory_mark_geometry.py`, `plans/set-mark/implementation.md`), not
+just the implementer's own account of them.
+
+**Fix 1 (band-crossing `resolve_snail`).** The code now tries the union of ownship's own
+dynamically computed band and every band `_THEATRE_MGRS_BANDS[theatre]` names, both directions
+verified against the two new Afghanistan tests, and the Caucasus cross-zone / Kola duplicate-zone
+control fixtures stay green. The design question posed in the brief — a hand-written per-theatre
+band table vs. deriving bands from each theatre's own registered bounds — resolves in favour of
+**the hand table as written, no further change required**, for two concrete reasons rather than
+stylistic preference:
+
+- **No "registered bounds" object exists to derive from.** I grepped for one
+  (`THEATRE_PROJECTIONS`, any `*BOUNDS*`/`*bounding*` structure in `dcs-coords/src`,
+  `body-layer/src`, `world-model/src`) and found none that carries a theatre's real WGS84
+  footprint — `THEATRE_PROJECTIONS` is a Transverse Mercator *fit*, already deliberately
+  disclaimed by this same module's own docstring as "a different thing" from real geographic
+  span, for exactly the reason D4 vs. D6 split them. The only thing resembling live bounds at
+  `resolve_snail`'s call site is the `region: Region` parameter — but that is the world-model's
+  **built** extent (a box in DCS metres the tool actually constructed, synthetic and arbitrary in
+  every test via `_huge_region`), not the theatre's real geographic span; deriving band from it
+  would make the Afghanistan tests fail on their own synthetic region and would be wrong in
+  production whenever the built region does not reach a theatre's full real extent. There is
+  nothing live to derive from that would be *more* correct than the published bound this table
+  already cites.
+- **It matches the existing, already-reviewed pattern exactly** — same module, same docstring
+  shape, same cited sources (`world-model/research/2026-10-04-...`,
+  `2026-09-05-...`, `2026-10-05-...`), computed the same way (`wgs84_to_mgrs` against the
+  published bbox) `_THEATRE_UTM_ZONES` already uses one table over for zone. A second hand table
+  beside the first is not a new mechanism (root `CLAUDE.md`, "Do not reinvent the wheel") — it is
+  the same one, applied to the other MGRS axis, and the comment traces its own derivation and
+  cites the review that required it.
+
+  **Optional, not blocking**: the real staleness risk is that *two* hand-typed tables now derive
+  from the same four published bboxes, so a theatre bound revision has two places to update
+  instead of one. A future `_THEATRE_WGS84_BOUNDS: dict[str, tuple[float, float, float, float]]`
+  (one bbox per theatre) with both `_THEATRE_UTM_ZONES`-equivalent and `_THEATRE_MGRS_BANDS`
+  derived from it at import time would close that for good — worth a backlog line, not worth
+  doing in this fix round.
+
+  **Required, not optional — Syria needs its own cross-band test.** The implementer's own
+  "Review-fix round" note in `implementation.md` says Syria was **independently confirmed** to
+  cross the same R/S boundary (lat 31.194762–37.999037) — not a hypothetical, a verified-true
+  defect of the exact same shape the Afghanistan tests were written to pin. `_THEATRE_MGRS_BANDS`
+  already carries `"Syria": ("R", "S")`, so the *code* fix covers it — but
+  `test_mission_memory_mark_geometry.py` has no cross-band test for Syria, only a same-band one
+  (line ~123). Syria is this project's most-flown theatre by fixture weight elsewhere in the
+  suite; shipping a confirmed-real fix for it with zero regression coverage, while Afghanistan
+  (discovered second-hand, from the review) gets two, is the gap this role's own "verify by
+  mutation, per entry, not per set" habit exists to catch — dropping `"Syria"` from
+  `_THEATRE_MGRS_BANDS` right now and re-running the suite would not fail a single test. **Fix**:
+  add at least one Syria cross-band test mirroring the two Afghanistan ones (one direction is
+  enough to pin the Syria entry specifically; both, matching Afghanistan's own pattern, is better
+  and cheap given the fixture helper already exists).
+
+**Fix 2 (`body-layer/CLAUDE.md` stale `mark_target` claim).** Correctly struck via the project's
+own `~~strikethrough~~` + "superseded `<date>`" convention (`docs/PROCESS.md`), with a pointer to
+this plan and this review's own Required Fix 2 — not a silent delete, and consistent with the
+same convention `BL-19.md`'s own Stage 5 already used. Confirmed `test_mark_rule_dispatch_is_not_
+deferred_by_the_busy_channel` exists in `test_crew_console_mission_memory.py` and pins the claim
+the doc now makes.
+
+**Fix 3 (U27 ledger gap).** `implementation.md` line 92 now reads "...is the accepted-value item
+(U27)..."; ran `.claude/scripts/accepted-items-ledger.sh plans/set-mark` directly — it reports
+U26, U27, U28, matching the implementer's own report exactly.
+
+**Checks run directly** (not trusting the implementer's report): `ruff format --check` (254 files
+already formatted), `ruff check` (all checks passed), `cd body-layer && .venv/bin/mypy src`
+(103 source files, clean), `.claude/scripts/fast-tests.sh body-layer` (3394 passed, 4 xfailed —
+exact match), `tools/check_rules.py` (`ok: 4 rule file(s) checked` — exact match; audio-adapter's
+own venv is absent in this worktree so its wording check is skipped with a warning, same as the
+implementer's own report, which stated audio-adapter was untouched this round).
+
+### Fix-round verdict
+REQUIRED FIXES — one new, small item: a Syria cross-band regression test
+(`test_mission_memory_mark_geometry.py`), mirroring the two Afghanistan tests already added. The
+band-crossing logic itself, the CLAUDE.md correction, and the ledger fix are all correct and need
+no further change. The band-table-vs-derive-from-bounds design question is resolved: keep the hand
+table as written; the "shared bbox" idea above is optional backlog, not a blocker.
