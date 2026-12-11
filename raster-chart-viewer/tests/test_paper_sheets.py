@@ -21,7 +21,12 @@ from raster_chart_viewer.paper_sheets import (
     SeamSigns,
     Side,
     TintStep,
+    _attribute_anchor_clicks,
+    _cell_corners,
+    _line_intersection,
     _predict_side,
+    _requested_click_for_cell,
+    _rough_chord,
     assemble_sheets,
     cell_edges,
     classify_edge,
@@ -565,3 +570,305 @@ def test_fit_cells_missing_side_needs_click_then_good_after_anchor() -> None:
         [cell], states, controls, [], [anchor], BASE_MODEL, _METRES_PER_PX
     )
     assert after[cell].verdict == "good", after[cell].reason
+
+
+# --------------------------------------------------------------------------
+# Anchors at seam crossings apply per side (plan "anchors at seam crossings
+# must apply per side", `implementation.md` "User session #3" / main loop's
+# own correction). A DCS World video game add-on's chart calibration,
+# nothing real-world.
+# --------------------------------------------------------------------------
+
+
+def _controls_by_edge(
+    controls: list[ChartControl],
+) -> dict[str, list[ChartControl]]:
+    out: dict[str, list[ChartControl]] = {}
+    for c in controls:
+        out.setdefault(c.group, []).append(c)
+    return out
+
+
+def test_attribute_anchor_clicks_splits_a_seam_crossing_per_side() -> None:
+    """A seam crossing has one position per sheet: cell_w's own sheet
+    prints the NE corner at `model_w`'s position, cell_e's own sheet
+    10 px over at `model_e`'s. One anchor click per side, each goes
+    only to its own cell's side (`_attribute_anchor_clicks`), and the
+    resulting fit is good on both sides of the seam."""
+    cell_w, cell_e = (35, 35), (35, 36)
+    model_w = _model()
+    model_e = _model(
+        dtx=320.0
+    )  # a 10 px jog (_METRES_PER_PX=32.0), the plan's own example size
+    seam_edge = "m36:35"  # cell_w's east edge / cell_e's west edge
+    states: dict[str, EdgeState] = {
+        "p35:35": "not_seam",
+        "p36:35": "not_seam",
+        "m35:35": "not_seam",
+        "p35:36": "not_seam",
+        "p36:36": "not_seam",
+        "m37:35": "not_seam",
+        seam_edge: "seam",
+    }
+    controls = [
+        *_edge_controls(model_w, GridEdge.from_key("p35:35")),
+        *_edge_controls(model_w, GridEdge.from_key("p36:35")),
+        *_edge_controls(model_w, GridEdge.from_key("m35:35")),
+        *_edge_controls(model_w, GridEdge.from_key(seam_edge)),  # cell_w's own line
+        *_edge_controls(model_e, GridEdge.from_key("p35:36")),
+        *_edge_controls(model_e, GridEdge.from_key("p36:36")),
+        *_edge_controls(model_e, GridEdge.from_key("m37:35")),
+    ]
+    secondary = _edge_controls(model_e, GridEdge.from_key(seam_edge))
+
+    # Direct check: attribution itself, bypassing ownership resolution
+    # (tested on its own by `test_fit_cells_seam_cell_uses_own_side`) by
+    # supplying it directly -- this test is about the split, not about
+    # recovering `owner` from scratch.
+    rough_by_key = {
+        edge.key: _rough_chord(edge, BASE_MODEL)
+        for cell in (cell_w, cell_e)
+        for edge in cell_edges(cell)
+    }
+    anchor_w = _anchor_click("aw", model_w, 36, 36)  # cell_w's own NE corner
+    anchor_e = _anchor_click(
+        "ae", model_e, 36, 36
+    )  # cell_e's own NW corner, 10 px over
+    attributed = _attribute_anchor_clicks(
+        [cell_w, cell_e],
+        [anchor_w, anchor_e],
+        states,
+        _controls_by_edge(controls),
+        _controls_by_edge(secondary),
+        {seam_edge: cell_w},
+        rough_by_key,
+    )
+    assert {c.group for c in attributed[cell_w]} == {"click:aw"}
+    assert {c.group for c in attributed[cell_e]} == {"click:ae"}
+
+    # End-to-end check: `fit_cells` with both anchors on record is good
+    # on both sides of the seam.
+    results = fit_cells(
+        [cell_w, cell_e],
+        states,
+        controls,
+        secondary,
+        [anchor_w, anchor_e],
+        BASE_MODEL,
+        _METRES_PER_PX,
+    )
+    assert results[cell_w].verdict == "good", results[cell_w].reason
+    assert results[cell_e].verdict == "good", results[cell_e].reason
+
+
+def test_attribute_anchor_clicks_a_single_anchor_does_not_touch_the_other_sides_cell() -> (
+    None
+):
+    """With only `anchor_w` on record, `cell_e` -- on the other side of
+    the same seam crossing -- gets nothing: a wrong anchor must never
+    reach a cell it was not measured on."""
+    cell_w, cell_e = (35, 35), (35, 36)
+    model_w = _model()
+    model_e = _model(dtx=320.0)  # a 10 px jog (_METRES_PER_PX=32.0)
+    seam_edge = "m36:35"
+    states: dict[str, EdgeState] = {
+        "p35:35": "not_seam",
+        "p36:35": "not_seam",
+        "p35:36": "not_seam",
+        "p36:36": "not_seam",
+        seam_edge: "seam",
+    }
+    controls = [
+        *_edge_controls(model_w, GridEdge.from_key("p36:35")),
+        *_edge_controls(model_w, GridEdge.from_key(seam_edge)),
+        *_edge_controls(model_e, GridEdge.from_key("p36:36")),
+    ]
+    secondary = _edge_controls(model_e, GridEdge.from_key(seam_edge))
+    rough_by_key = {
+        edge.key: _rough_chord(edge, BASE_MODEL)
+        for cell in (cell_w, cell_e)
+        for edge in cell_edges(cell)
+    }
+    anchor_w = _anchor_click("aw", model_w, 36, 36)
+    attributed = _attribute_anchor_clicks(
+        [cell_w, cell_e],
+        [anchor_w],
+        states,
+        _controls_by_edge(controls),
+        _controls_by_edge(secondary),
+        {seam_edge: cell_w},
+        rough_by_key,
+    )
+    assert {c.group for c in attributed[cell_w]} == {"click:aw"}
+    assert attributed[cell_e] == []
+
+
+def test_attribute_anchor_clicks_reaches_all_four_cells_on_a_non_seam_crossing() -> (
+    None
+):
+    """Away from any seam, an anchor at an interior crossing is shared
+    data for all four surrounding cells, same as a non-seam graticule
+    edge already is (plan, "anchors at seam crossings must apply per
+    side": "On a non-seam crossing all four cells normally accept
+    it")."""
+    model = _model()
+    cells = [(35, 35), (35, 36), (36, 35), (36, 36)]
+    states: dict[str, EdgeState] = {
+        "p36:35": "not_seam",
+        "m36:35": "not_seam",
+        "p36:36": "not_seam",
+        "m36:36": "not_seam",
+    }
+    controls = [
+        *_edge_controls(model, GridEdge.from_key("p36:35")),
+        *_edge_controls(model, GridEdge.from_key("m36:35")),
+        *_edge_controls(model, GridEdge.from_key("p36:36")),
+        *_edge_controls(model, GridEdge.from_key("m36:36")),
+    ]
+    rough_by_key = {
+        edge.key: _rough_chord(edge, BASE_MODEL)
+        for cell in cells
+        for edge in cell_edges(cell)
+    }
+    anchor = _anchor_click("a1", model, 36, 36)
+    attributed = _attribute_anchor_clicks(
+        cells, [anchor], states, _controls_by_edge(controls), {}, {}, rough_by_key
+    )
+    for cell in cells:
+        assert {c.group for c in attributed[cell]} == {"click:a1"}, cell
+
+
+def test_attribute_anchor_clicks_accepts_a_missing_side_cells_own_request() -> None:
+    """A cell with no measured line on either side of a corner -- the
+    very reason it would have requested a click there -- accepts an
+    anchor at that corner unconditionally: there is nothing to check it
+    against (plan, "If no adjacent cell has measured lines there ...
+    accept it for the cells that requested it")."""
+    cell = (35, 35)
+    model = _model()
+    rough_by_key = {
+        edge.key: _rough_chord(edge, BASE_MODEL) for edge in cell_edges(cell)
+    }
+    anchor = _anchor_click("a1", model, 36, 36)  # the NE corner
+    attributed = _attribute_anchor_clicks(
+        [cell], [anchor], {}, {}, {}, {}, rough_by_key
+    )
+    assert {c.group for c in attributed[cell]} == {"click:a1"}
+
+
+def test_requested_click_labels_the_sheet_side_at_a_seam_crossing() -> None:
+    """A requested click at a seam crossing names which sheet this cell
+    is on (plan, "Requests per side"), since the crossing has two
+    positions and an unlabelled click cannot say which one to tap."""
+    cell = (35, 35)
+    states: dict[str, EdgeState] = {"m36:35": "seam"}  # the cell's own east side
+    rc = _requested_click_for_cell(cell, ["east"], states)
+    assert rc.label == "click 35N 36E (west)"
+
+    states_south: dict[str, EdgeState] = {"p35:35": "seam"}  # the cell's own south side
+    rc_south = _requested_click_for_cell(cell, ["south"], states_south)
+    assert rc_south.label == "click 35N 35E (north sheet)"
+
+
+def test_requested_click_has_no_side_label_away_from_a_seam() -> None:
+    """Away from any seam, the label is the bare lat/lon, unchanged
+    from before this feature."""
+    cell = (35, 35)
+    rc = _requested_click_for_cell(cell, [], {})
+    assert rc.label == "click 35N 35E"
+
+
+# --------------------------------------------------------------------------
+# A cell's corners are the intersection of its own two adjoining sides, not
+# either side's own extrapolated endpoint (U20 correction 2, main loop,
+# 2026-12-11). A DCS World video game add-on's chart calibration, nothing
+# real-world.
+# --------------------------------------------------------------------------
+
+
+def test_line_intersection_recovers_the_crossing_of_two_known_lines() -> None:
+    """A direct, hand-computed check of `_line_intersection` itself: two
+    non-parallel lines given by arbitrary point pairs, crossing at a
+    known point."""
+    # y = x, through (0, 0) and (10, 10).
+    # y = -x + 10, through (0, 10) and (10, 0). They cross at (5, 5).
+    got = _line_intersection((0.0, 0.0), (10.0, 10.0), (0.0, 10.0), (10.0, 0.0))
+    assert got is not None
+    assert math.hypot(got[0] - 5.0, got[1] - 5.0) < 1e-9
+
+
+def test_line_intersection_is_none_for_parallel_lines() -> None:
+    got = _line_intersection((0.0, 0.0), (10.0, 0.0), (0.0, 5.0), (10.0, 5.0))
+    assert got is None
+
+
+def test_cell_corners_recovers_the_shared_corner_even_when_each_sides_own_extrapolation_disagrees() -> (
+    None
+):
+    """The real bug this fixes (`implementation.md`, "User session #3"
+    / main loop's own correction): a side's own chord, extrapolated
+    along its own length out to where its samples stopped short of the
+    true crossing, disagrees with where the true crossing actually is.
+    Built here as a clean, deterministic case -- `south`'s own reported
+    corner is 40 px from the truth along `south`'s own direction,
+    `west`'s is 25 px off along `west`'s -- but both `a_px`/`b_px` pairs
+    still lie exactly on their own true (if rotated, non-axis-aligned)
+    line, so the geometric intersection of the two lines recovers the
+    true corner exactly, even though *neither* side's own reported
+    corner is anywhere near it."""
+    true_sw = (100.0, 200.0)
+    south_dir = (1.0, 0.05)  # mostly east-west, slightly rotated
+    west_dir = (0.03, -1.0)  # mostly north-south, slightly rotated
+
+    def along(
+        origin: tuple[float, float], d: tuple[float, float], t: float
+    ) -> tuple[float, float]:
+        return origin[0] + d[0] * t, origin[1] + d[1] * t
+
+    # `_SIDE_ENDS["south"] == ((0, 0), (0, 1))`: a_px is the SW corner.
+    south = EdgeCurve(
+        along(true_sw, south_dir, 40.0), along(true_sw, south_dir, 140.0), 0.0, 5
+    )
+    # `_SIDE_ENDS["west"] == ((1, 0), (0, 0))`: b_px is the SW corner.
+    west = EdgeCurve(
+        along(true_sw, west_dir, -75.0), along(true_sw, west_dir, -25.0), 0.0, 5
+    )
+    north = EdgeCurve((0.0, 0.0), (0.0, 0.0), 0.0, 0)  # irrelevant to the SW corner
+    east = EdgeCurve((0.0, 0.0), (0.0, 0.0), 0.0, 0)
+    curves: dict[Side, EdgeCurve] = {
+        "south": south,
+        "east": east,
+        "north": north,
+        "west": west,
+    }
+
+    # Each side's own naive corner (what the pre-fix design used
+    # directly) is nowhere near the truth -- the whole point.
+    assert math.hypot(south.a_px[0] - true_sw[0], south.a_px[1] - true_sw[1]) > 35.0
+    assert math.hypot(west.b_px[0] - true_sw[0], west.b_px[1] - true_sw[1]) > 20.0
+
+    corners = _cell_corners((40, 40), curves)
+    got = corners[(0, 0)]
+    assert math.hypot(got[0] - true_sw[0], got[1] - true_sw[1]) < 1e-6
+
+
+def test_cell_corners_falls_back_to_the_one_available_sides_own_endpoint() -> None:
+    """When only one of a corner's two sides has real data, there is
+    nothing to intersect with -- the corner is that one side's own
+    endpoint, unchanged from before this fix. `south.a_px` and
+    `west.b_px` (the SW corner, per `_SIDE_ENDS`, as each side reports
+    it) are deliberately different points, so a fallback to the wrong
+    one is distinguishable from the right one."""
+    south = EdgeCurve((0.0, 100.0), (100.0, 100.0), 0.0, 5)  # real
+    west = EdgeCurve((0.0, 0.0), (0.0, 999.0), 0.0, 0)  # no data, a different SW guess
+    north = EdgeCurve((0.0, 0.0), (0.0, 0.0), 0.0, 0)
+    east = EdgeCurve((0.0, 0.0), (0.0, 0.0), 0.0, 0)
+    curves: dict[Side, EdgeCurve] = {
+        "south": south,
+        "east": east,
+        "north": north,
+        "west": west,
+    }
+    corners = _cell_corners((40, 40), curves)
+    assert corners[(0, 0)] == south.a_px
+    assert corners[(0, 0)] != west.b_px

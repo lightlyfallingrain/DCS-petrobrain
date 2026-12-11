@@ -470,6 +470,29 @@ def edge_between(a: Corner, b: Corner) -> tuple[GridEdge, bool]:
 # corrected. `resolve_cell_seam_ownership` below is unchanged: it is a
 # same-vs-different-sheet classification, not a position estimate, and
 # was not the mechanism the real run's held-out error implicated.
+#
+# U20 correction 2 (main loop, from the live clicks, 2026-12-11,
+# `implementation.md` "anchors at seam crossings must apply per side"):
+# two further defects on the same real chart. First, an `anchor` click
+# at a seam crossing was handed to every cell whose bounds touch that
+# corner, but the two sheets print the crossing at two different
+# positions -- wrong for the cells on the side the click was not taken
+# on. Fixed by attributing each anchor per cell, against that cell's
+# own measured sides (`_anchor_fits_cell`/`_attribute_anchor_clicks`).
+# Second, and the bigger of the two: a side's own chord (`a_px`/`b_px`)
+# was each edge's own extrapolation, along its own length, out to where
+# the samples stopped (ink clutter at a crossing keeps the nearest real
+# sample 5-30 px short of it) -- the one direction a degree-1 fit's
+# slope is least certain. 40 real anchors agreed with their own nearest
+# traces to 0-2 px *perpendicular*, yet cells built from that
+# extrapolated corner still held out 480-500 m. Fixed by `_cell_corners`:
+# a cell's own 4 corners are now the intersection of the two sides that
+# meet there, which pins each one using the *other* side's perpendicular
+# position instead of either side's own along-the-line guess. Anchor
+# attribution checks perpendicular distance for the same reason -- a
+# side's own along-the-line corner is exactly the unreliable quantity
+# `_cell_corners` exists to fix, so a check that leans on it would be
+# circular.
 # --------------------------------------------------------------------------
 
 Verdict = Literal["good", "needs_click", "bad", "no_data"]
@@ -504,6 +527,40 @@ _CORNERS_FOR_SIDE: dict[Side, tuple[Corner, Corner]] = {
     "west": ((0, 0), (1, 0)),
     "east": ((0, 1), (1, 1)),
 }
+
+#: Each side's own two ends, in `GridEdge.ends()`'s own order (`t=0`
+#: first) -- unlike `_CORNERS_FOR_SIDE` above, which does not promise an
+#: order, `_cell_corners` needs to know which end is `curve.a_px` and
+#: which is `curve.b_px`.
+_SIDE_ENDS: dict[Side, tuple[Corner, Corner]] = {
+    "south": ((0, 0), (0, 1)),
+    "east": ((1, 1), (0, 1)),
+    "north": ((1, 0), (1, 1)),
+    "west": ((1, 0), (0, 0)),
+}
+#: The two sides of a cell that meet at each of its own 4 corners -- the
+#: inverse of `_SIDE_ENDS`, grouped by corner rather than by side. Used
+#: both by `_cell_corners` (U20 correction 2, below) and by anchor
+#: attribution (`_anchor_fits_cell`): a corner's own two sides are the
+#: cell's own "meridian side and parallel side" through it.
+_SIDES_FOR_CORNER: dict[Corner, tuple[Side, Side]] = {
+    (0, 0): ("south", "west"),
+    (0, 1): ("south", "east"),
+    (1, 0): ("north", "west"),
+    (1, 1): ("north", "east"),
+}
+#: An anchor click's own perpendicular distance from a cell's own
+#: measured side must fall inside this many px to be attributed to that
+#: cell (plan, "anchors at seam crossings must apply per side"; main
+#: loop's own correction, "check perpendicular distance only, never
+#: distance along a line"). From the control measurement of the real
+#: chart's own paper noise (`implementation.md`, "Stage 2.4b
+#: correction": bow-removed max ~8.6 px on a meridian, ~2.6 px on a
+#: parallel): 6 px sits above the parallel's own noise ceiling and
+#: inside the meridian's, loose enough not to reject an honestly-placed
+#: click on a well-measured line, tight enough to reject the ~10 px
+#: seam jog the real crossings showed.
+ANCHOR_CORNER_TOLERANCE_PX = 6.0
 
 #: A seam's samples go to whichever neighbour cell explains them within
 #: this many robust sigmas of that cell's own fit (plan, "Seam
@@ -568,14 +625,57 @@ def _format_click_label(lat: int, lon: int) -> str:
     return f"click {abs(lat)}{lat_dir} {abs(lon)}{lon_dir}"
 
 
-def _requested_click_for_cell(cell: Cell, missing: Sequence[Side]) -> RequestedClick:
+def _sheet_position_label(
+    cell: Cell, lat: int, lon: int, states: Mapping[str, EdgeState]
+) -> str:
+    """`" (south sheet)"` / `" (north sheet)"` / `" (west)"` / `" (east)"`
+    naming `cell`'s own position relative to the seam at `(lat, lon)`
+    (plan, "Requests per side": a seam crossing has one position per
+    sheet, so the click request must say which one) -- or `""` away
+    from a seam. Checked against the *two* sides of `cell` that meet at
+    that corner (`_SIDES_FOR_CORNER`), not every side of the cell, so an
+    unrelated seam elsewhere on the cell's boundary does not mislabel
+    it. A cell's own `south`/`north` side being the seam means the
+    *opposite* direction names this cell (its south side on the seam
+    puts the cell north of it); same for `east`/`west`. A true 4-way
+    seam corner (both directions at once) is not expected on this
+    chart's own graticule (`implementation.md`'s own real-sheet survey)
+    and is not specially handled -- whichever check runs first wins."""
+    sides = _SIDES_FOR_CORNER.get((lat - cell[0], lon - cell[1]))
+    if sides is None:
+        return ""
+    by_side = dict(zip(SIDES, cell_edges(cell), strict=True))
+    is_seam = {
+        side: states.get(by_side[side].key, "no_data") in ("seam", "unsure")
+        for side in sides
+    }
+    if is_seam.get("south"):
+        return " (north sheet)"
+    if is_seam.get("north"):
+        return " (south sheet)"
+    if is_seam.get("east"):
+        return " (west)"
+    if is_seam.get("west"):
+        return " (east)"
+    return ""
+
+
+def _requested_click_for_cell(
+    cell: Cell, missing: Sequence[Side], states: Mapping[str, EdgeState]
+) -> RequestedClick:
     """A corner of `cell` worth clicking: next to its first missing
     side, or the cell's own south-west corner when nothing is missing
-    (plan, "Missing sides": "uses an anchor click on its corners")."""
+    (plan, "Missing sides": "uses an anchor click on its corners"). The
+    label names which sheet this cell is on when that corner is a seam
+    crossing (`_sheet_position_label`), since a crossing has one
+    position per sheet and an unlabelled click cannot say which."""
     lat0, lon0 = cell
     d_lat, d_lon = _CORNERS_FOR_SIDE[missing[0]][0] if missing else (0, 0)
     lat, lon = lat0 + d_lat, lon0 + d_lon
-    return RequestedClick("anchor", lat, lon, _format_click_label(lat, lon))
+    label = _format_click_label(lat, lon) + _sheet_position_label(
+        cell, lat, lon, states
+    )
+    return RequestedClick("anchor", lat, lon, label)
 
 
 def _anchor_control(click: Mapping[str, Any]) -> ChartControl | None:
@@ -907,6 +1007,26 @@ def _rough_chord(
     return base_model.latlon_to_px(lat0, lon0), base_model.latlon_to_px(lat1, lon1)
 
 
+def _fit_bow(
+    a_px: tuple[float, float],
+    b_px: tuple[float, float],
+    samples_px: Sequence[tuple[float, float]],
+) -> float:
+    """The single scalar bow (`EdgeCurve.bow`, perpendicular to the
+    chord `a_px -> b_px`, `bow * t*(1-t)`) that best fits `samples_px`
+    against that chord, gated by `EDGE_CURVE_QUADRATIC_MIN_SAMPLES` so a
+    short or sparse edge is never over-fit to its own noise. Shared by
+    `fit_edge_curve_px`'s own chord-then-bow fit and `_cell_corners`'
+    corner-pinned rebuild (module comment, "U20 correction 2") -- both
+    need the same residual fit, against two different chords."""
+    if len(samples_px) < EDGE_CURVE_QUADRATIC_MIN_SAMPLES:
+        return 0.0
+    perp_pts = [_chord_param(a_px, b_px, p) for p in samples_px]
+    num = sum(t * (1 - t) * perp for t, perp in perp_pts)
+    den = sum((t * (1 - t)) ** 2 for t, perp in perp_pts)
+    return num / den if den > 1e-9 else 0.0
+
+
 def fit_edge_curve_px(
     rough_a: tuple[float, float],
     rough_b: tuple[float, float],
@@ -947,13 +1067,7 @@ def fit_edge_curve_px(
         return EdgeCurve(rough_a, rough_b, 0.0, len(samples_px))
     a_px = (cx[0], cy[0])
     b_px = (cx[0] + cx[1], cy[0] + cy[1])
-    if len(samples_px) < EDGE_CURVE_QUADRATIC_MIN_SAMPLES:
-        return EdgeCurve(a_px, b_px, 0.0, len(samples_px))
-    perp_pts = [_chord_param(a_px, b_px, p) for p in samples_px]
-    num = sum(t * (1 - t) * perp for t, perp in perp_pts)
-    den = sum((t * (1 - t)) ** 2 for t, perp in perp_pts)
-    bow = num / den if den > 1e-9 else 0.0
-    return EdgeCurve(a_px, b_px, bow, len(samples_px))
+    return EdgeCurve(a_px, b_px, _fit_bow(a_px, b_px, samples_px), len(samples_px))
 
 
 def _predict_side(
@@ -1004,6 +1118,77 @@ def _fallback_bow_by_kind(
             if curve is not None and curve.n_samples > 0:
                 by_kind[edge.kind].append(curve.bow)
     return {kind: statistics.median(bows) for kind, bows in by_kind.items() if bows}
+
+
+def _line_intersection(
+    a1: tuple[float, float],
+    a2: tuple[float, float],
+    b1: tuple[float, float],
+    b2: tuple[float, float],
+) -> tuple[float, float] | None:
+    """The point where the infinite line through `a1`/`a2` crosses the
+    infinite line through `b1`/`b2`; `None` when the two are parallel
+    (or nearly so) to the floating-point noise floor -- a meridian and
+    a parallel chord are never genuinely parallel on this chart, so
+    this is a numerical guard (`_cell_corners`'s own fallback), not a
+    case the real data is expected to hit."""
+    x1, y1 = a1
+    x2, y2 = a2
+    x3, y3 = b1
+    x4, y4 = b2
+    denom = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4)
+    if abs(denom) < 1e-9:
+        return None
+    cross_a = x1 * y2 - y1 * x2
+    cross_b = x3 * y4 - y3 * x4
+    return (
+        (cross_a * (x3 - x4) - (x1 - x2) * cross_b) / denom,
+        (cross_a * (y3 - y4) - (y1 - y2) * cross_b) / denom,
+    )
+
+
+def _cell_corners(
+    cell: Cell, curves: Mapping[Side, EdgeCurve]
+) -> dict[Corner, tuple[float, float]]:
+    """`cell`'s own 4 corner positions (U20 correction 2, main loop,
+    2026-12-11, `implementation.md`): each the intersection of the two
+    sides that meet there, never either side's own extrapolated
+    endpoint alone. A side's own chord (`fit_edge_curve_px`) is fit
+    from samples that stop short of the real crossing (ink clutter --
+    labels, ticks -- right at a seam/graticule intersection), so
+    evaluating it *along its own length*, out to where it says `t=0`
+    or `1`, extrapolates across that gap in the one direction its own
+    fit constrains worst (`_poly1d_fit`'s slope has the most variance
+    exactly along the fitted line, least across it). Intersecting with
+    the *other*, roughly perpendicular side instead pins that same
+    point using the other line's own perpendicular position, which
+    does not need extrapolating along anything -- a live-data finding,
+    not a synthetic one: 40 user anchors agreed with their own nearest
+    traces to 0-2 px perpendicular while the traces themselves stopped
+    5-30 px short of the crossing along the line, and cells built from
+    the old (single-side-extrapolated) corners held out 480-500 m
+    regardless.
+
+    Falls back to the one available side's own endpoint when its
+    partner at a corner has no real data (`n_samples == 0`), and to the
+    rough (base-model) corner when neither does -- same fallback shape
+    as the single-side design it replaces, just two inputs instead of
+    one when both exist."""
+    corners: dict[Corner, tuple[float, float]] = {}
+    for corner, (side_a, side_b) in _SIDES_FOR_CORNER.items():
+        ca, cb = curves[side_a], curves[side_b]
+        pa = ca.a_px if _SIDE_ENDS[side_a][0] == corner else ca.b_px
+        pb = cb.a_px if _SIDE_ENDS[side_b][0] == corner else cb.b_px
+        if ca.n_samples > 0 and cb.n_samples > 0:
+            crossing = _line_intersection(ca.a_px, ca.b_px, cb.a_px, cb.b_px)
+            corners[corner] = pa if crossing is None else crossing
+        elif ca.n_samples > 0:
+            corners[corner] = pa
+        elif cb.n_samples > 0:
+            corners[corner] = pb
+        else:
+            corners[corner] = pa
+    return corners
 
 
 @dataclass(frozen=True, slots=True)
@@ -1141,6 +1326,104 @@ def _cell_samples(
     return out
 
 
+def _anchor_fits_cell(
+    cell: Cell,
+    lat: int,
+    lon: int,
+    px: tuple[float, float],
+    states: Mapping[str, EdgeState],
+    controls_by_edge: Mapping[str, Sequence[ChartControl]],
+    secondary_by_edge: Mapping[str, Sequence[ChartControl]],
+    owner: Mapping[str, Cell | None],
+    rough_by_key: Mapping[str, tuple[tuple[float, float], tuple[float, float]]],
+) -> bool:
+    """Whether an anchor click at `(lat, lon)`/`px` belongs to `cell`
+    (plan, "anchors at seam crossings must apply per side"; main
+    loop's own correction, "check perpendicular distance only, never
+    distance along a line"): project it onto `cell`'s own two measured
+    sides through that corner -- its meridian side and its parallel
+    side (`_SIDES_FOR_CORNER`), each built from graticule samples only,
+    never another anchor, so two anchors at one crossing (one per side)
+    settle independently of each other. Accepted when every side with
+    real data (`n_samples > 0`) agrees within `ANCHOR_CORNER_TOLERANCE_PX`
+    *perpendicular* to that side's own chord (`_chord_param`'s `perp`,
+    not the Euclidean distance to its corner -- a side's own corner
+    position is exactly the unreliable quantity `_cell_corners` exists
+    to fix, so this check must not lean on it); a side with no real
+    data says nothing. `True` when neither side has real data -- there
+    is nothing to check the click against, which is exactly a cell
+    that would have requested this very click (plan, "accept it for
+    the cells that requested it")."""
+    sides = _SIDES_FOR_CORNER.get((lat - cell[0], lon - cell[1]))
+    if sides is None:
+        return False
+    by_side = dict(zip(SIDES, cell_edges(cell), strict=True))
+    samples_by_side = _cell_samples(
+        cell, states, controls_by_edge, secondary_by_edge, (), owner
+    )
+    for side in sides:
+        edge = by_side[side]
+        curve = fit_edge_curve_px(*rough_by_key[edge.key], samples_by_side[side])
+        if curve.n_samples == 0:
+            continue
+        _, perp = _chord_param(curve.a_px, curve.b_px, px)
+        if abs(perp) > ANCHOR_CORNER_TOLERANCE_PX:
+            return False
+    return True
+
+
+def _attribute_anchor_clicks(
+    cell_list: Sequence[Cell],
+    crossing_clicks: Sequence[Mapping[str, Any]],
+    states: Mapping[str, EdgeState],
+    controls_by_edge: Mapping[str, Sequence[ChartControl]],
+    secondary_by_edge: Mapping[str, Sequence[ChartControl]],
+    owner: Mapping[str, Cell | None],
+    rough_by_key: Mapping[str, tuple[tuple[float, float], tuple[float, float]]],
+) -> dict[Cell, list[ChartControl]]:
+    """Every accepted `anchor` click, attributed per cell (plan,
+    "anchors at seam crossings must apply per side"): at a seam
+    crossing, the two sheets print the same degree line at two
+    different positions, so an anchor placed at one sheet's own
+    printed crossing is wrong for the cells on the other side of the
+    seam -- this tests each candidate cell (every cell whose bounds
+    contain the click's lat/lon, up to four at an ordinary crossing)
+    against its own measured lines (`_anchor_fits_cell`) rather than
+    handing the click to all of them. Processed in `crossing_clicks`'
+    own order, so a later accepted click at the same `(cell, corner)`
+    replaces an earlier one rather than being averaged in with it
+    (same "latest wins" convention as `overrides_from_clicks`) -- two
+    anchors at one crossing, one per side, still each go to their own
+    cells independently, since acceptance never looks at other
+    anchors, only at graticule samples."""
+    attributed: dict[Cell, dict[tuple[int, int], ChartControl]] = {
+        c: {} for c in cell_list
+    }
+    for click in crossing_clicks:
+        if click.get("kind") != "anchor":
+            continue
+        ctrl = _anchor_control(click)
+        if ctrl is None:
+            continue
+        lat, lon = int(ctrl.value), int(ctrl.value2)
+        for cell in cell_list:
+            if not (cell[0] <= lat <= cell[0] + 1 and cell[1] <= lon <= cell[1] + 1):
+                continue
+            if _anchor_fits_cell(
+                cell,
+                lat,
+                lon,
+                ctrl.px,
+                states,
+                controls_by_edge,
+                secondary_by_edge,
+                owner,
+                rough_by_key,
+            ):
+                attributed[cell][(lat, lon)] = ctrl
+    return {cell: list(corners.values()) for cell, corners in attributed.items()}
+
+
 def fit_cells(
     cells: Iterable[Cell],
     states: Mapping[str, EdgeState],
@@ -1158,10 +1441,18 @@ def fit_cells(
     (`chartlines._controls`'s shape: `.group` is the `GridEdge` key it
     was measured on); `secondary_controls` is the hidden neighbour's own
     doubled-line samples (`chartlines._secondary_controls`), same
-    shape. An `anchor` click contributes to every cell whose bounds
-    contain its lat/lon (on a shared corner, that is up to four
-    neighbours); `check` is held out only, never fitted; every other
-    click kind is ignored here."""
+    shape. An `anchor` click is attributed per cell (`_attribute_anchor_clicks`,
+    "anchors at seam crossings must apply per side") rather than
+    contributing to every cell whose bounds contain its lat/lon --
+    a seam crossing has one position per sheet, so a click at one
+    sheet's own printed crossing is wrong for the cells on the other
+    side. Seam *ownership* (`resolve_cell_seam_ownership`) still reads
+    every candidate cell's anchors unattributed -- it is a
+    same-vs-different-sheet classification that tolerates a wrong
+    anchor on one side (module comment above `_OPPOSITE`), not a
+    position estimate, so it does not need the attribution step below.
+    `check` is held out only, never fitted, and never attributed --
+    every other click kind is ignored here."""
     cell_list = list(cells)
     all_cells = set(cell_list)
     controls_by_edge: dict[str, list[ChartControl]] = {}
@@ -1170,10 +1461,13 @@ def fit_cells(
     secondary_by_edge: dict[str, list[ChartControl]] = {}
     for c in secondary_controls:
         secondary_by_edge.setdefault(c.group, []).append(c)
+    crossing_clicks_list = list(crossing_clicks)
 
-    anchor_by_cell: dict[Cell, list[ChartControl]] = {c: [] for c in cell_list}
+    anchor_by_cell_unattributed: dict[Cell, list[ChartControl]] = {
+        c: [] for c in cell_list
+    }
     check_by_cell: dict[Cell, list[ChartControl]] = {c: [] for c in cell_list}
-    for click in crossing_clicks:
+    for click in crossing_clicks_list:
         kind = click.get("kind")
         if kind not in ("anchor", "check"):
             continue
@@ -1181,23 +1475,39 @@ def fit_cells(
         if ctrl is None:
             continue
         lat, lon = int(ctrl.value), int(ctrl.value2)
-        target = anchor_by_cell if kind == "anchor" else check_by_cell
+        target = anchor_by_cell_unattributed if kind == "anchor" else check_by_cell
         for cell in cell_list:
             if cell[0] <= lat <= cell[0] + 1 and cell[1] <= lon <= cell[1] + 1:
                 target[cell].append(ctrl)
 
     owner = resolve_cell_seam_ownership(
-        all_cells, states, controls_by_edge, anchor_by_cell, base_model, metres_per_px
+        all_cells,
+        states,
+        controls_by_edge,
+        anchor_by_cell_unattributed,
+        base_model,
+        metres_per_px,
     )
 
     # The survey-wide "neighbours" bow prior (`_predict_side`), from
     # every edge's own *primary* samples -- computed once here, not per
-    # cell, since a global median is the fallback's whole point.
+    # cell, since a global median is the fallback's whole point. Also
+    # `_anchor_fits_cell`'s own bootstrap (rough `t` for ordering a
+    # sample along its edge), so it is computed before attribution.
     rough_by_key = {
         edge.key: _rough_chord(edge, base_model)
         for cell in cell_list
         for edge in cell_edges(cell)
     }
+    anchor_by_cell = _attribute_anchor_clicks(
+        cell_list,
+        crossing_clicks_list,
+        states,
+        controls_by_edge,
+        secondary_by_edge,
+        owner,
+        rough_by_key,
+    )
     curve_by_key = {
         key: fit_edge_curve_px(*rough_by_key[key], [c.px for c in samples])
         for key, samples in controls_by_edge.items()
@@ -1218,6 +1528,26 @@ def fit_cells(
         curves: dict[Side, EdgeCurve] = {
             side: fit_edge_curve_px(*_rough_chord(edge, base_model), samples[side])
             for side, edge in zip(SIDES, cell_edges(cell), strict=True)
+        }
+        # Each side's own chord is pinned to the cell's own 4 corner
+        # positions (`_cell_corners`, "U20 correction 2") rather than
+        # left as its own independently-extrapolated endpoint; `bow` is
+        # then refit against that pinned chord (`_fit_bow`). `n_samples`
+        # is carried over unchanged -- pinning only moves a_px/b_px,
+        # never changes how much real data a side has.
+        corners = _cell_corners(cell, curves)
+        curves = {
+            side: EdgeCurve(
+                corners[_SIDE_ENDS[side][0]],
+                corners[_SIDE_ENDS[side][1]],
+                _fit_bow(
+                    corners[_SIDE_ENDS[side][0]],
+                    corners[_SIDE_ENDS[side][1]],
+                    samples[side],
+                ),
+                curves[side].n_samples,
+            )
+            for side in SIDES
         }
         n_sides = sum(1 for c in curves.values() if c.n_samples > 0)
         empty = ResidualStats.from_values([])
@@ -1243,7 +1573,7 @@ def fit_cells(
                 (),
                 "needs_click",
                 f"only {n_sides} usable side(s) of 4, need at least {MIN_USABLE_SIDES}",
-                _requested_click_for_cell(cell, missing),
+                _requested_click_for_cell(cell, missing, states),
             )
             continue
         held_errors_px: list[float] = []
@@ -1279,7 +1609,7 @@ def fit_cells(
         requested = None
         if verdict != "good":
             missing = [s for s in SIDES if curves[s].n_samples == 0]
-            requested = _requested_click_for_cell(cell, missing)
+            requested = _requested_click_for_cell(cell, missing, states)
         results[cell] = CellFitResult(
             cell, model, n_sides, held_out, check_errors, verdict, reason, requested
         )

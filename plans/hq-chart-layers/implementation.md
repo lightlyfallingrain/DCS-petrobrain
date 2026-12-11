@@ -1509,3 +1509,164 @@ This also explains the 10 "bad" cells produced by confirming dots at their predi
 
 **Fix:** attribute an anchor at a seam crossing to the cells whose own measured lines pass nearest
 to it, so the user does not have to choose. Ask for a seam crossing once per side.
+
+### Implementation: anchors at seam crossings apply per side (2026-12-11)
+
+Two findings, both fixed in this pass (the second arrived from the main loop mid-task, after a
+comparison of the 40 live anchors against their own nearest traces, and was addressed before this
+one was reported done).
+
+**Finding 1 (the task as briefed): an anchor applied to every cell touching its corner.** Fixed by
+attributing each `anchor` click per cell (`_attribute_anchor_clicks`/`_anchor_fits_cell`,
+`paper_sheets.py`): for each cell whose bounds contain the click's lat/lon (up to four at an
+ordinary crossing), the click is projected onto that cell's own two measured sides through that
+corner (its meridian side and its parallel side, each fit from graticule samples only, never from
+another anchor) and accepted only if it falls within `ANCHOR_CORNER_TOLERANCE_PX` (6 px) of every
+side that has real data; a side with no real data says nothing, and a cell with neither side
+measured accepts unconditionally (nothing to check it against -- exactly the cell that would have
+requested the click). Processed in click order, latest-per-corner-per-cell wins, same convention as
+`overrides_from_clicks`. Seam *ownership* (`resolve_cell_seam_ownership`) keeps reading every
+candidate's anchors unattributed, since it is a same-vs-different-sheet classification tolerant of
+a wrong anchor on one side, not a position estimate -- unaffected by this change.
+
+A requested click now also names which sheet the cell is on, when the corner is a seam crossing
+(`_sheet_position_label`, used by `_requested_click_for_cell`): `"click 36N 34E (south sheet)"` /
+`"(north sheet)"` / `"(west)"` / `"(east)"`, checked against the two sides of the cell that actually
+meet at that corner, so an unrelated seam elsewhere on the cell's boundary never mislabels it. Away
+from a seam the label is unchanged (bare lat/lon).
+
+**Finding 2 (main loop's correction, mid-task, the bigger cause of bad cells): a side's own chord
+was the trace's nearest sample, extrapolated, not the true corner.** Main loop's own measurement: 40
+live anchors agreed with their own nearest trace to 0-2 px *perpendicular*, while the traces
+themselves stopped 5-30 px short of the crossing *along the line* (ink clutter -- labels, ticks --
+right at a graticule intersection). `fit_edge_curve_px`'s chord is an ordinary-least-squares fit of
+`(x, y)` against `t`, evaluated at `t=0`/`1` -- i.e. extrapolated along the edge's own length, the
+one direction that fit's slope is least certain, straight into the gap the clutter leaves. Cells
+built from that extrapolated corner held out 480-500 m regardless of how good the anchor was.
+
+**Fix:** `_cell_corners` (`paper_sheets.py`) computes each of a cell's 4 corners as the geometric
+intersection (`_line_intersection`, standard two-point-form line crossing) of the two sides that
+meet there, rather than trusting either side's own extrapolated endpoint. Each side's own direction
+is still fit from its own samples (unaffected), but the *position* along that direction is now
+pinned by the *other*, roughly perpendicular side's own perpendicular constraint -- which does not
+need extrapolating along anything. Falls back to the one available side's own endpoint when its
+partner at a corner has no real data, and to the rough (base-model) corner when neither does, same
+shape as the design it replaces. `fit_cells`'s per-cell loop rebuilds all 4 `EdgeCurve`s from the
+pinned corners immediately after the initial per-side fit, with `bow` refit against the new chord
+(`_fit_bow`, factored out of `fit_edge_curve_px` so both call sites share one implementation);
+`n_samples` carries over unchanged, since pinning only moves `a_px`/`b_px`.
+
+Anchor attribution (`_anchor_fits_cell`) checks **perpendicular** distance only
+(`_chord_param`'s `perp`), never the Euclidean distance to a side's own corner -- a side's own
+along-the-line corner is exactly the unreliable quantity `_cell_corners` exists to fix, so a check
+that leaned on it would be circular (main loop's own instruction: "check perpendicular distance
+only, never distance along a line").
+
+**`ANCHOR_CORNER_TOLERANCE_PX = 6.0`**, justified from the Stage 2.4b correction's own control
+measurement (`implementation.md`, above: bow-removed max residual ~8.6 px on a meridian, ~2.6 px on
+a parallel): 6 px sits above the parallel's own noise ceiling and inside the meridian's -- loose
+enough not to reject an honestly-placed click on a well-measured line, tight enough to reject the
+~10 px seam jog the real crossings showed, and the plan's own example size.
+
+#### Files Changed
+
+- `src/raster_chart_viewer/paper_sheets.py` -- `_SIDE_ENDS`/`_SIDES_FOR_CORNER` (each side's own two
+  ends, and each corner's own two sides); `ANCHOR_CORNER_TOLERANCE_PX`; `_sheet_position_label`,
+  threaded into `_requested_click_for_cell` (now takes `states`); `_fit_bow` (factored out of
+  `fit_edge_curve_px`'s tail); `_line_intersection`, `_cell_corners`; `_anchor_fits_cell`,
+  `_attribute_anchor_clicks`; `fit_cells` rewritten to attribute anchors before building per-cell
+  samples (ownership still reads them unattributed) and to pin every cell's 4 corners before the
+  held-out check, model and verdict.
+- `tests/test_paper_sheets.py` -- see Tests Added below; no other file needed a change (the server's
+  generic `label`/`"cells"` validation and the JS renderer already pass the new label text and
+  per-cell quads through as-is, per the task brief's own "nothing else changes in the UI").
+
+#### Tests Added
+
+- `test_attribute_anchor_clicks_splits_a_seam_crossing_per_side` -- a synthetic 10 px jog (dtx = 320
+  m at `_METRES_PER_PX = 32.0`), one anchor per side; each goes only to its own cell
+  (`_attribute_anchor_clicks`, checked directly) and the end-to-end `fit_cells` verdict is `good` on
+  both sides.
+- `test_attribute_anchor_clicks_a_single_anchor_does_not_touch_the_other_sides_cell` -- with only one
+  side's anchor on record, the other side's cell gets nothing.
+- `test_attribute_anchor_clicks_reaches_all_four_cells_on_a_non_seam_crossing` -- an anchor at an
+  ordinary interior crossing reaches all four surrounding cells, same as shared graticule data
+  already does.
+- `test_attribute_anchor_clicks_accepts_a_missing_side_cells_own_request` -- a cell with no measured
+  line on either side of a corner accepts an anchor there unconditionally.
+- `test_requested_click_labels_the_sheet_side_at_a_seam_crossing` /
+  `test_requested_click_has_no_side_label_away_from_a_seam` -- the label text, both at a seam and
+  away from one.
+- `test_line_intersection_recovers_the_crossing_of_two_known_lines` /
+  `test_line_intersection_is_none_for_parallel_lines` -- direct, hand-computed checks of
+  `_line_intersection` itself.
+- `test_cell_corners_recovers_the_shared_corner_even_when_each_sides_own_extrapolation_disagrees` --
+  the second finding's own defect, reproduced deterministically: each side's own reported corner is
+  25-40 px from the truth along its own direction, yet the intersection recovers the truth exactly.
+- `test_cell_corners_falls_back_to_the_one_available_sides_own_endpoint` -- with only one side
+  measured, the corner is that side's own endpoint, not the other side's rough guess.
+
+Every new test was confirmed red under a deliberate, targeted break of the mechanism it covers
+(`_line_intersection` forced to return `None`, `_anchor_fits_cell`'s tolerance check forced to
+always-accept and then effectively-zero, `_sheet_position_label` forced to `""`, `_cell_corners`'s
+single-side fallback branches swapped) and green again after restoring, per file diffed byte-for-
+byte against a backup rather than by eye.
+
+#### Checks
+
+- `ruff format --check .`: pass
+- `ruff check .`: pass
+- `mypy --strict src`: pass (14 source files)
+- `mypy --strict tests/test_paper_sheets.py`: pass
+- `pytest -q`: 314 passed, 1 skipped (same pre-existing skip as every prior stage)
+- `node --test tests/js/*.test.mjs`: 296 passed (no JS file touched)
+
+#### Real-data check (Syria 32 m, same cached survey/clicks as the Stage 2.4b correction run: 2740
+accepted samples, 224 edges, 89 clicks -- 40 anchors, 49 seam toggles, 0 check)
+
+| verdict | before (Stage 2.4b correction) | after (this pass) |
+|---|---|---|
+| `good` | 86 | **104** |
+| `needs_click` | 37 | **20** |
+| `bad` | 1 | **0** |
+
+Held-out-side error, cells with a check: before -- median of medians 23.0 m, p90 of medians 37.8 m,
+**max of maxes 756.1 m**; after -- median of medians 23.1 m, p90 of medians 36.1 m, **max of maxes
+178.8 m**. The one `bad` cell before this pass, `(31, 34)` (median 55.1 m / max 756.1 m), is gone;
+the worst cell now is `(31, 31)` at median 58.4 m / max 146.7 m, `needs_click`, not `bad`.
+
+The five cells the coordinator named are all `good` after this pass: `(31, 35)` 32.6/108.2 m,
+`(31, 36)` 36.4/133.9 m, `(31, 38)` 27.9/149.6 m, `(35, 34)` 20.9/78.7 m, `(35, 35)` 25.7/120.1 m
+(median/max). `(31, 34)`, not named but the one `bad` cell before this pass, is also now `good`
+(11.9/140.6 m).
+
+**Anchor attribution, by crossing** (`anchor_attribution_report.py`, scratch, comparing each
+anchor's naive pre-fix target set -- every cell whose bounds contain its lat/lon -- against where
+`_attribute_anchor_clicks` actually placed it): of the 40 anchor clicks (39 distinct crossings, one
+crossing carries two), **21 of 39 anchored crossings (54%) had the anchor rejected for at least one
+of its naive target cells** -- from rejected for a single one of the four (e.g. `32N 36E`, kept only
+for `(31, 36)`) to rejected for all four (e.g. `31N 31E`, `31N 37E`, `32N 40E`, `32N 41E`, `36N 35E`
+-- none of those cells' own measured lines agreed with that particular click within tolerance,
+which the per-cell `reason` field and a follow-up `needs_click` make visible rather than silent).
+Script, inputs and outputs are scratch, not committed, per the task brief.
+
+#### Notable Discoveries
+
+- `ProjectionModel.tx`/`ty` are ground metres of the tmerc projection, not chart px -- a `_model`
+  fixture offset of `dtx=10.0` (intended as "10 px") actually moved the synthetic crossing by
+  `10.0 / 32000.0 * 1000.0 = 0.3125` px (`ProjectionModel.latlon_to_px`'s own `u * 1000.0` scaling
+  against `m11=32000.0`). The first draft of `test_attribute_anchor_clicks_splits_a_seam_crossing_per_side`
+  silently passed its attribution assertion for the wrong reason (both anchors landed well inside
+  tolerance of both cells, so "latest wins" picked whichever was processed last) before this was
+  caught by the companion single-anchor test failing outright; fixed to `dtx=320.0` for a true 10 px
+  jog at `_METRES_PER_PX = 32.0`.
+- A degree-1 chord fit through samples with genuine curvature carries a few-px bias **even with
+  full-range sampling that includes the true endpoints** (measured directly: ~1.9-2.0 px on a
+  parallel edge, ~0.1-0.6 px on a meridian, independent of how far the sample set's own central
+  meridian is from the cell) -- sequential chord-then-bow fitting is not the same as a joint fit,
+  and the bias grows further (not dramatically, on this specific synthetic geometry) when the
+  sampled range is additionally restricted away from the ends. The real chart's own 480-500 m figures
+  are far larger than either synthetic effect alone reproduces at a realistic few-degree offset from
+  `shape` -- `_cell_corners`'s own correctness is proven deterministically
+  (`test_cell_corners_recovers_the_shared_corner_...`), and its real-world *impact* is the before/
+  after real-data numbers above, not a synthetic reproduction of the exact 480-500 m figure.
