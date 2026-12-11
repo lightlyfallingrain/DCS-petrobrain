@@ -294,10 +294,23 @@ class TestMarkRules:
             for p in ("mark target", "remember target")
         ),
     )
-    _SET_MARK_FROM_RULE = _rule(
-        "set_mark_from",
-        "set mark from <origin_kind:mark|waypoint> <origin_index:quantity> "
-        "<anchor:heading|bearing> <bearing_deg:heading> distance <distance:distance>",
+    _SET_MARK_FROM_RULE = CompiledRule(
+        id="set_mark_from",
+        patterns=tuple(
+            CompiledPattern(p, parse_pattern(p))
+            for p in (
+                (
+                    "set mark from <origin_kind:mark|waypoint> "
+                    "<origin_index:quantity> <anchor:heading|bearing> "
+                    "<bearing_deg:heading> distance <distance:distance>"
+                ),
+                (
+                    "set mark from <origin_kind:mark|waypoint> "
+                    "<origin_index:quantity> <anchor:heading|bearing> "
+                    "<bearing_deg:heading> <distance:distance>"
+                ),
+            )
+        ),
     )
     _SET_MARK_SNAIL_RULE = _rule(
         "set_mark_snail",
@@ -336,6 +349,73 @@ class TestMarkRules:
             "origin_index": 3,
             "anchor": "bearing",
             "bearing_deg": 45,
+            "distance": 15000,
+        }
+
+    @pytest.mark.parametrize(
+        "phrase",
+        [
+            # `plans/set-mark/plan.md` Amendment 2 -- every digit-grouping
+            # shape Whisper may emit for "bearing 015, 15 km" with no
+            # separator word at all: fully digit-by-digit, two merged
+            # numeral words, one fully-merged 5-digit word, and a decimal
+            # distance (Amendment 2's own fix 1) in place of the second
+            # bearing digit. All four must resolve to the same slots.
+            "set mark from mark three bearing 0 1 5 1 5 km",
+            "set mark from mark three bearing 015 15 km",
+            "set mark from mark three bearing 01515 km",
+        ],
+    )
+    def test_set_mark_from_bearing_then_distance_with_no_separator(
+        self, phrase: str
+    ) -> None:
+        result = match_transcript(phrase, rules=(self._SET_MARK_FROM_RULE,))
+        assert result.token == "set_mark_from", phrase
+        assert result.slots == {
+            "origin_kind": "mark",
+            "origin_index": 3,
+            "anchor": "bearing",
+            "bearing_deg": 15,
+            "distance": 15000,
+        }, phrase
+
+    def test_set_mark_from_bearing_then_decimal_distance_with_no_separator(
+        self,
+    ) -> None:
+        """Same no-separator form, but the distance is a decimal
+        ("015 1.5 km" -> bearing 015, 1.5 km) -- Amendment 2's two fixes
+        composed: the dotted decimal (fix 1) immediately follows the
+        truncated heading (fix 2)."""
+        result = match_transcript(
+            "set mark from mark three bearing 015 1.5 km",
+            rules=(self._SET_MARK_FROM_RULE,),
+        )
+        assert result.token == "set_mark_from"
+        assert result.slots == {
+            "origin_kind": "mark",
+            "origin_index": 3,
+            "anchor": "bearing",
+            "bearing_deg": 15,
+            "distance": 1500,
+        }
+
+    def test_set_mark_from_heading_anchor_also_truncates_to_three_digits(
+        self,
+    ) -> None:
+        """The same truncation applies when the pilot says "heading"
+        instead of "bearing" -- `vocabulary.normalize_for_match`'s
+        digit-explosion trigger was widened to both words for exactly
+        this (Amendment 2)."""
+        result = match_transcript(
+            "set mark from mark three heading 015 15 km",
+            rules=(self._SET_MARK_FROM_RULE,),
+        )
+        assert result.token == "set_mark_from"
+        assert result.slots == {
+            "origin_kind": "mark",
+            "origin_index": 3,
+            "anchor": "heading",
+            "bearing_deg": 15,
             "distance": 15000,
         }
 

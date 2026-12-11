@@ -467,3 +467,64 @@ D7, Stage 4, the Mermaid diagram, R3, U26, U27). Recorded verbatim:
    out-of-range slot value).
 
 Every other decision in this plan is unchanged by this review.
+
+### Amendment 2 (user direction, 2026-12-11, two fix-round defects)
+
+The implementation's own fix round surfaced two real defects (not scope additions) against this
+plan's own Amendment 1. User direction, verbatim:
+
+> *"1 - fix.*
+> *2 - there's already code that expects heading to be three digits, right? use that. Comma not
+> needed. Then "set mark from mark 3 bearing 0 1 5 1 5 km" = bearing 015 deg from mark 3 distance
+> 15 km. alternatively "distance" as key word before distance."*
+
+**Fix 1 — the decimal point was never reachable at all.** Amendment 1's own "1 5 km" = 15,000 m /
+"1.5 km" = 1,500 m distinction turned out to only work for the spoken word "point" —
+`vocabulary.normalize_for_match` stripped every literal "." before `rule_patterns._consume_distance`
+ever saw the words, so "1.5 kilometers" silently read as digit-by-digit "15" (the *wrong* value,
+opposite of the user's own rule), not merely as a documented gap. Fixed in
+`normalize_for_match` itself: a genuine `digits.digits` run — exactly one dot, not chained to
+another dot on either side — is rewritten to the word "point" before the general punctuation strip
+runs. The "not chained" qualifier is load-bearing: this module's own pre-existing convention writes
+a spoken bearing "one eight zero" back as "1.8.0" in some transcripts, and that chain must still
+read as three digits, not a decimal followed by garbage — proved by a dedicated regression test,
+not assumed (`TestDistanceSlot.test_a_dotted_bearing_chain_is_not_mistaken_for_a_decimal`,
+`test_vocabulary.py`'s own pre-existing "1.8.0" case unaffected).
+
+**Fix 2 — a bearing immediately followed by a distance digit run, with no separator, could never
+match.** `<bearing_deg:heading>`'s exact-3-digit grammar and `<distance:distance>`'s digit-by-digit
+grammar are both pure digit runs; with nothing between them the heading slot's old
+greedy-then-reject shape over-consumed into one 4+-digit run and failed outright, for *every* digit
+grouping Whisper might emit ("0 1 5 1 5 km", "015 15 km", "01515 km", "015 1.5 km"). Per the user's
+own hint — the shipped `heading` slot's grammar already *is* "exactly three digits"; the fix is to
+make `_consume_heading` take only its first three and hand the rest back, not to build a second
+mechanism. `_consume_heading` (`rule_patterns.py`) now gathers the whole contiguous digit run
+itself (mirroring `_consume_digit_run`'s own walk, homophones included), reads its first three
+characters as the heading value, and — when those three characters end inside a longer merged
+numeral word ("01515" as one word) — splices that word's remaining digits back into the match's own
+word list as individual single-character tokens, positioned for whatever element comes next.
+
+A tried alternative — widening `vocabulary.normalize_for_match`'s existing bearing-digit-explosion
+(which already turns "180" into "one eight zero" after the literal word "bearing") to also fire
+after "heading" — was reverted: it changes the word *count* downstream of any "heading"/"bearing"
+occurrence, which the **legacy** phrase-fuzzy matcher (`command_matcher._match_legacy`) scores
+independently of this grammar, and it made a bare "heading 315" with no verb wrongly resolve to the
+legacy `scan_bearing_deg` token (caught by `test_flight_rules_matching.py`'s own
+`test_heading_alone_without_the_verb_does_not_match`, a real regression, not a hypothetical one).
+`normalize_for_match`'s own explosion trigger therefore stays scoped to "bearing" only, exactly as
+before; `_consume_heading`'s character-level split needs no help from it and works identically
+whether or not that explosion happened to run.
+
+A second, structural fix was needed alongside it: `_consume_heading`'s mid-match splice mutates its
+own word list, and both `rule_patterns.match_rule_with_ratio` (several patterns of one rule) and
+`command_matcher._match_rules` (every rule, one transcript) call `match_pattern_with_ratio`
+repeatedly against the *same* word-list object. `match_pattern_with_ratio` now matches against a
+private copy of that list, so a splice from one pattern attempt can never leak into the next.
+
+**`set_mark_from` ships two patterns, not one** (`config/rules/marks.lua`), matching the user's own
+"alternatively 'distance' as key word" wording: the literal "distance" between the bearing and the
+distance digits stays the primary, and a second pattern drops it for the no-separator case Fix 2
+now resolves correctly. The user's own comma ("bearing 045, 1 5 km") is still not built — Stage 5's
+original note on why a literal "," can never match a real transcript stands unchanged.
+
+Every other decision in this plan is unchanged by this round.

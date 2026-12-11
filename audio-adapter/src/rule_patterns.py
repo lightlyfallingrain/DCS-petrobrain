@@ -463,17 +463,15 @@ def _consume_distance(words: list[str], idx: int) -> tuple[object, int] | None:
     "point" with nothing after it, a missing/unknown unit word, or a
     value above `MARK_MAX_DISTANCE_M`.
 
-    **The literal "." form the plan also names is not reachable here.**
-    `vocabulary.normalize_for_match` already strips every `.` character
-    before any pattern ever sees the word list (see that function's own
-    "1.8.0" bearing comment) -- a transcript literally containing "3.5"
-    therefore arrives as the single word "35", indistinguishable from "3
-    5" spoken digit by digit, which concatenates to the same value under
-    this slot's own digit-run rule. Only the spoken word "point" can ever
-    reach this function as a decimal marker; this is a genuine gap
-    against the plan's own wording, surfaced in the implementation report
-    rather than built around by giving this one slot a second,
-    un-normalized tokenization path."""
+    **The literal "." form now reaches here too** (`plans/set-mark/
+    plan.md` Amendment 2, user direction 2026-12-11, fixing this
+    module's own earlier gap): `vocabulary.normalize_for_match` rewrites
+    a genuine `digits.digits` run to the word "point" before the rest of
+    its punctuation strip ever runs, so a transcript literally containing
+    "3.5" arrives here as "3 point 5", not the single merged word "35"
+    it used to. The function itself needed no change for this -- it
+    already read "point" as its only decimal marker; only the caller's
+    normalization changed."""
     int_result = _consume_digit_run(words, idx, 1, 6)
     if int_result is None:
         return None
@@ -550,15 +548,73 @@ def _consume_heading(words: list[str], idx: int) -> tuple[object, int] | None:
     <heading_deg:heading>"`), not consumed here -- this function used
     to also require the literal word "heading" at `idx`, which meant
     the real shipped rule needed it twice ("turn heading heading three
-    one five") to ever match at all."""
-    result = _consume_digit_run(words, idx, 3, 3)
-    if result is None:
+    one five") to ever match at all.
+
+    **Takes only its own first three digits, never more**
+    (`plans/set-mark/plan.md` Amendment 2, user direction 2026-12-11:
+    *"there's already code that expects heading to be three digits ...
+    use that"*) -- unlike `_consume_digit_run`'s own ordinary greedy-
+    then-bounds-check shape (used by `angle`/`quantity`/`distance`'s own
+    integer part), this stops as soon as it has three, so a bearing
+    immediately followed by a `distance` slot with no separator word
+    ("bearing 015 15 km", "bearing 01515 km") leaves the trailing
+    digits for that slot rather than folding them into one over-long
+    run and failing outright.
+
+    **Splits mid-word when the three digits end inside a longer numeral
+    token** ("01515" as one word, or "015"+"15" as two) -- a tried
+    alternative that relied on `vocabulary.normalize_for_match` first
+    exploding every digit after the anchor word into its own
+    single-character token was reverted (see that function's own
+    comment): widening the explosion to "heading" changed the word
+    *count* the legacy phrase-fuzzy matcher scores, and made a bare
+    "heading 315" (no verb) wrongly resolve to `scan_bearing_deg`. This
+    function instead gathers the whole contiguous digit run itself
+    (mirroring `_consume_digit_run`'s own walk, including the
+    `_DIGIT_WORD_HOMOPHONES` fuzz), gives back only the words its first
+    three *characters* fully cover, and -- if the third character falls
+    inside a word with digits left over -- splices that word's
+    remaining digit characters back into `words` as their own
+    single-character tokens, positioned exactly where the next element
+    (typically a `distance` slot) will look for them. A run shorter
+    than three characters before a non-digit word (or the end of the
+    utterance) is still a non-match, exactly as `_consume_digit_run`'s
+    own `min_digits` bound would reject it."""
+    contributions: list[tuple[int, str]] = []
+    i = idx
+    while i < len(words):
+        word = words[i]
+        if word in _WORD_DIGITS:
+            contributions.append((i, _WORD_DIGITS[word]))
+        elif word in _DIGIT_WORD_HOMOPHONES:
+            contributions.append((i, _WORD_DIGITS[_DIGIT_WORD_HOMOPHONES[word]]))
+        elif word.isdigit():
+            contributions.append((i, word))
+        else:
+            break
+        i += 1
+    total_digits = "".join(chars for _, chars in contributions)
+    if len(total_digits) < 3:
         return None
-    digit_str, next_idx = result
-    value = int(digit_str)
+    value = int(total_digits[:3])
     if value > 360:
         return None
-    return (0 if value == 360 else value), next_idx
+    value = 0 if value == 360 else value
+    consumed_chars = 0
+    next_idx = idx
+    for word_idx, chars in contributions:
+        if consumed_chars + len(chars) <= 3:
+            consumed_chars += len(chars)
+            next_idx = word_idx + 1
+            if consumed_chars == 3:
+                break
+        else:
+            needed = 3 - consumed_chars
+            leftover = list(chars[needed:])
+            words[word_idx + 1 : word_idx + 1] = leftover
+            next_idx = word_idx + 1
+            break
+    return value, next_idx
 
 
 #: 1-12, for `oclock` -- deliberately a small table of its own rather than
@@ -861,12 +917,25 @@ def match_pattern_with_ratio(
     whose whole pattern is `<degrees:angle>`). `ambiguous` is `True` only
     when some `WordSetElement` position resolved to a near-tie; the
     caller (`command_matcher._match_rules`) folds this into the same
-    `MatchResult.ambiguous` a cross-rule near-tie already sets."""
-    result = _match_elements(elements, words, 0)
+    `MatchResult.ambiguous` a cross-rule near-tie already sets.
+
+    **Matches against a private copy of `words`, never the caller's own
+    list** (`plans/set-mark/plan.md` Amendment 2): `_consume_heading`
+    can splice a leftover digit back into its own word list mid-match
+    (see its own docstring), and both `match_rule_with_ratio` (several
+    patterns, one rule) and `command_matcher._match_rules` (every rule,
+    one transcript) call this function repeatedly against the *same*
+    `words` list object -- a mutation surviving past the attempt that
+    made it would corrupt every later attempt against that list. Copying
+    once here, rather than inside `_consume_heading` itself, keeps the
+    one-shot-splice trick local to that function without needing every
+    other `SlotType.consume` to know about it."""
+    local_words = list(words)
+    result = _match_elements(elements, local_words, 0)
     if result is None:
         return None
     slots, end, word_ratios, ambiguous = result
-    if end != len(words):
+    if end != len(local_words):
         return None
     ratio = sum(word_ratios) / len(word_ratios) if word_ratios else 1.0
     return slots, ratio, ambiguous

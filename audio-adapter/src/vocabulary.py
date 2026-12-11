@@ -914,8 +914,28 @@ def normalize_for_match(text: str) -> str:
     reorder. Those are matching decisions, and they belong to the matcher
     that has to decide whether to *act* on a phrase, not to a
     normalization step shared with scoring.
+
+    **A "." between two digits is a decimal point, not punctuation --
+    except inside the existing dotted-bearing chain below** (`plans/
+    set-mark/plan.md` Amendment 2, user direction 2026-12-11): "1.5
+    kilometers" must stay distinguishable from digit-by-digit "1 5
+    kilometers" (= 15), so before the general punctuation strip below
+    removes every "." a genuine `digits.digits` run -- exactly one dot,
+    not chained to another one on either side -- is rewritten to the
+    spoken word "point", the one decimal marker `rule_patterns.
+    _consume_distance` already reads. The negative look-around
+    (``(?<!\\d\\.)``/``(?!\\.\\d)``) is what keeps this from re-reading the
+    *other* dotted convention just below ("1.8.0" for a spoken bearing
+    "one eight zero") as a decimal -- that chain has a dot on both
+    sides of its middle digit and is left untouched, still falling
+    through to the ordinary strip exactly as before (confirmed by
+    running both forms, not assumed: `test_vocabulary.py`'s own
+    "Screen bearing 1.8.0" case is the regression this guards). A "."
+    elsewhere (trailing sentence punctuation, "1." with nothing after
+    the dot) is unaffected either way.
     """
     normalized = text.strip().lower()
+    normalized = re.sub(r"(?<!\d\.)(\d+)\.(\d+)(?!\.\d)", r"\1 point \2", normalized)
     for variant in _OCLOCK_VARIANTS:
         normalized = normalized.replace(variant, "o'clock")
     normalized = normalized.replace("-", " ")
@@ -934,6 +954,20 @@ def normalize_for_match(text: str) -> str:
             # bearing scores as a total miss, which is the same class of
             # silent error the clock-digit bridging fixed -- a
             # representation difference reading as a recognition failure.
+            # **Deliberately scoped to "bearing" only, not "heading" too**
+            # (`plans/set-mark/plan.md` Amendment 2 tried and reverted
+            # this widening): it changes the word *count* downstream of
+            # any "heading"/"bearing" occurrence, which the legacy
+            # phrase-fuzzy matcher (`command_matcher._match_legacy`)
+            # scores -- widening it made "heading 315" (no verb) fuzzy-
+            # match `scan_bearing_deg`'s own sample phrasing well enough
+            # to clear `MATCH_FLOOR`, a real regression caught by
+            # `test_flight_rules_matching.py`'s own
+            # `test_heading_alone_without_the_verb_does_not_match`.
+            # `rule_patterns._consume_heading` instead splits a
+            # multi-character numeral word in place at the character
+            # level, so it needs no help from this function to leave a
+            # trailing `distance` slot its own digits.
             words.extend(_DIGIT_NAMES[int(d)] for d in word)
             continue
         after_bearing = word == "bearing"

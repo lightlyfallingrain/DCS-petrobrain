@@ -35,21 +35,31 @@ when.speech(
 -- **Deliberately no comma between `<bearing_deg:heading>` and
 -- `<distance:distance>`**, unlike the plan's own illustrative worked
 -- example ("bearing 045, 1 5 km") -- `vocabulary.normalize_for_match`
--- strips every `.`/`,` before any pattern ever sees the transcript, so
+-- strips every `,` before any pattern ever sees the transcript, so
 -- a literal `,` element can never match a real spoken utterance
 -- (confirmed by running the match, not assumed: `match_pattern` against
 -- a comma-free word list returns `nil` for a pattern containing one).
--- Worse, with no separator at all, `<bearing_deg:heading>`'s own exact-
--- 3-digit grammar and `<distance:distance>`'s digit-by-digit grammar
--- are both pure digit runs: "bearing zero four five one five km" greedily
--- over-consumes into one 5-digit run and the heading slot fails
--- outright, rather than taking the first 3. The literal word
--- "distance" here is the real separator -- not in the plan's own
--- illustrative text, flagged as a necessary deviation.
+--
+-- **Two patterns, not one** (`plans/set-mark/plan.md` Amendment 2, user
+-- direction 2026-12-11): the literal word "distance" between the
+-- bearing and the distance ("bearing 045 distance 1 5 km") stays the
+-- primary separator, and a second pattern drops it entirely ("bearing
+-- 0 4 5 1 5 km") for whatever Whisper hands back with no separator at
+-- all. The two pure digit runs (`<bearing_deg:heading>`'s exact 3
+-- digits, `<distance:distance>`'s digit-by-digit) no longer collide
+-- when adjacent: `rule_patterns._consume_heading` takes only its own
+-- first three digit tokens and leaves the rest for `distance`, relying
+-- on `vocabulary.normalize_for_match` having already exploded every
+-- digit after the "heading"/"bearing" anchor into its own
+-- single-character token.
 when.speech(
   "set_mark_from",
-  "set mark from <origin_kind:mark|waypoint> <origin_index:quantity> " ..
-    "<anchor:heading|bearing> <bearing_deg:heading> distance <distance:distance>",
+  {
+    "set mark from <origin_kind:mark|waypoint> <origin_index:quantity> " ..
+      "<anchor:heading|bearing> <bearing_deg:heading> distance <distance:distance>",
+    "set mark from <origin_kind:mark|waypoint> <origin_index:quantity> " ..
+      "<anchor:heading|bearing> <bearing_deg:heading> <distance:distance>",
+  },
   "always",
   function(s)
     if s.origin_kind == "waypoint" then

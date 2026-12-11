@@ -178,3 +178,62 @@ docstrings with them).
 `mark_target`/`set_mark_from`/`set_mark_snail` are not on the map yet, and the map's own
 `mark_here`/`mark_target` entries are stale (no longer in `TOKENS` or matching the real rules).
 Per the implementer brief, the map itself was not redrawn — that is `/command-map`'s job.
+
+### Fix round, 2026-12-11 (Amendment 2 above)
+
+Two fixes, both already laid out verbatim in `plan.md`'s Amendment 2 — see that section for the
+user's own direction and the reasoning; this entry is the file/test inventory.
+
+**Files Changed**
+
+- `audio-adapter/src/vocabulary.py` — `normalize_for_match` now rewrites a genuine
+  `digits.digits` run (one dot, not chained to another on either side — `(?<!\d\.)(\d+)\.(\d+)
+  (?!\.\d)`) to the word "point" before the general punctuation strip. The pre-existing
+  bearing-digit explosion (after the literal word "bearing") is unchanged and deliberately **not**
+  widened to "heading" — tried and reverted, see below.
+- `audio-adapter/src/rule_patterns.py` — `_consume_heading` rewritten: gathers its own contiguous
+  digit run (digit words, raw numerals of any length, homophones), reads the first three
+  characters as the value, and splices any leftover characters of an over-long word back into the
+  match's own word list as single-character tokens for whatever comes next.
+  `_consume_distance`'s docstring updated (the "." gap it used to name is closed by the caller's
+  own normalization, not by this function). `match_pattern_with_ratio` now matches against a
+  private `list(words)` copy rather than the caller's own list — required once a slot's own
+  `consume` could mutate the word list mid-match, since both `match_rule_with_ratio` and
+  `command_matcher._match_rules` call it repeatedly against one shared list.
+- `body-layer/config/rules/marks.lua` — `set_mark_from` is now two patterns (list form, `[[BL-17]]`
+  multi-pattern): the existing literal-"distance"-keyword form, plus a new one with the bearing and
+  distance slots directly adjacent.
+- `body-layer/config/rules/README.md` — `heading`'s and `distance`'s own table rows updated for
+  the new truncation/splice behaviour and the now-reachable literal "." decimal.
+
+**Tests Added**
+
+- `audio-adapter/tests/test_rule_patterns.py` — `TestHeadingSlotTruncatesBeforeAnAdjacentDigitSlot`
+  (digit-by-digit, two merged words, one fully-merged word needing the mid-word splice, a decimal
+  distance right after, the "heading" anchor word, a short run that still fails); `TestDistanceSlot`
+  `test_a_literal_decimal_point_is_now_recognised` (replaces the former known-limitation test) and
+  `test_a_dotted_bearing_chain_is_not_mistaken_for_a_decimal` (the "1.8.0" regression guard).
+- `audio-adapter/tests/test_command_matcher_rules.py` — `_SET_MARK_FROM_RULE` widened to the
+  two-pattern shape; `test_set_mark_from_bearing_then_distance_with_no_separator` (parametrized over
+  the three no-decimal digit-grouping forms), `test_set_mark_from_bearing_then_decimal_distance_
+  with_no_separator`, `test_set_mark_from_heading_anchor_also_truncates_to_three_digits` — all
+  through the real `match_transcript` path, not just `parse_pattern`/`match_pattern` directly.
+
+**Checks**
+
+- audio-adapter: `ruff format --check` pass (37 files), `ruff check` pass, `mypy src` pass (17
+  source files), full `pytest -q` 628 passed / 2 skipped, `fast-tests.sh audio-adapter` 566 passed
+  / 2 skipped.
+- body-layer: `ruff format --check` pass (254 files), `ruff check` pass, `mypy src` pass (103
+  source files), `fast-tests.sh body-layer` 3386 passed / 4 xfailed; `tools/check_rules.py`
+  standalone and `--adapter-python ../audio-adapter/.venv/bin/python` both `ok: 4 rule file(s)
+  checked`.
+
+**Notable discovery**: the first attempt at Fix 2 (widening `normalize_for_match`'s bearing
+explosion to also fire after "heading") passed every test the plan or the prior implementation
+pass had named, and still broke a real, pre-existing test
+(`test_flight_rules_matching.py::TestTurnHeadingAbsolute::test_heading_alone_without_the_verb_does_not_match`)
+in a file this fix round never touched otherwise — found only by running the *full* audio-adapter
+suite before declaring done, not the targeted/fast selection. Flagging per this role's own standing
+instruction on scoping verification to the containing mechanism rather than the edited line: a
+shared normalization function has call sites well outside the one grammar being fixed.
