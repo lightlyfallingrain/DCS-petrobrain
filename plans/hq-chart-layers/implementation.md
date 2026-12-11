@@ -1493,3 +1493,19 @@ failure the way the original run's six fully-measured cells holding out past 1 k
   scale (vs. the real chart's 32 m/px) had been silently amplifying this by roughly 10x; the fix
   (match the real chart's scale) made the fixtures' own residuals consistent with the independent
   control measurement.
+
+### User session #3: seam crossings have two positions (2026-12-11)
+
+Screenshot at 36N 34E. User: *"There are problmes like this The longituted at map seam do not align."*
+
+The 34E meridian of the sheet south of 36N and that of the sheet north of it meet the 36N seam at
+two different points, several px apart horizontally. The single predicted dot sits between them.
+So:
+- a seam crossing has **one position per sheet**;
+- an `anchor` labelled only by lat/lon cannot say which one it is;
+- applied to every cell at that corner, it is wrong for the cells on the other side.
+
+This also explains the 10 "bad" cells produced by confirming dots at their predicted position.
+
+**Fix:** attribute an anchor at a seam crossing to the cells whose own measured lines pass nearest
+to it, so the user does not have to choose. Ask for a seam crossing once per side.
