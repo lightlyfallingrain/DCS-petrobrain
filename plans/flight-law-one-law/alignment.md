@@ -1861,3 +1861,77 @@ as amendment 13's matching finding was.
   match how `M.collective_rates` is structured (the pedal line and the height plan's sink bound are two
   separate mechanisms). Should the Implementer add a named sink-rate cap to D14-7 itself (first cut: B6's
   2.5 m/s), or is "inside the 10 % band" the limit you meant, with the rate left to whatever that produces?
+
+**Resolved before amendment 15, by the plan itself.** `D14-7` (plan.md line 6485) now carries `sink_room =
+clamp((sink_max(V) − sink_now) ÷ sink_fade, 0, 1)` on the lowering side, cited as "main-loop note after the
+plan check of 2026-12-11, alignment Finding 1", with a built test and a counterfactual. Finding 1 above is
+closed; this is not re-opened by amendment 15.
+
+## Amendment 15, 2026-12-11
+
+DCS World video game add-on; the simulated Mi-24P. Checked against `plans/flight-law-one-law/plan.md`
+section 1.26 (`9e751bcd`), `diagnosis-card12.md` (`35112bf6`), `docs/acceptance/2026-12-11-bl-b154-card12-flight.md`,
+the goal check's OL1, OL2, OL3, OL9, OL10, OL12, OL13, OL14, and root `CLAUDE.md` "Sane values, always". No
+code is changed by this pass (design only).
+
+**Verdict:** ALIGNED. Every one of D15-1 to D15-7 traces to a named symptom in `diagnosis-card12.md`, every
+new or changed threshold is a first cut with a stated range, and the one ranking decision this amendment
+makes (D15-3) states the "sane values" order from root `CLAUDE.md` explicitly and builds to it. Two
+decisions are open (U107, U108); both recommended answers and their alternatives are checked below and
+neither direction moves the verdict.
+
+| expectation | stage | status |
+|---|---|---|
+| OL1 (never out of hand by his own doing) | D15-1 to D15-3 | met — closes the measured failure (card 12: sank 508→286 m at 2.1–2.6 m/s with no exit); the seed fix (D15-1) removes this flight's exact cause, D15-2/D15-3 give the real pedal-out case the exit it lacked |
+| OL2 (unwanted movement dies out) | D15-6 | met — the sideslip-at-rest fix is a fixed point (dd), not a new oscillation; the drift-hold's bound (`drift_bank_max_deg`) is unchanged |
+| OL3 (fast movement gets a fast correction) | D15-2 | met — clauses (b), (c), (d) move from 1.0 s to 0.2 s; a first cut with a stated range, named as "at once, less a flicker" |
+| OL9 (any combination progresses) | D15-5 | met — fixes the measured case (symptom 3b) where a reversed speed goal could not be flown at all while the plan waited; checked and fixed for heading too, "in force at every speed" |
+| OL10 (at rest: ball centred, no turn wanted) | D15-6 | met, narrowed as already settled — `beta_use` fades toward 0° as λ falls, so the ball is *not* centred at 60–100 km/h by design (inherited from today's law, Finding 5 of the goal check); the plan discloses this residual sideslip as "a finding in passing" and asks U108 rather than asserting it is right |
+| OL12 (±10 %, temporarily; sustained offset fails) | D15-2 clause (b); D15-3 | met — the band gate is unchanged, only the exit from a band violation is made faster; D15-3's floor exception is bounded to the pedal's last 0.05, not a new tolerance |
+| OL13 (limits are numbers he stays inside, not switches) | D15-2, D15-3 | met — every new threshold (0.2 s, `ped_margin_floor`, `yaw_out_fast_s`) is a named, bounded constant with a range; no new behaviour mode is introduced, only faster exits from the existing ones |
+| OL14 (protection only adds a demand; order controllable, ground, routine) | D15-3 | met, and the clearest trace in this amendment — D15-3 states the rank from root `CLAUDE.md` by name ("the pedal on its stop is controllability, first; the floor is a protective need, second; the height band and the plan's sink bound are the routine profile, third") and builds exactly to it: the pedal stop is never exceeded under any clause |
+| U104 (hold 60 km/h after speed-up) | unchanged by 1.26 | met (carried, not touched) |
+| U105 (keep the descend rate within limit) | D14-7's `sink_room`, pre-dating 1.26 | met (resolved before this amendment; see above) |
+| U107 (open — may the collective rise at the floor while the pedal is on its stop?) | D15-3 | deferred → U107 (plan's own Decisions block, 1.26 (8)); recommended answer (0.0, the pedal's last 0.05) keeps the first rank (never past the stop) and gives the floor something during the 12 s speed-up takes; the "0.05, no release" alternative is also named and does not change this verdict — it leaves the floor to the existing 10 % dip and the 6 m/s hand-back, both already-accepted bounds, for up to 12 s rather than indefinitely as card 12 showed |
+| U108 (open — sideways-of-nose rest between 25 and 80 km/h) | D15-6 | deferred → U108 (1.26 (8)); the recommended "yes for now" is the smallest change that gives OL10's "nose on heading" everywhere and is explicitly judged against part A's reference on card 12, not asserted as correct; the alternative ("moves along the nose, holding bank") is named as its own future amendment, so neither answer leaves anything undisclosed |
+
+### Findings
+
+None. The amendment's own "Weighed and not taken" (D15-6), "What this does not close" (D15-2) and Risks
+(1.26 (7)) sections already carry the residual gaps a plan-aligner pass would otherwise raise — each is
+named, bounded or has a named test, and none is a silent narrowing of an OL or a U-decision.
+
+### Whole-plan check — 2026-12-11 (amendment 15 against 13 and 14)
+
+Only one amendment (15) since the last whole-plan check (amendments 11, 12a, 13, 14, above), so the
+two-amendments trigger is not yet met; this section is produced because it was asked for directly, scoped
+to 15 against 13 and 14 only.
+
+| amendment | earlier decision/mechanism touched | meaning changed in flight? | finding |
+|---|---|---|---|
+| 15 (D15-5, speed/heading plan wait-release, "in force at every speed") | 13 (D13-1/D13-2, the 280 km/h bound built in `step_references`) | no — D15-5 unsticks the reference's *rate* when it points away from the goal; it does not touch the bound that clamps the *goal* itself. A reversed goal still clamps at 280 first, exactly as 13's own tests prove | none |
+| 15 (D15-5) | 14 (D14-8, speed-up writes the stored goal to `max(goal, 60)` once) | **yes, and the dependency runs the other way round from amendment 14's own whole-plan check:** card 12 symptom 3b showed that *without* D15-5 a goal written by D14-8 (or by the player) can arrive while the plan is still waiting on an old, wrong-signed rate and never take effect. D15-5 is the fix that lets D14-8's own write actually reach the aircraft. Checked: D15-5 only releases the wait "inside its own bounds" (the plan's existing S-curve), so it does not let D14-8's write overshoot — it makes the write effective, not larger | none — a dependency disclosed by diagnosis, not a new risk |
+| 15 (D15-6, one `beta_use` for every reader, λ-blended) | 14 (D14-4/D14-5, the λ blend and `beta_rest` learnt only at λ = 1) | no new input wired in — `beta_use` is a pure function of `beta_rest` and λ, both already read by amendment 14's mechanisms; the plan states explicitly that D14-4's zero-drift-at-hover guarantee (OL10, Finding 5) is unchanged, and this check confirms no new input to the drift-hold's goal besides the existing `beta_use` substitution | none |
+| 15 (D15-3, the floor may spend the pedal's last 0.05) | 14 (D14-7, the pedal line's own `hold`/`sink_room` gating) | no — D15-3 adds a one-step margin change (`ped_margin_floor` in place of the fixed 0.05) to the same line, read only when `floor_binding`/`terrain_binding` is true (protective, not routine); it does not widen when the line may act, only how much pedal room the floor's protective need may spend inside the existing controllability bound | none — checked against the BL-16 shape (an uncapped protective branch fed by a routine want): the branch's input is still only the floor's own protective flags, and its output is capped at a named margin, never past the stop |
+
+**Checking "the speed-up for control" and "the floor's need" against their own names, per the BL-16 retro's
+step 3 (again, after amendment 15):** D15-2's four clauses all read state that is either an aircraft limit
+(pedal left), a routine goal's own band/bound (height, sink), or a protective flag (floor/ground need) —
+no clause reads a routine *want* (a player-commanded climb or speed, as distinct from the aircraft's state
+relative to that want). D15-3's floor exception reads only `floor_binding`/`terrain_binding`, the same
+protective flags D9-5 already used, not a routine goal. Neither mechanism takes the BL-16 shape.
+
+**Sane values, always — checked against root `CLAUDE.md`.** D15-3 is the one place this amendment ranks
+demands, and it names the rank in the same order the root file gives (controllability, then protective,
+then routine) rather than inventing its own. Every new constant (`yaw_out_fast_s`, `ped_margin_floor`,
+`slip_rest_blend`) carries a range and a reckoned physical consequence (D15-3's 0.0: "about 0.13 of
+collective, about 0.7 m/s² of lift"), not a bare number.
+
+### Questions for the user
+
+- U107 and U108 are open in the plan itself (1.26 (8)) and not duplicated here. For U107, one framing this
+  check adds: the recommended answer (0.0) means the floor gets about 0.7 m/s² of lift for up to 12 s while
+  the pedal is on its stop; the alternative (0.05, no release at all) means the floor relies solely on the
+  existing 10 % dip and the 6 m/s hand-back for that same 12 s. Both are bounded and neither breaks OL1 or
+  OL14's rank — the choice is how much the floor may draw on the pedal's very last margin, not whether the
+  stop itself may be exceeded (it may not, either way).
