@@ -4144,8 +4144,6 @@ def _f4_scenario(
     crew_console = CrewConsole(
         store=runner.store,
         tasks=runner.tasks,
-        mark_here_fn=body_module._mark_here_fn(memory, runner),
-        mark_target_fn=body_module._mark_target_fn(memory, runner),
     )
     output = io.StringIO()
     crew_console.output = output

@@ -247,17 +247,13 @@ VOICE_ONLY_TOKENS: tuple[str, ...] = (
         # reviewer rather than silently absorbed.
         "weapons_armed",
         "weapons_safe",
-        # `mark here` / `mark target` (`plans/bl8-mission-memory/plan.md`
-        # Decision 6) -- the commanded half of mission memory, reachable
-        # by voice and by the brain tool only, deliberately no new F10
-        # radio-menu entry (BL-10's own instruction not to re-expand that
-        # tree). Plain, slot-free phrases, the same posture `drop_target`/
-        # `disengage`/`observ_on` already have: `mark_here` writes
-        # ownship's current position, `mark_target` writes the currently
-        # selected target's believed position. **Unbenched**, like every
-        # token added here without a re-recorded corpus.
-        "mark_here",
-        "mark_target",
+        # `mark_here`/`mark_target` moved off this table onto Lua rules
+        # (`config/rules/marks.lua`) by `plans/set-mark/plan.md` Stage 5 --
+        # the same migration `turn_heading_relative` already went
+        # through, `[[BL-17]]` Stage 2. `command_matcher._parse_mark_
+        # slots`'s own referent branch ("mark it"/"mark that") still
+        # returns the bare string `"mark_target"` directly, with no
+        # `TOKENS` membership needed, matching that same precedent.
         # `radio check` / `good morning|day|evening|night petrovich`
         # (`[[BL-B81]]`, `plans/radio-check/plan.md`) -- the user's own
         # stated reason: "if intercom is off, there's no response. This
@@ -668,20 +664,9 @@ PHRASES: dict[str, tuple[str, ...]] = {
     # hedge against yet.
     "weapons_armed": ("weapons armed",),
     "weapons_safe": ("weapons safe",),
-    # `mark here` -- writes ownship's current position (`plans/
-    # bl8-mission-memory/plan.md` Decision 6). Plain, slot-free phrase,
-    # matching `drop_target`'s own posture. "remember this location" is
-    # the longer, less clipped way this speaker might actually say it --
-    # phonetically distinct from every existing anchor verb (`scan`,
-    # `watch`, `follow`, `report`, `cancel`, `stop`, `silence`, `select`,
-    # `set`, `drop`, `step`, `engage`, `disengage`, `observ(e)`), so it
-    # does not risk the "quiet"/"quite" collision `report_all`'s own
-    # comment warns about.
-    "mark_here": ("mark here", "mark this position", "remember this location"),
-    # `mark target` -- writes the currently selected target's believed
-    # position (reuses `select_target`'s notion of "currently selected").
-    # Same posture as `mark_here` above.
-    "mark_target": ("mark target", "remember target"),
+    # `mark_here`/`mark_target`'s own phrasings moved onto Lua rules
+    # (`config/rules/marks.lua`) by `plans/set-mark/plan.md` Stage 5 --
+    # see `TOKENS`'s own comment above for why removing them is safe.
     # `radio check` (`[[BL-B81]]`) -- a plain, slot-free phrase, matching
     # `drop_target`'s posture: one exact wording, no recorded ambiguity to
     # hedge against yet.

@@ -1181,14 +1181,6 @@ DISPATCHED_COMMAND_TOKENS: frozenset[str] = frozenset(
         "cancel_watch",
         "stop_talking",
         "silence",
-        # BL-8 Stage 3 (`plans/bl8-mission-memory/plan.md` Decision 6) --
-        # `_handle_mark_here` always returns a readback or a "no mission
-        # memory configured" line; `_handle_mark_target` additionally
-        # returns "no target selected"/"no such contact" for the two
-        # missing-input cases. Neither needs the no-return-value
-        # exemption.
-        "mark_here",
-        "mark_target",
         # `[[BL-B81]]` -- the radio check / greeting, an ordinary command
         # like any other: `_handle_radio_check` always returns one fixed
         # line, `_handle_greeting` a readback or a "say again" line for a
@@ -1534,27 +1526,16 @@ class CrewConsole:
     #: `scan_*` token reports "no task store configured" and "Cancel Task"
     #: always reports "no pending task", rather than raising.
     tasks: TaskStore | None = None
-    #: BL-8 Stage 3 (`plans/bl8-mission-memory/plan.md` Decision 6) -- the
-    #: commanded-mark path, injected as plain closures rather than a
-    #: `mission_memory.store.MissionMemory` field: Decision 1's import
-    #: direction forbids any module in `belief/` (this one included) from
-    #: importing `mission_memory` at all, so `body.py` (which sits
-    #: outside `belief/` and may import both) builds these two closures
-    #: over the live `MissionMemory` instance its poll loop writes
-    #: observed entries into, and this console only ever sees a plain
-    #: `str` readback in return -- the same "inject a callable, the caller
-    #: builds it" shape `transcript_log`/`speech_log_sink` already use
-    #: above. `mark_here_fn` takes `now_sim`; `mark_target_fn` takes
-    #: `(contact_id, now_sim)`. `None` (the default, when a test builds a
-    #: `CrewConsole` without wiring it) means both mark commands report
-    #: "no mission memory configured" rather than raising.
-    mark_here_fn: Callable[[float], str] | None = None
-    mark_target_fn: Callable[[str, float], str] | None = None
     #: `plans/brain-tool-calls/plan.md` D2 -- the one closure
     #: `_handle_brain_tool_call` calls to actually execute a validated
     #: tool call, built by `body.py`'s `_run_brain_tool_fn` the same
     #: "inject a callable over live state, this console never captures
-    #: it" way as `mark_here_fn` above (and for the same reason:
+    #: it" way the commanded-mark path's own closures used to (BL-8
+    #: Stage 3, ported onto Lua rules + `rules.actions.MarkActionOps` by
+    #: `plans/set-mark/plan.md` Stage 5 -- see `handle_command`'s
+    #: `mark_here`/`mark_target` dispatch, now reached through
+    #: `enabled_rule_ids` like every other ported command) (and for the
+    #: same reason:
     #: `belief.tool_api.ToolContext` is bound to `runner.store`/
     #: `runner.enrichment`, read live, never to a value this console
     #: would otherwise have to re-import `mission_memory` to reach).
@@ -2370,7 +2351,7 @@ class CrewConsole:
         call, via `_reset_mission_state`'s explicit ordering, the same
         reasoning as `body.ConsolePerceptionRunner.reset_for_new_
         mission`), the injected collaborators (`brain_client`, `output`,
-        `aircraft_client`, `mark_here_fn`, `mark_target_fn`, `transcript_
+        `aircraft_client`, `transcript_
         log`, `speech_client`, `speech_log_sink`, `speech_worker`,
         `audio_adapter_reporter`), and
         `silenced` -- whether a pilot's deliberate mute should survive a
@@ -2443,8 +2424,6 @@ class CrewConsole:
             brain_client=self.brain_client,
             output=self.output,
             aircraft_client=self.aircraft_client,
-            mark_here_fn=self.mark_here_fn,
-            mark_target_fn=self.mark_target_fn,
             transcript_log=self.transcript_log,
             speech_client=self.speech_client,
             speech_log_sink=self.speech_log_sink,
@@ -3898,12 +3877,6 @@ class CrewConsole:
             lines = self._handle_point(now_sim, slots, correlation_id=correlation_id)
         elif token == "where_is_it":
             lines = self._handle_where_is_it(slots)
-        elif token == "mark_here":
-            lines = self._handle_mark_here(now_sim)
-        elif token == "mark_target":
-            lines = self._handle_mark_target(
-                now_sim, slots, correlation_id=correlation_id
-            )
         elif token == "observ_on":
             lines = self._handle_observ_on()
         elif token == "observ_off":
@@ -4715,79 +4688,32 @@ class CrewConsole:
         `attack_target` included."""
         return self._handle_cancel_task(kinds=("attack_target",))
 
-    def _handle_mark_here(self, now_sim: float) -> list[str]:
-        """`mark here` (`plans/bl8-mission-memory/plan.md` Decision 6) --
-        mark ownship's current position. `self.mark_here_fn` is
-        `body.py`'s own closure over the live `mission_memory.store.
-        MissionMemory`; this console never imports that package directly
-        (`mark_here_fn`'s own field docstring)."""
-        if self.mark_here_fn is None:
-            return ["no mission memory configured"]
-        return [self.mark_here_fn(now_sim)]
+    def mark_target_contact_id(self) -> str | None:
+        """`plans/set-mark/plan.md` Stage 5 -- `rules.actions`'s `mark.
+        target()` wrapper's one read of "the currently selected target"
+        (U26: keep exactly today's rule, no new pronoun/referent
+        handling -- `[[BL-B102]]`'s own referent slot covers "mark it"/
+        "mark that" separately, upstream of this method, by resolving to
+        the ordinary `mark_target` token before dispatch ever reaches
+        here). `None` when no attack-run target is currently selected."""
+        target_task = self._active_attack_target_task()
+        if target_task is None:
+            return None
+        return target_task.contact_id
 
-    def _handle_mark_target(
-        self,
-        now_sim: float,
-        slots: dict[str, int | str] | None = None,
-        correlation_id: str | None = None,
-    ) -> list[str]:
-        """`mark target` (`plans/bl8-mission-memory/plan.md` Decision 6) --
-        mark the currently selected attack-run target's believed position,
-        reusing `select_target`'s own notion of "the current target"
-        (`_active_attack_target_task`). The "no target selected" failure
-        is the exact wording every other target-keyed command already
-        uses for the same missing input (`_handle_step`'s own check).
-
-        **`[[BL-B102]]`'s `referent` slot** ("mark it"/"mark that") -- a
-        bare "mark target" with no pronoun stays bound to the attack
-        target as above; `slots["referent"]` instead resolves through
-        `_resolve_referent_target`, exactly as `follow`'s own referent
-        branch does.
-
-        **The write happens here, unconditionally, at command time** --
-        `mark_target_fn(contact_id, now_sim)` records the contact's
-        believed position *now*, which is what "mark target" means when
-        the pilot says it (review, `plans/voice-latency-instrumentation/
-        review.md`, Required Fix 1: an earlier revision deferred this call
-        itself alongside the readback, so `drain_pending_positional_
-        replies` dropping a pending entry on `self.refused` or a mission
-        reset silently discarded a mark the pilot had asked for, with no
-        error and no trace in `--mission-memory` or anywhere else). Only
-        the *spoken* acknowledgement is deferred through `_speak_or_defer`,
-        exactly like every other command in this family -- the write
-        already happened and cannot be lost by a later refusal or reset;
-        at worst its echo goes unspoken. The returned text carries no
-        position (`"mark N set on <contact_id>"`), so there is nothing to
-        re-render against a later tick's belief; the deferred closure just
-        replays the fixed text."""
-        if self.mark_target_fn is None:
-            return ["no mission memory configured"]
-        referent = bool(slots.get("referent")) if slots is not None else False
-        if referent:
-            descriptor = slots.get("descriptor") if slots is not None else None
-            clock = slots.get("clock") if slots is not None else None
-            if not isinstance(descriptor, str):
-                descriptor = None
-            if not isinstance(clock, int):
-                clock = None
-            contact_id, no_match_lines = self._resolve_referent_target(
-                now_sim, descriptor=descriptor, clock=clock
-            )
-            if contact_id is None:
-                return no_match_lines
-        else:
-            target_task = self._active_attack_target_task()
-            if target_task is None or target_task.contact_id is None:
-                return ["no target selected"]
-            contact_id = target_task.contact_id
-
-        text = self.mark_target_fn(contact_id, now_sim)
-        mentions = [Mention(kind="contact", id=contact_id, t_sim=now_sim)]
-
-        def _render(render_now_sim: float) -> list[str]:
-            return [text]
-
-        return self._speak_or_defer(now_sim, correlation_id, _render, mentions=mentions)
+    def mark_referent_target_id(
+        self, now_sim: float, descriptor: str | None, clock: int | None
+    ) -> str | None:
+        """`plans/set-mark/plan.md` Stage 5 -- `rules.actions`'s `mark.
+        target_referent()` wrapper's one read of "it"/"that"
+        (`[[BL-B102]]`). Wraps `_resolve_referent_target` and discards
+        its own `no_match_lines` -- the action layer's `NO_REFERENT`
+        closed reason (D9) already covers every one of those cases with
+        the same wording, so there is nothing for this method to add."""
+        contact_id, _no_match_lines = self._resolve_referent_target(
+            now_sim, descriptor=descriptor, clock=clock
+        )
+        return contact_id
 
     def _active_attack_target_task(self) -> PendingIntent | None:
         """The currently active `attack_target` task, or `None` -- shared

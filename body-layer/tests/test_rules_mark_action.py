@@ -25,6 +25,7 @@ def _fake_mark_ops(
     *,
     here_index: int = 1,
     target_result: dict[str, object] | None = None,
+    target_referent_result: dict[str, object] | None = None,
     exists_found: bool = True,
     from_mark_result: dict[str, object] | None = None,
     snail_result: dict[str, object] | None = None,
@@ -32,6 +33,9 @@ def _fake_mark_ops(
     return MarkActionOps(
         here=lambda: {"ok": True, "index": here_index},
         target=lambda: target_result or {"ok": True, "index": 2},
+        target_referent=lambda descriptor, clock: (
+            target_referent_result or {"ok": True, "index": 2}
+        ),
         exists=lambda index: {"ok": True, "found": exists_found},
         from_mark=lambda origin_index, bearing_deg, distance_m: (
             from_mark_result or {"ok": True, "index": 3}
@@ -65,6 +69,40 @@ def test_mark_here_runs_end_to_end(tmp_path: Path) -> None:
     outcome = run_rule(rule_set, "probe_mark", None, sandbox)
     assert outcome.error is False
     assert outcome.lines == ["mark 5."]
+
+
+def test_mark_target_referent_no_referent_speaks_unable(tmp_path: Path) -> None:
+    ctx = ActionContext(
+        console=_console(),
+        mark_ops=_fake_mark_ops(
+            target_referent_result={"ok": False, "reason": "NO_REFERENT"}
+        ),
+    )
+    sandbox = RuleSandbox()
+    rule_body = (
+        'local r = mark.target_referent("armor", 3)\n'
+        'say("mark " .. digits(r.index) .. ".")'
+    )
+    rule_set = _load(tmp_path, rule_body, ctx, sandbox)
+    outcome = run_rule(rule_set, "probe_mark", None, sandbox)
+    assert outcome.error is False
+    assert outcome.lines == ["Unable, no contact."]
+
+
+def test_mark_target_referent_found_runs_end_to_end(tmp_path: Path) -> None:
+    ctx = ActionContext(
+        console=_console(),
+        mark_ops=_fake_mark_ops(target_referent_result={"ok": True, "index": 9}),
+    )
+    sandbox = RuleSandbox()
+    rule_body = (
+        "local r = mark.target_referent(nil, nil)\n"
+        'say("mark " .. digits(r.index) .. ".")'
+    )
+    rule_set = _load(tmp_path, rule_body, ctx, sandbox)
+    outcome = run_rule(rule_set, "probe_mark", None, sandbox)
+    assert outcome.error is False
+    assert outcome.lines == ["mark 9."]
 
 
 def test_mark_target_no_such_contact_speaks_unable(tmp_path: Path) -> None:

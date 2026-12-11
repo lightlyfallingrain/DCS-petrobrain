@@ -62,6 +62,14 @@ class MarkActionOps:
 
     here: Callable[[], dict[str, object]]
     target: Callable[[], dict[str, object]]
+    #: `plans/set-mark/plan.md` Stage 5 -- "mark it"/"mark that"
+    #: (`[[BL-B102]]`'s referent form, injected onto this same token by
+    #: `audio-adapter`'s `command_matcher._parse_mark_slots` independently
+    #: of whether the Lua pattern's own literal words matched -- see
+    #: `config/rules/marks.lua`'s own `mark_target` handler, which
+    #: branches on `s.referent`). `descriptor`/`clock` mirror `_resolve_
+    #: referent_target`'s own optional qualifiers.
+    target_referent: Callable[[str | None, int | None], dict[str, object]]
     exists: Callable[[int], dict[str, object]]
     from_mark: Callable[[int, int, int], dict[str, object]]
     from_waypoint: Callable[[int], dict[str, object]]
@@ -667,6 +675,24 @@ def _mark_target(ctx: ActionContext, args: dict[str, object]) -> dict[str, objec
     return ctx.mark_ops.target()
 
 
+def _mark_target_referent(
+    ctx: ActionContext, args: dict[str, object]
+) -> dict[str, object]:
+    """`mark.target_referent(descriptor, clock)` -- "mark it"/"mark
+    that" (`[[BL-B102]]`), kept a distinct resolution from `mark.
+    target()`'s attack-run-target rule (U26) rather than collapsed into
+    it; see `MarkActionOps.target_referent`'s own docstring for how the
+    Lua handler reaches this at all despite its pattern's literal words
+    never matching "mark it"."""
+    descriptor = args["descriptor"]
+    clock = args["clock"]
+    assert descriptor is None or isinstance(descriptor, str)
+    assert clock is None or isinstance(clock, int)
+    if ctx.mark_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.target_referent(descriptor, clock)
+
+
 def _mark_exists(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
     """`mark.exists(index) -> {"ok": true, "found": bool}` -- D9's plain
     query, always `ok=true` regardless of whether `index` names a real
@@ -724,6 +750,14 @@ def _mark_snail(ctx: ActionContext, args: dict[str, object]) -> dict[str, object
 MARK_ACTIONS: tuple[Action, ...] = (
     Action(name="here", params=(), invoke=_mark_here),
     Action(name="target", params=(), invoke=_mark_target),
+    Action(
+        name="target_referent",
+        params=(
+            ActionParam(name="descriptor", kind="str", optional=True),
+            ActionParam(name="clock", lo=1, hi=12, optional=True),
+        ),
+        invoke=_mark_target_referent,
+    ),
     Action(
         name="exists",
         params=(ActionParam(name="index", lo=1, hi=9999),),

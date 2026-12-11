@@ -7937,15 +7937,30 @@ def test_mark_it_marks_the_mentioned_contacts_believed_position(
     contact_id = store.contacts[0].id
     marked: list[tuple[str, float]] = []
 
-    def _mark_target_fn(mark_contact_id: str, now_sim: float) -> str:
-        marked.append((mark_contact_id, now_sim))
-        return f"mark set on {mark_contact_id}"
-
     console = CrewConsole(
         store=store,
         enrichment=_enrichment_context(monkeypatch),
-        mark_target_fn=_mark_target_fn,
     )
+
+    # `plans/set-mark/plan.md` Stage 5 -- "mark it" is now dispatched
+    # through the rule engine (`mark_target` is a Lua rule id), so this
+    # fakes `rule_runner` the same way `test_crew_console_rules.py`'s own
+    # fakes do -- a real Lua sandbox is not needed to pin this test's own
+    # subject, which is `console.mark_referent_target_id`'s referent
+    # resolution (`[[BL-B102]]`), not the rule-dispatch machinery itself
+    # (that machinery is `test_rules_mark_action.py`'s job).
+    def _rule_runner(
+        token: str, slots: dict[str, int | str] | None
+    ) -> tuple[list[str], bool]:
+        assert token == "mark_target"
+        assert slots == {"referent": True}
+        resolved_id = console.mark_referent_target_id(1.0, None, None)
+        assert resolved_id is not None
+        marked.append((resolved_id, 1.0))
+        return ([f"mark set on {resolved_id}"], False)
+
+    console.rule_runner = _rule_runner
+    console.set_enabled_rule_ids(frozenset({"mark_target"}))
     console._print(
         ["Armor, two o'clock, far."],
         now_sim=0.0,
@@ -8335,17 +8350,35 @@ class TestCurrentCrewStateCommandsReady:
 
 class TestBrainCommandsAreRealDispatchTokens:
     """`plans/brain-tool-calls/plan.md` D5/Stage 3: `belief.tool_api.
-    BRAIN_COMMANDS`' own docstring claims every member's `name` equals a
-    real `DISPATCHED_COMMAND_TOKENS` entry -- `tool_api.py` cannot import
+    BRAIN_COMMANDS`' own docstring claims every member's `name` resolves
+    to a real dispatch in `handle_command` -- `tool_api.py` cannot import
     `crew_console` to check that itself (the import runs the other way),
     so this is the one place it actually is checked, per that module's
-    own comment."""
+    own comment. A member's `name` is either a static
+    `DISPATCHED_COMMAND_TOKENS` entry or a real shipped Lua rule id
+    (`plans/set-mark/plan.md` Stage 5 ported `mark_here`/`mark_target`
+    off the static table onto `config/rules/marks.lua`, the same
+    migration `turn_heading_relative` already went through -- a rule id
+    is dispatched through `enabled_rule_ids`, never a member of the
+    static set)."""
 
     def test_every_brain_command_name_is_a_real_dispatched_token(self) -> None:
         from belief.tool_api import BRAIN_COMMANDS
+        from rules.actions import ACTION_NAMESPACES, ActionContext
+        from rules.engine import RuleSet
+        from rules.loader import DEFAULT_RULES_DIR
+        from rules.sandbox import RuleSandbox
+
+        sandbox = RuleSandbox()
+        ctx = ActionContext(console=CrewConsole(store=ContactStore()))
+        rule_set = RuleSet.load(DEFAULT_RULES_DIR, sandbox, ACTION_NAMESPACES, ctx)
+        assert rule_set.failures == ()
 
         for command in BRAIN_COMMANDS:
-            assert command.name in DISPATCHED_COMMAND_TOKENS, (
+            assert (
+                command.name in DISPATCHED_COMMAND_TOKENS
+                or command.name in rule_set.rules
+            ), (
                 f"BRAIN_COMMANDS names {command.name!r}, which handle_command "
                 "does not dispatch at all"
             )

@@ -38,6 +38,19 @@ def _rule(rule_id: str, pattern: str) -> CompiledRule:
     )
 
 
+#: `plans/set-mark/plan.md` Stage 5 -- a stand-in for `config/rules/
+#: marks.lua`'s own `mark_target` rule (two literal patterns), just
+#: enough for `match_transcript`'s anchor-word widening; this module
+#: cannot import the real Lua file (module independence).
+_MARK_TARGET_RULE = CompiledRule(
+    id="mark_target",
+    patterns=(
+        CompiledPattern("mark target", parse_pattern("mark target")),
+        CompiledPattern("remember target", parse_pattern("remember target")),
+    ),
+)
+
+
 #: "scan est" scores an identical 0.941 `SequenceMatcher` ratio against
 #: both "scan east" (`scan_bearing_e`) and "scan west" (`scan_bearing_w`)
 #: -- a genuine tie, not an approximation, verified against the real
@@ -961,48 +974,26 @@ class TestWeaponsArmedSafe:
 
 
 class TestMarkHereMarkTarget:
-    """`mark_here`/`mark_target` -- plain, slot-free phrases, the only
-    pilot-usable path to BL-8's commanded marks (voice and the brain tool
-    only, no F10 entry per Decision 6). Found missing entirely at DoD:
-    the tokens were wired into `belief.crew_console`'s dispatch table but
-    never given a phrase here, so no real transcript could ever produce
-    them (`plans/bl8-mission-memory/dod-check.md`)."""
+    """`mark_here`/`mark_target`'s own literal phrasings moved onto Lua
+    rules (`config/rules/marks.lua`) by `plans/set-mark/plan.md` Stage 5
+    -- the rule-matched resolution now lives in `test_command_matcher_
+    rules.py` (mirroring `turn_heading_relative`'s own precedent), not
+    here. What stays here is the no-rules baseline this class's own
+    docstring used to assert directly: with no rules pushed, "mark"/
+    "remember" no longer anchor at all (Stage 1b's "behaves exactly as
+    today with no rules" invariant, from this side)."""
 
-    def test_mark_here_phrasings_resolve(self) -> None:
-        for phrase in ("mark here", "mark this position", "remember this location"):
-            result = match_transcript(phrase)
-            assert result.token == "mark_here", phrase
-            assert result.match_ratio == 1.0, phrase
-            assert result.verb_anchored is True, phrase
-            assert result.ambiguous is False, phrase
-            assert result.slots is None, phrase
-
-    def test_mark_target_phrasings_resolve(self) -> None:
-        for phrase in ("mark target", "remember target"):
-            result = match_transcript(phrase)
-            assert result.token == "mark_target", phrase
-            assert result.match_ratio == 1.0, phrase
-            assert result.verb_anchored is True, phrase
-            assert result.ambiguous is False, phrase
-            assert result.slots is None, phrase
-
-    def test_does_not_collide_with_any_existing_phrase(self) -> None:
-        """Neither new token steals a match that belongs to an existing
-        one, and the reverse: an existing lexically-close phrase
-        ("select target armor north", "drop target") still resolves to
-        its own token, not one of these two."""
-        for phrase, expected in (
-            ("mark here", "mark_here"),
-            ("mark this position", "mark_here"),
-            ("remember this location", "mark_here"),
-            ("mark target", "mark_target"),
-            ("remember target", "mark_target"),
-            ("select target armor north", "select_target"),
-            ("drop target", "drop_target"),
+    def test_mark_phrases_do_not_resolve_with_no_rules_pushed(self) -> None:
+        for phrase in (
+            "mark here",
+            "mark this position",
+            "remember this location",
+            "mark target",
+            "remember target",
         ):
             result = match_transcript(phrase)
-            assert result.ambiguous is False, phrase
-            assert result.token == expected, phrase
+            assert result.token is None, phrase
+            assert result.verb_anchored is False, phrase
 
     def test_ordinary_sentences_do_not_false_fire(self) -> None:
         """Adversarial sentences containing "mark"/"remember" as ordinary
@@ -1545,15 +1536,26 @@ class TestReferentSlots:
         assert result.slots is None
 
     def test_mark_it_and_mark_that_resolve_to_mark_target(self) -> None:
+        """ "mark_target" is Lua-rule-only since `plans/set-mark/plan.md`
+        Stage 5 (`config/rules/marks.lua`), so "mark" only anchors with
+        the real rule's own words in the widened anchor set -- the
+        `_MARK_TARGET_RULE` fixture stands in for it, matching `test_
+        command_matcher_rules.py`'s own `_TURN_RULE` precedent. The
+        referent branch (`_parse_mark_slots`) still resolves this
+        independently of whether the rule's own literal pattern matches
+        "it"/"that" (it does not)."""
         for word in ("it", "that"):
-            result = match_transcript(f"mark {word}")
+            result = match_transcript(f"mark {word}", rules=(_MARK_TARGET_RULE,))
             assert result.token == "mark_target", word
             assert result.slots == {"referent": True}, word
 
     def test_mark_target_stays_hard_bound_with_no_slots(self) -> None:
         for phrase in ("mark target", "remember target"):
-            result = match_transcript(phrase)
+            result = match_transcript(phrase, rules=(_MARK_TARGET_RULE,))
             assert result.token == "mark_target", phrase
+            # Resolves via the rule's own literal pattern now (no slots
+            # of its own), not the referent branch -- same observable
+            # outcome (`slots is None`) either way.
             assert result.slots is None, phrase
 
     def test_watch_it_and_watch_that_dispatch_the_follow_token(self) -> None:

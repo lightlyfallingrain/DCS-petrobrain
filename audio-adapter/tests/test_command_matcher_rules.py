@@ -267,3 +267,86 @@ class TestDigitHomophoneFillerConflict:
         regardless of what rule-matching's own preserved list does."""
         result = match_transcript("scan to the right", rules=(self._HEADING_RULE,))
         assert result.token == "scan_right"
+
+
+class TestMarkRules:
+    """`plans/set-mark/plan.md` Stage 5's four `config/rules/marks.lua`
+    rule ids, matched through the real rule-pattern grammar (not hand-
+    copied strings) -- the same stand-in approach `_TURN_RULE` above
+    uses, since this module cannot import the real Lua file."""
+
+    _MARK_HERE_RULE = CompiledRule(
+        id="mark_here",
+        patterns=tuple(
+            CompiledPattern(p, parse_pattern(p))
+            for p in (
+                "mark here",
+                "mark this position",
+                "remember this location",
+                "mark current position",
+            )
+        ),
+    )
+    _MARK_TARGET_RULE = CompiledRule(
+        id="mark_target",
+        patterns=tuple(
+            CompiledPattern(p, parse_pattern(p))
+            for p in ("mark target", "remember target")
+        ),
+    )
+    _SET_MARK_FROM_RULE = _rule(
+        "set_mark_from",
+        "set mark from <origin_kind:mark|waypoint> <origin_index:quantity> "
+        "<anchor:heading|bearing> <bearing_deg:heading> distance <distance:distance>",
+    )
+    _SET_MARK_SNAIL_RULE = _rule(
+        "set_mark_snail",
+        "set mark snail <letter1:alpha|bravo> <letter2:alpha|bravo> "
+        "<digits:snail_digits>",
+    )
+
+    def test_every_mark_here_phrasing_matches(self) -> None:
+        for phrase in (
+            "mark here",
+            "mark this position",
+            "remember this location",
+            "mark current position",
+        ):
+            result = match_transcript(phrase, rules=(self._MARK_HERE_RULE,))
+            assert result.token == "mark_here", phrase
+            assert result.slots is None, phrase
+
+    def test_mark_target_phrasings_match(self) -> None:
+        for phrase in ("mark target", "remember target"):
+            result = match_transcript(phrase, rules=(self._MARK_TARGET_RULE,))
+            assert result.token == "mark_target", phrase
+
+    def test_set_mark_from_a_mark_with_a_digit_by_digit_distance(self) -> None:
+        """No comma, deliberately -- see `config/rules/marks.lua`'s own
+        comment on why a literal "," can never match after
+        `normalize_for_match` strips it, and why the bare digit runs
+        need the literal word "distance" between them instead."""
+        result = match_transcript(
+            "set mark from mark three bearing zero four five distance one five km",
+            rules=(self._SET_MARK_FROM_RULE,),
+        )
+        assert result.token == "set_mark_from"
+        assert result.slots == {
+            "origin_kind": "mark",
+            "origin_index": 3,
+            "anchor": "bearing",
+            "bearing_deg": 45,
+            "distance": 15000,
+        }
+
+    def test_set_mark_snail_matches(self) -> None:
+        result = match_transcript(
+            "set mark snail alpha bravo 5 dash 1 dash 6",
+            rules=(self._SET_MARK_SNAIL_RULE,),
+        )
+        assert result.token == "set_mark_snail"
+        assert result.slots == {
+            "letter1": "alpha",
+            "letter2": "bravo",
+            "digits": "5-1-6",
+        }
