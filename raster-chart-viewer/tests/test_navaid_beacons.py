@@ -16,6 +16,7 @@ from navaid_beacons import (
     GATE_CANDIDATE_TYPES,
     BeaconEntry,
     gate_candidates,
+    gate_ring_ids,
     parse_beacons_lua,
 )
 
@@ -138,3 +139,25 @@ def test_gate_candidates_excludes_ils_but_keeps_dme_and_airport_homer(
     assert [c.beacon_id for c in candidates] == ["world_0", "airfield21_6"]
     assert {c.beacon_type for c in candidates} <= set(GATE_CANDIDATE_TYPES)
     assert "ILS_GLIDESLOPE" not in GATE_CANDIDATE_TYPES
+
+
+def test_gate_ring_ids_gives_each_beacon_of_a_shared_callsign_its_own_ring() -> None:
+    def beacon(bid: str, kind: str, callsign: str) -> BeaconEntry:
+        return BeaconEntry(bid, "X", kind, callsign, 0.0, 0.0)
+
+    ids = gate_ring_ids(
+        [
+            beacon("world_3", "AIRPORT_HOMER", "KTN"),
+            beacon("world_10", "VOR_DME", "KTN"),
+            beacon("world_20", "TACAN", "AKR"),
+            beacon("world_21", "TACAN", "AKR"),
+            beacon("world_22", "TACAN", "AKR"),
+        ]
+    )
+    assert [(i, b.beacon_id) for i, b in ids] == [
+        ("KTN.NDB", "world_3"),
+        ("KTN.VORDME", "world_10"),
+        ("AKR.TACAN", "world_20"),
+        ("AKR.TACAN.2", "world_21"),
+        ("AKR.TACAN.3", "world_22"),
+    ]

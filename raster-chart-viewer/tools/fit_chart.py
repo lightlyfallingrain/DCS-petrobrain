@@ -2038,17 +2038,13 @@ def cmd_navaid_gate_push(
     )
     radius_px = ring_radius_m / metres_per_px
     rings: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
-    for beacon in candidates:
-        if beacon.callsign in seen_ids:
-            continue
+    for ring_id, beacon in navaid_beacons.gate_ring_ids(candidates):
         centre = fit.xz_to_px(beacon.x, beacon.z)
         if centre is None:
             continue
-        seen_ids.add(beacon.callsign)
         rings.append(
             {
-                "id": beacon.callsign,
+                "id": ring_id,
                 "ring_px": [round(centre[0], 1), round(centre[1], 1)],
                 "radius_px": round(radius_px, 1),
             }
@@ -2204,7 +2200,7 @@ def cmd_navaid_gate_report(
     candidates = navaid_beacons.gate_candidates(
         navaid_beacons.parse_beacons_lua(beacons_path)
     )
-    by_callsign = {b.callsign: b for b in candidates}
+    by_ring_id = dict(navaid_beacons.gate_ring_ids(candidates))
 
     base = _calibration_base(server, terrain, tier)
     status, body = _http_json("GET", base)
@@ -2218,7 +2214,7 @@ def cmd_navaid_gate_report(
     results: list[dict[str, Any]] = []
     per_point: list[chartfit_solve.PointResidual] = []
     for navaid_id, click in latest.items():
-        beacon = by_callsign.get(navaid_id)
+        beacon = by_ring_id.get(navaid_id)
         if beacon is None:
             continue
         predicted_px = fit.xz_to_px(beacon.x, beacon.z)

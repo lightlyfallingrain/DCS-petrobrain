@@ -148,6 +148,45 @@ def gate_candidates(entries: list[BeaconEntry]) -> list[BeaconEntry]:
     return [e for e in entries if e.beacon_type in GATE_CANDIDATE_TYPES]
 
 
+#: The short type name in a gate ring's id, as the chart reader would say it.
+_RING_TYPE_NAMES = {
+    "VOR": "VOR",
+    "VOR_DME": "VORDME",
+    "VORTAC": "VORTAC",
+    "DME": "DME",
+    "TACAN": "TACAN",
+    "AIRPORT_HOMER": "NDB",
+    "AIRPORT_HOMER_WITH_MARKER": "NDB",
+    "HOMER": "NDB",
+}
+
+
+def gate_ring_ids(candidates: list[BeaconEntry]) -> list[tuple[str, BeaconEntry]]:
+    """One ring id per candidate beacon, in order: `<callsign>.<type>`
+    (`KTN.NDB`, `KTN.VORDME`), with `.2`, `.3` appended when even that
+    repeats (Syria has two `AKR` TACANs 349 km apart).
+
+    A callsign alone is not an id: in Syria's `beacons.lua` 17 callsigns
+    name two or three beacons -- an airfield's NDB and its VOR/DME, up
+    to 9 km apart -- and keying by callsign drew one beacon's ring while
+    the report scored the tap against the other (user, 2026-12-12:
+    "KTN - there's NDB and TACAN but only one circle. Which beacon?").
+    The push and the report both take ids from here, so they cannot
+    disagree."""
+    out: list[tuple[str, BeaconEntry]] = []
+    used: set[str] = set()
+    for beacon in candidates:
+        base = f"{beacon.callsign}.{_RING_TYPE_NAMES.get(beacon.beacon_type, beacon.beacon_type)}"
+        ring_id = base
+        n = 2
+        while ring_id in used:
+            ring_id = f"{base}.{n}"
+            n += 1
+        used.add(ring_id)
+        out.append((ring_id, beacon))
+    return out
+
+
 def beacons_lua_path(dcs_install: Path, terrain: str) -> Path:
     """`Mods/terrains/<terrain>/beacons.lua` -- confirmed directly
     against the installed Syria terrain (2026-12-12), which has no
