@@ -184,6 +184,32 @@
   readback together. A new slot type inherits exactness by default; fuzziness is opted into only
   when the value really is drawn from a small named set.
 
+- **Punctuation stripped before matching means a literal "." or "," can never reach a rule's own
+  grammar, however the pattern spells it.** `vocabulary.normalize_for_match` strips every `.`/`,`
+  before any `rule_patterns` slot sees the words, so a plan clause like `<bearing_deg:heading>,
+  <distance:distance>` (a literal comma as separator) or a `distance` slot meant to read "3.5"
+  literally can never match a real transcript — confirmed by running `match_pattern` directly, not
+  assumed. The fix for a genuine decimal is to rewrite a specific digit-dot-digit run back to the
+  spoken word "point" *before* the general strip runs, scoped tightly enough not to also rewrite
+  this grammar's own pre-existing convention of writing a spoken digit-run back as dotted digits
+  ("one eight zero" → "1.8.0") — the "exactly one dot, not chained to another dot on either side"
+  qualifier is load-bearing, not cosmetic, and needs its own regression test, not an assumption
+  that the general strip and the narrow rewrite don't interact (`[[BL-19]]` Amendment 2 Fix 1).
+
+- **Two adjacent pure-digit slots with no separator word between them cannot both greedily consume
+  and reject — the fix is a fixed-width slot that takes only its own width and splices the rest
+  back, not a second parsing mechanism.** `heading`'s exact-3-digit grammar and a following
+  digit-by-digit `distance` slot, with nothing between them, over-consume into one merged digit run
+  and fail outright for every digit grouping Whisper might emit. The shipped fix made the
+  fixed-width slot (`heading`) walk the whole contiguous digit run itself, read its own first N
+  characters, and splice the remainder back into the match's word list as individual tokens for
+  whatever comes next — reusing the existing digit-run-walking mechanism rather than inventing one.
+  **That splice then needs its own defensive copy**: `match_pattern_with_ratio` is called
+  repeatedly against the *same* shared word-list object (several patterns of one rule, then every
+  rule against one transcript), so a slot that mutates its own `words` argument in place leaks a
+  splice from one pattern attempt into the next unless the caller copies the list before each
+  attempt (`[[BL-19]]` Amendment 2 Fix 2).
+
 - **A word-set alternative can collide with a plain literal naming the same word, invisibly to
   anyone reading either rule by itself.** `[[BL-17]]` multi-pattern's own proof case: adding
   "level off" as a second pattern to `level_off` ("stop turn") collided exactly with the unrelated
