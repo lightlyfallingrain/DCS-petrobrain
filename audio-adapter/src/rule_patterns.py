@@ -101,6 +101,7 @@ import difflib
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Final
 
 from vocabulary import _WORD_DIGITS, _WORD_REPAIR_FLOOR, SEPARATION_MIN
 
@@ -426,6 +427,120 @@ def _consume_speed_target(words: list[str], idx: int) -> tuple[object, int] | No
     return {"kind": "number", "value": value}, next_idx
 
 
+#: Unit words `distance` accepts (`plans/set-mark/plan.md` Stage 1) --
+#: whatever Whisper emits, full word or shortened. "k"/"klicks" are
+#: deliberately excluded (a non-match, "say again"): the plan's own
+#: Amendment 1 names only these forms, and a wrong unit silently guessed
+#: on a real distance is worse than asking again.
+_KM_UNIT_WORDS = frozenset({"kilometer", "kilometers", "kilometre", "kilometres", "km"})
+_M_UNIT_WORDS = frozenset({"meter", "meters", "metre", "metres", "m"})
+
+#: Behaviour-affecting (BL-19's own mark-offset distance): caps a single
+#: `distance` slot value so a misheard huge digit run cannot carry
+#: unbounded arithmetic into the mark-offset geometry before that code's
+#: own off-map bounds check runs (`plans/set-mark/plan.md` U27 -- the real
+#: backstop is that bounds check, not this ceiling, which exists only to
+#: bound the arithmetic ahead of it). Declared as an ordinary module
+#: constant, not through a `tuning.*` declaration: that loader exists only
+#: in `body-layer` today (root `CLAUDE.md`, "Behaviour-affecting
+#: constants"), and `audio-adapter` must stand alone -- flagged in the
+#: implementer's own report as wanting the mechanism if this subproject
+#: ever grows one.
+MARK_MAX_DISTANCE_M: Final[int] = 1_000_000
+
+
+def _consume_distance(words: list[str], idx: int) -> tuple[object, int] | None:
+    """`distance` (`plans/set-mark/plan.md` Stage 1, Amendment 1):
+    **spoken digits concatenate positionally into one integer** -- "1 5
+    kilometers" is "1" then "5" read as "15", not 1.5 and not 1+5 --
+    reusing `_consume_digit_run`'s own concatenation rule exactly as every
+    other numeral slot does. A decimal is formed **only** by the literal
+    word "point" ("three point five kilometers" = 3.5) immediately
+    followed by a second digit run for the fractional part -- never by
+    concatenation alone. Always followed by a unit word
+    (`_KM_UNIT_WORDS`/`_M_UNIT_WORDS`). Returns an `int` number of metres,
+    rounded, or `None` (a non-match, "say again") on no digits at all, a
+    "point" with nothing after it, a missing/unknown unit word, or a
+    value above `MARK_MAX_DISTANCE_M`.
+
+    **The literal "." form the plan also names is not reachable here.**
+    `vocabulary.normalize_for_match` already strips every `.` character
+    before any pattern ever sees the word list (see that function's own
+    "1.8.0" bearing comment) -- a transcript literally containing "3.5"
+    therefore arrives as the single word "35", indistinguishable from "3
+    5" spoken digit by digit, which concatenates to the same value under
+    this slot's own digit-run rule. Only the spoken word "point" can ever
+    reach this function as a decimal marker; this is a genuine gap
+    against the plan's own wording, surfaced in the implementation report
+    rather than built around by giving this one slot a second,
+    un-normalized tokenization path."""
+    int_result = _consume_digit_run(words, idx, 1, 6)
+    if int_result is None:
+        return None
+    int_digits, i = int_result
+    frac_digits: str | None = None
+    if i < len(words) and words[i] == "point":
+        frac_result = _consume_digit_run(words, i + 1, 1, 3)
+        if frac_result is None:
+            return None
+        frac_digits, i = frac_result
+    if i >= len(words):
+        return None
+    unit = words[i]
+    if unit in _KM_UNIT_WORDS:
+        multiplier = 1000.0
+    elif unit in _M_UNIT_WORDS:
+        multiplier = 1.0
+    else:
+        return None
+    i += 1
+    value = float(int_digits)
+    if frac_digits is not None:
+        value += float(f"0.{frac_digits}")
+    distance_m = round(value * multiplier)
+    if distance_m > MARK_MAX_DISTANCE_M:
+        return None
+    return int(distance_m), i
+
+
+def _consume_snail_digits(words: list[str], idx: int) -> tuple[object, int] | None:
+    """`snail_digits` (`plans/set-mark/plan.md` Stage 1, D8): 1-4 digits,
+    each 1-9 ("0" is not a snail digit), joined by the literal word
+    "dash" between each pair -- "five dash one dash six" -> `"5-1-6"`.
+    Greedy: stops after 4 digits, or at the first digit with no following
+    "dash", or at a 0/non-digit word. A missing dash between two digits,
+    or a 5th digit, is **not** flagged here as an error -- it is simply
+    where this slot stops consuming, and the pattern's own full-
+    consumption match is what turns the unconsumed remainder into
+    "say again" (D8), with no special-casing needed in this function."""
+
+    def _digit_at(i: int) -> str | None:
+        if i >= len(words):
+            return None
+        word = words[i]
+        digit_char: str | None = None
+        if word in _WORD_DIGITS:
+            digit_char = _WORD_DIGITS[word]
+        elif word.isdigit() and len(word) == 1:
+            digit_char = word
+        if digit_char is None or digit_char == "0":
+            return None
+        return digit_char
+
+    first = _digit_at(idx)
+    if first is None:
+        return None
+    digits = [first]
+    i = idx + 1
+    while len(digits) < 4 and i + 1 < len(words) and words[i] == "dash":
+        nxt = _digit_at(i + 1)
+        if nxt is None:
+            break
+        digits.append(nxt)
+        i += 2
+    return "-".join(digits), i
+
+
 def _consume_heading(words: list[str], idx: int) -> tuple[object, int] | None:
     """Exactly 3 digits, 0-360 inclusive (360 normalises to 0), no
     checksum -- user direction, 2026-11-17 (module docstring). **Pure
@@ -518,6 +633,10 @@ SLOT_TYPES: dict[str, SlotType] = {
     "quantity": SlotType("quantity", _consume_quantity, lambda: "two zero zero"),
     "speed_target": SlotType(
         "speed_target", _consume_speed_target, lambda: "two zero zero"
+    ),
+    "distance": SlotType("distance", _consume_distance, lambda: "one five km"),
+    "snail_digits": SlotType(
+        "snail_digits", _consume_snail_digits, lambda: "five dash one dash six"
     ),
 }
 

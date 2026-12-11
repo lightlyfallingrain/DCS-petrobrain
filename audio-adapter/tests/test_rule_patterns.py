@@ -1010,6 +1010,110 @@ class TestAngleNumberWords:
         assert match_pattern(oclock_elements, _words("thirty o'clock")) is None
 
 
+class TestDistanceSlot:
+    """`plans/set-mark/plan.md` Stage 1, Amendment 1 -- digit-by-digit
+    concatenation by default, "point" for a decimal, a required unit
+    word, and the `MARK_MAX_DISTANCE_M` ceiling (U27)."""
+
+    def _parse(self, text: str) -> dict[str, object] | None:
+        elements = parse_pattern("<d:distance>")
+        return match_pattern(elements, _words(text))
+
+    @pytest.mark.parametrize(
+        ("text", "metres"),
+        [
+            ("1 5 km", 15000),
+            ("one five kilometers", 15000),
+            ("15 km", 15000),
+            ("3 point 5 km", 3500),
+            ("three point five km", 3500),
+            ("200 m", 200),
+            ("two zero zero meters", 200),
+        ],
+    )
+    def test_accepted_forms(self, text: str, metres: int) -> None:
+        assert self._parse(text) == {"d": metres}
+
+    @pytest.mark.parametrize(
+        "unit_word",
+        ["kilometer", "kilometers", "kilometre", "kilometres", "km"],
+    )
+    def test_every_km_unit_spelling_is_accepted(self, unit_word: str) -> None:
+        assert self._parse(f"1 {unit_word}") == {"d": 1000}
+
+    @pytest.mark.parametrize("unit_word", ["meter", "meters", "metre", "metres", "m"])
+    def test_every_m_unit_spelling_is_accepted(self, unit_word: str) -> None:
+        assert self._parse(f"1 {unit_word}") == {"d": 1}
+
+    def test_digit_by_digit_is_concatenation_not_a_decimal(self) -> None:
+        """Amendment 1's own corrected example: "1 5 km" is 15 km (digit
+        concatenation), never 1.5 km."""
+        assert self._parse("1 5 km") == {"d": 15000}
+        assert self._parse("1 5 km") != {"d": 1500}
+
+    @pytest.mark.parametrize("text", ["15 klicks", "15 k"])
+    def test_disallowed_unit_words_do_not_match(self, text: str) -> None:
+        assert self._parse(text) is None
+
+    def test_above_the_ceiling_does_not_match(self) -> None:
+        # 999999 km = 999,999,000 m, above MARK_MAX_DISTANCE_M (1,000,000)
+        # -- 6 digits, so this exercises the ceiling check itself, not
+        # `_consume_digit_run`'s own 1-6 digit-count bound.
+        assert self._parse("999999 km") is None
+
+    def test_no_unit_word_does_not_match(self) -> None:
+        assert self._parse("fifteen") is None
+
+    def test_a_literal_decimal_point_is_a_known_limitation(self) -> None:
+        """`vocabulary.normalize_for_match` strips `.` before this slot
+        ever sees the words (see `_consume_distance`'s own docstring) --
+        a transcript literally containing "3.5" normalizes to "35",
+        indistinguishable from digit-by-digit "3 5". This test pins that
+        known gap rather than silently asserting the plan's full "." form."""
+        assert self._parse("3.5 km") == {"d": 35000}
+
+
+class TestSnailDigitsSlot:
+    """`plans/set-mark/plan.md` Stage 1, D8 -- 1-4 digits, each 1-9,
+    joined by the literal word "dash"."""
+
+    def _parse(self, text: str) -> dict[str, object] | None:
+        elements = parse_pattern("<digits:snail_digits>")
+        return match_pattern(elements, _words(text))
+
+    @pytest.mark.parametrize(
+        ("text", "value"),
+        [
+            ("five", "5"),
+            ("five dash one", "5-1"),
+            ("five dash one dash six", "5-1-6"),
+            ("five dash one dash six dash two", "5-1-6-2"),
+        ],
+    )
+    def test_depth_one_through_four_are_accepted(self, text: str, value: str) -> None:
+        assert self._parse(text) == {"digits": value}
+
+    def test_a_fifth_digit_is_not_consumed(self) -> None:
+        """The slot stops at 4 digits; the unconsumed 5th leaves the
+        whole (single-slot) pattern short of full consumption -- "say
+        again", not a 5-digit value."""
+        assert self._parse("five dash one dash six dash two dash one") is None
+
+    def test_a_zero_digit_does_not_match(self) -> None:
+        assert self._parse("zero") is None
+        # The slot stops at "five" (its own digit run), leaving "dash
+        # zero" unconsumed by this single-slot pattern -- full-consumption
+        # matching fails the whole pattern, same as a missing dash below.
+        assert self._parse("five dash zero") is None
+
+    def test_a_missing_dash_leaves_the_second_digit_unconsumed(self) -> None:
+        """No "dash" between two digits -- the slot stops after the
+        first digit, leaving "one" unconsumed by this (single-slot)
+        pattern, so the whole match fails rather than silently reading
+        "five one" as "5-1"."""
+        assert self._parse("five one") is None
+
+
 class TestRuleWordsNeverCarriesComposedNumberWords:
     """Regression pin for Required Fix 1 of `plans/speech-rules/
     review-stage3a.md`, resolved by user direction (2026-11-17)
