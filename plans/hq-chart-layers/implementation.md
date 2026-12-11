@@ -818,4 +818,4 @@ calibration-routes paragraph), and none of it was stale before the edit; nothing
   - seam: p32:33 and p32:34 (32N, 33-35E); m32:36 (32E); m39:33, m39:34, m39:37, m39:38 (39E);
   - not a seam: m33:36, m33:37 (33E); m39:39.
   m33:36, m33:37 and m39:39 each went seam then not_seam. That is the toggle cycle, so the
-  user's intent is to be confirmed.
+  user confirmed the line data ("line data is ok") and had the 19 dot taps deleted.
