@@ -31,7 +31,10 @@ def _env_builder_factory(sandbox: RuleSandbox):
                 return
             registrations.append(
                 RawRegistration(
-                    id=rule_id, pattern=pattern, handler=handler, file=file_label
+                    id=rule_id,
+                    patterns=(pattern,),
+                    handler=handler,
+                    file=file_label,
                 )
             )
 

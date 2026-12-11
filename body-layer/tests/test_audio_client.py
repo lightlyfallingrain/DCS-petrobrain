@@ -225,7 +225,13 @@ def test_put_rules_posts_version_and_rules() -> None:
         client = AudioAdapterClient(f"http://127.0.0.1:{httpd.server_port}")
         client.put_rules(
             "v1",
-            [("turn_heading_relative", "turn <d:left|right>", "flight_control")],
+            [
+                (
+                    "turn_heading_relative",
+                    ("turn <d:left|right>",),
+                    "flight_control",
+                )
+            ],
         )
     assert received == [
         {
@@ -233,8 +239,32 @@ def test_put_rules_posts_version_and_rules() -> None:
             "rules": [
                 {
                     "id": "turn_heading_relative",
-                    "pattern": "turn <d:left|right>",
+                    "patterns": ["turn <d:left|right>"],
                     "category": "flight_control",
+                }
+            ],
+        }
+    ]
+
+
+def test_put_rules_posts_every_pattern_in_a_multi_pattern_rule() -> None:
+    """D21/D25 -- a rule with several patterns sends them all, in
+    declaration order, under the `patterns` key."""
+    received: list[dict[str, object]] = []
+    with _start_server(received=received) as httpd:
+        client = AudioAdapterClient(f"http://127.0.0.1:{httpd.server_port}")
+        client.put_rules(
+            "v1",
+            [("mark_here", ("mark here", "mark this position"), "always")],
+        )
+    assert received == [
+        {
+            "version": "v1",
+            "rules": [
+                {
+                    "id": "mark_here",
+                    "patterns": ["mark here", "mark this position"],
+                    "category": "always",
                 }
             ],
         }
@@ -252,7 +282,13 @@ def test_put_rules_parses_accepted_and_rejected() -> None:
         client = AudioAdapterClient(f"http://127.0.0.1:{httpd.server_port}")
         result = client.put_rules(
             "v1",
-            [("turn_heading_relative", "turn <d:left|right>", "flight_control")],
+            [
+                (
+                    "turn_heading_relative",
+                    ("turn <d:left|right>",),
+                    "flight_control",
+                )
+            ],
         )
     assert result.version == "v1"
     assert result.accepted == ("turn_heading_relative",)

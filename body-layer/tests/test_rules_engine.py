@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
 from rules.actions import Action, ActionContext, ActionParam
@@ -133,6 +135,60 @@ def test_a_missing_category_degrades_to_a_load_error_not_a_crash(
     assert set(rule_set.rules) == {"good_rule"}
     assert len(rule_set.failures) == 1
     assert rule_set.failures[0].rule_id == "old_style"
+
+
+def test_a_lua_array_of_patterns_loads_as_one_rule_with_several_patterns(
+    tmp_path: Path,
+) -> None:
+    """D21 -- `when.speech`'s second argument may be a non-empty Lua
+    array table of strings, not just one string; the rule loads once,
+    carrying every pattern."""
+    (tmp_path / "r.lua").write_text(
+        'when.speech("mark_here", '
+        '{"mark here", "mark this position", "remember this location"}, '
+        '"always", function(s) end)',
+        encoding="utf-8",
+    )
+    sandbox = RuleSandbox()
+    rule_set = RuleSet.load(tmp_path, sandbox, {}, _ctx())
+    assert rule_set.failures == ()
+    assert rule_set.rules["mark_here"].patterns == (
+        "mark here",
+        "mark this position",
+        "remember this location",
+    )
+
+
+@pytest.mark.parametrize(
+    "patterns_literal",
+    [
+        "{}",  # empty table
+        '{"ok", 5, "also ok"}',  # a non-string element
+    ],
+)
+def test_a_bad_shaped_pattern_list_disables_only_that_rule(
+    tmp_path: Path, patterns_literal: str
+) -> None:
+    """D21 -- an empty table, or a table with a non-string element, is a
+    bad `when.speech` call: one `RuleLoadError`, not a crash -- same
+    posture `_coerce_patterns` documents. A trailing `nil` hole
+    (`{"ok", nil}`) is deliberately not covered here: Lua's own `#`
+    operator (what `len()` reaches through lupa) is undefined on a table
+    with holes and, measured directly against the pinned `lupa==2.8`,
+    collapses `{"ok", nil}` to a length-1 table -- `_coerce_patterns`
+    then sees one valid pattern, not a bad shape. This is Lua's own
+    table-length semantics, not a defect in the coercion."""
+    (tmp_path / "r.lua").write_text(
+        f'when.speech("bad_patterns", {patterns_literal}, "always", '
+        "function(s) end)\n"
+        'when.speech("good_rule", "y", "always", function(s) end)\n',
+        encoding="utf-8",
+    )
+    sandbox = RuleSandbox()
+    rule_set = RuleSet.load(tmp_path, sandbox, {}, _ctx())
+    assert set(rule_set.rules) == {"good_rule"}
+    assert len(rule_set.failures) == 1
+    assert rule_set.failures[0].rule_id == "bad_patterns"
 
 
 def test_duplicate_rule_id_disables_both_even_across_two_files(tmp_path: Path) -> None:

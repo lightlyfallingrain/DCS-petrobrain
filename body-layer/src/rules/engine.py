@@ -82,10 +82,13 @@ class CompiledLuaRule:
     with one table argument", called only from `run_rule`. `category`
     (D16/U19) is validated against `rules.gates.GATE_REGISTRY` before
     this is ever constructed (`_build_when_table`'s `speech` closure
-    below) -- `_handle_rule`'s own gate lookup can trust it."""
+    below) -- `_handle_rule`'s own gate lookup can trust it. `patterns`
+    (D21, `[[BL-17]]` multi-pattern stage) is at least one spoken
+    wording -- a plain `when.speech(id, "a pattern", ...)` call still
+    produces a one-element tuple, never a bare string on this type."""
 
     id: str
-    pattern: str
+    patterns: tuple[str, ...]
     handler: Any
     file: str
     category: str
@@ -129,13 +132,16 @@ class RuleSet:
     #: of which `_SinkHolder` instance backs them.
     _sink_holder: _SinkHolder = field(repr=False, compare=False)
 
-    def ids_and_patterns(self) -> list[tuple[str, str, str]]:
-        """What `PUT /rules` sends -- `(id, pattern, category)` per
+    def ids_and_pattern_lists(self) -> list[tuple[str, tuple[str, ...], str]]:
+        """What `PUT /rules` sends -- `(id, patterns, category)` per
         accepted rule, in no particular order (the adapter/`body.py`
         sort as needed). `category` rides along for D17's benefit
         (Stage 3c) -- the gate check itself is entirely local to
-        body-layer and never reads this wire value back."""
-        return [(rule.id, rule.pattern, rule.category) for rule in self.rules.values()]
+        body-layer and never reads this wire value back. Renamed from
+        `ids_and_patterns` (D21/D25, `[[BL-17]]` multi-pattern stage) --
+        the wire now carries every rule's full pattern list, not one
+        string each."""
+        return [(rule.id, rule.patterns, rule.category) for rule in self.rules.values()]
 
     @classmethod
     def load(
@@ -180,7 +186,7 @@ def _dedupe(
         reg = regs[0]
         rules[rule_id] = CompiledLuaRule(
             id=reg.id,
-            pattern=reg.pattern,
+            patterns=reg.patterns,
             handler=reg.handler,
             file=reg.file,
             category=reg.category,
@@ -189,8 +195,13 @@ def _dedupe(
 
 
 def _version_of(rules: dict[str, CompiledLuaRule]) -> str:
+    """A rule's own patterns join with a fixed separator inside its own
+    line (D21) -- declaration order is preserved, not re-sorted (already
+    deterministic), so the version hash stays stable run to run with no
+    edit."""
     material = "\n".join(
-        f"{rule_id}\t{rule.pattern}" for rule_id, rule in sorted(rules.items())
+        f"{rule_id}\t{chr(0x1F).join(rule.patterns)}"
+        for rule_id, rule in sorted(rules.items())
     )
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
@@ -276,6 +287,44 @@ def _build_action_table(
     return table
 
 
+def _coerce_patterns(value: object) -> tuple[str, ...] | None:
+    """`when.speech`'s second positional argument (D21): either a Lua
+    string (today's shape, unchanged -- becomes a one-element tuple) or
+    a non-empty Lua array table of non-empty strings. `None` on any
+    other shape -- an empty table, a table containing a non-string
+    (including `nil`/a hole), or anything that is not a string and not a
+    table at all -- which the caller turns into an ordinary
+    `RuleLoadError`, never a crash.
+
+    **R1 (`plans/speech-rules/plan-multi-pattern.md`)**: a lupa table
+    supports Python `len()` and 1-based `tbl[i]` indexing exactly like a
+    Lua array -- confirmed directly against the pinned `lupa==2.8`
+    before this was written (`len(nil-free table) == entry count`,
+    `tbl[1]` is the first entry); no addendum to `research/
+    2026-11-17-lupa-sandbox.md` was needed since the shape matched what
+    this function assumes. A string is never also "array-like" by this
+    check -- `isinstance(value, str)` is tested first and returns early,
+    so a Lua string never falls through to the `len()`/indexing branch
+    below."""
+    if isinstance(value, str):
+        return (value,) if value else None
+    if isinstance(value, (bool, int, float)) or value is None:
+        return None
+    try:
+        count = len(value)  # type: ignore[arg-type]
+    except TypeError:
+        return None
+    if count == 0:
+        return None
+    patterns: list[str] = []
+    for i in range(1, count + 1):
+        item = value[i]  # type: ignore[index]
+        if not isinstance(item, str) or not item:
+            return None
+        patterns.append(item)
+    return tuple(patterns)
+
+
 def _build_when_table(
     sandbox: RuleSandbox,
     file_label: str,
@@ -283,17 +332,19 @@ def _build_when_table(
     failures: list[RuleLoadError],
 ) -> Any:
     def speech(*args: object) -> None:
-        """`when.speech(id, pattern, category, handler)` (D16/U19,
-        category required, no default -- a missing category is exactly
-        the kind of mistake a closed, visible load error should catch,
-        D6's own finest-grain-honest posture). Takes `*args` rather than
-        four named parameters so an old-arity call (three positionals,
-        the pre-D16 shape) degrades to an ordinary `RuleLoadError`
-        disabling this one rule -- never a bare Python `TypeError`,
-        which lupa propagates through the Lua call boundary unwrapped
-        (`research/2026-11-17-lupa-sandbox.md`'s own finding on
-        exceptions raised inside a Python callback) and would otherwise
-        escape `load_rules`'s `except (RuleCompileError, RuleRuntimeError,
+        """`when.speech(id, pattern | patterns, category, handler)`
+        (D16/U19, category required, no default -- a missing category is
+        exactly the kind of mistake a closed, visible load error should
+        catch, D6's own finest-grain-honest posture; `pattern | patterns`
+        widened D21, `[[BL-17]]` multi-pattern stage -- the arity itself
+        stays 4, no fifth argument). Takes `*args` rather than four named
+        parameters so an old-arity call (three positionals, the pre-D16
+        shape) degrades to an ordinary `RuleLoadError` disabling this one
+        rule -- never a bare Python `TypeError`, which lupa propagates
+        through the Lua call boundary unwrapped (`research/
+        2026-11-17-lupa-sandbox.md`'s own finding on exceptions raised
+        inside a Python callback) and would otherwise escape `load_
+        rules`'s `except (RuleCompileError, RuleRuntimeError,
         RuleBudgetExceeded)` entirely, discarding the whole file instead
         of just the one bad call."""
         if len(args) != 4:
@@ -307,16 +358,20 @@ def _build_when_table(
                 )
             )
             return
-        rule_id, pattern, category, handler = args
+        rule_id, pattern_arg, category, handler = args
         if not isinstance(rule_id, str) or not rule_id:
             failures.append(
                 RuleLoadError(file_label, None, "when.speech: id must be a string")
             )
             return
-        if not isinstance(pattern, str) or not pattern:
+        patterns = _coerce_patterns(pattern_arg)
+        if patterns is None:
             failures.append(
                 RuleLoadError(
-                    file_label, rule_id, "when.speech: pattern must be a string"
+                    file_label,
+                    rule_id,
+                    "when.speech: pattern must be a string or a non-empty "
+                    "list of strings",
                 )
             )
             return
@@ -339,7 +394,7 @@ def _build_when_table(
         registrations.append(
             RawRegistration(
                 id=rule_id,
-                pattern=pattern,
+                patterns=patterns,
                 handler=handler,
                 file=file_label,
                 category=category,
