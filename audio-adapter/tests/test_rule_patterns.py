@@ -11,6 +11,7 @@ import pytest
 import rule_patterns
 from rule_patterns import (
     CachedRulePromptProvider,
+    CompiledPattern,
     CompiledRule,
     LegacyProbeResult,
     LiteralElement,
@@ -32,6 +33,18 @@ from vocabulary import normalize_for_match
 
 def _words(text: str) -> list[str]:
     return normalize_for_match(text).split()
+
+
+def _rule(rule_id: str, pattern: str, category: str = "always") -> CompiledRule:
+    """One-pattern `CompiledRule`, the shape every test in this module
+    that predates the multi-pattern stage (D21/D24) still wants --
+    `CompiledRule.patterns` is now a tuple of `CompiledPattern`, never a
+    bare `pattern`/`elements` pair."""
+    return CompiledRule(
+        id=rule_id,
+        patterns=(CompiledPattern(pattern, parse_pattern(pattern)),),
+        category=category,
+    )
 
 
 class TestParsePattern:
@@ -307,20 +320,28 @@ class TestOclockSlot:
 
 class TestGenerateSamples:
     def test_no_optional_groups_gives_one_sample(self) -> None:
-        elements = parse_pattern("turn <direction:left|right> <degrees:angle>")
-        from rule_patterns import CompiledRule
-
-        rule = CompiledRule(id="x", pattern="x", elements=elements)
+        rule = _rule("x", "turn <direction:left|right> <degrees:angle>")
         samples = generate_samples(rule)
         assert samples == ["turn left two zero"]
 
     def test_optional_group_gives_included_and_excluded(self) -> None:
-        from rule_patterns import CompiledRule
-
-        elements = parse_pattern("mark [from <origin:left|right>]")
-        rule = CompiledRule(id="x", pattern="x", elements=elements)
+        rule = _rule("x", "mark [from <origin:left|right>]")
         samples = generate_samples(rule)
         assert samples == ["mark", "mark from left"]
+
+    def test_unions_samples_across_several_patterns(self) -> None:
+        """D21/D24 -- a rule with several patterns produces one sample
+        per pattern, unioned, not just the first pattern's own."""
+        rule = CompiledRule(
+            id="mark_here",
+            patterns=(
+                CompiledPattern("mark here", parse_pattern("mark here")),
+                CompiledPattern(
+                    "mark this position", parse_pattern("mark this position")
+                ),
+            ),
+        )
+        assert generate_samples(rule) == ["mark here", "mark this position"]
 
 
 class TestCompileRules:
@@ -329,7 +350,12 @@ class TestCompileRules:
 
     def test_a_valid_rule_is_accepted(self) -> None:
         accepted, rejected = compile_rules(
-            [("turn_heading_relative", "turn <direction:left|right> <degrees:angle>")],
+            [
+                (
+                    "turn_heading_relative",
+                    ("turn <direction:left|right> <degrees:angle>",),
+                )
+            ],
             legacy_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
@@ -338,7 +364,7 @@ class TestCompileRules:
 
     def test_bad_grammar_is_rejected_with_a_reason(self) -> None:
         accepted, rejected = compile_rules(
-            [("bad", "scan <deg:bearing>")],
+            [("bad", ("scan <deg:bearing>",))],
             legacy_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
@@ -349,7 +375,7 @@ class TestCompileRules:
 
     def test_duplicate_id_rejects_both(self) -> None:
         accepted, rejected = compile_rules(
-            [("dup", "a"), ("dup", "b")],
+            [("dup", ("a",)), ("dup", ("b",))],
             legacy_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
@@ -359,7 +385,7 @@ class TestCompileRules:
 
     def test_two_rules_that_can_both_match_are_both_disabled(self) -> None:
         accepted, rejected = compile_rules(
-            [("a", "scan left"), ("b", "scan left")],
+            [("a", ("scan left",)), ("b", ("scan left",))],
             legacy_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
@@ -384,7 +410,7 @@ class TestCompileRules:
             return LegacyProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
 
         accepted, rejected = compile_rules(
-            [("new_rule", "scan left")],
+            [("new_rule", ("scan left",))],
             legacy_probe=legacy_hits_scan_left,
             free_speech_guard=(),
         )
@@ -404,7 +430,7 @@ class TestCompileRules:
         token is still disabled (`test_rule_colliding_with_legacy_is_
         disabled`, just above)."""
         accepted, rejected = compile_rules(
-            [("hvrt_translate_left", "left")],
+            [("hvrt_translate_left", ("left",))],
             legacy_probe=lambda text: LegacyProbeResult(
                 token="hvrt_translate_left", verb_anchored=True, match_ratio=1.0
             ),
@@ -445,7 +471,7 @@ class TestCompileRules:
             return LegacyProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
 
         accepted, rejected = compile_rules(
-            [("scan_rule", "scan <degrees:angle>")],
+            [("scan_rule", ("scan <degrees:angle>",))],
             legacy_probe=legacy_near_tie,
             free_speech_guard=(),
         )
@@ -472,7 +498,7 @@ class TestCompileRules:
             return LegacyProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
 
         accepted, rejected = compile_rules(
-            [("scan_rule", "scan <degrees:angle>")],
+            [("scan_rule", ("scan <degrees:angle>",))],
             legacy_probe=legacy_confidently_wrong,
             free_speech_guard=(),
         )
@@ -493,7 +519,7 @@ class TestCompileRules:
             return LegacyProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
 
         accepted, rejected = compile_rules(
-            [("scan_rule", "scan <degrees:angle>")],
+            [("scan_rule", ("scan <degrees:angle>",))],
             legacy_probe=legacy_claims_clean_wording,
             free_speech_guard=(),
         )
@@ -502,7 +528,7 @@ class TestCompileRules:
 
     def test_rule_matching_a_free_speech_guard_sentence_is_disabled(self) -> None:
         accepted, rejected = compile_rules(
-            [("attack_rule", "attack <target:tanks|trucks>")],
+            [("attack_rule", ("attack <target:tanks|trucks>",))],
             legacy_probe=self._no_legacy_hit,
             free_speech_guard=("attack tanks",),
         )
@@ -514,11 +540,11 @@ class TestCompileRules:
     ) -> None:
         accepted, rejected = compile_rules(
             [
-                ("dup", "a"),
-                ("dup", "b"),
+                ("dup", ("a",)),
+                ("dup", ("b",)),
                 (
                     "turn_heading_relative",
-                    "turn <direction:left|right> <degrees:angle>",
+                    ("turn <direction:left|right> <degrees:angle>",),
                 ),
             ],
             legacy_probe=self._no_legacy_hit,
@@ -541,8 +567,8 @@ class TestCompileRules:
         real shipped rule has no such partner yet (Stage 3a's own note)."""
         accepted, rejected = compile_rules(
             [
-                ("scan_rule", "scan <degrees:angle>"),
-                ("team_rule", "team <degrees:angle>"),
+                ("scan_rule", ("scan <degrees:angle>",)),
+                ("team_rule", ("team <degrees:angle>",)),
             ],
             legacy_probe=self._no_legacy_hit,
             free_speech_guard=(),
@@ -555,20 +581,12 @@ class TestCompileRules:
         *exact* samples genuinely do not match each other's pattern --
         proving the perturbed-sample pass is what finds this collision,
         not the pre-existing bidirectional exact-sample check."""
-        scan_rule = CompiledRule(
-            id="scan_rule",
-            pattern="scan <degrees:angle>",
-            elements=parse_pattern("scan <degrees:angle>"),
-        )
-        team_rule = CompiledRule(
-            id="team_rule",
-            pattern="team <degrees:angle>",
-            elements=parse_pattern("team <degrees:angle>"),
-        )
+        scan_rule = _rule("scan_rule", "scan <degrees:angle>")
+        team_rule = _rule("team_rule", "team <degrees:angle>")
         for sample in generate_samples(scan_rule):
-            assert match_pattern(team_rule.elements, sample.split()) is None
+            assert match_pattern(team_rule.patterns[0].elements, sample.split()) is None
         for sample in generate_samples(team_rule):
-            assert match_pattern(scan_rule.elements, sample.split()) is None
+            assert match_pattern(scan_rule.patterns[0].elements, sample.split()) is None
 
     def test_a_perturbed_sample_confidently_resolving_to_another_rule_is_rejected(
         self,
@@ -586,8 +604,8 @@ class TestCompileRules:
         wrong," not "near-tie," reason."""
         accepted, rejected = compile_rules(
             [
-                ("scan_rule", "scan <degrees:angle>"),
-                ("scam_rule", "scam <degrees:angle>"),
+                ("scan_rule", ("scan <degrees:angle>",)),
+                ("scam_rule", ("scam <degrees:angle>",)),
             ],
             legacy_probe=self._no_legacy_hit,
             free_speech_guard=(),
@@ -624,11 +642,14 @@ class TestCompileRules:
 
         monkeypatch.setattr(rule_patterns, "_samples_with_perturbation", spy)
 
-        raw = [
-            ("turn_heading_relative", "turn <direction:left|right> <degrees:angle>"),
-            ("level_flight", "level flight"),
-            ("set_speed", "speed <speed_target:speed_target>"),
-            ("hold_altitude", "hold altitude"),
+        raw: list[tuple[str, tuple[str, ...]]] = [
+            (
+                "turn_heading_relative",
+                ("turn <direction:left|right> <degrees:angle>",),
+            ),
+            ("level_flight", ("level flight",)),
+            ("set_speed", ("speed <speed_target:speed_target>",)),
+            ("hold_altitude", ("hold altitude",)),
         ]
         accepted, rejected = compile_rules(
             raw, legacy_probe=self._no_legacy_hit, free_speech_guard=()
@@ -884,9 +905,7 @@ class TestRuleWordsNeverCarriesComposedNumberWords:
         ["<n:quantity>", "<degrees:angle>", "speed <target:speed_target>"],
     )
     def test_number_slot_types_add_no_number_words(self, pattern: str) -> None:
-        rule = CompiledRule(
-            id="probe", pattern=pattern, elements=parse_pattern(pattern)
-        )
+        rule = _rule("probe", pattern)
         assert not set(rule_words(rule)) & self._NUMBER_WORDS
 
 
@@ -898,16 +917,11 @@ class TestRuleAnchorWordsAndRegistrySwap:
         assert rule_anchor_words(()) == frozenset()
 
     def test_first_literal_words_only(self) -> None:
-        turn = CompiledRule(
-            id="turn_heading_relative",
-            pattern="turn <direction:left|right> <degrees:angle>",
-            elements=parse_pattern("turn <direction:left|right> <degrees:angle>"),
+        turn = _rule(
+            "turn_heading_relative",
+            "turn <direction:left|right> <degrees:angle>",
         )
-        slot_first = CompiledRule(
-            id="angle_only",
-            pattern="<degrees:angle>",
-            elements=parse_pattern("<degrees:angle>"),
-        )
+        slot_first = _rule("angle_only", "<degrees:angle>")
         assert rule_anchor_words((turn, slot_first)) == {"turn"}
 
     def test_swap_computes_anchor_words_exactly_once(
@@ -922,10 +936,9 @@ class TestRuleAnchorWordsAndRegistrySwap:
 
         monkeypatch.setattr(rule_patterns, "rule_anchor_words", spy)
 
-        turn = CompiledRule(
-            id="turn_heading_relative",
-            pattern="turn <direction:left|right> <degrees:angle>",
-            elements=parse_pattern("turn <direction:left|right> <degrees:angle>"),
+        turn = _rule(
+            "turn_heading_relative",
+            "turn <direction:left|right> <degrees:angle>",
         )
         registry = RuleRegistry()
         registry.swap((turn,), "v1")
@@ -956,11 +969,7 @@ class TestCachedRulePromptProvider:
         assert provider() == "PROMPT:"
         assert len(calls) == 1
 
-        scan_rule = CompiledRule(
-            id="scan_rule",
-            pattern="scan <degrees:angle>",
-            elements=parse_pattern("scan <degrees:angle>"),
-        )
+        scan_rule = _rule("scan_rule", "scan <degrees:angle>")
         registry.swap((scan_rule,), "v2")
         assert provider() == "PROMPT:scan"
         assert len(calls) == 2

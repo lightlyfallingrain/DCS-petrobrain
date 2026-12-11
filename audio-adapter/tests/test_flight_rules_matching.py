@@ -13,6 +13,7 @@ from __future__ import annotations
 import command_matcher
 from command_matcher import match_transcript
 from rule_patterns import (
+    CompiledPattern,
     CompiledRule,
     LegacyProbeResult,
     compile_rules,
@@ -23,13 +24,19 @@ from vocabulary import FREE_SPEECH_GUARD
 
 
 def _rule(rule_id: str, pattern: str) -> CompiledRule:
-    return CompiledRule(id=rule_id, pattern=pattern, elements=parse_pattern(pattern))
+    return CompiledRule(
+        id=rule_id, patterns=(CompiledPattern(pattern, parse_pattern(pattern)),)
+    )
 
 
 #: Every rule `config/rules/flight.lua` ships, `(id, pattern)` -- the
 #: `category` argument `when.speech` also takes plays no part in
 #: matching (`server.py`'s own comment on why `compile_rules` never
-#: reads it), so it is omitted here.
+#: reads it), so it is omitted here. **Still single-pattern strings**
+#: (`[[BL-17]]` multi-pattern stage) -- no shipped `flight.lua` rule
+#: gained a second pattern in Stage 1-4; `_rule`/`compile_rules` below
+#: wrap each one in a one-element tuple at the call site instead of
+#: changing this table's own shape.
 _FLIGHT_RULE_PATTERNS: tuple[tuple[str, str], ...] = (
     ("turn_heading_relative", "turn <direction:left|right> <degrees:angle>"),
     # `[[BL-B129]]` D6: this entry had drifted from the real shipped
@@ -126,7 +133,9 @@ def test_the_real_shipped_pattern_set_rejects_exactly_the_known_collisions() -> 
     exactly the kind of change that must be looked at, not silently
     absorbed by a looser assertion."""
     accepted, rejected = compile_rules(
-        list(_FLIGHT_RULE_PATTERNS), _real_legacy_probe, FREE_SPEECH_GUARD
+        [(rid, (pattern,)) for rid, pattern in _FLIGHT_RULE_PATTERNS],
+        _real_legacy_probe,
+        FREE_SPEECH_GUARD,
     )
     assert {r.id for r in rejected} == _EXPECTED_REJECTED_IDS
     assert {rule.id for rule in accepted} == {

@@ -1,7 +1,8 @@
 """Pattern grammar v1 and the typed slot-type registry for rule files
 (`plans/speech-rules/plan.md` D7, Stage 1b item 1) -- the adapter-side
-half of `[[BL-17]]`: body-layer loads `*.lua` and pushes `(id, pattern)`
-pairs here over `PUT /rules`; this module parses, compiles, matches, and
+half of `[[BL-17]]`: body-layer loads `*.lua` and pushes `(id, patterns)`
+pairs here over `PUT /rules` (`patterns` widened from a single string,
+D21/D25); this module parses, compiles, matches, and
 runs the load-time collision check (D9) over them. Handlers run only in
 body-layer -- nothing here ever executes Lua.
 
@@ -106,6 +107,7 @@ from vocabulary import _WORD_DIGITS, _WORD_REPAIR_FLOOR, SEPARATION_MIN
 __all__ = [
     "SLOT_TYPES",
     "CachedRulePromptProvider",
+    "CompiledPattern",
     "CompiledRule",
     "Element",
     "LegacyProbe",
@@ -122,6 +124,7 @@ __all__ = [
     "generate_samples",
     "match_pattern",
     "match_pattern_with_ratio",
+    "match_rule_with_ratio",
     "parse_pattern",
     "rule_anchor_words",
     "rule_words",
@@ -766,30 +769,71 @@ def match_pattern(
 
 
 @dataclass(frozen=True)
+class CompiledPattern:
+    """One of a rule's own spoken wordings (D21/D24, `[[BL-17]]`
+    multi-pattern stage): the raw string plus its parsed grammar. A rule
+    with a single string pattern (the shape every rule shipped before
+    this stage) still carries exactly one of these."""
+
+    pattern: str
+    elements: tuple[Element, ...]
+
+
+@dataclass(frozen=True)
 class CompiledRule:
     """`category` (`[[BL-17]]` D16/Stage 3b) rides along on `PUT /rules`'s
     per-rule dict and is attached here by `server.py`'s `_handle_put_
     rules` *after* `compile_rules` returns -- `compile_rules`'s own
-    matching/collision-check logic (id, pattern, elements only) is
-    unchanged, since nothing in this stage reads category for matching.
-    Defaults to `"always"` only so this module's own tests, which build
-    `CompiledRule` directly for matcher/collision fixtures that predate
-    categories, do not need to supply one."""
+    matching/collision-check logic (id, patterns only) is unchanged,
+    since nothing in this stage reads category for matching. Defaults to
+    `"always"` only so this module's own tests, which build `CompiledRule`
+    directly for matcher/collision fixtures that predate categories, do
+    not need to supply one.
+
+    `patterns` (D21/D24) is at least one `CompiledPattern` -- a rule's
+    own patterns always share this one `category`, there is no
+    per-pattern category."""
 
     id: str
-    pattern: str
-    elements: tuple[Element, ...]
+    patterns: tuple[CompiledPattern, ...]
     category: str = "always"
 
-    def first_literal(self) -> str | None:
-        """The word that joins the verb-anchor set (D8) -- only when this
-        rule's own *first* element is a plain literal. A rule beginning
-        with a slot/word-set/optional contributes no anchor word; it is
+    def first_literals(self) -> frozenset[str]:
+        """The union of every pattern's own first-literal word (D8,
+        widened D24 from a single `first_literal()`) -- joins the
+        verb-anchor set, only for a pattern whose own *first* element is
+        a plain literal. A pattern beginning with a slot/word-set/
+        optional contributes no anchor word for that pattern; it is
         still matchable (`match_pattern` needs no anchor), it just never
-        widens `VERB_ANCHOR_WORDS`."""
-        if self.elements and isinstance(self.elements[0], LiteralElement):
-            return self.elements[0].word
-        return None
+        widens `VERB_ANCHOR_WORDS` on its own."""
+        words: set[str] = set()
+        for pattern in self.patterns:
+            if pattern.elements and isinstance(pattern.elements[0], LiteralElement):
+                words.add(pattern.elements[0].word)
+        return frozenset(words)
+
+
+def match_rule_with_ratio(
+    rule: CompiledRule, words: list[str]
+) -> tuple[dict[str, object], float, bool] | None:
+    """D22/D24 -- tries every pattern in `rule.patterns`, in declaration
+    order, against `words` and returns the best-scoring match (highest
+    ratio wins; a tie between two of *this rule's own* patterns breaks
+    by declaration order -- the earlier pattern in the Lua table --
+    never flagged ambiguous, since it is the same id and the same
+    handler either way, so there is nothing for the pilot to
+    disambiguate between). `None` if no pattern matches at all.
+    `command_matcher._match_rules` calls this in place of
+    `match_pattern_with_ratio(rule.elements, words)` (D24's last
+    bullet)."""
+    best: tuple[dict[str, object], float, bool] | None = None
+    for pattern in rule.patterns:
+        result = match_pattern_with_ratio(pattern.elements, words)
+        if result is None:
+            continue
+        if best is None or result[1] > best[1]:
+            best = result
+    return best
 
 
 @dataclass(frozen=True)
@@ -812,17 +856,27 @@ def _sample_elements(elements: tuple[Element, ...], include_optionals: bool) -> 
     return " ".join(w for w in words if w)
 
 
-def generate_samples(rule: CompiledRule) -> list[str]:
-    """One or two concrete utterances this rule's pattern can produce --
-    every optional group included, and every optional group excluded
-    (D9's own "one per optional branch", collapsed to these two extremes
-    rather than the full combinatorial cross product: no rule shipped by
-    Stage 1b/2 has more than the implicit "included/excluded" choice to
-    make)."""
-    samples = {
-        _sample_elements(rule.elements, include_optionals=True),
-        _sample_elements(rule.elements, include_optionals=False),
+def _pattern_samples(elements: tuple[Element, ...]) -> set[str]:
+    """One pattern's own "included"/"excluded" extremes -- the per-
+    pattern half of `generate_samples` (D24: "generate_samples ... each
+    run per-pattern and union the result across rule.patterns")."""
+    return {
+        _sample_elements(elements, include_optionals=True),
+        _sample_elements(elements, include_optionals=False),
     }
+
+
+def generate_samples(rule: CompiledRule) -> list[str]:
+    """One or two concrete utterances **per pattern** this rule can
+    produce, unioned across every pattern (D21/D24) -- every optional
+    group included, and every optional group excluded (D9's own "one per
+    optional branch", collapsed to these two extremes rather than the
+    full combinatorial cross product: no pattern shipped by Stage 1b/2
+    has more than the implicit "included/excluded" choice to make). A
+    single-pattern rule produces exactly what it always did."""
+    samples: set[str] = set()
+    for pattern in rule.patterns:
+        samples |= _pattern_samples(pattern.elements)
     return sorted(s for s in samples if s)
 
 
@@ -916,18 +970,21 @@ def _sample_words_with_fuzzable_flags(
     return result
 
 
-def _perturbed_sample(rule: CompiledRule) -> str | None:
-    """One sample for `rule` (D9/D13's "one perturbed sample per rule",
-    widened by E12's revision to cover `WordSetElement` positions too --
-    a mis-heard directive word is now part of the fuzzable surface a
-    collision can hide in, the same as a mis-heard literal) with exactly
-    one literal-or-word-set word replaced by a near-miss probe word --
-    tries each such position in turn and stops at the first one with a
-    usable probe word (module docstring's "the perturbed probe is
-    skipped for that word" is per-position, not per-rule: the next one,
-    if any, still gets a chance). `None` if the rule has no literal or
-    word-set element at all, or none of them has a usable probe word."""
-    parts = _sample_words_with_fuzzable_flags(rule.elements, include_optionals=True)
+def _perturbed_sample(elements: tuple[Element, ...]) -> str | None:
+    """One sample for one pattern's own `elements` (D9/D13's "one
+    perturbed sample per rule", widened by E12's revision to cover
+    `WordSetElement` positions too -- a mis-heard directive word is now
+    part of the fuzzable surface a collision can hide in, the same as a
+    mis-heard literal; widened again by D24 to run per-pattern rather
+    than per-rule, so a rule with several patterns gets a chance at a
+    perturbed probe from each one) with exactly one literal-or-word-set
+    word replaced by a near-miss probe word -- tries each such position
+    in turn and stops at the first one with a usable probe word (module
+    docstring's "the perturbed probe is skipped for that word" is
+    per-position, not per-pattern: the next one, if any, still gets a
+    chance). `None` if this pattern has no literal or word-set element
+    at all, or none of them has a usable probe word."""
+    parts = _sample_words_with_fuzzable_flags(elements, include_optionals=True)
     for i, (word, fuzzable) in enumerate(parts):
         if not fuzzable:
             continue
@@ -941,10 +998,10 @@ def _perturbed_sample(rule: CompiledRule) -> str | None:
 
 
 def rule_anchor_words(rules: tuple[CompiledRule, ...]) -> frozenset[str]:
-    """Every active rule's own `first_literal()` (D8) -- `()` gives the
-    empty set, so `VERB_ANCHOR_WORDS | rule_anchor_words(())` is exactly
-    `VERB_ANCHOR_WORDS`, the "no rules pushed" no-op D7/Stage 1b's own
-    acceptance test pins.
+    """Every active rule's own `first_literals()` (D8, widened D24) --
+    `()` gives the empty set, so `VERB_ANCHOR_WORDS | rule_anchor_words(
+    ())` is exactly `VERB_ANCHOR_WORDS`, the "no rules pushed" no-op
+    D7/Stage 1b's own acceptance test pins.
 
     **Lives here, not in `command_matcher.py` (its original home)**,
     because it is a pure function of `CompiledRule` alone (D15) --
@@ -954,9 +1011,7 @@ def rule_anchor_words(rules: tuple[CompiledRule, ...]) -> frozenset[str]:
     every transcript."""
     words: set[str] = set()
     for rule in rules:
-        literal = rule.first_literal()
-        if literal is not None:
-            words.add(literal)
+        words |= rule.first_literals()
     return frozenset(words)
 
 
@@ -982,26 +1037,30 @@ LegacyProbe = Callable[[str], LegacyProbeResult]
 
 
 def _samples_with_perturbation(rule: CompiledRule) -> list[str]:
-    """`generate_samples(rule)` plus (D13) one perturbed sample, if the
-    rule has a usable one -- see `_perturbed_sample`'s own docstring."""
-    samples = generate_samples(rule)
-    perturbed = _perturbed_sample(rule)
-    if perturbed is not None:
-        samples = [*samples, perturbed]
-    return samples
+    """`generate_samples(rule)` plus (D13, widened D24) one perturbed
+    sample per pattern that has a usable one -- see `_perturbed_sample`'s
+    own docstring. A single-pattern rule gets at most one perturbed
+    sample, same as before this stage."""
+    samples = set(generate_samples(rule))
+    for pattern in rule.patterns:
+        perturbed = _perturbed_sample(pattern.elements)
+        if perturbed is not None:
+            samples.add(perturbed)
+    return sorted(samples)
 
 
 def _own_ratio(rule: CompiledRule, sample: str) -> float:
-    """`rule`'s own `match_pattern_with_ratio` score against one of its
-    *own* generated/perturbed samples -- always `1.0` for a clean sample
-    (every literal/word-set element matches its own canonical word
-    exactly) and always `< 1.0` for a perturbed one (`_best_probe_word`
-    only ever returns a candidate scoring below `1.0` against the
-    original word). `None` (the rule somehow does not match its own
-    sample -- not expected to happen given the floor the probe and the
-    rule's own fuzz share) is treated as `0.0`, the conservative
-    direction: anything else scoring at all then outranks it."""
-    result = match_pattern_with_ratio(rule.elements, sample.split())
+    """`rule`'s own best `match_pattern_with_ratio` score across every
+    one of its patterns (D22/D24: "the max of each pattern's own ratio")
+    against one of its *own* generated/perturbed samples -- always `1.0`
+    for a clean sample (every literal/word-set element matches its own
+    canonical word exactly) and always `< 1.0` for a perturbed one
+    (`_best_probe_word` only ever returns a candidate scoring below `1.0`
+    against the original word). `0.0` if no pattern matches the sample at
+    all -- not expected to happen given the floor the probe and the
+    rule's own fuzz share, the conservative direction: anything else
+    scoring at all then outranks it."""
+    result = match_rule_with_ratio(rule, sample.split())
     return result[1] if result is not None else 0.0
 
 
@@ -1089,16 +1148,22 @@ def _rules_collide(
     rule x rule pass calls this once per pair, `C(n,2)` times, so
     recomputing a pure per-rule value on every call rebuilt it
     `~2(n-1)` times instead of once (measured 66-107x regression at
-    100-200 rules, `plans/speech-rules/performance-stage3-4.md`)."""
+    100-200 rules, `plans/speech-rules/performance-stage3-4.md`). D24:
+    the other rule's own side is checked with `match_rule_with_ratio`,
+    not `match_pattern_with_ratio` against one pattern -- a rule-against-
+    rule probe must try every one of the *other* rule's own patterns
+    too; the self-comparison the module docstring's own D23 describes
+    never arises here because `compile_rules`'s rule x rule pass only
+    ever calls this with two distinct ids."""
     for sample in samples_a:
-        other = match_pattern_with_ratio(rule_b.elements, sample.split())
+        other = match_rule_with_ratio(rule_b, sample.split())
         if other is None:
             continue
         own_ratio = _own_ratio(rule_a, sample)
         if _is_genuine_collision(rule_a.id, sample, own_ratio, rule_b.id, other[1]):
             return True
     for sample in samples_b:
-        other = match_pattern_with_ratio(rule_a.elements, sample.split())
+        other = match_rule_with_ratio(rule_a, sample.split())
         if other is None:
             continue
         own_ratio = _own_ratio(rule_b, sample)
@@ -1152,10 +1217,14 @@ def _collides_with_legacy(
 def _collides_with_free_speech(
     rule: CompiledRule, free_speech_guard: tuple[str, ...]
 ) -> bool:
+    """D24 -- a hit on *any* of this rule's own patterns disables it;
+    the free-speech guard sentences are checked against every pattern,
+    not just the first."""
     for sentence in free_speech_guard:
         words = sentence.split()
-        if match_pattern(rule.elements, words) is not None:
-            return True
+        for pattern in rule.patterns:
+            if match_pattern(pattern.elements, words) is not None:
+                return True
     return False
 
 
@@ -1203,8 +1272,15 @@ def rule_words(rule: CompiledRule) -> list[str]:
     that same word, which had made the real shipped rule need "heading"
     twice to match at all. A pattern using this slot supplies the anchor
     itself, as a literal, the same way any other command's anchor word
-    is added."""
-    return _words_in(rule.elements)
+    is added. D24 widens this to every one of `rule`'s own patterns,
+    unioned (concatenated, duplicates kept, same as a single pattern's
+    own word-set alternatives already could repeat) -- a rule with
+    several patterns must bias the prompt with every one's own words,
+    not just its first."""
+    words: list[str] = []
+    for pattern in rule.patterns:
+        words.extend(_words_in(pattern.elements))
+    return words
 
 
 @dataclass
@@ -1239,16 +1315,17 @@ class RuleRegistry:
 
 
 def compile_rules(
-    raw: list[tuple[str, str]],
+    raw: list[tuple[str, tuple[str, ...]]],
     legacy_probe: LegacyProbe,
     free_speech_guard: tuple[str, ...],
 ) -> tuple[list[CompiledRule], list[RuleRejection]]:
-    """Parses every `(id, pattern)` pair, then runs the three collision
-    checks in order (D9): rule x rule, rule x legacy, the free-speech
-    guard. A hit in any of the three disables every rule it names --
-    checked against the still-standing candidate set as each pass
-    narrows it, so a rule already disabled by an earlier pass is not
-    re-reported in a later one.
+    """Parses every `(id, patterns)` pair (`patterns` widened from a
+    single string D21/D25), then runs the three collision checks in
+    order (D9): rule x rule, rule x legacy, the free-speech guard. A hit
+    in any of the three disables every rule it names -- checked against
+    the still-standing candidate set as each pass narrows it, so a rule
+    already disabled by an earlier pass is not re-reported in a later
+    one.
 
     `legacy_probe`/`free_speech_guard` are injected (not imported) --
     see `LegacyProbeResult`'s own docstring for why.
@@ -1256,7 +1333,12 @@ def compile_rules(
     A duplicate id within `raw` is rejected defensively here too, even
     though body-layer's own loader should already have deduped it
     (D6) -- costs nothing, and this module must never silently pick one
-    of two same-named rules."""
+    of two same-named rules.
+
+    **A bad pattern anywhere in one rule's own list rejects the whole
+    rule** (D24) -- the same per-rule granularity D6 already uses for
+    every other load-time failure; there is no "half a rule loaded"
+    state. The rejection names which pattern (by index) was bad."""
     seen_ids: set[str] = set()
     duplicate_ids: set[str] = set()
     for rule_id, _ in raw:
@@ -1266,16 +1348,25 @@ def compile_rules(
 
     accepted: dict[str, CompiledRule] = {}
     rejected: list[RuleRejection] = []
-    for rule_id, pattern in raw:
+    for rule_id, patterns in raw:
         if rule_id in duplicate_ids:
             rejected.append(RuleRejection(rule_id, "duplicate rule id"))
             continue
-        try:
-            elements = parse_pattern(pattern)
-        except PatternError as exc:
-            rejected.append(RuleRejection(rule_id, f"bad grammar: {exc}"))
+        compiled_patterns: list[CompiledPattern] = []
+        bad_pattern = False
+        for i, pattern in enumerate(patterns):
+            try:
+                elements = parse_pattern(pattern)
+            except PatternError as exc:
+                rejected.append(
+                    RuleRejection(rule_id, f"bad grammar in pattern {i}: {exc}")
+                )
+                bad_pattern = True
+                break
+            compiled_patterns.append(CompiledPattern(pattern, elements))
+        if bad_pattern:
             continue
-        accepted[rule_id] = CompiledRule(id=rule_id, pattern=pattern, elements=elements)
+        accepted[rule_id] = CompiledRule(id=rule_id, patterns=tuple(compiled_patterns))
 
     # Performance fix, 2026-11-17 (`plans/speech-rules/performance-stage3-4.md`
     # Required Fix 1): each accepted rule's own perturbed-sample set is a
