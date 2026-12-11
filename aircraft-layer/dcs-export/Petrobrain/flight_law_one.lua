@@ -648,6 +648,19 @@ function M.speed_for_ground(speed_goal, allowed, floor_mps)
     return math.min(speed_goal, math.max(allowed, floor_mps))
 end
 
+-- D13-1 (1.23 (3)): the stored speed goal (m/s) inside `min_take_ias_kmh`
+-- (U66) to `limits.max_ias_kmh` (the 280 cap), the one copy of the bound;
+-- `step_references`, `init_at_take` and `step_bands` read it, so no source
+-- of a goal goes round it. A limit under `min_take_ias_kmh` wins. Nil for a
+-- non-finite goal or bound: no goal, never a number that reads as a speed.
+function M.speed_goal_bounded(stored_mps, cfg, limits)
+    local lo, hi = cfg.min_take_ias_kmh, limits.max_ias_kmh
+    if not finite(stored_mps) or not finite(lo) or not finite(hi) then
+        return nil
+    end
+    return clamp(stored_mps * 3.6, math.min(lo, hi), hi) / 3.6
+end
+
 -- The two switches of amendment 12a (1.22 D12-12): `one_law.speed_lift`
 -- (D12-10) and `one_law.climb_by_speed` (D12-11), 1 (or true) on; both 0
 -- with `best_climb_kmh` 100 is the law of 1.21.
@@ -1408,6 +1421,10 @@ function M.init_at_take(measured, limits, command, seed, profile)
     if finite(seed.speed_kmh) then
         speed_goal = seed.speed_kmh / 3.6
     end
+    -- D13-1: the goal stored is the bounded one (a take at 290 km/h stores
+    -- 280); the speed plan below still starts at the speed flown, so the
+    -- excess leaves through its S-curve and nothing jumps.
+    speed_goal = M.speed_goal_bounded(speed_goal, cfg, limits) or speed_goal
     local h_frame = h
     if alt_ref == "baro" and inp.asl ~= nil then
         h_frame = inp.asl
@@ -1738,8 +1755,10 @@ local function step_references(nx, inp, dt, limits, profile, g)
     local wait_from = cfg.lead_wait_from
     local wait = { spd = 1.0, h = 1.0, hdg = 1.0 }
     -- Speed: the 280 cap and U66's 100 km/h bound the goal wherever it came
-    -- from.
-    local speed_goal = clamp(nx.speed_goal_mps * 3.6, cfg.min_take_ias_kmh, limits.max_ias_kmh) / 3.6
+    -- from, every step (a goal applied later, a limit changed in flight).
+    -- With no goal (D13-1: non-finite) the speed plan's present value is
+    -- flown, so no change is asked.
+    local speed_goal = M.speed_goal_bounded(nx.speed_goal_mps, cfg, limits) or nx.ref_spd.x
     local commanded = speed_goal
     local perf = g.ok and M.ground_perf_on(cfg)
     nx.ground_slowing = false
@@ -2144,9 +2163,12 @@ local function step_bands(nx, inp, limits, profile)
         local band = math.max(limits.alt_band_frac * math.abs(goal), limits.alt_band_min_m)
         nx.in_band_altitude = math.abs(nx.height_meas - goal) <= band
     end
-    if inp.ias ~= nil then
-        local band = math.max(limits.speed_band_frac * nx.speed_goal_mps, profile.speed_band_min_mps)
-        nx.in_band_speed = math.abs(inp.ias - nx.speed_goal_mps) <= band
+    -- Speed: against the bounded stored goal (D13-1), the commanded goal,
+    -- not the goal flown for ground; with no goal the flag keeps its value.
+    local speed_goal = M.speed_goal_bounded(nx.speed_goal_mps, profile.one_law, limits)
+    if inp.ias ~= nil and speed_goal ~= nil then
+        local band = math.max(limits.speed_band_frac * speed_goal, profile.speed_band_min_mps)
+        nx.in_band_speed = math.abs(inp.ias - speed_goal) <= band
     end
     if nx.in_band_heading and nx.rate_override_deg_s ~= nil then
         nx.rate_override_deg_s = nil
@@ -2327,7 +2349,8 @@ end
 -- otherwise); amendment 12a (1.22 D12-12): the climb the ground asks at the
 -- commanded speed (m/s) and the lift (0 to 1), nil with `speed_lift` off or
 -- no ground line, and how far the climb's performance end is open (0 to 1),
--- nil with `climb_by_speed` off or no ground climb.
+-- nil with `climb_by_speed` off or no ground climb; amendment 13 (1.23
+-- D13-2): the speed goal flown (m/s), nil before the first step.
 function M.trace_fields(state)
     local function n(v)
         return finite(v) and string.format("%.4f", v) or "nil"
@@ -2351,7 +2374,7 @@ function M.trace_fields(state)
         .. "ol_beta_trim=%s ol_ground=%s ol_gline=%s ol_gdatum=%s ol_grate=%s ol_tf=%s "
         .. "ol_need_now=%s ol_need_ahead=%s ol_v_allow=%s ol_gpts=%s "
         .. "ol_perf_h=%s ol_climb_top=%s ol_perf_v=%s ol_slow_pace=%s ol_slip_p=%s ol_ball_deg=%s "
-        .. "ol_lift_w=%s ol_lift=%s ol_open=%s",
+        .. "ol_lift_w=%s ol_lift=%s ol_open=%s ol_goal_spd=%s",
         n(state.left), n(state.left_p), n(state.left_r), n(state.pace),
         tostring(state.lim_reason), n(state.up_rate),
         n(lines.left), n(lines.rpm), n(lines.stall),
@@ -2371,7 +2394,7 @@ function M.trace_fields(state)
         state.dbg_gpts ~= nil and tostring(state.dbg_gpts) or "nil",
         n(state.dbg_perf_h), n(state.dbg_climb_top), n(state.dbg_perf_v), n(state.dbg_slow_pace),
         n(state.slip_p), n(state.dbg_ball_deg),
-        n(state.dbg_lift_w), n(state.dbg_lift), n(state.dbg_open))
+        n(state.dbg_lift_w), n(state.dbg_lift), n(state.dbg_open), n(state.speed_goal_flown_mps))
 end
 
 return M

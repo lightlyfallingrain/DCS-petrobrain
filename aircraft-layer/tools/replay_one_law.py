@@ -33,6 +33,8 @@ JSON lines (`trace.jsonl`; rows with `"kind": "trace"` or no `kind` at all):
   the lift and the climb's open end (`ol_lift_w`, `ol_lift`, `ol_open`), and per climb (vertical
   speed over 3 m/s) the seconds with the collective within 0.05 of its top under 125 km/h and the
   pedal's largest deflection;
+- **the speed goal flown** (plan 1.23 D13-2, card 11): `ol_goal_spd`'s range in km/h beside the
+  highest speed flown;
 - **movements by size** (`--movements`): each control's movements in the run definition of the
   architect's `stickpace.py`, to read beside the pilot's table in plan section 1.12;
 - **the ground** (`--ground`, plan 1.19 (5), test (be)): the recorded leg (the ground under the
@@ -1133,6 +1135,22 @@ def best_climb_report(session: Sequence[Record]) -> list[str]:
     return lines
 
 
+def speed_goal_report(session: Sequence[Record]) -> list[str]:
+    """Amendment 13 (plan 1.23 D13-2, card 11 rows 5 and 6): the speed goal flown (`ol_goal_spd`,
+    m/s in the trace) as its range in km/h, and the highest speed flown beside it. A trace flown
+    before amendment 13 has no field and gives no line."""
+    goals = [g * 3.6 for r in session if (g := num(r, "ol_goal_spd")) is not None]
+    if not goals:
+        return []
+    speeds = [v for r in session if (v := _ias_kmh(r)) is not None]
+    return [
+        (
+            f"speed goal flown (D13-2): {min(goals):.1f} to {max(goals):.1f} km/h;"
+            f" speed flown at most {_fmt(max(speeds) if speeds else None, '.1f')} km/h"
+        )
+    ]
+
+
 def _climb_line(climb: Sequence[Record]) -> str:
     """One climb of `best_climb_report`."""
     t0, t1 = num(climb[0], "t"), num(climb[-1], "t")
@@ -1807,6 +1825,7 @@ def report(
         lines.extend(rest_report(session))
         lines.extend(performance_report(session))
         lines.extend(best_climb_report(session))
+        lines.extend(speed_goal_report(session))
         if with_movements:
             for label, name in (
                 ("ck_p", "stick"),

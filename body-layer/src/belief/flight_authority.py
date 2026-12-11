@@ -31,6 +31,7 @@ import tuning
 from aircraft_client import AircraftLayerClient
 from belief.flight_control import (
     HANDOVER_ACK_TIMEOUT_S,
+    MAX_IAS_KMH,
     FlightControlState,
     clamp_altitude,
     clamp_speed,
@@ -84,6 +85,22 @@ PEDAL_BINDING_SPEECH_MAX_KMH: Final[float] = tuning.real(
     25.0,
     lo=20.0,
     hi=150.0,
+    status="judgement",
+)
+
+
+#: How many km/h above the speed limit (`MAX_IAS_KMH`, 280 km/h by default)
+#: you must be flying when you hand him the controls for him to tell you the
+#: speed he will slow to ("Speed two eight zero"); larger keeps him quiet on
+#: more takes, 0 makes him say it on any take above the limit. BL-B154
+#: amendment 13 (`plans/flight-law-one-law/plan.md` 1.23 (3), D13-3; U103
+#: answered "yes" 2026-12-11): a first cut, 5 km/h -- under it the difference
+#: is inside a hold's own wander and the line would be noise.
+TAKE_OVER_CAP_SAID_KMH: Final[float] = tuning.real(
+    "belief.flight_authority.TAKE_OVER_CAP_SAID_KMH",
+    5.0,
+    lo=0.0,
+    hi=20.0,
     status="judgement",
 )
 
@@ -376,6 +393,22 @@ def _digit_readback(value: int) -> str:
     return " ".join(str(int(value)))
 
 
+def _take_over_cap_speech(new: FlightAuthorityState) -> list[FlightAuthorityDecision]:
+    """D13-3's half of `decide_carried_value_speech`, on a take's edge."""
+    measured = new.measured_ias_kmh
+    if measured is None or not math.isfinite(measured):
+        return []
+    if new.ias_kmh is not None and new.ias_kmh <= MAX_IAS_KMH:
+        return []
+    if measured <= MAX_IAS_KMH + TAKE_OVER_CAP_SAID_KMH:
+        return []
+    return [
+        FlightAuthorityDecision(
+            says=f"Speed {_digit_readback(int(MAX_IAS_KMH))}.", urgent=False
+        )
+    ]
+
+
 def decide_carried_value_speech(
     prev: FlightAuthorityState, new: FlightAuthorityState
 ) -> list[FlightAuthorityDecision]:
@@ -399,10 +432,26 @@ def decide_carried_value_speech(
     carries -- is never written here; only what mode 1 will actually
     fly is clamped, in this comparison and in `build_take_seed`. Spoken
     after the mode-change check above (section 3a's own speech order:
-    mode-change lines first, then U2's carried-value lines)."""
+    mode-change lines first, then U2's carried-value lines).
+
+    BL-B154 amendment 13 (`plans/flight-law-one-law/plan.md` 1.23 (3),
+    D13-3, U103 answered yes 2026-12-11): the same speed line on an edge
+    into `m1` by a take (cause `take`), when the measured speed is more
+    than `TAKE_OVER_CAP_SAID_KMH` above `MAX_IAS_KMH` and no speed was
+    commanded with the take -- the one law slows him to the bound, and a
+    nose that rises with nothing said reads as a fault. A commanded speed
+    is always at or under `MAX_IAS_KMH` (`clamp_speed`), so `fd_ias`
+    above it is the take's own reseed from the speed flown, not a command.
+    A missing measured speed says nothing. Like the urgent line (amendment
+    11), it needs the link to body-layer: with the link down he hands back
+    after 5 s and says nothing."""
     if prev.mode_n is None or new.mode_n is None or prev.mode_n == new.mode_n:
         return []
-    if new.fd_mode != "m1" or new.mode_cause != "unpark":
+    if new.fd_mode != "m1":
+        return []
+    if new.mode_cause == "take":
+        return _take_over_cap_speech(new)
+    if new.mode_cause != "unpark":
         return []
     out: list[FlightAuthorityDecision] = []
     if new.ias_kmh is not None:

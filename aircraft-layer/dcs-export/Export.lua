@@ -330,7 +330,12 @@ creating/deleting the flag file.
 -- `one_law.speed_give_floor_kmh`, `lift_span_mps`, the switches `speed_lift`
 -- and `climb_by_speed`) and `debug_api.lua` (four more `one_law__NAME` keys).
 -- No wire field changes; same reason.
-local EXPORT_SCRIPT_VERSION = "2026-12-08b"
+--
+-- `"2026-12-11a"` (BL-B154 amendment 13, plan 1.23 D13-1, D13-2):
+-- `flight_law_one.lua` (the speed goal's bound in one function, a take
+-- above 280 km/h stores 280 km/h, the trace field `ol_goal_spd` the card
+-- confirms the export by). No wire field changes; same reason.
+local EXPORT_SCRIPT_VERSION = "2026-12-11a"
 
 local MOD_DIR = lfs.writedir() .. "Scripts\\Petrobrain\\"
 

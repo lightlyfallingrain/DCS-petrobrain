@@ -6089,7 +6089,7 @@ def test_cd_both_switches_0_and_the_bound_at_100_is_the_law_of_1_21_bit_for_bit(
 
 
 def test_the_trace_carries_the_lift_and_the_open_end() -> None:
-    """1.22 D12-12: the trace line ends with `ol_lift_w` (the climb the ground asks at the
+    """1.22 D12-12: the trace line carries, just before amendment 13's `ol_goal_spd`, `ol_lift_w` (the climb the ground asks at the
     commanded speed, m/s), `ol_lift` and `ol_open`. On steep ground at 100 km/h: the ask over 10
     m/s, the lift 1, the open end 0. With both switches 0 all three read nil, and with no ground
     line (`ground_ahead` 0) too."""
@@ -6105,7 +6105,7 @@ print(L.trace_fields(step(100, with_cfg({ ground_ahead = 0 }))))
     on, off, none = (
         dict(t.split("=", 1) for t in out[i * n : (i + 1) * n]) for i in range(3)
     )
-    assert [t.split("=", 1)[0] for t in out[n - 3 : n]] == [
+    assert [t.split("=", 1)[0] for t in out[n - 4 : n - 1]] == [
         "ol_lift_w",
         "ol_lift",
         "ol_open",
@@ -6116,3 +6116,432 @@ print(L.trace_fields(step(100, with_cfg({ ground_ahead = 0 }))))
     for row in (off, none):
         for name in ("ol_lift_w", "ol_lift", "ol_open"):
             assert row[name] == "nil", (name, row)
+
+
+# ---------------------------------------------------------------------------------------------
+# Amendment 13 (plan 1.23, Stage 6): the 280 km/h bound on the speed goal, 250 to 280 km/h.
+
+_S6 = """
+-- The two growth settings of test (o4) (`bench/stage6_toy.lua`).
+GROWTH = {
+    measured = { rate = 1.0 / 1.04, at_c = 0.92 },
+    inferred = { rate = 1.0 / 0.65, at_c = 0.96 },
+}
+-- The level collective of the toy at each speed (`bench/stage6_toy.lua`).
+C6 = { [180] = 0.30, [250] = 0.50, [260] = 0.55, [270] = 0.60, [280] = 0.66 }
+-- One case on the toy. Prints `CASE name` and then, as key=value: hand-back, the speed's range
+-- and end (km/h), the speed goal flown on the first step and its highest (km/h), the stored goal
+-- at the end (km/h), the speed plan's fastest rate (m/s^2) and largest step of its value (m/s),
+-- the height's range from its start (m), the nose's range and its largest move from the start
+-- (deg), the fastest nose rate asked (deg/s), the collective's fastest rate (/s), the largest
+-- step of any control (per step), control left's lowest, the speed's largest distance from the
+-- goal flown (km/h), the first time the speed read 281 km/h or less (s), the blade-stall line's
+-- lowest (/s), the steps it was the smallest line, `in_band_speed` at the end.
+function s6(name, opts, goal, dur, profile, law, on)
+    local R = { vmin = math.huge, vmax = -math.huge, flown_max = -math.huge, plan_a = 0.0,
+        plan_dx = 0.0, hmin = math.huge, hmax = -math.huge, th_lo = math.huge, th_hi = -math.huge,
+        dth = 0.0, ctl_step = 0.0, spd_off = 0.0, stall_min = math.huge, stall_smallest = 0 }
+    local h0, th0, prev, prev_x, flown_first, t281
+    local r = T.run_case(law or L, S, profile or P, opts, goal, dur, function(p, st, cmd)
+        local v = p.V * 3.6
+        h0 = h0 or p.h
+        th0 = th0 or p.theta
+        R.vmin, R.vmax = math.min(R.vmin, v), math.max(R.vmax, v)
+        R.hmin, R.hmax = math.min(R.hmin, p.h - h0), math.max(R.hmax, p.h - h0)
+        R.th_lo, R.th_hi = math.min(R.th_lo, p.theta), math.max(R.th_hi, p.theta)
+        R.dth = math.max(R.dth, math.abs(p.theta - th0))
+        local f = st.speed_goal_flown_mps * 3.6
+        flown_first = flown_first or f
+        R.flown_max = math.max(R.flown_max, f)
+        R.spd_off = math.max(R.spd_off, math.abs(v - f))
+        R.plan_a = math.max(R.plan_a, math.abs(st.ref_spd.v))
+        if prev_x ~= nil then R.plan_dx = math.max(R.plan_dx, math.abs(st.ref_spd.x - prev_x)) end
+        prev_x = st.ref_spd.x
+        if prev ~= nil then
+            for _, ax in ipairs({ "s", "l", "c", "d" }) do
+                R.ctl_step = math.max(R.ctl_step, math.abs(cmd[ax] - prev[ax]))
+            end
+        end
+        prev = cmd
+        if t281 == nil and v <= 281.0 then t281 = p.t end
+        local lines = st.dbg_lines
+        if type(lines) == "table" and lines.stall ~= nil then
+            R.stall_min = math.min(R.stall_min, lines.stall)
+            if lines.stall < math.min(lines.left or math.huge, lines.rpm or math.huge) then
+                R.stall_smallest = R.stall_smallest + 1
+            end
+        end
+        if on ~= nil then on(p, st, cmd) end
+    end)
+    local out = { "CASE", name }
+    local function kv(k, v) out[#out + 1] = k .. "=" .. show(v) end
+    kv("hb", r.handback)
+    kv("vmin", R.vmin) kv("vmax", R.vmax) kv("vend", r.plant.V * 3.6)
+    kv("flown_first", flown_first) kv("flown_max", R.flown_max)
+    kv("stored", r.state.speed_goal_mps * 3.6)
+    kv("plan_a", R.plan_a) kv("plan_dx", R.plan_dx)
+    kv("hmin", R.hmin) kv("hmax", R.hmax)
+    kv("th_lo", R.th_lo) kv("th_hi", R.th_hi) kv("dth", R.dth)
+    kv("nose_rate", r.max_theta_dot_star) kv("c_rate", r.max_c_rate) kv("ctl_step", R.ctl_step)
+    kv("left", r.min_left) kv("spd_off", R.spd_off) kv("t281", t281)
+    kv("stall_min", R.stall_min) kv("stall_smallest", R.stall_smallest)
+    kv("band", r.state.in_band_speed)
+    print(table.concat(out, " "))
+end
+function with_growth(opts, g)
+    local o = {}
+    for k, v in pairs(opts) do o[k] = v end
+    o.growth = GROWTH[g]
+    return o
+end
+"""
+
+
+def _s6(calls: str, prefix: str = "") -> dict[str, dict[str, str]]:
+    out = _run(_S6 + prefix + calls)
+    cases: dict[str, dict[str, str]] = {}
+    current: dict[str, str] = {}
+    i = 0
+    while i < len(out):
+        if out[i] == "CASE":
+            current = {}
+            cases[out[i + 1]] = current
+            i += 2
+            continue
+        key, value = out[i].split("=", 1)
+        current[key] = value
+        i += 1
+    return cases
+
+
+def _f(case: dict[str, str], key: str) -> float:
+    value = _num(case[key])
+    assert value is not None, (key, case)
+    return value
+
+
+# (ce) The bound from every source.
+
+_CE = """
+local function stored(kmh) return function(st, p) st.speed_goal_mps = kmh / 3.6; return st end end
+local function limits_copy() local c = {} for k, v in pairs(LIMITS) do c[k] = v end return c end
+s6("stored290", { v_kmh = 270, c = C6[270] }, stored(290), 60.0)
+s6("stored320", { v_kmh = 270, c = C6[270] }, stored(320), 60.0)
+s6("take290", { v_kmh = 290, c = 0.70 }, nil, 60.0)
+s6("seed320", { v_kmh = 270, c = C6[270], seed = { speed_kmh = 320 } }, nil, 60.0)
+local under = limits_copy()
+under.max_ias_kmh = P.break_speed_goal_kmh - 20.0
+s6("break", { v_kmh = 180, c = C6[180], limits = under }, stored(P.break_speed_goal_kmh), 60.0)
+local F33 = pw({ { 0, 0 }, { 800, 0 }, { 2300, 495 }, { 9000, 495 } })
+s6("lift", { v_kmh = 100, c = 0.0, h_m = 60, ground = F33 },
+    function(st, p) st.alt_goal_m = 60.0; return st end, 60.0, with_cfg({ best_climb_kmh = 280 }))
+local lowered = limits_copy()
+local before, after
+s6("lowered", { v_kmh = 280, c = C6[280], limits = lowered }, nil, 60.0, nil, nil,
+    function(p, st, cmd)
+        if p.steps == 263 then before = st.speed_goal_flown_mps * 3.6; lowered.max_ias_kmh = 260.0 end
+        if p.steps == 264 then after = st.speed_goal_flown_mps * 3.6 end
+    end)
+print("CASE lowered_step before=" .. show(before) .. " after=" .. show(after))
+"""
+
+# One step from a take, each source: the stored goal at 290 and 320 km/h; a take at 290 km/h;
+# the unpark seed at 320 km/h; the break's goal with the limit 20 km/h under it; the lift with a
+# command of 100 km/h and `best_climb_kmh` at 280 km/h on steep ground.
+_CE_STEP = (
+    _BX_STEP
+    + """
+local function one(m, stored_kmh, limits, seed, profile)
+    profile = profile or P
+    local st = L.init_at_take(m, limits or LIMITS, COMMAND, seed, profile)
+    if stored_kmh ~= nil then st.speed_goal_mps = stored_kmh / 3.6 end
+    st = L.update(st, 0.038, m, limits or LIMITS, profile)
+    return st.speed_goal_flown_mps * 3.6
+end
+local m270 = measured_at({ ias_mps = 270 / 3.6, v_t_mps = 270 / 3.6 })
+local m290 = measured_at({ ias_mps = 290 / 3.6, v_t_mps = 290 / 3.6 })
+local under = {} for k, v in pairs(LIMITS) do under[k] = v end
+under.max_ias_kmh = P.break_speed_goal_kmh - 20.0
+print(show(one(m270, 290)), show(one(m270, 320)), show(one(m290)),
+    show(one(m270, nil, nil, { speed_kmh = 320 })),
+    show(one(m270, P.break_speed_goal_kmh, under)),
+    show(step(100, with_cfg({ best_climb_kmh = 280 })).speed_goal_flown_mps * 3.6))
+"""
+)
+
+
+def test_ce_one_step_from_every_source_the_goal_flown_is_at_most_the_limit() -> None:
+    """(ce), D13-1, one step each: a stored goal of 290 and 320 km/h, a take at 290 km/h, the
+    unpark seed at 320 km/h fly 280 km/h; the break's speed goal (200 km/h) with the limit set
+    20 km/h under it flies the limit; `speed_lift` with a command of 100 km/h and
+    `best_climb_kmh` at 280 km/h on ground that asks flies above 100 km/h and at most 280 km/h."""
+    got = _nums(_run(_CE_STEP))
+    assert got[:4] == [pytest.approx(280.0, abs=1e-9)] * 4
+    assert got[4] == pytest.approx(180.0, abs=1e-9)
+    assert 100.0 < got[5] <= 280.0 + 1e-9
+
+
+def test_ce_sixty_seconds_from_every_source_never_above_the_limit() -> None:
+    """(ce), D13-1, 60 s on the toy each: the goal flown is at or under 280 km/h on every step
+    (the break's under its lowered limit, 180 km/h), from the first step, with no hand-back. A
+    take or an unpark seed stores the bounded goal (280 km/h); a goal stored later keeps what
+    was written. With the limit lowered from 280 to 260 km/h in a hold at 280 km/h (step 263, 10 s
+    in) the goal flown is 260 km/h on the next step, the speed plan gets there at no more than
+    0.8 m/s^2 with no step of its value, and no control steps (bench: 0.004 per step at most)."""
+    cases = _s6(_CE, _GROUND9)
+    for name, limit in (
+        ("stored290", 280.0),
+        ("stored320", 280.0),
+        ("take290", 280.0),
+        ("seed320", 280.0),
+        ("break", 180.0),
+        ("lift", 280.0),
+        ("lowered", 280.0),
+    ):
+        case = cases[name]
+        assert case["hb"] == "nil", (name, case)
+        assert _f(case, "flown_max") <= limit + 1e-9, (name, case)
+    for name in ("stored290", "stored320", "take290", "seed320"):
+        assert _f(cases[name], "flown_first") == pytest.approx(280.0, abs=1e-9), name
+        assert _f(cases[name], "vmax") < 291.0, name
+    assert _f(cases["take290"], "stored") == pytest.approx(280.0, abs=1e-9)
+    assert _f(cases["seed320"], "stored") == pytest.approx(280.0, abs=1e-9)
+    assert _f(cases["stored320"], "stored") == pytest.approx(320.0, abs=1e-9)
+    assert _f(cases["break"], "flown_first") == pytest.approx(180.0, abs=1e-9)
+    assert _f(cases["lift"], "flown_max") > 100.0
+    low = cases["lowered"]
+    step = cases["lowered_step"]
+    assert _f(step, "before") == pytest.approx(280.0, abs=1e-9)
+    assert _f(step, "after") == pytest.approx(260.0, abs=1e-9)
+    assert _f(low, "vend") == pytest.approx(260.0, abs=0.5)
+    assert _f(low, "plan_a") <= 0.8 + 1e-9
+    assert _f(low, "plan_dx") <= 0.8 * 0.038 + 1e-9
+    assert _f(low, "ctl_step") < 0.01
+    assert _f(low, "c_rate") <= 0.4 + 1e-9
+
+
+def test_ce_counterfactual_without_the_bound_290_is_flown() -> None:
+    """(ce)'s counterfactual: with the bound gone (`speed_goal_bounded` the stored goal itself),
+    a stored goal of 290 km/h is flown at 290 km/h; with it, 280 km/h. So the 280 km/h of the
+    tests above is the bound's doing, not the toy's."""
+    cases = _s6(
+        """
+local function stored(kmh) return function(st, p) st.speed_goal_mps = kmh / 3.6; return st end end
+local L0 = dofile(LAW_PATH)
+L0.speed_goal_bounded = function(s) return s end
+s6("without", { v_kmh = 270, c = C6[270] }, stored(290), 60.0, P, L0)
+s6("with", { v_kmh = 270, c = C6[270] }, stored(290), 60.0)
+"""
+    )
+    assert _f(cases["without"], "flown_max") == pytest.approx(290.0, abs=1e-9)
+    assert _f(cases["without"], "vend") == pytest.approx(290.0, abs=0.5)
+    assert _f(cases["with"], "flown_max") == pytest.approx(280.0, abs=1e-9)
+
+
+def test_ce_the_bound_function() -> None:
+    """D13-1: `speed_goal_bounded` takes the stored goal inside `min_take_ias_kmh` to
+    `limits.max_ias_kmh` (m/s in, m/s out); a limit under `min_take_ias_kmh` wins."""
+    out = _run(
+        """
+local low = {} for k, v in pairs(LIMITS) do low[k] = v end
+low.max_ias_kmh = 80.0
+for _, kmh in ipairs({ 0, 50, 100, 200, 280, 290, 400 }) do
+    io.write(show(L.speed_goal_bounded(kmh / 3.6, CFG, LIMITS) * 3.6), " ")
+end
+print(show(L.speed_goal_bounded(200 / 3.6, CFG, low) * 3.6))
+"""
+    )
+    assert _nums(out) == [
+        pytest.approx(v, abs=1e-9) for v in (100, 100, 100, 200, 280, 280, 280, 80)
+    ]
+
+
+# (cf) A take above the bound.
+
+_CF = """
+for _, g in ipairs({ "measured", "inferred" }) do
+    s6("take290_" .. g, with_growth({ v_kmh = 290, c = 0.70 }, g), nil, 40.0)
+    s6("take300_" .. g, with_growth({ v_kmh = 300, c = 0.75 }, g), nil, 40.0)
+end
+s6("take290_c90", { v_kmh = 290, c = 0.90 }, nil, 40.0)
+"""
+
+_CF_CASES = (
+    "take290_measured",
+    "take290_inferred",
+    "take300_measured",
+    "take300_inferred",
+    "take290_c90",
+)
+
+
+def test_cf_a_take_above_280_slows_to_it_smoothly() -> None:
+    """(cf), D13-1: a take at 290 and at 300 km/h, level, both growth settings, and at 290 km/h
+    with the collective at 0.90: the goal stored and flown is 280 km/h from the take; 281 km/h
+    within 8 s (290) and 11 s (300) (bench: 5.7 to 5.9 s and 9.1 s); never under 277 km/h; the
+    nose asked at no more than 6 deg/s; the collective at no more than 0.4 /s; height within
+    5 m; `in_band_speed` true at the end; no hand-back."""
+    cases = _s6(_CF)
+    for name in _CF_CASES:
+        case = cases[name]
+        assert case["hb"] == "nil", (name, case)
+        assert _f(case, "flown_first") == pytest.approx(280.0, abs=1e-9), name
+        assert _f(case, "flown_max") == pytest.approx(280.0, abs=1e-9), name
+        assert _f(case, "stored") == pytest.approx(280.0, abs=1e-9), name
+        assert _f(case, "t281") <= (11.0 if name.startswith("take300") else 8.0), (
+            name,
+            case,
+        )
+        assert _f(case, "vmin") >= 277.0, (name, case)
+        assert _f(case, "nose_rate") <= 6.0, (name, case)
+        assert _f(case, "c_rate") <= 0.4 + 1e-9, (name, case)
+        assert -5.0 <= _f(case, "hmin") and _f(case, "hmax") <= 5.0, (name, case)
+        assert case["band"] == "true", (name, case)
+
+
+def test_cf_the_take_writes_the_captured_command_and_stores_the_bound() -> None:
+    """(cf): a take at 290 km/h on the toy writes the captured command exactly (nothing jumps);
+    a take at 320 km/h, the take only, stores 280 km/h (320 km/h before amendment 13)."""
+    out = _run(
+        """
+local function take_on_toy(kmh, c)
+    local p = T.new({ cfg = CFG, v_kmh = kmh, c = c })
+    local sig = S.new()
+    local t = 0.0
+    for _ = 1, 12 do S.sample(sig, t, T.raw(p), CFG); t = t + p.law_dt end
+    local m = T.measured(p, sig, P)
+    local command = { pitch = p.ck.s, roll = p.ck.l, collective = p.ck.c, pedals = -p.ck.d }
+    local st = L.init_at_take(m, LIMITS, command, nil, P)
+    local o = L.outputs(st, m, P)
+    local same = o.pitch == command.pitch and o.roll == command.roll
+        and o.collective == command.collective and o.pedals == command.pedals
+    return st, same
+end
+local st290, same = take_on_toy(290, 0.70)
+local st320 = take_on_toy(320, 0.80)
+print(tostring(same), show(st290.speed_goal_mps * 3.6), show(st320.speed_goal_mps * 3.6),
+    show(st320.ref_spd.x * 3.6))
+"""
+    )
+    assert out[0] == "true"
+    assert _nums(out[1:3]) == [pytest.approx(280.0, abs=1e-9)] * 2
+    # The speed plan starts at the speed flown, so the excess leaves through its S-curve.
+    assert _nums(out[3:4]) == [pytest.approx(320.0, abs=0.5)]
+
+
+# (cg) 260, 270 and 280 km/h on the toy.
+
+_CG = """
+local function alt(d) return function(st, p) st.alt_goal_m = p.h + d; return st end end
+for _, g in ipairs({ "measured", "inferred" }) do
+    for _, v in ipairs({ 260, 270, 280 }) do
+        local o = with_growth({ v_kmh = v, c = C6[v] }, g)
+        s6("hold" .. v .. "_" .. g, o, nil, 60.0)
+        s6("up" .. v .. "_" .. g, o, alt(100), 60.0)
+        s6("down" .. v .. "_" .. g, o, alt(-100), 60.0)
+    end
+    s6("turn270_" .. g, with_growth({ v_kmh = 270, c = C6[270] }, g),
+        function(st, p) st.heading_goal_deg = (p.psi + 90) % 360; return st end, 60.0)
+end
+"""
+
+
+def test_cg_holds_climbs_descents_and_a_turn_at_260_to_280() -> None:
+    """(cg): at 260, 270 and 280 km/h, both growth settings: a 60 s hold (the nose within 0.2
+    deg), 100 m up and 100 m down, and a 90 deg turn at 270 km/h. Control left above 0.4
+    throughout (bench: 0.53 the lowest, the descent at 280 km/h); the nose inside +-20 deg; the
+    collective at no more than 0.4 /s; the speed within 2 km/h of its goal; no hand-back. The
+    lowest control left of each case is printed, not pinned."""
+    cases = _s6(_CG)
+    assert len(cases) == 20
+    for name, case in sorted(cases.items()):
+        print(name, "control left lowest", case["left"])
+        assert case["hb"] == "nil", (name, case)
+        assert _f(case, "left") > 0.4, (name, case)
+        assert -20.0 < _f(case, "th_lo") and _f(case, "th_hi") < 20.0, (name, case)
+        assert _f(case, "c_rate") <= 0.4 + 1e-9, (name, case)
+        assert _f(case, "spd_off") <= 2.0, (name, case)
+        if name.startswith("hold"):
+            assert _f(case, "dth") <= 0.2, (name, case)
+
+
+def test_ch_the_blade_stall_line_is_silent_inside_the_cap() -> None:
+    """(ch): in every case of (cf) and (cg) at or under 295 km/h the blade-stall line reads +0.4
+    /s throughout and is never the smallest of the collective's lines; at 300 km/h it reads 0.3
+    /s (the take at 300 km/h, and the function)."""
+    cases = _s6(_CF + _CG)
+    for name, case in cases.items():
+        if name.startswith("take300"):
+            assert _f(case, "stall_min") == pytest.approx(0.3, abs=0.01), (name, case)
+            continue
+        assert _f(case, "stall_min") == pytest.approx(0.4, abs=1e-9), (name, case)
+        assert _f(case, "stall_smallest") == 0.0, (name, case)
+    out = _run(
+        "print(show(L.line_stall(300.0, LIMITS.retreating_blade_stall_ias_kmh"
+        " - P.retreating_blade_stall_margin_kmh, CFG)))"
+    )
+    assert _nums(out) == [pytest.approx(0.3, abs=1e-9)]
+
+
+# (ci) Non-finite.
+
+_CI = """
+local m = measured_at({ ias_mps = 250 / 3.6, v_t_mps = 250 / 3.6 })
+local function one(stored, limits, band0)
+    local st = take(m)
+    st.in_band_speed = band0
+    st.speed_goal_mps = stored
+    local nx = L.update(st, 0.038, m, limits or LIMITS, P)
+    local o = L.outputs(nx, m, P)
+    local ok = true
+    for _, v in ipairs({ o.pitch, o.roll, o.collective, o.pedals, nx.speed_goal_flown_mps,
+        nx.ref_spd.x, nx.ref_spd.v }) do
+        if not (v == v and v ~= math.huge and v ~= -math.huge) then ok = false end
+    end
+    print(show(nx.speed_goal_flown_mps * 3.6), show(st.ref_spd.x * 3.6), tostring(ok),
+        tostring(nx.in_band_speed))
+end
+local bad = {} for k, v in pairs(LIMITS) do bad[k] = v end
+bad.max_ias_kmh = NAN
+one(NAN, nil, false)
+one(math.huge, nil, true)
+one(-math.huge, nil, false)
+one(200 / 3.6, bad, true)
+"""
+
+
+def test_ci_a_non_finite_goal_or_limit_flies_the_speed_plan() -> None:
+    """(ci), D13-1: a NaN and an infinite stored goal, and a NaN limit, one step each: the goal
+    flown is the speed plan's present value (250 km/h, where the take put it), every output is
+    finite, and `in_band_speed` keeps the value it had (set false and true before the step)."""
+    out = _run(_CI)
+    assert len(out) == 16
+    for i, band0 in zip(
+        range(0, 16, 4), ("false", "true", "false", "true"), strict=True
+    ):
+        flown, plan, ok, band = out[i : i + 4]
+        assert _nums([flown, plan]) == [pytest.approx(250.0, abs=1e-9)] * 2, out[
+            i : i + 4
+        ]
+        assert ok == "true", out[i : i + 4]
+        assert band == band0, out[i : i + 4]
+
+
+def test_the_trace_carries_the_speed_goal_flown() -> None:
+    """1.23 D13-2: the trace line ends with `ol_goal_spd`, the speed goal flown in m/s: nil on the
+    take's state (before the first step), 77.7778 (280 km/h) one step after a take at 290
+    km/h."""
+    out = _run(
+        """
+local m = measured_at({ ias_mps = 290 / 3.6, v_t_mps = 290 / 3.6 })
+local st = take(m)
+print(L.trace_fields(st))
+print(L.trace_fields(L.update(st, 0.038, m, LIMITS, P)))
+"""
+    )
+    n = len(out) // 2
+    assert out[n - 1] == "ol_goal_spd=nil"
+    assert out[2 * n - 1].split("=", 1)[0] == "ol_goal_spd"
+    assert float(out[2 * n - 1].split("=", 1)[1]) == pytest.approx(
+        280.0 / 3.6, abs=1e-4
+    )

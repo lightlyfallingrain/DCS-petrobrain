@@ -156,6 +156,14 @@ This is a **live-process/networked service, not an offline batch pipeline** — 
   `speed_lift`, `climb_by_speed`, `best_climb_kmh` (120 to 150), `lift_span_mps` (0.5 to 4). The replay tool prints
   the three and, per climb over 3 m/s, the seconds with the collective near its top under 125 km/h and the
   pedal's largest deflection. Export `2026-12-08b`.
+  **Amendment 13** (plan 1.23 (3), D13-1 to D13-3, Stage 6, 250 to 280 km/h): one function holds the speed goal's
+  bound, `speed_goal_bounded` (the stored goal inside `min_take_ias_kmh` to `limits.max_ias_kmh`; nil for a
+  non-finite goal or bound), read by `step_references` every step (no goal: the speed plan's present value is
+  flown), `init_at_take` (a take at 290 km/h stores 280 km/h; the speed plan still starts at the speed flown) and
+  `in_band_speed` (no goal: the flag keeps its value). Trace `ol_goal_spd` (the speed goal flown, m/s); no new
+  in-flight key. The replay tool prints its range beside the highest speed flown. The toy's `run_case` takes
+  `plant_opts.seed`. Body-layer says *"Speed two eight zero."* once on a take more than
+  `TAKE_OVER_CAP_SAID_KMH` above the bound (D13-3). Export `2026-12-11a`.
 
 ## Commands
 

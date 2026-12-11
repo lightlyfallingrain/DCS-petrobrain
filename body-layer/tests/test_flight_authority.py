@@ -10,6 +10,7 @@ no server needed."""
 from __future__ import annotations
 
 import json
+import math
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -21,6 +22,8 @@ from aircraft_client import AircraftLayerClient
 from belief.flight_authority import (
     FLIGHT_REQUEST_ACCEPT_WINDOW_S,
     PEDAL_BINDING_SPEECH_MAX_KMH,
+    TAKE_OVER_CAP_SAID_KMH,
+    FlightAuthorityDecision,
     FlightAuthorityState,
     PendingFlightReadback,
     PendingTake,
@@ -579,6 +582,109 @@ class TestDecideCarriedValueSpeech:
             fd_mode="m1", mode_n=2, mode_cause="take", ias_kmh=0.0
         )
         assert decide_carried_value_speech(prev, new) == []
+
+
+def _take_edge(
+    measured_ias_kmh: float | None, ias_kmh: float | None
+) -> tuple[FlightAuthorityState, FlightAuthorityState]:
+    """The edge into mode 1 by a voice take, as `fd_*` mirrors it."""
+    prev = FlightAuthorityState(fd_mode="taking", mode_n=1, mode_cause="take")
+    new = FlightAuthorityState(
+        fd_mode="m1",
+        mode_n=2,
+        mode_cause="take",
+        ias_kmh=ias_kmh,
+        measured_ias_kmh=measured_ias_kmh,
+    )
+    return prev, new
+
+
+class TestTakeOverCapSpeech:
+    """(cj), BL-B154 amendment 13 (`plans/flight-law-one-law/plan.md`
+    1.23 (3), D13-3; U103 answered yes 2026-12-11): on a take more than
+    `TAKE_OVER_CAP_SAID_KMH` above `MAX_IAS_KMH` he says the speed he
+    will hold, once, not urgent."""
+
+    _LINE = f"Speed {' '.join(str(int(MAX_IAS_KMH)))}."
+
+    def test_a_take_at_290_says_the_bound_once(self) -> None:
+        prev, new = _take_edge(290.0, 290.0)
+        decisions = decide_carried_value_speech(prev, new)
+        assert decisions == [FlightAuthorityDecision(says=self._LINE, urgent=False)]
+        assert decisions[0].says == "Speed 2 8 0."
+        # Once: the next poll, still in m1 on the same mode_n, says nothing.
+        assert decide_carried_value_speech(new, new) == []
+
+    def test_a_take_at_283_says_nothing(self) -> None:
+        assert MAX_IAS_KMH + TAKE_OVER_CAP_SAID_KMH > 283.0
+        prev, new = _take_edge(283.0, 283.0)
+        assert decide_carried_value_speech(prev, new) == []
+
+    def test_the_threshold_is_more_than_not_at(self) -> None:
+        at = MAX_IAS_KMH + TAKE_OVER_CAP_SAID_KMH
+        assert decide_carried_value_speech(*_take_edge(at, at)) == []
+        assert len(decide_carried_value_speech(*_take_edge(at + 0.1, at + 0.1))) == 1
+
+    def test_a_take_with_a_speed_commanded_after_it_says_nothing(self) -> None:
+        """A speed spoken with the take (stamped after it) is carried in
+        `fd_ias`, always at or under the bound (`clamp_speed`)."""
+        prev, new = _take_edge(290.0, 250.0)
+        assert decide_carried_value_speech(prev, new) == []
+        prev, new = _take_edge(290.0, MAX_IAS_KMH)
+        assert decide_carried_value_speech(prev, new) == []
+
+    def test_an_unpark_keeps_its_own_line_and_says_it_once(self) -> None:
+        prev = FlightAuthorityState(fd_mode="m2", mode_n=3)
+        new = FlightAuthorityState(
+            fd_mode="m1",
+            mode_n=4,
+            mode_cause="unpark",
+            ias_kmh=290.0,
+            measured_ias_kmh=290.0,
+        )
+        assert decide_carried_value_speech(prev, new) == [
+            FlightAuthorityDecision(says=self._LINE, urgent=False)
+        ]
+
+    def test_an_unpark_flown_above_the_bound_with_a_carried_speed_under_it(
+        self,
+    ) -> None:
+        """The take's line is not the unpark's: a carried 250 km/h says
+        nothing even while flying 290 km/h."""
+        prev = FlightAuthorityState(fd_mode="m2", mode_n=3)
+        new = FlightAuthorityState(
+            fd_mode="m1",
+            mode_n=4,
+            mode_cause="unpark",
+            ias_kmh=250.0,
+            measured_ias_kmh=290.0,
+        )
+        assert decide_carried_value_speech(prev, new) == []
+
+    @pytest.mark.parametrize("measured", [None, math.nan, math.inf, -math.inf])
+    def test_a_missing_or_non_finite_measured_speed_says_nothing(
+        self, measured: float | None
+    ) -> None:
+        prev, new = _take_edge(measured, 290.0)
+        assert decide_carried_value_speech(prev, new) == []
+
+    @pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+    def test_a_non_finite_measured_speed_on_the_wire_says_nothing(
+        self, server_with_sample: str, bad: float
+    ) -> None:
+        """`fd_measured_ias` as `NaN`/`Infinity` on the wire, through
+        `advance_flight_authority`, on a take's edge with `fd_ias` at
+        290 km/h: no line (and 290 km/h measured says it, the control)."""
+        assert _Handler.sample is not None
+        client = AircraftLayerClient(base_url=server_with_sample)
+        prev = FlightAuthorityState(fd_mode="taking", mode_n=2, mode_cause="take")
+        _Handler.sample = {**_Handler.sample, "fd_ias": 290.0, "fd_measured_ias": bad}
+        new = advance_flight_authority(prev, client)
+        assert new.measured_ias_kmh is None
+        assert decide_carried_value_speech(prev, new) == []
+        _Handler.sample = {**_Handler.sample, "fd_measured_ias": 290.0}
+        new = advance_flight_authority(prev, client)
+        assert len(decide_carried_value_speech(prev, new)) == 1
 
 
 class TestParseAcks:

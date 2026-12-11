@@ -731,6 +731,20 @@ def test_the_best_climb_speed_is_read_from_the_laws_own_trace() -> None:
     ]
 
 
+def test_the_speed_goal_flown_is_read_from_the_laws_own_trace() -> None:
+    """1.23 D13-2, card 11: a take at 290 km/h, rows every 0.5 s, the speed goal flown 77.7778
+    m/s (280 km/h) throughout while the speed comes down from 290 km/h. A trace without the field
+    gives no line."""
+    rows: list[tool.Record] = [
+        {"t": 0.5 * i, "ol_goal_spd": 280.0 / 3.6, "ias": 290.0 - i} for i in range(11)
+    ]
+    assert tool.speed_goal_report(rows) == [
+        "speed goal flown (D13-2): 280.0 to 280.0 km/h; speed flown at most 290.0 km/h"
+    ]
+    bare = [{k: v for k, v in r.items() if k != "ol_goal_spd"} for r in rows]
+    assert tool.speed_goal_report(bare) == []
+
+
 def _leg_rows(*, with_ground_field: bool) -> list[tool.Record]:
     """A recorded leg at 200 km/h (55.6 m/s), "altitude 100" held level at 200 m of sea-level
     height over flat ground at 100 m that rises 30 m between 3000 m and 3300 m (the 30 m rise of

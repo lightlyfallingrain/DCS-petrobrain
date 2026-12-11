@@ -536,7 +536,8 @@ T.LIMITS = {
 -- One bench case: the plant at its start state, the estimator's signals
 -- primed on it for `prime_steps` steps (plant frozen), a take, `goal(state,
 -- plant)` applied to the take's state, then `duration_s` of the law flying
--- the plant. Returns what the tests read. `L`, `S` are the law and signals
+-- the plant (`plant_opts.seed`: the take's seed, nil none). Returns what the
+-- tests read. `L`, `S` are the law and signals
 -- modules, `profile` the whole profile.
 function T.run_case(L, S, profile, plant_opts, goal, duration_s, on_step)
     local cfg = profile.one_law
@@ -551,7 +552,7 @@ function T.run_case(L, S, profile, plant_opts, goal, duration_s, on_step)
     end
     local measured = T.measured(p, sig, profile)
     local command = { pitch = p.ck.s, roll = p.ck.l, collective = p.ck.c, pedals = -p.ck.d }
-    local state = L.init_at_take(measured, limits, command, nil, profile)
+    local state = L.init_at_take(measured, limits, command, plant_opts.seed, profile)
     if goal ~= nil then
         state = goal(state, p)
     end

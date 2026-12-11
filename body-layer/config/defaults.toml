@@ -252,6 +252,11 @@ FLIGHT_REQUEST_ACCEPT_WINDOW_S = 1.5
 # source: belief/flight_authority.py:PEDAL_BINDING_SPEECH_MAX_KMH
 PEDAL_BINDING_SPEECH_MAX_KMH = 25.0
 
+# How many km/h above the speed limit (`MAX_IAS_KMH`, 280 km/h by default) you must be flying when you hand him the controls for him to tell you the speed he will slow to ("Speed two eight zero"); larger keeps him quiet on more takes, 0 makes him say it on any take above the limit.
+# status: judgement | range: 0.0 .. 20.0
+# source: belief/flight_authority.py:TAKE_OVER_CAP_SAID_KMH
+TAKE_OVER_CAP_SAID_KMH = 5.0
+
 [belief.flight_control]
 # A9's tolerance band for the altitude channel, as a fraction of the commanded altitude -- see `ALT_BAND_MIN_M` for the floor that applies alongside it at low altitude.
 # status: judgement

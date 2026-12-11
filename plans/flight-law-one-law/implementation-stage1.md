@@ -2075,3 +2075,122 @@ toy pass; the globals `flight_law_one.lua` reads are stdlib only (`ipairs math p
 type`). `test_flight_law_one_lua.py`: **512 passed, 15 xfailed** (496 before). `.claude/scripts/fast-tests.sh
 aircraft-layer`: **2197 passed, 16 xfailed**. body-layer not touched. `aircraft-layer/.venv` was a temporary
 symlink to the main checkout's, never staged.
+
+## Amendment 13 build (Stage 6, the 280 km/h bound: D13-1 to D13-3)
+
+Built on `feature/bl-b154-one-law` from `6e50f487` (2026-12-11), plan 1.23 (3) to (6) with U103 answered "yes"
+(2026-12-11). Build order 1.23 (3): D13-1 with (ce), (cf), (ci); (cg), (ch); D13-2 and the replay tool; D13-3
+with (cj). A DCS World video game add-on: the "aircraft" is the simulated Mi-24P.
+
+### Implementation Summary
+
+- **D13-1** `M.speed_goal_bounded(stored_mps, cfg, limits)`: the stored goal inside `min_take_ias_kmh` to
+  `limits.max_ias_kmh` (a limit under `min_take_ias_kmh` wins: `clamp(x, min(lo, hi), hi)`); nil for a non-finite
+  goal, `min_take_ias_kmh` or limit. The one copy of the bound; three readers, each through `M.` so a test can
+  replace it: `step_references` (every step; nil: the speed plan's present value `nx.ref_spd.x` is flown, no
+  change asked), `init_at_take` (the goal stored is the bounded one; nil keeps the unbounded value; the speed plan
+  still starts at the speed flown) and `step_bands` (`in_band_speed` against the bounded goal; nil: the flag keeps
+  its value).
+- **D13-2** trace `ol_goal_spd` (`state.speed_goal_flown_mps`, m/s), appended last; nil on the take's state.
+  `replay_one_law.py`'s `speed_goal_report`: its range in km/h beside the highest speed flown (card 11 rows 5, 6).
+- **D13-3** body-layer `decide_carried_value_speech`: on the `fd_mode_n` edge into `m1` with cause `take`, the
+  measured speed (`fd_measured_ias`) finite and more than `TAKE_OVER_CAP_SAID_KMH` above `MAX_IAS_KMH`, and no speed
+  commanded, *"Speed two eight zero."* once, not urgent (`_take_over_cap_speech`). The unpark path is unchanged.
+  `TAKE_OVER_CAP_SAID_KMH` 5.0 through `tuning.real` (0 to 20, `judgement`: the plan's first cut);
+  `config/defaults.toml` regenerated and read rendered. The link note (the plan's last D13-3 sentence) is in the
+  docstring: like the urgent line it needs the link; with the link down he hands back after 5 s and says nothing.
+  Nothing is built for it.
+- **Version** `2026-12-11a` (`Export.lua`, `server.py`); `aircraft-layer/CLAUDE.md` amendment 13 paragraph. The
+  plan does not say; every amendment that changed a deployed module bumped it (the string is the whole staleness
+  check, `server.py`'s comment), so this one does. **The card confirms the new export by `ol_goal_spd` in the
+  trace.**
+- **Toy** `T.run_case` takes `plant_opts.seed` (the take's seed; nil as before), for (ce)'s unpark seed on the toy.
+
+### Built differently from the plan, with the reason
+
+- **"No speed commanded" is read from `fd_ias`**, not a stamp: body-layer's decision is a pure function of two
+  `FlightAuthorityState`s and has no take `seq`. A spoken speed always reaches `fd_ias` through `clamp_speed`, so at
+  or under `MAX_IAS_KMH`; on a take with nothing spoken `fd_ias` is the reseed from the speed flown
+  (`flight_desired.lua`, `get_take_speed_kmh`). So `fd_ias` at or under the bound means a speed was commanded with
+  the take (silent); above it, or missing, means none. A debug-API goal above the bound does not pass through
+  `fd_ias` at the take edge.
+- **`debug_api.lua` not touched** (the brief named `ONE_LAW_KEYS`): those are in-flight keys, not trace fields;
+  the plan's affected-files list says `debug_api.lua` is not touched and no key is added.
+- **(ce)'s "the break's speed goal with the limit set under it"** is the break's value (`break_speed_goal_kmh` 200)
+  stored with `limits.max_ias_kmh` 180, a hold at 180 km/h; `law_break_goal` itself lives in `flight_control.lua`
+  and writes `speed_goal_mps`, which is the path tested.
+- **(ce)'s lift case on a 33 % flank from 800 m**, not (cd)'s from 3000 m: at 100 km/h for 60 s the toy covers
+  1.7 km and never reached (cd)'s flank (the lift stayed 0, found by the assertion `flown_max > 100`).
+- **(ce)'s counterfactual is in the test** (`L0.speed_goal_bounded` the identity): 290 km/h stored is flown at
+  290 km/h; with the bound, 280 km/h.
+
+### Toy numbers (sanity only)
+
+(ce)/(cf): a take at 290 km/h, goal flown 280 km/h from the first step, 281 km/h at 5.74 s, lowest 279.6 km/h,
+nose asked 2.6 deg/s at most, collective 0.05 /s at most, height within 0.1 m, `in_band_speed` true. The limit
+lowered 280 to 260 km/h in a hold: goal flown 260 km/h on the next step, plan rate 0.80 m/s^2 at most, largest
+control step 0.004 per step, 260.0 km/h at the end. (cg) control left's lowest (printed, not pinned): hold 1.00;
+up 0.78 to 0.82; turn at 270 0.78; down 0.62 (260), 0.57 (270), 0.53 (280), both growth settings: the plan's
+bench numbers. (ch): the blade-stall line +0.4 /s throughout every case at or under 295 km/h and never the smallest
+line; 0.3 /s at 300 km/h.
+
+### Tests
+
+**New**, `test_flight_law_one_lua.py` (10): (ce) four (one step from every source; 60 s from every source with
+the limit lowered in flight; the counterfactual; the function), (cf) two (290/300 km/h both growth settings and
+290 km/h with the collective at 0.90; the captured command and a 320 km/h take storing 280 km/h), (cg) one (20
+cases), (ch) one, (ci) one (NaN, +inf, -inf goal and a NaN limit), the trace field one. `test_replay_one_law_tool.py`
+one. `test_flight_authority.py` (cj) `TestTakeOverCapSpeech`: 290 km/h said once; 283 km/h silent; the threshold
+is "more than"; a speed commanded with the take silent; an unpark says its own line once; an unpark flown at
+290 km/h with 250 km/h carried silent; measured missing/NaN/inf/-inf silent; and the same through the wire
+(`advance_flight_authority`, `NaN`/`Infinity` on `fd_measured_ias`).
+
+**Existing test edited** (the minimum): `test_the_trace_carries_the_lift_and_the_open_end` read the last three
+trace tokens; `ol_goal_spd` is now last, so the slice moved one place and the docstring says so.
+
+**Digest:** every existing test passes unchanged, the digest-pinned cases included (no existing case stores a goal
+above 280 km/h or under 100 km/h, or a non-finite one).
+
+**Counterfactuals run** (law `58b47117…` and `flight_authority.py` `9fbabe88…` restored by `shasum`):
+`step_references` back to the old inline clamp: (ci) red (a NaN goal flown as NaN) and the in-test counterfactual
+red (it replaces a function no longer called). `init_at_take` storing the unbounded goal: (cf) both and (ce)'s
+60 s red. `in_band_speed` on the stored goal: (ci) red. D13-3 without the finite check: NaN and inf red; without
+the commanded-speed check: the commanded case red. (ch)'s "never the smallest" counter shown able to count: the
+blade-stall line moved to 300 km/h, a take at 290 km/h counts 280 steps.
+
+### Couplings (not guarded)
+
+- `TAKE_OVER_CAP_SAID_KMH` is read against body-layer's `MAX_IAS_KMH`; the law bounds with `limits.max_ias_kmh`,
+  which body-layer sends from `MAX_IAS_KMH`, so the two agree while the lease is fresh. The rendered sentence says
+  "280 km/h by default" and the spoken line is `int(MAX_IAS_KMH)` digit by digit.
+- `min_take_ias_kmh` at or under `limits.max_ias_kmh` (if not, the limit wins by construction).
+
+### Constants
+
+No new constant in the law. Body-layer: `TAKE_OVER_CAP_SAID_KMH` 5 km/h through `tuning.py` (0 to 20).
+
+### Pruned
+
+Rewritten next to the changed code: `step_references`'s speed comment (one line added on the nil case),
+`trace_fields`'s header (the new field), `T.run_case`'s header (the seed).
+
+### Notable Discoveries
+
+- `bench/stage6_toy.lua` reads `st.lines` for the blade-stall line; the law stores the lines as `state.dbg_lines`,
+  so the bench's `stall_min` was always `inf`. It is not printed, so no bench number in 1.23 is wrong; the tests
+  read `dbg_lines`.
+- `test_flight_authority.py`'s existing `test_a_voice_take_edge_is_never_this_announcement` still passes (its
+  measured speed is missing) but its docstring ("a voice take ... never") is no longer true since D13-3. Not
+  edited (an existing test); worth a one-line docstring fix.
+
+### Checks
+
+aircraft-layer: `ruff format --check src tests tools` pass; `ruff check src tests tools` pass; `mypy src` (strict)
+pass (32 files); `mypy --strict tools/replay_one_law.py` pass; `luajit -b` parses `Export.lua`,
+`flight_law_one.lua` and the toy (`luac5.1` not installed here); the globals `flight_law_one.lua` reads are stdlib
+only (`ipairs math pairs string table tostring type`). `test_flight_law_one_lua.py`: **523 passed, 15 xfailed**
+(513 before). `.claude/scripts/fast-tests.sh aircraft-layer`: **2209 passed, 16 xfailed**. body-layer: `ruff
+format --check`, `ruff check`, `mypy src` (102 files) pass; `.claude/scripts/fast-tests.sh body-layer`: **407
+passed**; `test_flight_authority.py` 128 passed. Both `.venv`s were temporary symlinks to the main checkout's,
+never staged.
+
