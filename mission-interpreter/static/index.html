@@ -729,8 +729,9 @@ function onNavFieldInput(rowIndex, field, value) {
 // form"; "display one, not both"). Remembered in this browser.
 var NAV_COORD_KEY = "mi-brief-nav-coord";
 var navCoordMode = (function () {
-  try { return window.localStorage.getItem(NAV_COORD_KEY) === "snail" ? "snail" : "mgrs"; }
-  catch (e) { return "mgrs"; }
+  // Snail unless MGRS was chosen (2026-12-11, user: "Set snail as default").
+  try { return window.localStorage.getItem(NAV_COORD_KEY) === "mgrs" ? "mgrs" : "snail"; }
+  catch (e) { return "snail"; }
 })();
 
 function navCoordLabel() { return navCoordMode === "snail" ? "Snail" : "MGRS"; }
