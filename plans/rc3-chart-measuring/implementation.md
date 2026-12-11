@@ -1261,3 +1261,17 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
 - **U51**: grid.js `gridCorners`; `shiftRotateStart` picks the corner farthest from the press as pivot, `shiftRotate` turns centre and angle about it. Test: pivot corner unchanged after a 30 deg swing.
 - **U52**: grid.js `LABEL_SIZE_KM` 2.5 (chart-fixed), labels on N/S/E/W; `hitTestGrid` edges only. Tests updated (inner line free, edges grab, turned too). Headless at two zooms.
 - **U53**: grid.js `FRAME_KM` 5, frame fill/wear/rim from rose T24, labels centred in the frame bands with `PetrobrainWear.font`; `hitTestGrid` grabs the frame band (+ grab margin), never the square interior. Tests updated. Headless map render + toolbox.
+- **U60**:
+  - chart-tools.js: pure `twoFingerRigid` (the turn from the inter-finger direction; the tool keeps
+    its offset from the finger midpoint); a gesture `"two"` mode (`startTwoFinger`,
+    `twoFingerMove`, `twoFingerLift`); `lastPoint` kept on move/handle gestures; a kind's optional
+    `twoFingerStart`/`twoFingerDrag`.
+  - harppi.js: pure `solveTwoSpotDrag` (the spread from the gap between the two arm spots, then the
+    pose that puts them under the fingers) and `armOfZone`; instance `twoFingerStart`/`twoFingerDrag`.
+    The old "H3 not implemented" note is replaced.
+  - Tests: 4 for chart-tools, 4 for harppi. Both solvers were broken on purpose and the tests went
+    red.
+  - Headless Chrome, synthetic touch PointerEvents on a scratch copy of the page:
+    - a ruler turned 60.00 deg with both fingers still on its body;
+    - harppi spread 41.9 -> 56.7 km, with each finger still on its own arm;
+    - a second finger off the tool left the ruler unmoved.

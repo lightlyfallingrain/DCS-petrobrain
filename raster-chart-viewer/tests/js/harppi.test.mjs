@@ -523,3 +523,60 @@ test("arcEndPadsRad: the arc picture's ends scale with the span it is bent to (U
   assert.ok(p1.start > 0 && p1.end > 0);
   assert.ok(Math.abs(p2.start - 2 * p1.start) < 1e-12 && Math.abs(p2.end - 2 * p1.end) < 1e-12);
 });
+
+// -- H3: two-finger touch, one finger on each arm, sets the spread -----------------------------
+
+function armSpotAt(arm, spot, center, angleDeg, spreadPx, armPx) {
+  const p = Harppi.armSpotLocal(arm, spot.f, spot.l, spreadPx, armPx);
+  const a = (angleDeg * Math.PI) / 180;
+  return { x: center.x + p.x * Math.cos(a) - p.y * Math.sin(a), y: center.y + p.x * Math.sin(a) + p.y * Math.cos(a) };
+}
+
+test("solveTwoSpotDrag: both grabbed arm spots land under their fingers, setting spread and pose", () => {
+  const K = Harppi.CHART_PX_PER_KM;
+  const armPx = 25 * K;
+  const c0 = { x: 5000, y: 5000 };
+  const angle0 = 35;
+  const s0 = 20 * K;
+  const parts = Harppi.harppiParts(c0, angle0, s0, armPx);
+  const needleSpot = Harppi.armSpotOf("needle", Harppi.pointAlong(parts.hinge, parts.needle, 0.6), c0, angle0, s0, armPx);
+  const penSpot = Harppi.armSpotOf("pen", Harppi.pointAlong(parts.hinge, parts.penStart, 0.7), c0, angle0, s0, armPx);
+  // Where the fingers are if the harppi had spread 31 km, bearing 80 deg, needle at (7000, 4000).
+  const want = { center: { x: 7000, y: 4000 }, angleDeg: 80, spreadPx: 31 * K };
+  const fN = armSpotAt("needle", needleSpot, want.center, want.angleDeg, want.spreadPx, armPx);
+  const fP = armSpotAt("pen", penSpot, want.center, want.angleDeg, want.spreadPx, armPx);
+  const sol = Harppi.solveTwoSpotDrag(needleSpot, fN, penSpot, fP, armPx, 0.05 * K, 40 * K);
+  assert.ok(Math.abs(sol.spreadPx - want.spreadPx) < 1e-6 * K);
+  assert.equal(sol.lengthPx, sol.spreadPx);
+  assert.ok(Math.abs(sol.angleDeg - want.angleDeg) < 1e-6);
+  assert.ok(Math.hypot(sol.center.x - want.center.x, sol.center.y - want.center.y) < 1e-4);
+});
+
+test("solveTwoSpotDrag: fingers pulled apart beyond reach stop at the maximum spread", () => {
+  const K = Harppi.CHART_PX_PER_KM;
+  const armPx = 25 * K;
+  const needleSpot = { f: 0.5, l: 0 };
+  const penSpot = { f: 0.5, l: 0 };
+  const sol = Harppi.solveTwoSpotDrag(needleSpot, { x: 0, y: 0 }, penSpot, { x: 1e6, y: 0 }, armPx, 0.05 * K, 40 * K);
+  assert.ok(Math.abs(sol.spreadPx - 40 * K) < 1e-9);
+  // Still turned toward the fingers: the needle-to-pen bearing points along +x.
+  assert.ok(Math.abs(sol.angleDeg) < 1e-6 || Math.abs(sol.angleDeg - 360) < 1e-6);
+});
+
+test("solveTwoSpotDrag: fingers on one spot or bad input give null (sane values)", () => {
+  const K = Harppi.CHART_PX_PER_KM;
+  const spot = { f: 0.5, l: 0 };
+  assert.equal(Harppi.solveTwoSpotDrag(spot, { x: 1, y: 1 }, spot, { x: 1, y: 1 }, 25 * K, 0.05 * K, 40 * K), null);
+  assert.equal(Harppi.solveTwoSpotDrag(spot, { x: NaN, y: 1 }, spot, { x: 9, y: 1 }, 25 * K, 0.05 * K, 40 * K), null);
+  assert.equal(Harppi.solveTwoSpotDrag(null, { x: 0, y: 0 }, spot, { x: 9, y: 1 }, 25 * K, 0.05 * K, 40 * K), null);
+  assert.equal(Harppi.solveTwoSpotDrag(spot, { x: 0, y: 0 }, spot, { x: 9, y: 1 }, 0, 0.05 * K, 40 * K), null);
+});
+
+test("armOfZone: needle arm, pen side, and neither for the hinge and the scale band", () => {
+  assert.equal(Harppi.armOfZone({ zone: "body" }), "needle");
+  assert.equal(Harppi.armOfZone({ zone: "handle", part: "penArm" }), "pen");
+  assert.equal(Harppi.armOfZone({ zone: "handle", part: "marker" }), "pen");
+  assert.equal(Harppi.armOfZone({ zone: "handle", part: "pivot" }), null);
+  assert.equal(Harppi.armOfZone({ zone: "body", part: "band" }), null);
+  assert.equal(Harppi.armOfZone(null), null);
+});

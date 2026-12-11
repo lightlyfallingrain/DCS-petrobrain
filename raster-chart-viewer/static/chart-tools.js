@@ -164,12 +164,53 @@
     return best;
   }
 
+  // Two-finger grab (user, 2026-12-12: "First finger press on tool -> move mode. Second finger
+  // on the tool -> rotate. press points keep following fingers"): the rigid placement that keeps
+  // both grabbed points under their fingers. Two fingers fix a rotation and a translation; the
+  // finger distance is free to change, so the turn comes from the direction between the fingers
+  // and the tool keeps its offset from their midpoint, turned by the same angle. `a0`/`b0`: both
+  // fingers' chart points when the second one landed; `a1`/`b1`: now. Returns {center, angleDeg},
+  // or null when the fingers are (nearly) on one spot, so no direction is defined (sane values:
+  // the tool stays where it is).
+  function twoFingerRigid(a0, b0, a1, b1, center0, angleDeg0) {
+    var pts = [a0, b0, a1, b1, center0];
+    for (var i = 0; i < pts.length; i++) {
+      if (!pts[i] || !isFiniteNumber(pts[i].x) || !isFiniteNumber(pts[i].y)) {
+        return null;
+      }
+    }
+    if (!isFiniteNumber(angleDeg0)) {
+      return null;
+    }
+    var v0x = b0.x - a0.x;
+    var v0y = b0.y - a0.y;
+    var v1x = b1.x - a1.x;
+    var v1y = b1.y - a1.y;
+    if (Math.sqrt(v0x * v0x + v0y * v0y) < 1e-6 || Math.sqrt(v1x * v1x + v1y * v1y) < 1e-6) {
+      return null;
+    }
+    var turn = Math.atan2(v1y, v1x) - Math.atan2(v0y, v0x);
+    var cos = Math.cos(turn);
+    var sin = Math.sin(turn);
+    var rx = center0.x - (a0.x + b0.x) / 2;
+    var ry = center0.y - (a0.y + b0.y) / 2;
+    var angle = (angleDeg0 + (turn * 180) / Math.PI) % 360;
+    if (angle < 0) {
+      angle += 360;
+    }
+    return {
+      center: { x: (a1.x + b1.x) / 2 + rx * cos - ry * sin, y: (a1.y + b1.y) / 2 + rx * sin + ry * cos },
+      angleDeg: angle
+    };
+  }
+
   var core = {
     pointInRect: pointInRect,
     moveToEnd: moveToEnd,
     projectPointOnSegment: projectPointOnSegment,
     distanceToEdge: distanceToEdge,
-    pickNearestEdge: pickNearestEdge
+    pickNearestEdge: pickNearestEdge,
+    twoFingerRigid: twoFingerRigid
   };
 
   // DOM/OpenSeadragon wiring. Guarded so this file loads cleanly under `node --test` (no
@@ -498,6 +539,95 @@
         return Boolean(hit) && hitGrabs(hit, chartPoint, Boolean(shiftKey));
       }
 
+      // Two-finger grab (user, 2026-12-12). A second finger landing on the *same* tool as the
+      // finger already dragging it turns the gesture into a two-finger one: both press points
+      // keep following their fingers. A kind may define `twoFingerStart(pA, zoneA, pB, zoneB)`
+      // (its own state, or null to take the default) and `twoFingerDrag(state, pA, pB)` (returns
+      // `{center, angleDeg}`, optionally `lengthPx`, or null) -- the harppi does, so one finger
+      // on each arm sets its spread. Otherwise the tool moves rigidly (`twoFingerRigid`). A
+      // second finger anywhere else keeps U18: the tool gesture is abandoned and the finger goes
+      // on to OpenSeadragon for a pinch or a pan. Returns whether the press was taken.
+      function startTwoFinger(e) {
+        var g = gesture;
+        var pointB = localToChartPoint(e);
+        if (!pointB || !g.lastPoint) {
+          return false;
+        }
+        var hitB = findHit(pointB);
+        if (!hitB || hitB.tool !== g.tool) {
+          return false;
+        }
+        if (g.mode === "handle" && typeof g.tool.handleDragEnd === "function") {
+          g.tool.handleDragEnd(g.zone); // e.g. close the harppi's marker stroke
+        }
+        var tool = g.tool;
+        var pointA = g.lastPoint;
+        var custom = null;
+        if (typeof tool.twoFingerStart === "function" && typeof tool.twoFingerDrag === "function") {
+          custom = tool.twoFingerStart(pointA, g.zone, pointB, hitB.zone) || null;
+        }
+        var points = {};
+        points[g.pointerId] = pointA;
+        points[e.pointerId] = pointB;
+        gesture = {
+          tool: tool,
+          mode: "two",
+          ids: [g.pointerId, e.pointerId],
+          points: points,
+          start: { a: pointA, b: pointB, center: { x: tool.center.x, y: tool.center.y }, angleDeg: tool.angleDeg },
+          custom: custom
+        };
+        if (typeof chartAreaElement.setPointerCapture === "function") {
+          try {
+            chartAreaElement.setPointerCapture(e.pointerId);
+          } catch (err) {
+            // Not capturable: the gesture still works over the chart.
+          }
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        return true;
+      }
+
+      function twoFingerMove(g, e, chartPoint) {
+        g.points[e.pointerId] = chartPoint;
+        var a = g.points[g.ids[0]];
+        var b = g.points[g.ids[1]];
+        var result = g.custom
+          ? g.tool.twoFingerDrag(g.custom, a, b)
+          : twoFingerRigid(g.start.a, g.start.b, a, b, g.start.center, g.start.angleDeg);
+        if (!result) {
+          return;
+        }
+        if (result.center && isFiniteNumber(result.center.x) && isFiniteNumber(result.center.y)) {
+          g.tool.center = result.center;
+        }
+        if (isFiniteNumber(result.angleDeg)) {
+          g.tool.angleDeg = result.angleDeg;
+        }
+        if (isFiniteNumber(result.lengthPx)) {
+          g.tool.lengthPx = result.lengthPx;
+        }
+      }
+
+      // One of the two fingers lifted: the other one carries on as an ordinary move from where
+      // the tool now is, so nothing jumps.
+      function twoFingerLift(g, e) {
+        var restId = g.ids[0] === e.pointerId ? g.ids[1] : g.ids[0];
+        var rest = g.points[restId];
+        gesture = {
+          tool: g.tool,
+          mode: "move",
+          pointerId: restId,
+          lastPoint: rest,
+          zone: { zone: "body" },
+          grabOffset: { dx: g.tool.center.x - rest.x, dy: g.tool.center.y - rest.y },
+          forceShift: false
+        };
+        save();
+        redraw();
+      }
+
       // Native pointer handling, capture phase, on chartAreaElement -- the common ancestor of
       // `#tools-overlay`, `#draw-overlay` and `#viewer` (the same "capture phase on an ancestor
       // runs first, structurally" reasoning RC-2's multitouch fix verified against the vendored
@@ -511,6 +641,9 @@
         // which switches to the hand.
         var rightShift = e.pointerType === "mouse" && e.button === 2;
         if (e.pointerType === "mouse" && e.button !== 0 && !rightShift) {
+          return;
+        }
+        if (gesture && gesture.mode !== "two" && e.pointerId !== gesture.pointerId && e.pointerType !== "mouse" && startTwoFinger(e)) {
           return;
         }
         if (gesture) {
@@ -544,12 +677,20 @@
             tool: tool,
             mode: "move",
             pointerId: e.pointerId,
+            lastPoint: chartPoint,
             zone: hit.zone, // which body part was pressed (harppi H24: the band never Shift-drags)
             grabOffset: { dx: tool.center.x - chartPoint.x, dy: tool.center.y - chartPoint.y },
             forceShift: rightShift // U47
           };
         } else {
-          gesture = { tool: tool, mode: "handle", pointerId: e.pointerId, zone: hit.zone, forceShift: rightShift };
+          gesture = {
+            tool: tool,
+            mode: "handle",
+            pointerId: e.pointerId,
+            lastPoint: chartPoint,
+            zone: hit.zone,
+            forceShift: rightShift
+          };
           if (typeof tool.handleDragStart === "function") {
             tool.handleDragStart(hit.zone, { shiftKey: shiftAtPress }, chartPoint);
           }
@@ -572,6 +713,19 @@
 
       function onPointerMoveCapture(e) {
         var g = gesture;
+        if (g && g.mode === "two") {
+          if (g.ids.indexOf(e.pointerId) === -1) {
+            return;
+          }
+          var twoPoint = localToChartPoint(e);
+          if (twoPoint) {
+            twoFingerMove(g, e, twoPoint);
+            redraw();
+          }
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         if (!g || e.pointerId !== g.pointerId) {
           return;
         }
@@ -579,6 +733,7 @@
         if (!chartPoint) {
           return;
         }
+        g.lastPoint = chartPoint;
         // Ruler U31: a body drag with Shift held rotates instead of moving, for a kind that
         // defines `shiftDragStart(point, zone)` (returns its own rotation state, or null) and
         // `shiftDrag(state, point)` (returns `{center, angleDeg}`, optionally `lengthPx`, or null). Shift is read on every
@@ -641,6 +796,14 @@
 
       function onPointerUpCapture(e) {
         var g = gesture;
+        if (g && g.mode === "two") {
+          if (g.ids.indexOf(e.pointerId) !== -1) {
+            twoFingerLift(g, e);
+            e.preventDefault();
+            e.stopPropagation();
+          }
+          return;
+        }
         if (!g || e.pointerId !== g.pointerId) {
           return;
         }
