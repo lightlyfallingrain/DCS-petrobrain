@@ -5304,7 +5304,8 @@ def _mark_here_fn(
         assert runner.theatre is not None
         entry = marks.mark_here(
             memory,
-            runner.enrichment.ownship,
+            runner.enrichment.ownship.x,
+            runner.enrichment.ownship.z,
             now_sim,
             theatre=runner.theatre,
             phase=None,
