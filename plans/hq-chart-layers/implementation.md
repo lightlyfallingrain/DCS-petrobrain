@@ -1888,3 +1888,13 @@ minimums) neither writes nor PUTs anything.
   deliberately not sharing code with the pre-existing `_poly1d_fit` -- that one solves a smaller,
   single-variable system (the edge-curve chord fit) and reaching into it would couple two fits that
   happen to both be least squares but solve different-shaped problems.
+
+### Stage 2.5 live setup, main loop (2026-12-12)
+
+- `build-fit` on the live per-cell results: 124 cells, 107 good, 124 runtime pieces, 0 skipped.
+  DCS 2.9.32.30490.
+- `navaid-gate --push`: 54 rings (72 candidates, 18 off-chart).
+- **Defect found, for the review:** `calibrate --watch` rebuilds the results document on every
+  click-revision change, without the `navaid_gate` field. A navaid tap is a click, so the first
+  tap would wipe the rings. Worked around by stopping `--watch` for the gate session; calibration
+  is finished. Fix: keep `navaid_gate` across a watch rebuild (or keep it outside `results`).
