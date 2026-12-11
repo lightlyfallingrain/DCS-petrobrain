@@ -411,3 +411,18 @@ complete, no contancts, keeping an eye on it""*. So the end-of-scan lines are:
   clear")
 - nothing found, part of the circle hidden: open; main-loop interim reading "Mark N scan complete,
   partly hidden, no contacts, keeping an eye on it." until the user says otherwise.
+
+### Amendment 4 (user, 2026-12-11/12)
+
+The plan check's closing-line asymmetry was put to the user as a four-row table (found / not
+found × whole circle visible / part hidden), two rows the user's own, two suggested. User,
+verbatim: *"approved"*. The four end-of-scan lines, final:
+
+| found something | whole circle visible | line |
+|---|---|---|
+| yes | yes | "Mark N scan complete, keeping an eye on it." |
+| yes | part hidden | "Mark N scan complete, partly hidden, keeping an eye on it." |
+| no | yes | "Mark N scan complete, no contacts, keeping an eye on it." |
+| no | part hidden | "Mark N scan complete, partly hidden, no contacts, keeping an eye on it." |
+
+Amendment 3's "open" row is closed by this.
