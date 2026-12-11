@@ -142,6 +142,37 @@ def test_parse_results_refuses_bad_ids_and_states() -> None:
     assert _bad_path(doc) == "$.sheets[0].id"
 
 
+def _border_cell(south_a: list[float]) -> dict[str, Any]:
+    side = {"a_px": [10.0, 10.0], "b_px": [500.0, 10.0], "bow": 0.0, "n": 5}
+    return {
+        "cell": [30, 35],
+        "sheet": "P01",
+        "verdict": "needs_click",
+        "n_sides": 3,
+        "held_out_median_m": None,
+        "held_out_max_m": None,
+        "reason": "test",
+        "model": {
+            "south": {**side, "a_px": south_a},
+            "east": side,
+            "north": side,
+            "west": side,
+        },
+    }
+
+
+def test_parse_results_cell_side_may_lie_beyond_the_image() -> None:
+    """A border cell's side (30N under the bottom edge) has chord corners
+    outside the image; up to one cell beyond is accepted, further is not."""
+    below = [100.0, SIZE[1] + 3000.0]
+    parsed = parse_results(_doc(cells=[_border_cell(below)]), SIZE)
+    assert parsed["cells"][0]["model"]["south"]["a_px"] == below
+    far = [100.0, SIZE[1] + cal.CURVE_CORNER_MARGIN_PX + 1.0]
+    with pytest.raises(CalibrationError) as info:
+        parse_results(_doc(cells=[_border_cell(far)]), SIZE)
+    assert "a_px" in str(info.value.extra.get("path"))
+
+
 def test_parse_results_requested_click_names_a_cell() -> None:
     """Stage 2.4b (U20): a requested click is keyed by cell, not by
     paper sheet -- a cell outside the document's own whole-degree

@@ -93,6 +93,11 @@ TINT_STEP_MAX = 1000.0
 #: An `EdgeCurve` coefficient is an offset in px, the same scale as a
 #: jog (`JOG_PX_MAX`).
 CURVE_COEFF_PX_MAX = JOG_PX_MAX
+#: A cell on the chart's border has a side that lies partly or wholly
+#: outside the image (e.g. 30N under the bottom edge), so its chord
+#: corners may too. One 1-degree cell (~3,500 px at 32 m/px) is the most
+#: a measured neighbour line can sit beyond the image.
+CURVE_CORNER_MARGIN_PX = 4096.0
 #: U20's own first-cut "Check" bar is 50/150 m; this is a cap on the
 #: stored number, not the good/bad threshold itself (`paper_sheets.py`
 #: owns that).
@@ -259,7 +264,8 @@ class _PxCounter:
         self.count = 0
         self.error = error
 
-    def px(self, value: Any, path: str) -> list[float]:
+    def px(self, value: Any, path: str, margin: float = 0.0) -> list[float]:
+        """A chart px point inside the image, or within `margin` px of it."""
         pair = _list(value, path, 2, 2, self.error)
         self.count += 1
         if self.count > POINTS_TOTAL_MAX:
@@ -267,8 +273,8 @@ class _PxCounter:
                 path, f"more than {POINTS_TOTAL_MAX} points in the document", self.error
             )
         return [
-            _finite(pair[0], path + "[0]", 0.0, float(self.size[0]), self.error),
-            _finite(pair[1], path + "[1]", 0.0, float(self.size[1]), self.error),
+            _finite(pair[0], path + "[0]", -margin, self.size[0] + margin, self.error),
+            _finite(pair[1], path + "[1]", -margin, self.size[1] + margin, self.error),
         ]
 
 
@@ -279,8 +285,8 @@ def _curve(raw: Any, path: str, points: _PxCounter) -> dict[str, Any]:
     term, px-scaled like a jog (`CURVE_COEFF_PX_MAX`)."""
     c = _obj(raw, path)
     return {
-        "a_px": points.px(c.get("a_px"), path + ".a_px"),
-        "b_px": points.px(c.get("b_px"), path + ".b_px"),
+        "a_px": points.px(c.get("a_px"), path + ".a_px", CURVE_CORNER_MARGIN_PX),
+        "b_px": points.px(c.get("b_px"), path + ".b_px", CURVE_CORNER_MARGIN_PX),
         "bow": _finite(
             c.get("bow"), path + ".bow", -CURVE_COEFF_PX_MAX, CURVE_COEFF_PX_MAX
         ),
