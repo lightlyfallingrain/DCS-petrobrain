@@ -23,8 +23,8 @@ from pathlib import Path
 import pytest
 
 from api.server import WorldModelAPIServer
-from coordinates import dcs_to_wgs84
-from coordinates.mgrs import wgs84_to_mgrs
+from dcs_coords import dcs_to_wgs84
+from dcs_coords.mgrs import wgs84_to_mgrs
 from store.models import Region, StoredFeature
 from store.writer import insert_features, insert_region, open_for_build
 
