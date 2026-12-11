@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw
 
 from raster_chart_viewer.calibration import parse_results
 from raster_chart_viewer.chartfit_solve import initial_projection_model
-from raster_chart_viewer.paper_sheets import GridEdge
+from raster_chart_viewer.paper_sheets import GridEdge, Override
 
 SIZE = 1400
 #: One synthetic degree in px, and the crossing (36N, 36E) at the centre.
@@ -357,7 +357,7 @@ def test_build_results_override_beats_automation_on_every_repeated_call() -> Non
     same survey and overrides, simulating several `--watch` poll
     iterations over an unchanged click set."""
     survey = _synthetic_survey(_graticule())
-    overrides = {"p36:35": "seam"}
+    overrides: dict[str, Override] = {"p36:35": "seam"}
     for iteration in range(3):
         doc = cl.build_results(
             survey,
