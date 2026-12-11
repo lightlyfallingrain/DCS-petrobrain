@@ -26,11 +26,30 @@ valid without a confidence judgment that was never asked of it.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Generic, Literal, TypeVar
 
 EpistemicStatus = Literal["FACT", "OBSERVATION", "INFERENCE", "ASSUMPTION", "UNKNOWN"]
 Confidence = Literal["low", "medium", "high"]
+
+#: A leading epistemic tag the model copied into its own text, with its
+#: separator -- "INFERENCE: ...", "FACT - ...", "(ASSUMPTION) ...". Case-
+#: sensitive, so a Title-Case word that happens to spell one is kept.
+_EPISTEMIC_TAG_PREFIX_RE = re.compile(
+    r"^\s*\(?\s*(?:FACT|OBSERVATION|INFERENCE|ASSUMPTION|UNKNOWN)\s*\)?\s*"
+    r"(?:[:\-–—]\s*|\s+(?=\S))"
+)
+
+
+def strip_epistemic_tag(line: str) -> str:
+    """`line` without a leading epistemic tag -- the model sometimes
+    writes the tag it was asked to put in the `epistemic_status` field
+    into the text itself (2026-12-09, user: "both navaids and comms names
+    start with INFERENCE"). Shared by every reader that shows narrative
+    text: the LAN brief page and the console brief."""
+    return _EPISTEMIC_TAG_PREFIX_RE.sub("", line, count=1)
+
 
 T = TypeVar("T")
 

@@ -1,0 +1,167 @@
+/*
+  TOOLS CONFIGURATION -- rulers, harppis and compass roses on the chart viewer.
+
+  Edit this file, then reload the page. No server restart is needed.
+  Comments are allowed: blocks like this one, and // to the end of a line.
+  (Inside a block, never write the two characters star-slash: they end the block.)
+
+  UNITS
+    Every size is in kilometres measured on the map, so tools and their numbers grow and
+    shrink with zoom, like the chart itself.
+
+  WHEN A VALUE IS WRONG
+    If any value of a tool breaks a rule below, that whole tool falls back to its built-in
+    default (the values shipped in this file). The reason is printed in the browser console
+    (F12 -> Console), starting with "tools-config.json:".
+    A file that is not valid JSON (a missing comma, a stray bracket) falls back for EVERY tool.
+
+  ONLY THE FIRST ENTRY IS USED
+    "rulers", "harppis" and "roses" are lists, but for now only the first entry of each is used.
+    Tools already on the map take the new settings on reload.
+
+  ---------------------------------------------------------------------------------------------
+  KEYS (pen and eraser shortcuts)
+  ---------------------------------------------------------------------------------------------
+    "keys" maps a pen colour, or the eraser, to the key that selects it, like clicking its
+    toolbar button.
+    red / blue / black / eraser   text   One character, not space. Letters ignore case.
+                                Default: red "1", blue "2", black "3", eraser "0".
+    One left out has no key; leave out "keys" entirely for the defaults.
+    Rule: no two on the same key. Any bad entry -> the defaults are used.
+    Keys do nothing while Cmd/Ctrl/Alt is held, while typing in a text field, or while a
+    stroke is being drawn.
+    Browser keyboard extensions (e.g. Vimium) can take these keys before the page sees them:
+    add the viewer's address to the extension's exclusions.
+
+  ---------------------------------------------------------------------------------------------
+  TOOLBOX
+  ---------------------------------------------------------------------------------------------
+    The box can be pushed partly off the left or right edge of the map.
+    min_visible_fraction  number  Share of its width that always stays visible. Optional,
+                                  default 0.3. From 0.05 to 1 (1 = never off screen).
+
+  ---------------------------------------------------------------------------------------------
+  LAYERS
+  ---------------------------------------------------------------------------------------------
+    Switching a layer on or off (or deleting it) slides it onto / off the map from the left
+    edge, like pulling a sheet of film.
+    roll_seconds    number   How long a slide takes. Optional, default 1.2. From 0 to 3;
+                             0 = no animation.
+    film_opacity    number   How strongly each layer that is on tints the map, like a sheet
+                             of film. Optional, default 0.06. From 0 to 0.5; 0 = no tint.
+                             Tints add up: more layers on, slightly paler map.
+
+  ---------------------------------------------------------------------------------------------
+  ERASER
+  ---------------------------------------------------------------------------------------------
+    Rubs out lines on the active layer only, like a rubber; Undo brings them back.
+    width_km        number   Width of the eraser. Optional, default 5.12 (10 x the pen, 0.512).
+                             From 0.05 to 20. Lines already rubbed out keep the width they
+                             were rubbed with.
+
+  ---------------------------------------------------------------------------------------------
+  TOOL SIZE (rulers, harppis, roses)
+  ---------------------------------------------------------------------------------------------
+    A tool taken out of the toolbox is sized to the map you are looking at: screen_fraction of
+    the map's width (ruler: its length; harppi: its widest opening; rose: its diameter). After
+    that it lies on the chart like a real tool and grows or shrinks as you zoom.
+    The km sizes below set the tool's proportions (width, number size, tick spacing relative to
+    its length); the ticks are rounded to tidy steps (1, 2, 2.5, 5 x 10^n km).
+    screen_fraction number   Optional. Ruler default 0.6, harppi and rose 0.4. From 0.05 to 1.
+
+  ---------------------------------------------------------------------------------------------
+  RULERS
+  ---------------------------------------------------------------------------------------------
+    name            text     A label for you. Not shown anywhere yet.
+    length_km       number   Length of the ruler. Required.               up to 2000
+    major_tick_km   number   Distance between long ticks (with numbers).  Required.
+    minor_tick_km   number   Distance between short ticks.                Required. at least 0.05
+                             Rule: minor_tick_km <= major_tick_km <= length_km
+                             Rule: at most 4000 minor ticks (length_km / minor_tick_km)
+                             A major step that is not a multiple of the minor step is allowed;
+                             long ticks then fall only where the two coincide.
+    width_km        number   Width of the ruler body. Optional, default 3.
+                             From 0.05 up to length_km. Tick heights scale with it.
+    label_size_km   number   Height of the numbers at the long ticks. Optional, default 0.45.
+                             From 0.05 to 20.
+
+  ---------------------------------------------------------------------------------------------
+  HARPPIS (dividers)
+  ---------------------------------------------------------------------------------------------
+    name            text     A label for you. Not shown anywhere yet.
+    max_spread_km   number   Widest the dividers open. Required.          up to 500
+    spread_step_km  number   The step the spread snaps to. NO EFFECT AT THE MOMENT: since the
+                             click redesign no gesture snaps the spread (Shift-drags on the
+                             arms are free). Still read and checked: at least 0.05, at most
+                             max_spread_km.
+    minor_tick_km   number   Distance between short bow ticks. At least 0.05, at most
+                             max_spread_km.
+                             Rule: at most 4000 bow ticks (max_spread_km / minor_tick_km)
+                             spread_step_km and minor_tick_km may each be left out; the one
+                             left out takes the other's value. At least one is required.
+    major_tick_km   number   Distance between long bow ticks, the only ones with numbers.
+                             Optional, default 10 x minor_tick_km.
+                             Rule: at least minor_tick_km. A major step that is not a multiple
+                             of the minor step is allowed; long ticks then fall only where the
+                             two coincide.
+    label_size_km   number   Height of the numbers on the bow. Optional, default 1.0.
+                             From 0.05 to 20. Never larger than the metal arc they are
+                             engraved on allows.
+    arm_length_km   number   Length of each arm. Optional, default max_spread_km / 1.6.
+                             Rule: at least 0.55 x max_spread_km (so the dividers can still
+                             open fully), at most 500.
+                             Example: max_spread_km 50 needs arm_length_km 27.5 or more.
+                             The arms' width and grab areas scale with it.
+    bow_radius_km   number   Radius of the scale arc at the hinge. Optional,
+                             default 0.35 x arm_length_km. Must be above 0 and no larger
+                             than arm_length_km.
+
+  ---------------------------------------------------------------------------------------------
+  ROSES (compass rose)
+  ---------------------------------------------------------------------------------------------
+    Drag to move it; hold Shift while dragging to turn it about its centre.
+    Degrees are engraved every 1, 5 and 10; numbers every 10, N/E/S/W at the cardinals.
+    "roses" may be left out entirely: the built-in 10 km rose is used.
+    name            text     A label for you. Not shown anywhere yet.
+    radius_km       number   Radius of the disc. Optional, default 10. From 0.5 to 500.
+    label_size_km   number   Height of the numbers. Optional, default 0.6.
+                             From 0.05 up to radius_km / 6.
+*/
+{
+  "keys": { "red": "1", "blue": "2", "black": "3", "eraser": "0" },
+  "eraser": { "width_km": 5.12 },
+  "toolbox": { "min_visible_fraction": 0.3 },
+  "layers": { "roll_seconds": 1.2, "film_opacity": 0.06 },
+  "rulers": [
+    {
+      "name": "30 km",
+      "screen_fraction": 0.6,
+      "length_km": 30,
+      "major_tick_km": 1,
+      "minor_tick_km": 0.5,
+      "width_km": 3,
+      "label_size_km": 0.45
+    }
+  ],
+  "harppis": [
+    {
+      "name": "40 km",
+      "screen_fraction": 0.4,
+      "max_spread_km": 40,
+      "spread_step_km": 0.5,
+      "minor_tick_km": 2.5,
+      "major_tick_km": 5,
+      "label_size_km": 1.0,
+      "arm_length_km": 25,
+      "bow_radius_km": 8.75
+    }
+  ],
+  "roses": [
+    {
+      "name": "10 km",
+      "screen_fraction": 0.4,
+      "radius_km": 10,
+      "label_size_km": 0.6
+    }
+  ]
+}

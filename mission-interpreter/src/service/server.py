@@ -43,6 +43,10 @@ Routes:
   current_key()`, in-memory, reset on service restart). `404` with a
   clear reason if no mission has ever started this process, or no
   reading exists yet for the current key.
+- `GET /page-config` -- `{"chart_viewer_url": str | None}`, the
+  raster chart viewer the brief page's Map tab embeds
+  (`--chart-viewer-url`; 2026-12-10, user: "embed the raster chart
+  viewer. IP from petrobrain config file."). `None` when not given.
 - `GET /brief/<key>/images/<n>.png` -- streams the `n`-th (0-indexed)
   `l10n/DEFAULT` briefing-image file straight from the stored `.miz`'s
   zip member, `Content-Type: image/png`. `404` for an unknown key or an
@@ -61,10 +65,12 @@ control" framing, not a cache this process manages the lifetime of)."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import re
 import zipfile
+from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import TracebackType
@@ -74,8 +80,10 @@ from urllib.parse import urlparse
 from miz.reader import MAX_IMAGE_MEMBER_BYTES, MizParseError, read_capped_zip_member
 from runtime.route_read import RouteRead, read_briefing_images, read_route
 from schema.pilot_brief_page import build_pilot_brief_json
+from service.nav_edit import NavEditWaypoint, recompute_nav_table, resolve_wp0_mgrs
 from service.runs import BAD_MISSION_FILE_EXCEPTIONS, RunManager
 from service.store import ReadingStore, is_valid_key
+from world_enrich.world_model_client import WorldModelClient, WorldModelClientError
 
 logger = logging.getLogger(__name__)
 
@@ -96,14 +104,34 @@ _READINGS_PREFIX = "/readings/"
 _FULL_SUFFIX = "/full"
 _FINISH_SUFFIX = "/finish-without-answers"
 _CANCEL_SUFFIX = "/cancel"
+_NAV_RECOMPUTE_SUFFIX = "/nav-recompute"
 _BRIEF_CURRENT_PATH = "/brief/current"
+_PAGE_CONFIG_PATH = "/page-config"
 _BRIEF_IMAGE_RE = re.compile(r"^/brief/(?P<key>[^/]+)/images/(?P<index>\d+)\.png$")
 
 #: Caps `PUT /missions/{key}`'s request body -- collector and MI each
 #: declare their own literal (module independence, no shared tuning
 #: loader outside body-layer). 6x the one measured 16 MB real sample
 #: (plan's "Constants checked" section), a first cut, not a tuned ceiling.
+#: Also doubles as `POST /missions/{key}/nav-recompute`'s own body cap
+#: (`_read_body` is shared by both routes) -- the pilot's current
+#: waypoint array is small by construction (dozens of waypoints at
+#: most), so reusing this existing cap needs no second, independently-
+#: sized constant.
 MAX_MIZ_BODY_BYTES = 100 * 1024 * 1024
+
+#: Caps the number of waypoint entries `POST /missions/{key}/
+#: nav-recompute` will walk -- a protocol bound, not a behaviour
+#: constant (the real pilot-brief UI never sends more than a few dozen
+#: rows; this is well above any real route). `MAX_MIZ_BODY_BYTES` above
+#: caps request *bytes*, but a minimal waypoint object is small enough
+#: that the byte cap alone still permits roughly a million-plus entries,
+#: and `recompute_nav_table` makes one synchronous world-model HTTP call
+#: per non-blank-`mgrs` row against world-model's single-threaded server
+#: -- an oversized array would wedge every other caller's query for the
+#: duration ([[MI-B9]], security deep analysis). Same shape as
+#: world-model's own `_MAX_KIND_FILTERS` guard.
+_MAX_NAV_EDIT_WAYPOINTS = 500
 
 #: Same content-type table `raster_chart_viewer/server.py` already
 #: established for its own static page -- not a new pattern.
@@ -132,8 +160,77 @@ def _key_from(path: str, prefix: str, suffix: str = "") -> str | None:
     return key or None
 
 
+def _theatre_from_understanding(understanding: Mapping[str, Any]) -> str | None:
+    """`understanding["theatre"]`'s own `Tagged[str]` JSON shape (`{
+    "value": ..., ...}`) unwrapped to the plain string, or `None` if
+    absent/malformed -- a distinct small helper from `schema.
+    pilot_brief_page._tagged_value`/`service.runs._tagged_value`, since
+    both of those only unwrap a `Tagged` value that is itself a mapping
+    (briefing facts/narrative); `theatre`'s own value is a plain `str`."""
+    tagged = understanding.get("theatre")
+    if not isinstance(tagged, Mapping):
+        return None
+    value = tagged.get("value")
+    return value if isinstance(value, str) and value else None
+
+
+def _optional_number(value: Any, index: int, field: str) -> float | None:
+    """`None`, or a JSON number (not a bool) as a float; else `ValueError`."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ValueError(f"waypoint {index}: {field} must be a number")  # noqa: TRY004
+    return float(value)
+
+
+def _parse_nav_edit_waypoints(data: Any) -> list[NavEditWaypoint]:
+    """The request body of `POST /missions/{key}/nav-recompute`: a JSON
+    array of `{"place_name": str | null, "mgrs": str | null,
+    "defined_by": "mgrs" | "leg" (optional, default "mgrs"),
+    "course_deg": number | null, "distance_km": number | null}`, the
+    pilot's whole current non-WP0 waypoint list in order. Raises
+    `ValueError` (caller turns this into a `400`) on any other shape."""
+    if not isinstance(data, list):
+        raise ValueError(  # noqa: TRY004
+            "request body must be a JSON array of waypoints"
+        )
+    if len(data) > _MAX_NAV_EDIT_WAYPOINTS:
+        raise ValueError(
+            f"waypoint array has {len(data)} entries, more than the "
+            f"{_MAX_NAV_EDIT_WAYPOINTS} a real route can ever need"
+        )
+    waypoints: list[NavEditWaypoint] = []
+    for index, item in enumerate(data):
+        if not isinstance(item, Mapping):
+            raise ValueError(f"waypoint {index} is not a JSON object")  # noqa: TRY004
+        place_name = item.get("place_name")
+        mgrs = item.get("mgrs")
+        if place_name is not None and not isinstance(place_name, str):
+            raise ValueError(f"waypoint {index}: place_name must be a string")
+        if mgrs is not None and not isinstance(mgrs, str):
+            raise ValueError(f"waypoint {index}: mgrs must be a string")
+        defined_by = item.get("defined_by", "mgrs")
+        if defined_by not in ("mgrs", "leg"):
+            raise ValueError(f"waypoint {index}: defined_by must be 'mgrs' or 'leg'")
+        course_deg = _optional_number(item.get("course_deg"), index, "course_deg")
+        distance_km = _optional_number(item.get("distance_km"), index, "distance_km")
+        waypoints.append(
+            NavEditWaypoint(
+                place_name=place_name,
+                mgrs=mgrs,
+                defined_by=defined_by,
+                course_deg=course_deg,
+                distance_km=distance_km,
+            )
+        )
+    return waypoints
+
+
 def _make_handler(
-    store: ReadingStore, manager: RunManager, static_dir: Path
+    store: ReadingStore,
+    manager: RunManager,
+    static_dir: Path,
+    chart_viewer_url: str | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     resolved_static_dir = static_dir.resolve()
 
@@ -149,6 +246,9 @@ def _make_handler(
                 return
             if path == _BRIEF_CURRENT_PATH:
                 self._handle_get_brief_current()
+                return
+            if path == _PAGE_CONFIG_PATH:
+                self._respond_json(200, {"chart_viewer_url": chart_viewer_url})
                 return
             image_match = _BRIEF_IMAGE_RE.match(path)
             if image_match is not None:
@@ -180,6 +280,10 @@ def _make_handler(
             if cancel_key is not None:
                 self._handle_post_cancel(cancel_key)
                 return
+            nav_recompute_key = _key_from(path, _MISSIONS_PREFIX, _NAV_RECOMPUTE_SUFFIX)
+            if nav_recompute_key is not None:
+                self._handle_post_nav_recompute(nav_recompute_key)
+                return
             self._respond_json(404, {"error": f"not found: {path}"})
 
         # -- handlers ---------------------------------------------------
@@ -208,6 +312,7 @@ def _make_handler(
             if not is_valid_key(key):
                 self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
                 return
+            manager.clear_for_rebuild(key)
             data = self._read_body()
             if data is None:
                 return
@@ -259,6 +364,12 @@ def _make_handler(
             # service-level fact, not part of the stored `understanding.json`
             # `build_pilot_brief_json` reads -- added here, not there.
             page["key"] = key
+            # `run_id` (`plans/mi-brief-nav-edit/plan.md`, Decision U1):
+            # the page's own `localStorage` edit entries are keyed by
+            # `(key, run_id)`, so a new `PUT` of this same key -- "a new
+            # MI run" -- orphans the old entry even though `key` itself
+            # didn't change.
+            page["run_id"] = manager.current_run_seq()
             page["images"] = [
                 {"index": index, "filename": name} for index, name in enumerate(images)
             ]
@@ -346,6 +457,69 @@ def _make_handler(
             manager.cancel(key)
             self._respond_json(200, {"ok": True})
 
+        def _handle_post_nav_recompute(self, key: str) -> None:
+            """`POST /missions/{key}/nav-recompute` (`plans/
+            mi-brief-nav-edit/plan.md`): stateless, lookup-only -- writes
+            nothing to `route.json`/`understanding.json`, called on
+            every edit purely for display. `theatre` comes from the
+            key's own stored `understanding.json` (the full run already
+            resolved and tagged it); a key with only a route (no full
+            reading yet) has no theatre known here, so this route
+            answers `404` rather than guessing one."""
+            if not is_valid_key(key):
+                self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
+                return
+            route_data = store.load_route(key)
+            if not route_data or not route_data.get("route"):
+                self._respond_json(404, {"error": f"no stored route for key {key!r}"})
+                return
+            understanding = store.load_understanding(key)
+            theatre = (
+                _theatre_from_understanding(understanding)
+                if understanding is not None
+                else None
+            )
+            if theatre is None:
+                self._respond_json(
+                    404,
+                    {
+                        "error": f"no theatre known yet for key {key!r} -- "
+                        "run a full reading first"
+                    },
+                )
+                return
+
+            raw_body = self._read_body()
+            if raw_body is None:
+                return
+            try:
+                body = json.loads(raw_body)
+            except json.JSONDecodeError as exc:
+                self._respond_json(400, {"error": f"invalid JSON body: {exc}"})
+                return
+            try:
+                waypoints = _parse_nav_edit_waypoints(body)
+            except ValueError as exc:
+                self._respond_json(400, {"error": str(exc)})
+                return
+
+            wp0 = route_data["route"][0]
+            world_client = WorldModelClient(
+                base_url=manager.world_model_url, theatre=theatre
+            )
+            try:
+                wp0_mgrs = manager.wp0_mgrs(
+                    key,
+                    lambda: resolve_wp0_mgrs(
+                        world_client, float(wp0["x"]), float(wp0["y"])
+                    ),
+                )
+                rows = recompute_nav_table(waypoints, wp0, world_client, wp0_mgrs)
+            except WorldModelClientError as exc:
+                self._respond_json(503, {"error": f"world-model unreachable: {exc}"})
+                return
+            self._respond_json(200, [dataclasses.asdict(row) for row in rows])
+
         # -- plumbing -----------------------------------------------------
 
         def _read_body(self) -> bytes | None:
@@ -399,8 +573,10 @@ class MissionInterpreterServer:
         host: str = DEFAULT_HOST,
         port: int = DEFAULT_PORT,
         static_dir: Path = DEFAULT_STATIC_DIR,
+        chart_viewer_url: str | None = None,
     ) -> None:
         self._store = store
+        self._chart_viewer_url = chart_viewer_url
         self._manager = manager
         self._host = host
         self._port = port
@@ -428,7 +604,12 @@ class MissionInterpreterServer:
     def open(self) -> None:
         self._httpd = ThreadingHTTPServer(
             (self._host, self._port),
-            _make_handler(self._store, self._manager, self._static_dir),
+            _make_handler(
+                self._store,
+                self._manager,
+                self._static_dir,
+                self._chart_viewer_url,
+            ),
         )
         logger.info(
             "mission-interpreter service listening on %s:%d", self._host, self.port

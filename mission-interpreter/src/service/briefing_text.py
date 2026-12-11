@@ -31,9 +31,11 @@ prose** (e.g. explore notes' "Taftanaz > 325 deg, 37 km > Ryehanli
 area... ELT on ARK-UD channel 4, Taftanaz") -- that sentence blends
 structured nav data with free-text operational detail (the ELT channel)
 that is not itself a `BriefingFacts` field anywhere in this pipeline.
-Each leg is rendered as `<place or WPn> -> <bearing>, <distance> ->
-<place or WPn+1>`, using `NavLeg.from_place_name`/`.to_place_name` when a
-waypoint resolved to a place, falling back to its index otherwise."""
+Each leg is rendered as `WP<n> -> <bearing>, <distance> -> WP<n+1>`, with
+`NavLeg.from_place_name`/`.to_place_name` appended to the `WP<n>` label
+when the waypoint qualifies (`schema.briefing_facts._route_point_name`)
+-- always `WP<n>`, 2026-12-08 brief-route-loadout feedback, never a
+place name standing in for it."""
 
 from __future__ import annotations
 
@@ -42,6 +44,7 @@ from typing import Any
 
 from miz.radio_presets import cockpit_radio_name, shifted_channel
 from miz.weapon_short_names import loadout_display_items
+from schema.tags import strip_epistemic_tag
 
 #: `weather.wind[*].level` -> a short display label -- real, DCS-shipped
 #: keys (`schema.briefing_facts._WIND_LEVEL_ALTITUDES_M`), duplicated
@@ -59,6 +62,12 @@ _WIND_LEVEL_LABELS: dict[str, str] = {
 _WIND_LEVELS_NOT_PRINTED: frozenset[str] = frozenset({"at8000"})
 
 
+def _untagged(value: object) -> object:
+    """Narrative text without a leading epistemic tag (review round 8:
+    the console showed "Mission: INFERENCE: ..."); non-strings as-is."""
+    return strip_epistemic_tag(value) if isinstance(value, str) else value
+
+
 def render_pilot_briefing(
     facts: Mapping[str, Any], narrative: Mapping[str, Any] | None
 ) -> str:
@@ -69,7 +78,7 @@ def render_pilot_briefing(
 
     mission_summary = narrative.get("mission_summary") if narrative else None
     if mission_summary:
-        lines.append(f"Mission: {mission_summary}")
+        lines.append(f"Mission: {_untagged(mission_summary)}")
 
     # "Flight:" is printed once, in the side/flight/task block below
     # (user, 2026-12-07).
@@ -83,16 +92,16 @@ def render_pilot_briefing(
     support = narrative.get("support") if narrative else None
     if support:
         lines.append("Support:")
-        lines.extend(f"  - {item}" for item in support)
+        lines.extend(f"  - {_untagged(item)}" for item in support)
 
     threat = narrative.get("threat") if narrative else None
     if threat:
-        lines.append(f"Threat: {threat}")
+        lines.append(f"Threat: {_untagged(threat)}")
 
     friendly_operations = narrative.get("friendly_operations") if narrative else None
     if friendly_operations:
         lines.append("Friendly operations:")
-        lines.extend(f"  - {item}" for item in friendly_operations)
+        lines.extend(f"  - {_untagged(item)}" for item in friendly_operations)
 
     bullseye_name = facts.get("bullseye_name")
     if bullseye_name:
@@ -135,6 +144,16 @@ def _flight_line(facts: Mapping[str, Any]) -> str | None:
     return f"{flight} callsign {own_callsign}" if own_callsign else str(flight)
 
 
+def _waypoint_label(index: Any, place_name: Any) -> str:
+    """Always `WP<index>` (2026-12-08 brief-route-loadout feedback,
+    "always WP<N>"), with the qualifying place name appended -- never a
+    replacement for the index."""
+    label = f"WP{index}"
+    return (
+        f"{label} {place_name}" if isinstance(place_name, str) and place_name else label
+    )
+
+
 def _nav_table_lines(nav_table: Any) -> list[str]:
     if not isinstance(nav_table, Sequence):
         return []
@@ -142,8 +161,8 @@ def _nav_table_lines(nav_table: Any) -> list[str]:
     for leg in nav_table:
         if not isinstance(leg, Mapping):
             continue
-        from_label = leg.get("from_place_name") or f"WP{leg.get('from_index')}"
-        to_label = leg.get("to_place_name") or f"WP{leg.get('to_index')}"
+        from_label = _waypoint_label(leg.get("from_index"), leg.get("from_place_name"))
+        to_label = _waypoint_label(leg.get("to_index"), leg.get("to_place_name"))
         bearing = leg.get("true_bearing_deg")
         distance_m = leg.get("distance_m")
         if not isinstance(bearing, (int, float)) or not isinstance(
@@ -213,18 +232,14 @@ def _departure_lines(facts: Mapping[str, Any]) -> list[str]:
     departure_field_name = facts.get("departure_field_name")
     if departure_field_name:
         lines.append(f"AB/FARP: {departure_field_name}")
-    lines.extend(_loadout_lines(facts.get("loadout")))
     unit_type = facts.get("ownship_unit_type")
-    lines.extend(
-        _radio_preset_lines(
-            facts.get("radio_presets"),
-            unit_type if isinstance(unit_type, str) else None,
-        )
-    )
+    unit_type = unit_type if isinstance(unit_type, str) else None
+    lines.extend(_loadout_lines(facts.get("loadout"), unit_type))
+    lines.extend(_radio_preset_lines(facts.get("radio_presets"), unit_type))
     return lines
 
 
-def _loadout_lines(loadout: Any) -> list[str]:
+def _loadout_lines(loadout: Any, ownship_unit_type: str | None) -> list[str]:
     if not isinstance(loadout, Mapping):
         return []
     lines: list[str] = []
@@ -234,17 +249,22 @@ def _loadout_lines(loadout: Any) -> list[str]:
     pylons = loadout.get("pylons")
     if isinstance(pylons, Sequence) and pylons:
         lines.append("Loadout:")
-        lines.extend(f"  - {item}" for item in _loadout_items(pylons, loadout))
+        lines.extend(
+            f"  - {item}" for item in _loadout_items(pylons, loadout, ownship_unit_type)
+        )
     return lines
 
 
-def _loadout_items(pylons: Sequence[Any], loadout: Mapping[str, Any]) -> list[str]:
+def _loadout_items(
+    pylons: Sequence[Any], loadout: Mapping[str, Any], ownship_unit_type: str | None
+) -> list[str]:
     """One line per distinct weapon, by short display name with its
     **total** round/missile count (`miz.weapon_short_names.
     loadout_display_items` -- the one shared formatter both this
     renderer and `schema.pilot_brief_page` use, 2026-12-08 brief-page
-    feedback item 2), with the pylon numbers it hangs on, in first-pylon
-    order."""
+    feedback item 2), with the pylon/station numbers it hangs on (Mi-24
+    numbering when `ownship_unit_type` is a Mi-24, 2026-12-08
+    brief-route-loadout feedback, "Hardpoints, pylons, stations")."""
     stations_raw = loadout.get("stations")
     stations: Sequence[Any] = stations_raw if isinstance(stations_raw, Sequence) else ()
     return loadout_display_items(
@@ -255,6 +275,7 @@ def _loadout_items(pylons: Sequence[Any], loadout: Mapping[str, Any]) -> list[st
             else None
             for station in stations
         ],
+        ownship_unit_type,
     )
 
 

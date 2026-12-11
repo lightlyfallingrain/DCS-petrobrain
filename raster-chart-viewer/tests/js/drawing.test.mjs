@@ -1,0 +1,634 @@
+// RC-2/RC-3: unit tests for drawing.js's pure core (no DOM). Video game add-on context -- this
+// tests a browser drawing layer over DCS World's own RasterCharts, nothing here touches real
+// hardware.
+//
+// U24 (RC-3, 2026-12-08) rewrote the store's own shape from a flat `{strokes}` list to
+// `{layers, activeLayerId}` -- "there still needs to be a drawing layer (support having several
+// layers)", the user's own words. beginStroke/undoStroke/cancelStroke/clearStrokes now all act on
+// the *active* layer; serializeStrokes/parseStrokes became serializeStore/parseStore, the latter
+// also migrating a pre-U24 bare stroke array into one default layer so an existing session is
+// never silently dropped. This rewrite was not named in the plan's own "Stages" test-impact list
+// (only ruler.test.mjs and chart-tools.test.mjs were) -- flagged in
+// plans/rc3-chart-measuring/implementation.md, since it is a direct, unavoidable consequence of
+// the store-shape change U24 requires, not a scope decision made here.
+//
+// RC-3 next stage (snap-spec.md) added the marker-snap-to-ruler-edge pure core (geometry +
+// snapped-to-freehand state machine) at the bottom of this file -- see that section's own comment.
+//
+// Run with: node --test raster-chart-viewer/tests/js/*.test.mjs
+// (the bare directory form fails to discover .mjs files on Node 22 here)
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import Drawing from "../../static/drawing.js";
+
+test("createStore starts with exactly one layer, empty and active", () => {
+  const store = Drawing.createStore();
+  assert.equal(store.layers.length, 1);
+  assert.deepEqual(store.layers[0].strokes, []);
+  assert.equal(store.layers[0].visible, true);
+  assert.equal(store.activeLayerId, store.layers[0].id);
+});
+
+test("beginStroke records the first point and the colour on the active layer", () => {
+  const store = Drawing.createStore();
+  const stroke = Drawing.beginStroke(store, "red", [1, 2]);
+  assert.ok(stroke);
+  assert.equal(stroke.color, "red");
+  assert.deepEqual(stroke.points, [[1, 2]]);
+  assert.equal(Drawing.activeLayer(store).strokes.length, 1);
+  assert.equal(Drawing.activeLayer(store).strokes[0], stroke);
+});
+
+test("beginStroke rejects a colour outside the allow-list", () => {
+  const store = Drawing.createStore();
+  const stroke = Drawing.beginStroke(store, "green", [1, 2]);
+  assert.equal(stroke, null);
+  assert.equal(Drawing.activeLayer(store).strokes.length, 0);
+});
+
+test("beginStroke rejects a non-finite point (sane values)", () => {
+  const store = Drawing.createStore();
+  assert.equal(Drawing.beginStroke(store, "red", [NaN, 2]), null);
+  assert.equal(Drawing.beginStroke(store, "red", [1, Infinity]), null);
+  assert.equal(Drawing.beginStroke(store, "red", [1, -Infinity]), null);
+  assert.equal(Drawing.activeLayer(store).strokes.length, 0);
+});
+
+test("appendPoint adds a point with no prior screen point to compare against", () => {
+  const store = Drawing.createStore();
+  const stroke = Drawing.beginStroke(store, "blue", [0, 0]);
+  const added = Drawing.appendPoint(stroke, [5, 5], null, null, Drawing.POINT_THIN_SCREEN_PX);
+  assert.equal(added, true);
+  assert.deepEqual(stroke.points, [[0, 0], [5, 5]]);
+});
+
+test("appendPoint thins a point too close to the last recorded screen position", () => {
+  const store = Drawing.createStore();
+  const stroke = Drawing.beginStroke(store, "blue", [0, 0]);
+  const added = Drawing.appendPoint(stroke, [0.1, 0.1], [10, 10], [11, 10], 2);
+  assert.equal(added, false);
+  assert.deepEqual(stroke.points, [[0, 0]]);
+});
+
+test("appendPoint keeps a point far enough from the last recorded screen position", () => {
+  const store = Drawing.createStore();
+  const stroke = Drawing.beginStroke(store, "blue", [0, 0]);
+  const added = Drawing.appendPoint(stroke, [1, 1], [10, 10], [20, 10], 2);
+  assert.equal(added, true);
+  assert.deepEqual(stroke.points, [[0, 0], [1, 1]]);
+});
+
+test("appendPoint rejects a non-finite point and leaves the stroke untouched", () => {
+  const store = Drawing.createStore();
+  const stroke = Drawing.beginStroke(store, "blue", [0, 0]);
+  const added = Drawing.appendPoint(stroke, [NaN, 1], null, null, Drawing.POINT_THIN_SCREEN_PX);
+  assert.equal(added, false);
+  assert.deepEqual(stroke.points, [[0, 0]]);
+});
+
+test("appendPoint on a null stroke (no active stroke) is a no-op, not a throw", () => {
+  assert.equal(Drawing.appendPoint(null, [1, 1], null, null, 2), false);
+});
+
+test("undoStroke removes the most recently added stroke from the active layer", () => {
+  const store = Drawing.createStore();
+  Drawing.beginStroke(store, "red", [0, 0]);
+  const second = Drawing.beginStroke(store, "blue", [1, 1]);
+  const removed = Drawing.undoStroke(store);
+  assert.equal(removed, second);
+  assert.equal(Drawing.activeLayer(store).strokes.length, 1);
+  assert.equal(Drawing.activeLayer(store).strokes[0].color, "red");
+});
+
+test("undoStroke on an empty store returns null rather than throwing", () => {
+  const store = Drawing.createStore();
+  assert.equal(Drawing.undoStroke(store), null);
+});
+
+test("cancelStroke removes that stroke only, leaving earlier strokes (two-finger gesture)", () => {
+  const store = Drawing.createStore();
+  const kept = Drawing.beginStroke(store, "red", [0, 0]);
+  const firstFinger = Drawing.beginStroke(store, "blue", [1, 1]);
+  assert.equal(Drawing.cancelStroke(store, firstFinger), true);
+  assert.deepEqual(Drawing.activeLayer(store).strokes, [kept]);
+});
+
+test("cancelStroke of a stroke not in the store is a no-op returning false", () => {
+  const store = Drawing.createStore();
+  Drawing.beginStroke(store, "red", [0, 0]);
+  assert.equal(Drawing.cancelStroke(store, { color: "red", points: [[0, 0]] }), false);
+  assert.equal(Drawing.cancelStroke(store, null), false);
+  assert.equal(Drawing.activeLayer(store).strokes.length, 1);
+});
+
+test("clearStrokes empties only the active layer", () => {
+  const store = Drawing.createStore();
+  Drawing.beginStroke(store, "red", [0, 0]);
+  Drawing.beginStroke(store, "blue", [1, 1]);
+  Drawing.clearStrokes(store);
+  assert.deepEqual(Drawing.activeLayer(store).strokes, []);
+});
+
+test("screenLineWidth scales the chart-pixel width by the screen scale", () => {
+  const width = Drawing.screenLineWidth(2, 16, 1);
+  assert.equal(width, 32);
+});
+
+test("screenLineWidth floors to the minimum when the scaled width is below it", () => {
+  const width = Drawing.screenLineWidth(0.01, 16, 1);
+  assert.equal(width, 1);
+});
+
+test("screenLineWidth falls back to the minimum on a non-finite or non-positive scale", () => {
+  assert.equal(Drawing.screenLineWidth(NaN, 16, 1), 1);
+  assert.equal(Drawing.screenLineWidth(Infinity, 16, 1), 1);
+  assert.equal(Drawing.screenLineWidth(-Infinity, 16, 1), 1);
+  assert.equal(Drawing.screenLineWidth(0, 16, 1), 1);
+  assert.equal(Drawing.screenLineWidth(-2, 16, 1), 1);
+});
+
+test("isFinitePoint accepts a finite [x, y] pair and rejects everything else", () => {
+  assert.equal(Drawing.isFinitePoint([1, 2]), true);
+  assert.equal(Drawing.isFinitePoint([NaN, 2]), false);
+  assert.equal(Drawing.isFinitePoint([1, Infinity]), false);
+  assert.equal(Drawing.isFinitePoint([1]), false);
+  assert.equal(Drawing.isFinitePoint(null), false);
+  assert.equal(Drawing.isFinitePoint("1,2"), false);
+});
+
+// -- layers (U24) -------------------------------------------------------------------------------
+
+test("addLayer appends a new layer, named by position, and makes it active", () => {
+  const store = Drawing.createStore();
+  const layer = Drawing.addLayer(store);
+  assert.equal(store.layers.length, 2);
+  assert.equal(layer.name, "Layer 2");
+  assert.equal(store.activeLayerId, layer.id);
+  assert.notEqual(layer.id, store.layers[0].id);
+});
+
+test("addLayer accepts an explicit name", () => {
+  const store = Drawing.createStore();
+  const layer = Drawing.addLayer(store, "Targets");
+  assert.equal(layer.name, "Targets");
+});
+
+test("addLayer never reuses an id, even across several additions", () => {
+  const store = Drawing.createStore();
+  const a = Drawing.addLayer(store);
+  const b = Drawing.addLayer(store);
+  const ids = store.layers.map((l) => l.id);
+  assert.equal(new Set(ids).size, 3);
+  assert.notEqual(a.id, b.id);
+});
+
+test("selectLayer switches which layer new strokes, Undo and Clear target", () => {
+  const store = Drawing.createStore();
+  const firstId = store.activeLayerId;
+  const second = Drawing.addLayer(store);
+  assert.equal(Drawing.selectLayer(store, firstId), true);
+  assert.equal(store.activeLayerId, firstId);
+  Drawing.beginStroke(store, "red", [0, 0]);
+  assert.equal(Drawing.activeLayer(store).strokes.length, 1);
+  assert.equal(second.strokes.length, 0);
+});
+
+test("selectLayer returns false and changes nothing for an unknown layer id", () => {
+  const store = Drawing.createStore();
+  const before = store.activeLayerId;
+  assert.equal(Drawing.selectLayer(store, "no-such-layer"), false);
+  assert.equal(store.activeLayerId, before);
+});
+
+test("setLayerVisible toggles a specific layer's visibility, leaving others untouched", () => {
+  const store = Drawing.createStore();
+  const firstId = store.layers[0].id;
+  assert.equal(Drawing.setLayerVisible(store, firstId, false), true);
+  assert.equal(store.layers[0].visible, false);
+});
+
+test("setLayerVisible returns false for an unknown layer id", () => {
+  const store = Drawing.createStore();
+  assert.equal(Drawing.setLayerVisible(store, "no-such-layer", false), false);
+});
+
+test("listLayers reports id/name/visible/active for every layer, in layer order", () => {
+  const store = Drawing.createStore();
+  const second = Drawing.addLayer(store, "Targets");
+  Drawing.selectLayer(store, store.layers[0].id);
+  Drawing.setLayerVisible(store, second.id, false);
+  assert.deepEqual(Drawing.listLayers(store), [
+    { id: store.layers[0].id, name: "Layer 1", visible: true, active: true },
+    { id: second.id, name: "Targets", visible: false, active: false }
+  ]);
+});
+
+// -- serializeStore / parseStore ----------------------------------------------------------------
+
+test("serializeStore then parseStore round-trips a multi-layer store", () => {
+  const store = Drawing.createStore();
+  Drawing.beginStroke(store, "red", [0, 0]);
+  Drawing.appendPoint(Drawing.activeLayer(store).strokes[0], [1, 1], null, null, 0);
+  const second = Drawing.addLayer(store, "Targets");
+  Drawing.beginStroke(store, "black", [5, 5]);
+  Drawing.setLayerVisible(store, second.id, false);
+
+  const parsed = Drawing.parseStore(Drawing.serializeStore(store));
+  assert.deepEqual(parsed, store);
+});
+
+test("parseStore migrates a pre-U24 bare stroke array into one default layer", () => {
+  const legacy = JSON.stringify([
+    { color: "red", points: [[0, 0], [1, 1]] },
+    { color: "black", points: [[5, 5]] }
+  ]);
+  const parsed = Drawing.parseStore(legacy);
+  assert.equal(parsed.layers.length, 1);
+  assert.equal(parsed.layers[0].visible, true);
+  assert.equal(parsed.activeLayerId, parsed.layers[0].id);
+  assert.deepEqual(parsed.layers[0].strokes, [
+    { color: "red", points: [[0, 0], [1, 1]] },
+    { color: "black", points: [[5, 5]] }
+  ]);
+});
+
+test("parseStore drops non-finite points but keeps the sane ones in the same stroke (legacy array)", () => {
+  const legacy = JSON.stringify([{ color: "red", points: [[0, 0], [NaN, 1], [2, 2], ["x", 3]] }]);
+  const parsed = Drawing.parseStore(legacy);
+  assert.deepEqual(parsed.layers[0].strokes, [{ color: "red", points: [[0, 0], [2, 2]] }]);
+});
+
+test("parseStore returns a fresh store for malformed JSON instead of throwing", () => {
+  assert.deepEqual(Drawing.parseStore("{not valid json"), Drawing.createStore());
+});
+
+test("parseStore returns a fresh store for absent/null input instead of throwing", () => {
+  assert.deepEqual(Drawing.parseStore(null), Drawing.createStore());
+});
+
+test("parseStore returns a fresh store when the top-level value is neither an array nor a {layers} object", () => {
+  assert.deepEqual(Drawing.parseStore(JSON.stringify({ not: "a store" })), Drawing.createStore());
+});
+
+test("parseStore drops a malformed layer entry (missing/empty id) but keeps the sane ones", () => {
+  const data = {
+    layers: [
+      { id: "L1", name: "Layer 1", visible: true, strokes: [] },
+      { name: "no id", visible: true, strokes: [] },
+      { id: "", name: "empty id", visible: true, strokes: [] }
+    ],
+    activeLayerId: "L1"
+  };
+  const parsed = Drawing.parseStore(JSON.stringify(data));
+  assert.equal(parsed.layers.length, 1);
+  assert.equal(parsed.layers[0].id, "L1");
+});
+
+test("parseStore falls back to the first layer when activeLayerId names a layer that does not exist", () => {
+  const data = {
+    layers: [{ id: "L1", name: "Layer 1", visible: true, strokes: [] }],
+    activeLayerId: "no-such-layer"
+  };
+  const parsed = Drawing.parseStore(JSON.stringify(data));
+  assert.equal(parsed.activeLayerId, "L1");
+});
+
+test("parseStore returns a fresh store when every layer entry is malformed", () => {
+  const data = { layers: [{ id: "" }, null, "not an object"], activeLayerId: "L1" };
+  assert.deepEqual(Drawing.parseStore(JSON.stringify(data)), Drawing.createStore());
+});
+
+test("parseStore drops a stroke with a colour outside the allow-list (new-format layer)", () => {
+  const data = {
+    layers: [{ id: "L1", name: "Layer 1", visible: true, strokes: [{ color: "green", points: [[0, 0]] }] }],
+    activeLayerId: "L1"
+  };
+  assert.deepEqual(Drawing.parseStore(JSON.stringify(data)).layers[0].strokes, []);
+});
+
+test("parseStore drops a stroke left with zero points after filtering", () => {
+  const data = {
+    layers: [{ id: "L1", name: "Layer 1", visible: true, strokes: [{ color: "red", points: [[NaN, NaN]] }] }],
+    activeLayerId: "L1"
+  };
+  assert.deepEqual(Drawing.parseStore(JSON.stringify(data)).layers[0].strokes, []);
+});
+
+test("parseStore defaults a missing/non-string name to the layer's own id, and a non-false visible to true", () => {
+  const data = {
+    layers: [{ id: "L1", strokes: [] }],
+    activeLayerId: "L1"
+  };
+  const parsed = Drawing.parseStore(JSON.stringify(data));
+  assert.equal(parsed.layers[0].name, "L1");
+  assert.equal(parsed.layers[0].visible, true);
+});
+
+// -- RC-3 next stage (snap-spec.md): marker-snap-to-ruler-edge pure core ----
+// Duplicated geometry (projectPointOnSegment/distanceBetweenPoints) from chart-tools.js's own --
+// see chart-tools.test.mjs for the cross-instance "nearest edge wins" tests (pickNearestEdge),
+// which live there since only chart-tools.js has the instance list to aggregate over.
+
+test("projectPointOnSegment is not clamped for a point between the ends", () => {
+  const result = Drawing.projectPointOnSegment([50, 10], { x: 0, y: 0 }, { x: 100, y: 0 });
+  assert.deepEqual(result, { point: [50, 0], clamped: false });
+});
+
+test("projectPointOnSegment clamps a point beyond either end, flagging it", () => {
+  const seg = [{ x: 0, y: 0 }, { x: 100, y: 0 }];
+  assert.deepEqual(Drawing.projectPointOnSegment([150, 10], seg[0], seg[1]), { point: [100, 0], clamped: true });
+  assert.deepEqual(Drawing.projectPointOnSegment([-20, 5], seg[0], seg[1]), { point: [0, 0], clamped: true });
+});
+
+test("projectPointOnSegment returns null for non-finite input or a zero-length segment (sane values)", () => {
+  assert.equal(Drawing.projectPointOnSegment([NaN, 0], { x: 0, y: 0 }, { x: 100, y: 0 }), null);
+  assert.equal(Drawing.projectPointOnSegment([0, 0], null, { x: 100, y: 0 }), null);
+  assert.equal(Drawing.projectPointOnSegment([0, 0], { x: 5, y: 5 }, { x: 5, y: 5 }), null);
+});
+
+test("distanceBetweenPoints is the ordinary Euclidean distance", () => {
+  assert.equal(Drawing.distanceBetweenPoints([0, 0], [3, 4]), 5);
+});
+
+test("distanceBetweenPoints returns null for non-finite input (sane values)", () => {
+  assert.equal(Drawing.distanceBetweenPoints([NaN, 0], [3, 4]), null);
+  assert.equal(Drawing.distanceBetweenPoints(null, [3, 4]), null);
+});
+
+test("snapStateFromCandidate builds a snapped state from a well-formed candidate", () => {
+  const edge = { zero: { x: 0, y: 0 }, end: { x: 100, y: 0 } };
+  const state = Drawing.snapStateFromCandidate({ edge: edge, snapDistancePx: 10, leaveDistancePx: 20 });
+  assert.deepEqual(state, { snapped: true, edge: edge, leaveDistancePx: 20 });
+});
+
+test("snapStateFromCandidate rejects a missing/malformed candidate to not-snapped (sane values)", () => {
+  assert.deepEqual(Drawing.snapStateFromCandidate(null), { snapped: false });
+  assert.deepEqual(Drawing.snapStateFromCandidate({ edge: null, leaveDistancePx: 20 }), { snapped: false });
+  assert.deepEqual(
+    Drawing.snapStateFromCandidate({ edge: { zero: { x: 0, y: 0 }, end: { x: 1, y: 0 } }, leaveDistancePx: NaN }),
+    { snapped: false }
+  );
+});
+
+test("advanceSnap passes a not-snapped state through unchanged, at the raw point (never re-snaps, S4)", () => {
+  const result = Drawing.advanceSnap({ snapped: false }, [7, 9]);
+  assert.deepEqual(result, { state: { snapped: false }, point: [7, 9] });
+});
+
+test("advanceSnap stays snapped and returns the edge projection while within the leave distance and between the ends", () => {
+  const edge = { zero: { x: 0, y: 0 }, end: { x: 100, y: 0 } };
+  const state = { snapped: true, edge: edge, leaveDistancePx: 24 };
+  const result = Drawing.advanceSnap(state, [50, 10]);
+  assert.deepEqual(result, { state: state, point: [50, 0] });
+});
+
+test("advanceSnap leaves (freehand, at the raw point) once farther than leaveDistancePx from the edge", () => {
+  const edge = { zero: { x: 0, y: 0 }, end: { x: 100, y: 0 } };
+  const state = { snapped: true, edge: edge, leaveDistancePx: 24 };
+  const result = Drawing.advanceSnap(state, [50, 30]);
+  assert.deepEqual(result, { state: { snapped: false }, point: [50, 30] });
+});
+
+test("advanceSnap leaves (freehand) once its projection passes either end, even if still close", () => {
+  const edge = { zero: { x: 0, y: 0 }, end: { x: 100, y: 0 } };
+  const state = { snapped: true, edge: edge, leaveDistancePx: 100 };
+  const result = Drawing.advanceSnap(state, [150, 1]);
+  assert.deepEqual(result, { state: { snapped: false }, point: [150, 1] });
+});
+
+test("advanceSnap never re-snaps once freehand, even back at a point that would otherwise qualify (S4)", () => {
+  // The caller is responsible for calling advanceSnap again with the resulting {snapped: false}
+  // state on the next move -- confirming here that doing so stays freehand rather than
+  // re-evaluating the (now-discarded) edge.
+  const result = Drawing.advanceSnap({ snapped: false }, [50, 0]);
+  assert.deepEqual(result, { state: { snapped: false }, point: [50, 0] });
+});
+
+test("advanceSnap returns not-snapped for a non-finite point (sane values)", () => {
+  const edge = { zero: { x: 0, y: 0 }, end: { x: 100, y: 0 } };
+  const state = { snapped: true, edge: edge, leaveDistancePx: 24 };
+  const result = Drawing.advanceSnap(state, [NaN, 10]);
+  assert.deepEqual(result, { state: { snapped: false }, point: [NaN, 10] });
+});
+
+test("setSnappedEndpoint appends a second point the first time, keeping the start point", () => {
+  const stroke = { color: "red", points: [[0, 0]] };
+  const changed = Drawing.setSnappedEndpoint(stroke, [50, 0]);
+  assert.equal(changed, true);
+  assert.deepEqual(stroke.points, [[0, 0], [50, 0]]);
+});
+
+test("setSnappedEndpoint replaces the second point on later calls, never growing past two (S3)", () => {
+  const stroke = { color: "red", points: [[0, 0], [30, 0]] };
+  Drawing.setSnappedEndpoint(stroke, [80, 0]);
+  assert.deepEqual(stroke.points, [[0, 0], [80, 0]]);
+});
+
+test("setSnappedEndpoint returns false for a malformed stroke/point (sane values)", () => {
+  assert.equal(Drawing.setSnappedEndpoint(null, [0, 0]), false);
+  assert.equal(Drawing.setSnappedEndpoint({ points: [] }, [NaN, 0]), false);
+});
+
+// -- U33: pen colour keys from tools-config.json ----------------------------------------------
+
+test("colorKeysFromConfig: defaults 1/2/3, eraser 0, when keys is left out", () => {
+  const r = Drawing.colorKeysFromConfig({});
+  assert.equal(r.error, null);
+  assert.deepEqual(r.map, { 0: "eraser", 1: "red", 2: "blue", 3: "black" });
+});
+
+test("colorKeysFromConfig reads custom keys, letters case-insensitive, a colour may be left out", () => {
+  const r = Drawing.colorKeysFromConfig({ keys: { red: "R", black: "k" } });
+  assert.equal(r.error, null);
+  assert.deepEqual(r.map, { r: "red", k: "black" });
+});
+
+test("colorKeysFromConfig falls back to the defaults on a bad entry", () => {
+  for (const keys of [{ green: "4" }, { red: "12" }, { red: " " }, { red: 1 }, { red: "a", blue: "A" }, [], "x"]) {
+    const r = Drawing.colorKeysFromConfig({ keys });
+    assert.ok(r.error, JSON.stringify(keys));
+    assert.deepEqual(r.map, { 0: "eraser", 1: "red", 2: "blue", 3: "black" });
+  }
+});
+
+test("the shipped tools-config.json's keys are valid", async () => {
+  const fs = await import("node:fs");
+  const { parseCommentedJson } = (await import("../../static/config-comments.js")).default;
+  const config = parseCommentedJson(fs.readFileSync(new URL("../../static/tools-config.json", import.meta.url), "utf8"));
+  assert.equal(Drawing.colorKeysFromConfig(config).error, null);
+});
+
+// -- RC-3 eraser (eraser-spec.md E1-E4) --------------------------------------
+
+const K = Drawing.CHART_PX_PER_KM;
+
+test("eraserWidthFromConfig: default 10 pen widths, a configured width, and fallback on a bad one", () => {
+  assert.deepEqual(Drawing.eraserWidthFromConfig({}), { widthPx: 10 * Drawing.MARKER_WIDTH_CHART_PX, error: null });
+  assert.deepEqual(Drawing.eraserWidthFromConfig({ eraser: { width_km: 2 } }), { widthPx: 2 * K, error: null });
+  assert.deepEqual(Drawing.eraserWidthFromConfig({ eraser: {} }), { widthPx: 10 * Drawing.MARKER_WIDTH_CHART_PX, error: null });
+  for (const eraser of [{ width_km: 0.01 }, { width_km: 21 }, { width_km: "1" }, { width_km: NaN }, [], "x", null]) {
+    const r = Drawing.eraserWidthFromConfig({ eraser });
+    assert.equal(r.widthPx, 10 * Drawing.MARKER_WIDTH_CHART_PX, JSON.stringify(eraser));
+    assert.ok(r.error, JSON.stringify(eraser));
+  }
+});
+
+test("the eraser can have a key and is listed as a keyed mode", () => {
+  const r = Drawing.colorKeysFromConfig({ keys: { red: "1", eraser: "e" } });
+  assert.equal(r.error, null);
+  assert.deepEqual(r.map, { 1: "red", e: "eraser" });
+  assert.ok(Drawing.colorKeysFromConfig({ keys: { red: "0", eraser: "0" } }).error);
+});
+
+test("an eraser stroke goes into the active layer with its own width; undo removes it", () => {
+  const store = Drawing.createStore();
+  Drawing.beginStroke(store, "red", [0, 0]);
+  const e = Drawing.beginStroke(store, Drawing.ERASER, [1, 1], 2 * K);
+  assert.deepEqual(e, { color: "eraser", points: [[1, 1]], widthPx: 2 * K });
+  assert.equal(Drawing.activeLayer(store).strokes.length, 2);
+  Drawing.undoStroke(store);
+  assert.deepEqual(Drawing.activeLayer(store).strokes.map((s) => s.color), ["red"]);
+});
+
+test("an eraser stroke never lands in another layer", () => {
+  const store = Drawing.createStore();
+  Drawing.beginStroke(store, "red", [0, 0]);
+  const second = Drawing.addLayer(store, "Layer 2");
+  Drawing.selectLayer(store, second.id);
+  Drawing.beginStroke(store, Drawing.ERASER, [0, 0], K);
+  assert.deepEqual(store.layers[0].strokes.map((s) => s.color), ["red"]);
+  assert.deepEqual(store.layers[1].strokes.map((s) => s.color), ["eraser"]);
+});
+
+test("beginStroke refuses an eraser without a sane width; a pen stroke carries no width", () => {
+  const store = Drawing.createStore();
+  for (const w of [undefined, NaN, 0, 1, 1e6]) {
+    assert.equal(Drawing.beginStroke(store, Drawing.ERASER, [0, 0], w), null, String(w));
+  }
+  assert.equal(Drawing.beginStroke(store, "blue", [0, 0], 5 * K).widthPx, undefined);
+});
+
+test("eraser strokes round-trip through storage; an eraser with a bad width is dropped", () => {
+  const store = Drawing.createStore();
+  Drawing.beginStroke(store, "black", [0, 0]);
+  Drawing.beginStroke(store, Drawing.ERASER, [2, 2], 1.5 * K);
+  const back = Drawing.parseStore(Drawing.serializeStore(store));
+  assert.deepEqual(back.layers[0].strokes, [
+    { color: "black", points: [[0, 0]] },
+    { color: "eraser", points: [[2, 2]], widthPx: 1.5 * K }
+  ]);
+  const bad = JSON.stringify({ layers: [{ id: "L1", name: "L", strokes: [
+    { color: "eraser", points: [[0, 0]] },
+    { color: "eraser", points: [[0, 0]], widthPx: 1e9 },
+    { color: "eraser", points: [[0, 0]], widthPx: "40" }
+  ] }], activeLayerId: "L1" });
+  assert.deepEqual(Drawing.parseStore(bad).layers[0].strokes, []);
+});
+
+test("the shipped tools-config.json's eraser is valid", async () => {
+  const fs = await import("node:fs");
+  const { parseCommentedJson } = (await import("../../static/config-comments.js")).default;
+  const config = parseCommentedJson(fs.readFileSync(new URL("../../static/tools-config.json", import.meta.url), "utf8"));
+  assert.equal(Drawing.eraserWidthFromConfig(config).error, null);
+});
+
+test("deleteLayer removes a layer and its lines; the one before becomes active (L3)", () => {
+  const store = Drawing.createStore();
+  const a = Drawing.addLayer(store, "A");
+  Drawing.beginStroke(store, "red", { x: 1, y: 1 });
+  const b = Drawing.addLayer(store, "B");
+  assert.equal(Drawing.deleteLayer(store, a.id), true);
+  assert.deepEqual(Drawing.listLayers(store).map((l) => l.name), ["Layer 1", "B"]);
+  assert.equal(store.activeLayerId, b.id); // deleting an inactive layer keeps the active one
+  assert.equal(Drawing.deleteLayer(store, b.id), true);
+  assert.equal(store.activeLayerId, "L1");
+  assert.equal(Drawing.deleteLayer(store, "nope"), false);
+});
+
+test("deleteLayer on the only layer leaves a fresh empty Layer 1 (L3)", () => {
+  const store = Drawing.createStore();
+  Drawing.beginStroke(store, "red", { x: 1, y: 1 });
+  assert.equal(Drawing.deleteLayer(store, "L1"), true);
+  assert.equal(store.layers.length, 1);
+  assert.equal(store.layers[0].name, "Layer 1");
+  assert.equal(store.layers[0].strokes.length, 0);
+  assert.equal(store.activeLayerId, store.layers[0].id);
+});
+
+test("activateTopVisible: the last switched-on layer is drawn on; none when all are off (L4)", () => {
+  const store = Drawing.createStore();
+  const b = Drawing.addLayer(store, "B");
+  const c = Drawing.addLayer(store, "C");
+  assert.equal(Drawing.activateTopVisible(store), c.id);
+  Drawing.setLayerVisible(store, c.id, false);
+  assert.equal(Drawing.activateTopVisible(store), b.id);
+  Drawing.setLayerVisible(store, b.id, false);
+  Drawing.setLayerVisible(store, "L1", false);
+  assert.equal(Drawing.activateTopVisible(store), null);
+  assert.equal(Drawing.beginStroke(store, "red", { x: 1, y: 1 }), null);
+});
+
+test("moveLayer reorders the paint order; the top-most visible layer is then drawn on (L6)", () => {
+  const store = Drawing.createStore();
+  Drawing.addLayer(store, "B");
+  Drawing.addLayer(store, "C");
+  assert.equal(Drawing.moveLayer(store, "L1", 2), true);
+  assert.deepEqual(store.layers.map((l) => l.name), ["B", "C", "Layer 1"]);
+  assert.equal(Drawing.activateTopVisible(store), "L1");
+  assert.equal(Drawing.moveLayer(store, "L1", 99), false); // clamped to where it already is
+  assert.equal(Drawing.moveLayer(store, "L1", -5), true);
+  assert.deepEqual(store.layers.map((l) => l.name), ["Layer 1", "B", "C"]);
+  assert.equal(Drawing.moveLayer(store, "nope", 0), false);
+  assert.equal(Drawing.moveLayer(store, "L1", NaN), false);
+});
+
+test("rollSecondsFromConfig: default 1.2, 0 allowed, bad values fall back (L9)", () => {
+  assert.deepEqual(Drawing.rollSecondsFromConfig({}), { seconds: 1.2, error: null });
+  assert.deepEqual(Drawing.rollSecondsFromConfig({ layers: { roll_seconds: 0 } }), { seconds: 0, error: null });
+  for (const layers of [{ roll_seconds: -1 }, { roll_seconds: 5 }, { roll_seconds: "1" }, null, []]) {
+    const r = Drawing.rollSecondsFromConfig({ layers });
+    assert.equal(r.seconds, 1.2, JSON.stringify(layers));
+    assert.ok(r.error);
+  }
+});
+
+test("rollCoverage: on goes 0 -> 1, off 1 -> 0, eased, clamped, sane on bad input (L9)", () => {
+  assert.equal(Drawing.rollCoverage("on", 0, 0.4), 0);
+  assert.equal(Drawing.rollCoverage("on", 0.2, 0.4), 0.5);
+  assert.equal(Drawing.rollCoverage("on", 9, 0.4), 1);
+  assert.equal(Drawing.rollCoverage("off", 0, 0.4), 1);
+  assert.equal(Drawing.rollCoverage("off", 0.4, 0.4), 0);
+  assert.ok(Drawing.rollCoverage("on", 0.1, 0.4) < 0.25); // eased in
+  assert.equal(Drawing.rollCoverage("on", NaN, 0.4), 1);
+  assert.equal(Drawing.rollCoverage("off", 0.1, 0), 0);
+});
+
+test("the shipped tools-config.json's layers section is valid (L9)", async () => {
+  const fs = await import("node:fs");
+  const { parseCommentedJson } = (await import("../../static/config-comments.js")).default;
+  const config = parseCommentedJson(fs.readFileSync(new URL("../../static/tools-config.json", import.meta.url), "utf8"));
+  assert.deepEqual(Drawing.rollSecondsFromConfig(config), { seconds: 1.2, error: null });
+});
+
+test("filmOpacityFromConfig: default 0.06, 0 allowed, bad values fall back (L10)", () => {
+  assert.deepEqual(Drawing.filmOpacityFromConfig({}), { opacity: 0.06, error: null });
+  assert.deepEqual(Drawing.filmOpacityFromConfig({ layers: { film_opacity: 0 } }), { opacity: 0, error: null });
+  for (const film_opacity of [-0.1, 0.9, "0.1", NaN]) {
+    const r = Drawing.filmOpacityFromConfig({ layers: { film_opacity } });
+    assert.equal(r.opacity, 0.06);
+    assert.ok(r.error);
+  }
+});
+
+test("renameLayer trims, caps the length, refuses empty names and unknown ids (L11)", () => {
+  const store = Drawing.createStore();
+  assert.equal(Drawing.renameLayer(store, "L1", "  Threat   rings "), true);
+  assert.equal(store.layers[0].name, "Threat rings");
+  assert.equal(Drawing.renameLayer(store, "L1", "Threat rings"), false);
+  assert.equal(Drawing.renameLayer(store, "L1", "   "), false);
+  assert.equal(store.layers[0].name, "Threat rings");
+  assert.equal(Drawing.renameLayer(store, "L1", "x".repeat(99)), true);
+  assert.equal(store.layers[0].name.length, Drawing.LAYER_NAME_MAX);
+  assert.equal(Drawing.renameLayer(store, "nope", "A"), false);
+  assert.equal(Drawing.renameLayer(store, "L1", null), false);
+});

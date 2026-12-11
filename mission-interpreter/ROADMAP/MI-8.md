@@ -77,6 +77,54 @@
   `docs/acceptance/2026-12-08-mi8-brief-prose-card.md`/`.html`, artifact
   https://claude.ai/artifact/EBo7zEnVipKs6zrisrZWjW, naming `main`.
 
-  **Merge hash:** filled in by the main loop at merge time — **hold requested by the user**: do
-  not merge this DoD pass to `main` without the user's go-ahead (they are testing flight law in
-  the root checkout).
+  **Merge hash:** `b581250c` (2026-12-08).
+
+  **Follow-up, 2026-12-08→2026-12-09 — comms/route/loadout format, ten review rounds.** Two more
+  real-flight feedback captures, before any fix (capture-then-explore):
+  `docs/acceptance/2026-12-08-brief-comms-feedback.md` (whole-number frequencies, comms-line
+  reformat into fields then a table, friendly-ground table, radio-channel double-tag, navaids
+  misfiled under Allied operations, epistemic tag leaking into text, call-sign-as-name rule,
+  template-placeholder brackets copied verbatim by the model) and
+  `docs/acceptance/2026-12-08-brief-route-loadout-feedback.md` (route waypoint naming consistency,
+  Mi-24-only ATGM/rocket pylon-pair halving, hardpoint-vs-pylon-vs-station wording). Branch
+  `feature/mi-brief-comms-format` (based on `56e23d56`). `plans/mi-brief-comms-format/
+  implementation.md` and `-route-loadout.md`.
+
+  Also folded in, as explicit user decisions mid-branch rather than silent scope: **MI-B7**
+  (`--no-questions` flag — the player questions have no consumer yet) and a per-run world-model
+  position cache plus `--rebuild` (clears a mission's stored reading on its first `PUT` after
+  service start, for re-testing a fix against a real mission without a stale cached reading).
+  **MI-B8** filed 2026-12-09 (navaid MGRS column built, shows "—" until world-model gets a
+  frequency-based beacon lookup).
+
+  Ten review rounds, every required fix closed and reconfirmed by the next round (citation
+  restored round 3; wingtip-suffix + sole-candidate purpose round 4's re-review; em-dash strip
+  round 6; docstring regex-name citation round 7; console-brief tag leak round 8's re-review;
+  stale docstring after call-sign restructure round 10). Rounds 7 and 10, and the separate
+  route/loadout review, each report **no required fixes**. Security deep analysis **APPROVED**,
+  no required fixes (`plans/mi-brief-comms-format/security-review.md`, batch `56e23d56..7cf57355`).
+  Performance pass skipped — page rendering plus a bounded lookup cache, no hot path, same
+  reasoning as MI-8's own prior precedent.
+
+  **DoD: PASSED** on tip `a9e4a27e` (`plans/mi-brief-comms-format/dod-check.md`) — full
+  `mission-interpreter` suite (396 passed, 5 skipped, real-mission fixtures gitignored out of this
+  checkout), ruff format/check, `mypy --strict` all clean. No `plan.md`/`U<n>` ledger applies (an
+  iterative flight-feedback cycle, not an Architect plan).
+
+  **Process signal**: a stale-prose-docstring-in-a-restructured-function required fix recurred
+  twice on this one branch (round 6: cited a regex name that no longer existed; round 9: described
+  pre-restructure control flow) — both in the same function (`_split_comms_line`/
+  `_comms_name_side`), both caught only by Reviewer, neither by mypy/ruff/tests (English prose, not
+  code). Already captured as a reviewer pattern memory
+  (`feedback_stale_docstring_in_same_function_restructured.md`, cross-linked to the round-6 memory)
+  — noting here as the kind of repeat-in-branch signal this project treats as process debt rather
+  than code debt.
+
+  **Live acceptance: PENDING (live) for the round-10 placeholder fix's generalization to a second
+  fresh mission; MI-B7/MI-B8 remain their own open backlog items with their own done-when
+  criteria.** The branch's other fixes were each driven by and re-verified against a real flight
+  already (acceptance docs above are the user's own verbatim words from those flights) — unusually
+  far along for this gate. Batches with MI-8's own still-open `#needs-flight` items; one sortie on
+  `main` can clear several at once. See "Acceptance Boundary" in `dod-check.md`.
+
+  **Merge hash:** `d26e6baa` (2026-12-09).

@@ -32,11 +32,13 @@ have to pass it per-call.
 
 from __future__ import annotations
 
+import copy
 import json
+import math
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 _DEFAULT_TIMEOUT_S = 5.0
@@ -62,11 +64,25 @@ class WorldModelClient:
     base_url: str
     theatre: str
     timeout_s: float = _DEFAULT_TIMEOUT_S
+    #: Answers already fetched, keyed by exact `(x, z)` -- one client per
+    #: MI run (`player_intent.main.interpret`), so this lives one run and
+    #: never serves a stale answer across runs. 2026-12-09: the Outpost
+    #: mission made 1369 lookups, 683 of them an exact repeat (a group's
+    #: first unit sits on its first waypoint); user asked "would caching
+    #: at MI end help?" after a 56 s lookup stage.
+    _position_cache: dict[tuple[float, float], dict[str, Any]] = field(
+        default_factory=dict, compare=False, repr=False
+    )
 
     def get_describe_position(self, x: float, z: float) -> dict[str, Any]:
         """`GET /describe_position?x=<x>&z=<z>&theatre=<theatre>` -> the
         raw `PositionDescription` JSON (see `world-model/src/query/
-        describe.py`)."""
+        describe.py`). An exact repeat of an earlier position is answered
+        from `_position_cache` (a copy, so no caller can alter another's
+        answer)."""
+        cached = self._position_cache.get((x, z))
+        if cached is not None:
+            return copy.deepcopy(cached)
         query = urllib.parse.urlencode({"x": x, "z": z, "theatre": self.theatre})
         result = self._get_json(f"/describe_position?{query}")
         if not isinstance(result, dict):
@@ -74,6 +90,7 @@ class WorldModelClient:
                 f"expected a JSON object from /describe_position, got "
                 f"{type(result).__name__}"
             )
+        self._position_cache[(x, z)] = copy.deepcopy(result)
         return result
 
     def get_find_place_by_name(
@@ -106,6 +123,35 @@ class WorldModelClient:
                     f"object, got {type(match).__name__}"
                 )
         return result
+
+    def get_mgrs_to_position(self, mgrs: str) -> tuple[float, float]:
+        """`GET /mgrs_to_position?mgrs=<mgrs>&theatre=<theatre>` -> `(x,
+        z)` in DCS-native coordinates (`plans/mi-brief-nav-edit/plan.md`)
+        -- the inverse of `/describe_position`'s own `mgrs` field. `mgrs`
+        must already be a full, resolved MGRS string (`nav_edit.
+        mgrs_input.complete_mgrs` is the caller-side step that produces
+        one from pilot shorthand); a parse failure or a position outside
+        the built region is a real caller error here, same posture as
+        every other method on this client -- never a degraded `None`."""
+        query = urllib.parse.urlencode({"mgrs": mgrs, "theatre": self.theatre})
+        result = self._get_json(f"/mgrs_to_position?{query}")
+        if not isinstance(result, dict):
+            raise WorldModelClientError(
+                f"expected a JSON object from /mgrs_to_position, got "
+                f"{type(result).__name__}"
+            )
+        x = result.get("x")
+        z = result.get("z")
+        if (
+            not isinstance(x, (int, float))
+            or not isinstance(z, (int, float))
+            or not (math.isfinite(x) and math.isfinite(z))
+        ):
+            raise WorldModelClientError(
+                f"expected {{'x': finite number, 'z': finite number}} from "
+                f"/mgrs_to_position, got {result!r}"
+            )
+        return float(x), float(z)
 
     def get_line_of_sight_clear(
         self,

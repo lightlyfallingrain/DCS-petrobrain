@@ -51,6 +51,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import tempfile
 import time
 from pathlib import Path
@@ -119,6 +120,18 @@ class ReadingStore:
         check here would report a stale reading as done forever and never
         queue a fresh run."""
         return self.load_reading(key) is not None
+
+    def clear(self, key: str) -> bool:
+        """Deletes everything stored for `key` -- `.miz`, route, images,
+        reading, understanding, meta -- so the next `PUT /missions/{key}`
+        starts from nothing (`--rebuild`, user 2026-12-09). `True` if
+        there was anything to delete."""
+        key_dir = self._key_dir(key)
+        self._stale_warned.discard(key)
+        if not key_dir.exists():
+            return False
+        shutil.rmtree(key_dir)
+        return True
 
     # -- .miz bytes ---------------------------------------------------
 

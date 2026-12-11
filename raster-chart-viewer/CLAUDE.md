@@ -67,6 +67,12 @@ measured case this mirrors.
 
 Run a single test: `pytest raster-chart-viewer/tests/test_file.py::test_name -q`.
 
+`drawing.js`'s pure core (no DOM) has its own suite, run with Node's built-in test runner --
+`node --test raster-chart-viewer/tests/js/*.test.mjs` (a bare directory path has been observed to
+fail to discover the `.mjs` files on this Node version; the glob form works). No new dependency:
+`node --check` on `static/drawing.js` and on the page's inline script is the same syntax check
+already used for `index.html`.
+
 `raster-chart-viewer/.venv` is this subproject's own venv (module-independence rule, root
 `CLAUDE.md`) -- reinstall with:
 
@@ -92,6 +98,47 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   one-time manual browser check (consistent with this project's js-light posture), done here as a
   real-server smoke test (every endpoint the page calls, served end-to-end) plus a `node --check`
   syntax check on the inline script, not a full browser render.
+- **`static/wear.js` (RC-3 T24)** -- the shared worn look of the ruler, harppi and rose (a seeded,
+  seamless scratch/stain texture fixed to each tool, and the slanted drafting font for their
+  numbers). Browser-only drawing with no pure core, so no node test; checked by screenshot.
+- **`static/textures/` (RC-3 U43/U44)** -- the user's own picture files: `harppi/` (arms, head,
+  arc, three pens -- the pens also draw the toolbox's pen pictures), `ruler/ruler.png`, and
+  `toolbox/tool_box.png` (cropped to its opaque area; a CSS 9-slice border image). Loaded at run
+  time from the viewer's own server. Each picture's alignment points are constants in its module
+  (`HARPPI_TEXTURES` in harppi.js, `RULER_TEXTURE` in ruler.js; the toolbox's slice sizes in
+  index.html), measured from the files; a replaced picture with different framing needs them
+  re-measured. Never DCS-derived images.
+- **`static/drawing.js` (RC-2), `static/chart-tools.js`, `static/ruler.js`, `static/harppi.js`,
+  `static/rose.js`, `static/toolbox.js`, `static/config-comments.js` and `static/wheel-pan.js` (RC-3) are the exception**: their DOM/OpenSeadragon (or, for the chart
+  tools, DOM/pointer; for wheel-pan, DOM/wheel-event) wiring is still manual-only, but the pure
+  core underneath each (drawing: layer/stroke list, undo/clear, point thinning, screen-width maths,
+  eraser strokes (eraser-spec.md E1-E4: stored per layer with their own width, the
+  `eraser.width_km` config parse, and the eraser's key),
+  JSON serialize/parse with pre-layers migration (U24), the marker-snap-to-ruler-edge
+  geometry/state machine (snap-spec.md: `projectPointOnSegment`, `distanceBetweenPoints`,
+  `snapStateFromCandidate`, `advanceSnap`, `setSnappedEndpoint`), and the harppi's own narrow
+  interface onto an externally-driven stroke (`beginExternalStroke`/`extendExternalStroke`/
+  `endExternalStroke`, harppi-spec.md) -- the last is a thin DOM-gated pass-through, not separately
+  unit-tested, same convention as every other guarded controller method in this file; chart-tools:
+  point-in-rect and z-order bookkeeping shared by every chart tool, plus the same marker-snap
+  geometry's cross-instance aggregation (`projectPointOnSegment`, `distanceToEdge`,
+  `pickNearestEdge` -- duplicated from drawing.js's own, each pure-core module staying
+  self-contained rather than cross-requiring in the browser); ruler: its tick list, the
+  tools-config.json ruler parse with its fallback (U27), its two end handles' hit-testing and
+  rotate-about-the-other-end geometry (U19), and its own snap/leave distances
+  (`snapDistancesForWidth`, snap-spec.md); harppi: the needle/marker/hinge geometry (an isoceles
+  triangle of fixed arm length, derived from the configured maximum spread, harppi-spec.md
+  H1/H5-H8), its part-based hit zones (H20: pen, hinge/grip, scale band, needle arm, pen arm),
+  the Shift-drag arm-spot solve (H21), and the engraved bow's km scale; rose: the
+  tools-config.json rose parse with its fallback, the fixed 1/5/10 deg engraving and labels, the
+  on-screen tick culling, hit-testing, Shift-drag rotation about the centre and the restored-radius
+  bound (compass-rose-spec.md R2-R5); wheel-pan: the touchpad-vs-mouse-wheel classification
+  heuristic and its gesture latch, 2026-12-09 feedback) has no DOM and is unit-tested with Node's
+  built-in `node --test` against `tests/js/drawing.test.mjs`, `tests/js/chart-tools.test.mjs`,
+  `tests/js/ruler.test.mjs`, `tests/js/harppi.test.mjs`, `tests/js/rose.test.mjs`, `tests/js/toolbox.test.mjs` and
+  `tests/js/wheel-pan.test.mjs` -- see
+  Commands above for the exact invocation. No new dependency: Node is already used for
+  `node --check`.
 
 ## Structure
 
@@ -103,10 +150,66 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   `cache.py` (disk cache + tile composition), `server.py` (`RasterChartViewerServer`,
   `ThreadingHTTPServer`), `__main__.py` (CLI entry point).
 - `static/` -- `index.html` (the OpenSeadragon viewer page: terrain/tier pickers, a custom
-  plain-object `TileSource` against this server's own endpoints) and `openseadragon/` (vendored
-  release, see Tech stack above).
+  plain-object `TileSource` against this server's own endpoints), `drawing.js` (RC-2/RC-3: freehand
+  marker drawing over the 32m tier, organised into layers (U24; since L1-L5 a left-edge bar of
+  vertical tabs: a click switches a layer on/off (its film sheet slides on/off, tilting as it is pulled off, L10/L17/L18), lines go on
+  the top-most one that is on, a drag reorders, a drag onto the bar's bin deletes, a double-click
+  renames; Undo (Ctrl/Cmd+Z only) acts on that layer only; no Clear button; tools are never on a layer) -- a DOM-free core (now
+  including the layer list and its sessionStorage format, with migration from the pre-layers bare
+  stroke array, and the RC-3 next-stage marker-snap-to-ruler-edge geometry/state machine,
+  snap-spec.md) plus the OpenSeadragon/DOM wiring on top, see its own module docstring),
+  `chart-tools.js` (RC-3, renamed from `glass-tools.js` 2026-12-08 once the "glass" (screen-fixed)
+  anchoring model was abandoned for chart-anchored tools, U20: the handling shared by every chart
+  tool -- the per-kind instance registry (U22: several instances of a kind, added/removed by hand,
+  not one-of-each), a generic move-or-rotate-by-handle gesture state machine running in *chart*
+  coordinates, and the press-priority arbitration across every registered instance, all
+  hit-tested in pure script against the chart-space pointer position (never the DOM); every
+  instance paints onto one shared `#tools-overlay` canvas via the viewport's own chart->screen
+  projection, the same mechanism `drawing.js` uses for a stroke -- not a per-tool DOM element; RC-3
+  next stage, snap-spec.md: also aggregates every instance's own `snapEdge()` into
+  `findNearestSnapEdge`, drawing.js's narrow interface onto "is there a nearby ticked edge", and
+  resolves the one priority conflict between a marker press and a ruler-body-move press over the
+  same point, see `onPointerDownCapture`'s own comment).
+  `ruler.js` (RC-3: the ruler -- a chart tool whose length and major/minor tick intervals come from
+  the first ruler in the user-edited `static/tools-config.json` (U27; built-in 10 km / 1 km / 500 m
+  fallback, U26; fixed engraving, not adaptive), supplying its own hit-test/handle-drag/draw (now
+  including km numbers at its major ticks, 2026-12-09 feedback), its two end handles (U19:
+  dragging one rotates the ruler about the other, which stays fixed), and (RC-3 next stage,
+  snap-spec.md) its own `snapEdge()` -- the ticked edge (`engravedEdgeLine`) plus snap/leave
+  distances (half the ruler's width to start snapping, one full width to leave,
+  `snapDistancesForWidth`) -- on top of `chart-tools.js`'s handling; see both modules' own
+  docstrings), `harppi.js` (RC-3: the drawing compass -- a chart tool whose needle (chart-tools.js's
+  `center`), bearing (`angleDeg`) and spread (`lengthPx`, reusing the ruler's own storage slot for
+  a different quantity) describe an isoceles triangle with the marker and the hinge, both derived,
+  never stored (harppi-spec.md H1/H6); the arm length is derived from the configured maximum
+  spread in `static/tools-config.json`'s new `harppis` list (H8; built-in 40 km max / 0.5 km step
+  fallback) and read live, not baked into an instance, so existing harppis keep their own spread
+  and take a later config's arm length/scale the same way a ruler keeps its own length and takes
+  new ticks; four hit zones -- needle ("body", chart-tools.js's existing generic move gesture, H6),
+  marker (swings about the needle and draws an arc into drawing.js's active stroke while held,
+  H6), pivot/"top" (swings without drawing, H6) and the yellow hinge circle (sets the spread with
+  the needle and bearing fixed, H5) -- which needed chart-tools.js's gesture dispatch generalised
+  (a tool's `handleDrag` now receives the whole hit-test zone, not just the ruler's `end` index,
+  and may also return `lengthPx`; two new optional hooks, `handleDragStart`/`handleDragEnd`, fire
+  once each as a "handle" gesture starts/ends) and a new narrow interface into `drawing.js`
+  (`beginExternalStroke`/`extendExternalStroke`/`endExternalStroke`) for the marker-end drag's own
+  stroke; see harppi.js's own module docstring for the full account, including why two-finger
+  touch-sets-spread (H3) is not implemented), `wheel-pan.js` (RC-3, 2026-12-09 feedback: a Mac
+  touchpad two-finger scroll pans the chart instead of zooming it, via a capture-phase `wheel`
+  listener on `#chart-area`; a touchpad pinch, detected by `ctrlKey`, and an ordinary mouse wheel
+  are left untouched and keep zooming), `rose.js` (RC-3: the compass rose -- a
+  chart tool whose radius rides in the shared `lengthPx` slot; the whole disc is the body, Shift-drag
+  turns it about its centre through chart-tools.js's `shiftDragStart`/`shiftDrag` hooks; radius and
+  number size from `tools-config.json`'s `roses` list, compass-rose-spec.md R2-R5),
+  `config-comments.js` (RC-3 U29: strips `/* */` and `//`
+  comments from `tools-config.json`, which documents its own fields in a block comment, before
+  `JSON.parse`; markers inside strings are kept, an unterminated block is an error) and
+  `openseadragon/` (vendored release, see Tech stack above).
 - `tests/` -- one test module per `src/` module, plus `tests/fixtures/` (synthetic DDS + fake
-  terrain tree builders, never real DCS data).
+  terrain tree builders, never real DCS data); `tests/js/` -- Node's own test runner against
+  `drawing.js`'s, `chart-tools.js`'s, `ruler.js`'s, `harppi.js`'s, `rose.js`'s, `toolbox.js`'s, `config-comments.js`'s and
+  `wheel-pan.js`'s pure cores
+  (see Commands/Testing above).
 - `research/` -- dated findings from DCS RasterCharts investigation (root `CLAUDE.md`'s
   "investigator" section). `2026-11-16-rastercharts-all-terrains-recon.md` is the authority on file
   layout, naming, the sheet mosaic, and timing.

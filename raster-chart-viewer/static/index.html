@@ -43,16 +43,230 @@
     border-color: #5b7fb0;
   }
   #status { font-size: 13px; color: #999; margin-left: auto; }
-  #viewer {
+  /* The shared positioning frame for the OpenSeadragon viewer, the RC-2 drawing overlay and the
+     RC-3 tools overlay -- a common ancestor chart-tools.js's own gesture arbitration needs (its
+     own module comment on this). #viewer, #draw-overlay and #tools-overlay are all absolutely
+     positioned to fill this, so their screen position is unchanged from before this element
+     existed. Document order matters: #tools-overlay comes after #draw-overlay, so a chart tool
+     paints above every drawing layer (U24), regardless of which layer is selected or hidden. */
+  /* U56 (user, 2026-12-11: "add url param to hide top toolbar"): ?toolbar=0 drops the bar and
+     the chart and layer bar move up into its place. */
+  body.no-toolbar #toolbar { display: none; }
+  body.no-toolbar #chart-area, body.no-toolbar #layers-toolbar { top: 0; }
+  #chart-area {
     position: absolute;
     top: 44px;
+    left: 30px; /* L1: the layer bar's width */
+    right: 0;
+    bottom: 0;
+  }
+  #viewer {
+    position: absolute;
+    top: 0;
     left: 0;
     right: 0;
     bottom: 0;
   }
+  #draw-overlay, #tools-overlay, #pointer-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    /* Input goes through OpenSeadragon's own canvas-press/-drag/-release events on #viewer, or
+       (for #tools-overlay) chart-tools.js's own capture-phase listeners on #chart-area -- neither
+       overlay canvas is itself ever a pointer-event target. */
+    pointer-events: none;
+  }
+  /* RC-3 toolbox (toolbox-spec.md T1-T3): a brown, rounded box floating over the chart, sized
+     and placed by toolbox.js. Outside #chart-area, so a press on it never reaches the map. */
+  #toolbox {
+    position: fixed;
+    box-sizing: border-box;
+    /* T20 (user, 2026-12-09: "add wide margin to toolbox, lighter brown. dragging on it drags
+       the tool box"): a 12 px lighter frame; a press on it drags the box like any bare spot.
+       T22 (user, 2026-12-10: "it's made of wood. Texture it to look like wooden tool box, a
+       pencil case. 70's soviet"): an amber-varnished wooden frame around a darker stained
+       well, wood grain drawn by an inline SVG noise filter (no image files), a varnish sheen
+       across it and the well sunk in with an inner shadow. T23 ("a bit stronger wood pattern,
+       weathered"): stronger grain, dark stain blotches and pale scratches in the SVG, and the
+       frame's edges worn lighter. */
+    /* U44 (user, 2026-12-10: "tool_box.PNG -> replaces the current tool box. Resize (stretch if
+       needed) to fit current tool box dimensions. Replace CSS toolbox with this image."): the
+       picture as a 9-slice border image -- corners kept, edges and the well stretched to the
+       box. Slices of 110 px (the rounded corners and the rim) on the 504 x 1383 picture; the
+       drawn rim width and the frame (the drag margin, T20) follow the box's width, set in
+       onLayout below. Before the first layout: the values for a ~200 px wide box. */
+    border: 17px solid transparent;
+    border-image: url("textures/toolbox/tool_box.png") 110 fill / 44px stretch;
+    background: none;
+    filter: drop-shadow(0 5px 10px rgba(0, 0, 0, 0.5));
+    cursor: grab;
+    touch-action: none;
+    z-index: 10;
+  }
+  #toolbox.dragging { cursor: grabbing; }
+  /* T6: during a tool drag chart-tools.js raises the tools canvas above the toolbox (z 10). */
+  #tools-overlay.dragging { z-index: 11; }
+  /* T29: the pen/eraser/hand at the pointer, above the tools (and above a tool being dragged). */
+  #pointer-overlay { z-index: 12; }
+  /* T4 (user: "move all tool buttons into tool box"): the tool groups stack down the box, each
+     wrapping to its width; the box scrolls if they do not fit. */
+  #toolbox {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px 8px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #4e2f17 transparent;
+  }
+  #toolbox .draw-toolbar { flex-wrap: wrap; }
+  #toolbox .draw-toolbar button { cursor: pointer; }
+  #toolbox .draw-toolbar:empty { display: none; } /* L5: nothing left in it */
+  #toolbox .draw-tool-btn { width: 100%; }
+  /* T8: pictures of the harppi and the rose at the bottom of the box, the buttons' width. */
+  #toolbox .tool-preview { display: block; width: 100%; flex: none; }
+  /* T13: the three pens above the ruler, selecting the drawing colour. */
+  #pen-picks { display: flex; flex-direction: column; gap: 4px; flex: none; }
+  #toolbox .pen-pick { display: block; width: 100%; cursor: pointer; border-radius: 4px; }
+  #toolbox .pen-pick.active { background: rgba(255, 255, 255, 0.28); outline: 1px solid rgba(255, 255, 255, 0.7); }
+  #toolbox .pen-pick.disabled { opacity: 0.4; cursor: default; }
+  /* T15: Hand and Eraser pictures, side by side below the pens. */
+  #mode-buttons { display: flex; gap: 4px; flex: none; }
+  #toolbox .mode-pick { display: block; flex: 1 1 0; min-width: 0; cursor: pointer; border-radius: 4px; }
+  #toolbox .mode-pick.active { background: rgba(255, 255, 255, 0.28); outline: 1px solid rgba(255, 255, 255, 0.7); }
+  /* T18: Clear tools, a picture of the tools in a bin, at the bottom of the box. */
+  #toolbox .trash-pick { display: block; width: 100%; flex: none; cursor: pointer; border-radius: 4px; margin-top: 6px; }
+  #toolbox .trash-pick:hover { background: rgba(255, 255, 255, 0.15); }
+  #toolbox .mode-pick.disabled { opacity: 0.4; cursor: default; }
+  #toolbox .tool-preview { cursor: grab; touch-action: none; }
+  #toolbox > button {
+    font-size: 14px;
+    padding: 4px 10px;
+    border: 1px solid #3a3a3a;
+    border-radius: 3px;
+  }
+  .draw-toolbar { display: flex; gap: 4px; align-items: center; }
+  .draw-toolbar button {
+    font-size: 14px;
+    padding: 4px 10px;
+    border: 1px solid #3a3a3a;
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .draw-toolbar button:disabled { opacity: 0.4; cursor: default; }
+  .draw-toolbar.disabled { opacity: 0.6; }
+  .draw-tool-btn { background: #1b1b1b; color: #e8e8e8; }
+  .draw-tool-btn.active { background: #3d5a80; border-color: #5b7fb0; }
+  .draw-swatch { width: 24px; height: 24px; padding: 0; border-radius: 50%; }
+  .draw-swatch-red { background: #e53935; }
+  .draw-swatch-blue { background: #1565c0; }
+  .draw-swatch-black { background: #1a1a1a; }
+  .draw-swatch.active { outline: 2px solid #ffffff; outline-offset: 2px; }
+  /* U24, C11, L1-L4: the layer tabs -- click to switch a layer on/off; the top-most one on is drawn on.
+     Delete by dragging a tab onto the bin at the top of the bar (L12); drag also reorders (L6). */
+  /* L1/L2: the layer bar down the left edge, the top bar's colour, layers as vertical tabs. */
+  #layers-toolbar {
+    position: absolute;
+    top: 44px;
+    left: 0;
+    bottom: 0;
+    width: 30px;
+    box-sizing: border-box;
+    background: #262626;
+    border-right: 1px solid #3a3a3a;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    padding: 6px 0;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  #layers-toolbar.disabled { opacity: 0.5; }
+  #layer-rows { display: flex; flex-direction: column; gap: 4px; }
+  .layer-row {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 8px 0 10px;
+    margin-left: 3px;
+    border: 1px solid #3a3a3a;
+    border-right: none;
+    border-radius: 6px 0 0 6px;
+    cursor: pointer;
+    font-size: 13px;
+    background: #1b1b1b;
+    color: #cfcfcf;
+  }
+  /* L8 (user, 2026-12-09: "active drawing layer highlight with border color, not fill"): the
+     drawn-on tab keeps the normal fill and gets a bright blue 2px border. */
+  .layer-row.active { border: 2px solid #6fa0e8; border-right: none; color: #fff; padding: 7px 0 9px; }
+  /* L6: reorder drag -- the dragged tab follows the pointer, a line marks where it lands. */
+  .layer-row { touch-action: none; user-select: none; }
+  .layer-row.dragging { opacity: 0.8; position: relative; z-index: 2; box-shadow: 0 2px 8px rgba(0,0,0,0.6); }
+  .layer-row.drop-before { box-shadow: 0 -4px 0 -1px #8fb3e8; }
+  .layer-row.drop-after { box-shadow: 0 4px 0 -1px #8fb3e8; }
+  .layer-row.off { background: #2c2c2c; color: #6a6a6a; border-color: #333; }
+  /* L13 (user, 2026-12-10: "font: 70's typewriter"): layer names in a typewriter face from the
+     fonts already on the machine (no web font: LAN only) -- American Typewriter on a Mac,
+     Courier New on Windows. */
+  /* L14 (user, 2026-12-10: "use same font for top bar"): the top bar too, its pickers included. */
+  .layer-row .layer-name, #layer-rename, #toolbar, #toolbar select, #toolbar button {
+    font-family: "American Typewriter", "Courier Prime", "Courier New", Courier, monospace;
+    letter-spacing: 0.04em;
+  }
+  .layer-row .layer-name { writing-mode: vertical-rl; white-space: nowrap; font-size: 14px; }
+  /* L12: the bin at the top of the bar; it lights up while a tab is dragged, red over it. */
+  #layer-trash {
+    display: flex;
+    justify-content: center;
+    padding: 4px 0;
+    margin: 0 3px;
+    color: #8a8a8a;
+    border: 1px dashed transparent;
+    border-radius: 4px;
+  }
+  #layer-trash.armed { color: #d0d0d0; border-color: #666; }
+  #layer-trash.hot { color: #ff6b6b; border-color: #ff6b6b; background: rgba(255, 80, 80, 0.15); }
+  /* L11: the rename box beside a tab. */
+  #layer-rename {
+    position: fixed;
+    z-index: 20;
+    width: 180px;
+    font-size: 14px;
+    padding: 4px 6px;
+    background: #1b1b1b;
+    color: #e8e8e8;
+    border: 1px solid #6fa0e8;
+    border-radius: 4px;
+  }
+  #add-layer-btn {
+    margin: 0 3px;
+    padding: 2px 0;
+    font-size: 16px;
+    background: #1b1b1b;
+    color: #e8e8e8;
+    border: 1px solid #3a3a3a;
+    border-radius: 4px;
+    cursor: pointer;
+  }
 </style>
 </head>
 <body>
+<!-- L1/L2 (user, 2026-12-09: "add narrow bar to left side of screen. same bg color as top bar.
+     put layers there, as verical tab labels."): "+" to add a layer, then one tab per layer. -->
+<div id="layers-toolbar">
+  <!-- L7 (user, 2026-12-09: "the layer add '+' button to top"): above the tabs, where a new
+       layer appears. -->
+  <!-- L12 (user, 2026-12-10: "remove trashcan from tabs - add trashcan icon above '+' - dragging
+       tab to trashcan deletes it"). -->
+  <div id="layer-trash" title="Drag a layer tab here to delete it"><svg viewBox="0 0 12 14" width="14" height="16" aria-hidden="true"><rect x="1" y="2.5" width="10" height="1.6" rx="0.5" fill="currentColor"/><rect x="4.5" y="0.8" width="3" height="1.6" rx="0.5" fill="currentColor"/><path d="M2.2 5 H9.8 L9 13.2 H3 Z" fill="currentColor"/></svg></div>
+  <button id="add-layer-btn" type="button" title="Add a layer">+</button>
+  <div id="layer-rows"></div>
+</div>
 <div id="toolbar">
   <label for="terrain-select">Terrain</label>
   <select id="terrain-select"></select>
@@ -60,9 +274,35 @@
   <div id="tier-buttons"></div>
   <span id="status"></span>
 </div>
-<div id="viewer"></div>
+<div id="chart-area">
+  <div id="viewer"></div>
+  <canvas id="draw-overlay"></canvas>
+  <canvas id="tools-overlay"></canvas>
+  <canvas id="pointer-overlay"></canvas>
+</div>
+<div id="toolbox">
+  <div id="draw-toolbar" class="draw-toolbar"></div>
+  <div id="pen-picks"></div>
+  <div id="mode-buttons"></div>
+  <canvas id="ruler-preview" class="tool-preview"></canvas>
+  <canvas id="harppi-preview" class="tool-preview"></canvas>
+  <canvas id="rose-preview" class="tool-preview"></canvas>
+  <canvas id="grid-preview" class="tool-preview" title="MGRS grid overlay, 100 km (Shift- or right-drag to turn it)"></canvas>
+  <canvas id="snail-preview" class="tool-preview" title="Snail grid overlay, 100 km in 9 x 9 (Shift- or right-drag to turn it)"></canvas>
+  <canvas id="clear-tools-btn" class="trash-pick" title="Clear tools: remove every ruler, harppi, rose and grid overlays from the map"></canvas>
+</div>
 
 <script src="openseadragon/openseadragon.min.js"></script>
+<script src="config-comments.js"></script>
+<script src="drawing.js"></script>
+<script src="chart-tools.js"></script>
+<script src="wear.js"></script>
+<script src="ruler.js"></script>
+<script src="harppi.js"></script>
+<script src="rose.js"></script>
+<script src="grid.js"></script>
+<script src="toolbox.js"></script>
+<script src="wheel-pan.js"></script>
 <script>
 "use strict";
 
@@ -70,6 +310,34 @@ var terrainSelect = document.getElementById("terrain-select");
 var tierButtons = document.getElementById("tier-buttons");
 // The tier a terrain opens on, when it has it (labels are "<scale>m").
 var DEFAULT_TIER = "32m";
+
+// U56 (user, 2026-12-11: "map terrain to diplay and tier can be given as url param. add url param
+// to hide top toolbar."): ?terrain=Syria&tier=32m opens that chart (terrain matched without
+// regard to case; an unknown name falls back to the default, with a console warning);
+// ?toolbar=0 (or false/no/off/hide) hides the top bar. A link like
+// http://<host>:<port>/?terrain=Syria&tier=32m&toolbar=0 opens straight onto the chart.
+var URL_PARAMS = new URLSearchParams(window.location.search);
+var URL_TERRAIN = URL_PARAMS.get("terrain");
+var URL_TIER = URL_PARAMS.get("tier");
+(function () {
+  var t = (URL_PARAMS.get("toolbar") || "").toLowerCase();
+  if (["0", "false", "no", "off", "hide", "hidden"].indexOf(t) >= 0) {
+    document.body.classList.add("no-toolbar");
+  }
+})();
+
+function matchName(wanted, names) {
+  if (!wanted) {
+    return null;
+  }
+  var w = wanted.toLowerCase();
+  for (var i = 0; i < names.length; i++) {
+    if (names[i].toLowerCase() === w) {
+      return names[i];
+    }
+  }
+  return null;
+}
 var statusEl = document.getElementById("status");
 
 // Width of the first view of a terrain, as a fraction of the chart's
@@ -81,12 +349,430 @@ var viewer = OpenSeadragon({
   id: "viewer",
   prefixUrl: "openseadragon/images/",
   showNavigator: true,
+  // U49 (user, 2026-12-10: "remove these buttons from the map top-left corner"): no zoom /
+  // home / full-page buttons; wheel, pinch and drag still zoom and pan.
+  showNavigationControl: false,
   visibilityRatio: 1.0,
   constrainDuringPan: true,
   // Load only the zoom level being looked at, not every coarser level
   // below it as a blurry placeholder: the coarsest levels are the ones
   // that cover the whole chart and are the slowest to compose.
-  immediateRender: true
+  immediateRender: true,
+  // User, 2026-12-09: "disable zoom on click". Off for every pointer type, in hand mode too
+  // (drawing.js already turned it off while a pen is selected); wheel and pinch still zoom
+  // (the zoom buttons are gone, U49).
+  gestureSettingsMouse: { clickToZoom: false },
+  gestureSettingsTouch: { clickToZoom: false },
+  gestureSettingsPen: { clickToZoom: false }
+});
+
+// User, 2026-12-09: "key '0' zoom map out to fit to window - inhibit". OpenSeadragon's own
+// keyboard handling sends 0 to the home (fit) view; 0 selects the eraser here (E3), so that
+// default is cancelled. Its other keys are left alone.
+viewer.addHandler("canvas-key", function (e) {
+  var key = e.originalEvent && e.originalEvent.key;
+  if (key === "0") {
+    e.preventDefaultAction = true;
+  }
+});
+
+// RC-2: freehand marker drawing over the 32m tier. drawing.js owns draw mode, the toolbar, the
+// overlay canvas and sessionStorage persistence; this page only tells it what opened.
+//
+// Forward-declared (RC-3 next stage, snap-spec.md) so chartTools's own isMarkerActive closure
+// below can reference it: chartTools and drawingController each need a narrow query onto the
+// other (chartTools needs to know whether a marker is selected; drawingController needs
+// chartTools's own findNearestSnapEdge), and this script runs synchronously to completion before
+// either is actually called from a real pointer event, so the forward reference is always
+// resolved by the time it matters.
+var drawingController;
+
+// RC-3: the shared chart-tool manager (static/chart-tools.js) -- one instance for the whole
+// page, owning the instance registry and gesture arbitration across every tool kind registered
+// with it (plan U17/U22: several tools, several instances of each, all at once; only the ruler is
+// built so far). Tools are chart-anchored (U20): this manager paints every instance onto
+// #tools-overlay via the viewport's own chart<->screen projection, the same mechanism
+// drawingController uses for RC-2 strokes -- not a per-tool DOM element.
+var chartTools = PetrobrainChartTools.createManager({
+  viewer: viewer,
+  chartAreaElement: document.getElementById("chart-area"),
+  canvas: document.getElementById("tools-overlay"),
+  // T5: a tool dropped anywhere in the toolbox is put away.
+  toolboxElement: document.getElementById("toolbox"),
+  // RC-3 next stage: resolves the one case where a marker press and a ruler-body-move press
+  // compete for the same point (chart-tools.js's own onPointerDownCapture comment).
+  isMarkerActive: function () {
+    return Boolean(drawingController) && drawingController.isMarkerActive();
+  }
+});
+
+drawingController = PetrobrainDrawing.createController({
+  viewer: viewer,
+  viewerElement: document.getElementById("viewer"),
+  toolbarContainer: document.getElementById("draw-toolbar"),
+  penContainer: document.getElementById("pen-picks"), // T13: pens in the toolbox, no swatches
+  modeContainer: document.getElementById("mode-buttons"), // T14: Hand and Eraser below the pens
+  canvas: document.getElementById("draw-overlay"),
+  pointerCanvas: document.getElementById("pointer-overlay"), // T29: pointer above the tools
+  // RC-3 next stage: the narrow interface to the nearest ticked edge (if any), so a marker stroke
+  // can snap to it without drawing.js reaching into ruler.js's own geometry.
+  findNearestSnapEdge: chartTools.findNearestSnapEdge,
+  // Tool cursor P4: no pen or eraser at the pointer where a press would grab a tool.
+  pressWouldGrab: chartTools.pressWouldGrab,
+  // Harppi H22: the pen shows the selected colour, so repaint the tools when it changes; the
+  // toolbox's harppi picture too (T8).
+  onModeChange: function () {
+    chartTools.redraw();
+    drawToolPreviews();
+  }
+});
+
+// RC-3: the measuring ruler. ruler.js owns the ruler's own shape (hit-testing, handle-dragging,
+// drawing) and its "Ruler" (add-instance) toolbar button, registering an instance factory with
+// the shared manager above for the handling (U18/U19: drag the body to move, drag an end handle
+// to rotate; U22: a press adds a new instance, a drag onto this same button removes one); this
+// page only tells it what opened, the same onTierOpened convention as drawingController above.
+var rulerController = PetrobrainRuler.createController({
+  viewer: viewer,
+  manager: chartTools,
+  onTexturesLoaded: function () {
+    drawToolPreviews(); // U44: the box's ruler picture once the texture has loaded
+  },
+  toolbarContainer: null // T12: taken out by its toolbox picture, no button
+});
+
+// RC-3: the harppi drawing compass. harppi.js owns its own shape (hit-testing, handle-dragging,
+// drawing) and its "Harppi" (add-instance) toolbar button, the same convention as rulerController
+// above; it additionally needs the narrow interface onto drawing.js's own stroke/colour state for
+// its marker-end drag (harppi.js's own module comment) -- built strictly after drawingController
+// above, so these can be plain references rather than another forward declaration.
+var harppiController = PetrobrainHarppi.createController({
+  viewer: viewer,
+  manager: chartTools,
+  onTexturesLoaded: function () {
+    drawToolPreviews(); // U43: the box's picture once the harppi's textures have loaded
+  },
+  toolbarContainer: null, // T12: taken out by its toolbox picture, no button
+  isMarkerActive: function () {
+    return drawingController.isMarkerActive();
+  },
+  selectedColor: function () {
+    return drawingController.selectedMarkerColor();
+  },
+  beginStroke: function (point) {
+    return drawingController.beginExternalStroke(point);
+  },
+  extendStroke: function (point) {
+    return drawingController.extendExternalStroke(point);
+  },
+  endStroke: function () {
+    drawingController.endExternalStroke();
+  }
+});
+
+// RC-3: the compass rose (compass-rose-spec.md R2-R4). rose.js owns its shape and its "Rose"
+// button, the same convention as rulerController above: a drag moves it, Shift-drag turns it.
+var roseController = PetrobrainRose.createController({
+  viewer: viewer,
+  manager: chartTools,
+  toolbarContainer: null // T12: taken out by its toolbox picture, no button
+});
+
+// U50 (user, 2026-12-10: "Add one map tool: MGRS grid overlay"; "put this below rose"): a
+// 100 km square with 10 km lines, labelled, turnable, never resized. grid.js owns it.
+var gridController = PetrobrainGrid.createController({ viewer: viewer, manager: chartTools });
+// U57: the snail grid -- the same tool, 100 km split into 3 x 3 major and 9 x 9 sub-squares.
+var snailController = PetrobrainGrid.createController({ viewer: viewer, manager: chartTools, variant: "snail" });
+
+// RC-3: the toolbox (toolbox-spec.md T1-T3) -- the box only so far, floating over the chart.
+// T8: the harppi and rose pictures at the bottom of the box, redrawn whenever the box is laid
+// out, the config is loaded, or the pen colour changes.
+function drawToolPreviews() {
+  if (typeof rulerController === "undefined" || typeof harppiController === "undefined" || typeof roseController === "undefined" || typeof gridController === "undefined" || typeof snailController === "undefined") {
+    return; // not built yet (a mode change during start-up)
+  }
+  drawingController.drawPenPickers();
+  rulerController.drawPreview(document.getElementById("ruler-preview"));
+  harppiController.drawPreview(document.getElementById("harppi-preview"));
+  roseController.drawPreview(document.getElementById("rose-preview"));
+  gridController.drawPreview(document.getElementById("grid-preview"));
+  snailController.drawPreview(document.getElementById("snail-preview"));
+  PetrobrainToolbox.drawTrashBin(document.getElementById("clear-tools-btn")); // T18
+}
+// T10: pressing a picture takes that tool out, as its button does (T7).
+chartTools.addSpawnSource("ruler", document.getElementById("ruler-preview"));
+chartTools.addSpawnSource("harppi", document.getElementById("harppi-preview"));
+chartTools.addSpawnSource("rose", document.getElementById("rose-preview"));
+chartTools.addSpawnSource("grid", document.getElementById("grid-preview"));
+chartTools.addSpawnSource("snail", document.getElementById("snail-preview"));
+var toolbox = PetrobrainToolbox.createToolbox({
+  element: document.getElementById("toolbox"),
+  areaElement: document.getElementById("chart-area"),
+  onLayout: function () {
+    // U44: the picture's rim (42 of its 504 px width) and corner slices (110 px) at the box's
+    // own width, so the frame looks the same at any size; then the pictures inside.
+    var box = document.getElementById("toolbox");
+    var k = box.offsetWidth / 504;
+    if (k > 0) {
+      box.style.borderWidth = Math.max(8, Math.round(42 * k)) + "px";
+      box.style.borderImageWidth = (110 * k).toFixed(1) + "px";
+    }
+    drawToolPreviews();
+  }
+});
+
+// RC-3 (U27/H8): the tools are configured by static/tools-config.json, which the user edits; the
+// first ruler/harppi listed is the one each "add instance" button adds. A missing or unreadable
+// file leaves each module's own built-in default in place.
+fetch("tools-config.json", { cache: "no-store" })
+  .then(function (resp) {
+    if (!resp.ok) {
+      throw new Error("HTTP " + resp.status);
+    }
+    return resp.text();
+  })
+  .then(function (text) {
+    // The file documents itself in comments (U29); strip them before parsing.
+    return window.PetrobrainConfigComments.parseCommentedJson(text);
+  })
+  .then(function (config) {
+    rulerController.setConfig(config);
+    harppiController.setConfig(config);
+    roseController.setConfig(config);
+    toolbox.setConfig(config); // T9
+    drawToolPreviews();
+    drawingController.setConfig(config); // U33: pen colour keys
+  })
+  .catch(function (err) {
+    console.warn("tools-config.json not loaded (" + err.message + "); using the built-in 30 km ruler / 40 km harppi / 10 km rose");
+  });
+
+document.getElementById("clear-tools-btn").addEventListener("click", function () {
+  chartTools.clearAll();
+});
+
+// RC-3 feedback (2026-12-09): a Mac-touchpad two-finger scroll pans the chart instead of
+// zooming it; a touchpad pinch and an ordinary mouse wheel still zoom, unchanged.
+// wheel-pan.js owns the touchpad-vs-wheel heuristic and the capture-phase listener; this page
+// only gives it the viewer and the chart area, the same convention every RC-3 module above uses.
+PetrobrainWheelPan.attach({
+  viewer: viewer,
+  chartAreaElement: document.getElementById("chart-area")
+});
+
+// U25 (a right-click switched to the hand), moved to the middle button by U48 (user,
+// 2026-12-10: "lets make it middle (=button 3) click. Then plain right click can erase on map
+// and act on tool"): a middle-button *click* anywhere on the chart switches to the hand tool; the
+// right button is a Shift + left press (U47/U48, chart-tools.js and drawing.js), so its native
+// menu is always suppressed. A click is the middle button moving <= MIDDLE_CLICK_SLOP_PX between
+// press and release; its press is also kept from starting the browser's autoscroll.
+var MIDDLE_CLICK_SLOP_PX = 4;
+var middlePress = null;
+var chartAreaEl = document.getElementById("chart-area");
+chartAreaEl.addEventListener("pointerdown", function (e) {
+  if (e.pointerType === "mouse" && e.button === 1) {
+    middlePress = { x: e.clientX, y: e.clientY, moved: false };
+    e.preventDefault(); // no autoscroll
+  }
+}, true);
+window.addEventListener("pointermove", function (e) {
+  if (middlePress && Math.hypot(e.clientX - middlePress.x, e.clientY - middlePress.y) > MIDDLE_CLICK_SLOP_PX) {
+    middlePress.moved = true;
+  }
+}, true);
+window.addEventListener("pointerup", function (e) {
+  if (e.pointerType === "mouse" && e.button === 1 && middlePress) {
+    var clicked = !middlePress.moved;
+    middlePress = null;
+    if (clicked) {
+      drawingController.selectHand();
+    }
+  }
+}, true);
+chartAreaEl.addEventListener("mousedown", function (e) {
+  if (e.button === 1) {
+    e.preventDefault(); // Chrome starts autoscroll on mousedown, not pointerdown
+  }
+}, true);
+chartAreaEl.addEventListener("contextmenu", function (e) {
+  e.preventDefault();
+});
+
+function renderLayers() {
+  var layers = drawingController.getLayers();
+  var enabled = drawingController.isEnabled();
+  var rowsEl = document.getElementById("layer-rows");
+  rowsEl.innerHTML = "";
+  // L4: the top tab is the top-most layer (painted last), so the list runs last-first. A click
+  // switches the layer on or off; switched-off tabs are grey; the blue one is drawn on.
+  layers.slice().reverse().forEach(function (layer) {
+    var row = document.createElement("span");
+    row.className = "layer-row" + (layer.active ? " active" : "") + (layer.visible ? "" : " off");
+    var label = document.createElement("span");
+    label.className = "layer-name";
+    label.textContent = layer.name;
+    row.title = layer.name + (layer.visible ? " -- on; click to switch off" : " -- off; click to switch on") +
+      "; double-click to rename; drag to reorder, or onto the bin to delete" +
+      (layer.active ? " (lines go on this one: the top-most layer that is on)" : "");
+    row.appendChild(label);
+    row.dataset.layerId = layer.id;
+    // L11: a single click waits LAYER_DBLCLICK_MS to see whether it is half of a double-click
+    // (rename), so a rename does not also switch the layer off and on again.
+    row.addEventListener("click", function () {
+      if (layerDragJustEnded) {
+        return; // L6: the release that ended a reorder drag is not a click
+      }
+      clearTimeout(layerClickTimer);
+      layerClickTimer = setTimeout(function () {
+        drawingController.setLayerVisible(layer.id, !layer.visible);
+        renderLayers();
+      }, LAYER_DBLCLICK_MS);
+    });
+    row.addEventListener("dblclick", function (e) {
+      clearTimeout(layerClickTimer);
+      if (!enabled) {
+        return;
+      }
+      startLayerRename(row, layer);
+    });
+    row.addEventListener("pointerdown", function (e) {
+      if (e.button !== 0 || !enabled) {
+        return;
+      }
+      startLayerDrag(row, layer.id, e);
+    });
+    rowsEl.appendChild(row);
+  });
+  document.getElementById("add-layer-btn").disabled = !enabled;
+  document.getElementById("layers-toolbar").classList.toggle("disabled", !enabled);
+}
+
+// L11 (user, 2026-12-10: "double clip on layer name -> rename"): a text box pops out to the
+// right of the tab, holding the name. Enter or clicking away keeps the new name; Escape cancels.
+var LAYER_DBLCLICK_MS = 250;
+var layerClickTimer = null;
+function startLayerRename(row, layer) {
+  var old = document.getElementById("layer-rename");
+  if (old) {
+    old.remove();
+  }
+  var b = row.getBoundingClientRect();
+  var input = document.createElement("input");
+  input.id = "layer-rename";
+  input.type = "text";
+  input.value = layer.name;
+  input.maxLength = PetrobrainDrawing.LAYER_NAME_MAX;
+  input.style.left = b.right + 4 + "px";
+  input.style.top = b.top + "px";
+  var done = false;
+  function finish(keep) {
+    if (done) {
+      return;
+    }
+    done = true;
+    if (keep) {
+      drawingController.renameLayer(layer.id, input.value);
+    }
+    input.remove();
+    renderLayers();
+  }
+  input.addEventListener("keydown", function (e) {
+    e.stopPropagation(); // not a pen/eraser key while typing
+    if (e.key === "Enter") {
+      finish(true);
+    } else if (e.key === "Escape") {
+      finish(false);
+    }
+  });
+  input.addEventListener("blur", function () {
+    finish(true);
+  });
+  document.body.appendChild(input);
+  input.focus();
+  input.select();
+}
+
+// L6 (user, 2026-12-09: "layers can be reordered by dragging on the tab. layer order defines
+// drawing order, bottom layer first, then in order upwards"): drag a tab up or down the bar; a
+// line shows where it will go; dropping it there moves the layer in the paint order. A press that
+// moves less than LAYER_DRAG_START_PX is still a click (switch on/off).
+var LAYER_DRAG_START_PX = 5;
+var layerDragJustEnded = false;
+function startLayerDrag(row, layerId, e) {
+  var rowsEl = document.getElementById("layer-rows");
+  var startY = e.clientY;
+  var dragging = false;
+  var slot = null;
+  row.setPointerCapture(e.pointerId);
+  function others() {
+    return Array.prototype.filter.call(rowsEl.children, function (r) { return r !== row; });
+  }
+  function clearMarks() {
+    others().forEach(function (r) { r.classList.remove("drop-before", "drop-after"); });
+  }
+  var trash = document.getElementById("layer-trash");
+  var overTrash = false;
+  function onMove(ev) {
+    var dy = ev.clientY - startY;
+    if (!dragging && Math.abs(dy) < LAYER_DRAG_START_PX) {
+      return;
+    }
+    dragging = true;
+    var tb = trash.getBoundingClientRect();
+    // L12: over the bin (its height, anywhere across the bar) the drop deletes instead.
+    overTrash = ev.clientY >= tb.top && ev.clientY <= tb.bottom;
+    trash.classList.add("armed");
+    trash.classList.toggle("hot", overTrash);
+    row.classList.add("dragging");
+    row.style.transform = "translateY(" + dy + "px)";
+    var rest = others();
+    slot = rest.filter(function (r) {
+      var b = r.getBoundingClientRect();
+      return b.top + b.height / 2 < ev.clientY;
+    }).length; // position among the other tabs, 0 = top
+    clearMarks();
+    if (overTrash) {
+      return; // no drop line while it would be deleted
+    }
+    if (slot < rest.length) {
+      rest[slot].classList.add("drop-before");
+    } else if (rest.length) {
+      rest[rest.length - 1].classList.add("drop-after");
+    }
+  }
+  function onUp() {
+    row.removeEventListener("pointermove", onMove);
+    row.removeEventListener("pointerup", onUp);
+    row.removeEventListener("pointercancel", onUp);
+    clearMarks();
+    row.classList.remove("dragging");
+    row.style.transform = "";
+    trash.classList.remove("armed", "hot");
+    if (dragging && overTrash) {
+      drawingController.deleteLayer(layerId); // L12 (rolls off, L9)
+      layerDragJustEnded = true;
+      setTimeout(function () { layerDragJustEnded = false; }, 0);
+      renderLayers();
+      return;
+    }
+    if (!dragging || slot === null) {
+      return;
+    }
+    // Tabs run top-first, the array bottom-first: slot p among the other n-1 tabs is array
+    // index (n-1) - p once the dragged layer is taken out.
+    drawingController.moveLayer(layerId, others().length - slot);
+    layerDragJustEnded = true;
+    setTimeout(function () { layerDragJustEnded = false; }, 0);
+    renderLayers();
+  }
+  row.addEventListener("pointermove", onMove);
+  row.addEventListener("pointerup", onUp);
+  row.addEventListener("pointercancel", onUp);
+}
+
+document.getElementById("add-layer-btn").addEventListener("click", function () {
+  drawingController.addLayer();
+  renderLayers();
 });
 
 // The tier currently open: {terrain, tier, info}. Used to carry the view
@@ -187,6 +873,14 @@ function openTier(terrain, tier, keepView) {
       });
       current = {terrain: terrain, tier: tier, info: info};
       viewer.open(buildTileSource(terrain, tier, info));
+      drawingController.onTierOpened(terrain, tier);
+      chartTools.onTerrainOpened(terrain);
+      rulerController.onTierOpened(terrain, tier);
+      harppiController.onTierOpened(terrain, tier);
+      roseController.onTierOpened(terrain, tier);
+      gridController.onTierOpened(terrain, tier);
+      snailController.onTierOpened(terrain, tier);
+      renderLayers();
       setStatus(terrain + " / " + tier);
     })
     .catch(function (err) {
@@ -194,7 +888,7 @@ function openTier(terrain, tier, keepView) {
     });
 }
 
-function populateTiers(terrain) {
+function populateTiers(terrain, wantedTier) {
   fetchJson("terrains/" + encodeURIComponent(terrain) + "/tiers").then(function (data) {
     tierButtons.innerHTML = "";
     data.tiers.forEach(function (tier) {
@@ -214,7 +908,11 @@ function populateTiers(terrain) {
     // "set default scale to use to 32 m"), else the first tier listed.
     if (data.tiers.length > 0) {
       var initial = data.tiers.indexOf(DEFAULT_TIER) >= 0 ? DEFAULT_TIER : data.tiers[0];
-      openTier(terrain, initial, false);
+      var fromUrl = matchName(wantedTier, data.tiers); // U56
+      if (wantedTier && !fromUrl) {
+        console.warn("tier '" + wantedTier + "' not found for " + terrain + "; opening " + initial);
+      }
+      openTier(terrain, fromUrl || initial, false);
     }
   }).catch(function (err) {
     setStatus("error: " + err.message);
@@ -223,6 +921,9 @@ function populateTiers(terrain) {
 
 terrainSelect.addEventListener("change", function () {
   populateTiers(terrainSelect.value);
+  // Give the keyboard back to the chart (pen keys, Space to pan, Cmd/Ctrl-Z): a focused
+  // <select> would otherwise eat key presses until something else is clicked (U33).
+  terrainSelect.blur();
 });
 
 fetchJson("terrains").then(function (data) {
@@ -234,7 +935,13 @@ fetchJson("terrains").then(function (data) {
     terrainSelect.appendChild(option);
   });
   if (data.terrains.length > 0) {
-    populateTiers(data.terrains[0]);
+    var fromUrl = matchName(URL_TERRAIN, data.terrains); // U56
+    if (URL_TERRAIN && !fromUrl) {
+      console.warn("terrain '" + URL_TERRAIN + "' not found; opening " + data.terrains[0]);
+    }
+    var first = fromUrl || data.terrains[0];
+    terrainSelect.value = first;
+    populateTiers(first, URL_TIER);
   } else {
     setStatus("no terrains discovered");
   }

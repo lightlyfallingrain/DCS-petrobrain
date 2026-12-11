@@ -69,6 +69,13 @@ _INHG_PER_MMHG = 0.0393701
 #: conversion to m/s (explore notes' worked example: 13 -> 1.3 m/s).
 _TURBULENCE_MPS_PER_UNIT = 0.1
 
+#: How close a route waypoint must be to a settlement/airfield/runway
+#: before its own route-point label gets that place's name appended
+#: (user, 2026-12-08, `docs/acceptance/2026-12-08-brief-route-loadout-
+#: feedback.md`: "within a few hundred metres" -- taken as 400 m, a
+#: main-loop first cut, not a measured figure).
+_WAYPOINT_LABEL_RADIUS_M = 400.0
+
 
 @dataclass(frozen=True, slots=True)
 class WindReading:
@@ -106,7 +113,17 @@ class NavLeg:
     `plans/mi-briefing-reading/plan.md`) reuse the same already-enriched
     `world_ref` each route point already carries (MI-2) -- not a new
     world-model lookup, the same "already-enriched" reuse `departure_
-    field_name`/`friendly_flights` waypoints already rely on."""
+    field_name`/`friendly_flights` waypoints already rely on.
+
+    **A route-point's own label is always `WP<index>`** (user, 2026-12-08,
+    `docs/acceptance/2026-12-08-brief-route-loadout-feedback.md`); these
+    two fields hold a place name to *append* to that label -- "inside the
+    place or within `_WAYPOINT_LABEL_RADIUS_M`" (`_route_point_name`) --
+    never a replacement for it, and `None` when the waypoint doesn't
+    qualify. Not the same rule as `_place_name` (used for the departure
+    field, bullseye, and other flights' waypoints), which has no
+    distance threshold at all -- scoped to this field only, see
+    `_route_point_name`'s own docstring."""
 
     from_index: int
     to_index: int
@@ -120,6 +137,14 @@ class NavLeg:
     #: legend join already make), `None` when the world-model build in
     #: use doesn't carry the `mgrs` field.
     to_mgrs: str | None = None
+    #: The leg's own *origin* waypoint's MGRS, same lookup as `to_mgrs`
+    #: against the other end of the leg (2026-12-08 late follow-up: the
+    #: page's per-waypoint nav rows need each waypoint's own position,
+    #: not only where each leg ends -- `schema.pilot_brief_page._nav_table`
+    #: reads a waypoint's `from_mgrs` off the leg that starts there, and
+    #: the route's own last waypoint's `to_mgrs` off the leg that ends
+    #: there, since no leg starts at the last waypoint).
+    from_mgrs: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -437,6 +462,65 @@ def _place_name(world_ref: WorldRef) -> str | None:
     return None
 
 
+def _named_within(entry: Any, name_key: str, radius_m: float) -> str | None:
+    """`entry`'s own `name_key` when `entry` is a dict carrying both that
+    key (a non-empty string) and a finite `distance_m` within `radius_m`
+    -- the one shared shape `_route_point_name` below checks three times
+    (`nearest_settlement`/`nearest_airfield`/`nearest_runway`, each a
+    `describe_position` sub-object with a differently-named name field)."""
+    if not isinstance(entry, dict):
+        return None
+    name = entry.get(name_key)
+    distance_m = entry.get("distance_m")
+    if not isinstance(name, str) or not name:
+        return None
+    if not isinstance(distance_m, (int, float)) or not math.isfinite(distance_m):
+        return None
+    return name if distance_m <= radius_m else None
+
+
+def _route_point_name(world_ref: WorldRef) -> str | None:
+    """The name to append to a route point's own `WP<N>` label (user,
+    2026-12-08, `docs/acceptance/2026-12-08-brief-route-loadout-
+    feedback.md`): "always WP<N>; append apt/settlement name if
+    waypoint is inside it or within a few hundred metres"
+    (`_WAYPOINT_LABEL_RADIUS_M`). A distinct rule from `_place_name`
+    (used for the departure field, bullseye, and other flights'
+    waypoints, which has no distance threshold) -- scoped to this one
+    field, not a drop-in replacement for it.
+
+    Checked against `describe_position`'s own fields
+    (`world-model/src/query/describe.py`): `inside_settlement` (distance
+    already zero when present, so it always qualifies), `nearest_
+    settlement`, `nearest_airfield`, and `nearest_runway` (whose own name
+    field is `airfield_name`, not `name`). **An airfield/runway match
+    wins over a settlement match when both qualify** (user's own
+    "accepted" example: WP0/WP5 sit 242 m from Kobuleti's own airfield
+    and 2.7 km from the nearest *named* settlement -- the airfield name
+    is the one printed)."""
+    position = world_ref.position
+    if not isinstance(position, dict):
+        return None
+    airfield = _named_within(
+        position.get("nearest_airfield"), "name", _WAYPOINT_LABEL_RADIUS_M
+    )
+    if airfield is not None:
+        return airfield
+    runway = _named_within(
+        position.get("nearest_runway"), "airfield_name", _WAYPOINT_LABEL_RADIUS_M
+    )
+    if runway is not None:
+        return runway
+    inside = _named_within(
+        position.get("inside_settlement"), "name", _WAYPOINT_LABEL_RADIUS_M
+    )
+    if inside is not None:
+        return inside
+    return _named_within(
+        position.get("nearest_settlement"), "name", _WAYPOINT_LABEL_RADIUS_M
+    )
+
+
 def _departure_field_name(ownship_group: EnrichedGroup | None) -> str | None:
     if ownship_group is None or not ownship_group.route:
         return None
@@ -495,6 +579,23 @@ def _mgrs_from_world_ref(world_ref: WorldRef | None) -> str | None:
     return mgrs if isinstance(mgrs, str) and mgrs else None
 
 
+def leg_bearing_distance_m(
+    start_x: float, start_y: float, end_x: float, end_y: float
+) -> tuple[float, float]:
+    """`(true_bearing_deg, distance_m)` for the leg `(start_x, start_y)`
+    -> `(end_x, end_y)` -- the planar `atan2`/`hypot` math every nav leg
+    in this pipeline uses (DCS coordinates are already a flat projection,
+    no geodesy needed). Factored out of `_build_nav_table` (`plans/
+    mi-brief-nav-edit/plan.md`, Implementation Plan step 2) so the pilot
+    page's edit-mode recompute endpoint (`service.nav_edit.
+    recompute_nav_table`) calls this exact function too, rather than a
+    second, independently-maintained copy of the formula -- "lookup-only,
+    nothing drifts" only holds if both callers share one implementation."""
+    dx = end_x - start_x
+    dy = end_y - start_y
+    return math.degrees(math.atan2(dy, dx)) % 360.0, math.hypot(dx, dy)
+
+
 def _build_nav_table(ownship_group: EnrichedGroup | None) -> tuple[NavLeg, ...]:
     if ownship_group is None or not ownship_group.route:
         return ()
@@ -503,17 +604,19 @@ def _build_nav_table(ownship_group: EnrichedGroup | None) -> tuple[NavLeg, ...]:
     for index in range(len(points) - 1):
         start = points[index].point
         end = points[index + 1].point
-        dx = end.x - start.x
-        dy = end.y - start.y
+        true_bearing_deg, distance_m = leg_bearing_distance_m(
+            start.x, start.y, end.x, end.y
+        )
         legs.append(
             NavLeg(
                 from_index=index,
                 to_index=index + 1,
-                true_bearing_deg=math.degrees(math.atan2(dy, dx)) % 360.0,
-                distance_m=math.hypot(dx, dy),
-                from_place_name=_place_name(points[index].world_ref),
-                to_place_name=_place_name(points[index + 1].world_ref),
+                true_bearing_deg=true_bearing_deg,
+                distance_m=distance_m,
+                from_place_name=_route_point_name(points[index].world_ref),
+                to_place_name=_route_point_name(points[index + 1].world_ref),
                 to_mgrs=_mgrs_from_world_ref(points[index + 1].world_ref),
+                from_mgrs=_mgrs_from_world_ref(points[index].world_ref),
             )
         )
     return tuple(legs)

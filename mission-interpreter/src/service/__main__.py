@@ -90,6 +90,25 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--chart-viewer-url",
+        default=None,
+        help="raster chart viewer base URL the brief page's Map tab embeds, "
+        "e.g. http://<ip>:7801/ (default: none, the Map tab says so)",
+    )
+    parser.add_argument(
+        "--no-questions",
+        action="store_true",
+        help="do not ask the player questions (MI-B7: nothing consumes "
+        "the answers yet)",
+    )
+    parser.add_argument(
+        "--rebuild",
+        action="store_true",
+        help="rebuild each mission's understanding from scratch: the first "
+        "time a mission starts in this session, its stored reading is "
+        "deleted first",
+    )
+    parser.add_argument(
         "--debug",
         action="store_true",
         help="log every request at DEBUG level",
@@ -108,6 +127,8 @@ def main() -> None:
         world_model_url=args.world_model_url,
         ollama_model=args.ollama_model,
         ollama_url=args.ollama_url,
+        ask_questions=not args.no_questions,
+        rebuild=args.rebuild,
     )
     server = MissionInterpreterServer(
         store,
@@ -115,6 +136,7 @@ def main() -> None:
         host=args.host,
         port=args.port,
         static_dir=args.static_dir,
+        chart_viewer_url=args.chart_viewer_url,
     )
     server.open()
     logger.info(

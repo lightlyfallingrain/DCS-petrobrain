@@ -106,11 +106,13 @@ from types import TracebackType
 from typing import Any, Self
 from urllib.parse import parse_qs, urlparse
 
+from coordinates import wgs84_to_dcs
+from coordinates.mgrs import mgrs_to_wgs84
 from coordinates.projections import THEATRE_PROJECTIONS
 from query.describe import describe_position
 from query.line_of_sight import line_of_sight_clear
 from query.search import find_place_by_name
-from store.reader import load_only_region
+from store.reader import feature_layer_bbox, load_only_region
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +124,14 @@ DEFAULT_PORT = 7792
 _DESCRIBE_POSITION_PATH = "/describe_position"
 _FIND_PLACE_BY_NAME_PATH = "/find_place_by_name"
 _LINE_OF_SIGHT_PATH = "/line_of_sight"
+_MGRS_TO_POSITION_PATH = "/mgrs_to_position"
+
+#: Out-of-theatre refusal margin for `/mgrs_to_position` (`plans/
+#: mi-brief-nav-edit/plan.md`, Decision U2) -- a first cut, not
+#: independently measured: the pilot broadcasts an MGRS from inside the
+#: built region, never from off its edge, so 20 km is generous slack
+#: around the store's own bbox rather than a precisely fitted bound.
+_MGRS_OUT_OF_THEATRE_MARGIN_M = 20_000.0
 
 #: Upper bound on the number of distinct kind names `/find_place_by_name`'s
 #: `kinds=` query param may carry -- `plans/wm-m11-stage3/security-
@@ -280,6 +290,48 @@ def _line_of_sight_response(
     return 200, {"clear": clear}
 
 
+def _mgrs_to_position_response(
+    conn: sqlite3.Connection, theatre: str, params: dict[str, str]
+) -> tuple[int, Any]:
+    """`(status, body)` for `/mgrs_to_position` -- the one new capability
+    this stage adds: MGRS string -> DCS `(x, z)`, the inverse of
+    `describe_position`'s own `mgrs` field (`plans/mi-brief-nav-edit/
+    plan.md`). Refuses (`400`) a position that resolves outside the
+    built region's own bbox by more than `_MGRS_OUT_OF_THEATRE_MARGIN_M`
+    -- reuses `store.reader.feature_layer_bbox` rather than a new
+    per-theatre bound (Decision U2, "do not reinvent the wheel")."""
+    mgrs = params.get("mgrs")
+    if mgrs is None:
+        return 400, {"error": "missing required query param 'mgrs'"}
+
+    try:
+        lat, lon = mgrs_to_wgs84(mgrs)
+    except ValueError as exc:
+        return 400, {"error": f"could not parse MGRS {mgrs!r}: {exc}"}
+
+    try:
+        x, z = wgs84_to_dcs(theatre, lat, lon)
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
+    bbox = feature_layer_bbox(conn, kinds=None)
+    if bbox is not None:
+        min_x, max_x, min_z, max_z = bbox
+        margin = _MGRS_OUT_OF_THEATRE_MARGIN_M
+        if not (
+            min_x - margin <= x <= max_x + margin
+            and min_z - margin <= z <= max_z + margin
+        ):
+            return 400, {
+                "error": (
+                    f"MGRS {mgrs!r} resolves outside the built region for "
+                    f"{theatre!r} (more than {margin:.0f} m past its bbox)"
+                )
+            }
+
+    return 200, {"x": x, "z": z}
+
+
 class _TheatreConnectionCache:
     """The `world_model_dir` mode's per-theatre lazy connection pool --
     see the module docstring's "The new `world_model_dir` mode" section
@@ -355,6 +407,9 @@ def _make_handler(
             if path == _LINE_OF_SIGHT_PATH:
                 self._handle_line_of_sight(params)
                 return
+            if path == _MGRS_TO_POSITION_PATH:
+                self._handle_mgrs_to_position(params)
+                return
             self._respond_json(404, {"error": f"not found: {path}"})
 
         def _handle_describe_position(self, params: dict[str, str]) -> None:
@@ -384,6 +439,15 @@ def _make_handler(
                 self._respond_json(400, {"error": str(exc)})
                 return
             status, body = _line_of_sight_response(conn, theatre, params, los_samples)
+            self._respond_json(status, body)
+
+        def _handle_mgrs_to_position(self, params: dict[str, str]) -> None:
+            try:
+                _require_theatre(params, theatre)
+            except ValueError as exc:
+                self._respond_json(400, {"error": str(exc)})
+                return
+            status, body = _mgrs_to_position_response(conn, theatre, params)
             self._respond_json(status, body)
 
         def _respond_json(self, status: int, body: Any) -> None:
@@ -422,6 +486,9 @@ def _make_multi_theatre_handler(
                 return
             if path == _LINE_OF_SIGHT_PATH:
                 self._handle_line_of_sight(params)
+                return
+            if path == _MGRS_TO_POSITION_PATH:
+                self._handle_mgrs_to_position(params)
                 return
             self._respond_json(404, {"error": f"not found: {path}"})
 
@@ -477,6 +544,14 @@ def _make_multi_theatre_handler(
                 return
             conn, theatre = resolved
             status, body = _line_of_sight_response(conn, theatre, params, los_samples)
+            self._respond_json(status, body)
+
+        def _handle_mgrs_to_position(self, params: dict[str, str]) -> None:
+            resolved = self._resolve(params)
+            if resolved is None:
+                return
+            conn, theatre = resolved
+            status, body = _mgrs_to_position_response(conn, theatre, params)
             self._respond_json(status, body)
 
         def _respond_json(self, status: int, body: Any) -> None:
