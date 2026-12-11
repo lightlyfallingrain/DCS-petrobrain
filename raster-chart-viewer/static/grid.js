@@ -187,7 +187,7 @@
     // to fix the soviet snail grid system ... use MGRS squares as the basis, split them into 9 major
     // squares, split each major square into 9 sub-squares ... thick guidelines divide section into 3
     // parts, thin guidelines divide into 9 parts ... no labels"): `options.variant === "snail"`
-    // makes the same 100 km tool (frame, grab, turn, edge ticks) with thick lines at thirds and
+    // makes the same 100 km tool (frame, grab, turn; no edge ticks, U58) with thick lines at thirds and
     // thin lines at ninths, unlabelled, as kind "snail". Built as a variant, not a copy, so the
     // two cannot drift apart.
     core.createController = function (options) {
@@ -292,7 +292,8 @@
             // frame on all four sides; none at the 10 km lines (those carry a line and a label).
             // Left out when 1 km is under TICK_MIN_SCREEN_PX on screen.
             var kmPx = CHART_PX_PER_KM * scale;
-            if (kmPx >= TICK_MIN_SCREEN_PX) {
+            // U58 (user, 2026-12-11, on the snail grid: "no tick marks at the edges").
+            if (!snail && kmPx >= TICK_MIN_SCREEN_PX) {
               ctx.strokeStyle = INK;
               ctx.lineWidth = 1;
               ctx.beginPath();

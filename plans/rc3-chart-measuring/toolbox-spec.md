@@ -306,3 +306,6 @@ out, instead of fixed km sizes.
   thin lines at the ninths (11.1 km), no labels. Built as a variant of `grid.js`
   (`createController({variant: "snail"})`) rather than a copied file, so the two cannot drift.
   The edge ticks were kept (a km scale, not labels). Toolbox: below the MGRS grid.
+
+- **U58** (user, 2026-12-11, on the snail grid: *"no tick marks at the edges"*): the snail grid
+  has no edge ticks; the MGRS grid keeps its own (U55).
