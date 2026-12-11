@@ -143,3 +143,36 @@ record of what Petrovich saw.
 - When you measure on the F10 map instead of the chart viewer, which north do you read the
   bearing against?
 - Should the old "mark here" answer "mark 3" too, instead of today's "mark 3 set"?
+
+### Answers (user, 2026-12-11)
+
+Asked as: 1 PTT-release ground point · 2 "say again" for not understood · 3 "unable, not on this
+map" for an unknown square / off-map mark · 4 "heading" as a second wording of "bearing", grid
+north · 5 old "mark here" reads back "mark N" · A misheard-number risk · B bearing from ownship,
+and which north. Verbatim:
+
+> *"1 - yes. Marks are x,y, not z. No altitude.*
+> *2 - "say again"*
+> *3 - as recommended*
+> *4 - accept "heading/bearing" interchangable*
+> *5 - as resommended*
+>
+> *A - acceptable for now. Player should use "1 5 km".*
+> *B - I might. Cockpit instruments show true heading. F10 map can show true and/or magnetic as
+> player chooses. For now, simply use grid heading."*
+
+So:
+
+- **E1 holds, and is sharpened: a mark is a map point (x, z) with no altitude at all** — not
+  "on the ground" (terrain elevation) as `BL-19.md`'s settled list says. That entry's line is
+  superseded by this answer. Position taken at PTT release. The old "mark here"/"mark this
+  position"/"remember this location" get the same fix.
+- **E5 holds**: not understood → "say again"; understood but impossible → "unable, <why>";
+  unknown square or off-map → "unable, not on this map".
+- **"heading" and "bearing" are interchangeable** in mark commands, both grid north.
+- **Old mark wordings read back "mark N"**, like the new ones.
+- **Misheard numbers: accepted risk for now.** The player's own mitigation is digit-by-digit
+  speech ("1 5 km"), so the distance slot must accept digit-by-digit numbers.
+- **North: grid, for every mark bearing, including a future bearing from ownship.** The user's
+  F10 note: cockpit instruments show true heading; the F10 map shows true and/or magnetic as the
+  player chooses. Grid for now regardless. A bearing from ownship is "I might" — not requested.
