@@ -28,7 +28,7 @@ mypy_path = "src:tests:tools:../dcs-coords/src"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "tools"]
 
 [tool.ruff.lint.isort]
 # See world-model/pyproject.toml for why this is declared explicitly rather
