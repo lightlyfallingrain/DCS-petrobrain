@@ -137,6 +137,12 @@ switched off on 64m anyway ([[RC-B2]]). It is left to RC-B2.
 
 **Stage 2 — chart fit (Syria, 32m tier)**
 
+> **Partly superseded 2026-12-11 by "Stage 2, revised (U10/U11): hybrid click calibration"**
+> below. The fit is now per paper sheet, built from the user's clicks plus automated alignment.
+> Its files are listed there. Two items in this list change if U12 is accepted:
+> `fits/syria-32m.json` and `fits/syria-32m.points.json` are no longer committed. The rest stays
+> as the record of what gate runs 1-4 built.
+
 - `world-model/tools/export_chart_control_features.py` — new. It reads, read-only, the DCS
   features with DCS-authoritative x/z and writes them as JSON:
   - navaids from `beacons.lua`, through the existing `dcs_data.beacons` parser;
@@ -393,7 +399,8 @@ wait for the real fit. Suggested batches: **[1]**, then **[3, 4]** built back to
 
    No behaviour change anywhere. This is a refactor, so it takes the Refactor sequence; the
    aligners skip it.
-2. **Stage 2 — Syria 32m fit, gated.**
+2. **Stage 2 — Syria 32m fit, gated.** *(2b-2e superseded 2026-12-11 by "Stage 2, revised
+   (U10/U11)" below. Stages 2.1-2.6 there replace them. The U6/U7 gate is unchanged.)*
    - **2a recon (investigator).**
      - Confirm or refute `Airbase.getRunways()` on 2.9.32, and its fields, against the installed
        `Scripts/` and Hoggit.
@@ -667,6 +674,483 @@ rather do combintation of my clicking and then automated alignment."* So: a hybr
 supplies a few clicks, automation does the per-sheet alignment; sheet borders are drawn on the
 map (temporary is acceptable); whole-map coverage is the eventual goal; well under 100 clicks.
 
+### Stage 2, revised (U10/U11): hybrid click calibration
+
+Architect pass, 2026-12-11, opus. Base `bc3e5402`. It replaces 2b-2e above. Stage 1, Stages 3-4,
+the U6/U7 gate, U8's zone rule and Stage 5 are unchanged.
+
+#### Goal
+
+Give each paper sheet of the Syria 32m mosaic its own chart px <-> DCS x/z placement, good enough
+for the U6 navaid bar. Automation does the alignment. The user's clicks cover only what automation
+cannot settle. The sheet borders and each sheet's state are drawn on the chart, so the user can
+see where a click is needed.
+
+#### Effort/value, first
+
+- **The hybrid is option (a) from gate run 4 plus a small click interface.** Per-sheet placement
+  is the automated part either way. The clicks only fill the cases where automation is
+  under-determined (a sheet whose seam neatlines may belong to its neighbour) or wrong (a
+  mis-detected seam). The cost above (a) is the overlay and the click capture, roughly Stages
+  2.2-2.3 below. That overlay is the "borders drawn on the map" the user asked for, so it would be
+  needed anyway.
+- **The cheaper alternatives do not reach the goal.** The global TM fit (option c) is 286 m
+  median, but up to 10.6 km at a held-out sheet, so some waypoints would land kilometres off.
+  Clicks alone without automation (U10 as first scoped) cost more than 100 clicks.
+- **A cost the brief did not state: the precise line localiser is gone.** The scratch folder
+  (`chartfit4/`) no longer exists, so `linemeas.py`, `jogs.py` and the survey files must be
+  rebuilt from their description in `stage2-gate-run4-progress.md`. Stage 2.1 budgets for that.
+  This time the code is committed, so it cannot be lost again.
+- **Scale:** about 2,500-3,500 lines, tests included, spread over the tool, the server and the
+  page. About two user sessions at the desk (look at the borders; click about 30 times) and one
+  navaid-click session (about 12 clicks). No flight until Stage 5.
+
+#### What the evidence already fixes
+
+- The mosaic is built from **paper sheets about 2° of latitude tall**. Their seams lie **on
+  whole-degree graticule lines**, with jogs up to 46 px (about 1.5 km). Seen so far: horizontal
+  seams at 32, 34, 36 and 38°N, and vertical seams at 32, 35 and 37°E. The pattern is not a
+  regular grid, so it is measured, never assumed. The series looks like a TPC (2° × 3° sheets,
+  each its own LCC), but nothing in this design depends on that.
+- **Paper sheets are not the 16 DDS sheets.** `chartfit_solve.sheet_id_for_px` (8192 px blocks)
+  and `ControlPoint.sheet` refer to the DDS files. HQ "sheets" (`sheets.py`) are a third meaning.
+  New code calls the scanned sheets **paper sheets** (`PaperSheet`, ids `P01…`) and never just
+  `sheet`.
+- **Line localisation is precise** (per-band fits 18-37 m). The failure was the sheet structure,
+  not the pixels. Run 3's ±10-15 px picks came from the older band-density method, which is not
+  reused.
+- **Each sheet's own interior lines do not determine its placement.** A 2° × 2° sheet has one
+  interior meridian and one interior parallel. Its four neatlines are what constrain it, and at a
+  seam only one of the two sheets' neatlines is visible. Which one is the **seam ownership**
+  question. It is the main thing the clicks resolve.
+- **Estimated sheet count: about 20-25 over Syria's mosaic,** including partial and edge sheets.
+  This is inferred from the mosaic's extent and about 2° × 2-3° sheets. Stage 2.1 measures it, and
+  the click budget below scales with it.
+
+#### The model
+
+- **Per paper sheet:** chart px -> sheet affine (6 parameters) -> projected metres -> **one map
+  projection shared by every sheet** -> lat/lon -> `dcs_coords.wgs84_to_dcs`. This is
+  `ProjectionModel`, already built in `chartfit_solve.py`. Only its affine becomes per-sheet.
+- **The shared shape** is TM lon₀, about 39.1°, the run-4 best. It is found by a 1-D scan over the
+  shape: at each value, every sheet's affine is fitted independently (cheap) and the robust total
+  residual is summed. Joint fitting of more than 150 parameters is not needed.
+  - Why shared is enough: two conformal projections over one 2° × 3° sheet differ by about 10 m of
+    scale/rotation drift, far under the bar.
+  - Escalation: a sheet whose residuals show a systematic bow gets its own shape. This happens
+    only if Stage 2.4 sees that bow. Not built up front.
+- **Control data per sheet** (all are 1-D samples, which `ChartControl` already supports):
+
+  | data | constrains | role |
+  |---|---|---|
+  | black whole-degree graticule, **incl. the neatlines it owns** | across-line position | fit |
+  | 1′ ticks along every graticule line | along-line position (the weak direction) | fit |
+  | user crossing clicks (2-D, snapped to the local line intersection when within 4 px) | everything; settles ownership | fit, weight from ±1.5 px |
+  | teal UTM 100 km lines and 10 km ticks, **forced zone, each side of 36°E in its own zone** | independent ink | **held out only, never fitted** |
+
+  The 1′ ticks are **unverified on this chart**. Run 4 inferred "about 60 per degree" but never
+  measured them. Stage 2.1 confirms them by crop. If they are missing, the along-line constraint
+  comes only from crossings and clicks, which means more anchor clicks (see the risks).
+- **Robust fit:** the existing Huber Gauss-Newton with 4-sigma rejection (`fit_projection_model`),
+  restricted to one sheet's controls with the shape fixed.
+- **Seam ownership, automated first.** For each seam segment, fit both neighbouring sheets three
+  times: with the seam samples given to A, given to B, and given to neither. The assignment under
+  which those samples sit within 2 robust sigmas of their sheet, with the other sheet unaffected,
+  wins. A tie means unresolved, and the sheet's verdict becomes "needs a click".
+- **Held-out validation, per sheet:**
+  - leave-one-line-out over that sheet's black lines (a neatline counts as a line);
+  - the teal lines and ticks in the sheet, never fitted;
+  - any optional "check click" the user made.
+
+  **Verdict (first cut, U14):**
+  - **good:** leave-one-line-out median ≤ 40 m and max ≤ 100 m; teal median ≤ 60 m where the
+    sheet has teal; at most 20% of samples rejected.
+  - **needs a click:** under-determined (fewer than two independent constraints per axis after
+    ownership) or ownership unresolved. The tool names *which* crossing to click: the interior
+    crossing nearest the sheet centre, otherwise a corner on its own side of a seam.
+  - **bad:** enough data, but the bar is failed. The likeliest cause is a wrong seam map, so the
+    tool marks the seam segment with the largest rejected-sample cluster.
+  - **no data:** no lines found, for example a blank margin. Such a sheet is left out of the fit,
+    so an HQ mark there is refused as off-chart, never guessed.
+
+  Why these numbers: they leave about half the U6 bar (median 100 m) for navaid-symbol picking
+  (±1-2 px, 32-64 m) and any DCS-vs-chart offset.
+
+#### The sheet map: detection, drawing, correction
+
+- **Candidate edges** are every whole-degree graticule segment between two adjacent 1° × 1°
+  cells, located in px by the localiser (so they follow the real printed line, jogs included).
+- **The seam score per segment** combines three independent signs:
+  1. **Jog:** at each crossing on the segment, the offset of the crossing line on either side
+     (`jogs.py` method, rebuilt). Above 4 px on two or more crossings counts as a seam. **A jog
+     near 0 does not refute a seam**: two sheets can be aligned by chance (run 4 saw ≤4 px at
+     33/35/37°N).
+  2. **Tint step:** the median background colour in 30 px strips on either side of the line,
+     excluding ink. A step larger than 3× the within-side variation counts.
+  3. **Doubled line:** two line peaks 3-60 px apart along the segment. This is the hidden
+     neighbour's neatline peeking through.
+- **Assembly:** cells joined across non-seam segments become sheets. A sheet that is not a
+  rectangle of cells, or a segment whose signs disagree, is drawn as **unsure**.
+- **Drawn on the chart** (temporary, behind a "Calibrate" toggle, 32m tier only), in chart px
+  along the measured line traces, never through a DCS-coordinate fit:
+  - a confident seam is a thick magenta line; an unsure one is dashed magenta;
+  - a non-seam degree segment is thin grey, shown only with "lines";
+  - each sheet is a translucent fill coloured by verdict (green good, amber needs a click, red
+    bad, none for no data), with its id and residual (`P07 · 31 m`);
+  - each requested click is a target ring, labelled, for example, *"click 35°N 37°E"*.
+- **Correction:** one tap on a segment cycles it through auto, seam and not seam. That user
+  override always beats automation, including on every later re-run.
+
+#### What the user clicks, and why each click is worth it
+
+All clicks are **taps in Hand mode** while "Calibrate" is on. A drag still pans, and the pens and
+chart tools are unaffected. A tap lands on the nearest thing within 25 screen px: a seam segment
+toggles; a crossing records a point. The crossing's lat/lon label is prefilled from the nearest
+predicted crossing, so nothing is typed. Every click can be undone.
+
+| click | why it is worth a click | per sheet | Syria estimate |
+|---|---|---|---|
+| **Seed crossing** | Gives the first prediction, so the localiser knows where to look. The operator can read 4-7 crossings off crops instead, as in runs 1-4. | none | **0-4** (0 if the operator seeds) |
+| **Seam toggle** | Fixes the sheet map where the three signs fail. A wrong map is the one error no amount of fitting can repair. | 0-1, only where drawn unsure or wrong | **about 5-10** |
+| **Anchor crossing** | One 2-D, uniquely identified point. It fixes the translation automation cannot, and settles seam ownership as a side effect. | 0-2, only on sheets marked "needs a click" | **about 10-20** |
+| **Check crossing** (optional) | Held out, never fitted. For a sheet the user doubts. | 0-1 | **0-5** |
+| **Total, calibration** | | **typically 0-2, at most 3** | **about 20-40** |
+| Navaid symbol (the U6/U7 gate, Stage 2.5) | The acceptance measurement, not calibration. Counted separately. | | about 12-15 |
+
+**Hard stop:** if calibration needs more than 60 clicks, the automation is failing. The tool stops
+asking and Stage 2.4 reports to the user with the numbers and a picture. Clicking more is not the
+answer.
+
+#### Where code runs, and why
+
+- **Browser (`static/calibration.js`):**
+  - draws the overlay;
+  - captures taps and sends them;
+  - polls for results.
+
+  It holds no fitting logic and no lat/lon maths. The labels come from the server.
+- **Viewer server (runtime, Pillow-only, runs on Windows):**
+  - stores the clicks (written by the user) and the results (written by the tool), with
+    validation and revisions;
+  - serves both to the page and the tool;
+  - writes the runtime fit file when the tool delivers one.
+
+  **No image work and no projection maths** happen in the server, so its one dependency is
+  unchanged.
+- **Offline tool (`tools/fit_chart.py calibrate`, runs in WSL):**
+  - localises lines and ticks from the installed zip (read-only, in memory);
+  - detects seams, fits per sheet, validates and writes verdicts;
+  - builds the runtime fit (`dcs_coords`/pyproj).
+
+  It talks to the server **over HTTP** (`send_test_sheet.py`'s pattern, the project's
+  cross-boundary norm), because the server runs as Windows `python.exe` and the tool in WSL.
+  With `--watch` it polls the click revision every 2 s and re-solves only the affected sheets.
+  The line samples are cached on disk, and one sheet's fit takes well under a second. So a click
+  is answered in a few seconds, and only the first localisation pass (minutes) waits on the zip.
+- **Why not the server:** fitting needs lat/lon -> DCS x/z (pyproj, or a second copy of
+  `dcs_coords`'s maths) and, practically, numpy for the localiser. Both would break the
+  Pillow-only runtime, and the duplicate would break "one place coordinate maths lives".
+
+#### Storage: what is committed, what stays on the user's machine
+
+| artifact | where | writer | committed? |
+|---|---|---|---|
+| clicks: `calibration-<terrain>-<tier>.clicks.json` | server `--state-dir` (`raster-chart-viewer/state/`, gitignored), in the Windows checkout | page, through the server | **no** |
+| results (sheet map, traces decimated to 1 point per 50 px, per-sheet models, verdicts, requested clicks): `calibration-<terrain>-<tier>.results.json` | the same | tool, through the server | **no** |
+| runtime fit: `fits/<terrain>-<tier>.json` | `<state-dir>/fits/`, the new default `--fits-dir` (U12) | tool, through the server | **no** (U12; supersedes "committed" above) |
+| line/tick sample cache | the tool's `--cache-dir` (WSL, gitignored) | tool | **no**, DCS-derived |
+| backup: `fit_chart.py calibrate --export <path>` | wherever the user chooses | tool | no |
+| code, synthetic tests, the research note (summary numbers only: sheet count, per-sheet residual stats, the gate result) | repo | | **yes** |
+
+- **One writer per file.** Clicks and results are separate files with separate writers, each
+  replaced atomically (`os.replace`, the `SheetStore` pattern).
+- **Chart fingerprint.** Every artifact carries a fingerprint of the chart zip's directory: the
+  CRCs and sizes of the tier's entries, which is cheap and needs no decoding. After a DCS update
+  changes the chart, the server refuses stale results, the overlay says "chart changed", the
+  clicks are kept but flagged, and the old fit is not loaded.
+- **Provenance on every record:**
+  - a click carries its raw px, snapped px, the label's lat/lon, `px_source: "user_click"`,
+    `uncertainty_m` and its time;
+  - a fit carries `source`, `confidence`, `dcs_version`, the fingerprint, the click revision it
+    was built from, and per-sheet residual stats.
+
+#### Runtime fit format (changes to `chartfit.py`)
+
+- **One `AffinePiece` per good sheet, in DCS x/z.** It is fitted by densely sampling the composite
+  (DCS x/z -> lat/lon -> sheet model -> px). Its maximum approximation error is recorded, and the
+  tool refuses to write a piece whose error is above 5 m. Both maps are conformal and the sheet is
+  small (see the model), so an affine is expected to fit. A quadratic piece is added only if a
+  measured piece exceeds 5 m.
+- **New: an optional `region` polygon in DCS x/z** (the sheet's lat/lon box, densified, mapped
+  through `dcs_coords`). The box stays as a quick pre-check. A lat/lon box is rotated by up to
+  about 5° in DCS x/z at Syria's west edge, so a plain box would overlap its neighbour.
+- **Ownership on a shared edge is single-valued.** A point counts as inside a region when it is
+  inside the half-open polygon, and the pieces are ordered, so a point on a seam maps to exactly
+  one sheet.
+- **`sheets.py` polyline conversion splits a segment where it crosses a region edge.** The line
+  then shows the same jog the printed chart shows. Without the split, a straight segment across a
+  seam would sit up to half a jog (about 750 m) off the paper on one side. This is the one change
+  that reaches outside the fit.
+
+#### Affected Modules / Files (revised Stage 2)
+
+- `raster-chart-viewer/tools/chartlines.py` — new (offline; numpy if U13).
+  - Directional line-profile localiser for black and teal ink: contrast > 25, one dominant peak,
+    FWHM < 8 px, coverage ≥ 75%.
+  - 1′ tick localiser and the three seam signs.
+  - Decodes from the zip through `discovery`/`mosaic`/`ddsmip`.
+- `raster-chart-viewer/src/raster_chart_viewer/paper_sheets.py` — new, pure, offline-half (like
+  `chartfit_solve.py`).
+  - `PaperSheet`, sheet-map assembly from segment scores plus overrides, ownership resolution.
+  - Per-sheet fit over `fit_projection_model` with the shape fixed, the shape scan, the held-out
+    checks, the verdict and the requested clicks.
+  - `build_runtime_pieces`, with the projection callback injected so the module stays pyproj-free.
+- `raster-chart-viewer/src/raster_chart_viewer/calibration.py` — new, runtime.
+  - `CalibrationStore`: one per (terrain, tier), lock-guarded, two files.
+  - Click and results schema validation (finite, bounded), the revision, the fingerprint check.
+- `raster-chart-viewer/src/raster_chart_viewer/chartfit.py` — `region` polygons, half-open
+  containment, the fit's new provenance fields (fingerprint, click revision, per-sheet stats).
+- `raster-chart-viewer/src/raster_chart_viewer/sheets.py` — polyline split at region edges.
+- `raster-chart-viewer/src/raster_chart_viewer/server.py` — the routes below.
+- `raster-chart-viewer/src/raster_chart_viewer/__main__.py` — `--fits-dir` defaults to
+  `<state-dir>/fits` (U12).
+- `raster-chart-viewer/tools/fit_chart.py` — `calibrate [--once|--watch|--export]`,
+  `navaid-gate`, `build-fit`. `local-gate` and `grid100-gate`, and their solver code, are removed
+  in Stage 2.6 (superseded; git keeps them).
+- `raster-chart-viewer/static/calibration.js` — new.
+  - Pure core: parse the results JSON, style per verdict and confidence, hit-test a tap against
+    the nearest segment or crossing, tap-vs-drag, the click payload.
+  - DOM wiring: its own `#calib-overlay` canvas, projected with `imageToViewerElementCoordinates`
+    as `drawing.js` does (image coords are chart px on 32m); a 3 s poll while on.
+- `raster-chart-viewer/static/index.html` — the "Calibrate" and "lines" toggles, the canvas, the
+  script tag.
+- Tests:
+  - `tests/test_paper_sheets.py`, `tests/test_calibration.py`, `tests/test_chartlines.py` (on
+    Pillow-drawn synthetic charts);
+  - additions to `test_chartfit.py`, `test_sheets.py` and `test_server.py`;
+  - `tests/js/calibration.test.mjs`;
+  - the missing synthetic tests for `fit_projection_model` (run 4's "not yet built").
+- `raster-chart-viewer/pyproject.toml` — `fit = ["pyproj>=3.6", "numpy>=…"]` if U13.
+- `raster-chart-viewer/CLAUDE.md` — Structure, API, Testing, and the "paper sheet" naming.
+- `raster-chart-viewer/research/2026-12-xx-syria-32m-paper-sheet-calibration.md`.
+
+**Existing constants checked.** In `chartfit_solve.py`: `SHEET_PX` (DDS, a different concept),
+`PROJECTION_PX_CENTRE`, and the 4-sigma rejection. In `fit_chart.py`: the teal and black
+classifiers. In `sheets.py`: the poll and caps. In `hq-sheets.js`: the 5 s poll. No existing
+constant governs seam thresholds, verdict bars or the tap radius. All of them are new, declared as
+module constants with `#:` comments. `tuning.py` does not exist outside body-layer, so this is
+noted, not improvised.
+
+#### API additions (LAN, no auth, the same posture and body cap as `/api/v1`)
+
+| Method, path | Writer | Body | Success | Errors |
+|---|---|---|---|---|
+| `GET /api/v1/calibration/<terrain>/<tier>?since=<rev>` | page, tool | — | `{clicks_revision, results_revision}`, or those plus `clicks` and `results` | 404 |
+| `POST …/calibration/<terrain>/<tier>/clicks` | page | `{kind: seed\|anchor\|check\|seam_toggle\|navaid, px, label…}` | 201 `{id, clicks_revision}` | 400 (non-finite, px off the mosaic, unknown kind); 429 at 500 clicks |
+| `DELETE …/clicks/<id>` | page (undo) | — | 200, revision += 1 | 404 |
+| `PUT …/calibration/<terrain>/<tier>/results` | tool | results | 200 | 400; 409 `stale` (fingerprint mismatch, or `based_on_clicks_revision` > current) |
+| `PUT /api/v1/fits/<terrain>/<tier>` | tool | fit | 200; written to `<state-dir>/fits/`, **loaded at the next server start** (U17) | 400 (`load_fit`'s own refusals); 409 if the gate is not passed |
+
+Every number goes through `math.isfinite` at parse. NaN or Infinity takes the 400 path, the same
+as a missing field (`_reject_json_constants`, reused).
+
+#### Design Overview (diagrams)
+
+**The calibration loop.** A click goes in; a per-sheet verdict and the next requested click come
+back.
+
+```mermaid
+flowchart TB
+  U(["User at the desk, viewer open, Calibrate on"]) -->|"tap: seam toggle, crossing, check"| PG["Page: calibration.js<br/>hit-test, label from nearest predicted crossing"]
+  PG -->|"POST clicks"| SV["Viewer server<br/>CalibrationStore: validate, append,<br/>clicks_revision += 1, persist"]
+  TL["Tool: fit_chart.py calibrate --watch<br/>(WSL)"] -->|"GET calibration?since, every 2 s"| SV
+  SV -->|"new clicks"| TL
+  TL --> L["Line and tick samples<br/>(cached; first pass reads the zip)"]
+  L --> SM["Sheet map: jog + tint + doubled line per segment,<br/>user overrides always win"]
+  SM --> OW["Seam ownership: A / B / neither,<br/>anchor clicks decide ties"]
+  OW --> FT["Per-sheet affine, shared TM shape,<br/>Huber + 4-sigma rejection"]
+  FT --> HO["Held out per sheet: leave-one-line-out,<br/>teal lines + ticks (never fitted), check clicks"]
+  HO --> V{"Verdict per sheet"}
+  V -->|good| G["green"]
+  V -->|"needs a click"| N["amber + target ring:<br/>which crossing to click"]
+  V -->|bad| B["red + suspect seam marked"]
+  G & N & B -->|"PUT results (based_on_clicks_revision)"| SV
+  SV -->|"page polls every 3 s"| PG
+  PG -->|"overlay redrawn: borders, tints, rings"| U
+  V -->|"all sheets good or no data"| GATE["Stage 2.5: navaid clicks, U6/U7 gate,<br/>build-fit, PUT fits"]
+```
+
+**Who owns what.**
+
+```mermaid
+flowchart LR
+  subgraph repo["Repo (committed)"]
+    CODE["code + synthetic tests<br/>research note: summary numbers"]
+  end
+  subgraph win["User's machine: Windows python.exe, Pillow only"]
+    SRV["server.py + calibration.py<br/>validate, store, serve; no image work"]
+    CK[("state/calibration-*.clicks.json<br/>writer: page via server")]
+    RS[("state/calibration-*.results.json<br/>writer: tool via server")]
+    FF[("state/fits/syria-32m.json<br/>loaded at server start")]
+    CF["chartfit.py: per-sheet pieces,<br/>region polygons"]
+    SS["sheets.py: HQ marks,<br/>polyline split at seams"]
+  end
+  subgraph wsl["User's machine: WSL, fit group (pyproj, numpy?)"]
+    TOOL["fit_chart.py calibrate / navaid-gate / build-fit"]
+    CL["chartlines.py: localiser, ticks, seam signs"]
+    PS["paper_sheets.py: map, ownership,<br/>fit, held-out, verdict"]
+    CACHE[("line-sample cache<br/>DCS-derived, never committed")]
+    DC["dcs_coords: lat/lon to DCS x/z"]
+  end
+  subgraph br["Browser"]
+    CAL["calibration.js: overlay + taps"]
+    HQS["hq-sheets.js: HQ layers"]
+  end
+  ZIP[("DCS install RasterCharts zip<br/>read-only")]
+  ZIP --> CL
+  CL <--> CACHE
+  CL --> PS --> TOOL
+  DC --> TOOL
+  TOOL <-->|HTTP| SRV
+  SRV <--> CK & RS
+  SRV --> FF --> CF --> SS
+  CAL <-->|HTTP| SRV
+  HQS <-->|HTTP| SRV
+```
+
+**A sheet's verdict.**
+
+```mermaid
+stateDiagram-v2
+  [*] --> nodata: no lines found
+  [*] --> needsclick: under-determined or ownership tie
+  [*] --> bad: enough data, bar failed
+  [*] --> good: bar met on held-out data
+  needsclick --> good: anchor click resolves it
+  needsclick --> bad: anchor click contradicts the lines
+  bad --> good: seam toggled, re-solved
+  bad --> needsclick: seam toggled, now under-determined
+  good --> bad: a later override or click breaks it
+  good --> [*]: built into the runtime fit
+```
+
+#### Implementation Plan (revised Stage 2)
+
+Each stage ends with checks. The user can look from Stage 2.2 on.
+
+1. **Stage 2.1: localiser and sheet map, tool only.**
+   - Rebuild the line localiser and `jogs.py` as `chartlines.py`. Confirm the 1′ ticks by crop
+     and build their localiser if they exist. Add the seam signs and sheet assembly
+     (`paper_sheets.py`). The seed is an operator file of 4-7 crossings read off crops (the run 1-4
+     method) under `state/`.
+   - Write the missing synthetic tests for `fit_projection_model`.
+   - **Checks:**
+     - synthetic charts (Pillow-drawn lines with known offsets, injected jogs, tint blocks, blur,
+       noise): line position recovered to ≤ 0.5 px; every injected jog of 4 px or more found; no
+       false seam on a continuous line;
+     - **the real run reproduces run 4's jog table**, each jog within 2 px. This is the control
+       for "the rebuilt localiser is the precise one";
+     - the sheet count is reported.
+2. **Stage 2.2: borders on the map, read-only.**
+   - `CalibrationStore` with GET and `PUT results`.
+   - `calibration.js` overlay, with the "Calibrate" and "lines" toggles.
+   - `calibrate --once` pushes the Stage 2.1 results.
+   - **Checks:** server tests (schema, NaN, caps, atomic persist, stale-revision refusal); node
+     tests (parse, styling, segment projection).
+   - **User look #1** (desk): the drawn borders against the chart. The user's eye is the
+     acceptance for the sheet map, and this is where it is asked for.
+3. **Stage 2.3: clicks.**
+   - `POST`/`DELETE` clicks, tap capture in Hand mode, seam toggles, labelled crossing clicks,
+     undo.
+   - `calibrate --watch` re-assembles the sheet map with the overrides.
+   - **Checks:**
+     - node: tap vs drag; nearest-target hit-testing; the pen and chart tools are untouched while
+       Calibrate is on;
+     - tool: an override beats automation on every re-run;
+     - server: the revision rises on every click and undo.
+4. **Stage 2.4: per-sheet alignment and verdicts.**
+   - The shape scan, ownership resolution, per-sheet fit, held-out checks, verdicts and requested
+     clicks.
+   - The overlay gains tints and rings.
+   - **Checks:**
+     - synthetic: N sheets, each with its own known affine and jogs, ownership hidden. Every
+       affine is recovered to within 1 m on the ground, ownership is correct, a sheet stripped of
+       its neatlines reads "needs a click" and turns "good" after a synthetic anchor, and a
+       deliberately wrong seam reads "bad";
+     - real: a per-sheet table (lines, rejected samples, leave-one-line-out, teal).
+   - **User session #2:** about 30 minutes, clicking where asked. Stop and report at more than 60
+     clicks.
+5. **Stage 2.5: runtime fit and the navaid gate.**
+   - `build_runtime_pieces` and the `chartfit.py` regions.
+   - The `sheets.py` polyline split.
+   - `navaid-gate`: the page shows a 3 km search ring per gate navaid, never the predicted point
+     (U15). The user taps the printed symbol, and the residual is compared with the U6/U7 bar.
+   - `PUT fits` on a pass.
+   - **Checks:**
+     - each piece's approximation error ≤ 5 m;
+     - a point on a shared edge maps to exactly one piece;
+     - `px_to_xz(xz_to_px(p))` round-trips;
+     - a polyline across a seam gains the split point;
+     - **the gate** (≥ 12 navaids on ≥ 4 paper sheets, edges included, median ≤ 100 m, max
+       ≤ 200 m). Stop and report on either outcome, with an SVG of the residual vectors over the
+       sheet outlines, never the chart image.
+6. **Stage 2.6: cleanup and the research note.**
+   - Remove `local-gate`/`grid100-gate`. Update `CLAUDE.md`. Write the note.
+   - Then Stage 5 (`send_test_sheet.py --fit-check`, then flight) as planned.
+
+Batches for performance and security: [2.1] alone, because it is tool-only; [2.2, 2.3] together;
+[2.4, 2.5] together.
+
+#### Other terrains (RC-B5..B7)
+
+- The same pipeline, parameterised by terrain and tier. A small per-terrain profile holds the ink
+  classifier thresholds (re-sampled per series, investigator memory), the graticule spacing, the
+  UTM zone edges (already listed per map) and the fingerprinted zip set.
+- Each terrain starts with a short recon:
+  - does the seams-on-whole-degree-lines assumption hold?
+  - are 1′ ticks printed?
+  - which tier gets drawn on (Caucasus's zip-per-sheet layout may even hand us the sheet map)?
+- Then one click session each. Expect clicks of the same order, scaling with that terrain's
+  sheet count.
+
+#### Co-moving Fields (revised Stage 2)
+
+The clicks are written externally (the page); the results and the fit by the tool. All of it is
+new code, so each record type gets one constructor, and every update uses `replace()`, never a
+fresh literal.
+
+| Field | Written by | Transition | Must hold true after |
+|---|---|---|---|
+| `clicks_revision` (server) | page | click POST or DELETE | incremented and persisted before the 2xx |
+| `results.based_on_clicks_revision` | tool | `PUT results` | ≤ `clicks_revision`, refused otherwise; the page draws "updating…" while it is below |
+| segment `override` vs `auto` | page / tool | seam toggle | the next results honour the override; no auto re-detection ever clears it |
+| `chart_fingerprint` (clicks, results, fit) | tool computes, server compares | DCS update | a mismatch refuses results and fit; clicks are kept but flagged |
+| page "Calibrate" on/off vs drawing `mode` | page | toggle | taps are captured only in `hand` mode with Calibrate on; off removes the overlay and stops the poll; the pen and the store are untouched |
+| fit `calibration_clicks_revision` vs loaded fit | tool, server start | `PUT fits`, restart | the loaded fit names the click revision and fingerprint it was built from |
+
+#### Risks & Unknowns (revised Stage 2)
+
+- **A seam off a whole-degree line.** Every seam so far lies on one, but that is an observation
+  from about 15 jogs, not a rule. If Stage 2.1 finds a sheet whose picture changes away from a
+  degree line, the design has no click for it. Stop and show the user; do not build a free-form
+  seam tool unasked.
+- **1′ ticks absent or eroded** (DXT5 erases thin ink, runs 1-2). Without them each sheet is
+  weaker along its lines, so more sheets need anchor clicks, perhaps 2 instead of 0-1. The budget
+  still fits under 60 at 25 sheets.
+- **Sea and edge sheets** (Cyprus, the Mediterranean, the mosaic's east edge, where spacing
+  shrinks): few lines. Expect "needs a click" there. The east-edge anomaly may make one sheet
+  "bad" whatever is clicked. Reported, not hidden (E1).
+- **Navaid count (U6/U7):** 10-12 candidates, and they must fall on ≥ 4 paper sheets. See U18.
+- **Teal as held-out depends on independent ink.** If teal and black share a print shift (the
+  same plate), the teal check is weaker evidence than it looks. Leave-one-line-out does not have
+  this weakness, so the verdict requires both.
+- **Two processes during calibration** (the Windows server and the WSL tool). This is a desk-time
+  inconvenience only, and a run script can start both.
+- **Second-order effect:** the paper-sheet regions turn an HQ route line into a line with jogs at
+  the seams, which is correct (it follows the paper). It does mean MI's routes (MI-B9) are drawn
+  sheet-aware without MI knowing. The fingerprint also gives every later fit an automatic "chart
+  changed under you" check.
+
 ### Decisions Requiring User Input
 
 - **U1: If DCS features sit visibly off their printed counterparts, where does a circle go?**
@@ -694,3 +1178,33 @@ map (temporary is acceptable); whole-map coverage is the eventual goal; well und
 - **U6: The acceptance bar for "~100 m".** — recommend: **median at most 100 m and every check
   point at most 200 m**, over at least 12 DCS features on at least 4 sheets, edges included; why:
   "~100 m" read as typical error, with a ceiling so that no single waypoint is badly off.
+
+**Open, from "Stage 2, revised (U10/U11)" (2026-12-11):**
+
+- **U12: Keep the clicks, the results and the runtime fit on your machine only, never committed?**
+  The fit is read from `<state-dir>/fits/` (the new default), plus a `calibrate --export` backup
+  you put where you like. — recommend: **yes**; why: they are measurements of ED's chart pictures,
+  which the repo rule keeps out of git. A lost state dir costs one click session, and the export
+  covers that. This supersedes the earlier "`fits/syria-32m.json` committed".
+- **U13: Allow numpy in the offline `fit` dependency group** (tool only; the server stays
+  Pillow-only)? — recommend: **yes**; why: the line localiser profiles thousands of segments, and
+  pure Python would make the first pass slow and the code awkward. The runtime and Windows
+  deployment are unchanged.
+- **U14: Per-sheet "good" bar:** leave-one-line-out median ≤ 40 m and max ≤ 100 m, teal held-out
+  median ≤ 60 m, at most 20% of samples rejected? — recommend: **yes, as a first cut**; why: it
+  leaves half of U6's 100 m for picking the navaid symbol and any DCS-vs-chart offset.
+- **U15: The navaid gate's symbols are clicked by you in the viewer**, inside a 3 km search ring,
+  with the predicted point hidden. — recommend: **yes**; why: 12-15 taps instead of an agent
+  reading crops by eye (runs 1-3 had a false pick that way), and a hidden prediction keeps the
+  measurement honest.
+- **U16: During calibration, run the tool in WSL with `--watch` next to the Windows server**
+  (two processes, HTTP between them), rather than the server starting the tool itself? —
+  recommend: **watch**; why: it keeps pyproj and numpy out of the Windows runtime, and a click is
+  still answered in seconds.
+- **U17: A new fit takes effect at the next viewer restart**, not by a live swap. — recommend:
+  **restart**; why: it is a once-per-terrain event, and a live swap would add locking around
+  every HQ sheet store for no player benefit.
+- **U18: If fewer than 12 navaids qualify under U7** (the inventory has 10-12), accept the gate
+  on 10 or more over at least 4 paper sheets, with the median and max bars unchanged? — recommend:
+  **review the NDB homers first; if still short, yes**; why: the count is about coverage, and 10
+  well-spread navaids still test every region. The median and max are what protect the waypoints.
