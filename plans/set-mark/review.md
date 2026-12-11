@@ -250,3 +250,107 @@ REQUIRED FIXES — one new, small item: a Syria cross-band regression test
 band-crossing logic itself, the CLAUDE.md correction, and the ledger fix are all correct and need
 no further change. The band-table-vs-derive-from-bounds design question is resolved: keep the hand
 table as written; the "shared bbox" idea above is optional backlog, not a blocker.
+
+### Fix-round 2–3 review
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
+game; marks are in-game map positions spoken to a simulated Mi-24P crew member, nothing here
+touches real hardware.
+
+Reviewed `6e0cf042..8b939f03` (branch `feature/bl19-set-mark`; two code-bearing commits,
+`138e4bf7` round 2 and `8b939f03` round 3 — the Performance Reviewer/Security report commits in
+between carry no code), against `plans/set-mark/implementation.md`'s "Review-fix round 2" and
+"Review-fix round 3" sections, this file's own prior Fix 1 (Syria cross-band gap), and
+`[[BL-B156]]` (`plans/set-mark/security.md`).
+
+**Round 2 (Syria cross-band, this role's own required fix).** Confirmed by direct mutation, not
+by reading: dropped `"Syria"` from `_THEATRE_MGRS_BANDS` in `mark_geometry.py`, ran
+`test_resolve_snail_syria_cross_band_case_south_to_north`/`_north_to_south` — both fail (one on a
+~2,000 km-off wrong value, the other on `None`) — then restored the file and confirmed the
+restored `shasum` (`ef1792fca8f9e5235e4e990ba7581245654bace8`) matches the pre-edit copy exactly.
+The two new tests are real regression coverage for a genuine, independently-confirmed Syria
+defect, not decorative.
+
+**Round 3, Fix A (`[[BL-B156]]`).** Read `offset_from_mark`'s diff directly: the two new
+`math.isfinite` checks sit exactly where the backlog item's own suggested fix named them (on the
+UTM-offset intermediate before `utm_to_wgs84`, and on `new_lat`/`new_lon` before `wgs84_to_dcs`),
+and the origin's `wgs84_to_mgrs` call is now wrapped in the same `try/except ValueError` pattern
+the function's other two coordinate calls already used — closing the one of three unguarded sites
+the backlog item named that wasn't already behind a `try`. This is exactly the "Sane values,
+always" rule (root `CLAUDE.md`): a NaN/Inf intermediate is now rejected at the point it is
+produced, not by accident of an unrelated downstream comparison. The five new tests
+(`test_point_in_built_region_rejects_nan_and_inf`,
+`test_offset_from_mark_{nan,inf}_distance_returns_none_not_raise`,
+`test_offset_from_mark_at_voice_ceiling_stays_finite`,
+`test_offset_from_mark_far_over_the_ceiling_returns_none_not_raise`) each pin one of these sites
+directly, including the "ceiling still produces a normal result" case that confirms the guard
+isn't accidentally rejecting legitimate input. `distance_m`'s `ActionParam` ceiling moving from
+100,000,000 m to 1,000,000 m is a genuine tightening to the real reachable value, and the comment
+at the declaration correctly discloses the deliberate cross-subproject literal duplication (no
+sanctioned in-process import exists between audio-adapter and body-layer) and names both sides
+that must stay matched (`[[BL-B156]]`/U27). Grepped `rule_patterns.py` directly:
+`MARK_MAX_DISTANCE_M: Final[int] = 1_000_000` — matches.
+
+**Round 3, Fix B (Afghanistan mutation gap).** Confirmed by direct mutation, independently: popped
+`"Afghanistan"` from `_THEATRE_MGRS_BANDS`, ran both reworked Afghanistan cross-band tests — both
+now fail (one on a ~2,000 km-off wrong value, the other on `None`), where they previously passed
+unchanged under this same mutation (this role did not re-check that claim before this round, only
+trusted the implementer's own report of it last round; it is correct) — then restored the file
+and confirmed the restored `shasum` matches. The south-to-north widening (30.0/34.0 ->
+30.0/38.0 °N, both inside Afghanistan's own real 29.7358–38.4958 extent) is a clean fix: it is a
+real in-map pilot scenario and now actually exercises the table entry.
+
+**The north-to-south case needs a closer look — this is the one the brief specifically flagged.**
+The reworked fixture's target sits at 24.5 °N, which is outside Afghanistan's real registered
+extent (29.7358–38.4958), paired with a tightly-sized 100 km region around that off-map target
+instead of the file's usual ownship-centred region. I confirmed directly (sweeping real
+in-extent pairings by hand) that implementation.md's own claim holds: no latitude pair both inside
+Afghanistan's real extent is far enough from band S's cycle-approximation midpoint (36 °N) to
+break `mgrs_to_wgs84`'s cycle heuristic in this direction — so **within the real, in-game map, this
+direction's cross-band resolution is already correct regardless of whether `"Afghanistan"` is in
+the table at all.** The test as written proves the mutation is caught; it does not, and cannot,
+prove a pilot would ever hit a real failure here, because the failure mode itself doesn't exist
+inside the real map for this direction. That is a materially different claim from the
+south-to-north fix, and from Syria's own north-to-south test (same shape, but Syria's real extent
+is `31.194762–37.999037` — I did not re-sweep whether an in-extent pairing exists for Syria in this
+direction; the implementer's note for Syria gives the same "other disambiguation rule starts
+preferring the wrong cycle" reason, not "no in-extent pair exists at all," so the two off-map
+fixtures may not be interchangeable in what they're actually proving).
+
+This is not a required fix: it is disclosed in full in both `implementation.md` and the test's own
+docstring, not hidden behind a passing assertion, and the artificial region (tightly sized around
+an off-map point, rather than this file's usual ownship-centred box) could not occur from a real
+built-region/mark combination in play — so the test does not create false confidence about
+in-flight behaviour, only about what the regression suite's green run means for this one test.
+
+**Optional refinement** — the docstring already says "theatre=... only selects the projection fit
+used, which stays valid well outside the theatre's real built extent" but does not say the
+corollary this review found: that *in-extent*, this direction is already correct with or without
+the table entry, so the real risk this test guards against is narrower than "a pilot could hit
+this." Worth one added sentence, here or in `[[BL-B156]]`'s own file, so a future reader doesn't
+read a green `cross_band_case_north_to_south` test as proof the in-map scenario was ever at risk.
+Not blocking — the surrounding prose is already honest about the off-map target, just not about
+this specific implication.
+
+**Checks run directly** (this worktree, not trusted from the report): `ruff format --check`
+clean on everything the diff touched (the two pre-existing, unrelated `research/*.md` reformats
+round 2 already disclosed are still the only findings, confirmed unrelated to this diff);
+`ruff check` — all checks passed; `cd body-layer && .venv/bin/mypy src` — clean, 103 source files;
+`.claude/scripts/fast-tests.sh body-layer` — 3400 passed / 4 xfailed, plus one unrelated flaky
+failure (`test_mission_reading_client.py::test_request_full_polls_until_done_and_deposits_each_state`,
+a timing-sensitive poll-state test untouched by either fix round) that passes cleanly in
+isolation — not a regression from this branch; `tools/check_rules.py` — `ok: 4 rule file(s)
+checked` (audio-adapter's own wording check still skipped, no venv in this worktree, matching
+every prior round — audio-adapter has no source change in this diff range, confirmed by `git diff
+--stat` against `audio-adapter/`). Count differs slightly from implementation.md's stated 3401
+(this run shows 3400 plus the one unrelated flaky failure, which passes alone) — not a discrepancy
+in this branch's own tests, all of which pass.
+
+### Fix-round 2–3 verdict
+APPROVED. Round 2's Syria tests and round 3's `[[BL-B156]]` guards/tests and Afghanistan
+south-to-north rework are all correct, verified by mutation, and properly scoped. The
+north-to-south Afghanistan (and, by the same shape, Syria) fixture does not prove what a
+same-named south-to-north fixture proves — it pins the mutation via a target outside the real map,
+not a reachable pilot scenario — but this is disclosed, not hidden, does not misrepresent
+production behaviour, and is not worth another review cycle to word more precisely. Logged as an
+optional refinement for whoever next touches this file or `[[BL-B156]]`.
