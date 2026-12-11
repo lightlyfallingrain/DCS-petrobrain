@@ -456,8 +456,9 @@
 
   // H20 hit test: which part of the harppi `point` is on, most specific first --
   //   the pen (body, clamp and tip)            -> {zone: "handle", part: "marker"}  (draws)
-  //   the hinge block and grip                 -> {zone: "handle", part: "pivot"}   (swings)
-  //   the scale band (H24, when `bow` is given) -> {zone: "body", part: "band"}  (moves only)
+  //   the hinge block and grip ("head")        -> {zone: "body", part: "pivot"}   (moves; H26)
+  //   the scale band (H24, when `bow` is given) -> {zone: "body", part: "band"}  (moves; right
+  //                                                drag or touch drag sets the spread, H27)
   //   the needle arm, bar and point            -> {zone: "body"}  (moves; Shift: about the pen)
   //   the pen arm, hinge to pen                -> {zone: "handle", part: "penArm"} (swings;
   //                                                Shift: rotate-and-scale about the needle)
@@ -479,7 +480,7 @@
       distanceToSegment(point, parts.hinge, parts.gripEnd) <= parts.widthPx * 0.55 ||
       distanceToSegment(point, parts.hinge, parts.hinge) <= parts.widthPx * 1.2
     ) {
-      return { zone: "handle", part: "pivot" };
+      return { zone: "body", part: "pivot" };
     }
     if (onBowBand(point, parts.hinge, parts.needle, parts.marker, armLengthPx, bow)) {
       return { zone: "body", part: "band" };
@@ -491,6 +492,49 @@
       return { zone: "handle", part: "penArm" };
     }
     return null;
+  }
+
+  // H27 (user, 2026-12-12: "the scale arc - mouse right click&drag = change scale - touch ui press
+  // and drag = change scale"): a drag along the scale band sets the spread. The reading follows
+  // the pointer round the arc: the turn of the pointer about the hinge since the press (in the
+  // frame taken at the press, so the hinge moving as the spread changes cannot feed back) is
+  // added to the engraved angle of the spread at the press. The needle and the bearing stay put;
+  // only the spread changes, within [minSpreadPx, maxSpreadPx]. `scaleDragStart` returns the
+  // state, or null for degenerate input; `scaleDragSpread` returns the new spread, or null.
+  function scaleDragStart(point, center, angleDeg, spreadPx, armPx) {
+    if (!isFinitePoint(point)) {
+      return null;
+    }
+    var parts = harppiParts(center, angleDeg, spreadPx, armPx);
+    var d0 = bowScaleAngleRad(spreadPx, armPx);
+    var frame = parts ? bowFrame(parts.hinge, parts.needle, parts.marker) : null;
+    if (!parts || d0 === null || !frame) {
+      return null;
+    }
+    var dx = point.x - parts.hinge.x;
+    var dy = point.y - parts.hinge.y;
+    if (!(Math.sqrt(dx * dx + dy * dy) > 1e-9)) {
+      return null;
+    }
+    return { hinge: parts.hinge, dir: frame.dir, pointerRad0: Math.atan2(dy, dx), scaleRad0: d0 };
+  }
+
+  function scaleDragSpread(state, point, armPx, minSpreadPx, maxSpreadPx) {
+    if (!state || !isFinitePoint(point) || !isFiniteNumber(armPx) || armPx <= 0) {
+      return null;
+    }
+    var dx = point.x - state.hinge.x;
+    var dy = point.y - state.hinge.y;
+    if (!(Math.sqrt(dx * dx + dy * dy) > 1e-9)) {
+      return null;
+    }
+    var turn = Math.atan2(dy, dx) - state.pointerRad0;
+    turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+    var d = state.scaleRad0 + state.dir * turn;
+    // spread = 2 * arm * sin(apex / 2), the inverse of bowScaleAngleRad; past the apex limits the
+    // spread stops at the nearest end of the range.
+    var spread = d <= 0 ? minSpreadPx : d >= Math.PI ? maxSpreadPx : 2 * armPx * Math.sin(d / 2);
+    return Math.min(maxSpreadPx, Math.max(minSpreadPx, spread));
   }
 
   // H20: the turn (and distance ratio) that carry `grab` to `point` about `pivot`. The plain
@@ -1069,6 +1113,8 @@
     armSpotOf: armSpotOf,
     solveArmSpotDrag: solveArmSpotDrag,
     solveTwoSpotDrag: solveTwoSpotDrag,
+    scaleDragStart: scaleDragStart,
+    scaleDragSpread: scaleDragSpread,
     armOfZone: armOfZone,
     clampFreeSpreadPx: clampFreeSpreadPx,
     taperedQuad: taperedQuad,
@@ -1649,9 +1695,25 @@
           // H20: Shift + drag on the needle arm -- the pen point stays fixed, the grabbed spot
           // follows the pointer (rotate-and-scale about the pen point). chart-tools.js calls these
           // while Shift is held during a body drag, as for the ruler (U31).
+          // H27: on a touch screen a drag on the scale band sets the spread (there is no right
+          // button); chart-tools.js asks this at the press.
+          touchDragIsShift: function (zone) {
+            return Boolean(zone && zone.part === "band");
+          },
           shiftDragStart: function (point, zone) {
+            if (zone && zone.part === "pivot") {
+              return null; // H26: the head only moves the harppi, Shift or not
+            }
             if (zone && zone.part === "band") {
-              return null; // H24: the scale band only moves the harppi, Shift or not
+              // H27: a right drag (or a touch drag, `touchDragIsShift`) on the scale sets the spread.
+              var scaleState = core.scaleDragStart(
+                point,
+                tool.center,
+                tool.angleDeg,
+                core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm),
+                currentArmLengthPx()
+              );
+              return scaleState ? { scale: scaleState } : null;
             }
             var spreadPx = core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm);
             var marker = core.markerPoint(tool.center, tool.angleDeg, spreadPx);
@@ -1662,9 +1724,13 @@
             return { marker: marker, spot: { arm: "needle", f: spot.f, l: spot.l } };
           },
           shiftDrag: function (state, point) {
+            var range = freeSpreadRange();
+            if (state.scale) {
+              var spreadPx = core.scaleDragSpread(state.scale, point, currentArmLengthPx(), range.lo, range.hi);
+              return spreadPx === null ? null : { center: tool.center, angleDeg: tool.angleDeg, lengthPx: spreadPx };
+            }
             // H21: the spot of the needle arm where Shift engaged stays under the cursor; the pen
             // point stays fixed.
-            var range = freeSpreadRange();
             var solved = core.solveArmSpotDrag(state.spot, false, state.marker, point, currentArmLengthPx(), range.lo, range.hi);
             if (!solved) {
               return null;

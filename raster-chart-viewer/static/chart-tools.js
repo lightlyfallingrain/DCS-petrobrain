@@ -678,9 +678,14 @@
             mode: "move",
             pointerId: e.pointerId,
             lastPoint: chartPoint,
-            zone: hit.zone, // which body part was pressed (harppi H24: the band never Shift-drags)
+            zone: hit.zone, // which body part was pressed (harppi H26/H27: the head moves, the band scales on a Shift drag)
             grabOffset: { dx: tool.center.x - chartPoint.x, dy: tool.center.y - chartPoint.y },
-            forceShift: rightShift // U47
+            // U47: a right-button drag is a Shift drag. Harppi H27: so is a touch drag on a part
+            // the kind names (its scale band), since a touch screen has neither Shift nor a right
+            // button.
+            forceShift:
+              rightShift ||
+              (e.pointerType !== "mouse" && typeof tool.touchDragIsShift === "function" && Boolean(tool.touchDragIsShift(hit.zone)))
           };
         } else {
           gesture = {

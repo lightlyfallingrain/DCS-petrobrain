@@ -395,8 +395,8 @@ test("hitTestHarppiParts: each part answers with its own zone", () => {
   // pen: just short of the pen tip, on the pen arm's line
   assert.deepEqual(hit(Harppi.pointAlong(parts.hinge, parts.marker, 0.9)), { zone: "handle", part: "marker" });
   // hinge block and grip
-  assert.deepEqual(hit(parts.hinge), { zone: "handle", part: "pivot" });
-  assert.deepEqual(hit(Harppi.pointAlong(parts.hinge, parts.gripEnd, 0.8)), { zone: "handle", part: "pivot" });
+  assert.deepEqual(hit(parts.hinge), { zone: "body", part: "pivot" });
+  assert.deepEqual(hit(Harppi.pointAlong(parts.hinge, parts.gripEnd, 0.8)), { zone: "body", part: "pivot" });
   // needle arm, mid-way and at the point
   assert.deepEqual(hit(Harppi.pointAlong(parts.hinge, parts.needle, 0.5)), { zone: "body" });
   assert.deepEqual(hit(parts.needle), { zone: "body" });
@@ -576,7 +576,57 @@ test("armOfZone: needle arm, pen side, and neither for the hinge and the scale b
   assert.equal(Harppi.armOfZone({ zone: "body" }), "needle");
   assert.equal(Harppi.armOfZone({ zone: "handle", part: "penArm" }), "pen");
   assert.equal(Harppi.armOfZone({ zone: "handle", part: "marker" }), "pen");
-  assert.equal(Harppi.armOfZone({ zone: "handle", part: "pivot" }), null);
+  assert.equal(Harppi.armOfZone({ zone: "body", part: "pivot" }), null);
   assert.equal(Harppi.armOfZone({ zone: "body", part: "band" }), null);
   assert.equal(Harppi.armOfZone(null), null);
+});
+
+// -- H27: a drag along the scale band sets the spread ------------------------------------------
+
+test("scaleDragSpread: turning the pointer about the hinge by the engraved angle reaches that spread", () => {
+  const K = Harppi.CHART_PX_PER_KM;
+  const armPx = 25 * K;
+  const c = { x: 4000, y: 6000 };
+  const angle = 20;
+  const s0 = 15 * K;
+  const parts = Harppi.harppiParts(c, angle, s0, armPx);
+  const grab = Harppi.pointAlong(parts.hinge, parts.penStart, 0.2);
+  const state = Harppi.scaleDragStart(grab, c, angle, s0, armPx);
+  const want = 27 * K;
+  const turn = state.dir * (Harppi.bowScaleAngleRad(want, armPx) - Harppi.bowScaleAngleRad(s0, armPx));
+  const rx = grab.x - parts.hinge.x;
+  const ry = grab.y - parts.hinge.y;
+  const moved = {
+    x: parts.hinge.x + rx * Math.cos(turn) - ry * Math.sin(turn),
+    y: parts.hinge.y + rx * Math.sin(turn) + ry * Math.cos(turn)
+  };
+  assert.ok(Math.abs(Harppi.scaleDragSpread(state, moved, armPx, 0.05 * K, 40 * K) - want) < 1e-6 * K);
+  // No turn, no change.
+  assert.ok(Math.abs(Harppi.scaleDragSpread(state, grab, armPx, 0.05 * K, 40 * K) - s0) < 1e-6 * K);
+});
+
+test("scaleDragSpread: dragging past either end stops at the range limits", () => {
+  const K = Harppi.CHART_PX_PER_KM;
+  const armPx = 25 * K;
+  const c = { x: 0, y: 0 };
+  const parts = Harppi.harppiParts(c, 0, 15 * K, armPx);
+  const grab = Harppi.pointAlong(parts.hinge, parts.penStart, 0.2);
+  const state = Harppi.scaleDragStart(grab, c, 0, 15 * K, armPx);
+  const rx = grab.x - parts.hinge.x;
+  const ry = grab.y - parts.hinge.y;
+  const at = (t) => ({ x: parts.hinge.x + rx * Math.cos(t) - ry * Math.sin(t), y: parts.hinge.y + rx * Math.sin(t) + ry * Math.cos(t) });
+  assert.equal(Harppi.scaleDragSpread(state, at(state.dir * 2.5), armPx, 0.05 * K, 40 * K), 40 * K);
+  assert.equal(Harppi.scaleDragSpread(state, at(-state.dir * 2.5), armPx, 0.05 * K, 40 * K), 0.05 * K);
+});
+
+test("scaleDragStart/scaleDragSpread: degenerate or non-finite input gives null (sane values)", () => {
+  const K = Harppi.CHART_PX_PER_KM;
+  const armPx = 25 * K;
+  const parts = Harppi.harppiParts({ x: 0, y: 0 }, 0, 15 * K, armPx);
+  assert.equal(Harppi.scaleDragStart(parts.hinge, { x: 0, y: 0 }, 0, 15 * K, armPx), null);
+  assert.equal(Harppi.scaleDragStart({ x: NaN, y: 0 }, { x: 0, y: 0 }, 0, 15 * K, armPx), null);
+  const state = Harppi.scaleDragStart({ x: 10, y: 10 }, { x: 0, y: 0 }, 0, 15 * K, armPx);
+  assert.equal(Harppi.scaleDragSpread(state, { x: Infinity, y: 0 }, armPx, 0.05 * K, 40 * K), null);
+  assert.equal(Harppi.scaleDragSpread(state, state.hinge, armPx, 0.05 * K, 40 * K), null);
+  assert.equal(Harppi.scaleDragSpread(null, { x: 1, y: 1 }, armPx, 0.05 * K, 40 * K), null);
 });

@@ -1275,3 +1275,16 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
     - a ruler turned 60.00 deg with both fingers still on its body;
     - harppi spread 41.9 -> 56.7 km, with each finger still on its own arm;
     - a second finger off the tool left the ruler unmoved.
+- **U61**:
+  - harppi.js: the head hit zone becomes `{zone: "body", part: "pivot"}`, so chart-tools moves it,
+    and `shiftDragStart` refuses it.
+  - Pure `scaleDragStart`/`scaleDragSpread`: the pointer's turn about the hinge in the press-time
+    frame, added to the engraved angle, then inverted as spread = 2·arm·sin(angle/2) and clamped.
+    `shiftDragStart` on the band returns the scale state.
+  - New instance method `touchDragIsShift(zone)` (the band). chart-tools.js forces Shift for a
+    non-mouse press on such a zone.
+  - Tests: 3 for the scale drag (the broken sign was caught); the head hit tests updated.
+  - Headless Chrome, all as specified:
+    - head drag with touch, mouse and right-drag: moved 671 px, 0 deg turn, spread unchanged;
+    - band drag with touch and right-drag: spread 41.9 -> 35.5 km, no move or turn;
+    - band left-drag: moved, spread unchanged.

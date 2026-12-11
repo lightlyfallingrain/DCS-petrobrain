@@ -329,3 +329,12 @@ out, instead of fixed km sizes.
   - A second finger **off** the tool keeps U18: the tool gesture is dropped, and the finger pans or
     pinch-zooms the map.
   - Touch and pen only; the mouse is unchanged.
+
+- **U61 — harppi scale arc and head** (user, 2026-12-12: *"harppi: - the scale arc - mouse right
+  click&drag = change scale - touch ui press and drag = change scale - head - drag = move harppi,
+  not rotate. touch and mouse."*).
+  - **Scale arc (H27):** a right-button drag, or a touch drag, along the scale band sets the
+    spread. The reading follows the pointer round the arc, while the needle and the bearing stay
+    put. A plain left-button drag still moves the harppi (H24).
+  - **Head (H26):** the hinge block and grip move the harppi with mouse, touch and right-drag
+    alike; they no longer swing it.
