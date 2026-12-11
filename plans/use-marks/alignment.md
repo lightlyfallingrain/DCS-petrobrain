@@ -185,3 +185,28 @@ my own reasoning. It is a question, not a contract, until the user confirms it.
 7. You have the controls and say "fly to mark 6". Is "unable, not flying" enough, or would you rather
    hear where it is ("mark 6, 2 o'clock, 4 kilometers")?
 8. Can several marks be watched at once, or does scanning a new mark replace the last one?
+
+### Answers (user, 2026-12-11)
+
+The eight questions were put to the user as a table, each with a suggested answer and "reply only
+where you disagree". User, verbatim: *"approved"*. So every suggestion below is settled:
+
+1. **A mark his eyes can reach but the 9K113 cannot** (the asked case: 2 km at 3 o'clock, outside
+   the sight's 60° side limit) is searched by eye. "Unable, beyond range" only when neither his
+   eyes nor the sight can reach it. This refines Q-R; it does not replace it.
+2. **Part of the circle hidden, visible part empty:** "Mark 5 partly hidden, nothing seen." Plain
+   "clear" only when he could see the ground he is calling clear.
+3. **Mark out of reach while watched:** he goes quiet and picks it up again when it is back in
+   reach. No unprompted "unable".
+4. **Contacts found at the mark:** reported once, then he speaks only when something new appears.
+   No running updates as with "watch"; a watched mark must not turn its contacts into watched ones.
+5. **Player in the front seat on the 9K113:** Petrovich searches by eye from the back seat.
+6. **Overflying the mark:** he says "over mark 6" and keeps flying straight on. Anything else after
+   the overflight stays "TBD and later".
+7. **"Fly to mark" without the controls:** "Unable, not flying", as other flying commands.
+8. **Several marks can be watched at once**; "cancel watch" ends them.
+
+The four concerns were reported to the user in the same message as things the plan will avoid:
+a bounded scan that ends by itself and resumes the previous scan (build on "look", not the
+sector-scan task); "clear" only for ground he could see; a heading goal that follows the mark;
+and no aiming back at the mark once it is passed.
