@@ -325,3 +325,73 @@ reformats this round did not touch); `cd body-layer && .venv/bin/mypy src` clean
 files; `.claude/scripts/fast-tests.sh body-layer` 3396 passed / 4 xfailed (two more passes than
 the prior round's 3394, matching the two new tests). No source-code change ships this round — only
 the two new tests.
+
+### Review-fix round 3: `[[BL-B156]]` (Security change request) and the Afghanistan cross-band
+test gap round 2 flagged but did not fix
+
+**Fix A — `[[BL-B156]]`.** `mark_geometry.offset_from_mark` now checks `math.isfinite` explicitly
+on the UTM-offset intermediate (`easting + d_east`/`northing + d_north`, before the
+`utm_to_wgs84` call) and on `new_lat`/`new_lon` (before the `wgs84_to_dcs` call) — the backstop
+no longer depends on `point_in_built_region`'s `<=` comparisons happening to reject NaN/Inf as a
+side effect of an unrelated bound check. The origin's own `wgs84_to_mgrs(lat, lon)` call (the
+second unguarded site the backlog item named) is now wrapped in the same `try/except ValueError`
+pattern the two `dcs_to_wgs84`/`wgs84_to_dcs` calls in the same function already used.
+
+`rules.actions.MARK_ACTIONS`'s `from_mark` action's `distance_m` `ActionParam` ceiling is lowered
+from 100,000,000 m to 1,000,000 m — the voice grammar's own real, reachable ceiling
+(`MARK_MAX_DISTANCE_M`, `audio-adapter/src/rule_patterns.py`, U27). **Second literal, not a
+shared import**: audio-adapter and body-layer have no sanctioned in-process import between them
+(root `CLAUDE.md` "Subprojects" names only the body-layer<->world-model seam and `dcs_coords`),
+so `actions.py`'s own `1_000_000` is a deliberately kept-in-sync duplicate of U27's number, not a
+fresh literal — the comment at the declaration says so and cites `[[BL-B156]]`/U27 as where the
+two must stay matched if either ever changes.
+
+Tests added, all in `test_mission_memory_mark_geometry.py`:
+`test_point_in_built_region_rejects_nan_and_inf` (direct NaN/Inf pin on the comparison itself, the
+backlog item's own suggested fix), `test_offset_from_mark_nan_distance_returns_none_not_raise`,
+`test_offset_from_mark_inf_distance_returns_none_not_raise`,
+`test_offset_from_mark_at_voice_ceiling_stays_finite` (confirms the real ceiling, 1,000,000 m,
+still produces a normal finite result — not an edge case itself), and
+`test_offset_from_mark_far_over_the_ceiling_returns_none_not_raise` (`1e300`, far past anything
+the grammar or the tightened `ActionParam` can ever hand the function, confirming the new
+`math.isfinite` guards — not an exception — are what reject it).
+
+**Fix B — Afghanistan cross-band tests did not kill their own mutation.** Round 2's own review
+found and recorded this gap (quoted above: *"Afghanistan's own fixture (30°N/34°N, ~445 km apart)
+does not actually kill the mutation either"*) but left it unfixed, since round 2's brief was Syria
+only. Reworked both Afghanistan tests the same way round 2 reworked Syria's:
+
+- `test_resolve_snail_afghanistan_cross_band_case_south_to_north`: widened the pairing from
+  30.0°N/34.0°N to 30.0°N/38.0°N (ownship still well inside Afghanistan's own real extent,
+  29.7358-38.4958; target near the real northern extreme). Confirmed directly: at this
+  separation, dropping `"Afghanistan"` from `_THEATRE_MGRS_BANDS` now resolves ~2,000 km off the
+  real target (`mgrs_to_wgs84`'s northing-cycle heuristic picks the wrong cycle), failing the
+  test's own `assert result == (expected_x, expected_z)` — the gap round 2 found, now closed for
+  this direction.
+- `test_resolve_snail_afghanistan_cross_band_case_north_to_south`: the reverse direction could not
+  be broken by widening within Afghanistan's own real extent alone — the two real-extent
+  latitudes (29.7358/38.4958) are only ~6.3 degrees from band S's own cycle-approximation
+  latitude (36°N, the band's midpoint), under the heuristic's ~9-degree one-cycle tolerance in
+  this direction, so the wrong cycle is never picked no matter which in-extent pair is chosen
+  (confirmed by direct sweep). Followed Syria's own north-to-south precedent instead: target
+  latitude (24.5°N) placed outside Afghanistan's real registered extent —
+  `theatre="Afghanistan"` only selects the projection fit used, which stays valid well outside the
+  theatre's real built extent, and the test's own region stands in for any real bounds check — to
+  open a wide enough gap (11.5 degrees) to force the wrong cycle, with a region sized tightly
+  around the real target (100 km half-extent) rather than ownship's wide 2,000 km-radius region,
+  excluding the resulting far-off wrong-cycle candidate by bounds rather than relying on
+  proximity. Confirmed directly: dropping the table entry now resolves to `None` instead of the
+  real target.
+
+Checked both, then restored: popped `"Afghanistan"` from `_THEATRE_MGRS_BANDS`, ran both tests
+(`-k afghanistan_cross_band`) and confirmed both fail — south-to-north on a ~2,000 km-off wrong
+value (`assert None == (-1050398.0, ...)` for north-to-south, a wrong-valued tuple for
+south-to-north) — then restored the file and confirmed the restored file's `shasum`
+(`ef1792fca8f9e5235e4e990ba7581245654bace8`) matched the pre-edit one exactly before re-running
+the full suite green.
+
+**Checks (this round).** `ruff format --check`/`ruff check` clean on `src`/`tests`; `cd body-layer
+&& .venv/bin/mypy src` clean, 103 source files; `.claude/scripts/fast-tests.sh body-layer` 3401
+passed / 4 xfailed (five more passes than round 2's 3396, matching the five new tests);
+`tools/check_rules.py` `ok: 4 rule file(s) checked`. audio-adapter untouched this round (no source
+change there) — `rule_patterns.py`'s `MARK_MAX_DISTANCE_M` is cited, not imported or edited.

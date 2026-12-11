@@ -87,20 +87,34 @@ def offset_from_mark(
     distance offset in UTM metres, convert back. `None` if the origin
     does not resolve on `theatre`'s own projection (defensive -- every
     real caller already has a registered theatre by the time a mark
-    exists) or the result falls outside `region`'s built extent (the
-    real off-map backstop, R5)."""
+    exists), the UTM round-trip produces a non-finite intermediate (
+    `[[BL-B156]]` -- `utm_to_wgs84` degrades to `(inf, inf)` rather than
+    raising for an extreme-enough offset, confirmed empirically against a
+    real `pyproj` install; checked explicitly here rather than relying on
+    `point_in_built_region`'s `<=` comparisons happening to reject NaN/Inf
+    too), or the result falls outside `region`'s built extent (the real
+    off-map backstop, R5)."""
     try:
         lat, lon = dcs_to_wgs84(theatre, origin_x, origin_z)
     except ValueError:
         return None
-    zone_band = wgs84_to_mgrs(lat, lon).split()[0]
+    try:
+        zone_band = wgs84_to_mgrs(lat, lon).split()[0]
+    except ValueError:
+        return None
     zone = int(zone_band[:-1])
     north = lat >= 0.0
     easting, northing = wgs84_to_utm(lat, lon, zone=zone)
     bearing_rad = math.radians(bearing_deg)
     d_east = distance_m * math.sin(bearing_rad)
     d_north = distance_m * math.cos(bearing_rad)
-    new_lat, new_lon = utm_to_wgs84(zone, north, easting + d_east, northing + d_north)
+    new_easting = easting + d_east
+    new_northing = northing + d_north
+    if not (math.isfinite(new_easting) and math.isfinite(new_northing)):
+        return None
+    new_lat, new_lon = utm_to_wgs84(zone, north, new_easting, new_northing)
+    if not (math.isfinite(new_lat) and math.isfinite(new_lon)):
+        return None
     try:
         new_x, new_z = wgs84_to_dcs(theatre, new_lat, new_lon)
     except ValueError:

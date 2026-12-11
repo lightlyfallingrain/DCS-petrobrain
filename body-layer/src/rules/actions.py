@@ -741,12 +741,19 @@ def _mark_snail(ctx: ActionContext, args: dict[str, object]) -> dict[str, object
 #: `mark.*` (`plans/set-mark/plan.md` Stage 2) -- the pilot-pinned,
 #: numbered crew reference point ("mark N" / "unable, <why>"). Every
 #: action delegates to `ActionContext.mark_ops`'s closures (built in
-#: `body.py` over the live `MissionMemory`); `origin_index`/`bearing_deg`/
-#: `distance_m`'s own bounds here are generous for the grammar that feeds
-#: them (D5's "never domain-tight" posture, this module's own `FLIGHT_
-#: ACTIONS` comment) -- `distance_m`'s real ceiling is the audio-adapter
-#: grammar's own `MARK_MAX_DISTANCE_M` (U27); the off-map bounds check
-#: inside `mark.from_mark`'s own closure is the actual backstop (R5).
+#: `body.py` over the live `MissionMemory`); `origin_index`/`bearing_deg`'s
+#: own bounds here are generous for the grammar that feeds them (D5's
+#: "never domain-tight" posture, this module's own `FLIGHT_ACTIONS`
+#: comment). `distance_m`'s bound of 1,000,000 m below is a second
+#: literal, not an import of the audio-adapter grammar's own
+#: `MARK_MAX_DISTANCE_M` (U27, `rule_patterns.py`) -- audio-adapter and
+#: body-layer are separate subprojects with no sanctioned in-process
+#: import between them (root `CLAUDE.md` "Subprojects" names only the
+#: body-layer<->world-model and `dcs_coords` exceptions), so this is a
+#: deliberately kept-in-sync duplicate of U27's own number, filed
+#: `[[BL-B156]]`. The off-map bounds check inside `mark.from_mark`'s own
+#: closure, and `mark_geometry.offset_from_mark`'s own `math.isfinite`
+#: guards, are the actual backstop (R5) regardless of this ceiling.
 MARK_ACTIONS: tuple[Action, ...] = (
     Action(name="here", params=(), invoke=_mark_here),
     Action(name="target", params=(), invoke=_mark_target),
@@ -768,7 +775,7 @@ MARK_ACTIONS: tuple[Action, ...] = (
         params=(
             ActionParam(name="origin_index", lo=1, hi=9999),
             ActionParam(name="bearing_deg", lo=0, hi=359),
-            ActionParam(name="distance_m", lo=0, hi=100_000_000),
+            ActionParam(name="distance_m", lo=0, hi=1_000_000),
         ),
         invoke=_mark_from_mark,
     ),

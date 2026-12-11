@@ -111,6 +111,58 @@ def test_offset_from_mark_unregistered_theatre_returns_none_not_raise() -> None:
     assert offset_from_mark(0.0, 0.0, 90, 1000.0, "Nowhere", region) is None
 
 
+def test_point_in_built_region_rejects_nan_and_inf() -> None:
+    """`[[BL-B156]]`'s own suggested fix: pin that `nan`/`inf` are rejected
+    by this comparison directly, independent of whether
+    `offset_from_mark`'s own explicit `math.isfinite` guards (added by
+    this fix) also catch them first."""
+    region = Region(
+        name="t",
+        theatre="Syria",
+        centre_x=0.0,
+        centre_z=0.0,
+        half_extent_x_m=1000.0,
+        half_extent_z_m=1000.0,
+        built_at="2026-12-11",
+    )
+    assert point_in_built_region(math.nan, 0.0, region) is False
+    assert point_in_built_region(0.0, math.nan, region) is False
+    assert point_in_built_region(math.inf, 0.0, region) is False
+    assert point_in_built_region(-math.inf, 0.0, region) is False
+
+
+def test_offset_from_mark_nan_distance_returns_none_not_raise() -> None:
+    region = _huge_region("Syria", 5000.0, 8000.0)
+    assert offset_from_mark(5000.0, 8000.0, 45.0, math.nan, "Syria", region) is None
+
+
+def test_offset_from_mark_inf_distance_returns_none_not_raise() -> None:
+    region = _huge_region("Syria", 5000.0, 8000.0)
+    assert offset_from_mark(5000.0, 8000.0, 45.0, math.inf, "Syria", region) is None
+
+
+def test_offset_from_mark_at_voice_ceiling_stays_finite() -> None:
+    """`distance_m` at the voice grammar's own real ceiling
+    (`MARK_MAX_DISTANCE_M = 1_000_000`, `audio-adapter/src/
+    rule_patterns.py`, U27) -- confirms the ceiling itself produces a
+    normal, finite result rather than a UTM/MGRS edge case."""
+    region = _huge_region("Syria", 5000.0, 8000.0)
+    result = offset_from_mark(5000.0, 8000.0, 45.0, 1_000_000.0, "Syria", region)
+    assert result is not None
+    x, z = result
+    assert math.isfinite(x) and math.isfinite(z)
+
+
+def test_offset_from_mark_far_over_the_ceiling_returns_none_not_raise() -> None:
+    """Far past any value the voice grammar or `mark.from_mark`'s own
+    `ActionParam` ceiling can ever hand this function -- confirms the new
+    `math.isfinite` guards are what reject it (`utm_to_wgs84` degrades to
+    `(inf, inf)` here rather than raising, `[[BL-B156]]`)."""
+    region = _huge_region("Syria", 5000.0, 8000.0)
+    result = offset_from_mark(5000.0, 8000.0, 45.0, 1e300, "Syria", region)
+    assert result is None
+
+
 def test_resolve_snail_round_trips_its_own_cell_centre() -> None:
     """A known position's own snail reference, fed back in, must resolve
     to that same cell centre (`dcs_coords.snail`'s own control-point
@@ -165,11 +217,22 @@ def test_resolve_snail_afghanistan_cross_band_case_south_to_north() -> None:
     spans two MGRS bands (R, 24-32N; S, 32-40N), split around 32 degrees
     N. Ownship sits south of the boundary (band R) naming a square north
     of it (band S) -- `resolve_snail` must still find it, even though it
-    is not ownship's own band."""
+    is not ownship's own band.
+
+    **Review-fix round 3** (`plans/set-mark/implementation.md`): the
+    original 30.0/34.0 pairing (~445 km apart) left this test passing
+    even with `"Afghanistan"` removed from `_THEATRE_MGRS_BANDS`
+    entirely -- the mutation it exists to catch -- because
+    `mgrs_to_wgs84`'s own northing-cycle heuristic (`dcs_coords/mgrs.py`)
+    happened to pick the right 2,000 km cycle anyway from ownship's own
+    band alone at that separation. Widened to 30.0/38.0 (confirmed
+    directly: dropping the table entry now resolves ~2,000 km off the
+    real target, failing this test's own `assert result ==
+    (expected_x, expected_z)`; restored and re-run clean afterward)."""
     ownship_lat, ownship_lon = 30.0, 65.0  # band R
     ownship_x, ownship_z = wgs84_to_dcs("Afghanistan", ownship_lat, ownship_lon)
 
-    target_lat, target_lon = 34.0, 65.0  # band S
+    target_lat, target_lon = 38.0, 65.0  # band S
     target_x, target_z = wgs84_to_dcs("Afghanistan", target_lat, target_lon)
 
     from dcs_coords.snail import dcs_to_snail, snail_to_dcs
@@ -192,11 +255,28 @@ def test_resolve_snail_afghanistan_cross_band_case_south_to_north() -> None:
 
 def test_resolve_snail_afghanistan_cross_band_case_north_to_south() -> None:
     """The reverse direction of the case above: ownship sits north of the
-    32-degree-N boundary (band S) naming a square south of it (band R)."""
-    ownship_lat, ownship_lon = 34.0, 65.0  # band S
+    32-degree-N boundary (band S) naming a square south of it (band R).
+
+    **Review-fix round 3**: the original 34.0/30.0 pairing also left this
+    test passing under the same mutation (dropping `"Afghanistan"` from
+    `_THEATRE_MGRS_BANDS`) -- trying only ownship's own band (S) for a
+    target actually in band R still landed on the same cell by the same
+    cycle-heuristic coincidence. This direction needed a target latitude
+    far enough past Afghanistan's own real southern extent (29.7358) to
+    open a wide enough gap from band S's own cycle-approximation latitude
+    (36 degrees N, the band's midpoint) to force the wrong cycle --
+    `theatre="Afghanistan"` only selects the projection fit used, which
+    stays valid well outside the theatre's real built extent, same as
+    Syria's own north-to-south fix above; a region sized tightly around
+    the real target (not ownship's wide 2,000 km-radius region) excludes
+    the resulting far-off wrong-cycle candidate by bounds. Confirmed
+    directly: dropping the table entry now resolves to `None` (no
+    in-bounds candidate at all) instead of the real target, restored and
+    re-run clean afterward."""
+    ownship_lat, ownship_lon = 38.4958, 65.0  # band S
     ownship_x, ownship_z = wgs84_to_dcs("Afghanistan", ownship_lat, ownship_lon)
 
-    target_lat, target_lon = 30.0, 65.0  # band R
+    target_lat, target_lon = 24.5, 65.0  # band R
     target_x, target_z = wgs84_to_dcs("Afghanistan", target_lat, target_lon)
 
     from dcs_coords.snail import dcs_to_snail, snail_to_dcs
@@ -207,8 +287,14 @@ def test_resolve_snail_afghanistan_cross_band_case_north_to_south() -> None:
     letter1, letter2 = square[0], square[1]
     expected_x, expected_z = snail_to_dcs("Afghanistan", ref)
 
-    region = _huge_region(
-        "Afghanistan", (ownship_x + target_x) / 2, (ownship_z + target_z) / 2
+    region = Region(
+        name="tight",
+        theatre="Afghanistan",
+        centre_x=target_x,
+        centre_z=target_z,
+        half_extent_x_m=100_000.0,
+        half_extent_z_m=100_000.0,
+        built_at="2026-12-11",
     )
     result = resolve_snail(
         "Afghanistan", letter1, letter2, digits, ownship_x, ownship_z, region
