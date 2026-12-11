@@ -1332,3 +1332,164 @@ actual traces, which this implementation pass did not do.
 - The real-data stop-and-report finding above is the main result of this stage: the per-cell fit,
   as specified, does not reach `good` on any of the 124 surveyed cells against the real chart, and
   several fully-measured (`n_sides=4`) cells hold out at over 1 km.
+
+### Stage 2.4b correction (U20): the fit moves to pixel space
+
+Main-loop correction after the stop-and-report above. Main loop's own words: "The 481 m held-out
+figure contradicts a direct measurement, so treat it as a defect in the check or the model, not as
+a property of the paper" — with an independent control measurement supplied and four instructions:
+find the cause, rebuild the Coons patch and held-out predictor in pixel space (no TM-offset field
+unless shown to agree with pixel space), re-run the real data, and write up the control measurement
+and cause here.
+
+**Control measurement, reproduced.** Main loop's own figures, from `segments[].trace` in the real
+Syria/32m survey: worst-sample perpendicular deviation from the straight chord between a segment's
+own two endpoints, before and after removing one bow term `perp ≈ a·t·(1-t)` by least squares.
+Reproduced independently from the same cached survey (`control_measure.py`, scratch, not
+committed):
+
+| | raw median | raw p90 | raw max | bow-removed median | bow-removed p90 | bow-removed max |
+|---|---|---|---|---|---|---|
+| meridians (n=91) | 3.3 px | 7.6 px | 11.2 px | 1.7 px | 5.0 px | 8.6 px |
+| parallels (n=86) | 3.6 px | 6.1 px | 10.4 px | 0.7 px | 1.1 px | 2.6 px |
+
+Closely matches main loop's own numbers (meridians n=87, parallels n=88 — the one-count-wide
+difference is the segment-length filter, `len(trace) >= 3`, not re-derived here). **The paper
+itself, measured directly in pixel space, is well-behaved: a single bow term leaves at most ~8.6
+px.** Parallel bow coefficients were not tightly clustered near a single value the way main loop's
+"−3.5 px, the same way" description suggested (this run's own per-edge coefficients ranged roughly
+−0.5 to +35, mostly positive) — not chased further, since the redesign below borrows a *survey-wide
+median* bow precisely to be robust to that per-edge spread, rather than assuming one shared
+constant.
+
+**Cause, found by direct comparison, not theory.** A second scratch script
+(`diag_offset_vs_pixel.py`) computed, for every one of the 222 real measured edges, both the raw
+pixel-space bow residual above and the Stage 2.4b *offset-field* residual (`measured_px -
+base_model.latlon_to_px(lat, lon)`, the quantity the original per-cell fit actually fit a curve
+to) with the same single-bow-term removal, on the same data. The offset field carries far more
+curvature **even within one edge's own fit** — up to ~41 px (`p32:32`, dy), ~38 px (`m31:35`, dx),
+down to the 20s for the next worst — against the ≤8.6 px the paper itself shows. `base_model.shape`
+(the real survey's own fitted TM central-meridian longitude) is `39.1159°`, and cells run from
+roughly 29 to 42° — most of the survey sits well off that meridian, which is exactly where a flat
+affine-on-tmerc base model and the chart's own (apparently Lambert-conic) projection diverge. This
+confirms main loop's cause (a): **the offset field was carrying TM-vs-chart projection curvature,
+not paper distortion** — and it is larger than the cross-edge interpolation error the original
+design was built to tolerate, which is why no amount of tuning the Coons blend or the
+ruled-surface prediction could have fixed the 481 m finding.
+
+**Redesign: pixel space, no TM-offset field.** `EdgeCurve` no longer holds an offset polynomial —
+it holds its own two corner points (`a_px`, `b_px`, pixel-space, from a least-squares chord fit
+through the real samples) plus one scalar `bow` (perpendicular to that chord, `bow·t·(1-t)`),
+fit directly from the measured px, never the base model. `base_model` survives only as a
+position-independent *bootstrap* (`_rough_chord`): its own predicted corners give each real sample
+a rough `t` to order/weight the chord regression by, which only needs to be roughly monotonic, not
+accurate in an absolute sense — the thing it was unsafe to use (an absolute position correction)
+is gone; the thing it is still safe for (an ordering) stays. `CellModel`'s Coons blend is the same
+formula as before, now over `px_at` instead of `offset_at`, with no `base_model` term added back
+in. Missing-side synthesis and the held-out check share one mechanism, `_predict_side`: a side's
+own corners are always kept; its bow is borrowed from its own opposite side when that side has
+real data, else from a survey-wide median bow for that edge kind (`parallel`/`meridian`,
+`_fallback_bow_by_kind`) — literally main loop's "a single bow term per edge from the opposite
+side or the neighbours." Seam ownership (`resolve_cell_seam_ownership` and its offset-space
+helpers) is **deliberately left unchanged**: it is a same-vs-different-sheet classification that
+tolerates the offset field's systematic bias (every nearby candidate carries roughly the same
+bias, so the *comparison* survives even though an absolute value would not), not a position
+estimate, and it was not implicated by the diagnostic above.
+
+Two bugs found while building this out, both caught before any check run:
+- `_cell_samples` appended every anchor-click control to *every* side's sample list regardless of
+  which corner the anchor actually sits on — the previous (offset-space) version could get away
+  with this because `_edge_sample`'s own point-matching silently filtered it back out; the new
+  version builds the raw px list directly, so it needed its own `(value, value2) in edge.ends()`
+  filter. Found by `test_fit_cells_missing_side_needs_click_then_good_after_anchor`, which read a
+  21-47 km held-out error before the fix.
+- `fit_edge_curve_px` discarded a single real sample entirely (fewer than
+  `EDGE_CURVE_LINEAR_MIN_SAMPLES` to fit a chord), falling back to the rough, uncorrected corner —
+  worse than using the one real point it had. Fixed to use that sample for whichever rough corner
+  it is closer to, since a single real sample is almost always an anchor click sitting exactly on
+  one.
+
+**Test-fixture finding.** The existing synthetic `_model()` helper (`tests/test_paper_sheets.py`)
+builds its "ground truth" from a full tmerc `ProjectionModel`, which is itself a curved
+projection, not a flat field — under the old offset-based design this was invisible (the fit
+subtracted the identical `base_model`, cancelling exactly when there was no jog), but the new
+pixel-space fit is sensitive to it directly. The helper's scale (`m11`/`m22`) was an arbitrary
+3 m/px, about 10x finer than the real chart's 32 m/px, which amplified the same metric curvature
+into roughly 10x more pixels than it would show at the real chart's own scale; raised to 32000
+(32 m/px, matching `_METRES_PER_PX`) so the synthetic fixtures' own residual (~3.5-9 px, close to
+the control measurement's own ≤8.6 px) is representative rather than an artefact of the test's
+arbitrary scale choice.
+
+**Real data, re-run** (`run_stage24b.py`, same scratch script and inputs as the stop-and-report
+run — 2740 accepted samples, 224 edges, 53 clicks — against the corrected `fit_cells`):
+
+| verdict | count (of 124) |
+|---|---|
+| `good` | **86** |
+| `needs_click` | 37 |
+| `bad` | **1** |
+
+Held-out-side error, 96 cells with a check: **median of medians 23.0 m, p90 of medians 37.8 m,
+max of maxes 756.1 m** — against the plan's 50 m/150 m `good` bar, and against the 481 m median /
+2640 m max the uncorrected offset-field design produced on the identical input. Worst 10 cells by
+held-out median range 37.9-55.1 m (several still `good` or `needs_click`, one `bad`:
+`(31, 34)`, median 55.1 m / max 756.1 m, `n_sides=3`) — a single outlier side, not a systemic
+failure the way the original run's six fully-measured cells holding out past 1 km were.
+
+### Files Changed (Stage 2.4b correction)
+
+- `src/raster_chart_viewer/paper_sheets.py` — `EdgeCurve` redefined to `a_px`/`b_px`/`bow`/
+  `n_samples` with `px_at(t)`; new `_chord_param`, `_rough_chord`, `fit_edge_curve_px` (replaces
+  `fit_edge_curve`); `_ruled_surface_curve`/`_RULED_SURFACE_PARAMS`/`_PERPENDICULAR` deleted; new
+  `_predict_side(side, curves, fallback_bow_by_kind)`, `_OPPOSITE`, `_SIDE_KIND`,
+  `_fallback_bow_by_kind`; `CellModel.px_at`/`predict_px` (no `base_model` argument);
+  `_control_error_px`/`_cell_samples` drop the `base_model` parameter, and `_cell_samples` gained
+  the anchor-matches-this-edge filter above; `fit_cells` rewritten around the new fit.
+- `tools/chartlines.py` — `_curve_json` emits `a_px`/`b_px`/`bow`/`n` instead of
+  `degree`/`coeffs_dx`/`coeffs_dy`/`n`.
+- `src/raster_chart_viewer/calibration.py` — `_curve` validates the new shape (`points.px` for
+  `a_px`/`b_px`, `_finite` for `bow`); `CURVE_DEGREE_MAX` deleted (no longer meaningful).
+- `tests/test_paper_sheets.py` — see Tests Added below.
+
+### Tests Added (Stage 2.4b correction)
+
+- `test_coons_patch_matches_each_boundary_curve_exactly` / `..._with_straight_edges_is_plain_bilinear_interior`
+  — replace `test_coons_patch_recovers_a_bilinear_warp_in_the_interior_to_lt_1px` (tied to the
+  deleted offset-polynomial API): the Coons blend is exact on all four of its own boundary curves
+  for *any* curve shape, and reduces to plain bilinear interpolation of the corners when every
+  edge is a straight chord (checks the `bx`/`by` correction term cancels, which the
+  boundary-exactness test alone cannot see).
+- `test_predict_side_borrows_its_own_opposite_sides_bow_when_available` /
+  `..._falls_back_to_the_survey_wide_bow_when_the_opposite_side_also_has_no_data` — replace
+  `test_predict_side_reads_each_perpendiculars_own_t_correctly` (tied to the deleted
+  `_RULED_SURFACE_PARAMS`): `_predict_side` prefers the opposite side's own bow, and falls back to
+  the correct edge-kind's survey-wide value only when the opposite side also has no data.
+- `test_fit_cells_missing_side_needs_click_then_good_after_anchor` — this existing test is what
+  caught the anchor-leaking-into-every-side bug above (21-47 km held-out error before the fix).
+
+### Checks (Stage 2.4b correction)
+
+- `ruff format --check .`: pass
+- `ruff check .`: pass
+- `mypy --strict src`: pass (14 source files)
+- `mypy --strict tests`: pass for every touched test file; the same 4 pre-existing failures in
+  `test_warmup.py`/`test_discovery.py`/`test_ddsmip.py`/`test_cache.py` as Stage 2.4b, untouched by
+  this change.
+- `pytest -q`: 303 passed, 1 skipped (pre-existing skip)
+- `node --test tests/js/*.test.mjs`: 296 passed
+
+### Notable Discoveries (Stage 2.4b correction)
+
+- The 481 m stop-and-report figure was never a property of the paper — it was the offset field's
+  own TM-vs-chart projection curvature, invisible in every synthetic test because those tests
+  always used `model_w == base_model` (zero jog), which cancels the offset exactly regardless of
+  how curved the underlying projection is. A derived "correction" field needs validating against a
+  direct measurement in the units it claims to explain before it is trusted as ground truth for a
+  check — the single most expensive assumption in the original Stage 2.4b pass.
+  - This generalises past this feature: that is the lesson to add to the relevant memory file, not
+    just the narrower "beware `_edge_sample` far from `shape`" caution already written in body.
+- A synthetic test built from a real (curved) projection model is not a flat-field stand-in once
+  the fit itself stops cancelling that curvature out — the `_model()` fixture's unrealistic 3 m/px
+  scale (vs. the real chart's 32 m/px) had been silently amplifying this by roughly 10x; the fix
+  (match the real chart's scale) made the fixtures' own residuals consistent with the independent
+  control measurement.

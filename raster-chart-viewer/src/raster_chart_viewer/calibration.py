@@ -81,9 +81,6 @@ REQUESTED_CLICKS_MAX = 200
 #: Stage 2.4b (U20): one entry per 1x1 cell, so roughly the same order
 #: as `SHEET_CELLS_MAX * SHEETS_MAX` but far short of it in practice.
 CELLS_MAX = 4000
-#: `EdgeCurve.degree` (`paper_sheets.py`): a flat constant, linear or
-#: (above `EDGE_CURVE_QUADRATIC_MIN_SAMPLES`) quadratic.
-CURVE_DEGREE_MAX = 2
 #: Every px pair in the document, counted together.
 POINTS_TOTAL_MAX = 150_000
 TEXT_MAX = 100
@@ -275,29 +272,20 @@ class _PxCounter:
         ]
 
 
-def _curve(raw: Any, path: str) -> dict[str, Any]:
-    """One `EdgeCurve` (`paper_sheets.py`): a degree-`n` polynomial, so
-    exactly `degree + 1` coefficients each for `dx`/`dy`."""
+def _curve(raw: Any, path: str, points: _PxCounter) -> dict[str, Any]:
+    """One `EdgeCurve` (`paper_sheets.py`), U20's pixel-space shape: its
+    own two chord corners `a_px`/`b_px`, directly in chart px like any
+    other point in the document (`points`), plus a single scalar `bow`
+    term, px-scaled like a jog (`CURVE_COEFF_PX_MAX`)."""
     c = _obj(raw, path)
-    degree = _whole(c.get("degree"), path + ".degree", 0, CURVE_DEGREE_MAX)
-    coeffs_dx = _list(c.get("coeffs_dx"), path + ".coeffs_dx", degree + 1, degree + 1)
-    coeffs_dy = _list(c.get("coeffs_dy"), path + ".coeffs_dy", degree + 1, degree + 1)
     return {
-        "degree": degree,
-        "coeffs_dx": [
-            _finite(
-                v, f"{path}.coeffs_dx[{i}]", -CURVE_COEFF_PX_MAX, CURVE_COEFF_PX_MAX
-            )
-            for i, v in enumerate(coeffs_dx)
-        ],
-        "coeffs_dy": [
-            _finite(
-                v, f"{path}.coeffs_dy[{i}]", -CURVE_COEFF_PX_MAX, CURVE_COEFF_PX_MAX
-            )
-            for i, v in enumerate(coeffs_dy)
-        ],
-        # `0` marks a side synthesised by the ruled surface rather than
-        # measured (`EdgeCurve.n_samples`).
+        "a_px": points.px(c.get("a_px"), path + ".a_px"),
+        "b_px": points.px(c.get("b_px"), path + ".b_px"),
+        "bow": _finite(
+            c.get("bow"), path + ".bow", -CURVE_COEFF_PX_MAX, CURVE_COEFF_PX_MAX
+        ),
+        # `0` marks a side this fit never measured -- borrowed or
+        # missing (`EdgeCurve.n_samples`).
         "n": _whole(c.get("n"), path + ".n", 0, 2**31 - 1),
     }
 
@@ -419,7 +407,8 @@ def parse_results(raw: Any, size: tuple[int, int]) -> dict[str, Any]:
         if model_raw is not None:
             m = _obj(model_raw, p + ".model")
             model = {
-                side: _curve(m.get(side), f"{p}.model.{side}") for side in CELL_SIDES
+                side: _curve(m.get(side), f"{p}.model.{side}", pts)
+                for side in CELL_SIDES
             }
         cells_out.append(
             {

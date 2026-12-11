@@ -17,6 +17,7 @@ from raster_chart_viewer.paper_sheets import (
     EdgeCurve,
     EdgeState,
     GridEdge,
+    LineKind,
     SeamSigns,
     Side,
     TintStep,
@@ -28,7 +29,6 @@ from raster_chart_viewer.paper_sheets import (
     edge_between,
     effective_state,
     fit_cells,
-    fit_edge_curve,
     jog_sign,
     overrides_from_clicks,
     sheet_boundary,
@@ -274,8 +274,17 @@ def test_overrides_from_clicks_beats_automation_on_every_repeated_call() -> None
 
 
 def _model(dtx: float = 0.0, dty: float = 0.0, shape: float = 36.0) -> ProjectionModel:
+    # `m11`/`m22` at the real chart's own `_METRES_PER_PX` (32 m/px), not
+    # an arbitrary finer scale: `ProjectionModel.latlon_to_px` is a real
+    # (curved) tmerc projection, so a model built at an unrealistically
+    # fine px/metre scale makes that real curvature read as tens of px
+    # instead of the few px it would be on the actual chart -- found
+    # when the Stage 2.4b (U20) pixel-space correction (`EdgeCurve`'s
+    # own module comment) made these fixtures' own curvature visible
+    # for the first time (previously cancelled exactly by subtracting
+    # the same `base_model`, so it never showed up in a held-out check).
     return ProjectionModel(
-        "tmerc", shape, m11=3000.0, m12=0.0, m21=0.0, m22=-3000.0, tx=dtx, ty=dty
+        "tmerc", shape, m11=32000.0, m12=0.0, m21=0.0, m22=-32000.0, tx=dtx, ty=dty
     )
 
 
@@ -317,92 +326,110 @@ BASE_MODEL = _model()
 _METRES_PER_PX = 32.0
 
 
-def _bilinear_warp_px(
-    u: float,
-    v: float,
-    coeffs: tuple[float, float, float, float, float, float, float, float],
-) -> tuple[float, float]:
-    """`(dx, dy)` of a bilinear-in-`(u, v)` offset field -- a smooth
-    per-cell warp (plan, "Cell model") exactly representable by a Coons
-    patch built from its own four (linear) boundary curves."""
-    dx0, dxu, dxv, dxuv, dy0, dyu, dyv, dyuv = coeffs
-    return (
-        dx0 + dxu * u + dxv * v + dxuv * u * v,
-        dy0 + dyu * u + dyv * v + dyuv * u * v,
+def test_coons_patch_matches_each_boundary_curve_exactly() -> None:
+    """A Coons/transfinite patch is exact on all four of its own
+    boundary curves by construction (plan, "Cell model"), for *any*
+    curve shape -- not only a flat chord. Corners are picked so SW/SE/
+    NW/NE agree between adjacent edges (the only requirement); each
+    edge gets its own, different, non-zero bow, so a wrong Coons-blend
+    sign or a wrong `west`/`east` parameter direction (`CellModel.
+    px_at`'s own `1.0 - v`, since `GridEdge.ends()` runs north -> south
+    for a meridian) would show up as a boundary mismatch here."""
+    sw, se, nw, ne = (0.0, 100.0), (120.0, 105.0), (5.0, 0.0), (125.0, 4.0)
+    south = EdgeCurve(sw, se, 6.0, 5)
+    north = EdgeCurve(nw, ne, -9.0, 5)
+    west = EdgeCurve(nw, sw, 3.0, 5)  # t=0 at NW, t=1 at SW
+    east = EdgeCurve(ne, se, -4.0, 5)  # t=0 at NE, t=1 at SE
+    model = CellModel((40, 40), south, east, north, west)
+    for u in (0.0, 0.3, 0.7, 1.0):
+        got_s = model.px_at(u, 0.0)
+        want_s = south.px_at(u)
+        assert math.hypot(got_s[0] - want_s[0], got_s[1] - want_s[1]) < 1e-9
+        got_n = model.px_at(u, 1.0)
+        want_n = north.px_at(u)
+        assert math.hypot(got_n[0] - want_n[0], got_n[1] - want_n[1]) < 1e-9
+    for v in (0.0, 0.3, 0.7, 1.0):
+        got_w = model.px_at(0.0, v)
+        want_w = west.px_at(1.0 - v)
+        assert math.hypot(got_w[0] - want_w[0], got_w[1] - want_w[1]) < 1e-9
+        got_e = model.px_at(1.0, v)
+        want_e = east.px_at(1.0 - v)
+        assert math.hypot(got_e[0] - want_e[0], got_e[1] - want_e[1]) < 1e-9
+
+
+def test_coons_patch_with_straight_edges_is_plain_bilinear_interior() -> None:
+    """With every boundary curve a straight chord (`bow=0.0`), the
+    Coons patch's own bilinear-correction term (`CellModel.px_at`'s
+    `bx`/`by`) must cancel exactly, leaving plain bilinear
+    interpolation of the four corners. The boundary-exactness test
+    above cannot catch a wrong/missing `bx`/`by` subtraction -- every
+    boundary curve, buggy correction or not, still agrees with itself
+    at its own corners -- so this checks the interior directly against
+    a hand-computed bilinear value."""
+    sw, se, nw, ne = (0.0, 100.0), (100.0, 100.0), (0.0, 0.0), (100.0, 0.0)
+    south = EdgeCurve(sw, se, 0.0, 5)
+    north = EdgeCurve(nw, ne, 0.0, 5)
+    west = EdgeCurve(nw, sw, 0.0, 5)
+    east = EdgeCurve(ne, se, 0.0, 5)
+    model = CellModel((40, 40), south, east, north, west)
+    u, v = 0.3, 0.8
+    want = (
+        (1 - u) * (1 - v) * sw[0]
+        + u * (1 - v) * se[0]
+        + (1 - u) * v * nw[0]
+        + u * v * ne[0],
+        (1 - u) * (1 - v) * sw[1]
+        + u * (1 - v) * se[1]
+        + (1 - u) * v * nw[1]
+        + u * v * ne[1],
     )
+    got = model.px_at(u, v)
+    assert math.hypot(got[0] - want[0], got[1] - want[1]) < 1e-9
 
 
-def _bilinear_curves(
-    cell: tuple[int, int],
-    coeffs: tuple[float, float, float, float, float, float, float, float],
-) -> dict[Side, EdgeCurve]:
-    """`south`/`east`/`north`/`west` `EdgeCurve`s fit from exact samples
-    of a bilinear-in-`(u, v)` offset field over `cell`."""
-    lat0, lon0 = cell
-    south, east, north, west = cell_edges(cell)
-    curves: dict[Side, EdgeCurve] = {}
-    sides_and_edges: tuple[tuple[Side, GridEdge], ...] = (
-        ("south", south),
-        ("east", east),
-        ("north", north),
-        ("west", west),
-    )
-    for side, edge in sides_and_edges:
-        samples = []
-        for i in range(6):
-            t = i / 5.0
-            lat, lon = edge.latlon_at(t)
-            dx, dy = _bilinear_warp_px(lon - lon0, lat - lat0, coeffs)
-            samples.append((t, dx, dy))
-        curve = fit_edge_curve(samples)
-        assert curve is not None
-        curves[side] = curve
-    return curves
+def test_predict_side_borrows_its_own_opposite_sides_bow_when_available() -> None:
+    """`_predict_side`'s stand-in for a side borrows the bow from its
+    own *opposite* side (plan, "Check"/"Missing sides": "a single bow
+    term per edge from the opposite side") when that side has real
+    data (`n_samples > 0`), never the survey-wide fallback -- and keeps
+    the side's own corners, not the opposite side's."""
+    south = EdgeCurve((0.0, 100.0), (100.0, 100.0), 0.0, 0)  # under test: no data
+    north = EdgeCurve((0.0, 0.0), (100.0, 0.0), 9.0, 6)  # opposite: real, bow 9
+    west = EdgeCurve((0.0, 0.0), (0.0, 100.0), 2.0, 6)
+    east = EdgeCurve((100.0, 0.0), (100.0, 100.0), -3.0, 6)
+    curves: dict[Side, EdgeCurve] = {
+        "south": south,
+        "east": east,
+        "north": north,
+        "west": west,
+    }
+    fallback: dict[LineKind, float] = {"parallel": 999.0, "meridian": 999.0}
+    predicted = _predict_side("south", curves, fallback)
+    assert predicted.bow == 9.0
+    assert predicted.a_px == south.a_px
+    assert predicted.b_px == south.b_px
 
 
-def test_coons_patch_recovers_a_bilinear_warp_in_the_interior_to_lt_1px() -> None:
-    """Four boundary curves fit from a bilinear offset field reproduce
-    that field at interior points to well under 1 px (plan, "Cell
-    model": exact on the measured lines; "Check"'s own bar is 50-150 m,
-    i.e. 1.5-4.5 px at this chart's 32 m/px -- this is tighter still,
-    since nothing here is held out). Verified non-tautological: with
-    the Coons patch's own bilinear correction term removed, this fails
-    by tens of px at the interior point (manual check, reverted; see
-    `implementation.md`)."""
-    cell = (40, 40)
-    coeffs = (12.0, 30.0, -18.0, 9.0, -7.0, 14.0, 22.0, -11.0)
-    curves = _bilinear_curves(cell, coeffs)
-    model = CellModel(
-        cell, curves["south"], curves["east"], curves["north"], curves["west"]
-    )
-    for u, v in ((0.3, 0.7), (0.5, 0.5), (0.85, 0.1)):
-        got = model.offset_at(u, v)
-        want = _bilinear_warp_px(u, v, coeffs)
-        assert math.hypot(got[0] - want[0], got[1] - want[1]) < 1e-6
-
-
-def test_predict_side_reads_each_perpendiculars_own_t_correctly() -> None:
-    """`_predict_side`'s ruled-surface estimate for a side must read
-    its perpendiculars' own parameter at *that side's* shared corners,
-    not a shared formula applied the same way to every side
-    (`_RULED_SURFACE_PARAMS`'s own comment: a shared formula got
-    west/east wrong on the first attempt). For a bilinear warp, each
-    side's exact ruled-surface prediction from its two perpendiculars
-    must reproduce that side's own measured curve -- this is the
-    "Check" cross-validation's own mechanism (plan, "Check": "predict
-    each side from the other three"), so it is also this test's non-
-    tautology check: with `west`'s and `east`'s own entries in
-    `_RULED_SURFACE_PARAMS` swapped back to the broken shared-formula
-    values, this fails (manual check, reverted)."""
-    cell = (40, 40)
-    coeffs = (12.0, 30.0, -18.0, 9.0, -7.0, 14.0, 22.0, -11.0)
-    curves = _bilinear_curves(cell, coeffs)
-    for side in ("south", "east", "north", "west"):
-        predicted = _predict_side(side, curves)
-        for t in (0.0, 0.25, 0.6, 1.0):
-            got = predicted.offset_at(t)
-            want = curves[side].offset_at(t)
-            assert math.hypot(got[0] - want[0], got[1] - want[1]) < 1e-6
+def test_predict_side_falls_back_to_the_survey_wide_bow_when_the_opposite_side_also_has_no_data() -> (
+    None
+):
+    """With the opposite side *also* unmeasured, `_predict_side` must
+    read the survey-wide fallback for this side's own kind -- `south`'s
+    is `parallel` (`_SIDE_KIND`) -- not silently leave bow `0.0`, and
+    not read the other kind's fallback."""
+    south = EdgeCurve((0.0, 100.0), (100.0, 100.0), 0.0, 0)
+    north = EdgeCurve((0.0, 0.0), (100.0, 0.0), 0.0, 0)  # also no data
+    west = EdgeCurve((0.0, 0.0), (0.0, 100.0), 2.0, 6)
+    east = EdgeCurve((100.0, 0.0), (100.0, 100.0), -3.0, 6)
+    curves: dict[Side, EdgeCurve] = {
+        "south": south,
+        "east": east,
+        "north": north,
+        "west": west,
+    }
+    fallback: dict[LineKind, float] = {"parallel": -3.5, "meridian": 1.0}
+    predicted = _predict_side("south", curves, fallback)
+    assert predicted.bow == -3.5
 
 
 def test_fit_cells_seam_cell_uses_own_side() -> None:
@@ -413,15 +440,13 @@ def test_fit_cells_seam_cell_uses_own_side() -> None:
     (the fix for Stage 2.4's real-run failure, `implementation.md`:
     comparing whole merged sheets could not discriminate; a single
     cell's own data can). Each cell's recovered model must reproduce
-    its *own* truth, never the neighbour's."""
-    # Close to the TM model's own central meridian (`shape=36`, the
-    # longitude of origin, `chartfit_solve.ProjectionModel`): far from
-    # it, `_edge_sample`'s px<->latlon round trip (needed to
-    # parameterise a sample along its edge) picks up hundreds of px of
-    # projection curvature, swamping the jog this test is about --
-    # found when (60, 60)/(60, 61) left ownership unresolved even after
-    # the `_fit_with_extra` seeding fix above, for a reason that turned
-    # out to be geometry, not ownership logic.
+    its *own* truth, never the neighbour's. Ownership resolution
+    (`resolve_cell_seam_ownership`) still reads its offsets from
+    `base_model` (unaffected by U20's pixel-space correction, module
+    comment above `_OPPOSITE`); the per-cell fit itself no longer
+    round-trips through it at all, so this test's own sub-pixel bound
+    on `cell_w` no longer needs staying close to `base_model.shape`
+    the way it did before the correction."""
     cell_w, cell_e = (35, 35), (35, 36)
     model_w = _model()
     model_e = _model(dtx=500.0, dty=-400.0)  # a real jog, not chance alignment
@@ -454,24 +479,28 @@ def test_fit_cells_seam_cell_uses_own_side() -> None:
     assert w.model is not None, w.reason
     assert e.model is not None, e.reason
 
-    def _truth_px(
-        model: ProjectionModel, lat: float, lon: float
-    ) -> tuple[float, float]:
-        return model.latlon_to_px(lat, lon)
+    # `model_w`/`model_e` are a real (curved) tmerc projection, not a
+    # flat affine field, so a single bow term per edge -- the design
+    # this test exercises -- leaves a genuine few-px residual here
+    # (measured ~3.5 px at this cell's span); the bound is "close to
+    # its own truth", not "exact", and `d_other` below confirms it is
+    # nowhere near the *other* cell's truth, which is the property
+    # this test is actually about.
+    wx, wy = w.model.predict_px(35.4, 35.6)
+    tx, ty = model_w.latlon_to_px(35.4, 35.6)
+    assert math.hypot(wx - tx, wy - ty) < 5.0
 
-    wx, wy = w.model.predict_px(BASE_MODEL, 35.4, 35.6)
-    tx, ty = _truth_px(model_w, 35.4, 35.6)
-    assert math.hypot(wx - tx, wy - ty) < 1.0
-    # cell_e's own edges sit up to a degree from `shape`, so its curves
-    # carry a little of the same t-recovery drift as the seam samples
-    # (see the comment above): not sub-pixel, so the meaningful check
-    # is "closer to its own truth than to cell_w's", not an absolute
-    # bound.
-    ex, ey = e.model.predict_px(BASE_MODEL, 35.4, 36.6)
-    tx2, ty2 = _truth_px(model_e, 35.4, 36.6)
-    tx2_w, ty2_w = _truth_px(model_w, 35.4, 36.6)
+    # cell_e sits a degree farther from `shape` than cell_w, so its own
+    # single-bow-term residual is larger still (measured ~9 px); the
+    # property this half of the test is actually checking is ownership
+    # -- closer to its *own* truth than to the neighbour's, by a wide
+    # margin -- not an absolute bound.
+    ex, ey = e.model.predict_px(35.4, 36.6)
+    tx2, ty2 = model_e.latlon_to_px(35.4, 36.6)
+    tx2_w, ty2_w = model_w.latlon_to_px(35.4, 36.6)
     d_own = math.hypot(ex - tx2, ey - ty2)
     d_other = math.hypot(ex - tx2_w, ey - ty2_w)
+    assert d_own < 15.0
     assert d_own < d_other
 
 
@@ -480,14 +509,11 @@ def test_fit_cells_exactly_three_sides_synthesises_the_fourth_by_ruled_surface()
 ):
     """A cell with exactly three of its four sides measured (plan,
     "Missing sides": `MIN_USABLE_SIDES`) builds its model anyway, the
-    fourth synthesised by `_predict_side`'s ruled surface from its two
-    present perpendiculars -- the only path through `fit_cells` that
-    exercises synthesis itself (`test_fit_cells_missing_side_...`
-    above fills its missing sides with anchors instead, never leaving
-    a side `None` for `fit_cells` to synthesise). Non-tautological:
-    this is the same `_predict_side` call
-    `test_predict_side_reads_each_perpendiculars_own_t_correctly`
-    already proves wrong under the broken argument order."""
+    fourth synthesised by `_predict_side`'s bow-borrowing from its own
+    opposite side (`north`, here) -- the only path through `fit_cells`
+    that exercises synthesis itself (`test_fit_cells_missing_side_...`
+    below fills its missing sides with anchors instead, never leaving
+    a side with `n_samples == 0` for `fit_cells` to synthesise)."""
     cell = (35, 35)
     model_c = _model()
     states: dict[str, EdgeState] = {
@@ -515,14 +541,8 @@ def test_fit_cells_missing_side_needs_click_then_good_after_anchor() -> None:
     one synthetic anchor click at the corner shared by both missing
     sides is enough to turn it `good` (plan: "or uses an anchor click
     on its corners"), since that one click fixes both at once."""
-    # Close to `shape=36` (see `test_fit_cells_seam_cell_uses_own_side`'s
-    # own note on this) -- a real, nonzero jog here (rather than
-    # `model_c == BASE_MODEL`) would need to stay small, since the one
-    # real edge curve with two samples (`south`) showed the same t-
-    # recovery drift at a 900 m jog that the seam test's comment
-    # explains, large enough on its own to read `bad`.
     cell = (35, 36)
-    model_c = _model()
+    model_c = _model(dtx=900.0, dty=-250.0)
     states: dict[str, EdgeState] = {
         "p35:36": "not_seam",
         "m36:35": "not_seam",

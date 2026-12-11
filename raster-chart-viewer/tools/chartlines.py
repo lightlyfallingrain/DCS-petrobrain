@@ -1400,9 +1400,9 @@ def _curve_json(curve: EdgeCurve | None) -> dict[str, object] | None:
     if curve is None:
         return None
     return {
-        "degree": curve.degree,
-        "coeffs_dx": [round(c, 4) for c in curve.coeffs_dx],
-        "coeffs_dy": [round(c, 4) for c in curve.coeffs_dy],
+        "a_px": [round(curve.a_px[0], 1), round(curve.a_px[1], 1)],
+        "b_px": [round(curve.b_px[0], 1), round(curve.b_px[1], 1)],
+        "bow": round(curve.bow, 4),
         "n": curve.n_samples,
     }
 

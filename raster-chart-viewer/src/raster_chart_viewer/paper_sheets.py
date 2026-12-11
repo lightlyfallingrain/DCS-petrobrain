@@ -25,7 +25,7 @@ import math
 import statistics
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 from raster_chart_viewer.chartfit_solve import (
     ChartControl,
@@ -443,28 +443,58 @@ def edge_between(a: Corner, b: Corner) -> tuple[GridEdge, bool]:
 # sheet held out at 110-230 m even with the sheets correctly assembled
 # (`implementation.md`, "Main-loop experiment after Stage 2.4") -- the
 # paper is warped *within* a sheet. This section replaces the per-sheet
-# affine with a per-cell correction field (a Coons/transfinite patch of
-# `measured_px - base_projection_px`, built from the cell's own four
-# bounding lines) and keeps paper sheets as seam bookkeeping only: they
+# affine with a per-cell correction field, built from the cell's own four
+# bounding lines, and keeps paper sheets as seam bookkeeping only: they
 # say which side of a jogged line a cell uses (`resolve_cell_seam_ownership`
 # below works directly on cells, not sheets, which is also why Stage
 # 2.4's per-sheet ownership comparison -- too coarse on an 8 deg x 7 deg
 # merged sheet to discriminate at all, the real-run finding above --
 # does not recur here: the comparison unit is now a single 1x1 cell).
+#
+# U20 correction (the real Syria run, 2026-12-11, `implementation.md`
+# "Stage 2.4b (U20), pixel-space correction"): the first cut of this
+# patch built every `EdgeCurve` from `measured_px - base_model.
+# latlon_to_px(...)` ("offset space") and held out at a 481 m median --
+# worse than the per-sheet affine it replaced, on fully-measured cells.
+# A direct measurement of the real chart's own `segments[].trace` showed
+# the *paper* bows only 1-3 px from a straight chord between its own two
+# corners, both for meridians and for parallels; the offset-space curve
+# for the very same edge bowed up to 40 px, because the base TM model
+# does not match this (visibly conic) chart far from its own central
+# meridian, and that mismatch is itself curved. So every `EdgeCurve`/
+# `CellModel` below is now a curve/patch of absolute chart px, fit
+# directly from the edge's own measured samples; `base_model` survives
+# only as a *rough, position-independent* bootstrap for ordering a
+# sample along its edge (`_rough_chord`) and as the last-resort corner
+# guess for an edge with no data at all -- never as the thing being
+# corrected. `resolve_cell_seam_ownership` below is unchanged: it is a
+# same-vs-different-sheet classification, not a position estimate, and
+# was not the mechanism the real run's held-out error implicated.
 # --------------------------------------------------------------------------
 
 Verdict = Literal["good", "needs_click", "bad", "no_data"]
 Side = Literal["south", "east", "north", "west"]
 SIDES: tuple[Side, ...] = ("south", "east", "north", "west")
-#: Each side's own two *perpendicular* sides (never the opposite one) --
-#: the pair a Coons patch's ruled-surface estimate of that side is built
-#: from (plan, "Check": "predict each side from the other three ... by a
-#: ruled surface between the opposite sides").
-_PERPENDICULAR: dict[Side, tuple[Side, Side]] = {
-    "south": ("west", "east"),
-    "north": ("west", "east"),
-    "west": ("south", "north"),
-    "east": ("south", "north"),
+#: Each side's own *opposite* side -- where `_predict_side` borrows a
+#: bow term from first (plan, "Check"/"Missing sides"): the real chart's
+#: own bow is a property of the paper along one direction (meridian or
+#: parallel), not of this cell's other, perpendicular lines, so the
+#: better-conditioned estimate is the same cell's other side running the
+#: same way, not its cross-ways neighbours (the pre-correction design).
+_OPPOSITE: dict[Side, Side] = {
+    "south": "north",
+    "north": "south",
+    "west": "east",
+    "east": "west",
+}
+#: Each side's own `GridEdge.kind` (`cell_edges`'s own order) -- which
+#: pool of other edges' bows `_predict_side` falls back to when a cell's
+#: own opposite side has no data either.
+_SIDE_KIND: dict[Side, LineKind] = {
+    "south": "parallel",
+    "north": "parallel",
+    "west": "meridian",
+    "east": "meridian",
 }
 #: Which of a cell's two grid corners (as `(d_lat, d_lon)` offsets from
 #: its own south-west corner) each side's two ends are.
@@ -491,12 +521,17 @@ OWNERSHIP_SIGMA_FLOOR_M = 10.0
 #: ownership comparison at all.
 MIN_CONTROLS_FOR_OWNERSHIP_FIT = 6
 
-#: An edge's own offset-curve fit is linear once it has at least this
-#: many samples (plan, "a low-order polynomial per edge"); fewer than
-#: this and the curve is a flat constant (one sample).
+#: An edge's own chord (both corners) is fit from its own measured
+#: samples once it has at least this many (plan, "a low-order
+#: polynomial per edge" -- U20's pixel-space correction keeps the same
+#: two-tier escalation, now over the chord-plus-bow fit rather than an
+#: offset polynomial); fewer than this and the edge falls back to its
+#: rough (`_rough_chord`) corners outright.
 EDGE_CURVE_LINEAR_MIN_SAMPLES = 2
-#: ... and promoted to quadratic once it has at least this many, so a
-#: short or sparse edge is never over-fit to its own noise.
+#: ... and promoted to also fit its own single bow term once it has at
+#: least this many, so a short or sparse edge is never over-fit to its
+#: own noise (a straight chord between two corners is itself a
+#: reasonable curve with too few samples to trust a bow from).
 EDGE_CURVE_QUADRATIC_MIN_SAMPLES = 8
 
 #: A cell needs at least this many of its own four sides built from real
@@ -610,8 +645,14 @@ def _resolve_one_seam(
     the base projection) go to whichever candidate's own offsets
     explain them within `OWNERSHIP_SIGMA_K` robust sigmas of that
     candidate's own scale (floored at `OWNERSHIP_SIGMA_FLOOR_M`),
-    compared directly in the offset field -- `EdgeCurve`'s own domain,
-    not a refit projection model. A refit was tried first and rejected:
+    compared directly in `_edge_sample`'s offset field, not a refit
+    projection model -- ownership is a same-vs-different-sheet
+    classification, which this offset's shared TM-vs-chart bias does
+    not corrupt (every nearby candidate carries roughly the same bias);
+    the per-cell fit itself moved away from this offset field in U20's
+    pixel-space correction (`EdgeCurve`'s own module comment), but this
+    function did not need to, and keeps it. A refit was tried first and
+    rejected:
     a cell's own three non-seam edges are always two lines in one
     direction and one in the other, which cannot identify a general
     6-parameter affine uniquely (two solutions residual-free on the
@@ -729,6 +770,16 @@ def _edge_sample(
     own position along the edge; `None` if `ctrl` is not a sample of
     this edge at all.
 
+    Seam-ownership only (`resolve_cell_seam_ownership`) since the U20
+    pixel-space correction (`implementation.md`): deciding *which*
+    nearby cell a contested sample belongs to tolerates this offset's
+    systematic TM-vs-real-chart bias (it affects every nearby candidate
+    alike), which is why ownership was not the thing the real run's
+    481 m held-out error implicated. The per-cell fit itself
+    (`fit_edge_curve_px`) no longer uses this -- it needs the bias
+    itself to be near zero, which this offset is not, far from
+    `base_model.shape`.
+
     `meridian`/`parallel`: `ctrl.group` already names the exact
     `GridEdge` it was measured on (`chartlines._controls`/
     `_secondary_controls`); `t` comes from the base projection's own
@@ -760,33 +811,37 @@ def _edge_sample(
 
 @dataclass(frozen=True, slots=True)
 class EdgeCurve:
-    """A low-order polynomial fit of the offset field `measured_px -
-    base_projection_px` along one `GridEdge`, in the edge's own
-    parameter `t` (`0` at `GridEdge.ends()`'s first end). A Coons patch
-    built from four of these is exact at the cell's boundary (plan,
-    "Cell model"). `n_samples` is `0` for a curve synthesised by
-    `_predict_side`'s ruled surface rather than fit from real data --
-    the distinction a report needs to tell "measured" from "borrowed"."""
+    """One `GridEdge`'s own curve, directly in chart px (U20's
+    pixel-space correction, module comment above): the straight chord
+    between its own two corners `a_px`/`b_px` (at `t=0`/`t=1`), plus a
+    single scalar bow term perpendicular to that chord,
+    `bow * t*(1-t)`. A Coons patch built from four of these is exact at
+    the cell's boundary (plan, "Cell model"). `n_samples` is `0` for a
+    curve this fit never measured -- borrowed by `_predict_side` for a
+    held-out check, or for a genuinely missing side -- the distinction a
+    report needs to tell "measured" from "borrowed"."""
 
-    degree: int
-    coeffs_dx: tuple[float, ...]
-    coeffs_dy: tuple[float, ...]
+    a_px: tuple[float, float]
+    b_px: tuple[float, float]
+    bow: float
     n_samples: int
 
-    def offset_at(self, t: float) -> tuple[float, float]:
-        basis = [t**k for k in range(self.degree + 1)]
-        dx = sum(c * b for c, b in zip(self.coeffs_dx, basis, strict=True))
-        dy = sum(c * b for c, b in zip(self.coeffs_dy, basis, strict=True))
-        return dx, dy
+    def px_at(self, t: float) -> tuple[float, float]:
+        ax, ay = self.a_px
+        bx, by = self.b_px
+        dx, dy = bx - ax, by - ay
+        length = math.hypot(dx, dy)
+        nx, ny = (-dy / length, dx / length) if length > 1e-9 else (0.0, 0.0)
+        bend = self.bow * t * (1.0 - t)
+        return ax + dx * t + bend * nx, ay + dy * t + bend * ny
 
 
 def _poly1d_fit(
     ts: Sequence[float], ys: Sequence[float], degree: int
 ) -> tuple[float, ...]:
     """Ordinary least squares, `y ~ sum(c_k * t**k)`: small and
-    self-contained (at most 3 unknowns, `EDGE_CURVE_QUADRATIC_MIN_SAMPLES`'s
-    own degree 2) -- this is the offset field's own curve-smoothing
-    concern, not the projection maths `chartfit_solve.
+    self-contained (at most 2 unknowns, `fit_edge_curve_px`'s own degree
+    1 chord fit) -- not the projection maths `chartfit_solve.
     _weighted_least_squares` solves, so that module's (deliberately
     module-private) solver is not reached into. Raises `ValueError` if
     the normal-equation system is singular (e.g. every sample at the
@@ -817,90 +872,148 @@ def _poly1d_fit(
     return tuple(aug[r][n] for r in range(n))
 
 
-def fit_edge_curve(samples: Sequence[tuple[float, float, float]]) -> EdgeCurve | None:
-    """`samples`: `(t, dx, dy)` triples (`_edge_sample`). `None` with
-    none at all -- a genuinely missing side. Degree 0 (constant) with
-    exactly one sample; degree 1 from `EDGE_CURVE_LINEAR_MIN_SAMPLES`;
-    degree 2 from `EDGE_CURVE_QUADRATIC_MIN_SAMPLES`."""
-    if not samples:
-        return None
-    ts = [s[0] for s in samples]
-    dxs = [s[1] for s in samples]
-    dys = [s[2] for s in samples]
-    if len(samples) >= EDGE_CURVE_QUADRATIC_MIN_SAMPLES:
-        degree = 2
-    elif len(samples) >= EDGE_CURVE_LINEAR_MIN_SAMPLES:
-        degree = 1
-    else:
-        degree = 0
-    try:
-        coeffs_dx = _poly1d_fit(ts, dxs, degree)
-        coeffs_dy = _poly1d_fit(ts, dys, degree)
-    except ValueError:
-        # Collinear/duplicate `t`s at the attempted degree (e.g. every
-        # sample fell at the same crossing) -- the mean offset is
-        # always solvable with >= 1 sample.
-        coeffs_dx = (statistics.mean(dxs),)
-        coeffs_dy = (statistics.mean(dys),)
-        degree = 0
-    return EdgeCurve(degree, coeffs_dx, coeffs_dy, len(samples))
+def _chord_param(
+    a_px: tuple[float, float], b_px: tuple[float, float], px: tuple[float, float]
+) -> tuple[float, float]:
+    """`px`'s own `(t, perp)` against the chord `a_px -> b_px`: `t` its
+    fractional projection onto the chord (`0` at `a_px`, `1` at `b_px`),
+    `perp` its signed perpendicular distance from it, both in chart px.
+    Pure pixel geometry -- no projection model, which is the whole point
+    of U20's correction (module comment above)."""
+    ax, ay = a_px
+    bx, by = b_px
+    dx, dy = bx - ax, by - ay
+    length = math.hypot(dx, dy)
+    if length < 1e-9:
+        return 0.0, 0.0
+    ux, uy = dx / length, dy / length
+    nx, ny = -uy, ux
+    rx, ry = px[0] - ax, px[1] - ay
+    return (rx * ux + ry * uy) / length, rx * nx + ry * ny
 
 
-def _ruled_surface_curve(
-    at_u0: tuple[float, float], at_u1: tuple[float, float]
+def _rough_chord(
+    edge: GridEdge, base_model: ProjectionModel
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    """`edge`'s own two corners as the base projection predicts them --
+    a bootstrap for ordering a real sample along the edge
+    (`fit_edge_curve_px`'s own rough `t`) and the last-resort corners
+    for an edge with no data at all. Never the fitted chord or the
+    bow's own reference once real samples exist: using this for
+    *position*, not just rough ordering/direction, is what U20's real
+    run showed carries tens of px of TM-vs-real-chart curvature (module
+    comment above)."""
+    (lat0, lon0), (lat1, lon1) = edge.ends()
+    return base_model.latlon_to_px(lat0, lon0), base_model.latlon_to_px(lat1, lon1)
+
+
+def fit_edge_curve_px(
+    rough_a: tuple[float, float],
+    rough_b: tuple[float, float],
+    samples_px: Sequence[tuple[float, float]],
 ) -> EdgeCurve:
-    """A degree-1 stand-in curve, `(1-t)*at_u0 + t*at_u1` (plan,
-    "Check": "a ruled surface between the opposite sides") -- used both
-    to synthesise a genuinely missing side so the Coons patch still has
-    all four, and, with a held-out side's own corners substituted for
-    `at_u0`/`at_u1`, to predict that side for the held-out check."""
-    return EdgeCurve(
-        1,
-        (at_u0[0], at_u1[0] - at_u0[0]),
-        (at_u0[1], at_u1[1] - at_u0[1]),
-        0,
+    """`edge`'s own curve, fit directly from `samples_px` (its own
+    measured chart px, any order) -- the chord by ordinary least squares
+    against each sample's rough `t` (projected onto `rough_a`/
+    `rough_b`, bootstrap-only, `_rough_chord`), then one scalar bow term
+    from the perpendicular residual against *that* fitted chord.
+    `EDGE_CURVE_LINEAR_MIN_SAMPLES`/`_QUADRATIC_MIN_SAMPLES` gate the
+    two stages; with too few samples (or a singular fit -- every sample
+    at the same rough `t`) falls back to the rough corners themselves,
+    `bow=0.0`, except a *single* sample near one rough end replaces
+    that end exactly -- an anchor click is always at a whole-degree
+    crossing (`_anchor_control`), so with exactly one real sample it is
+    nearly always this, and using it for that corner is strictly better
+    than discarding it (found via
+    `test_fit_cells_missing_side_needs_click_then_good_after_anchor`:
+    discarding it left the held-out check comparing against a rough,
+    uncorrected corner tens of px off). Called with an empty
+    `samples_px` for a genuinely missing side, where it is the same as
+    the rough-corner fallback."""
+    if len(samples_px) < EDGE_CURVE_LINEAR_MIN_SAMPLES:
+        if len(samples_px) == 1:
+            t, _ = _chord_param(rough_a, rough_b, samples_px[0])
+            if t < 0.5:
+                return EdgeCurve(samples_px[0], rough_b, 0.0, 1)
+            return EdgeCurve(rough_a, samples_px[0], 0.0, 1)
+        return EdgeCurve(rough_a, rough_b, 0.0, len(samples_px))
+    ts = [_chord_param(rough_a, rough_b, p)[0] for p in samples_px]
+    xs = [p[0] for p in samples_px]
+    ys = [p[1] for p in samples_px]
+    try:
+        cx = _poly1d_fit(ts, xs, 1)
+        cy = _poly1d_fit(ts, ys, 1)
+    except ValueError:
+        return EdgeCurve(rough_a, rough_b, 0.0, len(samples_px))
+    a_px = (cx[0], cy[0])
+    b_px = (cx[0] + cx[1], cy[0] + cy[1])
+    if len(samples_px) < EDGE_CURVE_QUADRATIC_MIN_SAMPLES:
+        return EdgeCurve(a_px, b_px, 0.0, len(samples_px))
+    perp_pts = [_chord_param(a_px, b_px, p) for p in samples_px]
+    num = sum(t * (1 - t) * perp for t, perp in perp_pts)
+    den = sum((t * (1 - t)) ** 2 for t, perp in perp_pts)
+    bow = num / den if den > 1e-9 else 0.0
+    return EdgeCurve(a_px, b_px, bow, len(samples_px))
+
+
+def _predict_side(
+    side: Side,
+    curves: Mapping[Side, EdgeCurve],
+    fallback_bow_by_kind: Mapping[LineKind, float],
+) -> EdgeCurve:
+    """`side`'s own corners (from `curves[side]`, real or already a
+    rough fallback -- the caller always has one) with a *borrowed* bow:
+    its own opposite side's bow if that side has real data
+    (`_OPPOSITE`), the survey-wide median bow for an edge of this kind
+    otherwise (`fallback_bow_by_kind`, `_SIDE_KIND`) -- "a single bow
+    term per edge from the opposite side or the neighbours" (U20's
+    pixel-space correction, `implementation.md`): the real chart's bow
+    is a property of one direction's own paper, not of this cell's
+    cross-ways lines, which is why this reads the opposite side rather
+    than the two perpendicular ones the pre-correction design used.
+    Used both to synthesise a genuinely missing side so the Coons patch
+    still has all four, and, with a held-out side's own real corners,
+    to predict that side for the held-out check."""
+    own = curves[side]
+    opposite = curves[_OPPOSITE[side]]
+    bow = (
+        opposite.bow
+        if opposite.n_samples > 0
+        else fallback_bow_by_kind.get(_SIDE_KIND[side], 0.0)
     )
+    return EdgeCurve(own.a_px, own.b_px, bow, 0)
 
 
-#: For each side, which two perpendicular sides its ruled-surface
-#: estimate comes from -- the first at the predicted side's own `t=0`
-#: end, the second at its own `t=1` end -- and at which of *their* own
-#: parameters. `south`/`north` (`parallel`, `t` = `u`, west to east)
-#: read west/east the same way round; `west`/`east` (`meridian`, `t` =
-#: `1 - v`, since `GridEdge.ends()` runs north -> south) must read
-#: `north` first and `south` second, the opposite order, or the
-#: predicted curve's own `t=0`/`t=1` land on the wrong corner -- a
-#: shared formula/order for all four sides got this wrong twice
-#: (silently -- no type error or crash): once in the `t` values
-#: (caught by manual re-derivation before any test ran), and once more
-#: in this argument order, caught only by
-#: `test_predict_side_reads_each_perpendiculars_own_t_correctly`
-#: actually failing after the first fix.
-_RULED_SURFACE_PARAMS: dict[Side, tuple[Side, float, Side, float]] = {
-    "south": ("west", 1.0, "east", 1.0),
-    "north": ("west", 0.0, "east", 0.0),
-    "west": ("north", 0.0, "south", 0.0),
-    "east": ("north", 1.0, "south", 1.0),
-}
-
-
-def _predict_side(side: Side, curves: Mapping[Side, EdgeCurve]) -> EdgeCurve:
-    """`side`'s ruled-surface estimate from its own two *perpendicular*
-    sides in `curves` (both must be present -- the caller checks)."""
-    perp_a, t_a, perp_b, t_b = _RULED_SURFACE_PARAMS[side]
-    return _ruled_surface_curve(
-        curves[perp_a].offset_at(t_a), curves[perp_b].offset_at(t_b)
-    )
+def _fallback_bow_by_kind(
+    cells: Iterable[Cell], curve_by_key: Mapping[str, EdgeCurve]
+) -> dict[LineKind, float]:
+    """The survey-wide median bow of every edge with a real
+    (`n_samples > 0`) curve, one figure per `meridian`/`parallel` --
+    `_predict_side`'s "neighbours" fallback when a side's own opposite
+    side has no data either. Built once per `fit_cells` call, not once
+    per cell: a global median is the whole point (U20's own
+    observation that the real chart's parallels bow the same way)."""
+    by_kind: dict[LineKind, list[float]] = {"meridian": [], "parallel": []}
+    seen: set[str] = set()
+    for cell in cells:
+        for edge in cell_edges(cell):
+            if edge.key in seen:
+                continue
+            seen.add(edge.key)
+            curve = curve_by_key.get(edge.key)
+            if curve is not None and curve.n_samples > 0:
+                by_kind[edge.kind].append(curve.bow)
+    return {kind: statistics.median(bows) for kind, bows in by_kind.items() if bows}
 
 
 @dataclass(frozen=True, slots=True)
 class CellModel:
-    """The per-cell correction field: `measured_px(lat, lon) =
-    base_model.latlon_to_px(lat, lon) + offset_at(u, v)`, `u`/`v` the
-    cell-local fraction in `[0, 1]` (`u` = longitude fraction, `v` =
-    latitude fraction, `(0, 0)` at the cell's own south-west corner).
-    `offset_at` is the Coons/transfinite patch of the four boundary
-    curves (plan, "Cell model")."""
+    """The per-cell correction field, directly in chart px (U20's
+    pixel-space correction, module comment above): `px_at(u, v)` is the
+    Coons/transfinite patch of the four boundary curves (plan, "Cell
+    model"), `u`/`v` the cell-local fraction in `[0, 1]` (`u` =
+    longitude fraction, `v` = latitude fraction, `(0, 0)` at the cell's
+    own south-west corner)."""
 
     cell: Cell
     south: EdgeCurve
@@ -908,15 +1021,15 @@ class CellModel:
     north: EdgeCurve
     west: EdgeCurve
 
-    def offset_at(self, u: float, v: float) -> tuple[float, float]:
-        c0x, c0y = self.south.offset_at(u)
-        c1x, c1y = self.north.offset_at(u)
-        d0x, d0y = self.west.offset_at(1.0 - v)
-        d1x, d1y = self.east.offset_at(1.0 - v)
-        c00x, c00y = self.south.offset_at(0.0)
-        c10x, c10y = self.south.offset_at(1.0)
-        c01x, c01y = self.north.offset_at(0.0)
-        c11x, c11y = self.north.offset_at(1.0)
+    def px_at(self, u: float, v: float) -> tuple[float, float]:
+        c0x, c0y = self.south.px_at(u)
+        c1x, c1y = self.north.px_at(u)
+        d0x, d0y = self.west.px_at(1.0 - v)
+        d1x, d1y = self.east.px_at(1.0 - v)
+        c00x, c00y = self.south.px_at(0.0)
+        c10x, c10y = self.south.px_at(1.0)
+        c01x, c01y = self.north.px_at(0.0)
+        c11x, c11y = self.north.px_at(1.0)
         bx = (1 - u) * (1 - v) * c00x + u * (1 - v) * c10x
         bx += (1 - u) * v * c01x + u * v * c11x
         by = (1 - u) * (1 - v) * c00y + u * (1 - v) * c10y
@@ -926,20 +1039,14 @@ class CellModel:
             (1 - v) * c0y + v * c1y + (1 - u) * d0y + u * d1y - by,
         )
 
-    def predict_px(
-        self, base_model: ProjectionModel, lat: float, lon: float
-    ) -> tuple[float, float]:
+    def predict_px(self, lat: float, lon: float) -> tuple[float, float]:
         lat0, lon0 = self.cell
         u, v = lon - lon0, lat - lat0
-        base_px = base_model.latlon_to_px(lat, lon)
-        dx, dy = self.offset_at(u, v)
-        return base_px[0] + dx, base_px[1] + dy
+        return self.px_at(u, v)
 
 
-def _control_error_px(
-    model: CellModel, base_model: ProjectionModel, ctrl: ChartControl
-) -> float:
-    predicted = model.predict_px(base_model, ctrl.value, ctrl.value2)
+def _control_error_px(model: CellModel, ctrl: ChartControl) -> float:
+    predicted = model.predict_px(ctrl.value, ctrl.value2)
     return math.hypot(predicted[0] - ctrl.px[0], predicted[1] - ctrl.px[1])
 
 
@@ -990,18 +1097,20 @@ def _cell_samples(
     secondary_by_edge: Mapping[str, Sequence[ChartControl]],
     anchor_controls: Sequence[ChartControl],
     owner: Mapping[str, Cell | None],
-    base_model: ProjectionModel,
-) -> dict[Side, list[tuple[float, float, float]]]:
-    """`cell`'s own `(t, dx, dy)` samples for each of its four sides
-    (plan, "Seams": "each cell uses its own sheet's side of the line").
-    A non-seam edge (`FIT_EXEMPT_SEAM_EDGES` included) is shared data --
-    both neighbour cells read the identical measured samples, so they
-    agree there automatically. On a seam edge, the owning cell (per
-    `resolve_cell_seam_ownership`) uses the measured ("primary") samples
-    as normal; the other cell, and either cell when ownership did not
-    resolve, uses "the measured jog" -- the doubled line's own measured
-    samples (`secondary_by_edge`, wherever a segment showed one) --
-    falling through to a genuinely missing side if there is none."""
+) -> dict[Side, list[tuple[float, float]]]:
+    """`cell`'s own measured chart px for each of its four sides (plan,
+    "Seams": "each cell uses its own sheet's side of the line") --
+    U20's pixel-space correction (module comment above) needs the raw
+    px, not an offset, so there is no projection model to pass in here
+    any more. A non-seam edge (`FIT_EXEMPT_SEAM_EDGES` included) is
+    shared data -- both neighbour cells read the identical measured
+    samples, so they agree there automatically. On a seam edge, the
+    owning cell (per `resolve_cell_seam_ownership`) uses the measured
+    ("primary") samples as normal; the other cell, and either cell when
+    ownership did not resolve, uses "the measured jog" -- the doubled
+    line's own measured samples (`secondary_by_edge`, wherever a
+    segment showed one) -- falling through to a genuinely missing side
+    if there is none."""
     south, east, north, west = cell_edges(cell)
     edges: dict[Side, GridEdge] = {
         "south": south,
@@ -1009,19 +1118,26 @@ def _cell_samples(
         "north": north,
         "west": west,
     }
-    out: dict[Side, list[tuple[float, float, float]]] = {}
+    out: dict[Side, list[tuple[float, float]]] = {}
     for side, edge in edges.items():
         is_seam = edge.key not in FIT_EXEMPT_SEAM_EDGES and states.get(
             edge.key, "no_data"
         ) in ("seam", "unsure")
         use_secondary = is_seam and owner.get(edge.key) != cell
         source = secondary_by_edge if use_secondary else controls_by_edge
-        samples = [
-            s
+        # An anchor only ever constrains the two sides it actually sits
+        # on a corner of (`edge.ends()`) -- appending it to every side
+        # regardless, the way the previous (offset-space) version could
+        # afford to because `_edge_sample`'s own point-matching filtered
+        # it back out, corrupted an unrelated side's chord by tens of
+        # thousands of metres (found via
+        # `test_fit_cells_missing_side_needs_click_then_good_after_anchor`).
+        ends = edge.ends()
+        out[side] = [
+            c.px
             for c in (*source.get(edge.key, ()), *anchor_controls)
-            if (s := _edge_sample(edge, c, base_model)) is not None
+            if c.kind != "point" or (c.value, c.value2) in ends
         ]
-        out[side] = samples
     return out
 
 
@@ -1074,6 +1190,21 @@ def fit_cells(
         all_cells, states, controls_by_edge, anchor_by_cell, base_model, metres_per_px
     )
 
+    # The survey-wide "neighbours" bow prior (`_predict_side`), from
+    # every edge's own *primary* samples -- computed once here, not per
+    # cell, since a global median is the fallback's whole point.
+    rough_by_key = {
+        edge.key: _rough_chord(edge, base_model)
+        for cell in cell_list
+        for edge in cell_edges(cell)
+    }
+    curve_by_key = {
+        key: fit_edge_curve_px(*rough_by_key[key], [c.px for c in samples])
+        for key, samples in controls_by_edge.items()
+        if key in rough_by_key
+    }
+    fallback_bow_by_kind = _fallback_bow_by_kind(cell_list, curve_by_key)
+
     results: dict[Cell, CellFitResult] = {}
     for cell in cell_list:
         samples = _cell_samples(
@@ -1083,12 +1214,12 @@ def fit_cells(
             secondary_by_edge,
             anchor_by_cell.get(cell, []),
             owner,
-            base_model,
         )
-        curves: dict[Side, EdgeCurve | None] = {
-            side: fit_edge_curve(samples[side]) for side in SIDES
+        curves: dict[Side, EdgeCurve] = {
+            side: fit_edge_curve_px(*_rough_chord(edge, base_model), samples[side])
+            for side, edge in zip(SIDES, cell_edges(cell), strict=True)
         }
-        n_sides = sum(1 for c in curves.values() if c is not None)
+        n_sides = sum(1 for c in curves.values() if c.n_samples > 0)
         empty = ResidualStats.from_values([])
         if n_sides == 0:
             results[cell] = CellFitResult(
@@ -1103,7 +1234,7 @@ def fit_cells(
             )
             continue
         if n_sides < MIN_USABLE_SIDES:
-            missing = [s for s in SIDES if curves[s] is None]
+            missing = [s for s in SIDES if curves[s].n_samples == 0]
             results[cell] = CellFitResult(
                 cell,
                 None,
@@ -1117,37 +1248,37 @@ def fit_cells(
             continue
         held_errors_px: list[float] = []
         for side in SIDES:
-            perp = _PERPENDICULAR[side]
-            if curves[side] is None or any(curves[p] is None for p in perp):
+            if curves[side].n_samples == 0:
                 continue
-            predicted = _predict_side(side, cast("dict[Side, EdgeCurve]", curves))
-            for t, dx, dy in samples[side]:
-                pdx, pdy = predicted.offset_at(t)
-                held_errors_px.append(math.hypot(dx - pdx, dy - pdy))
+            predicted = _predict_side(side, curves, fallback_bow_by_kind)
+            for p in samples[side]:
+                t, _ = _chord_param(curves[side].a_px, curves[side].b_px, p)
+                pred_px = predicted.px_at(t)
+                held_errors_px.append(math.hypot(pred_px[0] - p[0], pred_px[1] - p[1]))
         held_out = ResidualStats.from_values(
             [e * metres_per_px for e in held_errors_px]
         )
-        full_curves = dict(curves)
-        for side in SIDES:
-            if full_curves[side] is None:
-                full_curves[side] = _predict_side(
-                    side, cast("dict[Side, EdgeCurve]", curves)
-                )
+        full_curves = {
+            side: curves[side]
+            if curves[side].n_samples > 0
+            else _predict_side(side, curves, fallback_bow_by_kind)
+            for side in SIDES
+        }
         model = CellModel(
             cell,
-            cast("EdgeCurve", full_curves["south"]),
-            cast("EdgeCurve", full_curves["east"]),
-            cast("EdgeCurve", full_curves["north"]),
-            cast("EdgeCurve", full_curves["west"]),
+            full_curves["south"],
+            full_curves["east"],
+            full_curves["north"],
+            full_curves["west"],
         )
         check_errors = tuple(
-            _control_error_px(model, base_model, c) * metres_per_px
+            _control_error_px(model, c) * metres_per_px
             for c in check_by_cell.get(cell, [])
         )
         verdict, reason = _verdict_for_cell(held_out, check_errors)
         requested = None
         if verdict != "good":
-            missing = [s for s in SIDES if curves[s] is None]
+            missing = [s for s in SIDES if curves[s].n_samples == 0]
             requested = _requested_click_for_cell(cell, missing)
         results[cell] = CellFitResult(
             cell, model, n_sides, held_out, check_errors, verdict, reason, requested
