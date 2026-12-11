@@ -1,0 +1,187 @@
+# BL-20 Use marks — alignment
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
+game; marks are in-game map positions spoken to a simulated Mi-24P crew member, nothing here touches
+real hardware.
+
+## Goal check — 2026-12-11
+
+**Verdict:** CONCERNS. The goal makes sense and the explore answers settle most of it. Four obvious
+fillings would each break a named expectation without anyone noticing:
+
+| obvious filling | what the pilot gets | breaks |
+|---|---|---|
+| "scan mark" reuses today's sector-scan task | a scan that never finishes, so he never goes back to what he was doing | E3 |
+| "complete" means sweeps counted, whatever the terrain hid | "mark 5 clear" with half the circle behind a ridge | E4 |
+| "fly to mark" sets one heading when the command is given | the aircraft drifts past the mark in any wind | E8 |
+| the steering keeps aiming at the mark after passing it | the aircraft turns hard back, unasked, and orbits | E9 |
+
+### Why
+
+**Scan mark.** The pilot has worked out that a *place* matters, from the briefing or the chart, and
+wants to know what is there before he commits to it. Today he can only point Petrovich at a
+direction, and that direction swings with the nose. A mark stays put while he manoeuvres. The watch
+afterwards serves the second half: having looked once, he wants to be told if that answer changes,
+without asking again.
+
+**Fly to mark.** When Petrovich has the controls, the player's attention is elsewhere (the sight, the
+chart). He wants to hand over "get us there" instead of working out a heading and correcting it.
+
+Both follow the user's BL-19 reason: marks let him *"zero in on a location that's somehow
+important, by chaining steps."*
+
+### Settled (user, do not reopen)
+
+- Circle, radius 1 km by default and tunable, or spoken. Attention at once; scan until complete; back
+  to the previous state; mark stays watched and is revisited periodically.
+- "Unable, beyond range" means any of: beyond the 9K113's range or limits; beyond the Petrobrain
+  player bubble (10 km from ownship, with the 9K113's existing directional exemption); hidden by
+  terrain.
+- "Fly to mark": heading only, over the mark. What comes after is later work.
+- Two separate commands, and both can run together.
+- Marks are x/z with no altitude, and grid north is used throughout (BL-19).
+- No controls: "Unable, not flying." Every flight command already answers this way.
+
+### Player expectations
+
+`(derived)` marks an expectation that comes from physics, an earlier command's settled behaviour or
+my own reasoning. It is a question, not a contract, until the user confirms it.
+
+**Scan mark**
+
+- **E1** — "Scan mark 5" turns Petrovich's search to the ground around mark 5 at once, whatever he
+  was scanning. The circle stays on the ground there while the aircraft turns and moves.
+- **E2** — If the mark is out of reach by the settled definition, he says "unable, beyond range" at
+  once and carries on with what he was doing. No such mark: "unable, no mark 5".
+- **E3** — The scan ends by itself, and he returns to his previous scan without being told.
+- **E4** — When it ends he says what it produced: contacts reported as usual, or "mark 5 clear".
+  "Clear" is only said of ground he could actually see. *(derived: "look" says "<where> clear" after
+  two sweeps. The honesty condition follows from the bounded-knowledge rule.)*
+- **E5** — Finding something does not end the scan. He reports it and finishes the circle.
+  *(derived: the user's answer for "look" was "report, then go back to scanning".)*
+- **E6** — Afterwards he looks back at the mark from time to time. The pilot hears something only
+  when there is something new, never "mark 5 clear" repeated. *(derived)*
+- **E7** — If the pilot turns away or flies out of reach, the watch goes quiet and picks up again
+  when the mark is back in reach. Petrovich does not say "unable" for a revisit nobody asked for.
+  *(derived)*
+
+**Fly to mark**
+
+- **E8** — With Petrovich flying, "fly to mark 6" makes him turn the short way and pass over mark 6,
+  in wind too. Height and speed stay as they were, and can still be changed by voice on the way.
+  *(the wind and the short way are derived)*
+- **E9** — After passing over the mark he keeps flying straight on, under control, until told
+  otherwise. He does not turn back or circle. *(derived: the least surprising reading of "TBD")*
+- **E10** — Any new heading or turn command, "level off", or "I have controls" ends the flight to the
+  mark. Taking a new height or speed does not. *(derived: latest command wins today)*
+- **E11** — Flying to a mark neither starts nor stops a scan, and the other way round.
+
+### Open assumptions
+
+**Scan mark**
+
+- **What the circle is made of.** Serves the why: the terrain at each place in the circle. Would not:
+  sea level or ownship height. Marks carry no altitude, so some height has to be supplied, and in hill
+  country the sight would otherwise search the wrong ground. This is calibration case 2 again.
+- **What "complete" covers.** Serves: the part of the circle visible from here, swept the same number
+  of times as "look" (two, already tunable). Would not: a fixed time, or a sweep count that ignores
+  hidden ground. If turning away interrupts it, the scan is not complete and "clear" must not be said.
+- **A circle partly in reach** (the centre behind a crest, or at 10.3 km with the near edge at
+  9.3 km). Serves: scan the part he can see. Would not: judging by the centre point alone. Refusing
+  when *nothing* in the circle can be seen fits the settled answer either way.
+- **Which optic.** Serves: "scan" lets Petrovich choose, as the user settled for BL-B89 (*"scan" can
+  use 9K113, free to decide*; "look" is the explicit 9K113 request). Would not: needing OBSERV on
+  before any mark can be scanned, or Petrovich switching it on himself, which is the pilot's command.
+- **What the watch covers.** Serves: the place. An existing "watch" *area* also makes every contact
+  inside it a watched contact, with motion, range and engagement callouts. Scans were once fixed for
+  doing exactly that unasked, so this has to be a choice (question 4).
+- **How long a revisit takes.** Serves: one short look, inside the same glass time watched contacts
+  share. Would not: the full two-sweep scan each time, which leaves the pilot's front unwatched.
+- **What the previous state is.** Serves: the commanded scan that was running, or free scan if none.
+  If that scan was itself a mark scan, two marks asked for quickly should not bounce back to the
+  first unfinished one.
+- **During an attack run.** Serves: "unable, attack run", as "look" already answers, and revisits
+  pause. The user: *"during attack run, keep the sight on the attack runs target."*
+- **Ending the watch.** Serves: "cancel watch" ends it, as it does for contacts. Would not: a mark
+  watch that only ends with the mission.
+- **The spoken radius.** Serves: a sane ceiling. "Radius 50 kilometers" is either a mishearing or
+  not a useful search.
+- **The readback.** "Mark 5" is already what he says when he *makes* a mark. Serves: "scanning mark
+  5". Would not: plain "mark 5", which sounds as if a new mark was set.
+
+**Fly to mark**
+
+- **What counts as over the mark.** Serves: the closest pass, so the steering lets go there. Would
+  not: requiring an exact hit, which a moving helicopter may never achieve.
+- **A mark too close to turn onto** (300 m off the beam at 200 km/h). Serves: one turn towards it,
+  then E9 at the closest pass. Would not: circling it forever inside his own turn radius.
+- **How far away a mark may be.** Serves: no limit. "Beyond range" is about seeing, not flying.
+- **What he says.** Serves: short, and tells the pilot that the turn is coming and which way. The
+  existing heading command answers "Heading 0 4 5." Would not: a heading readback at each small
+  correction on the way.
+
+### Findings
+
+1. **A sector scan has no end, and this command needs one.** Lens: purpose.
+   - Assumption: "scan mark" is one more scan command, so it uses the scan task.
+   - In the sim: that task is a standing mode by design (`belief/tasks.py`). Finding something or
+     timing out does not end it; only a cancel or a newer scan does.
+   - The pilot would see: Petrovich stuck on mark 5, with nobody watching ahead.
+   - Grounded in: the user's *"scanned until scan is complete. Then scan goes back to previous
+     state"*.
+   - Suggests: the behaviour of BL-B89's bounded "look" (two sweeps, report or "clear", resume) is
+     the one the user described, with Petrovich free to choose the optic.
+2. **"Clear" must not cover ground he could not see.** Lens: bounded knowledge.
+   - Vignette: mark 5 is a village on the far side of a low ridge, 5 km ahead at 80 m AGL. The near
+     half of the circle is visible. He sweeps twice, sees nothing and says "mark 5 clear". The pilot
+     crosses the ridge into what was in the other half.
+   - Grounded in: the no-omniscience invariant. Terrain hiding has to come from DCS's own line of
+     sight, because world-model line of sight is testing-only (2026-10-05 direction, BL-11 Stage 4).
+     DCS's answer covers terrain only, so woods and towns still hide things; the expected-area check
+     already treats those as "cannot look".
+   - Suggests: say "clear" only when he saw the circle, and something different when he saw part of
+     it (question 2).
+3. **One heading, set once, misses the mark.** Lens: world truth.
+   - In the sim *(my own arithmetic)*: at 200 km/h, a mark 10 km away takes 3 minutes, and a 10 m/s
+     crosswind moves the aircraft about 1.8 km in that time.
+   - The pilot would see: Petrovich confidently flying past the place.
+   - Suggests: the heading goal follows the mark until the overflight. That is still heading only and
+     leaves the flight law alone, as the explore notes require.
+4. **Aiming at a point you have just passed means turning round.** Lens: the non-obvious case.
+   - At the overflight the direction to the mark swings 180°, so a goal that still follows it commands
+     a hard turn back, low and unasked. "After the overflight: TBD" does not mean nothing happens; the
+     aircraft will do something on the first flight.
+   - Suggests: the plan states E9 as the interim behaviour, and the user confirms it (question 6).
+5. **The settled "beyond range" also refuses places that are close.** Lens: the envelope.
+   - In this project's sight model the 9K113 reaches 60° either side of the nose and 15° down. So a
+     mark 2 km off at 3 o'clock is outside its limits, and so is one 1.5 km ahead from 500 m AGL.
+     Petrovich could search both by eye.
+   - The pilot would hear: "unable, beyond range" about a place he can see out of the window.
+   - Not a challenge to the definition. It asks whether that reply was meant for near marks too
+     (question 1).
+6. **The two commands mostly belong to different seats.** Lens: whose job.
+   - Petrovich works the seat the player is not in. With the player on the 9K113 in the front,
+     Petrovich flies from the back: "fly to mark" is at its most useful, and "scan mark" has no 9K113
+     behind it. Both together, with the sight, needs the player in the pilot seat and Petrovich
+     flying on the axes.
+   - Suggests: the plan says what "scan mark" does when the player has the sight (question 5), and
+     the flight card names the seat for each item.
+
+### Questions for the user
+
+1. Mark 5 is 2 km away at your 3 o'clock, easy to see by eye but outside what the 9K113 can reach.
+   Does Petrovich search it by eye, or say "unable, beyond range"? *(Recommend: by eye, since "scan"
+   leaves the optic to him.)*
+2. Half the circle is behind a ridge and he finds nothing in the half he can see. What does he say:
+   "mark 5 clear", "mark 5, partly hidden", or something else?
+3. You turn away, or fly out of reach, while mark 5 is watched. Does he quietly pick it up again when
+   it comes back in reach, or should he tell you he has lost sight of it? *(Recommend: quietly.)*
+4. He finds two tanks at mark 5. Do you then want running updates on them, as with "watch", or only
+   to hear when something new appears at the mark?
+5. You are in the front seat on the 9K113 and say "scan mark 5". Should he search it by eye from the
+   back seat, or say "unable"?
+6. After flying over mark 6, does he continue straight on the same heading until you say otherwise,
+   and does he call the overflight ("over mark 6")? *(Recommend: yes to both.)*
+7. You have the controls and say "fly to mark 6". Is "unable, not flying" enough, or would you rather
+   hear where it is ("mark 6, 2 o'clock, 4 kilometers")?
+8. Can several marks be watched at once, or does scanning a new mark replace the last one?
