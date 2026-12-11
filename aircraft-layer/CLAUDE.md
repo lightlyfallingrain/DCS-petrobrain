@@ -164,6 +164,30 @@ This is a **live-process/networked service, not an offline batch pipeline** — 
   in-flight key. The replay tool prints its range beside the highest speed flown. The toy's `run_case` takes
   `plant_opts.seed`. Body-layer says *"Speed two eight zero."* once on a take more than
   `TAKE_OVER_CAP_SAID_KMH` above the bound (D13-3). Export `2026-12-11a`.
+  **Amendment 14** (plan 1.25, D14-1 to D14-12, Stage 7, slow flight and hover): today's law's slow-flight content
+  in the one law, each piece blended by the estimator's lambda (`measured.lambda`, 25 to 80 km/h of forward ground
+  speed; missing reads 1, the forward content), behind `one_law.slow` (1; 0 is the law of 1.23, digest-pinned).
+  The speed goal's lower bound is 0 km/h (`min_take_ias_kmh` is the take seam's alone, 100 until card 12 part B;
+  the climb's open end has its own foot, `climb_open_lo_kmh` 100); "speed" is `v_m` (IAS blended toward the
+  forward ground speed) with the speed plan's cap blended toward today's 1.4 m/s²; the sideways ask blends toward
+  the drift hold (bounded by `drift_bank_max_deg`); the heading plan's bounds blend toward the hover turn (8 °/s,
+  slower to the right as right pedal runs short, `hover_yaw_accel_deg_s2`, `hover_yaw_jerk_deg_s3`); the
+  sideslip's offset weighs lambda and its trim learns at lambda 1 only; the pedals blend toward today's hover yaw
+  loop (`k_yaw_rate_i`; a missing yaw rate holds the pedal axis); a take at lambda 0 holds the heading. The pedal
+  line (`k_ped`, faded out to `ped_fade_to_kmh`) bounds the collective's raise by right pedal left and may lower it
+  only inside the height band and while the sink the collective is heading for is under the sink bound by speed
+  (`ped_sink_fade_mps`). The speed-up for control (`yaw_out_s`, `yaw_out_heading_deg`): pedal short under 60 km/h
+  with the nose getting away, the height under its band and sinking, or the floor binding with the line shut,
+  makes the stored speed goal 60 km/h once, sets `pedal_binding`, and flies it at `yaw_up_accel_mps2` unscheduled
+  and unshared; `flight_control.lua` writes the 60 km/h to `flight_desired` in the same frame, and body-layer says
+  *"Unable to maintain hover. Speed 6 0."* (*"Unable. Speed 6 0."* above 25 km/h of ground speed), reading the law
+  kind from `fc_law_kind`, which the schema now carries. Trace `ol_lam`, `ol_vm`, `ol_ped_left`, `ol_line_ped`,
+  `ol_yaw_star`, `ol_yaw_out`, `ol_drift`; in-flight keys `min_take_ias_kmh` (0 or 100), `k_ped`, `ped_fade_to_kmh`,
+  `yaw_out_s`, `yaw_out_heading_deg`, `yaw_up_accel_mps2`, `hover_yaw_accel_deg_s2`, the testing aid
+  `ped_stop_test` (the right stop read nearer, 0 to 0.15, reset by a take) and today's top-level `k_yaw_rate_i`,
+  `k_drift_hold`. The toy takes `slow` (a ground velocity apart from the nose, wind, a tail that loses its effect
+  under 60 km/h, a pedal stop, the collective's torque) and hands lambda and the ground speeds in every case. The
+  replay tool prints the slow-flight fields. Export `2026-12-11b`.
 
 ## Commands
 

@@ -94,7 +94,29 @@ What it is, and every choice in it (implementation-stage1.md lists them):
   5.7 m/s of climb).
 - The horizontal ground speed is handed over as `v_g` (the toy's speed) in
   every case; without `ground` the radar height is `h` and the sea-level height
-  `h` + 100 as before, so the ground under it is flat (the sea).
+  `h` + 100 as before, so the ground under it is flat (the sea). So are, since
+  amendment 14, its parts along and across the nose (`v_g_f` the speed, `v_g_r`
+  0) and lambda from `v_g_f` as `flight_control.lua`'s `law_lambda` makes it
+  (1 at 80 km/h and up): a harness without them reads as forward flight.
+- Slow flight (plan 1.25 (6), amendment 14), off by default: `slow` = { wind_n,
+  wind_e (m/s, steady), stop (the right pedal's real stop, + right; 0.678, the
+  stops off), n_d (deg/s^2 per 1.0 of pedal, 35 as `T.YAW_FIT`), n_r (/s, 0.5),
+  kap (right pedal per 1.0 of collective, 0.37: `rho_d_table` at 50 km/h), n_b
+  (deg/s^2 per deg of sideslip, 1.0), fin_kmh (the tail's effect is full at
+  this IAS and falls in a straight line to none at rest, 60), side_drag (/s,
+  0.1), relief (right pedal the fin takes off the tail rotor at its full
+  effect, 0.25: the pedal gets room back with speed) }. Under the first point of `alpha_level_table` (50 km/h) the level
+  nose falls in a straight line to 0 at rest, so it acts as drag both ways.
+  The toy then keeps a ground velocity apart from its heading, which is the
+  nose's: the air is the ground velocity less the wind, IAS the air along the
+  nose (never under 0), the sideslip its angle off the nose; the bank pushes
+  sideways and the side drag resists; the pedals and the collective's torque
+  turn the nose (the right pedal that holds it at the start, `d`, less `kap` x
+  the collective moved, less the fin's `relief`), the fin turns it toward
+  the air by its effect, and
+  the pedal cannot pass `stop`. No growth term (`sigma_const` 0 unless
+  given). The law is handed lambda, the ground speeds, the nose's heading and
+  rate, the sideslip and `stop` as the learnt right stop.
 --]]
 
 local T = {}
@@ -112,6 +134,24 @@ local function interp(tbl, x)
         end
     end
     return tbl[#tbl][2]
+end
+
+-- The level nose in slow flight, deg: the table from its first point up,
+-- a straight line to 0 at rest under it.
+function T.slow_level(cfg, u_kmh)
+    local first = cfg.alpha_level_table[1]
+    if u_kmh >= first[1] then
+        return interp(cfg.alpha_level_table, u_kmh)
+    end
+    return first[2] * u_kmh / first[1]
+end
+
+-- The air along and across the nose in slow flight, m/s.
+function T.slow_air(p)
+    local sl = p.slow
+    local an, ae = p.vn - sl.wind_n, p.ve - sl.wind_e
+    local c, s = math.cos(p.psi * RAD), math.sin(p.psi * RAD)
+    return an * c + ae * s, -an * s + ae * c
 end
 
 local RPM_BY_C = { { -1.0, 96.5 }, { 0.1, 96.0 }, { 0.37, 95.3 }, { 0.61, 94.6 }, { 0.86, 89.3 }, { 1.0, 87.0 } }
@@ -218,6 +258,27 @@ function T.new(opts)
             beta = nose.rest, c_slow = c, rate = 0.0,
         }
         p.nose.psi = (p.psi - nose.rest) % 360.0
+    end
+    if opts.slow ~= nil then
+        local o = opts.slow
+        p.slow = {
+            wind_n = o.wind_n or 0.0, wind_e = o.wind_e or 0.0, stop = o.stop or 0.678,
+            n_d = o.n_d or 35.0, n_r = o.n_r or 0.5, kap = o.kap or 0.37, n_b = o.n_b or 1.0,
+            fin_kmh = o.fin_kmh or 60.0, side_drag = o.side_drag or 0.1, relief = o.relief or 0.25,
+        }
+        -- The start's speed is the ground speed along the nose.
+        p.vn = p.V * math.cos(p.psi * RAD)
+        p.ve = p.V * math.sin(p.psi * RAD)
+        p.r = 0.0
+        p.sigma_const = opts.sigma_const or 0.0
+        p.V = math.max(T.slow_air(p), 0.0)
+        -- The pedal that holds the nose at the start, with the fin's share.
+        p.slow.d0 = -p.ck.d + math.max(0.0, math.min(1.0, p.V * 3.6 / p.slow.fin_kmh)) * p.slow.relief
+        p.theta = opts.nose_deg or T.slow_level(cfg, p.V * 3.6)
+        p.n0 = opts.n0 or 1.0 / (math.cos(p.phi * RAD) * math.cos(p.theta * RAD))
+        p.alpha_off = interp(cfg.alpha_level_table, p.V * 3.6)
+            - (p.theta - math.atan2(p.w, math.max(p.V, 0.1)) * DEG)
+        p.max.theta, p.max.theta_min = p.theta, p.theta
     end
     if opts.ground ~= nil then
         local g = opts.grid or {}
@@ -331,7 +392,12 @@ end
 
 -- One law step of the plant, after `written` (plan domain: s, l, c, d) was
 -- written at its start (nil: hold what was written before).
+local step_slow
+
 function T.step(p, written)
+    if p.slow ~= nil then
+        return step_slow(p, written)
+    end
     local cfg = p.cfg
     local dt = p.law_dt
     table.insert(p.written, 1, { t = p.t, cmd = written })
@@ -455,6 +521,136 @@ function T.step(p, written)
     m.r_abs = math.max(m.r_abs, math.abs(p.r or 0.0))
 end
 
+-- One law step of the slow-flight plant (see the header).
+step_slow = function(p, written)
+    local cfg = p.cfg
+    local sl = p.slow
+    local dt = p.law_dt
+    table.insert(p.written, 1, { t = p.t, cmd = written })
+    local seen = nil
+    for i = 1, #p.written do
+        if p.t - p.written[i].t >= p.delay_s - 1e-9 then
+            seen = p.written[i].cmd
+            break
+        end
+    end
+    while #p.written > 60 do table.remove(p.written) end
+    local sub = 4
+    local h = dt / sub
+    for _ = 1, sub do
+        if seen ~= nil then
+            local k = math.min(1.0, h / p.act_tau_s)
+            for _, ax in ipairs({ "s", "l", "c", "d" }) do
+                p.ck[ax] = p.ck[ax] + (seen[ax] - p.ck[ax]) * k
+            end
+            if -p.ck.d > sl.stop then p.ck.d = -sl.stop end
+            if p.ck.d > sl.stop then p.ck.d = sl.stop end
+        end
+        local ef = p.effect_steps
+        local se = p.ck_hist[ef.s + 1].s
+        local le = p.ck_hist[ef.l + 1].l
+        local ce = p.ck_hist[ef.c + 1].c
+        local de = p.ck_hist[ef.d + 1].d
+        local c_nose = p.c_hist[8]
+        local n = p.n0 + cfg.lift_cell / G * (ce - p.c0)
+        local u, v = T.slow_air(p)
+        p.V = math.max(u, 0.0)
+        local gp, gr = cells(p, n)
+        local cosphi, sinphi = math.cos(p.phi * RAD), math.sin(p.phi * RAD)
+        local costh, sinth = math.cos(p.theta * RAD), math.sin(p.theta * RAD)
+        local r = p.r or 0.0
+        local q_kin = r * costh * sinphi
+        local k_cn = 23.0 * interp(cfg.rho_s_table, p.V * 3.6) / 0.37
+        local q_dot = gp * (se - p.ref.s) + cfg.pitch_from_roll_stick * (le - p.ref.l)
+            + k_cn * (c_nose - p.ref.c) + sigma(p, ce) * (p.q - q_kin)
+        local p_kin = -r * sinth
+        local p_dot = gr * (le - p.ref.l) + cfg.roll_from_stick * (se - p.ref.s)
+            + cfg.roll_from_pedal_left * (de - p.ref.d) - 2.5 * (p.p - p_kin)
+        local theta_dot = (p.q - r * costh * sinphi) / math.max(cosphi, 0.05)
+        local phi_dot = p.p + r * sinth
+        local a_f = G * (math.sin(T.slow_level(cfg, u * 3.6) * RAD) - n * sinth)
+        local a_r = n * G * sinphi - sl.side_drag * v
+        local a_u = G * (n * cosphi * costh - 1.0) - p.lift_per_vs * p.w
+        local beta = (u * u + v * v > 0.01) and math.atan2(v, u) * DEG or 0.0
+        local fin = math.max(0.0, math.min(1.0, p.V * 3.6 / sl.fin_kmh))
+        local r_dot = sl.n_d * ((-de) - sl.d0 + fin * sl.relief) - sl.kap * sl.n_d * (ce - p.c0)
+            - sl.n_r * r + fin * sl.n_b * beta
+        local c, s = math.cos(p.psi * RAD), math.sin(p.psi * RAD)
+        p.vn = p.vn + (a_f * c - a_r * s) * h
+        p.ve = p.ve + (a_f * s + a_r * c) * h
+        if p.ground ~= nil then
+            p.x = p.x + p.vn * h
+            p.z = p.z + p.ve * h
+        end
+        p.q = p.q + q_dot * h
+        p.p = p.p + p_dot * h
+        p.theta = p.theta + theta_dot * h
+        p.phi = p.phi + phi_dot * h
+        p.r = r + r_dot * h
+        p.psi = (p.psi + r * h) % 360.0
+        p.w = p.w + a_u * h
+        p.h = p.h + p.w * h
+        p.n = n
+        p.beta = beta
+        p.acc = { f = a_f, r = a_r, u = a_u }
+        p.psi_dot, p.theta_dot, p.phi_dot = r, theta_dot, phi_dot
+        p.q_dot_true = q_dot
+        local rpm_target = interp(RPM_BY_C, ce)
+        p.rpm = p.rpm + (rpm_target - p.rpm) * math.min(1.0, h / 1.0)
+    end
+    local u = T.slow_air(p)
+    p.V = math.max(u, 0.0)
+    p.t = p.t + dt
+    p.steps = p.steps + 1
+    if p.ground ~= nil then
+        table.insert(p.poses, 1, { t = p.t, x = p.x, z = p.z, psi = p.psi })
+        while #p.poses > 2 and p.poses[#p.poses - 1].t < p.t - p.grid.age_s - 1.0 do
+            table.remove(p.poses)
+        end
+        if p.t - p.grid_t >= p.grid.every_s - 1e-9 then
+            p.grid_t = p.t
+            local pose = p.poses[#p.poses]
+            for _, q in ipairs(p.poses) do
+                if p.t - q.t >= p.grid.age_s - 1e-9 then
+                    pose = q
+                    break
+                end
+            end
+            T.lay_grid(p, pose.x, pose.z, pose.psi * RAD)
+        end
+    end
+    table.insert(p.ck_hist, 1, { s = p.ck.s, l = p.ck.l, c = p.ck.c, d = p.ck.d })
+    table.remove(p.ck_hist)
+    table.insert(p.c_hist, 1, p.ck.c)
+    table.remove(p.c_hist)
+    table.insert(p.acc_hist, 1, p.acc)
+    while #p.acc_hist > 3 do table.remove(p.acc_hist) end
+    local m = p.max
+    m.q_abs = math.max(m.q_abs, math.abs(p.q))
+    m.theta = math.max(m.theta, p.theta)
+    m.theta_min = math.min(m.theta_min, p.theta)
+    m.bank_abs = math.max(m.bank_abs, math.abs(p.phi))
+    m.c = math.max(m.c, p.ck.c)
+    m.r_abs = math.max(m.r_abs, math.abs(p.r or 0.0))
+end
+
+-- The ground speed along and across the nose, m/s: the toy's speed and 0,
+-- or in slow flight its ground velocity turned onto the nose.
+function T.ground_speeds(p)
+    if p.slow == nil then
+        return p.V, 0.0
+    end
+    local c, s = math.cos(p.psi * RAD), math.sin(p.psi * RAD)
+    return p.vn * c + p.ve * s, -p.vn * s + p.ve * c
+end
+
+-- `flight_control.lua`'s `law_lambda` on the forward ground speed.
+function T.lambda(v_g_f, profile)
+    local span = profile.lambda_forward_kmh - profile.lambda_hover_kmh
+    if span <= 0.0 then return 1.0 end
+    return math.max(0.0, math.min(1.0, (v_g_f * 3.6 - profile.lambda_hover_kmh) / span))
+end
+
 -- What the estimator would read this step (`read_estimator_raw`'s fields).
 function T.raw(p)
     local gamma = math.atan2(p.w, p.V) * DEG
@@ -480,6 +676,16 @@ function T.measured(p, sig, profile)
         psi_dot_deg_s = p.psi_dot or 0.0, phi_bar = p.phi,
         ball = profile.ball_centre, sig = sig, v_g = p.V,
     }
+    m.v_g_f, m.v_g_r = T.ground_speeds(p)
+    m.lambda = T.lambda(m.v_g_f, profile)
+    if p.slow ~= nil then
+        local u, v = T.slow_air(p)
+        m.v_t_mps = math.sqrt(u * u + v * v)
+        m.v_g = math.sqrt(p.vn * p.vn + p.ve * p.ve)
+        m.r_deg_s = p.r or 0.0
+        m.sideslip_deg, m.sideslip_valid = p.beta or 0.0, true
+        m.pedal_ceiling_positive = p.slow.stop
+    end
     local n = p.nose
     if n ~= nil then
         m.psi_deg = n.psi

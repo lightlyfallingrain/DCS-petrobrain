@@ -438,3 +438,62 @@ def test_stage0_trace_fields_are_filled_on_an_active_line() -> None:
     # Before the take no law flies: `law=nil`.
     first = dict(module.TestFlightTraceLineS12Fields._pairs(lines[0]))
     assert first["law"] == "nil"
+
+
+def test_cu_with_min_take_ias_0_a_take_at_50_is_the_one_laws() -> None:
+    """Amendment 14 (plan 1.25 D14-1, test (cu)): `min_take_ias_kmh` is the take seam's one
+    reader; with it at 0 (card 12 part B's in-flight key) the take at 50 km/h that flies today's
+    law at the shipped 100 flies the one law."""
+    reports = _reports(
+        "flight_profile.ACTIVE.one_law.min_take_ias_kmh = 0.0\n"
+        + _TAKE_AT_200_THEN_SLOW,
+        patches=_ONE_LAW_ARMED,
+    )
+    assert module._field(reports["R4"][3], "fc_law_kind") == "one"
+
+
+#: A stand-in one law whose third update is the speed-up for control (plan 1.25 D14-8): the
+#: stored goal becomes 60 km/h and `speed_up_now` is set for that step only.
+_SPEED_UP_LAW = """
+ups = 0
+flight_law_one = {
+    init_at_take = function(measured, limits, command, seed, profile)
+        return { speed_goal_mps = 0.0 }
+    end,
+    update = function(state, dt, measured, limits, profile)
+        ups = ups + 1
+        local nx = { speed_goal_mps = state.speed_goal_mps }
+        if ups == 3 then nx.speed_goal_mps = 60.0 / 3.6; nx.speed_up_now = true end
+        return nx
+    end,
+    outputs = function(state, measured, profile)
+        return { pitch = 0.0, roll = 0.0, pedals = 0.0, collective = 0.0 }
+    end,
+}
+ap_seat = "pilot"
+ap_parked = false
+heading_rad = 0.0
+ias_mps = 120.0 / 3.6
+flight_profile.ACTIVE.one_law.ped_stop_test = 0.1
+flight_control.run_flight_control(0.0)
+flight_control.request_take(1, 0.0)
+for i = 1, 30 do flight_control.run_flight_control(i * 0.05) end
+print("STOP " .. tostring(flight_profile.ACTIVE.one_law.ped_stop_test))
+print("DESIRED " .. tostring(desired.ias_kmh) .. " " .. tostring(ups))
+"""
+
+
+def test_the_speed_up_goes_to_the_desired_state_and_a_take_clears_the_stop_test() -> (
+    None
+):
+    """Amendment 14 (plan 1.25 (4), Co-moving Fields): the step the one law's speed-up for
+    control changes the stored speed goal, the same 60 km/h goes to the desired state (the
+    status, the readback and an unpark carry it). And `ped_stop_test`, the testing aid (D14-11),
+    is 0 again after a take."""
+    lines = module._run(_NEW_MODULES + _SPEED_UP_LAW, patches=_ONE_LAW_ARMED)
+    stop = next(line for line in lines if line.startswith("STOP "))
+    desired = next(line for line in lines if line.startswith("DESIRED "))
+    assert float(stop.split()[1]) == 0.0
+    ias, ups = desired.split()[1:3]
+    assert int(ups) >= 3
+    assert float(ias) == 60.0

@@ -1165,9 +1165,12 @@ M.PROFILES["Mi-24P"] = {
         -- (hand-flown 0.1th to 99.9th percentile, -4.5 to +5.7). Fixed.
         rpm_rate_bound_pct_s = 5.0,
         -- Below this IAS at a take today's law flies even with the one-law
-        -- flag file present (user, U66/A4), until Stage 7 removes it. It is
-        -- also the lowest speed goal the one law flies (U66: "speed" below
-        -- 100 on the new law is flown as 100).
+        -- flag file present (user, U66/A4). Since amendment 14 (1.25 D14-1)
+        -- the take seam is its one reader with `slow` on: it stays 100 until
+        -- card 12 part B has its go, then becomes 0, and the name goes with
+        -- the seam in Stage 8. With `slow` off it is still the lowest speed
+        -- goal the one law flies and the climb's open end's foot (the law of
+        -- 1.23). In flight 0 or 100 (`min_take_ias_kmh`).
         min_take_ias_kmh = 100.0,
 
         -- ---- Stage 1: the law (plan section 1, values of 1.13). A
@@ -1669,6 +1672,57 @@ M.PROFILES["Mi-24P"] = {
         -- km/h; bench 5, 10, 20 s all 48 m lowest. Range 5 to 20 s.
         perf_slow_accel_mps2 = 1.5,
         ground_slow_time_s = 10.0,
+
+        -- Slow flight and hover (plan 1.25, amendment 14, Stage 7): today's
+        -- law's slow-flight content, each piece blended by the estimator's
+        -- lambda (25 to 80 km/h of forward ground speed). The switch: 1 on;
+        -- 0 is the law of 1.23, the speed goal bounded at
+        -- `min_take_ias_kmh` again, bit for bit.
+        slow = 1,
+        -- The climb's performance end is shut under this IAS and opens to
+        -- `best_climb_kmh` (D14-1, D12-11's ramp under its own name).
+        -- Measured, card 9c: break-offs at 100 km/h with the collective at
+        -- its top. Range 80 to 135 km/h.
+        climb_open_lo_kmh = 100.0,
+        -- The heading plan's acceleration and jerk at hover (D14-5), deg/s^2
+        -- and deg/s^3, blended by lambda with the forward ones: 45 deg in
+        -- about 8.6 s at `hover_yaw_rate_max_deg_s` 8 (reckoned; OL11: inside
+        -- 10 s). First cuts. Ranges 2 to 8 and 4 to 16.
+        hover_yaw_accel_deg_s2 = 4.0,
+        hover_yaw_jerk_deg_s3 = 8.0,
+        -- The drift hold's ask is bounded to what this much bank gives
+        -- (D14-4), deg: 0.86 m/s^2, three times what 1 m/s of drift asks at
+        -- `k_drift_hold` 0.3, so a bad ground speed cannot ask a large bank
+        -- near the ground. First cut. Range 3 to 10.
+        drift_bank_max_deg = 5.0,
+        -- The pedal line (D14-7, the parked D12-1 for slow flight only): the
+        -- collective may rise at this many /s per 1.0 of right pedal left
+        -- over `pedal_ceiling_margin` (0.27 /s in the measured hover, 0.118
+        -- left, stops off), not at all at the margin. First cut. Range 2 to 8.
+        k_ped = 4.0,
+        -- The pedal line fades out from `pedal_recovery_speed_kmh` (60) to
+        -- this IAS, km/h; silent from here up. First cut (lambda's upper
+        -- end). Range 70 to 100.
+        ped_fade_to_kmh = 80.0,
+        -- The pedal line's lowering stops this far, m/s, before the sink
+        -- reaches its bound by speed (U105, "keep the descend rate within
+        -- limit"; main-loop note of 2026-12-11). First cut. Range 0.2 to 1.
+        ped_sink_fade_mps = 0.5,
+        -- The speed-up for control (D14-8; answers 3, 4, a, b; U104): the
+        -- seconds its condition must hold without a break, the degrees the
+        -- nose must be left of the heading plan (card 10's 5 deg), and the
+        -- speed plan's bound while it runs, m/s^2, not scheduled down
+        -- (measured: the user's own departures, nose 9 to 10 deg down, 8 to
+        -- 14 s to 80 km/h; g x tan 10 deg). First cuts. Ranges 0.5 to 2 s, 3
+        -- to 10 deg, 1.0 to 2.5 m/s^2.
+        yaw_out_s = 1.0,
+        yaw_out_heading_deg = 5.0,
+        yaw_up_accel_mps2 = 1.7,
+        -- Testing aid only, never set here (card 12): the law reads the
+        -- right pedal's stop this much nearer than learnt, 0 to 0.15, so the
+        -- pedal line and the speed-up can be provoked with real pedal still
+        -- in hand. Set in flight; a take sets it back to 0.
+        ped_stop_test = 0.0,
     },
 }
 

@@ -149,8 +149,30 @@ end
 -- State params: named read-only queries over the measured state.
 -- ---------------------------------------------------------------------
 
+-- Stage 7's switch (`one_law.slow`, 1.25 D14-11): 1 (or true) on; anything
+-- else is the law of 1.23, the speed goal bounded at `min_take_ias_kmh`
+-- again and no hover content.
+function M.slow_on(cfg)
+    return cfg.slow == 1 or cfg.slow == true
+end
+
+-- λ for the step (1.25 D14-2): the estimator's `measured.lambda` (25 to 80
+-- km/h of forward ground speed), bounded 0 to 1. Missing or non-finite, or
+-- `slow` off: 1, the forward content, never a hover that only looks
+-- plausible.
+function M.lambda_of(measured, cfg)
+    if not M.slow_on(cfg) then
+        return 1.0
+    end
+    local lam = valid(measured, "lambda")
+    if lam == nil then
+        return 1.0
+    end
+    return clamp(lam, 0.0, 1.0)
+end
+
 -- The measured inputs of one step, each a finite number or nil (missing).
-local function read_inputs(measured)
+local function read_inputs(measured, cfg)
     local sig = type(measured.sig) == "table" and measured.sig or {}
     local ctl = type(sig.ctl) == "table" and sig.ctl or {}
     local inp = {}
@@ -185,6 +207,16 @@ local function read_inputs(measured)
     inp.beta = valid(measured, "sideslip_deg", "sideslip_valid")
     if inp.ias ~= nil then
         inp.ias_kmh = inp.ias * 3.6
+    end
+    -- 1.25 D14-2: λ and the ground speeds along and across the nose (m/s);
+    -- "speed" is `v_m`, IAS blended toward the forward ground speed as λ
+    -- falls (today's `flight_control.lua` `v_m`), IAS while it is missing.
+    inp.lam = M.lambda_of(measured, cfg)
+    inp.v_g_f = valid(measured, "v_g_f")
+    inp.v_g_r = valid(measured, "v_g_r")
+    inp.v_m = inp.ias
+    if inp.lam < 1.0 and inp.ias ~= nil and inp.v_g_f ~= nil then
+        inp.v_m = inp.lam * inp.ias + (1.0 - inp.lam) * inp.v_g_f
     end
     return inp
 end
@@ -289,9 +321,81 @@ function M.line_stall(ias_kmh, v_stall_line_kmh, cfg)
     return clamp(cfg.k_stall * (v_stall_line_kmh - ias_kmh), -cfg.c_pace, cfg.c_pace)
 end
 
+-- Right pedal left (1.25 D14-7), of the full travel: the learnt right stop,
+-- read `test` nearer (`ped_stop_test`, a testing aid, 0 to 0.15), less the
+-- right pedal now (law domain, + right). nil when either is missing.
+function M.pedal_left(stop, ped_right, test)
+    if not (finite(stop) and finite(ped_right)) then
+        return nil
+    end
+    local t = 0.0
+    if finite(test) then
+        t = clamp(test, 0.0, 0.15)
+    end
+    return stop - t - ped_right
+end
+
+-- How far the height is above the bottom of its band, 0 to 1 (U105): 1 at
+-- the goal and above, 0 at the band's bottom and under; 0 with either
+-- missing (no lowering on a height not known).
+function M.band_hold(h, goal, limits)
+    if not (finite(h) and finite(goal)) then
+        return 0.0
+    end
+    local band = math.max(limits.alt_band_frac * math.abs(goal), limits.alt_band_min_m)
+    return clamp((h - (goal - band)) / band, 0.0, 1.0)
+end
+
+-- How much of the pedal line's lowering the sink leaves (U105, "keep the
+-- descend rate within limit"): 1 while the sink is `ped_sink_fade_mps` or
+-- more under the sink bound by speed (`sink_max`, m/s), 0 at the bound. The
+-- sink read is the one the collective already set is heading for: the
+-- vertical speed plus the lift row's acceleration over the lift lost per m/s
+-- of vertical speed (`lift_per_vs`), because the sink keeps growing for
+-- seconds after a lowering stops (the toy, read on the sink now: 2.85 m/s
+-- against a 2 m/s bound). A missing vertical speed or acceleration leaves
+-- nothing.
+function M.sink_room(sink_max, w, a_u, ias_kmh, cfg)
+    if not (finite(sink_max) and finite(w) and finite(a_u)) then
+        return 0.0
+    end
+    local sink = -w - a_u / math.max(M.lift_per_vs(ias_kmh, cfg), cfg.lift_per_vs_min)
+    local fade = cfg.ped_sink_fade_mps
+    if not (finite(fade) and fade > 0.0) then
+        return (sink < sink_max) and 1.0 or 0.0
+    end
+    return clamp((sink_max - sink) / fade, 0.0, 1.0)
+end
+
+-- The pedal line (1.25 D14-7, the parked D12-1 for slow flight only), /s:
+-- `k_ped` x (pedal left - `pedal_ceiling_margin`), at most the pace up and
+-- `hold` x the pace down, the lowering scaled by `room` (`sink_room`);
+-- faded out from `pedal_recovery_speed_kmh` to `ped_fade_to_kmh` of IAS, the
+-- full pace from there up. A missing pedal left allows no raise.
+function M.line_ped(ped_left, ias_kmh, hold, room, cfg, profile)
+    local lo_kmh = profile.pedal_recovery_speed_kmh
+    local fade = 1.0
+    if finite(ias_kmh) and cfg.ped_fade_to_kmh > lo_kmh then
+        fade = clamp((ias_kmh - lo_kmh) / (cfg.ped_fade_to_kmh - lo_kmh), 0.0, 1.0)
+    end
+    if fade >= 1.0 then
+        return cfg.c_pace
+    end
+    local line = 0.0
+    if finite(ped_left) then
+        line = clamp(cfg.k_ped * (ped_left - profile.pedal_ceiling_margin),
+            -cfg.c_pace * clamp(hold, 0.0, 1.0), cfg.c_pace)
+        if line < 0.0 then
+            line = line * clamp(room, 0.0, 1.0)
+        end
+    end
+    return line + fade * (cfg.c_pace - line)
+end
+
 -- The collective's rates for the step: `up` (negative: it must come down by
 -- at least that much) and `down`, with the name of the line that set `up`.
-function M.collective_rates(left, inp, limits, profile)
+-- `ped` (1.25 D14-7) is the pedal line, nil with `slow` off.
+function M.collective_rates(left, inp, limits, profile, ped)
     local cfg = profile.one_law
     local v_line = limits.retreating_blade_stall_ias_kmh - profile.retreating_blade_stall_margin_kmh
     local lines = {
@@ -299,13 +403,14 @@ function M.collective_rates(left, inp, limits, profile)
         left = M.line_left(left, cfg),
         rpm = M.line_rpm(inp.rpm, inp.rpm_rate, inp.eng, cfg),
         stall = M.line_stall(inp.ias_kmh, v_line, cfg),
+        ped = ped,
     }
     if lines.rpm == nil then
         return 0.0, 0.0, "rpm_missing", lines
     end
     local up, reason = cfg.c_pace, "pace"
-    for _, name in ipairs({ "left", "rpm", "stall" }) do
-        if lines[name] < up then
+    for _, name in ipairs({ "left", "rpm", "stall", "ped" }) do
+        if lines[name] ~= nil and lines[name] < up then
             up, reason = lines[name], name
         end
     end
@@ -648,13 +753,18 @@ function M.speed_for_ground(speed_goal, allowed, floor_mps)
     return math.min(speed_goal, math.max(allowed, floor_mps))
 end
 
--- D13-1 (1.23 (3)): the stored speed goal (m/s) inside `min_take_ias_kmh`
--- (U66) to `limits.max_ias_kmh` (the 280 cap), the one copy of the bound;
+-- D13-1 (1.23 (3)): the stored speed goal (m/s) inside its lower bound to
+-- `limits.max_ias_kmh` (the 280 cap), the one copy of the bound;
 -- `step_references`, `init_at_take` and `step_bands` read it, so no source
--- of a goal goes round it. A limit under `min_take_ias_kmh` wins. Nil for a
--- non-finite goal or bound: no goal, never a number that reads as a speed.
+-- of a goal goes round it. The lower bound is 0 km/h with `slow` on (1.25
+-- D14-1), `min_take_ias_kmh` (U66) with it off; a limit under it wins. Nil
+-- for a non-finite goal or bound: no goal, never a number that reads as a
+-- speed.
 function M.speed_goal_bounded(stored_mps, cfg, limits)
     local lo, hi = cfg.min_take_ias_kmh, limits.max_ias_kmh
+    if M.slow_on(cfg) then
+        lo = 0.0
+    end
     if not finite(stored_mps) or not finite(lo) or not finite(hi) then
         return nil
     end
@@ -691,13 +801,17 @@ function M.speed_lift(commanded, ask, best_climb, span, routine)
 end
 
 -- D12-11: how far the climb's performance end is open at this speed, 0 to
--- 1: 0 at `min_take_ias_kmh`, 1 at `best_climb_kmh` and above (measured
--- ends, card 9c: break-offs at 100 km/h with the collective at its top,
--- none at 138 to 140 km/h; the line between them a first cut). 1 when
--- `best_climb_kmh` is at or under `min_take_ias_kmh` (the off form); 0 (the
--- routine end) for a speed or a bound that is not finite.
+-- 1: 0 at its foot, 1 at `best_climb_kmh` and above (measured ends, card
+-- 9c: break-offs at 100 km/h with the collective at its top, none at 138 to
+-- 140 km/h; the line between them a first cut). The foot is
+-- `climb_open_lo_kmh` with `slow` on (1.25 D14-1), `min_take_ias_kmh` with
+-- it off. 1 when `best_climb_kmh` is at or under the foot (the off form); 0
+-- (the routine end) for a speed or a bound that is not finite.
 function M.climb_open(ias_kmh, cfg)
     local lo, hi = cfg.min_take_ias_kmh, cfg.best_climb_kmh
+    if M.slow_on(cfg) then
+        lo = cfg.climb_open_lo_kmh
+    end
     if not (finite(lo) and finite(hi)) then
         return 0.0
     end
@@ -842,10 +956,16 @@ end
 local function slack_targets(nx, inp, a_need_binds, speed_goal, profile, a_f)
     local cfg = profile.one_law
     local t = { f = 1.0, r = 1.0, u = 1.0 }
-    local keep_slowing = nx.ground_slowing and a_f < 0.0
+    local keep_f = nx.ground_slowing and a_f < 0.0
+    -- The speed-up for control (1.25 D14-8) gives nothing either: it is
+    -- what gives the pedal its room back, and controllability ranks above
+    -- the height's routine share.
+    if nx.pedal_binding and a_f > 0.0 then
+        keep_f = true
+    end
     if a_need_binds then
         t.u = 0.0
-        if keep_slowing then
+        if keep_f then
             t.f = 0.0
         end
         return t
@@ -880,7 +1000,7 @@ local function slack_targets(nx, inp, a_need_binds, speed_goal, profile, a_f)
     local turning = nx.turn_mode or nx.bank_hold_deg ~= nil
         or (finite(nx.heading_goal_deg) and math.abs(wrap180(nx.heading_goal_deg - nx.ref_hdg.x)) > 1.0)
     t.r = turning and 1.0 or 0.0
-    if keep_slowing then
+    if keep_f then
         t.f = 0.0
     end
     return t
@@ -1336,16 +1456,39 @@ function M.height_plan_row(ias_kmh, limits, profile)
 end
 
 -- The one law's own speed cap (1.15 (7), U80), so today's shared value and
--- today's law are left alone.
-local function speed_row(profile, g_s)
+-- today's law are left alone. Under 80 km/h (1.25 D14-3) it blends by λ
+-- toward today's law's `speed_accel_cap_mps2` (the user: "acceleration, use
+-- older model as reference"). While the speed-up for control runs
+-- (`pedal_binding`, D14-8) the cap is `yaw_up_accel_mps2` and its jerk and
+-- snap are not scheduled down: controllability ranks above the routine
+-- profile.
+local function speed_row(profile, g_s, lam, speed_up)
     local cfg = profile.one_law
-    local v_max = cfg.speed_accel_cap_mps2 * g_s
+    local cap = cfg.speed_accel_cap_mps2
+    if lam < 1.0 then
+        cap = lam * cap + (1.0 - lam) * profile.speed_accel_cap_mps2
+    end
+    if speed_up then
+        local up = cfg.yaw_up_accel_mps2
+        return {
+            v_lo = -math.max(cap * g_s, up), v_hi = math.max(cap * g_s, up),
+            a_max = cfg.jerk_speed_mps3, j_max = cfg.snap_speed_mps4,
+        }
+    end
+    local v_max = cap * g_s
     return {
         v_lo = -v_max, v_hi = v_max,
         a_max = cfg.jerk_speed_mps3 * g_s, j_max = cfg.snap_speed_mps4 * g_s,
     }
 end
 
+-- The heading plan's bounds. Under 80 km/h (1.25 D14-5) each blends by λ
+-- toward today's hover turn: `hover_yaw_rate_max_deg_s`, slower to the
+-- right as right pedal runs short (pedal left over where the pedal line
+-- begins to close, never under `pedal_turn_rate_floor_frac`; a missing
+-- reading does not slow it), `hover_yaw_accel_deg_s2` and
+-- `hover_yaw_jerk_deg_s3`. At rest the forward bounds (the bank's turn and
+-- a jerk divided by a speed floored at 1 m/s, 195 deg/s^3) weigh nothing.
 local function heading_row(state, inp, limits, profile, g_s)
     local cfg = profile.one_law
     local v_t = math.max(inp.v_t or 1.0, 1.0)
@@ -1358,10 +1501,46 @@ local function heading_row(state, inp, limits, profile, g_s)
             v_max = math.min(v_max, math.abs(state.rate_override_deg_s))
         end
     end
+    local j_max = cfg.jerk_turn_mps3 / v_t * DEG * g_s
+    local lam = inp.lam
+    if lam < 1.0 then
+        local h = profile.hover_yaw_rate_max_deg_s
+        local h_right = h
+        local full = profile.pedal_ceiling_margin + cfg.c_pace / cfg.k_ped
+        if finite(state.ped_left) and full > 0.0 then
+            h_right = h * clamp(state.ped_left / full, profile.pedal_turn_rate_floor_frac, 1.0)
+        end
+        return {
+            v_lo = -(lam * v_max + (1.0 - lam) * h),
+            v_hi = lam * v_max + (1.0 - lam) * h_right,
+            a_max = lam * a_max + (1.0 - lam) * cfg.hover_yaw_accel_deg_s2,
+            j_max = lam * j_max + (1.0 - lam) * cfg.hover_yaw_jerk_deg_s3,
+        }
+    end
     return {
         v_lo = -v_max, v_hi = v_max,
-        a_max = a_max, j_max = cfg.jerk_turn_mps3 / v_t * DEG * g_s,
+        a_max = a_max, j_max = j_max,
     }
+end
+
+-- The heading plan's bounds outside a step (tests, the replay tool): `state`
+-- gives the break, the held bank and `ped_left`; `ias_kmh`, `v_t_mps` and
+-- `lam` the speed and λ the row reads.
+function M.heading_plan_row(state, ias_kmh, v_t_mps, lam, limits, profile)
+    local inp = { ias_kmh = ias_kmh, v_t = v_t_mps, lam = lam }
+    return heading_row(state, inp, limits, profile, schedule(ias_kmh, profile))
+end
+
+-- The drift hold (1.25 D14-4, today's `k_drift_hold`): the sideways
+-- acceleration that stops a sideways ground speed, bounded to what
+-- `drift_bank_max_deg` of bank gives, so a bad ground speed cannot ask a
+-- large bank near the ground. 0 with the sideways ground speed missing.
+function M.drift_hold(v_g_r, profile)
+    if not finite(v_g_r) then
+        return 0.0
+    end
+    local cap = GRAVITY * math.tan(clamp(profile.one_law.drift_bank_max_deg, 0.0, 30.0) * RAD)
+    return clamp(-profile.k_drift_hold * v_g_r, -cap, cap)
 end
 
 -- ---------------------------------------------------------------------
@@ -1391,12 +1570,14 @@ end
 function M.init_at_take(measured, limits, command, seed, profile)
     seed = seed or {}
     local cfg = profile.one_law
-    local inp = read_inputs(measured)
+    local inp = read_inputs(measured, cfg)
     local psi = inp.psi or 0.0
     local bank_for_take = inp.phi_bar or 0.0
     local heading_goal = psi
     local bank_hold = nil
-    if math.abs(bank_for_take) >= limits.takeover_level_bank_deg then
+    -- At hover (λ 0) a bank is a sideways slide, not a turn: the heading is
+    -- held, however much bank (1.25 D14-5, today's rule).
+    if math.abs(bank_for_take) >= limits.takeover_level_bank_deg and inp.lam > 0.0 then
         bank_hold = bank_for_take
     end
     if finite(seed.heading_deg) then
@@ -1416,7 +1597,7 @@ function M.init_at_take(measured, limits, command, seed, profile)
             alt_ref = "baro"
         end
     end
-    local ias = inp.ias or 0.0
+    local ias = inp.v_m or 0.0
     local speed_goal = ias
     if finite(seed.speed_kmh) then
         speed_goal = seed.speed_kmh / 3.6
@@ -1485,7 +1666,7 @@ function M.init_at_take(measured, limits, command, seed, profile)
         ref_spd = { x = ias, v = inp.a_f or 0.0, a = 0.0 },
         ref_h = { x = h_frame, v = w, a = 0.0 },
         ref_h_frame = alt_ref,
-        ref_hdg = { x = wrap360(psi + beta_off), v = inp.psi_dot or 0.0, a = 0.0 },
+        ref_hdg = { x = wrap360(psi + inp.lam * beta_off), v = inp.psi_dot or 0.0, a = 0.0 },
         -- The steered heading's sideslip at rest (the function of speed plus
         -- the trim, 1.18 (3)), the offset in use and the time since a good
         -- sideslip reading (1.14 (3); Co-moving Fields).
@@ -1523,6 +1704,10 @@ function M.init_at_take(measured, limits, command, seed, profile)
         hb_yaw_s = 0.0,
         handback_reason = nil,
         miss = {},
+        -- The speed-up for control (1.25 D14-8): its clock, s, and the
+        -- speed goal it last saw (a new one stops it).
+        yaw_out = 0.0,
+        yaw_goal_seen = speed_goal,
     }
     if bank_hold ~= nil then
         state.slack.r = 1.0
@@ -1534,14 +1719,18 @@ function M.init_at_take(measured, limits, command, seed, profile)
     end
     state.left = left
     -- The yaw damping already in the captured pedals, so the first step adds
-    -- only its change.
-    state.yaw_damp = M.yaw_damping(inp, profile)
+    -- only its change (the heading plan's rate is the measured one).
+    state.yaw_damp = M.yaw_damping(inp, profile, inp.psi_dot)
     -- Likewise the turn's pedal, for the bank at the take with the roll rate
     -- zero (D5-1), so a take in a bank moves no pedal for it.
     state.turn_ped = M.turn_pedal(inp.phi, inp.v_t, inp.ias_kmh, 0.0, profile)
     -- And the sideslip pedal's position for the sideslip off rest at the
     -- take (1.20 D10-5), so the first step moves no pedal for it.
     state.slip_p = M.slip_pedal(inp.beta, beta_rest, cfg)
+    if M.slow_on(cfg) then
+        state.ped_left = M.pedal_left(valid(measured, "pedal_ceiling_positive"), command.pedals or 0.0,
+            cfg.ped_stop_test)
+    end
     return state
 end
 
@@ -1569,14 +1758,21 @@ function M.slip_off(beta, beta_rest, cfg)
     return clamp(b - beta_rest, -cfg.beta_max_deg, cfg.beta_max_deg)
 end
 
--- Damping of yaw the bank does not explain (today's `k_yaw_damp`, as a
--- position whose change is the movement), law domain (+ right).
-function M.yaw_damping(inp, profile)
+-- Damping of yaw nothing explains (today's `k_yaw_damp`, as a position
+-- whose change is the movement), law domain (+ right). The yaw expected is
+-- the bank's turn, blended by λ toward the wanted yaw rate `yaw_star`
+-- (deg/s; 1.25 D14-6); with `yaw_star` missing, the bank's alone.
+function M.yaw_damping(inp, profile, yaw_star)
     if inp.psi_dot == nil or inp.phi == nil then
         return 0.0
     end
     local v_t = math.max(inp.v_t or 0.0, profile.yaw_damp_v_floor_mps)
-    local yaw_e = inp.psi_dot - turn_rate_at_bank(inp.phi, v_t)
+    local expected = turn_rate_at_bank(inp.phi, v_t)
+    local lam = inp.lam or 1.0
+    if lam < 1.0 and finite(yaw_star) then
+        expected = lam * expected + (1.0 - lam) * yaw_star
+    end
+    local yaw_e = inp.psi_dot - expected
     return clamp(-profile.k_yaw_damp * yaw_e, -profile.yaw_damp_max, profile.yaw_damp_max)
 end
 
@@ -1589,7 +1785,7 @@ end
 -- of flight through the air (never the ground track, U77). The sideslip at
 -- rest is the function of speed plus the trim (1.18 (3), D8-1, D8-2); the
 -- function holds its last value while the speed is missing. The trim follows
--- only at rest and with a good speed: the heading reference at rest, the
+-- only at rest, at λ 1 (1.25 D14-5) and with a good speed: the heading reference at rest, the
 -- wings level, and the nose at rest too (1.15 (4), D5-3: its own turn rate
 -- under the settle rate and the ball within `beta_rest_ball` of its centre;
 -- card 1 measured it following the nose's swing after a roll-out); with the
@@ -1644,7 +1840,7 @@ local function step_steered(nx, inp, dt, limits, profile)
     if M.slip_on(cfg) and finite(cfg.ball_per_deg_k) and cfg.ball_per_deg_k > 0.0 then
         local g_ball = M.ball_per_deg(inp.ias_kmh, cfg)
         local live = cfg.beta_rest_ball_live_s <= 0.0 or nx.ball_age < cfg.beta_rest_ball_live_s
-        if g_ball ~= nil and beta ~= nil and fn ~= nil and live and settled
+        if g_ball ~= nil and beta ~= nil and fn ~= nil and live and settled and inp.lam >= 1.0
             and M.beta_at_rest(inp, profile, limits, nx.ref_h.v, nx.x_c, true)
         then
             local ball_deg = (inp.ball - profile.ball_centre) / g_ball
@@ -1655,7 +1851,7 @@ local function step_steered(nx, inp, dt, limits, profile)
             nx.beta_trim = nx.beta_trim + clamp(want, -step, step)
             nx.dbg_ball_deg = ball_deg
         end
-    elseif beta ~= nil and fn ~= nil and settled
+    elseif beta ~= nil and fn ~= nil and settled and inp.lam >= 1.0
         and M.beta_at_rest(inp, profile, limits, nx.ref_h.v, nx.x_c)
     then
         local k = math.min(1.0, dt / cfg.beta_rest_tau_s)
@@ -1678,6 +1874,11 @@ local function step_steered(nx, inp, dt, limits, profile)
             nx.beta_off = approach(nx.beta_off, 0.0, fade)
         end
         nx.beta_rejoin = true
+    end
+    -- Near hover (1.25 D14-5) the offset weighs λ: at rest the steered
+    -- heading is the nose's.
+    if inp.lam < 1.0 then
+        return wrap360(inp.psi + inp.lam * nx.beta_off)
     end
     return wrap360(inp.psi + nx.beta_off)
 end
@@ -1754,7 +1955,7 @@ local function step_references(nx, inp, dt, limits, profile, g)
     local k_end = cfg.gen_end_share
     local wait_from = cfg.lead_wait_from
     local wait = { spd = 1.0, h = 1.0, hdg = 1.0 }
-    -- Speed: the 280 cap and U66's 100 km/h bound the goal wherever it came
+    -- Speed: the bound (`speed_goal_bounded`) holds the goal wherever it came
     -- from, every step (a goal applied later, a limit changed in flight).
     -- With no goal (D13-1: non-finite) the speed plan's present value is
     -- flown, so no change is asked.
@@ -1818,7 +2019,7 @@ local function step_references(nx, inp, dt, limits, profile, g)
         end
     end
     nx.speed_goal_flown_mps = speed_goal
-    local s_row = speed_row(profile, g_s)
+    local s_row = speed_row(profile, g_s, inp.lam, nx.pedal_binding == true)
     if perf then
         -- D10-2: slowing for ground has its own pace, while D9-6 holds the
         -- speed goal flown under the commanded one and under the speed
@@ -1835,7 +2036,7 @@ local function step_references(nx, inp, dt, limits, profile, g)
     end
     local prev_spd = nx.ref_spd.x
     local e_spd = speed_goal - nx.ref_spd.x
-    wait.spd = M.wait_factor(ahead_of(nx.ref_spd.x, inp.ias, nx.ref_spd.v, e_spd, false),
+    wait.spd = M.wait_factor(ahead_of(nx.ref_spd.x, inp.v_m, nx.ref_spd.v, e_spd, false),
         cfg.lead_speed_mps, wait_from)
     nx.ref_spd = M.advance_reference(nx.ref_spd, e_spd, 0.0, s_row, dt, pace * wait.spd, k_end)
     nx.d_v_ref_kmh = (nx.ref_spd.x - prev_spd) * 3.6
@@ -1949,7 +2150,12 @@ local function step_references(nx, inp, dt, limits, profile, g)
     end
 
     -- Heading: a heading goal, a turn (a rate with no end value), or a held
-    -- bank (the rate that bank gives at this speed).
+    -- bank (the rate that bank gives at this speed). A held bank ends at λ 0
+    -- on the heading reached (1.25 D14-5, today's rule).
+    if nx.bank_hold_deg ~= nil and inp.lam <= 0.0 then
+        nx.bank_hold_deg = nil
+        nx.heading_goal_deg = nx.ref_hdg.x
+    end
     local e, goal_rate = 0.0, 0.0
     if nx.bank_hold_deg ~= nil then
         goal_rate = turn_rate_at_bank(nx.bank_hold_deg, inp.v_t)
@@ -1997,7 +2203,7 @@ end
 -- change is asked only as fast as its clock runs (`wait`, D4-1).
 local function step_wanted(nx, inp, dt, speed_goal, wait, limits, profile, g)
     local cfg = profile.one_law
-    local v = inp.ias or 0.0
+    local v = inp.v_m or 0.0
     local a_plan = nx.ref_spd.v * wait.spd
     nx.dbg_spd_trail = M.speed_trail(a_plan, cfg)
     local a_f = a_plan + profile.k_speed_error * (nx.ref_spd.x - nx.dbg_spd_trail - v)
@@ -2013,7 +2219,16 @@ local function step_wanted(nx, inp, dt, speed_goal, wait, limits, profile, g)
     if inp.psi_s ~= nil then
         psi_dot_star = psi_dot_star + profile.k_heading_track * wrap180(nx.ref_hdg.x - inp.psi_s)
     end
-    local a_r = (inp.v_t or v) * psi_dot_star * RAD
+    -- The wanted yaw rate (1.25 D14-5): what the pedals fly near hover.
+    nx.dbg_yaw_star = psi_dot_star
+    local a_r = (inp.v_t or inp.ias or 0.0) * psi_dot_star * RAD
+    nx.dbg_drift = nil
+    if inp.lam < 1.0 then
+        -- 1.25 D14-4: the turn's sideways acceleration blended by λ toward
+        -- the drift hold.
+        nx.dbg_drift = M.drift_hold(inp.v_g_r, profile)
+        a_r = inp.lam * a_r + (1.0 - inp.lam) * nx.dbg_drift
+    end
 
     local a_need = M.floor_need(inp.h, inp.w, floor_line(nx, limits, profile), profile)
     local need_now, need_ahead = a_need, 0.0
@@ -2037,7 +2252,18 @@ local function step_wanted(nx, inp, dt, speed_goal, wait, limits, profile, g)
         a_u = a_lo
     end
 
-    local up, down, reason, lines = M.collective_rates(nx.left, inp, limits, profile)
+    -- 1.25 D14-7: the pedal line, with `slow` on. It may bring the
+    -- collective down only inside the height's band (U105) and only while
+    -- the sink is under its bound by speed (the height plan's own).
+    local line_ped = nil
+    if M.slow_on(cfg) then
+        local hold = M.band_hold(nx.height_meas, nx.height_goal_frame, limits)
+        local sink_max = -height_row(inp, limits, profile, 1.0).v_lo
+        local room = M.sink_room(sink_max, inp.w, inp.a_u, inp.ias_kmh, cfg)
+        line_ped = M.line_ped(nx.ped_left, inp.ias_kmh, hold, room, cfg, profile)
+    end
+    nx.dbg_line_ped = line_ped
+    local up, down, reason, lines = M.collective_rates(nx.left, inp, limits, profile, line_ped)
     nx.up_rate, nx.down_rate, nx.lim_reason = up, down, reason
     nx.dbg_lines = lines
     local n_av = nil
@@ -2077,7 +2303,10 @@ end
 -- the sideslip pedal's position are stored and move toward their values at
 -- no more than the pedals' own pace, so a value changed in flight is taken
 -- off by movement, never as a step; with the sideslip missing the sideslip
--- pedal holds.
+-- pedal holds. Under 80 km/h (1.25 D14-6) all of that weighs λ, and the
+-- rest is today's hover yaw loop, `k_yaw_rate_i` /s per deg/s of the wanted
+-- yaw rate less the yaw rate; with the yaw rate missing it moves nothing and
+-- the pedal axis is missing for the step (the output hold).
 local function step_pedal_pre(nx, inp, dt, profile, phi_dot_star)
     local cfg = profile.one_law
     local dd = M.expected_pedal(nil, nx.d_v_ref_kmh, inp.ias_kmh, cfg)
@@ -2115,7 +2344,17 @@ local function step_pedal_pre(nx, inp, dt, profile, phi_dot_star)
         nx.dbg_ball_dd = -dt * cfg.k_ball_pedal * weight * (inp.ball - profile.ball_centre)
         dd = dd + nx.dbg_ball_dd
     end
-    local damp = M.yaw_damping(inp, profile)
+    local yaw_star = nx.dbg_yaw_star
+    if inp.lam < 1.0 then
+        local hover = 0.0
+        if inp.psi_dot ~= nil and finite(yaw_star) then
+            hover = -dt * profile.k_yaw_rate_i * (yaw_star - inp.psi_dot)
+        else
+            nx.miss.d = true
+        end
+        dd = inp.lam * dd + (1.0 - inp.lam) * hover
+    end
+    local damp = M.yaw_damping(inp, profile, yaw_star)
     dd = dd - (damp - nx.yaw_damp)
     nx.yaw_damp = damp
     return dd
@@ -2166,15 +2405,63 @@ local function step_bands(nx, inp, limits, profile)
     -- Speed: against the bounded stored goal (D13-1), the commanded goal,
     -- not the goal flown for ground; with no goal the flag keeps its value.
     local speed_goal = M.speed_goal_bounded(nx.speed_goal_mps, profile.one_law, limits)
-    if inp.ias ~= nil and speed_goal ~= nil then
+    if inp.v_m ~= nil and speed_goal ~= nil then
         local band = math.max(limits.speed_band_frac * speed_goal, profile.speed_band_min_mps)
-        nx.in_band_speed = math.abs(inp.ias - speed_goal) <= band
+        nx.in_band_speed = math.abs(inp.v_m - speed_goal) <= band
+    end
+    -- The speed-up for control (1.25 D14-8) ends at its speed, in band.
+    if nx.pedal_binding and nx.in_band_speed then
+        nx.pedal_binding = false
     end
     if nx.in_band_heading and nx.rate_override_deg_s ~= nil then
         nx.rate_override_deg_s = nil
     end
     if nx.climb_commanded and nx.in_band_altitude then
         nx.climb_commanded = false
+    end
+end
+
+-- The speed-up for control (1.25 D14-8; answers 3, 4, a, b; U104): under
+-- `pedal_recovery_speed_kmh` of IAS, with the stored speed goal under it and
+-- right pedal left at or under `pedal_ceiling_margin`, for `yaw_out_s`
+-- without a break, one of: (a) the nose more than `yaw_out_heading_deg` left
+-- of the heading plan and still going away from it; (b) the height under
+-- its band and sinking; (c) the floor asking for lift (its need binding,
+-- not only positive: `floor_need` is above 0 on any sink) with the pedal
+-- line refusing a raise. Then the stored speed goal becomes
+-- `pedal_recovery_speed_kmh`, once, and `pedal_binding` is set (the status
+-- line, and the speed plan's `yaw_up_accel_mps2`); the heading and height
+-- goals are not touched. A missing reading makes its own clause false.
+local function step_yaw_out(nx, inp, dt, limits, profile, line_ped)
+    local cfg = profile.one_law
+    local recover = profile.pedal_recovery_speed_kmh
+    local on = inp.ias_kmh ~= nil and inp.ias_kmh < recover and finite(nx.speed_goal_mps)
+        and nx.speed_goal_mps * 3.6 < recover and nx.ped_left ~= nil
+        and nx.ped_left <= profile.pedal_ceiling_margin
+    if on then
+        local nose = false
+        if inp.psi ~= nil and inp.psi_dot ~= nil then
+            nose = wrap180(inp.psi - nx.ref_hdg.x) < -cfg.yaw_out_heading_deg
+                and inp.psi_dot - nx.ref_hdg.v < 0.0
+        end
+        local low = false
+        if finite(nx.height_meas) and finite(nx.height_goal_frame) and inp.w ~= nil then
+            low = M.band_hold(nx.height_meas, nx.height_goal_frame, limits) <= 0.0 and inp.w < 0.0
+        end
+        local floor = (nx.floor_binding or nx.terrain_binding) and line_ped ~= nil and line_ped <= 0.0
+        on = nose or low or floor
+    end
+    if not on then
+        nx.yaw_out = 0.0
+        return
+    end
+    nx.yaw_out = (nx.yaw_out or 0.0) + dt
+    if nx.yaw_out >= cfg.yaw_out_s - 1e-9 then
+        nx.speed_goal_mps = recover / 3.6
+        nx.yaw_goal_seen = nx.speed_goal_mps
+        nx.pedal_binding = true
+        nx.speed_up_now = true
+        nx.yaw_out = 0.0
     end
 end
 
@@ -2185,8 +2472,9 @@ function M.update(state, dt, measured, limits, profile)
     end
     local cfg = profile.one_law
     local dt_eff = math.min(dt, cfg.step_dt_max_s)
-    local inp = read_inputs(measured)
+    local inp = read_inputs(measured, cfg)
     nx.miss = {}
+    nx.speed_up_now = nil
 
     -- The hand-back first: nothing else is asked in the step it fires.
     local reason, count = M.handback_check(state.hb_yaw_s or 0.0, dt, inp, cfg)
@@ -2201,6 +2489,19 @@ function M.update(state, dt, measured, limits, profile)
     end
     nx.measured_v_t_mps = inp.v_t
     nx.measured_ias_kmh = inp.ias_kmh
+    nx.dbg_lam, nx.dbg_vm = inp.lam, inp.v_m
+    local slow = M.slow_on(cfg)
+    if slow then
+        -- A new speed goal (the player's) stops the speed-up for control
+        -- and its clock (1.25 (4)).
+        if nx.speed_goal_mps ~= nx.yaw_goal_seen then
+            nx.yaw_out, nx.pedal_binding = 0.0, false
+            nx.yaw_goal_seen = nx.speed_goal_mps
+        end
+        -- Right pedal left, against the pedal the law last wrote (the domain
+        -- the learnt stop is in, as today's law reads it).
+        nx.ped_left = M.pedal_left(valid(measured, "pedal_ceiling_positive"), -state.cmd.d, cfg.ped_stop_test)
+    end
 
     -- Control left from the wanted rates of the last step; then the pace.
     local left, left_p, left_r = control_left_all(inp, nx.omega_star, cfg)
@@ -2212,6 +2513,9 @@ function M.update(state, dt, measured, limits, profile)
     local g = step_ground(nx, inp, measured, limits, profile)
     local speed_goal, wait = step_references(nx, inp, dt_eff, limits, profile, g)
     local a_f, a_r, a_u, psi_dot_star = step_wanted(nx, inp, dt_eff, speed_goal, wait, limits, profile, g)
+    if slow then
+        step_yaw_out(nx, inp, dt, limits, profile, nx.dbg_line_ped)
+    end
     local n_hat = M.load_for_cells(inp.load, cfg)
     local theta_star, phi_star = M.direction(a_f, a_r, inp, n_hat or 1.0, bank_limit_deg(nx, limits, profile), cfg)
     local phi_lead = M.bank_lead(nx.ref_hdg.a, wait.hdg, nx.turn_share, inp.phi, inp.v_t, cfg)
@@ -2350,7 +2654,10 @@ end
 -- commanded speed (m/s) and the lift (0 to 1), nil with `speed_lift` off or
 -- no ground line, and how far the climb's performance end is open (0 to 1),
 -- nil with `climb_by_speed` off or no ground climb; amendment 13 (1.23
--- D13-2): the speed goal flown (m/s), nil before the first step.
+-- D13-2): the speed goal flown (m/s), nil before the first step; amendment
+-- 14 (1.25 D14-12): λ, `v_m` (m/s), right pedal left, the pedal line (/s;
+-- nil with `slow` off), the wanted yaw rate (deg/s), the speed-up's clock
+-- (s) and the drift hold's ask (m/s^2; nil at λ 1).
 function M.trace_fields(state)
     local function n(v)
         return finite(v) and string.format("%.4f", v) or "nil"
@@ -2374,7 +2681,8 @@ function M.trace_fields(state)
         .. "ol_beta_trim=%s ol_ground=%s ol_gline=%s ol_gdatum=%s ol_grate=%s ol_tf=%s "
         .. "ol_need_now=%s ol_need_ahead=%s ol_v_allow=%s ol_gpts=%s "
         .. "ol_perf_h=%s ol_climb_top=%s ol_perf_v=%s ol_slow_pace=%s ol_slip_p=%s ol_ball_deg=%s "
-        .. "ol_lift_w=%s ol_lift=%s ol_open=%s ol_goal_spd=%s",
+        .. "ol_lift_w=%s ol_lift=%s ol_open=%s ol_goal_spd=%s "
+        .. "ol_lam=%s ol_vm=%s ol_ped_left=%s ol_line_ped=%s ol_yaw_star=%s ol_yaw_out=%s ol_drift=%s",
         n(state.left), n(state.left_p), n(state.left_r), n(state.pace),
         tostring(state.lim_reason), n(state.up_rate),
         n(lines.left), n(lines.rpm), n(lines.stall),
@@ -2394,7 +2702,9 @@ function M.trace_fields(state)
         state.dbg_gpts ~= nil and tostring(state.dbg_gpts) or "nil",
         n(state.dbg_perf_h), n(state.dbg_climb_top), n(state.dbg_perf_v), n(state.dbg_slow_pace),
         n(state.slip_p), n(state.dbg_ball_deg),
-        n(state.dbg_lift_w), n(state.dbg_lift), n(state.dbg_open), n(state.speed_goal_flown_mps))
+        n(state.dbg_lift_w), n(state.dbg_lift), n(state.dbg_open), n(state.speed_goal_flown_mps),
+        n(state.dbg_lam), n(state.dbg_vm), n(state.ped_left), n(state.dbg_line_ped),
+        n(state.dbg_yaw_star), n(state.yaw_out), n(state.dbg_drift))
 end
 
 return M

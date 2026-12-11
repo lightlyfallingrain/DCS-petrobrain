@@ -380,6 +380,19 @@ local ONE_LAW_KEYS = {
     climb_by_speed = { 0, 1 },
     best_climb_kmh = { 120.0, 150.0 },
     lift_span_mps = { 0.5, 4.0 },
+    -- Amendment 14 (plan 1.25 D14-11), card 12: the take seam's speed (0 or
+    -- 100: part B flies the one law from the hover), the pedal line, the
+    -- speed-up for control, the hover turn's acceleration, and the testing
+    -- aid `ped_stop_test` (the right stop read nearer than learnt; a take
+    -- sets it back to 0).
+    min_take_ias_kmh = { 0.0, 100.0 },
+    k_ped = { 2.0, 8.0 },
+    ped_fade_to_kmh = { 70.0, 100.0 },
+    yaw_out_s = { 0.5, 2.0 },
+    yaw_out_heading_deg = { 3.0, 10.0 },
+    yaw_up_accel_mps2 = { 1.0, 2.5 },
+    hover_yaw_accel_deg_s2 = { 2.0, 8.0 },
+    ped_stop_test = { 0.0, 0.15 },
 }
 
 -- The one value the one law reads from the profile's own top level that a
@@ -393,6 +406,11 @@ local ONE_LAW_KEYS = {
 -- `climb_sane_max_mps` 25.
 local ONE_LAW_SHARED_KEYS = {
     routine_climb_rate_mps = { 4.0, 15.0 },
+    -- Amendment 14 (plan 1.25 D14-11, card 12): today's hover yaw loop and
+    -- drift hold, which the one law reads near hover (and today's law too).
+    -- Bounds, first cuts: a third to three times the shipped 0.03 and 0.3.
+    k_yaw_rate_i = { 0.01, 0.09 },
+    k_drift_hold = { 0.1, 0.9 },
 }
 
 -- The table and field a profile key names: `one_law__NAME` is

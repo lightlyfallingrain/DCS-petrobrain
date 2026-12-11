@@ -285,7 +285,9 @@ def decide_flight_speech(
 
 
 def decide_pedal_binding_speech(
-    prev: FlightControlState, new: FlightControlState
+    prev: FlightControlState,
+    new: FlightControlState,
+    speed_goal_kmh: float | None = None,
 ) -> FlightAuthorityDecision | None:
     """Low-speed yaw authority amendment (2026-11-28,
     `plans/flight-lift-vector/plan.md`, section E) -- the one explicit
@@ -317,17 +319,35 @@ def decide_pedal_binding_speech(
     `None` on either side (no sample yet, same "nothing to compare
     against" posture `decide_flight_speech` has for `mode_n`) is "no
     edge to observe," not a rising edge -- `bool(None) is False` would
-    otherwise read a `None -> True` first sample as a real edge."""
+    otherwise read a `None -> True` first sample as a real edge.
+
+    BL-B154 amendment 14 (`plans/flight-law-one-law/plan.md` 1.25 D14-8, U104): with the one
+    law flying (`new.law_kind == "one"`) the rising edge is the speed-up for control, which
+    changed the speed goal; the line carries the speed it now flies, `speed_goal_kmh` (the
+    mirrored `fd_ias`, read after this poll's desired-state refresh): *"Unable to maintain
+    hover. Speed six zero."* under the hover boundary, *"Unable. Speed six zero."* above it (the
+    law fires it only under 60 km/h IAS, so it is never the cruise case above). A missing or
+    non-finite speed goal says the first sentence alone. Like the urgent line (amendment 11) it
+    needs the link: with the link down he hands back after 5 s and says nothing."""
     if prev.pedal_binding is None or new.pedal_binding is None:
         return None
-    if (
-        new.measured_ground_speed is None
-        or new.measured_ground_speed >= PEDAL_BINDING_SPEECH_MAX_KMH
-    ):
+    ground = new.measured_ground_speed
+    if ground is None or not math.isfinite(ground):
         return None
-    if not prev.pedal_binding and new.pedal_binding:
-        return FlightAuthorityDecision(says="Unable to maintain hover.", urgent=False)
-    return None
+    if prev.pedal_binding or not new.pedal_binding:
+        return None
+    if new.law_kind == "one":
+        said = (
+            "Unable to maintain hover."
+            if ground < PEDAL_BINDING_SPEECH_MAX_KMH
+            else "Unable."
+        )
+        if speed_goal_kmh is not None and math.isfinite(speed_goal_kmh):
+            said += f" Speed {_digit_readback(max(0, round(speed_goal_kmh)))}."
+        return FlightAuthorityDecision(says=said, urgent=False)
+    if ground >= PEDAL_BINDING_SPEECH_MAX_KMH:
+        return None
+    return FlightAuthorityDecision(says="Unable to maintain hover.", urgent=False)
 
 
 #: `fd_mode` values that mean Petrovich held the controls (`"taking"` is

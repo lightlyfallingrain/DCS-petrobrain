@@ -211,7 +211,9 @@ logger = logging.getLogger(__name__)
 #: deployed modules changed, no wire field.
 #: Bumped "2026-12-11a" (BL-B154 amendment 13: the 280 km/h bound on the speed goal): one
 #: deployed module changed, no wire field.
-EXPECTED_EXPORT_VERSION = "2026-12-11a"
+#: Bumped "2026-12-11b" (BL-B154 amendment 14: slow flight and hover): four deployed modules
+#: changed, no wire field.
+EXPECTED_EXPORT_VERSION = "2026-12-11b"
 #: Bumped 2026-10-05 (`plans/spu8-intercom/plan.md` Stage 1) for the new
 #: SPU-8 intercom state feed (args 377/664/457, wire key "net1") -- an
 #: additive wire-format change (an old deployed script keeps working, it

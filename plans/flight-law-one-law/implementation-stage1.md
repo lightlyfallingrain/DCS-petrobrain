@@ -2194,3 +2194,200 @@ format --check`, `ruff check`, `mypy src` (102 files) pass; `.claude/scripts/fas
 passed**; `test_flight_authority.py` 128 passed. Both `.venv`s were temporary symlinks to the main checkout's,
 never staged.
 
+## Amendment 14 build (Stage 7, slow flight and hover: D14-1 to D14-12)
+
+Built on `feature/bl-b154-one-law` from `e41def36` (2026-12-11), plan 1.25 (1) to (8) with U104 (keep 60 km/h
+until the player gives a speed), U105 (yes: the lowering inside the 10 % band and bounded by the sink bound, the
+main-loop paragraph after D14-7) and U106 (the hover words stay "Unable, not ready." in mode 1: nothing built).
+Build order 1.25 (6). `min_take_ias_kmh` stays 100 km/h in this build (its move to 0 is the last commit, after
+card 12 part B). A DCS World video game add-on: the "aircraft" is the simulated Mi-24P.
+
+### Implementation Summary
+
+- **The switch** `one_law.slow` (1; 0 is the law of 1.23, bit for bit: `M.slow_on`). With it off λ reads 1 and
+  nothing of the stage runs.
+- **D14-1** `speed_goal_bounded`'s lower bound is 0 km/h with `slow` on (`min_take_ias_kmh` with it off).
+  `climb_open`'s foot is `climb_open_lo_kmh` 100 with `slow` on. `min_take_ias_kmh`'s only reader with `slow` on is
+  the take seam in `flight_control.lua` (unchanged, 100).
+- **D14-2** `read_inputs(measured, cfg)` adds `lam` (`M.lambda_of`: `measured.lambda` bounded 0 to 1; missing,
+  non-finite or `slow` off reads 1), `v_g_f`, `v_g_r`, and `v_m` (λ × IAS + (1 − λ) × `v_g_f`; IAS while
+  `v_g_f` is missing or λ is 1).
+- **D14-3** the speed plan, its correction, its wait, the held-speed slack and `in_band_speed` read `v_m`. The
+  speed plan's cap is `λ × one_law 0.8 + (1 − λ) × today's 1.4` m/s², times the schedule (`speed_row`).
+- **D14-4** `M.drift_hold`: −`k_drift_hold` × `v_g_r`, bounded to g·tan(`drift_bank_max_deg`), 0 for a missing
+  `v_g_r`; the sideways ask is `λ × the turn's + (1 − λ) × the drift hold` (`step_wanted`).
+- **D14-5** `heading_row` blends v, a and j by λ toward `hover_yaw_rate_max_deg_s` (right side scaled by pedal
+  left, below), `hover_yaw_accel_deg_s2`, `hover_yaw_jerk_deg_s3` (not scheduled). The wanted yaw rate is the
+  heading plan's rate plus `k_heading_track` × the error, before the lift share (`dbg_yaw_star`). The steered
+  heading is the nose plus λ × the sideslip offset; both trim learners need λ 1. A take at λ 0 holds the heading,
+  not a bank; a held bank ends at λ 0 on the heading reached. `M.heading_plan_row` exposes the row (tests).
+- **D14-6** `step_pedal_pre`: the forward movements (speed reference, turn's pedal, sideslip or ball) times λ plus
+  (1 − λ) × −`k_yaw_rate_i` × (wanted − measured yaw rate) × dt; the damping's expected yaw rate is λ × the bank's
+  + (1 − λ) × the wanted; the movement with the collective unchanged. A missing yaw rate under λ 1 marks the pedal
+  axis missing for the step (NaN out, the output hold).
+- **D14-7** `M.pedal_left` (learnt right stop − `ped_stop_test` (0 to 0.15) − right pedal), `M.band_hold`,
+  `M.sink_room`, `M.line_ped` (k_ped × (left − margin), down to −pace × hold, the lowering × room, faded out from
+  `pedal_recovery_speed_kmh` to `ped_fade_to_kmh`; nil left: no raise); a fifth line `ped` in
+  `M.collective_rates` (nil with `slow` off; `ol_lim` reads `ped`).
+- **D14-8** `step_yaw_out` (after `step_wanted`): the clock runs while IAS < 60 km/h, the stored goal < 60 km/h,
+  pedal left ≤ 0.05 and one clause holds; at `yaw_out_s` the stored goal becomes 60 km/h, `pedal_binding` true,
+  `speed_up_now` set for that step. A new stored goal (any source) clears the clock and `pedal_binding`;
+  `pedal_binding` also ends in band at the goal. While it runs the speed plan's cap is `yaw_up_accel_mps2` and its
+  jerk/snap are not scheduled; its forward acceleration takes no share when lift is short. `flight_control.lua`
+  writes the new goal to `flight_desired.write_internal({ias_kmh})` the same frame and takes its stamp as applied.
+  Body-layer: `decide_pedal_binding_speech(prev, new, speed_goal_kmh)` with the one law (`law_kind == "one"`)
+  says *"Unable to maintain hover. Speed 6 0."* under 25 km/h of ground speed and *"Unable. Speed 6 0."* above
+  (the existing `_digit_readback`, as amendment 13's line); today's law keeps its line and its silence. The call
+  moved after the poll's desired-state refresh in `body.py` (still spoken before the mode-change lines).
+- **D14-10** built as read; test (cw) shows the edge is seen across failed polls. No fix needed.
+- **D14-11** constants in `flight_profile.lua` `one_law`: `slow` 1, `climb_open_lo_kmh` 100,
+  `hover_yaw_accel_deg_s2` 4, `hover_yaw_jerk_deg_s3` 8, `drift_bank_max_deg` 5, `k_ped` 4, `ped_fade_to_kmh` 80,
+  `ped_sink_fade_mps` 0.5, `yaw_out_s` 1, `yaw_out_heading_deg` 5, `yaw_up_accel_mps2` 1.7, `ped_stop_test` 0. In-flight
+  keys (`debug_api.lua`, testing aid): `min_take_ias_kmh` 0 to 100, `k_ped`, `ped_fade_to_kmh`, `yaw_out_s`,
+  `yaw_out_heading_deg`, `yaw_up_accel_mps2`, `hover_yaw_accel_deg_s2`, `ped_stop_test` 0 to 0.15; shared (top level)
+  `k_yaw_rate_i` 0.01 to 0.09, `k_drift_hold` 0.1 to 0.9 (first cuts: a third to three times shipped). A take sets
+  `ped_stop_test` back to 0 (`flight_control.lua`).
+- **D14-12** trace `ol_lam ol_vm ol_ped_left ol_line_ped ol_yaw_star ol_yaw_out ol_drift`, appended last.
+  `replay_one_law.py` `slow_flight_report`.
+- **Toy** `slow` option (`T.new`): ground velocity apart from the nose, wind, side drag 0.1 /s, IAS = the air along
+  the nose (≥ 0), the level nose a straight line to 0 under 50 km/h (drag both ways), yaw from pedals (n_d 35),
+  the collective's torque (kap 0.37 = `rho_d_table` at 50 km/h), damping n_r 0.5, a fin whose effect (weathervane
+  n_b 1 and an anti-torque `relief` 0.25 of pedal) falls linearly to 0 at rest from 60 km/h, the pedal's real stop
+  0.678, no growth term. Every case (slow or not) is now handed `lambda`, `v_g_f`, `v_g_r` (`T.lambda`,
+  `T.ground_speeds`).
+- **Version** `2026-12-11b` (`Export.lua`, `server.py`); `aircraft-layer/CLAUDE.md` amendment 14 paragraph. The
+  card confirms the new export by `ol_lam` in the trace.
+
+### Co-moving fields (the plan's (4), re-grepped)
+
+`speed_goal_mps =` writers at `e41def36`: `flight_control.lua` 1097 (goal apply), 1238/1240/1334 (today's take),
+`flight_law_one.lua` take, and now `step_yaw_out`. `desired.ias_kmh` writers in `flight_desired.lua`: 221, 308, 310,
+312, 354, 551 (`write_internal`'s `parts.ias_kmh` branch is the one the mirror uses). `fc_law =` sites 5422, 5966,
+6016, 6111 (none changes the goal). The law-made change reaches `desired.ias_kmh` through the new
+`write_internal` call right after the update at 6111's site; no site was missing from the plan's table.
+
+### Built differently from the plan, with the reason
+
+- **Right pedal now is the law's own last command** (−`state.cmd.d`), not the cockpit reading: the learnt stop is
+  in the law command's domain (`flight_control.lua`'s `pedal_margin_frac` comment, debug 2026-11-30). So "a missing
+  pedal position" can only be the learnt stop missing; (ct) tests that.
+- **(c), the floor clause, reads the floor need binding** (`floor_binding`/`terrain_binding`), not `a_need > 0`:
+  `floor_need` is above 0 on any sink at any height, which fired the speed-up at 500 m on the first bench run.
+- **The speed-up's forward acceleration takes no share when lift is short** (`slack_targets`, beside D10-3's
+  ground slowing). Not in the plan. Without it the toy never sped up: with the pedal line holding the collective,
+  `n_av` equals the load and the sharing took all of the forward ask, the speed goal 60 km/h and the aircraft
+  at rest, sinking, for good.
+- **`sink_room` reads the sink the collective is heading for**: −w − a_u ÷ `lift_per_vs`(IAS) (the law's own
+  fitted function, 0.3 /s at rest), not the sink now. On the sink now the bench case sank 2.85 m/s against a 2.0
+  m/s bound (the sink grows for seconds after a lowering stops); with the prediction 2.003 m/s. Missing w or a_u:
+  no lowering.
+- **The sink bound at rest is 2.0 m/s** (the height row's `vrs_tight_max_descent_mps` at IAS 0), where the plan's
+  U105 paragraph says 2.5 m/s at hover; the code is the height plan's own row as the plan says.
+- **The trigger also needs the stored goal under 60 km/h** ((cs): "Not fired: a goal already at 80 km/h"), so
+  `max(goal, 60)` is always 60 and it never fires twice on its own goal.
+- **The hover turn's right-side scale** is pedal left ÷ (`pedal_ceiling_margin` + `c_pace` ÷ `k_ped`) (0.15 at the
+  shipped values: where the pedal line begins to close, the plan's "0.15"), bounded `pedal_turn_rate_floor_frac` to
+  1, and only on right turns (a left turn uses left pedal). A missing pedal left does not slow it.
+- **The take measures the sideslip trim at any λ** (as built): first built gated at λ 1, a take at 60 km/h then
+  started the heading plan 4.5° off the nose and rolled 0.019 in a step ((cu) caught it).
+- **Body-layer reads the law kind**: `schema/flight_control.py` and body's `FlightControlState` now carry the
+  existing wire field `fc_law_kind` (the plan's (8) says the schema is not touched; the wire is not). Without it
+  the hover line could not tell the one law's speed-up from today's pedal ease, and today's law sets
+  `pedal_binding` at cruise (the 2026-11-29 defect). `test_flight_control_api.py`'s exact dict gained the key.
+- **(cm)'s "ground speed under 1 m/s within 60 s"** is printed, not pinned: 68.4 s on the toy, under the plan's own
+  reckoning (D14-3: 0.42 m/s² at rest, about 70 s from 150 km/h). The test pins under 110 s.
+- **(co)'s "no overshoot past 2°" is recorded xfail(strict)**: 2.13° right, 2.23° left on the toy at n_r 0.5 (1.62
+  / 1.48 at 0.3; 2.76 / 3.76 at 1.0) — sensitive to the toy's yaw damping; today's loop carried as it is.
+- **(cp)'s counterfactual jerk is 58.4 deg/s³**, not 195: the plan's 195 is before the low-speed schedule (0.3).
+- **(cn)'s counterfactual** (`k_drift_hold` 0) leaves 0.44 m/s of drift, not a runaway: the law holds the
+  measured sideways acceleration at zero, so without the hold the drift the wind's first push made stays.
+- **(ct) λ missing** is run with the pedal's whole room: with the pedal read short, 2 s of forward content at rest
+  lets the nose go and the speed-up fires on the nose (correctly: λ is not one of its clauses).
+- **(cw)** is the pure edge functions over `advance_flight_authority` with failing polls, in `body.py`'s loop shape;
+  `body.py`'s loop itself has no harness.
+
+### Toy numbers (sanity only)
+
+(ck) 0, 40, 99 km/h flown as stored from 120 km/h (0.0, 40.0, 99.0 at 130 s); `slow` 0: 100. (cm) stopped at 68.4 s,
+150.0 km/h at 220 s, height ±0.03 m. (cn) bank −2.9°, drift 0.0004 m/s from 20 s. (co) within 2° at 8.2 s (right),
+7.0 s (left). (cq) sink before the speed-up 2.003 m/s; 2.86 m/s with `sink_room` 1. (cr) collective top 0.584,
+pedal left 0.050 at its lowest, 600 m reached. (cs) B6's case: fires at 32.1 s at 448.2 m, 54 km/h 11.4 s later,
+nose to −12.8° (the toy's drag line is steep), heading off by 2.1° while the fin takes the pedal back.
+
+### Tests
+
+**New** `test_flight_law_one_lua.py` (28 with parameters): (ck) 2, (cl) 1 (digests of the three existing scenarios
+and a new slow one, `_DIGEST14`, against `e41def36`), (cm) 1, (cn) 1, (co) 1 + 1 xfail, (cp) 2, (cq) 2 (the line and
+U105's sink bound with its counterfactual), (cr) 1, (cs) 3, (ct) 1 + 10 parametrised, (cu) 1, the trace 1.
+`test_flight_control_one_law_seam.py` 2 ((cu)'s seam: `min_take_ias_kmh` 0 makes a 50 km/h take the one law's;
+the speed-up's goal reaches `desired.ias_kmh` and a take clears `ped_stop_test`). `test_debug_api_lua.py` 1.
+`test_replay_one_law_tool.py` 1. body-layer `test_flight_authority.py` 13 ((cv) 6 classes of case, (cw) 2).
+
+**Existing tests edited** (each the minimum, each forced by the plan's own decision): 
+`test_ce_the_bound_function` runs on `slow = 0` (D14-1 supersedes D13-1's 100 km/h bound with `slow` on; (ck)
+covers the on form); `test_by_…opens_nothing` sets `climb_open_lo_kmh` in place of `min_take_ias_kmh` (D14-1 gave
+the ramp its own name); `test_the_trace_carries_the_speed_goal_flown` and `…_lift_and_the_open_end` read their
+fields 7 places earlier (seven new trailing fields); `test_every_one_law_key_names_a_profile_number_inside_its_bounds`
+counts 42 keys (34 + 8); `test_to_api_dict_carries_every_field` has `fc_law_kind`.
+
+**The whole bench, recorded** (the scratch recording plugin of `[[feedback-bench-diff-by-recording-lua-driver-outputs]]`):
+every driver of `test_flight_law_one_lua.py` run on `e41def36`'s law, profile and toy and on the build: 524 identical,
+15 moved — the 5 trace-printing tests (new fields), the 4 `test_by` parameters (the edited key) and new tests.
+No bench case moved with the toy now handing λ.
+
+**Mutations** (law restored by `sha256`, 7d4499c0…): 32 run, 31 red (after tests were added for the first
+greens, named below) — the bound's 0, the climb foot, λ missing → 1, the heading blend, the right-turn scale, the steered
+heading's λ (needed a sideslip moved after the take), the drift blend and cap (needed a direct test), the hover
+yaw loop, the line's hold, room, nil, the predicted sink, room's missing input, the trigger's goal, IAS (needed a
+goal of 0 in the 70 km/h case), margin (needed a pedal-with-room case) and "still going" (needed a nose coming
+back), nose/height missing, the floor's binding, the clock, a new goal, the band ending it, the unshared
+acceleration, the speed-up cap, the take's bank at rest, `v_m`, both trim learners' λ gate, the missing yaw rate's
+hold. One not distinguishable: `line_ped`'s `fade >= 1` short-circuit (the blend rounds to the pace there too).
+`flight_control.lua`'s mirror and `ped_stop_test` reset: red. Body-layer's speech: the one-law branch, the finite
+ground speed, the finite goal and the hover wording: red.
+
+### Couplings (not guarded)
+
+- `ped_fade_to_kmh` > `pedal_recovery_speed_kmh` (60): at or under it `line_ped` is the full pace (the line off).
+- The hover turn's full scale is `pedal_ceiling_margin + c_pace / k_ped`: changing `k_ped` in flight moves it.
+- `climb_open_lo_kmh` < `best_climb_kmh`, else the climb's end is fully open everywhere (the off form).
+- `pedal_recovery_speed_kmh` (today's top-level 60) is the trigger's speed, the goal's ceiling for it and the
+  speed it sets; and the pedal line's fade start.
+- Body's `PEDAL_BINDING_SPEECH_MAX_KMH` 25 mirrors `lambda_hover_kmh` 25 (existing coupling, unchanged).
+- `ped_sink_fade_mps` against the height row's sink at rest (2.0): at 2.0 or more the line can never lower.
+
+### Constants
+
+Lua (no loader in aircraft-layer): the twelve of D14-11 above, each with source and range in the profile.
+Body-layer: none new.
+
+### Pruned
+
+`flight_law_one.lua`: `step_references`' speed comment (U66's 100 km/h is no longer the bound with `slow` on) and
+`step_steered`'s header (the λ gate added); `speed_goal_bounded`'s, `climb_open`'s, `collective_rates`'s,
+`yaw_damping`'s, `speed_row`'s and `heading_row`'s headers rewritten for the change; `flight_profile.lua`'s
+`min_take_ias_kmh` comment (its U66 reading is the `slow` 0 form now). `slack_targets`' local `keep_slowing`
+renamed `keep_f` (it now keeps a speed-up too).
+
+### Notable Discoveries
+
+- The one law's lift sharing gives a speed change in progress first; any mechanism whose point is a speed change
+  under a shut collective line needs its forward ask kept out of the share, as D10-3 did for ground slowing.
+- A rate bound enforced on the collective's movement does not bound the sink it causes: the sink grows for
+  seconds (time constant 1/`lift_per_vs`) after the collective stops. Read the sink it is heading for.
+- `floor_need` is positive on any sink; "the floor asks" means its bound binds.
+- The plan's 195 deg/s³ at rest is before the schedule; as built it is 58.4.
+- In the toy, an IAS-gated tail without an anti-torque share never gives the pedal room back with speed, and the
+  speed-up then cannot end the shortage.
+- With λ missing at rest (2 s) the forward pedal content lets the nose go; the plan's rule ("never a hover that
+  only looks plausible") is kept, and the speed-up then fires on a real clause.
+
+### Checks
+
+aircraft-layer: `ruff format --check src tests tools` pass; `ruff check src tests tools` pass; `mypy src` (strict)
+pass (32 files); `mypy --strict tools/replay_one_law.py` pass; `luajit -b` parses `Export.lua`, the law, the toy,
+`flight_control.lua`, `debug_api.lua` (`luac5.1` not installed); the law's globals are stdlib only (`ipairs math
+pairs string table tostring type`). `test_flight_law_one_lua.py`: **550 passed, 16 xfailed** (523 / 15 before).
+`.claude/scripts/fast-tests.sh aircraft-layer`: **2281 passed, 18 xfailed**. body-layer: `ruff format --check`,
+`ruff check`, `mypy src` (102 files) pass; `.claude/scripts/fast-tests.sh body-layer`: **2963 passed, 4 xfailed**;
+`test_flight_authority.py` 138 passed. Both `.venv`s were temporary symlinks to the main checkout's, never staged.

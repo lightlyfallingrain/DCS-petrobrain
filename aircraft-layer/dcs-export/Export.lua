@@ -335,7 +335,16 @@ creating/deleting the flag file.
 -- `flight_law_one.lua` (the speed goal's bound in one function, a take
 -- above 280 km/h stores 280 km/h, the trace field `ol_goal_spd` the card
 -- confirms the export by). No wire field changes; same reason.
-local EXPORT_SCRIPT_VERSION = "2026-12-11a"
+--
+-- `"2026-12-11b"` (BL-B154 amendment 14, plan 1.25 D14-1 to D14-12, Stage 7
+-- slow flight and hover): `flight_law_one.lua` (today's slow-flight content
+-- behind lambda, the pedal line, the speed-up for control, seven trace
+-- fields, `ol_lam` the one the card confirms the export by),
+-- `flight_profile.lua` (the `slow` switch and its constants),
+-- `flight_control.lua` (the speed-up's goal mirrored to the desired state,
+-- `ped_stop_test` reset at a take) and `debug_api.lua` (card 12's keys). No
+-- wire field changes; same reason.
+local EXPORT_SCRIPT_VERSION = "2026-12-11b"
 
 local MOD_DIR = lfs.writedir() .. "Scripts\\Petrobrain\\"
 

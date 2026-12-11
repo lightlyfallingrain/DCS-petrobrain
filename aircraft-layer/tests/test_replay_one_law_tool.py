@@ -745,6 +745,33 @@ def test_the_speed_goal_flown_is_read_from_the_laws_own_trace() -> None:
     assert tool.speed_goal_report(bare) == []
 
 
+def test_the_slow_flight_fields_are_read_from_the_laws_own_trace() -> None:
+    """1.25 D14-12, card 12: a hover, rows every 0.5 s, λ 0, right pedal left from 0.12 down to
+    0.02, the pedal line from 0.28 /s down to -0.12 (under the full pace throughout, 5 s), the
+    speed-up clock to 0.9 s, the drift hold at 0.3 m/s^2. A trace without `ol_lam` gives no line."""
+    rows: list[tool.Record] = [
+        {
+            "t": 0.5 * i,
+            "ol_lam": 0.0,
+            "ol_ped_left": 0.12 - 0.01 * i,
+            "ol_line_ped": 4.0 * (0.12 - 0.01 * i - 0.05),
+            "ol_yaw_star": -2.0 if i == 3 else 1.0,
+            "ol_yaw_out": 0.09 * i,
+            "ol_drift": -0.3,
+        }
+        for i in range(11)
+    ]
+    assert tool.slow_flight_report(rows) == [
+        (
+            "slow flight (D14-12): lambda 0.00 to 0.00; pedal left at least 0.020;"
+            " pedal line at least -0.120 /s, under the full pace 5.0 s;"
+            " wanted yaw rate at most 2.0 deg/s; speed-up clock at most 0.90 s;"
+            " drift hold at most 0.30 m/s^2"
+        )
+    ]
+    assert tool.slow_flight_report([{"t": 0.0, "ol_ped_left": 0.1}]) == []
+
+
 def _leg_rows(*, with_ground_field: bool) -> list[tool.Record]:
     """A recorded leg at 200 km/h (55.6 m/s), "altitude 100" held level at 200 m of sea-level
     height over flat ground at 100 m that rises 30 m between 3000 m and 3300 m (the 30 m rise of

@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from aircraft_client import AircraftLayerClient
+from aircraft_client import AircraftLayerClient, AircraftLayerError
 from belief.flight_authority import (
     FLIGHT_REQUEST_ACCEPT_WINDOW_S,
     PEDAL_BINDING_SPEECH_MAX_KMH,
@@ -922,3 +922,118 @@ def test_handover_ack_timeout_exceeds_accept_window_with_margin() -> None:
     `Export.lua`'s own push cadence (0.2 s) -- tuning one constant must
     not silently break the other."""
     assert HANDOVER_ACK_TIMEOUT_S >= FLIGHT_REQUEST_ACCEPT_WINDOW_S + 1.0 + 0.2
+
+
+class TestSpeedUpForControlSpeech:
+    """BL-B154 amendment 14 (`plans/flight-law-one-law/plan.md` 1.25 D14-8, U104, test (cv)):
+    with the one law the `pedal_binding` rising edge is the speed-up for control, said once
+    with the speed it now flies; today's law keeps its line and its silence above the hover
+    boundary."""
+
+    @staticmethod
+    def _pair(
+        ground: float | None, law_kind: str | None = "one"
+    ) -> tuple[FlightControlState, FlightControlState]:
+        return (
+            FlightControlState(
+                pedal_binding=False, measured_ground_speed=ground, law_kind=law_kind
+            ),
+            FlightControlState(
+                pedal_binding=True, measured_ground_speed=ground, law_kind=law_kind
+            ),
+        )
+
+    def test_in_the_hover_it_says_the_hover_line_with_the_speed(self) -> None:
+        prev, new = self._pair(10.0)
+        decision = decide_pedal_binding_speech(prev, new, 60.0)
+        assert decision == FlightAuthorityDecision(
+            says="Unable to maintain hover. Speed 6 0.", urgent=False
+        )
+
+    def test_above_the_hover_boundary_it_says_unable_with_the_speed(self) -> None:
+        prev, new = self._pair(PEDAL_BINDING_SPEECH_MAX_KMH)
+        decision = decide_pedal_binding_speech(prev, new, 60.0)
+        assert decision == FlightAuthorityDecision(
+            says="Unable. Speed 6 0.", urgent=False
+        )
+
+    def test_only_on_the_rising_edge(self) -> None:
+        prev, new = self._pair(10.0)
+        assert decide_pedal_binding_speech(new, new, 60.0) is None
+        assert decide_pedal_binding_speech(new, prev, 60.0) is None
+
+    @pytest.mark.parametrize("ground", [None, float("nan"), float("inf")])
+    def test_a_missing_ground_speed_says_nothing(self, ground: float | None) -> None:
+        prev, new = self._pair(ground)
+        assert decide_pedal_binding_speech(prev, new, 60.0) is None
+
+    @pytest.mark.parametrize("goal", [None, float("nan"), float("-inf")])
+    def test_a_missing_speed_goal_says_the_first_sentence_alone(
+        self, goal: float | None
+    ) -> None:
+        prev, new = self._pair(10.0)
+        decision = decide_pedal_binding_speech(prev, new, goal)
+        assert decision is not None
+        assert decision.says == "Unable to maintain hover."
+
+    def test_todays_law_keeps_its_line_and_its_silence(self) -> None:
+        for kind in ("rules", None):
+            prev, new = self._pair(10.0, kind)
+            decision = decide_pedal_binding_speech(prev, new, 60.0)
+            assert decision is not None and decision.says == "Unable to maintain hover."
+            prev, new = self._pair(188.0, kind)
+            assert decide_pedal_binding_speech(prev, new, 60.0) is None
+
+
+class _GapClient:
+    """A stand-in for `AircraftLayerClient.get_flight_desired_latest`: each call takes the
+    next item, raising an `AircraftLayerError` for `None` (a failed poll)."""
+
+    def __init__(self, samples: list[dict[str, Any] | None]) -> None:
+        self.samples = samples
+
+    def get_flight_desired_latest(self) -> dict[str, Any] | None:
+        sample = self.samples.pop(0)
+        if sample is None:
+            raise AircraftLayerError("link down")
+        return sample
+
+
+class TestStopsAcrossALinkGap:
+    """BL-B154 amendment 14 (1.25 D14-10, test (cw)): the adjustable pedal stops' two sequences
+    fire on the mode's edges, the controls-to-player one once when the law handed back alone
+    with the link down and the `off` is first seen after a gap of failed polls. The loop below
+    is `body.py`'s: capture the previous mirror, advance it (a failed poll keeps it), compare."""
+
+    @staticmethod
+    def _edges(
+        start: str, samples: list[dict[str, Any] | None]
+    ) -> list[tuple[bool, bool]]:
+        client = _GapClient(samples)
+        state = FlightAuthorityState(fd_mode=start)
+        out = []
+        for _ in range(len(client.samples)):
+            previous = state
+            try:
+                state = advance_flight_authority(state, client)  # type: ignore[arg-type]
+            except AircraftLayerError:
+                pass
+            out.append(
+                (
+                    controls_to_player_edge(previous, state),
+                    controls_to_petrovich_edge(previous, state),
+                )
+            )
+        return out
+
+    def test_m1_to_off_across_failed_polls_fires_controls_to_player_once(self) -> None:
+        off = {"fd_mode": "off", "fd_mode_cause": "release", "fd_mode_n": 5}
+        edges = self._edges("m1", [None, None, None, off, off])
+        assert [e[0] for e in edges] == [False, False, False, True, False]
+        assert not any(e[1] for e in edges)
+
+    def test_m2_to_m1_fires_controls_to_petrovich_and_m1_to_m2_neither(self) -> None:
+        m1 = {"fd_mode": "m1", "fd_mode_cause": "unpark", "fd_mode_n": 6}
+        m2 = {"fd_mode": "m2", "fd_mode_cause": "park", "fd_mode_n": 7}
+        assert self._edges("m2", [m1]) == [(False, True)]
+        assert self._edges("m1", [m2]) == [(False, False)]

@@ -6393,14 +6393,6 @@ def _run_crew_text_poll_loop(
                             logger.debug(
                                 "flight-control readback failed", exc_info=True
                             )
-                        pedal_binding_decision = decide_pedal_binding_speech(
-                            previous_flight_control_state,
-                            crew_console.flight_control_state,
-                        )
-                        if pedal_binding_decision is not None:
-                            crew_console.speak_flight_authority_decision(
-                                pedal_binding_decision, runner.last_t_sim
-                            )
                         # BL-16 (`plans/flight-desired-state/plan.md`,
                         # Stages 1-2) -- the one mode-authority/desired-
                         # state mirror, refreshed every poll regardless
@@ -6423,6 +6415,19 @@ def _run_crew_text_poll_loop(
                         except AircraftLayerError:
                             logger.debug(
                                 "flight-desired readback failed", exc_info=True
+                            )
+                        # The pedal-binding line reads the speed goal the
+                        # one law's speed-up just set, so it waits for this
+                        # poll's desired state (BL-B154 amendment 14); still
+                        # spoken before the mode-change lines.
+                        pedal_binding_decision = decide_pedal_binding_speech(
+                            previous_flight_control_state,
+                            crew_console.flight_control_state,
+                            crew_console.flight_authority_state.ias_kmh,
+                        )
+                        if pedal_binding_decision is not None:
+                            crew_console.speak_flight_authority_decision(
+                                pedal_binding_decision, runner.last_t_sim
                             )
                         authority_decision = decide_flight_speech(
                             previous_flight_authority,

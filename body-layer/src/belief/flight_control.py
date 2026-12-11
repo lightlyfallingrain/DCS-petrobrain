@@ -436,6 +436,10 @@ class FlightControlState:
     #: pedal_binding_speech` watches this field's own rising edge for
     #: the "Unable to maintain hover." line.
     pedal_binding: bool | None = None
+    #: BL-B154 amendment 14 (`plans/flight-law-one-law/plan.md` 1.25 D14-8) -- mirrors
+    #: `fc_law_kind`, the law flying the take (`"one"` or `"rules"`): with the one law
+    #: `pedal_binding` is the speed-up for control, said with the speed it flies to.
+    law_kind: str | None = None
 
 
 def _as_optional_float(value: object) -> float | None:
@@ -521,6 +525,11 @@ def advance_flight_control_state(
         slip_ball_lo_api=_as_optional_float(sample.get("fc_slip_ball_lo_api")),
         lua_reset_epoch=_as_optional_int(sample.get("fc_reset_epoch")),
         pedal_binding=_as_optional_bool(sample.get("fc_pedal_binding")),
+        law_kind=(
+            sample.get("fc_law_kind")
+            if isinstance(sample.get("fc_law_kind"), str)
+            else None
+        ),
     )
 
 

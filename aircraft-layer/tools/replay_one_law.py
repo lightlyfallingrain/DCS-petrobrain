@@ -35,6 +35,10 @@ JSON lines (`trace.jsonl`; rows with `"kind": "trace"` or no `kind` at all):
   pedal's largest deflection;
 - **the speed goal flown** (plan 1.23 D13-2, card 11): `ol_goal_spd`'s range in km/h beside the
   highest speed flown;
+- **slow flight** (plan 1.25 D14-12, card 12): λ's range (`ol_lam`), right pedal left's lowest
+  (`ol_ped_left`), the pedal line's lowest and the seconds it was under the full pace
+  (`ol_line_ped`), the largest wanted yaw rate (`ol_yaw_star`), the speed-up clock's largest
+  (`ol_yaw_out`) and the drift hold's largest ask (`ol_drift`);
 - **movements by size** (`--movements`): each control's movements in the run definition of the
   architect's `stickpace.py`, to read beside the pilot's table in plan section 1.12;
 - **the ground** (`--ground`, plan 1.19 (5), test (be)): the recorded leg (the ground under the
@@ -1099,6 +1103,8 @@ def performance_report(session: Sequence[Record]) -> list[str]:
 _CLIMB_VS_MPS = 3.0
 _C_TOP_WITHIN = 0.05
 _C_TOP_UNDER_KMH = 125.0
+#: The collective's pace, /s (`one_law.c_pace`): the pedal line at it is not binding.
+_FULL_PACE = 0.4
 
 
 def best_climb_report(session: Sequence[Record]) -> list[str]:
@@ -1147,6 +1153,45 @@ def speed_goal_report(session: Sequence[Record]) -> list[str]:
         (
             f"speed goal flown (D13-2): {min(goals):.1f} to {max(goals):.1f} km/h;"
             f" speed flown at most {_fmt(max(speeds) if speeds else None, '.1f')} km/h"
+        )
+    ]
+
+
+def slow_flight_report(session: Sequence[Record]) -> list[str]:
+    """Amendment 14 (plan 1.25 D14-12, card 12): what the slow-flight trace fields read over
+    the session. A trace flown before amendment 14 has no `ol_lam` and gives no line."""
+    lams = [x for r in session if (x := num(r, "ol_lam")) is not None]
+    if not lams:
+        return []
+
+    def values(key: str) -> list[float]:
+        return [x for r in session if (x := num(r, key)) is not None]
+
+    lefts, lines = values("ol_ped_left"), values("ol_line_ped")
+    yaws, clocks, drifts = (
+        values("ol_yaw_star"),
+        values("ol_yaw_out"),
+        values("ol_drift"),
+    )
+    shut_s = 0.0
+    for a, b in itertools.pairwise(session):
+        ta, tb, line = num(a, "t"), num(b, "t"), num(a, "ol_line_ped")
+        if (
+            ta is not None
+            and tb is not None
+            and line is not None
+            and line < _FULL_PACE - 1e-9
+        ):
+            shut_s += tb - ta
+    return [
+        (
+            f"slow flight (D14-12): lambda {min(lams):.2f} to {max(lams):.2f};"
+            f" pedal left at least {_fmt(min(lefts) if lefts else None, '.3f')};"
+            f" pedal line at least {_fmt(min(lines) if lines else None, '.3f')} /s,"
+            f" under the full pace {shut_s:.1f} s;"
+            f" wanted yaw rate at most {_fmt(max(map(abs, yaws)) if yaws else None, '.1f')} deg/s;"
+            f" speed-up clock at most {_fmt(max(clocks) if clocks else None, '.2f')} s;"
+            f" drift hold at most {_fmt(max(map(abs, drifts)) if drifts else None, '.2f')} m/s^2"
         )
     ]
 
@@ -1826,6 +1871,7 @@ def report(
         lines.extend(performance_report(session))
         lines.extend(best_climb_report(session))
         lines.extend(speed_goal_report(session))
+        lines.extend(slow_flight_report(session))
         if with_movements:
             for label, name in (
                 ("ck_p", "stick"),

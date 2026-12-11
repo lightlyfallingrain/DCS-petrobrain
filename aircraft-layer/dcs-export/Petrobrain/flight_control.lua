@@ -5963,6 +5963,11 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         then
             fc_law_kind = "one"
         end
+        -- The testing aid `one_law.ped_stop_test` (plan 1.25 D14-11) never
+        -- outlives a take.
+        if type(one_cfg) == "table" and type(one_cfg.ped_stop_test) == "number" then
+            one_cfg.ped_stop_test = 0.0
+        end
         fc_law = law_call(law_init_at_take, "init_at_take",
             measured, fc_limits, law_domain(command), seed, flight_profile.ACTIVE)
         -- Testing aid U40(b): every take in an armed session runs one
@@ -6116,6 +6121,22 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         if fc_law_kind == "one" and fc_law.handback_reason ~= nil then
             release_take(fc_law.handback_reason)
             return
+        end
+        -- BL-B154 amendment 14 (plan 1.25 D14-8, Co-moving Fields): the one
+        -- law's speed-up for control changed the stored speed goal this step.
+        -- The same value goes to the desired state in the same frame (the
+        -- status, the readback and an unpark carry it), its stamp taken as
+        -- applied so the next frame does not apply it back.
+        if fc_law_kind == "one" and fc_law.speed_up_now and flight_desired ~= nil
+            and law_is_finite(fc_law.speed_goal_mps)
+        then
+            safe_call(function()
+                flight_desired.write_internal({ ias_kmh = fc_law.speed_goal_mps * 3.6 })
+            end)
+            local written = safe_call(flight_desired.get)
+            if type(written) == "table" then
+                fc_applied_stamp_spd = written.stamp_spd
+            end
         end
         -- BL-16 Stage 3 (section 1, "Heading reference" / Co-moving
         -- table) -- the roll-out settle (turn -> heading) and the break
