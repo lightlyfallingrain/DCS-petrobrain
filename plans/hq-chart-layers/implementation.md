@@ -1902,8 +1902,8 @@ minimums) neither writes nor PUTs anything.
 ### Stage 2.5 navaid gate, first live run (2026-12-12)
 
 - 19 beacons tapped by the user, on 8 sheets. **FAIL:** median 663 m, max 1735 m, against a bar of
-  100 m and 200 m. The user re-checked DKA and IPA and confirmed those taps are on the printed
-  symbol.
+  100 m and 200 m. The DKA and IPA taps were left as they were after the user was asked to check
+  them; taken to mean they are on the printed symbol.
 - The misses point every way. Their mean vector is 188 m toward 135°, small against the ~700 m
   spread. So the gap is mostly not one systematic shift of the fit.
 - Exception: the three Damascus beacons (ABD, DAM, DAL) all sit ~700 m toward 108–118°.
