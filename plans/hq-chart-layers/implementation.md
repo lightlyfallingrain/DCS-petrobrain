@@ -1898,3 +1898,16 @@ minimums) neither writes nor PUTs anything.
   click-revision change, without the `navaid_gate` field. A navaid tap is a click, so the first
   tap would wipe the rings. Worked around by stopping `--watch` for the gate session; calibration
   is finished. Fix: keep `navaid_gate` across a watch rebuild (or keep it outside `results`).
+
+### Stage 2.5 navaid gate, first live run (2026-12-12)
+
+- 19 beacons tapped by the user, on 8 sheets. **FAIL:** median 663 m, max 1735 m, against a bar of
+  100 m and 200 m. The user re-checked DKA and IPA and confirmed those taps are on the printed
+  symbol.
+- The misses point every way. Their mean vector is 188 m toward 135°, small against the ~700 m
+  spread. So the gap is mostly not one systematic shift of the fit.
+- Exception: the three Damascus beacons (ABD, DAM, DAL) all sit ~700 m toward 108–118°.
+- The graticule lines fit to ~23 m, so the gate is probably measuring where the 1:1M chart prints
+  a symbol against where DCS places the beacon, not the fit. AKR is the extreme case: printed
+  7 km from the DCS TACAN.
+- Open for the user: what the gate should test instead.
