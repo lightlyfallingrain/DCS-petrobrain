@@ -6125,6 +6125,19 @@ Stage 7.
 3. *"nose to user set heading. If unable to maintain, speed up for control."*
 4. *"speed up for control"*
 
+Follow-ups (main loop asked: which way and how fast he speeds up; hovering 30 m behind a ridge; the
+adjustable pedal stops), and questions 5 to 7:
+
+- a. *"straight ahead, 60 km/h should be enough"*
+- b. *"no special case"*
+- c. *"I use them, Petrovich turns them off durign his control, on at hand back"* (main-loop note: whether
+  anything today switches the adjustable stops is to be checked; the trace's stops-off pedal seed exists, a
+  switch on take and hand-back was not found in a first grep. New requirement for Stage 7 if absent.)
+- 5. *"use the older behaviour as reference. I set speed and Petrovich flies to it, whether it is in the hover
+  regime or not."*
+- 6. *"acceleration, use older model as reference"*
+- 7. *"rarely"*
+
 ### 2. What is not a rule any more
 
 By the inventory's section 5 groups (114 rules; the break's own rules already left with the simple break).
