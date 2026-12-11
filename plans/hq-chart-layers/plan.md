@@ -1219,3 +1219,21 @@ going ahead on the recommendations, U12-U18 below, and said so. Any one of them 
   on 10 or more over at least 4 paper sheets, with the median and max bars unchanged? — recommend:
   **review the NDB homers first; if still short, yes**; why: the count is about coverage, and 10
   well-spread navaids still test every region. The median and max are what protect the waypoints.
+
+#### U20 (user, 2026-12-11): fit per 1° cell, not per sheet; the off-grid border is ignored
+
+The Stage 2.4 real run showed that one affine per paper sheet holds out at only 110-230 m, even
+with the sheets correctly assembled (`implementation.md`, "Main-loop experiment after Stage 2.4").
+The fix offered: fit each 1° cell to its own four measured bounding lines, taking a cell's own
+sheet's side of a seam.
+
+User:
+> *"The section near Cyprus: that is an exception. Everyhing else seems to run along lat/lon lines.
+> The exception secrtion is mostly sea and aligns well enough that we can ignore it. proceed"*
+
+This replaces Stage 2.4's per-sheet affine as the fitted model:
+- Paper sheets remain as **seam bookkeeping**: they say which side of a jogged line a cell uses.
+- The near-Cyprus off-grid border (about 36.2N, 29.7-32.9E) is **not modelled**. Its cells are
+  treated as if the border were at 36N, and `user-borders.json` stays a note only.
+- The Stage 2.5 gate (navaids, median ≤ 100 m, max ≤ 200 m) is unchanged and remains the
+  acceptance.
