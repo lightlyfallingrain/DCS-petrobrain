@@ -1181,6 +1181,10 @@ fresh literal.
 
 **Open, from "Stage 2, revised (U10/U11)" (2026-12-11):**
 
+**Answered 2026-12-11.** After the review page (which said *"say 'approved' to take all the
+recommendations"*), the user replied *"continue with map alignment"*. The main loop read that as
+going ahead on the recommendations, U12-U18 below, and said so. Any one of them can be reopened.
+
 - **U12: Keep the clicks, the results and the runtime fit on your machine only, never committed?**
   The fit is read from `<state-dir>/fits/` (the new default), plus a `calibrate --export` backup
   you put where you like. — recommend: **yes**; why: they are measurements of ED's chart pictures,
