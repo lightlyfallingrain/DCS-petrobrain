@@ -659,7 +659,13 @@ localisation itself is precise (per-band fits 18-37 m); the failure is the sheet
 **U10 (user, 2026-12-11: "option 2"):** the click-calibration fallback -- the user clicks the
 control points in the viewer. Consequence found while scoping it: the fit has to be **per paper
 sheet**, so clicks scale with sheets (a few per sheet), not 15-20 for the whole map as first
-estimated. Shape of the mode still to settle with the user.
+estimated.
+**U11 (user, 2026-12-11), answering how to shape it:** *"1 - eventually whole map. 2 - I do not
+know where sheet borders are, the borders would have to be drawn on the map to make them visible.
+That is appectable temporary solution for this. 100+ clicks is something I'd rather avoid. I'd
+rather do combintation of my clicking and then automated alignment."* So: a hybrid -- the user
+supplies a few clicks, automation does the per-sheet alignment; sheet borders are drawn on the
+map (temporary is acceptable); whole-map coverage is the eventual goal; well under 100 clicks.
 
 ### Decisions Requiring User Input
 
