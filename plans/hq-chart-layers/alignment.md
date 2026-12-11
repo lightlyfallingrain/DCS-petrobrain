@@ -221,3 +221,106 @@ from ALIGNED.
   published-cap gap (Finding 1) is a plan completeness issue, not a question only you can answer —
   recommend: reject the create with a 429 once the cap is hit, surfaced to the caller like
   `terrain_not_fitted`, and never auto-evict an unbinned sheet.
+
+## Plan check — 2026-12-11
+
+**Verdict:** CONCERNS
+
+Finding 1 above (published-sheet cap) is resolved (`c6061f03`: 429, never evicts). This check
+covers the "Stage 2, revised (U10/U11): hybrid click calibration" amendment and U10-U18, which
+replace the whole-mosaic fit (2b-2e) with a per-paper-sheet affine plus region polygons, driven by
+a hybrid of automated detection and a bounded number of user clicks. Every open assumption the
+goal check and the first plan check settled is carried forward correctly: U8's zone rule (forced
+UTM zone each side of 36°E) is explicitly restated for the per-sheet teal held-out check; U9's
+fitted TM shape (lon₀ ≈ 39.1°) is reused as the one value shared across sheets even though U9's
+single-affine model is abandoned; "paper sheet" is a new, disambiguated term kept apart from the
+HQ-sheet (`SheetStore`) and DDS-sheet (`chartfit_solve`) senses already in the codebase; the
+runtime server stays Pillow-only and still never imports `dcs_coords`, so E4/E8's "it fails loudly
+on the server, never silently" posture is unchanged. One gap, in how U18 was accepted, keeps this
+from ALIGNED.
+
+| expectation | stage | status |
+|---|---|---|
+| E1 | Stage 2.5 gate (U6/U7, unchanged bar) over the per-sheet model (Stages 2.1-2.4) | met |
+| E2 | Stage 3 (unaffected by this amendment) | met |
+| E3 | Stage 3/4 (unaffected) | met |
+| E4 | Stage 3/4 (unaffected; the amendment's per-sheet fit is a separate server-side file, loaded at restart, U17) | met |
+| E5 | Stage 4 (unaffected) | met |
+| E6 | superseded by the user (unaffected) | met, superseded |
+| E7 | Stage 3/4; prior Finding 1 gap now resolved (`c6061f03`) | met |
+| E8 | reinforced by the amendment's own "no data" rule (a sheet with no usable lines is left out, an HQ mark there is refused as off-chart, never guessed) for the viewer's half; the caller-visible half is still the caller's | deferred → [[MI-B9]] |
+| E9 | unaffected — the polyline split (region-edge crossing) adds a vertex to the *line*, never moves a waypoint circle or relabels a number | deferred → [[MI-B9]] |
+| E10 | unaffected | deferred → [[MI-1.5]] |
+
+### Findings
+
+1. **U18 was accepted whole, but its own first clause has no stage that carries it out.** — lens:
+   the non-obvious case
+   - Assumption: "continue with map alignment" took U18's recommendation — "review the NDB homers
+     first; if still short, yes" — as accepted in full, including the review step, not just its
+     fallback number.
+   - In the sim: `stage2-gate-run4-progress.md` already flagged three AIRPORT_HOMER/NDB crops
+     (`homers_{a,b,c}.png`, including a "NDB ABYAD" box at Damascus) as "not yet reviewed" — exactly
+     the candidates U18's recommendation points at. Stage 2.5's task list ("navaid-gate: the page
+     shows a 3 km search ring per gate navaid... the user taps the printed symbol, and the residual
+     is compared with the U6/U7 bar") names clicking and comparing, not reviewing those crops first.
+   - The pilot sees nothing directly — this is tool-only — but if the homers would have supplied
+     the missing candidates, the plan settles for U18's 10-navaid, 4-sheet floor when 12+ on more
+     sheets was reachable, thinning exactly the "edges included, not only near the points the fit
+     was made from" breadth E1 asks for, for no reason other than a skipped look at crops already
+     captured.
+   - Grounded in: plan.md's own U18 wording and `stage2-gate-run4-progress.md`'s "AIRPORT_HOMER
+     (NDB) entries were not yet reviewed."
+   - Suggests: Stage 2.5's task list names "review the AIRPORT_HOMER crops for qualifying NDB
+     symbols" as a step that runs before any fallback to U18's 10-navaid floor, not after.
+
+2. **A stale risk note, not a shipped gap.** The original (non-revised) "Risks & Unknowns" still
+   says sheet seams come from "the 32m tier['s] 16 separately scanned sheets" and that "more than
+   50 m is a reason for a continuity constraint" — written before gate run 4 found the real seams
+   (~20-25 geographic paper sheets, jogs up to 1.5 km) and before the revised Stage 2 made the jog
+   a measured, handled quantity via mandatory region-polygon splitting, not an open risk. Lens:
+   World truth (documentation currency; nothing ships differently). Suggests: Stage 2.6 cleanup
+   strikes or updates that bullet so a reader of the un-revised section is not told a different
+   number than the one actually driving the design.
+
+### Questions for the user
+
+- If Stage 2.5's gate shows one paper sheet's navaids coherently off while the others pass, is
+  that U1's "coherent offset" (apply the feature-anchored fix there) or a sign that sheet's own
+  calibration is bad (re-click it)? The per-sheet structure makes this a new fork U1 did not
+  anticipate when it was answered against a single whole-chart fit.
+
+## Whole-plan check — 2026-12-11
+
+**Verdict:** CONCERNS
+
+Run because the Stage 2 fit has been revised twice since the plan was approved (U7/U8's
+grid-square method, then U9's global projection, then this amendment's per-sheet model) and the
+amendment changes shared structure (one fit per sheet, polylines split at seams) that Stages 3-4
+were already built and reviewed against.
+
+| amendment | earlier decision it touches | meaning changed? | finding |
+|---|---|---|---|
+| Per-sheet model (U10/U11) | U9 (global TM shape, lon₀≈39.1°) | partially — the single-affine model is dropped, but the fitted shape is explicitly reused as the one value shared by every sheet | no, carried forward in text |
+| Per-sheet model | U8 (forced-zone UTM each side of 36°E) | no — the zone rule is explicitly restated for the per-sheet teal held-out check | no |
+| U18 (10-navaid, 4-sheet floor) | U6 (≥12 features on ≥4 sheets, median/max bar) | yes, narrows the count/sheet-spread requirement conditionally; the median ≤100 m / max ≤200 m protection (what actually bounds a single waypoint's error) is untouched | **yes — Finding 1 above**: the review step gating that narrowing has no stage |
+| U15 (hidden-prediction live click) | original Risks mitigation ("crops with the prediction marked") | yes — reverses it | no, explicitly justified by runs 1-3's "false pick that way" |
+| U12 (clicks/results/fit never committed) | earlier Storage table ("committed") | yes — explicit, stated supersession | no |
+| Region-polygon pieces + polyline split | Stage 3/4's `sheets.py` (built, reviewed, `158a0f43` test coverage) | adds a cross-cutting change to an already-shipped module; touches line geometry only, none of the `layer.hq`/`hqSeen`/bin co-moving fields Stage 4 established | no, self-flagged ("the one change that reaches outside the fit") |
+| "Paper sheet" vocabulary | Stage 3/4's `Sheet`/`SheetStore`, and `chartfit_solve`'s `SHEET_PX`/`ControlPoint.sheet` | no — three senses of "sheet" now explicitly named apart | no |
+
+### Checked against root `CLAUDE.md` "Sane values, always"
+
+Not aircraft-control code, but the general sane-values invariant (non-finite rejected, every size
+bounded, off-chart refused rather than clamped) is unchanged and, if anything, extended: the
+amendment's "no data" sheets are refused as off-chart rather than guessed, the calibration API
+reuses `math.isfinite`/`_reject_json_constants`, and a hard stop (60 clicks) reports to the user
+instead of continuing to ask indefinitely — no demand in this amendment is uncapped.
+
+### Findings
+
+Same as Finding 1 and 2 under "Plan check — 2026-12-11" above; not repeated.
+
+### Questions for the user
+
+Same as "Plan check — 2026-12-11" above; not repeated.
