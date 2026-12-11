@@ -8,6 +8,12 @@
   Filed 2026-12-10 by user direction, after RC-3's mouse-button stage. *"Use normal workflow for
   this."*
 
+  **On hold since 2026-12-12** (user: *"hold the map calibration. Write finding down and leave to
+  wait. We will come back to this."*).
+  - Done: Stage 2.5 (runtime fit and navaid gate) and U21.
+  - Not run: the re-scored gate.
+  - Where to resume: `plans/hq-chart-layers/implementation.md`, "On hold, 2026-12-12".
+
   The concept, in the user's words (`plans/hq-chart-layers/explore-notes.md`):
 
   > *"own flight, friendly flights, enemy positions, friendly positions, etc on own layers that
