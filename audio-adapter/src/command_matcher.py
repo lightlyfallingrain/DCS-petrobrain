@@ -93,7 +93,7 @@ from dataclasses import dataclass, replace
 from rule_patterns import (
     _DIGIT_WORD_HOMOPHONES,
     CompiledRule,
-    match_pattern_with_ratio,
+    match_rule_with_ratio,
     rule_anchor_words,
 )
 from vocabulary import (
@@ -571,9 +571,11 @@ def _verb_anchor_ratio(
 def _match_rules(
     rules: tuple[CompiledRule, ...], words: list[str]
 ) -> MatchResult | None:
-    """Tries every active rule's pattern against `words` (full-
-    consumption match, `rule_patterns.match_pattern_with_ratio`),
-    returning `None` if none matches.
+    """Tries every active rule's own pattern(s) against `words` (full-
+    consumption match, `rule_patterns.match_rule_with_ratio` -- D24:
+    a rule may carry more than one pattern since the multi-pattern
+    stage, and this tries every one of them, picking the best), returning
+    `None` if none matches.
 
     **`[[BL-17]]` D13**: a match's own `match_ratio` is no longer always
     `1.0` -- `match_pattern_with_ratio` now returns the mean of each
@@ -596,7 +598,7 @@ def _match_rules(
     longer has to pay for)."""
     matches: list[tuple[CompiledRule, dict[str, object], float, bool]] = []
     for rule in rules:
-        result = match_pattern_with_ratio(rule.elements, words)
+        result = match_rule_with_ratio(rule, words)
         if result is not None:
             slots, ratio, word_set_ambiguous = result
             matches.append((rule, slots, ratio, word_set_ambiguous))

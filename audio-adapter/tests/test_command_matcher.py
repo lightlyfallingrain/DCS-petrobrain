@@ -24,7 +24,7 @@ from command_matcher import (
     match_transcript,
     opens_with_wake_word,
 )
-from rule_patterns import CompiledRule, parse_pattern
+from rule_patterns import CompiledPattern, CompiledRule, parse_pattern
 from vocabulary import bearing_phrase, normalize_for_match
 
 
@@ -33,7 +33,9 @@ def _rule(rule_id: str, pattern: str) -> CompiledRule:
     `CompiledRule` directly from a hand-copied pattern string (module
     independence: this module cannot import `config/rules/flight.lua`
     from body-layer, so the pattern string must stay in sync by hand)."""
-    return CompiledRule(id=rule_id, pattern=pattern, elements=parse_pattern(pattern))
+    return CompiledRule(
+        id=rule_id, patterns=(CompiledPattern(pattern, parse_pattern(pattern)),)
+    )
 
 
 #: "scan est" scores an identical 0.941 `SequenceMatcher` ratio against

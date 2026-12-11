@@ -203,8 +203,8 @@ def _check_wording(
             ),
         )
     payload = [
-        {"id": rule_id, "pattern": pattern, "category": category}
-        for rule_id, pattern, category in rule_set.ids_and_patterns()
+        {"id": rule_id, "patterns": list(patterns), "category": category}
+        for rule_id, patterns, category in rule_set.ids_and_pattern_lists()
     ]
     proc = subprocess.run(
         [str(adapter_python), str(_ADAPTER_TOOL)],
@@ -233,7 +233,7 @@ def _slot_sets(
     if samples is None:
         # No wording check, so no slot values: a rule with slots cannot be
         # dry-run meaningfully (`check` warns), one without still can.
-        if "<" not in rule.pattern:
+        if not any("<" in p for p in rule.patterns):
             yield "(no slots)", None
         return
     if not samples.get(rule.id):

@@ -1,6 +1,7 @@
 """Tests for `server.TTSAdapterServer`'s `PUT /rules` and the
 `X-Rules-Version` header on `GET /transcripts/poll` (`plans/
-speech-rules/plan.md` D1/D2, Stage 1b; `category` added D16/Stage 3b).
+speech-rules/plan.md` D1/D2, Stage 1b; `category` added D16/Stage 3b;
+`pattern` -> `patterns` D21/D25, `[[BL-17]]` multi-pattern stage).
 Structural copy of `test_transcribe_api.py`'s pattern (real loopback
 server, recording/fake collaborator doubles)."""
 
@@ -72,7 +73,7 @@ def test_a_valid_rule_is_accepted(running_server: TTSAdapterServer) -> None:
             "rules": [
                 {
                     "id": "example_rule",
-                    "pattern": "xyzzy <direction:left|right> <degrees:angle>",
+                    "patterns": ["xyzzy <direction:left|right> <degrees:angle>"],
                     "category": "flight_control",
                 }
             ],
@@ -84,6 +85,28 @@ def test_a_valid_rule_is_accepted(running_server: TTSAdapterServer) -> None:
     assert body["rejected"] == []
 
 
+def test_a_rule_with_several_patterns_is_accepted(
+    running_server: TTSAdapterServer,
+) -> None:
+    """D21/D25 -- a rule may push more than one spoken pattern."""
+    status, body = _put_rules(
+        running_server,
+        {
+            "version": "v1",
+            "rules": [
+                {
+                    "id": "mark_here",
+                    "patterns": ["mark here", "mark this position"],
+                    "category": "always",
+                }
+            ],
+        },
+    )
+    assert status == 200
+    assert body["accepted"] == ["mark_here"]
+    assert body["rejected"] == []
+
+
 def test_bad_grammar_is_rejected_with_a_reason(
     running_server: TTSAdapterServer,
 ) -> None:
@@ -92,7 +115,11 @@ def test_bad_grammar_is_rejected_with_a_reason(
         {
             "version": "v1",
             "rules": [
-                {"id": "bad", "pattern": "scan <deg:bearing>", "category": "always"}
+                {
+                    "id": "bad",
+                    "patterns": ["scan <deg:bearing>"],
+                    "category": "always",
+                }
             ],
         },
     )
@@ -109,7 +136,9 @@ def test_a_rule_colliding_with_an_existing_command_is_rejected(
         running_server,
         {
             "version": "v1",
-            "rules": [{"id": "new_rule", "pattern": "scan left", "category": "always"}],
+            "rules": [
+                {"id": "new_rule", "patterns": ["scan left"], "category": "always"}
+            ],
         },
     )
     assert status == 200
@@ -129,10 +158,14 @@ def test_a_mis_hearing_that_only_reaches_a_legacy_command_keeps_the_rule(
         {
             "version": "v1",
             "rules": [
-                {"id": "cbtm_align", "pattern": "align", "category": "flight_control"},
+                {
+                    "id": "cbtm_align",
+                    "patterns": ["align"],
+                    "category": "flight_control",
+                },
                 {
                     "id": "cbtm_break",
-                    "pattern": "break turn <direction:left|right>",
+                    "patterns": ["break turn <direction:left|right>"],
                     "category": "flight_control",
                 },
             ],
@@ -156,17 +189,17 @@ def test_missing_rules_is_a_400(running_server: TTSAdapterServer) -> None:
 def test_a_rule_missing_an_id_is_a_400(running_server: TTSAdapterServer) -> None:
     status, _body = _put_rules(
         running_server,
-        {"version": "v1", "rules": [{"pattern": "x", "category": "always"}]},
+        {"version": "v1", "rules": [{"patterns": ["x"], "category": "always"}]},
     )
     assert status == 400
 
 
 def test_a_rule_missing_a_category_is_a_400(running_server: TTSAdapterServer) -> None:
     """D16/Stage 3b -- `category` is required, same 400 shape as a
-    missing `id`/`pattern`."""
+    missing `id`/`patterns`."""
     status, _body = _put_rules(
         running_server,
-        {"version": "v1", "rules": [{"id": "x", "pattern": "x"}]},
+        {"version": "v1", "rules": [{"id": "x", "patterns": ["x"]}]},
     )
     assert status == 400
 
@@ -178,7 +211,40 @@ def test_a_rule_with_a_non_string_category_is_a_400(
         running_server,
         {
             "version": "v1",
-            "rules": [{"id": "x", "pattern": "x", "category": 1}],
+            "rules": [{"id": "x", "patterns": ["x"], "category": 1}],
+        },
+    )
+    assert status == 400
+
+
+def test_a_rule_missing_patterns_is_a_400(running_server: TTSAdapterServer) -> None:
+    """D21/D25 -- `patterns` replaces `pattern` on the wire, not
+    backward-compatible: the old field name alone is a 400."""
+    status, _body = _put_rules(
+        running_server,
+        {"version": "v1", "rules": [{"id": "x", "pattern": "x", "category": "always"}]},
+    )
+    assert status == 400
+
+
+def test_a_rule_with_an_empty_patterns_list_is_a_400(
+    running_server: TTSAdapterServer,
+) -> None:
+    status, _body = _put_rules(
+        running_server,
+        {"version": "v1", "rules": [{"id": "x", "patterns": [], "category": "always"}]},
+    )
+    assert status == 400
+
+
+def test_a_rule_with_a_non_string_pattern_element_is_a_400(
+    running_server: TTSAdapterServer,
+) -> None:
+    status, _body = _put_rules(
+        running_server,
+        {
+            "version": "v1",
+            "rules": [{"id": "x", "patterns": ["x", 5], "category": "always"}],
         },
     )
     assert status == 400
@@ -207,7 +273,7 @@ def test_pushing_the_same_set_twice_is_harmless(
         "rules": [
             {
                 "id": "example_rule",
-                "pattern": "xyzzy <direction:left|right> <degrees:angle>",
+                "patterns": ["xyzzy <direction:left|right> <degrees:angle>"],
                 "category": "flight_control",
             }
         ],
