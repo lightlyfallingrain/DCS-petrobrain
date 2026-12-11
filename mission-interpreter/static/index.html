@@ -735,11 +735,17 @@ var navCoordMode = (function () {
 
 function navCoordLabel() { return navCoordMode === "snail" ? "Snail" : "MGRS"; }
 
-// "37S CU 5-8-2" -> "CU 5-8-2" (the zone is the same for the whole plan).
+// "37S CU 5-8-2" -> "CU 5-8-2" (the zone is the same for the whole plan),
+// cut to NAV_SNAIL_SHOWN_DEPTH digits: a deeper typed reference still places
+// the waypoint at its own depth, only display stops (2026-12-11, user:
+// "show with depth up to 4 ... 4 is about the max level that I can
+// reference an map").
+var NAV_SNAIL_SHOWN_DEPTH = 4;
 function navSnailShort(ref) {
   if (!ref) { return ""; }
   var parts = ref.split(" ");
-  return parts.length === 3 ? parts[1] + " " + parts[2] : ref;
+  if (parts.length !== 3) { return ref; }
+  return parts[1] + " " + parts[2].split("-").slice(0, NAV_SNAIL_SHOWN_DEPTH).join("-");
 }
 
 function navCoordText(row) {

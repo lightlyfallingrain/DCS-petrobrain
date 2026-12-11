@@ -250,7 +250,7 @@ def test_snail_rows_resolve_and_every_row_carries_a_snail_reference(
     rows = recompute_nav_table(waypoints, _WP0, world_client, _WP0_MGRS)
 
     assert rows[0].snail is not None and rows[0].snail.startswith("36S YD ")
-    assert rows[1].snail is not None and len(rows[1].snail.split()[2].split("-")) == 6
+    assert rows[1].snail is not None and len(rows[1].snail.split()[2].split("-")) == 4
     assert rows[2].error is None
     assert rows[2].snail == "36S YD 9-9"
     # Centre of 9-9: 50 km, 50 km into the square (to within the 1 m the
@@ -269,3 +269,19 @@ def test_unreadable_snail_is_refused(
     rows = recompute_nav_table([_snail(bad)], _WP0, world_client, _WP0_MGRS)
     assert rows[1].error is not None
     assert rows[1].mgrs is None and rows[1].snail is None
+
+
+def test_typed_snail_deeper_than_shown_places_at_its_own_depth(
+    world_client: WorldModelClient,
+) -> None:
+    """User, 2026-12-11: show depth up to 4, but allow more precise input.
+    A depth-6 reference keeps its depth and places at that cell's centre."""
+    rows = recompute_nav_table(
+        [_snail("YD 9-9-9-9-9-9")], _WP0, world_client, _WP0_MGRS
+    )
+    assert rows[1].snail == "36S YD 9-9-9-9-9-9"
+    assert rows[1].mgrs is not None
+    _, _, east, north = rows[1].mgrs.split()
+    # Within 2 m: cell-centre arithmetic, MGRS truncation and the projection
+    # round trip each cost under a metre.
+    assert abs(int(east) - 50000) <= 2 and abs(int(north) - 50000) <= 2
